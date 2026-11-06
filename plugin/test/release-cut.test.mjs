@@ -35,7 +35,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, existsSync, appendFileSync, writeFileSync, readFileSync, symlinkSync, statSync, lstatSync, readdirSync, realpathSync, linkSync, unlinkSync, accessSync, constants } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, existsSync, appendFileSync, writeFileSync, readFileSync, symlinkSync, statSync, lstatSync, readdirSync, realpathSync, linkSync, unlinkSync, accessSync, constants, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1298,5 +1298,43 @@ test("AC4: the reading is THREE-VALUED — a verdict, or a NAMED not-evaluated c
       "a dry run must SAY it did not record — ⛔ 'not recorded' must not read the same as 'recorded'");
   } finally {
     cleanup(c.parent);
+  }
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// The model seam: the release-branch prefix is DERIVED once, in `release-model-check.ts`
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+
+// routine `semantic-dedup-scan`, finding `release-branch-prefix` (dupKind `byte-identical-body`):
+// `release-cut.mjs` used to carry a hand-copied `releaseBranchPrefix()` because it is plain ESM and
+// cannot import the TypeScript module. The copy is gone — the renderer reads `branch_prefix=` off
+// the `--print-model` seam it already spawns. This arm is the NEGATIVE CONTROL for that merge: a
+// reader that predates the seam (a complete model WITHOUT that line) must be REFUSED, ⛔ not
+// answered by re-deriving the prefix locally (which would make the two bodies silently agree until
+// the day they don't — 硬规则 3b).
+//
+// ⛔ Cheap by construction: it spawns `node` on a COPY of the renderer beside a fake reader, so it
+// needs no clone, no shipped-set artifact and no `run()` (which would trigger the shared build).
+test("an ABSENT branch_prefix= on the model seam is REFUSED, ⛔ never re-derived locally", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-cut-model-seam-"));
+  try {
+    const renderer = join(dir, "release-cut.mjs");
+    copyFileSync(join(repoRoot, "plugin", "scripts", "release-cut.mjs"), renderer);
+    // A COMPLETE pre-seam model: every other key the renderer needs, and no `branch_prefix=`.
+    writeFileSync(
+      join(dir, "release-model-check.ts"),
+      "process.stdout.write('#source=config\\nline=main\\nbaseline=trunk\\ntag_prefix=v\\nadvance=manual\\nglob=release/*\\n');\n",
+    );
+    // `--root` only has to exist for the model read to be reached; the refusal happens BEFORE any
+    // repository check, which is exactly the property being pinned (a partial model is never acted on).
+    const root = join(dir, "root");
+    mkdirSync(root);
+    const r = spawnSync(process.execPath, [renderer, "9.9.9", "--root", root, "--dry-run"], { encoding: "utf8" });
+
+    assert.equal(r.status, 2, `a partial model is a preflight refusal (exit 2): ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /CAUSE=release-cut-release-model-unreadable/);
+    assert.match(r.stderr, /branch_prefix=ABSENT/, "the refusal must NAME the missing seam line, not print a generic 'incomplete model'");
+  } finally {
+    cleanup(dir);
   }
 });

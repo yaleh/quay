@@ -96,6 +96,19 @@ const CUSTOM = [
   "",
 ].join("\n");
 
+// Every glob starts with `*` ⇒ the derived prefix is the EMPTY string. Used to pin that the seam's
+// `branch_prefix=` line is judged by PRESENCE, not by emptiness (硬规则 3b): absent means "this
+// reader predates the seam", empty means "the declared model derives no literal prefix".
+const WILDCARD = [
+  "release:",
+  '  line: "main"',
+  '  baseline: "trunk"',
+  '  globs: ["*"]',
+  '  tag_prefix: "v"',
+  '  advance: "manual"',
+  "",
+].join("\n");
+
 function parseJson(out) {
   return JSON.parse(out.trim());
 }
@@ -208,6 +221,7 @@ test("--print-model reports source=config|default, and an unreadable section exi
   const configured = makeRepo({ config: CUSTOM });
   const plain = makeRepo();
   const broken = makeRepo({ config: "release:\n  line: \"\"\n" });
+  const wildcard = makeRepo({ config: WILDCARD });
   try {
     const c = run(["--print-model", "--root", configured]);
     assert.equal(c.status, 0, c.stderr);
@@ -215,11 +229,23 @@ test("--print-model reports source=config|default, and an unreadable section exi
     assert.match(c.stdout, /^line=main$/m);
     assert.match(c.stdout, /^baseline=trunk$/m);
     assert.match(c.stdout, /^glob=rel\/\*$/m);
+    // The release-branch prefix is DERIVED HERE and carried to the plain-ESM carriers
+    // (`release-cut.mjs`) on this line — the one derivation, not a copy in the carrier
+    // (routine `semantic-dedup-scan`, finding `release-branch-prefix`).
+    assert.match(c.stdout, /^branch_prefix=rel\/$/m);
 
     const d = run(["--print-model", "--root", plain]);
     assert.equal(d.status, 0, d.stderr);
     assert.match(d.stdout, /#source=default/);
     assert.match(d.stdout, /^line=master$/m, "the historical model is the fallback for carriers, but source says default");
+
+    // EMPTY ≠ ABSENT: the line is printed even when the derivation yields "". A carrier that judged
+    // this by emptiness would refuse a legitimate model; one that judged an absent line as "no
+    // prefix" would silently invent one (硬规则 3b).
+    const w = run(["--print-model", "--root", wildcard]);
+    assert.equal(w.status, 0, w.stderr);
+    assert.match(w.stdout, /^glob=\*$/m);
+    assert.match(w.stdout, /^branch_prefix=$/m, "an EMPTY derivation is still a PRESENT line");
 
     const b = run(["--print-model", "--root", broken]);
     assert.equal(b.status, 3, "a present-but-unreadable section must not fall back to defaults");
@@ -228,6 +254,7 @@ test("--print-model reports source=config|default, and an unreadable section exi
     cleanup(configured);
     cleanup(plain);
     cleanup(broken);
+    cleanup(wildcard);
   }
 });
 
