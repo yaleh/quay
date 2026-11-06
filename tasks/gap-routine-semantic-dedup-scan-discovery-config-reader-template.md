@@ -81,6 +81,7 @@ extract
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
+- `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/scripts/arch-discovery-routine.ts`
 - `plugin/scripts/discovery-method-routine.ts`
 - `plugin/scripts/open-semantic-discovery-routine.ts`
@@ -93,6 +94,19 @@ extract
 - `plugin/test/loop-section-config.test.mjs`
 - `packages/quay/src/init/provider-maintenance.ts`
 - `tasks/gap-routine-semantic-dedup-scan-discovery-config-reader-template.md`
+
+## Evidence
+
+**2026-11-06（worker 续做轮）—— suite 红 plugin/test/archive-exclusion-wiring.test.mjs 的真因与修复**
+
+- 红的那一条：`capability-catalog excludes archive/** (negative control)` 在「catalog 在 fixture 里仍须绿」这一步退出 1。
+  原因不是 archive 排除失效，而是本任务新增的 `plugin/scripts/loop-section-config.ts` **没有在 capability catalog 的数据文件里申报** ——
+  catalog 的检查集由 `plugin/scripts/*.{sh,ts,mjs}` 派生，未申报的新脚本即 `unclassified` ⇒ 目录退出非零；该 fixture 把 `plugin/scripts` 整个复制过去，于是把这份未申报也复制了进去。
+- 修复：在 `plugin/scripts/capability-catalog-declarations.json` 为 `loop-section-config.ts` 补 QUESTION / CADENCE / INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER 六项
+  （这正是 `select-static-checks-for-touches.ts` 的 `NEW_SCRIPT_REGISTRATION_REQUIRED` 要求、也是 `## Touches` 必须申报该文件的原因）。
+- 读数（本 worktree 实跑）：
+  - `bash plugin/scripts/capability-catalog.sh --summary` ⇒ `capability-catalog: 414 scripts | 414 declared | 0 unclassified | 407 ship`，exit 0（修前：413 declared / 1 unclassified，exit 1，unclassified 的正是 `loop-section-config.ts`）。
+  - `node --test plugin/test/archive-exclusion-wiring.test.mjs plugin/test/loop-section-config.test.mjs` ⇒ `tests 15 | pass 15 | fail 0`。
 
 ## Blocker
 
