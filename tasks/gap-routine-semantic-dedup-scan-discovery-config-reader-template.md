@@ -110,6 +110,12 @@ extract
 
 ## Blocker
 
+**2026-11-06T08:18:46.392Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: oom-killed (2) — recovery red set is NOT a subset of the develop baseline red set: added=plugin/test/archive-exclusion-wiring.test.mjs changed=- — needs a code fix
+- run_id：wk-prod-anchor
+- session_id：773208ce-65bb-4efb-83c0-f407058089c0
+
 **2026-11-06T06:40:16.854Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
