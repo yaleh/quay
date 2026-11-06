@@ -17,7 +17,7 @@
 //   (e) 位置判据：模板指纹在 plugin/scripts 里只剩**枚举出来的**那几处；新增一份拷贝 ⇒
 //       文件集合变大 ⇒ 红（这是这条 finding 复发时的报警器）。
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -36,6 +36,15 @@ const SCRIPTS_DIR = path.join(SCRIPT_DIR, "..", "scripts");
 // ── fixtures ────────────────────────────────────────────────────────────────────────────────────────
 // 每个 mkdtemp 根登记在案、模块收尾统一删（`tmp-leak-pairing-check` 要求每个 mkdtemp 都有配对清理）。
 const tmpRoots = [];
+after(() => {
+  for (const r of tmpRoots) {
+    try {
+      fs.rmSync(r, { recursive: true, force: true });
+    } catch {
+      /* best-effort：清理失败不该把一次绿的测试变红 */
+    }
+  }
+});
 function workspace(configText) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "loop-section-config-"));
   tmpRoots.push(root);
@@ -51,9 +60,6 @@ function unreadableWorkspace() {
   fs.mkdirSync(path.join(root, LOOP_CONFIG_REL), { recursive: true });
   return root;
 }
-process.on("exit", () => {
-  for (const r of tmpRoots) fs.rmSync(r, { recursive: true, force: true });
-});
 
 // ── (a)/(b)/(c) the envelope's own contract ─────────────────────────────────────────────────────────
 
