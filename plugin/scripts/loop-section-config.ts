@@ -2,13 +2,28 @@
 //
 // WHY THIS EXISTS (task gap-routine-semantic-dedup-scan-discovery-config-reader-template, routine
 // `semantic-dedup-scan`, finding `discovery-config-reader-template`, runId
-// `semantic-dedup-scan-1793943196283`): eleven `read*Config(workspaceRoot)` functions across
-// plugin/scripts carried a BYTE-IDENTICAL 1154-char envelope — join `.quay/config.yml`, read it,
-// `YAML.parse`, walk `loop:`, extract the section, hand it to a per-routine `parse*Section` — each
-// copy differing only in (a) the loop key it names and (b) the parse callee it calls. Eleven copies
-// of a FAIL-CLOSED judgement is eleven places a reader can drift into wearing the same face as
-// "合格" (硬规则 3b), so the envelope now lives here ONCE and each routine keeps only what is
-// genuinely its own: its section key and its parser.
+// `semantic-dedup-scan-1793943196283`): TWELVE `read*Config(workspaceRoot)` functions across EIGHT
+// files carried a BYTE-IDENTICAL 1154-char envelope — open `.quay/config.yml`, parse it, walk
+// `loop:`, extract the section, hand it to a per-routine `parse*Section` — each copy differing only
+// in (a) the loop key it names and (b) the parse callee it calls. Twelve copies of a FAIL-CLOSED
+// judgement is twelve places a reader can drift into wearing the same face as "合格" (硬规则 3b),
+// so the envelope now lives here ONCE and each routine keeps only what is genuinely its own: its
+// section key and its parser.
+//
+// THE FAMILY (each call site is one line now): arch_discovery · discovery_method ·
+// open_semantic_discovery · resource_diagnostic · design_evolution_readings · touches_relax ·
+// cross_project_dogfood · architecture_review · arch_coverage_report · arch_cycle_report ·
+// adr_enforcement_report · instrument_decay.
+//
+// ⛔ THE RESIDUAL COPIERS, AND WHY THEY ARE NOT THIS TEMPLATE (硬规则 5b: the count, not a vague
+// "elsewhere" — `plugin/test/loop-section-config.test.mjs` pins the exact file sets):
+//   · `probe-routine.ts` (`loop.routines`) — a THROWING contract (fail-closed `throw`), not a
+//     `{present, config, error}` verdict;
+//   · `fan-in-push-lag-check.ts` (`loop.push_lag_threshold_ms`) — a `null | {ms} | {error}` sentinel;
+//   · `suite-params.ts` (top-level `suite:`) and `carrier-retention.ts` (top-level `retention:`) —
+//     not `loop.<section>` at all;
+//   · `packages/quay/src/loop-params.ts` — the KERNEL side, which may not import plugin/scripts.
+// A 13th `loop.<section>` tri-state reader copied by hand turns the position test red.
 //
 // THE CONTRACT THIS MODULE OWNS (and the call sites therefore stop re-deciding):
 //   · absent (`present:false`) — no `.quay/config.yml`, or no `loop:` mapping, or no
