@@ -625,6 +625,11 @@ function deriveLoopScriptsOnce(pluginRoot: string, never: Set<string>): string[]
     "quay-session.ts", "repo-root.sh", "repo-root.ts", "checker-io.ts", "driver-result.ts",
     "canonical-test-files.ts", "suite-params.ts", "over90-task-gate.ts", "semantic-trigger.ts",
     "main-thread-edit-check.ts", "per-file-cpu-report.mjs",
+    // loop-section-config.ts: the ONE `.quay/config.yml` `loop.<section>` envelope (semantic-dedup-scan
+    // finding `discovery-config-reader-template`). It is an ESM `./` dep of the laid-down
+    // `design-evolution-readings.ts` (and of several non-laid-down routines) — invisible to the
+    // `${SCRIPT_DIR}/` closure below, so a consumer laid down without it dies ERR_MODULE_NOT_FOUND.
+    "loop-section-config.ts",
   ]) names.add(explicit);
 
   // (c2) consolidated grouped-entry members: `name: "X", file: "Y"` declarations in `quay-*.ts`.

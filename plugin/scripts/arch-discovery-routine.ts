@@ -60,7 +60,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import YAML from "yaml";
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
 import { runAsync, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
@@ -316,25 +316,12 @@ export function parseArchDiscoverySection(raw: unknown): { config: ArchDiscovery
 }
 
 /** Read `.quay/config.yml` `loop.arch_discovery:`. No config file / no `loop:` / no section ⇒
- *  `present:false` (off by default). Malformed YAML or a bad section ⇒ `error` set (fail-closed). */
+ *  `present:false` (off by default). Malformed YAML or a bad section ⇒ `error` set (fail-closed).
+ *  The `.quay/config.yml` envelope + its three-state contract live once in `loop-section-config.ts`
+ *  (semantic-dedup-scan finding `discovery-config-reader-template`); this call site keeps ONLY what
+ *  is its own — the loop key and `parseArchDiscoverySection`. */
 export function readArchDiscoveryConfig(workspaceRoot: string): ArchDiscoveryConfigRead {
-  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (!fs.existsSync(configPath)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = YAML.parse(fs.readFileSync(configPath, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) {
-    return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  }
-  const raw = (loop as Record<string, unknown>).arch_discovery;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseArchDiscoverySection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "arch_discovery", parseArchDiscoverySection);
 }
 
 // ── the carrier: append-only JSONL of finding + scan-round lines ─────────────────────────────────────
