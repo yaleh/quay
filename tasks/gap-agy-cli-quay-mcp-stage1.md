@@ -39,7 +39,9 @@ The deliverable is complete only after the real, project-scoped agy configuratio
 - .agents/mcp_config.json
 - AGENTS.md
 - plugin/skills/quay-task-operator/SKILL.md
-- plugin/ag y (new explicit agy plugin manifest and MCP config paths to be selected after probing; replace this entry with concrete paths before implementation)
+- plugin/agy/manifest.json
+- plugin/agy/mcp_config.json
+- plugin/agy/skills/quay-task-operator/SKILL.md
 - plugin/scripts/agy-compat-probe.ts
 - plugin/scripts/agy-mcp-path-probe.ts
 - plugin/scripts/agy-stage1-selfcheck.sh
