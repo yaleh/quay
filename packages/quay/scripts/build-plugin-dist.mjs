@@ -37,28 +37,19 @@ import os from "node:os";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { buildConcurrency, runBoundedBuild, runBoundedOperation } from "./build-memory-scope.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 const DEFAULT_PLUGIN_ROOT = path.resolve(pkgDir, "..", "..", "plugin");
 
-// ── Bound the esbuild SERVICE's Go heap (gap-suite-oom-lane-scaled-ladder-floor-32-no-lower-rung) ──
-// `bundleEntries` runs every `build()` through ONE long-lived esbuild child process (the JS API's
-// service binary). Go's GC has no ceiling by default (it targets ~2x live heap), so a service that
-// stays alive across 115+ builds can balloon far past what any single build needs.
-//
-// MEASURED 2026-10-24 by the suite's per-second cgroup sampler (`.quay/hogwatch.log`): a single
-// esbuild service reached `rss=16221928KB` (16.2 GB), parented by a test's
-// `node … build-plugin-dist.mjs /tmp/shipped-set-stub-…`; a second concurrent invocation carried
-// another 10.6 GB. Two of them at once filled the suite cgroup's declared 32 GiB MemoryMax and the
-// kernel OOM-killed descendants — the reason a 15-lane round still `oomKill=1` while a 126-lane
-// round peaked at only 26 GB (what dies is a child-process accident, not the lane count).
-//
-// `GOMEMLIMIT` is a SOFT limit: past it the Go GC collects harder, it never aborts the build. The
-// value is 35x a healthy build's measured peak RSS (~113 MB, see entryBundleWidth), so it does not
-// bind a normal build — it only stops a runaway service from taking the whole suite down. An
-// explicit caller value wins (env is the override; this is the default).
-if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "4GiB";
+// ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
+// MEASURED 2026-12-04: a service carrying GOMEMLIMIT=4GiB reached 29,169,076 kB RSS in 24 seconds
+// and was OOM-killed (pid 946894; dmesg anon-rss=33134192kB). AC6's clean 136-entry A/B measured a
+// 3.52GiB RSS peak under the 4GiB hint; the 1GiB hint reduced that workload's peak to 1.48GiB, but
+// neither value is a hard limit. All direct builds now use MemoryMax/MemorySwapMax and all imported
+// build APIs share a host lock; this prevents concurrent esbuild services multiplying their peaks.
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "1GiB";
 
 // Load-bearing banner (identical rationale to Core's build-dist.mjs): yaml's CJS-interop shim
 // performs a dynamic require() that an ESM esbuild bundle cannot satisfy without a real `require`
@@ -745,7 +736,7 @@ function entryBundleWidth(entryCount) {
  * @returns {Promise<string[]>} the written outfiles, in `entries` order, entries whose source is
  *   absent omitted (the pre-existing contract).
  */
-export async function bundleEntries(pluginRoot, entries, opts = {}) {
+export async function bundleEntriesUnlocked(pluginRoot, entries, opts = {}) {
   const jobs = [];
   for (const rel of entries) {
     const entryAbs = path.resolve(pluginRoot, rel);
@@ -757,33 +748,54 @@ export async function bundleEntries(pluginRoot, entries, opts = {}) {
     jobs.push({ entryAbs, outfile });
   }
   const outfiles = new Array(jobs.length);
-  const requested = opts.concurrency ?? entryBundleWidth(jobs.length);
+  // One esbuild service retained across 152 heterogeneous entries accumulated >20GiB RSS in the
+  // packaged-closure test. The 4GiB cgroup is the hard ceiling; recycle after bounded batches, with
+  // parallelism derived from the hard budget (2 GiB per simultaneous entry). Tests may pin both
+  // concurrency and recycleEvery for deterministic arms.
+  const recycleEvery = opts.recycleService ? 1 : (opts.recycleEvery ?? (opts.concurrency === undefined ? 16 : 0));
+  const requested = opts.concurrency ?? (recycleEvery > 0 ? buildConcurrency() : entryBundleWidth(jobs.length));
   const width = Math.max(1, Math.min(requested, jobs.length));
-  let cursor = 0;
-  await Promise.all(
-    Array.from({ length: width }, async () => {
-      // The claim is a synchronous read-and-increment on a single-threaded runtime, so two workers
-      // can never take the same index; `await` only ever happens with the index already owned.
-      while (true) {
-        const i = cursor++;
-        if (i >= jobs.length) return;
-        const { entryAbs, outfile } = jobs[i];
-        await esbuild.build({
-          entryPoints: [entryAbs],
-          bundle: true,
-          platform: "node",
-          format: "esm",
-          outfile,
-          loader: { ".json": "json" },
-          banner: { js: REQUIRE_BANNER },
-          plugins: [coreSrcAliasPlugin()],
-          logLevel: "silent",
-        });
-        outfiles[i] = outfile;
-      }
-    }),
-  );
+  const batchSize = recycleEvery > 0 ? recycleEvery : Math.max(1, jobs.length);
+  for (let batchStart = 0; batchStart < jobs.length; batchStart += batchSize) {
+    const batchEnd = Math.min(jobs.length, batchStart + batchSize);
+    let cursor = batchStart;
+    await Promise.all(
+      Array.from({ length: Math.min(width, batchEnd - batchStart) }, async () => {
+        while (true) {
+          const i = cursor++;
+          if (i >= batchEnd) return;
+          const { entryAbs, outfile } = jobs[i];
+          await esbuild.build({
+            entryPoints: [entryAbs],
+            bundle: true,
+            platform: "node",
+            format: "esm",
+            outfile,
+            loader: { ".json": "json" },
+            banner: { js: REQUIRE_BANNER },
+            plugins: [coreSrcAliasPlugin()],
+            logLevel: "silent",
+          });
+          outfiles[i] = outfile;
+        }
+      }),
+    );
+    if (recycleEvery > 0) esbuild.stop();
+  }
   return outfiles;
+}
+
+export async function bundleEntries(pluginRoot, entries, opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return bundleEntriesUnlocked(pluginRoot, entries, opts);
+  const rootDir = path.resolve(pkgDir, "../.."), absolutePluginRoot = path.resolve(pluginRoot);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "bundleEntriesUnlocked",
+    args: [absolutePluginRoot, entries, opts],
+    rootDir,
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded plugin bundle failed (exit=${bounded.exitCode})`);
+  return bounded.result;
 }
 
 /**
@@ -1544,6 +1556,10 @@ if (invokedAsScript) {
   const verifyClosureDir = args.includes("--verify-closure-dir");
   const positional = args.filter((a) => !a.startsWith("--"));
   const pluginRoot = positional[0] ? path.resolve(positional[0]) : DEFAULT_PLUGIN_ROOT;
+  if (!rewrite && !verifyClosure && !verifyClosureDir) {
+    const boundedStatus = runBoundedBuild({ scriptPath: fileURLToPath(import.meta.url), args, rootDir: path.resolve(pkgDir, "../..") });
+    if (boundedStatus !== null) process.exit(boundedStatus);
+  }
   (async () => {
     if (rewrite) {
       await rewriteInvokers(pluginRoot);
