@@ -133,6 +133,8 @@ AC-350 在 goal-driver 下一轮由 fail 翻 **pass**（读 `.quay/goal-round.js
 - 门（AC8）：`task-schema-check` exit 0（N/A legacy）；`test.sh --for-task … --allow-thin` exit 0。
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 (files=643 edges=1856 valueEdges=1692 typeEdges=164; baseline not raised)
 
+- DoD 读数（`.quay/goal-round.jsonl`）：round 4 `ts=2026-12-04T17:40:20.555Z`、`headSha=48333ac9…` 的 `frozenFailing.failing` 已**不含** AC-350（round 3 `ts=17:23:24.359Z` 的同一列表含 AC-350、判定 `violated`）⇒ 该轮起 AC-350 不再失败。对应的显式 verdict 见 `.quay/gate-events.jsonl`：`2026-12-04T17:10:42.913Z` fail（ENOENT `serve-sessions.ts`）⇒ `2026-12-04T17:28:33.856Z` pass（`acceptance passed (exit 0)`）。
+
 ## Touches
 
 - goals/AC-350-结构与范围护栏-core-root-对-cli-的-import-归零且不新增-core-root-fan-in-边-d.md
