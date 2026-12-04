@@ -10,6 +10,9 @@ parent: null
 children: []
 extra:
   schema: execution
+  acceptance: "node --test packages/quay/test/build-dist.test.mjs && node --test
+    --test-name-pattern='AC1/AC2: plugin bundle API|AC4 negative control:
+    MemoryMax' packages/quay/test/build-plugin-dist.test.mjs"
 ---
 **type:** execution
 
