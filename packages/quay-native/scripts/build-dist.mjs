@@ -29,6 +29,18 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
+// ── Bound the esbuild SERVICE's Go heap — same defect class and reading as the Core build ──
+// esbuild's JS API keeps ONE long-lived service child across every `build()`; Go's GC has no ceiling
+// by default, so the service grows past what any single build needs. MEASURED 2026-12-04 (`dmesg`,
+// the quay anchor's cgroup): single services at 15–26 GB anon-rss, 17 OOM kills in 15 minutes, one
+// worker `claude` process killed with them.
+//
+// `GOMEMLIMIT` is SOFT — past it the Go GC collects harder, it never aborts the build. 4GiB is 35x a
+// healthy build's measured peak RSS, so it does not bind a normal build. An explicit caller value
+// wins. ⛔ The sibling builds (`packages/quay/scripts/build-{dist,plugin-dist}.mjs`) carry the same
+// default; this file was the third member of the family and the one left out (硬规则 5b).
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "4GiB";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 
