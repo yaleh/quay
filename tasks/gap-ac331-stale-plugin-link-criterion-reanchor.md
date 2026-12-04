@@ -21,6 +21,8 @@ goal_ac: AC-331
 
 <!-- dedup-ref --> 去重：`grep -rln 'AC-331' tasks/` 只命中 4 个 done 任务（AC-329/330/332/333 的兄弟任务 + 上述 2026-10-07 完成的任务），无 todo/ready/needs-human 任务声称 AC-331；本任务不与它们合并（它们已落地，且本任务的操作对象是 AC 记录本身，不是 init 代码）。
 
+逐字消费者预检（2026-12-05 立案时实测）：`grep -rln 'goals/AC-331\|AC-331-' packages/*/test plugin/test` 命中 0；13 处 `AC-331` 命中全是注释提及，没有任何测试逐字提取这条 criterion 去跑（`goal-criterion-text-is-a-full-shell-command` 那类载体不在这里）。所以改判据本身不会让 develop 套件变红。
+
 ## AC
 
 - [ ] AC1（判据等强度重锚）：`node packages/quay/bin/quay.js goal show AC-331 --json | jq -r .criterion` 的新文本保留原判据的**每一个**子句（闭集 5 文件 + `tasks/`/`goals/` 目录 + `.gitignore` 覆盖 `.quay` + `enabledPlugins` + `test_command` + `repo_root` + `quay config validate` + init 退出 0），仅把 `test -L "$T/.quay/plugin"` 子句替换为断言「全新安装后 `.quay/plugin` 不存在且不是符号链接」，并在 criterion 内以注释点名 2026-10-25 人裁定；贴改前/改后完整 criterion 与逐子句核对表。
@@ -30,6 +32,7 @@ goal_ac: AC-331
 - [ ] AC5（账尾翻绿）：`node packages/quay/bin/quay.js goal gate AC-331 --json` 在新判据上跑一次，随后 `goal show AC-331 --json | jq -r .evidence.verdict` 为 `pass` 且时间戳晚于本次改判据时刻；贴 gate 输出与 evidence 读数。
 - [ ] AC6（负控制，证明新子句能取假）：在 AC4 的临时仓库里手工 `ln -s /tmp "$T/.quay/plugin"` 后单独重跑新链接子句，必须**失败**而非通过；贴该失败输出。若符号链接存在时子句仍通过，说明新判据是空转的（硬规则 4c）。
 - [ ] AC7（兜底路径必须显式）：若 `quay goal write AC-331 --criterion …` 对 achieved AC 被机制拒绝（贴拒绝输出），则改为 `--status superseded` 并在 `--origin` 写明「AC-331 的整体保证仍是我方意图且为真，唯有 plugin-link 子句被 2026-10-25 人裁定反转；因记录不可改判据而整条 supersede 并引用本任务」，贴 `goal show` 最终 status。⛔ 不得静默二选一：必须贴实际走的是哪条路径。
+- [ ] AC8（改判据后的消费者复核）：重跑 `grep -rln 'goals/AC-331\|AC-331-' packages/*/test plugin/test` 并贴命中（立案实测 0）；若执行时非 0，逐条跑这些测试文件，贴改前/改后读数，出现新红就修或改判据而不是放着。
 
 ## DoD
 
