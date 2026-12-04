@@ -78,6 +78,13 @@ test("AC: 注入 sleep 的假 gap-filer ⇒ goal-ring 不等它退出即完成�
 
     assert.equal(code, 0, "一轮跑完（exit 0）");
 
+    // ── 先断言**核心主张**（本轮没等它），再断言读数形状：改回 spawnSync 时第一条就红。──────
+    // (a) 墙钟：远小于睡眠时长。
+    assert.ok(roundDoneAt - t0 < ROUND_MAX_MS, `本轮 ${roundDoneAt - t0}ms 必须 < ${ROUND_MAX_MS}ms（假 gap-filer 要睡 ${FAKE_SLEEP_SECS}s）`);
+    // (c) 同进程 setTimeout 在远小于睡眠时长的窗口内触发（事件循环没有被按住）。
+    assert.notEqual(timer.firedAt, null, "同进程 setTimeout 已触发（事件循环未被阻塞）");
+    assert.ok(timer.firedAt - t0 < ROUND_MAX_MS, `setTimeout 于 +${timer.firedAt - t0}ms 触发，必须 < ${ROUND_MAX_MS}ms`);
+
     // ── ① 轮记录已经写出（这就是心跳），而假 gap-filer 还在睡 ──────────────────────────────
     assert.ok(fs.existsSync(roundLog), "本轮写出了轮记录");
     const lines = fs.readFileSync(roundLog, "utf8").trim().split("\n").filter(Boolean);
