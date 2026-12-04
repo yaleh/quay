@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-quay-state-path-literals
 title: "semantic-dedup-scan: The same .quay state paths are re-derived per
   module with no shared constant module: 201 distinct `.quay/<path>` literals
   across 295 files, top repeats .quay/c"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
