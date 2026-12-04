@@ -112,3 +112,4 @@ A separate hard-cap negative control used the same real plugin build with `Memor
 - tasks/gap-build-dist-missing-gomemlimit-unbounded-esbuild-service.md
 - packages/quay/scripts/build-memory-scope.mjs (new)
 - packages/quay/test/build-plugin-dist.test.mjs
+- packages/quay/scripts/build-memory-worker.mjs (new)
