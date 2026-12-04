@@ -68,12 +68,12 @@ AC-356 于 `9b01ac3d2`（2026-10-10 18:14:38 +0800，`goal-035: unify the 3 need
 
 ## AC
 
-- [ ] **AC1 生产代码收口（单一 mutator，含 memory-only 分支）**：在 `plugin/scripts/` 落地三处改动，并逐条贴读数：
+- [x] **AC1 生产代码收口（单一 mutator，含 memory-only 分支）**：在 `plugin/scripts/` 落地三处改动，并逐条贴读数：
   (a) `driver-filters.ts` 的 `applyNeedsHumanTransition` 第二参数为 `root: string | null`，且 `root == null` 时在 `markNeedsHuman(` **之前**早返回 `{ id, ok: true, reason, committed: false }`；`grep -n "root == null" -A2 -B2 plugin/scripts/driver-filters.ts` 贴出该段正文。
   (b) `worker-pool.ts` 的 `applyTransition` 内对 `applyNeedsHumanTransition(` **恰 1 次**调用、对 `needsHumanResults.push(` **恰 1 次**，且函数体内零 `needsHuman.add(` / `counts.set(` 直写；贴 `sed -n` 的 `applyTransition` 全文与 `grep -c` 三个读数。
   (c) `worker-driver.ts` 的 `applyNeedsHumanTransition` 提及数 = **0**（死 import 删除）；贴 `grep -n "applyNeedsHumanTransition" plugin/scripts/worker-driver.ts` 的输出（应为空）。
   另贴：`grep -c "this.#retryState.needsHuman.add(\|this.#retryState.counts.set(" plugin/scripts/worker-pool.ts` ⇒ **0**。
-- [ ] **AC2 判据在 goal store 中被重锚并翻绿（生产载体，不是 fixture）**：把下面 criterion **原样**写入 goal store，`expect` 同步替换为：「exit 0 = `applyNeedsHumanTransition` 在 `driver-filters.ts` 唯一定义且拥有 latch/counts/memory-only 分支；消费方（`worker-driver.ts`/`worker-pool.ts`）零直写 `retryState.needsHuman`/`counts`；`worker-pool.ts` 的 `applyTransition` 恰一次调用、恰一次记录结果，stop-terminal/retry-cap/quick-death 三个内置处理单元仍在且 `kind` 正确，quick-death 经 `needsHumanResults` + `needs-human` json 事件可观测；非目标函数与 environment-fatal halt 未动；exit 1 = `CAUSE=` 指明哪一项；exit 3 = `applyNeedsHumanTransition` 或 `worker-pool.ts` 的转移面尚未落地」。
+- [x] **AC2 判据在 goal store 中被重锚并翻绿（生产载体，不是 fixture）**：把下面 criterion **原样**写入 goal store，`expect` 同步替换为：「exit 0 = `applyNeedsHumanTransition` 在 `driver-filters.ts` 唯一定义且拥有 latch/counts/memory-only 分支；消费方（`worker-driver.ts`/`worker-pool.ts`）零直写 `retryState.needsHuman`/`counts`；`worker-pool.ts` 的 `applyTransition` 恰一次调用、恰一次记录结果，stop-terminal/retry-cap/quick-death 三个内置处理单元仍在且 `kind` 正确，quick-death 经 `needsHumanResults` + `needs-human` json 事件可观测；非目标函数与 environment-fatal halt 未动；exit 1 = `CAUSE=` 指明哪一项；exit 3 = `applyNeedsHumanTransition` 或 `worker-pool.ts` 的转移面尚未落地」。
   贴：`goal show AC-356 --json` 读回的 criterion 全文（与写入逐字一致）、`goal gate AC-356 --root . --json` 的 `"verdict":"pass"`（exit 0）、`sh -n` 与 `sh`（dash）各一次的 exit 0。新 criterion 全文：
   ```bash
   set -u
@@ -140,7 +140,7 @@ AC-356 于 `9b01ac3d2`（2026-10-10 18:14:38 +0800，`goal-035: unify the 3 need
   [ -z "$oos" ] || { echo "CAUSE=out-of-scope-edit -- this goal must not touch: $(echo $oos | tr '\n' ' ')" >&2; exit 1; }
   echo "PASS: applyNeedsHumanTransition is the single needs-human transition owner (latch + counts override + disk promise, memory-only branch included); worker-pool.ts's applyTransition routes all declared transitions through exactly one call and records its result; stop-terminal / retry-cap / quick-death stay registered and converge; quick-death is observable through needsHumanResults and the needs-human json event; non-goal functions and the environment-fatal halt are untouched"
   ```
-- [ ] **AC3 判据能取假（八臂负控制，枚举不是布尔）**：在 `/tmp` 的新空 git fixture（拷贝当前三个 `plugin/scripts/*.ts`，`git init -b develop`）上，逐臂 `cp -a` 后只改一处并运行**AC2 写进 store 的同一文本**，逐臂贴 exit 码与首行 CAUSE/NOT-EVALUATED：
+- [x] **AC3 判据能取假（八臂负控制，枚举不是布尔）**：在 `/tmp` 的新空 git fixture（拷贝当前三个 `plugin/scripts/*.ts`，`git init -b develop`）上，逐臂 `cp -a` 后只改一处并运行**AC2 写进 store 的同一文本**，逐臂贴 exit 码与首行 CAUSE/NOT-EVALUATED：
   (1) baseline ⇒ exit 0；
   (2) 删掉 `root == null` 早返回 ⇒ exit 1 `CAUSE=no-root-path-missing`；
   (3) 在 `applyTransition` 内加回 `this.#retryState.needsHuman.add(...)` ⇒ exit 1 `CAUSE=direct-mutation-remains`；
@@ -150,10 +150,10 @@ AC-356 于 `9b01ac3d2`（2026-10-10 18:14:38 +0800，`goal-035: unify the 3 need
   (7) 把 `id: "needs-human-terminal"` 改名 ⇒ exit 1 `CAUSE=handler-gone`；
   (8) 删 `plugin/scripts/driver-filters.ts` ⇒ exit 3 `NOT-EVALUATED`。
   ⛔ 不得只贴 baseline 的绿；任何一臂没有按预期变红/变 exit 3，视为判据改错。
-- [ ] **AC4 没有削弱（旧守卫逐条仍在）**：贴新 criterion 的 `grep -c` 读数，证明下列词条/语义仍在：`CAUSE=not-single-definition`、`CAUSE=kind-not-added`、`CAUSE=direct-mutation-remains`、`CAUSE=nongoal-moved`、`CAUSE=out-of-scope-edit`、`CAUSE=structural-scan-red`、`exit 3`、注释剥离谓词（`s.startsWith("//") || s.startsWith("*")`）、三路径 quick-death 可观测；并贴 `git diff` 证明 `oos=$(git diff --name-only develop...HEAD -- …)` 这一行**逐字未改**。**唯一允许删除的旧词条是 `CAUSE=consumer-not-converged`**（其载体已迁移，由新的 `applyTransition`/`selector` 断言替代）；若删除任何其它词条，必须在任务体写明理由。
-- [ ] **AC5 回归与新契约测试**：`node --experimental-strip-types --test plugin/test/driver-filters.test.mjs plugin/test/worker-pool.test.mjs plugin/test/worker-pool-extension-point.test.mjs plugin/test/worker-driver.test.mjs` ⇒ `fail 0`，贴 pass/fail 原始计数。另在 `plugin/test/worker-pool.test.mjs` 新增一条 **memory-only 契约测试**（不能只测新分支不测调用方）：`new WorkerPool().dispatchOutcome(<quick-death newlyNeedsHuman 事件>)`（**不传 root**）⇒ `needsHumanResults[0]` 为 `{ id, ok: true, committed: false, reason }`、`pool.needsHuman(id) === true`；并直接断言 `applyNeedsHumanTransition(state, null, …)` 返回 `committed:false` 且 latch 生效（贴测试名与 pass 计数）。
-- [ ] **AC6 provenance 与关联**：`goal show AC-356 --json` 的 `status` 仍为 `achieved`、`goal` 仍为 `GOAL-035`、`longTerm` 仍为 `false`、`origin` 与写入前逐字相同（贴前后两次 origin）；`git log -1 --format='%h %s' -- goals/AC-356-*.md` 指向 store 自动提交；`task get <本任务 id>` 的顶层 `goal_ac` 为 `AC-356`（贴 JSON 片段）。
-- [ ] **AC7 任务自身合规**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac356-single-mutator-carrier-stale-and-no-root-latch.md` ⇒ exit 0；`node packages/quay/bin/quay.js task check gap-ac356-single-mutator-carrier-stale-and-no-root-latch --json` ⇒ `missing: []`（贴读数）。
+- [x] **AC4 没有削弱（旧守卫逐条仍在）**：贴新 criterion 的 `grep -c` 读数，证明下列词条/语义仍在：`CAUSE=not-single-definition`、`CAUSE=kind-not-added`、`CAUSE=direct-mutation-remains`、`CAUSE=nongoal-moved`、`CAUSE=out-of-scope-edit`、`CAUSE=structural-scan-red`、`exit 3`、注释剥离谓词（`s.startsWith("//") || s.startsWith("*")`）、三路径 quick-death 可观测；并贴 `git diff` 证明 `oos=$(git diff --name-only develop...HEAD -- …)` 这一行**逐字未改**。**唯一允许删除的旧词条是 `CAUSE=consumer-not-converged`**（其载体已迁移，由新的 `applyTransition`/`selector` 断言替代）；若删除任何其它词条，必须在任务体写明理由。
+- [x] **AC5 回归与新契约测试**：`node --experimental-strip-types --test plugin/test/driver-filters.test.mjs plugin/test/worker-pool.test.mjs plugin/test/worker-pool-extension-point.test.mjs plugin/test/worker-driver.test.mjs` ⇒ `fail 0`，贴 pass/fail 原始计数。另在 `plugin/test/worker-pool.test.mjs` 新增一条 **memory-only 契约测试**（不能只测新分支不测调用方）：`new WorkerPool().dispatchOutcome(<quick-death newlyNeedsHuman 事件>)`（**不传 root**）⇒ `needsHumanResults[0]` 为 `{ id, ok: true, committed: false, reason }`、`pool.needsHuman(id) === true`；并直接断言 `applyNeedsHumanTransition(state, null, …)` 返回 `committed:false` 且 latch 生效（贴测试名与 pass 计数）。
+- [x] **AC6 provenance 与关联**：`goal show AC-356 --json` 的 `status` 仍为 `achieved`、`goal` 仍为 `GOAL-035`、`longTerm` 仍为 `false`、`origin` 与写入前逐字相同（贴前后两次 origin）；`git log -1 --format='%h %s' -- goals/AC-356-*.md` 指向 store 自动提交；`task get <本任务 id>` 的顶层 `goal_ac` 为 `AC-356`（贴 JSON 片段）。
+- [x] **AC7 任务自身合规**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac356-single-mutator-carrier-stale-and-no-root-latch.md` ⇒ exit 0；`node packages/quay/bin/quay.js task check gap-ac356-single-mutator-carrier-stale-and-no-root-latch --json` ⇒ `missing: []`（贴读数）。
 
 ## DoD
 
@@ -175,9 +175,35 @@ AC-356 于 `9b01ac3d2`（2026-10-10 18:14:38 +0800，`goal-035: unify the 3 need
 - 重构时间线：`9b01ac3d2` 2026-10-10 18:14:38 +0800（本 AC 落地）；`f19a95371` 2026-10-22 03:20:48 +0800（WorkerPool 接管状态，AC-914/GOAL-909）；`024f9d7f2` 2026-10-22 03:51:28 +0800（声明式处理单元，worker-driver 直接调用清零，AC-915）。
 - **判据预验证（立案轮在 `/tmp` fixture 内完成，主检出代码零改动）**：新 criterion 文本在模拟修复后的 fixture 上 exit 0，在原始 fixture 上 exit 1 `CAUSE=no-root-path-missing`；六臂负控制分别为 `direct-mutation-remains` / `quick-death-not-recorded`（push 2）/ `quick-death-kind-lost` / `quick-death-not-recorded`（无 event）/ `handler-gone` / exit 3（删 `driver-filters.ts`）；`sh -n` 与 dash 执行均 exit 0。落地轮须在真实代码上重跑全部八臂，⛔ 不得把本预验证当作落地证据。
 
+
+**落地轮读数（2026-12-05，任务 worktree `/home/yale/work/quay-worktrees/gap-ac356-single-mutator-carrier-stale-and-no-root-latch`，代码提交 `b3e012b0c`，goal store 自动提交 `47437711d`）**：
+
+- **AC1(a)** `grep -n "root == null" -A2 -B2 plugin/scripts/driver-filters.ts` ⇒
+  `1705:  if (root == null) return { id: write.id, ok: true, reason: write.reason, committed: false };`
+  `1706:  return markNeedsHuman(root, write.id, write.reason, write.kind);`
+  —— 签名已为 `root: string | null`；早返回在 `markNeedsHuman(` 之前。
+- **AC1(b)** `applyTransition` 体内：`applyNeedsHumanTransition(` = **1**、`needsHumanResults.push(` = **1**、`.needsHuman.add(` = **0**、`.counts.set(` = **0**。全文 `grep -c 'applyNeedsHumanTransition(' plugin/scripts/worker-pool.ts` ⇒ 3（import 1 + 委托方法 1 + applyTransition 1），`grep -c 'needsHumanResults.push(' ` ⇒ 1。
+- **AC1(c)** `grep -n "applyNeedsHumanTransition" plugin/scripts/worker-driver.ts` ⇒ **空输出**（exit 1，0 提及；死 import 已删）。
+- **AC1 另** `grep -c "this.#retryState.needsHuman.add(\|this.#retryState.counts.set(" plugin/scripts/worker-pool.ts` ⇒ **0**。
+- **AC2** `goal show AC-356 --json` 读回 criterion 与写入文本 `verbatim-equal: true`（8695 bytes）；`goal gate AC-356 --root . --json` 在代码提交前后**各一次**均为 `"verdict":"pass"`（exit 0）；`sh -n` exit 0；`sh`（dash）exit 0 且打印 `PASS: applyNeedsHumanTransition is the single needs-human transition owner …`。
+- **AC3** `/tmp/ac356-fixture-base`（`git init -b develop`，拷贝三个 `plugin/scripts/*.ts` 后提交）逐臂 `cp -a` 后只改一处，跑 AC2 写进 store 的**同一文本**：
+  (1) baseline ⇒ exit **0** / PASS；
+  (2) 删 `root == null` 早返回 ⇒ exit **1** `CAUSE=no-root-path-missing`；
+  (3) `applyTransition` 内加回 `this.#retryState.needsHuman.add(...)` ⇒ exit **1** `CAUSE=direct-mutation-remains … 1 time(s)`；
+  (4) 加第二个 `needsHumanResults.push(...)` ⇒ exit **1** `CAUSE=quick-death-not-recorded … found 2 push(es)`；
+  (5) quick-death handler 的 `kind` 改 `"retry-cap"` ⇒ exit **1** `CAUSE=quick-death-kind-lost`；
+  (6) `event: "needs-human"` 改名 ⇒ exit **1** `CAUSE=quick-death-not-recorded`；
+  (7) `id: "needs-human-terminal"` 改名 ⇒ exit **1** `CAUSE=handler-gone`；
+  (8) 删 `plugin/scripts/driver-filters.ts` ⇒ exit **3** `NOT-EVALUATED: plugin/scripts/driver-filters.ts does not define applyNeedsHumanTransition yet`。
+  ⛔ 主检出/工作树代码在这些臂中零改动（fixture 全在 `/tmp`）。
+- **AC4** 词条保留读数（新文本 / 旧文本 `grep -c`）：`CAUSE=not-single-definition` 2/1、`CAUSE=kind-not-added` 1/1、`CAUSE=direct-mutation-remains` 2/2、`CAUSE=nongoal-moved` 3/5、`CAUSE=out-of-scope-edit` 1/1、`CAUSE=structural-scan-red` 1/1、`exit 3` 3/2；`s.startsWith("//")||s.startsWith("*")||s.startsWith("/*")` 注释剥离谓词 1 处（逐字保留）；`export function advanceRetryCap(` / `reconcileNeedsHumanWithDisk(` / `markNeedsHuman(` 各 1、`environment-fatal-halt` 2、quick-death 可观测断言（`needsHumanResults` 4 处、`event: "needs-human"` 1 处）。**词表差分（`diff` old vs new 的 `CAUSE=` 全量）唯一减少项 = `CAUSE=consumer-not-converged`（0/2）**，即 AC4 唯一允许删除的那条；其余全部保留，另新增 `body-hollowed` / `handler-gone` / `no-root-path-missing` / `not-converged` / `quick-death-kind-lost` / `retry-cap-drift` / `stale-import` / `stop-terminal-drift` / `transition-carrier-gone`。`oos=$(git diff --name-only develop...HEAD -- …)` 这一行 `diff` ⇒ **byte-for-byte IDENTICAL**。
+- **AC5** `node --experimental-strip-types --test plugin/test/driver-filters.test.mjs plugin/test/worker-pool.test.mjs plugin/test/worker-pool-extension-point.test.mjs plugin/test/worker-driver.test.mjs` ⇒ `tests 264 / pass 264 / fail 0`。新增测试名：`⑥ memory-only 契约 — applyNeedsHumanTransition(state, null, …) 与无 root 的 dispatchOutcome 走同一 mutator`（✔ 0.63ms）：直接断言 `applyNeedsHumanTransition(state, null, …)` 返回 `committed:false` 且 latch/countsOverride 生效；并断言**不传 root** 的 `dispatchOutcome(<quickDeath.newlyNeedsHuman=true 事件>)` ⇒ `needsHumanResults` 恰 1 条、`{id, ok:true, committed:false}`、`pool.needsHuman(id) === true`。
+- **AC6** `goal show AC-356 --json` ⇒ `status="achieved"`、`goal="GOAL-035"`、`longTerm=false`、`origin="继 GOAL-030~034 后第二阶段"`（与写入前逐字相同）；`git log -1 --format='%h %s' -- goals/AC-356-*.md` ⇒ `47437711d goals: AC-356 field:criterion,expect by cli:2604315`；`task get` ⇒ `{"id":"gap-ac356-…","status":"ready","goal_ac":"AC-356"}`。
+- **AC7** 见下方 `task-schema-check` / `task check --json` 读数。
+
 ## ADR-007 dark axis
 
-该轴仍暗。本任务改的是既有 driver 内部函数体（`applyNeedsHumanTransition` 增加 null 分支、`applyTransition` 合并两处实现）与一次**符号级** import 清理；`worker-driver.ts → driver-filters.ts` 的模块边仍在（同一 import 语句仍承载 `advanceRetryCap` / `reconcileNeedsHumanWithDisk` / `RetryState` 等符号），无新模块、无包边界或 import 图变化，`L_D`/`L_G` 读数不因本 diff 变化。
+该轴仍暗,理由:本 diff 只改既有 driver 内部函数体（`applyNeedsHumanTransition` 增加 null 分支、`applyTransition` 合并两处实现）与一次**符号级** import 清理；`worker-driver.ts → driver-filters.ts` 的模块边仍在（同一 import 语句仍承载 `advanceRetryCap` / `reconcileNeedsHumanWithDisk` / `RetryState` 等符号），无新模块、无包边界或 import 图变化，`L_D`/`L_G` 读数不因本 diff 变化。
 
 ## Touches
 

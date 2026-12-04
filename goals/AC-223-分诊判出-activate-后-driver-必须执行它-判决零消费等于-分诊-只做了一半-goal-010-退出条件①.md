@@ -6,7 +6,7 @@ kind: criterion
 goal: GOAL-010
 criterion: node --no-warnings --experimental-strip-types --test
   plugin/test/goal-triage-activate-executed.test.mjs && node --no-warnings
-  --experimental-strip-types packages/quay/src/goal-store.ts list | python3 -c
+  --experimental-strip-types packages/quay/src/core/goal-store.ts list | python3 -c
   'import json,sys; d=json.load(sys.stdin); n=sum(1 for r in d for e in
   (r.get("statusLog") or []) if str(e.get("to"))=="active" and
   str(e.get("actor","")).startswith("goal-driver"));
@@ -63,7 +63,7 @@ origin: >-
 
   - 风险 B「激活人刻意留 draft 的 AC」⇒ AC-215 posture（achieved）。
 
-  - 风险 C「激活判据不可评估的 AC」⇒ `packages/quay/src/goal-store.ts:762/771` 的激活前置闸，逐字
+  - 风险 C「激活判据不可评估的 AC」⇒ `packages/quay/src/core/goal-store.ts:985/1102` 的激活前置闸，逐字
   `cannot activate ${id}: criterion not-evaluated (…) — pass --force to
   override`；driver 走 `writeGoalStatus → goal-store write`，**会被同一道闸挡住**。
 

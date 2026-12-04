@@ -157,3 +157,10 @@ finished: release/hotfix-0301-reanchor-2463269        # exit 0
 - `plugin/test/publish-dist-branch.test.mjs`
 - `plugin/test/publish-dist-branch-closure-gate.test.mjs`
 - `tasks/gap-ac271-dist-publish-scratch-branch-outlives-its-build.md`
+
+## Blocker
+
+**2026-12-04T15:50:26.243Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: checker-mechanical-spine-check — 142 checker(s), 0 violation(s), 0 exempted
+- run_id：wk-prod-anchor
