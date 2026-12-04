@@ -46,6 +46,7 @@ import http from "node:http";
 import net from "node:net";
 
 import { buildDist } from "../scripts/build-dist.mjs";
+import { buildScopeSlotCount } from "../scripts/build-memory-scope.mjs";
 import { makeTmpDir } from "../../../plugin/test/helpers/tmp-workspace.mjs";
 import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 import { codeOnlyText } from "../../../plugin/scripts/source-text-lib.ts";
@@ -137,6 +138,21 @@ test("AC1/AC2: Core and native build entries use hard bounds; mutations name the
   assert.match(scopeCode, /MemorySwapMax=0/, "the scope helper must prevent build RSS spilling into unlimited swap");
   assert.doesNotMatch(codeOnlyText("// MemoryMax=${memoryMax}; MemorySwapMax=0"), /MemoryMax=|MemorySwapMax=/,
     "comment-only hard-limit names are inert");
+});
+
+test("build scope slots honor parent cgroup and available host memory ceilings", () => {
+  const gib = 1024 ** 3;
+  const common = {
+    memoryMax: "4G",
+    totalMemoryBytes: 128 * gib,
+    availableMemoryBytes: 100 * gib,
+  };
+  assert.equal(buildScopeSlotCount({ ...common, parentMemoryMaxBytes: 32 * gib }), 7,
+    "seven 4G scopes fit under a 32G parent, leaving one scope of headroom");
+  assert.equal(buildScopeSlotCount({ ...common, parentMemoryMaxBytes: 8 * gib }), 1,
+    "a small suite cgroup bounds builds even on a large host");
+  assert.equal(buildScopeSlotCount({ ...common, availableMemoryBytes: 8 * gib, parentMemoryMaxBytes: null }), 1,
+    "available host memory is a second cap when no finite parent ceiling is present");
 });
 
 test("AC5: every build sibling records the GOMEMLIMIT falsification and disclaims a hard bound", () => {

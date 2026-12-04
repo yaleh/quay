@@ -24,7 +24,7 @@
 //
 // Run: node --test packages/quay/test/build-plugin-dist.test.mjs
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
@@ -62,6 +62,11 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 
 function tmp(prefix = "build-plugin-dist-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+process.env.QUAY_BUILD_TIMING = "1";
+function testTiming(test, phase, startedAt, fields = {}) {
+  console.error(`[quay-test-timing] ${JSON.stringify({ test, phase, ts: Date.now(), startedAt, ...fields })}`);
 }
 
 test("AC1/AC2: plugin bundle API and CLI require a hard memory scope; comments are inert", () => {
@@ -1031,19 +1036,48 @@ test("AC1 — the reference closure on the REAL plugin root derives + requires d
 // Staging mirrors package.sh: raw .ts sources → bundled dist/<name>.js, node_modules resolvable (the
 // staged copy lives outside the repo, so link the repo's), and the kernel run FROM its dist form —
 // which is what makes the defect reachable at all (a dev-tree run resolves the raw .ts sibling).
-// The returned stage is the caller's to rmSync (each call site cleans it in a finally).
+// The shared stage stays alive through both controls and is removed by the file-level after hook.
 async function buildStagedClosure(prefix) {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  for (const d of ["scripts", "gate-scripts"]) {
-    const src = path.join(PLUGIN_ROOT, d);
-    if (!fs.existsSync(src)) continue;
-    fs.cpSync(src, path.join(stage, d), { recursive: true, filter: (p) => !/(^|\/)dist(\/|$)/.test(p) });
+  try {
+    const copyStartedAt = Date.now();
+    testTiming(prefix, "stage-copy-start", copyStartedAt);
+    for (const d of ["scripts", "gate-scripts"]) {
+      const src = path.join(PLUGIN_ROOT, d);
+      if (!fs.existsSync(src)) continue;
+      fs.cpSync(src, path.join(stage, d), { recursive: true, filter: (p) => !/(^|\/)dist(\/|$)/.test(p) });
+    }
+    fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(stage, "node_modules"), "dir");
+    testTiming(prefix, "stage-copy-end", copyStartedAt);
+
+    const deriveStartedAt = Date.now();
+    const { scripts } = deriveEntries(stage);
+    testTiming(prefix, "derive-end", deriveStartedAt, { derivedScriptCount: scripts.length });
+    const required = ["scripts/driver-runtime.ts", "scripts/driver-anchor.ts"];
+    for (const entry of required) assert.ok(scripts.includes(entry), `the packaged driver path must derive ${entry}`);
+
+    // These two bundles are the complete runtime path under test; bundling every unrelated plugin entry
+    // here repeated the full package build in both the positive and negative control.
+    const bundleStartedAt = Date.now();
+    testTiming(prefix, "bundle-start", bundleStartedAt, { entries: required });
+    await bundleEntries(stage, required, { nodePaths: [path.join(REPO_ROOT, "node_modules")] });
+    testTiming(prefix, "bundle-end", bundleStartedAt, { entries: required });
+    return stage;
+  } catch (error) {
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw error;
   }
-  fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(stage, "node_modules"), "dir");
-  const { scripts, gateScripts } = deriveEntries(stage);
-  await bundleEntries(stage, [...scripts, ...gateScripts]);
-  return stage;
 }
+
+let packagedDriverClosurePromise;
+function packagedDriverClosure() {
+  packagedDriverClosurePromise ??= buildStagedClosure("dist-closure-driver-");
+  return packagedDriverClosurePromise;
+}
+after(async () => {
+  const stage = await packagedDriverClosurePromise?.catch(() => null);
+  if (stage) fs.rmSync(stage, { recursive: true, force: true });
+});
 
 /** A workspace whose ONLY driver kind is a fake promotion driver (the same seam driver-anchor.test.mjs
  *  uses): the loop writes the kind's `pidSelf` readiness marker and then idles, so `driver start`'s
@@ -1073,8 +1107,10 @@ function fakePromotionWorkspace() {
   return ws;
 }
 
-function startDriver(distDir, ws) {
-  return spawnSync(process.execPath, ["--no-warnings", path.join(distDir, "driver-runtime.js"),
+function startDriver(distDir, ws, arm) {
+  const startedAt = Date.now();
+  testTiming(arm, "driver-start", startedAt);
+  const result = spawnSync(process.execPath, ["--no-warnings", path.join(distDir, "driver-runtime.js"),
     "start", "--kind", "promotion", "--root", ws, "--confirm-timeout", "20"], {
     encoding: "utf8",
     timeout: 180_000,
@@ -1083,6 +1119,8 @@ function startDriver(distDir, ws) {
     // the anchor's bounded shutdown deterministic.
     env: { ...process.env, QUAY_PLUGIN_ROOT: path.join(ws, "plugin"), QUAY_ANCHOR_SHUTDOWN_GRACE_MS: "3000" },
   });
+  testTiming(arm, "driver-exit", startedAt, { status: result.status, error: result.error?.code ?? null });
+  return result;
 }
 
 /** The anchor runs DETACHED (production requirement: it outlives the CLI). Kill it by its own pid
@@ -1095,14 +1133,14 @@ function killAnchor(ws) {
 }
 
 test("AC5 — the packaged dist closure STARTS A DRIVER for real (driver-runtime.js from dist, rc=0, host=anchor)", async () => {
-  const stage = await buildStagedClosure("dist-closure-stage-");
+  const stage = await packagedDriverClosure();
   const ws = fakePromotionWorkspace();
   try {
     const dist = path.join(stage, "scripts", "dist");
     // The artifact carries the bundle at all — the entry the closure used to miss.
     assert.ok(fs.existsSync(path.join(dist, "driver-anchor.js")),
       `the built closure must carry dist/driver-anchor.js (got: ${fs.readdirSync(dist).filter((f) => /anchor/.test(f)).join(", ") || "no anchor bundle"})`);
-    const r = startDriver(dist, ws);
+    const r = startDriver(dist, ws, "driver-positive");
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
     assert.doesNotMatch(out, /cannot spawn driver anchor/,
       `the packaged kernel must find its anchor sibling; got:\n${out}`);
@@ -1112,17 +1150,16 @@ test("AC5 — the packaged dist closure STARTS A DRIVER for real (driver-runtime
   } finally {
     killAnchor(ws);
     fs.rmSync(ws, { recursive: true, force: true });
-    fs.rmSync(stage, { recursive: true, force: true });
   }
 });
 
 test("AC5 — negative control: the SAME packaged artifact minus dist/driver-anchor.js reproduces the production failure (rc=1 + the exact error)", async () => {
-  const stage = await buildStagedClosure("dist-closure-noanchor-");
+  const stage = await packagedDriverClosure();
   const ws = fakePromotionWorkspace();
   try {
     const dist = path.join(stage, "scripts", "dist");
     fs.rmSync(path.join(dist, "driver-anchor.js"));
-    const r = startDriver(dist, ws);
+    const r = startDriver(dist, ws, "driver-negative");
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
     assert.equal(r.status, 1, `an artifact whose closure dropped the anchor must fail closed. Output:\n${out}`);
     assert.match(out, /driver-anchor module not found next to driver-runtime/,
@@ -1130,7 +1167,6 @@ test("AC5 — negative control: the SAME packaged artifact minus dist/driver-anc
   } finally {
     killAnchor(ws);
     fs.rmSync(ws, { recursive: true, force: true });
-    fs.rmSync(stage, { recursive: true, force: true });
   }
 });
 
