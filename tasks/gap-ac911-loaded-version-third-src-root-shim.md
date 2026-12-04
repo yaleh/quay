@@ -1,0 +1,94 @@
+---
+id: gap-ac911-loaded-version-third-src-root-shim
+title: AC-911 回归：d047b0156 让 loaded-version.ts 成为第 3 个 src 根 FORWARDING shim——删
+  shim、消费方改指 core/、棘轮扩到它 + suite 级真树断言
+status: ready
+labels:
+  - gap
+parent: null
+children: []
+extra:
+  schema: execution
+goal_ac: AC-911
+---
+## Proposal
+
+**机械事实（立案当轮实测，cwd = git 根）**：AC-911 的 shipped criterion 现在读 **3**，不是 2：
+
+```
+$ grep -rln 'FORWARDING re-export' packages/quay/src/*.ts
+packages/quay/src/abi.ts
+packages/quay/src/loaded-version.ts
+packages/quay/src/config.ts
+
+$ n=$(grep -rln 'FORWARDING re-export' packages/quay/src/*.ts | wc -l); if [ "$n" -ne 2 ]; then echo "src-root shim count is $n (want 2: abi.ts + config.ts)" >&2; exit 1; fi
+src-root shim count is 3 (want 2: abi.ts + config.ts)   # exit 1
+```
+
+ledger evidence 记录同一读数：`AC-911` 最新 evidence `verdict: fail`，`reading: "acceptance failed (exit 1) — src-root shim count is 3 (want 2: abi.ts + config.ts)"`（2026-12-04T16:40:41Z）。第 3 个 shim 是 `packages/quay/src/loaded-version.ts`（首行 `// loaded-version.ts — FORWARDING re-export`，正文只有一行 `export * from "./core/loaded-version.ts";`）。
+
+**为什么早先那次修复没守住（它当时并没有做错）**：前一个 claiming 任务 `gap-ac911-src-root-forwarding-shim-deletion`（status: done，`goal_ac: AC-911`，commit `fb1c1a240` 2026-10-21）删掉了 10 个具名 shim；**那一刻** `loaded-version.ts` 仍是 src 根上的**真实现**（不是转发面），所以 AC-911 当时确实读 2。**8 天后** `d047b0156`（2026-10-29，"refactor(init): split init.ts god module into phase modules under src/init/"）把它的实现下沉到 `core/loaded-version.ts`，并在 src 根留下 `FORWARDING re-export` 头 + 一行 `export *`。没有任何守卫拦住它：
+
+- `plugin/scripts/import-graph-check.ts` 的 `RETIRED_SRC_ROOT_SHIMS` 只钉住那 10 条具名路径（:195 注释明说 `abi.ts` / `config.ts` 是**仅有的**两个永久公开 shim），`loaded-version.ts` 不在名单里；
+- AC-911 自己的 criterion 在 GOAL-907 被标 `achieved`（`longTerm:false`）后离开复验域，不再每轮求值 ⇒ 一条**新增**的第 3 个 shim 可以静默存活 5+ 周，直到本轮被重新直接求值。
+
+**机制方向（make the guarantee TRUE again，不 supersede）**：GOAL-907 退出条件 ① 逐字就是「带该头注释的文件恰为 2 个，且逐字是 abi.ts 与 config.ts」；`import-graph-check` 的注释也把这两个定为唯一永久公开面。⇒ 删掉第 3 个转发面、把所有消费方改指 `core/loaded-version.ts`，并把守卫的生效面从「AC 复验域」移到「suite 级真树断言」，使**任何**未来的第三个 header-bearing src 根 shim 都变红（不只这一条）。
+
+**消费方分类（本轮 grep 实测）**：
+
+1. **静态 import（5 处，全部改指 `core/loaded-version.ts`）**：
+   - `packages/quay/src/init.ts:50` — `from "./loaded-version.ts"` → `"./core/loaded-version.ts"`
+   - `packages/quay/src/cli/server.ts:72` — `"../loaded-version.ts"` → `"../core/loaded-version.ts"`
+   - `packages/quay/test/init.test.mjs:38` — `"../src/loaded-version.ts"` → `"../src/core/loaded-version.ts"`
+   - `packages/quay/test/init-install-steps-user-scope.test.mjs:23` — 同上
+   - `plugin/scripts/driver-runtime.ts:633` — `"../../packages/quay/src/loaded-version.ts"` → `"../../packages/quay/src/core/loaded-version.ts"`（`plugin/ → packages/quay/src/core/` 是既有受认可方向：同目录的 `anti-drift-touches-check.ts`、`measure-trend-check.ts` 已直接深引用 core/）
+2. **会因删除而失真的路径字面量（5 处，只改落点、不改论断）**：`plugin/scripts/driver-runtime.ts:615` 与 `:3427`（注释里的 `packages/quay/src/loaded-version.ts`）、`plugin/scripts/resolve-quay-cli.ts:45`（注释，与该文件实现的 tier 规则同源）、`docs/references/external-consumer-cli-location.md:135` 与 `:137`、`plugin/scripts/capability-catalog-declarations.json:879`（`resolve-quay-cli.ts` 的失效前提里点名该路径）。
+3. **不是消费方（不动）**：`tasks/*.md` 历史任务体、`plugin/fixtures/ownership-*/*.arch.json` 与 `docs/analysis/ownership-tool-replay-results.json`（历史 replay 快照，不是 live 路径）、`packages/quay/src/core/fs-path.ts` / `core/server-state.ts` / `systemd-scope.ts` 里不写具体路径的散文引用、`packages/quay/dist/**` 与 `plugin/vendor/**`（未跟踪构建产物）。
+
+**非目标**：`abi.ts` / `config.ts` 不动；`core/loaded-version.ts` 的实现不改；`gate/shared/acceptance-runner.ts` 的转发头在子目录、不在 `src/*.ts` 根判据内，不动；不重建 dist/vendor。
+
+<!-- dedup-ref -->**去重与粒度（机制判定，不是症状关键词）**：全库 `goal_ac: AC-911` 命中 2 条，均为 `done`（`gap-ac911-src-root-forwarding-shim-deletion`、`gap-goal907-add-exit-conditions`）⇒ 按本轮规则不是 in-flight 重复，而是「早先修复未守住」的证据；机制关键词（`FORWARDING re-export` / src 根 shim / loaded-version 转发面）无 open 任务。相关但不同机制：`gap-ac349-forwarding-clause-survived-shim-deletion`（todo，`goal_ac: AC-349`）重锚的是**判据文本**里对已删 10 个转发面的引用，本任务处理**树上真实存在的第 3 个转发面**并扩棘轮，验收独立。`task-granularity-advice.ts --json` 的 `peers` 只有 `gap-anchor-exit-without-trace-result-success` 与 `gap-meta-anchorhosts`（ready，共享 `plugin/scripts/driver-runtime.ts` 单文件）；决定 **separate**：本任务在该文件里只改一行 import 与两行注释，两个 peer 的机制是 anchor 退出痕迹 / meta anchor host，合并会把无关验收捆在一起。
+
+## Plan
+
+1. **改指 5 处静态 import**（Proposal 第 1 类）；完成后 `grep -rn "loaded-version" --include=*.ts --include=*.mjs packages plugin`，去掉 `/core/` 命中后应只剩待删的 shim 本文件，以及 Proposal 第 2/3 类里已分类的散文与历史快照。
+2. **删除 shim**：`git rm packages/quay/src/loaded-version.ts`，随后立刻跑 AC1 / AC2 两条命令。
+3. **扩棘轮**：`plugin/scripts/import-graph-check.ts` 的 `RETIRED_SRC_ROOT_SHIMS` 追加 `"packages/quay/src/loaded-version.ts"`；同批更新 :185-195 的 docstring（「ten modules」→ 具名 11 条，并写明 `loaded-version.ts` 是 2026-10-29 由 `d047b0156` 产生的第三个转发面，不是 2026-10-21 那十个之一）。`plugin/test/import-graph-check.test.mjs` 增加两条位置判定夹具：(a) 把 `packages/quay/src/loaded-version.ts` 以 `git ls-files` 可追踪形态放回 ⇒ `retiredShimHits` 点名该 path 且 exit 1；(b) 一行活的 `import … from "../../packages/quay/src/loaded-version.ts"` ⇒ 同样点名；仅注释提及该路径 ⇒ 不报。
+4. **suite 级真树断言（把守卫从复验域移进 CI）**：`packages/quay/test/ac912-criterion-discriminates-shim-deletion.test.mjs` 的 arm A（production carrier）增加一条真树读数：`packages/quay/src/*.ts` 中首部带 `FORWARDING re-export` 的文件名集合**逐字等于** `["abi.ts","config.ts"]`（枚举 + 具名，不是只数 2；失败时打印实际清单）。并加一个负控制：同一 fixture 里放第 3 个带该头的文件 ⇒ 断言必须红（复用该文件已有的 `mkSingleShimTree` / `headerBearingCount` 手法；机器断言该负控制确实翻转，不是布尔常量）。
+5. **更新会失真的路径字面量（Proposal 第 2 类）**：`driver-runtime.ts:615` / `:3427`、`resolve-quay-cli.ts:45`、`docs/references/external-consumer-cli-location.md:135` / `:137`、`capability-catalog-declarations.json:879` 的 `packages/quay/src/loaded-version.ts` → `packages/quay/src/core/loaded-version.ts`。
+6. **验证**：
+   - AC-911 shipped criterion（cwd=git 根）exit 0，stdout `OK: src-root shim count = 2`；
+   - `node --experimental-strip-types plugin/scripts/import-graph-check.ts --json` → `retiredShimHits: []`、`retiredShimsChecked: true`、exit 0；`--selftest` exit 0；
+   - `node --experimental-strip-types --test plugin/test/import-graph-check.test.mjs packages/quay/test/ac912-criterion-discriminates-shim-deletion.test.mjs packages/quay/test/init.test.mjs packages/quay/test/init-install-steps-user-scope.test.mjs packages/quay/test/architecture-boundaries.test.mjs plugin/test/driver-runtime-loaded-version-drift.test.mjs`；
+   - `bash scripts/test.sh --for-task gap-ac911-loaded-version-third-src-root-shim`。
+   ⚠️ worktree 陷阱（沿用前任务实测）：任务 worktree 的 `node_modules` 指向主检出 ⇒ 裸子路径/包级解析的绿不证明 worktree 改动生效；本任务只涉及相对路径，仍以 worktree 内的 `node --experimental-strip-types` 直跑为准。
+
+## AC
+
+- [ ] **AC1（判据本体的直接读数）**：在任务树根执行 AC-911 的 shipped criterion，exit 0 且 stdout 恰为 `OK: src-root shim count = 2`；同批 `grep -rln 'FORWARDING re-export' packages/quay/src/*.ts` 输出恰为 `packages/quay/src/abi.ts`、`packages/quay/src/config.ts` 两行。⛔ 不接受「删掉 loaded-version.ts 的头注释但仍转发」这种 AC-911 盲区解——AC-912 的 file-existence 判据同批重跑仍须 exit 0，并贴出两份输出。
+- [ ] **AC2（第三个转发面真的消失，消费方全部改指 core/）**：`test ! -e packages/quay/src/loaded-version.ts` 且 `git ls-files packages/quay/src/loaded-version.ts` 为空；`grep -rn "src/loaded-version\|\.\./loaded-version\|\./loaded-version" --include=*.ts --include=*.mjs packages plugin` 中 live import 命中数为 0（散文/历史快照命中逐条贴出并说明为何不是消费方）；`packages/quay/src/core/loaded-version.ts` 仍在，且 5 个原消费方的 import specifier 指向它（贴 grep 结果）。
+- [ ] **AC3（棘轮覆盖这一条，且能取假）**：`import-graph-check.ts` 的 `RETIRED_SRC_ROOT_SHIMS` 含 `packages/quay/src/loaded-version.ts`；真树 `--json` 的 `retiredShimHits` 为空且 `retiredShimsChecked:true`；两项负控制各跑一次并贴输出：(a) 临时把 `packages/quay/src/loaded-version.ts` 写回（可被 `git ls-files` 追踪的形态）⇒ `retiredShimHits` 点名该 path 且 exit 1；(b) 临时加一行活 import 指向该路径 ⇒ 同样点名；仅注释里提到 ⇒ 不点名。
+- [ ] **AC4（suite 级真树断言，让同类新 shim 在 CI 变红）**：`ac912-criterion-discriminates-shim-deletion.test.mjs` 的 arm A 真树断言逐字比对 `["abi.ts","config.ts"]` 并打印实际清单；第 3 个 header-bearing 文件的负控制在该测试内实测翻转（红）。贴通过输出与负控制失败输出，且贴出断言读的是真树（不是 fixture）。
+- [ ] **AC5（行为不回归）**：`node --experimental-strip-types --test packages/quay/test/init.test.mjs packages/quay/test/init-install-steps-user-scope.test.mjs packages/quay/test/architecture-boundaries.test.mjs plugin/test/driver-runtime-loaded-version-drift.test.mjs plugin/test/import-graph-check.test.mjs` 全绿（含 `architecture-boundaries` arm A 的 P1/P2/P3 真树读数），贴 exit 0 与 pass/fail 计数。
+
+## DoD
+
+`packages/quay/src` 根下带 `FORWARDING re-export` 头的文件由 **3** 降为 **2**（`abi.ts` + `config.ts`），`loaded-version.ts` **真的被删除**（磁盘与 `git ls-files` 都没有），并且它的 5 个静态消费方（`src/init.ts`、`src/cli/server.ts`、两个 init 测试、`plugin/scripts/driver-runtime.ts`）全部指向 `packages/quay/src/core/loaded-version.ts`，没有 live import / 动态 import 指向已删路径。`import-graph-check` 的具名棘轮扩到这一条并在真树上读 0、在夹具注入下 exit 1（能取假）；`ac912-…test.mjs` 新增的**真树** allowlist 断言与第 3 文件负控制都在产物里，因此下一个 `refactor: split …` 再留新 shim 时 CI 会红，而不是等 AC 复验轮。`bash scripts/test.sh --for-task gap-ac911-loaded-version-third-src-root-shim` 绿，fan-in 后再跑一次 AC-911 的 shipped criterion 得 exit 0 / 读数 2，并把全部命令与实际输出写进任务的 `## Evidence`（时间戳 + 落地 commit）。
+
+⛔ 不算达成：只删头注释不删文件；把 `grep` 判据放宽或改成 fixture-only 读数；棘轮只加测试内重实现而不扩 `RETIRED_SRC_ROOT_SHIMS`；只让 AC-911 的 ledger verdict 短暂翻 pass 却没有留下 suite 级守卫（同一个缺口会在下一次 `refactor: split` 再出现——本轮就是它的第二次）；以「重跑绿了」代替对已登记 flake 的证明。
+
+## Touches
+
+- packages/quay/src/loaded-version.ts
+- packages/quay/src/init.ts
+- packages/quay/src/cli/server.ts
+- packages/quay/test/init.test.mjs
+- packages/quay/test/init-install-steps-user-scope.test.mjs
+- packages/quay/test/ac912-criterion-discriminates-shim-deletion.test.mjs
+- plugin/scripts/driver-runtime.ts
+- plugin/scripts/import-graph-check.ts
+- plugin/scripts/resolve-quay-cli.ts
+- plugin/scripts/capability-catalog-declarations.json
+- plugin/test/import-graph-check.test.mjs
+- docs/references/external-consumer-cli-location.md
+- tasks/gap-ac911-loaded-version-third-src-root-shim.md
