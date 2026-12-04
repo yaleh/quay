@@ -79,6 +79,7 @@ concurrency and touched only `build-plugin-dist.mjs`; this task is the two `buil
       must each carry the measured falsification (pid 946894 carried `GOMEMLIMIT=4GiB` and still
       reached 29,169,076 kB in 24 s, `anon-rss:33134192kB`), and none may claim GOMEMLIMIT
       prevents the OOM. Paste `grep -n 'GOMEMLIMIT' <three files>` after the change.
+- [ ] AC6 (根因诊断，先于 AC4 的硬上界实现) 用独立、可复现的 fixture 对 esbuild 单个 long-lived service 做 A/B：A 每次 build 前后采样 `/proc/<pid>/status` 的 `VmRSS`，连续完成 1 次与 20 次 build；B 在全新 service 上用 `GOMEMLIMIT=1GiB` 重复 20 次。每组都记录 PID、每次 build 序号、build exit、前后 RSS、service PID 是否仍存活；如果单次 build 本身 >4GiB，或 20 次 RSS 单调增长，或 B 与 A 同形，明确判为 service/build 泄漏或软限制不能约束本次分配，不能把它描述为「正常构建峰值」。fixture 必须先清理 build 输出并确认同一个 service PID（不能把每次新进程误算成同一服务）；贴完整可复核的记录与结论。该诊断是定位，不替代 AC4 的硬 cgroup 上界与 host no-OOM 对照。
 
 ## DoD
 
