@@ -65,7 +65,7 @@ CAUSE=offender-still-monolithic — 1/15 of the real-measured >30s-wall-clock te
 
 **B5 登记义务**：每个新分片 `// @test-group serial`（继承源文件泳道）+ 字面 `import { test } from "node:test"`；用正规入口重生成 `docs/analysis/test-file-baseline.txt`：`bash plugin/scripts/test-file-snapshot.sh --repo-relative snapshot docs/analysis/test-file-baseline.txt`。
 
-**B6 防复活机械闸（本任务的第二半，⛔ 不是可选项）**：把「拆分族不得复活单体」做成可执行判据——对 canonical glob 里的每个 `<dir>/<stem>-sNN.test.mjs`，断言 `<dir>/<stem>.test.mjs` **不在** canonical 集合里。**单一来源**：从 `scripts/test.sh --list-files`（`glob=(...)` 行）解析，⛔ 不手抄 15 条 offender 清单（那会变成第二份会漂移的正本）。首选落点 = 既有 `plugin/scripts/test-framework-policy-check.ts` 的新规则（它已解析 canonical glob，且已在 `run_static_checks` 里；新增独立脚本要付 capability-catalog + outline + laydown 三处登记）。两方向自检：pre-fix 树 / 夹具（单体在场）⇒ `exit 1` 且点名 `plugin/test/goal-driver.test.mjs`；post-fix 树（单体已删）⇒ `exit 0`。
+**B6 防复活机械闸（本任务的第二半，⛔ 不是可选项）**：把「拆分族不得复活单体」做成可执行判据——对 canonical glob 里的每个 `<dir>/<stem>-sNN.test.mjs`，断言 `<dir>/<stem>.test.mjs` **不在** canonical 集合里。**单一来源**：从 `scripts/test.sh --list-files`（`glob=(...)` 行）解析，⛔ 不手抄 15 条 offender 清单（那会变成第二份会漂移的正本）。首选落点 = 既有 `plugin/scripts/test-framework-policy-check.ts` 的新规则（它已解析 canonical glob，且已在 `run_static_checks` 里；新增独立脚本要付 capability-catalog + outline + laydown 三处登记）。两方向自检：pre-fix 树 / 夹具（单体在场）⇒ `exit 1` 且点名 `plugin/test/goal-driver.test.mjs`；拆分完成后的工作树（单体已删）⇒ `exit 0`。
 
 **B7 收口**：全量 `bash scripts/test.sh` 一次取 `__PERFILE__ duration_ms=`；再逐字真跑 AC-279 的 criterion。
 
@@ -77,7 +77,7 @@ CAUSE=offender-still-monolithic — 1/15 of the real-measured >30s-wall-clock te
 - [ ] AC4（反退化闸）：**每个**新分片实测墙钟 <30000 ms。权威读数 = 全量 `bash scripts/test.sh` 的 `__PERFILE__ duration_ms=`（开发期可先用隔离 `node --test <file>` 的 wall 替代，证据里标明用的是哪一种）；贴最慢 5 条（文件名 + ms）+ 该次运行的 `nproc`。⛔ 任一分片 ≥30000 ms ⇒ 假。
 - [ ] AC5（登记义务）：`grep -L '^// @test-group' <全部新分片>` 输出为空；`bash plugin/scripts/test-file-snapshot.sh --repo-relative check docs/analysis/test-file-baseline.txt` ⇒ `exit 0`；`bash plugin/scripts/test-framework-policy-check.sh <worktree>` ⇒ `exit 0`（贴输出）。
 - [ ] AC6（既有不回归）：`bash scripts/test.sh` 全量一次 ⇒ `fail 0` 且 `cancelled 0`，贴载体路径（`.quay/full-suite-state.json` 或该次 `.quay/full-suite-*.log`）与摘要行；另 `bash scripts/test.sh --for-task gap-suite-goal-driver-monolith-recreated` ⇒ `exit 0`。⛔ 任一红 / 取消 ⇒ 假。
-- [ ] AC7（防复活闸，两方向）：B6 的机械闸存在且已接进 `run_static_checks`；在**单体在场的树 / 夹具**上 `exit 1` 且点名 `plugin/test/goal-driver.test.mjs`，在**落地后的树**上 `exit 0`；贴两条读数 + 证明不变量取自 canonical glob（⛔ 不是手抄清单）。落在既有 checker 上时，贴其 `--selftest` 与单测的两方向读数。
+- [ ] AC7（防复活闸，两方向）：B6 的机械闸存在且已接进 `run_static_checks`；在**单体在场的树 / 夹具**上 `exit 1` 且点名 `plugin/test/goal-driver.test.mjs`，在**拆分完成后的工作树**上 `exit 0`；贴两条读数 + 证明不变量取自 canonical glob（⛔ 不是手抄清单）。落在既有 checker 上时，贴其 `--selftest` 与单测的两方向读数。
 - [ ] AC8（硬规则 5b 活引用清扫）：`grep -rn 'goal-driver\.test\.mjs'`（排除 `.git/`、`.quay/`、`.claude/`、`node_modules/`）后，**代码注释与活文档里 0 条**指向已删除路径；剩余命中只允许是：①历史证据文档（`docs/evidence/`）、②`tasks/` + `goals/` 记录、③`plugin/fixtures/` 里抓取的转录夹具、④本闸的负控制夹具。贴命中总数 + 分类清单；`goal-driver-s01..s13` 的头注释必须各自指向自己。
 
 ## DoD
