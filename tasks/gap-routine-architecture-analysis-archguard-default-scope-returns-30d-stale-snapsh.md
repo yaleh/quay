@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-archguard-default-scope-returns-30d-stale-
 title: "architecture-analysis: Unscoped, the tool falls back to
   manifest.globalScopeKey=b4f87b21 (parsed 2026-11-04T08:26:07Z, 30 days stale)
   and emits packages/quay/src fanIn=486/fanOut=4"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
