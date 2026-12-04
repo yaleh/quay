@@ -397,7 +397,16 @@ test("AC7: publish-dist-branch.sh installs ONLY under --install-codex, and the C
   // The install command's own entry runs the dist build + rewrite, so it must point at the artifact.
   assert.match(src, /codex-plugin-package\.ts" build --artifact "\$WORK"/);
 
+  // Position, not keyword (硬规则 2): the workflow's COMMENT explains why the flag is absent, so a
+  // whole-file grep would red on the explanation itself. Judge the executable `run:` lines.
   const ci = fs.readFileSync(CI_WORKFLOW, "utf8");
-  assert.doesNotMatch(ci, /--install-codex/, "CI must never install a Codex plugin into a runner's $HOME");
-  assert.match(ci, /publish-dist-branch\.sh --push/, "the workflow must still run the publish itself");
+  const runLines = ci.split("\n").filter((line) => /^\s*run:/.test(line));
+  assert.ok(runLines.length > 0, "the workflow must carry executable run: steps (an empty read is not a pass)");
+  for (const line of runLines) {
+    assert.doesNotMatch(line, /--install-codex/, `CI must never install a Codex plugin into a runner's $HOME:\n  ${line}`);
+  }
+  assert.ok(
+    runLines.some((line) => /publish-dist-branch\.sh --push/.test(line)),
+    "the workflow must still run the publish itself",
+  );
 });
