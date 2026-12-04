@@ -12,6 +12,8 @@ children: []
 extra:
   schema: execution
 goal_ac: AC-315
+depends_on:
+  - gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 ---
 ## Finding
 

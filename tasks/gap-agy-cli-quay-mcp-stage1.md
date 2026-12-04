@@ -8,6 +8,8 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 ---
 ## Proposal
 
@@ -65,3 +67,4 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/test/agy-stage1-adapter.test.mjs (new)
 - scripts/version-carriers.ts
+- plugin/scripts/checker-mutation-cases/version-consistency-check.sh

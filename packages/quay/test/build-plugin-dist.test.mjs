@@ -54,6 +54,8 @@ import {
   findUnnamedEntryGuards,
   REQUIRE_BANNER,
 } from "../scripts/build-plugin-dist.mjs";
+import { codeOnlyText } from "../../../plugin/scripts/source-text-lib.ts";
+import { readCgroupMemory } from "../scripts/build-memory-scope.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
@@ -61,6 +63,61 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 function tmp(prefix = "build-plugin-dist-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
+
+test("AC1/AC2: plugin bundle API and CLI require a hard memory scope; comments are inert", () => {
+  const source = fs.readFileSync(path.join(REPO_ROOT, "packages/quay/scripts/build-plugin-dist.mjs"), "utf8");
+  const code = codeOnlyText(source);
+  assert.match(code, /runBoundedBuild\s*\(/, "the direct CLI entrypoint must enter a hard-bounded scope");
+  assert.match(code, /runBoundedOperation\s*\(/, "the imported API must execute in a hard-bounded child");
+  const commentOnly = codeOnlyText("// runBoundedBuild(); runBoundedOperation();");
+  assert.doesNotMatch(commentOnly, /runBoundedBuild\s*\(|runBoundedOperation\s*\(/,
+    "comment-only names must not satisfy the guard");
+});
+
+test("AC4 negative control: MemoryMax kills only the plugin build child", { timeout: 180_000 }, () => {
+  const stage = tmp("plugin-hard-memory-bound-");
+  try {
+    fs.cpSync(path.join(REPO_ROOT, "plugin"), stage, {
+      recursive: true,
+      filter: (p) => !/(^|\/)dist(\/|$)/.test(p),
+    });
+    fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(stage, "node_modules"), "dir");
+    const parentBefore = readCgroupMemory();
+    assert.equal(parentBefore.evaluated, true, `test parent cgroup must be readable: ${JSON.stringify(parentBefore)}`);
+    const result = spawnSync(process.execPath, [
+      path.join(REPO_ROOT, "packages/quay/scripts/build-plugin-dist.mjs"), stage,
+    ], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      timeout: 150_000,
+      env: {
+        ...process.env,
+        GOMEMLIMIT: "1GiB",
+        GOMAXPROCS: "4",
+        QUAY_BUILD_GOMAXPROCS: "4",
+        QUAY_BUILD_CONCURRENCY: "2",
+        QUAY_BUILD_MEMORY_MAX: "400M",
+      },
+    });
+    const output = `${result.stdout ?? ""}\\n${result.stderr ?? ""}`;
+    assert.equal(result.status, 1, output);
+    assert.match(output, /The service was stopped/);
+    const readingMatch = /\[quay-build-memory\] (\{[^\n]+\})/.exec(output);
+    assert.ok(readingMatch, `build must report its child cgroup: ${output}`);
+    const childReading = JSON.parse(readingMatch[1]);
+    assert.equal(childReading.state, "hard-bound");
+    assert.equal(childReading.memoryMaxBytes, 419430400);
+    assert.equal(childReading.memorySwapMaxBytes, 0);
+    assert.equal(childReading.events.oom_kill, 1);
+    assert.ok(childReading.memoryPeakBytes >= childReading.memoryMaxBytes);
+    const parentAfter = readCgroupMemory();
+    assert.equal(parentAfter.events.oom_kill, parentBefore.events.oom_kill,
+      `the test/suite parent cgroup must not record a killed process: before=${JSON.stringify(parentBefore)} after=${JSON.stringify(parentAfter)}`);
+    console.log(`AC4 hard-limit negative control: ${JSON.stringify({ child: childReading, parentOomKillBefore: parentBefore.events.oom_kill, parentOomKillAfter: parentAfter.events.oom_kill, exit: result.status })}`);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+});
 
 // ── the Workflow sandbox (AC1) ─────────────────────────────────────────────────────────────────────
 // A shipped workflow is evaluated with ONLY the globals its own probe recorded

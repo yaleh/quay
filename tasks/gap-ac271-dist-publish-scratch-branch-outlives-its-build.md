@@ -55,11 +55,11 @@ goal_ac: AC-271
 
 ## AC
 
-- [ ] AC1 违规 ref 消失且判据在**共享 ref 命名空间**上真绿两次：`git for-each-ref --format='%(refname:short)' 'refs/heads/release-*' 'refs/heads/release/*'` 输出为空，随后 `node packages/quay/bin/quay.js goal gate AC-271` 连跑两次、两次都是 `{"verdict":"pass"}` 且 exit 0；把两次输出贴进任务体。删除前把安全依据三条读数贴进任务体：`git ls-remote --heads origin 'refs/heads/release/*'` 为空、无 worktree 持有该分支、源提交 `11cb6efac` 在 develop 且被 `v0.30.1` 覆盖。
-- [ ] AC2 预防臂（publisher 不得把 scratch 分支写进 release 命名空间）：`bash plugin/scripts/publish-dist-branch.sh --branch release/hotfix-probe --no-build`（fixture 仓库，⛔ 不跑 40s 真构建）exit ≠ 0、stderr 带具名 `CAUSE=`，且运行前后 `git for-each-ref refs/heads/release-*` 无新增 ref；反向臂：`<declared-prefix>cut-preflight-artifact-<pid>` 形态（release 切版 preflight 的唯一合法用法）仍被接受——否则等于打断切版。两条都由一条**真跑脚本**的测试覆盖。
-- [ ] AC3 收尾臂（janitor 获第三条许可）：同一 fixture 测试里同时断言三态——(a) orphan 发布产物分支（无父提交、commit message 带 `Built by plugin/scripts/publish-dist-branch.sh` 溯源行、不在 `refs/remotes/*`、tree 有 `.claude-plugin/plugin.json` 且**无** `tasks/`）⇒ `finished-via-carrier`，经 `release-branch-finish.sh` 真删（fixture 里 ref 消失、`.quay/release-branch-finish.jsonl` 新增一行）；(b) 对照负臂：tip 是**有历史的未合并提交**的 `release/v0.0.0-nc` ⇒ 仍 `left-alone-no-license`、ref 保留，且 AC-271 criterion 逐字对该 fixture 仍 exit 1（判据没被放宽）；(c) 在飞负臂：分支名带 pid 且该 pid 存活（或该分支在某活 worktree 的 HEAD 上）⇒ 不删，取值与 (b) 可区分。
-- [ ] AC4 新许可取值可区分：新值出现在 `JANITOR_LICENSE_KINDS` 与 `--vocabulary-json` 输出里，且与 `form=`（`none/merged/tagged/cut`）取值无交集；`plugin/test/release-branch-janitor.test.mjs` 的词汇守卫 exit 0。
-- [ ] AC5 仪器失败不与「已收尾」同形：当远端 ref 表或 publisher 溯源**读不出**时，janitor 必须走 `instrument-failure`（exit 2 + 具名 `CAUSE=`），⛔ 不得落到 `finished-via-carrier`；用一条注入读失败的 fixture 验证。
+- [x] AC1 违规 ref 消失且判据在**共享 ref 命名空间**上真绿两次：`git for-each-ref --format='%(refname:short)' 'refs/heads/release-*' 'refs/heads/release/*'` 输出为空，随后 `node packages/quay/bin/quay.js goal gate AC-271` 连跑两次、两次都是 `{"verdict":"pass"}` 且 exit 0；把两次输出贴进任务体。删除前把安全依据三条读数贴进任务体：`git ls-remote --heads origin 'refs/heads/release/*'` 为空、无 worktree 持有该分支、源提交 `11cb6efac` 在 develop 且被 `v0.30.1` 覆盖。
+- [x] AC2 预防臂（publisher 不得把 scratch 分支写进 release 命名空间）：`bash plugin/scripts/publish-dist-branch.sh --branch release/hotfix-probe --no-build`（fixture 仓库，⛔ 不跑 40s 真构建）exit ≠ 0、stderr 带具名 `CAUSE=`，且运行前后 `git for-each-ref refs/heads/release-*` 无新增 ref；反向臂：`<declared-prefix>cut-preflight-artifact-<pid>` 形态（release 切版 preflight 的唯一合法用法）仍被接受——否则等于打断切版。两条都由一条**真跑脚本**的测试覆盖。
+- [x] AC3 收尾臂（janitor 获第三条许可）：同一 fixture 测试里同时断言三态——(a) orphan 发布产物分支（无父提交、commit message 带 `Built by plugin/scripts/publish-dist-branch.sh` 溯源行、不在 `refs/remotes/*`、tree 有 `.claude-plugin/plugin.json` 且**无** `tasks/`）⇒ `finished-via-carrier`，经 `release-branch-finish.sh` 真删（fixture 里 ref 消失、`.quay/release-branch-finish.jsonl` 新增一行）；(b) 对照负臂：tip 是**有历史的未合并提交**的 `release/v0.0.0-nc` ⇒ 仍 `left-alone-no-license`、ref 保留，且 AC-271 criterion 逐字对该 fixture 仍 exit 1（判据没被放宽）；(c) 在飞负臂：分支名带 pid 且该 pid 存活（或该分支在某活 worktree 的 HEAD 上）⇒ 不删，取值与 (b) 可区分。
+- [x] AC4 新许可取值可区分：新值出现在 `JANITOR_LICENSE_KINDS` 与 `--vocabulary-json` 输出里，且与 `form=`（`none/merged/tagged/cut`）取值无交集；`plugin/test/release-branch-janitor.test.mjs` 的词汇守卫 exit 0。
+- [x] AC5 仪器失败不与「已收尾」同形：当远端 ref 表或 publisher 溯源**读不出**时，janitor 必须走 `instrument-failure`（exit 2 + 具名 `CAUSE=`），⛔ 不得落到 `finished-via-carrier`；用一条注入读失败的 fixture 验证。
 - [ ] AC6 生产载体读数：落地后主检出的一次真实 worker 轮次里，`release/hotfix-0301-reanchor-2463269` 的 `release_branch_janitor` 读数为 `finished-via-carrier`（或该分支已不存在），且 AC-271 在生产 goal gate 上连续两次 pass（待外部）
 
 ## DoD
@@ -69,6 +69,84 @@ goal_ac: AC-271
 - 三条负臂（AC3 b/c、AC5）在测试里**先真红过一次再转绿**：把实现退回旧版能看到对应断言失败，把输出贴进任务体。
 - 任务体里「为什么前面四次修复没有保住」的逐条对账在落地时保留、不改写。
 
+## Evidence（本任务执行记录，2026-12-04）
+
+### AC1 — 删除前安全依据（三条 + 两条同轮复核）
+
+读数环境 `/data/home/yale/work/quay`（共享 `refs/heads`），2026-12-04T15:06Z 前后：
+
+- `git ls-remote --heads origin 'refs/heads/release/*'` → **空**（远端从未有过它）
+- `git worktree list` → 无任何条目持有该分支（`grep hotfix-0301` 无命中）
+- 源提交 `11cb6efac`：`git branch -a --contains 11cb6efac` → `author`、`develop`；`git tag --contains 11cb6efac` → `v0.30.1`、`v0.31.1` ⇒ 产物可复现，删除不丢唯一工作
+- （复核）tip `27e4ca13658d88f7f1fefdb101a6e66a96dfed44`；`git tag --points-at release/hotfix-0301-reanchor-2463269` → 空；`git rev-list --parents -n 1` → **只输出 tip 本身**（无父提交）
+- （复核）`git for-each-ref --contains=27e4ca136… --format='%(refname)' refs/remotes/` → 空；`git ls-tree -r --name-only` 含 `.claude-plugin/plugin.json`，`^tasks/` 计数 0
+
+### AC1 — 经载体删除（不是 `git branch -D`）
+
+`bash plugin/scripts/release-branch-finish.sh release/hotfix-0301-reanchor-2463269 --root /data/home/yale/work/quay --no-remote`：
+
+```
+artifact-license: 'release/hotfix-0301-reanchor-2463269' is the orphan publish artifact of plugin/scripts/publish-dist-branch.sh (root commit + its provenance line + not on any remote + the shipped artifact tree) — nothing outside that commit holds its content
+deleted-local: release/hotfix-0301-reanchor-2463269 (license: orphan-artifact)
+remote-skipped: --no-remote
+release-branch-finish: trace=/data/home/yale/work/quay/.quay/release-branch-finish.jsonl
+finished: release/hotfix-0301-reanchor-2463269        # exit 0
+```
+
+同一命令的 `--dry-run` 先行读数（`would-delete-local: … (license: orphan-artifact)`，exit 0，未动任何 ref）也记录了「许可先成立、再删」。
+
+台账新增行（`.quay/release-branch-finish.jsonl`，主检出）：
+
+```
+{"ts":"2026-12-04T15:07:21Z","branch":"release/hotfix-0301-reanchor-2463269","sha":"27e4ca13658d88f7f1fefdb101a6e66a96dfed44","form":"orphan-artifact","tag":"","base":"develop","result":"deleted-local","remote_result":"skipped","exit":0}
+```
+
+删除后枚举为空：`git for-each-ref --format='%(refname:short)' 'refs/heads/release-*' 'refs/heads/release/*'` → 无输出、exit 0。
+
+### AC1 — `goal gate AC-271` 连续两次 pass
+
+1. `2026-12-04T15:07:27.666Z` → `"verdict":"pass"`，`"cause":null`，`"reason":"acceptance passed (exit 0)"`，exit 0，event `ba03ba55-eb57-4819-8954-e4ecbd9f86c2`
+2. `2026-12-04T15:07:33.697Z` → `"verdict":"pass"`，`"cause":null`，`"reason":"acceptance passed (exit 0)"`，exit 0，event `5c202077-d599-4a1a-b823-0db369b975f1`
+
+### AC2 — 预防臂（真跑 `publish-dist-branch.sh`）
+
+`plugin/test/publish-dist-branch.test.mjs`（新文件，6 条用例，全部真跑脚本；fixture 仓库，`--no-build`）：release 形态名 → exit ≠ 0 + `CAUSE=publish-dist-branch-release-namespace-refused` + 运行前后 `refs/heads/` 逐字不变 + `release/*` 枚举为空；`release-*` 形态同样被拒；`<prefix>cut-preflight-artifact-<pid>` 与 `dist-plugin` **通过闸门**（读到下一阶段的 `refusing to publish an empty bundle`，⛔ 不是「stderr 为空即通过」）；**无** `release:` 声明时回落到历史默认模型仍拒；`release:` 段存在但读不出 ⇒ `CAUSE=release-model-unreadable` 拒绝（不回落到猜测）。
+
+**实现位置**：`release-branch-finish.sh` 新增只读模式 `--assert-scratch-name <name>`（模型与「是否 release 形态」由**同一个** `release_model_matches`/`release_model_prefix` 判定，property 1 也改用它——⛔ 不复制第二份 glob）；`publish-dist-branch.sh` 在任何副作用之前调用它（`set -e` 把拒绝变成自己的非零退出）。该行由折叠一个一行的 `DIST_BYTES` 局部变量付账（`sh-census-check.ts` 的 `embeddedInterpreterLines` 读数：**6578 → 6578**，不变）。
+
+### AC3 — 收尾臂三态（同一 fixture 测试）
+
+`plugin/test/release-branch-janitor.test.mjs`：
+- (a) orphan 发布产物分支 ⇒ `disposition=finished-via-carrier`、`license=publish-artifact`、`exit=10`、`sha` = tip；ref 消失；`.quay/release-branch-finish.jsonl` 新增 `form=orphan-artifact` / `result=deleted-local` / `sha` 相符的一行。
+- (b) 对照负臂 `release/v0.0.0-nc`（有历史、未合并、无 tag）⇒ `left-alone-no-license`、`license=no-license`、ref 保留、run exit 3；**AC-271 criterion 逐字**（从 `goals/AC-271-*.md` 的 `criterion:` 块取出 heredoc 正文，⛔ 不是转抄）对该 fixture 仍 exit 1 且 stderr 带 `CAUSE=release-branch-not-parked-on-a-tag` 并点名该分支。
+- (c) 在飞负臂：`release/cut-preflight-artifact-<存活 pid>` 与「被活 worktree 持有为 HEAD」两条路径都 ⇒ `left-alone-in-flight` / `license=in-flight` / ref 保留 / run verdict `left-alone-in-flight` / exit 3 / stderr `CAUSE=release-branch-janitor-left-alone-in-flight`，且与 (b) 的 `left-alone-no-license` / `no-license` **取值可区分**。
+
+另有三条窄化负臂（同族，防「任何 orphan 都算」）：无溯源行的 orphan、带 `tasks/` 的 orphan、以及**有父提交**且正文带溯源行的分支 ⇒ 均 `left-alone-no-license`、ref 保留；远端 ref 表读不出时 ⇒ exit 2 + `CAUSE=release-branch-janitor-publish-artifact-unreadable`（帧里点名 `remote-ref-table`）且**未删**、未调用载体、未写 pass 行。
+
+### AC4 — 词汇可区分
+
+`JANITOR_LICENSE_KINDS` = `tag` / `merged-into` / `publish-artifact` / `in-flight` / `no-license` / `not-applicable`（`--vocabulary-json` 读同一份声明）。与 `form=`（`none`/`merged`/`tagged`/`cut`/`orphan-artifact`）无交集；`plugin/test/release-branch-janitor.test.mjs` 的词汇守卫 exit 0（其 `NEIGHBOUR_VALUES` 本轮也补入新的 finish `form=orphan-artifact`，并断言两个新 kind 不在其中）。
+
+### AC5 — 仪器失败四态可辨
+
+同上的两条注入读失败 fixture（PATH shim，只让 `refs/remotes/` 的 `for-each-ref` 或 `--format=%B` 的 `log` 失败）：janitor exit 2 + `CAUSE=release-branch-janitor-publish-artifact-unreadable`（帧内点名 `remote-ref-table` / `publisher-provenance`），ref 保留、载体未被调用、trace 不写 pass 行；同一 fixture 换回健康 PATH 即 `finished-via-carrier`（⇒ 断言取的是注入，不是恒真）。载体侧同样有一条：`plan` 的 trace 落 `refused-publish-artifact-unreadable`，⛔ 不与 `refused-no-license` 同形。
+
+### DoD — 负臂先红后绿（实测，非断言）
+
+实现落地**之前**先写了测试并真跑：
+- `plugin/test/publish-dist-branch.test.mjs`：旧脚本 6 条里 **4 红**（4 条拒绝臂全部失败），落地后 6/6 绿。
+- `plugin/test/release-branch-janitor.test.mjs`：旧脚本 **5 红**（词汇守卫 + AC3 三态 + AC5 两条注入）；落地后 13/13 绿。
+- `plugin/test/release-branch-finish.test.mjs`：旧脚本 **4 红**（orphan 产物删除、仪器失败 + 两条 `--assert-scratch-name`）；落地后 27/27 绿。
+- 三条负臂的「旧版看不到失败」只对 (b) 成立：它是**非回归对照**（判据不得被放宽），旧版本来就 `left-alone-no-license`；它与 (a) 在同一条测试里，旧版因 (a) 失败而整条红 —— 已按此如实记录，⛔ 不声称 (b) 单臂曾经红。
+
+### 顺带关闭一条**先于本任务存在**的红（已核，非本任务引入）
+
+`plugin/test/publish-dist-branch-closure-gate.test.mjs` 在 **pristine develop**（`git worktree add --detach /tmp/devchk develop`）上即红：其 stub 只拷了 bundler 的**入口** `build-plugin-dist.mjs`，而 5466b8d5f 给该入口加了 `./build-memory-scope.mjs` 依赖 ⇒ baseline publish 死在 `ERR_MODULE_NOT_FOUND`，closure 门根本没走到。本任务已要给该 stub 补一份 `release-branch-finish.sh`（publisher 的新依赖），同一处改成用文件里已有的 `repoRelativeImportClosure` 拷**传递闭包**（正是 CLAUDE.md 记忆里「cp 一个 checker 必须拷其传递 import」那一类），该文件 5/5 转绿。
+
+## Dark axis（ADR-007）
+
+- 该轴仍暗,理由:本任务只改 `plugin/scripts` 同层三个载体的许可与命名判定及其测试，不新增 `packages/` 的模块依赖边、不产生新的 god-package；本轮未取 archguard 的 L_D/L_G 读数（改动面不进入其包图）
+
 ## Touches
 
 - `plugin/scripts/release-branch-janitor.ts`
@@ -77,4 +155,5 @@ goal_ac: AC-271
 - `plugin/test/release-branch-janitor.test.mjs`
 - `plugin/test/release-branch-finish.test.mjs`
 - `plugin/test/publish-dist-branch.test.mjs`
+- `plugin/test/publish-dist-branch-closure-gate.test.mjs`
 - `tasks/gap-ac271-dist-publish-scratch-branch-outlives-its-build.md`
