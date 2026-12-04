@@ -56,7 +56,7 @@ criterion: |-
   if(!/Date\.now\(\)/.test(wfText.slice(applyIdx,applyIdx+1600))){console.error("CAUSE=nongoal-moved -- the per-candidate fresh Date.now() backoff check near apply-filters is gone");process.exit(1)}
   for(const name of ["export function advanceRetryCap(","export interface RetryState","export function isBackedOff("]){const inD=dfText.includes(name),inW=wfText.includes(name),inP=wpText.includes(name);if(!inD&&!inW&&!inP){console.error("CAUSE=nongoal-moved -- "+name+" must still exist unchanged");process.exit(1)}}
   })()' || { echo "CAUSE=structural-scan-red -- the scan above printed the specific CAUSE" >&2; exit 1; }
-  oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate packages/quay/src/goal-store.ts packages/quay/src/goal-merge.ts plugin/scripts/worker-fan-in.ts plugin/scripts/ready-pool-check.ts 2>/dev/null)
+  oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate packages/quay/src/core/goal-store.ts packages/quay/src/goal-merge.ts plugin/scripts/worker-fan-in.ts plugin/scripts/ready-pool-check.ts 2>/dev/null)
   [ -z "$oos" ] || { echo "CAUSE=out-of-scope-edit -- this goal must not touch: $(echo $oos | tr '\n' ' ')" >&2; exit 1; }
   echo "PASS: computeDispatchExclusion is the single, pure, round-start source of {inFlight, retryExhausted}; WorkerPool.dispatchExclusion passes its private retry state and both the ready-pool and apply-filters consumers read one bound result; backoff stays an unchanged per-candidate fresh Date.now() check; Gate/Fan-in/Goal files untouched"
 expect: exit 0 = 单一纯函数（driver-filters.ts 内唯一且纯、不含 backoff）+
