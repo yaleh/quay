@@ -37,6 +37,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(pluginDir, "..");
 const PUBLISH_SCRIPT = path.join(pluginDir, "scripts", "publish-dist-branch.sh");
+// The publisher's PREVENTION guard is another carrier's read-only mode
+// (gap-ac271-dist-publish-scratch-branch-outlives-its-build: `release-branch-finish.sh
+// --assert-scratch-name`), so a stub that carries the publisher must carry it too — exactly as it
+// already carries `build-plugin-dist.mjs`. The stub declares no `release:` section, so the guard
+// runs against the historical default model and admits this fixture's `probe-dist` name.
+const RELEASE_BRANCH_FINISH = path.join(pluginDir, "scripts", "release-branch-finish.sh");
 const BUILD_PLUGIN_DIST = path.join(repoRoot, "packages", "quay", "scripts", "build-plugin-dist.mjs");
 const NODE_MODULES = path.join(repoRoot, "node_modules");
 const CODEX_MCP_SYNC = path.join(pluginDir, "scripts", "codex-mcp-sync.sh");
@@ -365,10 +371,16 @@ function makeStubRepo(tag) {
   writeFile(path.join(root, "README.md"), "stub\n");
   // the REAL script and the REAL bundler — a copy of a fixture would stop testing what ships
   writeFile(path.join(root, "plugin", "scripts", "publish-dist-branch.sh"), fs.readFileSync(PUBLISH_SCRIPT));
-  writeFile(
-    path.join(root, "packages", "quay", "scripts", "build-plugin-dist.mjs"),
-    fs.readFileSync(BUILD_PLUGIN_DIST)
-  );
+  writeFile(path.join(root, "plugin", "scripts", "release-branch-finish.sh"), fs.readFileSync(RELEASE_BRANCH_FINISH));
+  // ⛔ The bundler's RELATIVE-IMPORT CLOSURE, never just its entry: a hand-listed entry still
+  // resolves while a deeper dep goes missing, and the failure surfaces as a module-load error
+  // INSIDE the publish — before the gate this file tests is ever reached. Measured 2026-12-04 (on
+  // develop, before this task's change): `build-memory-scope.mjs` was added to the bundler by
+  // 5466b8d5f and this stub still carried only `build-plugin-dist.mjs`, so the baseline publish
+  // died with `ERR_MODULE_NOT_FOUND` and the closure-gate half of this file was red.
+  for (const rel of repoRelativeImportClosure(path.join("packages", "quay", "scripts", "build-plugin-dist.mjs"))) {
+    writeFile(path.join(root, rel), fs.readFileSync(path.join(repoRoot, rel)));
+  }
   writeFile(path.join(root, "plugin", "scripts", "alpha-tool.ts"), 'export const alpha = 1;\n');
   // the raw-shipped registry the strip step must preserve (publish-dist-branch.sh's sanity check)
   writeFile(path.join(root, "plugin", "scripts", "runner-static-gate.ts"), "export const registry = 1;\n");
