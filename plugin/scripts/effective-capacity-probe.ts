@@ -99,7 +99,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
 // ⛔ The host-parallelism reading has exactly ONE definition point (runner-concurrency.ts — the SSOT
 // ratchet in plugin/test/pre-verified-round-record.test.mjs makes "exactly one" executable). This
 // module must REACH that binding, never re-declare the expression: a local copy is a second home,
@@ -240,14 +240,6 @@ export function computeEffectiveCapacity(r: CapacityReadings): EffectiveCapacity
 
 // ── readings collection (the only impure part) ──────────────────────────────────────────────────
 
-function readTextOrNull(file: string): string | null {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 /** The repo's existing host parallelism reading (AC2's "os.availableParallelism()/nproc") —
  *  re-exported, ⛔ NOT re-declared: runner-concurrency.ts is its single definition point (see the
  *  import above). Same fix shape as pre-verified-round-record.ts's `export { hostParallelism }`. */
@@ -319,7 +311,7 @@ export interface AncestorMemoryLimitOptions {
 export function effectiveAncestorMemoryLimit(opts: AncestorMemoryLimitOptions = {}): AncestorMemoryLimit {
   const root = opts.cgroupRoot ?? CGROUP_ROOT;
   const prefixes = opts.excludeScopePrefixes ?? QUAY_OWN_SCOPE_PREFIXES;
-  const procSelfCgroup = opts.procSelfCgroup === undefined ? readTextOrNull(PROC_SELF_CGROUP) : opts.procSelfCgroup;
+  const procSelfCgroup = opts.procSelfCgroup === undefined ? readFileOrNull(PROC_SELF_CGROUP) : opts.procSelfCgroup;
   const relPath = procSelfCgroup === null ? null : selfCgroupRelPath(procSelfCgroup);
   if (!cgroupV2Mounted(root) || relPath === null) return { bytes: null, skippedQuayScopes: [] };
 
@@ -334,7 +326,7 @@ export function effectiveAncestorMemoryLimit(opts: AncestorMemoryLimitOptions = 
       skippedQuayScopes.push(rel);
       continue;
     }
-    const limit = parseByteLimit(readTextOrNull(path.join(dir, "memory.max")));
+    const limit = parseByteLimit(readFileOrNull(path.join(dir, "memory.max")));
     if (limit !== null) bytes = bytes === null ? limit : Math.min(bytes, limit);
   }
   return { bytes, skippedQuayScopes };
@@ -362,14 +354,14 @@ export interface CollectReadingsOptions {
  *  every unreadable input becomes `null` (a distinguishable "not read"), never a fabricated 0. */
 export function collectReadings(env: NodeJS.ProcessEnv = process.env, opts: CollectReadingsOptions = {}): CapacityReadings {
   const root = opts.cgroupRoot ?? CGROUP_ROOT;
-  const procSelfCgroup = opts.procSelfCgroup ?? readTextOrNull(PROC_SELF_CGROUP);
+  const procSelfCgroup = opts.procSelfCgroup ?? readFileOrNull(PROC_SELF_CGROUP);
 
   const mounted = cgroupV2Mounted(root);
   const relPath = procSelfCgroup === null ? null : selfCgroupRelPath(procSelfCgroup);
   const cgDir = mounted && relPath !== null ? path.join(root, relPath) : null;
 
-  const fileCpuMax = cgDir === null ? null : readTextOrNull(path.join(cgDir, "cpu.max"));
-  const fileCpuset = cgDir === null ? null : readTextOrNull(path.join(cgDir, "cpuset.cpus.effective"));
+  const fileCpuMax = cgDir === null ? null : readFileOrNull(path.join(cgDir, "cpu.max"));
+  const fileCpuset = cgDir === null ? null : readFileOrNull(path.join(cgDir, "cpuset.cpus.effective"));
   const fileMemoryMax =
     opts.memoryLayers === "ancestors"
       ? (() => {
@@ -378,7 +370,7 @@ export function collectReadings(env: NodeJS.ProcessEnv = process.env, opts: Coll
         })()
       : cgDir === null
         ? null
-        : readTextOrNull(path.join(cgDir, "memory.max"));
+        : readFileOrNull(path.join(cgDir, "memory.max"));
 
   const useSeams = opts.ignoreEnvSeams !== true;
   const seamCpuMax = useSeams ? env[TEST_CPU_MAX] : undefined;

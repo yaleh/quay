@@ -399,6 +399,31 @@ export function readFileSafe(p: string): string {
   }
 }
 
+// ── readFileOrNull ──────────────────────────────────────────────────────────────────────────────────
+// Read a file as UTF-8, returning `null` on any error — the NULL-contract twin of `readFileSafe`.
+//
+// WHY IT EXISTS: `semantic-dedup-scan` (runId `semantic-dedup-scan-1796348300198`, findingId
+// `read-file-null-fallback-five`, kind `byte-identical-body`, verdict `real-duplication`) found this
+// exact body FIVE times under four different names (`readText` ×2, `readProc`, `defaultReader`, and an
+// inline `readFile` default). Four of the five carriers already import this module, so the copies were
+// pure maintainability debt — the shared home simply had no `null` arm, and `readFileSafe`'s `""` is NOT
+// a substitute for it: `""` and "absent" are the same value there, which is the conflation 硬规则 3b
+// forbids. `send-to-session.ts`'s `readFile` seam, `procState`/`readProcCmdline` in the server verifier,
+// and `parsePluginJsonVersion`'s callers all branch on `null` vs a string, so they must keep the null.
+//
+// The FIFTH carrier, `packages/quay/src/kernel/proc-identity.ts`'s `defaultReader`, is NOT routed here
+// and is not debt: that file is a KERNEL leaf and the kernel boundary rule (`import-graph-check.ts`)
+// allows no import outside `kernel/` but bare `node:*` specifiers. Its own header already records why
+// the mechanism layer cannot be dragged down to satisfy it. One documented, structurally-forced copy
+// remains by design; the other four now share this one.
+export function readFileOrNull(p: string): string | null {
+  try {
+    return fs.readFileSync(p, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 // ── readRootRel ─────────────────────────────────────────────────────────────────────────────────────
 // Read a repo-RELATIVE file under `root` as UTF-8, returning "" when it is absent or unreadable — the
 // single shared ROOT-RELATIVE reader: `readFileSafe` (above) composed with `path.join`. That pair was
