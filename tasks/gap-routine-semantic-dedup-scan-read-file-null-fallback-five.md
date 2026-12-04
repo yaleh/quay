@@ -11,6 +11,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 ---
 ## Finding
 Five byte-identical `try{readFileSync(p,'utf8')}catch{null}` bodies; three of those files already import gate-script-base.ts whose readFileSafe:394 returns '' instead of null, so the null contract has no shared home — and three other same-named readText defs (task-granularity-advice.ts:110, enum-surface-parity-check.ts:475, tick-core-static-check.ts:415) are genuinely different failure contracts.
