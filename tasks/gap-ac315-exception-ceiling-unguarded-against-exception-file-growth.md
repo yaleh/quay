@@ -257,3 +257,10 @@ $ git show --stat --name-only ac61b14f4 | grep -E 'goals/AC-315|sh-census-except
 - plugin/test/verify-deliver-coldstart.test.mjs
 - plugin/test/process-budget-liveness.test.mjs
 - tasks/gap-ac315-exception-ceiling-unguarded-against-exception-file-growth.md
+
+## Blocker
+
+**2026-12-04T15:50:26.116Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (16/651 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
