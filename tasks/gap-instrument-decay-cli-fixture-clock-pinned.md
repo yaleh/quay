@@ -1,7 +1,7 @@
 ---
 id: gap-instrument-decay-cli-fixture-clock-pinned
 title: Pin instrument-decay CLI fixture time without disabling wall-clock expiry
-status: todo
+status: ready
 labels:
   - gap
   - defect
