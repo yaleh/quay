@@ -36,16 +36,16 @@ The deliverable is complete only after the real, project-scoped agy configuratio
 ## Touches
 
 - tasks/gap-agy-cli-quay-mcp-stage1.md
-- .agents/mcp_config.json
+- .agents/mcp_config.json (new)
 - AGENTS.md
 - plugin/skills/quay-task-operator/SKILL.md
-- plugin/agy/manifest.json
-- plugin/agy/mcp_config.json
-- plugin/agy/skills/quay-task-operator/SKILL.md
-- plugin/scripts/agy-compat-probe.ts
-- plugin/scripts/agy-mcp-path-probe.ts
-- plugin/scripts/agy-stage1-selfcheck.sh
+- plugin/agy/manifest.json (new)
+- plugin/agy/mcp_config.json (new)
+- plugin/agy/skills/quay-task-operator/SKILL.md (new)
+- plugin/scripts/agy-compat-probe.ts (new)
+- plugin/scripts/agy-mcp-path-probe.ts (new)
+- plugin/scripts/agy-stage1-selfcheck.sh (new)
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/scripts/capability-catalog.sh
-- plugin/OUTLINE.md
-- plugin/test/agy-stage1-adapter.test.mjs
+- plugin/OUTLINE.md (new)
+- plugin/test/agy-stage1-adapter.test.mjs (new)
