@@ -2,7 +2,7 @@
 id: gap-meta-writesuitestate
 title: suite 终态写者 onSignal/writeCrashTerminal 省略 notEvaluatedCheckers ⇒
   中止轮的惰性守卫维度被读成 dimension-missing
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
