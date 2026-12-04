@@ -43,7 +43,7 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 
 3. **`suite-recovery-new-regression`（rare-by-design）**：写手 `worker-fan-in.ts:3970` 在场；触发 = "原并发下通过的文件在更低并发下变红"。末次写入 `2026-11-07T05:00:15.230Z` 之后的恢复阶梯轮次（`2026-11-07T08:35` certified 16、`2026-11-08T09:15` baseline-exempt 16、`2026-11-10T03:18` certified 16、`2026-12-04T02:11` blocked at 16）没有出现一次"原轮通过 → 低并发红"的翻转 ⇒ 触发未发生。
 
-4. **`suite-recovery-exhausted`（rare-by-design）**：写手 `worker-fan-in.ts:3862`，守卫是**原轮并发已在地板**（`recoveryConcurrencySteps` 返回空 / `steps.length === 0`，:3859-3866）。末次写入后仅有的两条字面含 "recovery exhausted at floor concurrency" 的记录都是 `suite-recovery-blocked`：`2026-11-08T09:18:11.292Z`（`originalConcurrency=18`、`steps=[16]`）与 `2026-12-04T02:11:10.850Z`（`originalConcurrency=23`、`steps=[16]`）——两者 `steps` 非空，属于 `certifiedRun === null` 的**另一条**终端分支（"no declared rung produced a complete verdict"），**不是** :3862 的耗尽分支 ⇒ 触发未发生。
+4. **`suite-recovery-exhausted`（rare-by-design）**：写手 `worker-fan-in.ts:3862`，守卫是**原轮并发已在地板**（`recoveryConcurrencySteps` 返回空 / `steps.length === 0`，:3855-3867）。末次写入后仅有的两条字面含 "recovery exhausted at floor concurrency" 的记录都是 `suite-recovery-blocked`：`2026-11-08T09:18:11.292Z`（`originalConcurrency=18`、`steps=[16]`）与 `2026-12-04T02:11:10.850Z`（`originalConcurrency=23`、`steps=[16]`）——两者 `steps` 非空，属于 `certifiedRun === null` 的**另一条**终端分支（"no declared rung produced a complete verdict"），**不是** :3862 的耗尽分支 ⇒ 触发未发生。
    ⚠️ 两处都叫 "exhausted" 但分支不同，reason 应写明这个区分，否则下一次复核仍会把它误判为腐烂。
 
 5. **载体级静默期不解释这 7 组**：`2026-11-10T03:18:10.995Z → 2026-12-04T02:08:48.421Z`（574.84h）解释了 11 个伴生分组（`idleWindowExplained[]`），但这 7 组的末次写入都早于静默起点 24h 以上（最近的 baseline-red-exempt 早 40.76h）⇒ 静默开始前就已 stale，`decayed[]` 的归类合法。
@@ -63,15 +63,14 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 - [ ] AC3（三组 rare-by-design + 两处证据缺陷，实读）
   ① **catch-up-develop**：贴出 `worker-fan-in.ts:3486-3489` 写手现场；`git for-each-ref --format='%(refname:short)' refs/heads refs/remotes | grep -cE '(^|/)goal/'` 断言为 **0**；并断言 `grep -c '"kind":"goal-merge"' .quay/fan-in-step-trace.jsonl` = **845**、末条 ts = `2026-10-30T00:22:04.943Z`——用这个读数证明旧 reason 里"goal-merge 执行 0 次"的证据已过期。
   ② **suite-recovery-new-regression**：贴出 `worker-fan-in.ts:3970` 写手现场；列出末次写入 `2026-11-07T05:00:15.230Z` 之后的全部恢复阶梯记录，断言没有一条把"原轮通过的文件"判为低并发失败。
-  ③ **suite-recovery-exhausted**：贴出 `worker-fan-in.ts:3859-3866` 写手现场；断言末次写入之后每一条 reason 含 "recovery exhausted at floor concurrency" 的记录都是 `step:"suite-recovery-blocked"`，且其 `originalConcurrency > 16`（18 / 23）、`steps` 非空 ⇒ `steps.length === 0` 分支未触发。
+  ③ **suite-recovery-exhausted**：贴出 `worker-fan-in.ts:3855-3867` 写手现场；断言末次写入之后每一条 reason 含 "recovery exhausted at floor concurrency" 的记录都是 `step:"suite-recovery-blocked"`，且其 `originalConcurrency > 16`（18 / 23）、`steps` 非空 ⇒ `steps.length === 0` 分支未触发。
   判据可假：任一条读数改变（出现 `goal/*` 分支、出现"通过 → 低并发红"翻转、出现原轮并发 ≤16 的耗尽）⇒ 该组转为写手/触发修复，不得续期。
 
 - [ ] AC4（机制落点）只改 MANIFEST `adjudicated[]`：把 7 条 `reviewAfter` 续期到新日期（晚于落地时刻、不晚于落地后 30 天）；`catch-up-develop.reason` 的证据句换成 AC3① 的 goal-ref 读数；`suite-recovery-exhausted.reason` 写明 `steps.length === 0`（:3859）与 `certifiedRun === null`（blocked 的 "no declared rung produced a complete verdict"）是两条不同分支。**不改 Shape B 判定逻辑、不改四个 `conditionCmd`、不加永久豁免开关、不新增机制。** 贴 `git diff`。
 
 - [ ] AC5（正负控制：读数不消失 + 过期仍然生效）
   ① 正控制：改动后按墙钟跑同一条 detector 命令，断言 `decayedCount === 0`、`adjudicatedCount === 7`，且 7 组在 `adjudicated[]` 里带**与 AC1 相同的 count/lastWrite**（⛔ 不得因"不算腐烂"从读数消失，硬规则 3b）。
-  ② 负控制：`--now <新 reviewAfter + 1 天>` 重放同一份载体，断言这 7 组**再次**回到 `decayed[]`、detail 点名新的过期时刻——证明续期不是永久白名单。
-  贴两次 `--json` 的相关字段。
+  ② 负控制：`--now <新 reviewAfter + 1 天>` 重放同一份载体，断言 `adjudicatedCount === 0`，且这 7 组回到 `decayed[]`、detail 点名新的过期时刻——证明续期不是永久白名单。⚠️ 这批判定共用同一个 `reviewAfter`，所以该时刻**全部 18 条**会同时过期（实读：`--now 2026-11-23T00:00:00.000Z` ⇒ `decayedCount=18 adjudicatedCount=0`）；断言写成"7 组在其中"，不要写成"`decayed[]` 恰含 7 条"。贴两次 `--json` 的相关字段。
 
 - [ ] AC6（回归）`bash scripts/test.sh --for-task <本任务 id>` 通过（含 `plugin/test/instrument-decay-check.test.mjs`；其现有的过期负控制用例 `:717` 必须仍绿）；贴 scoped 静态检查与命中文件的 tests/pass/fail。
 
