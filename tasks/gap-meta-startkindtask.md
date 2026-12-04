@@ -1,7 +1,7 @@
 ---
 id: gap-meta-startkindtask
 title: "anchor: 永不 settle 的 kind 循环不会被重启——quality kind 曾静默冻结 23.7 天"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
