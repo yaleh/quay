@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-read-file-null-fallback-five
 title: "semantic-dedup-scan: Five byte-identical
   `try{readFileSync(p,'utf8')}catch{null}` bodies; three of those files already
   import gate-script-base.ts whose readFileSafe:394 returns '' "
-status: ready
+status: todo
 labels:
   - gap
   - routine-filed
