@@ -65,7 +65,11 @@ extra:
 - `plugin/test/codex-plugin-surface.test.mjs`
 - `plugin/test/publish-dist-branch-closure-gate.test.mjs`
 - `plugin/test/shipped-set.test.mjs`
-- `plugin/capability-catalog-declarations.json`
+- `plugin/test/codex-plugin-package.test.mjs` (new)
+- `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/sh-census-baseline.json`
+- `plugin/skills/execute/SKILL.md`
+- `plugin/skills/loop-driver/SKILL.md`
+- `plugin/skills/quay-task-to-plan/SKILL.md`
 - `.github/workflows/publish-plugin-dist.yml`
 - `tasks/gap-codex-skills-pack-parity-and-install-loop.md`
