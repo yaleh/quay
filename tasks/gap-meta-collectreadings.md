@@ -2,7 +2,7 @@
 id: gap-meta-collectreadings
 title: meta-driver 的读数看不见它自己写下的 draft 升级记录：collectReadings 只投影
   status==='active'，22 轮重复推荐因此无法变成可测的停摆
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
