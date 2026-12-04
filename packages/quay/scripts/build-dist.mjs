@@ -29,26 +29,18 @@ import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runBoundedBuild, runBoundedOperation } from "./build-memory-scope.mjs";
 
-// ── Bound the esbuild SERVICE's Go heap ──
-// esbuild's JS API runs every `build()` through ONE long-lived child process (the service binary).
-// Go's GC has no ceiling by default (it targets ~2x live heap), so a service kept alive across many
-// builds balloons far past what any single build needs.
+// ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
+// MEASURED 2026-12-04: a long-lived esbuild service with GOMEMLIMIT=4GiB reached 29,169,076 kB RSS
+// in 24 seconds and was OOM-killed (pid 946894; dmesg anon-rss=33134192kB). Keep a lower soft target
+// as a GC hint, but the real protection is runBoundedBuild()/runBoundedOperation()'s MemoryMax and
+// MemorySwapMax cgroup plus a shared flock across worktrees. AC6's 20-build A/B is recorded on the owning task.
 //
-// MEASURED 2026-12-04 (`dmesg`, the `quay-anchor-quay-1796347919272.scope` cgroup): 17 OOM kills in
-// 15 minutes, each a SINGLE `esbuild` service at 15–26 GB anon-rss; one of them took a worker
-// `claude` process (pid 3609880) down with it, and the resulting suite `incomplete (651/651)`
-// blocked that task's fan-in.
-//
-// `GOMEMLIMIT` is a SOFT limit: past it the Go GC collects harder, it never aborts the build. 4GiB is
-// 35x a healthy build's measured peak RSS (~113 MB — the same reading recorded at
-// `build-plugin-dist.mjs`'s `entryBundleWidth`), so it does not bind a normal build; it only stops a
-// runaway service from taking the host down. An explicit caller value wins (env is the override).
-//
-// ⛔ `packages/quay/scripts/build-plugin-dist.mjs` has carried this default since 2026-10-24; the two
-// `build-dist.mjs` builds (this one and the native provider's) were the asymmetric gap — 硬规则 5b:
-// fixing one instance is not "the defect is only there".
-if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "4GiB";
+// `build-plugin-dist.mjs` carried the same false claim; all three build entrypoints now share the
+// hard-scope mechanism. The explicit caller GOMEMLIMIT still wins, but it is never counted as the
+// hard limit.
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "1GiB";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
@@ -139,7 +131,7 @@ export function readD3MinJs() {
  * (gap-scoped-gate-m120-negative-control-false-positive).
  * @returns the absolute path of the written bundle.
  */
-export async function buildDist(opts = {}) {
+export async function buildDistUnlocked(opts = {}) {
   const entry = opts.entry ?? process.env.QUAY_BUILD_DIST_ENTRY ?? DEFAULT_ENTRY;
   const outfile = opts.outfile ?? process.env.QUAY_BUILD_DIST_OUTFILE ?? DEFAULT_OUTFILE;
   const logLevel = opts.logLevel ?? "info";
@@ -177,6 +169,18 @@ export async function buildDist(opts = {}) {
   return outfile;
 }
 
+export async function buildDist(opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return buildDistUnlocked(opts);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "buildDistUnlocked",
+    args: [opts],
+    rootDir: path.resolve(pkgDir, "../.."),
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded build-dist failed (exit=${bounded.exitCode})`);
+  return bounded.result;
+}
+
 // ── the published subpath bundle ───────────────────────────────────────────────────────────────────
 
 const DEFAULT_KERNEL_ENTRY = path.resolve(pkgDir, "src/dashboard-kernel.ts");
@@ -201,7 +205,7 @@ const DEFAULT_KERNEL_OUTFILE = path.resolve(pkgDir, "dist/dashboard-kernel.js");
  * header), so there is no CJS interop shim or out-of-package bare specifier to satisfy.
  * @returns the absolute path of the written bundle.
  */
-export async function buildDashboardKernel(opts = {}) {
+export async function buildDashboardKernelUnlocked(opts = {}) {
   const entry = opts.entry ?? DEFAULT_KERNEL_ENTRY;
   const outfile = opts.outfile ?? DEFAULT_KERNEL_OUTFILE;
   const logLevel = opts.logLevel ?? "info";
@@ -242,6 +246,18 @@ export async function buildDashboardKernel(opts = {}) {
   return outfile;
 }
 
+export async function buildDashboardKernel(opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return buildDashboardKernelUnlocked(opts);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "buildDashboardKernelUnlocked",
+    args: [opts],
+    rootDir: path.resolve(pkgDir, "../.."),
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded dashboard-kernel build failed (exit=${bounded.exitCode})`);
+  return bounded.result;
+}
+
 // Run as a script (build-dist.sh / CI): build the default target, exit non-zero
 // on any failure. Skipped when imported (e.g. by the test), so coverage of the
 // build logic is measured in-process.
@@ -252,7 +268,17 @@ export async function buildDashboardKernel(opts = {}) {
 // tarball whose own `exports` map points at a missing file.
 const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedAsScript) {
-  buildDist()
-    .then(() => buildDashboardKernel())
+  const rootDir = path.resolve(pkgDir, "../..");
+  const boundedStatus = runBoundedBuild({
+    scriptPath: fileURLToPath(import.meta.url),
+    args: process.argv.slice(2),
+    rootDir,
+  });
+  if (boundedStatus !== null) process.exit(boundedStatus);
+  Promise.resolve()
+    .then(async () => {
+      await buildDistUnlocked();
+      await buildDashboardKernelUnlocked();
+    })
     .catch(() => process.exit(1));
 }

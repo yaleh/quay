@@ -11,6 +11,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 ---
 ## Finding
 The 23 non-canonical parseArgs are thin adapters (zero hand-rolled token loops), but 7 specs OMIT the unknown key and therefore inherit the default 'accept' at gate-script-base.ts:179, where a typo'd `--flag VALUE` is silently stored AND its next token consumed (gate-script-base.ts:215-217) — the exact token-eating hazard; a further 58 files hand-scan argv outside the ratchet's module-level-symbol predicate.

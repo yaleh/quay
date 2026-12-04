@@ -28,18 +28,14 @@ import * as esbuild from "esbuild";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { runBoundedBuild, runBoundedOperation } from "../../quay/scripts/build-memory-scope.mjs";
 
-// ── Bound the esbuild SERVICE's Go heap — same defect class and reading as the Core build ──
-// esbuild's JS API keeps ONE long-lived service child across every `build()`; Go's GC has no ceiling
-// by default, so the service grows past what any single build needs. MEASURED 2026-12-04 (`dmesg`,
-// the quay anchor's cgroup): single services at 15–26 GB anon-rss, 17 OOM kills in 15 minutes, one
-// worker `claude` process killed with them.
-//
-// `GOMEMLIMIT` is SOFT — past it the Go GC collects harder, it never aborts the build. 4GiB is 35x a
-// healthy build's measured peak RSS, so it does not bind a normal build. An explicit caller value
-// wins. ⛔ The sibling builds (`packages/quay/scripts/build-{dist,plugin-dist}.mjs`) carry the same
-// default; this file was the third member of the family and the one left out (硬规则 5b).
-if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "4GiB";
+// ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
+// MEASURED 2026-12-04: a long-lived esbuild service with GOMEMLIMIT=4GiB reached 29,169,076 kB RSS
+// in 24 seconds and was OOM-killed (pid 946894; dmesg anon-rss=33134192kB). The hard bound is the
+// transient MemoryMax/MemorySwapMax cgroup; this soft target only encourages earlier GC.
+// Keep this sibling aligned with Core and plugin builds (硬规则 5b).
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "1GiB";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
@@ -58,7 +54,7 @@ export const REQUIRE_BANNER =
  * esbuild failure or a reported-success-but-missing outfile.
  * @returns the absolute path of the written bundle.
  */
-export async function buildDist(opts = {}) {
+export async function buildDistUnlocked(opts = {}) {
   const entry = opts.entry ?? process.env.QUAY_NATIVE_BUILD_DIST_ENTRY ?? DEFAULT_ENTRY;
   const outfile = opts.outfile ?? DEFAULT_OUTFILE;
 
@@ -86,8 +82,29 @@ export async function buildDist(opts = {}) {
   return outfile;
 }
 
+export async function buildDist(opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return buildDistUnlocked(opts);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "buildDistUnlocked",
+    args: [opts],
+    rootDir: path.resolve(pkgDir, "../.."),
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded native build-dist failed (exit=${bounded.exitCode})`);
+  return bounded.result;
+}
+
 // Run as a script (build-dist.sh / CI): build the default target, exit non-zero
 // on any failure. Skipped when imported (e.g. by the test), so coverage of the
 // build logic is measured in-process.
 const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedAsScript) buildDist().catch(() => process.exit(1));
+if (invokedAsScript) {
+  const rootDir = path.resolve(pkgDir, "../..");
+  const boundedStatus = runBoundedBuild({
+    scriptPath: fileURLToPath(import.meta.url),
+    args: process.argv.slice(2),
+    rootDir,
+  });
+  if (boundedStatus !== null) process.exit(boundedStatus);
+  buildDist().catch(() => process.exit(1));
+}
