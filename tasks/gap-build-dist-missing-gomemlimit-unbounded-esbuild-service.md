@@ -122,3 +122,4 @@ The normal build's unit measurement proves a bounded production-size 136-entry b
 - packages/quay/scripts/build-memory-scope.mjs (new)
 - packages/quay/test/build-plugin-dist.test.mjs
 - packages/quay/scripts/build-memory-worker.mjs (new)
+- packages/quay/scripts/build-memory-worker.mjs (new)
