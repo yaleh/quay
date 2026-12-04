@@ -50,7 +50,7 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 - handshake: `server/discover` (MCP 2026-07-28) with a `-32601` fallback to classic `initialize`.
 - packaging: `agy plugin install` refuses a symlink escaping the plugin root, does not expand `~` in `args`, and (measured) silently DROPS an `mcp_config.json` that contains comments which `validate` accepts — hence the tracked file is strict JSON and the self-check requires the install report to name the server.
 
-ADR-007 dark axis: 该轴仍暗,理由: 本次只新增一个配置型插件包（plugin/agy: 2 个 JSON + 1 个符号链接）与三个独立探针脚本，未改动 packages/ 的任何模块依赖边，L_D/L_G 无新增结构可读（archguard 需先全仓 analyze，本任务不引入依赖结构）。
+该轴仍暗,理由: 本次只新增一个配置型插件包（plugin/agy: 2 个 JSON + 1 个符号链接）与三个独立探针脚本，未改动 packages/ 的任何模块依赖边，L_D/L_G 无新增结构可读（archguard 需先全仓 analyze，本任务不引入依赖结构）。
 
 ## Touches
 
