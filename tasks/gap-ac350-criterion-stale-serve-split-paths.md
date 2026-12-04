@@ -109,18 +109,29 @@ echo "PASS: core-root imports nothing from cli/ (and gained no fan-in edge); dri
 
 ## Acceptance Criteria
 
-- [ ] AC1 判据取真：`quay goal show AC-350 --json` 取出 criterion 逐字落盘后以 `/bin/sh` 执行 ⇒ exit 0；`quay goal gate AC-350 --json` ⇒ `verdict: "pass"`（贴两读数）
-- [ ] AC2 判据点名真承载者：读回 criterion 含 `serve/io/serve-sessions.ts` 与 `serve/serve.ts`；旧 token `["serve-sessions.ts"` / `["serve.ts"` 的 `grep -c` 均为 0（配套干跑：`grep -c 'serve/io/serve-sessions.ts'` = 1）
-- [ ] AC3 缺失可诊断（硬规则 3b）：`cp` 备份后临时移动 `packages/quay/src/serve/io/serve-sessions.ts` ⇒ 判据 exit 1 且 stderr 含 `CAUSE=consumer-file-missing — serve/io/serve-sessions.ts`；恢复后 `md5sum` 一致、判据 exit 0（两侧读数）
-- [ ] AC4 结构面可取假：`cp` 备份后往顶层 `packages/quay/src/*.ts` 注入 `import { x } from "./cli/driver.ts";` ⇒ 判据 exit 1 且 `CAUSE=core-root-still-imports-cli`；恢复后 exit 0（两侧读数）
-- [ ] AC5 两个检查器不回退：`enum-surface-parity-check --json` ⇒ `ok:true status:"pass" notEvaluated:[]`；`import-graph-check --json` ⇒ `verdict.ok:true`（贴读数）
-- [ ] AC6 pin 测试：`node --test plugin/test/ac350-criterion-paths.test.mjs` ⇒ 0 fail；「消费者被搬走」fixture 臂确实取假（贴两向读数）
-- [ ] AC7 经 Provider ABI 写入且 provenance 保留：`quay goal show AC-350 --json` 的 `origin` 与改前逐字相同（`人 2026-10-09 裁定：调查并推进 core-root<->core-cli 最小依赖环切片`）；主检出与 worktree 两个 root 的 criterion 文本逐字相同
-- [ ] AC8 任务形状与 scoped 门：`node plugin/scripts/task-schema-check.ts tasks/gap-ac350-criterion-stale-serve-split-paths.md` ⇒ exit 0；`bash scripts/test.sh --for-task gap-ac350-criterion-stale-serve-split-paths --allow-thin` ⇒ exit 0
+- [x] AC1 判据取真：`quay goal show AC-350 --json` 取出 criterion 逐字落盘后以 `/bin/sh` 执行 ⇒ exit 0；`quay goal gate AC-350 --json` ⇒ `verdict: "pass"`（贴两读数）
+- [x] AC2 判据点名真承载者：读回 criterion 含 `serve/io/serve-sessions.ts` 与 `serve/serve.ts`；旧 token `["serve-sessions.ts"` / `["serve.ts"` 的 `grep -c` 均为 0（配套干跑：`grep -c 'serve/io/serve-sessions.ts'` = 1）
+- [x] AC3 缺失可诊断（硬规则 3b）：`cp` 备份后临时移动 `packages/quay/src/serve/io/serve-sessions.ts` ⇒ 判据 exit 1 且 stderr 含 `CAUSE=consumer-file-missing — serve/io/serve-sessions.ts`；恢复后 `md5sum` 一致、判据 exit 0（两侧读数）
+- [x] AC4 结构面可取假：`cp` 备份后往顶层 `packages/quay/src/*.ts` 注入 `import { x } from "./cli/driver.ts";` ⇒ 判据 exit 1 且 `CAUSE=core-root-still-imports-cli`；恢复后 exit 0（两侧读数）
+- [x] AC5 两个检查器不回退：`enum-surface-parity-check --json` ⇒ `ok:true status:"pass" notEvaluated:[]`；`import-graph-check --json` ⇒ `verdict.ok:true`（贴读数）
+- [x] AC6 pin 测试：`node --test plugin/test/ac350-criterion-paths.test.mjs` ⇒ 0 fail；「消费者被搬走」fixture 臂确实取假（贴两向读数）
+- [x] AC7 经 Provider ABI 写入且 provenance 保留：`quay goal show AC-350 --json` 的 `origin` 与改前逐字相同（`人 2026-10-09 裁定：调查并推进 core-root<->core-cli 最小依赖环切片`）；主检出与 worktree 两个 root 的 criterion 文本逐字相同
+- [x] AC8 任务形状与 scoped 门：`node plugin/scripts/task-schema-check.ts tasks/gap-ac350-criterion-stale-serve-split-paths.md` ⇒ exit 0；`bash scripts/test.sh --for-task gap-ac350-criterion-stale-serve-split-paths --allow-thin` ⇒ exit 0
 
 ## Definition of Done
 
 AC-350 在 goal-driver 下一轮由 fail 翻 **pass**（读 `.quay/goal-round.jsonl` 该 AC 的 verdict，不是读状态字段），且达成靠的是**判据移到真承载者 + 缺失带成因 + 负控制可红**：旧路径 token 归零，`consumer-file-missing` 与 `core-root-still-imports-cli` 两条负控制都在真载体上实测取假，pin 测试在真判据上绿、在「消费者被搬走」fixture 上红。⛔ 不是把判据改成恒真；⛔ 不是重建旧扁平文件当 shim；⛔ 本任务没有产品代码改动——它的命题是测量修复，保证本来就成立。
+
+## Evidence（执行轮，2026-12-05，worktree `/home/yale/work/quay-worktrees/gap-ac350-criterion-stale-serve-split-paths`）
+
+判据经 Provider ABI 写入两个 root（`quay goal write AC-350 --criterion … --root <root>`，两处 md5 同为 `5b2e4058836acdaa7ad08785d0e8cfbf`；origin 逐字保留）。`quay goal gate AC-350 --json`（cwd=主检出）⇒ `verdict: "pass"`、`cause: null`、`reason: "acceptance passed (exit 0)"`、stderr 空；写入前同一条判据 exit 1 + ENOENT `packages/quay/src/serve-sessions.ts`（该判据能取假，不是恒真）。
+
+- 负控制①（AC3，真载体 `cp`/`mv` 备份恢复）：移走 `packages/quay/src/serve/io/serve-sessions.ts` ⇒ exit 1、`CAUSE=consumer-file-missing — serve/io/serve-sessions.ts …`；恢复后 md5 `590baa837d8bb119c62741f904ac0165` 两侧一致、判据 exit 0。
+- 负控制②（AC4）：向 `packages/quay/src/version.ts` 注入 `import { x } from "./cli/driver.ts";` ⇒ exit 1、`CAUSE=core-root-still-imports-cli — 1 edge(s) in packages/quay/src/version.ts`；恢复后 md5 `17ce25b50d1654475f972d1c6cff3727` 两侧一致、exit 0。
+- 检查器（AC5）：`enum-surface-parity-check --json` ⇒ `ok:true status:"pass" notEvaluated:[] violations:[]`；`import-graph-check --json` ⇒ `verdict.ok:true`（valueSccs=[]、typeSccs=[]、reverseEdges=[]）。
+- pin 测试（AC6）：`node --test plugin/test/ac350-criterion-paths.test.mjs` ⇒ 7 pass / 0 fail；fixture 臂「消费者被搬走」⇒ `consumer-file-missing`、「未改口」⇒ `consumer-not-converged`、「无已知 core 模块」⇒ `consumer-core-unknown` 三向取假。
+- 门（AC8）：`task-schema-check` exit 0（N/A legacy）；`test.sh --for-task … --allow-thin` exit 0。
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 (files=643 edges=1856 valueEdges=1692 typeEdges=164; baseline not raised)
 
 ## Touches
 
