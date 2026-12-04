@@ -2,7 +2,7 @@
 id: gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 title: 两个 build-dist.mjs 缺 GOMEMLIMIT：esbuild 服务无上限（2026-12-04 两次 OOM
   死亡的共同根因；代码已修，缺守卫）
-status: todo
+status: ready
 labels:
   - gap
   - defect
