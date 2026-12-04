@@ -2,7 +2,7 @@
 id: gap-ac349-forwarding-clause-survived-shim-deletion
 title: AC-349 判据仍钉已被 AC-911 删除的 src 根转发面：重锚为位置无关的委托/消费方断言，并让 goal criterion 的
   git show <ref>:<path> 声明进入复现守卫
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -122,3 +122,8 @@ $ node packages/quay/bin/quay.js goal gate AC-349 --dry-run --json
 - goals/AC-349-并入形态-并入后生产核验-goal-032-以恰好一个合并提交进入-develop-两处调用方在-develop-上确已.md
 - packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs
 - tasks/gap-ac349-forwarding-clause-survived-shim-deletion.md
+## Needs-Human
+
+**执行 2026-12-04T16:28:21.029Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[(g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（`.quay/gate-events.jsonl` 中该 AC 最新 `goal` 事件 verdict=pass）（待外部）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
