@@ -140,3 +140,11 @@ AC-350 在 goal-driver 下一轮由 fail 翻 **pass**（读 `.quay/goal-round.js
 - goals/AC-350-结构与范围护栏-core-root-对-cli-的-import-归零且不新增-core-root-fan-in-边-d.md
 - plugin/test/ac350-criterion-paths.test.mjs
 - tasks/gap-ac350-criterion-stale-serve-split-paths.md
+
+## Blocker
+
+**2026-12-04T19:00:19.430Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: checker-mechanical-spine-check — 142 checker(s), 0 violation(s), 0 exempted
+- run_id：wk-prod-anchor
+- session_id：e1c52949-1118-4109-b3d5-924efec9dae7
