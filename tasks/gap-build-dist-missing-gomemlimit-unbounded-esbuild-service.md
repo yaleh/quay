@@ -33,15 +33,21 @@ MEASURED 2026-12-04 (`dmesg`):
 - The anchor scope itself stopped at 10:43:47 and left all five in-flight tasks frozen at
   `status: ready`.
 
-The asymmetric gap (硬规则 5b): `packages/quay/scripts/build-plugin-dist.mjs:61` has carried
-`GOMEMLIMIT=4GiB` since 2026-10-24, with the 16.2 GB service recorded in its comment — the two
-`build-dist.mjs` builds were the family members left out. `GOMEMLIMIT` is a SOFT limit (past it the
-Go GC collects harder; the build never aborts), and 4GiB is ~35x a healthy build's measured peak RSS
-(~113 MB), so it does not bind a normal build.
+The asymmetric gap (硬规则 5b): `packages/quay/scripts/build-plugin-dist.mjs:57-61` carries
+`GOMEMLIMIT=4GiB`, and its comment asserts that this "stops a runaway service from taking the whole
+suite down". The two `build-dist.mjs` builds were the family members left out of that default — so
+`7052b171b` added the same line to both.
 
-The CODE fix has already landed (`7052b171b`, both files, on `author` = `develop`). What this task
-exists for is the **guard**: nothing in the suite fails today if either line is deleted again, so the
-same OOM storm can be reintroduced by a one-line edit with every gate green.
+⚠️ **2026-12-04 12:32 复测：上面那条「4GiB 足以防止失控」的说法被直接否证。** 一个**明确带着**
+`GOMEMLIMIT=4GiB` 的 esbuild 服务（pid 946894，`/proc/946894/environ` 逐字读到 `GOMEMLIMIT=4GiB`）
+在**启动 24 秒**时 `VmRSS` 已达 **29,169,076 kB (27.8 GB)**，随即被 OOM 杀
+（`dmesg: total-vm:35599792kB anon-rss:33134192kB`）。`GOMEMLIMIT` 按 Go 文档是**软**限制 ——
+超过它只让 GC 更积极，**不阻止分配**。同一时段 `run-r350b1ae….scope`（套件自己的 scope）在
+12:00–12:33 之间被 OOM 杀 **46 次**，swap `32761/32767 MB`。
+
+⇒ `7052b171b` 做对的是「环境变量真的到达了子进程」（这点已实测，不是空转），但它**没有把服务关进
+任何笼子**。本任务因此从「补一个守卫」升级为两件事：(1) 给构建一个**硬**上界；(2) 把「GOMEMLIMIT
+是上界」这个已被否证的措辞从代码里清掉，否则下一个人会照着重装一遍同样的假修复。
 
 <!-- dedup-ref -->
 Related but distinct (traceability only, NOT a prerequisite):
@@ -52,28 +58,41 @@ concurrency and touched only `build-plugin-dist.mjs`; this task is the two `buil
 
 - [ ] AC1 (red first) a guard in `packages/quay/test/build-dist.test.mjs` that reads BOTH
       `packages/quay/scripts/build-dist.mjs` and `packages/quay-native/scripts/build-dist.mjs` and
-      asserts each sets `process.env.GOMEMLIMIT`; with the assignment removed from ONE file the test
-      must exit non-zero and name that file. Paste both readings (removed ⇒ red, restored ⇒ green).
+      asserts each builds under the hard bound chosen in AC4; with that bound removed from ONE file
+      the test must exit non-zero and name that file. Paste both readings (removed ⇒ red, restored ⇒
+      green).
 - [ ] AC2 (negative control, 硬规则 2) the guard must not be satisfied by a comment or a string
-      mention: with only `// GOMEMLIMIT=4GiB` present as a comment (no assignment) the test must
-      still be RED. Paste the reading.
+      mention: with only the concept present as a comment (no enforcement) the test must still be
+      RED. Paste the reading.
 - [ ] AC3 `node --test packages/quay/test/build-dist.test.mjs` exits 0, and the guard runs in the
       suite's normal scope — paste the file's `# tests` / `# pass` / `# fail` lines from
       `scripts/test.sh --for-task gap-build-dist-missing-gomemlimit-unbounded-esbuild-service`.
-- [ ] AC4 a real build under the cap: `node packages/quay/scripts/build-dist.mjs` exits 0, and the
-      esbuild service child's `/proc/<pid>/environ` carries `GOMEMLIMIT=4GiB` — paste the pid and
-      the line. (Mechanism already verified 2026-12-04 at pid 867918; re-take the reading.)
+- [ ] AC4 (硬判据 —— ⛔ 不是「环境变量存在」) the build runs inside a **hard** bound, shown by two
+      readings on a REAL build: (a) a normal build ⇒ exit 0 and that cgroup's `memory.peak` stays
+      below its `MemoryMax`; (b) squeeze `MemoryMax` to ~1/2 of the normal peak ⇒ the BUILD ITSELF
+      is killed (exit non-zero; `dmesg` names memory) while the host/suite cgroup records **no**
+      `Killed process`. Paste both groups: `memory.peak`, `MemoryMax`, exit code, and the `dmesg`
+      lines. ⛔ A soft limit (GOMEMLIMIT) cannot satisfy this AC — see AC5.
+- [ ] AC5 (反证留痕) the "GOMEMLIMIT bounds the service" wording is gone from the code and the
+      falsification is recorded where the next reader will hit it: `packages/quay/scripts/build-dist.mjs`,
+      `packages/quay-native/scripts/build-dist.mjs` and `packages/quay/scripts/build-plugin-dist.mjs`
+      must each carry the measured falsification (pid 946894 carried `GOMEMLIMIT=4GiB` and still
+      reached 29,169,076 kB in 24 s, `anon-rss:33134192kB`), and none may claim GOMEMLIMIT
+      prevents the OOM. Paste `grep -n 'GOMEMLIMIT' <three files>` after the change.
 
 ## DoD
 
-REAL LANDING: the guard is in the suite and is demonstrably red-first (AC1/AC2 readings pasted), and
-a real `build-dist.mjs` run is observed with the capped service (AC4) — not "the constant exists in
-the source". A future one-line deletion of either assignment must fail a gate instead of silently
-re-arming the OOM storm.
+REAL LANDING: a real build is held by a **hard** memory bound — normal build green, an
+over-limit build dies **itself** while the host records no OOM (AC4's two groups) — the guard is in
+the suite and is red-first (AC1/AC2), and the falsified "GOMEMLIMIT is the bound" claim survives only
+as a recorded counter-example (AC5). ⛔ The bar is not "the constant exists in the source": that
+reading was taken on 2026-12-04 and the OOM happened anyway.
 
 ## Touches
 
 - packages/quay/scripts/build-dist.mjs
 - packages/quay-native/scripts/build-dist.mjs
+- packages/quay/scripts/build-plugin-dist.mjs
 - packages/quay/test/build-dist.test.mjs
+- scripts/test.sh
 - tasks/gap-build-dist-missing-gomemlimit-unbounded-esbuild-service.md
