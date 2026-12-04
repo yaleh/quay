@@ -233,21 +233,13 @@ function addCodexPluginSurfaceInput(root) {
   );
 }
 
-/** The four human-facing skills the REAL publish script copies into the artifact's
- *  `.codex-plugin/skills/` (the codex-skills block, chained onto the now-fail-closed stamp chain):
- *  quay-file-task, quay-directive, quay-task-operator, and `init` (renamed quay-init, `name:` sed-
- *  rewritten). The stub carries minimal synthetic SKILL.md files — `init` must carry a `name: init`
- *  line for that sed; the other three only need to exist so `cp -R` does not abort. No dist/*.js
- *  reference in any of them (so the closure gate's required-count stays 2). */
-function addCodexSkillsInputs(root) {
-  const names = { "quay-file-task": "quay-file-task", "quay-directive": "quay-directive", "quay-task-operator": "quay-task-operator", init: "init" };
-  for (const [dir, name] of Object.entries(names)) {
-    writeFile(
-      path.join(root, "plugin", "skills", dir, "SKILL.md"),
-      `---\nname: ${name}\ndescription: "stub ${name} skill"\n---\n\n# ${name} stub\n`
-    );
-  }
-}
+/** The four-skill Codex copy into `.codex-plugin/skills/` is GONE (task
+ *  gap-codex-skills-pack-parity-and-install-loop, human 2026-12-03): codex never reads that
+ *  directory, so the stub no longer needs any codex-specific skills at all. The Codex package is
+ *  assembled by `plugin/scripts/codex-plugin-package.ts` only under `--install-codex`, which this
+ *  file's publish runs never pass. ⛔ The artifact's `skills/` surface must stay the one
+ *  `makeStubRepo` already writes (`demo`, which is a REAL carrier naming alpha-tool.ts — overwriting
+ *  it would drop a bundled entrypoint and change the closure reading). */
 
 /** The Claude Code plugin-level `.mcp.json` the REAL publish script ships at the artifact root — the
  *  repo's `plugin/.mcp.json`, rsynced by the main `plugin/` step, carrying the top-level `{"quay": …}`
@@ -401,7 +393,6 @@ function makeStubRepo(tag) {
   addMarketplaceNameStampInputs(root);
   addCodexPluginSurfaceInput(root);
   addClaudeCodePluginMcpInput(root);
-  addCodexSkillsInputs(root);
   addShippedSetRuleInputs(root);
   addShippedShellReachabilityInputs(root);
   git(root, "init", "-q", "-b", "master");
@@ -470,18 +461,18 @@ test("AC2: the real publish script exits non-zero and commits nothing when a ref
     "quay-dev",
     "the stamp must act on the assembled COPY, never on the source plugin/"
   );
-  // The assembled CODEX surface (gap-codex-mcp-json-overwrites-claude-plugin-mcp-json):
-  // `.codex-plugin/` carries `plugin.json` + the codex skills surface `skills/` (the source
-  // `.mcp.json` is excluded from the rsync — it stays in the repo-root `.codex-plugin/.mcp.json`),
-  // and the artifact-root `.mcp.json` is Claude Code's plugin-level config (`plugin/.mcp.json` with
-  // `${CLAUDE_PLUGIN_ROOT}`) — ⛔ NOT the codex `~` template, which stays in `.codex-plugin/.mcp.json`
-  // and is consumed by the codex marketplace build surface. Reading from the committed orphan branch —
-  // the exact artifact a consumer fetches.
+  // The assembled CODEX surface (gap-codex-mcp-json-overwrites-claude-plugin-mcp-json, narrowed by
+  // gap-codex-skills-pack-parity-and-install-loop 2026-12-03): the artifact's `.codex-plugin/`
+  // carries ONLY `plugin.json` — the source `.mcp.json` is excluded from the rsync (the artifact
+  // root `.mcp.json` stays Claude Code's plugin-level config) AND the dead `.codex-plugin/skills/`
+  // directory is no longer assembled (codex never reads it; the Codex package is built separately
+  // under --install-codex). Reading from the committed orphan branch — the exact artifact a
+  // consumer fetches.
   const publishedCodexEntries = git(stub, "ls-tree", "--name-only", `${branch}:.codex-plugin`).split("\n").filter(Boolean);
   assert.deepEqual(
     publishedCodexEntries,
-    ["plugin.json", "skills"],
-    ".codex-plugin/ in the assembled artifact must carry plugin.json + the codex skills surface (the source .mcp.json must not be nested there)"
+    ["plugin.json"],
+    ".codex-plugin/ in the assembled artifact must carry ONLY plugin.json (no nested .mcp.json, no dead skills/ surface)"
   );
   const publishedRootMcp = JSON.parse(git(stub, "show", `${branch}:.mcp.json`));
   assert.equal(
@@ -583,4 +574,61 @@ test("AC1/AC3: codex-mcp-sync.sh --dist-root installs the named tree; the walk-u
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// ── THE CODEX INSTALL FLAG (task gap-codex-skills-pack-parity-and-install-loop) ──────────────────
+// AC7's BEHAVIOURAL control, next to the stub that makes a real publish runnable: a `--push` publish
+// WITHOUT `--install-codex` must never write a Codex home. The package build + install are gated on
+// the flag, and CI never passes it, because a publisher's job is to publish, not to mutate a
+// developer machine (or a runner's $HOME). The control is built so a "the script never got there"
+// green is impossible: the same run must PROVE it reached the post-push stage by syncing the stable
+// dist into the temp HOME's `~/.local/share/quay/` — and `.codex` must still be absent.
+
+test("AC7: a --push publish WITHOUT --install-codex reaches the post-push sync and writes NO ~/.codex", () => {
+  const stub = makeStubRepo("codex-install-flag-stub-");
+  const bare = makeTmpDir("codex-install-flag-remote-");
+  const home = makeTmpDir("codex-install-flag-home-");
+  const branch = "probe-push";
+  const init = spawnSync("git", ["init", "--bare", "-q", bare], { encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  git(stub, "remote", "add", "origin", bare);
+  // The post-push stable-dist sync is not what this control judges (it has its own tests); this stub
+  // stand-in only has to PROVE the publish reached that step, so "no ~/.codex" cannot be a vacuous
+  // green from the script having died earlier.
+  writeFile(
+    path.join(stub, "plugin", "scripts", "codex-mcp-sync.sh"),
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      'mkdir -p "$HOME/.local/share/quay"',
+      'printf "stub-dist\\n" > "$HOME/.local/share/quay/quay.js"',
+      "",
+    ].join("\n"),
+    0o755,
+  );
+
+  const res = spawnSync(
+    "bash",
+    [path.join(stub, "plugin", "scripts", "publish-dist-branch.sh"), "--no-build", "--branch", branch, "--push"],
+    {
+      cwd: stub,
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    },
+  );
+  assert.equal(res.status, 0, `the publish must succeed:\n${res.stdout}\n${res.stderr}`);
+  // Positive half: the run really reached the post-push sync (otherwise "no .codex" is vacuous).
+  assert.ok(
+    fs.existsSync(path.join(home, ".local", "share", "quay", "quay.js")),
+    "the post-push codex-mcp-sync step must have run (proves the publish ran past the push)"
+  );
+  // Negative half: no Codex plugin surface was touched.
+  assert.equal(
+    fs.existsSync(path.join(home, ".codex")),
+    false,
+    "a --push publish without --install-codex must never write a Codex home (AC7 negative control)"
+  );
+  // The branch really was pushed (the run is not a no-op).
+  const pushed = spawnSync("git", ["-C", bare, "rev-parse", "--verify", `refs/heads/${branch}`], { encoding: "utf8" });
+  assert.equal(pushed.status, 0, `the orphan branch must exist on the remote: ${pushed.stderr}`);
 });

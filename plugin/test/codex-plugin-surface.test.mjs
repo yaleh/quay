@@ -54,12 +54,17 @@ const ROOT_MCP_JSON = path.join(ROOT, ".mcp.json");
 const QUAY_BIN = path.join(ROOT, "packages", "quay", "bin", "quay.js");
 const INIT_TS = path.join(ROOT, "packages", "quay", "src", "init.ts");
 
-// ── the codex skills delivery surface (gap-codex-plugin-ship-human-facing-skills, 2026-10-31) ────
-// 人脸操作面 (ship): quay-init (source dir `init`, renamed so the /skills menu never shows a bare
-// `init`), quay-file-task, quay-directive, quay-task-operator. 编排面 + 参考类 (do NOT ship).
-const HUMAN_FACING_SKILLS = ["quay-init", "quay-file-task", "quay-directive", "quay-task-operator"];
-const ORCHESTRATION_SKILLS = ["loop-driver", "manager", "cold-start", "drivers", "routines", "execute", "quay-task-to-plan", "extension-point-refactor"];
-const REFERENCE_SKILLS = ["quay-native-methodology", "quay-webui-bootstrap-methodology"];
+// ── the codex skills delivery surface ───────────────────────────────────────────────────────────
+// ⛔ SUPERSEDED (task gap-codex-skills-pack-parity-and-install-loop, human 2026-12-03): the
+// 2026-10-31 rule copied four human-facing skills into the artifact's `.codex-plugin/skills/`.
+// MEASURED 2026-12-03 with an isolated CODEX_HOME: codex resolves a plugin's skills from the PACKAGE
+// ROOT `skills/` (via `.codex-plugin/plugin.json`'s `"skills"` field) and NEVER reads
+// `.codex-plugin/skills/`. That directory was a DEAD surface — every Codex install stayed on a
+// frozen 4-skill generation. The Codex skill set (now the curated portable set declared once in
+// `plugin/codex-skills.json`) is assembled as its OWN package root by
+// `plugin/scripts/codex-plugin-package.ts`; `plugin/test/codex-plugin-package.test.mjs` owns those
+// assertions. What remains HERE is the artifact-side invariant: the shared `skills/` tree stays FULL
+// for Claude Code, and the dead `.codex-plugin/skills/` directory must never come back.
 
 // ── AC-931's criterion, read verbatim from the goal store (never re-typed) ────────────────────
 function readAc931Criterion() {
@@ -463,10 +468,12 @@ test("AC5: packages/quay/src/init.ts creates .agents/skills/ EMPTY — no copy-s
 });
 
 // The real assembled artifact's skills surface is built ONCE by the product's own publish script
-// (never re-implemented): plugin/scripts/publish-dist-branch.sh keeps the artifact's `skills/` FULL
-// for the Claude Code channel and COPIES the four human-facing skills into the Codex-specific
-// `.codex-plugin/skills/` (renaming `init` -> `quay-init`). A build failure is environmental
-// (no vendored runtime) and is reported as a SKIP, never folded into a green (硬规则 3b).
+// (never re-implemented). Two artifact-side invariants remain after the 2026-12-03 supersession:
+//   1. the artifact's `skills/` stays FULL for Claude Code (the earlier narrowing regressed it 14→4);
+//   2. the artifact carries NO `.codex-plugin/skills/` — that directory is a DEAD surface for codex
+//      (measured 2026-12-03), and its reappearance is the exact defect this guard exists for.
+// A build failure is environmental (no vendored runtime) and is reported as a SKIP, never folded
+// into a green (硬规则 3b).
 let skillsArtifact = null;
 let skillsArtifactError = null;
 function requireSkillsArtifact(t) {
@@ -492,43 +499,34 @@ function requireSkillsArtifact(t) {
   return skillsArtifact;
 }
 
-test("AC2/AC4: the artifact keeps `skills/` FULL for Claude Code AND assembles the codex `.codex-plugin/skills/` to EXACTLY the four human-facing skills", (t) => {
+test("the artifact keeps `skills/` FULL for Claude Code and carries NO dead `.codex-plugin/skills/`", (t) => {
   const artifact = requireSkillsArtifact(t);
   if (!artifact) return;
 
-  // Claude Code surface: `skills/` stays FULL (编排面 + 参考类 must still be there — the earlier
-  // narrowing regressed the shared `skills/` 14→4, so this half is the reverse control for that).
+  // Claude Code surface: `skills/` stays FULL — every source skill must be present (the earlier
+  // narrowing moved four out and deleted the rest, regressing the shared surface 14→4).
+  const sourceSkills = fs
+    .readdirSync(path.join(ROOT, "plugin", "skills"), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name);
+  assert.ok(sourceSkills.length >= 14, `the source plugin/skills must carry the full set (got ${sourceSkills.length})`);
   const ccSkillsDir = path.join(artifact, "skills");
   const ccDirs = fs.readdirSync(ccSkillsDir, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name);
-  for (const s of ORCHESTRATION_SKILLS.concat(REFERENCE_SKILLS)) {
-    assert.ok(
-      ccDirs.includes(s),
-      `${s} must REMAIN in the Claude Code skills/ surface (the earlier narrowing deleted it)`,
-    );
+  for (const s of sourceSkills) {
+    assert.ok(ccDirs.includes(s), `${s} must REMAIN in the Claude Code skills/ surface (the earlier narrowing deleted it)`);
   }
 
-  // Codex surface: `.codex-plugin/skills/` is exactly the four human-facing skills.
-  const codexSkillsDir = path.join(artifact, ".codex-plugin", "skills");
-  const dirs = fs.readdirSync(codexSkillsDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
-  assert.deepEqual(
-    dirs,
-    [...HUMAN_FACING_SKILLS].sort(),
-    `the codex .codex-plugin/skills/ must contain exactly the four human-facing skills`,
+  // The dead Codex surface must be ABSENT: codex never reads `.codex-plugin/skills/`, so its
+  // presence means a skill generation is being published that no Codex install can ever see.
+  const deadDir = path.join(artifact, ".codex-plugin", "skills");
+  assert.equal(
+    fs.existsSync(deadDir),
+    false,
+    `the artifact must NOT carry ${deadDir} — codex does not read it (the Codex package is assembled separately by plugin/scripts/codex-plugin-package.ts)`,
   );
-  for (const s of ORCHESTRATION_SKILLS.concat(REFERENCE_SKILLS)) {
-    assert.ok(
-      !fs.existsSync(path.join(codexSkillsDir, s)),
-      `${s} must NOT ship in the codex skills surface (编排面/参考类 not delivered)`,
-    );
-  }
-  // The rename is a real content change in the assembled copy, never in plugin/skills/init itself.
-  const qinit = fs.readFileSync(path.join(codexSkillsDir, "quay-init", "SKILL.md"), "utf8");
-  assert.match(qinit, /^name: quay-init$/m, "the renamed init skill must carry `name: quay-init`");
-  const srcInit = fs.readFileSync(path.join(ROOT, "plugin", "skills", "init", "SKILL.md"), "utf8");
-  assert.match(srcInit, /^name: init$/m, "the source plugin/skills/init must stay `name: init` (only the copy is renamed)");
+  // The codex surface it DOES carry is still the manifest + the source `.mcp.json` stays out.
+  const codexEntries = fs.readdirSync(path.join(artifact, ".codex-plugin")).sort();
+  assert.deepEqual(codexEntries, ["plugin.json"], "the artifact's .codex-plugin/ carries only the manifest (the codex .mcp.json source stays out of the Claude artifact)");
 });

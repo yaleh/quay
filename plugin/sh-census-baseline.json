@@ -515,8 +515,25 @@
         "duplicateCopies": "0 (no experiments/** mirror of the new files)"
       },
       "structuralNote": "Same weakness the 2026-09-19 entry names: a task that must add ANY node/python3/jq-bearing .sh can only land via a committed re-anchor. Here the cost was deliberately minimised (57 lines of logic uncounted, 2 lines counted) rather than avoided — moving the `node` call into suite-temp-root.sh would have cost +59 instead of +3."
+    },
+    {
+      "when": "2026-12-04 (gap-codex-skills-pack-parity-and-install-loop — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6578,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6586,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+8) — the deliberate, named cost of building an INSTALLABLE Codex package: the publish flow has to (a) offer a flag-gated post-publish install step and (b) carry an entry form for it. ⛔ The rejected alternative — folding the install logic into `publish-dist-branch.sh` itself — would put JSON/CLI-reading bash (~90 code lines) on the embedded-interpreter axis, so the logic lives in plugin/scripts/codex-plugin-package.ts (a TypeScript module, NOT on this axis) and only the thin shims are counted. Comment lines, which carry the WHY, are free under this axis. Measured with the checker's OWN reading on this tree (sh-census-check.ts --json → totals.embeddedInterpreterLines 6586) — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+8 = +5 plugin/scripts/publish-dist-branch.sh (the `--install-codex` block: `if $INSTALL_CODEX; then` + `_codex_pkg=` + the `echo` + the `node … build && bash … install` chain + the `rm -rf`; one chain line, not five commands) + +3 plugin/scripts/codex-plugin-install.sh (new; the bash entry form — `set -euo pipefail`, `SCRIPT_DIR=…`, `exec node … --experimental-strip-types … codex-plugin-package.ts install`). plugin/scripts/codex-plugin-package.ts carries the logic and is NOT on this axis. Residual = 0.",
+        "duplicateCopies": "0 (no experiments/** mirror of the new files)"
+      },
+      "structural": "plugin/scripts/publish-dist-branch.sh 6573 -> 6578 (5 code lines, embedded [node]); plugin/scripts/codex-plugin-install.sh 0 -> 3 (new, embedded [node])."
     }
   ],
-  "embeddedInterpreterLines": 6578,
+  "embeddedInterpreterLines": 6586,
   "duplicateCopies": 0
 }
