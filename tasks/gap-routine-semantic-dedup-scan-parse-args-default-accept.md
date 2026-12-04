@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parse-args-default-accept
 title: "semantic-dedup-scan: The 23 non-canonical parseArgs are thin adapters
   (zero hand-rolled token loops), but 7 specs OMIT the unknown key and therefore
   inherit the default 'accept' at"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
