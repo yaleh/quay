@@ -68,7 +68,7 @@ AC-225 的 criterion 是跑 `kernel-sibling-resolution-check.ts --root . --json`
 
 ① **判据保真性判定**——给定一条 criterion 记录（`criterion` + `expect`），判「这条 criterion 能否在它 `expect` 声称的对象上取假」，三态输出 `faithful` / `vacuous` / `not-evaluated`；⛔ `not-evaluated` 不与 `faithful` 同形（硬规则 3b）。
 
-② **接在【激活期】，不是关闭期**——落点是 `packages/quay/src/goal-store.ts` 的 P6 activation gate（draft→active 已经在跑一次 criterion 以要求它「**可评估**」）。本 goal 给同一个钩子加**第二问**：不止「跑得动」，还要「**测得着**」。
+② **接在【激活期】，不是关闭期**——落点是 `packages/quay/src/core/goal-store.ts` 的 P6 activation gate（draft→active 已经在跑一次 criterion 以要求它「**可评估**」）。本 goal 给同一个钩子加**第二问**：不止「跑得动」，还要「**测得着**」。
    ⛔ 不接在关闭期：那等于让一条空洞判据先在 ~42 秒的热循环里绿着转，且 achieved 之后只有人能翻回（裁定 3：激活归人）。
 
 ③ **复用充分性闸的既有机件与词表**——`AC-212/213/222` 的 `covered/insufficient/not-evaluated` 三态与 `parseSemanticSufficiencyVerdict` 的 fail-closed 手法；⛔ 不另起炉灶。
