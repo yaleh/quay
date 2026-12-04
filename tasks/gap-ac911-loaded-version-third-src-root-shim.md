@@ -209,7 +209,17 @@ $ node --experimental-strip-types --test packages/quay/test/architecture-boundar
 ℹ tests 8 / pass 8 / fail 0
 ```
 
-### 预合并 + scoped 门
+### 预合并 + scoped 门（2026-12-04T19:15Z）
 
-- `git merge --no-edit develop`：见下方「landing」记录（本轮执行）。
-- `bash scripts/test.sh --for-task gap-ac911-loaded-version-third-src-root-shim --allow-thin`：见下方 landing 记录。
+```
+$ git -C <worktree> merge --no-edit develop      # develop = f6d756abe（c4dd611da..f6d756abe 全是 tasks/*.md 文档提交，零代码变更）
+Merge made by the 'ort' strategy.                 # 0 冲突
+
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts \
+    --task gap-ac911-loaded-version-third-src-root-shim --worktree <worktree> --merge-target develop
+ANTI-DRIFT OK: task gap-ac911-loaded-version-third-src-root-shim — 12 actual file(s), all within declared Touches (13 glob(s))
+# exit 0
+
+$ QUAY_TEST_SKIP_QUAY_REFRESH=1 bash scripts/test.sh --for-task gap-ac911-loaded-version-third-src-root-shim --allow-thin
+ℹ tests 247 / pass 247 / fail 0 / cancelled 0 / skipped 0        # exit 0（duration_ms 668257）
+```
