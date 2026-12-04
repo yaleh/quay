@@ -278,11 +278,18 @@ function summarize(recs: PerFileRec[], minRuns: number): Summary {
 // `parse-args-handrolled-variants` (runId `semantic-dedup-scan-1791536153223`). Those could not fold
 // into the shared parser while it `process.exit()`ed on `--help`: this command prints its OWN
 // multi-line usage from `main`, so it needs the non-exiting `help: "return"` mode.
+//
+// `unknown: "reject"` is DECLARED, not left to the base's default (semantic-dedup-scan finding
+// `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`). Omitting the key inherited
+// `"accept"`, where a typo'd `--min_runs 5` was stored as an undeclared flag AND consumed the `5` as
+// its value — the command then silently used MIN_RUNS, substituting a value the user never supplied
+// (硬规则 3b). `plugin/test/gate-script-base-adoption.test.mjs` now pins the explicit key family-wide.
 function parseArgs(argv: string[]) {
   const { flags, help } = baseParseArgs(argv, {
     minArgs: 0,
     usage: "[--root <repo-root>] [--file <rel-file>] [--min-runs <N>] [--json] [--help]",
     help: "return",
+    unknown: "reject",
     flags: {
       root: { type: "string" },
       file: { type: "string" },
