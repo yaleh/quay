@@ -95,7 +95,7 @@ test("AC4 negative control: MemoryMax kills only the plugin build child", { time
         GOMEMLIMIT: "1GiB",
         GOMAXPROCS: "4",
         QUAY_BUILD_GOMAXPROCS: "4",
-        QUAY_BUILD_CONCURRENCY: "4",
+        QUAY_BUILD_CONCURRENCY: "2",
         QUAY_BUILD_MEMORY_MAX: "1200M",
       },
     });
