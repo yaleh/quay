@@ -21,7 +21,7 @@
 //   不在此列 —— kernel 落点若连 node 内建都不能用就没有意义；本检查器量的是【层间越界】，不是依赖白名单。
 //   目录不存在 ⇒ `kernelChecked:false` —— ⛔【不得】返回与「已检查且合格」同形的值（硬规则 3b）。
 //
-// FIFTH RULE（AC-911，2026-10-21）: 已删除的 src 根转发 shim（10 条）不得复活 —— 文件重现（`git ls-files`）
+// FIFTH RULE（AC-911，2026-10-21；2026-12-05 起 11 条）: 已删除的 src 根转发 shim 不得复活 —— 文件重现（`git ls-files`）
 //   或任一【真实】import/export 语句指向该路径都算。列表是静态字面量 ⇒ `retiredShimsChecked:true` 恒成立
 //   （唯一例外是枚举本身失败，此时随 `evaluated:false` 一起上报，⛔ 不伪装成「零命中」）。
 //
@@ -182,7 +182,8 @@ const CORE_GATE_PREFIX = `${CORE_GATE_DIR_REL}/`;
 const PROVIDER_FILE_RE = /^packages\/quay-[^/]+\//;
 
 /**
- * FIFTH QUANTITY — the retired src-root forwarding shims (AC-911, 2026-10-21).
+ * FIFTH QUANTITY — the retired src-root forwarding shims (AC-911, 2026-10-21; ELEVEN entries since
+ * 2026-12-05 — `loaded-version.ts` is the THIRD forwarding face, see below).
  *
  * `tasks/gap-src-root-gate-cycle-break` sank ten modules into `core/` and left pure
  * `export * from "./core/<name>.ts"` forwarding files at the src root. That intermediate surface
@@ -193,6 +194,14 @@ const PROVIDER_FILE_RE = /^packages\/quay-[^/]+\//;
  *     normalises to one of these paths.
  * ⛔ Not a keyword grep: comments/strings that merely mention a retired path are not hits (硬规则 2).
  * `abi.ts` / `config.ts` are the two PERMANENT public ABI shims and are therefore NOT listed.
+ *
+ * ELEVENTH ENTRY (task gap-ac911-loaded-version-third-src-root-shim): `loaded-version.ts` is NOT one
+ * of the ten. On 2026-10-21 it was still a REAL implementation at the src root, so AC-911 truthfully
+ * read 2 then. Eight days later `d047b0156` (refactor(init): split init.ts into phase modules) sank
+ * the body into `core/loaded-version.ts` and left a `FORWARDING re-export` header + one `export *`
+ * line at the root — a THIRD forwarding face that no guard covered (the ten-entry list did not name
+ * it, and AC-911 had left the re-verification domain once GOAL-907 was marked achieved). It was
+ * deleted on 2026-12-05 and is pinned here so a re-creation reds like the other ten.
  */
 export const RETIRED_SRC_ROOT_SHIMS: readonly string[] = [
   "packages/quay/src/adr-store.ts",
@@ -202,6 +211,7 @@ export const RETIRED_SRC_ROOT_SHIMS: readonly string[] = [
   "packages/quay/src/document-store.ts",
   "packages/quay/src/frontmatter-store-base.ts",
   "packages/quay/src/goal-store.ts",
+  "packages/quay/src/loaded-version.ts",
   "packages/quay/src/plugin-root.ts",
   "packages/quay/src/store-commit.ts",
   "packages/quay/src/worktree-namespace.ts",

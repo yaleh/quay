@@ -35,7 +35,7 @@ import {
 import { SERVE_BINDING_FALLBACK } from "../src/serve/view/serve-binding.ts";
 // The project-scope version cross-check reader (gap-init-plugin-version-crosscheck-project-scope-shadow):
 // the ONE module that reads the install record, unit-tested here for its three states.
-import { projectScopedVersionReading } from "../src/loaded-version.ts";
+import { projectScopedVersionReading } from "../src/core/loaded-version.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const quayBin = QUAY_CLI;
