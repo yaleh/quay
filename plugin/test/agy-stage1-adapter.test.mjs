@@ -17,7 +17,7 @@
 // ⛔ NOT here: the live end-to-end (real agy spawning the real server from a nested cwd). That is
 //    `bash plugin/scripts/agy-stage1-selfcheck.sh`, which asserts agy's OWN tool-schema record; a
 //    fixture that fabricates that record would prove our parser, not agy (hard rule 4 推论三).
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,9 +36,18 @@ const canonicalSkill = path.join(pluginDir, 'skills', 'quay-task-operator');
 
 const NODE = process.execPath;
 
+// Every temp root this file creates is recorded here and removed once, after the last test —
+// the carrier-array + after() pairing that plugin/scripts/tmp-leak-pairing-check.ts requires
+// (an unpaired mkdtemp is a real /tmp leak: 3389 stale dirs were measured in the 2026-08-12 audit).
+const CREATED_TEMP_DIRS = [];
 function tmp(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  CREATED_TEMP_DIRS.push(dir);
+  return dir;
 }
+after(() => {
+  for (const dir of CREATED_TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function runNode(script, args, opts = {}) {
   return spawnSync(NODE, ['--experimental-strip-types', script, ...args], {
