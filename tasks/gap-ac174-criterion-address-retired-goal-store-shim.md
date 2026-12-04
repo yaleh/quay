@@ -136,3 +136,10 @@ AC-188 任务承载——两份同判定必漂移）；不改 AC-359 的 `not-co
 
 > 本任务只改 goal 记录数据（criterion 地址），不写代码/测试；判据地址解析的守卫由
 > `gap-ac188-criterion-exec-paths-dead-and-carriers-frozen` 的 AC(f) 承载，故 Touches 里没有测试文件。
+
+## Blocker
+
+**2026-12-04T15:50:26.284Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/6，剩余未勾 6）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
