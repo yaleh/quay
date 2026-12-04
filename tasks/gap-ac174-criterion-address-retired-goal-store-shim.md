@@ -2,7 +2,7 @@
 id: gap-ac174-criterion-address-retired-goal-store-shim
 title: AC-174 判据地址指向已删 shim（MODULE_NOT_FOUND）——重锚到 `quay goal check` 并清扫 20 条同族
   criterion
-status: todo
+status: ready
 labels:
   - gap
   - defect
