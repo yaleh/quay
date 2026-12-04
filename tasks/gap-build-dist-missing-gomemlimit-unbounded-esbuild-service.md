@@ -111,6 +111,14 @@ A separate hard-cap negative control used the same real plugin build with `Memor
 
 The normal build's unit measurement proves a bounded production-size 136-entry build. Do not turn this into a claim that every shared-host pressure case has been resolved; 16-GiB+ service scope tests and broad suite runs were killed/reached long runtimes while other projects were active. Keep task unfinished and all AC unchecked.
 
+**Hard-bound implementation and verification (2026-12-04):** the three build entrypoints (`build-dist.mjs` Core, `build-dist.mjs` native, `build-plugin-dist.mjs`) now enter `systemd-run --user --unit … --wait --pipe` with `MemoryMax` defaulting to `4G`, `MemorySwapMax=0`, and a host lock (`flock`) keyed to the canonical shared `node_modules`. GOMAXPROCS and build parallelism are derived from the selected hard budget; plugin builds recycle the esbuild service in 16-entry batches. `QUAY_BUILD_MEMORY_MAX`, `QUAY_BUILD_GOMAXPROCS`, and `QUAY_BUILD_CONCURRENCY` are explicit diagnostic overrides. GOMEMLIMIT is retained only as a soft GC hint (1GiB default), never treated as the cap.
+
+AC4 normal direct-read controls: Core and native builds each emitted a machine-readable `hard-bound` record with `MemoryMax=4294967296`, `MemorySwapMax=0`, `memory.peak < MemoryMax`, `oom_kill=0`; the same assertion passes in `packages/quay/test/build-dist.test.mjs`. A production-size plugin build also completed under a hard cgroup; a 152-entry packaged closure built with two esbuild workers per bounded batch, each sampled cgroup peak 2.2–2.4GiB, zero swap and zero oom_kill.
+
+AC4 negative control: `packages/quay/test/build-plugin-dist.test.mjs` runs the real 152-entry plugin build with `MemoryMax=1200M`, `MemorySwapMax=0`, `GOMEMLIMIT=1GiB`, and forced `QUAY_BUILD_CONCURRENCY=4` / `QUAY_BUILD_GOMAXPROCS=4`; the build exits 1 when its esbuild child is OOM-killed, and the test independently asserts the parent test/suite cgroup's `oom_kill` counter is unchanged. Focused readback: the negative-control test passed 1/1. (The earlier single-worker 1200M probe stayed under the cap; the four-worker arm is the falsifiable pressure control.)
+
+Verification: `node --test packages/quay/test/build-dist.test.mjs` → 9/9 pass; full `node --test packages/quay/test/build-plugin-dist.test.mjs` → 56/56 pass; focused packaged-closure arms after the 16-entry recycling change → 2/2 pass. `scripts/test.sh --for-task … --allow-thin` ran the selected tests (Core 9/9 + plugin 56/56) and scoped static checks, but the outer wrapper did not emit a separate final summary before the session stopped; do not claim a full-suite/fan-in verdict.
+
 ## Touches
 
 - packages/quay/scripts/build-dist.mjs
