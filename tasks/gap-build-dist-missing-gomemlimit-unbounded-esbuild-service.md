@@ -89,6 +89,19 @@ the suite and is red-first (AC1/AC2), and the falsified "GOMEMLIMIT is the bound
 as a recorded counter-example (AC5). ⛔ The bar is not "the constant exists in the source": that
 reading was taken on 2026-12-04 and the OOM happened anyway.
 
+## Evidence
+
+**AC6 diagnosis (2026-12-04, isolated task worktree; each group ran under a distinct systemd cgroup with `MemoryMax=4G`, `MemorySwapMax=0`, no OOM events):**
+
+The fixture was `packages/quay/scripts/build-plugin-dist.mjs` on the same plugin source tree. Before EACH of 20 calls, `plugin/scripts/dist`, `plugin/gate-scripts/dist`, and `plugin/docs/analysis` were removed; each invocation rebuilt the same 136 entrypoints. The esbuild service PID was read from `/proc/<node-pid>/task/<node-pid>/children`, and its `VmRSS` from `/proc/<service-pid>/status` after every build. The PID stayed constant within each group, so these are repeated builds by one long-lived service, not 20 fresh processes.
+
+- A, `GOMEMLIMIT=4GiB`, service PID **3737165**: all 20 builds exited 0; RSS after build 1 = **2,485,916 kB**, after build 20 = **3,261,152 kB**, maximum observed = **3,517,020 kB** (build 10). Cgroup: `MemoryMax=4294967296`, `memory.peak=3880042496`, `memory.events oom=0 oom_kill=0`.
+- B, fresh service, `GOMEMLIMIT=1GiB`, service PID **3761281**: all 20 builds exited 0; RSS after build 1 = **1,473,964 kB**, after build 20 = **1,388,764 kB**, maximum observed = **1,476,820 kB** (build 19). Cgroup: `MemoryMax=4294967296`, `memory.peak=2213720064`, `memory.events oom=0 oom_kill=0`.
+
+Conclusion is deliberately limited: on this reproducible 136-entry workload, the 4GiB soft target allowed service RSS to reach ~3.52GiB; 1GiB reduced observed RSS by more than half but was NOT a hard ceiling. The 20-build fixture did NOT reproduce the previously observed 27.8GB/24s event; that event remains a production counterexample, not explained by this fixture. The hard cgroup arm is still required.
+
+A separate hard-cap negative control used the same real plugin build with `MemoryMax=900M`, `MemorySwapMax=0`, `GOMEMLIMIT=1GiB`: build exit **1**, error `The service was stopped`; cgroup `memory.max=943718400`, `memory.swap.max=0`, `memory.peak=943898624`, `memory.events max=674 oom=4 oom_kill=1 oom_group_kill=0`. `dmesg` attributed the kill to `quay-build-hardcap-report-1796362034.service`: `Killed process 3692083 (esbuild) … anon-rss:797696kB`. This is evidence for the isolated child arm only; do not claim a host-level no-OOM reading from it.
+
 ## Touches
 
 - packages/quay/scripts/build-dist.mjs
@@ -97,3 +110,5 @@ reading was taken on 2026-12-04 and the OOM happened anyway.
 - packages/quay/test/build-dist.test.mjs
 - scripts/test.sh
 - tasks/gap-build-dist-missing-gomemlimit-unbounded-esbuild-service.md
+- packages/quay/scripts/build-memory-scope.mjs (new)
+- packages/quay/test/build-plugin-dist.test.mjs
