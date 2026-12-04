@@ -1,7 +1,7 @@
 ---
 id: AC-947
 title: GOAL-914 的机械环活性：goal-round 载体必须按实测节奏推进，驱动停摆不得以旧记录冒充
-status: draft
+status: active
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const fs=require('fs');const
@@ -33,4 +33,15 @@ origin: "`drivers.goal.staleSecs` = 7616 / `drivers.goal.carrierLastTs` =
   AC-945 stayed pass across the 23-day stall. No existing GOAL-914 AC measures
   whether rounds happen at all, so a dead driver and a healthy one are
   indistinguishable on the green set."
+activatedAt: 2026-12-04T04:50:30.583Z
+statusLog:
+  - at: 2026-12-04T04:50:30.583Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-04T04:50:30.582Z
 ---
