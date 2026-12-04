@@ -175,8 +175,7 @@ test('A3 the agy MCP declaration names the SAME server as plugin/.mcp.json (one 
   );
 });
 
-test('A4 Quay Core carries no agy / Antigravity branch (the Provider ABI stays host-agnostic)', async () => {
-  const { codeOnlyText } = await import(path.join(pluginDir, 'scripts', 'source-text-lib.ts'));
+test('A4 Quay Core carries no agy / Antigravity branch (the Provider ABI stays host-agnostic)', async () => {  const { codeOnlyText } = await import(path.join(pluginDir, 'scripts', 'source-text-lib.ts'));
   const hits = [];
   const walk = (dir) => {
     let entries;
@@ -199,6 +198,16 @@ test('A4 Quay Core carries no agy / Antigravity branch (the Provider ABI stays h
   walk(path.join(repoRoot, 'packages', 'quay', 'src'));
   walk(path.join(repoRoot, 'packages', 'quay-native', 'src'));
   assert.deepEqual(hits, [], `Core must not branch on the agy host (hits: ${hits.join(', ')})`);
+});
+
+test('A5 the tracked MCP declaration is STRICT JSON — the installer silently drops a commented one', () => {
+  // Measured on agy 1.5.22/1.5.23: `agy plugin validate` accepts // and /* */ comments in
+  // mcp_config.json, but `agy plugin install` reads it as STRICT JSON — a commented file passes
+  // --strict validation and then installs the skill WITHOUT the server, exit code 0. Shipping a
+  // commented declaration would therefore look validated and be half-installed.
+  const raw = fs.readFileSync(path.join(agyPackage, 'mcp_config.json'), 'utf8');
+  assert.doesNotThrow(() => JSON.parse(raw), 'mcp_config.json must be strict JSON (no comments, no trailing commas)');
+  assert.ok(!/^\s*\/\//m.test(raw), 'no line comments in the tracked declaration');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────

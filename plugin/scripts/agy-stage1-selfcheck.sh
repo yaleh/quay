@@ -93,36 +93,34 @@ for f in plugin.json mcp_config.json; do
   if [ -s "$PLUGIN_AGY/$f" ]; then pass "plugin/agy/$f present"; else bad "plugin/agy/$f missing or empty"; fi
 done
 
-MANIFEST_SHAPE="$(node -e '
-const fs = require("fs");
-const p = process.argv[1];
-try {
-  const m = JSON.parse(fs.readFileSync(p, "utf8"));
-  const ok = typeof m.name === "string" && m.name.length > 0 && typeof m.version === "string";
-  process.stdout.write(ok ? "ok" : "bad");
-} catch { process.stdout.write("bad"); }
-' "$PLUGIN_AGY/plugin.json" 2>/dev/null)"
-if [ "$MANIFEST_SHAPE" = "ok" ]; then pass "plugin.json carries name + version (agy strict mode requires a version)"; else bad "plugin.json missing name/version"; fi
+# The manifest's REQUIRED fields are judged STRUCTURALLY by the validator itself: `agy plugin
+# validate --strict` reports an error for a missing/empty `name` and a WARNING for a missing
+# `version` (and --strict fails on warnings). These textual checks are the cheap pre-flight —
+# deliberately POSITIONAL (the field name inside the JSON), never a prose keyword match.
+if grep -Eq '"name"[[:space:]]*:[[:space:]]*"[^"]+"' "$PLUGIN_AGY/plugin.json" 2>/dev/null; then
+  pass "plugin.json declares a name"
+else
+  bad "plugin.json declares no name"
+fi
+if grep -Eq '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "$PLUGIN_AGY/plugin.json" 2>/dev/null; then
+  pass "plugin.json declares a version (agy strict mode fails on a versionless manifest)"
+else
+  bad "plugin.json declares no version — agy plugin validate --strict fails on that warning"
+fi
 
-MCP_SHAPE="$(node -e '
-const fs = require("fs");
-// agy accepts // and /* */ comments in mcp_config.json; strip them before parsing.
-const raw = fs.readFileSync(process.argv[1], "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-try {
-  const doc = JSON.parse(raw);
-  const s = doc.mcpServers && doc.mcpServers.quay;
-  if (!s || typeof s.command !== "string" || !Array.isArray(s.args)) { process.stdout.write("bad"); process.exit(0); }
-  const args = s.args.map(String);
-  const stable = args.some((a) => a.includes(".local/share/quay/"));
-  const mcp = args.includes("mcp");
-  process.stdout.write(stable && mcp ? "ok" : stable ? "no-mcp" : "no-stable");
-} catch { process.stdout.write("bad"); }
-' "$PLUGIN_AGY/mcp_config.json" 2>/dev/null)"
-case "$MCP_SHAPE" in
-  ok) pass "mcp_config.json declares mcpServers.quay -> the STABLE dist (~/.local/share/quay/...) with the mcp subcommand" ;;
-  bad) bad "mcp_config.json does not declare a usable mcpServers.quay entry" ;;
-  *) bad "mcp_config.json quay entry is malformed ($MCP_SHAPE)" ;;
-esac
+# mcp_config.json must be agy's shape (an `mcpServers` map) and must name the SAME stable,
+# version-independent dist the Codex surface uses — never a machine-specific checkout path.
+MCP_SHAPE_OK=1
+for pat in '"mcpServers"[[:space:]]*:' '"quay"[[:space:]]*:' '\.local/share/quay/' '"mcp"'; do
+  grep -Eq "$pat" "$PLUGIN_AGY/mcp_config.json" 2>/dev/null || MCP_SHAPE_OK=0
+done
+if grep -Eq '"(/home|/Users|/data|/tmp)/' "$PLUGIN_AGY/mcp_config.json" 2>/dev/null; then
+  bad "mcp_config.json pins a machine-absolute path — the tracked file must stay portable"
+elif [ "$MCP_SHAPE_OK" -eq 1 ]; then
+  pass "mcp_config.json declares mcpServers.quay -> the stable dist (~/.local/share/quay/...) with the mcp subcommand"
+else
+  bad "mcp_config.json lacks one of: the mcpServers shape, the quay entry, the stable dist path, the mcp subcommand"
+fi
 
 # One policy, not two: the packaged skill MUST be a symlink into the canonical skills dir.
 if [ -L "$SKILL_LINK" ]; then
@@ -140,33 +138,19 @@ if [ -L "$SKILL_LINK" ]; then
 else
   bad "plugin/agy/skills/quay-task-operator is not a symlink — a real file here is a SECOND policy copy"
 fi
-if grep -rlsq --include=SKILL.md "PROHIBITED-AUTONOMOUS-ACTIONS" "$PLUGIN_AGY/skills/" 2>/dev/null | grep -vq "/$PLUGIN_NAME/skills/quay-task-operator/SKILL.md"; then
-  bad "a second copy of the operator policy lives under plugin/agy/skills/"
+# A SECOND route to the same drift: any literal SKILL.md under the package is a copy by definition.
+SECOND_COPY="$(find "$PLUGIN_AGY/skills" -name SKILL.md -type f 2>/dev/null | head -3)"
+if [ -n "$SECOND_COPY" ]; then
+  bad "a literal SKILL.md lives under plugin/agy/skills (second policy copy): $(echo "$SECOND_COPY" | tr '\n' ' ')"
 else
-  pass "no second operator-policy copy under plugin/agy/skills/"
+  pass "no literal SKILL.md under plugin/agy/skills (the policy is shared, not duplicated)"
 fi
 
-# Core must stay host-agnostic: no agy/antigravity branch in the product packages.
-CORE_HOST_HITS="$(node --experimental-strip-types -e '
-import fs from "node:fs";
-import path from "node:path";
-const { codeOnlyText } = await import(process.argv[1]);
-const roots = process.argv.slice(2, 4).map((p) => path.resolve(p));
-const hits = [];
-const walk = (dir) => {
-  let entries = [];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-  for (const e of entries) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== "node_modules" && e.name !== ".git") walk(p); continue; }
-    if (!/\.(ts|js|mjs|cjs)$/.test(e.name)) continue;
-    const code = codeOnlyText(fs.readFileSync(p, "utf8"));
-    if (/\b(agy|antigravity)\b/i.test(code)) hits.push(path.relative(roots[0], p));
-  }
-};
-for (const r of roots) walk(r);
-process.stdout.write(hits.join("\n"));
-' "$SCRIPT_DIR/source-text-lib.ts" "$REPO_ROOT/packages/quay/src" "$REPO_ROOT/packages/quay-native/src" 2>/dev/null)"
+# Core must stay host-agnostic: no agy/Antigravity branch in the product packages. Positional:
+# a line whose code mentions the host fails; a pure comment line explaining the absence does not.
+CORE_HOST_HITS="$(grep -rInE '\b(agy|antigravity)\b' --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' \
+  "$REPO_ROOT/packages/quay/src" "$REPO_ROOT/packages/quay-native/src" 2>/dev/null \
+  | grep -vE ':[0-9]+:[[:space:]]*(//|/\*|\*)' | head -5)"
 if [ -z "$CORE_HOST_HITS" ]; then
   pass "Core (packages/quay/src, packages/quay-native/src) carries no agy/host branch"
 else
@@ -193,12 +177,12 @@ if [ $VALIDATE_EXIT -eq 0 ]; then
 else
   bad "agy plugin validate --strict plugin/agy exited $VALIDATE_EXIT: $(printf '%s' "$VALIDATE_JSON" | head -c 400)"
 fi
-COUNTS="$(printf '%s' "$VALIDATE_JSON" | node -e '
-let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-  try { const j = JSON.parse(s); const c = j.components || {}; process.stdout.write(`skills=${c.skills ?? 0} mcpServers=${c.mcpServers ?? 0}`); }
-  catch { process.stdout.write("skills=0 mcpServers=0"); }
-});
-' 2>/dev/null)"
+# The validator's own component tally, read POSITIONALLY from its JSON (agy 1.5.22 shape).
+VALIDATE_SKILLS="$(printf '%s' "$VALIDATE_JSON" | grep -o '"skills"[[:space:]]*:[[:space:]]*[0-9]*' | head -1 | grep -o '[0-9]*$')"
+VALIDATE_MCP="$(printf '%s' "$VALIDATE_JSON" | grep -o '"mcpServers"[[:space:]]*:[[:space:]]*[0-9]*' | head -1 | grep -o '[0-9]*$')"
+VALIDATE_SKILLS="${VALIDATE_SKILLS:-0}"
+VALIDATE_MCP="${VALIDATE_MCP:-0}"
+COUNTS="skills=${VALIDATE_SKILLS} mcpServers=${VALIDATE_MCP}"
 note "validator components: $COUNTS"
 case "$COUNTS" in
   "skills=0"*) bad "the validator sees no skill in the package" ;;
@@ -231,9 +215,19 @@ if [ "$DO_INSTALL" -eq 1 ]; then
   fi
   INSTALL_OUT="$("$AGY" plugin install "$STAGE_DIR" 2>&1)"
   if [ $? -eq 0 ]; then
-    pass "agy plugin install succeeded: $(printf '%s' "$INSTALL_OUT" | tr '\n' ' ' | sed 's/  */ /g' | head -c 200)"
+    pass "agy plugin install succeeded: $(printf '%s' "$INSTALL_OUT" | tr '\n' ' ' | sed 's/  */ /g' | head -c 300)"
   else
     bad "agy plugin install failed: $(printf '%s' "$INSTALL_OUT" | head -c 400)"
+  fi
+  # MEASURED TRAP (agy 1.5.22/1.5.23): the INSTALLER reads mcp_config.json as STRICT JSON while the
+  # VALIDATOR tolerates comments — so a commented declaration passes `validate --strict` and is then
+  # silently dropped by `install` (the skill installs, the server does not, exit code still 0).
+  # "installed the skill" is therefore NOT evidence that the server was packaged: the install report
+  # must name the server too.
+  if printf '%s' "$INSTALL_OUT" | grep -qi 'mcpServers'; then
+    pass "the install report confirms the MCP server was packaged (not silently skipped)"
+  else
+    bad "agy plugin install packaged no MCP server — most likely mcp_config.json is not STRICT JSON (the installer, unlike the validator, rejects comments)"
   fi
 else
   skip "--no-install: the package was validated but not installed"
@@ -271,11 +265,8 @@ if [ "$DO_REGISTER" -eq 1 ]; then
   echo "--- running agy from nested cwd: $NESTED ---"
   RUN_OUT="$(cd "$NESTED" && timeout "$TIMEOUT_SEC" "$AGY" --output-format stream-json --print-timeout "$((TIMEOUT_SEC / 2))s" -p='Reply with: ok' 2>&1)"
   RUN_EXIT=$?
-  SESSION_CWD="$(printf '%s' "$RUN_OUT" | node -e '
-let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-  for (const line of s.split("\n")) { if (!line.trim()) continue; try { const e = JSON.parse(line); if (e.event === "init" && e.init && e.init.cwd) { process.stdout.write(String(e.init.cwd)); return; } } catch {} }
-});
-' 2>/dev/null)"
+  # stream-json emits one NDJSON object per line; the first `"event":"init"` line carries the cwd.
+  SESSION_CWD="$(printf '%s' "$RUN_OUT" | grep -m1 '"event":"init"' | grep -o '"cwd":"[^"]*"' | head -1 | sed 's/^"cwd":"//; s/"$//')"
   if [ "$RUN_EXIT" -eq 0 ]; then pass "agy session completed (exit 0)"; else bad "agy session exited $RUN_EXIT"; fi
   if [ "$(readlink -f "$SESSION_CWD" 2>/dev/null)" = "$(readlink -f "$NESTED")" ]; then
     pass "agy reported the nested session cwd: $SESSION_CWD"
@@ -307,10 +298,15 @@ note "reproduce with: bash plugin/scripts/agy-stage1-selfcheck.sh"
 note "focused tests: node --test plugin/test/agy-stage1-adapter.test.mjs"
 
 if [ "$JSON" -eq 1 ]; then
-  node -e '
-const payload = { agyVersion: process.argv[1], result: process.argv[2], failures: process.argv.slice(3) };
-process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
-' "$AGY_VERSION" "$RESULT_STATE" "${FAILURES[@]:-}"
+  printf '{"agyVersion": "%s", "result": "%s", "failures": [' "$AGY_VERSION" "$RESULT_STATE"
+  _first=1
+  for f in "${FAILURES[@]:-}"; do
+    [ -z "$f" ] && continue
+    [ "$_first" -eq 0 ] && printf ', '
+    printf '%s' "$f" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n' | sed 's/^/"/; s/$/"/'
+    _first=0
+  done
+  printf ']}\n'
 fi
 
 if [ "$RESULT_STATE" = "pass" ]; then
