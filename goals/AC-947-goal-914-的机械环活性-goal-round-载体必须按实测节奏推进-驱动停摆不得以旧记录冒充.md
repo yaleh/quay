@@ -1,7 +1,7 @@
 ---
 id: AC-947
 title: GOAL-914 的机械环活性：goal-round 载体必须按实测节奏推进，驱动停摆不得以旧记录冒充
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const fs=require('fs');const
@@ -40,6 +40,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-04T15:08:17.859Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
