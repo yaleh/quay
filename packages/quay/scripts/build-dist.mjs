@@ -30,6 +30,26 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+// ── Bound the esbuild SERVICE's Go heap ──
+// esbuild's JS API runs every `build()` through ONE long-lived child process (the service binary).
+// Go's GC has no ceiling by default (it targets ~2x live heap), so a service kept alive across many
+// builds balloons far past what any single build needs.
+//
+// MEASURED 2026-12-04 (`dmesg`, the `quay-anchor-quay-1796347919272.scope` cgroup): 17 OOM kills in
+// 15 minutes, each a SINGLE `esbuild` service at 15–26 GB anon-rss; one of them took a worker
+// `claude` process (pid 3609880) down with it, and the resulting suite `incomplete (651/651)`
+// blocked that task's fan-in.
+//
+// `GOMEMLIMIT` is a SOFT limit: past it the Go GC collects harder, it never aborts the build. 4GiB is
+// 35x a healthy build's measured peak RSS (~113 MB — the same reading recorded at
+// `build-plugin-dist.mjs`'s `entryBundleWidth`), so it does not bind a normal build; it only stops a
+// runaway service from taking the host down. An explicit caller value wins (env is the override).
+//
+// ⛔ `packages/quay/scripts/build-plugin-dist.mjs` has carried this default since 2026-10-24; the two
+// `build-dist.mjs` builds (this one and the native provider's) were the asymmetric gap — 硬规则 5b:
+// fixing one instance is not "the defect is only there".
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "4GiB";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 
