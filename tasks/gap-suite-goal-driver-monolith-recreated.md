@@ -1,7 +1,7 @@
 ---
 id: gap-suite-goal-driver-monolith-recreated
 title: AC-279 回归：goal-driver.test.mjs 单体路径被 2026-11-07 重建立案，按功能边界重新拆分并删除原路径（含防复活机械闸）
-status: todo
+status: ready
 labels:
   - gap
   - defect
