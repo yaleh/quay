@@ -48,12 +48,58 @@ import net from "node:net";
 import { buildDist } from "../scripts/build-dist.mjs";
 import { makeTmpDir } from "../../../plugin/test/helpers/tmp-workspace.mjs";
 import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
+import { codeOnlyText } from "../../../plugin/scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 const scriptSh = path.join(pkgDir, "scripts", "build-dist.sh");
 const nativeBin = QUAY_NATIVE_CLI;
 const nativeProviderDir = path.join(__dirname, "..", "..", "quay-native", "bin");
+
+// A comment/string mention cannot stand in for the executable cgroup boundary.
+function hasHardBuildBoundary(source) {
+  const code = codeOnlyText(source);
+  return /runBoundedBuild\s*\(/.test(code) && /runBoundedOperation\s*\(/.test(code);
+}
+
+const buildMemoryScopePath = path.join(pkgDir, "scripts", "build-memory-scope.mjs");
+
+test("AC1/AC2: Core and native build entries use hard bounds; comments do not count", () => {
+  for (const relative of [
+    "packages/quay/scripts/build-dist.mjs",
+    "packages/quay-native/scripts/build-dist.mjs",
+  ]) {
+    const source = fs.readFileSync(path.resolve(pkgDir, "../..", relative), "utf8");
+    assert.ok(hasHardBuildBoundary(source), `${relative} must bound both CLI and imported API builds`);
+    assert.equal(hasHardBuildBoundary(`// runBoundedBuild(); runBoundedOperation();`), false,
+      "a prose/comment-only mention must not satisfy the hard-bound guard");
+  }
+  const scopeCode = codeOnlyText(fs.readFileSync(buildMemoryScopePath, "utf8"));
+  assert.match(scopeCode, /MemoryMax=\$\{memoryMax\}/, "the scope helper must pass the configured hard MemoryMax");
+  assert.match(scopeCode, /MemorySwapMax=0/, "the scope helper must prevent build RSS spilling into unlimited swap");
+  assert.doesNotMatch(codeOnlyText("// MemoryMax=${memoryMax}; MemorySwapMax=0"), /MemoryMax=|MemorySwapMax=/,
+    "comment-only hard-limit names are inert");
+});
+
+test("AC4 normal controls: Core and native direct builds report a hard cgroup peak below MemoryMax", () => {
+  for (const script of [
+    path.join(pkgDir, "scripts", "build-dist.mjs"),
+    path.join(nativeProviderDir, "..", "scripts", "build-dist.mjs"),
+  ]) {
+    const r = spawnSync(process.execPath, [script], { cwd: path.resolve(pkgDir, "../.."), encoding: "utf8", timeout: 120_000 });
+    const output = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+    assert.equal(r.status, 0, output);
+    const matches = [...output.matchAll(/\[quay-build-memory\] (\{[^\n]+\})/g)];
+    assert.equal(matches.length, 1, `expected one hard-cgroup reading for ${script}: ${output}`);
+    const reading = JSON.parse(matches[0][1]);
+    assert.equal(reading.state, "hard-bound");
+    assert.equal(reading.evaluated, true);
+    assert.equal(reading.memorySwapMaxBytes, 0);
+    assert.ok(reading.memoryMaxBytes > 0);
+    assert.ok(reading.memoryPeakBytes < reading.memoryMaxBytes, JSON.stringify(reading));
+    assert.equal(reading.events.oom_kill, 0, JSON.stringify(reading));
+  }
+});
 
 // Build target inside a temp tree whose depth mirrors packages/quay/dist so the
 // bundle's own relative reads (registry.ts's 4-levels-up REPO_ROOT) stay in
