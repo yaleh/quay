@@ -329,12 +329,3 @@ AC(c) 要求 `grep -rl 'packages/quay/src/goal-store\.ts' goals/ | wc -l` = **0*
 ### ADR-007 暗轴
 
 该轴仍暗,理由:本任务零代码改动（只改 goal 记录的 criterion 地址文本），L_D/L_G 的结构读数不因本 diff 变化，故不产生新的结构轴读数
-
-## Blocker
-
-**2026-12-04T15:50:26.284Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/6，剩余未勾 6）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-
-（已续做：6 条 AC 本轮逐条复验通过并勾选，证据见 `## Notes`。）
