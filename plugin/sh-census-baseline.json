@@ -523,17 +523,17 @@
         "duplicateCopies": 0
       },
       "to": {
-        "embeddedInterpreterLines": 6586,
+        "embeddedInterpreterLines": 6589,
         "duplicateCopies": 0
       },
-      "why": "UPWARD re-anchor (+8) — the deliberate, named cost of building an INSTALLABLE Codex package: the publish flow has to (a) offer a flag-gated post-publish install step and (b) carry an entry form for it. ⛔ The rejected alternative — folding the install logic into `publish-dist-branch.sh` itself — would put JSON/CLI-reading bash (~90 code lines) on the embedded-interpreter axis, so the logic lives in plugin/scripts/codex-plugin-package.ts (a TypeScript module, NOT on this axis) and only the thin shims are counted. Comment lines, which carry the WHY, are free under this axis. Measured with the checker's OWN reading on this tree (sh-census-check.ts --json → totals.embeddedInterpreterLines 6586) — never hand-fitted.",
+      "why": "UPWARD re-anchor (+11) — the deliberate, named cost of building an INSTALLABLE Codex package: the publish flow has to (a) offer a flag-gated post-publish install step and (b) carry an entry form for it. ⛔ The rejected alternative — folding the install logic into the publish script itself — would put the JSON/CLI-reading bash (about 90 code lines) on the embedded-interpreter axis, so the logic lives in plugin/scripts/codex-plugin-package.ts (a TypeScript module, NOT on this axis) and only the thin shims are counted. Comment lines, which carry the WHY, are free under this axis. ⛔ The first reading of this bump was 6586 because the new entry form was still UNTRACKED at that moment and this census counts TRACKED *.sh; the committed reading (the only one that matters for AC6 of sh-census-check.test.mjs) is 6589 — measured with the checker's OWN reading on this tree, never hand-fitted.",
       "attribution": {
-        "embeddedInterpreterLines": "+8 = +5 plugin/scripts/publish-dist-branch.sh (the `--install-codex` block: `if $INSTALL_CODEX; then` + `_codex_pkg=` + the `echo` + the `node … build && bash … install` chain + the `rm -rf`; one chain line, not five commands) + +3 plugin/scripts/codex-plugin-install.sh (new; the bash entry form — `set -euo pipefail`, `SCRIPT_DIR=…`, `exec node … --experimental-strip-types … codex-plugin-package.ts install`). plugin/scripts/codex-plugin-package.ts carries the logic and is NOT on this axis. Residual = 0.",
+        "embeddedInterpreterLines": "+11 = +8 plugin/scripts/publish-dist-branch.sh (94 -> 102 code lines: the --install-codex block — the `if $INSTALL_CODEX; then` guard, `_codex_pkg=…`, the echo, the `node … build && bash … install` chain, and the `rm -rf`) + +3 plugin/scripts/codex-plugin-install.sh (new file, embedded [node]: `set -euo pipefail`, `SCRIPT_DIR=…`, `exec node … --experimental-strip-types … codex-plugin-package.ts install`). plugin/scripts/codex-plugin-package.ts carries the logic and is NOT on this axis. Residual = 0 (per-file diff against develop: only these two files differ).",
         "duplicateCopies": "0 (no experiments/** mirror of the new files)"
       },
-      "structural": "plugin/scripts/publish-dist-branch.sh 6573 -> 6578 (5 code lines, embedded [node]); plugin/scripts/codex-plugin-install.sh 0 -> 3 (new, embedded [node])."
+      "structural": "plugin/scripts/publish-dist-branch.sh 94 -> 102 code lines (embedded [node]); plugin/scripts/codex-plugin-install.sh 0 -> 3 (new, embedded [node]). Per-file attribution taken from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6586,
+  "embeddedInterpreterLines": 6589,
   "duplicateCopies": 0
 }
