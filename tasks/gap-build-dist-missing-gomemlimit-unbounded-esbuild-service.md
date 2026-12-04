@@ -129,6 +129,8 @@ Verification: `node --test packages/quay/test/build-dist.test.mjs` → 9/9 pass;
 - AC5: the three-file audit reports `GOMEMLIMIT` lines only as a soft GC hint and its measured falsification: Core `build-dist.mjs:34-43`, native `build-dist.mjs:33-38`, plugin `build-plugin-dist.mjs:46-52`; each includes pid 946894, 29,169,076 kB, anon-rss 33134192kB, and no claim that GOMEMLIMIT prevents OOM. The new AC5 assertion in `build-dist.test.mjs` passed as part of 10/10.
 - AC6: retain the existing 20-build A/B Evidence block verbatim; it already records same-service PIDs, every build RSS and both cgroup readings.
 
+该轴仍暗,理由: 2026-12-04 ArchGuard analyze failed with “No query scopes were persisted”; no L_D/L_G reading is available, so this completion makes no zero-cycle or zero-god-module claim.
+
 ## Touches
 
 - packages/quay/scripts/build-dist.mjs
