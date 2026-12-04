@@ -354,6 +354,66 @@ test("AC5: exception-listed files still APPEAR in files[] (exception:true) and a
   assert.equal(reading.orphanMethod, "static-basename-match", "the orphan reading must be labelled a static candidate");
 });
 
+// ── AC-315 — THE THIRD AXIS: a FIXED ceiling on the exception list ────────────────────────────────
+// Source of truth: `goals/AC-315-shell-层棘轮不回升-…-exceptionlines-不.md` 的 `criterion` 第三段,
+// 逐字 `if(j.totals.exceptionLines>7500){ echo "CAUSE=exception-list-grew …" >&2; exit 1; }`.
+// 7500 = 2026-09-20 例外清单 7 个文件的 exceptionLines 实测（6293+207+194+146+192+297+171）,
+// 用来堵「把文件加进例外清单以逃棘轮」。
+//
+// WHY THIS GATE HAD TO MOVE HERE (the mechanism reading, not a story): the previous round
+// (`0f839f56a`) shrank the exception list 7516→7490 but left the ceiling OUT of the suite —
+// `grep -c '7500' plugin/test/sh-census-check.test.mjs` returned 0 at both `0f839f56a` and HEAD.
+// So `process-budget.sh` 207→352 (+145) and `verify-deliver-coldstart.sh` 6283→6284 (+1) landed
+// with the scoped gate and the full suite GREEN; only the goal-driver's criterion reddened, weeks
+// later. A ceiling whose only owner is a deferred goal is a global sum with no owner: the worker
+// who eats the budget cannot see it in its own gate. This assertion is that owner.
+//
+// 降低是安全方向（余量恢复就是本条的目的）；抬高被 AC-315 禁止（⛔ 不要为了变绿改这个常量）。
+const EXCEPTION_LINES_CEILING = 7500;
+
+/**
+ * The AC-315 judgment as a standalone predicate: return the violation message, or `null` when the
+ * reading is at-or-below the ceiling.
+ * 硬规则 3b — "cannot evaluate" gets its OWN value, it never shares the shape of "passes": a
+ * missing/non-numeric `totals.exceptionLines` THROWS a NOT-EVALUATED error instead of returning
+ * `null` (which a caller would read as "clean").
+ */
+function exceptionCeilingViolation(totals) {
+  if (!totals || typeof totals.exceptionLines !== "number" || !Number.isFinite(totals.exceptionLines)) {
+    throw new Error("exceptionLines NOT-EVALUATED — census 未给出可比较的 totals.exceptionLines（缺值 ≠ 合格）");
+  }
+  if (totals.exceptionLines > EXCEPTION_LINES_CEILING) {
+    return `exceptionLines=${totals.exceptionLines} > ${EXCEPTION_LINES_CEILING} — 例外清单被合法增长顶破固定上限（goals/AC-315 的 criterion 第三段）`;
+  }
+  return null;
+}
+
+/** Assert form — clean ⇒ returns; over the ceiling or not-evaluated ⇒ throws (the negative control). */
+function assertExceptionCeiling(totals) {
+  const violation = exceptionCeilingViolation(totals);
+  if (violation !== null) throw new Error(violation);
+}
+
+test("AC-315: exceptionLines is under the FIXED 7500 ceiling on the real repo — and the ceiling can bite", () => {
+  const reading = realCensus();
+  // ① 真实仓库断言（这条就是「下一次 +1 行在 fan-in 就变红」的落地）。
+  assertExceptionCeiling(reading.totals);
+  assert.ok(
+    reading.totals.exceptionLines <= EXCEPTION_LINES_CEILING,
+    `the real reading ${reading.totals.exceptionLines} must be ≤ ${EXCEPTION_LINES_CEILING}`,
+  );
+  // ② 负控：喂 7501 ⇒ 必须抛（一个恒真的断言不是测量，硬规则 4）。
+  assert.throws(
+    () => assertExceptionCeiling({ exceptionLines: EXCEPTION_LINES_CEILING + 1 }),
+    /exceptionLines=7501 > 7500/,
+    "a reading one line over the ceiling must be REFUSED — otherwise the guard proves nothing",
+  );
+  // ③ 边界方向：恰好等于上限是合格的（降低是安全方向，等式不能被误判成超限）。
+  assert.doesNotThrow(() => assertExceptionCeiling({ exceptionLines: EXCEPTION_LINES_CEILING }));
+  // ④ 未评估与合格不同形（硬规则 3b）。
+  assert.throws(() => assertExceptionCeiling({}), /NOT-EVALUATED/);
+});
+
 test("AC6: the committed baseline EXISTS and equals the live reading on both ratchet axes", () => {
   const reading = realCensus();
   const raw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, BASELINE_FILE_REL), "utf8"));
