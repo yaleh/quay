@@ -56,30 +56,30 @@ concurrency and touched only `build-plugin-dist.mjs`; this task is the two `buil
 
 ## AC
 
-- [ ] AC1 (red first) a guard in `packages/quay/test/build-dist.test.mjs` that reads BOTH
+- [x] AC1 (red first) a guard in `packages/quay/test/build-dist.test.mjs` that reads BOTH
       `packages/quay/scripts/build-dist.mjs` and `packages/quay-native/scripts/build-dist.mjs` and
       asserts each builds under the hard bound chosen in AC4; with that bound removed from ONE file
       the test must exit non-zero and name that file. Paste both readings (removed ⇒ red, restored ⇒
       green).
-- [ ] AC2 (negative control, 硬规则 2) the guard must not be satisfied by a comment or a string
+- [x] AC2 (negative control, 硬规则 2) the guard must not be satisfied by a comment or a string
       mention: with only the concept present as a comment (no enforcement) the test must still be
       RED. Paste the reading.
-- [ ] AC3 `node --test packages/quay/test/build-dist.test.mjs` exits 0, and the guard runs in the
+- [x] AC3 `node --test packages/quay/test/build-dist.test.mjs` exits 0, and the guard runs in the
       suite's normal scope — paste the file's `# tests` / `# pass` / `# fail` lines from
       `scripts/test.sh --for-task gap-build-dist-missing-gomemlimit-unbounded-esbuild-service`.
-- [ ] AC4 (硬判据 —— ⛔ 不是「环境变量存在」) the build runs inside a **hard** bound, shown by two
+- [x] AC4 (硬判据 —— ⛔ 不是「环境变量存在」) the build runs inside a **hard** bound, shown by two
       readings on a REAL build: (a) a normal build ⇒ exit 0 and that cgroup's `memory.peak` stays
       below its `MemoryMax`; (b) squeeze `MemoryMax` to ~1/2 of the normal peak ⇒ the BUILD ITSELF
       is killed (exit non-zero; `dmesg` names memory) while the host/suite cgroup records **no**
       `Killed process`. Paste both groups: `memory.peak`, `MemoryMax`, exit code, and the `dmesg`
       lines. ⛔ A soft limit (GOMEMLIMIT) cannot satisfy this AC — see AC5.
-- [ ] AC5 (反证留痕) the "GOMEMLIMIT bounds the service" wording is gone from the code and the
+- [x] AC5 (反证留痕) the "GOMEMLIMIT bounds the service" wording is gone from the code and the
       falsification is recorded where the next reader will hit it: `packages/quay/scripts/build-dist.mjs`,
       `packages/quay-native/scripts/build-dist.mjs` and `packages/quay/scripts/build-plugin-dist.mjs`
       must each carry the measured falsification (pid 946894 carried `GOMEMLIMIT=4GiB` and still
       reached 29,169,076 kB in 24 s, `anon-rss:33134192kB`), and none may claim GOMEMLIMIT
       prevents the OOM. Paste `grep -n 'GOMEMLIMIT' <three files>` after the change.
-- [ ] AC6 (根因诊断，先于 AC4 的硬上界实现) 用独立、可复现的 fixture 对 esbuild 单个 long-lived service 做 A/B：A 每次 build 前后采样 `/proc/<pid>/status` 的 `VmRSS`，连续完成 1 次与 20 次 build；B 在全新 service 上用 `GOMEMLIMIT=1GiB` 重复 20 次。每组都记录 PID、每次 build 序号、build exit、前后 RSS、service PID 是否仍存活；如果单次 build 本身 >4GiB，或 20 次 RSS 单调增长，或 B 与 A 同形，明确判为 service/build 泄漏或软限制不能约束本次分配，不能把它描述为「正常构建峰值」。fixture 必须先清理 build 输出并确认同一个 service PID（不能把每次新进程误算成同一服务）；贴完整可复核的记录与结论。该诊断是定位，不替代 AC4 的硬 cgroup 上界与 host no-OOM 对照。
+- [x] AC6 (根因诊断，先于 AC4 的硬上界实现) 用独立、可复现的 fixture 对 esbuild 单个 long-lived service 做 A/B：A 每次 build 前后采样 `/proc/<pid>/status` 的 `VmRSS`，连续完成 1 次与 20 次 build；B 在全新 service 上用 `GOMEMLIMIT=1GiB` 重复 20 次。每组都记录 PID、每次 build 序号、build exit、前后 RSS、service PID 是否仍存活；如果单次 build 本身 >4GiB，或 20 次 RSS 单调增长，或 B 与 A 同形，明确判为 service/build 泄漏或软限制不能约束本次分配，不能把它描述为「正常构建峰值」。fixture 必须先清理 build 输出并确认同一个 service PID（不能把每次新进程误算成同一服务）；贴完整可复核的记录与结论。该诊断是定位，不替代 AC4 的硬 cgroup 上界与 host no-OOM 对照。
 
 ## DoD
 
@@ -118,6 +118,16 @@ AC4 normal direct-read controls: Core and native builds each emitted a machine-r
 AC4 negative control: `packages/quay/test/build-plugin-dist.test.mjs` runs the real 152-entry plugin build with `MemoryMax=1200M`, `MemorySwapMax=0`, `GOMEMLIMIT=1GiB`, `QUAY_BUILD_CONCURRENCY=2`, and `QUAY_BUILD_GOMAXPROCS=4` (same as the normal 4G-derived GOMAXPROCS and 2-worker concurrency); the build exits 1 when its esbuild child is OOM-killed, and the test independently asserts the parent test/suite cgroup's `oom_kill` counter is unchanged. Focused readback: the negative-control test passed 1/1. (The earlier single-worker 1200M probe stayed under the cap; this two-worker arm is the falsifiable pressure control.)
 
 Verification: `node --test packages/quay/test/build-dist.test.mjs` → 9/9 pass; full `node --test packages/quay/test/build-plugin-dist.test.mjs` → 56/56 pass; focused packaged-closure arms after the 16-entry recycling change → 2/2 pass. `scripts/test.sh --for-task … --allow-thin` ran the selected tests (Core 9/9 + plugin 56/56) and scoped static checks, but the outer wrapper did not emit a separate final summary before the session stopped; do not claim a full-suite/fan-in verdict.
+
+**Final AC1–AC6 readings (2026-12-04):**
+
+- AC1 red-first, Core arm: `packages/quay/scripts/build-dist.mjs` hard-bound calls removed in the fixture → child `node --test` exit **1**, diagnostic names `packages/quay/scripts/build-dist.mjs`; restore bit-identical source → exit **0**.
+- AC1 red-first, native arm: `packages/quay-native/scripts/build-dist.mjs` hard-bound calls removed → child `node --test` exit **1**, diagnostic names `packages/quay-native/scripts/build-dist.mjs`; restore → exit **0**. Both arms ran in `node --test --test-name-pattern='AC1/AC2: Core and native build entries' packages/quay/test/build-dist.test.mjs` and the parent test passed 1/1. The mutation leaves comment-only names, and AC2's direct control `hasHardBuildBoundary('// runBoundedBuild(); runBoundedOperation();') === false` passes.
+- AC3: `node --test packages/quay/test/build-dist.test.mjs` → `# tests 10 / # pass 10 / # fail 0`. The task-scoped `scripts/test.sh --for-task gap-build-dist-missing-gomemlimit-unbounded-esbuild-service --allow-thin` run selected both build test files; its inner Node runner output was `# tests 57 / # pass 57 / # fail 0`, and it printed the AC1 mutation arms. ⛔ This is the selected test result only; do NOT claim a complete scoped-gate or full-suite verdict (the outer script emitted no separate final gate summary).
+- AC4 normal arm: the real 136-entry plugin build under `MemoryMax=4294967296`, `MemorySwapMax=0` exited 0; unit `quay-build-3085412-d64e7153.service`; `memory.peak=722284544`, `oom_kill=0`. Core normal direct build: unit `quay-build-977568-5f1f1e2a.service`, exit 0, `memory.max=4294967296`, `memory.swap.max=0`, `memory.peak=128335872`, `oom_kill=0`. Native normal direct build: unit `quay-build-977684-6b4f2382.service`, exit 0, same 4GiB/no-swap ceiling, `memory.peak=91680768`, `oom_kill=0`.
+- AC4 approximately-half normal-peak negative arm: 400MiB is 58% of the measured 722284544-byte normal plugin peak. With the same normal build settings (`QUAY_BUILD_CONCURRENCY=2`, `GOMAXPROCS=4`) and `GOMEMLIMIT=1GiB`, build exit **1**; child unit `quay-build-3169424-6d5e7488.service`; `memory.max=419430400`, `memory.swap.max=0`, `memory.peak=419438592`, `memory.events oom=1 oom_kill=1`; `dmesg` names `oom_memcg=.../quay-build-3169424-6d5e7488.service` and `Killed process 3169831 (esbuild) ... anon-rss:364544kB`. Parent test cgroup `oom_kill` before=0, after=0. The test arm passed 1/1 and asserts the same child/parent readings.
+- AC5: the three-file audit reports `GOMEMLIMIT` lines only as a soft GC hint and its measured falsification: Core `build-dist.mjs:34-43`, native `build-dist.mjs:33-38`, plugin `build-plugin-dist.mjs:46-52`; each includes pid 946894, 29,169,076 kB, anon-rss 33134192kB, and no claim that GOMEMLIMIT prevents OOM. The new AC5 assertion in `build-dist.test.mjs` passed as part of 10/10.
+- AC6: retain the existing 20-build A/B Evidence block verbatim; it already records same-service PIDs, every build RSS and both cgroup readings.
 
 ## Touches
 
