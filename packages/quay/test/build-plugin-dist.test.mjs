@@ -96,7 +96,7 @@ test("AC4 negative control: MemoryMax kills only the plugin build child", { time
         GOMAXPROCS: "4",
         QUAY_BUILD_GOMAXPROCS: "4",
         QUAY_BUILD_CONCURRENCY: "2",
-        QUAY_BUILD_MEMORY_MAX: "1200M",
+        QUAY_BUILD_MEMORY_MAX: "400M",
       },
     });
     const output = `${result.stdout ?? ""}\\n${result.stderr ?? ""}`;
@@ -106,13 +106,14 @@ test("AC4 negative control: MemoryMax kills only the plugin build child", { time
     assert.ok(readingMatch, `build must report its child cgroup: ${output}`);
     const childReading = JSON.parse(readingMatch[1]);
     assert.equal(childReading.state, "hard-bound");
-    assert.equal(childReading.memoryMaxBytes, 1258291200);
+    assert.equal(childReading.memoryMaxBytes, 419430400);
     assert.equal(childReading.memorySwapMaxBytes, 0);
     assert.equal(childReading.events.oom_kill, 1);
     assert.ok(childReading.memoryPeakBytes >= childReading.memoryMaxBytes);
     const parentAfter = readCgroupMemory();
     assert.equal(parentAfter.events.oom_kill, parentBefore.events.oom_kill,
       `the test/suite parent cgroup must not record a killed process: before=${JSON.stringify(parentBefore)} after=${JSON.stringify(parentAfter)}`);
+    console.log(`AC4 hard-limit negative control: ${JSON.stringify({ child: childReading, parentOomKillBefore: parentBefore.events.oom_kill, parentOomKillAfter: parentAfter.events.oom_kill, exit: result.status })}`);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

@@ -55,6 +55,7 @@ const pkgDir = path.resolve(__dirname, "..");
 const scriptSh = path.join(pkgDir, "scripts", "build-dist.sh");
 const nativeBin = QUAY_NATIVE_CLI;
 const nativeProviderDir = path.join(__dirname, "..", "..", "quay-native", "bin");
+const buildSourceRoot = process.env.QUAY_BUILD_SOURCE_ROOT || path.resolve(pkgDir, "../..");
 
 // A comment/string mention cannot stand in for the executable cgroup boundary.
 function hasHardBuildBoundary(source) {
@@ -62,23 +63,96 @@ function hasHardBuildBoundary(source) {
   return /runBoundedBuild\s*\(/.test(code) && /runBoundedOperation\s*\(/.test(code);
 }
 
+function readBuildEntrypoint(relative) {
+  return fs.readFileSync(path.join(buildSourceRoot, relative), "utf8");
+}
+
 const buildMemoryScopePath = path.join(pkgDir, "scripts", "build-memory-scope.mjs");
 
-test("AC1/AC2: Core and native build entries use hard bounds; comments do not count", () => {
-  for (const relative of [
+test("AC1/AC2: Core and native build entries use hard bounds; mutations name the missing entry", () => {
+  const entries = [
     "packages/quay/scripts/build-dist.mjs",
     "packages/quay-native/scripts/build-dist.mjs",
-  ]) {
-    const source = fs.readFileSync(path.resolve(pkgDir, "../..", relative), "utf8");
+  ];
+  for (const relative of entries) {
+    const source = readBuildEntrypoint(relative);
     assert.ok(hasHardBuildBoundary(source), `${relative} must bound both CLI and imported API builds`);
-    assert.equal(hasHardBuildBoundary(`// runBoundedBuild(); runBoundedOperation();`), false,
-      "a prose/comment-only mention must not satisfy the hard-bound guard");
   }
+  assert.equal(hasHardBuildBoundary(`// runBoundedBuild(); runBoundedOperation();`), false,
+    "a prose/comment-only mention must not satisfy the hard-bound guard");
+
+  if (process.env.QUAY_BUILD_VARIANT_PROBE === "1") return;
+  const fixture = makeTmpDir("build-hard-bound-mutation-");
+  const probeEnv = { ...process.env, QUAY_BUILD_SOURCE_ROOT: fixture, QUAY_BUILD_VARIANT_PROBE: "1" };
+  delete probeEnv.NODE_TEST_CONTEXT;
+  try {
+    for (const target of entries) {
+      fs.rmSync(fixture, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(path.join(fixture, target)), { recursive: true });
+      for (const relative of entries) {
+        const source = readBuildEntrypoint(relative);
+        const changed = relative === target
+          ? source.replaceAll("runBoundedBuild", "removedRunBoundedBuild")
+              .replaceAll("runBoundedOperation", "removedRunBoundedOperation") +
+              "\\n// inert names: runBoundedBuild() runBoundedOperation()\\n"
+          : source;
+        const destination = path.join(fixture, relative);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.writeFileSync(destination, changed);
+      }
+      const probe = spawnSync(process.execPath, [
+        "--test", "--test-name-pattern=^AC1/AC2: Core and native build entries",
+        fileURLToPath(import.meta.url),
+      ], {
+        cwd: path.resolve(pkgDir, "../.."),
+        encoding: "utf8",
+        timeout: 30_000,
+        env: probeEnv,
+      });
+      const output = `${probe.stdout ?? ""}\\n${probe.stderr ?? ""}`;
+      assert.equal(probe.status, 1, `mutating ${target} must make the test red:\\n${output}`);
+      assert.ok(output.includes(target), `red must name the mutated entry ${target}:\\n${output}`);
+      console.log(`AC1 mutation: ${target} hard bound removed => child test exit=1, named=${target}`);
+
+      // Restore the bit-identical fixture and prove the same child command goes green.
+      fs.writeFileSync(path.join(fixture, target), readBuildEntrypoint(target));
+      const restored = spawnSync(process.execPath, [
+        "--test", "--test-name-pattern=^AC1/AC2: Core and native build entries",
+        fileURLToPath(import.meta.url),
+      ], {
+        cwd: path.resolve(pkgDir, "../.."),
+        encoding: "utf8",
+        timeout: 30_000,
+        env: probeEnv,
+      });
+      assert.equal(restored.status, 0, `restoring ${target} must restore green:\\n${restored.stdout ?? ""}\\n${restored.stderr ?? ""}`);
+      console.log(`AC1 restore: ${target} restored => child test exit=0`);
+    }
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+
   const scopeCode = codeOnlyText(fs.readFileSync(buildMemoryScopePath, "utf8"));
   assert.match(scopeCode, /MemoryMax=\$\{memoryMax\}/, "the scope helper must pass the configured hard MemoryMax");
   assert.match(scopeCode, /MemorySwapMax=0/, "the scope helper must prevent build RSS spilling into unlimited swap");
   assert.doesNotMatch(codeOnlyText("// MemoryMax=${memoryMax}; MemorySwapMax=0"), /MemoryMax=|MemorySwapMax=/,
     "comment-only hard-limit names are inert");
+});
+
+test("AC5: every build sibling records the GOMEMLIMIT falsification and disclaims a hard bound", () => {
+  const files = [
+    "packages/quay/scripts/build-dist.mjs",
+    "packages/quay-native/scripts/build-dist.mjs",
+    "packages/quay/scripts/build-plugin-dist.mjs",
+  ];
+  for (const relative of files) {
+    const source = fs.readFileSync(path.resolve(pkgDir, "../..", relative), "utf8");
+    assert.match(source, /pid 946894/ , `${relative} must retain the measured counterexample`);
+    assert.match(source, /29,169,076 kB/, `${relative} must retain the measured RSS`);
+    assert.match(source, /anon-rss=33134192kB/, `${relative} must retain the dmesg evidence`);
+    assert.doesNotMatch(source, /GOMEMLIMIT[^\\n]{0,140}(?:prevents? (?:the )?OOM|stops? (?:a )?runaway service|is (?:the )?(?:hard )?(?:memory )?bound)/i,
+      `${relative} must not claim GOMEMLIMIT is an OOM bound`);
+  }
 });
 
 test("AC4 normal controls: Core and native direct builds report a hard cgroup peak below MemoryMax", () => {
