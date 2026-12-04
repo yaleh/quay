@@ -39,8 +39,8 @@ criterion: |-
   one(/^export const KINDS\s*=/m,"driver-vocab.ts","KINDS");
   one(/^export const ALL_SERVICE_NAMES\s*=/m,"driver-vocab.ts","ALL_SERVICE_NAMES");
   if(/^\s*import\b/m.test(rd(path.join(src,"driver-vocab.ts")))){console.error("CAUSE=vocab-leaf-gained-imports — driver-vocab.ts must stay zero-import (quay --help load cost)");process.exit(1)}
-  const need=[["serve-sessions.ts",/from\s*[\x22\x27]\.\/driver-control\.ts[\x22\x27]/],["cli/server.ts",/from\s*[\x22\x27]\.\.\/driver-control\.ts[\x22\x27]/],["cli/driver.ts",/from\s*[\x22\x27]\.\.\/driver-control\.ts[\x22\x27]/],["cli/help.ts",/from\s*[\x22\x27]\.\.\/driver-vocab\.ts[\x22\x27]/],["serve.ts",/from\s*[\x22\x27]\.\/driver-vocab\.ts[\x22\x27]/]];
-  for(const [f,re] of need){if(!re.test(live(rd(path.join(src,f))))){console.error("CAUSE=consumer-not-converged — "+f+" does not import the core module");process.exit(1)}}
+  const need=[["serve/io/serve-sessions.ts",/from\s*[\x22\x27]\.\.\/\.\.\/driver-control\.ts[\x22\x27]/],["cli/server.ts",/from\s*[\x22\x27]\.\.\/driver-control\.ts[\x22\x27]/],["cli/driver.ts",/from\s*[\x22\x27]\.\.\/driver-control\.ts[\x22\x27]/],["cli/help.ts",/from\s*[\x22\x27]\.\.\/driver-vocab\.ts[\x22\x27]/],["serve/serve.ts",/from\s*[\x22\x27]\.\.\/driver-vocab\.ts[\x22\x27]/]];
+  for(const [f,re] of need){const p=path.join(src,f);if(!fs.existsSync(p)){console.error("CAUSE=consumer-file-missing — "+f+" does not exist on this tree; the consumer moved, so update the criterion path (⛔ do not re-create the old file as a shim)");process.exit(1)}if(!re.test(live(rd(p)))){console.error("CAUSE=consumer-not-converged — "+f+" does not import the core module");process.exit(1)}}
   if(!/\bprobeInstruments\(/.test(live(rd(path.join(src,"cli/driver.ts"))))){console.error("CAUSE=decoration-left-cli — cli/driver.ts no longer calls probeInstruments");process.exit(1)}
   })()' "$src" || { echo "CAUSE=structural-scan-red — the scan above printed the specific CAUSE" >&2; exit 1; }
   esp=$(node --experimental-strip-types plugin/scripts/enum-surface-parity-check.ts --root "$root" --json 2>/dev/null)
