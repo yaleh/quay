@@ -8,6 +8,8 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 ---
 ## Proposal
 
@@ -65,3 +67,11 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/test/agy-stage1-adapter.test.mjs (new)
 - scripts/version-carriers.ts
+- plugin/scripts/checker-mutation-cases/version-consistency-check.sh
+
+## Blocker
+
+**2026-12-04T14:41:32.173Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: baseline publish must succeed:
+- run_id：wk-prod-anchor
