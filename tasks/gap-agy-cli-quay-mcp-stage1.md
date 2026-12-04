@@ -8,6 +8,8 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-build-dist-missing-gomemlimit-unbounded-esbuild-service
 ---
 ## Proposal
 
