@@ -1,7 +1,7 @@
 ---
 id: gap-ac171-criterion-address-retired-goal-store-shim
 title: AC-171 判据地址指向已删 shim（MODULE_NOT_FOUND）——重锚到 core/goal-store.ts 并让 goal gate 复位
-status: todo
+status: ready
 labels:
   - gap
   - defect
