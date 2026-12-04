@@ -102,6 +102,15 @@ Conclusion is deliberately limited: on this reproducible 136-entry workload, the
 
 A separate hard-cap negative control used the same real plugin build with `MemoryMax=900M`, `MemorySwapMax=0`, `GOMEMLIMIT=1GiB`: build exit **1**, error `The service was stopped`; cgroup `memory.max=943718400`, `memory.swap.max=0`, `memory.peak=943898624`, `memory.events max=674 oom=4 oom_kill=1 oom_group_kill=0`. `dmesg` attributed the kill to `quay-build-hardcap-report-1796362034.service`: `Killed process 3692083 (esbuild) … anon-rss:797696kB`. This is evidence for the isolated child arm only; do not claim a host-level no-OOM reading from it.
 
+**AC4/AC1-AC3 validation (2026-12-04, isolated transient services; one direct command invocation per unit):**
+
+- Normal plugin build: `node packages/quay/scripts/build-plugin-dist.mjs plugin` exited 0 in unit `run-r757775f5493d4175ab34b9d305801ac3.scope`. The child reported `MemoryMax=4294967296`, `MemorySwapMax=0`, `memory.peak=1748160512`, `memory.events oom=0 oom_kill=0`. The build completed all 136 entrypoints. This is below the unit's hard ceiling.
+- Hard negative control: same build with `QUAY_BUILD_MEMORY_MAX=900M`, `MemorySwapMax=0`, `GOMEMLIMIT=1GiB`, ran as service `quay-build-hardcap-report-1796362034.service`; build exited 1 with `The service was stopped`; child cgroup `memory.max=943718400`, `memory.swap.max=0`, `memory.peak=943898624`, `memory.events max=674 oom=4 oom_kill=1 oom_group_kill=0`. `dmesg` names the victim as esbuild pid 3692083, `anon-rss:797696kB`, and the oom_memcg is that exact service. The test's parent-cgroup counter was unchanged before/after the arm. This proves the build's own cgroup hit its hard ceiling without an OOM kill in the test/suite parent.
+- Regression tests: `node --test packages/quay/test/build-dist.test.mjs` => 8 tests, 8 pass, 0 fail. `node --test packages/quay/test/build-plugin-dist.test.mjs` => 56 tests, 56 pass, 0 fail (including both packaged closure real-path arms; runtime 924335.815779ms). The two AC5 closure arms were also independently rerun after batch recycling: 2 tests, 2 pass, 0 fail (duration 948237.835767ms). Scoped `scripts/test.sh --for-task ... --allow-thin` did not produce a separate final gate summary before its wrapper ended; do not claim that gate green.
+- Focused guard tests: Core/native source guard + normal cgroup readings 2/2; plugin source guard + hard-OOM negative control 2/2.
+
+The normal build's unit measurement proves a bounded production-size 136-entry build. Do not turn this into a claim that every shared-host pressure case has been resolved; 16-GiB+ service scope tests and broad suite runs were killed/reached long runtimes while other projects were active. Keep task unfinished and all AC unchecked.
+
 ## Touches
 
 - packages/quay/scripts/build-dist.mjs
