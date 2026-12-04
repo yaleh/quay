@@ -1,0 +1,23 @@
+{
+  // agy (Google Antigravity CLI) package MCP declaration — gap-agy-cli-quay-mcp-stage1.
+  //
+  // MEASURED on agy 1.5.22/1.5.23 (`plugin/scripts/agy-mcp-path-probe.ts`):
+  //   • agy reads MCP servers from EXACTLY two places: the user-level file
+  //     (~/.gemini/config/mcp_config.json) and an enabled plugin's mcp_config.json. It does NOT
+  //     read a project-scoped config (.agents/mcp_config.json / .mcp.json are ignored).
+  //   • a PLUGIN-scoped server is spawned with the INSTALLED PLUGIN DIRECTORY as its cwd; a
+  //     USER-level server inherits the session cwd. Quay's server resolves its workspace from cwd,
+  //     so the plugin-scoped declaration below serves the bootstrap tools (init / config_validate)
+  //     only — the workspace-aware registration is the user-level one, made by
+  //     `bash plugin/scripts/agy-stage1-selfcheck.sh`.
+  //   • agy does NOT expand `~` or ${HOME} in `args` (only ${PLUGIN_ROOT}/${PLUGIN_DATA}, and this
+  //     server deliberately lives OUTSIDE the package at a stable, version-independent location —
+  //     the same ruling as the Codex surface). So this tracked file stays a PORTABLE TEMPLATE; the
+  //     per-machine `~` -> $HOME expansion happens on the INSTALLED copy, never in the repo.
+  "mcpServers": {
+    "quay": {
+      "command": "node",
+      "args": ["~/.local/share/quay/quay.js", "mcp"]
+    }
+  }
+}
