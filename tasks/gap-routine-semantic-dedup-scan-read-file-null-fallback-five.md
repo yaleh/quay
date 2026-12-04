@@ -94,3 +94,22 @@ extract
 - `plugin/scripts/gate-script-base.ts`
 - `plugin/scripts/effective-capacity-probe.ts`
 - `tasks/gap-routine-semantic-dedup-scan-read-file-null-fallback-five.md`
+
+## Blocker
+
+**2026-12-04T15:50:26.204Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+AC1 mutation: packages/quay/scripts/build-dist.mjs hard bound removed => child test exit=1, named=packages/quay/scripts/build-dist.mjs
+AC1 restore: packages/quay/scripts/build-dist.mjs restored => child test exit=0
+AC1 mutation: packages/quay-native/scripts/build-dist.mjs hard bound removed => child test exit=1, named=packages/quay-native/scripts/build-dist.mjs
+AC1 restore: packages/quay-native/scripts/build-dist.mjs restored => child test exit=0
+✖ packages/quay/test/npm-pack-e2e.test.mjs (83909.31104ms)
+SELFTEST FAIL: f — x
+SELFTEST FAIL: bad-1 — first
+SELFTEST FAIL: bad-2 — second
+SELFTEST FAIL: x — 
+ℹ fail 0
+✖ failing tests:
+✖ packages/quay/test/npm-pack-e2e.test.mjs (83909.31104ms)
+- run_id：wk-prod-anchor
