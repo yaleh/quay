@@ -2,7 +2,7 @@
 id: gap-routine-semantic-dedup-scan-gate-criterion-driver-twin
 title: "semantic-dedup-scan: Identical spawn/verdict/cause logic in both
   drivers; only goalStoreArgv's optional dataRoot argument differs."
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
