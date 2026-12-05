@@ -33,7 +33,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -45,18 +44,18 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import path from "node:path";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { writableTmpRoot } from "./tmp-workspace.mjs";
 
 /** Bump when the cache ENTRY LAYOUT (not the build) changes — old entries must not be read as new. */
 const CACHE_FORMAT = 1;
 
-/** A cache build may include a full release artifact; bound the wait, but never steal a live owner's lock. */
-const LOCK_WAIT_MS = 1_800_000;
-const LOCK_POLL_MS = 250;
-const LOCK_OWNER_FILE = "owner.json";
+/** A cache build may include a full release artifact; flock releases automatically when its holder exits. */
+const LOCK_WAIT_SECONDS = 1_800;
+const BUILD_CACHE_ENTRY_ARG = "--build-cache-entry";
 
 /**
  * The `release/*` prefix `scripts/resolve-version.ts`'s `--mode build` recognises — the ONE thing
@@ -113,126 +112,79 @@ function fileDigest(p) {
   }
 }
 
-function processStartTicks(pid) {
-  try {
-    // `/proc/<pid>/stat` field 22 is the kernel start time. Split after the final `)` because comm may
-    // itself contain spaces or parentheses; the remaining array starts at field 3.
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const close = stat.lastIndexOf(")");
-    if (close < 0) return null;
-    return stat.slice(close + 1).trim().split(/\s+/)[19] ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function lockOwner(lock) {
-  try {
-    const owner = JSON.parse(readFileSync(join(lock, LOCK_OWNER_FILE), "utf8"));
-    if (!Number.isInteger(owner.pid) || typeof owner.startTicks !== "string") {
-      const createdAt = lockCreatedAt(lock);
-      return createdAt !== null && Date.now() - createdAt > LOCK_WAIT_MS
-        ? { state: "dead", owner: null }
-        : { state: "initializing", owner: null };
-    }
-    let liveStartTicks;
-    try {
-      liveStartTicks = processStartTicks(owner.pid);
-      process.kill(owner.pid, 0);
-    } catch (error) {
-      if (error && error.code === "ESRCH") return { state: "dead", owner };
-      return { state: "unknown", owner };
-    }
-    if (liveStartTicks === null) return { state: "unknown", owner };
-    return liveStartTicks === owner.startTicks ? { state: "live", owner } : { state: "dead", owner };
-  } catch {
-    // A crash can occur between mkdir and the atomic owner-file write. Do not reclaim a fresh
-    // owner-less lock; only a sufficiently old one can be an abandoned acquisition.
-    const createdAt = lockCreatedAt(lock);
-    return createdAt !== null && Date.now() - createdAt > LOCK_WAIT_MS
-      ? { state: "dead", owner: null }
-      : { state: "initializing", owner: null };
-  }
-}
-
-function lockCreatedAt(lock) {
-  try {
-    const value = Number(readFileSync(join(lock, "created-at"), "utf8"));
-    return Number.isFinite(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeLockOwner(lock) {
-  const startTicks = processStartTicks(process.pid);
-  if (startTicks === null) throw new Error("cannot read current process start time for build-cache lock owner");
-  writeFileSync(join(lock, "created-at"), String(Date.now()), { flag: "wx" });
-  writeFileSync(join(lock, LOCK_OWNER_FILE), `${JSON.stringify({ pid: process.pid, startTicks, acquiredAt: new Date().toISOString() })}\n`, { flag: "wx" });
-}
-
-function buildLocked(entry, buildFn) {
-  const lock = `${entry}.lock`;
+function runLockedCacheBuild(entry, payload) {
+  const lock = `${entry}.flock`;
   const requestAt = Date.now();
-  const deadline = requestAt + LOCK_WAIT_MS;
-  let acquired = false;
-  while (Date.now() < deadline) {
-    try {
-      mkdirSync(lock);
-      acquired = true;
-      try {
-        writeLockOwner(lock);
-        cacheTiming({ event: "lock-acquired", entry, waitMs: Date.now() - requestAt, pid: process.pid });
-      } catch (error) {
-        rmSync(lock, { recursive: true, force: true });
-        throw error;
-      }
-      break;
-    } catch (err) {
-      if (err && err.code !== "EEXIST") throw err;
-      if (existsSync(join(entry, "provenance.json"))) return { cacheHit: true };
-      const owner = lockOwner(lock);
-      if (owner.state === "dead") {
-        // Re-read immediately before reclaiming: the previous owner may have completed and atomically
-        // published its result while this process was inspecting the lock.
-        if (existsSync(join(entry, "provenance.json"))) {
-          cacheTiming({ event: "cache-hit-after-wait", entry, waitedMs: Date.now() - (deadline - LOCK_WAIT_MS) });
-          return { cacheHit: true };
-        }
-        try { rmSync(lock, { recursive: true, force: true }); } catch { /* another waiter won the race */ }
-        continue;
-      }
-      sleep(LOCK_POLL_MS);
-    }
+  const encoded = Buffer.from(JSON.stringify({ entry, ...payload })).toString("base64");
+  const result = spawnSync("flock", [
+    "-x", "-w", String(LOCK_WAIT_SECONDS), lock,
+    process.execPath, "--no-warnings", "--experimental-strip-types", fileURLToPath(import.meta.url),
+    BUILD_CACHE_ENTRY_ARG, encoded,
+  ], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const waitMs = Date.now() - requestAt;
+  if (result.error) return { evaluated: false, reason: `flock cache producer could not start: ${result.error.message}` };
+  if (result.status !== 0) {
+    const reason = result.status === 1
+      ? `timed out after ${LOCK_WAIT_SECONDS}s waiting for cache lock ${lock}`
+      : `cache producer exited ${result.status}: ${tail(result.stderr || result.stdout)}`;
+    return { evaluated: false, reason };
   }
-  if (!acquired) return { evaluated: false, reason: `timed out after ${LOCK_WAIT_MS} ms waiting for live cache owner of ${entry}` };
+  const marker = /__CACHE_BUILD_RESULT__(built|hit)/.exec(result.stdout ?? "");
+  if (!marker) return { evaluated: false, reason: `cache producer completed without a result marker: ${tail(result.stderr || result.stdout)}` };
+  if (result.stderr) process.stderr.write(result.stderr);
+  const cacheHit = marker[1] === "hit";
+  cacheTiming({ event: cacheHit ? "cache-hit-after-flock" : "cache-build-complete", entry, waitMs, exitCode: 0 });
+  return { cacheHit };
+}
+
+function produceCacheEntry(payload) {
+  const { entry, kind, repoRoot, ref, form, syncVendor, tree } = payload;
+  const readProvenance = () => {
+    try { return JSON.parse(readFileSync(join(entry, "provenance.json"), "utf8")); }
+    catch { return null; }
+  };
+  const previous = readProvenance();
+  if (previous?.cacheFormat === CACHE_FORMAT && previous.tree === tree && existsSync(entry)) {
+    process.stdout.write("__CACHE_BUILD_RESULT__hit\n");
+    return 0;
+  }
+  const tmp = `${entry}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
+  rmSync(tmp, { recursive: true, force: true });
+  mkdirSync(tmp, { recursive: true });
   try {
-    // Re-check under the lock: only the winner may publish, and a waiter never repeats the build.
-    if (existsSync(join(entry, "provenance.json"))) return { cacheHit: true };
-    const tmp = `${entry}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-    rmSync(tmp, { recursive: true, force: true });
-    mkdirSync(tmp, { recursive: true });
-    try {
-      const buildStartedAt = Date.now();
-      cacheTiming({ event: "build-start", entry, pid: process.pid });
-      buildFn(tmp);
-      rmSync(entry, { recursive: true, force: true });
-      renameSync(tmp, entry);
-      cacheTiming({ event: "build-end", entry, pid: process.pid, durationMs: Date.now() - buildStartedAt, exitCode: 0 });
-      return { cacheHit: false };
-    } catch (err) {
-      cacheTiming({ event: "build-end", entry, pid: process.pid, exitCode: 1, error: err && err.message ? err.message : String(err) });
-      return { evaluated: false, reason: `the shared build failed: ${err && err.message ? err.message : String(err)}` };
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
+    let provenance;
+    if (kind === "shipped-artifact") {
+      mkdirSync(join(tmp, "artifact"), { recursive: true });
+      const result = buildArtifact({ repoRoot, ref, form, artifactDir: join(tmp, "artifact"), syncVendor });
+      if (result.status !== 0) throw new Error(result.reason);
+      provenance = { cacheFormat: CACHE_FORMAT, form, tree, builtFrom: ref, sourceRepo: repoRoot, publisher: "plugin/scripts/publish-dist-branch.sh", syncVendor, builtAt: new Date().toISOString() };
+    } else if (kind === "packed-tarball") {
+      const result = buildTarball({ repoRoot, ref, dest: tmp });
+      if (result.status !== 0) throw new Error(result.reason);
+      provenance = { cacheFormat: CACHE_FORMAT, tree, builtFrom: ref, sourceRepo: repoRoot, builder: "packages/quay/scripts/package.sh", tgz: result.tgzName, builtAt: new Date().toISOString() };
+    } else {
+      throw new Error(`unknown cache build kind: ${kind}`);
     }
-  } finally {
-    try { rmSync(lock, { recursive: true, force: true }); } catch { /* best-effort */ }
+    writeFileSync(join(tmp, "provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`);
+    rmSync(entry, { recursive: true, force: true });
+    renameSync(tmp, entry);
+    process.stdout.write("__CACHE_BUILD_RESULT__built\n");
+    return 0;
+  } catch (error) {
+    rmSync(tmp, { recursive: true, force: true });
+    console.error(`shared cache producer failed: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
   }
 }
 
-function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const directCacheProducer = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === BUILD_CACHE_ENTRY_ARG;
+if (directCacheProducer) {
+  try {
+    process.exitCode = produceCacheEntry(JSON.parse(Buffer.from(process.argv[3] ?? "", "base64").toString("utf8")));
+  } catch (error) {
+    console.error(`shared cache producer input invalid: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 2;
+  }
 }
 
 function pruneOldEntries(root) {
@@ -244,7 +196,7 @@ function pruneOldEntries(root) {
     const p = join(root, n);
     // Entries in flight must never be pruned based on age: a valid build can exceed PRUNE_AGE_MS,
     // and deleting its lock/temp dir would let another worker duplicate the build or break publish.
-    if (n.endsWith(".lock") || n.includes(".tmp-")) continue;
+    if (n.endsWith(".lock") || n.endsWith(".flock") || n.includes(".tmp-")) continue;
     try {
       if (Date.now() - statSync(p).mtimeMs > PRUNE_AGE_MS) rmSync(p, { recursive: true, force: true });
     } catch { /* best-effort */ }
@@ -301,28 +253,7 @@ export function ensureSharedShippedArtifact({ repoRoot, ref = "HEAD", form = "de
   let cacheHit = true;
   if (!existing) {
     mkdirSync(cacheRoot, { recursive: true });
-    const built = buildLocked(entry, (tmp) => {
-      mkdirSync(join(tmp, "artifact"), { recursive: true });
-      const r = buildArtifact({ repoRoot, ref, form, artifactDir: join(tmp, "artifact"), syncVendor });
-      if (r.status !== 0) throw new Error(r.reason);
-      writeFileSync(
-        join(tmp, "provenance.json"),
-        `${JSON.stringify(
-          {
-            cacheFormat: CACHE_FORMAT,
-            form,
-            tree: ck.tree,
-            builtFrom: ref,
-            sourceRepo: repoRoot,
-            publisher: "plugin/scripts/publish-dist-branch.sh",
-            syncVendor,
-            builtAt: new Date().toISOString(),
-          },
-          null,
-          2,
-        )}\n`,
-      );
-    });
+    const built = runLockedCacheBuild(entry, { kind: "shipped-artifact", repoRoot, ref, form, syncVendor, tree: ck.tree });
     if (built.evaluated === false) return built;
     cacheHit = built.cacheHit === true;
     existing = readEntry();
@@ -427,26 +358,7 @@ export function ensureSharedPackedTarball({ repoRoot, ref = "HEAD" } = {}) {
   let cacheHit = true;
   if (!existing) {
     mkdirSync(cacheRoot, { recursive: true });
-    const built = buildLocked(entry, (tmp) => {
-      const r = buildTarball({ repoRoot, ref, dest: tmp });
-      if (r.status !== 0) throw new Error(r.reason);
-      writeFileSync(
-        join(tmp, "provenance.json"),
-        `${JSON.stringify(
-          {
-            cacheFormat: CACHE_FORMAT,
-            tree: ck.tree,
-            builtFrom: ref,
-            sourceRepo: repoRoot,
-            builder: "packages/quay/scripts/package.sh",
-            tgz: r.tgzName,
-            builtAt: new Date().toISOString(),
-          },
-          null,
-          2,
-        )}\n`,
-      );
-    });
+    const built = runLockedCacheBuild(entry, { kind: "packed-tarball", repoRoot, ref, tree: ck.tree });
     if (built.evaluated === false) return built;
     cacheHit = built.cacheHit === true;
     existing = readEntry();
