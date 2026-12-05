@@ -3901,8 +3901,23 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
   // 到真 node_modules（driver-shared.ts 的 zod/@modelcontextprotocol、driver-config.ts 的 yaml 才能解析）。
   fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(quayPkg, "node_modules"), "dir");
 
-  // 2. bundle worker-driver.ts（同 package.sh 的 bundleEntries 路径，输出落在 scripts/dist/）。
-  const outfiles = await bundleEntries(pluginStage, ["scripts/worker-driver.ts"]);
+  // 2. bundle worker-driver.ts (the package.sh bundleEntries path), with the lock/scope timeline enabled.
+  const priorBuildTiming = process.env.QUAY_BUILD_TIMING;
+  process.env.QUAY_BUILD_TIMING = "1";
+  t.after(() => {
+    if (priorBuildTiming === undefined) delete process.env.QUAY_BUILD_TIMING;
+    else process.env.QUAY_BUILD_TIMING = priorBuildTiming;
+  });
+  const bundleStartedAt = Date.now();
+  console.error(`[quay-test-timing] ${JSON.stringify({ test: "worker-driver-shipped", phase: "bundle-start", ts: bundleStartedAt })}`);
+  let outfiles;
+  try {
+    outfiles = await bundleEntries(pluginStage, ["scripts/worker-driver.ts"], {
+      nodePaths: [path.join(REPO_ROOT, "node_modules")],
+    });
+  } finally {
+    console.error(`[quay-test-timing] ${JSON.stringify({ test: "worker-driver-shipped", phase: "bundle-end", ts: Date.now(), startedAt: bundleStartedAt })}`);
+  }
   assert.equal(outfiles.length, 1, "worker-driver.ts 必须成功 bundle");
   const bundlePath = outfiles[0];
   assert.ok(bundlePath.startsWith(scriptsStage), `bundle 应落在 node_modules 下（actual=${bundlePath}）`);

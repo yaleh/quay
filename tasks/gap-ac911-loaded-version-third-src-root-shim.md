@@ -65,11 +65,11 @@ ledger evidence 记录同一读数：`AC-911` 最新 evidence `verdict: fail`，
 
 ## AC
 
-- [ ] **AC1（判据本体的直接读数）**：在任务树根执行 AC-911 的 shipped criterion，exit 0 且 stdout 恰为 `OK: src-root shim count = 2`；同批 `grep -rln 'FORWARDING re-export' packages/quay/src/*.ts` 输出恰为 `packages/quay/src/abi.ts`、`packages/quay/src/config.ts` 两行。⛔ 不接受「删掉 loaded-version.ts 的头注释但仍转发」这种 AC-911 盲区解——AC-912 的 file-existence 判据同批重跑仍须 exit 0，并贴出两份输出。
-- [ ] **AC2（第三个转发面真的消失，消费方全部改指 core/）**：`test ! -e packages/quay/src/loaded-version.ts` 且 `git ls-files packages/quay/src/loaded-version.ts` 为空；`grep -rn "src/loaded-version\|\.\./loaded-version\|\./loaded-version" --include=*.ts --include=*.mjs packages plugin` 中 live import 命中数为 0（散文/历史快照命中逐条贴出并说明为何不是消费方）；`packages/quay/src/core/loaded-version.ts` 仍在，且 5 个原消费方的 import specifier 指向它（贴 grep 结果）。
-- [ ] **AC3（棘轮覆盖这一条，且能取假）**：`import-graph-check.ts` 的 `RETIRED_SRC_ROOT_SHIMS` 含 `packages/quay/src/loaded-version.ts`；真树 `--json` 的 `retiredShimHits` 为空且 `retiredShimsChecked:true`；两项负控制各跑一次并贴输出：(a) 临时把 `packages/quay/src/loaded-version.ts` 写回（可被 `git ls-files` 追踪的形态）⇒ `retiredShimHits` 点名该 path 且 exit 1；(b) 临时加一行活 import 指向该路径 ⇒ 同样点名；仅注释里提到 ⇒ 不点名。
-- [ ] **AC4（suite 级真树断言，让同类新 shim 在 CI 变红）**：`ac912-criterion-discriminates-shim-deletion.test.mjs` 的 arm A 真树断言逐字比对 `["abi.ts","config.ts"]` 并打印实际清单；第 3 个 header-bearing 文件的负控制在该测试内实测翻转（红）。贴通过输出与负控制失败输出，且贴出断言读的是真树（不是 fixture）。
-- [ ] **AC5（行为不回归）**：`node --experimental-strip-types --test packages/quay/test/init.test.mjs packages/quay/test/init-install-steps-user-scope.test.mjs packages/quay/test/architecture-boundaries.test.mjs plugin/test/driver-runtime-loaded-version-drift.test.mjs plugin/test/import-graph-check.test.mjs` 全绿（含 `architecture-boundaries` arm A 的 P1/P2/P3 真树读数），贴 exit 0 与 pass/fail 计数。
+- [x] **AC1（判据本体的直接读数）**：在任务树根执行 AC-911 的 shipped criterion，exit 0 且 stdout 恰为 `OK: src-root shim count = 2`；同批 `grep -rln 'FORWARDING re-export' packages/quay/src/*.ts` 输出恰为 `packages/quay/src/abi.ts`、`packages/quay/src/config.ts` 两行。⛔ 不接受「删掉 loaded-version.ts 的头注释但仍转发」这种 AC-911 盲区解——AC-912 的 file-existence 判据同批重跑仍须 exit 0，并贴出两份输出。
+- [x] **AC2（第三个转发面真的消失，消费方全部改指 core/）**：`test ! -e packages/quay/src/loaded-version.ts` 且 `git ls-files packages/quay/src/loaded-version.ts` 为空；`grep -rn "src/loaded-version\|\.\./loaded-version\|\./loaded-version" --include=*.ts --include=*.mjs packages plugin` 中 live import 命中数为 0（散文/历史快照命中逐条贴出并说明为何不是消费方）；`packages/quay/src/core/loaded-version.ts` 仍在，且 5 个原消费方的 import specifier 指向它（贴 grep 结果）。
+- [x] **AC3（棘轮覆盖这一条，且能取假）**：`import-graph-check.ts` 的 `RETIRED_SRC_ROOT_SHIMS` 含 `packages/quay/src/loaded-version.ts`；真树 `--json` 的 `retiredShimHits` 为空且 `retiredShimsChecked:true`；两项负控制各跑一次并贴输出：(a) 临时把 `packages/quay/src/loaded-version.ts` 写回（可被 `git ls-files` 追踪的形态）⇒ `retiredShimHits` 点名该 path 且 exit 1；(b) 临时加一行活 import 指向该路径 ⇒ 同样点名；仅注释里提到 ⇒ 不点名。
+- [x] **AC4（suite 级真树断言，让同类新 shim 在 CI 变红）**：`ac912-criterion-discriminates-shim-deletion.test.mjs` 的 arm A 真树断言逐字比对 `["abi.ts","config.ts"]` 并打印实际清单；第 3 个 header-bearing 文件的负控制在该测试内实测翻转（红）。贴通过输出与负控制失败输出，且贴出断言读的是真树（不是 fixture）。
+- [x] **AC5（行为不回归）**：`node --experimental-strip-types --test packages/quay/test/init.test.mjs packages/quay/test/init-install-steps-user-scope.test.mjs packages/quay/test/architecture-boundaries.test.mjs plugin/test/driver-runtime-loaded-version-drift.test.mjs plugin/test/import-graph-check.test.mjs` 全绿（含 `architecture-boundaries` arm A 的 P1/P2/P3 真树读数），贴 exit 0 与 pass/fail 计数。
 
 ## DoD
 
@@ -92,3 +92,134 @@ ledger evidence 记录同一读数：`AC-911` 最新 evidence `verdict: fail`，
 - plugin/test/import-graph-check.test.mjs
 - docs/references/external-consumer-cli-location.md
 - tasks/gap-ac911-loaded-version-third-src-root-shim.md
+
+## Evidence
+
+- 2026-12-04T19:02:49Z，落地 commit `5f79c25cb`（任务 worktree `/data/home/yale/work/quay-worktrees/gap-ac911-loaded-version-third-src-root-shim`，分叉点 develop `d59bee219`）。
+- 结构轴读数（本 worktree 真树，`import-graph-check --json`）：`evaluated:true`，`files=642`，`edges=1855`。
+- L_G import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0
+
+### AC1 — 判据本体（cwd = 任务树根）
+
+```
+$ n=$(grep -rln 'FORWARDING re-export' packages/quay/src/*.ts | wc -l); if [ "$n" -ne 2 ]; then echo "src-root shim count is $n (want 2: abi.ts + config.ts)" >&2; exit 1; fi; echo "OK: src-root shim count = 2"
+OK: src-root shim count = 2          # exit 0
+
+$ grep -rln 'FORWARDING re-export' packages/quay/src/*.ts
+packages/quay/src/config.ts
+packages/quay/src/abi.ts             # 集合 = {abi.ts, config.ts}，大小 2
+
+$ still=""; for m in adr-store branch-model contract-validator criterion-fidelity document-store frontmatter-store-base goal-store plugin-root store-commit worktree-namespace; do
+    [ -e "packages/quay/src/$m.ts" ] && still="$still $m"; done
+$ [ -z "$still" ] && echo "OK: 10 internal shims deleted"
+OK: 10 internal shims deleted        # exit 0（AC-912 盲区解的反向仍在）
+```
+
+### AC2 — 第三个转发面消失、消费方改指 core/
+
+```
+$ test ! -e packages/quay/src/loaded-version.ts && echo ABSENT
+ABSENT
+$ git ls-files packages/quay/src/loaded-version.ts
+（空，exit 0 = 0 行）
+$ grep -rn "src/loaded-version\|\.\./loaded-version\|\./loaded-version" --include=*.ts --include=*.mjs packages plugin
+（无输出，grep exit 1 = live import 命中 0）
+$ test -f packages/quay/src/core/loaded-version.ts && echo PRESENT
+PRESENT
+
+# 5 个原消费方现在指向 core/：
+packages/quay/src/init.ts:50:} from "./core/loaded-version.ts";
+packages/quay/src/cli/server.ts:72:import { serveHostLoadedVersionReading } from "../core/loaded-version.ts";
+packages/quay/test/init.test.mjs:38:import { projectScopedVersionReading } from "../src/core/loaded-version.ts";
+packages/quay/test/init-install-steps-user-scope.test.mjs:23:import { userScopedInstallReading } from "../src/core/loaded-version.ts";
+plugin/scripts/driver-runtime.ts:633:} from "../../packages/quay/src/core/loaded-version.ts";
+```
+
+非消费方的旧路径提及（逐条，均非 live import）：`plugin/scripts/driver-runtime.ts:615` / `:3427` 与 `plugin/scripts/resolve-quay-cli.ts:45` 是注释里的散文（本轮已改成 `core/` 落点）；`docs/analysis/ownership-tool-replay-results.json` 与 `plugin/fixtures/ownership-*/*.arch.json` 是历史 replay 快照（Proposal 第 3 类，不动）；`tasks/*.md` 是历史任务体（不动）。
+
+### AC3 — 棘轮（真树读 0，负控制能取假）
+
+```
+$ node --experimental-strip-types plugin/scripts/import-graph-check.ts --json   # exit 0
+"retiredShimHits": []
+"retiredShimsChecked": true
+"verdict": {"ok": true, ..., "retiredShimsBlocked": false}
+
+$ node --experimental-strip-types plugin/scripts/import-graph-check.ts --selftest
+PASS — all 14 case(s) behaved        # exit 0
+```
+
+负控制 (a)：临时把 shim 写回并 `git add`（`git ls-files` 可见形态）：
+
+```
+retiredShimHits=[{"path":"packages/quay/src/loaded-version.ts","kind":"file"}]
+retiredShimsChecked=true
+verdict.retiredShimsBlocked=true
+exit=1
+```
+
+负控制 (b)：临时加一行活 import 指向已删路径：
+
+```
+retiredShimHits=[{"path":"packages/quay/src/loaded-version.ts","kind":"import","from":"plugin/scripts/__ac911-negative-control.ts","line":1}]
+exit=1
+```
+
+负控制 (c)：同一路径只出现在注释里 ⇒ 不点名：
+
+```
+retiredShimHits=[]
+exit=0
+```
+
+（三个临时文件均已删除；`git status` 中不再出现。）
+
+测试层夹具同步扩到这一条：`plugin/test/import-graph-check.test.mjs` 新增 AC-911 (e)（文件重现 ⇒ `[{path,kind:"file"}]` + exit 1）与 (f)（活 import ⇒ `[{path,kind:"import",from,line}]` + exit 1；注释提及 ⇒ `[]` + exit 0），并断言 `RETIRED_SRC_ROOT_SHIMS.includes("packages/quay/src/loaded-version.ts")`。该文件 35 tests / 35 pass / 0 fail。
+
+### AC4 — suite 级真树断言（arm A）+ 负控制（arm D）
+
+```
+$ node --experimental-strip-types --test packages/quay/test/ac912-criterion-discriminates-shim-deletion.test.mjs
+[arm A] FORWARDING-bearing src-root files = ["abi.ts","config.ts"]          ← 断言读的是真树（REPO），不是 fixture
+[arm D clean] FORWARDING-bearing src-root files = ["abi.ts","config.ts"]
+[arm D third] FORWARDING-bearing src-root files = ["abi.ts","config.ts","loaded-version.ts"]   ← 负控制红
+[arm D swap] FORWARDING-bearing src-root files = ["config.ts","loaded-version.ts"]             ← 计数仍 2 也红
+✔ both criteria are extracted verbatim from the shipped goal records
+✔ arm A — the shipped AC-912 criterion is TRUE on this tree and the 10 files are really gone
+✔ arm D — a THIRD header-bearing src-root file flips the allowlist assertion RED (machine-checked, not a boolean)
+✔ arm B — a comment-erased, still-forwarding tree is GREEN under AC-911 and RED under AC-912 in the same run
+✔ arm C — a directed mutation of the shipped text flips the verdict, so the extraction is not an idle spin
+ℹ tests 5 / pass 5 / fail 0
+```
+
+`assertHeaderAllowlist` 逐字比对 `SRC_ROOT_HEADER_ALLOWLIST = ["abi.ts","config.ts"]`，失败消息打印实际清单；arm D 用 `assert.doesNotThrow`（2 文件树）→ `assert.throws`（第 3 个 header-bearing 文件）→ `assert.throws`（header 换名、计数仍 2）三次真实翻转证明它不是恒绿常量。
+
+### AC5 — 行为不回归（targeted tests）
+
+```
+$ node --experimental-strip-types --test packages/quay/test/init.test.mjs \
+    packages/quay/test/init-install-steps-user-scope.test.mjs \
+    packages/quay/test/architecture-boundaries.test.mjs \
+    plugin/test/driver-runtime-loaded-version-drift.test.mjs \
+    plugin/test/import-graph-check.test.mjs
+ℹ tests 177 / pass 177 / fail 0 / cancelled 0 / skipped 0        # exit 0
+
+$ node --experimental-strip-types --test packages/quay/test/architecture-boundaries.test.mjs
+[arm1] scanned=34 importEdges=98 crossDirEdges=59 violations=0   # P1/P2/P3 真树读数
+ℹ tests 8 / pass 8 / fail 0
+```
+
+### 预合并 + scoped 门（2026-12-04T19:15Z）
+
+```
+$ git -C <worktree> merge --no-edit develop      # develop = f6d756abe（c4dd611da..f6d756abe 全是 tasks/*.md 文档提交，零代码变更）
+Merge made by the 'ort' strategy.                 # 0 冲突
+
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts \
+    --task gap-ac911-loaded-version-third-src-root-shim --worktree <worktree> --merge-target develop
+ANTI-DRIFT OK: task gap-ac911-loaded-version-third-src-root-shim — 12 actual file(s), all within declared Touches (13 glob(s))
+# exit 0
+
+$ QUAY_TEST_SKIP_QUAY_REFRESH=1 bash scripts/test.sh --for-task gap-ac911-loaded-version-third-src-root-shim --allow-thin
+ℹ tests 247 / pass 247 / fail 0 / cancelled 0 / skipped 0        # exit 0（duration_ms 668257）
+```
