@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-literal-checker-main-pairs
 title: "semantic-dedup-scan: Pair-1 mains differ only in
   name/description/violation render; pair-2 already shares parseArgs+walker,
   leaving identical glue; no template exists."
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
