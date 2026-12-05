@@ -46,6 +46,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { sharedBuildCacheRoot } from "./helpers/real-install-shared-build.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -56,11 +58,174 @@ const FF_MERGE_TS = path.join(PKG_DIR, "src", "fan-in", "ff-merge.ts");
 
 const { SIBLING_SCRIPTS, siblingScriptArgv, siblingScriptCandidates, classifyDeltaVerdict } =
   await import(FF_MERGE_TS);
-const { deriveEntries, bundleEntries } = await import(BUILD_PLUGIN_DIST);
+const { deriveEntries } = await import(BUILD_PLUGIN_DIST);
+const { version: ESBUILD_VERSION } = await import("esbuild");
 
 /** The manifest's rows (one per call site) and its distinct script names (what must be packaged). */
 const MANIFEST_ROWS = Object.entries(SIBLING_SCRIPTS);
 const MANIFEST_NAMES = [...new Set(Object.values(SIBLING_SCRIPTS))].sort();
+const SIBLING_CACHE_FORMAT = 1;
+const SIBLING_CACHE_WAIT_SECONDS = 1_800;
+
+function sha256(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function testTiming(phase, startedAt, details = {}) {
+  process.stderr.write(`[quay-test-timing] ${JSON.stringify({
+    test: "installed-layout-sibling-resolvability",
+    phase,
+    startedAt,
+    endedAt: Date.now(),
+    durationMs: Date.now() - startedAt,
+    ...details,
+  })}\n`);
+}
+
+async function timed(phase, fn, details = {}) {
+  const startedAt = Date.now();
+  try {
+    return await fn();
+  } finally {
+    testTiming(phase, startedAt, details);
+  }
+}
+
+/** Hash the committed source tree plus any working-tree changes in the actual build inputs. */
+function sourceTreeFingerprint() {
+  const inputPaths = [
+    "plugin/scripts", "plugin/gate-scripts", "plugin/skills", "plugin/loop", "plugin/probes",
+    "plugin/agents", "plugin/workflows", "packages/quay/src", "packages/quay/scripts/build-plugin-dist.mjs",
+    "docs/analysis",
+  ];
+  const tree = execFileSync("git", ["-C", REPO_ROOT, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
+  const diff = execFileSync("git", ["-C", REPO_ROOT, "diff", "--binary", "HEAD", "--", ...inputPaths]);
+  const untracked = execFileSync("git", ["-C", REPO_ROOT, "ls-files", "--others", "--exclude-standard", "--", ...inputPaths], { encoding: "utf8" })
+    .split("\n").filter(Boolean).sort();
+  const untrackedContent = untracked.map((rel) => `${rel}:${sha256(fs.readFileSync(path.join(REPO_ROOT, rel)))}`).join("\n");
+  return { tree, digest: sha256(Buffer.concat([Buffer.from(tree), Buffer.from(diff), Buffer.from(untrackedContent)])) };
+}
+
+function siblingCacheKey({ tree, sourceDigest, entries, nodeVersion, esbuildVersion }) {
+  return sha256(JSON.stringify({
+    format: SIBLING_CACHE_FORMAT,
+    tree,
+    sourceDigest,
+    entries: [...entries],
+    nodeVersion,
+    esbuildVersion,
+  }));
+}
+
+function readSiblingCache(entryDir, key) {
+  try {
+    const provenance = JSON.parse(fs.readFileSync(path.join(entryDir, "provenance.json"), "utf8"));
+    if (provenance.format !== SIBLING_CACHE_FORMAT || provenance.key !== key || !Array.isArray(provenance.outputs)) return null;
+    for (const output of provenance.outputs) {
+      if (path.isAbsolute(output.rel) || output.rel.split(path.sep).includes("..")) return null;
+      const file = path.join(entryDir, output.rel);
+      if (!fs.existsSync(file) || sha256(fs.readFileSync(file)) !== output.sha256) return null;
+    }
+    return provenance;
+  } catch {
+    return null;
+  }
+}
+
+function buildOrReuseSiblingBundles({ pluginRoot, entries, cacheRoot, key, fingerprint }) {
+  const entryDir = path.join(cacheRoot, `sibling-layout-${key}`);
+  let provenance = readSiblingCache(entryDir, key);
+  let cacheHit = Boolean(provenance);
+  let lockWaitMs = 0;
+  let producerWallMs = 0;
+  let bundleMs = 0;
+  if (!provenance) {
+    fs.mkdirSync(cacheRoot, { recursive: true });
+    const lockStartedAt = Date.now();
+    const payload = Buffer.from(JSON.stringify({
+      pluginRoot,
+      entries,
+      builder: BUILD_PLUGIN_DIST,
+      nodePaths: [path.join(REPO_ROOT, "node_modules")],
+      entryDir,
+      key,
+      fingerprint,
+      format: SIBLING_CACHE_FORMAT,
+      nodeVersion: process.version,
+      esbuildVersion: ESBUILD_VERSION,
+    })).toString("base64");
+    const producer = `
+      import fs from "node:fs";
+      import path from "node:path";
+      import { pathToFileURL } from "node:url";
+      import { createHash } from "node:crypto";
+      const sha = (v) => createHash("sha256").update(v).digest("hex");
+      const p = JSON.parse(Buffer.from(process.argv[1], "base64").toString("utf8"));
+      process.stdout.write("__SIBLING_CACHE_LOCK__" + Date.now() + "\\n");
+      const valid = () => {
+        try {
+          const x = JSON.parse(fs.readFileSync(path.join(p.entryDir, "provenance.json"), "utf8"));
+          if (x.format !== p.format || x.key !== p.key || !Array.isArray(x.outputs)) return false;
+          return x.outputs.every((o) => fs.existsSync(path.join(p.entryDir, o.rel)) && sha(fs.readFileSync(path.join(p.entryDir, o.rel))) === o.sha256);
+        } catch { return false; }
+      };
+      if (valid()) { process.stdout.write("__SIBLING_CACHE__hit\\n"); }
+      else {
+        const { bundleEntries } = await import(pathToFileURL(p.builder).href);
+        const started = Date.now();
+        const outfiles = await bundleEntries(p.pluginRoot, p.entries, { nodePaths: p.nodePaths });
+        const outputs = outfiles.map((file) => {
+          const rel = path.relative(p.pluginRoot, file);
+          return { rel, source: file, sha256: sha(fs.readFileSync(file)) };
+        });
+        if (!outputs.length || outputs.length !== p.entries.length) throw new Error("sibling bundle closure was empty or incomplete");
+        const temp = p.entryDir + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2);
+        fs.rmSync(temp, { recursive: true, force: true });
+        fs.mkdirSync(temp, { recursive: true });
+        for (const o of outputs) { const dest = path.join(temp, o.rel); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(o.source, dest); }
+        const provenance = { format: p.format, key: p.key, ...p.fingerprint, entries: p.entries, nodeVersion: p.nodeVersion, esbuildVersion: p.esbuildVersion, bundleMs: Date.now() - started, outputs: outputs.map(({ rel, sha256 }) => ({ rel, sha256 })) };
+        fs.writeFileSync(path.join(temp, "provenance.json"), JSON.stringify(provenance));
+        fs.rmSync(p.entryDir, { recursive: true, force: true });
+        fs.renameSync(temp, p.entryDir);
+        process.stdout.write("__SIBLING_CACHE__built\\n");
+      }
+    `;
+    const result = spawnSync("flock", [
+      "-x", "-w", String(SIBLING_CACHE_WAIT_SECONDS), `${entryDir}.flock`,
+      process.execPath, "--input-type=module", "-e", producer, payload,
+    ], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, QUAY_BUILD_TIMING: "1" },
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    producerWallMs = Date.now() - lockStartedAt;
+    const acquiredAt = Number(/__SIBLING_CACHE_LOCK__(\d+)/.exec(result.stdout ?? "")?.[1]);
+    lockWaitMs = Number.isFinite(acquiredAt) && acquiredAt > 0 ? Math.max(0, acquiredAt - lockStartedAt) : producerWallMs;
+    if (result.error || result.status !== 0) {
+      throw new Error(`sibling bundle cache build failed (${result.status ?? result.error}): ${(result.stderr || result.stdout || "").slice(-4000)}`);
+    }
+    if (result.stderr) process.stderr.write(result.stderr);
+    const marker = /__SIBLING_CACHE__(built|hit)/.exec(result.stdout);
+    if (!marker) throw new Error(`sibling cache producer omitted result marker: ${result.stdout.slice(-1000)}`);
+    cacheHit = marker[1] === "hit";
+    provenance = readSiblingCache(entryDir, key);
+    if (!provenance) throw new Error(`sibling bundle cache entry failed provenance/hash validation: ${entryDir}`);
+    bundleMs = provenance.bundleMs ?? 0;
+  }
+
+  // The cache is shared only as immutable build input; every consumer gets its own packaged tree.
+  const copyStartedAt = Date.now();
+  const outfiles = provenance.outputs.map((output) => {
+    const source = path.join(entryDir, output.rel);
+    const dest = path.join(pluginRoot, output.rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(source, dest);
+    return dest;
+  });
+  testTiming("bundle-cache-materialize-private-layout", copyStartedAt, { cacheHit, outputCount: outfiles.length });
+  return { outfiles, cacheHit, entryDir, lockWaitMs, producerWallMs, bundleMs, key };
+}
 
 // ── the packaged layout, built by the REAL packager ─────────────────────────────────────────────────
 
@@ -72,24 +237,48 @@ let layout = null;
 async function buildPackagedLayout() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "installed-layout-"));
   const pluginRoot = path.join(root, "plugin");
-  fs.cpSync(PLUGIN_SRC, pluginRoot, { recursive: true });
+  await timed("private-plugin-tree-copy", () => fs.cpSync(PLUGIN_SRC, pluginRoot, { recursive: true }));
   // esbuild resolves the plugin's bare deps (`yaml`) by walking up from the entry, so the layout
   // needs a node_modules it can reach — the SHARED checkout's, by symlink (the same shape
   // `dispatch-worktree-setup.sh` provisions a worktree with). ⛔ A symlink, never a copy: the test
   // must not own a second install of the dependency tree.
-  fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(root, "node_modules"), "dir");
-  const { scripts, gateScripts } = deriveEntries(pluginRoot);
-  const entries = [...scripts, ...gateScripts].filter((rel) =>
-    MANIFEST_NAMES.includes(path.basename(rel))
-  );
-  const outfiles = await bundleEntries(pluginRoot, entries);
+  await timed("private-node-modules-link", () => fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(root, "node_modules"), "dir"));
+  const { scripts, gateScripts } = await timed("derive-sibling-entries", () => deriveEntries(pluginRoot));
+  const entries = [...scripts, ...gateScripts].filter((rel) => MANIFEST_NAMES.includes(path.basename(rel)));
+  assert.deepEqual([...entries].map((rel) => path.basename(rel)).sort(), MANIFEST_NAMES,
+    "deriveEntries must yield exactly the sibling manifest closure before consulting the cache");
+  const fingerprint = await timed("source-tree-fingerprint", () => sourceTreeFingerprint(), { entryCount: entries.length });
+  const key = siblingCacheKey({
+    tree: fingerprint.tree,
+    sourceDigest: fingerprint.digest,
+    entries,
+    nodeVersion: process.version,
+    esbuildVersion: ESBUILD_VERSION,
+  });
+  const cacheStartedAt = Date.now();
+  const cached = buildOrReuseSiblingBundles({
+    pluginRoot,
+    entries,
+    cacheRoot: path.join(sharedBuildCacheRoot(), "installed-layout-siblings"),
+    key,
+    fingerprint,
+  });
+  testTiming("bundle-cache-producer-and-lock", cacheStartedAt, {
+    cacheHit: cached.cacheHit,
+    lockWaitMs: cached.lockWaitMs,
+    producerWallMs: cached.producerWallMs,
+    bundleMs: cached.bundleMs,
+    entryCount: entries.length,
+    key,
+  });
   return {
     root,
     pluginRoot,
     scriptsDir: path.join(pluginRoot, "scripts"),
     distDir: path.join(pluginRoot, "scripts", "dist"),
     entries,
-    outfiles,
+    outfiles: cached.outfiles,
+    cache: { hit: cached.cacheHit, key, bundleMs: cached.bundleMs },
   };
 }
 
@@ -133,6 +322,16 @@ test("AC2a: SIBLING_SCRIPTS has exactly one row per siblingScriptArgv call site 
 });
 
 // ── 2. every manifest script resolves in the packaged layout ────────────────────────────────────────
+
+test("AC2a-cache: the sibling bundle cache key changes with source tree, entries, Node, and esbuild", () => {
+  const base = { tree: "tree-a", sourceDigest: "src-a", entries: ["a.ts", "b.ts"], nodeVersion: "v25.0.0", esbuildVersion: "0.25.0" };
+  const key = siblingCacheKey(base);
+  assert.equal(siblingCacheKey({ ...base }), key, "identical build inputs reuse the exact cache identity");
+  assert.notEqual(siblingCacheKey({ ...base, tree: "tree-b" }), key, "a changed git source tree cannot reuse bundles");
+  assert.notEqual(siblingCacheKey({ ...base, entries: ["a.ts"] }), key, "a changed derived entry closure cannot reuse bundles");
+  assert.notEqual(siblingCacheKey({ ...base, nodeVersion: "v24.0.0" }), key, "a changed Node runtime cannot reuse bundles");
+  assert.notEqual(siblingCacheKey({ ...base, esbuildVersion: "0.24.0" }), key, "a changed esbuild version cannot reuse bundles");
+});
 
 test("AC2b: every manifest script resolves through ff-merge's own resolver in the packaged layout", () => {
   for (const name of MANIFEST_NAMES) {
@@ -178,12 +377,14 @@ test("AC2d: each shipped bundle is an entry the plugin owns and runs bare (no --
   // node actually EXECUTED the bundle, and the JSON shape is the reaper's own output contract (a
   // bundle that ran an inlined sibling's main would not emit it).
   const probeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "reaper-bare-"));
+  const bareNodeStartedAt = Date.now();
   const r = spawnSync(
     process.execPath,
     [path.join(layout.distDir, "worktree-process-reaper.js"), "--worktree", probeRoot, "--list", "--json"],
     { encoding: "utf8", timeout: 60_000 }
   );
   fs.rmSync(probeRoot, { recursive: true, force: true });
+  testTiming("bare-node-reaper-probe", bareNodeStartedAt, { status: r.status, signal: r.signal ?? null });
   assert.equal(
     r.status,
     0,
@@ -236,7 +437,10 @@ function makeExternalProject() {
 }
 
 test("AC4: the certificate gate and the reaper are EVALUATED, end-to-end, on a packaged layout + an external project", () => {
+  const ac4StartedAt = Date.now();
+  const fixtureStartedAt = Date.now();
   const proj = makeExternalProject();
+  testTiming("external-project-fixture", fixtureStartedAt);
   try {
     const delta = (a, b) => git(proj.root, "diff", "--name-only", a, b).split("\n").filter(Boolean);
 
@@ -245,8 +449,10 @@ test("AC4: the certificate gate and the reaper are EVALUATED, end-to-end, on a p
     assert.deepEqual(flipDelta, ["tasks/demo-task.md"], "the flip delta is the task file alone");
     assert.deepEqual(codeDelta, ["src/app.ts"], "the code delta is the source file alone");
 
+    const verdictStartedAt = Date.now();
     const flipVerdict = classifyDeltaVerdict(proj.root, layout.distDir, flipDelta);
     const codeVerdict = classifyDeltaVerdict(proj.root, layout.distDir, codeDelta);
+    testTiming("external-project-certificate-verdicts", verdictStartedAt);
 
     assert.notEqual(
       flipVerdict.kind,
@@ -266,11 +472,13 @@ test("AC4: the certificate gate and the reaper are EVALUATED, end-to-end, on a p
     // The reaper step of the blocked certificate path, exactly as ff-merge spawns it.
     const reaperArgv = siblingScriptArgv(layout.distDir, SIBLING_SCRIPTS.reaperRun);
     assert.ok(reaperArgv, "the reaper must resolve for the blocked-path step to run at all");
+    const reaperStartedAt = Date.now();
     const r = spawnSync(
       process.execPath,
       [...reaperArgv.slice(1), "--orphans", "--stale-lock-holders-only", "--root", proj.root, "--json"],
       { encoding: "utf8", timeout: 120_000 }
     );
+    testTiming("external-project-reaper", reaperStartedAt, { status: r.status, signal: r.signal ?? null });
     assert.equal(r.status, 0, `the reaper step must run clean on a foreign project: ${r.stderr}`);
     assert.doesNotMatch(
       r.stderr + r.stdout,
@@ -279,5 +487,6 @@ test("AC4: the certificate gate and the reaper are EVALUATED, end-to-end, on a p
     );
   } finally {
     fs.rmSync(proj.root, { recursive: true, force: true });
+    testTiming("external-project-ac4-total", ac4StartedAt);
   }
 });
