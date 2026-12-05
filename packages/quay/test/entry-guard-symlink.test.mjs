@@ -36,7 +36,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as esbuild from "esbuild";
-import { buildDist } from "../scripts/build-dist.mjs";
+import { ensureSharedDistBundle } from "./helpers/shared-dist-build.mjs";
 import { runCli } from "./helpers/run-cli.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,8 @@ test("AC2-b: npm-installed symlinked ESM topology — bin symlink -> ../quay/dis
   // Build the real ESM dist bundle (the exact artifact npm installs) into the
   // isolated package dir — same buildDist() build-dist.mjs / package.sh produce.
   const distPath = path.join(quayDistDir, "quay.js");
-  await buildDist({ outfile: distPath });
+  const built = await ensureSharedDistBundle({ repoRoot: path.resolve(pkgDir, "..", ".."), outfile: distPath });
+  assert.equal(built.evaluated, true, `shared real dist build must succeed: ${built.reason ?? "unknown reason"}`);
   assert.ok(fs.existsSync(distPath), `dist bundle must be built: ${distPath}`);
 
   // npm's bin entry is a RELATIVE symlink: node_modules/.bin/quay -> ../quay/dist/quay.js.

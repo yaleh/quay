@@ -167,18 +167,12 @@ before(() => {
     // an `evaluated:false` value (never an empty directory), and the per-file build below is the
     // unchanged fallback — a cache miss must not be able to turn this file green or red.
     const shared = ensureSharedShippedArtifact({ repoRoot: stub, ref: "HEAD", form: "dev", syncVendor: false });
-    if (shared.evaluated) {
-      artifact = shared.dir;
-      console.log(`shipped-shell: artifact ${shared.cacheHit ? "reused from" : "built into"} the suite-shared cache (${shared.entry})`);
+    if (!shared.evaluated) {
+      buildError = `shared shipped artifact unavailable (duplicate build forbidden): ${shared.reason}`;
       return;
     }
-    console.log(`shipped-shell: suite-shared artifact unavailable (${shared.reason}) — building this file's own`);
-    const r = runPublish(stub, "probe-shell");
-    if (r.status !== 0) {
-      buildError = `the real publish script FAILED (exit ${r.status}):\n${r.stdout}\n${r.stderr}`;
-      return;
-    }
-    artifact = extractArtifact(stub, "probe-shell", "shipped-shell-art-");
+    artifact = shared.dir;
+    console.log(`shipped-shell: artifact ${shared.cacheHit ? "reused from" : "built into"} the suite-shared cache (${shared.entry})`);
   } catch (err) {
     buildError = `building the artifact threw: ${String(err && err.stack ? err.stack : err)}`;
   }

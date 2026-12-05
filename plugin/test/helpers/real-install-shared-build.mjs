@@ -23,9 +23,9 @@
 // WHY THE CACHE IS PROCESS-SHARED AND ON DISK: `node --test` runs each FILE in its own process
 // (test-isolation = process), so an in-memory cache would be per-file. The family's files are what
 // we want to dedup ACROSS, hence an on-disk entry under a resolved writable tmp root plus an atomic
-// mkdir lock — two files racing to build the same entry produce ONE build and the loser waits for
-// it (bounded; on timeout it reports `evaluated:false` rather than either blocking forever or
-// silently building a duplicate).
+// mkdir lock — two files racing to build the same entry produce ONE build. A PID plus kernel start-time
+// token distinguishes a live long build from a dead lock; waiters never steal a live lock or launch a
+// duplicate build.
 //
 // 硬规则 3b (读不懂 ≠ 合格): every failure path here answers `{ evaluated: false, reason }` — a
 // distinct value, never an empty artifact directory that a consumer would read as "a clean build".
@@ -33,6 +33,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -45,15 +46,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { writableTmpRoot } from "./tmp-workspace.mjs";
 
 /** Bump when the cache ENTRY LAYOUT (not the build) changes — old entries must not be read as new. */
 const CACHE_FORMAT = 1;
 
-/** How long a waiter blocks on a peer's in-flight build before reporting `evaluated:false`. */
-const LOCK_WAIT_MS = 420_000;
+/** A cache build may include a full release artifact; bound the wait, but never steal a live owner's lock. */
+const LOCK_WAIT_MS = 1_800_000;
 const LOCK_POLL_MS = 250;
+const LOCK_OWNER_FILE = "owner.json";
 
 /**
  * The `release/*` prefix `scripts/resolve-version.ts`'s `--mode build` recognises — the ONE thing
@@ -83,6 +86,10 @@ function sha256(s) {
   return createHash("sha256").update(s).digest("hex");
 }
 
+function cacheTiming(event) {
+  console.error(`[suite-build-cache] ${JSON.stringify({ ts: new Date().toISOString(), ...event })}`);
+}
+
 /**
  * The content key for a build rooted at `repoRoot`'s `ref`.
  *
@@ -106,63 +113,121 @@ function fileDigest(p) {
   }
 }
 
+function processStartTicks(pid) {
+  try {
+    // `/proc/<pid>/stat` field 22 is the kernel start time. Split after the final `)` because comm may
+    // itself contain spaces or parentheses; the remaining array starts at field 3.
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const close = stat.lastIndexOf(")");
+    if (close < 0) return null;
+    return stat.slice(close + 1).trim().split(/\s+/)[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function lockOwner(lock) {
+  try {
+    const owner = JSON.parse(readFileSync(join(lock, LOCK_OWNER_FILE), "utf8"));
+    if (!Number.isInteger(owner.pid) || typeof owner.startTicks !== "string") {
+      const createdAt = lockCreatedAt(lock);
+      return createdAt !== null && Date.now() - createdAt > LOCK_WAIT_MS
+        ? { state: "dead", owner: null }
+        : { state: "initializing", owner: null };
+    }
+    let liveStartTicks;
+    try {
+      liveStartTicks = processStartTicks(owner.pid);
+      process.kill(owner.pid, 0);
+    } catch (error) {
+      if (error && error.code === "ESRCH") return { state: "dead", owner };
+      return { state: "unknown", owner };
+    }
+    if (liveStartTicks === null) return { state: "unknown", owner };
+    return liveStartTicks === owner.startTicks ? { state: "live", owner } : { state: "dead", owner };
+  } catch {
+    // A crash can occur between mkdir and the atomic owner-file write. Do not reclaim a fresh
+    // owner-less lock; only a sufficiently old one can be an abandoned acquisition.
+    const createdAt = lockCreatedAt(lock);
+    return createdAt !== null && Date.now() - createdAt > LOCK_WAIT_MS
+      ? { state: "dead", owner: null }
+      : { state: "initializing", owner: null };
+  }
+}
+
+function lockCreatedAt(lock) {
+  try {
+    const value = Number(readFileSync(join(lock, "created-at"), "utf8"));
+    return Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLockOwner(lock) {
+  const startTicks = processStartTicks(process.pid);
+  if (startTicks === null) throw new Error("cannot read current process start time for build-cache lock owner");
+  writeFileSync(join(lock, "created-at"), String(Date.now()), { flag: "wx" });
+  writeFileSync(join(lock, LOCK_OWNER_FILE), `${JSON.stringify({ pid: process.pid, startTicks, acquiredAt: new Date().toISOString() })}\n`, { flag: "wx" });
+}
+
 function buildLocked(entry, buildFn) {
   const lock = `${entry}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const requestAt = Date.now();
+  const deadline = requestAt + LOCK_WAIT_MS;
   let acquired = false;
   while (Date.now() < deadline) {
     try {
       mkdirSync(lock);
       acquired = true;
+      try {
+        writeLockOwner(lock);
+        cacheTiming({ event: "lock-acquired", entry, waitMs: Date.now() - requestAt, pid: process.pid });
+      } catch (error) {
+        rmSync(lock, { recursive: true, force: true });
+        throw error;
+      }
       break;
     } catch (err) {
       if (err && err.code !== "EEXIST") throw err;
-      // A peer is building this exact entry. Its publish completes or its process dies; either way
-      // the poll below terminates (a dead peer's lock is reclaimed by the age check).
       if (existsSync(join(entry, "provenance.json"))) return { cacheHit: true };
-      if (staleLock(lock)) {
+      const owner = lockOwner(lock);
+      if (owner.state === "dead") {
+        // Re-read immediately before reclaiming: the previous owner may have completed and atomically
+        // published its result while this process was inspecting the lock.
+        if (existsSync(join(entry, "provenance.json"))) {
+          cacheTiming({ event: "cache-hit-after-wait", entry, waitedMs: Date.now() - (deadline - LOCK_WAIT_MS) });
+          return { cacheHit: true };
+        }
         try { rmSync(lock, { recursive: true, force: true }); } catch { /* another waiter won the race */ }
         continue;
       }
       sleep(LOCK_POLL_MS);
     }
   }
-  if (!acquired) return { evaluated: false, reason: `timed out after ${LOCK_WAIT_MS} ms waiting for a peer's build of ${entry}` };
+  if (!acquired) return { evaluated: false, reason: `timed out after ${LOCK_WAIT_MS} ms waiting for live cache owner of ${entry}` };
   try {
-    // ⛔ RE-CHECK UNDER THE LOCK. Between this process's first `readEntry()` (miss) and its winning
-    // the lock, a peer may have built and published the very same entry — the window is the whole
-    // lock wait. Without this check the loser rebuilds identical bytes and REPLACES the winner's
-    // entry, i.e. the lock serialises the writes but does not deduplicate the work (measured
-    // 2026-10-28: shipped-set and shipped-shell both reported `built into the suite-shared cache`
-    // for the same entry path in one scoped-gate run).
+    // Re-check under the lock: only the winner may publish, and a waiter never repeats the build.
     if (existsSync(join(entry, "provenance.json"))) return { cacheHit: true };
     const tmp = `${entry}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
     rmSync(tmp, { recursive: true, force: true });
-    // The scratch dir the build writes into must EXIST before `buildFn` runs — a build that only
-    // copies a finished file into it (the tarball arm) has nothing to create it.
     mkdirSync(tmp, { recursive: true });
     try {
+      const buildStartedAt = Date.now();
+      cacheTiming({ event: "build-start", entry, pid: process.pid });
       buildFn(tmp);
       rmSync(entry, { recursive: true, force: true });
       renameSync(tmp, entry);
+      cacheTiming({ event: "build-end", entry, pid: process.pid, durationMs: Date.now() - buildStartedAt, exitCode: 0 });
       return { cacheHit: false };
     } catch (err) {
-      // 硬规则 3b: a build that could not run answers "not evaluated", never an empty entry a
-      // consumer would read as a clean build.
+      cacheTiming({ event: "build-end", entry, pid: process.pid, exitCode: 1, error: err && err.message ? err.message : String(err) });
       return { evaluated: false, reason: `the shared build failed: ${err && err.message ? err.message : String(err)}` };
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   } finally {
     try { rmSync(lock, { recursive: true, force: true }); } catch { /* best-effort */ }
-  }
-}
-
-function staleLock(lock) {
-  try {
-    return Date.now() - statSync(lock).mtimeMs > LOCK_WAIT_MS;
-  } catch {
-    return false;
   }
 }
 
@@ -177,6 +242,9 @@ function pruneOldEntries(root) {
   try { names = readdirSync(root); } catch { return; }
   for (const n of names) {
     const p = join(root, n);
+    // Entries in flight must never be pruned based on age: a valid build can exceed PRUNE_AGE_MS,
+    // and deleting its lock/temp dir would let another worker duplicate the build or break publish.
+    if (n.endsWith(".lock") || n.includes(".tmp-")) continue;
     try {
       if (Date.now() - statSync(p).mtimeMs > PRUNE_AGE_MS) rmSync(p, { recursive: true, force: true });
     } catch { /* best-effort */ }
@@ -391,8 +459,9 @@ export function ensureSharedPackedTarball({ repoRoot, ref = "HEAD" } = {}) {
 function buildTarball({ repoRoot, ref, dest }) {
   const parent = mkdtempSync(join(writableTmpRoot(), "quay-shared-pack-build-"));
   const wt = join(parent, "tree");
+  const branch = `shared-package-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   try {
-    const added = git(repoRoot, ["worktree", "add", "-q", "--detach", wt, ref]);
+    const added = git(repoRoot, ["worktree", "add", "-q", "-b", branch, wt, ref]);
     if (added.status !== 0) return { status: 1, reason: `git worktree add at '${ref}' failed: ${added.stderr.trim()}` };
     const nm = join(repoRoot, "node_modules");
     if (existsSync(nm)) {
@@ -415,6 +484,7 @@ function buildTarball({ repoRoot, ref, dest }) {
     return { status: 0, tgzName };
   } finally {
     git(repoRoot, ["worktree", "remove", "--force", wt]);
+    git(repoRoot, ["branch", "-D", branch]);
     git(repoRoot, ["worktree", "prune"]);
     rmSync(parent, { recursive: true, force: true });
   }

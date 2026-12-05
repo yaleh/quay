@@ -36,10 +36,6 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
-// The gate's OWN carrier table (scripts/version-carriers.ts) — see copyVersionGateInputs below: the
-// temp copy must carry exactly the files package.sh judges, and deriving that list from the table the
-// judge itself imports is what keeps the two from drifting apart.
-import { VERSION_CARRIERS } from "../../../scripts/version-carriers.ts";
 // ONCE-PER-SUITE (gap-real-install-family-build-dedup-once-per-suite): the real-install family's
 // files used to each run the same build; this helper runs it once per suite and keys the entry by
 // the build input's CONTENT (a tree oid), so a second suite run at the same commit is a cache hit.
@@ -52,122 +48,22 @@ const nativeBin = QUAY_NATIVE_CLI;
 const nativeProviderDir = path.join(__dirname, "..", "..", "quay-native", "bin");
 const pkgVersion = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8")).version;
 
-/** The files a `node scripts/stamp-version.mjs` run needs in order to EXIST at all: the Node-20-safe
- *  runner, the source modules it esbuild-bundles at run time, and the single source `VERSION`. */
-const STAMP_ENTRY_FILES = [
-  "scripts/stamp-version.mjs",
-  "scripts/stamp-version.ts",
-  "scripts/version-carriers.ts",
-  "scripts/resolve-version.ts",
-  "VERSION",
-];
-
-/**
- * Copy every input the version gate reads into the temp copy — the carriers (the shared table), the
- * generator's own modules, and `VERSION` itself.
- *
- * WHY THIS EXISTS (gap-version-stamp-generator-and-build-wiring): package.sh's version gate was
- * replaced by `stamp-version.mjs --check --root <repo root>`, which judges EVERY version carrier
- * against `VERSION` and refuses to pack when one is unreadable or stale. That gate is repo-root
- * relative, so a temp copy that mirrored only `<base>/packages/quay` + `<base>/plugin` made the REAL
- * package.sh fail closed with "the version gate is missing: <base>/scripts/stamp-version.mjs" — the
- * copy, not the script, was incomplete. Copying the carrier list from the table (rather than
- * hand-listing 12 paths here) means a future carrier is carried automatically and this copy cannot
- * fall behind the gate it has to satisfy.
- *
- * `<base>/node_modules` is symlinked as well as `<base>/packages/quay/node_modules`: the runner
- * resolves its `esbuild` dependency by walking up from its OWN location (`<base>/scripts/`), and
- * without the base-level link that walk finds nothing and the runner exits 2.
- */
-function copyVersionGateInputs(base) {
-  for (const rel of STAMP_ENTRY_FILES) {
-    const dest = path.join(base, rel);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.cpSync(path.join(repoRoot, rel), dest);
-  }
-  for (const carrier of VERSION_CARRIERS) {
-    const dest = path.join(base, carrier.path);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.cpSync(path.join(repoRoot, carrier.path), dest);
-  }
-  fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(base, "node_modules"), "dir");
-}
-
-// Copy the package tree into a FRESH temp dir so package.sh's build-dist step
-// (esbuild -> dist/quay.js) and `npm pack` both run inside the temp copy, never
-// rewriting the shared packages/quay/dist/quay.js that M136's sync-vendor
-// --check reads concurrently in the same full-suite run
-// (gap-sync-vendor-drift-mislabelled-as-task-schema, round 3: eliminate the
-// interference source, don't mask the check). The repo's node_modules is
-// symlinked into the copy so build-dist.mjs's `import * as esbuild` resolves.
-//
-// The temp copy MIRRORS THE REAL REPO LAYOUT: <base>/packages/quay + <base>/plugin + the
-// repo-root version gate's inputs (VERSION, scripts/stamp-version.*, every carrier).
-// package.sh (gap-release-excludes-plugin-bundle-agent-surface, AC16) stages the
-// plugin bundle into packages/quay/plugin/ before `npm pack`, resolving its source
-// as <package-dir>/../../plugin. That only resolves to the repo-root plugin/ if the
-// package dir is exactly two levels below the root the plugin lives under — a flat
-// <tmp>/quay-m120-e2e-pkg-XXX would make ../../ resolve to the filesystem root.
-function makeTempPackageCopy() {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "quay-m120-e2e-"));
-  const root = path.join(base, "packages", "quay");
-  fs.mkdirSync(root, { recursive: true });
-  for (const rel of ["package.json", "bin", "src", "scripts", "README.md", "CHANGELOG.md", "LICENSE.md"]) {
-    fs.cpSync(path.join(pkgDir, rel), path.join(root, rel), { recursive: true });
-  }
-  // The copied plugin carries its vendored self-contained runtime
-  // (plugin/vendor/*/dist, built by the root `npm install` postinstall →
-  // sync-vendor.sh), so package.sh's fail-closed guard does not fire.
-  fs.cpSync(path.join(repoRoot, "plugin"), path.join(base, "plugin"), { recursive: true });
-  // `docs/analysis` is a REAL build input (same shape as copyVersionGateInputs above):
-  // build-plugin-dist.mjs stages the discovery engine closure out of <base>/docs/analysis into the
-  // plugin artifact and REFUSES (fail-closed) to ship the three discovery routines without it. A
-  // copy that mirrors only <base>/plugin made the REAL package.sh fail closed — the copy, not the
-  // script, was incomplete (task
-  // gap-discovery-toolchain-depends-on-unshipped-docs-analysis-and-ts-sources-never-works-off-quay-repo).
-  fs.cpSync(path.join(repoRoot, "docs", "analysis"), path.join(base, "docs", "analysis"), { recursive: true });
-  fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(root, "node_modules"), "dir");
-  copyVersionGateInputs(base);
-  // package.sh stamps the staged plugin's marketplace name from the repo-root marketplace
-  // (scripts/stamp-marketplace-name.mjs) — both are repo-root relative, like the version gate.
-  for (const rel of ["scripts/stamp-marketplace-name.mjs", ".claude-plugin/marketplace.json"]) {
-    fs.mkdirSync(path.dirname(path.join(base, rel)), { recursive: true });
-    fs.cpSync(path.join(repoRoot, rel), path.join(base, rel));
-  }
-  return base; // the mkdtemp result itself — caller captures it into tempBase, cleaned in after()
-}
-
 let scratch; // install prefix
 let installedBin; // node_modules/quay/dist/quay.js
 let tgz;
-let tempBase; // isolated temp copy of the repo layout package.sh ran in
-let tempPkg; // the package dir (tempBase/packages/quay)
 
 before(() => {
   // ── the tarball: ONCE PER SUITE, from the SAME mechanism ──────────────────────────────────────
-  // The shared helper runs the REAL `packages/quay/scripts/package.sh` in a throwaway git worktree
-  // — the repo's own layout, so `../../plugin` and `docs/analysis` resolve exactly as they do in a
-  // real cut — and keeps the produced `quay-<version>.tgz` in a content-keyed cache. Every test
-  // below still installs and runs that tarball; what it no longer does is rebuild it per file.
-  // A helper failure answers `evaluated:false` (never an empty path), and the fallback below is the
-  // unchanged per-file build.
+  // One process-shared producer creates the real package artifact. If it cannot produce a valid
+  // cache entry, fail this test instead of silently starting a duplicate multi-minute build.
   const shared = ensureSharedPackedTarball({ repoRoot });
-  if (shared.evaluated) {
-    tgz = shared.tgzPath;
-    console.log(`npm-pack-e2e: tarball ${shared.cacheHit ? "reused from" : "built into"} the suite-shared cache (${shared.entry})`);
-  } else {
-    console.log(`npm-pack-e2e: suite-shared tarball unavailable (${shared.reason}) — running this file's own package.sh`);
-    // Real package.sh run, in a temp COPY of the package tree: builds dist/, then
-    // npm pack -> quay-<version>.tgz, all inside the isolated copy.
-    tempBase = makeTempPackageCopy();
-    tempPkg = path.join(tempBase, "packages", "quay");
-    execFileSync("bash", [path.join(tempPkg, "scripts", "package.sh")], {
-      encoding: "utf8",
-      cwd: tempPkg,
-      stdio: "pipe",
-    });
-    tgz = path.join(tempPkg, `quay-${pkgVersion}.tgz`);
-  }
+  assert.equal(
+    shared.evaluated,
+    true,
+    `shared real package build must be available; refusing a per-file duplicate build: ${shared.reason ?? "unknown reason"}`
+  );
+  tgz = shared.tgzPath;
+  console.log(`npm-pack-e2e: tarball ${shared.cacheHit ? "reused from" : "built into"} the suite-shared cache (${shared.entry})`);
   assert.ok(fs.existsSync(tgz), `package.sh must produce ${tgz}`);
 
   // Install the tarball into a scratch prefix (isolated from the repo).
@@ -182,7 +78,6 @@ before(() => {
 
 after(() => {
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
-  if (tempBase) fs.rmSync(tempBase, { recursive: true, force: true });
 });
 
 test("the installed tarball's bin resolves to dist/quay.js and it exists", () => {

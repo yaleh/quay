@@ -41,7 +41,7 @@ import fs from "node:fs";
 import os from "node:os";
 import http from "node:http";
 
-import { buildDist } from "../scripts/build-dist.mjs";
+import { ensureSharedDistBundle } from "./helpers/shared-dist-build.mjs";
 import { makeTmpDir, makeTmpWorkspace } from "../../../plugin/test/helpers/tmp-workspace.mjs";
 import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 
@@ -101,7 +101,8 @@ function httpGet(port, urlPath) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 before(async () => {
-  await buildDist({ outfile: bundle });
+  const built = await ensureSharedDistBundle({ repoRoot: path.resolve(pkgDir, "..", ".."), outfile: bundle });
+  assert.equal(built.evaluated, true, `shared real dist build must succeed: ${built.reason ?? "unknown reason"}`);
   assert.ok(fs.existsSync(bundle), "bundle must build for the smoke suite");
   ws = makeWorkspace("main");
   runNative(["task", "create", "SMOKE1", "--title", "smoke fixture", "--status", "todo"], ws.tasksDir);
