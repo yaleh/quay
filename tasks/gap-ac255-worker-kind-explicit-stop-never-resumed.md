@@ -61,8 +61,11 @@ EXIT=1
 ## Touches
 
 - `tasks/gap-ac255-worker-kind-explicit-stop-never-resumed.md`（自身文件：勾 AC + 贴实跑读数）
-- `.quay/anchor-desired.json`、`.quay/worker-control.json`、`.quay/anchor-kind-stops.json`（**gitignored 运行时控制态**，由第 1 步的 `resume`/`start` 真实路径改写；不手改这些文件）
-- **本任务预期零源码改动**：修复是操作态恢复而不是代码变更，因此没有可点名的测试文件；验证物是 AC-255 的 criterion 本身 + 三份控制态读数。若执行者认为必须改代码（例如给 `stop` 加 reason/到期），必须先扩 Touches 再动。
+- `.quay/anchor-desired.json`（gitignored 运行时控制态；由 `resume`/`start` 真实路径改写，不手改）
+- `.quay/worker-control.json`（同上：`halted` 由 `quay driver resume` 清除）
+- `.quay/anchor-kind-stops.json`（同上：worker 条目的更新走 stop/start 的真实路径）
+
+本任务预期零源码改动：修复是操作态恢复而不是代码变更，因此没有可点名的测试文件；验证物是 AC-255 的 criterion 本身 + 上面三份控制态读数。若执行者认为必须改代码（例如给 `stop` 加 reason/到期），必须先扩 Touches 再动。
 
 ## AC
 
