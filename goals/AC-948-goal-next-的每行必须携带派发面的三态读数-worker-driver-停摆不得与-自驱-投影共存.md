@@ -1,7 +1,7 @@
 ---
 id: AC-948
 title: goal next 的每行必须携带派发面的三态读数：worker driver 停摆不得与「自驱」投影共存
-status: draft
+status: active
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const{execSync}=require('child_process');const
@@ -38,4 +38,15 @@ origin: "readings.drivers.worker.running=false with staleSecs=35819
   goal-driver.ts reads only its own goal-control.json, so no projection row ever
   carries the worker's state and AC-935's owner/action row cannot say its action
   is currently unexecutable."
+activatedAt: 2026-12-05T05:29:04.744Z
+statusLog:
+  - at: 2026-12-05T05:29:04.744Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-05T05:29:04.744Z
 ---
