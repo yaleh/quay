@@ -1,7 +1,7 @@
 ---
 id: gap-meta-carriergate
 title: needs-human 裁定载体没有身份判重：同一 AC 的人工裁定被立案三次
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
