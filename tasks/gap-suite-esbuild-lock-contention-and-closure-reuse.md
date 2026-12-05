@@ -1,7 +1,7 @@
 ---
 id: gap-suite-esbuild-lock-contention-and-closure-reuse
 title: Bound cross-worktree esbuild lock contention and reuse packaging closures
-status: ready
+status: done
 labels:
   - gap
   - defect
