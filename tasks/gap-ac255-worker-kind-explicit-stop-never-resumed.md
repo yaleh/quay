@@ -1,0 +1,82 @@
+---
+id: gap-ac255-worker-kind-explicit-stop-never-resumed
+title: GOAL-017/AC-255：worker kind 被人工诊断性 drain+stop 后 9 小时无人恢复 —— 六 kind
+  心跳只剩五个（worker:546min），判据 exit 1
+status: todo
+labels:
+  - gap
+parent: null
+children: []
+extra:
+  schema: execution
+goal_ac: AC-255
+---
+## Proposal
+
+**本轮实测（2026-12-05T04:11:28Z，逐字跑 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 criterion，⛔ 非沿用台账尾巴）⇒ exit 1：**
+
+```
+LIVE_DRIVER_PIDS=1 (files=goal-driver.pid,meta-driver.pid,outer-driver.pid,promotion-driver.pid,quality-driver.pid)
+promotion  last_ts=2026-12-05T04:06:22.388Z age=5min
+worker     last_ts=2026-12-04T19:04:48.399Z age=546min
+outer      last_ts=2026-12-05T04:06:15Z      age=5min
+goal       last_ts=2026-12-05T03:53:47.820Z age=17min
+quality    last_ts=2026-12-05T04:06:15.306Z age=5min
+meta       last_ts=2026-12-05T04:06:23.500Z age=5min
+AC-255: converged but these kinds have no fresh round heartbeat within 60min: worker:546min
+EXIT=1
+```
+
+**两半读数：红的只有「能力」半边，「收敛」半边仍然成立。**
+
+- **pid 半边**：五个 `.quay/*-driver.pid` 文件内容**全部 = 2651095**（goal/meta/outer/promotion/quality），该 pid 是 `driver-anchor.ts __anchor --root /data/home/yale/work/quay`（`ps` 核实，2026-12-04T15:49:51Z 启动）⇒ 去重存活 = **1 ≤ 2**。没有 supervisor pid 文件。
+- **心跳半边**：`worker` 的 `.quay/worker-round.jsonl` 末条记录 `ts=2026-12-04T19:04:48.399Z`（`round:32`、`action:"dispatch"`、`pid:2651095`、`in_flight:5`），年龄 **546min**；其余五个 kind 5–17min，新鲜。⇒ 退出码 **1**（不是 3：六个载体都存在、可读、末条 `ts` 都解析成功）。
+
+**根因（有载体、有出处，不是推测）：worker kind 是被【人】明确要求停下的，之后没有任何恢复动作。**
+
+1. **2026-12-04T18:59:13Z，人在会话 `3a2e81e9-3959-405e-9707-8fa0ca905ffc` 里逐字要求**：「请停止本项目当前活跃的 worker-driver，并停止 `gap-ac350` suite 的 runner 及其子进程组；停止后核对没有 suite runner、test shell 或该 run temp 进程残留，并报告 driver 是否已停止、是否仍可能再次派发。」——这是一次**诊断性**停机（该会话工作树为 `…-claude-worktrees-diagnose-suite-test-120s`）。
+2. **19:04:02Z** `quay driver drain --kind worker` ⇒ `.quay/worker-control.json` = `{"halted":true,"halted_by":"quay-driver-drain","halted_at":"2026-12-04T19:04:02.138Z"}`（**此刻仍为 true**）。
+3. **19:04:15Z** `quay driver stop --kind worker --confirm-timeout 15` ⇒ `.quay/anchor-kind-stops.json` = `{"worker":{"at":"2026-12-04T19:04:15Z","by":"quay-driver-stop"}}`；`.quay/anchor.json` 的 `declaration.worker` = `"stopped-explicitly"`；`.quay/anchor-desired.json` 的 `kinds` = `[goal,outer,meta,quality,promotion]`（**worker 已不在期望态**，`updatedBy:"quay-driver-stop"`，`updatedAt:"2026-12-04T19:04:15Z"`）。
+4. **19:04:48Z** `.quay/anchor.log`：`kind=worker loop returned code=3 after 11696500ms` / `kind=worker loop stopped`；`worker-round.jsonl` 的最后一条也停在这一秒。
+5. **诊断会话已不在运行**：`ps -eo pid,args | grep -c 'diagnose-suite-test-120s'` = **0**；此后**没有任何** `start/resume --kind worker` 记录，也**没有**「保持停止」的书面裁定。⇒ 一个**临时**动机的停机，已经以「生产执行器离线约 9 小时」的形态存续，而系统里没有任何一条路径会把它恢复或升级。
+
+**为什么它会一直红，以及为什么先前四条 done 任务都没有覆盖这一格**
+
+- 声明了 `goal_ac: AC-255` 的四条任务**全部 done**：`gap-ac255-driver-internalization-pid-le2-six-kinds-fresh`（收敛本体）、`gap-ac255-anchor-kind-set-silent-loss`（kind 静默脱离期望态）、`gap-driver-status-misreports-anchor-hosted-kind-as-down`（status 读数）、`gap-driver-restart-unreliable-legacy-to-anchor-migration`（legacy→anchor 迁移）。
+- 第二件的 **AC5 明确要求**：`quay driver stop --kind X` 之后 X **必须保持停止、不被 reconcile 自动拉起**，并为此引入 `stopped-explicitly` 这一可区分状态。⇒ 本轮的红色**不是那次修复没 hold，而是那条修复按设计工作**：它把「显式停机」从「静默丢失」里分了出来，而 criterion 读的是**生产心跳本身**，读不出「停机是有人做的」。**没被覆盖的是**：一次**有时限动机**的显式停机（诊断）没有 owner、没有到期、也没有任何出口把它升级；而 worker kind 正是执行器本身 ⇒ 这条 AC 每轮被 goal driver 重新立案，**而能执行立案任务的 worker 恰恰就是被停掉的那一个**（硬规则 4b 的循环：立案能力与执行能力互相依赖）。
+- ⛔ 不能靠「自动拉起」修：那会与第二件 AC5 直接冲突，并把「操作员有意停机」重新混进「静默丢失」。正确出口只有两个：**（A）确认诊断已结束 → additive 恢复 worker kind**；**（B）人明确要它保持停止 → 由有权者改写 AC-255 的处置（`superseded` 附书面理由 / `long-term: true`），⛔ 不是改判据绕过它**。
+
+<!-- dedup-ref -->
+**关联（仅追溯，不构成阻塞）**：`gap-ac255-anchor-kind-set-silent-loss`（done，`stopped-explicitly` + `anchor-kind-stops.json` 的落点）、`gap-ac350-criterion-stale-serve-split-paths`（ready，是这次诊断的对象）、`gap-worker-kind-stop-waits-for-all-in-flight-workers-instead-of-detaching-for-adoption`（done，stop 与在飞 worker 的关系）。全仓 `grep -rn '^goal_ac: AC-255' tasks/*.md` = **4 条，全部 done**（本轮实测）⇒ 无在飞重复；按「done 不是重复、是上一次没 hold 的证据」立案。
+
+## Plan
+
+0. **先定性，再动手（顺序不可颠倒）**：确认「诊断性停机已结束、生产应当恢复」这一判断有载体，而不是默认它。取证面：① 上述 18:59:13Z 的人的原话与 19:04 的 drain/stop/loop-exit 记录（已在 Proposal 给出）；② 诊断会话已不在运行（`ps -eo pid,args | grep -c 'diagnose-suite-test-120s'` = 0）；③ 此后没有任何 `start/resume --kind worker` 记录，也没有「保持停止」的书面裁定（`grep -rn '保持停止\|keep.*stopped\|不要恢复.*worker' tasks/ docs/ orchestration/`）。**判决规则**：若存在任何一条「保持停止」的载体 ⇒ **不执行第 1 步**，直接走第 3 步的 (B) 分支并把载体贴进结果段；若三面取证穷尽且没有该载体 ⇒ 执行第 1 步；**若执行者对「诊断已结束」仍有疑问 ⇒ 停下来问人（needs-human），不得猜**。
+1. **additive 恢复（不 stop/restart 任何在跑的 kind）**：先 `quay driver resume --kind worker`（清 `worker-control.json` 的 `halted:true`；`start` 在 halted 时会 exit 非零，故顺序不可颠倒），再 `quay driver start --kind worker`（`updateDesired` 并集加，幂等；对已活着的 anchor 只增 kind，不杀在飞子进程——SPEC §6.9 不变式 2/3）。执行前后各取一次 `.quay/anchor-desired.json` / `.quay/anchor.json` / `.quay/worker-control.json` 的读数对照并贴出。
+2. **生产形态验证（本任务的判据，不是「测试绿了」）**：恢复后等至少一个 worker round 写入，然后：① `worker-round.jsonl` 末条 `ts` 年龄 < 60min；② 从 goals 文件**原样抽出** criterion 交 bash（不剥壳）⇒ `EXIT=0`；③ 六个 kind 的末条 `ts` 与年龄一并贴出；④ 匹配两个 glob 的 pid 文件去重存活数仍 ≤ 2（收敛半边不回退）。读数时刻必须晚于 resume/start 动作。
+3. **(B) 分支 · 若人明确要 worker 保持停止**：不恢复；把人的书面裁定原文贴进结果段，并把 AC-255 的处置（`superseded` 附「收敛保证仍然成立、停止是操作员意图」的书面理由 / `long-term: true`）登记为**需人授权**的后续项；本任务以 `needs-human` 收尾，不得标记 done。
+4. **负控制（证明判据的 worker 半边能取假）**：本轮 before 读数（`worker:546min` ⇒ EXIT=1）与恢复后的 after 读数（EXIT=0）已构成自然的两端；若要在隔离 root 上补一个「停掉后再红」的控制，只能在隔离 root 做，绝不在生产上再停一次。
+5. **零回归**：不改 driver 判定语义；不动其它五个 kind；`stop --kind worker` 仍不杀在飞 worker 子进程（§6.9 不变式 3）。
+
+## Touches
+
+- `tasks/gap-ac255-worker-kind-explicit-stop-never-resumed.md`（自身文件：勾 AC + 贴实跑读数）
+- `.quay/anchor-desired.json`、`.quay/worker-control.json`、`.quay/anchor-kind-stops.json`（**gitignored 运行时控制态**，由第 1 步的 `resume`/`start` 真实路径改写；不手改这些文件）
+- **本任务预期零源码改动**：修复是操作态恢复而不是代码变更，因此没有可点名的测试文件；验证物是 AC-255 的 criterion 本身 + 三份控制态读数。若执行者认为必须改代码（例如给 `stop` 加 reason/到期），必须先扩 Touches 再动。
+
+## AC
+
+- [ ] AC1: **根因链有载体且逐条贴出**：给出 ① 18:59:13Z 人的原话（逐字）② `worker-control.json` 的 `halted/halted_by/halted_at` ③ `anchor-kind-stops.json` 的 worker 条目 ④ `anchor.log` 的 `kind=worker loop returned code=3` 与 `loop stopped` 两行 ⑤ `anchor-desired.json` 的 `kinds`/`updatedBy`/`updatedAt`；并给出「诊断会话已不在运行」与「此后无 start/resume 记录、无保持停止裁定」两个取证读数（各带命令与命中数）。
+- [ ] AC2: **恢复动作的 before/after 读数**：`anchor-desired.json.kinds` 从 5 个（无 worker）变为 6 个；`worker-control.json.halted` 从 `true` 变为 `false`；`anchor.json.declaration.worker` 从 `stopped-explicitly` 变为在跑（或等价非停机取值）。三段 before/after 都贴出，不得只贴 after。
+- [ ] AC3: **criterion 逐字 EXIT=0（生产形态）**：从 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 `criterion:` 原样抽出交 bash（**不剥壳**），`EXIT=0`；同时贴出六个 kind 的末条 `ts` 与年龄、以及正存活 pid 去重数 ≤2。读数时刻晚于 AC2 的恢复动作。
+- [ ] AC4: **worker 心跳直接量**：`worker-round.jsonl` 末条记录（读内容，不读 mtime）的 `ts` 年龄 < 60min，且其 `pid` = 当前 anchor pid、`run_id` 仍为 `wk-prod-anchor`；贴出该条记录的关键字段原文。
+
+## DoD
+
+**真落地的判据是主检出生产形态上 AC-255 criterion 逐字 exit 0 —— 不是「文件改了」也不是「测试绿了」。** 具体：worker kind 回到 `.quay/anchor-desired.json.kinds` 且 `worker-control.json.halted == false`；`worker-round.jsonl` 出现恢复后的新记录（`ts` 晚于 resume 动作且年龄 <60min）；六个 kind 心跳全新鲜；criterion 在主检出生产形态上 `EXIT=0`；pid 半边仍 ≤2（收敛不回退）。
+
+**不接受的替代物**：在隔离 root / 测试夹具里起六 kind 就宣称达成；用 `touch`/改 mtime 伪造心跳；把 `anchor-kind-stops.json` 或 `anchor-desired.json` **手改**成「看起来恢复了」（必须经 `resume`/`start` 的真实路径）；把判据改成读更少的 kind；或反过来**未经确认就自动拉起**一个操作员有意停掉的 kind（与 `gap-ac255-anchor-kind-set-silent-loss` AC5 冲突）。
+
+**替代终态（仅当人书面要求 worker 保持停止）**：本任务以 `needs-human` 收尾，贴出裁定原文并把 AC-255 的 `superseded`/`long-term` 处置登记为需人授权的后续项；不得标 done。
+
+**执行面提示**：worker kind 正是本任务的执行器；它处于停止态时本任务不会被 worker driver 派发。执行者应为 **manager / 人授权代理**（CLAUDE.md「driver 进程管理」：manager 持人 2026-08-24 的 driver 生命周期常设授权）。若执行者判断连 additive resume 也需授权，必须显式记录并升级，不得静默跳过而把任务标成完成。
