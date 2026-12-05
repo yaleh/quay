@@ -365,10 +365,11 @@ function makeStubRepo(tag) {
   writeFile(path.join(root, "README.md"), "stub\n");
   // the REAL script and the REAL bundler — a copy of a fixture would stop testing what ships
   writeFile(path.join(root, "plugin", "scripts", "publish-dist-branch.sh"), fs.readFileSync(PUBLISH_SCRIPT));
-  writeFile(
-    path.join(root, "packages", "quay", "scripts", "build-plugin-dist.mjs"),
-    fs.readFileSync(BUILD_PLUGIN_DIST)
-  );
+  // The bundler's relative imports define the required stub closure. Copy it recursively so newly
+  // introduced helper modules cannot make the baseline publish die before AC2 reaches the gate.
+  for (const rel of repoRelativeImportClosure(path.join("packages", "quay", "scripts", "build-plugin-dist.mjs"))) {
+    writeFile(path.join(root, rel), fs.readFileSync(path.join(repoRoot, rel)));
+  }
   writeFile(path.join(root, "plugin", "scripts", "alpha-tool.ts"), 'export const alpha = 1;\n');
   // the raw-shipped registry the strip step must preserve (publish-dist-branch.sh's sanity check)
   writeFile(path.join(root, "plugin", "scripts", "runner-static-gate.ts"), "export const registry = 1;\n");
