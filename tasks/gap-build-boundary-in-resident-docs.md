@@ -2,7 +2,7 @@
 id: gap-build-boundary-in-resident-docs
 title: Build/test boundary in CLAUDE.md and AGENTS.md (the principle was
   restated four times)
-status: todo
+status: ready
 labels:
   - gap
   - defect
