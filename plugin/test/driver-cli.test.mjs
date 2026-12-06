@@ -28,6 +28,7 @@ import path from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { run } from "../../packages/quay/bin/quay.ts";
+import { checkFastActivationSafety, resumeKind, restartKind, startKind, stopKind } from "../scripts/driver-runtime.ts";
 import {
   assertNoOwnScopes,
   createScopeRootRegistry,
@@ -226,6 +227,109 @@ function statusJson(root, kind) {
   return cli(["driver", "status", "--kind", kind, "--root", root, "--json"]);
 }
 
+// ── shared fast activation safety (start/resume/restart) ──────────────────────────────────────────
+
+test("start, resume, and restart share the fast tracked-tree safety gate; untracked evidence is non-blocking", async (t) => {
+  const root = makeRoot("activation-safety");
+  git(root, ["init", "-q"]);
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-qm", "init"]);
+  const config = path.join(root, ".quay", "config.yml");
+  const originalConfig = fs.readFileSync(config, "utf8");
+  const nestedWorkspacePath = path.join(root, "packages", "nested-workspace");
+  fs.mkdirSync(nestedWorkspacePath, { recursive: true });
+  const nestedSafety = checkFastActivationSafety(nestedWorkspacePath);
+  assert.equal(nestedSafety.ok, true, `a clean nested workspace in the primary checkout is not a linked worktree: ${JSON.stringify(nestedSafety)}`);
+  t.after(() => teardownDrivers(root, ["promotion", "worker"]));
+  const linkedSafety = checkFastActivationSafety(linkedMain);
+  assert.equal(linkedSafety.ok, false);
+  assert.match(linkedSafety.reasons.join(" "), /primary checkout.*linked worktree/);
+
+  fs.writeFileSync(config, `${originalConfig}# tracked edit during maintenance\n`, "utf8");
+  fs.writeFileSync(path.join(root, ".quay", "worker-control.json"), JSON.stringify({
+    schemaVersion: 1, halted: true, halted_by: "test-maintenance", halted_at: "2026-01-01T00:00:00Z",
+    preference: {}, forced: [], relax_halted: false,
+  }), "utf8");
+  const blocked = checkFastActivationSafety(root);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.state, "blocked");
+  assert.match(blocked.reasons.join(" "), /tracked files or index contain uncommitted changes/);
+
+  const resumeError = [];
+  const resumeBlocked = resumeKind(root, "worker", (s) => resumeError.push(s));
+  assert.notEqual(resumeBlocked, 0, `resume must refuse tracked dirt: ${resumeError.join("")}`);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, ".quay", "worker-control.json"), "utf8")).halted, true,
+    "a refused resume must leave the halt unchanged");
+
+  const startError = [];
+  const startBlocked = await startKind(root, "promotion", { restartDelaySecs: 0, confirmTimeoutSecs: 0 }, () => {}, (s) => startError.push(s));
+  assert.notEqual(startBlocked, 0, `start must refuse the same tracked dirt: ${startError.join("")}`);
+  assert.match(startError.join(""), /shared fast safety check blocked activation/);
+  assert.equal(fs.existsSync(path.join(root, ".quay", "promotion-driver-supervisor.pid")), false,
+    "blocked start must not spawn a supervisor");
+
+  fs.writeFileSync(config, originalConfig, "utf8");
+  fs.writeFileSync(path.join(root, "untracked-evidence.txt"), "local evidence is not activation input\n", "utf8");
+  const allowed = checkFastActivationSafety(root);
+  assert.equal(allowed.ok, true, `untracked evidence is outside the shared fast gate: ${JSON.stringify(allowed)}`);
+  assert.equal(allowed.state, "pass");
+  const resumeAllowed = resumeKind(root, "worker", () => {});
+  assert.equal(resumeAllowed, 0, "clean tracked tree + untracked evidence should resume");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, ".quay", "worker-control.json"), "utf8")).halted, false);
+
+  const startAllowed = await startKind(root, "promotion", { restartDelaySecs: 0, confirmTimeoutSecs: 5 }, () => {}, (s) => startError.push(s));
+  assert.equal(startAllowed, 0, `the same shared fast check should permit start: ${startError.join("")}`);
+  assert.equal(JSON.parse((await statusJson(root, "promotion")).stdout).alive, 1);
+
+  fs.writeFileSync(config, `${originalConfig}# tracked edit before restart\n`, "utf8");
+  const restartError = [];
+  const restartBlocked = await restartKind(root, "promotion", { restartDelaySecs: 0, confirmTimeoutSecs: 0 }, () => {}, (s) => restartError.push(s));
+  assert.notEqual(restartBlocked, 0, `restart must share the preflight: ${restartError.join("")}`);
+  assert.match(restartError.join(""), /shared fast safety check blocked activation/);
+  assert.equal(JSON.parse((await statusJson(root, "promotion")).stdout).alive, 1,
+    "a blocked restart must not stop the already healthy loop before preflight");
+});
+
+test("shared activation safety blocks merge-in-progress and unmerged-index states", async (t) => {
+  const root = makeRoot("activation-merge");
+  git(root, ["init", "-q"]);
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-qm", "init"]);
+  const originalBranch = git(root, ["branch", "--show-current"]).trim();
+  const config = path.join(root, ".quay", "config.yml");
+  git(root, ["checkout", "-qb", "safety-theirs"]);
+  fs.writeFileSync(config, "providers: { theirs: true }\n", "utf8");
+  git(root, ["add", ".quay/config.yml"]);
+  git(root, ["commit", "-qm", "theirs"]);
+  git(root, ["checkout", "-q", originalBranch]);
+  fs.writeFileSync(config, "providers: { ours: true }\n", "utf8");
+  git(root, ["add", ".quay/config.yml"]);
+  git(root, ["commit", "-qm", "ours"]);
+  try { git(root, ["merge", "--no-edit", "safety-theirs"]); } catch { /* expected content conflict */ }
+  assert.ok(fs.existsSync(path.join(root, ".git", "MERGE_HEAD")), "fixture must hold an in-progress merge");
+  t.after(async () => {
+    try { git(root, ["merge", "--abort"]); } catch { /* preserve test cleanup */ }
+    await teardownDrivers(root, ["promotion", "worker"]);
+  });
+
+  fs.writeFileSync(path.join(root, ".quay", "worker-control.json"), JSON.stringify({
+    schemaVersion: 1, halted: true, halted_by: "test-maintenance", halted_at: "2026-01-01T00:00:00Z",
+    preference: {}, forced: [], relax_halted: false,
+  }), "utf8");
+  const blocked = checkFastActivationSafety(root);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reasons.join(" "), /merge is in progress/);
+  assert.match(blocked.reasons.join(" "), /unmerged index entries exist/);
+
+  const resumeError = [];
+  assert.notEqual(resumeKind(root, "worker", (s) => resumeError.push(s)), 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, ".quay", "worker-control.json"), "utf8")).halted, true);
+  const startError = [];
+  assert.notEqual(await startKind(root, "promotion", { restartDelaySecs: 0, confirmTimeoutSecs: 0 }, () => {}, (s) => startError.push(s)), 0);
+  assert.match(startError.join(""), /shared fast safety check blocked activation/);
+  assert.equal(fs.existsSync(path.join(root, ".quay", "promotion-driver-supervisor.pid")), false);
+});
+
 // ── AC1 (falsifiable): both kinds start/stop through `quay driver`; stop/drain are separate verbs ──
 
 test("AC1 — both kinds start + status + stop through `quay driver`", async (t) => {
@@ -362,6 +466,9 @@ test("AC4 — start from a worktree is REJECTED (no supervisor on the worktree)"
     teardownRoot(wt);
   });
 
+  const sharedGate = checkFastActivationSafety(wt);
+  assert.equal(sharedGate.ok, false, "the shared activation check must identify linked task worktrees");
+  assert.match(sharedGate.reasons.join(" "), /primary checkout.*linked worktree/);
   const r = await cli(["driver", "start", "--kind", "promotion", "--root", wt]);
   assert.equal(r.code, 1, `worktree start must exit non-zero: ${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /worktree/, `rejection names a worktree: ${r.stderr}`);
