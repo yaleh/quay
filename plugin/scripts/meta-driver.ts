@@ -484,18 +484,28 @@ export async function listGoalRecords(
   return parsed as Array<Record<string, unknown>>;
 }
 
-/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己写 GateEvent + evidence 回写，
- *  这正是「自动档」允许的那类动作（观测性、可逆、不改变系统行为）。 */
+/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己把 GateEvent 追加进
+ *  `.quay/gate-events.jsonl`（evidence 是账本派生的，⛔ 不回写进 goals/*.md——
+ *  gap-goal-evidence-cache-should-not-enter-git）。这正是「自动档」允许的那类动作
+ *  （观测性、可逆、不改变系统行为）。
+ *
+ *  `scriptRoot` = 代码根（定位 goal-store 入口），`dataRoot` = goals/ 所在根。缺省 `dataRoot`
+ *  就是 `scriptRoot`（与 `goalStoreArgv` 同一缺省），故本模块的既有调用点行为不变；
+ *  goal-driver 的【测试缝】需要把两者分开时才显式传第三个参数。
+ *  **单一实现**（routine semantic-dedup-scan finding `gate-criterion-driver-twin`，runId
+ *  `semantic-dedup-scan-1796485979137`）：goal-driver 从这里 import 并 re-export，⛔ 不再各带一份
+ *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。 */
 export async function gateCriterion(
-  root: string,
+  scriptRoot: string | null,
   id: string,
+  dataRoot: string | null = null,
   opts: { recordTimeoutMs?: unknown } = {},
 ): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
   // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
   // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
   // ≥ that literal would be pre-empted by the driver's SIGKILL before `goal gate` could reach its own
   // verdict (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks).
-  const r = await runAsync(goalStoreArgv(root, ["gate", id]), {
+  const r = await runAsync(goalStoreArgv(scriptRoot, ["gate", id], dataRoot ?? scriptRoot ?? ""), {
     timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
     collectStderr: true,
     killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
@@ -1701,7 +1711,7 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   for (const ac of acs) {
     const id = String(ac.id);
     const criterion = ac.criterion == null ? null : String(ac.criterion);
-    const { verdict, reason, cause } = await gateCriterion(root, id, { recordTimeoutMs: ac.timeoutMs });
+    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs });
     criteria.push({
       id,
       title: ac.title == null ? null : String(ac.title),
@@ -2159,6 +2169,12 @@ export function collectInertCheckers(root: string): InertCheckersReading {
     if (rec.reason === "aborted" || rec.reason === "crashed") {
       return { evaluated: false, names: [], cause: "suite-aborted" };
     }
+    // gap-meta-writesuitestate — the branch above is the READER half of the contract; the WRITER half
+    // (full-suite-runner.ts onSignal / writeCrashTerminal) now carries this dimension whenever guards
+    // were OBSERVED before the abort, so on those rounds the array branch wins and the names are
+    // enumerated (a partial reading is still a reading). The absent case — genuinely nothing observed —
+    // is what lands here. ⛔ Neither half may be "fixed" by writing `[]` from the abort writers: a
+    // measured zero is a claim, and an aborted round makes none.
     return { evaluated: false, names: [], cause: "dimension-missing" };
   }
   const out: string[] = [];
