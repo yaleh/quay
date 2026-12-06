@@ -2,7 +2,7 @@
 id: gap-ac255-worker-kind-explicit-stop-never-resumed
 title: GOAL-017/AC-255：worker kind 被人工诊断性 drain+stop 后 9 小时无人恢复 —— 六 kind
   心跳只剩五个（worker:546min），判据 exit 1
-status: todo
+status: needs-human
 labels:
   - gap
 parent: null
@@ -14,6 +14,32 @@ goal_ac: AC-255
 ## Execution（2026-12-06T19:1xZ，worker 会话实跑）
 
 **PARKED**（2026-12-06T19:10Z worker 实跑后停放）：本任务的 **worker 半边已由外部恢复**（2026-12-06T13:26:38Z `quay-driver-start`，`worker-round.jsonl` 自此持续新鲜，至本轮 round 41 / age=1min），但 **AC3 要求 AC-255 criterion 逐字 exit 0**，而该判据今天红在【另一对 kind】：`quality`/`meta` 于 2026-12-06T12:05:47/48Z 被 `quay-driver-stop` 显式停机（`anchor.json.declaration.quality|meta = stopped-explicitly`，`anchor-kind-stops.json` 有记录）且此后无人恢复。恢复它们**不在本任务授权内**：Plan §5「不动其它五个 kind」；DoD「未经确认就自动拉起一个操作员有意停掉的 kind」不可接受。本仓 `tasks/ docs/ orchestration/` 亦**无任何「保持停止」书面裁定**（见 §AC1-E 的 grep 与逐条位置判定）。⇒ 停在「需人/manager 裁定 meta+quality 是否应恢复」的界面，**不猜**。⛔ 本标记不表示任何人已作出裁定，也不表示 worker 半边未达成。
+
+## 复核 · 2026-12-06T21:20Z（worker 第 5 轮）
+
+**读数与第 4 轮一致，阻塞未变；本轮新增的是【反复派发的机械成因】的精确定位（比第 3 轮的「slot-refill 读 develop」更上游）。**
+
+| 读数 | 值 | 来源 |
+|---|---|---|
+| criterion（逐字、不剥壳） | **EXIT=1** — `quality:549min,meta:549min` | `goals/AC-255-*.md` 的 `criterion:` 抽给 bash |
+| 六 kind `driver status` | promotion/worker/outer/goal：`running:1, driver_alive:1, declaration:"declared"`；quality/meta：`running:0, driver_alive:0, declaration:"stopped-explicitly"` | 逐 kind `--json` |
+| 末条 round `ts` | worker `21:15:36.041Z`(60) / promotion `21:14:56.269Z`(316) / outer `21:15:31Z`(318) / goal `21:15:31.649Z`(32)；quality `12:05:53.615Z`(846) / meta `12:05:47.073Z`(1747) | `.quay/*-round.jsonl` |
+| pid 去重存活 | 4 个 pid 文件（goal/outer/promotion/worker）内容全 `2621899` ⇒ **1 ≤ 2** | glob + `process.kill(pid,0)` |
+| `anchor-desired.json.kinds` | `["promotion","worker","outer","goal"]` —— **不含 quality/meta**，`updatedBy:"quay-driver-start"`，`updatedAt:"2026-12-06T13:26:38Z"` | 主检出 |
+| `worker-control.json` | `halted:false` | 主检出 |
+| `anchor-kind-stops.json` | `meta` 12:05:47Z / `quality` 12:05:48Z，均 `by:"quay-driver-stop"` | 主检出 |
+
+### 本轮新定位：停放对派发不可见的完整机械链
+
+1. **`plugin/scripts/driver-filters.ts:214-216` —— `readTaskStatus(root,id)` 先读 develop 的引用**（`readTaskStatusAtRef(root,"develop",id)`），只有 develop 读不出才落回工作树。develop 的副本是 `status: ready` 且无 `PARKED`（`git show develop:tasks/<id>.md | grep -m1 '^status:'` ⇒ `ready`；`grep -c '^\*\*PARKED'` ⇒ 0）。⇒ 无论主检出把它写成 `needs-human` 还是打 `PARKED`，派发谓词看到的永远是 develop 的 `ready`。
+2. **`driver-filters.ts:683-694` `reconcileNeedsHumanWithDisk`** —— 每个 `needs-human` 标记在下一轮都被 `readTaskStatus(...) !== NEEDS_HUMAN` **清掉并同时清零 counts**。故 `RETRY_CAP_DEFAULT=3`（`driver-filters.ts:648`）**结构上永远到不了**：round 54 真的触发过一次（`needs_human:["gap-ac255-…"]`），round 55 即被清空。本轮派发理由逐字印地：`worker-dispatch.json` 的 `selectorReason` = 「唯一候选（ready 池单条）；标注 PARKED 但该标记仅在 author 分支、develop 派发池不可见…」。
+3. **上游原因：doc→develop 同步连续失败。** `.quay/doc-develop-sync.jsonl` 最近 **200/200** 条 `doc-develop-sync-bidirectional`（`phase:"done"`）均为 `docToDevelop:"false"` 且 `developToDoc:"not-ff"` —— 复现命令：
+   `node -e 'const L=require("fs").readFileSync(".quay/doc-develop-sync.jsonl","utf8").trim().split("\n").map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(j=>j&&j.event==="doc-develop-sync-bidirectional"&&j.phase==="done").slice(-200);console.log(L.filter(j=>j.docToDevelop==="false").length+"/"+L.length)'`
+   配套：`git rev-list --count develop..author`=**79**、`author..develop`=**163**；两个同步任务（`gap-doc-develop-sync-semantic-conflict-resolution`、`gap-main-manager-doc-doc-only-ff-only-tracking`）均为 `done`，但同步仍在 100% 失败 —— 按「done 是上一次没 hold 的证据」形态，这是独立于本任务的仓级缺陷，⛔ 本 worker 不越界修。
+
+⇒ **worker 侧无出口**：AC3 变绿要求恢复 `quality`/`meta`，而 `anchor-desired.json` 明确不含这两个 kind、`anchor-kind-stops.json` 记录为显式停机、Plan §5 与 DoD 都禁止未经确认拉起；停放又因上述链路到不了派发池。两条都超出本任务授权 ⇒ 本轮**不勾 AC3、不改任何控制态（未 resume/start 任何 kind）、不写 develop**，以 `needs-human` 收尾等裁定（本任务 DoD 的替代终态）。
+
+**需要裁定的事项（未变）**：(A) 恢复 `quality`+`meta` 使 AC-255 判据回绿；或 (B) 给 AC-255 这条已收官 GOAL 的常驻判据一个终态（retire / `long-term` / 把 `stopped-explicitly` 排除出红集）；或 (C) 先修 doc→develop 同步，使任何停放/裁定能真正到达派发池。
 
 **2026-12-06T20:15Z 复核（worker 第 2 轮，主检出生产形态实读）**：**读数与上一轮一致，阻塞未变。** ① `quality`/`meta` 仍 `stopped-explicitly`（`quay driver status --kind quality|meta --json` ⇒ `running:0, driver_alive:0`），末条 round 分别 `2026-12-06T12:05:53.615Z` / `2026-12-06T12:05:47.073Z`，年龄 **487min**；② criterion 逐字仍 `EXIT=1`（`quality:487min,meta:487min`）；③ unpark 检查仍 exit 1、无 `unparked` 输出；④ worker 半边仍绿：round 50 @ `2026-12-06T20:12:55.734Z`（age≈2min），`pid:2621899` = `anchor.json.pid`，`run_id:wk-prod-anchor`；⑤ pid 半边 4 个 pid 文件（goal/outer/promotion/worker）内容全为 2621899，去重存活 **1 ≤ 2**。
 
