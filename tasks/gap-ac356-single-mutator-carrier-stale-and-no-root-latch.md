@@ -2,7 +2,7 @@
 id: gap-ac356-single-mutator-carrier-stale-and-no-root-latch
 title: "AC-356 单一 mutator 判据仍锚 worker-driver.ts（GOAL-909/AC-914 已把三条 needs-human
   路径搬进 worker-pool.ts），且无 root 分支直写 #retryState 绕开 mutator —— 重锚判据 + 收口该分支"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
