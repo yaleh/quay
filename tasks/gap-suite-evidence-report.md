@@ -2,7 +2,7 @@
 id: gap-suite-evidence-report
 title: "Suite evidence report: one read-only diagnostic surface; runner --help
   must not start a round"
-status: todo
+status: ready
 labels:
   - gap
   - defect
