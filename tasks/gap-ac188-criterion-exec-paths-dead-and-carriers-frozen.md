@@ -230,3 +230,11 @@ COVERAGE BOUNDARY 已改写：新增第三类「可执行路径字面量」并�
 - packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs
 - plugin/test/long-term-guarantee-goal-store-coverage-check.test.mjs
 - tasks/gap-ac188-criterion-exec-paths-dead-and-carriers-frozen.md
+
+## Blocker
+
+**2026-12-06T18:07:42.592Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (650/650 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：e7891610-cd61-4bc0-b5d6-fbb5abbc764d
