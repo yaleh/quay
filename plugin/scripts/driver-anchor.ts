@@ -34,10 +34,13 @@ import { writeJsonAtomic } from "./write-json-atomic.ts";
 import {
   ANCHOR_DESIRED_REL,
   DRIVER_KINDS,
+  KIND_SILENCE_MS_DEFAULT,
   KNOWN_KINDS,
   anchorPaths,
   appendLog,
   driverArgvForKind,
+  kindHeartbeat,
+  kindSilenceMs,
   pidArgFile,
   pidAlive,
   preferredAnchorKernel,
@@ -51,6 +54,7 @@ import {
   readKindStops,
   rebuildKernelBundle,
   requestKindStop,
+  roundHeartbeatProbe,
   ANCHOR_KIND_STOPS_REL,
   resolveKernelSibling,
   sourceChangedSince,
@@ -67,6 +71,7 @@ import {
   type AnchorExitKind,
   type DeclarationSnapshot,
   type DriverKind,
+  type KindHeartbeatReading,
   type KernelBundleRebuildResult,
   type KernelBundleSyncState,
 } from "./driver-runtime.ts";
@@ -91,17 +96,18 @@ interface KindSilenceOutcome {
   silentForMs: number;
   /** 那次推进的时刻（ISO）；`progressed === false` 时它是**本次 invoke 的开始时刻**，⛔ 不是载体时间。 */
   sinceIso: string;
-  /** 本次 invoke 期间是否观察到过任何载体推进（⛔ false 与 true 不得同形：前者是「一个字都没写」）。 */
+/** 本次 invoke 期间是否观察到过任何轮心跳推进（⛔ false 与 true 不得同形：前者是「一条 round 记录都没写」）。 */
   progressed: boolean;
-  /** 最新载体 mtime（ms epoch；0 = 一个载体都不存在）。 */
+  /** 最新 round 记录的 `ts`（ms epoch；0 = 一条都没有）。 */
   newestMs: number;
-  /** 提供 `newestMs` 的载体名；一个都不存在 ⇒ null。 */
+  /** 提供 `newestMs` 的载体名；一条都没有 ⇒ null。 */
   newestCarrier: string | null;
   /** 本 kind 在盘上**存在**的载体名（诊断用；空数组 = 一个都没有）。 */
   present: string[];
 }
 
-/** 静默上限缺省（ms）。
+/** 静默上限缺省（ms）—— **正本在 `driver-runtime.ts`**（`aliveness()` 的轮心跳读数与本文件的静默
+ *  看门狗共用同一个上限；两处各存一份会在下次调参时分叉）。本文件 re-export 它，保持既有 import 面。
  *
  *  ⚠️ 这是**liveness 安全界**，⛔ 不是给 kind 轮耗时设的指标（硬规则 4 推论：成本结构未知前不设数值
  *  阈值）。它的取值只由一个约束决定：**必须超过两条 round 心跳之间合法的最长间隔**。
@@ -113,46 +119,33 @@ interface KindSilenceOutcome {
  *    约 285 倍 —— 检测延迟从「无限」降到 ≤2h，而误判面保持在合法包络之外。
  *  ⛔ 不是「不设限」的替代表达（硬规则 4 推论二）：`QUAY_ANCHOR_KIND_SILENCE_MS` 可覆盖；`0` = 关闭看门狗
  *  （只有当调用方**明确**要旧行为时才传，见 `AnchorOptions.kindSilenceMs` 的测试缝说明）。 */
-export const KIND_SILENCE_MS_DEFAULT = 2 * 60 * 60_000;
+export { KIND_SILENCE_MS_DEFAULT, kindSilenceMs };
 
-/** 静默上限（ms）：env 覆盖 > 缺省。非数字/负数 ⇒ 缺省（⛔ 不把「读不懂」当「关闭」——那是 0 的语义）。 */
-export function kindSilenceMs(): number {
-  const raw = Number(process.env.QUAY_ANCHOR_KIND_SILENCE_MS ?? "");
-  return Number.isFinite(raw) && raw >= 0 ? raw : KIND_SILENCE_MS_DEFAULT;
-}
-
-/** 一个 kind 的**轮心跳载体**当前的最新 mtime（ms epoch；0 = 一个载体都不存在）。
+/** 一个 kind 的**轮心跳**读数：末条 round 记录的 `ts`（ms epoch；0 = 一条都没有）。
  *
- *  WHY mtime 而不是 `carrierStats().lastTs`：本函数跑在**每 5s 一趟、六个 kind 各一份**的看门狗里，
- *  而 `carrierStats` 会把整份载体（生产上 `quality-round.jsonl` 已 63k+ 行、`meta-driver-round.jsonl`
- *  实测 2.2 GB）流式扫一遍。mtime 是「这个文件被追加过」的**直接量**（AC138-3：round 记录每轮无条件
- *  写一条，它就是 liveness 直接量），一次 stat 即可，⛔ 不引入第二份「解析载体算新鲜度」的实现。
- *  ⚠️ 它测的是「该 kind 的载体在推进」，⛔ 不是「本 anchor 在推进」（硬规则 4b：被测对象的产物可以用来
- *  判被测对象，anchor 自己的心跳不能）。 */
+ *  WHY 读末条 `ts` 而不是 `carrierStats().lastTs`：本函数跑在**每 5s 一趟、六个 kind 各一份**的看门狗
+ *  里，而 `carrierStats` 会把整份载体（生产上 `quality-round.jsonl` 已 63k+ 行、`meta-driver-round.jsonl`
+ *  实测 2.2 GB）流式扫一遍。`roundHeartbeatProbe` 只读**尾部**（16 KiB，必要时扩到 256 KiB）。
+ *  ⛔ 也**不是**文件 mtime：`quality-round.jsonl` 还有 pool-quality-judge 这个第二写者，mtime 会被它推进
+ *  ⇒ 「循环停摆」与「循环健康」在 mtime 上同形（本轮生产实测：末条 round `ts` 12:05:53Z / mtime 19:56Z）。
+ *  ⚠️ 它测的是「该 kind 自己的循环在写 round」，⛔ 不是「本 anchor 在推进」（硬规则 4b）。
+ *  ⚠️ 实现是 `driver-runtime.ts` 的 `roundHeartbeatProbe`：`aliveness()` 的轮心跳读数
+ *  （gap-meta-anchorhosts）与这里的看门狗读的是**同一份**尾部读逻辑，⛔ 不各存一份。 */
 function carrierProgress(root: string, kind: DriverKind): {
   newestMs: number;
   newestCarrier: string | null;
   present: string[];
 } {
-  let newestMs = 0;
-  let newestCarrier: string | null = null;
-  const present: string[] = [];
-  for (const name of DRIVER_KINDS[kind].carriers) {
-    const file = path.join(root, ".quay", name);
-    try {
-      const st = fs.statSync(file);
-      present.push(name);
-      if (st.mtimeMs > newestMs) { newestMs = st.mtimeMs; newestCarrier = name; }
-    } catch { /* 不存在 / 读不到 ⇒ 本载体不参与（⛔ 不折算成 0 时刻的「推进」） */ }
-  }
-  return { newestMs, newestCarrier, present };
+  const p = roundHeartbeatProbe(root, kind);
+  return { newestMs: p.lastTsMs ?? 0, newestCarrier: p.carrier, present: p.present };
 }
 
 /** 起一个 kind 的静默看门狗（见 `KIND_SILENCE_MS_DEFAULT` 的 WHY）。
  *
  *  判据逐条可核：
- *    · 参考量 = 该 kind **轮心跳载体**的最新 mtime（⛔ 不是 `invoke()` 返回的 promise —— 健康的常驻
- *      循环**本来就永不 settle**，拿它当判据会把六个 kind 每 N 秒全部重起一遍）；
+ *    · 参考量 = 该 kind **轮心跳载体**里末条 round 记录的 `ts`（⛔ 文件 mtime —— 第二写者会推进它；
+ *      ⛔ 不是 `invoke()` 返回的 promise —— 健康的常驻循环**本来就永不 settle**，拿它当判据会把六个
+ *      kind 每 N 秒全部重起一遍）；
  *    · 基线 = 本次 `invoke()` 开始的时刻（载体里更早的记录不算「这次在推进」）；
  *    · 日志/告警只由调用方基于返回的 `{silent}` 结局产出 —— 本函数**不写盘、不重启**。
  *  `cancel()` 必须在 invoke 结算时调用：清掉定时器（否则一个悬空 timeout 会把事件循环拖到 2h 后）。 */
@@ -379,7 +372,7 @@ function startKindTask(
           `(no round-carrier progress since ${outcome.sinceIso}` +
           `${outcome.progressed ? "" : " — NOT ONE carrier write during this invocation"}; ` +
           `carriers=[${outcome.present.join(",") || "none"}]` +
-          `${outcome.newestCarrier ? `, newest=${outcome.newestCarrier} mtime=${new Date(outcome.newestMs).toISOString()}` : ""}; ` +
+          `${outcome.newestCarrier ? `, newest=${outcome.newestCarrier} last_heartbeat_ts=${new Date(outcome.newestMs).toISOString()}` : ""}; ` +
           `limit=${silenceMs}ms) — abandoning this invocation and respawning it ` +
           `(event-loop respawn #${restarts + 1}, SPEC §6.1). ⚠️ the abandoned invocation cannot be cancelled ` +
           `from inside this process; if it ever settles it is logged and ⛔ restarts nothing`,
@@ -907,6 +900,17 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   // ⚠️ `snap` = 本趟判定用的读盘快照（`DeclarationSnapshot`）。**一趟 reconcile 只读一次期望态**，
   // 并把**同一个对象**同时用于 `wanted`、`silent`（`undeclaredKinds`）与这里的发布面
   // （`kindDeclarationMap`）—— 见下面 reconcile 循环里那条注释（M1 的修法）。
+  // gap-meta-anchorhosts：逐 kind 的**轮心跳**读数（三态见 `KindHeartbeatReading`）。只发布本进程
+  // **此刻正在托管**的 kind：未托管的 kind 载体陈旧是正常态（没人写它），把它报成 `stalled` 只是噪声；
+  // 它们的「不在跑」由上面的 `declaration` 回答。`hostStartedAt` 作观测窗起点 ⇒ 刚重启的 anchor 不会
+  // 把旧载体立刻判成停滞（⛔ 也不会把「还没观察够」伪装成 `advancing`）。
+  const heartbeatPublished = (): Partial<Record<DriverKind, KindHeartbeatReading>> => {
+    const out: Partial<Record<DriverKind, KindHeartbeatReading>> = {};
+    for (const kind of active.keys()) {
+      out[kind] = kindHeartbeat(opts.root, kind, { hostStartedAtMs: hostStartedAt });
+    }
+    return out;
+  };
   const writeState = (snap?: DeclarationSnapshot): void => {
     try {
       // ── M2：**原子替换**（tmp + rename），⛔ 不是裸 `fs.writeFileSync` ──────────────────────────────
@@ -941,6 +945,12 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         // `anchor.json` 是 manager/外层/`server status` 已经在读的回读面（与 `bundle`/`takeover` 同形）。
         // ⛔ 必须与本趟 `silent` 用**同一份快照**（不传 ⇒ 现读一次，那会让两处又变成两次独立读盘）。
         declaration: kindDeclarationMap(opts.root, snap),
+        // 逐 kind 的**轮心跳**读数（gap-meta-anchorhosts，每趟 reconcile 重写）：`advancing` /
+        // `stalled` / `not-evaluated`（+ 具名 reason）。⛔ 三态各自独立：收敛形态下六个 kind 共用一个
+        // anchor 进程，`kinds` 里有它 + 进程活着 ⛔ 不等于它的循环还在推进（实测停摆 23 天而 `running=true`）。
+        // `aliveness()` 自己也会现算这一份（`quay driver status` 不依赖本文件的时效性）；这里是给
+        // manager / 外层 / `server status` 那些**已经在读 `anchor.json`** 的消费者的同一份读数。
+        heartbeat: heartbeatPublished(),
       });
     } catch { /* 回读面写失败不致命（日志行仍在） */ }
   };
