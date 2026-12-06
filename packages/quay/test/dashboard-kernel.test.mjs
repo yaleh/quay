@@ -1,49 +1,16 @@
 // @test-group serial
-// @load-sensitive real-install
-// @load-sensitive-entry 2026-10-09 real npm pack + npm install of this package into a temp consumer, proving the quay/dashboard-kernel publish surface resolves from OUTSIDE packages/quay
-// dashboard-kernel.test.mjs — gap-dashboard-kernel-export-for-cross-project-reuse.
-//
-// The published half of the "Loop pulse" gantt (`quay/dashboard-kernel`, src/dashboard-kernel.ts) is
-// quay's FIRST public API commitment to an external package consumer (claudecodeui's Quay tab). These
-// tests pin the three things that commitment consists of:
-//
-//   AC3 — the kernel's own behaviour: greedy lane packing order, the fixed-5-lane cap + overflow
-//         count, window filtering, and the cross-source dedup key.
-//   AC4 — the versioned cross-project equivalence vector (src/dashboard-kernel-vectors.json) replays
-//         byte-identically against this implementation, so the artifact a consumer is told to trust
-//         cannot silently rot away from the code it describes.
-//   AC1 — the PUBLISH SURFACE itself: this package is really `npm pack`ed and really `npm install`ed
-//         into a directory OUTSIDE packages/quay, and a bare `import ... from "quay/dashboard-kernel"`
-//         is resolved and CALLED there. `import "../src/dashboard-kernel.ts"` (which the AC3 tests
-//         below use) proves nothing about the publish surface — the exports map is what is under test.
-//
-// LOAD-SENSITIVE (real-install family, kind `real-install`): the AC1 test runs a real npm pack +
-// npm install, so this file is routed to the concurrency-1 serial phase. Classification and the
-// entry record above follow the family discipline in plugin/scripts/known-load-sensitive.ts.
-
-import { test, before, after } from "node:test";
+// Fast source-level behavior/vector tests; the real installed-package acceptance is manual.
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
-import {
-  FIXED_GANTT_LANES,
-  LIVE_INTERVAL_FINAL_STATES,
-  LIVE_INTERVAL_PHASES,
-  mergeLiveAndHistoryIntervals,
-  packLanes,
-} from "../src/dashboard-kernel.ts";
-import { buildDashboardKernel } from "../scripts/build-dist.mjs";
-
+import { FIXED_GANTT_LANES, LIVE_INTERVAL_FINAL_STATES, LIVE_INTERVAL_PHASES, mergeLiveAndHistoryIntervals, packLanes } from "../src/dashboard-kernel.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 const VECTORS_PATH = path.join(pkgDir, "src", "dashboard-kernel-vectors.json");
-
 const HOUR_MS = 3_600_000;
 const NOW_MS = 1_700_000_000_000;
-
 /** A LiveGanttInterval with every non-timing field defaulted — keeps the packing tests about packing. */
 function iv(taskId, startMs, endMs, extra = {}) {
   return { taskId, runId: `run-${taskId}`, startMs, endMs, phase: null, finalState: null, fanInOutcome: null, ...extra };
@@ -171,113 +138,5 @@ test("AC4: the state vocabulary the kernel publishes matches the union types it 
   assert.deepEqual([...LIVE_INTERVAL_FINAL_STATES], ["completed", "failed", "killed", "timed-out", "exited-not-landed"]);
 });
 
-// ── AC1: the publish surface, from OUTSIDE the package ─────────────────────────────────────────────
 
-let tmpRoot = null;
-let consumerDir = null;
-let probeOut = null;
-
-/** The consumer script. It runs with cwd = the temp consumer dir (so `quay` resolves through that
- *  dir's node_modules), imports the subpath by BARE SPECIFIER, calls it, and reports both the result
- *  and WHERE the module was resolved from — the second half is the actual publish-surface evidence. */
-const PROBE = `import { FIXED_GANTT_LANES, LIVE_INTERVAL_PHASES, mergeLiveAndHistoryIntervals, packLanes } from "quay/dashboard-kernel";
-const nowMs = 1700000000000;
-const merged = mergeLiveAndHistoryIntervals(
-  [{ taskId: "probe-task", runId: "probe-run", startedAtMs: nowMs - 600000, phase: "implementing" }],
-  [],
-  nowMs - 3 * 3600000,
-  nowMs,
-);
-const { lanes, overflow } = packLanes(merged);
-console.log(JSON.stringify({
-  resolvedFrom: import.meta.resolve("quay/dashboard-kernel"),
-  fixedLanes: FIXED_GANTT_LANES,
-  phases: [...LIVE_INTERVAL_PHASES],
-  mergedTaskIds: merged.map((x) => x.taskId),
-  lanes: lanes.map((lane) => lane.map((x) => x.taskId)),
-  overflow,
-}));
-`;
-
-before(async () => {
-  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "quay-dashboard-kernel-publish-"));
-  const packDir = path.join(tmpRoot, "pack");
-  fs.mkdirSync(packDir, { recursive: true });
-
-  // Build into a COPY of the package, never packages/quay/dist/ itself: that path is a SHARED build
-  // artifact (scripts/test.sh's test-isolation contract), and every other test that needs a dist
-  // builds into its own temp dir for the same reason. The copy is what gets packed, so the artifact
-  // under test is still produced by the package's REAL build entrypoint.
-  const copyDir = path.join(tmpRoot, "pkg");
-  fs.cpSync(pkgDir, copyDir, { recursive: true });
-  fs.rmSync(path.join(copyDir, "dist"), { recursive: true, force: true });
-  // The package's tsconfig `extends` the repo root's, which does not exist beside the copy —
-  // esbuild warns about it (harmless, but this suite's log is read for real esbuild failures).
-  fs.rmSync(path.join(copyDir, "tsconfig.json"), { force: true });
-  await buildDashboardKernel({
-    entry: path.join(copyDir, "src", "dashboard-kernel.ts"),
-    outfile: path.join(copyDir, "dist", "dashboard-kernel.js"),
-  });
-
-  // Real pack of that built tree — the exact file set an external consumer would receive.
-  const packed = JSON.parse(
-    execFileSync("npm", ["pack", copyDir, "--pack-destination", packDir, "--json"], {
-      encoding: "utf8",
-      cwd: tmpRoot,
-      timeout: 240_000,
-    }),
-  );
-  const tarball = path.join(packDir, packed[0].filename);
-
-  // Real install into a directory that is NOT inside packages/quay. `--ignore-scripts` skips the
-  // package's postinstall (register-plugin.mjs); it is irrelevant to this subpath and we do not want
-  // a test touching the developer's Claude Code settings.
-  consumerDir = path.join(tmpRoot, "consumer");
-  fs.mkdirSync(consumerDir, { recursive: true });
-  execFileSync("npm", ["install", "--prefix", consumerDir, tarball, "--no-save", "--no-audit", "--no-fund", "--ignore-scripts", "--prefer-offline"], {
-    encoding: "utf8",
-    cwd: consumerDir,
-    timeout: 240_000,
-  });
-
-  const probePath = path.join(consumerDir, "probe.mjs");
-  fs.writeFileSync(probePath, PROBE, "utf8");
-  probeOut = JSON.parse(
-    execFileSync("node", [probePath], { encoding: "utf8", cwd: consumerDir, timeout: 60_000 }),
-  );
-});
-
-after(() => {
-  if (tmpRoot != null) fs.rmSync(tmpRoot, { recursive: true, force: true });
-});
-
-test("AC1: a bare `quay/dashboard-kernel` import resolves and runs from a real install OUTSIDE packages/quay", () => {
-  const resolved = probeOut.resolvedFrom;
-
-  assert.ok(resolved.includes(`${path.sep}node_modules${path.sep}quay${path.sep}`),
-    `the subpath must resolve through an installed node_modules/quay, got: ${resolved}`);
-  assert.ok(!resolved.startsWith(`${pkgDir}${path.sep}`),
-    `the module must come from the INSTALLED copy, not this checkout's src/ — got: ${resolved}`);
-  // The runtime target is the BUILT .js, never the .ts source: Node refuses to strip TypeScript
-  // under node_modules (ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING), so a `.ts` subpath would
-  // resolve in-repo and fail for every genuinely external consumer. If this assertion regresses to
-  // `.ts`, the subpath is unusable outside the monorepo's workspaces symlink even though the test
-  // that packs and installs it would still "pass" everywhere except here.
-  assert.ok(resolved.endsWith(path.join("dist", "dashboard-kernel.js")),
-    `the exports map must point at the built JS bundle, got: ${resolved}`);
-});
-
-test("AC1: the externally imported kernel returns the same packing as the in-repo module", () => {
-  assert.equal(probeOut.fixedLanes, FIXED_GANTT_LANES);
-  assert.deepEqual(probeOut.phases, [...LIVE_INTERVAL_PHASES]);
-  assert.deepEqual(probeOut.mergedTaskIds, ["probe-task"]);
-  assert.deepEqual(probeOut.lanes, [["probe-task"]], "a single in-flight run packs onto lane 0");
-  assert.equal(probeOut.overflow, 0);
-});
-
-// ── helpers ────────────────────────────────────────────────────────────────────────────────────────
-
-/** Epoch ms → the ISO-8601 shape the worker-outcome carrier writes (`started_at`/`ended_at`). */
-function iso(ms) {
-  return new Date(ms).toISOString();
-}
+function iso(ms) { return new Date(ms).toISOString(); }

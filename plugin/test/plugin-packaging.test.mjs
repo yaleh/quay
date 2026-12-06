@@ -742,12 +742,10 @@ test('M120: .mcp.json invokes the bundled vendor/quay/dist/quay.js, never a .ts 
 
 test('M172 (DIR-108): the vendored dist bundle is a gitignored local build artifact (not git-tracked), and carries the createRequire banner', () => {
   const distBundle = path.join(vendorDir, 'dist', 'quay.js');
-  // Regenerate via the same mechanism postinstall/CI use, in case this file is
-  // run standalone before any install step has produced the local artifact.
-  if (!existsSync(distBundle)) {
-    execFileSync('bash', [path.join(pluginDir, 'scripts', 'sync-vendor.sh')], { cwd: repoRoot, stdio: 'pipe' });
-  }
-  assert.ok(existsSync(distBundle), `vendored bundle missing and sync-vendor.sh did not produce it: ${distBundle}`);
+  // This is an artifact assertion, not an artifact producer. The default suite's
+  // setup owns sync-vendor; a missing bundle must fail here rather than starting a
+  // nested real build from a test callback (including checked-in-write preflight).
+  assert.ok(existsSync(distBundle), `vendored bundle missing; run the repository build setup before this artifact assertion: ${distBundle}`);
   // DIR-108: the bare `dist/` ignore pattern is no longer negated for this path —
   // `git check-ignore` must exit 0 (IGNORED). It threw NOT-ignored before the fix.
   let ignored = '';

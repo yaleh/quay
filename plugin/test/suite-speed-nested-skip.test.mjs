@@ -2,8 +2,9 @@
 // suite-speed-nested-skip.test.mjs — pins the nested-invocation setup-skip mechanism
 // (gap-suite-speed-under-a-297-second-sigma). scripts/test.sh marks its own node --test
 // exec boundary with QUAY_TEST_NESTED / QUAY_TEST_NESTED_ROOT (mark_nested), so a test that
-// spawns scripts/test.sh inherits the marker and skips the redundant dist rebuild + whole-store
-// static checks the OUTER suite already ran at its start. The behavioral wall-clock effect is
+// spawns scripts/test.sh inherits the marker and skips the redundant whole-store static checks
+// the OUTER suite already ran at its start. (The test entry no longer builds: dist is a prebuilt
+// prerequisite, so there is no dist rebuild to skip.) The behavioral wall-clock effect is
 // measured by the task's before/after benchmark (SPEC AC4); this file pins the MECHANISM
 // structurally so a future edit cannot silently remove the skip.
 //
@@ -36,11 +37,6 @@ const staticGateSrc = readFileSync(staticGate, "utf8");
   test("run_static_checks() skips when nested and same-root", () => {
     assert.match(staticGateSrc, /QUAY_TEST_NESTED_ROOT:-}" = "\$\{repo_root\}/, "same-root guard in run_static_checks");
     assert.match(staticGateSrc, /skipping static checks \(nested invocation; outer suite ran them\)/, "static-checks skip echo");
-  });
-
-  test("build_dist_once() skips when nested and same-root", () => {
-    assert.match(src, /QUAY_TEST_NESTED_ROOT:-}" = "\$\{repo_root\}/, "same-root guard in build_dist_once");
-    assert.match(src, /skipping dist rebuild \(nested invocation; outer suite built it\)/, "dist-build skip echo");
   });
 
   test("mark_nested is called before each of the 7 node --test exec sites", () => {

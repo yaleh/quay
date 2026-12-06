@@ -506,7 +506,7 @@ const VENDORED_CLI = path.join(REPO_ROOT, "plugin", "vendor", "quay", "dist", "q
 
 test("shipped quay-init.sh: a foreign landing baseline REFUSES the upgrade, config byte-identical", () => {
   // Without the built bundle the shipped entry has NO judgment available (the vendored dist is a
-  // gitignored generated artifact; scripts/test.sh's build_dist_once produces it) — that is the
+  // gitignored generated artifact; the real build step produces it) — that is the
   // script's own can't-evaluate path (exit 3), a DIFFERENT reading. Assert nothing about it rather
   // than reporting a pass this test did not measure (hard rule 3b).
   if (!fs.existsSync(VENDORED_CLI)) return;
