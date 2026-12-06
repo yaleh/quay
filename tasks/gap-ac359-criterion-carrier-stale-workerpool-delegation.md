@@ -2,7 +2,7 @@
 id: gap-ac359-criterion-carrier-stale-workerpool-delegation
 title: AC-359 结构判据仍测重构前的直接调用载体：重锚到 WorkerPool.dispatchExclusion 委托（单一计算点 +
   双消费者读同一值 + backoff 现场判定不变）+ 八臂负控制
-status: ready
+status: done
 labels:
   - gap
   - defect
