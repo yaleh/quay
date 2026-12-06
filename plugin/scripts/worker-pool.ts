@@ -779,7 +779,8 @@ export class WorkerPool {
   }
 
   /** 把声明式转移落到私有状态（⛔ 处理单元不得绕过这里直接改写）。返回落地读数。
-   *  · `needsHuman` ⇒ latch；给了 root 时**同时**落盘（经 `applyNeedsHumanTransition`，⛔ 不各写一份）。
+   *  · `needsHuman` ⇒ **唯一一次** `applyNeedsHumanTransition` 调用（⛔ 不各写一份）：latch 恒落，给了
+   *     root 时同时落盘，无 root 时由 mutator 的 memory-only 分支早返回 `committed:false`。
    *  · `retryAdvance` ⇒ `advanceRetryCap`；达上限的 id 转 needs-human（kind 由转移声明）。
    *  · `backoff` ⇒ 设退避时刻（幂等；计数/签名观测已由 `recordQuickDeath` 记好）。
    *  · `halt` ⇒ ⛔ 不在此执行（写控制态是调用方的事），报告里带出。 */
@@ -789,24 +790,18 @@ export class WorkerPool {
   ): OutcomeTransitionResult {
     const needsHumanResults: OutcomeTransitionResult["needsHumanResults"] = [];
     const retryAdvanced: string[] = [];
+    // 有 root 与无 root 是【同一个决策】的两种落盘条件，不是两份实现：无 root 由 mutator 自己的
+    // memory-only 分支承担（latch 照落、不碰盘、返回 committed:false）⇒ 这里恰一次调用、恰一次记录。
     const commit = (decl: NeedsHumanDeclaration): void => {
       if (decl.skipIfLatched && this.#retryState.needsHuman.has(decl.taskId)) return;
-      if (opts.root != null) {
-        const res = applyNeedsHumanTransition(
+      needsHumanResults.push(
+        applyNeedsHumanTransition(
           this.#retryState,
-          opts.root,
+          opts.root ?? null,
           { id: decl.taskId, reason: decl.reason, kind: decl.kind },
           decl.countsOverride !== undefined ? { countsOverride: decl.countsOverride } : {},
-        );
-        needsHumanResults.push(res);
-        return;
-      }
-      // 无 root：只落内存 latch（⛔ 无磁盘副作用——构造与纯内存分派不得碰盘）。
-      if (!this.#retryState.needsHuman.has(decl.taskId)) {
-        this.#retryState.needsHuman.add(decl.taskId);
-        if (decl.countsOverride !== undefined) this.#retryState.counts.set(decl.taskId, decl.countsOverride);
-      }
-      needsHumanResults.push({ id: decl.taskId, ok: true, reason: decl.reason, committed: false });
+        ),
+      );
     };
     for (const decl of transition.needsHuman ?? []) commit(decl);
     if (transition.retryAdvance != null) {
