@@ -1029,30 +1029,20 @@ check_group_declarations() {
 }
 
 # require_prebuilt_dist — the test entry NEVER builds. Tests consume bundles produced by a real
-# build step (CI runs it before this script; local runs do the same). Building inside this script
-# made the automated test process depend on esbuild/systemd/cgroup availability and nested real
-# builds inside tests (the reason the CI test job died before any test ran).
+# build step (CI runs it before this script; the mechanical fan-in runs it before the scoped gate
+# and the suite — plugin/scripts/worker-fan-in.ts `ensurePrebuiltDist`). Building inside this
+# script made the automated test process depend on esbuild/systemd/cgroup availability and nested
+# real builds inside tests (the reason the CI test job died before any test ran).
 #
-# The precondition is a named state, not a test failure: missing bundles exit 3 with
-# PREBUILT_DIST_MISSING (never 1, which would read as "a test went red").
-require_prebuilt_dist() {
-  local missing=()
-  local f
-  for f in \
-    "${repo_root}/packages/quay/dist/quay.js" \
-    "${repo_root}/packages/quay-native/dist/quay-native.js" \
-    "${repo_root}/plugin/vendor/quay/dist/quay.js" \
-    "${repo_root}/plugin/vendor/quay-native/dist/quay-native.js"
-  do
-    [ -f "$f" ] || missing+=("$f")
-  done
-  if [ "${#missing[@]}" -ne 0 ]; then
-    echo "scripts/test.sh: PREBUILT_DIST_MISSING: the test entry does not build; build before running tests:" >&2
-    printf '  - %s\n' "${missing[@]}" >&2
-    echo "scripts/test.sh: run: node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist" >&2
-    exit 3
-  fi
-}
+# The precondition is a named state, not a test failure — and "absent" and "out of date" are
+# DIFFERENT states (硬规则 3b), so they carry different tokens:
+#   PREBUILT_DIST_MISSING (exit 3) — a bundle does not exist.
+#   PREBUILT_DIST_STALE   (exit 3) — every bundle exists but one is older than its .ts source.
+# Never exit 1: that would read as "a test went red" (gap-worktree-prebuild-dist-contract).
+# The freshness predicate is cli-entry.mjs's own (`bundle mtime >= newest src/bin .ts mtime`) —
+# both live in plugin/scripts/prebuilt-dist-preflight.sh / packages/quay/test/helpers/cli-entry.mjs
+# and are pinned to agree by plugin/test/prebuilt-dist-preflight.test.mjs.
+source "${repo_root}/plugin/scripts/prebuilt-dist-preflight.sh"
 
 # mark_nested — mark THIS invocation as the outer runner so any scripts/test.sh that a TEST spawns
 # (a nested invocation) can detect it is nested and skip the redundant dist rebuild + whole-store
@@ -1066,6 +1056,14 @@ require_prebuilt_dist() {
 mark_nested() {
   export QUAY_TEST_NESTED=1
   export QUAY_TEST_NESTED_ROOT="$repo_root"
+  # Suite mode ⇒ the prebuilt bundle is REQUIRED, never silently bypassed
+  # (gap-worktree-prebuild-dist-contract). packages/quay/test/helpers/cli-entry.mjs reads this:
+  # inside the suite a missing/stale bundle throws a named PREBUILT_DIST_* error instead of
+  # falling back to bin/quay.ts. Outside the suite (a developer running `node --test` directly)
+  # the long-standing dev fallback + loud warning is kept. Set HERE, at the exec-to-node
+  # boundary, so every test-running path (default suite, --group, --for-task, --buckets)
+  # inherits it and nothing sets it for a non-test invocation.
+  export QUAY_TEST_SUITE=1
 }
 
 # lpt_order_files <name-ref> — THIN FORWARDER to plugin/scripts/suite-lpt-order.ts (the TS LPT engine,
