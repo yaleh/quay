@@ -42,3 +42,11 @@ A fresh session can read the build boundary from the resident docs without looki
 - CLAUDE.md
 - AGENTS.md
 - tasks/gap-build-boundary-in-resident-docs.md
+
+## Blocker
+
+**2026-12-06T15:01:30.256Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：396f300d-33e4-420b-a42d-436391806f7d
