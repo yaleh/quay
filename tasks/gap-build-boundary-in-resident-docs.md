@@ -36,6 +36,8 @@ A fresh session can read the build boundary from the resident docs without looki
 - `node --experimental-strip-types scripts/agents-claude-drift-check.ts` → exit 0; key lines: `PASS: AGENTS.md is concise (58 non-empty lines <= 120)`, `PASS: prohibited-actions blocks are set-identical between AGENTS.md and the canonical operator skill`, `OK: .agents surface resolves to one canonical contract; no drift.`
 - `bash scripts/test.sh --for-task gap-build-boundary-in-resident-docs --allow-thin` → exit 0 (`selector selected 0 test files (thin allowed)` — doc-only delta; static checks and landing-target-check PASS).
 - Implementation commit `9f75a6c77` on `task/gap-build-boundary-in-resident-docs` (2 files, +8 lines).
+- Re-dispatch re-verification (2026-12-06): `git merge --no-edit develop` into the task worktree clean (no conflict); `agents-claude-drift-check.ts` exit 0 (`PASS: AGENTS.md is concise (58 non-empty lines <= 120)`); `anti-drift-touches-check.ts --merge-target develop` → `ANTI-DRIFT OK: task gap-build-boundary-in-resident-docs — 2 actual file(s), all within declared Touches (3 glob(s))`; `scripts/test.sh --for-task gap-build-boundary-in-resident-docs --allow-thin` exit 0 (`selector selected 0 test files (thin allowed)`).
+- AC-tick placement: AC/Evidence writes are `self-only` (gap-store-commit-propagation-field-aware), so `task_write` does NOT ff them to develop; the ticked task file is therefore committed on the `task/gap-build-boundary-in-resident-docs` branch so fan-in (worktree ∪ develop) sees 5/5 and carries it into develop.
 - L_D 该轴仍暗,理由:纯文档措辞改动，不改包依赖结构，L_D/L_G 读数对该变更不适用；边界已由 drift-check 与文档行数预算覆盖。
 
 ## Touches
@@ -45,8 +47,4 @@ A fresh session can read the build boundary from the resident docs without looki
 
 ## Blocker
 
-**2026-12-06T15:01:30.256Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：396f300d-33e4-420b-a42d-436391806f7d
+已解除（2026-12-06 重派）。上一轮 exited-not-landed 读数为「AC checked 0/5」：勾选写落在主检出（author），而 fan-in 只读 worktree ∪ develop 的并集，故读成未勾。本轮把经 ABI 写出的任务文件提交到任务分支后复验，5/5 全勾、scoped 门与 anti-drift 均绿。
