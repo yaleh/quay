@@ -1,7 +1,7 @@
 ---
 id: gap-driver-activation-fast-safety
 title: Share a fast safety gate across driver activation paths
-status: todo
+status: ready
 labels:
   - gap
   - defect
