@@ -1,4 +1,4 @@
-// fs-path.ts — THE one "give me this path with its symlinks resolved" implementation.
+// fs-path.ts — Core's wider "give me this path with its symlinks resolved" implementation.
 //
 // WHY this is a leaf of its own (tasks/gap-routine-semantic-dedup-scan-normalize-path-triple):
 // a `try { fs.realpathSync(p) } catch { path.resolve(p) }` helper was written out three times —
@@ -11,15 +11,15 @@
 // without dragging in the goal-store closure; `goal-store-criterion-address.ts` re-exports it, so
 // every historical importer keeps its path (hard rule 5b: one implementation, not a re-write).
 //
-// ⚠️ TWO PREDICATES ON PURPOSE — this one and `plugin/scripts/fs-path.ts#realpathOrResolve`:
-//   · This one is the WIDER form (realpath; on ENOENT resolve the longest EXISTING ancestor and
-//     re-append the remaining segments) — used where a not-yet-created goal/criterion worktree path
-//     must compare equal to what git will record for it.
-//   · The kernel leaf is the EXACT `realpath, else path.resolve` fallback the kernel tools always
-//     used. It cannot live here-and-be-imported by the kernel alone: Core may not import the
-//     plugin, resolve-quay-cli ships into a plugin cache with no `packages/` tree, and the shipped
-//     kernel bundles only inline `packages/quay/src` at BUILD time. The two differ ONLY when the
-//     path does not exist, where both are used for string comparison.
+// ⚠️ TWO PREDICATES ON PURPOSE — this wider Core predicate and the exact `realpath, else path.resolve` form:
+//   · This one resolves the longest EXISTING ancestor on ENOENT and re-appends the remaining segments,
+//     so a not-yet-created goal/criterion worktree path compares equal to what git will record for it.
+//   · The exact fallback has one canonical implementation at each independent shipping boundary:
+//     `packages/quay/src/kernel/fs-path.ts` for the self-contained package kernel, and
+//     `plugin/scripts/fs-path.ts` for raw plugin installs. The kernel cannot import Core (the kernel
+//     boundary ratchet), and plugin scripts cannot import the package tree (it is absent from raw
+//     cache installs). `plugin/test/fs-path.test.mjs` guards those two positions and their behavior.
+//     The predicates differ only for absent paths, where the wider form resolves an existing ancestor.
 //   ⇒ `resolve-quay-cli.ts` and `loaded-version.ts` implement the SAME session-tier rule (the
 //     catalog records that they must move together); both compare project paths, and on a
 //     nonexistent projectPath neither spelling can match an existing `root`, so the wider form

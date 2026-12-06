@@ -45,6 +45,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { realpathOrResolve } from "./fs-path.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 
 // ── 常量 ───────────────────────────────────────────────────────────────────────────────────────────
@@ -130,6 +132,69 @@ export function mergeControlState(parsed: unknown): ControlState {
           ? false
           : true,
   };
+}
+
+/** Shared activation guard result; not-applicable is distinct from pass/blocked. */
+export interface FastActivationSafety {
+  ok: boolean;
+  state: "pass" | "not-applicable" | "blocked";
+  reasons: string[];
+}
+
+/**
+ * The one fast Git safety gate shared by every transition that activates a driver kind.
+ * It checks only activation hazards: disposable linked worktree root, merge/conflicts, and tracked
+ * modifications. Untracked evidence/runtime output and broader project-health dimensions are excluded.
+ * A non-Git consumer workspace is explicitly not-applicable; once Git metadata is found, unreadable
+ * Git state fails closed. This is not a project-health audit and must not run the full suite.
+ */
+export function checkFastActivationSafety(root: string): FastActivationSafety {
+  let hasGitMetadata = false;
+  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".git"))) { hasGitMetadata = true; break; }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+  }
+  if (!hasGitMetadata) {
+    return { ok: true, state: "not-applicable", reasons: ["no Git metadata in workspace ancestry; Git safety checks do not apply"] };
+  }
+  const git = (args: string[]) => spawnSync("git", ["-C", root, ...args], {
+    encoding: "utf8", timeout: 5_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const run = (args: string[]): { ok: true; stdout: string } | { ok: false; reason: string } => {
+    const r = git(args);
+    if (r.error || r.status !== 0) {
+      const detail = String(r.stderr ?? r.error?.message ?? `exit ${r.status}`).trim().slice(0, 240);
+      return { ok: false, reason: `git ${args.join(" ")} could not be evaluated: ${detail || "no diagnostic"}` };
+    }
+    return { ok: true, stdout: String(r.stdout ?? "") };
+  };
+  const reasons: string[] = [];
+  const top = run(["rev-parse", "--show-toplevel"]);
+  const common = run(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!top.ok || !common.ok) {
+    const reason = "reason" in top ? top.reason : "reason" in common ? common.reason : "Git root reading failed";
+    return { ok: false, state: "blocked", reasons: [reason] };
+  }
+  const canonical = realpathOrResolve;
+  const worktreeRoot = canonical("stdout" in top ? top.stdout.trim() : "");
+  const commonDir = canonical("stdout" in common ? common.stdout.trim() : "");
+  const primaryRoot = canonical(path.dirname(commonDir));
+  if (worktreeRoot !== primaryRoot) {
+    reasons.push(`resident drivers must be carried by the primary checkout (${primaryRoot}), not linked worktree ${worktreeRoot}`);
+  }
+  const gitDir = run(["rev-parse", "--absolute-git-dir"]);
+  if ("reason" in gitDir) reasons.push(gitDir.reason);
+  else if (fs.existsSync(path.join(gitDir.stdout.trim(), "MERGE_HEAD"))) reasons.push("merge is in progress (MERGE_HEAD exists)");
+  const conflicts = run(["ls-files", "-u"]);
+  if ("reason" in conflicts) reasons.push(conflicts.reason);
+  else if (conflicts.stdout.trim()) reasons.push("unmerged index entries exist");
+  const tracked = run(["status", "--porcelain=v1", "--untracked-files=no"]);
+  if ("reason" in tracked) reasons.push(tracked.reason);
+  else if (tracked.stdout.trim()) reasons.push("tracked files or index contain uncommitted changes");
+  return reasons.length
+    ? { ok: false, state: "blocked", reasons }
+    : { ok: true, state: "pass", reasons: [] };
 }
 
 /**
