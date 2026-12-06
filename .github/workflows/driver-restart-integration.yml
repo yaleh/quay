@@ -26,6 +26,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Point XDG_RUNTIME_DIR at the runner's user manager
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          if [ ! -d "/run/user/${uid}" ]; then
+            echo "FAIL: /run/user/${uid} is absent; systemd-run --user cannot work on this runner" >&2
+            exit 1
+          fi
+          echo "XDG_RUNTIME_DIR=/run/user/${uid}" >> "$GITHUB_ENV"
       - name: Point TMPDIR at disk-backed runner temp
         run: |
           set -euo pipefail
