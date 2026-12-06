@@ -3692,6 +3692,18 @@ export async function run(argv: string[]): Promise<number> {
   // check, next read). The handlers are removed right after the normal terminal verdict write so a
   // late error in post-verdict teardown can never overwrite the correct green/red with a spurious
   // crashed.
+  // gap-not-evaluated-checkers-never-persisted — the INERT checkers (`STATIC_CHECK_NOT_EVALUATED:
+  // <name>` lines). Accumulated on every line alongside failClosedCheckers, but written to the state
+  // on EVERY terminal state (green AND red) — NOT gated on staticCheckDetected, because an inert
+  // checker exits 0 and the suite passes GREEN (the very invisibility that task fixed). Sibling of
+  // failClosedCheckers: red checkers are named, inert checkers must be too (hard rule 3: enumerate).
+  // gap-meta-writesuitestate — declared HERE (ABOVE writeCrashTerminal), not beside the other
+  // static-check accumulators further down: the crash handler must be TDZ-safe. It runs on ANY
+  // uncaught exception, including one thrown during bootstrap BEFORE a later `const` would have been
+  // initialised; reading that const in its TDZ would make the CRASH HANDLER itself throw and leave
+  // state=running on disk forever — the exact never-terminal defect this handler exists to prevent.
+  const notEvaluatedCheckers: NotEvaluatedChecker[] = [];
+
   // gap-phase-boundary-differential-accounting — the trap ALSO lands the phase accounting: a crash
   // mid-round must not lose the per-phase differential records accumulated so far (trap/finally
   // 写入 — abort/早退/红轮都有账). The crashed state carries the phases and a best-effort phase-only
@@ -3707,9 +3719,11 @@ export async function run(argv: string[]): Promise<number> {
     if (!suiteLogOpened) recordSuiteNotRun(logFile, "crash", `uncaught ${err instanceof Error ? err.message : String(err)}`);
     const crashedPhases = phaseAccount ? phaseAccount.records : [];
     try {
-      // gap-meta-abortdetected — a crashed runner died mid-run: no correctness conclusion ⇒ the
-      // inert-guard dimension was never measured. ⛔ No `[]` here (that would claim a measured zero);
-      // meta-driver attributes the missing dimension to `cause:"suite-aborted"` (same family as aborted).
+      // gap-meta-writesuitestate — a crashed runner died mid-run: no correctness conclusion. What it
+      // ACCUMULATED before dying is still a real reading, so carry it (evaluated:true, names listed);
+      // when nothing was observed the field stays ABSENT (⛔ never `[]` — that would claim a measured
+      // zero) and meta-driver attributes the missing dimension to `cause:"suite-aborted"` (same family
+      // as aborted), never to the writer-regression token `dimension-missing`.
       writeSuiteState({
         state: "red",
         reason: "crashed",
@@ -3717,6 +3731,7 @@ export async function run(argv: string[]): Promise<number> {
         finishedAt: toEpochSeconds(at),
         durationMs: Date.parse(at) - Date.parse(startedAt),
         ...(crashedPhases.length > 0 ? { phases: crashedPhases } : {}),
+        ...(notEvaluatedCheckers.length > 0 ? { notEvaluatedCheckers } : {}),
       });
     } catch {
       // best-effort — never mask the original crash with a write failure
@@ -4089,12 +4104,8 @@ export async function run(argv: string[]): Promise<number> {
   // capture could not see. Accumulated on every line alongside staticCheckDetails; failures[] +
   // staticCheck.failedCheckers carry them on a static-check red (AC1/AC2).
   const failClosedCheckers: FailClosedChecker[] = [];
-  // gap-not-evaluated-checkers-never-persisted — the INERT checkers (`STATIC_CHECK_NOT_EVALUATED:
-  // <name>` lines). Accumulated on every line alongside failClosedCheckers, but written to the state
-  // on EVERY terminal state (green AND red) — NOT gated on staticCheckDetected, because an inert
-  // checker exits 0 and the suite passes GREEN (the very invisibility this task fixes). Sibling of
-  // failClosedCheckers: red checkers are named, inert checkers must be too (hard rule 3: enumerate).
-  const notEvaluatedCheckers: NotEvaluatedChecker[] = [];
+  // notEvaluatedCheckers is declared ABOVE writeCrashTerminal (gap-meta-writesuitestate) — the crash
+  // handler must be TDZ-safe even when an uncaught exception fires during bootstrap.
   let staticCheckViolations: number | null = null;
   let staticCheckTaskCount: number | null = null;
   let staticCheckCeiling: number | null = null;
@@ -4144,15 +4155,17 @@ export async function run(argv: string[]): Promise<number> {
     // AC1/AC3 — a signal arriving BEFORE the suite log stream opens leaves a 0-byte log exactly like a
     // refusal. Guarded on `!suiteLogOpened` (after it opens, tests may have already run).
     if (!suiteLogOpened) recordSuiteNotRun(logFile, "signal-abort", `${sig} received before the suite started`);
-    // gap-meta-abortdetected — no `notEvaluatedCheckers` on this terminal write either: a signal
-    // abort produces no correctness conclusion, so the inert-guard dimension is UNMEASURED (⛔ not a
-    // measured `[]`). meta-driver attributes it to `cause:"suite-aborted"`, not a writer regression.
+    // gap-meta-writesuitestate — a signal abort produces no correctness conclusion, but whatever inert
+    // guards were OBSERVED before the signal is a real reading: carry it (evaluated:true with names).
+    // Nothing observed ⇒ field absent (⛔ never `[]` — that would claim a measured zero); meta-driver
+    // then attributes it to `cause:"suite-aborted"`, ⛔ never to the writer-regression token.
     writeSuiteState({
       state: "red",
       reason: "aborted",
       ...base,
       finishedAt: toEpochSeconds(at),
       durationMs: Date.parse(at) - Date.parse(startedAt),
+      ...(notEvaluatedCheckers.length > 0 ? { notEvaluatedCheckers } : {}),
     });
     process.stderr.write(
       `full-suite-runner: ${sig} received -> state=red reason=aborted (no correctness conclusion)\n`

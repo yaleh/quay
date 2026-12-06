@@ -2159,6 +2159,12 @@ export function collectInertCheckers(root: string): InertCheckersReading {
     if (rec.reason === "aborted" || rec.reason === "crashed") {
       return { evaluated: false, names: [], cause: "suite-aborted" };
     }
+    // gap-meta-writesuitestate — the branch above is the READER half of the contract; the WRITER half
+    // (full-suite-runner.ts onSignal / writeCrashTerminal) now carries this dimension whenever guards
+    // were OBSERVED before the abort, so on those rounds the array branch wins and the names are
+    // enumerated (a partial reading is still a reading). The absent case — genuinely nothing observed —
+    // is what lands here. ⛔ Neither half may be "fixed" by writing `[]` from the abort writers: a
+    // measured zero is a claim, and an aborted round makes none.
     return { evaluated: false, names: [], cause: "dimension-missing" };
   }
   const out: string[] = [];
