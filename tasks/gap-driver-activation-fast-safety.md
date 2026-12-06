@@ -33,4 +33,6 @@ The shared gate is exercised through the actual driver runtime and MCP control-p
 - plugin/test/driver-cli.test.mjs
 - plugin/test/driver-runtime-control-plane.test.mjs
 - plugin/test/restart-readiness-check.test.mjs
+- plugin/test/helpers/real-install-shared-build.mjs
+- plugin/test/real-install-shared-build.test.mjs
 - tasks/gap-driver-activation-fast-safety.md
