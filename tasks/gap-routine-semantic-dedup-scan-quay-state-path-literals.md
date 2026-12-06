@@ -109,3 +109,18 @@ adopted / 改名参数 / 另一载体 / 注释提及 四种拼写必须读不成
 ## ADR-007 dark-axis record
 - L_D import-graph-check（本 worktree 实跑）: files=646 edges=1866 valueEdges=1702 typeEdges=164 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 evaluated=true verdict.ok=true —— 新增的是**叶子**模块（只 import `node:path`），五个 former 载体改为 import 它，未引入任何环或反向边。
 - L_G archguard: 该轴仍暗,理由:本 worktree 内没有可跑的 archguard CLI 读数（god-package / 重复抽象无读数），且本次改动是把两个载体名的派生收敛到单一正本、删除四个私有副本，抽象数**减少**而非增加。
+
+## Blocker
+
+**2026-12-06T19:42:10.729Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-routine-semantic-dedup-scan-quay-state-path-literals/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-routine-semantic-dedup-scan-quay-state-path-literals"
+PASS: 1 delta task file(s) + neighbours (1 task(s) total) — no split-or-commit violation attributable to this delta (base develop); the whole-store pass remains at the full-tier gate.
+test-impl-census: checked 1089 test files · clean 1089 · impl-deleted 0
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+PASS: no checked-in-tree writes: 4 write-verb call(s) across 1 executed input(s), 0 inside the tree — delta against develop (1 of 9 delta path(s) judged; unchanged test files are NOT judged by --changed)
+test-isolation-check — 1089 glob file(s), 19 current violation(s) [fixed-path-write=10 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+  packages/quay-native/test/gate-checked-state.test.mjs:fixed-path-write  (line 26) const tasksDir = path.join(__dirname, ".tmp-gate-checked-state-test");
+PASS: all 19 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+- run_id：wk-prod-anchor
+- session_id：b1f454ac-f96c-44f5-80c0-eb7af8d630f2
