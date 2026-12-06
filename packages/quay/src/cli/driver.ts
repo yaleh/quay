@@ -35,6 +35,10 @@ import { readFanInAttempts, readLiveWorkers, type FanInAttemptsResult, type InFl
 // import `../fan-in/`，否则会新增 core-root → fan-in 边（fan-in → core-root 已存在）。
 import { probeInstruments, type InstrumentProbe, type InstrumentReading } from "../fan-in/ff-merge.ts";
 import type { CliCtx } from "./context.ts";
+// gap-driver-status-all: the `--all` aggregate folds in the SERVE carrier (`.quay/server.json`) —
+// read through Core's ONE carrier reader (server-state.ts) and the ONE pid-liveness probe, ⛔ never
+// a second JSON.parse of the carrier and ⛔ never a private `kill -0` (硬规则 5b).
+import { pidAlive, readServerState } from "../core/server-state.ts";
 // The version `driver log --since` first shipped in — ONE definition point (cli/help.ts), interpolated
 // into both help surfaces rather than re-typed here (硬规则 5b). help.ts is a leaf module, so this
 // adds nothing to the per-invocation cost the way importing provider machinery would.
@@ -42,7 +46,7 @@ import { DRIVER_LOG_SINCE_FIRST_SHIPPED } from "./help.ts";
 
 // VERBS 与 KINDS 定义在 core-root 的 driver-vocab.ts（零依赖叶模块——help.ts 静态 import 它，⛔ 不能
 // 把这两个常量留在本文件：本文件的传递闭包带 config.ts/plugin-root.ts，实测会让 `quay --help` 每次
-// 调用贵 0.4s）。此处 import + 再导出，保持既有 import 位点（goal-driver.test.mjs AC6）不变。
+// 调用贵 0.4s）。此处 import + 再导出，保持既有 import 位点（goal-driver 分片的 AC6 断言）不变。
 import { KINDS, VERBS } from "../driver-vocab.ts";
 export { KINDS, VERBS };
 
@@ -51,7 +55,7 @@ export { KINDS, VERBS };
 // core-root import cli/（GOAL-033 拆的那条 package 环）。本文件只剩 CLI facade：argv / 帮助 / stdout /
 // 退出码，以及 `status --kind worker` 的仪器附加（见下）。⛔ 不要再导出 runDriver —— 消费者直接从
 // ../driver-control.ts 取，避免留下一条会把核心实现重新拖回 cli/ 的再导出路径。
-import { runDriver, resolveRoot } from "../driver-control.ts";
+import { runDriver, runDriverAsync, resolveRoot, type DriverRunResult } from "../driver-control.ts";
 
 export async function handleDriver({ sub, rest, positional }: CliCtx) {
   const { flags } = parseFlags([sub, ...rest].filter((a) => a !== undefined));
@@ -63,7 +67,8 @@ Usage:
   quay driver <${VERBS.join("|")}> --kind <${KINDS.join("|")}> [--root <path>] [flags]
 
   start      Start the resident driver under the single supervisor (respawn on exit/kill/crash).
-             ⛔ Refuses (exit non-zero) if the driver is halted — clear the halt with \`resume\` first.
+             Runs the shared fast activation safety check (primary checkout, no tracked edits or merge/conflicts).
+             ⛔ Refuses if halted — clear the halt with \`resume\` first.
   stop       Hard stop: terminate the supervisor + driver. For worker, in-flight workers are
              NOT killed (they orphan and finish) — use drain for a graceful stop.
              ⚠️ For worker specifically this stop CANNOT confirm while ready work exists: the
@@ -78,7 +83,7 @@ Usage:
   drain      Halt new dispatch WITHOUT killing in-flight workers (control-state halted=true).
              worker → worker-control.json; promotion → promotion-control.json; quality → quality-control.json (AC150).
   resume     drain's inverse: clear the halt (control-state halted=false) so new dispatch resumes.
-             Surface recovery after drain+stop (⛔ no need to read driver-internal exports).
+             Refuses on the shared fast activation safety check; halt-specific diagnosis remains operator-selected.
   status     Report {kind, supervisor_pid, driver_pid, alive, carrier_path, carrier_records,
              last_record_ts} — last_record_ts is the carrier's last-record timestamp (⛔ not just a
              record count, which cannot distinguish "growing" from "stalled").
@@ -91,7 +96,13 @@ Usage:
              ⛔ Report only — nothing auto-restarts; behind tells you to run: quay driver restart
              config_provider_path compares .quay/config.yml's provider path version segment with
              the installed version (the second drift source).
-  restart    stop then start. Reports the TRUE outcome as one of two words — never a guess:
+             \`--all\` (status only) aggregates EVERY kind + the serve carrier in ONE read-only
+             process: {kinds: [{kind, alive, pid, carrier, last_record_ts, control: {halted,
+             halted_by, halted_at}}], serve: {state, alive, pid, carrier, …}}. A kind with no
+             reading appears as alive:false / evaluated:false (⛔ never omitted). ⛔ Mutually
+             exclusive with --kind.
+  restart    runs the shared fast activation safety check BEFORE stopping the current loop, then stops + starts.
+             Reports the TRUE outcome as one of two words — never a guess:
              \`restarted-loop:\` = the kind's loop generation ended and a new one is running
              (anchor-hosted ⇒ \`process unchanged\`, printed with \`loop generation <before> -> <after>\`;
              exit 0); \`restart-aborted:\` = no new loop was confirmed (exit 1). The stop confirmation
@@ -117,6 +128,8 @@ Usage:
              For \`log\`, only \`worker\` is covered today: the per-attempt fan-in records live in the
              worker driver's outcome carrier. Another kind is reported as not-covered (exit 1), never
              as an empty log.
+  --all                       (status only) Read EVERY kind + the serve carrier in one process.
+                              ⛔ Mutually exclusive with --kind (exit 2); ⛔ takes no value (exit 2).
   --task <id>                 (log only) Restrict to one task's attempts.
   --limit <n>                 (log only) Keep the most recent n attempts.
   --since <ISO8601>           (log only) Keep only attempts whose \`ts\` is at or after this instant.
@@ -143,6 +156,18 @@ carried from the workspace root (main checkout), not a short-lived worktree.
     return;
   }
 
+  // gap-driver-status-all: `--all` is a `status`-only flag. Refuse it on every other verb BEFORE the
+  // two read-only interceptors below — `log`/`live` never reach the kernel, so forwarding the flag to
+  // them would silently ignore it (hard rule 3b: an accepted flag that changes nothing is a fake).
+  if (flags.all !== undefined && sub !== "status") {
+    process.stderr.write(
+      `quay driver: --all is only valid for \`status\` (got \`${sub}\`); ` +
+        `it aggregates every kind (${KINDS.join("|")}) in one read-only call\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+
   // `log` / `live` are the TWO read-only verbs: intercepted HERE, before the kernel delegation below,
   // because they have no kernel counterpart (no supervisor, no control state, no spawn). ⛔ Neither
   // goes through the worktree-root rejection — that guard protects a RESIDENT PROCESS from being
@@ -164,6 +189,35 @@ carried from the workspace root (main checkout), not a short-lived worktree.
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.reason) process.stderr.write(r.reason + "\n");
     process.exitCode = r.exitCode;
+    return;
+  }
+
+  // gap-driver-status-all: one read-only aggregate for EVERY kind + the serve carrier. Intercepted
+  // here (like `log`/`live`) because the kernel is one-kind by construction; the aggregate reuses
+  // the SAME kernel status call per kind (runDriverAsync — the concurrent twin exists exactly for
+  // this six-kind read, see driver-control.ts) and the SAME resolved root, so it never re-derives
+  // either (硬规则 5b). Two usage guards stay fail-closed with exit 2.
+  if (sub === "status" && flags.all !== undefined) {
+    if (flags.all !== true) {
+      process.stderr.write(
+        `quay driver status: --all is a boolean flag and takes no value (got ${JSON.stringify(flags.all)})\n` +
+          `Usage: quay driver status --all [--json] [--root <path>]\n`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+    if (flags.kind !== undefined) {
+      process.stderr.write(
+        `quay driver status: --all and --kind are mutually exclusive — --all already covers every kind ` +
+          `(${KINDS.join("|")})\nUsage: quay driver status --all [--json] [--root <path>]\n`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+    const res = await runDriverStatusAll(flags, rest, resolveRoot(flags.root));
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.reason) process.stderr.write(res.reason + "\n");
+    process.exitCode = res.exitCode;
     return;
   }
 
@@ -307,6 +361,271 @@ export function runDriverLive(
     inFlight: reading.inFlight.map(projectInFlight),
   };
   return { stdout: JSON.stringify(out, null, 2) + "\n", reason: null, exitCode: 0 };
+}
+
+// ── gap-driver-status-all: one READ-ONLY aggregate for every kind + the serve carrier ────────────
+//
+// WHY (measured 2026-12-06): a halt/resume session issued SEVEN `driver status` calls across six
+// kinds in ~3 minutes, then ran start-drivers twice — the same read six times, one kind at a time.
+// This aggregate answers the whole question in one process. It is a VIEW: each kind's row is the
+// kernel's existing status object projected onto a stable set of fields (the full object stays under
+// `status`), ⛔ it never re-derives a reading the kernel already made.
+
+/** One kind's row in the `quay driver status --all` aggregate. */
+export interface DriverStatusAllKind {
+  kind: string;
+  /** Did the kernel produce a readable status frame for this kind? `false` ⇒ `reason` says why and
+   *  every measured field is null (硬规则 3b: "could not read" must not look like "healthy"). */
+  evaluated: boolean;
+  reason: string | null;
+  /** The kind's resident process is alive. */
+  alive: boolean;
+  /** The resident pid — driver first, else anchor, else supervisor (null when none is running). */
+  pid: number | null;
+  /** The carrier the kernel reads this kind's records from (null when no carrier exists). */
+  carrier: string | null;
+  carrier_records: number | null;
+  last_record_ts: string | null;
+  control: {
+    evaluated: boolean;
+    halted: boolean | null;
+    halted_by: string | null;
+    halted_at: string | null;
+    reason: string | null;
+  };
+  /** The kernel's full status object, verbatim — `--all` is a VIEW, ⛔ never a re-derivation. */
+  status: Record<string, unknown> | null;
+}
+
+/** The `serve` half of the aggregate — `.quay/server.json` read through Core's ONE carrier reader
+ *  + the ONE pid-liveness probe. `not-evaluated` (unreadable carrier) is distinct from `not-running`
+ *  (no carrier, or a valid carrier naming a dead pid) — 硬规则 3b. */
+export interface DriverStatusAllServe {
+  carrier: string;
+  state: "running" | "not-running" | "not-evaluated";
+  evaluated: boolean;
+  /** null ⇔ not evaluated (no reading was obtained). */
+  alive: boolean | null;
+  pid: number | null;
+  started_at: string | null;
+  services: { name: string; pid: number; host: string; port: number }[];
+  reason: string | null;
+}
+
+export interface DriverStatusAllDoc {
+  schemaVersion: 1;
+  root: string;
+  kinds: DriverStatusAllKind[];
+  serve: DriverStatusAllServe;
+}
+
+function notEvaluatedControl(reason: string): DriverStatusAllKind["control"] {
+  return { evaluated: false, halted: null, halted_by: null, halted_at: null, reason };
+}
+
+/** First integer among `keys` (the kernel reports driver/anchor/supervisor pids as separate fields;
+ *  which one is live depends on the host model). */
+function firstInteger(obj: Record<string, unknown>, keys: readonly string[]): number | null {
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === "number" && Number.isInteger(v)) return v;
+  }
+  return null;
+}
+
+/** Project one kernel status result onto an aggregate row. A refused / empty / unparseable result
+ *  still produces a row — 硬规则 3b: a kind with NO reading is reported as `evaluated:false`, never
+ *  omitted (omission makes "not read" indistinguishable from "healthy and quiet"). */
+export function projectStatusAllItem(kind: string, res: DriverRunResult): DriverStatusAllKind {
+  if (!res.ok) {
+    return {
+      kind,
+      evaluated: false,
+      reason: res.reason ?? `driver status --kind ${kind} was refused`,
+      alive: false,
+      pid: null,
+      carrier: null,
+      carrier_records: null,
+      last_record_ts: null,
+      control: notEvaluatedControl("the kernel never ran"),
+      status: null,
+    };
+  }
+  const raw = res.stdout.trim();
+  if (raw === "") {
+    return {
+      kind,
+      evaluated: false,
+      reason:
+        `driver status --kind ${kind} produced no JSON frame (exit ${res.exitCode})` +
+        (res.stderr.trim() ? `: ${res.stderr.trim()}` : ""),
+      alive: false,
+      pid: null,
+      carrier: null,
+      carrier_records: null,
+      last_record_ts: null,
+      control: notEvaluatedControl("no status frame"),
+      status: null,
+    };
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    const p: unknown = JSON.parse(raw);
+    if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("not a JSON object");
+    parsed = p as Record<string, unknown>;
+  } catch (e) {
+    return {
+      kind,
+      evaluated: false,
+      reason: `driver status --kind ${kind} produced unparseable output: ${(e as Error).message}`,
+      alive: false,
+      pid: null,
+      carrier: null,
+      carrier_records: null,
+      last_record_ts: null,
+      control: notEvaluatedControl("unparseable status frame"),
+      status: null,
+    };
+  }
+  const rawControl = parsed.control;
+  const control: DriverStatusAllKind["control"] =
+    rawControl && typeof rawControl === "object" && !Array.isArray(rawControl)
+      ? (() => {
+          const c = rawControl as Record<string, unknown>;
+          return {
+            evaluated: c.evaluated === true,
+            halted: typeof c.halted === "boolean" ? c.halted : null,
+            halted_by: typeof c.halted_by === "string" ? c.halted_by : null,
+            halted_at: typeof c.halted_at === "string" ? c.halted_at : null,
+            reason: typeof c.reason === "string" ? c.reason : null,
+          };
+        })()
+      : notEvaluatedControl("the running kernel reported no control-state reading (older kernel?)");
+  return {
+    kind,
+    evaluated: true,
+    reason: null,
+    alive: parsed.alive === 1,
+    pid: firstInteger(parsed, ["driver_pid", "anchor_pid", "supervisor_pid"]),
+    carrier: typeof parsed.carrier_path === "string" ? parsed.carrier_path : null,
+    carrier_records: typeof parsed.carrier_records === "number" ? parsed.carrier_records : null,
+    last_record_ts: typeof parsed.last_record_ts === "string" ? parsed.last_record_ts : null,
+    control,
+    status: parsed,
+  };
+}
+
+/** Read the serve carrier (`.quay/server.json`) for the aggregate. Three-valued on purpose. */
+export function projectStatusAllServe(root: string): DriverStatusAllServe {
+  const read = readServerState(root);
+  if (read.kind === "absent") {
+    return {
+      carrier: read.path,
+      state: "not-running",
+      evaluated: true,
+      alive: false,
+      pid: null,
+      started_at: null,
+      services: [],
+      reason: read.reason,
+    };
+  }
+  if (read.kind === "unreadable") {
+    return {
+      carrier: read.path,
+      state: "not-evaluated",
+      evaluated: false,
+      alive: null,
+      pid: null,
+      started_at: null,
+      services: [],
+      reason: read.reason,
+    };
+  }
+  const alive = pidAlive(read.state.pid);
+  return {
+    carrier: read.path,
+    state: alive ? "running" : "not-running",
+    evaluated: true,
+    alive,
+    pid: read.state.pid,
+    started_at: read.state.startedAt,
+    services: read.state.services,
+    reason: alive
+      ? null
+      : `${read.path} names pid ${read.state.pid}, which is not alive (stale carrier — the server was killed without a graceful close)`,
+  };
+}
+
+/** The `quay driver status --all` body — a pure function of (flags, raw argv, resolved root), the
+ *  `runDriverLog` / `runDriverLive` pattern. Reuses the kernel's existing status call per kind
+ *  (concurrently — `runDriverAsync` exists for exactly this six-kind read) and Core's serve reader. */
+export async function runDriverStatusAll(
+  flags: Record<string, any>,
+  rest: string[],
+  root: string | null,
+): Promise<{ stdout: string; reason: string | null; exitCode: number }> {
+  if (!root) {
+    return {
+      stdout: "",
+      reason: `quay driver status --all: no .quay/config.yml found (searched from ${flags.root ?? process.cwd()} upward). Run from a quay workspace root, or pass --root <workspace-root>.`,
+      exitCode: 1,
+    };
+  }
+  const json = resolveJsonFlag(flags);
+  if (json == null) {
+    return { stdout: "", reason: `quay driver status --all: invalid --format value (only \`json\` is accepted)`, exitCode: 1 };
+  }
+  // Per-kind child argv: the caller's flags minus `--all` (the kernel does not know it) and minus
+  // `--format` (resolveJsonFlag already validated it; the kernel's own flag is `--json`). Every
+  // child emits the JSON frame this aggregate parses.
+  const childRest: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === "--all") continue;
+    if (a === "--format") {
+      i++; // drop the value too (validated above)
+      continue;
+    }
+    childRest.push(a);
+  }
+  if (!childRest.includes("--json")) childRest.push("--json");
+  const items = await Promise.all(
+    KINDS.map(async (kind) =>
+      // ⚠️ The kernel's argv carries `--kind` in `rest` (runDriverAsync validates the argument but
+      // forwards `rest` verbatim) — omitting it silently defaults every child to `promotion`.
+      projectStatusAllItem(kind, await runDriverAsync("status", kind, ["--kind", kind, ...childRest], root)),
+    ),
+  );
+  const doc: DriverStatusAllDoc = { schemaVersion: 1, root, kinds: items, serve: projectStatusAllServe(root) };
+  if (json.json) return { stdout: JSON.stringify(doc, null, 2) + "\n", reason: null, exitCode: 0 };
+  return { stdout: renderStatusAllText(doc), reason: null, exitCode: 0 };
+}
+
+/** Human-readable `status --all`: one line per kind + one for serve. A row with no reading says
+ *  NOT-EVALUATED in words (硬规则 3b) instead of printing `halted=false` / `alive=false` for a value
+ *  that was never read. */
+export function renderStatusAllText(doc: DriverStatusAllDoc): string {
+  const lines: string[] = [`driver status --all — root=${doc.root}`];
+  for (const it of doc.kinds) {
+    if (!it.evaluated) {
+      lines.push(`${it.kind}: NOT-EVALUATED — ${it.reason ?? "no reading"}`);
+      continue;
+    }
+    const control = it.control.evaluated
+      ? `control.halted=${it.control.halted} control.halted_by=${it.control.halted_by ?? "null"}`
+      : `control=NOT-EVALUATED(${it.control.reason ?? "no reading"})`;
+    lines.push(
+      `${it.kind}: alive=${it.alive} pid=${it.pid ?? "null"} carrier=${it.carrier ?? "null"} ` +
+        `carrier_records=${it.carrier_records ?? "null"} last_record_ts=${it.last_record_ts ?? "null"} ${control}`,
+    );
+  }
+  const s = doc.serve;
+  lines.push(
+    `serve: state=${s.state} alive=${s.alive === null ? "NOT-EVALUATED" : s.alive} pid=${s.pid ?? "null"} ` +
+      `carrier=${s.carrier}${s.reason ? ` — ${s.reason}` : ""}`,
+  );
+  return lines.join("\n") + "\n";
 }
 
 /**

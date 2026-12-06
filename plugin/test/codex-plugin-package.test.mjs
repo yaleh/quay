@@ -24,8 +24,12 @@
 //   AC6  the excluded skills (cold-start / manager / routines) are absent from the package root, and
 //        a declaration that adds one to `include` reds WITH the exclusion reason.
 //   AC7  `publish-dist-branch.sh` installs only under `--install-codex`, and CI never passes it.
-//        (The behavioural `--push`-without-flag control lives in publish-dist-branch-closure-gate.
-//        test.mjs, next to the stub repo that makes a real publish runnable.)
+//        (The behavioural `--push`-without-flag control was carried by
+//        publish-dist-branch-closure-gate.test.mjs until develop's 2026-12-06
+//        "remove build verification from automated test paths" commit deleted that whole
+//        build-running file family; the positional control below survives HERE, in the file that
+//        never builds. The behavioural reading itself was taken against a real publish on
+//        2026-12-04 and is recorded in the task's AC7 evidence.)
 //
 // Run: scripts/test.sh plugin/test/codex-plugin-package.test.mjs
 

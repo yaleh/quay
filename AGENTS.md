@@ -49,6 +49,12 @@ artifact). A CAS conflict or an unrelated dirty-file overlap with the intended c
 path FAILS CLOSED. `expectedStatus` is NOT atomic same-status body CAS — do not claim it
 is; if that guarantee is needed, file a separate provider-neutral product task.
 
+## Build/test boundary
+
+A complete build runs only as a real build step that produces artifacts. Never run build
+verification inside fan-in, CI, or any automated test process (nested builds included);
+tests consume the prebuilt `dist` and fail closed when it is absent.
+
 ## Concurrent-work protection
 
 Commit only the authorized paths (never `git add -A`). Leave unrelated pre-existing

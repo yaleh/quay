@@ -517,23 +517,51 @@
       "structuralNote": "Same weakness the 2026-09-19 entry names: a task that must add ANY node/python3/jq-bearing .sh can only land via a committed re-anchor. Here the cost was deliberately minimised (57 lines of logic uncounted, 2 lines counted) rather than avoided — moving the `node` call into suite-temp-root.sh would have cost +59 instead of +3."
     },
     {
-      "when": "2026-12-04 (gap-codex-skills-pack-parity-and-install-loop — the task's own delta)",
+      "when": "2026-12-06 (remove build verification from automated test paths)",
       "from": {
         "embeddedInterpreterLines": 6578,
         "duplicateCopies": 0
       },
       "to": {
-        "embeddedInterpreterLines": 6589,
+        "embeddedInterpreterLines": 6571,
         "duplicateCopies": 0
       },
-      "why": "UPWARD re-anchor (+11) — the deliberate, named cost of building an INSTALLABLE Codex package: the publish flow has to (a) offer a flag-gated post-publish install step and (b) carry an entry form for it. ⛔ The rejected alternative — folding the install logic into the publish script itself — would put the JSON/CLI-reading bash (about 90 code lines) on the embedded-interpreter axis, so the logic lives in plugin/scripts/codex-plugin-package.ts (a TypeScript module, NOT on this axis) and only the thin shims are counted. Comment lines, which carry the WHY, are free under this axis. ⛔ The first reading of this bump was 6586 because the new entry form was still UNTRACKED at that moment and this census counts TRACKED *.sh; the committed reading (the only one that matters for AC6 of sh-census-check.test.mjs) is 6589 — measured with the checker's OWN reading on this tree, never hand-fitted.",
+      "why": "scripts/test.sh no longer contains a build (the build_dist_once shell block was removed) and the build-verification integration files/workflow were retired; the checker's own live reading on this tree is 6571/0. Downward re-anchor, committed with the change."
+    },
+    {
+      "when": "2026-12-06 (gap-worktree-prebuild-dist-contract — extract the prebuilt-dist preflight)",
+      "from": {
+        "embeddedInterpreterLines": 6571,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6555,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-16) — the freshness preflight moved OUT of scripts/test.sh into plugin/scripts/prebuilt-dist-preflight.sh, so the inline `require_prebuilt_dist` function (17 code lines, on the node-bearing axis because it lives inside scripts/test.sh) left the axis and a single `source` line replaced it. The new leaf shell library contains NO command-position interpreter (the two `node` mentions are inside echo strings), so it contributes 0. ⛔ AC6 of plugin/test/sh-census-check.test.mjs requires the committed baseline to EQUAL the live reading, not merely bound it; a downward move needs its own re-anchor exactly like an upward one. Measured with the checker's OWN reading on this tree after merging develop: --json → totals.embeddedInterpreterLines 6555 — never hand-fitted.",
       "attribution": {
-        "embeddedInterpreterLines": "+11 = +8 plugin/scripts/publish-dist-branch.sh (94 -> 102 code lines: the --install-codex block — the `if $INSTALL_CODEX; then` guard, `_codex_pkg=…`, the echo, the `node … build && bash … install` chain, and the `rm -rf`) + +3 plugin/scripts/codex-plugin-install.sh (new file, embedded [node]: `set -euo pipefail`, `SCRIPT_DIR=…`, `exec node … --experimental-strip-types … codex-plugin-package.ts install`). plugin/scripts/codex-plugin-package.ts carries the logic and is NOT on this axis. Residual = 0 (per-file diff against develop: only these two files differ).",
+        "embeddedInterpreterLines": "-16 = -17 scripts/test.sh (the removed require_prebuilt_dist() body: function line, 2 locals, the for-list with 4 bundle paths, do/done, the -f test, if/then, 3 echos, exit 3, fi, closing brace) + +1 scripts/test.sh (the `source …/prebuilt-dist-preflight.sh` line). plugin/scripts/prebuilt-dist-preflight.sh: codeLines=65, embedded=[] ⇒ 0. Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` is exactly A prebuilt-dist-preflight.sh + M scripts/test.sh.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
+      }
+    },
+    {
+      "when": "2026-12-07 (gap-codex-skills-pack-parity-and-install-loop — the task's own delta, re-anchored on top of develop's 2026-12-06 chain)",
+      "from": {
+        "embeddedInterpreterLines": 6555,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6566,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+11) — the deliberate, named cost of building an INSTALLABLE Codex package: the publish flow has to (a) offer a flag-gated post-publish install step and (b) carry an entry form for it. ⛔ The rejected alternative — folding the install logic into the publish script itself — would put the JSON/CLI-reading bash (about 90 code lines) on the embedded-interpreter axis, so the logic lives in plugin/scripts/codex-plugin-package.ts (a TypeScript module, NOT on this axis) and only the thin shims are counted. Comment lines, which carry the WHY, are free under this axis. This entry replaces the branch-local 2026-12-04 6578→6589 entry: develop's two 2026-12-06 re-anchors (6578→6571→6555) landed after this branch was cut, so the same +11 is re-anchored on develop's chain instead. Measured with the checker's OWN reading on this merged tree: --json → totals.embeddedInterpreterLines 6566 — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+11 = +8 plugin/scripts/publish-dist-branch.sh (94 -> 102 code lines: the --install-codex block — the `if $INSTALL_CODEX; then` guard, `_codex_pkg=…`, the echo, the `node … build && bash … install` chain, and the `rm -rf`) + +3 plugin/scripts/codex-plugin-install.sh (new file, embedded [node]: `set -euo pipefail`, `SCRIPT_DIR=…`, `exec node … --experimental-strip-types … codex-plugin-package.ts install`). plugin/scripts/codex-plugin-package.ts carries the logic and is NOT on this axis. Residual = 0 (per-file diff against develop: only these two *.sh files differ; the checker's own files[] reading on the merged tree is publish-dist-branch.sh=102, codex-plugin-install.sh=3).",
         "duplicateCopies": "0 (no experiments/** mirror of the new files)"
       },
       "structural": "plugin/scripts/publish-dist-branch.sh 94 -> 102 code lines (embedded [node]); plugin/scripts/codex-plugin-install.sh 0 -> 3 (new, embedded [node]). Per-file attribution taken from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6589,
+  "embeddedInterpreterLines": 6566,
   "duplicateCopies": 0
 }

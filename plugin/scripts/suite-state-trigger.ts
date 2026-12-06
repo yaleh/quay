@@ -86,6 +86,7 @@ import { resolveKernelSibling, resolveKernelPluginRoot } from "./driver-runtime.
 // the ledger file contract live in one place; ⛔ 不在本层另写一个 appender).
 import { appendPreVerifiedRound } from "./pre-verified-round-record.ts";
 import { repoRoot } from "./repo-root.ts";
+import { fullSuiteStatePath, verificationRoundPath } from "./quay-state-paths.ts";
 
 const REPO_ROOT = repoRoot();
 
@@ -510,17 +511,11 @@ export function detectSuiteEvent(
   return null;
 }
 
-function statePath(root: string): string {
-  return path.join(root, ".quay", "full-suite-state.json");
-}
 function eventsPath(root: string): string {
   return path.join(root, ".quay", "suite-state-events.jsonl");
 }
 function memoPath(root: string): string {
   return path.join(root, ".quay", "suite-state-last.json");
-}
-function roundsPath(root: string): string {
-  return path.join(root, ".quay", "verification-round.jsonl");
 }
 
 // ── gap-crash-watchdog-round-ledger-not-written — the NOT-EVALUATED round-ledger row ──────────────
@@ -542,7 +537,7 @@ function roundsPath(root: string): string {
 //            （写 0 会读成「跑完了且机器空载」，正是硬规则 6 禁止的「缺值当为假」）；
 //   commit — terminalCommit 只在终态写，被杀的一轮可能只有 verifiedCommit，也可能两个都没有；
 //   scope  — builder 硬编码 "worktree"，而上面那次生产转移是 scope=main。
-// ⇒ 复用【共享的 appender + 台账路径 + 轮次编号】（appendPreVerifiedRound / roundsPath），
+// ⇒ 复用【共享的 appender + 台账路径 + 轮次编号】（appendPreVerifiedRound / verificationRoundPath），
 //   并让「这一种轮」的行形状只在【一个取用点】定义（下面的 buildRunnerDiedRoundRow），⛔ 不散落。
 //
 // 形状（与绿轮、红轮、看门狗轮都可区分，硬规则 3b 要的「独立取值」）：
@@ -636,7 +631,7 @@ export interface RunnerDiedRoundResult {
 /** crash-watchdog 的终态补写落进 round 台账（⛔ 只追加一条记录，不改控制流、不改判定）。
  *  fail-open：台账的写入失败绝不 crash 触发者（同 writeCrashState：watchdog 是通知者不是闸）。 */
 export function recordRunnerDiedRound(root: string, crashed: SuiteState | null | undefined): RunnerDiedRoundResult {
-  const file = roundsPath(root);
+  const file = verificationRoundPath(root);
   const built = buildRunnerDiedRoundRow(crashed);
   if (built.error || !built.row) return { written: false, reason: built.error, file, record: null };
   const runId = String(built.row.runId);
@@ -659,7 +654,7 @@ function readJson<T>(p: string): T | null {
 
 /** 读套件状态文件；缺文件（外层还没跑第一轮）= null，不是错误。 */
 export function readSuiteState(root: string): SuiteState | null {
-  return readJson<SuiteState>(statePath(root));
+  return readJson<SuiteState>(fullSuiteStatePath(root));
 }
 
 // ── AC6 crash-watchdog (gap-full-suite-state-red-no-failure-detail-static-check-invisible) ──────────
@@ -902,7 +897,7 @@ export function verifiedTreeContainsCommit(expected: string, verified: string | 
  */
 export function readLastGreenCommit(root: string): string | null {
   try {
-    const text = fs.readFileSync(roundsPath(root), "utf8");
+    const text = fs.readFileSync(verificationRoundPath(root), "utf8");
     const lines = text.split("\n").filter(Boolean);
     for (let i = lines.length - 1; i >= 0; i--) {
       let rec: { state?: string; commit?: string };
@@ -1122,7 +1117,7 @@ export function isRunnerInFlight(state: SuiteState | null): boolean {
  */
 function writeCrashState(root: string, crashed: SuiteState): void {
   try {
-    const p = statePath(root);
+    const p = fullSuiteStatePath(root);
     const onDisk = readJson<SuiteState>(p);
     if (!onDisk || onDisk.state !== "running") return; // already terminal / absent — nothing to do
     if (crashed.runId && onDisk.runId !== crashed.runId) return; // newer generation owns the file
@@ -1552,7 +1547,7 @@ export async function run(argv: string[]): Promise<number> {
 
 // 测试辅助：把状态文件写到临时根（fixture 构造用）。
 export function writeSuiteState(root: string, state: SuiteState): void {
-  writeJsonAtomic(statePath(root), state);
+  writeJsonAtomic(fullSuiteStatePath(root), state);
 }
 
 // 测试辅助：读事件日志。

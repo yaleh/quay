@@ -31,6 +31,14 @@
 //     AC-355 pinned `"gate/acceptance-runner.ts"` inside `fs.readFileSync`/`path.join` data, and the
 //     same commit e676d097b that the first extractor was built for moved that module into
 //     `gate/shared/` — the sibling failure survived because only `import(...)` was covered.
+//   · THIRD CLASS (task gap-ac188-criterion-exec-paths-dead-and-carriers-frozen): the class AC-188
+//     itself fell through — `root+"/packages/quay/src/goal-store.ts"` assembled inside a `node -e`
+//     string, `node packages/quay/src/…/x.ts` UNQUOTED, a `grep`/`test -e` FILE ARGUMENT. All of
+//     them are EXECUTED path literals, and none of them is an `import(...)` / quoted-whole-literal,
+//     so classes 1 and 2 are structurally blind to them (that is why the deleted src-root shims kept
+//     reading `fail` for days after the deletion commit). The third extractor (`executablePathLiterals`)
+//     enumerates every executable-line `.ts` path LITERAL form and asserts each resolves against the
+//     repository root OR `packages/quay/src`.
 //
 // COVERAGE BOUNDARY (hard rule 3b — state what this is NOT):
 //   · the first class covers ONLY `import(...)` / `require(...)` LITERALS in a criterion that start
@@ -51,6 +59,32 @@
 //   · a criterion that stops naming anything at all (like AC-237's re-anchored text) is trivially
 //     in-scope and has nothing to resolve. This test cannot tell whether such a criterion still
 //     asserts the right guarantee — that is the goal gate's job, not this test's.
+//
+// THIRD-CLASS COVERAGE BOUNDARY (⛔ the dark areas this class still does NOT cover, stated so the
+// next move is visible rather than discovered by a goal-driver red):
+//   · COMMENT lines (trimmed `#` / `//` / `*`) are NOT executable and are skipped (hard rule 2:
+//     positional judgment — prose that mentions a retired path is not a claim about a file).
+//   · ABSENCE claims are skipped over a THREE-LINE WINDOW (the goal store folds/wraps criteria at
+//     80 columns, so a negation can land on the next physical line — measured on AC-343's
+//     `[ -e <path> ] && { echo` / `"… would be a second canonical source" >&2; exit 1; }`). The
+//     absence vocabulary is ENUMERATED in `ABSENCE_CLAIM`; a criterion that states "must not exist"
+//     in some other wording is a coverage hole, not a silent pass.
+//   · `$var/…` interpolations are NOT claims: the literal is resolved at runtime, so the guard
+//     cannot say which tree it names (⛔ do not add them — a `$root/...` resolves under whatever
+//     root the criterion derives).
+//   · `../x.ts` fragments are skipped: they are relative to some subdirectory (an import specifier
+//     being probed, a message), not a repo-root path claim.
+//   · tokens after a standalone `--` in a `git` invocation are PATHSPECS — filters over a git walk,
+//     not existence claims (measured: AC-353 passes `develop...HEAD -- packages/quay/src/gate/types.ts`,
+//     a path that need not exist; a `git diff` pathspec on a deleted file is legitimate).
+//   · regex sources with a backslash (`gate-run-options\.ts`, `\.\.\/factories\/index\.ts`) and
+//     JS escape fragments (`\x22./cli/driver.ts`) are not literal paths; the unquoted extractor's
+//     lookbehind excludes a preceding `\`, `$`, quote, `/`, `.` or word char.
+//   · a path that is BARE (no `/`, e.g. `gate/config/loader.ts` is covered but `loader.ts` is not)
+//     is not a repo-relative claim — same rule as the second class.
+//   · the guard reads the WORKING TREE the tests run in; a criterion claiming "develop's tree
+//     contains X" is checked against the local tree only (the goal gate itself is the develop-ref
+//     reader, out of scope here).
 //
 // SECOND CHECK — timezone-blind timestamp comparison (task
 // gap-ac262-criterion-tz-blind-timestamp-comparison). AC-262's criterion derived `land` from
@@ -117,29 +151,88 @@ function relativeSpecifiersInCriterion(criterion) {
 }
 
 /**
- * A line that claims a path must NOT exist. Such a line is out of scope for a "does it resolve"
- * check: the whole point is that the file is gone. Enumerated — ⛔ not "the line mentions the word
- * `deleted` somewhere in the criterion".
+ * A line (or the THREE-LINE WINDOW it starts — the goal store folds/wraps criteria at 80 columns,
+ * so a negation can land on the following physical line) that claims a path must NOT exist. Such a
+ * line is out of scope for a "does it resolve" check: the whole point is that the file is gone.
+ * Enumerated — ⛔ not "the line mentions the word `deleted` somewhere in the criterion".
+ *
+ *   · `! -e` / `! -f`                    — shell absence test
+ *   · `! git cat-file -e <ref>:<path>`   — "the landed tree must not carry this path"
+ *   · must be deleted / must be removed  — prose absence claim in a CAUSE/PASS message
+ *   · reappeared / still exists          — "its return is the defect"
+ *   · must stay absent / are (both) gone — the AC-911 delete-shims direction
+ *   · would be a second                  — `[ -e <path> ] && { … would be a second canonical source }`
+ *   · `no <path>.ts`                     — "…, no cli/driver-vocab.ts"
  */
-const ABSENCE_CLAIM = /!\s*-[ef]\b|must be deleted|must be removed|reappeared|still exists/;
+const ABSENCE_CLAIM =
+  /!\s*-[ef]\b|!\s*git\s+cat-file\s+-e|must be deleted|must be removed|reappeared|still exists|must stay absent|are both gone|are gone|would be a second|\bno\s+(?:[\w.-]+\/)+[\w.-]+\.ts/;
+
+/** A `root+"/<repo-relative path>.ts"` concatenation — the exact form AC-188's dead criterion used
+ *  (`root+"/packages/quay/src/core/goal-store.ts"` inside `node -e`): the quote makes it look like
+ *  an absolute path to class 2 (which skips a leading `/`), while the left-hand side says it is
+ *  repo-relative. */
+const ROOT_CONCAT_PATH = /[A-Za-z_$][\w$]*\+\s*(["'])\/([^"'\n]+?\.ts)\1/g;
 
 /**
- * Whole-token `.ts` paths written as QUOTED string literals (⛔ unescaped quotes only: a path inside
- * `\"…\"` is a fragment of a line being assembled by code, not a claim about a file), with at least
- * one `/` (a bare `foo.ts` basename does not say WHERE the file should be). Lines that assert
- * absence are skipped — see `ABSENCE_CLAIM`.
+ * An UNQUOTED `.ts` path literal with at least one `/` (`node packages/…/x.ts status`, a `grep`
+ * file argument, a `test -e packages/…/x.ts` argument).
+ *
+ * The lookbehind is what keeps this a claim about a FILE: the token must not be the tail of a
+ * `$var/…` interpolation (`$root/packages/…`, runtime-resolved), of a quoted string
+ * (`"… ./x.ts"` — class 2's shape), of an escaped fragment (`\x22./x.ts`, `\.\.\/x\.ts` — data
+ * being assembled, not a path), or of a longer path token. A leading `./` is consumed as a
+ * repo-relative prefix.
  */
-function quotedPathLiteralsInCriterion(criterion) {
-  const re = /(["'])((?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.ts)\1/g;
+const UNQUOTED_PATH_LITERAL = /(?<![$\w.@\\/"'/-])(?:\.\/)?(?:[\w.-]+\/)+[\w.-]+\.ts\b/g;
+
+/**
+ * A path that is the ENTIRE content of an UNESCAPED quoted literal, with at least one `/` (class 2's
+ * shape). A bare `foo.ts` basename does not say WHERE the file should be, and a path inside an
+ * escaped string (`\"…\"`) is a fragment of a line being assembled by code, not a claim.
+ */
+const QUOTED_PATH_LITERAL = /(["'])((?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.ts)\1/g;
+
+/**
+ * Every EXECUTABLE path literal in a criterion, enumerated with the form that produced it
+ * (`root-concat` / `quoted` / `unquoted`) so a red names both the claim and its spelling.
+ *
+ * `line` is the 1-based line WITHIN the criterion text (not the raw file — the store may fold a
+ * multi-line criterion into a different physical layout).
+ */
+export function executablePathLiteralsInCriterion(criterion) {
+  const lines = String(criterion ?? "").split("\n");
   const out = [];
-  for (const line of String(criterion ?? "").split("\n")) {
-    if (ABSENCE_CLAIM.test(line)) continue;
-    for (const m of line.matchAll(re)) {
-      if (m[2].startsWith("/")) continue; // absolute / concatenation fragment, not a relative path
-      out.push(m[2]);
+  for (const [i, line] of lines.entries()) {
+    const trimmed = line.trim();
+    // Hard rule 2 — positional judgment: a path named in a COMMENT is not an executed claim.
+    if (trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    const window = [line, lines[i + 1] ?? "", lines[i + 2] ?? ""].join("\n");
+    if (ABSENCE_CLAIM.test(window)) continue;
+    // `git … -- <pathspec>`: pathspecs FILTER a git walk; they need not exist (measured AC-353).
+    const pathspecLine = /\bgit\b/.test(line) && /(?:^|\s)--(?:\s|$)/.test(line);
+    const push = (token, form) => out.push({ token, form, line: i + 1, excerpt: trimmed.slice(0, 120) });
+    for (const m of line.matchAll(ROOT_CONCAT_PATH)) push(m[2], "root-concat");
+    for (const m of line.matchAll(QUOTED_PATH_LITERAL)) {
+      if (!m[2].startsWith("/")) push(m[2], "quoted");
+    }
+    if (!pathspecLine) {
+      for (const m of line.matchAll(UNQUOTED_PATH_LITERAL)) {
+        const token = m[0].replace(/^\.\//, "");
+        // A `../x.ts` is relative to some SUBDIRECTORY (an import specifier / a message), not a
+        // repo-root claim — see the header's third-class boundary.
+        if (token.startsWith("../")) continue;
+        push(token, "unquoted");
+      }
     }
   }
   return out;
+}
+
+/** Class 2's narrower view of the SAME extraction (⛔ one extractor, no second authority). */
+function quotedPathLiteralsInCriterion(criterion) {
+  return executablePathLiteralsInCriterion(criterion)
+    .filter((claim) => claim.form === "quoted")
+    .map((claim) => claim.token);
 }
 
 /**
@@ -161,7 +254,15 @@ function collectCriterionClaims(goalsDir, visit) {
   for (const ent of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!ent.isFile() || !ent.name.endsWith(".md")) continue;
     const file = ent.name;
-    const raw = fs.readFileSync(path.join(goalsDir, file), "utf8");
+    let raw;
+    try {
+      raw = fs.readFileSync(path.join(goalsDir, file), "utf8");
+    } catch (err) {
+      // A record that cannot be READ is not "a record with no claims" — it is a hole in the
+      // reading, so it is enumerated as a parse error (NOT-EVALUATED) rather than skipped.
+      acc.parseErrors.push({ file, error: String(err && err.message ? err.message : err) });
+      continue;
+    }
     const fmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
     if (!fmMatch) continue; // not a goal record
     let fm;
@@ -199,11 +300,49 @@ export function findUnresolvedCriterionImports(goalsDir, { resolveBase = REPO_RO
     })),
   );
   return {
+    evaluated: acc.parseErrors.length === 0,
     scanned: acc.scanned,
     checked: acc.hits.length,
     skipped: acc.skipped,
     parseErrors: acc.parseErrors,
     unresolved: acc.hits.filter((h) => !fs.existsSync(h.resolved)),
+  };
+}
+
+/**
+ * The THIRD class (task gap-ac188-criterion-exec-paths-dead-and-carriers-frozen): EVERY executable
+ * path literal form — quoted, unquoted (`node x.ts`, `grep`/`test -e` arguments), and `root+"/…"`
+ * concatenation — each resolved against the repository root OR `packages/quay/src` (a criterion may
+ * name a module repo-relative, or the way a sibling module names it under `src`).
+ *
+ * `evaluated:false` when the goals dir cannot be read/what it contains cannot be parsed: "I could
+ * not look" must not be returned in the same shape as "looked, clean" (hard rule 3b). ⛔ The
+ * `unresolved` list being empty in a NOT-EVALUATED reading is not a pass — callers must read the
+ * flag.
+ */
+export function findUnresolvedExecutablePathLiterals(
+  goalsDir,
+  { resolveBases = [REPO_ROOT, path.join(REPO_ROOT, "packages/quay/src")] } = {},
+) {
+  const acc = collectCriterionClaims(goalsDir, (criterion) =>
+    executablePathLiteralsInCriterion(criterion).map((claim) => {
+      const candidates = resolveBases.map((base) => path.resolve(base, claim.token));
+      return {
+        token: claim.token,
+        form: claim.form,
+        line: claim.line,
+        excerpt: claim.excerpt,
+        resolved: candidates.find((c) => fs.existsSync(c)) ?? null,
+      };
+    }),
+  );
+  return {
+    evaluated: acc.parseErrors.length === 0,
+    scanned: acc.scanned,
+    checked: acc.hits.length,
+    skipped: acc.skipped,
+    parseErrors: acc.parseErrors,
+    unresolved: acc.hits.filter((h) => h.resolved === null),
   };
 }
 
@@ -334,6 +473,154 @@ test("a bare filename is not a repo-relative claim and is ignored", () => {
     assert.equal(r.checked, 0, "a bare quoted filename and an unquoted path word are not claims");
     assert.deepEqual(r.unresolved, []);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── third class: EVERY executable path literal form (AC-188) ─────────────────────────────────────
+
+test("every executable path literal in a live goal criterion resolves on disk", () => {
+  const r = findUnresolvedExecutablePathLiterals(GOALS_DIR);
+  assert.equal(
+    r.evaluated,
+    true,
+    `could not read goal record(s) under ${GOALS_DIR} (NOT-EVALUATED, not "clean"):\n${r.parseErrors
+      .map((e) => `${e.file}: ${e.error}`)
+      .join("\n")}`,
+  );
+  // A scanner that reached no criterion at all cannot red — say so instead of letting "checked
+  // nothing" look like "checked, clean" (hard rule 3b).
+  assert.ok(
+    r.checked > 0,
+    `no executable .ts path literal found under ${GOALS_DIR} — this check has nothing to judge, so ` +
+      `its green is NOT evidence. Re-scope the extractor if the literal shapes moved.`,
+  );
+  assert.deepEqual(
+    r.unresolved.map((u) => `${u.file}:${u.line} → ${u.token} [${u.form}]`),
+    [],
+    `goal criterion(s) name an executable .ts path that no longer exists — re-anchor the criterion ` +
+      `on the module's new carrier, the documented CLI surface, or the production surface; ⛔ do not ` +
+      `re-pin the old string (and ⛔ do not recreate a deleted forwarding shim):\n` +
+      r.unresolved.map((u) => `${u.file}:${u.line} → ${u.token} [${u.form}] :: ${u.excerpt}`).join("\n"),
+  );
+});
+
+test("all three literal forms are extracted: quoted / unquoted `node x.ts` / `root+\"/…\"`", () => {
+  const dir = mkGoalsDir();
+  try {
+    writeCriterionRecord(
+      dir,
+      "AC-forms",
+      [
+        'node -e \'const root=require("node:child_process").execFileSync("git",["rev-parse","--show-toplevel"]).toString().trim(); const p=root+"/packages/quay/src/__gone_concat__.ts"\'',
+        "node packages/quay/src/__gone_unquoted__.ts status",
+        'grep -q x "packages/quay/src/__gone_quoted__.ts"',
+      ].join("\n"),
+    );
+    const r = findUnresolvedExecutablePathLiterals(dir);
+    assert.equal(r.checked, 3, "each of the three literal forms must be checked exactly once");
+    assert.deepEqual(
+      r.unresolved.map((u) => `${u.token} [${u.form}]`).sort(),
+      [
+        "packages/quay/src/__gone_concat__.ts [root-concat]",
+        "packages/quay/src/__gone_quoted__.ts [quoted]",
+        "packages/quay/src/__gone_unquoted__.ts [unquoted]",
+      ],
+      "the failure must NAME each form — a spelling the extractor cannot see is a silent pass",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("comment lines are not executed claims (硬规则 2: positional judgment)", () => {
+  const dir = mkGoalsDir();
+  try {
+    writeCriterionRecord(
+      dir,
+      "AC-comments",
+      [
+        "# node packages/quay/src/__gone_comment__.ts (prose about a retired path)",
+        "// packages/quay/src/__gone_slash_comment__.ts",
+        "* packages/quay/src/__gone_star_comment__.ts",
+      ].join("\n"),
+    );
+    const r = findUnresolvedExecutablePathLiterals(dir);
+    assert.equal(r.checked, 0, "a commented-out or prose path is not an executable claim");
+    assert.deepEqual(r.unresolved, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("absence-shaped claims are not must-exist claims (the file is SUPPOSED to be gone)", () => {
+  const dir = mkGoalsDir();
+  try {
+    writeCriterionRecord(
+      dir,
+      "AC-absence-forms",
+      [
+        '[ ! -e "packages/quay/src/__absent_a__.ts" ] || exit 1',
+        '[ -e packages/quay/src/__absent_b__.ts ] && { echo "CAUSE=x — a new one would be a second canonical source" >&2; exit 1; }',
+        '! git cat-file -e "$landed:packages/quay/src/__absent_c__.ts" 2>/dev/null || exit 1',
+        'echo "PASS: packages/quay/src/__absent_d__.ts and packages/quay/src/__absent_e__.ts are both gone"',
+      ].join("\n"),
+    );
+    const r = findUnresolvedExecutablePathLiterals(dir);
+    assert.equal(r.checked, 0, "every absence idiom in the fixture must be recognised as a must-NOT-exist claim");
+    assert.deepEqual(r.unresolved, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  "negative control (QUAY_GOALS_ROOT): the executable-literal reading reds on a fixture and names it",
+  { skip: process.env.QUAY_GOALS_ROOT ? "child run: QUAY_GOALS_ROOT is set" : false },
+  () => {
+    const dir = mkGoalsDir();
+    try {
+      writeCriterionRecord(dir, "AC-fixture", "node packages/quay/src/__nope_nested__.ts");
+      const env = { ...process.env, QUAY_GOALS_ROOT: dir };
+      // A nested `node --test` inherits this from the parent test run; leaving it set makes the
+      // child attach to the parent's reporter instead of running.
+      delete env.NODE_TEST_CONTEXT;
+      const r = spawnSync(process.execPath, ["--test", THIS_TEST_FILE], { env, encoding: "utf8" });
+      const output = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+      assert.notEqual(r.status, 0, `the production reading must go red on the fixture, output:\n${output.slice(0, 4000)}`);
+      assert.match(output, /AC-fixture\.md:1 → packages\/quay\/src\/__nope_nested__\.ts/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("an unreadable goals dir reads NOT-EVALUATED, never 'clean'", () => {
+  const dir = mkGoalsDir();
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  // As root, chmod cannot make a directory unreadable; a regular file path is `ENOTDIR` for every
+  // uid, which is the same "this is not a readable goals directory" reading.
+  const unusable = isRoot ? path.join(dir, "not-a-directory") : dir;
+  if (isRoot) fs.writeFileSync(unusable, "");
+  else fs.chmodSync(unusable, 0o000);
+  try {
+    const r = findUnresolvedExecutablePathLiterals(unusable);
+    assert.equal(r.evaluated, false, "an unreadable goals dir must NOT report an evaluated reading");
+    assert.ok(r.parseErrors.length > 0, "the unreadable dir must be enumerated as a parse error");
+    if (!process.env.QUAY_GOALS_ROOT) {
+      const env = { ...process.env, QUAY_GOALS_ROOT: unusable };
+      delete env.NODE_TEST_CONTEXT;
+      const child = spawnSync(process.execPath, ["--test", THIS_TEST_FILE], { env, encoding: "utf8" });
+      const output = `${child.stdout ?? ""}${child.stderr ?? ""}`;
+      assert.notEqual(
+        child.status,
+        0,
+        `the production reading must NOT go green on an unreadable goals dir, output:\n${output.slice(0, 4000)}`,
+      );
+      assert.match(output, /NOT-EVALUATED/);
+    }
+  } finally {
+    if (!isRoot) fs.chmodSync(unusable, 0o755);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

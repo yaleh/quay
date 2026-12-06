@@ -14,6 +14,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "anchor-exit-state.json",
+      "kind": "state-json",
+      "owner": "unowned-yet",
+      "readers": "unaudited"
+    },
+    {
       "name": "anchor-takeover.json",
       "kind": "state-json",
       "owner": "unowned-yet",
@@ -116,43 +122,64 @@
       "name": "discovery-method-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/discovery-method-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/discovery-method-routine.ts",
+        "plugin/scripts/cross-project-dogfood-routine.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts"
+      ]
     },
     {
       "name": "open-semantic-discovery-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/open-semantic-discovery-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/open-semantic-discovery-routine.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts",
+        "docs/analysis/discovery-portfolio.mjs"
+      ]
     },
     {
       "name": "discovery-portfolio.jsonl",
       "kind": "jsonl-log",
       "owner": "docs/analysis/discovery-portfolio.mjs",
-      "readers": "unaudited"
+      "readers": [
+        "docs/analysis/discovery-portfolio.mjs",
+        "plugin/scripts/discovery-closed-loop-report.ts"
+      ]
     },
     {
       "name": "cross-project-dogfood-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/cross-project-dogfood-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/cross-project-dogfood-routine.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts",
+        "docs/analysis/discovery-portfolio.mjs"
+      ]
     },
     {
       "name": "cross-project-dogfood-model-budget.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/cross-project-dogfood-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/cross-project-dogfood-routine.ts"
+      ]
     },
     {
       "name": "open-semantic-discovery-model-budget.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/open-semantic-discovery-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/open-semantic-discovery-routine.ts"
+      ]
     },
     {
       "name": "discovery-method-model-budget.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/discovery-method-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/discovery-method-routine.ts"
+      ]
     },
     {
       "name": "dispatch-record.jsonl",
@@ -193,7 +220,7 @@
     {
       "name": "fan-in-push-lag.jsonl",
       "kind": "jsonl-log",
-      "owner": "unowned-yet",
+      "owner": "plugin/scripts/fan-in-push-lag-check.ts",
       "readers": "unaudited"
     },
     {
@@ -205,8 +232,11 @@
     {
       "name": "fan-in-step-trace.jsonl",
       "kind": "jsonl-log",
-      "owner": "unowned-yet",
-      "readers": "unaudited"
+      "owner": "plugin/scripts/worker-fan-in.ts",
+      "readers": [
+        "plugin/scripts/goal-driver.ts",
+        "plugin/scripts/instrument-decay-check.ts"
+      ]
     },
     {
       "name": "full-suite-state.json",
@@ -490,7 +520,13 @@
       "name": "routine-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/open-semantic-discovery-routine.ts",
+        "plugin/scripts/cross-project-dogfood-routine.ts",
+        "plugin/scripts/meta-driver.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts",
+        "docs/analysis/discovery-portfolio.mjs"
+      ]
     },
     {
       "name": "self-report-vocab-state.json",

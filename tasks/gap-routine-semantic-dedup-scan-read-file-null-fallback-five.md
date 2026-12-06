@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-read-file-null-fallback-five
 title: "semantic-dedup-scan: Five byte-identical
   `try{readFileSync(p,'utf8')}catch{null}` bodies; three of those files already
   import gate-script-base.ts whose readFileSafe:394 returns '' "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -71,18 +71,37 @@ extract
 **判据（可复算）**：对 `plugin/scripts/**` + `packages/**`（排除 node_modules/vendor/dist/archive）做**整函数体形状**
 匹配——`try { return fs.readFileSync(<单个标识符>, "utf8") } catch { return null }`（catch 体只有 `return null`）：
 - 修复前：**6** 处
-- 修复后：**2** 处 —— 新增的共享正本 `gate-script-base.ts:420` + 上条说明的内核强制拷贝 `proc-identity.ts:58`
+- 修复后：**2** 处 —— 新增的共享正本 `gate-script-base.ts:437` + 上条说明的内核强制拷贝 `proc-identity.ts:57`
 
 **ADR-007 暗轴记录**
-- L_G archguard: entitySccCount=0 directoryCycleCount=0 scopes=6 evaluated=true（`archguard-runner.ts --root .` exit 0）
+- L_G archguard: entitySccCount=0 directoryCycleCount=0 scopes=6 evaluated=true（`archguard-runner.ts --root .` exit 0；`.archguard/metrics-history.jsonl` 末条 2026-12-04T02:09:22Z / commitSha 2ef85bc / evaluated=true。⛔ 本轮未重跑：本机 PATH 上没有 archguard CLI，runner 会 fail-closed，故保留上一条**已 evaluated 的真实读数**而不伪造新读数）
 - L_D（重复面，即本条 finding 的轴）：同一 null 契约 reader 由 6 份归一为 1 份正本 + 1 份内核强制拷贝
+
+## Evidence（2026-12-07 本轮复核，读数逐条实跑）
+
+- **形状扫描（判据）**：`plugin/scripts/**` + `packages/**`（排除 node_modules/vendor/dist/archive），整函数体匹配
+  `try { return fs.readFileSync(<ident>, "utf8") } catch { return null }`。
+  - 修复前（主检出，代码与 develop 同版）：**6** 个唯一站点 —— `checker-mutation-check.ts:194`、`effective-capacity-probe.ts:243`、
+    `server-restart-inflight-verify.ts:151`、`verify-plugin-channel-assertions.ts:118`、`send-to-session.ts:152`（内联 `readFile` 默认值）、
+    `proc-identity.ts:51`。
+  - 修复后（worktree）：**2** —— `gate-script-base.ts:437`（新增共享正本）+ `proc-identity.ts:57`（内核边界强制保留，已写明理由）。
+- **scoped gate**：`bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-read-file-null-fallback-five --allow-thin`
+  → **exit 0**，`tests 296 / pass 296 / fail 0`；其中 `import-graph-check` **PASS — valueSccs=0 typeSccs=0 reverseEdges=0**（同一份 scoped 门输出内实测）。
+- **前置与上一轮红**：本轮第一次跑该门 exit=3 且 **0 tests 跑**，原因是 `PREBUILT_DIST_STALE`（dist 早于 `.ts` 源）。
+  在 worktree 内按脚本自报重建（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`）后重跑得上述绿读数；
+  `dist/` 为 gitignored 产物，不进本任务 diff。上一轮 Blocker 里的 `packages/quay/test/npm-pack-e2e.test.mjs` 红**本轮未复现**。
+- **`tsc --noEmit`**：worktree 内 exit 0。⛔ 其 `include` 只覆盖 `packages/**/src|bin`，**结构上不覆盖 `plugin/scripts/**`**
+  （同一事实已记录于 `goal-driver.ts:1061`）⇒ 对 6 个机制层文件它不是证据；机制层证据是上面的 scoped gate。
+- **anti-drift**：`anti-drift-touches-check.ts --task … --worktree … --merge-target develop` → `7 actual file(s), all within declared Touches`，exit 0。
+- **上一轮 Blocker 的处置**：其 `- 未落地原因：step=scoped-gate` 的根因即上述 `PREBUILT_DIST_STALE`（0 tests 跑，不是判据红）；
+  该记录随本轮绿读数失效，已从任务体移出（历史在 git 里可查）。
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `read-file-null-fallback-five`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1796348300198`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [x] 上面的判据实跑通过 —— 形状扫描计数 6 → 2（另 1 处为内核边界强制保留，已写明）；`tsc --noEmit` exit 0；受影响测试 202 + 49 全绿；`import-graph-check.ts` PASS（valueSccs=0 typeSccs=0 reverseEdges=0）
+- [x] 上面的判据实跑通过 —— 形状扫描计数 **6 → 2**（2 = 1 份共享正本 + 1 份内核边界强制保留，已写明）；worktree `tsc --noEmit` exit 0（仅覆盖 `packages/**`，机制层见 scoped gate）；scoped gate **296/296 全绿**；`import-graph-check.ts` PASS（valueSccs=0 typeSccs=0 reverseEdges=0）
 - [x] ⛔ 探针只立案不执行：本任务的复核与修复由派发链（worker）执行，例程未代跑
 
 ## Touches

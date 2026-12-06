@@ -97,6 +97,30 @@ test("goal_write → goal_get → goal_list through Core MCP (AC1)", async () =>
   assert.ok(ids.includes("AC-901"), `goal_list includes AC-901 (got: ${ids.join(", ")})`);
 });
 
+// ── tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline AC1(d) ─────────────────────────
+// The record's own `timeoutMs` must survive BOTH MCP faces. The failure this pins is silent by
+// construction: zod strips input keys that are not declared in a tool's `inputSchema`, so a field
+// declared on only one face (or on none) is DROPPED between the caller and the store — the write
+// still succeeds, and the record simply has no deadline. That is why the assertion reads the field
+// back off the record (goal_get), ⛔ not merely "goal_write returned no error".
+test("goal_write carries timeoutMs through the Core aggregator into the record (AC1d)", async () => {
+  await seedGoalPair();
+  const written = await core.callTool({ name: "goal_write", arguments: { id: "AC-901", timeoutMs: 180000 } });
+  assert.ok(!written.isError, `goal_write with timeoutMs must succeed (got ${JSON.stringify(written.content)})`);
+  assert.equal(written.structuredContent.goal.timeoutMs, 180000, "the write's own return value must carry the deadline, not read as absent");
+
+  const got = await core.callTool({ name: "goal_get", arguments: { id: "AC-901" } });
+  assert.ok(!got.isError, "goal_get AC-901 succeeds");
+  assert.equal(got.structuredContent.goal.timeoutMs, 180000, "the deadline must be PERSISTED, not just echoed by the write");
+
+  // Fail-closed: a non-positive / non-integer deadline is REFUSED at the schema, so a `0` can never
+  // reach the store and be read by the runner as "no deadline" (硬规则 3b).
+  const bad = await core.callTool({ name: "goal_write", arguments: { id: "AC-901", timeoutMs: 0 } }).catch((e) => ({ isError: true, thrown: String(e) }));
+  assert.equal(bad.isError, true, `timeoutMs: 0 must not be accepted as a working deadline (got ${JSON.stringify(bad)})`);
+  const after = await core.callTool({ name: "goal_get", arguments: { id: "AC-901" } });
+  assert.equal(after.structuredContent.goal.timeoutMs, 180000, "the refused write must leave the stored deadline untouched");
+});
+
 test("goal_gate runs the record's criterion and returns a verdict (AC1)", async () => {
   await seedGoalPair();
   const r = await core.callTool({ name: "goal_gate", arguments: { id: "AC-901" } });

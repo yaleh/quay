@@ -940,6 +940,10 @@ export function registerGoalHandlers(
         superseded_by: z.array(z.string()).optional(),
         body: z.string().optional(),
         disposeOld: z.object({ id: z.string(), to: z.enum(["achieved", "superseded"]) }).optional(),
+        // The record's OWN acceptance deadline (ms) — the top rung of `resolveAcceptanceTimeout`.
+        // Declared here because zod STRIPS unknown keys: without it the field would be dropped on the
+        // aggregator and never reach the provider, silently (tasks/gap-ac908-…).
+        timeoutMs: z.number().int().positive().optional(),
       },
     },
     async ({ provider, id, ...patch }) => {

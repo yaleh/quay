@@ -99,6 +99,8 @@ an autonomous loop under `experiments/`. Both layers coexist — the `packages/`
   glob、三条泳道（main/serial/lowconc）、并发推导与预算、`--for-task` scoped 静态检查分层、
   `--test-concurrency=` 的 `=` 写法、`QUAY_TEST_LIVE_GITHUB`、`@test-group`/`@static-tier` 标注，
   **全部读脚本，不要在此处复制一份**（本节曾复制 144 行，占本文件 49%，正是漂移之源）。
+- **build/test 边界**：完整 build 只作为**真实 build 步骤**运行并产出产物；**不得在 fan-in、CI 或任何自动测试内跑 build 验证**（嵌套 build 同禁）。`scripts/test.sh` **只消费**预构建的 `dist`，缺产物时以 `PREBUILT_DIST_MISSING`（exit 3）失败。
+  正本：`tasks/gap-default-suite-excludes-real-builds.md`、`tasks/gap-build-stage-memory-scope-contract.md`。
 - **Web UI**：`node --experimental-strip-types packages/quay/bin/quay.ts serve --host <ip> --port <p>`
   - **开发模式**：`node --watch --experimental-strip-types packages/quay/bin/quay.ts serve --host <ip> --port <p>`
     —— Node ≥18 `--watch` 对 import 模块变更自动重启进程（改 `packages/quay/src` 立即生效），
@@ -107,10 +109,10 @@ an autonomous loop under `experiments/`. Both layers coexist — the `packages/`
   `makeWorkspace()`）——**裸 tasks 目录不是合法 workspace**，config 是 provider map 不是扁平路径；
   ②**覆盖率不是目标**：从未被测量、可被刷（本仓库自带 `gate-gameability.test.mjs`）、
   且要紧的分支密集决策函数都已有直接 `import` 单测——**若要看覆盖率，它是参考不是指标**。
-- **`scripts/test.sh` 覆盖不到的**（正本 `.github/workflows/ci.yml`）：`dist-verify-node-floor`
-  （真 npm-pack 产物在 Node 底线上跑）、以及里程碑节奏的浏览器/agent e2e
+- **`scripts/test.sh` 覆盖不到的**（正本 `.github/workflows/ci.yml`）：里程碑节奏的浏览器/agent e2e
   （`adr/ADR-010-scheduled-milestone-e2e-incl-browser-tests.md`，status: proposed）。
-  **一次绿的 `scripts/test.sh` 不是这两类的证据。**
+  **一次绿的 `scripts/test.sh` 不是它的证据。** Node 20 底线验证属于真实 release/build 流程或人工审计，
+  不再是 CI 的独立验证 job（`dist-verify-node-floor` 已退役）。
 - **driver 进程管理**（`quay driver <start|stop|drain|status|restart> --kind <promotion|worker>`——
   **`liveness` 只有直调 `plugin/scripts/driver-runtime.ts` 才有**，`quay driver`（`cli/driver.ts:27`
   `VERBS`）未收录，2026-08-24 outer 核实的一个 CLI 表层缺口；正本仍是 kernel `--help`，**不要在此处复制参数表**）：
@@ -152,7 +154,7 @@ Key cross-cutting facts (require reading several files to see):
   **🔴 在飞任务数的读法（2026-08-16 更正，原写作「唯一正确读法」而它在两个方向上都高估）**：`git worktree list | grep -c quay-worktrees` **①把非任务 worktree（`verify-round-<ts>-<hash>`）也数进去**（实测裸 `grep -c` 得 4 而真实任务 worktree = 3；`slot-refill` 自己是过滤掉它的）**②把死任务算成产能**（worktree 存在 ≠ 有人在干活）。
   **⇒ 它测的是【占着锁的 worktree 数】，这个量本身是对的、且判「该不该再派」时正是要它。⛔ 但不要用它回答「有几个任务在干活」——那要配一个活性直接量**（worktree 末次提交时刻 / 该路径下活进程数）。**⊢ 同硬规则 4b：worktree 数是代理量，`git log` 时刻与活进程是直接量。**
 - **`prepare-milestone.js` worktree-isolation 支持（已随 ADR-022 退役）→ `orchestration/archive/AC58-retired-clauses.md#R20`**（文件已删，机制细节与理由档案见归档）
-- **暂停/恢复（driver control-state）**：晋升/执行暂停已迁 driver control-state（`.quay/worker-control.json` / `.quay/promotion-control.json`, `driver-shared.ts` `isHalted`；旧 `.halt` 哨兵的 promotion/execution 角色已退役 2026-08-29, `gap-retire-halt-file-driver-based`——**manager 层跨项目 `.halt` 停泊态观察仍活**，归 `manager-tick-readings.ts`）。**编辑时仍遵循 DIR-027 人导卫生：在私有 worktree off `master` 工作，clean window 快进——不 race the loop on `master`。** `quay driver resume` 前跑 `experiments/quay-perpetual-stream/scripts/restart-readiness-check.sh`（manual，非 CI/loop-wired）——git 树安全 go/no-go（clean tree / 无 mid-flight merge / master 无 stray worktree）。
+- **暂停/恢复（driver control-state）**：晋升/执行暂停已迁 driver control-state（`.quay/worker-control.json` / `.quay/promotion-control.json`, `driver-shared.ts` `isHalted`；旧 `.halt` 哨兵的 promotion/execution 角色已退役 2026-08-29, `gap-retire-halt-file-driver-based`——**manager 层跨项目 `.halt` 停泊态观察仍活**，归 `manager-tick-readings.ts`）。**driver `start` / `resume` / `restart` 共用 `driver-runtime.ts` 的快速激活安全检查**（主检出、无 tracked 修改、无进行中 merge/冲突；忽略 untracked evidence/runtime scratch；不跑全量 suite 或 load-bearing gate）。halt 原因专属的恢复诊断由操作者按本次情况另行选择，不能扩大为通用健康 blocker。`experiments/quay-perpetual-stream/scripts/restart-readiness-check.sh` 保留为**可选 exp5 长周期交接审计**（含全量 suite），不是通用 driver 生命周期 gate。编辑仍遵循 DIR-027 人导卫生：在私有 worktree off `master` 工作，clean window 快进——不 race the loop on `master`。
 - **Directives are TASK-CANONICAL** (DIR-028 / "Plan A", the single-source-of-truth principle): a directive is a `label:directive` quay task (`tasks/DIR-NNN.md`) and nothing else — there is no `directives/*.md` file, no projection, no anti-drift check (all retired). Create/steer via the `quay-directive` skill. Milestone candidates are `label:milestone-candidate` tasks; `backlog.md`/`dashboard.md` are **generated views** of the task store, not hand-edited sources.
 - Recurring design principle enforced across this repo (see `docs/proposals/exp5-crystallization-strategy.md`): **single source of truth + executable invariants over prose.** When you find content living in two places (a file + a task copy; a charter copying a task's AC/DoD; a status in a field AND a body line), that is drift — fix the SOURCE (usually a doc/skill/template that generated it), not just the artifact.
 - **单任务派发记录接口 = `plugin/scripts/dispatch-record.ts --add --task-id <id> --reason "<一句为什么选它>"`**（fail-closed：理由<8 非空白字符 exit 1 不写不派；指纹自动 `git hash-object`，算不出写 null 由 `dispatch-record-fingerprint-reason-check` 报红；正本 `fast-mode-tick-core.md` A16b）。**派发(机械)=内层（`fast-mode-tick-core.md:83`）——外层/非-inner 不手搓 Python 写 `orchestration/dispatch-record.jsonl`**（2026-08-20 外层 B9 手搓三键 `{ts,taskId,reason}` 漏指纹，已删；inner A16b 已记同一次派发，勿扩豁免名单）。同款先例：manager 语义派发 `semantic-face-dispatch-record.ts --add --kind <八类> --reason "..."`（`manager-tick-core.md` C30/AC145）。

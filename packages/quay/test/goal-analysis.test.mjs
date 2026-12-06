@@ -27,6 +27,9 @@ import {
   GOAL_NEXT_OWNERS,
   GOAL_NEXT_ACTION_KINDS,
   GOAL_NEXT_PRIORITY,
+  GOAL_DISPATCH_STATES,
+  dispatchReadingOf,
+  withDispatchReading,
 } from "../src/core/goal-analysis.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -314,6 +317,27 @@ function runGoalNext(root, args = []) {
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
+/** AC-948's contract on the read surface: the PROJECTION fields are the fact's row byte for byte (the
+ *  CLI still must not re-compute the projection), while `dispatch` is the read-time control-plane
+ *  reading ⛔ NOT part of the carrier round-trip. Splitting the two is the point: a stale `running`
+ *  written into the carrier must never satisfy this helper's dispatch assertions. */
+function assertProjectionFields(parsed, rows) {
+  assert.ok(Array.isArray(parsed), "stdout is a JSON ARRAY (AC-935's criterion parses it as one)");
+  assert.equal(parsed.length, rows.length, "one row per projected goal");
+  for (let i = 0; i < rows.length; i++) {
+    const { dispatch, ...projection } = parsed[i];
+    assert.deepEqual(projection, rows[i], "the projection fields are the fact's row, byte for byte (no re-computation)");
+    assert.ok(dispatch && typeof dispatch === "object", "every row carries a dispatch reading (AC-948)");
+    assert.ok(GOAL_DISPATCH_STATES.includes(dispatch.state), `dispatch.state ${JSON.stringify(dispatch.state)} is one of the three states`);
+    assert.equal(typeof dispatch.reason, "string", "the dispatch reading names its source");
+  }
+}
+
+/** Write the worker control plane the way the drivers do (only the keys `goal next` reads matter). */
+function writeWorkerControl(root, state) {
+  fs.writeFileSync(path.join(root, ".quay", "worker-control.json"), JSON.stringify(state), "utf8");
+}
+
 const ACTIVE_GOALS = [
   { id: "GOAL-001", status: "active", kind: "goal" },
   { id: "AC-001", status: "active", kind: "criterion", goal: "GOAL-001" },
@@ -331,8 +355,11 @@ test("AC4: a complete fact exits 0 and prints exactly its rows array", () => {
   const r = runGoalNext(root, ["--json"]);
   assert.equal(r.status, 0, `exit 0 (stderr: ${r.stderr.slice(0, 400)})`);
   const parsed = JSON.parse(r.stdout);
-  assert.ok(Array.isArray(parsed), "stdout is a JSON ARRAY (AC-935's criterion parses it as one)");
-  assert.deepEqual(parsed, rows, "the CLI output is the fact's rows, byte for byte (no re-computation)");
+  // NEW CONTRACT (AC-948, not a regression): the projection fields are still the fact's rows byte for
+  // byte, but every row now ALSO carries `dispatch` — the control-plane reading taken at READ time.
+  // This workspace has no `.quay/worker-control.json`, so the documented default applies ⇒ running.
+  assertProjectionFields(parsed, rows);
+  for (const row of parsed) assert.equal(row.dispatch.state, "running", "absent control file ⇒ documented halted=false ⇒ running");
   assert.match(r.stderr, /projection from round 7/, "provenance goes to stderr, never into the array");
 });
 
@@ -407,8 +434,125 @@ test("AC4: --round-log overrides the carrier path (and a stopped-mid-round recor
 
   const r = runGoalNext(root, ["--json", "--round-log", alt]);
   assert.equal(r.status, 0, `exit 0 (stderr: ${r.stderr.slice(0, 400)})`);
-  assert.deepEqual(JSON.parse(r.stdout), rows);
+  assertProjectionFields(JSON.parse(r.stdout), rows);
   assert.match(r.stderr, /projection from round 2/, "the provenance names the round that DID produce it");
+});
+
+// ── DISPATCH — the three-state worker-control reading (tasks/gap-goal-next-dispatch-three-state-reading, AC-948)
+//
+// THE DEFECT. A drained worker driver (`worker-control.json` halted:true) coexisted with a `goal next`
+// projection that presented the loop as self-driving. The projection is a ROUND SNAPSHOT; the control
+// plane is the direct quantity, so the reading must be taken at READ time — the freshness test below
+// is the negative control that makes "pass the carrier value through" fail.
+//
+// ⛔ THREE STATES, NEVER A BOOLEAN: "could not read the control plane" (not-evaluated) must not wear
+// the shape of "read it, open" (running) NOR of "deliberately stopped" (halted).
+
+test("AC-948: dispatchReadingOf maps the control-plane read onto the three enumerated states", () => {
+  assert.equal(dispatchReadingOf({ halted: true }).state, "halted", "halted:true ⇒ halted");
+  assert.equal(dispatchReadingOf({ halted: false }).state, "running", "halted:false ⇒ running");
+  assert.equal(dispatchReadingOf({ halted: false, present: false }).state, "running", "absent file ⇒ documented default (running)");
+  assert.match(dispatchReadingOf({ halted: false, present: false }).reason, /no worker-control\.json/, "…and the reason names the absence");
+  assert.equal(dispatchReadingOf(null).state, "not-evaluated", "no reading ⇒ not-evaluated, ⛔ never running");
+  assert.equal(dispatchReadingOf(null, "unparseable control state").state, "not-evaluated", "a read problem ⇒ not-evaluated");
+  assert.equal(dispatchReadingOf({ halted: true }, "EACCES").state, "not-evaluated", "a problem WINS over a fail-closed halted:true — the instrument failure stays visible");
+  // The three values are pairwise distinguishable (hard rule 3b).
+  assert.equal(new Set([dispatchReadingOf({ halted: true }).state, dispatchReadingOf({ halted: false }).state, dispatchReadingOf(null).state]).size, 3);
+  assert.ok(GOAL_DISPATCH_STATES.length === 3 && GOAL_DISPATCH_STATES.includes("not-evaluated"));
+});
+
+test("AC-948: withDispatchReading attaches the SAME reading to every row, and a MISSING reading defaults to not-evaluated", () => {
+  const rows = [{ goal: "GOAL-001", ac: "AC-001" }, { goal: "GOAL-002", ac: "AC-002" }];
+  const halted = withDispatchReading(rows, { state: "halted", reason: "fixture" });
+  assert.deepEqual(halted.map((r) => r.dispatch.state), ["halted", "halted"]);
+  assert.equal(halted[0].dispatch.reason, "fixture");
+  assert.equal(rows[0].dispatch, undefined, "the input rows are untouched");
+
+  // ⛔ THE DEFAULT IS not-evaluated, NOT running: an unattached reading is not evidence dispatch is open.
+  for (const missing of [null, undefined, { state: "bogus", reason: "x" }]) {
+    const got = withDispatchReading(rows, missing);
+    assert.deepEqual(got.map((r) => r.dispatch.state), ["not-evaluated", "not-evaluated"], `missing reading ${JSON.stringify(missing)} ⇒ not-evaluated`);
+  }
+  // A stale `dispatch` smuggled onto a row is OVERWRITTEN by the reading of record.
+  const stale = withDispatchReading([{ goal: "GOAL-001", dispatch: { state: "running", reason: "stale carrier" } }], { state: "halted", reason: "live" });
+  assert.equal(stale[0].dispatch.state, "halted", "the read-time reading wins over a carrier value");
+});
+
+test("AC-948: the control plane is read at READ time — halted / running / absent / unparseable are four separable readings", () => {
+  const projection = () => goalNextProjection([goalRec("GOAL-001"), acRec("AC-001", "GOAL-001")], [gap("GOAL-001", "AC-001", "gap", 0)], []);
+
+  const read = (tag, controlFile) => {
+    const { root } = seedWorkspace(tag, { goals: ACTIVE_GOALS });
+    writeRoundFact(root, { rows: projection() });
+    if (controlFile !== undefined) fs.writeFileSync(path.join(root, ".quay", "worker-control.json"), controlFile, "utf8");
+    const r = runGoalNext(root, ["--json"]);
+    assert.equal(r.status, 0, `${tag}: exit 0 (stderr: ${r.stderr.slice(0, 400)})`);
+    const parsed = JSON.parse(r.stdout);
+    assertProjectionFields(parsed, projection());
+    return parsed[0].dispatch;
+  };
+
+  const halted = read("dispatch-halted", JSON.stringify({ halted: true, halted_by: "fixture-drain" }));
+  const running = read("dispatch-running", JSON.stringify({ halted: false }));
+  const absent = read("dispatch-absent", undefined);
+  const unparseable = read("dispatch-unparseable", "{not json at all");
+
+  assert.equal(halted.state, "halted");
+  assert.equal(running.state, "running");
+  assert.equal(absent.state, "running");
+  assert.match(absent.reason, /no worker-control\.json/, "absent file names itself — 'never written' is distinguishable from 'written halted=false'");
+  assert.equal(unparseable.state, "not-evaluated", "an unreadable control plane ⇒ not-evaluated, ⛔ never running and ⛔ never halted");
+  // All four readings are pairwise distinguishable where it matters: not-evaluated ≠ halted ≠ running.
+  assert.equal(new Set([halted.state, running.state, absent.state, unparseable.state]).size, 3);
+  assert.notEqual(unparseable.reason, halted.reason, "absent/failed readings never share the halted reason");
+});
+
+test("AC-948 negative control (freshness): a carrier row that says dispatch running is OVERRIDDEN by a post-hoc drain", () => {
+  const { root } = seedWorkspace("dispatch-fresh", { goals: ACTIVE_GOALS });
+  // The round was written while the dispatch plane was OPEN — the exact defect shape: a stale `running`
+  // riding in the carrier. If the CLI ever passes the carrier sub-object through, this test goes red.
+  const rows = goalNextProjection([goalRec("GOAL-001"), acRec("AC-001", "GOAL-001")], [gap("GOAL-001", "AC-001", "gap", 0)], [])
+    .map((row) => ({ ...row, dispatch: { state: "running", reason: "stale carrier value (pre-drain round)" } }));
+  writeRoundFact(root, { rows });
+  // …and THEN the plane is drained.
+  writeWorkerControl(root, { halted: true, halted_by: "quay-driver-drain", halted_at: "2026-12-04T19:04:02.138Z" });
+
+  const r = runGoalNext(root, ["--json"]);
+  assert.equal(r.status, 0, `exit 0 (stderr: ${r.stderr.slice(0, 400)})`);
+  const parsed = JSON.parse(r.stdout);
+  assert.equal(parsed.length, rows.length);
+  for (const row of parsed) {
+    assert.equal(row.dispatch.state, "halted", "the READ-TIME control plane decides, not the round fact");
+    assert.notEqual(row.dispatch.reason, "stale carrier value (pre-drain round)");
+  }
+});
+
+test("AC-948 AC5: text mode prints dispatch=<state> per row and agrees with --json (NOT-EVALUATED spelled out)", () => {
+  const rows = goalNextProjection([goalRec("GOAL-001"), acRec("AC-001", "GOAL-001")], [gap("GOAL-001", "AC-001", "gap", 0)], []);
+
+  const haltedWs = seedWorkspace("dispatch-text-halted", { goals: ACTIVE_GOALS });
+  writeRoundFact(haltedWs.root, { rows });
+  writeWorkerControl(haltedWs.root, { halted: true });
+  const j = runGoalNext(haltedWs.root, ["--json"]);
+  const t = runGoalNext(haltedWs.root);
+  assert.equal(j.status, 0, `json exit 0 (stderr: ${j.stderr.slice(0, 400)})`);
+  assert.equal(t.status, 0, `text exit 0 (stderr: ${t.stderr.slice(0, 400)})`);
+  const jsonStates = JSON.parse(j.stdout).map((r) => r.dispatch.state);
+  const textStates = t.stdout.split("\n").filter((l) => l.trim() !== "" && !l.startsWith("(")).map((l) => {
+    const m = l.match(/(?:^|\t)dispatch=([^\t]+)/);
+    assert.ok(m, `text row carries dispatch=<state>: ${l}`);
+    return m[1];
+  });
+  assert.deepEqual(textStates, jsonStates, "text and --json report the same per-row state");
+  assert.deepEqual(jsonStates, ["halted"]);
+
+  const badWs = seedWorkspace("dispatch-text-bad", { goals: ACTIVE_GOALS });
+  writeRoundFact(badWs.root, { rows });
+  fs.writeFileSync(path.join(badWs.root, ".quay", "worker-control.json"), "{not json", "utf8");
+  const t2 = runGoalNext(badWs.root);
+  assert.equal(t2.status, 0, `text exit 0 (stderr: ${t2.stderr.slice(0, 400)})`);
+  assert.match(t2.stdout, /dispatch=NOT-EVALUATED/, "an unreadable control plane prints the spelled-out NOT-EVALUATED, ⛔ never running");
+  assert.doesNotMatch(t2.stdout, /dispatch=running/);
 });
 
 // ── PERSISTENCE — how long has this row looked the same? ────────────────────────────────────────
