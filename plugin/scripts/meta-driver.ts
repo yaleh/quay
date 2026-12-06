@@ -278,6 +278,17 @@ export interface InertCheckersReading {
 /** 一轮的完整读数（喂给语义半的输入，也是载体里那条记录的值面）。 */
 export interface MetaRoundReadings {
   goals: Array<{ id: string; title: string | null; status: string }>;
+  /** 【裁定等待读数】`status: draft` 的 GOAL 人群 + 每条的等待时长（gap-meta-collectreadings）。
+   *
+   *  为什么 `goals` 不够：上面那支只投影 `status === "active"`，而决策通道写下的**升级目标本身**
+   *  就是 draft GOAL（`routeDecisions` 出生即 draft，人裁定才 active）⇒ 此前「本轮提出过一次升级」
+   *  这件事对它自己完全不可见：同一轮只能再产一次同样的建议（实测连续 22 轮），也**无法**区分
+   *  「升级已提出、正在等人」与「从未升级过」——两件事在旧读数上同形（硬规则 3b）。
+   *
+   *  ⛔ 每行的 `ageDays` **不进** `readingsDigest`（见 `readingsDigestPartsForDraftGoals`）：它每天
+   *  都在变，进摘要会让变化检测闸恒不相等；进摘要的只有 **id 集**（升级出现/消失才是结论变更）。
+   *  age 仍然落在读数与轮记录里 ⇒ 「等了多久」是可读的，只是不拿它当唤醒信号。 */
+  draftGoals: DraftGoalReading[];
   criteria: CriterionReading[];
   divergences: Divergence[];
   /** 机制生态：每个 driver kind 在不在跑、载体多久没动。 */
@@ -1564,6 +1575,109 @@ export async function collectActionRecordFailures(
   });
 }
 
+// ── 裁定等待读数（gap-meta-collectreadings）───────────────────────────────────────────────────────
+//
+// 决策通道（`routeDecisions`）的升级目标**本身**就是一条 `status: draft` 的 GOAL 记录，而 collectReadings
+// 上面的 `goals` 只投影 `status === "active"` ⇒ 它自己写下的升级记录此后每轮都不可见。可观测后果是
+// 实测的 22 轮逐字相同的建议：机制能重复提意见，却不能报出「这件事已经挂在我面前 N 天了」。
+//
+// ⛔ 不新增第二个 store 读：draft 人群从**同一次** `listGoalRecords` 的记录里筛（硬规则 5b 的反面：
+//   同一个量两处各读一次，反而会拼出一个不存在的状态组合）。
+// ⛔ 不用 `updatedAt`（= 文件 mtime）当 age：本仓库的 goal store 自己写着「mtime 是被测对象产出的量，
+//   不是测量」（goal-store.ts I3 / 硬规则 4b），且实测一次 checkout 会把 53 个 goals/*.md 的 mtime
+//   全部重置成同一秒 ⇒ 「等了 20 天」会读成 0。age 取自**外部可核**的量：该记录**首次进入 git** 的
+//   提交时刻（`--diff-filter=A`，同 `defect-latency-pair.buildFilingIndex` 的手法）。
+
+/** `ageDays` 的取值依据。⛔ 三态，不是布尔：让「量自立案提交」「量自文件 mtime（弱基准）」
+ *  「量不出」在读数上可区分（硬规则 3b）——否则一个 0 天既可能是「刚刚升级」，也可能是
+ *  「新 checkout 把 mtime 归零」，而这两件事的处置完全相反。 */
+export type DraftGoalAgeBasis = "git-first-add" | "file-mtime" | "unmeasured";
+
+/** 一条 draft GOAL 的裁定等待读数。 */
+export interface DraftGoalReading {
+  id: string;
+  title: string | null;
+  /** 恒为 `"draft"`：本维度的取值范围就是这一个（仍显式带着，让每行自解释、⛔ 不靠数组名推断）。 */
+  status: "draft";
+  /** 该 draft 已等待裁定的天数。`ageBasis === "unmeasured"` ⇒ `null`（⛔ 不报 0：那是「刚刚升级」的取值，
+   *  与「没量成」同形正是硬规则 3b 禁的伪装）。时钟回拨（提交时刻晚于本机 now）按 0 截断。 */
+  ageDays: number | null;
+  ageBasis: DraftGoalAgeBasis;
+}
+
+const DAY_MS = 86_400_000;
+
+/** draft GOAL 的记录投影（排序保证确定性）。谓词与 `goals` 那支同形：`id` 前缀 + 状态**按字符串**比较
+ *  ——⛔ 不用 `===` 直接比原值，`status` 不是字符串时两种写法会给出不同人群。 */
+export function selectDraftGoals(records: Array<Record<string, unknown>>): Array<{ id: string; title: string | null }> {
+  return records
+    .filter((r) => String(r.id ?? "").startsWith("GOAL-") && String(r.status ?? "") === "draft")
+    .map((r) => ({ id: String(r.id), title: r.title == null ? null : String(r.title) }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** `goals/*.md` 每一份的**首次加入**提交时刻（epoch 秒）。读不出 ⇒ `null`（未评估），
+ *  ⛔ 不返回空表——空表与「一个 draft 都没有历史」同形，正是本读数要消除的那种伪装。
+ *  一次 `git log` 取全量（实测 0.18s / 807 行），⛔ 不按 draft 逐条 spawn。 */
+export function readGoalFirstAddSecs(root: string): Map<string, number> | null {
+  const r = spawnSync(
+    // `core.quotePath=false`：非 ASCII 文件名（本仓库 goals/ 全中文 slug）默认会被 git 加引号并转义，
+    // 那样 `goals/<id>` 前缀就取不出来。
+    "git", ["-C", root, "-c", "core.quotePath=false", "log", "--diff-filter=A", "--format=%ct", "--name-only", "--", "goals/"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  if (r.error || r.status !== 0 || typeof r.stdout !== "string") return null;
+  const map = new Map<string, number>();
+  let secs: number | null = null;
+  for (const raw of r.stdout.split("\n")) {
+    const line = raw.trim();
+    if (line === "") continue;
+    if (/^\d+$/.test(line)) { secs = Number(line); continue; }
+    if (secs === null) continue;
+    const m = /^goals\/(GOAL-\d+)(?:-|\.md$)/.exec(line);
+    if (!m) continue;
+    // git log 默认**倒序**（新→旧）⇒ 后出现的才是更早的那次「首次加入」。
+    map.set(m[1], secs);
+  }
+  return map;
+}
+
+/** 一个 GOAL 记录文件在**工作树**里的 mtime（毫秒）。读不到 ⇒ `null`。
+ *  命名规则与 store 一致（`fileNameForId`：`<id>.md` 或 `<id>-*.md`）。 */
+export function goalFileMtimeMs(root: string, id: string): number | null {
+  const dir = path.join(root, "goals");
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return null; }
+  const name = names.find((f) => f.endsWith(".md") && (f === `${id}.md` || f.startsWith(`${id}-`)));
+  if (name === undefined) return null;
+  try { return fs.statSync(path.join(dir, name)).mtimeMs; } catch { return null; }
+}
+
+function ageDaysFrom(nowMs: number, atMs: number | null): number | null {
+  if (atMs === null || !Number.isFinite(atMs)) return null;
+  return Math.max(0, (nowMs - atMs) / DAY_MS);
+}
+
+/** 把 draft 人群 + 各自的时间证据拼成读数。可分两步测（人群 = `selectDraftGoals`，年龄 = 这里），
+ *  `firstAddSecs`/`mtimeMsOf` 显式注入 ⇒ 单测不需要真 git、也不需要真 clock。 */
+export function deriveDraftGoals(
+  records: Array<Record<string, unknown>>,
+  opts: { root: string; nowMs: number; firstAddSecs: Map<string, number> | null; mtimeMsOf?: (id: string) => number | null },
+): DraftGoalReading[] {
+  const mtimeOf = opts.mtimeMsOf ?? ((id: string) => goalFileMtimeMs(opts.root, id));
+  return selectDraftGoals(records).map((g) => {
+    const fromGit = opts.firstAddSecs instanceof Map ? opts.firstAddSecs.get(g.id) : undefined;
+    if (typeof fromGit === "number" && Number.isFinite(fromGit)) {
+      return { ...g, status: "draft" as const, ageDays: ageDaysFrom(opts.nowMs, fromGit * 1000), ageBasis: "git-first-add" as const };
+    }
+    // 退到 mtime 只发生在「git 答不出这一条」（未入库/仓库不可读）。它是**弱基准**：checkout 会重置它，
+    // 所以 ageBasis 必须与 git 支路区分开，⛔ 不许把「mtime 归零」读成「刚刚升级」。
+    const mt = mtimeOf(g.id);
+    const age = ageDaysFrom(opts.nowMs, mt);
+    return { ...g, status: "draft" as const, ageDays: age, ageBasis: age === null ? ("unmeasured" as const) : ("file-mtime" as const) };
+  });
+}
+
 /** 采本轮读数：active goal → 其下全部 AC → 逐条真跑 criterion → 算 divergence。
  *  `cliFocus` 是 CLI `--focus`（一次性人工干跑）的显式方向，优先级高于文件；两者都缺时
  *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。 */
@@ -1572,6 +1686,8 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   const goals = all
     .filter((r) => String(r.id ?? "").startsWith("GOAL-") && r.status === "active")
     .map((r) => ({ id: String(r.id), title: r.title == null ? null : String(r.title), status: String(r.status) }));
+  // 裁定等待人群与上面同一批记录（⛔ 第二次 store 读，见本段头注释）。
+  const draftGoals = deriveDraftGoals(all, { root, nowMs: Date.now(), firstAddSecs: readGoalFirstAddSecs(root) });
   const goalIds = new Set(goals.map((g) => g.id));
   const acs = all.filter((r) => String(r.id ?? "").startsWith("AC-") && goalIds.has(String(r.goal ?? "")));
 
@@ -1631,7 +1747,7 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 实测 ≥15 分钟）——所以它自己带 TTL 缓存，且 `scan_ttl` 未配置时从不自动扫（见该函数注释）。
   const actionRecordFailures = await collectActionRecordFailures(root);
   return {
-    goals, criteria, divergences, drivers,
+    goals, draftGoals, criteria, divergences, drivers,
     syncHealth: collectSyncHealth(root),
     metaRecords: collectMetaRecords(root),
     inertCheckers: collectInertCheckers(root),
@@ -2414,6 +2530,19 @@ export function declarationDensity(block: string | null): number {
 /** 语义半的触发状态（gitignored 运行时状态，与轮载体分开——它是【状态】不是【记录】）。 */
 export const STATE_REL = path.join(".quay", "meta-driver-state.json");
 
+/** 裁定等待读数对摘要的贡献：**只取 draft 人群的 id 集**。
+ *  ⛔ `ageDays` 不进（同 staleSecs/repeatCount 的纪律，硬规则 4 推论一）：它每天都在变，进摘要会让
+ *  变化检测闸**恒不相等** ⇒ 语义半每轮都被唤醒，闸失效且成本失控。id 集进摘要的理由相反——一条 draft
+ *  的出现/消失（升级提出 / 已裁定）是真正的结论变更，语义半必须被唤醒。
+ *  三态各一个独立 token（⛔ 「字段不在」不得与「查过、一条 draft 都没有」同形，硬规则 3b）：
+ *  `draft:none` = 查过且空；`draft:not-evaluated` = 这一维absent，读不出；`draft:<id>` = 逐条点名。
+ *  GOAL id 的取值域是 `GOAL-\d+`，结构上撞不上前两个 token（硬规则 8）。 */
+export function readingsDigestPartsForDraftGoals(rows: DraftGoalReading[] | null | undefined): string[] {
+  if (!Array.isArray(rows)) return ["draft:not-evaluated"];
+  if (rows.length === 0) return ["draft:none"];
+  return rows.map((r) => `draft:${r.id}`).sort();
+}
+
 /** 第七类读数对摘要的贡献：三态各一个**独立 token**，越阈项按签名逐条进（排序保证确定性）。
  *  ⛔ 计数与时间一律不进。`crossed` 与非 crossed 项的区别正是「会改变判读结论」的那个位。 */
 export function readingsDigestPartsForActionFailures(r: ActionFailureReading): string[] {
@@ -2444,6 +2573,9 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // repeatCount 由真值变 null，那是一次结论变更，不写进摘要语义半就不会被唤醒去读它
     // （gap-meta-readmetacarrier）。它不每轮变（只在载体的可读性翻转时变）⇒ 不违反「计数/时间不进摘要」。
     ...readings.divergences.map((d) => `${d.id}:${d.kind}:${d.handler?.state ?? "no-handler"}:${d.recurrenceEvaluated === false ? "u" : "e"}`).sort(),
+    // 裁定等待人群（gap-meta-collectreadings）：**只取 id 集**，⛔ ageDays 不进（它每天都在变，
+    // 进了摘要会让变化检测恒不相等——见 `readingsDigestPartsForDraftGoals`）。
+    ...readingsDigestPartsForDraftGoals(readings.draftGoals),
     // driver 只取【在跑与否】这个会改变结论的位；⛔ 不取 staleSecs/记录数——它们每轮都变，
     // 取了会让摘要恒不相等、变化检测闸失效（同 reason 文本的道理）。running=null（读不出）
     // 单独一个 token "u"，⛔ 不与 false（停摆）同形（硬规则 3b）。
@@ -3797,6 +3929,11 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     criterionCount: readings.criteria.length,
     divergenceCount: readings.divergences.length,
     divergences: readings.divergences,
+    // 裁定等待读数也进轮记录（gap-meta-collectreadings）：⛔ 只在 collectReadings 里返回而不落记录，
+    // 「这个入口有没有被消费」在生产载体上就不可见（同 metaRecords / parking 那条实测教训）。
+    // ageDays 进记录、⛔ 不进 digest（digest 只取 id 集，见 readingsDigestPartsForDraftGoals）——
+    // 于是「等了多久」可读，但不会成为每轮唤醒语义半的噪声。
+    draftGoals: readings.draftGoals,
     // 生态读数进 fact.value：--no-llm 是零成本观测路径，它必须能看见这些
     // （否则"driver 停摆/同步在失败"只能靠烧 LLM 才看得到）。
     drivers: readings.drivers,
