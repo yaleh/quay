@@ -46,7 +46,7 @@ import { DRIVER_LOG_SINCE_FIRST_SHIPPED } from "./help.ts";
 
 // VERBS 与 KINDS 定义在 core-root 的 driver-vocab.ts（零依赖叶模块——help.ts 静态 import 它，⛔ 不能
 // 把这两个常量留在本文件：本文件的传递闭包带 config.ts/plugin-root.ts，实测会让 `quay --help` 每次
-// 调用贵 0.4s）。此处 import + 再导出，保持既有 import 位点（goal-driver.test.mjs AC6）不变。
+// 调用贵 0.4s）。此处 import + 再导出，保持既有 import 位点（goal-driver 分片的 AC6 断言）不变。
 import { KINDS, VERBS } from "../driver-vocab.ts";
 export { KINDS, VERBS };
 
