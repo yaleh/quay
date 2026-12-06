@@ -46,6 +46,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { realpathOrResolve } from "./fs-path.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 
 // ── 常量 ───────────────────────────────────────────────────────────────────────────────────────────
@@ -175,9 +176,7 @@ export function checkFastActivationSafety(root: string): FastActivationSafety {
     const reason = "reason" in top ? top.reason : "reason" in common ? common.reason : "Git root reading failed";
     return { ok: false, state: "blocked", reasons: [reason] };
   }
-  const canonical = (p: string) => {
-    try { return fs.realpathSync(p); } catch { return path.resolve(p); }
-  };
+  const canonical = realpathOrResolve;
   const worktreeRoot = canonical("stdout" in top ? top.stdout.trim() : "");
   const commonDir = canonical("stdout" in common ? common.stdout.trim() : "");
   const primaryRoot = canonical(path.dirname(commonDir));
