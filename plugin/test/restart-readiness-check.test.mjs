@@ -1,12 +1,12 @@
 // @test-group engine
-// restart-readiness-check.test.mjs — gap-no-explicit-blocked-signal-from-inner-layer (AC5): the
-// mechanical resume (quay driver resume) go/no-go must PRINT the inner-layer block signal when one is
-// asserted (「内层在等裁定 ≠ 可以 resume」). Two layers of verification:
-//   (a) source contract — the script reads the block via the CLI (single parser, AC4) and prints
-//       reason + question; and
+// restart-readiness-check.test.mjs — the optional extended exp5 handoff audit reports an inner-layer
+// block signal (「内层在等裁定 ≠ 可以交还 exp5 自主 loop」). It is not the common driver lifecycle gate;
+// the fast shared activation guard is exercised through driver-cli.test.mjs. Two layers of verification:
+//   (a) source contract — the script reads the block via the CLI (single parser) and prints
+//       reason + question as an extended-audit finding; and
 //   (b) BEHAVIORAL — run the actual script against a temp workspace (RR_ONLY_BLOCK_CHECK + the
-//       QUAY_RR_ROOT test seams) with a present block → it HARD-FAILS (exit 1) and prints the
-//       record; with an absent block → exit 0.
+//       QUAY_RR_ROOT test seams) with a present block → the extended audit reports a finding (exit 1)
+//       and prints the record; with an absent block → exit 0. This does not assert a generic driver gate.
 //
 // Run:
 //   scripts/test.sh plugin/test/restart-readiness-check.test.mjs
@@ -65,8 +65,17 @@ function runBlockCheck(tmpRoot) {
   });
 }
 
-// ── AC4 (gap-stranded-worktree-branches-have-no-alarm-channel): stranded branches are PRINTED but ──
-// ── are NOT a hard blocker (an un-halt can proceed with stranded work waiting to merge/adjudicate). ─
+test("restart-readiness-check is an optional extended audit, not the generic driver resume gate", () => {
+  const script = fs.readFileSync(SCRIPT, "utf8");
+  assert.match(script, /optional, extended exp5 autonomous-development handoff audit/);
+  assert.match(script, /not the generic driver lifecycle gate/);
+  assert.match(script, /shared start\/resume\/restart guard/);
+  assert.doesNotMatch(script, /do NOT run `quay driver resume`/,
+    "an exp5 audit failure must not be phrased as a universal driver resume prohibition");
+});
+
+// ── AC4 (gap-stranded-worktree-branches-have-no-alarm-channel): stranded branches are printed as ─
+// ── diagnostics by the optional exp5 handoff audit; they do not block ordinary driver activation. ─
 
 /** Turn tmpRoot into a real git repo with one stranded `milestone/*` branch ahead of master. */
 function seedStrandedBranch(tmpRoot) {
@@ -135,21 +144,22 @@ test("AC4 (behavioral) — a clean repo reports no stranded branches and exits 0
 
 // ── Source contract (AC5) ────────────────────────────────────────────────────────────────────────────
 
-test("AC5 — restart-readiness-check.sh prints the inner-layer block record via the CLI", () => {
+test("AC5 — optional exp5 audit prints the inner-layer block record via the CLI", () => {
   const script = fs.readFileSync(SCRIPT, "utf8");
   assert.match(script, /inner-blocked\.json/, "readiness check must reference the block path");
   assert.match(script, /inner-blocked-signal\.ts/, "readiness check must read via the CLI (single parser, AC4)");
   assert.match(script, /is BLOCKED|BLOCKED/, "readiness check must print the block state");
   assert.match(script, /question/, "the printed record must include the ruling question");
-  // The block must be a HARD FAIL (not informational): resuming into a blocked inner layer hands
-  // the loop a self-stopping state. The task's own AC5 parenthetical: "内层在等裁定 ≠ 可以 resume".
+  // The block is a hard finding for the extended exp5 handoff audit: handing that loop back while it
+  // waits for a ruling would immediately stop it again. This is deliberately NOT the generic driver
+  // activation gate; per-kind ordinary resume uses the fast shared safety check.
   assert.match(script, /bad "inner layer is BLOCKED/, "a present block must trip the hard-fail path");
   assert.match(script, /ok "no inner-layer block signal/, "an absent block must be reported ok");
 });
 
 // ── Behavioral: present block → hard fail + printed record ───────────────────────────────────────────
 
-test("AC5 (behavioral) — a present inner-blocked.json makes the readiness check exit 1 and print reason + question", () => {
+test("AC5 (behavioral) — a present inner-blocked.json makes the extended audit report a finding + reason + question", () => {
   const tmp = makeTmpWorkspace();
   try {
     seedBlock(tmp, { reason: "merge-conflict", question: "A or B?" });
@@ -158,13 +168,13 @@ test("AC5 (behavioral) — a present inner-blocked.json makes the readiness chec
     assert.match(res.stdout, /inner layer is BLOCKED/, "must print the BLOCKED state");
     assert.match(res.stdout, /merge-conflict/, "must print the reason");
     assert.match(res.stdout, /A or B\?/, "must print the question");
-    assert.match(res.stdout, /NOT READY ✗/, "summary must say NOT READY");
+    assert.match(res.stdout, /AUDIT FINDINGS ✗/, "summary must report extended-audit findings, not a generic resume block");
   } finally {
     cleanup(tmp);
   }
 });
 
-test("AC5 (behavioral) — an absent block passes (exit 0) and reports no block signal", () => {
+test("AC5 (behavioral) — an absent block clears this extended-audit finding", () => {
   const tmp = makeTmpWorkspace();
   try {
     const res = runBlockCheck(tmp);

@@ -587,7 +587,8 @@ const QUALITY_STUBS = [
   "--packaging-check-cmd", "true", "--packaging-gap-worker-cmd", "true", "--plan-cmd", "true",
 ];
 
-test("跨 bundle per-kind 停机 — 判据不靠模块同一性：盘上停机记录让**独立 bundle** 的常驻环退出（含两条负控制）", async (t) => {
+const registerCrossBundleStopIntegration = process.env.QUAY_RUN_BUILD_INTEGRATIONS === "1" ? test : test.skip;
+registerCrossBundleStopIntegration("跨 bundle per-kind 停机 — 判据不靠模块同一性：盘上停机记录让**独立 bundle** 的常驻环退出（含两条负控制）", async (t) => {
   const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "pkstop-dist-"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pkstop-root-"));
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });

@@ -790,8 +790,12 @@ Usage:
                not-evaluated  the path is there but cannot be read as a version relation (not a
                               symlink / dangling target / no plugin.json / unreadable Core version) —
                               ⛔ "cannot read" is NOT the same as "retired".
-  restart    stop then start. ⚠️ Inherits the worker caveat above: while ready work exists it
-             aborts WITHOUT starting (exit 1) rather than risk two loops on one kind.
+  restart    runs the shared fast activation safety check BEFORE stopping the current loop, then stops + starts.
+             ⚠️ Inherits the worker caveat above: while ready work exists it aborts WITHOUT starting (exit 1)
+             rather than risk two loops on one kind.
+  Shared activation safety: start/resume/restart require the primary checkout and reject tracked edits,
+             active merges, or conflicts; untracked evidence is ignored. The historical
+             restart-readiness-check.sh remains an optional extended exp5 handoff audit, not a lifecycle prerequisite.
   log        READ-ONLY: print the driver's recorded per-attempt log (the RAW failure text of each
              attempt — never classified, never interpreted), through observation.readFanInAttempts
              (the same single reader the web /needs-human page uses). \`--task\`/\`--limit\`/\`--since\`
