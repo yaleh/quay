@@ -172,3 +172,11 @@ node --test plugin/test/driver-runtime-s0*.test.mjs plugin/test/driver-runtime-s
 - `plugin/scripts/capability-catalog-declarations.json`
 - `packages/quay/scripts/build-plugin-dist.mjs`
 - `tasks/gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines.md`
+
+## Blocker
+
+**2026-12-06T20:47:54.570Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (655/655 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：32871298-da87-4a0c-b5ba-fefc438e900d
