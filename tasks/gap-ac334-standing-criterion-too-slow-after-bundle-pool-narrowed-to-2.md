@@ -96,3 +96,11 @@ const requested = opts.concurrency ?? (recycleEvery > 0 ? buildConcurrency() : e
 - `packages/quay/scripts/build-memory-scope.mjs`
 - `packages/quay/test/build-plugin-dist.test.mjs`
 - `tasks/gap-ac334-standing-criterion-too-slow-after-bundle-pool-narrowed-to-2.md`
+
+## Blocker
+
+**2026-12-06T14:11:03.010Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/9，剩余未勾 9）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：58321bca-2610-4feb-b05d-d674f9a2cfc0
