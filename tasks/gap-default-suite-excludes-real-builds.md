@@ -9,6 +9,18 @@ parent: null
 children: []
 extra:
   schema: execution
+  acceptance: test ! -e .github/workflows/build-integration.yml && ! grep -q
+    'build-integration' .github/workflows/ci.yml && ! grep -q
+    'dist-verify-node-floor' .github/workflows/ci.yml && grep -q
+    'require_prebuilt_dist' scripts/test.sh && ! grep -q 'build_dist_once'
+    scripts/test.sh && test "$(git ls-files '*.integration.mjs' | wc -l)" -eq 1
+    && test -f packages/quay/dist/quay.js && test -f
+    packages/quay-native/dist/quay-native.js && test -f
+    plugin/vendor/quay/dist/quay.js && test -f
+    plugin/vendor/quay-native/dist/quay-native.js && grep -q
+    'publish-dist-branch.sh' .github/workflows/driver-restart-integration.yml &&
+    grep -q 'QUAY_E2E_KERNEL_DIR'
+    .github/workflows/driver-restart-integration.yml
 ---
 ## Proposal
 Fan-in/CI 中不得包含任何 build 验证。build 只作为真实 build 运行并产出产物；测试只消费这些产物。此前的做法（把 13 个真实 build 测试移进 manual integration gates，再由 `build-integration.yml` 让 CI 跑真实 build）保留了一条 CI 内的 build 验证路径，并把 build 嵌进了 test 入口。现改为：CI 先跑真实 build，`scripts/test.sh` 只消费 `dist`，缺产物时以具名前置条件失败；driver-restart gate 同样先真实 build 再消费其 layout。
