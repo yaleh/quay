@@ -2,7 +2,7 @@
 id: gap-worktree-prebuild-dist-contract
 title: Fan-in and worktree suites consume a fresh prebuilt dist (never silently
   fall back to .ts)
-status: todo
+status: ready
 labels:
   - gap
   - defect
