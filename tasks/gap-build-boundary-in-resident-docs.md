@@ -47,4 +47,8 @@ A fresh session can read the build boundary from the resident docs without looki
 
 ## Blocker
 
-已解除（2026-12-06 重派）。上一轮 exited-not-landed 读数为「AC checked 0/5」：勾选写落在主检出（author），而 fan-in 只读 worktree ∪ develop 的并集，故读成未勾。本轮把经 ABI 写出的任务文件提交到任务分支后复验，5/5 全勾、scoped 门与 anti-drift 均绿。
+**2026-12-06T15:35:36.615Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (1081/1081 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：d8bdb0b0-9a43-46fd-a284-39cbae12f21b
