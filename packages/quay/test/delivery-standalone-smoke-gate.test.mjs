@@ -6,7 +6,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveGate, listGates } from "../src/gate/registry.ts";
-import { registerIntegrationBoundary } from "../../../plugin/test/helpers/integration-boundary.mjs";
 
 test("delivery-standalone-smoke is listed as a fixed gate", () => {
   assert.ok(listGates().includes("delivery-standalone-smoke"));
@@ -24,4 +23,3 @@ test("a fixed gate pointed at a missing script fails closed without running pack
   }
 });
 
-registerIntegrationBoundary({ suiteFile: "packages/quay/test/delivery-standalone-smoke-gate.test.mjs", integrationFile: "packages/quay/test/delivery-standalone-smoke-gate.integration.mjs", workflowFile: ".github/workflows/build-integration.yml" });

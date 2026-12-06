@@ -107,10 +107,10 @@ an autonomous loop under `experiments/`. Both layers coexist — the `packages/`
   `makeWorkspace()`）——**裸 tasks 目录不是合法 workspace**，config 是 provider map 不是扁平路径；
   ②**覆盖率不是目标**：从未被测量、可被刷（本仓库自带 `gate-gameability.test.mjs`）、
   且要紧的分支密集决策函数都已有直接 `import` 单测——**若要看覆盖率，它是参考不是指标**。
-- **`scripts/test.sh` 覆盖不到的**（正本 `.github/workflows/ci.yml`）：`dist-verify-node-floor`
-  （真 npm-pack 产物在 Node 底线上跑）、以及里程碑节奏的浏览器/agent e2e
+- **`scripts/test.sh` 覆盖不到的**（正本 `.github/workflows/ci.yml`）：里程碑节奏的浏览器/agent e2e
   （`adr/ADR-010-scheduled-milestone-e2e-incl-browser-tests.md`，status: proposed）。
-  **一次绿的 `scripts/test.sh` 不是这两类的证据。**
+  **一次绿的 `scripts/test.sh` 不是它的证据。** Node 20 底线验证属于真实 release/build 流程或人工审计，
+  不再是 CI 的独立验证 job（`dist-verify-node-floor` 已退役）。
 - **driver 进程管理**（`quay driver <start|stop|drain|status|restart> --kind <promotion|worker>`——
   **`liveness` 只有直调 `plugin/scripts/driver-runtime.ts` 才有**，`quay driver`（`cli/driver.ts:27`
   `VERBS`）未收录，2026-08-24 outer 核实的一个 CLI 表层缺口；正本仍是 kernel `--help`，**不要在此处复制参数表**）：

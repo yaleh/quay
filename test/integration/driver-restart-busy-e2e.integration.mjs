@@ -35,9 +35,9 @@
 //   • `requestKindStop` from the test process returns **false** — the in-process KIND_STOP registry is NOT
 //     shared with the bundle, which is the whole reason per-kind stop must (and does) go through the
 //     on-disk channel `.quay/anchor-kind-stops.json`.
-// (The real `publish-dist-branch.sh` artifact is the same layout; this file builds the layout directly
-// because a full publish runs `sync-vendor.sh` + the whole-tree bundler and is far too heavy for the suite
-// lane. The layout property that hid the defect is what is reproduced — and it is asserted, not assumed.)
+// (The real `publish-dist-branch.sh` artifact is the same layout; this file CONSUMES that prebuilt
+// layout via QUAY_E2E_KERNEL_DIR and never builds it — build verification is not an automated-test step.
+// The layout property that hid the defect is what is reproduced — and it is asserted, not assumed.)
 //
 // FIXTURES (no live model calls, no budget ceiling touched)
 // ---------------------------------------------------------
@@ -240,14 +240,13 @@ export async function main(argv) {
 async function buildAnchorKernel(kernelDir, { qualityFixture = true } = {}) {
   const dist = path.join(kernelDir, "scripts", "dist");
   fs.mkdirSync(dist, { recursive: true });
-  // If a kernel tree already carries the anchor/runtime bundles (e.g. a real `publish-dist-branch.sh`
-  // artifact, pointed at by QUAY_E2E_KERNEL_DIR), keep THOSE — only the kind drivers, which this file has
-  // to replace with fixtures, are written here. Same fixture driver, different kernel tree.
-  if (!fs.existsSync(path.join(dist, "driver-runtime.js"))) {
-    await esbuildBundle(path.join(SCRIPTS, "driver-runtime.ts"), path.join(dist, "driver-runtime.js"));
-  }
-  if (!fs.existsSync(path.join(dist, "driver-anchor.js"))) {
-    await esbuildBundle(path.join(SCRIPTS, "driver-anchor.ts"), path.join(dist, "driver-anchor.js"));
+  // The real shipped-layout bundles MUST come from the prebuilt artifact. This test never builds
+  // them (build verification is not an automated-test step); a missing bundle is a named precondition.
+  for (const bundle of ["driver-runtime.js", "driver-anchor.js"]) {
+    assert.ok(
+      fs.existsSync(path.join(dist, bundle)),
+      `PRECONDITION: the prebuilt shipped layout is missing ${bundle} — run the real build first`,
+    );
   }
   for (const kind of KNOWN_KINDS) {
     if (kind === "quality" && qualityFixture) {
@@ -267,10 +266,11 @@ async function buildWorkerKernel(kernelDir) {
   const dist = path.join(kernelDir, "scripts", "dist");
   fs.mkdirSync(dist, { recursive: true });
   const own = path.join(dist, "worker-driver.js");
-  // A tree that already carries the worker bundle (a real artifact via QUAY_E2E_KERNEL_DIR) is used
-  // AS-IS — then this arm runs THAT kernel, not a source build.
-  if (fs.existsSync(own)) return kernelDir;
-  await esbuildBundle(path.join(SCRIPTS, "worker-driver.ts"), own);
+  // A real artifact via QUAY_E2E_KERNEL_DIR carries this bundle; the test never builds it.
+  assert.ok(
+    fs.existsSync(own),
+    "PRECONDITION: the prebuilt shipped layout is missing worker-driver.js — run the real build first",
+  );
   return kernelDir;
 }
 
@@ -536,15 +536,17 @@ function startAllKinds(kernelDir, host, env = {}) {
 
 let SHARED_KERNEL = null;
 before(async () => {
-  // QUAY_E2E_KERNEL_DIR points the harness at an already-built kernel tree (e.g. a real
-  // `publish-dist-branch.sh` artifact extracted `.git`-free); otherwise it builds the shipped layout.
-  SHARED_KERNEL = process.env.QUAY_E2E_KERNEL_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "e2e-restart-kernel-"));
+  // PRECONDITION: the shipped layout is produced by a real build. The workflow runs
+  // `publish-dist-branch.sh` first; this test only consumes that layout and never builds it.
+  const kernelDir = process.env.QUAY_E2E_KERNEL_DIR;
+  assert.ok(kernelDir, "PRECONDITION: QUAY_E2E_KERNEL_DIR is required — run the real build first; this test does not build the shipped layout");
+  SHARED_KERNEL = kernelDir;
   const startedAt = Date.now();
   await buildAnchorKernel(SHARED_KERNEL);
-  testTiming("build-common-shipped-kernel-template", startedAt, { external: Boolean(process.env.QUAY_E2E_KERNEL_DIR) });
+  testTiming("prepare-common-shipped-kernel-template", startedAt, { external: true });
 });
 after(async () => {
-  if (SHARED_KERNEL && !process.env.QUAY_E2E_KERNEL_DIR) fs.rmSync(SHARED_KERNEL, { recursive: true, force: true });
+  // External kernel: owned by the caller (the real build), never removed here.
   // 文件末尾的零泄漏闸（gap-test-spawned-anchor-scopes-outlive-suite-again-ac1-stop-and-restart-ac5）：
   // 每个用例的 t.after 只管自己那几个 host，而泄漏形态之一是**收尾被打断**（进程被杀/超时）⇒ 需要一道
   // 与具体用例无关的末尾闸。⛔ 它**不是**「把断言写得更醒目」：同一判据在用例里是可取假的（见下面

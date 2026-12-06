@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIXED_GANTT_LANES, LIVE_INTERVAL_FINAL_STATES, LIVE_INTERVAL_PHASES, mergeLiveAndHistoryIntervals, packLanes } from "../src/dashboard-kernel.ts";
-import { registerIntegrationBoundary } from "../../../plugin/test/helpers/integration-boundary.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 const VECTORS_PATH = path.join(pkgDir, "src", "dashboard-kernel-vectors.json");
@@ -141,4 +140,3 @@ test("AC4: the state vocabulary the kernel publishes matches the union types it 
 
 
 function iso(ms) { return new Date(ms).toISOString(); }
-registerIntegrationBoundary({ suiteFile: "packages/quay/test/dashboard-kernel.test.mjs", integrationFile: "packages/quay/test/dashboard-kernel.integration.mjs", workflowFile: ".github/workflows/build-integration.yml" });

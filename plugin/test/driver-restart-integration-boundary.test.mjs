@@ -27,6 +27,12 @@ test("driver restart real-process acceptance stays outside the default suite and
     "real restart acceptance must be manually dispatched, not run on every push/PR");
   assert.match(workflow, /node --experimental-strip-types --test --test-concurrency=1 test\/integration\/driver-restart-busy-e2e\.integration\.mjs/,
     "the isolated gate must execute the real acceptance file directly and serially");
+  assert.match(workflow, /publish-dist-branch\.sh/,
+    "the gate must run a real build before the acceptance test (build is not a test step)");
+  assert.match(workflow, /QUAY_E2E_KERNEL_DIR=/,
+    "the acceptance test must consume the real build's layout, not build its own");
+  assert.match(fs.readFileSync(integrationPath, "utf8"), /PRECONDITION: QUAY_E2E_KERNEL_DIR is required/,
+    "the acceptance test must fail with a named precondition when no prebuilt layout is supplied");
   assert.doesNotMatch(workflow, /scripts\/test\.sh|full-suite-runner\.ts/,
     "the integration workflow must not recursively launch the default/full suite");
 });

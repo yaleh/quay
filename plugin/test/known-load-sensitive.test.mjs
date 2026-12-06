@@ -142,8 +142,7 @@ test("AC1 — kindForFile resolves the root causes distinctly (no conflation)", 
   // for nested-spawn; quay-init.test.mjs remains the live real-install member).
   // AC2/AC3 (gap-suite-tiering-kind-heavy-not-a-mechanism): heavy split into real-install + child-spawn.
   assert.equal(kindForFile(family, "plugin/test/quay-init.test.mjs"), "real-install");
-  assert.equal(kindForFile(family, "packages/quay/test/npm-pack-e2e.test.mjs"), undefined, "the fast default-suite boundary stub is not the real-install acceptance test");
-  assert.equal(kindForFile(family, "packages/quay/test/npm-pack-e2e.integration.mjs"), undefined, "manual integration gates are outside the default suite load-sensitive lanes");
+  assert.equal(kindForFile(family, "test/integration/driver-restart-busy-e2e.integration.mjs"), undefined, "manual integration gates are outside the default suite load-sensitive lanes");
   assert.equal(kindForFile(family, "experiments/quay-perpetual-stream/test/proposal-convergence.test.mjs"), "child-spawn");
   assert.equal(kindForFile(family, "packages/quay-github/test/create.test.mjs"), "child-spawn");
   assert.equal(kindForFile(family, "plugin/test/definitely-not-a-test.test.mjs"), undefined);
