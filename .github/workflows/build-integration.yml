@@ -1,0 +1,62 @@
+name: Build and publish integration
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  # Serialize on the same self-hosted per-ref group as the ordinary CI workflow.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-build-and-publish:
+    runs-on: [self-hosted, tokyo-alpha]
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      LC_ALL: C.UTF-8
+      LANG: C.UTF-8
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Point TMPDIR at disk-backed runner temp
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_TEMP:-}" ]; then
+            echo "FAIL: RUNNER_TEMP is empty; refusing to put integration artifacts on /tmp" >&2
+            exit 1
+          fi
+          echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          echo "TMPDIR -> ${RUNNER_TEMP} (filesystem: $(stat -f -c %T "${RUNNER_TEMP}" 2>/dev/null || echo unreadable))"
+      - name: Install workspace dependencies
+        run: npm install
+      - name: Run real build, package, and publish fixture integrations
+        run: |
+          set -euo pipefail
+          env -u NODE_TEST_CONTEXT -u NODE_TEST_WORKER_ID node --experimental-strip-types --test --test-concurrency=1 \
+            packages/quay/test/build-dist.integration.mjs \
+            packages/quay/test/build-dist-smoke.integration.mjs \
+            packages/quay/test/build-plugin-dist.integration.mjs \
+            packages/quay/test/entry-guard-symlink.integration.mjs \
+            packages/quay/test/npm-pack-e2e.integration.mjs \
+            packages/quay/test/dashboard-kernel.integration.mjs \
+            packages/quay/test/delivery-standalone-smoke-gate.integration.mjs \
+            plugin/test/codex-plugin-surface.integration.mjs \
+            plugin/test/installed-layout-sibling-resolvability.integration.mjs \
+            plugin/test/publish-dist-branch-closure-gate.integration.mjs \
+            plugin/test/release-cut.integration.mjs \
+            plugin/test/shipped-set.integration.mjs \
+            plugin/test/shipped-shell-reachability.integration.mjs
+      - name: Run single-driver shipped-bundle acceptance cases
+        run: |
+          set -euo pipefail
+          QUAY_RUN_BUILD_INTEGRATIONS=1 env -u NODE_TEST_CONTEXT -u NODE_TEST_WORKER_ID node --experimental-strip-types --test --test-concurrency=1 \
+            --test-name-pattern='shipped 自包含|跨 bundle per-kind 停机' \
+            plugin/test/worker-driver.test.mjs \
+            plugin/test/driver-anchor-takeover.test.mjs
