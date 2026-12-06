@@ -654,10 +654,17 @@ test('AC1: goalDriverChildTimeoutMs 对每个 inner 都严格大于 inner（gate
 });
 
 test('AC1 负控制: gate/activation 站点绑定派生值，⛔ 不保留 120s 字面量（改回 ⇒ 本测试红）', () => {
-  const src = fs.readFileSync(path.join(repoRoot, 'plugin/scripts/goal-driver.ts'), 'utf8');
+  // `gateCriterion` 的单一实现在 meta-driver（goal-driver import + re-export；routine
+  // semantic-dedup-scan finding `gate-criterion-driver-twin`）⇒ 判定跟着【定义】走，⛔ 不因为
+  // 它被 re-export 就把这道负控制读成 0 命中（硬规则 3b）。
+  const definingFileOf = {
+    gateCriterion: 'plugin/scripts/meta-driver.ts',
+    writeGoalStatus: 'plugin/scripts/goal-driver.ts',
+  };
   const bodyOf = (name) => {
+    const src = fs.readFileSync(path.join(repoRoot, definingFileOf[name]), 'utf8');
     const start = src.indexOf(`export async function ${name}(`);
-    assert.notEqual(start, -1, `前置：${name} 必须存在（读成空串也会「0 命中」——同硬规则 3b）`);
+    assert.notEqual(start, -1, `前置：${name} 必须在 ${definingFileOf[name]} 里定义（读成空串也会「0 命中」——同硬规则 3b）`);
     const end = src.indexOf('\nexport ', start + 1);
     const body = src.slice(start, end === -1 ? undefined : end);
     assert.ok(body.length > 0, `前置：${name} 体非空`);
@@ -666,11 +673,30 @@ test('AC1 负控制: gate/activation 站点绑定派生值，⛔ 不保留 120s 
   // 零计数半边（硬规则 2）：谓词先对着【已知为真】的旧写法干跑一次，证明它能命中。
   const knownTrue = 'const r = await runAsync(argv, { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });';
   assert.match(knownTrue, /timeoutMs:\s*CRITERION_TIMEOUT_MS/, '自检：谓词对旧的 120s 站点必须命中');
-  for (const name of ['gateCriterion', 'writeGoalStatus']) {
+  for (const name of Object.keys(definingFileOf)) {
     const body = bodyOf(name);
     assert.match(body, /goalDriverChildTimeoutMs\(/, `${name} 必须从派生函数取外层上限`);
     assert.doesNotMatch(body, /timeoutMs:\s*CRITERION_TIMEOUT_MS/, `${name} ⛔ 不得保留 120s 字面量（负控制：把站点改回字面量 ⇒ 本行红）`);
   }
+});
+
+test('semantic-dedup: gateCriterion 只有一份定义（meta-driver），goal-driver 只 re-export', () => {
+  // routine semantic-dedup-scan finding `gate-criterion-driver-twin`（同一 subject 5 周内复发 4 次——
+  // 前几轮只记录未处置）。本测试把「合并后的形状」钉住：再在 goal-driver 里写第二份定义 ⇒ 红。
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+  const countDefs = (src) => (src.match(/export async function gateCriterion\(/g) || []).length;
+  const metaSrc = read('plugin/scripts/meta-driver.ts');
+  const goalSrc = read('plugin/scripts/goal-driver.ts');
+  assert.equal(countDefs(metaSrc), 1, 'meta-driver 必须持有唯一一份 gateCriterion 定义');
+  assert.equal(countDefs(goalSrc), 0, 'goal-driver ⛔ 不得再定义 gateCriterion（只能 re-export）');
+  assert.match(goalSrc, /export \{ listGoalRecords, gateCriterion \};/, 'goal-driver 必须 re-export 既有 import 面');
+  // 零计数半边（硬规则 2）：同一谓词对 goal-driver 里【已知存在】的定义必须命中——
+  // 否则 `countDefs(goalSrc)===0` 只是在证明谓词坏掉，不是在证明没有副本。
+  assert.equal(
+    (goalSrc.match(/export async function writeGoalStatus\(/g) || []).length,
+    1,
+    '自检：谓词对 goal-driver 自己的定义命中（否则上一条的 0 是假绿）',
+  );
 });
 
 test('AC4: 驱动杀掉持锁的 activate 子进程 ⇒ 孤儿 goals/<id>.lock 被按 pid 清除；pid 不匹配不删', async () => {
