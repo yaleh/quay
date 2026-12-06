@@ -44,7 +44,8 @@ extra:
 - Fan-in build reading (live, temp cache root): `{"ok":true,"source":"fresh-build","buildDistMs":523}` then `{"ok":true,"source":"tree-cache","buildDistMs":null}`; cache dir = `HEAD^{tree}` `96d57a075cb5f903925d3e7e3dfea77d12224b0f`.
 - `QUAY_TEST_SUITE=1 node --test packages/quay/test/server-status-web-control-same-pid.test.mjs` ⇒ exit 0, AC4 green (the prebuilt bundle, not `bin/quay.ts`).
 - `grep -nE '^[[:space:]]*(node|bash|npx|sh)[[:space:]].*(build-dist|sync-vendor)' scripts/test.sh` ⇒ 0 command-position hits; the 4 textual mentions are comments plus the copy-paste build hint in the error message.
-- `bash scripts/test.sh --for-task gap-worktree-prebuild-dist-contract --allow-thin` ⇒ exit 0 (26 tests); `npx tsc --noEmit` ⇒ exit 0; `bash scripts/test.sh --static-checks` ⇒ exit 0; anti-drift Touches check ⇒ OK (8 files within 9 declared globs).
+- `bash scripts/test.sh --for-task gap-worktree-prebuild-dist-contract --allow-thin` ⇒ exit 0 (26 tests); `npx tsc --noEmit` ⇒ exit 0; `bash scripts/test.sh --static-checks` ⇒ exit 0; anti-drift Touches check ⇒ OK; `fan-in-ac-completion-gate` ⇒ 5/5; `dark-axis-record-check` ⇒ RECORDED (L_G cycles=0).
+- The prebuilt-dist cache is a new runtime artifact under `.quay/`; `.gitignore` carries the per-carrier `**/.quay/prebuilt-dist/` entry (this repo has no `.quay/` catch-all, and the fan-in's `cleanTreeCheck` treats untracked `.quay/` state as benign).
 
 ## Touches
 
@@ -56,6 +57,7 @@ extra:
 - `plugin/test/prebuilt-dist-preflight.test.mjs`
 - `plugin/scripts/worker-fan-in.ts`
 - `.github/workflows/ci.yml`
+- `.gitignore`
 - `tasks/gap-worktree-prebuild-dist-contract.md`
 
 ## DoD
@@ -64,4 +66,4 @@ Fan-in/worktree suites run on a fresh prebuilt dist (or fail with a named precon
 
 ## ADR-007 dark-axis record
 
-- L_G archguard: cycles=0 (no new module cycle introduced: `worker-fan-in.ts` only adds `node:crypto`/`fs`/`path` built-ins, and `prebuilt-dist-preflight.sh` is a leaf shell library sourced by `scripts/test.sh`; verified with `npx tsc --noEmit` ⇒ 0 and `node --experimental-strip-types plugin/scripts/import-graph-check.ts` in the fan-in static tier ⇒ 0 cycles)
+- L_G archguard: cycles=0 (no new module cycle introduced: `worker-fan-in.ts` only adds `node:crypto`/`fs`/`path` built-ins, and `prebuilt-dist-preflight.sh` is a leaf shell library sourced by `scripts/test.sh`; verified with `npx tsc --noEmit` ⇒ 0 and `plugin/scripts/import-graph-check.ts` ⇒ valueSccs=0 typeSccs=0 reverseEdges=0)
