@@ -260,3 +260,16 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 - 本轮新定位：GOAL-017 与 AC-255 均已是 `status: achieved`，红的是**已收官 GOAL 的常驻判据**（见 §Execution 复核 · 第 4 轮）。
 - 本轮未改任何控制态（未 resume/start 任何 kind）、未勾任何 AC、未动 develop。
 - run_id：wk-prod-anchor
+
+---
+_2026-12-06T21:44:39.524Z_: 复核 · worker 第 6 轮（2026-12-06T21:42Z）— 读数与第 5 轮一致，阻塞未变；本轮新增两条取证，把裁定问题收窄为一个可答句。
+
+读数：criterion 逐字 EXIT=1（quality:576min,meta:576min）；worker 末条 round 2026-12-06T21:40:50.857Z round 65，pid=2621899=anchor.json.pid，run_id=wk-prod-anchor，age≈1min ✓；promotion/outer/goal 21:40:11.935Z / 21:40:46Z / 21:15:31.649Z；quality/meta 12:05:53.615Z / 12:05:47.073Z，declaration=stopped-explicitly，running=0；anchor-desired.kinds=[promotion,worker,outer,goal]；worker-control.halted=false；4 个 pid 文件内容全 2621899 ⇒ 去重存活 1≤2 ✓；任务 status 磁盘=todo / develop=ready，PARKED 计数 1 / 0（仍对派发不可见）。
+
+新取证①（12:05 停机的形态，逐行）：anchor.log:74590-74602 显示六个 kind 在 12:04:01Z–12:05:53Z 各自 loop returned code=0 after ~159.3M ms（同一批返回），之后才有一条 stop requested — stopping 0 kind loop(s) 与 exited ⇒ 12:05 是一次整机（whole-anchor）收尾；anchor-kind-stops.json 里 meta/quality 的条目是该收尾的机械副产物，不是「逐个点名停掉 quality/meta」的载体。13:26:14Z 重启 kinds=[promotion] 后，worker/outer/goal 分别在 13:26:23 / 13:26:34 / 13:27:31 补回（各自的 start 清掉自己的 stop 条目），meta/quality 是唯一没被补回的。
+
+新取证②（同症状的先例处置）：tasks/gap-ac255-anchor-kind-set-silent-loss.md（status: done）记录的正是同一症状（quality/meta 心跳停摆、criterion 逐字红），其 AC1 定性为「静默丢失」，AC2/AC3 的达成动作逐字是「把 quality 与 meta 加回生产 anchor 的期望态（quay driver start --kind quality / --kind meta）……幂等加集，不杀任何在飞子进程」；该任务的 AC5 不变式只禁 reconcile 自动拉起，并不禁止一次显式 start ⇒ 仓内已有一次按 additive start 处置并被接受（done）的先例。
+
+⛔ 本轮仍未动控制态：先例不构成本任务的授权——Plan §5 明令「不动其它五个 kind」、DoD 明令「未经确认就自动拉起一个操作员有意停掉的 kind」不可接受、且执行者应为 manager / 人授权代理；本轮无人在场确认，而 quality/meta 各自会拉起无人值守的 LLM routine（有真实成本）。故不 start、不 resume、不改任何控制态、不勾 AC3、不标 done。
+
+裁定问题（一句话）：12:05 整机收尾之后，quality/meta 是否应当 additive 恢复（quay driver start --kind quality --kind meta，与 2026-09-23 那次 done 任务同款动作）？答复「是」⇒ 下轮直接恢复并勾 AC3；答复「否」⇒ 给 AC-255 这条已收官 GOAL-017 的常驻判据一个终态（retire / long-term / 把 stopped-explicitly 排除出红集）。
