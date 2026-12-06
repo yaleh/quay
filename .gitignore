@@ -726,6 +726,10 @@ meta/*.lock
 **/.quay/anchor-takeover.json
 **/.quay/anchor-desired.json
 **/.quay/anchor-kind-stops.json
+# anchor 退出记录 (gap-anchor-exit-without-trace-result-success): runtime state, one record per anchor
+# generation; the CAPTURED production artifact (.quay/anchor-exit-2026-12-04.json) is committed as a
+# fixture, the live carrier is not.
+**/.quay/anchor-exit-state.json
 # Runtime finding/diagnostic ledgers. These are workspace-local append-only outputs, not source fixtures;
 # the durable task record or curated docs/evidence artifact is the shareable surface. Keep each rule
 # explicit (no .quay catch-all); source-of-truth research ledgers such as discovery-portfolio.jsonl,
