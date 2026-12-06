@@ -12,7 +12,7 @@ concurrency:
 jobs:
   shipped-driver-restart:
     runs-on: [self-hosted, tokyo-alpha]
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -46,5 +46,7 @@ jobs:
           echo "TMPDIR -> ${RUNNER_TEMP} (filesystem: $(stat -f -c %T "${RUNNER_TEMP}" 2>/dev/null || echo unreadable))"
       - name: Install workspace dependencies
         run: npm install
+      - name: Build the shipped layout (real build; the acceptance test only consumes it)
+        run: bash plugin/scripts/publish-dist-branch.sh --branch driver-restart-integration-verify
       - name: Run shipped-layout driver restart acceptance (not the full suite)
-        run: env -u NODE_TEST_CONTEXT -u NODE_TEST_WORKER_ID node --experimental-strip-types --test --test-concurrency=1 test/integration/driver-restart-busy-e2e.integration.mjs
+        run: env -u NODE_TEST_CONTEXT -u NODE_TEST_WORKER_ID QUAY_E2E_KERNEL_DIR="$PWD/plugin" node --experimental-strip-types --test --test-concurrency=1 test/integration/driver-restart-busy-e2e.integration.mjs
