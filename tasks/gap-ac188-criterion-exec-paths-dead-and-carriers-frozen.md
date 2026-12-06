@@ -103,13 +103,99 @@ computeDispatchExclusion 的结构保证，是 GOAL-036 的真失败，需自己
 
 ## AC
 
-- [ ] (a) 新 checker 三态可分：`node --no-warnings --experimental-strip-types plugin/scripts/long-term-guarantee-goal-store-coverage-check.ts --root <worktree>` exit 0，stdout 含 `covered: 3/3` 与 AC-192/AC-193/AC-194 三个 id，并逐条打印 status / long-term / 最后证据时刻。
-- [ ] (b) 负控三条，读数互不相同且贴原文：① `--goals-dir <tmp>` 注入一份删掉 AC-193 的 store ⇒ exit 1 且 stderr 含 `CAUSE=` 并点名 AC-193；② 同一 store 里把 AC-194 的 `long-term: true` 去掉且其 GOAL 为 achieved ⇒ **同样 exit 1（在域判定真的生效，不是摆设）**；③ `--goals-dir` 指向不可读目录 ⇒ exit 3（NOT-EVALUATED）。
-- [ ] (c) `goals/AC-188-goal-ac-criterion.md` 的 criterion 中 `packages/quay/src/goal-store.ts` 出现次数 = 0；`quay goal gate AC-188 --root <worktree> --json` ⇒ `verdict=pass`（贴 JSON）。
-- [ ] (d) AC-192/193/194 三个 goal 文件 frontmatter 各有 `long-term: true`（逐条 `grep -c` = 1，`quay goal show <id> --json` 的 `longTerm` 为 true），且 `quay goal gate <id> --root <worktree> --json` 三条均 `verdict=pass`（它们今天 pass 但冻结，补 long-term 后本轮读数仍须 pass；贴三条）。
-- [ ] (e) 同族清扫：对 AC-170/171/172/174/175/191/195/208/217/223/349/359 十二条，criterion 可执行行（非 `#`/`//`/`*` 开头）里 `packages/quay/src/<已删 shim>.ts` 计数 = 0（逐条打印 id 与计数）；且逐条 `quay goal gate <id> --root <worktree> --json` 不再出现 `Cannot find module` / `path '…' does not exist`（AC-217/223 若仍被 criterion-capability 拒，必须贴出拒绝码并说明重锚是否解除；AC-359 的 `CAUSE=not-converged` 属非目标，须原文贴出并在交付说明单列）。
-- [ ] (f) 扩后的守：`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` exit 0；新增的「可执行路径字面量必须解析」判据对**注入的**指向不存在路径的 criterion 实际跑红过（贴红/绿两次读数）；goals 目录不可读 ⇒ NOT-EVALUATED 而非绿（贴读数）；文件头 COVERAGE BOUNDARY 已更新到新覆盖。
-- [ ] (g) 登记齐全：`bash plugin/scripts/capability-catalog.sh --summary` 报 `0 unclassified` 且脚本数比本轮 +1；`plugin/shipped-set-baseline.json` 按仓库既有做法一次性上调（附 `_reanchorLog` 理由）；`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac188-criterion-exec-paths-dead-and-carriers-frozen.md` exit 0。
+- [x] (a) 新 checker 三态可分：`node --no-warnings --experimental-strip-types plugin/scripts/long-term-guarantee-goal-store-coverage-check.ts --root <worktree>` exit 0，stdout 含 `covered: 3/3` 与 AC-192/AC-193/AC-194 三个 id，并逐条打印 status / long-term / 最后证据时刻。
+- [x] (b) 负控三条，读数互不相同且贴原文：① `--goals-dir <tmp>` 注入一份删掉 AC-193 的 store ⇒ exit 1 且 stderr 含 `CAUSE=` 并点名 AC-193；② 同一 store 里把 AC-194 的 `long-term: true` 去掉且其 GOAL 为 achieved ⇒ **同样 exit 1（在域判定真的生效，不是摆设）**；③ `--goals-dir` 指向不可读目录 ⇒ exit 3（NOT-EVALUATED）。
+- [x] (c) `goals/AC-188-goal-ac-criterion.md` 的 criterion 中 `packages/quay/src/goal-store.ts` 出现次数 = 0；`quay goal gate AC-188 --root <worktree> --json` ⇒ `verdict=pass`（贴 JSON）。
+- [x] (d) AC-192/193/194 三个 goal 文件 frontmatter 各有 `long-term: true`（逐条 `grep -c` = 1，`quay goal show <id> --json` 的 `longTerm` 为 true），且 `quay goal gate <id> --root <worktree> --json` 三条均 `verdict=pass`（它们今天 pass 但冻结，补 long-term 后本轮读数仍须 pass；贴三条）。
+- [x] (e) 同族清扫：对 AC-170/171/172/174/175/191/195/208/217/223/349/359 十二条，criterion 可执行行（非 `#`/`//`/`*` 开头）里 `packages/quay/src/<已删 shim>.ts` 计数 = 0（逐条打印 id 与计数）；且逐条 `quay goal gate <id> --root <worktree> --json` 不再出现 `Cannot find module` / `path '…' does not exist`（AC-217/223 若仍被 criterion-capability 拒，必须贴出拒绝码并说明重锚是否解除；AC-359 的 `CAUSE=not-converged` 属非目标，须原文贴出并在交付说明单列）。
+- [x] (f) 扩后的守：`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` exit 0；新增的「可执行路径字面量必须解析」判据对**注入的**指向不存在路径的 criterion 实际跑红过（贴红/绿两次读数）；goals 目录不可读 ⇒ NOT-EVALUATED 而非绿（贴读数）；文件头 COVERAGE BOUNDARY 已更新到新覆盖。
+- [x] (g) 登记齐全：`bash plugin/scripts/capability-catalog.sh --summary` 报 `0 unclassified` 且脚本数比本轮 +1；`plugin/shipped-set-baseline.json` 按仓库既有做法一次性上调（附 `_reanchorLog` 理由）；`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac188-criterion-exec-paths-dead-and-carriers-frozen.md` exit 0。
+
+## Notes
+
+**逐字读数（2026-12-07，worktree `/data/home/yale/work/quay-worktrees/gap-ac188-criterion-exec-paths-dead-and-carriers-frozen`；生产 `goals/`，⛔ 非 fixture）**
+
+修前（2026-12-04，任务 Proposal 记录的原判据，主检出）：
+```
+node packages/quay/bin/quay.js goal gate AC-188 --root . --json
+⇒ verdict=fail
+   reason="acceptance failed (exit 1) — Cannot find module
+   '/data/home/yale/work/quay/packages/quay/src/goal-store.ts'"
+```
+
+修前（2026-12-07，新 checker 对本轮起始 store 的读数，AC-192/193/194 尚未补 long-term）：
+```
+  AC-192  task=gap-fan-in-ff-retry-counter-scope  status=achieved  long-term=false  last-evidence=2026-12-06T17:19:07.633Z  in-reverify-scope=false
+  AC-193  task=gap-suite-load-sampler-orphan-process  status=achieved  long-term=false  last-evidence=2026-12-06T17:19:08.064Z  in-reverify-scope=false
+  AC-194  task=gap-direct-to-develop-bypasses-fan-in-gates  status=achieved  long-term=false  last-evidence=2026-12-06T17:19:35.114Z  in-reverify-scope=false
+FAIL: covered: 0/3 — long-term guarantee carrier(s) AC-192, AC-193, AC-194 do not satisfy the goal-store coverage judgment
+EXIT=1
+```
+⇒ 「在复验域」这一半在修前取假（0/3）。
+
+修后（AC (a)/(c)/(d)）：
+```
+  AC-192  task=gap-fan-in-ff-retry-counter-scope  status=achieved  long-term=true  last-evidence=2026-12-06T17:19:07.633Z  in-reverify-scope=true
+  AC-193  task=gap-suite-load-sampler-orphan-process  status=achieved  long-term=true  last-evidence=2026-12-06T17:19:08.064Z  in-reverify-scope=true
+  AC-194  task=gap-direct-to-develop-bypasses-fan-in-gates  status=achieved  long-term=true  last-evidence=2026-12-06T17:19:35.114Z  in-reverify-scope=true
+PASS: covered: 3/3
+EXIT=0
+```
+`quay goal gate AC-188 --root <worktree> --json` ⇒ `"verdict": "pass"`、`"reason": "acceptance passed (exit 0)"`、`"capabilityCode": null`。
+AC-188 的 criterion = `node --no-warnings --experimental-strip-types plugin/scripts/long-term-guarantee-goal-store-coverage-check.ts --root .`；其中 `packages/quay/src/goal-store.ts` 出现次数 = 0。
+
+**AC (b) 三条负控（读数互不相同，原文）**
+① 注入 store 删掉 AC-193：
+```
+CAUSE=carrier-absent — AC-193: AC-193 is absent from the store (expected host of gap-suite-load-sampler-orphan-process)
+FAIL: covered: 2/3 — long-term guarantee carrier(s) AC-193 do not satisfy the goal-store coverage judgment
+EXIT=1
+```
+② 同一 store 去掉 AC-194 的 `long-term: true`（GOAL-007 = achieved）：
+```
+CAUSE=carrier-out-of-reverify-scope — AC-194: AC-194 is OUT of the achieved-reverify scope — goal=GOAL-007 is not active and long-term=false (the driver will never re-evaluate it; declare long-term: true or keep its GOAL active)
+FAIL: covered: 2/3 — long-term guarantee carrier(s) AC-194 do not satisfy the goal-store coverage judgment
+EXIT=1
+```
+③ `--goals-dir` 指向 chmod 000 目录：
+```
+NOT-EVALUATED: goals store at <fixture> is unreadable — coverage cannot be established (⛔ not "clean"): EACCES: permission denied, scandir '<fixture>'
+EXIT=3
+```
+（三条的 exit 与 CAUSE 两两不同：1/carrier-absent、1/carrier-out-of-reverify-scope、3/NOT-EVALUATED。）
+
+**AC (d)** 三个 goal 文件 `grep -c '^long-term: true$'` = 1；`quay goal show <id> --json` ⇒ `"longTerm": true`；三条 `goal gate` 均 `"verdict": "pass"`（AC-192 / AC-193 / AC-194）。写面 = `quay goal write <id> --long-term true --root <worktree>`（store 路由；三个独立 store 提交 836863725 / d0cc3f35f / f946d5025）。
+
+**AC (e) 同族清扫（可执行行计数）= 0**
+```
+AC-170:0 AC-171:0 AC-172:0 AC-174:0 AC-175:0 AC-191:0 AC-195:0 AC-208:0 AC-217:0 AC-223:0 AC-349:0 AC-359:0
+```
+本轮重锚两条仍有可执行死路径的：AC-195（`adr-store.ts` / `document-store.ts` → `core/`）、AC-349（`criterion-fidelity.ts` 的「src 根转发 re-export」按 AC-911 删除 shim 的人裁定反转为「shim 必须保持缺席」）。其余 10 条在 761971b84 已重锚到 `core/` 现存路径，本轮逐条复核为 0。
+逐条 `goal gate`：AC-170/171/172/174/175/191/195/208/217/223/359 = `pass`；AC-349 = `not-evaluated`（declared，exit 3：「GOAL-032 has no landed goal-merge-result yet (post-merge AC)」——合并前置未满足，**不是** `Cannot find module` / `path '…' does not exist`）。AC-217/223 的 `criterion-capability-unevaluable` 拒绝在 761971b84 重锚后已消失（`capabilityCode: null`）。
+
+**AC (f) 守的红/绿两次读数**
+绿：`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` ⇒ tests 20 / pass 20 / fail 0 / exit 0。
+红（`QUAY_GOALS_ROOT` 注入一条 `node packages/quay/src/__injected_gone__.ts status`）：
+```
+✖ every executable path literal in a live goal criterion resolves on disk
+  AC-fixture.md:1 → packages/quay/src/__injected_gone__.ts [unquoted] :: node packages/quay/src/__injected_gone__.ts status
+CHILD_EXIT=1
+```
+不可读 goals 目录：`findUnresolvedExecutablePathLiterals(dir)` ⇒ `evaluated:false` + `parseErrors=[{file:"<goals-dir>", error:"EACCES…"}]`；子进程 `QUAY_GOALS_ROOT=<unreadable>` ⇒ exit 非零且输出含 `NOT-EVALUATED`（不是绿）。
+COVERAGE BOUNDARY 已改写：新增第三类「可执行路径字面量」并逐条列出仍不覆盖的形态（`$var` 插值 / `../` 片段 / git pathspec / regex 源 / JS escape / 裸文件名）。
+
+**AC (g) 登记**
+`bash plugin/scripts/capability-catalog.sh --summary` ⇒ `420 scripts | 420 declared | 0 unclassified | 413 ship`（本轮起点 419 → +1）。
+`plugin/shipped-set-baseline.json`：`shipped.files 310→311`、`bytes 71419783→71435341`、`shLines 7489`，附 `_reanchorLog` 条目（source-side +1；forbidden 三轴保持 0/0/0）。
+`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac188-criterion-exec-paths-dead-and-carriers-frozen.md` ⇒ exit 0（N/A legacy, 0 fail）。
+
+**ADR-007 暗轴**
+- L_G archguard: 该轴仍暗,理由:本刀只改 goal 载体数据、一个 plugin 检测器与守的抽取面，未改 `packages/quay/src/**` 依赖边；worktree 内无 `.archguard/query` 图快照，本次不重建（不编造读数）。
+
+**交付说明单列的三件事**
+1. AC-359：本轮读数 = `pass`（761971b84 只重锚了它的 pathspec，未改 `CAUSE=not-converged` 语义）；原非目标里要「原文贴出」的 `CAUSE=not-converged` 本轮已不再产生，其指向的 computeDispatchExclusion 结构保证仍未由本刀裁定。
+2. 注释形态的 9 条旧路径（AC-196/290/291/292/297/301/302/303/347）未清扫：守按可执行行判定（硬规则 2），注释里的旧路径不是被执行的主张；AC-349 的 criterion 内仍保留重锚历史注释（同上，不计入可执行行）。
+3. 「上一次修复没顶住」的两条成因与本次控制证据：① AC-911 的前提「本仓库零 longTerm」被 `git grep -l '^long-term: true' fb1c1a240 -- goals/ | wc -l` = 38 证伪 —— 本次不再按「会不会被复验」排除，而是**直接判定是否在复验域**（新 checker 的 0/3 → 3/3 读数即控制）；② 旧守的 COVERAGE BOUNDARY 自陈不覆盖 node/grep/拼接 —— 本次扩到全部可执行字面量形态，并用注入红读数证明它能红。
 
 ## DoD
 
