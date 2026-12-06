@@ -1,7 +1,7 @@
 ---
 id: gap-default-suite-excludes-real-builds
 title: Exclude real build/publish/restart acceptance from the default suite
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -25,8 +25,8 @@ The default suite (`scripts/test.sh`) selects every `*.test.mjs` in the product/
 - [x] `canonicalTestFiles(repoRoot)` selects 0 files whose path contains `.integration.`, while exactly 14 `.integration.mjs` files exist on disk and all 14 are referenced by the two manual workflows (0 missing).
 - [x] `node --experimental-strip-types --test plugin/test/build-artifact-integration-boundaries.test.mjs plugin/test/driver-restart-integration-boundary.test.mjs` exits 0 with 15/15 tests passing.
 - [x] `.github/workflows/build-integration.yml` and `.github/workflows/driver-restart-integration.yml` exist on `origin/master` (master commit `46a52d9d1`), so both are dispatchable.
-- [ ] A `workflow_dispatch` run of `build-integration.yml` on `develop` concludes success (run in progress at filing: 47643317413; the first attempt 47643019531 failed only on the runner systemd-bus defect fixed in `f17560b3d`).
-- [ ] A `workflow_dispatch` run of `driver-restart-integration.yml` on `develop` concludes success, covering `test/integration/driver-restart-busy-e2e.integration.mjs`.
+- [ ] A `workflow_dispatch` run of `build-integration.yml` on `develop` concludes success — still blocked: runner container has no user D-Bus bus for transient units (see Evidence). The `XDG_RUNTIME_DIR` export landed in `f17560b3d` but is not sufficient for `--unit` builds; dispatch `47643317413` on that commit still failed every real build.
+- [x] A `workflow_dispatch` run of `driver-restart-integration.yml` on `develop` concludes success, covering `test/integration/driver-restart-busy-e2e.integration.mjs` (run `47643469098` on `f17560b3d`, SUCCESS, 8/8).
 
 ## Evidence
 - Merge: `fix/suite-build-cache-singleflight` rebased cleanly onto `develop` `153efaa1b`, landing `6c8c81eea`; `origin/develop` advanced to `f17560b3d` by fast-forward. Main checkout (author) is fast-forwarded to `f17560b3d`.
@@ -34,9 +34,13 @@ The default suite (`scripts/test.sh`) selects every `*.test.mjs` in the product/
 - Boundary stubs: 15 tests / 15 pass / 0 fail (`build-artifact-integration-boundaries.test.mjs`, `driver-restart-integration-boundary.test.mjs`).
 - Gate coverage: the two workflows reference 14 distinct `.integration.mjs` paths; on-disk count 14; missing set empty.
 - Default branch registration: master `40a50710b` added `build-integration.yml`, `003bdf6f5` added `driver-restart-integration.yml`, `46a52d9d1` synchronized the runner env fix.
-- First dispatch `47643019531` failed inside `release-cut.integration.mjs` with CAUSE `release-cut-shipped-set-precheck-unavailable`; the canonical publisher exited 2 because `build-dist` logged `Failed to connect to bus: No such file or directory`. Runner container `gh-runner-quay` has `/run/user/0` and a working user manager; `XDG_RUNTIME_DIR=/run/user/0 systemd-run --user --scope --quiet true` exits 0. The workflow now exports that variable (`f17560b3d`), so this is an environment fix, not a test change.
+- First dispatch `47643019531` (pre-fix) failed: `release-cut.integration.mjs` reported CAUSE `release-cut-shipped-set-precheck-unavailable`; the canonical publisher exited 2 because `build-dist` logged `Failed to connect to bus: No such file or directory`.
+- Probe on the runner container: `systemd-run --user --scope ...` succeeds, but `systemd-run --user --unit=... --wait --pipe ...` fails with `Failed to connect to bus`. Root cause: `/run/user/0` has no user D-Bus bus (`bus` socket absent), and the running user manager (`systemd --user`, PID 68) is not attached to one. Starting a fresh `dbus-daemon --session` makes unit creation fail differently (`org.freedesktop.systemd1 exited with status 1`), i.e. the manager is not on that bus. This is an infrastructure gap in the runner container, not a test defect.
+- The workflow now exports `XDG_RUNTIME_DIR=/run/user/$(id -u)` fail-closed (`f17560b3d`); the step passes, but it is NOT sufficient for `--unit` builds.
+- Second dispatch `47643317413` on `f17560b3d`: the gate invoked all 13 build/publish integration files (153 tests, 78 pass, 63 fail), and every real build still died on the user-bus error.
+- Driver-restart gate `47643469098` on `f17560b3d`: SUCCESS, 8/8 tests, covering `test/integration/driver-restart-busy-e2e.integration.mjs`.
+- Unpark check for the blocker (run on the runner host): `docker exec gh-runner-quay sh -c 'XDG_RUNTIME_DIR=/run/user/0 systemd-run --user --unit=quay-probe --wait --pipe --collect --expand-environment=no -p OOMPolicy=continue -p MemoryAccounting=yes true'` must exit 0; then re-dispatch `build-integration.yml` on `develop`.
 - Pre-existing/out of scope: develop push CI (`47642774454`, `47643302728`) fails at the same `systemd-run --user` step because `ci.yml` does not export `XDG_RUNTIME_DIR`; that workflow was not modified by this task.
-- Dispatch `47643317413` (post-fix) and the driver-restart dispatch result must be appended here when known.
 
 ## Touches
 - `.github/workflows/build-integration.yml`
@@ -62,3 +66,11 @@ The default suite (`scripts/test.sh`) selects every `*.test.mjs` in the product/
 
 ## DoD
 The default suite selects no real-operation integration file, all 14 real tests remain runnable through the two manual gates, both dispatched runs on `develop` succeed, and the merge, registration, runner-fix, and run evidence is recorded above. Until both run boxes are checked, this task is not done.
+
+## Unpark
+The blocker is external infrastructure, not a code or test defect: the runner container has no user D-Bus bus for transient (`--unit`) units.
+
+Unpark check (run on the runner host; must exit 0):
+`docker exec gh-runner-quay sh -c 'XDG_RUNTIME_DIR=/run/user/0 systemd-run --user --unit=quay-probe --wait --pipe --collect --expand-environment=no -p OOMPolicy=continue -p MemoryAccounting=yes true'`
+
+Then re-dispatch `build-integration.yml` with `--ref develop` (`gh workflow run build-integration.yml --ref develop`), and require a green run before completing this task. ⛔ Do not complete this task on the strength of the `XDG_RUNTIME_DIR` export alone — that export already landed in `f17560b3d` and dispatch `47643317413` on it still failed every real build on the user-bus error.
