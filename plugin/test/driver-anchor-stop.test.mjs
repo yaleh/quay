@@ -570,6 +570,10 @@ test("AC1(a) — SIGTERM 停机 ⇒ 记录 exitKind=graceful-stop（⛔ 不是 s
   assert.equal(alive.exitKind, null, "alive 记录的 exitKind 必为 null（⛔ 空串 / 缺失字段）");
   assert.equal(alive.pid, child.pid, "记录点名的是承载进程（本 harness 进程）");
 
+  // ⚠️ 等 SIGTERM 处理器**注册完成**再发信号：alive 记录写在处理器注册之前，那个窗口里到达的
+  // SIGTERM 走的是 Node 缺省动作（立即终止、不写记录）——那是一个**正确的** unrecorded-exit，
+  // ⛔ 不是本 AC 要验的 graceful-stop。`event-loop respawn` 行在处理器注册之后才可能出现。
+  await waitFor(() => /event-loop respawn #1/.test(anchorLogOf(root)), 20_000, "the anchor to be fully inside its resident loop");
   child.kill("SIGTERM");
   await waitExit(child);
   const rec = readExitFile(root);
@@ -683,6 +687,8 @@ test("AC2 (负控制) — 关掉**退出**写入后，同一夹具报 unrecorded
   const child2 = startHarness(root2, second.file, { QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE: "1" });
   t.after(() => { try { child2.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root2, { recursive: true, force: true }); });
   await waitFor(() => fs.existsSync(path.join(root2, EXIT_REL)), 20_000, "the second alive exit record");
+  // 同上：等处理器注册完成再发信号（否则测的是 Node 缺省终止，不是 graceful-stop 头写的那条路）。
+  await waitFor(() => /event-loop respawn #1/.test(anchorLogOf(root2)), 20_000, "the second anchor to be resident");
   child2.kill("SIGTERM");
   await waitExit(child2);
   assert.equal(
@@ -704,6 +710,8 @@ test("AC3 — `quay driver status --kind worker` 报出 anchor_exit，且 alive 
   const aliveOut = kernel(["status", "--kind", "worker", "--root", root], root).stdout;
   assert.match(aliveOut, /anchor_exit=alive\b/, `alive 形态: ${aliveOut}`);
 
+  // 同上：等处理器注册完成再发信号（否则拿到的是 Node 缺省终止 ⇒ 正确的 unrecorded-exit）。
+  await waitFor(() => /event-loop respawn #1/.test(anchorLogOf(root)), 20_000, "the anchor to be resident");
   child.kill("SIGTERM");
   await waitExit(child);
   const exitedOut = kernel(["status", "--kind", "worker", "--root", root], root).stdout;
