@@ -13,9 +13,9 @@ import http, { type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { loadConfig, activeProvider, providerMcpEntry } from "../config.ts";
-import { connectProvider, type ProviderClient } from "../provider-client.ts";
-import { resolveProviderEnv } from "../provider-env.ts";
+import { loadConfig } from "../config.ts";
+import { type ProviderClient } from "../provider-client.ts";
+import { connectResolvedProvider } from "../provider-connect.ts";
 import { handleAllRoutes, serveIdentity, type ServePageCfg } from "./serve-handlers.ts";
 import { readBranchModel, startDevelopRefBackgroundRefresh } from "../observation.ts";
 // gap-ac179-criterion-cold-miss-30s-ttl-always-expired: the dashboard's build moves OFF the request
@@ -615,23 +615,13 @@ async function startServerUnderLock(cfg: ReturnType<typeof loadConfig>, { port, 
   // before the first request, so appendFileSync never fails on a missing dir.
   const resolvedAccessLogPath = accessLogPath ?? path.join(cfg.workspaceRoot, ".quay", ACCESS_LOG_FILENAME);
   fs.mkdirSync(path.dirname(resolvedAccessLogPath), { recursive: true });
-  const provider = activeProvider(cfg, undefined);
-  const providerDir = path.resolve(cfg.workspaceRoot, provider.path ?? ".");
-  const [command, ...args] = providerMcpEntry(provider);
-
-  const client = await connectProvider({
-    command,
-    args,
-    cwd: providerDir,
-    // QN-045 (closes DESIGN.md §4.4's asymmetry): previously this built a
-    // single-key env object from `provider.tasks_dir` directly, ignoring
-    // `provider.env` entirely — the CLI/MCP legs resolved env the other way
-    // (via resolveProviderEnv(cfg, provider), reading only `provider.env`).
-    // A workspace config setting `tasks_dir` and `env` to different values
-    // would silently serve a different task store to the Web UI than to the
-    // CLI/MCP legs. Now all three bindings share the one resolution path.
-    env: resolveProviderEnv(cfg, provider),
-  });
+  // QN-045 (closes DESIGN.md §4.4's asymmetry): the env comes from
+  // resolveProviderEnv(cfg, provider) — never a single-key object built from
+  // `provider.tasks_dir` — so the Web UI serves the SAME task store as the
+  // CLI/MCP legs even when a config sets `tasks_dir` and `env` to different
+  // values. The whole resolve→connect sequence is the shared
+  // `connectResolvedProvider` (provider-connect.ts), not a fourth copy.
+  const { client } = await connectResolvedProvider(cfg, undefined);
 
   // The client owns a live child process from here on: any failure below must close it
   // (see closeSetupFailure) rather than reject past it.
