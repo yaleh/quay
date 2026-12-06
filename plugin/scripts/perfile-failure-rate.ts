@@ -68,8 +68,8 @@
 // Exit codes: 0 = baseline computed (read the summary); 2 = carrier not found (fail-closed) / usage.
 
 import fs from "node:fs";
-import path from "node:path";
 import { repoRoot } from "./repo-root.ts";
+import { verificationRoundPath } from "./quay-state-paths.ts";
 import { isDirectEntry, helpExit, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 
 // ── Constants ──────────────────────────────────────────────────────────────────────────────────────
@@ -174,10 +174,14 @@ export function resolveCarrierRoot(argRoot?: string): string {
   return repoRoot();
 }
 
-/** The absolute carrier path under a resolved root. */
-export function carrierPath(root: string): string {
-  return path.join(root, ".quay", "verification-round.jsonl");
-}
+/** The absolute carrier path under a resolved root.
+ *
+ *  An alias onto the single `.quay` state-path home (`quay-state-paths.ts`) so the
+ *  verification-round carrier has ONE derivation in the tree — see
+ *  tasks/gap-routine-semantic-dedup-scan-quay-state-path-literals. The local binding is required:
+ *  `export { x as y } from "…"` is a re-export and would leave `carrierPath` undefined at the
+ *  call sites below. */
+export const carrierPath = verificationRoundPath;
 
 /**
  * Read every perFile record from the carrier. Returns { found:false, path } when the carrier is
