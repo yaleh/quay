@@ -38,11 +38,11 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const ANCHOR_SCRIPT = path.join(REPO_ROOT, "plugin", "scripts", "driver-anchor.ts");
 const RUNTIME_SCRIPT = path.join(REPO_ROOT, "plugin", "scripts", "driver-runtime.ts");
 
-const { aliveness, kindHeartbeat, kindSilenceMs, roundCarrierProgress, statusForKind, KIND_SILENCE_MS_DEFAULT } =
+const { aliveness, kindHeartbeat, kindSilenceMs, roundHeartbeatProbe, statusForKind, KIND_SILENCE_MS_DEFAULT } =
   await import(RUNTIME_SCRIPT);
 
 /** 被测 kind 的轮心跳载体（quality —— finding 里停更 23 天的那一个文件）。⛔ 不手抄 registry：
- *  下面所有断言都用 `roundCarrierProgress`/`kindHeartbeat` 读同一条 registry 条目。 */
+ *  下面所有断言都用 `roundHeartbeatProbe`/`kindHeartbeat` 读同一条 registry 条目。 */
 const KIND = "quality";
 const CARRIER = "quality-round.jsonl";
 const LIMIT_MS = 600;
@@ -161,7 +161,9 @@ test("AC1 — anchor 托管 quality 但其 round 心跳超过上限未推进 ⇒
   const carrier = path.join(root, ".quay", CARRIER);
   const oldMs = Date.now() - 10 * 60_000;
   fs.writeFileSync(carrier, JSON.stringify({ ts: new Date(oldMs).toISOString(), round: 1 }) + "\n", "utf8");
-  fs.utimesSync(carrier, new Date(oldMs), new Date(oldMs));
+  // ⚠️ 关键夹具：把 **mtime 设成现在**（模拟 pool-quality-judge 向同一个文件追加它自己的判词记录，
+  // 那会推进 mtime 但**不写 round 心跳**）。⇒ 判据若用 mtime，本测试必须红；用末条 round 的 `ts` 才绿。
+  fs.utimesSync(carrier, new Date(), new Date());
   const child = startHarness(root, harness);
   cleanup(t, root, child);
 
@@ -188,6 +190,9 @@ test("AC1 — anchor 托管 quality 但其 round 心跳超过上限未推进 ⇒
   assert.ok(a.heartbeat.staleMs > LIMIT_MS, `staleMs 应 > 上限（实际 ${a.heartbeat.staleMs}）`);
   assert.equal(a.running, false, "⛔ 不得继续报 running:true（这正是任务 Finding 的核心）");
   assert.ok(a.deaths.includes("kind_heartbeat_stalled"), "deaths 必须具名报出停摆");
+  // 判据是**末条 round 的 ts**，⛔ 不是 mtime —— 本夹具的 mtime 是新鲜的（第二写者形态），
+  // 若实现退回 mtime，上面那条 stalled 断言必红。
+  assert.ok(Date.now() - fs.statSync(carrier).mtimeMs < 5_000, "夹具：文件 mtime 新鲜（pool-quality-judge 第二写者形态）");
 
   // `quay driver status --json` 的两个字段必须把「循环停摆」与「进程死了」分开。
   const j = statusJson(root, KIND);
@@ -241,8 +246,9 @@ test("AC3 — 心跳载体缺失 ⇒ not-evaluated:no-carrier（⛔ 不落 stall
   const root = makeRoot("ac3-missing");
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  const progress = roundCarrierProgress(root, KIND);
+  const progress = roundHeartbeatProbe(root, KIND);
   assert.deepEqual(progress.present, [], "夹具：一个载体都没有");
+  assert.equal(progress.lastTsMs, null);
   const h = kindHeartbeat(root, KIND, { limitMs: LIMIT_MS });
   assert.equal(h.state, "not-evaluated", "没有输入 ⇒ 未评估");
   assert.equal(h.reason, "no-carrier", "具名原因：载体不存在");
@@ -262,12 +268,27 @@ test("AC3 — 心跳载体不可读（非普通文件）⇒ not-evaluated:unread
   // 盘上**有**这个名字，但它不是一个可读的 round 载体（夹具用目录表示「读不懂」的载体）。
   fs.mkdirSync(path.join(root, ".quay", CARRIER), { recursive: true });
 
-  const progress = roundCarrierProgress(root, KIND);
+  const progress = roundHeartbeatProbe(root, KIND);
   assert.deepEqual(progress.present, [], "不可读的载体不计入 present");
   assert.deepEqual(progress.unreadable, [CARRIER], "它必须被**具名**报成不可读（⛔ 不静默当作不存在）");
   const h = kindHeartbeat(root, KIND, { limitMs: LIMIT_MS });
   assert.equal(h.state, "not-evaluated");
   assert.equal(h.reason, "unreadable", "「读不懂」与「不存在」是两个具名原因（硬规则 3b）");
+});
+
+test("AC3 — 载体读得成但尾部没有带 ts 的 round 记录 ⇒ not-evaluated:no-heartbeat-record（第三态，⛔ 不落 stalled）", (t) => {
+  const root = makeRoot("ac3-norec");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 判词记录形状（`judgedAt`，无 `ts`）：生产上 pool-quality-judge 写的就是这种行。
+  fs.writeFileSync(
+    path.join(root, ".quay", CARRIER),
+    JSON.stringify({ round: 7, judgedAt: new Date().toISOString(), state: "verified", verdicts: [] }) + "\n",
+    "utf8",
+  );
+  const h = kindHeartbeat(root, KIND, { limitMs: LIMIT_MS });
+  assert.equal(h.state, "not-evaluated", "拿不到 round ts ⇒ 未评估");
+  assert.equal(h.reason, "no-heartbeat-record");
+  assert.equal(h.lastProgressAt, null, "⛔ 不拿 judgedAt 顶替 ts（那是另一个写者的量）");
 });
 
 test("AC3 — 判定被关闭（limit=0）⇒ not-evaluated:disabled（⛔ 不落 advancing：没在看就不能报健康）", (t) => {
@@ -277,6 +298,18 @@ test("AC3 — 判定被关闭（limit=0）⇒ not-evaluated:disabled（⛔ 不�
   const h = kindHeartbeat(root, KIND, { limitMs: 0 });
   assert.equal(h.state, "not-evaluated");
   assert.equal(h.reason, "disabled");
+});
+
+test("AC3 — 没有活着的宿主承载该 kind ⇒ not-evaluated:no-host（⛔ 不落 stalled：没人在跑 ≠ 在跑但停了）", (t) => {
+  const root = makeRoot("ac3-nohost");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 载体在、round ts 很旧，但**没有任何宿主进程**（`quay driver status` 这类一次性 CLI 进程就是这样）。
+  const oldMs = Date.now() - 10 * 60_000;
+  fs.writeFileSync(path.join(root, ".quay", CARRIER), JSON.stringify({ ts: new Date(oldMs).toISOString(), round: 1 }) + "\n", "utf8");
+  const h = kindHeartbeat(root, KIND, { limitMs: LIMIT_MS });
+  assert.equal(h.state, "not-evaluated", "无宿主 ⇒ 不可判");
+  assert.equal(h.reason, "no-host", "具名原因：没有活的承载进程");
+  assert.equal(aliveness(root, KIND).heartbeat.reason, "no-host", "同一读数经 aliveness() 同值");
 });
 
 // ══════════════════════════════════════════════════════════════════════════════════════════════════

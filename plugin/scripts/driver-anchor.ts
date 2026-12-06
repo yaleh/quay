@@ -54,7 +54,7 @@ import {
   readKindStops,
   rebuildKernelBundle,
   requestKindStop,
-  roundCarrierProgress,
+  roundHeartbeatProbe,
   ANCHOR_KIND_STOPS_REL,
   resolveKernelSibling,
   sourceChangedSince,
@@ -96,11 +96,11 @@ interface KindSilenceOutcome {
   silentForMs: number;
   /** 那次推进的时刻（ISO）；`progressed === false` 时它是**本次 invoke 的开始时刻**，⛔ 不是载体时间。 */
   sinceIso: string;
-  /** 本次 invoke 期间是否观察到过任何载体推进（⛔ false 与 true 不得同形：前者是「一个字都没写」）。 */
+/** 本次 invoke 期间是否观察到过任何轮心跳推进（⛔ false 与 true 不得同形：前者是「一条 round 记录都没写」）。 */
   progressed: boolean;
-  /** 最新载体 mtime（ms epoch；0 = 一个载体都不存在）。 */
+  /** 最新 round 记录的 `ts`（ms epoch；0 = 一条都没有）。 */
   newestMs: number;
-  /** 提供 `newestMs` 的载体名；一个都不存在 ⇒ null。 */
+  /** 提供 `newestMs` 的载体名；一条都没有 ⇒ null。 */
   newestCarrier: string | null;
   /** 本 kind 在盘上**存在**的载体名（诊断用；空数组 = 一个都没有）。 */
   present: string[];
@@ -121,29 +121,31 @@ interface KindSilenceOutcome {
  *  （只有当调用方**明确**要旧行为时才传，见 `AnchorOptions.kindSilenceMs` 的测试缝说明）。 */
 export { KIND_SILENCE_MS_DEFAULT, kindSilenceMs };
 
-/** 一个 kind 的**轮心跳载体**当前的最新 mtime（ms epoch；0 = 一个载体都不存在）。
+/** 一个 kind 的**轮心跳**读数：末条 round 记录的 `ts`（ms epoch；0 = 一条都没有）。
  *
- *  WHY mtime 而不是 `carrierStats().lastTs`：本函数跑在**每 5s 一趟、六个 kind 各一份**的看门狗里，
- *  而 `carrierStats` 会把整份载体（生产上 `quality-round.jsonl` 已 63k+ 行、`meta-driver-round.jsonl`
- *  实测 2.2 GB）流式扫一遍。mtime 是「这个文件被追加过」的**直接量**（AC138-3：round 记录每轮无条件
- *  写一条，它就是 liveness 直接量），一次 stat 即可，⛔ 不引入第二份「解析载体算新鲜度」的实现。
- *  ⚠️ 它测的是「该 kind 的载体在推进」，⛔ 不是「本 anchor 在推进」（硬规则 4b：被测对象的产物可以用来
- *  判被测对象，anchor 自己的心跳不能）。
- *  ⚠️ 实现已上移到 `driver-runtime.ts` 的 `roundCarrierProgress`：`aliveness()` 的轮心跳读数
- *  （gap-meta-anchorhosts）与这里的看门狗读的是**同一份 stat 逻辑**，⛔ 不各存一份。 */
+ *  WHY 读末条 `ts` 而不是 `carrierStats().lastTs`：本函数跑在**每 5s 一趟、六个 kind 各一份**的看门狗
+ *  里，而 `carrierStats` 会把整份载体（生产上 `quality-round.jsonl` 已 63k+ 行、`meta-driver-round.jsonl`
+ *  实测 2.2 GB）流式扫一遍。`roundHeartbeatProbe` 只读**尾部**（16 KiB，必要时扩到 256 KiB）。
+ *  ⛔ 也**不是**文件 mtime：`quality-round.jsonl` 还有 pool-quality-judge 这个第二写者，mtime 会被它推进
+ *  ⇒ 「循环停摆」与「循环健康」在 mtime 上同形（本轮生产实测：末条 round `ts` 12:05:53Z / mtime 19:56Z）。
+ *  ⚠️ 它测的是「该 kind 自己的循环在写 round」，⛔ 不是「本 anchor 在推进」（硬规则 4b）。
+ *  ⚠️ 实现是 `driver-runtime.ts` 的 `roundHeartbeatProbe`：`aliveness()` 的轮心跳读数
+ *  （gap-meta-anchorhosts）与这里的看门狗读的是**同一份**尾部读逻辑，⛔ 不各存一份。 */
 function carrierProgress(root: string, kind: DriverKind): {
   newestMs: number;
   newestCarrier: string | null;
   present: string[];
 } {
-  return roundCarrierProgress(root, kind);
+  const p = roundHeartbeatProbe(root, kind);
+  return { newestMs: p.lastTsMs ?? 0, newestCarrier: p.carrier, present: p.present };
 }
 
 /** 起一个 kind 的静默看门狗（见 `KIND_SILENCE_MS_DEFAULT` 的 WHY）。
  *
  *  判据逐条可核：
- *    · 参考量 = 该 kind **轮心跳载体**的最新 mtime（⛔ 不是 `invoke()` 返回的 promise —— 健康的常驻
- *      循环**本来就永不 settle**，拿它当判据会把六个 kind 每 N 秒全部重起一遍）；
+ *    · 参考量 = 该 kind **轮心跳载体**里末条 round 记录的 `ts`（⛔ 文件 mtime —— 第二写者会推进它；
+ *      ⛔ 不是 `invoke()` 返回的 promise —— 健康的常驻循环**本来就永不 settle**，拿它当判据会把六个
+ *      kind 每 N 秒全部重起一遍）；
  *    · 基线 = 本次 `invoke()` 开始的时刻（载体里更早的记录不算「这次在推进」）；
  *    · 日志/告警只由调用方基于返回的 `{silent}` 结局产出 —— 本函数**不写盘、不重启**。
  *  `cancel()` 必须在 invoke 结算时调用：清掉定时器（否则一个悬空 timeout 会把事件循环拖到 2h 后）。 */
@@ -370,7 +372,7 @@ function startKindTask(
           `(no round-carrier progress since ${outcome.sinceIso}` +
           `${outcome.progressed ? "" : " — NOT ONE carrier write during this invocation"}; ` +
           `carriers=[${outcome.present.join(",") || "none"}]` +
-          `${outcome.newestCarrier ? `, newest=${outcome.newestCarrier} mtime=${new Date(outcome.newestMs).toISOString()}` : ""}; ` +
+          `${outcome.newestCarrier ? `, newest=${outcome.newestCarrier} last_heartbeat_ts=${new Date(outcome.newestMs).toISOString()}` : ""}; ` +
           `limit=${silenceMs}ms) — abandoning this invocation and respawning it ` +
           `(event-loop respawn #${restarts + 1}, SPEC §6.1). ⚠️ the abandoned invocation cannot be cancelled ` +
           `from inside this process; if it ever settles it is logged and ⛔ restarts nothing`,

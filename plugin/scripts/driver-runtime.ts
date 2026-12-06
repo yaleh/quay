@@ -1345,14 +1345,16 @@ export function anchorHosts(root: string, kind: DriverKind): { hosted: boolean; 
 // 恰好看不出停摆。
 //
 // 判据 = 该 kind **自己的**轮心跳载体（`DRIVER_KINDS[kind].carriers`，每轮无条件写一条 ⇒ AC138-3 的
-// liveness 直接量）在盘上的**最新 mtime**。⛔ 不是「invoke 还没 settle」（健康常驻循环永不 settle）、
-// ⛔ 不是 anchor 自己的心跳（被测对象自己的产物，硬规则 4b）。
+// liveness 直接量）里**末条 round 记录的 `ts`**。⛔ 不是文件 mtime（`quality-round.jsonl` 还有一个
+// pool-quality-judge 写者，mtime 会被它推进 ⇒ 停摆与健康同形，见 `roundHeartbeatProbe` 的实测），
+// ⛔ 不是「invoke 还没 settle」（健康常驻循环永不 settle），⛔ 不是 anchor 自己的心跳（硬规则 4b）。
 //
 // 三态各自独立（硬规则 3b）：
 //   `advancing`      观测窗内看到过推进（或最后一次推进距今 < 上限）
 //   `stalled`        已声明托管、但载体超过上限未推进 ⇒ ⛔ 不再报 running:true
-//   `not-evaluated`  没有可读的载体 / 载体读不懂 / 观测窗还不足一个上限 / 判定被关闭 —— ⛔ 不与
-//                    「健康」或「停滞」共用取值（缺载体报 `stalled` 会把「仪器没有输入」伪装成「被测对象停了」）
+//   `not-evaluated`  没有可读的载体 / 载体读不懂 / 观测窗还不足一个上限 / 判定被关闭 / **没有活着的宿主**
+//                    —— ⛔ 不与「健康」或「停滞」共用取值（缺载体报 `stalled` 会把「仪器没有输入」伪装成
+//                    「被测对象停了」；没有宿主报 `stalled` 会把「没人在跑」伪装成「在跑但停了」）
 //
 // ⚠️ 观测窗（`hostStartedAtMs`）：宿主刚起来时，**在它起来之前**就已经陈旧的载体不能直接判停滞 ——
 // 我们还没观察够一个完整上限（否则每次 anchor 重启都会把所有 kind 先报一遍停滞）。这段窗口内的读数
@@ -1387,44 +1389,106 @@ export function kindSilenceMs(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(raw) && raw >= 0 ? raw : KIND_SILENCE_MS_DEFAULT;
 }
 
-/** 该 kind 的轮心跳载体在盘上的 stat 读数（⛔ 不解析内容：本函数在每 5s 一趟、六 kind 各一份的
- *  看门狗里跑，而 `carrierStats` 会把整份载体（生产上 quality 已 63k+ 行、meta 实测 2.2 GB）读一遍）。 */
-export interface RoundCarrierProgress {
-  /** 最新 mtime（ms epoch；0 = 一个可读载体都不存在）。 */
-  newestMs: number;
-  /** 提供 `newestMs` 的载体名；无 ⇒ null。 */
-  newestCarrier: string | null;
+/** 该 kind 的**轮心跳**载体读数：载体盘上的存在性 + **末条 round 记录的 `ts`**（⛔ 不用 mtime）。
+ *
+ *  WHY 读末条记录的 `ts` 而不是文件 mtime（本轮生产实测，硬规则 4b）：
+ *  `.quay/quality-round.jsonl` 有**两个写者**——常驻 quality 循环每轮写一条 `{round,run_id,pid,ts,…}`，
+ *  而 `pool-quality-judge` 也往同一个文件追加它的判词记录。⇒ **mtime 会被第二个写者推进**，于是「quality
+ *  的循环停摆了」与「quality 的循环健康」在 mtime 上同形（生产实测：末条 round `ts` = 12:05:53Z，
+ *  而文件 mtime = 19:56Z）。`ts` 是**该 kind 自己的**循环留下的直接量。
+ *
+ *  代价有界：只读文件**尾部**（16 KiB，找不到再扩到 256 KiB），⛔ 不像 `carrierStats` 那样把整份载体
+ *  （生产上 meta 实测 2.2 GB）扫一遍。尾部里第一条被截断的行解析失败 ⇒ 跳过它，继续往前找。 */
+export interface RoundHeartbeatProbe {
+  /** 末条带 `ts` 的 round 记录的 ts（ms epoch）；没有 ⇒ null。 */
+  lastTsMs: number | null;
+  /** 提供 `lastTsMs` 的载体名。 */
+  carrier: string | null;
   /** 盘上存在且是**普通文件**的载体名。 */
   present: string[];
-  /** 存在但读不懂（不是普通文件 / stat 失败而非 ENOENT）的载体名。⛔ 不折算成「不存在」。 */
+  /** 存在但读不懂（不是普通文件 / stat 或 open 失败而非 ENOENT）的载体名。⛔ 不折算成「不存在」。 */
   unreadable: string[];
 }
 
-export function roundCarrierProgress(root: string, kind: DriverKind): RoundCarrierProgress {
-  let newestMs = 0;
-  let newestCarrier: string | null = null;
+/** 尾部读取的初始窗口 / 上限（字节）。 */
+const HEARTBEAT_TAIL_BYTES = 16 * 1024;
+const HEARTBEAT_TAIL_BYTES_MAX = 256 * 1024;
+
+/** 从文件尾部找**最后一条**带可解析 `ts` 的 JSON 行。返回 null = 找到了文件但尾部没有这种记录
+ *  （`state: "none"`）；`unreadable` = 连读都读不了（⛔ 二者不同形，硬规则 3b）。 */
+function lastRoundTsInFile(file: string): { tsMs: number | null; state: "read" | "none" | "unreadable" } {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    for (const window of [HEARTBEAT_TAIL_BYTES, HEARTBEAT_TAIL_BYTES_MAX]) {
+      if (fd === null) break;
+      const want = Math.min(Math.max(window, 1), size);
+      if (want <= 0) return { tsMs: null, state: "none" };
+      const buf = Buffer.alloc(want);
+      let filled = 0;
+      while (filled < want) {
+        const n = fs.readSync(fd, buf, filled, want - filled, size - want + filled);
+        if (n <= 0) break;
+        filled += n;
+      }
+      const lines = buf.subarray(0, filled).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (line === "") continue;
+        let obj: { ts?: unknown } | null = null;
+        try { obj = JSON.parse(line) as { ts?: unknown }; } catch { continue; /* 尾部被截断的那一行 */ }
+        if (obj && typeof obj.ts === "string") {
+          const ms = Date.parse(obj.ts);
+          if (Number.isFinite(ms)) return { tsMs: ms, state: "read" };
+        }
+      }
+      // 窗口已经是整个文件 ⇒ 不必再扩。
+      if (want >= size) break;
+    }
+    return { tsMs: null, state: "none" };
+  } catch {
+    return { tsMs: null, state: "unreadable" };
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } }
+  }
+}
+
+export function roundHeartbeatProbe(root: string, kind: DriverKind): RoundHeartbeatProbe {
+  let lastTsMs: number | null = null;
+  let carrier: string | null = null;
   const present: string[] = [];
   const unreadable: string[] = [];
   for (const name of DRIVER_KINDS[kind].carriers) {
     const file = path.join(root, ".quay", name);
+    let isFile = false;
     try {
-      const st = fs.statSync(file);
-      if (!st.isFile()) { unreadable.push(name); continue; }
-      present.push(name);
-      if (st.mtimeMs > newestMs) { newestMs = st.mtimeMs; newestCarrier = name; }
+      isFile = fs.statSync(file).isFile();
     } catch (e) {
       // ENOENT = 这个载体不存在（正常：项目只写其中一个名字）；其余是**读不成**，各自具名（硬规则 3b）。
       if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") unreadable.push(name);
+      continue;
     }
+    if (!isFile) { unreadable.push(name); continue; }
+    present.push(name);
+    const r = lastRoundTsInFile(file);
+    if (r.state === "unreadable") { unreadable.push(name); continue; }
+    if (r.tsMs !== null && (lastTsMs === null || r.tsMs > lastTsMs)) { lastTsMs = r.tsMs; carrier = name; }
   }
-  return { newestMs, newestCarrier, present, unreadable };
+  return { lastTsMs, carrier, present, unreadable };
 }
 
 /** 轮心跳的三态（见本节头注释）。 */
 export type KindHeartbeatState = "advancing" | "stalled" | "not-evaluated";
 
 /** `not-evaluated` 的具名原因（⛔ 不与「健康」共用输出；硬规则 3b）。 */
-export type KindHeartbeatReason = "no-carrier" | "unreadable" | "observation-window-too-short" | "disabled";
+export type KindHeartbeatReason =
+  | "no-carrier"          // 一个载体都不存在
+  | "unreadable"          // 载体在但读不懂
+  | "no-heartbeat-record" // 载体读得成，但尾部没有一条带 ts 的 round 记录
+  | "no-host"             // 没有活着的宿主承载这个 kind ⇒ 「停摆」不是一个可判定的说法
+  | "observation-window-too-short"
+  | "disabled";
 
 export interface KindHeartbeatReading {
   state: KindHeartbeatState;
@@ -1453,11 +1517,11 @@ export function kindHeartbeat(
   const nowMs = opts.nowMs ?? Date.now();
   const limitMs = opts.limitMs ?? kindSilenceMs();
   const hostStartedAtMs = opts.hostStartedAtMs ?? null;
-  const p = roundCarrierProgress(root, kind);
+  const p = roundHeartbeatProbe(root, kind);
   const base = {
     limitMs,
-    lastProgressAt: p.newestMs > 0 ? new Date(p.newestMs).toISOString() : null,
-    carrier: p.newestCarrier,
+    lastProgressAt: p.lastTsMs !== null ? new Date(p.lastTsMs).toISOString() : null,
+    carrier: p.carrier,
     present: p.present,
   };
   // 0 = 关闭（运维 kill switch / 测试负控制）⇒ 判定不可用，⛔ 不报 advancing（那会把「没在看」报成健康）。
@@ -1465,11 +1529,21 @@ export function kindHeartbeat(
   if (p.present.length === 0) {
     return { ...base, state: "not-evaluated", staleMs: null, reason: p.unreadable.length > 0 ? "unreadable" : "no-carrier" };
   }
-  const referenceMs = Math.max(p.newestMs, hostStartedAtMs ?? 0);
+  // 载体读得成，但尾部没有任何一条带 ts 的 round 记录 ⇒ 仪器拿不到这个量，⛔ 不报 stalled/advancing。
+  if (p.lastTsMs === null) {
+    return { ...base, state: "not-evaluated", staleMs: null, reason: "no-heartbeat-record" };
+  }
+  // ⛔ 没有活着的宿主 ⇒ 这个 kind 根本没在跑，「它的循环停摆了」不是一句可判定的话（硬规则 3b：
+  // 「没人在跑」不得与「在跑但停了」共用 stalled）—— 否则任何一次 `driver status`（CLI 起的一次性
+  // 进程，无宿主）都会把一个**未托管**的 kind 报成停摆并让 `liveness` 退出 1。
+  if (hostStartedAtMs === null) {
+    return { ...base, state: "not-evaluated", staleMs: Math.max(0, nowMs - p.lastTsMs), reason: "no-host" };
+  }
+  const referenceMs = Math.max(p.lastTsMs, hostStartedAtMs ?? 0);
   const staleMs = Math.max(0, nowMs - referenceMs);
   // 观测窗：宿主起来之后**没有**观察到任何推进，且宿主还不到一个上限 —— 无法区分「起之前就停了」与
   // 「正在慢启动」。⇒ 独立取值，⛔ 不落 advancing、⛔ 不落 stalled。
-  if (hostStartedAtMs !== null && nowMs - hostStartedAtMs < limitMs && p.newestMs <= hostStartedAtMs) {
+  if (hostStartedAtMs !== null && nowMs - hostStartedAtMs < limitMs && p.lastTsMs <= hostStartedAtMs) {
     return { ...base, state: "not-evaluated", staleMs, reason: "observation-window-too-short" };
   }
   if (staleMs > limitMs) return { ...base, state: "stalled", staleMs, reason: null };
@@ -4208,9 +4282,17 @@ export function aliveness(root: string, kind: DriverKind): {
   // ⚠️ 只有 `stalled` 会翻 `running`：`not-evaluated`（载体缺失/读不懂/观测窗不足/判定关闭）**不**改变
   //   既有语义 —— 那会让「仪器没有输入」被伪装成「这个 kind 死了」（硬规则 3b 的镜像）。
   // ⚠️ `driver_alive` 仍是**进程**那一半（`stop` 等「有没有东西可停」的判据用它，⛔ 不用 `running`）。
+  // 观测窗起点 = 宿主进程的启动时刻（`/proc`）；读不到时对 anchor 托管的 kind 回退到 `anchor.json`
+  // 的 `startedAt`（同一个事实的第二个载体），⛔ 不回退成「没有宿主」——那会把一次 /proc 读失败
+  // 报成 `no-host`。真的没有宿主（两处都读不到）⇒ `no-host`，那是**另一个**事实。
+  let heartbeatHostStartedAt = staleness.supervisorStartedAt;
+  if (heartbeatHostStartedAt === null && host.hosted) {
+    const anchorStart = readAnchorStart(root);
+    heartbeatHostStartedAt = anchorStart.evaluated ? anchorStart.started_at_ms : null;
+  }
   const heartbeat = kindHeartbeat(root, kind, {
     limitMs: kindSilenceMs(),
-    hostStartedAtMs: staleness.supervisorStartedAt,
+    hostStartedAtMs: heartbeatHostStartedAt,
   });
   const running = hostAlive && heartbeat.state !== "stalled";
   if (heartbeat.state === "stalled") deaths.push("kind_heartbeat_stalled");
