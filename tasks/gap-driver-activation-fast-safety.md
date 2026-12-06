@@ -21,6 +21,9 @@ Replace the broad restart-readiness audit as a generic resume prerequisite with 
 ## DoD
 The shared gate is exercised through the actual driver runtime and MCP control-plane surfaces, not only a copied helper fixture. The task branch is committed, the required scoped checks and fan-in acceptance gates pass on the final merged code, and the task is only completed after the evidence is available from the landed develop tree.
 
+## Architecture reading
+- L_G quay import-graph-check (task HEAD 605651dce): valueSccs=0, typeSccs=0, reverseEdges=0, kernelChecked=true, kernelViolations=0, gateLayerChecked=true, gateLayerViolations=0.
+
 ## Touches
 - CLAUDE.md
 - experiments/quay-perpetual-stream/scripts/restart-readiness-check.sh
