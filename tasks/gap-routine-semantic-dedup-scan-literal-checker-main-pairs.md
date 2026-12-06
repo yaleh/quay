@@ -116,3 +116,18 @@ node --experimental-strip-types plugin/scripts/<each of the five>.ts --root .   
 - `plugin/test/gate-script-base-adoption.test.mjs`
 - `plugin/test/literal-checker-main-template.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-literal-checker-main-pairs.md`
+
+## Blocker
+
+**2026-12-06T19:38:32.418Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-routine-semantic-dedup-scan-literal-checker-main-pairs/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-routine-semantic-dedup-scan-literal-checker-main-pairs"
+PASS: 1 delta task file(s) + neighbours (1 task(s) total) — no split-or-commit violation attributable to this delta (base develop); the whole-store pass remains at the full-tier gate.
+test-impl-census: checked 1089 test files · clean 1089 · impl-deleted 0
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+test-isolation-check — 1089 glob file(s), 19 current violation(s) [fixed-path-write=10 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+  packages/quay-native/test/gate-checked-state.test.mjs:fixed-path-write  (line 26) const tasksDir = path.join(__dirname, ".tmp-gate-checked-state-test");
+PASS: all 19 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+PASS: no checked-in-tree writes: 18 write-verb call(s) across 2 executed input(s), 0 inside the tree — delta against develop (2 of 10 delta path(s) judged; unchanged test files are NOT judged by --changed)
+- run_id：wk-prod-anchor
+- session_id：c10a7b75-4347-4a03-beae-a2f60a1ae181
