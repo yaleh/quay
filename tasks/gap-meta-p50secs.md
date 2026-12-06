@@ -16,7 +16,7 @@ AC-947 的 criterion 从 21295 条全历史记录取 p50（p50Secs=193）加 600
 涉及机制关键词：`p50Secs`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --experimental-strip-types --input-type=module -e '
+- [x] `node --experimental-strip-types --input-type=module -e '
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -54,9 +54,16 @@ console.log(JSON.stringify({ liveLongRound: a, stalled: b, cadenceRelative: c })
 '` ⇒ AC-947 的限界由【有界尾窗】的实测节奏推导：recent=900s/age=1200s 的长而活轮判绿；recent=900s/age=7200s 的真停摆判红；recent=60s/age=3000s 也判红（限界是节奏的函数，不是常量）。
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Touches
 - `goals/AC-947-goal-914-的机械环活性-goal-round-载体必须按实测节奏推进-驱动停摆不得以旧记录冒充.md`
 - `tasks/gap-meta-p50secs.md`
+
+## 验证记录（worker, 2026-12-06）
+
+- AC 判据实跑（cwd=worktree）：`{"liveLongRound":0,"stalled":1,"cadenceRelative":1}`，exit 0 —— recent=900s/age=1200s 判绿，recent=900s/age=7200s 判红，recent=60s/age=3000s 判红。
+- 负臂（判据能取假）：换回旧 criterion（全历史 p50 + 600s 常量下限）⇒ `{"liveLongRound":1,"stalled":1,"cadenceRelative":1}` 红；限界改常量 4h ⇒ `{"liveLongRound":0,"stalled":0,"cadenceRelative":0}` 红。
+- 有界尾读：criterion 只读载体末尾 min(size, 8MiB) 字节并取最后 20 条记录；生产载体实测 ageSecs=431 / tailP50Secs=1022 / limitSecs=2043 ⇒ 绿（长而活的轮不再被判成停摆）。
+- 该轴仍暗,理由:本任务只改 goals/AC-947 的 criterion/expect 文本（无 packages/ 源码或依赖结构变更），L_D/L_G 无增量读数可报。
