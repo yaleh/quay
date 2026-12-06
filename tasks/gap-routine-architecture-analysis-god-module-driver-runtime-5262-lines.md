@@ -175,8 +175,8 @@ node --test plugin/test/driver-runtime-s0*.test.mjs plugin/test/driver-runtime-s
 
 ## Blocker
 
-**2026-12-06T20:47:54.570Z — worker 未落地（exited-not-landed）**
+**2026-12-06T22:42:38.130Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: incomplete suite (655/655 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: built-in registry must be green on this tree
 - run_id：wk-prod-anchor
-- session_id：32871298-da87-4a0c-b5ba-fefc438e900d
+- session_id：f0a0abd8-5353-4162-a798-40b7258893ee
