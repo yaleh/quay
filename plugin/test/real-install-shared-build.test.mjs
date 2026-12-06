@@ -45,13 +45,13 @@ test("shared packed tarball builds on a named branch and is reused", (t) => {
   const first = ensureSharedPackedTarball({ repoRoot: root });
   assert.equal(first.evaluated, true, `branch-backed package build should evaluate: ${JSON.stringify(first)}`);
   assert.equal(first.cacheHit, false, "first request performs one real package.sh invocation");
-  assert.match(fs.readFileSync(first.tgzPath, "utf8"), /^shared-pack-/,
+  assert.match(fs.readFileSync(first.tgzPath, "utf8"), /^shared-package-/,
     "package.sh observes a named scratch branch rather than detached HEAD");
 
   const second = ensureSharedPackedTarball({ repoRoot: root });
   assert.equal(second.evaluated, true);
   assert.equal(second.cacheHit, true, "same tree reuses the completed packed tarball");
   assert.equal(second.tgzPath, first.tgzPath);
-  assert.deepEqual(git(root, "branch", "--list", "shared-pack-*").split("\n").filter(Boolean), [],
+  assert.deepEqual(git(root, "branch", "--list", "shared-package-*").split("\n").filter(Boolean), [],
     "scratch branch is removed after the worktree is cleaned up");
 });

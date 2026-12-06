@@ -1,4 +1,4 @@
-// @test-group lowconc
+// @integration-gate manual-driver-restart
 
 // driver-restart-busy-e2e.test.mjs — the **ACCEPTANCE** leg for
 // "a Quay driver can be restarted at any time, not only in an idle window"
@@ -46,7 +46,7 @@
 // "no reservation after the stop" reading is a real reading. The other kinds are trivial heartbeat loops.
 // The worker-kind arms drive the REAL shipped `worker-driver.js` bundle resident with fixture commands.
 //
-// Run: node --test plugin/test/driver-restart-busy-e2e.test.mjs
+// Run only through the isolated manual workflow `.github/workflows/driver-restart-integration.yml`.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -62,7 +62,7 @@ import {
   requestKindStop,
   updateDesired,
   readKindStops,
-} from "../scripts/driver-runtime.ts";
+} from "../../plugin/scripts/driver-runtime.ts";
 import {
   WORKER_OUTCOME_REL,
   WORKER_PROCESS_NAME,
@@ -72,14 +72,14 @@ import {
   taskBranchHasCommits,
   finalizeOrphanDispatch,
   probePidLiveness,
-} from "../scripts/worker-driver.ts";
+} from "../../plugin/scripts/worker-driver.ts";
 import {
   assertNoOwnScopes,
   createScopeRootRegistry,
   readOwnScopes,
   reclaimOwnScopes,
   waitUntil,
-} from "./helpers/anchor-scope-reaper.mjs";
+} from "../../plugin/test/helpers/anchor-scope-reaper.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -104,6 +104,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const EVIDENCE = process.env.QUAY_E2E_EVIDENCE === "1";
 function evidence(label, obj) {
   if (EVIDENCE) console.log(`\n[evidence ${label}] ${JSON.stringify(obj, null, 1)}`);
+}
+
+function testTiming(phase, startedAt, details = {}) {
+  process.stderr.write(`[quay-test-timing] ${JSON.stringify({
+    test: "driver-restart-busy-e2e",
+    phase,
+    startedAt,
+    endedAt: Date.now(),
+    durationMs: Date.now() - startedAt,
+    ...details,
+  })}\n`);
 }
 
 async function esbuildBundle(entry, outfile) {
@@ -343,14 +354,24 @@ function predetachWorkerSource() {
 /** A kernel whose worker kind is the REAL worker loop (optionally the pre-detach variant), hosted by the
  *  anchor so `restart --kind worker` is the production-shaped path. The other kinds are the usual plain
  *  fixtures (one of them must stay alive so the anchor outlives a worker-kind restart). */
-async function buildBusyKernel(kernelDir, { workerSourceContents } = {}) {
-  await buildAnchorKernel(kernelDir); // real driver-runtime + driver-anchor bundles + fixture kind drivers
+async function buildBusyKernel(kernelDir, { workerSourceContents, phase = testTiming } = {}) {
+  assert.ok(SHARED_KERNEL, "the before hook must build the common shipped-layout kernel first");
   const dist = path.join(kernelDir, "scripts", "dist");
+  fs.mkdirSync(dist, { recursive: true });
+  // The before hook already built these byte-identical shipped anchor/runtime + fixture-kind bundles.
+  // Copy bytes into each private kernel (never symlink/reuse one module path); only the worker variant
+  // differs between the positive arm and its pre-detach negative control.
+  const commonCopyStartedAt = Date.now();
+  fs.cpSync(path.join(SHARED_KERNEL, "scripts", "dist"), dist, { recursive: true });
+  phase("copy-common-shipped-kernel-bundles", commonCopyStartedAt, { destination: kernelDir });
+
+  const workerBundleStartedAt = Date.now();
   if (workerSourceContents === undefined) {
     await esbuildBundle(path.join(SCRIPTS, "worker-driver.ts"), path.join(dist, WORKER_REAL_BUNDLE));
   } else {
     await esbuildBundleFromSource(workerSourceContents, SCRIPTS, "worker-driver-predetach.ts", path.join(dist, WORKER_REAL_BUNDLE));
   }
+  phase(workerSourceContents === undefined ? "bundle-post-detach-worker" : "bundle-pre-detach-negative-control", workerBundleStartedAt);
   fs.writeFileSync(path.join(dist, "worker-driver.js"), busyWorkerWrapperSource(), "utf8");
   return kernelDir;
 }
@@ -518,7 +539,9 @@ before(async () => {
   // QUAY_E2E_KERNEL_DIR points the harness at an already-built kernel tree (e.g. a real
   // `publish-dist-branch.sh` artifact extracted `.git`-free); otherwise it builds the shipped layout.
   SHARED_KERNEL = process.env.QUAY_E2E_KERNEL_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "e2e-restart-kernel-"));
+  const startedAt = Date.now();
   await buildAnchorKernel(SHARED_KERNEL);
+  testTiming("build-common-shipped-kernel-template", startedAt, { external: Boolean(process.env.QUAY_E2E_KERNEL_DIR) });
 });
 after(async () => {
   if (SHARED_KERNEL && !process.env.QUAY_E2E_KERNEL_DIR) fs.rmSync(SHARED_KERNEL, { recursive: true, force: true });
@@ -715,7 +738,9 @@ test("AC5 — a loop that ignores every stop makes `restart` abort legibly, with
   const kernel = await import(new URL(`file://${kernelBin(SHARED_KERNEL)}`).href);
   let out = "";
   let err = "";
+  const restartStartedAt = Date.now();
   const rc = await kernel.restartKind(host, first, { confirmTimeoutSecs: 20, stopTimeoutMs: 1500 }, (s) => { out += s; }, (s) => { err += s; });
+  testTiming("ac5-restart-kind-call", restartStartedAt, { stopTimeoutMs: 1500, confirmTimeoutSecs: 20, exitCode: rc });
 
   assert.equal(rc, 1, `an un-stoppable loop must abort the restart (stdout=${out} stderr=${err})`);
   assert.match(err, /^restart-aborted: kind=outer/m, `the abort names itself: ${err}`);
@@ -748,7 +773,10 @@ test("AC2a — `restart --kind worker` leaves the in-flight worker child alive (
   // Own kernel tree: this case swaps the worker-kind driver for a child-spawning fixture, and the shared
   // tree must stay untouched for the other cases.
   const ownKernel = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-restart-k2a-"));
-  await buildAnchorKernel(ownKernel);
+  const commonKernelCopyStartedAt = Date.now();
+  fs.mkdirSync(path.join(ownKernel, "scripts", "dist"), { recursive: true });
+  fs.cpSync(path.join(SHARED_KERNEL, "scripts", "dist"), path.join(ownKernel, "scripts", "dist"), { recursive: true });
+  testTiming("ac2a-copy-common-shipped-kernel-bundles", commonKernelCopyStartedAt);
   const host = makeHost(ownKernel, "ac2a");
   const childPids = [];
   t.after(async () => { await cleanup(host, childPids); fs.rmSync(ownKernel, { recursive: true, force: true }); });
@@ -832,14 +860,19 @@ export async function main(argv) {
 const BUSY_TASK = "gap-e2e-busy-restart";
 
 test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: the pre-detach loop aborts; the shipped loop confirms in seconds, keeps + adopts the worker, fans it in once, and never double-dispatches", async (t) => {
+  const testStartedAt = Date.now();
+  const phase = (name, startedAt, details = {}) => testTiming(`ac2a-${name.replace(/^ac2a-/, "")}`, startedAt, details);
   const postKernel = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-restart-k2ar-post-"));
   const preKernel = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-restart-k2ar-pre-"));
   const preSrcContents = predetachWorkerSource();
-  await buildBusyKernel(postKernel);
-  await buildBusyKernel(preKernel, { workerSourceContents: preSrcContents });
+  const kernelBuildStartedAt = Date.now();
+  await buildBusyKernel(postKernel, { phase });
+  await buildBusyKernel(preKernel, { workerSourceContents: preSrcContents, phase });
+  phase("assemble-both-kernel-variants", kernelBuildStartedAt);
 
   const arms = [];
   t.after(async () => {
+    const cleanupStartedAt = Date.now();
     for (const a of arms) {
       // Kill the anchor FIRST (that stops the loop; a worker spawned after this can only be a leftover),
       // then sweep the fixture workers BY MARKER — reading the process table before the anchor dies would
@@ -849,11 +882,13 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
     }
     fs.rmSync(postKernel, { recursive: true, force: true });
     fs.rmSync(preKernel, { recursive: true, force: true });
+    phase("cleanup-both-busy-kernels-and-hosts", cleanupStartedAt, { hostCount: arms.length });
   });
 
   /** One arm: start the anchor with the fixture seams, wait for the dispatched worker to be in flight,
    *  then drive the SHIPPED `restartKind`. Returns the raw readings (assertions live in the cases below). */
   async function runBusyArm(kernelDir, tag, sleepMs, stopTimeoutMs) {
+    const fixtureStartedAt = Date.now();
     const host = makeHost(kernelDir, tag);
     const marker = `setTimeout(()=>{},${sleepMs})`;
     arms.push({ host, marker });
@@ -877,6 +912,7 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
     fs.writeFileSync(path.join(host, ".claude", "launch.settings.json"), JSON.stringify({ $schema: "x", permissions: {}, env: {} }));
     git(host, ["add", "-A"]);
     git(host, ["commit", "-q", "-m", "busy-restart host baseline"]);
+    phase("arm-host-fixture-and-baseline", fixtureStartedAt, { tag });
 
     // The four documented test seams, injected by the wrapper (see `busyWorkerWrapperSource`). The worker
     // cmdline carries the worker name + the task id so reconcile classifies a live pid as a genuine worker.
@@ -890,14 +926,20 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
     };
     // worker FIRST — the fixture argv lives in the anchor's env, fixed at anchor spawn — then a second
     // kind so the anchor outlives a worker-kind restart.
+    const workerStartAt = Date.now();
     const r0 = runKernel(kernelDir, host, ["start", "--kind", "worker", "--confirm-timeout", "30"], env);
     assert.equal(r0.status, 0, `start worker failed: ${r0.stdout}${r0.stderr}`);
+    phase("start-worker-kind", workerStartAt, { tag });
+    const qualityStartAt = Date.now();
     const r1 = runKernel(kernelDir, host, ["start", "--kind", "quality", "--confirm-timeout", "20"]);
     assert.equal(r1.status, 0, `start quality failed: ${r1.stdout}${r1.stderr}`);
+    phase("start-anchor-keeper-kind", qualityStartAt, { tag });
 
     // A genuinely in-flight worker: the REAL loop selected the task, wrote a REAL dispatch record, and
     // spawned the fixture worker. Wait for the process table to show it (direct quantity).
+    const inflightWaitStartedAt = Date.now();
     await waitFor(() => fixtureWorkerPids(marker).length === 1, 30_000, "the dispatched fixture worker to appear");
+    phase("wait-for-inflight-fixture-worker", inflightWaitStartedAt, { tag });
     const inFlightPid = fixtureWorkerPids(marker)[0];
     assert.ok(pidAlive(inFlightPid), "the dispatched worker is alive before the restart");
     const dispatchBefore = JSON.stringify(readDispatchStore(dispatchStoreFile(host))[BUSY_TASK] ?? null);
@@ -918,6 +960,7 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
     const rc = cap.value;
     const wallMs = Date.now() - t0;
     const fullErr = err + cap.stderr;
+    phase("restart-kind-call", t0, { tag, stopTimeoutMs, exitCode: rc, wallMs });
 
     return {
       host, marker, inFlightPid, rc, out, err: fullErr, wallMs, dispatchBefore, startedBefore, anchorPidBefore,
@@ -929,6 +972,7 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
   }
 
   // ── AC1: the PRE-DETACH kernel reproduces the production failure ─────────────────────────────────
+  const preArmStartedAt = Date.now();
   const pre = await runBusyArm(preKernel, "ac2ar-pre", 611_000, 3_000);
   assert.equal(pre.rc, 1, `the pre-detach loop must abort the restart: stdout=${pre.out} stderr=${pre.err}`);
   assert.ok(pre.stopFailedLine, `⛔ pre-detach reproduces \`stop-failed\`: ${pre.err}`);
@@ -938,6 +982,7 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
   // The stop request DID arrive — the loop simply cannot act on it — so the failure is the exit condition,
   // not a lost signal (硬规则 3b: "the request never arrived" must not be readable as "the loop refused").
   assert.ok(fs.existsSync(path.join(pre.host, ANCHOR_KIND_STOPS_REL)), "the on-disk stop record was written (the request arrived)");
+  phase("pre-detach-arm-and-assertions", preArmStartedAt, { wallMs: pre.wallMs, restartExitCode: pre.rc });
   evidence("AC1", {
     kernel: "pre-detach (kind-stop exit disabled)",
     rc: pre.rc,
@@ -949,6 +994,7 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
   });
 
   // ── AC2: the SAME arm on the SHIPPED kernel confirms, keeps/adopts the worker, fans it in once ────
+  const postArmStartedAt = Date.now();
   const post = await runBusyArm(postKernel, "ac2ar-post", 612_000, 30_000);
   assert.equal(post.rc, 0, `the shipped loop must confirm the restart: ${post.out}${post.err}`);
   assert.ok(post.confirmLine, `the confirm line is present: ${post.out}`);
@@ -958,7 +1004,9 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
   assert.ok(!post.stopFailedLine, `⛔ no stop-failed on the shipped kernel: ${post.err}`);
   assert.deepEqual(post.pidsAfter, [post.inFlightPid], "⛔ still exactly ONE fixture worker (the SAME pid) after the restart — no kill, no double dispatch");
   assert.ok(pidAlive(post.inFlightPid), "the in-flight worker survives the restart");
+  const newLoopWaitStartedAt = Date.now();
   await waitFor(() => loopStartedCount(post.host, "worker") === post.startedBefore + 1, 20_000, "exactly one new worker loop");
+  phase("wait-for-adopted-worker-loop", newLoopWaitStartedAt);
   assert.equal(readAnchorPid(post.host), post.anchorPidBefore, "the anchor pid is unchanged");
   assert.equal(
     JSON.stringify(readDispatchStore(dispatchStoreFile(post.host))[BUSY_TASK] ?? null), post.dispatchBefore,
@@ -969,7 +1017,9 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
   // terminal carrier is the "exactly once" reading (the same one AC2b/AC3 use): one dispatch ⇒ one outcome.
   process.kill(post.inFlightPid, "SIGKILL");
   const outcomeFile = path.join(post.host, WORKER_OUTCOME_REL);
+  const outcomeWaitStartedAt = Date.now();
   await waitFor(() => readLines(outcomeFile).some((o) => o.task === BUSY_TASK), 30_000, "the adopted worker's outcome");
+  phase("wait-for-adopted-worker-outcome", outcomeWaitStartedAt);
   const outcomes = readLines(outcomeFile).filter((o) => o.task === BUSY_TASK);
   assert.equal(outcomes.length, 1, `⛔ exactly ONE post-exit outcome ⇒ the fan-in ran exactly once (got ${outcomes.length})`);
   const o = outcomes[0];
@@ -993,6 +1043,8 @@ test("AC2a-real — `restart --kind worker` with a genuinely in-flight worker: t
     adopted_outcome: o,
     one_fan_in_outcome: outcomes.length,
   });
+  phase("post-detach-arm-through-adoption", postArmStartedAt, { wallMs: post.wallMs, confirmedMs });
+  phase("real-total", testStartedAt);
 });
 
 test("AC2b — an orphan worker that exits is ADOPTED and fanned in exactly once (not booked `failed`), and its task is never dispatched twice", async (t) => {
