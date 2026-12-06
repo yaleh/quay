@@ -22,6 +22,26 @@ goal_ac: AC-255
 - **quality 的末条 round 是 `stopped_mid_round:true`**（`{"round":846,"run_id":"qg-prod-anchor","pid":2651095,"ts":"2026-12-06T12:05:53.615Z","stopped_mid_round":true,…}`，其中 `architecture-review` 被 caller-side stop grace 放弃），且 `anchor.log` 显示六 kind 在 `12:04:01Z–12:05:53Z` 相继 `loop returned code=0` 后 `stop requested — stopping 0 kind loop(s)` / `exited (remaining loops=0)`。⇒ 这一对 kind 的停机**与 12:05 的整机退出同刻**，形态更像一次无人认领的操作序列，而 `anchor-kind-stops.json` 的条目确实由显式 stop 动词写出 ⇒ 「谁、为何、停多久」仍无载体，**边界不变：仍需人/manager 裁定**。
 - **`PARKED` 标记对派发不可见（本轮定位的反复派发成因）**：`slot-refill.ts` 的派发扫描默认 `taskReadRef = "develop"`，而本任务的 `PARKED` 标记只存在于主检出工作树（`author` 分支）：`git show develop:tasks/gap-ac255-worker-kind-explicit-stop-never-resumed.md | grep -c PARKED` = **0**；上一轮的 `task_write` 提交 `3f9c92e38` 只被 `author` 包含（`git branch --contains 3f9c92e38` ⇒ `author`）。主检出与 develop 已分叉（`git rev-list --count develop..author`=**62**，`author..develop`=**144**），`propagateDocBranchToDevelop` 的 ff 路径走不通。⇒ 即使本轮再次写 PARKED，派发池读 develop 仍把它当普通 ready 任务（驱动本轮派发理由已自述「派发仅为复核并保留 PARKED 态，等待人/manager 对是否恢复这两个 kind 的裁定」）。**这不是本任务 Touches 能修的**（动 develop 越权）；解阻需要一次 doc→develop 语义同步，或由有权者在 develop 侧落该标记。
 
+### 复核 · 2026-12-06T20:47Z（worker 第 4 轮）
+
+| 读数 | 值 | 来源 |
+|---|---|---|
+| criterion（逐字、不剥壳） | **EXIT=1** — `quality:520min,meta:520min` | `goals/AC-255-*.md` 的 `criterion:` 抽给 bash |
+| worker 末条 round | `2026-12-06T20:45:05.925Z`（round 54，`action:"wait"`，pid 2621899，`run_id:wk-prod-anchor`） | `.quay/worker-round.jsonl` |
+| promotion / outer | `20:45:54.412Z`（round 298）/ `20:46:30Z`（round 298） | 同名载体 |
+| goal | `2026-12-06T20:43:42.669Z`（round 31） | `.quay/goal-round.jsonl` |
+| quality / meta | `2026-12-06T12:05:53.615Z`（round 846）/ `2026-12-06T12:05:47.073Z`（round 1747）— 均 **520min** | 同名载体 |
+| `quay driver status` | promotion/worker/outer/goal `running:1, driver_alive:1`；quality/meta `running:0, driver_alive:0` | 六 kind 逐个 `--json` |
+| `anchor.json.declaration` | quality/meta = `stopped-explicitly`；其余四个 = `declared` | 主检出 |
+| `worker-control.json` | `halted:false` | 主检出 |
+
+**本轮两条新读数，改变的是问题的定性（不是读数本身）：**
+
+1. **GOAL-017 与 AC-255 都已是 `status: achieved`。** `goals/GOAL-017-*.md` = `achieved`（statusLog 2026-09-15T02:19:54Z，actor `goal-driver`，「I2: all ACs achieved + sufficiency covered」）；`goals/AC-255-*.md` = `achieved`（statusLog 2026-09-13T19:53:15Z，「I2: criterion pass」）。⇒ 本任务追的是一条**已收官 GOAL 的常驻判据**：只要操作员停掉任一 kind（AC5 保护的动作），criterion 就按设计变红；而本任务 DoD 又禁止未经确认把该 kind 拉起 ⇒ **「判据红」与「能力丢失」在 criterion 的取值上结构上不可区分**。第 3 轮说的「没有 worker 侧出口的闭环」，根因首次落到了 GOAL 记录上。
+2. **12:04–12:05 的停机是全 anchor 的优雅退出，不是针对 meta/quality 的单点决定。** `anchor.log:74590-74602` 逐行：六 kind 在 12:04:01Z–12:05:53Z 相继 `loop returned code=0 after ~159.3M ms`（同一时刻批量返回），**之后**才出现 `stop requested — stopping 0 kind loop(s)`（12:05:53Z）与 `exited (remaining loops=0)`（12:05:54Z）。`anchor-kind-stops.json` 的 meta（12:05:47Z）/quality（12:05:48Z）两条由 `updateDesired(present=false)` 与期望态在**同一次调用**写出（`driver-runtime.ts:1274`、`:4889`）⇒ **`stopped-explicitly` 机制上是对的，但它只记「有人跑了 stop」，不记「为什么、停多久、谁拥有它」**——后者至今无载体。13:26:14Z 重启日志 `kinds=[promotion]`，reconcile 只补回 worker/outer/goal，**全程没有 `start --kind meta|quality`**。
+
+**本轮结论（不变）**：⛔ 不恢复 meta/quality（Plan §5 / DoD 明令），⛔ 不勾 AC3（判据未 exit 0），任务继续 `needs-human` 停放。需要人/manager 裁定的问题已收窄为：**AC-255 是否仍应作为已收官 GOAL-017 的常驻红判据** —— (A) 恢复 quality/meta 使判据回绿；或 (B) 给该常驻判据一个终态（retire / `long-term` / 让 criterion 读 `anchor.json.declaration` 并把 `stopped-explicitly` 排除出红集）。⛔ 两者都超出本任务授权。
+
 ## Unpark
 
 - **unpark 检查（只读、可直接跑）**：`awk '/^criterion: \|-/{f=1;next} /^expect:/{f=0} f{sub(/^  /,"");print}' goals/AC-255-*.md | bash && echo unparked` —— 输出 `unparked`（即六 kind 心跳全新鲜、criterion exit 0）表示阻塞已解除；届时删掉上面的 `**PARKED` 行、重跑 AC3 并勾选。
@@ -207,3 +227,10 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 - 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：7ab0326f-5371-4f68-9a85-c2d91fec106f
+
+**2026-12-06T20:52Z — worker 第 4 轮未落地（exited-not-landed）**
+
+- 未落地原因：AC3 仍未达成——criterion 逐字 `EXIT=1`（`quality:520min,meta:520min`）；本任务无权恢复这两个 kind，也没有「保持停止」或「应恢复」的书面裁定。
+- 本轮新定位：GOAL-017 与 AC-255 均已是 `status: achieved`，红的是**已收官 GOAL 的常驻判据**（见 §Execution 复核 · 第 4 轮）。
+- 本轮未改任何控制态（未 resume/start 任何 kind）、未勾任何 AC、未动 develop。
+- run_id：wk-prod-anchor
