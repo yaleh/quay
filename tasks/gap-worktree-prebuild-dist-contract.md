@@ -17,10 +17,10 @@ extra:
 
 ## Plan
 
-- `scripts/test.sh` `require_prebuilt_dist`: add a freshness check over existence and distinguish `PREBUILT_DIST_MISSING` from `PREBUILT_DIST_STALE` (exit 3), so a stale bundle cannot pass the preflight.
-- `plugin/test/helpers/cli-entry.mjs`: in suite mode, fail closed with a named error when the prebuilt bundle is missing/stale instead of falling back to `bin/quay.ts`; keep the explicit dev fallback only outside the suite.
-- Mechanical fan-in (`plugin/scripts/worker-driver.ts`): run the real build (Core + Native + `sync-vendor --sync-dist`) in the task worktree before the scoped gate and full suite, or reuse a tree-keyed prebuild; record `build_dist_ms` and `prebuiltSource` in the fan-in trace.
-- CI (`ci.yml` test job) already builds before tests; record the same `prebuiltSource`/timing so CI and fan-in share one contract.
+- `scripts/test.sh`: source `plugin/scripts/prebuilt-dist-preflight.sh` (the freshness check, extracted so it is unit-testable without spawning the runner — test-isolation R3) instead of the existence-only inline function; distinguish `PREBUILT_DIST_MISSING` from `PREBUILT_DIST_STALE` (both exit 3), so a stale bundle cannot pass the preflight.
+- `packages/quay/test/helpers/cli-entry.mjs`: in suite mode (`QUAY_TEST_SUITE=1`, exported by `scripts/test.sh`'s `mark_nested`), throw a named `PREBUILT_DIST_*` error when the prebuilt bundle is missing/stale instead of falling back to `bin/quay.ts`; keep the explicit dev fallback (with its warning) outside the suite.
+- Mechanical fan-in (`plugin/scripts/worker-fan-in.ts` — the step chain lives there, not in `worker-driver.ts`): run the real build (Core + Native + `sync-vendor --sync-dist`) in the task worktree before the scoped gate and full suite, or reuse a tree-keyed (`HEAD^{tree}`) prebuild; record `build_dist_ms` and `prebuiltSource` in the fan-in trace.
+- CI (`ci.yml` test job) already builds before tests; pass `QUAY_PREBUILT_DIST_SOURCE=ci-build-step` so CI and fan-in share one provenance vocabulary that `scripts/test.sh` echoes.
 - Tests: a worktree suite with no dist exits 3 `PREBUILT_DIST_MISSING`; a stale dist exits 3 `PREBUILT_DIST_STALE`; with a fresh prebuild, `server-status...` AC4 passes and `QUAY_CLI` is `.js`; no build runs inside `scripts/test.sh`.
 
 ## AC
@@ -41,9 +41,12 @@ extra:
 ## Touches
 
 - `scripts/test.sh`
-- `plugin/test/helpers/cli-entry.mjs`
-- `plugin/scripts/worker-driver.ts`
-- `packages/quay/test/server-status-web-control-same-pid.test.mjs`
+- `plugin/scripts/prebuilt-dist-preflight.sh`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `packages/quay/test/helpers/cli-entry.mjs`
+- `packages/quay/test/cli-entry.test.mjs`
+- `plugin/test/prebuilt-dist-preflight.test.mjs`
+- `plugin/scripts/worker-fan-in.ts`
 - `.github/workflows/ci.yml`
 - `tasks/gap-worktree-prebuild-dist-contract.md`
 
