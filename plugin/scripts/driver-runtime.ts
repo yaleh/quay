@@ -431,7 +431,7 @@ export function resolveQuayCodeRoot(): string | null {
 /** 解析不出时返回的【源树形】路径（该路径不存在）—— 单一入口的「miss 半边」，让调用方保留原有契约：
  *  「本函数给出 argv，跑不动由调用方按『读不懂』记 not-evaluated / unreadable」（硬规则 3b）。
  *  ⛔ 解析层不抛：把 miss 升级成异常会改掉**调用方的语义**（读不懂 → 崩溃），而不是修了路径解析
- *  （goal-driver.test.mjs 的 `scriptRoot 不存在 ⇒ unreadable` 负控制正是钉这条契约）。 */
+ *  （goal-driver 分片的 `scriptRoot 不存在 ⇒ unreadable` 负控制正是钉这条契约）。 */
 export function quaySrcModuleLegacyShape(codeRoot: string, rel: string): string {
   return path.join(codeRoot, "packages", "quay", "src", rel);
 }

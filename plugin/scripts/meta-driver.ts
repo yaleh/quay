@@ -348,7 +348,7 @@ export interface MetaRoundReadings {
  *
  *  ⚠️ 解析不出时【返回一个不存在的路径而不是抛】：本函数的契约是「给出一组 argv，跑不动由调用方按
  *  『读不懂』处理」（硬规则 3b：读不到输入 ⇒ not-evaluated，⛔ 不与合格同形）——把它升级成异常
- *  会让所有 `scriptRoot 不存在 ⇒ unreadable` 的负控制（goal-driver.test.mjs 的 AC-242 successor /
+ *  会让所有 `scriptRoot 不存在 ⇒ unreadable` 的负控制（goal-driver 分片的 AC-242 successor /
  *  冻结population 两例）从「读不懂」变成「崩溃」，即**改掉了调用方的语义**而不是修了路径解析。
  *  ⛔ 同理【不回退 PATH 上的 `quay`】——那会让「解析不出」静默变成「跑了一个别处的 quay」。 */
 export function goalStoreArgv(scriptRoot: string | null, sub: string[], dataRoot: string = scriptRoot ?? ""): string[] {
@@ -2159,6 +2159,12 @@ export function collectInertCheckers(root: string): InertCheckersReading {
     if (rec.reason === "aborted" || rec.reason === "crashed") {
       return { evaluated: false, names: [], cause: "suite-aborted" };
     }
+    // gap-meta-writesuitestate — the branch above is the READER half of the contract; the WRITER half
+    // (full-suite-runner.ts onSignal / writeCrashTerminal) now carries this dimension whenever guards
+    // were OBSERVED before the abort, so on those rounds the array branch wins and the names are
+    // enumerated (a partial reading is still a reading). The absent case — genuinely nothing observed —
+    // is what lands here. ⛔ Neither half may be "fixed" by writing `[]` from the abort writers: a
+    // measured zero is a claim, and an aborted round makes none.
     return { evaluated: false, names: [], cause: "dimension-missing" };
   }
   const out: string[] = [];
