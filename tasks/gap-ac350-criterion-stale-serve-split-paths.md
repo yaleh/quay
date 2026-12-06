@@ -2,7 +2,7 @@
 id: gap-ac350-criterion-stale-serve-split-paths
 title: AC-350 判据 stale：serve/ 拆分迁走 serve-sessions.ts/serve.ts，判据仍点名旧路径 ⇒ ENOENT
   恒红；判据移到真承载者 + 缺失带 CAUSE + 负控制
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
