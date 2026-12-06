@@ -301,3 +301,34 @@ quality/meta 各自会拉起无人值守的 LLM routine（有真实成本），�
 - **(A) 恢复 `quality`+`meta`**：`quay driver start --kind quality --kind meta`（additive；同 2026-09-23 done 任务 `gap-ac255-anchor-kind-set-silent-loss` 的动作）⇒ AC3 随即 EXIT=0，本任务可落地并把 `needs-human`/PARKED 带进 develop。
 - **(B) 给 AC-255 这条已收官 GOAL-017 的常驻判据一个终态**（retire / `long-term` / 把 `stopped-explicitly` 排除出红集 / 重写判据）⇒ AC3 由人重定义后本任务可收尾。
 - **共同前置 (C)**：先修 `author`↔`develop` 的 doc→develop 同步（或由有权者在 develop 侧落本任务的 `needs-human`），否则任何 worker 侧停放都到不了派发池（`slot-refill.ts` `taskReadRef="develop"`）。
+### 复核 · 2026-12-06T22:07Z（worker 第 8 轮）—— 12:05 停机的定性被证伪：不是「操作员有意停掉」，是整机 ~44.27h loop 寿命到期后的未补回
+
+| 读数（T=2026-12-06T22:07:12Z） | 值 |
+|---|---|
+| criterion（逐字、不剥壳） | **EXIT=1** — `quality:601min,meta:601min` |
+| worker 末条 round | `2026-12-06T22:06:21.866Z`（round 71，pid 2621899，run_id `wk-prod-anchor`，age≈1min） |
+| promotion / outer / goal | `22:07:10.562Z`(350) / `22:06:21Z`(352) / `21:46:59.378Z`(33) |
+| quality / meta | `12:05:53.615Z`(846) / `12:05:47.073Z`(1747) — 均 **601min**，`declaration:"stopped-explicitly"`, `running:0` |
+| pid 去重存活 | 4 个 pid 文件（goal/outer/promotion/worker）内容全 `2621899` ⇒ **1 ≤ 2** ✓ |
+| `anchor-desired.json.kinds` | `["promotion","worker","outer","goal"]`（不含 quality/meta） |
+| `worker-control.json.halted` | `false` |
+| 任务 status | worktree=`needs-human` / author 主检出=`todo` / develop=`ready` |
+
+**本轮唯一新事实（决策相关，非重复陈述）：12:05 的停机不是「操作员逐个点名停掉 quality/meta」。**
+
+- `anchor.log:74590-74602`：六个 kind 的 `loop returned code=0 after ~159.3M ms` 全部落在 `12:04:01Z–12:05:53Z`；`stop requested — stopping 0 kind loop(s)`（12:05:53Z）与 `exited`（12:05:54Z）在这**之后**。
+- 用统一 start 时刻核账（pid 2651095 的 anchor 起于 `2026-12-04T15:49:51Z`）：promotion `159249487ms→12:04:00.487Z`、goal `159317950ms→12:05:08.950Z`、outer `159355186ms→12:05:46.186Z`、meta `159355673ms→12:05:46.673Z`、quality `159361716ms→12:05:52.716Z` —— **逐条与 anchor.log 的返回时刻吻合**。⇒ 六 kind 是同一个 ~44.27h 循环寿命上限到期后**一起正常返回**的（整机收尾），不是针对任何单 kind 的人为停机。
+- `13:26:14Z` 重启只声明 `kinds=[promotion]`；reconcile 于 `13:26:23 / 13:26:34 / 13:27:31` 补回 worker/outer/goal；**quality/meta 是唯一两个没被补回的**。
+
+⇒ `anchor-kind-stops.json` 里 meta(`12:05:47Z`)/quality(`12:05:48Z`) 两条是整机收尾的机械副产物；本任务 DoD 所禁的「未经确认拉起**操作员有意停掉**的 kind」这一前提，在 quality/meta 上**不成立**（不存在「有意停掉」的载体）。仍缺的不是「这件事是不是意外」，而是「由谁执行恢复」的授权。
+
+**根因收敛（新）**：quality/meta 与本任务立案时的 worker 是**同一形态**——某个 kind 因一次整机事件脱离期望态后，既无人补回、也无人升级。区别只在 worker 那条有人的原话（诊断性停机），quality/meta 这条连动机载体都没有。⇒ 这正是 `gap-ac255-anchor-kind-set-silent-loss`（done）记录的「kind 静默脱离期望态」在本次整机事件上再次发生；该 done 任务当时接受的处置是 additive `quay driver start --kind quality --kind meta`，其 AC5 不变式只禁 **reconcile 自动拉起**，不禁止一次显式 start。
+
+**⛔ 本轮仍未动控制态**：未 resume/start/stop 任何 kind、未勾 AC3、未标 done、未写 develop。理由不变：本会话是 per-task **worker**，DoD 执行面提示要求执行者是 **manager / 人授权代理**；Plan §5「不动其它五个 kind」；且 quality/meta 各自会拉起无人值守 LLM routine（真实成本）。按 DoD「若执行者判断连 additive resume 也需授权，必须显式记录并**升级**」——本轮做了一次**跨会话升级**（`ListAgents` → `SendMessage`，投递到 owner 的 needs-human 会话，msg_id `d961f7a4`）。
+
+**升级通道退化（如实记）**：通常的 `meta-human-call` 上升通道由 `meta` driver 产生，而 `meta` 正是这两个停着的 kind 之一 ⇒ 两张既有 `meta-human-call` 任务（`gap-meta-call-worker-12-ac-255`、`gap-meta-call-lift-or-explicitly-park-the-20h-delibera`）自 2026-12-05 起无人答复。这解释了「为什么 8 轮都停在同一个可答句上」：观察者与被观察者同时停摆。
+
+**裁定（同前，仍无人答）**：
+- **(A)** `quay driver start --kind quality --kind meta`（additive、幂等；同 2026-09-23 done 任务 `gap-ac255-anchor-kind-set-silent-loss` 的动作）⇒ criterion EXIT=0，本任务可落地并把 `needs-human`/PARKED 带进 develop。
+- **(B)** 给已收官 GOAL-017 的这条常驻判据一个终态（retire / `long-term` / 把 `stopped-explicitly` 排除出红集 / 重写判据）⇒ AC3 由人重定义后本任务可收尾。
+- **共同前置 (C)**：先修 `author`↔`develop` 的 doc→develop 同步（或由有权者在 develop 侧落本任务的 `needs-human`），否则任何 worker 侧停放都到不了派发池（`slot-refill.ts` `taskReadRef="develop"`；本轮实测 develop 副本 `status: ready`、PARKED 计数 0）。
