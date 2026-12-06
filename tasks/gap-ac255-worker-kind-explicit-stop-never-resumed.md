@@ -2,7 +2,7 @@
 id: gap-ac255-worker-kind-explicit-stop-never-resumed
 title: GOAL-017/AC-255：worker kind 被人工诊断性 drain+stop 后 9 小时无人恢复 —— 六 kind
   心跳只剩五个（worker:546min），判据 exit 1
-status: needs-human
+status: ready
 labels:
   - gap
 parent: null
