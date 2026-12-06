@@ -3267,6 +3267,81 @@ export function quoteIsVerbatim(root: string, source: string, quote: string): bo
 /** needs-human-task 的标签（背压闸按它数未关闭条数）。 */
 export const HUMAN_CALL_LABEL = "meta-human-call";
 
+// ── 人工裁定的身份判重（gap-meta-carriergate，2026-12-06）────────────────────────────────────
+//
+// 缺陷：`carrierGate` 只判「这条裁定够不够格」，`fileDecisions` 的 needs-human 分支随后直接
+// `renderHumanCallBody` + `createTask`，**没有任何身份判重**；task id 由 title slug 派生 ⇒ 同一
+// 裁定换个措辞就是另一个 id。实测同一 AC-936 的人工裁定被逐字重述后立成三条 open 任务
+// （gap-meta-call-ac-936-goal-914 / …-needs-a-human-run-goal-request-in / …-goal-914-103），
+// 三条的两段 conflict 引用逐字相同，只有 title/evidenceKey 深浅不同。
+//
+// 身份 = `conflict` 的 (source, quote) 集合 —— **一次裁定就是「在这两段既有立场之间裁决」**。
+//   ⛔ 不含 title/question/options：那些是措辞，措辞变了就重复立案正是本缺陷本身。
+//   ⛔ 不含 evidenceKey：它是读数指针，深浅会变（实测 `criteria` 与 `criteria.AC-936.verdict`
+//      指向同一次裁定），把它算进身份会把同一次裁定拆成两条。
+//   ⛔ 不是配额/背压（人 2026-09-06 已否决数量控制）：真正不同的裁定（另一对既有立场）照常立案。
+//
+// 身份取值三态（硬规则 3b）：`null` = 结构上不是一次裁定（<2 段立场，carrierGate 已拒）；
+// 非空 = 可比较的身份。板读不了时 `scanOpenHumanCalls` 返回 `evaluated:false`，与「扫过且一条
+// 都没有」不同值 —— 调用侧据此**不做判重**（fail-open 方向：仪器故障不得变成拦住全部人工裁定的策略；
+// 代价回到修复前的「可能重复」，⛔ 不是新增失败）。
+
+/** 身份串里 (source, quote) 内的分隔符与 pair 之间的分隔符——用不可打印分隔，免得拼接歧义。 */
+const HUMAN_CALL_PAIR_SEP = "\u0000";
+const HUMAN_CALL_IDENTITY_SEP = "\u0001";
+
+/** 一次人工裁定的身份：`conflict` 的 (source, quote) 集合（trim、去重、排序，顺序无关）。
+ *  <2 段有效立场 ⇒ null（没有可比较的身份，⛔ 不返回空串冒充「查过且不同」）。 */
+export function humanCallIdentity(item: { conflict?: Array<{ source?: string; quote?: string }> }): string | null {
+  const pairs = (Array.isArray(item?.conflict) ? item.conflict : [])
+    .map((c) => ({ source: String(c?.source ?? "").trim(), quote: String(c?.quote ?? "").trim() }))
+    .filter((c) => c.source !== "" && c.quote !== "")
+    .map((c) => `${c.source}${HUMAN_CALL_PAIR_SEP}${c.quote}`);
+  const uniq = [...new Set(pairs)].sort();
+  if (uniq.length < HUMAN_CALL_MIN_SOURCES) return null;
+  return uniq.join(HUMAN_CALL_IDENTITY_SEP);
+}
+
+/** 从既有任务体里抽回身份：`renderHumanCallBody` 渲染的逐字引用行形如
+ *  ``- `<source>`：「<quote>」``（标题/自证段的行不带「」）。与 `renderHumanCallBody` 是同一对
+ *  写/读半边 ⇒ ⛔ 不另立标记格式；三个月前立的旧任务也能被读回（判重不需要它们被重写）。 */
+export function humanCallIdentityFromBody(body: string): string | null {
+  const pairs: Array<{ source: string; quote: string }> = [];
+  for (const line of String(body ?? "").split("\n")) {
+    const m = line.match(/^- `([^`]+)`：「(.*)」\s*$/);
+    if (m) pairs.push({ source: m[1].trim(), quote: m[2].trim() });
+  }
+  return humanCallIdentity({ conflict: pairs });
+}
+
+/** 板上一份仍未关闭的人工裁定。 */
+export interface OpenHumanCall { id: string; identity: string }
+
+/** 扫描 tasks/ 下所有**未关闭**的 `meta-human-call` 任务并抽回各自身份。
+ *  `evaluated:false` = tasks 目录读不了（与「扫过、一条都没有」不同值，硬规则 3b）。
+ *  status 读不出（缺 frontmatter 的畸形任务）按【未关闭】计：把读不懂当成已关闭，恰好会让
+ *  重复立案静默通过。 */
+export function scanOpenHumanCalls(root: string): { evaluated: boolean; calls: OpenHumanCall[] } {
+  const dir = path.join(root, "tasks");
+  let files: string[];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")); }
+  catch { return { evaluated: false, calls: [] }; }
+  const calls: OpenHumanCall[] = [];
+  for (const f of files) {
+    let text: string;
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { continue; }
+    // status/labels 只从 frontmatter 取（正文里提到它们不算，硬规则 2）。
+    const fmEnd = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    const fm = fmEnd >= 0 ? text.slice(3, fmEnd) : "";
+    if (!new RegExp(`^\\s*-\\s*${escapeRegExp(HUMAN_CALL_LABEL)}\\s*$`, "m").test(fm)) continue;
+    const status = fm.match(/^status:\s*(\S+)\s*$/m)?.[1] ?? "unknown";
+    if (status === "done" || status === "superseded") continue;
+    const identity = humanCallIdentityFromBody(text);
+    if (identity) calls.push({ id: f.replace(/\.md$/, ""), identity });
+  }
+  return { evaluated: true, calls };
+}
+
 /** 载体闸：按事情的性质选载体，并对各自的滥用形态设机械下限。
  *
  *  人 2026-09-06 授权 needs-human-task，附加要求「极为谨慎地使用，以防其成为又一种逃避责任的出口」。
@@ -3387,6 +3462,9 @@ export async function fileDecisions(
     if (k) keys.add(k);
   }
   const known = [...records];
+  // 板上 open 人工裁定的身份（惰性、每轮一次）：needs-human 分支据此判重。⛔ 不按 title/id 判——
+  // id 是 title slug，换个措辞就是新 id，那正是缺陷（见 humanCallIdentity 处注释）。
+  let openHumanCalls: ReturnType<typeof scanOpenHumanCalls> | null = null;
   let filed = 0;
   for (const item of items) {
     if (filed >= opts.cap) {
@@ -3412,6 +3490,22 @@ export async function fileDecisions(
       // 未关闭的 human-call 是【信息】不是【配额】——它的判重由语义半读码自行完成（⛔ 不再经
       // `label:meta-driver` 标签回流成读数，那个标签双义的通道已被 META 记录取代）。
       const taskId = `gap-meta-call-${item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
+      // ── 身份判重（gap-meta-carriergate）：同一 (goal,AC)+证据的裁定只许有一条 open 任务。 ──
+      // 判据是 conflict 的逐字引用集（见 humanCallIdentity），⛔ 不是 title/id 相似度、更不是配额：
+      // 真正不同的裁定（另一对既有立场）照常立案。dry-run 也走这条 —— 拒绝/放行的判定与真落地同源。
+      openHumanCalls ??= scanOpenHumanCalls(root);
+      const identity = humanCallIdentity(item);
+      const duplicate = identity && openHumanCalls.evaluated
+        ? openHumanCalls.calls.find((c) => c.identity === identity)
+        : undefined;
+      if (duplicate) {
+        out.push({
+          item, id: null, accepted: false,
+          reason: `dedup: 同一 (goal,AC)+证据的人工裁定已有 open 任务 ${duplicate.id}`
+            + `（身份 = 同一对互相矛盾的既有立场，逐字引用集相同）——⛔ 不重复立案；换个措辞重述同一裁定不算新裁定`,
+        });
+        continue;
+      }
       if (opts.dryRun) {
         out.push({ item, id: taskId, accepted: true, reason: `dry-run: would file as needs-human task ${taskId}` });
       } else {
@@ -3420,6 +3514,9 @@ export async function fileDecisions(
         if (!r.ok) { out.push({ item, id: taskId, accepted: false, reason: r.reason }); continue; }
         out.push({ item, id: taskId, accepted: true, reason: `routed as needs-human task ${taskId}（占用唯一名额，关闭后才可再升级）` });
       }
+      // 本轮刚立的那条也进判重集：同一份 LLM 输出里换个措辞重述两次，不该在【同一轮】里立成两条
+      // （扫描快照早于本次立案，⛔ 不补这一行就会漏掉同轮重复）。
+      if (identity) openHumanCalls.calls.push({ id: taskId, identity });
       filed++;
       continue;
     }
