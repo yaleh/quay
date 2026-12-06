@@ -2,7 +2,7 @@
 id: gap-meta-goaldriverroutines
 title: goal 环的 gap-filer spawn 仍是 spawnSync：一轮即可按住共享 anchor
   事件循环（spawn_cap×gap_worker_timeout_ms），连带停掉全部 kind 的心跳
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
