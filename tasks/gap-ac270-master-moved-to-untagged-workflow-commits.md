@@ -206,3 +206,11 @@ master，再 `git fetch origin master:master`；⑦ 重取 AC1/AC2/AC3。
 - `plugin/shipped-set-baseline.json`
 - `tasks/gap-default-suite-excludes-real-builds.md`
 - `tasks/gap-ac270-master-moved-to-untagged-workflow-commits.md`
+
+## Blocker
+
+**2026-12-06T21:23:44.294Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 3/6，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：d8838af2-b4bc-4a23-9aca-928aff9a2eaa
