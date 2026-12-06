@@ -161,6 +161,13 @@ packages/quay/plugin/
 # Runtime state, never git-tracked; same family as worker-outcome.jsonl / fan-in-lock-events.jsonl.
 **/.quay/fan-in-semantic-fallback.jsonl
 **/.quay/fan-in-lock-token-*.json
+# gap-worktree-prebuild-dist-contract (2026-12-06): the mechanical fan-in's tree-keyed prebuilt
+# dist cache (`.quay/prebuilt-dist/<tree-sha>/`, written by worker-fan-in.ts ensurePrebuiltDist,
+# pruned to the 8 newest trees). Runtime state, never git-tracked — same family as the fan-in
+# logs above. ⛔ Deliberately NOT in plugin/scripts/quay-runtime-artifacts.txt: that manifest's
+# inclusion criterion excludes `<workspace>/.quay/` state (quay-init's static `.quay/*` rule
+# already covers it in a consumer project), so this is an unmarked per-carrier entry.
+**/.quay/prebuilt-dist/
 # gap-mech-fan-in-log-webui-visible-clickable (2026-08-28): the mechanical fan-in process log
 # (.quay/fan-in-<task>-<runId>.log) + its per-run suite log (.quay/fan-in-suite-<task>-<runId>.log) —
 # both runtime state, never git-tracked; a live file here dirtied the checkout and made
