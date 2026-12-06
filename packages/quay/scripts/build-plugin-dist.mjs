@@ -471,9 +471,17 @@ export function scanCoreReferences() {
  * mechanical; this closes the last blind spot by scanning the plugin source itself, NOT Core. The
  * caller intersects the result with existing plugin `.ts` (so a table field naming a dev-only or
  * nonexistent script is ignored). Scanned from the plugin root (raw `.ts` present — the staged copy
- * has them deleted only AFTER the build runs). ⛔ Scoped to driver-runtime.ts on purpose — the
- * broad `"plugin", "scripts", "X.ts"` literal matches non-spawn readFile reads elsewhere (see the
- * constant comment), and the AC-202 criterion enumerates driver-runtime.ts only.
+ * has them deleted only AFTER the build runs). ⛔ The two PATH forms are scoped to driver-runtime.ts
+ * on purpose — the broad `"plugin", "scripts", "X.ts"` literal matches non-spawn readFile reads
+ * elsewhere (see the constant comment), and the AC-202 criterion enumerates driver-runtime.ts only.
+ *
+ * ⚠️ The DRIVER_KINDS `driver: "X.ts"` field is NOT path-shaped: it is a data-table field, so it is
+ * scanned over EVERY plugin `.ts` rather than one hard-coded file. Measured 2026-12-07: the only
+ * matches of `driver:\s*"X.ts"` in the whole plugin tree are the six rows of that table. The table
+ * moved to `plugin/scripts/driver-kinds.ts` when driver-runtime.ts was decomposed
+ * (gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines) — had this scan stayed
+ * pinned to driver-runtime.ts, the six driver bundles would have silently dropped out of the
+ * shipped artifact (they are entry points, not inlined imports).
  * @param {string} pluginRoot
  * @returns {Set<string>} `.ts` basenames (e.g. "promotion-driver.ts", "send-to-session.ts")
  */
@@ -482,9 +490,14 @@ export function scanPluginSelfReferences(pluginRoot) {
   const driverRuntime = path.join(pluginRoot, "scripts", "driver-runtime.ts");
   if (!fs.existsSync(driverRuntime)) return basenames;
   const text = fs.readFileSync(driverRuntime, "utf8");
-  for (const m of text.matchAll(PLUGIN_DRIVER_FIELD_RE)) if (m[1]) basenames.add(m[1]);
   for (const m of text.matchAll(PLUGIN_PATH_JOIN_TS_RE)) if (m[1]) basenames.add(m[1]);
   for (const m of text.matchAll(PLUGIN_SIBLING_RESOLVER_RE)) if (m[1]) basenames.add(m[1]);
+  for (const f of walk(path.join(pluginRoot, "scripts"))) {
+    if (!f.endsWith(".ts")) continue;
+    if (f.split(path.sep).includes("dist")) continue;
+    const src = fs.readFileSync(f, "utf8");
+    for (const m of src.matchAll(PLUGIN_DRIVER_FIELD_RE)) if (m[1]) basenames.add(m[1]);
+  }
   return basenames;
 }
 

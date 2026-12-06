@@ -444,7 +444,13 @@
     "sha256.ts": "Is the sha256 helper pair (sha256OfString / sha256OfBuffer) defined ONCE as a plugin-scripts leaf, so every caller imports it instead of each re-implementing the createHash(\"sha256\").update(...).digest(\"hex\") body — the seven independently-declared wrappers the semantic-dedup-scan routine found (finding B1, runId semantic-dedup-scan-1793491958069: experiment-manifest / proposal-convergence / execution-policy / stage-receipt / run-identity / primitives-drift-check)?",
     "dist-stats.ts": "What is the ONE implementation of the NOT-EVALUATED-string percentile summary dist (n/min/median/p90/max/mean) and its percentile helper, and what does an EMPTY sample answer — i.e. is the statistic declared in exactly one place (this module) with NOT-EVALUATED as the empty sentinel for every statistic field (n=0, min/median/p90/max/mean = NOT-EVALUATED), instead of the two byte-identical copies that duration-report.ts and fan-in-queueing-model.ts each hand-maintained — so a MEASURED zero can never be read as a sample that was never taken, and both consumers import (and re-export) the SAME function object rather than a parity-tested twin (routine semantic-dedup-scan, finding dist-stats, runId semantic-dedup-scan-1793780123988)?",
     "conflict-resolution-rules.ts": "Does the fan-in merge-conflict protocol's machine-decidable rules — (3) dual-copy byte-identical sync, (4) take-develop docs (the TAKE_DEVELOP_DOC_RULES registry: tick docs + the outline — ONE source rendered by BOTH the mechanical decision and the worker prompt), (5) modify/delete deletion-side — live as ONE executable carrier (conflictAction decided by position + resolveConflictMechanically running the real git commands), so a worker resolving a conflict executes them instead of re-deriving them from prompt prose that a worker could ignore (gap-arbitrary-semantics-unenforced-carriers AC2)?",
-    "fs-path.ts": "Is 'realpath when it resolves, else path.resolve' ONE kernel implementation (plugin/scripts/fs-path.ts, realpathOrResolve) shared by every plugin/scripts tool that compares a path another producer spelled, replacing the byte-identical copies semantic-dedup-scan filed (normalize-path-triple and the eight earlier filings of the same body)?"
+    "fs-path.ts": "Is 'realpath when it resolves, else path.resolve' ONE kernel implementation (plugin/scripts/fs-path.ts, realpathOrResolve) shared by every plugin/scripts tool that compares a path another producer spelled, replacing the byte-identical copies semantic-dedup-scan filed (normalize-path-triple and the eight earlier filings of the same body)?",
+    "driver-kinds.ts": "Which module owns the ONE kind registry table (DriverKind / KindSpec / DRIVER_KINDS / KNOWN_KINDS) that every Layer 0/1a/1b consumer reads — and does splitting it out of driver-runtime.ts keep both faces (the runtime re-export and the build-side dist entry derivation) pointing at the same six driver scripts, so no driver silently drops out of the shipped artifact?",
+    "driver-pid-files.ts": "Do the pid-file read/write primitives (readPidFile / writePidFile) live in ONE pure-fs leaf that the anchor state readers and driver-runtime.ts both import — rather than being stranded inside the entry file where any reader module would have to import driver-runtime back (a value cycle)?",
+    "driver-kernel-paths.ts": "Does the kernel's RESOURCE-directory resolution (resolveKernelScriptsDir / resolveKernelPluginRoot, including the QUAY_PLUGIN_ROOT hermetic override) live in a leaf that the version-reading cluster can import — while kernelSelfPath() (the ENTRY file's own path, the __supervise self-respawn cmdline carrier) deliberately stays in driver-runtime.ts, so the two different quantities are not conflated and the self-respawn never names a non-entry module?",
+    "driver-anchor-state.ts": "Do the anchor state carriers' PATHS and read side (ANCHOR_*_REL, anchorPaths, readAnchorPid, KernelBundleSyncState, AnchorBundleReading, readAnchorBundleReading) live in one leaf that both the version-reading cluster and driver-runtime.ts import, so 'which kernel did the anchor load' can be read without importing the entry file back — and does it still keep 'unreadable' distinct from 'fresh' (null, never a fabricated fresh)?",
+    "driver-carrier-readings.ts": "Is the per-kind CARRIER observation (carrierStats: summed record count + max last-record ts + which carrier supplied it + per-file existence/readability breakdown, streamed so a 512MiB carrier is not silently read as 0 records) plus the kind state-path rules (statePaths / pidArgFile / driverArgvForKind) ONE self-contained read cluster that depends only on the kind registry table and fs/path/StringDecoder — with driver-runtime.ts re-exporting every name unchanged?",
+    "driver-version-readings.ts": "Are the three version quantities — which kernel the RUNNING host actually loaded (cmdline first, anchor read-back second, each with its own source label), which quay the PATH resolves, and what the retired .quay/plugin pointer says — ONE pure-read cluster whose every 'cannot read' branch reports not-evaluated instead of a current/fresh value, and does it read them without importing the entry file back?"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -875,7 +881,13 @@
     "sha256.ts": "按需",
     "dist-stats.ts": "按需",
     "conflict-resolution-rules.ts": "按需",
-    "fs-path.ts": "按需"
+    "fs-path.ts": "按需",
+    "driver-kinds.ts": "按需",
+    "driver-pid-files.ts": "按需",
+    "driver-kernel-paths.ts": "按需",
+    "driver-anchor-state.ts": "按需",
+    "driver-carrier-readings.ts": "按需",
+    "driver-version-readings.ts": "按需"
   },
   "INVALIDATION": {
     "prebuilt-dist-preflight.sh": "失效前提：① scripts/test.sh 仍在每个跑测试的分支之前 source 本文件并调用 require_prebuilt_dist（改回内联即失效）；② packages/quay/test/helpers/cli-entry.mjs 的 newestSourceMtime() 仍扫描同样的 src/ + bin/ 两个目录，且边界仍是「bundle mtime >= 最新源 mtime」（plugin/test/prebuilt-dist-preflight.test.mjs 用同一批临时树同时驱动两者，任一处改判据即红）；③ 构建者仍只有 CI 与机械 fan-in（scripts/test.sh 内零 build 调用）。",
@@ -1296,7 +1308,13 @@
     "sha256.ts": "失效前提：sha256.ts 仍是这些调用者做 sha256 哈希时的唯一实现（它们 import 本模块的 sha256OfString / sha256OfBuffer）；若某个调用者改回自己手搓一份 createHash(\"sha256\") 副本、或这些原语被上收到别的包，本条退休",
     "dist-stats.ts": "失效前提：仍有多个消费者需要同一个 NOT-EVALUATED-string 的 dist/percentile（duration-report.ts / fan-in-queueing-model.ts 均 import 并 re-export 本模块），且空样本仍须与「测到的 0」可区分（NOT-EVALUATED ≠ 0）；若 dist 只剩一个消费者、或该统计量整体退役 ⇒ 本条退休",
     "conflict-resolution-rules.ts": "失效前提：fan-in 的 merge develop 冲突仍按 (3)/(4)/(5) 规则消解，且这些规则的可执行承接仍是本模块 + 行为测试（契约检查，⛔ 不靠 prompt 字符串——take-develop 那半边的 prompt 文案也从本模块的 TAKE_DEVELOP_DOC_RULES 注册表渲染（gap-conflict-outline-half-only-in-prompt-prose），其余 agent-executed 半边（code/task-file/ff）散文仍在 worker-driver 以守住 gap-worker-prompt-note-family-slimming 的 25% 基线）；若冲突消解协议改写、或这些规则迁回 driver 原生执行，本条随迁",
-    "fs-path.ts": "失效前提：plugin/scripts 下仍有工具要把「别人写的路径」与「自己派生的路径」做字符串比较、且需要『realpath 优先、失败回落 path.resolve』；本模块是它的唯一实现（archguard-runner / resolve-quay-cli / meta-driver / slice-readings / routine-file-gate 的调用点 import realpathOrResolve）。若某个调用点改回自带副本，或该原语被上收进别处，本条退休。"
+    "fs-path.ts": "失效前提：plugin/scripts 下仍有工具要把「别人写的路径」与「自己派生的路径」做字符串比较、且需要『realpath 优先、失败回落 path.resolve』；本模块是它的唯一实现（archguard-runner / resolve-quay-cli / meta-driver / slice-readings / routine-file-gate 的调用点 import realpathOrResolve）。若某个调用点改回自带副本，或该原语被上收进别处，本条退休。",
+    "driver-kinds.ts": "失效前提：driver-runtime.ts 仍再导出本文件四个符号（公开面不变），且 packages/quay/scripts/build-plugin-dist.mjs 的 scanPluginSelfReferences() 仍从本表的 driver 字段派生 dist 入口集（表再搬家、入口派生改成静态列表、或本文件被内联进单一 bundle 而不再是独立模块，本条退休）",
+    "driver-pid-files.ts": "失效前提：driver-anchor-state.ts 仍需要 readPidFile、且 driver-runtime.ts 仍再导出这两个名字；若 pid 文件读写改由 Core 单一实现提供（本文件改为薄再导出）或 driver-runtime 不再导出它们，本条退休",
+    "driver-kernel-paths.ts": "失效前提：driver-version-readings.ts 仍需要 resolveKernelPluginRoot()、driver-runtime.ts 仍再导出这两个名字、且 kernelSelfPath() 仍只用于「入口文件自身路径」语义；若 kernel 资源目录改由 Core plugin-root.ts 单点提供，本条退休",
+    "driver-anchor-state.ts": "失效前提：driver-version-readings.ts 仍用 readAnchorPid/readAnchorBundleReading 作为 cmdline 认不出内核时的第二来源、且 driver-runtime.ts 仍再导出本节全部名字；若 anchor 回读面改由 Core 或 driver-anchor.ts 单点提供，本条退休",
+    "driver-carrier-readings.ts": "失效前提：driver-runtime.ts 仍再导出 carrierStats/statePaths/pidArgFile/driverArgvForKind 四个名字且 status/aliveness 仍消费它们；若载体观测改由 Core 或独立 probe 提供、或 kind state-path 规则迁入 driver-kinds.ts，本条退休",
+    "driver-version-readings.ts": "失效前提：driver-runtime.ts 仍再导出 loadedVersionReading/pathResolvedQuay/pathQuayVersionReading/pluginRootVersion/pointerReading 五个名字且 quay driver status 仍消费它们；若版本判定整体下沉 Core（packages/quay/src/loaded-version.ts）而本文件退化为薄再导出，本条退休"
   },
   "LAST_REAFFIRMED": {
     "prebuilt-dist-preflight.sh": "2026-12-06",
@@ -1717,7 +1735,13 @@
     "sha256.ts": "2026-11-01",
     "dist-stats.ts": "2026-11-04",
     "conflict-resolution-rules.ts": "2026-11-06",
-    "fs-path.ts": "2026-11-09"
+    "fs-path.ts": "2026-11-09",
+    "driver-kinds.ts": "2026-12-07",
+    "driver-pid-files.ts": "2026-12-07",
+    "driver-kernel-paths.ts": "2026-12-07",
+    "driver-anchor-state.ts": "2026-12-07",
+    "driver-carrier-readings.ts": "2026-12-07",
+    "driver-version-readings.ts": "2026-12-07"
   },
   "MATCHING": {
     "prebuilt-dist-preflight.sh": "position",
@@ -2138,7 +2162,13 @@
     "sha256.ts": "n/a",
     "dist-stats.ts": "n/a",
     "conflict-resolution-rules.ts": "n/a",
-    "fs-path.ts": "n/a"
+    "fs-path.ts": "n/a",
+    "driver-kinds.ts": "n/a",
+    "driver-pid-files.ts": "n/a",
+    "driver-kernel-paths.ts": "n/a",
+    "driver-anchor-state.ts": "n/a",
+    "driver-carrier-readings.ts": "n/a",
+    "driver-version-readings.ts": "n/a"
   },
   "CONSUMER": {
     "prebuilt-dist-preflight.sh": "谁按：scripts/test.sh（source 本文件，在 run_selected / --for-task / --scoped / --buckets 的每个跑测试的分支之前调用 require_prebuilt_dist）；packages/quay/test/helpers/cli-entry.mjs 与其同构地执行同一新鲜度判据，plugin/test/prebuilt-dist-preflight.test.mjs 用同一批临时树同时驱动两者。",
@@ -2357,7 +2387,13 @@
     "sha256.ts": "谁按：plugin/scripts 下需要 sha256 hex 摘要的载体 —— experiment-manifest / proposal-convergence / execution-policy / stage-receipt / run-identity / primitives-drift-check（及任何新调用者）import sha256OfString / sha256OfBuffer；条件=需要字符串或缓冲的 sha256 hex 摘要，且希望全仓只有一个版本",
     "dist-stats.ts": "谁按：duration-report.ts（import + re-export 保持旧 import 面，供 relaxed-dispatch-ledger.ts / touches-relax-tighten.ts / duration-report.test.mjs 取用）/ fan-in-queueing-model.ts（import + re-export 保持旧 import 面，供 fan-in-queueing-model.test.mjs 取用）；条件=两处须 import 同一份实现（⛔ 非平行副本），且本模块不得 import 任一消费者（否则环复原）",
     "conflict-resolution-rules.ts": "谁按：fan-in merge develop 冲突消解时 worker/agent 经 CLI 按（node --experimental-strip-types plugin/scripts/conflict-resolution-rules.ts --resolve <root> <rel> <status> [--json] 执行 (3)/(4)/(5) 的机械消解（(4) 的 take-develop 文档集合 = TAKE_DEVELOP_DOC_RULES 注册表：tick doc + outline；同一注册表也渲染 worker prompt 的 (1) 段）；--judge <rel> <status> 只给判定不动仓库）；--render-prompt-rules 只打印注册表渲染出的 prompt 规则（负臂用）；契约检查按 plugin/test/worker-driver-resident-s07.test.mjs（import conflictAction/dualCopyPeer/isDualCopyFile/isTickDoc/isTakeDevelopDoc/takeDevelopDocRule/takeDevelopDocPromptRules/resolveConflictMechanically 断言真实 git 行为，负臂把规则表改错后重跑 --judge 必 manual/exit 1，证明验的是行为不是 prompt 字符串在场）。条件=要机械消解 fan-in 冲突的 (3) dual-copy 两副本 byte-identical / (4) tick-doc 直取 develop / (5) modify-delete 删除侧三类规则，而不是从 worker prompt 散文重新推导",
-    "fs-path.ts": "谁按：plugin/scripts 下把「别人写的路径」与「自己派生的路径」做字符串比较的工具 —— 本次读数 5 个载体（archguard-runner / resolve-quay-cli / meta-driver / slice-readings / routine-file-gate）import 本模块的 realpathOrResolve；条件=比较前要抹平符号链接与别名拼写差异、且路径可能不存在，⛔ 不是各自手搓一份 try-realpathSync-catch-path.resolve"
+    "fs-path.ts": "谁按：plugin/scripts 下把「别人写的路径」与「自己派生的路径」做字符串比较的工具 —— 本次读数 5 个载体（archguard-runner / resolve-quay-cli / meta-driver / slice-readings / routine-file-gate）import 本模块的 realpathOrResolve；条件=比较前要抹平符号链接与别名拼写差异、且路径可能不存在，⛔ 不是各自手搓一份 try-realpathSync-catch-path.resolve",
+    "driver-kinds.ts": "谁按：driver-runtime.ts（import + 原样再导出，公开面与历史 import 点不变）、driver-carrier-readings.ts（值）、driver-anchor-state.ts（仅类型）静态 import；构建侧 scanPluginSelfReferences() 扫全部 plugin/scripts/*.ts 取 driver 字段。",
+    "driver-pid-files.ts": "谁按：driver-anchor-state.ts（readAnchorPid）；driver-runtime.ts（import + 再导出，公开面不变）。",
+    "driver-kernel-paths.ts": "谁按：driver-version-readings.ts（loadedVersionReading / pointerReading 的 plugin-root 解析）；driver-runtime.ts（resolveKernelSibling / kernelSiblingArgv / spawnAnchor / sourceWatch 等；import + 再导出）。",
+    "driver-anchor-state.ts": "谁按：driver-version-readings.ts（DRIVER_HOST_PROBE 的 fallback）；driver-runtime.ts（anchor 路径/pid/退出记录/desired/kind-stops/bundle 陈旧判定；import + 再导出）。",
+    "driver-carrier-readings.ts": "谁按：driver-runtime.ts（statusForKind / aliveness / sourceWatch 等；import + 再导出）；start-drivers.ts、cli/driver.ts 与 plugin/test/* 经 driver-runtime.ts 的既有导出面消费。",
+    "driver-version-readings.ts": "谁按：driver-runtime.ts（statusForKind 的 loaded_version / path_quay_version / pointer 三格；import + 再导出）；Core server status 与 plugin/test/driver-runtime-{loaded-version-drift,path-resolved-version}.test.mjs 经既有导出面消费。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
