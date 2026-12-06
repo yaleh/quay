@@ -58,6 +58,14 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 - `worker-driver --verify-run` → `classification: green`, scoped gate exit 0 (56 tests). Anti-drift Touches check: 11 files, all declared.
 - The previous round's suite red (`publish-dist-branch-closure-gate.test.mjs` → `baseline publish must succeed`) was a STALE-BRANCH artifact, not a defect here: that test file was retired/deleted on develop in `8b1cb76f4` (2026-12-06), while this branch, still 480 commits behind, kept running it. After merging develop the file no longer exists and the red is gone.
 
+2026-12-07 SUITE-RED FIX ROUND (the prior `exited-not-landed` true cause — both failures were THIS task's delta, not environmental):
+- `plugin/test/codex-mcp-sync-detached-stale-dist.test.mjs` → `--repo-layout stamp must succeed` failed with `plugin/agy/plugin.json: unreadable: ENOENT`. The synthetic repo-layout fixture enumerates the build-carrier set BY HAND, and this task added a build carrier (`plugin/agy/plugin.json` is a `VERSION_CARRIERS` member because `agy plugin validate --strict` rejects a manifest with no `version`). Fixture now writes that carrier, plus an assertion that it is actually stamped to the tag version — so "the abort was silenced" and "the carrier is judged" stay distinguishable.
+- Sibling sweep (hard rule 5b) found the same class twice more: `scripts/stamp-version.test.ts` (exact `buildCarriers` expected list) and `scripts/version-consistency-check.test.ts` (`CARRIER_ENTRY_COUNT` 14→15 + `ALL_PATHS` + both count docstrings). The second was 14-red / 34 tests before the fix, 34/34 green after; the third's twin (`plugin/scripts/checker-mutation-cases/version-consistency-check.sh`) was already updated in the prior round and re-run green here.
+- `packages/quay/test/kernel-regex-escape.test.mjs` ④ → `exactly one file may spell the escape body; found ["packages/quay/src/kernel/regex-escape.ts","plugin/scripts/agy-mcp-path-probe.ts"]`. The new probe carried an inline `replace(/[.*+?^${}()|[\]\\]/g, …)` copy; it now imports `escapeRegExp` from the `./regex-escape.ts` plugin shim, so the leaf remains the only declaration site AND the only body spelling. Both failing tests re-run green individually (6/6 and 2/2).
+- ⚠️ fan-in's delta-relatedness hint reported BOTH failures as UNRELATED — wrong in both cases. The hint compares the failing test file against the delta's one-hop imports; it cannot see that a NEW file in the delta enters a repo-wide scan surface (the escape-body census) or is enumerated by a hand-written fixture.
+- `scripts/stamp-version.test.ts` retains 2 PRE-EXISTING reds, proven not mine by a single-variable control: develop's own carrier table (no agy) run against this real git tree produces the same `.codex-plugin/plugin.json: ENOENT` default-root failure, and the "carrier table declared in ONE module" assertion reds on a pristine `git archive develop` tree. That file is outside the suite glob (`scripts/*.test.ts`), which is why develop never noticed them.
+- Real-tree readings after the fixes: `scripts/version-consistency-check.ts` → exit 0, `All 15 carriers == resolveVersion(VERSION,'tracked') == 0.32.0-dev (over 12 files)`; `capability-catalog.sh --summary` → `427 scripts | 427 declared | 0 unclassified | 420 ship`; `laydown-set-check.sh` → `laydown_set_green: green`, `syntax_ok: yes`; `agy-mcp-path-probe.ts --help` still resolves the new import (exit 0).
+
 该轴仍暗,理由: 本次只新增一个配置型插件包（plugin/agy: 2 个 JSON + 1 个符号链接）与三个独立探针脚本，未改动 packages/ 的任何模块依赖边，L_D/L_G 无新增结构可读（archguard 需先全仓 analyze，本任务不引入依赖结构）。
 
 ## Touches
@@ -73,7 +81,10 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/test/agy-stage1-adapter.test.mjs (new)
 - scripts/version-carriers.ts
+- scripts/stamp-version.test.ts (the hand-listed build-carrier fixture + the new carrier)
+- scripts/version-consistency-check.test.ts (the hand-listed carrier-entry fixture + the new carrier)
 - plugin/scripts/checker-mutation-cases/version-consistency-check.sh
+- plugin/test/codex-mcp-sync-detached-stale-dist.test.mjs (the hand-listed repo-layout carrier fixture + the new carrier)
 
 ## Blocker
 
