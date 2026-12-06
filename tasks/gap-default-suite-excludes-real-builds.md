@@ -25,16 +25,18 @@ Fan-in/CI 中不得包含任何 build 验证。build 只作为真实 build 运�
 - [x] 测试只消费产物：`scripts/test.sh` 不调用任何 build；缺少 `packages/quay/dist/quay.js`、`packages/quay-native/dist/quay-native.js`、`plugin/vendor/quay/dist/quay.js` 或 `plugin/vendor/quay-native/dist/quay-native.js` 时以 `PREBUILT_DIST_MISSING`（exit 3）失败。
 - [x] 真实 build 是 CI 的独立步骤：`ci.yml` 的 test job 先运行 `node packages/quay/scripts/build-dist.mjs` + `node packages/quay-native/scripts/build-dist.mjs` + `bash plugin/scripts/sync-vendor.sh --sync-dist`，再运行 `bash scripts/test.sh`。
 - [x] driver-restart gate 先运行真实 build（`plugin/scripts/publish-dist-branch.sh`），测试只通过 `QUAY_E2E_KERNEL_DIR` 消费该 layout；缺产物时以具名前置条件 `PRECONDITION: QUAY_E2E_KERNEL_DIR is required` 失败，测试内部不再 build shipped layout。
-- [ ] 全量 suite 在 prebuilt dist 上完成且 `__OVERHEAD__ lock_hold_ms` ≤ 600000（当前在等 single-flight 锁，尚未完成）。
-- [ ] 上述改动已合并进 `develop`（分支提交 `8c0c3d202`；合并待 suite 结果）。
+- [x] 全量 suite 在 prebuilt dist 上完成且 `__OVERHEAD__ lock_hold_ms` ≤ 600000（`suite_exit=0`，`lock_hold_ms=231004`，231.0 s < 600000）。
+- [x] 上述改动已合并进 `develop`（提交 `8b1cb76f4`，fast-forward；`develop` / `author` / worktree 均在该提交）。
 
 ## Evidence
-- Commit `8c0c3d202` on branch `fix/suite-build-cache-singleflight`: retires `build-integration.yml`, deletes its 13 `.integration.mjs` files and their boundary stubs, removes `dist-verify-node-floor` from `ci.yml`, removes `build_dist_once` from `scripts/test.sh`, and rewrites the driver-restart gate to consume a real build.
+- Final commit `8b1cb76f4` (`refactor(test): remove build verification from automated test paths`) after rebase onto `develop`: retires `build-integration.yml`, deletes its 13 `.integration.mjs` files and their boundary stubs, removes `dist-verify-node-floor` from `ci.yml`, removes `build_dist_once` from `scripts/test.sh`, and rewrites the driver-restart gate to consume a real build.
 - `scripts/test.sh` now has `require_prebuilt_dist()`; all six former `build_dist_once` call sites call it; no `node packages/quay/scripts/build-dist.mjs` remains in the script (the real build runs before tests).
 - Local real build succeeded: `node packages/quay/scripts/build-dist.mjs` (176 ms service runtime), `node packages/quay-native/scripts/build-dist.mjs` (139 ms), `bash plugin/scripts/sync-vendor.sh --sync-dist` mirror.
 - Targeted tests: `driver-restart-integration-boundary`, `suite-speed-nested-skip`, `known-load-sensitive`, `package-json-bin` → 38/38 pass.
-- `test-group-downgrade-check` in the running suite: 1078 glob files, PASS.
-- The full suite is running against the prebuilt dist; its `lock_hold_ms` reading and result will be appended.
+- `test-group-downgrade-check`: 1078 glob files, PASS.
+- Full suite on the merged tree, run from the prebuilt dist: `suite_exit=0`; `__OVERHEAD__ lock_hold_ms=231004` (231.0 s < 600000); `build_dist_ms=2` (the test entry did not build); `run_static_checks_ms=27914`; zero real `passed=false` per-file lines; temp roots 275 created / 275 reaped / 0 leaked.
+- Merge: fast-forward; `develop`, `author` and the worktree are all at `8b1cb76f4`.
+- Master: `50d8c96b6` retired `.github/workflows/build-integration.yml` on the default branch (no history rewrite); `origin/master` no longer has that workflow.
 
 ## Touches
 - `.github/workflows/ci.yml`
