@@ -2,7 +2,7 @@
 id: gap-ac315-exception-ceiling-unguarded-against-exception-file-growth
 title: AC-315 二次回归（exceptionLines 7490→7636）：例外文件被合法增长 +145 行顶破固定上限，且上限从未接入
   suite 断言——减回 ≤7500 并把第三轴接进 sh-census-check.test.mjs
-status: ready
+status: done
 labels:
   - gap
   - defect
