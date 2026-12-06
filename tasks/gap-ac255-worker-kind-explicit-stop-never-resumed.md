@@ -2,7 +2,7 @@
 id: gap-ac255-worker-kind-explicit-stop-never-resumed
 title: GOAL-017/AC-255：worker kind 被人工诊断性 drain+stop 后 9 小时无人恢复 —— 六 kind
   心跳只剩五个（worker:546min），判据 exit 1
-status: ready
+status: needs-human
 labels:
   - gap
 parent: null
@@ -26,6 +26,30 @@ goal_ac: AC-255
 
 - **unpark 检查（只读、可直接跑）**：`awk '/^criterion: \|-/{f=1;next} /^expect:/{f=0} f{sub(/^  /,"");print}' goals/AC-255-*.md | bash && echo unparked` —— 输出 `unparked`（即六 kind 心跳全新鲜、criterion exit 0）表示阻塞已解除；届时删掉上面的 `**PARKED` 行、重跑 AC3 并勾选。
 - **两臂本轮实跑（2026-12-06T20:13Z）**：**负臂** —— 生产 cwd（主检出）逐字跑上面这条 ⇒ `exit 1`、无 `unparked`（红文案 `quality:487min,meta:487min`）；**正臂** —— 在本任务 worktree 的隔离目录 `.quay/unpark-posctl/`（六条新鲜 round 记录 + 从 goals 文件逐字截出的同一 `criterion:` 块）跑同一条命令 ⇒ 输出 `unparked`、`exit 0`；**正臂的负控制** —— 该隔离目录删掉 `quality-round.jsonl` 再跑 ⇒ `exit 3`（`NOT-EVALUATED: carrier … missing`）。⇒ 这条 unpark 命令不是恒假的空转：两个方向都真能取到。
+
+
+### 复核 · 2026-12-06T20:34Z（worker 第 3 轮）
+
+| 读数 | 值 | 来源 |
+|---|---|---|
+| criterion（逐字、不剥壳） | **EXIT=1** — `quality:509min,meta:509min` | `goals/AC-255-*.md` 的 `criterion:` 抽给 bash |
+| worker 末条 round | `2026-12-06T20:34:23.044Z`（round 52，pid 2621899，`run_id:wk-prod-anchor`） | `.quay/worker-round.jsonl` |
+| promotion / outer | `20:33:50.804Z`（round 290）/ `20:34:22Z`（round 290） | 同名载体 |
+| goal | `2026-12-06T20:09:51.785Z`（round 30，age≈25min） | `.quay/goal-round.jsonl` |
+| quality / meta | `2026-12-06T12:05:53.615Z`（round 846）/ `2026-12-06T12:05:47.073Z`（round 1747）— 均 **509min** | 同名载体 |
+| `anchor-desired.json.kinds` | `["promotion","worker","outer","goal"]`，`updatedBy:"quay-driver-start"`，`updatedAt:"2026-12-06T13:26:38Z"` | 主检出 |
+| `worker-control.json` | `halted:false` | 主检出 |
+| `anchor.json.declaration` | quality/meta = `stopped-explicitly`；其余四个 = `declared` | 主检出 |
+| pid 去重存活 | 4 个 pid 文件内容全 `2621899` ⇒ **1 ≤ 2** | `glob .quay/*-driver.pid` + `os.kill(pid,0)` |
+
+**本轮新定位（把「反复派发」从观察升级为可核的闭环，硬规则 4b）**：本任务的停放**结构上**到不了派发池，且这不是「再写一次 PARKED」能修的：
+
+1. `packages/quay-native/src/store.ts:1613` —— `verb === "task_write" && changeKind === "self-only"` 时**明确不 ff 到 develop**（AC 勾选 / Evidence 是 self-only）。⇒ 本任务每轮的 `task_write` 只落在 `author`，develop 的副本自 19:10Z 起冻结。
+2. 即便走 status 翻转的 `must-propagate` 分支，`ffPushToDevelop` 也必然失败：`author` 与 `develop` 已分叉（`git rev-list --left-right --count origin/develop...author` ⇒ **157 behind / 65 ahead**；本地 `develop` == `origin/develop` = `9c8d108e2`）。
+3. `slot-refill.ts:880` 的 `taskReadRef` 缺省 `"develop"` ⇒ 派发池读的是 **develop 的旧副本**（无 PARKED、status=ready）。
+
+⇒ **唯一把任务体送进 develop 的路径是 fan-in 的 ff-merge；而 fan-in 又被 AC3 未勾短路挡在前面。** 这是一个没有 worker 侧出口的闭环。能打开它的只有人/manager：**(A) 恢复 `quality`+`meta` 两个 kind**（AC3 随即 EXIT=0，本任务可落地并把 PARKED 带进 develop），或 **(B) 书面裁定 AC-255 的处置（`superseded` 附理由 / 重写判据）**。⛔ 两者都超出本任务授权（Plan §5「不动其它五个 kind」；DoD「未经确认就自动拉起一个操作员有意停掉的 kind 不可接受」），故本 worker **不猜、不恢复、不勾 AC3**。
+
 
 ## Proposal
 
@@ -178,8 +202,10 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 
 ## Blocker
 
-**2026-12-06T19:16:32.161Z — worker 未落地（exited-not-landed）**
+**2026-12-06T20:34Z — worker 第 3 轮复核：仍未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
+- 未落地原因：AC3 未达成（criterion 逐字 EXIT=1，红在 `quality:509min,meta:509min`），且该红**在本任务授权外**（Plan §5 / DoD 明令不得恢复操作员显式停掉的 kind）。
+- 阻塞对象：`quality`/`meta` 两个 kind 自 `2026-12-06T12:05:47/48Z` 起 `stopped-explicitly`，无 owner、无到期、无书面裁定。
+- 需要：人/manager 二选一 —— (A) `quay driver resume --kind meta|quality` + `quay driver start --kind meta|quality`；或 (B) 书面重写 AC-255 处置。
+- 本轮**未** resume/start 任何 kind，**未**勾 AC3，**未**标 done。
 - run_id：wk-prod-anchor
-- session_id：c741139e-d813-4348-a494-f13a2ed7b762
