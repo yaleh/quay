@@ -628,7 +628,7 @@ export function createGoalStore(
 
   function write(id: string, {
     title, status, goal, criterion, expect, origin,
-    supersedes, supersededBy, body, disposeOld, longTerm, branch, phase,
+    supersedes, supersededBy, body, disposeOld, longTerm, branch, phase, timeoutMs,
     force = false,
     actor,
     reason,
@@ -663,6 +663,17 @@ export function createGoalStore(
      *  semantics (keep the stored value; absent projects as `pre-merge`). Any other string is
      *  REFUSED — the phase is a declared fact, ⛔ not inferred from the criterion's text. */
     phase?: string;
+    /** The record's OWN acceptance deadline (ms) — the TOP rung of `resolveAcceptanceTimeout`, i.e.
+     *  the value that governs `goal gate` for this record BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the
+     *  60000ms default. Until this parameter existed the field was readable but had NO supported write
+     *  face (only a hand-edit of `goals/*.md`, which bypasses the store) — so a legitimately-slow
+     *  criterion could not be given room in a way the store itself validated
+     *  (tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline).
+     *  ⛔ Strict finite POSITIVE INTEGER, refused rather than coerced: `spawnSync` treats a `NaN`
+     *  `timeout` as "no deadline", so a typo'd value must not silently TURN THE GUARD OFF (hard rule
+     *  3b — an unreadable value must not project as a working one). `undefined` ⇒ patch semantics
+     *  (keep the stored value). */
+    timeoutMs?: number;
     /** P6b: a per-call fidelity judge overriding the store-level seam (the CLI's
      *  `--fidelity-judge-argv` path). `undefined` ⇒ fall back to the store-level `fidelityJudge`. */
     fidelityJudge?: FidelityInvokeJudge;
@@ -708,6 +719,21 @@ export function createGoalStore(
     if (isGoalRecord && phase !== undefined) {
       throw new Error(
         `${id} is a GOAL record and cannot carry a \`phase\` field — phase is an AC property (a goal is judged by the conjunction of its ACs, each with its own phase)`
+      );
+    }
+    // `timeoutMs` — the record's own acceptance deadline. Validated BEFORE the lock and before any
+    // mutation, so an invalid value writes NOTHING (the file stays byte-identical, not "written then
+    // complained about"). ⛔ No truthy/`Number()` coercion: `--timeout-ms 1e3` / `1.5` / `0` / `-1` /
+    // `abc` are all refused here AND at the CLI flag (two faces, one rule). The reason is not
+    // stylistic: a `NaN`/`0` deadline is read by `spawnSync` as "no deadline", so a typo would
+    // SILENTLY DISABLE the very guard this value configures — the "unreadable projects as valid"
+    // shape of hard rule 3b.
+    if (
+      timeoutMs !== undefined &&
+      (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || !Number.isInteger(timeoutMs) || timeoutMs <= 0)
+    ) {
+      throw new Error(
+        `${id}: timeoutMs must be a positive integer number of milliseconds (got ${JSON.stringify(timeoutMs)}) — a non-integer/zero/NaN deadline is treated by the runner as "no deadline" and would silently disable the guard`
       );
     }
     return withFileLock(goalDir, id, () => {
@@ -790,6 +816,9 @@ export function createGoalStore(
       // `phase` (SPEC-goal-branch §4.7): patch semantics like `long-term`/`branch` — omitted keeps the
       // stored value (which projects as `pre-merge` when absent). Validated above, before the lock.
       if (phase !== undefined) frontmatter.phase = phase;
+      // `timeoutMs` — patch semantics like `phase` (omitted keeps the stored value; note `0` is
+      // REFUSED above, so this field can only ever be a real positive deadline or absent).
+      if (timeoutMs !== undefined) frontmatter.timeoutMs = timeoutMs;
       const statusChanged = prevStatus !== undefined && nextStatus !== prevStatus;
       // ⛔ "activation" here is ANY transition INTO active (SPEC §6 裁定 3: activation is manual; the
       // goal-driver never flips INTO active). Reopen paths — achieved→active, needs-human→active,
@@ -1277,6 +1306,10 @@ export function createGoalStore(
           if (supersedes !== undefined) touched.push("supersedes");
           if (supersededBy !== undefined) touched.push("superseded-by");
           if (longTerm !== undefined) touched.push("long-term");
+          // `timeoutMs` is an OWNED frontmatter key already (see OWNED_KEYS / the ordered key list);
+          // without this line a write that ONLY declared a deadline would commit as the opaque
+          // `update`, indistinguishable from a no-op field write in `git log`.
+          if (timeoutMs !== undefined) touched.push("timeoutMs");
           if (body !== undefined) touched.push("body");
           action = touched.length > 0 ? `field:${touched.join(",")}` : "update";
         }
@@ -1326,6 +1359,10 @@ export function createGoalStore(
     body?: string;
     /** SPEC-goal-branch §4.7 (裁定⑭⑮) — an AC's declared evaluation phase (validated by `write`). */
     phase?: string;
+    /** The record's own acceptance deadline (ms) — validated by `write` (positive integer or throw),
+     *  ⛔ never silently dropped by this layer: a batch record carrying a bad value FAILS the batch
+     *  rather than writing the record without its deadline. */
+    timeoutMs?: number;
     force?: boolean;
     actor?: string;
     reason?: string;
@@ -1345,6 +1382,7 @@ export function createGoalStore(
         expect: r.expect, origin: r.origin, supersedes: r.supersedes,
         supersededBy: r.supersededBy, body: r.body, force: r.force,
         phase: r.phase,
+        timeoutMs: r.timeoutMs,
         actor: r.actor, reason: r.reason, commit: false, dryRun,
       });
       results.push(vm);
@@ -1696,6 +1734,24 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           i++;
           continue;
         }
+        if (key === "timeout-ms") {
+          // `--timeout-ms <ms>` — the record's OWN acceptance deadline (the top rung of
+          // `resolveAcceptanceTimeout`). Strict POSITIVE INTEGER, refused (exit 2) rather than
+          // coerced/ignored: `spawnSync` reads NaN/0 as "no deadline", so a typo here would disable
+          // the deadline instead of tightening or widening it (hard rule 3b). `Number("1e3")` is
+          // rejected by the `^\d+$` test on purpose — the flag speaks one notation only.
+          const raw = v;
+          const n = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+          if (!Number.isSafeInteger(n) || n <= 0) {
+            console.error(
+              `goal-store: --timeout-ms requires a positive integer number of milliseconds (got ${JSON.stringify(raw)})`,
+            );
+            return 2;
+          }
+          opts["timeout-ms"] = n;
+          i++;
+          continue;
+        }
         if (key === "title" || key === "status" || key === "goal" || key === "criterion" ||
             key === "expect" || key === "origin" || key === "body" || key === "superseded-by" ||
             key === "supersedes" ||
@@ -1756,6 +1812,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           // `--phase pre-merge|post-merge` (SPEC-goal-branch §4.7). `undefined` (omitted) preserves
           // patch semantics; the value was validated against the enum above, before the call.
           phase: opts["phase"] as string | undefined,
+          // `--timeout-ms <ms>` — the record's own deadline. Already validated (positive integer) at
+          // the flag; `write()` re-validates under the lock. `undefined` (omitted) keeps patch
+          // semantics, exactly like `phase`.
+          timeoutMs: opts["timeout-ms"] as number | undefined,
           force,
           actor: opts.actor as string | undefined,
           reason: opts.reason as string | undefined,
@@ -1810,6 +1870,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
             // SPEC-goal-branch §4.7 — batch records carry the AC phase the same way `write` does;
             // `write` validates the enum, so a bad token is refused rather than stored.
             phase: typeof o.phase === "string" ? o.phase : undefined,
+            // The record's own deadline, carried through UNCOERCED: a non-number reaches `write()`
+            // and is REFUSED there (batch exits non-zero) instead of being dropped on the floor —
+            // "exit 0 and the field silently vanished" is the exact failure shape this AC forbids.
+            timeoutMs: o.timeoutMs as number | undefined,
             force: o.force === true,
             actor: o.actor as string | undefined,
             reason: o.reason as string | undefined,
