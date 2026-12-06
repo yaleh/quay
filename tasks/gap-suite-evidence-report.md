@@ -94,13 +94,3 @@ Verbatim key readings from that JSON:
 ## ADR-007 dark-axis
 
 - L_D import-graph (this landing branch): files=646 edges=1865 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 (evaluated=true)
-
-## Blocker
-
-**2026-12-06T20:50:15.030Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (1092/1092 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
-- run_id：wk-prod-anchor
-- session_id：29d9afb7-4881-482f-a7e0-006cc2c5c803
-
-**2026-12-07 — 已定位并修复；⛔ 不是 full-suite-runner 缺陷。** 真实原因是静态检查 fail-closed（`STATIC_CHECK_FAILED: rhythm-consumer-check exit=1`，0 tests 开跑），不是 runner 的 suite 编排问题。`suite-evidence-report.ts` 的 CADENCE 写成 `按需（…）`，而 `rhythm-consumer-check.ts:368` 只认精确 `按需` ⇒ 被判为非按需且无 call site ⇒ RED。已改为精确 token（理由移入 CONSUMER 行）；worktree 内 `rhythm-consumer-check --check` exit 0，`scripts/test.sh --for-task gap-suite-evidence-report --allow-thin` exit 0。
