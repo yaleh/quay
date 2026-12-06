@@ -1,7 +1,7 @@
 ---
 id: gap-anchor-exit-without-trace-result-success
 title: anchor 无痕退出：systemd 读 Result=success，而三条生命周期日志一条都不写（正常停止与无声死亡同形）
-status: ready
+status: done
 labels:
   - gap
   - defect
