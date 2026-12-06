@@ -1,25 +1,21 @@
-// fs-path.ts — THE kernel's one "realpath when it resolves, else its path.resolve form" predicate.
+// fs-path.ts — canonical plugin-script implementation of the exact "realpath, else path.resolve" predicate.
 //
 // WHY this leaf exists (tasks/gap-routine-semantic-dedup-scan-normalize-path-triple, and the eight
-// earlier `semantic-dedup-scan` filings of the same body: normalize-path-realpath-or-resolve,
-// normalise-path-copy, path-normalization, B2, path-normalization-3x, path-normalization-quad):
-// the six-line body
+// earlier `semantic-dedup-scan` filings of the same body): the six-line body
 //
 //     try { return fs.realpathSync(p); } catch { return path.resolve(p); }
 //
-// was re-written under five different names in five kernel files. Every call site asks the same
-// question — "is the path another producer wrote the same place as the path I derived?" — and a
-// copy is a place for the two spellings to drift apart.
+// was re-written under five different names in five kernel files. It now has exactly two canonical
+// implementations: this one for raw plugin-script installs and `packages/quay/src/kernel/fs-path.ts`
+// for the self-contained Core bundle. Those delivery surfaces cannot import across their boundary;
+// `plugin/test/fs-path.test.mjs` checks that the copies stay identical in behavior and that no third
+// copy appears.
 //
 // ⛔ THIS IS NOT `packages/quay/src/core/fs-path.ts#realpathOrSelf` (a DELIBERATELY different,
 // strictly wider predicate: it resolves the longest EXISTING ancestor and re-appends the remaining
-// segments, so a not-yet-created path still gets its symlinked ancestors resolved). The two are
-// separate on purpose:
-//   · Core may not import the kernel (the `reverseEdges` ratchet), and the shipped kernel bundle's
-//     `packages/quay/src` copies are inlined at BUILD time from the repo (`build-plugin-dist.mjs`
-//     coreSrcAliasPlugin), so a raw-`.ts` plugin cache install has no `packages/` tree to reach.
-//   · `plugin/scripts/resolve-quay-cli.ts` additionally documents itself as a consumer-copyable
-//     reference implementation; keeping this helper INSIDE the plugin tree preserves that property.
+// segments, so a not-yet-created path still gets its symlinked ancestors resolved).
+// `plugin/scripts/resolve-quay-cli.ts` is also a consumer-copyable reference implementation, so this
+// helper stays inside the plugin tree for raw `.ts` plugin cache installs with no `packages/` tree.
 // Callers whose comparison target is produced by `realpathOrSelf`/archguard (which use the wider
 // form) must stay on that side — see the comment in `archguard-runner.ts`.
 //

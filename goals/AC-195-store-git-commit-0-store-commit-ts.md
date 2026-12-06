@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-008
 criterion: |
-  n="$(grep -l '"commit",' packages/quay/src/goal-store.ts packages/quay/src/meta-store.ts packages/quay/src/adr-store.ts packages/quay/src/document-store.ts packages/quay-native/src/store.ts 2>/dev/null | wc -l)"
+  n="$(grep -l '"commit",' packages/quay/src/core/goal-store.ts packages/quay/src/meta-store.ts packages/quay/src/adr-store.ts packages/quay/src/document-store.ts packages/quay-native/src/store.ts 2>/dev/null | wc -l)"
   test "$n" -eq 0 || { echo "CAUSE=store-writes-raw-commit — 绕过 commitStoreWrite 直接写 commit 字段的 store 文件数 n=$n ≠ 0" >&2; exit 1; }
   exit 0
 expect: 今天读数 3（goal-store / meta-store / quay-native store 各一份独立实现）⇒ 红。落地后 0。失败时 exit 1 且 stderr 携带 `CAUSE=…` 成因——⛔ `echo … >&2` 与 `exit 1` 必须写在【同一行】：`plugin/scripts/criterion-failure-attribution-check.ts` 逐行判定，拆两行会被判裸退出并打红棘轮（GOAL-009 AC-241 纪律；2026-09-12 gap-criterion-attribution-blind-to-silent-terminal-command）。

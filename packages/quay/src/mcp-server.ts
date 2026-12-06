@@ -48,9 +48,8 @@ import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { loadConfig, activeProvider, findConfig, providerMcpEntry } from "./config.ts";
-import { connectProvider } from "./provider-client.ts";
-import { resolveProviderEnv } from "./provider-env.ts";
+import { loadConfig, findConfig } from "./config.ts";
+import { connectResolvedProvider } from "./provider-connect.ts";
 import { type ConnectedProvider, registerAllHandlers, registerConfigHandlers } from "./mcp-handlers.ts";
 import { resolvePluginScriptExec } from "./core/plugin-root.ts";
 import { runInit, buildInitReport } from "./init.ts";
@@ -63,22 +62,19 @@ import { readFanInAttempts } from "./observation.ts";
 // (Extracted to ./version.ts so the SEA build can alias it to a
 // build-time-embedded shim — see scripts/version-sea-shim.js.)
 
-// resolveProviderEnv is now imported from ./provider-env.ts (QN-045): this
-// file, bin/quay.js, and serve.ts all share the single implementation there
-// — the "duplicated here rather than imported" note this comment previously
-// carried is resolved; see provider-env.ts's own header for why (DESIGN.md
-// §4.4's asymmetry).
+// resolveProviderEnv (the provider's declared `env` map resolution, QN-045)
+// now reaches this file through `connectResolvedProvider`: the CLI legs, this
+// file, and serve.ts share ONE implementation of both the env resolution
+// (provider-env.ts) and the resolve-config→connect-provider sequence around
+// it (provider-connect.ts). The "duplicated here rather than imported" note
+// this comment previously carried is resolved; see those modules' own headers
+// for why (DESIGN.md §4.4's asymmetry).
+//
+// Only the ABI-facing return shape below (`ConnectedProvider` = `{ id, client }`)
+// is local to the MCP server.
 
 async function connectToProvider(cfg: ReturnType<typeof loadConfig>, providerId: string | undefined): Promise<ConnectedProvider> {
-  const provider = activeProvider(cfg, providerId);
-  const providerDir = path.resolve(cfg.workspaceRoot, provider.path ?? ".");
-  const [command, ...args] = providerMcpEntry(provider);
-  const client = await connectProvider({
-    command,
-    args,
-    cwd: providerDir,
-    env: resolveProviderEnv(cfg, provider),
-  });
+  const { client, provider } = await connectResolvedProvider(cfg, providerId);
   return { id: provider.id, client };
 }
 

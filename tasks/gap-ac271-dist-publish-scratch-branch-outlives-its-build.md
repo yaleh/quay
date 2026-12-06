@@ -2,7 +2,7 @@
 id: gap-ac271-dist-publish-scratch-branch-outlives-its-build
 title: AC-271 连续 33 天红（1537 次 fail 读数）：dist 发布脚本把 scratch 分支造进 release
   命名空间后退出，janitor 对「无 tag、未合并」按设计不删 ⇒ 这个生产者在任何路径上都没有收尾者
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -157,3 +157,14 @@ finished: release/hotfix-0301-reanchor-2463269        # exit 0
 - `plugin/test/publish-dist-branch.test.mjs`
 - `plugin/test/publish-dist-branch-closure-gate.test.mjs`
 - `tasks/gap-ac271-dist-publish-scratch-branch-outlives-its-build.md`
+
+## Blocker
+
+**2026-12-06T13:38:01.383Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:2906371) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+- run_id：wk-prod-anchor

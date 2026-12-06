@@ -131,6 +131,10 @@ export function isQuickDeath(
 //   它只决定重试计数与注记文字，⛔ 不再是任何 frontmatter 字段。
 // ⛔ 关键点：driver 【已经握着能区分的证据】——限流原文完整落在 selector_reason 字段里并落了盘。
 //   不是"看不出来"，是"看出来了但不分类"。
+//   ⚠️ 2026-12-07 起该【来源面】收窄了：selector 的非零退出（含限流 exit 1）已 fail-closed 不派发
+//   （driver-runtime.ts parseSelectorOutput；cross-project dogfood cpd-2651095-…-31wtmx c1），限流原文
+//   改由轮记录 waitReason 承载 ⇒ 本分类器的 selector_reason 面此后只剩 exit 0 的选择理由，worker
+//   stderr 尾部面不变。分类器本身继续有效（历史记录与 worker 侧样本仍在）。
 // 判据来源（⛔ 不新增探测面、⛔ 不做语义判断）：只用 driver 已捕获的 selector_reason 文本做【字面子串】
 //   匹配（硬规则 2 按位置判定；硬规则 3 枚举不布尔；硬规则 3b 三个取值两两不同形）。
 // 负控制（也解释它为何一直没被发现）：quay 自己的 .quay/worker-outcome.jsonl 实测 1889 条记录、含
@@ -775,7 +779,8 @@ export class WorkerPool {
   }
 
   /** 把声明式转移落到私有状态（⛔ 处理单元不得绕过这里直接改写）。返回落地读数。
-   *  · `needsHuman` ⇒ latch；给了 root 时**同时**落盘（经 `applyNeedsHumanTransition`，⛔ 不各写一份）。
+   *  · `needsHuman` ⇒ **唯一一次** `applyNeedsHumanTransition` 调用（⛔ 不各写一份）：latch 恒落，给了
+   *     root 时同时落盘，无 root 时由 mutator 的 memory-only 分支早返回 `committed:false`。
    *  · `retryAdvance` ⇒ `advanceRetryCap`；达上限的 id 转 needs-human（kind 由转移声明）。
    *  · `backoff` ⇒ 设退避时刻（幂等；计数/签名观测已由 `recordQuickDeath` 记好）。
    *  · `halt` ⇒ ⛔ 不在此执行（写控制态是调用方的事），报告里带出。 */
@@ -785,24 +790,18 @@ export class WorkerPool {
   ): OutcomeTransitionResult {
     const needsHumanResults: OutcomeTransitionResult["needsHumanResults"] = [];
     const retryAdvanced: string[] = [];
+    // 有 root 与无 root 是【同一个决策】的两种落盘条件，不是两份实现：无 root 由 mutator 自己的
+    // memory-only 分支承担（latch 照落、不碰盘、返回 committed:false）⇒ 这里恰一次调用、恰一次记录。
     const commit = (decl: NeedsHumanDeclaration): void => {
       if (decl.skipIfLatched && this.#retryState.needsHuman.has(decl.taskId)) return;
-      if (opts.root != null) {
-        const res = applyNeedsHumanTransition(
+      needsHumanResults.push(
+        applyNeedsHumanTransition(
           this.#retryState,
-          opts.root,
+          opts.root ?? null,
           { id: decl.taskId, reason: decl.reason, kind: decl.kind },
           decl.countsOverride !== undefined ? { countsOverride: decl.countsOverride } : {},
-        );
-        needsHumanResults.push(res);
-        return;
-      }
-      // 无 root：只落内存 latch（⛔ 无磁盘副作用——构造与纯内存分派不得碰盘）。
-      if (!this.#retryState.needsHuman.has(decl.taskId)) {
-        this.#retryState.needsHuman.add(decl.taskId);
-        if (decl.countsOverride !== undefined) this.#retryState.counts.set(decl.taskId, decl.countsOverride);
-      }
-      needsHumanResults.push({ id: decl.taskId, ok: true, reason: decl.reason, committed: false });
+        ),
+      );
     };
     for (const decl of transition.needsHuman ?? []) commit(decl);
     if (transition.retryAdvance != null) {

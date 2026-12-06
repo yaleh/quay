@@ -26,6 +26,7 @@
     "NEW_SCRIPT_REGISTRATION_REQUIRED so a new-script task must declare it in Touches."
   ],
   "QUESTION": {
+    "prebuilt-dist-preflight.sh": "scripts/test.sh 的 dist 前置条件是什么 —— 四个 bundle（packages/quay/dist、packages/quay-native/dist、plugin/vendor/quay/dist、plugin/vendor/quay-native/dist）是【缺失】还是【陈旧】（早于它所构建的 .ts 源），两者是否携带可区分的具名 token（PREBUILT_DIST_MISSING / PREBUILT_DIST_STALE，均 exit 3，⛔ 不是 exit 1「某个测试变红」），以及消费到的 bundle 由谁构建（QUAY_PREBUILT_DIST_SOURCE）—— 从而让「fan-in/worktree suite 静默回退到 bin/quay.ts」在 suite 开跑之前就以可区分取值报出来（tasks/gap-worktree-prebuild-dist-contract）？",
     "resolve-quay-cli.ts": "Where does quay's CLI actually live for a project — the directory and version a process OUTSIDE a Claude Code session (cron / systemd / a server / another agent runtime, none of which get CLAUDE_PLUGIN_ROOT or the Bash tool's PATH) must spawn, given that <project>/.quay/plugin is retired — mechanised as the three-valued reading the contract docs/references/external-consumer-cli-location.md prescribes: resolved (the plugin install record's project/local tier for this project, else the user tier, names a version directory that exists and carries bin/quay or vendor/quay/dist/quay.js) / absent (the record was read and gives this project no usable CLI: no winning entry, installPath missing, the directory gone, or the directory carries no CLI) / not-evaluated (the record file itself is missing, unreadable or unparsable) — and ⛔ never 'whatever quay is on PATH', because that silently swaps the project's pinned version for an arbitrary build (measured 2026-10-26: PATH resolves a 0.23.0-dev source shim while the record pins 0.22.0), with exit codes 0/2/3 mirroring the state (tasks/gap-external-consumer-cli-location-contract-doc)?",
     "unencapsulated-state-clue.ts": "Where in this tree does mutable state live OUTSIDE any owning object? — mechanised as a CLUE question: scan source files and report, per file, whether the mechanical signal fired (candidate / clear / not-evaluated). It never emits a verdict — stage 2 is unencapsulated-state-judge.ts — so the candidate count is a lead list, not a finding (GOAL-911 AC-924; task gap-unencapsulated-state-clue-judge-e2e).",
     "unencapsulated-state-judge.ts": "Given an unencapsulated-state candidate clue, is the concern ACTUALLY present — on recorded evidence? Replays a RECORDED verdict (never a live model) per subject: confirmed (with its counterfactual) / refuted / needs-more-evidence; a subject the corpus does not name is needs-more-evidence, never a confirmation, and an unreadable corpus is a named refusal instead of an empty verdict list (GOAL-911 AC-924).",
@@ -456,6 +457,7 @@
     "verification-marginal-return.ts": "invariant:一个 checker/闸 的拦截数只有三种取值（查过且有 / 查过且零 / 未查），「没有拦截通道」绝不与「拦截数 = 0」同形（硬规则 6 + 3b）—— 并给出判据：谓词 isPureTax 必须对一个【已知有拦截】的行干跑一次返回 false"
   },
   "CADENCE": {
+    "prebuilt-dist-preflight.sh": "每轮",
     "resolve-quay-cli.ts": "按需",
     "unencapsulated-state-clue.ts": "按需",
     "unencapsulated-state-judge.ts": "按需",
@@ -876,6 +878,7 @@
     "fs-path.ts": "按需"
   },
   "INVALIDATION": {
+    "prebuilt-dist-preflight.sh": "失效前提：① scripts/test.sh 仍在每个跑测试的分支之前 source 本文件并调用 require_prebuilt_dist（改回内联即失效）；② packages/quay/test/helpers/cli-entry.mjs 的 newestSourceMtime() 仍扫描同样的 src/ + bin/ 两个目录，且边界仍是「bundle mtime >= 最新源 mtime」（plugin/test/prebuilt-dist-preflight.test.mjs 用同一批临时树同时驱动两者，任一处改判据即红）；③ 构建者仍只有 CI 与机械 fan-in（scripts/test.sh 内零 build 调用）。",
     "resolve-quay-cli.ts": "失效前提：① Claude Code still records plugin installs in ~/.claude/plugins/installed_plugins.json with the field set this resolver reads (scope / projectPath / installPath / version per plugin id quay@quay / quay@quay-dev) — measured 2026-10-26 on 2.1.310; a record-schema change makes readInstallRecord report not-evaluated, which is a NAMED refusal, not a silent wrong answer; ② the session layer's tier rule is unchanged (a projectPath-matching project/local entry wins over the user entry) — the SAME rule is implemented in packages/quay/src/loaded-version.ts (projectScopedVersionReading) and recorded in packages/quay/src/init.ts's plugin-link header, so a change must move all three together; ③ an installed plugin root still carries bin/quay and vendor/quay/dist/quay.js; ④ the retired <project>/.quay/plugin is never reintroduced as a resolution input (if it were, this resolver's refusal to read it would become wrong rather than conservative).",
     "unencapsulated-state-clue.ts": "失效前提：① 契约模块 docs/analysis/semantic-admission-contract.mjs 仍导出 CLUE_STATES/clueRecord 且没有 direct-entry guard（本脚本运行时按路径加载它，若改名或长出 entry guard，加载形态须同步）；② 两个机械读数（模块级 let/var 绑定；集合声明与 .set/.add/.delete/.clear 调用点）仍覆盖「有状态声明」的主要形态 —— 若代码风格整体转向不可变数据，读数会恒低而脚本照旧报 clear，那时须重新标定谓词而不是调阈值；③ 默认扫描面仍是 packages/quay/src + plugin/scripts。",
     "unencapsulated-state-judge.ts": "失效前提：① recorded-verdict corpus（plugin/fixtures/unencapsulated-state/recorded-verdicts.json）仍是判决的唯一来源，且每条带 rationale + provenance（缺任一条即 corpus-malformed 具名拒绝）；② 契约模块仍导出 JUDGE_VERDICTS/judgeRecord 且 confirmed 必须带 counterfactual；③ 载体记录仍用 clue_subject（或 subject）指明它承载的线索 subject —— 若 Planner 改字段名，语义注入口落到 needs-more-evidence（fail closed，不会误确认）。",
@@ -1296,6 +1299,7 @@
     "fs-path.ts": "失效前提：plugin/scripts 下仍有工具要把「别人写的路径」与「自己派生的路径」做字符串比较、且需要『realpath 优先、失败回落 path.resolve』；本模块是它的唯一实现（archguard-runner / resolve-quay-cli / meta-driver / slice-readings / routine-file-gate 的调用点 import realpathOrResolve）。若某个调用点改回自带副本，或该原语被上收进别处，本条退休。"
   },
   "LAST_REAFFIRMED": {
+    "prebuilt-dist-preflight.sh": "2026-12-06",
     "resolve-quay-cli.ts": "2026-10-26",
     "unencapsulated-state-clue.ts": "2026-10-23",
     "unencapsulated-state-judge.ts": "2026-10-23",
@@ -1716,6 +1720,7 @@
     "fs-path.ts": "2026-11-09"
   },
   "MATCHING": {
+    "prebuilt-dist-preflight.sh": "position",
     "resolve-quay-cli.ts": "enumerative",
     "unencapsulated-state-clue.ts": "position",
     "unencapsulated-state-judge.ts": "position",
@@ -2136,6 +2141,7 @@
     "fs-path.ts": "n/a"
   },
   "CONSUMER": {
+    "prebuilt-dist-preflight.sh": "谁按：scripts/test.sh（source 本文件，在 run_selected / --for-task / --scoped / --buckets 的每个跑测试的分支之前调用 require_prebuilt_dist）；packages/quay/test/helpers/cli-entry.mjs 与其同构地执行同一新鲜度判据，plugin/test/prebuilt-dist-preflight.test.mjs 用同一批临时树同时驱动两者。",
     "resolve-quay-cli.ts": "谁按：外部消费者按 docs/references/external-consumer-cli-location.md §5.2 运行它（node --experimental-strip-types <plugin-root>/scripts/resolve-quay-cli.ts --project <dir> [--json|--field <name>]；安装形态跑 scripts/dist/resolve-quay-cli.js），并以退出码 0/2/3 判态；plugin/skills/init/SKILL.md 的 The project link 段指向它作为唯一参考实现。⛔ 不是 Core 运行时依赖——Core 用 packages/quay/src/core/plugin-root.ts 从自身安装位置解析，从不读插件安装记录。",
     "unencapsulated-state-clue.ts": "谁按：准入链的 stage 1 —— plugin/scripts/unencapsulated-state-judge.ts 消费其候选，semanticAdmissionFromJudge 再把判决交给 evaluateCarrier 的 semantic-judged 路由；也可手动 node --experimental-strip-types plugin/scripts/unencapsulated-state-clue.ts --root <dir> --json。条件=要回答「这棵树上哪里可能有未封装的可变状态」而不把它当成结论",
     "unencapsulated-state-judge.ts": "谁按：evaluateCarrier/runProposalCli 的 semantic-judged 路由（经 semanticAdmissionFromJudge 注入）与端到端测试 plugin/test/unencapsulated-state-admission.test.mjs；也可手动 node --experimental-strip-types plugin/scripts/unencapsulated-state-judge.ts --subjects <a,b> --json。条件=要判定一个候选线索究竟是不是真缺陷",

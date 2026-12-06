@@ -730,9 +730,9 @@ function entryBundleWidth(entryCount) {
  *
  * @param {string} pluginRoot
  * @param {string[]} entries relative paths under pluginRoot (e.g. "scripts/foo.ts")
- * @param {{concurrency?: number}} [opts] `concurrency` pins the pool width (default: host-derived,
- *   see entryBundleWidth); it exists so a test can exercise the pool deterministically on a host
- *   whose parallelism it does not control.
+ * @param {{concurrency?: number, nodePaths?: string[]}} [opts] `concurrency` pins the pool width
+ *   (default: host-derived, see entryBundleWidth); `nodePaths` adds package roots for staged trees
+ *   whose importers are outside the repository.
  * @returns {Promise<string[]>} the written outfiles, in `entries` order, entries whose source is
  *   absent omitted (the pre-existing contract).
  */
@@ -773,6 +773,7 @@ export async function bundleEntriesUnlocked(pluginRoot, entries, opts = {}) {
             outfile,
             loader: { ".json": "json" },
             banner: { js: REQUIRE_BANNER },
+            nodePaths: opts.nodePaths,
             plugins: [coreSrcAliasPlugin()],
             logLevel: "silent",
           });

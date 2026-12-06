@@ -50,7 +50,10 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
 fi
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# realpath root: `scripts/test.sh --list-files` emits realpaths; a worktree reached through a
+# symlink (e.g. /home -> /data/home) would otherwise fail to strip its own prefix and read every
+# baseline entry as REMOVED (the same class as the worktree-under-home-symlink checker defect).
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 test_sh="${repo_root}/scripts/test.sh"
 
 usage() {
