@@ -53,6 +53,12 @@ export interface CliSpec {
    *                unknown flag's own value, because the token after it belongs to the real
    *                consumer. `"accept"` cannot express this: measured, it reads
    *                `["--bogus","--json"]` as `{bogus: "--json"}` and silently LOSES `--json`.
+   *
+   * ⛔ IN-TREE SPECS MUST DECLARE THIS KEY (or `strict`) EXPLICITLY. Leaving it out is not a neutral
+   * omission: it opts into `"accept"`, whose value-eating is indistinguishable from a correct run
+   * (finding `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`). The default is
+   * kept only for out-of-tree callers; `plugin/test/gate-script-base-adoption.test.mjs` reds a spec
+   * under plugin/scripts that omits it.
    */
   unknown?: "accept" | "skip" | "reject";
   /**
@@ -172,6 +178,18 @@ export function helpExit(usage: string): never {
 // `plugin/test/gate-script-base-adoption.test.mjs` holds the family-wide ratchet (a NEW bypassing
 // parser reds it without anyone updating a list), so this comment's number is re-derivable, not
 // asserted.
+//
+// THE `unknown` KEY IS NOW DECLARED BY EVERY IN-TREE SPEC (finding `parse-args-default-accept`, runId
+// `semantic-dedup-scan-1796348300198`, verdict `divergent-implementation`). Six adapters omitted it
+// (perfile-failure-rate / psi-window-join / self-report-vocab-check / psi-failure-correlation-check /
+// workflow-invariant-ownership / workflow-metadata-conformance) and therefore inherited `"accept"`,
+// the mode in which a typo'd `--flag VALUE` is stored as an undeclared flag AND VALUE is consumed as
+// its value — the run then substituted a default the user never supplied (硬规则 3b). They now declare
+// `unknown: "reject"`. Measured before/after on this tree: 29 `baseParseArgs(...)` call sites under
+// plugin/scripts, 6 omitting the key before, 0 after (28 explicit `unknown:` + 1 `strict: true`).
+// The `"accept"` DEFAULT is kept for backward compatibility (this parser is exported and out-of-tree
+// callers exist), which is why the explicitness has to be pinned by a ratchet rather than by flipping
+// the default: the same test file's family-wide scan reds a NEW spec that omits the key.
 export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
   const result: ParsedArgs = { args: [], flags: {} };
   const raw = argv.slice(2);

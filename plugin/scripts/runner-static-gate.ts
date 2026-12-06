@@ -80,8 +80,8 @@ run_static_checks() {
     echo "scripts/test.sh: QUAY_TEST_NESTED=1 — skipping static checks (nested invocation; outer suite ran them)"
     return 0
   fi
-  # QUAY_TEST_SKIP_STATIC_CHECKS=1 — set by 0-match / pure-selector NESTED invocations (same shape as
-  # QUAY_TEST_SKIP_DIST_BUILD): the outer suite already ran these whole-store checks at its start, and
+  # QUAY_TEST_SKIP_STATIC_CHECKS=1 — set by 0-match / pure-selector NESTED invocations: the outer
+  # suite already ran these whole-store checks at its start, and
   # a nested smoke run that matches 0 tests does not re-verify them. Skipping avoids a real race: a
   # sibling test's transient untracked fixture (runner-grouping AC7's zz-*-undeclared.test.mjs) can
   # appear as a spurious "NEW file without @test-group" to test-framework-policy-check if it exists

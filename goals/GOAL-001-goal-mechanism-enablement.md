@@ -20,7 +20,7 @@ labels:
 
 本仓当前有**三个并存的"阶段"候选**，这是人 2026-09-06 提出本轮讨论的直接动机：
 ①`orchestration/manager-phase-goal.md` 里手写的"本阶段"（3602 行，真正在用，2026-09-05 还改过）；
-②`packages/quay/src/goal-store.ts` 的 `PHASE-NNN`/`AC-NNN`（代码完整、**生产零记录**）；
+②`packages/quay/src/core/goal-store.ts` 的 `PHASE-NNN`/`AC-NNN`（代码完整、**生产零记录**）；
 ③`docs/` 与 `tasks/` 里散布的 `Phase 1/2/3`（计划内部的次级切分，从属词）。
 
 ②的存在本身就是本 GOAL 要解决的问题的证据：**一个建好了、测试绿了、标了 done、

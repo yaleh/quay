@@ -3463,6 +3463,10 @@ export async function run(argv: string[]): Promise<number> {
       // A provisioning failure is an ENVIRONMENT problem (NO correctness conclusion) — write
       // state=red reason=aborted and exit non-zero; NEVER fall back to running the suite on the main
       // checkout (that is exactly the shared-tree class this task removes).
+      // gap-meta-abortdetected — this terminal write does NOT carry `notEvaluatedCheckers`: the suite
+      // never reached the static-check phase, so the inert-guard dimension could not have been
+      // measured. ⛔ Don't write `[]` here — a measured zero is a claim, and this round made none.
+      // meta-driver's collectInertCheckers attributes the missing dimension to `cause:"suite-aborted"`.
       const at = new Date().toISOString();
       writeState(stateFile, {
         state: "red",
@@ -3703,6 +3707,9 @@ export async function run(argv: string[]): Promise<number> {
     if (!suiteLogOpened) recordSuiteNotRun(logFile, "crash", `uncaught ${err instanceof Error ? err.message : String(err)}`);
     const crashedPhases = phaseAccount ? phaseAccount.records : [];
     try {
+      // gap-meta-abortdetected — a crashed runner died mid-run: no correctness conclusion ⇒ the
+      // inert-guard dimension was never measured. ⛔ No `[]` here (that would claim a measured zero);
+      // meta-driver attributes the missing dimension to `cause:"suite-aborted"` (same family as aborted).
       writeSuiteState({
         state: "red",
         reason: "crashed",
@@ -4137,6 +4144,9 @@ export async function run(argv: string[]): Promise<number> {
     // AC1/AC3 — a signal arriving BEFORE the suite log stream opens leaves a 0-byte log exactly like a
     // refusal. Guarded on `!suiteLogOpened` (after it opens, tests may have already run).
     if (!suiteLogOpened) recordSuiteNotRun(logFile, "signal-abort", `${sig} received before the suite started`);
+    // gap-meta-abortdetected — no `notEvaluatedCheckers` on this terminal write either: a signal
+    // abort produces no correctness conclusion, so the inert-guard dimension is UNMEASURED (⛔ not a
+    // measured `[]`). meta-driver attributes it to `cause:"suite-aborted"`, not a writer regression.
     writeSuiteState({
       state: "red",
       reason: "aborted",

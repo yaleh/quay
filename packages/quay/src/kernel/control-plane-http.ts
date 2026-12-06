@@ -26,6 +26,7 @@ import {
   CONTROL_STATE_REL,
   CONTROL_HEADER,
   CONTROL_HEADER_NAME,
+  checkFastActivationSafety,
   applyForceDispatch,
   applyHalt,
   applyPreference,
@@ -110,8 +111,14 @@ export async function serveControlPlane(opts: {
         // AC-251 之前不住 packages/，从不进 root tsconfig 的 program；搬进 `kernel/` 之后它按构造就是
         // 产品源码的一部分，三处同形的一并改为 `=== false`（行为等价，只是让类型收窄成立）。
         if (res.ok === false) return reject(res.reason);
-        const state = readControlState(root, env, rel).state;
-        const next = applyHalt(state, res.caller, args.halted ?? true);
+        const current = readControlState(root, env, rel);
+        if (current.parseError) return reject(`could not read control state: ${current.parseError}`);
+        const targetHalted = args.halted ?? true;
+        if (current.state.halted && !targetHalted) {
+          const safety = checkFastActivationSafety(root);
+          if (!safety.ok) return reject(`shared fast safety check blocked activation: ${safety.reasons.join("; ")}`);
+        }
+        const next = applyHalt(current.state, res.caller, targetHalted);
         writeControlState(root, next, rel);
         return ok({
           halted: next.halted,

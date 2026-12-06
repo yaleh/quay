@@ -5,7 +5,7 @@ status: retired
 kind: criterion
 goal: GOAL-001
 criterion: >-
-  test "$(node packages/quay/src/goal-store.ts list |
+  test "$(node packages/quay/src/core/goal-store.ts list |
     node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const n=JSON.parse(s).filter(r=>/^AC-/.test(String(r.id))&&!["draft","retired","superseded"].includes(String(r.status))&&(r.criterion==null||String(r.criterion).trim()==="")).length;process.stdout.write(String(n))})')" -eq 0
 expect: goal 机制进入生产使用后，活跃 AC 无一无判据（当前 13 条 GOAL-002 AC 全无判据会被本判据挡下）
 origin: |-

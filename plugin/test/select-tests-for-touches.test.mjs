@@ -80,18 +80,12 @@ async function importMod() {
 // recursion guard. test.sh's inner node --test must NOT inherit it, or the AC10/AC11 end-to-end
 // assertions silently no-op. Deleting (not emptying) the var defeats the guard.
 //
-// gap-ac11-spawns-the-runner-inside-the-runner: this spawn runs INSIDE an outer test.sh that
-// already built the dist bundle at its start. Without the skip, the inner run pays the FULL runner
-// cost again (2 esbuilds + vendor mirror + 2 static scans), making its 60s budget a hostage of the
-// outer suite's CPU load — isolation-green, suite-red (run 1 pass / run 2 fail, 2026-08-02). We
-// set QUAY_TEST_SKIP_DIST_BUILD so test.sh skips the redundant rebuild. Safe for every caller:
-// AC10/AC11-smoke pin --test-name-pattern to pure-selector or 0-match tests, and the 2 REGRESSION
-// spawns exit in the --for-task branch before build_dist_once — none consume the dist bundle, so a
-// fresh bundle is never required (skipping cannot test stale code; these runs never read dist).
+// gap-ac11-spawns-the-runner-inside-the-runner: this spawn runs INSIDE an outer test.sh. The test
+// entry does not build at all now (dist is a prebuilt prerequisite), so the inner run only needs to
+// skip the redundant whole-store static checks the outer suite already ran.
 function spawnTestSh(args) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  env.QUAY_TEST_SKIP_DIST_BUILD = "1";
   // 0-match / pure-selector nested runs also skip the whole-store static checks — the outer suite
   // already ran them, and re-running test-framework-policy-check here races a sibling test's
   // transient untracked fixture (runner-grouping AC7's zz-*-undeclared.test.mjs) → spurious

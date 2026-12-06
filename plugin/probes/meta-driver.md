@@ -41,6 +41,22 @@ the shape of the readings. The readings remain the ONLY measurements — never r
 you derived yourself. If the `readings manifest:` path is missing, or a part cannot be read, say so in
 your output and treat that dimension as unreadable, ⛔ do NOT fabricate a reading.
 - `goals`: each ACTIVE goal record (id, title, status).
+- `draftGoals`: the `status: draft` GOAL records — **your own escalation targets**, taken from the SAME
+  goal-store read as `goals` (⛔ a draft is not an active goal, so `goals` structurally cannot show it;
+  that is why a filed escalation used to vanish on the very next round and the same recommendation was
+  re-emitted 22 rounds in a row). Each row is `{id, title, status:"draft", ageDays, ageBasis}`.
+  `ageDays` is how long that draft has waited for an adjudication: days since the record's FIRST commit
+  (`ageBasis:"git-first-add"`, the external, checkout-proof witness) or, when git cannot answer for that
+  record, since the file's mtime (`ageBasis:"file-mtime"` — a WEAK basis: a fresh checkout resets mtime,
+  so a `0` there is ⛔ never "it was just escalated"); `ageBasis:"unmeasured"` means neither witness was
+  available and `ageDays` is `null` — ⛔ never read null as 0 and ⛔ never narrate an age you were not given.
+  Disposition: an id here means a decision you (an earlier round) escalated is STILL unadjudicated — the
+  human closes it by activating the goal, so ⛔ do NOT re-file the same decision (the dedup gate will
+  refuse it anyway) and ⛔ do NOT activate it yourself. `ageDays` is the number to quote when the wait is
+  the finding. Two-sided: an empty `draftGoals` array means "checked, nothing is pending" — ⛔ do not
+  report "escalation unresolved" from it; `ageDays` is deliberately NOT in the change-detection digest
+  (only the id set is), so an aging draft will NOT wake you — if a stale pending draft matters this round,
+  say so under `divergences` (or name its id in that interpretation), which is how it reaches the record.
 - `criteria`: every AC belonging to those goals, each with its declared `criterion` (a runnable shell
   command), its record `status`, and the `verdict`/`reason` from ACTUALLY RUNNING that criterion this
   round via `goal-store.ts gate <id>`. The verdict is a real execution result, not a self-report.
