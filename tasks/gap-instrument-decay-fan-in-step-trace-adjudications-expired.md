@@ -2,7 +2,7 @@
 id: gap-instrument-decay-fan-in-step-trace-adjudications-expired
 title: "instrument-decay: fan-in-step-trace.jsonl 的 7 个 rate-stopped 裁定于
   2026-11-22 过期 — 复核后刷新 reviewAfter 并修正 catch-up-develop 的过期证据"
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -93,5 +93,11 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 ## Needs-Human
 
 **执行 2026-12-04T15:52:23.997Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC4（机制落点）只改 MANIFEST `adjudicated[]`：把 7 条 `reviewAfter` 续期到新日期（晚于落地时刻、不晚于落地后 30 天）；`catch-up-develop.reason` 的证据句换成 AC3① 的 goal-ref 读数；`suite-recovery-exhausted.reason` 写明 `steps.length === 0`（:3859）与 `certifiedRun === null`（blocked 的 "no declared rung produced a complete verdict"）是两条不同分支。**不改 Shape B 判定逻辑、不改四个 `conditionCmd`、不加永久豁免开关、不新增机制。** 贴 `git diff`。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+
+## Needs-Human
+
+**执行 2026-12-06T13:28:38.223Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[AC4（机制落点）只改 MANIFEST `adjudicated[]`：把 7 条 `reviewAfter` 续期到新日期（晚于落地时刻、不晚于落地后 30 天）；`catch-up-develop.reason` 的证据句换成 AC3① 的 goal-ref 读数；`suite-recovery-exhausted.reason` 写明 `steps.length === 0`（:3859）与 `certifiedRun === null`（blocked 的 "no declared rung produced a complete verdict"）是两条不同分支。**不改 Shape B 判定逻辑、不改四个 `conditionCmd`、不加永久豁免开关、不新增机制。** 贴 `git diff`。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）

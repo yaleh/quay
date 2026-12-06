@@ -184,7 +184,30 @@ test("analyzeAll — 汇总 anyDecayed / anyEvaluated / decayedCount", () => {
 
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────────
 
+// 夹具里的时间戳是固定的（OLD / MID / RECENT …），而检查器的**裁定过期**与**第三态恢复窗**读的是
+// `nowMs`（墙钟，默认 `Date.now()`）⇒ 不钉死判定时刻，同一份夹具会随宿主时钟从绿变红
+// （本任务的实证：宿主机走过生产 MANIFEST 的 reviewAfter 后，`idc-adj-json-` 用例 exit 1）。
+// 钉的值 = `NOW_MS`（下面直接调 `analyzeCarrier` 的那些用例用的同一个判定时刻），⛔ 不是 `RECENT`：
+// 用 RECENT 会落在闭区间静默 [OLD → MID] 结束后 24h 内，把 8 条裁定翻成**分不清成因**的第三态
+// （`idleWindowExplained[]` 而非 `adjudicated[]`），那是另一个读数，不是本夹具要表达的「静默期已过」。
+// ⛔ 钉的是**夹具的判定时刻**，不是生产的过期：CLI 不给 `--now` 时照旧读墙钟（负控制见下方 AC2 用例）。
+// （函数形态而非模块级常量：`NOW_MS` 声明在本文件后段的裁定小节里，模块求值时取它会踩 TDZ。）
+function cliFixtureNow() {
+  return new Date(NOW_MS).toISOString(); // = NOW_MS，同一判定时刻的字符串形态
+}
+
 function runChecker(dir, extra = []) {
+  // 调用方显式给 `--now`（受控重放用例）时不覆盖它。
+  const hasNow = extra.some((a) => a === "--now" || String(a).startsWith("--now="));
+  const pinned = hasNow ? [] : ["--now", cliFixtureNow()];
+  return spawnSync("node", ["--experimental-strip-types", CHECKER, "--root", dir, ...pinned, ...extra], { encoding: "utf8" });
+}
+
+/** ⛔ 只有「证明墙钟过期仍然生效」的负控制可以用它：不注入 `--now`，判定时刻 = 真实墙钟。 */
+function runCheckerUnpinned(dir, extra = []) {
+  for (const a of extra) {
+    if (a === "--now" || String(a).startsWith("--now=")) throw new Error(`runCheckerUnpinned must not pin the clock (got ${a})`);
+  }
   return spawnSync("node", ["--experimental-strip-types", CHECKER, "--root", dir, ...extra], { encoding: "utf8" });
 }
 
@@ -1150,6 +1173,45 @@ test("CLI --json — 裁定在机器面上：decayedCount 不含它们，adjudic
   assert.match(human.stdout, /adjudicated: suite-rerun-green — explained-absent/);
   assert.match(human.stdout, /adjudicated: suite-skip — explained-absent/);
   assert.match(human.stdout, /8 adjudicated \(not decay\)/);
+});
+
+// ── 钉死夹具时刻 ≠ 让生产过期变哑（gap-instrument-decay-cli-fixture-clock-pinned AC2）──────────────
+// 上面的 CLI 用例给 `--now`（= NOW_MS），那是**夹具判定时刻**的钉死；检查器本身在缺省时仍读墙钟。
+// 本用例是它的负臂：**同一份夹具、同一个 CLI、不给 `--now`** ⇒ 生产的 `reviewAfter` 一旦被墙钟
+// 走过，裁定按设计回到 `decayed[]`、exit 1。⛔ 若谁把 `--now` 灌进检查器内部（或给裁定加永久豁免），
+// 本用例会红——这正是「钉夹具」与「关掉过期」的分界。
+//
+// 关于「永久过去的 reviewAfter」：CLI 的表层只有 --root/--stale-seconds/--carrier/--now/--no-block/--json，
+// 没有描述符注入入口，而生产 MANIFEST 的 reviewAfter 是插件常量（本任务不改生产代码）⇒ 夹具只能用
+// 生产声明的那个日期。它自 2026-11-22 起对任何后续墙钟都是过去时刻（恒定日期 ⇒ 永久过去），
+// 因此下面的前提断言把这条依赖**显式化**：旧时钟上该断言红，而不是让负臂静默变绿。
+test("CLI 负控制 — 不给 --now：墙钟走过 reviewAfter ⇒ 裁定回到 decayed[]、exit 1（夹具钉死不等于关掉过期）", () => {
+  const dir = tmpDir("idc-cli-wallclock-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+
+  // 前提（直接量，不是硬编码）：本夹具用到的裁定日期来自生产描述符自己。
+  const reviewAfter = MANIFEST[0].adjudicated.find((a) => a.group === "suite-skip")?.reviewAfter;
+  assert.equal(typeof reviewAfter, "string", "the fixture relies on the production adjudication date");
+  assert.ok(
+    Date.now() > Date.parse(reviewAfter),
+    `wall-clock control needs the host clock past the production reviewAfter (${reviewAfter}); ` +
+      `on a clock before it this control cannot show expiry — fix the fixture, do not skip`,
+  );
+
+  const r = runCheckerUnpinned(dir, ["--json"]);
+  assert.equal(r.status, 1, `an expired adjudication must exit 1 without --now: ${r.stdout} ${r.stderr}`);
+  const out = JSON.parse(r.stdout);
+  assert.ok(out.decayedCount > 0, "expired adjudications must surface as decay, not vanish");
+  assert.equal(out.adjudicatedCount, 0, "an expired adjudication must not stay in adjudicated[]");
+  const ft = out.carriers.find((c) => c.file === "fan-in-step-trace.jsonl");
+  const expired = ft.decayed.filter((d) => d.kind === "rate-stopped");
+  assert.deepEqual(expired.map((d) => d.group).sort(), [...ADJUDICATED_GROUPS].sort(), "every expired adjudication returns to decayed[]");
+  for (const d of expired) assert.match(d.detail ?? "", /expired at .* — re-review it/, `${d.group} must name the expiry, not a generic stop`);
+
+  // 对照臂：同一份夹具钉死判定时刻（未过 reviewAfter）⇒ 0 腐烂。两者之差只能来自判定时刻。
+  const pinned = runChecker(dir, ["--json"]);
+  assert.equal(pinned.status, 0, `the pinned twin must stay green: ${pinned.stdout} ${pinned.stderr}`);
+  assert.equal(JSON.parse(pinned.stdout).decayedCount, 0);
 });
 
 
