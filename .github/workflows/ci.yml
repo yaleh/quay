@@ -356,6 +356,11 @@ jobs:
         run: bash scripts/test.sh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Prebuilt-dist provenance (gap-worktree-prebuild-dist-contract): CI builds in the step
+          # above, the mechanical fan-in builds (or reuses a tree-keyed cache) before its scoped
+          # gate. scripts/test.sh's preflight echoes this token, and the fan-in trace records the
+          # same vocabulary in `prebuiltSource` — ONE contract, two runners, one grep.
+          QUAY_PREBUILT_DIST_SOURCE: ci-build-step
 
   # M132 (exp5-M-VERSION-CHECK-CI): fail-closed version consistency gate.
   # Runs version-consistency-check.ts on every push; fails the build if any

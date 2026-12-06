@@ -454,6 +454,12 @@ const STORE_ONLY_WRITE_FLAGS = [
   // ABI `goal_write` view-model has no `phase` field, so the ABI route would silently drop a
   // `--phase post-merge` and the AC would be evaluated as the default `pre-merge`.
   "phase",
+  // The record's OWN acceptance deadline (`timeoutMs`, the top rung of `resolveAcceptanceTimeout`).
+  // Store-only for the same structural reason: the ABI `goal_write` view-model carries no such field,
+  // so the ABI route would silently DROP `--timeout-ms` and the record would keep evaluating at the
+  // env/default bound while the caller believes it declared one (hard rule 3b — a silently dropped
+  // declaration is indistinguishable from a kept one going out, and only shows up as a timeout).
+  "timeout-ms",
 ] as const;
 
 /** The goal store's CLI verbs — store-level BY NATURE: they have no Provider ABI counterpart at all
