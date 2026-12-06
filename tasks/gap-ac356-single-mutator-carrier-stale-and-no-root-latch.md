@@ -216,3 +216,14 @@ AC-356 于 `9b01ac3d2`（2026-10-10 18:14:38 +0800，`goal-035: unify the 3 need
 - plugin/test/worker-driver.test.mjs
 - goals/AC-356-结构护栏-applyneedshumantransition-是-retrystate-needshuman-count.md
 - tasks/gap-ac356-single-mutator-carrier-stale-and-no-root-latch.md
+
+## Blocker
+
+**2026-12-06T13:38:01.334Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:2906228) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+- run_id：wk-prod-anchor
