@@ -48,6 +48,9 @@ import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import { isDirectEntry, flagValue, sleep } from "./gate-script-base.ts";
+// 回读面载体的原子写只有一份实现（kernel `writeJsonAtomic`）。anchor 退出记录（ANCHOR_EXIT_REL）与其他
+// `.quay/*.json` 回读面同款：⛔ 不在这里内联第二份 tmp+rename（finding `write-state-atomic-split`）。
+import { writeJsonAtomic } from "./write-json-atomic.ts";
 // Layer 0 · 主检出推导（order-independent，gap-main-checkout-root-derivation-recurs-three-sites）。
 import { mainCheckoutRoot, repoRoot } from "./repo-root.ts";
 // Layer 1a · filters（AC152 单一实现：可组合谓词列表，两 driver 共用）。
@@ -1004,6 +1007,8 @@ export const ANCHOR_STATE_REL = ".quay/anchor.json";
 export const ANCHOR_LOG_REL = ".quay/anchor.log";
 /** 「哪些 kind 是被**显式停掉**的」记录（GOAL-017/AC-255 能力半边；见 `readKindStops` 的头注释）。 */
 export const ANCHOR_KIND_STOPS_REL = ".quay/anchor-kind-stops.json";
+/** anchor 的**退出记录**（见下面 `AnchorExitReading` 的头注释；gap-anchor-exit-without-trace-result-success）。 */
+export const ANCHOR_EXIT_REL = ".quay/anchor-exit-state.json";
 
 export function anchorPaths(root: string): {
   pidFile: string;
@@ -1011,6 +1016,7 @@ export function anchorPaths(root: string): {
   stateFile: string;
   logFile: string;
   kindStopsFile: string;
+  exitFile: string;
 } {
   return {
     pidFile: path.join(root, ANCHOR_PID_REL),
@@ -1018,6 +1024,7 @@ export function anchorPaths(root: string): {
     stateFile: path.join(root, ANCHOR_STATE_REL),
     logFile: path.join(root, ANCHOR_LOG_REL),
     kindStopsFile: path.join(root, ANCHOR_KIND_STOPS_REL),
+    exitFile: path.join(root, ANCHOR_EXIT_REL),
   };
 }
 
@@ -1025,6 +1032,125 @@ export function anchorPaths(root: string): {
 export function readAnchorPid(root: string): number | null {
   const raw = readPidFile(anchorPaths(root).pidFile);
   return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+// ── Layer 0 · anchor 退出记录（gap-anchor-exit-without-trace-result-success）─────────────────────
+//
+// 现场（2026-12-04，证据 `.quay/anchor-exit-2026-12-04.{json,evidence.txt}`）：anchor（pid 3462492）
+// 在 10:43:47 消失，systemd 读 `Result=success`，而它自己的三条生命周期日志行一条都没写。⇒
+// 「排空后正常退出」与「被杀死 / 走进一条没人记录的路」在**任何**盘上读数上同形（硬规则 3b：
+// 词表里没有「未记录退出」这个取值）。
+//
+// ⛔ 不是「再加一行日志」：SIGKILL 的进程写不了日志，而**那正是必须保持可区分**的形态。本载体是
+// 进程**能执行**退出路径时改写的一份记录（`state:"exited"` + 机器可读的 `exitKind`）；进程被 SIGKILL
+// ⇒ 记录停在上一次 `state:"alive"`（记录点名的 pid 已死、`exitKind` 从未写过）⇒ 读方报
+// `unrecorded-exit` —— **第三个取值**，⛔ 永不折进「干净退出」。
+//
+// 四态互斥，⛔ 不与「一切正常」同形（硬规则 3b）：
+//   alive            记录在，且它点名的 pid 活着（进程在处理中；`exitKind` 必为 null）
+//   exited           记录在，pid 已死，且 `exitKind` ∈ 四个具名退出路径
+//   unrecorded-exit  记录在，pid 已死，而 `exitKind` 从未写过（SIGKILL / 走进未记录路径）
+//   not-evaluated    记录缺失 / 读不成 / 解析不了 / `exitKind` 不在词表里（⛔ 不当作 exited）
+//
+// ⚠️ 「缺失」⛔ 不折进 `unrecorded-exit`：全新工作区（anchor 从未跑过）与「anchor 死了没留痕」是
+// 两件事，前者报 `not-evaluated (missing)`——否则每个新项目一开局就有一条假死亡告警。
+//
+// `exitKind` 的取值是**主循环如何结束**，不是「有没有排空」：
+//   graceful-stop   SIGTERM/SIGINT 请求的停机被履行（`reason="shutdown-grace-exceeded"` 表示宽限到点、
+//                   循环仍在收尾——仍是操作员要求的停机，⛔ 不是无痕退出）
+//   self-refresh    AC-184 自刷新：替换 anchor 已起，本进程交棒退出
+//   drain-complete  主循环自己结束且零循环在跑（`--max-reconcile-passes` 的自停机路径；将来任何
+//                   「自己排空后退出」的路径复用本取值）
+//   error           崩溃 / 拒绝启动等异常退出（`reason` 具名）
+export type AnchorExitKind = "graceful-stop" | "self-refresh" | "drain-complete" | "error";
+
+const ANCHOR_EXIT_KINDS: readonly AnchorExitKind[] = ["graceful-stop", "self-refresh", "drain-complete", "error"];
+
+/** 盘上退出记录的**写入形状**（`state:"alive"` 时后四个字段必为 null）。 */
+export interface AnchorExitRecord {
+  state: "alive" | "exited";
+  /** 记录所属的 anchor 进程。 */
+  pid: number;
+  /** 该进程开始承载循环的时刻（ISO）。 */
+  startedAt: string;
+  exitKind: AnchorExitKind | null;
+  reason: string | null;
+  exitedAt: string | null;
+  /** 退出时仍在跑的 loop 集合（alive 时 = 此刻在跑的那批）。 */
+  kinds: DriverKind[];
+}
+
+/** 读方的**四态**判定（见上面头注释）。 */
+export type AnchorExitReading =
+  | { state: "alive"; pid: number; startedAt: string | null }
+  | { state: "exited"; exitKind: AnchorExitKind; reason: string | null; pid: number; exitedAt: string | null }
+  | { state: "unrecorded-exit"; pid: number; startedAt: string | null }
+  | { state: "not-evaluated"; reason: "missing" | "unreadable" | "malformed" | "unknown-exit-kind" };
+
+/** 读一份退出记录（显式路径；AC5 用它读 2026-12-04 的生产现场快照）。
+ *
+ *  `isAlive` 可注入（缺省 `pidAlive`，读 `/proc`）——⛔ 不是给测试「指定答案」的缝：判定本身仍是
+ *  「记录点名的进程还在不在」，注入只让**历史 pid** 的读数可复现。 */
+export function readAnchorExitRecordFile(
+  file: string,
+  isAlive: (pid: number) => boolean = pidAlive,
+): AnchorExitReading {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    // ⛔ 只有 ENOENT 是「不存在」；其余是「读不成」（同 readAnchorStateDetailed 的三态纪律）。
+    return { state: "not-evaluated", reason: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "unreadable" };
+  }
+  let j: Partial<Record<keyof AnchorExitRecord, unknown>>;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { state: "not-evaluated", reason: "malformed" };
+    j = parsed as Partial<Record<keyof AnchorExitRecord, unknown>>;
+  } catch {
+    return { state: "not-evaluated", reason: "malformed" };
+  }
+  // 没有可用的 pid ⇒ 既判不了「活着」也判不了「已退出」⇒ 未评估（⛔ 不猜）。
+  const pid = typeof j.pid === "number" && Number.isFinite(j.pid) && j.pid > 0 ? j.pid : null;
+  if (pid === null) return { state: "not-evaluated", reason: "malformed" };
+  const startedAt = typeof j.startedAt === "string" && j.startedAt.trim() !== "" ? j.startedAt : null;
+  // `exitKind` 缺失/为 null = 从未写过（⇒ 无痕退出）；写了但不在词表里 = 读不懂（⇒ 未评估，⛔ 不猜）。
+  if (j.exitKind !== undefined && j.exitKind !== null) {
+    if (typeof j.exitKind !== "string" || !ANCHOR_EXIT_KINDS.includes(j.exitKind as AnchorExitKind)) {
+      return { state: "not-evaluated", reason: "unknown-exit-kind" };
+    }
+  }
+  const exitKind = (j.exitKind ?? null) as AnchorExitKind | null;
+  // ⛔ 活性是**直接量**（`/proc`），不是记录里的 `state` 字段：`state` 是写者的声明，进程可以在写完
+  // `exited` 之后、真正退出之前被读到；反过来 SIGKILL 之后 `state` 永远是 `alive`。
+  if (isAlive(pid)) return { state: "alive", pid, startedAt };
+  if (exitKind === null) return { state: "unrecorded-exit", pid, startedAt };
+  return {
+    state: "exited",
+    exitKind,
+    reason: typeof j.reason === "string" && j.reason.trim() !== "" ? j.reason : null,
+    pid,
+    exitedAt: typeof j.exitedAt === "string" && j.exitedAt.trim() !== "" ? j.exitedAt : null,
+  };
+}
+
+/** 读**本工作区**的 anchor 退出记录（载体路径见上面的 `ANCHOR_EXIT_REL`）。 */
+export function readAnchorExitRecord(
+  root: string,
+  isAlive: (pid: number) => boolean = pidAlive,
+): AnchorExitReading {
+  return readAnchorExitRecordFile(anchorPaths(root).exitFile, isAlive);
+}
+
+/** 写退出记录（原子替换）。⚠️ 写失败**返回值承重**：调用方若把失败当成功，读者会看到上一次
+ *  `alive` 记录 + 死 pid ⇒ 报 `unrecorded-exit`——那是一个**诚实**的失败读数，⛔ 不是静默。 */
+export function writeAnchorExitRecord(root: string, rec: AnchorExitRecord): boolean {
+  try {
+    writeJsonAtomic(anchorPaths(root).exitFile, rec);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** `.quay/anchor.json` 的**带原因**读法（硬规则 3b）。⛔ 「文件不存在」与「文件在但读不懂」不得共用
@@ -3949,6 +4075,12 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
   // 早已被移出期望态而停摆（2026-09-23 实测：`quality`/`meta` 停摆 264min，六个 kind 的 `running` 全是 1）。
   // ⇒ 声明状态是一条**独立**的读数，来自期望态 + 停机记录（见 `kindDeclaration`）。
   const declaration = kindDeclaration(root, kind);
+  // 退出记录（gap-anchor-exit-without-trace-result-success）：`running`/`alive` 回答的是**此刻**有没有
+  // 承载进程；它答不了「上一个 anchor 是怎么没的」。缺这条读数时，「排空后正常退出」与「被 SIGKILL」
+  // 在 status 上同形（2026-12-04 现场：systemd `Result=success` + 三条生命周期日志全缺）。
+  // ⛔ 四态各自独立（alive / exited:<kind> / unrecorded-exit / not-evaluated:<reason>），⛔ 不与
+  // 「一切正常」共用取值（硬规则 3b）。
+  const ax = readAnchorExitRecord(root);
   // 人类可读面：ts 与它的【来源】必须相邻出现；来源 ≠ carrier_path 时把「跨载体最大值」标注出来——
   // 否则读者会把行内先出现的 carrier_path 当成这个 ts 的来源（正是本任务修的缺陷）。
   // ⛔ 只改打印的并置关系，不改任何取值规则（carrier_path 语义不变，由既有测试钉住）。
@@ -4020,6 +4152,16 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
       // `not-evaluated`（读不懂期望态或停机记录）。缺这个字段时，「六个循环里有两个没在转」与
       // 「一切正常」在所有既有字段上都同形 —— `alive` 读的是**承载进程**，不是这个 kind 的循环。
       declaration: declaration,
+      // 退出记录：`state` 是**判定**（四态），`detail` 是同一份记录的原始字段（⛔ 不复用 `state`
+      // 的取值——`exitKind` 只对 `exited` 有意义，其余三态为 null）。
+      anchor_exit: ax.state,
+      anchor_exit_detail: ax.state === "not-evaluated" ? { reason: ax.reason } : "pid" in ax ? {
+        pid: ax.pid,
+        started_at: ax.startedAt,
+        exit_kind: ax.state === "exited" ? ax.exitKind : null,
+        reason: ax.state === "exited" ? ax.reason : null,
+        exited_at: ax.state === "exited" ? ax.exitedAt : null,
+      } : { reason: "malformed" },
     }) + "\n");
   } else {
     // 人类可读面：已加载版本读数**打在最前面**（第一行、第一个字段——一个落后 3 天的进程必须在读者
@@ -4046,6 +4188,12 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
       `supervisor pid=${a.supervisorPid ?? "none"} alive=${a.supervisorAlive ? 1 : 0} · ` +
       `driver pid=${a.driverPid ?? "none"} alive=${a.driverAlive ? 1 : 0} · running=${a.running ? 1 : 0} · ` +
       `declaration=${declaration} · ` +
+      // 退出记录（单列一个字段，⛔ 不并进 `alive=`/`running=` 的告警尾巴——那会让「无痕退出」与
+      // 「一切正常」共用同一个值，硬规则 3b）。四态：alive / exited:<kind> / unrecorded-exit /
+      // not-evaluated:<reason>；后两者各自带自己的原因，靠猜区分不了。
+      `anchor_exit=${ax.state === "exited" ? `exited:${ax.exitKind}` : ax.state === "not-evaluated" ? `not-evaluated:${ax.reason}` : ax.state}` +
+      `${ax.state === "exited" && ax.reason ? ` (${ax.reason})` : ""}` +
+      `${ax.state === "unrecorded-exit" ? ` (pid=${ax.pid} started_at=${ax.startedAt ?? "unknown"} left NO exit record)` : ""} · ` +
       `supervisor_stale=${a.supervisorStale === true ? "stale" : a.supervisorStale === false ? "fresh" : "not-evaluated"} · ` +
       `source_watch=${a.sourceWatch} · ` +
       // ⛔ 不打印空串：显式 "null"（= 无载体存在），与 last_record_ts 的 null 表达同形（硬规则 3b）。
