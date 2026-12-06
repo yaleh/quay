@@ -160,7 +160,11 @@ finished: release/hotfix-0301-reanchor-2463269        # exit 0
 
 ## Blocker
 
-**2026-12-04T15:50:26.243Z — worker 未落地（exited-not-landed）**
+**2026-12-06T13:38:01.383Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: checker-mechanical-spine-check — 142 checker(s), 0 violation(s), 0 exempted
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:2906371) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
 - run_id：wk-prod-anchor
