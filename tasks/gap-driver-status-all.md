@@ -2,7 +2,7 @@
 id: gap-driver-status-all
 title: "quay driver status --all: one read-only aggregate for every driver kind
   and serve"
-status: ready
+status: done
 labels:
   - gap
   - defect
