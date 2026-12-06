@@ -201,6 +201,9 @@ test("AC1 — anchor 托管 quality 但其 round 心跳超过上限未推进 ⇒
   // 判据是**末条 round 的 ts**，⛔ 不是 mtime —— 本夹具的 mtime 是新鲜的（第二写者形态），
   // 若实现退回 mtime，上面那条 stalled 断言必红。
   assert.ok(Date.now() - fs.statSync(carrier).mtimeMs < 5_000, "夹具：文件 mtime 新鲜（pool-quality-judge 第二写者形态）");
+  // 发布面：anchor 每趟 reconcile 把它算出的同一读数写进 `.quay/anchor.json`（manager/外层的回读面）。
+  const anchorState = JSON.parse(readIf(path.join(root, ".quay", "anchor.json")));
+  assert.equal(anchorState.heartbeat?.[KIND]?.state, "stalled", "anchor.json 发布本 kind 的停滞读数");
 
   // `quay driver status --json` 的两个字段必须把「循环停摆」与「进程死了」分开。
   const j = statusJson(root, KIND);
@@ -243,6 +246,8 @@ test("AC2（负控制）— 同期心跳正常推进的 kind ⇒ advancing、run
 
   assert.equal(lineCount(invokes), 1, "健康循环（载体在推进）⛔ 不得被 respawn（invoke 必须仍为 1 次）");
   assert.doesNotMatch(readIf(logFile), /SILENT for/, "健康循环不得被判静默");
+  const anchorState = JSON.parse(readIf(path.join(root, ".quay", "anchor.json")));
+  assert.equal(anchorState.heartbeat?.[KIND]?.state, "advancing", "anchor.json 发布本 kind 的健康读数（与 AC1 相对）");
   const carrierLines = lineCount(carrier);
   assert.ok(carrierLines >= 5, `正控制：夹具确实在写 round 心跳（实际 ${carrierLines} 行），否则本负控制可能只是「没有心跳」`);
 });
