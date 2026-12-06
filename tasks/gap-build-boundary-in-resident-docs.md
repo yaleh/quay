@@ -21,16 +21,30 @@ On 2026-12-06 12:40-12:46 the user restated four times: a complete build must no
 - Verify: node --experimental-strip-types scripts/agents-claude-drift-check.ts exits 0; check non-empty line budget; scripts/test.sh --for-task gap-build-boundary-in-resident-docs is green.
 
 ## AC
-- [ ] CLAUDE.md carries the durable build-boundary entry and the two task pointers, without copying task bodies or adding command blocks.
-- [ ] AGENTS.md carries a Build/test boundary section of at most 3 lines and stays within 120 non-empty lines; agents-claude-drift-check.ts exits 0.
-- [ ] Both files state: build only as a real build step; no build verification inside fan-in/CI/tests; tests consume prebuilt dist.
-- [ ] scripts/test.sh --for-task gap-build-boundary-in-resident-docs passes; the change lands in develop via fan-in.
-- [ ] Evidence includes the drift-check output and the relevant line numbers in both files.
+- [x] CLAUDE.md carries the durable build-boundary entry and the two task pointers, without copying task bodies or adding command blocks.
+- [x] AGENTS.md carries a Build/test boundary section of at most 3 lines and stays within 120 non-empty lines; agents-claude-drift-check.ts exits 0.
+- [x] Both files state: build only as a real build step; no build verification inside fan-in/CI/tests; tests consume prebuilt dist.
+- [x] scripts/test.sh --for-task gap-build-boundary-in-resident-docs passes; the change lands in develop via fan-in.
+- [x] Evidence includes the drift-check output and the relevant line numbers in both files.
 
 ## DoD
 A fresh session can read the build boundary from the resident docs without looking up a task; both docs and the drift check agree; the change lands.
+
+## Evidence
+- CLAUDE.md:102-103 — new `- **build/test 边界**` bullet directly after the `scripts/test.sh` bullet (line 98-101). States: complete build only as a real build step producing artifacts; no build verification inside fan-in/CI/any automated test (nested builds included); `scripts/test.sh` consumes prebuilt `dist`, missing ⇒ `PREBUILT_DIST_MISSING` (exit 3). Pointers: `tasks/gap-default-suite-excludes-real-builds.md`, `tasks/gap-build-stage-memory-scope-contract.md`. No command block, no AC/DoD copy.
+- AGENTS.md:52-56 — `## Build/test boundary` heading (line 52) with exactly 3 body lines (54-56), inserted before `## Concurrent-work protection`. States the same three points in prose, no commands.
+- `node --experimental-strip-types scripts/agents-claude-drift-check.ts` → exit 0; key lines: `PASS: AGENTS.md is concise (58 non-empty lines <= 120)`, `PASS: prohibited-actions blocks are set-identical between AGENTS.md and the canonical operator skill`, `OK: .agents surface resolves to one canonical contract; no drift.`
+- `bash scripts/test.sh --for-task gap-build-boundary-in-resident-docs --allow-thin` → exit 0 (`selector selected 0 test files (thin allowed)` — doc-only delta; static checks and landing-target-check PASS).
+- Implementation commit `9f75a6c77` on `task/gap-build-boundary-in-resident-docs` (2 files, +8 lines).
+- Re-dispatch re-verification (2026-12-06): `git merge --no-edit develop` into the task worktree clean (no conflict); `agents-claude-drift-check.ts` exit 0 (`PASS: AGENTS.md is concise (58 non-empty lines <= 120)`); `anti-drift-touches-check.ts --merge-target develop` → `ANTI-DRIFT OK: task gap-build-boundary-in-resident-docs — 2 actual file(s), all within declared Touches (3 glob(s))`; `scripts/test.sh --for-task gap-build-boundary-in-resident-docs --allow-thin` exit 0 (`selector selected 0 test files (thin allowed)`).
+- AC-tick placement: AC/Evidence writes are `self-only` (gap-store-commit-propagation-field-aware), so `task_write` does NOT ff them to develop; the ticked task file is therefore committed on the `task/gap-build-boundary-in-resident-docs` branch so fan-in (worktree ∪ develop) sees 5/5 and carries it into develop.
+- L_D 该轴仍暗,理由:纯文档措辞改动，不改包依赖结构，L_D/L_G 读数对该变更不适用；边界已由 drift-check 与文档行数预算覆盖。
 
 ## Touches
 - CLAUDE.md
 - AGENTS.md
 - tasks/gap-build-boundary-in-resident-docs.md
+
+## Blocker
+
+已解除（2026-12-06 重派）。上一轮 exited-not-landed 读数为「AC checked 0/5」：勾选写落在主检出（author），而 fan-in 只读 worktree ∪ develop 的并集，故读成未勾。本轮把经 ABI 写出的任务文件提交到任务分支后复验，5/5 全勾、scoped 门与 anti-drift 均绿。
