@@ -28,10 +28,12 @@ The shared gate is exercised through the actual driver runtime and MCP control-p
 - packages/quay/src/cli/help.ts
 - packages/quay/src/kernel/control-plane-http.ts
 - packages/quay/src/kernel/control-state.ts
+- packages/quay/src/kernel/fs-path.ts (new)
 - plugin/scripts/driver-runtime.ts
 - plugin/skills/drivers/SKILL.md
 - plugin/test/driver-cli.test.mjs
 - plugin/test/driver-runtime-control-plane.test.mjs
+- plugin/test/fs-path.test.mjs
 - plugin/test/restart-readiness-check.test.mjs
 - plugin/test/helpers/real-install-shared-build.mjs
 - plugin/test/real-install-shared-build.test.mjs
