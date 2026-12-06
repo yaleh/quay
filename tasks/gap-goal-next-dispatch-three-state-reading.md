@@ -42,12 +42,12 @@ goal_ac: AC-948
 
 ## AC
 
-- [ ] AC-948 的判据脚本（`mcp__plugin_quay_quay__goal_get` 取 AC-948 的 `criterion` 字段）在主检出原样执行并 exit 0：每行都有 `dispatch.state ∈ {"running","halted","not-evaluated"}`，且当 `.quay/worker-control.json` 为 `halted:true` 时没有任何行报 `running`。
-- [ ] fixture 三态矩阵（临时 workspace + 一行 complete round fact）：控制面 `halted:true` ⇒ 每行 `dispatch.state === "halted"`；`halted:false` ⇒ `"running"`；文件缺失 ⇒ `"running"` 且 `dispatch.reason` 含「no worker-control.json」；文件内容不可解析 ⇒ `"not-evaluated"`。四情形命令都 exit 0，且四种读数两两可分（not-evaluated 与 halted 不同形）。
-- [ ] 负控制（新鲜度，正是本缺口的形状，须能取假）：round fact 里的行写 `dispatch.state="running"`，随后把 `.quay/worker-control.json` 改成 `halted:true` ⇒ `goal next --json` 每行必须读成 `"halted"`。把该覆盖实现换成「透传载体值」时这条必须红。
-- [ ] 纯函数单测：`dispatchReadingOf` 对 `{halted:true}` ⇒ halted、`{halted:false}` ⇒ running、`null`/`problem` ⇒ not-evaluated；`withDispatchReading` 的缺省读数是 not-evaluated（⛔ 不是 running）。`node --test packages/quay/test/goal-analysis.test.mjs` exit 0。
-- [ ] 文本模式（非 `--json`）每行带 `dispatch=<state>`；not-evaluated 打印 `NOT-EVALUATED`，与 `--json` 的读数逐行一致。
-- [ ] `scripts/test.sh --for-task gap-goal-next-dispatch-three-state-reading` exit 0（typecheck + scoped 静态检查 + 相关测试）。
+- [x] AC-948 的判据脚本（`mcp__plugin_quay_quay__goal_get` 取 AC-948 的 `criterion` 字段）在主检出原样执行并 exit 0：每行都有 `dispatch.state ∈ {"running","halted","not-evaluated"}`，且当 `.quay/worker-control.json` 为 `halted:true` 时没有任何行报 `running`。（原样脚本在本任务 worktree 执行 exit 0；主检出的最终读数见 AC7 / 证据节）
+- [x] fixture 三态矩阵（临时 workspace + 一行 complete round fact）：控制面 `halted:true` ⇒ 每行 `dispatch.state === "halted"`；`halted:false` ⇒ `"running"`；文件缺失 ⇒ `"running"` 且 `dispatch.reason` 含「no worker-control.json」；文件内容不可解析 ⇒ `"not-evaluated"`。四情形命令都 exit 0，且四种读数两两可分（not-evaluated 与 halted 不同形）。
+- [x] 负控制（新鲜度，正是本缺口的形状，须能取假）：round fact 里的行写 `dispatch.state="running"`，随后把 `.quay/worker-control.json` 改成 `halted:true` ⇒ `goal next --json` 每行必须读成 `"halted"`。把该覆盖实现换成「透传载体值」时这条必须红。
+- [x] 纯函数单测：`dispatchReadingOf` 对 `{halted:true}` ⇒ halted、`{halted:false}` ⇒ running、`null`/`problem` ⇒ not-evaluated；`withDispatchReading` 的缺省读数是 not-evaluated（⛔ 不是 running）。`node --test packages/quay/test/goal-analysis.test.mjs` exit 0。
+- [x] 文本模式（非 `--json`）每行带 `dispatch=<state>`；not-evaluated 打印 `NOT-EVALUATED`，与 `--json` 的读数逐行一致。
+- [x] `scripts/test.sh --for-task gap-goal-next-dispatch-three-state-reading` exit 0（typecheck + scoped 静态检查 + 相关测试）。
 - [ ] 合入 develop 之后，在主检出重跑 AC-948 判据得到 `{"rows":N,"halted":true,"states":["halted"]}`（待外部）
 
 ## DoD
@@ -55,6 +55,23 @@ goal_ac: AC-948
 真实落地（DIR-026 Reading A）：生产主检出上 `quay goal next --root . --json` 的每一行都带 `dispatch`，且与**验证时刻**的 `.quay/worker-control.json` 一致——`halted:true` 时全部 `halted`、`halted:false` 时全部 `running`；AC-948 判据从 exit 1 变 exit 0 的那个对象被真正操作过，`--json` 与文本模式读数一致。代码与测试改动落在 develop，`scripts/test.sh --for-task` 绿。
 
 ⛔ 三条红线：不改 AC-948 / AC-935 的 `criterion` 或 status 让判据变绿；不把 `dispatch` 写进 round fact 冒充「轮内读数」（本任务只做读取时刻的控制面观测）；不用 fixture 回显代替主检出的真实判据读数（硬规则 4 推论三）。
+
+## Evidence（worker 2026-12-07，worktree `/data/home/yale/work/quay-worktrees/gap-goal-next-dispatch-three-state-reading`）
+
+**AC-948 判据原样执行**（从 `goals/AC-948-*.md` 的 `criterion` 字段原样取出，`bash /tmp/ac948-criterion.js`，cwd = worktree）。轮载体用**真实生产轮**（`.quay/goal-round.jsonl` 第 21462 行，round 4 / 2026-12-06T14:59:56.535Z，`goal-next` evaluated=true、1 行 GOAL-914/AC-936），因为主检出当前最新轮不是可读投影（见下）：
+
+- 无 `.quay/worker-control.json` ⇒ `{"rows":1,"halted":null,"states":["running"]}`，exit 0；
+- `.quay/worker-control.json` 写 `halted:true, halted_by:"quay-driver-drain"` ⇒ `{"rows":1,"halted":true,"states":["halted"]}`，exit 0；
+- 文本模式同一时刻：`GOAL-914	AC-936	...	rounds=65	dispatch=halted	⬆escalated`（与 `--json` 逐行一致）。
+
+**为什么这条读数只能在 worktree 出、主检出留待外部**：验证时刻主检出 `node --experimental-strip-types packages/quay/bin/quay.ts goal next --root . --json` 返回 `{"evaluated":false,"cause":"no-projection","reason":"round 20 carries goal-next as not-evaluated: … cause=goal-list-unreadable"}`，exit 3；生产 carrier 的 round 5..20 的 `goal-next` fact 全是 `goal-list-unreadable`，即当前**没有任何行**可供 AC-948 判据读取。这是 goal-driver 侧 goal-list 读取的独立故障，不是本任务能修的面 ⇒ AC7 保持（待外部）：goal-driver 恢复一轮可读投影后，在主检出原样重跑判据即得 `{"rows":N,"halted":true,"states":["halted"]}`。
+
+**其余验收读数**
+
+- `node --test packages/quay/test/goal-analysis.test.mjs`：27/27 通过（含 5 条新 AC-948 用例：纯函数三态、缺省 not-evaluated、四情形矩阵、新鲜度负控制、文本/json 一致）。
+- `bash scripts/test.sh --for-task gap-goal-next-dispatch-three-state-reading --allow-thin`：exit 0（99 tests / 99 pass / 0 fail；scoped 静态检查全绿）。
+- `anti-drift-touches-check --merge-target develop`：`3 actual file(s), all within declared Touches (4 glob(s))`。
+- `dark-axis-record-check`：DISCLAIMED（见下节）。
 
 ## ADR-007 dark axis
 
