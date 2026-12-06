@@ -95,6 +95,11 @@ import {
   readingsDigestPartsForActionFailures,
   collectParkingReadings,
   readingsDigestPartsForParking,
+  readingsDigestPartsForDraftGoals,
+  selectDraftGoals,
+  deriveDraftGoals,
+  readGoalFirstAddSecs,
+  goalFileMtimeMs,
   readingsTopLevelKeys,
   undeclaredReadingsKeys,
   probeKeyBlock,
@@ -762,6 +767,9 @@ const MK_AFR_NONE = {
 // （实测踩到：该前提断言当场报错，正是它存在的理由）。
 const mkReadings = (verdict, noise = 'n1') => ({
   goals: [{ id: 'GOAL-001', title: 't', status: 'active' }],
+  // 裁定等待读数（gap-meta-collectreadings）：夹具给「查过、本轮零条 draft」——⛔ 不给缺席，
+  // 缺席在摘要里是独立 token（`draft:not-evaluated`），会让「摘要不随噪声变」这类断言测到别的东西。
+  draftGoals: [],
   criteria: [{ id: 'AC-001', title: null, goal: 'GOAL-001', status: 'active', criterion: 'true', verdict, reason: `ran ${noise}` }],
   divergences: verdict === 'pass' ? [{ id: 'AC-001', kind: 'pass-but-unflipped', status: 'active', verdict, reason: noise }] : [],
   // 生态读数带上每轮都变的量（staleSecs/记录数），用来证明它们【不】进摘要。
@@ -3744,6 +3752,158 @@ test('parking digest: 点名清单进摘要；计数/年龄不进（⛔ 每轮�
   assert.deepEqual(readingsDigestPartsForParking(undefined).length, 2);
 });
 
+// ── 裁定等待读数（gap-meta-collectreadings）──────────────────────────────────────────────────────
+//
+// 缺陷原样：`collectReadings` 的 `goals` 只投影 `status === "active"`，而决策通道写下的**升级目标
+// 本身**是 draft GOAL ⇒ 机制自己写下一次升级后，下一轮完全看不见它（实测连续 22 轮逐字相同的建议），
+// 也分不清「升级已提出、在等人」与「从未升级过」。
+const DRAFT_RECORDS = [
+  { id: 'GOAL-002', title: 'b', status: 'draft' },
+  { id: 'GOAL-010', title: 'c', status: 'draft' },
+  { id: 'GOAL-001', title: 'a', status: 'active' },
+  { id: 'GOAL-003', title: 'd', status: 'achieved' },
+  { id: 'AC-009', title: 'not a goal', status: 'draft' },
+];
+
+test('selectDraftGoals 正臂: 只取 status:draft 的 GOAL 记录，按 id 排序（⛔ 不混入 active/achieved/AC）', () => {
+  assert.deepEqual(selectDraftGoals(DRAFT_RECORDS), [
+    { id: 'GOAL-002', title: 'b' },
+    { id: 'GOAL-010', title: 'c' },
+  ]);
+});
+
+test('selectDraftGoals 负臂: status 非字符串、id 非 GOAL- 前缀都不命中（⛔ 布尔化的存在性检查）', () => {
+  assert.deepEqual(selectDraftGoals([
+    { id: 'GOAL-004', status: 7 },
+    { id: 'GOAL-005' },
+    { id: 'goal-006', status: 'draft' },
+    { id: 'AC-010', status: 'draft' },
+  ]), []);
+});
+
+test('deriveDraftGoals 正臂: ageDays 量自【首次加入 git 的提交】（秒→毫秒），ageBasis 记来源', () => {
+  const nowMs = Date.UTC(2026, 11, 6, 0, 0, 0);
+  const tenDaysAgoSecs = Math.floor(nowMs / 1000) - 10 * 86400;
+  const rows = deriveDraftGoals(DRAFT_RECORDS, {
+    root: '/nonexistent-root', nowMs, firstAddSecs: new Map([['GOAL-002', tenDaysAgoSecs]]),
+    // git 答得出的那条⛔ 不得再去问 mtime（两条支路混了这里就红）。
+    mtimeMsOf: (id) => { if (id === 'GOAL-002') throw new Error('mtime must not be consulted when git answers'); return nowMs - 5 * 86400_000; },
+  });
+  assert.equal(rows.length, 2);
+  const g2 = rows.find((r) => r.id === 'GOAL-002');
+  assert.equal(g2.status, 'draft');
+  assert.equal(g2.ageBasis, 'git-first-add');
+  assert.equal(g2.ageDays, 10);
+  // git 答不出这一条 ⇒ 退到 mtime，且 basis 必须与 git 支路区分开（弱基准不得冒充强基准）
+  const g10 = rows.find((r) => r.id === 'GOAL-010');
+  assert.equal(g10.ageBasis, 'file-mtime');
+  assert.equal(g10.ageDays, 5);
+});
+
+test('deriveDraftGoals 负臂: 两路都量不到 ⇒ ageDays:null + ageBasis:"unmeasured"（⛔ 不报 0）', () => {
+  const nowMs = Date.UTC(2026, 11, 6);
+  const rows = deriveDraftGoals(DRAFT_RECORDS, {
+    root: '/nonexistent-root', nowMs, firstAddSecs: null, mtimeMsOf: () => null,
+  });
+  for (const r of rows) {
+    assert.equal(r.ageDays, null, '量不到就是 null——0 是「刚刚升级」的取值，与「没量成」不同形');
+    assert.equal(r.ageBasis, 'unmeasured');
+  }
+  // 反方向：mtime 取到时必须是数字，且 mtime 支路自带它的自证 token（证明这一维不是恒 null）
+  const ok = deriveDraftGoals([{ id: 'GOAL-002', status: 'draft' }], {
+    root: '/x', nowMs, firstAddSecs: null, mtimeMsOf: () => nowMs - 3 * 86400_000,
+  });
+  assert.equal(ok[0].ageBasis, 'file-mtime');
+  assert.equal(ok[0].ageDays, 3);
+});
+
+test('deriveDraftGoals: 提交时刻晚于本机 now（时钟回拨）⇒ 截断为 0，⛔ 不产出负年龄', () => {
+  const nowMs = Date.UTC(2026, 11, 6);
+  const futureSecs = Math.floor(nowMs / 1000) + 3600;
+  const rows = deriveDraftGoals([{ id: 'GOAL-002', status: 'draft' }], {
+    root: '/x', nowMs, firstAddSecs: new Map([['GOAL-002', futureSecs]]),
+  });
+  assert.equal(rows[0].ageDays, 0);
+});
+
+test('readGoalFirstAddSecs: 真 git 仓库里取到首次加入提交；⛔ 取最早那次（倒序输出被正确处理）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-draft-age-'));
+  // 两次提交的**日期必须不同**，否则「取首次加入」与「取最后一次改动」在本用例里同值 ⇒ 断言恒真。
+  const commit = (msg, iso, authorIso = iso) => {
+    execFileSync('git', ['-C', root, 'add', '-A'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', root, 'commit', '-q', '-m', msg], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid',
+        GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid',
+        GIT_AUTHOR_DATE: authorIso, GIT_COMMITTER_DATE: iso,
+      },
+    });
+  };
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+  git('init', '-q');
+  fs.mkdirSync(path.join(root, 'goals'));
+  // 非 ASCII slug（本仓库 goals/ 全是中文）——core.quotePath 若不关，前缀就取不出来。
+  const f = path.join(root, 'goals', 'GOAL-777-中文标题.md');
+  fs.writeFileSync(f, '---\nid: GOAL-777\nstatus: draft\n---\n');
+  commit('goals: GOAL-777 create', '2026-11-01T00:00:00+00:00');
+  const added = Number(git('log', '-1', '--format=%ct'));
+  // 后续一次修改（⛔ 不得被当成「首次加入」）
+  fs.writeFileSync(f, '---\nid: GOAL-777\nstatus: draft\ntitle: rewritten\n---\n');
+  commit('goals: GOAL-777 rewrite', '2026-12-01T00:00:00+00:00');
+  assert.notEqual(Number(git('log', '-1', '--format=%ct')), added, '前提：两次提交时刻不同');
+  const first = readGoalFirstAddSecs(root);
+  assert.ok(first instanceof Map, '能读出 ⇒ Map（⛔ 不返回 null）');
+  assert.equal(first.get('GOAL-777'), added, '取【首次加入】的那一刻，而不是最后一次改动');
+});
+
+test('readGoalFirstAddSecs 负控: 不是 git 仓库 ⇒ null（未评估，⛔ 不返回空表冒充「没有历史」）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-draft-age-nogit-'));
+  assert.equal(readGoalFirstAddSecs(root), null);
+});
+
+test('goalFileMtimeMs: 认 store 的两种命名（<id>.md / <id>-*.md），别的 id 不串味', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-draft-mtime-'));
+  fs.mkdirSync(path.join(root, 'goals'));
+  fs.writeFileSync(path.join(root, 'goals', 'GOAL-771-中文.md'), 'x');
+  fs.writeFileSync(path.join(root, 'goals', 'GOAL-7710-别的.md'), 'x');
+  const t = goalFileMtimeMs(root, 'GOAL-771');
+  assert.equal(typeof t, 'number');
+  assert.ok(t > 0);
+  assert.equal(goalFileMtimeMs(root, 'GOAL-999'), null);
+});
+
+test('readingsDigestPartsForDraftGoals: id 集进摘要，ageDays ⛔ 不进（否则闸恒不相等）', () => {
+  const row = (id, ageDays, ageBasis = 'git-first-add') => ({ id, title: null, status: 'draft', ageDays, ageBasis });
+  assert.deepEqual(readingsDigestPartsForDraftGoals([row('GOAL-002', 1)]), ['draft:GOAL-002']);
+  // age 变 ⇒ 摘要不变
+  assert.deepEqual(
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 1)]),
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 400)]),
+  );
+  // 人群变 ⇒ 摘要变（升级出现/消失是真正的结论变更）
+  assert.notDeepEqual(
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 1)]),
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 1), row('GOAL-010', 2)]),
+  );
+  // 三态：缺席 ≠ 空 ⇒ 独立 token（硬规则 3b）
+  assert.deepEqual(readingsDigestPartsForDraftGoals(undefined), ['draft:not-evaluated']);
+  assert.deepEqual(readingsDigestPartsForDraftGoals(null), ['draft:not-evaluated']);
+  assert.deepEqual(readingsDigestPartsForDraftGoals([]), ['draft:none']);
+  assert.notDeepEqual(readingsDigestPartsForDraftGoals([]), readingsDigestPartsForDraftGoals(undefined));
+});
+
+test('readingsDigest: draft 人群变化唤醒语义半；只有 ageDays 变化时摘要不变', () => {
+  const base = mkReadings('pass', 'same');
+  const withDraft = (ageDays, id = 'GOAL-002') => ({
+    ...base, draftGoals: [{ id, title: null, status: 'draft', ageDays, ageBasis: 'git-first-add' }],
+  });
+  assert.notEqual(readingsDigest(base), readingsDigest(withDraft(1)), '一条新 draft == 新升级 ⇒ 摘要必须变');
+  assert.equal(readingsDigest(withDraft(1)), readingsDigest(withDraft(9)), '仅年龄变化 ⇒ 摘要不变（⛔ 每轮唤醒）');
+  assert.notEqual(readingsDigest(withDraft(1)), readingsDigest(withDraft(1, 'GOAL-003')), '人群换了 ⇒ 摘要变');
+});
+
 // ── gap-meta-readingsdigestpartsforparking：readings 的每一个顶层键都必须在 probe 规格里被声明 ──
 //
 // 缺陷原样：`plugin/probes/meta-driver.md` 只声明了 readings 的**一部分**顶层键（goals/criteria/
@@ -3758,8 +3918,9 @@ const META_DRIVER_SPEC_PATH = path.join(repoRoot, 'plugin', 'probes', 'meta-driv
 const META_DRIVER_SRC = fs.readFileSync(META_DRIVER_SRC_PATH, 'utf8');
 const META_DRIVER_SPEC = fs.readFileSync(META_DRIVER_SPEC_PATH, 'utf8');
 
-/** 本任务点名的四个键——只用于「反空转」断言：证明键清单真的取全了，而不是覆盖判定漏读了它们。 */
-const UNDECLARED_READINGS_KEYS = ['timeSeries', 'inertCheckers', 'actionRecordFailures', 'parking'];
+/** 反空转断言点名的键：`timeSeries` / `inertCheckers` / `actionRecordFailures` / `parking`（上一任务）
+ *  + `draftGoals`（gap-meta-collectreadings——加维度就必须同时加声明块，这里让它一并被密度/口径判）。 */
+const UNDECLARED_READINGS_KEYS = ['timeSeries', 'inertCheckers', 'actionRecordFailures', 'parking', 'draftGoals'];
 
 /** 处置口径必须落到的输出通道词表（parking 的处置面是「人/manager」，故 manager 也在内）。 */
 const DISPOSITION_CHANNELS = ['divergences', 'proposals', 'autoDrive', 'decisions', 'metaRecordOpinions', 'manager'];
@@ -3808,7 +3969,7 @@ test('AC1 未评估态: 接口读不出 / 规格为空 ⇒ null（⛔ 不与 [] 
   assert.equal(undeclaredReadingsKeys(keys, '   \n'), null);
 });
 
-test('AC2: 四个键各自的声明块有释义与处置口径（⛔ 不是只出现一个词）', () => {
+test('AC2: 每个被点名的键各自的声明块有释义与处置口径（⛔ 不是只出现一个词）', () => {
   for (const key of UNDECLARED_READINGS_KEYS) {
     const block = probeKeyBlock(META_DRIVER_SPEC, key);
     assert.notEqual(block, null, `${key}: 必须有一个属于它自己的项目符号声明块（⛔ 不是散文里的提及）`);
