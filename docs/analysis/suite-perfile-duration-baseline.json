@@ -542,7 +542,6 @@
     "plugin/test/goal-driver-s12.test.mjs": 5577,
     "plugin/test/goal-driver-s13.test.mjs": 6568,
     "plugin/test/goal-driver-task-boundary-check.test.mjs": 705,
-    "plugin/test/goal-driver.test.mjs": 113913,
     "plugin/test/goal-invariants-standing.test.mjs": 1474,
     "plugin/test/goal-needs-human-blocking.test.mjs": 949,
     "plugin/test/goal-posture-blocks-activate.test.mjs": 10287,

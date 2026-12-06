@@ -457,6 +457,11 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
         superseded_by: z.array(z.string()).optional(),
         body: z.string().optional(),
         disposeOld: z.object({ id: z.string(), to: z.enum(["achieved", "superseded"]) }).optional(),
+        // The record's OWN acceptance deadline (ms) — the top rung of the goal gate's deadline ladder.
+        // Declared on BOTH MCP faces (this one and Core's aggregator) because zod STRIPS unknown keys:
+        // a field declared on only one of them disappears on the other route, silently
+        // (tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline AC1(d)).
+        timeoutMs: z.number().int().positive().optional(),
       },
     },
     async ({ id, superseded_by, disposeOld, ...rest }) => {

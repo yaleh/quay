@@ -648,3 +648,112 @@ export function goalNextProjection(
   });
   return rows;
 }
+
+// ── the DISPATCH-plane reading (tasks/gap-goal-next-dispatch-three-state-reading, AC-948) ──────────
+//
+// THE DEFECT THIS CLOSES (measured 2026-12-05 on the production main checkout, not paraphrased): every
+// `quay goal next` row presented its next step as an ordinary `owner`/`action` projection while the
+// worker driver that would EXECUTE such a step was drained (`.quay/worker-control.json`
+// `halted:true, halted_by:"quay-driver-drain"`). The projection said "self-driving"; the leg that
+// turns filed tasks into landed ones was stopped. A reader could not see the two readings together.
+//
+// WHAT THE READING IS — AND WHAT IT IS NOT. It is ONE column answering exactly one question: "is the
+// worker DISPATCH plane open, per the control plane, at the moment this projection was read?" Three
+// values, never a boolean (hard rule 3: an enumerated state, because `read failed` must not wear the
+// shape of `open`):
+//   running        the control plane is readable and NOT halted (including its documented default for
+//                  an absent file). ⛔ It does NOT claim a worker process is alive — process liveness
+//                  lives in the meta-driver's `drivers[].running` (a separate plane). Folding the two
+//                  into one tri-state would need a fourth value or would have to lie.
+//   halted         the control plane says `halted === true` (no NEW dispatches; in-flight work is not
+//                  killed — that is the control plane's own semantics).
+//   not-evaluated  the control plane could not be read/parsed. "Could not read it" ≠ "open" (hard
+//                  rule 3b), and it is deliberately a DIFFERENT value from `halted`, so an instrument
+//                  failure cannot be mistaken for a deliberate stop.
+//
+// ⛔ PURITY. These two functions read no fs/clock/git, exactly like the rest of this module: the CLI
+// takes the control-plane reading at READ time (the direct quantity) and hands it in. ⛔ The reading is
+// NEVER copied through the round fact: a round carrier is a snapshot (proxy), so a stale `running`
+// written before a drain would keep claiming `running` after it — which is precisely the defect.
+
+/** The dispatch-plane vocabulary. ⛔ Enumerated, never a boolean: "read failed" must stay
+ *  distinguishable from "open" (hard rule 3b). */
+export type GoalDispatchState = "running" | "halted" | "not-evaluated";
+
+/** The closed set, exported so a consumer validates against ONE list (⛔ never re-declaring it). */
+export const GOAL_DISPATCH_STATES: readonly GoalDispatchState[] = ["running", "halted", "not-evaluated"];
+
+/** One row's dispatch-plane reading. `reason` names the SOURCE of the value, so two rows in the same
+ *  state can still be told apart (e.g. "absent file ⇒ documented default" vs "written halted=false"). */
+export interface GoalDispatchReading {
+  state: GoalDispatchState;
+  reason: string;
+}
+
+/** The control-plane read the CLI hands in. `halted` is the control plane's own field; `present`
+ *  records whether the carrier file actually existed (`false` = the documented ENOENT default), so
+ *  the two `running` causes stay distinguishable in `reason` without turning `running` into two
+ *  states (they ARE the same reading of the dispatch plane). */
+export interface GoalDispatchControlRead {
+  halted: boolean;
+  present?: boolean;
+}
+
+/** Map a control-plane read to the three-state dispatch reading.
+ *
+ *  `problem` non-empty OR `read === null` ⇒ `not-evaluated` (an unreadable control plane is not
+ *  evidence that dispatch is open); `read.halted === true` ⇒ `halted`; otherwise `running`. */
+export function dispatchReadingOf(
+  read: GoalDispatchControlRead | null,
+  problem?: string | null,
+): GoalDispatchReading {
+  const why = problem == null ? "" : String(problem).trim();
+  if (why !== "") {
+    return {
+      state: "not-evaluated",
+      reason: `worker control plane could not be read — ${why} (⛔ read failure is NOT halted=false)`,
+    };
+  }
+  if (read === null || read === undefined) {
+    return {
+      state: "not-evaluated",
+      reason: "no worker control-plane reading was supplied — ⛔ not the same as halted=false",
+    };
+  }
+  if (read.halted === true) {
+    return {
+      state: "halted",
+      reason: "worker control plane says halted=true（不派新任务；在飞不杀）",
+    };
+  }
+  if (read.present === false) {
+    return {
+      state: "running",
+      reason: "no worker-control.json — 控制面的文档化缺省是 halted=false（派发面开放；worker 进程活性是另一维读数，不在本三态里）",
+    };
+  }
+  return {
+    state: "running",
+    reason: "worker control plane says halted=false（派发面开放；worker 进程活性是另一维读数，不在本三态里）",
+  };
+}
+
+/** Attach ONE dispatch reading to every row (a shallow copy per row; the input array is untouched).
+ *
+ *  ⛔ A MISSING/INVALID READING DEFAULTS TO `not-evaluated`, never `running`: "we did not read the
+ *  dispatch plane" must not be presented as "the dispatch plane is open" (hard rule 3b). A `dispatch`
+ *  key already present on a row (e.g. a stale value smuggled through a carrier) is OVERWRITTEN — the
+ *  reading of record is the one taken at read time. */
+export function withDispatchReading<T extends Record<string, unknown>>(
+  rows: readonly T[],
+  reading: GoalDispatchReading | null | undefined,
+): Array<T & { dispatch: GoalDispatchReading }> {
+  const effective: GoalDispatchReading =
+    reading !== null && reading !== undefined && GOAL_DISPATCH_STATES.includes(reading.state)
+      ? { state: reading.state, reason: typeof reading.reason === "string" ? reading.reason : "" }
+      : {
+          state: "not-evaluated",
+          reason: "no dispatch-plane reading was attached to this projection — ⛔ not running (an unread plane is not an open plane)",
+        };
+  return rows.map((row) => ({ ...row, dispatch: { ...effective } }));
+}

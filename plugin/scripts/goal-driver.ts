@@ -43,7 +43,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
 // Layer 0（driver-runtime 单一实现）：DRIVER_KINDS（controlFile/carriers 单源）、runAsync（非阻塞
 // spawn）、launchArgv（LLM 调用配置单一构造点）、splitArgs（测试缝覆盖命令切分）、Fact / RoutineSpec
@@ -60,8 +60,9 @@ import { escapeRegExp } from "./regex-escape.ts";
 // Layer 1b 常驻循环（quality-gate-driver 的通用例程型循环 + 统一轮记录信封，同 meta-driver 的接法）。
 import { runResidentQualityGateLoop } from "./quality-gate-driver.ts";
 // goal 动词的 argv 单一构造点 + 「quay CLI 解析得出吗」的判据（同 meta-driver，⛔ 本文件不另拼路径）。
-// `listGoalRecords` 同属 meta-driver 的单一实现（本模块 re-export，见下方 goal-store CLI 客户端一节）。
-import { goalStoreArgv, goalCliResolvable, listGoalRecords } from "./meta-driver.ts";
+// `listGoalRecords` / `gateCriterion` 同属 meta-driver 的单一实现（本模块 re-export，见下方
+// goal-store CLI 客户端一节）。
+import { goalStoreArgv, goalCliResolvable, listGoalRecords, gateCriterion } from "./meta-driver.ts";
 // AC155：轮询间隔的单一真相源（drivers.yml 经 driver-config 加载，⛔ 不各写一份字面量）。
 import { defaultDriverConfig, loadDriverConfig, DRIVERS_CONFIG_REL } from "./driver-config.ts";
 // G7（缺口计算）：task→AC 关联字段 goal_ac 的单一读取路径（parseFrontmatterCompletely +
@@ -123,7 +124,8 @@ export const CRITERION_TIMEOUT_MS = 120_000;
  *  （硬规则 4 推论：不设与机器规格相关的字面量）——它只防「git 挂住把整轮拖住」，取值与宿主无关。 */
 export const GIT_READ_TIMEOUT_MS = 10_000;
 
-/** gap-filing agent spawn 的 wall-clock 上限【缺省回退值】（毫秒，spawnSync timeout）。正源 = drivers.yml
+/** gap-filing agent spawn 的 wall-clock 上限【缺省回退值】（毫秒，detached 子进程的后台 SIGKILL 预算）。
+ *  正源 = drivers.yml
  *  goal.gap_worker_timeout_ms（goalGapWorkerTimeoutMs 就地读，⛔ 不写死字面量——硬规则 4 推论二）。
  *  值由实测导出（⛔ 硬规则 4 推论：成本结构未知前不设数值阈值；此处结构已知，必须引用测量）：
  *  gap-filing 角色单次墙钟实测 elapsed_s=602.9（本任务 gap-goal-gap-filing-spawn-budget-too-small-
@@ -278,48 +280,11 @@ export function sufficiencyStallWindowMs(
 }
 
 // ── goal-store CLI 客户端（单一 argv 构造点经 meta-driver 的 goalStoreArgv；读/写/check 在本文件）。
-//    `listGoalRecords` 的**单一实现**在 meta-driver（它接受可选的 dataRoot，缺省 = scriptRoot），
-//    本模块 import 并 re-export，保留既有 import 面（routine semantic-dedup-scan finding
-//    `list-goal-records-duplicated`）。⚠️ gateCriterion 仍在本文件：它把 scriptRoot 与 dataRoot
-//    合二为一，而本 driver 的【测试缝】要把两者分开（scriptRoot 定位 goal-store.ts，dataRoot 定位 goals/）。
+//    `listGoalRecords` 与 `gateCriterion` 的**单一实现**都在 meta-driver（它们接受可选的 dataRoot，
+//    缺省 = scriptRoot），本模块 import 并 re-export，保留既有 import 面（routine semantic-dedup-scan
+//    findings `list-goal-records-duplicated` / `gate-criterion-driver-twin`）。
 
-export { listGoalRecords };
-
-/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己把 GateEvent 追加进
- *  `.quay/gate-events.jsonl`（evidence 是账本派生的，⛔ 不回写进 goals/*.md——
- *  gap-goal-evidence-cache-should-not-enter-git）。这正是「自动档」允许的那类动作
- *  （观测性、可逆、不改变系统行为）。 */
-export async function gateCriterion(
-  scriptRoot: string | null,
-  id: string,
-  dataRoot: string,
-  opts: { recordTimeoutMs?: unknown } = {},
-): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
-  // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
-  // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
-  // ≥ that literal would be pre-empted by the driver's SIGKILL before `goal gate` could reach its own
-  // verdict (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks).
-  const r = await runAsync(goalStoreArgv(scriptRoot, ["gate", id], dataRoot), {
-    timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
-    collectStderr: true,
-    // SIGTERM first (the gate child holds no lock, but a graceful exit still avoids a hard kill).
-    killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
-  });
-  if (r.error) return { verdict: "not-evaluated", reason: `gate spawn error: ${r.error.message}`, cause: "spawn" };
-  // exit 0 = pass, 1 = fail（含空 criterion 的 fail-closed）, 2 = 用法/记录不存在 ⇒ 无法评估。
-  if (r.status === 2) return { verdict: "not-evaluated", reason: `gate usage error: ${(r.stderr || "").trim().slice(0, 200)}`, cause: "usage" };
-  try {
-    const out = JSON.parse(String(r.stdout ?? "").trim());
-    const v = out.verdict === "pass" ? "pass" : out.verdict === "fail" ? "fail" : "not-evaluated";
-    // `cause` travels beside the verdict (goal-store's own NotEvaluatedCause: "declared" = the
-    // criterion exited 3 — this repo's "I cannot evaluate this HERE" convention). It is what lets the
-    // round tell a criterion that declared carrier-absence from one that merely failed (硬规则 3b).
-    return { verdict: v, reason: String(out.reason ?? "").slice(0, 500), cause: typeof out.cause === "string" ? out.cause : null };
-  } catch {
-    // 读不懂输出 ≠ 合格（硬规则 3b）——给它一个独立取值，不与 pass/fail 共用。
-    return { verdict: "not-evaluated", reason: `unparseable gate output (exit ${r.status})`, cause: "unreadable" };
-  }
-}
+export { listGoalRecords, gateCriterion };
 
 /** 翻一条记录的状态（AC active→achieved / GOAL active→achieved）。经 `goal-store write`（provider
  *  写路径 + I1′/origin 校验，⛔ 不直改 goals/*.md 文件）。⛔ 不再回传 origin（gap-goal-store-write-
@@ -2973,68 +2938,158 @@ export function buildSufficiencyFollowupArgv(
   return launchArgv("fix-worker", prompt, root);
 }
 
-/** spawn 一个短命 gap-filing agent 的结果（诊断面：stdout/stderr/timedOut 落进可查载体，spawn 失败
- *  不再零诊断信息——同 promotion-driver 的 FixWorkerSpawnResult）。 */
+/** gap spawn 的诊断日志目录（相对 workspace root）。**子进程直写文件，父进程一个字节都不读**：
+ *  管道（`stdio: pipe`）是 ref 住父进程事件循环的句柄，把子进程的输出接回本进程就等于把「等它退出」
+ *  换了个名字——那正是本目录存在的原因。落在 `.quay/` 下 ⇒ 不进 `quay-runtime-artifacts.txt`（该清单只
+ *  收 `.quay/` 之外、quay-init 的 `.quay/*` 规则覆盖不到的运行时载体），见其 INCLUSION CRITERION。 */
+export const GAP_SPAWN_LOG_DIR_REL = path.join(".quay", "goal-gap-spawn-logs");
+
+/** 一次 gap spawn 的**发起**读数（⛔ 不含退出码：本轮不等它退出，见 `spawnGapWorker`）。 */
 export interface GapWorkerSpawnResult {
-  exitCode: number | null;
+  /** 枚举，⛔ 不是布尔（硬规则 3）：`launched` = 子进程已起（pid 拿到，posix_spawn 成功）；
+   *  `spawn-failed` = 起不来（空 argv / 日志打不开 / 可执行文件缺失）。两者**不共用**取值。 */
+  state: "launched" | "spawn-failed";
+  pid: number | null;
   error: string | null;
-  stdout: string | null;
-  stderr: string | null;
+  /** 该次 spawn 的完整 stdout/stderr 落盘路径 + 退出 footer（见 file 尾行）；spawn 前就打不开 ⇒ null。 */
+  logPath: string | null;
+}
+
+/** 子进程退出后回传给**后台**监督者的读数（⛔ 不进本轮轮记录：轮记录在它退出之前就已写出）。 */
+export interface GapWorkerExit {
+  exitCode: number | null;
+  signal: string | null;
   timedOut: boolean;
 }
 
-/** spawn 一个短命 gap-filing agent（claude -p，或 gapWorkerCmd 覆盖前缀），同步等待其退出。
- *  捕获 stdout/stderr + timeout（照 promotion-driver 的 spawnFixWorker）。spawn 即达成；⛔ 不验证
- *  立没立案（下一轮 readTaskFacts 独立复核），⛔ 不信 agent 自述。 */
-export function spawnGapWorker(argv: string[], root: string, timeoutMs: number = GAP_WORKER_TIMEOUT_MS_DEFAULT): GapWorkerSpawnResult {
-  if (!Array.isArray(argv) || argv.length === 0) {
-    return { exitCode: null, error: "empty gap-worker argv", stdout: null, stderr: null, timedOut: false };
-  }
+/** 日志文件名里的标签净化（只留 `[A-Za-z0-9._-]`；空 ⇒ `spawn`）。 */
+function spawnLogLabel(label: string): string {
+  return String(label).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "spawn";
+}
+
+/** 本进程内的 spawn 序号（同一毫秒内两次 spawn 不得撞文件名）。 */
+let gapSpawnSeq = 0;
+
+/** 一条 spawn 的日志路径（`<root>/.quay/goal-gap-spawn-logs/<ISO>-<pid>-<seq>-<label>.log`）。 */
+export function gapSpawnLogPath(root: string, label: string): string {
+  gapSpawnSeq += 1;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return path.join(root, GAP_SPAWN_LOG_DIR_REL, `${stamp}-${process.pid}-${gapSpawnSeq}-${spawnLogLabel(label)}.log`);
+}
+
+/** 向日志追加一行（失败 ⇒ 静默：日志是诊断面，⛔ 不得因为写不动它就影响 spawn）。 */
+function appendSpawnLog(logPath: string | null, line: string): void {
+  if (logPath === null) return;
   try {
-    const r = spawnSync(argv[0], argv.slice(1), {
-      cwd: root, encoding: "utf8", timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const stdout = String(r.stdout ?? "").trim() || null;
-    const stderr = String(r.stderr ?? "").trim() || null;
-    const timedOut = !!(r.error && (r.error as { code?: string }).code === "ETIMEDOUT");
-    if (r.error) return { exitCode: null, error: String(r.error.message || r.error), stdout, stderr, timedOut };
-    return { exitCode: r.status, error: null, stdout, stderr, timedOut };
-  } catch (e) {
-    const msg = e && typeof e === "object" && "message" in e ? String(e.message) : String(e);
-    return { exitCode: null, error: msg, stdout: null, stderr: null, timedOut: false };
+    fs.appendFileSync(logPath, `${line}\n`);
+  } catch { /* 诊断面写失败不致命 */ }
+}
+
+/** spawn 一个短命 gap-filing agent（`claude -p`，或 gapWorkerCmd 覆盖前缀）——**只起，不等待**。
+ *
+ *  ⛔ 为什么不再 spawnSync（gap-meta-goaldriverroutines 的缺陷）：spawnSync 把**共享 anchor 的整个事件
+ *  循环**按住，最长 `spawn_cap × gap_worker_timeout_ms`（生产值 900s/条）。按住期间：①本轮写不出轮记录
+ *  ⇒ 心跳 stale；②`runRoutineWithWatchdog` 的 `setTimeout` 看门狗**结构上无法 fire**（定时器只在事件
+ *  循环空闲时触发）；③anchor 里其他 kind 的心跳一起停（gap-meta-runroutinewithwatchdog 修的是 quality
+ *  路径的同一类缺陷，goal 路径漏了）。⇒ 本函数改成 **detached + 文件 stdio + unref**：父进程一拿到 pid
+ *  就返回，子进程的输出直写 `logPath`，退出后由一条 **unref 的后台监督链**补 footer 并回调 `onExit`。
+ *
+ *  ⛔ `spawn()` 失败**同步可判**：uv_spawn 失败（ENOENT/EACCES）时 Node 不填 `child.pid` ⇒ 不用等
+ *  `error` 事件就能区分「起了」与「起不来」（硬规则 3b：起不来不得与起了同形）。错误详情由 `error`
+ *  事件补进日志。
+ *
+ *  ⛔ 超时**不是**「本轮等 900s 再看」：`timeoutMs` 到期由后台监督链 SIGKILL 整个进程组（detached ⇒ 子
+ *  进程是组长；⛔ 不用 `child.kill` ——那只会杀 `sh -c '…'` 留下孙进程），footer 记 `timedOut=true`。
+ *  监督链与它的定时器全部 `unref()`：**它们不得成为「父进程为什么还活着」的答案**（硬规则 4b；进程
+ *  退出时子进程作为 detached 进程继续跑完——spawn 即达成）。
+ *
+ *  ⛔ `spawn` 即达成；⛔ 不验证立没立案（下一轮 `readTaskFacts` 独立复核），⛔ 不信 agent 自述。 */
+export function spawnGapWorker(
+  argv: string[],
+  root: string,
+  timeoutMs: number = GAP_WORKER_TIMEOUT_MS_DEFAULT,
+  opts: { label?: string; onExit?: (r: GapWorkerExit) => void } = {},
+): GapWorkerSpawnResult {
+  if (!Array.isArray(argv) || argv.length === 0) {
+    return { state: "spawn-failed", pid: null, error: "empty gap-worker argv", logPath: null };
   }
+  const logPath = gapSpawnLogPath(root, opts.label ?? argv[0] ?? "spawn");
+  let fd: number;
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fd = fs.openSync(logPath, "a");
+  } catch (e) {
+    return { state: "spawn-failed", pid: null, error: `cannot open spawn log ${logPath}: ${(e as Error).message}`, logPath: null };
+  }
+  let child: ReturnType<typeof spawn>;
+  try {
+    // ⛔ detached：子进程自成进程组（超时按组 SIGKILL 才杀得干净），且父进程先死时它继续跑完。
+    // ⛔ stdio 一律不接管道：文件 fd 与 /dev/null 都不 ref 父进程的事件循环。
+    child = spawn(argv[0], argv.slice(1), { cwd: root, detached: true, stdio: ["ignore", fd, fd] });
+  } catch (e) {
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+    return { state: "spawn-failed", pid: null, error: `spawn threw: ${(e as Error).message}`, logPath };
+  }
+  // 父进程自己的 fd 用不上了——子进程已 dup 一份。
+  try { fs.closeSync(fd); } catch { /* ignore */ }
+  appendSpawnLog(logPath, `[goal-driver] spawn argv0=${argv[0]} at=${new Date().toISOString()}`);
+
+  if (child.pid == null) {
+    child.on("error", (e) => appendSpawnLog(logPath, `[goal-driver] spawn-failed: ${e.message}`));
+    return { state: "spawn-failed", pid: null, error: `spawn returned no pid (binary missing/unexecutable? see ${logPath})`, logPath };
+  }
+  const pid = child.pid;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      }
+    }, timeoutMs);
+    // ⛔ 定时器不得锚住父进程（见函数头注释）。
+    if (typeof (timer as unknown as { unref?: () => void }).unref === "function") {
+      (timer as unknown as { unref: () => void }).unref();
+    }
+  }
+  child.on("error", (e) => appendSpawnLog(logPath, `[goal-driver] spawn error: ${e.message}`));
+  child.on("close", (code, signal) => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    appendSpawnLog(
+      logPath,
+      `[goal-driver] spawn exit: code=${code === null ? "null" : code} signal=${signal ?? "none"} ` +
+      `timedOut=${timedOut} at=${new Date().toISOString()}`,
+    );
+    try { opts.onExit?.({ exitCode: code, signal: signal ?? null, timedOut }); } catch { /* 回调失败不杀进程 */ }
+  });
+  // ⛔ 不锚住父进程：本轮不等待它（本函数存在的全部意义）。
+  child.unref();
+  return { state: "launched", pid, error: null, logPath };
 }
 
-/** gap-filing agent stdout 的落盘【尾部】上限（字符）。超时诊断要的是「进行到哪一步」——尾部是
- *  最后打印的内容，最有信息量（读 AC → 查重 → 撰件 → 落盘，卡在哪一步看最后一行）。4000 字符足以
- *  覆盖一步的关键输出，再长无增量诊断价值，且轮记录是 gitignored 运行时日志、无需完整回放。
- *  此上限是诊断面封顶，非预算/阈值——它不决定行为，只决定落盘体积（硬规则 4 推论二针对后者）。 */
-export const GAP_STDOUT_TAIL_CHARS = 4000;
-
-/** 截断 stdout 到【尾部】GAP_STDOUT_TAIL_CHARS 字符（超时/长输出诊断用；空 ⇒ null）。被截断时加
- *  「…[truncated N chars]…」标记，使「有输出但被截」与「零输出」不同形（硬规则 3b）。 */
-export function truncateStdoutTail(stdout: string | null): string | null {
-  if (stdout == null || stdout === "") return null;
-  if (stdout.length <= GAP_STDOUT_TAIL_CHARS) return stdout;
-  return `…[truncated ${stdout.length - GAP_STDOUT_TAIL_CHARS} chars]…\n${stdout.slice(-GAP_STDOUT_TAIL_CHARS)}`;
-}
-
-/** 一条 gap spawn 的逐条诊断（ac · goal · exitCode · stdout · stderr · timedOut）。stdout 保留尾部
- *  （超时/长输出时截断）——一个超时的 spawn 至少看得出它进行到哪一步（卡在启动/查重/还是差最后落盘），
- *  ⛔ 不再是零诊断信息。 */
+/** 一条 gap spawn 的逐条**发起**读数（ac · goal · state · pid · error · logPath）。
+ *
+ *  ⛔ 本结构**不再带 exitCode / stdout / stderr / timedOut**：本轮不等子进程退出（见 `spawnGapWorker`），
+ *  退出码与完整输出在 `logPath` 指向的文件里（末行 footer 带 code/signal/timedOut）。诊断面没有消失——
+ *  gap-fix-worker-spawn-zero-diagnostic-info 要的「卡在哪一步」由该文件回答，而且比原先的 4000 字符尾部
+ *  截断**更完整**。⛔ 不要为了「留个字段」把退出码塞回轮记录：那是**读不到的字段**（写轮记录时子进程还
+ *  在跑），恒 null 的字段与「没跑起来」同形（硬规则 3b/4）。 */
 export interface GapSpawnOutcome {
   ac: string;
   goal: string;
-  exitCode: number | null;
-  stdout: string | null;
-  stderr: string | null;
-  timedOut: boolean;
+  state: "launched" | "spawn-failed";
+  pid: number | null;
+  error: string | null;
+  logPath: string | null;
 }
 
 // ── 立案台账（.quay/goal-filing.jsonl）：spawn → filed/not-filed 的可核实生命周期 ────────────────
 //
-// 症状：`runGapSpawnPass` 此前只记 `gap_spawns[].exitCode`，并明写「不验证立没立案，下一轮
+// 症状：`runGapSpawnPass` 此前只记 `gap_spawns[].exitCode`（今日已换成发起读数 `state`/`logPath`——
+// 见 spawnGapWorker——但结论不变），并明写「不验证立没立案，下一轮
 // readTaskFacts 独立复核」。下一轮复核能看出「该 AC 有没有带 goal_ac 的任务」，但**看不出三种完全不同
 // 的成因**：agent 根本没落盘 / 落了盘但没写 goal_ac / 落了盘但被 quay-file-task 的去重挡下。三者在下一
 // 轮都表现为同一个 `gap`，于是驱动再次 spawn（生产上 AC-109 一天内 5 次 spawn 混着这个成分）。
@@ -3719,12 +3774,16 @@ export function runGapSpawnPass(
     } else {
       filing.errors.push(`${requestId}: ${w.error}`);
     }
-    const r = spawnGapWorker(argv, root, timeoutMs);
+    // ⛔ 只起不等待：`spawnGapWorker` 起完子进程就返回（detached），本轮记录的是**发起**读数；
+    // 退出码/完整输出在 logPath 指向的诊断文件里（末行 footer）。这样本轮写轮记录的时刻与 agent
+    // 跑多久**解耦**——正是 gap-meta-goaldriverroutines 要消除的「一轮按住 anchor 事件循环」。
+    const r = spawnGapWorker(argv, root, timeoutMs, { label: requestId });
     outcomes.push({
-      ac: g.ac, goal: g.goal, exitCode: r.exitCode,
-      stdout: truncateStdoutTail(r.stdout), stderr: r.stderr, timedOut: r.timedOut,
+      ac: g.ac, goal: g.goal, state: r.state, pid: r.pid, error: r.error, logPath: r.logPath,
     });
   }
+  // `spawned` = 本轮**发起**的 spawn 次数（含 spawn-failed——逐条 `state` 区分，⛔ 不是「成功数」；
+  // 与旧口径逐字一致：旧实现也把失败也记一条 outcome）。
   return { spawned: outcomes.length, llmInvoked, outcomes, filing, throttle };
 }
 
@@ -3877,6 +3936,13 @@ export interface SufficiencyStallEntry {
  *  运行时载体，⛔ 不 commit）。 */
 const SUFFICIENCY_STALL_BASENAME = "goal-sufficiency-followup.json";
 
+/** 台账条目的解析（**单一实现**）：本 pass 的读与后台退订（`onExit` 失败回退 filedAt）共用它，
+ *  ⛔ 不各写一份（两份解析器漂移 = 下一个假命中源）。读不懂的单条 ⇒ null（⛔ 不冒充命中）。 */
+function keepSufficiencyStallEntry(v: Record<string, unknown>): SufficiencyStallEntry | null {
+  if (typeof v.key !== "string" || typeof v.since !== "string") return null;
+  return { key: v.key, since: v.since, filedAt: typeof v.filedAt === "string" ? v.filedAt : null };
+}
+
 /** 一条裁决实例的 stall 判定（**纯函数**：state 与时钟都从入参来 ⇒ 可被直接单测，无需起 driver）。
  *  四态互不同形（硬规则 3b）——⛔ 不折叠成一个布尔：
  *    not-insufficient  当前裁决不是 insufficient（covered / not-evaluated）⇒ 条目删除、不计时（AC3）；
@@ -3911,16 +3977,20 @@ export function sufficiencyStallReading(
   return { decision: "wait", next: entry, elapsedMs };
 }
 
-/** 一条 stall 信号的逐条诊断（同 GapSpawnOutcome 的形态：⛔ 零诊断信息的 spawn 不可接受——
- *  一个没跑起来的信号 agent 必须留下「卡在哪一步」，否则它自己就是下一个静默缺口）。 */
+/** 一条 stall 信号的逐条**发起**读数（同 GapSpawnOutcome 的形态：⛔ 零诊断信息的 spawn 不可接受——
+ *  一个没跑起来的信号 agent 必须留下「卡在哪一步」，否则它自己就是下一个静默缺口）。
+ *
+ *  ⛔ 与 GapSpawnOutcome 同理：本轮不等 agent 退出 ⇒ 这里没有 exitCode/stdout/timedOut；退出码与完整
+ *  输出在 `logPath` 指向的诊断文件里（footer 行）。`state` 是枚举（⛔ 布尔）：`spawn-failed` 含
+ *  「launchArgv 构造失败」（argv 都没拼出来，⛔ 那是另一件比 spawn 失败更早的事，但下游关心的读数
+ *  相同：这次没有 agent 被发起）。 */
 export interface SufficiencyStallOutcome {
   goal: string;
   key: string;
-  exitCode: number | null;
+  state: "launched" | "spawn-failed";
+  pid: number | null;
   error: string | null;
-  stdout: string | null;
-  stderr: string | null;
-  timedOut: boolean;
+  logPath: string | null;
 }
 
 /** 充分性卡死信号的 pass 读数。⛔ 五个计数互不同形（硬规则 3b）：本 pass **每轮都跑**，故
@@ -3933,7 +4003,9 @@ export interface SufficiencyStallPassResult {
   waiting: number;
   /** 本轮已 file 过、不再重复 file 的实例数。 */
   alreadyFiled: number;
-  /** 本轮实际 file 出的信号数（= spawn 且 agent 真的跑起来了的条数）。 */
+  /** 本轮**发出**的信号数（= spawn 成功发起，`state==="launched"`）。⛔ 不等待 agent 的退出码：
+   *  退出非 0 / 超时的实例由后台监督链把 `filedAt` 退回 null（下一轮仍在阈值内即可重试），
+   *  与旧实现「exitCode===0 才消耗机会」的**结论**一致，只是这个结论晚一轮到达。 */
   filed: number;
   /** 本轮到达阈值但被 halt / 资源门 / 每轮上限挡下的条数（⛔ 与 waiting 不同形）。 */
   deferred: number;
@@ -3980,10 +4052,7 @@ export function runSufficiencyFollowupPass(
   });
   // 台账载体的读写复用通用实现（readCacheMap/writeCacheMap）——⛔ 不为这条抄一份同形代码
   // （两份解析器漂移是下一个假命中源，同 sufficiency cache 的接法）。
-  const ledger = readCacheMap<SufficiencyStallEntry>(dir, SUFFICIENCY_STALL_BASENAME, (v) => {
-    if (typeof v.key !== "string" || typeof v.since !== "string") return null;
-    return { key: v.key, since: v.since, filedAt: typeof v.filedAt === "string" ? v.filedAt : null };
-  });
+  const ledger = readCacheMap<SufficiencyStallEntry>(dir, SUFFICIENCY_STALL_BASENAME, keepSufficiencyStallEntry);
   const toFile: Array<{ goal: string; key: string }> = [];
   let insufficient = 0;
   let waiting = 0;
@@ -4040,28 +4109,45 @@ export function runSufficiencyFollowupPass(
     } catch (e) {
       // launchArgv 抛错（profiles.yml 缺失/非法）⇒ 记诊断，⛔ 不静默：这条 spawn 没发生。
       outcomes.push({
-        goal: t.goal, key: t.key, exitCode: null,
+        goal: t.goal, key: t.key, state: "spawn-failed", pid: null,
         error: `launchArgv failed: ${e && typeof e === "object" && "message" in e ? String((e as Error).message) : String(e)}`,
-        stdout: null, stderr: null, timedOut: false,
+        logPath: null,
       });
       continue;
     }
     // llm_invoked 派生自真实 argv（⛔ 不硬编码 true）；全部 targets 用同一命令前缀 ⇒ 取首条即可。
     if (i === 0) llmInvoked = isLlmInvocation(argv, opts.llmCommands ?? LLM_COMMAND_SET_DEFAULT);
-    const r = spawnGapWorker(argv, root, timeoutMs);
-    outcomes.push({ goal: t.goal, key: t.key, exitCode: r.exitCode, error: r.error, stdout: r.stdout, stderr: r.stderr, timedOut: r.timedOut });
-    // ⛔ 只在【agent 真的跑起来了（exit 0 且无 spawn error）】时记 filedAt：spawn 失败 / 超时 / 非零退出
-    // = 没有任何 agent 做过任何事 ⇒ **不消耗**该实例的唯一一次机会，下一轮仍在阈值内即重试。
+    // ⛔ 只起不等待（同 G9 缺口环，同一个 `spawnGapWorker`）：本轮不等 agent 退出。
+    // `filedAt` 的语义随之拆成两拍——
+    //   ① **发起即消耗**：launch 成功 ⇒ 立刻记 filedAt（否则下一轮会在 agent 还在跑时重复派发，
+    //      同一实例被 spawn 多次）；
+    //   ② **失败则退回**：后台 `onExit` 读到超时/非零退出 ⇒ 把 filedAt 清回 null（下一轮仍在阈值内
+    //      即可重试）。这与旧实现「exitCode===0 才记 filedAt」的**结论**一致，只是结论晚一轮到达；
+    //      退回是保守方向（漏退 = 不重试，⛔ 不会变成重复派发）。
     // ⛔ 不解析 agent 自述判「立没立案」（同 G9：⛔ 不信自述）——本 pass 的产物是「信号被发出」这件事，
     // 信号到没到由 agent 自己的 ABI 写路径保证。
-    if (r.exitCode === 0 && r.error === null && entry) entry.filedAt = new Date(nowMs).toISOString();
+    const r = spawnGapWorker(argv, root, timeoutMs, {
+      label: `sufficiency-${t.goal}`,
+      onExit: (x) => {
+        if (x.exitCode === 0 && !x.timedOut) return; // 成功 ⇒ 保持已消耗
+        // 失败 ⇒ 退回「没消耗」。重读一次再写：闭包里那份 map 是**本轮开头**的快照，直接用会覆盖掉
+        // 本轮之后写入的其它 goal 条目；只在该 goal 的裁决实例仍是同一个时才退（换了实例 = 旧结论已失效）。
+        const fresh = readCacheMap<SufficiencyStallEntry>(dir, SUFFICIENCY_STALL_BASENAME, keepSufficiencyStallEntry);
+        const cur = fresh.get(t.goal);
+        if (!cur || cur.key !== t.key || cur.filedAt === null) return;
+        fresh.set(t.goal, { ...cur, filedAt: null });
+        writeCacheMap(dir, SUFFICIENCY_STALL_BASENAME, fresh);
+      },
+    });
+    outcomes.push({ goal: t.goal, key: t.key, state: r.state, pid: r.pid, error: r.error, logPath: r.logPath });
+    if (r.state === "launched" && entry) entry.filedAt = new Date(nowMs).toISOString();
   }
   if (outcomes.length > 0) writeCacheMap(dir, SUFFICIENCY_STALL_BASENAME, ledger);
   return {
     insufficient,
     waiting,
     alreadyFiled,
-    filed: outcomes.filter((o) => o.exitCode === 0 && o.error === null).length,
+    filed: outcomes.filter((o) => o.state === "launched").length,
     deferred,
     llmInvoked,
     outcomes,
@@ -4354,7 +4440,9 @@ export interface GoalRoundReadings {
   spawned: number;
   /** ⑥ G9 语义环：本轮 spawn 是否调用了 LLM（派生自真实 argv，⛔ 不硬编码）。 */
   llm_invoked: boolean;
-  /** ⑥ G9 语义环：逐条 spawn 诊断（ac · goal · exitCode · stderr · timedOut，⛔ 零诊断信息）。 */
+  /** ⑥ G9 语义环：逐条 spawn **发起**读数（ac · goal · state · pid · error · logPath，⛔ 零诊断信息）。
+   *  ⛔ 不含退出码/stdout：本轮不等 agent 退出（spawnGapWorker 改成 detached 只起不等），完整输出与
+   *  退出 footer 在同条 `logPath` 指向的文件里。 */
   gap_spawns: Array<GapSpawnOutcome>;
   /** ⑦ draft AC 分诊（GOAL-010 范围② / AC-210）：active GOAL 名下每条 draft AC 恰好一条
    *  {ac, decision, reason}（decision ∈ 四态；ac 唯一）。无 draft AC ⇒ 空数组——字段仍在，

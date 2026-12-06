@@ -7,6 +7,7 @@
 //   - C2b/c/d  : stale list entries (file gone / converted / outside the glob) fail.
 //   - C3  (AC5): a NEW file (not in the list, not in the committed tree) must declare @test-group;
 //                existing files default to engine.
+//   - C4  (AC7): a split family (`<stem>-sNN.test.mjs`) must not resurrect `<stem>.test.mjs`.
 //   - CLI-level AC4 rehearsal in a scratch fixture: add a file to the list → check FAILS →
 //     remove → PASSES (the DoD's real rehearsal, kept as a durable automated test).
 //
@@ -131,6 +132,49 @@ test("C3/AC5: an existing (baseline) file without @test-group defaults to engine
   const files = FILES.map((f) => (f.rel === "packages/quay/test/modern.test.mjs" ? { ...f, source: 'import { test } from "node:test";\n' } : f));
   const failures = runPolicy(files, EXEMPTION, BASELINE_EXEMPTION, BASELINE_FILES);
   assert.deepEqual(failures, []);
+});
+
+// ── C4 / AC7: a split family must not resurrect its monolithic base ───────────────────────────────
+const SPLIT_SHARDS = [
+  { rel: "plugin/test/goal-driver-s15.test.mjs", source: nodeTestSource },
+  { rel: "plugin/test/goal-driver-s16.test.mjs", source: nodeTestSource },
+];
+
+test("C4/AC7: a split family with only its shards passes", () => {
+  const failures = runPolicy(SPLIT_SHARDS, [], [], new Set(SPLIT_SHARDS.map((f) => f.rel)));
+  assert.deepEqual(failures, []);
+});
+
+test("C4/AC7: resurrecting the monolithic base fails and NAMES the resurrected path", () => {
+  const files = [...SPLIT_SHARDS, { rel: "plugin/test/goal-driver.test.mjs", source: nodeTestSource }];
+  const failures = runPolicy(files, [], [], new Set(files.map((f) => f.rel)));
+  assert.ok(
+    failures.some((f) => f.includes("AC7") && f.includes("plugin/test/goal-driver.test.mjs")),
+    JSON.stringify(failures),
+  );
+});
+
+test("C4/AC7: the invariant is derived from the glob, not a goal-driver special case", () => {
+  const files = [
+    { rel: "packages/quay/test/other-s01.test.mjs", source: nodeTestSource },
+    { rel: "packages/quay/test/other.test.mjs", source: nodeTestSource },
+  ];
+  const failures = runPolicy(files, [], [], new Set(files.map((f) => f.rel)));
+  assert.ok(
+    failures.some((f) => f.includes("AC7") && f.includes("packages/quay/test/other.test.mjs")),
+    JSON.stringify(failures),
+  );
+});
+
+test("C4/AC7: the real repo has NO split family whose monolithic base is still in the glob", () => {
+  const files = canonicalTestFiles(REPO_ROOT);
+  const set = new Set(files);
+  const resurrected = files
+    .map((rel) => rel.match(/^(.*)-s\d+\.test\.mjs$/))
+    .filter(Boolean)
+    .map((m) => `${m[1]}.test.mjs`)
+    .filter((base) => set.has(base));
+  assert.deepEqual(resurrected, [], `monolithic base(s) resurrected next to their shards: ${JSON.stringify(resurrected)}`);
 });
 
 // ── REFUTE round-1 regression: a comment/string mentioning node:test must NOT satisfy AC3 ───────────
@@ -312,6 +356,47 @@ test("CLI AC4 rehearsal: adding a file to the exemption list fails; removing res
     fs.rmSync(path.join(testDir, "zz-new.test.mjs"));
     res = runCheck();
     assert.equal(res.status, 0, `expected PASS after removing zz-new:\n${res.stdout}`);
+    assert.match(res.stdout, /PASS/);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+// ── C4 / AC7 CLI-level two-direction fixture (the gate's own negative control) ─────────────────────
+test("CLI C4/AC7: a tree carrying the monolith next to its shard fails (exit 1, named); removing it restores green", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fw-policy-split-resurrect-"));
+  try {
+    fs.mkdirSync(path.join(scratch, "scripts"), { recursive: true });
+    // The canonical glob is the checker's ONLY notion of "in the test set" — no hand-written list.
+    fs.writeFileSync(path.join(scratch, "scripts", "test.sh"), 'glob=(plugin/test/*.test.mjs)\n');
+    const testDir = path.join(scratch, "plugin", "test");
+    fs.mkdirSync(testDir, { recursive: true });
+    fs.writeFileSync(path.join(testDir, "goal-driver-s15.test.mjs"), nodeTestSource);
+    // The resurrected monolithic base — exactly the shape AC-279's criterion forbids.
+    fs.writeFileSync(path.join(testDir, "goal-driver.test.mjs"), nodeTestSource);
+
+    const dataFile = path.join(scratch, "plugin", "test-framework-policy-exemptions.txt");
+    fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+    fs.writeFileSync(dataFile, "# baseline-count: 0\n");
+    const baselineFile = path.join(scratch, "baseline-exemptions.txt");
+    fs.writeFileSync(baselineFile, "# baseline-count: 0\n");
+    const baselineFiles = path.join(scratch, "baseline-files.txt");
+    fs.writeFileSync(baselineFiles, "plugin/test/goal-driver-s15.test.mjs\nplugin/test/goal-driver.test.mjs\n");
+
+    const runCheck = () =>
+      spawnSync(
+        "node",
+        ["--experimental-strip-types", CHECK_TS, scratch, "--data-file", dataFile, "--baseline-file", baselineFile, "--baseline-files", baselineFiles],
+        { encoding: "utf8", timeout: 30_000 },
+      );
+
+    let res = runCheck();
+    assert.equal(res.status, 1, `expected AC7 failure while the monolith is present:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /AC7: plugin\/test\/goal-driver\.test\.mjs is the monolithic base/);
+
+    fs.rmSync(path.join(testDir, "goal-driver.test.mjs"));
+    res = runCheck();
+    assert.equal(res.status, 0, `expected PASS after deleting the monolith:\n${res.stdout}\n${res.stderr}`);
     assert.match(res.stdout, /PASS/);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });

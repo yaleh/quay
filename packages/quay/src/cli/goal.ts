@@ -20,7 +20,11 @@ import { runGoalStoreCli } from "../core/goal-store.ts";
 // The goal-next projection's VOCABULARY (AC-935). ⛔ Imported, never re-declared here: the goal-driver
 // writes the same rows through this module (via its Core import surface) — two copies of the state /
 // owner / action word-lists would be a second source that drifts (hard rule 5b).
-import { GAP_STATES, BLOCKED_GAP_STATES, GOAL_NEXT_OWNERS, GOAL_NEXT_ACTION_KINDS } from "../core/goal-analysis.ts";
+import { GAP_STATES, BLOCKED_GAP_STATES, GOAL_NEXT_OWNERS, GOAL_NEXT_ACTION_KINDS, dispatchReadingOf, withDispatchReading } from "../core/goal-analysis.ts";
+// The worker control plane's ONE read implementation (AC-948). ⛔ Not a re-read of the JSON here: the
+// halt judgement belongs to `kernel/control-state.ts` (fail-closed on read/parse failure), and a
+// second implementation would let `goal next` and the drivers disagree about "is dispatch halted".
+import { readControlState, CONTROL_STATE_REL } from "../kernel/control-state.ts";
 // The bounded round-log tail reader. ⛔ ONE implementation (hard rule 5b): the goal-driver reads the
 // same file to build the projection's `history` input, so a second copy here would let the two
 // disagree about half-lines / caps while both "look right".
@@ -454,6 +458,12 @@ const STORE_ONLY_WRITE_FLAGS = [
   // ABI `goal_write` view-model has no `phase` field, so the ABI route would silently drop a
   // `--phase post-merge` and the AC would be evaluated as the default `pre-merge`.
   "phase",
+  // The record's OWN acceptance deadline (`timeoutMs`, the top rung of `resolveAcceptanceTimeout`).
+  // Store-only for the same structural reason: the ABI `goal_write` view-model carries no such field,
+  // so the ABI route would silently DROP `--timeout-ms` and the record would keep evaluating at the
+  // env/default bound while the caller believes it declared one (hard rule 3b — a silently dropped
+  // declaration is indistinguishable from a kept one going out, and only shows up as a timeout).
+  "timeout-ms",
 ] as const;
 
 /** The goal store's CLI verbs — store-level BY NATURE: they have no Provider ABI counterpart at all
@@ -695,9 +705,10 @@ export async function handleGoal({ sub, positional, flags, wantsJson, rest }: Cl
   if (sub === "next") {
     // The projection read surface (AC-935). See the block comment above `readGoalNextCarrier` for the
     // three outcomes and why the CLI never re-computes the projection itself.
+    const root = (flags.root as string | undefined) ?? (storeWorkspaceRoot() as string);
     const [rows, activeGoalIds] = await (async () => {
       const carrier = readGoalNextCarrier(
-        (flags.root as string | undefined) ?? (storeWorkspaceRoot() as string),
+        root,
         typeof flags["round-log"] === "string" ? path.resolve(flags["round-log"]) : null,
       );
       if (carrier.state === "not-evaluated") {
@@ -730,13 +741,29 @@ export async function handleGoal({ sub, positional, flags, wantsJson, rest }: Cl
       process.exitCode = 1;
       return;
     }
-    if (wantsJson) printJson(rows);
+    // AC-948 — the dispatch-plane reading, taken from the CONTROL PLANE at this moment. ⛔ Never from
+    // the round fact: that is a round snapshot (a proxy), so a `running` value written before a drain
+    // would keep claiming `running` after it — exactly the defect this reading closes (hard rule 4b:
+    // prefer the direct quantity). `present` only separates the two `running` CAUSES in `reason`;
+    // both are the same reading of the dispatch plane.
+    const control = readControlState(root);
+    const dispatchReading = dispatchReadingOf(
+      control.parseError === null
+        ? { halted: control.state.halted, present: fs.existsSync(path.join(root, CONTROL_STATE_REL)) }
+        : null,
+      control.parseError,
+    );
+    if (wantsJson) printJson(withDispatchReading(rows, dispatchReading));
     else if (rows.length === 0) console.log("(no active goals)");
-    else for (const r of rows) {
+    else for (const r of withDispatchReading(rows, dispatchReading)) {
       // The persistence dimension rides at the END of the line: a row whose history could not be read
       // prints NOT-EVALUATED, ⛔ never `rounds=0` (which would read as "measured, just started").
       const rounds = r.unchangedRoundsEvaluated === true ? String(r.unchangedRounds) : "NOT-EVALUATED";
-      console.log(`${String(r.goal)}\t${String(r.ac)}\t${String(r.rank)}\t${String(r.owner)}\t${String((r.action as Record<string, unknown>)?.kind)}\t${String((r.action as Record<string, unknown>)?.reason)}\trounds=${rounds}${r.escalated === true ? "\t⬆escalated" : ""}`);
+      // The dispatch dimension (AC-948) rides after it, from the control plane read at THIS moment —
+      // ⛔ never from the round fact. `NOT-EVALUATED` is spelled out so text mode and `--json` cannot
+      // disagree about which state a row is in.
+      const dispatch = r.dispatch.state === "not-evaluated" ? "NOT-EVALUATED" : r.dispatch.state;
+      console.log(`${String(r.goal)}\t${String(r.ac)}\t${String(r.rank)}\t${String(r.owner)}\t${String((r.action as Record<string, unknown>)?.kind)}\t${String((r.action as Record<string, unknown>)?.reason)}\trounds=${rounds}\tdispatch=${dispatch}${r.escalated === true ? "\t⬆escalated" : ""}`);
     }
     return;
   }

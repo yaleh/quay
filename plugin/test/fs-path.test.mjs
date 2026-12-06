@@ -1,19 +1,17 @@
 // @test-group engine
-// fs-path.test.mjs — controls for the ONE kernel "realpath when it resolves, else path.resolve"
-// predicate (`plugin/scripts/fs-path.ts#realpathOrResolve`), extracted from the byte-identical
-// copies the semantic-dedup-scan routine filed as `normalize-path-triple` — and re-filed EIGHT
-// times before it (normalize-path-realpath-or-resolve, normalise-path-copy, path-normalization,
-// B2, path-normalization-3x, path-normalization-quad, …). The re-filing is the reason this file
-// guards the POSITION, not just the behavior:
+// fs-path.test.mjs — controls the "realpath when it resolves, else path.resolve" predicate.
+// It has one canonical implementation per independently shipped surface: the package kernel
+// (`packages/quay/src/kernel/fs-path.ts`) and raw plugin scripts (`plugin/scripts/fs-path.ts`). Those
+// surfaces cannot import from each other, so the test guards both permitted positions and rejects
+// every additional copy. Eight prior filings of the same body make this positional guard necessary.
 //
 //   ① BEHAVIOR — an existing path (incl. a symlink) resolves to its realpath; a path that does not
 //      exist falls back to its ABSOLUTE `path.resolve` spelling; ⛔ never throws.
-//   ② POSITION — no other file on either surface declares the same body. This is the standing guard
-//      that makes the extraction stick; without it the routine simply re-finds the copies on its
-//      next pass, which is exactly what happened eight times.
+//   ② POSITION — exactly one copy per shipping surface; no other file in either scan surface declares
+//      the body. This keeps the two boundary implementations synchronized and prevents re-filing.
 //
-// The wider `realpathOrSelf` (packages/quay/src/core/fs-path.ts) is deliberately NOT covered here:
-// it is a different predicate (longest-existing-ancestor walk), and the two are documented as such.
+// The wider `realpathOrSelf` (packages/quay/src/core/fs-path.ts) remains a different predicate
+// (longest-existing-ancestor walk), and is deliberately not included in the exact-body scan.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,11 +19,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { realpathOrResolve } from "../scripts/fs-path.ts";
+import { realpathOrResolve as pluginRealpathOrResolve } from "../scripts/fs-path.ts";
+import { realpathOrResolve as kernelRealpathOrResolve } from "../../packages/quay/src/kernel/fs-path.ts";
 
+const implementations = [
+  ["plugin scripts", pluginRealpathOrResolve],
+  ["package kernel", kernelRealpathOrResolve],
+];
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../..");
-const CANONICAL = "plugin/scripts/fs-path.ts";
+const CANONICAL = ["packages/quay/src/kernel/fs-path.ts", "plugin/scripts/fs-path.ts"];
 
 /** The exact body, whitespace-insensitive, with a BACKREFERENCE on the parameter name so a copy that
  *  renames the argument (`p` → `abs`) still matches. ⛔ Not a keyword match: the body positions are
@@ -57,7 +60,7 @@ function scanSurfaces() {
   return files.sort();
 }
 
-test("② position — the exact body exists in EXACTLY ONE file, the canonical kernel leaf", () => {
+test("② position — the exact body exists only in the two shipping-boundary leaves", () => {
   const surfaces = scanSurfaces();
   // ENUMERATE, don't boolean (hard rule 3): "which files still carry a copy" is the actionable info.
   const carriers = [];
@@ -67,30 +70,34 @@ test("② position — the exact body exists in EXACTLY ONE file, the canonical 
   }
   assert.deepEqual(
     carriers,
-    [CANONICAL],
-    `the "realpath, else path.resolve" body must live only in ${CANONICAL}; ` +
-      `carriers found: ${JSON.stringify(carriers)} — call realpathOrResolve instead of re-writing it`,
+    CANONICAL,
+    `the "realpath, else path.resolve" body must live once per shipping surface in ${JSON.stringify(CANONICAL)}; ` +
+      `carriers found: ${JSON.stringify(carriers)} — call the canonical realpathOrResolve helper instead of re-writing it`,
   );
   // The scan surface must not be empty: an unreadable tree would make the assertion above vacuous
   // (硬规则 3b — "could not read" must never share the output shape of "read it and it was clean").
   assert.ok(surfaces.length > 100, `scan surface too small (${surfaces.length} files) — the walk is broken`);
 });
 
-test("① behavior — realpath wins for an existing path (a symlink resolves to its target)", () => {
+test("① behavior — both shipping-surface helpers resolve existing symlinks", () => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "fs-path-"));
   try {
     const real = path.join(root, "real");
     fs.mkdirSync(real);
     const link = path.join(root, "link");
     fs.symlinkSync(real, link);
-    assert.equal(realpathOrResolve(link), fs.realpathSync(real));
+    for (const [surface, realpathOrResolve] of implementations) {
+      assert.equal(realpathOrResolve(link), fs.realpathSync(real), `${surface} helper resolves a symlink`);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("① behavior — a missing path falls back to its absolute path.resolve spelling, never throwing", () => {
+test("① behavior — both helpers fall back to an absolute path.resolve spelling, never throwing", () => {
   const missing = path.join(os.tmpdir(), `fs-path-missing-${process.pid}`, "nope", "deeper");
-  assert.equal(realpathOrResolve(missing), path.resolve(missing));
-  assert.ok(path.isAbsolute(realpathOrResolve("relative/nope/path")), "the fallback is absolute");
+  for (const [surface, realpathOrResolve] of implementations) {
+    assert.equal(realpathOrResolve(missing), path.resolve(missing), `${surface} helper falls back for a missing path`);
+    assert.ok(path.isAbsolute(realpathOrResolve("relative/nope/path")), `${surface} fallback is absolute`);
+  }
 });
