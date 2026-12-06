@@ -726,3 +726,26 @@ meta/*.lock
 **/.quay/anchor-takeover.json
 **/.quay/anchor-desired.json
 **/.quay/anchor-kind-stops.json
+# Runtime finding/diagnostic ledgers. These are workspace-local append-only outputs, not source fixtures;
+# the durable task record or curated docs/evidence artifact is the shareable surface. Keep each rule
+# explicit (no .quay catch-all); source-of-truth research ledgers such as discovery-portfolio.jsonl,
+# discovery-experience-ledger.jsonl, discovery-method-registry.jsonl and discovery-reflection-attempts.jsonl
+# remain visible until their retention/portability contract is decided.
+**/.quay/open-semantic-discovery-findings.jsonl
+**/.quay/open-semantic-discovery-model-budget.jsonl
+**/.quay/cross-project-dogfood-findings.jsonl
+**/.quay/cross-project-dogfood-model-budget.jsonl
+**/.quay/discovery-method-findings.jsonl
+**/.quay/fan-in-step-trace.jsonl
+**/.quay/fan-in-push-lag.jsonl
+# Bounded model-call captures can contain prompt/response excerpts; keep them local by default.
+**/.quay/open-semantic-discovery-call-captures/
+**/.quay/cross-project-dogfood-call-captures/
+**/.quay/architecture-review-call-captures/
+# Per-run test cost scratch: full-suite-runner owns `.quay/per-file-cpu-<shortRunId>/` and removes
+# that exact run directory only after measure-suite-reporter has consumed its .cpu/.mem readings.
+# Recovery policy: never sweep the glob while a suite may be active. A stale directory may be removed
+# only after confirming no active suite/runner and no live process has QUAY_PERFILE_CPU_DIR resolving
+# to that exact directory; if ownership is ambiguous, retain it. This scratch is not a durable carrier,
+# so it intentionally has no docs/carrier-registry.json entry.
+**/.quay/per-file-cpu-*/

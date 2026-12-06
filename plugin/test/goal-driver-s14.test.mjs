@@ -83,15 +83,22 @@ function terminalRows(ledgerPath, requestId) {
 
 // ── ① spawned 行在 spawn 之前落盘 ────────────────────────────────────────────────────────────────
 
-test("① spawn **之前**写 spawned 行：spawn 时台账里已经有它（真子进程读盘正控）", () => {
+test("① spawn **之前**写 spawned 行：spawn 时台账里已经有它（真子进程读盘正控）", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goal-filing-before-"));
   try {
     const ledger = goalFilingLedgerPath(tmp);
     assert.equal(ledger, path.join(tmp, GOAL_FILING_REL), "路径单一构造点（.quay/goal-filing.jsonl）");
-    // spawn 的「agent」= 一个在**它自己的运行时刻**读台账的脚本：行不在 ⇒ exit 7。
+    // spawn 的「agent」= 一个在**它自己的运行时刻**读台账的脚本：行不在 ⇒ 写 PROBE-MISSING 并 exit 7，
+    // 行在 ⇒ 写 PROBE-SAW-SPAWNED-ROW（子进程的 stdout 现在落进 logPath，⛔ 轮记录不再等它退出，
+    // gap-meta-goaldriverroutines）⇒ 断言改读它自己留下的证据文件。
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), "goal-filing-bin-"));
+    const evidence = path.join(bin, "evidence");
     const probe = path.join(bin, "probe");
-    fs.writeFileSync(probe, `#!/bin/sh\ngrep -q '"state":"spawned"' '${ledger}' || exit 7\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(
+      probe,
+      `#!/bin/sh\nif grep -q '"state":"spawned"' '${ledger}'; then echo PROBE-SAW-SPAWNED-ROW > '${evidence}'; else echo PROBE-MISSING > '${evidence}'; exit 7; fi\n`,
+      { mode: 0o755 },
+    );
     const { gaps, records } = oneGap();
     const r = runGapSpawnPass(gaps, records, tmp, {
       gapWorkerCmd: probe,
@@ -100,8 +107,17 @@ test("① spawn **之前**写 spawned 行：spawn 时台账里已经有它（真
       filingRound: "R1",
     });
     assert.equal(r.spawned, 1);
-    assert.equal(r.outcomes[0].exitCode, 0, "spawn 运行时台账里已有 spawned 行（⛔ 不是事后补写）");
-    assert.equal(r.filing.appended, 1);
+    assert.equal(r.outcomes[0].state, "launched", "子进程起来了（detached 只起不等）");
+    assert.equal(r.filing.appended, 1, "spawned 行在 spawn **之前**就已落盘（⛔ 不是事后补写）");
+    // 轮记录不等它退出 ⇒ 证据由子进程自己写、测试轮询它（上限 10s，远大于脚本的启动成本）。
+    const deadline = Date.now() + 10_000;
+    let seen = "";
+    while (Date.now() < deadline) {
+      seen = fs.existsSync(evidence) ? fs.readFileSync(evidence, "utf8").trim() : "";
+      if (seen !== "") break;
+      await new Promise((res) => setTimeout(res, 50));
+    }
+    assert.equal(seen, "PROBE-SAW-SPAWNED-ROW", "spawn 运行时台账里已有 spawned 行（⛔ 不是事后补写）");
     assert.equal(r.filing.rows[0].requestId, goalFilingRequestId("GOAL-001", "AC-001", "R1", 0));
     const read = readGoalFilingLedger(ledger);
     assert.equal(read.badLines, 0);

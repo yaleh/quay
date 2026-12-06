@@ -293,7 +293,7 @@ export function checkCheckedInWrites(opts: {
           // `scripts/test.sh` would otherwise re-enter run_static_checks, which is where THIS
           // checker is wired, and loop (checker → test.sh → checker → …); (2) SEMANTICS — inside a
           // real suite a nested invocation skips the whole-store work the OUTER pass already ran
-          // (run_static_checks / build_dist_once), and this checker IS an outer whole-store pass,
+          // (run_static_checks), and this checker IS an outer whole-store pass,
           // so the nested run must skip exactly the same work. QUAY_TEST_NESTED_ROOT = this judged
           // root keeps test.sh's own same-root guard intact: a child that spawns test.sh in a
           // DIFFERENT tree still pays that tree's checks.

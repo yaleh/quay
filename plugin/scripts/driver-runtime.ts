@@ -64,6 +64,7 @@ import {
 import {
   resourceGateCheck,
   isHalted,
+  checkFastActivationSafety,
   readControlState,
   writeControlState,
   applyHalt,
@@ -92,6 +93,7 @@ export type { DriverResult };
 export {
   resourceGateCheck,
   isHalted,
+  checkFastActivationSafety,
   readControlState,
   writeControlState,
   applyHalt,
@@ -4456,6 +4458,28 @@ async function startKindViaAnchor(
   }
 }
 
+/** Fast, shared safety check for lifecycle transitions that activate a kind (start/resume/restart).
+ *
+ *  This is deliberately NOT the exp5 readiness suite: no full test suite, load-bearing audit, generic
+ *  health inventory, or untracked-file veto. It checks only shared Git invariants whose violation can
+ *  make an activation unsafe: the root is the primary checkout, no merge/conflict is in progress, and
+ *  tracked files/index are clean. A non-Git consumer workspace gets an explicit not-applicable result;
+ *  once Git metadata exists, unreadable checks fail closed. Run-specific diagnostics stay outside this
+ *  common transition guard, so an operator can choose them for a particular halt reason.
+ */
+function requireFastActivationSafety(root: string, action: "start" | "resume" | "restart", err: (s: string) => void): boolean {
+  const check = checkFastActivationSafety(root);
+  if (!check.ok) {
+    err(`quay driver: refusing ${action}; shared fast safety check blocked activation:\n` +
+      check.reasons.map((reason) => `  - ${reason}`).join("\n") + "\n");
+    return false;
+  }
+  if (check.state === "not-applicable") {
+    err(`quay driver: shared fast safety check not-applicable for ${action}: ${check.reasons.join("; ")}\n`);
+  }
+  return true;
+}
+
 /** start/restart 共用的启动参数面（`quay driver start --kind X --cap …` 的透传面）。
  *  提成具名类型是 `restartKind` 需要 `StartOptions & StopOptions` 的结果——⛔ 语义未变。 */
 export interface StartOptions {
@@ -4513,6 +4537,7 @@ export async function startKind(
     err(`quay driver: ${kind} is halted (halted_by=${ctl.state.halted_by ?? "unknown"}${ctl.state.halted_at ? `, halted_at=${ctl.state.halted_at}` : ""}) — refusing to start; clear the halt first with: quay driver resume --kind ${kind}\n`);
     return 1;
   }
+  if (!requireFastActivationSafety(root, "start", err)) return 1;
 
   // ── 环境冒烟（gap-worker-quick-death-environment-fatal-halts-driver item 4）：起 worker 循环【之前】
   //    用解析出的 launcher + model 做一次最小调用——环境级故障（模型名/密钥/launcher/网关）在起循环
@@ -4971,8 +4996,9 @@ export function drainKind(root: string, kind: DriverKind, out: (s: string) => vo
 }
 
 /** resume（drain 的逆操作，gap-driver-drain-no-inverse AC1）：写 <kind>-control.json halted=false，解闸。
- *  纯文件操作、driver 停着也能写（与 drain 同性质）。读-改-写经 driver-shared 单一真相源
- *  （applyHalt(state, caller, false) 只清 halted/halted_by/halted_at，保留 preference/forced）。 */
+ *  目标已 halted 时先调用 shared fast activation safety（与 start/restart、MCP halt=false 共用），拒绝
+ *  disposable linked worktree / tracked dirt / in-progress merge/conflicts；不运行 suite 或通用健康审计。
+ *  driver 停着也能写（与 drain 同性质）。读-改-写经 driver-shared 单一真相源（applyHalt 只清 halt 字段）。 */
 export function resumeKind(root: string, kind: DriverKind, out: (s: string) => void = (s) => process.stdout.write(s)): number {
   const spec = DRIVER_KINDS[kind];
   const rel = path.posix.join(".quay", spec.controlFile);
@@ -4981,6 +5007,9 @@ export function resumeKind(root: string, kind: DriverKind, out: (s: string) => v
     process.stderr.write(`driver-runtime: resume: could not read ${path.join(root, rel)}: ${parseError}\n`);
     return 2;
   }
+  // Only a real halted→unhalted transition needs the shared activation check. Repeating resume on an
+  // already-unhalted kind remains an idempotent no-op, even if Git is unavailable in a consumer root.
+  if (state.halted && !requireFastActivationSafety(root, "resume", (s) => process.stderr.write(s))) return 1;
   const next = applyHalt(state, "quay-driver-resume", false);
   const file = writeControlState(root, next, rel);
   out(`resumed: ${kind} halt cleared (new dispatch re-enabled) — control state at ${file}\n`);
@@ -5046,6 +5075,18 @@ export async function restartKind(
   out: (s: string) => void = (s) => process.stdout.write(s),
   err: (s: string) => void = (s) => process.stderr.write(s),
 ): Promise<number> {
+  // restart is also an activation path: refuse a halted kind and run the shared fast preflight BEFORE
+  // stop, so a blocked restart never takes down a healthy loop and then discovers the checkout is unsafe.
+  const ctl = readControlState(root, process.env, path.posix.join(".quay", DRIVER_KINDS[kind].controlFile));
+  if (ctl.parseError) {
+    err(`quay driver: could not read control state for restart (${ctl.parseError}) — refusing\n`);
+    return 1;
+  }
+  if (ctl.state.halted) {
+    err(`quay driver: ${kind} is halted — refusing restart; use resume --kind ${kind} after the shared safety check\n`);
+    return 1;
+  }
+  if (!requireFastActivationSafety(root, "restart", err)) return 1;
   // 停机前取**一份**代次快照：stop 的确认判据与下面的 before/after 都用它（⛔ 两个函数各读一次）。
   const anchorPath = process.env.QUAY_DRIVER_LEGACY_SUPERVISOR !== "1" && anchorOwns(root, kind);
   const pre = anchorPath ? readAnchorLoopLifecycle(root, kind) : null;
