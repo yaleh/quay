@@ -1,7 +1,7 @@
 ---
 id: gap-default-suite-excludes-real-builds
 title: Exclude real build/publish/restart acceptance from the default suite
-status: ready
+status: todo
 labels:
   - gap
   - defect
