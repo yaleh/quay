@@ -209,3 +209,11 @@ packages/quay/test/goal-criterion-timeout-resolution.test.mjs:140
 - packages/quay/test/goal-criterion-timeout-resolution.test.mjs
 - packages/quay/test/mcp-goal.test.mjs
 - tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline.md
+
+## Blocker
+
+**2026-12-06T14:54:14.416Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 911 lines (lines 498-1408); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this.
+- run_id：wk-prod-anchor
+- session_id：4e75ca9b-c67d-40dc-ad2c-a79f736330c4
