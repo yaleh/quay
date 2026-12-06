@@ -53,3 +53,11 @@ extract
 - `packages/quay/src/provider-connect.ts`
 - `packages/quay/test/provider-connect.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-provider-connect-quad.md`
+
+## Blocker
+
+**2026-12-06T18:13:21.481Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: mcp-server.ts must resolve argv via providerMcpEntry(provider)
+- run_id：wk-prod-anchor
+- session_id：811120f0-ae6d-4dea-a911-63004ed01ec0
