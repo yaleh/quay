@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-claudecodeui-c1-31wtmx
 title: "[cross-project dogfood] Selector output parsing fail-closes only on a
   null exit; a non-zero exit (127 launcher-not-found) still falls back to a…"
-status: ready
+status: done
 labels:
   - gap
   - cross-project-dogfood
