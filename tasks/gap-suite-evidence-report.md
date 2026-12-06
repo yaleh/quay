@@ -84,3 +84,7 @@ Verbatim key readings from that JSON:
 - runner negative control (spawned against a temp `--root`): `--help` ⇒ exit 0 + usage; unknown arg ⇒ exit 2 + `unknown argument '...'`; state content AND mtime byte-identical, `git worktree list --porcelain` byte-identical, no `full-suite.log` created (the 2026-12-06 accident shape).
 
 **AC5 landing clause is external.** A per-task worker does not write develop; the fan-in performs the merge after this session exits. The Evidence above is the run-time real-carrier reading AC5's second clause requires.
+
+## ADR-007 dark-axis
+
+- L_D import-graph (this landing branch): files=646 edges=1865 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 (evaluated=true)
