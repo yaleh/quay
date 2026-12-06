@@ -14,7 +14,7 @@
 // live named connection, `{ id, client }`, and the server + its client): that is
 // surface-specific USE of a connection, not a second resolution. What moves here
 // is the resolution itself, which has exactly one right answer. A fifth copy
-// cannot reappear silently — `packages/quay/test/provider-connect-single-copy.test.mjs`
+// cannot reappear silently — `packages/quay/test/provider-connect.test.mjs`
 // counts the resolution steps in CODE positions and reds on a second one.
 //
 // Precedent: `provider-env.ts` (QN-045) was created the same way, for the same

@@ -22,7 +22,7 @@
 // Plus a behavioral arm: the extracted function really returns a live connection bound to the
 // configured provider — the extraction did not silently change what the four callers get.
 //
-// Run (scoped): node --test packages/quay/test/provider-connect-single-copy.test.mjs
+// Run (scoped): node --test packages/quay/test/provider-connect.test.mjs
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
