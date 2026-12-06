@@ -1434,3 +1434,121 @@ export function readServerCarrier(root: string): ServerCarrier | null {
     return null;
   }
 }
+
+// ── checker CLIs: the ONE main template ──────────────────────────────────────────────────────────────
+// Extracted from the four literal/static checkers whose `main()` bodies were identical glue differing
+// only in NAME, help text and the per-violation render, plus the third member of the report-shaped
+// sibling they share it with (routine `semantic-dedup-scan`, finding `literal-checker-main-pairs`,
+// runId `semantic-dedup-scan-1796485979137`, verdict `real-duplication`, suggestedAction `extract`):
+//
+//   runCheckerCli — kernel-sibling-resolution-check / target-identity-literal-check
+//                   (`--root` / `--json` / `--no-block`; three-state verdict, exit 0/1/3)
+//   runReportCli  — worktree-namespace-literal-check / serve-binding-literal-check /
+//                   registry-path-literal-check (`--root` / `--json`; `{ok, reason}` report, exit 0/1)
+//
+// Each caller now supplies only what is genuinely ITS OWN: the checker name, its help text, the check
+// function and — for the report family — how its advisory block renders. The flag spec, the root
+// resolution, the `--json` arm, the verdict prefix, the stream choice and the exit-code mapping live
+// ONCE here, so a sixth literal checker cannot re-grow a private copy of them without reddening
+// `plugin/test/literal-checker-main-template.test.mjs`.
+//
+// ⛔ TWO templates, not one, on purpose: their output CONTRACTS differ (a three-state verdict with a
+// distinct exit 3 and a REPORT-ONLY downgrade vs a two-state report). Folding them into one
+// spec-blob would move each caller's real divergence into a config object and leave nothing shared to
+// read; two named templates keep the shared part shared and the differing part visible.
+
+export type CheckerCliStatus = "pass" | "fail" | "not-evaluated";
+
+export interface CheckerCliVerdict {
+  status: CheckerCliStatus;
+  /** The non-JSON body, WITHOUT a trailing newline (`noBlock` is only meaningful for `fail`). */
+  text: (ctx: { status: CheckerCliStatus; noBlock: boolean }) => string;
+  /** The `--json` body. */
+  json: unknown;
+}
+
+export interface CheckerCliSpec {
+  /** Checker basename — the message prefix AND the program name `parseArgs` prints in a usage error. */
+  name: string;
+  /** Full `--help` text (a trailing newline is appended when absent). */
+  helpText: string;
+  /** Root used when `--root` is absent — each checker's OWN default (⛔ not always cwd). */
+  defaultRoot: string;
+  /** Accept `--no-block` and let it downgrade FAIL to a 0 exit (REPORT-ONLY)? */
+  allowNoBlock?: boolean;
+  /** Write a non-pass verdict to stderr (the default) or stdout. */
+  failStream?: "stderr" | "stdout";
+  run: (root: string) => CheckerCliVerdict;
+}
+
+export interface ReportCliSpec<R extends { ok: boolean; reason: string }> {
+  /** Checker basename — the `PASS|FAIL` line prefix AND the program name in a usage error. */
+  name: string;
+  /** Root used when `--root` is absent (default: cwd — the report family's own convention). */
+  defaultRoot?: string;
+  check: (root: string) => R;
+  /** Advisory/tail block printed after the first line; "" when there is none. Include its OWN
+   *  trailing newline — the template appends none, so a checker that prints no tail adds none. */
+  render?: (report: R) => string;
+}
+
+/** Exit code for one verdict. NOT-EVALUATED keeps its own code 3 and is NEVER downgraded by
+ *  `--no-block` (an unreadable input is not a pass — hard rule 3b); `--no-block` turns FAIL into 0. */
+export function checkerVerdictExitCode(status: CheckerCliStatus, noBlock: boolean): number {
+  if (status === "not-evaluated") return 3;
+  if (noBlock) return 0;
+  return status === "pass" ? 0 : 1;
+}
+
+/** The shared `<--root>` / `<--json>` [`<--no-block>`] input language — declared ONCE. Passing the
+ *  checker name as the program name keeps parseArgs' usage/`--help` line naming THIS checker rather
+ *  than this module. `unknown: "skip"` is the retired private loops' behavior (drop the token, consume
+ *  NOTHING after it) — see the `unknown` key's contract above. */
+function parseRootJson(argv: string[], name: string, allowNoBlock: boolean): ParsedArgs {
+  return parseArgs(["node", name, ...argv], {
+    minArgs: 0,
+    usage: allowNoBlock ? "[--root <dir>] [--json] [--no-block]" : "[--root <dir>] [--json]",
+    unknown: "skip",
+    flags: {
+      root: { type: "string" },
+      json: { type: "boolean" },
+      ...(allowNoBlock ? { "no-block": { type: "boolean" } } : {}),
+    },
+  });
+}
+
+/** Run a three-state checker's CLI. `--help` is answered BEFORE parsing (usage first, exit 0, no
+ *  business side effect — the shared help contract). Returns the process exit code. */
+export function runCheckerCli(argv: string[], spec: CheckerCliSpec): number {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(spec.helpText.endsWith("\n") ? spec.helpText : `${spec.helpText}\n`);
+    return 0;
+  }
+  const parsed = parseRootJson(argv, spec.name, spec.allowNoBlock === true);
+  const root = path.resolve(typeof parsed.flags.root === "string" ? parsed.flags.root : spec.defaultRoot);
+  const noBlock = spec.allowNoBlock === true && parsed.flags["no-block"] === true;
+  const verdict = spec.run(root);
+  if (parsed.flags.json === true) {
+    process.stdout.write(`${JSON.stringify(verdict.json)}\n`);
+  } else {
+    // PASS (and a downgraded REPORT-ONLY) is an answer; RED and NOT-EVALUATED are not.
+    const toStderr = verdict.status !== "pass" && (spec.failStream ?? "stderr") === "stderr";
+    (toStderr ? process.stderr : process.stdout).write(`${verdict.text({ status: verdict.status, noBlock })}\n`);
+  }
+  return checkerVerdictExitCode(verdict.status, noBlock);
+}
+
+/** Run a report-shaped checker's CLI (`{ok, reason}` verdict). Returns the process exit code. */
+export function runReportCli<R extends { ok: boolean; reason: string }>(argv: string[], spec: ReportCliSpec<R>): number {
+  const parsed = parseRootJson(argv, spec.name, false);
+  const root = typeof parsed.flags.root === "string" ? parsed.flags.root : spec.defaultRoot ?? process.cwd();
+  const report = spec.check(root);
+  if (parsed.flags.json === true) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(
+      `${spec.name}: ${report.ok ? "PASS" : "FAIL"} — ${report.reason}\n${spec.render ? spec.render(report) : ""}`,
+    );
+  }
+  return report.ok ? 0 : 1;
+}
