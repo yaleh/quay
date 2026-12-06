@@ -2,7 +2,7 @@
 id: gap-ac908-postmerge-criterion-stale-carrier-and-deadline
 title: AC-908 post-merge 判据测重构前的直接调用载体（窗口内 found 0）且两次测试串行 ≈58.3s 撞 60000ms
   死线：重锚 WorkerPool.dispatchExclusion 窗口谓词 + 让 per-record timeoutMs 可写并声明
-status: ready
+status: done
 labels:
   - gap
   - defect
