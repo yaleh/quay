@@ -88,3 +88,11 @@ Verbatim key readings from that JSON:
 ## ADR-007 dark-axis
 
 - L_D import-graph (this landing branch): files=646 edges=1865 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 (evaluated=true)
+
+## Blocker
+
+**2026-12-06T20:50:15.030Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (1092/1092 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：29d9afb7-4881-482f-a7e0-006cc2c5c803
