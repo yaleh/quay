@@ -31,7 +31,8 @@ fileDecisions 对 proposal 载体用 findingKey 判重，但 needs-human-task �
   - **突变负控制**：把判重比较改成恒 false（`c.identity === identity` → `find(() => false)`）⇒ TAP `# pass 3 / # fail 2`（两条 fileDecisions 用例红），还原后 `# pass 5 / # fail 0`。
   - 端到端臂走**真** `quay-native task create`（`QUAY_NATIVE_TASKS_DIR` 指向临时 dir）：第一条裁定落成任务文件；第二轮重述被拒且不新增文件；第三轮不同裁定落成第二个文件。
   - 既有套件回归：`node --test plugin/test/meta-driver.test.mjs` ⇒ `# tests 201 / # pass 201 / # fail 0`；`npx tsc --noEmit -p tsconfig.json` ⇒ exit 0。
-- ADR-007 暗轴记录：该轴仍暗,理由:本次改动只在 meta-driver.ts 内新增纯函数并复用既有 import（fs/path/escapeRegExp），未新增或改变任何包间依赖边，L_D/L_G 的依赖结构与循环读数不受影响。
+- **ADR-007 暗轴**：本任务未新增或改变包间依赖边（只复用既有 import），故走免责形，声明见下一行。
+该轴仍暗,理由:本次改动只在 meta-driver.ts 内新增纯函数并复用既有 import（fs/path/escapeRegExp），未新增或改变任何包间依赖边，依赖结构与循环读数不受本次改动影响。
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
