@@ -1,7 +1,7 @@
 ---
 id: gap-meta-p50secs
 title: AC-947 判据按全历史中位数+600s 字面量判环活性 ⇒ 改用有界尾窗实测节奏
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
