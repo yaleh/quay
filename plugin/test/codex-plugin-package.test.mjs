@@ -41,7 +41,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
-import { ensureSharedShippedArtifact } from "./helpers/real-install-shared-build.mjs";
+// ⛔ No shared-build import: this test NEVER builds. develop's 2026-12-06 "remove build
+// verification from automated test paths" commit deleted the build-running test family because a
+// complete publish build inside an automated test process is both against the architecture (builds
+// produce artifacts; tests consume them) and ruinous for the scoped-gate budget (measured 2026-12-07:
+// 361s of a 600s ceiling, on top of ~320s of static checks). A real artifact is handed in through
+// QUAY_E2E_CODEX_ARTIFACT_DIR; its absence is a named precondition, never a pass (硬规则 3b).
 // The positional prompt-input parser is the PRODUCT's, not a second copy (硬规则 5b): a `grep -o
 // 'quay:[a-z-]*'` over `codex debug prompt-input` invents a `quay:init` from free prose that no
 // skill root lists — measured 2026-12-03.
@@ -210,21 +215,25 @@ test("AC6: cold-start/manager/routines are excluded WITH reasons, absent from th
   assert.ok(res2.stderr.includes(reason), "the red must carry the exclusion reason");
 });
 
-// ── AC1 on the REAL artifact (the declaration and the shipped tree must agree) ───────────────────
+// ── AC1 on a REAL artifact (the declaration and the shipped tree must agree) ────────────────────
+// The artifact is CONSUMED, never built: point QUAY_E2E_CODEX_ARTIFACT_DIR at an assembled publish
+// artifact (what `publish-dist-branch.sh --branch <b>` assembles before it commits). Absent ⇒ a NAMED
+// skip, so the reading is honestly "not taken" rather than a green that proves nothing (硬规则 3b).
 
-test("AC1 (real artifact): the published artifact carries every declared include source, and the package built from it verifies", (t) => {
-  let artifact;
-  try {
-    const shared = ensureSharedShippedArtifact({ repoRoot: REPO_ROOT, ref: "HEAD", form: "dev", syncVendor: true });
-    if (!shared.evaluated) {
-      t.skip(`shared shipped artifact unavailable: ${shared.reason}`);
-      return;
-    }
-    artifact = shared.dir;
-  } catch (err) {
-    t.skip(`building the shared shipped artifact threw: ${String(err && err.stack ? err.stack : err)}`);
+const PREBUILT_ARTIFACT = process.env.QUAY_E2E_CODEX_ARTIFACT_DIR;
+
+test("AC1 (prebuilt artifact): the published artifact carries every declared include source, and the package built from it verifies", (t) => {
+  if (!PREBUILT_ARTIFACT) {
+    t.skip(
+      "PRECONDITION: QUAY_E2E_CODEX_ARTIFACT_DIR must point at a real assembled publish artifact — this test does not build one (develop 2026-12-06: build verification is not an automated-test step)",
+    );
     return;
   }
+  const artifact = PREBUILT_ARTIFACT;
+  assert.ok(
+    fs.existsSync(path.join(artifact, "skills")) && fs.existsSync(path.join(artifact, ".codex-plugin")),
+    `QUAY_E2E_CODEX_ARTIFACT_DIR is not an assembled publish artifact (missing skills/ or .codex-plugin/): ${artifact}`,
+  );
   // The declaration names source directories; the shipped tree must actually carry them.
   for (const entry of config.include) {
     const source = entry.source || entry.name;
