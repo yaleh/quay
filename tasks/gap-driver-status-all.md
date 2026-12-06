@@ -62,6 +62,7 @@ Test readings:
 
 ## Touches
 - packages/quay/src/cli/driver.ts
+- packages/quay/src/cli/help.ts
 - plugin/scripts/driver-runtime.ts
 - plugin/test/driver-cli.test.mjs
 - tasks/gap-driver-status-all.md
