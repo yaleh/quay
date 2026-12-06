@@ -617,10 +617,20 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   }
   // 测试缝：**只**关掉退出路径的写入（alive 记录照写），用来做 AC2 的负控制——「读者报 unrecorded-exit
   // 是因为**没有**一份退出记录，而不是因为夹具把它写成了那样」。生产不带该变量 ⇒ 恒等。
+  //
+  // 三态返回（⛔ 不把「写失败」并进「被缝关掉」——两者都让读者看到 unrecorded-exit，但**原因不同**，
+  // 硬规则 3b：合并就把一次磁盘故障伪装成一次有意的测试缝）：
+  //   written  记录已落盘
+  //   seam     测试缝关掉了退出写入（只有 `QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1` 时）
+  //   failed   真去写了但写失败（磁盘/权限）——同样如实报出，⛔ 不静默
   const exitRecordNoExitWrite = process.env.QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE === "1";
-  const writeExitRecord = (state: "alive" | "exited", exitKind: AnchorExitKind | null, reason: string | null): boolean => {
-    if (state === "exited" && exitRecordNoExitWrite) return false;
-    return writeAnchorExitRecord(opts.root, {
+  const writeExitRecord = (
+    state: "alive" | "exited",
+    exitKind: AnchorExitKind | null,
+    reason: string | null,
+  ): "written" | "seam" | "failed" => {
+    if (state === "exited" && exitRecordNoExitWrite) return "seam";
+    const ok = writeAnchorExitRecord(opts.root, {
       state,
       pid: process.pid,
       startedAt: new Date(hostStartedAt).toISOString(),
@@ -629,6 +639,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       exitedAt: state === "exited" ? new Date().toISOString() : null,
       kinds: [...active.keys()],
     });
+    return ok ? "written" : "failed";
   };
   writeExitRecord("alive", null, null);
 
@@ -1091,9 +1102,11 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   const recorded = writeExitRecord("exited", exitKind, exitReason);
   log(
     `${ts()} anchor: exited (remaining loops=${active.size}) ` +
-    (recorded
+    (recorded === "written"
       ? `exitKind=${exitKind}${exitReason ? ` reason=${exitReason}` : ""}`
-      : `exitKind=NOT-RECORDED (seam QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1 — the reader will report unrecorded-exit)`),
+      : recorded === "seam"
+        ? `exitKind=NOT-RECORDED (seam QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1 — the reader will report unrecorded-exit)`
+        : `exitKind=NOT-RECORDED (the exit-record write FAILED — disk/permission; the reader will report unrecorded-exit)`),
   );
   return 0;
 }
