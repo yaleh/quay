@@ -391,9 +391,13 @@ export function ensureSharedPackedTarball({ repoRoot, ref = "HEAD" } = {}) {
 function buildTarball({ repoRoot, ref, dest }) {
   const parent = mkdtempSync(join(writableTmpRoot(), "quay-shared-pack-build-"));
   const wt = join(parent, "tree");
+  const branch = `shared-pack-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   try {
-    const added = git(repoRoot, ["worktree", "add", "-q", "--detach", wt, ref]);
-    if (added.status !== 0) return { status: 1, reason: `git worktree add at '${ref}' failed: ${added.stderr.trim()}` };
+    // package.sh's stamp-version gate needs a branch shape to distinguish dev from release builds;
+    // a detached scratch worktree yields NOT-EVALUATED and forces npm-pack-e2e into its slow fallback.
+    git(repoRoot, ["branch", "-D", branch]); // stale scratch branch from an interrupted prior invocation
+    const added = git(repoRoot, ["worktree", "add", "-q", "-b", branch, wt, ref]);
+    if (added.status !== 0) return { status: 1, reason: `git worktree add at '${ref}' on '${branch}' failed: ${added.stderr.trim()}` };
     const nm = join(repoRoot, "node_modules");
     if (existsSync(nm)) {
       try { symlinkSync(nm, join(wt, "node_modules"), "dir"); } catch { /* best-effort */ }
@@ -415,6 +419,7 @@ function buildTarball({ repoRoot, ref, dest }) {
     return { status: 0, tgzName };
   } finally {
     git(repoRoot, ["worktree", "remove", "--force", wt]);
+    git(repoRoot, ["branch", "-D", branch]);
     git(repoRoot, ["worktree", "prune"]);
     rmSync(parent, { recursive: true, force: true });
   }

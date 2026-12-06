@@ -231,6 +231,8 @@ function statusJson(root, kind) {
 
 test("start, resume, and restart share the fast tracked-tree safety gate; untracked evidence is non-blocking", async (t) => {
   const root = makeRoot("activation-safety");
+  const { main: linkedMain, wt: linkedWorktree } = makeGitWorktree();
+  t.after(() => { teardownRoot(linkedMain); teardownRoot(linkedWorktree); });
   git(root, ["init", "-q"]);
   git(root, ["add", "-A"]);
   git(root, ["commit", "-qm", "init"]);
@@ -241,7 +243,7 @@ test("start, resume, and restart share the fast tracked-tree safety gate; untrac
   const nestedSafety = checkFastActivationSafety(nestedWorkspacePath);
   assert.equal(nestedSafety.ok, true, `a clean nested workspace in the primary checkout is not a linked worktree: ${JSON.stringify(nestedSafety)}`);
   t.after(() => teardownDrivers(root, ["promotion", "worker"]));
-  const linkedSafety = checkFastActivationSafety(linkedMain);
+  const linkedSafety = checkFastActivationSafety(linkedWorktree);
   assert.equal(linkedSafety.ok, false);
   assert.match(linkedSafety.reasons.join(" "), /primary checkout.*linked worktree/);
 
@@ -548,6 +550,14 @@ test("AC2 — start when halted REFUSES with a clear message + resume hint (⛔ 
   assert.equal(s2.code, 0, `start after resume succeeds: ${s2.stdout}\n${s2.stderr}`);
   const st = JSON.parse((await statusJson(root, "worker")).stdout.trim());
   assert.equal(st.running, 1, `worker running=1 after resume+start: ${JSON.stringify(st)}`);
+});
+
+test("driver help documents shared fast safety and the optional extended audit", async () => {
+  const help = await cli(["driver", "--help"]);
+  assert.equal(help.code, 0, `driver help exits 0: ${help.stderr}`);
+  assert.match(help.stdout, /Shared activation safety: start\/resume\/restart require the primary checkout/);
+  assert.match(help.stdout, /untracked evidence is ignored/);
+  assert.match(help.stdout, /restart-readiness-check\.sh remains an optional extended exp5 handoff audit, not a lifecycle prerequisite/);
 });
 
 // ══════════════════════════════════════════════════════════════════════════════════════════════════
