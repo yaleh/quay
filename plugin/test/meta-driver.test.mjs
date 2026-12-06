@@ -1935,6 +1935,44 @@ test('collectInertCheckers: finishedAt 是终态判别量——在飞的红快�
   }
 });
 
+// gap-meta-abortdetected — an ABORTED terminal round is not a writer regression. full-suite-runner's
+// abort-class terminal writes (one-shot provisioning failure, signal kill) and its crashed-runner write
+// land `reason` + `finishedAt` but NO `notEvaluatedCheckers` — the suite never reached the static-check
+// phase, so the inert-guard dimension could not have been measured. Attributing that to
+// `dimension-missing` ("a writer dropped the dimension — mirror regression") sends every reader hunting
+// a writer that never dropped anything, and leaves the round's dark axis unattributed.
+test('collectInertCheckers: 中止/崩溃终态 ⇒ 独立成因 suite-aborted（⛔ 不是 dimension-missing）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-inert-abort-'));
+  const write = (o) => fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify(o), 'utf8');
+  try {
+    fs.mkdirSync(path.join(tmp, '.quay'), { recursive: true });
+    // AC 原样：aborted 终态（finishedAt = epoch 秒 ⇒ 终态）且维度缺席。
+    write({ state: 'red', reason: 'aborted', finishedAt: 1796410855, durationMs: 1 });
+    assert.deepEqual(collectInertCheckers(tmp),
+      { evaluated: false, names: [], cause: 'suite-aborted' },
+      'aborted 终态缺该维度 ⇒ cause=suite-aborted（⛔ 不是 dimension-missing 的写者回归）');
+    // 兄弟实例（硬规则 5b）：runner 崩溃写同属「no correctness conclusion」（full-suite-runner-types.ts）。
+    write({ state: 'red', reason: 'crashed', finishedAt: 1796410855, durationMs: 1 });
+    assert.equal(collectInertCheckers(tmp).cause, 'suite-aborted',
+      'crashed 终态 ⇒ 同一成因（同属无正确性结论族）');
+    // 负控制 ①：**在飞**的 aborted 早红写（finishedAt:null）仍是在飞——它是暂态，runner 随后会写终态。
+    write({ state: 'red', reason: 'aborted', finishedAt: null, durationMs: null });
+    assert.equal(collectInertCheckers(tmp).cause, 'suite-in-flight',
+      '在飞 aborted 早红写 ⇒ suite-in-flight（⛔ 不是 suite-aborted）');
+    // 负控制 ②：真正的写者回归——终态 red 但 reason 不是无结论族（failed）⇒ 仍必须报 dimension-missing，
+    // 否则这一格被静音，真实的镜像回归再也追不到。
+    write({ state: 'red', reason: 'failed', finishedAt: 1796410855, durationMs: 1 });
+    assert.equal(collectInertCheckers(tmp).cause, 'dimension-missing',
+      'failed 终态缺该维度 ⇒ 仍是 dimension-missing（真回归 ⛔ 被 suite-aborted 吞掉）');
+    // 负控制 ③：维度在场时仍是 measured（数组分支优先于 reason）。
+    write({ state: 'red', reason: 'aborted', finishedAt: 1796410855, durationMs: 1, notEvaluatedCheckers: [] });
+    assert.deepEqual(collectInertCheckers(tmp), { evaluated: true, names: [], cause: null },
+      'aborted 终态若带这一维 ⇒ evaluated:true（测得零）');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // 负控制：惰性守卫的名字必须【进摘要】——否则一个新出现的惰性守卫不改变摘要 ⇒ 语义半永不被唤醒。
 test('readingsDigest: inertCheckers 名字进摘要——某个 guard 从在→不在/不在→在都改变摘要', () => {
   const mk = (inert) => ({
