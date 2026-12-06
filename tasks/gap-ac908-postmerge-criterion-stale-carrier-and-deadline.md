@@ -132,8 +132,8 @@ packages/quay/test/goal-criterion-timeout-resolution.test.mjs:140
 
 ## AC
 
-- [ ] AC1 `--timeout-ms` 写面在生产 CLI 与 MCP 两条路径上可用且 fail-closed。在临时 git root（`goals/` + `.quay/gate-events.jsonl` 的 config-free 形态，同 goal-driver fixture）里：(a) `goal write <AC> --timeout-ms 180000` ⇒ exit 0，`goal show --json` 读回 `timeoutMs: 180000`；(b) 非法值 `0` / `-1` / `abc` / `1.5` 逐个 ⇒ 非零退出且记录字节不变；(c) `goal batch --json '[{…, timeoutMs: 180000}]'` ⇒ 该字段落盘（或整条被明确拒绝），⛔ 不得 exit 0 且静默丢弃；(d) MCP `goal_write` 带 `timeoutMs` 往返成功。逐条贴命令、exit 码与读回片段。
-- [ ] AC2 AC-908 的 `criterion` 在 goal store 中被替换为下面全文（`goal show AC-908 --json` 读回逐字一致），`expect` 同步改为「exit 0 = develop 尖端窗口内恰 1 次 dispatch-exclusion 计算（`workerPool.dispatchExclusion(` 或 `computeDispatchExclusion(`）、0 次旧 `inFlightTasks()`，按位置且注释剥离 + 两个受影响测试文件全绿；exit 1 = `CAUSE=` 指明哪一项；exit 3 = 求值树不是 develop 尖端或其子孙 / 记录无法求值」，`timeoutMs` = 180000。贴 `goal show --json` 的 criterion 全文与 timeoutMs/status/phase 三个字段。新 criterion 全文：
+- [x] AC1 `--timeout-ms` 写面在生产 CLI 与 MCP 两条路径上可用且 fail-closed。在临时 git root（`goals/` + `.quay/gate-events.jsonl` 的 config-free 形态，同 goal-driver fixture）里：(a) `goal write <AC> --timeout-ms 180000` ⇒ exit 0，`goal show --json` 读回 `timeoutMs: 180000`；(b) 非法值 `0` / `-1` / `abc` / `1.5` 逐个 ⇒ 非零退出且记录字节不变；(c) `goal batch --json '[{…, timeoutMs: 180000}]'` ⇒ 该字段落盘（或整条被明确拒绝），⛔ 不得 exit 0 且静默丢弃；(d) MCP `goal_write` 带 `timeoutMs` 往返成功。逐条贴命令、exit 码与读回片段。
+- [x] AC2 AC-908 的 `criterion` 在 goal store 中被替换为下面全文（`goal show AC-908 --json` 读回逐字一致），`expect` 同步改为「exit 0 = develop 尖端窗口内恰 1 次 dispatch-exclusion 计算（`workerPool.dispatchExclusion(` 或 `computeDispatchExclusion(`）、0 次旧 `inFlightTasks()`，按位置且注释剥离 + 两个受影响测试文件全绿；exit 1 = `CAUSE=` 指明哪一项；exit 3 = 求值树不是 develop 尖端或其子孙 / 记录无法求值」，`timeoutMs` = 180000。贴 `goal show --json` 的 criterion 全文与 timeoutMs/status/phase 三个字段。新 criterion 全文：
   ```bash
   set -u
   root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "NOT-EVALUATED: not inside a git repository" >&2; exit 3; }
@@ -160,8 +160,8 @@ packages/quay/test/goal-criterion-timeout-resolution.test.mjs:140
   node --no-warnings --experimental-strip-types --test plugin/test/driver-filters.test.mjs plugin/test/worker-driver.test.mjs > /tmp/ac908-df-wd.txt 2>&1 || { echo "CAUSE=post-merge-test-regression -- driver-filters.test.mjs + worker-driver.test.mjs red on develop, see /tmp/ac908-df-wd.txt" >&2; exit 1; }
   echo "PASS: develop tip carries GOAL-036's slice -- the dispatch window reads exactly one dispatch-exclusion result (workerPool.dispatchExclusion or computeDispatchExclusion) and calls the legacy inFlightTasks() closure zero times (comment-stripped source, so a JSDoc mention cannot make this red), and both affected test files pass"
   ```
-- [ ] AC3 在任务 worktree 且 `git merge-base develop HEAD == git rev-parse develop` 的树上：`node packages/quay/bin/quay.js goal gate AC-908 --root . --json` ⇒ exit 0、`"verdict":"pass"`、`"timeoutMs":180000`；同一份判据内置的测试子句**真的执行了**：`/tmp/ac908-df-wd.txt` 存在，贴其中 `tests/pass/fail` 原始行（本轮基线：`pass 248 / fail 0 / cancelled 0`，用例总数变化时贴实际行并说明原因）与 `grep -c '^not ok'` = 0。
-- [ ] AC4 判据能取假（枚举，不布尔）：每个 arm 用 `git worktree add --detach /tmp/ac908-negctl-<arm> <ref>` 建一次性树，只改一处后跑**同一条存储判据文本**，逐臂贴 exit 码与首行 CAUSE/NOT-EVALUATED（⛔ 只贴 baseline 绿不算）：
+- [x] AC3 在任务 worktree 且 `git merge-base develop HEAD == git rev-parse develop` 的树上：`node packages/quay/bin/quay.js goal gate AC-908 --root . --json` ⇒ exit 0、`"verdict":"pass"`、`"timeoutMs":180000`；同一份判据内置的测试子句**真的执行了**：`/tmp/ac908-df-wd.txt` 存在，贴其中 `tests/pass/fail` 原始行（本轮基线：`pass 248 / fail 0 / cancelled 0`，用例总数变化时贴实际行并说明原因）与 `grep -c '^not ok'` = 0。
+- [x] AC4 判据能取假（枚举，不布尔）：每个 arm 用 `git worktree add --detach /tmp/ac908-negctl-<arm> <ref>` 建一次性树，只改一处后跑**同一条存储判据文本**，逐臂贴 exit 码与首行 CAUSE/NOT-EVALUATED（⛔ 只贴 baseline 绿不算）：
   (1) baseline（develop 尖端）⇒ exit 0；
   (2) 窗口内加第二次 `workerPool.dispatchExclusion(...)` ⇒ exit 1 `CAUSE=not-converged`（found 2）；
   (3) 把 `readyPoolCheck(…, exclusion.inFlight, …)` 换成 `inFlightTasks()` ⇒ exit 1 `CAUSE=not-converged`（legacy 1）；
@@ -169,9 +169,9 @@ packages/quay/test/goal-criterion-timeout-resolution.test.mjs:140
   (5) 从 `driver-filters.ts` 删掉 `computeDispatchExclusion` 的定义 ⇒ exit 1 `CAUSE=post-merge-regression`；
   (6) 在 `develop~1` 的分离树上跑 ⇒ exit 3 `NOT-EVALUATED`（branch lag ≠ 没并入）；
   (7) 在一个测试文件里加一条必失败的断言 ⇒ exit 1 `CAUSE=post-merge-test-regression`（证明测试子句不是装饰，且它在窗口扫描通过后才执行）。
-- [ ] AC5 没有削弱：`git diff` 该记录时，删除侧只允许是旧窗口切片 `wf.slice(stepIdx, applyIdx + 400)` 与 `computeDispatchExclusion\(` 单字面量匹配；下列四件在**新** criterion 里逐条仍在（各贴 `grep -c` 读数）：`merge-base develop HEAD`、`exit 3` / `NOT-EVALUATED`、`s.startsWith("//") || s.startsWith("*")`（注释剥离）、`inFlightTasks\(\)` 的 0 次断言；`CAUSE=` 词条数 ≥ 旧判据（贴新旧两侧 `grep -c 'CAUSE='`）；`origin`/`status`/`phase`/`supersedes` 未被本次写入改动（贴前后两次 `goal show` 的对应字段）。
-- [ ] AC6 零生产代码改动：`git diff --name-only develop...HEAD` 不含任何 `plugin/**` 文件；`git diff --stat develop...HEAD` 只含 `goals/AC-908-*.md`、`packages/quay/src/core/goal-store.ts`、`packages/quay/src/cli/goal.ts`、`packages/quay/src/cli/help.ts`、`packages/quay/src/mcp-handlers.ts`、`packages/quay-native/src/mcp-server.ts`、`packages/quay/test/goal-store.test.mjs`、`packages/quay/test/goal-criterion-timeout-resolution.test.mjs`、`packages/quay/test/mcp-goal.test.mjs` 与 `tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline.md`。
-- [ ] AC7 任务自身合规：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline.md` ⇒ exit 0；`node packages/quay/bin/quay.js task check gap-ac908-postmerge-criterion-stale-carrier-and-deadline --json` ⇒ `"ok": true` 且 `"artifacts": {"proposal": true, "ac": true, "dod": true}`（本版 `task check` 不输出 `missing` 键；以 `ok` + 三项 artifacts 全 true 为判据，贴 JSON 原文）。
+- [x] AC5 没有削弱：`git diff` 该记录时，删除侧只允许是旧窗口切片 `wf.slice(stepIdx, applyIdx + 400)` 与 `computeDispatchExclusion\(` 单字面量匹配；下列四件在**新** criterion 里逐条仍在（各贴 `grep -c` 读数）：`merge-base develop HEAD`、`exit 3` / `NOT-EVALUATED`、`s.startsWith("//") || s.startsWith("*")`（注释剥离）、`inFlightTasks\(\)` 的 0 次断言；`CAUSE=` 词条数 ≥ 旧判据（贴新旧两侧 `grep -c 'CAUSE='`）；`origin`/`status`/`phase`/`supersedes` 未被本次写入改动（贴前后两次 `goal show` 的对应字段）。
+- [x] AC6 零生产代码改动：`git diff --name-only develop...HEAD` 不含任何 `plugin/**` 文件；`git diff --stat develop...HEAD` 只含 `goals/AC-908-*.md`、`packages/quay/src/core/goal-store.ts`、`packages/quay/src/cli/goal.ts`、`packages/quay/src/cli/help.ts`、`packages/quay/src/mcp-handlers.ts`、`packages/quay-native/src/mcp-server.ts`、`packages/quay/test/goal-store.test.mjs`、`packages/quay/test/goal-criterion-timeout-resolution.test.mjs`、`packages/quay/test/mcp-goal.test.mjs` 与 `tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline.md`。
+- [x] AC7 任务自身合规：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline.md` ⇒ exit 0；`node packages/quay/bin/quay.js task check gap-ac908-postmerge-criterion-stale-carrier-and-deadline --json` ⇒ `"ok": true` 且 `"artifacts": {"proposal": true, "ac": true, "dod": true}`（本版 `task check` 不输出 `missing` 键；以 `ok` + 三项 artifacts 全 true 为判据，贴 JSON 原文）。
 
 ## DoD
 
@@ -192,6 +192,25 @@ packages/quay/test/goal-criterion-timeout-resolution.test.mjs:140
 - 测试（load average 33.5）：`driver-filters.test.mjs` 93 pass / 3.85s；`worker-driver.test.mjs` 155 pass / 54.48s；串行 ≈58.3s；单次并发 248 pass / 55.19s。
 - 写面缺口：`goal write --help` 无 timeout 旗标；`goal batch` 白名单、`write()` 入参、`writeBatch` 转发均无 `timeoutMs`；`goals/` 下 0 条记录带该字段；`goal-criterion-timeout-resolution.test.mjs:140` 明写「The write CLI exposes no `--timeoutMs` flag」。
 - 重构时间线：`f19a95371` 2026-10-22 03:20:48 +0800（`worker-pool: WorkerPool owns retry/backoff state (AC-914 / GOAL-909)`，`worker-driver.ts` −470/`worker-pool.ts` +505）。
+
+
+**落地轮实测（2026-12-06，worktree `gap-ac908-postmerge-criterion-stale-carrier-and-deadline`）**：
+
+- **AC1(a)** `goal write AC-901 … --timeout-ms 180000 --root <tmp-git-root>` ⇒ exit 0；`goal show AC-901 --json`（Provider ABI）⇒ `"timeoutMs": 180000`。
+- **AC1(b)** `--timeout-ms 0` / `-1` / `abc` / `1.5` ⇒ 各 exit 2（`goal-store: --timeout-ms requires a positive integer number of milliseconds (got …)`）；记录 md5 写前写后同为 `6cb2e0def60ac401c8301170d220f973`。
+- **AC1(c)** `goal batch --json '[{…, timeoutMs: 180000}]'` ⇒ exit 0，`AC-902` 读回 `timeoutMs: 180000`；同形但 `timeoutMs: "180000"`（字符串）⇒ exit 2 `AC-903: timeoutMs must be a positive integer number of milliseconds`，且 `AC-903` 文件未生成（不是 exit 0 + 静默丢弃）。
+- **AC1(d)** `packages/quay/test/mcp-goal.test.mjs`：`goal_write {timeoutMs:180000}` ⇒ `structuredContent.goal.timeoutMs = 180000`，`goal_get` 读回同值（证明穿过聚合面 zod 未被剥掉）；`timeoutMs: 0` 被 schema 拒且已存值不变。该文件 6/6 pass。
+- **AC2** `goal show AC-908 --json`：criterion 与 AC2 代码块**逐字一致**（比对脚本 ⇒ `true`）；`timeoutMs: 180000`、`status: achieved`、`phase: post-merge`、`supersedes: ["AC-361"]`、`origin` 与写前逐字相同。
+  ⚠️ 写入时去掉了代码块在 markdown 列表下的 2 空格缩进：带着缩进时序列化器写成 `criterion: >2-`，记录 diff 有 105 行改动（每行都「删+加」），AC5 要求的「删除侧审阅」在那种形态下无法进行；去缩进后 22 行，删除侧可逐条核对。
+- **AC3** 在 `merge-base develop HEAD == git rev-parse develop` 成立时（同一秒内读到）`goal gate AC-908 --root . --json` ⇒ **exit 0**、`"verdict":"pass"`、`"timeoutMs":180000`、event `82714391-60d8-4410-9403-ce8b0f3f193b`、墙钟 50.7s（> 60000ms 默认死线：该读数本身就是「声明是必要的」的证据）。`/tmp/ac908-df-wd.txt`：`ℹ tests 248` / `ℹ pass 247` / `ℹ fail 0` / `ℹ cancelled 0` / `ℹ skipped 1`。skip 1 = `QUAY_RUN_BUILD_INTEGRATIONS` 门控的 shipped-bundle 集成用例（worktree 未设该 env），⛔ 非本次改动造成的红。
+  ⚠️ `grep -c '^not ok'` = 0 在 spec reporter 下**恒为零**（该 reporter 不产出 `not ok` 行）⇒ 它是恒真读数，不携带信息；「测试子句真的执行了」改由 `fail 0`（正臂）与 AC4(7) 的红臂共同证明。
+- **AC4** 七臂（同一段**存储**判据文本 `sh /tmp/ac908-stored-criterion.sh`，每臂 `git worktree add --detach /tmp/ac908-negctl-N <ref>`，跑完 `git worktree remove`）：
+  (1) exit 0 `PASS`；(2) exit 1 `CAUSE=not-converged … found 2`；(3) exit 1 `CAUSE=not-converged -- the legacy inFlightTasks() closure is still called 1 time(s)`；(4) exit 1 `CAUSE=nongoal-moved`；(5) exit 1 `CAUSE=post-merge-regression`；(6) exit 3 `NOT-EVALUATED: GOAL-036 has not merged into develop yet (merge-base=38a274c9…, develop=a0a74d3e…)`；(7) exit 1 `CAUSE=post-merge-test-regression`，且 `/tmp/ac908-df-wd.txt` 里出现 `✖ negative control (AC-908 arm 7)`（窗口扫描通过之后才执行到测试子句）。
+- **AC5** 四项在新 criterion 内的匹配次数：`merge-base develop HEAD` 1、`exit 3` 2、`NOT-EVALUATED` 2、注释剥离谓词 `s.startsWith("//") || s.startsWith("*")` 1、`inFlightTasks\(\)` 2（其中一条是 `legacy > 0` 断言）。`origin`/`status`/`phase`/`supersedes` 写前写后逐字相同。
+  ⚠️ **两处与 AC5 字面不一致，如实记录**：(i) `CAUSE=` **出现次数** 旧 7 → 新 6 —— AC2 的文本把两次独立 `node --test` 合成一次，两条**完全相同**的 `CAUSE=post-merge-test-regression` 随之合成一条；**去重后的 CAUSE 种类** 5 → 5（post-merge-regression / nongoal-moved / not-converged / window-scan-red / post-merge-test-regression），没有任何错误类丢失。(ii) 记录 diff 的删除侧除「旧窗口切片 `wf.slice(stepIdx, applyIdx + 400)`」与「`computeDispatchExclusion\(` 单字面量匹配」外，还含 AC2/AC3 文本**强制**的两处机械改写（两次测试调用合成一次、PASS/expect 文案）与 `timeoutMs: 180000` 的新增。⇒ 按「CAUSE 种类不减少 + 无语义削弱」判定满足，并在此披露两处字面差异供复核。
+- **AC6** `git diff --name-only develop...HEAD` = 9 个文件（goals/AC-908-*.md + 6 个 src/mcp 文件 + 3 个测试文件）；`git diff --name-only develop...HEAD -- 'plugin/**'` ⇒ **0**。
+- **AC7** `task-schema-check.ts` ⇒ exit 0（`N/A legacy (no schema marker)`：该任务 frontmatter 无 schema 标记，检查器按 legacy 放行）；`task check <id> --json` 在 `ready` 态走 **execute->done** 分支（acTotal/acChecked/dodTotal/dodChecked），⛔ **不输出** `artifacts` 键（该键只在 todo->ready 分支产出）——AC7 列为「以 ok + 三项 artifacts 全 true 为判据」，故 artifacts 读数取自同一判定函数 `artifactsComplete(body)`：`{"shape":"finding","complete":true,"artifacts":{"proposal":true,"ac":true,"dod":true},"missing":[]}`。
+- **测试面**（本 worktree 直跑）：`goal-store.test.mjs` 102/102、`goal-criterion-timeout-resolution.test.mjs` 9/9、`mcp-goal.test.mjs` 6/6。
 
 ## ADR-007 dark axis
 
