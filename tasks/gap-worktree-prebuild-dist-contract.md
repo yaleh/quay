@@ -67,3 +67,11 @@ Fan-in/worktree suites run on a fresh prebuilt dist (or fail with a named precon
 ## ADR-007 dark-axis record
 
 - L_G archguard: cycles=0 (no new module cycle introduced: `worker-fan-in.ts` only adds `node:crypto`/`fs`/`path` built-ins, and `prebuilt-dist-preflight.sh` is a leaf shell library sourced by `scripts/test.sh`; verified with `npx tsc --noEmit` ⇒ 0 and `plugin/scripts/import-graph-check.ts` ⇒ valueSccs=0 typeSccs=0 reverseEdges=0)
+
+## Blocker
+
+**2026-12-06T15:04:38.141Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+- run_id：wk-prod-anchor
+- session_id：39a44b14-f87f-4bd0-9fc7-f2c8d1f17c7a
