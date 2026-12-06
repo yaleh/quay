@@ -25,6 +25,7 @@ The shared gate is exercised through the actual driver runtime and MCP control-p
 - CLAUDE.md
 - experiments/quay-perpetual-stream/scripts/restart-readiness-check.sh
 - packages/quay/src/cli/driver.ts
+- packages/quay/src/cli/help.ts
 - packages/quay/src/kernel/control-plane-http.ts
 - packages/quay/src/kernel/control-state.ts
 - plugin/scripts/driver-runtime.ts
