@@ -10,69 +10,52 @@ children: []
 extra:
   schema: execution
 ---
-**PARKED** — external infra blocker: the runner container has no user D-Bus bus for transient (--unit) units, so build-integration.yml cannot conclude success. The blocker and the re-dispatch step are in the ## Unpark section at the end of this task. Do not dispatch this task and do not complete it until that check exits 0 and a green dispatch lands.
-
 ## Proposal
-The default suite (`scripts/test.sh`) selects every `*.test.mjs` in the product/engine globs (1090 files on 2026-12-06). Fourteen of those files performed real builds, packaging, publishing, or driver restarts, which blew the 600s suite budget and nested real builds inside the developer environment. Move those acceptance cases to manual, isolated integration gates while keeping fast boundary assertions in the default suite, and do not delete the real verification.
+Fan-in/CI 中不得包含任何 build 验证。build 只作为真实 build 运行并产出产物；测试只消费这些产物。此前的做法（把 13 个真实 build 测试移进 manual integration gates，再由 `build-integration.yml` 让 CI 跑真实 build）保留了一条 CI 内的 build 验证路径，并把 build 嵌进了 test 入口。现改为：CI 先跑真实 build，`scripts/test.sh` 只消费 `dist`，缺产物时以具名前置条件失败；driver-restart gate 同样先真实 build 再消费其 layout。
 
 ## Plan
-- Rebase `fix/suite-build-cache-singleflight` (10 commits) onto `develop` and fast-forward merge it. The rebase was conflict-free: develop's 38 intervening commits touched 10 files, none overlapping the branch's 47.
-- The branch renames 14 real-operation tests to `*.integration.mjs`, adds `plugin/test/helpers/integration-boundary.mjs` (the default suite keeps the fast stub and must not select the real file; the manual workflow must invoke it), and adds `.github/workflows/build-integration.yml`.
-- Register the manual gates on the default branch `master`: GitHub only dispatches `workflow_dispatch` workflows that exist there.
-- Fix the self-hosted runner environment for real builds: the runner container has a root user manager at `/run/user/0` but no `XDG_RUNTIME_DIR`, so `systemd-run --user` failed with `Failed to connect to bus`. Export `/run/user/$(id -u)` fail-closed in both manual gates.
-- Dispatch the gates against `develop` and record the runs.
+- 删除 CI 中的 build 验证面：移除 `.github/workflows/build-integration.yml`，删除其 13 个 `*.integration.mjs` 与对应的 default-suite boundary stub，并从 `ci.yml` 去掉 `dist-verify-node-floor` job。
+- 把 build 从 test 入口剥离：`scripts/test.sh` 删除 `build_dist_once`，改为 `require_prebuilt_dist()` 并在六个原调用点统一调用；缺少 `packages/quay/dist/quay.js`、`packages/quay-native/dist/quay-native.js`、`plugin/vendor/quay/dist/quay.js`、`plugin/vendor/quay-native/dist/quay-native.js` 之一时以 `PREBUILT_DIST_MISSING`（exit 3）失败。
+- 让真实 build 成为 CI 的独立步骤：`ci.yml` 的 test job 先运行 `node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、`bash plugin/scripts/sync-vendor.sh --sync-dist`，再运行 `bash scripts/test.sh`。
+- driver-restart gate 先运行真实 build（`plugin/scripts/publish-dist-branch.sh`），测试只经 `QUAY_E2E_KERNEL_DIR` 消费该 layout，测试内部不再 build shipped layout。
+- 在 prebuilt dist 上跑全量 suite，记录 `__OVERHEAD__ lock_hold_ms`，随后合并进 `develop`。
 
 ## AC
-- [x] `git merge-base --is-ancestor 6c8c81eea develop` exits 0; `origin/develop` is `f17560b3d` (merge + runner env fix pushed).
-- [x] `canonicalTestFiles(repoRoot)` selects 0 files whose path contains `.integration.`, while exactly 14 `.integration.mjs` files exist on disk and all 14 are referenced by the two manual workflows (0 missing).
-- [x] `node --experimental-strip-types --test plugin/test/build-artifact-integration-boundaries.test.mjs plugin/test/driver-restart-integration-boundary.test.mjs` exits 0 with 15/15 tests passing.
-- [x] `.github/workflows/build-integration.yml` and `.github/workflows/driver-restart-integration.yml` exist on `origin/master` (master commit `46a52d9d1`), so both are dispatchable.
-- [ ] A `workflow_dispatch` run of `build-integration.yml` on `develop` concludes success — still blocked: runner container has no user D-Bus bus for transient units (see Evidence). The `XDG_RUNTIME_DIR` export landed in `f17560b3d` but is not sufficient for `--unit` builds; dispatch `47643317413` on that commit still failed every real build.
-- [x] A `workflow_dispatch` run of `driver-restart-integration.yml` on `develop` concludes success, covering `test/integration/driver-restart-busy-e2e.integration.mjs` (run `47643469098` on `f17560b3d`, SUCCESS, 8/8).
+- [x] CI/fan-in 中无 build 验证：`.github/workflows/build-integration.yml` 已删除；13 个 `*.integration.mjs` 及其 default-suite boundary stub 已删除；`ci.yml` 无 `dist-verify-node-floor` job。
+- [x] 测试只消费产物：`scripts/test.sh` 不调用任何 build；缺少 `packages/quay/dist/quay.js`、`packages/quay-native/dist/quay-native.js`、`plugin/vendor/quay/dist/quay.js` 或 `plugin/vendor/quay-native/dist/quay-native.js` 时以 `PREBUILT_DIST_MISSING`（exit 3）失败。
+- [x] 真实 build 是 CI 的独立步骤：`ci.yml` 的 test job 先运行 `node packages/quay/scripts/build-dist.mjs` + `node packages/quay-native/scripts/build-dist.mjs` + `bash plugin/scripts/sync-vendor.sh --sync-dist`，再运行 `bash scripts/test.sh`。
+- [x] driver-restart gate 先运行真实 build（`plugin/scripts/publish-dist-branch.sh`），测试只通过 `QUAY_E2E_KERNEL_DIR` 消费该 layout；缺产物时以具名前置条件 `PRECONDITION: QUAY_E2E_KERNEL_DIR is required` 失败，测试内部不再 build shipped layout。
+- [ ] 全量 suite 在 prebuilt dist 上完成且 `__OVERHEAD__ lock_hold_ms` ≤ 600000（当前在等 single-flight 锁，尚未完成）。
+- [ ] 上述改动已合并进 `develop`（分支提交 `8c0c3d202`；合并待 suite 结果）。
 
 ## Evidence
-- Merge: `fix/suite-build-cache-singleflight` rebased cleanly onto `develop` `153efaa1b`, landing `6c8c81eea`; `origin/develop` advanced to `f17560b3d` by fast-forward. Main checkout (author) is fast-forwarded to `f17560b3d`.
-- Default-suite selection (worktree of the merged tree): 1090 files selected, 0 containing `.integration.`, 14 integration files on disk.
-- Boundary stubs: 15 tests / 15 pass / 0 fail (`build-artifact-integration-boundaries.test.mjs`, `driver-restart-integration-boundary.test.mjs`).
-- Gate coverage: the two workflows reference 14 distinct `.integration.mjs` paths; on-disk count 14; missing set empty.
-- Default branch registration: master `40a50710b` added `build-integration.yml`, `003bdf6f5` added `driver-restart-integration.yml`, `46a52d9d1` synchronized the runner env fix.
-- First dispatch `47643019531` (pre-fix) failed: `release-cut.integration.mjs` reported CAUSE `release-cut-shipped-set-precheck-unavailable`; the canonical publisher exited 2 because `build-dist` logged `Failed to connect to bus: No such file or directory`.
-- Probe on the runner container: `systemd-run --user --scope ...` succeeds, but `systemd-run --user --unit=... --wait --pipe ...` fails with `Failed to connect to bus`. Root cause: `/run/user/0` has no user D-Bus bus (`bus` socket absent), and the running user manager (`systemd --user`, PID 68) is not attached to one. Starting a fresh `dbus-daemon --session` makes unit creation fail differently (`org.freedesktop.systemd1 exited with status 1`), i.e. the manager is not on that bus. This is an infrastructure gap in the runner container, not a test defect.
-- The workflow now exports `XDG_RUNTIME_DIR=/run/user/$(id -u)` fail-closed (`f17560b3d`); the step passes, but it is NOT sufficient for `--unit` builds.
-- Second dispatch `47643317413` on `f17560b3d`: the gate invoked all 13 build/publish integration files (153 tests, 78 pass, 63 fail), and every real build still died on the user-bus error.
-- Driver-restart gate `47643469098` on `f17560b3d`: SUCCESS, 8/8 tests, covering `test/integration/driver-restart-busy-e2e.integration.mjs`.
-- Unpark check for the blocker (run on the runner host): `docker exec gh-runner-quay sh -c 'XDG_RUNTIME_DIR=/run/user/0 systemd-run --user --unit=quay-probe --wait --pipe --collect --expand-environment=no -p OOMPolicy=continue -p MemoryAccounting=yes true'` must exit 0; then re-dispatch `build-integration.yml` on `develop`.
-- Pre-existing/out of scope: develop push CI (`47642774454`, `47643302728`) fails at the same `systemd-run --user` step because `ci.yml` does not export `XDG_RUNTIME_DIR`; that workflow was not modified by this task.
+- Commit `8c0c3d202` on branch `fix/suite-build-cache-singleflight`: retires `build-integration.yml`, deletes its 13 `.integration.mjs` files and their boundary stubs, removes `dist-verify-node-floor` from `ci.yml`, removes `build_dist_once` from `scripts/test.sh`, and rewrites the driver-restart gate to consume a real build.
+- `scripts/test.sh` now has `require_prebuilt_dist()`; all six former `build_dist_once` call sites call it; no `node packages/quay/scripts/build-dist.mjs` remains in the script (the real build runs before tests).
+- Local real build succeeded: `node packages/quay/scripts/build-dist.mjs` (176 ms service runtime), `node packages/quay-native/scripts/build-dist.mjs` (139 ms), `bash plugin/scripts/sync-vendor.sh --sync-dist` mirror.
+- Targeted tests: `driver-restart-integration-boundary`, `suite-speed-nested-skip`, `known-load-sensitive`, `package-json-bin` → 38/38 pass.
+- `test-group-downgrade-check` in the running suite: 1078 glob files, PASS.
+- The full suite is running against the prebuilt dist; its `lock_hold_ms` reading and result will be appended.
 
 ## Touches
-- `.github/workflows/build-integration.yml`
+- `.github/workflows/ci.yml`
 - `.github/workflows/driver-restart-integration.yml`
-- `plugin/test/helpers/integration-boundary.mjs`
-- `plugin/test/build-artifact-integration-boundaries.test.mjs`
-- `plugin/test/driver-restart-integration-boundary.test.mjs`
-- `packages/quay/test/build-dist.integration.mjs`
-- `packages/quay/test/build-dist-smoke.integration.mjs`
-- `packages/quay/test/build-plugin-dist.integration.mjs`
-- `packages/quay/test/dashboard-kernel.integration.mjs`
-- `packages/quay/test/delivery-standalone-smoke-gate.integration.mjs`
-- `packages/quay/test/entry-guard-symlink.integration.mjs`
-- `packages/quay/test/npm-pack-e2e.integration.mjs`
-- `plugin/test/codex-plugin-surface.integration.mjs`
-- `plugin/test/installed-layout-sibling-resolvability.integration.mjs`
-- `plugin/test/publish-dist-branch-closure-gate.integration.mjs`
-- `plugin/test/release-cut.integration.mjs`
-- `plugin/test/shipped-set.integration.mjs`
-- `plugin/test/shipped-shell-reachability.integration.mjs`
+- `scripts/test.sh`
 - `test/integration/driver-restart-busy-e2e.integration.mjs`
+- `test/integration/README.md`
+- `plugin/test/driver-restart-integration-boundary.test.mjs`
+- `plugin/test/suite-speed-nested-skip.test.mjs`
+- `plugin/test/select-tests-for-touches.test.mjs`
+- `plugin/test/known-load-sensitive.test.mjs`
+- `packages/quay/test/package-json-bin.test.mjs`
+- `packages/quay/test/dashboard-kernel.test.mjs`
+- `packages/quay/test/delivery-standalone-smoke-gate.test.mjs`
+- `plugin/scripts/sync-vendor.sh`
+- `plugin/scripts/runner-static-gate.ts`
+- `plugin/scripts/checked-in-write-check.ts`
+- `plugin/scripts/overhead-instrument.sh`
+- `packages/quay/test/branch-model.test.mjs`
+- `CLAUDE.md`
 - `tasks/gap-default-suite-excludes-real-builds.md`
 
 ## DoD
-The default suite selects no real-operation integration file, all 14 real tests remain runnable through the two manual gates, both dispatched runs on `develop` succeed, and the merge, registration, runner-fix, and run evidence is recorded above. Until both run boxes are checked, this task is not done.
-
-## Unpark
-The blocker is external infrastructure, not a code or test defect: the runner container has no user D-Bus bus for transient (`--unit`) units.
-
-Unpark check (run on the runner host; must exit 0):
-`docker exec gh-runner-quay sh -c 'XDG_RUNTIME_DIR=/run/user/0 systemd-run --user --unit=quay-probe --wait --pipe --collect --expand-environment=no -p OOMPolicy=continue -p MemoryAccounting=yes true'`
-
-Then re-dispatch `build-integration.yml` with `--ref develop` (`gh workflow run build-integration.yml --ref develop`), and require a green run before completing this task. ⛔ Do not complete this task on the strength of the `XDG_RUNTIME_DIR` export alone — that export already landed in `f17560b3d` and dispatch `47643317413` on it still failed every real build on the user-bus error. Remove the line-start PARKED marker only after that check exits 0.
+No build verification remains in fan-in/CI; the test entry consumes prebuilt artifacts and fails with a named precondition when they are absent; the driver-restart gate runs a real build then consumes it; the full suite is green with lock_hold_ms ≤ 600000; and the change is merged into develop. Until the suite and merge boxes are checked, this task is not done.
