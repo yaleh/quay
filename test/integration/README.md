@@ -2,11 +2,17 @@
 
 These tests exercise real built layouts, long-lived processes, package publication, or service control. They are deliberately outside the `scripts/test.sh` canonical glob. Run them only through their named manual workflow (or an explicitly isolated local integration environment); do not add them to the default unit suite.
 
+## Build and publish acceptance
+
+Workflow: `.github/workflows/build-integration.yml` (`workflow_dispatch` only). This gate owns real package builds, `npm pack`/install checks, shipped-layout bundle builds, and publish-fixture tests. Its files use `.integration.mjs` where the whole test file is integration-only; targeted bundle ACs retained in large fast test files are registered only when `QUAY_RUN_BUILD_INTEGRATIONS=1` and run by the same manual workflow. The suffix is deliberate: checked-in-write's changed-input selector imports `.test.mjs`/`.test.ts` files in child Node processes, so an integration file must not carry those suffixes.
+
+`dashboard-kernel.integration.mjs` preserves both the pure kernel/vector assertions and its real external `npm pack` + install acceptance; its default-suite stub checks only the boundary and does not claim to run those behavior assertions. `delivery-standalone-smoke-gate.integration.mjs` preserves the real fixed-gate/CLI/record checks and smoke script. These files are run together only through the manual integration workflow.
+
 ## Driver restart / busy-worker acceptance
 
 Workflow: `.github/workflows/driver-restart-integration.yml` (`workflow_dispatch` only). It runs the complete acceptance file serially on the self-hosted runner with disk-backed `TMPDIR`; it does not invoke `scripts/test.sh` or a nested suite.
 
-`driver-restart-busy-e2e.test.mjs` remains intact as the shipped-layout, real-process acceptance gate. Its AC-to-fast-test coverage map is:
+`driver-restart-busy-e2e.integration.mjs` remains intact as the shipped-layout, real-process acceptance gate. Its `.integration.mjs` suffix deliberately keeps it out of both the default `*.test.mjs` glob and the checked-in-write-check's `*.test.mjs`/`*.test.ts` changed-input selector (the latter imports changed inputs in child Node processes and would otherwise execute test callbacks during static preflight). Its AC-to-fast-test coverage map is:
 
 | Integration AC | Real behavior retained here | Related fast/fixture-level coverage in the default suite |
 |---|---|---|

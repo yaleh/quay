@@ -10,7 +10,7 @@ import { canonicalTestFiles } from "../scripts/canonical-test-files.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
-const INTEGRATION_TEST = "test/integration/driver-restart-busy-e2e.test.mjs";
+const INTEGRATION_TEST = "test/integration/driver-restart-busy-e2e.integration.mjs";
 const INTEGRATION_WORKFLOW = ".github/workflows/driver-restart-integration.yml";
 
 test("driver restart real-process acceptance stays outside the default suite and on a manual isolated gate", () => {
@@ -25,7 +25,7 @@ test("driver restart real-process acceptance stays outside the default suite and
   const workflow = fs.readFileSync(path.join(REPO_ROOT, INTEGRATION_WORKFLOW), "utf8");
   assert.match(workflow, /^on:\s*\n\s+workflow_dispatch:\s*$/m,
     "real restart acceptance must be manually dispatched, not run on every push/PR");
-  assert.match(workflow, /node --experimental-strip-types --test --test-concurrency=1 test\/integration\/driver-restart-busy-e2e\.test\.mjs/,
+  assert.match(workflow, /node --experimental-strip-types --test --test-concurrency=1 test\/integration\/driver-restart-busy-e2e\.integration\.mjs/,
     "the isolated gate must execute the real acceptance file directly and serially");
   assert.doesNotMatch(workflow, /scripts\/test\.sh|full-suite-runner\.ts/,
     "the integration workflow must not recursively launch the default/full suite");

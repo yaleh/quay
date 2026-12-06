@@ -3887,7 +3887,8 @@ test("AC2 (shipped 负控制) — 包根打平布局（无 packages/quay/src）�
 // 拒剥 node_modules 下 .ts」这层 ⇒ 真 shipped 布局的 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING 漏网。
 // 本条用真 bundle（worker-driver.js）放到 node_modules 下真 import：ff-merge + gate-event-store 已被
 // coreSrcAliasPlugin 内联（自包含），import 成功且 appendCompleteGateEvent 真能写 complete GateEvent。
-test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 import：ff-merge + gate-event-store 内联，appendCompleteGateEvent ok:true", async (t) => {
+const registerShippedBundleIntegration = process.env.QUAY_RUN_BUILD_INTEGRATIONS === "1" ? test : test.skip;
+registerShippedBundleIntegration("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 import：ff-merge + gate-event-store 内联，appendCompleteGateEvent ok:true", async (t) => {
   const phase = (name, startedAt, details = {}) => console.error(`[quay-test-timing] ${JSON.stringify({ test: "worker-driver-shipped", phase: name, startedAt, endedAt: Date.now(), durationMs: Date.now() - startedAt, ...details })}`);
   // 1. stage 真实 shipped 布局：plugin/scripts 整树拷到 <stage>/node_modules/quay/plugin/scripts（模块位于
   //    node_modules 下），且 <stage>/node_modules/quay/ 无 packages/quay 平级 ⇒ dev-tree
