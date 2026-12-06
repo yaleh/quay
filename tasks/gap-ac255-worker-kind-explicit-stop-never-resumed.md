@@ -147,3 +147,11 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 **执行面提示**：worker kind 正是本任务的执行器；它处于停止态时本任务不会被 worker driver 派发。执行者应为 **manager / 人授权代理**（CLAUDE.md「driver 进程管理」：manager 持人 2026-08-24 的 driver 生命周期常设授权）。若执行者判断连 additive resume 也需授权，必须显式记录并升级，不得静默跳过而把任务标成完成。
 
 **本轮 DoD 状态（2026-12-06T19:10Z）**：worker 半边四项已达成（desired 含 worker、halted=false、新心跳 age=1min、pid 去重 1≤2）；**criterion EXIT=0 未达成**，因为 quality/meta 自 12:05 起被显式停机且不在本任务授权内。故**不标 done**，任务以 `**PARKED` + 可跑的 unpark 检查停放，等 meta/quality 的处置裁定。
+
+## Blocker
+
+**2026-12-06T19:16:32.161Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：c741139e-d813-4348-a494-f13a2ed7b762
