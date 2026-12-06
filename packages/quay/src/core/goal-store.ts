@@ -341,6 +341,24 @@ function parseStaleMs(value: unknown): number | null {
   return null;
 }
 
+// `timeoutMs` — a record's OWN acceptance deadline, the TOP rung of `resolveAcceptanceTimeout`.
+// Strict finite POSITIVE INTEGER, refused rather than coerced: `spawnSync` reads a `NaN`/`0`
+// `timeout` as "no deadline", so a typo'd value must not silently TURN THE GUARD OFF (hard rule 3b
+// — an unreadable value must not project as a working one). ⛔ No truthy/`Number()` coercion:
+// `1e3` / `1.5` / `0` / `-1` / `"abc"` are all refused — by this function AND by the CLI flag.
+// `undefined` ⇒ patch semantics (keep the stored value). Lives OUTSIDE `createGoalStore` because
+// that factory's span is ratcheted at 900 lines
+// (gap-routine-architecture-analysis-god-function-creategoalstore), and a per-field validator is
+// not part of the store's composition surface.
+function assertValidTimeoutMs(id: string, timeoutMs: unknown): void {
+  if (timeoutMs === undefined) return;
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || !Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(
+      `${id}: timeoutMs must be a positive integer number of milliseconds (got ${JSON.stringify(timeoutMs)}) — a non-integer/zero/NaN deadline is treated by the runner as "no deadline" and would silently disable the guard`
+    );
+  }
+}
+
 // Read `.quay/config.yml`'s `goals:` section from the workspace root. cap/stale are OPTIONAL
 // overrides of the defaults above; an absent/unparseable config or `goals:` section yields the
 // defaults (never a crash — the store must work in a bare checkout with no config.yml).
@@ -663,16 +681,9 @@ export function createGoalStore(
      *  semantics (keep the stored value; absent projects as `pre-merge`). Any other string is
      *  REFUSED — the phase is a declared fact, ⛔ not inferred from the criterion's text. */
     phase?: string;
-    /** The record's OWN acceptance deadline (ms) — the TOP rung of `resolveAcceptanceTimeout`, i.e.
-     *  the value that governs `goal gate` for this record BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the
-     *  60000ms default. Until this parameter existed the field was readable but had NO supported write
-     *  face (only a hand-edit of `goals/*.md`, which bypasses the store) — so a legitimately-slow
-     *  criterion could not be given room in a way the store itself validated
-     *  (tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline).
-     *  ⛔ Strict finite POSITIVE INTEGER, refused rather than coerced: `spawnSync` treats a `NaN`
-     *  `timeout` as "no deadline", so a typo'd value must not silently TURN THE GUARD OFF (hard rule
-     *  3b — an unreadable value must not project as a working one). `undefined` ⇒ patch semantics
-     *  (keep the stored value). */
+    /** The record's OWN acceptance deadline (ms) — the TOP rung of `resolveAcceptanceTimeout` (it
+     *  governs `goal gate` BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the 60000ms default). Validated by
+     *  `assertValidTimeoutMs`; `undefined` ⇒ patch semantics (keep the stored value). */
     timeoutMs?: number;
     /** P6b: a per-call fidelity judge overriding the store-level seam (the CLI's
      *  `--fidelity-judge-argv` path). `undefined` ⇒ fall back to the store-level `fidelityJudge`. */
@@ -721,21 +732,8 @@ export function createGoalStore(
         `${id} is a GOAL record and cannot carry a \`phase\` field — phase is an AC property (a goal is judged by the conjunction of its ACs, each with its own phase)`
       );
     }
-    // `timeoutMs` — the record's own acceptance deadline. Validated BEFORE the lock and before any
-    // mutation, so an invalid value writes NOTHING (the file stays byte-identical, not "written then
-    // complained about"). ⛔ No truthy/`Number()` coercion: `--timeout-ms 1e3` / `1.5` / `0` / `-1` /
-    // `abc` are all refused here AND at the CLI flag (two faces, one rule). The reason is not
-    // stylistic: a `NaN`/`0` deadline is read by `spawnSync` as "no deadline", so a typo would
-    // SILENTLY DISABLE the very guard this value configures — the "unreadable projects as valid"
-    // shape of hard rule 3b.
-    if (
-      timeoutMs !== undefined &&
-      (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || !Number.isInteger(timeoutMs) || timeoutMs <= 0)
-    ) {
-      throw new Error(
-        `${id}: timeoutMs must be a positive integer number of milliseconds (got ${JSON.stringify(timeoutMs)}) — a non-integer/zero/NaN deadline is treated by the runner as "no deadline" and would silently disable the guard`
-      );
-    }
+    // Validated BEFORE the lock and before any mutation, so an invalid value writes NOTHING.
+    assertValidTimeoutMs(id, timeoutMs);
     return withFileLock(goalDir, id, () => {
       const existingFile = fileNameForId(goalDir, id);
       let frontmatter: GoalFrontmatter = {};
@@ -1306,10 +1304,7 @@ export function createGoalStore(
           if (supersedes !== undefined) touched.push("supersedes");
           if (supersededBy !== undefined) touched.push("superseded-by");
           if (longTerm !== undefined) touched.push("long-term");
-          // `timeoutMs` is an OWNED frontmatter key already (see OWNED_KEYS / the ordered key list);
-          // without this line a write that ONLY declared a deadline would commit as the opaque
-          // `update`, indistinguishable from a no-op field write in `git log`.
-          if (timeoutMs !== undefined) touched.push("timeoutMs");
+          if (timeoutMs !== undefined) touched.push("timeoutMs"); // else a deadline-only write commits as `update`
           if (body !== undefined) touched.push("body");
           action = touched.length > 0 ? `field:${touched.join(",")}` : "update";
         }
@@ -1359,9 +1354,7 @@ export function createGoalStore(
     body?: string;
     /** SPEC-goal-branch §4.7 (裁定⑭⑮) — an AC's declared evaluation phase (validated by `write`). */
     phase?: string;
-    /** The record's own acceptance deadline (ms) — validated by `write` (positive integer or throw),
-     *  ⛔ never silently dropped by this layer: a batch record carrying a bad value FAILS the batch
-     *  rather than writing the record without its deadline. */
+    /** The record's own acceptance deadline (ms) — validated by `write`; ⛔ never silently dropped. */
     timeoutMs?: number;
     force?: boolean;
     actor?: string;
