@@ -75,7 +75,7 @@ function makeRoot(tag) {
  *   mode="silent"  ⇒ 永不 settle，且**一个字都不写**（载体保持夹具预置的陈旧 mtime / 不存在）。
  *   mode="healthy" ⇒ 永不 settle，但每 100ms 追写一条 round 心跳（AC138-3 的 liveness 直接量）。
  */
-function writeHarness(root, { silenceMs, mode }) {
+function writeHarness(root, { silenceMs, mode, judgeWriter = false }) {
   const file = path.join(root, "anchor-harness.mjs");
   fs.writeFileSync(
     file,
@@ -87,6 +87,7 @@ const root = process.argv[2];
 const invokes = path.join(root, ".quay", "invoke.jsonl");
 const carrier = path.join(root, ".quay", ${JSON.stringify(CARRIER)});
 const MODE = ${JSON.stringify(mode)};
+const JUDGE = ${JSON.stringify(judgeWriter)};
 await runAnchor({
   root,
   kinds: [${JSON.stringify(KIND)}],
@@ -102,6 +103,13 @@ await runAnchor({
         fs.appendFileSync(carrier, JSON.stringify({ ts: new Date().toISOString(), pid: process.pid }) + "\\n");
         await new Promise((r) => setTimeout(r, 100));
       }
+    }
+    if (JUDGE) {
+      // **第二写者**（生产：pool-quality-judge）：只推进文件 mtime，⛔ 不写 round 心跳（没有 ts，
+      // 只有 judgedAt）。判据若用 mtime，这会把它伪装成「循环健康」。
+      setInterval(() => {
+        fs.appendFileSync(carrier, JSON.stringify({ round: -1, judgedAt: new Date().toISOString(), state: "verified", verdicts: [] }) + "\\n");
+      }, 100);
     }
     return await new Promise(() => {});
   },
@@ -156,7 +164,7 @@ function statusJson(root, kind) {
 test("AC1 — anchor 托管 quality 但其 round 心跳超过上限未推进 ⇒ heartbeat=stalled、running=false（driver_alive 仍为 1），且同一机制 respawn 该循环", async (t) => {
   withLimit(t, LIMIT_MS);
   const root = makeRoot("ac1");
-  const harness = writeHarness(root, { silenceMs: LIMIT_MS, mode: "silent" });
+  const harness = writeHarness(root, { silenceMs: LIMIT_MS, mode: "silent", judgeWriter: true });
   // 夹具：一张**陈旧**的轮心跳载体（finding 的生产形状：文件在、末条记录很久以前）。
   const carrier = path.join(root, ".quay", CARRIER);
   const oldMs = Date.now() - 10 * 60_000;
