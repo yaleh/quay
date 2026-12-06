@@ -75,6 +75,9 @@ import { NOT_EVALUATED, dist, type Dist, type MaybeNum } from "./duration-report
 import { parsePerFileLines, type PerFileRecord } from "./measure-trend-check.ts";
 // The ONE suite-slot definition point (paths + the read-only held probe).
 import { suiteLockBase, suiteLockSlotCount, suiteLockSlotPaths, probeLockHeld } from "./suite-lock-slots.ts";
+// The ONE `.quay` state-path home (the dir plus the two carriers this report reads) — so this reader
+// cannot drift from the writers when a carrier name moves (tasks/gap-routine-semantic-dedup-scan-quay-state-path-literals).
+import { QUAY_DIR, fullSuiteStatePath, verificationRoundPath } from "./quay-state-paths.ts";
 
 // The NOT-EVALUATED sentinel is part of this report's public vocabulary (tests + any consumer of the
 // JSON read the same string).
@@ -887,8 +890,8 @@ export function buildSuiteEvidenceReport(opts: BuildOptions): SuiteEvidenceRepor
   const root = path.resolve(opts.root);
   const topN = opts.topN ?? 10;
   const nowMs = opts.nowMs ?? Date.now();
-  const stateDir = path.join(root, ".quay");
-  const stateFile = path.join(stateDir, "full-suite-state.json");
+  const stateDir = path.join(root, QUAY_DIR);
+  const stateFile = fullSuiteStatePath(root);
 
   const stateRead = readSuiteState(stateFile);
   const state = stateRead.parsed ? stateRead.value : null;
@@ -899,7 +902,7 @@ export function buildSuiteEvidenceReport(opts: BuildOptions): SuiteEvidenceRepor
   // A log found but belonging to a DIFFERENT round is not this round's log: using its per-file lines
   // would mix two rounds (硬规则 4b). It still counts as a log when the round's runId is unknown.
   const logUsable = logRead.carrier.status === "present" && logRead.text !== null && logRead.runIdMatch !== false;
-  const roundRecordFile = path.join(stateDir, "verification-round.jsonl");
+  const roundRecordFile = verificationRoundPath(root);
   const roundRead = readLatestRoundRecord(roundRecordFile, stateRunId ?? logRead.logRunId);
   const runId = stateRunId ?? logRead.logRunId;
   const roundUsable = roundRead.record !== null && roundRead.matched === true;
