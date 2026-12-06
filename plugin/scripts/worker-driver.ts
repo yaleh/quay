@@ -280,6 +280,7 @@ import {
   parseSelectorOutput,
   appendHeartbeatLine,
   runSelectorWorker,
+  type SelectorFailClosedDetail,
   kindStopRequested,
   kindStopProbe,
   makeStopCondition,
@@ -6854,13 +6855,17 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
           break;
         }
         step = "selector";
-        const sel = await runSelectorWorker(candidates, selectorArgv, rootDir);
+        const selectorFailure: SelectorFailClosedDetail = { detail: null };
+        const sel = await runSelectorWorker(candidates, selectorArgv, rootDir, selectorFailure);
         if (!sel) {
-          // 候选非空但 selector 交不出选择：现在唯一来源是 selector 子进程 infra 失败（spawn/超时，
-          //   exit null）——parseSelectorOutput 对非空候选必回退首个、不再返回 null（cross-project
-          //   dogfood cpd-771863-1793687392142-rk5czv c1：null exit 曾退化成派 candidates[0]）。
-          //   与「pool-empty」不同形（硬规则 3b）：selector 基建故障绝不当空池报告。
-          waitReason = "selector-infra-failure (selector worker spawn/timeout) — no dispatch this round";
+          // 候选非空但 selector 交不出选择：来源只有 selector 子进程 infra 失败（spawn/超时 ⇒ exit null；
+          //   launcher-not-found / 认证失败 / 限流 ⇒ 非零 exit）——parseSelectorOutput 对非空候选只在
+          //   infra 失败时返回 null，exit 0 的「跑完但没选出」仍回退首个。
+          //   （cpd-771863-1793687392142-rk5czv c1：null exit 曾退化成派 candidates[0]；
+          //    cpd-2651095-1796421270119-31wtmx c1：exit 127 同样退化成派 candidates[0] 并记在一个任务头上。）
+          //   与「pool-empty」不同形（硬规则 3b）：selector 基建故障绝不当空池报告；退出码/stderr 原文
+          //   由 failure 出参落进轮记录（⛔ 不让「不派发」退化成零诊断）。
+          waitReason = `selector-infra-failure (selector worker spawn/timeout/non-zero exit${selectorFailure.detail ? `: ${selectorFailure.detail}` : ""}) — no dispatch this round`;
           break;
         }
         step = "spawn-worker";
