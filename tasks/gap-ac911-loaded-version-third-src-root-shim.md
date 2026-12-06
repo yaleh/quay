@@ -2,7 +2,7 @@
 id: gap-ac911-loaded-version-third-src-root-shim
 title: AC-911 回归：d047b0156 让 loaded-version.ts 成为第 3 个 src 根 FORWARDING shim——删
   shim、消费方改指 core/、棘轮扩到它 + suite 级真树断言
-status: ready
+status: needs-human
 labels:
   - gap
 parent: null

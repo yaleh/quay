@@ -1,7 +1,7 @@
 ---
 id: gap-build-stage-memory-scope-contract
 title: "Build-stage memory contract: enforce per-build MemoryMax without a user D-Bus"
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
