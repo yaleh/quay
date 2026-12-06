@@ -515,8 +515,36 @@
         "duplicateCopies": "0 (no experiments/** mirror of the new files)"
       },
       "structuralNote": "Same weakness the 2026-09-19 entry names: a task that must add ANY node/python3/jq-bearing .sh can only land via a committed re-anchor. Here the cost was deliberately minimised (57 lines of logic uncounted, 2 lines counted) rather than avoided — moving the `node` call into suite-temp-root.sh would have cost +59 instead of +3."
+    },
+    {
+      "when": "2026-12-06 (remove build verification from automated test paths)",
+      "from": {
+        "embeddedInterpreterLines": 6578,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6571,
+        "duplicateCopies": 0
+      },
+      "why": "scripts/test.sh no longer contains a build (the build_dist_once shell block was removed) and the build-verification integration files/workflow were retired; the checker's own live reading on this tree is 6571/0. Downward re-anchor, committed with the change."
+    },
+    {
+      "when": "2026-12-06 (gap-worktree-prebuild-dist-contract — extract the prebuilt-dist preflight)",
+      "from": {
+        "embeddedInterpreterLines": 6571,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6555,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-16) — the freshness preflight moved OUT of scripts/test.sh into plugin/scripts/prebuilt-dist-preflight.sh, so the inline `require_prebuilt_dist` function (17 code lines, on the node-bearing axis because it lives inside scripts/test.sh) left the axis and a single `source` line replaced it. The new leaf shell library contains NO command-position interpreter (the two `node` mentions are inside echo strings), so it contributes 0. ⛔ AC6 of plugin/test/sh-census-check.test.mjs requires the committed baseline to EQUAL the live reading, not merely bound it; a downward move needs its own re-anchor exactly like an upward one. Measured with the checker's OWN reading on this tree after merging develop: --json → totals.embeddedInterpreterLines 6555 — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "-16 = -17 scripts/test.sh (the removed require_prebuilt_dist() body: function line, 2 locals, the for-list with 4 bundle paths, do/done, the -f test, if/then, 3 echos, exit 3, fi, closing brace) + +1 scripts/test.sh (the `source …/prebuilt-dist-preflight.sh` line). plugin/scripts/prebuilt-dist-preflight.sh: codeLines=65, embedded=[] ⇒ 0. Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` is exactly A prebuilt-dist-preflight.sh + M scripts/test.sh.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
+      }
     }
   ],
-  "embeddedInterpreterLines": 6578,
+  "embeddedInterpreterLines": 6555,
   "duplicateCopies": 0
 }

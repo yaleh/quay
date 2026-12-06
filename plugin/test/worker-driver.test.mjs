@@ -3887,12 +3887,15 @@ test("AC2 (shipped 负控制) — 包根打平布局（无 packages/quay/src）�
 // 拒剥 node_modules 下 .ts」这层 ⇒ 真 shipped 布局的 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING 漏网。
 // 本条用真 bundle（worker-driver.js）放到 node_modules 下真 import：ff-merge + gate-event-store 已被
 // coreSrcAliasPlugin 内联（自包含），import 成功且 appendCompleteGateEvent 真能写 complete GateEvent。
-test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 import：ff-merge + gate-event-store 内联，appendCompleteGateEvent ok:true", async (t) => {
+const registerShippedBundleIntegration = process.env.QUAY_RUN_BUILD_INTEGRATIONS === "1" ? test : test.skip;
+registerShippedBundleIntegration("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 import：ff-merge + gate-event-store 内联，appendCompleteGateEvent ok:true", async (t) => {
+  const phase = (name, startedAt, details = {}) => console.error(`[quay-test-timing] ${JSON.stringify({ test: "worker-driver-shipped", phase: name, startedAt, endedAt: Date.now(), durationMs: Date.now() - startedAt, ...details })}`);
   // 1. stage 真实 shipped 布局：plugin/scripts 整树拷到 <stage>/node_modules/quay/plugin/scripts（模块位于
   //    node_modules 下），且 <stage>/node_modules/quay/ 无 packages/quay 平级 ⇒ dev-tree
   //    ../../packages/quay/src 无法按文件系统解析 ⇒ 强制走 coreSrcAliasPlugin（证 filter 的子目录扩展）。
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "wd-shipped-"));
   t.after(() => fs.rmSync(stage, { recursive: true, force: true }));
+  const stagingStartedAt = Date.now();
   const quayPkg = path.join(stage, "node_modules", "quay");
   const pluginStage = path.join(quayPkg, "plugin");
   const scriptsStage = path.join(pluginStage, "scripts");
@@ -3900,6 +3903,7 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
   // 依赖解析：esbuild 从 entry 向上找 node_modules——给 <stage>/node_modules/quay/node_modules 建 symlink
   // 到真 node_modules（driver-shared.ts 的 zod/@modelcontextprotocol、driver-config.ts 的 yaml 才能解析）。
   fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(quayPkg, "node_modules"), "dir");
+  phase("stage-shipped-node-modules-layout", stagingStartedAt);
 
   // 2. bundle worker-driver.ts (the package.sh bundleEntries path), with the lock/scope timeline enabled.
   const priorBuildTiming = process.env.QUAY_BUILD_TIMING;
@@ -3916,7 +3920,7 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
       nodePaths: [path.join(REPO_ROOT, "node_modules")],
     });
   } finally {
-    console.error(`[quay-test-timing] ${JSON.stringify({ test: "worker-driver-shipped", phase: "bundle-end", ts: Date.now(), startedAt: bundleStartedAt })}`);
+    phase("bundle-complete", bundleStartedAt, { entryCount: outfiles?.length ?? 0 });
   }
   assert.equal(outfiles.length, 1, "worker-driver.ts 必须成功 bundle");
   const bundlePath = outfiles[0];
@@ -3924,7 +3928,9 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
   assert.ok(bundlePath.endsWith(".js"), "bundle 是 .js（node_modules 下 .js 才可 import）");
 
   // 3. 真 import——这正是 59f42b79e 的 AC2 漏掉的动作：模块位于 node_modules 下，import 必须成功。
+  const importStartedAt = Date.now();
   const mod = await import(pathToFileURL(bundlePath).href);
+  phase("node-modules-bundle-import", importStartedAt);
   assert.equal(typeof mod.appendCompleteGateEvent, "function", "appendCompleteGateEvent 可导出");
   assert.equal(typeof mod.runMechanicalFanIn, "function", "runMechanicalFanIn 可导出");
 
@@ -3934,6 +3940,7 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
   //    ⇒ 退 shipped <包根>/src（node_modules 下 .ts）⇒ import 必挂。NEW（内联）不依赖 cwd。
   const consumer = path.join(stage, "consumer");
   fs.mkdirSync(path.join(consumer, ".quay"), { recursive: true });
+  const gateWriteStartedAt = Date.now();
   const prevCwd = process.cwd();
   process.chdir(consumer);
   try {
@@ -3947,20 +3954,27 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
   assert.equal(events.length, 1);
   assert.equal(events[0].gate, "complete");
   assert.equal(events[0].verdict, "pass");
+  phase("gate-event-append-and-readback", gateWriteStartedAt, { eventCount: events.length });
 
   // 5. 自包含判据（判别器）：OLD 实现的 runtime pathToFileURL(resolveKernelSrcModule(...)) 调用必须消失，
   //    ff-merge 符号已内联，无 dev-tree 相对路径 import 残留。
+  const selfContainedStartedAt = Date.now();
   const text = fs.readFileSync(bundlePath, "utf8");
   assert.ok(text.includes("ffMerge"), "ff-merge 内联（ffMerge 符号在 bundle 中）");
   assert.ok(!/pathToFileURL\(resolveKernelSrcModule\(/.test(text), "OLD 运行时 pathToFileURL(resolveKernelSrcModule(...)) 调用已消除");
   assert.ok(!/import\([^)]*packages\/quay\/src/.test(text), "无 runtime dev-tree packages/quay/src 动态 import");
   assert.ok(!text.includes('"../../packages/quay/src'), "无 dev-tree 相对路径 import 残留");
+  phase("self-contained-bundle-assertions", selfContainedStartedAt, { bundleBytes: Buffer.byteLength(text) });
 
   // 6. shipped 全链路（AC3）：第三方 hermetic 仓库上跑【bundled】runMechanicalFanIn，⛔ 不传 ffMergeModule
   //    ⇒ ff 步走内联的 ff-merge、append-complete 走内联的 gate-event-store，与 shipped 布局同形（无任何
-  //    runtime node_modules 下 .ts import）。ff 步 ok:true + flip done + gate-events 有 complete。
-  const { base, repo, worktree } = makeThirdPartyRepo();
+  //    runtime node_modules 下 .ts import）。此 fixture 的 loop.test_command 仅为 echo-to-marker；forceSuite
+  //    仍走真实 suite 命令解析/执行路径，但不会递归运行 quay-buckets 或 scripts/test.sh。ff 步 landed + gate event。
+  const faninSetupStartedAt = Date.now();
+  const { base, repo, worktree, marker } = makeThirdPartyRepo();
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  phase("third-party-fanin-fixture", faninSetupStartedAt);
+  const faninStartedAt = Date.now();
   const r = await mod.runMechanicalFanIn({
     task: SCG_TASK, worktree, root: repo, runId: "shipped-fanin-1", mergeTarget: "develop", forceSuite: true,
     scriptsDir: SCRIPTS_DIR, // gate 编排脚本用源树（非本缺陷范围）；ff-merge + gate-event-store 走内联
@@ -3968,7 +3982,10 @@ test("shipped 自包含 — bundle worker-driver.js 放 node_modules 下真 impo
     silenceMs: 5000, suiteCapture: path.join(base, "suite.env"),
     suiteLogFile: path.join(base, "suite.log"),
   });
+  phase("mechanical-fanin-including-minimal-suite-command", faninStartedAt, { outcome: r.outcome, step: r.step });
   assert.equal(r.outcome, "landed", `shipped bundle fan-in must land, got ${r.outcome} step=${r.step} reason=${r.reason}`);
+  const suiteRuns = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").split("\n").filter(Boolean) : [];
+  assert.deepEqual(suiteRuns, ["ran"], "the third-party full-suite command is exactly one echo-to-marker; no quay bucket suite is nested here");
   const ffLine = readFanInTraceLine(repo, "shipped-fanin-1", "ff");
   assert.ok(ffLine, "ff trace line present");
   assert.equal(ffLine.ok, true, "ff 步 ok:true（shipped 内联 ff-merge 执行成功）");

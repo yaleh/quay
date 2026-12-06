@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
-# restart-readiness-check.sh — the mechanical go/no-go for resuming a halted driver (before running
-# `quay driver resume` to hand development back to the autonomous driver loop). Turns "is the git
-# tree safe to resume?" from a judgment call into a runnable check (ADR-004 / Π_{S→E}). Operational
-# script (not load-bearing method-infra imported by other code), so it is a .sh, not a covered *.mjs.
-# (gap-retire-halt-file-driver-based, 2026-08-29: the .halt sentinel's promotion/execution role is
-# dead — the driver control-state (.quay/worker-control.json / promotion-control.json) replaced it —
-# so this check's target is now `quay driver resume`, not "remove .halt".)
+# restart-readiness-check.sh — optional, extended exp5 autonomous-development handoff audit.
 #
-# MANUAL-ONLY, NOT CI/LOOP-WIRED (gap-orphaned-check-scripts-not-wired, M-DIR119-C-CANARY,
-# 2026-07-27, explicit decision — named loudly here per that gap's own Requested action, not a
-# silent omission): nothing invokes this automatically before a resume. A human (or an agent
-# acting on human instruction) runs this BY HAND before running `quay driver resume`.
+# This is NOT the generic driver lifecycle gate. `quay driver start|resume|restart` all use the same
+# fast shared activation safety check in plugin/scripts/driver-runtime.ts (primary checkout; no tracked
+# modifications; no merge/conflicts). Per-halt diagnosis belongs to the operator's specific recovery.
+# This historical exp5 audit intentionally retains broader selfchecks and a full suite; a failure here
+# is diagnostic for that handoff, not a universal veto on every kind's resume.
 #
-# Exit 0 = READY (all hard checks pass). Exit 1 = NOT READY (a hard check failed; do NOT resume).
-# The pending-directive count is INFORMATIONAL (the loop DRAINs pending directives — a non-zero count
-# is not a blocker, but is reported so you know what the loop's first act will process).
+# MANUAL-ONLY, NOT CI/LOOP-WIRED (gap-orphaned-check-scripts-not-wired, M-DIR119-C-CANARY, 2026-07-27):
+# nothing invokes this automatically. Run it when deliberately auditing the exp5 development handoff,
+# not as a prerequisite for ordinary driver start/resume.
 #
-# Checks 1-5 are the exp5-era git/selfcheck gate. Check 6 (full `scripts/test.sh`) was added
-# 2026-08-02 for fast mode: the exp5 selfchecks never run scripts/test.sh (verified: the four
-# run_check entries only cover task-schema/dod-fixture/vmeta-lag/loadbearing), but fast mode runs
-# directly on master and its loop tick stops on "full suite not green". A READY ✓ here is only
-# meaningful if the suite actually passes — otherwise resuming hands the loop a guaranteed
-# self-stop. Check 6 is deliberately slow (~560s on this repo): resume is a rare deliberate action.
+# Exit 0 = all checks in this extended audit pass. Exit 1 = one or more audit checks fail; inspect the
+# named failures and decide whether they apply to the current handoff. The pending-directive count and
+# stranded branches are informational.
+#
+# Checks 1-5 are the exp5-era git/selfcheck audit. Check 6 (full `scripts/test.sh`) was added
+# 2026-08-02 for fast mode because that loop stopped on "full suite not green". It is deliberately slow
+# (~560s historical estimate), and is not run by the shared fast activation check.
 #
 # Usage:  experiments/quay-perpetual-stream/scripts/restart-readiness-check.sh
 
@@ -88,10 +84,10 @@ if [ "${RR_ONLY_BLOCK_CHECK:-0}" = "1" ]; then
   check_inner_blocked
   echo ""
   if [ "$fail" = 0 ]; then
-    echo "READY ✓ — mechanical preconditions met. (Resume is still a human decision; recommend SUPERVISED restart.)"
+    echo "READY ✓ — extended exp5 handoff audit passed (ordinary driver activation uses the shared fast safety check)."
     exit 0
   else
-    echo "NOT READY ✗ — at least one hard check failed; do NOT run `quay driver resume` until resolved."
+    echo "AUDIT FINDINGS ✗ — an extended exp5 handoff check failed; inspect applicability (this is not the generic driver lifecycle gate)."
     exit 1
   fi
 fi
@@ -103,10 +99,10 @@ if [ "${RR_ONLY_STRANDED_CHECK:-0}" = "1" ]; then
   check_stranded_branches
   echo ""
   if [ "$fail" = 0 ]; then
-    echo "READY ✓ — mechanical preconditions met. (Resume is still a human decision; recommend SUPERVISED restart.)"
+    echo "READY ✓ — extended exp5 handoff audit passed (ordinary driver activation uses the shared fast safety check)."
     exit 0
   else
-    echo "NOT READY ✗ — at least one hard check failed; do NOT run `quay driver resume` until resolved."
+    echo "AUDIT FINDINGS ✗ — an extended exp5 handoff check failed; inspect applicability (this is not the generic driver lifecycle gate)."
     exit 1
   fi
 fi
@@ -141,13 +137,11 @@ run_check "loadbearing-test-gate"  bash "$SCR/loadbearing-test-gate.sh" \
   --scripts "$SCR" --tests experiments/quay-perpetual-stream/test --import-root "$SCR" \
   --registry packages/quay/src/gate/registry.js --outer-loop experiments/quay-perpetual-stream/OUTER-LOOP.md
 
-# 6. Full test suite green (the fast-mode tick's hard stop condition, NOT covered by the exp5-era
-#    selfchecks above — those only run task-schema/dod-fixture/vmeta-lag/loadbearing, never
-#    scripts/test.sh). Fast mode runs DIRECTLY on master and its tick stops on "full suite not
-#    green", so a READY here must mean the suite actually passes — otherwise resuming hands a
-#    self-stopping loop to the next tick. This is the fast-mode "is master safe to hand to the
-#    loop?" gate; it is deliberately the SLOW check (~560s on this repo) — resume is a rare,
-#    deliberate action. Fast mode's default group is product,engine (governance self-skips).
+# 6. Full test suite — historical exp5/fast-mode handoff diagnostic (not the common driver lifecycle
+#    gate). Kept here for an operator deliberately auditing that broader development handoff. The
+#    shared start/resume/restart guard does not run it; it is slow (~560s historical estimate) and a
+#    failure must be interpreted in the context of the handoff rather than treated as a universal
+#    veto on resuming an unrelated driver kind.
 if [ -f "$ROOT/scripts/test.sh" ]; then
   run_check "full-test-suite (scripts/test.sh)" bash "$ROOT/scripts/test.sh"
 else
@@ -169,9 +163,9 @@ echo "  [info] pending directives (loop DRAINs these): ${pend:-unknown}"
 
 echo ""
 if [ "$fail" = 0 ]; then
-  echo "READY ✓ — mechanical preconditions met. (Resume is still a human decision; recommend SUPERVISED restart.)"
+  echo "READY ✓ — extended exp5 handoff audit passed (ordinary driver activation uses the shared fast safety check)."
   exit 0
 else
-  echo "NOT READY ✗ — at least one hard check failed; do NOT run `quay driver resume` until resolved."
+  echo "AUDIT FINDINGS ✗ — an extended exp5 handoff check failed; inspect applicability (this is not the generic driver lifecycle gate)."
   exit 1
 fi

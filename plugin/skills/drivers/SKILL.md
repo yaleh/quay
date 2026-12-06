@@ -36,7 +36,10 @@ The script is **idempotent** — safe to call repeatedly:
 - **drivers**: `quay driver status --kind <kind> --json` reports `alive: 1` ⇒ skip; otherwise
   `quay driver start`. The driver kernel (`driver-runtime.ts startKind`) is itself idempotent
   (`already-running`), so a race between two invocations cannot double-spawn — the status pre-check
-  is a fast path, not the only guard.
+  is a fast path, not the only guard. Start/resume/restart share a fast Git safety check (primary
+  checkout; no tracked edits, merge in progress, or conflicts). It ignores untracked files; the
+  historical `restart-readiness-check.sh` is an optional extended exp5 audit, not a prerequisite here.
+  If start reports `halted`, inspect the halt and use `quay driver resume --kind <kind>` when appropriate.
 - **web server**: an HTTP probe on `<host>:<port>` answers ⇒ skip; otherwise the script backgrounds
   `quay serve` (detached, `setsid`-equivalent) and polls the probe until it answers. `quay serve`
   has no supervisor (unlike the drivers), so backgrounding is the script's job.
@@ -150,7 +153,8 @@ reason with a generic one (硬规则 3b: "read-unable" must not look like succes
 
 | Symptom | Meaning | Fix |
 |---|---|---|
-| `… is halted (halted_by=…) — refusing to start; clear the halt first with: quay driver resume --kind <kind>` | the driver's control state is `halted=true` (e.g. after `quay driver drain`) | run `quay driver resume --kind <kind>`, then re-run this skill |
+| `… is halted (halted_by=…) — refusing to start; clear the halt first with: quay driver resume --kind <kind>` | the driver's control state is `halted=true` (e.g. after `quay driver drain`) | inspect why it was halted; run `quay driver resume --kind <kind>` when appropriate, then re-run this skill |
+| `shared fast safety check blocked activation` | tracked working-tree changes, an active merge/conflict, or a linked task worktree makes resident activation unsafe | resolve/commit or abort the tracked operation in the primary checkout, then retry; untracked evidence alone does not block |
 | `… refusing to run from a git worktree (…) … Run from the main checkout instead` | `quay driver start` is REJECTED from a worktree root (AC139-4 — the resident supervisor must be carried from the main checkout, not a short-lived worktree) | re-run this skill from the workspace main checkout, not a `quay-worktrees/…` path |
 | `… no .quay/config.yml found …` | the script is not running inside a quay workspace | `cd` into the workspace root, or pass `--root <path>` |
 | `serve: process exited before answering the probe … see .quay/serve.log` | the web server process died at startup (e.g. `EADDRINUSE` if the port is taken by a non-HTTP process) | read `.quay/serve.log` in the workspace root for the real error |
