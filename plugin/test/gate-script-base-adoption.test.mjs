@@ -27,6 +27,14 @@
 // They now declare `unknown: "reject"`; the family-wide scan at the bottom keeps a new spec from
 // re-inheriting the default.
 //
+// A THIRD PROPERTY (finding `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`):
+// the literal checkers' `main()` bodies were identical glue around a name/help/render triple, and
+// that glue now lives in `runCheckerCli` / `runReportCli` (gate-script-base.ts). Their delegation is
+// therefore ONE HOP (the template calls `baseParseArgs`, the carrier calls the template) — the
+// `templated` arm below reads that form, instead of forcing the spec back into each file to satisfy a
+// predicate about where a string sits. The property is unchanged: these modules parse through the
+// shared parser, and none of them keeps a spec or a token loop of its own.
+//
 // ⛔ WHY THE NEGATIVE HALF MATTERS (硬规则 2 / 3b): "the shared parser is called" is trivially true of
 // a file that calls it AND still keeps its own loop for some flags — a reading that only ever says
 // "delegated" is an echo, not a measurement. So the predicate is TWO-sided and BOTH directions are
@@ -78,6 +86,12 @@ const CARRIERS = [
   "registry-path-literal-check.ts",
   "freshness-producer-coverage-check.ts",
   "probe-fallback-path-check.ts",
+  // finding `literal-checker-main-pairs` (runId semantic-dedup-scan-1796485979137) — the two
+  // three-state checkers whose `main()` used `flagValue`/`argv.includes` and now call the shared
+  // template `runCheckerCli` instead (the three report-shaped members above call `runReportCli`).
+  // Same property, one hop: they parse through gate-script-base.ts, with no spec of their own.
+  "kernel-sibling-resolution-check.ts",
+  "target-identity-literal-check.ts",
 ];
 
 // A hand-rolled CLI parser is recognized STRUCTURALLY — by comparing a token against a `--`-prefixed
@@ -92,6 +106,11 @@ const HANDROLLED_TOKEN_COMPARISON =
   /(?:(?:===|!==|==|!=)\s*\(?\s*["']--|case\s+["']--|startsWith\(\s*["']--["'])/;
 /** Delegation to the ONE canonical parser: a CALL, not merely an import (`import` alone is inert). */
 const DELEGATED_CALL = /\bbaseParseArgs\s*\(/;
+/** Delegation THROUGH the shared CLI template (`runCheckerCli` / `runReportCli`, finding
+ *  `literal-checker-main-pairs`): those callers no longer construct a spec themselves, so the parser
+ *  call is one hop away — inside gate-script-base.ts, where the template lives. Same property
+ *  ("this module parses through the shared parser"), one fewer copy of the spec. */
+const TEMPLATE_CALL = /\brun(?:Checker|Report)Cli\s*\(/;
 /** The module must take its parser from the shared base (the import SPECIFIER only — the binding list
  *  is left free so a rename inside the braces does not red this). */
 const SHARED_IMPORT = /from\s*["']\.\/gate-script-base\.ts["']/;
@@ -106,6 +125,7 @@ function reads(source) {
   return {
     handrolled: HANDROLLED_TOKEN_COMPARISON.test(source),
     delegated: DELEGATED_CALL.test(source),
+    templated: TEMPLATE_CALL.test(source),
   };
 }
 
@@ -148,15 +168,25 @@ test("the predicate can take BOTH values — retired loop vs adopted adapter (�
   if (parsed.help) return { ...out, error: "help" };
   return out;
 }`;
+  // The one-hop form (finding `literal-checker-main-pairs`): the flag spec now lives inside the
+  // shared template, so this module carries neither a spec nor a token comparison.
+  const templated = `export function main(argv) {
+  return runCheckerCli(argv, { name: "x-check", helpText: HELP, defaultRoot: ROOT, run: (root) => runCheck(root) });
+}`;
   assert.deepEqual(
     reads(retired),
-    { handrolled: true, delegated: false },
+    { handrolled: true, delegated: false, templated: false },
     "the retired token loop must read as hand-rolled and NOT delegated",
   );
   assert.deepEqual(
     reads(adopted),
-    { handrolled: false, delegated: true },
+    { handrolled: false, delegated: true, templated: false },
     "the adapter must read as delegated and NOT hand-rolled",
+  );
+  assert.deepEqual(
+    reads(templated),
+    { handrolled: false, delegated: false, templated: true },
+    "a template caller must read as templated — and as neither hand-rolled nor a direct parser call",
   );
 });
 
@@ -177,10 +207,15 @@ test("the predicate ignores a DIFF parser's `startsWith(\"--- \")` — a flag-to
 for (const carrier of CARRIERS) {
   test(`${carrier} — parses through gate-script-base.parseArgs, with no private token loop`, () => {
     const src = readCarrier(carrier);
+    const r = reads(src);
     assert.match(src, SHARED_IMPORT, `${carrier} must import its parser from ./gate-script-base.ts`);
-    assert.equal(reads(src).delegated, true, `${carrier} must CALL the shared parser`);
     assert.equal(
-      reads(src).handrolled,
+      r.delegated || r.templated,
+      true,
+      `${carrier} must CALL the shared parser — directly, or through runCheckerCli/runReportCli`,
+    );
+    assert.equal(
+      r.handrolled,
       false,
       `${carrier} must not compare a token against a "--" literal — that is the hand-rolled loop the finding closed`,
     );
