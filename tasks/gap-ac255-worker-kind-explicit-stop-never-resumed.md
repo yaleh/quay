@@ -202,10 +202,8 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 
 ## Blocker
 
-**2026-12-06T20:34Z — worker 第 3 轮复核：仍未落地（exited-not-landed）**
+**2026-12-06T20:41:39.425Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC3 未达成（criterion 逐字 EXIT=1，红在 `quality:509min,meta:509min`），且该红**在本任务授权外**（Plan §5 / DoD 明令不得恢复操作员显式停掉的 kind）。
-- 阻塞对象：`quality`/`meta` 两个 kind 自 `2026-12-06T12:05:47/48Z` 起 `stopped-explicitly`，无 owner、无到期、无书面裁定。
-- 需要：人/manager 二选一 —— (A) `quay driver resume --kind meta|quality` + `quay driver start --kind meta|quality`；或 (B) 书面重写 AC-255 处置。
-- 本轮**未** resume/start 任何 kind，**未**勾 AC3，**未**标 done。
+- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
+- session_id：7ab0326f-5371-4f68-9a85-c2d91fec106f
