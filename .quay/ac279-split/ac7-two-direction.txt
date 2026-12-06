@@ -1,0 +1,10 @@
+## direction 1: canonical glob = goal-driver-s15 only (base ABSENT)
+test-framework-policy-check — 1 glob file(s), 0 exemption(s)
+PASS: every test file uses node:test or is a listed legacy exemption; exemption list is at/below the ratchet ceiling and did not grow; new files declare @test-group.
+exit=0
+
+## direction 2: same tree + monolithic base re-created
+test-framework-policy-check — 2 glob file(s), 0 exemption(s)
+FAIL: 1 violation(s):
+  - AC7: plugin/test/goal-driver.test.mjs is the monolithic base of a split test family — a "-sNN" shard of it is in the canonical glob. Split families must not resurrect their monolithic path (it re-merges the shards into one slow file and re-runs the same cases twice). Delete/rename it; a task AC that names the old path literally does NOT authorise re-creating it — rewrite that AC to name the shard.
+exit=1
