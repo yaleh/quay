@@ -3,7 +3,7 @@ id: gap-ac334-standing-criterion-too-slow-after-bundle-pool-narrowed-to-2
 title: AC-334 的常驻判据再次超出 55s 预算约一个数量级：bundle 池在 2026-12-04 从宿主宽度收到
   buildConcurrency()=2（4GiB/2GiB），实测单次 publish ≈10 分钟；且两条 RED 控制装配同一份 full-tree
   产物两次
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
