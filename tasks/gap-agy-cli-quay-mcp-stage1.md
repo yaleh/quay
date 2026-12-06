@@ -77,8 +77,8 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 
 ## Blocker
 
-**2026-12-04T14:41:32.173Z — worker 未落地（exited-not-landed）**
+**2026-12-06T23:35:14.801Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: baseline publish must succeed:
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: --repo-layout stamp must succeed:
 - run_id：wk-prod-anchor
-- 归因（2026-12-07 核实）：过期分支携带了 develop 已退役的 `plugin/test/publish-dist-branch-closure-gate.test.mjs`；合并 develop 后该文件不存在，同一 scoped 门转绿。
+- session_id：cb3b3cc6-44b1-4cd9-80f2-e6055782cc83
