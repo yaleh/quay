@@ -61,3 +61,6 @@ Fan-in/CI 中不得包含任何 build 验证。build 只作为真实 build 运�
 
 ## DoD
 No build verification remains in fan-in/CI; the test entry consumes prebuilt artifacts and fails with a named precondition when they are absent; the driver-restart gate runs a real build then consumes it; the full suite is green with lock_hold_ms ≤ 600000; and the change is merged into develop. Until the suite and merge boxes are checked, this task is not done.
+
+## Dark Axis
+该轴仍暗,理由: this change deletes test/workflow files (the retired build-integration gate, its 13 integration files and boundary stubs, and the ci.yml dist-verify job) and rewrites scripts/test.sh + ci.yml; it adds/removes no module and changes no dependency direction, so L_D/L_G has no new structure to measure.
