@@ -131,6 +131,10 @@ export function isQuickDeath(
 //   它只决定重试计数与注记文字，⛔ 不再是任何 frontmatter 字段。
 // ⛔ 关键点：driver 【已经握着能区分的证据】——限流原文完整落在 selector_reason 字段里并落了盘。
 //   不是"看不出来"，是"看出来了但不分类"。
+//   ⚠️ 2026-12-07 起该【来源面】收窄了：selector 的非零退出（含限流 exit 1）已 fail-closed 不派发
+//   （driver-runtime.ts parseSelectorOutput；cross-project dogfood cpd-2651095-…-31wtmx c1），限流原文
+//   改由轮记录 waitReason 承载 ⇒ 本分类器的 selector_reason 面此后只剩 exit 0 的选择理由，worker
+//   stderr 尾部面不变。分类器本身继续有效（历史记录与 worker 侧样本仍在）。
 // 判据来源（⛔ 不新增探测面、⛔ 不做语义判断）：只用 driver 已捕获的 selector_reason 文本做【字面子串】
 //   匹配（硬规则 2 按位置判定；硬规则 3 枚举不布尔；硬规则 3b 三个取值两两不同形）。
 // 负控制（也解释它为何一直没被发现）：quay 自己的 .quay/worker-outcome.jsonl 实测 1889 条记录、含
