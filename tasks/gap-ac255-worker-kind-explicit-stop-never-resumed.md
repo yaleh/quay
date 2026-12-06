@@ -273,3 +273,31 @@ _2026-12-06T21:44:39.524Z_: 复核 · worker 第 6 轮（2026-12-06T21:42Z）—
 ⛔ 本轮仍未动控制态：先例不构成本任务的授权——Plan §5 明令「不动其它五个 kind」、DoD 明令「未经确认就自动拉起一个操作员有意停掉的 kind」不可接受、且执行者应为 manager / 人授权代理；本轮无人在场确认，而 quality/meta 各自会拉起无人值守的 LLM routine（有真实成本）。故不 start、不 resume、不改任何控制态、不勾 AC3、不标 done。
 
 裁定问题（一句话）：12:05 整机收尾之后，quality/meta 是否应当 additive 恢复（quay driver start --kind quality --kind meta，与 2026-09-23 那次 done 任务同款动作）？答复「是」⇒ 下轮直接恢复并勾 AC3；答复「否」⇒ 给 AC-255 这条已收官 GOAL-017 的常驻判据一个终态（retire / long-term / 把 stopped-explicitly 排除出红集）。
+---
+
+### 复核 · 2026-12-06T21:51Z（worker 第 7 轮）—— 闭环的机械证明
+
+| 读数 | 值 |
+|---|---|
+| criterion（逐字、不剥壳） | **EXIT=1** — `quality:584min,meta:584min` |
+| worker 末条 round | `2026-12-06T21:51:28.567Z`（round 67，`action:"wait"`，pid 2621899，`run_id:wk-prod-anchor`，age≈0min） |
+| promotion / outer / goal | `21:49:20.723Z`(338) / `21:49:57Z`(341) / `21:46:59.378Z`(33) |
+| quality / meta | `12:05:53.615Z`(846) / `12:05:47.073Z`(1747) — 均 584min，`declaration:"stopped-explicitly"`, `running:0` |
+| pid 去重存活 | 4 个 pid 文件内容全 `2621899` ⇒ **1 ≤ 2** ✓ |
+| `anchor-desired.json.kinds` | `["promotion","worker","outer","goal"]`（不含 quality/meta） |
+| `worker-control.json.halted` | `false` |
+| 任务 status | author 磁盘=`needs-human`；develop=`ready`；PARKED 计数 11 / 0；`develop...author`=`174 behind / 89 ahead` |
+
+**本轮唯一新读数（闭环的机械证明，不是第 5/6 轮的重复陈述）**：`.quay/worker-round.jsonl` round 67 逐字含
+`"needs_human":["gap-ac255-…"],"needs_human_committed":[{"id":"gap-ac255-…","committed":false}],"reconciled_needs_human":["gap-ac255-…"]`，
+且 `retry_exemptions` / `exited_not_landed_stops` 的 verdict 为 `ac-not-checked-shortcircuit`（「走既有重试上限路径计数重派」）。
+⇒ **driver 每轮把本任务的 needs-human 标记 reconcile 掉并重派**，因为 `readTaskStatus` 读 develop（`ready`）。
+这不是「再写一次 PARKED」能修的：worker 侧任何停放动作都在 develop 的旧副本面前失效。
+
+**⛔ 本轮未动控制态**：未 resume/start/stop 任何 kind、未勾 AC3、未标 done、未写 develop。
+quality/meta 各自会拉起无人值守的 LLM routine（有真实成本），未经确认不拉起（Plan §5 / DoD）。
+
+**裁定二选一（仍是同一个可答句，自第 5 轮起无人答复）**：
+- **(A) 恢复 `quality`+`meta`**：`quay driver start --kind quality --kind meta`（additive；同 2026-09-23 done 任务 `gap-ac255-anchor-kind-set-silent-loss` 的动作）⇒ AC3 随即 EXIT=0，本任务可落地并把 `needs-human`/PARKED 带进 develop。
+- **(B) 给 AC-255 这条已收官 GOAL-017 的常驻判据一个终态**（retire / `long-term` / 把 `stopped-explicitly` 排除出红集 / 重写判据）⇒ AC3 由人重定义后本任务可收尾。
+- **共同前置 (C)**：先修 `author`↔`develop` 的 doc→develop 同步（或由有权者在 develop 侧落本任务的 `needs-human`），否则任何 worker 侧停放都到不了派发池（`slot-refill.ts` `taskReadRef="develop"`）。
