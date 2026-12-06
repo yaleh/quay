@@ -2,7 +2,7 @@
 id: gap-ac359-criterion-carrier-stale-workerpool-delegation
 title: AC-359 结构判据仍测重构前的直接调用载体：重锚到 WorkerPool.dispatchExclusion 委托（单一计算点 +
   双消费者读同一值 + backoff 现场判定不变）+ 八臂负控制
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -87,7 +87,7 @@ GOAL-036 已 achieved 且无 `long-term: true` ⇒ 这两条 AC 离开复验域�
 
 ## AC
 
-- [ ] AC1 判据取真（生产载体，不是 fixture）：把下列新 criterion 通过 `quay goal write AC-359 --criterion ...` 写入 goal store，
+- [x] AC1 判据取真（生产载体，不是 fixture）：把下列新 criterion 通过 `quay goal write AC-359 --criterion ...` 写入 goal store，
       然后 `node packages/quay/bin/quay.js goal gate AC-359 --root . --json` ⇒ `"verdict":"pass"`（exit 0）；
       贴 `goal show --json` 读回的 criterion 全文与 gate JSON 原文。新 criterion 全文：
       ```bash
@@ -141,13 +141,13 @@ GOAL-036 已 achieved 且无 `long-term: true` ⇒ 这两条 AC 离开复验域�
       if(!/Date\.now\(\)/.test(wfText.slice(applyIdx,applyIdx+1600))){console.error("CAUSE=nongoal-moved -- the per-candidate fresh Date.now() backoff check near apply-filters is gone");process.exit(1)}
       for(const name of ["export function advanceRetryCap(","export interface RetryState","export function isBackedOff("]){const inD=dfText.includes(name),inW=wfText.includes(name),inP=wpText.includes(name);if(!inD&&!inW&&!inP){console.error("CAUSE=nongoal-moved -- "+name+" must still exist unchanged");process.exit(1)}}
       })()' || { echo "CAUSE=structural-scan-red -- the scan above printed the specific CAUSE" >&2; exit 1; }
-      oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate packages/quay/src/goal-store.ts packages/quay/src/goal-merge.ts plugin/scripts/worker-fan-in.ts plugin/scripts/ready-pool-check.ts 2>/dev/null)
+      oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate packages/quay/src/core/goal-store.ts packages/quay/src/goal-merge.ts plugin/scripts/worker-fan-in.ts plugin/scripts/ready-pool-check.ts 2>/dev/null)
       [ -z "$oos" ] || { echo "CAUSE=out-of-scope-edit -- this goal must not touch: $(echo $oos | tr '\n' ' ')" >&2; exit 1; }
       echo "PASS: computeDispatchExclusion is the single, pure, round-start source of {inFlight, retryExhausted}; WorkerPool.dispatchExclusion passes its private retry state and both the ready-pool and apply-filters consumers read one bound result; backoff stays an unchanged per-candidate fresh Date.now() check; Gate/Fan-in/Goal files untouched"
       ```
       新 expect 同步为：「exit 0 = 单一纯函数（driver-filters.ts 内唯一且纯、不含 backoff）+ WorkerPool.dispatchExclusion 是唯一读面并委托它 + dispatch 窗口内恰一次计算（`workerPool.dispatchExclusion(` 或 `computeDispatchExclusion(`）且发生在 readyPoolCheck await 之前 + 两个消费者读同一绑定值的 `.inFlight`(≥2)/`.retryExhausted`(≥1) + 逐候选新鲜 `Date.now()` backoff 不变 + 越界文件未动；exit 1 = `CAUSE=` 指明哪一项；exit 3 = computeDispatchExclusion 或 WorkerPool 委托尚未落地。」
-- [ ] AC2 判据在**真实接受侧**可执行：对 AC1 写入后 `goal show AC-359 --json` 读回的 criterion 临时文件跑 `sh -n` 与 `sh -c` 各一次 ⇒ 均 exit 0（接受侧是 `/bin/sh`→dash，⛔ 只验 bash 不算）；并跑 `evaluateCriterionAttribution(<stored>)` ⇒ `{evaluated:true, bare:[]}`（贴三条读数）。
-- [ ] AC3 判据能取假（八臂负控制，enumeration 不是布尔）：在 `/tmp` 新 git fixture（拷贝当前三个 `plugin/scripts/*.ts`，`git init -b develop`）上，逐臂 `cp -a` 后只改一处并运行新 criterion，期望：
+- [x] AC2 判据在**真实接受侧**可执行：对 AC1 写入后 `goal show AC-359 --json` 读回的 criterion 临时文件跑 `sh -n` 与 `sh -c` 各一次 ⇒ 均 exit 0（接受侧是 `/bin/sh`→dash，⛔ 只验 bash 不算）；并跑 `evaluateCriterionAttribution(<stored>)` ⇒ `{evaluated:true, bare:[]}`（贴三条读数）。
+- [x] AC3 判据能取假（八臂负控制，enumeration 不是布尔）：在 `/tmp` 新 git fixture（拷贝当前三个 `plugin/scripts/*.ts`，`git init -b develop`）上，逐臂 `cp -a` 后只改一处并运行新 criterion，期望：
       (1) baseline ⇒ exit 0；
       (2) 把 `worker-pool.ts` 的 `return computeDispatchExclusion(...)` 换成内联重派生 ⇒ exit 1 `CAUSE=delegation-not-single`；
       (3) 窗口内加第二次 `workerPool.dispatchExclusion(...)` ⇒ exit 1 `CAUSE=not-converged`（found 2）；
@@ -157,10 +157,10 @@ GOAL-036 已 achieved 且无 `long-term: true` ⇒ 这两条 AC 离开复验域�
       (7) 把计算挪到 `readyPoolCheck` await 之后 ⇒ exit 1 `CAUSE=not-converged`（before-readyPoolCheck）；
       (8) 删 `driver-filters.ts` 或 `worker-pool.ts` ⇒ exit 3 `NOT-EVALUATED`。
       逐臂贴 exit 码与首行 CAUSE/NOT-EVALUATED（共 8 条）。⛔ 不改主检出代码，⛔ 不用 `git checkout` 恢复。
-- [ ] AC4 没有削弱：`git diff` 本任务的 goals 记录时，删除侧只允许是 `const callCount=(window.match(/computeDispatchExclusion\(/g)||[]).length;` 及其 `callCount!==1` 判定；新增侧是 producer/ordering/bound/reads 四段；逐条 grep 证明原 `CAUSE=` 词表与 exit 码仍在：`grep -c 'CAUSE=not-single-definition\|CAUSE=scope-crept\|CAUSE=not-pure\|CAUSE=nongoal-moved\|CAUSE=out-of-scope-edit\|CAUSE=structural-scan-red'` 与 `grep -c 'exit 3'` 贴读数；且 `oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate packages/quay/src/goal-store.ts ...)` 这一行**逐字未改**（`git diff` 中该行不出现）。
-- [ ] AC5 读回与 provenance：`goal show AC-359 --json` 的 `status` 仍为 `achieved`、`goal` 仍为 `GOAL-036`、`origin` 与写入前逐字相同（贴前后两次 origin）；`git log -1 --format='%h %s' -- goals/AC-359-*.md` 指向本任务工作（store 自动提交的 `goals: AC-359 field:criterion`）。
-- [ ] AC6 同族记录未丢：在本任务 Finding 中已记录 AC-908 的同一谓词实测（fail，found 0）与运行时长（3.83s + 56.33s vs 60000ms deadline）；`grep -c '56.33s' tasks/gap-ac359-criterion-carrier-stale-workerpool-delegation.md` ⇒ ≥1（保证下一轮 AC-908 立案不必重测）。
-- [ ] AC7 任务自身合规：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac359-criterion-carrier-stale-workerpool-delegation.md` ⇒ exit 0；`node packages/quay/bin/quay.js task check gap-ac359-criterion-carrier-stale-workerpool-delegation --json` ⇒ `missing: []`（贴读数）。
+- [x] AC4 没有削弱：`git diff` 本任务的 goals 记录时，删除侧只允许是 `const callCount=(window.match(/computeDispatchExclusion\(/g)||[]).length;` 及其 `callCount!==1` 判定；新增侧是 producer/ordering/bound/reads 四段；逐条 grep 证明原 `CAUSE=` 词表与 exit 码仍在：`grep -c 'CAUSE=not-single-definition\|CAUSE=scope-crept\|CAUSE=not-pure\|CAUSE=nongoal-moved\|CAUSE=out-of-scope-edit\|CAUSE=structural-scan-red'` 与 `grep -c 'exit 3'` 贴读数；且 `oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate packages/quay/src/goal-store.ts ...)` 这一行**逐字未改**（`git diff` 中该行不出现）。
+- [x] AC5 读回与 provenance：`goal show AC-359 --json` 的 `status` 仍为 `achieved`、`goal` 仍为 `GOAL-036`、`origin` 与写入前逐字相同（贴前后两次 origin）；`git log -1 --format='%h %s' -- goals/AC-359-*.md` 指向本任务工作（store 自动提交的 `goals: AC-359 field:criterion`）。
+- [x] AC6 同族记录未丢：在本任务 Finding 中已记录 AC-908 的同一谓词实测（fail，found 0）与运行时长（3.83s + 56.33s vs 60000ms deadline）；`grep -c '56.33s' tasks/gap-ac359-criterion-carrier-stale-workerpool-delegation.md` ⇒ ≥1（保证下一轮 AC-908 立案不必重测）。
+- [x] AC7 任务自身合规：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac359-criterion-carrier-stale-workerpool-delegation.md` ⇒ exit 0；`node packages/quay/bin/quay.js task check gap-ac359-criterion-carrier-stale-workerpool-delegation --json` ⇒ `missing: []`（贴读数）。
 
 ## DoD
 
@@ -201,6 +201,45 @@ GOAL-036 已 achieved 且无 `long-term: true` ⇒ 这两条 AC 离开复验域�
   的 7 条 fail（其余 87 条在此前）；AC-908 的末次 pass = 2026-10-21。
 - AC-908 运行时长：`driver-filters.test.mjs` 93 pass / 3.83s；`worker-driver.test.mjs` 155 pass / 56.33s；
   合计 60.16s > `DEFAULT_ACCEPTANCE_TIMEOUT_MS`=60000ms ⇒ 单独立案时须同时决定 per-record `timeoutMs`。
+
+**落地轮读数（2026-12-05，worktree `/data/home/yale/work/quay-worktrees/gap-ac359-criterion-carrier-stale-workerpool-delegation`）**：
+
+- **AC1（生产载体）**：`goal write AC-359 --criterion "$(cat criterion)" --expect "$(cat expect)"` ⇒ `wrote AC-359`（store 自动提交
+  `982fcef01 goals: AC-359 field:criterion,expect by cli:2647700`）；读回 criterion 与写入文本逐字一致（仅差一个文件尾换行，
+  `$(cat)` 已剥离）；`goal gate AC-359 --root . --json` **连跑两次均 `"verdict":"pass"`、exit 0**（`treeSha=7ab4c2c2…`）。
+- **AC2（接受侧）**：对读回文本 `sh -n` ⇒ exit 0；`sh -c`（`/bin/sh`→dash）⇒ exit 0 并打印 `PASS: …`；
+  `evaluateCriterionAttribution(<stored>)` ⇒ `{"evaluated":true,"bare":[]}`。
+- **AC3（八臂负控制，/tmp 新 `git init -b develop` fixture，`cp -a` 逐臂只改一处，跑读回的同一 criterion 文本）**：
+  ```
+  baseline          exit=0  PASS: computeDispatchExclusion is the single, pure, round-start source …
+  drop-delegation   exit=1  CAUSE=delegation-not-single (found 0)
+  second-producer   exit=1  CAUSE=not-converged (found 2)
+  legacy-refetch    exit=1  CAUSE=not-converged (inFlightTasks() 1 time)
+  fold-backoff      exit=1  CAUSE=scope-crept
+  hollow-pure       exit=1  CAUSE=not-deriving-both-inputs
+  late-compute      exit=1  CAUSE=not-converged (computed BEFORE readyPoolCheck)
+  no-df             exit=3  NOT-EVALUATED: plugin/scripts/driver-filters.ts …
+  no-wp             exit=3  NOT-EVALUATED: plugin/scripts/worker-pool.ts …
+  ```
+  ⛔ 未改主检出代码、未用 `git checkout` 恢复（全部在 `/tmp` fixture 副本上）。
+- **AC4（没有削弱）**：`git diff c4dd611da HEAD -- goals/AC-359-*.md` ⇒ 36 insertions / 12 deletions；原
+  `CAUSE=not-single-definition|scope-crept|not-pure|nongoal-moved|out-of-scope-edit|structural-scan-red` 六词表计数 = **9 行**，
+  `exit 3` 计数 = **4**。`oos=$(git diff --name-only develop...HEAD -- …)` 行 **0 次出现在 diff** 中（`git diff … | grep -c '^[-+].*oos='` = 0），
+  且与写入前逐字相同（`diff` 无输出）。
+  **⚠️ 落地轮发现并处理的一处规格/载体不一致**：任务体 AC1 给的 criterion 快照里 `oos` pathspec 仍写
+  `packages/quay/src/goal-store.ts`（已删 shim），但 store 里该行早在立案前 1 小时已被 `761971b84`（2026-12-04 23:19:53，
+  「重锚 24 条 goal 记录的 goal-store 地址（AC-911 删除 src-root shim 后未扫 goal criterion）」）改为现存的
+  `packages/quay/src/core/goal-store.ts`。若逐字照抄 AC1 快照会把 pathspec 退回死地址（等于让本 guard 停止保护真的 store 文件，
+  与 AC4「逐字未改」及去重段「本任务逐字保留该 pathspec 行」相反）。⇒ 落地按任务意图**保留现存 live 行逐字不动**，
+  只写入 AC1 的其余新增谓词（producer/ordering/bound/reads + not-deriving-both-inputs + 3-way symbol 存在性 + `+1200` 窗口）；
+  本任务未做第三份 shim 重锚（留给 `gap-ac174-*` / `gap-ac188-*`）。
+- **AC5（provenance）**：写入前后 `origin` 均 `"用户 2026-10-11 批准三轨①"`；`status=achieved`、`goal=GOAL-036` 未变；
+  `git log -1 --format='%h %s' -- goals/AC-359-*.md` ⇒ `982fcef01 goals: AC-359 field:criterion,expect by cli:2647700`。
+- **AC6**：本 Finding 保留 AC-908 同谓词实测（fail, found 0）与 `3.83s + 56.33s ≈ 60.16s > 60000ms` 读数；
+  `grep -c '56.33s' tasks/gap-ac359-criterion-carrier-stale-workerpool-delegation.md` = 3。
+- **AC7**：`task-schema-check.ts` ⇒ `1 total, 0 pass, 1 N/A-legacy, 0 fail`、exit 0；`task check --json`（status=ready 走
+  execute->done）识别 `acTotal=7`；同源 shape judge `artifactsComplete(body)` ⇒ `complete:true, missing:[]`（native done 面
+  不投影 `missing` 字段，故 `missing:[]` 取自共享判定核本身）。
 
 ## ADR-007 dark axis
 

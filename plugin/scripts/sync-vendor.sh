@@ -12,10 +12,10 @@
 # GENERATED mirror, consumed live by the plugin's MCP server (plugin/.mcp.json ->
 # ${CLAUDE_PLUGIN_ROOT}/vendor/quay/dist/quay.js). The chosen timing is
 # "auto-sync with tests" (option (a)):
-#   - `scripts/test.sh` rebuilds the SOURCE dist on every run (build_dist_once),
-#     then re-mirrors it here via `--sync-dist` — so a fresh vendored copy is
-#     guaranteed before every test run, and `sync-vendor.sh --check` in the M136
-#     packaging test sees a consistent mirror (never a deterministic false DRIFT
+#   - the real build step rebuilds the SOURCE dist (build-dist), then re-mirrors
+#     it here via `--sync-dist` — so a fresh vendored copy is guaranteed before
+#     any test run (the test entry never builds), and `sync-vendor.sh --check` in
+#     the M136 packaging test sees a consistent mirror (never a deterministic false DRIFT
 #     caused by a newer source build alone).
 #   - `npm install` still regenerates it via the root `postinstall` (fresh clone +
 #     install is self-consistent), and the release publish
@@ -43,7 +43,7 @@
 #   non-zero when drift is detected. Does NOT copy anything.
 #
 # --sync-dist: mirror an ALREADY-BUILT source dist bundle to the vendored copy
-#   WITHOUT rebuilding. Used by scripts/test.sh after its build_dist_once step,
+#   WITHOUT rebuilding. Used by the real build step after build-dist,
 #   so the vendored mirror stays fresh before every test run (see SYNC TIMING
 #   above). Fails loudly if the source bundle is missing — never silently
 #   paper over a stale/missing vendored copy.
@@ -230,8 +230,8 @@ if $CHECK_MODE; then
     "${NATIVE_SRC}/provider.yml" "${NATIVE_DEST}/provider.yml"
 elif $SYNC_DIST_MODE; then
   # --sync-dist: mirror already-built source bundles, no rebuild (see header
-  # comment — used by scripts/test.sh so the vendored mirror stays fresh before
-  # every test run). scripts/test.sh's build_dist_once builds BOTH source
+  # comment — used by the real build step so the vendored mirror stays fresh before
+  # any test run). The real build step builds BOTH source
   # bundles (quay.js + quay-native.js) before calling --sync-dist, so a missing
   # bundle here is a real failure (never silently papered over).
   # ⛔ The kernel bundle is part of the same built set (build-dist.mjs writes dist/quay.js AND

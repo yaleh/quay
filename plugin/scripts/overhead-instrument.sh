@@ -12,7 +12,7 @@
 # (dynamic scope), so the extraction changes nothing at runtime.
 
 # ── Fixed-overhead instrumentation (gap-suite-fixed-overhead-decomposition, AC1/AC2) ───────────────
-# The ~152s fixed overhead (build_dist_once / run_static_checks / resource-gate / inter-phase gaps)
+# The ~152s fixed overhead (run_static_checks / resource-gate / inter-phase gaps)
 # was never decomposed. These segments are DETERMINISTIC SERIAL — no concurrency jitter — so direct
 # per-segment timestamps give a decidable number (unlike wall-clock diffs, which sit inside the
 # 17–63s noise band per gap-suite-cost-model-is-wrong-optimizations-buy-nothing). We record epoch-ms
