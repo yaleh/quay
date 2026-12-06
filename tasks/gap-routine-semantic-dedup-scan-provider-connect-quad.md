@@ -50,5 +50,5 @@ extract
 - `packages/quay/src/mcp-server.ts`
 - `packages/quay/src/serve/serve.ts`
 - `packages/quay/src/provider-connect.ts`
-- `packages/quay/test/provider-connect-single-copy.test.mjs`
+- `packages/quay/test/provider-connect.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-provider-connect-quad.md`
