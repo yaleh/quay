@@ -85,6 +85,12 @@ Verbatim key readings from that JSON:
 
 **AC5 landing clause is external.** A per-task worker does not write develop; the fan-in performs the merge after this session exits. The Evidence above is the run-time real-carrier reading AC5's second clause requires.
 
+**Round 2026-12-07 — the suite red was a STATIC CHECK, not a runner defect; fixed.** The prior exited-not-landed covered `step=suite: incomplete suite (1092/1092 files)` and pointed at full-suite-runner.ts. The true cause read from the fan-in suite log (`fan-in-suite-gap-suite-evidence-report~wk-prod-anchor~1796589881051-c954fc.log`) is `STATIC_CHECK_FAILED: rhythm-consumer-check exit=1` — zero tests ever ran. `rhythm-consumer-check` 判据1 classified this script as non-按需 because its CADENCE declaration was written `按需（…annotation…）`, while the checker requires the exact token `按需` (`plugin/scripts/rhythm-consumer-check.ts:368`); a non-按需 mechanism with no call site is RED. Fix (inside this task's own Touches): CADENCE ⇒ exact `按需`; the "非每 tick / 只读诊断面不是心跳" rationale moved into the CONSUMER row, so no information is lost. Re-verified this round in the worktree:
+- `rhythm-consumer-check --check --root <worktree>` ⇒ exit 0 (判据1 243 judged / 0 violations; 判据2 170 judged / 0 violations; 判据3 5 / 0).
+- `scripts/test.sh --for-task gap-suite-evidence-report --allow-thin` ⇒ exit 0, 30 tests / 0 fail, after `git merge develop` (clean, no conflicts) and rebuilding the four gitignored dist bundles (`PREBUILT_DIST_STALE` from develop's newer `packages/quay/src/kernel/proc-identity.ts`).
+- Real-carrier report re-run ⇒ exit 0, `verdict: "green"`, runId `mfi-gap-routine-semantic-dedup-scan-read-file-null-fallback-five-1796591870398-c5dc2c`, planned 1014 / terminal 1014 / missing 0 / failures 0.
+- `capability-catalog.sh` ⇒ 420 declared / 0 unclassified; `anti-drift-touches-check.ts` ⇒ 6 actual file(s), all within Touches (7 glob(s)).
+
 ## ADR-007 dark-axis
 
 - L_D import-graph (this landing branch): files=646 edges=1865 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 (evaluated=true)
@@ -96,3 +102,5 @@ Verbatim key readings from that JSON:
 - 未落地原因：step=suite: incomplete suite (1092/1092 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
 - run_id：wk-prod-anchor
 - session_id：29d9afb7-4881-482f-a7e0-006cc2c5c803
+
+**2026-12-07 — 已定位并修复；⛔ 不是 full-suite-runner 缺陷。** 真实原因是静态检查 fail-closed（`STATIC_CHECK_FAILED: rhythm-consumer-check exit=1`，0 tests 开跑），不是 runner 的 suite 编排问题。`suite-evidence-report.ts` 的 CADENCE 写成 `按需（…）`，而 `rhythm-consumer-check.ts:368` 只认精确 `按需` ⇒ 被判为非按需且无 call site ⇒ RED。已改为精确 token（理由移入 CONSUMER 行）；worktree 内 `rhythm-consumer-check --check` exit 0，`scripts/test.sh --for-task gap-suite-evidence-report --allow-thin` exit 0。
