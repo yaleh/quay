@@ -113,3 +113,12 @@ extract
 - `plugin/scripts/gate-script-base.ts`
 - `plugin/scripts/effective-capacity-probe.ts`
 - `tasks/gap-routine-semantic-dedup-scan-read-file-null-fallback-five.md`
+
+## Blocker
+
+**2026-12-06T20:22:38.036Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: PASS: 1 delta task file(s) + neighbours (2 task(s) total) — no split-or-commit violation attributable to this delta (base develop); the whole-store pass remains at the full-tier gate.
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+- run_id：wk-prod-anchor
+- session_id：c414eafe-5c35-48b3-8348-468b9eb3b0af
