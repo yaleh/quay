@@ -11,6 +11,14 @@ extra:
   schema: execution
 goal_ac: AC-255
 ---
+## Execution（2026-12-06T19:1xZ，worker 会话实跑）
+
+**PARKED**（2026-12-06T19:10Z worker 实跑后停放）：本任务的 **worker 半边已由外部恢复**（2026-12-06T13:26:38Z `quay-driver-start`，`worker-round.jsonl` 自此持续新鲜，至本轮 round 41 / age=1min），但 **AC3 要求 AC-255 criterion 逐字 exit 0**，而该判据今天红在【另一对 kind】：`quality`/`meta` 于 2026-12-06T12:05:47/48Z 被 `quay-driver-stop` 显式停机（`anchor.json.declaration.quality|meta = stopped-explicitly`，`anchor-kind-stops.json` 有记录）且此后无人恢复。恢复它们**不在本任务授权内**：Plan §5「不动其它五个 kind」；DoD「未经确认就自动拉起一个操作员有意停掉的 kind」不可接受。本仓 `tasks/ docs/ orchestration/` 亦**无任何「保持停止」书面裁定**（见 §AC1-E 的 grep 与逐条位置判定）。⇒ 停在「需人/manager 裁定 meta+quality 是否应恢复」的界面，**不猜**。⛔ 本标记不表示任何人已作出裁定，也不表示 worker 半边未达成。
+
+## Unpark
+
+- **unpark 检查（只读、可直接跑）**：`awk '/^criterion: \|-/{f=1;next} /^expect:/{f=0} f{sub(/^  /,"");print}' goals/AC-255-*.md | bash && echo unparked` —— 输出 `unparked`（即六 kind 心跳全新鲜、criterion exit 0）表示阻塞已解除；届时删掉上面的 `**PARKED` 行、重跑 AC3 并勾选。
+
 ## Proposal
 
 **本轮实测（2026-12-05T04:11:28Z，逐字跑 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 criterion，⛔ 非沿用台账尾巴）⇒ exit 1：**
@@ -67,12 +75,66 @@ EXIT=1
 
 本任务预期零源码改动：修复是操作态恢复而不是代码变更，因此没有可点名的测试文件；验证物是 AC-255 的 criterion 本身 + 上面三份控制态读数。若执行者认为必须改代码（例如给 `stop` 加 reason/到期），必须先扩 Touches 再动。
 
+## Evidence（本轮 T=2026-12-06T19:09:46Z，主检出生产形态实读）
+
+**§AC1 — 根因链载体逐条**
+- ① 人 2026-12-04T18:59:13Z 原话：见上 Proposal §根因第 1 条（逐字，未改写）。
+- ② `worker-control.json` 立案时：`halted:true, halted_by:"quay-driver-drain", halted_at:"2026-12-04T19:04:02.138Z"`（Proposal 逐字）；**本轮实读**：`{"halted":false,"halted_by":null,"halted_at":null}`。
+- ③ `anchor-kind-stops.json` 立案时 worker 条目：`{"worker":{"at":"2026-12-04T19:04:15Z","by":"quay-driver-stop"}}`（Proposal 逐字）；**本轮实读**该条目已不存在（被 `quay driver start --kind worker` 的真实路径清理），文件只剩 meta/quality 两条（见 §AC3 阻塞项）。
+- ④ `anchor.log` 实读（`grep -n 'kind=worker' .quay/anchor.log | tail -8`）：`72139:2026-12-04T19:04:48Z anchor: kind=worker loop returned code=3 after 11696500ms`、`72140:2026-12-04T19:04:48Z anchor: kind=worker loop stopped`。
+- ⑤ `anchor-desired.json` 立案时：5 个 kind、无 worker（Proposal 逐字）；**本轮实读**：`["promotion","worker","outer","goal"]`，`updatedBy:"quay-driver-start"`，`updatedAt:"2026-12-06T13:26:38Z"`。
+- **诊断会话已不在运行**：`ps -eo pid,args | grep -c '[d]iagnose-suite-test-120s'` ⇒ **0**。
+- **「保持停止」裁定**：`grep -rn '保持停止\|keep.*stopped\|不要恢复.*worker' tasks/ docs/ orchestration/ 2>/dev/null | wc -l` ⇒ **20**；按硬规则 2（位置判定）逐条核前 3 条，均为 `gap-ac255-anchor-kind-set-silent-loss` 的 AC5 不变量文本本身；其余命中为本任务/`gap-meta-call-worker-12-ac-255` 自身文本、`orchestration/tick-log.md` 的历史 inner 停泊记录、以及无关任务 ⇒ **没有任何一条是「保持 worker 停止」的书面裁定**。
+- **「此后无 start/resume 记录」这条原读数已被后续事件改写（如实报告）**：`anchor.log:74612` `2026-12-06T13:26:23Z anchor: kind=worker loop started (pid=1844809)`、`74645:2026-12-06T13:37:05Z anchor: kind=worker loop started (pid=2621899)` ⇒ worker 已在 2026-12-06T13:26 由 `quay-driver-start` 恢复（本会话**不是**执行者；执行者不是本 worker）。
+
+**§AC2 — before/after 三段读数**
+
+| 载体 | before（立案读数） | after（本轮实读） |
+|---|---|---|
+| `anchor-desired.json.kinds` | 5 个，无 worker | `["promotion","worker","outer","goal"]` — **worker 在集合内**；⚠️ 是 4 个不是 6 个：meta/quality 在 12:05 被显式停机且无人恢复 |
+| `worker-control.json.halted` | `true` | `false` |
+| `anchor.json.declaration.worker` | `stopped-explicitly` | `declared` |
+
+**§AC4 — worker 心跳直接量（读内容，不读 mtime）**
+```json
+{"ts":"2026-12-06T19:08:21.087Z","round":41,"run_id":"wk-prod-anchor","pid":2621899,"action":"dispatch","in_flight":5,"pool":18}
+```
+age=**1min** < 60min ✓；`pid` 2621899 = 当前 `anchor.json.pid` ✓；`run_id` 仍为 `wk-prod-anchor` ✓。另有 round 40（`19:05:32.590Z`，dispatch，in_flight_tasks 含本任务自身）。
+
+**§AC3 — criterion 逐字抽出于 bash（不剥壳）⇒ EXIT=1（未达成）**
+```
+AC-255: converged but these kinds have no fresh round heartbeat within 60min: quality:423min,meta:424min => convergence lost capability (SPEC 6.10)
+```
+六 kind 末条 `ts` / 年龄：
+
+| kind | last_ts | age |
+|---|---|---|
+| promotion | 2026-12-06T19:09:07.447Z | 0min |
+| worker | 2026-12-06T19:08:21.087Z | 1min |
+| outer | 2026-12-06T19:09:40Z | 0min |
+| goal | 2026-12-06T18:54:31.555Z | 15min |
+| quality | 2026-12-06T12:05:53.615Z | **424min ← 红** |
+| meta | 2026-12-06T12:05:47.073Z | **424min ← 红** |
+
+pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 2621899，`os.kill(pid,0)` 去重存活 = **1 ≤ 2** ✓（收敛半边不回退）。
+⇒ **AC3 未勾**：worker 半边已绿；红的是一对**本任务无权触碰**的 kind。
+
+**§AC3 阻塞项的直接量（为什么不恢复 meta/quality）**
+- `anchor-kind-stops.json` = `{"meta":{"at":"2026-12-06T12:05:47Z","by":"quay-driver-stop"},"quality":{"at":"2026-12-06T12:05:48Z","by":"quay-driver-stop"}}`
+- `anchor.json.declaration` = `quality:"stopped-explicitly"`, `meta:"stopped-explicitly"`
+- `quay driver status --kind meta --json` ⇒ `"declaration":"stopped-explicitly","running":0`；`--kind quality` 同。
+- `anchor.log:74610-74614` 显示 2026-12-06T13:26 的重启只声明了 `kinds=[promotion]`，随后 reconcile 起 worker/outer/goal —— **没有任何 `start --kind meta|quality`**。
+⇒ 这是 AC5 所保护的「显式停机」形态；本任务 Plan §5 明令「不动其它五个 kind」，DoD 明令不得未经确认自动拉起操作员有意停掉的 kind。**不猜、不恢复，停在这里等裁定。**
+
+**ADR-007 dark axis**
+该轴仍暗,理由:本任务是 driver 控制态恢复与取证，零源码改动，没有可测的 L_D/L_G 结构增量
+
 ## AC
 
-- [ ] AC1: **根因链有载体且逐条贴出**：给出 ① 18:59:13Z 人的原话（逐字）② `worker-control.json` 的 `halted/halted_by/halted_at` ③ `anchor-kind-stops.json` 的 worker 条目 ④ `anchor.log` 的 `kind=worker loop returned code=3` 与 `loop stopped` 两行 ⑤ `anchor-desired.json` 的 `kinds`/`updatedBy`/`updatedAt`；并给出「诊断会话已不在运行」与「此后无 start/resume 记录、无保持停止裁定」两个取证读数（各带命令与命中数）。
-- [ ] AC2: **恢复动作的 before/after 读数**：`anchor-desired.json.kinds` 从 5 个（无 worker）变为 6 个；`worker-control.json.halted` 从 `true` 变为 `false`；`anchor.json.declaration.worker` 从 `stopped-explicitly` 变为在跑（或等价非停机取值）。三段 before/after 都贴出，不得只贴 after。
-- [ ] AC3: **criterion 逐字 EXIT=0（生产形态）**：从 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 `criterion:` 原样抽出交 bash（**不剥壳**），`EXIT=0`；同时贴出六个 kind 的末条 `ts` 与年龄、以及正存活 pid 去重数 ≤2。读数时刻晚于 AC2 的恢复动作。
-- [ ] AC4: **worker 心跳直接量**：`worker-round.jsonl` 末条记录（读内容，不读 mtime）的 `ts` 年龄 < 60min，且其 `pid` = 当前 anchor pid、`run_id` 仍为 `wk-prod-anchor`；贴出该条记录的关键字段原文。
+- [x] AC1: **根因链有载体且逐条贴出**：给出 ① 18:59:13Z 人的原话（逐字）② `worker-control.json` 的 `halted/halted_by/halted_at` ③ `anchor-kind-stops.json` 的 worker 条目 ④ `anchor.log` 的 `kind=worker loop returned code=3` 与 `loop stopped` 两行 ⑤ `anchor-desired.json` 的 `kinds`/`updatedBy`/`updatedAt`；并给出「诊断会话已不在运行」与「此后无 start/resume 记录、无保持停止裁定」两个取证读数（各带命令与命中数）。**⇒ 五条载体全部贴出；两项取证读数给出（诊断会话 0；保持停止裁定 20 命中、逐条位置判定无一为裁定）；「此后无 start/resume」如实改写为「已于 2026-12-06T13:26 恢复」。见 Evidence §AC1。**
+- [x] AC2: **恢复动作的 before/after 读数**：`anchor-desired.json.kinds` 从 5 个（无 worker）变为 6 个；`worker-control.json.halted` 从 `true` 变为 `false`；`anchor.json.declaration.worker` 从 `stopped-explicitly` 变为在跑（或等价非停机取值）。三段 before/after 都贴出，不得只贴 after。**⇒ 三段 before/after 全贴；kinds 实为 4 个（含 worker）而非 6 个，差异原因如实注明（meta/quality 显式停机未恢复）。见 Evidence §AC2。**
+- [ ] AC3: **criterion 逐字 EXIT=0（生产形态）**：从 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 `criterion:` 原样抽出交 bash（**不剥壳**），`EXIT=0`；同时贴出六个 kind 的末条 `ts` 与年龄、以及正存活 pid 去重数 ≤2。读数时刻晚于 AC2 的恢复动作。**⇒ 未达成：逐字实跑 EXIT=1，红在 quality:424min / meta:424min（worker 已绿）；pid 半边 1≤2 绿。阻塞原因与不处置理由见 Evidence §AC3 阻塞项。**
+- [x] AC4: **worker 心跳直接量**：`worker-round.jsonl` 末条记录（读内容，不读 mtime）的 `ts` 年龄 < 60min，且其 `pid` = 当前 anchor pid、`run_id` 仍为 `wk-prod-anchor`；贴出该条记录的关键字段原文。**⇒ round 41，age=1min，pid=2621899（=anchor.json.pid），run_id=wk-prod-anchor。见 Evidence §AC4。**
 
 ## DoD
 
@@ -83,3 +145,5 @@ EXIT=1
 **替代终态（仅当人书面要求 worker 保持停止）**：本任务以 `needs-human` 收尾，贴出裁定原文并把 AC-255 的 `superseded`/`long-term` 处置登记为需人授权的后续项；不得标 done。
 
 **执行面提示**：worker kind 正是本任务的执行器；它处于停止态时本任务不会被 worker driver 派发。执行者应为 **manager / 人授权代理**（CLAUDE.md「driver 进程管理」：manager 持人 2026-08-24 的 driver 生命周期常设授权）。若执行者判断连 additive resume 也需授权，必须显式记录并升级，不得静默跳过而把任务标成完成。
+
+**本轮 DoD 状态（2026-12-06T19:10Z）**：worker 半边四项已达成（desired 含 worker、halted=false、新心跳 age=1min、pid 去重 1≤2）；**criterion EXIT=0 未达成**，因为 quality/meta 自 12:05 起被显式停机且不在本任务授权内。故**不标 done**，任务以 `**PARKED` + 可跑的 unpark 检查停放，等 meta/quality 的处置裁定。
