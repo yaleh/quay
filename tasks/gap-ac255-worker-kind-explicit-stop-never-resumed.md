@@ -15,9 +15,17 @@ goal_ac: AC-255
 
 **PARKED**（2026-12-06T19:10Z worker 实跑后停放）：本任务的 **worker 半边已由外部恢复**（2026-12-06T13:26:38Z `quay-driver-start`，`worker-round.jsonl` 自此持续新鲜，至本轮 round 41 / age=1min），但 **AC3 要求 AC-255 criterion 逐字 exit 0**，而该判据今天红在【另一对 kind】：`quality`/`meta` 于 2026-12-06T12:05:47/48Z 被 `quay-driver-stop` 显式停机（`anchor.json.declaration.quality|meta = stopped-explicitly`，`anchor-kind-stops.json` 有记录）且此后无人恢复。恢复它们**不在本任务授权内**：Plan §5「不动其它五个 kind」；DoD「未经确认就自动拉起一个操作员有意停掉的 kind」不可接受。本仓 `tasks/ docs/ orchestration/` 亦**无任何「保持停止」书面裁定**（见 §AC1-E 的 grep 与逐条位置判定）。⇒ 停在「需人/manager 裁定 meta+quality 是否应恢复」的界面，**不猜**。⛔ 本标记不表示任何人已作出裁定，也不表示 worker 半边未达成。
 
+**2026-12-06T20:15Z 复核（worker 第 2 轮，主检出生产形态实读）**：**读数与上一轮一致，阻塞未变。** ① `quality`/`meta` 仍 `stopped-explicitly`（`quay driver status --kind quality|meta --json` ⇒ `running:0, driver_alive:0`），末条 round 分别 `2026-12-06T12:05:53.615Z` / `2026-12-06T12:05:47.073Z`，年龄 **487min**；② criterion 逐字仍 `EXIT=1`（`quality:487min,meta:487min`）；③ unpark 检查仍 exit 1、无 `unparked` 输出；④ worker 半边仍绿：round 50 @ `2026-12-06T20:12:55.734Z`（age≈2min），`pid:2621899` = `anchor.json.pid`，`run_id:wk-prod-anchor`；⑤ pid 半边 4 个 pid 文件（goal/outer/promotion/worker）内容全为 2621899，去重存活 **1 ≤ 2**。
+
+**本轮新增两条读数（都不改变裁定边界，但都是新事实）**：
+
+- **quality 的末条 round 是 `stopped_mid_round:true`**（`{"round":846,"run_id":"qg-prod-anchor","pid":2651095,"ts":"2026-12-06T12:05:53.615Z","stopped_mid_round":true,…}`，其中 `architecture-review` 被 caller-side stop grace 放弃），且 `anchor.log` 显示六 kind 在 `12:04:01Z–12:05:53Z` 相继 `loop returned code=0` 后 `stop requested — stopping 0 kind loop(s)` / `exited (remaining loops=0)`。⇒ 这一对 kind 的停机**与 12:05 的整机退出同刻**，形态更像一次无人认领的操作序列，而 `anchor-kind-stops.json` 的条目确实由显式 stop 动词写出 ⇒ 「谁、为何、停多久」仍无载体，**边界不变：仍需人/manager 裁定**。
+- **`PARKED` 标记对派发不可见（本轮定位的反复派发成因）**：`slot-refill.ts` 的派发扫描默认 `taskReadRef = "develop"`，而本任务的 `PARKED` 标记只存在于主检出工作树（`author` 分支）：`git show develop:tasks/gap-ac255-worker-kind-explicit-stop-never-resumed.md | grep -c PARKED` = **0**；上一轮的 `task_write` 提交 `3f9c92e38` 只被 `author` 包含（`git branch --contains 3f9c92e38` ⇒ `author`）。主检出与 develop 已分叉（`git rev-list --count develop..author`=**62**，`author..develop`=**144**），`propagateDocBranchToDevelop` 的 ff 路径走不通。⇒ 即使本轮再次写 PARKED，派发池读 develop 仍把它当普通 ready 任务（驱动本轮派发理由已自述「派发仅为复核并保留 PARKED 态，等待人/manager 对是否恢复这两个 kind 的裁定」）。**这不是本任务 Touches 能修的**（动 develop 越权）；解阻需要一次 doc→develop 语义同步，或由有权者在 develop 侧落该标记。
+
 ## Unpark
 
 - **unpark 检查（只读、可直接跑）**：`awk '/^criterion: \|-/{f=1;next} /^expect:/{f=0} f{sub(/^  /,"");print}' goals/AC-255-*.md | bash && echo unparked` —— 输出 `unparked`（即六 kind 心跳全新鲜、criterion exit 0）表示阻塞已解除；届时删掉上面的 `**PARKED` 行、重跑 AC3 并勾选。
+- **两臂本轮实跑（2026-12-06T20:13Z）**：**负臂** —— 生产 cwd（主检出）逐字跑上面这条 ⇒ `exit 1`、无 `unparked`（红文案 `quality:487min,meta:487min`）；**正臂** —— 在本任务 worktree 的隔离目录 `.quay/unpark-posctl/`（六条新鲜 round 记录 + 从 goals 文件逐字截出的同一 `criterion:` 块）跑同一条命令 ⇒ 输出 `unparked`、`exit 0`；**正臂的负控制** —— 该隔离目录删掉 `quality-round.jsonl` 再跑 ⇒ `exit 3`（`NOT-EVALUATED: carrier … missing`）。⇒ 这条 unpark 命令不是恒假的空转：两个方向都真能取到。
 
 ## Proposal
 
@@ -126,6 +134,24 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 - `anchor.log:74610-74614` 显示 2026-12-06T13:26 的重启只声明了 `kinds=[promotion]`，随后 reconcile 起 worker/outer/goal —— **没有任何 `start --kind meta|quality`**。
 ⇒ 这是 AC5 所保护的「显式停机」形态；本任务 Plan §5 明令「不动其它五个 kind」，DoD 明令不得未经确认自动拉起操作员有意停掉的 kind。**不猜、不恢复，停在这里等裁定。**
 
+### 复核 · 2026-12-06T20:13–20:15Z（worker 第 2 轮）
+
+| 读数 | 值 | 来源 |
+|---|---|---|
+| criterion（逐字、不剥壳） | **EXIT=1** — `quality:487min,meta:487min` | `goals/AC-255-*.md` 的 `criterion:` 抽给 bash |
+| quality 末条 round `ts` | `2026-12-06T12:05:53.615Z`（487min，round 846，`stopped_mid_round:true`） | `.quay/quality-round.jsonl` |
+| meta 末条 round `ts` | `2026-12-06T12:05:47.073Z`（487min，round 1747） | `.quay/meta-driver-round.jsonl` |
+| worker 末条 round `ts` | `2026-12-06T20:12:55.734Z`（≈2min，round 50，`pid:2621899`，`run_id:wk-prod-anchor`） | `.quay/worker-round.jsonl` |
+| promotion / outer / goal 末条 round | `20:09:10.845Z` / `20:09:51Z` / `20:09:51.785Z`（均 ≤5min） | 同名载体 |
+| 六 kind `driver status` | promotion/worker/outer/goal：`running:1, driver_alive:1, declaration:"declared"`；quality/meta：`running:0, driver_alive:0, declaration:"stopped-explicitly"` | `quay driver status --kind <k> --json` |
+| pid 去重存活 | 4 个 pid 文件（goal/outer/promotion/worker）内容全 `2621899` ⇒ **1 ≤ 2** | `glob .quay/*-driver.pid` + `os.kill(pid,0)` |
+| `anchor-desired.json.kinds` | `["promotion","worker","outer","goal"]`，`updatedBy:"quay-driver-start"`，`updatedAt:"2026-12-06T13:26:38Z"` | 主检出 |
+| `worker-control.json` | `halted:false` | 主检出 |
+| `anchor-kind-stops.json` | `{"meta":{"at":"2026-12-06T12:05:47Z","by":"quay-driver-stop"},"quality":{"at":"2026-12-06T12:05:48Z","by":"quay-driver-stop"}}` | 主检出 |
+| unpark 检查 | 生产负臂 exit 1；隔离正臂 `unparked`/exit 0；正臂负控制 exit 3 | 见 §Unpark |
+
+**结论**：worker 半边自恢复后持续为绿；AC3 的红**全部**来自 `quality`/`meta` 这一对 `stopped-explicitly` 的 kind，本任务无权恢复，也没有任何书面裁定说它们应当保持停止 ⇒ 任务继续停放，等裁定。
+
 **ADR-007 dark axis**
 该轴仍暗,理由:本任务是 driver 控制态恢复与取证，零源码改动，没有可测的 L_D/L_G 结构增量
 
@@ -133,8 +159,8 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 
 - [x] AC1: **根因链有载体且逐条贴出**：给出 ① 18:59:13Z 人的原话（逐字）② `worker-control.json` 的 `halted/halted_by/halted_at` ③ `anchor-kind-stops.json` 的 worker 条目 ④ `anchor.log` 的 `kind=worker loop returned code=3` 与 `loop stopped` 两行 ⑤ `anchor-desired.json` 的 `kinds`/`updatedBy`/`updatedAt`；并给出「诊断会话已不在运行」与「此后无 start/resume 记录、无保持停止裁定」两个取证读数（各带命令与命中数）。**⇒ 五条载体全部贴出；两项取证读数给出（诊断会话 0；保持停止裁定 20 命中、逐条位置判定无一为裁定）；「此后无 start/resume」如实改写为「已于 2026-12-06T13:26 恢复」。见 Evidence §AC1。**
 - [x] AC2: **恢复动作的 before/after 读数**：`anchor-desired.json.kinds` 从 5 个（无 worker）变为 6 个；`worker-control.json.halted` 从 `true` 变为 `false`；`anchor.json.declaration.worker` 从 `stopped-explicitly` 变为在跑（或等价非停机取值）。三段 before/after 都贴出，不得只贴 after。**⇒ 三段 before/after 全贴；kinds 实为 4 个（含 worker）而非 6 个，差异原因如实注明（meta/quality 显式停机未恢复）。见 Evidence §AC2。**
-- [ ] AC3: **criterion 逐字 EXIT=0（生产形态）**：从 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 `criterion:` 原样抽出交 bash（**不剥壳**），`EXIT=0`；同时贴出六个 kind 的末条 `ts` 与年龄、以及正存活 pid 去重数 ≤2。读数时刻晚于 AC2 的恢复动作。**⇒ 未达成：逐字实跑 EXIT=1，红在 quality:424min / meta:424min（worker 已绿）；pid 半边 1≤2 绿。阻塞原因与不处置理由见 Evidence §AC3 阻塞项。**
-- [x] AC4: **worker 心跳直接量**：`worker-round.jsonl` 末条记录（读内容，不读 mtime）的 `ts` 年龄 < 60min，且其 `pid` = 当前 anchor pid、`run_id` 仍为 `wk-prod-anchor`；贴出该条记录的关键字段原文。**⇒ round 41，age=1min，pid=2621899（=anchor.json.pid），run_id=wk-prod-anchor。见 Evidence §AC4。**
+- [ ] AC3: **criterion 逐字 EXIT=0（生产形态）**：从 `goals/AC-255-进程收敛且能力不丢-driver-pid-文件-2-且六个-kind-的-round-心跳都新鲜-spec-阶段-c-6.md` 的 `criterion:` 原样抽出交 bash（**不剥壳**），`EXIT=0`；同时贴出六个 kind 的末条 `ts` 与年龄、以及正存活 pid 去重数 ≤2。读数时刻晚于 AC2 的恢复动作。**⇒ 未达成：逐字实跑 EXIT=1，红在 quality:424min / meta:424min（worker 已绿）；pid 半边 1≤2 绿。2026-12-06T20:15Z 复核：仍 EXIT=1（`quality:487min,meta:487min`），worker 仍绿。阻塞原因与不处置理由见 Evidence §AC3 阻塞项。**
+- [x] AC4: **worker 心跳直接量**：`worker-round.jsonl` 末条记录（读内容，不读 mtime）的 `ts` 年龄 < 60min，且其 `pid` = 当前 anchor pid、`run_id` 仍为 `wk-prod-anchor`；贴出该条记录的关键字段原文。**⇒ round 41，age=1min，pid=2621899（=anchor.json.pid），run_id=wk-prod-anchor；20:15Z 复核 round 50 / age≈2min 仍绿。见 Evidence §AC4 + 复核表。**
 
 ## DoD
 
@@ -147,6 +173,8 @@ pid 半边：4 个 pid 文件（goal/outer/promotion/worker）内容全是 26218
 **执行面提示**：worker kind 正是本任务的执行器；它处于停止态时本任务不会被 worker driver 派发。执行者应为 **manager / 人授权代理**（CLAUDE.md「driver 进程管理」：manager 持人 2026-08-24 的 driver 生命周期常设授权）。若执行者判断连 additive resume 也需授权，必须显式记录并升级，不得静默跳过而把任务标成完成。
 
 **本轮 DoD 状态（2026-12-06T19:10Z）**：worker 半边四项已达成（desired 含 worker、halted=false、新心跳 age=1min、pid 去重 1≤2）；**criterion EXIT=0 未达成**，因为 quality/meta 自 12:05 起被显式停机且不在本任务授权内。故**不标 done**，任务以 `**PARKED` + 可跑的 unpark 检查停放，等 meta/quality 的处置裁定。
+
+**本轮 DoD 状态（2026-12-06T20:15Z，worker 第 2 轮复核）**：worker 半边五项仍达成；**criterion EXIT=0 仍未达成**（quality/meta 自 12:05 起 `stopped-explicitly`，年龄 487min，本任务无权恢复）。本轮**未勾 AC3、未标 done、未改任何控制态**（没有 resume/start 任何 kind）。另记：`PARKED` 标记只在 `author`、派发池读 `develop` ⇒ 标记对派发不可见（见 §Execution 复核段），需一次 doc→develop 同步才能让停放真正生效。
 
 ## Blocker
 
