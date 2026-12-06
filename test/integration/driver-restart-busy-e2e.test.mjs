@@ -1,4 +1,4 @@
-// @test-group lowconc
+// @integration-gate manual-driver-restart
 
 // driver-restart-busy-e2e.test.mjs — the **ACCEPTANCE** leg for
 // "a Quay driver can be restarted at any time, not only in an idle window"
@@ -46,7 +46,7 @@
 // "no reservation after the stop" reading is a real reading. The other kinds are trivial heartbeat loops.
 // The worker-kind arms drive the REAL shipped `worker-driver.js` bundle resident with fixture commands.
 //
-// Run: node --test plugin/test/driver-restart-busy-e2e.test.mjs
+// Run only through the isolated manual workflow `.github/workflows/driver-restart-integration.yml`.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -62,7 +62,7 @@ import {
   requestKindStop,
   updateDesired,
   readKindStops,
-} from "../scripts/driver-runtime.ts";
+} from "../../plugin/scripts/driver-runtime.ts";
 import {
   WORKER_OUTCOME_REL,
   WORKER_PROCESS_NAME,
@@ -72,14 +72,14 @@ import {
   taskBranchHasCommits,
   finalizeOrphanDispatch,
   probePidLiveness,
-} from "../scripts/worker-driver.ts";
+} from "../../plugin/scripts/worker-driver.ts";
 import {
   assertNoOwnScopes,
   createScopeRootRegistry,
   readOwnScopes,
   reclaimOwnScopes,
   waitUntil,
-} from "./helpers/anchor-scope-reaper.mjs";
+} from "../../plugin/test/helpers/anchor-scope-reaper.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
