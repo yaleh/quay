@@ -1,7 +1,7 @@
 ---
 id: gap-agy-cli-quay-mcp-stage1
 title: Share Quay operator skill and MCP service with agy CLI in a project-scoped MVP
-status: ready
+status: done
 labels:
   - gap
 parent: null
