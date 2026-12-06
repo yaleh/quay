@@ -10,6 +10,8 @@ children: []
 extra:
   schema: execution
 ---
+**PARKED** — external infra blocker: the runner container has no user D-Bus bus for transient (--unit) units, so build-integration.yml cannot conclude success. The blocker and the re-dispatch step are in the ## Unpark section at the end of this task. Do not dispatch this task and do not complete it until that check exits 0 and a green dispatch lands.
+
 ## Proposal
 The default suite (`scripts/test.sh`) selects every `*.test.mjs` in the product/engine globs (1090 files on 2026-12-06). Fourteen of those files performed real builds, packaging, publishing, or driver restarts, which blew the 600s suite budget and nested real builds inside the developer environment. Move those acceptance cases to manual, isolated integration gates while keeping fast boundary assertions in the default suite, and do not delete the real verification.
 
@@ -73,4 +75,4 @@ The blocker is external infrastructure, not a code or test defect: the runner co
 Unpark check (run on the runner host; must exit 0):
 `docker exec gh-runner-quay sh -c 'XDG_RUNTIME_DIR=/run/user/0 systemd-run --user --unit=quay-probe --wait --pipe --collect --expand-environment=no -p OOMPolicy=continue -p MemoryAccounting=yes true'`
 
-Then re-dispatch `build-integration.yml` with `--ref develop` (`gh workflow run build-integration.yml --ref develop`), and require a green run before completing this task. ⛔ Do not complete this task on the strength of the `XDG_RUNTIME_DIR` export alone — that export already landed in `f17560b3d` and dispatch `47643317413` on it still failed every real build on the user-bus error.
+Then re-dispatch `build-integration.yml` with `--ref develop` (`gh workflow run build-integration.yml --ref develop`), and require a green run before completing this task. ⛔ Do not complete this task on the strength of the `XDG_RUNTIME_DIR` export alone — that export already landed in `f17560b3d` and dispatch `47643317413` on it still failed every real build on the user-bus error. Remove the line-start PARKED marker only after that check exits 0.
