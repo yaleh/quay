@@ -11,6 +11,8 @@ children: []
 extra:
   schema: execution
 goal_ac: AC-350
+depends_on:
+  - gap-worktree-prebuild-dist-contract
 ---
 ## Proposal
 
