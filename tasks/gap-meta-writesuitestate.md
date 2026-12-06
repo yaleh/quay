@@ -41,15 +41,15 @@ full-suite-runner 的 onSignal 与 writeCrashTerminal 写出的终态载体（fi
 
 ## Blocker
 
-**2026-12-06T17:32:38.710Z — worker 未落地（exited-not-landed）**
+**2026-12-06T18:41:01.300Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-meta-writesuitestate/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-meta-writesuitestate"
 PASS: 1 delta task file(s) + neighbours (1 task(s) total) — no split-or-commit violation attributable to this delta (base develop); the whole-store pass remains at the full-tier gate.
-test-impl-census: checked 1084 test files · clean 1084 · impl-deleted 0
+test-impl-census: checked 1085 test files · clean 1085 · impl-deleted 0
 TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
-test-isolation-check — 1084 glob file(s), 19 current violation(s) [fixed-path-write=10 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+test-isolation-check — 1085 glob file(s), 19 current violation(s) [fixed-path-write=10 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
   packages/quay-native/test/gate-checked-state.test.mjs:fixed-path-write  (line 26) const tasksDir = path.join(__dirname, ".tmp-gate-checked-state-test");
 PASS: all 19 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
 PASS: no checked-in-tree writes: 41 write-verb call(s) across 1 executed input(s), 0 inside the tree — delta against develop (1 of 4 delta path(s) judged; unchanged test files are NOT judged by --changed)
 - run_id：wk-prod-anchor
-- session_id：1c147706-944a-43c0-9fba-db9275dff9c9
+- session_id：a1d42cb2-1311-4752-a16d-8b9f17d9a99c
