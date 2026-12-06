@@ -261,15 +261,18 @@ export interface InertCheckersReading {
   names: string[];
   /** `evaluated:false` 时的机器 token；`evaluated:true` 时恒为 null。
    *
-   *  gap-meta-inertcheckersreading — **三个取值，⛔ 不是一个「没测到」**：在飞的载体
+   *  gap-meta-inertcheckersreading — **多个取值，⛔ 不是一个「没测到」**：在飞的载体
    *  （suite 还没跑完，维度本来还没写）与「终态载体丢了这一维」（镜像回归）此前都落 `dimension-missing`
    *  ⇒ 本轮暗的惰性守卫维度无法归因到「等一等」还是「某个已修好的镜像又坏了」。
    *    `carrier-absent-or-unreadable` = 载体不存在/读不出（那一轮 suite 根本没跑，或盘坏了）
    *    `suite-in-flight`              = 载体**非终态**（`finishedAt` 显式 null，或 `state:"running"`）：
    *                                     这一维**还没轮到写**（非缺陷）
-   *    `dimension-missing`            = 载体处于**终态**却没有这一维：写者丢了维度（镜像回归）
-   *                                                                          —— 这才是该追因的那一个 */
-  cause: "carrier-absent-or-unreadable" | "suite-in-flight" | "dimension-missing" | null;
+   *    `suite-aborted`                = 载体**终态**且 `reason` 是「无正确性结论」族（`aborted` / `crashed`）：
+   *                                     suite 被中止或 runner 半路死掉，静态检查阶段从未产出读数——这一维
+   *                                     **本来就不可能测到**（gap-meta-abortdetected）。⛔ 不是写者回归
+   *    `dimension-missing`            = 载体处于**终态**却没有这一维，且**不是**上述无结论轮：写者丢了
+   *                                     维度（镜像回归）——这才是该追因的那一个 */
+  cause: "carrier-absent-or-unreadable" | "suite-in-flight" | "suite-aborted" | "dimension-missing" | null;
 }
 
 /** 一轮的完整读数（喂给语义半的输入，也是载体里那条记录的值面）。 */
@@ -1986,8 +1989,17 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
 // 读成「查过，一个惰性守卫都没有」。现在：
 //   载体读不出 / 不存在     ⇒ {evaluated:false, names:[], cause:"carrier-absent-or-unreadable"}
 //   载体在 & 非终态         ⇒ {evaluated:false, names:[], cause:"suite-in-flight"}
+//   终态 & 无正确性结论      ⇒ {evaluated:false, names:[], cause:"suite-aborted"}
 //   终态但维度缺失          ⇒ {evaluated:false, names:[], cause:"dimension-missing"}
 //   字段是数组（含空数组）  ⇒ {evaluated:true,  names:[...], cause:null}
+//
+// gap-meta-abortdetected — `suite-aborted` 这一格：full-suite-runner 的**中止类终态写**（一次性 worktree
+// provisioning 失败、信号中止）与 runner 崩溃写（`crashed`）都落 `reason` 却**不带** `notEvaluatedCheckers`
+// —— 因为 suite 从未跑到静态检查阶段，这一维**不可能**有读数。旧实现把这种终态读成 `dimension-missing`，
+// 而那一个 token 的契约正是「某个写者丢了维度（镜像回归）」⇒ 每轮中止都把读者引向一个不存在的写者回归，
+// 而真实的「本轮没测到」反而没有被归因。无正确性结论的 reason 族（`aborted` / `crashed`，
+// 见 full-suite-runner-types.ts `SuiteStateReason` 的注释：两者同属「no correctness conclusion」）
+// ⇒ 独立 token；其余终态缺维度仍报 `dimension-missing`（真正的写者回归 ⛔ 被静音）。
 //
 // gap-meta-inertcheckersreading — 上面前两条 `evaluated:false` **必须分开**（硬规则 3b 的同一纪律再走
 // 一格）：`full-suite-runner` 起跑时写 `{state:"running"}` 且**不带**这一维（full-suite-runner.ts:3608
@@ -2018,9 +2030,19 @@ export function collectInertCheckers(root: string): InertCheckersReading {
     // `finishedAt === null`（键在且显式 null）是写者的在飞不变式——红套件在飞时 `state` 已经是
     // "red"（早红写），只看 `state` 会整段运行期误报 dimension-missing；
     // `state === "running"` 保留为并集里的另一条信号（只带 state 的旧载体/手工载体）。
-    const rec = j && typeof j === "object" ? (j as { finishedAt?: unknown; state?: unknown }) : {};
+    const rec = j && typeof j === "object" ? (j as { finishedAt?: unknown; state?: unknown; reason?: unknown }) : {};
     const inFlight = ("finishedAt" in rec && rec.finishedAt === null) || rec.state === "running";
     if (inFlight) return { evaluated: false, names: [], cause: "suite-in-flight" };
+    // gap-meta-abortdetected — a TERMINAL record from a round with NO correctness conclusion
+    // (`aborted` = provisioning failure / signal; `crashed` = the runner died mid-run — same family,
+    // full-suite-runner-types.ts:32-39) never reached the static-check phase, so this dimension could
+    // not have been measured. That is NOT a writer regression: attributing it to `dimension-missing`
+    // sends every reader hunting a mirror writer that never dropped anything. Own token (hard rule 3b).
+    // ⛔ The in-flight branch above still wins: an early-red `aborted` write (`finishedAt:null`) is
+    // provisional — the runner writes the terminal state (with the dimension) when it concludes.
+    if (rec.reason === "aborted" || rec.reason === "crashed") {
+      return { evaluated: false, names: [], cause: "suite-aborted" };
+    }
     return { evaluated: false, names: [], cause: "dimension-missing" };
   }
   const out: string[] = [];

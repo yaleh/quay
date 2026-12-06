@@ -260,7 +260,8 @@ $ git show --stat --name-only ac61b14f4 | grep -E 'goals/AC-315|sh-census-except
 
 ## Blocker
 
-**2026-12-04T15:50:26.116Z — worker 未落地（exited-not-landed）**
+**2026-12-06T14:15:28.239Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: incomplete suite (16/651 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the fixture tree must be CLEAN before the control (otherwise the control is vacuous). stdout:
 - run_id：wk-prod-anchor
+- session_id：636ce2fc-25c8-4a59-8bf0-d82c8d4b4bf9
