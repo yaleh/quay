@@ -46,6 +46,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { parseArgs as baseParseArgs } from './gate-script-base.ts';
+import { escapeRegExp } from './regex-escape.ts';
 
 type Verdict = 'compatible' | 'incompatible' | 'not-evaluated';
 
@@ -555,7 +556,9 @@ export async function probe(args: Args): Promise<McpPathReport> {
       ? `candidate file(s) present but declaring no servers (${presentButEmpty.join(', ')}) — project-scope support not exercised`
       : 'no project-scoped candidate files present, so their support was not measured on this run';
   } else {
-    const honoured = candidateNames.filter((n) => new RegExp(`(^|\\s)${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s`, 'm').test(listedText));
+    // The escape body lives ONCE (kernel leaf, reached through the `./regex-escape.ts` plugin shim):
+    // a local copy here is exactly what packages/quay/test/kernel-regex-escape.test.mjs ④ reds on.
+    const honoured = candidateNames.filter((n) => new RegExp(`(^|\\s)${escapeRegExp(n)}\\s`, 'm').test(listedText));
     report.configuration.projectScoped.readByAgy = honoured.length > 0;
     report.configuration.projectScoped.evidence =
       honoured.length > 0

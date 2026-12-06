@@ -6,7 +6,7 @@
  * ── THE JUDGMENT CHANGED (tasks/gap-version-single-source-root-file-and-resolver, 2026-09-20) ────
  * Was: `every carrier carries the identical version string` (internal consistency).
  * Is:  `every carrier == resolveVersion(VERSION, 'tracked')` (single source).
- * So EVERY fixture below must now carry a `VERSION` file as well as the 14 carriers: a fixture with
+ * So EVERY fixture below must now carry a `VERSION` file as well as the 15 carriers: a fixture with
  * no source is not a "green tree with a missing detail", it is a tree the checker cannot judge at all
  * (mode:'error') — and a test suite that kept the old fixtures would be asserting the OLD judgment.
  * The two cases under "the single source is the judgment" are the load-bearing new ones: they pin the
@@ -110,7 +110,7 @@ function makeFixture(name: string, versions: Record<string, string>, opts: Fixtu
   return tmp;
 }
 
-/** A fixture whose 14 carriers all carry `carrierVersion`, with `VERSION` holding `base`. */
+/** A fixture whose 15 carriers all carry `carrierVersion`, with `VERSION` holding `base`. */
 function consistentFixture(name: string, base: string, carrierVersion = `${base}${DEV_SUFFIX}`): string {
   const versions: Record<string, string> = {};
   for (const p of ALL_PATHS) versions[p] = carrierVersion;
@@ -118,12 +118,13 @@ function consistentFixture(name: string, base: string, carrierVersion = `${base}
 }
 
 /**
- * Every carrier ENTRY the checker judges — 14 over 11 files. Held as entries (not files) so the count
+ * Every carrier ENTRY the checker judges — 15 over 12 files. Held as entries (not files) so the count
  * assertions below pin the union size the judge actually walks: `package-lock.json` contributes four.
  * (Was 15 over 12 until 2026-09-20, when the two `marketplace.json` `plugins[].version` entries left
- * the table with the field itself — see ALL_PATHS's note.)
+ * the table with the field itself — see ALL_PATHS's note; then 14 over 11, until 2026-12-04 when the
+ * agy manifest `plugin/agy/plugin.json` joined the table — see ALL_PATHS's agy note.)
  */
-const CARRIER_ENTRY_COUNT = 14;
+const CARRIER_ENTRY_COUNT = 15;
 
 /** The four `package-lock.json` workspace members whose `version` is a carrier entry. */
 const LOCK_WORKSPACE_DIRS = ['quay', 'quay-native', 'quay-github', 'quay-backlog'];
@@ -140,6 +141,13 @@ const ALL_PATHS = [
   // own `plugin.json`). A marketplace advertising `9.9.9` against a `0.10.0-dev` manifest still
   // reports `0.10.0-dev`. See scripts/version-carriers.ts's table comment for the four readings.
   '.codex-plugin/plugin.json',
+  // The agy (Google Antigravity CLI) package manifest — a `plugin/`-scoped carrier added by
+  // gap-agy-cli-quay-mcp-stage1 because `agy plugin validate --strict` rejects a manifest with no
+  // `version` field. BOTH fixtures that enumerate the carrier set must learn it: this one and
+  // plugin/scripts/checker-mutation-cases/version-consistency-check.sh (the same pairing the
+  // `package-lock.json` note in `makeFixture` records). An entry a fixture does not build is not "a
+  // new dimension" — it is a GREEN baseline that lands in mode:'error'.
+  'plugin/agy/plugin.json',
   'plugin/README.md',
   'plugin/vendor/quay/package.json',
   'plugin/VERSION',
