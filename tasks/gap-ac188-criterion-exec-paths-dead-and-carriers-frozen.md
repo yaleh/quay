@@ -190,7 +190,8 @@ COVERAGE BOUNDARY 已改写：新增第三类「可执行路径字面量」并�
 `node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac188-criterion-exec-paths-dead-and-carriers-frozen.md` ⇒ exit 0（N/A legacy, 0 fail）。
 
 **ADR-007 暗轴**
-- L_G archguard: 该轴仍暗,理由:本刀只改 goal 载体数据、一个 plugin 检测器与守的抽取面，未改 `packages/quay/src/**` 依赖边；worktree 内无 `.archguard/query` 图快照，本次不重建（不编造读数）。
+- L_D diff code:doc — docLines=136 codeLines=849 ratio=0.160188457008245 verdict=PASS flagged=false（`plugin/scripts/phase-declare.ts --ld-reading --numstat-file <git diff --numstat develop...HEAD> --json`，exit 0，12 个文件；本刀里程碑 diff，非 fixture）
+- L_G: 该轴仍暗,理由:本 worktree 实跑 `experiments/quay-perpetual-stream/scripts/git-lens-instrument.mjs lg` ⇒ `NOT-EVALUATED(scope-not-evaluated: cannot read query manifest …/query/manifest.json)`（exit 3，「读不到」≠「0 cycles」）；且本刀 diff 在 `packages/quay/src/**` 下零行改动（依赖边未变），不重建 archguard 图快照、不编造读数。
 
 **交付说明单列的三件事**
 1. AC-359：本轮读数 = `pass`（761971b84 只重锚了它的 pathspec，未改 `CAUSE=not-converged` 语义）；原非目标里要「原文贴出」的 `CAUSE=not-converged` 本轮已不再产生，其指向的 computeDispatchExclusion 结构保证仍未由本刀裁定。
