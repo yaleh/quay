@@ -432,6 +432,30 @@
         "shLines": 7489
       },
       "why": "re-anchor develop to the REAL 0.31.0 artifact after the skills/ full-restore regression fix: release-shaped publish-dist-branch.sh build measures files 287->310, bytes 70752234->71419783, shLines 7489 (unchanged). ⛔ NOT 315 — the 0.30.1 hotfix re-anchor (315) was measured from a DETACHED head carrying no version tag, which skips the .sh prune; release.yml's shipped-set-clean builds from the tag (release-form) and prunes, so its reading is 310. This is the reading release-cut.sh 0.31.0 --dry-run reproduces."
+    },
+    {
+      "when": "2026-12-07T00:00:00.000Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 310,
+          "bytes": 71419783,
+          "shLines": 7489
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 311,
+        "bytes": 71435341,
+        "shLines": 7489
+      },
+      "why": "AC-188 修判据：新增 plugin/scripts/long-term-guarantee-goal-store-coverage-check.ts（上层长期保证的 goal 层载体在复验域的检测器）。source-side increment: files 310->311, bytes 71419783->71435341 (+15558 = 该脚本在源树中的字节数；release-form 产物若把它并入既有 bundle，下一次 0.31.x release-form 测量会按真实 artifact 回调)。forbidden 三轴保持 0/0/0——本次没有把任何 dev-only 内容带进 artifact。"
     }
   ],
   "_axes": {
@@ -445,8 +469,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 310,
-    "bytes": 71419783,
+    "files": 311,
+    "bytes": 71435341,
     "shLines": 7489
   }
 }

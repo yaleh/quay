@@ -5997,9 +5997,117 @@ async function staticCheckCheck(): Promise<number> {
   }
 }
 
+// ── CLI argument discipline (tasks/gap-suite-evidence-report) ──────────────────────────────────────
+//
+// THE DEFECT THIS CLOSES (measured 2026-12-06): the entry block below sliced argv and called
+// `run(argv)` unconditionally, so `--help` was treated as ordinary input — the runner provisioned a
+// worktree, wrote `running` into .quay/full-suite-state.json and started a round (aborted, but the
+// state file was overwritten). A diagnostic/flag typo must never have side effects, and "the flag is
+// unrecognised" must never be indistinguishable from "no flag was given" (硬规则 3b).
+//
+// THE CONTRACT:
+//   · `--help` / `-h` anywhere ⇒ print usage, exit 0, and ⛔ do NOT call run(): no worktree, no state
+//     write, no suite. Help is checked BEFORE value consumption so `--root --help` cannot swallow it.
+//   · an unrecognised argument, or a value flag with no value, ⇒ usage on stderr + exit 2, again
+//     without calling run().
+//   · only the known surface proceeds. This list is the runner's own argv surface — it is deliberately
+//     explicit so adding a flag is a conscious act (a silent "ignore unknown args" posture is exactly
+//     what let `--help` start a suite).
+const RUNNER_VALUE_FLAGS: readonly string[] = [
+  "--root",
+  "--state-dir",
+  "--state-file",
+  "--log-file",
+  "--command",
+  "--lane-count",
+  "--serial-concurrency",
+  "--lowconc-concurrency",
+  "--buckets",
+  "--runner",
+  "--run-id",
+  "--planned-files",
+  "--planned-files-file",
+];
+const RUNNER_BOOLEAN_FLAGS: readonly string[] = [
+  "--one-shot-worktree",
+  "--no-systemd-run",
+  "--sync", // documented no-op: the runner always waits for the suite; kept for manual-full-suite.sh
+  "--fail-fast-check",
+  "--static-check-check",
+  "--wait-check",
+];
+
+export type RunnerCliParse =
+  | { kind: "help" }
+  | { kind: "error"; message: string }
+  | { kind: "run" };
+
+/** Pure argv classifier for the CLI entry. See the contract comment above. */
+export function parseRunnerCliArgs(argv: readonly string[]): RunnerCliParse {
+  // Help wins over everything, and is found BEFORE any value flag consumes tokens.
+  for (const a of argv) {
+    if (a === "--help" || a === "-h") return { kind: "help" };
+  }
+  const valueFlags = new Set(RUNNER_VALUE_FLAGS);
+  const booleanFlags = new Set(RUNNER_BOOLEAN_FLAGS);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (valueFlags.has(a)) {
+      const v = argv[i + 1];
+      if (v === undefined) return { kind: "error", message: `missing value for ${a}` };
+      i++; // consume the value even if it looks like a flag (a --command may legitimately contain one)
+      continue;
+    }
+    if (booleanFlags.has(a)) continue;
+    return { kind: "error", message: `unknown argument '${a}'` };
+  }
+  return { kind: "run" };
+}
+
+export function runnerUsage(): string {
+  return `full-suite-runner.ts — run one bounded full-suite round and write its state/round record.
+
+Usage:
+  node --experimental-strip-types plugin/scripts/full-suite-runner.ts [options]
+
+Options:
+  --root <dir>                  the tested checkout (default: this repo)
+  --state-dir <dir>             .quay state/log dir (default: <root>/.quay)
+  --state-file <path>           default: <state-dir>/full-suite-state.json
+  --log-file <path>             default: <state-dir>/full-suite.log
+  --command <cmd>               the suite command (default: bash scripts/test.sh)
+  --buckets <task-id>           run the task's bucket subset via test.sh --buckets
+  --lane-count <n>              test.sh concurrency (default: host-derived)
+  --serial-concurrency <n>      serial-phase concurrency (QUAY_SERIAL_CONCURRENCY)
+  --lowconc-concurrency <n>     lowconc-phase concurrency (QUAY_LOWCONC_CONCURRENCY)
+  --runner <outer|inner>        layer identity recorded on the round
+  --run-id <id>                 round id (default: a fresh uuid)
+  --planned-files <csv>         explicit planned file set
+  --planned-files-file <path>   planned file set from a file
+  --one-shot-worktree           run in a fresh detached worktree
+  --no-systemd-run              do not wrap the suite in a systemd scope
+  --sync                        documented no-op (the runner always waits for the suite)
+  --fail-fast-check             hermetic control: fake failing suite
+  --static-check-check          hermetic control: fake static-check red
+  --wait-check                  hermetic control: fake resource-gate WAIT
+  --help, -h                    this help (NO side effects: no worktree, no state write, no suite)
+
+Unknown arguments exit 2 and start nothing.
+Exit: 0 green · 1 red or resource-gate WAIT · 2 bad usage.`;
+}
+
 const isDirect = process.argv[1] && path.basename(process.argv[1]).replace(/\.(?:js|ts|mjs)$/, "") === "full-suite-runner";
 if (isDirect) {
   const argv = process.argv.slice(2);
+  const cli = parseRunnerCliArgs(argv);
+  if (cli.kind === "help") {
+    process.stdout.write(`${runnerUsage()}\n`);
+    process.exit(0);
+  }
+  if (cli.kind === "error") {
+    process.stderr.write(`full-suite-runner: ${cli.message}\n${runnerUsage()}\n`);
+    process.exit(2);
+  }
   const exitCode = argv.includes("--fail-fast-check")
     ? await failFastCheck()
     : argv.includes("--static-check-check")
