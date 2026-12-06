@@ -143,8 +143,8 @@ AC-350 在 goal-driver 下一轮由 fail 翻 **pass**（读 `.quay/goal-round.js
 
 ## Blocker
 
-**2026-12-04T19:00:19.430Z — worker 未落地（exited-not-landed）**
+**2026-12-06T14:28:54.878Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: checker-mechanical-spine-check — 142 checker(s), 0 violation(s), 0 exempted
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the CLI entry under test is the prebuilt bundle (got /data/home/yale/work/quay-worktrees/gap-ac350-criterion-stale-serve-split-paths/packages/quay/bin/quay.ts)
 - run_id：wk-prod-anchor
-- session_id：e1c52949-1118-4109-b3d5-924efec9dae7
+- session_id：b575965e-cff7-4903-a703-db91fcfab4c2
