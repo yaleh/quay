@@ -153,6 +153,27 @@ node --test plugin/test/driver-runtime-s0*.test.mjs plugin/test/driver-runtime-s
 - GIT 轴（L_T/L_C）本切片不触及（纯 plugin 内部拆分，无产品行为变更；`quay driver status` 的三格读数由既有测试覆盖）
 - 该轴仍暗,理由:本轮未重跑 archguard 的 fanIn/fanOut（finding 里那两项是 2026-12-05 的 scope 读数，重跑需要重建 .archguard scope，与本次纯搬移无关）；L_G 只登记可 grep 的行数/模块数/导出面
 
+### 5. 落地轮修复（2026-12-07，suite red 的真实成因）
+
+上一轮 `exited-not-landed` 的 suite 红**不是环境噪声，是本任务自己的 delta**（机械 hint 判 UNRELATED 是错的）：
+`plugin/test/enum-surface-parity-check.test.mjs` 的 host-repo 断言实测复现，失败原文
+`AssertionError: built-in registry must be green on this tree`，指向
+`[driver-kind] plugin/scripts/driver-runtime.ts — NOT-EVALUATED (declaration of 'DRIVER_KINDS' not found)`，并红了 3（9 个表层 not-evaluated）。
+
+**成因**：ADR-036 的枚举权威登记表把 driver-kind 的权威钉在 `plugin/scripts/driver-runtime.ts` 的
+`DRIVER_KINDS` **声明**上（`extract: ts-object-keys` 只认 `export const … = {…}`）。§2.1 把这张数据表
+逐字搬进 `driver-kinds.ts`，driver-runtime.ts 只保留 `export { DRIVER_KINDS }` 再导出 —— 再导出不是声明，
+所以权威面读不到，9 个表层随之 not-evaluated。
+
+**修法**（与同一登记表里 driver-verb 的既有先例同形：**权威位置随词表移动，⛔ 不是新增一个来源**）：
+`plugin/scripts/enum-surface-parity-check.ts` 的 AUTHORITIES 行改为
+`file: "plugin/scripts/driver-kinds.ts"`，并在注释里写明搬迁与本轮原因。
+
+可核（本轮实跑）：
+- `node --no-warnings --experimental-strip-types plugin/scripts/enum-surface-parity-check.ts --root .` → `PASS: all 27 registered surfaces consistent (3 known drift, 0 not evaluated)`，exit 0（修前：9 not-evaluated / exit 3）
+- `node --test plugin/test/enum-surface-parity-check.test.mjs` → **15 pass / 0 fail**（修前 1 fail）
+- `anti-drift-touches-check --merge-target develop` → OK，enum-surface-parity-check.ts 已登记进 Touches
+
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `god-module-driver-runtime-5262-lines`（routine `architecture-analysis`，runId `architecture-analysis-1796486556226`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
@@ -169,6 +190,7 @@ node --test plugin/test/driver-runtime-s0*.test.mjs plugin/test/driver-runtime-s
 - `plugin/scripts/driver-anchor-state.ts`
 - `plugin/scripts/driver-carrier-readings.ts`
 - `plugin/scripts/driver-version-readings.ts`
+- `plugin/scripts/enum-surface-parity-check.ts`
 - `plugin/scripts/capability-catalog-declarations.json`
 - `packages/quay/scripts/build-plugin-dist.mjs`
 - `tasks/gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines.md`
@@ -180,3 +202,4 @@ node --test plugin/test/driver-runtime-s0*.test.mjs plugin/test/driver-runtime-s
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: built-in registry must be green on this tree
 - run_id：wk-prod-anchor
 - session_id：f0a0abd8-5353-4162-a798-40b7258893ee
+- **状态：已修复**（2026-12-07，真实成因与修法见 §5；enum-surface-parity 修后 15 pass / 0 fail）
