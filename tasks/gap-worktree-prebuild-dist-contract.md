@@ -37,6 +37,7 @@ extra:
 - `scripts/test.sh` `require_prebuilt_dist()` currently checks only `[ -f ... ]` for four bundles; it does not check freshness.
 - Peer fan-in runs for `gap-ac911-loaded-version-third-src-root-shim` reported AC4 expected the prebuilt bundle but got `packages/quay/bin/quay.ts`; the same suite passes when a real build precedes it (the fix-worktree suite built before running).
 - `8b1cb76f4` removed `build_dist_once`; the CI test job now has a separate build step, but the mechanical fan-in has none.
+- Prior fan-in attempt (2026-12-06T15:04Z) landed the implementation but red the suite on `plugin/test/sh-census-check.test.mjs` AC6: extracting the inline `require_prebuilt_dist` function removed 17 code lines from the node-bearing axis in `scripts/test.sh` and added 1 `source` line (−16), while the committed baseline still read 6571. Fixed in this round by a committed downward re-anchor (6555) with attribution in `plugin/sh-census-baseline.json` `_reanchorLog`.
 
 ## Verification (this worktree, 2026-12-06)
 
@@ -46,12 +47,14 @@ extra:
 - `grep -nE '^[[:space:]]*(node|bash|npx|sh)[[:space:]].*(build-dist|sync-vendor)' scripts/test.sh` ⇒ 0 command-position hits; the 4 textual mentions are comments plus the copy-paste build hint in the error message.
 - `bash scripts/test.sh --for-task gap-worktree-prebuild-dist-contract --allow-thin` ⇒ exit 0 (26 tests); `npx tsc --noEmit` ⇒ exit 0; `bash scripts/test.sh --static-checks` ⇒ exit 0; anti-drift Touches check ⇒ OK; `fan-in-ac-completion-gate` ⇒ 5/5; `dark-axis-record-check` ⇒ RECORDED (L_G cycles=0).
 - The prebuilt-dist cache is a new runtime artifact under `.quay/`; `.gitignore` carries the per-carrier `**/.quay/prebuilt-dist/` entry (this repo has no `.quay/` catch-all, and the fan-in's `cleanTreeCheck` treats untracked `.quay/` state as benign).
+- Census re-anchor round (after `git merge develop`): `sh-census-check.ts` ⇒ `embeddedInterpreterLines=6555 duplicateCopies=0`; `plugin/test/sh-census-check.test.mjs` ⇒ 22/22 green (AC6 equality now holds with the committed 6555).
 
 ## Touches
 
 - `scripts/test.sh`
 - `plugin/scripts/prebuilt-dist-preflight.sh`
 - `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/sh-census-baseline.json`
 - `packages/quay/test/helpers/cli-entry.mjs`
 - `packages/quay/test/cli-entry.test.mjs`
 - `plugin/test/prebuilt-dist-preflight.test.mjs`
@@ -67,3 +70,12 @@ Fan-in/worktree suites run on a fresh prebuilt dist (or fail with a named precon
 ## ADR-007 dark-axis record
 
 - L_G archguard: cycles=0 (no new module cycle introduced: `worker-fan-in.ts` only adds `node:crypto`/`fs`/`path` built-ins, and `prebuilt-dist-preflight.sh` is a leaf shell library sourced by `scripts/test.sh`; verified with `npx tsc --noEmit` ⇒ 0 and `plugin/scripts/import-graph-check.ts` ⇒ valueSccs=0 typeSccs=0 reverseEdges=0)
+
+## Blocker
+
+**2026-12-06T15:04:38.141Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+- run_id：wk-prod-anchor
+- session_id：39a44b14-f87f-4bd0-9fc7-f2c8d1f17c7a
+- 本轮处置：根因 = `plugin/test/sh-census-check.test.mjs` AC6 的基线等值断言（见 Evidence 最后一条与 Verification 最后一条），已以下调基线 + `_reanchorLog` 记录修复。
