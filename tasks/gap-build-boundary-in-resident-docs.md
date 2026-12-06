@@ -50,15 +50,6 @@ A fresh session can read the build boundary from the resident docs without looki
 - AGENTS.md
 - tasks/gap-build-boundary-in-resident-docs.md
 
-## Blocker
-
-已解除（2026-12-06 重派；2026-12-07 复验）。上轮 exited-not-landed 读数为「AC checked 0/5」：勾选写落在主检出（author），而 fan-in 只读 worktree ∪ develop 的并集，故读成未勾。任务文件已提交到任务分支后复验，5/5 全勾、scoped 门与 anti-drift 均绿。2026-12-07 suite-red 归因为 `PREBUILT_DIST_STALE` 前置条件（0 个测试执行），已在 worktree 内重建 dist 修复。
-
-原记录（2026-12-06T17:28:51.417Z — worker 未落地）：
-- 未落地原因：step=suite: incomplete suite (1083/1083 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16)
-- run_id：wk-prod-anchor
-- session_id：f6d734f9-9146-469a-9745-8a43e3791b44
-
 ## Needs-Human
 
 已解除（2026-12-07 复验：suite-red 根因为 prebuilt dist 陈旧，非实现缺陷；dist 重建后 scoped 门 exit 0）。
