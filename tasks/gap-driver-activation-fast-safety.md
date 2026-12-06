@@ -29,7 +29,9 @@ The shared gate is exercised through the actual driver runtime and MCP control-p
 - packages/quay/src/kernel/control-plane-http.ts
 - packages/quay/src/kernel/control-state.ts
 - packages/quay/src/kernel/fs-path.ts (new)
+- packages/quay/src/core/fs-path.ts
 - plugin/scripts/driver-runtime.ts
+- plugin/scripts/fs-path.ts
 - plugin/skills/drivers/SKILL.md
 - plugin/test/driver-cli.test.mjs
 - plugin/test/driver-runtime-control-plane.test.mjs
