@@ -43,6 +43,7 @@ import {
   preferredAnchorKernel,
   kindDeclarationMap,
   readAnchorEnvelope,
+  readAnchorExitRecord,
   readAnchorPid,
   readAnchorStateDetailed,
   readDeclarationSnapshot,
@@ -58,10 +59,12 @@ import {
   statePaths,
   ts,
   undeclaredKinds,
+  writeAnchorExitRecord,
   writeDesired,
   type AnchorBundleReading,
   type AnchorDesiredEntry,
   type AnchorEnvelope,
+  type AnchorExitKind,
   type DeclarationSnapshot,
   type DriverKind,
   type KernelBundleRebuildResult,
@@ -92,6 +95,15 @@ export interface AnchorOptions {
   logFile?: string;
   /** 测试缝：注入「遇到某 kind 的循环实现」的方式。缺省 = 动态 import 该 kind 的 driver 模块并调 main()。 */
   invokeKind?: (kind: DriverKind, root: string, runId: string, entry: AnchorDesiredEntry) => Promise<number>;
+  /** 测试缝（与 `invokeKind`/`maxReconcilePasses` 同族）：替换 AC-184 自刷新的两个**副作用**——「本内核
+   *  是否陈旧」的判定与「起替换 anchor」的 spawn。生产不传 ⇒ 走 `sourceWatch`/bundle 的真实判定与
+   *  `spawnAnchor` 的真实 spawn（⛔ 不改产品行为，逐字）。
+   *  ⚠️ 存在的理由：真实 spawn 会起一个 **detached** anchor 子进程，测试里收不干净；而自刷新的退出
+   *  路径（`exitKind=self-refresh`）正是本任务要验的三条之一。 */
+  selfRefresh?: {
+    stale: () => boolean;
+    spawnReplacement: () => { pid: number | null; error: string | null };
+  };
 }
 
 /** 调用一个 kind 的**既有**常驻循环入口（同 argv 形态 ⇒ 同一条码路，⛔ 不复制判定逻辑）。
@@ -586,6 +598,51 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   const hostStartedAt = Date.now();
   const active = new Map<DriverKind, KindTask>();
 
+  // ── 退出记录（gap-anchor-exit-without-trace-result-success；载体语义见 driver-runtime 的
+  //    `AnchorExitReading` 头注释）─────────────────────────────────────────────────────────────────
+  //
+  // ⚠️ **先读上一条、再写 alive**，顺序是承重的：反过来就把「上一个 anchor 无痕退出」这条唯一的证据
+  //    擦掉了（硬规则 7 的镜像：要求记录某动作，就不能把该动作排在抹掉它之后）。
+  // ⛔ 只有**真的成为 anchor** 的进程才写这份记录：上面那几条拒绝启动的路径（另一个 anchor 活着 /
+  //    pid 文件写不成 / 接管放弃）如果也写，就会把**在任** anchor 的 alive 记录覆盖成一条假「已退出」。
+  //    那几条路径的留痕是它们各自的日志行 + `.quay/anchor-takeover.json`，⛔ 不需要也不允许动本载体。
+  {
+    const prev = readAnchorExitRecord(opts.root);
+    const prevDetail =
+      prev.state === "exited" ? `exitKind=${prev.exitKind}${prev.reason ? ` reason=${prev.reason}` : ""} at ${prev.exitedAt ?? "unknown"}`
+      : prev.state === "unrecorded-exit" ? `NO exit record (pid is gone, exitKind was never written) — startedAt=${prev.startedAt ?? "unknown"}`
+      : prev.state === "alive" ? `still "alive" but its pid is not the anchor (start lock acquired)`
+      : `not evaluated (${prev.reason})`;
+    log(`${ts()} anchor: previous anchor record — state=${prev.state} pid=${"pid" in prev ? prev.pid : "none"} ${prevDetail}`);
+  }
+  // 测试缝：**只**关掉退出路径的写入（alive 记录照写），用来做 AC2 的负控制——「读者报 unrecorded-exit
+  // 是因为**没有**一份退出记录，而不是因为夹具把它写成了那样」。生产不带该变量 ⇒ 恒等。
+  //
+  // 三态返回（⛔ 不把「写失败」并进「被缝关掉」——两者都让读者看到 unrecorded-exit，但**原因不同**，
+  // 硬规则 3b：合并就把一次磁盘故障伪装成一次有意的测试缝）：
+  //   written  记录已落盘
+  //   seam     测试缝关掉了退出写入（只有 `QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1` 时）
+  //   failed   真去写了但写失败（磁盘/权限）——同样如实报出，⛔ 不静默
+  const exitRecordNoExitWrite = process.env.QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE === "1";
+  const writeExitRecord = (
+    state: "alive" | "exited",
+    exitKind: AnchorExitKind | null,
+    reason: string | null,
+  ): "written" | "seam" | "failed" => {
+    if (state === "exited" && exitRecordNoExitWrite) return "seam";
+    const ok = writeAnchorExitRecord(opts.root, {
+      state,
+      pid: process.pid,
+      startedAt: new Date(hostStartedAt).toISOString(),
+      exitKind,
+      reason,
+      exitedAt: state === "exited" ? new Date().toISOString() : null,
+      kinds: [...active.keys()],
+    });
+    return ok ? "written" : "failed";
+  };
+  writeExitRecord("alive", null, null);
+
   // **本进程加载的那份 kernel 文件的构建时刻**（gap-ac259-frozen-reading-stale-staging-kernel）：
   // `sourceWatch(kind).state === "mirror"`（本内核是一份构建产物）时，「本内核陈旧了吗」的直接量是
   // 「源树最新 mtime > 本文件的 mtime」——⛔ 不是「> hostStartedAt」：后者随重启往后推，于是「重启
@@ -708,6 +765,10 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
 
   let stopping = false;
   let stopRequestedAt = 0;
+  // **停机请求的来源**（gap-anchor-exit-without-trace-result-success）：三条退出路径必须各自可辨——
+  // 缺这个读数时，`exitKind` 只能从「停机了」推，而「信号停机」「自刷新交棒」「自停机」在记录上同形。
+  // ⛔ 取第一个原因（`stopRequestedAt` 的语义也是「第一次请求」）；后来的请求不覆盖它。
+  let stopCause: "signal" | "self-refresh" | "max-passes" | null = null;
   // ⚠️ 宽限超时**单独留一个读数**（⛔ 不是让下面那段收尾等待自己再判一次）：这正是本任务修的缺口 ——
   //    「宽限超时」那条 break **已经**判定这些循环不会收尾，而收尾等待仍会为它们再等
   //    `min(60_000, shutdownGraceMs)`（见 `oldAnchorWorstExitMs` 的注释与本函数末尾收尾段）。
@@ -718,15 +779,18 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   // 收尾」在结构上可以是**无界**的：实测一次 SIGTERM 之后 anchor 卡在 stopping 态 10 分钟以上不退出。
   // 这里给停机一个**有界宽限**：超时后如实记一条并退出（在飞 worker 子进程是**独立 OS 进程**，⛔ 不会
   // 因 anchor 退出而被杀 —— 与旧 `quay driver stop` 的语义逐字相同：杀调度者，不是在跑的工作）。
-  const requestAnchorStop = (): void => {
+  const requestAnchorStop = (cause: "signal" | "self-refresh" | "max-passes" = "signal"): void => {
     if (stopping) return;
     stopping = true;
+    stopCause = cause;
     stopRequestedAt = Date.now();
     log(`${ts()} anchor: stop requested — stopping ${active.size} kind loop(s) (in-flight worker children NOT killed, SPEC §6.9 inv.3)`);
     for (const t of active.values()) t.stop();
   };
-  process.on("SIGINT", requestAnchorStop);
-  process.on("SIGTERM", requestAnchorStop);
+  // ⛔ 箭头包装是承重的：`process.on` 会把信号名当第一实参传进来，直接挂 `requestAnchorStop` 会让
+  //    `stopCause` 变成 `"SIGTERM"` 这种词表外取值（类型也拦不住运行时）。
+  process.on("SIGINT", () => requestAnchorStop("signal"));
+  process.on("SIGTERM", () => requestAnchorStop("signal"));
 
   // §6.1 的最后一段：一个外层 anchor 兜住**不可恢复**的故障。若某个 kind 的循环漏出一条例外
   // （uncaughtException / unhandledRejection），Node 缺省会**整进程退出** ⇒ 六个 kind 一起死。
@@ -735,6 +799,9 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   const crash = (what: string) => (e: unknown): void => {
     log(`${ts()} anchor: FATAL ${what}: ${e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e)}`);
     process.stderr.write(`driver-anchor: FATAL ${what}: ${e instanceof Error ? e.message : String(e)}\n`);
+    // 崩溃也是**一条能执行的退出路径** ⇒ 必须留 `exitKind=error`（⛔ 让一次崩溃退化成 unrecorded-exit：
+    // 那会把「有人接住了并知道原因」与「被 SIGKILL」混成一个读数，正是本任务要拆开的两件事）。
+    writeExitRecord("exited", "error", `${what}: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(70);
   };
   process.on("uncaughtException", crash("uncaughtException"));
@@ -843,7 +910,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
     // bundle**（`preferredAnchorKernel` 已把这条编码进去，这里复核一次），否则换过去还是同一版 ⇒
     // 每 500ms reconcile 一次 = 风暴。换不动时**如实留痕**并留在原地 —— 这正是「陈旧且换不动」这一
     // 独立取值（硬规则 3b：⛔ 不静默、⛔ 不假装 fresh）。留痕只在 kinds 集合变化时打一次（⛔ 不刷屏）。
-    let canRefresh = stale.length > 0 || mainKernelStale;
+    let canRefresh = opts.selfRefresh ? opts.selfRefresh.stale() : stale.length > 0 || mainKernelStale;
     if (!canRefresh && bundleStale.length > 0) {
       try {
         const me = fileURLToPath(import.meta.url);
@@ -951,7 +1018,9 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         `${bundleStale.length > 0 ? `, stale bundle: kinds=[${bundleStale.join(",")}]` : ""}` +
         `${mainKernelStale ? `, main-checkout kernel advanced: ${mainKernelPath}` : ""})`,
       );
-      const r = spawnAnchor(opts.root, { logFile, takeoverPid: process.pid });
+      const r = opts.selfRefresh
+        ? opts.selfRefresh.spawnReplacement()
+        : spawnAnchor(opts.root, { logFile, takeoverPid: process.pid });
       if (r.error || r.pid === null) {
         log(`${ts()} anchor: self-refresh spawn FAILED (${r.error ?? "no pid"}) — staying up rather than dying`);
       } else {
@@ -960,7 +1029,8 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
           log(`${ts()} anchor: replacement pid=${r.pid} died within 1s — staying up rather than dying`);
         } else {
           log(`${ts()} anchor: replacement pid=${r.pid} alive — stopping this anchor`);
-          requestAnchorStop();
+          // 交棒退出：这是三条退出路径里的**自刷新**（`exitKind=self-refresh`），⛔ 与信号停机同形。
+          requestAnchorStop("self-refresh");
         }
       }
     }
@@ -981,7 +1051,9 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       if (passes % 60 === 0) log(`${ts()} anchor: stopping — ${active.size} loop(s) still draining: [${draining.join(",")}]`);
     }
     if (opts.maxReconcilePasses != null && passes >= opts.maxReconcilePasses) {
-      requestAnchorStop();
+      // 自停机（reconcile 预算用尽）⇒ 主循环自己结束、零循环在跑 ⇒ `exitKind=drain-complete`
+      // （⛔ 不是 `graceful-stop`：没有任何外部信号，也没有交棒）。
+      requestAnchorStop("max-passes");
       // 给循环一个收尾窗口；⛔ 不无限等（测试缝专用）。
       const deadline = Date.now() + 10_000;
       while (active.size > 0 && Date.now() < deadline) await new Promise<void>((r) => setTimeout(r, 100));
@@ -1013,7 +1085,29 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   try { fs.rmSync(paths.pidFile, { force: true }); } catch { /* ignore */ }
   try { fs.rmSync(paths.stateFile, { force: true }); } catch { /* ignore */ }
   releaseAnchorStartLock(opts.root);
-  log(`${ts()} anchor: exited (remaining loops=${active.size})`);
+  // ── 退出记录（最后一步：清理**之后**——硬规则 7）────────────────────────────────────────────────
+  // 三条干净退出路径各自可辨（见 driver-runtime 的 `AnchorExitKind` 头注释）：
+  //   self-refresh  ⇒ 交棒退出；graceful-stop ⇒ 信号停机的退出；drain-complete ⇒ 自停机退出。
+  // ④ 兜底 `error`：主循环结束了却**没有任何请求来源**（结构上不该发生）——⛔ 不把它折成任何一条干净
+  //    退出（硬规则 3b：读不懂输入 ⇒ 不得返回与「合格」同形的值）。
+  const exitKind: AnchorExitKind =
+    stopCause === "self-refresh" ? "self-refresh"
+    : stopCause === "signal" ? "graceful-stop"
+    : stopCause === "max-passes" ? "drain-complete"
+    : "error";
+  const exitReason =
+    exitKind === "error" ? "loop-exited-without-stop-request"
+    : exitKind === "graceful-stop" && graceExceeded ? "shutdown-grace-exceeded"
+    : null;
+  const recorded = writeExitRecord("exited", exitKind, exitReason);
+  log(
+    `${ts()} anchor: exited (remaining loops=${active.size}) ` +
+    (recorded === "written"
+      ? `exitKind=${exitKind}${exitReason ? ` reason=${exitReason}` : ""}`
+      : recorded === "seam"
+        ? `exitKind=NOT-RECORDED (seam QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1 — the reader will report unrecorded-exit)`
+        : `exitKind=NOT-RECORDED (the exit-record write FAILED — disk/permission; the reader will report unrecorded-exit)`),
+  );
   return 0;
 }
 

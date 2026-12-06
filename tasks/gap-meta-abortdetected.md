@@ -2,7 +2,7 @@
 id: gap-meta-abortdetected
 title: Aborted suite rounds misattribute the inert-guard dimension to a writer
   regression
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
