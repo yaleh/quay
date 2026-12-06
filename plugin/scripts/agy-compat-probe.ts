@@ -47,6 +47,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { parseArgs as baseParseArgs } from './gate-script-base.ts';
 
 const SKILL_NAME = 'quay-task-operator';
 const CONTROL_SKILL_NAME = 'agy-compat-control';
@@ -98,24 +99,45 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
-  const args: Args = { json: false, workspace: repoRoot, agyPath: 'agy', live: true, timeoutSec: 120 };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--json') args.json = true;
-    else if (a === '--no-live') args.live = false;
-    else if (a === '--workspace') args.workspace = path.resolve(argv[++i] ?? '');
-    else if (a === '--agy') args.agyPath = argv[++i] ?? 'agy';
-    else if (a === '--timeout') args.timeoutSec = Number(argv[++i] ?? '120');
-    else if (a === '--help' || a === '-h') {
-      printUsage();
-      process.exit(0);
-    } else {
-      process.stderr.write(`agy-compat-probe: unknown argument ${a}\n`);
-      printUsage();
-      process.exit(2);
-    }
+  const parsed = baseParseArgs(['node', 'agy-compat-probe', ...argv], {
+    minArgs: 0,
+    usage: '[--json] [--workspace <dir>] [--agy <path>] [--no-live] [--timeout <seconds>]',
+    help: 'return',
+    errors: 'return',
+    unknown: 'reject',
+    flags: {
+      json: { type: 'boolean' },
+      'no-live': { type: 'boolean' },
+      workspace: { type: 'string' },
+      agy: { type: 'string' },
+      timeout: { type: 'string' },
+    },
+  });
+  if (parsed.help) {
+    printUsage();
+    process.exit(0);
   }
-  return args;
+  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
+    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
+  if (usageError) {
+    process.stderr.write(`agy-compat-probe: ${usageError}\n`);
+    printUsage();
+    process.exit(2);
+  }
+  const stringFlag = (name: string): string | undefined => {
+    const value = parsed.flags[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const workspace = stringFlag('workspace');
+  const agyPath = stringFlag('agy');
+  const timeout = stringFlag('timeout');
+  return {
+    json: parsed.flags.json === true,
+    workspace: workspace === undefined ? repoRoot : path.resolve(workspace),
+    agyPath: agyPath ? agyPath : 'agy',
+    live: parsed.flags['no-live'] !== true,
+    timeoutSec: timeout ? Number(timeout) : 120,
+  };
 }
 
 function printUsage(): void {
