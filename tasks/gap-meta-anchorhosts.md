@@ -115,7 +115,11 @@ promotion  1       1            advancing (stale_ms=36814)      2026-12-06T20:01
   `driver-anchor-takeover` / `driver-runtime-s01..s12`：**73 tests / 72 pass / 0 fail / 1 skipped**
 - `driver-status-carrier-path`：8 pass · `driver-cli`：18 pass · `gap-dashboard-driver-status-card`：12 pass
 - `server-partial-stop-s01..s04`：6 pass · `tsc --noEmit -p tsconfig.json`：exit 0
-- scoped gate `bash scripts/test.sh --for-task gap-meta-anchorhosts --allow-thin`：见下节
+- **scoped gate** `bash scripts/test.sh --for-task gap-meta-anchorhosts --allow-thin`：**GATE_EXIT=0**，
+  `tests 88 / pass 88 / fail 0 / skipped 0`（含本任务新增的 8 条）；scoped-gate cache 已写
+  （`developSha=6ffcf6cbca0bcbbcd222229cca4fad841d7ed5f5`）。
+  ⚠️ 首次跑是 `PREBUILT_DIST_MISSING`/`STALE`（worktree 无 dist 且 server.ts 改后未重建）⇒ 按脚本提示先跑
+  `build-dist` ×2 + `sync-vendor --sync-dist` 再跑；这不是测试红。
 
 ### §边界（如实登记，⛔ 不静默）
 
