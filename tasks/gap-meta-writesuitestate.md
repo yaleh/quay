@@ -16,15 +16,25 @@ full-suite-runner 的 onSignal 与 writeCrashTerminal 写出的终态载体（fi
 本轮读数（inertCheckers.cause）= `"dimension-missing"`，采于 2026-12-04T19:05:42Z，由 meta-driver 机械采集。
 ⚠️ 机制词 `writeSuiteState` 命中【已完成】任务：gap-suite-blocking-red-window-unattributable.md[done]、gap-suite-help-contract-mtime-race.md[done]、gap-suite-state-split-across-worktree-and-gate.md[done]、gap-writestate-atomicity-split.md[done]——问题仍在而任务已 done ⇒ 先查那些任务为何没解决它，⛔ 不要在它们旁边新造一个并行机制。
 
+## 实现（落地记录）
+结论 = 「已有机制（同一个终态载体 + collectInertCheckers 三态读数）在管，只是写者少了这一维」⇒ 修那条既有写者路径，⛔ 未新建载体/字段族：
+- `full-suite-runner.ts` onSignal / writeCrashTerminal：把**已累积**的 `notEvaluatedCheckers` 一起写进中止/崩溃终态（`length > 0` 才写 —— ⛔ 不写 `[]`，空数组是「测得零」的**声明**，中止轮没有这个声明）。没累积到任何守卫时字段保持缺席，由读者按 `suite-aborted` 归因。
+- `notEvaluatedCheckers` 的声明上移到 `writeCrashTerminal` 之前：崩溃处理器在 bootstrap 期也可能被调用，TDZ 读会让**处理器本身**抛错 ⇒ state=running 永久留盘（正是该处理器要消灭的缺陷）。
+- `meta-driver.ts` collectInertCheckers：注释补上读者半边契约（无逻辑改动，`suite-aborted` 分支由兄弟任务 gap-meta-abortdetected 落地）。
+- 判据 `plugin/test/full-suite-runner-terminal-inert-dimension.test.mjs`：5/5 绿；取假验证 = 删掉写者的两处条件写 ⇒ 2 条红；删掉读者的 `suite-aborted` 分支 ⇒ 1 条红。
+
 ## AC（draft）
-- [ ] `node --experimental-strip-types --test plugin/test/full-suite-runner-terminal-inert-dimension.test.mjs` ⇒ signal/crash 终态载体（finishedAt 非空）不再被读成 dimension-missing：collectInertCheckers 返回 evaluated:true（带已累积的名字）或 evaluated:false 且 cause 明确指向 aborted/crashed；同时干净 green 终态仍返回 evaluated:true（负控制，防止把维度改成恒缺席）。
+- [x] `node --experimental-strip-types --test plugin/test/full-suite-runner-terminal-inert-dimension.test.mjs` ⇒ signal/crash 终态载体（finishedAt 非空）不再被读成 dimension-missing：collectInertCheckers 返回 evaluated:true（带已累积的名字）或 evaluated:false 且 cause 明确指向 aborted/crashed；同时干净 green 终态仍返回 evaluated:true（负控制，防止把维度改成恒缺席）。
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Touches
 - `plugin/scripts/full-suite-runner.ts`
 - `plugin/scripts/meta-driver.ts`
 - `plugin/test/full-suite-runner-terminal-inert-dimension.test.mjs`
 - `tasks/gap-meta-writesuitestate.md`
+
+## ADR-007 暗轴记录
+该轴仍暗,理由:本任务只改 plugin/scripts 内一个既有写者路径与读数注释（不加模块、不改依赖方向或分层），packages/ 的 L_D/L_G 无新增架构读数可采。
