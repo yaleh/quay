@@ -4060,6 +4060,13 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
   const spec = DRIVER_KINDS[kind];
   const a = aliveness(root, kind);
   const stats = carrierStats(root, kind);
+  // 控制态（drain/resume 写的 halted / halted_by）：`status --all` 的每个 kind 条目都要带上它，
+  // 否则「这个 kind 被有意停派发」与「它在跑但没活可派」在聚合里同形。⛔ 读的是**本 kind 自己的**
+  // 控制态文件（spec.controlFile），经唯一实现 readControlState —— ⛔ 不在 CLI 侧再拼一次文件名
+  // （那会是第二份命名约定，两边漂移时没有检查发现）。`evaluated:false` + `reason` 是硬规则 3b 的
+  // 那一半：读不懂的载体**不得**与「读到了且未 halted」共用同一个取值（readControlState 此时按
+  // fail-closed 给 halted=true）。
+  const ctl = readControlState(root, process.env, path.posix.join(".quay", spec.controlFile));
   // 宿主进程：收敛形态 = anchor；旧多进程形态 = supervisor。⛔ 不用 driverPid——短命的 driver 子进程
   // 不是「加载了哪份内核」这个问题的主体（常驻宿主才是）。
   const lv = loadedVersionReading(root, a.host === "anchor" ? a.anchorPid : a.supervisorPid);
@@ -4152,6 +4159,17 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
       // `not-evaluated`（读不懂期望态或停机记录）。缺这个字段时，「六个循环里有两个没在转」与
       // 「一切正常」在所有既有字段上都同形 —— `alive` 读的是**承载进程**，不是这个 kind 的循环。
       declaration: declaration,
+      // 控制态读数（drain/resume 写的 halted/halted_by/halted_at + 自动收紧闸 relax_halted）。
+      // `evaluated:false` ⇒ 载体读不懂（parseError 非空），此时 halted 按 fail-closed 为 true —— 两个
+      // 字段合起来才区分「读到了且放行」与「读不懂」（硬规则 3b）。
+      control: {
+        evaluated: ctl.parseError === null,
+        halted: ctl.state.halted,
+        halted_by: ctl.state.halted_by,
+        halted_at: ctl.state.halted_at,
+        relax_halted: ctl.state.relax_halted,
+        reason: ctl.parseError,
+      },
       // 退出记录：`state` 是**判定**（四态），`detail` 是同一份记录的原始字段（⛔ 不复用 `state`
       // 的取值——`exitKind` 只对 `exited` 有意义，其余三态为 null）。
       anchor_exit: ax.state,
@@ -4188,6 +4206,11 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
       `supervisor pid=${a.supervisorPid ?? "none"} alive=${a.supervisorAlive ? 1 : 0} · ` +
       `driver pid=${a.driverPid ?? "none"} alive=${a.driverAlive ? 1 : 0} · running=${a.running ? 1 : 0} · ` +
       `declaration=${declaration} · ` +
+      // 控制态：`control.halted=...` 与 `control=NOT-EVALUATED(<reason>)` 各自独立取值——读不懂
+      // 的载体不打印成 `halted=false`（硬规则 3b）。
+      (ctl.parseError === null
+        ? `control.halted=${ctl.state.halted} control.halted_by=${ctl.state.halted_by ?? "null"} · `
+        : `control=NOT-EVALUATED(${ctl.parseError}) · `) +
       // 退出记录（单列一个字段，⛔ 不并进 `alive=`/`running=` 的告警尾巴——那会让「无痕退出」与
       // 「一切正常」共用同一个值，硬规则 3b）。四态：alive / exited:<kind> / unrecorded-exit /
       // not-evaluated:<reason>；后两者各自带自己的原因，靠猜区分不了。
