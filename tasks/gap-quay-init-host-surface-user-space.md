@@ -1,7 +1,7 @@
 ---
 id: gap-quay-init-host-surface-user-space
 title: quay init 宿主交付面改为 user-space 模型（不写项目级 MCP / approval）
-status: ready
+status: done
 labels:
   - gap
 parent: null
