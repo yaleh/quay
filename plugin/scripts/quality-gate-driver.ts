@@ -3894,8 +3894,15 @@ export interface QualityGateLoopOptions {
   routines: RoutineSpec[];
   /** 例程看门狗（毫秒）：单条例程 wall-clock 上限（caller 侧兜底，防挂死的 judge spawn 冻结循环）。
    *  缺省 = ROUTINE_WATCHDOG_MS_DEFAULT（30min liveness 安全界）。Infinity / ≤0 = 显式不设限
-   *  （⛔ 生产不传，测试负控制用它复现「无看门狗 ⇒ 冻结」）。 */
-  routineWatchdogMs?: number;
+   *  （⛔ 生产不传，测试负控制用它复现「无看门狗 ⇒ 冻结」）。
+   *
+   *  **也可以是函数**（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）：一个例程的
+   *  合法工时是**外生的**——由它本轮要跑的那些子步骤各自的声明截止相加而来，随轮次变化。一个扁平
+   *  字面量（如 30min）会在「合法慢轮」与「真挂死」之间切一刀，而那一刀的位置与真实工作量无关
+   *  （硬规则 4：依赖外生 N 的量不能用扁平字面量当界）。传函数 ⇒ **每轮、每条例程**重新求值一次。
+   *  返回 `null`/`undefined` ⇒ 回落 `ROUTINE_WATCHDOG_MS_DEFAULT`（「派生不出」与「派生出一个界」不同形：
+   *  前者退回安全缺省并落痕，⛔ 不伪装成 0）。返回 Infinity / ≤0 ⇒ 逐字沿用「显式不设限」语义。 */
+  routineWatchdogMs?: number | ((routine: RoutineSpec) => number | null | undefined | Promise<number | null | undefined>);
   /** 控制态文件（相对 root）。缺省 = quality 自己的。**参数化的理由**：本循环体除这一处外
    *  已经是【通用的例程型常驻循环】（收 RoutineSpec[]、评估 due、汇 Facts、写轮记录），
    *  复用它比让下一个例程型 driver 再抄 95 行样板正确（SPEC §4 正是要消灭那种重复）。
@@ -3924,6 +3931,26 @@ export interface QualityGateLoopOptions {
  *  落一条 carrier 行」留的量级，同时把上界压到 60000ms 窗口的 ~1/10。 */
 export const STOP_GRACE_MS_DEFAULT = 5_000;
 
+/** 一条例程【本轮实际生效】的看门狗读数（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）。
+ *
+ *  WHY 落进轮记录：看门狗的值从扁平字面量改成【按本轮声明预算派生】之后，「这次的界到底是多少」
+ *  只有记录里可查，判据才能区分「界被重新派生过」与「界恒是一个历史字面量」。⛔ 三个字段互不同形
+ *  （硬规则 3b）：`bounded:false` + `watchdogMs:null` = 显式不设限；`source` 说清这个界是派生的还是
+ *  回落的缺省。 */
+export interface RoutineWatchdogReading {
+  routine: string;
+  /** 实际交给 `runRoutineWithWatchdog` 的毫秒值（可能是 Infinity / ≤0 = 显式不设限）。
+   *  ⛔ 不落进轮记录——JSON 会把 Infinity 序列化成 null，那会与「没有界」同形；记录里由 `watchdogMs`
+   *  （有限正值或 null）+ `bounded` 承载。 */
+  ms: number;
+  /** 那一条例程这一次实际生效的界（ms）。null = 不设限（Infinity / ≤0）。 */
+  watchdogMs: number | null;
+  /** 有限的、正数的界 ⇒ true。⛔ Infinity / 0 / NaN 在这里都是 false。 */
+  bounded: boolean;
+  /** `derived` = 调用方按本轮声明预算算出；`option` = 调用方给的扁平数字；`default` = 回落缺省。 */
+  source: "derived" | "option" | "default";
+}
+
 /** 组装一条 round 记录（heartbeat carrier 的一行）。facts 是轮内跑出的全部例程读数。 */
 export function computeRoundRecord(args: {
   round: number;
@@ -3936,14 +3963,23 @@ export function computeRoundRecord(args: {
   skippedRoutines?: readonly string[];
   /** 本轮至少有**一条**例程交出 `not-evaluated: stopped-mid-round`。 */
   stoppedMidRound?: boolean;
+  /** 本轮跑过的每条例程实际生效的看门狗读数（见 `RoutineWatchdogReading`）。 */
+  watchdogs?: readonly RoutineWatchdogReading[];
 }): Record<string, unknown> {
-  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false } = args;
+  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false, watchdogs = [] } = args;
+  // 轮级界 = 本轮各例程界里的**最大**有限值；没有任何有限界（未跑 / 全部不设限）⇒ null。
+  // ⛔ 不折成 0 或 Infinity：那两种取值会与「设了一个界」同形（硬规则 3b）。
+  const finite = watchdogs.map((w) => w.watchdogMs).filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
   return {
     round, run_id: runId, pid, ts: at, halted, facts,
     // ⛔ 两条**只描述「本轮没跑完」**的键：有了它们，「停机打断的一轮」与「正常跑完的一轮」不再同形
     //   （硬规则 3b）。⛔ 不含任何「半轮当成完成」的字段——`facts` 里那条 not-evaluated 才是读数。
     stopped_mid_round: stoppedMidRound,
     skipped_routines: [...skippedRoutines],
+    // 看门狗读数（逐例程 + 轮级最大值）：`watchdogMs` 让「这次的界是多少」当场可查。
+    // ⛔ 丢掉内部的 `ms`（可能 Infinity ⇒ JSON 变 null，与「没有界」同形）。
+    watchdogs: watchdogs.map((w) => ({ routine: w.routine, watchdogMs: w.watchdogMs, bounded: w.bounded, source: w.source })),
+    watchdogMs: finite.length > 0 ? Math.max(...finite) : null,
   };
 }
 
@@ -4124,7 +4160,49 @@ async function runRoutineWithWatchdog(
 export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): Promise<number> {
   const { root, intervalMs, once, maxRounds, roundLogFile, runId, json, pidFile, routines } = opts;
   const controlStateRel = opts.controlStateRel ?? QUALITY_CONTROL_STATE_REL;
-  const routineWatchdogMs = opts.routineWatchdogMs ?? ROUTINE_WATCHDOG_MS_DEFAULT;
+  /** 取**这一次**调用该例程的看门狗界（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）。
+   *
+   *  ⛔ 每轮、每条例程重新求值——**不**在循环外算一次：调用方的派生函数读的是「本轮要跑的子步骤」，
+   *  那个集合每轮都会变（criteria 增减、goal 开关），启动时算一次会在第二胎就过期。
+   *  数字形态逐字保持旧行为（同一件事只有一种形状，⛔ 不为函数形态另造一套语义）。
+   *
+   *  派生不出（返回 null/undefined）⇒ 回落缺省并**落痕**在轮记录里（`source:"default"`）——
+   *  「派生不出所以退回安全缺省」与「派生出一个界」不是同一件事，⛔ 不许同形（硬规则 3b）。
+   *  返回 Infinity / ≤0 ⇒ 原样交给 `runRoutineWithWatchdog`（显式不设限，测试负控制用）。 */
+  const resolveRoutineWatchdog = async (r: RoutineSpec): Promise<RoutineWatchdogReading> => {
+    const raw = opts.routineWatchdogMs;
+    if (typeof raw !== "function") {
+      const v = raw ?? ROUTINE_WATCHDOG_MS_DEFAULT;
+      return {
+        routine: r.name, ms: v,
+        watchdogMs: Number.isFinite(v) ? v : null,
+        bounded: Number.isFinite(v) && v > 0,
+        source: raw === undefined ? "default" : "option",
+      };
+    }
+    let derived: number | null | undefined;
+    try {
+      derived = await raw(r);
+    } catch (e) {
+      // 派生抛错 ⇒ 退回安全缺省并落 stderr；⛔ 不让「派生坏掉」变成「循环停摆」或「看门狗消失」。
+      process.stderr.write(`quality-gate-driver: watchdog derivation threw for routine '${r.name}' — ${(e as Error)?.message ?? String(e)}\n`);
+      derived = null;
+    }
+    if (typeof derived !== "number" || Number.isNaN(derived)) {
+      return {
+        routine: r.name, ms: ROUTINE_WATCHDOG_MS_DEFAULT,
+        watchdogMs: Number.isFinite(ROUTINE_WATCHDOG_MS_DEFAULT) ? ROUTINE_WATCHDOG_MS_DEFAULT : null,
+        bounded: Number.isFinite(ROUTINE_WATCHDOG_MS_DEFAULT) && ROUTINE_WATCHDOG_MS_DEFAULT > 0,
+        source: "default",
+      };
+    }
+    return {
+      routine: r.name, ms: derived,
+      watchdogMs: Number.isFinite(derived) ? derived : null,
+      bounded: Number.isFinite(derived) && derived > 0,
+      source: "derived",
+    };
+  };
   const stopGraceMs = opts.stopGraceMs ?? STOP_GRACE_MS_DEFAULT;
   const stopPollMs = opts.stopPollMs ?? DISK_STOP_POLL_MS_DEFAULT;
   if (pidFile) {
@@ -4169,6 +4247,9 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
     //    例程一进来就退出。
     const skipped: string[] = [];
     let stoppedMidRound = false;
+    // 本轮**跑过的**每条例程实际生效的看门狗读数（见 `RoutineWatchdogReading`）——进轮记录，
+    // 让「这次的界是多少、它是派生的还是缺省」当场可查。
+    const watchdogs: RoutineWatchdogReading[] = [];
     for (const r of routines) {
       const state = { now: Date.now(), lastRun: lastRun[r.name] };
       if (!scheduleIsDue(r.schedule, state)) continue;
@@ -4176,10 +4257,13 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
       //    ——它没跑（硬规则 3b：没跑与跑过不得同形），名字进 `skipped_routines` 落进轮记录。
       if (stopCtl.isStopRequested()) { skipped.push(r.name); continue; }
       lastRun[r.name] = state.now;
+      // 看门狗界在**这一刻**求值（每轮重新派生；派生读数同时落进 watchdogs）。
+      const watchdog = await resolveRoutineWatchdog(r);
+      watchdogs.push(watchdog);
       try {
         // caller 侧看门狗（gap-meta-quality-gate-driver）：judge spawn runAsync(Infinity) 挂死时，
         // 看门狗在例程 wall-clock 超界后返回 failed Fact 继续写心跳，⛔ 不 await 已挂的 promise。
-        const outcome = await runRoutineWithWatchdog(r, { halted }, routineWatchdogMs, {
+        const outcome = await runRoutineWithWatchdog(r, { halted }, watchdog.ms, {
           isStopRequested: () => stopCtl.isStopRequested(),
           pollMs: stopPollMs,
           graceMs: stopGraceMs,
@@ -4200,7 +4284,7 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
     }
     const rec = computeRoundRecord({
       round, runId, pid: process.pid, at: new Date().toISOString(), facts, halted,
-      skippedRoutines: skipped, stoppedMidRound,
+      skippedRoutines: skipped, stoppedMidRound, watchdogs,
     });
     try {
       fs.mkdirSync(path.dirname(roundLogFile), { recursive: true });
