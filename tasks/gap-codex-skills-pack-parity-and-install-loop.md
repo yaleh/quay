@@ -2,7 +2,7 @@
 id: gap-codex-skills-pack-parity-and-install-loop
 title: Codex 技能包同代交付 + 发布/安装闭环：包根 skills/、--install-codex 显式 flag、codex debug
   prompt-input 验证
-status: ready
+status: done
 labels:
   - gap
   - codex

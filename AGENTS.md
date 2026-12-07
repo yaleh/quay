@@ -39,6 +39,35 @@ Missing MCP is degraded-but-working, never a reason to skip authorization or che
 `.agents/skills/*` are symlinks into `plugin/skills/` — they carry NO copied lifecycle
 policy. Host invocation syntax (`$` vs `/`) is the only per-host difference.
 
+## Google Antigravity CLI (`agy`) — Stage 1 surface (measured, not assumed)
+
+`agy` reads the SAME shared skills, through the SAME `.agents/skills/` symlinks — invoke
+`/quay-task-operator` (slash, not `$`). Discovery is resolved from the WORKSPACE root (the
+enclosing git root), so a session launched in a nested directory still sees it.
+
+MCP is the one place where agy differs from Codex, and the difference was MEASURED on
+agy 1.5.22/1.5.23 rather than inferred:
+
+- agy honors NO project-scoped MCP config. `.agents/mcp_config.json` and `.mcp.json` are
+  ignored; only `~/.gemini/config/mcp_config.json` (user) and an enabled plugin's
+  `mcp_config.json` are read.
+- a PLUGIN-scoped server is spawned with the installed plugin directory as cwd, a USER-level
+  server with the session cwd. Quay's server finds its workspace from cwd, so the
+  workspace-aware registration is the USER-level one:
+  `agy mcp add quay node ~/.local/share/quay/quay.js mcp` (the stable dist is installed by
+  `bash plugin/scripts/codex-mcp-sync.sh --install-only`).
+- `plugin/agy/` is the installable package (manifest + MCP declaration + a symlink to the
+  canonical operator skill). Its own MCP declaration serves the bootstrap tools only; it is
+  how the skill ships, not the recommended runtime path.
+
+Verify with the two probes and the self-check — each is three-valued and fails closed:
+
+```
+node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json
+node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project . --cwd packages/quay/src --json
+bash plugin/scripts/agy-stage1-selfcheck.sh
+```
+
 ## The write discipline (every mutation)
 
 read + capability check → EXPLICIT human authorization → before-snapshot + semantic diff
