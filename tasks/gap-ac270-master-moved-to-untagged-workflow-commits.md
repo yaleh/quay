@@ -204,7 +204,7 @@ status: done
 
 ## Blocker (AC1 / AC2 / AC3 — 未满足，未勾选)
 
-**PARKED**（2026-12-07T05:00Z worker 实跑后停放；上一轮 00:45Z 记的阻塞原因**已解除**，见下）：
+**解停记录**（2026-12-07T06:51Z，人裁定解停）：人明确要求把本任务放回派发池。⛔ 但本任务自带的 unpark 检查此刻仍是**红的**（实测）：`node packages/quay/bin/quay.js goal gate AC-270 --dry-run` ⇒ EXIT=1、verdict=fail、CAUSE=master-moved-to-a-non-tag-commit（master = `50d8c96b6`，`git tag --points-at master` 为空，`git rev-list master --not --tags | wc -l` = 4）。⇒ 这不是「阻塞已解除」，而是「阻塞仍在、由人决定重新派发」；AC1/AC2/AC3 仍需一次真实全绿的 Release run，worker 在完成解除条件 ②③ 之前无法勾选它们。
 AC4/AC5/AC6 已达成并在合并 develop 后重取为绿；**AC1/AC2/AC3 需要一次真实的、全绿的 Release run**，
 而「切版 + 派发」这一步要求写 `develop`（把 `origin/master` 历史并入、`release-cut.sh` 的合回与
 下一版 bump）并推 tag / dispatch `release.yml`——本 worker 的操作契约是「除 driver 的收尾合并外
@@ -279,8 +279,7 @@ add/add 冲突解析为 develop 侧（`advance-master` 用非 force push，要�
 node packages/quay/bin/quay.js goal gate AC-270 --dry-run >/dev/null && echo unparked
 ```
 
-输出 `unparked`（AC-270 criterion exit 0 = master 处于两个允许取值之一）表示阻塞已解除；届时删掉
-上面的 `**PARKED**` 行、按上面的读数重取 AC1/AC2/AC3 并勾选。
+输出 `unparked`（AC-270 criterion exit 0 = master 处于两个允许取值之一）表示阻塞已解除；届时按上面的读数重取 AC1/AC2/AC3 并勾选。（本任务已于 2026-12-07T06:51Z 由人裁定解停，**当时该检查未通过**，见上面的解停记录。）
 
 ⛔ 本轮**没有**做任何 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`，
 也没有提前推 tag：一个可预知为红的 Release run 只会把一个红 run 与一个误导性 tag 留在发布史上。
