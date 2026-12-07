@@ -1,7 +1,7 @@
 ---
 id: gap-meta-criterion-scope
 title: AC-942 的判据把「任意 goal_ac 的 PARKED 任务」当红灯，应收窄为 GOAL-914 自己的 AC 链
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
