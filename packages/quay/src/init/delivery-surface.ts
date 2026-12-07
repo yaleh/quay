@@ -211,11 +211,20 @@ export function writeClaudeSettings(dst: string, pluginName: string): void {
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
 
 /**
- * The closed set (SPEC §6) — the exact relative paths a quay-init laydown may write. The Claude
- * surface (`.quay/*` / `.gitignore` / `.claude/*`) plus the Codex surface (`gap-quay-init-codex-host-
- * trio-laydown` / AC-932): `.codex/config.toml`, the `.agents/skills` host directory, and `AGENTS.md`.
- * ⛔ This array is the SINGLE source the auto-commit staged-paths and the up-front "closed set:" banner
- * derive from — a second literal list of the same items drifts (硬规则 5b).
+ * The closed set (SPEC §6) — the exact relative paths a quay-init laydown may write.
+ *
+ * The Claude surface (`.quay/*` / `.gitignore` / `.claude/*`) plus the USER-SPACE host surface:
+ * `AGENTS.md` (the resident guide) and the `.agents/skills` workspace fallback directory.
+ *
+ * ⛔ `.codex/config.toml` is NOT a member (2026-12-07 decision): the quay MCP server is supplied by
+ * the USER-LEVEL host plugin, and a project-scoped `[mcp_servers.quay]` table pins a second server
+ * definition (a stale cache path, or a relative path that does not resolve) that create-if-absent
+ * can never converge. `quay init` therefore writes no project-level MCP registration and no
+ * `default_tools_approval_mode`. The repo's OWN tracked `.codex/config.toml` is dogfood
+ * configuration, not an init laydown.
+ *
+ * ⛔ This array is the SINGLE source the auto-commit staged-paths and the up-front "closed set:"
+ * banner derive from — a second literal list of the same items drifts (硬规则 5b).
  */
 export const CLOSED_SET_ITEMS: readonly string[] = [
   ".quay/config.yml",
@@ -225,7 +234,6 @@ export const CLOSED_SET_ITEMS: readonly string[] = [
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
-  ".codex/config.toml",
   ".agents/skills",
   "AGENTS.md",
 ];
@@ -413,14 +421,17 @@ export function printInstallSteps(opts: InstallStepsOptions = {}): string {
   const requestedProjectScope = opts.requestedScope === "project" || opts.requestedScope === "local";
   return [
     "",
-    "━━━ quay plugin install steps (explicit — config does NOT auto-install) ━━━",
+    "━━━ quay host install steps (explicit — config does NOT auto-install) ━━━",
     "The files just written ENABLE the quay plugin for this project, but they DO NOT install it.",
     "`enabledPlugins` only toggles an ALREADY-INSTALLED plugin, and an untrusted directory's project",
     "settings are not read at all — so \"config committed => auto-installed\" is FALSE.",
     "",
+    "── 1. Claude Code ──────────────────────────────────────────────────────────────",
     ...(userScope.state === "present" ? alreadyUserScopedInstallSteps(userScope, opts, requestedProjectScope) : []),
     ...(userScope.state === "not-evaluated" ? unreadableInstallRecordSteps(userScope) : []),
     ...(userScope.state === "present" ? upgradeAndTrustSteps() : freshInstallSteps(opts.requestedScope)),
+    ...codexInstallSteps(),
+    ...agyInstallSteps(),
     "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
     "",
   ].join("\n");
@@ -511,10 +522,62 @@ function upgradeAndTrustSteps(): string[] {
 }
 
 /**
+ * The COEX SECTION (Plan §4 / AC2): Codex installs the quay MCP server ONCE at USER scope.
+ *
+ * DETECTION COMES FIRST, like the Claude step-0 check: `codex mcp list` already surfacing a `quay`
+ * row means a user-level plugin supplies the server, and a project-scoped `.codex/config.toml`
+ * `[mcp_servers.quay]` would pin a SECOND definition (a stale cache path or a non-resolving relative
+ * path) that create-if-absent can never converge (2026-12-07 decision). The steps therefore install
+ * a user-level plugin + the stable dist, never a project config.
+ */
+function codexInstallSteps(): string[] {
+  return [
+    "",
+    "── 2. Codex ─────────────────────────────────────────────────────────────────────",
+    "  # DETECT FIRST — a user-level quay plugin serves every project on this machine. If this prints",
+    "  # a row, do NOT create a project `.codex/config.toml` [mcp_servers.quay] table (that re-declares",
+    "  # the server per project and drifts from the user-level install):",
+    "  codex mcp list 2>/dev/null | grep -q '^quay' && echo \"quay MCP already supplied at user scope\"",
+    "  #",
+    "  # INSTALL (only when the detection above found nothing): the stable dist the server spawns, then",
+    "  # the Codex plugin package at user scope (local marketplace quay-local):",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codex-mcp-sync.sh\" --install-only",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codex-plugin-install.sh\" --package <built-codex-package-dir> --dist-root <built-artifact-root>",
+    "  #",
+    "  # VERIFY (three-valued; a SKIP for a missing codex CLI is not a proof):",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codex-stage1-selfcheck.sh\"",
+  ];
+}
+
+/**
+ * The agy section (Plan §4 / AC2): agy reads only USER-level MCP config — a project-scoped file is
+ * ignored entirely — so the server is registered once against the stable dist. Detection first, for
+ * the same "do not register a second definition" reason.
+ */
+function agyInstallSteps(): string[] {
+  return [
+    "",
+    "── 3. agy (Google Antigravity CLI) ─────────────────────────────────────────────",
+    "  # DETECT FIRST — agy reads only the USER-level MCP config (~/.gemini/config/mcp_config.json);",
+    "  # a project-scoped .mcp.json / .agents/mcp_config.json is IGNORED:",
+    "  agy mcp list 2>/dev/null | grep -Eq '^quay[[:space:]]' && echo \"quay MCP already registered at user scope\"",
+    "  #",
+    "  # INSTALL — the USER-level server is the workspace-aware one (a plugin-level server spawns with",
+    "  # the installed plugin directory as cwd and cannot see .quay/config.yml):",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codex-mcp-sync.sh\" --install-only",
+    "  agy mcp add quay node \"$HOME/.local/share/quay/quay.js\" mcp",
+    "  #",
+    "  # VERIFY (three-valued):",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/agy-stage1-selfcheck.sh\"",
+  ];
+}
+
+/**
  * `auto_commit_laid_down`: stage ONLY the closed-set paths and commit — so the enable propagates on
  * clone. NEVER sweeps pre-existing changes: only the laid-down paths are `git add`-ed, and an
  * unrelated edit stays uncommitted. The staged set is DERIVED from `CLOSED_SET_ITEMS` — a second
- * literal list of the same paths drifted (硬规则 5b), so the Codex trio is staged by the same loop.
+ * literal list of the same paths drifted (硬规则 5b), so every closed-set item (the `.agents/skills`
+ * fallback and `AGENTS.md` included) is staged by the same loop.
  * Non-interactive without `--auto-commit-config` DECLINES (a tool must not silently commit a working
  * tree it did not create).
  */

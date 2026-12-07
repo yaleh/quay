@@ -17,9 +17,12 @@ Transcript/session evidence is diagnostic context, NEVER authoritative state.
 
 ## Supported commands (MCP-first, CLI-fallback)
 
-Prefer the project Quay MCP server (registered in `.codex/config.toml`) — tools
-`task_list`, `task_get`, `task_check`, `task_write`. If Quay MCP is unavailable, degrade
-EXPLICITLY and use the CLI fallback for the read path:
+The quay MCP server is supplied by the USER-LEVEL host plugin (`codex mcp list` shows the
+`quay` row); a consumer project needs no project-scoped `.codex/config.toml`. This repo's own
+tracked `.codex/config.toml` is DOGFOOD: it pins the dev workspace to the vendored build
+(`plugin/vendor/quay/dist/quay.js`). Tools: `task_list`, `task_get`, `task_check`,
+`task_write`. If Quay MCP is unavailable, degrade EXPLICITLY and use the CLI fallback for the
+read path:
 
 ```
 node packages/quay/bin/quay.ts task list --label directive --json

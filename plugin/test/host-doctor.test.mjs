@@ -250,7 +250,7 @@ test('host-doctor: a consumer project re-declaring command/args is red; no [mcp_
   const green = runDoctor({ home: noTable.home, workspace: noTable.ws, host: 'codex', pathEnv: noTable.bin })
   const s = states(green, 'codex')
   assert.equal(s['codex.workspaceConfig'], 'passed')
-  assert.equal(s['codex.consumerProjectMcp'], undefined, 'no table means there is no consumer re-declaration to judge')
+  assert.equal(s['codex.consumerProjectMcp'], 'passed', 'no table is the desired consumer state — an explicit pass, not a missing check')
 })
 
 // ── the quay dev workspace: vendored build + the version-skew reading ────────────────────────

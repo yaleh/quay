@@ -5,11 +5,10 @@
 # version, and confirms `codex mcp list` includes an enabled project `quay` server —
 # WITHOUT the repository having gained any model, reasoning, sandbox, approval, hook,
 # automation, telemetry, or meta-cc configuration (those belong to later stages).
-# It ALSO runs codex-stage1-spawn-verify.sh from the repo root (the launch point the
-# tracked config requires — it deliberately declares no `cwd`; see .codex/config.toml),
-# so the check measures "the server actually spawns + initializes" and not merely "the
-# config parses" — `codex mcp get/list` alone cannot tell an enabled server from a
-# silent ENOENT.
+# It ALSO runs codex-stage1-spawn-verify.sh from the repo root (the launch point this tracked
+# config names via its relative `cwd = "."`; see .codex/config.toml), so the check measures "the
+# server actually spawns + initializes" and not merely "the config parses" — `codex mcp get/list`
+# alone cannot tell an enabled server from a silent ENOENT.
 #
 # Exit: 0 = config valid + server spawns/initializes + (codex present) project quay server enabled;
 #       1 = config invalid / forbidden key present / server did not spawn / (codex present) quay not enabled.
@@ -55,33 +54,37 @@ else
   bad "no [mcp_servers.quay] section"
 fi
 
-# The quay server must be the existing stdio command (same as .mcp.json), not a reinvention.
-if grep -Eq 'quay\.ts' "$CONFIG" && grep -Eq '"mcp"|^args.*mcp' "$CONFIG"; then
-  pass "quay server invokes the existing packages/quay/bin/quay.ts mcp stdio command"
+# The dev workspace dogfoods the VENDORED build (the same artifact the Claude dev channel runs),
+# not the TS source and not a Claude plugin cache (hosts.json `devWorkspace.mcpArgs`;
+# host-doctor.ts `codex.devWorkspaceMcpSource`).
+if grep -Fq 'plugin/vendor/quay/dist/quay.js' "$CONFIG" && grep -Eq '"mcp"' "$CONFIG"; then
+  pass "quay server invokes the vendored build plugin/vendor/quay/dist/quay.js mcp (dev dogfood)"
 else
-  bad "quay server does not invoke the expected quay.ts mcp stdio command"
+  bad "quay server does not invoke the expected vendored build (plugin/vendor/quay/dist/quay.js mcp)"
 fi
 
-# codex-cli 0.156.1 resolves a configured `cwd` as-is (absolute) or against the SESSION
-# working directory (relative), and has NO placeholder/`~` expansion (SPEC §3.2/§3.2b,
-# measured) — so a TRACKED config can only stay portable by declaring NO cwd at all and
-# documenting the launch point instead (see .codex/config.toml's header). What must stay
-# loud is the failure this field used to hide: an ABSOLUTE cwd pins one machine's checkout
-# path and silently breaks every other checkout — CI included (observed 2026-11-02, where
-# this exact pinned path made the whole develop CI red on a runner). The spawn-verify step
-# below proves the config really spawns + initializes.
-if grep -Eq '^[[:space:]]*cwd[[:space:]]*=[[:space:]]*"' "$CONFIG"; then
-  bad "unexpected cwd= for [mcp_servers.quay] — this TRACKED config must not pin a machine-specific checkout path (CI's checkout lives elsewhere)"
+# codex-cli resolves a configured `cwd` as-is (absolute) or against the SESSION working directory
+# (relative), with NO placeholder/`~` expansion (SPEC §3.2/§3.2b, measured). A TRACKED config can
+# therefore only stay portable with a RELATIVE cwd — an ABSOLUTE one pins one machine's checkout
+# path and silently breaks every other checkout (CI included; observed 2026-11-02, where an exact
+# pinned path made the whole develop CI red on a runner). What must stay loud is that absolute
+# failure; a relative `cwd = "."` (the repo-root launch anchor) is the accepted form.
+if grep -Eq '^[[:space:]]*cwd[[:space:]]*=[[:space:]]*"/' "$CONFIG"; then
+  bad "ABSOLUTE cwd= for [mcp_servers.quay] — this TRACKED config must not pin a machine-specific checkout path (CI's checkout lives elsewhere)"
+elif grep -Eq '^[[:space:]]*cwd[[:space:]]*=[[:space:]]*"' "$CONFIG"; then
+  pass "relative cwd= declared for [mcp_servers.quay] (resolved against the session cwd; launch from the repo root)"
 else
-  pass "no machine-specific cwd for [mcp_servers.quay] (server is launched against the repo root)"
+  pass "no cwd= for [mcp_servers.quay] (server is launched against the session cwd)"
 fi
 
 # Stage 1 scope guard: NONE of these may appear as an ACTUAL setting. These are the
 # surfaces a bounded human-authorized operator must NOT configure repo-wide (later
 # stages / Host Adapter). Comment lines (# ...) are prose and are stripped first, so a
 # comment documenting what is deliberately absent does not trip the guard.
+# `default_tools_approval_mode` is included: the 2026-12-07 decision is that this machine does
+# not use it, and host-doctor reports its presence as a red.
 CONFIG_BODY="$(grep -v '^[[:space:]]*#' "$CONFIG")"
-FORBIDDEN_REGEX='(^|[^_a-z])(model[[:space:]]*=|model_reasoning|reasoning[[:space:]]*=|\[sandbox|sandbox_|approval_policy|\[hooks|automation|telemetry|otel|model_providers|meta-cc|meta_cc)'
+FORBIDDEN_REGEX='(^|[^_a-z])(model[[:space:]]*=|model_reasoning|reasoning[[:space:]]*=|\[sandbox|sandbox_|approval_policy|default_tools_approval_mode|\[hooks|automation|telemetry|otel|model_providers|meta-cc|meta_cc)'
 if printf '%s\n' "$CONFIG_BODY" | grep -Eiq "$FORBIDDEN_REGEX"; then
   bad ".codex/config.toml sets a forbidden Stage-1 key (model/reasoning/sandbox/approval/hook/automation/telemetry/meta-cc):"
   printf '%s\n' "$CONFIG_BODY" | grep -Ein "$FORBIDDEN_REGEX" | sed 's/^/       /'
@@ -90,10 +93,10 @@ else
 fi
 
 # --- 1b. spawn-verify: the server must ACTUALLY spawn + initialize --------------------
-# Codex-independent (spawns the configured `node packages/quay/bin/quay.ts mcp` directly),
+# Codex-independent (spawns the configured `node plugin/vendor/quay/dist/quay.js mcp` directly),
 # so it also runs in codex-less environments and measures the thing `codex mcp get/list`
 # cannot: "enabled" vs "running". Runs from the REPO ROOT — the launch point the tracked
-# config requires (it declares no cwd; see .codex/config.toml). A spawn failure is LOUD here.
+# config's relative `cwd = "."` names (see .codex/config.toml). A spawn failure is LOUD here.
 SPAWN_OUT="$( (cd "$REPO_ROOT" && bash "$SCRIPT_DIR/codex-stage1-spawn-verify.sh") 2>&1 )"
 spawn_status=$?
 if [[ "$spawn_status" -eq 0 ]]; then

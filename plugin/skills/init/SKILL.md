@@ -7,7 +7,7 @@ allowed-tools: Bash, Read
 # init
 
 Initialize the current workspace as a quay project. **init is a project initializer, NOT an
-installer** (SPEC-plugin-lifecycle-single-bundle-2026-09-02 裁定 6): it writes ONLY the six-file
+installer** (SPEC-plugin-lifecycle-single-bundle-2026-09-02 裁定 6): it writes ONLY the nine-item
 closed set below — no `.claude/{skills,workflows,agents}` copies, no `plugin/scripts` copies, no
 `orchestration/`/`docs/analysis/` copies, no `.quay/runtime` laydown. The quay extension files and
 scripts are delivered by the **quay Claude Code plugin**, which this skill's output tells you how to
@@ -71,7 +71,7 @@ fresh-install template used to emit `serve.host`/`serve.port` while the script's
 Now neither writes it: an absent section IS the fallback. A user who pins their own `host:`/`port:`
 keeps it verbatim (nothing writes under `serve:` on upgrade).
 
-## Write surface (the ten-item closed set)
+## Write surface (the nine-item closed set)
 
 The closed set is the SINGLE source `CLOSED_SET_ITEMS` in
 `packages/quay/src/init/delivery-surface.ts`; the list below is its SKILL-side rendering and must not
@@ -86,23 +86,34 @@ goals/                        goal directory (created, empty)
 .gitignore                    quay runtime-state ignore entries (appended, idempotent)
 .claude/launch.settings.json  per-role launch config (plugin template, verbatim)
 .claude/settings.json         enabledPlugins + permissions.allow (generated)
-.codex/config.toml            Codex MCP registration (create-if-absent)
-.agents/skills/               Codex host skills directory (created, empty)
-AGENTS.md                     Codex-facing resident guide (create-if-absent)
+.agents/skills/               agy workspace FALLBACK (created; empty unless --agents-skills)
+AGENTS.md                     host-facing resident guide (create-if-absent)
 ```
+
+⛔ **No project-scoped `.codex/config.toml`.** The quay MCP server is supplied ONCE at USER scope by
+the installed host plugin, and an `init`-written project `[mcp_servers.quay]` table is a second,
+drifting server definition that create-if-absent can never converge (2026-12-07 decision). This is
+why `.codex/config.toml` is not in the set and why the generated `AGENTS.md` says the server is
+user-scoped rather than pointing at a project table.
 
 Each item is CREATE-IF-ABSENT except `.quay/config.yml` (generated/reconciled) and
 `.claude/settings.json` (read-modify-write); nothing pre-existing is overwritten. Re-running init on
-an already-initialized project converges the Codex trio and the `.gitignore` runtime rules too
+an already-initialized project converges the host guide and the `.gitignore` runtime rules too
 (`gap-quay-init-rerun-skips-delivery-surface-convergence`), so a surface added by a later version
-reaches existing projects. The retired extension-file copy machinery (`copy_one` / `copy_dir` /
-`derive_loop_scripts` / `write_state_file` + the managed/conflict/stale three-state machine) was
-archived with `gap-quay-init-closure-shrink-body` (AC168).
+reaches existing projects. `--agents-skills` is the explicit DEV SWITCH that fills `.agents/skills/`
+with symlinks into `<plugin-root>/skills/`; the default leaves it empty because agy resolves the
+installed plugin's skills, and a per-project symlink farm is a second skill-delivery path that can
+drift. The retired extension-file copy machinery (`copy_one` / `copy_dir` / `derive_loop_scripts` /
+`write_state_file` + the managed/conflict/stale three-state machine) was archived with
+`gap-quay-init-closure-shrink-body` (AC168).
 
 ## ⚠️ Install the plugin first (config does NOT auto-install)
 
 `enabledPlugins` only toggles an ALREADY-INSTALLED plugin, and an untrusted directory's project
 settings are not read at all (SPEC §6 / T3) — so "config committed ⇒ auto-installed" is FALSE.
+The printed steps are split into the THREE host sections (Claude Code / Codex / agy), and each
+section DETECTS an existing user-level install before printing an install command (never register a
+second definition):
 
 **The authoritative renderer is `printInstallSteps()`** (`packages/quay/src/init/delivery-surface.ts`),
 which `quay init` prints after every run. It opens with the **step-0 check** — does
@@ -133,10 +144,12 @@ retired `.quay/plugin` project link (`pluginLink.state`).
 --dry-run               print what would happen, write nothing
 --auto-commit-confirm   commit the laid-down files (non-interactive)
 --auto-commit-skip      never commit
+--agents-skills         DEV SWITCH: symlink <plugin-root>/skills/* into .agents/skills/ (default:
+                        the directory is laid down EMPTY — agy resolves the plugin's skills)
 ```
 
 `--all` / `--loop` / `--manager` / `--workflows` / `--agents` are accepted for backward
-compatibility and now all converge to the same six-file closed set (they no longer select copy
+compatibility and now all converge to the same nine-item closed set (they no longer select copy
 categories). `--check-drift` / `--check-dependency-closure` are retired (no copy surface to report).
 
 ## `loop.test_command` contract (what quay appends to your test entrypoint)
@@ -350,7 +363,7 @@ The script prints `claude plugin marketplace add` + `claude plugin install` (or 
 
 ### 4. Next step: start the drivers
 
-After the six-file laydown, the workspace is READY for the drivers skill (`/quay:drivers`): one
+After the nine-item laydown, the workspace is READY for the drivers skill (`/quay:drivers`): one
 idempotent in-session call that starts the promotion + worker drivers and the web server. This is
 step ④ of the current enablement flow — **① install ② start a Claude Code session ③ `/quay:init`
 ④ `/quay:drivers` ⑤ `/quay:manager`** (`SPEC-tmux-retirement-2026-09-03.md` §1.4/Layer 3b).

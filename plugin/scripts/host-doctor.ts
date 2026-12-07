@@ -411,6 +411,9 @@ function doctorCodex(): HostReport {
   const wsText = readText(workspaceConfig)
   if (wsText === null) {
     checks.push({ name: 'codex.workspaceConfig', state: 'not-evaluated', detail: `no ${workspaceConfig} (relies on the user-level plugin; allowed)` })
+    if (!isDevWorkspace) {
+      checks.push({ name: 'codex.consumerProjectMcp', state: 'passed', detail: `no ${workspaceConfig} — the consumer re-declares no server; the user-level plugin supplies it` })
+    }
   } else {
     const table = tomlQuayTable(wsText)
     readings.workspaceQuayTable = table
@@ -418,10 +421,15 @@ function doctorCodex(): HostReport {
       // The 2026-12-07 decision allows a user-level plugin to supply the server, so the
       // ABSENCE of a project-scoped table is a pass — but the dev-workspace source/cwd
       // judgments then have no input, and "no input" reports as its own state (hard rule 3b).
+      // A consumer gets an EXPLICIT pass (not a missing check): "there is no re-declaration"
+      // is the desired state, and a check that is simply absent cannot be told apart from one
+      // that was too expensive to run.
       checks.push({ name: 'codex.workspaceConfig', state: 'passed', detail: 'no project-scoped [mcp_servers.quay] (user-level plugin supplies it)' })
       if (isDevWorkspace) {
         checks.push({ name: 'codex.devWorkspaceMcpSource', state: 'not-evaluated', detail: 'no project-scoped [mcp_servers.quay] table — the spawn source cannot be read from this config' })
         checks.push({ name: 'codex.devWorkspaceCwd', state: 'not-evaluated', detail: 'no project-scoped [mcp_servers.quay] table — the spawn cwd cannot be read from this config' })
+      } else {
+        checks.push({ name: 'codex.consumerProjectMcp', state: 'passed', detail: 'no project-scoped [mcp_servers.quay] table — the consumer re-declares no server; the user-level plugin supplies it' })
       }
     } else {
       const cwd = table.cwd

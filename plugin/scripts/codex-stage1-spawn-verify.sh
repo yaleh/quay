@@ -14,15 +14,14 @@
 # to make loud (硬规则 3b).
 #
 # `--codex-exec` (opt-in) additionally runs the REAL codex CLI (codex exec) against a freshly
-# `quay init`-laid consumer workspace whose generated `.codex/config.toml` carries
-# `default_tools_approval_mode = "approve"`, and requires `task_list` to COMPLETE (not merely
-# initialize) — the end-to-end proof that the quay MCP tools actually run under codex
-# (gap-codex-host-config-approval-policy-blocks-mcp). It uses
-# `--dangerously-bypass-approvals-and-sandbox` because that is the only non-interactive path:
-# codex refuses to load an UNTRUSTED temp dir's project-scoped `.codex/config.toml` without it
-# (verified: `codex exec -C <tmp>` alone yields `unknown MCP server 'quay'`), and a trust prompt
-# cannot be answered non-interactively. It is opt-in because it needs a live codex + LLM round
-# trip; the default path stays codex-independent.
+# `quay init`-laid consumer workspace. Since the 2026-12-07 user-space decision that workspace
+# carries NO project-scoped `.codex/config.toml` — the server comes from the USER-level plugin —
+# so this arm proves the user-level registration serves a fresh workspace whose session cwd is the
+# temp project, and requires `task_list` to COMPLETE (not merely initialize). It uses
+# `--dangerously-bypass-approvals-and-sandbox` because it is the only non-interactive path (an
+# untrusted temp dir is not trusted), and a trust prompt cannot be answered non-interactively.
+# It is opt-in because it needs a live codex + LLM round trip; the default path stays
+# codex-independent.
 #
 # Exit: 0 = server spawned + initialize handshake succeeded (+ task_list via codex exec if asked);
 #       non-zero = config missing / server did not spawn / no initialize result / codex exec failed.
