@@ -1,0 +1,50 @@
+---
+id: gap-architecture-analysis-probe-quay-hardcode-and-stalescope-contract
+title: architecture-analysis 探针规格两处契约漂移：objective 写死 quay codebase（DIR-056 AC3
+  违规）+ stale-scope 规则引用不存在的 staleScope 字段
+status: todo
+labels:
+  - gap
+  - architecture-analysis
+  - probe-spec
+parent: null
+children: []
+extra:
+  schema: execution
+---
+## Finding
+
+`plugin/probes/architecture-analysis.md` 的 objective 与 stale-scope 规则各自与真实交付面不一致；两处都能用一条 grep 证伪。
+
+**缺陷 1 — objective 写死了目标仓（DIR-056 AC3 的违规）。**
+第 12 行逐字为 `You are a fresh-context architecture analyst. Analyze the quay codebase for structural issues: ...`。探针 prompt 的唯一构造点是 `plugin/scripts/probe-routine.ts:902-915` 的 `buildProbePrompt`：它只前置 `WORKSPACE: <workspace>`（:904），注释明写「objective 逐字来自 plugin/probes/<name>.md，不在此处改写方法」；`plugin/skills/loop-driver/SKILL.md:85` 也要求 objective 为 workspace-relative。七个 shipped 探针里只有这一个点名目标仓（其余用 "this workspace" 或不做目标点名）。
+已发布版本 `~/.claude/plugins/cache/quay/quay/{0.31.1,0.32.0,0.33.0}/probes/architecture-analysis.md` 第 12 行逐字相同（实测 grep 命中三条）。
+`tasks/exp5-DEFECT-DIR056-PROBE-SPEC-UNWIRED.md` 的 AC 第三条逐字要求「Probe objectives are workspace-relative (a consumer workspace probes its OWN build, not the hardcoded "quay codebase")」且已勾选；但该任务 Execution record 的「real fire」证据只用了 `self-validation` 探针，没有一条覆盖 architecture-analysis ⇒ 该勾选没有对应证据。
+影响是潜在而非已发生：消费者仓 claudecodeui 2026-12-07 那轮 scan-round 的 notes 写明 `Target repo is claudecodeui (workspace root)`，`WORKSPACE:` 头起了作用。但消费者 `.quay/config.yml` 未声明 `loop.routines:`，`plugin/scripts/quality-gate-driver.ts:408` 会把这条默认探针无条件追加 ⇒ 所有第三方工作区都会跑到它。
+
+**缺陷 2 — stale-scope 规则指向一个不存在的接口。**
+同文件第 45 行写：`an answer carrying staleScope:true + evaluated:false is a REFUSAL`，并称「fixed in archguard (`resolveScopeWithManifest` refuses a stale implicit default; the answer now carries `scopeKey`/`generatedAt`/`staleScope`)」。
+实测：`staleScope` 在 `/data/home/yale/work/archguard/src` 与已发布的 `~/.claude/plugins/npm-cache/node_modules/@yalehwang/archguard/dist`（0.1.45）均 0 命中。
+archguard 的实际接口是 `scopeInfo.staleness`：`src/cli/query/engine-loader.ts:47` `StalenessStatus = 'fresh' | 'stale' | 'not-checked'`、`:56` `StalenessInfo`、`:113` `computeStaleness`；已发布 dist 里同样有 `computeStaleness`/`staleness`（`dist/cli/query/engine-loader.js:30`、`dist/cli/mcp/mcp-server.js:51`）。
+另外 `resolveScopeWithManifest`（`engine-loader.ts:227`）无 scopeKey 时是「自动选最宽的 scope」，没有 stale 拒绝分支；同族任务 `tasks/gap-routine-architecture-analysis-archguard-default-scope-returns-30d-stale-snapsh.md` 的 Touches 所列 `/data/home/yale/work/archguard/src/cli/query/scope-freshness.ts` 在 archguard 仓从未存在（`find` 与 `git log --all --diff-filter=D` 均无）。
+后果：按该规则写的判据永远取不到 `staleScope:true`（恒假），而真正的拒绝信号 `scopeInfo.staleness.status` 没有被要求 ⇒ 硬规则 3b 的「读不懂 ⇒ 伪装成合格」形态。
+
+## AC
+
+- [ ] AC1 (runnable) `plugin/probes/architecture-analysis.md` 的 objective 不再写死目标仓：`grep -c 'quay codebase' plugin/probes/architecture-analysis.md` = 0，且 objective 首段含 `WORKSPACE:` 或等价的 workspace-relative 表述。把命令与其真实输出贴进本任务。
+- [ ] AC2 (runnable) 第 45 行的 stale-scope 规则改引 archguard 的真实接口：`grep -c 'staleScope' plugin/probes/architecture-analysis.md` = 0；`grep -n 'scopeInfo.staleness' plugin/probes/architecture-analysis.md` 非空；该段枚举 `fresh` / `stale` / `not-checked` 三值，且这三个值与已发布 dist 的 `StalenessStatus` 逐字一致（贴一条从 dist 取值的读数）。
+- [ ] AC3 (runnable, 负控制) `plugin/test/probe-spec-wiring.test.mjs` 新增一条按位置判定的守卫：读取 `plugin/probes/*.md` 的 objective，断言不出现指向特定仓库名的硬编码目标（至少覆盖 `quay codebase`）；在 worktree 里临时回退探针正文（`git checkout -- plugin/probes/architecture-analysis.md`）跑一次证明它红，恢复后证明它绿，两次输出都贴进本任务。
+- [ ] AC4 (runnable) 本任务的 `## Touches` 与实际改动文件一致，且 `node --test plugin/test/probe-spec-wiring.test.mjs` 全绿（贴输出）。
+
+## DoD
+
+- [ ] 上述四条 AC 都有实际读数（grep 计数 + 测试输出），不是计划、意图或转述。
+- [ ] 负控制成立：守卫在未修复时红、修复后绿，两次读数都落盘在任务里。
+- [ ] 不夹带无关编辑：`plugin/probes/architecture-analysis.md` 之外只动测试与本任务文件。
+- [ ] 随插件发布才对消费者生效的那一步如实标注：记一条「发布后在新版本缓存路径 `~/.claude/plugins/cache/quay/quay/<new-version>/probes/architecture-analysis.md` 复跑 AC1/AC2 的 grep」为（待外部），发布本身由 release 流程负责，⛔ 不因此把本任务提前标 done。
+
+## Touches
+
+- `plugin/probes/architecture-analysis.md`
+- `plugin/test/probe-spec-wiring.test.mjs`
+- `tasks/gap-architecture-analysis-probe-quay-hardcode-and-stalescope-contract.md`
