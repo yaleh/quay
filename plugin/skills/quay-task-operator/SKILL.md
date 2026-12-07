@@ -56,6 +56,17 @@ and never calls a lifecycle promotion on its own authority. A transcript-derived
 may SUPPORT a human-authorized write; it never, by itself, authorizes the write, ticks a
 box, or advances a lifecycle.
 
+## Routing (this skill is NOT an orchestrator — use these instead)
+
+The prohibition list above is unchanged by this section; routing is additive.
+
+- Implement / verify a `ready` task toward `done` → `$quay-execute`.
+- A human explicitly asks to **re-send / resume** a task parked at `needs-human`
+  (`needs-human → todo | ready`) → `$quay-recover-dispatch`. That skill owns the CAS status
+  transition and hands the task to the already-running driver; THIS operator still does **not**
+  flip status on its own authority.
+- Start the promotion/worker drivers and the web server → `$quay-drivers`.
+
 ## The operator transaction (every mutation, in order)
 
 1. **Read + capability check.** `task_get <id>` and `task_check <id>` through Quay
