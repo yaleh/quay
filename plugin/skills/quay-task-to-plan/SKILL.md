@@ -6,19 +6,27 @@ allowed-tools: Bash, Read, Write
 
 # quay-task-to-plan
 
-## Codex host mapping
+## Host mapping
 
-This skill also ships in the **Codex** plugin package (`plugin/hosts.json` portableSkills). Codex has no
-Claude Code host layer, so the harness spellings used below map as follows — the Method itself is
-unchanged:
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
 
-| Claude Code spelling | Codex equivalent |
-|---|---|
-| `Skill(<name>)` | `$<name>`, or read the skill's `SKILL.md` and follow it |
-| `Agent` (subagent dispatch) | `codex exec "<prompt>"` (a separate process), or run the steps serially in this session |
-| `mcp__plugin_quay_quay__<tool>` | the quay MCP tool `<tool>` (the server is registered as `quay` from the plugin's `.mcp.json`) |
-| `${CLAUDE_PLUGIN_ROOT}/…` | the plugin package root (the sibling of `.codex-plugin/`), or the stable dist `~/.local/share/quay/quay.js` for the CLI |
-| `ListAgents` / `SendMessage` | not available on the Codex host — no cross-session driving; do the work in this session |
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:quay-task-to-plan` (or `Skill(quay-task-to-plan)`) | `$quay-task-to-plan`, or read `SKILL.md` and follow it | `/quay-task-to-plan`, or read `SKILL.md` and follow it |
+| subagent | `Agent` (`subagent_type: "general-purpose"`) — the DEFAULT for the N proposals and the plan/plan-check | `codex exec "<prompt>"` (a separate process per proposal), **or run the steps serially in this session** | no subagent dispatch — **run the steps serially in this session** (separate processes if the host offers them) |
+| cross-session | `ListAgents` → `SendMessage` | not available — no cross-session driving; do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+
+**No-subagent hosts must run the stages serially** — N proposal passes, then adjudication, then
+the plan, then the plan-check — and **fail closed**: the Method's "N independent blank-slate
+proposals" is a claim about *isolation*, which a single session cannot satisfy. If the host
+offers no way to run a proposal pass without seeing the others' outputs (no `codex exec`, no
+separate process), do **not** report N independent proposals: record the degradation, and stop
+before adjudication with `needs-human` naming the unmet independence requirement. The same
+applies to the plan-check (a same-session re-read is not an independent check) and to the
+F_i = 0 stopping rule — never lower it to compensate for the degraded mode.
 
 ## Spec
 

@@ -6,6 +6,18 @@ allowed-tools: Bash, Read
 
 # init
 
+## Host mapping
+
+Portable skill (`plugin/hosts.json`); the Method is host-neutral — only harness spellings differ.
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:init` | `$quay-init` (or follow this `SKILL.md`) | `/init` (or follow this `SKILL.md`) |
+| subagent | `Agent` tool | `codex exec "<prompt>"` in a separate process, else serial in-session | none — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — in-session only | not available — in-session only |
+| MCP | `mcp__plugin_quay_quay__init` (plugin auto-registers) | `init` on the user-level `quay` server | `init` on the user-level server (`agy mcp add …`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}` | package root (sibling of `.codex-plugin/`) | the agy plugins dir, or the stable dist `~/.local/share/quay/quay.js` |
+
 Initialize the current workspace as a quay project. **init is a project initializer, NOT an
 installer** (SPEC-plugin-lifecycle-single-bundle-2026-09-02 裁定 6): it writes ONLY the nine-item
 closed set below — no `.claude/{skills,workflows,agents}` copies, no `plugin/scripts` copies, no
@@ -33,13 +45,9 @@ This retires the failure mode that made the same fix necessary twice: a default 
 fresh-install template but never to the upgrade path was unreachable for every project initialized
 before it, no matter how many times init re-ran.
 
-Three equivalent surfaces, all calling the same `runInit` and returning the SAME JSON report:
-
-```
-quay init --root <dir>                          # CLI
-quay init --root <dir> --json                   # CLI, machine-readable report on stdout
-# MCP: the `init` tool with { "root": "<dir>" }
-```
+Three equivalent surfaces — CLI `quay init --root <dir>` (add `--json` for the machine-readable
+report), and the MCP `init` tool with `{ "root": "<dir>" }` — all calling the same `runInit` and
+returning the SAME JSON report.
 
 ⛔ `--reconcile` 与 `--force` 已移除 (GOAL-029 / AC-330, 人 2026-10-07). The target's STATE
 decides everything, so neither flag selects anything a plain run would not already get; passing one is
@@ -51,16 +59,13 @@ as `.quay/config.yml.corrupt-<timestamp>`. The real cause is always reported —
 BEFORE any config is read, so it is reachable in precisely the workspace where every other tool is
 not (see `packages/quay/src/mcp-server.ts`, the two-phase `startMcpServer`).
 
-**The engine delivers the VERSION-LEVEL `loop:` defaults too.** `quay init` is what this skill
-runs, and on an EXISTING config its upgrade does two things in order: `ensureLoopConfig` updates the
-four project-derived values (`repo_root`/`test_command`/`tmux_session`/`worktree_root`), then the
-`reconcile-config` step fills every ABSENT version-level `loop:` default from `LOOP_VERSION_DEFAULTS`
-(`board`, `gates`, `fork_baseline`, `doc_surfaces`) through the SAME comment-preserving
-`reconcileConfigContent` the CLI/MCP use. A config that is already current is not rewritten, and the
-report says so (`unchanged: .quay/config.yml (already current …)`); `--dry-run` reports
-`would-reconcile: …` and writes nothing. An unparseable config is reported `NOT-EVALUATED` and left
-untouched (run `quay init` in the project to rebuild it from this version's defaults). Before this
-step existed, re-running the script after a plugin upgrade left `loop.board`/`loop.gates` absent and
+**The engine delivers the VERSION-LEVEL `loop:` defaults too**: on an EXISTING config
+`ensureLoopConfig` first updates the four project-derived values
+(`repo_root`/`test_command`/`tmux_session`/`worktree_root`), then `reconcile-config` fills every
+ABSENT version-level default from `LOOP_VERSION_DEFAULTS` (`board`, `gates`, `fork_baseline`,
+`doc_surfaces`) via the same `reconcileConfigContent` the CLI/MCP use. Already current ⇒ not
+rewritten; `--dry-run` reports `would-reconcile: …`; unparseable ⇒ `NOT-EVALUATED`, untouched.
+Before this step, re-running after an upgrade left `loop.board`/`loop.gates` absent and
 `quay config validate` red
 (gap-quay-init-sh-upgrade-leaves-version-level-loop-defaults-unfilled, measured 2026-10-07).
 
@@ -91,10 +96,9 @@ AGENTS.md                     host-facing resident guide (create-if-absent)
 ```
 
 ⛔ **No project-scoped `.codex/config.toml`.** The quay MCP server is supplied ONCE at USER scope by
-the installed host plugin, and an `init`-written project `[mcp_servers.quay]` table is a second,
-drifting server definition that create-if-absent can never converge (2026-12-07 decision). This is
-why `.codex/config.toml` is not in the set and why the generated `AGENTS.md` says the server is
-user-scoped rather than pointing at a project table.
+the installed host plugin; an `init`-written project `[mcp_servers.quay]` table would be a second,
+drifting definition create-if-absent can never converge (2026-12-07 decision) — that is why it is
+not in the set, and why the generated `AGENTS.md` says the server is user-scoped.
 
 Each item is CREATE-IF-ABSENT except `.quay/config.yml` (generated/reconciled) and
 `.claude/settings.json` (read-modify-write); nothing pre-existing is overwritten. Re-running init on

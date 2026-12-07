@@ -1,10 +1,23 @@
 ---
 name: drivers
-description: "Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relaying (never swallowing) the halted / worktree-root failure paths. Use after `/quay:init` to bring a project's drivers and Web UI into the running state without hand-typing three CLI commands."
+description: "Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relaying (never swallowing) the halted / worktree-root failure paths. Use after `/quay:init` (Codex: `$drivers`; agy: `/drivers`) to bring a project's drivers and Web UI into the running state without hand-typing three CLI commands."
 allowed-tools: Bash, Read
 ---
 
 # drivers
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:drivers` (or `Skill(drivers)`) | `$drivers`, or read `SKILL.md` and follow it | `/drivers`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the start script is launched in this session) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | the quay CLI/scripts (no MCP tool required) | same CLI, via the plugin package root | same CLI, via the agy plugin dir or the stable dist `~/.local/share/quay/quay.js` |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
 Bring a quay project's **promotion driver**, **worker driver**, and **web server** into the running
 state with a single in-session call — no hand-typed `quay driver` / `quay serve` CLI commands, no

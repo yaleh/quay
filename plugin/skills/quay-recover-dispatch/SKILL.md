@@ -1,10 +1,23 @@
 ---
 name: quay-recover-dispatch
-description: "Human-triggered RECOVERY DISPATCH for a task a human explicitly asks to re-send / resume: reads the task's status, its blocking reason and the driver state; TRIAGES a gate refusal (genuine unmet AC vs. a misjudged/stale reading); and only when the readiness conditions actually hold performs a CAS transition needs-human → ready (or → todo when re-authoring/promotion is needed) through the task ABI, then hands the task to the EXISTING driver. Never ticks AC/DoD, never writes done, never starts a worker or a driver, and is never triggered by cron, a driver, time, or an attempt count. Invoke explicitly (Codex: $quay-recover-dispatch; Claude: /quay-recover-dispatch) with the task id."
+description: "Human-triggered RECOVERY DISPATCH for a task a human explicitly asks to re-send / resume: reads the task's status, its blocking reason and the driver state; TRIAGES a gate refusal (genuine unmet AC vs. a misjudged/stale reading); and only when the readiness conditions actually hold performs a CAS transition needs-human → ready (or → todo when re-authoring/promotion is needed) through the task ABI, then hands the task to the EXISTING driver. Never ticks AC/DoD, never writes done, never starts a worker or a driver, and is never triggered by cron, a driver, time, or an attempt count. Invoke explicitly (Codex: $quay-recover-dispatch; Claude: /quay-recover-dispatch; agy: /quay-recover-dispatch) with the task id."
 allowed-tools: Bash, Read, mcp__plugin_quay_quay__task_list, mcp__plugin_quay_quay__task_get, mcp__plugin_quay_quay__task_check, mcp__plugin_quay_quay__task_write
 ---
 
 # quay-recover-dispatch
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay-recover-dispatch <task-id>` (or `Skill(quay-recover-dispatch)`) | `$quay-recover-dispatch <task-id>`, or read `SKILL.md` and follow it | `/quay-recover-dispatch <task-id>`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the triage runs in this session; the driver it hands off to is a separate process) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
     recover :: (TaskId, HumanRequest) → RecoveryOutcome
     RecoveryOutcome = Requeued(ready | todo) | StayedNeedsHuman(missingConditions) | Refused(staleOrUnreadable)

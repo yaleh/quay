@@ -1,10 +1,23 @@
 ---
 name: quay-task-operator
-description: "Bounded, HUMAN-AUTHORIZED interactive Quay task operator (Codex adoption Stage 1 / DIR-121). Reads, checks, and — only after explicit human authorization in the active conversation — creates/edits tasks in THIS workspace's provider-neutral Quay store through the Quay MCP tools (task_list/task_get/task_check/task_write) with a separately proven CLI fallback. Enforces a strict transaction: read + capability check, authorization, before-snapshot + semantic diff, expectedStatus CAS where applicable, freshness re-read, MCP write, MCP readback, task-schema check, CLI readback, scoped Git diff/commit. Grants NO autonomous lifecycle authority: it must not tick AC/DoD, close tasks, SELECT/execute milestones, launch workers, merge/ABSORB/schedule, or treat transcript/session evidence as authoritative state. Invoke explicitly (Codex: $quay-task-operator; Claude: /quay-task-operator) with the task id and the authorized action."
+description: "Bounded, HUMAN-AUTHORIZED interactive Quay task operator (Codex adoption Stage 1 / DIR-121). Reads, checks, and — only after explicit human authorization in the active conversation — creates/edits tasks in THIS workspace's provider-neutral Quay store through the Quay MCP tools (task_list/task_get/task_check/task_write) with a separately proven CLI fallback. Enforces a strict transaction: read + capability check, authorization, before-snapshot + semantic diff, expectedStatus CAS where applicable, freshness re-read, MCP write, MCP readback, task-schema check, CLI readback, scoped Git diff/commit. Grants NO autonomous lifecycle authority: it must not tick AC/DoD, close tasks, SELECT/execute milestones, launch workers, merge/ABSORB/schedule, or treat transcript/session evidence as authoritative state. Invoke explicitly (Codex: $quay-task-operator; Claude: /quay-task-operator; agy: /quay-task-operator) with the task id and the authorized action."
 allowed-tools: Bash, Read, Write, Edit
 ---
 
 # quay-task-operator
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay-task-operator` (or `Skill(quay-task-operator)`) | `$quay-task-operator`, or read `SKILL.md` and follow it | `/quay-task-operator` (slash, not `$`), or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the transaction runs in this session) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the **user-level** server only (`agy mcp add quay node ~/.local/share/quay/quay.js mcp` — agy ignores project-scoped config) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
     read     :: TaskId → task_get + task_check + capability manifest      -- know the object + what this provider can do
     authorize:: ConversationContext × Mutation → HumanApproval            -- EXPLICIT, in the active conversation; never inferred (standing DIR-130 exception → "Authority boundary")

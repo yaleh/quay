@@ -5,6 +5,26 @@ description: Use when driving a task at status `ready` toward `done` — impleme
 
 # quay:execute
 
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:execute <task-id>` (or `Skill(execute)`) | `$execute <task-id>`, or read `SKILL.md` and follow it | `/execute <task-id>`, or read `SKILL.md` and follow it |
+| subagent | `Agent` (fresh context per phase / per self-audit) | `codex exec "<prompt>"` (a separate process), **or run the phases serially in this session** | no subagent dispatch — **run the phases serially in this session** |
+| cross-session | `ListAgents` → `SendMessage` | not available — no cross-session driving; do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+
+**No-subagent hosts run the per-phase build and the self-audit serially in one session** — that
+is the shipped degraded fallback (`implement-phase` / `self-audit-ac`), not a failure. **Fail-closed
+conditions**: a same-session self-audit must be *labelled* as such — ⛔ never report it as the
+independent fresh-context audit; where an AC/DoD requires independent verification (or the G3/G4
+audit is the only thing standing between a claim and `done`), record the unmet independence and
+route to `needs-human` instead of ticking the AC. A gate refusal is likewise never force-passed.
+
 λ(taskId: TaskId, provider: ProviderId = "native") → ExecutionOutcome
 
 Layer-2 orchestration Skill (quay-native-design.md §5) for the `ready` status.
