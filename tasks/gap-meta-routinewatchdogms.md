@@ -10,6 +10,7 @@ labels:
 parent: null
 children: []
 extra: {}
+goal_ac: AC-951
 ---
 ## Finding
 In runResidentQualityGateLoop the round's stoppedMidRound is set ONLY when a routine returns a STOPPED_MID_ROUND fact; a routine abandoned by the caller-side watchdog returns a `failed` fact instead, so the round record is written with stopped_mid_round=false and is indistinguishable from a completed round (this is why AC-945 reads an abandoned round as the newest completed one and AC-950 sees it as a FAILED completed round).
