@@ -1,7 +1,7 @@
 ---
 id: gap-host-contract-doctor-parity-p0
 title: 三宿主能力契约与只读 P0 仪器（hosts.json + host-doctor + host-parity-check）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
