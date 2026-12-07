@@ -127,6 +127,13 @@ $ node --no-warnings --experimental-strip-types --test plugin/test/worker-driver
 
 修复提交 `7b708dc42`。负控制不变：把 `runAsync(...)` 换回 `spawnSync(...)` ⇒ 该断言仍红（pin 的两半都还在）。
 
+### ⑧ scoped gate（修复后的树）
+```
+$ bash scripts/test.sh --for-task gap-c-quote-sibling-path-emitters-unswept --allow-thin
+ℹ tests 1051 / suites 12 / pass 1049 / fail 0 / skipped 2 / duration_ms 49959.30786
+GATE EXIT=0
+```
+
 ## 已知残留
 
 **路径型判定（路径被当 key / 被 suffix·prefix 匹配 / 被当文件系统路径 / 被扩展名分类）：无残留。**
