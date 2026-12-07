@@ -109,6 +109,24 @@ GATE EXIT=0   ℹ tests 1041 / pass 1039 / fail 0 / skipped 2 / duration_ms 4892
 - L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0 (files=705, edges=1997, evaluated=true)
 该轴仍暗,理由:本次改动只增 git 实参、不增删 import 边，无跨包依赖结构变化；L_G 的语义分层判读需 archguard 全量切片，本任务不改分层，留给 milestone 级审计。
 
+### ⑦ 本轮 suite 红的修复（兄弟 pin：`plugin/test/worker-driver-fan-in-s02.test.mjs`）
+
+上一轮 fan-in 的 suite 红在 `plugin/test/worker-driver-fan-in-s02.test.mjs:123`：
+
+```
+✖ AC1 (gap-worker-driver-async-selector-readypool) — loop body's worker-argv construction is async
+  AssertionError [ERR_ASSERTION]: worktree async variants route through runAsync (spawn), not spawnSync
+```
+
+**根因（硬规则 5b 的又一兄弟实例）**：该 AC 的 pin 匹配的是 `const r = await runAsync(["git", "-C", root, "worktree", "list", "--porcelain"]` 的**逐字 argv**。本任务给四条第 worktree 读取补 `-c core.quotepath=false` 后，实参中插入了一对 `-c`/`core.quotepath=false`，pin 因此在**性质未变**的情况下变红。修法是让 pin 接受可选的配置对（`(?:, "-c", "core\.quotepath=false")?`），仍钉住它存在的那条性质——异步变体走 `runAsync`（spawn），⛔ 不是 `spawnSync`。
+
+```
+$ node --no-warnings --experimental-strip-types --test plugin/test/worker-driver-fan-in-s02.test.mjs
+ℹ tests 10 / pass 10 / fail 0 / skipped 0 / duration_ms 12293.590216
+```
+
+修复提交 `7b708dc42`。负控制不变：把 `runAsync(...)` 换回 `spawnSync(...)` ⇒ 该断言仍红（pin 的两半都还在）。
+
 ## 已知残留
 
 **路径型判定（路径被当 key / 被 suffix·prefix 匹配 / 被当文件系统路径 / 被扩展名分类）：无残留。**
@@ -160,4 +178,12 @@ GATE EXIT=0   ℹ tests 1041 / pass 1039 / fail 0 / skipped 2 / duration_ms 4892
 - `packages/quay/src/core/plugin-root.ts`
 - `packages/quay/src/driver-control.ts`
 - `plugin/test/c-quote-path-emitters.test.mjs` (new)
+- `plugin/test/worker-driver-fan-in-s02.test.mjs` (pin 放宽：接受 quotepath 配置对)
 - `tasks/gap-c-quote-sibling-path-emitters-unswept.md`
+
+## Blocker
+
+**2026-12-07T04:51:20.232Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: worktree async variants route through runAsync (spawn), not spawnSync
+- run_id：wk-prod-anchor
