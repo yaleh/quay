@@ -7,14 +7,23 @@
 # ── WHAT THIS PROVES, AND WHAT IT DELIBERATELY DOES NOT ───────────────────────────────────────────
 # The stage-1 deliverable is measured, not asserted. This check wires the four mechanical readings
 # that together mean "agy really did it":
-#   1. STATIC packaging shape    — plugin/agy/ is an agy plugin (manifest + MCP config) whose skill
-#      entry is a SYMLINK into plugin/skills (one policy, no second copy) and whose MCP declaration
-#      names the SAME server as plugin/.mcp.json (no second server definition).
-#   2. `agy plugin validate --strict` — the installed validator's own verdict (strict = warnings fail).
-#   3. a REAL install            — staged with the shared-skill symlink DEREFERENCED, because
+#   1. STATIC packaging shape    — plugin/agy/ is an agy plugin (manifest + MCP config) that carries
+#      EVERY skill plugin/hosts.json declares as portable (the same set the Codex package ships),
+#      each one a SYMLINK into plugin/skills (one policy, no second copy), and an MCP declaration
+#      naming the SAME stable dist as plugin/.mcp.json (no second server definition).
+#      ⛔ The skill SET is READ from plugin/hosts.json (portableSkills) — hard-coding ONE skill name
+#      here is what let the package sit at 1/12 while the declaration said 12 (the defect this task
+#      closes). agy does NOT rename a packaged skill: `packages` frontmatter name must match the
+#      folder name or `validate --strict` fails on the mismatch warning (measured 2026-12-07 on
+#      agy 1.5.25: `name "init" doesn't match its folder "quay-init"`), so the agy package uses the
+#      CANONICAL directory names (the Codex package's init -> quay-init rename is Codex-only).
+#   2. `agy plugin validate --strict` — the installed validator's own verdict (strict = warnings fail),
+#      and its component tally must EQUAL the declaration (skills == declared, mcpServers == 1).
+#   3. a REAL install            — staged with the shared-skill symlinks DEREFERENCED, because
 #      `agy plugin install` refuses any symlink that escapes the plugin root (measured, 1.5.22);
 #      the `~` prefix in the tracked MCP config is expanded in the INSTALLED copy only (agy does not
-#      expand `~` in `args`, and a tracked file must not pin one machine's $HOME).
+#      expand `~` in `args`, and a tracked file must not pin one machine's $HOME). The INSTALLED
+#      directory must then carry every declared skill.
 #   4. a REAL session            — `agy` is launched from a nested directory and must leave behind its
 #      OWN record of the MCP handshake: `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`, one file
 #      per tool it listed. That is a direct reading (agy writes it only after a successful connect +
@@ -24,7 +33,8 @@
 #    authority, model/reasoning/sandbox/approval defaults, and any agy/x provider branch in Core
 #    (the last one is asserted below — Core must stay host-agnostic).
 #
-# Exit: 0 = every check passed · 1 = a check failed · 3 = could not evaluate (agy §stable dist absent)
+# Exit: 0 = every check passed · 1 = a check failed · 3 = could not evaluate (agy missing / not
+#       authenticated / no stable dist / the declaration unreadable / --no-install / --no-register)
 #
 # Usage: bash plugin/scripts/agy-stage1-selfcheck.sh [--json] [--no-install] [--no-register]
 #        [--keep-installed] [--unregister] [--timeout <seconds>] [--agy <path>]
@@ -39,12 +49,24 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 PLUGIN_AGY="$REPO_ROOT/plugin/agy"
-SKILL_LINK="$PLUGIN_AGY/skills/quay-task-operator"
-CANONICAL_SKILL="$REPO_ROOT/plugin/skills/quay-task-operator"
+HOSTS_FILE="${REPO_ROOT}/plugin/hosts.json"
 STABLE_DIST="${HOME}/.local/share/quay/quay.js"
 AGY="${AGY_BIN:-agy}"
 NESTED="$REPO_ROOT/packages/quay/src"
 [ -d "$NESTED" ] || NESTED="$REPO_ROOT"
+
+# ── the DECLARED portable set (plugin/hosts.json is the ONE declaration; this is a reader) ───────
+# Pure bash/sed/grep on purpose (the shell census counts an embedded node/jq). The slice between
+# `"portableSkills"` and `"hostOnlySkills"` contains only `{ "name": … }` / `{ …, "packageName": … }`
+# entries, so a positional `"name"` grep takes exactly the declared skill names. A declaration that
+# parses to ZERO is NOT-EVALUATED, never a green: with no declared set nothing below is checked.
+PORTABLE_NAMES=()
+while IFS= read -r _name; do
+  [ -n "$_name" ] && PORTABLE_NAMES+=("$_name")
+done < <(sed -n '/"portableSkills"[[:space:]]*:/,/"hostOnlySkills"[[:space:]]*:/p' "$HOSTS_FILE" 2>/dev/null \
+           | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]\+"' 2>/dev/null \
+           | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
+DECLARED="${#PORTABLE_NAMES[@]}"
 
 # Coexist with agy's own name for dev/prod side by side; the plugin name is the install identity.
 PLUGIN_NAME="quay"
@@ -70,12 +92,18 @@ done
 RESULT_STATE="pass"
 FAILURES=()
 NOTES=()
+NOT_EVALUATED=()
 pass() { printf 'PASS: %s\n' "$*"; }
 bad() { printf 'FAIL: %s\n' "$*"; RESULT_STATE="fail"; FAILURES+=("$*"); }
-skip() { printf 'SKIP: %s\n' "$*"; NOTES+=("$*"); }
+skip() { printf 'SKIP: %s\n' "$*"; NOT_EVALUATED+=("$*"); }
 note() { printf 'note: %s\n' "$*"; NOTES+=("$*"); }
 
 echo "=== agy-stage1-selfcheck (repo root: $REPO_ROOT) ==="
+if [ "$DECLARED" -eq 0 ]; then
+  skip "plugin/hosts.json portableSkills parsed to ZERO entries (${HOSTS_FILE}) — the declared skill set could not be parsed, so the package cannot be judged"
+else
+  note "declared portable skills (${DECLARED}): ${PORTABLE_NAMES[*]}"
+fi
 
 # ── 0. the client on PATH (its ABSENCE is recorded, not fatal-by-omission: the static packaging
 #      checks below still run and report, so a broken package never hides behind "agy missing").
@@ -122,21 +150,28 @@ else
   bad "mcp_config.json lacks one of: the mcpServers shape, the quay entry, the stable dist path, the mcp subcommand"
 fi
 
-# One policy, not two: the packaged skill MUST be a symlink into the canonical skills dir.
-if [ -L "$SKILL_LINK" ]; then
-  TARGET="$(readlink "$SKILL_LINK")"
-  if [ -f "$SKILL_LINK/SKILL.md" ]; then
-    pass "plugin/agy/skills/quay-task-operator is a symlink (-> $TARGET) resolving to the canonical skill (no policy copy)"
-    if [ "$(readlink -f "$SKILL_LINK")" = "$(readlink -f "$CANONICAL_SKILL")" ]; then
-      pass "packaged skill resolves to plugin/skills/quay-task-operator (single source)"
+# One policy, not two: every DECLARED skill the package carries MUST be a symlink into the canonical
+# skills dir. The set is read from plugin/hosts.json (see the top), never hard-coded here.
+PACKAGE_SKILLS_OK=0
+for _skill in "${PORTABLE_NAMES[@]}"; do
+  _link="$PLUGIN_AGY/skills/$_skill"
+  _canonical="$REPO_ROOT/plugin/skills/$_skill"
+  if [ ! -L "$_link" ]; then
+    if [ -e "$_link" ]; then
+      bad "plugin/agy/skills/$_skill is not a symlink — a real file here is a SECOND policy copy"
     else
-      bad "packaged skill resolves to $(readlink -f "$SKILL_LINK"), not the canonical plugin/skills path"
+      bad "plugin/agy/skills/$_skill is MISSING — declared portable in plugin/hosts.json but not packaged"
     fi
+  elif [ ! -f "$_link/SKILL.md" ]; then
+    bad "plugin/agy/skills/$_skill is a symlink that does not resolve to a directory containing SKILL.md"
+  elif [ "$(readlink -f "$_link")" != "$(readlink -f "$_canonical")" ]; then
+    bad "plugin/agy/skills/$_skill resolves to $(readlink -f "$_link"), not the canonical plugin/skills/$_skill"
   else
-    bad "packaged skill symlink does not resolve to a directory containing SKILL.md"
+    PACKAGE_SKILLS_OK=$((PACKAGE_SKILLS_OK + 1))
   fi
-else
-  bad "plugin/agy/skills/quay-task-operator is not a symlink — a real file here is a SECOND policy copy"
+done
+if [ "$DECLARED" -gt 0 ] && [ "$PACKAGE_SKILLS_OK" -eq "$DECLARED" ]; then
+  pass "plugin/agy/skills carries ${PACKAGE_SKILLS_OK}/${DECLARED} declared skills, each a symlink into plugin/skills (single source)"
 fi
 # A SECOND route to the same drift: any literal SKILL.md under the package is a copy by definition.
 SECOND_COPY="$(find "$PLUGIN_AGY/skills" -name SKILL.md -type f 2>/dev/null | head -3)"
@@ -184,11 +219,18 @@ VALIDATE_SKILLS="${VALIDATE_SKILLS:-0}"
 VALIDATE_MCP="${VALIDATE_MCP:-0}"
 COUNTS="skills=${VALIDATE_SKILLS} mcpServers=${VALIDATE_MCP}"
 note "validator components: $COUNTS"
-case "$COUNTS" in
-  "skills=0"*) bad "the validator sees no skill in the package" ;;
-  *"mcpServers=0"*) bad "the validator sees no MCP server in the package" ;;
-  *) pass "the validator sees the shared skill and the MCP server ($COUNTS)" ;;
-esac
+if [ "$DECLARED" -gt 0 ] && [ "$VALIDATE_SKILLS" -eq "$DECLARED" ]; then
+  pass "the validator sees ${VALIDATE_SKILLS}/${DECLARED} declared skills in the package"
+else
+  bad "the validator sees ${VALIDATE_SKILLS} skill(s), the declaration names ${DECLARED} — the package and plugin/hosts.json disagree"
+fi
+if [ "$VALIDATE_MCP" -eq 1 ]; then
+  pass "the validator sees exactly 1 MCP server in the package"
+elif [ "$VALIDATE_MCP" -eq 0 ]; then
+  bad "the validator sees no MCP server in the package"
+else
+  bad "the validator sees ${VALIDATE_MCP} MCP servers; the package must declare exactly 1"
+fi
 
 # ── 4. real install (staged: symlink dereferenced, ~ expanded in the INSTALLED copy only) ───────
 STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agy-stage1-plugin-XXXXXX")"
@@ -229,6 +271,23 @@ if [ "$DO_INSTALL" -eq 1 ]; then
   else
     bad "agy plugin install packaged no MCP server — most likely mcp_config.json is not STRICT JSON (the installer, unlike the validator, rejects comments)"
   fi
+  # The INSTALLED directory is what the loader actually reads: a package that validated but installed
+  # only part of its skills is the same drift one layer down, so walk the installed tree too.
+  INSTALLED_DIR="${HOME}/.gemini/config/plugins/${PLUGIN_NAME}"
+  INSTALLED_SKILLS=0
+  for _skill in "${PORTABLE_NAMES[@]}"; do
+    [ -f "${INSTALLED_DIR}/skills/${_skill}/SKILL.md" ] && INSTALLED_SKILLS=$((INSTALLED_SKILLS + 1))
+  done
+  if [ "$DECLARED" -gt 0 ] && [ "$INSTALLED_SKILLS" -eq "$DECLARED" ]; then
+    pass "the INSTALLED package carries ${INSTALLED_SKILLS}/${DECLARED} declared skills under ${INSTALLED_DIR}/skills"
+  else
+    bad "the installed package carries ${INSTALLED_SKILLS}/${DECLARED} declared skills under ${INSTALLED_DIR}/skills"
+  fi
+  if "$AGY" plugin list --json 2>/dev/null | grep -Eq '"name"[[:space:]]*:[[:space:]]*"'${PLUGIN_NAME}'"'; then
+    pass "agy plugin list reports the installed '${PLUGIN_NAME}' plugin (the loader sees it, not just the disk)"
+  else
+    bad "agy plugin list does not report '${PLUGIN_NAME}' after install"
+  fi
 else
   skip "--no-install: the package was validated but not installed"
 fi
@@ -265,6 +324,12 @@ if [ "$DO_REGISTER" -eq 1 ]; then
   echo "--- running agy from nested cwd: $NESTED ---"
   RUN_OUT="$(cd "$NESTED" && timeout "$TIMEOUT_SEC" "$AGY" --output-format stream-json --print-timeout "$((TIMEOUT_SEC / 2))s" -p='Reply with: ok' 2>&1)"
   RUN_EXIT=$?
+  # An UNAUTHENTICATED client is a missing READING, not a compatibility failure (hard rule 6): it
+  # cannot say anything about the package or the server, so the live checks are NOT-EVALUATED and the
+  # run must never be reported as a pass or as a package defect.
+  if printf '%s' "$RUN_OUT" | grep -Eqi 'authentication failed|not authenticated|Authentication required'; then
+    skip "agy is not authenticated — the live session reading cannot be taken (re-run after: agy login)"
+  else
   # stream-json emits one NDJSON object per line; the first `"event":"init"` line carries the cwd.
   SESSION_CWD="$(printf '%s' "$RUN_OUT" | grep -m1 '"event":"init"' | grep -o '"cwd":"[^"]*"' | head -1 | sed 's/^"cwd":"//; s/"$//')"
   if [ "$RUN_EXIT" -eq 0 ]; then pass "agy session completed (exit 0)"; else bad "agy session exited $RUN_EXIT"; fi
@@ -289,6 +354,7 @@ if [ "$DO_REGISTER" -eq 1 ]; then
       bad "the installed package's server (${PLUGIN_NAME}_${PLUGIN_NAME}) left no tool schemas — the package did not connect"
     fi
   fi
+  fi
 else
   skip "--no-register: no live session was run"
 fi
@@ -298,7 +364,7 @@ note "reproduce with: bash plugin/scripts/agy-stage1-selfcheck.sh"
 note "focused tests: node --test plugin/test/agy-stage1-adapter.test.mjs"
 
 if [ "$JSON" -eq 1 ]; then
-  printf '{"agyVersion": "%s", "result": "%s", "failures": [' "$AGY_VERSION" "$RESULT_STATE"
+  printf '{"agyVersion": "%s", "result": "%s", "declaredSkills": %d, "failures": [' "$AGY_VERSION" "$RESULT_STATE" "$DECLARED"
   _first=1
   for f in "${FAILURES[@]:-}"; do
     [ -z "$f" ] && continue
@@ -306,12 +372,27 @@ if [ "$JSON" -eq 1 ]; then
     printf '%s' "$f" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n' | sed 's/^/"/; s/$/"/'
     _first=0
   done
+  printf '], "notEvaluated": ['
+  _first=1
+  for s in "${NOT_EVALUATED[@]:-}"; do
+    [ -z "$s" ] && continue
+    [ "$_first" -eq 0 ] && printf ', '
+    printf '%s' "$s" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n' | sed 's/^/"/; s/$/"/'
+    _first=0
+  done
   printf ']}\n'
 fi
 
-if [ "$RESULT_STATE" = "pass" ]; then
-  echo "=== RESULT: PASS (agy $AGY_VERSION) ==="
-  exit 0
+if [ "${#FAILURES[@]}" -gt 0 ]; then
+  echo "=== RESULT: FAIL (agy $AGY_VERSION) ==="
+  exit 1
 fi
-echo "=== RESULT: FAIL (agy $AGY_VERSION) ==="
-exit 1
+# No failure, but a reading could not be taken (agy missing/unauthenticated, no stable dist, a
+# skipped install/register): that is NOT-EVALUATED, never a pass (hard rule 3b/6).
+if [ "${#NOT_EVALUATED[@]}" -gt 0 ]; then
+  for s in "${NOT_EVALUATED[@]}"; do printf 'NOT-EVALUATED: %s\n' "$s"; done
+  echo "=== RESULT: NOT-EVALUATED (agy $AGY_VERSION; ${#NOT_EVALUATED[@]} unread item(s)) ==="
+  exit 3
+fi
+echo "=== RESULT: PASS (agy $AGY_VERSION; ${DECLARED}/${DECLARED} declared skills, MCP server connected) ==="
+exit 0

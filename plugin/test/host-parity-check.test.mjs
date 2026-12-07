@@ -35,7 +35,10 @@ const hostsJson = JSON.parse(fs.readFileSync(hostsJsonPath, 'utf8'))
 
 const PORTABLE = hostsJson.portableSkills.map((s) => s.name)
 const HOST_ONLY = Object.keys(hostsJson.hostOnlySkills)
-const pkgName = (s) => hostsJson.portableSkills.find((x) => x.name === s)?.packageName || s
+// ⛔ The agy package carries the CANONICAL skill names, NOT the Codex `packageName` rename: agy's
+// strict validator rejects a packaged skill whose folder name differs from its SKILL.md `name:`
+// (measured 2026-12-07 on 1.5.25 — packaging init as `quay-init` fails with a mismatch warning).
+// `packageName` is Codex-only and is exercised by the Codex package builder's own tests.
 
 const CREATED_TEMP_DIRS = []
 function tmp(prefix) {
@@ -84,7 +87,7 @@ function makeRepo() {
   // agy package — carries every portable skill under its PACKAGE name.
   writeJson(at('plugin', 'agy', 'plugin.json'), { name: 'quay' })
   writeJson(at('plugin', 'agy', 'mcp_config.json'), { mcpServers: {} })
-  for (const name of PORTABLE) fs.mkdirSync(at('plugin', 'agy', 'skills', pkgName(name)), { recursive: true })
+  for (const name of PORTABLE) fs.mkdirSync(at('plugin', 'agy', 'skills', name), { recursive: true })
 
   // Core (must carry no agy/antigravity branch).
   writeFile(at('packages', 'quay', 'src', 'index.ts'), 'export const core = 1\n')
@@ -139,17 +142,17 @@ test('host-parity-check: a repo shipping every declared surface is green (exit 0
 test('host-parity-check: an agy package missing 11 of 12 skills is red and names the count + skills', () => {
   const repo = makeRepo()
   // Keep exactly ONE portable skill — the measured P0 baseline shape.
-  for (const name of PORTABLE.slice(1)) fs.rmSync(repo.at('plugin', 'agy', 'skills', pkgName(name)), { recursive: true, force: true })
+  for (const name of PORTABLE.slice(1)) fs.rmSync(repo.at('plugin', 'agy', 'skills', name), { recursive: true, force: true })
 
   const report = runParity(repo.root)
   const c = check(report, 'agy.skillsDelivered')
   assert.equal(c.state, 'failed')
   assert.match(c.detail, /\b1\/12\b/, 'the detail must carry the delivered/declared count')
-  for (const name of PORTABLE.slice(1)) assert.ok(c.detail.includes(pkgName(name)), `detail must name ${pkgName(name)}`)
+  for (const name of PORTABLE.slice(1)) assert.ok(c.detail.includes(name), `detail must name ${name}`)
   assert.equal(report.status, 1)
 
   // Recovery arm: restore the package, the same check flips green.
-  for (const name of PORTABLE.slice(1)) fs.mkdirSync(repo.at('plugin', 'agy', 'skills', pkgName(name)), { recursive: true })
+  for (const name of PORTABLE.slice(1)) fs.mkdirSync(repo.at('plugin', 'agy', 'skills', name), { recursive: true })
   const restored = runParity(repo.root)
   assert.equal(check(restored, 'agy.skillsDelivered').state, 'passed')
   assert.equal(restored.status, 0)
