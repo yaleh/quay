@@ -1,7 +1,7 @@
 ---
 id: gap-goal-next-not-evaluated-self-describing
 title: goal next 的非评估读数自述出处与年龄：`servedFrom`（round/ts/ageMs）+ `consecutiveNotEvaluated`
-status: needs-human
+status: ready
 labels:
   - gap
   - goal-driver

@@ -139,3 +139,12 @@ freshness GOAL-009-AC-205: 0/200 (margin 200)
 - ⚠️ 首跑（带 `--ac207-e2e`）被 1800s 背景时限截断、transport 之前即终止；其远端残留进程已确认退出，第二次运行自行 `rm -rf $ROOT` 重建，未复用首跑状态。首跑期间曾用 B 上**旧安装物** `quay/0.7.0-dev` 的 `send-to-session.js --pid 763977 --precheck` 复核前置 —— 该旧版没有 `--precheck` 参数，忽略后按普通发送执行了一次（probe 文本 `ac205-probe-1796618442-927883`，同一目标会话 transcript）；本轮 AC-205 记录来自**新安装物**的 ⑦ 腿，⛔ 不采信那次发送。
 
 - 该轴仍暗,理由：本任务只跑跨机产出者刷新 AC-205 并追加 gitignored 运行产物载体，未改 packages/ 依赖结构、未新增/移动/删除模块或 import 边，L_D/L_G 结构读数不因本轮变化。
+
+## Blocker
+
+**2026-12-07T06:01:24.306Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-4e5274e4.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-4e5274e4 -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor

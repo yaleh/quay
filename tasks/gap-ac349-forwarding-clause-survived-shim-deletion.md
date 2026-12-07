@@ -108,7 +108,7 @@ $ node packages/quay/bin/quay.js goal gate AC-349 --dry-run --json
 - [x] (d) 第三类守卫能取假且三态可分：`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` exit 0；新增夹具 ① `git show develop:<不存在>.ts` ⇒ 报告 `record → develop:path`；② `cat-file -e`/`! -e` 取反形态 ⇒ 不报告；③ SHA ref 或 refs 解析不了 ⇒ 记 not-evaluated 而不红（各贴一次读数）。
 - [x] (e) 真 `goals/` 零误报：同一测试在**本仓库真 `goals/`**上 exit 0，且打印第三类 `checked` 计数（重锚后 `plugin/scripts/goal-driver.ts` 那条合法声明被检查且通过，`packages/quay/src/criterion-fidelity.ts` 那条已随重锚消失）。
 - [x] (f) `bash scripts/test.sh --for-task gap-ac349-forwarding-clause-survived-shim-deletion --allow-thin` exit 0。
-- [ ] (g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（`.quay/gate-events.jsonl` 中该 AC 最新 `goal` 事件 verdict=pass）（待外部）。
+- [ ] (g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（`.quay/gate-events.jsonl` 中该 AC 最新 `goal` 事件 verdict=pass）。（待外部）
 
 ## DoD
 
