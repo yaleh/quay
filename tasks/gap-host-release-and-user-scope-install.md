@@ -35,16 +35,26 @@ v0.32.0 已切：tag v0.32.0 = 4a4129bdd，release.yml run 47849735352 已 dispa
 
 ## AC
 
-- [ ] origin/dist-plugin 指向 v0.32.0 的 artifact；Claude user-scope quay@quay == 0.32.0，且 claude plugin list 恰有 1 条 user 记录、0 条 project 记录。
-- [ ] Claude user install 15/15 技能；Codex user plugin 0.32.0 + 12/12 技能；agy plugin 12/12 技能 + agy mcp list quay enabled → stable dist 0.32.0。
-- [ ] 抽查 3 个消费项目：.codex/config.toml 无 [mcp_servers.quay]；无 project-scope quay pin。
-- [ ] node --experimental-strip-types plugin/scripts/host-doctor.ts --json → 三宿主 compatible，exit 0。
+- [x] origin/dist-plugin 指向 v0.32.0 的 artifact；Claude user-scope quay@quay == 0.32.0，且 claude plugin list 恰有 1 条 user 记录、0 条 project 记录。
+- [x] Claude user install 15/15 技能；Codex user plugin 0.32.0 + 12/12 技能；agy plugin 12/12 技能 + agy mcp list quay enabled → stable dist 0.32.0。
+- [x] 抽查 3 个消费项目：.codex/config.toml 无 [mcp_servers.quay]；无 project-scope quay pin。
+- [x] node --experimental-strip-types plugin/scripts/host-doctor.ts --json → 三宿主 compatible，exit 0。
 - [ ] release.yml run 47849735352 的 conclusion 为 success（或若失败，任务保持未完成并记录 CAUSE）。
-- [ ] 所有安装来源为 release artifact（0.32.0），不是 dev build。
+- [x] 所有安装来源为 release artifact（0.32.0），不是 dev build。
 
 ## DoD
 
 三宿主 user-space 安装统一到 v0.32.0；project-scope pin 与消费项目项目级 MCP 表清理完毕；host-doctor 三宿主 compatible；release workflow 成功。
+
+## Evidence (2026-12-07, v0.32.0)
+
+- Release: tag v0.32.0 = 4a4129bdd; develop bumped to 0.33.0; origin/dist-plugin = 877e851b, `.claude-plugin/plugin.json` version 0.32.0.
+- Claude: user-scope quay@quay = 0.32.0 (updated in place); `claude plugin list --json` has exactly 1 user record and 0 project records. 9 project records were removed with `claude plugin uninstall quay@quay --scope project`; the 3 remaining records pointed at project directories that no longer exist and were removed from `installed_plugins.json` after a timestamped backup.
+- Codex: user plugin quay@quay-local = 0.32.0, 12/12 skills; `codex mcp list` carries quay; the `--install-codex` readings show 12 `quay:*` prompt-input skills.
+- agy: plugin quay 0.32.0, 12 skills, 1 MCP server; `agy mcp list` shows quay stdio enabled → `/home/yale/.local/share/quay/quay.js` (0.32.0); `--install-agy` PASS.
+- Consumer codex configs: 11 files had their project-scoped `[mcp_servers.quay]` table removed (backups `config.toml.bak-20261207`); the quay dev repo keeps its vendored-dist dogfood table.
+- `node --experimental-strip-types plugin/scripts/host-doctor.ts --json` → verdict `compatible`, exit 0, from both `/data/home/yale/work/quay` and `/data/home/yale/work/falcon`.
+- Pending: release.yml run 47849735352 is still queued (created 2026-12-07T15:05:33Z). AC5 stays open until its conclusion is `success`.
 
 ## Touches
 
