@@ -8,7 +8,7 @@ allowed-tools: Bash, Read, Write
 
 ## Codex host mapping
 
-This skill also ships in the **Codex** plugin package (`plugin/codex-skills.json`). Codex has no
+This skill also ships in the **Codex** plugin package (`plugin/hosts.json` portableSkills). Codex has no
 Claude Code host layer, so the harness spellings used below map as follows — the Method itself is
 unchanged:
 

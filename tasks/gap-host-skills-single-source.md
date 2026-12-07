@@ -1,7 +1,7 @@
 ---
 id: gap-host-skills-single-source
 title: Codex 技能清单迁入 hosts.json 单一来源
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -36,6 +36,9 @@ Codex 的技能交付清单写在 plugin/codex-skills.json（include 12 + exclud
 ## DoD
 
 Codex 技能交付由 hosts.json 单一来源驱动；builder 与检查器无第二清单；测试绿。
+
+- 读数（scoped gate）：`bash scripts/test.sh --for-task gap-host-skills-single-source --allow-thin` ⇒ EXIT=0，`tests 32 / pass 31 / fail 0 / skipped 1`（唯一 skip = QUAY_E2E_CODEX_ARTIFACT_DIR 未提供，具名前置，非绿）。
+- 读数（anti-drift）：`anti-drift-touches-check.ts --task gap-host-skills-single-source --worktree <wt> --merge-target develop` ⇒ `ANTI-DRIFT OK: 12 actual file(s), all within declared Touches (13 glob(s))`，EXIT=0。
 
 ## Dark axis (ADR-007)
 

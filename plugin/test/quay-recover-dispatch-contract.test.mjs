@@ -374,10 +374,12 @@ test("AC4: scripts/agents-claude-drift-check.ts is green", () => {
   assert.equal(res.status, 0, `drift check must be green:\n${res.stdout}\n${res.stderr}`);
 });
 
-test("AC6 (source half): the Codex package manifest includes quay-recover-dispatch", () => {
-  const cfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin", "codex-skills.json"), "utf8"));
-  const include = cfg.include.map((e) => e.name);
-  assert.ok(include.includes("quay-recover-dispatch"), `plugin/codex-skills.json include[] must carry quay-recover-dispatch (got ${include.join(", ")})`);
-  const exclude = (cfg.exclude || []).map((e) => e.name);
+test("AC6 (source half): the Codex package's single declaration carries quay-recover-dispatch", () => {
+  // The Codex package include/exclude lists live in plugin/hosts.json (task gap-host-skills-single-source);
+  // plugin/codex-skills.json is gone.
+  const hosts = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin", "hosts.json"), "utf8"));
+  const include = (hosts.portableSkills || []).map((e) => e.packageName || e.name);
+  assert.ok(include.includes("quay-recover-dispatch"), `plugin/hosts.json portableSkills[] must carry quay-recover-dispatch (got ${include.join(", ")})`);
+  const exclude = Object.keys(hosts.hostOnlySkills || {});
   assert.equal(exclude.includes("quay-recover-dispatch"), false, "the skill must not be simultaneously excluded");
 });

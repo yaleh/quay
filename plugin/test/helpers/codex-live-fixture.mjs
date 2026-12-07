@@ -107,14 +107,14 @@ function mustCopy(src, dest, label) {
   fs.cpSync(src, dest, { recursive: true });
 }
 
-/** Assemble the publish-shaped artifact root (skills/ + .codex-plugin/ + codex-skills.json + the
- *  prebuilt dist) that `codex-plugin-package.ts build` consumes. Nothing is built here. */
+/** Assemble the publish-shaped artifact root (skills/ + .codex-plugin/ + hosts.json + the prebuilt
+ *  dist) that `codex-plugin-package.ts build` consumes. Nothing is built here. */
 export function assemblePrebuiltArtifact(repoRoot = REPO_ROOT, pluginDir = PLUGIN_DIR) {
   const artifact = makeTmpDir("codex-live-artifact-");
   mustCopy(path.join(pluginDir, "skills"), path.join(artifact, "skills"), "plugin/skills");
   mustCopy(path.join(repoRoot, ".codex-plugin", "plugin.json"), path.join(artifact, ".codex-plugin", "plugin.json"), ".codex-plugin/plugin.json");
   mustCopy(path.join(repoRoot, ".codex-plugin", ".mcp.json"), path.join(artifact, ".codex-plugin", ".mcp.json"), ".codex-plugin/.mcp.json");
-  mustCopy(path.join(pluginDir, "codex-skills.json"), path.join(artifact, "codex-skills.json"), "plugin/codex-skills.json");
+  mustCopy(path.join(pluginDir, "hosts.json"), path.join(artifact, "hosts.json"), "plugin/hosts.json");
   for (const rel of ARTIFACT_PARTS) {
     mustCopy(path.join(pluginDir, rel), path.join(artifact, rel), `plugin/${rel}`);
   }

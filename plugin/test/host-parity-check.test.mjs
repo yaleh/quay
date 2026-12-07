@@ -63,10 +63,11 @@ function makeRepo() {
   const root = tmp('host-parity-')
   const at = (...p) => path.join(root, ...p)
 
-  // The declaration under judgment — copied verbatim, never re-authored here.
+  // The declaration under judgment — copied verbatim, never re-authored here. There is exactly
+  // ONE: plugin/hosts.json carries both the portable and host-only (excluded) skill sets, so the
+  // old second source (plugin/codex-skills.json) is not part of this fixture at all.
   fs.mkdirSync(at('plugin'), { recursive: true })
   fs.copyFileSync(hostsJsonPath, at('plugin', 'hosts.json'))
-  fs.copyFileSync(path.join(pluginDir, 'codex-skills.json'), at('plugin', 'codex-skills.json'))
 
   // Canonical skill sources.
   for (const name of PORTABLE) writeFile(at('plugin', 'skills', name, 'SKILL.md'), skillBody(name))

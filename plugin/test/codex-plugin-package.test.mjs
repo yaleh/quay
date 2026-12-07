@@ -10,9 +10,11 @@
 //
 // Every assertion here is a real reading, not a re-implementation of the predicate:
 //   AC1  `codex-plugin-package.ts build` assembles a package root from an assembled artifact: its
-//        `skills/` is EXACTLY the `plugin/codex-skills.json` include set, `.codex-plugin/plugin.json`
-//        declares `"skills": "./skills/"`, and the codex-form `.mcp.json` is present at the package
-//        root AND in `.codex-plugin/` (command node / stable dist args[0] / no cwd).
+//        `skills/` is EXACTLY the `plugin/hosts.json` portable set (package names), and it is the
+//        ONE declaration — `plugin/codex-skills.json`, the second source this task deleted, must not
+//        come back. `.codex-plugin/plugin.json` declares `"skills": "./skills/"`, and the codex-form
+//        `.mcp.json` is present at the package root AND in `.codex-plugin/` (command node / stable
+//        dist args[0] / no cwd).
 //   AC2  installed into an ISOLATED CODEX_HOME, `codex debug prompt-input` renders
 //        `quay:execute`/`quay:loop-driver`/`quay:drivers`; delete one of them from the package root
 //        and BOTH readings flip — the offline `verify` exits 1 naming it, and the live prompt-input
@@ -56,15 +58,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_DIR = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(PLUGIN_DIR, "..");
 const TOOL = path.join(PLUGIN_DIR, "scripts", "codex-plugin-package.ts");
-const CONFIG = path.join(PLUGIN_DIR, "codex-skills.json");
+// ⛔ The ONE declaration. `plugin/codex-skills.json` was the second source and is gone (task
+// gap-host-skills-single-source); a test below pins that it cannot come back.
+const CONFIG = path.join(PLUGIN_DIR, "hosts.json");
 const PUBLISH = path.join(PLUGIN_DIR, "scripts", "publish-dist-branch.sh");
 const CI_WORKFLOW = path.join(REPO_ROOT, ".github", "workflows", "publish-plugin-dist.yml");
 const CODEX_MCP_SOURCE = path.join(REPO_ROOT, ".codex-plugin", ".mcp.json");
 const CODEX_MCP_SYNC = path.join(PLUGIN_DIR, "scripts", "codex-mcp-sync.sh");
 
-const config = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
-const INCLUDE = config.include.map((e) => e.name);
-const EXCLUDE = config.exclude.map((e) => e.name);
+const hosts = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
+// The Codex include set is DERIVED from the one declaration: portableSkills, named by the package
+// directory (the Codex package renames init -> quay-init). hostOnlySkills is the excluded set.
+const INCLUDE = hosts.portableSkills.map((e) => e.packageName || e.name);
+const EXCLUDE = Object.keys(hosts.hostOnlySkills);
 
 function runTool(args, env) {
   return spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", TOOL, ...args], {
@@ -75,8 +81,8 @@ function runTool(args, env) {
 }
 
 /** A synthetic ASSEMBLED ARTIFACT in the shape publish-dist-branch.sh produces: the FULL skills/
- *  tree (all 14 source skills, so the builder must SELECT from it, not copy it), the codex manifest
- *  at `.codex-plugin/plugin.json`, the plugin's own `codex-skills.json`, and a built vendor dist. */
+ *  tree (all 15 source skills, so the builder must SELECT from it, not copy it), the codex manifest
+ *  at `.codex-plugin/plugin.json`, the plugin's own `hosts.json`, and a built vendor dist. */
 function makeArtifact(tag, opts = {}) {
   const root = makeTmpDir(tag);
   const skillDirs = fs
@@ -96,7 +102,7 @@ function makeArtifact(tag, opts = {}) {
   fs.mkdirSync(path.join(root, ".codex-plugin"), { recursive: true });
   fs.copyFileSync(path.join(REPO_ROOT, ".codex-plugin", "plugin.json"), path.join(root, ".codex-plugin", "plugin.json"));
   fs.copyFileSync(CODEX_MCP_SOURCE, path.join(root, ".codex-plugin", ".mcp.json"));
-  fs.copyFileSync(CONFIG, path.join(root, "codex-skills.json"));
+  fs.copyFileSync(CONFIG, path.join(root, "hosts.json"));
   // the dist the stable-path sync installs from (core + native bundles, the provider manifest, and
   // the kernel anchor — the raw anchor is the dev-tree fallback codex-mcp-sync.sh also accepts)
   for (const rel of [
@@ -166,11 +172,42 @@ test("AC1: the built package root skills/ is EXACTLY the declared include set, w
   assert.equal(verify.status, 0, `verify must pass on a freshly built package:\n${verify.stdout}\n${verify.stderr}`);
 });
 
+// ── AC1/AC4: ONE declaration — plugin/hosts.json ────────────────────────────────────────────────
+
+test("AC1/AC4: hosts.json is the ONLY skill-list declaration, and the include count equals its portable count", () => {
+  // The second source was DELETED, not merely left unread — a resurrected copy is the drift this
+  // task exists to end.
+  assert.equal(
+    fs.existsSync(path.join(PLUGIN_DIR, "codex-skills.json")),
+    false,
+    "plugin/codex-skills.json must not come back — plugin/hosts.json is the single declaration",
+  );
+  // AC4: the builder's include set is the declaration's portable set, entry-for-entry.
+  assert.equal(INCLUDE.length, hosts.portableSkills.length, "the package include count must equal hosts.json portableSkills count");
+  // The declaration PARTITIONS the canonical tree: every plugin/skills directory is either portable
+  // or host-only. An undeclared new skill is a red here instead of a silent package omission.
+  const sourceSkills = fs
+    .readdirSync(path.join(PLUGIN_DIR, "skills"), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name);
+  const declared = new Set([...hosts.portableSkills.map((e) => e.name), ...Object.keys(hosts.hostOnlySkills)]);
+  assert.deepEqual(sourceSkills.filter((n) => !declared.has(n)), [], "every canonical skill must be declared portable or host-only in plugin/hosts.json");
+});
+
 test("AC1 negative control: an include whose source skill is absent from the artifact aborts, naming it", () => {
   const artifact = makeArtifact("codex-pkg-ac1-missing-", { dropSkill: "execute" });
   const { res } = buildPackage(artifact, "codex-pkg-ac1-missing-out-");
   assert.equal(res.status, 1, `a package missing a declared skill must not be built:\n${res.stdout}`);
   assert.match(res.stderr, /include execute: .*absent from the artifact/);
+});
+
+test("AC1 negative control: an --out directory inside the artifact aborts (the artifact is an input)", () => {
+  const artifact = makeArtifact("codex-pkg-ac1-outside-");
+  // The fourth bad input AC2 names: writing the package into the artifact would mutate an input
+  // and make the artifact's own skills/ ambiguous with the package's.
+  const res = runTool(["build", "--artifact", artifact, "--out", path.join(artifact, "package"), "--codex-mcp", CODEX_MCP_SOURCE]);
+  assert.equal(res.status, 1, `an --out inside --artifact must not build:\n${res.stdout}\n${res.stderr}`);
+  assert.match(res.stderr, /--out must NOT be inside --artifact/);
 });
 
 test("AC1 negative control: an include with no description: frontmatter aborts (codex hides such a skill)", () => {
@@ -193,25 +230,25 @@ test("AC1: the offline verify takes the value false — a package missing one sk
 // ── AC6: the exclusion set carries its reasons and cannot be quietly re-included ─────────────────
 
 test("AC6: cold-start/manager/routines are excluded WITH reasons, absent from the package, and re-including one reds with its reason", () => {
-  assert.deepEqual(EXCLUDE.sort(), ["cold-start", "manager", "routines"]);
-  for (const entry of config.exclude) {
-    assert.ok(entry.reason.trim().length >= 20, `${entry.name} carries no substantive exclusion reason`);
+  assert.deepEqual([...EXCLUDE].sort(), ["cold-start", "manager", "routines"]);
+  for (const [name, reason] of Object.entries(hosts.hostOnlySkills)) {
+    assert.ok(reason.trim().length >= 20, `${name} carries no substantive exclusion reason`);
   }
   const artifact = makeArtifact("codex-pkg-ac6-");
   const { res, out } = buildPackage(artifact, "codex-pkg-ac6-out-");
   assert.equal(res.status, 0, res.stderr);
   for (const ex of EXCLUDE) assert.equal(fs.existsSync(path.join(out, "skills", ex)), false, `${ex} must not ship`);
 
-  // A declaration that adds `manager` to include while its exclusion (with reason) still stands is a
-  // contradiction — the builder must red and PRINT the reason, not silently comply.
-  const mutant = path.join(makeTmpDir("codex-pkg-ac6-config-"), "codex-skills.json");
+  // A declaration that adds `manager` to portableSkills while its host-only exclusion (with reason)
+  // still stands is a contradiction — the builder must red and PRINT the reason, not silently comply.
+  const mutant = path.join(makeTmpDir("codex-pkg-ac6-config-"), "hosts.json");
   const mutated = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
-  mutated.include.push({ name: "manager" });
+  mutated.portableSkills.push({ name: "manager" });
   fs.writeFileSync(mutant, JSON.stringify(mutated, null, 2));
   const res2 = runTool(["build", "--artifact", artifact, "--out", path.join(makeTmpDir("codex-pkg-ac6-out2-"), "p"), "--config", mutant, "--codex-mcp", CODEX_MCP_SOURCE]);
   assert.equal(res2.status, 1, `re-including an excluded skill must red:\n${res2.stdout}`);
   assert.match(res2.stderr, /manager is BOTH included and excluded/);
-  const reason = config.exclude.find((e) => e.name === "manager").reason;
+  const reason = hosts.hostOnlySkills.manager;
   assert.ok(res2.stderr.includes(reason), "the red must carry the exclusion reason");
 });
 
@@ -235,11 +272,10 @@ test("AC1 (prebuilt artifact): the published artifact carries every declared inc
     `QUAY_E2E_CODEX_ARTIFACT_DIR is not an assembled publish artifact (missing skills/ or .codex-plugin/): ${artifact}`,
   );
   // The declaration names source directories; the shipped tree must actually carry them.
-  for (const entry of config.include) {
-    const source = entry.source || entry.name;
+  for (const entry of hosts.portableSkills) {
     assert.ok(
-      fs.existsSync(path.join(artifact, "skills", source, "SKILL.md")),
-      `declared include ${entry.name} has no source skill at skills/${source}/SKILL.md in the real artifact`,
+      fs.existsSync(path.join(artifact, "skills", entry.name, "SKILL.md")),
+      `declared portable skill ${entry.name} has no source skill at skills/${entry.name}/SKILL.md in the real artifact`,
     );
   }
   // The artifact's OWN `skills/` stays the FULL Claude Code set — the Codex include set is a

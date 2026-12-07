@@ -123,29 +123,38 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
 }
 
 // ── 3. Codex declares exactly the portable set (package is built from this list) ─────────────────
+// The Codex package's include/exclude lists are NOT a separate file: they are this declaration's
+// portableSkills / hostOnlySkills (task gap-host-skills-single-source deleted the second source,
+// plugin/codex-skills.json). This check keeps that single declaration honest and falsifiable: the
+// canonical plugin/skills tree must be FULLY partitioned into portable + host-only, the package
+// names must be unique, and hosts.codex.skills must name a package root the builder can write.
 {
-  const declPath = path.join(ROOT, 'plugin', 'codex-skills.json')
-  const decl = readJson<any>(declPath)
-  if (!decl) {
-    push('codex.skillsDeclaration', 'not-evaluated', `cannot read ${rel(declPath)} (expected to move into plugin/hosts.json at P2)`)
-  } else {
-    const declared = new Set<string>((decl.include || []).map((x: any) => String(x.name)))
-    const want = new Set(portable.map(pkgName))
-    const missing = [...want].filter((n) => !declared.has(n)).sort()
-    const extra = [...declared].filter((n) => !want.has(n)).sort()
-    ok('codex.skillsDeclaration', missing.length === 0 && extra.length === 0,
-      `codex-skills.json include=${declared.size}, hosts.json portable=${want.size}; missing=${JSON.stringify(missing)}; extra=${JSON.stringify(extra)}`)
-    const noReason = (decl.exclude || []).filter((x: any) => !x.reason || String(x.reason).trim().length < 8)
-    ok('codex.exclusionsCarryReason', noReason.length === 0,
-      noReason.length === 0 ? `${(decl.exclude || []).length} exclusions, each with a reason` : `exclusions without a substantive reason: ${noReason.map((x: any) => x.name).join(', ')}`)
-  }
+  const codexSkills: any = hosts.codex?.skills || {}
+  const declaredPkgNames = portable.map(pkgName)
+  const dupes = [...new Set(declaredPkgNames.filter((n, i) => declaredPkgNames.indexOf(n) !== i))]
+  const sourceDirs = dirNames(path.join(ROOT, 'plugin', 'skills'))
+  const undeclared = sourceDirs.filter((n) => !portable.some((p) => p.name === n) && hostOnly[n] === undefined)
+  const contractOk = codexSkills.set === 'portable' && typeof codexSkills.packageRoot === 'string' && codexSkills.packageRoot.trim() !== ''
+  ok('codex.skillsDeclaration', contractOk && dupes.length === 0 && undeclared.length === 0,
+    `hosts.json hosts.codex.skills set=${JSON.stringify(codexSkills.set ?? null)} packageRoot=${JSON.stringify(codexSkills.packageRoot ?? null)}; ` +
+      `include=${declaredPkgNames.length} portable package names; canonical plugin/skills partition ${sourceDirs.length - undeclared.length}/${sourceDirs.length}` +
+      (dupes.length > 0 ? `; duplicate package names: ${dupes.join(', ')}` : '') +
+      (undeclared.length > 0 ? `; undeclared canonical skills: ${undeclared.join(', ')}` : ''))
+
+  const noReason = Object.entries(hostOnly).filter(([, reason]) => !reason || String(reason).trim().length < 8)
+  ok('codex.exclusionsCarryReason', noReason.length === 0,
+    noReason.length === 0
+      ? `${Object.keys(hostOnly).length} host-only exclusions, each with a reason`
+      : `exclusions without a substantive reason: ${noReason.map(([n]) => n).join(', ')}`)
+
   const pkgManifest = path.join(ROOT, '.codex-plugin', 'plugin.json')
   const pkgMcp = path.join(ROOT, '.codex-plugin', '.mcp.json')
   ok('codex.packageFiles', exists(pkgManifest) && exists(pkgMcp),
     `manifest=${exists(pkgManifest)}, .mcp.json=${exists(pkgMcp)}`)
   const manifest = readJson<any>(pkgManifest)
-  ok('codex.packageSkillsField', manifest?.skills === './skills/',
-    `.codex-plugin/plugin.json skills=${JSON.stringify(manifest?.skills ?? null)} (must be "./skills/")`)
+  const expectedSkillsRef = `./${codexSkills.packageRoot}/`
+  ok('codex.packageSkillsField', manifest?.skills === expectedSkillsRef,
+    `.codex-plugin/plugin.json skills=${JSON.stringify(manifest?.skills ?? null)} (must be ${JSON.stringify(expectedSkillsRef)} — hosts.codex.skills.packageRoot)`)
 }
 
 // ── 4. agy package carries every portable skill ─────────────────────────────────────────────────
