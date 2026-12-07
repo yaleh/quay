@@ -46,5 +46,6 @@ extract
 
 ## Touches
 - `plugin/scripts/goal-driver.ts`
+- `plugin/scripts/driver-runtime.ts`
 - `packages/quay/src/core/goal-request.ts`
 - `tasks/gap-routine-semantic-dedup-scan-goal-ledger-row-appenders.md`
