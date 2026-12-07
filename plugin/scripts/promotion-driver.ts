@@ -714,12 +714,18 @@ export function advanceStructuralBlock(
 export { advanceRetryCap, markNeedsHuman, RETRY_CAP_DEFAULT } from "./driver-filters.ts";
 export type { RetryState } from "./driver-filters.ts";
 
-/** 把一条 round 记录追加写入文件（pure append，⛔ 不截断不覆盖）。 */
-export function appendRoundRecord(file: string, record: ReturnType<typeof computeRoundRecord>): string {
+/** 把一条 JSON 记录追加写入文件（pure append，一行一 JSON，⛔ 不截断不覆盖）。round 台账与
+ *  outcome 台账共用【这一份】实现—— ⛔ 不各写一遍（semantic-dedup-scan finding
+ *  promotion-append-record-pair：两个 4 行 mkdirSync + appendFileSync + `return file` 的逐字副本）。 */
+export function appendJsonlRecord<T>(file: string, record: T): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf8");
   return file;
 }
+
+/** 把一条 round 记录追加写入文件（pure append，⛔ 不截断不覆盖）。类型钉住的具名别名，
+ *  ⛔ 不重写实现（上方唯一实现）。 */
+export const appendRoundRecord: (file: string, record: ReturnType<typeof computeRoundRecord>) => string = appendJsonlRecord;
 
 // ── AC134：outcome 台账（判定/晋升/修复各一条，outer 可消费） ─────────────────────────────────────
 
@@ -815,12 +821,9 @@ export function computeOutcomeRecords(opts: {
   return out;
 }
 
-/** 把一条 outcome 记录追加写入文件（pure append，一行一 JSON，⛔ 不截断不覆盖）。 */
-export function appendOutcomeRecord(file: string, record: PromotionOutcomeRecord): string {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf8");
-  return file;
-}
+/** 把一条 outcome 记录追加写入文件（pure append，一行一 JSON，⛔ 不截断不覆盖）。类型钉住的具名
+ *  别名，⛔ 不重写实现（上方 appendJsonlRecord 唯一实现）。 */
+export const appendOutcomeRecord: (file: string, record: PromotionOutcomeRecord) => string = appendJsonlRecord;
 
 /** 解析 --interval。缺省 = drivers.yml 的 interval_ms（root 缺省时回退 INTERVAL_MS_DEFAULT 常量）；
  *  非负有限数才合法。 */

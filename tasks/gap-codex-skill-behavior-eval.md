@@ -1,7 +1,7 @@
 ---
 id: gap-codex-skill-behavior-eval
 title: Codex 技能行为评估：重发恢复 / gate 拒绝分诊 / 真实资源限制三场景 live eval（QUAY_TEST_LIVE_CODEX=1）
-status: todo
+status: ready
 labels:
   - gap
   - codex
