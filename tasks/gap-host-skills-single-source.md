@@ -1,7 +1,7 @@
 ---
 id: gap-host-skills-single-source
 title: Codex 技能清单迁入 hosts.json 单一来源
-status: ready
+status: done
 labels:
   - gap
 parent: null

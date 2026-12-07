@@ -49,3 +49,11 @@ execute 正文不超过 24000 B，历史内容在 reference 中可查，canonica
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本任务只把 markdown 历史叙事移入 skills/execute/references/ 并调整 sync-vendor 的镜像范围，无 TS 包源码改动、无模块/依赖边变化，L_D/L_G 无本任务可归因的数值读数。
+
+## Blocker
+
+**2026-12-07T10:02:41.689Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+- run_id：wk-prod-anchor
+- session_id：055f8d58-fce4-4728-b050-8f4e019c964a

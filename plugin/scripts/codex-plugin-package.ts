@@ -17,7 +17,7 @@
 // This tool closes both halves:
 //   build    assemble a Codex PACKAGE ROOT from an assembled artifact: `.codex-plugin/plugin.json`
 //            (`"skills": "./skills/"`), the codex-form `.mcp.json` (package root + `.codex-plugin/`),
-//            and `skills/<include>/` EXACTLY as `plugin/codex-skills.json` declares. The dead
+//            and `skills/<include>/` EXACTLY as `plugin/hosts.json` declares. The dead
 //            `.codex-plugin/skills/` directory is never produced.
 //   verify   offline structural judgment of a package root (include set exact, excluded absent,
 //            mcp form, plugin.json shape) — the value can be false, and it names every failure.
@@ -27,9 +27,10 @@
 //            and the skill names `codex debug prompt-input` actually renders.
 //
 // ── THE SKILL LIST IS DATA, NOT CODE ────────────────────────────────────────────────────────────
-// `plugin/codex-skills.json` is the single declaration (include + exclude-with-reasons). This module
-// and the tests both read it; there is no second copy. An excluded skill that appears in the built
-// package reds; an include entry whose reason-carrying exclusion it contradicts reds too.
+// `plugin/hosts.json` is the single declaration (portableSkills = include, hostOnlySkills =
+// exclude-with-reasons). This module and the tests both read it; there is no second copy. An
+// excluded skill that appears in the built package reds; an include entry whose reason-carrying
+// exclusion it contradicts reds too.
 //
 // ── THREE-VALUED, NEVER BOOLEAN (硬规则 3b) ──────────────────────────────────────────────────────
 // Every judgment here returns a LIST of failures (empty = pass). A reading that cannot be taken —
@@ -39,10 +40,10 @@
 //
 // Usage:
 //   node --experimental-strip-types plugin/scripts/codex-plugin-package.ts build \
-//        --artifact <assembled artifact root> --out <dir> [--config <codex-skills.json>] \
+//        --artifact <assembled artifact root> --out <dir> [--config <hosts.json>] \
 //        [--codex-mcp <codex .mcp.json>] [--json]
 //   node --experimental-strip-types plugin/scripts/codex-plugin-package.ts verify \
-//        --package <package root> [--config <codex-skills.json>] [--json]
+//        --package <package root> [--config <hosts.json>] [--json]
 //   node --experimental-strip-types plugin/scripts/codex-plugin-package.ts install \
 //        --package <package root> --dist-root <artifact root> [--codex-home <dir>] \
 //        [--marketplace <name>] [--config <file>] [--mcp-sync <codex-mcp-sync.sh>] [--json]
@@ -65,7 +66,14 @@ const DEFAULT_MARKETPLACE = "quay-local";
 const STABLE_DIST_PREFIX = "~/.local/share/quay/";
 const SKILLS_HEADING = "### Available skills";
 
-// ── the declaration (`plugin/codex-skills.json`) ─────────────────────────────────────────────────
+// ── the declaration (`plugin/hosts.json`) ────────────────────────────────────────────────────────
+//
+// The Codex package's include/exclude lists are NOT a separate file: they are the SAME
+// `portableSkills` / `hostOnlySkills` declarations that drive every other host (task
+// gap-host-skills-single-source). `portableSkills[].name` is the source directory under
+// plugin/skills/, `packageName` (when present) is the directory name inside the package (the
+// Codex package renames init -> quay-init); `hostOnlySkills` keys are the skills deliberately not
+// carried, each with the reason it is host-only.
 
 export interface SkillEntry {
   /** directory name inside the package's root `skills/` (and the name codex renders after `quay:`) */
@@ -103,74 +111,72 @@ export function loadSkillsConfig(configPath: string): CodexSkillsConfig {
   try {
     raw = fs.readFileSync(configPath, "utf8");
   } catch (err: any) {
-    throw new NotEvaluated("codex-skills-config-unreadable", `${configPath} unreadable: ${err.message}`);
+    throw new NotEvaluated("hosts-json-unreadable", `${configPath} unreadable: ${err.message}`);
   }
   let parsed: any;
   try {
     parsed = JSON.parse(raw);
   } catch (err: any) {
-    throw new NotEvaluated("codex-skills-config-unparsable", `${configPath} is not JSON: ${err.message}`);
+    throw new NotEvaluated("hosts-json-unparsable", `${configPath} is not JSON: ${err.message}`);
   }
-  if (!Array.isArray(parsed.include) || parsed.include.length === 0) {
-    throw new NotEvaluated("codex-skills-config-no-include", `${configPath}: include must be a non-empty array`);
+  if (!Array.isArray(parsed.portableSkills) || parsed.portableSkills.length === 0) {
+    throw new NotEvaluated("hosts-json-no-portable-skills", `${configPath}: portableSkills must be a non-empty array (it IS the Codex include set)`);
   }
-  const include: SkillEntry[] = parsed.include.map((entry: any, i: number) => {
+  const include: SkillEntry[] = parsed.portableSkills.map((entry: any, i: number) => {
     if (!entry || typeof entry.name !== "string" || entry.name.trim() === "") {
-      throw new NotEvaluated("codex-skills-config-bad-include", `${configPath}: include[${i}] has no string name`);
+      throw new NotEvaluated("hosts-json-bad-portable-skill", `${configPath}: portableSkills[${i}] has no string name`);
     }
-    if (entry.source !== undefined && (typeof entry.source !== "string" || entry.source.trim() === "")) {
-      throw new NotEvaluated("codex-skills-config-bad-include", `${configPath}: include[${i}] (${entry.name}) has a non-string source`);
+    if (entry.packageName !== undefined && (typeof entry.packageName !== "string" || entry.packageName.trim() === "")) {
+      throw new NotEvaluated("hosts-json-bad-portable-skill", `${configPath}: portableSkills[${i}] (${entry.name}) has a non-string packageName`);
     }
-    return { name: entry.name, source: entry.source || entry.name };
+    return { name: entry.packageName || entry.name, source: entry.name };
   });
   const names = include.map((e) => e.name);
-  const dupe = names.find((n, i) => names.indexOf(n) !== i);
-  if (dupe) throw new NotEvaluated("codex-skills-config-duplicate-include", `${configPath}: ${dupe} is included twice`);
-  if (!Array.isArray(parsed.exclude)) {
-    throw new NotEvaluated("codex-skills-config-no-exclude", `${configPath}: exclude must be an array (it is what carries the reasons)`);
+  const sources = include.map((e) => e.source);
+  const dupe = names.find((n, i) => names.indexOf(n) !== i) || sources.find((s, i) => sources.indexOf(s) !== i);
+  if (dupe) throw new NotEvaluated("hosts-json-duplicate-portable-skill", `${configPath}: ${dupe} is declared twice (package name or source directory)`);
+  if (parsed.hostOnlySkills === null || typeof parsed.hostOnlySkills !== "object" || Array.isArray(parsed.hostOnlySkills)) {
+    throw new NotEvaluated("hosts-json-no-host-only-skills", `${configPath}: hostOnlySkills must be an object (it is what carries the exclusion reasons)`);
   }
-  const exclude: SkillExclusion[] = parsed.exclude.map((entry: any, i: number) => {
-    if (!entry || typeof entry.name !== "string" || entry.name.trim() === "") {
-      throw new NotEvaluated("codex-skills-config-bad-exclude", `${configPath}: exclude[${i}] has no string name`);
-    }
-    if (typeof entry.reason !== "string" || entry.reason.trim().length < 20) {
+  const exclude: SkillExclusion[] = Object.entries(parsed.hostOnlySkills).map(([name, reason]: [string, any]) => {
+    if (typeof reason !== "string" || reason.trim().length < 20) {
       throw new NotEvaluated(
-        "codex-skills-config-exclude-without-reason",
-        `${configPath}: exclude ${entry.name} carries no substantive reason — an exclusion without one is indistinguishable from an oversight`,
+        "hosts-json-host-only-without-reason",
+        `${configPath}: hostOnlySkills.${name} carries no substantive reason — an exclusion without one is indistinguishable from an oversight`,
       );
     }
-    return { name: entry.name, reason: entry.reason };
+    return { name, reason };
   });
   for (const ex of exclude) {
-    if (names.includes(ex.name)) {
+    if (names.includes(ex.name) || sources.includes(ex.name)) {
       throw new NotEvaluated(
-        "codex-skills-config-contradiction",
+        "hosts-json-contradiction",
         `${configPath}: ${ex.name} is BOTH included and excluded (reason on file: ${ex.reason})`,
       );
     }
   }
-  const rootSkills = parsed.packageRootSkills;
+  const rootSkills = parsed.hosts?.codex?.skills?.packageRoot;
   if (typeof rootSkills !== "string" || rootSkills.trim() === "") {
-    throw new NotEvaluated("codex-skills-config-no-root-skills", `${configPath}: packageRootSkills must be a non-empty string`);
+    throw new NotEvaluated("hosts-json-no-codex-package-root", `${configPath}: hosts.codex.skills.packageRoot must be a non-empty string`);
   }
-  const codexMcpSource = parsed.codexMcpSource;
+  const codexMcpSource = parsed.hosts?.codex?.mcp?.packageMcp;
   if (typeof codexMcpSource !== "string" || codexMcpSource.trim() === "") {
-    throw new NotEvaluated("codex-skills-config-no-mcp-source", `${configPath}: codexMcpSource must be a non-empty string`);
+    throw new NotEvaluated("hosts-json-no-codex-mcp-source", `${configPath}: hosts.codex.mcp.packageMcp must be a non-empty string`);
   }
   return { packageRootSkills: rootSkills, codexMcpSource, include, exclude, configPath };
 }
 
 /**
  * Resolve the declaration: an explicit path wins; otherwise the ARTIFACT's own copy (the artifact
- * root IS the plugin tree, so `plugin/codex-skills.json` ships at its root), otherwise the source
- * repo's. Absent everywhere ⇒ NOT-EVALUATED (never an empty include set).
+ * root IS the plugin tree, so `plugin/hosts.json` ships at its root), otherwise the source repo's.
+ * Absent everywhere ⇒ NOT-EVALUATED (never an empty include set).
  */
 export function resolveConfigPath(explicit: string | undefined, artifactRoot?: string, repoRootDir?: string): string {
   if (explicit) return path.resolve(explicit);
   const candidates: string[] = [];
-  if (artifactRoot) candidates.push(path.join(artifactRoot, "codex-skills.json"));
-  if (repoRootDir) candidates.push(path.join(repoRootDir, "plugin", "codex-skills.json"));
-  candidates.push(path.join(SCRIPT_DIR, "..", "codex-skills.json"));
+  if (artifactRoot) candidates.push(path.join(artifactRoot, "hosts.json"));
+  if (repoRootDir) candidates.push(path.join(repoRootDir, "plugin", "hosts.json"));
+  candidates.push(path.join(SCRIPT_DIR, "..", "hosts.json"));
   for (const c of candidates) {
     try {
       if (fs.statSync(c).isFile()) return c;
@@ -179,8 +185,8 @@ export function resolveConfigPath(explicit: string | undefined, artifactRoot?: s
     }
   }
   throw new NotEvaluated(
-    "codex-skills-config-missing",
-    `no plugin/codex-skills.json found (looked at: ${candidates.join(", ")})`,
+    "hosts-json-missing",
+    `no plugin/hosts.json found (looked at: ${candidates.join(", ")})`,
   );
 }
 
@@ -771,7 +777,7 @@ const USAGE = `Usage:
   codex-plugin-package.ts --help
 
 build    assemble a Codex PACKAGE ROOT from an assembled plugin artifact (package-root skills/ =
-         the include set in plugin/codex-skills.json; codex-form .mcp.json at the root and in
+         the include set in plugin/hosts.json (portableSkills); codex-form .mcp.json at the root and in
          .codex-plugin/; NEVER .codex-plugin/skills/).
 verify   offline structural judgment of a built package root. Exit 1 lists every failure.
 install  materialise the package into a local Codex marketplace, sync the stable dist, run

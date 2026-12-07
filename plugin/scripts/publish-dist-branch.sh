@@ -267,7 +267,7 @@ echo "[publish-dist-branch] rewriting staged invokers (docs/.sh/quay-init) to re
 #    `.codex-plugin/skills/` — a skill placed only there does not appear in `codex debug
 #    prompt-input`. That directory was therefore a DEAD surface that froze every Codex install at a
 #    4-skill generation while the Claude Code channel moved on. The Codex package (its own root
-#    `skills/` = the curated portable set declared ONCE in plugin/codex-skills.json, its own
+#    `skills/` = the curated portable set declared ONCE in plugin/hosts.json (portableSkills), its own
 #    codex-form `.mcp.json`, and its own `.codex-plugin/plugin.json`) is now assembled as a
 #    STANDALONE package root by `plugin/scripts/codex-plugin-package.ts build` and installed by
 #    `plugin/scripts/codex-plugin-install.sh` — both only when `--install-codex` is given (see the
