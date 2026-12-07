@@ -594,8 +594,25 @@
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). The new .sh has no experiments/** mirror."
       },
       "structural": "plugin/scripts/publish-dist-branch.sh 102 -> 104 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-07 (gap-host-verification-parity — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6567,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6579,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+12) — a deliberate, one-off cost this task pays, and it is TWICE its footprint for a structural reason worth naming: the function lives in plugin/scripts/gate-script-lib.sh, a file that is ALREADY on this axis (its gate_read_yaml_field runs an embedded python3), so every one of its code lines is charged; and experiments/quay-perpetual-stream/scripts/gate-script-lib.sh is a RELATIVE SYMLINK to it that the census lists as its own member, so each added line is charged twice. The alternative — a new plugin/scripts/*lib.sh solely to escape the charge — buys nothing on this axis (a file with no interpreter is free anyway) and costs a seventh copy of 「which declaration names the portable set」. What was added: hosts_declared_portable_skills(), the ONE shell reader of plugin/hosts.json's portableSkills that BOTH host self-checks now call (agy-stage1-selfcheck.sh previously carried its own sed slice; codex-stage1-selfcheck.sh carries no skill list at all), which is what makes the DoD's 「selfcheck 与 probe 无第二份清单」 checkable instead of asserted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+12 = 2 x +6 plugin/scripts/gate-script-lib.sh 95 -> 101 code lines. Measured with the checker's OWN primitives (countCodeLines) on `git show develop:plugin/scripts/gate-script-lib.sh` (95, embedded [python3]) vs the worktree copy (101, embedded [python3]); the second copy is the experiments/quay-perpetual-stream/scripts/gate-script-lib.sh symlink, which the census's `files[]` lists with the same 101. Residual = 0 BY CONSTRUCTION: every other .sh this task touches is NON-embedded (plugin/scripts/agy-stage1-selfcheck.sh, plugin/scripts/codex-stage1-selfcheck.sh and the new plugin/scripts/checker-mutation-cases/host-parity-check.sh all read embedded=[] in --json, and the mutation-cases/ directory is excluded from the census as a fixture corpus).",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/gate-script-lib.sh 95 -> 101 code lines (embedded [python3]), counted twice via its experiments/quay-perpetual-stream/scripts/ symlink; per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6567,
+  "embeddedInterpreterLines": 6579,
   "duplicateCopies": 0
 }
