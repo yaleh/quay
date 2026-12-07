@@ -22,7 +22,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs as baseParseArgs, helpExit } from './gate-script-base.ts'
-import { codeOnlyText } from './source-text-lib.ts'
+import { hostNameBranchLines } from './checker-lib.ts'
 
 const USAGE = [
   'host-parity-check — READ-ONLY repo parity checker for the Claude Code / Codex / agy hosts',
@@ -204,7 +204,11 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
       : `${oversized.length} portable skill(s) exceed agy's ${limit} B loader limit: ${oversized.map((o) => `${o.name}(${o.bytes})`).join(', ')}`)
 }
 
-// ── 7. no agy/antigravity branch in Core (positional, comments masked) ───────────────────────────
+// ── 7. no agy/antigravity BRANCH in Core (positional: code + host-literal branch shapes) ─────────
+// ⛔ Not a bare token scan. `quay init` legitimately NAMES the host in the install instructions it
+// prints (user-facing strings), and a bare `\b(agy|antigravity)\b` over comments-masked-only text
+// reports those strings as a branch — a checker judging the wrong positions (硬规则 2/3b). The
+// shared predicate in checker-lib judges code positions plus branch SHAPES on the host literal.
 {
   const roots = ['packages/quay/src', 'packages/quay-native/src']
   const hits: string[] = []
@@ -217,17 +221,13 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
       else if (/\.(ts|tsx|js|mjs|cjs)$/.test(e.name)) {
         const src = readText(p)
         if (src === null) continue
-        const masked = codeOnlyText(src)
-        const lines = masked.split(/\r?\n/)
-        lines.forEach((line, i) => {
-          if (/\b(agy|antigravity)\b/i.test(line)) hits.push(`${rel(p)}:${i + 1}`)
-        })
+        for (const line of hostNameBranchLines(src, ['agy', 'antigravity'])) hits.push(`${rel(p)}:${line}`)
       }
     }
   }
   for (const r of roots) walk(path.join(ROOT, r))
   ok('core.noAgyBranch', hits.length === 0,
-    hits.length === 0 ? '0 code-position agy/antigravity hits in Core' : `code-position agy/antigravity hits: ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ` (+${hits.length - 8} more)` : ''}`)
+    hits.length === 0 ? '0 agy/antigravity branch hits in Core (code positions + host-literal branch shapes)' : `agy/antigravity branch hits: ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ` (+${hits.length - 8} more)` : ''}`)
 }
 
 // ── 8. docs + per-host verify entry points ─────────────────────────────────────────────────────

@@ -663,6 +663,10 @@ test("DoD — 下一个 anchor 启动时把上一个 anchor 的 unrecorded-exit 
   );
   assert.match(fs.readFileSync(logFile, "utf8"), /NO exit record \(pid is gone, exitKind was never written\)/, "日志具名说明「无痕」");
   // 而且它没有把这条读数折成「干净退出」：新记录是它自己的 alive。
+  // ⚠️ 顺序是「先读上一条 + 写日志，再写自己的 alive」——所以日志行出现**不等于**新记录已落盘。
+  // 直接紧读会与那次写盘赛跑（2026-12-07 的 fan-in 套件在负载下撞上过这条假红）。这里等那次写完成，
+  // 断言的强度不变：记录若**永不**被覆盖，waitFor 仍以超时失败。
+  await waitFor(() => readExitFile(root).pid === secondChild.pid, 20_000, "the new anchor's own alive record");
   assert.equal(readExitFile(root).pid, secondChild.pid, "新 anchor 覆盖 alive 记录（⛔ 不是删掉证据后什么都不写）");
 });
 

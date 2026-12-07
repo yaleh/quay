@@ -184,7 +184,13 @@ test('A3 the agy MCP declaration names the SAME server as plugin/.mcp.json (one 
   );
 });
 
-test('A4 Quay Core carries no agy / Antigravity branch (the Provider ABI stays host-agnostic)', async () => {  const { codeOnlyText } = await import(path.join(pluginDir, 'scripts', 'source-text-lib.ts'));
+test('A4 Quay Core carries no agy / Antigravity branch (the Provider ABI stays host-agnostic)', async () => {
+  // Judge BRANCH positions, not every occurrence of the token: `quay init` legitimately names the
+  // host in the user-facing install instructions it prints, and a bare token scan over
+  // comments-masked-only text reports those strings as a branch (the wrong position — 硬规则 2/3b).
+  // The shared predicate covers code positions PLUS branch shapes on the host literal
+  // (`=== "agy"`, `["agy"]`, `from "./agy…"`), which masking strings alone would hide.
+  const { hostNameBranchLines } = await import(path.join(pluginDir, 'scripts', 'checker-lib.ts'));
   const hits = [];
   const walk = (dir) => {
     let entries;
@@ -199,9 +205,10 @@ test('A4 Quay Core carries no agy / Antigravity branch (the Provider ABI stays h
         if (e.name !== 'node_modules' && e.name !== '.git') walk(p);
         continue;
       }
-      if (!/\.(ts|js|mjs|cjs)$/.test(e.name)) continue;
-      const code = codeOnlyText(fs.readFileSync(p, 'utf8'));
-      if (/\b(agy|antigravity)\b/i.test(code)) hits.push(path.relative(repoRoot, p));
+      if (!/\.(ts|tsx|js|mjs|cjs)$/.test(e.name)) continue;
+      for (const line of hostNameBranchLines(fs.readFileSync(p, 'utf8'), ['agy', 'antigravity'])) {
+        hits.push(`${path.relative(repoRoot, p)}:${line}`);
+      }
     }
   };
   walk(path.join(repoRoot, 'packages', 'quay', 'src'));
