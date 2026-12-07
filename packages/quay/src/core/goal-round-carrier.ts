@@ -53,6 +53,48 @@ export function readRoundLogTail(file: string, maxBytes: number): { lines: strin
   return { lines, bytes: len };
 }
 
+/** A parsed round record line, split into the parts this module's readers need. `null` = the line is
+ *  not a record at all (blank / unparseable / not an object) — ⛔ not "a record with no fact".
+ *
+ *  WHY ONE PARSER: two readers here ask questions about the SAME lines — `readGoalNextHistory`
+ *  ("which rounds carry a projection?") and `goalNextNotEvaluatedProvenance` ("how many rounds in a
+ *  row has it been missing?"). Parsing the line twice under two slightly different predicates is the
+ *  drift class that would let them disagree about whether a given round counts (hard rule 5b). */
+interface ParsedRoundRecord {
+  rec: Record<string, unknown>;
+  /** The `goal-next` fact, or `null` when this round carries none (e.g. truncated by a stop request). */
+  fact: Record<string, unknown> | null;
+  /** The fact's `value`, when the fact carries an object. */
+  value: Record<string, unknown> | null;
+}
+
+function parseRoundRecordLine(line: string): ParsedRoundRecord | null {
+  if (line.trim() === "") return null;
+  let rec: unknown;
+  try {
+    rec = JSON.parse(line);
+  } catch {
+    return null; // an unparseable line is not a reading
+  }
+  if (rec === null || typeof rec !== "object" || Array.isArray(rec)) return null;
+  const recObj = rec as Record<string, unknown>;
+  const facts = Array.isArray(recObj.facts) ? (recObj.facts as unknown[]) : [];
+  const fact = facts.find(
+    (f): f is Record<string, unknown> => f !== null && typeof f === "object" && (f as Record<string, unknown>).name === "goal-next",
+  ) ?? null;
+  const rawValue: unknown = fact?.value;
+  const value = rawValue !== null && rawValue !== undefined && typeof rawValue === "object" && !Array.isArray(rawValue)
+    ? (rawValue as Record<string, unknown>)
+    : null;
+  return { rec: recObj, fact, value };
+}
+
+/** Is this `goal-next` fact a READABLE projection? ⛔ `evaluated:true` WITHOUT a rows array is not
+ *  one — the projection surface treats that shape as NOT-EVALUATED too. */
+function isReadableProjection(value: Record<string, unknown> | null): value is Record<string, unknown> & { rows: unknown[] } {
+  return value !== null && value.evaluated === true && Array.isArray(value.rows);
+}
+
 /** The `goal-next` rows of the newest `maxRounds` rounds that carry a READABLE projection.
  *
  *  Returns oldest → newest (so `history[history.length - 1]` is the round before this one).
@@ -78,21 +120,62 @@ export function readGoalNextHistory(
   }
   const out: GoalNextHistoryRound[] = [];
   for (let i = tail.lines.length - 1; i >= 0 && out.length < maxRounds; i--) {
-    const line = tail.lines[i];
-    if (line.trim() === "") continue;
-    let rec: Record<string, unknown>;
-    try {
-      rec = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue; // an unparseable line is not a reading
-    }
-    if (rec === null || typeof rec !== "object") continue;
-    const facts = Array.isArray(rec.facts) ? (rec.facts as Array<Record<string, unknown>>) : [];
-    const fact = facts.find((f) => f !== null && typeof f === "object" && f.name === "goal-next");
-    if (!fact) continue;
-    const value = fact.value as Record<string, unknown> | undefined;
-    if (!value || value.evaluated !== true || !Array.isArray(value.rows)) continue;
-    out.push({ round: rec.round, rows: value.rows as Array<Record<string, unknown>> });
+    const parsed = parseRoundRecordLine(tail.lines[i]);
+    if (parsed === null || parsed.fact === null || !isReadableProjection(parsed.value)) continue;
+    out.push({ round: parsed.rec.round, rows: parsed.value.rows as Array<Record<string, unknown>> });
   }
   return out.reverse();
+}
+
+/** Provenance of a NOT-EVALUATED projection reading: WHICH round record answered the read, WHEN it
+ *  was written, and for how many rounds in a row the projection has been missing.
+ *
+ *  WHY THIS IS A DEFECT AND NOT A MISSING FEATURE (hard rule 4c, task
+ *  gap-goal-next-not-evaluated-self-describing): the age is already ON the record —
+ *  `computeRoundRecord` writes `ts` on every round — and the caller holds the whole record when it
+ *  decides "not evaluated". Dropping `ts` on the way to the read surface makes "it just went red"
+ *  and "it has been frozen for half a day" print the SAME shape (hard rule 3b).
+ *
+ *  · `lines` / `servedIndex` are the SAME tail read the caller already performed (⛔ no second tail
+ *    walker); `servedIndex` is the index of the record that served the reading.
+ *  · `ageMs` is `now − Date.parse(rec.ts)`, clamped at 0. A record with NO parseable `ts` reports
+ *    `ts: null` AND `ageMs: null` — ⛔ never `0`/`now`, which would forge "just happened" out of
+ *    "not measured".
+ *  · `consecutiveNotEvaluated` counts RECORDS backwards from (and including) the served one: a round
+ *    that carries a `goal-next` fact which is not a readable projection counts; a round with NO
+ *    `goal-next` fact (truncated / stopped) neither counts nor breaks (the SAME filter as
+ *    `readGoalNextHistory`); the first readable projection stops the count. ⛔ Counted by RECORD, not
+ *    by `round` number: round numbers restart when the driver restarts (the production carrier has
+ *    `5, 4` followed by `30, 29`), so a numeric walk would read a fake break where the log is
+ *    continuous. */
+export interface GoalNextNotEvaluatedProvenance {
+  servedFrom: { round: unknown; ts: string | null; ageMs: number | null };
+  consecutiveNotEvaluated: number;
+}
+
+export function goalNextNotEvaluatedProvenance(
+  lines: string[],
+  servedIndex: number,
+  now: number = Date.now(),
+): GoalNextNotEvaluatedProvenance | null {
+  if (!Number.isInteger(servedIndex) || servedIndex < 0 || servedIndex >= lines.length) return null;
+  const served = parseRoundRecordLine(lines[servedIndex]);
+  if (served === null || served.fact === null) return null;
+  const rawTs = served.rec.ts;
+  const ts = typeof rawTs === "string" && Number.isFinite(Date.parse(rawTs)) ? rawTs : null;
+  let consecutiveNotEvaluated = 0;
+  for (let i = servedIndex; i >= 0; i--) {
+    const parsed = parseRoundRecordLine(lines[i]);
+    if (parsed === null || parsed.fact === null) continue; // no goal-next fact ⇒ neither counts nor breaks
+    if (isReadableProjection(parsed.value)) break; // the last round that DID produce the projection
+    consecutiveNotEvaluated++;
+  }
+  return {
+    servedFrom: {
+      round: served.rec.round,
+      ts,
+      ageMs: ts === null ? null : Math.max(0, now - Date.parse(ts)),
+    },
+    consecutiveNotEvaluated,
+  };
 }

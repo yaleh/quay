@@ -2,10 +2,10 @@
 // goal-round-carrier.test.mjs — the ONE reader of the goal driver's round log
 // (tasks/gap-goal-next-unchanged-rounds-escalation, AC-943).
 //
-// WHAT IS UNDER TEST: `readGoalNextHistory` / `readRoundLogTail` in
-// `packages/quay/src/core/goal-round-carrier.ts`. Two consumers read the same file — the goal-driver
-// (which feeds the projection's `history`) and the Core CLI — so the properties below are the
-// contract both depend on:
+// WHAT IS UNDER TEST: `readGoalNextHistory` / `readRoundLogTail` /
+// `goalNextNotEvaluatedProvenance` in `packages/quay/src/core/goal-round-carrier.ts`. Two consumers
+// read the same file — the goal-driver (which feeds the projection's `history`) and the Core CLI — so
+// the properties below are the contract both depend on:
 //   · a BOUNDED tail read that drops a half-line at the window edge (a truncated record must never be
 //     parsed as a record);
 //   · rounds with no readable `goal-next` fact are FILTERED OUT (a stop request legitimately leaves
@@ -43,8 +43,9 @@ test.after(() => {
 const row = (ac = "AC-001") => ({ goal: "GOAL-001", ac, gapState: "world-gated", rank: "world-gated", owner: "world", action: { kind: "wait", reason: "x" } });
 
 /** One round record, in the envelope `computeRoundRecord` writes. `rows === null` ⇒ the round ran but
- *  produced NO `goal-next` fact (e.g. it was truncated by a stop request). */
-function roundRecord(round, rows, { evaluated = true } = {}) {
+ *  produced NO `goal-next` fact (e.g. it was truncated by a stop request). `ts: null` ⇒ a record with
+ *  NO timestamp at all (the caller cannot claim an age for it). */
+function roundRecord(round, rows, { evaluated = true, ts = "2026-11-07T00:00:00.000Z" } = {}) {
   const facts = rows === null
     ? [{ name: "goal-ring", value: { goalCount: 1 }, state: "verified", reason: "fixture" }]
     : [{
@@ -53,7 +54,9 @@ function roundRecord(round, rows, { evaluated = true } = {}) {
         state: evaluated ? "verified" : "not-evaluated",
         reason: "fixture",
       }];
-  return { round, run_id: "test-run", ts: "2026-11-07T00:00:00.000Z", facts };
+  const rec = { round, run_id: "test-run", facts };
+  if (ts !== null) rec.ts = ts;
+  return rec;
 }
 
 function writeCarrier(dir, records) {
@@ -134,15 +137,17 @@ test("AC5/4c: the tail read drops a HALF LINE at the window edge (a truncated re
 // helper could go green while the CLI still printed only the cause code. `--round-log` points the
 // reader at a fixture carrier and `--root` at a scratch dir, so ⛔ no goal store, no provider.
 
-/** Run `quay goal next` against a fixture carrier; returns its exit status + merged stderr/stdout. */
-function goalNext(dir, records) {
+/** Run `quay goal next` against a fixture carrier; returns its exit status + merged stderr/stdout.
+ *  `extraArgs` lets a caller ask for `--json` (the streams are also kept apart, because the JSON
+ *  reading and the human reading live on DIFFERENT streams — stdout vs stderr). */
+function goalNext(dir, records, extraArgs = []) {
   const file = writeCarrier(dir, records);
   const r = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", path.join(REPO, "packages/quay/bin/quay.ts"), "goal", "next", "--root", dir, "--round-log", file],
+    ["--experimental-strip-types", path.join(REPO, "packages/quay/bin/quay.ts"), "goal", "next", "--root", dir, "--round-log", file, ...extraArgs],
     { encoding: "utf8", timeout: 60_000 },
   );
-  return { status: r.status, out: `${r.stderr ?? ""}${r.stdout ?? ""}` };
+  return { status: r.status, out: `${r.stderr ?? ""}${r.stdout ?? ""}`, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
 /** A round whose store `list` failed: `goal-ring` holds the real message, `goal-next` only the code —
@@ -188,4 +193,82 @@ test("AC negative control: a round with NO goal-ring fact still reports the caus
   assert.equal(status, 3);
   assert.match(out, /goal-list-unreadable/);
   assert.doesNotMatch(out, /goal-ring/, "nothing to carry ⇒ say nothing about the ring");
+});
+
+// ── the NOT-EVALUATED reading must say WHICH round and HOW OLD ────────────────────────────────────
+//    (task gap-goal-next-not-evaluated-self-describing, GOAL-914/AC-953)
+//
+// THE DEFECT: `goal next` printed `{evaluated:false, cause:<the projection cause code>, reason:"round
+// 5 ..."}` — a round NUMBER and nothing else. "It just went red" and "it has been frozen for half a
+// day" were the SAME shape (hard rule 3b), even though `ts` sits on the very record the reader already
+// holds (hard rule 4c: the quantity exists at the source and was dropped before reaching the read
+// surface).
+// These arms drive the REAL CLI (the surface the task names), reusing this file's `goalNext` helper
+// and `roundRecord` fixture — ⛔ no second fixture generator (hard rule 5b).
+
+test("AC1/AC-953: a NOT-EVALUATED reading carries servedFrom{round,ts,ageMs} + consecutiveNotEvaluated (exit 3 kept)", () => {
+  const ts = new Date(Date.now() - 3600e3).toISOString();
+  const { status, stdout } = goalNext(tmpDir("self-describing"), [roundRecord(5, [row()], { evaluated: false, ts })], ["--json"]);
+  assert.equal(status, 3, `NOT-EVALUATED stays its own exit code (got ${status}: ${stdout.slice(0, 300)})`);
+  const j = JSON.parse(stdout);
+  assert.equal(j.evaluated, false);
+  assert.equal(typeof j.cause, "string", "the pre-existing cause key keeps a value — servedFrom is ADDED, not substituted");
+  assert.equal(j.servedFrom.round, 5, "servedFrom names the round that answered");
+  assert.equal(j.servedFrom.ts, ts, "…and its timestamp VERBATIM (no reformatting)");
+  assert.ok(
+    typeof j.servedFrom.ageMs === "number" && j.servedFrom.ageMs >= 3600e3 - 5000 && j.servedFrom.ageMs <= 3600e3 + 60_000,
+    `ageMs measures this record's age (~1h), got ${j.servedFrom.ageMs}`,
+  );
+  assert.equal(j.consecutiveNotEvaluated, 1);
+});
+
+test("AC2: consecutiveNotEvaluated counts RECORDS backwards, stops at the first evaluated round, and a NO-fact round neither counts nor breaks", () => {
+  const now = Date.now();
+  const iso = (ago) => new Date(now - ago).toISOString();
+  const ne = (round, ago) => roundRecord(round, [row()], { evaluated: false, ts: iso(ago) });
+  const { status, stdout } = goalNext(tmpDir("streak"), [
+    ne(2, 9000e3),
+    roundRecord(3, [row()], { ts: iso(7200e3) }), // the last round that DID produce the projection ⇒ stop here
+    ne(4, 5400e3),
+    ne(5, 3600e3),
+    roundRecord(99, null, { ts: iso(2700e3) }), // truncated by a stop request: NO goal-next fact at all
+    ne(6, 1800e3),
+  ], ["--json"]);
+  assert.equal(status, 3);
+  const j = JSON.parse(stdout);
+  assert.equal(j.servedFrom.round, 6, "the newest not-evaluated record serves the reading");
+  assert.equal(
+    j.consecutiveNotEvaluated,
+    3,
+    "counts records 6, 5, 4 then stops at round 3 — a naive 'every non-evaluated record' count gives 4, a count by round NUMBER gives 1",
+  );
+  assert.ok(
+    typeof j.servedFrom.ageMs === "number" && j.servedFrom.ageMs >= 1800e3 && j.servedFrom.ageMs < 2400e3,
+    `ageMs measures the frozen projection (~30min), got ${j.servedFrom.ageMs}`,
+  );
+});
+
+test("AC3 negative control: a served record with NO usable ts reports ts/ageMs null — never a fabricated 0/now (exit 3 kept)", () => {
+  const { status, stdout } = goalNext(tmpDir("no-ts"), [roundRecord(9, [row()], { evaluated: false, ts: null })], ["--json"]);
+  assert.equal(status, 3);
+  const j = JSON.parse(stdout);
+  assert.equal(j.servedFrom.round, 9, "the record is still named");
+  assert.equal(j.servedFrom.ts, null, "no parseable ts ⇒ null (⛔ NOT a fabricated now)");
+  assert.equal(j.servedFrom.ageMs, null, "no age can be measured ⇒ null (⛔ NOT 0, which would read as 'just happened')");
+});
+
+test("AC3b mirror: when NO record served the reading, servedFrom and consecutiveNotEvaluated are null (not 0/now)", () => {
+  const { status, stdout } = goalNext(tmpDir("no-record"), [roundRecord(1, null)], ["--json"]);
+  assert.equal(status, 3);
+  const j = JSON.parse(stdout);
+  assert.equal(j.servedFrom, null, "no carrier record ⇒ nothing to name (⛔ never an invented provenance)");
+  assert.equal(j.consecutiveNotEvaluated, null, "an unmeasured streak is NOT the number 0 (hard rule 3b)");
+});
+
+test("AC6: the human (non-JSON) path names WHEN it was served and HOW MANY rounds in a row on stderr", () => {
+  const ts = new Date(Date.now() - 3600e3).toISOString();
+  const { status, stderr } = goalNext(tmpDir("human"), [roundRecord(5, [row()], { evaluated: false, ts })]);
+  assert.equal(status, 3);
+  assert.ok(stderr.includes(ts), `the human reading names WHEN the projection was served — got: ${stderr.slice(0, 300)}`);
+  assert.match(stderr, /consecutive not-evaluated rounds: 1/, `…and how many rounds in a row it has been missing — got: ${stderr.slice(0, 300)}`);
 });
