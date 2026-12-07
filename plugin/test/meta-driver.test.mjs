@@ -1654,6 +1654,44 @@ test('collectSyncHealth: take-develop-refused 必须单独计数（⛔ 不入桶
   }
 });
 
+// gap-meta-doc-develop-sync-semantic-take-develop-failed：终局解除「拒绝」外还有另一终止态——
+// `git reset --hard develop` 抛错（`…-take-develop-failed`）。写侧早就在落这条事件，但读侧无分支 ⇒
+// 它既不入桶、又会被其后的双向同步汇总事件盖掉 lastEvent ⇒ 与「无冲突、一切正常」同形（硬规则 3b）。
+// 生产实测 35 次 conflict 仅 1 次 resolved，其余结局里这一态此前完全不可见。
+test('collectSyncHealth: take-develop-failed 必须单独计数（⛔ 与「无冲突」同形）', () => {
+  const mk = (name, rows) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `meta-driver-tdf-${name}-`));
+    fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.quay', 'doc-develop-sync.jsonl'),
+      rows.map((x) => JSON.stringify(x)).join('\n') + '\n');
+    return dir;
+  };
+  const dirs = [];
+  try {
+    const dConflictOnly = mk('conflict-only', [
+      { ts: '2026-12-07T03:09:21Z', event: 'doc-develop-sync-semantic-conflict' },
+    ]);
+    const dFailed = mk('failed', [
+      { ts: '2026-12-07T03:09:21Z', event: 'doc-develop-sync-semantic-conflict' },
+      { ts: '2026-12-07T03:09:22Z', event: 'doc-develop-sync-semantic-take-develop-failed', phase: 'reset' },
+      // 汇总事件在其后 ⇒ lastEvent 读不到失败态（正是必须单独计数的原因）。
+      { ts: '2026-12-07T03:09:23Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'false' },
+    ]);
+    dirs.push(dConflictOnly, dFailed);
+    const without = collectSyncHealth(dConflictOnly);
+    const withFailed = collectSyncHealth(dFailed);
+    assert.equal(without.semanticTakeDevelopFailed, 0, '仅冲突、无硬重置失败 ⇒ 0（⛔ 恒 1 的计数器不是测量）');
+    assert.equal(withFailed.semanticTakeDevelopFailed, 1, '硬重置失败必须入桶');
+    assert.equal(withFailed.semanticConflict, 1, '冲突计数不受影响');
+    // 取假的前提：失败态的 lastEvent 会被汇总事件占据 ⇒ 单靠 lastEvent 观测不到它。
+    assert.equal(withFailed.lastEvent, 'doc-develop-sync-bidirectional');
+    // 两个载体在聚合面上必须可区分（失败被看见，而不是折叠成「只有冲突」）。
+    assert.notDeepEqual(withFailed, without, '带失败事件的载体必须与仅冲突的载体可区分');
+  } finally {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 // gap-meta-synchealth-doc-to-develop-outcome-invisible — doc→develop 的【结局】必须三态可读：
 // 拒绝态藏在 bidirectional 事件的字段里，而 lastEvent 只取事件名 ⇒ 阻塞与健康同形 ⇒ 摘要不变 ⇒
 // 语义半永不被唤醒（2026-10-31 冻结 30+ 分钟全程静默）。⛔ 不用布尔：布尔的 false 会把

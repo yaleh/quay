@@ -2040,6 +2040,12 @@ export interface SyncHealth {
    *  `…-take-develop-refused` 事件上，而它后面还跟着一条双向同步汇总事件 ⇒ `lastEvent` 也读不到，
    *  于是新状态在聚合读数里**既不入桶也不当最后事件** ⇒ 与「一切正常」同形（硬规则 3b）。 */
   semanticTakeDevelopRefused: number;
+  /** ⚠️ 2026-12-07 补（gap-meta-doc-develop-sync-semantic-take-develop-failed）：终局解的**另一个
+   *  终止态——硬重置失败**（`git reset --hard develop` 抛错 ⇒ `…-take-develop-failed`）。
+   *  写侧早就落这条事件（driver-filters.ts `takeDevelopDiscardingDoc`），但读侧无分支 ⇒ 它既不入桶、
+   *  又常被其后的双向同步汇总事件盖掉 `lastEvent` ⇒ **与「无冲突、一切正常」同形**（硬规则 3b）。
+   *  生产实测：35 次 conflict 只有 1 次 resolved，其余结局里这一态此前完全不可见。 */
+  semanticTakeDevelopFailed: number;
   /** ⚠️ 2026-11-06 补（gap-meta-synchealth-doc-to-develop-outcome-invisible）：doc→develop 的
    *  **最近结局**，三态（⛔ 不用布尔——布尔的 false 会把「拒绝」与「读不懂」压成同一个值，硬规则 3b/6）：
    *    - `"ok"`      — 窗口内最后一条 `doc-develop-sync-bidirectional` 的 `docToDevelop` 为真；
@@ -2060,6 +2066,7 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     window, ffSynced: 0, notFf: 0, notFfBenign: 0, notFfBehind: 0, ffError: 0,
     semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0,
     semanticTakeDevelopRefused: 0,
+    semanticTakeDevelopFailed: 0,
     // 缺省即「未评估」：载体不存在 / 读不出 / 窗口内无该事件时都落在这里（⛔ 不填 "ok"——
     // 把「没读到」当成「同步健康」正是本任务要消灭的那种同形，硬规则 3b）。
     lastDocToDevelop: "unknown",
@@ -2092,6 +2099,7 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     else if (e === "doc-develop-sync-semantic-align-failed") h.semanticAlignFailed++;
     else if (e === "doc-develop-sync-semantic-ff-failed") h.semanticFfFailed++;
     else if (e === "doc-develop-sync-semantic-take-develop-refused") h.semanticTakeDevelopRefused++;
+    else if (e === "doc-develop-sync-semantic-take-develop-failed") h.semanticTakeDevelopFailed++;
     else if (e === "doc-develop-sync-bidirectional") {
       // doc→develop 的三态派生：写侧落 `String(docToDevelop)`（"true"/"false"），旧/手工事件可能是
       // 原生布尔 ⇒ 两种形态都认；**其余任何值（缺键/数字/其它串）一律 "unknown"**，⛔ 不猜。
