@@ -2,7 +2,7 @@
 id: gap-meta-discardedtouchedpaths
 title: author↔develop take-develop 的可弃性判定被 git C-quote 击穿：goals/ 非 ASCII 路径读成非
   doc ⇒ 同步永久拒绝
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
