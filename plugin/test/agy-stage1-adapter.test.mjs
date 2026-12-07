@@ -651,3 +651,21 @@ test('E8 the published artifact is asserted to carry the agy package and hosts.j
   assert.ok(publishCode.includes('hosts.json'), 'the publisher must assert the artifact carries hosts.json');
   assert.ok(publishCode.includes('--install-agy'), 'the publisher must expose the artifact-install entry');
 });
+
+test('E9 an UNAUTHENTICATED client is reported as NOT-EVALUATED, not as a package failure (exit 3)', () => {
+  // AC5's other half: a live reading the client cannot produce is missing evidence, never a verdict
+  // about the package. Everything before the session passes here; the session itself is unauth.
+  const fake = fakeAgy(tmp('agy-fake-'), { installSkills: true, authenticate: false });
+  const home = tmp('agy-home-');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  const r = spawnSync('bash', [selfcheck], {
+    encoding: 'utf8',
+    timeout: 180_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 3, `an unauthenticated client must be NOT-EVALUATED (exit 3), got ${r.status}:\n${r.stdout}`);
+  assert.match(r.stdout, /not authenticated/);
+  assert.match(r.stdout, /RESULT: NOT-EVALUATED/);
+  assert.doesNotMatch(r.stdout, /left no tool schemas/, 'an auth failure must not be reported as a broken package');
+});
