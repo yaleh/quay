@@ -4488,8 +4488,9 @@ export function deriveGoalRoundWatchdogMs(input: {
 }
 
 /** 本轮 gate 集合（与 `runGoalRound` 的 pass 1 + pass 1b **同一个枚举口径**，供派生看门狗读）。
- *  ⛔ 不在这里另造一套 population：active GOAL 名下的 AC 来自 `inScopeAcsOf`（runGoalRound 用的同一个），
- *  常设复验域来自 `standingReverifyAcs`（pass 1b 用的同一个），pre-merge 排除来自
+ *  ⛔ 不在这里另造一套 population：pass 1 是「active GOAL 名下的**全部** AC」（`runGoalRound` 的筛选
+ *  条件逐字相同——⛔ 不是 `inScopeAcsOf`：那个还会把 draft/superseded/retired 排除掉，而 pass 1 照样会
+ *  gate 它们，用它会**低估**派生界），pass 1b 是 `standingReverifyAcs`（同一个函数），pre-merge 排除来自
  *  `preMergePhaseExcludedAcIds`（pass 1 用的同一个）。 */
 export function goalRoundCriteriaOf(
   root: string,
@@ -4498,21 +4499,20 @@ export function goalRoundCriteriaOf(
 ): Array<Record<string, unknown>> {
   const activeGoalIds = activeGoalIdsOf(records);
   const preMerge = preMergePhaseExcludedAcIds(records, branchExists);
+  const standingIds = new Set(standingReverifyAcs(records, activeGoalIds).map((r) => String(r.id ?? "")));
   const out: Array<Record<string, unknown>> = [];
   const seen = new Set<string>();
-  for (const gid of activeGoalIds) {
-    for (const ac of inScopeAcsOf(records, gid)) {
-      const id = String(ac.id ?? "");
-      if (preMerge.has(id) || seen.has(id)) continue;
-      seen.add(id);
-      out.push(ac);
-    }
-  }
-  for (const ac of standingReverifyAcs(records, activeGoalIds)) {
-    const id = String(ac.id ?? "");
-    if (preMerge.has(id) || seen.has(id)) continue;
+  for (const r of records) {
+    const id = String(r.id ?? "");
+    if (!id.startsWith("AC-")) continue;
+    // pass 1：active GOAL 名下的 AC（任何状态），减去本轮不评估的 post-merge AC。
+    const inPass1 = activeGoalIds.has(String(r.goal ?? "")) && !preMerge.has(id);
+    // pass 1b：常设复验域（`standingReverifyAcs` 已经保证「GOAL 非 active」，与本组不重叠）。
+    const inPass1b = standingIds.has(id);
+    if (!inPass1 && !inPass1b) continue;
+    if (seen.has(id)) continue;
     seen.add(id);
-    out.push(ac);
+    out.push(r);
   }
   return out;
 }
