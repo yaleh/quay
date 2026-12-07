@@ -123,3 +123,11 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 - AGENTS.md
 - plugin/.codex/AGENTS.md
 - plugin/skills/init/SKILL.md
+
+## Blocker
+
+**2026-12-07T11:00:54.381Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 新 anchor 覆盖 alive 记录（⛔ 不是删掉证据后什么都不写）
+- run_id：wk-prod-anchor
+- session_id：bb959b09-fd76-4ed4-b905-1bf369ed1bdb
