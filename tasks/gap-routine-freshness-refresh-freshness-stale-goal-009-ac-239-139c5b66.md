@@ -47,4 +47,5 @@ re-run upgrade-face from this host (host-b-ssh probe rc=0) on host B with --veri
 
 ## Touches
 - `plugin/freshness-producers.json`
+- `plugin/scripts/verify-deliver-coldstart.sh`
 - `tasks/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-139c5b66.md`
