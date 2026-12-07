@@ -773,3 +773,84 @@ $ git show develop:VERSION → 0.32.0 ; git tag -l 'v0.32*' / git ls-remote --ta
 
 ⛔ 本轮没有推 tag、没有 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`，
 也没有写 develop（只把 develop 合入 worktree）。
+
+### 2026-12-07T08:36Z 续做轮（第 9 次派发）—— AC4/5/6 重取为绿；AC1/2/3 阻断面与上一轮逐字相同
+
+本轮 worktree 无未合并路径：`git merge --no-edit develop` 把 develop `6c9a640de` 合入（合并提交
+`6f0c6c8b9`），`git rev-list --count HEAD..develop` = 0。`scripts/test.sh` 报 `PREBUILT_DIST_STALE`
+（setup 从主检出拷贝的 vendor dist 落后于合并后的 `.ts`）⇒ 按指示重建
+（`packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` +
+`plugin/scripts/sync-vendor.sh --sync-dist`；两条 build 均
+`scopeMode=systemd-scope / memoryMaxBytes=4294967296 / oomKill=0 / childExitCode=0`），再取读数
+（第 10 次独立重取，不是沿用）：
+
+```text
+(1) 真树  node --experimental-strip-types plugin/scripts/workflow-dispatch-home-check.ts --root .
+    PASS: ok: 4 workflow file(s) read; `workflow_dispatch` — all declared in .github/workflows/ci.yml,
+          .github/workflows/driver-restart-integration.yml, .github/workflows/publish-plugin-dist.yml,
+          .github/workflows/release.yml                                              EXIT=0
+(2) fixture 注入 .github/workflows/new-gate.yml（on: 下 workflow_dispatch:）
+    CAUSE=dispatch-home-outside-set — 1 workflow file(s) declare `workflow_dispatch` outside the
+          closed set of default-branch homes: new-gate.yml. …                          EXIT=1
+(3) 移除 new-gate.yml → PASS: ok: 1 workflow file(s) read; … ci.yml                     EXIT=0
+(4) root 无 .github/workflows/ → CAUSE=no-workflow-files …（NOT-EVALUATED）             EXIT=3
+(4b) 负控制：集合外 push-only 文件（不声明 workflow_dispatch）→ PASS                    EXIT=0
+(5) grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+    1052:  # @static-object .github/workflows/ …
+    1053:  run_checker "workflow-dispatch-home-check" node --no-warnings --experimental-strip-types …
+(6) bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+    summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+(7) bash scripts/test.sh --for-task gap-ac270-… --allow-thin
+    ✔ 9/9 (plugin/test/workflow-dispatch-home-check.test.mjs)  ℹ pass 9 / ℹ fail 0     SCOPED_EXIT=0
+(8) anti-drift-touches-check.ts --task <id> --worktree <wt> --merge-target develop
+    ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (8 glob(s))            EXIT=0
+(9) AC6 兄弟任务：grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md
+    51:- Master: `50d8c96b6` retired `.github/workflows/build-integration.yml` …；
+    grep -n '46a52d9d' →（无命中）；status: done
+```
+
+⇒ AC4/AC5/AC6 在本轮合并后的树上**仍为绿**。
+
+**AC1/AC2/AC3 本轮读数（逐字，2026-12-07T08:35Z–08:36Z，`git fetch origin --tags` 之后）**
+
+```text
+$ git ls-remote origin refs/heads/master → 50d8c96b65f50e5566e520d29bede737328aabb2  refs/heads/master
+$ git rev-parse master → 50d8c96b65f50e5566e520d29bede737328aabb2 ; git tag --points-at master →（空）
+$ git rev-list master --not --tags | wc -l → 4
+$ node packages/quay/bin/quay.js goal gate AC-270 --dry-run
+  "verdict": "fail" … CAUSE=master-moved-to-a-non-tag-commit — master is at 50d8c96b6,
+  which is neither the pre-first-ff fossil 9316b797d nor any tag …                     REAL_EXIT=1
+$ git show develop:VERSION → 0.32.0 ; git tag -l 'v0.32*' / git ls-remote --tags origin 'v0.32*' →（空）
+$ git merge-base --is-ancestor 50d8c96b6 develop → exit 1（master tip 尚未进入 develop）
+$ gh run list --workflow release.yml --limit 5
+  v0.31.1 success 41411120760 2026-11-02T08:10:35Z   ← 最近一次成功，之后无 release run
+  无 status=in_progress/queued 的记录（⛔ 远程没有在飞的发布）
+```
+
+⇒ 与 07:05Z / 07:15Z / 07:33Z / 07:58Z / 08:22Z / 08:27Z 六轮**逐字相同**：AC1/AC2 取假、
+AC3 无可判对象，三条保持未勾选。本轮新增的一条直接量：**远程没有在飞的 Release run**（上一次是
+2026-11-02 的 v0.31.1），⇒ 阻塞不是「等一个已经在跑的东西」。
+
+**本轮的动作判断与上一轮一致：未重新停放，也未把 AC1-3 标 `（待外部）`。**
+
+- 未重新停放：依据 2026-12-07T06:51Z 人裁定（`af58edd3e` 删除 `**PARKED**` 行，逐字写明「人明确要求
+  把本任务放回派发池」）。⛔ 本 worker 不撤销该裁定。
+- 未标 `（待外部）`：`fan-in-ac-completion-gate.ts` 的 `pass-external` 会直接放行 done 翻转，而本任务
+  DoD 逐字写着「⛔ 只加检查不恢复取值域不算」；执行者不得单方面放宽定义。
+
+**仍未变的解除路径（全部写 develop 或推远端，不在 worker 契约内）**：
+
+```text
+① git merge origin/master        # add/add 冲突 .github/workflows/driver-restart-integration.yml ⇒ 取 develop 侧 --job-scope 版
+② bash plugin/scripts/release-cut.sh 0.32.0 --dry-run   # 08:22Z 实测已 PASS：files 323/323 · shLines 8177/8177
+③ bash plugin/scripts/release-cut.sh 0.32.0
+④ node --experimental-strip-types plugin/scripts/ci-runs-collect.ts --workflow release.yml --branch v0.32.0
+⑤ git fetch origin master:master
+⑥ 重取 AC1/AC2/AC3 并勾选 ⇒ 本分支随 fan-in 落地
+```
+
+⇒ 这是第 9 次派发、第 7 轮逐字相同的读数。本任务自带的 worker 契约（「除 driver 的收尾合并外不碰
+develop」）使 AC1/2/3 在 worker 角色内**结构性不可达**；再派发只会再产出一份同样的只读读数。
+
+⛔ 本轮没有推 tag、没有 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`，
+也没有写 develop（只把 develop 合入 worktree）。
