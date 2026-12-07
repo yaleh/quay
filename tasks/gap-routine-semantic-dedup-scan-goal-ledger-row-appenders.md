@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-goal-ledger-row-appenders
 title: "semantic-dedup-scan: 230-char bodies are byte-identical after whitespace
   normalization (mkdirSync + appendFileSync(JSON+newline) + named-error return),
   differing only in the row ty"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
