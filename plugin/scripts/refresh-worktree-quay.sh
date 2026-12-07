@@ -206,7 +206,7 @@ if [ -d "${worktree}/.quay" ]; then
   while IFS= read -r _rel; do
     [ -n "${_rel}" ] || continue
     _snapshot_policy_matches "${_rel}" prune && _stale+=("${worktree}/${_rel}")
-  done < <(git -C "${worktree}" ls-files --others --ignored --exclude-standard -- .quay/ "${_snapshot_prune_pathspec_excludes[@]}" 2>/dev/null)
+  done < <(git -C "${worktree}" -c core.quotepath=false ls-files --others --ignored --exclude-standard -- .quay/ "${_snapshot_prune_pathspec_excludes[@]}" 2>/dev/null)
   if [ "${#_stale[@]}" -gt 0 ]; then
     pruned="${#_stale[@]}"
     printf '%s\0' "${_stale[@]}" | xargs -0 -r rm -rf --
@@ -241,7 +241,7 @@ while IFS= read -r rel; do
   fi
   mkdir -p "${worktree}/$(dirname "${rel}")"
   cp "${_cp_args[@]}" "${root}/${rel}" "${worktree}/${rel}" && copied=$((copied + 1)) || true
-done < <(git -C "${root}" ls-files --others --ignored --exclude-standard -- .quay/ "${_snapshot_pathspec_excludes[@]}" 2>/dev/null)
+done < <(git -C "${root}" -c core.quotepath=false ls-files --others --ignored --exclude-standard -- .quay/ "${_snapshot_pathspec_excludes[@]}" 2>/dev/null)
 
 echo "refresh-worktree-quay: copied ${copied} file(s) (${skipped} excluded by snapshot policy, ${pruned} stale pruned) from ${root}/.quay into ${worktree}/.quay" >&2
 

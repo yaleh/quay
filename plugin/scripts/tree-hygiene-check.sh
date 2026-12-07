@@ -37,7 +37,9 @@ ROOT="$(cd "$HERE/../.." && pwd -P)"
 cd "$ROOT" || { echo "ERROR: cannot cd to repo root ($ROOT)" >&2; exit 1; }
 
 # Scratch patterns the loop's proxies/tools are known to leave; extend as new ones appear.
-scratch=$(git status --porcelain 2>/dev/null \
+# ⚠️ -c core.quotepath=false: the path cell is pattern-matched; a C-quoted non-ASCII scratch name
+# would never match its suffix pattern and the file would go unreported.
+scratch=$(git -c core.quotepath=false status --porcelain 2>/dev/null \
   | awk '/^\?\?/ {print $2}' \
   | grep -iE '\.(bak|orig|tmp|swp|swo|rej)$|\.l-[a-z]-backup$|[-.]backup$|~$|(^|/)\.mutation-backup(/|$)' \
   || true)
@@ -48,7 +50,7 @@ scratch=$(git status --porcelain 2>/dev/null \
 # months (16 charters + 19 audit files backlogged, swept once by hand) before this check existed.
 # WARN only, never blocks: a fresh milestone's OWN evidence is legitimately untracked until its own
 # Land step commits it — the pipeline's Land phase is the mechanical backstop for this.
-evidence_untracked=$(git status --porcelain 2>/dev/null \
+evidence_untracked=$(git -c core.quotepath=false status --porcelain 2>/dev/null \
   | awk '/^\?\?/ {print $2}' \
   | grep -E '(^|/)charters/M[0-9]+-[^/]+\.md$|(^|/)milestones/M[0-9]+/(audits|iterations)/[^/]+\.md$' \
   || true)

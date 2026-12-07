@@ -698,7 +698,10 @@ export function buildLandingEpochIndex(gitRoot, taskIds) {
   // 默认合并 diff 为空 ⇒ 只经 merge 触碰、且 merge 消息正文不含该任务 id 的文件会少记一个（更早）的落地时刻；
   // 方向是【更早】⇒ 「落地后记录数」偏多 ⇒ 审计偏保守（更少假「落地后零数据」flag），是安全侧。
   try {
-    const named = execFileSync("git", ["-C", gitRoot, "log", "--format=%ct", "--name-only", "--", "tasks/"], {
+    // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：下面按
+    // `startsWith("tasks/") && endsWith(".md")` 抽出任务 id；C-quoted 的非 ASCII 任务名两条都过不了 ⇒
+    // 该任务拿不到落地时刻（idx 里保持 null，与「没有落地」同形）。
+    const named = execFileSync("git", ["-C", gitRoot, "-c", "core.quotepath=false", "log", "--format=%ct", "--name-only", "--", "tasks/"], {
       encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
     });
     let curCt = null;

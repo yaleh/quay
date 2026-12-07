@@ -59,7 +59,10 @@ for b in $(iter_branches); do
           fail=1
         fi ;;
     esac
-  done < <(git diff --name-only "master...${b}" 2>/dev/null)
+  # -c core.quotepath=false: each name is prefix-matched (`${MILESTONE_MD_PREFIX}`*.md) and then
+  # used as a `git cat-file` path; a C-quoted non-ASCII name would match neither ⇒ an orphaned
+  # milestone file would go unreported.
+  done < <(git -c core.quotepath=false diff --name-only "master...${b}" 2>/dev/null)
 done
 
 # informational: prunable cruft (never affects exit code)

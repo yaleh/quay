@@ -167,7 +167,10 @@ export function landingTimes(root: string): Map<string, number> {
   const out = new Map<string, number>();
   let text = "";
   try {
-    text = execFileSync("git", ["-C", root, "log", "--format=%ct", "--name-only", "--no-renames", "--", "tasks/"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): git
+    // C-quotes non-ASCII pathnames by default (`"tasks/\346..."`), so the `^tasks\/` strip below and
+    // the `.md` suffix test both fail and that task silently gets NO landing time.
+    text = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "log", "--format=%ct", "--name-only", "--no-renames", "--", "tasks/"], {
       encoding: "utf8",
       timeout: 60_000,
       stdio: ["ignore", "pipe", "ignore"],

@@ -87,7 +87,11 @@ export function groupOfSource(src: string): string {
 }
 
 function git(root: string, args: string[], allowFail = false): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
+  // the file's ONE git exit. `ls-tree -r --name-only` feeds a PRESENCE SET compared against the
+  // caller's input paths, and `git grep -n <rev>` output is parsed as `<rev>:<path>:<line>:<text>` —
+  // a C-quoted non-ASCII test path would silently read as missing / unparseable.
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", ...args], { encoding: "utf8" });
   const status = r.status ?? 1;
   if (!allowFail && status !== 0) {
     throw new Error(`git ${args[0]} failed (exit ${status}): ${(r.stderr || r.stdout || "").trim().slice(0, 500)}`);

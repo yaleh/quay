@@ -51,7 +51,10 @@ function isWorktreeRoot(root: string): boolean {
   if (/(^|\/)quay-worktrees(\/|$)/.test(root)) return true;
   // ② git-backed: root is a LINKED worktree (any non-main entry in `git worktree list`).
   try {
-    const out = execFileSync("git", ["-C", root, "worktree", "list", "--porcelain"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // porcelain path column is compared verbatim against `root`; C-quoting a non-ASCII path would
+    // make a linked worktree read as "not a worktree" and re-enable driver start in it.
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], {
       encoding: "utf8",
     });
     const worktrees = out

@@ -1231,7 +1231,10 @@ export function readAttemptPhaseTimestamps(
  *  worktree-exemption）⇒ 在逐字相等之外并上 resolveWorktreeTaskId 的后缀截断臂，对真实任务 id 集接地
  *  （listTaskIds fail-soft ⇒ 空集 ⇒ 该臂贡献为零，逐字相等臂仍照判）。 */
 export function worktreePresentForTask(root: string, taskId: string): boolean | null {
-  const r = spawnSync("git", ["-C", root, "worktree", "list", "--porcelain"], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+  // porcelain path is matched against a task id / task-id set; C-quoting a non-ASCII path would
+  // make a LIVE worktree read as absent (the leftover-worktree exemption then misses it).
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], { encoding: "utf8" });
   if (r.status !== 0 || r.error) return null;
   const taskIdSet = new Set(listTaskIds(root));
   return parseWorktreePorcelain(String(r.stdout ?? "")).some(
@@ -1243,7 +1246,10 @@ export function worktreePresentForTask(root: string, taskId: string): boolean | 
  *  （非 git 仓库 / git 错误）⇒ []（硬规则 3b：读不懂 ≠ 确认无残留，用 worktreePresentForTask 区分
  *  「读不懂」（null）与「确认无残留」（false））。 */
 export function worktreePathsForTask(root: string, taskId: string): string[] {
-  const r = spawnSync("git", ["-C", root, "worktree", "list", "--porcelain"], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+  // porcelain path is matched against a task id / task-id set; C-quoting a non-ASCII path would
+  // make a LIVE worktree read as absent (the leftover-worktree exemption then misses it).
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], { encoding: "utf8" });
   if (r.status !== 0 || r.error) return [];
   const taskIdSet = new Set(listTaskIds(root));
   const paths: string[] = [];
@@ -1258,7 +1264,7 @@ export function worktreePathsForTask(root: string, taskId: string): string[] {
 /** worktreePresentForTask 的异步版（常驻循环体用——⛔ spawnSync git 会冻住协调地板）。语义一致：
  *  读失败（git 失败）⇒ null（读不懂 ≠ 无残留），⛔ 不是 false。 */
 export async function worktreePresentForTaskAsync(root: string, taskId: string): Promise<boolean | null> {
-  const r = await runAsync(["git", "-C", root, "worktree", "list", "--porcelain"], { timeoutMs: 5_000 });
+  const r = await runAsync(["git", "-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], { timeoutMs: 5_000 });
   if (r.error || r.status !== 0) return null;
   const taskIdSet = new Set(listTaskIds(root));
   return parseWorktreePorcelain(r.stdout).some(
@@ -1268,7 +1274,7 @@ export async function worktreePresentForTaskAsync(root: string, taskId: string):
 
 /** worktreePathsForTask 的异步版（常驻循环体用）。读失败 ⇒ []（与同步版一致）。 */
 export async function worktreePathsForTaskAsync(root: string, taskId: string): Promise<string[]> {
-  const r = await runAsync(["git", "-C", root, "worktree", "list", "--porcelain"], { timeoutMs: 5_000 });
+  const r = await runAsync(["git", "-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], { timeoutMs: 5_000 });
   if (r.error || r.status !== 0) return [];
   const taskIdSet = new Set(listTaskIds(root));
   const paths: string[] = [];
@@ -1426,7 +1432,7 @@ export function enumerateColdStartInflight(
 /** listWorktrees 的异步版（常驻循环体用——⛔ fast-mode-telemetry.listWorktrees 用 execFileSync 会冻住
  *  协调地板）。解析逻辑与其一致：`git worktree list --porcelain` → [{path, branch}]，git 失败 ⇒ []（fail-soft）。 */
 async function listWorktreesAsync(root: string): Promise<Array<{ path: string; branch: string | null }>> {
-  const r = await runAsync(["git", "-C", root, "worktree", "list", "--porcelain"], { timeoutMs: 5_000 });
+  const r = await runAsync(["git", "-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], { timeoutMs: 5_000 });
   if (r.error || r.status !== 0) return [];
   const worktrees: Array<{ path: string; branch: string | null }> = [];
   let cur: { path: string; branch: string | null } | null = null;
@@ -3283,7 +3289,10 @@ export function taskTouches(root: string, task: string): string[] | null {
 /** 读任务分支的实际 diff（`git diff --name-only HEAD...task/<id>`——三点差 = 该分支【自己】相对 merge-base
  *  的净变更，⛔ 不含 develop 侧推进）。git 失败 / 分支不存在 ⇒ null（读不懂 ≠ 空 diff）。 */
 export function taskDeltaFiles(root: string, task: string): string[] | null {
-  const r = spawnSync("git", ["-C", root, "diff", "--name-only", `HEAD...task/${task}`], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): these
+  // paths are unioned with the task's `## Touches` and judged for overlap; a C-quoted non-ASCII path
+  // would never match its Touches entry, so a real out-of-Touches write could read as clean.
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", "diff", "--name-only", `HEAD...task/${task}`], { encoding: "utf8" });
   if (r.status !== 0 || r.error) return null;
   return String(r.stdout ?? "").split("\n").map((s) => s.trim()).filter(Boolean).map(normalizeRel);
 }

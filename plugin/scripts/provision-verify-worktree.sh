@@ -100,7 +100,9 @@ if [ "${teardown}" -eq 1 ]; then
   if [ "${dry_run}" -eq 1 ]; then
     echo "provision-verify-worktree: [dry-run] would git worktree remove --force ${worktree} (if registered) + rm -rf"
   else
-    if git -C "${root}" worktree list --porcelain 2>/dev/null | grep -Fq "worktree ${worktree}"; then
+    # -c core.quotepath=false: the registration test is a literal path match on the porcelain line;
+    # a C-quoted non-ASCII worktree path would read as "not registered" and skip `git worktree remove`.
+    if git -C "${root}" -c core.quotepath=false worktree list --porcelain 2>/dev/null | grep -Fq "worktree ${worktree}"; then
       git -C "${root}" worktree remove --force "${worktree}" >/dev/null 2>&1 \
         && echo "provision-verify-worktree: git worktree removed: ${worktree}" \
         || echo "provision-verify-worktree: git worktree remove failed (may already be unregistered); removing dir directly" >&2
