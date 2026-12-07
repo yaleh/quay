@@ -3,7 +3,7 @@ id: gap-cross-project-dogfood-quay-self-usage-c3-fn2xur
 title: "[cross-project dogfood] On exit-0 'no valid pick' the selector
   dispatches candidates[0] of a shuffled list, charging an arbitrary task with
   a…"
-status: ready
+status: done
 labels:
   - gap
   - cross-project-dogfood
