@@ -20,6 +20,7 @@ import { readProbeSpec } from '../scripts/read-probe-spec.ts';
 import { resolveRoutineAction } from '../scripts/routine-scheduler.ts';
 import { resolveKernelPluginRoot } from '../scripts/driver-runtime.ts';
 import { probeRoutinesFromConfig, resolveProbeSpecRoot } from '../scripts/probe-routine.ts';
+import { DEFAULT_PROBE_ROUTINE_DECLS } from '../scripts/quality-gate-driver.ts';
 
 // ── T1: malformed YAML frontmatter → PROBE-SPEC FAIL-CLOSED ──────────────────
 test('readProbeSpec: malformed YAML frontmatter → throws PROBE-SPEC FAIL-CLOSED', async () => {
@@ -293,5 +294,71 @@ test('AC3 — the probe spec root is the kernel plugin root (single implementati
   );
   assert.equal(resolveProbeSpecRoot('/explicit/plugin/root'), '/explicit/plugin/root');
   assert.equal(resolveProbeSpecRoot(''), resolveKernelPluginRoot(), 'blank override is not an override');
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// gap-architecture-analysis-probe-quay-hardcode-and-stalescope-contract
+//
+// 缺陷：`architecture-analysis` 是**默认装配**的探针（`DEFAULT_PROBE_ROUTINE_DECLS` ⇒ 每个第三方
+// 工作区都会被跑到它），但它的 objective 写死了分析目标「the quay codebase」。probe prompt 的唯一
+// 构造点 `buildProbePrompt` 只前置 `WORKSPACE:`，objective 逐字来自 `plugin/probes/<name>.md`
+// ⇒ 写死的目标会被消费者仓继承（DIR-056 AC3：objective 必须 workspace-relative）。
+//
+// 守卫是**按位置**的：只看 objective（`readProbeSpec` 返回的 body），且只断言**默认装配**的探针——
+// 「会无条件跑到消费者仓」正是这条契约的适用范围。非默认探针只有工作区显式声明时才运行
+// （例如 `self-validation` 只在 quay 自己的 dev loop 里声明），其正文里的 quay 专有路径是允许的。
+// 谓词可假：修复前的那一段逐字放进同一谓词必须命中（非零侧负控制）。
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** 「<仓库名> codebase / repo」——仓库名出现在**分析对象**位置（不是产品名、不是路径）。 */
+const HARDCODED_ANALYSIS_TARGET_RE =
+  /\b(?:quay|archguard|claudecodeui|claude-code-ui|meta-cc)\s+(?:codebase|repo(?:sitory)?)\b/i;
+
+test('default-assembled probe objectives name the WORKSPACE, never a hardcoded repository', () => {
+  // 单一实现：默认装配集合直接读质量驱动的声明表（⛔ 不在测试里抄第二份清单）。
+  const defaultProbeNames = DEFAULT_PROBE_ROUTINE_DECLS.map((d) => d.probe).filter(Boolean);
+  // 集合读空 ⇒ 下面的循环恒真（硬规则 3b：读不懂不得与「合格」同形）。
+  assert.ok(defaultProbeNames.length > 0, 'DEFAULT_PROBE_ROUTINE_DECLS must declare at least one probe');
+  assert.ok(
+    defaultProbeNames.includes('architecture-analysis'),
+    'architecture-analysis must be default-assembled — otherwise this guard tests nothing',
+  );
+
+  // 枚举全部 shipped 探针（plugin/probes/*.md）；默认集合里的每一个都必须有规格正文且通过谓词。
+  const shipped = fs.readdirSync(path.join(pluginRoot, 'probes'))
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => f.slice(0, -3))
+    .sort();
+  for (const name of defaultProbeNames) {
+    assert.ok(shipped.includes(name), `default probe "${name}" must have a shipped spec under plugin/probes/`);
+    const { objective } = readProbeSpec(name, pluginRoot);
+    const hit = objective.match(HARDCODED_ANALYSIS_TARGET_RE);
+    assert.equal(
+      hit,
+      null,
+      `${name}: objective must be workspace-relative (target comes from the WORKSPACE: line); ` +
+        `found hardcoded analysis target ${JSON.stringify(hit && hit[0])}`,
+    );
+  }
+
+  // 非零侧负控制：修复前的 objective 逐字放进同一谓词 ⇒ 必须命中（否则谓词恒零，恒绿无信息）。
+  const preFixObjective =
+    'You are a fresh-context architecture analyst. Analyze the quay codebase for structural issues: dependency cycles, god packages, code duplication.';
+  assert.equal(
+    HARDCODED_ANALYSIS_TARGET_RE.test(preFixObjective),
+    true,
+    'the predicate must fire on the pre-fix objective (otherwise a zero-count proves nothing)',
+  );
+  // 位置/形态侧负控制：workspace-relative 的写法、以及产品名不是分析对象时的用法都不得命中。
+  assert.equal(
+    HARDCODED_ANALYSIS_TARGET_RE.test('Analyze the workspace named by the `WORKSPACE:` line of this prompt.'),
+    false,
+    'a workspace-relative target must not hit the predicate',
+  );
+  assert.equal(
+    HARDCODED_ANALYSIS_TARGET_RE.test('launch the quay Web UI (`quay serve`) and exercise it'),
+    false,
+    'a product-name usage must not hit the predicate',
+  );
 });
 
