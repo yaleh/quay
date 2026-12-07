@@ -1,7 +1,7 @@
 ---
 id: gap-meta-readgoalnextcarrier
 title: goal next 的 NOT-EVALUATED 必须带出同一轮的 goal-ring 底层失败原因，而不只回传成因码
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
