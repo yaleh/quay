@@ -1,0 +1,260 @@
+#!/usr/bin/env node --experimental-strip-types
+/**
+ * host-parity-check.ts — READ-ONLY repo-state parity checker for the three hosts.
+ *
+ * Companion to host-doctor.ts:
+ *   · host-doctor      answers "what does THIS MACHINE actually have installed?"
+ *   · host-parity-check answers "what does THIS REPO actually ship for each host?"
+ *
+ * Both read plugin/hosts.json (the single declaration). This checker makes the claim
+ * falsifiable inside the repo: a host package that forgets a portable skill, a portable
+ * skill with no host mapping, or a skill body over agy's 24 KB loader limit is a RED.
+ *
+ * Exit: 0 = all declared surfaces present · 1 = at least one violation
+ *       3 = could not evaluate (e.g. hosts.json unreadable)
+ *
+ * Usage:
+ *   node --experimental-strip-types plugin/scripts/host-parity-check.ts [--json] [--root <dir>]
+ *
+ * ⛔ READ-ONLY. This script is not wired into the suite yet (P0); wiring is P3.
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseArgs as baseParseArgs, helpExit } from './gate-script-base.ts'
+import { codeOnlyText } from './source-text-lib.ts'
+
+const USAGE = [
+  'host-parity-check — READ-ONLY repo parity checker for the Claude Code / Codex / agy hosts',
+  '',
+  'usage: node --experimental-strip-types plugin/scripts/host-parity-check.ts [options]',
+  '',
+  '  --json         machine-readable report',
+  '  --root <dir>   repo root to judge (default: this script\'s repo)',
+  '',
+  'Exit: 0 = parity holds · 1 = at least one violation · 3 = not evaluable',
+].join('\n')
+
+type State = 'passed' | 'failed' | 'not-evaluated'
+interface Check { name: string; state: State; detail: string }
+
+const parsed = baseParseArgs(process.argv, {
+  minArgs: 0,
+  usage: '[--json] [--root <dir>]',
+  flags: { json: { type: 'boolean' }, root: { type: 'string' } },
+  help: 'return',
+  unknown: 'reject',
+})
+if (parsed.help) helpExit(USAGE)
+if (parsed.error) {
+  console.error(parsed.error)
+  process.exit(2)
+}
+
+const AS_JSON = parsed.flags.json === true
+const ROOT = path.resolve(typeof parsed.flags.root === 'string' ? parsed.flags.root : path.join(import.meta.dirname, '..', '..'))
+
+function exists(p: string): boolean {
+  try { fs.accessSync(p); return true } catch { return false }
+}
+function isDir(p: string): boolean {
+  try { return fs.statSync(p).isDirectory() } catch { return false }
+}
+function readText(p: string): string | null {
+  try { return fs.readFileSync(p, 'utf8') } catch { return null }
+}
+function readJson<T = any>(p: string): T | null {
+  const t = readText(p)
+  if (t === null) return null
+  try { return JSON.parse(t) as T } catch { return null }
+}
+function dirNames(p: string): string[] {
+  try {
+    return fs.readdirSync(p, { withFileTypes: true })
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
+      .map((e) => e.name)
+      .sort()
+  } catch { return [] }
+}
+function rel(p: string): string { return path.relative(ROOT, p) || '.' }
+
+const checks: Check[] = []
+const push = (name: string, state: State, detail: string) => checks.push({ name, state, detail })
+const ok = (name: string, cond: boolean, detail: string) => push(name, cond ? 'passed' : 'failed', detail)
+
+const hostsPath = path.join(ROOT, 'plugin', 'hosts.json')
+const hostsJson = readJson<any>(hostsPath)
+if (!hostsJson) {
+  push('hostsJson.readable', 'not-evaluated', `cannot read/parse ${rel(hostsPath)}`)
+  emitAndExit()
+}
+
+const portable: Array<{ name: string; packageName?: string }> = hostsJson.portableSkills || []
+const hostOnly: Record<string, string> = hostsJson.hostOnlySkills || {}
+const hosts: Record<string, any> = hostsJson.hosts || {}
+const pkgName = (s: { name: string; packageName?: string }) => s.packageName || s.name
+
+push('hostsJson.readable', 'passed', `${portable.length} portable + ${Object.keys(hostOnly).length} host-only skills declared`)
+
+ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null),
+  `declared hosts: ${Object.keys(hosts).join(', ') || '(none)'}`)
+
+// ── 1. every portable skill exists in the canonical source ────────────────────────────────────────
+{
+  const missing = portable.filter((s) => !exists(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md')))
+  ok('skills.canonicalSource', missing.length === 0,
+    missing.length === 0
+      ? `${portable.length}/${portable.length} portable SKILL.md present under plugin/skills/`
+      : `missing canonical SKILL.md (${portable.length - missing.length}/${portable.length} present): ${missing.map((s) => s.name).join(', ')}`)
+}
+
+// ── 2. Claude package carries every skill (portable + host-only) ─────────────────────────────────
+{
+  const names = [...portable.map((s) => s.name), ...Object.keys(hostOnly)]
+  const missingManifest = !exists(path.join(ROOT, 'plugin', '.claude-plugin', 'plugin.json'))
+  const missingMcp = !exists(path.join(ROOT, 'plugin', '.mcp.json'))
+  ok('claude.packageFiles', !missingManifest && !missingMcp,
+    `manifest=${!missingManifest}, .mcp.json=${!missingMcp}`)
+  const missing = names.filter((n) => !exists(path.join(ROOT, 'plugin', 'skills', n, 'SKILL.md')))
+  ok('claude.skillsDelivered', missing.length === 0,
+    missing.length === 0
+      ? `${names.length}/${names.length} skills present`
+      : `missing (${names.length - missing.length}/${names.length} present): ${missing.join(', ')}`)
+}
+
+// ── 3. Codex declares exactly the portable set (package is built from this list) ─────────────────
+{
+  const declPath = path.join(ROOT, 'plugin', 'codex-skills.json')
+  const decl = readJson<any>(declPath)
+  if (!decl) {
+    push('codex.skillsDeclaration', 'not-evaluated', `cannot read ${rel(declPath)} (expected to move into plugin/hosts.json at P2)`)
+  } else {
+    const declared = new Set<string>((decl.include || []).map((x: any) => String(x.name)))
+    const want = new Set(portable.map(pkgName))
+    const missing = [...want].filter((n) => !declared.has(n)).sort()
+    const extra = [...declared].filter((n) => !want.has(n)).sort()
+    ok('codex.skillsDeclaration', missing.length === 0 && extra.length === 0,
+      `codex-skills.json include=${declared.size}, hosts.json portable=${want.size}; missing=${JSON.stringify(missing)}; extra=${JSON.stringify(extra)}`)
+    const noReason = (decl.exclude || []).filter((x: any) => !x.reason || String(x.reason).trim().length < 8)
+    ok('codex.exclusionsCarryReason', noReason.length === 0,
+      noReason.length === 0 ? `${(decl.exclude || []).length} exclusions, each with a reason` : `exclusions without a substantive reason: ${noReason.map((x: any) => x.name).join(', ')}`)
+  }
+  const pkgManifest = path.join(ROOT, '.codex-plugin', 'plugin.json')
+  const pkgMcp = path.join(ROOT, '.codex-plugin', '.mcp.json')
+  ok('codex.packageFiles', exists(pkgManifest) && exists(pkgMcp),
+    `manifest=${exists(pkgManifest)}, .mcp.json=${exists(pkgMcp)}`)
+  const manifest = readJson<any>(pkgManifest)
+  ok('codex.packageSkillsField', manifest?.skills === './skills/',
+    `.codex-plugin/plugin.json skills=${JSON.stringify(manifest?.skills ?? null)} (must be "./skills/")`)
+}
+
+// ── 4. agy package carries every portable skill ─────────────────────────────────────────────────
+{
+  const missingManifest = !exists(path.join(ROOT, 'plugin', 'agy', 'plugin.json'))
+  const missingMcp = !exists(path.join(ROOT, 'plugin', 'agy', 'mcp_config.json'))
+  ok('agy.packageFiles', !missingManifest && !missingMcp,
+    `manifest=${!missingManifest}, mcp_config.json=${!missingMcp}`)
+  const missing = portable.filter((s) => !exists(path.join(ROOT, 'plugin', 'agy', 'skills', pkgName(s))))
+  ok('agy.skillsDelivered', missing.length === 0,
+    missing.length === 0
+      ? `${portable.length}/${portable.length} skills in plugin/agy/skills/`
+      : `plugin/agy/skills/ carries ${portable.length - missing.length}/${portable.length}; missing: ${missing.map((s) => pkgName(s)).join(', ')}`)
+}
+
+// ── 5. every portable skill declares a Host mapping covering all three hosts ─────────────────────
+{
+  const bad: Array<{ name: string; why: string }> = []
+  for (const s of portable) {
+    const text = readText(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md'))
+    if (text === null) { bad.push({ name: s.name, why: 'unreadable' }); continue }
+    const m = text.match(/^##\s+.*Host mapping.*$/im)
+    if (!m) { bad.push({ name: s.name, why: 'no "## Host mapping" heading' }); continue }
+    // The section body runs to the next `## ` heading (or EOF).
+    const start = (m.index || 0) + m[0].length
+    const rest = text.slice(start)
+    const next = rest.search(/^##\s+/m)
+    const body = next >= 0 ? rest.slice(0, next) : rest
+    const missingHosts = ['claude code', 'codex', 'agy'].filter((h) => !body.toLowerCase().includes(h))
+    if (missingHosts.length > 0) bad.push({ name: s.name, why: `mapping omits ${missingHosts.join(', ')}` })
+  }
+  ok('skills.hostMappingCoversAllHosts', bad.length === 0,
+    bad.length === 0
+      ? `${portable.length}/${portable.length} portable skills map all three hosts`
+      : `${bad.length}/${portable.length} portable skills do not map all hosts: ${bad.map((b) => `${b.name} (${b.why})`).join('; ')}`)
+}
+
+// ── 6. agy 24 KB skill-body limit ───────────────────────────────────────────────────────────────
+{
+  const limit = Number(hosts.agy?.skillBodyLimitBytes || 24000)
+  const oversized = portable
+    .map((s) => ({ name: s.name, bytes: Buffer.byteLength(readText(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md')) || '', 'utf8') }))
+    .filter((x) => x.bytes > limit)
+  ok('agy.skillBodyLimit', oversized.length === 0,
+    oversized.length === 0
+      ? `all portable skills <= ${limit} B`
+      : `${oversized.length} portable skill(s) exceed agy's ${limit} B loader limit: ${oversized.map((o) => `${o.name}(${o.bytes})`).join(', ')}`)
+}
+
+// ── 7. no agy/antigravity branch in Core (positional, comments masked) ───────────────────────────
+{
+  const roots = ['packages/quay/src', 'packages/quay-native/src']
+  const hits: string[] = []
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[] = []
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (/\.(ts|tsx|js|mjs|cjs)$/.test(e.name)) {
+        const src = readText(p)
+        if (src === null) continue
+        const masked = codeOnlyText(src)
+        const lines = masked.split(/\r?\n/)
+        lines.forEach((line, i) => {
+          if (/\b(agy|antigravity)\b/i.test(line)) hits.push(`${rel(p)}:${i + 1}`)
+        })
+      }
+    }
+  }
+  for (const r of roots) walk(path.join(ROOT, r))
+  ok('core.noAgyBranch', hits.length === 0,
+    hits.length === 0 ? '0 code-position agy/antigravity hits in Core' : `code-position agy/antigravity hits: ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ` (+${hits.length - 8} more)` : ''}`)
+}
+
+// ── 8. docs + per-host verify entry points ─────────────────────────────────────────────────────
+{
+  const agents = readText(path.join(ROOT, 'AGENTS.md')) || ''
+  const claudeDoc = exists(path.join(ROOT, 'CLAUDE.md'))
+  ok('docs.agentsMd', claudeDoc && /\bCodex\b/.test(agents) && /\b(agy|Antigravity)\b/i.test(agents),
+    `CLAUDE.md=${claudeDoc}, AGENTS.md mentions Codex=${/\bCodex\b/.test(agents)}, agy=${/\b(agy|Antigravity)\b/i.test(agents)}`)
+
+  const verifyCommands: Array<[string, string]> = Object.entries(hosts).map(([h, v]: [string, any]) => [h, String(v?.verify?.cmd || '')])
+  const missingVerify: string[] = []
+  for (const [h, cmd] of verifyCommands) {
+    const m = cmd.match(/((?:plugin|scripts)\/\S+\.(?:ts|sh|mjs|js))/)
+    if (!m || !exists(path.join(ROOT, m[1]))) missingVerify.push(`${h}: ${cmd || '(none)'}`)
+  }
+  ok('hosts.verifyEntryPoints', missingVerify.length === 0,
+    missingVerify.length === 0 ? `${verifyCommands.length}/${verifyCommands.length} verify entry points exist` : `missing verify entry points: ${missingVerify.join('; ')}`)
+}
+
+// ── emit ────────────────────────────────────────────────────────────────────────────────────────
+function emitAndExit(): never {
+  const failed = checks.some((c) => c.state === 'failed')
+  const notEval = checks.some((c) => c.state === 'not-evaluated')
+  const verdict = failed ? 'incompatible' : notEval ? 'not-evaluated' : 'compatible'
+  const exit = failed ? 1 : notEval ? 3 : 0
+  if (AS_JSON) {
+    process.stdout.write(JSON.stringify({ root: ROOT, verdict, exit, checks }, null, 2) + '\n')
+  } else {
+    console.log(`host-parity-check — root: ${ROOT}`)
+    for (const c of checks) {
+      const mark = c.state === 'passed' ? 'PASS' : c.state === 'failed' ? 'FAIL' : 'NOT-EVALUATED'
+      console.log(`  ${mark.padEnd(14)} ${c.name}: ${c.detail}`)
+    }
+    console.log(`\n=== RESULT: ${verdict.toUpperCase()} (exit ${exit}) ===`)
+  }
+  process.exit(exit)
+}
+
+emitAndExit()

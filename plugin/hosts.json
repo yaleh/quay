@@ -1,0 +1,141 @@
+{
+  "_comment": [
+    "THE single source of truth for quay's per-host in-session capability contract.",
+    "",
+    "Why this file exists (P0 of the host-parity work): quay is used from three hosts —",
+    "Claude Code, Codex, and Google Antigravity CLI (agy) — but the delivery of the same",
+    "capability (the provider-neutral quay MCP server + the portable quay skills) was",
+    "declared in three different places and drifted (15 / 12 / 1 skills on 2026-12-07).",
+    "This file declares the intended contract ONCE; the two readers are:",
+    "  · plugin/scripts/host-doctor.ts       — MACHINE state (what each host actually has)",
+    "  · plugin/scripts/host-parity-check.ts — REPO state (what each host package ships)",
+    "",
+    "portableSkills are the ONLY skills a non-Claude host is expected to receive. `name` is",
+    "the directory under plugin/skills/; `packageName` is the directory name inside a host",
+    "package when the host package renames it (the Codex package renames init -> quay-init).",
+    "",
+    "hostOnlySkills are Claude Code accelerators that depend on host primitives the other",
+    "hosts do not have; each carries its reason. They are NOT part of the parity claim.",
+    "",
+    "delivery per host is one of:",
+    "  plugin   — the host's plugin manager carries skills (Claude Code)",
+    "  package  — the host's installable package carries skills (Codex, agy)",
+    "",
+    "mcp.kind per host:",
+    "  plugin       — the plugin's own .mcp.json declares the stdio server (Claude Code)",
+    "  user-plugin  — a user-level plugin package declares the server (Codex)",
+    "  user-level   — a user-level registration is the ONLY workspace-aware path (agy;",
+    "                 agy has no project-scoped MCP config — measured 2026-12-04 on 1.5.22)",
+    "",
+    "⛔ This file is a declaration, not a measurement. The doctor/parity checker are what",
+    "   make it falsifiable; do not treat an entry here as evidence.",
+    "",
+    "P0 scope: READ-ONLY. Nothing in this file authorizes an install or a write."
+  ],
+
+  "portableSkills": [
+    { "name": "init", "packageName": "quay-init" },
+    { "name": "quay-file-task" },
+    { "name": "quay-directive" },
+    { "name": "quay-task-operator" },
+    { "name": "execute" },
+    { "name": "loop-driver" },
+    { "name": "drivers" },
+    { "name": "quay-recover-dispatch" },
+    { "name": "extension-point-refactor" },
+    { "name": "quay-task-to-plan" },
+    { "name": "quay-native-methodology" },
+    { "name": "quay-webui-bootstrap-methodology" }
+  ],
+
+  "hostOnlySkills": {
+    "cold-start": "Depends on Claude Code host tools that do not exist on Codex/agy: CronCreate/CronList scheduling plus explicit inner-session driving via ListAgents/SendMessage.",
+    "manager": "The cross-project manager layer is started by the human / an OS anchor and drives OTHER Claude sessions via ListAgents/SendMessage — no Codex or agy equivalent.",
+    "routines": "Reads .quay/config.yml loop: routines and dispatches probes through Claude-host scheduling/session tools; not portable."
+  },
+
+  "hosts": {
+    "claude": {
+      "role": "driver+interactive",
+      "invocation": "/",
+      "skills": { "set": "all", "delivery": "plugin" },
+      "mcp": {
+        "kind": "plugin",
+        "source": "plugin/.mcp.json",
+        "installedEntry": "vendor/quay/dist/quay.js"
+      },
+      "userInstall": {
+        "kind": "marketplace",
+        "pluginId": "quay@quay",
+        "recordsFile": "~/.claude/plugins/installed_plugins.json",
+        "settingsFile": "~/.claude/settings.json"
+      },
+      "devChannel": {
+        "pluginId": "quay@quay-dev",
+        "marketplace": "quay-dev",
+        "workspaceSettings": ".claude/settings.json",
+        "workspaceDisable": ".claude/settings.local.json"
+      },
+      "verify": {
+        "cmd": "node --experimental-strip-types plugin/scripts/host-doctor.ts --host claude --json",
+        "exit": "0=compatible / 1=incompatible / 3=not-evaluated"
+      },
+      "docs": ["CLAUDE.md", "plugin/README.md"]
+    },
+
+    "codex": {
+      "role": "interactive",
+      "invocation": "$",
+      "skills": { "set": "portable", "delivery": "package" },
+      "mcp": {
+        "kind": "user-plugin",
+        "packageManifest": ".codex-plugin/plugin.json",
+        "packageMcp": ".codex-plugin/.mcp.json",
+        "projectConfig": ".codex/config.toml",
+        "projectAllowedKeys": ["cwd", "default_tools_approval_mode"]
+      },
+      "userInstall": {
+        "kind": "local-marketplace",
+        "marketplace": "quay-local",
+        "root": "~/.codex/quay-marketplace",
+        "config": "~/.codex/config.toml",
+        "pluginDir": "~/.codex/quay-marketplace/plugins/quay"
+      },
+      "devWorkspace": {
+        "mcpArgs": ["plugin/vendor/quay/dist/quay.js", "mcp"],
+        "why": "The quay repo dogfoods the vendored build (same artifact as the Claude dev channel), never the TS source and never the Claude plugin cache."
+      },
+      "verify": {
+        "cmd": "bash plugin/scripts/codex-stage1-selfcheck.sh",
+        "exit": "0=pass / 1=fail (SKIP for a missing codex CLI is not a proof)"
+      },
+      "docs": ["AGENTS.md", ".codex-plugin/plugin.json"]
+    },
+
+    "agy": {
+      "role": "interactive",
+      "invocation": "/",
+      "skills": { "set": "portable", "delivery": "package" },
+      "mcp": {
+        "kind": "user-level",
+        "config": "~/.gemini/config/mcp_config.json",
+        "packageMcp": "plugin/agy/mcp_config.json",
+        "projectConfig": false,
+        "projectConfigWhy": "agy ignores a project-scoped .agents/mcp_config.json / .mcp.json — measured 2026-12-04 on 1.5.22; writing one would be a dead config."
+      },
+      "userInstall": {
+        "kind": "plugin+user-mcp",
+        "pluginCommand": "agy plugin install",
+        "mcpCommand": "agy mcp add",
+        "pluginsDir": "~/.gemini/config/plugins"
+      },
+      "skillBodyLimitBytes": 24000,
+      "skillBodyLimitWhy": "agy 1.5.22 loads only the first 24000 bytes of a skill body (measured; validator warning). init (36227 B) and execute (29234 B) exceed it.",
+      "verify": {
+        "cmd": "bash plugin/scripts/agy-stage1-selfcheck.sh",
+        "exit": "0=pass / 1=fail / 3=not-evaluated"
+      },
+      "docs": ["AGENTS.md"]
+    }
+  }
+}

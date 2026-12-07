@@ -1,0 +1,617 @@
+#!/usr/bin/env node --experimental-strip-types
+/**
+ * host-doctor.ts — READ-ONLY machine-state doctor for quay's three in-session hosts.
+ *
+ * Answers ONE question per host: "does this machine's USER-SPACE install give a session
+ * the same quay capability the other hosts get?" It reads only; it never installs,
+ * rewrites, or spawns anything that mutates state.
+ *
+ * Contract source: plugin/hosts.json (single source of the intended per-host surface).
+ * Repo-side counterpart: plugin/scripts/host-parity-check.ts (what each package SHIPS).
+ *
+ * Three-valued by host — compatible / incompatible / not-evaluated. A missing CLI or an
+ * unreadable record yields not-evaluated, never compatible (hard rule 6). Exit:
+ *   0 = every host compatible · 1 = at least one host incompatible
+ *   3 = no incompatibility, but at least one host could not be evaluated
+ *
+ * Why this exists (P0, 2026-12-07): the same capability was delivered three ways and
+ * drifted — Claude user-scope 0.31.1 + 12 pinned project records; Codex user plugin
+ * 0.32.0-dev but one skill stale and consumer configs pointing at the Claude cache / a
+ * nonexistent relative path; agy with MCP but ZERO installed skills. Those are machine
+ * readings, not repo readings, so no existing checker saw them.
+ *
+ * Judgments fixed by the 2026-12-07 decision (each one is a place the naive reading
+ * would have reported the opposite):
+ *   · `default_tools_approval_mode` — this machine does NOT use it: its PRESENCE in a
+ *     [mcp_servers.quay] table is the red, its ABSENCE is the pass. (The key unblocks
+ *     codex MCP tools, so "approve" reads like a fix; the decision is that a user-level
+ *     plugin now supplies the server and the key must not be re-declared per project.)
+ *   · consumer projects — declaring `command`/`args` is the red (the user-space plugin
+ *     supplies the server); having no `[mcp_servers.quay]` table at all is the pass.
+ *   · the quay dev workspace dogfoods the VENDORED build: args[0] must be
+ *     `plugin/vendor/quay/dist/quay.js` and a declared cwd must resolve to a directory.
+ *   · the quay dev workspace runs the Claude DEV channel (quay@quay-dev), so the
+ *     user-scope-vs-stable-dist version skew is an independent READING there, not a red.
+ *
+ * Usage:
+ *   node --experimental-strip-types plugin/scripts/host-doctor.ts [--json]
+ *        [--workspace <dir>] [--home <dir>] [--host claude|codex|agy]
+ */
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { parseArgs as baseParseArgs, helpExit } from './gate-script-base.ts'
+
+const USAGE = [
+  'host-doctor — READ-ONLY machine doctor for the Claude Code / Codex / agy quay surfaces',
+  '',
+  'usage: node --experimental-strip-types plugin/scripts/host-doctor.ts [options]',
+  '',
+  '  --json               machine-readable report (one object: { hosts, verdict, exit })',
+  '  --workspace <dir>    project whose .claude/.codex/.agents state is judged (default: cwd)',
+  '  --home <dir>         HOME to read user-level installs from (default: $HOME)',
+  '  --host <id>          limit to one host: claude | codex | agy (default: all three)',
+  '',
+  'Exit: 0 compatible · 1 incompatible · 3 not-evaluated',
+  '⛔ READ-ONLY: no install, no write, no rewrite of any host config.',
+].join('\n')
+
+type State = 'passed' | 'failed' | 'not-evaluated'
+type Verdict = 'compatible' | 'incompatible' | 'not-evaluated'
+
+interface Check {
+  name: string
+  state: State
+  detail: string
+}
+
+interface HostReport {
+  host: string
+  verdict: Verdict
+  checks: Check[]
+  readings: Record<string, unknown>
+}
+
+const parsed = baseParseArgs(process.argv, {
+  minArgs: 0,
+  usage: '[--json] [--workspace <dir>] [--home <dir>] [--host claude|codex|agy]',
+  flags: {
+    json: { type: 'boolean' },
+    workspace: { type: 'string' },
+    home: { type: 'string' },
+    host: { type: 'string' },
+  },
+  help: 'return',
+  unknown: 'reject',
+})
+if (parsed.help) helpExit(USAGE)
+if (parsed.error) {
+  console.error(parsed.error)
+  process.exit(2)
+}
+
+const AS_JSON = parsed.flags.json === true
+const WORKSPACE = path.resolve(typeof parsed.flags.workspace === 'string' ? parsed.flags.workspace : process.cwd())
+const HOME = path.resolve(typeof parsed.flags.home === 'string' ? parsed.flags.home : (process.env.HOME || os.homedir()))
+const ONLY = typeof parsed.flags.host === 'string' ? parsed.flags.host : null
+
+// ── small readers ─────────────────────────────────────────────────────────────────────────────────
+
+function readText(file: string): string | null {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function readJson<T = any>(file: string): T | null {
+  const text = readText(file)
+  if (text === null) return null
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    return null
+  }
+}
+
+function exists(file: string): boolean {
+  try {
+    fs.accessSync(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isDir(file: string): boolean {
+  try {
+    return fs.statSync(file).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function expandHome(p: string): string {
+  return p.startsWith('~/') ? path.join(HOME, p.slice(2)) : p
+}
+
+function dirNames(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
+      .map((e) => e.name)
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+/** Run a read-only command; returns null when the binary is absent / it cannot be read. */
+function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): { ok: boolean; out: string } | null {
+  const r = spawnSync(cmd, args, {
+    cwd: opts.cwd || WORKSPACE,
+    encoding: 'utf8',
+    timeout: opts.timeoutMs ?? 15000,
+  })
+  if (r.error) return null
+  return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}` }
+}
+
+/**
+ * Resolve a bare command name against PATH WITHOUT a shell.
+ * ⛔ `sh -lc 'command -v …'` was the first version and it is untestable: a login shell
+ * re-sources the profile, so a test that injects a fake CLI via PATH would still see the
+ * host's real one and report a machine reading it did not take (hard rule 4).
+ */
+function which(cmd: string): boolean {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  for (const dir of dirs) {
+    const candidate = path.join(dir, cmd)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      if (fs.statSync(candidate).isFile()) return true
+    } catch {
+      /* keep looking */
+    }
+  }
+  return false
+}
+
+/** The quay repo dogfoods the vendored build; every other project consumes a release. */
+const IS_DEV_WORKSPACE = exists(path.join(WORKSPACE, 'plugin', 'hosts.json'))
+
+const HOSTS_JSON = readJson<{
+  portableSkills: Array<{ name: string; packageName?: string }>
+  hostOnlySkills: Record<string, string>
+  hosts: Record<string, any>
+}>(path.join(import.meta.dirname, '..', 'hosts.json'))
+
+function portableNames(): string[] {
+  return (HOSTS_JSON?.portableSkills || []).map((s) => s.name)
+}
+function packageName(skill: string): string {
+  const e = (HOSTS_JSON?.portableSkills || []).find((s) => s.name === skill)
+  return e?.packageName || skill
+}
+function allSkillNames(): string[] {
+  return [...portableNames(), ...Object.keys(HOSTS_JSON?.hostOnlySkills || {})]
+}
+
+/** The skill source in the JUDGED workspace, falling back to this script's repo root. */
+function skillFile(name: string): string | null {
+  for (const root of [WORKSPACE, path.join(import.meta.dirname, '..', '..')]) {
+    const f = path.join(root, 'plugin', 'skills', name, 'SKILL.md')
+    if (exists(f)) return f
+  }
+  return null
+}
+
+function stableDistVersion(): string | null {
+  const dist = path.join(HOME, '.local', 'share', 'quay', 'quay.js')
+  if (!exists(dist)) return null
+  const r = run(process.execPath, [dist, '--version'], { cwd: HOME })
+  if (!r || !r.ok) return null
+  const m = r.out.match(/\d+\.\d+\.\d+(?:-[\w.]+)?/)
+  return m ? m[0] : null
+}
+
+/** Parse a `[mcp_servers.quay]` table from a TOML text (the keys this repo writes). */
+function tomlQuayTable(text: string): Record<string, string> | null {
+  const lines = text.split(/\r?\n/)
+  const start = lines.findIndex((l) => /^\s*\[mcp_servers\.quay\]\s*$/.test(l))
+  if (start < 0) return null
+  const out: Record<string, string> = {}
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i]
+    if (/^\s*\[/.test(l)) break
+    const m = l.match(/^\s*([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$/)
+    if (!m) continue
+    let v = m[2]
+    if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1)
+    out[m[1]] = v
+  }
+  return out
+}
+
+function argsFromTomlValue(v: string | undefined): string[] {
+  if (!v) return []
+  const m = v.match(/\[(.*)\]/)
+  if (!m) return []
+  return [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1])
+}
+
+function verdictOf(checks: Check[]): Verdict {
+  if (checks.some((c) => c.state === 'failed')) return 'incompatible'
+  if (checks.some((c) => c.state === 'not-evaluated')) return 'not-evaluated'
+  return 'compatible'
+}
+
+// ── Claude Code adapter ───────────────────────────────────────────────────────────────────────────
+
+function doctorClaude(): HostReport {
+  const checks: Check[] = []
+  const readings: Record<string, unknown> = {}
+  const h = HOSTS_JSON?.hosts?.claude
+  const recordsFile = expandHome(h?.userInstall?.recordsFile || '~/.claude/plugins/installed_plugins.json')
+  const userSettingsFile = expandHome(h?.userInstall?.settingsFile || '~/.claude/settings.json')
+
+  const records = readJson<any>(recordsFile)
+  const entries: any[] = records?.plugins?.['quay@quay'] || []
+  const userEntry = entries.find((e) => e?.scope === 'user')
+  const projectEntries = entries.filter((e) => e?.scope === 'project')
+  readings.recordsFile = recordsFile
+  readings.userVersion = userEntry?.version ?? null
+  readings.userInstallPath = userEntry?.installPath ?? null
+  readings.projectScopedRecords = projectEntries.length
+  readings.projectScopedVersions = [...new Set(projectEntries.map((e) => e?.version))]
+
+  checks.push(userEntry
+    ? { name: 'claude.userScopeInstall', state: 'passed', detail: `quay@quay user-scope ${userEntry.version} at ${userEntry.installPath}` }
+    : { name: 'claude.userScopeInstall', state: records ? 'failed' : 'not-evaluated', detail: records ? 'no user-scope quay@quay record' : `cannot read ${recordsFile}` })
+
+  checks.push(projectEntries.length === 0
+    ? { name: 'claude.noProjectScopePins', state: 'passed', detail: '0 project-scope install records (user-space is the only channel)' }
+    : {
+      name: 'claude.noProjectScopePins',
+      state: 'failed',
+      detail: `${projectEntries.length} project-scope records pin quay@quay ${[...new Set(projectEntries.map((e) => e?.version))].join(',')} and stop following user-scope upgrades — remove them; the user-scope install already enables every project`,
+    })
+
+  const userSettings = readJson<any>(userSettingsFile)
+  if (!userSettings) {
+    checks.push({ name: 'claude.userSettings', state: 'not-evaluated', detail: `cannot read ${userSettingsFile}` })
+  } else {
+    const enabled = userSettings.enabledPlugins || {}
+    readings.userEnabledPlugins = enabled
+    checks.push(enabled['quay@quay'] === true
+      ? { name: 'claude.userEnableReleaseChannel', state: 'passed', detail: 'enabledPlugins["quay@quay"] = true' }
+      : { name: 'claude.userEnableReleaseChannel', state: 'failed', detail: 'user-level settings do not enable the release channel quay@quay (AC-161 allows it)' })
+    const devKeys = Object.keys(enabled).filter((k) => k.includes('quay') && k !== 'quay@quay')
+    checks.push(devKeys.length === 0
+      ? { name: 'claude.noDevChannelAtUserLevel', state: 'passed', detail: 'no quay dev/directory enable key at user level (AC-161)' }
+      : { name: 'claude.noDevChannelAtUserLevel', state: 'failed', detail: `user-level enabledPlugins carries dev key(s): ${devKeys.join(', ')}` })
+  }
+
+  // Which channel is this workspace using?
+  const proj = readJson<any>(path.join(WORKSPACE, '.claude', 'settings.json'))
+  const local = readJson<any>(path.join(WORKSPACE, '.claude', 'settings.local.json'))
+  const projEnabled = { ...(proj?.enabledPlugins || {}), ...(local?.enabledPlugins || {}) }
+  readings.workspaceEnabledPlugins = projEnabled
+  const devOn = projEnabled['quay@quay-dev'] === true
+  const publishedOff = projEnabled['quay@quay'] === false
+  const publishedOn = projEnabled['quay@quay'] === true
+  if (devOn && publishedOn) {
+    checks.push({ name: 'claude.workspaceChannel', state: 'failed', detail: 'both quay@quay-dev and quay@quay are enabled in this workspace — two skills/MCP copies can load' })
+  } else if (devOn) {
+    checks.push({
+      name: 'claude.workspaceChannel',
+      state: publishedOff ? 'passed' : 'failed',
+      detail: publishedOff
+        ? 'dev channel (quay@quay-dev) enabled; published quay@quay explicitly disabled'
+        : 'dev channel enabled but published quay@quay is NOT explicitly disabled (a user-level enable can double-load)',
+    })
+  } else {
+    checks.push({ name: 'claude.workspaceChannel', state: 'passed', detail: publishedOn ? 'published channel enabled at project level' : 'no project-level override (inherits user level)' })
+  }
+
+  // Installed skills + MCP entry of the user-scope package.
+  const installPath = userEntry?.installPath ? String(userEntry.installPath) : null
+  if (installPath && isDir(installPath)) {
+    const skills = dirNames(path.join(installPath, 'skills'))
+    readings.installedSkills = skills
+    const want = allSkillNames().sort()
+    const missing = want.filter((s) => !skills.includes(s))
+    checks.push(missing.length === 0 && skills.every((s) => want.includes(s))
+      ? { name: 'claude.installedSkillsMatch', state: 'passed', detail: `${skills.length} skills == declared ${want.length}` }
+      : { name: 'claude.installedSkillsMatch', state: 'failed', detail: `installed ${skills.length} vs declared ${want.length}; missing=${JSON.stringify(missing)}; extra=${JSON.stringify(skills.filter((s) => !want.includes(s)))}` })
+    const mcp = path.join(installPath, '.mcp.json')
+    checks.push(exists(mcp)
+      ? { name: 'claude.installedMcpEntry', state: 'passed', detail: `${mcp} present` }
+      : { name: 'claude.installedMcpEntry', state: 'failed', detail: `${mcp} missing` })
+  } else {
+    checks.push({ name: 'claude.installedSkillsMatch', state: userEntry ? 'failed' : 'not-evaluated', detail: userEntry ? `installPath is not a directory: ${installPath}` : 'no user-scope install to inspect' })
+  }
+
+  // Version skew against the stable dist (the user-space install Codex/agy spawn).
+  // In the quay dev workspace the capability comes from the Claude DEV channel
+  // (quay@quay-dev), so a lagging user-scope release is a READING, not a red — judging it
+  // red would make every dev-workspace round permanently red for a state the decision
+  // accepts (hard rule 12: a prerequisite that can never be satisfied blocks forever).
+  const distV = stableDistVersion()
+  readings.stableDistVersion = distV
+  readings.versionSkew = distV && userEntry?.version
+    ? { userVersion: userEntry.version, stableDist: distV, equal: distV === userEntry.version }
+    : null
+  if (!distV || !userEntry?.version) {
+    checks.push({ name: 'claude.versionSkewVsStableDist', state: 'not-evaluated', detail: `stable dist version=${distV ?? 'unreadable'}, claude user version=${userEntry?.version ?? 'unreadable'}` })
+  } else if (IS_DEV_WORKSPACE) {
+    checks.push({
+      name: 'claude.versionSkewVsStableDist',
+      state: 'passed',
+      detail: `dev workspace: user-scope ${userEntry.version} vs stable dist ${distV} — recorded as a reading, not a red (quay@quay-dev supplies this repo's capability)`,
+    })
+  } else {
+    checks.push(distV === userEntry.version
+      ? { name: 'claude.versionSkewVsStableDist', state: 'passed', detail: `claude user install == stable dist == ${distV}` }
+      : { name: 'claude.versionSkewVsStableDist', state: 'failed', detail: `claude user install ${userEntry.version} != stable dist ${distV}` })
+  }
+
+  return { host: 'claude', verdict: verdictOf(checks), checks, readings }
+}
+
+// ── Codex adapter ────────────────────────────────────────────────────────────────────────────────
+
+function doctorCodex(): HostReport {
+  const checks: Check[] = []
+  const readings: Record<string, unknown> = {}
+  const h = HOSTS_JSON?.hosts?.codex
+  const userConfig = expandHome(h?.userInstall?.config || '~/.codex/config.toml')
+  const pluginDir = expandHome(h?.userInstall?.pluginDir || '~/.codex/quay-marketplace/plugins/quay')
+  const workspaceConfig = path.join(WORKSPACE, h?.mcp?.projectConfig || '.codex/config.toml')
+  const isDevWorkspace = IS_DEV_WORKSPACE
+
+  const userText = readText(userConfig)
+  readings.userConfig = userConfig
+  readings.devWorkspace = isDevWorkspace
+  if (userText === null) {
+    checks.push({ name: 'codex.userPluginEnabled', state: 'not-evaluated', detail: `cannot read ${userConfig}` })
+  } else {
+    const hasMarketplace = /\[marketplaces\.quay-local\]/.test(userText)
+    const enabled = /\[plugins\."?quay@quay-local"?\]\s*\n(?:[^\n]*\n)*?enabled\s*=\s*true/.test(userText)
+    checks.push(hasMarketplace && enabled
+      ? { name: 'codex.userPluginEnabled', state: 'passed', detail: 'quay-local marketplace declared and quay@quay-local enabled at user level' }
+      : { name: 'codex.userPluginEnabled', state: 'failed', detail: `marketplace=${hasMarketplace}, plugin enabled=${enabled} in ${userConfig}` })
+  }
+
+  const manifest = readJson<any>(path.join(pluginDir, '.codex-plugin', 'plugin.json'))
+  readings.installedVersion = manifest?.version ?? null
+  if (!manifest) {
+    checks.push({ name: 'codex.installedPackage', state: 'not-evaluated', detail: `no installed package at ${pluginDir}` })
+  } else {
+    checks.push({ name: 'codex.installedPackage', state: 'passed', detail: `quay ${manifest.version} at ${pluginDir}` })
+    const skills = dirNames(path.join(pluginDir, 'skills'))
+    const want = portableNames().map(packageName).sort()
+    const missing = want.filter((s) => !skills.includes(s))
+    const extra = skills.filter((s) => !want.includes(s))
+    readings.installedSkills = skills
+    checks.push(missing.length === 0 && extra.length === 0
+      ? { name: 'codex.installedSkillsMatch', state: 'passed', detail: `${skills.length} skills == declared ${want.length}` }
+      : { name: 'codex.installedSkillsMatch', state: 'failed', detail: `installed ${skills.length} vs declared ${want.length}; missing=${JSON.stringify(missing)}; extra=${JSON.stringify(extra)}` })
+    const mcp = readJson<any>(path.join(pluginDir, '.mcp.json'))
+    const entry = mcp?.mcpServers?.quay?.args?.[0]
+    readings.installedMcpEntry = entry ?? null
+    checks.push(entry && exists(expandHome(String(entry)))
+      ? { name: 'codex.installedMcpEntry', state: 'passed', detail: `${entry} exists` }
+      : { name: 'codex.installedMcpEntry', state: 'failed', detail: `installed .mcp.json quay args[0]=${entry ?? 'missing'} does not resolve` })
+  }
+
+  const wsText = readText(workspaceConfig)
+  if (wsText === null) {
+    checks.push({ name: 'codex.workspaceConfig', state: 'not-evaluated', detail: `no ${workspaceConfig} (relies on the user-level plugin; allowed)` })
+  } else {
+    const table = tomlQuayTable(wsText)
+    readings.workspaceQuayTable = table
+    if (!table) {
+      // The 2026-12-07 decision allows a user-level plugin to supply the server, so the
+      // ABSENCE of a project-scoped table is a pass — but the dev-workspace source/cwd
+      // judgments then have no input, and "no input" reports as its own state (hard rule 3b).
+      checks.push({ name: 'codex.workspaceConfig', state: 'passed', detail: 'no project-scoped [mcp_servers.quay] (user-level plugin supplies it)' })
+      if (isDevWorkspace) {
+        checks.push({ name: 'codex.devWorkspaceMcpSource', state: 'not-evaluated', detail: 'no project-scoped [mcp_servers.quay] table — the spawn source cannot be read from this config' })
+        checks.push({ name: 'codex.devWorkspaceCwd', state: 'not-evaluated', detail: 'no project-scoped [mcp_servers.quay] table — the spawn cwd cannot be read from this config' })
+      }
+    } else {
+      const cwd = table.cwd
+      const approval = table.default_tools_approval_mode
+      const args = argsFromTomlValue(table.args)
+      const hasCommand = Boolean(table.command) || args.length > 0
+
+      // 2026-12-07 decision: this machine does not use default_tools_approval_mode. Its
+      // presence is the red — a project that re-declares it is pinning per-project policy
+      // the user-level plugin already owns.
+      checks.push(approval === undefined
+        ? { name: 'codex.workspaceApproval', state: 'passed', detail: 'no default_tools_approval_mode (the 2026-12-07 decision: this machine does not use it)' }
+        : { name: 'codex.workspaceApproval', state: 'failed', detail: `default_tools_approval_mode=${JSON.stringify(approval)} is declared — the 2026-12-07 decision is that this machine does not use it; remove it` })
+
+      if (isDevWorkspace) {
+        // The dev workspace dogfoods the VENDORED build. A relative args[0] is resolved
+        // against the spawn cwd, so a declared cwd must point at a real directory.
+        const expected = (h?.devWorkspace?.mcpArgs || ['plugin/vendor/quay/dist/quay.js', 'mcp'])[0]
+        checks.push(args[0] === expected
+          ? { name: 'codex.devWorkspaceMcpSource', state: 'passed', detail: `dev workspace spawns ${args[0]}` }
+          : { name: 'codex.devWorkspaceMcpSource', state: 'failed', detail: `dev workspace spawns ${JSON.stringify(args[0] ?? null)}; expected ${expected} (the vendored build, not TS source / a plugin cache)` })
+        const cwdDir = cwd ? path.resolve(WORKSPACE, cwd) : null
+        checks.push(cwdDir && isDir(cwdDir)
+          ? { name: 'codex.devWorkspaceCwd', state: 'passed', detail: `cwd=${cwd} resolves to ${cwdDir}` }
+          : { name: 'codex.devWorkspaceCwd', state: 'failed', detail: cwd ? `cwd=${cwd} does not resolve to a directory (${cwdDir})` : 'no cwd declared — the repo-root-relative args[0] resolves against the session cwd instead' })
+      } else {
+        checks.push(hasCommand
+          ? { name: 'codex.consumerProjectMcp', state: 'failed', detail: `consumer project declares its own command/args (${JSON.stringify(args)}); user-space plugin should supply the server — keep only cwd + default_tools_approval_mode` }
+          : { name: 'codex.consumerProjectMcp', state: 'passed', detail: 'consumer project does not re-declare the server command/args' })
+        // A declared cwd must resolve; its absence is fine here (there is no relative
+        // args[0] of our own to anchor — the user-level plugin supplies the server).
+        checks.push(!cwd
+          ? { name: 'codex.workspaceCwd', state: 'passed', detail: 'no project-scoped cwd (the user-level plugin supplies the server)' }
+          : isDir(path.resolve(WORKSPACE, cwd))
+            ? { name: 'codex.workspaceCwd', state: 'passed', detail: `cwd=${cwd} resolves to ${path.resolve(WORKSPACE, cwd)}` }
+            : { name: 'codex.workspaceCwd', state: 'failed', detail: `cwd=${cwd} does not resolve to a directory` })
+      }
+    }
+  }
+
+  const cli = which('codex') ? run('codex', ['mcp', 'list'], { cwd: WORKSPACE, timeoutMs: 20000 }) : null
+  if (!cli) {
+    checks.push({ name: 'codex.liveMcpList', state: 'not-evaluated', detail: 'codex CLI absent or the command could not be read' })
+  } else {
+    const line = cli.out.split(/\r?\n/).find((l) => /^\s*quay\s{2,}/.test(l))
+    readings.liveMcpRow = line ? line.trim() : null
+    checks.push(line
+      ? { name: 'codex.liveMcpList', state: 'passed', detail: line.trim() }
+      : { name: 'codex.liveMcpList', state: 'failed', detail: 'codex mcp list has no quay row' })
+  }
+
+  const distV = stableDistVersion()
+  readings.stableDistVersion = distV
+  if (!distV || !manifest?.version) {
+    checks.push({ name: 'codex.versionVsStableDist', state: 'not-evaluated', detail: `stable=${distV ?? 'unreadable'}, installed=${manifest?.version ?? 'unreadable'}` })
+  } else {
+    checks.push(distV === manifest.version
+      ? { name: 'codex.versionVsStableDist', state: 'passed', detail: `installed == stable dist == ${distV}` }
+      : { name: 'codex.versionVsStableDist', state: 'failed', detail: `installed ${manifest.version} != stable dist ${distV}` })
+  }
+
+  return { host: 'codex', verdict: verdictOf(checks), checks, readings }
+}
+
+// ── agy adapter ───────────────────────────────────────────────────────────────────────────────────
+
+function doctorAgy(): HostReport {
+  const checks: Check[] = []
+  const readings: Record<string, unknown> = {}
+  const h = HOSTS_JSON?.hosts?.agy
+  const userMcp = expandHome(h?.mcp?.config || '~/.gemini/config/mcp_config.json')
+  const limit = Number(h?.skillBodyLimitBytes || 24000)
+  const dist = path.join(HOME, '.local', 'share', 'quay', 'quay.js')
+
+  const mcp = readJson<any>(userMcp)
+  const entry = mcp?.mcpServers?.quay
+  const arg0 = entry?.args?.[0]
+  readings.userMcp = userMcp
+  readings.userMcpArg0 = arg0 ?? null
+  if (!mcp) {
+    checks.push({ name: 'agy.userMcp', state: 'not-evaluated', detail: `cannot read ${userMcp}` })
+  } else if (!entry || entry.disabled === true) {
+    checks.push({ name: 'agy.userMcp', state: 'failed', detail: `no enabled quay server in ${userMcp}` })
+  } else if (!arg0 || !exists(expandHome(String(arg0)))) {
+    checks.push({ name: 'agy.userMcp', state: 'failed', detail: `quay args[0]=${arg0 ?? 'missing'} does not resolve` })
+  } else if (path.resolve(expandHome(String(arg0))) !== path.resolve(dist)) {
+    checks.push({ name: 'agy.userMcp', state: 'failed', detail: `quay args[0]=${arg0} is not the stable dist ${dist}` })
+  } else {
+    checks.push({ name: 'agy.userMcp', state: 'passed', detail: `user-level quay -> ${arg0}` })
+  }
+
+  const agyBin = which('agy')
+  readings.agyCliPresent = agyBin
+  let pluginNames: string[] = []
+  if (agyBin) {
+    const list = run('agy', ['plugin', 'list', '--json'], { cwd: WORKSPACE, timeoutMs: 20000 })
+    if (list) {
+      try {
+        const arr = JSON.parse(list.out)
+        pluginNames = Array.isArray(arr) ? arr.map((p: any) => String(p?.name ?? p)).filter(Boolean) : []
+      } catch {
+        /* unreadable -> pluginNames stays [] but the check below reports not-evaluated */
+      }
+    }
+  }
+  readings.installedPlugins = pluginNames
+  checks.push(pluginNames.length > 0
+    ? { name: 'agy.pluginInstalled', state: 'passed', detail: `agy plugin list: ${pluginNames.join(', ')}` }
+    : { name: 'agy.pluginInstalled', state: agyBin ? 'failed' : 'not-evaluated', detail: agyBin ? 'agy plugin list is empty — no installed package carries the skills' : 'agy CLI absent' })
+
+  // Skills actually visible to an agy session: installed plugin skills if present, else the
+  // workspace .agents/skills fallback (agy resolves it from the workspace root).
+  // ⛔ Read the plugins dir from DISK, not from `agy plugin list`: gating a filesystem
+  // reading on the CLI made a present-but-unlisted package report "0 of 12 skills" — that
+  // is a FAILED reading produced by a MISSING one (hard rule 3b).
+  const pluginSkills = dirNames(path.join(HOME, '.gemini', 'config', 'plugins', 'quay', 'skills'))
+  const workspaceSkills = dirNames(path.join(WORKSPACE, '.agents', 'skills'))
+  readings.pluginSkills = pluginSkills
+  readings.workspaceSkills = workspaceSkills
+  const visible = pluginSkills.length > 0 ? pluginSkills : workspaceSkills
+  const want = portableNames().map(packageName).sort()
+  const missing = want.filter((s) => !visible.includes(s))
+  checks.push(missing.length === 0
+    ? { name: 'agy.skillsAvailable', state: 'passed', detail: `${visible.length} quay skills visible == declared ${want.length}` }
+    : { name: 'agy.skillsAvailable', state: 'failed', detail: `quay skills visible=${visible.length} vs declared ${want.length}; missing=${JSON.stringify(missing)}` })
+
+  // agy's 24KB body limit — the two big skills are truncated on this host.
+  const oversized: Array<{ name: string; bytes: number }> = []
+  for (const name of portableNames()) {
+    const f = skillFile(name)
+    if (!f) continue
+    const bytes = Buffer.byteLength(readText(f) || '', 'utf8')
+    if (bytes > limit) oversized.push({ name, bytes })
+  }
+  readings.skillBodyLimit = limit
+  readings.oversizedSkills = oversized
+  checks.push(oversized.length === 0
+    ? { name: 'agy.skillBodyLimit', state: 'passed', detail: `all portable skills <= ${limit} B` }
+    : { name: 'agy.skillBodyLimit', state: 'failed', detail: `${oversized.length} skill(s) exceed agy's ${limit} B body limit and will be truncated: ${oversized.map((o) => `${o.name}(${o.bytes})`).join(', ')}` })
+
+  if (!agyBin) {
+    checks.push({ name: 'agy.liveMcpList', state: 'not-evaluated', detail: 'agy CLI absent' })
+  } else {
+    const list = run('agy', ['mcp', 'list'], { cwd: WORKSPACE, timeoutMs: 20000 })
+    const row = list?.out.split(/\r?\n/).find((l) => /^quay\s/.test(l.trim()))
+    readings.liveMcpRow = row ? row.trim() : null
+    checks.push(row
+      ? { name: 'agy.liveMcpList', state: 'passed', detail: row.trim() }
+      : { name: 'agy.liveMcpList', state: 'failed', detail: 'agy mcp list has no quay row' })
+  }
+
+  const ver = agyBin ? run('agy', ['--version'], { cwd: WORKSPACE }) : null
+  readings.agyVersion = ver ? ver.out.trim().split(/\r?\n/)[0] : null
+
+  return { host: 'agy', verdict: verdictOf(checks), checks, readings }
+}
+
+// ── main ─────────────────────────────────────────────────────────────────────────────────────────
+
+const want = ONLY ? [ONLY] : ['claude', 'codex', 'agy']
+const unknownHost = want.find((h) => !['claude', 'codex', 'agy'].includes(h))
+if (unknownHost) {
+  console.error(`unknown --host: ${unknownHost} (expected claude | codex | agy)`)
+  process.exit(2)
+}
+
+const reports: HostReport[] = []
+for (const host of want) {
+  if (host === 'claude') reports.push(doctorClaude())
+  else if (host === 'codex') reports.push(doctorCodex())
+  else reports.push(doctorAgy())
+}
+
+const failed = reports.some((r) => r.verdict === 'incompatible')
+const notEvaluated = reports.some((r) => r.verdict === 'not-evaluated')
+const overall: Verdict = failed ? 'incompatible' : notEvaluated ? 'not-evaluated' : 'compatible'
+const exit = failed ? 1 : notEvaluated ? 3 : 0
+
+if (AS_JSON) {
+  process.stdout.write(JSON.stringify({ workspace: WORKSPACE, home: HOME, verdict: overall, exit, hosts: reports }, null, 2) + '\n')
+} else {
+  console.log(`host-doctor — workspace: ${WORKSPACE}`)
+  console.log(`              home:      ${HOME}`)
+  for (const r of reports) {
+    console.log(`\n=== ${r.host}: ${r.verdict.toUpperCase()} ===`)
+    for (const c of r.checks) {
+      const mark = c.state === 'passed' ? 'PASS' : c.state === 'failed' ? 'FAIL' : 'NOT-EVALUATED'
+      console.log(`  ${mark.padEnd(14)} ${c.name}: ${c.detail}`)
+    }
+  }
+  console.log(`\n=== RESULT: ${overall.toUpperCase()} (exit ${exit}) ===`)
+}
+process.exit(exit)
