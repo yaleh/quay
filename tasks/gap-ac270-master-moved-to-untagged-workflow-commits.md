@@ -284,6 +284,95 @@ node packages/quay/bin/quay.js goal gate AC-270 --dry-run >/dev/null && echo unp
 ⛔ 本轮**没有**做任何 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`，
 也没有提前推 tag：一个可预知为红的 Release run 只会把一个红 run 与一个误导性 tag 留在发布史上。
 
+### 2026-12-07T07:05Z 续做轮 —— AC4/5/6 在合并 develop 后重取为绿；并实测出解除条件 ③ 的**真实前置**（切版被 shipped-set 天花板拒绝）
+
+本轮把 develop（`40e650120`）合入 worktree（合并提交 `43b77e31f`，无冲突），按 `scripts/test.sh` 的
+`PREBUILT_DIST_*` 指示重建 dist（`packages/quay/scripts/build-dist.mjs` +
+`packages/quay-native/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist`；两条 build
+均 `scopeMode=systemd-scope / memoryMaxBytes=4294967296 / oomKill=0`），随后重取 AC4/AC5/AC6（逐字读数
+见下），并**首次**用 `release-cut.sh --dry-run` 对「切 v0.32.0」做只读 preflight。
+
+**新读数：解除条件 ③ 现在会被 preflight 拒绝（立案时不存在）**
+
+```text
+$ bash plugin/scripts/release-cut.sh 0.32.0 --root /data/home/yale/work/quay --dry-run
+CAUSE=release-cut-dirty-tree — tracked files are modified in /data/home/yale/work/quay; commit or
+  stash them first (the cut tags the tree it validated, so a dirty tree makes that validation
+  meaningless)                                                                    exit=2
+
+$ bash plugin/scripts/release-cut.sh 0.32.0 --root <clean worktree> --dry-run
+preflight: the run will be governed by '.github/workflows/release.yml' at v0.32.0 (the release tag;
+  its tree is 'develop' at cut time); vs 'develop': 0 insertions / 0 deletions (identical to 'develop')
+CAUSE=release-cut-shipped-set-ceiling-exceeded — the artifact built from 'develop' exceeds the
+  shipped-set size ceiling: files 323 > ceiling 311 (exceeds by 12); shLines 8177 > ceiling 7489
+  (exceeds by 688). release.yml's shipped-set-clean would FAIL on the tag this cut is about to push,
+  and that verdict cannot be repaired afterwards (release.yml reads the ceiling from the tag's own
+  tree). Re-anchor it DELIBERATELY on 'develop' first …: node --experimental-strip-types
+  plugin/scripts/shipped-set-rules.ts --reanchor <built-artifact-dir> --why "<why>" …, then re-run
+  this cut. Or pass --allow-shipped-set-ceiling to cut anyway                       exit=2
+
+$ git show develop:plugin/shipped-set-baseline.json → shipped = {files:311, bytes:71435341, shLines:7489}
+```
+
+⇒ **`release-cut.sh v0.32.0` 现在跑不通**，且成因不是本任务新增的那个脚本（它尚未落地），而是
+develop 自 v0.31.1 以来的既存增长（+12 files / +688 .sh code lines）。这条正是 task 3 顺序约束
+预言的 `CAUSE=release-cut-shipped-set-ceiling-exceeded`，只是它**在切版之前就已经成立**。
+⛔ `--allow-shipped-set-ceiling` **不解阻塞**：它只是把同一判定推迟到 `release.yml` 的
+`shipped-set-clean`（跑在 tag 树上）⇒ 那一跑必红 ⇒ `advance-master` 永不执行 ⇒ AC1/AC2 仍取假。
+⇒ 解除条件 ③ 之前必须先加一步：**在 develop 上以一次提交 re-anchor 尺寸天花板**
+（`shipped-set-rules.ts --reanchor <artifactDir> --why "…"`，数字不得手写）。这一步写 develop，
+仍属人/manager 或 driver 收尾路径，⛔ 本 worker 不自行执行。
+
+**落地时会撞上的第二条（不是本轮阻塞，但会改变合并解析方向）**：本分支自己的 ceiling 仍是
+`{files:316, bytes:80171135, shLines:7861}`，而 develop 的实测产物已是 323 files / 8177 shLines ⇒
+merge develop 时该文件会冲突，**解析方向 = 取较高的实测读数**（与 2026-12-07T00:45Z 轮的先例一致），
+否则本分支落地后会把 develop 的 ceiling 拉回到低于自身产物的值，堵住下一次发布。
+
+**本轮 AC1/AC2/AC3 仍未满足（逐字，主检出，2026-12-07T06:56Z–06:59Z）**
+
+```text
+$ git ls-remote origin refs/heads/master
+50d8c96b65f50e5566e520d29bede737328aabb2	refs/heads/master
+$ git rev-parse master                     → 50d8c96b65f50e5566e520d29bede737328aabb2
+$ git tag --points-at master               → （空）
+$ git rev-list master --not --tags | wc -l → 4
+$ node packages/quay/bin/quay.js goal gate AC-270 --dry-run
+  "verdict": "fail" … CAUSE=master-moved-to-a-non-tag-commit — master is at 50d8c96b6, which is
+  neither the pre-first-ff fossil 9316b797d nor any tag …
+$ git show develop:VERSION → 0.32.0 ; git ls-remote --tags origin 'v0.32*' → （空）
+```
+
+⇒ AC1/AC2 取假；AC3 依赖 AC1 的 tag，无可判对象。三条保持未勾选。⛔ 本轮没有推 tag，也没有
+`git push --force` / `--force-with-lease` / `update-ref refs/heads/master`。
+
+**本轮 AC4/AC5/AC6 读数（合并后重取，不是沿用上一轮）**
+
+```text
+(1) 真树  node ... workflow-dispatch-home-check.ts --root .
+    PASS: ok: 4 workflow file(s) read; … ci.yml, driver-restart-integration.yml,
+          publish-plugin-dist.yml, release.yml                                     exit=0
+(2) fixture 注入 new-gate.yml（on:\n  workflow_dispatch:）
+    CAUSE=dispatch-home-outside-set … : new-gate.yml. …                            exit=1
+(3) 移除 new-gate.yml → PASS …                                                     exit=0
+(4) root 无 .github/workflows/ → CAUSE=no-workflow-files …                         exit=3
+(5) grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+    1052:  # @static-object .github/workflows/ …
+    1053:  run_checker "workflow-dispatch-home-check" node --no-warnings --experimental-strip-types …
+(6) bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+    summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+(7) bash scripts/test.sh --for-task gap-ac270-master-moved-to-untagged-workflow-commits --allow-thin
+    scripts/test.sh: prebuilt-dist source=unknown fresh …
+    ✔ 9/9 (plugin/test/workflow-dispatch-home-check.test.mjs) …  ℹ pass 9 / ℹ fail 0  SCOPED_EXIT=0
+(8) anti-drift-touches-check.ts --task <id> --worktree <wt> --merge-target develop
+    ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (8 glob(s))       exit=0
+(9) grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md
+    51:- Master: `50d8c96b6` retired `.github/workflows/build-integration.yml` …
+    grep -n '46a52d9d' … → （无命中）；status: done
+```
+
+**本轮没有重新停放**：人已于 2026-12-07T06:51Z 解停（`af58edd3e` 删除了 `**PARKED**` 标记行并写明
+理由），本轮遵守该决定，任务保持 `status: ready`——release 一旦全绿，下一次派发即可勾选 AC1-3。
+
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本次改动是新增一个叶子检查器（plugin/scripts/workflow-dispatch-home-check.ts 只 import gate-script-base，无反向依赖）并把它登记进既有 static-gate registry，不改变任何模块的依赖方向；而 archguard 把本仓 plugin/scripts 视为单一 (root) 包，其 cycles=0 对该改动是 NOT-EVALUATED 而非一次测量，故这里不摆放数值读数。
