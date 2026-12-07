@@ -38,7 +38,7 @@
 #
 # Usage: bash plugin/scripts/agy-plugin-install.sh [--package <dir>] [--hosts <file>]
 #        [--dist-root <dir>] [--agy <path>] [--dry-run] [--verify] [--no-register]
-#        [--uninstall] [--timeout <seconds>]
+#        [--uninstall] [--unregister] [--timeout <seconds>]
 #   --package <dir>     the package to install/judge (default: this repo's plugin/agy). For a
 #                       release artifact pass <artifact>/agy.
 #   --hosts <file>      the declaration to read the skill set from (default: the package's SIBLING
@@ -49,7 +49,10 @@
 #                       an install never ships the dev checkout's possibly-stale dist)
 #   --agy <path>        the agy binary (default: `agy` on PATH)
 #   --no-register       skip the user-level `agy mcp add` step (the plugin-level server stays)
-#   --uninstall         uninstall the plugin and exit (no install, no verify)
+#   --uninstall         uninstall the plugin and exit (no install, no verify). The user-level MCP
+#                       registration is LEFT ALONE: it may pre-date the install, so removing it by
+#                       default would delete state this tool never created.
+#   --unregister        remove the user-level MCP registration (only meaningful with --uninstall)
 #   --timeout <secs>    per agy command (default: 180)
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
@@ -68,6 +71,7 @@ AGY="${AGY_BIN:-agy}"
 MODE="install"
 DO_REGISTER=1
 DO_UNINSTALL=0
+DO_UNREGISTER=0
 TIMEOUT_SEC=180
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -79,6 +83,7 @@ while [ $# -gt 0 ]; do
     --verify) MODE="verify"; shift ;;
     --no-register) DO_REGISTER=0; shift ;;
     --uninstall) DO_UNINSTALL=1; shift ;;
+    --unregister) DO_UNREGISTER=1; shift ;;
     --timeout) TIMEOUT_SEC="$2"; shift 2 ;;
     *) echo "agy-plugin-install: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -205,6 +210,10 @@ judge_install() {
 }
 
 # ── --uninstall: teardown, nothing else ─────────────────────────────────────────────────────────
+# ⚠️ The user-level MCP registration is NOT removed by default. It may PRE-EXIST the plugin install
+# (measured on this machine 2026-12-07: an `--uninstall` that also ran `agy mcp remove` deleted a
+# registration the operator had made before, and `agy mcp list` went from one `quay` row to none —
+# a teardown silently removing state it never created). `--unregister` is the explicit opt-in.
 if [ "$DO_UNINSTALL" -eq 1 ]; then
   if [ -z "$AGY_CMD" ]; then
     skip "agy not found at '${AGY}' — cannot uninstall"
@@ -216,7 +225,12 @@ if [ "$DO_UNINSTALL" -eq 1 ]; then
   else
     note "agy plugin uninstall ${PLUGIN_NAME} reported nothing to remove"
   fi
-  "$AGY" mcp remove "$PLUGIN_NAME" >/dev/null 2>&1 || true
+  if [ "$DO_UNREGISTER" -eq 1 ]; then
+    "$AGY" mcp remove "$PLUGIN_NAME" >/dev/null 2>&1 || true
+    note "removed the user-level '${PLUGIN_NAME}' MCP registration (--unregister)"
+  else
+    note "left the user-level MCP registration alone (it may pre-exist; pass --unregister to remove it)"
+  fi
   printf '=== RESULT: PASS (teardown) ===\n'
   exit 0
 fi

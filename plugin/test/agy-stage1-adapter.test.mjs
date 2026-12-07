@@ -669,3 +669,25 @@ test('E9 an UNAUTHENTICATED client is reported as NOT-EVALUATED, not as a packag
   assert.match(r.stdout, /RESULT: NOT-EVALUATED/);
   assert.doesNotMatch(r.stdout, /left no tool schemas/, 'an auth failure must not be reported as a broken package');
 });
+
+test('E10 --uninstall leaves a PRE-EXISTING user-level MCP registration alone; --unregister removes it', () => {
+  // Measured on this machine 2026-12-07: an --uninstall that also ran `agy mcp remove` deleted a
+  // registration the operator had made BEFORE the plugin install. A teardown must not remove state
+  // it never created; the removal is an explicit opt-in.
+  const home = tmp('agy-uninstall-home-');
+  const fake = fakeAgy(tmp('agy-fake-'));
+  const runUninstall = (extra) => {
+    fs.writeFileSync(fake.invocationLog, '');
+    const r = spawnSync('bash', [installerScript, '--uninstall', '--agy', fake.bin, ...extra], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+    });
+    assert.equal(r.status, 0, `--uninstall must exit 0:\n${r.stdout}`);
+    return fs.readFileSync(fake.invocationLog, 'utf8');
+  };
+  const plain = runUninstall([]);
+  assert.ok(!/"remove"/.test(plain), `--uninstall alone must not call agy mcp remove:\n${plain}`);
+  const explicit = runUninstall(['--unregister']);
+  assert.match(explicit, /\["mcp","remove","quay"\]/, `--uninstall --unregister must remove the registration:\n${explicit}`);
+});
