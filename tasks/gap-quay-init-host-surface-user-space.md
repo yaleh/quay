@@ -101,16 +101,18 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 
 上一轮 `exited-not-landed` 的 rerun 点名两条：
 
-1. **`plugin/test/agy-stage1-adapter.test.mjs` A4（确定性红，已修）** —— 本任务按 AC2 在 Core 的 `printInstallSteps` 打印 agy 安装说明；A4 当时用 `codeOnlyText`（只屏蔽注释、**保留字符串字面量**）做裸 `\b(agy|antigravity)\b` 扫描，把用户可见的安装说明判成分支。这是判据在错误位置判定（硬规则 2/3b）：判据标题自己写的就是 **branch**。修法 = 抽一条共享判定原语 `checker-lib.ts#hostNameBranchLines`，只判两类**真分支**位置：(i) 代码位置（注释/字符串/模板/正则字面量屏蔽）的 agy 标识符/属性/导入名；(ii) 以字符串字面量形态对宿主名的分支 —— `=== "agy"`、`["agy"]`、`from "./agy…"`、`import("./agy…")`。`agy-stage1-adapter.test.mjs` A4 与 `host-parity-check.ts` 的 `core.noAgyBranch` 同时改用它（同一谓词，不留第二份）。负控制写进 `checker-lib.test.mjs`：4 种真分支形态命中、安装说明字符串 0 命中。读数：`node --test plugin/test/checker-lib.test.mjs plugin/test/agy-stage1-adapter.test.mjs` → 30/30 绿；`node plugin/scripts/host-parity-check.ts --json` → `core.noAgyBranch passed`（`0 agy/antigravity branch hits in Core (code positions + host-literal branch shapes)`）。
+1. **`plugin/test/agy-stage1-adapter.test.mjs` A4（确定性红，已修）** —— 本任务按 AC2 在 Core 的 `printInstallSteps` 打印 agy 安装说明；A4 当时用 `codeOnlyText`（只屏蔽注释、**保留字符串字面量**）做裸 `\b(agy|antigravity)\b` 扫描，把用户可见的安装说明判成分支。这是判据在错误位置判定（硬规则 2/3b）：判据标题自己写的就是 **branch**。修法 = 抽一条共享判定原语 `checker-lib.ts#hostNameBranchLines`，只判两类**真分支**位置：(i) 代码位置（注释/字符串/模板/正则字面量屏蔽）的 agy 标识符/属性/导入名；(ii) 以字符串字面量形态对宿主名的分支 —— `=== \"agy\"`、`[\"agy\"]`、`from \"./agy…\"`、`import(\"./agy…\")`。负控制写进 `checker-lib.test.mjs`：4 种真分支形态命中、安装说明字符串 0 命中。读数：`node --test plugin/test/checker-lib.test.mjs plugin/test/agy-stage1-adapter.test.mjs` → 30/30 绿；`node plugin/scripts/host-parity-check.ts --json` → `core.noAgyBranch passed`（`0 agy/antigravity branch hits in Core (code positions + host-literal branch shapes)`）。
+   **硬规则 5b 扫出的第三个载体（同一个修）**：`plugin/scripts/agy-stage1-selfcheck.sh` 里还留着**第二份**实现（`grep -rInE '\b(agy|antigravity)\b'` 只滤注释行、保留字符串）。它与 TS 谓词语义不同并已漂移 —— 自检因此在 E9 里把安装说明报成 `FAIL`，使「未认证 ⇒ exit 3」变成 exit 1。已删除该副本，自检改为只打印一条指针（`note Core host-agnosticism is judged in ONE place: …`），判定留在 `host-parity-check core.noAgyBranch` + A4 两处消费的同一谓词上。读数：`node --test plugin/test/agy-stage1-adapter.test.mjs plugin/test/host-parity-check.test.mjs plugin/test/checker-lib.test.mjs` → 48/48 绿。
 2. **`plugin/test/driver-anchor-stop.test.mjs` DoD（竞态假红，已修）** —— 日志行 `previous anchor record — …` 在写自己的 alive 记录**之前**落盘（顺序承重），测试读到日志行后**立即**读记录 ⇒ 与写盘赛跑。改为 `waitFor(() => readExitFile(root).pid === secondChild.pid)` 后再断言，强度不变（记录若永不覆盖仍超时失败）。`node --test plugin/test/driver-anchor-stop.test.mjs` → 13/13 绿。
 
 ### 2026-12-07 第二轮复验读数（本轮重跑，均为直接读数）
 
 - AC1 — fixture `init` exit 0；`find` 显示 `.agents/skills`（空）、`AGENTS.md`、无 `.codex/config.toml`；`host-doctor --workspace <fixture> --home <fresh> --host codex --json` ⇒ `codex.consumerProjectMcp = passed`、`codex.workspaceConfig = not-evaluated`（带具名原因）。
 - AC2 — 直接调 `printInstallSteps({homeDir:<fresh>})`：`── 1. Claude Code` / `── 2. Codex` / `── 3. agy (Google Antigravity CLI)` 三节齐全；Codex 节有 `codex mcp list` 检测、agy 节有 `agy mcp list` 检测；两节均无 project/local scope 配方。
-- AC3 — `.codex/config.toml`：`args=["plugin/vendor/quay/dist/quay.js","mcp"]`、`cwd="."`、无 `default_tools_approval_mode`；`host-doctor --workspace <worktree> --host codex --json` ⇒ `codex.workspaceApproval passed`、`codex.devWorkspaceMcpSource passed`、`codex.devWorkspaceCwd passed`；唯一红仍是宿主安装读数 `codex.installedSkillsMatch`（11 vs 12，缺 `quay-recover-dispatch`）。
+- AC3 — `.codex/config.toml`：`args=[\"plugin/vendor/quay/dist/quay.js\",\"mcp\"]`、`cwd=\".\"`、无 `default_tools_approval_mode`；`host-doctor --workspace <worktree> --host codex --json` ⇒ `codex.workspaceApproval passed`、`codex.devWorkspaceMcpSource passed`、`codex.devWorkspaceCwd passed`；唯一红仍是宿主安装读数 `codex.installedSkillsMatch`（11 vs 12，缺 `quay-recover-dispatch`）。
 - AC4 — `quay-init-closure-assertion.ts --gate` ⇒ PASS（6 file(s)，9 closed-set items）；九个测试文件 195/195；`npx tsc --noEmit -p packages/quay` exit 0。
 - AC5 — 默认 `.agents/skills` ⇒ 0 项；`--agents-skills` ⇒ 15 个条目全为符号链接且可解析（含 `quay-task-operator`）。
+- 合并 develop 后：`anti-drift-touches-check --task … --worktree <wt> --merge-target develop` ⇒ `ANTI-DRIFT OK: 23 actual file(s), all within declared Touches (24 glob(s))`；`bash scripts/test.sh --for-task gap-quay-init-host-surface-user-space --allow-thin` ⇒ **exit 0，316/316 pass**（scoped gate 绿）。
 
 ## 暗轴记录（ADR-007）
 
@@ -129,6 +131,7 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 - plugin/scripts/checker-lib.ts
 - plugin/scripts/codex-stage1-selfcheck.sh
 - plugin/scripts/codex-stage1-spawn-verify.sh
+- plugin/scripts/agy-stage1-selfcheck.sh
 - packages/quay/test/init.test.mjs
 - packages/quay/test/init-rerun-convergence.test.mjs
 - packages/quay/test/install-config-driven-e2e.test.mjs
