@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c1-naaczr
 title: "[cross-project dogfood] instrument-decay-check.ts hardcodes a
   catch-up-develop reason claiming 'goal-merge 执行 0 次' although the carrier it…"
-status: ready
+status: done
 labels:
   - gap
   - cross-project-dogfood
