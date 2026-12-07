@@ -743,6 +743,9 @@ export function collect(opts: CollectOptions): CollectResult {
   const logFetchBudgetMs = opts.logFetchBudgetMs ?? Infinity;
   const logFetchStartedAt = Date.now();
   let logDeadlineHit: string | null = null;
+  // 时间界之后被跳过拉日志的 run 数——只落**一条**汇总（⛔ 不逐 run 重复同一条警告：那会把轮记录
+  // 的 `ciRuns.warnings` 灌满 19 条同因记录，而「为什么少拉」已经由命中那一条说清了）。
+  let logDeferredRuns = 0;
   const logJobRe = opts.logJobRe ?? DEFAULT_LOG_JOB_RE;
   // 离线缝的承诺是「整条路径零 gh」——由「喂了 runs 又没给 runner」表达（见 CollectOptions.runs）。
   // ⛔ 不能只判 `!opts.runs`：那样测试缝（runs + 注入 runner）就永远测不到日志派生，而日志派生
@@ -826,8 +829,9 @@ export function collect(opts: CollectOptions): CollectResult {
         // 它现在同时覆盖 testFiles / prereqProvision / schedulerMs 三条派生路径。
         warnings.push(`log-budget-exhausted:${runId}:maxLogRuns=${maxLogRuns}`);
       } else if (logDeadlineHit !== null) {
-        // 时间界已到：本段不再拉任何日志（同一条警告只落一次，成因带 runId 与预算）。
-        warnings.push(`log-budget-deadline:${runId}:budgetMs=${logFetchBudgetMs}:firstDeferred=${logDeadlineHit}`);
+        // 时间界已到：本段不再拉任何日志。⛔ 不逐 run 重复同一条警告 —— 命中那一条已经落痕，
+        // 其余在循环后用**一条汇总**（`log-budget-deadline-deferred:<n>`）交代，仍不静默。
+        logDeferredRuns += 1;
       } else if (Date.now() - logFetchStartedAt >= logFetchBudgetMs) {
         // 到达本段的时间预算 ⇒ 停止拉日志（增量回填在下一段继续），⛔ 不静默少拉。
         logDeadlineHit = runId;
@@ -870,6 +874,10 @@ export function collect(opts: CollectOptions): CollectResult {
     records.push(buildRecord(r, { jobs, timeouts, testFiles, prereqByJob, schedulerByJob, notStartedCause }));
   }
 
+  // 时间界的同一成因只留一条汇总（见 `logDeferredRuns` 的注释）。
+  if (logDeadlineHit !== null && logDeferredRuns > 0) {
+    warnings.push(`log-budget-deadline-deferred:${logDeferredRuns}`);
+  }
   return { records, warnings, logRunsFetched: logRunsUsed };
 }
 

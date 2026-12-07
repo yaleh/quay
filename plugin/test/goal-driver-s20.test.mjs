@@ -327,6 +327,39 @@ test("AC 阶段计时 — 这一轮到不了计时点 ⇒ value.phases 是 {eval
   assert.equal(fact.state, "failed", "CLI 解析不出 ⇒ 该轮 failed（既有语义不变）");
 });
 
+// ── 用例 7：CI 采集段的每段日志预算（Plan 步 3 的收口；⛔ 只靠条数界时上界 = 25×120s）─────────
+test("Plan 步 3 — CI 采集段的日志拉取有【时间】界：每段预算用尽即停并留痕（⛔ 只靠 25 条数界）", async () => {
+  const { collect } = await import("../scripts/ci-runs-collect.ts");
+  const calls = [];
+  const run = (args) => {
+    calls.push(args.join(" "));
+    return "__GROUP__ test files=631\n__PREREQ__ pyyaml=already-present\n";
+  };
+  const base = {
+    repo: "o/n", run, limit: 1,
+    runs: [{
+      id: 1001, name: "CI", head_branch: "develop", status: "completed", conclusion: "failure",
+      created_at: "2026-09-15T02:38:35Z", run_started_at: "2026-09-15T02:38:36Z",
+      updated_at: "2026-09-15T02:56:47Z", html_url: "https://example.invalid/1001",
+    }],
+    jobsByRun: { 1001: [{ id: 55, name: "test", conclusion: "failure", steps: [{ name: "Run tests", conclusion: "failure", number: 5 }] }] },
+  };
+
+  // 预算 0 ⇒ 第一轮就已在界外 ⇒ **零**下载，且必须落 `log-budget-deadline:` 警告（⛔ 静默少拉）。
+  const bounded = collect({ ...base, logFetchBudgetMs: 0 });
+  assert.equal(bounded.logRunsFetched, 0, "预算用尽 ⇒ 这一段不再拉日志");
+  assert.ok(
+    bounded.warnings.some((w) => w.startsWith("log-budget-deadline:")),
+    `预算用尽必须留痕（warnings: ${bounded.warnings.join(" | ")}）`,
+  );
+
+  // 对照（判据能取假）：同一个夹具、不设时间界 ⇒ 真拉一次。
+  calls.length = 0;
+  const unlimited = collect({ ...base, logFetchBudgetMs: Infinity });
+  assert.equal(unlimited.logRunsFetched, 1, "不设时间界 ⇒ 同一夹具会真拉日志（证明上一臂测的是预算）");
+  assert.ok(!unlimited.warnings.some((w) => w.startsWith("log-budget-deadline:")), "不设界时不得报预算用尽");
+});
+
 // ── 用例 6：阶段名清单是单一真相源，四段必须在其中（防止改名把判据悄悄改空）───────────────────
 test("GOAL_PHASE_NAMES — 四个必须可归因的阶段都在名表里（判据按名字读数，⛔ 改名即漂移）", () => {
   for (const required of ["criteria", "sufficiency", "standingRecheck", "ciRuns"]) {
