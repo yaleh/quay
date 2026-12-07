@@ -161,3 +161,10 @@ GATE EXIT=0   ℹ tests 1041 / pass 1039 / fail 0 / skipped 2 / duration_ms 4892
 - `packages/quay/src/driver-control.ts`
 - `plugin/test/c-quote-path-emitters.test.mjs` (new)
 - `tasks/gap-c-quote-sibling-path-emitters-unswept.md`
+
+## Blocker
+
+**2026-12-07T04:51:20.232Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: worktree async variants route through runAsync (spawn), not spawnSync
+- run_id：wk-prod-anchor
