@@ -2,7 +2,7 @@
 id: gap-meta-actionrecordfailures-aggregates-embedded-every-round
 title: meta-driver 每轮把同一份 1.26 MB 的 actionRecordFailures.aggregates
   整份重嵌进轮记录（产出侧未去重）；retention 只是治标
-status: ready
+status: done
 labels:
   - gap
   - defect
