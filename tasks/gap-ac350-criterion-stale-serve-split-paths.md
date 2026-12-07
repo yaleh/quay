@@ -2,7 +2,7 @@
 id: gap-ac350-criterion-stale-serve-split-paths
 title: AC-350 判据 stale：serve/ 拆分迁走 serve-sessions.ts/serve.ts，判据仍点名旧路径 ⇒ ENOENT
   恒红；判据移到真承载者 + 缺失带 CAUSE + 负控制
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -157,12 +157,3 @@ AC-350 在 goal-driver 下一轮由 fail 翻 **pass**（读 `.quay/goal-round.js
 - goals/AC-350-结构与范围护栏-core-root-对-cli-的-import-归零且不新增-core-root-fan-in-边-d.md
 - plugin/test/ac350-criterion-paths.test.mjs
 - tasks/gap-ac350-criterion-stale-serve-split-paths.md
-
-## Blocker
-
-**2026-12-06T14:28:54.878Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the CLI entry under test is the prebuilt bundle (got /data/home/yale/work/quay-worktrees/gap-ac350-criterion-stale-serve-split-paths/packages/quay/bin/quay.ts)
-- run_id：wk-prod-anchor
-- session_id：b575965e-cff7-4903-a703-db91fcfab4c2
-- **已解除（2026-12-07 续做轮）**：根因是 worktree 的预构建 dist 过期（`cli-entry.mjs` 回退 `.ts`），不是本任务 delta；merge develop + 重建 dist 后原红文件 14/14 绿，且 develop 的 `ensurePrebuiltDist` / `prebuilt-dist-preflight.sh` 已在机制上覆盖该类失败。详见上一节「续做轮」。
