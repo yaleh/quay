@@ -299,3 +299,11 @@ node packages/quay/bin/quay.js goal gate AC-270 --dry-run >/dev/null && echo unp
 - `plugin/shipped-set-baseline.json`
 - `tasks/gap-default-suite-excludes-real-builds.md`
 - `tasks/gap-ac270-master-moved-to-untagged-workflow-commits.md`
+
+## Blocker
+
+**2026-12-07T04:31:43.391Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 3/6，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：129746d3-fb5f-4e2a-a7c7-82ba22c91d58
