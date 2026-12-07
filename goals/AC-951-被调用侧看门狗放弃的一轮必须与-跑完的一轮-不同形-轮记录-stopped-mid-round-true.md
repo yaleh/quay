@@ -1,7 +1,7 @@
 ---
 id: AC-951
 title: 被调用侧看门狗放弃的一轮必须与「跑完的一轮」不同形：轮记录 stopped_mid_round=true
-status: draft
+status: active
 kind: criterion
 goal: GOAL-914
 criterion: "node --no-warnings --experimental-strip-types --input-type=module -e
@@ -34,4 +34,15 @@ origin: "AC-945 本轮 reason=「no request-consumer reading in the last complet
   STOPPED_MID_ROUND 的 not-evaluated fact 置 stoppedMidRound，看门狗分支只写
   {state:'failed', reason:'routine timed out …'}；drivers.goal.staleSecs=1932 而
   running=true。⚠️ AC-950 管读侧（活性只认完成的轮），本 AC 管写侧（被放弃的轮必须在记录上与跑完的轮不同形），⛔ 不是同一条。"
+activatedAt: 2026-12-07T00:33:43.897Z
+statusLog:
+  - at: 2026-12-07T00:33:43.897Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-07T00:33:43.897Z
 ---
