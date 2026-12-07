@@ -2,7 +2,7 @@
 id: gap-ac349-forwarding-clause-survived-shim-deletion
 title: AC-349 判据仍钉已被 AC-911 删除的 src 根转发面：重锚为位置无关的委托/消费方断言，并让 goal criterion 的
   git show <ref>:<path> 声明进入复现守卫
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
