@@ -37,12 +37,12 @@ goal_ac: AC-950
 
 ## AC
 
-- [ ] 正臂（fixture，可复跑）：临时 workspace + 一条「合法慢轮」——注入的缺省看门狗（例如 2s）**低于**该轮声明预算（3 条 criteria × 2s = 6s），派生函数照常生效 ⇒ `runResidentQualityGateLoop` 写出的该轮记录 `goal-ring.state === "verified"` 且带 `goal-next` fact 且 `value.evaluated === true`，同一 fixture 把派生函数换成返回注入缺省值时该轮必须是 `failed`（正负两臂同 fixture，证明差别来自派生而不是放松）。
-- [ ] 派生界的形状（可查）：goal-driver 传给 `runResidentQualityGateLoop` 的看门狗是**函数**，fixture 里 criteria 从 3 条增到 6 条时派生值按 `per-criterion deadline` 增量上升；`grep -c "ROUTINE_WATCHDOG_MS_DEFAULT" plugin/scripts/goal-driver.ts` 为 0（⛔ 不把扁平字面量抄进 goal-driver）。
-- [ ] 负臂（负控制，须能取假）：一条永不 settle 的 criterion 使该轮超过**派生**界 ⇒ 该轮**不**被记成 completed 轮（`goal-ring.state !== "verified"`，或记录级 `stopped_mid_round === true`——两种形态都接受，以免与 AC-951 的记录形状改动冲突），且派生界不是 `Infinity`/`0`（把派生函数改成 `Infinity` 时这条必须红）。
-- [ ] 阶段计时读数（可查）：完成一轮后该轮 `goal-ring.value.phases` 是数组、每项有 `name` 与数值 `durationMs`，至少覆盖 pass-1 criteria / sufficiency / standingRecheck / ciRuns 四段；取不到时**不得**落成空数组冒充「零耗时」（独立取值：缺失或 `evaluated:false` + cause）。
-- [ ] 轮工时界（fixture 实测）：临时 workspace 连跑 3 轮，任意相邻两条 `verified` 轮的 `ts` 间隔 ≤ 该 workspace 载体按 AC-950 同一算式得到的 `p50 + activeAcs×120s`，并把 round/ts/间隔/bound 打印出来。
-- [ ] `scripts/test.sh --for-task gap-goal-ring-round-never-completes-under-flat-watchdog` exit 0（typecheck + scoped 静态检查 + 相关测试）。
+- [x] 正臂（fixture，可复跑）：临时 workspace + 一条「合法慢轮」——注入的缺省看门狗（例如 2s）**低于**该轮声明预算（3 条 criteria × 2s = 6s），派生函数照常生效 ⇒ `runResidentQualityGateLoop` 写出的该轮记录 `goal-ring.state === "verified"` 且带 `goal-next` fact 且 `value.evaluated === true`，同一 fixture 把派生函数换成返回注入缺省值时该轮必须是 `failed`（正负两臂同 fixture，证明差别来自派生而不是放松）。
+- [x] 派生界的形状（可查）：goal-driver 传给 `runResidentQualityGateLoop` 的看门狗是**函数**，fixture 里 criteria 从 3 条增到 6 条时派生值按 `per-criterion deadline` 增量上升；`grep -c "ROUTINE_WATCHDOG_MS_DEFAULT" plugin/scripts/goal-driver.ts` 为 0（⛔ 不把扁平字面量抄进 goal-driver）。
+- [x] 负臂（负控制，须能取假）：一条永不 settle 的 criterion 使该轮超过**派生**界 ⇒ 该轮**不**被记成 completed 轮（`goal-ring.state !== "verified"`，或记录级 `stopped_mid_round === true`——两种形态都接受，以免与 AC-951 的记录形状改动冲突），且派生界不是 `Infinity`/`0`（把派生函数改成 `Infinity` 时这条必须红）。
+- [x] 阶段计时读数（可查）：完成一轮后该轮 `goal-ring.value.phases` 是数组、每项有 `name` 与数值 `durationMs`，至少覆盖 pass-1 criteria / sufficiency / standingRecheck / ciRuns 四段；取不到时**不得**落成空数组冒充「零耗时」（独立取值：缺失或 `evaluated:false` + cause）。
+- [x] 轮工时界（fixture 实测）：临时 workspace 连跑 3 轮，任意相邻两条 `verified` 轮的 `ts` 间隔 ≤ 该 workspace 载体按 AC-950 同一算式得到的 `p50 + activeAcs×120s`，并把 round/ts/间隔/bound 打印出来。
+- [x] `scripts/test.sh --for-task gap-goal-ring-round-never-completes-under-flat-watchdog` exit 0（typecheck + scoped 静态检查 + 相关测试）。
 - [ ] 主检出上 AC-950 判据原样执行 exit 0，输出 `{"round":N,"ringState":"verified","goalNext":"evaluated","ageSecs":…,"boundSecs":…}`——只有合入 develop、driver 用新代码跑出至少一条 completed 轮之后才取得到（待外部）。
 
 ## DoD
@@ -51,11 +51,28 @@ goal_ac: AC-950
 
 ⛔ 红线：不改 AC-950 的 `criterion` / status / goals/AC-950-*.md 让判据变绿；不往 `.quay/goal-round.jsonl` 手写或伪造轮记录；不把看门狗设成 `Infinity` 或删掉看门狗（那会让「真停摆」与「合法慢轮」再次同形，正是 AC-950 要消掉的那一格）；不用 fixture 回显代替主检出的判据读数（硬规则 4 推论三）。
 
+## Evidence（本轮实测）
+
+- 判据载体 = `plugin/test/goal-driver-s20.test.mjs`（goal-driver 测试家族的第 20 个分片；⛔ 不叫 `goal-driver.test.mjs`——那是该家族 monolithic base 路径，`test-framework-policy-check` 会把「复活单体路径」判红）。7/7 pass，~16s。
+- 正臂实跑读数：临时 workspace（1 条 active GOAL + 3 条 AC，criterion `sleep 0.5`、声明 `timeoutMs:1500` ⇒ 声明预算 4.5s > 注入缺省 2s）连跑 3 轮 ⇒ 三轮全 `goal-ring:verified`、全带 evaluated `goal-next`、`watchdogs[0]={routine:"goal-ring",bounded:true,source:"derived"}`；相邻 verified 轮间隔 4s ≤ 界 364s（p50=4s, activeAcs=3），读数逐行打印在测试输出里。
+- 负臂实跑读数：**同一 fixture** 只把派生函数换成 `() => 2000` ⇒ 该轮 `goal-ring.state="failed"` + `reason` 含 `timed out` + 记录级 `stopped_mid_round:true`、无 goal-next。
+- 负控制实跑读数：派生界 `1×200ms + fixdStageMs:0 = 200ms`（有限、非 0）⇒ 永不 settle 的例程在 200ms 被放弃、该轮不完成；变异臂把派生函数改成 `Infinity` ⇒ 300ms 内既无心跳也不退出（判据能取假）。
+- `grep -c "ROUTINE_WATCHDOG_MS_DEFAULT" plugin/scripts/goal-driver.ts` = 0；`goalLoopWatchdogOption` 返回 `function`；3→6 条 criteria 的派生值增量 = 3×2000ms。
+- 阶段计时：`value.phases` 数组含 `criteria/sufficiency/standingRecheck/ciRuns/...`，`criteria` 段实测 ≥ 3×0.5s；到不了计时点的轮落 `{evaluated:false,cause:"quay-cli-unresolvable"}`（⛔ 不是空数组）。
+- Plan 步 3 的收口：`ciRuns.logsFetched=19` 那一档的工时上界原来是 `maxLogRuns(25) × GH_CALL_TIMEOUT_MS(120s)` ≈ 50min；现给**每段采集**一个 `GH_CALL_TIMEOUT_MS` 的墙钟预算（跨段增量回填继续，用尽落 `log-budget-deadline:` + 一条 `log-budget-deadline-deferred:<n>` 汇总，⛔ 静默少拉）。**该段收口的真值只能由生产轮的 `value.phases.ciRuns` 证实**（待外部：需合入 develop 后由 driver 跑出至少一条 completed 轮）。
+- `scripts/test.sh --for-task gap-goal-ring-round-never-completes-under-flat-watchdog --allow-thin` exit 0（本 worktree 上需先 `build-dist` 出 `packages/*/dist`，dist 是 gitignored 产物）。
+- 主检出的 AC-950 判据（待外部）：需合入 develop + 重启 goal driver 跑出至少一条 completed 轮之后才取得到。
+
+## ADR-007 暗轴记录
+
+该轴仍暗,理由:本轮只改 goal-driver 的控制面（看门狗派生 + 阶段计时）与 ci-runs-collect 的单段日志预算，不新增/移动模块边界，也没有新的跨包依赖边（goal-driver 原本就 import collectForRound，只多取了一个常量），L_D/L_G 的图结构不会因本改动变化，故不另跑一次架构静态分析。
+
 ## Touches
 
 - plugin/scripts/goal-driver.ts
 - plugin/scripts/quality-gate-driver.ts
+- plugin/scripts/ci-runs-collect.ts
 - plugin/scripts/drivers.yml
-- plugin/test/goal-driver.test.mjs
+- plugin/test/goal-driver-s20.test.mjs
 - plugin/test/quality-gate-driver-loop-watchdog.test.mjs
 - tasks/gap-goal-ring-round-never-completes-under-flat-watchdog.md
