@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-238-4abeb973
 title: "freshness-refresh: AC-238 is the tightest subject: d=189/200 (margin 11,
   847.7h old) and the upgrade face is the slowest producer, so its remaining
   window is the smallest fraction "
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
