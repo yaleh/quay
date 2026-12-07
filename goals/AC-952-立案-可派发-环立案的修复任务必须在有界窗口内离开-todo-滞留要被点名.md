@@ -1,7 +1,7 @@
 ---
 id: AC-952
 title: 立案 ≠ 可派发：环立案的修复任务必须在有界窗口内离开 todo，滞留要被点名
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const fs=require('fs');const
@@ -36,6 +36,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-07T03:14:46.976Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
