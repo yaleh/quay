@@ -25,11 +25,11 @@ plugin/skills/execute/SKILL.md 为 29234 B，其中 ## Gaps (honestly declared) 
 
 ## AC
 
-- [ ] wc -c plugin/skills/execute/SKILL.md 小于 24000。
-- [ ] bash plugin/scripts/sync-vendor.sh --check 绿；execute 的 SKILL.md 与 references 均与 package 源一致。
-- [ ] host-parity-check 的 agy.skillBodyLimit 不再列出 execute。
-- [ ] references/iteration-history.md 存在且含 QN-017/QN-020/QN-022 等关键编号（抽查，不是全文搬运检查）。
-- [ ] 新增测试钉住 execute 正文大小上限与 reference 存在性。
+- [x] wc -c plugin/skills/execute/SKILL.md 小于 24000。
+- [x] bash plugin/scripts/sync-vendor.sh --check 绿；execute 的 SKILL.md 与 references 均与 package 源一致。
+- [x] host-parity-check 的 agy.skillBodyLimit 不再列出 execute。
+- [x] references/iteration-history.md 存在且含 QN-017/QN-020/QN-022 等关键编号（抽查，不是全文搬运检查）。
+- [x] 新增测试钉住 execute 正文大小上限与 reference 存在性。
 
 ## DoD
 
@@ -42,5 +42,10 @@ execute 正文不超过 24000 B，历史内容在 reference 中可查，canonica
 - packages/quay-native/skills/execute/references/iteration-history.md
 - plugin/skills/execute/SKILL.md
 - plugin/skills/execute/references/iteration-history.md
+- plugin/hosts.json
 - plugin/scripts/sync-vendor.sh
 - plugin/test/execute-skill-size.test.mjs
+
+## Dark axis (ADR-007)
+
+该轴仍暗,理由:本任务只把 markdown 历史叙事移入 skills/execute/references/ 并调整 sync-vendor 的镜像范围，无 TS 包源码改动、无模块/依赖边变化，L_D/L_G 无本任务可归因的数值读数。

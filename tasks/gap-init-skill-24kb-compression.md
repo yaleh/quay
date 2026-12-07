@@ -25,11 +25,11 @@ plugin/skills/init/SKILL.md 为 36227 B，超过 agy 的 24000 B body 上限。�
 
 ## AC
 
-- [ ] wc -c plugin/skills/init/SKILL.md 小于 24000。
-- [ ] node --experimental-strip-types plugin/scripts/spec-declaration-point-check.ts exit 0。
-- [ ] host-parity-check 的 agy.skillBodyLimit 不再列出 init。
-- [ ] 三个 references 文件存在，且正文对每个 reference 写出何时必须读。
-- [ ] 新增测试在正文超限或 reference 缺失时红。
+- [x] wc -c plugin/skills/init/SKILL.md 小于 24000。
+- [x] node --experimental-strip-types plugin/scripts/spec-declaration-point-check.ts exit 0。
+- [x] host-parity-check 的 agy.skillBodyLimit 不再列出 init。
+- [x] 三个 references 文件存在，且正文对每个 reference 写出何时必须读。
+- [x] 新增测试在正文超限或 reference 缺失时红。
 
 ## DoD
 
@@ -43,3 +43,9 @@ init 正文不超过 24000 B；SPEC 声明仍在 plugin/skills/** 内且判据�
 - plugin/skills/init/references/spec-declaration.md (new)
 - plugin/skills/init/references/loop-fan-in-keys.md (new)
 - plugin/test/init-skill-size.test.mjs (new)
+- plugin/test/spec-declaration-point-check.test.mjs
+
+## Dark axis (ADR-007)
+
+- L_D archguard: entitySccCount=0 directoryCycleCount=0 scopes=6 verdict=PASS (archguard-runner.ts, all six scopes)
+- L_G archguard: 该轴仍暗,理由:本任务只把 markdown 参考块移入 plugin/skills/init/references/，无 package 边界、继承图或模块依赖边变化
