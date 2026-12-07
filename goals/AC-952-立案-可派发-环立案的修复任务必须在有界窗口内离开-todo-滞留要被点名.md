@@ -1,7 +1,7 @@
 ---
 id: AC-952
 title: 立案 ≠ 可派发：环立案的修复任务必须在有界窗口内离开 todo，滞留要被点名
-status: draft
+status: active
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const fs=require('fs');const
@@ -29,4 +29,15 @@ origin: '`.quay/goal-filing.jsonl` 的 21 条 `filed` 行里，有 5 条在 1–
   syncHealth.lastDocToDevelop="refused"、notFfBehind=79、semanticResolved=0。AC-934
   只判「filed 终态存在」，GOAL-914 没有任何 AC 判「filed
   之后能不能被派发」，于是环立了修复却什么都没发生这件事在读数面上完全不可见。'
+activatedAt: 2026-12-07T03:08:43.607Z
+statusLog:
+  - at: 2026-12-07T03:08:43.607Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-07T03:08:43.607Z
 ---
