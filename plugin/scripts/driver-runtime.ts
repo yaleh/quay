@@ -482,7 +482,7 @@ export { pidAlive };
 // **静态** import `plugin/**`（import-graph-check 的 reverseEdges 棘轮），运行时 `import()` 内核又会把
 // 整个内核闭包拖进一条 status 命令、且在 linked worktree 里会被 `plugin-root.ts` 约束 ① 重定位到
 // **主检出**的内核（读数于是反映主检出的代码而不是被测代码）。
-// ⇒ 唯一实现落在 `packages/quay/src/loaded-version.ts`，本文件导入并原样再导出（`plugin/` → `packages/`
+// ⇒ 唯一实现落在 `packages/quay/src/core/loaded-version.ts`，本文件导入并原样再导出（`plugin/` → `packages/`
 // 是受认可的方向；⛔ 不是复制一份，硬规则 5b）。`versionOfKernelScript` 是它历来的导出名，保留为别名。
 import {
   loadedVersionReadingForHost,
@@ -500,7 +500,7 @@ import {
   type VersionRelation,
   type LoadedVersionReading,
   type InstalledRegistryReading,
-} from "../../packages/quay/src/loaded-version.ts";
+} from "../../packages/quay/src/core/loaded-version.ts";
 export {
   loadedScriptFromCmdline,
   readVersionFile,

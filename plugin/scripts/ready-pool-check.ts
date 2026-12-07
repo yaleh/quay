@@ -3043,11 +3043,33 @@ export function commitsAheadOfRefForTask(root, ref, id, headOid = undefined) {
   return map.get(`tasks/${id}.md`) || 0;
 }
 
+/** Which source did the body the analysis is holding come from? `"ref"` (the task store read the
+ *  blob at `taskReadRef`) or `"disk"` (the ref did not carry the id, so the working-tree file —
+ *  the WRITE FACE — was read). "unknown" when this cannot be measured (硬规则 3b: never folded
+ *  into either value). */
+export function bodySourceAtRef(root, ref, id) {
+  try {
+    const out = gitExec("body-source", ["-C", root, "ls-tree", "--name-only", ref, "--", `tasks/${id}.md`], {
+      encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out ? "ref" : "disk";
+  } catch { return "unknown"; }
+}
+
 /** The body-freshness judgment: `{ status, reason, evidence }` with status ∈
  *  "fresh" | "stale-suspected" | "unknown". `ref` is the ref the store was actually READ from
  *  (`taskReadRef`); null ⇒ the analysis read the disk, and the disk IS the write face, so nothing
- *  can be stale relative to it. */
-export function judgeBodyFreshness({ root, id, ref, lastRecords, headOid = undefined }) {
+ *  can be stale relative to it.
+ *
+ *  ⛔ THE SOURCE OF THE BODY, NOT ONLY THE REF, DECIDES (gap-meta-judgebodyfreshness). The ahead-
+ *  measure below answers "does the write face carry a version of `tasks/<id>.md` the ref does not".
+ *  For a task the ref has NEVER carried, one of those versions is the COMMIT THAT CREATED THE
+ *  FILE — so the measure reads >0 even though the body in hand was read from the DISK (the
+ *  documented ref-fallback), i.e. it IS the write face's own latest version. Judging that stale is
+ *  a closed loop: a brand-new task can never be evaluated ⇒ never promoted ⇒ doc→develop never
+ *  syncs it ⇒ the ref never carries it. `bodySource` is the caller's DIRECT fact from the store
+ *  read; a caller that does not pass it measures it (one `ls-tree`). */
+export function judgeBodyFreshness({ root, id, ref, lastRecords, headOid = undefined, bodySource = undefined }) {
   const rec = lastRecords ? lastRecords.get(id) : null;
   if (!rec) return { status: "fresh", reason: "no-propagation-record", evidence: null };
   const evidence = {
@@ -3061,6 +3083,17 @@ export function judgeBodyFreshness({ root, id, ref, lastRecords, headOid = undef
     return { status: "fresh", reason: "last-write-not-a-failed-propagate", evidence };
   }
   if (!ref) return { status: "fresh", reason: "no-ref-read", evidence };
+  const source = bodySource ?? bodySourceAtRef(root, ref, id);
+  if (source === "unknown") {
+    // The trace says a write failed; WHICH version of the body is in hand could not be measured ⇒
+    // not the same value as a clean measurement (硬规则 3b) and not fresh.
+    return { status: "unknown", reason: "body-source-unmeasurable", evidence };
+  }
+  if (source === "disk") {
+    // The body was read from the write face itself — the freshest version that exists, so there is
+    // no older version of it to be stale. (The ref simply does not carry this id yet.)
+    return { status: "fresh", reason: "body-read-from-write-face", evidence };
+  }
   const ahead = commitsAheadOfRefForTask(root, ref, id, headOid);
   if (ahead === null) {
     // The trace says a write failed; the direction could not be measured ⇒ NOT the same value as a
@@ -3671,7 +3704,13 @@ export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, fl
   const bodyFreshnessOf = (id) => {
     if (!bodyFreshnessMemo.has(id)) {
       if (headOidForFreshness === undefined) headOidForFreshness = _headOidOf(root);
-      bodyFreshnessMemo.set(id, judgeBodyFreshness({ root, id, ref: taskReadRef, lastRecords: lastPropagationRecords, headOid: headOidForFreshness }));
+      // An id the ref CARRIES was read from the ref; any other id fell back to the working tree
+      // (the write face). Only the "ref" half is known for free here — the disk half must still
+      // distinguish "the ref resolves and does not carry this id" from "the ref is unreadable"
+      // (硬规则 3b), so it is measured lazily inside the judge, and only for tasks the ledger
+      // flags (gap-meta-judgebodyfreshness).
+      const bodySource = refTasks && refTasks.has(id) ? "ref" : undefined;
+      bodyFreshnessMemo.set(id, judgeBodyFreshness({ root, id, ref: taskReadRef, lastRecords: lastPropagationRecords, headOid: headOidForFreshness, bodySource }));
     }
     return bodyFreshnessMemo.get(id);
   };

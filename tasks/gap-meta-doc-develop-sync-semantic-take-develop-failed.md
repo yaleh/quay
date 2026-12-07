@@ -1,7 +1,7 @@
 ---
 id: gap-meta-doc-develop-sync-semantic-take-develop-failed
 title: syncHealth 对 merge 冲突之后的结局半盲：take-develop 硬重置失败无计数器，重复拒绝被消抖成静默
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

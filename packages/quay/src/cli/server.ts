@@ -69,7 +69,7 @@ import { resolveServeEnvelope, scopeLaunchArgv, serveScopeUnavailableReport } fr
 // `loaded-version.ts`，`plugin/scripts/driver-runtime.ts` 从同一处 import）。⛔ 这里不再手搓一份
 // 「读 /proc/<pid>/cmdline 取版本」的判据（两份 = 漂移，且内核那份在 linked worktree 里会被重定位到
 // 主检出，读数会反映主检出的代码而不是被测代码）。
-import { serveHostLoadedVersionReading } from "../loaded-version.ts";
+import { serveHostLoadedVersionReading } from "../core/loaded-version.ts";
 import type { CliCtx } from "./context.ts";
 
 // The serve host's in-memory ceiling is SINGLE-SOURCED in the Core leaf `../serve/serve-heap-cap.ts`

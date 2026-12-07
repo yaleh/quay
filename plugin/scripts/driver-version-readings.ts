@@ -4,7 +4,7 @@
 // 为什么单独成文件（gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines）：
 // 这一簇是**纯读**——它只回答三个版本量（宿主进程实际加载了哪份内核 / PATH 上那个 quay 是哪版 /
 // 项目指引链接指向哪版），不驱动、不重启、不写工作区。它依赖的 Core 实现
-// （packages/quay/src/loaded-version.ts）本来就是叶子，本文件因此不产生任何反向边。
+// （packages/quay/src/core/loaded-version.ts）本来就是叶子，本文件因此不产生任何反向边。
 //
 // ⛔ 「哪一段 cmdline 算内核」的 probe 在这里（`DRIVER_HOST_PROBE`），它退回 anchor 回读面时需要
 // driver-anchor-state.ts 的两个读侧函数——那是同层的叶子模块，⛔ 不是反向 import driver-runtime。
@@ -25,7 +25,7 @@ import {
   type LoadedVersionState,
   type VersionRelation,
   type LoadedVersionReading,
-} from "../../packages/quay/src/loaded-version.ts";
+} from "../../packages/quay/src/core/loaded-version.ts";
 import { readAnchorPid, readAnchorBundleReading } from "./driver-anchor-state.ts";
 import { resolveKernelPluginRoot } from "./driver-kernel-paths.ts";
 
@@ -68,7 +68,7 @@ import { resolveKernelPluginRoot } from "./driver-kernel-paths.ts";
 // `LoadedVersionState` / `VersionRelation` / `LoadedVersionReading` 三者（以及下文的
 // `compareVersions` / `readVersionFile` / `versionOfLoadedScript` / `installedVersionFromRegistry` /
 // `providerPathVersions` / `configProviderPathReading` / `loadedScriptFromCmdline`）的**唯一实现**在
-// `packages/quay/src/loaded-version.ts`（见文件顶部那一节 import 的 WHY）。本文件此处只保留**内核
+// `packages/quay/src/core/loaded-version.ts`（见文件顶部那一节 import 的 WHY）。本文件此处只保留**内核
 // 特有**的那几件：PATH 命中读数、`.quay/plugin` 指引链接读数、以及「哪一段 cmdline 算内核」的 probe。
 
 /** 「执行 `quay` 命令时 PATH 实际命中的是哪一版」的完整读数（见本区第三漂移源的注释）。

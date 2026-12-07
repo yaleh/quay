@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeTmpDir } from "../../../plugin/test/helpers/tmp-workspace.mjs";
 import { printInstallSteps } from "../src/init.ts";
-import { userScopedInstallReading } from "../src/loaded-version.ts";
+import { userScopedInstallReading } from "../src/core/loaded-version.ts";
 
 /** Build a fixture home whose install record carries `entries` under `plugins["quay@quay"]`. */
 function fixtureHome(tag, entries) {

@@ -540,6 +540,61 @@ test("AC-911 (d) — a COMMENT that merely mentions a retired path is not a resu
   }
 });
 
+// ── the ELEVENTH ratchet entry: loaded-version.ts, the THIRD forwarding face ─────────────────────────
+//
+// (gap-ac911-loaded-version-third-src-root-shim). `d047b0156` sank the body into core/ eight days after
+// AC-911 read 2 and left a `FORWARDING re-export` header at the src root. These controls are pinned to
+// THIS path — the AC-911 (a)-(d) block above follows `RETIRED_SRC_ROOT_SHIMS[0]`, so it would keep
+// passing unchanged if the eleventh entry were dropped from the list (硬规则 5b: fix every instance).
+const LOADED_VERSION_REL = "packages/quay/src/loaded-version.ts";
+/** Assembled, never spelled: a literal `…/scripts/<name>` specifier in a test source is read by
+ *  test-impl-census-check as an import of a dead implementation (same reason as the AC-911 (b) case). */
+const LOADED_VERSION_SPEC = ["..", "..", "packages", "quay", "src", "loaded-version.ts"].join("/");
+
+test("AC-911 (e) — loaded-version.ts is IN the ratchet, and its re-creation is reported by path and exits 1", () => {
+  assert.ok(
+    RETIRED_SRC_ROOT_SHIMS.includes(LOADED_VERSION_REL),
+    `the ratchet must name the third forwarding face (${LOADED_VERSION_REL}), not only the original ten: ${JSON.stringify(RETIRED_SRC_ROOT_SHIMS)}`,
+  );
+  // The file back in `git ls-files` — the direction an "nothing imports it anymore" reading cannot see.
+  const root = ratchetFixture({ [LOADED_VERSION_REL]: `export * from "./core/loaded-version.ts";\n` });
+  try {
+    const d = decide(root);
+    assert.deepEqual(d.reading.retiredShimHits, [{ path: LOADED_VERSION_REL, kind: "file" }], `exactly the reappeared loaded-version shim, named; got ${JSON.stringify(d.reading.retiredShimHits)}`);
+    assert.equal(d.reading.retiredShimsChecked, true);
+    assert.equal(d.verdict.retiredShimsBlocked, true);
+    assert.equal(d.code, 1, "a resurrected loaded-version shim must fail the gate");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC-911 (f) — a live import of the DELETED loaded-version shim is named; a comment mention is not", () => {
+  const importer = ["plugin", SCRIPTS, "loaded-version-consumer.ts"].join("/");
+  const withImport = ratchetFixture({ [importer]: `import { x } from "${LOADED_VERSION_SPEC}";\nexport const c = x;\n` });
+  try {
+    const d = decide(withImport);
+    assert.deepEqual(
+      d.reading.retiredShimHits,
+      [{ path: LOADED_VERSION_REL, kind: "import", from: importer, line: 1 }],
+      `a live import of the deleted path must be named with its importer; got ${JSON.stringify(d.reading.retiredShimHits)}`,
+    );
+    assert.equal(d.code, 1, "an import of the deleted loaded-version shim must fail the gate");
+  } finally {
+    fs.rmSync(withImport, { recursive: true, force: true });
+  }
+
+  // Position, not keyword: the same path inside a comment is not an edge (硬规则 2).
+  const withComment = ratchetFixture({ [importer]: `// import { x } from "${LOADED_VERSION_SPEC}";\nexport const c = 1;\n` });
+  try {
+    const d = decide(withComment);
+    assert.deepEqual(d.reading.retiredShimHits, [], "a commented-out mention of loaded-version is not a resurrection");
+    assert.equal(d.code, 0);
+  } finally {
+    fs.rmSync(withComment, { recursive: true, force: true });
+  }
+});
+
 test("AC-911 — the real tree reads zero resurrected shims (the ratchet measured, not asserted)", () => {
   assert.deepEqual(REAL.retiredShimHits, [], `retired shims came back: ${JSON.stringify(REAL.retiredShimHits)}`);
   assert.equal(REAL.retiredShimsChecked, true);
