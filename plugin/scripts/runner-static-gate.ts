@@ -68,7 +68,7 @@
 # annotation (and an optional `# @static-class <doc|operational>` class marker) that
 # select-static-checks-for-touches.ts parses (the SAME single source checker-mutation-check.sh
 # parses — never a hand-maintained list, AC3).
-# @checker-count 69 — the number of run_checker entries in the FUNCTION BELOW (counted by
+# @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
 # plugin/scripts/checker-count-drift-check.ts). Adding/removing a checker means updating this line,
 # and the check is what tells you; do not restate the number in prose.
 run_static_checks() {
@@ -1111,6 +1111,19 @@ run_static_checks() {
   # @static-tier change
   # @static-object plugin/scripts/
   run_checker "repo-root-derivation-check" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/repo-root-derivation-check.ts" --root "${repo_root}"
+  echo "== host-parity check (gap-host-verification-parity, AC1 — 每轮运行，三宿主对等) =="
+  # hosts.json 是三个宿主（Claude Code / Codex / agy）能力契约的唯一声明；host-parity-check 是它的
+  # 仓库侧读者。此前它是【独立脚本、零 suite 消费者】——「仓库对等」只在有人手动跑时才被检查，
+  # 一个 agy 包只剩 1/12 技能、或某个 SKILL.md 涨过 agy 的 24 KB 装载上限，都不在任何每轮/发布
+  # 验证里（硬规则⑨ 可见性≠执行；硬规则 4 推论三：有实现、有单测、生产没跑过）。
+  # 本行把它接进 CODE-class 静态门：`--for-task`/`--scoped` 的 scoped tier 也包含 always 层 ⇒
+  # 每个任务的 scoped 门 + 每次 full-suite 都跑（纯文件读取，实测 ~0.05 s）。
+  # 两个方向都被钉住（不是恒绿）：plugin/test/host-parity-check.test.mjs 的注入臂
+  # （agy 包缺 11 个技能 ⇒ agy.skillsDelivered RED；某个 SKILL.md 36 KB ⇒ agy.skillBodyLimit RED；
+  # 恢复 ⇒ GREEN；hosts.json 损坏 ⇒ not-evaluated/exit 3），
+  # 以及 plugin/scripts/checker-mutation-cases/host-parity-check.sh 的 mutation 臂。
+  # @static-tier always
+  run_checker "host-parity-check" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/host-parity-check.ts" --root "${repo_root}"
   # Wait for all parallelized checkers and fail closed if any failed (see the RUN_CHECKER_PARALLEL
   # note at the top of this function — AC3 failure visibility, AC4 cost-ledger completeness).
   # rc 先接住、再清 fixture、最后原样 return：清理必须发生在 wait（join 点）【之后】（后台子进程读

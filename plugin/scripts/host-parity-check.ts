@@ -16,7 +16,8 @@
  * Usage:
  *   node --experimental-strip-types plugin/scripts/host-parity-check.ts [--json] [--root <dir>]
  *
- * ⛔ READ-ONLY. This script is not wired into the suite yet (P0); wiring is P3.
+ * ⛔ READ-ONLY. Wired into run_static_checks at the `always` tier (gap-host-verification-parity):
+ *    every scoped gate and every full-suite run executes it.
  */
 
 import fs from 'node:fs'

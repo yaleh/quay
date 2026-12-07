@@ -25,8 +25,10 @@
  * ── THE SET IT WALKS (gap-agy-package-portable-skills-and-install) ─────────────────────────────
  * The probe used to judge ONE hard-coded skill name, so a package carrying 1 of the 12 skills
  * `plugin/hosts.json` declares looked healthy. It now reads `portableSkills` from that declaration and
- * reports the whole roster in `skillPortfolio` (package + workspace overlay + body size), with
- * `checks.packageSkills` judging the PACKAGE — the surface `agy plugin install` delivers. The live
+ * reports the whole roster in `skillPortfolio`, ONE ENTRY PER DECLARED SKILL, each carrying its own
+ * `verdict` (`compatible` / `incompatible` / `not-evaluated`) plus the `reasons` behind it — package
+ * presence + body size are judged per skill, and `checks.packageSkills` aggregates them while its
+ * `evidence.perSkill` maps name → verdict. The live
  * slash-command expansion still targets ONE representative skill (`quay-task-operator`), because each
  * invocation is a real model round-trip; the roster's presence is a filesystem reading, not a guess.
  *
@@ -83,6 +85,14 @@ interface SkillEntry {
   packagePresent: boolean;
   bodyBytes: number | null;
   bodyTruncated: boolean | null;
+  /** ONE verdict per declared skill (gap-host-verification-parity AC2). Before this the report carried
+   *  a single aggregate `packageSkills` check and a list of per-skill PRESENCE flags, so "the set is
+   *  green" was readable but "which skill is not" was not — a consumer had to re-derive it. The
+   *  vocabulary is the probe's own three values, and `not-evaluated` is its own state (a body that
+   *  could not be measured is not a pass: 硬规则 3b). */
+  verdict: Verdict;
+  /** Why this skill holds that verdict — never empty for incompatible/not-evaluated. */
+  reasons: string[];
 }
 
 export interface CompatReport {
@@ -269,8 +279,38 @@ function readSkillPortfolio(workspace: string, names: string[]): SkillEntry[] {
       bodyBytes = null;
       bodyTruncated = null;
     }
-    return { name, workspacePath, workspacePresent, workspaceIsSymlink, packagePath, packagePresent, bodyBytes, bodyTruncated };
+    return { name, workspacePath, workspacePresent, workspaceIsSymlink, packagePath, packagePresent, bodyBytes, bodyTruncated, ...judgeSkill(name, { packagePresent, bodyBytes, bodyTruncated, workspacePresent }) };
   });
+}
+
+/**
+ * One declared skill → one three-valued verdict. The PACKAGE is the delivery surface for agy
+ * (`hosts.json` hosts.agy.skills.delivery = "package"), so a missing package entry is
+ * `incompatible`; the workspace overlay is this repo's own dev convenience and is reported as a
+ * reason, never as the verdict (a missing overlay is not a delivery failure).
+ *
+ * `not-evaluated` is reserved for "the reading could not be taken" — a body whose size could not be
+ * measured. It is deliberately NOT folded into compatible (硬规则 3b: 读不懂 ≠ 合格).
+ */
+function judgeSkill(
+  name: string,
+  r: { packagePresent: boolean; workspacePresent: boolean; bodyBytes: number | null; bodyTruncated: boolean | null },
+): { verdict: Verdict; reasons: string[] } {
+  const reasons: string[] = [];
+  // Delivery FIRST: an absent skill is a fact, not an unmeasured one — reporting `not-evaluated`
+  // here would let "the package does not ship it" share a cell with "we could not look" (硬规则 3b).
+  if (!r.packagePresent) {
+    reasons.push(`${name}: absent from plugin/agy/skills/ — the package that \`agy plugin install\` delivers does not carry it`);
+    if (!r.workspacePresent) reasons.push(`${name}: also absent from the workspace overlay .agents/skills/`);
+    return { verdict: 'incompatible', reasons };
+  }
+  if (r.bodyBytes === null) {
+    return { verdict: 'not-evaluated', reasons: [`${name}: the packaged SKILL.md body could not be read, so its size was not measured`] };
+  }
+  if (r.bodyTruncated === true) reasons.push(`${name}: body ${r.bodyBytes} bytes exceeds agy's ${SKILL_BODY_LIMIT_BYTES}-byte load limit (the tail never reaches the model)`);
+  if (!r.workspacePresent) reasons.push(`${name}: not in the workspace overlay .agents/skills/ (this repo's dev convenience only — not part of the agy delivery claim)`);
+  const incompatible = !r.packagePresent || r.bodyTruncated === true;
+  return { verdict: incompatible ? 'incompatible' : 'compatible', reasons };
 }
 
 function readSkill(workspace: string): CompatReport['skill'] {
@@ -500,19 +540,33 @@ export function probe(args: Args): CompatReport {
     report.checks.packageSkills = { state: 'not-evaluated', detail: declared.error };
     notEvaluatedReasons.push(`${declared.error} — the declared portable set is unreadable, so package coverage cannot be judged`);
   } else {
+    const perSkill = Object.fromEntries(portfolio.map((s) => [s.name, s.verdict]));
+    const incompatible = portfolio.filter((s) => s.verdict === 'incompatible').map((s) => s.name);
+    const notEvaluated = portfolio.filter((s) => s.verdict === 'not-evaluated').map((s) => s.name);
     const absentFromPackage = portfolio.filter((s) => !s.packagePresent).map((s) => s.name);
     const absentFromWorkspace = portfolio.filter((s) => !s.workspacePresent).map((s) => s.name);
-    report.checks.packageSkills = absentFromPackage.length === 0
-      ? {
-          state: 'passed',
-          detail: `plugin/agy/skills/ carries all ${portfolio.length} declared portable skills`,
-          evidence: { declared: portfolio.length, delivered: portfolio.length, absentFromWorkspace },
-        }
-      : {
-          state: 'failed',
-          detail: `plugin/agy/skills/ carries ${portfolio.length - absentFromPackage.length}/${portfolio.length} declared skills; missing: ${absentFromPackage.join(', ')}`,
-          evidence: { declared: portfolio.length, absent: absentFromPackage, absentFromWorkspace },
-        };
+    const oversized = portfolio.filter((s) => s.bodyTruncated).map((s) => s.name);
+    report.checks.packageSkills =
+      incompatible.length > 0
+        ? {
+            state: 'failed',
+            detail:
+              `plugin/agy/skills/ carries ${portfolio.length - absentFromPackage.length}/${portfolio.length} declared skills` +
+              (absentFromPackage.length > 0 ? `; missing: ${absentFromPackage.join(', ')}` : '') +
+              (oversized.length > 0 ? `; over the ${SKILL_BODY_LIMIT_BYTES}-byte body limit: ${oversized.join(', ')}` : ''),
+            evidence: { declared: portfolio.length, absent: absentFromPackage, oversized, absentFromWorkspace, perSkill },
+          }
+        : notEvaluated.length > 0
+          ? {
+              state: 'not-evaluated',
+              detail: `${portfolio.length - notEvaluated.length}/${portfolio.length} declared skills judged; ${notEvaluated.join(', ')} could not be measured`,
+              evidence: { declared: portfolio.length, notEvaluated, absentFromWorkspace, perSkill },
+            }
+          : {
+              state: 'passed',
+              detail: `plugin/agy/skills/ carries all ${portfolio.length} declared portable skills, each with a verdict`,
+              evidence: { declared: portfolio.length, delivered: portfolio.length, absentFromWorkspace, perSkill },
+            };
     if (absentFromWorkspace.length > 0) {
       observations.push(
         `workspace overlay .agents/skills/ carries ${portfolio.length - absentFromWorkspace.length}/${portfolio.length} declared skills (absent: ${absentFromWorkspace.join(', ')}) — the PACKAGE is the delivery surface for agy; the overlay is this repo's own dev convenience`,
@@ -647,7 +701,8 @@ function printHuman(r: CompatReport): void {
   out(`  present=${r.skill.present} body=${r.skill.bodyBytes ?? '?'}B truncated=${r.skill.bodyTruncated}`);
   out(`declared portable set (${r.declaredSkills.length}): ${r.declaredSkills.join(' ') || '(unreadable)'}`);
   for (const s of r.skillPortfolio) {
-    out(`  ${s.packagePresent ? 'pkg' : 'MISSING-PKG'} / ${s.workspacePresent ? 'workspace' : 'no-workspace'}  ${s.name}  body=${s.bodyBytes ?? '?'}B${s.bodyTruncated ? ' (TRUNCATED)' : ''}`);
+    out(`  ${s.verdict.toUpperCase().padEnd(14)} ${s.name}  ${s.packagePresent ? 'pkg' : 'MISSING-PKG'} / ${s.workspacePresent ? 'workspace' : 'no-workspace'}  body=${s.bodyBytes ?? '?'}B${s.bodyTruncated ? ' (TRUNCATED)' : ''}`);
+    for (const reason of s.reasons) out(`       — ${reason}`);
   }
   for (const [name, c] of Object.entries(r.checks)) out(`${c.state === 'passed' ? 'PASS' : c.state === 'failed' ? 'FAIL' : 'SKIP'} ${name}: ${c.detail}`);
   for (const o of r.observations) out(`note: ${o}`);

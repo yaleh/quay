@@ -55,17 +55,17 @@ AGY="${AGY_BIN:-agy}"
 NESTED="$REPO_ROOT/packages/quay/src"
 [ -d "$NESTED" ] || NESTED="$REPO_ROOT"
 
-# ── the DECLARED portable set (plugin/hosts.json is the ONE declaration; this is a reader) ───────
-# Pure bash/sed/grep on purpose (the shell census counts an embedded node/jq). The slice between
-# `"portableSkills"` and `"hostOnlySkills"` contains only `{ "name": … }` / `{ …, "packageName": … }`
-# entries, so a positional `"name"` grep takes exactly the declared skill names. A declaration that
-# parses to ZERO is NOT-EVALUATED, never a green: with no declared set nothing below is checked.
+# ── the DECLARED portable set — ASKED, never re-listed ──────────────────────────────────────────
+# plugin/hosts.json is the ONE declaration; gate-script-lib.sh's hosts_declared_portable_skills is
+# the ONE reader the two host self-checks share (the sibling codex-stage1-selfcheck.sh asks the same
+# function). A skill list copied into either script would be the second source this repo already
+# deleted once (plugin/codex-skills.json) — gap-host-verification-parity AC4.
+# A set that parses to ZERO is NOT-EVALUATED, never a green: with no declared set nothing below is checked.
+. "${SCRIPT_DIR}/gate-script-lib.sh"
 PORTABLE_NAMES=()
 while IFS= read -r _name; do
   [ -n "$_name" ] && PORTABLE_NAMES+=("$_name")
-done < <(sed -n '/"portableSkills"[[:space:]]*:/,/"hostOnlySkills"[[:space:]]*:/p' "$HOSTS_FILE" 2>/dev/null \
-           | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]\+"' 2>/dev/null \
-           | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
+done < <(hosts_declared_portable_skills "$HOSTS_FILE")
 DECLARED="${#PORTABLE_NAMES[@]}"
 
 # Coexist with agy's own name for dev/prod side by side; the plugin name is the install identity.

@@ -326,6 +326,69 @@ test('B6 a failing validator fails the packaging check', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
+// B7/B8. gap-host-verification-parity AC2 — the report carries ONE verdict PER DECLARED SKILL.
+// Before this the probe judged one hard-coded skill name and the rest of the declared set was a
+// presence flag: "the package is green" was readable, "which skill is not" was not.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const VERDICTS = new Set(['compatible', 'incompatible', 'not-evaluated']);
+
+test('B7 --json reports a verdict for EVERY declared portable skill, each with its reasons', () => {
+  const dir = tmp('agy-fake-');
+  const { bin } = fakeAgy(dir);
+  const r = runNode(compatProbe, ['--json', '--no-live', '--agy', bin], { timeoutMs: 60_000 });
+  const report = JSON.parse(r.stdout);
+
+  assert.ok(Array.isArray(report.declaredSkills) && report.declaredSkills.length >= 12,
+    `the declared portable set must come from plugin/hosts.json, got ${JSON.stringify(report.declaredSkills)}`);
+  assert.equal(report.skillPortfolio.length, report.declaredSkills.length,
+    'the portfolio must carry exactly one entry per declared skill — not a single hard-coded one');
+  assert.deepEqual(report.skillPortfolio.map((s) => s.name), report.declaredSkills, 'the portfolio must follow the declaration order and names');
+
+  for (const s of report.skillPortfolio) {
+    assert.ok(VERDICTS.has(s.verdict), `${s.name}: verdict ${JSON.stringify(s.verdict)} is outside the three-valued vocabulary`);
+    assert.ok(Array.isArray(s.reasons), `${s.name}: reasons must be an array`);
+    if (s.verdict !== 'compatible') {
+      assert.ok(s.reasons.length > 0, `${s.name}: a ${s.verdict} verdict must carry its reason — an unexplained non-pass is not a reading`);
+    }
+  }
+
+  // The aggregate's evidence maps name -> verdict for the SAME set, so a consumer need not re-derive it.
+  const perSkill = report.checks.packageSkills.evidence.perSkill;
+  assert.deepEqual(Object.keys(perSkill).sort(), [...report.declaredSkills].sort(),
+    'checks.packageSkills.evidence.perSkill must cover every declared skill');
+});
+
+test('B8 a package missing ONE declared skill marks THAT skill incompatible (per-skill, not just the aggregate)', () => {
+  const ws = tmp('agy-probe-ws-');
+  // The declaration is copied verbatim — the single source is never re-authored in a test.
+  fs.mkdirSync(path.join(ws, 'plugin', 'agy', 'skills'), { recursive: true });
+  fs.copyFileSync(path.join(pluginDir, 'hosts.json'), path.join(ws, 'plugin', 'hosts.json'));
+  fs.writeFileSync(path.join(ws, 'plugin', 'agy', 'plugin.json'), JSON.stringify({ name: 'quay' }));
+  const declared = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hosts.json'), 'utf8')).portableSkills.map((s) => s.name);
+  const omitted = declared[2];
+  for (const name of declared) {
+    if (name === omitted) continue;
+    const skillDir = path.join(ws, 'plugin', 'agy', 'skills', name);
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), `---\nname: ${name}\ndescription: fixture\n---\n\n# ${name}\n`);
+  }
+
+  const dir = tmp('agy-fake-');
+  const { bin } = fakeAgy(dir);
+  const r = runNode(compatProbe, ['--json', '--no-live', '--workspace', ws, '--agy', bin], { timeoutMs: 60_000 });
+  const report = JSON.parse(r.stdout);
+
+  const verdicts = Object.fromEntries(report.skillPortfolio.map((s) => [s.name, s.verdict]));
+  assert.equal(verdicts[omitted], 'incompatible', `${omitted} is absent from the package and must be judged incompatible, got ${JSON.stringify(verdicts[omitted])}`);
+  for (const name of declared.filter((n) => n !== omitted)) {
+    assert.equal(verdicts[name], 'compatible', `${name} is present and under the body limit, so it must be compatible`);
+  }
+  assert.equal(report.checks.packageSkills.state, 'failed', 'the aggregate must also fail (with the missing name in its detail)');
+  assert.match(report.checks.packageSkills.detail, new RegExp(omitted));
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
 // C. agy-mcp-path-probe — configuration resolution + handshake (AC2)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -433,6 +496,9 @@ function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true, declare
   const root = tmp('agy-selfcheck-');
   const scripts = path.join(root, 'plugin', 'scripts');
   fs.mkdirSync(scripts, { recursive: true });
+  // The self-check reads the declared skill set through gate-script-lib.sh's
+  // hosts_declared_portable_skills (ONE reader shared with codex-stage1-selfcheck.sh), so the
+  // fixture must carry that library — it is shell-only and has no module imports of its own.
   for (const f of ['agy-stage1-selfcheck.sh', 'gate-script-lib.sh', 'source-text-lib.ts']) {
     const src = path.join(pluginDir, 'scripts', f);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(scripts, f));

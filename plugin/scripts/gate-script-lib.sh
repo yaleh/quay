@@ -15,6 +15,9 @@
 #       with pipe-delimited entries: "id|fixture-file|expected-exit-code".
 #   gate_read_yaml_field <file> <field>
 #       Read a YAML frontmatter field value from a markdown file.
+#   hosts_declared_portable_skills <hosts.json>
+#       Print the portable skill names that file declares, one per line — the ONE shared set for
+#       the two host self-checks (neither carries its own skill list).
 #   gate_resolve_milestone_root <M-NN or NN>
 #       Single-sourced milestones/ path-prefix rule (ADR-004; gap-absorb-charter-audit-not-committed
 #       / M176). Echoes the repo-root-relative directory a given milestone number resolves to.
@@ -132,6 +135,35 @@ for line in front.split('\n'):
         print(val, end='')
         break
 " "$_file"
+}
+
+# ── hosts_declared_portable_skills ──────────────────────────────────────────────────────────────────
+# Print the PORTABLE skill names plugin/hosts.json declares, one per line.
+#
+# Why this lives here (gap-host-verification-parity AC4): the two HOST self-checks
+# (codex-stage1-selfcheck.sh, agy-stage1-selfcheck.sh) both need the same declared set, and
+# hosts.json is that set's ONE declaration — a copy of the list in either self-check is the second
+# source this repo already deleted once (plugin/codex-skills.json, task gap-host-skills-single-source).
+# ONE reader, two consumers.
+#
+# Shell-only ON PURPOSE: a host self-check is that host's verify entry point and must not depend on
+# the repo's TypeScript import graph. If it did, a partial consumer checkout would make the read
+# fail and report "nothing declared" — a broken instrument that is indistinguishable from an empty
+# declaration (硬规则 3b).
+#
+# The slice between `"portableSkills"` and `"hostOnlySkills"` contains only `{ "name": … }` /
+# `{ …, "packageName": … }` entries, so a positional `"name"` match takes exactly the declared
+# portable names. The JSON reader in host-parity-check.ts is the JUDGE of that shape (it reds a
+# declaration that stops being parseable) — this function only reads what it declares.
+#
+# Usage: while IFS= read -r name; do …; done < <(hosts_declared_portable_skills "$HOSTS_JSON")
+#        EMPTY output means "the declaration could not be read" — the caller must report
+#        NOT-EVALUATED, never a green (硬规则 3b; "zero skills" and "unreadable" are not the same).
+hosts_declared_portable_skills() {
+  local _file="${1:?hosts_declared_portable_skills <hosts.json>}"
+  sed -n '/"portableSkills"[[:space:]]*:/,/"hostOnlySkills"[[:space:]]*:/p' "$_file" 2>/dev/null \
+    | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]\+"' 2>/dev/null \
+    | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/'
 }
 
 # ── gate_resolve_milestone_root ─────────────────────────────────────────────────────────────────────

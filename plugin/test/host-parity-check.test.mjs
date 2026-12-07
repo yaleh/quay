@@ -224,6 +224,28 @@ test('host-parity-check: an unreadable/corrupt hosts.json is not-evaluated (exit
   assert.equal(report.status, 3)
 })
 
+// ── the wiring contract (gap-host-verification-parity AC1) ─────────────────────────────
+// The checker existing is not the same claim as the checker RUNNING. This parses the static-check
+// registry the scoped runner itself parses (never a hand-listed copy) and asserts the entry is at
+// the `always` tier, i.e. present in the selection for ANY task delta — so a silent removal or a
+// demotion to `change` reds here instead of leaving "每轮运行" to be believed from a commit message.
+
+test('the static gate runs host-parity-check every round: `always` tier, selected for any task delta', async () => {
+  const { parseStaticCheckRegistry, selectStaticChecksForTouches } = await import('../scripts/select-static-checks-for-touches.ts');
+  const registrySrc = fs.readFileSync(path.join(pluginDir, 'scripts', 'runner-static-gate.ts'), 'utf8');
+  const registry = parseStaticCheckRegistry(registrySrc);
+  const entry = registry.find((c) => c.name === 'host-parity-check');
+  assert.ok(entry, 'host-parity-check must be a registered run_checker entry in runner-static-gate.ts');
+  assert.equal(entry.tier, 'always', `host-parity-check must run in every scoped gate, got tier=${JSON.stringify(entry.tier)}`);
+  assert.match(entry.commandLine, /host-parity-check\.ts/, 'the registered command must invoke the checker');
+
+  const selection = selectStaticChecksForTouches(['tasks/some-unrelated-task.md'], registry);
+  assert.ok(
+    selection.selected.some((c) => c.name === 'host-parity-check'),
+    `an unrelated task delta must still select host-parity-check (deferred: ${JSON.stringify(selection.deferred.filter((d) => /host-parity/.test(d)))}）`,
+  );
+});
+
 // ── the enumeration contract on the live repo ──────────────────────────────────────────
 
 test('host-parity-check: the live repo report is a per-check enumeration, not a single boolean', () => {

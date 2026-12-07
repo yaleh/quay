@@ -32,6 +32,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 CONFIG="$REPO_ROOT/.codex/config.toml"
+# The shared shell primitives — notably hosts_declared_portable_skills, the ONE reader of the
+# declared skill set this self-check asks for its names (see section 1c).
+. "$SCRIPT_DIR/gate-script-lib.sh"
 
 fail=0
 note() { printf '%s\n' "$*"; }
@@ -104,6 +107,49 @@ if [[ "$spawn_status" -eq 0 ]]; then
 else
   bad "spawn-verify FAILED: quay MCP server did NOT spawn + initialize from the repo root:"
   printf '%s\n' "$SPAWN_OUT" | sed 's/^/       /'
+fi
+
+# --- 1c. skill delivery: the declared include set is READ, never re-listed ------------------
+# The Codex package's include/exclude lists ARE plugin/hosts.json's portableSkills /
+# hostOnlySkills — codex-plugin-package.ts derives them from that ONE file (there is no
+# plugin/codex-skills.json; it was the second source and was deleted). This self-check therefore
+# carries NO skill list of its own: it asks the single READER for the names
+# (`host-parity-check.ts --print-portable`), so adding/renaming a skill never needs a second edit
+# here (gap-host-verification-parity AC4 — "两个 selfcheck 的技能清单来自 hosts.json").
+#
+# Why the description field: measured 2026-12-03, codex OMITS a skill with no frontmatter
+# `description:` from its prompt — the skill installs, lists, and is never offered. A missing
+# description is therefore a silent capability loss on THIS host and belongs in its self-check.
+# The frontmatter is parsed POSITIONALLY (awk stops at the closing `---`): a `description:` that
+# appears in the body, or in a fenced example, is not a declaration (硬规则 2).
+DECLARED_SKILLS="$(hosts_declared_portable_skills "$REPO_ROOT/plugin/hosts.json")"
+if [ -z "$DECLARED_SKILLS" ]; then
+  bad "the declared Codex include set could not be read (hosts_declared_portable_skills returned nothing) — NOT-EVALUATED is not a pass"
+else
+  SKILL_COUNT=0
+  SKILL_MISSING=()
+  SKILL_UNDESCRIBED=()
+  while IFS= read -r _skill; do
+    [ -n "$_skill" ] || continue
+    SKILL_COUNT=$((SKILL_COUNT + 1))
+    _md="$REPO_ROOT/plugin/skills/$_skill/SKILL.md"
+    if [ ! -f "$_md" ]; then
+      SKILL_MISSING+=("$_skill")
+      continue
+    fi
+    if ! awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit } fm && /^description:/ { found = 1 } END { exit(found ? 0 : 1) }' "$_md"; then
+      SKILL_UNDESCRIBED+=("$_skill")
+    fi
+  done <<< "$DECLARED_SKILLS"
+  if [ "${#SKILL_MISSING[@]}" -gt 0 ]; then
+    bad "declared portable skills with no canonical SKILL.md: ${SKILL_MISSING[*]}"
+  fi
+  if [ "${#SKILL_UNDESCRIBED[@]}" -gt 0 ]; then
+    bad "declared portable skills with no frontmatter description (codex would silently omit them): ${SKILL_UNDESCRIBED[*]}"
+  fi
+  if [ "${#SKILL_MISSING[@]}" -eq 0 ] && [ "${#SKILL_UNDESCRIBED[@]}" -eq 0 ]; then
+    pass "the Codex include set (${SKILL_COUNT} skills, taken from plugin/hosts.json) is present, each with a frontmatter description"
+  fi
 fi
 
 # --- 2. live validation with the implementing Codex version ----------------------

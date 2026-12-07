@@ -26,7 +26,7 @@
     "NEW_SCRIPT_REGISTRATION_REQUIRED so a new-script task must declare it in Touches."
   ],
   "QUESTION": {
-    "agy-compat-probe.ts": "Does the INSTALLED agy discover and accept quay's canonical operator skill — three-valued (compatible / incompatible / not-evaluated), read from agy's OWN slash-command expansion record, with a genuine supported-skill positive control and an explicit not-evaluated verdict when agy is missing or unauthenticated?",
+    "agy-compat-probe.ts": "Does the INSTALLED agy discover and accept quay's portable skill set — ONE three-valued verdict (compatible / incompatible / not-evaluated) per skill declared in plugin/hosts.json portableSkills (package presence + body size judged per skill), plus a live slash-command expansion read from agy's OWN record with a genuine supported-skill positive control, and an explicit not-evaluated verdict when agy is missing or unauthenticated?",
     "agy-mcp-path-probe.ts": "Where does the installed agy look for MCP configuration, from which cwd does it spawn a USER-level vs a PLUGIN-level server, and does the configured Quay server complete agy's handshake (server/discover -> initialize fallback -> tools/list) from the measured cwd?",
     "agy-stage1-selfcheck.sh": "Is the agy Stage-1 surface actually LIVE — package valid under agy plugin validate --strict, the packaged skill a symlink into plugin/skills (no second policy copy), Core free of agy/host branches, and a nested-cwd agy session that really connected to the configured Quay MCP server (agy's own tool-schema record)?",
     "prebuilt-dist-preflight.sh": "scripts/test.sh 的 dist 前置条件是什么 —— 四个 bundle（packages/quay/dist、packages/quay-native/dist、plugin/vendor/quay/dist、plugin/vendor/quay-native/dist）是【缺失】还是【陈旧】（早于它所构建的 .ts 源），两者是否携带可区分的具名 token（PREBUILT_DIST_MISSING / PREBUILT_DIST_STALE，均 exit 3，⛔ 不是 exit 1「某个测试变红」），以及消费到的 bundle 由谁构建（QUAY_PREBUILT_DIST_SOURCE）—— 从而让「fan-in/worktree suite 静默回退到 bin/quay.ts」在 suite 开跑之前就以可区分取值报出来（tasks/gap-worktree-prebuild-dist-contract）？",
@@ -2458,7 +2458,7 @@
     "codex-plugin-package.ts": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codex 路径先 build 再交给 codex-plugin-install.sh；plugin/test/codex-plugin-package.test.mjs 直接 import 其 buildPackage/verifyPackage/extractRenderedQuaySkills 断言同一判据",
     "codex-plugin-install.sh": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codex 分支（本地发布一条命令组装并安装到 ~/.codex）；tests/kill 场景由 plugin/test/codex-plugin-package.test.mjs 在隔离 CODEX_HOME 里跑同一安装闭包",
     "host-doctor.ts": "谁按：P0 host-parity 工作的读者与未来的 host doctor；运行 node --experimental-strip-types plugin/scripts/host-doctor.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 只读，不安装不写宿主配置。",
-    "host-parity-check.ts": "谁按：P0/P3 的仓库侧对等判据；运行 node --experimental-strip-types plugin/scripts/host-parity-check.ts --json，退出码 0/1/3。P0 阶段未接入 suite，接入是 P3。",
+    "host-parity-check.ts": "谁按：① suite 的 CODE-class 静态门 —— runner-static-gate.ts 的 run_static_checks 以 always 层注册（每个任务的 scoped 门 + 每次 full-suite 都跑，gap-host-verification-parity AC1）；② 两个宿主 selfcheck 的声明集读取走 gate-script-lib.sh#hosts_declared_portable_skills（同一个 shell 读者，两个 selfcheck 都不带自己的技能清单，AC4）；③ 人按需 node --experimental-strip-types plugin/scripts/host-parity-check.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。",
     "agy-plugin-install.sh": "谁按：publish-dist-branch.sh 的 --install-agy 分支（从发布产物 artifact/agy 安装，绝不装 dev 检出）；人/会话按需运行 --dry-run 预览、--verify 复核已装状态；plugin/scripts/agy-stage1-selfcheck.sh 与其共享同一份 hosts.json 声明集"
   },
   "SUPERSEDED": {
