@@ -59,7 +59,7 @@ passed         codex.consumerProjectMcp — no <fixture>/.codex/config.toml — 
 
 ### AC2 — printInstallSteps 三宿主安装命令 + 检测步骤
 
-`printInstallSteps({homeDir:<fresh>})` 实测输出三节：`── 1. Claude Code ──`（沿用 step-0 读 installed_plugins.json 的 present/absent/not-evaluated 三态）、`── 2. Codex ──`（`codex mcp list | grep -q '^quay'` 检测 → `codex-mcp-sync.sh --install-only` + `codex-plugin-install.sh` → `codex-stage1-selfcheck.sh`）、`── 3. agy (Google Antigravity CLI) ──`（`agy mcp list | grep -Eq '^quay[[:space:]]'` 检测 → `codex-mcp-sync.sh --install-only` + `agy mcp add quay node "$HOME/.local/share/quay/quay.js" mcp` → `agy-stage1-selfcheck.sh`）。三节各自先检测、避免重复注册；Codex/agy 节不出现 project/local scope 配方（`init-install-steps-user-scope` 6 条断言仍绿）。
+`printInstallSteps({homeDir:<fresh>})` 实测输出三节：`── 1. Claude Code ──`（沿用 step-0 读 installed_plugins.json 的 present/absent/not-evaluated 三态）、`── 2. Codex ──`（`codex mcp list | grep -q '^quay'` 检测 → `codex-mcp-sync.sh --install-only` + `codex-plugin-install.sh` → `codex-stage1-selfcheck.sh`）、`── 3. agy (Google Antigravity CLI) ──`（`agy mcp list | grep -Eq '^quay[[:space:]]'` 检测 → `codex-mcp-sync.sh --install-only` + `agy mcp add quay node \"$HOME/.local/share/quay/quay.js\" mcp` → `agy-stage1-selfcheck.sh`）。三节各自先检测、避免重复注册；Codex/agy 节不出现 project/local scope 配方（`init-install-steps-user-scope` 6 条断言仍绿）。
 
 ### AC3 — 本仓 dogfood config + doctor dev 检查
 
@@ -97,9 +97,24 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 
 `init.test.mjs` 实测两臂：默认 `.agents/skills/` 为空目录（`readdirSync ⇒ []`）；`init --agents-skills --plugin-root <wt>/plugin` 后每个条目都是 `lstatSync().isSymbolicLink()` 且解析到真实 skill 目录（含 `quay-task-operator`）。CLOSED_SET 仍保留 `.agents/skills`（allowed write），默认不产生内容。
 
-### 暗轴记录（ADR-007）
+### 2026-12-07 第二轮：上一轮 fan-in 两条 suite 红的处理（逐条）
 
-- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0 retiredShimHits=0（exit 0 PASS）
+上一轮 `exited-not-landed` 的 rerun 点名两条：
+
+1. **`plugin/test/agy-stage1-adapter.test.mjs` A4（确定性红，已修）** —— 本任务按 AC2 在 Core 的 `printInstallSteps` 打印 agy 安装说明；A4 当时用 `codeOnlyText`（只屏蔽注释、**保留字符串字面量**）做裸 `\b(agy|antigravity)\b` 扫描，把用户可见的安装说明判成分支。这是判据在错误位置判定（硬规则 2/3b）：判据标题自己写的就是 **branch**。修法 = 抽一条共享判定原语 `checker-lib.ts#hostNameBranchLines`，只判两类**真分支**位置：(i) 代码位置（注释/字符串/模板/正则字面量屏蔽）的 agy 标识符/属性/导入名；(ii) 以字符串字面量形态对宿主名的分支 —— `=== "agy"`、`["agy"]`、`from "./agy…"`、`import("./agy…")`。`agy-stage1-adapter.test.mjs` A4 与 `host-parity-check.ts` 的 `core.noAgyBranch` 同时改用它（同一谓词，不留第二份）。负控制写进 `checker-lib.test.mjs`：4 种真分支形态命中、安装说明字符串 0 命中。读数：`node --test plugin/test/checker-lib.test.mjs plugin/test/agy-stage1-adapter.test.mjs` → 30/30 绿；`node plugin/scripts/host-parity-check.ts --json` → `core.noAgyBranch passed`（`0 agy/antigravity branch hits in Core (code positions + host-literal branch shapes)`）。
+2. **`plugin/test/driver-anchor-stop.test.mjs` DoD（竞态假红，已修）** —— 日志行 `previous anchor record — …` 在写自己的 alive 记录**之前**落盘（顺序承重），测试读到日志行后**立即**读记录 ⇒ 与写盘赛跑。改为 `waitFor(() => readExitFile(root).pid === secondChild.pid)` 后再断言，强度不变（记录若永不覆盖仍超时失败）。`node --test plugin/test/driver-anchor-stop.test.mjs` → 13/13 绿。
+
+### 2026-12-07 第二轮复验读数（本轮重跑，均为直接读数）
+
+- AC1 — fixture `init` exit 0；`find` 显示 `.agents/skills`（空）、`AGENTS.md`、无 `.codex/config.toml`；`host-doctor --workspace <fixture> --home <fresh> --host codex --json` ⇒ `codex.consumerProjectMcp = passed`、`codex.workspaceConfig = not-evaluated`（带具名原因）。
+- AC2 — 直接调 `printInstallSteps({homeDir:<fresh>})`：`── 1. Claude Code` / `── 2. Codex` / `── 3. agy (Google Antigravity CLI)` 三节齐全；Codex 节有 `codex mcp list` 检测、agy 节有 `agy mcp list` 检测；两节均无 project/local scope 配方。
+- AC3 — `.codex/config.toml`：`args=["plugin/vendor/quay/dist/quay.js","mcp"]`、`cwd="."`、无 `default_tools_approval_mode`；`host-doctor --workspace <worktree> --host codex --json` ⇒ `codex.workspaceApproval passed`、`codex.devWorkspaceMcpSource passed`、`codex.devWorkspaceCwd passed`；唯一红仍是宿主安装读数 `codex.installedSkillsMatch`（11 vs 12，缺 `quay-recover-dispatch`）。
+- AC4 — `quay-init-closure-assertion.ts --gate` ⇒ PASS（6 file(s)，9 closed-set items）；九个测试文件 195/195；`npx tsc --noEmit -p packages/quay` exit 0。
+- AC5 — 默认 `.agents/skills` ⇒ 0 项；`--agents-skills` ⇒ 15 个条目全为符号链接且可解析（含 `quay-task-operator`）。
+
+## 暗轴记录（ADR-007）
+
+- L_D import-graph-check: files=658 edges=1897 valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0 retiredShimHits=0（exit 0 PASS）
 - L_G archguard-runner: entitySccCount=0 directoryCycleCount=0 directoryCyclesEvaluated=true（6 scopes，exit 0「PASS — no dependency cycles in any scope」）
 
 ## Touches
@@ -110,6 +125,8 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 - packages/quay/src/cli/init.ts
 - plugin/scripts/quay-init-closure-assertion.ts
 - plugin/scripts/host-doctor.ts
+- plugin/scripts/host-parity-check.ts
+- plugin/scripts/checker-lib.ts
 - plugin/scripts/codex-stage1-selfcheck.sh
 - plugin/scripts/codex-stage1-spawn-verify.sh
 - packages/quay/test/init.test.mjs
@@ -119,6 +136,9 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 - plugin/test/host-doctor.test.mjs
 - plugin/test/codex-stage1-adapter.test.mjs
 - plugin/test/codex-stage1-spawn-verify.test.mjs
+- plugin/test/agy-stage1-adapter.test.mjs
+- plugin/test/driver-anchor-stop.test.mjs
+- plugin/test/checker-lib.test.mjs
 - .codex/config.toml
 - AGENTS.md
 - plugin/.codex/AGENTS.md
@@ -131,3 +151,5 @@ PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 新 anchor 覆盖 alive 记录（⛔ 不是删掉证据后什么都不写）
 - run_id：wk-prod-anchor
 - session_id：bb959b09-fd76-4ed4-b905-1bf369ed1bdb
+
+（该两条 suite 红已由第二轮 worker 在 same session 内处理，见上方 Evidence「2026-12-07 第二轮」。）
