@@ -53,6 +53,11 @@
 #   carrier entries to 1.0.1-dev while `VERSION` stays 1.0.0 — a UNIFORMLY stale tree. Under the OLD
 #   "carriers agree with each other" rule this was GREEN (all equal!) and that is precisely the defect
 #   the single-source judgment was introduced to remove. MUST exit 1 (RED). Restore → exit 0 (GREEN).
+# Inject 8 (gap-agy-cli-quay-mcp-stage1): bump ONLY `plugin/agy/plugin.json` → drift → MUST exit 1
+#   (RED). The agy package manifest is a carrier because `agy plugin validate --strict` requires its
+#   `version` field. Same doctrine as Injects 2/3/4/7 (hard rule 4): without this path, "the manifest
+#   was added to the carrier table" and "the manifest actually participates in the judgment" are
+#   indistinguishable. Restore → MUST exit 0 (GREEN).
 set -u
 name="version-consistency-check"
 workdir="${1:?usage: $name.sh <workdir>}"
@@ -61,7 +66,7 @@ scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/scripts"
 mkdir -p "${workdir}/packages/quay" "${workdir}/packages/quay-native" \
   "${workdir}/packages/quay-github" "${workdir}/packages/quay-backlog" \
   "${workdir}/plugin/.claude-plugin" "${workdir}/plugin/vendor/quay" \
-  "${workdir}/.codex-plugin"
+  "${workdir}/plugin/agy" "${workdir}/.codex-plugin"
 
 # The derived tracked form the carriers must carry, and the bare base the source must hold.
 carrier_ver="1.0.0-dev"
@@ -78,6 +83,14 @@ printf '{\n  "name": "quay",\n  "version": "%s",\n  "main": "dist/entry.js"\n}\n
 # ships in the artifact, added to the carrier table after `.claude-plugin/plugin.json`. Absent here ⇒
 # mode:'error' ⇒ false "checker always-red" (same INVARIANT (a) as every other artifact above).
 mkver "quay"        "${carrier_ver}" "${workdir}/.codex-plugin/plugin.json"
+# agy publish surface (gap-agy-cli-quay-mcp-stage1) — `agy plugin validate --strict` requires the
+# manifest's `version` field, so `scripts/version-carriers.ts` judges `plugin/agy/plugin.json` like
+# every other artifact. ⛔ This fixture is the ONLY place the carrier set is enumerated for the GREEN
+# baseline: absent here ⇒ the baseline lands in mode:'error' ⇒ the whole case reports `always-red`
+# (exit 4) ⇒ every fan-in in the repo reds at the static phase. That is exactly how the carrier's own
+# addition surfaced (2026-12-04): the green baseline reddened with
+# `plugin/agy/plugin.json: ERROR — unreadable: ENOENT` and blocked the task's fan-in.
+mkver "quay"        "${carrier_ver}" "${workdir}/plugin/agy/plugin.json"
 # Prose carrier — must be present and parseable, else the baseline reads mode:'error' (NOT exit 0).
 printf '# quay plugin\n\nquay plugin v%s - fixture.\n' "${carrier_ver}" > "${workdir}/plugin/README.md"
 # Plain-text stamp — MUST be present, else the entry reads mode:'error' and the whole case reports a
@@ -186,6 +199,7 @@ mkver "quay-backlog" "1.0.1-dev" "${workdir}/packages/quay-backlog/package.json"
 mkver "quay"         "1.0.1-dev" "${workdir}/plugin/vendor/quay/package.json"
 printf '{\n  "name": "quay",\n  "version": "1.0.1-dev",\n  "main": "dist/entry.js"\n}\n' > "${workdir}/plugin/.claude-plugin/plugin.json"
 mkver "quay"         "1.0.1-dev" "${workdir}/.codex-plugin/plugin.json"
+mkver "quay"         "1.0.1-dev" "${workdir}/plugin/agy/plugin.json"
 printf '# quay plugin\n\nquay plugin v1.0.1-dev - fixture.\n' > "${workdir}/plugin/README.md"
 printf '1.0.1-dev\n' > "${workdir}/plugin/VERSION"
 mkmanifest "1.0.1-dev"
@@ -203,6 +217,7 @@ mkver "quay-backlog" "${carrier_ver}" "${workdir}/packages/quay-backlog/package.
 mkver "quay"         "${carrier_ver}" "${workdir}/plugin/vendor/quay/package.json"
 printf '{\n  "name": "quay",\n  "version": "%s",\n  "main": "dist/entry.js"\n}\n' "${carrier_ver}" > "${workdir}/plugin/.claude-plugin/plugin.json"
 mkver "quay"         "${carrier_ver}" "${workdir}/.codex-plugin/plugin.json"
+mkver "quay"         "${carrier_ver}" "${workdir}/plugin/agy/plugin.json"
 printf '# quay plugin\n\nquay plugin v%s - fixture.\n' "${carrier_ver}" > "${workdir}/plugin/README.md"
 printf '%s\n' "${carrier_ver}" > "${workdir}/plugin/VERSION"
 mkmanifest "${carrier_ver}"
@@ -230,6 +245,24 @@ fi
 mkpackageslock "${carrier_ver}"
 if checker_cmd "${workdir}"; then :; else
   echo "ALWAYS-RED — restored package-lock consistency still reddens the checker" >&2
+  exit 4
+fi
+
+# INJECT 8 (agy manifest only): bump ONLY plugin/agy/plugin.json → drift → exit 1.
+# Same doctrine as Injects 2/3/4/7 (hard rule 4): without this path, "the agy manifest was added to
+# the carrier table" and "the agy manifest actually participates in the judgment" are
+# indistinguishable. This is the inject whose absence let the carrier land without a judging path
+# (2026-12-04: the green baseline reddened instead, blocking the fan-in at the static phase).
+mkver "quay" "1.0.1-dev" "${workdir}/plugin/agy/plugin.json"
+if checker_cmd "${workdir}"; then
+  echo "STAYED-GREEN — agy-manifest-only version drift did not redden the checker (carrier not judging)" >&2
+  exit 3
+fi
+
+# RESTORE: the agy manifest back to carrier_ver → exit 0.
+mkver "quay" "${carrier_ver}" "${workdir}/plugin/agy/plugin.json"
+if checker_cmd "${workdir}"; then :; else
+  echo "ALWAYS-RED — restored agy manifest consistency still reddens the checker" >&2
   exit 4
 fi
 

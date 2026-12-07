@@ -1,0 +1,46 @@
+{
+  "pid": 3462492,
+  "startedAt": "2026-12-04T01:31:59.506Z",
+  "kinds": [
+    "goal",
+    "outer",
+    "meta",
+    "quality",
+    "promotion",
+    "worker"
+  ],
+  "host": "anchor",
+  "bundle": {
+    "state": "not-evaluated",
+    "kernel": "/data/home/yale/work/quay/plugin/scripts/driver-anchor.ts",
+    "builtAt": "2026-11-06T11:36:27.413Z",
+    "sourceDir": null,
+    "sourceMtime": null,
+    "kinds": [],
+    "rebuild": null,
+    "at": "2026-12-04T02:08:59.248Z"
+  },
+  "envelope": {
+    "envelope": "scope",
+    "unit": "quay-anchor-quay-1796347919272.scope",
+    "memoryMax": "27917287424",
+    "source": "host-derived",
+    "reason": null
+  },
+  "takeover": {
+    "state": "taken-over-after-abandon",
+    "pid": 2568252,
+    "waitingOn": 3779852,
+    "budgetMs": 140500,
+    "waitedMs": 155530,
+    "at": "2026-11-08T09:41:58Z"
+  },
+  "declaration": {
+    "promotion": "declared",
+    "worker": "declared",
+    "outer": "declared",
+    "quality": "declared",
+    "meta": "declared",
+    "goal": "declared"
+  }
+}

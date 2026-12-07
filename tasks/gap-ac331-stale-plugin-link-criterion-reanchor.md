@@ -2,7 +2,7 @@
 id: gap-ac331-stale-plugin-link-criterion-reanchor
 title: AC-331 判据的 .quay/plugin 符号链接子句已被 2026-10-25 人裁定反转：把判据重新锚定到 retire
   语义（全新安装后该路径必须不存在），并用实跑读数让 AC 重新为真
-status: ready
+status: done
 labels:
   - gap
 parent: null

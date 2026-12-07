@@ -82,6 +82,7 @@ import { DRIVER_KINDS } from "./driver-runtime.ts";
 import {
   isDirectEntry,
   flagValue,
+  readFileOrNull,
   isIsoInstant,
   out,
   readServerCarrier,
@@ -148,17 +149,9 @@ export const WORKER_ROUND_CARRIER: string | null = roundCarrierName(DRIVER_KINDS
 
 // ══ 采样层：/proc 上的直接量 ═══════════════════════════════════════════════════════════════════════
 
-function readProc(p: string): string | null {
-  try {
-    return fs.readFileSync(p, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 /** One process's state CHARACTER (`/proc/<pid>/status` → `State:`) — null when unreadable (gone). */
 export function procState(pid: number, procDir = "/proc"): string | null {
-  const raw = readProc(path.join(procDir, String(pid), "status"));
+  const raw = readFileOrNull(path.join(procDir, String(pid), "status"));
   if (raw === null) return null;
   const m = /^State:\s+(\S)/m.exec(raw);
   return m ? m[1] : null;
@@ -166,7 +159,7 @@ export function procState(pid: number, procDir = "/proc"): string | null {
 
 /** One process's cmdline, NULs → spaces — null when unreadable. */
 export function procCmdline(pid: number, procDir = "/proc"): string | null {
-  const raw = readProc(path.join(procDir, String(pid), "cmdline"));
+  const raw = readFileOrNull(path.join(procDir, String(pid), "cmdline"));
   return raw === null ? null : raw.replace(/\0/g, " ").trim();
 }
 
@@ -203,7 +196,7 @@ export function driverChildren(driverPid: number, procDir = "/proc"): number[] {
   const out = new Set<number>();
   for (const tid of tids) {
     if (!/^\d+$/.test(tid)) continue;
-    const raw = readProc(path.join(taskDir, tid, "children"));
+    const raw = readFileOrNull(path.join(taskDir, tid, "children"));
     if (raw === null) continue;
     for (const tok of raw.trim().split(/\s+/)) if (/^\d+$/.test(tok)) out.add(Number(tok));
   }
@@ -570,7 +563,7 @@ async function main(argv: string[]): Promise<number> {
   // 「自报集合 vs 进程树推导」的并列读数在形态被拒时同样成立，把两个数字都贴出来，才能让人
   // 看见它们差多少（硬规则 4b：被测对象自己维护的集合，在它停摆时恰好也停止更新）。
   const workerName = resolveWorkerProcessName(root);
-  const declaredBefore = parsePidFile(readProc(path.join(root, ".quay", `${DRIVER_KINDS.worker.prefix}-inflight.pid`)));
+  const declaredBefore = parsePidFile(readFileOrNull(path.join(root, ".quay", `${DRIVER_KINDS.worker.prefix}-inflight.pid`)));
   const inflight = deriveInflight(driverPidBefore, workerName, declaredBefore);
   const derivation = {
     inflight_source: INFLIGHT_SOURCE,

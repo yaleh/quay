@@ -1,7 +1,7 @@
 ---
 id: gap-instrument-decay-cli-fixture-clock-pinned
 title: Pin instrument-decay CLI fixture time without disabling wall-clock expiry
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -33,15 +33,3 @@ Both AC arms pass: deterministic fixture CLI runs stay green under the current h
 
 - plugin/test/instrument-decay-check.test.mjs
 - tasks/gap-instrument-decay-cli-fixture-clock-pinned.md
-
-## Blocker
-
-**2026-12-04T19:01:14.565Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:2269259) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
-Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
-To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
-(Use `node --trace-warnings ...` to show where the warning was created)
-
-- run_id：wk-prod-anchor
-- session_id：6deebcf4-1690-4bc2-bed8-54f98fdec031

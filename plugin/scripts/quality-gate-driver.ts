@@ -3972,7 +3972,7 @@ function abandonedMidRoundFact(name: string, graceMs: number): Fact<unknown> {
 
 /** 放弃等待之后，例程**迟到**收尾时的具名落痕（⛔ 不静默：迟到的 Facts **不**进这一轮，但「它到底有没有
  *  收尾」是运维区分「例程只是慢」与「例程挂了」的唯一读数）。 */
-function noteLateSettlement(routineName: string, runP: Promise<Fact<unknown>[]>): void {
+function noteLateSettlement(routineName: string, runP: Promise<unknown>): void {
   void runP.then(
     () => process.stderr.write(
       `quality-gate-driver: routine '${routineName}' settled AFTER the stop grace had abandoned it — its Facts ` +
@@ -3982,6 +3982,20 @@ function noteLateSettlement(routineName: string, runP: Promise<Fact<unknown>[]>)
       `quality-gate-driver: routine '${routineName}' rejected AFTER the stop grace had abandoned it — ${(e as Error)?.message ?? String(e)}\n`,
     ),
   );
+}
+
+/** `runRoutineWithWatchdog` 的产出：交出的 Facts + 本轮是否**被调用方放弃**。
+ *
+ *  ⛔ `abandonedMidRound` 是**结构化字段**，⛔ 不从 reason 文本里嗅（硬规则 2：改一个措辞就会让判据
+ *  静默失效）。「调用方放弃了等待」正是调用方**本来就知道**的事实（看门狗 wall-clock 超界 / 停机宽限
+ *  到期），让它绕一圈变成字符串再解析，只是多一条会漂移的判定路径。
+ *
+ *  消费点：轮循环据此置 `computeRoundRecord` 的 `stopped_mid_round`——「有一条例程被放弃的一轮」与
+ *  「跑完的一轮」必须不同形（硬规则 3b）。⛔ 缺了这条，被看门狗放弃的轮会写成 `stopped_mid_round:false`，
+ *  与一条正常跑完的轮**逐字同形**（gap-meta-routinewatchdogms）。 */
+interface RoutineRunOutcome {
+  facts: Fact<unknown>[];
+  abandonedMidRound: boolean;
 }
 
 /** 单条例程的 caller 侧看门狗：race `r.run(ctx)` 对 `watchdogMs`。例程 wall-clock 超界 ⇒ 返回一条
@@ -4006,10 +4020,14 @@ async function runRoutineWithWatchdog(
   ctx: { halted: boolean },
   watchdogMs: number,
   stop?: RoutineStopCooperation,
-): Promise<Fact<unknown>[]> {
+): Promise<RoutineRunOutcome> {
   const ac = new AbortController();
   const runCtx: RoutineRunContext = stop ? { ...ctx, signal: ac.signal } : ctx;
-  const runP = Promise.resolve().then(() => r.run(runCtx));
+  // 例程自己的 Facts ⇒ 调用方**没有**放弃等待（abandonedMidRound:false）。放弃的两条调用方通道
+  // （看门狗超界 / 停机宽限到期）在下面各自交 `abandonedMidRound:true` 的 outcome。
+  const runP: Promise<RoutineRunOutcome> = Promise.resolve()
+    .then(() => r.run(runCtx))
+    .then((facts) => ({ facts, abandonedMidRound: false }));
   if (!Number.isFinite(watchdogMs) || watchdogMs <= 0) {
     // ⛔ 无看门狗那一支仍接停机：看门狗与停机是两条独立的通道（负控制测的是**看门狗缺席**）。
     if (!stop) return await runP;
@@ -4019,25 +4037,30 @@ async function runRoutineWithWatchdog(
   let stopGrace: ReturnType<typeof setTimeout> | null = null;
   let stopSettled = false;
   try {
-    const racers: Promise<Fact<unknown>[]>[] = [];
+    const racers: Promise<RoutineRunOutcome>[] = [];
     if (Number.isFinite(watchdogMs) && watchdogMs > 0) {
-      racers.push(new Promise<Fact<unknown>[]>((resolve) => {
-        timer = setTimeout(() => resolve([
-          { name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` },
-        ]), watchdogMs);
+      racers.push(new Promise<RoutineRunOutcome>((resolve) => {
+        timer = setTimeout(() => resolve({
+          facts: [
+            { name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` },
+          ],
+          // 看门狗**放弃了**这一条例程：它自己的 Facts 永远不会进这一轮，而它可能还在跑 ⇒ 这一轮没跑完。
+          // ⛔ 不置这一位，被放弃的轮与正常跑完的轮在轮记录里逐字同形（硬规则 3b）。
+          abandonedMidRound: true,
+        }), watchdogMs);
       }));
     }
     if (stop) {
       const coop = stop;
       // ⛔ `resolve` 必须由**本函数这一次调用**捕获（闭包局部），⛔ 不放到模块作用域：两个并发调用会
       //    互相覆盖对方的 resolve（那是把一次判定的结果投递给另一个判定）。
-      let resolveStop: ((facts: Fact<unknown>[]) => void) | null = null;
-      const settleStop = (facts: Fact<unknown>[]): void => {
+      let resolveStop: ((outcome: RoutineRunOutcome) => void) | null = null;
+      const settleStop = (outcome: RoutineRunOutcome): void => {
         if (stopSettled) return;
         stopSettled = true;
         if (stopPoll) { clearTimeout(stopPoll); stopPoll = null; }
         if (stopGrace) { clearTimeout(stopGrace); stopGrace = null; }
-        resolveStop?.(facts);
+        resolveStop?.(outcome);
       };
       /** 重新排定下一次停机探针。
        *
@@ -4070,13 +4093,14 @@ async function runRoutineWithWatchdog(
         if (!coop.isStopRequested()) { armStopPoll(); return; }
         ac.abort();
         // 例程若在宽限内自己收尾 ⇒ 交出**它自己的** Facts（应是 not-evaluated: stopped-mid-round）。
-        void runP.then((facts) => settleStop(facts), () => { /* reject 由 race 的 runP 支上抛 */ });
+        void runP.then((outcome) => settleStop(outcome), () => { /* reject 由 race 的 runP 支上抛 */ });
         stopGrace = setTimeout(() => {
-          settleStop([abandonedMidRoundFact(r.name, coop.graceMs)]);
+          // 宽限到期 = 调用方放弃等待 ⇒ abandonedMidRound:true（与看门狗同形，⛔ 不靠 reason 文本区分）。
+          settleStop({ facts: [abandonedMidRoundFact(r.name, coop.graceMs)], abandonedMidRound: true });
           noteLateSettlement(r.name, runP);
         }, Math.max(0, coop.graceMs));
       };
-      racers.push(new Promise<Fact<unknown>[]>((resolve) => {
+      racers.push(new Promise<RoutineRunOutcome>((resolve) => {
         resolveStop = resolve;
         armStopPoll();
       }));
@@ -4155,17 +4179,21 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
       try {
         // caller 侧看门狗（gap-meta-quality-gate-driver）：judge spawn runAsync(Infinity) 挂死时，
         // 看门狗在例程 wall-clock 超界后返回 failed Fact 继续写心跳，⛔ 不 await 已挂的 promise。
-        const rf = await runRoutineWithWatchdog(r, { halted }, routineWatchdogMs, {
+        const outcome = await runRoutineWithWatchdog(r, { halted }, routineWatchdogMs, {
           isStopRequested: () => stopCtl.isStopRequested(),
           pollMs: stopPollMs,
           graceMs: stopGraceMs,
         });
-        // ② 例程自己交出的「半轮被打断」读数（`not-evaluated: stopped-mid-round`）与调用方放弃那一支
-        //    共用同一个取词（`STOPPED_MID_ROUND`），轮记录据此把这一轮标成「没跑完」。
-        if (rf.some((f) => f.state === "not-evaluated" && typeof f.reason === "string" && f.reason.startsWith(STOPPED_MID_ROUND))) {
+        // ② 这一轮「没跑完」有两条来源，⛔ 都不许与「跑完」同形（硬规则 3b）：
+        //    ① **调用方放弃**（看门狗 wall-clock 超界 / 停机宽限到期）——由 `runRoutineWithWatchdog` 的
+        //       结构化字段 `abandonedMidRound` 承载（⛔ 不嗅 reason 文本，硬规则 2）；
+        //    ② **例程自己**交出的半轮读数（`not-evaluated: stopped-mid-round`）——它唯一的信号就是
+        //       共享取词 `STOPPED_MID_ROUND`（例程侧契约，见 driver-runtime 的 `RoutineRunContext.signal`）。
+        //    任一条成立 ⇒ 轮记录置 `stopped_mid_round`，这一轮不再读作「正常跑完」。
+        if (outcome.abandonedMidRound || outcome.facts.some((f) => f.state === "not-evaluated" && typeof f.reason === "string" && f.reason.startsWith(STOPPED_MID_ROUND))) {
           stoppedMidRound = true;
         }
-        facts.push(...rf);
+        facts.push(...outcome.facts);
       } catch (e) {
         facts.push({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` });
       }

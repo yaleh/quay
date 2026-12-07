@@ -20,6 +20,21 @@
 // token loop. That is the reading here — and it is FAMILY-WIDE (`no module-level parseArgs outside the
 // base may skip delegation`), so a NEW hand-rolled parser cannot be added without reddening it.
 //
+// A SECOND PROPERTY joined this ratchet (finding `parse-args-default-accept`, runId
+// `semantic-dedup-scan-1796348300198`): every spec must DECLARE its unknown-arg mode. Six adapters
+// omitted `unknown` and silently inherited `"accept"` — the mode where a typo'd `--flag VALUE` is
+// stored as an undeclared flag AND eats VALUE — so the caller ran with a default it never chose.
+// They now declare `unknown: "reject"`; the family-wide scan at the bottom keeps a new spec from
+// re-inheriting the default.
+//
+// A THIRD PROPERTY (finding `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`):
+// the literal checkers' `main()` bodies were identical glue around a name/help/render triple, and
+// that glue now lives in `runCheckerCli` / `runReportCli` (gate-script-base.ts). Their delegation is
+// therefore ONE HOP (the template calls `baseParseArgs`, the carrier calls the template) — the
+// `templated` arm below reads that form, instead of forcing the spec back into each file to satisfy a
+// predicate about where a string sits. The property is unchanged: these modules parse through the
+// shared parser, and none of them keeps a spec or a token loop of its own.
+//
 // ⛔ WHY THE NEGATIVE HALF MATTERS (硬规则 2 / 3b): "the shared parser is called" is trivially true of
 // a file that calls it AND still keeps its own loop for some flags — a reading that only ever says
 // "delegated" is an echo, not a measurement. So the predicate is TWO-sided and BOTH directions are
@@ -32,6 +47,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// Comment masking for the spec-key scan (length-preserving, so line numbers stay valid). The lossy
+// `stripCommentsAndLiterals` is deliberately NOT used — it renumbers the source it judges.
+import { codeOnlyText } from "../scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.resolve(__dirname, "..", "scripts");
@@ -68,6 +86,12 @@ const CARRIERS = [
   "registry-path-literal-check.ts",
   "freshness-producer-coverage-check.ts",
   "probe-fallback-path-check.ts",
+  // finding `literal-checker-main-pairs` (runId semantic-dedup-scan-1796485979137) — the two
+  // three-state checkers whose `main()` used `flagValue`/`argv.includes` and now call the shared
+  // template `runCheckerCli` instead (the three report-shaped members above call `runReportCli`).
+  // Same property, one hop: they parse through gate-script-base.ts, with no spec of their own.
+  "kernel-sibling-resolution-check.ts",
+  "target-identity-literal-check.ts",
 ];
 
 // A hand-rolled CLI parser is recognized STRUCTURALLY — by comparing a token against a `--`-prefixed
@@ -82,6 +106,11 @@ const HANDROLLED_TOKEN_COMPARISON =
   /(?:(?:===|!==|==|!=)\s*\(?\s*["']--|case\s+["']--|startsWith\(\s*["']--["'])/;
 /** Delegation to the ONE canonical parser: a CALL, not merely an import (`import` alone is inert). */
 const DELEGATED_CALL = /\bbaseParseArgs\s*\(/;
+/** Delegation THROUGH the shared CLI template (`runCheckerCli` / `runReportCli`, finding
+ *  `literal-checker-main-pairs`): those callers no longer construct a spec themselves, so the parser
+ *  call is one hop away — inside gate-script-base.ts, where the template lives. Same property
+ *  ("this module parses through the shared parser"), one fewer copy of the spec. */
+const TEMPLATE_CALL = /\brun(?:Checker|Report)Cli\s*\(/;
 /** The module must take its parser from the shared base (the import SPECIFIER only — the binding list
  *  is left free so a rename inside the braces does not red this). */
 const SHARED_IMPORT = /from\s*["']\.\/gate-script-base\.ts["']/;
@@ -96,6 +125,7 @@ function reads(source) {
   return {
     handrolled: HANDROLLED_TOKEN_COMPARISON.test(source),
     delegated: DELEGATED_CALL.test(source),
+    templated: TEMPLATE_CALL.test(source),
   };
 }
 
@@ -138,15 +168,25 @@ test("the predicate can take BOTH values — retired loop vs adopted adapter (�
   if (parsed.help) return { ...out, error: "help" };
   return out;
 }`;
+  // The one-hop form (finding `literal-checker-main-pairs`): the flag spec now lives inside the
+  // shared template, so this module carries neither a spec nor a token comparison.
+  const templated = `export function main(argv) {
+  return runCheckerCli(argv, { name: "x-check", helpText: HELP, defaultRoot: ROOT, run: (root) => runCheck(root) });
+}`;
   assert.deepEqual(
     reads(retired),
-    { handrolled: true, delegated: false },
+    { handrolled: true, delegated: false, templated: false },
     "the retired token loop must read as hand-rolled and NOT delegated",
   );
   assert.deepEqual(
     reads(adopted),
-    { handrolled: false, delegated: true },
+    { handrolled: false, delegated: true, templated: false },
     "the adapter must read as delegated and NOT hand-rolled",
+  );
+  assert.deepEqual(
+    reads(templated),
+    { handrolled: false, delegated: false, templated: true },
+    "a template caller must read as templated — and as neither hand-rolled nor a direct parser call",
   );
 });
 
@@ -167,10 +207,15 @@ test("the predicate ignores a DIFF parser's `startsWith(\"--- \")` — a flag-to
 for (const carrier of CARRIERS) {
   test(`${carrier} — parses through gate-script-base.parseArgs, with no private token loop`, () => {
     const src = readCarrier(carrier);
+    const r = reads(src);
     assert.match(src, SHARED_IMPORT, `${carrier} must import its parser from ./gate-script-base.ts`);
-    assert.equal(reads(src).delegated, true, `${carrier} must CALL the shared parser`);
     assert.equal(
-      reads(src).handrolled,
+      r.delegated || r.templated,
+      true,
+      `${carrier} must CALL the shared parser — directly, or through runCheckerCli/runReportCli`,
+    );
+    assert.equal(
+      r.handrolled,
       false,
       `${carrier} must not compare a token against a "--" literal — that is the hand-rolled loop the finding closed`,
     );
@@ -205,4 +250,110 @@ test("the family-wide scan's negative control — a synthetic bypassing module I
   const body = declarationBody(source);
   assert.ok(body !== null, "the declaration must be found at all");
   assert.equal(DELEGATED_CALL.test(body), false, "a bypassing module must read as NOT delegating");
+});
+
+// ── the unknown-arg mode must be DECLARED, not inherited ──────────────────────────────────────────
+// Finding `parse-args-default-accept` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1796348300198`, verdict `divergent-implementation`): six adapters OMITTED the
+// `unknown` key and therefore inherited the base's `"accept"` default, where a typo'd
+// `--flag VALUE` is stored as an undeclared flag AND consumes VALUE as its value
+// (gate-script-base.ts:215-217) — the caller then silently used a default the user never chose
+// (硬规则 3b). Each of the six now declares `unknown: "reject"`; this ratchet keeps a NEW spec from
+// re-inheriting the default, which is the only thing that makes the finding non-recurring.
+//
+// The spec's answer is read from the SPEC OBJECT of each `baseParseArgs(...)` call, over code-only
+// text — a comment that merely MENTIONS `unknown:` must not satisfy it (硬规则 2; pinned below).
+
+/** The declared-key verdicts for every `baseParseArgs(...)` call in `source`.
+ *  `"declared"`  — the spec object carries `unknown:` or `strict:` (an explicit choice).
+ *  `"omitted"`   — the key is absent, so the base's `"accept"` default applies.
+ *  `"unevaluatable"` — the spec is not an inline object literal, so this test CANNOT read the key;
+ *  a distinct value rather than a pass (硬规则 3b: "cannot evaluate" must not look like "declared"). */
+function specVerdicts(source) {
+  const code = codeOnlyText(source);
+  const out = [];
+  let i = -1;
+  while ((i = code.indexOf("baseParseArgs(", i + 1)) >= 0) {
+    const lineStart = code.lastIndexOf("\n", i) + 1;
+    if (/^\s*import\b/.test(code.slice(lineStart, i))) continue; // the import specifier, not a call
+    const open = code.indexOf("(", i + "baseParseArgs".length);
+    let d = 0;
+    let close = -1;
+    for (let j = open; j < code.length; j++) {
+      if (code[j] === "(") d++;
+      else if (code[j] === ")" && --d === 0) { close = j; break; }
+    }
+    if (close < 0) { out.push({ line: code.slice(0, i).split("\n").length, verdict: "unevaluatable" }); continue; }
+    // The spec is the first top-level `{...}` of the argument list (`argv` / an array literal may
+    // precede it and carries no braces of its own).
+    const call = code.slice(open + 1, close);
+    let depth = 0;
+    let objStart = -1;
+    let spec = null;
+    for (let k = 0; k < call.length; k++) {
+      const c = call[k];
+      if (c === "{" || c === "(" || c === "[") {
+        if (depth === 0 && c === "{") objStart = k;
+        depth++;
+      } else if (c === "}" || c === ")" || c === "]") {
+        depth--;
+        if (depth === 0 && c === "}" && objStart >= 0) spec = call.slice(objStart, k + 1);
+      }
+    }
+    const line = code.slice(0, i).split("\n").length;
+    if (spec === null) out.push({ line, verdict: "unevaluatable" });
+    else out.push({ line, verdict: /\bunknown\s*:|\bstrict\s*:/.test(spec) ? "declared" : "omitted" });
+  }
+  return out;
+}
+
+test("every baseParseArgs spec in plugin/scripts DECLARES its unknown-arg mode (family-wide)", () => {
+  const names = fs.readdirSync(SCRIPTS).filter((f) => /\.(ts|mjs|js)$/.test(f)).sort();
+  const omissions = [];
+  const unevaluatable = [];
+  let calls = 0;
+  for (const name of names) {
+    const src = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
+    for (const { line, verdict } of specVerdicts(src)) {
+      calls++;
+      if (verdict === "omitted") omissions.push(`${name}:${line}`);
+      if (verdict === "unevaluatable") unevaluatable.push(`${name}:${line}`);
+    }
+  }
+  // Non-vacuity: a broken extractor that finds no calls must not turn this green (硬规则 4).
+  assert.ok(calls >= 20, `expected plugin/scripts to hold many baseParseArgs calls, saw ${calls}`);
+  assert.deepEqual(unevaluatable, [], `could not read the spec object of these calls: ${unevaluatable.join(", ")}`);
+  assert.deepEqual(
+    omissions,
+    [],
+    `these specs omit the unknown key and inherit the base's "accept" default (a typo'd --flag VALUE would eat VALUE): ${omissions.join(", ")}`,
+  );
+});
+
+test("the spec-verdict predicate takes BOTH values — omitted vs declared, and a comment is not a declaration", () => {
+  const omitted = `const p = baseParseArgs(argv, {
+  minArgs: 0,
+  usage: "u",
+  help: "return",
+  flags: { json: { type: "boolean" } },
+});`;
+  // The 硬规则 2 arm: the ONLY occurrence of the key is inside a comment, which cannot declare it.
+  const commentedOnly = `const p = baseParseArgs(argv, {
+  // unknown: "reject" belongs here
+  minArgs: 0,
+  usage: "u",
+});`;
+  const declared = `const p = baseParseArgs(argv, { minArgs: 0, usage: "u", unknown: "reject" });`;
+  const strictForm = `const p = baseParseArgs(argv, { minArgs: 0, usage: "u", strict: true });`;
+  // An argv ARRAY literal before the spec must not be mistaken for the spec object.
+  const arrayFirst = `const p = baseParseArgs(["node", "s.ts", ...argv], {
+  minArgs: 0,
+  usage: "u",
+});`;
+  const verdictOf = (src) => specVerdicts(src).map((v) => v.verdict);
+  assert.deepEqual(verdictOf(omitted), ["omitted"]);
+  assert.deepEqual(verdictOf(commentedOnly), ["omitted"], "a comment mentioning the key is not a declaration");
+  assert.deepEqual(verdictOf(declared), ["declared"]);
+  assert.deepEqual(verdictOf(strictForm), ["declared"]);
+  assert.deepEqual(verdictOf(arrayFirst), ["omitted"]);
 });

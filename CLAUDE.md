@@ -99,6 +99,8 @@ an autonomous loop under `experiments/`. Both layers coexist — the `packages/`
   glob、三条泳道（main/serial/lowconc）、并发推导与预算、`--for-task` scoped 静态检查分层、
   `--test-concurrency=` 的 `=` 写法、`QUAY_TEST_LIVE_GITHUB`、`@test-group`/`@static-tier` 标注，
   **全部读脚本，不要在此处复制一份**（本节曾复制 144 行，占本文件 49%，正是漂移之源）。
+- **build/test 边界**：完整 build 只作为**真实 build 步骤**运行并产出产物；**不得在 fan-in、CI 或任何自动测试内跑 build 验证**（嵌套 build 同禁）。`scripts/test.sh` **只消费**预构建的 `dist`，缺产物时以 `PREBUILT_DIST_MISSING`（exit 3）失败。
+  正本：`tasks/gap-default-suite-excludes-real-builds.md`、`tasks/gap-build-stage-memory-scope-contract.md`。
 - **Web UI**：`node --experimental-strip-types packages/quay/bin/quay.ts serve --host <ip> --port <p>`
   - **开发模式**：`node --watch --experimental-strip-types packages/quay/bin/quay.ts serve --host <ip> --port <p>`
     —— Node ≥18 `--watch` 对 import 模块变更自动重启进程（改 `packages/quay/src` 立即生效），

@@ -60,8 +60,9 @@ import { escapeRegExp } from "./regex-escape.ts";
 // Layer 1b 常驻循环（quality-gate-driver 的通用例程型循环 + 统一轮记录信封，同 meta-driver 的接法）。
 import { runResidentQualityGateLoop } from "./quality-gate-driver.ts";
 // goal 动词的 argv 单一构造点 + 「quay CLI 解析得出吗」的判据（同 meta-driver，⛔ 本文件不另拼路径）。
-// `listGoalRecords` 同属 meta-driver 的单一实现（本模块 re-export，见下方 goal-store CLI 客户端一节）。
-import { goalStoreArgv, goalCliResolvable, listGoalRecords } from "./meta-driver.ts";
+// `listGoalRecords` / `gateCriterion` 同属 meta-driver 的单一实现（本模块 re-export，见下方
+// goal-store CLI 客户端一节）。
+import { goalStoreArgv, goalCliResolvable, listGoalRecords, gateCriterion } from "./meta-driver.ts";
 // AC155：轮询间隔的单一真相源（drivers.yml 经 driver-config 加载，⛔ 不各写一份字面量）。
 import { defaultDriverConfig, loadDriverConfig, DRIVERS_CONFIG_REL } from "./driver-config.ts";
 // G7（缺口计算）：task→AC 关联字段 goal_ac 的单一读取路径（parseFrontmatterCompletely +
@@ -279,48 +280,11 @@ export function sufficiencyStallWindowMs(
 }
 
 // ── goal-store CLI 客户端（单一 argv 构造点经 meta-driver 的 goalStoreArgv；读/写/check 在本文件）。
-//    `listGoalRecords` 的**单一实现**在 meta-driver（它接受可选的 dataRoot，缺省 = scriptRoot），
-//    本模块 import 并 re-export，保留既有 import 面（routine semantic-dedup-scan finding
-//    `list-goal-records-duplicated`）。⚠️ gateCriterion 仍在本文件：它把 scriptRoot 与 dataRoot
-//    合二为一，而本 driver 的【测试缝】要把两者分开（scriptRoot 定位 goal-store.ts，dataRoot 定位 goals/）。
+//    `listGoalRecords` 与 `gateCriterion` 的**单一实现**都在 meta-driver（它们接受可选的 dataRoot，
+//    缺省 = scriptRoot），本模块 import 并 re-export，保留既有 import 面（routine semantic-dedup-scan
+//    findings `list-goal-records-duplicated` / `gate-criterion-driver-twin`）。
 
-export { listGoalRecords };
-
-/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己把 GateEvent 追加进
- *  `.quay/gate-events.jsonl`（evidence 是账本派生的，⛔ 不回写进 goals/*.md——
- *  gap-goal-evidence-cache-should-not-enter-git）。这正是「自动档」允许的那类动作
- *  （观测性、可逆、不改变系统行为）。 */
-export async function gateCriterion(
-  scriptRoot: string | null,
-  id: string,
-  dataRoot: string,
-  opts: { recordTimeoutMs?: unknown } = {},
-): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
-  // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
-  // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
-  // ≥ that literal would be pre-empted by the driver's SIGKILL before `goal gate` could reach its own
-  // verdict (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks).
-  const r = await runAsync(goalStoreArgv(scriptRoot, ["gate", id], dataRoot), {
-    timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
-    collectStderr: true,
-    // SIGTERM first (the gate child holds no lock, but a graceful exit still avoids a hard kill).
-    killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
-  });
-  if (r.error) return { verdict: "not-evaluated", reason: `gate spawn error: ${r.error.message}`, cause: "spawn" };
-  // exit 0 = pass, 1 = fail（含空 criterion 的 fail-closed）, 2 = 用法/记录不存在 ⇒ 无法评估。
-  if (r.status === 2) return { verdict: "not-evaluated", reason: `gate usage error: ${(r.stderr || "").trim().slice(0, 200)}`, cause: "usage" };
-  try {
-    const out = JSON.parse(String(r.stdout ?? "").trim());
-    const v = out.verdict === "pass" ? "pass" : out.verdict === "fail" ? "fail" : "not-evaluated";
-    // `cause` travels beside the verdict (goal-store's own NotEvaluatedCause: "declared" = the
-    // criterion exited 3 — this repo's "I cannot evaluate this HERE" convention). It is what lets the
-    // round tell a criterion that declared carrier-absence from one that merely failed (硬规则 3b).
-    return { verdict: v, reason: String(out.reason ?? "").slice(0, 500), cause: typeof out.cause === "string" ? out.cause : null };
-  } catch {
-    // 读不懂输出 ≠ 合格（硬规则 3b）——给它一个独立取值，不与 pass/fail 共用。
-    return { verdict: "not-evaluated", reason: `unparseable gate output (exit ${r.status})`, cause: "unreadable" };
-  }
-}
+export { listGoalRecords, gateCriterion };
 
 /** 翻一条记录的状态（AC active→achieved / GOAL active→achieved）。经 `goal-store write`（provider
  *  写路径 + I1′/origin 校验，⛔ 不直改 goals/*.md 文件）。⛔ 不再回传 origin（gap-goal-store-write-

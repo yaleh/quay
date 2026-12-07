@@ -2,7 +2,7 @@
 id: gap-ac911-loaded-version-third-src-root-shim
 title: AC-911 回归：d047b0156 让 loaded-version.ts 成为第 3 个 src 根 FORWARDING shim——删
   shim、消费方改指 core/、棘轮扩到它 + suite 级真树断言
-status: needs-human
+status: ready
 labels:
   - gap
 parent: null
@@ -10,6 +10,8 @@ children: []
 extra:
   schema: execution
 goal_ac: AC-911
+depends_on:
+  - gap-worktree-prebuild-dist-contract
 ---
 ## Proposal
 
@@ -223,3 +225,14 @@ ANTI-DRIFT OK: task gap-ac911-loaded-version-third-src-root-shim — 12 actual f
 $ QUAY_TEST_SKIP_QUAY_REFRESH=1 bash scripts/test.sh --for-task gap-ac911-loaded-version-third-src-root-shim --allow-thin
 ℹ tests 247 / pass 247 / fail 0 / cancelled 0 / skipped 0        # exit 0（duration_ms 668257）
 ```
+
+## Blocker
+
+**2026-12-06T13:38:01.242Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:2905972) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+- run_id：wk-prod-anchor

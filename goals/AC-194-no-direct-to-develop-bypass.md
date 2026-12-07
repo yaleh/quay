@@ -39,4 +39,5 @@ origin: >-
   fail-closed（硬规则③b：读不懂
 
   不得与合格同形）。非 fixture 注入。
+long-term: true
 ---
