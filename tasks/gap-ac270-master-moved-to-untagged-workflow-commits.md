@@ -454,6 +454,75 @@ $ git show develop:VERSION → 0.32.0 ; git tag -l 'v0.32*' / git ls-remote --ta
 一体（build + plugin channel 验证 + Create release + advance-master），**不跑** `ci.yml` 的 test job，
 故 develop CI 红既不阻塞 Release run，也不会让它变绿。
 
+### 2026-12-07T07:40Z 续做轮（本任务第 5 次派发）—— AC4/5/6 重取为绿；并查明「这个循环不会自行停止」
+
+本轮 worktree 无未合并路径，`git merge --no-edit develop` ⇒ `Already up to date.`。setup 从主检出卖出的
+vendor dist 落后于合并后的 `.ts` ⇒ 按 `scripts/test.sh` 的指示重建（`packages/quay/scripts/build-dist.mjs`
++ `packages/quay-native/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist`；两条 build 均
+`scopeMode=systemd-scope / memoryMaxBytes=4294967296 / oomKill=0 / childExitCode=0`），再取读数。
+
+```text
+(1) 真树  node ... workflow-dispatch-home-check.ts --root <wt>
+    PASS: ok: 4 workflow file(s) read; … ci.yml, driver-restart-integration.yml,
+          publish-plugin-dist.yml, release.yml                                   EXIT=0
+(2) fixture 注入 new-gate.yml（on:\n  workflow_dispatch:）
+    CAUSE=dispatch-home-outside-set … : new-gate.yml. …                         EXIT=1
+(3) 移除 new-gate.yml  PASS: ok: 4 workflow file(s) read; …                     EXIT=0
+(4) root 无 .github/workflows/ → CAUSE=no-workflow-files …                       EXIT=3
+(5) grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+    1052:  # @static-object .github/workflows/ …
+    1053:  run_checker "workflow-dispatch-home-check" node --no-warnings --experimental-strip-types …
+(6) bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+    summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+(7) bash scripts/test.sh --for-task gap-ac270-master-moved-to-untagged-workflow-commits --allow-thin
+    ✔ 9/9 (plugin/test/workflow-dispatch-home-check.test.mjs)  ℹ pass 9 / ℹ fail 0   SCOPED_EXIT=0
+(8) anti-drift-touches-check.ts --task <id> --worktree <wt> --merge-target develop
+    ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (8 glob(s))   EXIT=0
+(9) grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md
+    51:- Master: `50d8c96b6` retired `.github/workflows/build-integration.yml` …;
+    grep -n '46a52d9d' → （无命中）；status: done
+```
+
+⇒ AC4/AC5/AC6 在本轮合并后的树上**仍为绿**（第 6 次独立重取，不是沿用）。
+
+**AC1/AC2/AC3 本轮读数（逐字，主检出，2026-12-07T07:33Z）**
+
+```text
+$ git ls-remote origin refs/heads/master
+50d8c96b65f50e5566e520d29bede737328aabb2	refs/heads/master
+$ git rev-parse master                     → 50d8c96b65f50e5566e520d29bede737328aabb2
+$ git tag --points-at master               → （空）
+$ git rev-list master --not --tags | wc -l → 4
+$ node packages/quay/bin/quay.js goal gate AC-270 --dry-run
+  "verdict": "fail" … CAUSE=master-moved-to-a-non-tag-commit — master is at 50d8c96b6 …  REAL_EXIT=1
+$ git show develop:VERSION → 0.32.0 ; git tag -l 'v0.32*' / git ls-remote --tags origin 'v0.32*' → （空）
+$ git ls-remote --heads origin | grep -i 'release/v0.32'    → （无输出：发布分支未切）
+```
+
+⇒ 与 07:05Z / 07:15Z 两轮**逐字相同**：AC1/AC2 取假，AC3 无可判对象，三条保持未勾选。
+本轮同样 ⛔ 没有推 tag、⛔ 没有 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`。
+
+**本轮查明的新事实：这个「派发 → 只读重取 → 未落地 → 再派发」循环不会自行停止。**
+
+`plugin/scripts/driver-filters.ts:56` 逐字：
+
+```text
+/** 已耗尽重试上限的任务 id（retryCapNotExhausted 用；worker 无重试上限 ⇒ 空集）。 */
+```
+
+⇒ worker 侧**没有**重试上限（`RETRY_CAP_DEFAULT=3` 只作用于 promotion）。因此「等它撞上限自动标
+needs-human」这条出口**不存在**；而 exited-not-landed 的成因是「AC 未全勾」，也不属于
+`isFfNotFastForwardFailure` 的 transient 分支——它就是一个稳定复现、每次产出同一份读数的状态。
+⇒ 只要 AC1/2/3 需要的外部动作（上一轮 07:15Z 的 ①–⑦）不被执行，本任务会按 worker 节拍**无限重派**，
+每个会话都重复同一份只读读数。⛔ 不要再把「再派发一次」当作推进手段。
+
+**建议由人裁定二选一**（⛔ 本 worker 不自行改 AC/DoD——执行者不得单方面放宽定义）：
+
+- (a) 执行 07:15Z 的 ①–⑦（① shipped-set re-anchor 是 ③ `release-cut.sh` 的必要前置，⛔ 不可跳过），
+  让 AC1/2/3 真正可判；或
+- (b) 把本任务拆成两条：「代码面」（AC4/5/6，已绿，可随 fan-in 落地，DoD 不依赖 Release run）与
+  「取值域恢复」（AC1/2/3，一次外部 Release 动作），后者在 release 全绿后单独勾选。
+
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本次改动是新增一个叶子检查器（plugin/scripts/workflow-dispatch-home-check.ts 只 import gate-script-base，无反向依赖）并把它登记进既有 static-gate registry，不改变任何模块的依赖方向；而 archguard 把本仓 plugin/scripts 视为单一 (root) 包，其 cycles=0 对该改动是 NOT-EVALUATED 而非一次测量，故这里不摆放数值读数。
