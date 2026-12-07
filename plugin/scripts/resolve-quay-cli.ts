@@ -42,7 +42,7 @@
 //
 // THE TIER RULE (the session layer's, copied from the record that established it — NOT invented
 // here): a `project`/`local` record whose `projectPath` resolves to this project WINS; otherwise the
-// `user` record. Same rule as `packages/quay/src/loaded-version.ts`'s `projectScopedVersionReading`
+// `user` record. Same rule as `packages/quay/src/core/loaded-version.ts`'s `projectScopedVersionReading`
 // and as `packages/quay/src/init.ts`'s plugin-link header ("the registry tier rule
 // (`projectPath`-matching local/project entry wins, else the `user` entry)", measured 2026-10-06).
 // ⛔ Two live consumers of one rule is already one too many; if the tier rule ever changes it must

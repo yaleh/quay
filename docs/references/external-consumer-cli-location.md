@@ -132,9 +132,9 @@ When several records tie at the same tier, take the **highest `version`** (deter
 
 Source of the rule: `packages/quay/src/init.ts`'s plugin-link header records it as measured
 2026-10-06 — *"the registry tier rule (`projectPath`-matching local/project entry wins, else the
-`user` entry)"*. `packages/quay/src/loaded-version.ts` (`projectScopedVersionReading`) implements
+`user` entry)"*. `packages/quay/src/core/loaded-version.ts` (`projectScopedVersionReading`) implements
 the same rule for the product side. ⚠️ **Two consumers of one rule is already one too many**: if
-the rule ever changes, `loaded-version.ts`, `resolve-quay-cli.ts` and this section must change
+the rule ever changes, `packages/quay/src/core/loaded-version.ts`, `resolve-quay-cli.ts` and this section must change
 together.
 
 Measured 2026-10-26, 2.1.310 — the tier rule is what makes the answer differ per project on this

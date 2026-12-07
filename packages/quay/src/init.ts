@@ -47,7 +47,7 @@ import {
   userScopedInstallReading,
   type ProjectScopedVersionReading,
   type UserScopedInstallReading,
-} from "./loaded-version.ts";
+} from "./core/loaded-version.ts";
 // The fresh-install provider EXTENSION POINT (gap-init-ts-4214-line-slice-with-extension-point-
 // first): every provider-specific line of the `providers:` section is rendered by a descriptor
 // registered in init-provider-registry.ts. ⛔ This file must never name a concrete provider here —
