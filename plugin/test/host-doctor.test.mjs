@@ -64,6 +64,10 @@ const writeSh = (file, body) => writeFile(file, `#!/bin/sh\n${body}\n`, 0o755)
  */
 function makeMachine(opts = {}) {
   const version = opts.version ?? '1.2.3'
+  // agy installs the CANONICAL skill directory names (its strict validator requires folder name
+  // == SKILL.md frontmatter name, measured 2026-12-07 on agy 1.5.25). `packageName` is the Codex
+  // rename only; a fixture that installs it into the agy dir encodes a layout agy cannot produce.
+  const agySkillNames = opts.agySkillNames ?? PORTABLE
   const root = tmp('host-doctor-')
   const home = path.join(root, 'home')
   const ws = path.join(root, 'workspace')
@@ -106,7 +110,7 @@ function makeMachine(opts = {}) {
   writeJson(path.join(home, '.gemini', 'config', 'mcp_config.json'), {
     mcpServers: { quay: { command: 'node', args: [dist, 'mcp'] } },
   })
-  for (const name of PACKAGE_NAMES) fs.mkdirSync(path.join(home, '.gemini', 'config', 'plugins', 'quay', 'skills', name), { recursive: true })
+  for (const name of agySkillNames) fs.mkdirSync(path.join(home, '.gemini', 'config', 'plugins', 'quay', 'skills', name), { recursive: true })
 
   // ── the workspace the doctor judges ─────────────────────────────────────────────────────
   // Portable skill bodies, small enough to sit under agy's 24 KB loader limit.
@@ -219,6 +223,20 @@ test('host-doctor: a missing agy CLI is not-evaluated even when every file readi
   assert.equal(s['agy.pluginInstalled'], 'not-evaluated')
   assert.equal(report.json.hosts[0].verdict, 'not-evaluated')
   assert.equal(report.status, 3, `missing CLI must not be reported as compatible; exit=${report.status}`)
+})
+
+test('host-doctor: agy skills are judged by CANONICAL names — a quay-init-only package is red', () => {
+  // Positive arm: the real agy layout carries canonical directory names, so `init`, not `quay-init`.
+  const canonical = makeMachine()
+  const green = runDoctor({ home: canonical.home, workspace: canonical.ws, host: 'agy', pathEnv: canonical.bin })
+  assert.equal(states(green, 'agy')['agy.skillsAvailable'], 'passed', 'the agy package installs init, not the Codex rename')
+
+  // Negative arm: a package carrying only the CODEX rename must not satisfy agy.
+  const codexNamed = makeMachine({ agySkillNames: PACKAGE_NAMES })
+  const red = runDoctor({ home: codexNamed.home, workspace: codexNamed.ws, host: 'agy', pathEnv: codexNamed.bin })
+  assert.equal(states(red, 'agy')['agy.skillsAvailable'], 'failed', 'a quay-init-only package must be red')
+  const check = red.json.hosts.find((h) => h.host === 'agy').checks.find((c) => c.name === 'agy.skillsAvailable')
+  assert.match(check.detail, /missing=\["init"\]/, 'the red must name the canonical skill that is absent')
 })
 
 // ── the 2026-12-07 decision: default_tools_approval_mode ────────────────────────────────────

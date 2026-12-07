@@ -550,7 +550,12 @@ function doctorAgy(): HostReport {
   readings.pluginSkills = pluginSkills
   readings.workspaceSkills = workspaceSkills
   const visible = pluginSkills.length > 0 ? pluginSkills : workspaceSkills
-  const want = portableNames().map(packageName).sort()
+  // ⛔ agy's package uses the CANONICAL skill directory names: its strict validator rejects a
+  // folder name that differs from the SKILL.md frontmatter name (measured 2026-12-07, agy
+  // 1.5.25). `packageName` is Codex-only (the Codex builder rewrites the frontmatter); applying
+  // it here would report a correctly installed agy package's `init` as a missing `quay-init`
+  // forever (gap-host-doctor-agy-canonical-skill-names).
+  const want = portableNames().sort()
   const missing = want.filter((s) => !visible.includes(s))
   checks.push(missing.length === 0
     ? { name: 'agy.skillsAvailable', state: 'passed', detail: `${visible.length} quay skills visible == declared ${want.length}` }
