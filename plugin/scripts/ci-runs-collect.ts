@@ -1189,7 +1189,11 @@ export const DEFAULT_COLLECT_THROTTLE_MS = 600_000;
  * 的读数；其余三态它们是 0 **且** `reason` 带成因。
  */
 export interface CiRunsRoundReading {
-  status: "ok" | "throttled" | "gh-unavailable" | "error" | "disabled";
+  /** `stopped`（gap-meta-routinestopcooperation）只由**调用方**在「本轮在阶段边界收到了停机要求、
+   *  这一段根本没发起」时产出；采集函数自己永远不返回它。⛔ 它必须与 `disabled`（配置关）/
+   *  `throttled`（节流跳过）/ `gh-unavailable` / `error` 各自独立——五种「没有新数据」的原因，
+   *  救火动作完全不同。 */
+  status: "ok" | "throttled" | "gh-unavailable" | "error" | "disabled" | "stopped";
   ran: boolean;
   reason: string;
   carrier: string;
