@@ -181,16 +181,17 @@ else
   pass "no literal SKILL.md under plugin/agy/skills (the policy is shared, not duplicated)"
 fi
 
-# Core must stay host-agnostic: no agy/Antigravity branch in the product packages. Positional:
-# a line whose code mentions the host fails; a pure comment line explaining the absence does not.
-CORE_HOST_HITS="$(grep -rInE '\b(agy|antigravity)\b' --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' \
-  "$REPO_ROOT/packages/quay/src" "$REPO_ROOT/packages/quay-native/src" 2>/dev/null \
-  | grep -vE ':[0-9]+:[[:space:]]*(//|/\*|\*)' | head -5)"
-if [ -z "$CORE_HOST_HITS" ]; then
-  pass "Core (packages/quay/src, packages/quay-native/src) carries no agy/host branch"
-else
-  bad "Core carries agy/host branches: $(echo "$CORE_HOST_HITS" | tr '\n' ' ')"
-fi
+# Core must stay host-agnostic: no agy/Antigravity BRANCH in the product packages.
+#
+# ⛔ NOT re-implemented here (硬规则 5b). The predicate lives in ONE place —
+# plugin/scripts/checker-lib.ts#hostNameBranchLines (code positions + host-literal branch shapes) —
+# and is consumed by plugin/scripts/host-parity-check.ts (`core.noAgyBranch`) and by
+# plugin/test/agy-stage1-adapter.test.mjs A4. The grep this block used to carry was a SECOND
+# implementation with different position semantics (it counted user-facing strings as branches); it
+# drifted on 2026-12-07, when `quay init` began printing per-host install instructions, and reported
+# those strings as a defect. Two implementations of one invariant IS the defect: the shell side
+# keeps the pointer, the TS side keeps the judgement.
+note "Core host-agnosticism is judged in ONE place: host-parity-check core.noAgyBranch + agy-stage1-adapter A4 (checker-lib#hostNameBranchLines)"
 
 # ── 2. everything below needs the INSTALLED client. No client ⇒ NOT-EVALUATED (exit 3) — never a
 #      pass, and never a fail that pretends the package was judged by a validator that never ran.
