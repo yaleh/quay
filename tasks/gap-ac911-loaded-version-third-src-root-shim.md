@@ -289,3 +289,33 @@ $ node --no-warnings --experimental-strip-types --test packages/quay/test/init.t
 
 L_G import-graph-check（合并后真树）: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0
 
+### scoped 门 + anti-drift（2026-12-07，最终合并树）
+
+develop 在 scoped 门运行期间又前进了 7 个提交（peer 的 `driver-filters.ts` + 1 个测试 + 2 个任务体，与本任务 Touches 无交集、无代码重叠）；再合一次后在**最终树**上重跑同一道门：
+
+```
+# prebuilt-dist 前置（ensurePrebuiltDist 的三条命令，worktree 内真 build）：
+$ node packages/quay/scripts/build-dist.mjs            # exit 0
+$ node packages/quay-native/scripts/build-dist.mjs     # exit 0
+$ bash plugin/scripts/sync-vendor.sh --sync-dist       # exit 0
+$ ls -la packages/quay/dist/quay.js packages/quay-native/dist/quay-native.js plugin/vendor/quay/dist/quay.js plugin/vendor/quay-native/dist/quay-native.js
+…… Dec  7 10:57（四个 bundle 全部新于最新 .ts 源）      # ⛔ 不是 PREBUILT_DIST_STALE
+
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts \
+    --task gap-ac911-loaded-version-third-src-root-shim \
+    --worktree /data/home/yale/work/quay-worktrees/gap-ac911-loaded-version-third-src-root-shim --merge-target develop
+ANTI-DRIFT OK: task gap-ac911-loaded-version-third-src-root-shim — 13 actual file(s), all within declared Touches (14 glob(s))
+# exit 0（13 = 上轮 12 + develop 带来的 plugin/scripts/driver-version-readings.ts）
+
+$ QUAY_TEST_SKIP_QUAY_REFRESH=1 QUAY_PREBUILT_DIST_SOURCE=fresh-build bash scripts/test.sh \
+    --for-task gap-ac911-loaded-version-third-src-root-shim --allow-thin
+ℹ tests 226 / pass 226 / fail 0 / cancelled 0 / skipped 0
+ℹ duration_ms 17722.548363
+tmp-root-telemetry: root=/tmp/quay-suite-2158135-9XTJlM created=3 reaped=3 leaked=0 evaluated=true
+SCOPED_GATE2_EXIT=0                                   # exit 0
+```
+
+`task_check`（native ABI）：`{"gate":"execute->done","ok":true,"acTotal":5,"acChecked":5,"reason":"all AC and DoD checkboxes checked; eligible to move to done"}`。
+
+scoped-gate 缓存：`{"event":"scoped-gate-cache-written","task":"gap-ac911-loaded-version-third-src-root-shim","developSha":"<最终 develop sha>","cacheFile":"/data/home/yale/work/quay/.quay/scoped-gate-cache.json"}`。
+

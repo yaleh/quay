@@ -2,7 +2,7 @@
 id: gap-ac350-criterion-stale-serve-split-paths
 title: AC-350 判据 stale：serve/ 拆分迁走 serve-sessions.ts/serve.ts，判据仍点名旧路径 ⇒ ENOENT
   恒红；判据移到真承载者 + 缺失带 CAUSE + 负控制
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -137,16 +137,23 @@ AC-350 在 goal-driver 下一轮由 fail 翻 **pass**（读 `.quay/goal-round.js
 
 - DoD 读数（`.quay/goal-round.jsonl`）：round 4 `ts=2026-12-04T17:40:20.555Z`、`headSha=48333ac9…` 的 `frozenFailing.failing` 已**不含** AC-350（round 3 `ts=17:23:24.359Z` 的同一列表含 AC-350、判定 `violated`）⇒ 该轮起 AC-350 不再失败。对应的显式 verdict 见 `.quay/gate-events.jsonl`：`2026-12-04T17:10:42.913Z` fail（ENOENT `serve-sessions.ts`）⇒ `2026-12-04T17:28:33.856Z` pass（`acceptance passed (exit 0)`）。
 
+### 续做轮（2026-12-07，suite 红根因定位与恢复；worktree 落后 develop 445 提交）
+
+上一轮 `exited-not-landed` 的 suite 红**不是本任务 delta 引起的**，而是 **worktree 的预构建 dist 过期**：`packages/quay/test/helpers/cli-entry.mjs` 在 `dist/quay.js` 的 mtime < 最新 `src/|bin/` `.ts` 的 mtime 时回退到 `bin/quay.ts`，于是 `packages/quay/test/server-status-web-control-same-pid.test.mjs` 的 AC4 `QUAY_CLI.endsWith(".js")` 恒红。改前实测：`resolveCliEntry` ⇒ `status: "stale-fallback"`，distMtime `2026-12-04T18:58:33Z` < srcNewest `2026-12-06T14:13:50Z`。
+
+恢复动作与读数：
+- `git merge develop`（445 提交，无冲突）⇒ `behind=0`；本分支 delta 仍只有 `plugin/test/ac350-criterion-paths.test.mjs`（`git diff --stat develop HEAD` = 1 file changed, 212 insertions）。
+- worktree 内跑 `packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist` ⇒ `resolveCliEntry` 返回 `dist/quay.js`（`status: "bundle"`）。
+- 复跑原红文件：`node --test packages/quay/test/server-status-web-control-same-pid.test.mjs` ⇒ **14 tests / 14 pass / 0 fail**（含 AC4「the built dist bundle is a working unified server too」）。
+- 机制侧覆盖：develop 现已含 `plugin/scripts/worker-fan-in.ts` 的 `ensurePrebuiltDist`（fan-in 在 scoped 门/全量 suite 前重建 dist）与 `plugin/scripts/prebuilt-dist-preflight.sh`（missing/stale 记为 exit 3 的**具名前置**，不再伪装成测试红）⇒ 同类失败由机制承担，不是靠本轮手工 build 兜。
+- AC1/AC2/AC7 复验：`goal show AC-350 --json` ⇒ criterion 含 `serve/io/serve-sessions.ts` 与 `serve/serve.ts`；旧 token 计数 `0`/`0`，`serve/io/serve-sessions.ts` 计数 `1`；`origin` 逐字保留（`人 2026-10-09 裁定：调查并推进 core-root<->core-cli 最小依赖环切片`）。判据经 `/bin/sh` 执行 ⇒ exit 0；`goal gate AC-350 --json` ⇒ `verdict: "pass"`、`cause: null`、`reason: "acceptance passed (exit 0)"`。
+- AC3 复验（真载体 `mv` 备份恢复）：移走 `packages/quay/src/serve/io/serve-sessions.ts` ⇒ exit 1、`CAUSE=consumer-file-missing — serve/io/serve-sessions.ts …`；恢复后 md5 `590baa837d8bb119c62741f904ac0165` 两侧一致、判据 exit 0。
+- AC4 复验（`cp -p` 备份恢复）：向 `packages/quay/src/version.ts` 追加 `import { x } from "./cli/driver.ts";` ⇒ exit 1、`CAUSE=core-root-still-imports-cli — 1 edge(s) in packages/quay/src/version.ts`；恢复后 md5 `17ce25b50d1654475f972d1c6cff3727` 两侧一致、判据 exit 0。
+- AC5/AC6 复验：`enum-surface-parity-check --json` ⇒ `ok:true status:"pass" notEvaluated:[] violations:[]`；`import-graph-check --json` ⇒ `verdict.ok:true`（`valueSccs:0 typeSccs:0 reverseEdges:0`）；`node --test plugin/test/ac350-criterion-paths.test.mjs` ⇒ 7 pass / 0 fail。
+- AC8 复验：`task-schema-check` ⇒ exit 0（N/A legacy）；`bash scripts/test.sh --for-task gap-ac350-criterion-stale-serve-split-paths --allow-thin` ⇒ **exit 0**（scoped 静态检查全绿 + 7/7 测试）；`anti-drift-touches-check --merge-target develop` ⇒ OK（1 actual file，全在 Touches 内）；`dark-axis-record-check` ⇒ `RECORDED`。
+
 ## Touches
 
 - goals/AC-350-结构与范围护栏-core-root-对-cli-的-import-归零且不新增-core-root-fan-in-边-d.md
 - plugin/test/ac350-criterion-paths.test.mjs
 - tasks/gap-ac350-criterion-stale-serve-split-paths.md
-
-## Blocker
-
-**2026-12-06T14:28:54.878Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the CLI entry under test is the prebuilt bundle (got /data/home/yale/work/quay-worktrees/gap-ac350-criterion-stale-serve-split-paths/packages/quay/bin/quay.ts)
-- run_id：wk-prod-anchor
-- session_id：b575965e-cff7-4903-a703-db91fcfab4c2
