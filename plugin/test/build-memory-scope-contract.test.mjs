@@ -26,10 +26,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
 
 const HELPER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../packages/quay/scripts/build-memory-scope.mjs");
 const HELPER_URL = pathToFileURL(HELPER).href;
@@ -59,8 +60,12 @@ function recordWith(stderr, predicate) {
   return found[found.length - 1];
 }
 
+/**
+ * Per-run-unique dir under the suite's writable tmp root. The shared helper registers the
+ * file-level `after()` cleanup (tmp-leak-pairing-check: every mkdtemp must be paired).
+ */
 function makeTmp(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `quay-${prefix}-`));
+  return makeTmpDir(`quay-${prefix}-`);
 }
 
 /**
@@ -209,7 +214,7 @@ test("AC4: the same refusal is MEASURED end-to-end — an unbounded cgroup plus 
   }
 
   const tmp = makeTmp("build-refusal-real");
-  const nobus = fs.mkdtempSync(path.join(os.tmpdir(), "quay-nobus-"));
+  const nobus = makeTmpDir("quay-nobus-");
   const marker = path.join(tmp, "build-ran");
   const scriptPath = path.join(tmp, "would-run.mjs");
   fs.writeFileSync(scriptPath, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, "ran");\n`, "utf8");
