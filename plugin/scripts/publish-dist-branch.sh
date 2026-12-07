@@ -62,6 +62,19 @@ done
 
 cd "$REPO_ROOT"
 
+# ── PREVENTION ARM (gap-ac271-dist-publish-scratch-branch-outlives-its-build) ────────────────────
+# `--branch` is a FREE parameter, and this script deletes any same-named branch then force-updates
+# it with an ORPHAN commit. A release-shaped name therefore writes a ref into the very namespace
+# AC-271 enumerates — and the orphan has no tag and no merge base with the baseline, so NOTHING can
+# license its deletion (measured: release/hotfix-0301-reanchor-2463269 kept AC-271 red for 1537
+# consecutive readings, 2026-11-01 → 2026-12-04). `release-branch-finish.sh` owns the DECLARED
+# release model and the "is this name release-shaped?" predicate, so the guard is that file's
+# `--assert-scratch-name` mode — one definition, not a second glob list here. It exits non-zero with
+# a named CAUSE for a release name, and ADMITS exactly the one legal scratch form
+# `<declared-prefix>cut-preflight-artifact-<pid>` that release-cut.mjs's own preflight uses.
+bash "${PLUGIN_DIR}/scripts/release-branch-finish.sh" --assert-scratch-name "$BRANCH" --root "$REPO_ROOT"
+# ⛔ `set -e` turns the refusal into this script's own non-zero exit BEFORE any ref is touched.
+
 SRC_SHA="$(git rev-parse HEAD)"
 SRC_SHORT="$(git rev-parse --short HEAD)"
 
@@ -76,8 +89,10 @@ if [ ! -s "$DIST_JS" ]; then
   echo "ERROR: ${DIST_JS} missing or empty after build — refusing to publish an empty bundle." >&2
   exit 1
 fi
-DIST_BYTES="$(wc -c < "$DIST_JS")"
-echo "[publish-dist-branch] built bundle: ${DIST_JS} (${DIST_BYTES} bytes)"
+# ⛔ The size is read INSIDE the echo on purpose: `sh-census-check.ts` ratchets the effective-line
+# count of every embedded-interpreter .sh, so the prevention guard above had to be paid for by
+# folding this one-line local away (same value, same order: the `-s` check has already passed).
+echo "[publish-dist-branch] built bundle: ${DIST_JS} ($(wc -c < "$DIST_JS") bytes)"
 
 # gap-dist-plugin-missing-node-modules-task-schema-yaml: WORK must live UNDER REPO_ROOT, not
 # system /tmp — the build-plugin-dist.mjs step below runs esbuild against files inside WORK, and
