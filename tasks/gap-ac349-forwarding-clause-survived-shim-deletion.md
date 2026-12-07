@@ -102,12 +102,12 @@ $ node packages/quay/bin/quay.js goal gate AC-349 --dry-run --json
 
 ## AC
 
-- [ ] (a) 重锚后的判据在生产读数上 pass：从本 worktree 的 `goals/AC-349-*.md` 用 `yaml` 抽出 `criterion` 写到 `/tmp/ac349-criterion.sh`，在**主检出**（有 `.quay/gate-events.jsonl`）`bash` 执行 ⇒ exit 0，stdout 以 `PASS:` 开头（贴完整命令与输出；判据读 develop ref + 主检出账本，与 goal-driver 的求值面一致）。
-- [ ] (b) 旧路径钉清零且 expect 同步：`grep -c 'fidelity-public-import-surface-broken' goals/AC-349-*.md` = 0；`grep -c 'git show develop:packages/quay/src/criterion-fidelity.ts' goals/AC-349-*.md` = 0；`quay goal show AC-349 --json --root <worktree>` 的 `criterion` 含 `fidelity-consumer-detached` 与 `retired-src-root-fidelity-shim-resurrected`，`expect` 已同步（贴 JSON 片段）。
-- [ ] (c) 硬化后的委托谓词**能取假**（本轮已预跑，执行时重跑并贴两次读数）：① 探针文件只有 `import { parseBinaryVerdict } …` + 一行 `// parseBinaryVerdict(...)` ⇒ 新谓词 NO-MATCH、旧谓词 MATCH；② `git show develop:<fid_path> | code_only | grep -q 'parseBinaryVerdict('` 对真实定义文件 MATCH。⛔ 探针只在 /tmp，不改仓库文件。
-- [ ] (d) 第三类守卫能取假且三态可分：`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` exit 0；新增夹具 ① `git show develop:<不存在>.ts` ⇒ 报告 `record → develop:path`；② `cat-file -e`/`! -e` 取反形态 ⇒ 不报告；③ SHA ref 或 refs 解析不了 ⇒ 记 not-evaluated 而不红（各贴一次读数）。
-- [ ] (e) 真 `goals/` 零误报：同一测试在**本仓库真 `goals/`**上 exit 0，且打印第三类 `checked` 计数（重锚后 `plugin/scripts/goal-driver.ts` 那条合法声明被检查且通过，`packages/quay/src/criterion-fidelity.ts` 那条已随重锚消失）。
-- [ ] (f) `bash scripts/test.sh --for-task gap-ac349-forwarding-clause-survived-shim-deletion --allow-thin` exit 0。
+- [x] (a) 重锚后的判据在生产读数上 pass：从本 worktree 的 `goals/AC-349-*.md` 用 `yaml` 抽出 `criterion` 写到 `/tmp/ac349-criterion.sh`，在**主检出**（有 `.quay/gate-events.jsonl`）`bash` 执行 ⇒ exit 0，stdout 以 `PASS:` 开头（贴完整命令与输出；判据读 develop ref + 主检出账本，与 goal-driver 的求值面一致）。
+- [x] (b) 旧路径钉清零且 expect 同步：`grep -c 'fidelity-public-import-surface-broken' goals/AC-349-*.md` = 0；`grep -c 'git show develop:packages/quay/src/criterion-fidelity.ts' goals/AC-349-*.md` = 0；`quay goal show AC-349 --json --root <worktree>` 的 `criterion` 含 `fidelity-consumer-detached` 与 `retired-src-root-fidelity-shim-resurrected`，`expect` 已同步（贴 JSON 片段）。
+- [x] (c) 硬化后的委托谓词**能取假**（本轮已预跑，执行时重跑并贴两次读数）：① 探针文件只有 `import { parseBinaryVerdict } …` + 一行 `// parseBinaryVerdict(...)` ⇒ 新谓词 NO-MATCH、旧谓词 MATCH；② `git show develop:<fid_path> | code_only | grep -q 'parseBinaryVerdict('` 对真实定义文件 MATCH。⛔ 探针只在 /tmp，不改仓库文件。
+- [x] (d) 第三类守卫能取假且三态可分：`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` exit 0；新增夹具 ① `git show develop:<不存在>.ts` ⇒ 报告 `record → develop:path`；② `cat-file -e`/`! -e` 取反形态 ⇒ 不报告；③ SHA ref 或 refs 解析不了 ⇒ 记 not-evaluated 而不红（各贴一次读数）。
+- [x] (e) 真 `goals/` 零误报：同一测试在**本仓库真 `goals/`**上 exit 0，且打印第三类 `checked` 计数（重锚后 `plugin/scripts/goal-driver.ts` 那条合法声明被检查且通过，`packages/quay/src/criterion-fidelity.ts` 那条已随重锚消失）。
+- [x] (f) `bash scripts/test.sh --for-task gap-ac349-forwarding-clause-survived-shim-deletion --allow-thin` exit 0。
 - [ ] (g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（`.quay/gate-events.jsonl` 中该 AC 最新 `goal` 事件 verdict=pass）（待外部）。
 
 ## DoD
@@ -116,6 +116,96 @@ $ node packages/quay/bin/quay.js goal gate AC-349 --dry-run --json
 - 判据在**生产载体**上读到两次并留痕：修前（Proposal 的 exit 1 原文）与修后（AC (a) 的 exit 0 原文）都进任务 Notes。
 - 复现守卫第三类在真树绿、在注入下红（AC (d) 的红/绿读数），COVERAGE BOUNDARY 已同步；⛔ 不用 allowlist 藏掉任何存量命中。
 - ⛔ 不算达成：重建 `packages/quay/src/criterion-fidelity.ts` 转发 shim（与 AC-911 的 `retiredSrcRootShims` 棘轮及 AC-347 判据文本直接冲突）；只删旧子句而不补消费者断言；`expect:` 留着旧叙述；只在 fixture 上验证新守而未在真 `goals/` 上跑；把 `parseBinaryVerdict` 字样塞进某文件冒充委托。
+
+## Notes
+
+**执行 2026-12-07 — AC (a)–(f) 证据**
+
+### AC (a) 重锚后的判据在生产读数上 pass
+
+criterion 从本 worktree 的 `goals/AC-349-*.md` 用 `yaml` 抽出写到 `/tmp/ac349-criterion.sh`（sha256=`ef3be88ee27faec390aca1e451d912d8c860c98b92e9efcaf276096452390635`），在**主检出** `/data/home/yale/work/quay`（有 `.quay/gate-events.jsonl`）执行：
+
+```
+$ bash /tmp/ac349-criterion.sh
+PASS: GOAL-032 landed as exactly one merge commit (second parent = goal tip); develop's single parseFidelityVerdict definition CALLS the kernel parser, goal-driver CALLS it too, a production consumer calls it, and the retired src-root forwarding shim stays absent
+$ echo $?
+0
+```
+
+### 修前读数（为什么本轮不是红→绿）
+
+- 立案时的红（Proposal 原文）：`verdict=fail ... fatal: path 'packages/quay/src/criterion-fidelity.ts' does not exist in 'develop'` / `CAUSE=fidelity-public-import-surface-broken`。
+- 本轮改前（`26d11cfb9:goals/AC-349-*.md`，criterion sha256=`a82e5c61891ab8ffddd49c259ec1ade57523e1d04ad94cfc45c66a6dbd7170ee`）实跑：`PASS ...` / exit 0 —— 同族 peer **AC-188**（`gap-ac188-criterion-exec-paths-dead-and-carriers-frozen`）先落地了「转发面必须保持缺席」的反向子句，判据的红已消失。本任务承担的是把该子句补完整：(i) CAUSE 令牌改成语义正确的 `retired-src-root-fidelity-shim-resurrected`；(ii) 两处委托谓词硬化成**调用语法**；(iii) 补上生产消费者断言；(iv) 补上 `git show <ref>:<path>` 复现守卫。
+
+### AC (b) 旧路径钉清零、expect 同步
+
+```
+$ grep -c 'fidelity-public-import-surface-broken' goals/AC-349-*.md                     ⇒ 0
+$ grep -c 'git show develop:packages/quay/src/criterion-fidelity.ts' goals/AC-349-*.md ⇒ 0
+$ quay goal show AC-349 --json --root <worktree>
+  status=achieved goal=GOAL-032 origin="GOAL-032 并入验收，同构 AC-342/AC-345"
+  criterion has fidelity-consumer-detached=true
+  criterion has retired-src-root-fidelity-shim-resurrected=true
+  criterion has fidelity-public-import-surface-broken=false
+  criterion has '! git cat-file -e develop:packages/quay/src/criterion-fidelity.ts'=true  （缺席断言，位置形态）
+  expect has fidelity-consumer-detached=true retired-...-resurrected=true old-token=false
+```
+
+判据 ④ 写成 `! git cat-file -e develop:packages/quay/src/criterion-fidelity.ts 2>/dev/null || { … exit 1; }`：缺席断言按**位置**表达，第四类守卫的 ABSENCE_CLAIM 窗口因此按位置跳过它（不靠「exists again」这类散文词）。
+
+### AC (c) 委托谓词能取假（探针只在 /tmp）
+
+```
+/tmp/ac349-probe/probe.ts
+  1  import { parseBinaryVerdict } from "../kernel/verdict-parse.ts";
+  2  // parseBinaryVerdict(...) mentioned only in a comment
+  3  export function parseFidelityVerdict() { return "x"; }
+
+旧谓词 grep -q 'parseBinaryVerdict'                              ⇒ MATCH
+新谓词 code_only | grep -q 'parseBinaryVerdict('                 ⇒ NO-MATCH
+新谓词 on develop:packages/quay/src/core/criterion-fidelity.ts    ⇒ MATCH
+新谓词 on develop:plugin/scripts/goal-driver.ts                  ⇒ MATCH
+```
+
+### AC (d) 第四类守卫能取假且三态可分
+
+`node --test packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` ⇒ exit 0（25 passed / 0 failed / 0 skipped）。新增夹具读数：
+
+- ① `git show develop:packages/quay/src/__gone_on_ref__.ts` ⇒ `AC-ref-fixture.md:1 → develop:packages/quay/src/__gone_on_ref__.ts`（红并点名）。
+- ② `! git cat-file -e develop:….ts`（缺席）/ SHA ref `35dc5da93:….ts`（历史）/ 插值 `$landed:…`、`"develop:$fid_path"` ⇒ `checked=0`、`unresolved=[]`、`notEvaluatedRefs=[]`。
+- ③ `git show refs/heads/__no_such_branch__:….ts` ⇒ `checked=1`、`unresolved=[]`、`notEvaluatedRefs=["AC-ref-unknown.md → refs/heads/__no_such_branch__:packages/quay/src/whatever__.ts"]`（NOT-EVALUATED，不红）。
+- child run（`QUAY_GOALS_ROOT`=fixture）⇒ 生产读数转红，输出含 `AC-ref-fixture.md:1 → develop:packages/quay/src/__nope_on_ref__.ts`。
+
+### AC (e) 真 `goals/` 零误报
+
+同一测试在本仓库真 `goals/` 上 exit 0，打印：
+
+```
+fourth class: ref-qualified .ts declarations checked=1 resolved=1 unresolved=0 notEvaluatedRefs=0
+```
+
+唯一被检查的合法声明是 `git show develop:plugin/scripts/goal-driver.ts`（通过）；`packages/quay/src/criterion-fidelity.ts` 那条已随重锚消失。class 3 保持 `checked=180 unresolved=0`，并跳过 ref-qualified span（同一条声明只由一个裁判判——ref 裁判，⛔ 不再用工作树做第二权威）。
+
+### AC (f) scoped gate
+
+```
+$ bash scripts/test.sh --for-task gap-ac349-forwarding-clause-survived-shim-deletion --allow-thin
+...
+EXIT=0
+```
+
+### 实现摘要
+
+- `goals/AC-349-*.md`：criterion 尾段重锚为位置无关四条（① `packages/quay/src` 下 `export function parseFidelityVerdict(` 定义恰好一处；② 该处**调用** kernel `parseBinaryVerdict(`；③ 生产消费者 import 规范模块并**调用** `criterionFidelityVerdict(`；④ 退役 src 根路径不复活），`expect` 同步。
+- `packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs`：新增第四类 `refQualifiedPathDeclarationsInCriterion` / `findUnresolvedCriterionRefPaths`（三态：resolved / unresolved / notEvaluatedRefs）+ 生产断言（打印计数且要求 `resolved>0`）+ 四组夹具 + child-run 负控；class 3 跳过 ref span；文件头 COVERAGE BOUNDARY 同步。
+- ⛔ 未重建 `packages/quay/src/criterion-fidelity.ts`（与 AC-911 `retiredSrcRootShims` 棘轮相反）；scoped gate 的 import-graph-check 亦读到 `retiredShimHits=0`。
+
+### ADR-007 暗轴读数（scoped gate 实跑 import-graph-check）
+
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0
+- L_G import-graph-check: cycles=0, retiredShimHits=0
+
+（本轮 delta 是 goal 记录 + 守卫测试，没有新增/移动模块边界；两处读数来自 scoped gate 的 import-graph-check，不是 archguard MCP。）
 
 ## Touches
 
