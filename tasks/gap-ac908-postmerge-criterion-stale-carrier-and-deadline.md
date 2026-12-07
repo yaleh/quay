@@ -2,7 +2,7 @@
 id: gap-ac908-postmerge-criterion-stale-carrier-and-deadline
 title: AC-908 post-merge 判据测重构前的直接调用载体（窗口内 found 0）且两次测试串行 ≈58.3s 撞 60000ms
   死线：重锚 WorkerPool.dispatchExclusion 窗口谓词 + 让 per-record timeoutMs 可写并声明
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -228,3 +228,13 @@ packages/quay/test/goal-criterion-timeout-resolution.test.mjs:140
 - packages/quay/test/goal-criterion-timeout-resolution.test.mjs
 - packages/quay/test/mcp-goal.test.mjs
 - tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline.md
+
+## Blocker
+
+**2026-12-06T14:54:14.416Z — worker 未落地（exited-not-landed）**（✅ 本轮已解除，见下）
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 911 lines (lines 498-1408); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this.
+- run_id：wk-prod-anchor
+- session_id：4e75ca9b-c67d-40dc-ad2c-a79f736330c4
+
+**解除（2026-12-06 第二轮）**：`timeoutMs` 的逐字段校验从 `createGoalStore` 内联块移到模块级 `assertValidTimeoutMs(id, timeoutMs)`（校验语义/拒绝文案/两个写面均未变）；工厂 span 911 → **886**（≤ 900），`gap-routine-architecture-analysis-god-function-creategoalstore` 6/6 pass。

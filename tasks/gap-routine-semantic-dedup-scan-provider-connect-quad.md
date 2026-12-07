@@ -2,7 +2,7 @@
 id: gap-routine-semantic-dedup-scan-provider-connect-quad
 title: "semantic-dedup-scan: Resolve-config→connect-provider block copied four
   times (CLI, MCP, withProvider, serve); bodies differ only in return shape."
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

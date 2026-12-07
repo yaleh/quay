@@ -278,6 +278,17 @@ export interface InertCheckersReading {
 /** 一轮的完整读数（喂给语义半的输入，也是载体里那条记录的值面）。 */
 export interface MetaRoundReadings {
   goals: Array<{ id: string; title: string | null; status: string }>;
+  /** 【裁定等待读数】`status: draft` 的 GOAL 人群 + 每条的等待时长（gap-meta-collectreadings）。
+   *
+   *  为什么 `goals` 不够：上面那支只投影 `status === "active"`，而决策通道写下的**升级目标本身**
+   *  就是 draft GOAL（`routeDecisions` 出生即 draft，人裁定才 active）⇒ 此前「本轮提出过一次升级」
+   *  这件事对它自己完全不可见：同一轮只能再产一次同样的建议（实测连续 22 轮），也**无法**区分
+   *  「升级已提出、正在等人」与「从未升级过」——两件事在旧读数上同形（硬规则 3b）。
+   *
+   *  ⛔ 每行的 `ageDays` **不进** `readingsDigest`（见 `readingsDigestPartsForDraftGoals`）：它每天
+   *  都在变，进摘要会让变化检测闸恒不相等；进摘要的只有 **id 集**（升级出现/消失才是结论变更）。
+   *  age 仍然落在读数与轮记录里 ⇒ 「等了多久」是可读的，只是不拿它当唤醒信号。 */
+  draftGoals: DraftGoalReading[];
   criteria: CriterionReading[];
   divergences: Divergence[];
   /** 机制生态：每个 driver kind 在不在跑、载体多久没动。 */
@@ -337,7 +348,7 @@ export interface MetaRoundReadings {
  *
  *  ⚠️ 解析不出时【返回一个不存在的路径而不是抛】：本函数的契约是「给出一组 argv，跑不动由调用方按
  *  『读不懂』处理」（硬规则 3b：读不到输入 ⇒ not-evaluated，⛔ 不与合格同形）——把它升级成异常
- *  会让所有 `scriptRoot 不存在 ⇒ unreadable` 的负控制（goal-driver.test.mjs 的 AC-242 successor /
+ *  会让所有 `scriptRoot 不存在 ⇒ unreadable` 的负控制（goal-driver 分片的 AC-242 successor /
  *  冻结population 两例）从「读不懂」变成「崩溃」，即**改掉了调用方的语义**而不是修了路径解析。
  *  ⛔ 同理【不回退 PATH 上的 `quay`】——那会让「解析不出」静默变成「跑了一个别处的 quay」。 */
 export function goalStoreArgv(scriptRoot: string | null, sub: string[], dataRoot: string = scriptRoot ?? ""): string[] {
@@ -473,18 +484,28 @@ export async function listGoalRecords(
   return parsed as Array<Record<string, unknown>>;
 }
 
-/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己写 GateEvent + evidence 回写，
- *  这正是「自动档」允许的那类动作（观测性、可逆、不改变系统行为）。 */
+/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己把 GateEvent 追加进
+ *  `.quay/gate-events.jsonl`（evidence 是账本派生的，⛔ 不回写进 goals/*.md——
+ *  gap-goal-evidence-cache-should-not-enter-git）。这正是「自动档」允许的那类动作
+ *  （观测性、可逆、不改变系统行为）。
+ *
+ *  `scriptRoot` = 代码根（定位 goal-store 入口），`dataRoot` = goals/ 所在根。缺省 `dataRoot`
+ *  就是 `scriptRoot`（与 `goalStoreArgv` 同一缺省），故本模块的既有调用点行为不变；
+ *  goal-driver 的【测试缝】需要把两者分开时才显式传第三个参数。
+ *  **单一实现**（routine semantic-dedup-scan finding `gate-criterion-driver-twin`，runId
+ *  `semantic-dedup-scan-1796485979137`）：goal-driver 从这里 import 并 re-export，⛔ 不再各带一份
+ *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。 */
 export async function gateCriterion(
-  root: string,
+  scriptRoot: string | null,
   id: string,
+  dataRoot: string | null = null,
   opts: { recordTimeoutMs?: unknown } = {},
 ): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
   // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
   // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
   // ≥ that literal would be pre-empted by the driver's SIGKILL before `goal gate` could reach its own
   // verdict (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks).
-  const r = await runAsync(goalStoreArgv(root, ["gate", id]), {
+  const r = await runAsync(goalStoreArgv(scriptRoot, ["gate", id], dataRoot ?? scriptRoot ?? ""), {
     timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
     collectStderr: true,
     killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
@@ -1564,6 +1585,109 @@ export async function collectActionRecordFailures(
   });
 }
 
+// ── 裁定等待读数（gap-meta-collectreadings）───────────────────────────────────────────────────────
+//
+// 决策通道（`routeDecisions`）的升级目标**本身**就是一条 `status: draft` 的 GOAL 记录，而 collectReadings
+// 上面的 `goals` 只投影 `status === "active"` ⇒ 它自己写下的升级记录此后每轮都不可见。可观测后果是
+// 实测的 22 轮逐字相同的建议：机制能重复提意见，却不能报出「这件事已经挂在我面前 N 天了」。
+//
+// ⛔ 不新增第二个 store 读：draft 人群从**同一次** `listGoalRecords` 的记录里筛（硬规则 5b 的反面：
+//   同一个量两处各读一次，反而会拼出一个不存在的状态组合）。
+// ⛔ 不用 `updatedAt`（= 文件 mtime）当 age：本仓库的 goal store 自己写着「mtime 是被测对象产出的量，
+//   不是测量」（goal-store.ts I3 / 硬规则 4b），且实测一次 checkout 会把 53 个 goals/*.md 的 mtime
+//   全部重置成同一秒 ⇒ 「等了 20 天」会读成 0。age 取自**外部可核**的量：该记录**首次进入 git** 的
+//   提交时刻（`--diff-filter=A`，同 `defect-latency-pair.buildFilingIndex` 的手法）。
+
+/** `ageDays` 的取值依据。⛔ 三态，不是布尔：让「量自立案提交」「量自文件 mtime（弱基准）」
+ *  「量不出」在读数上可区分（硬规则 3b）——否则一个 0 天既可能是「刚刚升级」，也可能是
+ *  「新 checkout 把 mtime 归零」，而这两件事的处置完全相反。 */
+export type DraftGoalAgeBasis = "git-first-add" | "file-mtime" | "unmeasured";
+
+/** 一条 draft GOAL 的裁定等待读数。 */
+export interface DraftGoalReading {
+  id: string;
+  title: string | null;
+  /** 恒为 `"draft"`：本维度的取值范围就是这一个（仍显式带着，让每行自解释、⛔ 不靠数组名推断）。 */
+  status: "draft";
+  /** 该 draft 已等待裁定的天数。`ageBasis === "unmeasured"` ⇒ `null`（⛔ 不报 0：那是「刚刚升级」的取值，
+   *  与「没量成」同形正是硬规则 3b 禁的伪装）。时钟回拨（提交时刻晚于本机 now）按 0 截断。 */
+  ageDays: number | null;
+  ageBasis: DraftGoalAgeBasis;
+}
+
+const DAY_MS = 86_400_000;
+
+/** draft GOAL 的记录投影（排序保证确定性）。谓词与 `goals` 那支同形：`id` 前缀 + 状态**按字符串**比较
+ *  ——⛔ 不用 `===` 直接比原值，`status` 不是字符串时两种写法会给出不同人群。 */
+export function selectDraftGoals(records: Array<Record<string, unknown>>): Array<{ id: string; title: string | null }> {
+  return records
+    .filter((r) => String(r.id ?? "").startsWith("GOAL-") && String(r.status ?? "") === "draft")
+    .map((r) => ({ id: String(r.id), title: r.title == null ? null : String(r.title) }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** `goals/*.md` 每一份的**首次加入**提交时刻（epoch 秒）。读不出 ⇒ `null`（未评估），
+ *  ⛔ 不返回空表——空表与「一个 draft 都没有历史」同形，正是本读数要消除的那种伪装。
+ *  一次 `git log` 取全量（实测 0.18s / 807 行），⛔ 不按 draft 逐条 spawn。 */
+export function readGoalFirstAddSecs(root: string): Map<string, number> | null {
+  const r = spawnSync(
+    // `core.quotePath=false`：非 ASCII 文件名（本仓库 goals/ 全中文 slug）默认会被 git 加引号并转义，
+    // 那样 `goals/<id>` 前缀就取不出来。
+    "git", ["-C", root, "-c", "core.quotePath=false", "log", "--diff-filter=A", "--format=%ct", "--name-only", "--", "goals/"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  if (r.error || r.status !== 0 || typeof r.stdout !== "string") return null;
+  const map = new Map<string, number>();
+  let secs: number | null = null;
+  for (const raw of r.stdout.split("\n")) {
+    const line = raw.trim();
+    if (line === "") continue;
+    if (/^\d+$/.test(line)) { secs = Number(line); continue; }
+    if (secs === null) continue;
+    const m = /^goals\/(GOAL-\d+)(?:-|\.md$)/.exec(line);
+    if (!m) continue;
+    // git log 默认**倒序**（新→旧）⇒ 后出现的才是更早的那次「首次加入」。
+    map.set(m[1], secs);
+  }
+  return map;
+}
+
+/** 一个 GOAL 记录文件在**工作树**里的 mtime（毫秒）。读不到 ⇒ `null`。
+ *  命名规则与 store 一致（`fileNameForId`：`<id>.md` 或 `<id>-*.md`）。 */
+export function goalFileMtimeMs(root: string, id: string): number | null {
+  const dir = path.join(root, "goals");
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return null; }
+  const name = names.find((f) => f.endsWith(".md") && (f === `${id}.md` || f.startsWith(`${id}-`)));
+  if (name === undefined) return null;
+  try { return fs.statSync(path.join(dir, name)).mtimeMs; } catch { return null; }
+}
+
+function ageDaysFrom(nowMs: number, atMs: number | null): number | null {
+  if (atMs === null || !Number.isFinite(atMs)) return null;
+  return Math.max(0, (nowMs - atMs) / DAY_MS);
+}
+
+/** 把 draft 人群 + 各自的时间证据拼成读数。可分两步测（人群 = `selectDraftGoals`，年龄 = 这里），
+ *  `firstAddSecs`/`mtimeMsOf` 显式注入 ⇒ 单测不需要真 git、也不需要真 clock。 */
+export function deriveDraftGoals(
+  records: Array<Record<string, unknown>>,
+  opts: { root: string; nowMs: number; firstAddSecs: Map<string, number> | null; mtimeMsOf?: (id: string) => number | null },
+): DraftGoalReading[] {
+  const mtimeOf = opts.mtimeMsOf ?? ((id: string) => goalFileMtimeMs(opts.root, id));
+  return selectDraftGoals(records).map((g) => {
+    const fromGit = opts.firstAddSecs instanceof Map ? opts.firstAddSecs.get(g.id) : undefined;
+    if (typeof fromGit === "number" && Number.isFinite(fromGit)) {
+      return { ...g, status: "draft" as const, ageDays: ageDaysFrom(opts.nowMs, fromGit * 1000), ageBasis: "git-first-add" as const };
+    }
+    // 退到 mtime 只发生在「git 答不出这一条」（未入库/仓库不可读）。它是**弱基准**：checkout 会重置它，
+    // 所以 ageBasis 必须与 git 支路区分开，⛔ 不许把「mtime 归零」读成「刚刚升级」。
+    const mt = mtimeOf(g.id);
+    const age = ageDaysFrom(opts.nowMs, mt);
+    return { ...g, status: "draft" as const, ageDays: age, ageBasis: age === null ? ("unmeasured" as const) : ("file-mtime" as const) };
+  });
+}
+
 /** 采本轮读数：active goal → 其下全部 AC → 逐条真跑 criterion → 算 divergence。
  *  `cliFocus` 是 CLI `--focus`（一次性人工干跑）的显式方向，优先级高于文件；两者都缺时
  *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。 */
@@ -1572,6 +1696,8 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   const goals = all
     .filter((r) => String(r.id ?? "").startsWith("GOAL-") && r.status === "active")
     .map((r) => ({ id: String(r.id), title: r.title == null ? null : String(r.title), status: String(r.status) }));
+  // 裁定等待人群与上面同一批记录（⛔ 第二次 store 读，见本段头注释）。
+  const draftGoals = deriveDraftGoals(all, { root, nowMs: Date.now(), firstAddSecs: readGoalFirstAddSecs(root) });
   const goalIds = new Set(goals.map((g) => g.id));
   const acs = all.filter((r) => String(r.id ?? "").startsWith("AC-") && goalIds.has(String(r.goal ?? "")));
 
@@ -1585,7 +1711,7 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   for (const ac of acs) {
     const id = String(ac.id);
     const criterion = ac.criterion == null ? null : String(ac.criterion);
-    const { verdict, reason, cause } = await gateCriterion(root, id, { recordTimeoutMs: ac.timeoutMs });
+    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs });
     criteria.push({
       id,
       title: ac.title == null ? null : String(ac.title),
@@ -1631,7 +1757,7 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 实测 ≥15 分钟）——所以它自己带 TTL 缓存，且 `scan_ttl` 未配置时从不自动扫（见该函数注释）。
   const actionRecordFailures = await collectActionRecordFailures(root);
   return {
-    goals, criteria, divergences, drivers,
+    goals, draftGoals, criteria, divergences, drivers,
     syncHealth: collectSyncHealth(root),
     metaRecords: collectMetaRecords(root),
     inertCheckers: collectInertCheckers(root),
@@ -2043,6 +2169,12 @@ export function collectInertCheckers(root: string): InertCheckersReading {
     if (rec.reason === "aborted" || rec.reason === "crashed") {
       return { evaluated: false, names: [], cause: "suite-aborted" };
     }
+    // gap-meta-writesuitestate — the branch above is the READER half of the contract; the WRITER half
+    // (full-suite-runner.ts onSignal / writeCrashTerminal) now carries this dimension whenever guards
+    // were OBSERVED before the abort, so on those rounds the array branch wins and the names are
+    // enumerated (a partial reading is still a reading). The absent case — genuinely nothing observed —
+    // is what lands here. ⛔ Neither half may be "fixed" by writing `[]` from the abort writers: a
+    // measured zero is a claim, and an aborted round makes none.
     return { evaluated: false, names: [], cause: "dimension-missing" };
   }
   const out: string[] = [];
@@ -2414,6 +2546,19 @@ export function declarationDensity(block: string | null): number {
 /** 语义半的触发状态（gitignored 运行时状态，与轮载体分开——它是【状态】不是【记录】）。 */
 export const STATE_REL = path.join(".quay", "meta-driver-state.json");
 
+/** 裁定等待读数对摘要的贡献：**只取 draft 人群的 id 集**。
+ *  ⛔ `ageDays` 不进（同 staleSecs/repeatCount 的纪律，硬规则 4 推论一）：它每天都在变，进摘要会让
+ *  变化检测闸**恒不相等** ⇒ 语义半每轮都被唤醒，闸失效且成本失控。id 集进摘要的理由相反——一条 draft
+ *  的出现/消失（升级提出 / 已裁定）是真正的结论变更，语义半必须被唤醒。
+ *  三态各一个独立 token（⛔ 「字段不在」不得与「查过、一条 draft 都没有」同形，硬规则 3b）：
+ *  `draft:none` = 查过且空；`draft:not-evaluated` = 这一维absent，读不出；`draft:<id>` = 逐条点名。
+ *  GOAL id 的取值域是 `GOAL-\d+`，结构上撞不上前两个 token（硬规则 8）。 */
+export function readingsDigestPartsForDraftGoals(rows: DraftGoalReading[] | null | undefined): string[] {
+  if (!Array.isArray(rows)) return ["draft:not-evaluated"];
+  if (rows.length === 0) return ["draft:none"];
+  return rows.map((r) => `draft:${r.id}`).sort();
+}
+
 /** 第七类读数对摘要的贡献：三态各一个**独立 token**，越阈项按签名逐条进（排序保证确定性）。
  *  ⛔ 计数与时间一律不进。`crossed` 与非 crossed 项的区别正是「会改变判读结论」的那个位。 */
 export function readingsDigestPartsForActionFailures(r: ActionFailureReading): string[] {
@@ -2444,6 +2589,9 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // repeatCount 由真值变 null，那是一次结论变更，不写进摘要语义半就不会被唤醒去读它
     // （gap-meta-readmetacarrier）。它不每轮变（只在载体的可读性翻转时变）⇒ 不违反「计数/时间不进摘要」。
     ...readings.divergences.map((d) => `${d.id}:${d.kind}:${d.handler?.state ?? "no-handler"}:${d.recurrenceEvaluated === false ? "u" : "e"}`).sort(),
+    // 裁定等待人群（gap-meta-collectreadings）：**只取 id 集**，⛔ ageDays 不进（它每天都在变，
+    // 进了摘要会让变化检测恒不相等——见 `readingsDigestPartsForDraftGoals`）。
+    ...readingsDigestPartsForDraftGoals(readings.draftGoals),
     // driver 只取【在跑与否】这个会改变结论的位；⛔ 不取 staleSecs/记录数——它们每轮都变，
     // 取了会让摘要恒不相等、变化检测闸失效（同 reason 文本的道理）。running=null（读不出）
     // 单独一个 token "u"，⛔ 不与 false（停摆）同形（硬规则 3b）。
@@ -3135,6 +3283,81 @@ export function quoteIsVerbatim(root: string, source: string, quote: string): bo
 /** needs-human-task 的标签（背压闸按它数未关闭条数）。 */
 export const HUMAN_CALL_LABEL = "meta-human-call";
 
+// ── 人工裁定的身份判重（gap-meta-carriergate，2026-12-06）────────────────────────────────────
+//
+// 缺陷：`carrierGate` 只判「这条裁定够不够格」，`fileDecisions` 的 needs-human 分支随后直接
+// `renderHumanCallBody` + `createTask`，**没有任何身份判重**；task id 由 title slug 派生 ⇒ 同一
+// 裁定换个措辞就是另一个 id。实测同一 AC-936 的人工裁定被逐字重述后立成三条 open 任务
+// （gap-meta-call-ac-936-goal-914 / …-needs-a-human-run-goal-request-in / …-goal-914-103），
+// 三条的两段 conflict 引用逐字相同，只有 title/evidenceKey 深浅不同。
+//
+// 身份 = `conflict` 的 (source, quote) 集合 —— **一次裁定就是「在这两段既有立场之间裁决」**。
+//   ⛔ 不含 title/question/options：那些是措辞，措辞变了就重复立案正是本缺陷本身。
+//   ⛔ 不含 evidenceKey：它是读数指针，深浅会变（实测 `criteria` 与 `criteria.AC-936.verdict`
+//      指向同一次裁定），把它算进身份会把同一次裁定拆成两条。
+//   ⛔ 不是配额/背压（人 2026-09-06 已否决数量控制）：真正不同的裁定（另一对既有立场）照常立案。
+//
+// 身份取值三态（硬规则 3b）：`null` = 结构上不是一次裁定（<2 段立场，carrierGate 已拒）；
+// 非空 = 可比较的身份。板读不了时 `scanOpenHumanCalls` 返回 `evaluated:false`，与「扫过且一条
+// 都没有」不同值 —— 调用侧据此**不做判重**（fail-open 方向：仪器故障不得变成拦住全部人工裁定的策略；
+// 代价回到修复前的「可能重复」，⛔ 不是新增失败）。
+
+/** 身份串里 (source, quote) 内的分隔符与 pair 之间的分隔符——用不可打印分隔，免得拼接歧义。 */
+const HUMAN_CALL_PAIR_SEP = "\u0000";
+const HUMAN_CALL_IDENTITY_SEP = "\u0001";
+
+/** 一次人工裁定的身份：`conflict` 的 (source, quote) 集合（trim、去重、排序，顺序无关）。
+ *  <2 段有效立场 ⇒ null（没有可比较的身份，⛔ 不返回空串冒充「查过且不同」）。 */
+export function humanCallIdentity(item: { conflict?: Array<{ source?: string; quote?: string }> }): string | null {
+  const pairs = (Array.isArray(item?.conflict) ? item.conflict : [])
+    .map((c) => ({ source: String(c?.source ?? "").trim(), quote: String(c?.quote ?? "").trim() }))
+    .filter((c) => c.source !== "" && c.quote !== "")
+    .map((c) => `${c.source}${HUMAN_CALL_PAIR_SEP}${c.quote}`);
+  const uniq = [...new Set(pairs)].sort();
+  if (uniq.length < HUMAN_CALL_MIN_SOURCES) return null;
+  return uniq.join(HUMAN_CALL_IDENTITY_SEP);
+}
+
+/** 从既有任务体里抽回身份：`renderHumanCallBody` 渲染的逐字引用行形如
+ *  ``- `<source>`：「<quote>」``（标题/自证段的行不带「」）。与 `renderHumanCallBody` 是同一对
+ *  写/读半边 ⇒ ⛔ 不另立标记格式；三个月前立的旧任务也能被读回（判重不需要它们被重写）。 */
+export function humanCallIdentityFromBody(body: string): string | null {
+  const pairs: Array<{ source: string; quote: string }> = [];
+  for (const line of String(body ?? "").split("\n")) {
+    const m = line.match(/^- `([^`]+)`：「(.*)」\s*$/);
+    if (m) pairs.push({ source: m[1].trim(), quote: m[2].trim() });
+  }
+  return humanCallIdentity({ conflict: pairs });
+}
+
+/** 板上一份仍未关闭的人工裁定。 */
+export interface OpenHumanCall { id: string; identity: string }
+
+/** 扫描 tasks/ 下所有**未关闭**的 `meta-human-call` 任务并抽回各自身份。
+ *  `evaluated:false` = tasks 目录读不了（与「扫过、一条都没有」不同值，硬规则 3b）。
+ *  status 读不出（缺 frontmatter 的畸形任务）按【未关闭】计：把读不懂当成已关闭，恰好会让
+ *  重复立案静默通过。 */
+export function scanOpenHumanCalls(root: string): { evaluated: boolean; calls: OpenHumanCall[] } {
+  const dir = path.join(root, "tasks");
+  let files: string[];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")); }
+  catch { return { evaluated: false, calls: [] }; }
+  const calls: OpenHumanCall[] = [];
+  for (const f of files) {
+    let text: string;
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { continue; }
+    // status/labels 只从 frontmatter 取（正文里提到它们不算，硬规则 2）。
+    const fmEnd = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    const fm = fmEnd >= 0 ? text.slice(3, fmEnd) : "";
+    if (!new RegExp(`^\\s*-\\s*${escapeRegExp(HUMAN_CALL_LABEL)}\\s*$`, "m").test(fm)) continue;
+    const status = fm.match(/^status:\s*(\S+)\s*$/m)?.[1] ?? "unknown";
+    if (status === "done" || status === "superseded") continue;
+    const identity = humanCallIdentityFromBody(text);
+    if (identity) calls.push({ id: f.replace(/\.md$/, ""), identity });
+  }
+  return { evaluated: true, calls };
+}
+
 /** 载体闸：按事情的性质选载体，并对各自的滥用形态设机械下限。
  *
  *  人 2026-09-06 授权 needs-human-task，附加要求「极为谨慎地使用，以防其成为又一种逃避责任的出口」。
@@ -3255,6 +3478,9 @@ export async function fileDecisions(
     if (k) keys.add(k);
   }
   const known = [...records];
+  // 板上 open 人工裁定的身份（惰性、每轮一次）：needs-human 分支据此判重。⛔ 不按 title/id 判——
+  // id 是 title slug，换个措辞就是新 id，那正是缺陷（见 humanCallIdentity 处注释）。
+  let openHumanCalls: ReturnType<typeof scanOpenHumanCalls> | null = null;
   let filed = 0;
   for (const item of items) {
     if (filed >= opts.cap) {
@@ -3280,6 +3506,22 @@ export async function fileDecisions(
       // 未关闭的 human-call 是【信息】不是【配额】——它的判重由语义半读码自行完成（⛔ 不再经
       // `label:meta-driver` 标签回流成读数，那个标签双义的通道已被 META 记录取代）。
       const taskId = `gap-meta-call-${item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
+      // ── 身份判重（gap-meta-carriergate）：同一 (goal,AC)+证据的裁定只许有一条 open 任务。 ──
+      // 判据是 conflict 的逐字引用集（见 humanCallIdentity），⛔ 不是 title/id 相似度、更不是配额：
+      // 真正不同的裁定（另一对既有立场）照常立案。dry-run 也走这条 —— 拒绝/放行的判定与真落地同源。
+      openHumanCalls ??= scanOpenHumanCalls(root);
+      const identity = humanCallIdentity(item);
+      const duplicate = identity && openHumanCalls.evaluated
+        ? openHumanCalls.calls.find((c) => c.identity === identity)
+        : undefined;
+      if (duplicate) {
+        out.push({
+          item, id: null, accepted: false,
+          reason: `dedup: 同一 (goal,AC)+证据的人工裁定已有 open 任务 ${duplicate.id}`
+            + `（身份 = 同一对互相矛盾的既有立场，逐字引用集相同）——⛔ 不重复立案；换个措辞重述同一裁定不算新裁定`,
+        });
+        continue;
+      }
       if (opts.dryRun) {
         out.push({ item, id: taskId, accepted: true, reason: `dry-run: would file as needs-human task ${taskId}` });
       } else {
@@ -3288,6 +3530,9 @@ export async function fileDecisions(
         if (!r.ok) { out.push({ item, id: taskId, accepted: false, reason: r.reason }); continue; }
         out.push({ item, id: taskId, accepted: true, reason: `routed as needs-human task ${taskId}（占用唯一名额，关闭后才可再升级）` });
       }
+      // 本轮刚立的那条也进判重集：同一份 LLM 输出里换个措辞重述两次，不该在【同一轮】里立成两条
+      // （扫描快照早于本次立案，⛔ 不补这一行就会漏掉同轮重复）。
+      if (identity) openHumanCalls.calls.push({ id: taskId, identity });
       filed++;
       continue;
     }
@@ -3797,6 +4042,11 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     criterionCount: readings.criteria.length,
     divergenceCount: readings.divergences.length,
     divergences: readings.divergences,
+    // 裁定等待读数也进轮记录（gap-meta-collectreadings）：⛔ 只在 collectReadings 里返回而不落记录，
+    // 「这个入口有没有被消费」在生产载体上就不可见（同 metaRecords / parking 那条实测教训）。
+    // ageDays 进记录、⛔ 不进 digest（digest 只取 id 集，见 readingsDigestPartsForDraftGoals）——
+    // 于是「等了多久」可读，但不会成为每轮唤醒语义半的噪声。
+    draftGoals: readings.draftGoals,
     // 生态读数进 fact.value：--no-llm 是零成本观测路径，它必须能看见这些
     // （否则"driver 停摆/同步在失败"只能靠烧 LLM 才看得到）。
     drivers: readings.drivers,

@@ -3692,6 +3692,18 @@ export async function run(argv: string[]): Promise<number> {
   // check, next read). The handlers are removed right after the normal terminal verdict write so a
   // late error in post-verdict teardown can never overwrite the correct green/red with a spurious
   // crashed.
+  // gap-not-evaluated-checkers-never-persisted — the INERT checkers (`STATIC_CHECK_NOT_EVALUATED:
+  // <name>` lines). Accumulated on every line alongside failClosedCheckers, but written to the state
+  // on EVERY terminal state (green AND red) — NOT gated on staticCheckDetected, because an inert
+  // checker exits 0 and the suite passes GREEN (the very invisibility that task fixed). Sibling of
+  // failClosedCheckers: red checkers are named, inert checkers must be too (hard rule 3: enumerate).
+  // gap-meta-writesuitestate — declared HERE (ABOVE writeCrashTerminal), not beside the other
+  // static-check accumulators further down: the crash handler must be TDZ-safe. It runs on ANY
+  // uncaught exception, including one thrown during bootstrap BEFORE a later `const` would have been
+  // initialised; reading that const in its TDZ would make the CRASH HANDLER itself throw and leave
+  // state=running on disk forever — the exact never-terminal defect this handler exists to prevent.
+  const notEvaluatedCheckers: NotEvaluatedChecker[] = [];
+
   // gap-phase-boundary-differential-accounting — the trap ALSO lands the phase accounting: a crash
   // mid-round must not lose the per-phase differential records accumulated so far (trap/finally
   // 写入 — abort/早退/红轮都有账). The crashed state carries the phases and a best-effort phase-only
@@ -3707,9 +3719,11 @@ export async function run(argv: string[]): Promise<number> {
     if (!suiteLogOpened) recordSuiteNotRun(logFile, "crash", `uncaught ${err instanceof Error ? err.message : String(err)}`);
     const crashedPhases = phaseAccount ? phaseAccount.records : [];
     try {
-      // gap-meta-abortdetected — a crashed runner died mid-run: no correctness conclusion ⇒ the
-      // inert-guard dimension was never measured. ⛔ No `[]` here (that would claim a measured zero);
-      // meta-driver attributes the missing dimension to `cause:"suite-aborted"` (same family as aborted).
+      // gap-meta-writesuitestate — a crashed runner died mid-run: no correctness conclusion. What it
+      // ACCUMULATED before dying is still a real reading, so carry it (evaluated:true, names listed);
+      // when nothing was observed the field stays ABSENT (⛔ never `[]` — that would claim a measured
+      // zero) and meta-driver attributes the missing dimension to `cause:"suite-aborted"` (same family
+      // as aborted), never to the writer-regression token `dimension-missing`.
       writeSuiteState({
         state: "red",
         reason: "crashed",
@@ -3717,6 +3731,7 @@ export async function run(argv: string[]): Promise<number> {
         finishedAt: toEpochSeconds(at),
         durationMs: Date.parse(at) - Date.parse(startedAt),
         ...(crashedPhases.length > 0 ? { phases: crashedPhases } : {}),
+        ...(notEvaluatedCheckers.length > 0 ? { notEvaluatedCheckers } : {}),
       });
     } catch {
       // best-effort — never mask the original crash with a write failure
@@ -4089,12 +4104,8 @@ export async function run(argv: string[]): Promise<number> {
   // capture could not see. Accumulated on every line alongside staticCheckDetails; failures[] +
   // staticCheck.failedCheckers carry them on a static-check red (AC1/AC2).
   const failClosedCheckers: FailClosedChecker[] = [];
-  // gap-not-evaluated-checkers-never-persisted — the INERT checkers (`STATIC_CHECK_NOT_EVALUATED:
-  // <name>` lines). Accumulated on every line alongside failClosedCheckers, but written to the state
-  // on EVERY terminal state (green AND red) — NOT gated on staticCheckDetected, because an inert
-  // checker exits 0 and the suite passes GREEN (the very invisibility this task fixes). Sibling of
-  // failClosedCheckers: red checkers are named, inert checkers must be too (hard rule 3: enumerate).
-  const notEvaluatedCheckers: NotEvaluatedChecker[] = [];
+  // notEvaluatedCheckers is declared ABOVE writeCrashTerminal (gap-meta-writesuitestate) — the crash
+  // handler must be TDZ-safe even when an uncaught exception fires during bootstrap.
   let staticCheckViolations: number | null = null;
   let staticCheckTaskCount: number | null = null;
   let staticCheckCeiling: number | null = null;
@@ -4144,15 +4155,17 @@ export async function run(argv: string[]): Promise<number> {
     // AC1/AC3 — a signal arriving BEFORE the suite log stream opens leaves a 0-byte log exactly like a
     // refusal. Guarded on `!suiteLogOpened` (after it opens, tests may have already run).
     if (!suiteLogOpened) recordSuiteNotRun(logFile, "signal-abort", `${sig} received before the suite started`);
-    // gap-meta-abortdetected — no `notEvaluatedCheckers` on this terminal write either: a signal
-    // abort produces no correctness conclusion, so the inert-guard dimension is UNMEASURED (⛔ not a
-    // measured `[]`). meta-driver attributes it to `cause:"suite-aborted"`, not a writer regression.
+    // gap-meta-writesuitestate — a signal abort produces no correctness conclusion, but whatever inert
+    // guards were OBSERVED before the signal is a real reading: carry it (evaluated:true with names).
+    // Nothing observed ⇒ field absent (⛔ never `[]` — that would claim a measured zero); meta-driver
+    // then attributes it to `cause:"suite-aborted"`, ⛔ never to the writer-regression token.
     writeSuiteState({
       state: "red",
       reason: "aborted",
       ...base,
       finishedAt: toEpochSeconds(at),
       durationMs: Date.parse(at) - Date.parse(startedAt),
+      ...(notEvaluatedCheckers.length > 0 ? { notEvaluatedCheckers } : {}),
     });
     process.stderr.write(
       `full-suite-runner: ${sig} received -> state=red reason=aborted (no correctness conclusion)\n`
@@ -5984,9 +5997,117 @@ async function staticCheckCheck(): Promise<number> {
   }
 }
 
+// ── CLI argument discipline (tasks/gap-suite-evidence-report) ──────────────────────────────────────
+//
+// THE DEFECT THIS CLOSES (measured 2026-12-06): the entry block below sliced argv and called
+// `run(argv)` unconditionally, so `--help` was treated as ordinary input — the runner provisioned a
+// worktree, wrote `running` into .quay/full-suite-state.json and started a round (aborted, but the
+// state file was overwritten). A diagnostic/flag typo must never have side effects, and "the flag is
+// unrecognised" must never be indistinguishable from "no flag was given" (硬规则 3b).
+//
+// THE CONTRACT:
+//   · `--help` / `-h` anywhere ⇒ print usage, exit 0, and ⛔ do NOT call run(): no worktree, no state
+//     write, no suite. Help is checked BEFORE value consumption so `--root --help` cannot swallow it.
+//   · an unrecognised argument, or a value flag with no value, ⇒ usage on stderr + exit 2, again
+//     without calling run().
+//   · only the known surface proceeds. This list is the runner's own argv surface — it is deliberately
+//     explicit so adding a flag is a conscious act (a silent "ignore unknown args" posture is exactly
+//     what let `--help` start a suite).
+const RUNNER_VALUE_FLAGS: readonly string[] = [
+  "--root",
+  "--state-dir",
+  "--state-file",
+  "--log-file",
+  "--command",
+  "--lane-count",
+  "--serial-concurrency",
+  "--lowconc-concurrency",
+  "--buckets",
+  "--runner",
+  "--run-id",
+  "--planned-files",
+  "--planned-files-file",
+];
+const RUNNER_BOOLEAN_FLAGS: readonly string[] = [
+  "--one-shot-worktree",
+  "--no-systemd-run",
+  "--sync", // documented no-op: the runner always waits for the suite; kept for manual-full-suite.sh
+  "--fail-fast-check",
+  "--static-check-check",
+  "--wait-check",
+];
+
+export type RunnerCliParse =
+  | { kind: "help" }
+  | { kind: "error"; message: string }
+  | { kind: "run" };
+
+/** Pure argv classifier for the CLI entry. See the contract comment above. */
+export function parseRunnerCliArgs(argv: readonly string[]): RunnerCliParse {
+  // Help wins over everything, and is found BEFORE any value flag consumes tokens.
+  for (const a of argv) {
+    if (a === "--help" || a === "-h") return { kind: "help" };
+  }
+  const valueFlags = new Set(RUNNER_VALUE_FLAGS);
+  const booleanFlags = new Set(RUNNER_BOOLEAN_FLAGS);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (valueFlags.has(a)) {
+      const v = argv[i + 1];
+      if (v === undefined) return { kind: "error", message: `missing value for ${a}` };
+      i++; // consume the value even if it looks like a flag (a --command may legitimately contain one)
+      continue;
+    }
+    if (booleanFlags.has(a)) continue;
+    return { kind: "error", message: `unknown argument '${a}'` };
+  }
+  return { kind: "run" };
+}
+
+export function runnerUsage(): string {
+  return `full-suite-runner.ts — run one bounded full-suite round and write its state/round record.
+
+Usage:
+  node --experimental-strip-types plugin/scripts/full-suite-runner.ts [options]
+
+Options:
+  --root <dir>                  the tested checkout (default: this repo)
+  --state-dir <dir>             .quay state/log dir (default: <root>/.quay)
+  --state-file <path>           default: <state-dir>/full-suite-state.json
+  --log-file <path>             default: <state-dir>/full-suite.log
+  --command <cmd>               the suite command (default: bash scripts/test.sh)
+  --buckets <task-id>           run the task's bucket subset via test.sh --buckets
+  --lane-count <n>              test.sh concurrency (default: host-derived)
+  --serial-concurrency <n>      serial-phase concurrency (QUAY_SERIAL_CONCURRENCY)
+  --lowconc-concurrency <n>     lowconc-phase concurrency (QUAY_LOWCONC_CONCURRENCY)
+  --runner <outer|inner>        layer identity recorded on the round
+  --run-id <id>                 round id (default: a fresh uuid)
+  --planned-files <csv>         explicit planned file set
+  --planned-files-file <path>   planned file set from a file
+  --one-shot-worktree           run in a fresh detached worktree
+  --no-systemd-run              do not wrap the suite in a systemd scope
+  --sync                        documented no-op (the runner always waits for the suite)
+  --fail-fast-check             hermetic control: fake failing suite
+  --static-check-check          hermetic control: fake static-check red
+  --wait-check                  hermetic control: fake resource-gate WAIT
+  --help, -h                    this help (NO side effects: no worktree, no state write, no suite)
+
+Unknown arguments exit 2 and start nothing.
+Exit: 0 green · 1 red or resource-gate WAIT · 2 bad usage.`;
+}
+
 const isDirect = process.argv[1] && path.basename(process.argv[1]).replace(/\.(?:js|ts|mjs)$/, "") === "full-suite-runner";
 if (isDirect) {
   const argv = process.argv.slice(2);
+  const cli = parseRunnerCliArgs(argv);
+  if (cli.kind === "help") {
+    process.stdout.write(`${runnerUsage()}\n`);
+    process.exit(0);
+  }
+  if (cli.kind === "error") {
+    process.stderr.write(`full-suite-runner: ${cli.message}\n${runnerUsage()}\n`);
+    process.exit(2);
+  }
   const exitCode = argv.includes("--fail-fast-check")
     ? await failFastCheck()
     : argv.includes("--static-check-check")

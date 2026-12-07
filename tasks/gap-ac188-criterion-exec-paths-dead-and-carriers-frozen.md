@@ -2,7 +2,7 @@
 id: gap-ac188-criterion-exec-paths-dead-and-carriers-frozen
 title: AC-188 判据执行已删 shim（MODULE_NOT_FOUND）且三条载体 AC 不在复验域——修判据口径、补 long-term、清扫
   12 条同族 criterion、扩路径字面量守
-status: ready
+status: done
 labels:
   - gap
   - defect

@@ -1,7 +1,7 @@
 ---
 id: gap-agy-cli-quay-mcp-stage1
 title: Share Quay operator skill and MCP service with agy CLI in a project-scoped MVP
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -43,7 +43,7 @@ Environment read, not assumed: `agy --version` → `1.5.22`; the same binary's l
 - AC2 — `node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project . --cwd packages/quay/src --json` → exit 0, `verdict: compatible`; measured spawn cwd: user-level = the nested session dir (`packages/quay/src`), plugin-level = the INSTALLED plugin dir (shim-measured, not documented); `initialize: {ok:true, protocolVersion:"2024-11-05", serverInfo:{name:"quay-core"}}`, 29 tools; handshake order `server/discover` → `-32601 Method not found` → `initialize` (agy's own sequence). Configuration locations recorded: user `~/.gemini/config/mcp_config.json` (read), project `.agents/mcp_config.json` / `.mcp.json` (IGNORED — `agy mcp list` lists none of them, measured; the probe reports `readByAgy:false`).
 - AC3 — `bash plugin/scripts/agy-stage1-selfcheck.sh` → exit 0: agy launched from `packages/quay/src` exits 0, reports that nested cwd, and leaves agy's OWN connect record `~/.gemini/antigravity-cli/mcp/quay/*.json` = 29 tool schemas; the installed package's own server leaves 2 (bootstrap tools only, because plugin-scoped servers run with the plugin dir as cwd). Negative controls, all non-zero: missing `mcp_config.json` → FAIL (D1), a copied (non-symlink) policy → FAIL (D2), no client → exit 3 NOT-EVALUATED (D3), a session that leaves no connect record → FAIL (D4).
 - AC4 — `agy plugin validate --strict --json plugin/agy` → exit 0, `skills:1 mcpServers:1`, only a "no logo" note. The packaged skill is a symlink resolving to `plugin/skills/quay-task-operator` (no second copy: zero literal `SKILL.md` under `plugin/agy`), and a positional grep for `\b(agy|antigravity)\b` over `packages/quay/src` + `packages/quay-native/src` returns 0 code-position hits. Pinned by tests A2/A4 and by the self-check.
-- AC5 — `node --test plugin/test/agy-stage1-adapter.test.mjs` → 20/20 pass (A1-A5 packaging, B1-B6 skill verdicts, C1-C5 path/handshake, D1-D4 self-check edges); `bash plugin/scripts/capability-catalog.sh --summary` → `421 scripts | 421 declared | 0 unclassified` (2026-12-04 reading; re-read after merging develop: `427/427/0`); scoped gate `bash scripts/test.sh --for-task gap-agy-cli-quay-mcp-stage1 --allow-thin` → exit 0 (56 tests pass), `tmp-leak-pairing-check` / `test-isolation-check` green.
+- AC5 — `node --test plugin/test/agy-stage1-adapter.test.mjs` → 20/20 pass (A1-A5 packaging, B1-B6 skill verdicts, C1-C5 path/handshake, D1-D4 self-check edges); `bash plugin/scripts/capability-catalog.sh --summary` → `421 scripts | 421 declared | 0 unclassified` (2026-12-04 reading; re-read after merging develop: `427/427/0`); scoped gate `bash scripts/test.sh --for-task gap-agy-cli-quay-mcp-stage1 --allow-thin` → exit 0 (56 tests pass), `sh-census-check` still at its 6578 embedded-interpreter baseline (2026-12-04 reading; develop later re-anchored the chain), `tmp-leak-pairing-check` / `test-isolation-check` green.
 
 Measured agy contract (the reason the packaging has this shape — every line from the runs above, none from documentation):
 - skills: `.agents/skills` is resolved from the WORKSPACE root (the enclosing git root), so a nested cwd still sees it; a symlinked skill directory is accepted exactly like a real one.
@@ -85,3 +85,11 @@ Measured agy contract (the reason the packaging has this shape — every line fr
 - scripts/version-consistency-check.test.ts (the hand-listed carrier-entry fixture + the new carrier)
 - plugin/scripts/checker-mutation-cases/version-consistency-check.sh
 - plugin/test/codex-mcp-sync-detached-stale-dist.test.mjs (the hand-listed repo-layout carrier fixture + the new carrier)
+
+## Blocker
+
+**2026-12-06T23:35:14.801Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: --repo-layout stamp must succeed:
+- run_id：wk-prod-anchor
+- session_id：cb3b3cc6-44b1-4cd9-80f2-e6055782cc83

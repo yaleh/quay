@@ -197,6 +197,11 @@ const BINS: { lo: number; hi: number }[] = [
 // three byte-shape-identical private if/else loops named by semantic-dedup-scan finding
 // `parse-args-handrolled-variants` (runId `semantic-dedup-scan-1791536153223`): they could not fold
 // while the shared parser `process.exit()`ed on `--help`, which this command handles itself in `main`.
+//
+// `unknown: "reject"` is DECLARED, not left to the base's default (semantic-dedup-scan finding
+// `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`): the omitted key inherited
+// `"accept"`, so a typo'd `--trial 5` was stored as a flag AND ate `5` — the run then used the
+// default trial count the user never chose (硬规则 3b).
 function parseArgs(argv: string[]) {
   const { flags, help } = baseParseArgs(argv, {
     minArgs: 0,
@@ -204,6 +209,7 @@ function parseArgs(argv: string[]) {
       "[--source active|passive|both] [--root <repo-root>] [--trials N] [--load-levels 0,N] " +
       "[--inject-window-ms N] [--include-all-groups] [--json] [--help]",
     help: "return",
+    unknown: "reject",
     flags: {
       source: { type: "string" },
       root: { type: "string" },

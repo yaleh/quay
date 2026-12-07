@@ -36,7 +36,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isDirectEntrySafe, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { isDirectEntrySafe, runReportCli } from "./gate-script-base.ts";
 // The recursive walk over SCAN_ROOTS lives in fs-walk.ts (was a byte-identical private copy here and
 // in registry-path-literal-check.ts / worktree-namespace-literal-check.ts — finding
 // `walkFiles-scan-surface-family`, routine `semantic-dedup-scan`, runId
@@ -204,36 +204,19 @@ export function checkServeBindingLiteral(root: string): ServeBindingLiteralRepor
   return { ok, patterns: quoted, hits, advisory, unquotedCount, docSurface, reason };
 }
 
+// The parse spec / root default / `--json` arm / `PASS|FAIL` line / exit code now live ONCE in
+// gate-script-base.ts#runReportCli (routine `semantic-dedup-scan`, finding
+// `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`); the advisory block is the
+// only thing this checker renders itself.
 function main(argv: string[]): number {
-  // Parses through the ONE canonical parser (gate-script-base.ts `parseArgs`). This file carried a
-  // byte-identical private `--root`/`--root=`/`--json` token loop (semantic-dedup-scan finding
-  // `check-main-root-json-argv-loop`, runId `semantic-dedup-scan-1794036444725`) although it already
-  // imported this module — pure maintainability debt, since the shared parser's string/boolean spec
-  // form IS that input language. `unknown: "skip"` keeps the retired loop's unknown-flag behavior
-  // byte-for-byte: drop the token, consume NOTHING after it (an unknown flag's next token is not
-  // its value).
-  const parsed = baseParseArgs(["node", "serve-binding-literal-check", ...argv], {
-    minArgs: 0,
-    usage: "[--root <dir>] [--json]",
-    unknown: "skip",
-    flags: { root: { type: "string" }, json: { type: "boolean" } },
+  return runReportCli(argv, {
+    name: "serve-binding-literal-check",
+    check: (root) => checkServeBindingLiteral(root),
+    render: (report) =>
+      `  advisory (allowlisted, non-failing): ${report.advisory.length} occurrence(s)` +
+      (report.advisory.length > 0 ? "\n" + report.advisory.map((h) => `    ${h.file}:${h.line}`).join("\n") : "") +
+      `\n  advisory (unquoted, non-failing): ${report.unquotedCount} occurrence(s)\n`,
   });
-  const root = typeof parsed.flags.root === "string" ? parsed.flags.root : process.cwd();
-  const json = parsed.flags.json === true;
-  const report = checkServeBindingLiteral(root);
-  if (json) {
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
-  } else {
-    process.stdout.write(
-      `serve-binding-literal-check: ${report.ok ? "PASS" : "FAIL"} — ${report.reason}\n` +
-        `  advisory (allowlisted, non-failing): ${report.advisory.length} occurrence(s)` +
-        (report.advisory.length > 0
-          ? "\n" + report.advisory.map((h) => `    ${h.file}:${h.line}`).join("\n")
-          : "") +
-        `\n  advisory (unquoted, non-failing): ${report.unquotedCount} occurrence(s)\n`,
-    );
-  }
-  return report.ok ? 0 : 1;
 }
 
 if (isDirectEntrySafe("serve-binding-literal-check")) process.exit(main(process.argv.slice(2)));

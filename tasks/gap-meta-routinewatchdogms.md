@@ -3,7 +3,7 @@ id: gap-meta-routinewatchdogms
 title: Caller-side watchdog abandonment must be recorded as
   stopped_mid_round=true (an abandoned round must not share the shape of a
   completed one)
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

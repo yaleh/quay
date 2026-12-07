@@ -1,7 +1,7 @@
 ---
 id: gap-goal-next-dispatch-three-state-reading
 title: goal next 每行携带 worker 控制面三态派发读数（running/halted/not-evaluated）
-status: ready
+status: done
 labels:
   - gap
   - goal-driver

@@ -29,7 +29,7 @@
 export const VERBS = ["start", "stop", "drain", "resume", "status", "restart", "log", "live"];
 
 // ⛔ 白名单必须与 kernel 的 DRIVER_KINDS 一致（suite 已按人 2026-09-07 裁定退役移除）。导出供
-// goal-driver.test.mjs 断言两者集合相等（gap-goal-driver-mechanical-ring AC6），并作为帮助文本
+// goal-driver 分片断言两者集合相等（gap-goal-driver-mechanical-ring AC6），并作为帮助文本
 // 的 kind 真源。⚠️ 它是 kernel 那张表的【已机械比对过的镜像】，⛔ 不是新的事实来源
 // （enum-surface-parity-check 的 authority `driver-kind` 指向 driver-runtime.ts:DRIVER_KINDS）。
 export const KINDS = ["promotion", "worker", "outer", "quality", "meta", "goal"];

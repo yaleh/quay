@@ -436,6 +436,81 @@ test("goal-store list/get/write round-trip through the CLI (invoke surface)", ()
   assert.equal(got.title, "p");
 });
 
+// ── tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline AC1 ────────────────────────────
+// The record's OWN acceptance deadline (`timeoutMs`) is the TOP rung of `resolveAcceptanceTimeout` —
+// the value `goal gate` honours BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the 60000ms default. Until this
+// write face existed it had no supported way in: `goal write --help` carried no flag, `batch`'s field
+// whitelist dropped it, and the only production path was hand-editing `goals/*.md` (bypassing the
+// store's validation and auto-commit). Each assertion below is falsifiable in a distinguishable way:
+// a DROPPED field reads `undefined` on the round-trip; a silently-IGNORED bad value exits 0 with the
+// file unchanged; and a coerced one (`--timeout-ms 1.5` ⇒ 1) would still satisfy "some number".
+test("AC1 — --timeout-ms lands on the record through the CLI, and every invalid value is REFUSED un-written", () => {
+  const { root } = gitRepo("timeout-ms");
+  const n = (cmd) => spawnSync(
+    "node",
+    ["--experimental-strip-types", new URL("../src/core/goal-store.ts", import.meta.url).pathname, "--root", root, ...cmd],
+    { encoding: "utf8" },
+  );
+  const ac = n([
+    "write", "AC-901", "--title", "deadline carrier", "--status", "draft", "--goal", "GOAL-001",
+    "--criterion", "true", "--origin", "test fixture", "--expect", EXPECT, "--timeout-ms", "180000",
+  ]);
+  assert.equal(ac.status, 0, `--timeout-ms must be accepted by the write CLI:\n${ac.stdout}${ac.stderr}`);
+  // (a) the value is READ BACK from the production carrier — `get` projects the stored frontmatter,
+  // so this distinguishes "accepted the flag" from "stored the deadline".
+  assert.equal(JSON.parse(n(["get", "AC-901"]).stdout).timeoutMs, 180000, "the deadline must round-trip through the store");
+
+  // Patch semantics: a write that does not mention the field must not clear it (`undefined` ≠ `0`).
+  const patched = n(["write", "AC-901", "--title", "deadline carrier (retitled)"]);
+  assert.equal(patched.status, 0, `an unrelated patch write must succeed:\n${patched.stdout}${patched.stderr}`);
+  assert.equal(JSON.parse(n(["get", "AC-901"]).stdout).timeoutMs, 180000, "an omitted --timeout-ms keeps the stored deadline");
+
+  // (b) invalid values: NON-ZERO exit AND the record byte-identical. Both halves matter — the second is
+  // what separates "refused" from "reported a warning and wrote something anyway".
+  const goalsDir = path.join(root, "goals");
+  const file = path.join(goalsDir, fs.readdirSync(goalsDir).find((f) => f.startsWith("AC-901-")));
+  const before = fs.readFileSync(file, "utf8");
+  for (const bad of ["0", "-1", "abc", "1.5"]) {
+    const r = n(["write", "AC-901", "--timeout-ms", bad]);
+    assert.notEqual(r.status, 0, `--timeout-ms ${bad} must be refused (got exit ${r.status}):\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /positive integer number of milliseconds/, `the refusal names the requirement: ${r.stderr}`);
+    assert.equal(fs.readFileSync(file, "utf8"), before, `--timeout-ms ${bad} must leave the record byte-identical`);
+  }
+});
+
+// AC1(c) — `goal batch` must CARRY the field. Before this, the batch mapping copied a fixed whitelist
+// of keys, so `{…, timeoutMs: 180000}` exited 0 and the deadline silently vanished — the failure shape
+// the AC names explicitly (hard rule 3b: "not honoured" and "honoured" must not look the same).
+test("AC1(c) — goal batch carries timeoutMs, and a non-number is REFUSED rather than dropped", () => {
+  const { root } = gitRepo("timeout-ms-batch");
+  const n = (cmd) => spawnSync(
+    "node",
+    ["--experimental-strip-types", new URL("../src/core/goal-store.ts", import.meta.url).pathname, "--root", root, ...cmd],
+    { encoding: "utf8" },
+  );
+  const batch = (records) => n(["batch", "--json", JSON.stringify(records)]);
+  const ok = batch([{
+    id: "AC-902", title: "batched deadline", status: "draft", goal: "GOAL-002",
+    criterion: "true", expect: EXPECT, origin: "test fixture", timeoutMs: 180000,
+  }]);
+  assert.equal(ok.status, 0, `a batch record carrying timeoutMs must be accepted:\n${ok.stdout}${ok.stderr}`);
+  assert.equal(JSON.parse(n(["get", "AC-902"]).stdout).timeoutMs, 180000, "the batched deadline must land on the record");
+
+  // A string ("180000") is not coerced and not dropped: it reaches `write()`'s validation, the batch
+  // fails as a whole, and NO record is left behind without its deadline.
+  const bad = batch([{
+    id: "AC-903", title: "batched bad deadline", status: "draft", goal: "GOAL-003",
+    criterion: "true", expect: EXPECT, origin: "test fixture", timeoutMs: "180000",
+  }]);
+  assert.notEqual(bad.status, 0, `a non-numeric timeoutMs must fail the batch (got exit ${bad.status}):\n${bad.stdout}${bad.stderr}`);
+  assert.match(bad.stderr, /timeoutMs must be a positive integer/, `the refusal names the field: ${bad.stderr}`);
+  const goalsDir = path.join(root, "goals");
+  assert.equal(
+    fs.readdirSync(goalsDir).some((f) => f.startsWith("AC-903-")), false,
+    "the rejected batch record must not be written (a partial write would leave a record with no deadline)",
+  );
+});
+
 // ── migration completeness (gap-goal-store-migrate-prose-phase-acs-to-records AC4) ───────────────
 // 保号无缺漏：AC143..AC155（当前阶段 GOAL-002）与 AC156..AC169（下一阶段 GOAL-003）共 27 个编号，
 // 每个在 <repo>/goals 下【恰有一个】记录文件。生产 goals 目录由测试文件位置派生（绝不靠 cwd），

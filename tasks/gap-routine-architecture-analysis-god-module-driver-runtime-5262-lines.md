@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines
 title: "architecture-analysis: plugin/scripts/driver-runtime.ts is 5262 lines /
   213 exports / 39 self-labelled concern banners with fanIn=517 (2nd highest in
   the flat plugin/scripts scope "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -194,3 +194,12 @@ node --test plugin/test/driver-runtime-s0*.test.mjs plugin/test/driver-runtime-s
 - `plugin/scripts/capability-catalog-declarations.json`
 - `packages/quay/scripts/build-plugin-dist.mjs`
 - `tasks/gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines.md`
+
+## Blocker
+
+**2026-12-06T22:42:38.130Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: built-in registry must be green on this tree
+- run_id：wk-prod-anchor
+- session_id：f0a0abd8-5353-4162-a798-40b7258893ee
+- **状态：已修复**（2026-12-07，真实成因与修法见 §5；enum-surface-parity 修后 15 pass / 0 fail）

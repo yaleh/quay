@@ -76,10 +76,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanKernelSurface as scanSurface } from "./fs-walk.ts";
-// parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
-// copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
-// `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+// The `--root` / `--json` / `--no-block` CLI (parse, render, exit code) is the shared template
+// `runCheckerCli` — this file no longer carries a copy of it (finding `literal-checker-main-pairs`).
+import { runCheckerCli } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 // lineOf / snippetOf now live once in source-text-lib.ts (semantic-dedup-scan `lineof-lineat`).
 import { lineOf, snippetOf } from "./source-text-lib.ts";
@@ -526,38 +525,44 @@ export function runCheck(root: string): SiblingCheckResult {
   return { ok: violations.length === 0, notEvaluated: false, surface, violations };
 }
 
+// The flag spec / root resolution / `--json` arm / verdict render / exit mapping now live ONCE in
+// gate-script-base.ts#runCheckerCli (routine `semantic-dedup-scan`, finding
+// `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`). What stays here is what is
+// this checker's own: its name, its help text, and how one violation reads.
 export function main(argv: string[]): number {
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(
-      `kernel-sibling-resolution-check.ts — KERNEL 域 naive sibling 解析检查器（GOAL-012 A 域）。
-usage: node --no-warnings --experimental-strip-types plugin/scripts/kernel-sibling-resolution-check.ts [--root <dir>] [--json] [--no-block]\n`,
-    );
-    return 0;
-  }
-  const root = path.resolve(flagValue(argv, "--root") ?? DEFAULT_ROOT);
-  const json = argv.includes("--json");
-  const noBlock = argv.includes("--no-block");
-  const res = runCheck(root);
-
-  if (json) {
-    process.stdout.write(
-      `${JSON.stringify({ status: res.notEvaluated ? "not-evaluated" : res.ok ? "pass" : "fail", ok: res.ok, surface: res.surface, violations: res.violations, total: res.violations.length })}\n`,
-    );
-  } else if (res.notEvaluated) {
-    process.stderr.write(`kernel-sibling-resolution-check: NOT-EVALUATED — no scannable surface under ${root}\n`);
-  } else if (res.ok) {
-    process.stdout.write(`kernel-sibling-resolution-check: PASS — ${res.surface.length} kernel file(s) scanned, 0 naive kernel resource resolution(s)\n`);
-  } else if (noBlock) {
-    process.stderr.write(`kernel-sibling-resolution-check: REPORT-ONLY (${res.violations.length} naive kernel resource resolution(s)) — not fail-closed\n`);
-    for (const v of res.violations) process.stderr.write(`  - [${v.form}] ${v.script} @ ${v.snippet}\n`);
-  } else {
-    process.stderr.write(`kernel-sibling-resolution-check: RED (${res.violations.length} naive kernel resource resolution(s))\n`);
-    for (const v of res.violations) process.stderr.write(`  - [${v.form}] ${v.script} @ ${v.snippet}\n`);
-  }
-
-  if (res.notEvaluated) return 3;
-  if (noBlock) return 0; // REPORT-ONLY 常驻路径：打印违规但永不红当前套件（instrument-decay-check --no-block 同手法）
-  return res.ok ? 0 : 1;
+  return runCheckerCli(argv, {
+    name: "kernel-sibling-resolution-check",
+    helpText: `kernel-sibling-resolution-check.ts — KERNEL 域 naive sibling 解析检查器（GOAL-012 A 域）。
+usage: node --no-warnings --experimental-strip-types plugin/scripts/kernel-sibling-resolution-check.ts [--root <dir>] [--json] [--no-block]
+`,
+    defaultRoot: DEFAULT_ROOT,
+    allowNoBlock: true,
+    run: (root) => {
+      const res = runCheck(root);
+      const noun = `${res.violations.length} naive kernel resource resolution(s)`;
+      return {
+        status: res.notEvaluated ? "not-evaluated" : res.ok ? "pass" : "fail",
+        json: {
+          status: res.notEvaluated ? "not-evaluated" : res.ok ? "pass" : "fail",
+          ok: res.ok,
+          surface: res.surface,
+          violations: res.violations,
+          total: res.violations.length,
+        },
+        text: ({ status, noBlock }) => {
+          if (status === "not-evaluated") return `kernel-sibling-resolution-check: NOT-EVALUATED — no scannable surface under ${root}`;
+          if (status === "pass") {
+            return `kernel-sibling-resolution-check: PASS — ${res.surface.length} kernel file(s) scanned, 0 naive kernel resource resolution(s)`;
+          }
+          // `--no-block` 常驻路径：打印违规但永不红当前套件（instrument-decay-check 同手法）。
+          const head = noBlock
+            ? `kernel-sibling-resolution-check: REPORT-ONLY (${noun}) — not fail-closed`
+            : `kernel-sibling-resolution-check: RED (${noun})`;
+          return [head, ...res.violations.map((v) => `  - [${v.form}] ${v.script} @ ${v.snippet}`)].join("\n");
+        },
+      };
+    },
+  });
 }
 
 // ⛔ argv1 必须留 undefined（让它读 process.argv[1]）：传本模块自身路径会使 basename 恒等于

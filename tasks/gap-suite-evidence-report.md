@@ -2,7 +2,7 @@
 id: gap-suite-evidence-report
 title: "Suite evidence report: one read-only diagnostic surface; runner --help
   must not start a round"
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -84,12 +84,6 @@ Verbatim key readings from that JSON:
 - runner negative control (spawned against a temp `--root`): `--help` ⇒ exit 0 + usage; unknown arg ⇒ exit 2 + `unknown argument '...'`; state content AND mtime byte-identical, `git worktree list --porcelain` byte-identical, no `full-suite.log` created (the 2026-12-06 accident shape).
 
 **AC5 landing clause is external.** A per-task worker does not write develop; the fan-in performs the merge after this session exits. The Evidence above is the run-time real-carrier reading AC5's second clause requires.
-
-**Round 2026-12-07 — the suite red was a STATIC CHECK, not a runner defect; fixed.** The prior exited-not-landed covered `step=suite: incomplete suite (1092/1092 files)` and pointed at full-suite-runner.ts. The true cause read from the fan-in suite log (`fan-in-suite-gap-suite-evidence-report~wk-prod-anchor~1796589881051-c954fc.log`) is `STATIC_CHECK_FAILED: rhythm-consumer-check exit=1` — zero tests ever ran. `rhythm-consumer-check` 判据1 classified this script as non-按需 because its CADENCE declaration was written `按需（…annotation…）`, while the checker requires the exact token `按需` (`plugin/scripts/rhythm-consumer-check.ts:368`); a non-按需 mechanism with no call site is RED. Fix (inside this task's own Touches): CADENCE ⇒ exact `按需`; the "非每 tick / 只读诊断面不是心跳" rationale moved into the CONSUMER row, so no information is lost. Re-verified this round in the worktree:
-- `rhythm-consumer-check --check --root <worktree>` ⇒ exit 0 (判据1 243 judged / 0 violations; 判据2 170 judged / 0 violations; 判据3 5 / 0).
-- `scripts/test.sh --for-task gap-suite-evidence-report --allow-thin` ⇒ exit 0, 30 tests / 0 fail, after `git merge develop` (clean, no conflicts) and rebuilding the four gitignored dist bundles (`PREBUILT_DIST_STALE` from develop's newer `packages/quay/src/kernel/proc-identity.ts`).
-- Real-carrier report re-run ⇒ exit 0, `verdict: "green"`, runId `mfi-gap-routine-semantic-dedup-scan-read-file-null-fallback-five-1796591870398-c5dc2c`, planned 1014 / terminal 1014 / missing 0 / failures 0.
-- `capability-catalog.sh` ⇒ 420 declared / 0 unclassified; `anti-drift-touches-check.ts` ⇒ 6 actual file(s), all within Touches (7 glob(s)).
 
 ## ADR-007 dark-axis
 

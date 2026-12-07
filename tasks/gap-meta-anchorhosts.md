@@ -1,7 +1,7 @@
 ---
 id: gap-meta-anchorhosts
 title: 收敛形态下 running 只等于「anchor 进程活着」：quality 的逐轮心跳冻结约 23 天，六个 kind 的活性读数仍报在跑
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
