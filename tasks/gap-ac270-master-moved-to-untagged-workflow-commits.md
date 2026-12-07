@@ -13,6 +13,7 @@ extra:
 goal_ac: AC-270
 depends_on:
   - gap-worktree-prebuild-dist-contract
+  - gap-build-stage-memory-scope-contract
 ---
 ## Finding
 
