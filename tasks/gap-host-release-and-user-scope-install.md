@@ -1,7 +1,7 @@
 ---
 id: gap-host-release-and-user-scope-install
 title: v0.32.0 release 发布到三宿主 user scope + 清理 project pin 与消费项目 MCP 表
-status: todo
+status: ready
 labels:
   - gap
 parent: null
