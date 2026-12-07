@@ -1,7 +1,7 @@
 ---
 id: gap-host-skill-mapping-three-hosts
 title: 12 个可移植技能补齐三宿主 Host mapping
-status: ready
+status: done
 labels:
   - gap
 parent: null
