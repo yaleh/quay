@@ -139,7 +139,7 @@
         "pluginsDir": "~/.gemini/config/plugins"
       },
       "skillBodyLimitBytes": 24000,
-      "skillBodyLimitWhy": "agy 1.5.22 loads only the first 24000 bytes of a skill body (measured; validator warning). init (36227 B) and execute (29234 B) exceed it.",
+      "skillBodyLimitWhy": "agy 1.5.22 loads only the first 24000 bytes of a skill body (measured; validator warning). init (36227 B) still exceeds it; execute was reduced below the limit by moving its iteration history to references/iteration-history.md.",
       "verify": {
         "cmd": "bash plugin/scripts/agy-stage1-selfcheck.sh",
         "exit": "0=pass / 1=fail / 3=not-evaluated"
