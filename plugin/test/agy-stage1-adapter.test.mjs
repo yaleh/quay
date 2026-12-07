@@ -58,22 +58,47 @@ function runNode(script, args, opts = {}) {
   });
 }
 
-/** A fake `agy` whose behaviour each test scripts. It records every invocation for assertions. */
-function fakeAgy(dir, { expand = true, authenticate = true, validatorExit = 0, mcpList = '', onSession = null } = {}) {
+/** A fake `agy` whose behaviour each test scripts. It records every invocation for assertions.
+ *  `installSkills` makes `plugin install` materialise the staged package into `$HOME` (the shape a
+ *  real agy install has), and makes `plugin list --json` report the plugin — the two readings the
+ *  self-check takes AFTER an install. `installedPluginSkills` scripts how many skill dirs the
+ *  manifest-materialising install writes (default: whatever the staged package carries). */
+function fakeAgy(dir, { expand = true, authenticate = true, validatorExit = 0, mcpList = '', onSession = null, installSkills = false } = {}) {
   const bin = path.join(dir, 'agy');
   const invocationLog = path.join(dir, 'invocations.log');
   fs.writeFileSync(
     bin,
     `#!/usr/bin/env node
 const fs = require('node:fs');
+const path = require('node:path');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(invocationLog)}, JSON.stringify(args) + "\\n");
 const has = (f) => args.includes(f);
 const value = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null; };
 if (has('--version')) { process.stdout.write('9.9.9\\n'); process.exit(0); }
 if (args[0] === 'plugin' && args[1] === 'validate') {
-  process.stdout.write(JSON.stringify({ dir: '.', components: { skills: 1, mcpServers: 1, agents: 0, hooks: 0, rules: 0, sidecars: 0 }, findings: ${validatorExit === 0 ? '[]' : '[{"severity":"error","file":"plugin.json","message":"scripted failure"}]'} }) + '\\n');
+  // Count the skill DIRECTORY entries of the validated target — a validator that always says the
+  // same number could not tell a complete package from a half-installed one.
+  const target = args.find((a) => a !== 'plugin' && a !== 'validate' && !a.startsWith('--'));
+  let skills = 1;
+  try { skills = fs.readdirSync(path.join(target, 'skills')).length; } catch { skills = 1; }
+  process.stdout.write(JSON.stringify({ dir: '.', components: { skills, mcpServers: 1, agents: 0, hooks: 0, rules: 0, sidecars: 0 }, findings: ${validatorExit === 0 ? '[]' : '[{"severity":"error","file":"plugin.json","message":"scripted failure"}]'} }) + '\\n');
   process.exit(${validatorExit});
+}
+if (args[0] === 'plugin' && args[1] === 'install') {
+  if (${installSkills}) {
+    const dest = path.join(process.env.HOME, '.gemini', 'config', 'plugins', 'quay');
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(dest, { recursive: true });
+    fs.cpSync(args[2], dest, { recursive: true });
+    process.stdout.write('  [ok]    quay\\n          ✔ skills      : installed\\n          ✔ mcpServers  : 1 installed (quay)\\n');
+  }
+  process.exit(0);
+}
+if (args[0] === 'plugin' && args[1] === 'list') {
+  process.stdout.write(${installSkills} ? 'Installed plugins:\\n- quay (enabled, 0.0.0)\\n' : 'No plugins installed.\\n');
+  if (has('--json')) process.stdout.write(JSON.stringify(${installSkills} ? [{ name: 'quay', enabled: true, skills: [], mcpServers: ['quay'] }] : []) + '\\n');
+  process.exit(0);
 }
 if (args[0] === 'plugin') process.exit(0);
 if (args[0] === 'mcp' && args[1] === 'list') { process.stdout.write(${JSON.stringify(mcpList)} + '\\n'); process.exit(0); }
@@ -395,8 +420,16 @@ test('C5 a missing client is not-evaluated (exit 3)', () => {
 // D. agy-stage1-selfcheck — fail-closed edges (AC3)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A minimal repo-shaped fixture carrying the self-check + its sourced helper (+ the anchor lib). */
-function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true } = {}) {
+/** The DECLARED portable set, read from the real plugin/hosts.json — the same declaration the
+ *  self-check and the installer read. A fixture that hard-coded a different list would test a
+ *  shape the product does not ship. */
+const DECLARED_PORTABLE = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hosts.json'), 'utf8'))
+  .portableSkills.map((s) => s.name);
+
+/** A minimal repo-shaped fixture carrying the self-check + its sourced helper (+ the anchor lib).
+ *  It ships the FULL declared portable set: the self-check's static arm judges every declared
+ *  skill, so a one-skill fixture would fail for the wrong reason. */
+function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true, declared = DECLARED_PORTABLE } = {}) {
   const root = tmp('agy-selfcheck-');
   const scripts = path.join(root, 'plugin', 'scripts');
   fs.mkdirSync(scripts, { recursive: true });
@@ -405,6 +438,11 @@ function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true } = {}) 
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(scripts, f));
   }
   fs.chmodSync(path.join(scripts, 'agy-stage1-selfcheck.sh'), 0o755);
+  // The declaration — copied shape-identically (the checker reads it, not this fixture's intent).
+  fs.writeFileSync(
+    path.join(root, 'plugin', 'hosts.json'),
+    JSON.stringify({ portableSkills: declared.map((name) => ({ name })), hostOnlySkills: {} }, null, 2),
+  );
   fs.mkdirSync(path.join(root, 'plugin', 'agy', 'skills'), { recursive: true });
   fs.writeFileSync(path.join(root, 'plugin', 'agy', 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));
   if (withMcpConfig) {
@@ -413,13 +451,15 @@ function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true } = {}) 
       JSON.stringify({ mcpServers: { quay: { command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] } } }),
     );
   }
-  fs.mkdirSync(path.join(root, 'plugin', 'skills', 'quay-task-operator'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'plugin', 'skills', 'quay-task-operator', 'SKILL.md'), '---\nname: quay-task-operator\n---\n\nbody\n');
-  const packaged = path.join(root, 'plugin', 'agy', 'skills', 'quay-task-operator');
-  if (skillAsSymlink) fs.symlinkSync('../../skills/quay-task-operator', packaged);
-  else {
-    fs.mkdirSync(packaged, { recursive: true });
-    fs.writeFileSync(path.join(packaged, 'SKILL.md'), '---\nname: quay-task-operator\n---\n\nbody\n');
+  for (const name of declared) {
+    fs.mkdirSync(path.join(root, 'plugin', 'skills', name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'plugin', 'skills', name, 'SKILL.md'), `---\nname: ${name}\n---\n\nbody\n`);
+    const packaged = path.join(root, 'plugin', 'agy', 'skills', name);
+    if (skillAsSymlink) fs.symlinkSync(`../../skills/${name}`, packaged);
+    else {
+      fs.mkdirSync(packaged, { recursive: true });
+      fs.writeFileSync(path.join(packaged, 'SKILL.md'), `---\nname: ${name}\n---\n\nbody\n`);
+    }
   }
   fs.mkdirSync(path.join(root, 'packages', 'quay', 'src'), { recursive: true });
   fs.mkdirSync(path.join(root, 'packages', 'quay-native', 'src'), { recursive: true });
@@ -474,4 +514,187 @@ test('D4 a session in which agy never connects fails the self-check (no fabricat
   });
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /left no tool schemas/);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// E. gap-agy-package-portable-skills-and-install — the package carries the DECLARED set, the
+//    installer is repeatable and three-valued, and the artifact really ships both surfaces.
+//    (AC1/AC2/AC3/AC4/AC5.)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const installerScript = path.join(pluginDir, 'scripts', 'agy-plugin-install.sh');
+const parityScript = path.join(pluginDir, 'scripts', 'host-parity-check.ts');
+
+test('E1 the agy package carries EXACTLY the declared portable set, each a symlink into plugin/skills', () => {
+  const delivered = fs.readdirSync(path.join(agyPackage, 'skills')).sort();
+  assert.deepEqual(delivered, [...DECLARED_PORTABLE].sort(), 'the package must carry every declared skill and nothing else');
+  for (const name of DECLARED_PORTABLE) {
+    const link = path.join(agyPackage, 'skills', name);
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), `${name} must be a symlink (one policy, no copy)`);
+    assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(pluginDir, 'skills', name)), `${name} must resolve to the canonical skill`);
+  }
+});
+
+test('E2 host-parity-check reports agy.skillsDelivered green with the declared count', () => {
+  const r = runNode(parityScript, ['--json'], { timeoutMs: 120_000 });
+  const report = JSON.parse(r.stdout);
+  const check = report.checks.find((c) => c.name === 'agy.skillsDelivered');
+  assert.ok(check, 'agy.skillsDelivered must be part of the enumeration');
+  assert.equal(check.state, 'passed', check.detail);
+  assert.ok(check.detail.includes(`${DECLARED_PORTABLE.length}/${DECLARED_PORTABLE.length}`), check.detail);
+});
+
+test('E3 agy plugin validate --strict passes with skills=12 and mcpServers=1 (live CLI; skipped when agy is absent)', (t) => {
+  const version = spawnSync('agy', ['--version'], { encoding: 'utf8', timeout: 30_000 });
+  if (version.status !== 0 || !String(version.stdout || '').trim()) {
+    t.skip('agy is not installed on this machine — the validator reading cannot be taken here');
+    return;
+  }
+  const r = spawnSync('agy', ['plugin', 'validate', '--strict', '--json', agyPackage], { encoding: 'utf8', timeout: 180_000 });
+  assert.equal(r.status, 0, `strict validation must exit 0:\n${r.stdout}\n${r.stderr}`);
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.components.skills, DECLARED_PORTABLE.length, 'the validator must see every declared skill');
+  assert.equal(report.components.mcpServers, 1);
+});
+
+test('E4 the installer --dry-run lists the whole declared set + the MCP step, and writes nothing', () => {
+  const home = tmp('agy-install-dry-');
+  const fake = fakeAgy(tmp('agy-fake-'));
+  const r = spawnSync('bash', [installerScript, '--dry-run', '--agy', fake.bin], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 0, `dry-run must exit 0 on a complete package:\n${r.stdout}\n${r.stderr}`);
+  for (const name of DECLARED_PORTABLE) {
+    assert.ok(r.stdout.includes(name), `the dry-run plan must list ${name}:\n${r.stdout}`);
+  }
+  assert.match(r.stdout, /agy plugin install/, 'the plan must name the install step');
+  assert.match(r.stdout, /agy mcp add/, 'the plan must name the MCP registration step');
+  // NOTHING written: the plugin dir and the user-level MCP config are both absent in the temp HOME.
+  assert.equal(fs.existsSync(path.join(home, '.gemini', 'config', 'plugins', 'quay')), false, 'dry-run must not install');
+  assert.equal(fs.existsSync(path.join(home, '.gemini', 'config', 'mcp_config.json')), false, 'dry-run must not register MCP');
+  // And the client was never asked to install (positional: the recorded argv, not the prose).
+  const invocations = fs.readFileSync(fake.invocationLog, 'utf8');
+  assert.ok(!/"install"/.test(invocations), `dry-run must not call agy plugin install:\n${invocations}`);
+});
+
+test('E5 the installer --verify is non-zero when the package is not installed', () => {
+  const home = tmp('agy-install-verify-');
+  const fake = fakeAgy(tmp('agy-fake-'));
+  const r = spawnSync('bash', [installerScript, '--verify', '--agy', fake.bin], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 1, `a missing installed package must fail (exit 1), got ${r.status}:\n${r.stdout}`);
+  assert.match(r.stdout, /installed package absent/);
+});
+
+test('E6 the installer --verify names a declared skill that the installed package is missing', () => {
+  const home = tmp('agy-install-partial-');
+  const installed = path.join(home, '.gemini', 'config', 'plugins', 'quay');
+  fs.mkdirSync(path.join(installed, 'skills'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));
+  fs.writeFileSync(path.join(installed, 'mcp_config.json'), JSON.stringify({ mcpServers: { quay: { command: 'node', args: [path.join(home, '.local', 'share', 'quay', 'quay.js'), 'mcp'] } } }));
+  const missing = DECLARED_PORTABLE[DECLARED_PORTABLE.length - 1];
+  for (const name of DECLARED_PORTABLE.filter((n) => n !== missing)) {
+    fs.mkdirSync(path.join(installed, 'skills', name), { recursive: true });
+    fs.writeFileSync(path.join(installed, 'skills', name, 'SKILL.md'), `---\nname: ${name}\n---\n\nbody\n`);
+  }
+  const fake = fakeAgy(tmp('agy-fake-'), { mcpList: 'NAME  TYPE   STATUS   COMMAND/URL\nquay  stdio  enabled  node x mcp' });
+  const r = spawnSync('bash', [installerScript, '--verify', '--agy', fake.bin], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 1, `a missing declared skill must fail (exit 1), got ${r.status}:\n${r.stdout}`);
+  assert.ok(r.stdout.includes(missing), `the failure must name ${missing}:\n${r.stdout}`);
+});
+
+test('E7 the self-check reports the declared skill count and the MCP connection after a real install', () => {
+  // A fake client that MATERIALISES the install (like agy) and writes its own tool-schema record for
+  // both the user-level and the plugin-level server. This proves the self-check's READINGS work; the
+  // real-client run is `bash plugin/scripts/agy-stage1-selfcheck.sh` (a fixture can never stand in
+  // for that reading — hard rule 4 推论三).
+  const fake = fakeAgy(tmp('agy-fake-'), {
+    installSkills: true,
+    onSession: () => `
+  const root = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'mcp');
+  for (const d of ['quay', 'quay_quay']) {
+    fs.mkdirSync(path.join(root, d), { recursive: true });
+    fs.writeFileSync(path.join(root, d, 'task_list.json'), '{}');
+  }
+`,
+  });
+  const home = tmp('agy-home-');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  const r = spawnSync('bash', [selfcheck], {
+    encoding: 'utf8',
+    timeout: 180_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 0, `the self-check must pass on a complete install:\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, new RegExp(`carries ${DECLARED_PORTABLE.length}/${DECLARED_PORTABLE.length} declared skills`));
+  assert.match(r.stdout, /connected to the user-level 'quay' server/);
+  assert.match(r.stdout, /RESULT: PASS/);
+});
+
+test('E8 the published artifact is asserted to carry the agy package and hosts.json (AC4)', async () => {
+  // (a) the shipped-set rules — the ONE definition of what the publish step excludes — admit both
+  // surfaces (this is the same matcher the assembly, the release gate and shipped-set.test use).
+  const { isExcluded, parseRules, RULES_FILE_REL } = await import(path.join(pluginDir, 'scripts', 'shipped-set-rules.ts'));
+  const rules = parseRules(fs.readFileSync(path.join(repoRoot, RULES_FILE_REL), 'utf8'));
+  assert.ok(rules.length > 0, 'the rule file must yield rules (an empty set would make this vacuous)');
+  for (const rel of ['agy/plugin.json', 'agy/mcp_config.json', 'agy/skills/init/SKILL.md', 'hosts.json']) {
+    assert.equal(isExcluded(rel, false, rules), false, `${rel} must reach the artifact (the agy package + its declaration ship)`);
+  }
+  // (b) the assembly step ASSERTS it — a positional (code-position) reading of the publisher, so a
+  // comment that merely describes the guard cannot satisfy this test.
+  const { codeOnlyText } = await import(path.join(pluginDir, 'scripts', 'source-text-lib.ts'));
+  const publishCode = codeOnlyText(fs.readFileSync(path.join(pluginDir, 'scripts', 'publish-dist-branch.sh'), 'utf8'));
+  assert.ok(publishCode.includes('agy/plugin.json'), 'the publisher must assert the artifact carries agy/plugin.json');
+  assert.ok(publishCode.includes('hosts.json'), 'the publisher must assert the artifact carries hosts.json');
+  assert.ok(publishCode.includes('--install-agy'), 'the publisher must expose the artifact-install entry');
+});
+
+test('E9 an UNAUTHENTICATED client is reported as NOT-EVALUATED, not as a package failure (exit 3)', () => {
+  // AC5's other half: a live reading the client cannot produce is missing evidence, never a verdict
+  // about the package. Everything before the session passes here; the session itself is unauth.
+  const fake = fakeAgy(tmp('agy-fake-'), { installSkills: true, authenticate: false });
+  const home = tmp('agy-home-');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  const r = spawnSync('bash', [selfcheck], {
+    encoding: 'utf8',
+    timeout: 180_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 3, `an unauthenticated client must be NOT-EVALUATED (exit 3), got ${r.status}:\n${r.stdout}`);
+  assert.match(r.stdout, /not authenticated/);
+  assert.match(r.stdout, /RESULT: NOT-EVALUATED/);
+  assert.doesNotMatch(r.stdout, /left no tool schemas/, 'an auth failure must not be reported as a broken package');
+});
+
+test('E10 --uninstall leaves a PRE-EXISTING user-level MCP registration alone; --unregister removes it', () => {
+  // Measured on this machine 2026-12-07: an --uninstall that also ran `agy mcp remove` deleted a
+  // registration the operator had made BEFORE the plugin install. A teardown must not remove state
+  // it never created; the removal is an explicit opt-in.
+  const home = tmp('agy-uninstall-home-');
+  const fake = fakeAgy(tmp('agy-fake-'));
+  const runUninstall = (extra) => {
+    fs.writeFileSync(fake.invocationLog, '');
+    const r = spawnSync('bash', [installerScript, '--uninstall', '--agy', fake.bin, ...extra], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+    });
+    assert.equal(r.status, 0, `--uninstall must exit 0:\n${r.stdout}`);
+    return fs.readFileSync(fake.invocationLog, 'utf8');
+  };
+  const plain = runUninstall([]);
+  assert.ok(!/"remove"/.test(plain), `--uninstall alone must not call agy mcp remove:\n${plain}`);
+  const explicit = runUninstall(['--unregister']);
+  assert.match(explicit, /\["mcp","remove","quay"\]/, `--uninstall --unregister must remove the registration:\n${explicit}`);
 });

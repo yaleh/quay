@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+# agy-plugin-install.sh — the REPEATABLE install / verify entry for quay's agy plugin package
+# (tasks/gap-agy-package-portable-skills-and-install, AC3/AC4).
+#
+# WHY THIS EXISTS: `plugin/agy/skills/` used to carry ONE skill (quay-task-operator) while the
+# declaration (plugin/hosts.json portableSkills) names TWELVE, and `agy plugin list` on this host was
+# empty — so an agy session in another project had the quay MCP server and NO quay skill. The package
+# is now complete, and this script is the ONE repeatable way to install it and to MEASURE what
+# landed. The readings it prints are the host's own (`agy plugin validate`, `agy plugin list`,
+# `agy mcp list`, and the installed directory tree), never this script's intentions.
+#
+# WHAT IT DOES (default mode = install):
+#   1. validates the SOURCE package with `agy plugin validate --strict` (strict: a warning fails);
+#   2. STAGES a copy with every skill symlink DEREFERENCED (`cp -RL`) — measured on agy 1.5.22/1.5.25:
+#      `agy plugin install` refuses a symlink escaping the plugin root — and expands the tracked
+#      `~/.local/share/quay/` MCP path in the INSTALLED copy only (agy does not expand `~` in args;
+#      the tracked file must stay machine-portable);
+#   3. `agy plugin install <stage>`, then checks the install report NAMES the MCP server — the
+#      installer (unlike the validator) reads mcp_config.json as STRICT JSON and silently drops a
+#      commented declaration while still exiting 0;
+#   4. idempotently registers the USER-level MCP server (`agy mcp list` first, then `agy mcp add`).
+#      Measured: a user-level server is spawned with the SESSION cwd (what Core's findConfig needs),
+#      a plugin-level one with the installed plugin directory;
+#   5. judges the result (the same readings `--verify` takes) and prints them.
+#
+# MODES
+#   --dry-run   print the declared skill set, the per-skill package check and every command that
+#               would run — and WRITE NOTHING (no staging dir, no install, no `agy mcp add`).
+#   --verify    judge an EXISTING install: the installed package carries every declared skill, the
+#               installed MCP declaration names the server, `agy mcp list` carries the user-level
+#               registration, and the validator's own tally agrees with the declaration. Missing
+#               package or missing skill ⇒ non-zero.
+#
+# THREE-VALUED, NEVER BOOLEAN (hard rule 3b): a reading that could not be taken (agy missing, the
+# declaration unreadable, no stable dist for the user-level registration) is NOT-EVALUATED (exit 3),
+# never folded into a pass. Exit 0 = every check passed · 1 = a reading disagrees · 2 = usage ·
+# 3 = not evaluated.
+#
+# Usage: bash plugin/scripts/agy-plugin-install.sh [--package <dir>] [--hosts <file>]
+#        [--dist-root <dir>] [--agy <path>] [--dry-run] [--verify] [--no-register]
+#        [--uninstall] [--unregister] [--timeout <seconds>]
+#   --package <dir>     the package to install/judge (default: this repo's plugin/agy). For a
+#                       release artifact pass <artifact>/agy.
+#   --hosts <file>      the declaration to read the skill set from (default: the package's SIBLING
+#                       hosts.json — plugin/hosts.json in the repo, <artifact>/hosts.json on the
+#                       artifact, since the artifact root IS the plugin tree)
+#   --dist-root <dir>   refresh the stable dist (~/.local/share/quay/) from THIS tree before the
+#                       user-level registration (the publish flow passes the assembled artifact, so
+#                       an install never ships the dev checkout's possibly-stale dist)
+#   --agy <path>        the agy binary (default: `agy` on PATH)
+#   --no-register       skip the user-level `agy mcp add` step (the plugin-level server stays)
+#   --uninstall         uninstall the plugin and exit (no install, no verify). The user-level MCP
+#                       registration is LEFT ALONE: it may pre-date the install, so removing it by
+#                       default would delete state this tool never created.
+#   --unregister        remove the user-level MCP registration (only meaningful with --uninstall)
+#   --timeout <secs>    per agy command (default: 180)
+
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+  _gap_help_lib="$(dirname "${BASH_SOURCE[0]}")/gate-script-lib.sh"
+  if [ -f "$_gap_help_lib" ]; then . "$_gap_help_lib"; tool_help "$0"; else echo "用法: bash $(basename "$0") [参数…]"; fi
+  exit 0
+fi
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
+PACKAGE="${REPO_ROOT}/plugin/agy"
+HOSTS_FILE=""
+DIST_ROOT=""
+AGY="${AGY_BIN:-agy}"
+MODE="install"
+DO_REGISTER=1
+DO_UNINSTALL=0
+DO_UNREGISTER=0
+TIMEOUT_SEC=180
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --package) PACKAGE="$2"; shift 2 ;;
+    --hosts) HOSTS_FILE="$2"; shift 2 ;;
+    --dist-root) DIST_ROOT="$2"; shift 2 ;;
+    --agy) AGY="$2"; shift 2 ;;
+    --dry-run) MODE="dry-run"; shift ;;
+    --verify) MODE="verify"; shift ;;
+    --no-register) DO_REGISTER=0; shift ;;
+    --uninstall) DO_UNINSTALL=1; shift ;;
+    --unregister) DO_UNREGISTER=1; shift ;;
+    --timeout) TIMEOUT_SEC="$2"; shift 2 ;;
+    *) echo "agy-plugin-install: unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+PLUGIN_NAME="quay"
+STABLE_DIST="${HOME}/.local/share/quay/quay.js"
+INSTALLED_DIR="${HOME}/.gemini/config/plugins/${PLUGIN_NAME}"
+AGY_CMD="$(command -v "$AGY" 2>/dev/null || true)"
+
+FAILURES=()
+NOT_EVALUATED=()
+pass() { printf 'PASS: %s\n' "$*"; }
+fail() { printf 'FAIL: %s\n' "$*"; FAILURES+=("$*"); }
+skip() { printf 'SKIP: %s\n' "$*"; NOT_EVALUATED+=("$*"); }
+note() { printf 'note: %s\n' "$*"; }
+
+# ── the declared portable set (plugin/hosts.json is the ONE declaration; this consumes it) ───────
+# Pure bash/sed/grep on purpose: an embedded node/jq call would put this whole file on the shell
+# census's embedded-interpreter axis for one array read, and the declaration's shape is fixed by
+# name (portableSkills entries are `{ "name": … }` / `{ "name": …, "packageName": … }`).
+if [ -z "$HOSTS_FILE" ]; then
+  HOSTS_FILE="$(dirname "$PACKAGE")/hosts.json"
+fi
+PORTABLE_NAMES=()
+if [ ! -s "$HOSTS_FILE" ]; then
+  skip "no declaration at ${HOSTS_FILE} — the portable skill set cannot be read, so nothing here is judged"
+else
+  while IFS= read -r _name; do
+    [ -n "$_name" ] && PORTABLE_NAMES+=("$_name")
+  done < <(sed -n '/"portableSkills"[[:space:]]*:/,/"hostOnlySkills"[[:space:]]*:/p' "$HOSTS_FILE" 2>/dev/null \
+             | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]\+"' 2>/dev/null \
+             | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
+  if [ "${#PORTABLE_NAMES[@]}" -eq 0 ]; then
+    skip "${HOSTS_FILE}: portableSkills parsed to ZERO entries — an empty declaration is not a green one (nothing would be checked)"
+  else
+    note "declared portable skills (${#PORTABLE_NAMES[@]}): ${PORTABLE_NAMES[*]}"
+  fi
+fi
+DECLARED="${#PORTABLE_NAMES[@]}"
+
+# ── the package's own shape: every declared skill present, resolved, with a SKILL.md ─────────────
+# Positional: the ENTRY must exist under the package's skills/ dir. A symlink is fine (the policy is
+# shared, not copied); the install step dereferences it. A package missing a declared skill is a
+# FAILURE, never a skip — the declaration and the package disagree.
+# `tracked=1` also judges PORTABILITY of mcp_config.json: the TRACKED declaration must not pin one
+# machine's $HOME, while the INSTALLED copy is per-machine BY DESIGN (the `~` there is expanded on
+# purpose — see the staging step).
+judge_package() {
+  local dir="$1" label="$2" tracked="${3:-0}" name entry missing=0
+  if [ ! -s "${dir}/plugin.json" ]; then
+    fail "${label}: ${dir}/plugin.json missing or empty (the package is not installable)"
+    return
+  fi
+  if [ -s "${dir}/mcp_config.json" ]; then
+    if grep -Eq '"quay"[[:space:]]*:' "${dir}/mcp_config.json"; then
+      pass "${label}: mcp_config.json declares the quay server"
+    else
+      fail "${label}: mcp_config.json declares no quay server"
+    fi
+    if [ "$tracked" -eq 1 ] && grep -Eq '"(/home|/Users|/data|/tmp)/' "${dir}/mcp_config.json"; then
+      fail "${label}: mcp_config.json pins a machine-absolute path — the tracked declaration must stay portable"
+    fi
+  else
+    fail "${label}: mcp_config.json missing or empty"
+  fi
+  for name in "${PORTABLE_NAMES[@]}"; do
+    entry="${dir}/skills/${name}"
+    if [ -f "${entry}/SKILL.md" ]; then continue; fi
+    fail "${label}: skill '${name}' is declared in hosts.json but absent from ${dir}/skills/ (no SKILL.md)"
+    missing=$((missing + 1))
+  done
+  if [ "$missing" -eq 0 ] && [ "$DECLARED" -gt 0 ]; then
+    pass "${label}: carries ${DECLARED}/${DECLARED} declared portable skills"
+  fi
+}
+
+# ── the installed state (shared by install mode and --verify) ───────────────────────────────────
+judge_install() {
+  if [ ! -d "$INSTALLED_DIR" ]; then
+    fail "installed package absent: ${INSTALLED_DIR} (agy plugin install has not run here)"
+    return 1
+  fi
+  pass "installed package present: ${INSTALLED_DIR}"
+  judge_package "$INSTALLED_DIR" "installed"
+  if [ -n "$AGY_CMD" ]; then
+    local validate_json validate_skills validate_mcp
+    validate_json="$("$AGY" plugin validate --strict --json "$INSTALLED_DIR" 2>/dev/null)"
+    if [ $? -eq 0 ]; then
+      pass "agy plugin validate --strict on the INSTALLED package exited 0"
+    else
+      fail "agy plugin validate --strict on the installed package failed"
+    fi
+    validate_skills="$(printf '%s' "$validate_json" | grep -o '"skills"[[:space:]]*:[[:space:]]*[0-9]*' | head -1 | grep -o '[0-9]*$')"
+    validate_mcp="$(printf '%s' "$validate_json" | grep -o '"mcpServers"[[:space:]]*:[[:space:]]*[0-9]*' | head -1 | grep -o '[0-9]*$')"
+    if [ "${validate_skills:-0}" -eq "$DECLARED" ] && [ "$DECLARED" -gt 0 ]; then
+      pass "the validator's own tally on the installed package: skills=${validate_skills} == declared ${DECLARED}"
+    else
+      fail "the installed package's validator tally is skills=${validate_skills:-unreadable}, declared ${DECLARED}"
+    fi
+    if [ "${validate_mcp:-0}" -ge 1 ]; then
+      pass "the installed package carries ${validate_mcp} MCP server(s)"
+    else
+      fail "the installed package carries no MCP server (mcpServers=${validate_mcp:-unreadable})"
+    fi
+    if "$AGY" plugin list --json 2>/dev/null | grep -Eq '"name"[[:space:]]*:[[:space:]]*"'${PLUGIN_NAME}'"'; then
+      pass "agy plugin list reports the '${PLUGIN_NAME}' plugin (the loader sees it, not just the disk)"
+    else
+      fail "agy plugin list does not report '${PLUGIN_NAME}' — an installed directory the loader ignores is not an install"
+    fi
+    if [ "$DO_REGISTER" -eq 1 ]; then
+      if "$AGY" mcp list 2>/dev/null | grep -Eq "^${PLUGIN_NAME}[[:space:]]"; then
+        pass "user-level MCP server '${PLUGIN_NAME}' is registered (spawned with the SESSION cwd)"
+      else
+        fail "user-level MCP server '${PLUGIN_NAME}' is not registered (agy mcp list has no ${PLUGIN_NAME} row)"
+      fi
+    else
+      skip "--no-register: the user-level MCP registration was not judged"
+    fi
+  else
+    skip "agy not found at '${AGY}' — the validator/plugin-list/mcp-list readings could not be taken"
+  fi
+  return 0
+}
+
+# ── --uninstall: teardown, nothing else ─────────────────────────────────────────────────────────
+# ⚠️ The user-level MCP registration is NOT removed by default. It may PRE-EXIST the plugin install
+# (measured on this machine 2026-12-07: an `--uninstall` that also ran `agy mcp remove` deleted a
+# registration the operator had made before, and `agy mcp list` went from one `quay` row to none —
+# a teardown silently removing state it never created). `--unregister` is the explicit opt-in.
+if [ "$DO_UNINSTALL" -eq 1 ]; then
+  if [ -z "$AGY_CMD" ]; then
+    skip "agy not found at '${AGY}' — cannot uninstall"
+    printf '=== RESULT: NOT-EVALUATED ===\n'
+    exit 3
+  fi
+  if "$AGY" plugin uninstall "$PLUGIN_NAME" >/dev/null 2>&1; then
+    pass "uninstalled the '${PLUGIN_NAME}' plugin"
+  else
+    note "agy plugin uninstall ${PLUGIN_NAME} reported nothing to remove"
+  fi
+  if [ "$DO_UNREGISTER" -eq 1 ]; then
+    "$AGY" mcp remove "$PLUGIN_NAME" >/dev/null 2>&1 || true
+    note "removed the user-level '${PLUGIN_NAME}' MCP registration (--unregister)"
+  else
+    note "left the user-level MCP registration alone (it may pre-exist; pass --unregister to remove it)"
+  fi
+  printf '=== RESULT: PASS (teardown) ===\n'
+  exit 0
+fi
+
+# ── --dry-run: the plan, and WRITE NOTHING ──────────────────────────────────────────────────────
+if [ "$MODE" = "dry-run" ]; then
+  echo "=== agy-plugin-install --dry-run (package: ${PACKAGE}) ==="
+  judge_package "$PACKAGE" "source" 1
+  echo "--- steps that WOULD run (nothing below is executed in --dry-run) ---"
+  echo "  1. agy plugin validate --strict --json ${PACKAGE}"
+  echo "  2. stage: cp -RL ${PACKAGE}/. <tmp>/ ; expand ~/.local/share/quay/ -> ${HOME}/.local/share/quay/ in the STAGED mcp_config.json only"
+  echo "  3. agy plugin install <tmp>"
+  if [ "$DO_REGISTER" -eq 1 ]; then
+    echo "  4. register the user-level server: read 'agy mcp list', then 'agy mcp add ${PLUGIN_NAME} node ${STABLE_DIST} mcp' only if absent"
+  else
+    echo "  4. (--no-register) the user-level registration is SKIPPED"
+  fi
+  if [ -n "$DIST_ROOT" ]; then echo "  dist: refresh the stable dist from ${DIST_ROOT} (bash plugin/scripts/codex-mcp-sync.sh --install-only --dist-root ${DIST_ROOT})"; fi
+  echo "  writes: ${INSTALLED_DIR} (plugin) and ${HOME}/.gemini/config/mcp_config.json (user-level server) — NONE in --dry-run"
+  if [ -n "$AGY_CMD" ]; then
+    note "installed now: $("$AGY" plugin list 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' | head -c 200)"
+    note "user-level MCP now: $("$AGY" mcp list 2>/dev/null | tail -n +2 | tr '\n' ' ' | sed 's/  */ /g' | head -c 200)"
+  else
+    note "agy not found at '${AGY}' — the CURRENT state is unread; the plan above is derived from the package + declaration only"
+  fi
+  # --dry-run judges ONLY the package-vs-declaration agreement (it installs nothing, so there is no
+  # installed state to read). The reads above are pure reads; no staging dir, install, or mcp add ran.
+  if [ "${#FAILURES[@]}" -gt 0 ]; then
+    for f in "${FAILURES[@]}"; do printf 'FAILED: %s\n' "$f"; done
+    printf '=== RESULT: FAIL (the package does not match the declaration) ===\n'
+    exit 1
+  fi
+  if [ "${#NOT_EVALUATED[@]}" -gt 0 ]; then
+    for s in "${NOT_EVALUATED[@]}"; do printf 'NOT-EVALUATED: %s\n' "$s"; done
+    printf '=== RESULT: NOT-EVALUATED (the declaration or client could not be read) ===\n'
+    exit 3
+  fi
+  printf '=== RESULT: PASS (dry-run: %d declared skills would be installed; nothing written) ===\n' "$DECLARED"
+  exit 0
+fi
+
+# ── install (default) ───────────────────────────────────────────────────────────────────────────
+STAGE_DIR=""
+cleanup() { if [ -n "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR" || true; fi; }
+trap cleanup EXIT
+
+if [ "$MODE" = "install" ]; then
+  echo "=== agy-plugin-install (package: ${PACKAGE}) ==="
+  if [ -z "$AGY_CMD" ]; then
+    skip "agy not found at '${AGY}' — cannot install"
+    printf '=== RESULT: NOT-EVALUATED (agy missing) ===\n'
+    exit 3
+  fi
+  judge_package "$PACKAGE" "source" 1
+  # A source package that is missing a declared skill must not be installed at all: the install
+  # would "succeed" and the missing skill would only surface when a session tried to use it.
+  if [ "${#FAILURES[@]}" -gt 0 ]; then
+    printf '=== RESULT: FAIL (the source package does not match the declaration; nothing installed) ===\n'
+    exit 1
+  fi
+  VALIDATE_JSON="$("$AGY" plugin validate --strict --json "$PACKAGE" 2>/dev/null)"
+  if [ $? -eq 0 ]; then
+    pass "agy plugin validate --strict on the source package exited 0"
+  else
+    fail "agy plugin validate --strict on the source package failed: $(printf '%s' "$VALIDATE_JSON" | tr '\n' ' ' | head -c 300)"
+  fi
+
+  if [ -n "$DIST_ROOT" ]; then
+    if bash "${SCRIPT_DIR}/codex-mcp-sync.sh" --install-only --dist-root "$DIST_ROOT" >/dev/null 2>&1; then
+      pass "refreshed the stable dist from ${DIST_ROOT} (agy-plugin-install never ships the dev checkout's dist when --dist-root is given)"
+    else
+      skip "could not refresh the stable dist from ${DIST_ROOT} — the user-level registration may spawn an older dist"
+    fi
+  fi
+
+  STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agy-plugin-stage-XXXXXX")"
+  if cp -RL "${PACKAGE}/." "${STAGE_DIR}/" 2>/dev/null; then
+    pass "staged with every skill symlink DEREFERENCED (agy install refuses an escaping symlink)"
+  else
+    fail "could not stage ${PACKAGE} into ${STAGE_DIR}"
+  fi
+  sed -i "s#\"~/.local/share/quay/#\"${HOME}/.local/share/quay/#g" "${STAGE_DIR}/mcp_config.json"
+  if grep -q "\"${HOME}/.local/share/quay/" "${STAGE_DIR}/mcp_config.json"; then
+    pass "expanded the stable-dist path in the INSTALLED copy only (the tracked file stays portable)"
+  else
+    fail "could not expand the stable-dist path in the staged MCP config"
+  fi
+  INSTALL_OUT="$("$AGY" plugin install "$STAGE_DIR" 2>&1)"
+  if [ $? -eq 0 ]; then
+    pass "agy plugin install succeeded: $(printf '%s' "$INSTALL_OUT" | tr '\n' ' ' | sed 's/  */ /g' | head -c 300)"
+  else
+    fail "agy plugin install failed: $(printf '%s' "$INSTALL_OUT" | head -c 400)"
+  fi
+  # MEASURED TRAP (agy 1.5.22/1.5.25): the installer reads mcp_config.json as STRICT JSON while the
+  # validator tolerates comments — a commented declaration passes validate and is silently dropped
+  # by install (skill installed, server not, exit code still 0). The report must name the server.
+  if printf '%s' "$INSTALL_OUT" | grep -qi 'mcpServers'; then
+    pass "the install report confirms the MCP server was packaged (not silently skipped)"
+  else
+    fail "agy plugin install packaged no MCP server — most likely mcp_config.json is not STRICT JSON"
+  fi
+fi
+
+# ── the user-level registration (install mode only; --verify judges it) ─────────────────────────
+if [ "$MODE" = "install" ] && [ "$DO_REGISTER" -eq 1 ]; then
+  if "$AGY" mcp list 2>/dev/null | grep -Eq "^${PLUGIN_NAME}[[:space:]]"; then
+    pass "user-level MCP server '${PLUGIN_NAME}' was ALREADY registered (idempotent: no duplicate add)"
+  elif [ ! -s "$STABLE_DIST" ]; then
+    skip "no stable dist at ${STABLE_DIST} — the user-level registration needs a runnable path; run: bash plugin/scripts/codex-mcp-sync.sh --install-only${DIST_ROOT:+ --dist-root $DIST_ROOT}"
+  else
+    ADD_OUT="$("$AGY" mcp add "$PLUGIN_NAME" node "$STABLE_DIST" mcp 2>&1)"
+    if [ $? -eq 0 ]; then
+      pass "registered the user-level MCP server: $(printf '%s' "$ADD_OUT" | head -c 200)"
+    else
+      fail "agy mcp add failed: $(printf '%s' "$ADD_OUT" | head -c 300)"
+    fi
+  fi
+fi
+
+# ── the judgement (both install and --verify end here) ─────────────────────────────────────────
+judge_install
+
+echo "--- readings ---"
+note "declared: ${DECLARED}; package: ${PACKAGE}; installed: ${INSTALLED_DIR}"
+if [ -n "$AGY_CMD" ]; then
+  note "agy $(printf '%s' "$("$AGY" --version 2>/dev/null | head -1)") | plugin list: $(printf '%s' "$("$AGY" plugin list 2>/dev/null | tail -n +2 | tr '\n' ' ' | sed 's/  */ /g' | head -c 200)")"
+fi
+if [ "${#FAILURES[@]}" -gt 0 ]; then
+  for f in "${FAILURES[@]}"; do printf 'FAILED: %s\n' "$f"; done
+  printf '=== RESULT: FAIL (%d failed reading(s)) ===\n' "${#FAILURES[@]}"
+  exit 1
+fi
+if [ "${#NOT_EVALUATED[@]}" -gt 0 ]; then
+  for s in "${NOT_EVALUATED[@]}"; do printf 'NOT-EVALUATED: %s\n' "$s"; done
+  printf '=== RESULT: NOT-EVALUATED (%d unread item(s); nothing failed) ===\n' "${#NOT_EVALUATED[@]}"
+  exit 3
+fi
+printf '=== RESULT: PASS (%d/%d declared skills installed, MCP server registered) ===\n' "$DECLARED" "$DECLARED"
+exit 0

@@ -577,8 +577,25 @@
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
       },
       "structural": "plugin/scripts/sync-vendor.sh 331 -> 330 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-07 (gap-agy-package-portable-skills-and-install — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6565,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6567,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+2) — a deliberate, one-off cost this task pays: plugin/scripts/publish-dist-branch.sh gained the `--install-agy` surface (its `case` arm and the one-line install block). Kept to the MINIMUM the feature needs — `INSTALL_AGY=false` is chained onto the existing INSTALL_CODEX assignment and the block's echo + bash call live on the `if` line, so the executable footprint is 2 lines; comment lines, which carry the WHY, are free under this axis. The new plugin/scripts/agy-plugin-install.sh is pure bash (no embedded node/python3/jq at a command position), so it is NOT on this axis — it is absent from the checker's files[] list by that rule, not by omission. Re-anchored to the checker's OWN reading on this tree (6567), never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+2 = plugin/scripts/publish-dist-branch.sh 102 -> 104 code lines (embedded [node], so ALL of its code lines are on this axis). Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/publish-dist-branch.sh plus the new (non-embedded) plugin/scripts/agy-plugin-install.sh.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). The new .sh has no experiments/** mirror."
+      },
+      "structural": "plugin/scripts/publish-dist-branch.sh 102 -> 104 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6565,
+  "embeddedInterpreterLines": 6567,
   "duplicateCopies": 0
 }

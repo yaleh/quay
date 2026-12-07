@@ -22,6 +22,14 @@
  * positive control: without it, "no expansion line" is indistinguishable from a broken instrument
  * (hard rule 3b / 4c).
  *
+ * ── THE SET IT WALKS (gap-agy-package-portable-skills-and-install) ─────────────────────────────
+ * The probe used to judge ONE hard-coded skill name, so a package carrying 1 of the 12 skills
+ * `plugin/hosts.json` declares looked healthy. It now reads `portableSkills` from that declaration and
+ * reports the whole roster in `skillPortfolio` (package + workspace overlay + body size), with
+ * `checks.packageSkills` judging the PACKAGE — the surface `agy plugin install` delivers. The live
+ * slash-command expansion still targets ONE representative skill (`quay-task-operator`), because each
+ * invocation is a real model round-trip; the roster's presence is a filesystem reading, not a guess.
+ *
  * ── THREE-VALUED, NEVER BOOLEAN ────────────────────────────────────────────────────────────────
  * `verdict` is one of:
  *   compatible     — every live check ran and passed (real skill expanded, control expanded,
@@ -63,6 +71,20 @@ interface CheckResult {
   evidence?: Record<string, unknown>;
 }
 
+/** One declared portable skill, as it appears in BOTH surfaces the probe can read without the CLI:
+ *  the workspace-level `.agents/skills/<name>` (what a session discovers) and the package's
+ *  `plugin/agy/skills/<name>` (what `agy plugin install` delivers). */
+interface SkillEntry {
+  name: string;
+  workspacePath: string;
+  workspacePresent: boolean;
+  workspaceIsSymlink: boolean;
+  packagePath: string;
+  packagePresent: boolean;
+  bodyBytes: number | null;
+  bodyTruncated: boolean | null;
+}
+
 export interface CompatReport {
   probe: 'agy-compat-probe';
   generatedAt: string;
@@ -79,10 +101,15 @@ export interface CompatReport {
     bodyTruncated: boolean | null;
     frontmatterFields: string[];
   };
+  /** The DECLARED portable set (plugin/hosts.json portableSkills) — the probe walks this list rather
+   *  than hard-coding one skill name; an empty list is reported as not-evaluated, never as a pass. */
+  declaredSkills: string[];
+  skillPortfolio: SkillEntry[];
   checks: {
     discovery: CheckResult;
     positiveControl: CheckResult;
     packaging: CheckResult;
+    packageSkills: CheckResult;
   };
   observations: string[];
   verdict: Verdict;
@@ -181,6 +208,69 @@ function readVersion(agyPath: string): { found: boolean; version: string | null;
   const raw = r.stdout.trim();
   const m = raw.match(/\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/);
   return { found: true, version: m ? m[0] : null, raw: raw || null };
+}
+
+/**
+ * The DECLARED portable set, read from `plugin/hosts.json` (the single declaration; the Codex
+ * package builder and host-parity-check read the same list). Returns an error string instead of a
+ * silently empty list — "no declaration" must not be indistinguishable from "nothing declared"
+ * (hard rule 3b).
+ */
+function readPortableSkills(workspace: string): { names: string[]; error: string | null } {
+  const hostsPath = path.join(workspace, 'plugin', 'hosts.json');
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(hostsPath, 'utf8'));
+  } catch (err) {
+    return { names: [], error: `${hostsPath} unreadable/unparsable: ${(err as Error).message}` };
+  }
+  const entries = Array.isArray(parsed?.portableSkills) ? parsed.portableSkills : null;
+  if (!entries) return { names: [], error: `${hostsPath}: portableSkills is not an array` };
+  const names = entries
+    .map((e: any) => (typeof e?.name === 'string' ? e.name : null))
+    .filter((n: string | null): n is string => Boolean(n));
+  if (names.length === 0) return { names: [], error: `${hostsPath}: portableSkills carries no usable 'name' entry` };
+  return { names, error: null };
+}
+
+/** Judge every declared skill against the two surfaces the probe can read WITHOUT the CLI:
+ *  the workspace overlay (`.agents/skills/<name>`) and the package (`plugin/agy/skills/<name>`).
+ *  The package surface is what an `agy plugin install` actually delivers — the defect this task
+ *  closes was exactly a package carrying 1 of the 12 declared skills. */
+function readSkillPortfolio(workspace: string, names: string[]): SkillEntry[] {
+  return names.map((name) => {
+    const workspacePath = path.join(workspace, '.agents', 'skills', name);
+    const packagePath = path.join(workspace, 'plugin', 'agy', 'skills', name);
+    let workspacePresent = false;
+    let workspaceIsSymlink = false;
+    try {
+      workspaceIsSymlink = fs.lstatSync(workspacePath).isSymbolicLink();
+      workspacePresent = fs.existsSync(path.join(fs.realpathSync(workspacePath), 'SKILL.md'));
+    } catch {
+      workspacePresent = false;
+    }
+    let packagePresent = false;
+    try {
+      packagePresent = fs.existsSync(path.join(fs.realpathSync(packagePath), 'SKILL.md'));
+    } catch {
+      packagePresent = false;
+    }
+    // Body size is measured on the PACKAGE copy (or the workspace copy when the package has none):
+    // agy loads only the first 24000 bytes, and a truncated skill is a real capability loss.
+    const readPath = packagePresent ? packagePath : workspacePath;
+    let bodyBytes: number | null = null;
+    let bodyTruncated: boolean | null = null;
+    try {
+      const raw = fs.readFileSync(path.join(fs.realpathSync(readPath), 'SKILL.md'), 'utf8');
+      const fm = raw.match(/^---\n([\s\S]*?)\n---\n?/);
+      bodyBytes = Buffer.byteLength(fm ? raw.slice(fm[0].length) : raw, 'utf8');
+      bodyTruncated = bodyBytes > SKILL_BODY_LIMIT_BYTES;
+    } catch {
+      bodyBytes = null;
+      bodyTruncated = null;
+    }
+    return { name, workspacePath, workspacePresent, workspaceIsSymlink, packagePath, packagePresent, bodyBytes, bodyTruncated };
+  });
 }
 
 function readSkill(workspace: string): CompatReport['skill'] {
@@ -381,6 +471,8 @@ export function probe(args: Args): CompatReport {
   const notEvaluatedReasons: string[] = [];
   const version = readVersion(args.agyPath);
   const skill = readSkill(args.workspace);
+  const declared = readPortableSkills(args.workspace);
+  const portfolio = readSkillPortfolio(args.workspace, declared.names);
 
   const report: CompatReport = {
     probe: 'agy-compat-probe',
@@ -388,15 +480,48 @@ export function probe(args: Args): CompatReport {
     agy: { found: version.found, path: version.found ? args.agyPath : null, version: version.version, rawVersion: version.raw },
     workspace: args.workspace,
     skill,
+    declaredSkills: declared.names,
+    skillPortfolio: portfolio,
     checks: {
       discovery: { state: 'not-evaluated', detail: 'not run' },
       positiveControl: { state: 'not-evaluated', detail: 'not run' },
       packaging: { state: 'not-evaluated', detail: 'not run' },
+      packageSkills: { state: 'not-evaluated', detail: 'not run' },
     },
     observations,
     verdict: 'not-evaluated',
     notEvaluatedReasons,
   };
+
+  // ── the DECLARED set vs the PACKAGE (a pure filesystem reading; no CLI needed) ─────────────────
+  // This is the reading the 1/12-on-disk defect produced no signal for: the probe used to judge one
+  // hard-coded skill name, so a package that carried only that one skill looked healthy.
+  if (declared.error) {
+    report.checks.packageSkills = { state: 'not-evaluated', detail: declared.error };
+    notEvaluatedReasons.push(`${declared.error} — the declared portable set is unreadable, so package coverage cannot be judged`);
+  } else {
+    const absentFromPackage = portfolio.filter((s) => !s.packagePresent).map((s) => s.name);
+    const absentFromWorkspace = portfolio.filter((s) => !s.workspacePresent).map((s) => s.name);
+    report.checks.packageSkills = absentFromPackage.length === 0
+      ? {
+          state: 'passed',
+          detail: `plugin/agy/skills/ carries all ${portfolio.length} declared portable skills`,
+          evidence: { declared: portfolio.length, delivered: portfolio.length, absentFromWorkspace },
+        }
+      : {
+          state: 'failed',
+          detail: `plugin/agy/skills/ carries ${portfolio.length - absentFromPackage.length}/${portfolio.length} declared skills; missing: ${absentFromPackage.join(', ')}`,
+          evidence: { declared: portfolio.length, absent: absentFromPackage, absentFromWorkspace },
+        };
+    if (absentFromWorkspace.length > 0) {
+      observations.push(
+        `workspace overlay .agents/skills/ carries ${portfolio.length - absentFromWorkspace.length}/${portfolio.length} declared skills (absent: ${absentFromWorkspace.join(', ')}) — the PACKAGE is the delivery surface for agy; the overlay is this repo's own dev convenience`,
+      );
+    }
+    for (const s of portfolio.filter((x) => x.bodyTruncated)) {
+      observations.push(`${s.name}: body ${s.bodyBytes} bytes exceeds agy's ${SKILL_BODY_LIMIT_BYTES}-byte load limit (the tail is not in the model's context)`);
+    }
+  }
 
   if (!version.found) {
     notEvaluatedReasons.push(`agy not found at "${args.agyPath}" — nothing about skill compatibility can be measured`);
@@ -518,8 +643,12 @@ function printHuman(r: CompatReport): void {
   const out = (s: string) => process.stdout.write(`${s}\n`);
   out(`=== agy-compat-probe (agy ${r.agy.version ?? 'not found'}) ===`);
   out(`workspace: ${r.workspace}`);
-  out(`skill:     ${r.skill.path}${r.skill.isSymlink ? ` -> ${r.skill.symlinkTarget}` : ''}`);
+  out(`live target skill: ${r.skill.path}${r.skill.isSymlink ? ` -> ${r.skill.symlinkTarget}` : ''}`);
   out(`  present=${r.skill.present} body=${r.skill.bodyBytes ?? '?'}B truncated=${r.skill.bodyTruncated}`);
+  out(`declared portable set (${r.declaredSkills.length}): ${r.declaredSkills.join(' ') || '(unreadable)'}`);
+  for (const s of r.skillPortfolio) {
+    out(`  ${s.packagePresent ? 'pkg' : 'MISSING-PKG'} / ${s.workspacePresent ? 'workspace' : 'no-workspace'}  ${s.name}  body=${s.bodyBytes ?? '?'}B${s.bodyTruncated ? ' (TRUNCATED)' : ''}`);
+  }
   for (const [name, c] of Object.entries(r.checks)) out(`${c.state === 'passed' ? 'PASS' : c.state === 'failed' ? 'FAIL' : 'SKIP'} ${name}: ${c.detail}`);
   for (const o of r.observations) out(`note: ${o}`);
   for (const n of r.notEvaluatedReasons) out(`not-evaluated: ${n}`);

@@ -158,16 +158,22 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
 }
 
 // ── 4. agy package carries every portable skill ─────────────────────────────────────────────────
+// ⛔ The agy package uses the CANONICAL directory names, NOT the Codex `packageName` rename: measured
+// on agy 1.5.25 (2026-12-07), `agy plugin validate --strict` fails a packaged skill whose folder name
+// differs from its SKILL.md frontmatter `name:` — packaging init as `quay-init` produced the warning
+// `name "init" doesn't match its folder "quay-init"`, and --strict fails on warnings. The rename in
+// hosts.json's `packageName` is therefore Codex-only (its builder rewrites the frontmatter; agy shares
+// the canonical skill by symlink and must keep the folder name).
 {
   const missingManifest = !exists(path.join(ROOT, 'plugin', 'agy', 'plugin.json'))
   const missingMcp = !exists(path.join(ROOT, 'plugin', 'agy', 'mcp_config.json'))
   ok('agy.packageFiles', !missingManifest && !missingMcp,
     `manifest=${!missingManifest}, mcp_config.json=${!missingMcp}`)
-  const missing = portable.filter((s) => !exists(path.join(ROOT, 'plugin', 'agy', 'skills', pkgName(s))))
+  const missing = portable.filter((s) => !exists(path.join(ROOT, 'plugin', 'agy', 'skills', s.name)))
   ok('agy.skillsDelivered', missing.length === 0,
     missing.length === 0
       ? `${portable.length}/${portable.length} skills in plugin/agy/skills/`
-      : `plugin/agy/skills/ carries ${portable.length - missing.length}/${portable.length}; missing: ${missing.map((s) => pkgName(s)).join(', ')}`)
+      : `plugin/agy/skills/ carries ${portable.length - missing.length}/${portable.length}; missing: ${missing.map((s) => s.name).join(', ')}`)
 }
 
 // ── 5. every portable skill declares a Host mapping covering all three hosts ─────────────────────
