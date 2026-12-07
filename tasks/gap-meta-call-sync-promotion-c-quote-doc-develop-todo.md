@@ -28,6 +28,21 @@ doc→develop 从 2026-12-06T22:48Z 起被 `discardedTouchedPaths` 的 git C-quo
 - `CLAUDE.md`：「不永久 wedge（每 tick 重试、清理后自愈），但冻结期间不算「成功」」
 - `tasks/gap-meta-judgebodyfreshness.md`：「a closed loop in which the fix for the freeze is frozen by the freeze」
 
+## 人的裁定
+
+（2026-12-07（本地时间），人；由 manager 会话按人口述执行并回填读数。）
+
+**裁定：采用「最小可逆修复 + 已同步」——先清掉 merge 阶段的「未跟踪文件挡路」阻塞，让既有的语义合并（非丢弃式）自行成功并完成同步。⛔ 不采用选项 A（手改共享检出代码）、⛔ 不采用选项 B（手工 todo→ready 走 fan-in）、⛔ 不采用选项 C（`git reset --hard develop` 丢弃 author 独有提交）、⛔ 不采用选项 D（继续等）。**
+
+执行与读数（全部实测，2026-12-07T02:40–02:48Z）：
+
+1. 挡路物 = `.quay/anchor-exit-2026-12-04.json` 与 `.quay/anchor-exit-2026-12-04.evidence.txt`：在主检出是未跟踪副本，在 `develop` 树里已是已跟踪 blob；三方 sha256 一致（磁盘 = develop blob = 仓库外备份 `/data/home/yale/work/.quay-anchor-exit-backup/`）⇒ 删除可逆，备份后删除。
+2. 另清掉一个残留 `MERGE_HEAD`：02:40:03 那次 merge 完成树合并但未提交、`merge --abort` 未生效；不清则下一轮 merge 直接以「You have not concluded your merge」失败。`git merge --abort` ⇒ exit 0。
+3. 解冻结果：02:41:41Z 出现 `doc-develop-sync-semantic-resolved` 与 `docToDevelop:true`；`develop..author` = `author..develop` = 0（两端同为 `a67c04929`）；派发池 1 → 15；02:47:52Z 起有 worker 在飞（`gap-goal-ring-round-never-completes-under-flat-watchdog`，worker pid 3538127）。
+4. 选项 C 的代价**未发生**：author 独有的 doc 提交未被丢弃，随 `-X theirs` 合并进入 develop。
+5. 与选项 A 的关系：本次**没有**手改 `plugin/scripts/driver-filters.ts`。C-quote 假阳性已在 `e561bc2ca`（任务 `gap-meta-discardedtouchedpaths`，status done）修复并落地；本任务读到的 `refused` 是**生产仍在运行落后 255 提交的主检出旧代码**所致的陈旧读数。同步后同一生产纯函数判据实跑：`{"doc":"disposable","code":"non-doc-paths"}`（EXIT=0）。
+6. 后续工作：C-quote 修复**不另立新任务**——已作为 `gap-meta-discardedtouchedpaths`（done）存在且判据在当前树上实跑为绿，重复立案违反去重纪律。
+
 ## AC（draft）
 - [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
 - [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
