@@ -6,6 +6,20 @@ allowed-tools: Bash, Read, Write
 
 # quay-task-to-plan
 
+## Codex host mapping
+
+This skill also ships in the **Codex** plugin package (`plugin/codex-skills.json`). Codex has no
+Claude Code host layer, so the harness spellings used below map as follows — the Method itself is
+unchanged:
+
+| Claude Code spelling | Codex equivalent |
+|---|---|
+| `Skill(<name>)` | `$<name>`, or read the skill's `SKILL.md` and follow it |
+| `Agent` (subagent dispatch) | `codex exec "<prompt>"` (a separate process), or run the steps serially in this session |
+| `mcp__plugin_quay_quay__<tool>` | the quay MCP tool `<tool>` (the server is registered as `quay` from the plugin's `.mcp.json`) |
+| `${CLAUDE_PLUGIN_ROOT}/…` | the plugin package root (the sibling of `.codex-plugin/`), or the stable dist `~/.local/share/quay/quay.js` for the CLI |
+| `ListAgents` / `SendMessage` | not available on the Codex host — no cross-session driving; do the work in this session |
+
 ## Spec
 
     λ(taskId, N=2, highRisk=false) → {proposal: Proposal, plan: PlanRecord}

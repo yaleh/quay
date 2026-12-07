@@ -561,6 +561,183 @@ test("driver help documents shared fast safety and the optional extended audit",
 });
 
 // ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-driver-status-all — ONE read-only aggregate for every kind + the serve carrier
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// 缺陷（实测 2026-12-06）：一次 halt/resume 会话在 ~3 分钟里发了 SEVEN 次 `driver status`、覆盖六个
+// kind，然后跑了两次 start-drivers —— 同一个问题被逐 kind 问了一遍。`--all` 用一个只读进程回答整个问题。
+//
+// ⚠️ 这些用例把 QUAY_PLUGIN_ROOT 钉到【本检出】的 plugin 根（plugin-root.ts 记录的同一个 hermetic
+// 测试缝）：不钉的话 CLI 会从**主检出**解析 kernel（worktree 加载时 selfPluginRoot 会重定位），
+// 于是用例测的是主检出那一版 kernel，而不是本任务改的那一版。
+
+/** Spawn the REAL `quay` CLI with QUAY_PLUGIN_ROOT pinned to THIS checkout's plugin root (the
+ *  hermetic seam plugin-root.ts documents). ⛔ Spawn a subprocess rather than `run()`'s in-process
+ *  capture: the aggregate awaits six concurrent child kernels, and `run()`'s process.stdout.write
+ *  override then races the node:test reporter (the reporter's TAP frames land in the captured
+ *  string). A subprocess has its own stdio and is also the faithful CLI surface. */
+function cliPinned(args, pluginRoot = path.join(REPO_ROOT, "plugin")) {
+  const r = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, "packages", "quay", "bin", "quay.js"), ...args],
+    { encoding: "utf8", timeout: 120_000, env: { ...process.env, QUAY_PLUGIN_ROOT: pluginRoot } },
+  );
+  return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+const ALL_KINDS = ["promotion", "worker", "outer", "quality", "meta", "goal"];
+
+test("gap-driver-status-all AC1 — `status --all --json` returns every kind + serve in one process", async (t) => {
+  const root = makeRoot("status-all");
+  t.after(() => teardownRoot(root));
+
+  // A carrier with a known ts + a halted worker-control: both readings must show through the aggregate
+  // (a row that only ever carries defaults cannot distinguish "read" from "not read" — hard rule 4).
+  fs.writeFileSync(
+    path.join(root, ".quay", "promotion-outcome.jsonl"),
+    '{"ts":"2026-12-07T01:02:03Z","task":"X","action":"promote"}\n',
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(root, ".quay", "worker-control.json"),
+    JSON.stringify({ schemaVersion: 1, halted: true, halted_by: "probe", halted_at: "2026-12-07T00:00:00Z", preference: {}, forced: [], relax_halted: false }),
+    "utf8",
+  );
+
+  const r = await cliPinned(["driver", "status", "--all", "--json", "--root", root]);
+  assert.equal(r.code, 0, `--all failed: ${r.stdout}\n${r.stderr}`);
+  const doc = JSON.parse(r.stdout.trim());
+
+  assert.equal(doc.schemaVersion, 1, "aggregate carries a schemaVersion");
+  assert.equal(doc.root, root, "aggregate names the root it read");
+  // Six-kind completeness — ⛔ a missing kind is a silent omission (hard rule 3b).
+  assert.deepEqual(doc.kinds.map((k) => k.kind), ALL_KINDS, `every kind appears exactly once: ${JSON.stringify(doc.kinds.map((k) => k.kind))}`);
+  for (const k of doc.kinds) {
+    assert.equal(k.evaluated, true, `${k.kind} must produce a status frame: ${JSON.stringify(k)}`);
+    assert.equal(typeof k.alive, "boolean", `${k.kind}.alive is a boolean`);
+    assert.equal(k.status?.kind, k.kind, `${k.kind} row must carry ITS OWN kernel frame, not the default kind (argv --kind)`);
+    assert.ok("pid" in k && "carrier" in k && "last_record_ts" in k && "control" in k, `${k.kind} carries the aggregate fields`);
+  }
+
+  const promotion = doc.kinds.find((k) => k.kind === "promotion");
+  assert.equal(promotion.carrier_records, 1, `promotion carrier count: ${JSON.stringify(promotion)}`);
+  assert.equal(promotion.last_record_ts, "2026-12-07T01:02:03Z", `promotion last_record_ts: ${JSON.stringify(promotion)}`);
+  assert.match(promotion.carrier, /promotion-outcome\.jsonl$/, `promotion carrier path: ${promotion.carrier}`);
+
+  // Control state — worker halted, promotion not; both are REAL readings (evaluated:true).
+  const worker = doc.kinds.find((k) => k.kind === "worker");
+  assert.deepEqual(
+    worker.control,
+    { evaluated: true, halted: true, halted_by: "probe", halted_at: "2026-12-07T00:00:00Z", reason: null },
+    `worker control state: ${JSON.stringify(worker.control)}`,
+  );
+  assert.deepEqual(
+    promotion.control,
+    { evaluated: true, halted: false, halted_by: null, halted_at: null, reason: null },
+    `promotion control state: ${JSON.stringify(promotion.control)}`,
+  );
+
+  // Serve carrier — absent is `not-running` + evaluated, ⛔ not omitted and ⛔ not "not-evaluated".
+  assert.equal(doc.serve.evaluated, true, `absent serve carrier is still an evaluated reading: ${JSON.stringify(doc.serve)}`);
+  assert.equal(doc.serve.state, "not-running");
+  assert.equal(doc.serve.alive, false, "no server ⇒ alive:false (⛔ not null: the reading was obtained)");
+  assert.equal(doc.serve.pid, null);
+  assert.match(doc.serve.carrier, /\.quay\/server\.json$/, `serve carrier path: ${doc.serve.carrier}`);
+});
+
+test("gap-driver-status-all AC1 — serve carrier: live pid ⇒ running; unreadable ⇒ not-evaluated", async (t) => {
+  const root = makeRoot("status-all-serve");
+  t.after(() => teardownRoot(root));
+  const servePath = path.join(root, ".quay", "server.json");
+
+  fs.writeFileSync(
+    servePath,
+    JSON.stringify({
+      schemaVersion: 1,
+      pid: process.pid, // a pid that is ALIVE by construction (this test process)
+      startedAt: "2026-12-07T00:00:00Z",
+      services: [{ name: "web", pid: process.pid, host: "127.0.0.1", port: 4173 }],
+    }),
+    "utf8",
+  );
+  const running = JSON.parse((await cliPinned(["driver", "status", "--all", "--json", "--root", root])).stdout.trim());
+  assert.equal(running.serve.state, "running", `live pid ⇒ running: ${JSON.stringify(running.serve)}`);
+  assert.equal(running.serve.alive, true);
+  assert.equal(running.serve.pid, process.pid);
+  assert.equal(running.serve.carrier, servePath);
+
+  // Unreadable carrier is NOT-EVALUATED, ⛔ never "not-running" (hard rule 3b).
+  fs.writeFileSync(servePath, "{ not json", "utf8");
+  const unreadable = JSON.parse((await cliPinned(["driver", "status", "--all", "--json", "--root", root])).stdout.trim());
+  assert.equal(unreadable.serve.state, "not-evaluated", `unparseable carrier ⇒ not-evaluated: ${JSON.stringify(unreadable.serve)}`);
+  assert.equal(unreadable.serve.evaluated, false);
+  assert.equal(unreadable.serve.alive, null, "no reading ⇒ alive is null, ⛔ not false");
+});
+
+test("gap-driver-status-all AC1 — a kind with NO reading is reported as evaluated:false, never omitted", async (t) => {
+  const root = makeRoot("status-all-nokernel");
+  t.after(() => teardownRoot(root));
+  // An empty plugin root ⇒ the kernel cannot be resolved ⇒ every kind refuses. The aggregate must
+  // still return SIX rows (omission would make "could not read" indistinguishable from "healthy").
+  const emptyPlugin = fs.mkdtempSync(path.join(os.tmpdir(), "driver-cli-nokernel-"));
+  t.after(() => fs.rmSync(emptyPlugin, { recursive: true, force: true }));
+
+  const r = await cliPinned(["driver", "status", "--all", "--json", "--root", root], emptyPlugin);
+  assert.equal(r.code, 0, `the aggregate still delivers a reading: ${r.stdout}\n${r.stderr}`);
+  const doc = JSON.parse(r.stdout.trim());
+  assert.deepEqual(doc.kinds.map((k) => k.kind), ALL_KINDS, "every kind is present even when none could be read");
+  for (const k of doc.kinds) {
+    assert.equal(k.evaluated, false, `${k.kind} must be NOT-EVALUATED: ${JSON.stringify(k)}`);
+    assert.equal(k.alive, false, `${k.kind} alive is false (no live process was observed)`);
+    assert.equal(k.pid, null, `${k.kind} pid is null (no reading)`);
+    assert.match(k.reason, /kernel/, `${k.kind} reason names the missing kernel: ${k.reason}`);
+    assert.equal(k.control.evaluated, false, `${k.kind} control is not-evaluated too`);
+  }
+});
+
+test("gap-driver-status-all AC2 — usage is fail-closed (--all with --kind, with a value, or on another verb)", async (t) => {
+  const root = makeRoot("status-all-usage");
+  t.after(() => teardownRoot(root));
+
+  const withKind = await cliPinned(["driver", "status", "--all", "--kind", "worker", "--root", root]);
+  assert.equal(withKind.code, 2, `--all + --kind is a usage error: ${withKind.stdout}\n${withKind.stderr}`);
+  assert.match(withKind.stderr, /mutually exclusive/, `names the exclusion: ${withKind.stderr}`);
+  assert.match(withKind.stderr, /--all/, `names --all: ${withKind.stderr}`);
+
+  const withValue = await cliPinned(["driver", "status", "--all", "bogus", "--root", root]);
+  assert.equal(withValue.code, 2, `--all takes no value: ${withValue.stdout}\n${withValue.stderr}`);
+  assert.match(withValue.stderr, /takes no value/, `says the flag is boolean: ${withValue.stderr}`);
+
+  const wrongVerb = await cliPinned(["driver", "start", "--all", "--root", root]);
+  assert.equal(wrongVerb.code, 2, `--all is status-only: ${wrongVerb.stdout}\n${wrongVerb.stderr}`);
+  assert.match(wrongVerb.stderr, /only valid for `status`/, `names the one valid verb: ${wrongVerb.stderr}`);
+  // Refused BEFORE any spawn — no supervisor pid carrier.
+  assert.ok(
+    !fs.existsSync(path.join(root, ".quay", "promotion-driver-supervisor.pid")),
+    "a refused --all must not spawn a supervisor",
+  );
+
+  // Unknown kind stays fail-closed through the existing delegation path.
+  const badKind = await cliPinned(["driver", "status", "--kind", "bogus", "--root", root]);
+  assert.notEqual(badKind.code, 0, `unknown kind must fail: ${badKind.stdout}\n${badKind.stderr}`);
+  assert.match(badKind.stderr, /missing\/invalid --kind/, `unknown kind is named: ${badKind.stderr}`);
+});
+
+test("gap-driver-status-all AC1 — human-readable `--all` prints one line per kind + serve", async (t) => {
+  const root = makeRoot("status-all-text");
+  t.after(() => teardownRoot(root));
+
+  const r = await cliPinned(["driver", "status", "--all", "--root", root]);
+  assert.equal(r.code, 0, `--all text failed: ${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /^driver status --all — root=/m, `header names the aggregate: ${r.stdout}`);
+  for (const kind of ALL_KINDS) {
+    assert.match(r.stdout, new RegExp(`^${kind}: `, "m"), `${kind} has its own row: ${r.stdout}`);
+  }
+  assert.match(r.stdout, /^serve: state=/m, `serve has its own row: ${r.stdout}`);
+  assert.equal(r.stdout.at(-1), "\n", "output ends with a newline");
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
 // 零泄漏判据（gap-test-spawned-anchor-scopes-outlive-suite-again-ac1-stop-and-restart-ac5）
 // ══════════════════════════════════════════════════════════════════════════════════════════════════
 //

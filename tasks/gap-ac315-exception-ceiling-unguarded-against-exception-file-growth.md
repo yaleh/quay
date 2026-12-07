@@ -2,7 +2,7 @@
 id: gap-ac315-exception-ceiling-unguarded-against-exception-file-growth
 title: AC-315 二次回归（exceptionLines 7490→7636）：例外文件被合法增长 +145 行顶破固定上限，且上限从未接入
   suite 断言——减回 ≤7500 并把第三轴接进 sh-census-check.test.mjs
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -257,10 +257,3 @@ $ git show --stat --name-only ac61b14f4 | grep -E 'goals/AC-315|sh-census-except
 - plugin/test/verify-deliver-coldstart.test.mjs
 - plugin/test/process-budget-liveness.test.mjs
 - tasks/gap-ac315-exception-ceiling-unguarded-against-exception-file-growth.md
-
-## Blocker
-
-**2026-12-04T15:50:26.116Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (16/651 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
-- run_id：wk-prod-anchor

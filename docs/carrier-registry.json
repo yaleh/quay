@@ -14,6 +14,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "anchor-exit-state.json",
+      "kind": "state-json",
+      "owner": "unowned-yet",
+      "readers": "unaudited"
+    },
+    {
       "name": "anchor-takeover.json",
       "kind": "state-json",
       "owner": "unowned-yet",

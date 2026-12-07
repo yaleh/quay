@@ -2,7 +2,7 @@
 id: gap-codex-recover-dispatch-skill-and-routing
 title: 新增 quay-recover-dispatch：needs-human → todo/ready 的人触发恢复派发技能 +
   task-operator/execute/drivers 路由
-status: todo
+status: ready
 labels:
   - gap
   - codex

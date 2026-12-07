@@ -333,6 +333,7 @@ packages/quay/test/package-json-bin.test.mjs
 packages/quay/test/plugin-root.test.mjs
 packages/quay/test/provider-abi-conformance.test.mjs
 packages/quay/test/provider-client.test.mjs
+packages/quay/test/provider-connect.test.mjs
 packages/quay/test/provider-env-symmetry.test.mjs
 packages/quay/test/sea-build-node-version.test.mjs
 packages/quay/test/sea-bundle-plugin-sidecar.test.mjs
@@ -544,6 +545,7 @@ plugin/test/drive-contract-check.test.mjs
 plugin/test/driver-anchor-bundle-fresh.test.mjs
 plugin/test/driver-anchor-bundle.test.mjs
 plugin/test/driver-anchor-declaration.test.mjs
+plugin/test/driver-anchor-kind-silence.test.mjs
 plugin/test/driver-anchor-memory-envelope.test.mjs
 plugin/test/driver-anchor-start-lock.test.mjs
 plugin/test/driver-anchor-stop.test.mjs
@@ -658,6 +660,7 @@ plugin/test/goal-activation-requires-ac.test.mjs
 plugin/test/goal-create-as-active-requires-ac.test.mjs
 plugin/test/goal-driver-activation-blocked.test.mjs
 plugin/test/goal-driver-criterion-worktree.test.mjs
+plugin/test/goal-driver-nonblocking-spawn.test.mjs
 plugin/test/goal-driver-s01.test.mjs
 plugin/test/goal-driver-s02.test.mjs
 plugin/test/goal-driver-s03.test.mjs
@@ -672,8 +675,12 @@ plugin/test/goal-driver-s11.test.mjs
 plugin/test/goal-driver-s12.test.mjs
 plugin/test/goal-driver-s13.test.mjs
 plugin/test/goal-driver-s14.test.mjs
+plugin/test/goal-driver-s15.test.mjs
+plugin/test/goal-driver-s16.test.mjs
+plugin/test/goal-driver-s17.test.mjs
+plugin/test/goal-driver-s18.test.mjs
+plugin/test/goal-driver-s19.test.mjs
 plugin/test/goal-driver-task-boundary-check.test.mjs
-plugin/test/goal-driver.test.mjs
 plugin/test/goal-filing-chain-audit.test.mjs
 plugin/test/goal-invariants-standing.test.mjs
 plugin/test/goal-needs-human-blocking.test.mjs
@@ -744,6 +751,7 @@ plugin/test/measure-suite-reporter.test.mjs
 plugin/test/measure-trend-check.test.mjs
 plugin/test/mechanism-count.test.mjs
 plugin/test/median-ssot.test.mjs
+plugin/test/meta-driver-human-call-dedup.test.mjs
 plugin/test/meta-driver-probe-write-guard-import.test.mjs
 plugin/test/meta-driver-replay-corpus.test.mjs
 plugin/test/meta-driver.test.mjs
@@ -792,6 +800,7 @@ plugin/test/plugin-test-spawns-vendored-bundle.test.mjs
 plugin/test/plugin-vendor-standalone.test.mjs
 plugin/test/pool-quality-judge.test.mjs
 plugin/test/portability-strategy-check.test.mjs
+plugin/test/prebuilt-dist-preflight.test.mjs
 plugin/test/precommit-guard-retire-negative-control.test.mjs
 plugin/test/precommit-guard.test.mjs
 plugin/test/preference-notification-check.test.mjs
@@ -854,6 +863,7 @@ plugin/test/ready-pool-check-s21.test.mjs
 plugin/test/ready-pool-check-s22.test.mjs
 plugin/test/ready-pool-check-transition-writes.test.mjs
 plugin/test/ready-pool-heartbeat.test.mjs
+plugin/test/real-install-shared-build.test.mjs
 plugin/test/reanchor-prompt.test.mjs
 plugin/test/red-on-omission-audit.test.mjs
 plugin/test/red-window-shared-gate.test.mjs

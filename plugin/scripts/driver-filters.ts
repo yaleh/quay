@@ -1676,19 +1676,24 @@ export function markNeedsHuman(root: string, id: string, reason: string, kind: N
 }
 
 /** 「标记一个任务 needs-human」这【一个决策】的全部副作用的唯一拥有者：内存 latch（needsHuman 集合 +
- *  可选 counts 覆写）与磁盘落盘承诺（markNeedsHuman）在这一处配对。worker-driver 的三条路径
- *  （stop-terminal / retry-cap / quick-death）都必须经此函数——⛔ 调用方不得再直接动
- *  state.needsHuman/state.counts（GOAL-035 AC-356 按位置核验：worker-driver.ts 对
+ *  可选 counts 覆写）与磁盘落盘承诺（markNeedsHuman）在这一处配对。消费方是 `worker-pool.ts` 的
+ *  转移面（`applyTransition` / `applyNeedsHumanTransition` 方法）——三条路径（stop-terminal /
+ *  retry-cap / quick-death）都以声明式转移经此函数——⛔ 调用方不得再直接动
+ *  state.needsHuman/state.counts（GOAL-035 AC-356 按位置核验：消费方对
  *  `retryState.needsHuman.add(`/`retryState.counts.set(` 的直接调用各为 0）。
  *  语义：已标记的 id 不重复加（latch 幂等，与 advanceRetryCap 的去重一致），但【磁盘承诺照常执行并
  *  返回】——返回值永不丢弃（旧 quick-death 调用点丢弃返回值 ⇒ 该转移在 needsHumanResults/`needs-human`
  *  json 事件里结构上不可见，正是硬规则 9「可见性 ≠ 执行」的一个真实实例）。
  *  `countsOverride` 供 stop-terminal 路径把重试预算记满（counts.set(id, maxRetries)，与旧行为逐字一致）；
  *  仅在该 id 尚未标记时生效（幂等）。失败态（missing / no-frontmatter / not-todo·ready / repo-less
- *  uncommitted）如实返回 ok:false/committed:false，⛔ 不抛、⛔ 不吞。 */
+ *  uncommitted）如实返回 ok:false/committed:false，⛔ 不抛、⛔ 不吞。
+ *  **`root == null` = memory-only 分支**（AC-914 起 `WorkerPool` 可无盘构造）：latch + 可选 counts
+ *  覆写照常生效，但在 `markNeedsHuman(` 这一磁盘承诺【之前】早返回 `committed:false`。
+ *  这条分支必须住在本函数里——否则每个无 root 调用方都得自己重写一份 latch，那正是 AC-356
+ *  「单一 mutator」在内存路径上为假的形态。 */
 export function applyNeedsHumanTransition(
   state: RetryState,
-  root: string,
+  root: string | null,
   write: { id: string; reason: string; kind: NeedsHumanKind },
   opts: { countsOverride?: number } = {},
 ): { id: string; ok: boolean; reason: string; committed: boolean } {
@@ -1696,6 +1701,8 @@ export function applyNeedsHumanTransition(
     state.needsHuman.add(write.id);
     if (opts.countsOverride !== undefined) state.counts.set(write.id, opts.countsOverride);
   }
+  // memory-only：latch 已落，但无 root ⇒ 无磁盘承诺（⛔ 不碰盘、⛔ 不伪装成已提交）。
+  if (root == null) return { id: write.id, ok: true, reason: write.reason, committed: false };
   return markNeedsHuman(root, write.id, write.reason, write.kind);
 }
 

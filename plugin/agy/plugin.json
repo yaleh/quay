@@ -1,0 +1,5 @@
+{
+  "name": "quay",
+  "version": "0.32.0-dev",
+  "description": "quay: a provider-agnostic task board. Shares the canonical quay skills (incl. the human-authorized quay-task-operator) and registers the existing provider-neutral quay stdio MCP server."
+}

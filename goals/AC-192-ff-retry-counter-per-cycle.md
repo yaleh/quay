@@ -68,4 +68,5 @@ origin: >-
 
 
   判据读生产载体 .quay/fan-in-retries.jsonl；载体缺失 = 尚无重试记录 = 空真（exit 0），非 fixture 注入。
+long-term: true
 ---

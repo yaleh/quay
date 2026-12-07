@@ -125,7 +125,7 @@ Usage:
   quay goal list [--status <status>] [--kind <kind>] [--goal <goal-id>] [--no-evidence] [--no-body [--with-status-log]] [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
   quay goal log [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
   quay goal show <id> [--json] [--root <path>]
-  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--json] [--root <path>]
+  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--timeout-ms <ms>] [--json] [--root <path>]
   quay goal gate <id> [--dry-run] [--json] [--root <path>]
   quay goal check [--staleness|--achieved-failing|--stale-pass [--sweep]|--reverify-scope] [--json] [--root <path>]
   quay goal batch --json '<array>' [--root <path>]
@@ -589,7 +589,7 @@ Usage:
   quay goal log [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
   quay goal next [--round-log <path>] [--json] [--root <path>]
   quay goal show <id> [--json] [--root <path>]
-  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--branch true|false] [--json] [--root <path>]
+  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--branch true|false] [--timeout-ms <ms>] [--json] [--root <path>]
   quay goal gate <id> [--timeout <ms>] [--dry-run] [--json] [--root <path>]
   quay goal check [--staleness|--achieved-failing|--stale-pass [--sweep]|--reverify-scope] [--json] [--root <path>]
   quay goal batch --json '<array-of-records>' [--root <path>]
@@ -790,6 +790,11 @@ Usage:
                not-evaluated  the path is there but cannot be read as a version relation (not a
                               symlink / dangling target / no plugin.json / unreadable Core version) —
                               ⛔ "cannot read" is NOT the same as "retired".
+             \`--all\` (status only) aggregates EVERY kind + the serve carrier in ONE read-only
+             process: {kinds: [{kind, alive, pid, carrier, last_record_ts, control: {halted,
+             halted_by, halted_at}}], serve: {state, alive, pid, carrier, …}}. A kind with no
+             reading appears as alive:false / evaluated:false (⛔ never omitted). ⛔ Mutually
+             exclusive with --kind.
   restart    runs the shared fast activation safety check BEFORE stopping the current loop, then stops + starts.
              ⚠️ Inherits the worker caveat above: while ready work exists it aborts WITHOUT starting (exit 1)
              rather than risk two loops on one kind.
@@ -811,6 +816,8 @@ Usage:
   --kind <${KINDS.join("|")}>   Which driver the command targets. Required for the control verbs
              (start/stop/drain/resume/status/restart); optional for the read-only \`live\` (defaults to
              \`worker\`).
+  --all                       (status only) Read EVERY kind + the serve carrier in one process.
+                              ⛔ Mutually exclusive with --kind (exit 2); ⛔ takes no value (exit 2).
   --task <id>                 (log only) Restrict to one task's attempts.
   --limit <n>                 (log only) Keep the most recent n attempts (shipped in 0.22.0).
   --since <ISO8601>           (log only) Keep only attempts whose \`ts\` is at or after this instant

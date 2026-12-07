@@ -1,0 +1,537 @@
+#!/usr/bin/env node --experimental-strip-types
+/**
+ * agy-compat-probe.ts — "does the INSTALLED Google Antigravity CLI (`agy`) discover and accept
+ * quay's canonical operator skill?" (gap-agy-cli-quay-mcp-stage1, AC1).
+ *
+ * ── WHY THIS EXISTS ─────────────────────────────────────────────────────────────────────────────
+ * The adapter this task ships (`.agents/skills/*` for skill sharing, `plugin/agy/` for packaging)
+ * is only honest if its claims were MEASURED against the installed CLI. agy is a moving target: its
+ * skill loader, its frontmatter rules and its plugin validator are all version-dependent, and a
+ * fixture-only test would prove "our parser works", never "the installed agy accepts this skill"
+ * (hard rule 4 推论三). So this probe spawns the REAL `agy` and reads its OWN record of what it
+ * expanded — never the model's prose, never a TUI screen (ADR-016).
+ *
+ * ── THE INSTRUMENT (measured on agy 1.5.22, 2026-12-04) ────────────────────────────────────────
+ * `agy --print` expands a slash command that names a SKILL and records it in the `--log-file`:
+ *
+ *     printmode.go:965] Print mode: expanded slash command "quay-task-operator" (skill)
+ *
+ * That line is emitted by the loader, not by the model, so it answers "discovered AND accepted as a
+ * skill" directly. An UNKNOWN slash command produces NO such line (it is treated as a shell command
+ * and auto-denied in headless mode) — which is why the probe ALSO runs a genuine supported-skill
+ * positive control: without it, "no expansion line" is indistinguishable from a broken instrument
+ * (hard rule 3b / 4c).
+ *
+ * ── THREE-VALUED, NEVER BOOLEAN ────────────────────────────────────────────────────────────────
+ * `verdict` is one of:
+ *   compatible     — every live check ran and passed (real skill expanded, control expanded,
+ *                    packaging validated in strict mode).
+ *   incompatible   — a live check ran and FAILED (the CLI is present and disagrees).
+ *   not-evaluated  — `agy` is missing, unauthenticated, or the probe could not obtain a reading.
+ *                    This is NEVER reported as compatible (rule 6: missing value = unexamined).
+ * Exit: 0 compatible · 1 incompatible · 3 not-evaluated (the same convention as the repo's other
+ * probes: `resolve-quay-cli.ts` uses 0/2/3, and 3 = "could not evaluate").
+ *
+ * Usage:
+ *   node --experimental-strip-types plugin/scripts/agy-compat-probe.ts [--json] [--workspace <dir>]
+ *        [--agy <path>] [--no-live] [--timeout <seconds>]
+ *
+ *   --json            machine-readable report (the shape the tests and the self-check read)
+ *   --workspace <dir> the workspace whose `.agents/skills` + `plugin/agy` are judged (default: repo root)
+ *   --agy <path>      the agy binary (default: `agy` on PATH)
+ *   --no-live         skip the model round-trip; the two discovery checks report not-evaluated
+ *   --timeout <secs>  per agy invocation (default 120)
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { parseArgs as baseParseArgs } from './gate-script-base.ts';
+
+const SKILL_NAME = 'quay-task-operator';
+const CONTROL_SKILL_NAME = 'agy-compat-control';
+const CONTROL_TOKEN = 'AGY_COMPAT_CONTROL';
+/** agy 1.5.22 loads only the first 24000 bytes of a skill body (validator warning, measured). */
+const SKILL_BODY_LIMIT_BYTES = 24000;
+
+type Verdict = 'compatible' | 'incompatible' | 'not-evaluated';
+
+interface CheckResult {
+  state: 'passed' | 'failed' | 'not-evaluated';
+  detail: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface CompatReport {
+  probe: 'agy-compat-probe';
+  generatedAt: string;
+  agy: { found: boolean; path: string | null; version: string | null; rawVersion: string | null };
+  workspace: string;
+  skill: {
+    name: string;
+    path: string;
+    present: boolean;
+    isSymlink: boolean;
+    symlinkTarget: string | null;
+    resolvesTo: string | null;
+    bodyBytes: number | null;
+    bodyTruncated: boolean | null;
+    frontmatterFields: string[];
+  };
+  checks: {
+    discovery: CheckResult;
+    positiveControl: CheckResult;
+    packaging: CheckResult;
+  };
+  observations: string[];
+  verdict: Verdict;
+  notEvaluatedReasons: string[];
+}
+
+interface Args {
+  json: boolean;
+  workspace: string;
+  agyPath: string;
+  live: boolean;
+  timeoutSec: number;
+}
+
+function parseArgs(argv: string[]): Args {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+  const parsed = baseParseArgs(['node', 'agy-compat-probe', ...argv], {
+    minArgs: 0,
+    usage: '[--json] [--workspace <dir>] [--agy <path>] [--no-live] [--timeout <seconds>]',
+    help: 'return',
+    errors: 'return',
+    unknown: 'reject',
+    flags: {
+      json: { type: 'boolean' },
+      'no-live': { type: 'boolean' },
+      workspace: { type: 'string' },
+      agy: { type: 'string' },
+      timeout: { type: 'string' },
+    },
+  });
+  if (parsed.help) {
+    printUsage();
+    process.exit(0);
+  }
+  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
+    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
+  if (usageError) {
+    process.stderr.write(`agy-compat-probe: ${usageError}\n`);
+    printUsage();
+    process.exit(2);
+  }
+  const stringFlag = (name: string): string | undefined => {
+    const value = parsed.flags[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const workspace = stringFlag('workspace');
+  const agyPath = stringFlag('agy');
+  const timeout = stringFlag('timeout');
+  return {
+    json: parsed.flags.json === true,
+    workspace: workspace === undefined ? repoRoot : path.resolve(workspace),
+    agyPath: agyPath ? agyPath : 'agy',
+    live: parsed.flags['no-live'] !== true,
+    timeoutSec: timeout ? Number(timeout) : 120,
+  };
+}
+
+function printUsage(): void {
+  process.stdout.write(
+    'Usage: node --experimental-strip-types plugin/scripts/agy-compat-probe.ts [--json] [--workspace <dir>] [--agy <path>] [--no-live] [--timeout <seconds>]\n' +
+      '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated (agy missing / no reading obtained)\n',
+  );
+}
+
+interface RunResult {
+  status: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  error?: string;
+}
+
+function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number }): RunResult {
+  const r = spawnSync(cmd, args, {
+    cwd: opts.cwd,
+    encoding: 'utf8',
+    timeout: opts.timeoutMs ?? 120_000,
+    maxBuffer: 64 * 1024 * 1024,
+    env: process.env,
+  });
+  return {
+    status: r.status,
+    signal: r.signal,
+    stdout: r.stdout ?? '',
+    stderr: r.stderr ?? '',
+    error: r.error ? String((r.error as NodeJS.ErrnoException).code ?? r.error) : undefined,
+  };
+}
+
+/** Read the `version` from `agy --version` (agy prints a bare semver line). */
+function readVersion(agyPath: string): { found: boolean; version: string | null; raw: string | null } {
+  const r = run(agyPath, ['--version'], { timeoutMs: 30_000 });
+  if (r.error === 'ENOENT' || (r.status !== 0 && !r.stdout.trim())) {
+    return { found: false, version: null, raw: null };
+  }
+  const raw = r.stdout.trim();
+  const m = raw.match(/\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/);
+  return { found: true, version: m ? m[0] : null, raw: raw || null };
+}
+
+function readSkill(workspace: string): CompatReport['skill'] {
+  const skillPath = path.join(workspace, '.agents', 'skills', SKILL_NAME);
+  let isSymlink = false;
+  let symlinkTarget: string | null = null;
+  let resolvesTo: string | null = null;
+  let present = false;
+  try {
+    const st = fs.lstatSync(skillPath);
+    isSymlink = st.isSymbolicLink();
+    if (isSymlink) symlinkTarget = fs.readlinkSync(skillPath);
+    resolvesTo = fs.realpathSync(skillPath);
+    present = fs.existsSync(path.join(resolvesTo, 'SKILL.md'));
+  } catch {
+    present = false;
+  }
+  let bodyBytes: number | null = null;
+  let bodyTruncated: boolean | null = null;
+  let frontmatterFields: string[] = [];
+  if (resolvesTo) {
+    const skillMd = path.join(resolvesTo, 'SKILL.md');
+    if (fs.existsSync(skillMd)) {
+      const raw = fs.readFileSync(skillMd, 'utf8');
+      const fm = raw.match(/^---\n([\s\S]*?)\n---\n?/);
+      const body = fm ? raw.slice(fm[0].length) : raw;
+      bodyBytes = Buffer.byteLength(body, 'utf8');
+      bodyTruncated = bodyBytes > SKILL_BODY_LIMIT_BYTES;
+      if (fm) {
+        frontmatterFields = fm[1]
+          .split('\n')
+          .map((l) => l.match(/^([A-Za-z0-9_-]+)\s*:/)?.[1])
+          .filter((x): x is string => Boolean(x));
+      }
+    }
+  }
+  return {
+    name: SKILL_NAME,
+    path: skillPath,
+    present,
+    isSymlink,
+    symlinkTarget,
+    resolvesTo,
+    bodyBytes,
+    bodyTruncated,
+    frontmatterFields,
+  };
+}
+
+interface ExpandReading {
+  expanded: boolean;
+  logLine: string | null;
+  status: string | null;
+  exit: number | null;
+  unauthenticated: boolean;
+  logPath: string;
+}
+
+/**
+ * Run ONE `agy --print` invocation of `/<skillName>` and read the loader's own expansion record.
+ * The log file is the evidence; the model's prose is deliberately ignored.
+ */
+function runSlashExpansion(opts: {
+  agyPath: string;
+  workspace: string;
+  cwd: string;
+  skillName: string;
+  promptSuffix: string;
+  timeoutSec: number;
+}): ExpandReading {
+  const logPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-compat-log-')), 'agy.log');
+  const prompt = `/${opts.skillName} ${opts.promptSuffix}`;
+  const r = run(
+    opts.agyPath,
+    [
+      '--output-format',
+      'json',
+      '--print-timeout',
+      `${Math.max(15, Math.floor(opts.timeoutSec / 2))}s`,
+      '--sandbox',
+      '--log-file',
+      logPath,
+      `-p=${prompt}`,
+    ],
+    { cwd: opts.cwd, timeoutMs: opts.timeoutSec * 1000 },
+  );
+  let logText = '';
+  try {
+    logText = fs.readFileSync(logPath, 'utf8');
+  } catch {
+    logText = '';
+  }
+  const line = logText
+    .split('\n')
+    .find((l) => l.includes('expanded slash command') && l.includes(`"${opts.skillName}"`) && l.includes('(skill)'));
+  let status: string | null = null;
+  try {
+    status = JSON.parse(r.stdout.trim()).status ?? null;
+  } catch {
+    status = null;
+  }
+  const unauthenticated =
+    /authentication failed|Authentication required|not authenticated/i.test(r.stdout + r.stderr) &&
+    status !== 'SUCCESS';
+  return {
+    expanded: Boolean(line),
+    logLine: line ? line.trim() : null,
+    status,
+    exit: r.status,
+    unauthenticated,
+    logPath,
+  };
+}
+
+/**
+ * A genuine, minimal, SUPPORTED skill: proves the instrument can see a working skill at all.
+ *
+ * The control workspace is a GIT repository on purpose. Measured on agy 1.5.22: `.agents/skills` is
+ * resolved from the WORKSPACE root, which is the enclosing git root — run from `nested/dir` inside a
+ * git repository the skill expands, while the same layout in a plain (non-git) temp tree does not
+ * (the workspace root is then simply the cwd). Building the control without a git root would make
+ * the control fail for a reason that has nothing to do with skill support.
+ */
+function makeControlWorkspace(): { root: string; cwd: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-compat-control-'));
+  spawnSync('git', ['init', '-q', root], { encoding: 'utf8' });
+  const skillDir = path.join(root, '.agents', 'skills', CONTROL_SKILL_NAME);
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    [
+      '---',
+      `name: ${CONTROL_SKILL_NAME}`,
+      `description: Probe-only control skill. Use only when the prompt explicitly names ${CONTROL_SKILL_NAME}.`,
+      '---',
+      '',
+      `# ${CONTROL_SKILL_NAME}`,
+      '',
+      `Reply with exactly: ${CONTROL_TOKEN}`,
+      '',
+    ].join('\n'),
+  );
+  const cwd = path.join(root, 'nested', 'dir');
+  fs.mkdirSync(cwd, { recursive: true });
+  return { root, cwd };
+}
+
+/** Find a nested directory inside `workspace` to prove workspace-root (not cwd) resolution. */
+function nestedCwd(workspace: string): string {
+  const candidate = path.join(workspace, 'packages', 'quay', 'src');
+  return fs.existsSync(candidate) ? candidate : workspace;
+}
+
+function validatePackaging(opts: { agyPath: string; workspace: string; timeoutSec: number }): {
+  check: CheckResult;
+  findings: Array<{ severity: string; file: string; message: string }>;
+} {
+  const pluginRoot = path.join(opts.workspace, 'plugin', 'agy');
+  if (!fs.existsSync(path.join(pluginRoot, 'plugin.json'))) {
+    return {
+      check: { state: 'failed', detail: `no agy plugin manifest at ${path.join(pluginRoot, 'plugin.json')}` },
+      findings: [],
+    };
+  }
+  const r = run(opts.agyPath, ['plugin', 'validate', '--strict', '--json', pluginRoot], {
+    timeoutMs: opts.timeoutSec * 1000,
+  });
+  let findings: Array<{ severity: string; file: string; message: string }> = [];
+  try {
+    const parsed = JSON.parse(r.stdout);
+    findings = Array.isArray(parsed.findings) ? parsed.findings : [];
+  } catch {
+    return {
+      check: {
+        state: 'not-evaluated',
+        detail: `validator produced unparseable output (exit ${r.status}): ${(r.stdout + r.stderr).slice(0, 300)}`,
+      },
+      findings,
+    };
+  }
+  const errors = findings.filter((f) => f.severity === 'error').length;
+  const warnings = findings.filter((f) => f.severity === 'warning').length;
+  return {
+    check: {
+      state: r.status === 0 ? 'passed' : 'failed',
+      detail:
+        r.status === 0
+          ? `agy plugin validate --strict passed (${findings.length} note(s))`
+          : `agy plugin validate --strict failed: ${errors} error(s), ${warnings} warning(s)`,
+      evidence: { exit: r.status, findings },
+    },
+    findings,
+  };
+}
+
+export function probe(args: Args): CompatReport {
+  const observations: string[] = [];
+  const notEvaluatedReasons: string[] = [];
+  const version = readVersion(args.agyPath);
+  const skill = readSkill(args.workspace);
+
+  const report: CompatReport = {
+    probe: 'agy-compat-probe',
+    generatedAt: new Date().toISOString(),
+    agy: { found: version.found, path: version.found ? args.agyPath : null, version: version.version, rawVersion: version.raw },
+    workspace: args.workspace,
+    skill,
+    checks: {
+      discovery: { state: 'not-evaluated', detail: 'not run' },
+      positiveControl: { state: 'not-evaluated', detail: 'not run' },
+      packaging: { state: 'not-evaluated', detail: 'not run' },
+    },
+    observations,
+    verdict: 'not-evaluated',
+    notEvaluatedReasons,
+  };
+
+  if (!version.found) {
+    notEvaluatedReasons.push(`agy not found at "${args.agyPath}" — nothing about skill compatibility can be measured`);
+    report.checks.discovery.detail = 'agy missing';
+    report.checks.positiveControl.detail = 'agy missing';
+    report.checks.packaging.detail = 'agy missing';
+    return report;
+  }
+  if (!version.version) {
+    notEvaluatedReasons.push('agy --version produced no parseable semver');
+  }
+
+  if (skill.isSymlink) {
+    observations.push(
+      `skill directory is a symlink (${skill.symlinkTarget}) — sharing the canonical policy instead of copying it; agy resolves it to ${skill.resolvesTo}`,
+    );
+  }
+  if (skill.bodyTruncated) {
+    observations.push(
+      `skill body is ${skill.bodyBytes} bytes; agy loads only the first ${SKILL_BODY_LIMIT_BYTES} (the tail is not in the model's context)`,
+    );
+  }
+  if (skill.frontmatterFields.length) {
+    observations.push(`frontmatter fields offered to agy: ${skill.frontmatterFields.join(', ')}`);
+  }
+
+  // Packaging is measured even when the live round-trip is skipped: it is a pure CLI reading.
+  const packaging = validatePackaging({ agyPath: args.agyPath, workspace: args.workspace, timeoutSec: args.timeoutSec });
+  report.checks.packaging = packaging.check;
+  for (const f of packaging.findings) {
+    if (f.severity !== 'note') observations.push(`validator ${f.severity} (${f.file}): ${f.message.split('\n')[0]}`);
+  }
+
+  if (!args.live) {
+    notEvaluatedReasons.push('--no-live: neither discovery nor the positive control was run');
+    report.checks.discovery.detail = '--no-live';
+    report.checks.positiveControl.detail = '--no-live';
+    return report;
+  }
+
+  // ── positive control FIRST: if a genuinely supported skill is not expanded, the instrument is
+  //    broken and the real-skill reading below would be meaningless (hard rule 4c — a judge with no
+  //    true-sample dry run cannot tell "absent" from "blind").
+  const control = makeControlWorkspace();
+  let controlReading: ExpandReading | null = null;
+  try {
+    controlReading = runSlashExpansion({
+      agyPath: args.agyPath,
+      workspace: control.root,
+      cwd: control.cwd,
+      skillName: CONTROL_SKILL_NAME,
+      promptSuffix: 'Take no other action.',
+      timeoutSec: args.timeoutSec,
+    });
+  } finally {
+    fs.rmSync(control.root, { recursive: true, force: true });
+  }
+
+  if (controlReading?.unauthenticated) {
+    notEvaluatedReasons.push('agy is not authenticated (print mode requires a signed-in account) — no live reading');
+    report.checks.positiveControl = { state: 'not-evaluated', detail: 'agy not authenticated', evidence: { exit: controlReading.exit } };
+    report.checks.discovery = { state: 'not-evaluated', detail: 'agy not authenticated' };
+    return report;
+  }
+  report.checks.positiveControl = controlReading?.expanded
+    ? {
+        state: 'passed',
+        detail: 'a genuine supported control skill was discovered and expanded (instrument proven live)',
+        evidence: { logLine: controlReading.logLine, status: controlReading.status, exit: controlReading.exit },
+      }
+    : {
+        state: 'failed',
+        detail: `control skill ${CONTROL_SKILL_NAME} was NOT expanded — the probe cannot see supported skills, so no compatible verdict is possible (exit ${controlReading?.exit ?? 'null'}, log ${controlReading?.logPath ?? 'missing'})`,
+        evidence: { exit: controlReading?.exit ?? null, logPath: controlReading?.logPath ?? null },
+      };
+
+  // ── the real skill, from a NESTED cwd (the workspace root, not the cwd, is what agy resolves).
+  const realReading = runSlashExpansion({
+    agyPath: args.agyPath,
+    workspace: args.workspace,
+    cwd: nestedCwd(args.workspace),
+    skillName: SKILL_NAME,
+    promptSuffix: 'Reply with exactly SKILL_LOADED and take no other action.',
+    timeoutSec: args.timeoutSec,
+  });
+  if (realReading.unauthenticated) {
+    report.checks.discovery = { state: 'not-evaluated', detail: 'agy not authenticated during the real-skill run' };
+    notEvaluatedReasons.push('agy not authenticated during the real-skill run');
+  } else if (realReading.expanded) {
+    report.checks.discovery = {
+      state: 'passed',
+      detail: `the existing ${SKILL_NAME} skill was discovered and expanded from a nested cwd`,
+      evidence: { logLine: realReading.logLine, status: realReading.status, exit: realReading.exit, cwd: nestedCwd(args.workspace) },
+    };
+    observations.push(
+      `agy resolves .agents/skills from the WORKSPACE root (the enclosing git root), not the cwd — measured from ${nestedCwd(args.workspace)}`,
+    );
+  } else {
+    report.checks.discovery = {
+      state: 'failed',
+      detail: `agy did not expand /${SKILL_NAME} (exit ${realReading.exit}, status ${realReading.status ?? 'null'})`,
+      evidence: { exit: realReading.exit, status: realReading.status, logPath: realReading.logPath },
+    };
+  }
+
+  const states = Object.values(report.checks).map((c) => c.state);
+  report.verdict = states.every((s) => s === 'passed')
+    ? 'compatible'
+    : states.includes('failed')
+      ? 'incompatible'
+      : 'not-evaluated';
+  if (report.verdict === 'not-evaluated' && notEvaluatedReasons.length === 0) {
+    notEvaluatedReasons.push('one or more checks could not be evaluated');
+  }
+  return report;
+}
+
+function printHuman(r: CompatReport): void {
+  const out = (s: string) => process.stdout.write(`${s}\n`);
+  out(`=== agy-compat-probe (agy ${r.agy.version ?? 'not found'}) ===`);
+  out(`workspace: ${r.workspace}`);
+  out(`skill:     ${r.skill.path}${r.skill.isSymlink ? ` -> ${r.skill.symlinkTarget}` : ''}`);
+  out(`  present=${r.skill.present} body=${r.skill.bodyBytes ?? '?'}B truncated=${r.skill.bodyTruncated}`);
+  for (const [name, c] of Object.entries(r.checks)) out(`${c.state === 'passed' ? 'PASS' : c.state === 'failed' ? 'FAIL' : 'SKIP'} ${name}: ${c.detail}`);
+  for (const o of r.observations) out(`note: ${o}`);
+  for (const n of r.notEvaluatedReasons) out(`not-evaluated: ${n}`);
+  out(`=== VERDICT: ${r.verdict.toUpperCase()} ===`);
+}
+
+function main(): void {
+  const args = parseArgs(process.argv.slice(2));
+  const report = probe(args);
+  if (args.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  else printHuman(report);
+  process.exit(report.verdict === 'compatible' ? 0 : report.verdict === 'incompatible' ? 1 : 3);
+}
+
+main();
