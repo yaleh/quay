@@ -46,9 +46,7 @@ criterion: |-
   done
   [ -n "$consumer_hit" ] || { echo "CAUSE=fidelity-consumer-detached — no module under packages/quay/src imports $fid_base and CALLS criterionFidelityVerdict(" >&2; exit 1; }
   # 已退役的 src 根转发面不得复活（AC-911 / AC-347 的裁定）。
-  if git cat-file -e develop:packages/quay/src/criterion-fidelity.ts 2>/dev/null; then
-    echo "CAUSE=retired-src-root-fidelity-shim-resurrected — develop's packages/quay/src/criterion-fidelity.ts exists again (AC-911 retired it)" >&2; exit 1
-  fi
+  ! git cat-file -e develop:packages/quay/src/criterion-fidelity.ts 2>/dev/null || { echo "CAUSE=retired-src-root-fidelity-shim-resurrected — develop's packages/quay/src/criterion-fidelity.ts exists again (AC-911 retired it)" >&2; exit 1; }
   echo "PASS: GOAL-032 landed as exactly one merge commit (second parent = goal tip); develop's single parseFidelityVerdict definition CALLS the kernel parser, goal-driver CALLS it too, a production consumer calls it, and the retired src-root forwarding shim stays absent"
 expect: exit 0 = 合并形态正确、develop 上 parseFidelityVerdict
   定义唯一且【调用】kernel、goal-driver 亦【调用】kernel、存在生产消费者调用、已退役的 src 根转发面不复活；exit 1 =
