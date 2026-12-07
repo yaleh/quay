@@ -38,7 +38,7 @@ depends_on:
 - AC1: `host-parity-check.ts --json` → `skills.hostMappingCoversAllHosts: "12/12 portable skills map all three hosts"`, verdict `compatible`, exit 0（同轮 `agy.skillBodyLimit` 亦绿）。
 - AC2: `node --test plugin/test/host-skill-mapping.test.mjs` → 8/8 通过（含 5 条负臂：缺节、缺 agy、只在后续 ## 节提到 agy、subagent 技能缺串行措辞、缺 fail-closed 措辞；另 1 条正臂确认 builder 本身合格，负臂只差被弯的那一个输入）。便携清单从 `plugin/hosts.json` 读取，不在测试里复制第二份。
 - AC3: `execute` / `loop-driver` / `quay-task-to-plan` 三处 ## Host mapping 均含 `serially in this session` 与 `fail closed`/`Fail-closed`，由 AC2 的测试逐条断言（非 subagent 技能不要求该措辞——负臂 6 证明不会产生假红）。
-- AC4: 各 SKILL.md 字节数（wc -c）：init 23999（为容纳本节把两段重复散文压缩了同等篇幅，仍 ≤ 24000）、quay-file-task 22315、loop-driver 19430、其余均更小；最大者 = init 23999 B。
+- AC4 (实测 `wc -c`，2026-12-07)：init 23999、quay-file-task 22363、loop-driver 19112、drivers 12313、quay-directive 12254、execute 11309、quay-recover-dispatch 10447、quay-task-operator 10047、quay-task-to-plan 8396、extension-point-refactor 6706、quay-native-methodology 4982、quay-webui-bootstrap-methodology 3985 — 最大者 init 23999 B ≤ 24000。init 为容纳本节压缩了两段重复散文，净增为 0 以内。
 
 ## Dark axis
 
