@@ -1,7 +1,7 @@
 ---
 id: gap-goal-ring-round-never-completes-under-flat-watchdog
 title: goal 机械环必须产出【完成的轮】：轮工时被扁平 30min caller 看门狗整轮丢弃（AC-950 恒红）
-status: todo
+status: ready
 labels:
   - gap
   - goal-driver
