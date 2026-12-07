@@ -523,6 +523,98 @@ needs-human」这条出口**不存在**；而 exited-not-landed 的成因是「A
 - (b) 把本任务拆成两条：「代码面」（AC4/5/6，已绿，可随 fan-in 落地，DoD 不依赖 Release run）与
   「取值域恢复」（AC1/2/3，一次外部 Release 动作），后者在 release 全绿后单独勾选。
 
+### 2026-12-07T08:00Z 续做轮（第 6 次派发）—— AC4/5/6 重取为绿；把「切不了版」测成直接读数，并把它拆成独立任务
+
+本轮 worktree 已含 develop（`4a4dcd3c6`；`git rev-list --count HEAD..develop` = 0）。按 `PREBUILT_DIST_STALE`
+指示重建 dist（`packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` +
+`plugin/scripts/sync-vendor.sh --sync-dist`；两条 build 均 `scopeMode=systemd-scope / memoryMaxBytes=4294967296 / oomKill=0`），
+随后重取 AC4/AC5/AC6（第 7 次独立重取）：
+
+```text
+(1) 真树  node ... workflow-dispatch-home-check.ts --root <wt>
+    PASS: ok: 4 workflow file(s) read; … ci.yml, driver-restart-integration.yml,
+          publish-plugin-dist.yml, release.yml                                     EXIT=0
+(2) 注入 new-gate.yml（on:\n  workflow_dispatch:）
+    CAUSE=dispatch-home-outside-set …: new-gate.yml.（输出中出现 2 次）             EXIT=1
+(3) 移除 new-gate.yml → PASS: ok: 4 …                                             EXIT=0
+(4) root 无 .github/workflows/ → CAUSE=no-workflow-files …                         EXIT=3
+(5) grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+    1052:  # @static-object .github/workflows/ …
+    1053:  run_checker "workflow-dispatch-home-check" node --no-warnings --experimental-strip-types …
+(6) bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+    summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+(7) bash scripts/test.sh --for-task gap-ac270-… --allow-thin
+    ✔ 9/9 (plugin/test/workflow-dispatch-home-check.test.mjs)  ℹ pass 9 / ℹ fail 0   SCOPED_EXIT=0
+(8) anti-drift-touches-check.ts … --merge-target develop
+    ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (8 glob(s))        EXIT=0
+(9) sibling：grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md
+    51:- Master: `50d8c96b6` retired …；grep -n '46a52d9d' →（无命中）；status: done
+```
+
+**本轮修掉本分支自己的天花板缺陷（提交 `931a2096e`；`201054c15` 更正其中记错的 develop sha）**
+
+```text
+$ bash plugin/scripts/publish-dist-branch.sh --branch ac270-reanchor-probe   # 本地 orphan 提交，⛔ 无 --push
+$ git archive ac270-reanchor-probe | tar -x -C <dir>
+$ node ... shipped-set-rules.ts --check <dir> --size-ceiling --json
+  totals={"files":323,"bytes":80901403,"shLines":8177}
+  baseline.shipped={"files":316,"bytes":80171135,"shLines":7861}
+  size={"ok":false,"over":["files","shLines"]}                                  EXIT=1
+$ node ... shipped-set-rules.ts --reanchor <dir> --why "…"
+  OK — baseline re-anchored（artifact totals {"files":323,"bytes":80901403,"shLines":8177}）
+$ node ... shipped-set-rules.ts --check <dir> --size-ceiling                    EXIT=0（size.over=[]）
+```
+
+归因（实测，不是推断）：本任务新增的检查器随既有 bundle 一起发布，在 artifact 里**贡献 0 files / 0 .sh lines**；
+316→323 files、7861→8177 .sh lines 全部是 2026-12-06T21:19Z 以来 develop 的既存增长。⇒ 本分支与 develop
+在受闸的两根轴上是**同一个读数**（323 / 8177）。scratch orphan 分支已 `git branch -D`（⛔ 不留 ref，AC-271 枚举该命名空间）。
+
+**AC1/AC2/AC3 仍未满足（逐字，主检出，2026-12-07T07:58Z）**
+
+```text
+$ git ls-remote origin refs/heads/master → 50d8c96b65f50e5566e520d29bede737328aabb2\trefs/heads/master
+$ git rev-parse master → 50d8c96b65f50e5566e520d29bede737328aabb2 ; git tag --points-at master →（空）
+$ git rev-list master --not --tags | wc -l → 4
+$ node packages/quay/bin/quay.js goal gate AC-270 --dry-run
+  "verdict": "fail" … CAUSE=master-moved-to-a-non-tag-commit — master is at 50d8c96b6 …   exit=1
+$ git show develop:VERSION → 0.32.0 ; git tag -l 'v0.32*' / git ls-remote --tags origin 'v0.32*' →（空）
+```
+
+**「切不了版」的直接读数（本轮实测，不是推断）**
+
+```text
+$ bash plugin/scripts/release-cut.sh 0.32.0 --root /data/home/yale/work/quay --dry-run
+CAUSE=release-cut-shipped-set-ceiling-exceeded — files 323 > ceiling 311 (exceeds by 12);
+  shLines 8177 > ceiling 7489 (exceeds by 688) …                                  exit=2
+```
+
+⇒ 切版被拒**与版本号无关**：develop 的基线（AC-188 的 311/7489）落后于它自己的产物。
+`--allow-shipped-set-ceiling` **不解阻塞**（只是把同一判定推迟到 tag 树上的 `shipped-set-clean`，必红，
+`advance-master` 永不执行，判定不可事后修复）。
+
+⇒ 已按「独立缺口独立立案」把这一步拆出去：`tasks/gap-develop-shipped-set-ceiling-stale-2026-12-07.md`
+（经 `task_write` 立案，author→ready shape gate `ok:true`，AC1-AC4 可在 worker 内全部验证，经 fan-in 落地 develop）。
+本任务不再把「先在 develop 上重锚天花板」当成一次只写在本任务 Blocker 里的、等人做的隐形步骤。
+
+**⚠️ 但这不解除本任务的全部阻塞**：拆分只消掉 ceiling 这一条前置。AC1/AC2/AC3 还需要的
+「把 `origin/master` 并进发布线 → `release-cut.sh` 切版 → dispatch `release.yml`」**每一步都写 develop 或推远端**
+（tag / `gh workflow run`），仍不在 worker 契约（「除 driver 收尾合并外不碰 develop」）内。⇒ 本任务的
+最后一步仍需要**人/manager 或 driver 收尾路径**执行；worker 再派发只会产出同一份只读读数。
+
+**本轮 ⛔ 没有**推 tag、⛔ 没有 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`、
+⛔ 没有写 develop（除 driver 收尾合并）。
+
+**下一位的执行顺序（前提：ceiling 任务已落地 develop）**
+
+```text
+① git merge origin/master      # 冲突 .github/workflows/driver-restart-integration.yml ⇒ 取 develop 侧 --job-scope 版
+② bash plugin/scripts/release-cut.sh 0.32.0 --dry-run     # 必须 PASS（不再 …ceiling-exceeded）
+③ bash plugin/scripts/release-cut.sh 0.32.0               # push tag + develop + dispatch release.yml
+④ node --experimental-strip-types plugin/scripts/ci-runs-collect.ts --workflow release.yml --branch v0.32.0
+⑤ git fetch origin master:master
+⑥ 重取 AC1/AC2/AC3 并勾选 ⇒ 本分支随 fan-in 落地
+```
+
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本次改动是新增一个叶子检查器（plugin/scripts/workflow-dispatch-home-check.ts 只 import gate-script-base，无反向依赖）并把它登记进既有 static-gate registry，不改变任何模块的依赖方向；而 archguard 把本仓 plugin/scripts 视为单一 (root) 包，其 cycles=0 对该改动是 NOT-EVALUATED 而非一次测量，故这里不摆放数值读数。

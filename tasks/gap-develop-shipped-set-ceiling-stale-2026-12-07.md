@@ -2,7 +2,7 @@
 id: gap-develop-shipped-set-ceiling-stale-2026-12-07
 title: develop 的 shipped-set 尺寸天花板（311/7489）低于自身 artifact（323/8177）⇒ 任何
   release-cut 被 preflight 拒绝
-status: todo
+status: ready
 labels:
   - gap
   - release
@@ -67,3 +67,4 @@ develop 的 `plugin/shipped-set-baseline.json` 的 `shipped` ≥ 从 develop 自
 ## Touches
 
 - `plugin/shipped-set-baseline.json`
+- `tasks/gap-develop-shipped-set-ceiling-stale-2026-12-07.md`
