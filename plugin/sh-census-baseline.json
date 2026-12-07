@@ -560,8 +560,25 @@
         "duplicateCopies": "0 (no experiments/** mirror of the new files)"
       },
       "structural": "plugin/scripts/publish-dist-branch.sh 94 -> 102 code lines (embedded [node]); plugin/scripts/codex-plugin-install.sh 0 -> 3 (new, embedded [node]). Per-file attribution taken from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-07 (gap-execute-skill-24kb-compression — the task's own delta, re-anchored on top of develop's 2026-12-07 chain)",
+      "from": {
+        "embeddedInterpreterLines": 6566,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6565,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-1) — the task widened sync-vendor.sh's execute-skill mirror from SKILL.md-only to the whole skills/execute directory (SKILL.md + references/). That rewrite of the two branches removed 6 code lines (`echo` + `for name in execute; do` + `cmp_or_report` with its 3 continuation lines + `done`) in the --check branch and 3 in the mirror branch, added 3 (`echo` + `diff -r … || { … DRIFT=1; }`) and 3 (`echo` + `rm -rf && mkdir -p` + `cp -r`), plus 2 new `EXECUTE_SKILL_SRC/DST` assignments: -6+3+2 = -1. ⛔ AC6 of plugin/test/sh-census-check.test.mjs requires the committed baseline to EQUAL the live reading, not merely bound it; a downward move needs its own re-anchor exactly like an upward one (otherwise the static layer reds on a change that is the intended direction). Measured with the checker's OWN reading on this tree after merging develop: --json → totals.embeddedInterpreterLines 6565 — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "-1 = plugin/scripts/sync-vendor.sh 331 -> 330 code lines (embedded [node], so ALL of its code lines are on this axis). Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/sync-vendor.sh, and no other .sh on the tree differs from develop.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/sync-vendor.sh 331 -> 330 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6566,
+  "embeddedInterpreterLines": 6565,
   "duplicateCopies": 0
 }
