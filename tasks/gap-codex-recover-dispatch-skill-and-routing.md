@@ -62,4 +62,7 @@ Codex 有一个可调用的 `quay-recover-dispatch` 技能：人明确要求重�
 - `plugin/skills/execute/SKILL.md`
 - `plugin/skills/drivers/SKILL.md`
 - `plugin/test/quay-recover-dispatch-contract.test.mjs` (new)
+- `plugin/codex-skills.json` (the Codex package include list — AC6's delivery face: without the entry the published package cannot render `quay:quay-recover-dispatch`)
+- `plugin/test/plugin-packaging.test.mjs` (its exact on-disk skill-directory set must gain the new skill)
+- `packages/quay-native/skills/execute/SKILL.md` (the canonical source of the bundled `execute` skill — the routing edit must be byte-identical here, enforced by plugin-packaging.test.mjs)
 - `tasks/gap-codex-recover-dispatch-skill-and-routing.md`
