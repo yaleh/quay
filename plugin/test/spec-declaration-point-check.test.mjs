@@ -85,7 +85,15 @@ test("real repo is GREEN — every on-disk SPEC declared at each real declaratio
   assert.ok(res.declarationPoints.length >= 2, `expected ≥2 declaration points, got ${res.declarationPoints.length}`);
   const rel = res.declarationPoints.map((d) => path.relative(repoRoot, d.path));
   assert.ok(rel.includes(path.join("plugin", "skills", "manager", "SKILL.md")), "manager SKILL index is a declaration point");
-  assert.ok(rel.includes(path.join("plugin", "skills", "init", "SKILL.md")), "init SKILL reference-doc is a declaration point");
+  // The init skill's SPEC index moved out of SKILL.md into its references/ dir
+  // (gap-init-skill-24kb-compression): the body stays under agy's 24 KB loader limit, and the
+  // declaration point follows the block. Asserted by DIRECTORY, not by file — the checker itself
+  // derives its points by grep (AC2: no hardcoded path list), so pinning one exact file here would
+  // re-introduce the drift the checker is designed to avoid.
+  assert.ok(
+    rel.some((p) => p.startsWith(path.join("plugin", "skills", "init") + path.sep)),
+    "the init skill must still carry a SPEC declaration point (SKILL.md or a file under its references/)",
+  );
   for (const d of res.declarationPoints) {
     assert.deepEqual(d.missingSpecs, [], `real declaration point must be complete: ${d.path}`);
   }
