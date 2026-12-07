@@ -480,6 +480,30 @@
         "shLines": 8177
       },
       "why": "v0.32.0 cut preflight (tasks/gap-develop-shipped-set-ceiling-stale-2026-12-07): artifact built from develop 1571bfcbf406871ca9f446c6401d730497eeab52 by the canonical publisher (plugin/scripts/publish-dist-branch.sh run in a release-shaped worktree at that commit) and extracted with git archive. BEFORE -> AFTER: files 311 -> 323 (+12), shLines 7489 -> 8177 (+688), bytes 71435341 -> 80902520 (bytes reported, not gated — SIZE_GATED_AXES = files, shLines). The growth accumulated between the 2026-11-01 anchor and this reading across landed tasks; the three dev-only ratchet axes stay 0/0/0 (the added content is shipped content, not rule-excluded content). Recorded from the artifact's OWN reading, never hand-fitted."
+    },
+    {
+      "when": "2026-12-07T15:04:47.293Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 323,
+          "bytes": 80902520,
+          "shLines": 8177
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 341,
+        "bytes": 80703552,
+        "shLines": 8505
+      },
+      "why": "0.32.0 three-host parity delivery: plugin/hosts.json is the single capability declaration; host-doctor + host-parity-check are new shipped instruments; plugin/agy now carries the 12 portable skills plus the install entry; plugin/skills/{init,execute}/references carry the content moved out of the 24KB bodies; runner-static-gate wires host-parity-check. Every added file is a shipped product surface, so the artifact's own totals grow deliberately (files 323->341, shLines 8177->8505)."
     }
   ],
   "_axes": {
@@ -493,8 +517,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 323,
-    "bytes": 80902520,
-    "shLines": 8177
+    "files": 341,
+    "bytes": 80703552,
+    "shLines": 8505
   }
 }
