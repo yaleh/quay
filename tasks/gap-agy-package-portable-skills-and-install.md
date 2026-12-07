@@ -1,7 +1,7 @@
 ---
 id: gap-agy-package-portable-skills-and-install
 title: agy 包携带 12 个可移植技能 + 可重复安装/验证入口
-status: todo
+status: ready
 labels:
   - gap
 parent: null
