@@ -45,7 +45,7 @@ const REFERENCES = [
   },
   {
     file: "loop-fan-in-keys.md",
-    why: "the loop: fan-in contract keys + scripts/test.sh tolerance obligations",
+    why: "the loop: fan-in contract keys + the suite entrypoint's tolerance obligations",
   },
 ];
 
