@@ -27,25 +27,99 @@ quay init 目前在消费项目落 .codex/config.toml 并写 [mcp_servers.quay]�
 
 ## AC
 
-- [ ] 在 fixture 上 quay init 后，.codex/config.toml 不存在或没有 [mcp_servers.quay]；host-doctor 的 codex.consumerProjectMcp 通过。
-- [ ] printInstallSteps 输出含三宿主各自的安装命令与检测步骤。
-- [ ] 本仓 .codex/config.toml 的 args[0] = plugin/vendor/quay/dist/quay.js，无 default_tools_approval_mode；host-doctor --host codex 的 dev 检查通过。
-- [ ] 闭集测试、quay-init-closure-assertion 与相关文档同步更新；旧断言不残留。
-- [ ] --agents-skills 只在显式传入时写符号链接，默认不写。
+- [x] 在 fixture 上 quay init 后，.codex/config.toml 不存在或没有 [mcp_servers.quay]；host-doctor 的 codex.consumerProjectMcp 通过。
+- [x] printInstallSteps 输出含三宿主各自的安装命令与检测步骤。
+- [x] 本仓 .codex/config.toml 的 args[0] = plugin/vendor/quay/dist/quay.js，无 default_tools_approval_mode；host-doctor --host codex 的 dev 检查通过。
+- [x] 闭集测试、quay-init-closure-assertion 与相关文档同步更新；旧断言不残留。
+- [x] --agents-skills 只在显式传入时写符号链接，默认不写。
 
 ## DoD
 
 新项目不再获得项目级 MCP 定义或 approval 键；三宿主安装步骤由 init 打印；本仓 Codex dogfood 跑 vendored dist；doctor 对消费项目与 dev 仓均按新策略判绿。
+
+## Evidence
+
+实施：`packages/quay/src/init.ts` 删除 `generateCodexConfigToml`，`writeCodexTrioIfAbsent` → `writeHostGuideIfAbsent`（只写 `.agents/skills/` + `AGENTS.md`，`--agents-skills` 才建符号链接）；`delivery-surface.ts` 的 `CLOSED_SET_ITEMS` 去掉 `.codex/config.toml`；`printInstallSteps` 分三节；CLI 新增 `--agents-skills`。构建：`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`（fan-in `ensurePrebuiltDist` 的同一三步）。
+
+### AC1 — fixture 上 init 不落项目级 MCP；doctor 的 consumerProjectMcp 通过
+
+```
+$ node --experimental-strip-types packages/quay/bin/quay.ts init --root <fixture> --plugin-root <wt>/plugin --test-command true --auto-commit-skip
+init-exit=0
+$ find <fixture> -maxdepth 3
+<fixture>/.claude/{launch.settings.json,settings.json} <fixture>/.gitignore <fixture>/.quay/{config.yml,profiles.yml} <fixture>/.agents/skills <fixture>/AGENTS.md <fixture>/tasks <fixture>/goals
+$ test -e <fixture>/.codex/config.toml  ⇒ NO (absent)
+
+$ node --experimental-strip-types plugin/scripts/host-doctor.ts --workspace <fixture> --home <fresh-home> --host codex --json
+not-evaluated  codex.workspaceConfig — no <fixture>/.codex/config.toml (relies on the user-level plugin; allowed)
+passed         codex.consumerProjectMcp — no <fixture>/.codex/config.toml — the consumer re-declares no server; the user-level plugin supplies it
+```
+
+（`consumerProjectMcp` 原本在“无表”时**根本不输出**，与“没查”同形；本任务把它改成显式 `passed`，硬规则 3b。）
+
+### AC2 — printInstallSteps 三宿主安装命令 + 检测步骤
+
+`printInstallSteps({homeDir:<fresh>})` 实测输出三节：`── 1. Claude Code ──`（沿用 step-0 读 installed_plugins.json 的 present/absent/not-evaluated 三态）、`── 2. Codex ──`（`codex mcp list | grep -q '^quay'` 检测 → `codex-mcp-sync.sh --install-only` + `codex-plugin-install.sh` → `codex-stage1-selfcheck.sh`）、`── 3. agy (Google Antigravity CLI) ──`（`agy mcp list | grep -Eq '^quay[[:space:]]'` 检测 → `codex-mcp-sync.sh --install-only` + `agy mcp add quay node "$HOME/.local/share/quay/quay.js" mcp` → `agy-stage1-selfcheck.sh`）。三节各自先检测、避免重复注册；Codex/agy 节不出现 project/local scope 配方（`init-install-steps-user-scope` 6 条断言仍绿）。
+
+### AC3 — 本仓 dogfood config + doctor dev 检查
+
+`.codex/config.toml`：
+
+```
+[mcp_servers.quay]
+command = "node"
+args = ["plugin/vendor/quay/dist/quay.js", "mcp"]
+cwd = "."
+```
+
+无 `default_tools_approval_mode`；`cwd="."` 为相对锚点（tracked config 不能写绝对路径，2026-11-02 CI 事故）。`host-doctor.ts --host codex --json`（worktree=dev workspace）：
+
+```
+passed  codex.workspaceApproval — no default_tools_approval_mode (2026-12-07 decision)
+passed  codex.devWorkspaceMcpSource — dev workspace spawns plugin/vendor/quay/dist/quay.js
+passed  codex.devWorkspaceCwd — cwd=. resolves to <worktree>
+```
+
+（该宿主整体 verdict 仍 `incompatible`，唯一红是 `codex.installedSkillsMatch`：本机用户级 Codex marketplace 包缺 `quay-recover-dispatch`，属宿主安装状态读数，不是本任务的 dev 检查。）
+
+### AC4 — 闭集/断言/文档同步，旧断言不残留
+
+```
+$ node --experimental-strip-types plugin/scripts/quay-init-closure-assertion.ts --gate --root <wt>
+PASS: quay-init laydown is within the closed set (6 file(s), zero extension-file copies) and the failure path reports all 9 closed-set items
+```
+
+旧断言清点并更新：`packages/quay/test/init.test.mjs`（三件套/config 生成器/approval 三组 → host-surface 组）、`init-rerun-convergence.test.mjs`（TRIO → HOST_SURFACE）、`plugin/test/quay-init.test.mjs`、`install-config-driven-e2e.test.mjs`（删 CONFIG_CLASS 项）、`plugin/test/codex-stage1-adapter.test.mjs`（quay.ts → vendored dist + 禁 approval）、`plugin/test/codex-stage1-spawn-verify.test.mjs`（禁绝对 cwd，允许相对）、`plugin/scripts/codex-stage1-selfcheck.sh`、`codex-stage1-spawn-verify.sh`、`plugin/test/host-doctor.test.mjs`；文档：`plugin/skills/init/SKILL.md`（九项闭集 + `--agents-skills` + 三宿主安装）、`AGENTS.md`、`plugin/.codex/AGENTS.md`。
+
+测试：`init.test.mjs` 102/102；`init-rerun-convergence` + `init-install-steps-user-scope` 12/12；`plugin/test/quay-init.test.mjs` 18/18；`codex-stage1-adapter` + `codex-stage1-spawn-verify` 39/39；`host-doctor.test.mjs` 10/10；`quay-init-laydown-closure.test.mjs` 7/7；`install-config-driven-e2e.test.mjs` 7/7；`scripts/agents-claude-drift-check.ts` exit 0；`npx tsc --noEmit -p packages/quay` exit 0。
+
+### AC5 — --agents-skills 默认不写、显式才写
+
+`init.test.mjs` 实测两臂：默认 `.agents/skills/` 为空目录（`readdirSync ⇒ []`）；`init --agents-skills --plugin-root <wt>/plugin` 后每个条目都是 `lstatSync().isSymbolicLink()` 且解析到真实 skill 目录（含 `quay-task-operator`）。CLOSED_SET 仍保留 `.agents/skills`（allowed write），默认不产生内容。
+
+### 暗轴记录（ADR-007）
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0 retiredShimHits=0（exit 0 PASS）
+- L_G archguard-runner: entitySccCount=0 directoryCycleCount=0 directoryCyclesEvaluated=true（6 scopes，exit 0「PASS — no dependency cycles in any scope」）
 
 ## Touches
 
 - tasks/gap-quay-init-host-surface-user-space.md
 - packages/quay/src/init.ts
 - packages/quay/src/init/delivery-surface.ts
+- packages/quay/src/cli/init.ts
 - plugin/scripts/quay-init-closure-assertion.ts
+- plugin/scripts/host-doctor.ts
+- plugin/scripts/codex-stage1-selfcheck.sh
+- plugin/scripts/codex-stage1-spawn-verify.sh
 - packages/quay/test/init.test.mjs
 - packages/quay/test/init-rerun-convergence.test.mjs
+- packages/quay/test/install-config-driven-e2e.test.mjs
 - plugin/test/quay-init.test.mjs
+- plugin/test/host-doctor.test.mjs
+- plugin/test/codex-stage1-adapter.test.mjs
+- plugin/test/codex-stage1-spawn-verify.test.mjs
 - .codex/config.toml
 - AGENTS.md
+- plugin/.codex/AGENTS.md
 - plugin/skills/init/SKILL.md
