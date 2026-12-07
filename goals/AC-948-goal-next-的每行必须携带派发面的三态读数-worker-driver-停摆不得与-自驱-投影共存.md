@@ -1,7 +1,7 @@
 ---
 id: AC-948
 title: goal next 的每行必须携带派发面的三态读数：worker driver 停摆不得与「自驱」投影共存
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const{execSync}=require('child_process');const
@@ -45,6 +45,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-07T04:34:27.014Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
