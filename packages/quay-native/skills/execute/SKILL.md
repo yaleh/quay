@@ -146,6 +146,16 @@ executeEpic(task, provider) = {
    gate's `reason` (e.g. "N/M AC checkboxes checked") and leave the task at
    `ready` for another pass, or route to `needs-human` if a genuine blocker
    (not an implementation-layer gap) is found.
+   - **Status routing (before implementing):** if the task is **not** at `ready`
+     (e.g. `needs-human`, `todo`), STOP — do not implement against it. When a
+     human explicitly asks to re-send/resume a `needs-human` task, route to
+     `$quay-recover-dispatch`; it owns the CAS status transition and hands the
+     task back to the running driver. This Skill never flips a parked task.
+   - **Gate-refusal routing:** a refused gate is TRIAGED first (genuine unmet AC
+     vs. a stale/misjudged reading — e.g. a stale worktree copy, a `task_check`
+     vs. fan-in parser disagreement, a `（待外部）` criterion). Never force
+     `done` and never tick an AC to make the gate pass; a misjudgement is a
+     mechanism defect to report, not a box to check.
 
 ## Gaps (honestly declared)
 

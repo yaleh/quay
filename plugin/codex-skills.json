@@ -36,6 +36,7 @@
     { "name": "execute" },
     { "name": "loop-driver" },
     { "name": "drivers" },
+    { "name": "quay-recover-dispatch" },
     { "name": "extension-point-refactor" },
     { "name": "quay-task-to-plan" },
     { "name": "quay-native-methodology" },

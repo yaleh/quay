@@ -95,6 +95,15 @@ quay driver status --kind worker    --root <path>   # "alive":1
 curl -sf http://<host>:<port>/health || curl -sf http://<host>:<port>/
 ```
 
+## Recovery dispatch does not need this skill
+
+Re-sending a task a human explicitly asked to resume (a task parked at `needs-human`) is
+`$quay-recover-dispatch`'s job: it re-reads the blocking reason and, when the conditions hold,
+flips the task back to `todo`/`ready` through the task ABI. **Starting the drivers is never a
+step of recovery.** A driver that is ALREADY running picks the task up from the board on its
+next pass; this skill is only for bringing the drivers up (or restarting them) when they are not
+running at all.
+
 ## Resource envelope (memory) — what the anchor group runs inside
 
 `spawnAnchor` (`plugin/scripts/driver-runtime.ts`, the ONE place an anchor is started — `start --kind`,
