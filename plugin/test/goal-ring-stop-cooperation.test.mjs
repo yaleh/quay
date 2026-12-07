@@ -22,7 +22,7 @@
 //   ③ 时间臂：正臂的轮必须在**协作宽限之内**落盘（本条用 stopGraceMs=1000 的短宽限），即
 //      「没有被放弃」不是靠把宽限调大换来的（硬规则 4 推论二：不靠抬字面量）。
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,9 +41,17 @@ const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** 本条判据造过的临时工作区（`after()` 里统一回收 —— 未配对的 mkdtemp 会被
+ *  `tmp-leak-pairing-check` 判红：/tmp 的积压是**正确性**问题，不只是字节问题）。 */
+const CREATED_ROOTS = [];
+after(() => {
+  for (const dir of CREATED_ROOTS) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 /** 造一个临时工作区：`.quay/` 就位、`tasks/` 空。⛔ 不写任何真实仓库路径（判据不得污染生产载体）。 */
 function makeRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "goal-ring-stop-"));
+  CREATED_ROOTS.push(root);
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
   // 控制面：halted=true ⇒ 六/⑥b 的**外部 LLM spawn** 被闸挡住（⛔ 判据里不许真起 agent：一条判据
@@ -178,6 +186,10 @@ test("负控制：修前形状的例程（run 不收 ctx ⇒ 看不见 signal）
   await sleep(80);
   requestKindStop("goal");
   await loopP;
+  // ⚠️ 等那条**被放弃的**轮自己收尾：放弃的语义是「调用方不再等它」，它照旧跑完（这正是它与「完成
+  // 的轮」的区别）。⛔ 不等它，本条 fixture 的临时目录会在测试收尾之后仍被那条轮的子进程重建
+  // （`tmp-leak-pairing-check` 会把这个残留算到本条判据头上）。
+  await sleep(2_500);
 
   const rec = JSON.parse(fs.readFileSync(roundLog, "utf8").split("\n").filter(Boolean)[0]);
   // 修前形态：调用方在宽限到期后**放弃**这一轮 ⇒ 存根记录。
