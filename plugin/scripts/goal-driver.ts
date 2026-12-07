@@ -4447,8 +4447,10 @@ export async function withPhase<T>(clock: GoalPhaseClock, name: string, fn: () =
  *  量不能用扁平字面量当界）。
  *
  *  组成（每一项都是**已经存在的**某段代码自己的 deadline，⛔ 不引入新的魔法数）：
- *   · 每条 criterion：`record.timeoutMs ?? CRITERION_TIMEOUT_MS`——它自己的内层截止
- *     （`gateCriterion` 的外层 bound 由 `goalDriverChildTimeoutMs` 从它派生，故对它是上界）；
+ *   · 每条 criterion：`2 × (record.timeoutMs ?? CRITERION_TIMEOUT_MS)` —— 一条判据一轮里**最多被判两次**
+ *     ：一次在 pass 1 / pass 1b，另一次在**立案前直接量复核**（`recheckStandingFailing` /
+ *     `recheckFrozenFailing`；两个 population 互斥，故每条 AC 至多加一次）。⛔ 只算一次会低估 ——
+ *     实测那 4 条复核各 ~108s，而它们原本就已经在 pass 1 里被 gate 过一次；
  *   · 每条 active GOAL：两个判官各一个 `SUFFICIENCY_TIMEOUT_MS`（充分性 / 业务目标层）；
  *   · 一次 CI 采集：`GH_CALL_TIMEOUT_MS`（`collectForRound` 每轮拉日志的墙钟预算，与此同源）；
  *   · 一次健康度探针：`HEALTH_PROBE_TIMEOUT_MS`；
@@ -4461,24 +4463,28 @@ export async function withPhase<T>(clock: GoalPhaseClock, name: string, fn: () =
  *  `fixedStageMs` 是**测试缝**：只覆盖「固定阶段」那一半（criterion 那一半仍按声明预算派生）——
  *  负控制要在毫秒级跑完一轮，不能等真实的 20 分钟固定预算。 */
 export function deriveGoalRoundWatchdogMs(input: {
-  criteria: ReadonlyArray<{ timeoutMs?: unknown }>;
+  criteria: ReadonlyArray<{ timeoutMs?: unknown; status?: unknown }>;
   activeGoals: number;
   fixedStageMs?: number;
 }): number {
-  const perCriterion = input.criteria.reduce<number>((sum, ac) => {
-    const declared = typeof ac.timeoutMs === "number" && Number.isFinite(ac.timeoutMs) && ac.timeoutMs > 0
+  const deadlineOf = (ac: { timeoutMs?: unknown }): number =>
+    typeof ac.timeoutMs === "number" && Number.isFinite(ac.timeoutMs) && ac.timeoutMs > 0
       ? ac.timeoutMs
       : CRITERION_TIMEOUT_MS;
-    return sum + declared;
-  }, 0);
+  const perCriterion = input.criteria.reduce<number>((sum, ac) => sum + deadlineOf(ac), 0);
   const goals = Number.isFinite(input.activeGoals) && input.activeGoals > 0 ? Math.floor(input.activeGoals) : 0;
+  // 立案前复核那一次：只对 **achieved** 的 AC 可能发生（两个复核 population 都是 achieved 的子集）。
+  const recheck = input.criteria.reduce<number>(
+    (sum, ac) => (String(ac.status ?? "") === "achieved" ? sum + deadlineOf(ac) : sum),
+    0,
+  );
   const fixed = input.fixedStageMs ?? (
     5 * CRITERION_TIMEOUT_MS
     + goals * 2 * SUFFICIENCY_TIMEOUT_MS
     + GH_CALL_TIMEOUT_MS
     + HEALTH_PROBE_TIMEOUT_MS
   );
-  return Math.round(perCriterion + fixed);
+  return Math.round(perCriterion + recheck + fixed);
 }
 
 /** 本轮 gate 集合（与 `runGoalRound` 的 pass 1 + pass 1b **同一个枚举口径**，供派生看门狗读）。

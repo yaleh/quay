@@ -1,5 +1,10 @@
 // @test-group serial
-// goal-driver.test.mjs — tasks/gap-goal-ring-round-never-completes-under-flat-watchdog
+// goal-driver-s20.test.mjs — tasks/gap-goal-ring-round-never-completes-under-flat-watchdog
+//
+// ⚠️ 本文件是 goal-driver 测试家族的**第 20 个分片**（家族名 `goal-driver-sNN.test.mjs`，见 s01..s19）：
+// ⛔ 不得叫回 `goal-driver.test.mjs` —— 那是家族的 monolithic base 路径，`test-framework-policy-check`
+// 会把「复活单体路径」判成违规（它会重跑分片、并把慢文件合回来；该检查器明确说「AC 里字面写着旧路径
+// 也不授权重建它」）。
 //
 // 缺陷（立案读数，2026-12-07 主检出实测）：goal 轮被**扁平的 30min caller 侧看门狗**按 wall-clock 杀掉
 // ⇒ `.quay/goal-round.jsonl` 的最近每一条「非 stopped-mid-round」轮都是 `goal-ring:failed`
@@ -211,12 +216,13 @@ test("AC 负臂 — 同一 fixture 把派生函数换成返回注入缺省（2s 
 
 // ── 用例 3：派生界的形状（AC「派生界的形状」）────────────────────────────────────────────────
 test("AC 派生界形状 — criteria 3→6 按 per-criterion deadline 线性上升；goal-driver 内零扁平字面量；main 传的是函数", () => {
+  const activeCriterion = () => ({ timeoutMs: 2000, status: "active" });
   const three = deriveGoalRoundWatchdogMs({
-    criteria: Array.from({ length: 3 }, () => ({ timeoutMs: 2000 })),
+    criteria: Array.from({ length: 3 }, activeCriterion),
     activeGoals: 1,
   });
   const six = deriveGoalRoundWatchdogMs({
-    criteria: Array.from({ length: 6 }, () => ({ timeoutMs: 2000 })),
+    criteria: Array.from({ length: 6 }, activeCriterion),
     activeGoals: 1,
   });
   assert.equal(
@@ -226,9 +232,21 @@ test("AC 派生界形状 — criteria 3→6 按 per-criterion deadline 线性上
   );
 
   // 未声明 timeoutMs 的 AC 用 CRITERION_TIMEOUT_MS（store 的缺省内层截止）——同一个派生口径。
-  const undeclared = deriveGoalRoundWatchdogMs({ criteria: [{}, {}], activeGoals: 1 });
-  const declared = deriveGoalRoundWatchdogMs({ criteria: [{ timeoutMs: 120_000 }, { timeoutMs: 120_000 }], activeGoals: 1 });
+  const undeclared = deriveGoalRoundWatchdogMs({ criteria: [{ status: "active" }, { status: "active" }], activeGoals: 1 });
+  const declared = deriveGoalRoundWatchdogMs({ criteria: [{ timeoutMs: 120_000, status: "active" }, { timeoutMs: 120_000, status: "active" }], activeGoals: 1 });
   assert.equal(undeclared, declared, "缺省 timeoutMs 的 AC 与声明 CRITERION_TIMEOUT_MS 的 AC 同价");
+
+  // achieved 的 AC 一轮里最多被判**两次**（pass 1/1b + 一次立案前复核，两个复核 population 互斥）
+  // ⇒ 派生界必须把这一次也算进去，⛔ 否则「合法慢轮」在全判据都跑到自己截止时会被误杀。
+  const achievedTwin = deriveGoalRoundWatchdogMs({
+    criteria: [{ timeoutMs: 2000, status: "achieved" }],
+    activeGoals: 1,
+  });
+  const activeTwin = deriveGoalRoundWatchdogMs({
+    criteria: [{ timeoutMs: 2000, status: "active" }],
+    activeGoals: 1,
+  });
+  assert.equal(achievedTwin - activeTwin, 2000, "一条 achieved AC 的复核那一趟 = 它自己的 per-criterion deadline");
 
   // ⛔ goal-driver 里不得出现扁平看门狗字面量（判据原文：`grep -c "ROUTINE_WATCHDOG_MS_DEFAULT"` 为 0）。
   const src = fs.readFileSync(path.join(repoRoot, "plugin", "scripts", "goal-driver.ts"), "utf8");
