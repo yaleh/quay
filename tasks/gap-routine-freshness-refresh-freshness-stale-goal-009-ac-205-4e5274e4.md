@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-4e5274e4
 title: "freshness-refresh: AC-205's record is 846.5h old (margin 16) and its ⑦
   leg's session precondition looks satisfiable right now: host B has one live
   claude pid 763977 started with --"
-status: done
+status: ready
 labels:
   - gap
   - routine-filed
