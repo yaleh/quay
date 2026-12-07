@@ -67,3 +67,4 @@ develop 的 `plugin/shipped-set-baseline.json` 的 `shipped` ≥ 从 develop 自
 ## Touches
 
 - `plugin/shipped-set-baseline.json`
+- `tasks/gap-develop-shipped-set-ceiling-stale-2026-12-07.md`
