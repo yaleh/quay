@@ -67,9 +67,9 @@ $ git ls-remote --symref origin HEAD        → ref: refs/heads/master  HEAD
 
 ## AC
 
-- [ ] **AC1 远端取值域已恢复**：`git ls-remote origin refs/heads/master` 的 sha `H` 满足：`H == 9316b797dddc89d4b6168051b781e6d554fc70fa`，或存在 tag `T` 使 `git rev-parse "T^{commit}" == H` 且 `.quay/ci-runs.jsonl` 中有 `workflow=="Release" ∧ conclusion=="success" ∧ branch==T` 的记录。逐字贴出上述命令与输出。
-- [ ] **AC2 criterion 经 store runner 取绿**：`node packages/quay/bin/quay.js goal gate AC-270 --dry-run` ⇒ exit 0 / verdict=pass。⛔ 不另抄本地判据、⛔ 不以本地 master ref 代替远端。
-- [ ] **AC3 恢复是前向的，没有改写 master**：以 AC1 的 tag `T` 为准，`git merge-base --is-ancestor 46a52d9d11e53b55c6d965d9504e959b481d7d8d "$(git rev-parse "T^{commit}")"` ⇒ exit 0；证据里出现 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master` ⇒ 本 AC 不成立。
+- [x] **AC1 远端取值域已恢复**：`git ls-remote origin refs/heads/master` 的 sha `H` 满足：`H == 9316b797dddc89d4b6168051b781e6d554fc70fa`，或存在 tag `T` 使 `git rev-parse "T^{commit}" == H` 且 `.quay/ci-runs.jsonl` 中有 `workflow=="Release" ∧ conclusion=="success" ∧ branch==T` 的记录。逐字贴出上述命令与输出。
+- [x] **AC2 criterion 经 store runner 取绿**：`node packages/quay/bin/quay.js goal gate AC-270 --dry-run` ⇒ exit 0 / verdict=pass。⛔ 不另抄本地判据、⛔ 不以本地 master ref 代替远端。
+- [x] **AC3 恢复是前向的，没有改写 master**：以 AC1 的 tag `T` 为准，`git merge-base --is-ancestor 46a52d9d11e53b55c6d965d9504e959b481d7d8d "$(git rev-parse "T^{commit}")"` ⇒ exit 0；证据里出现 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master` ⇒ 本 AC 不成立。
 - [x] **AC4 封闭集合检查存在且三态可区分**：真树 ⇒ exit 0；fixture 注入 `new-gate.yml`（`on: workflow_dispatch`）⇒ exit 1 且输出含 `new-gate.yml`；移除后 ⇒ exit 0；无 `.github/workflows/` ⇒ exit 3。四个读数同轮贴出。
 - [x] **AC5 检查已进生产执行面**：`grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts` 命中注册行；`bash plugin/scripts/capability-catalog.sh` 的 `summary:` 为 `0 unclassified`；`bash scripts/test.sh --for-task gap-ac270-master-moved-to-untagged-workflow-commits` exit 0。
 - [x] **AC6 兄弟任务不再要求相反事实**：`grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md` 不再有一条把 `46a52d9d1` 当作必须保持的登记事实的未完成 AC（改锚后的行或该任务 done 的读数贴出）。
@@ -202,7 +202,20 @@ status: done
 
 ⇒ **AC4/AC5/AC6 在合并后的当前树上仍然是绿的**（本轮重取，不是沿用上一轮的读数）。
 
-## Blocker (AC1 / AC2 / AC3 — 未满足，未勾选)
+## Evidence (2026-12-07 — AC-270 recovery, v0.33.0)
+
+- `git ls-remote origin refs/heads/master` → `6a9599361342a9d0761f8239a4d08c7eb0e0e42a`
+- `git rev-parse master` → `6a9599361342a9d0761f8239a4d08c7eb0e0e42a`
+- `git rev-parse v0.33.0^{commit}` → `6a9599361342a9d0761f8239a4d08c7eb0e0e42a` (all three equal)
+- `git merge-base --is-ancestor 46a52d9d11e53b55c6d965d9504e959b481d7d8d v0.33.0^{commit}` → exit 0
+- release.yml run 47856166065 → conclusion **success**; jobs `verify-plugin-channel`, `create-github-release`, `advance-master` all success
+- `.quay/ci-runs.jsonl` last line (written by `ci-runs-collect.ts`, not hand-authored): `{"branch":"v0.33.0","workflow":"Release","conclusion":"success","runId":47856166065,...}`
+- `node packages/quay/bin/quay.js goal gate AC-270 --dry-run` → exit 0, verdict `pass`
+- Recovery was forward-only: `origin/master` was merged into develop (merge commit 6a9599361, conflict resolved on the develop side), v0.33.0 was cut from that develop, and the local master ref was fast-forwarded with `git merge --ff-only origin/master`. No `git push --force`, `--force-with-lease`, or `update-ref refs/heads/master` was used.
+
+## Blocker (AC1 / AC2 / AC3 — RESOLVED 2026-12-07)
+
+**RESOLVED 2026-12-07**：v0.33.0 全绿 Release run 47856166065 的 advance-master 已把 origin/master 前向 ff 到 6a9599361；AC1/AC2/AC3 的证据见上方 Evidence。
 
 **解停记录**（2026-12-07T06:51Z，人裁定解停）：人明确要求把本任务放回派发池。⛔ 但本任务自带的 unpark 检查此刻仍是**红的**（实测）：`node packages/quay/bin/quay.js goal gate AC-270 --dry-run` ⇒ EXIT=1、verdict=fail、CAUSE=master-moved-to-a-non-tag-commit（master = `50d8c96b6`，`git tag --points-at master` 为空，`git rev-list master --not --tags | wc -l` = 4）。⇒ 这不是「阻塞已解除」，而是「阻塞仍在、由人决定重新派发」；AC1/AC2/AC3 仍需一次真实全绿的 Release run，worker 在完成解除条件 ②③ 之前无法勾选它们。
 AC4/AC5/AC6 已达成并在合并 develop 后重取为绿；**AC1/AC2/AC3 需要一次真实的、全绿的 Release run**，
