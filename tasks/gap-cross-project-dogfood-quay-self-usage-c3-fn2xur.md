@@ -44,4 +44,7 @@ Cross-project Quay dogfooding round `cpd-3599515-1796652437065-fn2xur` read the 
 
 ## Touches
 - `plugin/scripts/driver-runtime.ts`
+- `plugin/scripts/worker-driver.ts`
+- `plugin/test/worker-driver-resident-s01.test.mjs`
+- `plugin/test/worker-driver-fan-in-s05.test.mjs`
 - `tasks/gap-cross-project-dogfood-quay-self-usage-c3-fn2xur.md`
