@@ -6864,17 +6864,28 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
           break;
         }
         step = "selector";
-        const selectorFailure: SelectorFailClosedDetail = { detail: null };
+        const selectorFailure: SelectorFailClosedDetail = { detail: null, cause: null };
         const sel = await runSelectorWorker(candidates, selectorArgv, rootDir, selectorFailure);
         if (!sel) {
-          // 候选非空但 selector 交不出选择：来源只有 selector 子进程 infra 失败（spawn/超时 ⇒ exit null；
-          //   launcher-not-found / 认证失败 / 限流 ⇒ 非零 exit）——parseSelectorOutput 对非空候选只在
-          //   infra 失败时返回 null，exit 0 的「跑完但没选出」仍回退首个。
-          //   （cpd-771863-1793687392142-rk5czv c1：null exit 曾退化成派 candidates[0]；
-          //    cpd-2651095-1796421270119-31wtmx c1：exit 127 同样退化成派 candidates[0] 并记在一个任务头上。）
-          //   与「pool-empty」不同形（硬规则 3b）：selector 基建故障绝不当空池报告；退出码/stderr 原文
-          //   由 failure 出参落进轮记录（⛔ 不让「不派发」退化成零诊断）。
-          waitReason = `selector-infra-failure (selector worker spawn/timeout/non-zero exit${selectorFailure.detail ? `: ${selectorFailure.detail}` : ""}) — no dispatch this round`;
+          // 候选非空但 selector 交不出选择 ⇒ **不派发**，且两种成因必须**不同形**落进轮记录（硬规则 3b）：
+          //   ① no-valid-pick：exit 0，模型跑完了，但没有任何一行按 `<task-id> <reason>` 契约命中候选；
+          //   ② infra-failure：子进程没起/异常结束（spawn/超时 ⇒ exit null；launcher-not-found / 认证失败 /
+          //      限流 ⇒ 非零 exit）。
+          //   ⛔ 两者都不得退化成「派 candidates[0]」——候选集是**打散后**的，它在语义上与模型的选择无关，
+          //   派它等于把一个**任意**任务记上一整轮真实 worker 开销（cpd-3599515-…-fn2xur c3：Quay 自己的
+          //   `.quay/worker-outcome.jsonl` 实测 exit-0 兜底 48 条 / 44 个不同任务、中位 25.3 分钟；
+          //   cpd-771863-…-rk5czv c1 null exit / cpd-2651095-…-31wtmx c1 exit 127 是更早的历史兜底）。
+          //   与「pool-empty」不同形（硬规则 3b）：selector 判不出选择绝不当空池报告；退出码 / stdout 首行 /
+          //   stderr 原文由 failure 出参落进轮记录（⛔ 不让「不派发」退化成零诊断）。
+          const detailPart = selectorFailure.detail ? `: ${selectorFailure.detail}` : "";
+          if (selectorFailure.cause === "no-valid-pick") {
+            waitReason = `selector-no-valid-pick (selector worker exited 0 but emitted no line beginning with a candidate id${detailPart}) — no dispatch this round`;
+          } else if (selectorFailure.cause === "infra-failure") {
+            waitReason = `selector-infra-failure (selector worker spawn/timeout/non-zero exit${detailPart}) — no dispatch this round`;
+          } else {
+            // 不可达（runSelectorWorker 对非空候选只在上两态返回 null）；仍显式分形，⛔ 不冒充 infra。
+            waitReason = `selector-fail-closed (selector worker produced no pick; cause not recorded) — no dispatch this round`;
+          }
           break;
         }
         step = "spawn-worker";

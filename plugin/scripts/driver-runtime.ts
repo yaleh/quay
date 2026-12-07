@@ -2946,61 +2946,85 @@ export function defaultSelectorArgv(candidateIds: string[], root: string): strin
   return launchArgv("selector", prompt, root);
 }
 
-/** 解析 selector worker 输出（Layer 1a · select）。无效输出 ⇒ fail-closed 回退打散后首个候选。
+/** `parseSelectorOutput` 的三态结果（硬规则 3b：三种情形两两不同形，⛔ 不共用「看起来成功」的形态）。
+ *   - `picked`：按 `<task-id> <reason>` 契约命中候选 ⇒ 派发它。
+ *   - `no-valid-pick`：**exit 0**，模型跑完了，但没有任何一行以候选 id 开头 ⇒ ⛔ 不派发（fail-closed）。
+ *   - `infra-failure`：子进程没起 / 异常结束（spawn 失败/超时 ⇒ exit null；launcher-not-found / 认证失败 /
+ *     限流 ⇒ 非零 exit）⇒ stdout 不可信 ⇒ ⛔ 不派发（fail-closed）。
+ *  `detail` 是给轮记录 `waitReason` 的诊断原文（⛔ 不让「不派发」退化成零诊断）。 */
+export type SelectorParseResult =
+  | { kind: "picked"; task: string; reason: string }
+  | { kind: "no-valid-pick"; detail: string }
+  | { kind: "infra-failure"; detail: string };
+
+/** 解析 selector worker 输出（Layer 1a · select）。**三种情形三态返回，两两不同形**（硬规则 3b）。
  *
  *  ⛔ 逐行扫，**不是只看首行**——模型常在给出选择前先写一段散文（cross-project dogfood round
  *  cpd-943549-1791888744490-fuepz9 实测：首行是在说 `orchestration/dispatch-preference.md` 不存在，
  *  真正的选择在后续行）。旧实现取 `split("\n")[0]`，散文首行的首 token（如 "No"）不是候选 id ⇒
- *  **静默回退 candidates[0]**，丢掉模型已经给出的正确选择，且失败与「模型没选出来」同形（硬规则 3b）。
- *  约定仍是「一行 `<task-id> <reason>`」，故取**首个首 token 命中候选的行**；一行都没有才回退。
+ *  **静默回退 candidates[0]**，丢掉模型已经给出的正确选择。约定仍是「一行 `<task-id> <reason>`」，
+ *  故取**首个首 token 命中候选的行**。
  *
  *  ⛔ exitCode === null（spawn 失败 / 超时）**或非零**（launcher 127 not-found / 认证失败 / 限流）都是
- *  selector **基础设施故障**，不是「模型没选出来」——子进程没起或异常结束，其 stdout 不可信。此时若
- *  照旧回退 candidates[0]，就把 selector 的基建故障静默退化成「任意派发」**并记在一个任务头上**
- *  （cross-project dogfood round cpd-771863-1793687392142-rk5czv c1 实测 null exit；
- *  cpd-2651095-1796421270119-31wtmx c1 实测 exit 127：launcher 找不到 `claude`，仍回退派发了任务）。
- *  故 null/非零 exit ⇒ 返回 null（fail-closed，不派发），与「跑完但没选出」可区分（硬规则 3b）。
- *  保留的回退面因此只剩 exit 0 且无有效行：模型跑完了，只是没按一行契约给出选择。 */
+ *  selector **基础设施故障**，不是「模型没选出来」——子进程没起或异常结束，其 stdout 不可信。照旧回退
+ *  candidates[0] 会把基建故障静默退化成「任意派发」**并记在一个任务头上**（cpd-771863-…-rk5czv c1 实测
+ *  null exit；cpd-2651095-…-31wtmx c1 实测 exit 127：launcher 找不到 `claude`，仍回退派发了任务）。
+ *
+ *  ⛔ **exit 0 且无有效行也不再回退 candidates[0]**（cross-project dogfood round
+ *  cpd-3599515-1796652437065-fn2xur c3）。旧契约把「模型跑完但没按契约给出选择」当兜底派发：候选集是
+ *  **打散后**的，`candidates[0]` 与模型的选择无关 ⇒ 一个**任意**任务被记上一整轮 worker 的真实开销。
+ *  实测 Quay 自己的 `.quay/worker-outcome.jsonl`（3856 条，2026-12-07）：selector exit 0 的兜底派发
+ *  **48 条 / 44 个不同任务**，wall_clock 中位数 25.3 分钟、最长 135 分钟，其中 28 条 `exited-not-landed`
+ *  ——即被模型**没有选中**的任务替 selector 的不守约买单（最近一例 2026-12-07T07:39 的
+ *  gap-ac270-master-moved-to-untagged-workflow-commits，373s，散文首行 "I'll read the dispatch preference
+ *  file…" 而非任务 id）。
+ *  ⇒ exit 0 + 无有效行 ⇒ `no-valid-pick`（不派发），并在轮记录里与 infra 故障**分形**报告。 */
 export function parseSelectorOutput(
   stdout: string,
   candidates: string[],
   exitCode: number | null,
   stderr: string | null = null,
-): { task: string; reason: string } | null {
-  // null exit（spawn 失败/超时）与非零 exit（launcher-not-found / 认证失败 / 限流）都是 selector
-  // 基建故障：子进程没起或异常结束，stdout 不可信 ⇒ fail-closed（不派发）。⛔ 不退化成 candidates[0]。
-  if (exitCode === null || exitCode !== 0) return null;
+): SelectorParseResult {
   const lines = String(stdout ?? "")
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
+  const first = lines[0] ?? "";
+  const got = first ? `, got "${first.slice(0, 80)}"` : "";
+  const errFrag = stderr ? `, stderr="${stderr.slice(0, 200)}"` : "";
+  // null exit（spawn 失败/超时）与非零 exit（launcher-not-found / 认证失败 / 限流）都是 selector
+  // 基建故障：子进程没起或异常结束，stdout 不可信 ⇒ fail-closed（不派发）。⛔ 不退化成 candidates[0]。
+  if (exitCode === null || exitCode !== 0) {
+    return { kind: "infra-failure", detail: `exit ${exitCode ?? "null"}${got}${errFrag}` };
+  }
   for (const line of lines) {
     const m = line.match(/^\s*(\S+)(?:\s+(.*))?$/);
     const task = m ? m[1] : null;
     if (task && candidates.includes(task)) {
       const reason = m && m[2] ? m[2].trim() : "";
-      return { task, reason: reason || `selector picked ${task}` };
+      return { kind: "picked", task, reason: reason || `selector picked ${task}` };
     }
   }
-  const fallback = candidates[0];
-  if (!fallback) return null;
-  const first = lines[0] ?? "";
-  const got = first ? `, got "${first.slice(0, 80)}"` : "";
-  const errFrag = stderr ? `, stderr="${stderr.slice(0, 200)}"` : "";
-  return {
-    task: fallback,
-    reason: `selector worker returned no valid pick (exit ${exitCode}${got}${errFrag}); fallback to first shuffled candidate`,
-  };
+  // exit 0、模型跑完、但没有任何一行按契约命中候选 ⇒ 不派发。⛔ 不把「选择失败」伪装成一次派发。
+  return { kind: "no-valid-pick", detail: `exit 0${got}${errFrag}` };
 }
 
-/** `runSelectorWorker` 的 fail-closed 诊断出参（可选）：selector 子进程 infra 故障时，调用方拿它把
- *  退出码 / 错误 / stderr 原文落进轮记录。⛔ 不让「不派发」退化成零诊断（AC142 AC1 的同一纪律：
- *  driver 已经握着的证据必须落盘，否则「selector 坏了」与「本来就没候选」在记录上同形，硬规则 3b）。 */
+/** `runSelectorWorker` 的 fail-closed 诊断出参（可选）：selector 判不出选择时，调用方拿它把**成因**与
+ *  退出码 / stderr 原文落进轮记录。⛔ 不让「不派发」退化成零诊断（AC142 AC1 的同一纪律：driver 已经
+ *  握着的证据必须落盘，否则「selector 坏了」与「本来就没候选」在记录上同形，硬规则 3b）。 */
 export interface SelectorFailClosedDetail {
   detail: string | null;
+  /** 不派发的**成因**（两两不同形，硬规则 3b）：
+   *   - `infra-failure`：子进程没起 / 异常结束（spawn 失败/超时/非零退出）⇒ stdout 不可信；
+   *   - `no-valid-pick`：exit 0，模型跑完了但没按 `<task-id> <reason>` 契约命中候选；
+   *   - `null`：没有失败（本次选中了一个候选）。 */
+  cause: "infra-failure" | "no-valid-pick" | null;
 }
 
-/** 交短命 selector worker（Layer 1a · select）。永不 throw。 */
+/** 交短命 selector worker（Layer 1a · select）。永不 throw。
+ *
+ *  返回值只剩两种：命中契约的 `{task, reason}`，或 `null`（= 本轮**不派发**）。`null` 的内部成因由
+ *  `failure.cause` 区分（exit-0 未守约 vs 子进程基建故障）——⛔ 两者都不得退化成「派一个任意候选」。 */
 export async function runSelectorWorker(
   candidates: string[],
   fixedArgv: string[] | null,
@@ -3012,16 +3036,21 @@ export async function runSelectorWorker(
   const r = await runAsync(argv, { timeoutMs: 120_000, collectStderr: true });
   const exitCode = r.error ? null : r.status;
   const stderr = r.stderr.trim();
-  // null exit = spawn 失败/超时；非零 exit = launcher-not-found / 认证失败 / 限流。两者都是 selector
-  // 基建故障 ⇒ parseSelectorOutput 返回 null ⇒ fail-closed 不派发，⛔ 不退化成 candidates[0]
-  // （cpd-771863-1793687392142-rk5czv c1 / cpd-2651095-1796421270119-31wtmx c1）。
-  const picked = parseSelectorOutput(r.stdout, candidates, exitCode, stderr || null);
-  if (picked === null) {
-    const errPart = r.error ? `, error="${String((r.error as Error)?.message ?? r.error).slice(0, 200)}"` : "";
-    const errFrag = stderr ? `, stderr="${stderr.slice(0, 200)}"` : "";
-    if (failure) failure.detail = `exit ${exitCode ?? "null"}${errPart}${errFrag}`;
+  const parsed = parseSelectorOutput(r.stdout, candidates, exitCode, stderr || null);
+  if (parsed.kind === "picked") {
+    if (failure) {
+      failure.cause = null;
+      failure.detail = null;
+    }
+    return { task: parsed.task, reason: parsed.reason };
   }
-  return picked;
+  if (failure) {
+    // spawn 失败时子进程没有 stderr；错误原文（如 ENOENT）只有 runAsync 知道 ⇒ 在这里补上。
+    const errPart = r.error ? `, error="${String((r.error as Error)?.message ?? r.error).slice(0, 200)}"` : "";
+    failure.cause = parsed.kind;
+    failure.detail = `${parsed.detail}${errPart}`;
+  }
+  return null;
 }
 
 // ── Layer 1b · routine（routines / schedule / collect / report）────────────────────────────────────
