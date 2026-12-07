@@ -3,7 +3,7 @@ id: gap-meta-judgebodyfreshness
 title: promotion body-freshness judge marks every task that exists only on the
   write face as stale, so newly filed tasks (including the sync repair itself)
   can never be evaluated
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
