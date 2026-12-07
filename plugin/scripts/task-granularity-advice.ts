@@ -53,7 +53,14 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // AC5 (positional): the production-state classifier + outcome loader are REUSED, never re-implemented.
-import { classifyFinalState, loadOutcomes, median as sharedMedian, type OutcomeRecord } from "./rework-predictors.ts";
+import {
+  classifyFinalState,
+  loadOutcomes,
+  mean,
+  median as sharedMedian,
+  quantile,
+  type OutcomeRecord,
+} from "./rework-predictors.ts";
 // AC5 (positional): Touches parsing goes through the ONE parser (ADR-004 single-source).
 import { parseTouchEntries, extractTouchesSection } from "./touches-parser.ts";
 import { parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
@@ -510,16 +517,9 @@ export function measureRoot(
   return out;
 }
 
-function mean(xs: number[]): number {
-  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN;
-}
-
-function percentile(xs: number[], q: number): number {
-  if (!xs.length) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
-  const idx = Math.min(s.length - 1, Math.max(0, Math.ceil(q * s.length) - 1));
-  return s[idx];
-}
+// `mean` / `quantile` are REUSED from rework-predictors.ts (the same nearest-rank definition this
+// file used to carry as a private `mean`/`percentile` pair — a byte-identical duplicate the routine's
+// `semantic-dedup-scan` filed as `percentile-quantile-copy`). ⛔ Do not re-declare them here.
 
 /** worker-hours per 1000 changed lines over a set of tasks (the throughput headline). */
 function workerHoursPer1000Lines(tasks: TaskMeasure[]): number | null {
@@ -568,7 +568,7 @@ function bootstrapInterval(
     if (v !== null && Number.isFinite(v)) vals.push(v);
   }
   if (vals.length < 10) return null;
-  return { lo: percentile(vals, 0.025), hi: percentile(vals, 0.975) };
+  return { lo: quantile(vals, 0.025), hi: quantile(vals, 0.975) };
 }
 
 /** Simple OLS on (x, y) pairs; null when x has no variance. */
@@ -640,7 +640,7 @@ export function fitCostModel(tasks: TaskMeasure[], iterations: number, seed: num
   const ciFor = (key: "a" | "b" | "c" | "d" | "f0" | "f1"): Interval | null => {
     const vals = draws.map((d) => d[key]).filter((v) => Number.isFinite(v));
     if (vals.length < 10) return null;
-    return { lo: percentile(vals, 0.025), hi: percentile(vals, 0.975) };
+    return { lo: quantile(vals, 0.025), hi: quantile(vals, 0.975) };
   };
   const param = (v: number | null | undefined, key: "a" | "b" | "c" | "d" | "f0" | "f1"): ModelParam => ({
     value: typeof v === "number" && Number.isFinite(v) ? v : null,
