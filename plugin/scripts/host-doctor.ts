@@ -20,6 +20,19 @@
  * nonexistent relative path; agy with MCP but ZERO installed skills. Those are machine
  * readings, not repo readings, so no existing checker saw them.
  *
+ * Judgments fixed by the 2026-12-07 decision (each one is a place the naive reading
+ * would have reported the opposite):
+ *   · `default_tools_approval_mode` — this machine does NOT use it: its PRESENCE in a
+ *     [mcp_servers.quay] table is the red, its ABSENCE is the pass. (The key unblocks
+ *     codex MCP tools, so "approve" reads like a fix; the decision is that a user-level
+ *     plugin now supplies the server and the key must not be re-declared per project.)
+ *   · consumer projects — declaring `command`/`args` is the red (the user-space plugin
+ *     supplies the server); having no `[mcp_servers.quay]` table at all is the pass.
+ *   · the quay dev workspace dogfoods the VENDORED build: args[0] must be
+ *     `plugin/vendor/quay/dist/quay.js` and a declared cwd must resolve to a directory.
+ *   · the quay dev workspace runs the Claude DEV channel (quay@quay-dev), so the
+ *     user-scope-vs-stable-dist version skew is an independent READING there, not a red.
+ *
  * Usage:
  *   node --experimental-strip-types plugin/scripts/host-doctor.ts [--json]
  *        [--workspace <dir>] [--home <dir>] [--host claude|codex|agy]
@@ -147,10 +160,28 @@ function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: numb
   return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}` }
 }
 
+/**
+ * Resolve a bare command name against PATH WITHOUT a shell.
+ * ⛔ `sh -lc 'command -v …'` was the first version and it is untestable: a login shell
+ * re-sources the profile, so a test that injects a fake CLI via PATH would still see the
+ * host's real one and report a machine reading it did not take (hard rule 4).
+ */
 function which(cmd: string): boolean {
-  const r = spawnSync('sh', ['-lc', `command -v ${cmd} >/dev/null 2>&1`], { encoding: 'utf8' })
-  return r.status === 0
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  for (const dir of dirs) {
+    const candidate = path.join(dir, cmd)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      if (fs.statSync(candidate).isFile()) return true
+    } catch {
+      /* keep looking */
+    }
+  }
+  return false
 }
+
+/** The quay repo dogfoods the vendored build; every other project consumes a release. */
+const IS_DEV_WORKSPACE = exists(path.join(WORKSPACE, 'plugin', 'hosts.json'))
 
 const HOSTS_JSON = readJson<{
   portableSkills: Array<{ name: string; packageName?: string }>
@@ -305,10 +336,23 @@ function doctorClaude(): HostReport {
   }
 
   // Version skew against the stable dist (the user-space install Codex/agy spawn).
+  // In the quay dev workspace the capability comes from the Claude DEV channel
+  // (quay@quay-dev), so a lagging user-scope release is a READING, not a red — judging it
+  // red would make every dev-workspace round permanently red for a state the decision
+  // accepts (hard rule 12: a prerequisite that can never be satisfied blocks forever).
   const distV = stableDistVersion()
   readings.stableDistVersion = distV
+  readings.versionSkew = distV && userEntry?.version
+    ? { userVersion: userEntry.version, stableDist: distV, equal: distV === userEntry.version }
+    : null
   if (!distV || !userEntry?.version) {
     checks.push({ name: 'claude.versionSkewVsStableDist', state: 'not-evaluated', detail: `stable dist version=${distV ?? 'unreadable'}, claude user version=${userEntry?.version ?? 'unreadable'}` })
+  } else if (IS_DEV_WORKSPACE) {
+    checks.push({
+      name: 'claude.versionSkewVsStableDist',
+      state: 'passed',
+      detail: `dev workspace: user-scope ${userEntry.version} vs stable dist ${distV} — recorded as a reading, not a red (quay@quay-dev supplies this repo's capability)`,
+    })
   } else {
     checks.push(distV === userEntry.version
       ? { name: 'claude.versionSkewVsStableDist', state: 'passed', detail: `claude user install == stable dist == ${distV}` }
@@ -327,7 +371,7 @@ function doctorCodex(): HostReport {
   const userConfig = expandHome(h?.userInstall?.config || '~/.codex/config.toml')
   const pluginDir = expandHome(h?.userInstall?.pluginDir || '~/.codex/quay-marketplace/plugins/quay')
   const workspaceConfig = path.join(WORKSPACE, h?.mcp?.projectConfig || '.codex/config.toml')
-  const isDevWorkspace = exists(path.join(WORKSPACE, 'plugin', 'hosts.json'))
+  const isDevWorkspace = IS_DEV_WORKSPACE
 
   const userText = readText(userConfig)
   readings.userConfig = userConfig
@@ -371,26 +415,49 @@ function doctorCodex(): HostReport {
     const table = tomlQuayTable(wsText)
     readings.workspaceQuayTable = table
     if (!table) {
+      // The 2026-12-07 decision allows a user-level plugin to supply the server, so the
+      // ABSENCE of a project-scoped table is a pass — but the dev-workspace source/cwd
+      // judgments then have no input, and "no input" reports as its own state (hard rule 3b).
       checks.push({ name: 'codex.workspaceConfig', state: 'passed', detail: 'no project-scoped [mcp_servers.quay] (user-level plugin supplies it)' })
+      if (isDevWorkspace) {
+        checks.push({ name: 'codex.devWorkspaceMcpSource', state: 'not-evaluated', detail: 'no project-scoped [mcp_servers.quay] table — the spawn source cannot be read from this config' })
+        checks.push({ name: 'codex.devWorkspaceCwd', state: 'not-evaluated', detail: 'no project-scoped [mcp_servers.quay] table — the spawn cwd cannot be read from this config' })
+      }
     } else {
       const cwd = table.cwd
       const approval = table.default_tools_approval_mode
       const args = argsFromTomlValue(table.args)
       const hasCommand = Boolean(table.command) || args.length > 0
-      checks.push(cwd ? { name: 'codex.workspaceCwd', state: 'passed', detail: `cwd=${cwd}` } : { name: 'codex.workspaceCwd', state: 'failed', detail: 'no cwd (a relative args[0] would resolve against the session cwd)' })
-      checks.push(approval === 'approve'
-        ? { name: 'codex.workspaceApproval', state: 'passed', detail: 'default_tools_approval_mode = "approve"' }
-        : { name: 'codex.workspaceApproval', state: 'failed', detail: `default_tools_approval_mode=${approval ?? 'missing'} — codex's never-policy refuses quay MCP tools` })
+
+      // 2026-12-07 decision: this machine does not use default_tools_approval_mode. Its
+      // presence is the red — a project that re-declares it is pinning per-project policy
+      // the user-level plugin already owns.
+      checks.push(approval === undefined
+        ? { name: 'codex.workspaceApproval', state: 'passed', detail: 'no default_tools_approval_mode (the 2026-12-07 decision: this machine does not use it)' }
+        : { name: 'codex.workspaceApproval', state: 'failed', detail: `default_tools_approval_mode=${JSON.stringify(approval)} is declared — the 2026-12-07 decision is that this machine does not use it; remove it` })
 
       if (isDevWorkspace) {
+        // The dev workspace dogfoods the VENDORED build. A relative args[0] is resolved
+        // against the spawn cwd, so a declared cwd must point at a real directory.
         const expected = (h?.devWorkspace?.mcpArgs || ['plugin/vendor/quay/dist/quay.js', 'mcp'])[0]
         checks.push(args[0] === expected
           ? { name: 'codex.devWorkspaceMcpSource', state: 'passed', detail: `dev workspace spawns ${args[0]}` }
           : { name: 'codex.devWorkspaceMcpSource', state: 'failed', detail: `dev workspace spawns ${JSON.stringify(args[0] ?? null)}; expected ${expected} (the vendored build, not TS source / a plugin cache)` })
+        const cwdDir = cwd ? path.resolve(WORKSPACE, cwd) : null
+        checks.push(cwdDir && isDir(cwdDir)
+          ? { name: 'codex.devWorkspaceCwd', state: 'passed', detail: `cwd=${cwd} resolves to ${cwdDir}` }
+          : { name: 'codex.devWorkspaceCwd', state: 'failed', detail: cwd ? `cwd=${cwd} does not resolve to a directory (${cwdDir})` : 'no cwd declared — the repo-root-relative args[0] resolves against the session cwd instead' })
       } else {
         checks.push(hasCommand
           ? { name: 'codex.consumerProjectMcp', state: 'failed', detail: `consumer project declares its own command/args (${JSON.stringify(args)}); user-space plugin should supply the server — keep only cwd + default_tools_approval_mode` }
           : { name: 'codex.consumerProjectMcp', state: 'passed', detail: 'consumer project does not re-declare the server command/args' })
+        // A declared cwd must resolve; its absence is fine here (there is no relative
+        // args[0] of our own to anchor — the user-level plugin supplies the server).
+        checks.push(!cwd
+          ? { name: 'codex.workspaceCwd', state: 'passed', detail: 'no project-scoped cwd (the user-level plugin supplies the server)' }
+          : isDir(path.resolve(WORKSPACE, cwd))
+            ? { name: 'codex.workspaceCwd', state: 'passed', detail: `cwd=${cwd} resolves to ${path.resolve(WORKSPACE, cwd)}` }
+            : { name: 'codex.workspaceCwd', state: 'failed', detail: `cwd=${cwd} does not resolve to a directory` })
       }
     }
   }
@@ -467,9 +534,10 @@ function doctorAgy(): HostReport {
 
   // Skills actually visible to an agy session: installed plugin skills if present, else the
   // workspace .agents/skills fallback (agy resolves it from the workspace root).
-  const pluginSkills = pluginNames.length > 0
-    ? dirNames(path.join(HOME, '.gemini', 'config', 'plugins', 'quay', 'skills'))
-    : []
+  // ⛔ Read the plugins dir from DISK, not from `agy plugin list`: gating a filesystem
+  // reading on the CLI made a present-but-unlisted package report "0 of 12 skills" — that
+  // is a FAILED reading produced by a MISSING one (hard rule 3b).
+  const pluginSkills = dirNames(path.join(HOME, '.gemini', 'config', 'plugins', 'quay', 'skills'))
   const workspaceSkills = dirNames(path.join(WORKSPACE, '.agents', 'skills'))
   readings.pluginSkills = pluginSkills
   readings.workspaceSkills = workspaceSkills

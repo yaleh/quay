@@ -105,7 +105,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
   ok('skills.canonicalSource', missing.length === 0,
     missing.length === 0
       ? `${portable.length}/${portable.length} portable SKILL.md present under plugin/skills/`
-      : `missing canonical SKILL.md: ${missing.map((s) => s.name).join(', ')}`)
+      : `missing canonical SKILL.md (${portable.length - missing.length}/${portable.length} present): ${missing.map((s) => s.name).join(', ')}`)
 }
 
 // ── 2. Claude package carries every skill (portable + host-only) ─────────────────────────────────
@@ -117,7 +117,9 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
     `manifest=${!missingManifest}, .mcp.json=${!missingMcp}`)
   const missing = names.filter((n) => !exists(path.join(ROOT, 'plugin', 'skills', n, 'SKILL.md')))
   ok('claude.skillsDelivered', missing.length === 0,
-    missing.length === 0 ? `${names.length}/${names.length} skills present` : `missing: ${missing.join(', ')}`)
+    missing.length === 0
+      ? `${names.length}/${names.length} skills present`
+      : `missing (${names.length - missing.length}/${names.length} present): ${missing.join(', ')}`)
 }
 
 // ── 3. Codex declares exactly the portable set (package is built from this list) ─────────────────

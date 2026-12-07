@@ -1,0 +1,299 @@
+// @test-group engine
+// plugin/test/host-doctor.test.mjs — gap-host-contract-doctor-parity-p0 (AC1 + AC4).
+//
+// What this file judges: the READ-ONLY machine doctor's three-valued contract and the four
+// judgments the 2026-12-07 decision fixed.
+//
+//   • Every host gets its OWN verdict, and the process exit is always one of {0, 1, 3}.
+//   • A reading that could not be taken (missing CLI, unreadable/corrupt record) lands in
+//     `not-evaluated` — NEVER in `compatible` (hard rule 6 + 3b).
+//   • `default_tools_approval_mode` PRESENT is the red and ABSENT is the green (the decision
+//     inverted the naive reading — the key looks like a fix but this machine does not use it).
+//   • A consumer project re-declaring `command`/`args` is the red; having no
+//     `[mcp_servers.quay]` table is the green.
+//   • The quay dev workspace must spawn the VENDORED build (`plugin/vendor/quay/dist/quay.js`)
+//     and a declared `cwd` must resolve to a real directory.
+//   • In the dev workspace the user-scope-vs-stable-dist version skew is an independent
+//     READING, not a red; the same skew in a consumer workspace IS a red (both arms, so the
+//     check cannot pass by being constant).
+//
+// ⛔ NOT here: the live machine. Every fixture is a throwaway HOME + workspace + PATH under
+//    os.tmpdir(); the doctor is spawned with `--home`/`--workspace` over them, so this file
+//    never reads or writes the operator's real host configs.
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const pluginDir = path.resolve(__dirname, '..')
+const doctor = path.join(pluginDir, 'scripts', 'host-doctor.ts')
+const hostsJson = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hosts.json'), 'utf8'))
+
+const PORTABLE = hostsJson.portableSkills.map((s) => s.name)
+const ALL_SKILLS = [...PORTABLE, ...Object.keys(hostsJson.hostOnlySkills)]
+const pkgName = (s) => hostsJson.portableSkills.find((x) => x.name === s)?.packageName || s
+const PACKAGE_NAMES = PORTABLE.map(pkgName)
+
+// Every temp root is recorded here and removed once, after the last test — the carrier-array +
+// after() pairing that plugin/scripts/tmp-leak-pairing-check.ts requires.
+const CREATED_TEMP_DIRS = []
+function tmp(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  CREATED_TEMP_DIRS.push(dir)
+  return dir
+}
+after(() => {
+  for (const dir of CREATED_TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+function writeFile(file, content, mode) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
+  if (mode) fs.chmodSync(file, mode)
+}
+const writeJson = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`)
+const writeSh = (file, body) => writeFile(file, `#!/bin/sh\n${body}\n`, 0o755)
+
+/**
+ * A throwaway machine whose every reading is COMPATIBLE-by-construction. Each knob removes or
+ * bends exactly one input, so a red names its own cause.
+ */
+function makeMachine(opts = {}) {
+  const version = opts.version ?? '1.2.3'
+  const root = tmp('host-doctor-')
+  const home = path.join(root, 'home')
+  const ws = path.join(root, 'workspace')
+  const bin = path.join(root, 'bin')
+  for (const d of [home, ws, bin]) fs.mkdirSync(d, { recursive: true })
+
+  // The stable dist Codex/agy spawn (and whose `--version` is the machine-wide baseline).
+  const dist = path.join(home, '.local', 'share', 'quay', 'quay.js')
+  writeFile(dist, `process.stdout.write(${JSON.stringify(`${version}\n`)})\n`)
+
+  // ── Claude user-space install ────────────────────────────────────────────────────────────
+  const claudeInstall = path.join(home, '.claude', 'plugins', 'cache', 'quay', 'quay', version)
+  for (const name of ALL_SKILLS) fs.mkdirSync(path.join(claudeInstall, 'skills', name), { recursive: true })
+  writeJson(path.join(claudeInstall, '.mcp.json'), { mcpServers: { quay: { command: 'node', args: [dist, 'mcp'] } } })
+  writeJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), {
+    version: 2,
+    plugins: { 'quay@quay': [{ scope: 'user', version, installPath: claudeInstall }] },
+  })
+  writeJson(path.join(home, '.claude', 'settings.json'), { enabledPlugins: { 'quay@quay': true } })
+
+  // ── Codex user-level plugin package ─────────────────────────────────────────────────────
+  const codexPlugin = path.join(home, '.codex', 'quay-marketplace', 'plugins', 'quay')
+  for (const name of PACKAGE_NAMES) fs.mkdirSync(path.join(codexPlugin, 'skills', name), { recursive: true })
+  writeJson(path.join(codexPlugin, '.codex-plugin', 'plugin.json'), { name: 'quay', version, skills: './skills/' })
+  writeJson(path.join(codexPlugin, '.mcp.json'), { mcpServers: { quay: { command: 'node', args: [dist, 'mcp'] } } })
+  writeFile(
+    path.join(home, '.codex', 'config.toml'),
+    [
+      '[marketplaces.quay-local]',
+      'source_type = "local"',
+      `source = ${JSON.stringify(path.join(home, '.codex', 'quay-marketplace'))}`,
+      '',
+      '[plugins."quay@quay-local"]',
+      'enabled = true',
+      '',
+    ].join('\n')
+  )
+
+  // ── agy user-level MCP + installed plugin skills ────────────────────────────────────────
+  writeJson(path.join(home, '.gemini', 'config', 'mcp_config.json'), {
+    mcpServers: { quay: { command: 'node', args: [dist, 'mcp'] } },
+  })
+  for (const name of PACKAGE_NAMES) fs.mkdirSync(path.join(home, '.gemini', 'config', 'plugins', 'quay', 'skills', name), { recursive: true })
+
+  // ── the workspace the doctor judges ─────────────────────────────────────────────────────
+  // Portable skill bodies, small enough to sit under agy's 24 KB loader limit.
+  for (const name of PORTABLE) writeFile(path.join(ws, 'plugin', 'skills', name, 'SKILL.md'), `# ${name}\n\nfixture body\n`)
+  // A consumer project's project-scoped Codex config: the user-level plugin supplies the
+  // server, so the table pins only the spawn cwd.
+  writeFile(path.join(ws, '.codex', 'config.toml'), `[mcp_servers.quay]\ncwd = ${JSON.stringify(ws)}\n`)
+
+  // ── fake CLIs (POSIX sh: resolvable through PATH without needing node on it) ────────────
+  writeSh(path.join(bin, 'codex'), `if [ "$1" = "mcp" ] && [ "$2" = "list" ]; then\n  printf 'quay        node     %s mcp\\n' ${JSON.stringify(dist)}\nfi\nexit 0`)
+  writeSh(
+    path.join(bin, 'agy'),
+    [
+      'if [ "$1" = "--version" ]; then echo "9.9.9"; exit 0; fi',
+      'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then echo \'[{"name":"quay"}]\'; exit 0; fi',
+      `if [ "$1" = "mcp" ] && [ "$2" = "list" ]; then echo "quay  stdio  enabled  node ${dist} mcp"; exit 0; fi`,
+      'exit 0',
+    ].join('\n')
+  )
+
+  return { root, home, ws, bin, dist, version, codexPlugin, claudeInstall }
+}
+
+function runDoctor({ home, workspace, host = null, pathEnv = null }) {
+  const args = ['--experimental-strip-types', doctor, '--json', '--workspace', workspace, '--home', home]
+  if (host) args.push('--host', host)
+  const env = { ...process.env }
+  if (pathEnv !== null) env.PATH = pathEnv
+  const r = spawnSync(process.execPath, args, { encoding: 'utf8', env, timeout: 120_000 })
+  let json = null
+  try {
+    json = JSON.parse(r.stdout)
+  } catch {
+    json = null
+  }
+  return { status: r.status, json, stdout: r.stdout, stderr: r.stderr }
+}
+
+/** Flatten one host's checks into {name: state} so a test can name the cell it asserts. */
+function states(report, host) {
+  const h = report.json?.hosts?.find((x) => x.host === host)
+  assert.ok(h, `host ${host} missing from the report: ${report.stdout}\n${report.stderr}`)
+  return Object.fromEntries(h.checks.map((c) => [c.name, c.state]))
+}
+
+const EXIT_CODES = new Set([0, 1, 3])
+
+// ── AC1: three-valued, per-host, exit ∈ {0,1,3} ─────────────────────────────────────────────
+
+test('host-doctor: a fully provisioned machine reports every host compatible and exits 0', () => {
+  const m = makeMachine()
+  const report = runDoctor({ home: m.home, workspace: m.ws, pathEnv: m.bin })
+
+  assert.equal(report.status, 0, `expected exit 0, got ${report.status}\n${report.stdout}\n${report.stderr}`)
+  assert.equal(report.json.verdict, 'compatible')
+  assert.deepEqual(report.json.hosts.map((h) => h.host), ['claude', 'codex', 'agy'])
+  for (const host of report.json.hosts) {
+    const red = host.checks.filter((c) => c.state !== 'passed')
+    assert.equal(host.verdict, 'compatible', `${host.host} is not compatible: ${JSON.stringify(red)}`)
+  }
+})
+
+test('host-doctor: per-host verdicts are independent — one broken host does not flip the others', () => {
+  const m = makeMachine()
+  // A genuinely FAILED agy reading (the server points at a path that is not there).
+  writeJson(path.join(m.home, '.gemini', 'config', 'mcp_config.json'), {
+    mcpServers: { quay: { command: 'node', args: [path.join(m.root, 'gone', 'quay.js'), 'mcp'] } },
+  })
+  const report = runDoctor({ home: m.home, workspace: m.ws, pathEnv: m.bin })
+
+  const byHost = Object.fromEntries(report.json.hosts.map((h) => [h.host, h.verdict]))
+  assert.equal(byHost.claude, 'compatible', 'a broken agy reading must not make Claude incompatible')
+  assert.equal(byHost.codex, 'compatible', 'a broken agy reading must not make Codex incompatible')
+  assert.equal(byHost.agy, 'incompatible')
+  assert.equal(report.json.verdict, 'incompatible')
+  assert.equal(report.status, 1)
+  assert.ok(EXIT_CODES.has(report.status), `exit ${report.status} is outside {0,1,3}`)
+})
+
+test('host-doctor: an unreadable Claude record reports not-evaluated, never compatible', () => {
+  const m = makeMachine()
+  fs.rmSync(path.join(m.home, '.claude', 'plugins', 'installed_plugins.json'))
+  fs.rmSync(path.join(m.home, '.claude', 'settings.json'))
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'claude', pathEnv: m.bin })
+
+  const s = states(report, 'claude')
+  assert.equal(s['claude.userScopeInstall'], 'not-evaluated')
+  assert.equal(s['claude.installedSkillsMatch'], 'not-evaluated')
+  assert.equal(report.json.hosts[0].verdict, 'not-evaluated')
+  assert.equal(report.status, 3, `a reading that was never taken must exit 3, got ${report.status}`)
+  assert.ok(EXIT_CODES.has(report.status))
+})
+
+test('host-doctor: a corrupt (unparseable) record is not-evaluated, not a pass and not a fail', () => {
+  const m = makeMachine()
+  writeFile(path.join(m.home, '.claude', 'plugins', 'installed_plugins.json'), '{ this is not json')
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'claude', pathEnv: m.bin })
+
+  assert.equal(states(report, 'claude')['claude.userScopeInstall'], 'not-evaluated')
+  assert.equal(report.status, 3)
+})
+
+test('host-doctor: a missing agy CLI is not-evaluated even when every file reading passes', () => {
+  const m = makeMachine()
+  const emptyPath = tmp('host-doctor-nopath-')
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: emptyPath })
+
+  const s = states(report, 'agy')
+  assert.equal(s['agy.liveMcpList'], 'not-evaluated')
+  assert.equal(s['agy.pluginInstalled'], 'not-evaluated')
+  assert.equal(report.json.hosts[0].verdict, 'not-evaluated')
+  assert.equal(report.status, 3, `missing CLI must not be reported as compatible; exit=${report.status}`)
+})
+
+// ── the 2026-12-07 decision: default_tools_approval_mode ────────────────────────────────────
+
+test('host-doctor: default_tools_approval_mode PRESENT is red, ABSENT is green (both arms)', () => {
+  const absent = makeMachine()
+  writeFile(path.join(absent.ws, '.codex', 'config.toml'), '[mcp_servers.quay]\n')
+  const green = runDoctor({ home: absent.home, workspace: absent.ws, host: 'codex', pathEnv: absent.bin })
+  assert.equal(states(green, 'codex')['codex.workspaceApproval'], 'passed', 'the key must be absent on this machine')
+
+  const present = makeMachine()
+  writeFile(path.join(present.ws, '.codex', 'config.toml'), '[mcp_servers.quay]\ndefault_tools_approval_mode = "approve"\n')
+  const red = runDoctor({ home: present.home, workspace: present.ws, host: 'codex', pathEnv: present.bin })
+  assert.equal(states(red, 'codex')['codex.workspaceApproval'], 'failed', 'a declared default_tools_approval_mode is the red')
+  assert.equal(red.status, 1, 'a red check must reach the exit code')
+})
+
+test('host-doctor: a consumer project re-declaring command/args is red; no [mcp_servers.quay] table is green', () => {
+  const reDeclaring = makeMachine()
+  writeFile(
+    path.join(reDeclaring.ws, '.codex', 'config.toml'),
+    `[mcp_servers.quay]\ncommand = "node"\nargs = [${JSON.stringify(reDeclaring.dist)}, "mcp"]\n`
+  )
+  const red = runDoctor({ home: reDeclaring.home, workspace: reDeclaring.ws, host: 'codex', pathEnv: reDeclaring.bin })
+  assert.equal(states(red, 'codex')['codex.consumerProjectMcp'], 'failed')
+
+  const noTable = makeMachine()
+  writeFile(path.join(noTable.ws, '.codex', 'config.toml'), '# no quay table here\n')
+  const green = runDoctor({ home: noTable.home, workspace: noTable.ws, host: 'codex', pathEnv: noTable.bin })
+  const s = states(green, 'codex')
+  assert.equal(s['codex.workspaceConfig'], 'passed')
+  assert.equal(s['codex.consumerProjectMcp'], undefined, 'no table means there is no consumer re-declaration to judge')
+})
+
+// ── the quay dev workspace: vendored build + the version-skew reading ────────────────────────
+
+test('host-doctor: dev workspace must spawn the vendored build — TS source is red, the vendored path is green', () => {
+  const m = makeMachine()
+  writeJson(path.join(m.ws, 'plugin', 'hosts.json'), { fixture: 'dev workspace marker' })
+  const configPath = path.join(m.ws, '.codex', 'config.toml')
+
+  writeFile(configPath, `[mcp_servers.quay]\nargs = ["packages/quay/bin/quay.ts", "mcp"]\ncwd = ${JSON.stringify(m.ws)}\n`)
+  const red = runDoctor({ home: m.home, workspace: m.ws, host: 'codex', pathEnv: m.bin })
+  assert.equal(states(red, 'codex')['codex.devWorkspaceMcpSource'], 'failed', 'the TS entrypoint is not the dogfooded artifact')
+
+  writeFile(configPath, `[mcp_servers.quay]\nargs = ["plugin/vendor/quay/dist/quay.js", "mcp"]\ncwd = ${JSON.stringify(m.ws)}\n`)
+  const green = runDoctor({ home: m.home, workspace: m.ws, host: 'codex', pathEnv: m.bin })
+  const s = states(green, 'codex')
+  assert.equal(s['codex.devWorkspaceMcpSource'], 'passed')
+  assert.equal(s['codex.devWorkspaceCwd'], 'passed', 'a declared cwd must resolve to a real directory')
+})
+
+test('host-doctor: dev workspace cwd must EXIST — a dangling cwd is red', () => {
+  const m = makeMachine()
+  writeJson(path.join(m.ws, 'plugin', 'hosts.json'), { fixture: 'dev workspace marker' })
+  writeFile(
+    path.join(m.ws, '.codex', 'config.toml'),
+    `[mcp_servers.quay]\nargs = ["plugin/vendor/quay/dist/quay.js", "mcp"]\ncwd = ${JSON.stringify(path.join(m.ws, 'does-not-exist'))}\n`
+  )
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'codex', pathEnv: m.bin })
+  assert.equal(states(report, 'codex')['codex.devWorkspaceCwd'], 'failed')
+})
+
+test('host-doctor: user-scope version skew is a READING in the dev workspace but a RED in a consumer project', () => {
+  // Same machine, same skew — the workspace (the dev channel) is what changes the judgment.
+  const dev = makeMachine({ version: '0.31.1' })
+  writeFile(path.join(dev.dist), `process.stdout.write("0.32.0-dev\\n")\n`)
+  writeJson(path.join(dev.ws, 'plugin', 'hosts.json'), { fixture: 'dev workspace marker' })
+  const devReport = runDoctor({ home: dev.home, workspace: dev.ws, host: 'claude', pathEnv: dev.bin })
+  const devStates = states(devReport, 'claude')
+  assert.equal(devStates['claude.versionSkewVsStableDist'], 'passed', 'the dev channel supplies this repo — skew is a reading, not a red')
+  assert.deepEqual(devReport.json.hosts[0].readings.versionSkew, { userVersion: '0.31.1', stableDist: '0.32.0-dev', equal: false })
+
+  const consumer = makeMachine({ version: '0.31.1' })
+  writeFile(path.join(consumer.dist), `process.stdout.write("0.32.0-dev\\n")\n`)
+  const consumerReport = runDoctor({ home: consumer.home, workspace: consumer.ws, host: 'claude', pathEnv: consumer.bin })
+  assert.equal(states(consumerReport, 'claude')['claude.versionSkewVsStableDist'], 'failed', 'in a consumer project the user-scope install IS the capability')
+})
