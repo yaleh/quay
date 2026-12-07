@@ -1796,7 +1796,7 @@ function buildMergeLandingFixture(dir) {
   return { base, a1, a2, c2, d1, m, n };
 }
 
-test("AC7 回归 — merge tip 的第二父线也属于该次落地的引入集（全 DAG）⇒ 生产形态不再恒 NOT-EVALUATED", () => {
+test("第七次变假 CLI — merge tip 的第二父线也属于该次落地的引入集（全 DAG）⇒ 生产形态不再恒 NOT-EVALUATED", () => {
   const dir = makeTmp("cli-mergelanding");
   try {
     const { base, a1, a2, d1, m, n } = buildMergeLandingFixture(dir);
