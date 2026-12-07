@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-percentile-quantile-copy
 title: "semantic-dedup-scan: Byte-identical after whitespace normalization (only
   `!xs.length` vs `xs.length === 0`), same nearest-rank index Math.min(len-1,
   Math.max(0, Math.ceil(q*len)-1)"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
