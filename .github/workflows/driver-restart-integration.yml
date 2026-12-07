@@ -47,6 +47,10 @@ jobs:
       - name: Install workspace dependencies
         run: npm install
       - name: Build the shipped layout (real build; the acceptance test only consumes it)
-        run: bash plugin/scripts/publish-dist-branch.sh --branch driver-restart-integration-verify
+        # BUILD-STAGE MEMORY CONTRACT (gap-build-stage-memory-scope-contract): same job-level 32 GiB
+        # ceiling as ci.yml's build step; each build inside it still gets its own
+        # `systemd-run --user --scope -p MemoryMax=…`, and a host with neither a scope nor an
+        # inherited hard cgroup REFUSES with a named reason rather than building unbounded.
+        run: node packages/quay/scripts/build-memory-scope.mjs --job-scope -- bash plugin/scripts/publish-dist-branch.sh --branch driver-restart-integration-verify
       - name: Run shipped-layout driver restart acceptance (not the full suite)
         run: env -u NODE_TEST_CONTEXT -u NODE_TEST_WORKER_ID QUAY_E2E_KERNEL_DIR="$PWD/plugin" node --experimental-strip-types --test --test-concurrency=1 test/integration/driver-restart-busy-e2e.integration.mjs
