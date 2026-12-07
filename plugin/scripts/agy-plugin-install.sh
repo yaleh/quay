@@ -38,7 +38,7 @@
 #
 # Usage: bash plugin/scripts/agy-plugin-install.sh [--package <dir>] [--hosts <file>]
 #        [--dist-root <dir>] [--agy <path>] [--dry-run] [--verify] [--no-register]
-#        [--keep-installed] [--uninstall] [--timeout <seconds>]
+#        [--uninstall] [--timeout <seconds>]
 #   --package <dir>     the package to install/judge (default: this repo's plugin/agy). For a
 #                       release artifact pass <artifact>/agy.
 #   --hosts <file>      the declaration to read the skill set from (default: the package's SIBLING
@@ -49,8 +49,6 @@
 #                       an install never ships the dev checkout's possibly-stale dist)
 #   --agy <path>        the agy binary (default: `agy` on PATH)
 #   --no-register       skip the user-level `agy mcp add` step (the plugin-level server stays)
-#   --keep-installed    do not uninstall after a successful install (default: KEEP — this is an
-#                       installer; --uninstall is the explicit teardown)
 #   --uninstall         uninstall the plugin and exit (no install, no verify)
 #   --timeout <secs>    per agy command (default: 180)
 
@@ -80,7 +78,6 @@ while [ $# -gt 0 ]; do
     --dry-run) MODE="dry-run"; shift ;;
     --verify) MODE="verify"; shift ;;
     --no-register) DO_REGISTER=0; shift ;;
-    --keep-installed) shift ;;
     --uninstall) DO_UNINSTALL=1; shift ;;
     --timeout) TIMEOUT_SEC="$2"; shift 2 ;;
     *) echo "agy-plugin-install: unknown argument: $1" >&2; exit 2 ;;
