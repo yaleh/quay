@@ -18,10 +18,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   readGoalNextHistory,
   readRoundLogTail,
 } from "../src/core/goal-round-carrier.ts";
+
+/** Repo root of THIS checkout (a task worktree during dispatch). */
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const _created = [];
 function tmpDir(tag) {
@@ -120,4 +125,67 @@ test("AC5/4c: the tail read drops a HALF LINE at the window edge (a truncated re
   const history = readGoalNextHistory(file, { maxBytes: windowBytes });
   assert.ok(Array.isArray(history));
   for (const h of history) assert.ok([1, 2, 3].includes(h.round), `every returned round is a whole one (got ${h.round})`);
+});
+
+// ── the FAILURE REASON the same round already carries (task gap-meta-readgoalnextcarrier) ─────────
+//
+// Driven through the REAL `quay goal next` CLI — the surface the task names — because the defect is
+// "what the projection surface REPORTS", not "what a helper returns": a unit-level assertion on a
+// helper could go green while the CLI still printed only the cause code. `--round-log` points the
+// reader at a fixture carrier and `--root` at a scratch dir, so ⛔ no goal store, no provider.
+
+/** Run `quay goal next` against a fixture carrier; returns its exit status + merged stderr/stdout. */
+function goalNext(dir, records) {
+  const file = writeCarrier(dir, records);
+  const r = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", path.join(REPO, "packages/quay/bin/quay.ts"), "goal", "next", "--root", dir, "--round-log", file],
+    { encoding: "utf8", timeout: 60_000 },
+  );
+  return { status: r.status, out: `${r.stderr ?? ""}${r.stdout ?? ""}` };
+}
+
+/** A round whose store `list` failed: `goal-ring` holds the real message, `goal-next` only the code —
+ *  exactly the two-fact shape `goal-driver.ts` writes out of the SAME catch. */
+const ringFailedRound = (reason) => ({
+  round: 30,
+  run_id: "test-run",
+  ts: "2026-12-06T22:27:27.000Z",
+  facts: [
+    { name: "goal-ring", value: { phase: "list" }, state: "failed", reason },
+    { name: "goal-next", value: { rows: [], evaluated: false, cause: "goal-list-unreadable" }, state: "not-evaluated", reason: "未评估（cause=goal-list-unreadable）" },
+  ],
+});
+
+test("AC: a NOT-EVALUATED `goal next` carries the same round's goal-ring failure REASON (exit 3 kept)", () => {
+  const { status, out } = goalNext(tmpDir("ring-reason"), [ringFailedRound("list failed: ETIMEDOUT after 30000ms")]);
+  assert.equal(status, 3, `NOT-EVALUATED stays a distinct exit code (got ${status}: ${out.slice(0, 300)})`);
+  assert.match(out, /goal-list-unreadable/, "the stable cause code still travels — the reason is added, not substituted");
+  assert.match(out, /list failed: ETIMEDOUT after 30000ms/, "the underlying goal-ring reason reaches the projection surface");
+});
+
+test("AC negative control: a VERIFIED goal-ring adds no reason (the no-reading rule is what gates it)", () => {
+  const { status, out } = goalNext(tmpDir("ring-verified"), [{
+    round: 31,
+    run_id: "test-run",
+    ts: "2026-12-06T22:30:00.000Z",
+    facts: [
+      { name: "goal-ring", value: { goalCount: 3 }, state: "verified", reason: "SENTINEL-ring-was-fine" },
+      { name: "goal-next", value: { rows: [], evaluated: false, cause: "goal-list-unreadable" }, state: "not-evaluated", reason: "未评估（cause=goal-list-unreadable）" },
+    ],
+  }]);
+  assert.equal(status, 3);
+  assert.doesNotMatch(out, /SENTINEL-ring-was-fine/, "a verified ring explains nothing about the projection ⇒ it is not appended");
+});
+
+test("AC negative control: a round with NO goal-ring fact still reports the cause code (⛔ no fabricated reason)", () => {
+  const { status, out } = goalNext(tmpDir("no-ring"), [{
+    round: 32,
+    run_id: "test-run",
+    ts: "2026-12-06T22:35:00.000Z",
+    facts: [{ name: "goal-next", value: { rows: [], evaluated: false, cause: "goal-list-unreadable" }, state: "not-evaluated", reason: "未评估（cause=goal-list-unreadable）" }],
+  }]);
+  assert.equal(status, 3);
+  assert.match(out, /goal-list-unreadable/);
+  assert.doesNotMatch(out, /goal-ring/, "nothing to carry ⇒ say nothing about the ring");
 });
