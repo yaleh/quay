@@ -2,7 +2,7 @@
 id: gap-ac356-single-mutator-carrier-stale-and-no-root-latch
 title: "AC-356 单一 mutator 判据仍锚 worker-driver.ts（GOAL-909/AC-914 已把三条 needs-human
   路径搬进 worker-pool.ts），且无 root 分支直写 #retryState 绕开 mutator —— 重锚判据 + 收口该分支"
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -199,7 +199,7 @@ AC-356 于 `9b01ac3d2`（2026-10-10 18:14:38 +0800，`goal-035: unify the 3 need
 - **AC4** 词条保留读数（新文本 / 旧文本 `grep -c`）：`CAUSE=not-single-definition` 2/1、`CAUSE=kind-not-added` 1/1、`CAUSE=direct-mutation-remains` 2/2、`CAUSE=nongoal-moved` 3/5、`CAUSE=out-of-scope-edit` 1/1、`CAUSE=structural-scan-red` 1/1、`exit 3` 3/2；`s.startsWith("//")||s.startsWith("*")||s.startsWith("/*")` 注释剥离谓词 1 处（逐字保留）；`export function advanceRetryCap(` / `reconcileNeedsHumanWithDisk(` / `markNeedsHuman(` 各 1、`environment-fatal-halt` 2、quick-death 可观测断言（`needsHumanResults` 4 处、`event: "needs-human"` 1 处）。**词表差分（`diff` old vs new 的 `CAUSE=` 全量）唯一减少项 = `CAUSE=consumer-not-converged`（0/2）**，即 AC4 唯一允许删除的那条；其余全部保留，另新增 `body-hollowed` / `handler-gone` / `no-root-path-missing` / `not-converged` / `quick-death-kind-lost` / `retry-cap-drift` / `stale-import` / `stop-terminal-drift` / `transition-carrier-gone`。`oos=$(git diff --name-only develop...HEAD -- …)` 这一行 `diff` ⇒ **byte-for-byte IDENTICAL**。
 - **AC5** `node --experimental-strip-types --test plugin/test/driver-filters.test.mjs plugin/test/worker-pool.test.mjs plugin/test/worker-pool-extension-point.test.mjs plugin/test/worker-driver.test.mjs` ⇒ `tests 264 / pass 264 / fail 0`。新增测试名：`⑥ memory-only 契约 — applyNeedsHumanTransition(state, null, …) 与无 root 的 dispatchOutcome 走同一 mutator`（✔ 0.63ms）：直接断言 `applyNeedsHumanTransition(state, null, …)` 返回 `committed:false` 且 latch/countsOverride 生效；并断言**不传 root** 的 `dispatchOutcome(<quickDeath.newlyNeedsHuman=true 事件>)` ⇒ `needsHumanResults` 恰 1 条、`{id, ok:true, committed:false}`、`pool.needsHuman(id) === true`。
 - **AC6** `goal show AC-356 --json` ⇒ `status="achieved"`、`goal="GOAL-035"`、`longTerm=false`、`origin="继 GOAL-030~034 后第二阶段"`（与写入前逐字相同）；`git log -1 --format='%h %s' -- goals/AC-356-*.md` ⇒ `47437711d goals: AC-356 field:criterion,expect by cli:2604315`；`task get` ⇒ `{"id":"gap-ac356-…","status":"ready","goal_ac":"AC-356"}`。
-- **AC7** 见下方 `task-schema-check` / `task check --json` 读数。
+- **AC7** `node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac356-single-mutator-carrier-stale-and-no-root-latch.md` ⇒ exit **0**（`1 total, 0 pass, 1 N/A-legacy, 0 fail`——该文件无 schema marker，legacy 形态不算 fail）；`node packages/quay/bin/quay.js task check gap-ac356-single-mutator-carrier-stale-and-no-root-latch --root . --json` ⇒ `{"gate":"execute->done","ok":true,"acTotal":7,"acChecked":7,"dodTotal":0,"dodChecked":0,"reason":"all AC and DoD checkboxes checked; eligible to move to done"}`。⚠️ 本版本 `task check` **没有 `missing` 键**（AC7 原文按旧输出形态写）；等价的可取假读数是 `ok:true` ∧ `acChecked === acTotal === 7`。
 
 ## ADR-007 dark axis
 

@@ -63,7 +63,8 @@ Usage:
   quay driver <${VERBS.join("|")}> --kind <${KINDS.join("|")}> [--root <path>] [flags]
 
   start      Start the resident driver under the single supervisor (respawn on exit/kill/crash).
-             ⛔ Refuses (exit non-zero) if the driver is halted — clear the halt with \`resume\` first.
+             Runs the shared fast activation safety check (primary checkout, no tracked edits or merge/conflicts).
+             ⛔ Refuses if halted — clear the halt with \`resume\` first.
   stop       Hard stop: terminate the supervisor + driver. For worker, in-flight workers are
              NOT killed (they orphan and finish) — use drain for a graceful stop.
              ⚠️ For worker specifically this stop CANNOT confirm while ready work exists: the
@@ -78,7 +79,7 @@ Usage:
   drain      Halt new dispatch WITHOUT killing in-flight workers (control-state halted=true).
              worker → worker-control.json; promotion → promotion-control.json; quality → quality-control.json (AC150).
   resume     drain's inverse: clear the halt (control-state halted=false) so new dispatch resumes.
-             Surface recovery after drain+stop (⛔ no need to read driver-internal exports).
+             Refuses on the shared fast activation safety check; halt-specific diagnosis remains operator-selected.
   status     Report {kind, supervisor_pid, driver_pid, alive, carrier_path, carrier_records,
              last_record_ts} — last_record_ts is the carrier's last-record timestamp (⛔ not just a
              record count, which cannot distinguish "growing" from "stalled").
@@ -91,7 +92,8 @@ Usage:
              ⛔ Report only — nothing auto-restarts; behind tells you to run: quay driver restart
              config_provider_path compares .quay/config.yml's provider path version segment with
              the installed version (the second drift source).
-  restart    stop then start. Reports the TRUE outcome as one of two words — never a guess:
+  restart    runs the shared fast activation safety check BEFORE stopping the current loop, then stops + starts.
+             Reports the TRUE outcome as one of two words — never a guess:
              \`restarted-loop:\` = the kind's loop generation ended and a new one is running
              (anchor-hosted ⇒ \`process unchanged\`, printed with \`loop generation <before> -> <after>\`;
              exit 0); \`restart-aborted:\` = no new loop was confirmed (exit 1). The stop confirmation
