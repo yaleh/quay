@@ -1,7 +1,7 @@
 ---
 id: gap-goal-next-not-evaluated-self-describing
 title: goal next 的非评估读数自述出处与年龄：`servedFrom`（round/ts/ageMs）+ `consecutiveNotEvaluated`
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-driver
@@ -60,5 +60,11 @@ goal_ac: AC-953
 ## Needs-Human
 
 **执行 2026-12-07T04:05:25.290Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[生产读面读数（落地后、非 fixture）：在任务 worktree 用**主检出的真实 carrier** 跑一次 `node --experimental-strip-types packages/quay/bin/quay.ts goal next --json --root <main-checkout> --round-log <main-checkout>/.quay/goal-round.jsonl`，把 exit code 与 stdout 贴进任务。若那一刻驱动已恢复成 `evaluated:true`，则贴出该读数并**同时**贴 AC5 的真实记录臂作为替代证据，⛔ 不得用自造记录替代生产读数。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+
+## Needs-Human
+
+**执行 2026-12-07T04:38:34.122Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[生产读面读数（落地后、非 fixture）：在任务 worktree 用**主检出的真实 carrier** 跑一次 `node --experimental-strip-types packages/quay/bin/quay.ts goal next --json --root <main-checkout> --round-log <main-checkout>/.quay/goal-round.jsonl`，把 exit code 与 stdout 贴进任务。若那一刻驱动已恢复成 `evaluated:true`，则贴出该读数并**同时**贴 AC5 的真实记录臂作为替代证据，⛔ 不得用自造记录替代生产读数。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
