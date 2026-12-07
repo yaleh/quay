@@ -1,7 +1,7 @@
 ---
 id: gap-meta-routinestopcooperation
 title: goal 机械环必须能产出【完成的轮】：自刷新不得在轮中途把 goal 轮丢弃
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
