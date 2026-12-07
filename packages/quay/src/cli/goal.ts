@@ -360,6 +360,35 @@ function goalNextRowProblem(row: unknown): string | null {
   return null;
 }
 
+/** The SAME round's `goal-ring` fact, when that fact itself records a failure — the underlying
+ *  cause a `goal-next` NOT-EVALUATED is otherwise hiding (task gap-meta-readgoalnextcarrier).
+ *
+ *  ⛔ WHY THIS IS A CARRIER QUESTION, NOT A NEW MECHANISM: when the goal store's `list` fails,
+ *  `goal-driver.ts` writes TWO facts out of the SAME catch into the SAME record — `goal-ring` with
+ *  `state:"failed"` and the real message (`list failed: …`, `quay CLI unresolvable …`), and
+ *  `goal-next` with only the coarse cause code (`goal-list-unreadable`). The projection surface read
+ *  only the second, so a reader could see *that* the projection was missing but not *why*, and had to
+ *  dig `.quay/goal-round.jsonl` out by hand to recover the reason that was one fact away. That is a
+ *  gap in what the carrier CARRIES, so the fix belongs in the reader that projects it.
+ *
+ *  ⛔ STRUCTURED FIELDS ONLY (`state` + `reason`), never a match on reason TEXT (hard rule 2: a
+ *  re-worded message would silently defeat the check). ⛔ And only when the ring itself produced NO
+ *  reading: a `verified` ring explains nothing about the projection's failure, so appending it would
+ *  be noise on every not-evaluated round. */
+function sameRoundRingFailure(facts: Array<Record<string, unknown>>): string | null {
+  const ring = facts.find((f) => f && f.name === "goal-ring");
+  if (!ring) return null;
+  const state = typeof ring.state === "string" ? ring.state : "unknown";
+  // `not-evaluated` (e.g. the round was stopped mid-way) is included: it too is "the ring gave no
+  // reading", and its reason says which of the two causes it was.
+  if (state !== "failed" && state !== "not-evaluated") return null;
+  const value = (ring.value ?? {}) as Record<string, unknown>;
+  const detail = [ring.reason, value.reason, value.error, value.cause].find(
+    (x): x is string => typeof x === "string" && x.trim() !== "",
+  );
+  return `same round's goal-ring is ${state}${detail === undefined ? " (no reason recorded)" : `: ${detail}`}`;
+}
+
 /** The newest round record that CARRIES a `goal-next` fact, plus its provenance.
  *
  *  ⛔ WHY "the newest one that carries it" and not "the last line": a round can be TRUNCATED by a
@@ -398,7 +427,15 @@ function readGoalNextCarrier(root: string, roundLogOverride: string | null): Goa
     if (!value || value.evaluated !== true || !Array.isArray(value.rows)) {
       // The round DID emit the fact, but as a NOT-EVALUATED reading — treat it as a real answer:
       // "this round could not compute the projection" is not "look further back and pretend".
-      return { state: "not-evaluated", reason: `round ${String(rec.round ?? "?")} carries goal-next as not-evaluated: ${String(fact.reason ?? value?.cause ?? "no cause recorded")}` };
+      // The coarse cause code alone does not say WHY (gap-meta-readgoalnextcarrier), so the same
+      // round's `goal-ring` failure reason — written by the same catch that produced this code —
+      // rides along. ⛔ Never instead of the code: the code is the stable, structured reading.
+      const ringFailure = sameRoundRingFailure(facts);
+      const carried = String(fact.reason ?? value?.cause ?? "no cause recorded");
+      return {
+        state: "not-evaluated",
+        reason: `round ${String(rec.round ?? "?")} carries goal-next as not-evaluated: ${carried}${ringFailure === null ? "" : ` — ${ringFailure}`}`,
+      };
     }
     const rows = value.rows as unknown[];
     for (const row of rows) {
