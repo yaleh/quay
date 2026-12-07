@@ -458,7 +458,9 @@
     "driver-version-readings.ts": "Are the three version quantities — which kernel the RUNNING host actually loaded (cmdline first, anchor read-back second, each with its own source label), which quay the PATH resolves, and what the retired .quay/plugin pointer says — ONE pure-read cluster whose every 'cannot read' branch reports not-evaluated instead of a current/fresh value, and does it read them without importing the entry file back?",
     "quay-state-paths.ts": "Is there ONE home for the .quay/ state-carrier path derivations — i.e. does plugin/scripts carry ZERO private re-derivations of full-suite-state.json / verification-round.jsonl outside plugin/scripts/quay-state-paths.ts (name-agnostic structural predicate, comment-blanked, backreferenced on the root identifier), replacing the four byte-identical private helpers semantic-dedup-scan filed (defaultStateFile / statePath / carrierPath / roundsPath, runId semantic-dedup-scan-1796348300198), with a downward-only ratchet on the remaining inline spellings (tasks/gap-routine-semantic-dedup-scan-quay-state-path-literals)?",
     "codex-plugin-package.ts": "How does a codex-INSTALLABLE plugin package get assembled from an assembled publish artifact — a PACKAGE ROOT whose own skills/ directory is EXACTLY the curated portable set declared once in plugin/codex-skills.json (codex resolves a plugin's skills against .codex-plugin/plugin.json's skills field and NEVER reads .codex-plugin/skills/, measured 2026-12-03), whose .codex-plugin/plugin.json keeps the artifact's stamped identity, and whose .mcp.json is the codex-form stable-dist spawn — with every exclusion carrying its reason and every missing/description-less include aborting instead of shipping silently?",
-    "codex-plugin-install.sh": "Does a built Codex package actually INSTALL and register on the live Codex host — materialised into a local marketplace, its stable dist synced, codex plugin remove/add run, and then judged by FOUR independent readings (the codex plugin list version equals the assembled artifact's version, the installed cache-root skills/ equals the declared include set, codex mcp list carries quay, and codex debug prompt-input really renders every quay:<skill> while no excluded one leaks) — with every reading that could not be taken reported as its own CAUSE instead of as a pass?"
+    "codex-plugin-install.sh": "Does a built Codex package actually INSTALL and register on the live Codex host — materialised into a local marketplace, its stable dist synced, codex plugin remove/add run, and then judged by FOUR independent readings (the codex plugin list version equals the assembled artifact's version, the installed cache-root skills/ equals the declared include set, codex mcp list carries quay, and codex debug prompt-input really renders every quay:<skill> while no excluded one leaks) — with every reading that could not be taken reported as its own CAUSE instead of as a pass?",
+    "host-doctor.ts": "Does this machine's USER-SPACE install give a Claude Code / Codex / agy session the same quay capability — one three-valued report per host (installed version, scope pins, skill set, MCP entry, version skew), read-only?",
+    "host-parity-check.ts": "Does this REPO ship the per-host surface plugin/hosts.json declares — every portable skill delivered to each host package, every portable skill carrying a host mapping for all three hosts, and no agy skill over its 24 KB loader limit?"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -903,7 +905,9 @@
     "driver-version-readings.ts": "按需",
     "quay-state-paths.ts": "按需",
     "codex-plugin-package.ts": "按需",
-    "codex-plugin-install.sh": "按需"
+    "codex-plugin-install.sh": "按需",
+    "host-doctor.ts": "按需",
+    "host-parity-check.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1338,7 +1342,9 @@
     "driver-version-readings.ts": "失效前提：driver-runtime.ts 仍再导出 loadedVersionReading/pathResolvedQuay/pathQuayVersionReading/pluginRootVersion/pointerReading 五个名字且 quay driver status 仍消费它们；若版本判定整体下沉 Core（packages/quay/src/core/loaded-version.ts）而本文件退化为薄再导出，本条退休",
     "quay-state-paths.ts": "失效前提：plugin/scripts 下仍有模块需要把套件状态文件 / verification-round 台账的路径从 workspace root 派生出来，且这两个载体名不变；若 .quay 目录改名、或某个载体被上收进共享 kernel（packages/quay/src/kernel/）、或所有调用点都改走 CLI flag 而不再自行派生，本条退休。若某个调用点改回自带私有副本，ratchet（plugin/test/quay-state-paths.test.mjs 的 ② 位置判据）必须报红。",
     "codex-plugin-package.ts": "负控制失效：include 源技能缺失、SKILL.md 无 description、exclude 与 include 同时列同一技能，或输出目录落在 artifact 内时，build 仍 exit 0；或 verify 对缺技能的包仍报 OK（plugin/test/codex-plugin-package.test.mjs 的负臂）",
-    "codex-plugin-install.sh": "失效前提：codex CLI 仍是 Codex 插件宿主且仍提供 plugin list/add/remove、mcp list --json、debug prompt-input 三个读数；其 skills 仍从安装缓存根的包根 skills/ 解析。若 codex 改掉这些子命令或改读别的技能目录，本条口径需同步（否则会把读不懂误判为合格）"
+    "codex-plugin-install.sh": "失效前提：codex CLI 仍是 Codex 插件宿主且仍提供 plugin list/add/remove、mcp list --json、debug prompt-input 三个读数；其 skills 仍从安装缓存根的包根 skills/ 解析。若 codex 改掉这些子命令或改读别的技能目录，本条口径需同步（否则会把读不懂误判为合格）",
+    "host-doctor.ts": "失效前提：① host install layouts remain: Claude installed_plugins.json (version 2, plugins.<id>[] with scope/projectPath/installPath/version), Codex ~/.codex/config.toml [marketplaces.*]/[plugins.*], agy ~/.gemini/config/mcp_config.json plus agy plugin list --json; ② the stable dist at ~/.local/share/quay/quay.js prints its version on --version; ③ agy still resolves workspace .agents/skills and still has the 24000-byte skill body limit. A changed layout must report not-evaluated, not compatible.",
+    "host-parity-check.ts": "失效前提：① plugin/hosts.json remains the declaration and plugin/skills/<name>/SKILL.md the canonical content; ② the Codex package is still declared by plugin/codex-skills.json until P2 migrates it into hosts.json; ③ agy still has the 24000-byte skill body limit. If the declaration moves, update this checker's source path rather than the claim."
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1773,7 +1779,9 @@
     "driver-version-readings.ts": "2026-12-07",
     "quay-state-paths.ts": "2026-12-07",
     "codex-plugin-package.ts": "2026-12-04",
-    "codex-plugin-install.sh": "2026-12-04"
+    "codex-plugin-install.sh": "2026-12-04",
+    "host-doctor.ts": "2026-12-07",
+    "host-parity-check.ts": "2026-12-07"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2208,7 +2216,9 @@
     "driver-version-readings.ts": "n/a",
     "quay-state-paths.ts": "n/a",
     "codex-plugin-package.ts": "keyword",
-    "codex-plugin-install.sh": "keyword"
+    "codex-plugin-install.sh": "keyword",
+    "host-doctor.ts": "enumerative",
+    "host-parity-check.ts": "enumerative"
   },
   "CONSUMER": {
     "agy-compat-probe.ts": "谁按：AGENTS.md 的 agy 段与 plugin/scripts/agy-stage1-selfcheck.sh 的读者；运行 node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 不是 Core 运行时依赖。",
@@ -2441,7 +2451,9 @@
     "driver-version-readings.ts": "谁按：driver-runtime.ts（statusForKind 的 loaded_version / path_quay_version / pointer 三格；import + 再导出）；Core server status 与 plugin/test/driver-runtime-{loaded-version-drift,path-resolved-version}.test.mjs 经既有导出面消费。",
     "quay-state-paths.ts": "谁按：plugin/scripts 下从 workspace root 派生套件状态文件与 verification-round 台账的模块 —— 迁移后 red-window-triage / suite-state-trigger / perfile-failure-rate 三个调用点 import 本模块的 fullSuiteStatePath / verificationRoundPath（perfile-failure-rate 以 carrierPath 名 re-export），另有 28 处内联拼写由 ratchet 只降不升地登记；条件=路径必须从 root 拼出、且载体名是本模块声明的两个之一。",
     "codex-plugin-package.ts": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codex 路径先 build 再交给 codex-plugin-install.sh；plugin/test/codex-plugin-package.test.mjs 直接 import 其 buildPackage/verifyPackage/extractRenderedQuaySkills 断言同一判据",
-    "codex-plugin-install.sh": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codex 分支（本地发布一条命令组装并安装到 ~/.codex）；tests/kill 场景由 plugin/test/codex-plugin-package.test.mjs 在隔离 CODEX_HOME 里跑同一安装闭包"
+    "codex-plugin-install.sh": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codex 分支（本地发布一条命令组装并安装到 ~/.codex）；tests/kill 场景由 plugin/test/codex-plugin-package.test.mjs 在隔离 CODEX_HOME 里跑同一安装闭包",
+    "host-doctor.ts": "谁按：P0 host-parity 工作的读者与未来的 host doctor；运行 node --experimental-strip-types plugin/scripts/host-doctor.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 只读，不安装不写宿主配置。",
+    "host-parity-check.ts": "谁按：P0/P3 的仓库侧对等判据；运行 node --experimental-strip-types plugin/scripts/host-parity-check.ts --json，退出码 0/1/3。P0 阶段未接入 suite，接入是 P3。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
