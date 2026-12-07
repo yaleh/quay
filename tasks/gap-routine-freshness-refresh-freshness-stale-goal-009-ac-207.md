@@ -47,4 +47,5 @@ re-run coldstart-face from this host (host-b-ssh probe rc=0) on hosts B+C with a
 
 ## Touches
 - `plugin/freshness-producers.json`
+- `plugin/scripts/verify-deliver-coldstart.sh`
 - `tasks/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207.md`
