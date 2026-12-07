@@ -2,7 +2,7 @@
 id: gap-ac270-master-moved-to-untagged-workflow-commits
 title: master 值域不变式被 3 个未打 tag 的 workflow 直推提交打破（AC-270）：经全绿 Release tag
   前向恢复，并封闭「新增 dispatch workflow 文件」这条路径
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
