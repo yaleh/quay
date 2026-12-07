@@ -1107,6 +1107,72 @@ export interface ActionFailureReading {
   thresholdSessions: number | null;
 }
 
+/** 轮记录里 `actionRecordFailures` 的投影——**产出侧去重**（gap-meta-actionrecordfailures-aggregates-
+ *  embedded-every-round）。缺陷原样：每轮把整份 `aggregates` 原样塞进 `.quay/meta-driver-round.jsonl`
+ *  （生产实测单条 **1,258,751 B / 2,617 项**，带该字段的 2,289 条记录占轮载体 99.7% 的字节），
+ *  而扫描结果早已缓存（同一份数组 sha256 前缀逐轮相同）⇒ 同一份 1.26 MB 被逐轮重写。
+ *  ⇒ 轮记录只写**摘要**；全量清单的单一真源是缓存载体 `.quay/action-record-scan.json`，
+ *  由 `readActionFailureAggregates()`（**唯一读取器**，委托既有聚合实现）取回。
+ *
+ *  ⛔ 三态不被压平（硬规则 3b）：`aggregateCount` / `crossedCount` / `aggregateDigest` 在
+ *  not-evaluated 时均为 `null`（⛔ 不与 0 / 空哈希同形）；未配阈值的 `unthresholded` 下
+ *  `crossedCount` 也是 `null`（那不是一个可取假的判定）。`state` 与 `reason` 原样保留，
+ *  四态在摘要上仍可区分。 */
+export interface ActionFailureRoundProjection {
+  state: ActionFailureReading["state"];
+  reason: string | null;
+  scannedAt: string | null;
+  thresholdSessions: number | null;
+  recordsScanned: number | null;
+  /** 清单条数；null ⇔ not-evaluated（⛔ 不与「查过、零条」同形）。 */
+  aggregateCount: number | null;
+  /** 越阈条数；null ⇔ not-evaluated **或** 未配置阈值（`unthresholded` 下 crossed 恒为 null）。
+   *  ⛔ 不报 0——0 是「查过、没有越阈项」这个**可取假**的读数。 */
+  crossedCount: number | null;
+  /** 全量清单的内容哈希（确定性序列化，见 `aggregateActionFailures` 的排序纪律）；null ⇔ not-evaluated。
+   *  消费者可用它核对缓存载体是否仍是本轮看到的那一份（载体被重扫后哈希会变）。 */
+  aggregateDigest: string | null;
+  /** 全量清单的单一真源：缓存载体（相对 workspace root 的路径），经 `readActionFailureAggregates()`
+   *  取回完整 `aggregates`。⛔ 不做「引用某条历史轮记录」——那条记录会被 retention 归档。 */
+  aggregatesRef: string;
+}
+
+/** 全量清单的**内容哈希**。确定性的前提是 `aggregateActionFailures` 的排序确定性
+ *  （同语料 ⇒ 同清单 ⇒ 同哈希）。`aggregates === null`（未评估）⇒ `null`，⛔ 不退化成空数组的哈希。 */
+export function actionFailureAggregateDigest(aggregates: ActionFailureAggregate[] | null): string | null {
+  if (!Array.isArray(aggregates)) return null;
+  return createHash("sha256").update(JSON.stringify(aggregates)).digest("hex").slice(0, 16);
+}
+
+/** 第七类读数 → 轮记录投影（见 `ActionFailureRoundProjection`）。纯函数：不读盘、不改入参。 */
+export function projectActionFailureReading(r: ActionFailureReading): ActionFailureRoundProjection {
+  const aggregates = Array.isArray(r?.aggregates) ? r.aggregates : null;
+  const crossed = aggregates === null ? null : aggregates.filter((a) => a.crossed === true).length;
+  return {
+    state: r.state,
+    reason: r.reason ?? null,
+    scannedAt: r.scannedAt ?? null,
+    thresholdSessions: r.thresholdSessions ?? null,
+    recordsScanned: r.recordsScanned ?? null,
+    aggregateCount: aggregates === null ? null : aggregates.length,
+    crossedCount: aggregates === null || r.state === "unthresholded" ? null : crossed,
+    aggregateDigest: actionFailureAggregateDigest(aggregates),
+    aggregatesRef: ACTION_RECORD_SCAN_REL,
+  };
+}
+
+/** 全量清单的**唯一读取器**：轮记录只带摘要（见 `ActionFailureRoundProjection`）时，消费方经本函数
+ *  取回完整 `aggregates`。委托 `collectActionRecordFailures`——⛔ 不另写一份「读载体 + 聚合」逻辑：
+ *  那会在下一次改聚合规则时与产出侧静默分叉（硬规则 5b 的形态）。
+ *  `allowScan:false`：读轮记录 ⛔ 不得触发 ≥15 分钟的真语料扫描（那是运维动作，
+ *  `--scan-action-records` 是它的入口）；载体缺失/读不懂时如实返回 not-evaluated。 */
+export async function readActionFailureAggregates(
+  root: string,
+  opts: { now?: number; cfg?: ActionRecordConfig } = {},
+): Promise<ActionFailureReading> {
+  return collectActionRecordFailures(root, { now: opts.now, cfg: opts.cfg, allowScan: false });
+}
+
 /** `.quay/config.yml` 的 `action_record_failures:` 段。全部可缺省（⛔ 无字面量默认值，
  *  硬规则 4 推论二）：缺 ⇒ null，调用侧据此走 not-evaluated 而不是拿一个「恰好合理」的数。 */
 export interface ActionRecordConfig {
@@ -4065,9 +4131,11 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 时序派生信号也进记录（DoD1：生产载体上可见——⛔ 不以单测绿充当完成）。count 进记录但⛔ 不进
     // digest（digest 只取 crossed 位），故「count 递增、未越阈」的轮摘要不变、不烧 LLM。
     timeSeries: readings.timeSeries,
-    // 第七类读数也进记录（DoD：生产载体上可见、且「无越阈项」与「语料读不到」在记录上可区分）：
-    // state 三态 + aggregates 全清单（含计数）。⛔ 计数进记录、不进 digest——digest 只取越阈签名。
-    actionRecordFailures: readings.actionRecordFailures,
+    // 第七类读数也进记录：⛔ 只写**摘要投影**，不再逐轮内嵌整份 aggregates
+    // （gap-meta-actionrecordfailures-aggregates-embedded-every-round：生产实测 1,258,751 B/轮、
+    // 占轮载体 99.7% 的字节，而 digest 只取越阈签名、切片另有 paths ⇒ 没有任何消费者需要它逐轮重写）。
+    // 全量清单的单一真源是 `.quay/action-record-scan.json`，经 `readActionFailureAggregates()` 取回。
+    actionRecordFailures: projectActionFailureReading(readings.actionRecordFailures),
     // 停放读数也进轮记录（gap-meta-scanparkingboard）：⛔ 只在 collectReadings 里返回而不落记录，
     // 「这个入口有没有被消费」在生产载体上就不可见（同 metaRecords 那条实测教训）。计数进记录、
     // ⛔ 不进 digest（digest 只取点名清单与未评估位，见 readingsDigestPartsForParking）。

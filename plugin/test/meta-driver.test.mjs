@@ -114,7 +114,17 @@ import {
   ACTION_RECORD_SCAN_REL,
   ACTION_RECORD_EXTRACTOR_ID,
   goalStoreArgv,
+  // 产出侧去重（gap-meta-actionrecordfailures-aggregates-embedded-every-round）：轮记录只写摘要投影，
+  // 全量清单由带名字的读取器取回——三者的名字都从被测模块 import，⛔ 不在测试里重拼路径/重写一份。
+  projectActionFailureReading,
+  actionFailureAggregateDigest,
+  readActionFailureAggregates,
+  appendRoundSafe,
+  ROUND_CARRIER_REL,
+  runMetaRound,
 } from '../scripts/meta-driver.ts';
+import { createHash } from 'node:crypto';
+import { computeRoundRecord } from '../scripts/quality-gate-driver.ts';
 import { createMetaStore } from '../../packages/quay/src/meta-store.ts';
 // 停放载体的路径单一真相源（⛔ 测试里不重拼字面量：重拼一份就等于允许生产方换路径而测试仍绿）。
 import { PARKING_READING_REL, readUnparkDeclaration } from '../scripts/needs-human-parking-recheck.ts';
@@ -3256,6 +3266,205 @@ test('AC5: 同一语料两轮 digest 逐字节相同；计数变不变、新增�
     { minSessions: 2 });
   assert.equal(readingsDigest(mk(round1)), readingsDigest(mk(withSolo)),
     '未越阈的孤例不得改变摘要（否则摘要每轮都变、变化检测闸失效）');
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// 产出侧去重：轮记录只写 actionRecordFailures 摘要
+// （gap-meta-actionrecordfailures-aggregates-embedded-every-round）
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+//
+// 缺陷原样：`runMetaRoundInner` 把**整份**第七类读数塞进轮记录 ⇒ 同一份约 1.26 MB（生产实测单条
+// 1,258,751 B / 2,617 项）的 `aggregates` 每轮被重写一次，占 `.quay/meta-driver-round.jsonl`
+// 99.7% 的字节。修法 = 轮记录只写摘要（`projectActionFailureReading`），全量清单的单一真源是缓存
+// 载体 `.quay/action-record-scan.json`，经**唯一读取器** `readActionFailureAggregates()` 取回。
+// ⛔ 不是另起一份聚合实现：读取器委托既有的 `collectActionRecordFailures`。
+
+/** AC1 的字段预算。4 KB 是**行为预算**（摘要投影恒为十几条标量），不是对生产值 1,258,751 B 的
+ *  调参：旧产出（整份嵌入）在同一断言下必然变红——见 AC4 的负控制。 */
+const AFR_FIELD_BUDGET_BYTES = 4 * 1024;
+
+/** 造一个 `.quay/action-record-scan.json` 夹具：N 条互异签名、每条命中 1 个会话 ⇒ 聚合后恰好 N 项
+ *  （本项目生产读数的形状：2,617 项 / 1.26 MB）。
+ *  ⚠️ 夹具**不写 config.yml** ⇒ `scan_ttl` 未配置 ⇒ 轮内从不自动扫（否则测试会真去 spawn meta-cc，
+ *  且结果依赖本机安装；见 `collectActionRecordFailures` 的「显式运维选择」）。 */
+function mkActionRecordScanFixture(root, n) {
+  fs.mkdirSync(path.join(root, '.quay'), { recursive: true });
+  const records = Array.from({ length: n }, (_, i) => ({
+    sessionId: `s${i % 37}`,
+    signature: `sig-${String(i).padStart(4, '0')}-failure`,
+    example: `example text for signature ${i}`,
+    ts: '2026-12-01T00:00:00.000Z',
+  }));
+  fs.writeFileSync(path.join(root, ACTION_RECORD_SCAN_REL), JSON.stringify({
+    scannedAt: '2026-12-06T00:00:00.000Z', scanMs: 1234, since: null,
+    extractor: ACTION_RECORD_EXTRACTOR_ID, records,
+  }), 'utf8');
+  return records;
+}
+
+/** AC1 的**同一断言**（AC4 负控制复用它量旧产出）：字段的序列化字节必须 < 预算。 */
+function assertFieldUnderBudget(field, label) {
+  const bytes = Buffer.byteLength(JSON.stringify(field), 'utf8');
+  assert.ok(bytes < AFR_FIELD_BUDGET_BYTES, `${label}: must stay < ${AFR_FIELD_BUDGET_BYTES} B, got ${bytes} B`);
+  return bytes;
+}
+
+test('gap-meta-actionrecordfailures-...: 轮记录字段 < 4 KB（真装配+落盘路径），全量经命名读取器取回 ≥ 2,617 条', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-round-'));
+  try {
+    // `collectReadings` 经 goal-store 读 goals，而 goal-store 入口按 root 解析 ⇒ 夹具 root 需要一个
+    // 可解析的 `packages/` 布局。用符号链接指向本检出（⛔ 不复制源码、⛔ 不跳过真实装配路径）。
+    fs.symlinkSync(path.join(repoRoot, 'packages'), path.join(tmp, 'packages'));
+    mkActionRecordScanFixture(tmp, 2617);
+
+    // ① 真实轮装配：runMetaRound（机械半）→ 与 main/常驻循环同形的 computeRoundRecord + appendRoundSafe。
+    const { fact } = await runMetaRound({ root: tmp, focus: null, noLlm: true, k: 2, dryRun: true });
+    assert.equal(fact.state, 'verified', `round must complete mechanically: ${fact.reason}`);
+    const record = {
+      ...computeRoundRecord({ round: 0, runId: 'afr-projection-test', pid: process.pid, at: new Date().toISOString(), facts: [fact] }),
+      dryRun: true,
+    };
+    appendRoundSafe(tmp, record);
+
+    // ② 从**写出的记录**读回字段（⛔ 不是量内存里的对象：重嵌发生在 JSON.stringify 这一刻）。
+    const lines = fs.readFileSync(path.join(tmp, ROUND_CARRIER_REL), 'utf8').trim().split('\n');
+    const written = JSON.parse(lines[lines.length - 1]);
+    const field = written.facts[0].value.actionRecordFailures;
+    const fieldBytes = assertFieldUnderBudget(field, 'actionRecordFailures (round record)');
+    assert.equal(field.aggregateCount, 2617, '摘要必须如实报出清单条数（不藏量）');
+    assert.equal(field.aggregatesRef, ACTION_RECORD_SCAN_REL, '摘要必须点名全量真源');
+    assert.equal(field.state, 'unthresholded', '未配阈值 ⇒ 第四态原样保留在摘要里');
+
+    // ③ 另一臂：全量数组仍可经**命名读取器**取回（单一实现委托既有聚合路径）。
+    const full = await readActionFailureAggregates(tmp);
+    assert.ok(Array.isArray(full.aggregates), `named reader must return the list, got ${full.state}/${full.reason}`);
+    assert.ok(full.aggregates.length >= 2617, `named reader must still return ≥ 2617 aggregates, got ${full.aggregates.length}`);
+    assert.equal(field.aggregateDigest, actionFailureAggregateDigest(full.aggregates),
+      '摘要的 aggregateDigest 必须能核对全量真源确实是同一份清单');
+    assert.equal(full.state, 'unthresholded');
+
+    // ④ 负控制（AC4）：把产出侧改回「整份嵌入」时，字段就是这份完整读数。同一断言在它上面必须变红
+    //    ——证明预算在测量**行为**，不是对某个常量自证。修复前的生产读数是 1,258,751 B；本夹具
+    //    （短 example）作为下界仍远超 4 KB。
+    const preFixBytes = Buffer.byteLength(JSON.stringify(full), 'utf8');
+    assert.ok(preFixBytes >= AFR_FIELD_BUDGET_BYTES,
+      `negative-control precondition: the pre-fix embedded field must exceed the budget, got ${preFixBytes} B`);
+    assert.throws(() => assertFieldUnderBudget(full, 'actionRecordFailures (pre-fix, full embed)'),
+      /must stay < 4096 B/,
+      'negative control: the SAME < 4 KB assertion reds on the old producer’s output');
+    assert.ok(fieldBytes * 100 < preFixBytes, `post-fix field must be orders of magnitude smaller: ${fieldBytes} B vs ${preFixBytes} B`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gap-meta-actionrecordfailures-...: 投影三态不被压平（null ≠ 0，unthresholded ≠ none）', () => {
+  const base = { reason: null, scannedAt: null, scanMs: null, since: null, recordsScanned: null, thresholdSessions: null };
+  // not-evaluated（读不到）⇒ 计数与 digest 全 null，⛔ 不与「查过、零条」同形。
+  const unreadable = projectActionFailureReading({ ...base, state: 'not-evaluated', aggregates: null, reason: 'corpus-unreadable: no scan carrier present' });
+  assert.equal(unreadable.aggregateCount, null);
+  assert.equal(unreadable.crossedCount, null);
+  assert.equal(unreadable.aggregateDigest, null);
+  assert.equal(unreadable.aggregatesRef, ACTION_RECORD_SCAN_REL);
+  // none（查过、无越阈项）⇒ 0 是**可取假**的读数，必须报 0。
+  const none = projectActionFailureReading({ ...base, state: 'none', aggregates: [], thresholdSessions: 2 });
+  assert.equal(none.aggregateCount, 0);
+  assert.equal(none.crossedCount, 0);
+  assert.ok(typeof none.aggregateDigest === 'string' && none.aggregateDigest.length > 0, '空清单仍有内容哈希（≠ null=未评估）');
+  // unthresholded（未配阈值）⇒ 清单照出，但「越阈几条」不是一个判定 ⇒ crossedCount 为 null（⛔ 不是 0）。
+  const unthr = projectActionFailureReading({
+    ...base, state: 'unthresholded', thresholdSessions: null,
+    aggregates: [{ signature: 'a', sessions: 2, count: 2, crossed: null, example: 'a' }],
+  });
+  assert.equal(unthr.aggregateCount, 1);
+  assert.equal(unthr.crossedCount, null);
+  // 命名读取器在载体缺失时如实报 not-evaluated（⛔ 不是「没有越阈项」，⛔ 不触发 >15 分钟真扫）。
+  const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-no-carrier-'));
+  return readActionFailureAggregates(emptyRoot).then((r) => {
+    try {
+      assert.equal(r.state, 'not-evaluated');
+      assert.equal(r.aggregates, null);
+      assert.match(r.reason, /^corpus-unreadable:/);
+    } finally { fs.rmSync(emptyRoot, { recursive: true, force: true }); }
+  });
+});
+
+test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改越阈签名必变；只改计数/时刻必不变', () => {
+  // 夹具：两个跨会话签名（越阈）+ 一个孤例（未越阈）。
+  const corpus = [
+    ['s1', 'alpha failed'], ['s2', 'alpha failed'], ['s3', 'alpha failed'],
+    ['s1', 'beta exploded'], ['s2', 'beta exploded'],
+    ['s9', 'gamma one-off'],
+  ];
+  const mkRaw = (rows) => rows.map(([sessionId, signature]) => ({ sessionId, signature, example: signature, ts: null }));
+  const agg = (rows, scannedAt = '2026-12-06T00:00:00.000Z', scanMs = 10) =>
+    aggregateActionFailures(mkRaw(rows), { minSessions: 2, scannedAt, scanMs, since: null });
+  const withAfr = (afr) => ({ ...mkReadings('pass', 'n1'), actionRecordFailures: afr });
+
+  const reading = agg(corpus);
+  assert.equal(reading.state, 'crossed');
+  // `readingsDigestPartsForActionFailures` 的修复前 golden（只取越阈签名、排序确定性）。
+  assert.deepEqual(readingsDigestPartsForActionFailures(reading),
+    ['actfail-x:alpha failed', 'actfail-x:beta exploded']);
+  // `readingsDigest` 的修复前 golden —— 改码前从**同一夹具**采集。本次改动⛔ 不碰
+  // `readingsDigest`/`readingsDigestPartsForActionFailures`：digest 仍吃【完整读数】（内存里的
+  // `readings.actionRecordFailures`），不是轮记录的摘要投影 ⇒ 两者逐字相同是硬要求。
+  const golden = '613456da599bdcfe';
+  assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
+
+  // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。
+  const mutatedCrossed = corpus.map(([s, sig]) => [s, sig === 'beta exploded' ? 'beta exploded v2' : sig]);
+  assert.notEqual(readingsDigest(withAfr(agg(mutatedCrossed))), golden, '改越阈签名 ⇒ digest 必须变');
+
+  // 负臂：同一越阈签名集，只改计数（多命中一次同一会话）与扫描时刻/耗时 ⇒ digest 必不变
+  // （原始计数 ⛔ 不进摘要，否则变化检测闸恒为真、每轮烧 LLM）。
+  const moreCounts = [...corpus, ['s9', 'alpha failed']];
+  assert.equal(readingsDigest(withAfr(agg(moreCounts, '2026-12-07T00:00:00.000Z', 99))), golden,
+    '计数/扫描时刻变化不得改变 digest');
+  // 负臂 2：只改一条**未越阈**的孤例签名 ⇒ 清单变了，digest 仍不变。
+  const mutatedSolo = corpus.map(([s, sig]) => [s, sig === 'gamma one-off' ? 'gamma one-off v2' : sig]);
+  assert.equal(readingsDigest(withAfr(agg(mutatedSolo))), golden, '未越阈项变化不得改变 digest');
+});
+
+test('gap-meta-actionrecordfailures-...: 语义半切片不变——aggregates[0..99] 签名序列与修复前 golden 逐字相同', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-slice-'));
+  try {
+    // 130 个跨会话签名（都越阈），example 造得足够长 ⇒ aggregates 数组会被**真正切成多片**
+    // （否则整个 readings 会落成单个 value 切片，测不到切片重建，只测到一次普通的深拷贝）。
+    const long = (i) => `example ${i} ` + 'x'.repeat(380);
+    const raw = [];
+    for (let i = 0; i < 130; i += 1) {
+      const sig = `sig-${String(i).padStart(4, '0')}`;
+      raw.push({ sessionId: 'sa', signature: sig, example: long(i), ts: null });
+      raw.push({ sessionId: 'sb', signature: sig, example: long(i), ts: null });
+    }
+    const reading = aggregateActionFailures(raw, { minSessions: 2, scannedAt: '2026-12-06T00:00:00.000Z', scanMs: 5, since: null });
+    assert.equal(reading.state, 'crossed');
+    assert.equal(reading.aggregates.length, 130);
+
+    // 走**真实切片落盘路径**（语义半拿到的就是这个），再按 shard 契约重建 aggregates。
+    const manifest = writeReadingsParts(tmp, { ...mkReadings('pass', 'n1'), actionRecordFailures: reading });
+    const shards = [];
+    for (const p of manifest.parts) {
+      const part = JSON.parse(fs.readFileSync(p.file, 'utf8'));
+      for (const s of part.shards) if (s.path === 'actionRecordFailures.aggregates') shards.push(s);
+    }
+    assert.ok(shards.length > 1, `fixture must actually shard the aggregates (got ${shards.length} shard(s))`);
+    shards.sort((a, b) => a.range[0] - b.range[0]);
+    const rebuilt = shards.flatMap((s) => s.value);
+    assert.equal(rebuilt.length, 130, '重建后的清单必须完整（切片契约未变）');
+    const first100 = rebuilt.slice(0, 100).map((a) => a.signature);
+    assert.equal(first100.length, 100);
+    // 修复前 golden：`shardReadings`/`writeReadingsParts` 未被本次改动触碰，切片输入仍是【完整读数】
+    // （内存态），故这一段与修复前逐字相同。哈希在改码前由同一夹具采集。
+    assert.equal(createHash('sha256').update(JSON.stringify(first100)).digest('hex'),
+      '9a888034f711f7a8814e3eb7c89f1f290550297346dd0dfd6d98a3fbd46d9970',
+      'aggregates[0..99] 签名序列必须与修复前 golden 逐字相同');
+    assert.equal(first100[0], 'sig-0000');
+    assert.equal(first100[99], 'sig-0099');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // AC6：阈值不写死——配置读取在未配置时返回 null（⛔ 不落回任何数值默认）。
