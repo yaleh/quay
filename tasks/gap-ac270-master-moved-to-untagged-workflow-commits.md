@@ -645,3 +645,70 @@ CAUSE=release-cut-shipped-set-ceiling-exceeded — files 323 > ceiling 311 (exce
 - 失败步/判词：AC 未全勾（checked 3/6，剩余未勾 3）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：891f4dfb-d33a-43be-a638-3f034b0fb3ac
+
+### 2026-12-07T08:28Z 续做轮（第 7 次派发）—— AC4/5/6 在合并 develop（含 ceiling 任务落地）后重取为绿；**新读数：切版 preflight 已由红转绿**
+
+本轮把 develop `3283e3ed9` 合入 worktree（`git merge --no-edit develop`；唯一冲突 `plugin/shipped-set-baseline.json`
+—— develop 侧由 `gap-develop-shipped-set-ceiling-stale-2026-12-07` 于 08:06:43Z 重锚为
+`{files:323, bytes:80902520, shLines:8177}`，本分支侧是 07:56Z 的 `{323, 80901403, 8177}`；
+解析 = 两侧 `_reanchorLog` 条目全保留 + 顶部 `shipped` 取较高实测读数 `323/80902520/8177`；合并提交 `80e30da88`，
+无未合并路径）。随后重取（第 8 次独立重取，不是沿用）：
+
+```text
+(1) 真树  node --experimental-strip-types plugin/scripts/workflow-dispatch-home-check.ts --root .
+    PASS: ok: 4 workflow file(s) read; `workflow_dispatch` — all declared in .github/workflows/ci.yml,
+          driver-restart-integration.yml, publish-plugin-dist.yml, release.yml                    EXIT=0
+(2) fixture 注入 .github/workflows/new-gate.yml（on: 下 workflow_dispatch:）
+    CAUSE=dispatch-home-outside-set — 1 workflow file(s) declare `workflow_dispatch` outside the
+          closed set of default-branch homes: new-gate.yml. …                                   EXIT=1
+(3) 移除 new-gate.yml → PASS: ok: 1 workflow file(s) read; … ci.yml                            EXIT=0
+(4) root 无 .github/workflows/ → CAUSE=no-workflow-files … (an empty population is not a pass)  EXIT=3
+(5) grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+    1052:  # @static-object .github/workflows/ …
+    1053:  run_checker "workflow-dispatch-home-check" node --no-warnings --experimental-strip-types …
+(6) bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+    summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+(7) bash scripts/test.sh --for-task gap-ac270-… --allow-thin
+    … ✔ 9/9 (plugin/test/workflow-dispatch-home-check.test.mjs) … ℹ pass 9 / ℹ fail 0   SCOPED_EXIT=0
+(8) worker-driver --verify-run --task gap-ac270-… --worktree <wt>
+    {"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[],"failures":[],"wallMs":31059}
+    （mustFix 为空 ⇒ 无需 --verify-rerun）
+(9) anti-drift-touches-check.ts --task <id> --worktree <wt> --merge-target develop
+    ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (8 glob(s))                    EXIT=0
+(10) AC6 兄弟任务：grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md
+    51:- Master: `50d8c96b6` retired `.github/workflows/build-integration.yml` …；
+    grep -n '46a52d9d' →（无命中）；status: done
+```
+
+**本轮唯一的新事实：阻塞层少了一层 —— ceiling 任务已落地，切版 preflight 现在 PASS（直接读数）**
+
+```text
+$ bash plugin/scripts/release-cut.sh 0.32.0 --root /data/home/yale/work/quay --dry-run
+preflight: the run will be governed by '.github/workflows/release.yml' at v0.32.0 …; vs 'develop':
+           0 insertions / 0 deletions (identical to 'develop')
+preflight: shipped-set size ceiling: files 323 / ceiling 323 · .sh lines 8177 / ceiling 8177 — within
+dry-run: preflight PASSED — nothing was created and no ref was touched                        RC_EXIT=0
+$ git worktree list | grep -c release-v0.32.0 → 0（dry-run 未创建 worktree）
+```
+
+⇒ 07:05Z 轮记的 `CAUSE=release-cut-shipped-set-ceiling-exceeded` **已解除**。剩余动作仍是同一组，且
+**全部写 develop 或推远端**，不在 worker 契约内：① `git merge origin/master`（add/add 冲突解析为 develop 侧
+`--job-scope` 版）；② 真跑 `release-cut.sh 0.32.0`（push tag + develop + dispatch `release.yml`）；
+③ `ci-runs-collect.ts --workflow release.yml --branch v0.32.0`；④ `git fetch origin master:master`；
+⑤ 重取 AC1/AC2/AC3 并勾选（本分支随 fan-in 落地）。
+
+**AC1/AC2/AC3 本轮读数（逐字，主检出，2026-12-07T08:22Z，`git fetch origin` 之后）**
+
+```text
+$ git ls-remote origin refs/heads/master → 50d8c96b65f50e5566e520d29bede737328aabb2  refs/heads/master
+$ git rev-parse master → 50d8c96b65f50e5566e520d29bede737328aabb2 ; git tag --points-at master →（空）
+$ git rev-list master --not --tags | wc -l → 4
+$ node packages/quay/bin/quay.js goal gate AC-270 --dry-run
+  "reason": "acceptance failed (exit 1) — CAUSE=master-moved-to-a-non-tag-commit — master is at 50d8c96b6,
+  which is neither the pre-first-ff fossil 9316b797d nor any tag …"                            REAL_EXIT=1
+$ git show develop:VERSION → 0.32.0 ; git tag -l 'v0.32*' / git ls-remote --tags origin 'v0.32*' →（空）
+```
+
+⇒ 与 07:05Z / 07:15Z / 07:33Z / 07:58Z 四轮**逐字相同**：AC1/AC2 取假、AC3 无可判对象，三条保持未勾选。
+⛔ 本轮没有推 tag、没有 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`，
+也没有写 develop（只把 develop 合入本 worktree）。
