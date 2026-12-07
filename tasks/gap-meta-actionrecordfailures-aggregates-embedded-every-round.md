@@ -43,16 +43,55 @@ meta-driver 的第七类读数 `actionRecordFailures` 被**逐轮整份重嵌**�
 ⛔ 若选 2，必须说明「被引用的轮记录已被 retention 归档」时引用如何仍可解析（或改用缓存载体作真源，避免跨归档引用静默失效）。
 
 ## Acceptance Criteria
-- [ ] 夹具（临时 root 下的 `.quay/action-record-scan.json`，含 2,617 条 aggregates）驱动**真实的轮记录装配路径**，断言写出的记录里 `actionRecordFailures` 字段占用 **< 4 KB**（修复前为 1,258,751 B），同一测试另一臂断言全量数组仍可经命名读取器取回 **≥2,617 条**。
-- [ ] 变化检测不受损：同一 aggregates 输入下 `readingsDigest`（含 `readingsDigestPartsForActionFailures`）与修复前**逐字相同**；改动任一条 crossed 签名 ⇒ digest 必须变化（正/负两臂都断言）。
-- [ ] 语义半切片仍可用：对同一夹具，切片读取返回的 `aggregates[0..99]` 签名序列与修复前 golden 逐字相同（⛔ 不是重新设计切片）。
-- [ ] 负控制：把产出侧改回「整份嵌入」后重跑同一夹具，AC1 的 <4 KB 断言**变红**（证明预算在测量行为，不是自证）。
-- [ ] `bash scripts/test.sh --for-task gap-meta-actionrecordfailures-aggregates-embedded-every-round --allow-thin` 绿；anti-drift Touches 无越界。
+- [x] 夹具（临时 root 下的 `.quay/action-record-scan.json`，含 2,617 条 aggregates）驱动**真实的轮记录装配路径**，断言写出的记录里 `actionRecordFailures` 字段占用 **< 4 KB**（修复前为 1,258,751 B），同一测试另一臂断言全量数组仍可经命名读取器取回 **≥2,617 条**。
+- [x] 变化检测不受损：同一 aggregates 输入下 `readingsDigest`（含 `readingsDigestPartsForActionFailures`）与修复前**逐字相同**；改动任一条 crossed 签名 ⇒ digest 必须变化（正/负两臂都断言）。
+- [x] 语义半切片仍可用：对同一夹具，切片读取返回的 `aggregates[0..99]` 签名序列与修复前 golden 逐字相同（⛔ 不是重新设计切片）。
+- [x] 负控制：把产出侧改回「整份嵌入」后重跑同一夹具，AC1 的 <4 KB 断言**变红**（证明预算在测量行为，不是自证）。
+- [x] `bash scripts/test.sh --for-task gap-meta-actionrecordfailures-aggregates-embedded-every-round --allow-thin` 绿；anti-drift Touches 无越界。
 
 ## Definition of Done
-- [ ] 修复已落地 develop（`git merge-base --is-ancestor <fix-commit> develop` 为真），新增/修改的测试在 `plugin/test/` 下可独立复跑并全绿。
-- [ ] 证据写进任务体 `## Evidence`：夹具的 before/after 字节读数（1,258,751 B → <4 KB）、digest 两臂读数、切片 golden 对比，附负控制的第一个失败断言。
-- [ ] 任务体 `## 已知残留`：若选方案 2，写明跨 retention 归档边界的引用解析（或说明为何改用缓存载体作真源）；若选方案 1，写明 `.quay/action-record-scan.json` 缺失/过期时的三态行为（⛔ 不得把「读不到」与「没有越阈项」同形）。
+- [ ] 修复已落地 develop（`git merge-base --is-ancestor <fix-commit> develop` 为真），新增/修改的测试在 `plugin/test/` 下可独立复跑并全绿。（待外部）
+- [x] 证据写进任务体 `## Evidence`：夹具的 before/after 字节读数（1,258,751 B → <4 KB）、digest 两臂读数、切片 golden 对比，附负控制的第一个失败断言。
+- [x] 任务体 `## 已知残留`：若选方案 2，写明跨 retention 归档边界的引用解析（或说明为何改用缓存载体作真源）；若选方案 1，写明 `.quay/action-record-scan.json` 缺失/过期时的三态行为（⛔ 不得把「读不到」与「没有越阈项」同形）。
+
+## Evidence
+
+**选定方案 1（摘要 + 缓存载体为全量真源）**，理由：方案 2 的 `refRound` 引用会跨 retention 归档边界——被引用的轮记录一旦被 `carrier-retention.ts` 归档，引用就静默不可解析；缓存载体 `.quay/action-record-scan.json` 是扫描结果本身的真源，不随轮载体归档消失，且已有单一聚合路径可委托。符合人指定的「按内容哈希只写一次」：轮记录里的 `aggregateDigest` 就是那份内容哈希，全量只在缓存载体里存一份。
+
+**实现**（commit `827e5d015`，分支 `task/gap-meta-actionrecordfailures-aggregates-embedded-every-round`）：
+- `projectActionFailureReading()`（`plugin/scripts/meta-driver.ts`）：轮记录字段 = `{state, reason, scannedAt, thresholdSessions, recordsScanned, aggregateCount, crossedCount, aggregateDigest, aggregatesRef}`；not-evaluated 时 `aggregateCount`/`crossedCount`/`aggregateDigest` 均为 `null`，unthresholded 时 `crossedCount:null`（⛔ 不与 0 同形）。
+- `readActionFailureAggregates(root)`：全量清单的**唯一读取器**，委托既有 `collectActionRecordFailures(..., {allowScan:false})`（⛔ 不另写聚合实现；读轮记录不触发 >15 分钟真扫）；`aggregatesRef = .quay/action-record-scan.json`。
+- `runMetaRoundInner` 的轮记录装配点改为写投影（`meta-driver.ts:4138`）；`readingsDigest` / `readingsDigestPartsForActionFailures` / 切片路径（`writeReadingsParts`/`shardReadings`）**逐字未动**——digest 仍吃内存里的完整读数，切片仍从完整读数产生。
+
+**AC1 读数**（测试 `gap-meta-actionrecordfailures-...: 轮记录字段 < 4 KB（真装配+落盘路径）…`；temp root + 2,617 条 aggregates 夹具，`runMetaRound` → `computeRoundRecord` → `appendRoundSafe` → 从 `.quay/meta-driver-round.jsonl` 读回）：
+- 修复前形态（命名读取器返回的完整读数 = 旧实现嵌入轮记录的对象）：**300,012 B**（生产实测单条 **1,258,751 B**）
+- 修复后写出的字段：**252 B**（< 4 KB）
+- 同一测试另一臂：命名读取器取回 **2,617 条 aggregates**（`state=unthresholded`），且 `aggregateDigest` 与全量清单哈希一致。
+- 负控制（AC4）：同一 <4 KB 断言施加于旧产出 ⇒ `AssertionError: actionRecordFailures (pre-fix, full embed): must stay < 4096 B, got 300012 B`。
+
+**AC2 digest 两臂**（同一夹具；`readingsDigest` 修复前 golden = `613456da599bdcfe`，改码前由该夹具采集）：
+- 正臂：改一条 crossed 签名（`beta exploded` → `beta exploded v2`）⇒ digest = `6ce06210453a3413`（**变化**）。
+- 负臂 1：同一签名集，只改计数与 `scannedAt`/`scanMs` ⇒ 仍 `613456da599bdcfe`（**不变**）。
+- 负臂 2：只改一条未越阈孤例签名 ⇒ 仍不变。
+- `readingsDigestPartsForActionFailures` = `["actfail-x:alpha failed","actfail-x:beta exploded"]`，与修复前 golden 逐字相同。
+
+**AC3 切片 golden**：130 个跨会话签名（全部越阈）经 `writeReadingsParts` 真实落盘并重建，`aggregates[0..99]` 签名序列 sha256 = `9a888034f711f7a8814e3eb7c89f1f290550297346dd0dfd6d98a3fbd46d9970`（改码前由同一夹具采集），首/末 = `sig-0000` / `sig-0099`。
+
+**AC5**：`bash scripts/test.sh --for-task gap-meta-actionrecordfailures-aggregates-embedded-every-round --allow-thin` = **exit 0**（206 tests / 206 pass，含静态检查）；`anti-drift-touches-check.ts` = `ANTI-DRIFT OK: 2 actual file(s), all within declared Touches (3 glob(s))`。
+
+**DoD2 测试可独立复跑**：`node --no-warnings --experimental-strip-types --test plugin/test/meta-driver.test.mjs` ⇒ **206/206 pass**（新增 4 条均以本任务 id 为前缀）。
+
+该轴仍暗,理由:本改动是 meta-driver 单文件内的产出侧投影 + 一个委托既有聚合实现的读取器，不新增或搬动包/模块依赖，故未取 L_D/L_G 读数。
+
+## 已知残留
+
+- **方案 1 的三态行为**（载体 `.quay/action-record-scan.json`，读取器 `readActionFailureAggregates()`，`allowScan:false`）：
+  - **缺失** ⇒ `state:"not-evaluated"`, `aggregates:null`, `reason:"corpus-unreadable: no scan carrier present"` —— 与「查过、无越阈项」(`state:"none"`, `aggregates:[]`) **不同形**；测试 `投影三态不被压平` 逐态断言。
+  - **抽取器被取代**（旧实现写的载体）⇒ `state:"not-evaluated"` + `superseded-extractor:` reason，即使 TTL 内也不当新鲜读数。
+  - **过期/扫描失败但有旧载体** ⇒ 仍服务旧载体，但 `scannedAt` 如实暴露年龄、`reason` 命名 `scan-failed: … (served stale carrier scannedAt=…)`——不伪装成新鲜读数。轮记录投影保留 `scannedAt`，故年龄在轮载体上仍可核。
+- **轮记录不再内嵌全量清单**：仍需逐条 `signature/sessions/count/example` 的消费者必须调用 `readActionFailureAggregates(root)`。⚠️ 若读取发生在轮记录之后、其间扫描载体被刷新，读到的是更新的一份——投影里的 `aggregateDigest` / `scannedAt` 就是核对用的（不一致 ⇒ 载体已变，不是同一份清单）。
+- `aggregatesRef` 是 workspace 相对路径：读取器要求同一个 root；跨 workspace 消费时调用方须显式传入对的 root。
+- 产出侧去重只覆盖**轮记录**；`buildProbePrompt` 的切片载体（`.quay/meta-driver-readings.parts/`）与单文件 `.quay/meta-driver-readings.json` 仍是每轮重建的全量（那两条是语义半的输入面，其预算由选片机制另行约束，不在本任务范围）。
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
