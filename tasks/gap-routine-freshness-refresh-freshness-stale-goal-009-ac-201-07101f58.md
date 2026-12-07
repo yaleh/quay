@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-201-07101f58
 title: "freshness-refresh: AC-201 evidence is d=184/200 (margin 16, 846.2h old)
   while the delivery face advanced 10 commits in a single recent hour, so the
   remaining 16-commit margin is un"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
