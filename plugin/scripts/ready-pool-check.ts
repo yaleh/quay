@@ -1029,8 +1029,19 @@ export function countCompletionCheckboxes(body) {
 //     or unannotated item ⇒ stays ready (dispatchable).
 //  5. The >50% ratio branch is DELETED — its function is taken over by the annotation (a declared
 //     signal, never a guessed ratio).
+//
+// SENTENCE TERMINATOR AFTER THE ANNOTATION (gap-meta-isexternalverificationitem, 2026-12-07): the
+// annotation is often written as the tail of a full SENTENCE — `… verdict=pass（待外部）。` — and the
+// old `/（待外部）\s*$/` read the closing `。` as CONTINUATION TEXT, i.e. "unannotated". Production
+// reading: `tasks/gap-ac349-forwarding-clause-survived-shim-deletion.md` AC(g) carries exactly that
+// shape ⇒ judged 待本任务 ⇒ `judgeUnsatisfiableUnannotatedAc` hit ⇒ todo→ready refused ⇒ the task sat
+// outside the pool for 3 days while promotion flipped it todo→needs-human 11 times. The fix is a
+// CLOSED ENUM of sentence terminators only (`。` CJK / `.` EN): punctuation at the item END is the
+// sentence's terminator, not words. ⛔ Any WORD after the annotation (`（待外部）以便复核`) still fails
+// the position judgment — the fail-closed direction is unchanged.
+const EXTERNAL_ANNOTATION_SENTENCE_END = /（待外部）\s*[。.]*\s*$/;
 export function isExternalVerificationItem(text) {
-  return /（待外部）\s*$/.test(text);
+  return EXTERNAL_ANNOTATION_SENTENCE_END.test(text);
 }
 
 /** True when the unchecked item is NOT declared `（待外部）` — i.e. it is `（待本任务）` OR unannotated
