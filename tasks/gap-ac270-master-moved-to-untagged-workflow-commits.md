@@ -2,7 +2,7 @@
 id: gap-ac270-master-moved-to-untagged-workflow-commits
 title: master 值域不变式被 3 个未打 tag 的 workflow 直推提交打破（AC-270）：经全绿 Release tag
   前向恢复，并封闭「新增 dispatch workflow 文件」这条路径
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -545,3 +545,11 @@ needs-human」这条出口**不存在**；而 exited-not-landed 的成因是「A
 - 未落地原因：AC 未全勾（checked 3/6，剩余未勾 3）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：129746d3-fb5f-4e2a-a7c7-82ba22c91d58
+## Needs-Human
+
+**执行 2026-12-07T07:39:22.656Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：AC 未全勾（checked 3/6，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：891f4dfb-d33a-43be-a638-3f034b0fb3ac
