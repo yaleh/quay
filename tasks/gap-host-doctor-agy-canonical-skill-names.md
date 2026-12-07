@@ -1,7 +1,7 @@
 ---
 id: gap-host-doctor-agy-canonical-skill-names
 title: host-doctor 的 agy 技能名判据改用规范名（packageName 保持 Codex-only）
-status: ready
+status: done
 labels:
   - gap
 parent: null
