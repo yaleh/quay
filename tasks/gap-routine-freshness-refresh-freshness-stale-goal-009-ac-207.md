@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207
 title: "freshness-refresh: margin/K = -0.29 <= 0.117: d=258 delivery-face
   commits against K=200 (window already crossed) and the newest AC-207 record is
   2026-11-01T16:13:19Z, 870.55h old, "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
