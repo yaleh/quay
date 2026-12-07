@@ -53,7 +53,7 @@ import { isDirectEntry } from "./gate-script-base.ts";
 // Core `criterion-capability.ts` 的单一实现，gap-meta-writegoalstatus）：⛔ 不从激活拒绝的散文里抠
 // 缺失载体——store 把它回传成**被截断到 200 字符**的 stderr，路径正好落在截断点之外（硬规则 4c：
 // 判据点名的量必须穿过所有中间层还取得到）；同一判定器在本进程重判得到的 `reasons[].detail` 才是。
-import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, type Fact, type RoutineSpec, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask } from "./driver-runtime.ts";
+import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, appendJsonlRow, type Fact, type RoutineSpec, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask } from "./driver-runtime.ts";
 // The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body at
 // the heading-literal site (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
 import { escapeRegExp } from "./regex-escape.ts";
@@ -3207,16 +3207,13 @@ export function readGoalFilingLedger(ledgerPath: string): GoalFilingLedgerRead {
   return { readable: true, rows, badLines, cause: null };
 }
 
-/** 追加一行（fsync-less append；⛔ 失败不杀整轮——调用方把 error 记进读数）。 */
-export function appendGoalFilingRow(ledgerPath: string, row: GoalFilingRow): { ok: boolean; error: string | null } {
-  try {
-    fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
-    fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`);
-    return { ok: true, error: null };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
-  }
-}
+/** 追加一行（fsync-less append；⛔ 失败不杀整轮——调用方把 error 记进读数）。类型钉住的具名别名：
+ *  实现只有一份（Core `goal-request.ts` 的 `appendJsonlRow`，经 driver-runtime 面转出，⛔ 不在本文件
+ *  重写；semantic-dedup-scan finding `goal-ledger-row-appenders` 报的就是这里与请求队列的逐字副本）。 */
+export const appendGoalFilingRow: (
+  ledgerPath: string,
+  row: GoalFilingRow,
+) => { ok: boolean; error: string | null } = appendJsonlRow;
 
 /** 一条 open spawned 行的核验结论。 */
 export interface GoalFilingReconcileEntry {
