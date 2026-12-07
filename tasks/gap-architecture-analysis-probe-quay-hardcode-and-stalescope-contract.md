@@ -105,6 +105,20 @@ $ node --experimental-strip-types --test plugin/test/probe-spec-wiring.test.mjs
 
 实际改动文件：`plugin/probes/architecture-analysis.md`、`plugin/test/probe-spec-wiring.test.mjs`（+ 本任务文件经 Provider ABI 写入），与 `## Touches` 三条逐条一致。`node --test plugin/test/probe-spec-wiring.test.mjs` 13/13 全绿（输出见上）。
 
+生产面读数（scoped 门，逐字同 fan-in 的 argv）：
+
+```
+$ bash scripts/test.sh --for-task gap-architecture-analysis-probe-quay-hardcode-and-stalescope-contract --allow-thin
+EXIT=0
+PASS — reattribution ratchet: 0 pure-S un-attributed test(s) (layer 1, blocking); 0 zombie entr(y|ies) (layer 3, blocking); 70 S-signal-multi un-attributed (layer 2, report-only)
+PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0
+ℹ pass 13 / ℹ fail 0
+$ worker-driver.ts --verify-run …
+{"classification":"green","exitCode":0,"mustFix":[],"failures":[]}
+$ anti-drift-touches-check.ts --merge-target develop
+ANTI-DRIFT OK: 2 actual file(s), all within declared Touches (3 glob(s))
+```
+
 ### 同族实例（硬规则 5b：只报告，不越界）
 
 `plugin/probes/self-validation.md:9`（"the quay codebase itself"）与 `plugin/probes/semantic-dedup-scan.md:12`（"for the quay repo"）是同一形态。二者都不在 `DEFAULT_PROBE_ROUTINE_DECLS` 中（`self-validation` 只在 quay 自己的 dev loop 里声明，`semantic-dedup-scan` 无自动装配），且本任务 DoD 明确限定「`plugin/probes/architecture-analysis.md` 之外只动测试与本任务文件」⇒ 未改动；守卫按默认装配面判定，因此不会对它们恒红。若要把契约扩到全部 shipped 探针，需另立任务并同步其 `## Touches`。
@@ -112,6 +126,10 @@ $ node --experimental-strip-types --test plugin/test/probe-spec-wiring.test.mjs
 ### 发布面（待外部）
 
 发布后在新版本缓存路径 `~/.claude/plugins/cache/quay/quay/<new-version>/probes/architecture-analysis.md` 复跑 AC1/AC2 的 grep（现有缓存 `0.31.1` / `0.32.0` / `0.33.0` 仍是旧正文）——（待外部），发布本身由 release 流程负责，⛔ 不因此把本任务提前标 done。
+
+## Dark-axis record（ADR-007）
+
+- L_G：该轴仍暗,理由:本 diff 只改探针规格正文（markdown）与一条守卫测试的断言，产品模块的 import 边一条未增未删，L_G 的读数对象（directory SCC / god-package）对本 diff 结构性不适用；本 diff 真正可取假的读数是 AC3 守卫的红/绿两臂（已贴）。
 
 ## Touches
 
