@@ -320,10 +320,23 @@ jobs:
       - name: Build the dist bundles (real build; the test entry only consumes them)
         # The build is a real build step, not a test: scripts/test.sh no longer builds. Keeping it
         # outside the test process removes esbuild/systemd/cgroup availability from the test path.
+        #
+        # BUILD-STAGE MEMORY CONTRACT (gap-build-stage-memory-scope-contract): the step runs inside
+        # ONE job-level 32 GiB ceiling (`--job-scope`), and each build inside it still creates its own
+        # per-build `systemd-run --user --scope` with MemoryMax=4G. `--job-scope` is what makes the
+        # accepted CI degradation real rather than asserted: if a user scope is unavailable (the
+        # runner container runs a user manager with no `/run/user/0/bus`, where `--unit` failed but
+        # `--scope` works) it establishes the ceiling at system level, and if neither exists it
+        # REFUSES with a named reason instead of running an unbounded esbuild. Every mode is recorded
+        # as a `[quay-build-memory]` JSON record with scopeMode / requestedLimit / measured
+        # memory.max / memory.peak / oom_kill.
         run: |
-          node packages/quay/scripts/build-dist.mjs
-          node packages/quay-native/scripts/build-dist.mjs
-          bash plugin/scripts/sync-vendor.sh --sync-dist
+          node packages/quay/scripts/build-memory-scope.mjs --job-scope -- bash -c '
+            set -euo pipefail
+            node packages/quay/scripts/build-dist.mjs
+            node packages/quay-native/scripts/build-dist.mjs
+            bash plugin/scripts/sync-vendor.sh --sync-dist
+          '
       - name: Run tests
         # ADR-019/DIR-109 (M173): canonical entrypoint — scripts/test.sh owns the test-file glob.
         # 2026-09-16 (gap-suite-not-robust-at-high-derived-concurrency): the `--test-concurrency=16`
