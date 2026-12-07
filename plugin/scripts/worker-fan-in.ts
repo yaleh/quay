@@ -34,7 +34,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 import {
@@ -3025,6 +3025,201 @@ export function scopedGateVerdict(o:
  *  但给足余量：它不是正确性闸，长一点只花时间；⛔ 被中止 ⇒ `rerun-not-evaluated`（fail-closed，不放行）。 */
 export const RERUN_TIMEOUT_MS = 300_000;
 
+// ── prebuilt dist（gap-worktree-prebuild-dist-contract）───────────────────────────────────────────
+//
+// 病根：`8b1cb76f4` 把 build 移出 `scripts/test.sh` 后，**机械 fan-in 没有任何 build 步**，而
+// `packages/quay/test/helpers/cli-entry.mjs` 在 bundle 缺失/陈旧时**静默回退**到 `bin/quay.ts`
+// ⇒ fan-in/worktree suite 跑在 .ts 源入口上（`QUAY_CLI.endsWith(".js")` 红，三个 fan-in 被卡）。
+// 修法：fan-in 在 scoped 门与全量 suite **之前**，于**任务 worktree 内**跑一次真 build
+// （Core + Native + `sync-vendor --sync-dist`），或复用一棵**按 tree SHA 键控**的预构建缓存；
+// 两读数 `build_dist_ms` / `prebuiltSource` 落进 fan-in trace。
+//
+// `prebuiltSource` 的取值与 `scripts/test.sh` 的 preflight 词表**同一套**（硬规则 3b：不同事实
+// ⛔ 不共用取值）：
+//   fresh-build    本次 fan-in 真的跑了 build（build_dist_ms = 实测墙钟）
+//   tree-cache     命中 (tree SHA) 预构建缓存，只做了拷贝（build_dist_ms = null：没测就是不适用）
+//   not-applicable 第三方项目（无 quay build 入口）——⛔ 与「构建过」同形
+//   build-failed   构建命令失败（build_dist_ms = 失败前实测墙钟）
+//
+// 缓存键 = `git rev-parse HEAD^{tree}`（build 产物是树 + 工具链的纯函数；单机单工具链下 tree SHA
+// 是正确键）。命中前逐文件校验 size+sha256 ⇒ 半拷贝/被中断的缓存**读成 miss 并重建**，⛔ 不会
+// 把残缺产物当新鲜 bundle 拷进 worktree（硬规则 3b 的镜像半边）。
+const PREBUILT_DIST_DIRS = [
+  "packages/quay/dist",
+  "packages/quay-native/dist",
+  "plugin/vendor/quay/dist",
+  "plugin/vendor/quay-native/dist",
+] as const;
+
+/** 缓存保留的 tree 数（每棵 ~数 MB；只按 mtime 淘汰最旧的，⛔ 不设「无限制」字面值——见硬规则 4 推论二）。 */
+const PREBUILT_DIST_CACHE_KEEP = 8;
+
+/** `prebuiltSource` 的完整词表（导出给测试/读者的**唯一**取值来源）。 */
+export type PrebuiltDistSource = "fresh-build" | "tree-cache" | "not-applicable" | "build-failed";
+
+export interface PrebuiltDistReading {
+  ok: boolean;
+  source: PrebuiltDistSource;
+  /** 真 build 的实测墙钟；`null` = 本次没有 build（缓存命中/不适用），⛔ 不是 0。 */
+  buildDistMs: number | null;
+  reason: string | null;
+  /** 失败时的子进程结果（调用方据此走 `fail()` 的裸流摘要路径）。 */
+  last: MechShResult | null;
+}
+
+interface PrebuiltDistManifest {
+  treeSha: string;
+  builtAt: string;
+  files: Record<string, { size: number; sha256: string }>;
+}
+
+function sha256File(file: string): string {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** 列出 worktree 内四个 dist 目录下的全部文件（repo-relative），目录缺省 = 空。 */
+function listPrebuiltDistFiles(worktree: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    const abs = path.join(worktree, rel);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return; // 目录不存在 —— 没有产物
+    }
+    for (const e of entries) {
+      const childRel = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(childRel);
+      else if (e.isFile()) out.push(childRel);
+    }
+  };
+  for (const rel of PREBUILT_DIST_DIRS) walk(rel);
+  return out.sort();
+}
+
+/** 写缓存：manifest 最后落盘（内容 = 每个产物的 size+sha256），半拷贝的缓存因此读不成 hit。 */
+function writePrebuiltDistCache(cacheDir: string, worktree: string, treeSha: string): void {
+  fs.rmSync(cacheDir, { recursive: true, force: true });
+  const files: PrebuiltDistManifest["files"] = {};
+  for (const rel of listPrebuiltDistFiles(worktree)) {
+    fs.mkdirSync(path.dirname(path.join(cacheDir, rel)), { recursive: true });
+    fs.copyFileSync(path.join(worktree, rel), path.join(cacheDir, rel));
+    files[rel] = { size: fs.statSync(path.join(worktree, rel)).size, sha256: sha256File(path.join(worktree, rel)) };
+  }
+  const manifest: PrebuiltDistManifest = { treeSha, builtAt: new Date().toISOString(), files };
+  fs.writeFileSync(path.join(cacheDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+}
+
+/** 校验缓存：tree SHA 一致 ∧ 每个 manifest 文件都存在且 size+sha256 相符。任何读不懂 ⇒ false。 */
+export function verifyPrebuiltDistCache(cacheDir: string, treeSha: string): boolean {
+  let manifest: PrebuiltDistManifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(cacheDir, "manifest.json"), "utf8")) as PrebuiltDistManifest;
+  } catch {
+    return false;
+  }
+  if (!manifest || manifest.treeSha !== treeSha || !manifest.files || typeof manifest.files !== "object") return false;
+  const rels = Object.keys(manifest.files);
+  if (rels.length === 0) return false;
+  for (const rel of rels) {
+    const full = path.join(cacheDir, rel);
+    try {
+      if (fs.statSync(full).size !== manifest.files[rel].size) return false;
+      if (sha256File(full) !== manifest.files[rel].sha256) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 把缓存中的产物原样铺回 worktree（先清空目标 dist 目录 ⇒ 不残留上一棵树的文件）。 */
+function restorePrebuiltDistCache(cacheDir: string, worktree: string): void {
+  const manifest = JSON.parse(fs.readFileSync(path.join(cacheDir, "manifest.json"), "utf8")) as PrebuiltDistManifest;
+  for (const rel of PREBUILT_DIST_DIRS) {
+    fs.rmSync(path.join(worktree, rel), { recursive: true, force: true });
+  }
+  for (const rel of Object.keys(manifest.files)) {
+    const dest = path.join(worktree, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(cacheDir, rel), dest);
+  }
+}
+
+/** 只保留最近 PREBUILT_DIST_CACHE_KEEP 棵树的缓存（best-effort；清理失败不改变 build 结论）。 */
+function prunePrebuiltDistCache(cacheRoot: string, keep: string): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(cacheRoot, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const dirs = entries
+    .filter((e) => e.isDirectory())
+    .map((e) => ({ full: path.join(cacheRoot, e.name), mtimeMs: (() => { try { return fs.statSync(path.join(cacheRoot, e.name)).mtimeMs; } catch { return 0; } })() }))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const d of dirs.slice(PREBUILT_DIST_CACHE_KEEP)) {
+    if (d.full === keep) continue;
+    try { fs.rmSync(d.full, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
+}
+
+/**
+ * 保证 worktree 里有一份**新鲜的**预构建 dist（fan-in 的 scoped 门/全量 suite 之前唯一入口）。
+ * 第三方项目（无 quay build 入口）⇒ `not-applicable` + ok（⛔ 不假装构建过）。
+ */
+export async function ensurePrebuiltDist(o: { worktree: string; root: string }): Promise<PrebuiltDistReading> {
+  const buildScript = path.join(o.worktree, "packages/quay/scripts/build-dist.mjs");
+  if (!fs.existsSync(buildScript)) {
+    return { ok: true, source: "not-applicable", buildDistMs: null, reason: "no quay build entry in this worktree", last: null };
+  }
+
+  let treeSha = "";
+  try {
+    const head = await mechSh(["git", "-C", o.worktree, "rev-parse", "HEAD^{tree}"], 30_000);
+    if (head.ok) treeSha = head.stdout.trim();
+  } catch { /* 读不出 tree ⇒ 不缓存（照常构建，fail-open 到「构建」而不是「跳过」） */ }
+  const cacheRoot = path.join(o.root, ".quay", "prebuilt-dist");
+  const cacheDir = treeSha ? path.join(cacheRoot, treeSha) : null;
+
+  if (cacheDir && verifyPrebuiltDistCache(cacheDir, treeSha)) {
+    try {
+      restorePrebuiltDistCache(cacheDir, o.worktree);
+      return { ok: true, source: "tree-cache", buildDistMs: null, reason: null, last: null };
+    } catch {
+      // 拷贝失败 ⇒ 落到真 build（⛔ 不能把「拷贝失败 + 旧 dist」当命中）
+    }
+  }
+
+  const buildT0 = Date.now();
+  const commands: string[][] = [
+    ["node", path.join(o.worktree, "packages/quay/scripts/build-dist.mjs")],
+    ["node", path.join(o.worktree, "packages/quay-native/scripts/build-dist.mjs")],
+    ["bash", path.join(o.worktree, "plugin/scripts/sync-vendor.sh"), "--sync-dist"],
+  ];
+  for (const argv of commands) {
+    const r = await mechSh(argv, 600_000);
+    if (!r.ok) {
+      return {
+        ok: false,
+        source: "build-failed",
+        buildDistMs: Date.now() - buildT0,
+        reason: `prebuilt-dist build failed: ${argv.slice(0, 2).join(" ")} (exit ${r.status ?? "null"})`,
+        last: r,
+      };
+    }
+  }
+  const buildDistMs = Date.now() - buildT0;
+  if (cacheDir) {
+    try {
+      writePrebuiltDistCache(cacheDir, o.worktree, treeSha);
+      prunePrebuiltDistCache(cacheRoot, cacheDir);
+    } catch { /* 缓存是加速器，不是正确性：写失败只记录 fresh-build */ }
+  }
+  return { ok: true, source: "fresh-build", buildDistMs, reason: null, last: null };
+}
+
 /**
  * driver 机械跑通一次无失败 fan-in 的 happy path（锁/merge/delta/typecheck/scoped门/suite/ff）。
  * ⛔ 语义失败点（merge 冲突 / anti-drift HARD FAIL / typecheck 红 / suite 红 / ff 失败）一律返回
@@ -3610,6 +3805,32 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     ]);
     if (!tc.ok) return fail("typecheck", tc);
     if (!dc.ok) return fail("doc-check", dc);
+
+    // 5.7 prebuilt dist（gap-worktree-prebuild-dist-contract）：scoped 门（= 本仓库的
+    //     `bash <worktree>/scripts/test.sh --for-task …`）与全量 suite 都消费 `dist/*.js`，而
+    //     `scripts/test.sh` **从不构建**（PREBUILT_DIST_MISSING/STALE ⇒ exit 3）。所以必须在二者之前，
+    //     在【任务 worktree 内】真构建一次，或复用按 tree SHA 键控的预构建缓存；两读数
+    //     `build_dist_ms` / `prebuiltSource` 落进 trace（共享载体 + per-run 过程日志各一条）。
+    //     ⛔ 放在 typecheck/doc-check 之后：那两步读的是源树，构建只影响它们之后的消费面。
+    const buildT0 = Date.now();
+    const prebuilt = await ensurePrebuiltDist({ worktree, root });
+    const buildStepMs = Date.now() - buildT0;
+    appendFanInStepTrace(root, task, runId, "build-dist", "end", {
+      ok: prebuilt.ok,
+      durationMs: buildStepMs,
+      build_dist_ms: prebuilt.buildDistMs,
+      prebuiltSource: prebuilt.source,
+      ...(prebuilt.reason === null ? {} : { reason: prebuilt.reason }),
+    });
+    trace({
+      step: "build-dist", exit: prebuilt.ok ? 0 : 1, wall_ms: buildStepMs, ok: prebuilt.ok,
+      build_dist_ms: prebuilt.buildDistMs, prebuiltSource: prebuilt.source,
+      ...(prebuilt.reason === null ? {} : { reason: prebuilt.reason }),
+    });
+    if (!prebuilt.ok) return fail("build-dist", prebuilt.last ?? { ok: false, status: null, stdout: "", stderr: "", error: new Error(prebuilt.reason ?? "prebuilt-dist build failed") });
+    // 同一套词表贯穿本次 fan-in 之后的一切子进程（scoped 门 / suite / 重跑）：test.sh 的 preflight
+    // 把接收到的 `QUAY_PREBUILT_DIST_SOURCE` 原样打印，CI 与 fan-in 日志因此可用同一条 grep 读。
+    if (prebuilt.source !== "not-applicable") process.env.QUAY_PREBUILT_DIST_SOURCE = prebuilt.source;
 
     // 5.5 archguard 结构闸【已从 fan-in gate 链移除】（gap-fan-in-remove-archguard-gate）：零发火、零指引、
     // 27s/次串行关键路径（周 1.33h），降级为【按需命令】（AC3/AC4）——需要结构信号时手动跑：

@@ -2,7 +2,7 @@
 id: gap-ac271-dist-publish-scratch-branch-outlives-its-build
 title: AC-271 连续 33 天红（1537 次 fail 读数）：dist 发布脚本把 scratch 分支造进 release
   命名空间后退出，janitor 对「无 tag、未合并」按设计不删 ⇒ 这个生产者在任何路径上都没有收尾者
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -11,6 +11,8 @@ children: []
 extra:
   schema: execution
 goal_ac: AC-271
+depends_on:
+  - gap-worktree-prebuild-dist-contract
 ---
 **type:** execution
 
@@ -143,6 +145,15 @@ finished: release/hotfix-0301-reanchor-2463269        # exit 0
 
 `plugin/test/publish-dist-branch-closure-gate.test.mjs` 在 **pristine develop**（`git worktree add --detach /tmp/devchk develop`）上即红：其 stub 只拷了 bundler 的**入口** `build-plugin-dist.mjs`，而 5466b8d5f 给该入口加了 `./build-memory-scope.mjs` 依赖 ⇒ baseline publish 死在 `ERR_MODULE_NOT_FOUND`，closure 门根本没走到。本任务已要给该 stub 补一份 `release-branch-finish.sh`（publisher 的新依赖），同一处改成用文件里已有的 `repoRelativeImportClosure` 拷**传递闭包**（正是 CLAUDE.md 记忆里「cp 一个 checker 必须拷其传递 import」那一类），该文件 5/5 转绿。
 
+### 2026-12-07 复核（合并 develop 449 提交之后）
+
+- 工作树先完成上一轮遗留的 `6d7038422` 合并（唯一冲突 `plugin/test/publish-dist-branch-closure-gate.test.mjs`：develop 侧整文件删除 ⇒ 接受删除），再合入 develop `a67c04929`；两次合入后 `git rev-list --count HEAD..develop` = 0，无冲突。
+- 合并后的树上三条测试文件全绿：`plugin/test/publish-dist-branch.test.mjs` 6/6、`plugin/test/release-branch-janitor.test.mjs` 13/13、`plugin/test/release-branch-finish.test.mjs` 27/27（均 exit 0）。
+- AC1 重取（共享 `refs/heads`）：`git for-each-ref --format=%(refname:short) refs/heads/release-* refs/heads/release/*` 输出为空；`node packages/quay/bin/quay.js goal gate AC-271` 连跑两次皆 `"verdict":"pass"`、`"cause":null`、exit 0 —— `2026-12-07T02:51:29.107Z`（event `90831a1a-fa85-4d75-acbc-da22cb65a09a`）与 `2026-12-07T02:51:31.793Z`（event `6677fdda-2aec-4435-988b-d568d9685434`）。
+- anti-drift（合并后新树）：`ANTI-DRIFT OK — 6 actual file(s), all within declared Touches`，exit 0。
+- `plugin/test/publish-dist-branch-closure-gate.test.mjs` 已被 develop 的 `8b1cb76f4 refactor(test): remove build verification from automated test paths` 整文件删除 ⇒ 本节早前记录的「该文件 5/5 转绿」是本分支上存在该文件期间的真实读数，合并后该文件不复存在、该旁支修复随之作废；`## Touches` 已相应移除该条（不计入本任务的落地文件）。
+- AC6 仍为（待外部）：需要落地后主检出的一次真实 worker 轮次读数，本 worker 会话无法产生（见上方 `（待外部）` 标注）。
+
 ## Dark axis（ADR-007）
 
 - 该轴仍暗,理由:本任务只改 `plugin/scripts` 同层三个载体的许可与命名判定及其测试，不新增 `packages/` 的模块依赖边、不产生新的 god-package；本轮未取 archguard 的 L_D/L_G 读数（改动面不进入其包图）
@@ -155,7 +166,6 @@ finished: release/hotfix-0301-reanchor-2463269        # exit 0
 - `plugin/test/release-branch-janitor.test.mjs`
 - `plugin/test/release-branch-finish.test.mjs`
 - `plugin/test/publish-dist-branch.test.mjs`
-- `plugin/test/publish-dist-branch-closure-gate.test.mjs`
 - `tasks/gap-ac271-dist-publish-scratch-branch-outlives-its-build.md`
 
 ## Blocker

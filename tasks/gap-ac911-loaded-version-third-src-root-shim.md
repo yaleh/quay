@@ -2,7 +2,7 @@
 id: gap-ac911-loaded-version-third-src-root-shim
 title: AC-911 回归：d047b0156 让 loaded-version.ts 成为第 3 个 src 根 FORWARDING shim——删
   shim、消费方改指 core/、棘轮扩到它 + suite 级真树断言
-status: needs-human
+status: ready
 labels:
   - gap
 parent: null
@@ -10,6 +10,8 @@ children: []
 extra:
   schema: execution
 goal_ac: AC-911
+depends_on:
+  - gap-worktree-prebuild-dist-contract
 ---
 ## Proposal
 
@@ -86,6 +88,7 @@ ledger evidence 记录同一读数：`AC-911` 最新 evidence `verdict: fail`，
 - packages/quay/test/init-install-steps-user-scope.test.mjs
 - packages/quay/test/ac912-criterion-discriminates-shim-deletion.test.mjs
 - plugin/scripts/driver-runtime.ts
+- plugin/scripts/driver-version-readings.ts
 - plugin/scripts/import-graph-check.ts
 - plugin/scripts/resolve-quay-cli.ts
 - plugin/scripts/capability-catalog-declarations.json
@@ -224,13 +227,65 @@ $ QUAY_TEST_SKIP_QUAY_REFRESH=1 bash scripts/test.sh --for-task gap-ac911-loaded
 ℹ tests 247 / pass 247 / fail 0 / cancelled 0 / skipped 0        # exit 0（duration_ms 668257）
 ```
 
-## Blocker
+### 2026-12-07 — develop 合并（450 提交）+ develop 带来的第 6 个消费方
 
-**2026-12-06T13:38:01.242Z — worker 未落地（exited-not-landed）**
+第一次 exited-not-landed 的续做轮。worktree 在上轮退出后落后 develop **450 个提交**（6 ahead），必须在落地前重新合入。
 
-- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:2905972) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
-Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
-To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
-(Use `node --trace-warnings ...` to show where the warning was created)
+```
+$ git -C <worktree> merge --no-edit develop      # develop = b472cd12e
+CONFLICT (content): Merge conflict in plugin/scripts/capability-catalog-declarations.json
+CONFLICT (content): Merge conflict in plugin/scripts/driver-runtime.ts
 
-- run_id：wk-prod-anchor
+$ conflict-resolution-rules.ts --resolve-all <worktree>
+2 unmerged path(s) — 0 machine-resolved, 2 need your judgment (MANUAL: 两个文件均非机器可判定规则)
+```
+
+**driver-runtime.ts**：develop 把整个「Layer 0 · 已加载内核版本」簇**迁出**成新叶子模块 `plugin/scripts/driver-version-readings.ts`（finding `gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines`），冲突段 = 旧实现（HEAD）vs 搬迁后的 import+再导出（develop）。取 **develop 侧**（搬迁逐字）；本分支对该簇的 import/散文改动已由 git 的 auto-merge 保留在别处（合并后实测 `:485` 散文、`:503` import、`:3402` 注释均为 `core/loaded-version.ts`）。
+
+**capability-catalog-declarations.json**：语义并集 —— develop 新增 4 条（`agy-compat-probe.ts` / `agy-mcp-path-probe.ts` / `agy-stage1-selfcheck.sh` / `prebuilt-dist-preflight.sh`）全部保留，`resolve-quay-cli.ts` 条目取本分支版本（`core/` 落点）。`JSON.parse` 通过。
+
+**第 6 个消费方（develop 新增）**：`plugin/scripts/driver-version-readings.ts:28` 从 `../../packages/quay/src/loaded-version.ts` import 10 个符号 ⇒ 本轮改指 `core/loaded-version.ts`（import + `:7`/`:71` 两处散文），并把该文件加进 `## Touches`。同步把 `capability-catalog-declarations.json` 里 `driver-version-readings.ts` 失效前提中的同名路径字面量改成 `core/` 落点。合并后 live import 命中 **0**，**7** 个消费方全部指向 `core/loaded-version.ts`（新增的 `init/delivery-surface.ts` 本来就直接指 core/）。
+
+合并后逐条复跑（全部在本 worktree 真树）：
+
+```
+$ grep -rln 'FORWARDING re-export' packages/quay/src/*.ts | sort
+packages/quay/src/abi.ts
+packages/quay/src/config.ts                       # AC1：OK: src-root shim count = 2（exit 0）
+$ test ! -e packages/quay/src/loaded-version.ts && echo ABSENT ; git ls-files packages/quay/src/loaded-version.ts | wc -l
+ABSENT
+0                                                 # AC2
+$ grep -rnE 'from "[^"]*(^|/)loaded-version\.ts"' --include=*.ts --include=*.mjs --include=*.js packages plugin | grep -v '/core/loaded-version'
+（无输出，rc=1 = 0 条 live import）
+
+$ node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json   # exit 0
+retiredShimHits: []   retiredShimsChecked: true   evaluated: true   files: 656   edges: 1893
+verdict.ok: true      retiredShimsBlocked: false                # AC3 真树（合并后 files 642→656）
+
+$ node --experimental-strip-types plugin/scripts/import-graph-check.ts --selftest
+PASS — all 14 case(s) behaved                                   # exit 0
+```
+
+负控制（合并后重跑，用 `git add` 让文件进入 `git ls-files` 可见面，跑完即撤）：
+
+```
+(a) 写回 shim：  exit=1  retiredShimHits=[{"path":"packages/quay/src/loaded-version.ts","kind":"file"}]  checked=true blocked=true
+(b) 活 import：  exit=1  retiredShimHits=[{"path":"packages/quay/src/loaded-version.ts","kind":"import","from":"plugin/scripts/__ac911-negative-control.ts","line":1}]  blocked=true
+(c) 仅注释：     exit=0  retiredShimHits=[]  checked=true blocked=false
+cleanup：git status 无 residue（三个临时文件均已删除/撤出索引）
+```
+
+```
+$ node --no-warnings --experimental-strip-types --test packages/quay/test/ac912-criterion-discriminates-shim-deletion.test.mjs
+[arm A] FORWARDING-bearing src-root files = ["abi.ts","config.ts"]                              ← 真树
+[arm D clean] ["abi.ts","config.ts"] / [arm D third] [...,"loaded-version.ts"] / [arm D swap] ["config.ts","loaded-version.ts"]
+ℹ tests 5 / pass 5 / fail 0                                      # AC4
+
+$ node --no-warnings --experimental-strip-types --test packages/quay/test/init.test.mjs \
+    packages/quay/test/init-install-steps-user-scope.test.mjs packages/quay/test/architecture-boundaries.test.mjs \
+    plugin/test/driver-runtime-loaded-version-drift.test.mjs plugin/test/import-graph-check.test.mjs
+ℹ tests 177 / pass 177 / fail 0                                  # AC5
+```
+
+L_G import-graph-check（合并后真树）: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0
+

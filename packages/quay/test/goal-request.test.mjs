@@ -6,7 +6,7 @@
 // state or hand-writing the goal store. The verb appends ONE `submitted` row to
 // `<root>/.quay/goal-requests.jsonl`; the driver consumes it next round and appends ONE terminal row.
 // This file judges the SUBMIT half — the core module plus the CLI verb it is wired into. The CONSUME
-// half is judged where it lives (plugin/test/goal-driver.test.mjs, runGoalRequestPass).
+// half is judged where it lives (plugin/test/goal-driver-s19.test.mjs, runGoalRequestPass).
 //
 // THE FOUR THINGS THIS FILE PINS
 //   ① requestId is a PURE derivation of (goal, ac, reason): same triple ⇒ same id; any difference ⇒ a

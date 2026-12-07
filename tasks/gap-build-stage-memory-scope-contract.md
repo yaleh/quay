@@ -1,7 +1,7 @@
 ---
 id: gap-build-stage-memory-scope-contract
 title: "Build-stage memory contract: enforce per-build MemoryMax without a user D-Bus"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -9,6 +9,8 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-worktree-prebuild-dist-contract
 ---
 ## Proposal
 Build-stage environment contract: every build must run under a verifiable hard memory ceiling. The current primary path uses `systemd-run --user --unit`, which needs the user D-Bus; the self-hosted runner container has a user manager but no `/run/user/0/bus`, so `--unit` fails with `Failed to connect to bus`, and the inherited-cgroup fallback refuses because `memory.max=max`. A 2026-12-06 probe proved the transient **scope** path works without a user bus: `systemd-run --user --scope -p MemoryMax=64M ...` set `memory.max=67108864`, killed a touched-page 320MB allocation (exit 137, `memory.peak=67108864`, `oom_kill=1`); a no-limit control allocated 320MB; `OOMPolicy=continue` is accepted on systemd 255; `--working-directory` is effective. Adopt `--scope` as the primary build path and record the selected mode/readings. Keep the inherited-cgroup fallback as the accepted CI degradation contract: a job-level 32GiB ceiling plus per-build software concurrency limits, with the measured ceiling recorded.
@@ -33,6 +35,7 @@ Build-stage environment contract: every build must run under a verifiable hard m
 - The first `Buffer.alloc`-only probe printed "allocated" with peak 16MB because zero pages were not charged; the touched-page probe is the correct instrument.
 - Current failure evidence: develop CI and the manual build gate fail at `build-dist` with `Failed to connect to bus` and `NOT-EVALUATED: no hard cgroup ceiling (memory.max=max)`.
 - Accepted CI degradation contract: job-level 32GiB inherited ceiling plus per-build software concurrency limits (`QUAY_BUILD_CONCURRENCY` / `GOMAXPROCS`), with the measured ceiling recorded.
+- Coordination (2026-12-06): base = `8b1cb76f4`; this task does not reintroduce build verification (no build-integration.yml / dist-verify-node-floor / build inside scripts/test.sh). `.github/workflows/ci.yml` and `driver-restart-integration.yml` build-command ownership is `gap-worktree-prebuild-dist-contract`; this task only adds `scopeMode`/readings logging. `depends_on: gap-worktree-prebuild-dist-contract` serializes the shared-file edits.
 
 ## Touches
 - `packages/quay/scripts/build-memory-scope.mjs`

@@ -37,9 +37,12 @@ criterion: |-
   git show "develop:$fid_path" | grep -q 'parseBinaryVerdict' || { echo "CAUSE=production-not-delegated-fidelity — develop's $fid_path does not delegate to the kernel parser" >&2; exit 1; }
   # sufficiency 调用方同样以 develop ref 读，不信工作树里的同名文件。
   git show develop:plugin/scripts/goal-driver.ts | grep -q 'parseBinaryVerdict' || { echo "CAUSE=production-not-delegated-sufficiency — develop's goal-driver.ts does not delegate" >&2; exit 1; }
-  # 公共导入面：src 根路径仍是转发 re-export（外部消费者按该路径 import）。
-  git show develop:packages/quay/src/criterion-fidelity.ts | grep -q 'export \* from "./core/criterion-fidelity.ts"' || { echo "CAUSE=fidelity-public-import-surface-broken — develop's src-root criterion-fidelity.ts is no longer the forwarding re-export" >&2; exit 1; }
-  echo "PASS: GOAL-032 landed as exactly one merge commit (second parent = goal tip); develop's single parseFidelityVerdict definition and goal-driver both delegate to the kernel parser, and the src-root path is still the forwarding re-export"
+  # ── RE-ANCHOR (AC-188 同族清扫, 2026-12-07): 原条款要求 develop 的 src 根同名文件仍是转发 re-export。
+  #    人裁定 AC-911 删除了全部 10 个 src 根转发 shim（实现下沉 core/），src 根路径不再是公共导入面
+  #    ⇒ 该保证方向被反转：现在的保证是「转发 shim 必须保持缺席」。⛔ 不重建 shim（AC-188 非目标）。
+  shim_count=$(git ls-tree --name-only develop -- packages/quay/src | grep -cx 'criterion-fidelity.ts')
+  [ "$shim_count" -eq 0 ] || { echo "CAUSE=fidelity-public-import-surface-broken — develop re-created a src-root criterion-fidelity.ts forwarding shim (AC-911 deleted all 10; the implementation lives in packages/quay/src/core/)" >&2; exit 1; }
+  echo "PASS: GOAL-032 landed as exactly one merge commit (second parent = goal tip); develop's single parseFidelityVerdict definition and goal-driver both delegate to the kernel parser, and no src-root forwarding shim has been re-created"
 expect: exit 0 = 合并形态正确、develop 上 parseFidelityVerdict 定义唯一且委托 kernel 的
   parseBinaryVerdict、goal-driver 亦委托、src 根路径仍为转发 re-export；exit 1 = CAUSE=
   指明哪一项（merge-not-on-first-parent | not-a-merge-commit | wrong-second-parent |
