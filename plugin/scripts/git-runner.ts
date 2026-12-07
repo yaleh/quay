@@ -41,9 +41,15 @@ export interface Ran {
 }
 
 /** Run `git -C <cwd> <args...>` and capture the outcome without throwing — the caller decides what a
- *  non-zero status MEANS (a value, or an instrument failure). */
+ *  non-zero status MEANS (a value, or an instrument failure).
+ *
+ *  ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): git
+ *  C-quotes non-ASCII pathnames by default (`"tasks/\346..."`), and this is the ONE git exit for
+ *  every consumer of this module — `ls-tree --name-only` / `diff --name-only` path readings
+ *  (release-branch-janitor's publisher tree, release-model-check, release-reading-sandbox) must
+ *  receive the raw UTF-8 path or the path predicate silently misses it. */
 export function git(cwd: string, args: string[]): Ran {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  const r = spawnSync('git', ['-C', cwd, '-c', 'core.quotepath=false', ...args], { encoding: 'utf8' });
   return { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 

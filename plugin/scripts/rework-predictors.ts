@@ -502,7 +502,10 @@ export function readFilers(root: string): Map<string, { author: string; date: st
   const out = new Map<string, { author: string; date: string }>();
   let text = "";
   try {
-    text = execFileSync("git", ["log", "--diff-filter=A", "--format=@COMMIT@%H|%an|%aI", "--name-only", "--", "tasks/"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): a
+    // C-quoted non-ASCII path fails the `startsWith("tasks/")` / `.md` tests below, so the filer +
+    // filing date silently drop out and the factor reports as unobservable for that task.
+    text = execFileSync("git", ["-c", "core.quotepath=false", "log", "--diff-filter=A", "--format=@COMMIT@%H|%an|%aI", "--name-only", "--", "tasks/"], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 1 << 28,

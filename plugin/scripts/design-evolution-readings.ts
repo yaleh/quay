@@ -168,7 +168,11 @@ interface GitRead {
  *  silently-empty stdout — hard rule 3b: 「读不懂」 must not share a shape with 「读到空」. */
 function gitRead(root: string, args: string[]): GitRead {
   try {
-    const stdout = execFileSync("git", ["-C", root, ...args], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // `diff --numstat` cells are keyed against `centralPaths` / classified by module glob, and the
+    // `ls-tree -r --name-only` listing is a path SET — a C-quoted non-ASCII path (goals/*.md are
+    // mostly Chinese here) would silently leave the set / change side. (`-z` callers are unaffected.)
+    const stdout = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", ...args], {
       encoding: "utf8",
       timeout: 30_000,
       maxBuffer: 256 * 1024 * 1024,

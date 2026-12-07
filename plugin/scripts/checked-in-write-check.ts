@@ -197,7 +197,11 @@ function listInputs(dir: string): string[] {
 
 /** Run one git command in `root`. Returns stdout (trimmed) and whether it succeeded. */
 function runGit(root: string, args: string[]): { ok: boolean; out: string } {
-  const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the three
+  // delta reads below (`diff --name-only` ×2, `ls-files --others`) C-quote non-ASCII pathnames by
+  // default, so a non-ASCII test file fails the `.test.mjs`/`.test.ts` suffix test and drops out of
+  // the `--changed` input set — i.e. a real test is silently never run.
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", ...args], { encoding: "utf8" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
 }
 

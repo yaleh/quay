@@ -990,8 +990,10 @@ ac_record_append() {
 # 两条判据并行，前者是主体（绕不过），后者覆盖「不落在这三棵子树」的安装 auto-commit。
 
 # 该提交触及的文件（每行一条，去空行）。读不出（merge 合并差分 / 非提交对象）⇒ 空输出。
+# ⚠️ -c core.quotepath=false：下面的 ac207_is_bookkeeping_commit 用这些路径判断「是否全在记账路径下」；
+# C-quoted 的非 ASCII 路径不匹配记账前缀 ⇒ 一条纯记账提交会被判成非记账（假红）。
 ac207_commit_files() {
-  git -C "$1" show --pretty=format: --name-only "$2" 2>/dev/null | sed '/^[[:space:]]*$/d'
+  git -C "$1" -c core.quotepath=false show --pretty=format: --name-only "$2" 2>/dev/null | sed '/^[[:space:]]*$/d'
 }
 
 # 0 = 记账提交（触及文件全在记账路径下，或一个文件都读不出）；1 = 至少一个文件在记账路径之外。

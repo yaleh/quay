@@ -286,7 +286,11 @@ function git(...args: string[]): Res {
 }
 
 function gitAt(cwd: string, ...args: string[]): Res {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
+  // the file's ONE git exit. Its path readings judge the change — the object gate filters
+  // `diff --name-only` for code files (`/\.(ts|js|mjs|sh)$/`, fail-OPEN if a quoted path slips past),
+  // the doc-only exemption tests `/\.(md|jsonl)$/`, and `merge-tree --name-only` lists conflicts.
+  const r = spawnSync("git", ["-C", cwd, "-c", "core.quotepath=false", ...args], { encoding: "utf8" });
   return { status: r.status === null ? 127 : r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
