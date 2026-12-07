@@ -39,7 +39,7 @@ init 正文不超过 24000 B；SPEC 声明仍在 plugin/skills/** 内且判据�
 
 - tasks/gap-init-skill-24kb-compression.md
 - plugin/skills/init/SKILL.md
-- plugin/skills/init/references/host-install.md
-- plugin/skills/init/references/spec-declaration.md
-- plugin/skills/init/references/loop-fan-in-keys.md
-- plugin/test/init-skill-size.test.mjs
+- plugin/skills/init/references/host-install.md (new)
+- plugin/skills/init/references/spec-declaration.md (new)
+- plugin/skills/init/references/loop-fan-in-keys.md (new)
+- plugin/test/init-skill-size.test.mjs (new)
