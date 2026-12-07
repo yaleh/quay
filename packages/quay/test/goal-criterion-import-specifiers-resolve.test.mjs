@@ -39,6 +39,15 @@
 //     reading `fail` for days after the deletion commit). The third extractor (`executablePathLiterals`)
 //     enumerates every executable-line `.ts` path LITERAL form and asserts each resolves against the
 //     repository root OR `packages/quay/src`.
+//   · FOURTH CLASS (task gap-ac349-forwarding-clause-survived-shim-deletion): a `<ref>:<path>` path
+//     declaration handed to `git show` / `git cat-file -e` (`git show develop:packages/quay/src/
+//     criterion-fidelity.ts | grep -q …`). The three classes above all read the WORKING TREE; this
+//     form names a path in ANOTHER TREE (the ref), so a working-tree reading is either a false
+//     green (a file present locally but absent on the ref) or a false red (the reverse). AC-349's
+//     criterion pinned exactly this shape at a path AC-911 (fb1c1a240) deleted, and nothing went
+//     red in the same landing: class 3 happened to see the bare tail token, but as a WORKTREE
+//     claim, not a ref claim. The fourth extractor resolves the ref (`git rev-parse --verify
+//     <ref>^{commit}`) and asserts `git cat-file -e <commit>:<path>` succeeds.
 //
 // COVERAGE BOUNDARY (hard rule 3b — state what this is NOT):
 //   · the first class covers ONLY `import(...)` / `require(...)` LITERALS in a criterion that start
@@ -85,6 +94,24 @@
 //   · the guard reads the WORKING TREE the tests run in; a criterion claiming "develop's tree
 //     contains X" is checked against the local tree only (the goal gate itself is the develop-ref
 //     reader, out of scope here).
+//
+// FOURTH-CLASS COVERAGE BOUNDARY (`<ref>:<repo-relative .ts path>` on `git show` / `git cat-file -e`):
+//   · THREE-STATE, never conflated (hard rule 3b): a ref that `git rev-parse --verify` cannot
+//     resolve is returned in `notEvaluatedRefs` — NOT-EVALUATED, ⛔ not "clean" and ⛔ not red. A
+//     ref that resolves and a `git cat-file -e <commit>:<path>` that fails is `unresolved` (red).
+//   · SHA-ISH refs (`^[0-9a-f]{7,40}$`) are SKIPPED: a criterion comparing against a landed commit
+//     SHA is reading HISTORY, not claiming "this branch carries X today" — the same ref will never
+//     move, and re-anchoring it would be wrong.
+//   · INTERPOLATED refs/paths (`$landed:…`, `${sha}^{commit}`, `"develop:$fid_path"`) are SKIPPED:
+//     the tree is only known at runtime, so the guard cannot name what it would be checking
+//     (`git cat-file -e "$landed:<path>"` is a landed-SHA reading — see AC-352).
+//   · ABSENCE claims are skipped over the same THREE-LINE WINDOW as class 3: `! git cat-file -e
+//     <ref>:<path>` is "this path must NOT exist on the ref" — the inverse claim.
+//   · the class reads `git show` / `git cat-file -e` ONLY. `git diff`/`git log`/`git ls-tree`
+//     path arguments, `<ref>:<path>` inside `node -e` strings, and pathspecs after `--` are out of
+//     scope — a coverage hole, not a silent pass (⛔ there is no allowlist to hide a real hit).
+//   · COMMIT-object paths (`develop:README.md`, `develop:dir/`) are not `.ts` files and are not
+//     claims about modules.
 //
 // SECOND CHECK — timezone-blind timestamp comparison (task
 // gap-ac262-criterion-tz-blind-timestamp-comparison). AC-262's criterion derived `land` from
@@ -193,6 +220,55 @@ const UNQUOTED_PATH_LITERAL = /(?<![$\w.@\\/"'/-])(?:\.\/)?(?:[\w.-]+\/)+[\w.-]+
 const QUOTED_PATH_LITERAL = /(["'])((?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.ts)\1/g;
 
 /**
+ * A `<ref>:<repo-relative .ts path>` declaration handed to `git show` or `git cat-file -e` — the
+ * FOURTH class (task gap-ac349). QUOTED and BARE spellings are separate regexes on purpose: the
+ * quoted one demands the literal to be EXACTLY `<ref>:<path>` (class 2's whole-literal rule), and
+ * the bare one refuses to start the ref at a quote so the two can never double-report one claim.
+ *
+ * ⛔ The ref is NOT allowed to contain a quote/space/colon; `develop^2`, `refs/heads/develop`,
+ * `origin/develop` are all in scope (resolved by `git rev-parse`, so any rev-parse spelling works);
+ * `$var` / `${var}` / SHA spellings are filtered later (see `refIsJudgedAgainstATree`).
+ */
+const GIT_REF_PATH_QUOTED =
+  /\bgit\s+(?:show|cat-file\s+-[A-Za-z]*e)\s+(?:-[^\s]+\s+)*["']([^"':\s]+):((?:[\w.-]+\/)+[\w.-]+\.ts)["']/g;
+const GIT_REF_PATH_BARE =
+  /\bgit\s+(?:show|cat-file\s+-[A-Za-z]*e)\s+(?:-[^\s]+\s+)*([^\s"':]+):((?:[\w.-]+\/)+[\w.-]+\.ts)\b/g;
+
+/**
+ * A ref the guard can judge against a TREE. Enumerated exclusions (⛔ not "looks odd"):
+ *   · `$var` / `${var}` / backtick — interpolated at runtime; the guard cannot say which tree it
+ *     names, so reporting one would be a fabricated reading (hard rule 3b: NOT-EVALUATED, not red);
+ *   · a commit SHA — a landed-SHA comparison reads HISTORY, and re-anchoring it would be wrong.
+ */
+function refIsJudgedAgainstATree(ref) {
+  if (!ref) return false;
+  if (/[$`{}]/.test(ref)) return false;
+  if (/^[0-9a-f]{7,40}$/i.test(ref)) return false;
+  return true;
+}
+
+/** Every `<ref>:<repo-relative .ts path>` declaration in a criterion, with the same EXECUTABLE-LINE
+ *  and ABSENCE-claim discipline as the other classes (hard rule 2: prose in a comment is not a
+ *  claim; `! git cat-file -e <ref>:<path>` is a must-NOT-exist claim and is skipped). */
+export function refQualifiedPathDeclarationsInCriterion(criterion) {
+  const lines = String(criterion ?? "").split("\n");
+  const out = [];
+  for (const [i, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    const window = [line, lines[i + 1] ?? "", lines[i + 2] ?? ""].join("\n");
+    if (ABSENCE_CLAIM.test(window)) continue;
+    for (const re of [GIT_REF_PATH_QUOTED, GIT_REF_PATH_BARE]) {
+      for (const m of line.matchAll(re)) {
+        if (!refIsJudgedAgainstATree(m[1])) continue;
+        out.push({ ref: m[1], path: m[2], line: i + 1, excerpt: trimmed.slice(0, 120) });
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Every EXECUTABLE path literal in a criterion, enumerated with the form that produced it
  * (`root-concat` / `quoted` / `unquoted`) so a red names both the claim and its spelling.
  *
@@ -210,6 +286,14 @@ export function executablePathLiteralsInCriterion(criterion) {
     if (ABSENCE_CLAIM.test(window)) continue;
     // `git … -- <pathspec>`: pathspecs FILTER a git walk; they need not exist (measured AC-353).
     const pathspecLine = /\bgit\b/.test(line) && /(?:^|\s)--(?:\s|$)/.test(line);
+    // `<ref>:<path>` belongs to the FOURTH class, which resolves the REF — judging the same token
+    // against the WORKING TREE here would be a second authority AND a wrong tree (⛔ one claim,
+    // one judge). The spans are the only thing this class needs to know.
+    const refSpans = [];
+    for (const re of [GIT_REF_PATH_QUOTED, GIT_REF_PATH_BARE]) {
+      for (const m of line.matchAll(re)) refSpans.push([m.index, m.index + m[0].length]);
+    }
+    const insideRefSpan = (start, end) => refSpans.some(([s, e]) => start >= s && end <= e);
     const push = (token, form) => out.push({ token, form, line: i + 1, excerpt: trimmed.slice(0, 120) });
     for (const m of line.matchAll(ROOT_CONCAT_PATH)) push(m[2], "root-concat");
     for (const m of line.matchAll(QUOTED_PATH_LITERAL)) {
@@ -221,6 +305,7 @@ export function executablePathLiteralsInCriterion(criterion) {
         // A `../x.ts` is relative to some SUBDIRECTORY (an import specifier / a message), not a
         // repo-root claim — see the header's third-class boundary.
         if (token.startsWith("../")) continue;
+        if (insideRefSpan(m.index, m.index + m[0].length)) continue;
         push(token, "unquoted");
       }
     }
@@ -343,6 +428,57 @@ export function findUnresolvedExecutablePathLiterals(
     skipped: acc.skipped,
     parseErrors: acc.parseErrors,
     unresolved: acc.hits.filter((h) => h.resolved === null),
+  };
+}
+
+/**
+ * The FOURTH class (task gap-ac349-forwarding-clause-survived-shim-deletion): `<ref>:<path>` .ts
+ * declarations handed to `git show` / `git cat-file -e`, judged against THAT REF — never against
+ * the working tree the test happens to run in.
+ *
+ * Three-state by construction (hard rule 3b — the output vocabulary has a "could not evaluate"
+ * value that is NOT the same shape as "clean"):
+ *   · `resolved`         — the ref resolved AND `git cat-file -e <commit>:<path>` succeeded;
+ *   · `unresolved`       — the ref resolved but the path is absent on that ref ⇒ RED, naming
+ *                          `record → ref:path`;
+ *   · `notEvaluatedRefs` — `git rev-parse --verify <ref>^{commit}` failed (unknown ref, or not a
+ *                          git repo at all) ⇒ NOT-EVALUATED. ⛔ This is not a pass: a caller that
+ *                          wants evidence must require `resolved.length > 0`.
+ *
+ * `repoRoot` is where the refs are read (the goal gate reads the same tree); `goalsDir` may be a
+ * temp fixture (`QUAY_GOALS_ROOT`), which is exactly how the negative controls drive it.
+ */
+export function findUnresolvedCriterionRefPaths(goalsDir, { repoRoot = REPO_ROOT } = {}) {
+  const git = (args) => spawnSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" });
+  const commitCache = new Map();
+  const resolveRef = (ref) => {
+    if (commitCache.has(ref)) return commitCache.get(ref);
+    const r = git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    const sha = r.status === 0 ? String(r.stdout ?? "").trim() : "";
+    const value = sha || null;
+    commitCache.set(ref, value);
+    return value;
+  };
+  const acc = collectCriterionClaims(goalsDir, (criterion) =>
+    refQualifiedPathDeclarationsInCriterion(criterion).map((claim) => {
+      const commit = resolveRef(claim.ref);
+      if (commit === null) return { ...claim, commit: null, exists: null };
+      if (git(["cat-file", "-e", `${commit}:${claim.path}`]).status !== 0) {
+        return { ...claim, commit, exists: false };
+      }
+      return { ...claim, commit, exists: true };
+    }),
+  );
+  const evaluated = acc.parseErrors.length === 0;
+  return {
+    evaluated,
+    scanned: acc.scanned,
+    checked: acc.hits.length,
+    skipped: acc.skipped,
+    parseErrors: acc.parseErrors,
+    resolved: acc.hits.filter((h) => h.exists === true),
+    unresolved: acc.hits.filter((h) => h.exists === false),
+    notEvaluatedRefs: acc.hits.filter((h) => h.exists === null),
   };
 }
 
@@ -589,6 +725,127 @@ test(
       const output = `${r.stdout ?? ""}${r.stderr ?? ""}`;
       assert.notEqual(r.status, 0, `the production reading must go red on the fixture, output:\n${output.slice(0, 4000)}`);
       assert.match(output, /AC-fixture\.md:1 → packages\/quay\/src\/__nope_nested__\.ts/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+// ── fourth class: `<ref>:<path>` declarations on `git show` / `git cat-file -e` (AC-349) ─────────
+
+test("every `git show <ref>:<path>` .ts declaration in a live goal criterion exists on that ref", () => {
+  const r = findUnresolvedCriterionRefPaths(GOALS_DIR);
+  assert.equal(
+    r.evaluated,
+    true,
+    `could not read goal record(s) under ${GOALS_DIR} (NOT-EVALUATED, not "clean"):\n${r.parseErrors
+      .map((e) => `${e.file}: ${e.error}`)
+      .join("\n")}`,
+  );
+  // Printing the count is load-bearing (AC-349 e): after the re-anchor the surviving legitimate
+  // declaration is `git show develop:plugin/scripts/goal-driver.ts`, and the retired
+  // `packages/quay/src/criterion-fidelity.ts` declaration is gone. A reading that judged nothing is
+  // NOT evidence, so `resolved > 0` is required rather than "no reds" (hard rule 3b).
+  console.log(
+    `fourth class: ref-qualified .ts declarations checked=${r.checked} resolved=${r.resolved.length} ` +
+      `unresolved=${r.unresolved.length} notEvaluatedRefs=${r.notEvaluatedRefs.length}`,
+  );
+  assert.deepEqual(
+    r.unresolved.map((u) => `${u.file}:${u.line} → ${u.ref}:${u.path}`),
+    [],
+    `goal criterion(s) name a path on a REF that does not carry it — re-anchor the criterion on the ` +
+      `path's current carrier (⛔ do not recreate a deleted forwarding shim, and ⛔ do not judge this ` +
+      `against the working tree: it is a claim about the REF):\n` +
+      r.unresolved.map((u) => `${u.file}:${u.line} → ${u.ref}:${u.path} :: ${u.excerpt}`).join("\n"),
+  );
+  assert.ok(
+    r.resolved.length > 0,
+    `no ref-qualified .ts declaration was judged against a RESOLVED ref under ${GOALS_DIR} — a green ` +
+      `here would be "judged nothing", not "judged, clean". notEvaluatedRefs=${JSON.stringify(r.notEvaluatedRefs.map((h) => `${h.file} → ${h.ref}:${h.path}`))}`,
+  );
+});
+
+test("fourth class negative control: a dead path on a RESOLVED ref is reported as file:line → ref:path", () => {
+  const dir = mkGoalsDir();
+  try {
+    writeCriterionRecord(
+      dir,
+      "AC-ref-fixture",
+      "git show develop:packages/quay/src/__gone_on_ref__.ts | grep -q x || exit 1",
+    );
+    const r = findUnresolvedCriterionRefPaths(dir);
+    assert.equal(r.checked, 1, "the one ref-qualified declaration in the fixture must be judged");
+    assert.deepEqual(
+      r.unresolved.map((u) => `${u.file}:${u.line} → ${u.ref}:${u.path}`),
+      ["AC-ref-fixture.md:1 → develop:packages/quay/src/__gone_on_ref__.ts"],
+      "the failure must NAME the record, the ref and the dead path",
+    );
+    assert.deepEqual(r.notEvaluatedRefs, [], "a resolvable ref must NOT be reported as not-evaluated");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fourth class: absence claims, SHA refs and interpolated refs are not 'must exist on the ref' claims", () => {
+  const dir = mkGoalsDir();
+  try {
+    writeCriterionRecord(
+      dir,
+      "AC-ref-skipped",
+      [
+        '! git cat-file -e develop:packages/quay/src/__absent_on_ref__.ts 2>/dev/null || exit 1',
+        "git show 35dc5da93:packages/quay/src/__historical__.ts | grep -q x || exit 1",
+        'git cat-file -e "$landed:packages/quay/src/__landed_tree__.ts" 2>/dev/null || exit 1',
+        'git show "develop:$fid_path" | grep -q x || exit 1',
+      ].join("\n"),
+    );
+    const r = findUnresolvedCriterionRefPaths(dir);
+    assert.equal(
+      r.checked,
+      0,
+      "an absence claim, a SHA ref (history) and an interpolated ref/path are all out of scope",
+    );
+    assert.deepEqual(r.unresolved, []);
+    assert.deepEqual(r.notEvaluatedRefs, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fourth class: an unresolvable ref reads NOT-EVALUATED, never 'clean' and never red", () => {
+  const dir = mkGoalsDir();
+  try {
+    writeCriterionRecord(
+      dir,
+      "AC-ref-unknown",
+      "git show refs/heads/__no_such_branch__:packages/quay/src/whatever__.ts | grep -q x || exit 1",
+    );
+    const r = findUnresolvedCriterionRefPaths(dir);
+    assert.equal(r.checked, 1, "the declaration must still be reported (three-state, not dropped)");
+    assert.deepEqual(r.unresolved, [], "an unresolvable ref is NOT a missing path");
+    assert.deepEqual(
+      r.notEvaluatedRefs.map((u) => `${u.file} → ${u.ref}:${u.path}`),
+      ["AC-ref-unknown.md → refs/heads/__no_such_branch__:packages/quay/src/whatever__.ts"],
+      "the not-evaluated reading must name what it could not judge",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  "fourth class negative control (QUAY_GOALS_ROOT): the production reading reds on a dead ref path and names it",
+  { skip: process.env.QUAY_GOALS_ROOT ? "child run: QUAY_GOALS_ROOT is set" : false },
+  () => {
+    const dir = mkGoalsDir();
+    try {
+      writeCriterionRecord(dir, "AC-ref-fixture", "git show develop:packages/quay/src/__nope_on_ref__.ts");
+      const env = { ...process.env, QUAY_GOALS_ROOT: dir };
+      delete env.NODE_TEST_CONTEXT;
+      const r = spawnSync(process.execPath, ["--test", THIS_TEST_FILE], { env, encoding: "utf8" });
+      const output = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+      assert.notEqual(r.status, 0, `the production reading must go red on the fixture, output:\n${output.slice(0, 4000)}`);
+      assert.match(output, /AC-ref-fixture\.md:1 → develop:packages\/quay\/src\/__nope_on_ref__\.ts/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
