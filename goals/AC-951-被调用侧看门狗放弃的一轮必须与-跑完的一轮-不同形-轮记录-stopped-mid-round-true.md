@@ -1,7 +1,7 @@
 ---
 id: AC-951
 title: 被调用侧看门狗放弃的一轮必须与「跑完的一轮」不同形：轮记录 stopped_mid_round=true
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-914
 criterion: "node --no-warnings --experimental-strip-types --input-type=module -e
@@ -41,6 +41,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-07T02:50:58.872Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
