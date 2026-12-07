@@ -451,6 +451,9 @@ AC239_GATE_EVENTS=-1
 AC239_PRODUCED_BY_DRIVER=0
 AC239_TASK_CREATED=0                         # 1 = 任务创建成功（⛔ 与「驱动到 done」分开记账，缺值可区分）
 AC239_DRIVERS_STARTED=0                      # 1 = promotion+worker driver start 均返回 0
+AC239_TREE_PREP="not-attempted"              # clean | committed | commit-failed | not-a-git-copy
+                                             # | not-attempted —— ①b 在 driver 激活前把副本的 tracked
+                                             # 树归一的结果（激活闸 2026-12-06 起要求干净；见 ①b 注释）
 AC239_PROFILES_STATUS="not-attempted"        # configured | not-configured | not-attempted（三态，⛔ 不同形）
 AC239_TOOLCHAIN_STATUS="not-attempted"       # resolved | go-absent | not-attempted —— 目标项目是 Go 项目
                                              # （① 的任务体 AC3/AC4 就是 go build/go test）⇒ worker 的
@@ -1848,22 +1851,76 @@ BODY
   AC239_TASK_CREATED=1
   echo "  [⑦b] real defect-fix task created in the upgraded project: $task_id"
 
+  # ①b 【driver 激活前的 tracked 树归一】—— 激活闸要求 driver 由主检出承载且 tracked/index 干净
+  #     （checkFastActivationSafety，packages/quay/src/kernel/control-state.ts:194；`driver start` 的
+  #     每一种 kind 都走它，2026-12-06 起生效）。本副本此刻通常【不干净】，而两类脏源都与本 AC 要测的
+  #     东西无关：
+  #       (a) 升级动作自己的铺设面：③ 用 `--auto-commit-skip` 调用 quay-init（理由见该处）⇒
+  #           `.gitignore` / `.quay/config.yml` 留在工作树；`.quay/profiles.yml` 由
+  #           configure_target_profiles 里的 commit 段自己提交（那段对【新建】项目够用，但本副本
+  #           带着被升级项目自己的 pre-commit hook，见下）。
+  #       (b) aged 源【自带】的未提交 tracked 改动随 `cp -a` 一起被复制进来（实测 2026-12-07
+  #           `work/meta-cc-aged-ac238-copy` 的 `M .quay/gate-events.jsonl`，自 2026-09-14 起）。
+  #     实测后果（2026-12-07 于 B，`quay driver start --kind promotion` 逐字）：
+  #       `refusing start; shared fast safety check blocked activation: - tracked files or index
+  #        contain uncommitted changes`
+  #     ⇒ ⑦b 以「驱动起不来」收场、120s 空轮询、零记录，而该形态与「实现失败」同形（硬规则 3b）。
+  #     ⇒ 在【副本】里把这些 tracked 改动提交掉（⛔ 源只读，从不写；本副本是一次性取证载体）。
+  #     ⚠️ 提交信息【必须】以 `chore(quay-init):` 开头：`ac207_select_implementation_commit` 按【前缀】
+  #     跳过它 ⇒ 它不会被选成 AC-239 的「实现提交」（`.gitignore` 不在 tasks/goals/.quay 三元组之下，
+  #     只靠按位置的记账判定拦不住它，会伪造出一条 AC-239 记录）。
+  #     `--no-verify`：本副本带着 aged 源的 `core.hooksPath`，实测其 pre-commit 缺 python 依赖 ⇒
+  #     任何普通提交都失败（无 `--no-verify` 时 profiles 的 commit 段同样落成 WARNING）。
+  #     读数三态可区分（硬规则 3b）：clean（本来就干净，未做动作）| committed | commit-failed。
+  local ac239_tree_prep="not-a-git-copy" ac239_tree_before="" ac239_tree_after=""
+  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+    ac239_tree_prep="clean"
+    ac239_tree_before="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+    if [ -n "$ac239_tree_before" ]; then
+      ac239_tree_prep="commit-failed"
+      if git -C "$root" add -u -- . >/dev/null 2>&1 \
+         && git -C "$root" -c user.name=quay-verify -c user.email=verify@localhost \
+              commit -q --no-verify -m "chore(quay-init): commit isolated-copy tracked tree before AC-239 driver activation (upgrade laydown + inherited aged-source changes)" >/dev/null 2>&1; then
+        ac239_tree_prep="committed"
+      fi
+    fi
+    ac239_tree_after="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+  fi
+  AC239_TREE_PREP="$ac239_tree_prep"
+  echo "  [⑦b] tracked-tree prep: $ac239_tree_prep (dirty before=$(printf '%s\n' "$ac239_tree_before" | grep -c . || true), after=$(printf '%s\n' "$ac239_tree_after" | grep -c . || true))"
+  if [ -n "$ac239_tree_before" ]; then
+    echo "    pre-existing tracked changes in the isolated copy:"
+    printf '%s\n' "$ac239_tree_before"
+  fi
+  if [ -n "$ac239_tree_after" ]; then
+    echo "  [⑦b] WARNING: tracked tree STILL dirty after prep ⇒ driver activation will refuse it (checkFastActivationSafety)" >&2
+  fi
+
   # ② 起【它自己的】promotion/worker drivers（⛔ 不是本仓库的 drivers）。
   # ⛔ 刻意【不】把退出码捕获写成「命令 … 或运算 赋给 rc」的一行形式：instrument-failure-check 的
   # FAMILY-3 规则是 raw indexOf 找第一个竖线字符（不区分单竖线与双竖线），那种写法会被读成
   # 「管道后读退出码」并往该族新增一条实例，而那一族的门是 shrink-only。同本文件 ③ 升级动作那里的
   # set +e / 取 rc / set -e 既有形（该处注释记着同一件事，落地时被 pre-commit guard 实测拦下过）。
-  local d_rc_p=0 d_rc_w=0
+  local d_rc_p=0 d_rc_w=0 d_err_p="" d_err_w="" d_err_file=""
+  # stderr 落文件再读回：不丢流的理由是「起不来的原因」只有那里有 —— 实测 2026-12-07 远端日志只有
+  # `driver start: promotion rc=1 worker rc=1 started=0`，真原因（激活闸拒绝脏树）要另起 ssh 手动复现
+  # 才看得到 ⇒ 失败形态与「实现失败」同形（硬规则 3b）。
+  d_err_file="$(mktemp -t ac239-driver-start.XXXXXX)"
   set +e
-  (cd "$root" && node "$qrl" driver start --kind promotion --root "$root") >/dev/null 2>&1
+  (cd "$root" && node "$qrl" driver start --kind promotion --root "$root") >/dev/null 2>"$d_err_file"
   d_rc_p=$?
-  (cd "$root" && node "$qrl" driver start --kind worker --root "$root") >/dev/null 2>&1
+  d_err_p="$(head -4 "$d_err_file" 2>/dev/null || true)"
+  (cd "$root" && node "$qrl" driver start --kind worker --root "$root") >/dev/null 2>"$d_err_file"
   d_rc_w=$?
+  d_err_w="$(head -4 "$d_err_file" 2>/dev/null || true)"
+  rm -f "$d_err_file"
   set -e
   if [ "$d_rc_p" = "0" ] && [ "$d_rc_w" = "0" ]; then AC239_DRIVERS_STARTED=1; fi
-  echo "  [⑦b] driver start: promotion rc=$d_rc_p worker rc=$d_rc_w started=$AC239_DRIVERS_STARTED"
+  echo "  [⑦b] driver start: promotion rc=$d_rc_p worker rc=$d_rc_w started=$AC239_DRIVERS_STARTED (tracked-tree prep=$AC239_TREE_PREP)"
   if [ "$AC239_DRIVERS_STARTED" != "1" ]; then
     echo "  [⑦b] not-evaluated: 升级后项目的 driver 起不来 ⇒ 记录 NOT written（这本身就是 AC-239 要测的失败，如实记，⛔ 不写成「未评估」以外的结论）"
+    if [ -n "$d_err_p" ]; then echo "    promotion stderr:"; printf '%s\n' "$d_err_p"; fi
+    if [ -n "$d_err_w" ]; then echo "    worker stderr:"; printf '%s\n' "$d_err_w"; fi
   fi
 
   # ③ 轮询 done（至多 AC239_POLL_SECS，缺省 3600s）。fail-closed：超时不写记录。
