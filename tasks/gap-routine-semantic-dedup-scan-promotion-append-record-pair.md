@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-promotion-append-record-pair
 title: "semantic-dedup-scan: Two 4-line mkdirSync +
   appendFileSync(JSON.stringify + newline) + `return file` writers 100 lines
   apart in one module, differing only in the record type and th"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
