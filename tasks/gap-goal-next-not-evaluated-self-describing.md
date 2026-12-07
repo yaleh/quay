@@ -1,7 +1,7 @@
 ---
 id: gap-goal-next-not-evaluated-self-describing
 title: goal next 的非评估读数自述出处与年龄：`servedFrom`（round/ts/ageMs）+ `consecutiveNotEvaluated`
-status: needs-human
+status: ready
 labels:
   - gap
   - goal-driver
@@ -53,7 +53,7 @@ goal_ac: AC-953
 - [ ] AC 全部实勾：AC1 打印 `{"round":5,"ageMs":≈3600000,"consecutiveNotEvaluated":1}`、AC2 打印 `consecutiveNotEvaluated:3`、AC5 打印一条**真实生产记录**的 `{round,ts,ageMs,consecutiveNotEvaluated}`——三条原始输出逐字贴进任务（⛔ 只写「已通过」）。
 - [ ] 判据能取假（负控制已实测，非声称）：立案当轮（改动前）同一条 AC1 命令 exit 1 并打印 `not-evaluated projection is not self-describing: {"evaluated":false,"cause":"no-projection","reason":"round 5 carries goal-next as not-evaluated: goal-list-unreadable"}`；AC2/AC3/AC5/AC6 同样 exit 1，AC4 基线 26/26 绿。AC5 改动前已实测**选中**生产记录 round 5 / ts `2026-12-07T00:14:24.529Z`，证明该臂读的是真载体而非自造 fixture。
 - [ ] 单一生产者没有被复制（硬规则 5b，落痕不是承诺）：`grep -rn "no-projection" packages/ plugin/ scripts/ | grep -v dist` 仍**只**命中 `packages/quay/src/cli/goal.ts`；`grep -rn "readRoundLogTail" packages/quay/src` 的调用点数不因本次增加；连续计数在 `packages/quay/src/core/goal-round-carrier.ts` 内，CLI 只消费。
-- [ ] 生产读面读数（落地后、非 fixture）：在任务 worktree 用**主检出的真实 carrier** 跑一次 `node --experimental-strip-types packages/quay/bin/quay.ts goal next --json --root <main-checkout> --round-log <main-checkout>/.quay/goal-round.jsonl`，把 exit code 与 stdout 贴进任务。若那一刻驱动已恢复成 `evaluated:true`，则贴出该读数并**同时**贴 AC5 的真实记录臂作为替代证据，⛔ 不得用自造记录替代生产读数。
+- [ ] 生产读面读数（落地后、非 fixture）：在任务 worktree 用**主检出的真实 carrier** 跑一次 `node --experimental-strip-types packages/quay/bin/quay.ts goal next --json --root <main-checkout> --round-log <main-checkout>/.quay/goal-round.jsonl`，把 exit code 与 stdout 贴进任务。若那一刻驱动已恢复成 `evaluated:true`，则贴出该读数并**同时**贴 AC5 的真实记录臂作为替代证据，⛔ 不得用自造记录替代生产读数。（待外部）
 - [ ] `scripts/test.sh --for-task gap-goal-next-not-evaluated-self-describing` green（worktree 内按需先重建 gitignored 的 `dist`；`PREBUILT_DIST_MISSING` 是环境前置不是本任务的绿）。
 - [ ] L_G：该轴仍暗,理由:本次只在既有 `readGoalNextCarrier` 的 not-evaluated 返回值里补出它已握在手上的 `ts` 与一个同 tail 内的计数，不新增模块/依赖边（计数落在既有 `core/goal-round-carrier.ts`），无新增可测的 L_D/L_G 读数，故未重跑 archguard。
 
