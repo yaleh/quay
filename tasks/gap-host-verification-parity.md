@@ -45,6 +45,7 @@ P0 的 host-parity-check 目前是独立脚本，未接入 suite；agy-compat-pr
 - plugin/scripts/gate-script-lib.sh
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/scripts/checker-mutation-cases/host-parity-check.sh
+- plugin/sh-census-baseline.json
 - plugin/test/agy-recover-dispatch-live.test.mjs
 - plugin/test/host-parity-check.test.mjs
 - plugin/test/agy-stage1-adapter.test.mjs
@@ -87,3 +88,7 @@ P0 的 host-parity-check 目前是独立脚本，未接入 suite；agy-compat-pr
 - `grep -nE '^\s*_?skill|quay-task-operator|quay-file-task|loop-driver|quay-directive|extension-point-refactor' plugin/scripts/codex-stage1-selfcheck.sh plugin/scripts/agy-stage1-selfcheck.sh` → **0 hits** (no hardcoded skill name in either).
 - The Codex arm can go RED: dropping `description:` from `plugin/skills/drivers/SKILL.md` ⇒ `FAIL: declared portable skills with no frontmatter description (codex would silently omit them): drivers` + `RESULT: FAIL` (exit 1); restoring ⇒ PASS. (This is the codex-specific measured rule: codex omits description-less skills from its prompt.)
 - Consumer tests: `plugin/test/agy-stage1-adapter.test.mjs` (32/32) and `plugin/test/codex-stage1-adapter.test.mjs` (33/33) PASS with the selfcheck fixtures.
+
+### Census re-anchor (why this task touches plugin/sh-census-baseline.json)
+
+- `plugin/scripts/gate-script-lib.sh` is already on the `embeddedInterpreterLines` axis (its `gate_read_yaml_field` runs an embedded `python3`), and `experiments/quay-perpetual-stream/scripts/gate-script-lib.sh` is a relative symlink to it that the census lists as its own member ⇒ the 6 added code lines are charged twice: 95 → 101 per copy, 6567 → 6579. Recorded as an UPWARD `_reanchorLog` entry with the itemised attribution and the rejected alternative (a seventh lib file solely to escape the charge). `duplicateCopies` untouched at 0.
