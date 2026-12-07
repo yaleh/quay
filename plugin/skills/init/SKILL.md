@@ -161,6 +161,20 @@ runner splices into the command it hands to `test.sh`. Under `suite_runner: dele
 `quay-init` default) the full suite is `bash -c "cd <worktree> && <loop.test_command>"` —
 `loop.test_command` itself never receives these flags.
 
+⚠️ **Your tolerance obligations.** A violation is not harmless — it burns whole worker sessions
+(quay-fleet, 2026-09-13: three consecutive fan-in rounds with byte-identical logs, caused by the
+first item below). The drop-in `case` head is in `references/loop-fan-in-keys.md`; the three
+obligations are:
+
+1. **Consume a value-taking flag together with its value.** Shifting only the flag leaves the value
+   behind, where your positional handling reads it as a test file name (`--buckets <task-id>`
+   produced `Could not find '<task-id>'`).
+2. **Never treat a flag's value as a positional test-file argument.** Anything you do not recognize
+   as a flag must not be consumed as a path.
+3. **A positional path that does not exist is an ERROR, not a skip.** Skipping it empties your file
+   list and makes a criterion naming a missing file pass unconditionally — a green that cannot go
+   red is not a measurement.
+
 ⚠️ **The decision is a DECLARATION, never a file's existence** (GOAL-027 / AC-316): quay used to
 treat "this project has a `scripts/test.sh`" as "this project is quay-shaped" and then called that
 script with quay's own flags. A third-party project that correctly named its own entrypoint
