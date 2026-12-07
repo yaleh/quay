@@ -159,9 +159,16 @@ export function readGoalRequestLedger(ledgerPath: string): GoalRequestLedgerRead
   return { readable: true, rows, badLines, cause: null };
 }
 
-/** Append exactly one row. Returns a named error instead of throwing: the submit ladder must be able
- *  to report "read-only workspace" as a REFUSAL (AC4), ⛔ not as an unhandled crash. */
-export function appendGoalRequestRow(ledgerPath: string, row: GoalRequestRow): { ok: boolean; error: string | null } {
+/** Append exactly one JSONL row (fsync-less; mkdir -p the parent). Returns a named error instead of
+ *  throwing: a read-only workspace must surface as a REFUSAL the caller can record, ⛔ not as an
+ *  unhandled crash.
+ *
+ *  THE ONE IMPLEMENTATION for both goal ledgers — the request queue here and goal-driver's filing
+ *  ledger (`appendGoalFilingRow`), which surfaces this symbol through `driver-runtime.ts`. ⛔ Not a
+ *  second copy: the two bodies were byte-identical except for the row type name (semantic-dedup-scan
+ *  finding `goal-ledger-row-appenders`), and the driver already re-exports the reader/writer symbols
+ *  of this module precisely so no import boundary excuses a duplicate. */
+export function appendJsonlRow<T>(ledgerPath: string, row: T): { ok: boolean; error: string | null } {
   try {
     fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
     fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`);
@@ -170,6 +177,13 @@ export function appendGoalRequestRow(ledgerPath: string, row: GoalRequestRow): {
     return { ok: false, error: (e as Error).message };
   }
 }
+
+/** Append exactly one request row. Type-pinned alias of `appendJsonlRow` — ⛔ the implementation is
+ *  written once (above); this name is the request-queue's surface. */
+export const appendGoalRequestRow: (
+  ledgerPath: string,
+  row: GoalRequestRow,
+) => { ok: boolean; error: string | null } = appendJsonlRow;
 
 /** The requestIds that already carry a terminal row (the consume-side dedupe key). */
 export function settledRequestIds(rows: GoalRequestRow[]): Set<string> {
