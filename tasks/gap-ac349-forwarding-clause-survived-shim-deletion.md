@@ -292,8 +292,10 @@ EXIT=0
 
 ## Blocker
 
-**2026-12-07T06:01:21.896Z — worker 未落地（exited-not-landed）**
+**2026-12-07T06:18:51.827Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-ac349-forwarding-clause-survived-shim-deletion.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-ac349-forwarding-clause-survived-shim-deletion -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
 - run_id：wk-prod-anchor
-- session_id：7563ed4a-eacc-445f-9859-3a4627370e35
+- session_id：db647ac5-40d5-440e-b062-9f227864262a
