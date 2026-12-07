@@ -1,7 +1,7 @@
 ---
 id: gap-execute-skill-24kb-compression
 title: execute 技能压到 24KB 以下：历史 Gaps 移入 references
-status: todo
+status: ready
 labels:
   - gap
 parent: null
