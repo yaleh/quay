@@ -1,7 +1,7 @@
 ---
 id: gap-host-verification-parity
 title: 三宿主对等验证接入 suite：parity gate + agy probe 泛化 + 行为评估
-status: todo
+status: ready
 labels:
   - gap
 parent: null
