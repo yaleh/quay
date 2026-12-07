@@ -49,11 +49,3 @@ init 正文不超过 24000 B；SPEC 声明仍在 plugin/skills/** 内且判据�
 
 - L_D archguard: entitySccCount=0 directoryCycleCount=0 scopes=6 verdict=PASS (archguard-runner.ts, all six scopes)
 - L_G archguard: 该轴仍暗,理由:本任务只把 markdown 参考块移入 plugin/skills/init/references/，无 package 边界、继承图或模块依赖边变化
-
-## Blocker
-
-**2026-12-07T10:18:22.568Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 文档写明「带值 flag 的【值】必须一起消费」这条容忍义务
-- run_id：wk-prod-anchor
-- session_id：f3fa0bf8-ff24-4efe-b19c-07da2b5da8b3
