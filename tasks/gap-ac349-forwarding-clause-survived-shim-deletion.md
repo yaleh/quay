@@ -289,3 +289,11 @@ EXIT=0
 **执行 2026-12-07T05:35:07.561Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[(g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（`.quay/gate-events.jsonl` 中该 AC 最新 `goal` 事件 verdict=pass）（待外部）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+
+## Blocker
+
+**2026-12-07T06:01:21.896Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：7563ed4a-eacc-445f-9859-3a4627370e35
