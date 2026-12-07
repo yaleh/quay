@@ -342,7 +342,10 @@ function gitTestFilesAtRef(root: string, ref: string): Set<string> {
   const out = new Set<string>();
   let listing = "";
   try {
-    listing = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", ref], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // listing is filtered with `.endsWith(".test.mjs")` and becomes a path SET — a C-quoted non-ASCII
+    // test path fails the suffix test and silently drops out of the policy judgment.
+    listing = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", ref], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });

@@ -139,7 +139,12 @@ export interface GitResult {
 }
 
 export function git(root: string, args: string[]): GitResult {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+  // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：本文件**每一个**
+  // 读路径的调用都经过这个壳——`ls-tree`/`log --name-only`/`show --name-only` 默认把非 ASCII 路径输出成
+  // C-quoted 文本。不关闭它，`listGapTaskIds` 漏掉非 ASCII gap id、`buildFilingIndex`/`readTaskBodies`
+  // 跳过带引号任务路径，而 `findFixCommits` 的 `!f.startsWith("tasks/")` 会把一条纯任务 bookkeeping
+  // 提交误判成修复提交（假阳性）。⚠️ 口径按【文件】统一：这里是唯一出口，调用方不再各自补。
+  const r = spawnSync("git", ["-c", "core.quotepath=false", ...args], { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
   if (r.error) throw r.error;
   return { code: r.status ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }

@@ -1099,10 +1099,16 @@ export interface GitResult {
 }
 
 /** Run `git <args...>` in `cwd`. Returns trimmed stdout on success; a failed invocation is a RESULT
- *  (`ok:false`, `error` = the exec error message), not an exception. */
+ *  (`ok:false`, `error` = the exec error message), not an exception.
+ *
+ *  ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
+ *  the shared git exit for every consumer of this module. git C-quotes non-ASCII pathnames by
+ *  default, and its path-emitting callers (`diff --numstat` in build-evidence-collector /
+ *  build-evidence-gate, `log --diff-filter=A --name-only`) classify or key on that path — a
+ *  `"goals/\346..."` cell would be counted as a code file / never match its key. */
 export function git(args: string[], cwd: string): GitResult {
   try {
-    const stdout = execSync(`git ${args.join(" ")}`, { cwd, encoding: "utf8", timeout: 10_000 }).trim();
+    const stdout = execSync(`git -c core.quotepath=false ${args.join(" ")}`, { cwd, encoding: "utf8", timeout: 10_000 }).trim();
     return { ok: true, stdout };
   } catch (e) {
     return { ok: false, stdout: "", error: (e as Error).message };

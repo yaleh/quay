@@ -295,12 +295,15 @@ export async function main(argv) {
   //    is the full change the fan-in is about to merge.
   let newMovedTsFiles;
   try {
-    const committed = execFileSync("git", ["-C", worktree, "diff", "--name-only", "--diff-filter=ACR", "-M", `${mergeTarget}...HEAD`], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // three listings feed `listNewMovedTsFiles` (a `.ts` suffix test). A C-quoted non-ASCII path
+    // would fail that test and the gate would wave the change through — the fail-OPEN direction.
+    const committed = execFileSync("git", ["-C", worktree, "-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACR", "-M", `${mergeTarget}...HEAD`], {
       encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
     });
     let workingTree = "";
     try {
-      workingTree = execFileSync("git", ["-C", worktree, "diff", "--name-only", "--diff-filter=ACR", "-M", "HEAD"], {
+      workingTree = execFileSync("git", ["-C", worktree, "-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACR", "-M", "HEAD"], {
         encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
       });
     } catch { /* no HEAD / not a repo — uncommitted surface is empty */ }
@@ -309,7 +312,7 @@ export async function main(argv) {
     // graph change scoped-green has not vouched for).
     let untracked = "";
     try {
-      untracked = execFileSync("git", ["-C", worktree, "ls-files", "--others", "--exclude-standard"], {
+      untracked = execFileSync("git", ["-C", worktree, "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], {
         encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
       });
     } catch { /* not a git repo — untracked surface is empty */ }

@@ -372,7 +372,11 @@ function _gitCommitExists(workspace, sha) {
 // tracked tree is real, not dangling, regardless of which directory it lives in.
 function _repoBasenames(workspace) {
   try {
-    const out = execFileSync("git", ["-C", workspace, "ls-files"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this
+    // listing becomes a BASENAME SET that every backticked file-shaped token is resolved against. A
+    // C-quoted non-ASCII path (goals/*.md here are mostly Chinese) yields a quoted basename, so a
+    // real, present document would be judged "stale/dangling" — a false red on the admission gate.
+    const out = execFileSync("git", ["-C", workspace, "-c", "core.quotepath=false", "ls-files"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
     const set = new Set();
     for (const f of out.split("\n")) {
       if (f) set.add(path.basename(f));

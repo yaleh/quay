@@ -186,7 +186,11 @@ export function computeRatio(
 }
 
 function git(args: string[], root: string): string {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：本文件的路径型读数
+  // 都经过这个出口 —— `diff --numstat` 的 path 单元按扩展名分 doc/code（goals/ 下 258/330 是非 ASCII 中文名，
+  // C-quoted 后 `.md` 后缀判定失败 ⇒ 文档行被算成代码行），`log --diff-filter=A --name-only -- goals/` 的
+  // basename 要过 GOAL_ID_RE。
+  return execFileSync("git", ["-c", "core.quotepath=false", ...args], { cwd: root, encoding: "utf8" });
 }
 
 /**

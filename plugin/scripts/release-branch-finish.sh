@@ -582,7 +582,10 @@ publish_artifact_state() { # <ref> → eligible | no | instrument:<which>
   rc=$?
   [ "$rc" -eq 0 ] || { printf 'instrument:remote-ref-table (for-each-ref exited %s: %s)' "$rc" "$(printf '%s' "$out" | head -1)"; return 0; }
   [ -z "$out" ] || { printf 'no'; return 0; }
-  out="$(git -C "$repo_root" ls-tree -r --name-only "$ref" 2>&1)"
+  # -c core.quotepath=false: the listing is tested for a literal path and for a `^tasks/` prefix.
+  # git C-quotes non-ASCII pathnames by default ⇒ a branch whose tasks are non-ASCII names would
+  # read as having NO tasks and be judged deletion-eligible (the destructive direction).
+  out="$(git -C "$repo_root" -c core.quotepath=false ls-tree -r --name-only "$ref" 2>&1)"
   rc=$?
   [ "$rc" -eq 0 ] || { printf 'instrument:publisher-tree (ls-tree exited %s: %s)' "$rc" "$(printf '%s' "$out" | head -1)"; return 0; }
   printf '%s\n' "$out" | grep -qxF '.claude-plugin/plugin.json' || { printf 'no'; return 0; }
