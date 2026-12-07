@@ -2,7 +2,7 @@
 id: AC-953
 title: "`goal next` 的非评估读数必须自述出处与年龄（servedFrom +
   consecutiveNotEvaluated），使「本轮没算出来」不再与「几小时前就没算出来」同形"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-914
 criterion: "node -e 'const
@@ -45,6 +45,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-07T06:39:38.413Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
