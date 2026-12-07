@@ -1,7 +1,7 @@
 ---
 id: gap-meta-isexternalverificationitem
 title: （待外部）后跟句末句号被判「未标注」⇒ 环立案的修复任务永不可晋升，3 天 11 次 needs-human 循环
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
