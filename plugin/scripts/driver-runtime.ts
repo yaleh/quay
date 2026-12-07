@@ -364,6 +364,7 @@ export {
   GOAL_REQUEST_REL,
   goalRequestLedgerPath,
   readGoalRequestLedger,
+  appendJsonlRow,
   openGoalRequests,
   settledRequestIds,
   terminalStateOfVerdict,
