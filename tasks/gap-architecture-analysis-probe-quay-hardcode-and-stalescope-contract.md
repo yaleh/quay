@@ -2,7 +2,7 @@
 id: gap-architecture-analysis-probe-quay-hardcode-and-stalescope-contract
 title: architecture-analysis 探针规格两处契约漂移：objective 写死 quay codebase（DIR-056 AC3
   违规）+ stale-scope 规则引用不存在的 staleScope 字段
-status: todo
+status: ready
 labels:
   - gap
   - architecture-analysis
