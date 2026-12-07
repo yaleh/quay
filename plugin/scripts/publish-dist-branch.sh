@@ -16,7 +16,7 @@
 # commit to assemble + push the dist-plugin branch, and cleans that worktree
 # up afterward. Safe to re-run.
 #
-# Usage: bash plugin/scripts/publish-dist-branch.sh [--remote <name>] [--branch <name>] [--push] [--install-codex]
+# Usage: bash plugin/scripts/publish-dist-branch.sh [--remote <name>] [--branch <name>] [--push] [--install-codex] [--install-agy]
 #   --remote <name>   git remote to push to (default: origin)
 #   --branch <name>   orphan branch name (default: dist-plugin)
 #   --push            actually push to the remote (default: build + commit locally only,
@@ -47,7 +47,7 @@ REMOTE="origin"
 BRANCH="dist-plugin"
 DO_PUSH=false
 DO_BUILD=true
-INSTALL_CODEX=false
+INSTALL_CODEX=false; INSTALL_AGY=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -56,6 +56,7 @@ while [ $# -gt 0 ]; do
     --push) DO_PUSH=true; shift ;;
     --no-build) DO_BUILD=false; shift ;;
     --install-codex) INSTALL_CODEX=true; shift ;;
+    --install-agy) INSTALL_AGY=true; shift ;;
     *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -176,7 +177,15 @@ if [ "${#RSYNC_EXCLUDES[@]}" -eq 0 ]; then echo "ERROR: shipped-set exclusion li
 # if a listed path is absent from ${WORK} — a list and a tree that disagree is a drift signal, never
 # "nothing to prune" (硬规则 3b).
 SHELL_EXCLUDES="$(node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/scripts/shipped-shell-reachability.ts" --print-excludes)"
-rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}"
+# ── THE AGY PACKAGE + ITS DECLARATION (gap-agy-package-portable-skills-and-install, AC4) ────────
+# The agy host is delivered by the SAME artifact: `plugin/agy/` becomes `<artifact>/agy/` and
+# `plugin/hosts.json` becomes `<artifact>/hosts.json` (the artifact root IS the plugin tree).
+# `agy-plugin-install.sh --package <artifact>/agy` reads its skill set from that sibling hosts.json,
+# so a publish that silently dropped either one would install an agy package whose declared set is
+# unreadable. Chained onto the existing rsync line (⛔ not a new code line: `plugin/scripts/
+# sh-census-check.ts` ratchets this file's effective-line count), fail-closed under `set -e`'s
+# explicit form — the `|| {…; exit 1; }` arm keeps the abort even if a caller disables errexit.
+rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}" && [ -s "${WORK}/agy/plugin.json" ] && [ -s "${WORK}/hosts.json" ] || { echo "ERROR: the assembled artifact is missing agy/plugin.json or hosts.json — refusing to publish a tree that cannot carry the agy package or its single declaration." >&2; exit 1; }
 
 # ── THE CODEX PLUGIN SURFACE (gap-codex-plugin-surface-not-installable; layout + args fixed by
 #    gap-codex-plugin-mcp-json-nested-in-wrong-level — Bug A layout, Bug B session-cwd-independence;
@@ -371,3 +380,12 @@ if $INSTALL_CODEX; then
   node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/scripts/codex-plugin-package.ts" build --artifact "$WORK" --out "$_codex_pkg" --codex-mcp "${REPO_ROOT}/.codex-plugin/.mcp.json" && bash "${PLUGIN_DIR}/scripts/codex-plugin-install.sh" --package "$_codex_pkg" --dist-root "$WORK"
   rm -rf "$_codex_pkg"
 fi
+
+# ── AGY PACKAGE INSTALL (--install-agy ONLY) ──────────────────────────────────────────────────────
+# Installs from the ASSEMBLED ARTIFACT (`<artifact>/agy`, whose sibling `<artifact>/hosts.json` is the
+# declaration), ⛔ never from this checkout's plugin/agy — a publisher must not write the dev tree's
+# package into a host. `--dist-root "$WORK"` refreshes the stable dist from the just-published bundle
+# for the same reason. The installer validates strict, stages with the shared-skill symlinks
+# dereferenced, installs, idempotently registers the user-level MCP server, and judges the result.
+# ⛔ CI never passes this flag (the workflow's publish step has no --install-agy).
+if $INSTALL_AGY; then echo "[publish-dist-branch] installing the agy package from the artifact (--install-agy) ..."; bash "${PLUGIN_DIR}/scripts/agy-plugin-install.sh" --package "${WORK}/agy" --dist-root "$WORK"; fi
