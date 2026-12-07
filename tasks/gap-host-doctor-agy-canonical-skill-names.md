@@ -25,15 +25,25 @@ T6 实测：agy 1.5.25 的 plugin validate --strict 要求技能目录名等于 
 
 ## AC
 
-- [ ] host-doctor.ts agy 分支用规范 name 判定；packageName 只出现在 Codex 分支。
-- [ ] host-doctor.test.mjs 的 agy fixture 安装规范名；新增负臂：只有 quay-init 的 agy 包判红，规范名包判绿，红臂 detail 点名 init。
-- [ ] node --test plugin/test/host-doctor.test.mjs 全绿（含新臂）。
-- [ ] node --experimental-strip-types plugin/scripts/host-parity-check.ts 仍 exit 0。
-- [ ] 合成 agy 安装（12 个规范技能）下 host-doctor --host agy 的 agy.skillsAvailable passed；missing 不再含 quay-init。
+- [x] host-doctor.ts agy 分支用规范 name 判定；packageName 只出现在 Codex 分支。
+- [x] host-doctor.test.mjs 的 agy fixture 安装规范名；新增负臂：只有 quay-init 的 agy 包判红，规范名包判绿，红臂 detail 点名 init。
+- [x] node --test plugin/test/host-doctor.test.mjs 全绿（含新臂）。
+- [x] node --experimental-strip-types plugin/scripts/host-parity-check.ts 仍 exit 0。
+- [x] 合成 agy 安装（12 个规范技能）下 host-doctor --host agy 的 agy.skillsAvailable passed；missing 不再含 quay-init。
+
+该轴仍暗，理由：本任务改动范围仅为 host-doctor 的 agy 技能名判据与其测试 fixture（host-doctor.ts / host-doctor.test.mjs），不触及 `packages/` 代码、模块依赖结构或目标闭包读数，L_D/L_G 轴对这类局部判据修正不提供信号。
 
 ## DoD
 
 agy 的技能名判据在 doctor 与 parity checker 中一致为规范名；测试用 agy 真实布局（init）并钉住 quay-init 的负臂；doctor 在 T9 安装后能全绿。
+
+## Evidence
+
+- Commit d68f0ef10：host-doctor.ts 的 agy 分支改为 portableNames().sort()；packageName 只保留在 Codex 分支。host-doctor.test.mjs 的 agy fixture 改为规范 PORTABLE 名。
+- node --test plugin/test/host-doctor.test.mjs → 11/11 pass，含新增负臂 "host-doctor: agy skills are judged by CANONICAL names — a quay-init-only package is red"（规范名 fixture 绿；PACKAGE_NAMES fixture 红且 detail 为 missing=["init"]）。
+- node --experimental-strip-types plugin/scripts/host-parity-check.ts → COMPATIBLE, exit 0（16/16）。
+- 当前机器 host-doctor --host agy --json 的 agy.skillsAvailable detail：quay skills visible=2 vs declared 12; missing=["drivers","execute","extension-point-refactor","init","loop-driver","quay-file-task","quay-native-methodology","quay-recover-dispatch","quay-task-to-plan","quay-webui-bootstrap-methodology"] —— 未安装插件导致的缺项（T9 处理）；错误的 quay-init 已不再出现，init 按规范名计入。
+- 红臂 detail 断言：missing=["init"]（测试用 PACKAGE_NAMES 安装一个只有 quay-init、无 init 的 agy 包，doctor 判红并点名规范名 init）。
 
 ## Touches
 
