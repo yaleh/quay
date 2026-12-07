@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines
 title: "architecture-analysis: plugin/scripts/driver-runtime.ts is 5262 lines /
   213 exports / 39 self-labelled concern banners with fanIn=517 (2nd highest in
   the flat plugin/scripts scope "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
