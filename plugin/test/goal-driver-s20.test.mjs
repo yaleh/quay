@@ -158,6 +158,9 @@ test("AC 正臂+工时界 — 派生看门狗让合法慢轮跑完（3 轮 verif
       assert.equal(typeof p.name, "string");
       assert.equal(typeof p.durationMs, "number", `阶段 ${p.name} 的 durationMs 必须是数值`);
       assert.ok(Number.isFinite(p.durationMs) && p.durationMs >= 0, `阶段 ${p.name} 的 durationMs 必须有限且非负`);
+      // 名表是**单一真相源**：轮记录里出现的每个阶段名都必须在 `GOAL_PHASE_NAMES` 里 —— 新增一个
+      // `clock.add(...)` 却忘了登记名字，这条会立刻红（⛔ 不许出现「表外的阶段」）。
+      assert.ok(GOAL_PHASE_NAMES.includes(p.name), `阶段 '${p.name}' 必须登记在 GOAL_PHASE_NAMES 里`);
     }
     const names = new Set(phases.map((p) => p.name));
     for (const required of ["criteria", "sufficiency", "standingRecheck", "ciRuns"]) {

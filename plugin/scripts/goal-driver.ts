@@ -4394,7 +4394,9 @@ export const GOAL_PHASE_NAMES = [
   "ciRuns",            // ⑨ CI run 载体采集
   "storeList",         // pass 1 / pass 2 的 goal list
   "taskFacts",         // tasks/*.md 读取
+  "filing",            // 立案台账核对
   "criterionWorktrees",// 判据 worktree 建/刷/删
+  "flips",             // writeGoalStatus（I2 达成翻转 / ⑧ 激活）
   "frozenSweep",       // pass 1c 冻结域轮转
   "requests",          // pass 1d 请求队列消费
   "staleness",         // I3/I4
