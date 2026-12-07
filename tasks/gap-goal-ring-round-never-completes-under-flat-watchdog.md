@@ -43,7 +43,7 @@ goal_ac: AC-950
 - [x] 阶段计时读数（可查）：完成一轮后该轮 `goal-ring.value.phases` 是数组、每项有 `name` 与数值 `durationMs`，至少覆盖 pass-1 criteria / sufficiency / standingRecheck / ciRuns 四段；取不到时**不得**落成空数组冒充「零耗时」（独立取值：缺失或 `evaluated:false` + cause）。
 - [x] 轮工时界（fixture 实测）：临时 workspace 连跑 3 轮，任意相邻两条 `verified` 轮的 `ts` 间隔 ≤ 该 workspace 载体按 AC-950 同一算式得到的 `p50 + activeAcs×120s`，并把 round/ts/间隔/bound 打印出来。
 - [x] `scripts/test.sh --for-task gap-goal-ring-round-never-completes-under-flat-watchdog` exit 0（typecheck + scoped 静态检查 + 相关测试）。
-- [ ] 主检出上 AC-950 判据原样执行 exit 0，输出 `{"round":N,"ringState":"verified","goalNext":"evaluated","ageSecs":…,"boundSecs":…}`——只有合入 develop、driver 用新代码跑出至少一条 completed 轮之后才取得到（待外部）。
+- [ ] 主检出上 AC-950 判据原样执行 exit 0，输出 `{"round":N,"ringState":"verified","goalNext":"evaluated","ageSecs":…,"boundSecs":…}`——只有合入 develop、driver 用新代码跑出至少一条 completed 轮之后才取得到（待外部）
 
 ## DoD
 
@@ -56,7 +56,7 @@ goal_ac: AC-950
 - 判据载体 = `plugin/test/goal-driver-s20.test.mjs`（goal-driver 测试家族的第 20 个分片；⛔ 不叫 `goal-driver.test.mjs`——那是该家族 monolithic base 路径，`test-framework-policy-check` 会把「复活单体路径」判红）。7/7 pass，~16s。
 - 正臂实跑读数：临时 workspace（1 条 active GOAL + 3 条 AC，criterion `sleep 0.5`、声明 `timeoutMs:1500` ⇒ 声明预算 4.5s > 注入缺省 2s）连跑 3 轮 ⇒ 三轮全 `goal-ring:verified`、全带 evaluated `goal-next`、`watchdogs[0]={routine:"goal-ring",bounded:true,source:"derived"}`；相邻 verified 轮间隔 4s ≤ 界 364s（p50=4s, activeAcs=3），读数逐行打印在测试输出里。
 - 负臂实跑读数：**同一 fixture** 只把派生函数换成 `() => 2000` ⇒ 该轮 `goal-ring.state="failed"` + `reason` 含 `timed out` + 记录级 `stopped_mid_round:true`、无 goal-next。
-- 负控制实跑读数：派生界 `1×200ms + fixdStageMs:0 = 200ms`（有限、非 0）⇒ 永不 settle 的例程在 200ms 被放弃、该轮不完成；变异臂把派生函数改成 `Infinity` ⇒ 300ms 内既无心跳也不退出（判据能取假）。
+- 负控制实跑读数：派生界 `1×200ms + fixedStageMs:0 = 200ms`（有限、非 0）⇒ 永不 settle 的例程在 200ms 被放弃、该轮不完成；变异臂把派生函数改成 `Infinity` ⇒ 300ms 内既无心跳也不退出（判据能取假）。
 - `grep -c "ROUTINE_WATCHDOG_MS_DEFAULT" plugin/scripts/goal-driver.ts` = 0；`goalLoopWatchdogOption` 返回 `function`；3→6 条 criteria 的派生值增量 = 3×2000ms。
 - 阶段计时：`value.phases` 数组含 `criteria/sufficiency/standingRecheck/ciRuns/...`，`criteria` 段实测 ≥ 3×0.5s；到不了计时点的轮落 `{evaluated:false,cause:"quay-cli-unresolvable"}`（⛔ 不是空数组）。
 - Plan 步 3 的收口：`ciRuns.logsFetched=19` 那一档的工时上界原来是 `maxLogRuns(25) × GH_CALL_TIMEOUT_MS(120s)` ≈ 50min；现给**每段采集**一个 `GH_CALL_TIMEOUT_MS` 的墙钟预算（跨段增量回填继续，用尽落 `log-budget-deadline:` + 一条 `log-budget-deadline-deferred:<n>` 汇总，⛔ 静默少拉）。**该段收口的真值只能由生产轮的 `value.phases.ciRuns` 证实**（待外部：需合入 develop 后由 driver 跑出至少一条 completed 轮）。
