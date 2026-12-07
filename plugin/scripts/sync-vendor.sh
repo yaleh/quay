@@ -283,18 +283,22 @@ fi
 
 # ---------------------------------------------------------------------------
 # 2. Execute skill (author skill retired — gap-retire-unused-quay-author-skill)
+#    The skill's shipped surface is its WHOLE directory: SKILL.md plus references/
+#    (progressive disclosure; gap-execute-skill-24kb-compression moved the
+#    iteration history into references/iteration-history.md). Mirroring only
+#    SKILL.md would silently drop the reference on the next sync, leaving the
+#    shipped skill pointing at a missing file.
 # ---------------------------------------------------------------------------
+EXECUTE_SKILL_SRC="${REPO_ROOT}/packages/quay-native/skills/execute"
+EXECUTE_SKILL_DST="${PLUGIN_DIR}/skills/execute"
 if $CHECK_MODE; then
-  echo "[sync-vendor --check] verifying execute skill ..."
-  for name in execute; do
-    cmp_or_report "skills/${name}" \
-      "${REPO_ROOT}/packages/quay-native/skills/${name}/SKILL.md" \
-      "${PLUGIN_DIR}/skills/${name}/SKILL.md"
-  done
+  echo "[sync-vendor --check] verifying execute skill (SKILL.md + references/) ..."
+  diff -r "${EXECUTE_SKILL_SRC}" "${EXECUTE_SKILL_DST}" \
+    || { echo "[sync-vendor --check] DRIFT: skills/execute differs from packages/quay-native/skills/execute" >&2; DRIFT=1; }
 else
-  echo "[sync-vendor] mirroring quay-native execute skill -> plugin/skills/execute ..."
-  mkdir -p "${PLUGIN_DIR}/skills/execute"
-  cp "${REPO_ROOT}/packages/quay-native/skills/execute/SKILL.md" "${PLUGIN_DIR}/skills/execute/SKILL.md"
+  echo "[sync-vendor] mirroring quay-native execute skill (SKILL.md + references/) -> plugin/skills/execute ..."
+  rm -rf "${EXECUTE_SKILL_DST}" && mkdir -p "${EXECUTE_SKILL_DST}"
+  cp -r "${EXECUTE_SKILL_SRC}/." "${EXECUTE_SKILL_DST}/"
 fi
 
 # ---------------------------------------------------------------------------
