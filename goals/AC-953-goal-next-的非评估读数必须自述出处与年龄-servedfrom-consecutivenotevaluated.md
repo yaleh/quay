@@ -2,7 +2,7 @@
 id: AC-953
 title: "`goal next` 的非评估读数必须自述出处与年龄（servedFrom +
   consecutiveNotEvaluated），使「本轮没算出来」不再与「几小时前就没算出来」同形"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-914
 criterion: "node -e 'const
@@ -38,4 +38,15 @@ origin: "This round's `criteria[AC-935].reason` is `round 5 carries goal-next as
   reading in this round's input yields the projection's age. The quantity exists
   at the source (`rec.ts` is in hand at the reader) but is dropped before it
   reaches the judgment — hard rule 4c."
+activatedAt: 2026-12-07T03:32:07.308Z
+statusLog:
+  - at: 2026-12-07T03:32:07.308Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-07T03:32:07.308Z
 ---

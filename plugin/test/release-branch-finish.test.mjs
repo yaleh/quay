@@ -45,7 +45,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -687,5 +687,234 @@ test("--trace-path answers 'where does the record land?' and writes nothing", ()
   } finally {
     if (wtl) cleanup(wtl.parent);
     cleanup(w.root);
+  }
+});
+
+// ── the THIRD licence: the orphan DIST-PUBLISH artifact (AC3 of
+//    gap-ac271-dist-publish-scratch-branch-outlives-its-build) ─────────────────────────────────
+//
+// `publish-dist-branch.sh` builds an ORPHAN commit and force-updates a free-named local branch,
+// then removes only its throwaway worktree. Its output is therefore never merged and never tagged,
+// so BOTH pre-existing licences are false by construction and the janitor (correctly) refused to
+// delete it — leaving AC-271 red for 1537 consecutive readings. This is the carrier's half: the
+// delete only happens when the branch really is that producer's artifact, proved by four
+// independent properties (root commit / publisher provenance / not pushed / artifact-shaped tree).
+// Every control below mutates ONE property, so a licence that is "any orphan" turns RED.
+
+const PUBLISHER_PROVENANCE = "Built by plugin/scripts/publish-dist-branch.sh (DIR-108/M172)";
+
+/**
+ * A release-named branch with EXACTLY the publisher's output shape: a root commit whose tree is
+ * the assembled plugin artifact (`.claude-plugin/plugin.json` at the root, ⛔ no `tasks/`) and
+ * whose message carries the publisher's provenance block. Mirrors the real assembly
+ * (`git checkout --orphan` → `git rm -rf .` → one commit).
+ */
+function makeOrphanArtifactBranch(root, branch, opts = {}) {
+  const withProvenance = opts.withProvenance !== false;
+  const withTasks = opts.withTasks === true;
+  const body = withProvenance
+    ? `dist-plugin: build from deadbeef\n\n${PUBLISHER_PROVENANCE} via\nplugin/scripts/sync-vendor.sh from packages/quay/{bin,src} at deadbeef.\n`
+    : "an orphan commit with no publisher provenance\n";
+  assert.equal(git(root, "checkout", "-q", "--orphan", branch).status, 0);
+  git(root, "rm", "-rf", "--quiet", "--ignore-unmatch", ".");
+  mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(root, ".claude-plugin", "plugin.json"), '{"name":"quay"}\n', "utf8");
+  mkdirSync(join(root, "vendor", "quay", "dist"), { recursive: true });
+  writeFileSync(join(root, "vendor", "quay", "dist", "quay.js"), "// bundle\n", "utf8");
+  if (withTasks) {
+    mkdirSync(join(root, "tasks"), { recursive: true });
+    writeFileSync(join(root, "tasks", "leak.md"), "leaked\n", "utf8");
+  }
+  assert.equal(git(root, "add", "-A").status, 0);
+  assert.equal(git(root, "commit", "-q", "-m", body).status, 0);
+  const tip = git(root, "rev-parse", "HEAD").stdout.trim();
+  assert.equal(git(root, "checkout", "-q", "develop").status, 0);
+  return tip;
+}
+
+function traceLines(root) {
+  const f = join(root, ".quay", "release-branch-finish.jsonl");
+  if (!existsSync(f)) return [];
+  return readFileSync(f, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+}
+
+test("AC3-finish: the publisher's orphan artifact is licensed and DELETED, with form=orphan-artifact", () => {
+  const { root } = makeRepo("orphan-artifact");
+  try {
+    const tip = makeOrphanArtifactBranch(root, "release/hotfix-artifact");
+    const r = run(["release/hotfix-artifact", "--root", root, "--no-remote"]);
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /license: orphan-artifact/);
+    assert.notEqual(
+      git(root, "rev-parse", "--verify", "--quiet", "refs/heads/release/hotfix-artifact").status,
+      0,
+      "the branch must be gone",
+    );
+    const line = traceLines(root).find((l) => l.branch === "release/hotfix-artifact");
+    assert.ok(line, "the delete must be recorded");
+    assert.equal(line.form, "orphan-artifact");
+    assert.equal(line.result, "deleted-local");
+    assert.equal(line.sha, tip);
+    assert.equal(line.exit, 0);
+    // the reading is unavoidable for a next reader: `--log` shows it.
+    const log = run(["--log", "--root", root]);
+    assert.equal(log.status, 0);
+    assert.match(log.stdout, /form=orphan-artifact/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC3-finish: an orphan WITHOUT the publisher provenance is REFUSED (the licence is not 'any orphan')", () => {
+  const { root } = makeRepo("orphan-noprov");
+  try {
+    makeOrphanArtifactBranch(root, "release/orphan-noprov", { withProvenance: false });
+    const r = run(["release/orphan-noprov", "--root", root, "--no-remote"]);
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /CAUSE=release-branch-not-merged/);
+    assert.equal(git(root, "rev-parse", "--verify", "--quiet", "refs/heads/release/orphan-noprov").status, 0);
+    assert.equal(traceLines(root).find((l) => l.branch === "release/orphan-noprov")?.result, "refused-no-license");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC3-finish: a branch with HISTORY is refused even when its message carries the provenance line", () => {
+  const { root } = makeRepo("has-parent");
+  try {
+    assert.equal(git(root, "checkout", "-q", "-b", "release/has-parent", "develop").status, 0);
+    writeFileSync(join(root, "work.txt"), "real work\n", "utf8");
+    assert.equal(git(root, "add", "-A").status, 0);
+    assert.equal(
+      git(root, "commit", "-q", "-m", `carrying the line but not the artifact\n\n${PUBLISHER_PROVENANCE}`).status,
+      0,
+    );
+    assert.equal(git(root, "checkout", "-q", "develop").status, 0);
+    const r = run(["release/has-parent", "--root", root, "--no-remote"]);
+    assert.equal(r.status, 3, "a parent means the commit is not an orphan artifact");
+    assert.equal(git(root, "rev-parse", "--verify", "--quiet", "refs/heads/release/has-parent").status, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC3-finish: an artifact-shaped orphan that is on a REMOTE is refused (someone else has it)", () => {
+  const { root } = makeRepo("on-remote");
+  const remote = mkdtempSync(join(tmpdir(), "release-branch-finish-remote-"));
+  try {
+    assert.equal(git(remote, "init", "-q", "--bare").status, 0);
+    makeOrphanArtifactBranch(root, "release/hotfix-artifact");
+    assert.equal(git(root, "remote", "add", "origin", remote).status, 0);
+    assert.equal(git(root, "push", "-q", "origin", "release/hotfix-artifact").status, 0);
+    assert.notEqual(
+      git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/").stdout.trim(),
+      "",
+      "fixture must really expose the branch as a remote-tracking ref",
+    );
+    const r = run(["release/hotfix-artifact", "--root", root, "--no-remote"]);
+    assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`);
+    assert.equal(git(root, "rev-parse", "--verify", "--quiet", "refs/heads/release/hotfix-artifact").status, 0);
+  } finally {
+    cleanup(root);
+    cleanup(remote);
+  }
+});
+
+test("AC3-finish: an orphan artifact whose tree still carries tasks/ is refused (not the shipped shape)", () => {
+  const { root } = makeRepo("tasks-present");
+  try {
+    makeOrphanArtifactBranch(root, "release/orphan-tasks", { withTasks: true });
+    const r = run(["release/orphan-tasks", "--root", root, "--no-remote"]);
+    assert.equal(r.status, 3);
+    assert.equal(git(root, "rev-parse", "--verify", "--quiet", "refs/heads/release/orphan-tasks").status, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC3-finish: an unreadable remote ref table is an INSTRUMENT failure (exit 2), never 'refused'", () => {
+  const { root } = makeRepo("remote-unreadable");
+  try {
+    makeOrphanArtifactBranch(root, "release/hotfix-artifact");
+    // Break only the remote-ref read: a `for-each-ref` that fails when `refs/remotes/` is asked for.
+    const shimDir = mkdtempSync(join(tmpdir(), "release-branch-finish-shim-"));
+    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(
+      join(shimDir, "git"),
+      `#!/bin/sh\nfor a in "$@"; do if [ "$a" = "refs/remotes/" ]; then echo "shim: no ref table" >&2; exit 128; fi; done\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const r = run(["release/hotfix-artifact", "--root", root, "--no-remote"], {
+      env: { ...process.env, PATH: `${shimDir}:${process.env.PATH}` },
+    });
+    assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stderr, /CAUSE=release-branch-publish-artifact-unreadable/);
+    assert.equal(
+      git(root, "rev-parse", "--verify", "--quiet", "refs/heads/release/hotfix-artifact").status,
+      0,
+      "an instrument failure must not delete",
+    );
+    assert.equal(
+      traceLines(root).find((l) => l.branch === "release/hotfix-artifact")?.result,
+      "refused-publish-artifact-unreadable",
+      "the instrument failure must leave its own trace value, not the no-license one",
+    );
+    cleanup(shimDir);
+  } finally {
+    cleanup(root);
+  }
+});
+
+// ── the PREVENTION arm's command face (`--assert-scratch-name`, AC2) ───────────────────────────
+
+test("AC2-finish: --assert-scratch-name refuses release-shaped names and admits the cut's scratch form", () => {
+  const { root } = makeRepo("scratch-name");
+  try {
+    mkdirSync(join(root, ".quay"), { recursive: true });
+    writeFileSync(
+      join(root, ".quay", "config.yml"),
+      "release:\n  line: master\n  baseline: develop\n  globs: [\"release/*\", \"release-*\"]\n  tag_prefix: \"v\"\n  advance: ci\n",
+      "utf8",
+    );
+    for (const refused of ["release/hotfix-probe", "release-hotfix-probe"]) {
+      const r = run(["--assert-scratch-name", refused, "--root", root]);
+      assert.equal(r.status, 2, `${refused} must be refused:\n${r.stdout}\n${r.stderr}`);
+      assert.match(r.stderr, /CAUSE=publish-dist-branch-release-namespace-refused/);
+      assert.match(r.stderr, new RegExp(refused.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    }
+    // The ONE legal release-shaped scratch form the cut's own preflight uses (`release-cut.mjs`).
+    const accepted = [
+      `release/cut-preflight-artifact-${process.pid}`,
+      "dist-plugin",
+      "scratch-dist-plugin",
+    ];
+    for (const name of accepted) {
+      const r = run(["--assert-scratch-name", name, "--root", root]);
+      assert.equal(r.status, 0, `${name} must be admitted:\n${r.stdout}\n${r.stderr}`);
+      assert.equal(`${r.stdout}${r.stderr}`.trim(), "", "the accepted reading prints nothing (a guard, not a report)");
+    }
+    // A near-miss of the legal form is NOT admitted: the suffix must be a pid, not a word.
+    for (const nearMiss of ["release/cut-preflight-artifact-probe", "release/cut-preflight-artifact-1x2"]) {
+      assert.equal(run(["--assert-scratch-name", nearMiss, "--root", root]).status, 2, `${nearMiss} must be refused`);
+    }
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC2-finish: --assert-scratch-name falls back to the default model and never guesses when unreadable", () => {
+  // (1) no `.quay/config.yml` at all ⇒ the historical default model (release/*, release-*).
+  const { root } = makeRepo("scratch-default");
+  try {
+    assert.equal(run(["--assert-scratch-name", "release/hotfix-probe", "--root", root]).status, 2);
+    assert.equal(run(["--assert-scratch-name", "dist-plugin", "--root", root]).status, 0);
+    // (2) a PRESENT but unusable `release:` section ⇒ refuse, never "you declared nothing".
+    mkdirSync(join(root, ".quay"), { recursive: true });
+    writeFileSync(join(root, ".quay", "config.yml"), "release:\n  line: master\n", "utf8");
+    const r = run(["--assert-scratch-name", "dist-plugin", "--root", root]);
+    assert.equal(r.status, 2, `an unreadable declaration must refuse even a benign name:\n${r.stdout}\n${r.stderr}`);
+    assert.match(r.stderr, /CAUSE=release-model-unreadable/);
+  } finally {
+    cleanup(root);
   }
 });
