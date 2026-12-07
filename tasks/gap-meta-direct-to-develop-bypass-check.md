@@ -2,7 +2,7 @@
 id: gap-meta-direct-to-develop-bypass-check
 title: direct-to-develop-bypass-check must return a definitive verdict instead
   of exit 3 (NOT-EVALUATED) on the production scan
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

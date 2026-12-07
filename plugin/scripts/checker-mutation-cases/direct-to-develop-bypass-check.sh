@@ -242,5 +242,116 @@ if [ "${localmerge_pubrec}" != "false" ]; then
   exit 1
 fi
 
-echo "direct-to-develop-bypass-check mutation case: PASS (code-surface direct commit caught; design-internal restored; refMove landing GREEN; unknown action form NOT-EVALUATED with the form named; reserved quay-ref-landing prefix CLASSIFIED with an independent count; empty-action merge of a PUBLISHED line CLASSIFIED as publishedReconcile with an independent count; a LOCAL merge under an empty action stays NOT-EVALUATED)" >&2
+# ── ⑦ merge 落地的第二父线（全 DAG 括注）⇒ 必须 GREEN，⛔ 不是 NOT-EVALUATED ─────────────────────
+# 第七次变假（tasks/gap-meta-direct-to-develop-bypass-check）：生产读数
+# inertCheckers.names=["direct-to-develop-bypass-check"]——判据在自己的输入上 exit 3，整轮未评估。根因不是
+# action 词汇表（第三/四/五次都修的那一层），而是**括注的引入集算法**：`rev-list --first-parent P..T` 对
+# merge tip 只走**首父链**，把经**第二父线**并入的提交整类漏掉；当这些提交后来落在窗内 spine 上（生产：
+# `Merge branch 'author' into develop` 合并 author 线，随后 `Merge branch 'develop' into author` 把
+# spine 重新根到 author 线）⇒ 它们无括注可落 ⇒ unclassifiable ⇒ NOT-EVALUATED（硬规则 3b 的 fail-closed
+# 位置错了：这里不是「读不懂」，而是读法漏了一整类）。本臂逐字复刻该拓扑；修法 = 引入集改全 DAG。
+# 变异钉：把引入集退回 `--first-parent` ⇒ 本臂立刻 exit 3 ⇒ 本 case 报红。
+repo7="${workdir}/repo-merge-landing"
+rm -rf "${repo7}"
+mkdir -p "${repo7}"
+git7() { command git -C "${repo7}" "$@"; }
+git7 init -q
+git7 config user.name "mutation-test"
+git7 config user.email "mt@example.com"
+git7 branch -M develop
+printf '.quay/\n' > "${repo7}/.gitignore"
+git7 add -A
+GIT_AUTHOR_DATE="2026-08-10T00:00:00Z" GIT_COMMITTER_DATE="2026-08-10T00:00:00Z" \
+  git7 commit -q -m "chore: gitignore"
+base7="$(git7 rev-parse HEAD)"
+# lineA（从 base 起）：a1 → a2 —— 之后经 merge 的**第二父线**进入 develop。
+git7 checkout -q -b lineA "${base7}"
+mkdir -p "${repo7}/tasks"
+for n in a1 a2; do
+  printf '%s\n' "${n}" > "${repo7}/tasks/${n}.md"
+  git7 add -A
+  GIT_AUTHOR_DATE="2026-08-11T00:00:00Z" GIT_COMMITTER_DATE="2026-08-11T00:00:00Z" \
+    git7 commit -q -m "tasks: ${n}"
+done
+a1="$(git7 rev-parse HEAD~1)"
+a2="$(git7 rev-parse HEAD)"
+# develop：设计内直投 d1（= 括注 [M,d1] 的 P）。
+git7 checkout -q develop
+mkdir -p "${repo7}/tasks"
+printf 'd1\n' > "${repo7}/tasks/d1.md"
+git7 add -A
+GIT_AUTHOR_DATE="2026-08-12T00:00:00Z" GIT_COMMITTER_DATE="2026-08-12T00:00:00Z" \
+  git7 commit -q -m "tasks: d1"
+d1="$(git7 rev-parse HEAD)"
+# M = merge(first=d1, second=a2)：生产形态 `Merge branch 'author' into develop`，用 refMove 落地。
+git7 checkout -q -b mergeM develop
+GIT_AUTHOR_DATE="2026-08-13T00:00:00Z" GIT_COMMITTER_DATE="2026-08-13T00:00:00Z" \
+  git7 merge -q --no-ff -m "Merge branch 'author' into develop" "${a2}" || {
+  echo "FIXTURE: merge M should succeed" >&2; exit 4; }
+m="$(git7 rev-parse HEAD)"
+git7 checkout -q --detach
+git7 branch -f develop "${m}"
+# lineC（从 a2 起）：c1 → c2。
+git7 checkout -q -b lineC "${a2}"
+for n in c1 c2; do
+  printf '%s\n' "${n}" > "${repo7}/tasks/${n}.md"
+  git7 add -A
+  GIT_AUTHOR_DATE="2026-08-14T00:00:00Z" GIT_COMMITTER_DATE="2026-08-14T00:00:00Z" \
+    git7 commit -q -m "tasks: ${n}"
+done
+# N = merge(first=c2, second=M)：生产形态 `Merge branch 'develop' into author`（spine 重新根到 author 线）。
+git7 checkout -q -b mergeN lineC
+GIT_AUTHOR_DATE="2026-08-15T00:00:00Z" GIT_COMMITTER_DATE="2026-08-15T00:00:00Z" \
+  git7 merge -q --no-ff -m "Merge branch 'develop' into author" "${m}" || {
+  echo "FIXTURE: merge N should succeed" >&2; exit 4; }
+n="$(git7 rev-parse HEAD)"
+git7 checkout -q --detach
+git7 branch -f develop "${n}"
+# 夹具前提（⛔ 不成立则本臂空转）：a1/a2 在窗内 spine 上；首父读法 d1..M 漏掉它们；全 DAG d1..M 读到它们。
+spine7="$(git7 rev-list --first-parent "${base7}..develop")"
+case "${spine7}" in
+  *"${a1}"*) : ;;
+  *) echo "FIXTURE: a1 must be on the window first-parent spine" >&2; exit 4 ;;
+esac
+fp7="$(git7 rev-list --first-parent "${d1}..${m}")"
+case "${fp7}" in
+  *"${a1}"*|*"${a2}"*) echo "FIXTURE: first-parent intro d1..M must NOT contain a1/a2 (else this arm verifies nothing)" >&2; exit 4 ;;
+esac
+full7="$(git7 rev-list "${d1}..${m}")"
+case "${full7}" in
+  *"${a1}"*) : ;;
+  *) echo "FIXTURE: full-DAG intro d1..M must contain a1 (second-parent line)" >&2; exit 4 ;;
+esac
+checker7_json() {
+  node --no-warnings --experimental-strip-types "${checker_dir}/direct-to-develop-bypass-check.ts" \
+    --root "${repo7}" --baseline "${base7}" --json 2>/dev/null
+}
+checker7_rc() {
+  if node --no-warnings --experimental-strip-types "${checker_dir}/direct-to-develop-bypass-check.ts" \
+      --root "${repo7}" --baseline "${base7}" >/dev/null 2>&1; then echo 0; else echo $?; fi
+}
+rc7="$(checker7_rc)"
+if [ "${rc7}" -ne 0 ]; then
+  echo "merge-landing second-parent line judged NOT GREEN (exit ${rc7}): a commit merged in via a merge tip's SECOND parent and later part of the window spine must be classified fan-in delivered — the first-parent intro walk drops it into unclassifiable ⇒ NOT-EVALUATED (exit 3) ⇒ the checker is inert on the production scan (directSet priority keeps true direct commits RED)" >&2
+  exit 1
+fi
+unclass7="$(checker7_json | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{const o=JSON.parse(s);process.stdout.write(String(o.unclassifiableCommits??""))}catch{process.stdout.write("")}})')"
+if [ "${unclass7}" != "0" ]; then
+  echo "unclassifiableCommits must be 0 on the merge-landing fixture (got '${unclass7}') — the second-parent line must be COVERED, not silently tolerated" >&2
+  exit 1
+fi
+# 负控制：同一仓库再直投一条 code-surface ⇒ 仍 RED（全 DAG 覆盖不得洗白真直投——directSet 优先）。
+git7 checkout -q develop
+mkdir -p "${repo7}/plugin/test"
+printf 'export const d = 1;\n' > "${repo7}/plugin/test/direct.test.mjs"
+git7 add -A
+GIT_AUTHOR_DATE="2026-08-16T00:00:00Z" GIT_COMMITTER_DATE="2026-08-16T00:00:00Z" \
+  git7 commit -q -m "test: direct code-surface commit"
+rc7red="$(checker7_rc)"
+if [ "${rc7red}" -ne 1 ]; then
+  echo "a real direct code-surface commit must stay RED (exit 1) on the merge-landing fixture, got exit ${rc7red} — full-DAG bracket coverage must not wash a direct commit" >&2
+  exit 1
+fi
+
+echo "direct-to-develop-bypass-check mutation case: PASS (code-surface direct commit caught; design-internal restored; refMove landing GREEN; unknown action form NOT-EVALUATED with the form named; reserved quay-ref-landing prefix CLASSIFIED with an independent count; empty-action merge of a PUBLISHED line CLASSIFIED as publishedReconcile with an independent count; a LOCAL merge under an empty action stays NOT-EVALUATED; a merge tip's SECOND-parent line is CLASSIFIED fan-in delivered (full-DAG bracket), while a direct code-surface commit on the same repo stays RED)" >&2
 exit 0
