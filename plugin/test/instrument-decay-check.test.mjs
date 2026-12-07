@@ -34,6 +34,7 @@ import {
   landingStepConditionCmd,
   RERUN_UNREACHABLE_CONDITION_CMD,
   SUITE_RERUN_GREEN_CONDITION_CMD,
+  CATCH_UP_DEVELOP_CONDITION_CMD,
 } from "../scripts/instrument-decay-check.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -43,6 +44,10 @@ const _tmpDirs = [];
 function tmpDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   _tmpDirs.push(dir);
+  // 生产描述符的条件命令以 cwd = --root 运行，其中一条（catch-up-develop）读【活的 git ref 存在性】。
+  // 每个 fixture 都是一个合法 workspace-root 形状的目录：初始化成空仓库，使 `git branch --list 'goal/*'`
+  // 真的能执行并返回「0 个 goal 分支」，而不是把「不是仓库」误读成裁定失效（硬规则 3b：读不懂 ≠ 合格）。
+  spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
   return dir;
 }
 after(() => {
@@ -663,11 +668,14 @@ test("裁定 — conditional-on-input：条件命令 exit 0 ⇒ explained-absent
 // 「声明的可执行条件读数」真的能跑、且方向正确——不是把散文抄进 reason 就算数。
 
 const RARE_BY_DESIGN_GROUPS = [
-  "verification-round-record", "catch-up-develop",
+  "verification-round-record",
   "suite-recovery-certified", "suite-recovery-new-regression",
 ];
 const EXPLAINED_ABSENT_GROUPS = [
   "suite-rerun-green", "suite-skip", "suite-recovery", "suite-recovery-blocked",
+  // catch-up-develop 自 gap-cross-project-dogfood-quay-self-usage-c1-naaczr 起不再用 rare-by-design
+  // 的散文裁定：它的输入（goal/<GOAL> ref 存在性）有活的直接量可读 ⇒ 条件式。
+  "catch-up-develop",
 ];
 const ADJUDICATED_GROUPS = [...RARE_BY_DESIGN_GROUPS, ...EXPLAINED_ABSENT_GROUPS];
 // ⛔ 不是「那一个基线红文件」：suite-rerun-green 的条件是**触发式**的，点名哪个文件与裁定无关。
@@ -714,7 +722,7 @@ function manifestSpecWithGroupOverride(group, patch) {
   };
 }
 
-test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（4 rare-by-design + 4 explained-absent），0 腐烂", () => {
+test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（3 rare-by-design + 5 explained-absent），0 腐烂", () => {
   const dir = tmpDir("idc-manifest-adj-");
   writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
   const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
@@ -735,6 +743,67 @@ test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（4 rare-by-d
   //    生产的条件命令不得含任何具体文件名——把实例钉进条件，会让裁定随「当前哪个文件红」翻转（硬规则 3b）。
   assert.doesNotMatch(res.adjudicated.find((a) => a.group === "suite-rerun-green").condition.cmd, /\.test\.mjs/);
   assert.doesNotMatch(res.adjudicated.find((a) => a.group === "suite-rerun-green").condition.cmd, /task-granularity-advice\.test\.mjs/);
+});
+
+// ── catch-up-develop 裁定改为条件式（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）─────────────
+// 旧裁定是 rare-by-design + 一句冻结读数（「最后一次 goal 落地 … 之后 goal-merge 执行 0 次」）。该读数
+// 有两处坏：① 量的选择错——`kind:"goal-merge"` 是 goal→develop 并入，**不是**本步（任务落回 goal 分支）
+// 的输入；② 冻结的文字随载体增长变成假证据（同一载体已有 845 条 goal-merge、末条 2026-10-30，而 reason
+// 仍说 0 次）。现在缺席由【活的 goal/* ref 存在性】证明。下面四条钉住修法，而不只是钉住这次的数据：
+//   ① reason 不再携带冻结计数（生产者的话里不得出现那类读数）；
+//   ② 正控制：无 goal 分支 + 窗口内仍在落地 ⇒ 条件 exit 0 ⇒ explained-absent；
+//   ③ 负控制：出现任一 goal/* ref ⇒ 条件 exit 1（输入可能出现，缺席不再有解释）；
+//   ④ 负控制：窗口内零次落地尝试（loop 死）⇒ exit 1（空转真值不是测量，硬规则 4）。
+
+test("catch-up-develop — reason 不再携带冻结计数（claim 的回归口径）", () => {
+  const decl = MANIFEST[0].adjudicated.find((a) => a.group === "catch-up-develop");
+  assert.ok(decl, "the group must stay adjudicated (its absence is genuinely by design while no goal branch exists)");
+  assert.equal(decl.kind, "conditional-on-input", "a frozen prose reading must be replaced by an executable condition");
+  assert.doesNotMatch(decl.reason, /goal-merge 执行 0 次|执行 0 次/, "the frozen 'executed 0 times' reading is the defect itself");
+  assert.doesNotMatch(decl.reason, /845|goal-merge 记录/, "numbers belong to the task's Evidence, not to the standing detector");
+  // 条件读的是【本步自己的输入】而不是 goal-merge 条数：ref 存在性 + 窗口内仍在落地。
+  assert.match(decl.conditionCmd, /goal\/\*/, "the condition must read the live goal/* ref set");
+  assert.match(decl.conditionCmd, /merge-develop/, "the condition must require the loop to still be landing (no air-spinning truth)");
+  assert.equal(decl.conditionCmd, CATCH_UP_DEVELOP_CONDITION_CMD);
+});
+
+test("catch-up-develop — 条件正控制：零个 goal/* ref 且窗口内仍在落地 ⇒ exit 0", () => {
+  const dir = tmpDir("idc-catchup-hold-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  assert.deepEqual(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir), { status: 0, stderr: "" });
+
+  // 同一条条件在描述符层面真的把它送进 adjudicated[]（不是只跑通过一条 shell 命令）。
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const a = res.adjudicated.find((x) => x.group === "catch-up-develop");
+  assert.ok(a, "catch-up-develop must be adjudicated while the input is structurally unreachable");
+  assert.equal(a.state, "explained-absent");
+  assert.equal(a.condition.exitCode, 0);
+});
+
+test("catch-up-develop — 条件负控制：出现任一 goal/* ref ⇒ exit 1，分组回到 decayed[]", () => {
+  const dir = tmpDir("idc-catchup-goalbranch-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  // 造一条活的 goal/<GOAL> ref（空提交即可：分支存在性正是 resolveTaskMergeTargetDetail 的最后一环）。
+  const c = spawnSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "seed"], { cwd: dir, encoding: "utf8" });
+  assert.equal(c.status, 0, `seed commit must succeed: ${c.stderr}`);
+  const b = spawnSync("git", ["branch", "goal/GOAL-999"], { cwd: dir, encoding: "utf8" });
+  assert.equal(b.status, 0, `branch creation must succeed: ${b.stderr}`);
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status, 1, "a live goal branch means the input can exist ⇒ no exemption");
+
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const stopped = res.decayed.filter((d) => d.kind === "rate-stopped").map((d) => d.group);
+  assert.deepEqual(stopped, ["catch-up-develop"], "the absence is no longer explained once a goal branch exists");
+  assert.match(res.decayed.find((d) => d.group === "catch-up-develop").detail, /condition command did not hold \(exit 1\)/);
+});
+
+test("catch-up-develop — 条件负控制：窗口内零次落地尝试（loop 死）⇒ exit 1", () => {
+  const dir = tmpDir("idc-catchup-deadloop-");
+  // 载体在本组末次写入之后只剩一个伴生步骤（没有 merge-develop）⇒ 窗口里没有任何落地尝试。
+  writeCarrier(dir, "fan-in-step-trace.jsonl", [
+    stepRec("catch-up-develop", OLD),
+    stepRec("typecheck", RECENT),
+  ]);
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status, 1, "an air-spinning window is not a measurement");
 });
 
 test("生产 MANIFEST 负控制 ① — 把 suite-skip 的 reviewAfter 改到过去 ⇒ 它回到 decayed[]，detail 点名过期", () => {
@@ -1182,30 +1251,44 @@ test("CLI --json — 裁定在机器面上：decayedCount 不含它们，adjudic
 // 本用例会红——这正是「钉夹具」与「关掉过期」的分界。
 //
 // 关于「永久过去的 reviewAfter」：CLI 的表层只有 --root/--stale-seconds/--carrier/--now/--no-block/--json，
-// 没有描述符注入入口，而生产 MANIFEST 的 reviewAfter 是插件常量（本任务不改生产代码）⇒ 夹具只能用
-// 生产声明的那个日期。它自 2026-11-22 起对任何后续墙钟都是过去时刻（恒定日期 ⇒ 永久过去），
-// 因此下面的前提断言把这条依赖**显式化**：旧时钟上该断言红，而不是让负臂静默变绿。
+// 没有描述符注入入口，而生产 MANIFEST 的 reviewAfter 是插件常量 ⇒ 夹具只能用生产声明的那些日期。
+// 裁定会被**重新审查**（例如 catch-up-develop 在 gap-cross-project-dogfood-quay-self-usage-c1-naaczr 里
+// 换成了未来的日期），所以本用例不硬编码任何一条日期，而是从生产声明里**算出**「判定时刻已过的组」，
+// 并显式要求两个臂都非空：过期臂证明过期真的生效，未过期臂证明检测器不是「一律判腐烂」。
 test("CLI 负控制 — 不给 --now：墙钟走过 reviewAfter ⇒ 裁定回到 decayed[]、exit 1（夹具钉死不等于关掉过期）", () => {
   const dir = tmpDir("idc-cli-wallclock-");
   writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
 
-  // 前提（直接量，不是硬编码）：本夹具用到的裁定日期来自生产描述符自己。
-  const reviewAfter = MANIFEST[0].adjudicated.find((a) => a.group === "suite-skip")?.reviewAfter;
-  assert.equal(typeof reviewAfter, "string", "the fixture relies on the production adjudication date");
+  // 前提（直接量，不是硬编码）：过期/未过期两组都从生产描述符自己的 reviewAfter 算出来。
+  // 只取本夹具真的置成 Shape B 的那批分组（manifestFixtureRows 只把 ADJUDICATED_GROUPS 写在 OLD；
+  // 其余裁定组在这个夹具里要么没有记录、要么按设计是新鲜的，不该混进这条断言）。
+  const fixtureDecls = MANIFEST[0].adjudicated.filter((a) => ADJUDICATED_GROUPS.includes(a.group));
+  assert.equal(fixtureDecls.length, ADJUDICATED_GROUPS.length, "every fixture group must have a production adjudication");
+  const expiredGroups = fixtureDecls
+    .filter((a) => Date.parse(a.reviewAfter) <= Date.now())
+    .map((a) => a.group)
+    .sort();
+  const liveGroups = fixtureDecls
+    .filter((a) => Date.parse(a.reviewAfter) > Date.now())
+    .map((a) => a.group)
+    .sort();
   assert.ok(
-    Date.now() > Date.parse(reviewAfter),
-    `wall-clock control needs the host clock past the production reviewAfter (${reviewAfter}); ` +
-      `on a clock before it this control cannot show expiry — fix the fixture, do not skip`,
+    expiredGroups.length > 0,
+    `wall-clock control needs ≥1 production reviewAfter in the past; on a clock before all of them this control cannot show expiry — fix the fixture, do not skip`,
+  );
+  assert.ok(
+    liveGroups.length > 0,
+    "the control needs ≥1 still-valid adjudication so the two arms differ by the clock alone, not by 'everything decays'",
   );
 
   const r = runCheckerUnpinned(dir, ["--json"]);
   assert.equal(r.status, 1, `an expired adjudication must exit 1 without --now: ${r.stdout} ${r.stderr}`);
   const out = JSON.parse(r.stdout);
   assert.ok(out.decayedCount > 0, "expired adjudications must surface as decay, not vanish");
-  assert.equal(out.adjudicatedCount, 0, "an expired adjudication must not stay in adjudicated[]");
+  assert.equal(out.adjudicatedCount, liveGroups.length, "only still-valid adjudications stay in adjudicated[]");
   const ft = out.carriers.find((c) => c.file === "fan-in-step-trace.jsonl");
   const expired = ft.decayed.filter((d) => d.kind === "rate-stopped");
-  assert.deepEqual(expired.map((d) => d.group).sort(), [...ADJUDICATED_GROUPS].sort(), "every expired adjudication returns to decayed[]");
+  assert.deepEqual(expired.map((d) => d.group).sort(), expiredGroups, "every expired adjudication returns to decayed[]");
   for (const d of expired) assert.match(d.detail ?? "", /expired at .* — re-review it/, `${d.group} must name the expiry, not a generic stop`);
 
   // 对照臂：同一份夹具钉死判定时刻（未过 reviewAfter）⇒ 0 腐烂。两者之差只能来自判定时刻。

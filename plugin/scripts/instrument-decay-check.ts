@@ -457,6 +457,40 @@ export function suiteRedGoesToRecoveryConditionCmd(group: string): string {
   );
 }
 
+/** catch-up-develop 的条件读数（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）。
+ *
+ *  写手 worker-fan-in.ts 只在 `mergeTarget !== "develop"`（任务落回 `goal/<GOAL>`）时进入这一步。
+ *  `mergeTarget` 是 goal 分支当且仅当 `resolveTaskMergeTargetDetail`（worker-driver.ts）的整条链成立，
+ *  其**最后一环是 `goal/<GOAL>` ref 的存在性**（`goalBranchRefExists`；缺它一律 fail-safe 落 develop）。
+ *  所以「零个 `goal/*` ref」⇒ 每条任务都解析为 develop ⇒ 本步结构上不可达——这是一个**活的直接量**
+ *  （git ref，不是谁自报的 flag，也不是载体里「本组多久没写」的二次包装）。
+ *
+ *  条件（三项同时成立才 exit 0 = 缺席已解释）：
+ *    ① 窗口 = 本组末次写入之后，窗口内 ≥1 条 `merge-develop`（loop 真在落地；⛔ 零尝试 = loop 死，
+ *       空转真值不是测量，硬规则 4）；
+ *    ② `git branch --list 'goal/*'` 成功执行（读不懂 ≠ 零个 goal 分支，硬规则 3b/6 ⇒ 执行失败 exit 1）；
+ *    ③ 本地 `goal/*` ref 恰好 0 个。出现任一 goal 分支 ⇒ 输入可能出现 ⇒ 本组若无新写入就不再有解释。
+ *
+ *  ⛔ 旧写法把「最后一次 goal 落地 … 之后 goal-merge 执行 0 次」冻结进 reason：该读数在写下时就已回答错了
+ *     问题（`kind:"goal-merge"` 是 goal→develop 并入，**不是**本步的输入——任务落回 goal 分支不写 goal-merge），
+ *     且写死之后随载体增长变成假证据（读数为 N 而载体实际记录数早已远超 N）。冻结读数归 task 的 Evidence，
+ *     不归常驻检测器：这里只放可重算的条件。
+ *  ⛔ 与检测器同口径排除 kind=goal-merge。 */
+export const CATCH_UP_DEVELOP_CONDITION_CMD =
+  `node -e 'const fs=require("fs"),cp=require("child_process");const R=[];` +
+  `for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\\n")){` +
+  `if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
+  `if(r.kind==="goal-merge")continue;R.push(r)}` +
+  `let last=null;` +
+  `for(const r of R)if(r.step==="catch-up-develop"&&r.ts&&(!last||r.ts>last))last=r.ts;` +
+  `if(!last)process.exit(1);` +
+  `const after=R.filter(r=>r.ts&&r.ts>last);` +
+  `if(!after.some(r=>r.step==="merge-develop"))process.exit(1);` +
+  `const b=cp.spawnSync("git",["branch","--list","goal/*"],{encoding:"utf8"});` +
+  `if(b.status!==0)process.exit(1);` +
+  `if(String(b.stdout||"").trim()!=="")process.exit(1);` +
+  `process.exit(0)'`;
+
 export const MANIFEST: CarrierSpec[] = [
   {
     file: "fan-in-step-trace.jsonl",
@@ -486,6 +520,9 @@ export const MANIFEST: CarrierSpec[] = [
     // 的条件与 reason 重写，来自 gap-instrument-decay-suite-red-blocks-landing-steps-unadjudicated——2026-11-04T16:06
     // 起 task-introduced 红（full-suite-runner-cgroup）把每一轮 fan-in 挡死在 suite 闸，五个落地步骤与 rerun
     // 的结构性触发没有再发生。
+    // catch-up-develop 由 rare-by-design 改为 conditional-on-input（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）：
+    // 旧 reason 冻结了一句会过期的读数（「goal-merge 执行 0 次」），且读的是与本步输入无关的量；现在改读
+    // 【活的 goal/* ref 存在性】——输入不可达由直接量证明，不再由散文断言。
     // ⚠️ reviewAfter 一律是**必须重看的日期**，不是「永久白名单」——过期即回到 decayed[]。
     // ⚠️ conditional-on-input 的条件命令读的都是【载体里的触发输入】，不是「本组多久没写」：
     //    「原因仍然缺席」与「写手还活着」是两个量，条件只对前者负责；写手腐烂由 Shape B 本身暴露。
@@ -501,11 +538,17 @@ export const MANIFEST: CarrierSpec[] = [
       },
       {
         group: "catch-up-develop",
-        kind: "rare-by-design",
+        kind: "conditional-on-input",
         reason:
-          "只有 fan-in 的 mergeTarget != develop（任务落回 goal 分支）才走 `if (mergeTarget !== \"develop\")` 这一步；" +
-          "最后一次 goal 落地 2026-10-10T19:27:53Z 之后 goal-merge 执行 0 次、当前不存在 goal/* 分支 ⇒ 输入不存在。",
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+          "写手 worker-fan-in.ts 只在 mergeTarget !== \"develop\"（任务落回 goal 分支）时进入；mergeTarget 是 " +
+          "goal/<GOAL> 当且仅当 resolveTaskMergeTargetDetail（worker-driver.ts）的整条链成立，最后一环是该 ref " +
+          "存在（缺它一律 fail-safe 落 develop）。条件命令读【活的 ref 存在性】：窗口内载体仍在落地 ∧ 本地 " +
+          "goal/* ref 数为 0 ⇒ 每条任务都解析为 develop ⇒ 本步结构上不可达；出现任一 goal/* ref ⇒ 条件失效、" +
+          "本组回到 decayed[]。⛔ 本裁定不携带任何冻结读数：旧文把一句「此后 goal-merge 一次也没执行」的计数 " +
+          "写进 reason，而那个量本来就不是本步的输入（goal-merge 是 goal→develop 并入，任务落回 goal 分支不写 " +
+          "它），冻结之后又随载体增长变成假证据（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）。",
+        conditionCmd: CATCH_UP_DEVELOP_CONDITION_CMD,
+        reviewAfter: "2027-01-08T00:00:00.000Z",
       },
       {
         group: "suite-rerun-green",
