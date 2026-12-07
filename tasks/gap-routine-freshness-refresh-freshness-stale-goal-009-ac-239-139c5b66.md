@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-139c5b66
 title: "freshness-refresh: margin/K = -0.315 <= 0.119: d=263 delivery-face
   commits against K=200, newest AC-239 record 2026-11-01T14:42:45Z (872.06h
   old), and the 2026-12-07T04:04:33Z upgr"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
