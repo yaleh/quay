@@ -28,7 +28,7 @@ import { readControlState, CONTROL_STATE_REL } from "../kernel/control-state.ts"
 // The bounded round-log tail reader. ⛔ ONE implementation (hard rule 5b): the goal-driver reads the
 // same file to build the projection's `history` input, so a second copy here would let the two
 // disagree about half-lines / caps while both "look right".
-import { readRoundLogTail } from "../core/goal-round-carrier.ts";
+import { readRoundLogTail, goalNextNotEvaluatedProvenance, type GoalNextNotEvaluatedProvenance } from "../core/goal-round-carrier.ts";
 import { loadConfig } from "../config.ts";
 import { resolveWorkspaceRootOrThrow } from "../gate/config/loader.ts";
 
@@ -303,9 +303,21 @@ const GOAL_ROUND_LOG_REL = path.join(".quay", "goal-round.jsonl");
  *  not in the tail we report NOT-EVALUATED (⛔ never "no next steps"), because we did not see it. */
 const GOAL_NEXT_TAIL_BYTES = 16 * 1024 * 1024;
 
+/** The provenance fields a NOT-EVALUATED carrier carries (task
+ *  gap-goal-next-not-evaluated-self-describing). `null` when NO record served the reading (no
+ *  carrier / unreadable / no `goal-next` fact in the tail): "not measured" is its own value, ⛔ never
+ *  a 0/now that would forge a reading (hard rule 3b). */
+type GoalNextNotEvaluatedProvenanceFields = {
+  servedFrom: GoalNextNotEvaluatedProvenance["servedFrom"] | null;
+  consecutiveNotEvaluated: number | null;
+};
+
 type GoalNextCarrier =
   | { state: "present"; rows: Record<string, unknown>[]; round: unknown; ts: unknown; runId: unknown }
-  | { state: "not-evaluated"; reason: string };
+  | ({
+      state: "not-evaluated";
+      reason: string;
+    } & GoalNextNotEvaluatedProvenanceFields);
 
 /** Read the tail of the round log as complete lines — MOVED to `core/goal-round-carrier.ts` (the
  *  goal-driver reads the same carrier for the projection's history input). ⛔ Not a local copy. */
@@ -409,6 +421,10 @@ function readGoalNextCarrier(root: string, roundLogOverride: string | null): Goa
       reason: code === "ENOENT"
         ? `no round carrier at ${file} — the goal-driver has not run here`
         : `round carrier is unreadable (${code}): ${file}`,
+      // ⛔ No record served this reading ⇒ the provenance is NULL, not a zero/now: there is nothing
+      // to be old, and printing "0h old" would claim a measurement that never happened (hard rule 3b).
+      servedFrom: null,
+      consecutiveNotEvaluated: null,
     };
   }
   for (let i = tail.lines.length - 1; i >= 0; i--) {
@@ -432,22 +448,55 @@ function readGoalNextCarrier(root: string, roundLogOverride: string | null): Goa
       // rides along. ⛔ Never instead of the code: the code is the stable, structured reading.
       const ringFailure = sameRoundRingFailure(facts);
       const carried = String(fact.reason ?? value?.cause ?? "no cause recorded");
+      // WHICH record answered, and for how long this has been the answer. ⛔ Same tail read, no second
+      // walker: the geometry already exists at `i`, it was just never carried to the read surface.
+      const provenance = goalNextNotEvaluatedProvenance(tail.lines, i);
       return {
         state: "not-evaluated",
         reason: `round ${String(rec.round ?? "?")} carries goal-next as not-evaluated: ${carried}${ringFailure === null ? "" : ` — ${ringFailure}`}`,
+        servedFrom: provenance?.servedFrom ?? null,
+        consecutiveNotEvaluated: provenance?.consecutiveNotEvaluated ?? null,
       };
     }
     const rows = value.rows as unknown[];
     for (const row of rows) {
       const problem = goalNextRowProblem(row);
-      if (problem !== null) return { state: "not-evaluated", reason: `round ${String(rec.round ?? "?")}: malformed goal-next row — ${problem}` };
+      if (problem !== null) {
+        // The served record DID claim to carry a projection; its provenance is still real (when this
+        // round ran), and the streak stops at it because it is not a MISSING projection — it is a
+        // malformed one. That distinction is the count's job to state, not to hide.
+        const provenance = goalNextNotEvaluatedProvenance(tail.lines, i);
+        return {
+          state: "not-evaluated",
+          reason: `round ${String(rec.round ?? "?")}: malformed goal-next row — ${problem}`,
+          servedFrom: provenance?.servedFrom ?? null,
+          consecutiveNotEvaluated: provenance?.consecutiveNotEvaluated ?? null,
+        };
+      }
     }
     return { state: "present", rows: rows as Record<string, unknown>[], round: rec.round, ts: rec.ts, runId: rec.run_id };
   }
   return {
     state: "not-evaluated",
     reason: `no goal-next fact in the last ${Math.min(tail.bytes, GOAL_NEXT_TAIL_BYTES)} bytes of ${file} — no round has produced the projection yet`,
+    servedFrom: null,
+    consecutiveNotEvaluated: null,
   };
+}
+
+/** The human-readable provenance suffix for a NOT-EVALUATED `goal next` (stderr). The age is stated
+ *  ONLY when the served record actually carried a parseable `ts` — otherwise the line says "unknown",
+ *  rather than printing a fabricated `0.0h old` (hard rule 3b). */
+function notEvaluatedProvenanceSuffix(
+  servedFrom: GoalNextNotEvaluatedProvenance["servedFrom"] | null,
+  consecutiveNotEvaluated: number | null,
+): string {
+  if (servedFrom === null) return "";
+  const round = String(servedFrom.round ?? "?");
+  const when = servedFrom.ts === null || servedFrom.ageMs === null
+    ? "at unknown time, age unknown"
+    : `at ${servedFrom.ts}, ${(servedFrom.ageMs / 3_600_000).toFixed(1)}h old`;
+  return ` (served from round ${round} ${when} — consecutive not-evaluated rounds: ${consecutiveNotEvaluated === null ? "unknown" : String(consecutiveNotEvaluated)})`;
 }
 
 // ── store-level verbs: gate / check / batch (+ the store-only flags of `write`) ────────────────────
@@ -749,8 +798,21 @@ export async function handleGoal({ sub, positional, flags, wantsJson, rest }: Cl
         typeof flags["round-log"] === "string" ? path.resolve(flags["round-log"]) : null,
       );
       if (carrier.state === "not-evaluated") {
-        if (wantsJson) printJson({ evaluated: false, cause: "no-projection", reason: carrier.reason });
-        console.error(`goal next NOT-EVALUATED: ${carrier.reason}`);
+        // SELF-DESCRIBING (task gap-goal-next-not-evaluated-self-describing): WHICH record answered
+        // and HOW LONG this has been the answer. ⛔ `evaluated`/`cause`/`reason` keep their exact
+        // semantics and values; `servedFrom`/`consecutiveNotEvaluated` are ADDED, and exit stays 3.
+        if (wantsJson) {
+          printJson({
+            evaluated: false,
+            cause: "no-projection",
+            reason: carrier.reason,
+            servedFrom: carrier.servedFrom,
+            consecutiveNotEvaluated: carrier.consecutiveNotEvaluated,
+          });
+        }
+        console.error(
+          `goal next NOT-EVALUATED: ${carrier.reason}${notEvaluatedProvenanceSuffix(carrier.servedFrom, carrier.consecutiveNotEvaluated)}`,
+        );
         process.exitCode = 3;
         return [null, null] as const;
       }
