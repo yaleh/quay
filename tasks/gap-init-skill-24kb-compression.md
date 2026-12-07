@@ -1,7 +1,7 @@
 ---
 id: gap-init-skill-24kb-compression
 title: init 技能压到 24KB 以下：安装/SPEC/fan-in 参考移入 references
-status: ready
+status: done
 labels:
   - gap
 parent: null
