@@ -42,19 +42,19 @@ agy 包携带 12 个可移植技能并通过 strict validate；安装器可在 r
 - tasks/gap-agy-package-portable-skills-and-install.md
 - plugin/agy/plugin.json
 - plugin/agy/mcp_config.json
-- plugin/agy/skills/quay-init
-- plugin/agy/skills/quay-file-task
-- plugin/agy/skills/quay-directive
+- plugin/agy/skills/quay-init (new)
+- plugin/agy/skills/quay-file-task (new)
+- plugin/agy/skills/quay-directive (new)
 - plugin/agy/skills/quay-task-operator
-- plugin/agy/skills/execute
-- plugin/agy/skills/loop-driver
-- plugin/agy/skills/drivers
-- plugin/agy/skills/quay-recover-dispatch
-- plugin/agy/skills/extension-point-refactor
-- plugin/agy/skills/quay-task-to-plan
-- plugin/agy/skills/quay-native-methodology
-- plugin/agy/skills/quay-webui-bootstrap-methodology
-- plugin/scripts/agy-plugin-install.sh
+- plugin/agy/skills/execute (new)
+- plugin/agy/skills/loop-driver (new)
+- plugin/agy/skills/drivers (new)
+- plugin/agy/skills/quay-recover-dispatch (new)
+- plugin/agy/skills/extension-point-refactor (new)
+- plugin/agy/skills/quay-task-to-plan (new)
+- plugin/agy/skills/quay-native-methodology (new)
+- plugin/agy/skills/quay-webui-bootstrap-methodology (new)
+- plugin/scripts/agy-plugin-install.sh (new)
 - plugin/scripts/agy-stage1-selfcheck.sh
 - plugin/scripts/agy-compat-probe.ts
 - plugin/scripts/publish-dist-branch.sh
