@@ -2,7 +2,7 @@
 id: gap-ac270-master-moved-to-untagged-workflow-commits
 title: master 值域不变式被 3 个未打 tag 的 workflow 直推提交打破（AC-270）：经全绿 Release tag
   前向恢复，并封闭「新增 dispatch workflow 文件」这条路径
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -55,7 +55,8 @@ $ git ls-remote --symref origin HEAD        → ref: refs/heads/master  HEAD
 
 ## Requested action
 
-1. **恢复取值域（⛔ 不改判据、⛔ 不扩允许取值、⛔ 不改写 master）**：让 master 前向移动到一个 tag，且该 tag 在载体里有 `conclusion=success` 的 Release run。关键约束：`release.yml` 的 `advance-master` 用**非 force** 的 `git push <tag>:master`，因此**当前 master tip `46a52d9d1` 必须成为该 tag 提交的祖先**，否则这次 push 会被默认拒绝（SPEC §6.1 不变式 2：「若 master 曾被直接提交过 ⇒ 这里会红，这正是期望行为」）。因此恢复动作必须先把 `origin/master` 的历史接进发布线（例如把 `origin/master` 合进 `develop`，或在 `release/vX.Y.Z` 上合入 `origin/master`——两处内容对两个 workflow 文件已逐字相同：`git rev-parse master:<f>` == `git rev-parse develop:<f>`，故这是历史合并、不是内容合并），再按 SPEC §4 / `plugin/scripts/release-cut.sh` 的既有流程切下一版（develop `VERSION` 已是 `0.32.0`，tag `v0.32.0` 不存在）、dispatch `release.yml`、轮询到终态；全绿后 `advance-master` 会 ff master，再 `git fetch origin master:master`。⛔ 任何 `git push --force` / `--force-with-lease` / `update-ref` 改写 `refs/heads/master` 的动作都超出本任务授权（SPEC §3.1 明文禁止 non-ff 更新 master）；若判定必须回退 master，按 needs-human 交人裁定。
+1. **恢复取值域（⛔ 不改判据、⛔ 不扩允许取值、⛔ 不改写 master）**：让 master 前向移动到一个 tag，且该 tag 在载体里有 `conclusion=success` 的 Release run。关键约束：`release.yml` 的 `advance-master` 用**非 force** 的 `git push <tag>:master`，因此**当前 master tip `50d8c96b6` 必须成为该 tag 提交的祖先**，否则这次 push 会被默认拒绝（SPEC §6.1 不变式 2：「若 master 曾被直接提交过 ⇒ 这里会红，这正是期望行为」）。因此恢复动作必须先把 `origin/master` 的历史接进发布线（例如把 `origin/master` 合进 `develop`，或在 `release/vX.Y.Z` 上合入 `origin/master`），再按 SPEC §4 / `plugin/scripts/release-cut.sh` 的既有流程切下一版（develop `VERSION` 已是 `0.32.0`，tag `v0.32.0` 不存在）、dispatch `release.yml`、轮询到终态；全绿后 `advance-master` 会 ff master，再 `git fetch origin master:master`。⛔ 任何 `git push --force` / `--force-with-lease` / `update-ref` 改写 `refs/heads/master` 的动作都超出本任务授权（SPEC §3.1 明文禁止 non-ff 更新 master）；若判定必须回退 master，按 needs-human 交人裁定。
+   ⚠️ **立案时写的「两处内容逐字相同 ⇒ 历史合并而非内容合并」已过期**（2026-12-07T05:00Z 实测，见下方 Blocker 的「切版前必须先解决的一件事」）：`driver-restart-integration.yml` 现在是 add/add 冲突，解析方向 = develop 侧。
    ⛔ **顺序约束**：新静态检查会新增一个 shipped `plugin/scripts/*.ts`，而 `release-cut.sh` 的 shipped-set 尺寸天花板读的是 **tag 树**（`plugin/shipped-set-baseline.json` 的 `shipped`）。先在当前 develop 上切版（此时新脚本尚未落地），再落新检查；否则切版 preflight 可能以 `CAUSE=release-cut-shipped-set-ceiling-exceeded` 拒绝。
    ⛔ **载体必须经采集器落痕**：Release run 到终态后用 `node --experimental-strip-types plugin/scripts/ci-runs-collect.ts --workflow release.yml --branch <tag>` 写入 `.quay/ci-runs.jsonl`（`branch` 必须逐字是 tag 名、`conclusion=success`）；⛔ 不手写 JSONL 行（`ci-runs-collect.ts` 是该载体的唯一写面）。
 2. **封闭产生回归的路径（根因面）**：新增静态检查 `plugin/scripts/workflow-dispatch-home-check.ts`，在 `<root>/.github/workflows/*.{yml,yaml}` 上按位置（解析 YAML 的 `on:` 键，⛔ 不按文本 grep）断言「声明 `workflow_dispatch` 的文件 ∈ 封闭集合 `{ci.yml, release.yml, publish-plugin-dist.yml, build-integration.yml, driver-restart-integration.yml}`」；集合外的文件必须 **exit 1 并点名该文件**，输出里指向正解（把 job 加进已在默认分支上的 workflow，用 `--ref <branch>` dispatch）。三态不得同形：目录不存在 / 任一文件解析失败 / YAML 实现不可用 ⇒ exit 3 NOT-EVALUATED，⛔ 不得返回 0。检查器形态参照 `plugin/scripts/workflow-runner-self-hosted-check.ts`（同样的 YAML 加载与三态词表）。
@@ -140,11 +141,87 @@ $ grep -n '46a52d9d' tasks/gap-default-suite-excludes-real-builds.md
 ⇒ 该任务已 done，且残留的 `origin/master` 行是**历史记述**（50d8c96b6 退役 build-integration.yml），
 不是一条要求保持 `46a52d9d1` 的未完成 AC。本任务无需改它。
 
+### 2026-12-07T00:45Z 续做轮 —— 合并 develop 后重验 AC4/AC5/AC6（逐字读数）
+
+本轮先把 develop（`d699c1414`）合入 worktree（`git merge --no-edit develop`；唯一冲突
+`plugin/shipped-set-baseline.json` 以「两侧 `_reanchorLog` 全保留 + 顶部 ceiling 取较高实测读数
+316/80171135/7861」语义 union 解决，见合并提交 `5f90c5d84`）。随后在合并后的树上重取：
+
+```text
+$ node --experimental-strip-types plugin/scripts/workflow-dispatch-home-check.ts --root .
+PASS: ok: 4 workflow file(s) read; `workflow_dispatch` — all declared in .github/workflows/ci.yml,
+      .github/workflows/driver-restart-integration.yml, .github/workflows/publish-plugin-dist.yml,
+      .github/workflows/release.yml
+exit=0
+（fixture 注入 new-gate.yml ⇒ CAUSE=dispatch-home-outside-set 点名 new-gate.yml exit=1；
+  移除 ⇒ PASS exit=0；root 无 .github/workflows/ ⇒ CAUSE=no-workflow-files exit=3）
+$ grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+1052:  # @static-object .github/workflows/ ...
+1053:  run_checker "workflow-dispatch-home-check" node ...
+$ bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+$ bash scripts/test.sh --for-task gap-ac270-master-moved-to-untagged-workflow-commits --allow-thin
+… ℹ pass 9 / ℹ fail 0 … SCOPED_EXIT=0
+（scoped static checks：violations: 0 unique across 0 task(s)）
+$ grep -n '46a52d9d' tasks/gap-default-suite-excludes-real-builds.md ; grep -m1 '^status:' tasks/gap-default-suite-excludes-real-builds.md
+（无命中）
+status: done
+```
+
+### 2026-12-07T05:00Z 续做轮 —— 上一轮的阻塞源已解除；剩下的动作在 worker 角色之外
+
+本轮再次把 develop（`eb09cb5ab`）合入 worktree（合并提交 `99e2d7f62`；唯一冲突是**任务文件本身**，
+按本分支更完整的版本解决——develop 侧是 2026-12-07T04:09Z promotion-driver 写回的旧 body）。
+合并后 `dist` 变旧 ⇒ 先按 `scripts/test.sh` 的 `PREBUILT_DIST_STALE` 指示重建
+（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`，两条 build 均记录
+`scopeMode=systemd-scope / memoryMaxBytes=4294967296 / oomKill=0`），再重取 AC4/AC5/AC6 与两个闸：
+
+```text
+(1) 真树  node ... workflow-dispatch-home-check.ts --root <worktree>
+    PASS: ok: 4 workflow file(s) read; … ci.yml, driver-restart-integration.yml,
+          publish-plugin-dist.yml, release.yml                                  exit=0
+(2) fixture 注入 new-gate.yml（on:\n  workflow_dispatch:）
+    CAUSE=dispatch-home-outside-set … : new-gate.yml. …                      exit=1
+(3) 移除 new-gate.yml
+    PASS: ok: 4 workflow file(s) read; …                                     exit=0
+(4) root 无 .github/workflows/
+    CAUSE=no-workflow-files — … (an empty population is not a pass)          exit=3
+(5) grep -n 'workflow-dispatch-home-check' plugin/scripts/runner-static-gate.ts
+    1052:  # @static-object .github/workflows/ ...
+    1053:  run_checker "workflow-dispatch-home-check" node --no-warnings --experimental-strip-types ...
+(6) bash plugin/scripts/capability-catalog.sh | grep '^summary:'
+    summary: 434 scripts | 434 declared | 0 unclassified | 427 ship
+(7) bash scripts/test.sh --for-task gap-ac270-master-moved-to-untagged-workflow-commits --allow-thin
+    … ✔ 9/9 (plugin/test/workflow-dispatch-home-check.test.mjs) …            SCOPED_EXIT=0
+(8) anti-drift-touches-check.ts --task <id> --worktree <wt> --merge-target develop
+    ANTI-DRIFT OK: 7 actual file(s), all within declared Touches (8 glob(s)) exit=0
+(9) grep -n 'origin/master' tasks/gap-default-suite-excludes-real-builds.md
+    51:- Master: `50d8c96b6` retired `.github/workflows/build-integration.yml` …
+    grep -n '46a52d9d' … → （无命中）；status: done
+```
+
+⇒ **AC4/AC5/AC6 在合并后的当前树上仍然是绿的**（本轮重取，不是沿用上一轮的读数）。
+
 ## Blocker (AC1 / AC2 / AC3 — 未满足，未勾选)
 
-**恢复取值域需要一次真实的、全绿的 Release run；Release 路径当前恒红，原因在本任务之外。**
+**PARKED**（2026-12-07T05:00Z worker 实跑后停放；上一轮 00:45Z 记的阻塞原因**已解除**，见下）：
+AC4/AC5/AC6 已达成并在合并 develop 后重取为绿；**AC1/AC2/AC3 需要一次真实的、全绿的 Release run**，
+而「切版 + 派发」这一步要求写 `develop`（把 `origin/master` 历史并入、`release-cut.sh` 的合回与
+下一版 bump）并推 tag / dispatch `release.yml`——本 worker 的操作契约是「除 driver 的收尾合并外
+不碰 develop」，⇒ 不自行切版、⛔ 不勾 AC1-3、⛔ 不改写 master。
 
-本轮逐字读数：
+**上一轮的阻塞源已解除（本轮实测）**：`gap-build-stage-memory-scope-contract` 在 develop 上已是
+`status: done`；develop CI 的 build 步在 run `47747816395` 已 `success`（同一 run 的 `Run tests`
+仍 `failure`，那是别的红，不属于本任务）。⇒ 本轮**不再是**「build 恒红」的阻塞。
+
+```text
+$ grep -m1 '^status:' tasks/gap-build-stage-memory-scope-contract.md
+status: done
+$ gh run view 47747816395 --json jobs --jq '.jobs[]|select(.name=="test")|.steps[]|select(.number==12)|"\(.number) \(.conclusion) \(.name)"'
+12 success Build the dist bundles (real build; the test entry only consumes them)
+```
+
+### 本轮 AC1/AC2/AC3 读数（逐字，主检出）
 
 ```text
 $ git ls-remote origin refs/heads/master
@@ -153,42 +230,57 @@ $ git rev-parse master
 50d8c96b65f50e5566e520d29bede737328aabb2
 $ git tag --points-at master
 （空）
-$ git rev-list master --not --tags
-50d8c96b6…
-46a52d9d1…
-003bdf6f5…
-40a50710b…
+$ git rev-list master --not --tags | wc -l
+4
 $ node packages/quay/bin/quay.js goal gate AC-270 --dry-run
-verdict=fail  reason=acceptance failed (exit 1) — CAUSE=master-moved-to-a-non-tag-commit — master is at
-50d8c96b6, which is neither the pre-first-ff fossil 9316b797d nor any tag …
-exit=1
+"verdict": "fail"   … CAUSE=master-moved-to-a-non-tag-commit — master is at 50d8c96b6,
+which is neither the pre-first-ff fossil 9316b797d nor any tag …
+REAL_EXIT=1
+$ git show develop:VERSION ; git tag -l 'v0.32*' ; git ls-remote --tags origin 'v0.32*'
+0.32.0
+（本地与远端都没有 v0.32* tag）
 ```
 
-注意：立案时的读数 B 已被时间推进 —— 越界提交从 3 个变成 **4 个**（`50d8c96b6` 于 2026-12-06
-20:56 又直推了一次 master，用于退役 build-integration.yml）。值域仍在「未打 tag 的提交」里。
+注意：越界提交仍是 **4 个**（`40a50710b` / `003bdf6f5` / `46a52d9d1` / `50d8c96b6`），值域仍在
+「未打 tag 的提交」里。
 
-**阻塞的根因（外部，且不可在本任务里绕过）**：`release.yml` 的 `verify-plugin-channel` 第一步是
-`bash plugin/scripts/publish-dist-branch.sh`，它经 `sync-vendor.sh` → `build-dist.sh` →
-`build-dist.mjs` → `build-memory-scope.mjs` 走**有界构建**。自托管 runner 容器里没有用户 D-Bus，且
-继承的 cgroup 是 `memory.max=max`，构建因此以 exit 2 **拒绝执行**：
+### 切版前必须先解决的一件事（立案时不存在，本轮实测）
+
+立案文写的「两处内容对两个 workflow 文件已逐字相同 ⇒ 这是历史合并、不是内容合并」**已经过期**：
+develop 之后把 `driver-restart-integration.yml` 改成 `--job-scope` 版本，master 侧仍是 52 行的旧版。
 
 ```text
-CI run 47701191467（2026-12-06T21:01:02Z，branch=develop）step「Build the dist bundles (real build)」:
-  Failed to connect to bus: No such file or directory
-  [quay-build-memory] NOT-EVALUATED: no hard cgroup ceiling (memory.max=max)
-  ##[error]Process completed with exit code 2.
+$ git diff --name-only develop...master
+.github/workflows/driver-restart-integration.yml
+$ git merge-tree --write-tree --messages develop master
+Auto-merging .github/workflows/driver-restart-integration.yml
+CONFLICT (add/add): Merge conflict in .github/workflows/driver-restart-integration.yml
+   stage2 (develop) = fbe03d76   stage3 (master) = 06da5ba1
 ```
 
-该缺陷属 `tasks/gap-build-stage-memory-scope-contract.md`（status: **todo**，depends_on
-`gap-worktree-prebuild-dist-contract`），不在本任务 Touches 内；⛔ 不能靠绕过那道内存安全闸来「让
-release 变绿」——那会把一个安全契约换成一次绿灯。
+⇒ 把 `origin/master` 并入发布线时**会真冲突**，解析方向应为 **develop 侧**（`--job-scope` 那版），
+不是无脑取远端。⛔ 这是切版时要带上的前置，不是「无冲突的快进」。
 
-**解除条件（可执行，按序）**：① 前置任务落地，runner 上的有界构建恢复可运行；② 在 develop 上把
-`origin/master` 的历史并入（非 manner 改写：`advance-master` 用非 force push，要求 `46a52d9d1` 是
-tag 提交的祖先）；③ 用 `plugin/scripts/release-cut.sh` 切 `v0.32.0`（develop `VERSION` 已是
-0.32.0）；④ `gh workflow run release.yml -f tag=v0.32.0` 并轮询到 `success`；⑤
-`ci-runs-collect.ts --workflow release.yml --branch v0.32.0` 写载体；⑥ `advance-master` ff
-master，再 `git fetch origin master:master`；⑦ 重取 AC1/AC2/AC3。
+### 解除条件（可执行，按序；②③ 需要写 develop，只能由人/manager 或 driver 收尾路径执行）
+
+① ~~前置任务落地~~ —— **已满足**（`gap-build-stage-memory-scope-contract` = done；build 步在
+runner 上已绿）；② 在 develop（或 `release/v0.32.0`）上把 `origin/master` 的历史并入，按上面的
+add/add 冲突解析为 develop 侧（`advance-master` 用非 force push，要求 `50d8c96b6` 是 tag 提交的祖先）；
+③ 用 `plugin/scripts/release-cut.sh` 切 `v0.32.0`（develop `VERSION` 已是 0.32.0，tag 不存在）；
+④ `gh workflow run release.yml -f tag=v0.32.0` 并轮询到 `success`；⑤
+`ci-runs-collect.ts --workflow release.yml --branch v0.32.0` 写载体（⛔ 不手写 JSONL）；
+⑥ `advance-master` ff master，再 `git fetch origin master:master`；⑦ 重取 AC1/AC2/AC3 并勾选。
+本分支（AC4/5/6 的代码）在⑦之后随 fan-in 落地；在此之前它保存在分支
+`task/gap-ac270-master-moved-to-untagged-workflow-commits`（当前 tip 是本轮合并提交）。
+
+**unpark 检查（只读、可直接跑）**：
+
+```bash
+node packages/quay/bin/quay.js goal gate AC-270 --dry-run >/dev/null && echo unparked
+```
+
+输出 `unparked`（AC-270 criterion exit 0 = master 处于两个允许取值之一）表示阻塞已解除；届时删掉
+上面的 `**PARKED**` 行、按上面的读数重取 AC1/AC2/AC3 并勾选。
 
 ⛔ 本轮**没有**做任何 `git push --force` / `--force-with-lease` / `update-ref refs/heads/master`，
 也没有提前推 tag：一个可预知为红的 Release run 只会把一个红 run 与一个误导性 tag 留在发布史上。
@@ -207,11 +299,3 @@ master，再 `git fetch origin master:master`；⑦ 重取 AC1/AC2/AC3。
 - `plugin/shipped-set-baseline.json`
 - `tasks/gap-default-suite-excludes-real-builds.md`
 - `tasks/gap-ac270-master-moved-to-untagged-workflow-commits.md`
-
-## Blocker
-
-**2026-12-06T21:23:44.294Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 3/6，剩余未勾 3）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：d8838af2-b4bc-4a23-9aca-928aff9a2eaa
