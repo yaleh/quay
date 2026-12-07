@@ -1,6 +1,6 @@
 ---
 id: dummy-id
-status: ready
+status: done
 labels: []
 parent: null
 children: []
