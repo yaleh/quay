@@ -1,7 +1,7 @@
 ---
 id: gap-c-quote-sibling-path-emitters-unswept
 title: C-quote 同类未扫（硬规则 5b）：6 处 live 路径型 git 调用仍把非 ASCII 路径读成带引号形态，喂给落地/立案/变更集判定
-status: ready
+status: done
 labels:
   - gap
   - defect
