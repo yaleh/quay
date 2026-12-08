@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-strip-leading-frontmatter-pair
 title: "semantic-dedup-scan: Byte-identical helper over a byte-identical
   FRONTMATTER_RE in two packages, and quay-native already imports quay source
   (store.ts imports from quay), so it can"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

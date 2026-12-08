@@ -18,6 +18,12 @@ import { TASK_STATUSES, TASK_STATUS, isTaskStatus, type Task, type TaskStatus } 
 // drift across the three readers. The write-side serialize()/validateWrittenYaml() keep their own
 // YAML.stringify/YAML.parse: serialization correctness is the store's, not the schema's.
 import { parseFrontmatterCompletely } from "../../quay/src/task-parsing.ts";
+// routine finding `strip-leading-frontmatter-pair` (semantic-dedup-scan): the leading-frontmatter
+// splitter is the SAME anchored regex + the SAME "drop the parsed-off head from the body" helper that
+// Core's frontmatter-store-base already exports. This store reached Core by relative path for its
+// parser, commit primitive, search index and AC-190 write-face rule, so re-deriving the splitter here
+// bought nothing but a second place to fix a frontmatter defect (硬规则 5b) — import it instead.
+import { FRONTMATTER_RE, stripLeadingFrontmatter } from "../../quay/src/core/frontmatter-store-base.ts";
 // SPEC-store-commit-unification §4: the commit-after-write PRIMITIVE (four-state return, rev-parse
 // root, pathspec-limited add+commit) lives in the product layer next to task-parsing.ts. This store
 // delegates its add/commit to it and keeps only its own branch-aware ff-to-develop propagation —
@@ -337,7 +343,11 @@ export function parkGuardVerdict(args: {
   return { verdict: "preserve", from: diskStatus, requested: requestedStatus };
 }
 
-const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+// `FRONTMATTER_RE` and `stripLeadingFrontmatter` are NOT defined here: both were byte-identical
+// copies of Core's `frontmatter-store-base` (routine finding `strip-leading-frontmatter-pair`,
+// semantic-dedup-scan). This store already reaches Core by relative path for its parser
+// (`parseFrontmatterCompletely`), commit primitive (`commitStoreWrite`) and search index — the
+// frontmatter splitter is the same kind of leaf, so it is imported rather than re-derived.
 
 /**
  * M89 (exp5-DEFECT-YAML-FRONTMATTER-COLON-CRASH): post-write YAML validation.
@@ -635,12 +645,10 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
    * `^id:` / `^status:` lines, two contradictory statuses for a grep-based
    * board. This is the mirror of parse(): parse() splits one leading block off,
    * serialize() must therefore never leave one inside the body it re-joins.
+   *
+   * The implementation is Core's (imported above) — this store used to carry a
+   * byte-identical private copy.
    */
-  function stripLeadingFrontmatter(body) {
-    const m = FRONTMATTER_RE.exec(body);
-    return m ? (m[2] ?? "") : body;
-  }
-
   function serialize(frontmatter, body) {
     const fm = YAML.stringify(frontmatter).trimEnd();
     return `---\n${fm}\n---\n${stripLeadingFrontmatter(body)}`;
