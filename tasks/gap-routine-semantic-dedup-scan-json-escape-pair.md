@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-json-escape-pair
 title: "semantic-dedup-scan: Both private helpers are the identical
   backslash-then-quote escape for hand-built JSONL trace lines, with no
   shipping-surface reason and no prior task covering"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
