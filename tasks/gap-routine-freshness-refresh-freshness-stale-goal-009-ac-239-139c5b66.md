@@ -176,3 +176,11 @@ CRITERION_EXIT=0
 - `plugin/freshness-producers.json`
 - `plugin/scripts/verify-deliver-coldstart.sh`
 - `tasks/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-139c5b66.md`
+
+## Blocker
+
+**2026-12-08T00:22:10.978Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: __PERFILE__ duration_ms=3029 plugin/test/sh-census-check.test.mjs passed=false end_ms=1796689142560 cpu_ms=2506.092 mem_peak_kb=237212
+- run_id：wk-prod-anchor
+- session_id：bbc3fae1-87a2-4a04-9d9e-c3e01a48583d
