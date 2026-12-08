@@ -16,7 +16,18 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 
-const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+/**
+ * The ONE leading-frontmatter splitter (anchored, non-greedy, closes at the
+ * FIRST `\n---` line). Exported because the SAME literal was duplicated in
+ * quay-native's task store (`store.ts`), which already reads/writes through
+ * this package — so the native store now imports this constant instead of
+ * carrying a byte-identical copy (routine finding
+ * `strip-leading-frontmatter-pair`, semantic-dedup-scan).
+ *
+ * Safe to share: the pattern has no `g`/`y` flag, so `.exec()` carries no
+ * `lastIndex` state between callers.
+ */
+export const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 
 /**
  * Parse a raw file's `---\n<yaml>\n---\n<body>` shape.
