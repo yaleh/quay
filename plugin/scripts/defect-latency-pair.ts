@@ -62,6 +62,7 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { seededRng, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { percentileOrNull as percentile } from "./dist-stats.ts";
 
 // ── 取值词表：三态，⛔ 「读不出来」不得与「高置信」共用取值（硬规则 3b）──────────
 export type Confidence = "high" | "low" | "unresolvable";
@@ -289,11 +290,11 @@ export function classifyDefectType(body: string): { type: DefectType; counts: Re
 }
 
 // ── 统计 ──────────────────────────────────────────────────────────────────────
-export function percentile(sorted: number[], p: number): number | null {
-  if (sorted.length === 0) return null;
-  const i = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
-  return sorted[i];
-}
+// `percentile` is the SHARED leaf's statistic (`plugin/scripts/dist-stats.ts`, routine finding
+// `percentile-two-index-conventions`): ONE index convention (`ceil(p·n) − 1`) and ONE empty policy
+// (`null`). This file used to carry its own `floor((n−1)·p)` copy — for n=5, p=0.9 it answered the
+// 4th of 5 while the other three files answered the 5th. ⛔ Do not re-declare it here.
+export { percentile };
 
 export function dist(xs: number[]): Distribution {
   if (xs.length === 0) return { n: 0, min: null, median: null, p90: null, max: null, mean: null };

@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-percentile-two-index-conventions
 title: "semantic-dedup-scan: Two nearest-rank index conventions coexist:
   floor((n-1)*p) in defect-latency-pair/dist-stats versus ceil(p*n)-1 in
   crystallization-half-life/rework-predictors,"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

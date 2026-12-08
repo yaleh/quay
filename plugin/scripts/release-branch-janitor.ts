@@ -122,6 +122,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectEntry } from './gate-script-base.ts';
 import { enumerateReleaseRefs, git, nonEmptyLines, revParseSha } from './git-runner.ts';
+import { jsonEscape } from '../../packages/quay/src/kernel/json-escape.ts';
 import { readReleaseModel } from './release-model-check.ts';
 
 // ── the declared vocabulary (single source; `--vocabulary-json` and the test read THIS) ──────────
@@ -609,9 +610,11 @@ interface TraceLine {
   exit: number;
 }
 
-function jsonEscape(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
+// `jsonEscape` is the kernel leaf `packages/quay/src/kernel/json-escape.ts` — the ONE escape body
+// this carrier and `release-reading-sandbox.ts` used to declare privately, byte-identically
+// (`.quay/routine-findings.jsonl` finding `json-escape-pair`, routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1796740856889`). ⛔ A local copy here is what
+// `packages/quay/test/kernel-json-escape.test.mjs` reds on.
 
 export function traceAppend(file: string, line: TraceLine): { ok: boolean; error?: string } {
   try {
