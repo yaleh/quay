@@ -63,6 +63,14 @@ suite-state-trigger `inline=true decl=true import=false` RED；两个早先已�
 `host-doctor` 0 → 0；`host-parity-check` 0 → 0。逐 check 的 `(name, state)` 序列完全一致
 （verdict/exit 也相同）；唯一差异是报告里回显的 `root` 路径。
 
+### 实跑读数（DoD）
+
+- scoped gate（`scripts/test.sh --for-task <id> --allow-thin`，worktree，merge develop 后）：**EXIT=0，tests 221 / pass 221 / fail 0**。
+  首次运行是 `PREBUILT_DIST_MISSING`（全新 worktree 无 dist，exit 3 且 0 条失败行 —— 不是本任务的红），
+  按脚本自报的三条 build 命令产生产物后转绿；merge develop 带入更新的 `.ts` 后**重建**再跑（避免 STALE）。
+- `worker-driver --verify-run`：`exitCode 0 / classification "green" / mustFix []`。
+- `anti-drift-touches-check --merge-target develop`：`4 actual file(s), all within declared Touches (6 glob(s))`。
+
 ## Effect Prediction
 - metric: concept_recurs_after_merge
 - expected: false
@@ -77,8 +85,8 @@ suite-state-trigger `inline=true decl=true import=false` RED；两个早先已�
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/host-doctor.ts`
