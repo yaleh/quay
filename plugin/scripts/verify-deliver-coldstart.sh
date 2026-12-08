@@ -1693,6 +1693,56 @@ ac239_baseline_state() {
 #    交付面），AC-238 步骤刚刚亲眼看着它被退休到 backup。⇒ 「这个项目自己的 runtime」在当前语义下
 #    **就是本次交付物**（config 的 mcp_entry 指过去的正是它）——所以本步骤用交付物 CLI 配 `--root $root`
 #    驱动，与 AC-207 同一形态；被测的「项目自身」由 `--root` + 它升级后的 config/loop/profiles 承载。
+# ── ac239_prepare_tracked_tree <root> —— ⑦b ② 之前的 tracked 树归一（单点实现）──────────────────
+#   为什么需要：`driver start` 的每一种 kind 都走 checkFastActivationSafety
+#   （packages/quay/src/kernel/control-state.ts:194，2026-12-06 起生效）：driver 必须由主检出承载，
+#   且 tracked/index 干净，否则逐字拒绝
+#     `refusing start; shared fast safety check blocked activation: - tracked files or index contain
+#      uncommitted changes`
+#   升级副本【总是】不干净，而两类脏源都与 AC-239 要测的东西无关：
+#     (a) 升级动作自己的铺设面：③ 用 `--auto-commit-skip` 调用 quay-init（理由见该处）⇒
+#         `.gitignore` / `.quay/config.yml` 留在工作树；`.quay/profiles.yml` 由
+#         configure_target_profiles 的 commit 段自己提交（那段对【新建】项目够用，但本副本带着
+#         被升级项目自己的 pre-commit hook，见下）。
+#     (b) aged 源【自带】的未提交 tracked 改动随 `cp -a` 一起被复制进来（实测 2026-12-07
+#         `work/meta-cc-aged-ac238-copy` 的 `M .quay/gate-events.jsonl`，自 2026-09-14 起）。
+#   实测后果（2026-12-07 于 B）：⑦b 以「驱动起不来」收场（120s 空轮询、零记录），而该形态与
+#   「实现失败」同形（硬规则 3b）；修前远端日志只有 `driver start: promotion rc=1 worker rc=1`。
+#   ⇒ 在【副本】里把这些 tracked 改动提交掉（⛔ 源只读，从不写；本副本是一次性取证载体）。
+#   ⚠️ 提交信息【必须】以 `chore(quay-init):` 开头：`ac207_select_implementation_commit` 按【前缀】
+#     跳过它 ⇒ 它不会被选成 AC-239 的「实现提交」（`.gitignore` 不在 tasks/goals/.quay 三元组之下，
+#     只靠按位置的记账判定拦不住它，会伪造出一条 AC-239 记录）。
+#   `--no-verify`：本副本带着 aged 源的 `core.hooksPath`，实测其 pre-commit 缺 python 依赖 ⇒
+#     任何普通提交都失败（无 `--no-verify` 时 profiles 的 commit 段同样落成 WARNING）。
+#   读数四态可区分（硬规则 3b）：clean（本来就干净，未做动作）| committed | commit-failed |
+#   not-a-git-copy。结果写全局 AC239_TREE_PREP；--selfcheck 直接驱动本函数（⛔ 不让夹具复刻判定）。
+ac239_prepare_tracked_tree() {
+  local root="$1" tree_prep="not-a-git-copy" before="" after=""
+  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+    tree_prep="clean"
+    before="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+    if [ -n "$before" ]; then
+      tree_prep="commit-failed"
+      if git -C "$root" add -u -- . >/dev/null 2>&1 \
+         && git -C "$root" -c user.name=quay-verify -c user.email=verify@localhost \
+              commit -q --no-verify -m "chore(quay-init): commit isolated-copy tracked tree before AC-239 driver activation (upgrade laydown + inherited aged-source changes)" >/dev/null 2>&1; then
+        tree_prep="committed"
+      fi
+    fi
+    after="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+  fi
+  AC239_TREE_PREP="$tree_prep"
+  echo "  [⑦b] tracked-tree prep: $tree_prep (dirty before=$(printf '%s\n' "$before" | grep -c . || true), after=$(printf '%s\n' "$after" | grep -c . || true))"
+  if [ -n "$before" ]; then
+    echo "    pre-existing tracked changes in the isolated copy:"
+    printf '%s\n' "$before"
+  fi
+  if [ -n "$after" ]; then
+    echo "  [⑦b] WARNING: tracked tree STILL dirty after prep ⇒ driver activation will refuse it (checkFastActivationSafety)" >&2
+  fi
+  return 0
+}
+
 step_upgrade_drive_continue() {
   local root="$1" qrl task_id goal_id bodyfile i status_json
   qrl="${STEP1_PREFIX}/bin/quay"
@@ -1851,50 +1901,8 @@ BODY
   AC239_TASK_CREATED=1
   echo "  [⑦b] real defect-fix task created in the upgraded project: $task_id"
 
-  # ①b 【driver 激活前的 tracked 树归一】—— 激活闸要求 driver 由主检出承载且 tracked/index 干净
-  #     （checkFastActivationSafety，packages/quay/src/kernel/control-state.ts:194；`driver start` 的
-  #     每一种 kind 都走它，2026-12-06 起生效）。本副本此刻通常【不干净】，而两类脏源都与本 AC 要测的
-  #     东西无关：
-  #       (a) 升级动作自己的铺设面：③ 用 `--auto-commit-skip` 调用 quay-init（理由见该处）⇒
-  #           `.gitignore` / `.quay/config.yml` 留在工作树；`.quay/profiles.yml` 由
-  #           configure_target_profiles 里的 commit 段自己提交（那段对【新建】项目够用，但本副本
-  #           带着被升级项目自己的 pre-commit hook，见下）。
-  #       (b) aged 源【自带】的未提交 tracked 改动随 `cp -a` 一起被复制进来（实测 2026-12-07
-  #           `work/meta-cc-aged-ac238-copy` 的 `M .quay/gate-events.jsonl`，自 2026-09-14 起）。
-  #     实测后果（2026-12-07 于 B，`quay driver start --kind promotion` 逐字）：
-  #       `refusing start; shared fast safety check blocked activation: - tracked files or index
-  #        contain uncommitted changes`
-  #     ⇒ ⑦b 以「驱动起不来」收场、120s 空轮询、零记录，而该形态与「实现失败」同形（硬规则 3b）。
-  #     ⇒ 在【副本】里把这些 tracked 改动提交掉（⛔ 源只读，从不写；本副本是一次性取证载体）。
-  #     ⚠️ 提交信息【必须】以 `chore(quay-init):` 开头：`ac207_select_implementation_commit` 按【前缀】
-  #     跳过它 ⇒ 它不会被选成 AC-239 的「实现提交」（`.gitignore` 不在 tasks/goals/.quay 三元组之下，
-  #     只靠按位置的记账判定拦不住它，会伪造出一条 AC-239 记录）。
-  #     `--no-verify`：本副本带着 aged 源的 `core.hooksPath`，实测其 pre-commit 缺 python 依赖 ⇒
-  #     任何普通提交都失败（无 `--no-verify` 时 profiles 的 commit 段同样落成 WARNING）。
-  #     读数三态可区分（硬规则 3b）：clean（本来就干净，未做动作）| committed | commit-failed。
-  local ac239_tree_prep="not-a-git-copy" ac239_tree_before="" ac239_tree_after=""
-  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
-    ac239_tree_prep="clean"
-    ac239_tree_before="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
-    if [ -n "$ac239_tree_before" ]; then
-      ac239_tree_prep="commit-failed"
-      if git -C "$root" add -u -- . >/dev/null 2>&1 \
-         && git -C "$root" -c user.name=quay-verify -c user.email=verify@localhost \
-              commit -q --no-verify -m "chore(quay-init): commit isolated-copy tracked tree before AC-239 driver activation (upgrade laydown + inherited aged-source changes)" >/dev/null 2>&1; then
-        ac239_tree_prep="committed"
-      fi
-    fi
-    ac239_tree_after="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
-  fi
-  AC239_TREE_PREP="$ac239_tree_prep"
-  echo "  [⑦b] tracked-tree prep: $ac239_tree_prep (dirty before=$(printf '%s\n' "$ac239_tree_before" | grep -c . || true), after=$(printf '%s\n' "$ac239_tree_after" | grep -c . || true))"
-  if [ -n "$ac239_tree_before" ]; then
-    echo "    pre-existing tracked changes in the isolated copy:"
-    printf '%s\n' "$ac239_tree_before"
-  fi
-  if [ -n "$ac239_tree_after" ]; then
-    echo "  [⑦b] WARNING: tracked tree STILL dirty after prep ⇒ driver activation will refuse it (checkFastActivationSafety)" >&2
-  fi
+  # ①b 【driver 激活前的 tracked 树归一】—— 见 ac239_prepare_tracked_tree 的注释（单点实现，⛔ 不在此复刻）。
+  ac239_prepare_tracked_tree "$root"
 
   # ② 起【它自己的】promotion/worker drivers（⛔ 不是本仓库的 drivers）。
   # ⛔ 刻意【不】把退出码捕获写成「命令 … 或运算 赋给 rc」的一行形式：instrument-failure-check 的
@@ -6442,6 +6450,7 @@ FAKE_NPM
   local tp_neg_status="" tp_neg_rc=0 tp_ovr_status="" tp_ovr_launcher="" tp_ovr_model="" tp_ovr_auth=""
   local tp_res1="" tp_res2="" tp_buildroot="$tmp/tp-buildroot"
   local tp_git_clean=0 tp_git_dirty_after_undo=0
+  local ac239_prep_committed=0 ac239_prep_clean_noop=0 ac239_prep_nogit=0
   printf 'version: 1\nprofiles:\n  worker-default:\n    launcher: claude-fjdac\n    model: deepseek-v4-pro-anthropic\n    bare: false\n    auth: token\n  manager-local:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n' > "$tp_driving"
   mkdir -p "$tp_target/.quay"
   printf 'version: 1\nprofiles:\n  worker-default:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n  manager-local:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n' > "$tp_target/.quay/profiles.yml"
@@ -6490,6 +6499,43 @@ FAKE_NPM
     [ -n "$(git -C "$tp_git_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ] && tp_git_dirty_after_undo=1
   fi
 
+  # control 27c (AC-239 ⑦b ①b, 2026-12-08): the isolated copy's tracked tree must be committed
+  #   BEFORE `driver start`, else the shared activation gate refuses it (measured 2026-12-07 on B:
+  #   4 dirty entries ⇒ rc=1 `tracked files or index contain uncommitted changes` ⇒ 120s empty poll,
+  #   zero AC-239 record). Driven through the PRODUCT function, never a fixture re-implementation.
+  #   Arm 1 (dirty + a FAILING pre-commit hook, i.e. the real aged copy): state=committed, tree clean
+  #   after, and the commit count grew by exactly 1 — so `--no-verify` is what makes it possible.
+  #   Arm 2 (clean fixture): state=clean and the commit count does NOT change — a function that always
+  #   commits would fail this arm, so arm 1 is not vacuously true.
+  #   Arm 3 (plain dir, no .git): state=not-a-git-copy — 读不懂 ≠ 合格（硬规则 3b）.
+  local ac239_prep_target="$tmp/ac239-prep-target" ac239_prep_plain="$tmp/ac239-prep-plain"
+  mkdir -p "$ac239_prep_target/.quay" "$ac239_prep_plain"
+  printf 'a\n' > "$ac239_prep_target/tracked.txt"
+  printf 'b\n' > "$ac239_prep_target/.quay/config.yml"
+  if git -C "$ac239_prep_target" init -q 2>/dev/null; then
+    git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost add -A >/dev/null 2>&1
+    git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost commit -q -m "fixture" >/dev/null 2>&1
+    printf '#!/bin/sh\nexit 1\n' > "$ac239_prep_target/.git/hooks/pre-commit"
+    chmod +x "$ac239_prep_target/.git/hooks/pre-commit"
+    printf 'a2\n' >> "$ac239_prep_target/tracked.txt"
+    AC239_TREE_PREP=""
+    ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
+    local ac239_prep_state="$AC239_TREE_PREP" ac239_prep_count=0 ac239_prep_count2=0
+    ac239_prep_count="$(git -C "$ac239_prep_target" rev-list --count HEAD 2>/dev/null || echo 0)"
+    if [ "$ac239_prep_state" = "committed" ] && [ "$ac239_prep_count" = "2" ] \
+       && [ -z "$(git -C "$ac239_prep_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ]; then
+      ac239_prep_committed=1
+    fi
+    AC239_TREE_PREP=""
+    ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
+    ac239_prep_count2="$(git -C "$ac239_prep_target" rev-list --count HEAD 2>/dev/null || echo 0)"
+    [ "$AC239_TREE_PREP" = "clean" ] && [ "$ac239_prep_count2" = "$ac239_prep_count" ] && ac239_prep_clean_noop=1
+  fi
+  AC239_TREE_PREP=""
+  ac239_prepare_tracked_tree "$ac239_prep_plain" >/dev/null 2>&1 || true
+  [ "$AC239_TREE_PREP" = "not-a-git-copy" ] && ac239_prep_nogit=1
+  AC239_TREE_PREP=""
+
   # control 28 (路径推导): --driving-profiles 显式 > --build-root <repo>/.quay/profiles.yml。
   DRIVING_PROFILES="$tp_driving"; tp_res1="$(resolve_driving_profiles || true)"
   DRIVING_PROFILES=""; mkdir -p "$tp_buildroot/.quay"
@@ -6502,7 +6548,8 @@ FAKE_NPM
      && [ "$tp_neg_rc" = "2" ] && [ "$tp_neg_status" = "not-configured" ] \
      && [ "$tp_ovr_status" = "configured" ] && [ "$tp_ovr_launcher" = "custom-launcher" ] && [ "$tp_ovr_model" = "custom-model" ] && [ "$tp_ovr_auth" = "token" ] \
      && [ "$tp_res1" = "$tp_driving" ] && [ "$tp_res2" = "$tp_buildroot/.quay/profiles.yml" ] \
-     && [ "$tp_git_clean" = "1" ] && [ "$tp_git_dirty_after_undo" = "1" ]; then
+     && [ "$tp_git_clean" = "1" ] && [ "$tp_git_dirty_after_undo" = "1" ] \
+     && [ "$ac239_prep_committed" = "1" ] && [ "$ac239_prep_clean_noop" = "1" ] && [ "$ac239_prep_nogit" = "1" ]; then
     tp_ok=1
   fi
   echo "selfcheck: target-profiles(derived) status=$tp_pos_status rc=$tp_pos_rc launcher=$tp_pos_launcher model=$tp_pos_model auth=$tp_pos_auth (expect configured/0/claude-fjdac/deepseek-v4-pro-anthropic/token)"
@@ -6510,6 +6557,7 @@ FAKE_NPM
   echo "selfcheck: target-profiles(override) status=$tp_ovr_status launcher=$tp_ovr_launcher model=$tp_ovr_model auth=$tp_ovr_auth (expect configured/custom-launcher/custom-model/token)"
   echo "selfcheck: target-profiles(resolve) explicit=$([ "$tp_res1" = "$tp_driving" ] && echo 1 || echo 0) buildroot=$([ "$tp_res2" = "$tp_buildroot/.quay/profiles.yml" ] && echo 1 || echo 0) (expect 1/1 — 显式 > --build-root)"
   echo "selfcheck: target-profiles(commit) clean_after_configure=$tp_git_clean dirty_after_undo=$tp_git_dirty_after_undo (expect 1/1 — 提交后 driver 激活闸可通过；撤掉提交即复现 2026-12-07 的脏树拒绝)"
+  echo "selfcheck: ac239-tracked-tree-prep committed=$ac239_prep_committed clean_noop=$ac239_prep_clean_noop nogit=$ac239_prep_nogit (expect 1/1/1 — 脏树（带失败 pre-commit hook）⇒ committed 且恰增 1 提交；干净树 ⇒ clean 且不新增提交；非 git ⇒ not-a-git-copy)"
 
   # control 29/30/31/32 (AC-234 内容级计数 + 载体记录正/负控制, hermetic ——
   # gap-ac234-web-third-party-renders-carriers-and-round-records):
@@ -7205,7 +7253,7 @@ AC250NEG
     echo "selfcheck: PASS — AC2 direct measures can take false (chore auto-commit excluded; proc_ok demoted by startup-prompt) and true (loop work; proc_ok + passed-prompt); L1 closed-set is parsed from SPEC (spec-mutate flips verdict, missing-spec is NOT-evaluated ≠ qualified); AC5 can take false (old build), true (recent build), and be distinct when not evaluated; marketplace channel (AC168) registers via register-plugin.mjs and can take false (no-register ⇒ no entry) and true (register ⇒ entry + no enabledPlugins leak), and a register failure is recorded structurally (exit code not swallowed, AC5); AC-203 carrier record writes the six criterion fields verbatim (has_plugin_dir=false literal, driver_alive=1, carrier_records>0, kind=<the kind actually started>) and refuses to write a dead-driver record (fail-closed) as well as an empty or ill-formed kind, and the AC-203 CRITERION itself can take all three values against a fixture root carrying the real goal file (one recorded kind ⇒ rerun_rc=1, two DISTINCT kinds ⇒ 0, two IDENTICAL kinds ⇒ 1 — so "some unnamed kind was alive" can no longer be read as "the driver is really alive", gap-ac203-record-schema-has-no-kind-dimension AC1/AC2); AC-201 record append writes top-level {ts,ac,build_sha,tgz_sha256} only when BUILD_SHA and SHA256_QUAY are both non-empty (positive 40-hex/64-hex; negative empty-BUILD_SHA writes nothing, 硬规则 3b); GOAL-009 anchor helper appends top-level build_sha on a 40-hex BUILD_SHA and refuses (non-zero, no write) on an empty BUILD_SHA (AC-214 fail-closed); AC-206 carrier record writes the four boolean fields verbatim (goals_dir_created/tasks_dir_created/goal_store_readable/task_store_readable) and refuses an empty-host record (fail-closed); AC-204 carrier record writes the five criterion fields verbatim (forbidden_count=0 integer, enable_declared=true literal) and refuses a forbidden-copy or no-enable record (fail-closed, 成对判定); AC-205 carrier record writes the three criterion fields verbatim (shipped_from_installed_artifact=true + transcript_confirmed=true literals, top-level build_sha) with transcript_confirmed derived from transcript-delivery-check reading the transcript (hit ⇒ delivered / miss ⇒ not) — never from a send exit code — and refuses shipped=false / transcript_confirmed=false / empty-host (fail-closed, AC4 负控制); AC-234 render counts are derived from rendered HTML content (task/goal anchors + round-row anchors — never an HTTP status code, AC2) and can take false (empty-shell page ⇒ 0/0/0); the AC-234 carrier record writes the six criterion fields verbatim (tasks_rendered/goals_rendered/round_records_rendered as JSON integers) and refuses a zero-count or empty-host record (fail-closed, AC4 负控制); the AC-232 carrier record writes the three criterion fields verbatim (goal_write_ok/goal_read_back_ok as JSON literals, goal_records as a JSON integer) with a top-level build_sha anchor, truthfully writes false/0 when the goal write fails or read-back is empty (缺件如实非静默, AC4 负控制 — 写调用 0 与空文件同形), and refuses an empty-host record (fail-closed, 硬规则 3b); AC-207 carrier record writes the eight criterion fields verbatim (produced_by_driver=true literal, gate_events>0, task_status=done, commit_sha/task_id non-empty, commit_files non-empty JSON array with ≥1 path outside the tasks/ goals/ .quay/ triplet, top-level build_sha) and refuses produced_by_driver=false / gate_events=0 / bookkeeping-files-only / no-files (fail-closed, 硬规则 3b); AC-207 implementation-commit SELECTION picks the real implementation commit even when newer bookkeeping commits sit on top of it (the old grep-v-chore-quay-init-then-head-1 form picked the 翻-done commit — gap-ac207-commit-sha-points-at-bookkeeping-flip-not-implementation-commit), yields empty + non-zero when only bookkeeping commits exist (⇒ no record, never a bookkeeping commit dressed up as one), and the bookkeeping judgment is positional (touched files, not commit-message text); AC-240 run-level closure self-evidence takes three DISTINGUISHABLE values (1 = AC-203 and AC-207 both written by THIS run for the SAME project_root; 0 = this run attempted the e2e but the closure is not self-evidenced, with a non-empty NOTE naming the sub-reason; not-evaluated = --ac207-e2e not passed — 未评估 ≠ 不合格, 硬规则 3b), where 0 also covers the origin defect's own shape (AC-207 written, AC-203 never probed in step⑤) and the both-written-but-different-roots case (the pairing is on the SAME project_root, not on both being non-empty), and the AC-203 generation-side probe/write call is POSITIONALLY inside step5_e2e's body (0 before this task — the same-run pairing existed only as an accident, never as a requirement); segment ① (step1_install, the delivery-install path) leaves the operator's real ~/.claude/settings.json BYTE-IDENTICAL (HOME isolated to \${PREFIX}.home + QUAY_SKIP_PLUGIN_CLI=1 — the CLI materialization that re-reddened AC-161), with the isolated HOME proven to have received the postinstall write (so the green is not a not-run vacuity), and that assertion can take FALSE (isolation target pointed back at the real HOME ⇒ signature changes); and the AC-239 landing-baseline pre-flight classifier takes every value (REUSED⇒compatible / ADOPTED⇒divergent / BLOCKED⇒divergent / CREATED⇒absent / no-line-or-rc≠0⇒unreadable) — so a target copy whose 'develop' is a foreign fork stops ⑦b with an attributable 5-second reading instead of an hour-long poll whose non-done end state is indistinguishable from a worker that failed to implement (gap-aged-project-post-upgrade-driver-e2e 本轮新增); and the AC-247 takeover producer writes its eight criterion fields verbatim (host / project_root / pre_task_count / post_task_count / stale_days / driver_alive / carrier_records, plus the top-level build_sha coming from the ONE anchor choke point — the writer's own body carries no second anchor literal) and refuses EVERY one of them when it cannot be read (including stale_days one thousandth below the 14-day boundary, while 14.000 itself is accepted — so the threshold is neither always-true nor always-false), takes its liveness reading from the SAME status carrier the AC-203 parser reads and never from \`driver start\`'s exit code (negative control: swapping the right-hand side to the start rc flips the predicate), counts the project's OWN task store through its own ABI with ONE implementation read at both moments (a non-JSON or empty CLI reply is NOT a zero — it prints nothing and returns non-zero), and derives stale_days from the HEAD commit time captured BEFORE the takeover action (GOAL-016 AC-247 本轮新增); and the AC-248 adr-check producer reads a FLIP — the SAME reading (the target project's OWN checker's candidate set, taken by calling that checker's own exported enumerator, never a quay-side 「equivalent」 ADR-007 judgment) at the implementation commit's parent and at the implementation commit itself, both materialized with \`git archive\` into isolated paths so the two runs differ by the fix alone; it writes the record ONLY when the newly-entered tool name (the set difference — empty ⇒ no probe ⇒ no record) is strictly outside the before set and strictly inside the after set, refuses reversed direction / \`0\`-\`1\` / \`\"false\"\` strings / missing fields / bookkeeping-only commit_files / empty probe tool, and its writer body carries ZERO \`true\`/\`false\` literals (the booleans are the two run readings verbatim, emitted as JSON booleans; a single run's exit code is never a criterion field — that is exactly the value that is already green today and therefore carries no information) (GOAL-016 AC-248 本轮新增); and the AC-record schema mechanism (gap-ac-record-schema-duplicated-between-criterion-and-writer) makes the field list a SINGLE declarative source (AC_RECORD_SCHEMA) enforced at the ONE write choke point: a record missing a declared field (or carrying the wrong JSON type, or belonging to an unregistered ac) is REFUSED at production time with the field named and NOTHING written — the failing write writes zero lines, the completed one writes exactly one, and an unregistered ac is refused too (so adding an AC means adding a declaration row, not a new hand-written writer); a brand-new AC produces a valid record by adding ONE schema row and calling the generic write_ac_record with NO new write_acNNN_record function; every declared field of GOAL-016 AC-247/248/249/250 is individually enforced at write time (omitting any one of them is refused); and after a record lands the corresponding criterion is AUTOMATICALLY re-run with its exit code recorded (a green criterion records rerun_rc=0 silently, while an appended record whose criterion still exits 1 is recorded rerun_rc=1 AND loudly reported as AC-RECORD-RERUN-FAILED — never silently treated as success); and the drift report can take FALSE (dropping a criterion-read field from the declaration flips it to DRIFT naming that field, and removing a whole declaration row is caught by the producer-side unregistered check — 硬规则 4/5: 一个永远打印 ok 的检查不是测量, 而「少一行」会让按行驱动的报告打印全绿)"
     rc=0
   else
-    echo "selfcheck: FAIL — d1=$d1 d2=$d2 a1=$a1 a2=$a2 ac249_self_ok=$ac249_self_ok p1=$p1 p2=$p2 p3=$p3 p4=$p4 p5=$p5 n1=$n1 n2=$n2 s_ok1=$s_ok1 s_cnt1=$s_cnt1 s_ok2=$s_ok2 s_cnt2=$s_cnt2 c3_e=$c3_e c3_ok=$c3_ok c4_e=$c4_e c4_ok=$c4_ok c5_e=$c5_e c5_ok=$c5_ok m1_ev=$m1_ev m1_reg=$m1_reg m1_ok=$m1_ok m1_leak=$m1_leak m2_ok=$m2_ok m3_ok=$m3_ok m3_leak=$m3_leak m4_reg=$m4_reg m4_rc=$m4_rc ac203_wrote=$ac203_wrote ac203_fields_ok=$ac203_fields_ok ac203_refused=$ac203_refused ac203_parse_alive=$ac203_parse_alive ac203_parse_recs=$ac203_parse_recs ac201_pos_w=$ac201_pos_w ac201_pos_ac=$ac201_pos_ac ac201_neg_w=$ac201_neg_w ac201_neg_lines=$ac201_neg_lines g15_rc=$g15_rc g15_pos=$g15_pos g15_build=$g15_build g16_rc=$g16_rc g16_before=$g16_before g16_after=$g16_after ac206_wrote=$ac206_wrote ac206_fields_ok=$ac206_fields_ok ac206_neg_ok=$ac206_neg_ok ac206_refused=$ac206_refused ac204_wrote=$ac204_wrote ac204_fields_ok=$ac204_fields_ok ac204_refused_fc=$ac204_refused_fc ac204_refused_en=$ac204_refused_en ac205_tc_hit=$ac205_tc_hit ac205_tc_miss=$ac205_tc_miss ac205_wrote=$ac205_wrote ac205_fields_ok=$ac205_fields_ok ac205_ship_refused=$ac205_ship_refused ac205_conf_refused=$ac205_conf_refused ac205_host_refused=$ac205_host_refused ac234_tasks_pos=$ac234_tasks_pos ac234_goals_pos=$ac234_goals_pos ac234_rounds_pos=$ac234_rounds_pos ac234_tasks_neg=$ac234_tasks_neg ac234_goals_neg=$ac234_goals_neg ac234_rounds_neg=$ac234_rounds_neg ac234_wrote=$ac234_wrote ac234_fields_ok=$ac234_fields_ok ac234_refused_zc=$ac234_refused_zc ac234_refused_em=$ac234_refused_em ac232_wrote=$ac232_wrote ac232_fields_ok=$ac232_fields_ok ac232_neg_ok=$ac232_neg_ok ac232_refused=$ac232_refused ac207_wrote=$ac207_wrote ac207_fields_ok=$ac207_fields_ok ac207_refused_pdb=$ac207_refused_pdb ac207_refused_ge=$ac207_refused_ge ac207_refused_bkfiles=$ac207_refused_bkfiles ac207_refused_nofiles=$ac207_refused_nofiles ac207_sel_rc=$ac207_sel_rc ac207_only_rc=$ac207_only_rc ac207_bk_tasks_only=$ac207_bk_tasks_only ac207_impl_marker=$ac207_impl_marker ac207_before=$ac207_before ac207_after_neg=$ac207_after_neg ac207_neg_trace=$ac207_neg_trace ac207_after_pos=$ac207_after_pos ac207_pipe_grep=$ac207_pipe_grep ac240_v1=$ac240_v1 ac240_v0=$ac240_v0 ac240_vdiff=$ac240_vdiff ac240_vne=$ac240_vne ac240_step5_hits=$ac240_step5_hits fn_v_pos=$fn_v_pos fn_w_pos=$fn_w_pos fn_iso_written=$fn_iso_written fn_sent_same=$fn_sent_same fn_v_neg=$fn_v_neg fn_w_neg=$fn_w_neg tp_ok=$tp_ok tp_pos_status=$tp_pos_status tp_pos_launcher=$tp_pos_launcher tp_pos_model=$tp_pos_model tp_pos_auth=$tp_pos_auth tp_neg_status=$tp_neg_status tp_neg_rc=$tp_neg_rc tp_ovr_launcher=$tp_ovr_launcher tp_ovr_model=$tp_ovr_model tp_ovr_auth=$tp_ovr_auth tp_res1=$tp_res1 tp_res2=$tp_res2 tp_git_clean=$tp_git_clean tp_git_dirty_after_undo=$tp_git_dirty_after_undo bl_ok=$bl_ok bl_reused=$bl_reused bl_adopted=$bl_adopted bl_blocked=$bl_blocked bl_created=$bl_created bl_noline=$bl_noline bl_badrc=$bl_badrc"
+    echo "selfcheck: FAIL — d1=$d1 d2=$d2 a1=$a1 a2=$a2 ac249_self_ok=$ac249_self_ok p1=$p1 p2=$p2 p3=$p3 p4=$p4 p5=$p5 n1=$n1 n2=$n2 s_ok1=$s_ok1 s_cnt1=$s_cnt1 s_ok2=$s_ok2 s_cnt2=$s_cnt2 c3_e=$c3_e c3_ok=$c3_ok c4_e=$c4_e c4_ok=$c4_ok c5_e=$c5_e c5_ok=$c5_ok m1_ev=$m1_ev m1_reg=$m1_reg m1_ok=$m1_ok m1_leak=$m1_leak m2_ok=$m2_ok m3_ok=$m3_ok m3_leak=$m3_leak m4_reg=$m4_reg m4_rc=$m4_rc ac203_wrote=$ac203_wrote ac203_fields_ok=$ac203_fields_ok ac203_refused=$ac203_refused ac203_parse_alive=$ac203_parse_alive ac203_parse_recs=$ac203_parse_recs ac201_pos_w=$ac201_pos_w ac201_pos_ac=$ac201_pos_ac ac201_neg_w=$ac201_neg_w ac201_neg_lines=$ac201_neg_lines g15_rc=$g15_rc g15_pos=$g15_pos g15_build=$g15_build g16_rc=$g16_rc g16_before=$g16_before g16_after=$g16_after ac206_wrote=$ac206_wrote ac206_fields_ok=$ac206_fields_ok ac206_neg_ok=$ac206_neg_ok ac206_refused=$ac206_refused ac204_wrote=$ac204_wrote ac204_fields_ok=$ac204_fields_ok ac204_refused_fc=$ac204_refused_fc ac204_refused_en=$ac204_refused_en ac205_tc_hit=$ac205_tc_hit ac205_tc_miss=$ac205_tc_miss ac205_wrote=$ac205_wrote ac205_fields_ok=$ac205_fields_ok ac205_ship_refused=$ac205_ship_refused ac205_conf_refused=$ac205_conf_refused ac205_host_refused=$ac205_host_refused ac234_tasks_pos=$ac234_tasks_pos ac234_goals_pos=$ac234_goals_pos ac234_rounds_pos=$ac234_rounds_pos ac234_tasks_neg=$ac234_tasks_neg ac234_goals_neg=$ac234_goals_neg ac234_rounds_neg=$ac234_rounds_neg ac234_wrote=$ac234_wrote ac234_fields_ok=$ac234_fields_ok ac234_refused_zc=$ac234_refused_zc ac234_refused_em=$ac234_refused_em ac232_wrote=$ac232_wrote ac232_fields_ok=$ac232_fields_ok ac232_neg_ok=$ac232_neg_ok ac232_refused=$ac232_refused ac207_wrote=$ac207_wrote ac207_fields_ok=$ac207_fields_ok ac207_refused_pdb=$ac207_refused_pdb ac207_refused_ge=$ac207_refused_ge ac207_refused_bkfiles=$ac207_refused_bkfiles ac207_refused_nofiles=$ac207_refused_nofiles ac207_sel_rc=$ac207_sel_rc ac207_only_rc=$ac207_only_rc ac207_bk_tasks_only=$ac207_bk_tasks_only ac207_impl_marker=$ac207_impl_marker ac207_before=$ac207_before ac207_after_neg=$ac207_after_neg ac207_neg_trace=$ac207_neg_trace ac207_after_pos=$ac207_after_pos ac207_pipe_grep=$ac207_pipe_grep ac240_v1=$ac240_v1 ac240_v0=$ac240_v0 ac240_vdiff=$ac240_vdiff ac240_vne=$ac240_vne ac240_step5_hits=$ac240_step5_hits fn_v_pos=$fn_v_pos fn_w_pos=$fn_w_pos fn_iso_written=$fn_iso_written fn_sent_same=$fn_sent_same fn_v_neg=$fn_v_neg fn_w_neg=$fn_w_neg tp_ok=$tp_ok tp_pos_status=$tp_pos_status tp_pos_launcher=$tp_pos_launcher tp_pos_model=$tp_pos_model tp_pos_auth=$tp_pos_auth tp_neg_status=$tp_neg_status tp_neg_rc=$tp_neg_rc tp_ovr_launcher=$tp_ovr_launcher tp_ovr_model=$tp_ovr_model tp_ovr_auth=$tp_ovr_auth tp_res1=$tp_res1 tp_res2=$tp_res2 tp_git_clean=$tp_git_clean tp_git_dirty_after_undo=$tp_git_dirty_after_undo ac239_prep_committed=$ac239_prep_committed ac239_prep_clean_noop=$ac239_prep_clean_noop ac239_prep_nogit=$ac239_prep_nogit bl_ok=$bl_ok bl_reused=$bl_reused bl_adopted=$bl_adopted bl_blocked=$bl_blocked bl_created=$bl_created bl_noline=$bl_noline bl_badrc=$bl_badrc"
     rc=1
   fi
   rm -rf "$tmp"
