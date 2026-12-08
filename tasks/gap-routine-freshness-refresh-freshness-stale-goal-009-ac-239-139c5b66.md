@@ -77,13 +77,14 @@ quay driver: refusing start; shared fast safety check blocked activation:
 
 ### ③ 修复（本任务落地的代码）
 
-`plugin/scripts/verify-deliver-coldstart.sh` ⑦b 新增 **①b「driver 激活前的 tracked 树归一」**，位置在 ① 建任务之后、② `driver start` 之前：
+`plugin/scripts/verify-deliver-coldstart.sh` ⑦b 新增 **①b「driver 激活前的 tracked 树归一」**（单点实现 `ac239_prepare_tracked_tree()`），位置在 ① 建任务之后、② `driver start` 之前：
 
 - `git add -u` + `git commit --no-verify` 把副本的 tracked 树提交掉（⛔ 源只读；本副本是一次性取证载体）；
 - 提交信息**必须**以 `chore(quay-init):` 开头 —— `ac207_select_implementation_commit` 按**前缀**跳过它，故它不会被选成 AC-239 的「实现提交」（`.gitignore` 不在 tasks/goals/.quay 三元组之下，只靠按位置的记账判定拦不住它，会**伪造**一条 AC-239 记录）；
 - `--no-verify` 专为第 2/3 类脏源里那个坏掉的 pre-commit hook；
-- 三态读数 `tracked-tree prep: clean | committed | commit-failed`（⛔ 不把「读不懂/提交不了」与「合格」同形）；
+- 四态读数 `tracked-tree prep: clean | committed | commit-failed | not-a-git-copy`（⛔ 不把「读不懂/提交不了」与「合格」同形）；
 - driver start 的 stderr 现在落文件并随失败打进远端日志（同一硬规则：失败原因不再需要另起 ssh 手动复现）。
+- **回归控制**：脚本自己的 `--selfcheck` 新增 control 27c，**直接驱动产品函数**（⛔ 不让夹具复刻判定）：① 脏树 + 一个 `exit 1` 的 pre-commit hook（真副本的形态）⇒ `committed` 且提交数恰增 1（去掉 `--no-verify` 即变 `commit-failed`，所以该臂能取假）；② 干净树 ⇒ `clean` 且**不**新增提交（恒提交的实现会在此臂变红）；③ 无 `.git` 的普通目录 ⇒ `not-a-git-copy`。实跑 `bash plugin/scripts/verify-deliver-coldstart.sh --selfcheck` ⇒ `selfcheck: PASS`，逐字 `selfcheck: ac239-tracked-tree-prep committed=1 clean_noop=1 nogit=1`。
 
 `plugin/freshness-producers.json` 的 `_ac239_refresh_shape` 追加 (iii) 段：记录该激活前置、两类脏源、`chore(quay-init):` 前缀的必要性，以及本轮实测读数（机制描述，⛔ 不是运行史）。
 
@@ -95,6 +96,7 @@ quay driver: refusing start; shared fast safety check blocked activation:
 | 正（提交后） | `git add -u && git commit --no-verify` 后 `dirty=0` ⇒ `driver start` **rc=0**、`driver_alive=1`（当场起、当场 stop，未留驻） |
 | 真跑中的读数 | 远端 ⑦b 逐字 `tracked-tree prep: committed (dirty before=4, after=0)` → `driver start: promotion rc=0 worker rc=0 started=1 (tracked-tree prep=committed)` |
 | 实现提交未被污染 | 记录里 `commit_sha=c23e5098c1e6…`、`commit_files` 全是 Go 源码/测试（`internal/mcp/query/query.go` 等）——那条 `chore(quay-init):` 归一提交没有被选中 |
+| 回归（hermetic） | `--selfcheck` control 27c ⇒ `committed=1 clean_noop=1 nogit=1`（三臂都取到各自的值；干净树臂使「恒提交」的实现变红） |
 
 ### ⑤ 实跑（跨机，host B）与载体读数
 
@@ -149,6 +151,7 @@ CRITERION_EXIT=0
 - `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-214 --root .` ⇒ `verdict: pass`（`treeSha=578695ce…`）。
 - **负控制（判据仍能取假）**：`QUAY_GOAL009_FRESHNESS_K=0 bash /tmp/ac214-criterion-139c5b66.sh` ⇒ **EXIT=1** + stderr 逐条 `stale evidence: GOAL-009-AC-232:1/0 (margin -1), …`。⇒ 转绿不是恒真谓词。
 - 判据文本逐字节未变（本任务未改 `goals/`）。
+- 本 task worktree 的 scoped 门（`bash scripts/test.sh --for-task <id> --allow-thin`）⇒ **31/31 pass，EXIT=0**。
 
 ### ⑦ 本任务 ⛔ 未做的事（逐条，不以沉默代替）
 
@@ -162,11 +165,11 @@ CRITERION_EXIT=0
 - L_G：该轴仍暗,理由:本次只改验证脚本与 producer 映射（plugin/scripts + plugin/freshness-producers.json），未改 packages/ 依赖结构，未运行 archguard 仪器
 
 ## AC
-- [x] `.quay/routine-findings.jsonl` 中 finding `freshness-stale-goal-009-ac-239`（routine `freshness-refresh`，runId `freshness-refresh-1796684057567`）所描述的问题被复核并处置 —— 复核 = ① 同一实现独立重算复现 finding 的老化方向（`2a70808c…` ⇒ `distance=264`，margin snapshot `d=263 / margin −63`）；处置 = ② 定位并**修掉**挡住 remedy 的 ⑦b 激活闸缺陷（③，正/负控制见 ④）→ ③ `upgrade-face` 真跑 `PRODUCER_RC=0` / `UPGRADE-PAIR OK`（⑤）→ ④ 判据 `EXIT=0`、AC-239 `d=0 / margin 200`（⑥）。
-- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— **已修掉**：缺陷修在 `plugin/scripts/verify-deliver-coldstart.sh` ⑦b ①b；改后 AC-239 由 `d=263 / margin −63` 变为 `d=0 / margin 200`，载体 `:482` 与 AC-238 `:481` 在**同一 `project_root`** 上成对落账（`UPGRADE-PAIR OK`）。
+- [x] `.quay/routine-findings.jsonl` 中 finding `freshness-stale-goal-009-ac-239`（routine `freshness-refresh`，runId `freshness-refresh-1796684057567`）所描述的问题被复核并处置 —— 复核 = ① 同一实现独立重算复现 finding 的老化方向（`2a70808c…` ⇒ `distance=264`，margin snapshot `d=263 / margin −63`）；处置 = ② 定位并**修掉**挡住 remedy 的 ⑦b 激活闸缺陷（③，正/负控制见 ④，回归控制见 ③ 的 control 27c）→ ③ `upgrade-face` 真跑 `PRODUCER_RC=0` / `UPGRADE-PAIR OK`（⑤）→ ④ 判据 `EXIT=0`、AC-239 `d=0 / margin 200`（⑥）。
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— **已修掉**：缺陷修在 `plugin/scripts/verify-deliver-coldstart.sh` ⑦b ①b（`ac239_prepare_tracked_tree()` + selfcheck control 27c）；改后 AC-239 由 `d=263 / margin −63` 变为 `d=0 / margin 200`，载体 `:482` 与 AC-238 `:481` 在**同一 `project_root`** 上成对落账（`UPGRADE-PAIR OK`）。
 
 ## DoD
-- [x] 上面的判据实跑通过 —— ⑥ 逐字贴出 criterion 的七行 freshness + `CRITERION_EXIT=0` + `goal gate AC-214` `verdict: pass`；并给出 K=0 负控制（EXIT=1）证明判据能取假；④ 给出修复的两个方向（提交前 rc=1 / 提交后 rc=0 + driver_alive=1）。
+- [x] 上面的判据实跑通过 —— ⑥ 逐字贴出 criterion 的七行 freshness + `CRITERION_EXIT=0` + `goal gate AC-214` `verdict: pass`；并给出 K=0 负控制（EXIT=1）证明判据能取假；④ 给出修复的两个方向（提交前 rc=1 / 提交后 rc=0 + driver_alive=1）与 hermetic 回归控制（`--selfcheck` `committed=1 clean_noop=1 nogit=1`）；scoped 门 31/31 pass。
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑 —— 产出者与代码修复都由本任务的**派发链 worker** 执行（⑤ 的命令与远端日志），探针职责止于立案。
 
 ## Touches
