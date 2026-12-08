@@ -60,6 +60,14 @@ extract
 今天的 `strip-leading-frontmatter-pair` 是它**第一次真正立案**。⇒ 本任务的价值就在把这条链走完：
 代码真的改了，而不是又一次「已注意到」。
 
+**⛔ 这不是「所有副本都已修完」的声明。** 同一正则字面量仍逐字存在于本任务 Touches 之外的载体：
+`packages/quay-backlog/src/backlog-client.ts:43` 与 `plugin/scripts/task-double-frontmatter-check.ts:32`
+（`const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/`，共 2 处非测试副本；另有测试文件自带的
+第三处 `packages/quay-native/test/store.test.mjs:54`，是测试夹具不是产品副本）。例程对它们另有独立 finding
+（`frontmatter-regex-literal-triplication` 2026-09-29、`frontmatter-regex-replicated` 2026-10-22，均
+`real-duplication`），此前同样从未立案。本任务只处置 `strip-leading-frontmatter-pair` 点名的这对文件；
+那两处留给它们自己的 finding/任务，⛔ 不在本任务里顺手改（会把 Touches 撑破、并可能与并发兄弟任务撞面）。
+
 证据（本轮实跑，可复现）：
 
 - 副本计数（**代码位置**，用 `plugin/scripts/source-text-lib.ts` 的 `codeOnlyText` 掩掉注释后统计，
@@ -74,9 +82,11 @@ extract
 - `worker-driver.ts --verify-run`：exitCode 0，classification green，wallMs 27064，mustFix []
 - scoped 门 `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-strip-leading-frontmatter-pair --allow-thin`：
   111 tests, 0 fail（exit 0）
+- anti-drift Touches：`ANTI-DRIFT OK — 2 actual file(s), all within declared Touches`（exit 0）
+- `task_check`：`ok:true acTotal:2 acChecked:2 dodTotal:2 dodChecked:2`
 - Effect Prediction 读数：finding ts（2026-12-08T14:40:56.889Z）之后携带 `stripLeadingFrontmatter` 符号的记录数 = 0
   （对照：同一谓词在 ts 之前读到 7 条 ⇒ 谓词非恒零）。终判要等下一次 dedup 扫描，本读数只是「不早于修复的那一轮」。
-- L_D import-graph-check: files=658 edges=1898 valueSequences=1732 typeEdges=166 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0
+- L_D import-graph-check: files=658 edges=1898 valueEdges=1732 typeEdges=166 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0
 
 （L_G / archguard 本轮未评估：本机 PATH 上无 `archguard` 可执行文件，⛔ 不拿 0 冒充「无环」；
 ADR-007 的记录由上面那条可复现的 L_D 读数履行。）
