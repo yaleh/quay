@@ -42,7 +42,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { parseArgs as baseParseArgs, helpExit } from './gate-script-base.ts'
+// `readJsonOrNull` — the shared parse-or-null reader; the local private `readJson` it replaces was
+// the same readText→JSON.parse→null-on-throw body as host-parity-check.ts's copy (architecture-analysis
+// finding `dup-readjson-private-pair-host-doctor-host-parity`).
+import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
 
 const USAGE = [
   'host-doctor — READ-ONLY machine doctor for the Claude Code / Codex / agy quay surfaces',
@@ -102,16 +105,6 @@ const ONLY = typeof parsed.flags.host === 'string' ? parsed.flags.host : null
 function readText(file: string): string | null {
   try {
     return fs.readFileSync(file, 'utf8')
-  } catch {
-    return null
-  }
-}
-
-function readJson<T = any>(file: string): T | null {
-  const text = readText(file)
-  if (text === null) return null
-  try {
-    return JSON.parse(text) as T
   } catch {
     return null
   }
@@ -183,7 +176,7 @@ function which(cmd: string): boolean {
 /** The quay repo dogfoods the vendored build; every other project consumes a release. */
 const IS_DEV_WORKSPACE = exists(path.join(WORKSPACE, 'plugin', 'hosts.json'))
 
-const HOSTS_JSON = readJson<{
+const HOSTS_JSON = readJsonOrNull<{
   portableSkills: Array<{ name: string; packageName?: string }>
   hostOnlySkills: Record<string, string>
   hosts: Record<string, any>
@@ -258,7 +251,7 @@ function doctorClaude(): HostReport {
   const recordsFile = expandHome(h?.userInstall?.recordsFile || '~/.claude/plugins/installed_plugins.json')
   const userSettingsFile = expandHome(h?.userInstall?.settingsFile || '~/.claude/settings.json')
 
-  const records = readJson<any>(recordsFile)
+  const records = readJsonOrNull<any>(recordsFile)
   const entries: any[] = records?.plugins?.['quay@quay'] || []
   const userEntry = entries.find((e) => e?.scope === 'user')
   const projectEntries = entries.filter((e) => e?.scope === 'project')
@@ -280,7 +273,7 @@ function doctorClaude(): HostReport {
       detail: `${projectEntries.length} project-scope records pin quay@quay ${[...new Set(projectEntries.map((e) => e?.version))].join(',')} and stop following user-scope upgrades — remove them; the user-scope install already enables every project`,
     })
 
-  const userSettings = readJson<any>(userSettingsFile)
+  const userSettings = readJsonOrNull<any>(userSettingsFile)
   if (!userSettings) {
     checks.push({ name: 'claude.userSettings', state: 'not-evaluated', detail: `cannot read ${userSettingsFile}` })
   } else {
@@ -296,8 +289,8 @@ function doctorClaude(): HostReport {
   }
 
   // Which channel is this workspace using?
-  const proj = readJson<any>(path.join(WORKSPACE, '.claude', 'settings.json'))
-  const local = readJson<any>(path.join(WORKSPACE, '.claude', 'settings.local.json'))
+  const proj = readJsonOrNull<any>(path.join(WORKSPACE, '.claude', 'settings.json'))
+  const local = readJsonOrNull<any>(path.join(WORKSPACE, '.claude', 'settings.local.json'))
   const projEnabled = { ...(proj?.enabledPlugins || {}), ...(local?.enabledPlugins || {}) }
   readings.workspaceEnabledPlugins = projEnabled
   const devOn = projEnabled['quay@quay-dev'] === true
@@ -386,7 +379,7 @@ function doctorCodex(): HostReport {
       : { name: 'codex.userPluginEnabled', state: 'failed', detail: `marketplace=${hasMarketplace}, plugin enabled=${enabled} in ${userConfig}` })
   }
 
-  const manifest = readJson<any>(path.join(pluginDir, '.codex-plugin', 'plugin.json'))
+  const manifest = readJsonOrNull<any>(path.join(pluginDir, '.codex-plugin', 'plugin.json'))
   readings.installedVersion = manifest?.version ?? null
   if (!manifest) {
     checks.push({ name: 'codex.installedPackage', state: 'not-evaluated', detail: `no installed package at ${pluginDir}` })
@@ -400,7 +393,7 @@ function doctorCodex(): HostReport {
     checks.push(missing.length === 0 && extra.length === 0
       ? { name: 'codex.installedSkillsMatch', state: 'passed', detail: `${skills.length} skills == declared ${want.length}` }
       : { name: 'codex.installedSkillsMatch', state: 'failed', detail: `installed ${skills.length} vs declared ${want.length}; missing=${JSON.stringify(missing)}; extra=${JSON.stringify(extra)}` })
-    const mcp = readJson<any>(path.join(pluginDir, '.mcp.json'))
+    const mcp = readJsonOrNull<any>(path.join(pluginDir, '.mcp.json'))
     const entry = mcp?.mcpServers?.quay?.args?.[0]
     readings.installedMcpEntry = entry ?? null
     checks.push(entry && exists(expandHome(String(entry)))
@@ -504,7 +497,7 @@ function doctorAgy(): HostReport {
   const limit = Number(h?.skillBodyLimitBytes || 24000)
   const dist = path.join(HOME, '.local', 'share', 'quay', 'quay.js')
 
-  const mcp = readJson<any>(userMcp)
+  const mcp = readJsonOrNull<any>(userMcp)
   const entry = mcp?.mcpServers?.quay
   const arg0 = entry?.args?.[0]
   readings.userMcp = userMcp

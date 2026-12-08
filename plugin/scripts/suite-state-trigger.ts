@@ -78,7 +78,10 @@ import { fileURLToPath } from "node:url";
 // parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+// `readJsonOrNull` — the shared parse-or-null reader; the private `readJson` it replaces here was a
+// byte-identical copy of the body host-doctor.ts / host-parity-check.ts also carried
+// (architecture-analysis finding `dup-readjson-private-pair-host-doctor-host-parity`).
+import { flagValue, readJsonOrNull } from "./gate-script-base.ts";
 import { matchGlob, parseTouches } from "./touches-orthogonality-check.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 import { resolveKernelSibling, resolveKernelPluginRoot } from "./driver-runtime.ts";
@@ -644,17 +647,9 @@ export function recordRunnerDiedRound(root: string, crashed: SuiteState | null |
   return { written: true, reason: null, file, record: built.row };
 }
 
-function readJson<T>(p: string): T | null {
-  try {
-    return JSON.parse(fs.readFileSync(p, "utf8")) as T;
-  } catch {
-    return null;
-  }
-}
-
 /** 读套件状态文件；缺文件（外层还没跑第一轮）= null，不是错误。 */
 export function readSuiteState(root: string): SuiteState | null {
-  return readJson<SuiteState>(fullSuiteStatePath(root));
+  return readJsonOrNull<SuiteState>(fullSuiteStatePath(root));
 }
 
 // ── AC6 crash-watchdog (gap-full-suite-state-red-no-failure-detail-static-check-invisible) ──────────
@@ -1118,7 +1113,7 @@ export function isRunnerInFlight(state: SuiteState | null): boolean {
 function writeCrashState(root: string, crashed: SuiteState): void {
   try {
     const p = fullSuiteStatePath(root);
-    const onDisk = readJson<SuiteState>(p);
+    const onDisk = readJsonOrNull<SuiteState>(p);
     if (!onDisk || onDisk.state !== "running") return; // already terminal / absent — nothing to do
     if (crashed.runId && onDisk.runId !== crashed.runId) return; // newer generation owns the file
     writeJsonAtomic(p, crashed);
@@ -1218,7 +1213,7 @@ export interface RunOnceOpts {
 }
 
 export function runOnce(root: string, opts?: RunOnceOpts): RunOnceResult {
-  const memo = readJson<{
+  const memo = readJsonOrNull<{
     state: SuiteStateValue | null;
     lastRetriggerAt?: number | null;
     lastIntegrationHead?: string | null;

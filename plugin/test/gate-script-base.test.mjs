@@ -897,9 +897,21 @@ function fileOf(text) {
 // mirror-full-suite-state.ts's `readCurrentState` and red-window-triage.ts's `readState`. Both now
 // read through the base. `readCurrentState` stays EXPORTED (worker-fan-in.ts / worker-driver.ts / the
 // mirror test import it by that name) but delegates; `readState` was private and is gone.
+//
+// architecture-analysis finding `dup-readjson-private-pair-host-doctor-host-parity` named two MORE
+// private copies (`readJson` in host-doctor.ts and host-parity-check.ts, identical body, differing
+// only in the parameter name); the same body was also still inlined in suite-state-trigger.ts. All
+// three now read through the base, and the guard below is the CLASS predicate — it is driven by the
+// carrier list, so a future copy is a one-line addition here, not a new test.
 
-/** The two modules that carried a byte-identical private copy of the parse-or-null reader. */
-const PARSE_OR_NULL_CARRIERS = ["mirror-full-suite-state.ts", "red-window-triage.ts"];
+/** Every module that carried a byte-identical private copy of the parse-or-null reader. */
+const PARSE_OR_NULL_CARRIERS = [
+  "mirror-full-suite-state.ts",
+  "red-window-triage.ts",
+  "host-doctor.ts",
+  "host-parity-check.ts",
+  "suite-state-trigger.ts",
+];
 
 test("readJsonOrNull: defined exactly ONCE under plugin/scripts (gate-script-base.ts)", () => {
   const defs = scriptTsFiles().filter((f) => /\bfunction readJsonOrNull\b/.test(sourceOf(f)));
@@ -910,7 +922,7 @@ test("readJsonOrNull: defined exactly ONCE under plugin/scripts (gate-script-bas
   );
 });
 
-test("readJsonOrNull: neither former carrier re-inlines the body, and each IMPORTS the shared one", () => {
+test("readJsonOrNull: no former carrier re-inlines the body, and each IMPORTS the shared one", () => {
   for (const f of PARSE_OR_NULL_CARRIERS) {
     const src = sourceOf(f);
     // The extracted BODY — not the symbol — is what must be gone: a carrier may keep its own name
@@ -920,9 +932,24 @@ test("readJsonOrNull: neither former carrier re-inlines the body, and each IMPOR
       /JSON\.parse\(fs\.readFileSync\(/,
       `${f} must not keep a private parse-or-null body (import readJsonOrNull instead)`,
     );
+    // ⛔ The predicate above is NOT the whole class: the host-doctor/host-parity copies parsed a
+    // `readText()` result, so `/JSON\.parse\(fs\.readFileSync\(/` never matched them even before they
+    // were merged (verified on the pre-fix sources — hard rule 2's "dry-run on a known-true sample").
+    // The named declaration is the other observable shape, and it is the one the finding named.
+    // ⚠️ Limit, stated so a green run is not over-read (hard rule 3b): this is a name+shape predicate,
+    // not a parser — a copy under some other name would pass both halves and must be caught by the
+    // instrument (archguard), not by this guard.
+    assert.doesNotMatch(
+      src,
+      /\bfunction\s+readJson\b/,
+      `${f} declares a private readJson; import readJsonOrNull from the base instead`,
+    );
+    // Quote style is not the subject: the three architecture-analysis carriers import with single
+    // quotes, the two semantic-dedup-scan ones with double. Pinning one style would have made this
+    // half of the guard pass for the wrong reason (hard rule 2 — judge the import, not its spelling).
     assert.match(
       src,
-      /import \{[^}]*\breadJsonOrNull\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      /import \{[^}]*\breadJsonOrNull\b[^}]*\} from ["']\.\/gate-script-base\.ts["']/,
       `${f} does not import readJsonOrNull from the base`,
     );
   }

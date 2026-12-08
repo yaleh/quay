@@ -22,7 +22,10 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { parseArgs as baseParseArgs, helpExit } from './gate-script-base.ts'
+// `readJsonOrNull` — the shared parse-or-null reader; the local private `readJson` it replaces was
+// the same readText→JSON.parse→null-on-throw body as host-doctor.ts's copy (architecture-analysis
+// finding `dup-readjson-private-pair-host-doctor-host-parity`).
+import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
 import { hostNameBranchLines } from './checker-lib.ts'
 
 const USAGE = [
@@ -64,11 +67,6 @@ function isDir(p: string): boolean {
 function readText(p: string): string | null {
   try { return fs.readFileSync(p, 'utf8') } catch { return null }
 }
-function readJson<T = any>(p: string): T | null {
-  const t = readText(p)
-  if (t === null) return null
-  try { return JSON.parse(t) as T } catch { return null }
-}
 function dirNames(p: string): string[] {
   try {
     return fs.readdirSync(p, { withFileTypes: true })
@@ -84,7 +82,7 @@ const push = (name: string, state: State, detail: string) => checks.push({ name,
 const ok = (name: string, cond: boolean, detail: string) => push(name, cond ? 'passed' : 'failed', detail)
 
 const hostsPath = path.join(ROOT, 'plugin', 'hosts.json')
-const hostsJson = readJson<any>(hostsPath)
+const hostsJson = readJsonOrNull<any>(hostsPath)
 if (!hostsJson) {
   push('hostsJson.readable', 'not-evaluated', `cannot read/parse ${rel(hostsPath)}`)
   emitAndExit()
@@ -152,7 +150,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
   const pkgMcp = path.join(ROOT, '.codex-plugin', '.mcp.json')
   ok('codex.packageFiles', exists(pkgManifest) && exists(pkgMcp),
     `manifest=${exists(pkgManifest)}, .mcp.json=${exists(pkgMcp)}`)
-  const manifest = readJson<any>(pkgManifest)
+  const manifest = readJsonOrNull<any>(pkgManifest)
   const expectedSkillsRef = `./${codexSkills.packageRoot}/`
   ok('codex.packageSkillsField', manifest?.skills === expectedSkillsRef,
     `.codex-plugin/plugin.json skills=${JSON.stringify(manifest?.skills ?? null)} (must be ${JSON.stringify(expectedSkillsRef)} — hosts.codex.skills.packageRoot)`)
