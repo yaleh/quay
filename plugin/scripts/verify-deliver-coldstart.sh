@@ -1719,27 +1719,18 @@ ac239_baseline_state() {
 ac239_prepare_tracked_tree() {
   local root="$1" tree_prep="not-a-git-copy" before="" after=""
   if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
-    tree_prep="clean"
-    before="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+    tree_prep="clean"; before="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
     if [ -n "$before" ]; then
       tree_prep="commit-failed"
-      if git -C "$root" add -u -- . >/dev/null 2>&1 \
-         && git -C "$root" -c user.name=quay-verify -c user.email=verify@localhost \
-              commit -q --no-verify -m "chore(quay-init): commit isolated-copy tracked tree before AC-239 driver activation (upgrade laydown + inherited aged-source changes)" >/dev/null 2>&1; then
+      if git -C "$root" add -u -- . >/dev/null 2>&1 && git -C "$root" -c user.name=quay-verify -c user.email=verify@localhost commit -q --no-verify -m "chore(quay-init): commit isolated-copy tracked tree before AC-239 driver activation (upgrade laydown + inherited aged-source changes)" >/dev/null 2>&1; then
         tree_prep="committed"
       fi
     fi
     after="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
   fi
-  AC239_TREE_PREP="$tree_prep"
-  echo "  [⑦b] tracked-tree prep: $tree_prep (dirty before=$(printf '%s\n' "$before" | grep -c . || true), after=$(printf '%s\n' "$after" | grep -c . || true))"
-  if [ -n "$before" ]; then
-    echo "    pre-existing tracked changes in the isolated copy:"
-    printf '%s\n' "$before"
-  fi
-  if [ -n "$after" ]; then
-    echo "  [⑦b] WARNING: tracked tree STILL dirty after prep ⇒ driver activation will refuse it (checkFastActivationSafety)" >&2
-  fi
+  AC239_TREE_PREP="$tree_prep"; echo "  [⑦b] tracked-tree prep: $tree_prep (dirty before=$(printf '%s\n' "$before" | grep -c . || true), after=$(printf '%s\n' "$after" | grep -c . || true))"
+  if [ -n "$before" ]; then echo "    pre-existing tracked changes in the isolated copy:"; printf '%s\n' "$before"; fi
+  if [ -n "$after" ]; then echo "  [⑦b] WARNING: tracked tree STILL dirty after prep ⇒ driver activation will refuse it (checkFastActivationSafety)" >&2; fi
   return 0
 }
 
@@ -1909,18 +1900,15 @@ BODY
   # FAMILY-3 规则是 raw indexOf 找第一个竖线字符（不区分单竖线与双竖线），那种写法会被读成
   # 「管道后读退出码」并往该族新增一条实例，而那一族的门是 shrink-only。同本文件 ③ 升级动作那里的
   # set +e / 取 rc / set -e 既有形（该处注释记着同一件事，落地时被 pre-commit guard 实测拦下过）。
-  local d_rc_p=0 d_rc_w=0 d_err_p="" d_err_w="" d_err_file=""
+  local d_rc_p=0 d_rc_w=0 d_err_p="" d_err_w="" d_err_file="$(mktemp -t ac239-driver-start.XXXXXX)"
   # stderr 落文件再读回：不丢流的理由是「起不来的原因」只有那里有 —— 实测 2026-12-07 远端日志只有
   # `driver start: promotion rc=1 worker rc=1 started=0`，真原因（激活闸拒绝脏树）要另起 ssh 手动复现
   # 才看得到 ⇒ 失败形态与「实现失败」同形（硬规则 3b）。
-  d_err_file="$(mktemp -t ac239-driver-start.XXXXXX)"
   set +e
   (cd "$root" && node "$qrl" driver start --kind promotion --root "$root") >/dev/null 2>"$d_err_file"
-  d_rc_p=$?
-  d_err_p="$(head -4 "$d_err_file" 2>/dev/null || true)"
+  d_rc_p=$?; d_err_p="$(head -4 "$d_err_file" 2>/dev/null || true)"
   (cd "$root" && node "$qrl" driver start --kind worker --root "$root") >/dev/null 2>"$d_err_file"
-  d_rc_w=$?
-  d_err_w="$(head -4 "$d_err_file" 2>/dev/null || true)"
+  d_rc_w=$?; d_err_w="$(head -4 "$d_err_file" 2>/dev/null || true)"
   rm -f "$d_err_file"
   set -e
   if [ "$d_rc_p" = "0" ] && [ "$d_rc_w" = "0" ]; then AC239_DRIVERS_STARTED=1; fi
@@ -6508,31 +6496,21 @@ FAKE_NPM
   #   Arm 2 (clean fixture): state=clean and the commit count does NOT change — a function that always
   #   commits would fail this arm, so arm 1 is not vacuously true.
   #   Arm 3 (plain dir, no .git): state=not-a-git-copy — 读不懂 ≠ 合格（硬规则 3b）.
-  local ac239_prep_target="$tmp/ac239-prep-target" ac239_prep_plain="$tmp/ac239-prep-plain"
-  mkdir -p "$ac239_prep_target/.quay" "$ac239_prep_plain"
-  printf 'a\n' > "$ac239_prep_target/tracked.txt"
-  printf 'b\n' > "$ac239_prep_target/.quay/config.yml"
+  local ac239_prep_target="$tmp/ac239-prep-target" ac239_prep_plain="$tmp/ac239-prep-plain"; mkdir -p "$ac239_prep_target/.quay" "$ac239_prep_plain"
+  printf 'a\n' > "$ac239_prep_target/tracked.txt"; printf 'b\n' > "$ac239_prep_target/.quay/config.yml"
   if git -C "$ac239_prep_target" init -q 2>/dev/null; then
-    git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost add -A >/dev/null 2>&1
-    git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost commit -q -m "fixture" >/dev/null 2>&1
-    printf '#!/bin/sh\nexit 1\n' > "$ac239_prep_target/.git/hooks/pre-commit"
-    chmod +x "$ac239_prep_target/.git/hooks/pre-commit"
+    git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost add -A >/dev/null 2>&1 && git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost commit -q -m "fixture" >/dev/null 2>&1
+    printf '#!/bin/sh\nexit 1\n' > "$ac239_prep_target/.git/hooks/pre-commit"; chmod +x "$ac239_prep_target/.git/hooks/pre-commit"
     printf 'a2\n' >> "$ac239_prep_target/tracked.txt"
-    AC239_TREE_PREP=""
-    ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
+    AC239_TREE_PREP=""; ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
     local ac239_prep_state="$AC239_TREE_PREP" ac239_prep_count=0 ac239_prep_count2=0
     ac239_prep_count="$(git -C "$ac239_prep_target" rev-list --count HEAD 2>/dev/null || echo 0)"
-    if [ "$ac239_prep_state" = "committed" ] && [ "$ac239_prep_count" = "2" ] \
-       && [ -z "$(git -C "$ac239_prep_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ]; then
-      ac239_prep_committed=1
-    fi
-    AC239_TREE_PREP=""
-    ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
+    if [ "$ac239_prep_state" = "committed" ] && [ "$ac239_prep_count" = "2" ] && [ -z "$(git -C "$ac239_prep_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ]; then ac239_prep_committed=1; fi
+    AC239_TREE_PREP=""; ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
     ac239_prep_count2="$(git -C "$ac239_prep_target" rev-list --count HEAD 2>/dev/null || echo 0)"
     [ "$AC239_TREE_PREP" = "clean" ] && [ "$ac239_prep_count2" = "$ac239_prep_count" ] && ac239_prep_clean_noop=1
   fi
-  AC239_TREE_PREP=""
-  ac239_prepare_tracked_tree "$ac239_prep_plain" >/dev/null 2>&1 || true
+  AC239_TREE_PREP=""; ac239_prepare_tracked_tree "$ac239_prep_plain" >/dev/null 2>&1 || true
   [ "$AC239_TREE_PREP" = "not-a-git-copy" ] && ac239_prep_nogit=1
   AC239_TREE_PREP=""
 
