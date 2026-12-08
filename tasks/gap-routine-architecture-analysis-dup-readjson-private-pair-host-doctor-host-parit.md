@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-readjson-private-pair-host-doctor-host
 title: "architecture-analysis: archguard_detect_duplicates at defaults (scope
   4747cc54 plugin/scripts, generatedAt 2026-12-08T14:50:23Z, 336 files / 9782
   functions) returns exactly this on"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
