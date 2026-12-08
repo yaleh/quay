@@ -31,15 +31,50 @@ archguard_detect_duplicates at defaults (scope 4747cc54 plugin/scripts, generate
 ## Requested action
 Merge, do not split: replace both private readJson copies with the imported readJsonOrNull (one import line per file, no new module, no directory-cycle risk since gate-script-base is already a leaf dependency of both), and fold this into the existing helper-block cluster carrier rather than filing a separate task per helper; AC: neither file declares readJson, both import readJsonOrNull, host-doctor/host-parity exit codes unchanged, plugin suite green
 
+## 处置记录（5b：同一 body 的其它实例也一并处置）
+
+已修（FR-1）。三处私有/内联的 parse-or-null 读法全部改读 `gate-script-base.ts` 的 `readJsonOrNull`：
+
+- `plugin/scripts/host-doctor.ts`：删除私有 `readJson`，import 增 `readJsonOrNull`，8 处调用点改名。
+- `plugin/scripts/host-parity-check.ts`：同上，2 处调用点改名。
+- `plugin/scripts/suite-state-trigger.ts:647`（**finding 未列、5b 扫描新增**）：该处原样内联
+  `try { return JSON.parse(fs.readFileSync(p, "utf8")) as T } catch { return null }` —— 与共享导出**逐字同 body**，
+  仅形态不同（内联 fs 读 vs 委托 readText）。一并合入，3 处调用点改名。`experiment-manifest.ts:252` 的
+  `function readJson` 返回 `{value, exists, readable, error}` 四字段状态记录，**契约不同，判定为类外**，未动。
+
+语义等价（不是行为变更）：两条路径在「读失败」与「解析失败」上都返回 `null`（readText 的 null 分支 ≡ catch）。
+
+### 判定产物：类守卫（把 AC 变成可长期复查的谓词）
+
+`plugin/test/gate-script-base.test.mjs` 的 `PARSE_OR_NULL_CARRIERS` 由 2 条扩到 5 条（新增三处载体）。
+原有谓词只有 `/JSON\.parse\(fs\.readFileSync\(/` 这一条 —— **它对 host 两文件恒真**（它们解析的是
+`readText()` 的返回值，从不内联 fs 读），因此新增第二条谓词 `/function\s+readJson\b/`（finding 点名的声明形态）。
+import 谓词由只认双引号放宽为 `["']`：三处新载体用单引号，不放宽会让这半条守卫因**引号拼写**而非契约转绿。
+
+**双向干跑（硬规则 2 的零计数配套动作，本任务的负控制）**：把三条谓词对着 `git show develop:<file>` 的
+pre-fix 源跑一遍 → host-doctor `inline=false decl=true import=false` RED、host-parity-check 同、
+suite-state-trigger `inline=true decl=true import=false` RED；两个早先已修的载体 GREEN。谓词的
+**已知边界**（写进测试注释，硬规则 3b）：它是 name+shape 谓词而非 parser，换个名字的副本会穿过它，
+那类由仪器（archguard）发现，不由本守卫兜底。
+
+### 退出码不变（AC 的一半，取真实读数）
+
+同一命令、同一台机、同一时刻各跑一次（worktree vs 主检出 develop 基线）：
+`host-doctor` 0 → 0；`host-parity-check` 0 → 0。逐 check 的 `(name, state)` 序列完全一致
+（verdict/exit 也相同）；唯一差异是报告里回显的 `root` 路径。
+
 ## Effect Prediction
 - metric: concept_recurs_after_merge
 - expected: false
 - statement: 修复后 `<none>` 不再以同一 subject 复发（同 concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-08T14:49:00.351Z
 
+## ADR-007 dark-axis record
+- L_G private_parse_or_null_copies: 0 (plugin/scripts; `grep -c 'JSON.parse(fs.readFileSync('` = 0 in all three carriers, class guard green on 5 carriers / red on their pre-fix sources)
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `dup-readjson-private-pair-host-doctor-host-parity`（routine `architecture-analysis`，runId `architecture-analysis-1796741340351`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `dup-readjson-private-pair-host-doctor-host-parity`（routine `architecture-analysis`，runId `architecture-analysis-1796741340351`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
 - [ ] 上面的判据实跑通过
@@ -48,5 +83,7 @@ Merge, do not split: replace both private readJson copies with the imported read
 ## Touches
 - `plugin/scripts/host-doctor.ts`
 - `plugin/scripts/host-parity-check.ts`
+- `plugin/scripts/suite-state-trigger.ts`
 - `plugin/scripts/gate-script-base.ts`
+- `plugin/test/gate-script-base.test.mjs`
 - `tasks/gap-routine-architecture-analysis-dup-readjson-private-pair-host-doctor-host-parit.md`
