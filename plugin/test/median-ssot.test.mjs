@@ -248,9 +248,9 @@ test("⑥ no consumer carries the leaf's even-average body lines", () => {
 // back under a DIFFERENT name (or inlined at a call site) would not trip ②'s declaration predicate
 // but would carry the body. The needle is per consumer and is drawn from the declaration that file
 // actually carried, so it cannot collide with an unrelated function that shares one line — e.g.
-// rework-predictors.ts's `quantile` legitimately keeps `if (xs.length === 0) return NaN;` (the
-// separate, rate-gated `percentile-conventions-diverged` finding), so the empty-policy LINE alone is
-// not a usable needle there; `s.length >> 1` is (that bit-shift was that median's own).
+// rework-predictors.ts's `quantile` is now the dist-stats.ts leaf's function (routine finding
+// `percentile-two-index-conventions`), so its old `if (xs.length === 0) return NaN;` line is gone;
+// `s.length >> 1` is the per-consumer needle here (that bit-shift was that median's own).
 const REMOVED_BODIES = [
   ["plugin/scripts/crystallization-half-life.ts", "Math.round(((sortedAsc[mid - 1] + sortedAsc[mid]) / 2) * 10) / 10"],
   ["plugin/scripts/fast-mode-telemetry.ts", "if (sorted.length % 2 === 1) return sorted[mid];"],

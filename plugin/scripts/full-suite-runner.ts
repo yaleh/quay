@@ -130,6 +130,7 @@ import { fileURLToPath } from "node:url";
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
 import { flagValue, toEpochSeconds } from "./gate-script-base.ts";
+import { nearestRankIndex } from "./dist-stats.ts";
 
 import { runOnce, isRunnerInFlight, type SuiteState as TriggerSuiteState } from "./suite-state-trigger.ts";
 // gap-precommit-guard-blocks-commits-not-working-tree-edits — the assertion-surface resolution is the
@@ -1189,8 +1190,9 @@ export function perFileMemoryHighWaterBytes(rows: unknown[], percentile = SUITE_
   }
   if (samples.length === 0) return null;
   samples.sort((a, b) => a - b);
-  const idx = Math.min(samples.length - 1, Math.max(0, Math.ceil(percentile * samples.length) - 1));
-  return samples[idx] * 1024;
+  // The ONE nearest-rank index (plugin/scripts/dist-stats.ts, routine finding
+  // `percentile-two-index-conventions`) — ⛔ not a local copy of the arithmetic.
+  return samples[nearestRankIndex(samples.length, percentile)] * 1024;
 }
 
 /** The measured per-file memory high-water this host last recorded — read from the round record the

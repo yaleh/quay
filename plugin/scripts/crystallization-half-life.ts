@@ -64,6 +64,7 @@ import { fileURLToPath } from "node:url";
 // `median-empty-policy-diverged`). Its empty policy is `null` — which is already this report's type
 // for `interval.median`, so nothing here has to invent a number for an empty sample.
 import { median } from "./median.ts";
+import { percentileOrNull as percentile } from "./dist-stats.ts";
 import { walkFiles } from "./fs-walk.ts";
 
 // ── vocabulary ────────────────────────────────────────────────────────────────────────────────
@@ -796,13 +797,11 @@ export function parseHardRules(root: string, claudeMdRel: string, index: RepoInd
 
 // ── interval statistics ───────────────────────────────────────────────────────────────────────
 
-/** Nearest-rank percentile: index = ceil(p·n) − 1 over the ASCENDING values. Stated explicitly so
- * the reading is reproducible rather than "the middle-ish one". */
-export function percentile(sortedAsc: number[], p: number): number | null {
-  if (sortedAsc.length === 0) return null;
-  const idx = Math.max(0, Math.min(sortedAsc.length - 1, Math.ceil(p * sortedAsc.length) - 1));
-  return sortedAsc[idx];
-}
+// `percentile` is the SHARED leaf's statistic (`plugin/scripts/dist-stats.ts`, routine finding
+// `percentile-two-index-conventions`): ONE index convention (`ceil(p·n) − 1`) and ONE empty policy
+// (`null`). This file's own copy agreed on the index but the leaf now owns it for every consumer.
+// ⛔ Do not re-declare it here.
+export { percentile };
 
 /** This report's DISPLAY rounding (1 decimal) for the interval median — kept here, not in the
  *  shared statistic, because formatting is a consumer's choice. It is also a no-op in practice:

@@ -517,9 +517,10 @@ export function measureRoot(
   return out;
 }
 
-// `mean` / `quantile` are REUSED from rework-predictors.ts (the same nearest-rank definition this
-// file used to carry as a private `mean`/`percentile` pair — a byte-identical duplicate the routine's
-// `semantic-dedup-scan` filed as `percentile-quantile-copy`). ⛔ Do not re-declare them here.
+// `mean` is REUSED from rework-predictors.ts, and `quantile` from its ONE leaf
+// (`plugin/scripts/dist-stats.ts`, re-exported by rework-predictors) — this file used to carry a
+// private `mean`/`percentile` pair, a byte-identical duplicate the routine's `semantic-dedup-scan`
+// filed as `percentile-quantile-copy` / `percentile-two-index-conventions`. ⛔ Do not re-declare them.
 
 /** worker-hours per 1000 changed lines over a set of tasks (the throughput headline). */
 function workerHoursPer1000Lines(tasks: TaskMeasure[]): number | null {
@@ -568,7 +569,9 @@ function bootstrapInterval(
     if (v !== null && Number.isFinite(v)) vals.push(v);
   }
   if (vals.length < 10) return null;
-  return { lo: quantile(vals, 0.025), hi: quantile(vals, 0.975) };
+  // `quantile` is the shared leaf's statistic (empty ⇒ `null`); the length guard makes the decode
+  // unreachable, and it is written out rather than asserted so a future guard edit shows up as NaN.
+  return { lo: quantile(vals, 0.025) ?? Number.NaN, hi: quantile(vals, 0.975) ?? Number.NaN };
 }
 
 /** Simple OLS on (x, y) pairs; null when x has no variance. */
@@ -640,7 +643,7 @@ export function fitCostModel(tasks: TaskMeasure[], iterations: number, seed: num
   const ciFor = (key: "a" | "b" | "c" | "d" | "f0" | "f1"): Interval | null => {
     const vals = draws.map((d) => d[key]).filter((v) => Number.isFinite(v));
     if (vals.length < 10) return null;
-    return { lo: quantile(vals, 0.025), hi: quantile(vals, 0.975) };
+    return { lo: quantile(vals, 0.025) ?? Number.NaN, hi: quantile(vals, 0.975) ?? Number.NaN };
   };
   const param = (v: number | null | undefined, key: "a" | "b" | "c" | "d" | "f0" | "f1"): ModelParam => ({
     value: typeof v === "number" && Number.isFinite(v) ? v : null,

@@ -562,6 +562,11 @@ test("primitives: median/quantile/mean/rank/spearman behave on known inputs", ()
   assert.equal(median([]), null);
   assert.equal(quantile([1, 2, 3, 4, 5], 0.5), 3);
   assert.equal(quantile([1, 2, 3, 4, 5], 0.9), 5);
+  // `quantile` is now the SHARED leaf's statistic (plugin/scripts/dist-stats.ts, routine finding
+  // `percentile-two-index-conventions`): ONE index convention (`ceil(p·n)−1`) and ONE empty policy.
+  // This file's own copy used to answer `NaN` — the third sentinel — for an empty sample.
+  assert.equal(quantile([], 0.9), null, "an empty sample is NOT MEASURED (null), never NaN");
+  assert.equal(quantile([1, 2, 3], 0.9), 3, "n=3 p90 is the max under nearest rank (ceil(0.9·3)=3)");
   // Ties share the mean rank — the standard correction, so a tied pair cannot inflate rho.
   assert.deepEqual(rank([10, 10, 20]), [1.5, 1.5, 3]);
   assert.equal(spearman([1, 2, 3, 4], [1, 2, 3, 4]), 1);
