@@ -138,3 +138,11 @@ audit and relocate task-status-events / task-transition / control-state / contro
 - `plugin/test/touches-parser-rules-a.test.mjs`
 - `scripts/branch-selfhost-probe.mjs`
 - `tasks/gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix.md`
+
+## Blocker
+
+**2026-12-09T15:52:04.288Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: goal criterion(s) name a .ts path that no longer exists — locate the carrier by what it EXPORTS (or by the production surface), do not re-pin the old directory:
+- run_id：wk-prod-anchor
+- session_id：76d420ef-0f54-44de-b34c-f987959b316f
