@@ -36,6 +36,14 @@
 //     not-evaluated, never supported;
 //   · a malformed/missing reconciliation document ⇒ the whole source is not-evaluated (exit 3).
 //
+// ⛔ DELIBERATELY NOT THE SAME CHECK AS architecture-analysis-schedule-check.ts
+// (tasks/gap-architecture-analysis-effective-schedule-contract). That checker judges ONE routine in
+// ONE workspace against four surfaces that each carry a cadence opinion. This one judges EVERY
+// configured routine across EVERY workspace in a phase-1 record, against two axes the single-routine
+// checker does not model at all: whether an ENABLED/ACTIVE owner driver kind exists, and whether the
+// trigger kind can fire in the workspace's operating mode. Neither re-implements the other, and
+// neither re-derives what the phase-1 record already read.
+//
 // ⛔ READ-ONLY, BY CONSTRUCTION (verified mechanically in
 // plugin/test/routine-driver-consistency.test.mjs): this module imports NO child_process, never calls
 // process.kill, and never opens anything for writing. It starts/stops no driver and writes no carrier.
