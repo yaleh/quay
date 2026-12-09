@@ -64,8 +64,10 @@ A real published artifact is assembled through both the Codex and agy host packa
 
 ## Blocker
 
-**2026-12-09T13:57:25.865Z — worker 未落地（exited-not-landed）**
+**2026-12-09T14:08:30.186Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: incomplete suite (677/677 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-portable-skill-runtime-closure.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-portable-skill-runtime-closure -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
 - run_id：wk-prod-anchor
-- session_id：3cf2882b-3051-4e13-a53a-6805cdba3f83
+- session_id：0763b36a-dd7c-4789-a63e-c092040514a2
