@@ -24,7 +24,7 @@ Four Core stores carry the same readdir -> parse-in-try/catch -> {file,error} ->
 - 涉及文件：
 - `packages/quay/src/core/adr-store.ts:174`
 - `packages/quay/src/core/document-store.ts:114`
-- `packages/quay/src/core/meta-store.ts:124`
+- `packages/quay/src/meta-store.ts:124`（探针记作 `core/meta-store.ts`，实际文件在 `packages/quay/src/meta-store.ts`，第 124 行内容一致）
 - `packages/quay/src/core/goal-store-reads.ts:192`
 - kind：`same-symbol-multi-file`
 - verdict：`real-duplication`
@@ -49,6 +49,8 @@ extract a parameterised carrier-walk (prefix/parse/filter) used by all four stor
 ## Touches
 - `packages/quay/src/core/adr-store.ts`
 - `packages/quay/src/core/document-store.ts`
-- `packages/quay/src/core/meta-store.ts`
+- `packages/quay/src/meta-store.ts`
 - `packages/quay/src/core/goal-store-reads.ts`
+- `packages/quay/src/core/frontmatter-store-base.ts`
+- `packages/quay/test/frontmatter-store-base.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-store-listwithmalformed-four-copies.md`
