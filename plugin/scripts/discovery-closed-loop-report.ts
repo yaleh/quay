@@ -42,6 +42,18 @@
 // which exists so that a shape this classifier does not know is REPORTED rather than silently dropped
 // into one of the named buckets. Every class is counted SEPARATELY; there is no `blocked: true`.
 //
+// ── THE CLASS COMES FROM A TYPED FIELD, PROSE IS ONLY A LABELLED LEGACY LANE ───────────────────────
+// (gap-discovery-report-typed-outcome-classification) `fact.value.outcome` is the producer's own
+// STRUCTURED outcome — the vocabulary is declared ONCE in `driver-runtime.ts` (`FACT_OUTCOMES`) and
+// stamped by the producers (`probe-routine.ts`, `quality-gate-driver.ts`). When it is present it DECIDES
+// the class and the `reason` prose is never consulted: a successful scan whose reason merely contains a
+// refusal phrase stays a success, and a kill-switch record phrased like a scan stays `disabled`.
+// Records that PREDATE the contract are still classifiable from prose, but every row now carries
+// `source` (`typed-outcome` / `typed-kind` / `legacy-prose` / `invalid-outcome`) and every round block
+// counts the sources, so «decided by the contract» and «decided by prose» are two different readings
+// instead of one number (硬规则 3b). ⛔ An outcome token that is present but NOT a member is
+// `unclassified(outcome:<x>)` — never a success bucket, never silently prose-classified.
+//
 // ── REUSE, NEVER RE-DERIVE (硬规则 5b) ────────────────────────────────────────────────────────────
 // The concept key comes from the ledger module's own `conceptKeyOfCluster` (the SAME value the round
 // writes and the batch ingester dedups on); the landing commit from the portfolio module's own
@@ -78,7 +90,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { SCRIPT_REPO_ROOT, resolveEngineModule, readRefuterStage } from "./open-semantic-discovery-routine.ts";
-import { STOPPED_MID_ROUND } from "./driver-runtime.ts";
+import { STOPPED_MID_ROUND, isFactOutcome, type FactOutcome } from "./driver-runtime.ts";
 
 // ── the carriers this report reads (relative to a host's SHARED checkout) ─────────────────────────
 
@@ -140,6 +152,11 @@ export const ROUND_CLASSES = Object.freeze([
  *  never been observed. */
 export const UNCLASSIFIED_PREFIX = "unclassified(";
 
+/** WHICH reading decided a row's class. Four values, because "a structured field said so" (contract or
+ *  the pre-contract `scan-round` shape), "the prose said so" (a record older than the contract) and "a
+ *  structured field was present but unintelligible" are three DIFFERENT claims about the same row. */
+export type FactClassSource = "typed-outcome" | "typed-kind" | "legacy-prose" | "invalid-outcome";
+
 // ── the chain, in order (AC3's link sequence) ─────────────────────────────────────────────────────
 
 export const LINK_ORDER = Object.freeze(["carrier", "verifier", "refuter", "task", "merge", "effect"] as const);
@@ -154,6 +171,18 @@ const isStr = (x: unknown, min = 0): boolean => typeof x === "string" && x.trim(
 /** THE "could not read it" value. Every link uses this shape and no other. */
 export const notEvaluated = (reason: string): string => `not-evaluated:${reason}`;
 const isNotEvaluated = (x: unknown): boolean => isStr(x, 1) && String(x).startsWith("not-evaluated:");
+
+/** The contract token → this report's class name. IDENTITY for the five substantive states (one
+ *  vocabulary; ⛔ a second mapping table would be a second definition to keep in step, 硬规则 5b), and
+ *  `unknown` is its OWN class — ⛔ never folded into a success/failure bucket. */
+export const FACT_OUTCOME_CLASS: Readonly<Record<FactOutcome, string>> = Object.freeze({
+  "ran-with-clusters": "ran-with-clusters",
+  "ran-empty": "ran-empty",
+  "not-due": "not-due",
+  "disabled": "disabled",
+  "failed": "failed",
+  unknown: notEvaluated("fact-outcome-unknown"),
+});
 
 /** One `*.jsonl` carrier, read line-by-line. Returns the parseable records WITH their 1-based line
  *  numbers (the citation the chain carries) and the count of lines that did not parse. A carrier that
@@ -343,15 +372,24 @@ export interface RoundRow {
   /** The Fact's own reason string, verbatim — the citation for the class. */
   reason: string;
   detail: Record<string, unknown> | null;
+  /** WHICH reading produced `cls` (see `FactClassSource`). A row whose class came from the typed
+   *  contract and one whose class came from legacy prose are the same `cls` string but different
+   *  claims, so the difference is a field, not a footnote. */
+  source: FactClassSource;
 }
 
 /**
  * Classify ONE routine Fact out of a resident round record. PURE.
  *
- * The order of the tests IS the precedence rule, and each test is written against the shape the
- * routine that writes it actually emits (both the current prose form and the older `not-evaluated:<x>`
- * form, which coexisted in production carriers — a classifier that knew only one of them would report
- * a whole host's rounds as `unclassified`).
+ * THE ORDER OF THE TESTS IS THE PRECEDENCE RULE, and the two halves of it are different in kind:
+ *   ⓪–② TYPED — decided by a STRUCTURED field (`value.outcome` from the contract, `value.kind ===
+ *      "scan-round"` from the pre-contract producer, the record's own `stopped_mid_round` /
+ *      `skipped_routines` flags). When `value.outcome` is a contract member it DECIDES the class and the
+ *      `reason` prose is never read: «a scan found nothing» cannot be re-read as «the scan did not run»
+ *      just because the reason happens to contain a refusal word, and the reverse (硬规则 2).
+ *   ③–⑨ LEGACY PROSE — only for records that predate the contract (no `value.outcome` and no
+ *      `scan-round` kind). Kept so a historical carrier stays readable, but every such row is labelled
+ *      `source:"legacy-prose"` and counted separately in the round block.
  *
  * @param fact the `{name, value, state, reason}` Fact from a `quality-round` record
  * @param record the containing record (for `stopped_mid_round` / `skipped_routines`)
@@ -361,69 +399,119 @@ export function classifyRoundFact(
   fact: Record<string, unknown>,
   record: Record<string, unknown>,
   routine: string,
-): { cls: string; reason: string; detail: Record<string, unknown> | null } {
+): { cls: string; reason: string; detail: Record<string, unknown> | null; source: FactClassSource } {
   const reason = isStr(fact.reason, 1) ? String(fact.reason) : "";
   const state = isStr(fact.state, 1) ? String(fact.state) : "";
   const value = isObj(fact.value) ? fact.value : {};
 
   // ① the ROUND-LEVEL interruption readings win over the Fact's own words: a round the caller recorded
-  //    as interrupted did not finish, whatever the last Fact it managed to emit says.
+  //    as interrupted did not finish, whatever the last Fact it managed to emit says. Both are
+  //    STRUCTURED fields on the record — this is the typed half, ⛔ not prose.
   if (record.stopped_mid_round === true || isObj(record.stopped_mid_round)) {
-    return { cls: "stopped-mid-round", reason, detail: isObj(record.stopped_mid_round) ? record.stopped_mid_round : null };
+    return { cls: "stopped-mid-round", reason, detail: isObj(record.stopped_mid_round) ? record.stopped_mid_round : null, source: "typed-kind" };
   }
   if (Array.isArray(record.skipped_routines) && record.skipped_routines.includes(routine)) {
-    return { cls: "stopped-mid-round", reason, detail: { skipped_routines: record.skipped_routines } };
+    return { cls: "stopped-mid-round", reason, detail: { skipped_routines: record.skipped_routines }, source: "typed-kind" };
   }
-  // …and the routine's OWN half-round token, which the driver and the routine share (driver-runtime's
-  // `STOPPED_MID_ROUND`) — reused rather than re-spelled.
-  if (reason.includes(STOPPED_MID_ROUND)) return { cls: "stopped-mid-round", reason, detail: null };
 
-  // ② engine failure: the round could not even load the modules it drives.
-  if (/engine modules unresolved/i.test(reason)) return { cls: "engine-failure", reason, detail: null };
+  // ② THE CONTRACT. `value.outcome` is the producer's own outcome word; the vocabulary is declared once
+  //    in driver-runtime's `FACT_OUTCOMES`. ⛔ Present ⇒ it decides, full stop. Present but NOT a member
+  //    ⇒ its own `unclassified(outcome:<x>)` (a structured field we could not read must not borrow a
+  //    success/failure class name — 硬规则 3b).
+  if (value.outcome !== undefined) {
+    if (isFactOutcome(value.outcome)) {
+      const cls = FACT_OUTCOME_CLASS[value.outcome];
+      return { cls, reason, detail: { outcome: value.outcome }, source: "typed-outcome" };
+    }
+    return { cls: `${UNCLASSIFIED_PREFIX}outcome:${JSON.stringify(value.outcome)})`, reason, detail: null, source: "invalid-outcome" };
+  }
 
-  // ③ disabled: the kill switch. Recognises BOTH spellings in the carriers
+  // ②b A RECORD WRITTEN BEFORE THE CONTRACT, by a producer that ALREADY emitted structured fields: the
+  //    probe track has carried `triggerState` ∈ {fired, not-due, blocked} (+ `fired` / `findings`) since
+  //    long before `outcome` existed, and some records predate even `triggerState` (measured on the real
+  //    carrier: two `not-due` rows written 2026-12-09T16:47/17:01 carry only `fired:false`). Reading
+  //    THOSE is still a TYPED read (⛔ not prose) — it is what lets the real, historical carrier be
+  //    classified instead of re-labelled "unclassified" forever.
+  //    ⛔ A value carrying neither field (e.g. a driver-owned routine) falls through to the prose lane.
+  //    ⛔ `fired:false` WITHOUT `triggerState` is «did not fire, WHY is not on the record» ⇒ `unknown`,
+  //    ⛔ not `not-due` (the reason may just as well have been a halt or an absent instrument).
+  {
+    const triggerState = isStr(value.triggerState, 1) ? String(value.triggerState) : null;
+    const fired = value.fired === true ? true : value.fired === false ? false : null;
+    if (triggerState === "not-due") {
+      return { cls: "not-due", reason, detail: { triggerState }, source: "typed-kind" };
+    }
+    if (triggerState === "blocked") {
+      // fired:false + blocked = the producer could not run its scan (halted / instrument absent / spec
+      // unreadable / argv unavailable). Not a result ⇒ its own `unknown`, ⛔ not ran-empty.
+      return { cls: notEvaluated("fact-outcome-unknown"), reason, detail: { triggerState, fired }, source: "typed-kind" };
+    }
+    if (triggerState === "fired" || (triggerState === null && fired === true)) {
+      if (state === "failed") return { cls: "failed", reason, detail: { triggerState, fired }, source: "typed-kind" };
+      if (typeof value.findings === "number") {
+        const n = value.findings;
+        return { cls: n > 0 ? "ran-with-clusters" : "ran-empty", reason, detail: { triggerState, fired, findings: n }, source: "typed-kind" };
+      }
+      // A fired run whose outcome the producer could not settle (e.g. the FILE-ONLY guard could not read
+      // the tree, so its output was not trusted) is a blocked reading, never a zero-finding success.
+      return { cls: notEvaluated("fact-outcome-unknown"), reason, detail: { triggerState, fired }, source: "typed-kind" };
+    }
+    if (triggerState === null && fired === false) {
+      return { cls: notEvaluated("fact-outcome-unknown"), reason, detail: { fired: false }, source: "typed-kind" };
+    }
+  }
+
+  // ③ …and the routine's OWN half-round token, which the driver and the routine share (driver-runtime's
+  //    `STOPPED_MID_ROUND`) — reused rather than re-spelled. (Prose: a pre-contract record only.)
+  if (reason.includes(STOPPED_MID_ROUND)) return { cls: "stopped-mid-round", reason, detail: null, source: "legacy-prose" };
+
+  // ④ engine failure: the round could not even load the modules it drives.
+  if (/engine modules unresolved/i.test(reason)) return { cls: "engine-failure", reason, detail: null, source: "legacy-prose" };
+
+  // ⑤ disabled: the kill switch. Recognises BOTH spellings in the carriers
   //    (`disabled: …` from OSD, `not-evaluated:disabled — …` from the other routines) and the
   //    `enabled:false` value, so a host that has switched the track off is not read as "not due".
   if (/^disabled\b/.test(reason) || /^not-evaluated:disabled\b/.test(reason) || value.enabled === false) {
-    return { cls: "disabled", reason, detail: null };
+    return { cls: "disabled", reason, detail: null, source: "legacy-prose" };
   }
 
-  // ④ budget refusals, separated by WHICH ceiling refused — the two are different facts about the host
+  // ⑥ budget refusals, separated by WHICH ceiling refused — the two are different facts about the host
   //    (a calls ceiling says the rate is the binding constraint; a usd ceiling says the price is).
   if (/^budget-24h\b/.test(reason) || reason.startsWith("not-evaluated:budget-24h")) {
-    return { cls: "budget-blocked(calls)", reason, detail: null };
+    return { cls: "budget-blocked(calls)", reason, detail: null, source: "legacy-prose" };
   }
   if (/^budget-usd-24h\b/.test(reason) || reason.startsWith("not-evaluated:budget-usd-24h")) {
-    return { cls: "budget-blocked(usd)", reason, detail: null };
+    return { cls: "budget-blocked(usd)", reason, detail: null, source: "legacy-prose" };
   }
 
-  // ⑤ not due: the schedule said no. Both spells again.
+  // ⑦ not due: the schedule said no. Both spells again.
   if (/^not due\b/.test(reason) || reason.startsWith("not-evaluated:not-due")) {
-    return { cls: "not-due", reason, detail: null };
+    return { cls: "not-due", reason, detail: null, source: "legacy-prose" };
   }
 
-  // ⑥ the round RAN. `scan-round` is the value the routine emits for a round it actually executed; the
-  //    cluster count splits it into the two classes the Proposal names. ⛔ `state` is NOT consulted as
-  //    the primary signal here: the value's own `kind` is what the routine writes when it ran, and a
-  //    round whose Fact is a scan-round with clusters is not the same reading as one without.
+  // ⑧ the round RAN, in the PRE-CONTRACT producer's typed shape: `scan-round` is the value the routine
+  //    emits for a round it actually executed; the cluster count splits it into the two ran classes.
+  //    ⛔ `state` is NOT consulted as the primary signal here: the value's own `kind` is what the routine
+  //    writes when it ran, and a round whose Fact is a scan-round with clusters is not the same reading
+  //    as one without.
   if (value.kind === "scan-round") {
     const clusters = isObj(value.clusters) ? value.clusters : {};
     const total = typeof clusters.total === "number" ? clusters.total : null;
     if (total === null) {
-      return { cls: `${UNCLASSIFIED_PREFIX}scan-round-without-cluster-count)`, reason, detail: null };
+      return { cls: `${UNCLASSIFIED_PREFIX}scan-round-without-cluster-count)`, reason, detail: null, source: "typed-kind" };
     }
-    return { cls: total > 0 ? "ran-with-clusters" : "ran-empty", reason, detail: { clusters_total: total } };
+    return { cls: total > 0 ? "ran-with-clusters" : "ran-empty", reason, detail: { clusters_total: total }, source: "typed-kind" };
   }
 
-  // ⑦ a named call failure: `not-evaluated:<class>: …`. The class is the token between the colons —
+  // ⑨ a named call failure: `not-evaluated:<class>: …`. The class is the token between the colons —
   //    taken from the reason, so a NEW failure class appears in the table as itself.
   const m = /^not-evaluated:([A-Za-z0-9._-]+)\b/.exec(reason);
-  if (m) return { cls: `call-failure(${m[1]})`, reason, detail: null };
+  if (m) return { cls: `call-failure(${m[1]})`, reason, detail: null, source: "legacy-prose" };
 
-  // ⑧ nothing above matched. Report the shape itself rather than filing it under a name that would be a
+  // ⑩ nothing above matched. Report the shape itself rather than filing it under a name that would be a
   //    claim about it (硬规则 3b).
   const head = reason === "" ? state || "<no-reason>" : reason.slice(0, 48);
-  return { cls: `${UNCLASSIFIED_PREFIX}${head})`, reason, detail: null };
+  return { cls: `${UNCLASSIFIED_PREFIX}${head})`, reason, detail: null, source: "legacy-prose" };
 }
 
 /**
@@ -438,12 +526,13 @@ export function classifyRounds(
   carrier: CarrierRead,
   routine: string,
   since: string | null,
-): { rows: RoundRow[]; classes: Record<string, number>; records_examined: number; not_evaluated: string | null } {
+): { rows: RoundRow[]; classes: Record<string, number>; sources: Record<string, number>; records_examined: number; not_evaluated: string | null } {
   const rows: RoundRow[] = [];
   const classes: Record<string, number> = {};
+  const sources: Record<string, number> = {};
   let examined = 0;
   if (!carrier.present) {
-    return { rows, classes, records_examined: 0, not_evaluated: notEvaluated(`round-carrier-absent:${carrier.rel}`) };
+    return { rows, classes, sources, records_examined: 0, not_evaluated: notEvaluated(`round-carrier-absent:${carrier.rel}`) };
   }
   if (carrier.malformed_lines > 0) {
     // A partially-parseable round carrier means the class table is over a TRUNCATED population. Say so
@@ -451,6 +540,7 @@ export function classifyRounds(
     return {
       rows,
       classes,
+      sources,
       records_examined: 0,
       not_evaluated: notEvaluated(`round-carrier-partial:${carrier.malformed_lines}-unparseable-line(s)`),
     };
@@ -468,10 +558,11 @@ export function classifyRounds(
     for (const f of matching) {
       const c = classifyRoundFact(f, rec, routine);
       classes[c.cls] = (classes[c.cls] ?? 0) + 1;
-      rows.push({ ts, round: rec.round ?? null, run_id: rec.run_id ?? null, cls: c.cls, reason: c.reason, detail: c.detail });
+      sources[c.source] = (sources[c.source] ?? 0) + 1;
+      rows.push({ ts, round: rec.round ?? null, run_id: rec.run_id ?? null, cls: c.cls, reason: c.reason, detail: c.detail, source: c.source });
     }
   }
-  return { rows, classes, records_examined: examined, not_evaluated: null };
+  return { rows, classes, sources, records_examined: examined, not_evaluated: null };
 }
 
 // ── THE CHAIN ─────────────────────────────────────────────────────────────────────────────────────
@@ -1061,7 +1152,7 @@ export interface HostReport {
   portfolio: Record<string, unknown>;
   origins: Record<string, unknown>;
   findings: HostFinding[];
-  rounds: { routine: string; classes: Record<string, number>; class_table: { cls: string; count: number }[]; rows: RoundRow[]; records_examined: number; not_evaluated: string | null };
+  rounds: { routine: string; classes: Record<string, number>; class_table: { cls: string; count: number }[]; sources: Record<string, number>; rows: RoundRow[]; records_examined: number; not_evaluated: string | null };
 }
 
 export async function reportHost(name: string, rootArg: string, routine: string, since: string | null): Promise<HostReport> {
@@ -1226,7 +1317,7 @@ export async function reportHost(name: string, rootArg: string, routine: string,
     portfolio: { ...carrierCounts, read_reason: foldedNote, chain_population: findings.length, chain_population_note: "the chain is built over the CORRECTION-FOLDED rows; `findings` above is the raw line population the baseline measured" },
     origins: originsBlock,
     findings,
-    rounds: { routine, classes: rc.classes, class_table: classTable, rows: rc.rows, records_examined: rc.records_examined, not_evaluated: rc.not_evaluated },
+    rounds: { routine, classes: rc.classes, class_table: classTable, sources: rc.sources, rows: rc.rows, records_examined: rc.records_examined, not_evaluated: rc.not_evaluated },
   };
 }
 
@@ -1311,6 +1402,9 @@ export function renderText(report: Record<string, unknown>): string {
     }
     const r = h.rounds;
     out.push(`   rounds(routine=${r.routine}, records examined=${r.records_examined})${r.not_evaluated ? `  ${r.not_evaluated}` : ""}:`);
+    // WHICH reading produced the classes, next to the classes themselves: a table decided by the typed
+    // contract and one decided by legacy prose are different claims even when the words are equal.
+    out.push(`     class sources: ${JSON.stringify(r.sources)}`);
     for (const { cls, count } of r.class_table) out.push(`     ${String(count).padStart(5)}  ${cls}`);
     out.push(`     ${String(r.class_table.reduce((a, b) => a + b.count, 0)).padStart(5)}  TOTAL`);
   }

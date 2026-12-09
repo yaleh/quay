@@ -61,6 +61,7 @@ import {
   resolveKernelPluginRoot,
   splitArgs,
   isNonNegInt,
+  stampFactOutcome,
   type DriverKind,
   type Fact,
   type RoutineRunContext,
@@ -1678,9 +1679,14 @@ export type ArchReviewGate =
   | { state: "not-evaluated"; reason: string }
   | { state: "failed"; reason: string };
 
-/** 把门态压成一条 Fact（disabled ⇒ not-evaluated + 零 spawn；段写坏 ⇒ failed + 零 spawn）。 */
+/** 把门态压成一条 Fact（disabled ⇒ not-evaluated + 零 spawn；段写坏 ⇒ failed + 零 spawn）。
+ *  结局取自**门态的枚举值**（`gate.state`），⛔ 不是嗅 reason 文本——「段被关掉」与「段写坏了」
+ *  在读侧必须是两个不同的词（driver-runtime 的 FACT_OUTCOMES）。 */
 export function archReviewGateFact(gate: Exclude<ArchReviewGate, { state: "enabled" }>): Fact<null> {
-  return { name: "architecture-review", value: null, state: gate.state, reason: gate.reason };
+  return stampFactOutcome(
+    { name: "architecture-review", value: null, state: gate.state, reason: gate.reason },
+    gate.state === "failed" ? "failed" : "disabled",
+  );
 }
 
 /** The architecture-review ASSEMBLY LINE, as ONE string（同族 formatDiscoveryMethodAssembly 的手法）。
@@ -1836,7 +1842,7 @@ export function runArchCoverageRound(root: string, opts: ArchCoverageRoundOption
     return { name, value: null, state: "failed", reason: cfgCoverageBad("present but could not be parsed") };
   }
   if (opts.config && !opts.config.enabled) {
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_coverage_report.enabled=false（kill switch：零报告、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_coverage_report.enabled=false（kill switch：零报告、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -2256,7 +2262,7 @@ export function runArchCycleRound(root: string, opts: ArchCycleRoundOptions = {}
     return { name, value: null, state: "failed", reason: cfgCycleBad("present but could not be parsed") };
   }
   if (opts.config && !opts.config.enabled) {
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_cycle_report.enabled=false（kill switch：零报告、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_cycle_report.enabled=false（kill switch：零报告、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -2793,12 +2799,13 @@ export async function runAdrEnforcementRound(
     ? opts.config
     : opts.config ?? { enabled: true, intervalMinutes: ADR_ENFORCEMENT_INTERVAL_MIN_DEFAULT };
   if (config.enabled === false) {
-    return {
+    // 结局是**枚举值**（kill switch），⛔ 不从 reason 的措辞推断——读侧按 `value.outcome` 分类。
+    return stampFactOutcome({
       name,
       value: null,
       state: "not-evaluated",
       reason: "not-evaluated:disabled — .quay/config.yml loop.adr_enforcement_report.enabled=false（kill switch：零 gate 调用、零写入）",
-    };
+    }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -3017,7 +3024,7 @@ export function runDesignEvolutionRound(root: string, opts: DesignEvolutionRound
   if (!opts.config.enabled) {
     // AC1: the kill switch is OBSERVABLE and WRITES NOTHING (not a single carrier line, not a Fact
     // with a reading value). `not-evaluated:disabled` is a distinct value, ⛔ not "failed".
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.design_evolution_readings.enabled=false（kill switch：零读数、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.design_evolution_readings.enabled=false（kill switch：零读数、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -3397,7 +3404,7 @@ export async function runInstrumentDecayRound(
     return { name, value: null, state: "failed", reason: cfgInstrumentDecayBad("present but could not be parsed") };
   }
   if (opts.config && !opts.config.enabled) {
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.instrument_decay.enabled=false（kill switch：零读数、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.instrument_decay.enabled=false（kill switch：零读数、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -4085,7 +4092,7 @@ async function runRoutineWithWatchdog(
       racers.push(new Promise<RoutineRunOutcome>((resolve) => {
         timer = setTimeout(() => resolve({
           facts: [
-            { name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` },
+            stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` }, "failed"),
           ],
           // 看门狗**放弃了**这一条例程：它自己的 Facts 永远不会进这一轮，而它可能还在跑 ⇒ 这一轮没跑完。
           // ⛔ 不置这一位，被放弃的轮与正常跑完的轮在轮记录里逐字同形（硬规则 3b）。
@@ -4284,9 +4291,12 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
         if (outcome.abandonedMidRound || outcome.facts.some((f) => f.state === "not-evaluated" && typeof f.reason === "string" && f.reason.startsWith(STOPPED_MID_ROUND))) {
           stoppedMidRound = true;
         }
-        facts.push(...outcome.facts);
+        // 结局戳：`state` 是**枚举值**（⛔ 不是 reason 文本），`failed` 因此可以由它机械推出；例程自己
+        // 已经盖过的戳一律保留（`stampFactOutcome` 只补空缺）。其余 state 不可反推（`not-evaluated`
+        // 同时容纳 not-due / disabled / blocked），⛔ 不由这里猜——由各自的产出侧盖戳。
+        facts.push(...outcome.facts.map((f) => (f.state === "failed" ? stampFactOutcome(f, "failed") : f)));
       } catch (e) {
-        facts.push({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` });
+        facts.push(stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` }, "failed"));
       }
     }
     const rec = computeRoundRecord({

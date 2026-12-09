@@ -34,6 +34,7 @@ import {
   LINK_ORDER,
   EFFECT_KINDS,
   EFFECT_PREDICTION_METRICS,
+  FACT_OUTCOME_CLASS,
   classifyRoundFact,
   classifyRounds,
   readCarrier,
@@ -44,6 +45,7 @@ import {
   isOnBranch,
   notEvaluated,
 } from "../scripts/discovery-closed-loop-report.ts";
+import { FACT_OUTCOMES, isFactOutcome } from "../scripts/driver-runtime.ts";
 import { renderRoutineTaskBody } from "../scripts/routine-file-gate.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -478,6 +480,178 @@ test("every class in the declared vocabulary is producible, and each is its OWN 
   // …and the two budget classes are TWO keys: a calls refusal never lands in the usd bucket.
   assert.equal(seen["budget-blocked(calls)"], 2);
   assert.equal(seen["budget-blocked(usd)"], 2);
+});
+
+// ── ②b THE TYPED OUTCOME CONTRACT (gap-discovery-report-typed-outcome-classification) ──────────────
+//
+// The producer stamps the outcome as a STRUCTURED field (`fact.value.outcome`, vocabulary declared once
+// in `driver-runtime.ts` FACT_OUTCOMES); the report READS that word. These fixtures pin the READ half.
+// The WRITE half is pinned against the REAL producer in `probe-routine.test.mjs`, and the AC3
+// before/after captures pin both halves against the REAL carrier.
+//
+// What must be takeable-false: the typed word must DECIDE (⛔ prose), a token outside the vocabulary must
+// not borrow a class name, and «empty success» must never be readable as «did not run» (or the reverse).
+
+const typed = (outcome, over = {}) => fact({ value: { outcome }, ...over });
+
+test("AC1: the five required outcomes are five DIFFERENT classes read off the typed field", () => {
+  // The contract itself: exactly the five the task names, plus `unknown` (the explicit unreadable state).
+  assert.deepEqual([...FACT_OUTCOMES].sort(), ["disabled", "failed", "not-due", "ran-empty", "ran-with-clusters", "unknown"].sort());
+  for (const o of FACT_OUTCOMES) assert.ok(isFactOutcome(o), `${o} must be a member of the shared vocabulary`);
+
+  // Each token maps to its OWN class…
+  const classes = FACT_OUTCOMES.map((o) => classifyRoundFact(typed(o), rec(), "r"));
+  assert.equal(new Set(classes.map((c) => c.cls)).size, FACT_OUTCOMES.length, "no two outcomes may share a class");
+  // …and the class is read from the FIELD, so every one of them is labelled `typed-outcome`.
+  assert.deepEqual(classes.map((c) => c.source), FACT_OUTCOMES.map(() => "typed-outcome"));
+
+  assert.equal(classifyRoundFact(typed("ran-with-clusters"), rec(), "r").cls, "ran-with-clusters");
+  assert.equal(classifyRoundFact(typed("ran-empty"), rec(), "r").cls, "ran-empty");
+  assert.equal(classifyRoundFact(typed("not-due"), rec(), "r").cls, "not-due");
+  assert.equal(classifyRoundFact(typed("disabled"), rec(), "r").cls, "disabled");
+  assert.equal(classifyRoundFact(typed("failed"), rec(), "r").cls, "failed");
+  // `unknown` is its OWN class — ⛔ never one of the success/failure buckets (硬规则 3b).
+  assert.equal(classifyRoundFact(typed("unknown"), rec(), "r").cls, notEvaluated("fact-outcome-unknown"));
+  assert.ok(!ROUND_CLASSES.includes(notEvaluated("fact-outcome-unknown")));
+  // …and none of them wears the escape-hatch name.
+  for (const c of classes) assert.ok(!c.cls.startsWith(UNCLASSIFIED_PREFIX), `${c.cls} must be a named class`);
+});
+
+test("AC1 collapse control: the typed word DECIDES — prose in either direction is not consulted", () => {
+  // (a) an EMPTY SUCCESS whose reason reads like every refusal we know ⇒ still ran-empty.
+  const emptyWithRefusalProse = [
+    "disabled: loop.routines section absent or enabled:false — nothing spawned",
+    "not due: ran 30m ago within the 60m interval — nothing spawned",
+    "not-evaluated:budget-24h: 120 model call(s) in the trailing 24h",
+    "engine modules unresolved — OPEN_DISCOVERY_MODULES_UNRESOLVED: x",
+  ];
+  for (const reason of emptyWithRefusalProse) {
+    const c = classifyRoundFact(fact({ value: { outcome: "ran-empty" }, state: "verified", reason }), rec(), "r");
+    assert.equal(c.cls, "ran-empty", `an empty SUCCESS must not be re-read as a refusal from its prose: ${reason}`);
+    assert.equal(c.source, "typed-outcome");
+  }
+
+  // (b) the REVERSE: a refusal/failure whose reason reads like a successful scan ⇒ its own word.
+  const successProse = "deep scan ran: 3 structured finding(s), 0 malformed, 2 shard(s), 4 record(s) appended";
+  assert.equal(classifyRoundFact(fact({ value: { outcome: "disabled" }, state: "not-evaluated", reason: successProse }), rec(), "r").cls, "disabled");
+  assert.equal(classifyRoundFact(fact({ value: { outcome: "not-due" }, state: "not-evaluated", reason: successProse }), rec(), "r").cls, "not-due");
+  const failedWithSuccessProse = classifyRoundFact(fact({ value: { outcome: "failed" }, state: "failed", reason: "deep scan ran: 0 structured finding(s)" }), rec(), "r");
+  assert.equal(failedWithSuccessProse.cls, "failed", "a FAILED round must never be readable as an empty success");
+  assert.equal(failedWithSuccessProse.source, "typed-outcome");
+
+  // (c) a SUCCESS whose reason merely QUOTES a refusal phrase is still a success (硬规则 2 按位置判定).
+  assert.equal(
+    classifyRoundFact(fact({ value: { outcome: "ran-with-clusters" }, state: "verified", reason: "engine modules unresolved in the scanned file — 1 finding" }), rec(), "r").cls,
+    "ran-with-clusters",
+  );
+});
+
+test("AC1: a token OUTSIDE the vocabulary is unclassified — ⛔ a success bucket, ⛔ a prose fallback", () => {
+  // `ran-emptied` would match the prose shape of a success; the invalid token must NOT reach that path.
+  const typo = classifyRoundFact(fact({ value: { outcome: "ran-emptied" }, state: "verified", reason: "deep scan ran: 0 structured finding(s), 0 malformed" }), rec(), "r");
+  assert.equal(typo.cls, `${UNCLASSIFIED_PREFIX}outcome:"ran-emptied")`);
+  assert.equal(typo.source, "invalid-outcome");
+  assert.ok(!ROUND_CLASSES.includes(typo.cls), "a shape the contract cannot read must not wear a declared class");
+
+  // A non-string token is the same "present but unreadable" shape.
+  const nonString = classifyRoundFact(fact({ value: { outcome: 0 }, state: "verified", reason: "ran" }), rec(), "r");
+  assert.equal(nonString.source, "invalid-outcome");
+  assert.ok(!["ran-with-clusters", "ran-empty"].includes(nonString.cls));
+});
+
+test("a record that PREDATES the contract is labelled legacy prose, never silently promoted", () => {
+  const legacy = classifyRoundFact(fact({ state: "not-evaluated", reason: "not due: ran 30m ago within the 60m interval" }), rec(), "r");
+  assert.equal(legacy.cls, "not-due");
+  assert.equal(legacy.source, "legacy-prose", "the lane that decided is a field, not a footnote");
+  // The pre-contract producer's own typed shape (`kind:"scan-round"` + cluster count) is still typed.
+  const preContractTyped = classifyRoundFact(fact({ value: { kind: "scan-round", clusters: { total: 0 } }, state: "verified", reason: "ran" }), rec(), "r");
+  assert.equal(preContractTyped.cls, "ran-empty");
+  assert.equal(preContractTyped.source, "typed-kind");
+});
+
+test("a PRE-CONTRACT probe Fact is classified from its structured `triggerState`, not from its prose", () => {
+  // The probe track carried these fields long before `value.outcome` existed — MEASURED on the real
+  // carrier, its not-due rows read «within durable last-run window … — not re-fired», which NO prose
+  // rule matches. The structured read is what makes the historical carrier classifiable at all.
+  const notDue = classifyRoundFact(
+    fact({ value: { fired: false, triggerState: "not-due" }, state: "not-evaluated", reason: "within durable last-run window (ran 114m ago, interval 1440m) — not re-fired" }),
+    rec(), "r",
+  );
+  assert.equal(notDue.cls, "not-due");
+  assert.equal(notDue.source, "typed-kind");
+
+  const ran = classifyRoundFact(
+    fact({ value: { fired: true, triggerState: "fired", findings: 16, exit: 0 }, state: "verified", reason: "deep scan ran: 16 structured finding(s)" }),
+    rec(), "r",
+  );
+  assert.equal(ran.cls, "ran-with-clusters");
+  assert.equal(ran.detail.findings, 16);
+  assert.equal(ran.source, "typed-kind");
+
+  const empty = classifyRoundFact(
+    fact({ value: { fired: true, triggerState: "fired", findings: 0, exit: 0 }, state: "verified", reason: "deep scan ran: 0 structured finding(s)" }),
+    rec(), "r",
+  );
+  assert.equal(empty.cls, "ran-empty", "an empty success is `ran-empty`, ⛔ not a blocked/not-due state");
+
+  const failedRun = classifyRoundFact(
+    fact({ value: { fired: true, triggerState: "fired", exit: 0 }, state: "failed", reason: "unparseable probe output (exit 0)" }),
+    rec(), "r",
+  );
+  assert.equal(failedRun.cls, "failed");
+
+  // fired:false + blocked (halted / instrument absent / spec unreadable) is NOT a zero-finding success.
+  const blocked = classifyRoundFact(
+    fact({ value: { fired: false, triggerState: "blocked" }, state: "not-evaluated", reason: "halted: probe spawn suppressed" }),
+    rec(), "r",
+  );
+  assert.equal(blocked.cls, notEvaluated("fact-outcome-unknown"));
+  assert.equal(blocked.source, "typed-kind");
+
+  // Records older than `triggerState` carry only `fired`. A fired run is still classifiable…
+  const legacyFired = classifyRoundFact(
+    fact({ value: { fired: true, findings: 16 }, state: "verified", reason: "deep scan ran: 16 structured finding(s)" }),
+    rec(), "r",
+  );
+  assert.equal(legacyFired.cls, "ran-with-clusters");
+  assert.equal(legacyFired.source, "typed-kind");
+  // …but `fired:false` alone does NOT say WHY it did not fire (window vs halt vs absent instrument) ⇒
+  // `unknown`, ⛔ never `not-due` (硬规则 3b: an unreadable cause is not a passing-looking value).
+  const legacyNotFired = classifyRoundFact(
+    fact({ value: { fired: false }, state: "not-evaluated", reason: "within durable last-run window (ran 114m ago) — not re-fired" }),
+    rec(), "r",
+  );
+  assert.equal(legacyNotFired.cls, notEvaluated("fact-outcome-unknown"));
+});
+
+test("classifyRounds counts WHICH reading produced the classes (typed and prose are not one number)", () => {
+  const carrier = {
+    rel: "r", file: "r", present: true, lines: 2, malformed_lines: 0, reason: null,
+    records: [
+      { rec: { ts: "2026-10-12T00:00:00Z", facts: [{ name: "x", state: "verified", value: { outcome: "ran-empty" }, reason: "ran" }] }, line: 1 },
+      { rec: { ts: "2026-10-13T00:00:00Z", facts: [{ name: "x", state: "not-evaluated", value: {}, reason: "not due: x" }] }, line: 2 },
+    ],
+  };
+  const out = classifyRounds(carrier, "x", null);
+  assert.deepEqual(out.classes, { "ran-empty": 1, "not-due": 1 });
+  assert.deepEqual(out.sources, { "typed-outcome": 1, "legacy-prose": 1 });
+  assert.deepEqual(out.rows.map((r) => r.source), ["typed-outcome", "legacy-prose"]);
+});
+
+test("the report's --json exposes the class sources for the routine it classified", () => {
+  const root = tmpdir("typed-rounds");
+  git(root, ["init", "-q", "-b", "develop"]);
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  writeJsonl(root, ".quay/quality-round.jsonl", [
+    { ts: "2026-10-12T00:00:00Z", round: 1, facts: [{ name: "open-semantic-discovery", state: "verified", value: { outcome: "ran-with-clusters" }, reason: "ran: 2 findings" }] },
+    { ts: "2026-10-13T00:00:00Z", round: 2, facts: [{ name: "open-semantic-discovery", state: "not-evaluated", value: {}, reason: "not due: within window" }] },
+  ]);
+  const report = runReport(root);
+  const rounds = report.hosts[0].rounds;
+  assert.deepEqual(rounds.classes, { "ran-with-clusters": 1, "not-due": 1 });
+  assert.deepEqual(rounds.sources, { "typed-outcome": 1, "legacy-prose": 1 });
+  assert.equal(rounds.rows[0].source, "typed-outcome");
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("an unrecognised Fact keeps its own reason in the class name rather than joining a named bucket", () => {

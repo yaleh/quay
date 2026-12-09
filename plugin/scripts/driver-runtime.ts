@@ -3071,6 +3071,63 @@ export interface Fact<T = unknown> {
   reason: string | null;
 }
 
+// ── THE TYPED FACT-OUTCOME CONTRACT (producer ⇄ reader, ONE declaration) ──────────────────────────
+/**
+ * A routine round's outcome as a **structured value** (`fact.value.outcome`), written by the producers
+ * and consumed by the readers — instead of the reader inferring the state from the human-readable
+ * `reason` prose (硬规则 2: 按位置判定, ⛔ not by keyword).
+ *
+ * WHY THIS EXISTS — the defect it closes. `discovery-closed-loop-report.ts` used to classify a round by
+ * regexing `reason` (`^not due`, `^disabled`, `engine modules unresolved`, …). The probe track's own
+ * Facts matched NONE of those words: measured in the real carrier before this contract
+ * (`docs/analysis/evidence/gap-discovery-report-typed-outcome-classification-closed-loop-before.json`),
+ * all four `semantic-dedup-scan` Facts inside the window read `unclassified(…)` — including two that
+ * were plainly `not-due` ("within durable last-run window … — not re-fired"). A prose classifier is also
+ * a COLLAPSE hazard in both directions: a successful scan whose reason merely *contains* a refusal
+ * phrase reads as a refusal, and a refusal phrased like a success reads as a success.
+ *
+ * THE CONTRACT — both sides read THIS list (⛔ never a second copy):
+ *   ran-with-clusters  the routine ran and produced >= 1 finding     («successful scan with findings»)
+ *   ran-empty          the routine ran and produced ZERO findings    («successful empty scan»)
+ *   not-due            the schedule declined to fire (durable window) — ⛔ NOT a scan result
+ *   disabled           the kill switch is off                         — ⛔ NOT a scan result
+ *   failed             the routine tried and failed (spawn/parse/…)    — ⛔ NOT an empty success
+ *   unknown            the producer could not determine the outcome (halted / instrument absent /
+ *                      spec unreadable / guard unreadable)             — ⛔ coerced into none of the above
+ *
+ * ⛔ `ran-empty` and `failed`/`disabled`/`not-due` are DIFFERENT words in both directions: "the scan
+ * found nothing" must never be readable as "the scan did not happen", and vice versa.
+ *
+ * A Fact whose producer has not stamped a member is NOT guessed: the reader reports
+ * `not-evaluated:fact-outcome-absent` for it (with a labelled legacy lane only for records that predate
+ * this contract) — 硬规则 3b: an unreadable input never returns a value shaped like a passing one.
+ */
+export const FACT_OUTCOMES = Object.freeze([
+  "ran-with-clusters",
+  "ran-empty",
+  "not-due",
+  "disabled",
+  "failed",
+  "unknown",
+] as const);
+export type FactOutcome = (typeof FACT_OUTCOMES)[number];
+/** Is `x` a member of the published vocabulary? A reader must use THIS test (⛔ not a prefix/regex). */
+export const isFactOutcome = (x: unknown): x is FactOutcome =>
+  typeof x === "string" && (FACT_OUTCOMES as readonly string[]).includes(x);
+
+/** Stamp `outcome` onto a Fact's value. An ALREADY-stamped outcome is PRESERVED (the producer's own
+ *  reading wins over a caller's default). A `null`/non-object value becomes `{outcome}` — the field must
+ *  exist on every Fact a producer hands over, otherwise the reader is back to prose inference.
+ *  The cast is deliberate: the stamped value keeps the caller's shape PLUS the contract field, and TS
+ *  cannot express "T & {outcome}" for a `null`-able T. */
+export function stampFactOutcome<T = unknown>(fact: Fact<T>, outcome: FactOutcome): Fact<T> {
+  const current = fact.value !== null && typeof fact.value === "object" && !Array.isArray(fact.value)
+    ? (fact.value as Record<string, unknown>)
+    : {};
+  const stamped = isFactOutcome(current.outcome) ? current : { ...current, outcome };
+  return { ...fact, value: stamped as unknown as T };
+}
+
 /** 一条例程本轮可读的控制面上下文。halted=true ⇒ 本轮【不做受闸动作（spawn）】，但机械读数照跑
  *  （gap-drain-on-routine-driver-empties-round-and-respawn-loops：halt 是轮内的闸，⛔ 不是进程的
  *  终止条件——旧的 break 让例程型 driver 每 5s 起停一次）。 */

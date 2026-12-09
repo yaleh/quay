@@ -88,7 +88,7 @@ import type { BoardKeys, DedupReading, ExecutionProbeDecl, RemedyAvailability, R
 // gap-routine-quota-window-ms-parsed-but-inert 再把【窗口】也收口进来：`window_ms` 此前解析出来却无人
 // 消费（两个立案计数点各自引用常量 FILING_WINDOW_MS）⇒ 改 `window_ms` 静默无效。现在窗口同样从本面读。
 import { DEFAULT_ROUTINE_QUOTA_WINDOW_MS, routineK, routineGlobalCeiling, routineWindowMs } from "./driver-config.ts";
-import type { Fact, RoutineSpec } from "./driver-runtime.ts";
+import type { Fact, FactOutcome, RoutineSpec } from "./driver-runtime.ts";
 
 /** 结构化 finding 的载体（追加式 JSONL）。登记在任务 ## Touches 里 ⇒ 是**可查的落地产物**，
  *  ⛔ 不是 gitignored 的运行时字节（`.gitignore` 未列它；同族先例 `.quay/it0-split-or-commit-…jsonl`）。 */
@@ -1047,15 +1047,18 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
         trigger: decl.trigger,
         intervalMinutes: intervalMinutesOf(trigger),
       } as const;
-      const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact<Record<string, unknown>>[] =>
-        [{ name: decl.name, value: { ...scheduleIdentity, ...value }, state, reason }];
+      // ⚠️ `outcome` 是**必填形参**（⛔ 不是可选的、也不是从 reason 推断的）：本模块每一条 return 都
+      //    必须说出这一轮的结局，TypeScript 因此是一次编译期检查（硬规则 9：可见性≠执行 ⇒ 给它造
+      //    产物）。词表与语义见 driver-runtime.ts 的 FACT_OUTCOMES —— 读写两侧共用同一份声明（硬规则 5b）。
+      const fact = (state: Fact["state"], outcome: FactOutcome, value: Record<string, unknown>, reason: string): Fact<Record<string, unknown>>[] =>
+        [{ name: decl.name, value: { ...scheduleIdentity, ...value, outcome }, state, reason }];
 
       // ① 持久窗口：driver 重启不重触发（loop 的 lastRun 是进程内存态；见本文件头注释）。
       if (trigger.kind === "interval" && typeof trigger.minutes === "number") {
         const last = Number(readLastRunMap(lastRunPath)[decl.name]);
         if (Number.isFinite(last) && last > 0 && started - last < trigger.minutes * 60_000) {
           const agoMin = Math.round((started - last) / 60_000);
-          return fact("not-evaluated", { fired: false, triggerState: "not-due", carrier: path.relative(opts.root, findingsPath) },
+          return fact("not-evaluated", "not-due", { fired: false, triggerState: "not-due", carrier: path.relative(opts.root, findingsPath) },
             `within durable last-run window (ran ${agoMin}m ago, interval ${trigger.minutes}m) — not re-fired`);
         }
       }
@@ -1065,13 +1068,13 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       try {
         spec = readProbeSpec(decl.probe as string, pluginRoot);
       } catch (e) {
-        return fact("not-evaluated", { fired: false, triggerState: "blocked", carrier: path.relative(opts.root, findingsPath) },
+        return fact("not-evaluated", "unknown", { fired: false, triggerState: "blocked", carrier: path.relative(opts.root, findingsPath) },
           `probe spec unreadable: ${(e as Error).message}`);
       }
 
       // ③ halt 是轮内的闸：只挡 spawn，不挡观测（gap-drain-on-routine-driver-empties-…）。
       if (ctx?.halted === true) {
-        return fact("not-evaluated", { fired: false, triggerState: "blocked", probe: decl.probe, carrier: path.relative(opts.root, findingsPath) },
+        return fact("not-evaluated", "unknown", { fired: false, triggerState: "blocked", probe: decl.probe, carrier: path.relative(opts.root, findingsPath) },
           "halted: probe spawn suppressed (halt gates the spawn, not the routine track)");
       }
 
@@ -1081,7 +1084,7 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       if (opts.instrumentPreflight) {
         const avail = opts.instrumentPreflight(spec.instrument, decl);
         if (avail.state === "unavailable") {
-          return fact("not-evaluated", {
+          return fact("not-evaluated", "unknown", {
             fired: false, triggerState: "blocked", probe: decl.probe, instrument: spec.instrument,
             fallback: spec.fallback, instrumentAvailable: false,
             carrier: path.relative(opts.root, findingsPath),
@@ -1096,13 +1099,13 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       {
         const fb = checkProbeFallbacks(pluginRoot, { probe: decl.probe as string });
         if (!fb.evaluated) {
-          return fact("not-evaluated", {
+          return fact("not-evaluated", "unknown", {
             fired: false, triggerState: "blocked", probe: decl.probe, fallback: spec.fallback,
             carrier: path.relative(opts.root, findingsPath),
           }, `fallback preflight could not be evaluated: ${fb.reason} — probe not spawned`);
         }
         if (!fb.ok) {
-          return fact("not-evaluated", {
+          return fact("not-evaluated", "unknown", {
             fired: false, triggerState: "blocked", probe: decl.probe, fallback: spec.fallback,
             fallbackPathViolations: fb.violations.map((v) => ({ path: v.relPath, probe: v.probe, line: v.line, reason: v.reason })),
             carrier: path.relative(opts.root, findingsPath),
@@ -1116,14 +1119,14 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       try {
         argv = opts.probeArgv ? opts.probeArgv(prompt, decl) : launchArgv(role, prompt, opts.root);
       } catch (e) {
-        return fact("failed", { fired: false, triggerState: "blocked", probe: decl.probe }, `probe argv unavailable (profiles?): ${(e as Error).message}`);
+        return fact("failed", "failed", { fired: false, triggerState: "blocked", probe: decl.probe }, `probe argv unavailable (profiles?): ${(e as Error).message}`);
       }
       const before = snapshotTrackedChanges(opts.root);
       const r = await spawnFn(argv, { timeoutMs: opts.probeTimeoutMs, collectStderr: true });
       const durationMs = clock() - started;
       const base = { fired: true, triggerState: "fired" as const, probe: decl.probe, role, durationMs, exit: r.status, carrier: path.relative(opts.root, findingsPath) };
       if (r.error) {
-        return fact("failed", base, `probe spawn error: ${r.error.message}`);
+        return fact("failed", "failed", base, `probe spawn error: ${r.error.message}`);
       }
 
       // ⑤ FILE-ONLY 守卫：探针运行期间不得改动 tracked 文件（除 tasksDir——旧 routines 契约允许的落点）。
@@ -1132,11 +1135,11 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
         snapshotTrackedChanges(opts.root),
       );
       if (violations === null) {
-        return fact("not-evaluated", base, "FILE-ONLY guard could not read the tree (git unavailable) — probe output NOT trusted, nothing recorded");
+        return fact("not-evaluated", "unknown", base, "FILE-ONLY guard could not read the tree (git unavailable) — probe output NOT trusted, nothing recorded");
       }
       const real = violations.filter((f) => !FILE_ONLY_ALLOWED_PREFIXES.some((p) => f.startsWith(p)));
       if (real.length > 0) {
-        return fact("failed", { ...base, writeViolations: real.slice(0, 10) },
+        return fact("failed", "failed", { ...base, writeViolations: real.slice(0, 10) },
           `probe violated FILE-ONLY: ${real.length} tracked file(s) changed during the spawn (${real.slice(0, 3).join(", ")}) ⇒ nothing recorded`);
       }
 
@@ -1152,7 +1155,7 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
           fs.writeFileSync(rawPath, String(r.stdout ?? ""), "utf8");
           rawRel = path.relative(opts.root, rawPath);
         } catch { /* 诊断落盘失败不致命 */ }
-        return fact("failed", { ...base, ...(rawRel ? { rawProbeOutput: rawRel } : {}) },
+        return fact("failed", "failed", { ...base, ...(rawRel ? { rawProbeOutput: rawRel } : {}) },
           `unparseable probe output (exit ${r.status})${rawRel ? ` — raw stdout saved to ${rawRel}` : ""} — expected one JSON object per the probe's output contract`);
       }
       const runId = `${decl.name}-${started}`;
@@ -1235,7 +1238,7 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       try {
         recorded = appendRoutineFindings(findingsPath, records);
       } catch (e) {
-        return fact("failed", base, `carrier append failed: ${(e as Error).message}`);
+        return fact("failed", "failed", base, `carrier append failed: ${(e as Error).message}`);
       }
 
       // ⑦ 机械立案（AC5/AC6）：append 之后，把 actionable finding 经三道闸落成**新任务文件**。
@@ -1243,7 +1246,7 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       //    产出者登记面与执行探针都在 ⑥b 一次读完（⛔ 同一份文件不读第二遍）。
       if (mappingDeclared && registeredProducers === null) {
         // fail-closed：登记面声明了却读不懂 ⇒ 不立案（⛔ 不得把「读不懂」当成「没有未登记的」）。
-        return fact("failed", { ...base, runId, recordsAppended: recorded, producerRegistry: String(mappingRel) },
+        return fact("failed", "failed", { ...base, runId, recordsAppended: recorded, producerRegistry: String(mappingRel) },
           `producer registry declared but unreadable (${String(mappingRel)}) ⇒ no findings filed this round, carrier records kept`);
       }
       let dispositions: FilingDisposition[] = [];
@@ -1371,21 +1374,23 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       // ⇒ 本轮判 failed 并**逐条指名**（⛔ 不静默降级成一条普通 rejected 记录）。登记齐备 ⇒ verified。
       const producerRejects = dispositions.filter((d) => d.gate === "producer");
       if (producerRejects.length > 0) {
-        return fact("failed", {
+        return fact("failed", "failed", {
           ...base, runId, recordsAppended: recorded, findings: parsed.findings.length, malformed: parsed.malformed,
           filed, filingRejected: dispositions.length - filed.length, carrierCommit: commit.ok ? "committed" : commit.reason,
           unregisteredProducers: producerRejects.map((d) => ({ findingId: d.findingId, reason: d.reason })),
         }, `probe named ${producerRejects.length} UNREGISTERED producer(s) — nothing filed for them: ${producerRejects.map((d) => `${d.findingId ?? "<no-id>"} (${d.reason})`).join("; ")}`);
       }
       if (filingFailed) {
-        return fact("failed", {
+        return fact("failed", "failed", {
           ...base, runId, recordsAppended: recorded, findings: parsed.findings.length, malformed: parsed.malformed,
           filed, escalated, remedy_availability: remedy.status,
           carrierCommit: commit.ok ? "committed" : commit.reason,
           filingErrors: fileErrors,
         }, `deep scan recorded ${recorded} record(s) but FILING FAILED — 0 of the accepted finding(s) became a task: ${fileErrors.join("; ")}`);
       }
-      return fact("verified", {
+      // 成功的一轮按**产出条数**分成两个结局（⛔ 不是按 reason 的措辞，也⛔不是按 state：state 在
+      // 「找到 0 条」与「找到 3 条」上同为 verified，而这两者在本契约里是不同的词）。
+      return fact("verified", parsed.findings.length > 0 ? "ran-with-clusters" : "ran-empty", {
         ...base,
         runId,
         findings: parsed.findings.length,

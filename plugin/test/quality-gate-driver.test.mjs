@@ -2187,7 +2187,9 @@ test("runArchCoverageRound — kill switch ⇒ not-evaluated:disabled and ZERO w
     config: { enabled: false, intervalMinutes: null }, configPresent: true, configError: null, historyPath: history,
   });
   assert.equal(fact.state, "not-evaluated");
-  assert.equal(fact.value, null);
+  // ⛔ the kill switch writes NO READING: the value is empty of reading fields and carries ONLY the
+  // typed outcome contract field (`driver-runtime` FACT_OUTCOMES) — "off" is a word, not an absent key.
+  assert.deepEqual(fact.value, { outcome: "disabled" });
   assert.match(fact.reason, /disabled/);
   assert.equal(fs.existsSync(history), false, "the kill switch must produce zero writes");
 });
@@ -2518,7 +2520,7 @@ test("runArchCycleRound — kill switch ⇒ not-evaluated:disabled and ZERO writ
     config: { enabled: false, intervalMinutes: null }, configPresent: true, configError: null, historyPath: history,
   });
   assert.equal(disabled.state, "not-evaluated");
-  assert.equal(disabled.value, null);
+  assert.deepEqual(disabled.value, { outcome: "disabled" }, "typing only — ⛔ no reading fields");
   assert.match(disabled.reason, /disabled/);
   assert.equal(fs.existsSync(history), false, "the kill switch must produce zero writes");
 
@@ -2785,7 +2787,8 @@ test("runDesignEvolutionRound — AC1: enabled:false records not-evaluated:disab
   assert.equal(fact.name, DESIGN_EVOLUTION_ROUTINE_NAME);
   assert.equal(fact.state, "not-evaluated");
   assert.match(fact.reason, /not-evaluated:disabled/);
-  assert.equal(fact.value, null, "the kill switch must not even produce a reading-shaped value");
+  // ⛔ no reading-shaped value: only the typed outcome contract field.
+  assert.deepEqual(fact.value, { outcome: "disabled" }, "the kill switch must not even produce a reading-shaped value");
   assert.equal(fs.existsSync(history), false, "AC1: disabled ⇒ ZERO writes (not a blank line, not a header)");
 });
 
@@ -3065,7 +3068,7 @@ test("runAdrEnforcementRound — enabled:false is an observable kill switch: zer
   const fact = await runAdrEnforcementRound(root, { config: { enabled: false, intervalMinutes: null }, configPresent: true });
   assert.equal(fact.state, "not-evaluated");
   assert.match(fact.reason, /not-evaluated:disabled/);
-  assert.equal(fact.value, null);
+  assert.deepEqual(fact.value, { outcome: "disabled" }, "typing only — ⛔ no gate readings");
   assert.equal(fs.existsSync(path.join(root, ".quay", "gate-events.jsonl")), false, "a kill switch must write NOTHING");
 });
 
@@ -3351,7 +3354,7 @@ test("runInstrumentDecayRound — enabled:false ⇒ not-evaluated:disabled, zero
   });
   assert.equal(fact.state, "not-evaluated");
   assert.match(fact.reason, /disabled/);
-  assert.equal(fact.value, null, "the kill switch writes NOTHING (not even a reading)");
+  assert.deepEqual(fact.value, { outcome: "disabled" }, "the kill switch writes NOTHING (not even a reading) — only the typed outcome");
   assert.equal(worker.calls().length, 0);
 });
 

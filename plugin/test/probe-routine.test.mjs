@@ -45,6 +45,8 @@ import {
 } from "../scripts/probe-routine.ts";
 import { findingKey, recurrenceByKey, renderRoutineTaskBody, routineFindingCandidateText, routineTaskId, countRecentFilings, FILING_WINDOW_MS } from "../scripts/routine-file-gate.ts";
 import { routineK, routineGlobalCeiling, routineWindowMs } from "../scripts/driver-config.ts";
+import { FACT_OUTCOMES, isFactOutcome } from "../scripts/driver-runtime.ts";
+import { classifyRoundFact, notEvaluated } from "../scripts/discovery-closed-loop-report.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -314,8 +316,7 @@ test("llmProbeRoutine NEGATIVE CONTROL — FILE-ONLY violation ⇒ failed and NO
     "⛔ a rejected run must not consume the interval window");
 });
 
-test("llmProbeRoutine — halted / missing probe spec / unparseable output each land on their own state", async () => {
-  const root = makeWorkspace({ config: CONFIG_WITH_ROUTINE });
+test("llmProbeRoutine — halted / missing probe spec / unparseable output each land on their own state", async () => {  const root = makeWorkspace({ config: CONFIG_WITH_ROUTINE });
   const base = { root, pluginRoot: path.join(root, "plugin"), probeTimeoutMs: 30_000 };
   const decl = { name: "semantic-dedup-scan", trigger: "interval:1440m", probe: "semantic-dedup-scan", dispatch: null };
 
@@ -361,6 +362,69 @@ test("llmProbeRoutine — halted / missing probe spec / unparseable output each 
   assert.match(guarded[0].reason, /FILE-ONLY guard could not read the tree/);
   assert.equal(readCarrier(nogit).length, 0);
 });
+
+// ── (d2) THE TYPED OUTCOME CONTRACT, producer half (gap-discovery-report-typed-outcome-classification) ─
+//
+// The producers stamp `fact.value.outcome` from ONE declaration (`driver-runtime.ts` FACT_OUTCOMES); the
+// report's classifier READS that word. This test drives the REAL producer through the REAL driver seams
+// and feeds its Facts to the REAL classifier — so the two halves are checked against each other, ⛔ not
+// against a hand-written fixture that could drift from what the producer actually writes.
+
+test("CONTRACT — every produced Fact carries a member of FACT_OUTCOMES, and the report reads the SAME word", async () => {
+  const root = makeWorkspace({ config: CONFIG_WITH_ROUTINE });
+  const base = { root, pluginRoot: path.join(root, "plugin"), probeTimeoutMs: 30_000, filingEnabled: false };
+  const decl = { name: "semantic-dedup-scan", trigger: "interval:1440m", probe: "semantic-dedup-scan", dispatch: null };
+  const lastRun = path.join(root, ".quay", path.basename(ROUTINE_LAST_RUN_REL));
+
+  // The report's own reading of one produced Fact — the SAME function its CLI calls.
+  const read = (facts) => classifyRoundFact(facts[0], {}, decl.name);
+
+  // (1) RAN WITH FINDINGS vs (2) RAN EMPTY — the producer's state is `verified` in BOTH; only the
+  //     outcome word separates them (⛔ an empty success may not collapse into a refusal, or vice versa).
+  const withFindings = await llmProbeRoutine(decl, { ...base, probeArgv: () => fakeProbeArgv({ findings: [FINDING], shards: 1 }) }).run({ halted: false });
+  assert.ok(isFactOutcome(withFindings[0].value.outcome), `a produced Fact must carry a contract outcome, got ${JSON.stringify(withFindings[0].value.outcome)}`);
+  assert.equal(withFindings[0].value.outcome, "ran-with-clusters");
+  assert.equal(read(withFindings).cls, "ran-with-clusters");
+  assert.equal(read(withFindings).source, "typed-outcome");
+
+  fs.rmSync(lastRun, { force: true }); // the durable window would otherwise make run (2) `not-due`
+  const empty = await llmProbeRoutine(decl, { ...base, probeArgv: () => fakeProbeArgv({ findings: [], shards: 1 }) }).run({ halted: false });
+  assert.equal(empty[0].state, "verified", "premise: both runs succeeded");
+  assert.equal(empty[0].value.outcome, "ran-empty");
+  assert.equal(read(empty).cls, "ran-empty");
+  assert.notEqual(empty[0].value.outcome, withFindings[0].value.outcome, "a zero-finding success is a DIFFERENT word than a success with findings");
+
+  // (3) NOT DUE — the schedule declined. Pre-seed the durable last-run so the producer's own window fires.
+  fs.writeFileSync(lastRun, JSON.stringify({ "semantic-dedup-scan": Date.now() }), "utf8");
+  const notDue = await llmProbeRoutine(decl, { ...base, probeArgv: () => fakeProbeArgv({ findings: [] }) }).run({ halted: false });
+  assert.equal(notDue[0].value.outcome, "not-due");
+  assert.equal(read(notDue).cls, "not-due");
+  assert.equal(notDue[0].state, "not-evaluated", "`not-due` is still not-evaluated — the two fields answer different questions");
+  fs.rmSync(lastRun, { force: true });
+
+  // (4) FAILED — the probe's output could not be read. `state:"failed"` alone cannot tell this from the
+  //     not-evaluated paths above; the outcome word can.
+  const failed = await llmProbeRoutine(decl, { ...base, probeArgv: () => fakeProbeArgv("nope"), spawnFn: async () => ({ status: 0, stdout: "duplication: true", stderr: "", error: null }) }).run({ halted: false });
+  assert.equal(failed[0].value.outcome, "failed");
+  assert.equal(read(failed).cls, "failed");
+  assert.notEqual(read(failed).cls, read(empty).cls, "a failed round must NOT read as an empty success");
+
+  // (5) BLOCKED (halt) — the producer cannot say what the scan would have found, so it says `unknown`
+  //     rather than borrowing one of the five. ⛔ It is not `failed` (nothing tried and failed) and ⛔ it
+  //     is not `ran-empty`.
+  const halted = await llmProbeRoutine(decl, { ...base, probeArgv: () => fakeProbeArgv({ findings: [] }), spawnFn: async () => { throw new Error("must not spawn"); } }).run({ halted: true });
+  assert.equal(halted[0].value.outcome, "unknown");
+  assert.equal(read(halted).cls, notEvaluated("fact-outcome-unknown"));
+
+  // (6) `disabled` is a contract member the probe track itself never produces (a disabled probe
+  //     declaration is not assembled at all) — the DRIVER stamps it on its own kill-switch Facts.
+  //     ⛔ It must still be in the shared vocabulary, or the reader could not name it.
+  assert.ok(isFactOutcome("disabled"));
+  for (const f of [...withFindings, ...empty, ...notDue, ...failed, ...halted]) {
+    assert.ok(FACT_OUTCOMES.includes(f.value.outcome), `${f.value.outcome} must be in the SHARED vocabulary`);
+  }
+});
+
 
 // ── (e) driver wiring end-to-end (fake probe runner — ⛔ no LLM is spawned) ─────────────────────
 
