@@ -32,6 +32,8 @@ Add a read-only config/schedule conformance check and fixtures that distinguish 
 - `plugin/scripts/probe-routine.ts`
 - `plugin/scripts/routine-scheduler.ts`
 - `plugin/scripts/discovery-closed-loop-report.ts`
+- `plugin/scripts/architecture-analysis-schedule-check.ts` (new)
+- `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/probe-routine.test.mjs`
 - `plugin/test/probe-spec-wiring.test.mjs`
 - `plugin/test/discovery-closed-loop-report.test.mjs`
