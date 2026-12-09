@@ -1,7 +1,7 @@
 ---
 id: gap-routine-driver-consistency
 title: Check routine requirements against driver execution across workspaces
-status: todo
+status: ready
 labels:
   - gap
 parent: null
