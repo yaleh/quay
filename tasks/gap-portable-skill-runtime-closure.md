@@ -12,7 +12,7 @@ extra:
 ---
 ## Proposal
 
-Codex 与 agy 发布的可移植 skill 正文会引用运行时工具，但当前 host package 边界没有证明这些工具所需的 `scripts/dist/*.js` bundle 实际随包交付。源码 `.ts` 经 publish-dist-branch 构建为 bundles、移除 raw TS，再由 build-plugin-dist 的 rewrite 将 skill 引用改写为 `${CLAUDE_PLUGIN_ROOT}/scripts/dist/*.js`；上游 artifact 有 bundles、stable dist 也完整，并不证明 Codex/ag y 的后续组装和安装包仍有这些文件。修复应从发布后的已改写 skills 推导引用闭包，不维护手写 bundle 清单，并在每个 host package boundary 上验证完整性。
+Codex 与 agy 发布的可移植 skill 正文会引用运行时工具，但当前 host package 边界没有证明这些工具所需的 `scripts/dist/*.js` bundle 实际随包交付。源码 `.ts` 经 publish-dist-branch 构建为 bundles、移除 raw TS，再由 build-plugin-dist 的 rewrite 将 skill 引用改写为 `${CLAUDE_PLUGIN_ROOT}/scripts/dist/*.js`；上游 artifact 有 bundles、stable dist 也完整，并不证明 Codex 与 agy 的后续组装和安装包仍有这些文件。修复应从发布后的已改写 skills 推导引用闭包，不维护手写 bundle 清单，并在每个 host package boundary 上验证完整性。
 
 <!-- dedup-ref -->Related but distinct from `gap-codex-skills-pack-parity-and-install-loop`, `gap-agy-package-portable-skills-and-install`, `gap-host-skills-single-source`, and `gap-host-release-and-user-scope-install`: those completed tasks cover skill selection, package/install paths, source-of-truth, and host release state; this task covers referenced executable/runtime-file closure in the assembled host package and install boundary, which their recorded ACs do not establish.
 
