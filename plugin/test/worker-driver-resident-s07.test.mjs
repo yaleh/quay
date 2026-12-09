@@ -14,6 +14,20 @@ function countOf(haystack, needle) {
 /** worker-driver 生产路径里那条批量命令的 CLI 入口（与 kernelSiblingArgv 同源形态：raw .ts + flag）。 */
 const RULES_CLI = path.join(REPO_ROOT, "plugin", "scripts", "conflict-resolution-rules.ts");
 
+/** Copy `name` from plugin/scripts into `dir` TOGETHER WITH every relative `./…` module it imports,
+ *  transitively. A hand-written dep list is a latent break: the moment the copied module gains one
+ *  import, the fixture dies with `Cannot find module` and the failure is reported as the CHECKER's
+ *  defect (this fixture already had to grow a `git-runner.ts` line when conflict-resolution-rules.ts
+ *  and gate-script-base.ts converged on the shared git runner, finding
+ *  `git-wrapper-eight-contracts`). Copying the closure makes the next import free. */
+function copyModuleClosure(name, dir, seen = new Set()) {
+  if (seen.has(name)) return;
+  seen.add(name);
+  const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", name), "utf8");
+  fs.writeFileSync(path.join(dir, name), src, "utf8");
+  for (const m of src.matchAll(/from\s+["']\.\/([^"']+)["']/g)) copyModuleClosure(m[1], dir, seen);
+}
+
 test("AC1/AC2/AC3 (能取假) — buildContinueWorkerPrompt encodes the merge-conflict resolution protocol (one mechanical command / code semantic-union / commit --no-edit)", () => {
   const p = buildContinueWorkerPrompt("gap-x", "/r", {
     worktreePath: "/wt",
@@ -210,8 +224,9 @@ test("gap-arbitrary-semantics-unenforced-carriers AC2 — 负臂 (能取假): de
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ac2-mutant-"));
   try {
+    copyModuleClosure("conflict-resolution-rules.ts", dir);
+    // ⚠️ AFTER the closure copy — it writes the pristine file and would clobber the mutant.
     fs.writeFileSync(path.join(dir, "conflict-resolution-rules.ts"), mutated, "utf8");
-    fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "gate-script-base.ts"), path.join(dir, "gate-script-base.ts"));
     const r = spawnSync(
       process.execPath,
       ["--experimental-strip-types", path.join(dir, "conflict-resolution-rules.ts"), "--judge", "tasks/x.md", "DU", "--json"],
@@ -329,8 +344,9 @@ test("gap-conflict-outline-half-only-in-prompt-prose AC3 — 负臂 (能取假):
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ac3-outline-mutant-"));
   try {
+    copyModuleClosure("conflict-resolution-rules.ts", dir);
+    // ⚠️ AFTER the closure copy — it writes the pristine file and would clobber the mutant.
     fs.writeFileSync(path.join(dir, "conflict-resolution-rules.ts"), mutated, "utf8");
-    fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "gate-script-base.ts"), path.join(dir, "gate-script-base.ts"));
     const entry = path.join(dir, "conflict-resolution-rules.ts");
     // Side 1 — the MECHANICAL decision goes back to manual.
     const judge = spawnSync(process.execPath,

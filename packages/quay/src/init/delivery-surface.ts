@@ -14,7 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { git as runGit } from "../core/git-runner.ts";
 import { userScopedInstallReading, type UserScopedInstallReading } from "../core/loaded-version.ts";
 import { providerEntryFile } from "./provider-maintenance.ts";
 
@@ -582,14 +583,13 @@ function agyInstallSteps(): string[] {
  * tree it did not create).
  */
 export function autoCommitClosedSet(root: string, mode: "yes" | "no" | "prompt", pluginVersion: string): AutoCommitReading {
+  // The INVOCATION is ../core/git-runner.ts's (semantic-dedup-scan finding
+  // `git-wrapper-eight-contracts`, runId `semantic-dedup-scan-1796827307783`); the fold — "failed"
+  // still carries the combined output as prose — stays here.
   const git = (args: string[]): { ok: boolean; out: string } => {
-    try {
-      const out = execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-      return { ok: true, out };
-    } catch (e: unknown) {
-      const err = e as { stdout?: string; stderr?: string };
-      return { ok: false, out: `${err.stdout ?? ""}${err.stderr ?? ""}` };
-    }
+    const r = runGit(root, args);
+    if (r.status !== 0) return { ok: false, out: `${r.stdout}${r.stderr}` };
+    return { ok: true, out: r.stdout };
   };
   if (!git(["rev-parse", "--is-inside-work-tree"]).ok) {
     return { state: "not-a-repo", files: [], detail: "SKIP (not a git repository — the laid-down files are not committed; init a repo or commit manually)" };

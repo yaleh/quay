@@ -164,7 +164,6 @@
 
 // (no `node:fs` import: the only fs call was inside the now-extracted `readJsonlLines`)
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // getArgValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
@@ -178,7 +177,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectEntry, flagValue, readJsonlLines } from "./gate-script-base.ts";
 import { buildLockHoldIntervals } from "./fan-in-ff-protocol-check.ts";
 import { mainCheckoutRoot } from "./repo-root.ts";
-import { ancestry } from "./git-runner.ts";
+import { ancestry, git as runGit } from "./git-runner.ts";
 
 // ── releaseBump 的结构分类：版本载体集（单源派生，⛔ 不手抄文件名清单）───────────────────────────────
 // The set of paths a release-cut next-version bump may touch is DERIVED from the single table
@@ -913,12 +912,13 @@ export function checkDirectCommits(commits, lockHoldIntervals, releaseBumpCtx) {
 
 // ── git / fs 边界（impure——测试可对纯判定直接注入，或对 CLI 用真实 temp repo）──────────────
 
+/** The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`, runId
+ *  `semantic-dedup-scan-1796827307783`); what stays here is this file's fold — every call site wraps
+ *  this in `try { … } catch { … }`, so a non-zero exit (or a process that never ran) must THROW. */
 function git(root, args, opts = {}) {
-  return execFileSync("git", ["-C", root, ...args], {
-    encoding: "utf8",
-    timeout: opts.timeout ?? 15_000,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const r = runGit(root, args, { timeout: opts.timeout ?? 15_000 });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed (exit ${r.status}): ${r.stderr.trim()}`);
+  return r.stdout;
 }
 
 /** 一条 commit 的相对改动文件（vs 第一父）。父不存在（root commit）返回 null。

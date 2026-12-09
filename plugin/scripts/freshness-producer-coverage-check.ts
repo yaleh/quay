@@ -55,10 +55,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { helpExit, isDirectEntrySafe, parseArgs as baseParseArgs, readJsonLines } from "./gate-script-base.ts";
 import { codeOnlyText } from "./source-text-lib.ts";
 import { walkFiles } from "./fs-walk.ts";
+import { git as runGit } from "./git-runner.ts";
 
 export const DEFAULT_MAPPING_REL = "plugin/freshness-producers.json";
 
@@ -416,9 +416,11 @@ export function deliveryFaceDistance(input: {
   return { distance: input.contentCommits + contentMerges, contentMerges, bookkeepingMerges };
 }
 
+/** The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`, runId
+ *  `semantic-dedup-scan-1796827307783`); only this file's `code` naming and its never-ran fold stay. */
 function git(root: string, args: string[]): { code: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", env: process.env });
-  return { code: r.status ?? 127, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  const r = runGit(root, args);
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 export interface DeliveryFaceQuery {

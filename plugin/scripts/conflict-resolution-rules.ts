@@ -56,10 +56,10 @@
 //   node --experimental-strip-types plugin/scripts/conflict-resolution-rules.ts --resolve-all <root> [--json]
 // Exit: 0 = resolved (or a definite action for --judge); 1 = not machine-resolvable (manual); 2 = usage.
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntrySafe } from "./gate-script-base.ts";
+import { git as runGit } from "./git-runner.ts";
 
 /** The two dual-copy directories (rule 3). A file in one has a byte-identical peer in the other. */
 export const DUAL_COPY_DIRS = [
@@ -215,11 +215,6 @@ export interface MechanicalResolution {
   reason: string;
 }
 
-function git(root: string, args: string[]): { code: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-  return { code: r.status ?? 127, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
-}
-
 /**
  * Perform the mechanical resolution for one conflicted file. Runs the REAL git commands the protocol
  * names, so the behavior — not the prompt string — is what a test asserts:
@@ -234,18 +229,18 @@ export function resolveConflictMechanically(root: string, rel: string, status: s
   const norm = rel.split(path.sep).join("/");
   switch (action.kind) {
     case "take-develop": {
-      const r = git(root, ["checkout", "develop", "--", norm]);
-      if (r.code !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git checkout develop -- ${norm} failed: ${r.stderr.trim()}` };
+      const r = runGit(root, ["checkout", "develop", "--", norm]);
+      if (r.status !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git checkout develop -- ${norm} failed: ${r.stderr.trim()}` };
       return { rel: norm, action: action.kind, resolved: true, reason: `restored ${norm} from develop` };
     }
     case "delete-side": {
-      const r = git(root, ["rm", norm]);
-      if (r.code !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git rm ${norm} failed: ${r.stderr.trim()}` };
+      const r = runGit(root, ["rm", norm]);
+      if (r.status !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git rm ${norm} failed: ${r.stderr.trim()}` };
       return { rel: norm, action: action.kind, resolved: true, reason: `accepted the deletion of ${norm} (${status})` };
     }
     case "dual-copy-sync": {
-      const checkout = git(root, ["checkout", "develop", "--", norm]);
-      if (checkout.code !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git checkout develop -- ${norm} failed: ${checkout.stderr.trim()}` };
+      const checkout = runGit(root, ["checkout", "develop", "--", norm]);
+      if (checkout.status !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git checkout develop -- ${norm} failed: ${checkout.stderr.trim()}` };
       const peer = action.peer;
       if (peer == null) return { rel: norm, action: action.kind, resolved: false, reason: "dual-copy peer could not be derived" };
       const abs = path.join(root, norm);
@@ -257,8 +252,8 @@ export function resolveConflictMechanically(root: string, rel: string, status: s
       } catch (e) {
         return { rel: norm, action: action.kind, resolved: false, reason: `byte-identical re-sync failed: ${(e as Error).message}` };
       }
-      const add = git(root, ["add", norm, peer]);
-      if (add.code !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git add ${norm} ${peer} failed: ${add.stderr.trim()}` };
+      const add = runGit(root, ["add", norm, peer]);
+      if (add.status !== 0) return { rel: norm, action: action.kind, resolved: false, reason: `git add ${norm} ${peer} failed: ${add.stderr.trim()}` };
       return { rel: norm, action: action.kind, resolved: true, reason: `re-synced ${norm} ↔ ${peer} byte-identical from develop` };
     }
     case "manual":
@@ -290,9 +285,9 @@ export interface UnmergedFile {
  *  ⛔ `error` is a distinct value, not "no conflicts": a failing `git status` must never be reported
  *  as "everything is clean" (硬规则 3b — 读不懂 ≠ 合格). */
 export function listUnmergedFiles(root: string): { files: UnmergedFile[]; error: string | null } {
-  const r = git(root, ["status", "--porcelain", "-z"]);
-  if (r.code !== 0) {
-    return { files: [], error: `git status --porcelain failed (exit ${r.code}): ${r.stderr.trim() || "(no stderr)"}` };
+  const r = runGit(root, ["status", "--porcelain", "-z"]);
+  if (r.status !== 0) {
+    return { files: [], error: `git status --porcelain failed (exit ${r.status}): ${r.stderr.trim() || "(no stderr)"}` };
   }
   const files: UnmergedFile[] = [];
   const records = r.stdout.split("\0");
