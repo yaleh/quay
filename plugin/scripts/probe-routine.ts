@@ -39,7 +39,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { parseTrigger } from "./routine-scheduler.ts";
+import { intervalMinutesOf, parseTrigger } from "./routine-scheduler.ts";
 import { readProbeSpec } from "./read-probe-spec.ts";
 // ③c 前置：探针声明的 fallback 必须真的可运行。两个探针曾把 2026-09-07 归档的 `git-lens-*.ts`
 // 当作 fallback 路径 ⇒ 无 archguard 的主机走到 ERR_MODULE_NOT_FOUND ⇒ 空 findings 被记成
@@ -103,6 +103,38 @@ export const ROUTINE_LAST_RUN_REL = path.posix.join(".quay", "routine-last-run.j
  *  会在两个任务合流后让那条检查对**未在本任务 Touches 内的 quay-init.sh** 报红。
  *  `meta-driver` 的语义与其注释（「例程的语义半，短命 claude -p，每轮全新上下文」）正是本模块所做的事。 */
 export const PROBE_ROLE_DEFAULT = "meta-driver";
+
+/**
+ * WHO DRIVES the probe track — carried on every emitted Fact so the runtime record names its own
+ * owner instead of leaving a reader to infer it from the driver's source or from prose.
+ *
+ * ONE value, one place: this module is the probe track's only assembly point (`probeRoutinesFromConfig`
+ * is called by exactly one production caller), so the owner is a property of THIS seam, not of each
+ * declaration. `architecture-analysis` is the case that motivated it
+ * (gap-architecture-analysis-effective-schedule-contract): the config declared `every(10)`, the driver
+ * default-assembled `interval:1440m`, and NOTHING in the runtime record said which declaration had
+ * actually been in force — so «declared but never due» and «driven daily» produced the same-shaped
+ * readings (硬规则 3b/9).
+ */
+export const PROBE_TRACK_OWNER = "quality-gate-driver";
+
+/** WHERE an assembled declaration came from — the two paths a routine can enter the driver's table by.
+ *  They are different facts: `loop.routines` = the workspace declared it and the driver drove it;
+ *  `default-assembly` = the workspace did NOT supply a drivable declaration and the driver's own
+ *  default took over. Before this field existed, «the config's declaration was rejected and the
+ *  default replaced it» was invisible in the runtime record. */
+export type RoutineDeclarationSource = "loop.routines" | "default-assembly";
+
+/** The trigger state of ONE probe fact — a STRUCTURED field, so a consumer never has to sniff the
+ *  reason text (硬规则 2). Enumerated, never boolean:
+ *    fired   — the routine was DUE and the probe was spawned (whatever the spawn produced);
+ *    not-due — DUE evaluation said "not yet" (durable last-run window); ⛔ not a failure;
+ *    blocked — it was due but did NOT spawn, for a named upstream reason (halt / instrument absent /
+ *              unreadable spec / declared fallback not runnable / no argv). ⛔ not "not due" (the
+ *              window is not what stopped it) and ⛔ not "ran".
+ *  A routine that is not in the table at all emits no fact — «disabled» is the ABSENCE of a
+ *  declaration, read by the schedule-conformance check, ⛔ never a value this module invents. */
+export type ProbeTriggerState = "fired" | "not-due" | "blocked";
 
 /** FILE-ONLY 违约扫描里**豁免**的路径前缀。旧 routines 契约（plugin/skills/routines/SKILL.md）
  *  就允许例程新增 tasksDir 文件；共享检出里 tasks/*.md 也正被别的 driver 持续改写
@@ -980,6 +1012,10 @@ export interface ProbeRoutineOptions {
    *  ⛔ 不是 spawn 报错（那会把「本机没有仪器」伪装成「仪器运行失败」，硬规则 3b），
    *  ⛔ 也不伪装成「跑过了、没发现问题」。`unknown` = 本主机没有该仪器的可用性探针 ⇒ 不阻断。 */
   instrumentPreflight?: (instrument: string, decl: RoutineDecl) => { state: "available" | "unavailable" | "unknown"; detail: string };
+  /** WHERE this declaration entered the driver's table (缺省 `loop.routines`，即配置声明的路径）。
+   *  默认装配的调用点传 `default-assembly`。落进每条 Fact 的 `value.declarationSource`，
+   *  于是「工作区声明被拒、默认装配接管」这件事在**运行记录**里可读，而不只在 stderr 里一闪。 */
+  declarationSource?: RoutineDeclarationSource;
 }
 
 /** 把一条声明变成 Layer-1b 例程。`schedule` 用 routine-scheduler 的解析结果（**interval:<N>m 是
@@ -1001,15 +1037,25 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
     schedule: trigger,
     run: async (ctx): Promise<Fact<Record<string, unknown>>[]> => {
       const started = clock();
+      // 每条 Fact 都带**这次的调度身份**：谁驱动（owner）、声明从哪来（declarationSource）、
+      // 声明的节奏（trigger/intervalMinutes）、以及这次为什么跑/没跑（triggerState）。
+      // 放在这里（⛔ 不是每个 return 各写一份）是因为漏写一条 return 就会让那条路径的读数和
+      // 「没有这个字段」同形（硬规则 3b），而这是 9 条 return 路径的最短正确形态。
+      const scheduleIdentity = {
+        owner: PROBE_TRACK_OWNER,
+        declarationSource: opts.declarationSource ?? "loop.routines",
+        trigger: decl.trigger,
+        intervalMinutes: intervalMinutesOf(trigger),
+      } as const;
       const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact<Record<string, unknown>>[] =>
-        [{ name: decl.name, value, state, reason }];
+        [{ name: decl.name, value: { ...scheduleIdentity, ...value }, state, reason }];
 
       // ① 持久窗口：driver 重启不重触发（loop 的 lastRun 是进程内存态；见本文件头注释）。
       if (trigger.kind === "interval" && typeof trigger.minutes === "number") {
         const last = Number(readLastRunMap(lastRunPath)[decl.name]);
         if (Number.isFinite(last) && last > 0 && started - last < trigger.minutes * 60_000) {
           const agoMin = Math.round((started - last) / 60_000);
-          return fact("not-evaluated", { fired: false, carrier: path.relative(opts.root, findingsPath) },
+          return fact("not-evaluated", { fired: false, triggerState: "not-due", carrier: path.relative(opts.root, findingsPath) },
             `within durable last-run window (ran ${agoMin}m ago, interval ${trigger.minutes}m) — not re-fired`);
         }
       }
@@ -1019,13 +1065,13 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       try {
         spec = readProbeSpec(decl.probe as string, pluginRoot);
       } catch (e) {
-        return fact("not-evaluated", { fired: false, carrier: path.relative(opts.root, findingsPath) },
+        return fact("not-evaluated", { fired: false, triggerState: "blocked", carrier: path.relative(opts.root, findingsPath) },
           `probe spec unreadable: ${(e as Error).message}`);
       }
 
       // ③ halt 是轮内的闸：只挡 spawn，不挡观测（gap-drain-on-routine-driver-empties-…）。
       if (ctx?.halted === true) {
-        return fact("not-evaluated", { fired: false, probe: decl.probe, carrier: path.relative(opts.root, findingsPath) },
+        return fact("not-evaluated", { fired: false, triggerState: "blocked", probe: decl.probe, carrier: path.relative(opts.root, findingsPath) },
           "halted: probe spawn suppressed (halt gates the spawn, not the routine track)");
       }
 
@@ -1036,7 +1082,7 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
         const avail = opts.instrumentPreflight(spec.instrument, decl);
         if (avail.state === "unavailable") {
           return fact("not-evaluated", {
-            fired: false, probe: decl.probe, instrument: spec.instrument,
+            fired: false, triggerState: "blocked", probe: decl.probe, instrument: spec.instrument,
             fallback: spec.fallback, instrumentAvailable: false,
             carrier: path.relative(opts.root, findingsPath),
           }, `instrument '${spec.instrument}' unavailable on this host (${avail.detail}) — probe not spawned; fallback declared: '${spec.fallback}'`);
@@ -1051,13 +1097,13 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
         const fb = checkProbeFallbacks(pluginRoot, { probe: decl.probe as string });
         if (!fb.evaluated) {
           return fact("not-evaluated", {
-            fired: false, probe: decl.probe, fallback: spec.fallback,
+            fired: false, triggerState: "blocked", probe: decl.probe, fallback: spec.fallback,
             carrier: path.relative(opts.root, findingsPath),
           }, `fallback preflight could not be evaluated: ${fb.reason} — probe not spawned`);
         }
         if (!fb.ok) {
           return fact("not-evaluated", {
-            fired: false, probe: decl.probe, fallback: spec.fallback,
+            fired: false, triggerState: "blocked", probe: decl.probe, fallback: spec.fallback,
             fallbackPathViolations: fb.violations.map((v) => ({ path: v.relPath, probe: v.probe, line: v.line, reason: v.reason })),
             carrier: path.relative(opts.root, findingsPath),
           }, `declared fallback is not runnable (${fb.violations.length} path(s)): ${fb.violations.map((v) => `${v.relPath}: ${v.reason}`).join("; ")} — probe not spawned`);
@@ -1070,12 +1116,12 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
       try {
         argv = opts.probeArgv ? opts.probeArgv(prompt, decl) : launchArgv(role, prompt, opts.root);
       } catch (e) {
-        return fact("failed", { fired: false, probe: decl.probe }, `probe argv unavailable (profiles?): ${(e as Error).message}`);
+        return fact("failed", { fired: false, triggerState: "blocked", probe: decl.probe }, `probe argv unavailable (profiles?): ${(e as Error).message}`);
       }
       const before = snapshotTrackedChanges(opts.root);
       const r = await spawnFn(argv, { timeoutMs: opts.probeTimeoutMs, collectStderr: true });
       const durationMs = clock() - started;
-      const base = { fired: true, probe: decl.probe, role, durationMs, exit: r.status, carrier: path.relative(opts.root, findingsPath) };
+      const base = { fired: true, triggerState: "fired" as const, probe: decl.probe, role, durationMs, exit: r.status, carrier: path.relative(opts.root, findingsPath) };
       if (r.error) {
         return fact("failed", base, `probe spawn error: ${r.error.message}`);
       }
@@ -1376,5 +1422,10 @@ export function probeRoutinesFromConfig(
     return { routines: [], skipped: [], error: (e as Error).message, pluginRoot };
   }
   const { probes, skipped } = selectProbeRoutines(decls);
-  return { routines: probes.map((d) => llmProbeRoutine(d, { ...opts, root, pluginRoot })), skipped, error: null, pluginRoot };
+  return {
+    routines: probes.map((d) => llmProbeRoutine(d, { ...opts, root, pluginRoot, declarationSource: "loop.routines" })),
+    skipped,
+    error: null,
+    pluginRoot,
+  };
 }

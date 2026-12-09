@@ -326,6 +326,20 @@ test("llmProbeRoutine — halted / missing probe spec / unparseable output each 
   assert.match(halted[0].reason, /halted/);
   assert.equal(spawns, 0);
   assert.equal(readCarrier(root).length, 0, "⛔ halted observation must not record a fake result");
+  // `triggerState` is the STRUCTURED half: "was due but did not spawn" is `blocked`, ⛔ not `not-due`
+  // (the durable window is a different cause) and ⛔ not `fired`. Consumers read this, never the reason.
+  assert.equal(halted[0].value.triggerState, "blocked");
+  assert.equal(halted[0].value.intervalMinutes, 1440);
+
+  // …and the durable-window arm says `not-due`, its OWN value (last-run pre-seeded ⇒ no spawn).
+  const freshLastRun = path.join(root, ".quay", "routine-last-run.json");
+  fs.mkdirSync(path.dirname(freshLastRun), { recursive: true });
+  fs.writeFileSync(freshLastRun, JSON.stringify({ "semantic-dedup-scan": Date.now() }), "utf8");
+  const notDue = await llmProbeRoutine(decl, { ...base, lastRunPath: freshLastRun, probeArgv: () => fakeProbeArgv({ findings: [] }), spawnFn: async () => { spawns += 1; return { status: 0, stdout: "", stderr: "", error: null }; } }).run({ halted: false });
+  assert.equal(notDue[0].value.triggerState, "not-due");
+  assert.equal(notDue[0].value.fired, false);
+  assert.equal(spawns, 0, "a not-due routine must not spawn");
+  fs.rmSync(freshLastRun);
 
   // missing probe spec ⇒ not-evaluated (⛔ never "found nothing")
   const missing = await llmProbeRoutine({ ...decl, probe: "does-not-exist" }, { ...base }).run({ halted: false });
@@ -388,6 +402,15 @@ test("quality-gate-driver --once runs the config-declared probe routine and appe
   assert.equal(probeFacts.length, 1, `the declared probe routine must be in the routine table (facts: ${rec.facts.map((f) => f.name).join(",")})`);
   assert.equal(probeFacts[0].state, "verified", probeFacts[0].reason);
   assert.equal(probeFacts[0].value.shards, 5);
+  // THE SCHEDULE IDENTITY IS ON THE FACT (gap-architecture-analysis-effective-schedule-contract): the
+  // runtime record must be able to say which declaration was in force, who drove it, and why it ran —
+  // without a reader inferring any of it from prose (硬规则 3b). `declarationSource` is what separates
+  // "the workspace declared it" from "the driver's default replaced a rejected declaration".
+  assert.equal(probeFacts[0].value.owner, "quality-gate-driver", "the Fact names WHO drove the routine");
+  assert.equal(probeFacts[0].value.trigger, "interval:1440m", "the Fact carries the declaration's trigger verbatim");
+  assert.equal(probeFacts[0].value.intervalMinutes, 1440, "…and its comparable cadence");
+  assert.equal(probeFacts[0].value.declarationSource, "loop.routines", "this fixture's declaration came from the config");
+  assert.equal(probeFacts[0].value.triggerState, "fired", "a spawned round says so structurally (⛔ not by matching reason text)");
 
   const records = readCarrier(root, stateDir);
   assert.equal(records.filter((x) => x.kind === "finding").length, 1,

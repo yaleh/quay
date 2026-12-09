@@ -339,8 +339,10 @@ export const PACKAGING_GAP_WORKER_TIMEOUT_MS_DEFAULT = 900_000;
  *
  *  `interval:1440m`（每日一次）与 semantic-dedup-scan 同节奏：它要 spawn 一个 fresh-context agent
  *  跑一遍全树，⛔ 不是每任务热路径（gap-fan-in-remove-archguard-gate 的教训）。 */
+export const ARCHITECTURE_ANALYSIS_ROUTINE = "architecture-analysis";
+
 export const DEFAULT_PROBE_ROUTINE_DECLS: readonly RoutineDecl[] = [
-  { name: "architecture-analysis", trigger: "interval:1440m", probe: "architecture-analysis", dispatch: null },
+  { name: ARCHITECTURE_ANALYSIS_ROUTINE, trigger: "interval:1440m", probe: "architecture-analysis", dispatch: null },
 ];
 
 /** workspace 级 Claude 设置里是否登记了 archguard（MCP server 或插件）。
@@ -415,6 +417,11 @@ export function buildDefaultProbeRoutines(
     pluginRoot: opts.pluginRoot,
     kernelPluginRoot,
     probeTimeoutMs: opts.probeTimeoutMs,
+    // 这条声明**不是工作区写的**——是 driver 默认装配接管的（配置里没有可驱动的同名声明，或它的
+    // 同名声明被 selectProbeRoutines 拒了）。落进 Fact 的 `value.declarationSource`，于是运行记录
+    // 能说出「这一轮真正在生效的是哪一条声明」，⛔ 不再要靠读 stderr 或反推机制
+    // （gap-architecture-analysis-effective-schedule-contract）。
+    declarationSource: "default-assembly",
     ...(opts.stateDir ? { stateDir: opts.stateDir } : {}),
     ...(opts.probeArgv ? { probeArgv: opts.probeArgv } : {}),
     instrumentPreflight: archguardInstrumentPreflight(root),
