@@ -3,6 +3,13 @@ instrument: archguard
 # The fallback is the LIVE reader set named in the body below, not the archived `git-lens-*.ts`
 # tool family (archived 2026-09-07). `probe-fallback-path-check.ts` verifies those paths pre-spawn.
 fallback: live-readers
+# WHO drives this routine and HOW OFTEN — a DECLARATION, not prose (gap-architecture-analysis-
+# effective-schedule-contract). Before these two keys existed the cadence was stated only in the
+# paragraph below, so it could not be compared with `.quay/config.yml` or with the driver's default;
+# `plugin/scripts/architecture-analysis-schedule-check.ts` compares all four surfaces (and the runtime
+# record's readback) against them. ⛔ Keep this in step with `DEFAULT_PROBE_ROUTINE_DECLS`.
+schedule: interval:1440m
+owner: quality-gate-driver
 output_routing:
   cycle: milestone-candidate
   god-package: milestone-candidate
@@ -21,7 +28,16 @@ You are a fresh-context architecture analyst. Analyze the workspace named by the
 > **WHO DRIVES IT (mechanically, 2026-10-20 — gap-architecture-analysis-probe-not-wired-into-driver-
 > routine-or-init).** The quality driver's probe track **default-assembles** this routine
 > (`DEFAULT_PROBE_ROUTINE_DECLS`, `interval:1440m`) and `quay init` scaffolds the same entry into
-> `loop.routines:`. Before spawning, the driver checks the **host** for the primary instrument
+> `loop.routines:`. The cadence + owner are declared in the frontmatter above (`schedule:` / `owner:`)
+> and compared against `.quay/config.yml`, the driver default, and the runtime record by
+> `plugin/scripts/architecture-analysis-schedule-check.ts` — ⛔ prose is not a declaration.
+> **ONE OWNER, ONE CADENCE (gap-architecture-analysis-effective-schedule-contract, 2026-12-10):** a
+> workspace whose `loop.routines:` carries an `every(N)` entry for this probe has **no effect on
+> `N`** — `every()` is the retired iteration counter, the driver rejects it, and the default assembly
+> is what actually fires. That is why the workspace config here declares `interval:1440m` and why the
+> routine's runtime Fact now carries `owner` / `trigger` / `declarationSource` / `triggerState`:
+> the record says which declaration was in force instead of leaving it to be inferred.
+> Before spawning, the driver checks the **host** for the primary instrument
 > (`archguard`): CLI on PATH / `ARCHGUARD_RUNNER_CLI`, or an archguard MCP/plugin registration in
 > `.claude/settings*.json`. When neither exists it records a **legible `not-evaluated` probe fact**
 > (zero spawn) naming the instrument and the `fallback:` declared above — ⛔ not a spawn error, and

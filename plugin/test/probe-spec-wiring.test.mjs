@@ -362,3 +362,200 @@ test('default-assembled probe objectives name the WORKSPACE, never a hardcoded r
   );
 });
 
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// ONE EFFECTIVE architecture-analysis SCHEDULE (gap-architecture-analysis-effective-schedule-contract)
+//
+// THE DEFECT THESE PIN: `.quay/config.yml` declared `every(10)` (the retired iteration counter, so it
+// can never fire) while the quality driver DEFAULT-ASSEMBLED the same routine at `interval:1440m`.
+// Both were true at once and the runtime record said neither, so «declared but dead» and «driven
+// daily» produced the same-shaped reading. The check must therefore:
+//   (a) resolve ONE effective declaration by the DRIVER's own rules (⛔ not a second parser),
+//   (b) show the before/after declarations yield the SAME effective cadence (the replacement is a
+//       schedule-identity change, not a behaviour change), and
+//   (c) tell `disabled` / `not-due` / `failed` / `ran` apart — with a `findings:0` round still `ran`.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+import {
+  EXPECTED_INTERVAL_MINUTES,
+  EXPECTED_OWNER,
+  classifyOutcome,
+  evaluateContract,
+  readAndEvaluate,
+  resolveEffectiveSchedule,
+} from '../scripts/architecture-analysis-schedule-check.ts';
+
+const BEFORE_DECLS = [{ name: 'architecture-analysis', trigger: 'every(10)', probe: 'architecture-analysis', dispatch: null }];
+const AFTER_DECLS = [{ name: 'architecture-analysis', trigger: 'interval:1440m', probe: 'architecture-analysis', dispatch: null }];
+
+/** A runtime Fact exactly as `probe-routine.ts` now emits it (the fixture is the SHAPE, not a stub). */
+const RAN_FACT = {
+  state: 'verified',
+  reason: 'deep scan ran: 0 structured finding(s), 0 malformed, 1 shard(s), 2 record(s) appended',
+  value: {
+    owner: EXPECTED_OWNER,
+    declarationSource: 'loop.routines',
+    trigger: 'interval:1440m',
+    intervalMinutes: EXPECTED_INTERVAL_MINUTES,
+    triggerState: 'fired',
+    findings: 0,
+    recordsAppended: 2,
+  },
+};
+const RAN_RUNTIME = { ok: true, line: 1, fact: RAN_FACT };
+const SPEC_OK = { readable: true, schedule: 'interval:1440m', owner: EXPECTED_OWNER, reason: null };
+
+test('before/after the every(10) replacement the EFFECTIVE schedule is identical (same owner, same cadence)', () => {
+  const before = resolveEffectiveSchedule(BEFORE_DECLS);
+  const after = resolveEffectiveSchedule(AFTER_DECLS);
+
+  // The effective answer is the same in both worlds…
+  assert.deepEqual(
+    { owner: before.effective.owner, minutes: before.effective.intervalMinutes },
+    { owner: after.effective.owner, minutes: after.effective.intervalMinutes },
+    'replacing the declaration must not change who drives it or how often',
+  );
+  assert.equal(after.effective.intervalMinutes, EXPECTED_INTERVAL_MINUTES);
+  assert.equal(after.effective.owner, EXPECTED_OWNER);
+
+  // …but it ARRIVES by two different paths, which is the whole point of the field: in the "before"
+  // world the workspace declaration was REJECTED and the driver's default took over.
+  assert.equal(before.effective.source, 'default-assembly');
+  assert.equal(after.effective.source, 'loop.routines');
+  assert.equal(before.rejected.length, 1, 'the inert every(10) declaration must be REJECTED, not obeyed');
+  assert.match(before.rejected[0].reason, /trigger kind 'every'/);
+  assert.deepEqual(after.rejected, [], 'after the replacement there is nothing to reject');
+});
+
+test('a drivable config declaration REPLACES the default (no second routine), and a disagreeing one is a violation', () => {
+  // The driver's own rule: a default decl is added only when NO DRIVEN routine carries its name.
+  assert.equal(resolveEffectiveSchedule(AFTER_DECLS).effective.source, 'loop.routines');
+
+  const disagreeing = evaluateContract({
+    configDecls: [{ name: 'architecture-analysis', trigger: 'interval:720m', probe: 'architecture-analysis', dispatch: null }],
+    spec: SPEC_OK,
+    runtime: RAN_RUNTIME,
+  });
+  assert.equal(disagreeing.ok, false);
+  assert.ok(
+    disagreeing.violations.some((v) => v.surface === 'effective' && /720m/.test(v.reason)),
+    `a config cadence that disagrees with the criterion must be named (got ${JSON.stringify(disagreeing.violations)})`,
+  );
+});
+
+test('runtime outcome is FOUR enumerated classes + an explicit not-evaluated — never a boolean', () => {
+  const withTriggerState = (state, triggerState, extra = {}) => ({
+    ok: true,
+    line: 1,
+    fact: { state, reason: 'fixture', value: { ...RAN_FACT.value, triggerState, ...extra } },
+  });
+
+  const disabled = classifyOutcome(resolveEffectiveSchedule([], []), { ok: false, reason: 'no-round-record-at-the-given-path' });
+  const notDue = classifyOutcome(resolveEffectiveSchedule(AFTER_DECLS), withTriggerState('not-evaluated', 'not-due'));
+  const failed = classifyOutcome(resolveEffectiveSchedule(AFTER_DECLS), withTriggerState('failed', 'fired'));
+  const ran = classifyOutcome(resolveEffectiveSchedule(AFTER_DECLS), RAN_RUNTIME);
+
+  assert.deepEqual([disabled, notDue, failed, ran], ['disabled', 'not-due', 'failed', 'ran']);
+  assert.equal(new Set([disabled, notDue, failed, ran]).size, 4, 'the four classes must be four DIFFERENT words');
+
+  // AC2's sharp edge: a round that RAN and found nothing is `ran`. ⛔ not disabled/failed/not-evaluated.
+  assert.equal(RAN_FACT.value.findings, 0, 'premise: this fixture ran with ZERO findings');
+  assert.equal(ran, 'ran');
+
+  // …and the two look-alikes stay apart: `blocked` (halt / instrument absent / unreadable spec) is
+  // NOT `not-due`, and a record written before the identity existed is not-evaluated, NOT `disabled`.
+  const blocked = classifyOutcome(resolveEffectiveSchedule(AFTER_DECLS), withTriggerState('not-evaluated', 'blocked'));
+  assert.match(blocked, /^not-evaluated:/);
+  assert.notEqual(blocked, 'not-due');
+
+  const legacy = classifyOutcome(resolveEffectiveSchedule(AFTER_DECLS), {
+    ok: true,
+    line: 1,
+    fact: { state: 'verified', reason: 'deep scan ran', value: { fired: true, findings: 3 } },
+  });
+  assert.match(legacy, /^not-evaluated:/);
+  assert.notEqual(legacy, 'disabled', 'an unreadable readback must not be reported as "no schedule"');
+});
+
+test('the check exits 0 only when the surfaces agree; 1 on a disagreement; 3 when a surface cannot be read', (t) => {
+  const CHECK = path.join(pluginRoot, 'scripts', 'architecture-analysis-schedule-check.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arch-schedule-'));
+  const runtimeLog = path.join(root, 'quality-round.jsonl');
+  const configPath = path.join(root, '.quay', 'config.yml');
+  fs.mkdirSync(path.join(root, '.quay'), { recursive: true });
+  fs.writeFileSync(runtimeLog, `${JSON.stringify({ round: 1, facts: [{ name: 'architecture-analysis', ...RAN_FACT }] })}\n`, 'utf8');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const run = () => spawnSync(process.execPath, [
+    '--experimental-strip-types', CHECK,
+    '--root', root, '--plugin-root', pluginRoot, '--runtime-log', runtimeLog, '--json',
+  ], { encoding: 'utf8', timeout: 120_000 });
+
+  // (1) the replacement declaration, everything agreeing ⇒ exit 0, outcome `ran`.
+  fs.writeFileSync(configPath, 'loop:\n  routines:\n    - name: architecture-analysis\n      trigger: interval:1440m\n      probe: architecture-analysis\n', 'utf8');
+  const ok = run();
+  assert.equal(ok.status, 0, `expected exit 0, got ${ok.status}: ${ok.stdout}\n${ok.stderr}`);
+  const okPayload = JSON.parse(ok.stdout);
+  assert.equal(okPayload.ok, true);
+  assert.equal(okPayload.outcome, 'ran');
+  assert.equal(okPayload.effective.source, 'loop.routines');
+  assert.deepEqual(okPayload.notEvaluated, []);
+
+  // (2) the "before" declaration — the inert `every(10)` is REJECTED and the driver's default is what
+  //     is in force ⇒ AC1's "absent or rejected" arm: still exit 0, same effective schedule, and the
+  //     rejection is NAMED (⛔ not silently dropped).
+  fs.writeFileSync(configPath, 'loop:\n  routines:\n    - name: architecture-analysis\n      trigger: every(10)\n      probe: architecture-analysis\n', 'utf8');
+  const rejected = run();
+  assert.equal(rejected.status, 0, `rejected-but-not-in-force must still pass, got ${rejected.status}: ${rejected.stdout}`);
+  const rejectedPayload = JSON.parse(rejected.stdout);
+  assert.equal(rejectedPayload.effective.source, 'default-assembly');
+  assert.equal(rejectedPayload.effective.intervalMinutes, EXPECTED_INTERVAL_MINUTES);
+  assert.equal(rejectedPayload.rejected[0].trigger, 'every(10)');
+
+  // (3) a config cadence that DISAGREES ⇒ exit 1 (a named violation).
+  fs.writeFileSync(configPath, 'loop:\n  routines:\n    - name: architecture-analysis\n      trigger: interval:720m\n      probe: architecture-analysis\n', 'utf8');
+  const bad = run();
+  assert.equal(bad.status, 1, `a disagreeing declaration must exit 1, got ${bad.status}: ${bad.stdout}`);
+
+  // (4) no runtime record at all ⇒ exit 3 (NOT-EVALUATED), ⛔ never 0 and ⛔ never 1.
+  fs.rmSync(runtimeLog, { force: true });
+  fs.writeFileSync(configPath, 'loop:\n  routines:\n    - name: architecture-analysis\n      trigger: interval:1440m\n      probe: architecture-analysis\n', 'utf8');
+  const unreadable = run();
+  assert.equal(unreadable.status, 3, `an unreadable surface is its own exit code, got ${unreadable.status}: ${unreadable.stdout}`);
+  const unreadablePayload = JSON.parse(unreadable.stdout);
+  assert.equal(unreadablePayload.evaluated, false);
+  assert.ok(unreadablePayload.notEvaluated.some((n) => /no-round-record/.test(n)));
+});
+
+test('the real workspace passes the check (the workspace config, spec, driver default and a round record agree)', () => {
+  // The repo's OWN surfaces: the shipped probe spec, the driver's default constant, and whichever
+  // `loop.routines:` declaration the workspace presently carries. ⚠️ That config is GITIGNORED and
+  // `scripts/test.sh` snapshots the MAIN checkout's `.quay/` into a worktree — so this test must pass
+  // in BOTH worlds (the replacement declaration, or the inert `every(10)` that the driver REJECTS and
+  // replaces by default assembly). Assert the DISJUNCTION explicitly rather than pinning one arm:
+  // pinning "loop.routines" here would make the test depend on which snapshot the suite just copied.
+  const root = path.resolve(pluginRoot, '..');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arch-schedule-real-'));
+  const runtimeLog = path.join(dir, 'round.jsonl');
+  fs.writeFileSync(runtimeLog, `${JSON.stringify({ round: 1, facts: [{ name: 'architecture-analysis', ...RAN_FACT }] })}\n`, 'utf8');
+  const { reading } = readAndEvaluate({ root, pluginRoot, runtimeLog });
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  assert.equal(reading.ok, true, `the repo's own surfaces must agree (violations: ${JSON.stringify(reading.violations)})`);
+  assert.deepEqual(reading.notEvaluated, [], `every surface must be readable (got ${JSON.stringify(reading.notEvaluated)})`);
+  assert.equal(reading.effective.owner, EXPECTED_OWNER);
+  assert.equal(reading.effective.intervalMinutes, EXPECTED_INTERVAL_MINUTES, 'the effective cadence is daily in BOTH worlds');
+
+  if (reading.effective.source === 'default-assembly') {
+    // The workspace still declares the inert `every(10)`; AC1 allows that ONLY because it is REJECTED
+    // and named — ⛔ never because the mechanism silently obeyed it.
+    assert.ok(
+      reading.rejected.some((r) => r.trigger === 'every(10)'),
+      `a default-assembly effective schedule must come with a NAMED rejection (got ${JSON.stringify(reading.rejected)})`,
+    );
+  } else {
+    assert.equal(reading.effective.source, 'loop.routines');
+    assert.match(reading.effective.trigger, /^interval:1440m$/);
+  }
+});
+

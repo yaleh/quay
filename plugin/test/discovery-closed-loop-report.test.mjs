@@ -826,3 +826,71 @@ test("a usage error exits 2 rather than printing an empty report", () => {
 test("LINK_ORDER is the AC3 chain, in the order the task states it", () => {
   assert.deepEqual([...LINK_ORDER], ["carrier", "verifier", "refuter", "task", "merge", "effect"]);
 });
+
+// ── ② THE TWO REPORT NEGATIVE CONTROLS (Plan: a mutated report input must never read as closed/pass) ──
+//
+// These were the Plan's SHARED-fixture requirement: (a) deleting `kind` from a report input, and
+// (b) breaking the finding→task join. Each must surface an explicit `not-evaluated` (or a failure) —
+// ⛔ neither may leave the report looking clean. Both controls run the REAL CLI over a REAL git repo
+// (the same fixture the AC5 cases use), and each carries its own positive control so the property is
+// takeable-false: the unmutated fixture MUST close, otherwise "the mutation did not close" proves
+// nothing (硬规则 2's zero-count half).
+
+test("report negative control (a): deleting `kind` from a portfolio line is `not-evaluated`, never a silent drop", () => {
+  const { root } = fixtureFinding({ laterTs: "2026-09-30T12:00:00.000Z" });
+
+  // POSITIVE CONTROL — the unmutated fixture: the chain closes and the carrier has no label-less line.
+  const clean = runReport(root);
+  const cleanHost = clean.hosts[0];
+  assert.equal(cleanHost.portfolio.kindless_lines, 0);
+  assert.equal(cleanHost.portfolio.not_evaluated, null, "an unmutated portfolio must carry no not-evaluated reading");
+  const cleanFinding = findingBy(cleanHost, "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.ok(cleanFinding, "premise: the fixture finding is in the chain");
+  assert.equal(cleanFinding.chain.closed, true, "premise: the unmutated fixture DOES close — otherwise the mutation proves nothing");
+
+  // MUTATION — delete `kind` from the (single) portfolio finding line.
+  const rel = path.join(root, ".quay", "discovery-portfolio.jsonl");
+  const rows = fs.readFileSync(rel, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  const mutated = rows.map((r) => { const { kind, ...rest } = r; return rest; });
+  fs.writeFileSync(rel, mutated.map((r) => `${JSON.stringify(r)}\n`).join(""));
+
+  const report = runReport(root);
+  const host = report.hosts[0];
+  const carrier = host.carriers.find((c) => c.rel === ".quay/discovery-portfolio.jsonl");
+  assert.equal(carrier.kindless_lines, 1, "the label-less line must be COUNTED on the carrier");
+  assert.equal(host.portfolio.kindless_lines, 1);
+  // ⛔ the label-less line is NOT an overlay line (the old `records − findings` arithmetic laundered it
+  // into the same bucket as a domain assignment)…
+  assert.equal(host.portfolio.overlay_lines, 0, "a label-less finding must not be counted as an overlay");
+  // …and the report says, in words, that it could not be read whole.
+  assert.match(String(host.portfolio.not_evaluated), /^not-evaluated:portfolio-lines-without-kind:1$/);
+  // ⛔ NOTHING may read as closed out of a population it could not classify.
+  assert.equal(host.portfolio.chain_population, 0, "a role-less line is not a finding the chain can judge");
+  assert.equal(host.findings.filter((f) => f.chain.closed).length, 0);
+});
+
+test("report negative control (b): a fix_task that does not resolve BREAKS the chain (no closed:true on a broken join)", () => {
+  const { root } = fixtureFinding({ laterTs: "2026-09-30T12:00:00.000Z" });
+
+  // POSITIVE CONTROL — the task file exists ⇒ the join is valued and the chain closes.
+  const clean = runReport(root);
+  const cleanFinding = findingBy(clean.hosts[0], "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.equal(cleanFinding.task_status, "done");
+  assert.equal(cleanFinding.chain.closed, true);
+
+  // MUTATION — the named fix task no longer resolves (renamed / never landed). Removing the working-tree
+  // file is enough: the report reads the store, not the commit.
+  fs.rmSync(path.join(root, "tasks", "gap-fixture-fix-landed.md"));
+
+  const report = runReport(root);
+  const f = findingBy(report.hosts[0], "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.ok(f, "the finding itself is still in the chain");
+  // The JOIN is a reading, not the row's id string: an id that resolves to nothing is not-evaluated…
+  assert.match(String(f.task_status), /^not-evaluated:no-task-file:/);
+  assert.match(String(f.task_id), /^not-evaluated:/, "the task LINK must carry the broken-join reason, not the bare id");
+  assert.equal(f.chain.complete, false);
+  assert.ok(f.chain.missing.includes("task"), `the broken join must be named in missing[] (got ${JSON.stringify(f.chain.missing)})`);
+  // ⛔ and the finding therefore cannot be closed/passed.
+  assert.equal(f.chain.closed, false);
+  assert.match(String(f.chain.closed_reason), /LINKS_NOT_VALUED/);
+});

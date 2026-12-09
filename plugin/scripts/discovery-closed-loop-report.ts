@@ -165,11 +165,27 @@ export interface CarrierRead {
   lines: number;
   records: { rec: Record<string, unknown>; line: number }[];
   malformed_lines: number;
+  /** Parseable records that carry NO string `kind`. For a kind-bearing carrier every line is supposed
+   *  to declare one, so a label-less line is a record whose ROLE was lost — it must be counted and
+   *  named, ⛔ never silently folded into "not a finding" (see `KIND_BEARING_CARRIERS`). */
+  kindless_lines: number;
   reason: string | null;
 }
 
+/** Carriers whose reader contract requires a `kind` on every line (the finding/verdict carriers).
+ *  ⛔ `quality-round.jsonl` is deliberately NOT here: its records are round heartbeats keyed by
+ *  `round`/`facts`, they legitimately carry no `kind`, and requiring one would turn a whole healthy
+ *  carrier into 90k "violations". The distinction is positional (per carrier), not a keyword guess. */
+export const KIND_BEARING_CARRIERS: readonly string[] = [
+  PORTFOLIO_REL,
+  OSD_FINDINGS_REL,
+  ARCH_FINDINGS_REL,
+  ROUTINE_FINDINGS_REL,
+  DOGFOOD_FINDINGS_REL,
+];
+
 export function readCarrier(root: string | null, rel: string): CarrierRead {
-  const base: CarrierRead = { rel, file: null, present: false, lines: 0, records: [], malformed_lines: 0, reason: null };
+  const base: CarrierRead = { rel, file: null, present: false, lines: 0, records: [], malformed_lines: 0, kindless_lines: 0, reason: null };
   if (root === null) return { ...base, reason: "no-shared-checkout-could-be-named-for-this-host" };
   const file = path.join(root, rel);
   let text: string;
@@ -181,19 +197,26 @@ export function readCarrier(root: string | null, rel: string): CarrierRead {
   }
   const records: { rec: Record<string, unknown>; line: number }[] = [];
   let malformed = 0;
+  let kindless = 0;
+  const kindRequired = KIND_BEARING_CARRIERS.includes(rel);
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!.trim();
     if (raw === "") continue;
     try {
       const rec = JSON.parse(raw) as unknown;
-      if (isObj(rec)) records.push({ rec, line: i + 1 });
-      else malformed += 1;
+      if (isObj(rec)) {
+        records.push({ rec, line: i + 1 });
+        // A line whose `kind` was deleted (or never written) is a RECORD whose role is unknown. It
+        // parses, so `malformed_lines` never saw it, and a kind-filtering reader then silently drops
+        // it — the row would vanish from the chain while the carrier still looked clean (硬规则 3b).
+        if (kindRequired && !isStr(rec.kind, 1)) kindless += 1;
+      } else malformed += 1;
     } catch {
       malformed += 1;
     }
   }
-  return { ...base, file, present: true, lines: lines.length - 1, records, malformed_lines: malformed, reason: null };
+  return { ...base, file, present: true, lines: lines.length - 1, records, malformed_lines: malformed, kindless_lines: kindless, reason: null };
 }
 
 /** `git merge-base --is-ancestor <sha> <branch>` — is this commit ON the landing branch?
@@ -912,8 +935,18 @@ function buildFinding(
   }
   const v = verdictsFor(host, row);
 
-  // task id
-  const taskId: unknown = isStr(row.fix_task, 1) ? String(row.fix_task) : notEvaluated("no-fix-task-on-the-row");
+  // task id — the JOIN to the task store. ⛔ The link is not "the row named an id"; it is "that id
+  // RESOLVES". A `fix_task` naming a task that does not exist (renamed / never landed / typo) used to
+  // count as a VALUED link (the id string was non-empty) while `task_status` separately read
+  // `not-evaluated:no-task-file:…` — so a finding whose fix task was gone could still reach
+  // `chain.closed:true`. The join is now valued only when the task file can actually be read: a broken
+  // join is `not-evaluated` and therefore `complete:false` / `closed:false` (硬规则 3b).
+  const taskStatus = isStr(row.fix_task, 1) ? taskStatusOf(host.root, String(row.fix_task)) : notEvaluated("no-fix-task-on-the-row");
+  const taskId: unknown = !isStr(row.fix_task, 1)
+    ? taskStatus
+    : isNotEvaluated(taskStatus)
+      ? taskStatus
+      : String(row.fix_task);
 
   // merge commit: the row's own landing reading, re-derived when it carries a task but no commit.
   let merge: unknown;
@@ -985,7 +1018,7 @@ function buildFinding(
     confirmed: v.confirmed,
     outcome: isStr(row.outcome, 1) ? String(row.outcome) : notEvaluated("no-outcome-recorded-on-the-row"),
     task_id: taskId,
-    task_status: isStr(row.fix_task, 1) ? taskStatusOf(host.root, String(row.fix_task)) : notEvaluated("no-fix-task-on-the-row"),
+    task_status: taskStatus,
     merge_commit: merge,
     effect,
     chain: {
@@ -1063,6 +1096,11 @@ export async function reportHost(name: string, rootArg: string, routine: string,
     with_duplicate_of: recs.filter(({ rec }) => isStr(rec.duplicate_of, 1)).length,
   });
   const linesByKind = countBy(portfolioCarrier.records.map(({ rec }) => (isStr(rec.kind, 1) ? String(rec.kind) : "(absent)")));
+  // ⛔ A line whose `kind` was deleted is NOT an overlay line. The two used to be identical numbers
+  // (`overlay_lines = records − findings`), so a `portfolio_finding` row that lost its label read as
+  // "one more domain assignment" — a silent drop with a clean-looking summary. It is now its own count
+  // AND its own `not-evaluated` reading, on the report (not just a histogram key nobody asserts on).
+  const kindlessPortfolioLines = portfolioCarrier.records.filter(({ rec }) => !isStr(rec.kind, 1)).length;
   const carrierCounts = {
     /** Every parseable line, whatever its kind — the population the baseline's counts are over. */
     all_lines: summaryOf(portfolioCarrier.records),
@@ -1073,7 +1111,16 @@ export async function reportHost(name: string, rootArg: string, routine: string,
     lines_by_kind: linesByKind,
     finding_lines: findingLines.length,
     corrections: correctionLines.length,
-    overlay_lines: portfolioCarrier.records.length - findingLines.length,
+    /** Overlay lines = domain assignments + corrections. ⛔ A label-less line is NOT one of these. */
+    overlay_lines: portfolioCarrier.records.length - findingLines.length - kindlessPortfolioLines,
+    /** Parseable lines with no `kind` — a record whose ROLE could not be read (the negative control
+     *  the Plan named: deleting `kind` must surface here, ⛔ never vanish into `overlay_lines`). */
+    kindless_lines: kindlessPortfolioLines,
+    /** `not-evaluated:<reason>` when any line lost its role, else `null`. A consumer that wants a
+     *  single "could this report be read whole?" reading takes this field (硬规则 3b). */
+    not_evaluated: kindlessPortfolioLines > 0
+      ? notEvaluated(`portfolio-lines-without-kind:${kindlessPortfolioLines}`)
+      : null,
   };
 
   // The CHAIN is built over the FOLDED rows: an append-only correction is how a later check overturns a
@@ -1169,6 +1216,7 @@ export async function reportHost(name: string, rootArg: string, routine: string,
       present: c.present,
       lines: c.lines,
       malformed_lines: c.malformed_lines,
+      kindless_lines: c.kindless_lines,
       reason: c.reason,
       // The record-kind histogram: how many `cluster` / `scan-round` / `finding` / … lines each carrier
       // holds. This is what lets a claim like "212 clusters carry no evidence" be re-read off the report
