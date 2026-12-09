@@ -45,6 +45,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync, spawn } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { git as runGit } from "./git-runner.ts";
 // Layer 0（driver-runtime 单一实现）：DRIVER_KINDS（controlFile/carriers 单源）、runAsync（非阻塞
 // spawn）、launchArgv（LLM 调用配置单一构造点）、splitArgs（测试缝覆盖命令切分）、Fact / RoutineSpec
 // （Layer 1b 例程契约）、parseBinaryVerdict（GOAL-032 判定器 stdout → 三态 verdict 的解析算法，
@@ -644,15 +645,14 @@ export interface RecheckRootFreshness {
  *  ⛔ 只在**复核对象非空**时被调用（`runPrefilingRecheck` 内）⇒ 每轮至多两次（两个 population
  *  互斥、各一次），成本 = 两条 git 只读命令。 */
 export function readRecheckRootFreshness(root: string): RecheckRootFreshness {
+  // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+  // runId `semantic-dedup-scan-1796827307783`); the fold — anything that is not a clean, non-empty
+  // answer is `null` ("could not read"), never `0`/`""` — stays here.
   const git = (args: string[]): string | null => {
-    try {
-      const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", timeout: GIT_READ_TIMEOUT_MS });
-      if (r.error || r.status !== 0) return null;
-      const out = String(r.stdout ?? "").trim();
-      return out === "" ? null : out;
-    } catch {
-      return null;
-    }
+    const r = runGit(root, args, { timeout: GIT_READ_TIMEOUT_MS });
+    if (r.status !== 0) return null;
+    const out = r.stdout.trim();
+    return out === "" ? null : out;
   };
   const headSha = git(["rev-parse", "HEAD"]);
   const behindRaw = git(["rev-list", "--count", "HEAD..develop"]);
@@ -1074,9 +1074,10 @@ export function goalCloseBlockFromRecords(
  *  exit ≥2「git 报错」是【两个方向】，折进 `ok` 布尔会把前者伪装成后者或反之，硬规则 3b）。
  *  返回 `null` = spawn 失败（git 不可用）；否则为进程退出码。 */
 function gitExit(cwd: string, args: string[]): number | null {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (r.error) return null;
-  return r.status;
+  // INVOCATION: git-runner.ts (finding `git-wrapper-eight-contracts`). `-1` = the process never ran,
+  // which is the `null` arm this probe promises — ⛔ not an exit code git produced.
+  const r = runGit(cwd, args);
+  return r.status === -1 ? null : r.status;
 }
 
 /** `goal/<id>` 分支的并入态读数（gap-goal-branch-goal-flips-achieved-before-its-branch-merges）。
@@ -4201,9 +4202,10 @@ export interface CriterionWorktreeReading {
 
 /** git 的机械调用（同步、无 shell）。⛔ 失败不抛——调用方要看的是读数，不是异常。 */
 function gitIn(cwd: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (r.error) return { ok: false, stdout: "", stderr: r.error.message };
-  return { ok: r.status === 0, stdout: String(r.stdout ?? "").trim(), stderr: String(r.stderr ?? "").trim() };
+  // INVOCATION: git-runner.ts (finding `git-wrapper-eight-contracts`); the trimmed-streams fold stays.
+  const r = runGit(cwd, args);
+  if (r.status === -1) return { ok: false, stdout: "", stderr: "git could not be invoked" };
+  return { ok: r.status === 0, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 }
 
 /** 一个 goal 的判据 worktree 是否存在（`git worktree list --porcelain` 的登记面，⛔ 不是「目录在不在」：

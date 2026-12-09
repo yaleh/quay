@@ -4,9 +4,10 @@
 // Usage:
 //   import { parseArgs, flagValue, readFrontmatter, emitPass, emitFail, emitNotEvaluated, emitVerdict, requireArg, isDirectEntry, git, gitLastCommitForPath } from "./gate-script-base.ts";
 
-import { execSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { git as runGit } from "./git-runner.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1099,20 +1100,25 @@ export interface GitResult {
 }
 
 /** Run `git <args...>` in `cwd`. Returns trimmed stdout on success; a failed invocation is a RESULT
- *  (`ok:false`, `error` = the exec error message), not an exception.
+ *  (`ok:false`, `error` = git's own stderr, or a note that the process never ran), not an exception.
+ *
+ *  The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+ *  runId `semantic-dedup-scan-1796827307783`). This wrapper used to build a SHELL string
+ *  (`git … ${args.join(" ")}`), so an argument containing a space was silently re-split; the shared
+ *  runner passes argv verbatim.
  *
  *  ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
  *  the shared git exit for every consumer of this module. git C-quotes non-ASCII pathnames by
  *  default, and its path-emitting callers (`diff --numstat` in build-evidence-collector /
  *  build-evidence-gate, `log --diff-filter=A --name-only`) classify or key on that path — a
- *  `"goals/\346..."` cell would be counted as a code file / never match its key. */
+ *  `"goals/\346..."` cell would be counted as a code file / never match its key. (The runner adds
+ *  the flag for every call; the success/failure fold stays here.) */
 export function git(args: string[], cwd: string): GitResult {
-  try {
-    const stdout = execSync(`git -c core.quotepath=false ${args.join(" ")}`, { cwd, encoding: "utf8", timeout: 10_000 }).trim();
-    return { ok: true, stdout };
-  } catch (e) {
-    return { ok: false, stdout: "", error: (e as Error).message };
+  const r = runGit(cwd ?? process.cwd(), args, { timeout: 10_000 });
+  if (r.status !== 0) {
+    return { ok: false, stdout: "", error: r.stderr.trim() || (r.status === -1 ? "git could not be invoked" : `git exited ${r.status}`) };
   }
+  return { ok: true, stdout: r.stdout.trim() };
 }
 
 /** The last commit that touched `relPath` (repo-relative) in `cwd`, or "" when git cannot answer.

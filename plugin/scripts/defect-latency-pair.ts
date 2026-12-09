@@ -62,6 +62,7 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { seededRng, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { git as runGit } from "./git-runner.ts";
 import { percentileOrNull as percentile } from "./dist-stats.ts";
 
 // ── 取值词表：三态，⛔ 「读不出来」不得与「高置信」共用取值（硬规则 3b）──────────
@@ -140,14 +141,21 @@ export interface GitResult {
 }
 
 export function git(root: string, args: string[]): GitResult {
+  // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+  // runId `semantic-dedup-scan-1796827307783`); this shell keeps only the fold this file's callers
+  // read — `{code, …}` and "the process never ran ⇒ throw".
+  //
   // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：本文件**每一个**
   // 读路径的调用都经过这个壳——`ls-tree`/`log --name-only`/`show --name-only` 默认把非 ASCII 路径输出成
   // C-quoted 文本。不关闭它，`listGapTaskIds` 漏掉非 ASCII gap id、`buildFilingIndex`/`readTaskBodies`
   // 跳过带引号任务路径，而 `findFixCommits` 的 `!f.startsWith("tasks/")` 会把一条纯任务 bookkeeping
   // 提交误判成修复提交（假阳性）。⚠️ 口径按【文件】统一：这里是唯一出口，调用方不再各自补。
-  const r = spawnSync("git", ["-c", "core.quotepath=false", ...args], { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
-  if (r.error) throw r.error;
-  return { code: r.status ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  // （该 flag 现在由共享 runner 统一加 —— 本文件的每个调用仍经过它。）
+  const r = runGit(root, args, { maxBuffer: 512 * 1024 * 1024 });
+  // `status: -1` = the process never ran (git absent / output overflow) — the old shell threw the
+  // spawn error here; ⛔ keep that distinction, do NOT let it read as `code: 0`.
+  if (r.status === -1) throw new Error(`git ${args.join(" ")} could not be invoked`);
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 /** 单次 git 调用，非零退出抛错（调用点据此把该任务记为 unresolvable，⛔ 不静默取空）。 */

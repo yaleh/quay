@@ -54,6 +54,10 @@ const KERNEL_DEPS = [
   // so the hermetic temp root must carry it too or the copied kernel's import fails.
   "task-status.ts",
   "gate-script-base.ts",
+  // gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts: gate-script-base.ts's `git()` now
+  // reaches the shared runner, so the hermetic temp root must carry git-runner.ts too (same
+  // transitive-closure obligation as every other entry above).
+  "git-runner.ts",
   "profile-policy.ts",
   "routine-scheduler.ts",
   "task-schema.ts",

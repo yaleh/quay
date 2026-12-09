@@ -90,9 +90,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { git as runGit } from "./git-runner.ts";
 
 /** The carrier, repo-relative. AC1: a machine-readable JSON file, parseable without prose search. */
 export const STATE_FILE_REL = ".quay/two-phase-state.json";
@@ -185,12 +185,20 @@ export function computeRatio(
   return { docLines, codeLines, ratio, verdict: flagged ? "FLAGGED (prose-heavy)" : "PASS", flagged };
 }
 
+/** The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`, runId
+ *  `semantic-dedup-scan-1796827307783`); what stays here is this file's fold — every caller expects
+ *  `takeLdReading` to THROW when git cannot answer (the caller turns that into exit 3, NO-READING).
+ *
+ *  ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：本文件的路径型读数
+ *  都经过这个出口 —— `diff --numstat` 的 path 单元按扩展名分 doc/code（goals/ 下 258/330 是非 ASCII 中文名，
+ *  C-quoted 后 `.md` 后缀判定失败 ⇒ 文档行被算成代码行），`log --diff-filter=A --name-only -- goals/` 的
+ *  basename 要过 GOAL_ID_RE。（该 flag 现由共享 runner 统一加。） */
 function git(args: string[], root: string): string {
-  // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：本文件的路径型读数
-  // 都经过这个出口 —— `diff --numstat` 的 path 单元按扩展名分 doc/code（goals/ 下 258/330 是非 ASCII 中文名，
-  // C-quoted 后 `.md` 后缀判定失败 ⇒ 文档行被算成代码行），`log --diff-filter=A --name-only -- goals/` 的
-  // basename 要过 GOAL_ID_RE。
-  return execFileSync("git", ["-c", "core.quotepath=false", ...args], { cwd: root, encoding: "utf8" });
+  const r = runGit(root, args);
+  if (r.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed (exit ${r.status}): ${r.stderr.trim().slice(0, 200)}`);
+  }
+  return r.stdout;
 }
 
 /**
