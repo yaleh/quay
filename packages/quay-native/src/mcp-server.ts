@@ -26,7 +26,7 @@ import { createMetaStore } from "./meta-store.ts";
 import { runAcceptance, verdictFromAcceptance } from "../../quay/src/core/acceptance-runner.ts";
 // The record-aware deadline resolver family lives in Core's kernel leaf (gap-ac353-goal-store-deadline-
 // resolver-not-kernel) — the single home of the whole "acceptance timeout resolution" family.
-import { resolveAcceptanceTimeout, timeoutKnobHint } from "../../quay/src/kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeout, timeoutKnobHint } from "../../quay/src/domain/gate-run-options.ts";
 // …and records the verdict in the SAME ledger `quay goal gate` appends to, so the two entry points
 // for one criterion leave the same durable evidence (gap-goal-gate-verdict-single-mapping-not-evaluated).
 import { appendGateEvent } from "../../quay/src/core/gate-event-store.ts";

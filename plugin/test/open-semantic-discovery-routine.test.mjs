@@ -198,7 +198,7 @@ import { readAnchorStart } from "../scripts/driver-runtime.ts";
 // The CARRIER the context is read from is written by the KERNEL's own writer and read by the SURFACE's own
 // reader — the fixture never hand-writes a carrier line and never parses the file, because either would
 // make this test agree with itself instead of with the contract the routine actually consumes.
-import { appendTaskStatusEvent } from "../../packages/quay/src/kernel/task-transition.ts";
+import { appendTaskStatusEvent } from "../../packages/quay/src/domain/task-transition.ts";
 import { readTaskLog, MAX_TASK_LOG_LIMIT } from "../../packages/quay/src/cli/task-log.ts";
 import { qualityGateRoutines, formatOpenSemanticDiscoveryAssembly } from "../scripts/quality-gate-driver.ts";
 import { INVOKED_BY_MANUAL, INVOKED_BY_RESIDENT } from "../scripts/discovery-method-routine.ts";

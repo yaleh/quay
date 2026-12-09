@@ -31,7 +31,7 @@
 // in ref names — so the limitation is stated here rather than silently relied on.
 //
 // If a future call site needs a general encoder, use `JSON.stringify(value)` for that field (as
-// `packages/quay/src/kernel/task-status-events.ts` does when it appends its records) instead of
+// `packages/quay/src/domain/task-status-events.ts` does when it appends its records) instead of
 // widening this primitive: widening it would change the bytes of the two existing trace lines.
 //
 // KERNEL BOUNDARY (import-graph-check 第四规则): this file imports NOTHING. It is a leaf, so it can

@@ -1,21 +1,24 @@
-// gate-run-options.ts — kernel 单一实现：跑一个基于 shell 的 acceptance 检查所需的
+// gate-run-options.ts — domain 单一实现：跑一个基于 shell 的 acceptance 检查所需的
 // 通用原语（GateConfig / RunnerOptions 两类型 + shQuote / DEFAULT_ACCEPTANCE_TIMEOUT_MS /
 // resolveAcceptanceTimeoutMs / resolveRunnerOptions 四导出，加上 gap-ac353 从 gate/ 迁回的
 // record-aware deadline 解析族 ACCEPTANCE_TIMEOUT_ENV / AcceptanceTimeout /
 // resolveAcceptanceTimeout / timeoutKnobHint 四个导出——同一「acceptance 超时解析」族，一个 home）。
 //
-// WHY IT LIVES IN THE KERNEL (GOAL-034 第一刀；SPEC §2 P1: 共享原语落点 `packages/quay/src/kernel/`):
+// WHY IT LIVES IN THE DOMAIN LAYER (GOAL-034 第一刀落点是 `kernel/`；2026-12-09 随
+// gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix 迁入兄弟包 `domain/`，
+// `kernel/` 自此只留通用原语 —— 落点论证不因这次搬家改变):
 // 这四函数两类型原住 `gate/config/utils.ts`，但它们不是「config 加载」的职责——它们是
 // **「如何跑一个基于 shell 的 acceptance 检查」的通用原语**，被 root（`goal-store.ts`）、
 // cli（`cli/gate.ts`）、gate 本体（`acceptance-runner.ts`/`registry.ts`）、gate/config 自身
 // （`loader.ts`/`index.ts`）、gate/factories（`goal.ts` 与同目录 barrel）共六个方向消费。
 // 物理住在 `gate/config/` 使四方必须反向伸手进 `gate/` 内部才能拿到一个纯函数——
-// root → gate/config 那条边的根因。落点论证同 `kernel/regex-escape.ts` / `kernel/verdict-parse.ts`。
+// root → gate/config 那条边的根因。落点论证同 `kernel/regex-escape.ts` / `kernel/verdict-parse.ts`
+// （它们仍是 kernel 原语；本文件是 gate 的运行选项域，故归 domain/）。
 //
-// KERNEL BOUNDARY (import-graph-check 第四规则): this file imports NOTHING. It is a leaf, so it can
-// never participate in a value or type cycle, and the boundary rule that kernel files may not import
-// outside the kernel is satisfied vacuously. (The two types are declared HERE, not imported from
-// `gate/config/types.ts`, precisely so this stays a leaf.)
+// DOMAIN BOUNDARY (`packages/quay/test/domain-layer.test.mjs`): this file imports NOTHING. It is a
+// leaf, so it can never participate in a value or type cycle, and the boundary rule that domain files
+// may import only `domain/` + `kernel/` + bare specifiers is satisfied vacuously. (The two types are
+// declared HERE, not imported from `gate/config/types.ts`, precisely so this stays a leaf.)
 //
 // ⛔ `gate/config/utils.ts` was deleted, NOT left as a re-export shim (方法论第 2 节反搬壳原则):
 // a shim at the old path would keep the very edge this slice removes. The one deliberate in-directory
@@ -114,16 +117,16 @@ export function resolveRunnerOptions(gateConfig: GateConfig = {}): RunnerOptions
 // `resolveAcceptanceTimeoutMs` (above) resolves env > the gate's own `timeoutMs` > default. The four
 // symbols below add the ONE rung a GOAL RECORD owns — the record's own `timeoutMs` — in front of that
 // exact chain, and nothing else. Splitting them into `gate/acceptance-runner.ts` put half of a single
-// "acceptance timeout resolution" family in `gate/` while its base lived in this kernel leaf; the
+// "acceptance timeout resolution" family in `gate/` while its base lived in this shared leaf; the
 // structural guard (AC-353) then flipped false the moment an unrelated refactor repointed
-// `goal-store.ts` at the `gate/` half — a consumer of the SAME family stopped touching the kernel.
-// Re-uniting them restores `goal-store.ts` as a true kernel consumer. ⛔ This is a MOVE, not a
+// `goal-store.ts` at the `gate/` half — a consumer of the SAME family stopped touching the leaf.
+// Re-uniting them restores `goal-store.ts` as a true consumer of one home. ⛔ This is a MOVE, not a
 // rewrite: the record-aware BEHAVIOUR (its `timeoutMs` rung wins) is byte-for-byte unchanged, and
 // `ACCEPTANCE_TIMEOUT_ENV` has to travel with the two functions — leaving it in `gate/` and importing
-// it back here would create a kernel → gate cycle.
+// it back here would create a gate → leaf cycle.
 //
-// KERNEL BOUNDARY: this addition imports nothing (it reads the same-file DEFAULT and its injected
-// `env`), so the file still satisfies import-graph-check's fourth rule.
+// DOMAIN BOUNDARY: this addition imports nothing (it reads the same-file DEFAULT and its injected
+// `env`), so the file still satisfies `packages/quay/test/domain-layer.test.mjs`.
 
 /** The env knob a caller with no record-level declaration can turn. Named once so the reason text
  *  and the resolver cannot drift apart. */

@@ -33,7 +33,7 @@ import {
   serveKindControlPlane,
   statePaths,
 } from "../scripts/driver-runtime.ts";
-import { checkFastActivationSafety, defaultControlState, writeControlState, readControlState } from "../../packages/quay/src/kernel/control-state.ts";
+import { checkFastActivationSafety, defaultControlState, writeControlState, readControlState } from "../../packages/quay/src/domain/control-state.ts";
 import {
   makeRoot,
   readRoundLines,

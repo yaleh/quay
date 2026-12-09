@@ -1695,7 +1695,7 @@ ac239_baseline_state() {
 #    驱动，与 AC-207 同一形态；被测的「项目自身」由 `--root` + 它升级后的 config/loop/profiles 承载。
 # ── ac239_prepare_tracked_tree <root> —— ⑦b ② 之前的 tracked 树归一（单点实现）──────────────────
 #   为什么需要：`driver start` 的每一种 kind 都走 checkFastActivationSafety
-#   （packages/quay/src/kernel/control-state.ts:194，2026-12-06 起生效）：driver 必须由主检出承载，
+#   （packages/quay/src/domain/control-state.ts:194，2026-12-06 起生效）：driver 必须由主检出承载，
 #   且 tracked/index 干净，否则逐字拒绝
 #     `refusing start; shared fast safety check blocked activation: - tracked files or index contain
 #      uncommitted changes`
@@ -4796,7 +4796,7 @@ configure_target_profiles() {
   fi
 
   # ── commit the write: driver activation refuses a tree whose TRACKED files are dirty
-  #    (checkFastActivationSafety, packages/quay/src/kernel/control-state.ts, 2026-12-06). quay-init
+  #    (checkFastActivationSafety, packages/quay/src/domain/control-state.ts, 2026-12-06). quay-init
   #    auto-committed .quay/profiles.yml, so the sed above turns this fresh third-party project into
   #    exactly that state and the AC-207 e2e leg can NEVER start its drivers. Measured 2026-12-07 on
   #    host B (`/home/yale/quay-verify-coldstart-b6318294-root`: ` M .quay/profiles.yml`; step ⑤

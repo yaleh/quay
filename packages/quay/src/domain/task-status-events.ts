@@ -1,4 +1,4 @@
-// task-status-events.ts — the KERNEL single source of the TASK-STATUS EVENT substrate:
+// task-status-events.ts — the DOMAIN single source of the TASK-STATUS EVENT substrate:
 //   · the contract-v1 record shape (`TaskStatusEventRecord` + its input/actor/cause/evidence types);
 //   · the carrier (`.quay/task-status-events.jsonl`) — paths, epoch sidecar, append, read/classify;
 //   · the writer-class registry (`TASK_STATUS_EVENT_WRITER_CLASSES`) and the read-side view
@@ -14,22 +14,25 @@
 // every existing import specifier still resolves and NO caller changes.
 //
 // The generic exclusive-create lock this substrate appends under was extracted at the same time to
-// `./file-lock.ts` — a lock is a filesystem primitive, not a status-event concept.
+// `../kernel/file-lock.ts` — a lock is a filesystem primitive, not a status-event concept, so it
+// stayed in `kernel/` when this module moved out of it (2026-12-09, task
+// gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix).
 //
 // `producer.writerModule` (the "which code executed this write" direct reading) now reports THIS
 // file, not `task-transition.ts`: it is `import.meta.url` realpath'd, i.e. whatever module the
 // append actually ran in. That is the honest reading and the two tests pinning it name this path.
 //
-// A kernel file may import nothing outside `kernel/` except bare specifiers (`node:*`, npm). This
-// one imports `node:fs` / `node:os` / `node:path` / `node:crypto` / `node:url` plus `./file-lock.ts`.
-// Enforced by `plugin/scripts/import-graph-check.ts` (`kernelViolations` must stay empty).
+// A domain file may import nothing outside `domain/` and `kernel/` except bare specifiers (`node:*`,
+// npm). This one imports `node:fs` / `node:os` / `node:path` / `node:crypto` / `node:url` plus
+// `../kernel/file-lock.ts`. Enforced by `packages/quay/test/domain-layer.test.mjs` (the `kernel/`
+// half also by `plugin/scripts/import-graph-check.ts`, whose `kernelViolations` must stay empty).
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { withFileLock } from "./file-lock.ts";
+import { withFileLock } from "../kernel/file-lock.ts";
 
 // ── the structured status-transition EVENT (contract v1) ─────────────────────────────────────────
 //

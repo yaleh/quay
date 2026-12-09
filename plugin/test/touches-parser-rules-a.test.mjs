@@ -2,7 +2,7 @@
 // touches-parser-rules-a.test.mjs — task gap-touches-parser-a-self-describing (AC2 / AC3).
 //
 // THE GAP THIS TEST CLOSES: the three `## Touches` rules already had ONE implementation
-// (`plugin/scripts/touches-parser.ts` delegating to `packages/quay/src/kernel/touches-annotation.ts`),
+// (`plugin/scripts/touches-parser.ts` delegating to `packages/quay/src/domain/touches-annotation.ts`),
 // but they had NO NAME and NO agent-visible code, so a rejection could not say WHICH rule fired —
 // "the annotation was treated as literal text" and "that label spelling is not recognized" were the
 // same untyped failure. `diagnoseTouches` names them; the two kernel tables are the naming point.
@@ -32,7 +32,7 @@ import {
   TOUCHES_PROBLEM_CODES,
   TOUCHES_READING_CODES,
   TOUCHES_RULE_IDS,
-} from "../../packages/quay/src/kernel/touches-annotation.ts";
+} from "../../packages/quay/src/domain/touches-annotation.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");

@@ -26,11 +26,11 @@ import fs from "node:fs";
 import path from "node:path";
 // `DEFAULT_ACCEPTANCE_TIMEOUT_MS` is the ONE definition of the runner's default kill deadline
 // (gap-goal-criterion-timeout-hardcoded-60s-ignores-acceptance-timeout). ⛔ The direction of this
-// import matters: `kernel/gate-run-options.ts` never imports back from here (it is a kernel leaf),
+// import matters: `domain/gate-run-options.ts` never imports back from here (it is a kernel leaf),
 // so importing the constant into both `runAcceptance` and `runAcceptanceCapture` adds no cycle —
 // the reverse (defining it here and importing it into the kernel) would create one, since the
 // kernel module is upstream of this file.
-import { shQuote, DEFAULT_ACCEPTANCE_TIMEOUT_MS } from "../kernel/gate-run-options.ts";
+import { shQuote, DEFAULT_ACCEPTANCE_TIMEOUT_MS } from "../domain/gate-run-options.ts";
 // The `/proc/loadavg` field-0 reader — the ONE implementation shared with the mechanism layer
 // (`plugin/scripts/full-suite-runner.ts` re-exports it as `readLoadAvg`) and with the sibling
 // `gate/engine.ts` cost row. Same kernel-leaf direction as the import above (routine
@@ -150,7 +150,7 @@ export function verdictFromGateCheck(r: { ok: boolean; kind?: GateVerdictKind })
 
 // ── the RECORD-aware deadline resolver family MOVED to the kernel leaf ─────────────────────────
 // gap-ac353-goal-store-deadline-resolver-not-kernel: `ACCEPTANCE_TIMEOUT_ENV` / `AcceptanceTimeout` /
-// `resolveAcceptanceTimeout` / `timeoutKnobHint` now live in `../kernel/gate-run-options.ts`, beside
+// `resolveAcceptanceTimeout` / `timeoutKnobHint` now live in `../domain/gate-run-options.ts`, beside
 // `resolveAcceptanceTimeoutMs` — the single home of the whole "acceptance timeout resolution" family.
 // ⛔ Deliberately NOT re-exported from here: a re-export at the old path would keep the very
 // `gate/`-split this slice removes (方法论第 2 节反搬壳原则: `gate/config/utils.ts` was deleted, not

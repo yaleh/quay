@@ -43,7 +43,7 @@ import { commitStoreWrite, resolveCommitActor } from "../../quay/src/core/store-
 //     carry a second event-record shape (硬规则 5b).
 //   · `edgeKindFor` is the ONE lookup from a (from,to) pair to its declared role — never a guessed
 //     role; a pair the table does not declare yields `null`, which the contract allows.
-import { appendTaskStatusEvent, edgeKindFor, gitBlobSha, type TaskStatusEventActorKind } from "../../quay/src/kernel/task-transition.ts";
+import { appendTaskStatusEvent, edgeKindFor, gitBlobSha, type TaskStatusEventActorKind } from "../../quay/src/domain/task-transition.ts";
 // AC-190 write face (gap-ac190-write-face-rule-unreachable-under-no-verify): the judgment that a NEW
 // `delivery-critical` task must declare a top-level `goal_ac`. It lives in the product layer next to
 // store-commit.ts because the PREVIOUS home — the git `pre-commit` hook (precommit-guard.ts ③) — is
@@ -286,7 +286,7 @@ export class AlreadyExistsError extends Error {
 // absent exactly when the defect fires.
 //
 // WHAT COUNTS AS "A STATUS THE WRITER DOES NOT OWN". `needs-human` is the escalate state
-// (`packages/quay/src/kernel/task-transition.ts`'s `LIFECYCLE_EDGES`: `todo|ready → needs-human`,
+// (`packages/quay/src/domain/task-transition.ts`'s `LIFECYCLE_EDGES`: `todo|ready → needs-human`,
 // kind `escalate`, actor `needs-human-writer`) — i.e. the state is reached by an escalation to a
 // human, never by a content write. A patch that supplies OTHER fields (body/title/labels/parent/
 // children/extra/depends_on/goal_ac) is a whole-task replacement: the shape an agent or a fan-in
