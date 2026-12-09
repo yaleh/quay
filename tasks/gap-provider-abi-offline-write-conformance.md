@@ -36,6 +36,8 @@ Extend `packages/quay/test/provider-abi-conformance.test.mjs` with hermetic prov
 - `packages/quay-native/test/characterization-store-write.test.mjs`
 - `packages/quay-native/test/cas-write.test.mjs`
 - `plugin/test/discovery-closed-loop-report.test.mjs`
+- `packages/quay-github/src/github-client.ts`
+- `packages/quay-native/src/mcp-server.ts`
 - `docs/analysis/evidence/gap-provider-abi-offline-write-conformance-closed-loop-before.json` (new)
 - `docs/analysis/evidence/gap-provider-abi-offline-write-conformance-closed-loop-after.json` (new)
 - `tasks/gap-provider-abi-offline-write-conformance.md`
