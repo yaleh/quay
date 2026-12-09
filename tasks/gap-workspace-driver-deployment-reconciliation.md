@@ -21,7 +21,7 @@ Add a read-only CLI that scans explicitly supplied Quay workspace roots and can 
 
 ## DoD
 - [ ] Implementation and focused tests land on `develop` through normal driver fan-in, with the catalog declaration updated; the focused test and applicable landing checks pass against the landed tree. （待外部）
-- [x] Run the report against at least one real Quay workspace and retain command output that identifies the workspace and verifiably reflects its current anchor, driver, routine, and carrier state. Fixture-only output is insufficient; preserve missing or unreadable live readings as explicit states rather than claiming a successful observation. （证据：worktree 内 `.quay/workspace-driver-reconciliation-live.log`：对 `/data/home/yale/work/quay` 的选中运行 + 对 `/home/yale/work` 的实仓发现，三态 alive/dead/no-anchor 与 `kinds:[]` 的「读得成但无 kind」均原样保留）
+- [x] Run the report against at least one real Quay workspace and retain command output that identifies the workspace and verifiably reflects its current anchor, driver, routine, and carrier state. Fixture-only output is insufficient; preserve missing or unreadable live readings as explicit states rather than claiming a successful observation. （证据：worktree 根目录 `workspace-driver-reconciliation-live.log`（gitignored，`.quay/` 刷新不会剪掉它）：对 `/data/home/yale/work/quay` 的选中运行 + 对 `/home/yale/work` 的实仓发现，三态 alive/dead/no-anchor 与 `kinds:[]` 的「读得成但无 kind」均原样保留）
 
 ## Dark axis (ADR-007)
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0
