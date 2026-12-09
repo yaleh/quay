@@ -55,7 +55,7 @@ prune 形状（目录 only、按 basename）、遍历顺序（`sort: false`；re
 first-write-wins，重排会改写 `reachableReasons` 的归因，是读数变化而非装饰）。
 
 ## 证据（逐条 AC 的实跑读数）
-载体：worktree 内 `.quay/ac-local-recursive-walkers/verify.sh` + `verify.out`（gitignored）。
+载体：worktree 内 `.quay/ac-local-recursive-walkers/`（`verify.sh` / `verify.out` / `scoped-gate-green.log`，均 gitignored）。
 
 AC1 —— finding 描述的问题被复核并处置：
 - 私有递归定义剩余：`grep -n '^function walkFiles'` 对两文件 ⇒ `(none)`。
@@ -73,13 +73,16 @@ AC2 —— 处置结论可核（修掉；等价性是测出来的，不是断言
 - 消费者自身测试：`plugin/test/fs-walk.test.mjs` 24/24 pass；`plugin/test/codex-plugin-package.test.mjs`
   15 pass / 0 fail / 1 precondition skip。
 - 真实 CLI：`shipped-shell-reachability.ts --json --repo-root .` exit 0，evaluated=true。
+- **scoped 门（fan-in 同一条命令）**：`bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-local-recursive-walkers --allow-thin`
+  ⇒ `GATE_EXIT=0`，tests=40 / pass=39 / fail=0 / skipped=1（skip 是需要真实 publish artifact 的前置）。
+  首轮曾以 `PREBUILT_DIST_MISSING`（exit 3）失败，随后按 test.sh 自身指出的三步在 worktree 内建 dist 后复跑转绿。
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `local-recursive-walkers`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1796827307783`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [x] 上面的判据实跑通过 —— 见「证据」：两处 differential + 两个测试文件 + 真实 CLI 读数（载体 verify.out）
+- [x] 上面的判据实跑通过 —— 见「证据」：两处 differential + 两个测试文件 + 真实 CLI 读数 + scoped 门 GATE_EXIT=0
 - [x] ⛔ 探针只立案不执行 —— 修复与验证全部由派发链（worker session）执行；例程只写了 `.quay/routine-findings.jsonl` 的 finding 与 filing-round，未改任何 tracked 文件
 
 ## ADR-007 dark-axis
