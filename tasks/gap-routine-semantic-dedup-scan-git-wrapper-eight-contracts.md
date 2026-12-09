@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts
 title: "semantic-dedup-scan: Besides the canonical git-runner.ts:51, 14 local
   'git' wrappers re-implement the same spawnSync git invocation with per-file
   folds (127/1/-1/throw, quotepath o"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
