@@ -52,7 +52,12 @@ import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
 // The positional prompt-input parser is the PRODUCT's, not a second copy (硬规则 5b): a `grep -o
 // 'quay:[a-z-]*'` over `codex debug prompt-input` invents a `quay:init` from free prose that no
 // skill root lists — measured 2026-12-03.
-import { extractRenderedQuaySkills } from "../scripts/codex-plugin-package.ts";
+import { extractRenderedQuaySkills, deriveSkillRuntimeClosure, loadClosurePatterns } from "../scripts/codex-plugin-package.ts";
+// The publish REWRITE itself, imported rather than re-implemented: the artifact this file hands the
+// builder must be shaped exactly as publish-dist-branch.sh shapes it (`.ts` references turned into
+// `scripts/dist/<name>.js`, the raw .ts deleted), and a fixture-private rewriter would drift from
+// the real one silently (硬规则 5b).
+const { rewriteMarkdown } = await import("../../packages/quay/scripts/build-plugin-dist.mjs");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_DIR = path.resolve(__dirname, "..");
@@ -71,6 +76,42 @@ const hosts = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
 // directory (the Codex package renames init -> quay-init). hostOnlySkills is the excluded set.
 const INCLUDE = hosts.portableSkills.map((e) => e.packageName || e.name);
 const EXCLUDE = Object.keys(hosts.hostOnlySkills);
+// The runtime-closure patterns are the SAME declaration the builder, the agy installer and
+// host-parity-check read (plugin/hosts.json skillRuntimeClosure) — never a list in this file.
+const CLOSURE_PATTERNS = loadClosurePatterns(hosts, CONFIG);
+
+/** Apply the publish rewrite to a fixture artifact's skills — the SAME function publish uses, with
+ *  the same predicate (a script is rewritten only when the SOURCE plugin tree owns its `.ts`). */
+function rewriteSkillTree(root) {
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (p.endsWith(".md")) {
+        const text = fs.readFileSync(p, "utf8");
+        const rewritten = rewriteMarkdown(text, (kind, name) => fs.existsSync(path.join(PLUGIN_DIR, kind, `${name}.ts`)));
+        if (rewritten !== text) fs.writeFileSync(p, rewritten, "utf8");
+      }
+    }
+  };
+  walk(path.join(root, "skills"));
+}
+
+/** Materialise the bundles the REWRITTEN fixture skills reference — what the real publish's
+ *  `build-plugin-dist` step produces. Derived with the PRODUCT's own function, so the fixture can
+ *  never disagree with the builder about what the closure is. */
+function stubRuntimeClosure(root) {
+  const roots = hosts.portableSkills
+    .map((e) => path.join(root, "skills", e.name))
+    .filter((p) => fs.existsSync(p));
+  const closure = deriveSkillRuntimeClosure(roots, CLOSURE_PATTERNS);
+  for (const rel of closure.required) {
+    const dest = path.join(root, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, `// synthetic bundle ${rel}\n`);
+  }
+  return closure;
+}
 
 function runTool(args, env) {
   return spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", TOOL, ...args], {
@@ -82,7 +123,8 @@ function runTool(args, env) {
 
 /** A synthetic ASSEMBLED ARTIFACT in the shape publish-dist-branch.sh produces: the FULL skills/
  *  tree (all 15 source skills, so the builder must SELECT from it, not copy it), the codex manifest
- *  at `.codex-plugin/plugin.json`, the plugin's own `hosts.json`, and a built vendor dist. */
+ *  at `.codex-plugin/plugin.json`, the plugin's own `hosts.json`, a built vendor dist — and the
+ *  POST-PUBLISH skill bodies + `scripts/dist/*.js` bundles the rewrite produces. */
 function makeArtifact(tag, opts = {}) {
   const root = makeTmpDir(tag);
   const skillDirs = fs
@@ -98,6 +140,13 @@ function makeArtifact(tag, opts = {}) {
       continue;
     }
     fs.cpSync(path.join(PLUGIN_DIR, "skills", dir), path.join(root, "skills", dir), { recursive: true });
+  }
+  // The artifact is a POST-PUBLISH tree: run the publish rewrite, then materialise the bundles it
+  // now references (a real publish does both in publish-dist-branch.sh). `opts.noRewrite` keeps the
+  // pre-publish form on purpose — the negative control for "the artifact was never rewritten".
+  if (!opts.noRewrite) {
+    rewriteSkillTree(root);
+    stubRuntimeClosure(root);
   }
   fs.mkdirSync(path.join(root, ".codex-plugin"), { recursive: true });
   fs.copyFileSync(path.join(REPO_ROOT, ".codex-plugin", "plugin.json"), path.join(root, ".codex-plugin", "plugin.json"));
@@ -225,6 +274,108 @@ test("AC1: the offline verify takes the value false — a package missing one sk
   const verify = runTool(["verify", "--package", out, "--config", CONFIG]);
   assert.equal(verify.status, 1, "a missing include must red the offline judge");
   assert.match(verify.stderr, /package root skills\/ is MISSING: loop-driver/);
+});
+
+// ── AC1 (gap-portable-skill-runtime-closure): the DERIVED runtime closure ────────────────────────
+// The defect this pins: the publish rewrite turns every portable skill's `${CLAUDE_PLUGIN_ROOT}/
+// scripts/X.ts` reference into `${CLAUDE_PLUGIN_ROOT}/scripts/dist/X.js` and DELETES the raw .ts;
+// the builder used to copy the skill DIRECTORIES only, so every Codex package shipped skill bodies
+// pointing at files the package did not carry. The required set is derived from the package's own
+// (post-publish) bodies — never a hand-maintained bundle list, which goes stale silently.
+
+test("AC1: the built package carries every runtime file DERIVED from its own post-publish skill bodies", () => {
+  const artifact = makeArtifact("codex-pkg-closure-");
+  const { res, out } = buildPackage(artifact, "codex-pkg-closure-out-");
+  assert.equal(res.status, 0, `build must succeed:\n${res.stdout}\n${res.stderr}`);
+
+  const built = deriveSkillRuntimeClosure(
+    INCLUDE.map((n) => path.join(out, "skills", n)),
+    CLOSURE_PATTERNS,
+  );
+  // Value-false precondition: an empty derivation would make every assertion below vacuous.
+  assert.ok(built.references > 1, `the derivation must see real references (got ${built.references})`);
+  assert.ok(built.required.length > 1, `the derivation must require real files (got ${JSON.stringify(built.required)})`);
+  assert.deepEqual(built.prePublish, [], "the package's bodies must be POST-publish (no raw .ts references)");
+  for (const rel of built.required) {
+    assert.ok(fs.existsSync(path.join(out, rel)), `the package must carry ${rel} (derived from its own skill bodies)`);
+  }
+  // The build reports the same set it copied (one derivation, two readings).
+  const reported = res.stdout.match(/runtime closure \((\d+), derived from the copied skill bodies\)/);
+  assert.ok(reported, `the build output must report the derived closure:\n${res.stdout}`);
+  assert.equal(Number(reported[1]), built.required.length, "the build's reported closure size must be the derived one");
+
+  // The artifact-side derivation agrees — the package did not invent or drop a name.
+  const fromArtifact = deriveSkillRuntimeClosure(
+    hosts.portableSkills.map((e) => path.join(artifact, "skills", e.name)),
+    CLOSURE_PATTERNS,
+  );
+  assert.deepEqual(built.required, fromArtifact.required, "the package closure must EQUAL the artifact's derived closure");
+});
+
+test("AC1: a bundle referenced ONLY after the fixture is extended still reaches the package (derivation, not a list)", () => {
+  // Falsification of "there is a hand-maintained list": add a NEW reference to one skill body in the
+  // artifact (and only the bundle it names), rebuild, and require the package to carry it. A list
+  // would have shipped without it.
+  const artifact = makeArtifact("codex-pkg-closure-new-");
+  const probe = "closure-derivation-probe";
+  fs.appendFileSync(
+    path.join(artifact, "skills", "drivers", "SKILL.md"),
+    "\nRun `node ${CLAUDE_PLUGIN_ROOT}/scripts/dist/" + probe + ".js` once.\n",
+  );
+  fs.mkdirSync(path.join(artifact, "scripts", "dist"), { recursive: true });
+  fs.writeFileSync(path.join(artifact, "scripts", "dist", `${probe}.js`), "// probe\n");
+
+  const { res, out } = buildPackage(artifact, "codex-pkg-closure-new-out-");
+  assert.equal(res.status, 0, `build must succeed:\n${res.stdout}\n${res.stderr}`);
+  assert.ok(
+    fs.existsSync(path.join(out, "scripts", "dist", `${probe}.js`)),
+    "a newly referenced bundle must reach the package — a hand-maintained list would have missed it",
+  );
+});
+
+test("AC1 negative control: an artifact that does NOT carry a referenced bundle aborts, naming the relative path", () => {
+  const artifact = makeArtifact("codex-pkg-closure-missing-");
+  const closure = deriveSkillRuntimeClosure(
+    hosts.portableSkills.map((e) => path.join(artifact, "skills", e.name)),
+    CLOSURE_PATTERNS,
+  );
+  assert.ok(closure.required.length > 0, "precondition: the artifact derives a non-empty closure");
+  const rel = closure.required.find((r) => r.includes("task-schema-check")) ?? closure.required[0];
+  fs.rmSync(path.join(artifact, rel));
+
+  const { res } = buildPackage(artifact, "codex-pkg-closure-missing-out-");
+  assert.equal(res.status, 1, `a package missing a derived bundle must not be built:\n${res.stdout}`);
+  assert.ok(res.stderr.includes(`'${rel}'`), `the abort must NAME the relative path ${rel}:\n${res.stderr}`);
+});
+
+test("AC1 negative control: a PRE-PUBLISH artifact (skills never rewritten) aborts — its bodies name raw .ts", () => {
+  const artifact = makeArtifact("codex-pkg-closure-prerewrite-", { noRewrite: true });
+  const { res } = buildPackage(artifact, "codex-pkg-closure-prerewrite-out-");
+  assert.equal(res.status, 1, `an un-rewritten artifact must not yield a package:\n${res.stdout}`);
+  assert.match(res.stderr, /PRE-PUBLISH \.ts reference/);
+});
+
+test("AC1: the offline verify re-derives the closure — deleting one carried bundle reds and names it", () => {
+  const artifact = makeArtifact("codex-pkg-closure-verify-");
+  const { res, out } = buildPackage(artifact, "codex-pkg-closure-verify-out-");
+  assert.equal(res.status, 0, res.stderr);
+  const closure = deriveSkillRuntimeClosure(
+    INCLUDE.map((n) => path.join(out, "skills", n)),
+    CLOSURE_PATTERNS,
+  );
+  const rel = closure.required.find((r) => r.includes("ready-pool-check")) ?? closure.required[0];
+  assert.ok(fs.existsSync(path.join(out, rel)), `precondition: the package carries ${rel}`);
+  fs.rmSync(path.join(out, rel));
+
+  const verify = runTool(["verify", "--package", out, "--config", CONFIG]);
+  assert.equal(verify.status, 1, "a package missing a derived runtime bundle must red the offline judge");
+  assert.ok(verify.stderr.includes(`'${rel}'`), `the red must name ${rel}:\n${verify.stderr}`);
+
+  // Recovery arm: restore it and the SAME reading flips green.
+  fs.mkdirSync(path.dirname(path.join(out, rel)), { recursive: true });
+  fs.copyFileSync(path.join(artifact, rel), path.join(out, rel));
+  const restored = runTool(["verify", "--package", out, "--config", CONFIG]);
+  assert.equal(restored.status, 0, `restoring the bundle must return the judge to pass:\n${restored.stderr}`);
 });
 
 // ── AC6: the exclusion set carries its reasons and cannot be quietly re-included ─────────────────

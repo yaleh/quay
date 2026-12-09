@@ -27,6 +27,14 @@ import path from 'node:path'
 // finding `dup-readjson-private-pair-host-doctor-host-parity`).
 import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
 import { hostNameBranchLines } from './checker-lib.ts'
+// The portable-skill runtime closure (task gap-portable-skill-runtime-closure): the ONE derivation
+// shared by the Codex package builder and this checker. The agy installer is bash and reads the
+// SAME pattern strings out of plugin/hosts.json — see that block's comment.
+import {
+  deriveSkillRuntimeClosure,
+  loadClosurePatterns,
+  type RuntimeClosurePatterns,
+} from './codex-plugin-package.ts'
 
 const USAGE = [
   'host-parity-check — READ-ONLY repo parity checker for the Claude Code / Codex / agy hosts',
@@ -207,6 +215,61 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
     oversized.length === 0
       ? `all portable skills <= ${limit} B`
       : `${oversized.length} portable skill(s) exceed agy's ${limit} B loader limit: ${oversized.map((o) => `${o.name}(${o.bytes})`).join(', ')}`)
+}
+
+// ── 6b. the portable-skill RUNTIME CLOSURE, on both host package boundaries ──────────────────────
+// (task gap-portable-skill-runtime-closure.) A portable skill's prose names plugin tools; the
+// publish rewrite turns them into `<plugin root>/scripts/dist/<name>.js` and deletes the raw `.ts`.
+// The REPO-side reading is the SOURCE form (`.ts` references, still resolvable in this checkout):
+// it proves no skill body names a script that does not exist, which is the precondition for the
+// package-boundary derivation (codex-plugin-package.ts build/verify; agy-plugin-install.sh
+// stage/verify) to be able to carry the same set. ⛔ The required set is DERIVED from the bodies —
+// there is no bundle-name list anywhere; a hard-coded list would drift silently and its drift would
+// look exactly like "nothing to carry".
+{
+  let patterns: RuntimeClosurePatterns | null = null
+  try {
+    patterns = loadClosurePatterns(hostsJson, hostsPath)
+  } catch (err: any) {
+    push('codex.runtimeClosure', 'not-evaluated', `cannot read the skillRuntimeClosure declaration: ${err?.message ?? err}`)
+    push('agy.runtimeClosure', 'not-evaluated', `cannot read the skillRuntimeClosure declaration: ${err?.message ?? err}`)
+  }
+  if (patterns) {
+    const judge = (name: string, skillRoots: string[], resolveRoots: string[], label: string) => {
+      const closure = deriveSkillRuntimeClosure(skillRoots, patterns as RuntimeClosurePatterns)
+      if (closure.references === 0) {
+        push(name, 'not-evaluated', `${label}: 0 runtime references derived from ${closure.skills} skill(s) — an empty closure cannot judge anything`)
+        return
+      }
+      const unresolved = (rels: string[]) => rels.filter((r) => !resolveRoots.some((root) => exists(path.join(root, r))))
+      const missingTs = unresolved(closure.prePublish)
+      const missingJs = unresolved(closure.required)
+      const missing = [...missingTs, ...missingJs]
+      push(
+        name,
+        missing.length === 0 ? 'passed' : 'failed',
+        missing.length === 0
+          ? `${label}: ${closure.references} runtime reference(s) in ${closure.carriers.length} file(s) of ${closure.skills} skill(s) resolve (${closure.required.length} published-form + ${closure.prePublish.length} source-form)`
+          : `${label}: ${missing.length}/${closure.references} runtime reference(s) do NOT resolve — missing: ${missing.join(', ')}`,
+      )
+    }
+    // Codex: the canonical source tree the artifact is built from.
+    judge(
+      'codex.runtimeClosure',
+      portable.map((s) => path.join(ROOT, 'plugin', 'skills', s.name)),
+      [path.join(ROOT, 'plugin')],
+      'portable skills (canonical source)',
+    )
+    // agy: the PACKAGE's own skill entries (symlinks to the canonical source), resolved against the
+    // package root first and the sibling plugin root second — an assembled artifact carries the
+    // bundles at `<artifact>/scripts/dist`, a source checkout at `<plugin>/scripts`.
+    judge(
+      'agy.runtimeClosure',
+      portable.map((s) => path.join(ROOT, 'plugin', 'agy', 'skills', s.name)),
+      [path.join(ROOT, 'plugin', 'agy'), path.join(ROOT, 'plugin')],
+      'agy package skill entries',
+    )
+  }
 }
 
 // ── 7. no agy/antigravity BRANCH in Core (positional: code + host-literal branch shapes) ─────────

@@ -36,6 +36,14 @@ const canonicalSkill = path.join(pluginDir, 'skills', 'quay-task-operator');
 
 const NODE = process.execPath;
 
+// The ONE runtime-closure derivation + the ONE publish rewrite (task gap-portable-skill-runtime-
+// closure): the fixture must be shaped exactly as a publish artifact shapes it, and the required
+// set must be the product's derivation — never a list in this file (硬规则 5b).
+const { deriveSkillRuntimeClosure, loadClosurePatterns } = await import(path.join(pluginDir, 'scripts', 'codex-plugin-package.ts'));
+const { rewriteMarkdown } = await import(path.join(repoRoot, 'packages', 'quay', 'scripts', 'build-plugin-dist.mjs'));
+const CLOSURE_HOSTS = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hosts.json'), 'utf8'));
+const CLOSURE_PATTERNS = loadClosurePatterns(CLOSURE_HOSTS, path.join(pluginDir, 'hosts.json'));
+
 // Every temp root this file creates is recorded here and removed once, after the last test —
 // the carrier-array + after() pairing that plugin/scripts/tmp-leak-pairing-check.ts requires
 // (an unpaired mkdtemp is a real /tmp leak: 3389 stale dirs were measured in the 2026-08-12 audit).
@@ -763,4 +771,175 @@ test('E10 --uninstall leaves a PRE-EXISTING user-level MCP registration alone; -
   assert.ok(!/"remove"/.test(plain), `--uninstall alone must not call agy mcp remove:\n${plain}`);
   const explicit = runUninstall(['--unregister']);
   assert.match(explicit, /\["mcp","remove","quay"\]/, `--uninstall --unregister must remove the registration:\n${explicit}`);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// F. gap-portable-skill-runtime-closure — the skill RUNTIME CLOSURE at the agy package boundary.
+//    The publish rewrite turns `scripts/X.ts` into `scripts/dist/X.js` and deletes the raw .ts, so a
+//    package that carries only skill DIRECTORIES points every skill at a file it does not ship.
+//    The required set is DERIVED from the package's own (post-publish) bodies — never a bundle list.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** An ASSEMBLED-ARTIFACT-shaped agy package, the shape publish-dist-branch.sh produces: the artifact
+ *  root carries `skills/` (POST-PUBLISH bodies) and `scripts/dist/*.js`; `agy/skills/<name>` are the
+ *  symlinks the package ships (`cp -RL` dereferences them at install). */
+function assembledAgyArtifact(tag) {
+  const root = tmp(tag);
+  fs.mkdirSync(path.join(root, 'skills'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'agy', 'skills'), { recursive: true });
+  for (const name of DECLARED_PORTABLE) {
+    fs.cpSync(path.join(pluginDir, 'skills', name), path.join(root, 'skills', name), { recursive: true });
+    fs.symlinkSync(`../../skills/${name}`, path.join(root, 'agy', 'skills', name));
+  }
+  // the publish REWRITE itself, with the publish's own bundling predicate
+  const rewrite = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) rewrite(p);
+      else if (p.endsWith('.md')) {
+        const text = fs.readFileSync(p, 'utf8');
+        const out = rewriteMarkdown(text, (kind, name) => fs.existsSync(path.join(pluginDir, kind, `${name}.ts`)));
+        if (out !== text) fs.writeFileSync(p, out, 'utf8');
+      }
+    }
+  };
+  rewrite(path.join(root, 'skills'));
+  // the bundles the rewritten bodies reference — exactly what build-plugin-dist produces
+  const closure = deriveSkillRuntimeClosure(
+    DECLARED_PORTABLE.map((n) => path.join(root, 'skills', n)),
+    CLOSURE_PATTERNS,
+  );
+  for (const rel of closure.required) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), `// synthetic bundle ${rel}\n`);
+  }
+  fs.copyFileSync(path.join(pluginDir, 'hosts.json'), path.join(root, 'hosts.json'));
+  fs.writeFileSync(path.join(root, 'agy', 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));
+  fs.writeFileSync(
+    path.join(root, 'agy', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { quay: { command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] } } }),
+  );
+  return { root, pkg: path.join(root, 'agy'), closure };
+}
+
+function runInstaller(args, env = {}) {
+  return spawnSync('bash', [installerScript, ...args], {
+    encoding: 'utf8',
+    timeout: 180_000,
+    env: { ...process.env, ...env },
+  });
+}
+
+test('E11 (AC2): the assembled agy package passes the DERIVED closure; removing one referenced bundle names its relative path', () => {
+  const a = assembledAgyArtifact('agy-closure-');
+  const fake = fakeAgy(tmp('agy-fake-'));
+  const home = tmp('agy-closure-home-');
+  // Value-false precondition: an empty derivation would make the pass below vacuous.
+  assert.ok(a.closure.required.length > 1, `the fixture must derive real bundles (got ${JSON.stringify(a.closure.required)})`);
+  assert.deepEqual(a.closure.prePublish, [], 'the fixture bodies must be POST-publish');
+
+  const green = runInstaller(['--dry-run', '--package', a.pkg, '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(green.status, 0, `a complete assembled package must pass:\n${green.stdout}\n${green.stderr}`);
+  assert.match(
+    green.stdout,
+    new RegExp(`source: ${a.closure.required.length} skill runtime reference\\(s\\) resolve`),
+    `the pass must carry the derived count:\n${green.stdout}`,
+  );
+
+  // Negative: remove ONE derived bundle from the artifact → the package-boundary judge fails and
+  // NAMES its plugin-root-relative path.
+  const rel = a.closure.required[0];
+  fs.rmSync(path.join(a.root, rel));
+  const red = runInstaller(['--dry-run', '--package', a.pkg, '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(red.status, 1, `a package missing a derived bundle must fail:\n${red.stdout}`);
+  assert.ok(red.stdout.includes(`'${rel}'`), `the failure must name the relative path ${rel}:\n${red.stdout}`);
+
+  // Recovery arm: restore it and the same reading flips green.
+  fs.mkdirSync(path.dirname(path.join(a.root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(a.root, rel), '// restored\n');
+  const restored = runInstaller(['--dry-run', '--package', a.pkg, '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(restored.status, 0, `restoring the bundle must return the package to pass:\n${restored.stdout}`);
+});
+
+test('E12 (AC2): a NON-CODE runtime file referenced by a portable skill is in the SAME derived closure', () => {
+  // The derivation is not code-only: a referenced tool may read a data file, and a package that
+  // carries the bundle but drops its data ships a tool that cannot run.
+  const a = assembledAgyArtifact('agy-closure-data-');
+  const dataRel = 'scripts/skill-runtime-data-probe.json';
+  fs.appendFileSync(
+    path.join(a.root, 'skills', 'quay-file-task', 'SKILL.md'),
+    '\nThe schema lives at `${CLAUDE_PLUGIN_ROOT}/' + dataRel + '`.\n',
+  );
+  fs.writeFileSync(path.join(a.root, dataRel), '{"probe":true}\n');
+  const fake = fakeAgy(tmp('agy-fake-'));
+  const home = tmp('agy-closure-data-home-');
+
+  const derived = deriveSkillRuntimeClosure(
+    DECLARED_PORTABLE.map((n) => path.join(a.root, 'skills', n)),
+    CLOSURE_PATTERNS,
+  );
+  assert.ok(derived.required.includes(dataRel), `the data file must be part of the derived closure (got ${JSON.stringify(derived.required)})`);
+
+  const green = runInstaller(['--dry-run', '--package', a.pkg, '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(green.status, 0, `the package carrying the data file must pass:\n${green.stdout}`);
+  fs.rmSync(path.join(a.root, dataRel));
+  const red = runInstaller(['--dry-run', '--package', a.pkg, '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(red.status, 1, `a package dropping the referenced data file must fail:\n${red.stdout}`);
+  assert.ok(red.stdout.includes(`'${dataRel}'`), `the failure must name the data path:\n${red.stdout}`);
+});
+
+test('E13 (AC2/DoD): a real (staged + installed) agy install CARRIES its own runtime bundles', () => {
+  const a = assembledAgyArtifact('agy-closure-install-');
+  const home = tmp('agy-closure-install-home-');
+  const fake = fakeAgy(tmp('agy-fake-'), { installSkills: true, mcpList: 'NAME  TYPE   STATUS   COMMAND/URL\nquay  stdio  enabled  node x mcp' });
+  const r = runInstaller(['--package', a.pkg, '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(r.status, 0, `a complete assembled package must install cleanly:\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /carried \d+ derived skill runtime file\(s\)/, `the install must report the carried closure:\n${r.stdout}`);
+  const installed = path.join(home, '.gemini', 'config', 'plugins', 'quay');
+  for (const rel of a.closure.required) {
+    assert.ok(fs.existsSync(path.join(installed, rel)), `the INSTALLED package must carry its own ${rel}`);
+  }
+  assert.match(r.stdout, /installed: \d+ skill runtime reference\(s\) resolve under/, `the installed judge must report its own resolution:\n${r.stdout}`);
+});
+
+test('E14 (AC3): the INSTALLED package must resolve its OWN scripts — stable CLI/MCP dist is never its plugin root', () => {
+  const home = tmp('agy-closure-installed-');
+  const installed = path.join(home, '.gemini', 'config', 'plugins', 'quay');
+  fs.mkdirSync(path.join(installed, 'skills'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));
+  fs.writeFileSync(
+    path.join(installed, 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { quay: { command: 'node', args: [path.join(home, '.local', 'share', 'quay', 'quay.js'), 'mcp'] } } }),
+  );
+  const rel = 'scripts/dist/installed-closure-probe.js';
+  for (const name of DECLARED_PORTABLE) {
+    const dir = path.join(installed, 'skills', name);
+    fs.mkdirSync(dir, { recursive: true });
+    const extra = name === DECLARED_PORTABLE[0] ? `\nRun \`node \${CLAUDE_PLUGIN_ROOT}/${rel}\` once.\n` : '';
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\n---\n\nbody\n${extra}`);
+  }
+  // `installSkills: true` makes the fake's `plugin list --json` report the installed plugin (the
+  // loader reading the judge takes); --verify never calls `plugin install`, so nothing is staged.
+  const fake = fakeAgy(tmp('agy-fake-'), { installSkills: true, mcpList: 'NAME  TYPE   STATUS   COMMAND/URL\nquay  stdio  enabled  node x mcp' });
+
+  // Arm 1: nothing carries it → the installed judge fails NAMING the relative path.
+  const missing = runInstaller(['--verify', '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(missing.status, 1, `an installed package missing its own bundle must fail:\n${missing.stdout}`);
+  assert.ok(missing.stdout.includes(`'${rel}'`), `the failure must name ${rel}:\n${missing.stdout}`);
+
+  // Arm 2: the STABLE CLI/MCP dist carries it, the installed package does not → STILL fails. This is
+  // the arm that proves stable dist is not selected as an agy plugin root (DoD).
+  fs.mkdirSync(path.dirname(path.join(home, '.local', 'share', 'quay', rel)), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', rel), '// stable dist copy\n');
+  const stableOnly = runInstaller(['--verify', '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(stableOnly.status, 1, `a bundle present ONLY in the stable dist must not satisfy the package:\n${stableOnly.stdout}`);
+  assert.ok(stableOnly.stdout.includes(`'${rel}'`), `the failure must still name ${rel}:\n${stableOnly.stdout}`);
+
+  // Arm 3: the installed package carries its own copy → the SAME reading flips green.
+  fs.mkdirSync(path.dirname(path.join(installed, rel)), { recursive: true });
+  fs.writeFileSync(path.join(installed, rel), '// installed copy\n');
+  fs.rmSync(path.join(home, '.local', 'share', 'quay', rel));
+  const green = runInstaller(['--verify', '--agy', fake.bin], { HOME: home, AGY_BIN: fake.bin });
+  assert.equal(green.status, 0, `the installed package must pass once it resolves its own scripts:\n${green.stdout}\n${green.stderr}`);
+  assert.match(green.stdout, /installed: \d+ skill runtime reference\(s\) resolve under/, `the pass must name the installed root:\n${green.stdout}`);
 });
