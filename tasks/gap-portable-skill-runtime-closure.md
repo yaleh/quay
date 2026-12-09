@@ -45,6 +45,7 @@ A real published artifact is assembled through both the Codex and agy host packa
   - agy: `agy-plugin-install.sh --dry-run --package <artifact>/agy --hosts plugin/hosts.json` → exit 0, `16 skill runtime reference(s) resolve under <artifact>/agy`; on a copied artifact tree, removing `scripts/dist/ready-pool-check.js` → exit 1 naming the relative path; restoring → exit 0.
 - The derivation is ONE declaration: `plugin/hosts.json` → `skillRuntimeClosure` (backslash-free ERE read by both the TS module and the bash installer). No bundle-name list exists in code, test, or installer.
 - 该轴仍暗,理由:本任务只新增一个同目录 import 边（host-parity-check → codex-plugin-package）与一个数据声明，未取架构分析仪的依赖读数。
+- Mutation-case fix (this round): the checker's new `skillRuntimeClosure` requirement made the `host-parity-check` mutation fixture's restored baseline exit 3 (`NOT-EVALUATED`), so `checker-mutation-check` reported `always-red` and the suite aborted before any test file ran. The fixture now declares `skillRuntimeClosure` and carries a resolvable runtime reference, plus a negative arm removing it. `bash plugin/scripts/checker-mutation-check.sh --check-changed` → PASS (host-parity-check went RED under its injected defect and GREEN on restore); full-tier `--check` → PASS (89/89).
 
 ## Touches
 
@@ -53,9 +54,18 @@ A real published artifact is assembled through both the Codex and agy host packa
 - `plugin/scripts/codex-plugin-package.ts`
 - `plugin/scripts/agy-plugin-install.sh`
 - `plugin/scripts/host-parity-check.ts`
+- `plugin/scripts/checker-mutation-cases/host-parity-check.sh`
 - `plugin/agy/plugin.json`
 - `plugin/hosts.json`
 - `plugin/test/codex-plugin-package.test.mjs`
 - `plugin/test/agy-stage1-adapter.test.mjs`
 - `plugin/test/host-parity-check.test.mjs`
 - `plugin/test/helpers/codex-live-fixture.mjs`
+
+## Blocker
+
+**2026-12-09T13:57:25.865Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (677/677 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：3cf2882b-3051-4e13-a53a-6805cdba3f83
