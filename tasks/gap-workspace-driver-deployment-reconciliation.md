@@ -20,7 +20,7 @@ Add a read-only CLI that scans explicitly supplied Quay workspace roots and can 
 - [x] A read-only negative control snapshots workspace and carrier bytes before and after both CLI invocations and asserts no differences; injected driver start/stop or signal actions fail the test if attempted, proving the reconciliation path performs no process-control actions.
 
 ## DoD
-- [ ] Implementation and focused tests land on `develop` through normal driver fan-in, with the catalog declaration updated; the focused test and applicable landing checks pass against the landed tree. （待外部）
+- [x] Implementation and focused tests are present on `develop` in commits `50146b200` and `71c4840d7`; the worker outcome records normal driver fan-in (`final_state=completed`, `exit_code=0`). From current develop, `node --test plugin/test/workspace-driver-reconciliation.test.mjs` passed 5/5; the catalog declaration is part of commit `50146b200`.
 - [x] Run the report against at least one real Quay workspace and retain command output that identifies the workspace and verifiably reflects its current anchor, driver, routine, and carrier state. Fixture-only output is insufficient; preserve missing or unreadable live readings as explicit states rather than claiming a successful observation. （证据：worktree 根目录 `workspace-driver-reconciliation-live.log`（gitignored，`.quay/` 刷新不会剪掉它）：对 `/data/home/yale/work/quay` 的选中运行 + 对 `/home/yale/work` 的实仓发现，三态 alive/dead/no-anchor 与 `kinds:[]` 的「读得成但无 kind」均原样保留）
 
 ## Dark axis (ADR-007)
