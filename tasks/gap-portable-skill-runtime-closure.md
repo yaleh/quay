@@ -1,7 +1,7 @@
 ---
 id: gap-portable-skill-runtime-closure
 title: Codex / agy 可移植技能包携带所引用的 runtime bundle 闭包
-status: todo
+status: ready
 labels:
   - gap
   - defect
