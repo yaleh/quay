@@ -462,7 +462,8 @@
     "codex-plugin-install.sh": "Does a built Codex package actually INSTALL and register on the live Codex host — materialised into a local marketplace, its stable dist synced, codex plugin remove/add run, and then judged by FOUR independent readings (the codex plugin list version equals the assembled artifact's version, the installed cache-root skills/ equals the declared include set, codex mcp list carries quay, and codex debug prompt-input really renders every quay:<skill> while no excluded one leaks) — with every reading that could not be taken reported as its own CAUSE instead of as a pass?",
     "host-doctor.ts": "Does this machine's USER-SPACE install give a Claude Code / Codex / agy session the same quay capability — one three-valued report per host (installed version, scope pins, skill set, MCP entry, version skew), read-only?",
     "host-parity-check.ts": "Does this REPO ship the per-host surface plugin/hosts.json declares — every portable skill delivered to each host package, every portable skill carrying a host mapping for all three hosts, and no agy skill over its 24 KB loader limit?",
-    "agy-plugin-install.sh": "Does the agy host actually carry quay skill capability after an install — the package matching plugin/hosts.json portableSkills (12/12), agy plugin validate --strict green on the source AND the installed tree, the installed plugin reporting every declared skill, and the user-level MCP server registered — with --dry-run printing the exact plan and writing nothing, and every reading that could not be taken (no agy, unauthenticated, declaration unreadable, no stable dist) reported as its own NOT-EVALUATED instead of as a pass?"
+    "agy-plugin-install.sh": "Does the agy host actually carry quay skill capability after an install — the package matching plugin/hosts.json portableSkills (12/12), agy plugin validate --strict green on the source AND the installed tree, the installed plugin reporting every declared skill, and the user-level MCP server registered — with --dry-run printing the exact plan and writing nothing, and every reading that could not be taken (no agy, unauthenticated, declaration unreadable, no stable dist) reported as its own NOT-EVALUATED instead of as a pass?",
+    "workspace-driver-reconciliation.ts": "Which Quay workspaces under a given root are deployed the way their configuration says, and which are silently not — reconciling, per workspace, configured routines against their effective schedules/owners and installed probe specs, declared/active/alive driver kinds, and the latest SUCCESSFUL round versus the latest attempt (which may have failed), all through the existing runtime readers and with every absent or unreadable input kept as its own state (no anchor / unreadable-or-malformed anchor / driver not enabled / routine not installed or never-trigger / failed run / missing-or-unreadable carrier / not evaluated)? (tasks/gap-workspace-driver-deployment-reconciliation)"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -911,7 +912,8 @@
     "codex-plugin-install.sh": "按需",
     "host-doctor.ts": "按需",
     "host-parity-check.ts": "按需",
-    "agy-plugin-install.sh": "按需"
+    "agy-plugin-install.sh": "按需",
+    "workspace-driver-reconciliation.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1350,7 +1352,8 @@
     "codex-plugin-install.sh": "失效前提：codex CLI 仍是 Codex 插件宿主且仍提供 plugin list/add/remove、mcp list --json、debug prompt-input 三个读数；其 skills 仍从安装缓存根的包根 skills/ 解析。若 codex 改掉这些子命令或改读别的技能目录，本条口径需同步（否则会把读不懂误判为合格）",
     "host-doctor.ts": "失效前提：① host install layouts remain: Claude installed_plugins.json (version 2, plugins.<id>[] with scope/projectPath/installPath/version), Codex ~/.codex/config.toml [marketplaces.*]/[plugins.*], agy ~/.gemini/config/mcp_config.json plus agy plugin list --json; ② the stable dist at ~/.local/share/quay/quay.js prints its version on --version; ③ agy still resolves workspace .agents/skills and still has the 24000-byte skill body limit. A changed layout must report not-evaluated, not compatible.",
     "host-parity-check.ts": "失效前提：① plugin/hosts.json remains the declaration and plugin/skills/<name>/SKILL.md the canonical content; ② the Codex package skill set is still declared by plugin/hosts.json portableSkills/hostOnlySkills (plugin/codex-skills.json was deleted by gap-host-skills-single-source) and hosts.codex.skills.packageRoot still names the package-root directory; ③ agy still has the 24000-byte skill body limit. If the declaration moves, update this checker's source path rather than the claim.",
-    "agy-plugin-install.sh": "失效前提：agy 仍提供 plugin validate --strict --json / plugin install / plugin list --json / mcp list / mcp add 子命令；插件仍安装到 ~/.gemini/config/plugins/NAME 且 skills 仍从包根 skills/ 读取；agy 仍拒绝逃逸插件根的符号链接（故需先 dereference）；agy 仍不在 args 里展开 ~（故只需改写安装副本里的稳定 dist 路径）。任一变化都要按「读不懂即未评估」处理，不得回落为 pass"
+    "agy-plugin-install.sh": "失效前提：agy 仍提供 plugin validate --strict --json / plugin install / plugin list --json / mcp list / mcp add 子命令；插件仍安装到 ~/.gemini/config/plugins/NAME 且 skills 仍从包根 skills/ 读取；agy 仍拒绝逃逸插件根的符号链接（故需先 dereference）；agy 仍不在 args 里展开 ~（故只需改写安装副本里的稳定 dist 路径）。任一变化都要按「读不懂即未评估」处理，不得回落为 pass",
+    "workspace-driver-reconciliation.ts": "失效前提：① DRIVER_KINDS 的 carriers/tsKey 或 anchor.pid/anchor.json/anchor-desired.json/anchor-kind-stops.json 的布局变更；② driver-version-readings.loadedVersionReading 的 loadedKernelSource 两值（proc-cmdline / anchor-state）改名或消失；③ probe-routine.ts 的 readRoutinesConfig/selectProbeRoutines/resolveProbeSpecRoot/PROBE_TRACK_OWNER 或 quality-gate-driver 的 DEFAULT_PROBE_ROUTINE_DECLS 变更；④ round 记录不再以 ts + error/action=error/stopped_mid_round/facts[].state 表达轮结局（结局词表需按新形状重写）；⑤ 两层模式重新引入迭代计数器（every(N) 再次可 due）。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1789,7 +1792,8 @@
     "codex-plugin-install.sh": "2026-12-04",
     "host-doctor.ts": "2026-12-07",
     "host-parity-check.ts": "2026-12-07",
-    "agy-plugin-install.sh": "2026-12-07"
+    "agy-plugin-install.sh": "2026-12-07",
+    "workspace-driver-reconciliation.ts": "2026-12-10"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2228,7 +2232,8 @@
     "codex-plugin-install.sh": "keyword",
     "host-doctor.ts": "enumerative",
     "host-parity-check.ts": "enumerative",
-    "agy-plugin-install.sh": "keyword"
+    "agy-plugin-install.sh": "keyword",
+    "workspace-driver-reconciliation.ts": "enumerative"
   },
   "CONSUMER": {
     "agy-compat-probe.ts": "谁按：AGENTS.md 的 agy 段与 plugin/scripts/agy-stage1-selfcheck.sh 的读者；运行 node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 不是 Core 运行时依赖。",
@@ -2465,7 +2470,8 @@
     "codex-plugin-install.sh": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codex 分支（本地发布一条命令组装并安装到 ~/.codex）；tests/kill 场景由 plugin/test/codex-plugin-package.test.mjs 在隔离 CODEX_HOME 里跑同一安装闭包",
     "host-doctor.ts": "谁按：P0 host-parity 工作的读者与未来的 host doctor；运行 node --experimental-strip-types plugin/scripts/host-doctor.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 只读，不安装不写宿主配置。",
     "host-parity-check.ts": "谁按：① suite 的 CODE-class 静态门 —— runner-static-gate.ts 的 run_static_checks 以 always 层注册（每个任务的 scoped 门 + 每次 full-suite 都跑，gap-host-verification-parity AC1）；② 两个宿主 selfcheck 的声明集读取走 gate-script-lib.sh#hosts_declared_portable_skills（同一个 shell 读者，两个 selfcheck 都不带自己的技能清单，AC4）；③ 人按需 node --experimental-strip-types plugin/scripts/host-parity-check.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。",
-    "agy-plugin-install.sh": "谁按：publish-dist-branch.sh 的 --install-agy 分支（从发布产物 artifact/agy 安装，绝不装 dev 检出）；人/会话按需运行 --dry-run 预览、--verify 复核已装状态；plugin/scripts/agy-stage1-selfcheck.sh 与其共享同一份 hosts.json 声明集"
+    "agy-plugin-install.sh": "谁按：publish-dist-branch.sh 的 --install-agy 分支（从发布产物 artifact/agy 安装，绝不装 dev 检出）；人/会话按需运行 --dry-run 预览、--verify 复核已装状态；plugin/scripts/agy-stage1-selfcheck.sh 与其共享同一份 hosts.json 声明集",
+    "workspace-driver-reconciliation.ts": "谁按：人/CI 手动 —— node --experimental-strip-types plugin/scripts/workspace-driver-reconciliation.ts --root <workspace-or-parent> [--discover] [--json] [--now <epoch-ms>] [--plugin-root <dir>] [--max-depth <n>]；退出码 0=报告产出、2=用法/选择错。测试面 = plugin/test/workspace-driver-reconciliation.test.mjs（proc-cmdline vs anchor-state 来源、per-kind enabled/active/alive、not-due vs never-trigger、失败轮不覆盖 last success 的 ts/status/carrier、八种缺失/不可读状态、发现+选中+重复 JSON 字节一致、只读负控制 + 注入正控制）。⛔ 不进 fan-in / scoped-gate / 任何每任务热路径。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
