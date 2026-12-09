@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Mutation case for host-parity-check (gap-host-verification-parity, AC1 negative arms).
 #
-# The checker claims: "a host package that forgets a declared portable skill, or a portable skill
-# whose body exceeds agy's 24 KB loader limit, is a RED — and a declaration that cannot be read is
-# NOT-EVALUATED (exit 3), never a green." This case builds a throwaway repo that satisfies the
-# declaration, then breaks EACH of those two claims separately and restores it, asserting the exact
-# named check (not merely a non-zero exit — a checker that reds for any reason proves nothing).
+# The checker claims: "a host package that forgets a declared portable skill, a portable skill
+# whose body exceeds agy's 24 KB loader limit, or a skill body naming a runtime file the package
+# does not carry, is a RED — and a declaration that cannot be read is NOT-EVALUATED (exit 3),
+# never a green." This case builds a throwaway repo that satisfies the declarations (including
+# `skillRuntimeClosure` and a resolvable runtime reference — without either, the closure arm is
+# NOT-EVALUATED and the baseline can never be green), then breaks EACH claim separately and
+# restores it, asserting the exact named check (not merely a non-zero exit — a checker that reds
+# for any reason proves nothing).
 #
 # Arms:
 #   baseline GREEN                              ⇒ exit 0
@@ -14,6 +17,8 @@
 #   INJECT: a canonical SKILL.md grown > 24000 B ⇒ exit 1, `agy.skillBodyLimit` RED with its size
 #   RESTORE                                      ⇒ exit 0
 #   INJECT: hosts.json corrupted                 ⇒ exit 3, `hostsJson.readable` NOT-EVALUATED
+#   RESTORE                                      ⇒ exit 0
+#   INJECT: a referenced runtime .ts removed     ⇒ exit 1, `codex.runtimeClosure` RED, names it
 #   RESTORE                                      ⇒ exit 0
 #
 # Exit: 0 = every arm behaved · 3 = stayed-green · 4 = always-red · 2 = red for the WRONG reason /
@@ -39,6 +44,8 @@ skill_body() {
 | invoke | Claude Code | Codex | agy |
 |---|---|---|---|
 | \`/$1\` | \`/$1\` | \`\$$1\` | \`/$1\` |
+
+Runtime helper: plugin/scripts/runtime-helper.ts
 EOF
 }
 
@@ -47,6 +54,11 @@ write_fixture() {
 {
   "portableSkills": [{ "name": "alpha" }, { "name": "beta", "packageName": "quay-beta" }],
   "hostOnlySkills": { "gamma": "Claude Code only — host-tool dependent, not part of the parity claim." },
+  "skillRuntimeClosure": {
+    "publishedCode": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/dist/[A-Za-z0-9_.-]+[.](js|mjs|cjs)",
+    "publishedData": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.](json|yml|yaml|node|wasm)",
+    "prePublish": "([$][{](CLAUDE_)?PLUGIN_ROOT[}]|plugin)/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.]ts"
+  },
   "hosts": {
     "claude": { "skills": { "set": "all", "delivery": "plugin" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
     "codex": { "skills": { "set": "portable", "delivery": "package", "packageRoot": "skills" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
@@ -67,6 +79,7 @@ EOF
   printf '# AGENTS\n\nCodex and agy both drive quay.\n' > "${workdir}/AGENTS.md"
   printf '# CLAUDE\n' > "${workdir}/CLAUDE.md"
   printf '#!/usr/bin/env bash\nexit 0\n' > "${workdir}/plugin/scripts/verify-stub.ts"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "${workdir}/plugin/scripts/runtime-helper.ts"
 }
 for _s in alpha beta gamma; do mkdir -p "${workdir}/plugin/skills/${_s}"; done
 write_fixture
@@ -133,5 +146,14 @@ if [ "$rc" -ne 3 ] || ! printf '%s\n' "$out" | grep -q 'NOT-EVALUATED  *hostsJso
 fi
 cp "${workdir}/hosts.bak" "${workdir}/plugin/hosts.json"
 expect_green "after restoring the declaration"
+
+# ── arm 4: a skill body names a runtime file the package does not carry ─────────────────────────
+# The closure is DERIVED from the bodies; removing the referenced file must red THIS claim and
+# name the missing relative path (not merely any non-zero exit).
+mv "${workdir}/plugin/scripts/runtime-helper.ts" "${workdir}/runtime-helper.bak"
+expect_red_on "a skill naming a runtime file the package does not carry" "codex.runtimeClosure"
+run_checker | grep -q 'missing: scripts/runtime-helper.ts' || { echo "WRONG-REASON — the failure must name scripts/runtime-helper.ts" >&2; exit 2; }
+mv "${workdir}/runtime-helper.bak" "${workdir}/plugin/scripts/runtime-helper.ts"
+expect_green "after restoring the runtime file"
 
 exit 0
