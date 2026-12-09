@@ -1,7 +1,7 @@
 ---
 id: gap-architecture-analysis-effective-schedule-contract
 title: Architecture analysis uses one effective owner and cadence contract
-status: done
+status: ready
 labels:
   - gap
 parent: null
