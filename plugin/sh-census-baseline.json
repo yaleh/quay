@@ -611,8 +611,25 @@
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
       },
       "structural": "plugin/scripts/gate-script-lib.sh 95 -> 101 code lines (embedded [python3]), counted twice via its experiments/quay-perpetual-stream/scripts/ symlink; per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-10 (gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6579,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6580,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+1) — a deliberate, one-off cost of the shared-git-runner convergence, and the minimum this task needs. plugin/scripts/gate-script-base.ts is on the transport's shipped set and now reaches the shared runner (`import { git as runGit } from \"./git-runner.ts\"`), so plugin/scripts/git-runner.ts must travel with it — ONE new entry in develop-deliver-tgz.sh's transport_flat_files(). That file is ALREADY on this axis (embedded [node]), so the added entry's code line is charged; the explanatory comment lines added alongside it are free under this axis. ⛔ Not folded in silently: the task's whole `.sh` delta is exactly this file, and the +1 is the shipping entry, not a restructure.",
+      "attribution": {
+        "embeddedInterpreterLines": "+1 = plugin/scripts/develop-deliver-tgz.sh 2114 -> 2115 code lines (embedded [node], so ALL of its code lines are on this axis). Measured with the checker's OWN primitives (countCodeLines + extractEmbeddedInterpreters) on `git show develop:plugin/scripts/develop-deliver-tgz.sh` (2114, embedded [node]) vs this tree (2115, embedded [node]); live `sh-census-check.ts --json` totals = 6580 before this re-anchor. Residual = 0 BY CONSTRUCTION: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/develop-deliver-tgz.sh — the other branch files are .ts/.mjs, outside a `*.sh` census.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/develop-deliver-tgz.sh 2114 -> 2115 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6579,
+  "embeddedInterpreterLines": 6580,
   "duplicateCopies": 0
 }
