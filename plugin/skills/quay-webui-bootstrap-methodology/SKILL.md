@@ -1,6 +1,6 @@
 ---
 name: quay-webui-bootstrap-methodology
-description: Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a fresh-context holistic verdict, four-mode viewport grid, Lighthouse-before-holistic sequencing, browser-tool conflict rule) and the cross-experiment effectiveness-timing corpus used to calibrate a new scope's throughput expectations. Use when a change's quality is a soft/visual criterion that needs dual evidence, not a single mechanical check. Delta reference to quay-native-methodology.
+description: "Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a fresh-context holistic verdict, four-mode viewport grid, Lighthouse-before-holistic sequencing, browser-tool conflict rule) and the cross-experiment effectiveness-timing corpus used to calibrate a new scope's throughput expectations. Use when a change's quality is a soft/visual criterion that needs dual evidence, not a single mechanical check. Delta reference to quay-native-methodology."
 allowed-tools: Read
 ---
 
