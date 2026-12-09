@@ -35,6 +35,7 @@ import {
   slugify,
   makeAssertSafeStatus,
   makeAssertSafeId,
+  walkCarrierStore,
 } from "./core/frontmatter-store-base.ts";
 import { commitKindFile } from "./core/store-commit.ts";
 
@@ -109,45 +110,25 @@ export function createMetaStore(metaDir: string) {
   }
 
   // gap-store-list-all-or-nothing-unparseable-file-kills-whole-listing: the
-  // TOLERANT walk. A carrier file whose NAME matches the collection predicate
-  // but whose CONTENT carries no frontmatter block poisons exactly its own
-  // entry — never the whole listing. Same shape as the three sibling stores
-  // (adr / document / goal); the failure list is the SAME `{ file, error }`
-  // shape the task board returns from `listWithMalformed()` (DoD2/DoD3).
-  //
-  // Collect-vs-throw is decided by TYPE of failure (AC4):
-  //   - `readdirSync` is NOT caught — a missing/unreadable carrier DIRECTORY
-  //     still throws; a loud failure must never degrade into an empty listing.
-  //   - `readFileSync` is NOT caught — an unreadable FILE (EACCES/ENOENT) is a
-  //     real read failure and still throws. It is not a parse failure.
-  //   - ONLY the frontmatter parse is caught → collected as a malformed entry.
+  // TOLERANT walk — one unparseable carrier file poisons exactly its own entry,
+  // never the whole listing. The MECHANICS now live ONCE in
+  // core/frontmatter-store-base.walkCarrierStore, shared with the adr / document
+  // / goal siblings; only this kind's prefix, parser, projection and filter
+  // predicates stay here (routine finding store-listwithmalformed-four-copies,
+  // semantic-dedup-scan). The failure list is the SAME `{ file, error }` shape
+  // the task board returns from `listWithMalformed()` (DoD2/DoD3).
   function listWithMalformed(filter: MetaFilter = {}): {
     items: MetaViewModel[];
     malformed: Array<{ file: string; error: string }>;
   } {
-    const malformed: Array<{ file: string; error: string }> = [];
-    const items: MetaViewModel[] = [];
-    for (const f of fs.readdirSync(metaDir)) {
-      if (!(f.endsWith(".md") && f.startsWith("META-"))) continue;
-      const p = path.join(metaDir, f);
-      const raw = fs.readFileSync(p, "utf8");
-      let parsed: { frontmatter: MetaFrontmatter; body: string } | null = null;
-      try {
-        parsed = parseFrontmatter(raw) as { frontmatter: MetaFrontmatter; body: string };
-      } catch (err) {
-        malformed.push({ file: f, error: (err as Error).message });
-      }
-      if (!parsed) continue;
-      let updatedAt: number | undefined;
-      try { updatedAt = fs.statSync(p).mtimeMs; } catch { /* optional mtime, same as get() */ }
-      items.push(toViewModel(parsed.frontmatter, parsed.body, updatedAt));
-    }
-    return {
-      items: items
-        .filter((m) => (filter.status ? m.status === filter.status : true))
-        .sort((a, b) => String(a.id).localeCompare(String(b.id))),
-      malformed,
-    };
+    return walkCarrierStore<MetaViewModel>({
+      dir: metaDir,
+      filePredicate: (f) => f.startsWith("META-"),
+      parse: parseFrontmatter,
+      toViewModel: (frontmatter, body, updatedAt) =>
+        toViewModel(frontmatter as MetaFrontmatter, body, updatedAt),
+      filters: [(m) => (filter.status ? m.status === filter.status : true)],
+    });
   }
 
   // The plain ARRAY view of the SAME walk: one unparseable carrier file must
