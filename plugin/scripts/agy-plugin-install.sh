@@ -15,6 +15,13 @@
 #      `agy plugin install` refuses a symlink escaping the plugin root — and expands the tracked
 #      `~/.local/share/quay/` MCP path in the INSTALLED copy only (agy does not expand `~` in args;
 #      the tracked file must stay machine-portable);
+#   2b. CARRIES the SKILL RUNTIME CLOSURE (task gap-portable-skill-runtime-closure): the publish
+#      rewrite turns each `scripts/X.ts` reference into `scripts/dist/X.js` and deletes the raw .ts,
+#      so the staged skill bodies name runtime files the package must itself carry. The required set
+#      is DERIVED from those bodies (patterns declared once in plugin/hosts.json skillRuntimeClosure)
+#      and copied from the package's sibling root into the staged package; the INSTALLED package is
+#      then judged with NO source root, so a bundle present only in the stable CLI/MCP dist is a
+#      named failure — stable dist is never an agy plugin root;
 #   3. `agy plugin install <stage>`, then checks the install report NAMES the MCP server — the
 #      installer (unlike the validator) reads mcp_config.json as STRICT JSON and silently drops a
 #      commented declaration while still exiting 0;
@@ -125,6 +132,68 @@ else
 fi
 DECLARED="${#PORTABLE_NAMES[@]}"
 
+# ── the skill RUNTIME CLOSURE (task gap-portable-skill-runtime-closure) ──────────────────────────
+# A portable skill's prose names plugin tools; the publish rewrite turns those into
+# `${CLAUDE_PLUGIN_ROOT}/scripts/dist/<name>.js` and DELETES the raw `.ts`. A package assembled from
+# the skill DIRECTORIES alone therefore ships references to files it does not carry — and an
+# installed package that fell back to the stable CLI/MCP dist for them would be resolving a DIFFERENT
+# install surface as its plugin root.
+#
+# The required set is DERIVED from the package's own skill bodies; ⛔ there is no bundle-name list
+# here (or anywhere). The three patterns are read from plugin/hosts.json's `skillRuntimeClosure`
+# block — the SAME strings plugin/scripts/codex-plugin-package.ts compiles (硬规则 5b: one text,
+# two readers; they are backslash-free POSIX ERE precisely so grep -E and JS RegExp agree).
+closure_pattern() {
+  sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOSTS_FILE" 2>/dev/null | head -1
+}
+RE_PUBLISHED_CODE="$(closure_pattern publishedCode)"
+RE_PUBLISHED_DATA="$(closure_pattern publishedData)"
+RE_PREPUBLISH="$(closure_pattern prePublish)"
+
+# The plugin-root-relative paths the package's skill bodies reference, in each form.
+# `-R` follows the package's own skill SYMLINKS (the whole point of the package layout), `-I` keeps
+# binary files out, `-h` drops filenames so the sed below only has to strip the anchor.
+published_refs() {
+  [ -n "${RE_PUBLISHED_CODE}${RE_PUBLISHED_DATA}" ] || return 0
+  grep -RhoIE "$RE_PUBLISHED_CODE|$RE_PUBLISHED_DATA" "$1/skills" 2>/dev/null \
+    | sed -E 's#^[$][{](CLAUDE_)?PLUGIN_ROOT[}]/##' | sort -u
+}
+prepublish_refs() {
+  [ -n "$RE_PREPUBLISH" ] || return 0
+  grep -RhoIE "$RE_PREPUBLISH" "$1/skills" 2>/dev/null \
+    | sed -E 's#^([$][{](CLAUDE_)?PLUGIN_ROOT[}]|plugin)/##' | sort -u
+}
+
+# Judge one package boundary. $1 = the directory that must carry the files, $2 = label,
+# $3 = optional SOURCE root where a file may instead live before it is staged (a source package's
+# sibling plugin/artifact root). An INSTALLED package passes no $3 on purpose: it must resolve its
+# OWN scripts, never another tree's (DoD).
+judge_runtime_closure() {
+  local dir="$1" label="$2" srcroot="${3:-}" ref total=0 bad=0
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    total=$((total + 1))
+    [ -f "${dir}/${ref}" ] && continue
+    if [ -n "$srcroot" ] && [ -f "${srcroot}/${ref}" ]; then continue; fi
+    fail "${label}: skill runtime file '${ref}' is referenced by the package's portable skills but absent from ${dir}${srcroot:+ and from ${srcroot}}"
+    bad=$((bad + 1))
+  done < <(published_refs "$dir")
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    total=$((total + 1))
+    [ -f "${dir}/${ref}" ] && continue
+    if [ -n "$srcroot" ] && [ -f "${srcroot}/${ref}" ]; then continue; fi
+    fail "${label}: source-form runtime reference '${ref}' does not resolve in ${dir}${srcroot:+ or ${srcroot}} — the package was not assembled from a post-publish (rewritten) artifact"
+    bad=$((bad + 1))
+  done < <(prepublish_refs "$dir")
+  if [ "$bad" -eq 0 ] && [ "$total" -gt 0 ]; then
+    pass "${label}: ${total} skill runtime reference(s) resolve under ${dir}"
+  elif [ "$total" -eq 0 ]; then
+    skip "${label}: 0 runtime references derived from the package's skills — the closure cannot be judged (skillRuntimeClosure patterns unreadable?)"
+  fi
+}
+
+
 # ── the package's own shape: every declared skill present, resolved, with a SKILL.md ─────────────
 # Positional: the ENTRY must exist under the package's skills/ dir. A symlink is fine (the policy is
 # shared, not copied); the install step dereferences it. A package missing a declared skill is a
@@ -169,6 +238,9 @@ judge_install() {
   fi
   pass "installed package present: ${INSTALLED_DIR}"
   judge_package "$INSTALLED_DIR" "installed"
+  # The installed package must resolve its OWN skill runtime files: no source root is passed, so a
+  # bundle that lives only in the stable CLI/MCP dist is a NAMED failure here (DoD).
+  judge_runtime_closure "$INSTALLED_DIR" "installed" ""
   if [ -n "$AGY_CMD" ]; then
     local validate_json validate_skills validate_mcp
     validate_json="$("$AGY" plugin validate --strict --json "$INSTALLED_DIR" 2>/dev/null)"
@@ -239,9 +311,11 @@ fi
 if [ "$MODE" = "dry-run" ]; then
   echo "=== agy-plugin-install --dry-run (package: ${PACKAGE}) ==="
   judge_package "$PACKAGE" "source" 1
+  judge_runtime_closure "$PACKAGE" "source" "$(dirname "$PACKAGE")"
   echo "--- steps that WOULD run (nothing below is executed in --dry-run) ---"
   echo "  1. agy plugin validate --strict --json ${PACKAGE}"
   echo "  2. stage: cp -RL ${PACKAGE}/. <tmp>/ ; expand ~/.local/share/quay/ -> ${HOME}/.local/share/quay/ in the STAGED mcp_config.json only"
+  echo "  2b. carry the DERIVED skill runtime closure (patterns from ${HOSTS_FILE} skillRuntimeClosure) from $(dirname "$PACKAGE") into the staged package"
   echo "  3. agy plugin install <tmp>"
   if [ "$DO_REGISTER" -eq 1 ]; then
     echo "  4. register the user-level server: read 'agy mcp list', then 'agy mcp add ${PLUGIN_NAME} node ${STABLE_DIST} mcp' only if absent"
@@ -285,6 +359,7 @@ if [ "$MODE" = "install" ]; then
     exit 3
   fi
   judge_package "$PACKAGE" "source" 1
+  judge_runtime_closure "$PACKAGE" "source" "$(dirname "$PACKAGE")"
   # A source package that is missing a declared skill must not be installed at all: the install
   # would "succeed" and the missing skill would only surface when a session tried to use it.
   if [ "${#FAILURES[@]}" -gt 0 ]; then
@@ -318,6 +393,24 @@ if [ "$MODE" = "install" ]; then
   else
     fail "could not expand the stable-dist path in the staged MCP config"
   fi
+  # ── carry the DERIVED runtime closure into the installed package ─────────────────────────────
+  # The staged skill bodies name plugin-root-relative runtime files; copy each from the package's
+  # sibling root (the artifact root in a publish) so the INSTALLED package resolves its
+  # OWN scripts. ⛔ The stable CLI/MCP dist is a DIFFERENT install surface and is never consulted
+  # here (DoD: it must not become an agy plugin root).
+  CLOSURE_SRC="$(cd "$(dirname "$PACKAGE")" && pwd -P)"
+  _closure_copied=0
+  while IFS= read -r _ref; do
+    [ -n "$_ref" ] || continue
+    if [ -f "${CLOSURE_SRC}/${_ref}" ]; then
+      mkdir -p "${STAGE_DIR}/$(dirname "$_ref")"
+      if cp "${CLOSURE_SRC}/${_ref}" "${STAGE_DIR}/${_ref}"; then _closure_copied=$((_closure_copied + 1)); fi
+    fi
+  done < <(published_refs "$STAGE_DIR")
+  if [ "$_closure_copied" -gt 0 ]; then
+    pass "carried ${_closure_copied} derived skill runtime file(s) from ${CLOSURE_SRC} into the installed package"
+  fi
+  judge_runtime_closure "$STAGE_DIR" "staged" ""
   INSTALL_OUT="$("$AGY" plugin install "$STAGE_DIR" 2>&1)"
   if [ $? -eq 0 ]; then
     pass "agy plugin install succeeded: $(printf '%s' "$INSTALL_OUT" | tr '\n' ' ' | sed 's/  */ /g' | head -c 300)"

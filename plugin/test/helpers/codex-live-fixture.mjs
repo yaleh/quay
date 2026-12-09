@@ -56,6 +56,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { makeTmpDir } from "./tmp-workspace.mjs";
+import { rewriteMarkdown } from "../../../packages/quay/scripts/build-plugin-dist.mjs";
 
 /** The opt-in switch. Every live test in the consumer file gates on this. */
 export const LIVE_CODEX_ENV = "QUAY_TEST_LIVE_CODEX";
@@ -108,17 +109,41 @@ function mustCopy(src, dest, label) {
 }
 
 /** Assemble the publish-shaped artifact root (skills/ + .codex-plugin/ + hosts.json + the prebuilt
- *  dist) that `codex-plugin-package.ts build` consumes. Nothing is built here. */
+ *  dist) that `codex-plugin-package.ts build` consumes. Nothing is built here.
+ *
+ *  ⛔ The skills are copied through the PUBLISH REWRITE (task gap-portable-skill-runtime-closure):
+ *  a publish artifact's bodies reference `<plugin root>/scripts/dist/<name>.js`, not the raw `.ts`
+ *  the source tree carries, and the builder REFUSES an un-rewritten artifact (it would ship a
+ *  package whose skills point at files it does not carry). The prebuilt `scripts/dist` bundles are
+ *  therefore part of the artifact ingredients, handed in by the same checkout build. */
 export function assemblePrebuiltArtifact(repoRoot = REPO_ROOT, pluginDir = PLUGIN_DIR) {
   const artifact = makeTmpDir("codex-live-artifact-");
   mustCopy(path.join(pluginDir, "skills"), path.join(artifact, "skills"), "plugin/skills");
+  rewriteArtifactSkills(artifact, pluginDir);
   mustCopy(path.join(repoRoot, ".codex-plugin", "plugin.json"), path.join(artifact, ".codex-plugin", "plugin.json"), ".codex-plugin/plugin.json");
   mustCopy(path.join(repoRoot, ".codex-plugin", ".mcp.json"), path.join(artifact, ".codex-plugin", ".mcp.json"), ".codex-plugin/.mcp.json");
   mustCopy(path.join(pluginDir, "hosts.json"), path.join(artifact, "hosts.json"), "plugin/hosts.json");
-  for (const rel of ARTIFACT_PARTS) {
+  for (const rel of [...ARTIFACT_PARTS, "scripts/dist", "gate-scripts/dist"]) {
     mustCopy(path.join(pluginDir, rel), path.join(artifact, rel), `plugin/${rel}`);
   }
   return artifact;
+}
+
+/** Apply the publish rewrite to a copied skills tree — the SAME function and predicate the publish
+ *  uses (a script is rewritten only when the source plugin tree owns its `.ts`). */
+function rewriteArtifactSkills(artifact, pluginDir) {
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (p.endsWith(".md")) {
+        const text = fs.readFileSync(p, "utf8");
+        const out = rewriteMarkdown(text, (kind, name) => fs.existsSync(path.join(pluginDir, kind, `${name}.ts`)));
+        if (out !== text) fs.writeFileSync(p, out, "utf8");
+      }
+    }
+  };
+  walk(path.join(artifact, "skills"));
 }
 
 function runTool(args, env) {

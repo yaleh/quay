@@ -72,8 +72,15 @@ function makeRepo() {
   fs.mkdirSync(at('plugin'), { recursive: true })
   fs.copyFileSync(hostsJsonPath, at('plugin', 'hosts.json'))
 
-  // Canonical skill sources.
+  // Canonical skill sources. `drivers` names ONE plugin runtime tool, so the two package-delivery
+  // closure arms have a real derivation to take (a body with no reference would leave them
+  // not-evaluated, i.e. untested).
   for (const name of PORTABLE) writeFile(at('plugin', 'skills', name, 'SKILL.md'), skillBody(name))
+  writeFile(
+    at('plugin', 'skills', 'drivers', 'SKILL.md'),
+    skillBody('drivers', 'Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/start-drivers.ts"`.\n'),
+  )
+  writeFile(at('plugin', 'scripts', 'start-drivers.ts'), '\nexport const fixture = 1\n')
   for (const name of HOST_ONLY) writeFile(at('plugin', 'skills', name, 'SKILL.md'), `# ${name}\n\nClaude Code only.\n`)
 
   // Claude package.
@@ -84,10 +91,12 @@ function makeRepo() {
   writeJson(at('.codex-plugin', 'plugin.json'), { name: 'quay', version: '0.0.0', skills: './skills/' })
   writeJson(at('.codex-plugin', '.mcp.json'), { mcpServers: {} })
 
-  // agy package — carries every portable skill under its PACKAGE name.
+  // agy package — carries every portable skill under its PACKAGE name, as the SYMLINK the real
+  // package ships (one policy, no copy; the closure arm reads through it).
   writeJson(at('plugin', 'agy', 'plugin.json'), { name: 'quay' })
   writeJson(at('plugin', 'agy', 'mcp_config.json'), { mcpServers: {} })
-  for (const name of PORTABLE) fs.mkdirSync(at('plugin', 'agy', 'skills', name), { recursive: true })
+  fs.mkdirSync(at('plugin', 'agy', 'skills'), { recursive: true })
+  for (const name of PORTABLE) fs.symlinkSync(path.join('..', '..', 'skills', name), at('plugin', 'agy', 'skills', name))
 
   // Core (must carry no agy/antigravity branch).
   writeFile(at('packages', 'quay', 'src', 'index.ts'), 'export const core = 1\n')
@@ -151,8 +160,9 @@ test('host-parity-check: an agy package missing 11 of 12 skills is red and names
   for (const name of PORTABLE.slice(1)) assert.ok(c.detail.includes(name), `detail must name ${name}`)
   assert.equal(report.status, 1)
 
-  // Recovery arm: restore the package, the same check flips green.
-  for (const name of PORTABLE.slice(1)) fs.mkdirSync(repo.at('plugin', 'agy', 'skills', name), { recursive: true })
+  // Recovery arm: restore the package (as the same symlinks the real package ships), the same check
+  // flips green.
+  for (const name of PORTABLE.slice(1)) fs.symlinkSync(path.join('..', '..', 'skills', name), repo.at('plugin', 'agy', 'skills', name))
   const restored = runParity(repo.root)
   assert.equal(check(restored, 'agy.skillsDelivered').state, 'passed')
   assert.equal(restored.status, 0)
@@ -222,6 +232,93 @@ test('host-parity-check: an unreadable/corrupt hosts.json is not-evaluated (exit
   assert.equal(c.state, 'not-evaluated')
   assert.equal(report.json.verdict, 'not-evaluated')
   assert.equal(report.status, 3)
+})
+
+// ── the skill RUNTIME CLOSURE arms (gap-portable-skill-runtime-closure AC4) ─────────────
+// Both package-delivery checks are DERIVED from the skill bodies (never a bundle list), so the arm
+// that proves them is the one that changes a body / deletes a target and watches the reading move.
+
+test('host-parity-check: a portable skill naming a script that does not exist is red in BOTH package-delivery closure arms', () => {
+  const repo = makeRepo()
+  fs.rmSync(repo.at('plugin', 'scripts', 'start-drivers.ts'))
+
+  const report = runParity(repo.root)
+  for (const name of ['codex.runtimeClosure', 'agy.runtimeClosure']) {
+    const c = check(report, name)
+    assert.equal(c.state, 'failed', `${name} must red when ${'scripts/start-drivers.ts'} is absent:\n${c.detail}`)
+    assert.match(c.detail, /scripts\/start-drivers\.ts/, `${name} must NAME the unresolved relative path`)
+  }
+  assert.equal(report.status, 1)
+
+  // Recovery arm: restoring the file returns the SAME readings to pass.
+  writeFile(repo.at('plugin', 'scripts', 'start-drivers.ts'), '\nexport const fixture = 1\n')
+  const restored = runParity(repo.root)
+  assert.equal(check(restored, 'codex.runtimeClosure').state, 'passed', check(restored, 'codex.runtimeClosure').detail)
+  assert.equal(check(restored, 'agy.runtimeClosure').state, 'passed', check(restored, 'agy.runtimeClosure').detail)
+  assert.equal(restored.status, 0)
+})
+
+test('host-parity-check: the closure arms follow a NEW skill reference (derivation, not a hand list)', () => {
+  const repo = makeRepo()
+  const before = check(runParity(repo.root), 'codex.runtimeClosure')
+  assert.match(before.detail, /\b1 runtime reference/, 'precondition: one derived reference in the fixture')
+
+  writeFile(
+    repo.at('plugin', 'skills', 'loop-driver', 'SKILL.md'),
+    skillBody('loop-driver', 'Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/closure-new-probe.ts"`.\n'),
+  )
+  const red = runParity(repo.root)
+  assert.equal(check(red, 'codex.runtimeClosure').state, 'failed', 'a newly referenced, absent script must red')
+  assert.match(check(red, 'codex.runtimeClosure').detail, /closure-new-probe\.ts/)
+
+  writeFile(repo.at('plugin', 'scripts', 'closure-new-probe.ts'), '\nexport const probe = 1\n')
+  const green = runParity(repo.root)
+  assert.equal(check(green, 'codex.runtimeClosure').state, 'passed', check(green, 'codex.runtimeClosure').detail)
+  assert.match(check(green, 'codex.runtimeClosure').detail, /\b2 runtime reference/, 'the count must follow the new body')
+})
+
+// ── AC4: the three task judges stay DISTINCT ───────────────────────────────────────────
+// The tempting shortcut this refuses: "close the runtime gap" by swapping one judge for another
+// (schema check ⇄ ready-pool artifact completeness ⇄ CLI `task check`) so a reference resolves
+// without the mechanism being fixed. Equivalence is allowed ONLY where the code itself shares ONE
+// judge, and this arm states which one that is.
+
+test('AC4: task-schema-check, ready-pool artifact completeness and the CLI task check remain distinct judges', async () => {
+  const schemaCheck = path.join(pluginDir, 'scripts', 'task-schema-check.ts')
+  const poolCheck = path.join(pluginDir, 'scripts', 'ready-pool-check.ts')
+  const cliCheck = path.join(repoRoot, 'packages', 'quay', 'src', 'cli', 'task-check.ts')
+  for (const p of [schemaCheck, poolCheck, cliCheck]) assert.ok(fs.existsSync(p), `${p} must exist`)
+
+  // (a) the schema judge uses the SCHEMA definition, and does not borrow the artifact judge.
+  const schemaSrc = fs.readFileSync(schemaCheck, 'utf8')
+  assert.match(schemaSrc, /from "\.\/task-schema\.ts"/)
+  assert.doesNotMatch(schemaSrc, /task-shape-artifacts|artifactsComplete/)
+
+  // (b) the ready-pool judge's artifact reading is the SHARED kernel module — the one explicit
+  //     equivalence in this family (both the pool check and the store call the same function).
+  const poolSrc = fs.readFileSync(poolCheck, 'utf8')
+  assert.match(
+    poolSrc,
+    /import\s*\{\s*artifactsComplete[^}]*\}\s*from\s*"\.\.\/\.\.\/packages\/quay\/src\/kernel\/task-shape-artifacts\.ts"/,
+    'ready-pool-check must take artifactsComplete from the shared kernel judge',
+  )
+
+  // (c) the CLI `task check` is a PROVIDER passthrough, not an alias of either plugin script.
+  const cliSrc = fs.readFileSync(cliCheck, 'utf8')
+  assert.match(cliSrc, /client\.taskCheck\(/)
+  assert.doesNotMatch(cliSrc, /task-schema-check|ready-pool-check|artifactsComplete/)
+
+  // (d) and they genuinely DISAGREE on one body: a legacy (no schema marker) task passes the schema
+  //     check while the artifact judge reports the section it lacks. Two judges, two verdicts.
+  const body = '# legacy probe\n\n## Plan\n\nshort\n'
+  const taskFile = path.join(tmp('host-parity-legacy-'), 'legacy.md')
+  writeFile(taskFile, `---\nid: legacy-probe\ntitle: legacy probe\nstatus: todo\n---\n${body}`)
+  const schemaRun = spawnSync(process.execPath, ['--experimental-strip-types', schemaCheck, taskFile], { encoding: 'utf8', timeout: 120_000 })
+  assert.equal(schemaRun.status, 0, `a legacy (no schema marker) task passes the schema check:\n${schemaRun.stdout}${schemaRun.stderr}`)
+  const { artifactsComplete } = await import(path.join(repoRoot, 'packages', 'quay', 'src', 'kernel', 'task-shape-artifacts.ts'))
+  const artifacts = artifactsComplete(body)
+  assert.equal(artifacts.complete, false, 'the artifact judge must NOT treat that body as complete')
+  assert.ok(artifacts.missing.length > 0, `the artifact judge must name what is missing (got ${JSON.stringify(artifacts)})`)
 })
 
 // ── the wiring contract (gap-host-verification-parity AC1) ─────────────────────────────

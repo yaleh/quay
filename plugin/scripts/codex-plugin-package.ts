@@ -32,6 +32,15 @@
 // excluded skill that appears in the built package reds; an include entry whose reason-carrying
 // exclusion it contradicts reds too.
 //
+// ── THE RUNTIME CLOSURE IS DERIVED FROM THE SKILLS, NOT LISTED ─────────────────────────────────
+// A portable skill's prose names plugin tools; the publish rewrite turns those into
+// `${CLAUDE_PLUGIN_ROOT}/scripts/dist/<name>.js` and DELETES the raw `.ts`. `build` therefore
+// re-derives the required runtime set from the skill bodies it just copied and copies each file
+// from the artifact root into the package; `verify` re-derives it from the package and names every
+// missing plugin-root-relative path. The patterns are the ONE declaration in
+// `plugin/hosts.json` → `skillRuntimeClosure`, shared with `agy-plugin-install.sh` (硬规则 5b:
+// one text, two readers — never a second hand-written regex). No bundle-name list exists anywhere.
+//
 // ── THREE-VALUED, NEVER BOOLEAN (硬规则 3b) ──────────────────────────────────────────────────────
 // Every judgment here returns a LIST of failures (empty = pass). A reading that cannot be taken —
 // the codex CLI is absent, `codex debug prompt-input` produced no JSON, the installed cache is
@@ -92,8 +101,162 @@ export interface CodexSkillsConfig {
   codexMcpSource: string;
   include: SkillEntry[];
   exclude: SkillExclusion[];
+  /** the plugin/hosts.json `skillRuntimeClosure` patterns (ONE declaration, shared with the agy
+   *  installer and the repo-state parity checker — see that block's comment). */
+  closure: RuntimeClosurePatterns;
   /** the resolved path this config was read from (for the readings) */
   configPath: string;
+}
+
+// ── the portable-skill RUNTIME CLOSURE ──────────────────────────────────────────────────────────
+//
+// (task gap-portable-skill-runtime-closure.) The publish rewrite turns every portable skill's
+// `${CLAUDE_PLUGIN_ROOT}/scripts/X.ts` reference into `${CLAUDE_PLUGIN_ROOT}/scripts/dist/X.js` and
+// then DELETES the raw `.ts` — so a host package assembled from those bodies must carry the bundles
+// the bodies actually name. The required set is DERIVED from the package's own (post-publish) skill
+// bodies; ⛔ never a hand-maintained bundle list (such a list is stale the moment a skill adds a
+// reference, and its staleness is indistinguishable from "nothing to carry").
+//
+// ⛔ The patterns live in `plugin/hosts.json` (skillRuntimeClosure), NOT here: the agy installer is
+// bash and cannot import this module, so a regex compiled here plus a second one grepped there would
+// be two authorities (硬规则 5b). The declaration's strings are backslash-free POSIX ERE so the SAME
+// text is readable by JS RegExp and `grep -E`.
+
+export interface RuntimeClosurePatterns {
+  publishedCode: RegExp;
+  publishedData: RegExp;
+  prePublish: RegExp;
+}
+
+/** Shape-check + compile the `skillRuntimeClosure` block. THROWS (NotEvaluated) when it cannot be
+ *  read: an absent pattern would silently shrink the required set to empty (硬规则 3b). */
+export function loadClosurePatterns(raw: any, configPath: string): RuntimeClosurePatterns {
+  const block = raw?.skillRuntimeClosure;
+  if (!block || typeof block !== "object" || Array.isArray(block)) {
+    throw new NotEvaluated(
+      "hosts-json-no-runtime-closure",
+      `${configPath}: skillRuntimeClosure must be an object (publishedCode/publishedData/prePublish) — without it the package's runtime closure cannot be derived`,
+    );
+  }
+  const compile = (key: keyof RuntimeClosurePatterns): RegExp => {
+    const value = block[key];
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new NotEvaluated("hosts-json-no-runtime-closure", `${configPath}: skillRuntimeClosure.${key} must be a non-empty pattern string`);
+    }
+    try {
+      return new RegExp(value, "g");
+    } catch (err: any) {
+      throw new NotEvaluated("hosts-json-bad-runtime-closure", `${configPath}: skillRuntimeClosure.${key} is not a valid RegExp: ${err.message}`);
+    }
+  };
+  return { publishedCode: compile("publishedCode"), publishedData: compile("publishedData"), prePublish: compile("prePublish") };
+}
+
+export interface RuntimeClosure {
+  /** plugin-root-relative runtime files the skill bodies reference, sorted (`scripts/dist/x.js`, …) */
+  required: string[];
+  /** source-form `.ts` references (pre-publish bodies) — NOT package-carried files */
+  prePublish: string[];
+  /** how many skill roots were scanned */
+  skills: number;
+  /** files that carried at least one reference (the derivation's own evidence) */
+  carriers: string[];
+  /** total reference occurrences (dedup-collapsed); 0 means the closure could not be read */
+  references: number;
+}
+
+/** Text files inside a skill directory that can carry a reference. */
+const SKILL_TEXT_RE = /\.(md|markdown|txt|sh|bash|js|mjs|cjs|ts|json|ya?ml)$/;
+
+function walkFiles(dir: string, out: string[] = []): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    // statSync follows symlinks: the agy package's skill entries ARE symlinks to the canonical
+    // skill, and the artifact's point at `../../skills/<name>`.
+    let isDir = false;
+    try {
+      isDir = fs.statSync(p).isDirectory();
+    } catch {
+      continue;
+    }
+    if (isDir) walkFiles(p, out);
+    else out.push(p);
+  }
+  return out;
+}
+
+const stripPublishedAnchor = (ref: string) => ref.replace(/^\$\{(?:CLAUDE_)?PLUGIN_ROOT\}\//, "");
+const stripSourceAnchor = (ref: string) => ref.replace(/^(?:\$\{(?:CLAUDE_)?PLUGIN_ROOT\}\/|plugin\/)/, "");
+
+/**
+ * Derive the runtime closure from the skill bodies THEMSELVES.
+ *
+ * @param skillRoots the skill directories of the package/artifact being judged (post-publish bodies
+ *   in an assembled package; source-form bodies in the repo — the two are reported separately).
+ */
+export function deriveSkillRuntimeClosure(skillRoots: string[], patterns: RuntimeClosurePatterns): RuntimeClosure {
+  const required = new Set<string>();
+  const prePublish = new Set<string>();
+  const carriers = new Set<string>();
+  let references = 0;
+  let skills = 0;
+  for (const root of skillRoots) {
+    try {
+      if (!fs.statSync(root).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    skills++;
+    for (const file of walkFiles(root)) {
+      if (!SKILL_TEXT_RE.test(file)) continue;
+      let text: string;
+      try {
+        text = fs.readFileSync(file, "utf8");
+      } catch {
+        continue;
+      }
+      let carried = false;
+      for (const pattern of [patterns.publishedCode, patterns.publishedData]) {
+        for (const m of text.matchAll(pattern)) {
+          required.add(stripPublishedAnchor(m[0]));
+          references++;
+          carried = true;
+        }
+      }
+      for (const m of text.matchAll(patterns.prePublish)) {
+        prePublish.add(stripSourceAnchor(m[0]));
+        references++;
+        carried = true;
+      }
+      if (carried) carriers.add(file);
+    }
+  }
+  return {
+    required: [...required].sort(),
+    prePublish: [...prePublish].sort(),
+    skills,
+    carriers: [...carriers].sort(),
+    references,
+  };
+}
+
+/** The runtime files a root does NOT carry, each named by its plugin-root-relative path. */
+export function missingRuntimeFiles(rootDir: string, closure: RuntimeClosure): string[] {
+  const missing: string[] = [];
+  for (const rel of closure.required) {
+    try {
+      fs.accessSync(path.join(rootDir, rel));
+    } catch {
+      missing.push(rel);
+    }
+  }
+  return missing;
 }
 
 export class NotEvaluated extends Error {
@@ -163,7 +326,8 @@ export function loadSkillsConfig(configPath: string): CodexSkillsConfig {
   if (typeof codexMcpSource !== "string" || codexMcpSource.trim() === "") {
     throw new NotEvaluated("hosts-json-no-codex-mcp-source", `${configPath}: hosts.codex.mcp.packageMcp must be a non-empty string`);
   }
-  return { packageRootSkills: rootSkills, codexMcpSource, include, exclude, configPath };
+  const closure = loadClosurePatterns(parsed, configPath);
+  return { packageRootSkills: rootSkills, codexMcpSource, include, exclude, closure, configPath };
 }
 
 /**
@@ -242,6 +406,8 @@ export interface BuildResult {
   version: string;
   skills: string[];
   excludedAbsent: string[];
+  /** the runtime files DERIVED from the package's own skill bodies and copied into it */
+  runtimeClosure: string[];
   configPath: string;
 }
 
@@ -255,8 +421,9 @@ export interface BuildResult {
  * Fails closed (NotEvaluated / thrown Error) on: a missing include source, a SKILL.md with no
  * `name:`/`description:` (codex drops such a skill silently — measured 2026-12-03), a rename whose
  * frontmatter line cannot be rewritten, a plugin.json that does not declare the package-root skills
- * path / codex mcp path, an unreadable codex `.mcp.json`, or an output directory overlapping the
- * artifact.
+ * path / codex mcp path, an unreadable codex `.mcp.json`, an output directory overlapping the
+ * artifact, an artifact whose skills are not post-publish (raw `.ts` references), a runtime
+ * reference the artifact does not carry, or an empty derived closure (which cannot judge anything).
  */
 export function buildPackage(opts: {
   artifactRoot: string;
@@ -330,6 +497,44 @@ export function buildPackage(opts: {
     skills.push(entry.name);
   }
 
+  // 4b. the RUNTIME CLOSURE — derived from the skill bodies just copied (the post-publish,
+  //     rewritten form), never from a hand list. Every referenced bundle/data file is copied from
+  //     the artifact root into the package, so the package can resolve its own skill scripts.
+  //     ⛔ A reference the artifact does not carry is a FAILED BUILD naming the relative path: a
+  //     package whose skills point at a file it does not ship is exactly the defect this pass
+  //     exists to prevent, and "shipped anyway, broken at run time" is indistinguishable from OK.
+  const closure = deriveSkillRuntimeClosure(
+    config.include.map((e) => path.join(outDir, config.packageRootSkills, e.name)),
+    config.closure,
+  );
+  if (closure.references === 0) {
+    throw new Error(
+      `no runtime references were derived from the ${skills.length} portable skill(s) in ${artifactRoot}/skills — an empty closure cannot judge this package (硬规则 3b). The artifact's skills must be the POST-PUBLISH (rewritten) bodies; a pre-rewrite artifact carries only .ts references.`,
+    );
+  }
+  if (closure.prePublish.length > 0) {
+    throw new Error(
+      `the artifact's portable skills still carry PRE-PUBLISH .ts reference(s) — this artifact was not rewritten by build-plugin-dist (refusing to ship a package that references raw TypeScript it cannot carry):\n  - ${closure.prePublish.join("\n  - ")}`,
+    );
+  }
+  for (const rel of closure.required) {
+    const src = path.join(artifactRoot, rel);
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.statSync(src);
+    } catch {
+      stat = null;
+    }
+    if (!stat || !stat.isFile()) {
+      throw new Error(
+        `the artifact is missing the skill runtime file '${rel}' referenced by the portable skills (looked at ${src}) — refusing to ship a package whose skill bodies point at a file it does not carry`,
+      );
+    }
+    const dest = path.join(outDir, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+  }
+
   // 5. the exclusion set — a name that is both copied and excluded is the exact drift the reasons
   //    exist to prevent (硬规则 3b: "excluded" must not be indistinguishable from "forgotten").
   const excludedAbsent: string[] = [];
@@ -359,7 +564,7 @@ export function buildPackage(opts: {
   if (typeof version !== "string" || version.trim() === "") {
     throw new Error(`${artifactManifestPath}: no "version" — the install closure compares it against codex plugin list`);
   }
-  return { packageDir: outDir, version, skills, excludedAbsent, configPath: config.configPath };
+  return { packageDir: outDir, version, skills, excludedAbsent, runtimeClosure: closure.required, configPath: config.configPath };
 }
 
 /**
@@ -398,6 +603,23 @@ export function verifyPackage(packageDir: string, config: CodexSkillsConfig): st
       const fm = readSkillFrontmatter(path.join(skillsDir, name, "SKILL.md"));
       if (fm.name !== name) failures.push(`${name}/SKILL.md frontmatter name is ${JSON.stringify(fm.name)}, expected ${JSON.stringify(name)}`);
       if (!fm.hasDescription) failures.push(`${name}/SKILL.md has no description: (codex hides such a skill)`);
+    }
+  }
+  if (fs.existsSync(skillsDir)) {
+    // The RUNTIME CLOSURE, re-derived from the package's own copied skill bodies. This is the
+    // half the include-set check cannot see: a package can carry all of its skills and still point
+    // every one of them at a `scripts/dist/*.js` it does not ship.
+    const closure = deriveSkillRuntimeClosure(
+      config.include.map((e) => path.join(skillsDir, e.name)),
+      config.closure,
+    );
+    if (closure.prePublish.length > 0) {
+      failures.push(
+        `the package's skill bodies carry PRE-PUBLISH .ts reference(s) it cannot resolve (the package ships no raw TypeScript): ${closure.prePublish.join(", ")}`,
+      );
+    }
+    for (const rel of missingRuntimeFiles(packageDir, closure)) {
+      failures.push(`skill runtime file '${rel}' is referenced by the package's portable skills but is absent from ${packageDir}`);
     }
   }
   if (manifest.skills !== `./${config.packageRootSkills}/`) {
@@ -858,6 +1080,7 @@ function main(argv: string[]): number {
             `  version: ${result.version}\n` +
             `  skills (${result.skills.length}): ${result.skills.join(" ")}\n` +
             `  excluded (absent): ${result.excludedAbsent.join(" ")}\n` +
+            `  runtime closure (${result.runtimeClosure.length}, derived from the copied skill bodies): ${result.runtimeClosure.join(" ") || "(none — cannot happen: an empty closure aborts the build)"}\n` +
             `  config: ${result.configPath}\n` +
             `  mcp source: ${codexMcpPath}\n`,
         );
@@ -873,7 +1096,7 @@ function main(argv: string[]): number {
       const failures = verifyPackage(args.package as string, config);
       if (asJson) process.stdout.write(JSON.stringify({ packageDir: args.package, configPath, failures }, null, 2) + "\n");
       else if (failures.length === 0) {
-        process.stdout.write(`[codex-plugin-package] verify OK: ${args.package} matches ${configPath} (${config.include.length} skills)\n`);
+        process.stdout.write(`[codex-plugin-package] verify OK: ${args.package} matches ${configPath} (${config.include.length} skills; runtime closure present)\n`);
       }
       if (failures.length > 0) return fail(failures.map((f) => `package-invalid: ${f}`));
       return 0;

@@ -70,6 +70,36 @@
     "routines": "Reads .quay/config.yml loop: routines and dispatches probes through Claude-host scheduling/session tools; not portable."
   },
 
+  "skillRuntimeClosure": {
+    "_comment": [
+      "THE single declaration of the runtime references a portable skill body may carry",
+      "(task gap-portable-skill-runtime-closure). A portable skill's prose names plugin tools by",
+      "path; the publish rewrite turns `${CLAUDE_PLUGIN_ROOT}/scripts/X.ts` into",
+      "`${CLAUDE_PLUGIN_ROOT}/scripts/dist/X.js`, and the DELETES the raw .ts. A host package that",
+      "copies only the skill bodies therefore ships references to files it does not carry.",
+      "",
+      "These three patterns are the ONE text both package boundaries read:",
+      "  · plugin/scripts/codex-plugin-package.ts — build/verify the Codex package (JS RegExp);",
+      "  · plugin/scripts/agy-plugin-install.sh  — stage/verify the agy package (grep -E, via",
+      "    `grep -oEf`-style extraction of the same string);",
+      "  · plugin/scripts/host-parity-check.ts   — the repo-state source-closure arm.",
+      "⛔ They are POSIX ERE with NO backslashes (character classes instead) precisely so one string",
+      "   is readable by both engines; a second hand-written regex in the .sh would be the drift this",
+      "   declaration exists to prevent (硬规则 5b). No hand-maintained bundle-name list is used:",
+      "   the required set is DERIVED from the post-publish skill bodies themselves.",
+      "",
+      "publishedCode  — a bundled runtime entry the package must carry as-is;",
+      "publishedData  — a non-code runtime file (JSON/YAML/native/wasm) a referenced tool reads;",
+      "prePublish     — the source-tree form: it names a raw .ts, so it is NOT a package-carried",
+      "                 file. In a SOURCE package it must resolve against the sibling plugin root;",
+      "                 in an INSTALLED package it is a named failure (the install did not come from",
+      "                 an assembled artifact, so the package cannot resolve its own scripts)."
+    ],
+    "publishedCode": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/dist/[A-Za-z0-9_.-]+[.](js|mjs|cjs)",
+    "publishedData": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.](json|yml|yaml|node|wasm)",
+    "prePublish": "([$][{](CLAUDE_)?PLUGIN_ROOT[}]|plugin)/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.]ts"
+  },
+
   "hosts": {
     "claude": {
       "role": "driver+interactive",
