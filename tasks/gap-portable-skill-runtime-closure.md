@@ -38,7 +38,7 @@ A real published artifact is assembled through both the Codex and agy host packa
 ## Touches
 
 - `tasks/gap-portable-skill-runtime-closure.md`
-- `plugin/scripts/build-plugin-dist.mjs`
+- `packages/quay/scripts/build-plugin-dist.mjs`
 - `plugin/scripts/codex-plugin-package.ts`
 - `plugin/scripts/agy-plugin-install.sh`
 - `plugin/scripts/host-parity-check.ts`
@@ -47,3 +47,4 @@ A real published artifact is assembled through both the Codex and agy host packa
 - `plugin/test/codex-plugin-package.test.mjs`
 - `plugin/test/agy-stage1-adapter.test.mjs`
 - `plugin/test/host-parity-check.test.mjs`
+- `plugin/test/helpers/codex-live-fixture.mjs`
