@@ -44,7 +44,7 @@ A real published artifact is assembled through both the Codex and agy host packa
   - Codex: `codex-plugin-package.ts build --artifact <artifact> --config plugin/hosts.json` → exit 0, `runtime closure (16, derived from the copied skill bodies)`; `verify` → exit 0; removing `scripts/dist/task-schema-check.js` → exit 1 naming it; restoring → exit 0.
   - agy: `agy-plugin-install.sh --dry-run --package <artifact>/agy --hosts plugin/hosts.json` → exit 0, `16 skill runtime reference(s) resolve under <artifact>/agy`; on a copied artifact tree, removing `scripts/dist/ready-pool-check.js` → exit 1 naming the relative path; restoring → exit 0.
 - The derivation is ONE declaration: `plugin/hosts.json` → `skillRuntimeClosure` (backslash-free ERE read by both the TS module and the bash installer). No bundle-name list exists in code, test, or installer.
-- L_D 该轴仍暗,理由:本任务只新增一个同目录 import 边（host-parity-check → codex-plugin-package）与一个数据声明，未取架构分析仪的依赖读数。
+- 该轴仍暗,理由:本任务只新增一个同目录 import 边（host-parity-check → codex-plugin-package）与一个数据声明，未取架构分析仪的依赖读数。
 
 ## Touches
 
