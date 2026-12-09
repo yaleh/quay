@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mi
 title: "architecture-analysis: kernel/ is a pure sink (zero cross-package
   imports; only node:* and yaml) yet carries two responsibilities; this routine
   flagged it 2026-11-01 ('split the tr"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
