@@ -1,7 +1,7 @@
 ---
 id: gap-workspace-driver-deployment-reconciliation
 title: Read-only Quay workspace driver deployment and activity reconciliation
-status: todo
+status: ready
 labels:
   - gap
 parent: null
