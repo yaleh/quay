@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-local-recursive-walkers
 title: "semantic-dedup-scan: Two private recursive readdirSync walkers
   re-implement fs-walk.ts#walkFiles (absolute-collect with no prune;
   relative-prefix with skipDirs) even though walkFil"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

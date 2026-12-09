@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-store-listwithmalformed-four-copies
 title: "semantic-dedup-scan: Four Core stores carry the same readdir ->
   parse-in-try/catch -> {file,error} -> stat mtime -> filter -> id-sort walk,
   plus the identical 'list = listWithMalfo"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
