@@ -59,3 +59,11 @@ A real published artifact is assembled through both the Codex and agy host packa
 - `plugin/test/agy-stage1-adapter.test.mjs`
 - `plugin/test/host-parity-check.test.mjs`
 - `plugin/test/helpers/codex-live-fixture.mjs`
+
+## Blocker
+
+**2026-12-09T13:57:25.865Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (677/677 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：3cf2882b-3051-4e13-a53a-6805cdba3f83
