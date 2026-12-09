@@ -67,6 +67,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { walkFiles } from "./fs-walk.ts";
 import { isDirectEntrySafe } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 
@@ -168,29 +169,6 @@ export interface RuntimeClosure {
 /** Text files inside a skill directory that can carry a reference. */
 const SKILL_TEXT_RE = /\.(md|markdown|txt|sh|bash|js|mjs|cjs|ts|json|ya?ml)$/;
 
-function walkFiles(dir: string, out: string[] = []): string[] {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const e of entries) {
-    const p = path.join(dir, e.name);
-    // statSync follows symlinks: the agy package's skill entries ARE symlinks to the canonical
-    // skill, and the artifact's point at `../../skills/<name>`.
-    let isDir = false;
-    try {
-      isDir = fs.statSync(p).isDirectory();
-    } catch {
-      continue;
-    }
-    if (isDir) walkFiles(p, out);
-    else out.push(p);
-  }
-  return out;
-}
-
 const stripPublishedAnchor = (ref: string) => ref.replace(/^\$\{(?:CLAUDE_)?PLUGIN_ROOT\}\//, "");
 const stripSourceAnchor = (ref: string) => ref.replace(/^(?:\$\{(?:CLAUDE_)?PLUGIN_ROOT\}\/|plugin\/)/, "");
 
@@ -213,7 +191,15 @@ export function deriveSkillRuntimeClosure(skillRoots: string[], patterns: Runtim
       continue;
     }
     skills++;
-    for (const file of walkFiles(root)) {
+    // The traversal is fs-walk.ts#walkFiles (`.quay/routine-findings.jsonl` finding
+    // `local-recursive-walkers`, runId `semantic-dedup-scan-1796827307783`). The two axes that stay
+    // THIS caller's own are the ones fs-walk's header requires to remain explicit per caller:
+    //   • `entryKind: "stat"` — `statSync` follows symlinks: the agy package's skill entries ARE
+    //     symlinks to the canonical skill, and the artifact's point at `../../skills/<name>`.
+    //   • `sort: false` — the original walk was depth-first in readdir order; the closure aggregates
+    //     into sets and sorts at the end, so preserving the traversal order means the extraction
+    //     changes nothing about WHICH entries are visited (硬规则 3b), only where the loop lives.
+    for (const file of walkFiles(root, { absolute: true, entryKind: "stat", sort: false })) {
       if (!SKILL_TEXT_RE.test(file)) continue;
       let text: string;
       try {

@@ -56,6 +56,20 @@
 // gives no channel for, and swallowing the failure would turn "cannot read" into "read, nothing
 // there" (硬规则 3b). Its declaration carries the reason. ⛔ Do not "finish the sweep" by folding it
 // in without adding that channel.
+//
+// The `local-recursive-walkers` round (runId `semantic-dedup-scan-1796827307783`) took the last two
+// private `walkFiles` bodies that were NOT reachable through any named surface above:
+// codex-plugin-package.ts#walkFiles (absolute-collect, `statSync` classification, no prune) and
+// shipped-shell-reachability.ts#walkFiles (relative-prefix, `Dirent` classification, directories-only
+// skip-set) — both also named `walkFiles`, which is what the scan keyed on. Neither needed a new
+// primitive: the existing `absolute` / `entryKind` / `prune` / `sort` options express both. What had
+// to stay the CALLERS' own is recorded at each call site (the module header's two axes plus the
+// traversal ORDER, which both callers can observe: the package closure aggregates order-insensitively
+// but the reachability reading is first-write-wins). The mapping was pinned by a differential control
+// — the two old bodies vs the new option sets over a synthetic tree carrying a file named like a
+// skip-dir, a symlinked directory, a symlinked file and a dangling symlink — byte-identical output
+// INCLUDING order. ⛔ There is no "next walker" left in this family; a future scan finding one is a
+// new caller that skipped this module, not an incomplete sweep.
 
 import fs from "node:fs";
 import path from "node:path";
