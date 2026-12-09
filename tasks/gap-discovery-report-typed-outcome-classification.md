@@ -1,7 +1,7 @@
 ---
 id: gap-discovery-report-typed-outcome-classification
 title: Closed-loop report classifies typed routine outcomes
-status: ready
+status: done
 labels:
   - gap
 parent: null
