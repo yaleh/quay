@@ -277,7 +277,7 @@ function buildAnchorReport(root: string): AnchorReport {
   const pidFile = readTextStrict(p.pidFile);
   const stateReading = readAnchorStateDetailed(root);
   const stateFileReason =
-    stateReading.ok ? null : stateReading.reason === "missing" ? "anchor readback (.quay/anchor.json) is absent" : stateReading.reason === "unreadable" ? "anchor readback (.quay/anchor.json) is unreadable" : "anchor readback (.quay/anchor.json) is malformed";
+    stateReading.ok ? null : stateReading.reason === "missing" ? "the anchor readback is absent" : stateReading.reason === "unreadable" ? "the anchor readback is unreadable" : "the anchor readback is malformed";
 
   const base = { pidFile: p.pidFile, stateFile: p.stateFile };
   const withKinds = stateReading.ok ? stateReading.kinds : null;
@@ -550,7 +550,7 @@ function buildDriverReport(root: string, kind: DriverKind, anchor: AnchorReport,
         : enabled === "not-enabled"
           ? "not present in .quay/anchor-desired.json (and no explicit stop record)"
           : snap.desired === null
-            ? "no readable .quay/anchor-desired.json — whether this kind is enabled cannot be read"
+            ? "no usable .quay/anchor-desired declaration — whether this kind is enabled cannot be determined"
             : "the kind-stop record (.quay/anchor-kind-stops.json) is unreadable";
 
   const active: DriverReport["active"] = anchor.reportedKinds === null ? "not-evaluated" : anchor.reportedKinds.includes(kind) ? "active" : "inactive";
