@@ -116,3 +116,11 @@ extract - converge the 12 module-level plugin wrappers on git-runner.ts and give
 - `plugin/test/worker-driver-resident-s07.test.mjs`
 - `plugin/test/driver-cli.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts.md`
+
+## Blocker
+
+**2026-12-09T15:36:40.898Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: --selfcheck-transport-closure must exit 0:
+- run_id：wk-prod-anchor
+- session_id：e70067c0-4dc1-43f4-8d16-41e32757ff87
