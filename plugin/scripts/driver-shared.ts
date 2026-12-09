@@ -19,7 +19,7 @@
 // 单一真相源（继承 worker-driver.ts SPEC §5 阶段 3 退役清单）：
 //   控制态文件 = <root>/.quay/<kind>-control.json（worker → worker-control.json；promotion →
 //   promotion-control.json）。每个 kind 一个文件（halting worker 不影响 promotion，反之亦然），
-//   ⛔ 但读/写/判停的逻辑只有 kernel/control-state.ts 一份——文件路径是【参数】（rel），不是第二份实现。
+//   ⛔ 但读/写/判停的逻辑只有 domain/control-state.ts 一份——文件路径是【参数】（rel），不是第二份实现。
 //   读失败 fail-closed（读失败/解析失败 ⇒ halted=true，硬规则 3b：读不懂 ≠ 合格）。
 //   `.halt` 文件机制对【驱动】退役 —— 驱动不读 `.halt`（单一真相源 = 控制态）。
 
@@ -39,8 +39,8 @@ import { escapeRegExp } from "./regex-escape.ts";
 // ── 控制态 + 身份闸 + MCP 控制面：kernel 侧实现，本文件原样转出 ─────────────────────────────────
 // `export *`（不是逐条列举）是刻意的：逐条列举会在 kernel 新增导出时静默漏掉一个，而调用方拿到的
 // 将是 `undefined` 而不是编译错误——一个「看起来还在」的缺失（硬规则 3b 的同族形态）。
-export * from "../../packages/quay/src/kernel/control-state.ts";
-export * from "../../packages/quay/src/kernel/control-plane-http.ts";
+export * from "../../packages/quay/src/domain/control-state.ts";
+export * from "../../packages/quay/src/domain/control-plane-http.ts";
 
 // ── 资源门（AC150-1）：起 LLM worker / fix worker 前经同一个资源门判定 ──────────────────────────────
 

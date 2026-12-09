@@ -53,7 +53,7 @@
 //
 // Usage:
 //   node --experimental-strip-types plugin/scripts/ls-mutation-reading.ts \
-//     --target packages/quay/src/kernel/task-transition.ts \
+//     --target packages/quay/src/domain/task-transition.ts \
 //     --functions decideTransition,edgeKindFor,patchStatusField \
 //     --test packages/quay/test/task-transition.test.mjs [--root <dir>] [--json]
 //     [--operators a,b] [--timeout-ms N] [--carrier <path>] [--keep-sandbox]

@@ -1,29 +1,31 @@
-// task-transition.ts — the KERNEL single source of the task-status TRANSITION model:
+// task-transition.ts — the DOMAIN single source of the task-status TRANSITION model:
 //   · `LIFECYCLE_EDGES` (+ its types) — the declared 5×5 lifecycle edge table;
 //   · `decideTransition` — the three-state transition decision over that table;
 //   · `patchStatusField` — the byte-preserving `status:` field patch;
 //   · NOT HERE ANY MORE: the status-event substrate (record schema, carrier, append/read, the writer
 //     registry, `gitBlobSha`) and the generic exclusive-create lock. They are `./task-status-events.ts`
-//     and `./file-lock.ts`, re-exported at the bottom of this file so every existing import
+//     and `../kernel/file-lock.ts`, re-exported at the bottom of this file so every existing import
 //     specifier still resolves and no caller changes.
 //
-// ── WHY THE KERNEL (the reachability argument, both layers) ─────────────────────────────────────
+// ── WHY THE DOMAIN LAYER (the reachability argument, both layers) ────────────────────────────────
 // These pieces used to live in TWO layers that cannot share code:
 //   · `LIFECYCLE_EDGES` in `packages/quay/src/gate/lifecycle.ts` (the product / CLI judge);
 //   · `patchStatusField` in `plugin/scripts/task-ops.ts` (the methodology / driver layer).
 // The promotion path is exactly where the two meet: the driver layer DECIDES a flip and writes it,
-// the product layer DECLARES which flips are legal. A second judgement written in the kernel would
-// be a THIRD implementation (the task's own WHY — GOAL-030's "single owner for status writes").
+// the product layer DECLARES which flips are legal. A second judgement written in the domain layer
+// would be a THIRD implementation (the task's own WHY — GOAL-030's "single owner for status writes").
 //
-// `kernel/` is the ONE placement both layers reach without a `packages/**` → `plugin/**` reverse
-// edge (`plugin/scripts/import-graph-check.ts` ratchets that count at 0) — the same argument that
-// moved `regex-escape.ts` and `shape-sections.ts` here. Each existing home keeps a THIN re-export
-// (`gate/lifecycle.ts`, `plugin/scripts/task-ops.ts`) so every existing import specifier still
-// resolves and NO caller changes.
+// `domain/` is the placement both layers reach without a `packages/**` → `plugin/**` reverse edge
+// (`plugin/scripts/import-graph-check.ts` ratchets that count at 0) — the same argument that once
+// placed it in `kernel/`, whose remaining content is now primitives only (2026-12-09, task
+// gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix). Each existing home
+// keeps a THIN re-export (`gate/lifecycle.ts`, `plugin/scripts/task-ops.ts`) so every existing import
+// specifier still resolves and NO caller changes.
 //
-// A kernel file may import nothing outside `kernel/` except bare specifiers (`node:*`, npm). This
-// one imports nothing at all — an edge table and its decision are pure data and pure functions; the
-// two modules it re-exports below carry the `node:*` imports. Enforced by
+// A domain file may import nothing outside `domain/` and `kernel/` except bare specifiers (`node:*`,
+// npm). This one imports nothing at all — an edge table and its decision are pure data and pure
+// functions; the two modules it re-exports below carry the `node:*` imports. Enforced by
+// `packages/quay/test/domain-layer.test.mjs`; the `kernel/` half is additionally enforced by
 // `plugin/scripts/import-graph-check.ts` (`kernelViolations` must stay empty).
 //
 // ⛔ DECLARATION + PURE PRIMITIVES ONLY — this module changes NO writer's behaviour. The existing
@@ -79,8 +81,8 @@
 
 // ── the status vocabulary ───────────────────────────────────────────────────────────────────────
 //
-// Declared HERE, as string literals, because the kernel leaf may not import `abi.ts` (a kernel file
-// imports kernel files + bare specifiers only). `task-transition.test.mjs` asserts this set is EQUAL
+// Declared HERE, as string literals, because the domain leaf may not import `abi.ts` (a domain file
+// imports domain/kernel files + bare specifiers only). `task-transition.test.mjs` asserts this set is EQUAL
 // to `abi.ts`'s `TASK_STATUSES`, so the two declarations can never drift apart silently (hard rule
 // 5b: a second copy of a vocabulary is a defect even when it happens to agree today).
 
@@ -227,7 +229,7 @@ export function patchStatusField(
 //    concerns, 2026-10-29) ────────────────────────────────────────────────────────────────────────
 //
 // The status-event substrate and the generic lock moved to `./task-status-events.ts` and
-// `./file-lock.ts`. These two barrels keep `from ".../kernel/task-transition.ts"` working for every
+// `./file-lock.ts`. These two barrels keep `from ".../domain/task-transition.ts"` working for every
 // existing importer — `packages/quay-native/src/store.ts`, `cli/task-log.ts`, `cli/help.ts`,
 // `plugin/scripts/{driver-filters,worker-fan-in,ready-pool-check,task-status-events-reconcile}.ts`
 // and the tests — so the split changes ZERO call sites.
@@ -236,5 +238,5 @@ export function patchStatusField(
 // through this module without a second edit here, so the re-export cannot drift out of sync with
 // what it forwards. ⛔ New code should import from the module that DEFINES the symbol; this file is
 // the compatibility surface, not the owner.
-export * from "./file-lock.ts";
+export * from "../kernel/file-lock.ts";
 export * from "./task-status-events.ts";

@@ -208,7 +208,7 @@ export { ensureDeliveryCriticalLabel } from "./task-ops.ts";
 // of this file is exactly what GOAL-030's AC-336 criterion measures
 // (`grep -cE 'patchStatusField\(' plugin/scripts/ready-pool-check.ts` must be 0) — a future edit that
 // reintroduces a bare, decision-free write turns that criterion red instead of passing silently.
-import { decideTransition, patchStatusField as applyKernelStatusPatch, appendTaskStatusEvent, gitBlobSha } from "../../packages/quay/src/kernel/task-transition.ts";
+import { decideTransition, patchStatusField as applyKernelStatusPatch, appendTaskStatusEvent, gitBlobSha } from "../../packages/quay/src/domain/task-transition.ts";
 // AC152：依赖判定的核复用 driver-filters.ts（depsSatisfied 谓词同一份实现，⛔ 不各写一遍
 // 「逐个查 status !== done」的循环）。gap-superseded-dependency-blocks-dispatch-forever：复用点从
 // 布尔投影 allDepsDone 上移到【三值】judgeDeps —— 本文件必须能区分「依赖全 done」与「依赖已退役」，
@@ -325,7 +325,7 @@ import { checkTaskOneEntryOnePath, readOneEntryBaseline } from "./touches-one-en
 import {
   TOUCHES_JUDGEMENT_CODE_OVERBROAD,
   TOUCHES_JUDGEMENT_CODE_MULTI_PATH,
-} from "../../packages/quay/src/kernel/touches-annotation.ts";
+} from "../../packages/quay/src/domain/touches-annotation.ts";
 // The ONE Touches bullet parser — the overbroad guard reads the SAME entries `task-schema-check`
 // reads (no `**`-append shaping here: the judgement must agree with the checker that already
 // emits this code, not with the different `dir/` → `dir/**` reading the overlap expander uses).

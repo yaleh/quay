@@ -22,9 +22,9 @@ import { runGoalStoreCli } from "../core/goal-store.ts";
 // owner / action word-lists would be a second source that drifts (hard rule 5b).
 import { GAP_STATES, BLOCKED_GAP_STATES, GOAL_NEXT_OWNERS, GOAL_NEXT_ACTION_KINDS, dispatchReadingOf, withDispatchReading } from "../core/goal-analysis.ts";
 // The worker control plane's ONE read implementation (AC-948). ⛔ Not a re-read of the JSON here: the
-// halt judgement belongs to `kernel/control-state.ts` (fail-closed on read/parse failure), and a
+// halt judgement belongs to `domain/control-state.ts` (fail-closed on read/parse failure), and a
 // second implementation would let `goal next` and the drivers disagree about "is dispatch halted".
-import { readControlState, CONTROL_STATE_REL } from "../kernel/control-state.ts";
+import { readControlState, CONTROL_STATE_REL } from "../domain/control-state.ts";
 // The bounded round-log tail reader. ⛔ ONE implementation (hard rule 5b): the goal-driver reads the
 // same file to build the projection's `history` input, so a second copy here would let the two
 // disagree about half-lines / caps while both "look right".
