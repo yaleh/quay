@@ -21,7 +21,7 @@ import { ALL_SERVICE_NAMES, KINDS, LIVE_STATE_PHASES, LIVE_STATE_STALE_MS, VERBS
 // re-typed — same rule as VERBS/KINDS above (⛔ this file must never become a second definition point
 // for a vocabulary). The kernel module is a LEAF (node builtins only), so importing it costs the
 // per-spawn floor nothing the way cli/shared.ts's provider machinery would.
-import { TASK_STATUS_EVENT_ACTOR_KINDS } from "../kernel/task-transition.ts";
+import { TASK_STATUS_EVENT_ACTOR_KINDS } from "../domain/task-transition.ts";
 // The web binding's ONE fallback (a leaf module, zero closure deps). Interpolated rather than
 // re-typed: the help text is a DERIVED surface, so the default it prints is the same value the
 // resolver uses — the two cannot drift (gap-serve-binding-defaults-three-copies-to-one-definition-point AC8).
@@ -30,7 +30,7 @@ import { SERVE_BINDING_FALLBACK } from "../serve/view/serve-binding.ts";
 // below is RENDERED from these tables — ⛔ never re-typed here (a hand-written second copy of a
 // vocabulary is the drift shape this file's own header forbids for VERBS/KINDS/ACTOR_KINDS). The
 // kernel leaf has zero imports, so this costs the per-spawn floor nothing.
-import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_JUDGEMENT_CODES } from "../kernel/touches-annotation.ts";
+import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_JUDGEMENT_CODES } from "../domain/touches-annotation.ts";
 
 // ── the product-layer single naming point for the shipped init upgrade entry ─────────────────────
 // (gap-quay-init-sh-no-single-naming-point; same shape as `RESOURCE_GATE_REL` + `scriptBasename` in
@@ -69,7 +69,7 @@ export const INIT_BRANCH_MODEL_ONLY_PROSE =
   `  gates: / loop: / routines: survive.`;
 
 /** The `Touches grammar` section of `quay task create --help`, DERIVED from the kernel's rule
- *  tables (`packages/quay/src/kernel/touches-annotation.ts`) — one line per code, `code [problem|
+ *  tables (`packages/quay/src/domain/touches-annotation.ts`) — one line per code, `code [problem|
  *  reading|judgement]  rule <id> — <meaning>`. `diagnoseTouches` (plugin/scripts/touches-parser.ts)
  *  emits exactly the problem/reading codes, so an agent that sees a code in a diagnostic can look it
  *  up here, and a code added to a table appears here without anyone editing this file (⛔ the list is

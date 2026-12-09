@@ -13,7 +13,7 @@ children: []
 extra: {}
 ---
 ## Finding
-Besides the canonical git-runner.ts:51, 14 local 'git' wrappers re-implement the same spawnSync git invocation with per-file folds (127/1/-1/throw, quotepath on/off) and error conventions, so the documented shared runner covers only release-*/test-* callers.
+Besides the canonical git-runner.ts:51, 14 local 'git' wrappers re-implement the same spawnSync git invocation with per-file folds (127/1/-1/throw, quotepath o
 
 载体记录（逐字来源）：`.quay/routine-findings.jsonl` · routine `semantic-dedup-scan` · probe `semantic-dedup-scan` · runId `semantic-dedup-scan-1796827307783` · ts `2026-12-09T14:41:47.783Z`。
 
@@ -78,6 +78,15 @@ Besides the canonical git-runner.ts:51, 14 local 'git' wrappers re-implement the
 **为什么不是「已有机制在管」**：改前没有任何机制阻止第 15 份壳出现（共享 runner 存在 ≠ 被使用）；
 改后阻止它的是 `plugin/test/git-runner.test.mjs` 的位置化守卫——它**能被取下**（新增一处自起 git 即红）。
 
+**落地补充（2026-12-10，全量 suite 红 → 修复）**：`gate-script-base.ts` 从共享 runner 取 git 之后，
+它多了一条**已随行（shipped）**依赖边，于是 `develop-deliver-tgz.sh --selfcheck-transport-closure` 判红
+（`IMPORT-UNSHIPPED: gate-script-base.ts imports ./git-runner.ts`）。修复两点，均在机制层：
+① 把 `plugin/scripts/git-runner.ts` 加入 `transport_flat_files()`（它只 import `node:child_process`，flat 自足）；
+② `transport_imports_of` 的识别从「仅双引号」改为「两种引号都认」，并把 sort 钉成 `LC_ALL=C`
+—— 否则单引号 import 的文件在该扫描器里是**空 import 面**（`pipefail` 下甚至让整个 selfcheck 静默中止），
+且 import-face 的**顺序**会随调用者的 LANG 变化（en_US.UTF-8 排序忽略标点）。逐字读数：
+`--selfcheck-transport-closure` → `PASS`（real set 10 flat / 0 violations）；`develop-deliver-tgz-evidence-transport.test.mjs` 22/22。
+
 ## Requested action
 extract - converge the 12 module-level plugin wrappers on git-runner.ts and give Core its own leaf accessor
 
@@ -107,6 +116,7 @@ extract - converge the 12 module-level plugin wrappers on git-runner.ts and give
 - `plugin/scripts/integration-batch-merge.ts`
 - `plugin/scripts/phase-declare.ts`
 - `plugin/scripts/test-group-downgrade-check.ts`
+- `plugin/scripts/develop-deliver-tgz.sh`
 - `packages/quay/src/core/git-runner.ts`
 - `packages/quay/src/core/branch-model.ts`
 - `packages/quay/src/fan-in/ff-merge.ts`
@@ -115,4 +125,13 @@ extract - converge the 12 module-level plugin wrappers on git-runner.ts and give
 - `plugin/test/git-runner.test.mjs`
 - `plugin/test/worker-driver-resident-s07.test.mjs`
 - `plugin/test/driver-cli.test.mjs`
+- `plugin/test/develop-deliver-tgz-evidence-transport.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts.md`
+
+## Blocker
+
+**2026-12-09T15:36:40.898Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: --selfcheck-transport-closure must exit 0:
+- run_id：wk-prod-anchor
+- session_id：e70067c0-4dc1-43f4-8d16-41e32757ff87

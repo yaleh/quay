@@ -3,7 +3,7 @@
 //
 // Extracted from gate/factories/ to reduce fanOut (DIR-087).
 
-export type { GateConfig, RunnerOptions } from "../../kernel/gate-run-options.ts";
+export type { GateConfig, RunnerOptions } from "../../domain/gate-run-options.ts";
 
 export type {
   It0Entry,
@@ -14,7 +14,7 @@ export type {
   GatesConfig,
 } from "./types.ts";
 
-export { shQuote, resolveRunnerOptions } from "../../kernel/gate-run-options.ts";
+export { shQuote, resolveRunnerOptions } from "../../domain/gate-run-options.ts";
 
 export {
   discoverWorkspaceRoot,

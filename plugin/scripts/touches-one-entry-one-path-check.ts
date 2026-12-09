@@ -49,7 +49,7 @@ import { readRatchetBaseline } from "./ratchet-baseline.ts";
 // point these codes are written down in — rendered by `quay task create --help`). Imported rather
 // than re-typed here so the emitted code and the documented code cannot drift
 // (task gap-touches-judgement-codes-author-surface).
-import { TOUCHES_JUDGEMENT_CODE_MULTI_PATH } from "../../packages/quay/src/kernel/touches-annotation.ts";
+import { TOUCHES_JUDGEMENT_CODE_MULTI_PATH } from "../../packages/quay/src/domain/touches-annotation.ts";
 
 /** Repo-root-relative path of the shrink-only grandfather baseline (bare-dir-touches precedent). */
 export const ONE_ENTRY_BASELINE_REL = "docs/analysis/touches-one-entry-one-path-baseline.md";

@@ -593,7 +593,7 @@ import { parseTouchEntries } from "./touches-parser.ts";
 // `quay task create --help`) — this validator emits it by reference instead of re-typing the
 // literal, so the code a task file fails on and the code the help documents cannot drift
 // (task gap-touches-judgement-codes-author-surface).
-import { TOUCHES_JUDGEMENT_CODE_OVERBROAD } from "../../packages/quay/src/kernel/touches-annotation.ts";
+import { TOUCHES_JUDGEMENT_CODE_OVERBROAD } from "../../packages/quay/src/domain/touches-annotation.ts";
 
 // TYPE_EXEC_RE matches a `type: execution` line in the charter body (same regex as
 // concurrent-batch-scheduler.ts's parseCandidate, for determinism).

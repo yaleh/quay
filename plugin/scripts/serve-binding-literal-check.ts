@@ -44,7 +44,7 @@ import { isDirectEntrySafe, runReportCli } from "./gate-script-base.ts";
 // checker's own.
 import { listFilesInRoots } from "./fs-walk.ts";
 import { SERVE_BINDING_FALLBACK } from "../../packages/quay/src/serve/view/serve-binding.ts";
-import { CONTROL_PLANE_DEFAULT_HOST } from "../../packages/quay/src/kernel/control-plane-http.ts";
+import { CONTROL_PLANE_DEFAULT_HOST } from "../../packages/quay/src/domain/control-plane-http.ts";
 
 /** The scan roots — the AC's own two arguments. */
 export const SCAN_ROOTS = ["packages/quay/src", "plugin/scripts"];
@@ -70,7 +70,7 @@ export const ADVISORY_ALLOWLIST: ReadonlyArray<{ rel: string; reason: string }> 
     reason: "normalises a wildcard bind host to a PROBEABLE address (the port-probe helper); it compares/derives, it does not define a bind default",
   },
   {
-    rel: "packages/quay/src/kernel/control-plane-http.ts",
+    rel: "packages/quay/src/domain/control-plane-http.ts",
     reason: "CONTROL_PLANE_DEFAULT_HOST — the control plane's own loopback default, a DIFFERENT quantity from the web binding (loopback by design; exported so serve.ts can publish the same value)",
   },
   {

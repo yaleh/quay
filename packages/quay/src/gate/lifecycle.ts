@@ -15,7 +15,7 @@
 // compare-and-swap (store.js ConflictError, QN-015) rather than last-writer-wins.
 //
 // `TRANSITIONS` below is the promote/retreat adjacency these verbs walk — DERIVED from
-// `LIFECYCLE_EDGES`, the full declared 5×5 edge table in `../kernel/task-transition.ts`. One
+// `LIFECYCLE_EDGES`, the full declared 5×5 edge table in `../domain/task-transition.ts`. One
 // source of truth: a declared `current` promote edge IS the forward step, a declared `current`
 // retreat edge IS the back step (gap-transitions-table-not-derived-from-lifecycle-edges).
 
@@ -28,7 +28,7 @@ import { TASK_STATUS, TASK_STATUSES, type Task, type TaskStatus } from "../core/
 // The DECLARED lifecycle edge table and its types now live in the kernel (see the pointer further
 // down, where the table used to sit); imported here for `lifecycleEdge()`'s lookup and re-exported
 // so every existing `from "../gate/lifecycle.ts"` specifier keeps resolving.
-import { LIFECYCLE_EDGES, type LifecycleEdge, type LifecycleEdgeKind, type LifecycleActor } from "../kernel/task-transition.ts";
+import { LIFECYCLE_EDGES, type LifecycleEdge, type LifecycleEdgeKind, type LifecycleActor } from "../domain/task-transition.ts";
 
 interface ProviderClient {
   taskGet: (id: string) => Promise<Task | null>;
@@ -137,7 +137,7 @@ export function assertTransition(status: string, dir: "forward" | "back"): void 
 //    (gap-transitions-table-lacks-needs-human-and-superseded-edges) ──────────────────────────────
 //
 // `LIFECYCLE_EDGES` and its types (`LifecycleEdge` / `LifecycleEdgeKind` / `LifecycleActor`) are
-// defined ONCE in `../kernel/task-transition.ts` and re-exported here so every existing
+// defined ONCE in `../domain/task-transition.ts` and re-exported here so every existing
 // `from "../gate/lifecycle.ts"` specifier keeps resolving. WHY THE KERNEL: the promotion path is
 // exactly where the product judge (this module) and the driver layer (`plugin/scripts/task-ops.ts`,
 // which owns `patchStatusField`) meet, and `kernel/` is the only placement both reach without a

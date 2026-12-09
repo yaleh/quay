@@ -1,4 +1,4 @@
-// touches-annotation.ts — the ONE Touches entry normalizer, a kernel leaf:
+// touches-annotation.ts — the ONE Touches entry normalizer, a domain leaf:
 //   · `stripTrailingFullWidthAnnotation` — the trailing full-width `（…）` half;
 //   · `stripTouchAnnotation` — the COMPLETE entry strip (leading-path cut + both trailing
 //     annotation spellings repeated to a fixed point), used by BOTH the plugin parser and Core;
@@ -16,9 +16,11 @@
 // bundler (`packages/quay/scripts/build-plugin-dist.mjs`'s `coreSrcAliasPlugin`) re-points every
 // `packages/quay/src/**` specifier onto the real Core source tree and INLINES it, so the mechanism
 // layer CAN statically import this file (precedent: `plugin/scripts/ready-pool-check.ts` importing
-// `kernel/task-shape-artifacts.ts`). `kernel/` is the one location both layers reach without a
-// `packages/**` → `plugin/**` reverse edge; a kernel file may import nothing outside `kernel/`
-// except bare specifiers, so this leaf cannot create a cycle.
+// `kernel/task-shape-artifacts.ts`). `domain/` (the sibling of `kernel/`; this leaf lived in
+// `kernel/` until the 2026-12-09 split, task gap-routine-architecture-analysis-god-package-kernel-
+// domain-vs-primitives-mix) is a shared leaf both layers reach without a
+// `packages/**` → `plugin/**` reverse edge; a domain file may import nothing outside `domain/` and
+// `kernel/` except bare specifiers, so this leaf cannot create a cycle.
 //
 // NESTED-PAREN handling (gap-touches-parser-strip-annotation-nested-parens — 2 real occurrences:
 // a23 `（…`（新增…）`…）` + provisioning `（新：…（config/gates/运行时载体）…）`, each of which the old
@@ -57,7 +59,7 @@ export function stripTrailingFullWidthAnnotation(s: string): string {
 // `packages/quay/src/observation.ts`. They differed only by a `String(entry)` type-safety wrapper,
 // and both ALREADY imported `stripTrailingFullWidthAnnotation` from THIS file, so nothing structural
 // prevented the composite from living here. The fix is the same one gap-three-pure-judges-kernel-
-// single-def applied to the full-width half: move the whole algorithm into the kernel leaf and let
+// single-def applied to the full-width half: move the whole algorithm into the shared leaf and let
 // both callers delegate. `String()` is applied once, inside, so the wrapper difference disappears.
 //
 // ORDER-INDEPENDENCE (gap-touches-parser-annotation-strip-single-shot-order-dependent): the two
@@ -161,7 +163,7 @@ export function parseTouchBulletPaths(touchesSection: string): string[] {
 // only learn them by reading this file or by hitting a downstream rejection, and a rejection could
 // not say WHICH rule fired (annotation-strip vs. section-selection vs. label-recognition). The
 // tables (PROBLEM, READING, and — appended below — JUDGEMENT) are the naming point: PURE DATA, no
-// imports, no logic (this file is a kernel leaf).
+// imports, no logic (this file is a leaf).
 //
 // ⛔ These tables are the ONE place the codes are written down. The `task create --help` grammar
 // section RENDERS them (`packages/quay/src/cli/help.ts`) and never re-types the list; the reader

@@ -11,7 +11,12 @@
 //   读失败 fail-closed（读失败/解析失败 ⇒ halted=true，硬规则 3b：读不懂 ≠ 合格）。
 //   `.halt` 文件机制对【驱动】退役 —— 驱动不读 `.halt`（单一真相源 = 本控制态）。
 //
-// ── WHY THESE MOVE TO `kernel/` AND `serveControlPlane` GOES WITH THEM ───────────────────────────
+// ── WHY THESE MOVED DOWN (kernel/, then the sibling domain/ package) AND WHY `serveControlPlane`
+//    GOES WITH THEM ────────────────────────────────────────────────────────────────────────────────
+// (2026-12-09: moved `kernel/` → `domain/` by task gap-routine-architecture-analysis-god-package-
+// kernel-domain-vs-primitives-mix, which left `kernel/` primitives-only. The decision record below
+// is unchanged by that second move — `domain/` is still below both layers, still imports only
+// `domain/`, `kernel/` and node builtins, and still creates no `packages → plugin` reverse edge.)
 // DECISION (§8-①b of SPEC-architecture-consolidation-ts-and-shell-2026-09-19, the SPEC's ONE
 // unsettled fork — recorded here and in the commit message because it was left to the implementer
 // on purpose). Options were "inject `serveControlPlane` into serve.ts" vs "move it down". Chosen:
@@ -30,7 +35,7 @@
 //       against trading "an edge the import graph can read" for "an edge that does not resolve in
 //       the consumer".
 //   (3) "DRAGGING DRIVER SEMANTICS INTO L0" IS FALSIFIED BY THE CLOSURE, MEASURED. `serveControlPlane`'s
-//       transitive closure is {this file, ./control-plane-http.ts, ./write-json-atomic.ts} +
+//       transitive closure is {this file, ./control-plane-http.ts, ../kernel/write-json-atomic.ts} +
 //       `node:fs` / `node:path` / `node:http` / `node:crypto`. It does NOT reach the driver runtime:
 //       `resourceGateCheck`, `resolveResourceGateScript`, `spawnSync` and `fileURLToPath` all stay
 //       behind in driver-shared.ts, untouched. What moves is the control-STATE + identity-gate +
@@ -40,14 +45,15 @@
 // module, so `driver-runtime.ts`, `worker-driver.ts`, `promotion-driver.ts` and the test harnesses
 // are unchanged. That is a FORWARD edge (`plugin/` → `packages/`), the sanctioned direction.
 //
-// Kernel boundary: nothing outside `kernel/` except bare specifiers (node:*). Checked by
-// `plugin/scripts/import-graph-check.ts` (the conditional fourth rule: `kernelChecked`).
+// Domain boundary: nothing outside `domain/` and `kernel/` except bare specifiers (node:*). Checked
+// by `packages/quay/test/domain-layer.test.mjs` (and, for the `kernel/` half, by
+// `plugin/scripts/import-graph-check.ts`'s conditional fourth rule: `kernelChecked`).
 
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { realpathOrResolve } from "./fs-path.ts";
-import { writeJsonAtomic } from "./write-json-atomic.ts";
+import { realpathOrResolve } from "../kernel/fs-path.ts";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 
 // ── 常量 ───────────────────────────────────────────────────────────────────────────────────────────
 

@@ -1,6 +1,6 @@
 // @test-group product
 // task-transition.test.mjs — the KERNEL task-status transition primitives
-// (packages/quay/src/kernel/task-transition.ts, GOAL-030 ①; contract v1 by
+// (packages/quay/src/domain/task-transition.ts, GOAL-030 ①; contract v1 by
 // tasks/gap-task-status-events-contract-v1-all-driver-writers).
 //
 // What this file pins, in order of what can regress silently:
@@ -52,14 +52,14 @@ import {
   taskStatusEventsPath,
   taskStatusEventsEpochPath,
   taskStatusEventsLockPath,
-} from "../src/kernel/task-transition.ts";
+} from "../src/domain/task-transition.ts";
 
 /** The realpath of the module that DEFINES `appendTaskStatusEvent` — what it reports as
  *  `producer.writerModule`. ⛔ Since the seam split (task
  *  gap-routine-architecture-analysis-god-module-task-transition-mixed-concerns) the writer lives in
- *  `kernel/task-status-events.ts`; this file still imports it through `task-transition.ts`'s barrel,
+ *  `domain/task-status-events.ts`; this file still imports it through `task-transition.ts`'s barrel,
  *  and the assertion below stays exact so a barrel that starts fabricating the path is caught. */
-const KERNEL_FILE = fs.realpathSync(fileURLToPath(new URL("../src/kernel/task-status-events.ts", import.meta.url)));
+const KERNEL_FILE = fs.realpathSync(fileURLToPath(new URL("../src/domain/task-status-events.ts", import.meta.url)));
 /** That module's URL — what the child-process fixture imports (⛔ never a copied file). */
 const KERNEL_URL = pathToFileURL(KERNEL_FILE).href;
 
@@ -448,12 +448,17 @@ test("gitBlobSha: the pure-computed blob hash equals what git itself reports for
 // modules stay where the writers look for them. It reads CODE ONLY (stripComments), so a prose
 // mention of a moved symbol cannot satisfy it (hard rule 2 — judge by position, not by keyword).
 
-test("5. seam: task-transition stays the decision table; the substrate lives in its own kernel modules", () => {
+test("5. seam: task-transition stays the decision table; the substrate lives in its own domain modules", () => {
+  // 2026-12-09 (task gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix):
+  // the transition/substrate modules moved `kernel/` → the sibling `domain/` package; the generic
+  // lock primitive deliberately stayed in `kernel/`. This ratchet follows both directories, so a
+  // silently re-merged split still turns it red.
+  const domainDir = fileURLToPath(new URL("../src/domain/", import.meta.url));
   const kernelDir = fileURLToPath(new URL("../src/kernel/", import.meta.url));
-  const read = (f) => stripComments(fs.readFileSync(path.join(kernelDir, f), "utf8"));
+  const read = (f) => stripComments(fs.readFileSync(path.join(domainDir, f), "utf8"));
   const decision = read("task-transition.ts");
   const substrate = read("task-status-events.ts");
-  const lock = read("file-lock.ts");
+  const lock = stripComments(fs.readFileSync(path.join(kernelDir, "file-lock.ts"), "utf8"));
 
   // The decision table is still here …
   assert.match(decision, /export const LIFECYCLE_EDGES/);

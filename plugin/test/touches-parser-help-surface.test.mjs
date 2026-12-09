@@ -26,7 +26,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_JUDGEMENT_CODES } from "../../packages/quay/src/kernel/touches-annotation.ts";
+import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_JUDGEMENT_CODES } from "../../packages/quay/src/domain/touches-annotation.ts";
 // The promotion face (AC2). The fixture helpers are the ready-pool shards' ONE shared harness —
 // ⛔ no fixture is re-declared here.
 import { analyzeTasks, applyPromotions, execFileSync, fourArtifactBody, fs, gapTask, makeWorkspace, os, parseTask, writeTask } from "./helpers/ready-pool-check-harness.mjs";
