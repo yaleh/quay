@@ -615,3 +615,444 @@ test("provider-abi-conformance: goal ABI — native goal_list non-empty via goal
     await githubClient.close();
   }
 });
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// OFFLINE WRITE DIFFERENTIAL (gap-provider-abi-offline-write-conformance)
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// The suite above is LIVE-GitHub-gated, so by default the GitHub Provider's WRITE behavior had no
+// always-on behavioral coverage that compares it with Native: its offline tests exercise single pure
+// functions or one write path each. This block runs the SAME write operations through BOTH Providers'
+// real MCP servers, hermetically:
+//   * Native — a throwaway tasks dir (QUAY_NATIVE_TASKS_DIR), fixtures created through task_write.
+//   * GitHub — a stateful fake `gh` executable on PATH (a REAL subprocess, the same code path
+//              production uses; no network, no live issue mutated) seeded with disposable fixture
+//              issues, plus an invocation log so "did this write actually mutate anything?" is a
+//              reading, not an inference.
+// Every assertion reads resulting STATE back (and, for GitHub, the recorded `gh` invocations). No
+// assertion scans test or source text: a scanner cannot prove behavior.
+//
+// OBSERVED MISMATCHES this differential suite found, and the behavior fixes they justify:
+//   1. invalid status — Native refused it (`invalid status ...`, no write). GitHub used to ACCEPT it:
+//      computeStatusWrite's generic branch DELETED the existing `status:*` label and added
+//      `status:bogus`, a real mutation of an existing task. Fixed in github-client.ts
+//      (computeStatusWrite validates the ABI's closed vocabulary before any `gh` call is made).
+//   2. unsupported field — GitHub refused it (`unsupported field(s) [...]`). Native silently STRIPPED
+//      the key in the MCP SDK's zod layer and answered SUCCESS while writing nothing (硬规则 3b's
+//      "cannot interpret" masquerading as "passed"). Fixed in quay-native/src/mcp-server.ts with the
+//      same zod-object + catchall technique PR-ABI-001 already applied on the GitHub side.
+//
+// DOCUMENTED ABI EXCEPTIONS (asserted explicitly, not hidden):
+//   * GitHub stores parent/children as checkbox lines in issue BODY text; Native stores them in task
+//     FRONTMATTER. A write that replaces `body` therefore rewrites GitHub's child set as a side
+//     effect, while Native's body write leaves frontmatter relations untouched. The body-replacement
+//     cases below run on a PRIMITIVE fixture (no relations) so this storage difference cannot
+//     masquerade as a contract divergence; relation cases use the compound fixture and compare only
+//     relation fields.
+//   * GitHub's view-model `labels` excludes `status:*`/`lane:*` (carried by `status`/`extra.lane`
+//     instead); Native's `labels` is the whole frontmatter array. Fixtures here use only plain
+//     labels, so the normalized comparison is apples-to-apples.
+
+/** A stateful fake `gh` (a real executable spawned over PATH) understanding exactly the invocation
+ * shapes github-client.ts issues: paged list, single GET, create POST, PATCH (state/title/body),
+ * label add/remove. State lives in a JSON file because each invocation is a fresh process. Every
+ * invocation is appended to a log so mutation (PATCH/POST/DELETE) is directly observable. */
+function makeStatefulFakeGh({ issues, nextNumber = 900 }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-abi-conf-gh-"));
+  const stateFile = path.join(dir, "fake-gh-state.json");
+  const logFile = path.join(dir, "fake-gh-log.jsonl");
+  fs.writeFileSync(stateFile, JSON.stringify({ nextNumber, issues }));
+  const script = path.join(dir, "gh");
+  fs.writeFileSync(
+    script,
+    String.raw`#!/usr/bin/env node
+const fs = require("fs");
+const stateFile = ${JSON.stringify(stateFile)};
+const logFile = ${JSON.stringify(logFile)};
+const args = process.argv.slice(2);
+fs.appendFileSync(logFile, JSON.stringify(args) + "\n");
+const load = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
+const save = (s) => fs.writeFileSync(stateFile, JSON.stringify(s));
+function fields(a) {
+  const f = {}; const labels = [];
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === "-f") {
+      const kv = a[i + 1] || "";
+      const eq = kv.indexOf("=");
+      const k = kv.slice(0, eq); const v = kv.slice(eq + 1);
+      if (k === "labels[]") labels.push(v); else f[k] = v;
+      i++;
+    }
+  }
+  if (labels.length > 0) f.labels = labels;
+  return f;
+}
+if (args[0] !== "api") { process.stderr.write("fake-gh: only the api subcommand is supported\n"); process.exit(1); }
+const url = args[1];
+const method = args.includes("-X") ? args[args.indexOf("-X") + 1] : "GET";
+// Collection: POST = create, otherwise the paged list (one page is enough for a fixture).
+if (/\/issues$/.test(url)) {
+  if (method === "POST") {
+    const f = fields(args); const s = load(); const n = s.nextNumber;
+    const issue = {
+      number: n, title: f.title, body: f.body === undefined ? null : f.body, state: "open",
+      labels: (f.labels || []).map((name) => ({ name })),
+      user: { login: "fixture-user" }, html_url: "https://github.com/o/r/issues/" + n,
+    };
+    s.issues[String(n)] = issue; s.nextNumber = n + 1; save(s);
+    process.stdout.write(JSON.stringify(issue)); process.exit(0);
+  }
+  const s = load(); process.stdout.write(JSON.stringify(Object.values(s.issues))); process.exit(0);
+}
+// Single-issue PATCH (state/title/body).
+const single = /\/issues\/(\d+)$/.exec(url);
+if (single && method === "PATCH") {
+  const s = load(); const issue = s.issues[single[1]]; const f = fields(args);
+  if (!issue) { process.stderr.write("fake-gh: no such issue\n"); process.exit(1); }
+  if (f.state !== undefined) issue.state = f.state;
+  if (f.title !== undefined) issue.title = f.title;
+  if (f.body !== undefined) issue.body = f.body;
+  save(s); process.stdout.write(JSON.stringify(issue)); process.exit(0);
+}
+// Single-issue GET.
+if (single) {
+  const s = load(); const issue = s.issues[single[1]];
+  if (!issue) { process.stderr.write("fake-gh: no such issue\n"); process.exit(1); }
+  process.stdout.write(JSON.stringify(issue)); process.exit(0);
+}
+// Remove one label: DELETE .../labels/<url-encoded-name>.
+const oneLabel = /\/issues\/(\d+)\/labels\/(.+)$/.exec(url);
+if (oneLabel && method === "DELETE") {
+  const s = load(); const issue = s.issues[oneLabel[1]]; const name = decodeURIComponent(oneLabel[2]);
+  if (issue) issue.labels = (issue.labels || []).filter((l) => (typeof l === "string" ? l : l.name) !== name);
+  save(s); process.stdout.write(JSON.stringify(issue ? issue.labels : [])); process.exit(0);
+}
+// Add labels: POST .../labels -f labels[]=...
+const labelCollection = /\/issues\/(\d+)\/labels$/.exec(url);
+if (labelCollection && method === "POST") {
+  const s = load(); const issue = s.issues[labelCollection[1]]; const f = fields(args);
+  const names = new Set((issue.labels || []).map((l) => (typeof l === "string" ? l : l.name)));
+  for (const n of f.labels || []) names.add(n);
+  issue.labels = [...names].map((name) => ({ name }));
+  save(s); process.stdout.write(JSON.stringify(issue.labels)); process.exit(0);
+}
+process.stderr.write("fake-gh: unsupported invocation " + JSON.stringify(args) + "\n");
+process.exit(1);
+`
+  );
+  fs.chmodSync(script, 0o755);
+  _tmpDirs.push(dir);
+  const readLog = () =>
+    fs.existsSync(logFile)
+      ? fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      : [];
+  return {
+    binDir: dir,
+    stateFile,
+    readState: () => JSON.parse(fs.readFileSync(stateFile, "utf8")),
+    logLength: () => readLog().length,
+    logSince: (n) => readLog().slice(n),
+  };
+}
+
+const textOf = (r) => String((r.content && r.content[0] && r.content[0].text) || "");
+
+/** The cross-provider comparison is over the normalized view-model ONLY. `body` is compared per
+ * case (or deliberately not, for the documented body-vs-relations exception above). Relation ids are
+ * PROVIDER-LOCAL (a native task id vs a GitHub issue number), so `mapRelations` maps the native
+ * fixture's ids onto the GitHub fixture's ids for the equivalence assertion — the literal per-provider
+ * ids are still asserted separately in each case. */
+const REL_ID_MAP = {
+  "ABI-OFF-PRIM": "gh-100",
+  "ABI-OFF-COMP": "gh-101",
+  "ABI-OFF-PARENT": "gh-102",
+  "ABI-OFF-CHILD": "gh-103",
+  "ABI-OFF-TRANS": "gh-110",
+  "ABI-OFF-STATUS": "gh-111",
+};
+function normalizeTask(t, { mapRelations = false } = {}) {
+  const rel = (id) => (id == null ? null : mapRelations ? REL_ID_MAP[id] ?? id : id);
+  return {
+    title: t.title,
+    status: t.status,
+    labels: [...(t.labels || [])].sort(),
+    parent: rel(t.parent),
+    children: [...(t.children || [])].map(rel).sort(),
+    role: t.role,
+  };
+}
+
+test("provider-abi-conformance: OFFLINE write differential — transition, omit/null/empty, refusals (native vs fake-gh GitHub)", async () => {
+  // ── fixtures: native ──
+  const tasksDir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-abi-off-write-native-"));
+  _tmpDirs.push(tasksDir);
+  const nativeClient = await connectStdio("node", [nativeBin, "mcp"], { QUAY_NATIVE_TASKS_DIR: tasksDir });
+  const seedNative = async (args) => {
+    const r = await nativeClient.callTool({ name: "task_write", arguments: args });
+    assert.ok(!r.isError, `native fixture ${args.id} must be created through the real write path: ${textOf(r)}`);
+    return r.structuredContent.task;
+  };
+  await seedNative({ id: "ABI-OFF-PRIM", title: "Original title", status: "todo", labels: ["keep"], body: "original body" });
+  await seedNative({ id: "ABI-OFF-CHILD", title: "child", status: "todo", body: "child body" });
+  await seedNative({ id: "ABI-OFF-PARENT", title: "parent", status: "todo", body: "parent body" });
+  await seedNative({
+    id: "ABI-OFF-COMP", title: "compound", status: "ready", labels: ["keep"], body: "compound body",
+    parent: "ABI-OFF-PARENT", children: ["ABI-OFF-CHILD"],
+  });
+  // Make the CHILD's own parent link point back, so the relation is mirrored on both sides.
+  await seedNative({ id: "ABI-OFF-CHILD", parent: "ABI-OFF-COMP" });
+  await seedNative({ id: "ABI-OFF-TRANS", title: "transition", status: "todo", labels: ["keep"], body: "transition body" });
+  await seedNative({ id: "ABI-OFF-STATUS", title: "status vocabulary", status: "todo", body: "status body" });
+
+  // ── fixtures: GitHub (disposable issues in the fake `gh` state) ──
+  const issue = (number, { title, body = "", labels = [], state = "open" } = {}) => ({
+    number, title, body, state,
+    labels: labels.map((name) => ({ name })),
+    user: { login: "fixture-user" },
+    html_url: `https://github.com/o/r/issues/${number}`,
+  });
+  const fakeGh = makeStatefulFakeGh({
+    nextNumber: 900,
+    issues: {
+      // primitive twin of ABI-OFF-PRIM
+      "100": issue(100, { title: "Original title", body: "original body", labels: ["keep"] }),
+      // compound twin of ABI-OFF-COMP: own body lists the child; the parent's body lists this issue
+      "101": issue(101, { title: "compound", body: "compound body\n- [ ] #103\n", labels: ["status:ready", "keep"] }),
+      "102": issue(102, { title: "parent", body: "parent body\n- [ ] #101\n" }),
+      "103": issue(103, { title: "child", body: "child body" }),
+      // transition twin of ABI-OFF-TRANS
+      "110": issue(110, { title: "transition", body: "transition body", labels: ["status:todo", "keep"] }),
+      // status-vocabulary twin of ABI-OFF-STATUS
+      "111": issue(111, { title: "status vocabulary", body: "status body" }),
+    },
+  });
+  const githubClient = await connectStdio("node", [githubBin, "mcp"], {
+    QUAY_GITHUB_REPO: "o/r",
+    PATH: `${fakeGh.binDir}:${path.dirname(process.execPath)}`,
+  });
+
+  const call = (client, name, args) => client.callTool({ name, arguments: args });
+  const readNative = async (id) => {
+    const r = await call(nativeClient, "task_get", { id });
+    assert.ok(!r.isError, `native task_get ${id}: ${textOf(r)}`);
+    return r.structuredContent.task;
+  };
+  const readGithub = async (id) => {
+    const r = await call(githubClient, "task_get", { id });
+    assert.ok(!r.isError, `github task_get ${id}: ${textOf(r)}`);
+    return r.structuredContent.task;
+  };
+  const readPair = async (nativeId, githubId) => ({ n: await readNative(nativeId), g: await readGithub(githubId) });
+  const writePair = async (nativeId, githubId, patch) => {
+    const n = await call(nativeClient, "task_write", { id: nativeId, ...patch });
+    const g = await call(githubClient, "task_write", { id: githubId, ...patch });
+    assert.ok(!n.isError, `native task_write ${nativeId} ${JSON.stringify(patch)}: ${textOf(n)}`);
+    assert.ok(!g.isError, `github task_write ${githubId} ${JSON.stringify(patch)}: ${textOf(g)}`);
+    return { n: n.structuredContent.task, g: g.structuredContent.task };
+  };
+  const assertEquivalent = (pair, label, { body = true, relations = false } = {}) => {
+    assert.deepEqual(normalizeTask(pair.n, { mapRelations: relations }), normalizeTask(pair.g),
+      `${label}: native and github normalized view-models must be equivalent`);
+    if (body) assert.equal(pair.n.body, pair.g.body, `${label}: body must be equivalent`);
+  };
+
+  try {
+    // ══ AC1: a NON-idempotent transition on an existing task, through both Providers ══
+    {
+      const before = await readPair("ABI-OFF-TRANS", "gh-110");
+      assert.equal(before.n.status, "todo", "premise: native fixture starts at todo");
+      assert.equal(before.g.status, "todo", "premise: github fixture starts at todo");
+
+      const nativeFileBefore = fs.readFileSync(path.join(tasksDir, "ABI-OFF-TRANS.md"), "utf8");
+      const githubStateBefore = JSON.stringify(fakeGh.readState().issues["110"]);
+      const mark = fakeGh.logLength();
+
+      const written = await writePair("ABI-OFF-TRANS", "gh-110", { status: "ready" });
+      assert.equal(written.n.status, "ready", "native write result reports the NEW status");
+      assert.equal(written.g.status, "ready", "github write result reports the NEW status");
+
+      const after = await readPair("ABI-OFF-TRANS", "gh-110");
+      assert.equal(after.n.status, "ready", "native read-back status is ready");
+      assert.equal(after.g.status, "ready", "github read-back status is ready");
+      const nativeFileAfterTransition = fs.readFileSync(path.join(tasksDir, "ABI-OFF-TRANS.md"), "utf8");
+      const githubStateAfterTransition = JSON.stringify(fakeGh.readState().issues["110"]);
+
+      // The transition must NOT be an idempotent reassertion: before != after, and the persisted
+      // carrier itself must have changed (not merely the tool's echo).
+      assert.notEqual(before.n.status, after.n.status, "native: before->after IS a transition");
+      assert.notEqual(before.g.status, after.g.status, "github: before->after IS a transition");
+      assert.notEqual(nativeFileBefore, nativeFileAfterTransition,
+        "native: the persisted task file changed");
+      assert.notEqual(githubStateBefore, githubStateAfterTransition,
+        "github: the persisted issue state changed");
+      const transitionLog = fakeGh.logSince(mark);
+      assert.ok(
+        transitionLog.some((a) => a.includes("-X") && a.includes("PATCH")),
+        "github: the transition issued a real mutation call (state/title/body PATCH)"
+      );
+      assert.ok(
+        transitionLog.some((a) => a.join(" ").includes("/labels") && (a.includes("POST") || a.includes("DELETE"))),
+        "github: the status transition really rewrote the status:* label (not a read-only reassert)"
+      );
+
+      // NEGATIVE CONTROL for "was it a reassertion?": repeating the SAME status must leave the
+      // persisted carriers byte-identical and issue no label mutation — so the positive case above
+      // can be taken false.
+      const markReassert = fakeGh.logLength();
+      const reasserted = await writePair("ABI-OFF-TRANS", "gh-110", { status: "ready" });
+      assert.equal(reasserted.n.status, "ready");
+      assert.equal(reasserted.g.status, "ready");
+      assert.equal(
+        fs.readFileSync(path.join(tasksDir, "ABI-OFF-TRANS.md"), "utf8"),
+        nativeFileAfterTransition,
+        "native: an idempotent reassert leaves the carrier byte-identical to the already-transitioned file"
+      );
+      assert.equal(
+        JSON.stringify(fakeGh.readState().issues["110"]),
+        githubStateAfterTransition,
+        "github: an idempotent reassert leaves the issue state byte-identical"
+      );
+      const reassertLog = fakeGh.logSince(markReassert);
+      assert.ok(
+        !reassertLog.some((a) => a.join(" ").includes("/labels") && (a.includes("POST") || a.includes("DELETE"))),
+        "github: an idempotent reassert issues NO status:* label mutation"
+      );
+    }
+
+    // ══ AC2: omitted vs explicit null vs empty, independently, for replacement/preservation/
+    //        clearing semantics — read back BOTH providers after every operation ══
+    {
+      // (a) OMITTED fields are preserved: a body-only write on the primitive fixture.
+      let pair = await writePair("ABI-OFF-PRIM", "gh-100", { body: "body updated" });
+      assertEquivalent(pair, "body-only write");
+      assert.equal(pair.n.title, "Original title", "omitted title preserved (native)");
+      assert.equal(pair.g.title, "Original title", "omitted title preserved (github)");
+      assert.deepEqual(pair.n.labels, ["keep"], "omitted labels preserved (native)");
+      assert.deepEqual(pair.g.labels, ["keep"], "omitted labels preserved (github)");
+      assert.equal(pair.n.body, "body updated");
+      assert.equal(pair.g.body, "body updated");
+
+      // (b) REPLACEMENT: an explicit title replaces the old one on both.
+      pair = await writePair("ABI-OFF-PRIM", "gh-100", { title: "Replaced title" });
+      assert.equal(pair.n.title, "Replaced title", "title replaced (native)");
+      assert.equal(pair.g.title, "Replaced title", "title replaced (github)");
+      assertEquivalent(pair, "title replacement");
+
+      // (c) EMPTY body CLEARS it (and proves empty != omitted: title/labels still intact).
+      pair = await writePair("ABI-OFF-PRIM", "gh-100", { body: "" });
+      assert.equal(pair.n.body, "", "empty body clears (native)");
+      assert.equal(pair.g.body, "", "empty body clears (github)");
+      assert.equal(pair.n.title, "Replaced title", "empty body does NOT clear the omitted title (native)");
+      assert.equal(pair.g.title, "Replaced title", "empty body does NOT clear the omitted title (github)");
+      assert.deepEqual(pair.n.labels, ["keep"], "empty body does NOT clear omitted labels (native)");
+      assert.deepEqual(pair.g.labels, ["keep"], "empty body does NOT clear omitted labels (github)");
+
+      // (d) EMPTY array CLEARS labels on both.
+      pair = await writePair("ABI-OFF-PRIM", "gh-100", { labels: [] });
+      assert.deepEqual(pair.n.labels, [], "labels:[] clears (native)");
+      assert.deepEqual(pair.g.labels, [], "labels:[] clears (github)");
+      assertEquivalent(pair, "labels clearing");
+
+      // (e) OMITTED parent/children/title preserved (labels-only write on the compound fixture).
+      //     Body is NOT compared here: GitHub stores the child checkbox in the body (documented
+      //     exception above), so only the per-provider "unchanged" property is asserted for it.
+      const compNativeBefore = await readNative("ABI-OFF-COMP");
+      const compGithubBefore = await readGithub("gh-101");
+      pair = await writePair("ABI-OFF-COMP", "gh-101", { labels: ["keep"] });
+      assertEquivalent(pair, "labels-only write on compound", { body: false, relations: true });
+      assert.equal(pair.n.parent, "ABI-OFF-PARENT", "omitted parent preserved (native)");
+      assert.equal(pair.g.parent, "gh-102", "omitted parent preserved (github)");
+      assert.deepEqual(pair.n.children, ["ABI-OFF-CHILD"], "omitted children preserved (native)");
+      assert.deepEqual(pair.g.children, ["gh-103"], "omitted children preserved (github)");
+      assert.equal(pair.n.title, compNativeBefore.title, "omitted title preserved (native)");
+      assert.equal(pair.g.title, compGithubBefore.title, "omitted title preserved (github)");
+
+      // (f) EXPLICIT null CLEARS parent on both; children (omitted) stay.
+      pair = await writePair("ABI-OFF-COMP", "gh-101", { parent: null });
+      assert.equal(pair.n.parent, null, "parent:null clears (native)");
+      assert.equal(pair.g.parent, null, "parent:null clears (github)");
+      assert.deepEqual(pair.n.children, ["ABI-OFF-CHILD"], "children still preserved (native)");
+      assert.deepEqual(pair.g.children, ["gh-103"], "children still preserved (github)");
+      // The CROSS-issue clearing is real on both: the old parent no longer lists the child.
+      assert.ok(!(await readNative("ABI-OFF-PARENT")).children.includes("ABI-OFF-COMP"),
+        "native: old parent's children mirror lost the link");
+      assert.ok(!String(fakeGh.readState().issues["102"].body).includes("#101"),
+        "github: old parent's body checkbox lost the link");
+
+      // (g) EMPTY children CLEARS them on both.
+      pair = await writePair("ABI-OFF-COMP", "gh-101", { children: [] });
+      assert.deepEqual(pair.n.children, [], "children:[] clears (native)");
+      assert.deepEqual(pair.g.children, [], "children:[] clears (github)");
+      assert.equal(pair.n.parent, null, "cleared parent stays null (native)");
+      assert.equal(pair.g.parent, null, "cleared parent stays null (github)");
+      assert.equal(pair.n.role, "primitive");
+      assert.equal(pair.g.role, "primitive");
+    }
+
+    // ══ AC3: invalid status + unsupported field are refused by BOTH, with state UNCHANGED ══
+    {
+      // Refusal 1: invalid status.
+      const nBefore = await readNative("ABI-OFF-TRANS");
+      const gBefore = await readGithub("gh-110");
+      const nativeFileBefore = fs.readFileSync(path.join(tasksDir, "ABI-OFF-TRANS.md"), "utf8");
+      const githubStateBefore = JSON.stringify(fakeGh.readState().issues["110"]);
+      const mark = fakeGh.logLength();
+
+      const nRefusal = await call(nativeClient, "task_write", { id: "ABI-OFF-TRANS", status: "bogus" });
+      const gRefusal = await call(githubClient, "task_write", { id: "gh-110", status: "bogus" });
+      assert.equal(nRefusal.isError, true, "native refuses an invalid status");
+      assert.equal(gRefusal.isError, true, "github refuses an invalid status");
+      assert.match(textOf(nRefusal), /invalid status "bogus"/, "native names the invalid status");
+      assert.match(textOf(gRefusal), /invalid status "bogus"/, "github names the invalid status");
+
+      // State is proven UNCHANGED by real before/after reads, on both providers.
+      assert.deepEqual(await readNative("ABI-OFF-TRANS"), nBefore, "native state unchanged by the refused write");
+      assert.deepEqual(await readGithub("gh-110"), gBefore, "github state unchanged by the refused write");
+      assert.equal(fs.readFileSync(path.join(tasksDir, "ABI-OFF-TRANS.md"), "utf8"), nativeFileBefore,
+        "native: refused write left the task file byte-identical");
+      assert.equal(JSON.stringify(fakeGh.readState().issues["110"]), githubStateBefore,
+        "github: refused write left the issue state byte-identical");
+      // Only READ calls (single GET, paged list) may appear; no PATCH/POST/DELETE may be issued.
+      const refusalLog = fakeGh.logSince(mark);
+      assert.ok(
+        !refusalLog.some((a) => a.includes("PATCH") || a.includes("POST") || a.includes("DELETE")),
+        `github: the refused status write issued no MUTATING gh call (log: ${JSON.stringify(refusalLog)})`
+      );
+
+      // Refusal 2: an unsupported field.
+      const markUnsupported = fakeGh.logLength();
+      const nUnsupported = await call(nativeClient, "task_write", { id: "ABI-OFF-TRANS", assignee: "someone" });
+      const gUnsupported = await call(githubClient, "task_write", { id: "gh-110", assignee: "someone" });
+      assert.equal(nUnsupported.isError, true, "native refuses an unsupported field (no silent strip)");
+      assert.equal(gUnsupported.isError, true, "github refuses an unsupported field");
+      assert.match(textOf(nUnsupported), /unsupported field\(s\) \[assignee\]/, "native names the unsupported field");
+      assert.match(textOf(gUnsupported), /unsupported field\(s\) \[assignee\]/, "github names the unsupported field");
+      assert.deepEqual(await readNative("ABI-OFF-TRANS"), nBefore, "native state unchanged by the refused write");
+      assert.deepEqual(await readGithub("gh-110"), gBefore, "github state unchanged by the refused write");
+      assert.equal(fs.readFileSync(path.join(tasksDir, "ABI-OFF-TRANS.md"), "utf8"), nativeFileBefore,
+        "native: unsupported-field refusal left the task file byte-identical");
+      assert.equal(JSON.stringify(fakeGh.readState().issues["110"]), githubStateBefore,
+        "github: unsupported-field refusal left the issue state byte-identical");
+      const unsupportedLog = fakeGh.logSince(markUnsupported);
+      assert.ok(
+        !unsupportedLog.some((a) => a.includes("PATCH") || a.includes("POST") || a.includes("DELETE")),
+        `github: the unsupported-field refusal issued no MUTATING gh call (log: ${JSON.stringify(unsupportedLog)})`
+      );
+    }
+
+    // ══ Both Providers accept the SAME closed status vocabulary ══
+    // Pins the ported literal in github-client.ts against Native's TASK_STATUSES: a drift in either
+    // provider's vocabulary makes this loop red, without either provider importing the other.
+    {
+      for (const status of ["todo", "ready", "done", "needs-human", "superseded"]) {
+        const pair = await writePair("ABI-OFF-STATUS", "gh-111", { status });
+        assert.equal(pair.n.status, status, `native accepts ABI status "${status}"`);
+        assert.equal(pair.g.status, status, `github accepts ABI status "${status}"`);
+        assertEquivalent(pair, `status vocabulary ${status}`, { body: false });
+      }
+    }
+  } finally {
+    await nativeClient.close();
+    await githubClient.close();
+  }
+});

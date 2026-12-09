@@ -19,6 +19,15 @@ const LANE_LABEL_RE = /^lane:(.+)$/;
 // unconditionally forces "done" regardless of any label (unchanged rule).
 const STATUS_PRECEDENCE = ["done", "needs-human", "ready", "todo"];
 
+// The ABI's CLOSED status vocabulary (Core's `packages/quay/src/abi.ts` TASK_STATUSES). This Provider
+// deliberately ports the literal instead of importing the Core value: quay-github declares no runtime
+// dependency on the `quay` package (package.json), so a value import would only work in this monorepo
+// and would break a standalone install — the same "each Provider ports the semantic itself" discipline
+// QN-028 already states for the gate. The offline differential suite
+// (packages/quay/test/provider-abi-conformance.test.mjs) pins this ported list against Native's by
+// writing every status through BOTH providers, so a drift in either vocabulary reds there.
+const VALID_STATUSES = ["todo", "ready", "done", "needs-human", "superseded"] as const;
+
 // GitHub task-list checkbox syntax referencing another issue in the SAME
 // repo, e.g. "- [ ] #12" or "- [x] #12". This is the closest thing GitHub
 // has to a lightweight, git-visible parent/child convention that does not
@@ -386,6 +395,18 @@ export function pageIssues({ maxIssues, perPage, fetchPage }: { maxIssues: numbe
 //   labels are removed first, to avoid reintroducing the multi-label
 //   precedence ambiguity DESIGN.md §3.1 already had to solve for read.
 export function computeStatusWrite({ currentLabelNames, status }: { currentLabelNames: string[]; status: string }): { close: boolean; addLabels: string[]; removeLabels: string[] } {
+  // Fail CLOSED on a status outside the ABI vocabulary (硬规则 3b: an input this Provider cannot
+  // interpret must not be turned into a success-shaped value). Before this guard, `status:"bogus"`
+  // fell through to the generic branch below, which DELETED the issue's existing `status:*` label and
+  // added `status:bogus` — a real mutation of an existing task that Native refuses outright
+  // (`invalid status ...`). The offline differential suite observed that divergence; this is the
+  // behavior-conformance fix, placed in the ONE pure decision function every status write goes
+  // through, BEFORE any `gh` call is made (so a refused write cannot change state).
+  if (!(VALID_STATUSES as readonly string[]).includes(status)) {
+    throw new Error(
+      `quay-github: invalid status "${status}" — must be one of ${VALID_STATUSES.join(", ")}`
+    );
+  }
   if (status === "done") {
     return { close: true, addLabels: [], removeLabels: [] };
   }
