@@ -71,6 +71,11 @@ audit and relocate task-status-events / task-transition / control-state / contro
 
 ## Touches
 - `docs/carrier-registry.json`
+- `goals/AC-336-结构与范围护栏-kernel-task-transition-ts-提供-decidetransition-且-life.md`
+- `goals/AC-339-archguard-前后可比-同一-archguard-构建对分叉点与当前-tip-并入后为合并提交的两侧-做单根分析.md`
+- `goals/AC-353-结构护栏-kernel-gate-run-options-ts-持有-4-函数-2-类型单一定义-gate-config.md`
+- `goals/AC-354-before-after-边数读数-可证伪负对照-root-gate-config-边数-1-0-gate-factor.md`
+- `goals/AC-355-post-merge-生产验证-develop-尖端持有本刀全部结构改动-七个受影响测试文件回归全绿.md`
 - `packages/quay-native/src/mcp-server.ts`
 - `packages/quay-native/src/store.ts`
 - `packages/quay-native/test/store.test.mjs`
