@@ -504,6 +504,30 @@
         "shLines": 8505
       },
       "why": "0.32.0 three-host parity delivery: plugin/hosts.json is the single capability declaration; host-doctor + host-parity-check are new shipped instruments; plugin/agy now carries the 12 portable skills plus the install entry; plugin/skills/{init,execute}/references carry the content moved out of the 24KB bodies; runner-static-gate wires host-parity-check. Every added file is a shipped product surface, so the artifact's own totals grow deliberately (files 323->341, shLines 8177->8505)."
+    },
+    {
+      "when": "2026-12-09T15:02:32.750Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 341,
+          "bytes": 80703552,
+          "shLines": 8505
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 341,
+        "bytes": 81101588,
+        "shLines": 8562
+      },
+      "why": "v0.34.0 release preflight: canonical release-form artifact built from develop fcf56db1b by publish-dist-branch.sh. The derived portable-skill runtime closure increases the real artifact shell reading from files 341 / shLines 8505 to files 341 / shLines 8562 (+57); forbidden-content axes remain 0/0/0. Re-anchor from the artifact own measured totals; bytes are reported but not a gated axis."
     }
   ],
   "_axes": {
@@ -518,7 +542,7 @@
   "shLines": 0,
   "shipped": {
     "files": 341,
-    "bytes": 80703552,
-    "shLines": 8505
+    "bytes": 81101588,
+    "shLines": 8562
   }
 }
