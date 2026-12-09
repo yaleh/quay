@@ -229,9 +229,9 @@ export { readTaskStatus, lastExitedNotLandedReason, exitedNotLandedAttempts, WOR
 // import 它会成值环，`import-graph-check` 的 valueSccs 棘轮钉在 0）。
 import { appendRelaxedDispatch, buildRelaxedDispatchReport, readRelaxedDispatchLedger, type AppendResult } from "./relaxed-dispatch-ledger.ts";
 // GOAL-037（AC-367）自动收紧：判定 + 写控制态的**单一实现**在 touches-relax-tighten.ts（⛔ 本文件
-// 不重写判定、⛔ 不自己写控制态 json——`applyAutoTighten` 内部走 kernel 的 read/writeControlState）。
+// 不重写判定、⛔ 不自己写控制态 json——`applyAutoTighten` 内部走 domain 的 read/writeControlState）。
 // 依赖方向：worker-driver → touches-relax-tighten → {relaxed-dispatch-ledger, touches-relax-config,
-// kernel/control-state}（无环：tighten 不 import driver-filters / worker-driver）。
+// domain/control-state}（无环：tighten 不 import driver-filters / worker-driver）。
 // `loadTouchesRelaxConfig` 也取自它复用的 AC-364 配置读取器（⛔ 本文件不解析 config.yml）。
 import { applyAutoTighten, evaluateAutoTighten, toRoundRecord, type AutoTightenRoundRecord } from "./touches-relax-tighten.ts";
 import { loadTouchesRelaxConfig } from "./touches-relax-config.ts";

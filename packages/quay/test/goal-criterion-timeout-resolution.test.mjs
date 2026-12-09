@@ -43,7 +43,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
-import { resolveAcceptanceTimeoutMs, DEFAULT_ACCEPTANCE_TIMEOUT_MS } from "../src/kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeoutMs, DEFAULT_ACCEPTANCE_TIMEOUT_MS } from "../src/domain/gate-run-options.ts";
 import { runAcceptance } from "../src/gate/shared/acceptance-runner.ts";
 
 const GOAL_STORE = new URL("../src/core/goal-store.ts", import.meta.url).pathname;
@@ -393,18 +393,22 @@ test("AC2 — 60000 默认值只在一处定义，其余引用该导出常量", 
   // then sank the runner + the goal store into `core/`, so the walk covers that tree too — and
   // AC-911 deleted the src-root forwarding shims, so `core/goal-store.ts` is now the ONLY goal store
   // file and the walk reaches it (no explicit root-path push is needed or possible).
+  // 2026-12-09: the constant left `kernel/` for the sibling `domain/` package (task gap-routine-
+  // architecture-analysis-god-package-kernel-domain-vs-primitives-mix) — the walk adds that tree, so
+  // the "exactly one" reading still covers wherever the literal could reappear.
   walk(path.join(srcDir, "gate"));
   walk(path.join(srcDir, "kernel"));
+  walk(path.join(srcDir, "domain"));
   walk(path.join(srcDir, "core"));
 
   const DEFAULT_LITERAL = /=\s*60_?000\b|timeoutMs = 60000|: 60000\)/;
   const hits = files.filter((f) => DEFAULT_LITERAL.test(fs.readFileSync(f, "utf8")));
   assert.deepEqual(
     hits.map((f) => path.relative(srcDir, f)),
-    ["kernel/gate-run-options.ts"],
+    ["domain/gate-run-options.ts"],
     `exactly one definition of the default, and it is the exported constant:\n${hits.join("\n")}`,
   );
-  const utils = fs.readFileSync(path.join(srcDir, "kernel", "gate-run-options.ts"), "utf8");
+  const utils = fs.readFileSync(path.join(srcDir, "domain", "gate-run-options.ts"), "utf8");
   assert.match(utils, /export const DEFAULT_ACCEPTANCE_TIMEOUT_MS = 60000;/, "the one definition is EXPORTED (⛔ not a private literal by another name)");
   // The runner's two entry points must reference it rather than respell it — the other half of
   // "one definition": a constant nobody imports is just a comment.

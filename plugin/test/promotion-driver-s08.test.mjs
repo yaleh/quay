@@ -136,7 +136,7 @@ test("AC150-3 — 资源门/halt 判定各只有一份实现（⛔ 无复制粘�
 
   // 取假（grep 形）：两份判定各只被 DEFINITION 一次，别处一律只 import / re-export。
   // ⛔ 断言的量是「定义处唯一」，不是「定义在某个特定文件」——`isHalted` 的落点已由
-  // gap-arch-reverse-edges-zero 从 driver-shared.ts 移到 kernel/control-state.ts（产品层
+  // gap-arch-reverse-edges-zero 从 driver-shared.ts 移到 domain/control-state.ts（产品层
   // packages/** 也要读它，而产品层不得反向 import 方法学层），driver-shared.ts 改为
   // `export *` 转出。把位置钉死在 driver-shared.ts 会让这条判据在**单份实现仍然成立**时变红，
   // 而变红的「修法」若被读成「搬回来」就又造出一条 packages→plugin 反向边。
@@ -145,17 +145,17 @@ test("AC150-3 — 资源门/halt 判定各只有一份实现（⛔ 无复制粘�
   const workerSrc = fs.readFileSync(path.resolve(__dirname, "..", "scripts", "worker-driver.ts"), "utf8");
   const promoSrc = fs.readFileSync(path.resolve(__dirname, "..", "scripts", "promotion-driver.ts"), "utf8");
   const kernelSrc = fs.readFileSync(
-    path.resolve(__dirname, "..", "..", "packages", "quay", "src", "kernel", "control-state.ts"), "utf8");
+    path.resolve(__dirname, "..", "..", "packages", "quay", "src", "domain", "control-state.ts"), "utf8");
 
   // 唯一落点①：resourceGateCheck ∈ driver-shared.ts（driver 运行时，非共享原语）。
   assert.match(sharedSrc, /export function resourceGateCheck/, "resourceGateCheck defined in driver-shared.ts");
-  // 唯一落点②：isHalted ∈ kernel/control-state.ts。
-  assert.match(kernelSrc, /export function isHalted/, "isHalted defined in kernel/control-state.ts");
-  // driver-shared 是【转出】而非【定义】，且转出口必须对着 kernel —— 否则它可以悄悄变成一个 stub，
+  // 唯一落点②：isHalted ∈ domain/control-state.ts（2026-12-09 从 kernel/ 迁入 domain/：kernel/ 留原语）。
+  assert.match(kernelSrc, /export function isHalted/, "isHalted defined in domain/control-state.ts");
+  // driver-shared 是【转出】而非【定义】，且转出口必须对着 packages/ —— 否则它可以悄悄变成一个 stub，
   // 而函数级同一份的断言会因为 stub 恰好等于 worker 侧那条链而仍然通过。
   assert.doesNotMatch(sharedSrc, /export function isHalted/, "driver-shared.ts does NOT define isHalted (re-export only)");
-  assert.match(sharedSrc, /export \* from "\.\.\/\.\.\/packages\/quay\/src\/kernel\/control-state\.ts"/,
-    "driver-shared.ts re-exports the kernel module (the plugin → kernel direction)");
+  assert.match(sharedSrc, /export \* from "\.\.\/\.\.\/packages\/quay\/src\/domain\/control-state\.ts"/,
+    "driver-shared.ts re-exports the domain module (the plugin → packages direction)");
 
   assert.doesNotMatch(workerSrc, /export function resourceGateCheck/, "worker-driver.ts does NOT define resourceGateCheck");
   assert.doesNotMatch(workerSrc, /export function isHalted/, "worker-driver.ts does NOT define isHalted");

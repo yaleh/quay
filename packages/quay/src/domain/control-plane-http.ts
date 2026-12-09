@@ -1,14 +1,17 @@
 // control-plane-http.ts — the MCP control plane (HTTP/SSE transport + the three control tools:
 // halt / setPreference / forceDispatch).
 // (tasks/gap-arch-reverse-edges-zero; moved down from plugin/scripts/driver-shared.ts — see
-//  kernel/control-state.ts for the full §8-①b decision record and the three measurements behind it)
+//  domain/control-state.ts for the full §8-①b decision record and the three measurements behind it)
 //
-// WHY IT IS A KERNEL MODULE: `packages/quay/src/serve/serve.ts` hosts this server IN-PROCESS (GOAL-017 /
+// WHY IT IS A DOMAIN MODULE: `packages/quay/src/serve/serve.ts` hosts this server IN-PROCESS (GOAL-017 /
 // AC-251, SPEC-unified-quay-server §7 stage A2: "web (serve) + control 合入一个进程"), so the
 // product layer is a first-class consumer of it, and it must reach it without a `packages/**` →
 // `plugin/**` reverse edge. Everything the server needs is in `./control-state.ts` + node builtins;
 // the driver runtime (resource gate, spawnSync, the ~40 unrelated driver exports that stay in
 // driver-shared.ts) is NOT in this module's closure — measured, not assumed.
+// (It lived in `kernel/` until 2026-12-09 — task gap-routine-architecture-analysis-god-package-
+// kernel-domain-vs-primitives-mix moved the control-plane modules to the sibling `domain/` package,
+// leaving `kernel/` primitives-only. The reachability argument above is unchanged by that move.)
 //
 // The mechanism side is unchanged: `plugin/scripts/driver-shared.ts` re-exports this module, so
 // `driver-runtime.ts`'s own control-plane start (`serveControlPlane` with an explicit `rel` for its
@@ -16,8 +19,9 @@
 // direction. The SDK (`@modelcontextprotocol/sdk/*`) and `zod` stay LAZY (`await import(...)`
 // inside the function) — the dispatch loop and every pure function carry zero SDK dependency.
 //
-// Kernel boundary: nothing outside `kernel/` except bare specifiers (node:*, npm). Checked by
-// `plugin/scripts/import-graph-check.ts` (the conditional fourth rule: `kernelChecked`).
+// Domain boundary: nothing outside `domain/` and `kernel/` except bare specifiers (node:*, npm).
+// Checked by `packages/quay/test/domain-layer.test.mjs` (and, for the `kernel/` half, by
+// `plugin/scripts/import-graph-check.ts`'s conditional fourth rule: `kernelChecked`).
 
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -37,7 +41,7 @@ import {
 } from "./control-state.ts";
 
 /** The control plane's bind host fallback — LOOPBACK by design (its only gate is the
- *  caller-identity check, kernel/control-state.ts CONTROL_HEADER), and a DIFFERENT quantity from
+ *  caller-identity check, domain/control-state.ts CONTROL_HEADER), and a DIFFERENT quantity from
  *  the web binding (packages/quay/src/serve/serve-binding.ts): the web leg is reachable on all
  *  interfaces, the control leg is not. Exported so `serve.ts` publishes this same value into the
  *  carrier instead of re-spelling it (gap-serve-binding-defaults-three-copies-to-one-definition-point). */

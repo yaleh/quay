@@ -7,11 +7,11 @@ import { isDirectEntry } from "./gate-script-base.ts";
 // re-exports them for its own consumers (e.g. task-status-drift-check.ts). Task
 // gap-routine-semantic-dedup-scan-strip-touch-annotation removed the annotation-strip copy that used
 // to live here; gap-routine-semantic-dedup-scan-parse-touch-paths removed the pipeline copy.
-import { stripTouchAnnotation, parseTouchBulletPaths, normalizeTouchEntry, stripTouchQuotes } from "../../packages/quay/src/kernel/touches-annotation.ts";
+import { stripTouchAnnotation, parseTouchBulletPaths, normalizeTouchEntry, stripTouchQuotes } from "../../packages/quay/src/domain/touches-annotation.ts";
 // The NAMED rules (task gap-touches-parser-a-self-describing): two pure-data tables in the kernel.
 // This module reports them via `diagnoseTouches` below; cli/help.ts RENDERS them. ⛔ Neither layer
 // re-types a code — the kernel table is the one naming point.
-import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_RULE_IDS } from "../../packages/quay/src/kernel/touches-annotation.ts";
+import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_RULE_IDS } from "../../packages/quay/src/domain/touches-annotation.ts";
 export { stripTouchAnnotation, TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_RULE_IDS };
 //
 // Root cause this module exists to close (gap-task-body-has-n-parsers-and-no-authority):
@@ -54,7 +54,7 @@ export { stripTouchAnnotation, TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOU
 // NESTED-PAREN handling (gap-touches-parser-strip-annotation-nested-parens) and ORDER-INDEPENDENCE
 // (gap-touches-parser-annotation-strip-single-shot-order-dependent: leading-path cut + the two
 // trailing strips repeated to a fixed point) both live in the kernel implementation —
-// `packages/quay/src/kernel/touches-annotation.ts` (see its header for the algorithm and the
+// `packages/quay/src/domain/touches-annotation.ts` (see its header for the algorithm and the
 // measured corpus). This module no longer carries any part of it: `stripTouchAnnotation` is
 // imported and re-exported above. It ships self-contained through build-plugin-dist's
 // `coreSrcAliasPlugin` (the same inlining precedent as ready-pool-check.ts importing
@@ -65,7 +65,7 @@ export { stripTouchAnnotation, TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOU
 // section.
 //
 // The WHOLE pipeline — not just the annotation half — is the kernel leaf's ONE definition
-// (`parseTouchBulletPaths` in `packages/quay/src/kernel/touches-annotation.ts`), re-exported here
+// (`parseTouchBulletPaths` in `packages/quay/src/domain/touches-annotation.ts`), re-exported here
 // under the historical name every consumer imports (gap-routine-semantic-dedup-scan-parse-touch-
 // paths: the eight steps below used to be copied verbatim into
 // `packages/quay/src/observation/blocking.ts`'s `parseTouchPaths`, pinned only by a prose "mirror"

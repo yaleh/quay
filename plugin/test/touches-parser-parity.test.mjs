@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url";
 import { parseTouchEntries, parseTouchEntriesWithTags, extractTouchesSection, stripTouchAnnotation } from "../scripts/touches-parser.ts";
 // The kernel leaf — the ONE definition point. Imported here so the identity assertions below compare
 // FUNCTION OBJECTS (a re-introduced local copy is equal-bodied but not the same object).
-import * as kernelTouches from "../../packages/quay/src/kernel/touches-annotation.ts";
+import * as kernelTouches from "../../packages/quay/src/domain/touches-annotation.ts";
 import { parseTouches, checkTouchesPair, matchGlob } from "../scripts/touches-orthogonality-check.ts";
 import { parseBulletList } from "../scripts/select-tests-for-touches.ts";
 import { extractTouchesGlobs } from "../scripts/prepare-admission-check.ts";

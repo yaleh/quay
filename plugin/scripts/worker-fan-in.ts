@@ -91,7 +91,7 @@ import * as fanInHooks from "./worker-fan-in-hooks.ts";
 // transition event. Before this task the fan-in wrote ZERO events — the largest measured coverage
 // hole (139 ready→done transitions in the reading window, 0 events). ⛔ The writer is imported, never
 // re-implemented here.
-import { appendTaskStatusEvent, edgeKindFor, gitBlobSha } from "../../packages/quay/src/kernel/task-transition.ts";
+import { appendTaskStatusEvent, edgeKindFor, gitBlobSha } from "../../packages/quay/src/domain/task-transition.ts";
 import { fetchTaskStatusAtRef } from "./task-schema.ts";
 // B2 (SPEC-goal-branch-2026-10-03 §5): the doc-face write path — main-checkout commit +
 // propagateDocBranchToDevelop (ff-only + semantic fallback). Importing it (⛔ not re-implementing

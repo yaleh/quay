@@ -31,11 +31,11 @@ import { startBoardSnapshotRefresh } from "./pages/serve-board.ts";
 // hosted by THIS process. `serveControlPlane` is imported, never reimplemented here — the control
 // plane has exactly ONE implementation (AC150-3), and stage A2 is a MERGE of two existing
 // implementations into one process, not a second copy.
-// It now lives in the kernel (`../kernel/control-plane-http.ts`, tasks/gap-arch-reverse-edges-zero):
+// It now lives in the kernel (`../domain/control-plane-http.ts`, tasks/gap-arch-reverse-edges-zero):
 // the product HOSTS the control plane, so its implementation must be reachable from the product
 // without the product reverse-importing `plugin/**`. This import used to point at
 // plugin/scripts/driver-shared.ts; the kernel home makes it an in-package one.
-import { serveControlPlane, CONTROL_PLANE_DEFAULT_HOST, type ControlPlaneHandle } from "../kernel/control-plane-http.ts";
+import { serveControlPlane, CONTROL_PLANE_DEFAULT_HOST, type ControlPlaneHandle } from "../domain/control-plane-http.ts";
 import { resolveServeBinding } from "./view/serve-binding.ts";
 import { writeServerState, removeServerState, pidAlive, CONTROL_PLANE_NAME } from "../core/server-state.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
@@ -660,7 +660,7 @@ async function startServerUnderLock(cfg: ReturnType<typeof loadConfig>, { port, 
   // Port: `0` by default (the kernel picks an ephemeral port, read back from the handle) because a
   // fixed control port would be a second hardcoded surface colliding across worktrees; the env
   // override exists for a deployment that must pin it. The control plane stays loopback-bound by
-  // default (its only gate is the caller-identity check, kernel/control-state.ts CONTROL_HEADER) — the
+  // default (its only gate is the caller-identity check, domain/control-state.ts CONTROL_HEADER) — the
   // web leg keeps binding 0.0.0.0 as before, so NO existing route's reachability changes.
   //
   // ⛔ This is deliberately NOT a new `quay serve` flag: SPEC §8 criterion 9 forbids stage A from

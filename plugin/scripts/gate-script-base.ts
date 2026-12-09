@@ -936,7 +936,7 @@ export function emitNotEvaluated(message: string, detail?: unknown, opts?: EmitO
 // requested action `extract`), which named its two carriers:
 //   plugin/scripts/codex-stage1-live-proof-audit.ts:39 (module-level `let failures` + `ok`)
 //   plugin/scripts/codex-stage1-live-proof-check.ts:38 (the same body)
-// The `ok()` at packages/quay/src/kernel/control-plane-http.ts:84 is NOT a copy — it builds an MCP
+// The `ok()` at packages/quay/src/domain/control-plane-http.ts:84 is NOT a copy — it builds an MCP
 // response object and prints nothing.
 //
 // ⛔ BUILT ON emitPass/emitFail, NOT REPLACED BY THEM. `emitFail` RETURNS exit code 1 per call, and a
