@@ -1,7 +1,7 @@
 ---
 id: gap-routine-finding-task-effect-lineage
 title: Report direct lineage from routine findings to post-merge effect
-status: todo
+status: ready
 labels:
   - gap
 parent: null
