@@ -76,6 +76,7 @@ import {
   routineFindingCandidateText,
   routineQuotaDecision,
   routineTaskId,
+  routineConceptKey,
   collisionEscapeId,
   COLLISION_ESCAPE_MAX,
   repeatRejectionDecision,
@@ -1222,6 +1223,15 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
         probe: decl.probe,
         runId,
         findingId: f.id,
+        // THE STABLE IDENTITY ACROSS SCANS (task gap-routine-finding-task-effect-lineage): the probe
+        // emits the SAME findingId for a re-discovery of a concept, so `routine|findingId` survives the
+        // round boundary where `symbols` and `path:line` files do not. Written here — at the producer —
+        // so the closed-loop report READS it instead of re-deriving a second answer (硬规则 5b).
+        // ⛔ `null` when either half is absent, never a `<none>` placeholder (硬规则 3b).
+        concept_key: routineConceptKey(decl.name, f.id),
+        concept_key_reason: routineConceptKey(decl.name, f.id) === null
+          ? "the-finding-carries-no-routine-or-no-findingId-to-key-on"
+          : null,
         dupKind: f.kind,
         subject: f.subject,
         symbols: f.symbols,

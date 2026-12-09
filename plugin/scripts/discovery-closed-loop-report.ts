@@ -62,6 +62,21 @@
 // `STOPPED_MID_ROUND`. A second copy of any of those would be a second definition to keep in step.
 // The engine modules are resolved through the OSD routine's own `resolveEngineModule` and imported at
 // RUNTIME (never a static `docs/analysis/...` import — that path is not shipped with the artifact).
+// The ROUTINE lineage's identity is `routine-file-gate.ts`'s own `routineConceptKey` (the value the
+// filing template writes into the task body and `probe-routine.ts` writes into the carrier), and its
+// derived task id is that module's own `routineTaskId` — ⛔ no local re-spelling of either.
+//
+// ── TWO SOURCE PATHS, DECLARED AT THEIR BOUNDARIES (task gap-routine-finding-task-effect-lineage) ──
+// `hosts[].findings` reports architecture-discovery findings from the PORTFOLIO projection.
+// `hosts[].routine_lineage` reports each ROUTINE finding's own six links — finding, filing/task, task
+// lifecycle, worker/fan-in/gate, merge, post-merge effect — read from the ROUTINE CARRIERS directly:
+// `.quay/routine-findings.jsonl` (finding + filing-round), `.quay/task-status-events.jsonl`,
+// `.quay/worker-outcome.jsonl`, `.quay/fan-in-step-trace.jsonl` and `.quay/gate-events.jsonl` (the last
+// three FILTERED by task id — the gate store is 244 MB on this host). The Portfolio is deliberately NOT
+// consulted for it: a routine finding is filed, dispatched and closed without ever entering the
+// Portfolio (MEASURED 2026-12-10: the four findings the task names carry 0 Portfolio rows and all four
+// have a task), so a Portfolio-only reader would print nothing for them — indistinguishable from
+// «no such finding». Neither path reports the other's population.
 //
 // ── READ-ONLY, DETERMINISTIC, NEVER A GATE ────────────────────────────────────────────────────────
 // This script opens every carrier `O_RDONLY` and WRITES NOTHING — no carrier, no cache, no ledger. It
@@ -79,18 +94,23 @@
 //     --host=quay=/data/home/yale/work/quay --json
 //   … --host=<name>=<root> (repeatable; default: one host, basename of --root (default: this repo))
 //   … --routine=<name>     (repeatable; default: open-semantic-discovery) — the resident routine whose
-//                            per-round Facts are classified
-//   … --since=<iso>        (default: none) — the OBSERVATION WINDOW, applied to ROUNDS only.
-//                            Findings are reported whole (their carriers are not windowed), so a
-//                            finding whose chain started before the window is still visible.
+//                            per-round Facts are classified. When OMITTED, the routine LINEAGE covers
+//                            every routine the carrier names (a silently OSD-only lineage would hide
+//                            every other routine's findings).
+//   … --since=<iso>        (default: none) — the OBSERVATION WINDOW, applied to ROUNDS and to the
+//                            routine-lineage POPULATION (a concept is in it when one of its scans is).
+//                            Findings are otherwise reported whole (their carriers are not windowed), so
+//                            a finding whose chain started before the window is still visible.
 //   … --json               machine output; otherwise a text rendering of the same object.
 
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { SCRIPT_REPO_ROOT, resolveEngineModule, readRefuterStage } from "./open-semantic-discovery-routine.ts";
 import { STOPPED_MID_ROUND, isFactOutcome, type FactOutcome } from "./driver-runtime.ts";
+import { routineConceptKey, routineTaskId } from "./routine-file-gate.ts";
 
 // ── the carriers this report reads (relative to a host's SHARED checkout) ─────────────────────────
 
@@ -110,6 +130,17 @@ const DOGFOOD_FINDINGS_REL = ".quay/cross-project-dogfood-findings.jsonl";
 /** The round carrier the resident driver writes: one record per resident round, each holding a Fact
  *  named after the routine it ran. */
 const QUALITY_ROUND_REL = ".quay/quality-round.jsonl";
+
+// ── the ROUTINE-LINEAGE evidence carriers (the second source path; see `ROUTINE_SOURCE_DECLARATION`) ─
+//
+// ⛔ ALL FOUR are read FILTERED BY TASK ID (`readCarrierFiltered`), never whole:
+//   `.quay/gate-events.jsonl` is 244 MB / 807k lines on this host (measured 2026-12-10) and the report
+//   needs at most a handful of records per task. A whole-file JSON.parse pass costs ~0.8 GB RSS for
+//   two matching lines; the filtered line reader costs ~80 MB and the same half second.
+const TASK_STATUS_EVENTS_REL = ".quay/task-status-events.jsonl";
+const WORKER_OUTCOME_REL = ".quay/worker-outcome.jsonl";
+const FAN_IN_STEP_TRACE_REL = ".quay/fan-in-step-trace.jsonl";
+const GATE_EVENTS_REL = ".quay/gate-events.jsonl";
 
 /** The Portfolio line kinds. Declared HERE, character-for-character as `discovery-portfolio.mjs` names
  *  them, because the report reads the RAW lines (it needs line numbers for the citation) rather than
@@ -570,7 +601,9 @@ export function classifyRounds(
 export interface HostFinding {
   finding_id: string;
   carrier: { rel: string; line: number; kind: string; id: string | null };
-  concept_key: string | null;
+  /** The finding's identity, or an explicit `not-evaluated:<reason>` when none could be derived —
+   *  ⛔ never `null` and ⛔ never a `<none>` placeholder (AC2). */
+  concept_key: string;
   concept_key_reason: string | null;
   /** WHERE the key came from — a row's own field, a derivation from the origin record, or a derivation
    *  from the row itself. The three are different readings of "this is the same concept", so they are
@@ -902,8 +935,28 @@ function effectReading(
         : { kind: null, reason: notEvaluated(`effect-not-evaluated:${readings.filter((r) => r !== null && r.evaluated !== true).map((r) => String(r!.reason)).join("+")}`), since, readings };
 
   // ── THE PREDICTION vs THE MEASUREMENT ──────────────────────────────────────────────────────────────
-  const read = readEffectPrediction(host.root, taskId);
-  const predictionSource = taskId === null ? null : `tasks/${taskId}.md#Effect Prediction`;
+  return judgePrediction(readEffectPrediction(host.root, taskId), since, recurrence, readings, taskId === null ? null : `tasks/${taskId}.md#Effect Prediction`);
+}
+
+/**
+ * Check a fix task's OWN prediction against a post-merge MEASUREMENT. ONE implementation for both
+ * chains (the Portfolio findings above and the routine findings beside them): 「prediction confirmed」
+ * must mean the same thing in both places, and a second copy would be a second definition to keep in
+ * step (硬规则 5b).
+ *
+ * The five prediction states are kept apart (absent / unreadable / unparseable / unknown-metric /
+ * present): an ABSENT section means «nobody predicted», an UNREADABLE task file means «I could not
+ * look», and neither may be filed under the other (硬规则 3b). When a prediction exists but the
+ * measurement could not be taken, the link is `not-evaluated` — ⛔ answering «confirmed» or «refuted»
+ * there would be inventing the measurement.
+ */
+function judgePrediction(
+  read: EffectPredictionRead,
+  since: string,
+  recurrence: { kind: string | null; reason: string },
+  readings: unknown[],
+  predictionSource: string | null,
+): unknown {
   if (read.state === "unreadable") return notEvaluated(`effect-prediction-unreadable:${read.reason}`);
   if (read.state === "unparseable") return notEvaluated(`effect-prediction-unparseable:${read.reason}`);
   if (read.state === "unknown-metric") return notEvaluated(`unknown-effect-prediction-metric:${read.metric}`);
@@ -1094,7 +1147,10 @@ function buildFinding(
   return {
     finding_id: findingId,
     carrier: links.carrier as HostFinding["carrier"],
-    concept_key: conceptKey,
+    // ⛔ The IDENTITY field never carries `null` and never a placeholder: an underivable key is an
+    // explicit `not-evaluated:<reason>` (the Plan's AC2), so «this finding has no identity» and «its
+    // identity is the literal string `<none>`» cannot read the same to a consumer.
+    concept_key: conceptKey ?? notEvaluated(conceptKeyReason ?? "no-concept-key-could-be-derived"),
     concept_key_reason: conceptKeyReason,
     concept_key_from: conceptKeyFrom,
     origin,
@@ -1152,10 +1208,18 @@ export interface HostReport {
   portfolio: Record<string, unknown>;
   origins: Record<string, unknown>;
   findings: HostFinding[];
+  /** THE SECOND SOURCE PATH: one entry per routine concept (`routine|findingId`), each carrying the six
+   *  links. See `ROUTINE_SOURCE_DECLARATION` for why this is read from the routine carriers directly. */
+  routine_lineage: Record<string, unknown>;
   rounds: { routine: string; classes: Record<string, number>; class_table: { cls: string; count: number }[]; sources: Record<string, number>; rows: RoundRow[]; records_examined: number; not_evaluated: string | null };
 }
 
-export async function reportHost(name: string, rootArg: string, routine: string, since: string | null): Promise<HostReport> {
+export async function reportHost(name: string, rootArg: string, routines: string[] | null, since: string | null): Promise<HostReport> {
+  // `null` = the caller named no routine. The ROUNDS block keeps its historical default (the OSD
+  // routine); the ROUTINE LINEAGE then covers EVERY routine the carrier holds, because silently
+  // restricting it to the OSD routine would make a `semantic-dedup-scan` finding invisible unless the
+  // caller happened to know to ask for it — the same silent-empty shape this report exists to remove.
+  const routine = routines?.[0] ?? "open-semantic-discovery";
   const shared = sharedCheckoutOf(rootArg);
   const root = shared.ok ? shared.root : null;
   const modules = await loadEngineModules();
@@ -1295,6 +1359,15 @@ export async function reportHost(name: string, rootArg: string, routine: string,
       .map((k) => ({ cls: k, count: rc.classes[k]! })),
   ];
 
+  // ── the ROUTINE LINEAGE (the second, independently declared source path) ─────────────────────────
+  // Built AFTER the rounds block so the two populations are read through their own boundaries and
+  // neither can borrow the other's answer.
+  const routineLineage = await buildRoutineLineage(
+    { root, branch: DEFAULT_BRANCH, carriers, modules, conceptKeyOf },
+    routines,
+    since,
+  );
+
   return {
     name,
     root: rootArg,
@@ -1317,6 +1390,7 @@ export async function reportHost(name: string, rootArg: string, routine: string,
     portfolio: { ...carrierCounts, read_reason: foldedNote, chain_population: findings.length, chain_population_note: "the chain is built over the CORRECTION-FOLDED rows; `findings` above is the raw line population the baseline measured" },
     origins: originsBlock,
     findings,
+    routine_lineage: routineLineage,
     rounds: { routine, classes: rc.classes, class_table: classTable, sources: rc.sources, rows: rc.rows, records_examined: rc.records_examined, not_evaluated: rc.not_evaluated },
   };
 }
@@ -1343,6 +1417,720 @@ function carrierLineOf(carrier: CarrierRead, rec: Record<string, unknown>, fallb
     if (hit !== undefined) return hit.line;
   }
   return fallbackIndex + 1;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// THE SECOND SOURCE PATH: A ROUTINE FINDING'S DIRECT LINEAGE
+// (task gap-routine-finding-task-effect-lineage)
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// ── THE CHOICE, DECLARED AT THE READ BOUNDARY (AC1) ────────────────────────────────────────────────
+// The chain ABOVE starts from the Portfolio projection (`.quay/discovery-portfolio.jsonl`) because an
+// architecture-discovery finding is RATED and CORRECTED there. A ROUTINE finding — written by
+// `probe-routine.ts` into `.quay/routine-findings.jsonl` — need never enter the Portfolio at all: the
+// filing gate joins it to a task inside the SAME carrier's `filing-round` record, and that task is then
+// dispatched, fanned in and closed with the Portfolio never hearing about it.
+//
+// MEASURED on this host (2026-12-10) on the four findings this task names individually —
+// `store-listwithmalformed-four-copies`, `local-recursive-walkers`, `git-wrapper-eight-contracts`,
+// `god-package-kernel-domain-vs-primitives-mix`: **0 Portfolio rows carry any of them**, while all four
+// have a task on the board, three are `done`, and every one has a worker-outcome + fan-in trace + gate
+// events. A reader that consumed the Portfolio projection would therefore have printed NOTHING for them
+// — indistinguishable from «no such finding». ⇒ The routine lineage READS THE ROUTINE CARRIERS
+// THEMSELVES and does NOT consult the Portfolio for it. That is the declared choice; the Portfolio is
+// not a second (silently duplicated) source for these rows, it is the source for a DIFFERENT population
+// (the chain above), and both boundaries say which is which.
+//
+// ── SIX LINKS, EACH ITS OWN VALUE (AC1) ────────────────────────────────────────────────────────────
+// finding → filing/task → task lifecycle → worker/fan-in/gate → merge → post-merge effect.
+// Every link is a value or `not-evaluated:<reason>`; ⛔ no link is inferred from the one after it (a
+// `done` task is not evidence that a worker ran, and a merge is not evidence that the effect was read).
+// `closed` needs EVERY link valued AND the effect to be `prediction-confirmed` — the same two-condition
+// rule the Portfolio chain uses. Missing evidence can therefore never read as closed/pass (AC1/AC2).
+
+/** The six links, in the order the task states them. ⛔ Collapsing worker/fan-in/gate into one boolean
+ *  would recreate 硬规则 3: «the fan-in ran» and «the gate passed» are different readings, and a run
+ *  that stopped before either is a third. They are three sub-fields of ONE link because they are the
+ *  three steps of ONE transition. */
+export const ROUTINE_LINK_ORDER = Object.freeze([
+  "finding",
+  "filing",
+  "task_lifecycle",
+  "worker_fan_in_gate",
+  "merge",
+  "post_merge_effect",
+] as const);
+export type RoutineLinkName = (typeof ROUTINE_LINK_ORDER)[number];
+
+/** The declared choice (see the block comment above). Printed verbatim in the report, at the boundary
+ *  the reader would otherwise have to infer. */
+export const ROUTINE_SOURCE_PATH = "routine-carriers-direct";
+
+export const ROUTINE_SOURCE_DECLARATION = Object.freeze({
+  choice: ROUTINE_SOURCE_PATH,
+  carriers_read: [ROUTINE_FINDINGS_REL, TASK_STATUS_EVENTS_REL, WORKER_OUTCOME_REL, FAN_IN_STEP_TRACE_REL, GATE_EVENTS_REL],
+  portfolio_projection_used: false,
+  why:
+    "A routine finding is filed, dispatched, fanned in and closed WITHOUT passing through the Portfolio — the finding→task join lives in the routine carrier's own `filing-round` record. Measured 2026-12-10: the four findings this task names carry 0 Portfolio rows and all four have a task. A Portfolio-only reader prints nothing for them, which is indistinguishable from 'no such finding'.",
+  not_a_duplicate_source:
+    "The Portfolio chain above reports a DIFFERENT population (architecture-discovery findings that are rated/corrected there). The routine lineage never reads the Portfolio, so no row is reported twice and neither source silently shadows the other.",
+  window_rule:
+    "A concept is in the population when at least one of its scans has `ts` >= `--since` (no `--since` ⇒ all scans). ALL of its scans are printed either way, because «the same concept_key across two scans» is the identity claim being made.",
+});
+
+/** A carrier read through a task-id PREFILTER: only lines that mention one of the ids are parsed. The
+ *  parse is what costs memory, and the four evidence carriers are append-only logs whose records for a
+ *  single task are a handful. An absent file is its own state (never an empty match list that reads as
+ *  «we looked and found nothing»). */
+export interface FilteredCarrierRead {
+  rel: string;
+  file: string | null;
+  present: boolean;
+  lines: number;
+  matches: { rec: Record<string, unknown>; line: number }[];
+  malformed_lines: number;
+  reason: string | null;
+}
+
+const emptyFiltered = (root: string | null, rel: string): FilteredCarrierRead => ({
+  rel,
+  file: root === null ? null : path.join(root, rel),
+  present: false,
+  lines: 0,
+  matches: [],
+  malformed_lines: 0,
+  reason: root === null ? "no-shared-checkout-could-be-named-for-this-host" : null,
+});
+
+export async function readCarrierFiltered(root: string | null, rel: string, needles: readonly string[]): Promise<FilteredCarrierRead> {
+  const base = emptyFiltered(root, rel);
+  if (root === null) return base;
+  if (!fs.existsSync(base.file!)) return base;
+  const wanted = needles.filter((n) => n.trim() !== "");
+  // No ids to look for ⇒ the question is not «which records mention X» but «is the carrier there».
+  // Counting its lines here would be a whole-file read to answer a yes/no, so only presence is read.
+  if (wanted.length === 0) return { ...base, present: true };
+  const matches: { rec: Record<string, unknown>; line: number }[] = [];
+  let malformed = 0;
+  let lineNo = 0;
+  const rl = readline.createInterface({ input: fs.createReadStream(base.file!, { encoding: "utf8" }), crlfDelay: Infinity });
+  try {
+    for await (const raw of rl) {
+      lineNo += 1;
+      if (raw.trim() === "") continue;
+      if (!wanted.some((n) => raw.includes(n))) continue;
+      try {
+        const rec = JSON.parse(raw) as unknown;
+        if (isObj(rec)) matches.push({ rec, line: lineNo });
+        else malformed += 1;
+      } catch {
+        malformed += 1;
+      }
+    }
+  } catch (e) {
+    return { ...base, present: true, lines: lineNo, matches, malformed_lines: malformed, reason: `carrier-unreadable:${(e as NodeJS.ErrnoException).code ?? String(e)}` };
+  }
+  return { ...base, present: true, lines: lineNo, matches, malformed_lines: malformed, reason: null };
+}
+
+/** Which of the six links carries a VALUE. `not-evaluated:` strings never do; an object that declares
+ *  `evaluated:false` (the worker/fan-in/gate link, whose sub-readings are always printed) never does
+ *  either. This is the ONE place the chain asks the question, so a link cannot be counted two ways. */
+export const linkValued = (v: unknown): boolean => {
+  if (typeof v === "string") return !isNotEvaluated(v);
+  if (isObj(v) && typeof v.evaluated === "boolean") return v.evaluated;
+  return true;
+};
+
+/** One scan that reported this concept — the evidence for «the SAME concept_key across two scans». */
+export interface RoutineScanRef {
+  run_id: string | null;
+  ts: string | null;
+  line: number;
+  in_window: boolean;
+  /** The round's own `scan-round` record, when one exists. Its `ts` is the SCAN's time; a finding
+   *  record's `ts` is the same round but is repeated on every finding of it. */
+  scan_round_line: number | null;
+}
+
+interface RoutineConceptDraft {
+  routine: string | null;
+  finding_id: string | null;
+  concept_key: string | null;
+  concept_key_reason: string | null;
+  concept_key_from: string;
+  finding_records: { rec: Record<string, unknown>; line: number }[];
+  scans: RoutineScanRef[];
+  run_ids: Set<string>;
+  task_id: string | null;
+  filing: unknown;
+}
+
+/** The filing-round join for one concept. FOUR shapes, each named, in precedence order:
+ *    · `dedup_state`        — the explicit `{findingId, taskId, accepted, state, matchedKey}` map the
+ *                             filing round writes (newest rounds carry it);
+ *    · `id_derivation`      — the explicit map for a non-trivial id (hash suffix / collision escape);
+ *    · `filed` + convention — the derived id (`routineTaskId`) listed in `filed` (rounds older than
+ *                             `dedup_state`);
+ *    · `rejected`           — the round REFUSED it, with the gate and the verbatim reason.
+ * ⛔ The four are different claims and stay differently named. A rejected finding is a VALUED filing
+ * link (the carrier answered «was it filed?» with «no, here is why») — the chain then stops at
+ * `task_lifecycle`, which has no task. Folding a rejection into `not-evaluated` would hide the rate
+ * gate's behaviour, which is the single most common outcome on this carrier. */
+function routineFilingJoin(group: RoutineConceptDraft, filingRounds: { rec: Record<string, unknown>; line: number }[]): unknown {
+  if (group.finding_id === null) return notEvaluated("the-finding-carries-no-findingId-for-a-filing-record-to-join-on");
+  const candidates = filingRounds
+    .filter(({ rec }) => isStr(rec.routine, 1) && String(rec.routine) === group.routine && group.run_ids.has(String(rec.runId ?? "")))
+    .sort((a, b) => String(b.rec.ts ?? "").localeCompare(String(a.rec.ts ?? "")));
+  if (candidates.length === 0) {
+    return notEvaluated(`no-filing-round-record-for-run(s):${[...group.run_ids].join(",") || "(none)"}`);
+  }
+  const findingId = group.finding_id;
+  for (const { rec, line } of candidates) {
+    const base = { rel: ROUTINE_FINDINGS_REL, line, run_id: isStr(rec.runId, 1) ? String(rec.runId) : null, evaluated: true };
+    const dedup = (Array.isArray(rec.dedup_state) ? rec.dedup_state : []).filter(isObj).find((d) => d.findingId === findingId);
+    if (dedup !== undefined) {
+      const taskId = isStr(dedup.taskId, 1) ? String(dedup.taskId) : null;
+      return {
+        ...base,
+        join: "dedup_state",
+        accepted: dedup.accepted === true,
+        task_id: taskId,
+        state: dedup.state ?? null,
+        matched_key: isStr(dedup.matchedKey, 1) ? String(dedup.matchedKey) : null,
+        reason: isStr(dedup.reason, 1) ? String(dedup.reason) : null,
+        ...(taskId === null ? { task_id_reason: notEvaluated("the-filing-round-accepted-nothing-for-this-finding") } : {}),
+      };
+    }
+    const idr = (Array.isArray(rec.id_derivation) ? rec.id_derivation : []).filter(isObj).find((d) => d.findingId === findingId);
+    if (idr !== undefined) {
+      return {
+        ...base,
+        join: "id_derivation",
+        accepted: true,
+        task_id: isStr(idr.taskId, 1) ? String(idr.taskId) : null,
+        rule: idr.rule ?? null,
+        escaped_from: idr.escapedFrom ?? null,
+        reason: isStr(idr.note, 1) ? String(idr.note) : null,
+      };
+    }
+    const derived = group.routine === null ? null : routineTaskId(group.routine, findingId);
+    if (derived !== null && Array.isArray(rec.filed) && rec.filed.includes(derived)) {
+      return {
+        ...base,
+        join: "filed-id-convention",
+        accepted: true,
+        task_id: derived,
+        reason: `the-round's filed[] lists the id derived by routineTaskId(routine, findingId)`,
+      };
+    }
+    const rejected = (Array.isArray(rec.rejected) ? rec.rejected : []).filter(isObj).find((r) => r.findingId === findingId);
+    if (rejected !== undefined) {
+      return {
+        ...base,
+        join: "rejected",
+        accepted: false,
+        task_id: null,
+        task_id_reason: notEvaluated(`the-filing-round-rejected-this-finding:${String(rejected.gate ?? "unknown-gate")}`),
+        gate: rejected.gate ?? null,
+        reason: isStr(rejected.reason, 1) ? String(rejected.reason) : null,
+      };
+    }
+  }
+  // The round ran, but says NOTHING about this finding: it was below the round's filing surface (the
+  // probe emitted more findings than the disposition list covers). That is an absence about the
+  // RECORD, not about the mechanism ⇒ `not-evaluated` naming it (硬规则 3b).
+  return notEvaluated(`no-filing-round-record-mentions-this-finding:run(s)=${[...group.run_ids].join(",")}`);
+}
+
+/** The task file's lifecycle: the CURRENT status plus the transitions the store's own event carrier
+ *  recorded. ⛔ Two readings, kept apart: a task with a readable status and no transition records is
+ *  «the status says done, the carrier has no history for it» — never «the lifecycle could not be read».
+ *  The status is what makes the link VALUED; the transition list is reported beside it. */
+function routineLifecycle(
+  root: string | null,
+  taskId: string | null,
+  taskIdReason: string | null,
+  statusEvents: FilteredCarrierRead,
+): unknown {
+  if (taskId === null) return taskIdReason ?? notEvaluated("no-task-was-filed-for-this-finding");
+  const status = taskStatusOf(root, taskId);
+  if (isNotEvaluated(status)) return status;
+  const hits = statusEvents.present ? statusEvents.matches.filter(({ rec }) => rec.taskId === taskId) : [];
+  const transitions = hits
+    .map(({ rec, line }) => ({
+      line,
+      seq: typeof rec.seq === "number" ? rec.seq : null,
+      from: rec.from ?? null,
+      to: rec.to ?? null,
+      kind: rec.kind ?? null,
+      at: isStr(rec.at, 1) ? String(rec.at) : null,
+      actor: isObj(rec.actor) ? rec.actor.kind ?? null : null,
+    }))
+    .sort((a, b) => (a.seq === null || b.seq === null ? 0 : a.seq - b.seq));
+  const transitionsState = !statusEvents.present
+    ? notEvaluated(`carrier-absent:${TASK_STATUS_EVENTS_REL}`)
+    : statusEvents.reason !== null
+      ? notEvaluated(`carrier-unreadable:${statusEvents.reason}`)
+      : transitions.length === 0
+        ? "no-transition-record-for-this-task"
+        : "recorded";
+  return {
+    evaluated: true,
+    task_id: taskId,
+    status,
+    status_source: `tasks/${taskId}.md#status`,
+    transitions,
+    transitions_state: transitionsState,
+    first_at: transitions[0]?.at ?? null,
+    last_at: transitions[transitions.length - 1]?.at ?? null,
+  };
+}
+
+/** worker → fan-in → gate, exposed as THREE sub-readings and ONE link.
+ *
+ *  ⛔ The link is valued only when ALL THREE are present. Each is a different mechanism with its own
+ *  carrier, and «the fan-in trace has a `ff` step» says nothing about whether a gate passed, while
+ *  «the gate store has a `complete` event» says nothing about whether a worker ran. A task that
+ *  reached `done` without one of them is a real state (human/CLI flip, cold-start without a worker
+ *  record) — it is reported as `not-evaluated` with the missing part NAMED, not as «execution
+ *  evidence ok» and not as «the mechanism is broken». */
+function routineExecution(
+  taskId: string | null,
+  taskIdReason: string | null,
+  carriers: { worker: FilteredCarrierRead; fanIn: FilteredCarrierRead; gate: FilteredCarrierRead },
+): unknown {
+  if (taskId === null) return taskIdReason ?? notEvaluated("no-task-was-filed-for-this-finding");
+
+  const workerRead = ((): unknown => {
+    const c = carriers.worker;
+    if (!c.present) return notEvaluated(`carrier-absent:${WORKER_OUTCOME_REL}`);
+    if (c.reason !== null) return notEvaluated(`carrier-unreadable:${c.reason}`);
+    const hits = c.matches.filter(({ rec }) => rec.task === taskId);
+    if (hits.length === 0) return notEvaluated(`no-worker-outcome-record-for:${taskId}`);
+    const { rec, line } = hits[hits.length - 1]!;
+    return {
+      rel: WORKER_OUTCOME_REL,
+      line,
+      final_state: rec.final_state ?? null,
+      exit_code: rec.exit_code ?? null,
+      timed_out: rec.timed_out === true,
+      started_at: isStr(rec.started_at, 1) ? String(rec.started_at) : null,
+      ended_at: isStr(rec.ended_at, 1) ? String(rec.ended_at) : null,
+      run_id: rec.run_id ?? null,
+    };
+  })();
+
+  const fanInRead = ((): unknown => {
+    const c = carriers.fanIn;
+    if (!c.present) return notEvaluated(`carrier-absent:${FAN_IN_STEP_TRACE_REL}`);
+    if (c.reason !== null) return notEvaluated(`carrier-unreadable:${c.reason}`);
+    const hits = c.matches.filter(({ rec }) => rec.task === taskId);
+    if (hits.length === 0) return notEvaluated(`no-fan-in-step-trace-record-for:${taskId}`);
+    const ends = hits.filter(({ rec }) => rec.event === "step-end");
+    const oks = ends.filter(({ rec }) => rec.ok === true);
+    const reds = ends.filter(({ rec }) => rec.ok !== true);
+    const last = ends[ends.length - 1] ?? null;
+    return {
+      rel: FAN_IN_STEP_TRACE_REL,
+      lines: hits.map(({ line }) => line),
+      run_ids: [...new Set(hits.map(({ rec }) => (isStr(rec.runId, 1) ? String(rec.runId) : "")).filter(Boolean))],
+      steps_completed: oks.map(({ rec }) => rec.step ?? null).filter((s) => s !== null),
+      steps_failed: reds.map(({ rec }) => rec.step ?? null).filter((s) => s !== null),
+      last_step: last === null ? null : last.rec.step ?? null,
+      last_step_ok: last === null ? null : last.rec.ok === true,
+      merge_target: [...new Set(hits.map(({ rec }) => (isStr(rec.mergeTarget, 1) ? String(rec.mergeTarget) : "")).filter(Boolean))],
+    };
+  })();
+
+  const gateRead = ((): unknown => {
+    const c = carriers.gate;
+    if (!c.present) return notEvaluated(`carrier-absent:${GATE_EVENTS_REL}`);
+    if (c.reason !== null) return notEvaluated(`carrier-unreadable:${c.reason}`);
+    const hits = c.matches.filter(({ rec }) => rec.item_id === taskId || rec.pipeline_id === taskId);
+    if (hits.length === 0) return notEvaluated(`no-gate-event-record-for:${taskId}`);
+    const verdicts = hits.map(({ rec, line }) => ({
+      line,
+      gate: rec.gate ?? null,
+      verdict: rec.verdict ?? null,
+      at: isStr(rec.timestamp, 1) ? String(rec.timestamp) : null,
+      actor: rec.actor ?? null,
+    }));
+    return {
+      rel: GATE_EVENTS_REL,
+      verdicts,
+      passed: verdicts.filter((v) => v.verdict === "pass").length,
+      failed: verdicts.filter((v) => v.verdict !== "pass").map((v) => v.gate),
+      malformed_lines_in_matches: c.malformed_lines,
+    };
+  })();
+
+  const missing: string[] = [];
+  if (!linkValued(workerRead)) missing.push("worker");
+  if (!linkValued(fanInRead)) missing.push("fan_in");
+  if (!linkValued(gateRead)) missing.push("gate");
+  return {
+    evaluated: missing.length === 0,
+    state: missing.length === 0 ? "valued" : notEvaluated(`incomplete-execution-evidence:${missing.join("+")}`),
+    worker: workerRead,
+    fan_in: fanInRead,
+    gate: gateRead,
+  };
+}
+
+/** The landing commit, through the Portfolio module's OWN derivation (the same one the chain above
+ *  uses — ⛔ not a second `git log` matcher here). A commit that exists but is NOT on the landing
+ *  branch is `not-evaluated`, not a merge: «the fix has a commit» and «the fix landed» are different
+ *  readings, and a report that folded them would call an unmerged branch a closed loop. */
+function routineMerge(host: { root: string | null; branch: string; modules: EngineModules }, taskId: string | null, taskIdReason: string | null): unknown {
+  if (taskId === null) return taskIdReason ?? notEvaluated("no-task-was-filed-for-this-finding");
+  if (!host.modules.ok || host.modules.portfolio === null) return notEvaluated(String(host.modules.reason));
+  if (host.root === null) return notEvaluated("no-shared-checkout-could-be-named");
+  const d = host.modules.portfolio.deriveFixLandedCommit(host.root, taskId, { branch: host.branch });
+  if (!d.ok) return notEvaluated(`deriveFixLandedCommit:${d.reason}`);
+  if (!isStr(d.commit, 1)) return notEvaluated(`deriveFixLandedCommit:${d.reason}`);
+  const sha = String(d.commit);
+  const committedAt = d.committed_at === null || d.committed_at === undefined ? null : new Date(Number(d.committed_at) * 1000).toISOString();
+  const onBranch = isOnBranch(host.root, sha, host.branch);
+  if (onBranch === false) return notEvaluated(`landing-commit-is-not-on-${host.branch}:${sha}`);
+  if (committedAt === null) return notEvaluated(`landing-commit-time-unreadable:${sha}`);
+  return {
+    evaluated: true,
+    sha,
+    committed_at: committedAt,
+    on_branch: onBranch,
+    branch: host.branch,
+    source: "portfolio-module:deriveFixLandedCommit",
+    reason: d.reason,
+  };
+}
+
+/** The post-merge effect: does the SAME concept_key occur in a scan that ran AFTER the merge?
+ *
+ *  ⛔ THE TRAP THIS CLOSES: «no scan of this routine ran after the merge» is not «it did not recur».
+ *  On this host (measured 2026-12-10) the last `semantic-dedup-scan` round is 14:41Z while three of the
+ *  four fixes merged at 15:04Z–16:56Z — so a reader that counted occurrences only would print
+ *  `no-recurrence-after-fix` for every one of them, i.e. «fixed» from an empty observation window
+ *  (硬规则 4 推论四's shape). Zero later scans is therefore `not-evaluated:no-scan-of-<routine>-ran-
+ *  after-the-merge`, which then makes the prediction unmeasurable — never «confirmed». */
+function routineEffect(
+  host: { root: string | null },
+  taskId: string | null,
+  conceptKey: string | null,
+  routine: string | null,
+  scans: RoutineScanRef[],
+  routineScans: RoutineScanRef[],
+  merge: { sha: string; committed_at: string } | null,
+): unknown {
+  if (merge === null) return notEvaluated("no-merge-commit-to-read-the-effect-after");
+  const since = merge.committed_at;
+  const sinceMs = Date.parse(since);
+  // ⛔ TWO DIFFERENT COUNTS, kept apart: «the routine ran a scan after the merge» (the observation
+  //    window) and «a later scan CARRIED this concept» (the recurrence). The first decides whether the
+  //    second is a measurement at all; folding them into one number is exactly how an empty window
+  //    would read as «did not recur».
+  const laterScansOfRoutine = routineScans.filter((s) => isStr(s.ts, 1) && Number.isFinite(Date.parse(String(s.ts))) && Date.parse(String(s.ts)) > sinceMs);
+  const laterOccurrences = scans.filter((s) => isStr(s.ts, 1) && Number.isFinite(Date.parse(String(s.ts))) && Date.parse(String(s.ts)) > sinceMs);
+  const recurrence: { kind: string | null; reason: string; since: string; scans_after_merge: number; later_occurrences: unknown[] } = (() => {
+    if (conceptKey === null) {
+      return { kind: null, reason: notEvaluated("the-finding-has-no-concept-key-to-recur"), since, scans_after_merge: laterScansOfRoutine.length, later_occurrences: [] };
+    }
+    if (laterScansOfRoutine.length === 0) {
+      return { kind: null, reason: notEvaluated(`no-scan-of-${String(routine ?? "(unknown-routine)")}-ran-after-the-merge`), since, scans_after_merge: 0, later_occurrences: [] };
+    }
+    const later = laterOccurrences.map((s) => ({ run_id: s.run_id, ts: s.ts, line: s.line }));
+    return {
+      kind: later.length > 0 ? "recurred-after-fix" : "no-recurrence-after-fix",
+      reason: later.length > 0 ? "SAME_CONCEPT_KEY_IN_A_SCAN_THAT_RAN_AFTER_THE_MERGE" : "EVERY_LATER_SCAN_RAN_AND_NONE_CARRIED_THIS_CONCEPT_KEY",
+      since,
+      scans_after_merge: laterScansOfRoutine.length,
+      later_occurrences: later,
+    };
+  })();
+  const readings = [{
+    source: `routine-carrier:${ROUTINE_FINDINGS_REL}`,
+    evaluated: recurrence.kind !== null,
+    concept_key: conceptKey,
+    ...recurrence,
+  }];
+  const read = readEffectPrediction(host.root, taskId);
+  const predictionSource = taskId === null ? null : `tasks/${taskId}.md#Effect Prediction`;
+  return judgePrediction(read, since, recurrence, readings, predictionSource);
+}
+
+/** Build ONE routine concept's six-link chain. */
+function buildRoutineConcept(
+  host: { root: string | null; branch: string; modules: EngineModules },
+  group: RoutineConceptDraft,
+  routineScans: RoutineScanRef[],
+  evidence: { status: FilteredCarrierRead; worker: FilteredCarrierRead; fanIn: FilteredCarrierRead; gate: FilteredCarrierRead },
+): Record<string, unknown> {
+  const findingLink = {
+    evaluated: group.finding_records.length > 0,
+    rel: ROUTINE_FINDINGS_REL,
+    lines: group.finding_records.map(({ line }) => line),
+    routine: group.routine,
+    finding_id: group.finding_id,
+    concept_key: group.concept_key ?? notEvaluated(group.concept_key_reason ?? "no-concept-key"),
+    scans: group.scans,
+    scan_count: group.scans.length,
+    verdicts: [...new Set(group.finding_records.map(({ rec }) => (isStr(rec.verdict, 1) ? String(rec.verdict) : "not-evaluated:no-verdict-on-the-record")))],
+  };
+  const filing = group.filing ?? notEvaluated("the-filing-join-was-not-computed-for-this-concept");
+  const taskId = isObj(filing) && isStr(filing.task_id, 1) ? String(filing.task_id) : null;
+  const taskIdReason = isObj(filing) && isStr(filing.task_id_reason, 1) ? String(filing.task_id_reason) : null;
+  const lifecycle = routineLifecycle(host.root, taskId, taskIdReason, evidence.status);
+  const execution = routineExecution(taskId, taskIdReason, { worker: evidence.worker, fanIn: evidence.fanIn, gate: evidence.gate });
+  const merge = routineMerge(host, taskId, taskIdReason);
+  const effect = routineEffect(
+    host as { root: string | null },
+    taskId,
+    group.concept_key,
+    group.routine,
+    group.scans,
+    routineScans,
+    isObj(merge) && isStr(merge.committed_at, 1) ? { sha: String(merge.sha), committed_at: String(merge.committed_at) } : null,
+  );
+
+  const links: Record<RoutineLinkName, unknown> = {
+    finding: findingLink,
+    filing,
+    task_lifecycle: lifecycle,
+    worker_fan_in_gate: execution,
+    merge,
+    post_merge_effect: effect,
+  };
+  let furthest = 0;
+  const missing: string[] = [];
+  for (let i = 0; i < ROUTINE_LINK_ORDER.length; i++) {
+    const name = ROUTINE_LINK_ORDER[i]!;
+    if (linkValued(links[name]) && missing.length === 0) furthest = i;
+    if (!linkValued(links[name])) missing.push(name);
+  }
+  const effectKind = isObj(effect) ? effect.kind : null;
+  return {
+    routine: group.routine,
+    finding_id: group.finding_id,
+    concept_key: group.concept_key ?? notEvaluated(group.concept_key_reason ?? "no-concept-key"),
+    concept_key_reason: group.concept_key_reason,
+    concept_key_from: group.concept_key_from,
+    task_id: taskId ?? taskIdReason ?? notEvaluated("no-task-was-filed-for-this-finding"),
+    task_status: isObj(lifecycle) ? lifecycle.status : lifecycle,
+    ...links,
+    chain: {
+      complete: missing.length === 0,
+      closed: missing.length === 0 && effectKind === "prediction-confirmed",
+      closed_reason: missing.length > 0
+        ? `LINKS_NOT_VALUED:${missing.join("+")}`
+        : effectKind === "prediction-confirmed"
+          ? "EVERY_LINK_IS_A_VALUE_AND_THE_PREDICTION_MATCHED_THE_MEASUREMENT"
+          : `EVERY_LINK_IS_A_VALUE_BUT_THE_EFFECT_IS:${String(effectKind ?? (isObj(effect) ? effect.reason : effect))}`,
+      furthest_link: ROUTINE_LINK_ORDER[furthest]!,
+      missing,
+    },
+  };
+}
+
+/** Collect the routine concepts (one per `routine|findingId`, over ALL scans) and apply the window. */
+function collectRoutineConcepts(
+  host: { carriers: Map<string, CarrierRead> },
+  routines: readonly string[] | null,
+  since: string | null,
+): { drafts: RoutineConceptDraft[]; filingRounds: { rec: Record<string, unknown>; line: number }[]; scansByRoutine: Map<string, RoutineScanRef[]>; reason: string | null } {
+  const carrier = host.carriers.get(ROUTINE_FINDINGS_REL);
+  if (carrier === undefined || !carrier.present) {
+    return { drafts: [], filingRounds: [], scansByRoutine: new Map(), reason: notEvaluated(`routine-carrier-absent:${ROUTINE_FINDINGS_REL}`) };
+  }
+  // `null` ⇒ every routine the carrier names (see `reportHost`'s note).
+  const wanted = routines === null ? null : new Set(routines);
+  const wantedRoutine = (r: string | null): boolean => r !== null && (wanted === null || wanted.has(r));
+  const scanRoundLines = new Map<string, number>();
+  const scansByRoutine = new Map<string, RoutineScanRef[]>();
+  const filingRounds: { rec: Record<string, unknown>; line: number }[] = [];
+  for (const { rec, line } of carrier.records) {
+    if (rec.kind === "scan-round") {
+      const runId = isStr(rec.runId, 1) ? String(rec.runId) : null;
+      if (runId !== null && !scanRoundLines.has(runId)) scanRoundLines.set(runId, line);
+      const routine = isStr(rec.routine, 1) ? String(rec.routine) : null;
+      if (wantedRoutine(routine)) {
+        const list = scansByRoutine.get(routine!) ?? [];
+        const ts = isStr(rec.ts, 1) ? String(rec.ts) : null;
+        list.push({ run_id: runId, ts, line, in_window: since === null || (ts !== null && Number.isFinite(Date.parse(ts)) && Date.parse(ts) >= Date.parse(since)), scan_round_line: line });
+        scansByRoutine.set(routine!, list);
+      }
+    } else if (rec.kind === "filing-round") {
+      if (wantedRoutine(isStr(rec.routine, 1) ? String(rec.routine) : null)) filingRounds.push({ rec, line });
+    }
+  }
+  // ⛔ A routine whose `scan-round` records are missing still has SCANS — the finding records name their
+  //    runId and carry the round's `ts`. The observation window must not read as empty just because the
+  //    round-summary line was never written, so those runs are folded in as well (⛔ not inferred from
+  //    the findings of ONE concept: every runId the routine's findings name is a scan that ran).
+  for (const { rec, line } of carrier.records) {
+    if (rec.kind !== "finding") continue;
+    const routine = isStr(rec.routine, 1) ? String(rec.routine) : null;
+    const runId = isStr(rec.runId, 1) ? String(rec.runId) : null;
+    if (runId === null || !wantedRoutine(routine)) continue;
+    const list = scansByRoutine.get(routine!) ?? [];
+    if (list.some((s) => s.run_id === runId)) continue;
+    const ts = isStr(rec.ts, 1) ? String(rec.ts) : null;
+    list.push({ run_id: runId, ts, line, in_window: since === null || (ts !== null && Number.isFinite(Date.parse(ts)) && Date.parse(ts) >= Date.parse(since)), scan_round_line: scanRoundLines.get(runId) ?? null });
+    scansByRoutine.set(routine!, list);
+  }
+  const groups = new Map<string, RoutineConceptDraft>();
+  for (const { rec, line } of carrier.records) {
+    if (rec.kind !== "finding") continue;
+    const routine = isStr(rec.routine, 1) ? String(rec.routine) : null;
+    if (!wantedRoutine(routine)) continue;
+    const findingId = isStr(rec.findingId, 1) ? String(rec.findingId) : null;
+    // ⛔ The record's OWN `concept_key` first (the producer writes it — see probe-routine.ts), then the
+    //    SHARED derivation over the same two fields. Two inputs, ONE definition (硬规则 5b); ⛔ never a
+    //    third spelling, and ⛔ never the record's `symbols`/`files` (they drift between scans).
+    const own = isStr(rec.concept_key, 1) ? String(rec.concept_key) : null;
+    const key = own ?? routineConceptKey(routine, findingId);
+    const groupId = key ?? `__unkeyed__:${line}`;
+    let g = groups.get(groupId);
+    if (g === undefined) {
+      g = {
+        routine,
+        finding_id: findingId,
+        concept_key: key,
+        concept_key_reason: key === null ? "the-finding-record-carries-no-routine-or-no-findingId-to-key-on" : null,
+        concept_key_from: own !== null ? "the-finding-record's-own-concept_key-field" : key !== null ? "derived-from-the-finding-record's-routine+findingId (routineConceptKey)" : "not-evaluated",
+        finding_records: [],
+        scans: [],
+        run_ids: new Set<string>(),
+        task_id: null,
+        filing: null,
+      };
+      groups.set(groupId, g);
+    }
+    g.finding_records.push({ rec, line });
+    const runId = isStr(rec.runId, 1) ? String(rec.runId) : null;
+    if (runId !== null) g.run_ids.add(runId);
+    const ts = isStr(rec.ts, 1) ? String(rec.ts) : null;
+    const inWindow = since === null || (ts !== null && Number.isFinite(Date.parse(ts)) && Date.parse(ts) >= Date.parse(since));
+    const existing = g.scans.find((s) => s.run_id === runId);
+    if (existing === undefined) {
+      g.scans.push({ run_id: runId, ts, line, in_window: inWindow, scan_round_line: runId === null ? null : scanRoundLines.get(runId) ?? null });
+    }
+  }
+  // ── concepts the FILING ROUNDS name but the carrier holds no `finding` record for ─────────────────
+  // ⛔ WITHOUT THIS, the `finding` link could never be missing: the population was derived FROM the
+  //    finding records, so its own first link was structurally always a value — a link that cannot take
+  //    a false value is not a measurement (硬规则 4). A filing round that names a findingId the carrier
+  //    has no record for is a real state (a lost/truncated carrier line), and the report must show it as
+  //    `finding: not-evaluated` with the filing join still readable, rather than dropping the concept —
+  //    dropping it is exactly the silent-loss shape the link exists to catch.
+  for (const { rec, line } of filingRounds) {
+    if (!isStr(rec.routine, 1)) continue;
+    const routine = String(rec.routine);
+    const runId = isStr(rec.runId, 1) ? String(rec.runId) : null;
+    const ts = isStr(rec.ts, 1) ? String(rec.ts) : null;
+    const inWindow = since === null || (ts !== null && Number.isFinite(Date.parse(ts)) && Date.parse(ts) >= Date.parse(since));
+    if (!inWindow) continue;
+    const mentioned = [
+      ...(Array.isArray(rec.dedup_state) ? rec.dedup_state : []),
+      ...(Array.isArray(rec.id_derivation) ? rec.id_derivation : []),
+      ...(Array.isArray(rec.rejected) ? rec.rejected : []),
+    ].filter(isObj);
+    for (const m of mentioned) {
+      const findingId = isStr(m.findingId, 1) ? String(m.findingId) : null;
+      if (findingId === null) continue;
+      const key = routineConceptKey(routine, findingId);
+      if (key === null || groups.has(key)) continue;
+      groups.set(key, {
+        routine,
+        finding_id: findingId,
+        concept_key: key,
+        concept_key_reason: null,
+        concept_key_from: "named-by-a-filing-round (the carrier holds no finding record for it)",
+        finding_records: [],
+        scans: [{ run_id: runId, ts, line, in_window: true, scan_round_line: runId === null ? null : scanRoundLines.get(runId) ?? null }],
+        run_ids: new Set<string>(runId === null ? [] : [runId]),
+        task_id: null,
+        filing: null,
+      });
+    }
+  }
+  const drafts = [...groups.values()]
+    .filter((g) => since === null || g.scans.some((s) => s.in_window))
+    .sort((a, b) => String(a.concept_key ?? `~${a.finding_records[0]?.line ?? 0}`).localeCompare(String(b.concept_key ?? `~${b.finding_records[0]?.line ?? 0}`)));
+  return { drafts, filingRounds, scansByRoutine, reason: null };
+}
+
+/** The whole routine-lineage block for one host — the finding→task→lifecycle→execution→merge→effect
+ *  chains PLUS the declaration of where they were read from. */
+async function buildRoutineLineage(
+  host: { root: string | null; branch: string; carriers: Map<string, CarrierRead>; modules: EngineModules; conceptKeyOf: (rec: unknown) => string | null },
+  routines: readonly string[] | null,
+  since: string | null,
+): Promise<Record<string, unknown>> {
+  const collected = collectRoutineConcepts(host, routines, since);
+  const carrier = host.carriers.get(ROUTINE_FINDINGS_REL);
+  for (const d of collected.drafts) d.filing = routineFilingJoin(d, collected.filingRounds);
+  const taskIds = collected.drafts
+    .map((d) => (isObj(d.filing) && isStr(d.filing.task_id, 1) ? String(d.filing.task_id) : null))
+    .filter((x): x is string => x !== null);
+  const [status, worker, fanIn, gate] = await Promise.all([
+    readCarrierFiltered(host.root, TASK_STATUS_EVENTS_REL, taskIds),
+    readCarrierFiltered(host.root, WORKER_OUTCOME_REL, taskIds),
+    readCarrierFiltered(host.root, FAN_IN_STEP_TRACE_REL, taskIds),
+    readCarrierFiltered(host.root, GATE_EVENTS_REL, taskIds),
+  ]);
+  // The filing join is computed ONCE per concept — it decides the task id, and the task id is what the
+  // four evidence carriers are filtered by before any of the later links can be read.
+  const concepts = collected.drafts.map((d) =>
+    buildRoutineConcept(host, d, (d.routine === null ? [] : collected.scansByRoutine.get(d.routine)) ?? [], { status, worker, fanIn, gate }),
+  );
+  const blockedReason = collected.reason !== null
+    ? collected.reason
+    : carrier !== undefined && carrier.present && carrier.kindless_lines > 0
+      ? notEvaluated(`routine-carrier-lines-without-kind:${carrier.kindless_lines}`)
+      : null;
+  if (blockedReason !== null) {
+    // A carrier that could not be read WHOLE cannot yield a closed chain: a line whose `kind` was lost
+    // may have been a finding, a filing round or a scan round ⇒ the population itself is uncertain.
+    for (const c of concepts) {
+      const chain = c.chain as Record<string, unknown>;
+      chain.closed = false;
+      chain.closed_reason = `LINEAGE_NOT_READABLE_WHOLE:${blockedReason}`;
+    }
+  }
+  return {
+    source_path: ROUTINE_SOURCE_PATH,
+    source_declaration: ROUTINE_SOURCE_DECLARATION,
+    window: {
+      since,
+      population_rule: ROUTINE_SOURCE_DECLARATION.window_rule,
+      routines: routines === null ? "all routines the carrier names (no --routine given)" : routines,
+    },
+    carriers: {
+      routine_findings: carrier === undefined ? { rel: ROUTINE_FINDINGS_REL, present: false, reason: notEvaluated("carrier-not-loaded") } : {
+        rel: ROUTINE_FINDINGS_REL,
+        present: carrier.present,
+        lines: carrier.lines,
+        malformed_lines: carrier.malformed_lines,
+        kindless_lines: carrier.kindless_lines,
+        kinds: countBy(carrier.records.map(({ rec }) => (isStr(rec.kind, 1) ? String(rec.kind) : "(absent)"))),
+        reason: carrier.reason,
+      },
+      task_status_events: { rel: TASK_STATUS_EVENTS_REL, present: status.present, lines: status.lines, matches: status.matches.length, malformed_lines: status.malformed_lines, reason: status.reason },
+      worker_outcome: { rel: WORKER_OUTCOME_REL, present: worker.present, lines: worker.lines, matches: worker.matches.length, malformed_lines: worker.malformed_lines, reason: worker.reason },
+      fan_in_step_trace: { rel: FAN_IN_STEP_TRACE_REL, present: fanIn.present, lines: fanIn.lines, matches: fanIn.matches.length, malformed_lines: fanIn.malformed_lines, reason: fanIn.reason },
+      gate_events: { rel: GATE_EVENTS_REL, present: gate.present, lines: gate.lines, matches: gate.matches.length, malformed_lines: gate.malformed_lines, reason: gate.reason, read: "filtered by the concept's task ids — the carrier is 244 MB on this host and one full parse costs ~0.8 GB RSS for a handful of records" },
+    },
+    concepts,
+    counts: {
+      concepts: concepts.length,
+      closed: concepts.filter((c) => (c.chain as Record<string, unknown>).closed === true).length,
+      with_task: taskIds.length,
+      rejected_at_filing: concepts.filter((c) => isObj(c.filing) && c.filing.accepted === false).length,
+      not_evaluated: concepts.filter((c) => typeof c.concept_key === "string" && isNotEvaluated(c.concept_key)).length,
+      chain_missing_histogram: countBy(concepts.flatMap((c) => ((c.chain as Record<string, unknown>).missing as string[]) ?? [])),
+    },
+    not_evaluated: blockedReason,
+  };
 }
 
 // ── rendering ─────────────────────────────────────────────────────────────────────────────────────
@@ -1399,6 +2187,25 @@ export function renderText(report: Record<string, unknown>): string {
           `${rec ? ` recurrence=${String(rec.kind)}` : ""}`,
       );
       out.push(`       chain: complete=${f.chain.complete} closed=${f.chain.closed} furthest=${f.chain.furthest_link}${f.chain.missing.length ? ` missing=[${f.chain.missing.join(",")}]` : ""}`);
+    }
+    // ── the routine lineage (the second source path) ────────────────────────────────────────────────
+    const rl = (h.routine_lineage ?? {}) as Record<string, unknown>;
+    if (Object.keys(rl).length > 0) {
+      const rc = (rl.counts ?? {}) as Record<string, unknown>;
+      const decl = (rl.source_declaration ?? {}) as Record<string, unknown>;
+      out.push(`   routine lineage — source_path=${String(rl.source_path)} (${String(decl.choice)})${rl.not_evaluated ? `  ${String(rl.not_evaluated)}` : ""}`);
+      out.push(`     population: ${String(rc.concepts)} concept(s); with_task=${String(rc.with_task)} rejected_at_filing=${String(rc.rejected_at_filing)} closed=${String(rc.closed)}`);
+      for (const c of (rl.concepts as Record<string, unknown>[]) ?? []) {
+        const chain = c.chain as Record<string, unknown>;
+        const life = c.task_lifecycle as Record<string, unknown> | null;
+        const exec = c.worker_fan_in_gate as Record<string, unknown>;
+        const merge = c.merge as Record<string, unknown> | null;
+        const eff = c.post_merge_effect;
+        out.push(`     · ${String(c.concept_key)}  scans=${String((c.finding as Record<string, unknown>)?.scan_count ?? "?")}  task=${fmt(c.task_id)}${life !== null && life !== undefined && !isNotEvaluated(life) ? ` [${String(life.status)}]` : ""}`);
+        out.push(`       execution=${String(exec?.state ?? "?")}  merge=${merge && !isNotEvaluated(merge) ? `${String(merge.sha).slice(0, 12)} @${String(merge.committed_at)}` : fmt(merge)}`);
+        out.push(`       effect=${isObj(eff) ? `${String(eff.kind)} recurrence=${String((eff.recurrence as Record<string, unknown> | undefined)?.kind)} scans_after_merge=${String((eff.recurrence as Record<string, unknown> | undefined)?.scans_after_merge)}` : fmt(eff)}`);
+        out.push(`       chain: complete=${String(chain.complete)} closed=${String(chain.closed)} furthest=${String(chain.furthest_link)}${(chain.missing as string[]).length ? ` missing=[${(chain.missing as string[]).join(",")}]` : ""}`);
+      }
     }
     const r = h.rounds;
     out.push(`   rounds(routine=${r.routine}, records examined=${r.records_examined})${r.not_evaluated ? `  ${r.not_evaluated}` : ""}:`);
@@ -1467,13 +2274,26 @@ export async function main(argv: string[] = process.argv): Promise<number> {
     process.stderr.write(`--since is not a parseable ISO timestamp: ${since}\n`);
     return 2;
   }
-  const routines = args.lists?.routine ?? ["open-semantic-discovery"];
+  // `--routine` is EXPLICIT or absent. Absent ⇒ the rounds block keeps its historical OSD default while
+  // the routine lineage covers every routine on the carrier (see `reportHost`).
+  const explicitRoutines = args.lists?.routine ?? null;
+  const routines = explicitRoutines ?? ["open-semantic-discovery"];
 
   const hosts: HostReport[] = [];
-  for (const h of hostList) hosts.push(await reportHost(h.name, h.root, routines[0]!, since));
+  for (const h of hostList) hosts.push(await reportHost(h.name, h.root, explicitRoutines, since));
   const report = {
     kind: "discovery-closed-loop-report",
-    window: { since, applies_to: "rounds only — the finding carriers are reported whole" },
+    // ⛔ TWO SOURCE PATHS, EACH NAMED (AC1). The Portfolio projection feeds the architecture-discovery
+    //    `findings` chain; the routine carriers feed `routine_lineage`. Neither reads the other's rows.
+    source_paths: {
+      portfolio_chain: {
+        choice: "portfolio-projection",
+        carriers_read: [PORTFOLIO_REL, OSD_FINDINGS_REL, ARCH_FINDINGS_REL, ROUTINE_FINDINGS_REL, DOGFOOD_FINDINGS_REL],
+        applies_to: "hosts[].findings — architecture-discovery findings that are rated/corrected in the Portfolio",
+      },
+      routine_lineage: ROUTINE_SOURCE_DECLARATION,
+    },
+    window: { since, applies_to: "rounds AND the routine-lineage population — the finding carriers themselves are reported whole" },
     routines,
     effect_vocabulary: {
       kinds: EFFECT_KINDS,
@@ -1486,6 +2306,8 @@ export async function main(argv: string[] = process.argv): Promise<number> {
       "DETERMINISTIC: no wall-clock 'now' enters the output; every cutoff comes from a value in a carrier.",
       "Every link is a value or `not-evaluated:<reason>`. `closed` requires EVERY link to be a value — which includes a REFUTER reading — AND the fix task's own `## Effect Prediction` to be matched by the post-merge measurement.",
       "The refuter link is read through the OSD refuter's own record reader for ALL THREE origins; an origin whose writer emits no `refutation_verdict` still reads `not-evaluated:<origin>-has-no-refuter-stage`, which is a statement about the MECHANISM, not about a refuter that ran and found nothing.",
+      "TWO SOURCE PATHS, DECLARED: `hosts[].findings` reads the Portfolio projection; `hosts[].routine_lineage` reads the routine carriers DIRECTLY (`.quay/routine-findings.jsonl` plus the task/lifecycle/worker/fan-in/gate evidence) and never consults the Portfolio. The four findings this report's own task names carry 0 Portfolio rows, so a Portfolio-only reader would print nothing for them.",
+      "The routine lineage's `post_merge_effect` distinguishes «no scan ran after the merge» (`not-evaluated`) from «a scan ran and did not carry the concept» (`no-recurrence-after-fix`); the first is an empty observation window, ⛔ not evidence that the fix held.",
     ],
   };
   process.stdout.write(args.flags.json === true ? `${JSON.stringify(report, null, 2)}\n` : `${renderText(report as unknown as Record<string, unknown>)}\n`);

@@ -876,6 +876,36 @@ export function routineTaskId(routine: string, findingId: string | null): string
   return `${ROUTINE_TASK_PREFIX}${a}-${b}`.slice(0, 100).replace(/-$/, "");
 }
 
+/** THE CONCEPT IDENTITY of a routine finding, across scans: `<routine>|<findingId>`.
+ *
+ *  WHY THE FINDING ID AND NOT THE SYMBOL SET: the probe re-derives `symbols` every round (they drift —
+ *  the header of this file measures 346 of 360 observed sets as subset/superset pairs), and `files`
+ *  carry `path:line` locations that move with every edit. `findingId` is the one field the probe emits
+ *  as its OWN name for the concept and REPEATS verbatim on a re-discovery of it (measured on this
+ *  host 2026-12-10: `store-listwithmalformed-four-copies` appears under three different runIds with
+ *  the byte-identical findingId). Prefixing the routine keeps the value discriminating across the
+ *  four routines without folding routine into the dedup key itself (the dedup key stays
+ *  `findingSubjectKey`'s — this is the closure REPORT's identity, a different question).
+ *
+ *  ⛔ `null` — never a placeholder — when either half is absent (硬规则 3b: "there is nothing to key"
+ *  must not read as a key; the old renderer wrote the literal `<none>` into the body, so a body that
+ *  named no subject carried a STRING that read as an identity at every downstream reader).
+ *
+ *  ONE definition, three call sites: the task-body renderer, the carrier writer (`probe-routine.ts`'s
+ *  finding records) and the closed-loop report all read this value, so a key written at filing time and
+ *  a key derived at report time cannot drift (硬规则 5b). */
+export function routineConceptKey(routine: string | null | undefined, findingId: string | null | undefined): string | null {
+  const r = String(routine ?? "").trim();
+  const f = String(findingId ?? "").trim();
+  if (r === "" || f === "") return null;
+  return `${r}|${f}`;
+}
+
+/** The explicit value a body/report writes where an identity could not be derived. ⛔ Never the
+ *  literal `<none>`: that string is indistinguishable from a real subject named "none" to every
+ *  reader that only tests for a non-empty token, which is exactly how the old body read. */
+export const NO_IDENTITY = "not-evaluated:the-finding-carries-no-identity-to-key-on";
+
 /** How many escape candidates `collisionEscapeId` will try before it gives up. A BOUND exists because
  *  an unbounded loop over a name space is not a mechanism, it is a hang; the bound is declared here so
  *  the failure direction ("no id available") is a named outcome rather than a timeout. */
@@ -1190,7 +1220,7 @@ export function escalationKey(f: FileableFinding): string {
  *  not observe. It therefore gets its OWN line (`repeat-rejection`), and the READER is generalized to
  *  recognize both — one channel, two structurally different causes on it. */
 export function escalationMarkerLine(subject: string, probeId: string | null): string {
-  return `- remedy-availability：\`blocked\` · subject：\`${subject}\` · host-execution-probe：\`${probeId ?? "<none>"}\``;
+  return `- remedy-availability：\`blocked\` · subject：\`${subject}\` · host-execution-probe：\`${probeId ?? NO_IDENTITY}\``;
 }
 
 /** The marker of the SECOND human-visible form: the subject kept being rejected by the THROTTLE
@@ -1256,7 +1286,7 @@ export function producerGate(f: FileableFinding, registered: Set<string> | null 
     return { ok: false, evaluated: true, reason: `producer: registry unreadable ⇒ '${named}' cannot be verified as registered (fail-closed)` };
   }
   if (!registered.has(named)) {
-    return { ok: false, evaluated: true, reason: `producer: '${named}' is not registered (registered: ${[...registered].sort().join(", ") || "<none>"})` };
+    return { ok: false, evaluated: true, reason: `producer: '${named}' is not registered (registered: ${[...registered].sort().join(", ") || "(none registered)"})` };
   }
   return { ok: true, evaluated: true, reason: `producer: '${named}' is registered` };
 }
@@ -1312,7 +1342,7 @@ export interface BlockedRemedyContext {
 function blockedRemedyBlock(f: FileableFinding, b: BlockedRemedyContext): string[] {
   const lines = [
     "⛔ **本立案的补救在【本机】不可执行** —— 例程机械执行 `plugin/freshness-producers.json` 声明的",
-    `可达性探针 \`${b.probeId ?? "<none>"}\`，读到的是**明确的授权拒绝**（`+ "`blocked`" + `），不是网络故障、`,
+    `可达性探针 \`${b.probeId ?? NO_IDENTITY}\`，读到的是**明确的授权拒绝**（`+ "`blocked`" + `），不是网络故障、`,
     "也不是「没读出来」（那两种是另一个取值）。⇒ 本任务⛔ **不进派发候选**，只走人可见通道。",
     "",
     `- 逐字观测：${b.observed ? `\`${b.observed}\`` : "（未记录）"}`,
@@ -1320,7 +1350,7 @@ function blockedRemedyBlock(f: FileableFinding, b: BlockedRemedyContext): string
     ...(b.remedy?.action ? [`- 补救（一）：${b.remedy.action}`] : []),
     ...(b.remedy?.alternative ? [`- 补救（二）：${b.remedy.alternative}`] : []),
     ...(b.producerCommand ? ["- 本 finding 自己的 producer 命令（逐字，来自 `plugin/freshness-producers.json`）：", `  \`${b.producerCommand}\``] : []),
-    `- ⛔ 读数不变（仍是 \`blocked\`）时**不重复立案同一主体**：\`${String(f.subject ?? "").trim() || "<none>"}\` 已在板上 ⇒ 不再升级第二次。`,
+    `- ⛔ 读数不变（仍是 \`blocked\`）时**不重复立案同一主体**：\`${String(f.subject ?? "").trim() || NO_IDENTITY}\` 已在板上 ⇒ 不再升级第二次。`,
   ];
   return lines;
 }
@@ -1355,7 +1385,7 @@ function repeatRejectionBlock(f: FileableFinding, b: RepeatRejectionContext): st
     `- 本轮拒绝理由（逐字）：${JSON.stringify(b.currentReason)}`,
     "- ⛔ 本立案**不裁定限流策略**（K / 窗口宽度 / 预算归属仍是人的选择，人 2026-09-20 裁定）；它只保证",
     "  「策略拒绝 ≠ 静默」。",
-    `- ⛔ 同一主体在板上已有升级时**不重复立案**：\`${String(f.subject ?? "").trim() || "<none>"}\` ⇒ 不再升级第二次。`,
+    `- ⛔ 同一主体在板上已有升级时**不重复立案**：\`${String(f.subject ?? "").trim() || NO_IDENTITY}\` ⇒ 不再升级第二次。`,
   ];
 }
 
@@ -1369,6 +1399,9 @@ export function renderRoutineTaskBody(
   opts?: { blocked?: BlockedRemedyContext; repeatRejection?: RepeatRejectionContext },
 ): string {
   const files = f.files.map((x) => `- \`${x}\``);
+  // The stable identity this filing and every later scan of the same concept share (see
+  // `routineConceptKey`). `null` ⇒ the body says so explicitly instead of naming `<none>`.
+  const conceptKey = routineConceptKey(ctx.routine, f.id);
   const blocked = opts?.blocked ?? null;
   const repeat = blocked ? null : opts?.repeatRejection ?? null;
   // 一个开关、两种形态：下面每一处都读「这具身子是不是在人可见通道上」。⛔ 两个独立布尔会让两种
@@ -1412,9 +1445,14 @@ export function renderRoutineTaskBody(
     // ⛔ 升级形态**不带** `- 观测符号：` 行：符号键是「可派发立案」的 dedup 空间，一个升级体若带符号，
     //   会在读数恢复 executable 之后把同一产出者的**全部**主语永久挡在派发通道之外（那正是本条要
     //   关掉的「越修越堵」形态）。主体由上面的标记行承载，⛔ 信息没有丢失。
+    // ⛔ `- concept_key：` is the STABLE identity every scan of this concept shares. It is written into
+    //    the body (not derived by each reader) so the task the routine files and the lineage the
+    //    closed-loop report prints key on ONE value. `NO_IDENTITY` is written when neither half exists —
+    //    ⛔ never the literal `<none>`, which read as a real identity at every downstream parser.
+    `- concept_key：\`${conceptKey ?? NO_IDENTITY}\``,
     ...(human
-      ? [`- subject：\`${String(f.subject ?? "").trim() || "<none>"}\``]
-      : [`- 观测符号：${f.symbols.map((s) => `\`${s}\``).join("、") || "<none>"}`]),
+      ? [`- subject：\`${String(f.subject ?? "").trim() || NO_IDENTITY}\``]
+      : [`- 观测符号：${f.symbols.map((s) => `\`${s}\``).join("、") || NO_IDENTITY}`]),
     ...(files.length ? ["- 涉及文件：", ...files] : []),
     ...(f.kind ? [`- kind：\`${f.kind}\``] : []),
     ...(f.verdict ? [`- verdict：\`${f.verdict}\``] : []),
@@ -1440,7 +1478,11 @@ export function renderRoutineTaskBody(
     "## Effect Prediction",
     "- metric: concept_recurs_after_merge",
     "- expected: false",
-    `- statement: 修复后 \`${String(f.subject ?? "").trim() || "<none>"}\` 不再以同一 subject 复发（同 concept_key 的后续记录数应为 0）`,
+    // ⛔ The STATEMENT names the concept's stable key, ⛔ never `<none>`: a prediction whose subject is
+    //    the literal `<none>` is unfalsifiable — every reader that treats a non-empty token as an
+    //    identity would be checking whether "none" recurs, which is a constant `false`. The key is the
+    //    same value the report's post-merge recurrence reading counts on.
+    `- statement: 修复后 \`${conceptKey ?? NO_IDENTITY}\` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）`,
     `- recorded_at: ${ctx.ts}`,
     "",
     // ⛔ 平标题，**不加 `（draft）` 后缀**：`SHAPE_SECTIONS` 两种都认，但 **checkbox 闸只认平标题** ——
@@ -1451,12 +1493,12 @@ export function renderRoutineTaskBody(
     "## AC",
     ...(blocked
       ? [
-        `- [ ] 上面那台机上那条补救被执行（或本机授权被开通），且 \`${ctx.carrier}\` 里 \`${String(f.subject ?? "").trim() || "<none>"}\` 的证据记录 \`ts\` 晚于本次升级`,
+        `- [ ] 上面那台机上那条补救被执行（或本机授权被开通），且 \`${ctx.carrier}\` 里 \`${conceptKey ?? NO_IDENTITY}\` 的证据记录 \`ts\` 晚于本次升级`,
         "- [ ] 处置结论可核：要么真的重跑了产出者并把新记录落进载体，要么写明是哪一侧的授权/磁盘前置仍不满足，⛔ 不以「已注意到」结案",
       ]
       : repeat
         ? [
-          `- [ ] \`${ctx.carrier}\` 里 \`${String(f.subject ?? "").trim() || "<none>"}\` 的证据记录 \`ts\` 晚于本次升级（产出者真的重跑了一次）`,
+          `- [ ] \`${ctx.carrier}\` 里 \`${conceptKey ?? NO_IDENTITY}\` 的证据记录 \`ts\` 晚于本次升级（产出者真的重跑了一次）`,
           "- [ ] 处置结论可核：要么写明限流策略的裁决（K / 窗口 / 预算归属 —— 人裁定），要么写明这次为什么仍不该跑产出者，⛔ 不以「已注意到」结案",
         ]
       : [
