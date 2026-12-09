@@ -1,7 +1,7 @@
 ---
 id: gap-provider-abi-offline-write-conformance
 title: GitHub Provider offline write behavior conforms to Native ABI
-status: todo
+status: ready
 labels:
   - gap
 parent: null
