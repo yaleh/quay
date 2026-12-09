@@ -75,12 +75,3 @@ Effective owner `quality-gate-driver` and cadence `interval:1440m` on all four s
 
 ### ADR-007 dark axis
 - L_G archguard: cycles=0 (entitySccCount=0, directoryCycleCount=0 across all 6 scopes, evaluated=true; `archguard-runner.ts --root .` exit 0)
-
-## Blocker
-
-**2026-12-09T16:36:38.822Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-architecture-analysis-effective-schedule-contract.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-architecture-analysis-effective-schedule-contract -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
-fan-in-ff-merge: measure ff_only_locked=false
-- run_id：wk-prod-anchor
