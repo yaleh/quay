@@ -9,7 +9,7 @@ children: []
 extra:
   schema: execution
 depends_on:
-  - gap-discovery-report-typed-outcome-classification
+  - gap-workspace-driver-deployment-reconciliation
 ---
 ## Proposal
 Extend the closed-loop report with reportable direct lineage from each routine finding and filing record to the corresponding task, task lifecycle, worker/fan-in/gate, merge, and post-merge effect. Choose and document one source path: read routine carriers directly or consume the Portfolio projection; do not silently duplicate sources. Define a stable, non-empty `concept_key` across scans. If identity cannot be derived, emit explicit `not-evaluated` and never use `<none>` as an identity. At authoring time, the four named recent findings are two done (`store-listwithmalformed-four-copies`, `local-recursive-walkers`) and two ready (`git-wrapper-eight-contracts`, `god-package-kernel-domain-vs-primitives-mix`); report that live state honestly rather than calling the chain closed.
