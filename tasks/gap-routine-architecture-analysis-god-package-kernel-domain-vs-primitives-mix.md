@@ -123,6 +123,7 @@ audit and relocate task-status-events / task-transition / control-state / contro
 - `plugin/scripts/touches-parser.ts`
 - `plugin/scripts/touches-relax-tighten.ts`
 - `plugin/scripts/verify-deliver-coldstart.sh`
+- `plugin/scripts/worker-driver.ts`
 - `plugin/scripts/worker-fan-in.ts`
 - `plugin/test/branch-selfhost-probe.test.mjs`
 - `plugin/test/carrier-registry-completeness.test.mjs`
