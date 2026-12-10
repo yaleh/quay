@@ -124,6 +124,17 @@ function runNode(args: string[], env: NodeJS.ProcessEnv = process.env, cwd = REP
 function exists(p: string): boolean { try { fs.accessSync(p); return true } catch { return false } }
 function readText(p: string): string | null { try { return fs.readFileSync(p, 'utf8') } catch { return null } }
 
+/**
+ * An UNAUTHENTICATED client is a missing READING, not a host defect (see agy-stage1-selfcheck's same
+ * rule): it can say nothing about the package or the server. This selfcheck only uses local
+ * subcommands (`--version`, `mcp list`, `mcp add-json`), so on today's CLI it never needs a login —
+ * but a version that starts requiring one must land in `not-evaluated` WITH THIS REASON, never in
+ * `failed` (which would blame the onboarding) and never in `passed` (硬规则 3b).
+ */
+function looksUnauthenticated(text: string): boolean {
+  return /authentication failed|not authenticated|authentication required|please (?:log|sign) ?in|unauthori[sz]ed/i.test(text)
+}
+
 // ── 1. the declaration (hosts.json) ─────────────────────────────────────────────────────────────
 
 function checkHostDeclaration(): void {
@@ -378,16 +389,28 @@ if (!LIVE || !version.present || !ws.ok) {
   const direct = runCodebuddy({ bin: CLI, args: ['mcp', 'list'], cwd: iso.nestedCwd, iso, timeoutMs: TIMEOUT_MS, log: invocations })
   const list1 = parseMcpList(direct.stdout, direct.stderr)
   const row = findEntry(list1, SERVER_NAME)
-  readings.directList = { exit: direct.status, row: row ?? null, stdout: direct.stdout.trim().slice(0, 800) }
-  push('session.directConnect', row?.status === 'connected' ? 'passed' : direct.error ? 'not-evaluated' : 'failed',
+  const unauthenticated = looksUnauthenticated(`${direct.stdout}\n${direct.stderr}`)
+  readings.directList = { exit: direct.status, row: row ?? null, unauthenticated, stdout: direct.stdout.trim().slice(0, 800) }
+  push('session.directConnect',
+    row?.status === 'connected' ? 'passed' : (direct.error || unauthenticated) ? 'not-evaluated' : 'failed',
     row?.status === 'connected'
       ? `codebuddy mcp list from the nested cwd (${iso.nestedCwd}): ${row.raw}`
-      : `no connected ${SERVER_NAME} row from ${iso.nestedCwd} (rows: ${JSON.stringify(list1.entries.map((e) => `${e.name}:${e.status}`))}, error=${direct.error ?? 'none'})`)
+      : unauthenticated
+        ? `the CLI reports an AUTHENTICATION failure, not a connection failure — the live reading cannot be taken (sign in and re-run): ${`${direct.stdout}${direct.stderr}`.trim().split(/\r?\n/)[0]?.slice(0, 200)}`
+        : `no connected ${SERVER_NAME} row from ${iso.nestedCwd} (rows: ${JSON.stringify(list1.entries.map((e) => `${e.name}:${e.status}`))}, error=${direct.error ?? 'none'})`)
+
+  // An unauthenticated client cannot answer either question (initialize or tools): both stay
+  // not-evaluated with the SAME named reason, never "failed" (which would blame the onboarding).
+  if (unauthenticated) {
+    push('session.tools', 'not-evaluated', 'the CLI is not authenticated — the tools reading cannot be taken (sign in and re-run)')
+  }
 
   // ── the CALL/PATH reading: the CLIENT'S OWN initialize + tools/list, through a transparent proxy.
   // ⛔ The proxy adds no behaviour (it forwards lines), so it cannot manufacture a handshake; the
   // judgement is `judgeProxyLog` — the ONE parser the Phase 0 probe introduced (硬规则 5b).
-  if (!installedEntry) {
+  if (unauthenticated) {
+    // (the tools arm above already carries the reason; the proxy arm would only repeat it)
+  } else if (!installedEntry) {
     push('session.tools', 'not-evaluated', 'the installed entry could not be read — nothing to proxy')
   } else {
     const shimDir = path.join(iso.root, 'shim')

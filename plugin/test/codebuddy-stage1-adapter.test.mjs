@@ -662,3 +662,32 @@ test('E2 (opt-in) the REAL selfcheck: nested-cwd initialize naming the Quay task
   assert.equal(doc.checks.find((c) => c.name === 'isolation.userConfigUntouched').state, 'passed');
   assert.equal(doc.checks.find((c) => c.name === 'isolation.zeroModelCalls').state, 'passed');
 });
+
+test('E3 an UNAUTHENTICATED client is not-evaluated (named reason), never failed and never passed', () => {
+  const dir = tmp('codebuddy-unauth-');
+  const bin = path.join(dir, 'codebuddy');
+  fs.writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+const argv = process.argv.slice(2);
+if (argv.includes('--version')) { process.stdout.write('2.190.0\\n'); process.exit(0); }
+if (argv[0] === 'mcp' && argv[1] === 'list') { process.stderr.write('Error: Not authenticated. Run \\\`codebuddy login\\\` to sign in.\\n'); process.exit(2); }
+if (argv[0] === 'mcp' && argv[1] === 'add-json') { process.stdout.write('ok\\n'); process.exit(0); }
+process.exit(2);
+`,
+  );
+  fs.chmodSync(bin, 0o755);
+
+  const r = runNode(selfcheckTs, ['--json', '--codebuddy', bin], { timeoutMs: 600_000 });
+  const doc = parseJsonOut(r, 'E3');
+  assert.equal(r.status, 3, `an unauthenticated client must reach exit 3, got ${r.status}`);
+  assert.equal(doc.verdict, 'not-evaluated');
+  for (const name of ['session.directConnect', 'session.tools']) {
+    const c = doc.checks.find((x) => x.name === name);
+    assert.equal(c.state, 'not-evaluated', `${name} must be not-evaluated when the client cannot authenticate`);
+    assert.match(c.detail, /AUTHENTICATION|not authenticated/, `${name} must NAME the authentication cause, got: ${c.detail}`);
+  }
+  // The static + install readings still pass: an auth failure says nothing about the declaration.
+  assert.equal(doc.checks.find((c) => c.name === 'config.tracked').state, 'passed');
+  assert.equal(doc.checks.find((c) => c.name === 'install.foreignEntryVerbatim').state, 'passed');
+});
