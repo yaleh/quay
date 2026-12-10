@@ -517,21 +517,62 @@ function doctorAgy(): HostReport {
   const agyBin = which('agy')
   readings.agyCliPresent = agyBin
   let pluginNames: string[] = []
+  // `agy plugin list --json` names the installed package's version and its path on disk. Both
+  // are KEPT (the parse used to keep only `name`): the version parity check below needs the
+  // path to find the package manifest, and the CLI-reported version is a cross-check reading.
+  let listedPath: string | null = null
+  let listedVersion: string | null = null
   if (agyBin) {
     const list = run('agy', ['plugin', 'list', '--json'], { cwd: WORKSPACE, timeoutMs: 20000 })
     if (list) {
       try {
         const arr = JSON.parse(list.out)
-        pluginNames = Array.isArray(arr) ? arr.map((p: any) => String(p?.name ?? p)).filter(Boolean) : []
+        if (Array.isArray(arr)) {
+          const entries = arr.map((p: any) => (p && typeof p === 'object' ? p : { name: p }))
+          pluginNames = entries.map((p: any) => String(p?.name ?? '')).filter(Boolean)
+          const mine = entries.find((p: any) => String(p?.name ?? '') === 'quay')
+          listedPath = typeof mine?.path === 'string' && mine.path ? mine.path : null
+          listedVersion = typeof mine?.version === 'string' && mine.version ? mine.version : null
+        }
       } catch {
         /* unreadable -> pluginNames stays [] but the check below reports not-evaluated */
       }
     }
   }
   readings.installedPlugins = pluginNames
+  readings.agyPluginListPath = listedPath
+  readings.agyPluginListVersion = listedVersion
   checks.push(pluginNames.length > 0
     ? { name: 'agy.pluginInstalled', state: 'passed', detail: `agy plugin list: ${pluginNames.join(', ')}` }
     : { name: 'agy.pluginInstalled', state: agyBin ? 'failed' : 'not-evaluated', detail: agyBin ? 'agy plugin list is empty — no installed package carries the skills' : 'agy CLI absent' })
+
+  // ── version parity against the stable dist (Codex parity: `codex.versionVsStableDist`) ──────
+  // Installed side = the INSTALLED PACKAGE's own `plugin.json`, in the directory `agy plugin list
+  // --json` names (conventional `<pluginsDir>/quay` when the CLI is absent or names a directory
+  // that is not there). ⛔ The CLI's own `version` field is NOT the judge: it is a reading, and
+  // deleting/corrupting `plugin.json` must land in `not-evaluated` — reading the CLI instead would
+  // make that negative arm green (hard rule 3b). The stable side reuses `stableDistVersion()`
+  // (no second version reader).
+  const pluginsDir = expandHome(h?.userInstall?.pluginsDir || '~/.gemini/config/plugins')
+  const installedPath = listedPath && isDir(expandHome(listedPath)) ? path.resolve(expandHome(listedPath)) : path.join(pluginsDir, 'quay')
+  const agyManifest = readJsonOrNull<any>(path.join(installedPath, 'plugin.json'))
+  const installedVersion = typeof agyManifest?.version === 'string' && agyManifest.version ? agyManifest.version : null
+  const distV = stableDistVersion()
+  readings.installedPath = installedPath
+  readings.installedVersion = installedVersion
+  readings.stableDistVersion = distV
+  if (!installedVersion || !distV) {
+    // Name WHICH side could not be read — "not evaluated" must not be a bare, unexplained state.
+    const sides = [
+      installedVersion ? null : `installed plugin.json unreadable at ${installedPath}`,
+      distV ? null : `stable dist unreadable at ${dist}`,
+    ].filter(Boolean)
+    checks.push({ name: 'agy.versionVsStableDist', state: 'not-evaluated', detail: `${sides.join('; ')} (installed=${installedVersion ?? 'unreadable'}, stable=${distV ?? 'unreadable'})` })
+  } else {
+    checks.push(installedVersion === distV
+      ? { name: 'agy.versionVsStableDist', state: 'passed', detail: `installed == stable dist == ${distV}` }
+      : { name: 'agy.versionVsStableDist', state: 'failed', detail: `installed ${installedVersion} (at ${installedPath}) != stable dist ${distV}` })
+  }
 
   // Skills actually visible to an agy session: installed plugin skills if present, else the
   // workspace .agents/skills fallback (agy resolves it from the workspace root).

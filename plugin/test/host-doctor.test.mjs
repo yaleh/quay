@@ -110,7 +110,11 @@ function makeMachine(opts = {}) {
   writeJson(path.join(home, '.gemini', 'config', 'mcp_config.json'), {
     mcpServers: { quay: { command: 'node', args: [dist, 'mcp'] } },
   })
-  for (const name of agySkillNames) fs.mkdirSync(path.join(home, '.gemini', 'config', 'plugins', 'quay', 'skills', name), { recursive: true })
+  const agyPlugin = path.join(home, '.gemini', 'config', 'plugins', 'quay')
+  for (const name of agySkillNames) fs.mkdirSync(path.join(agyPlugin, 'skills', name), { recursive: true })
+  // The installed package manifest: the agy version-parity check's INSTALLED side. `version`
+  // equals the stable dist's by construction, so a green machine is green for a reason.
+  writeJson(path.join(agyPlugin, 'plugin.json'), { name: 'quay', version })
 
   // ── the workspace the doctor judges ─────────────────────────────────────────────────────
   // Portable skill bodies, small enough to sit under agy's 24 KB loader limit.
@@ -120,18 +124,22 @@ function makeMachine(opts = {}) {
   writeFile(path.join(ws, '.codex', 'config.toml'), `[mcp_servers.quay]\ncwd = ${JSON.stringify(ws)}\n`)
 
   // ── fake CLIs (POSIX sh: resolvable through PATH without needing node on it) ────────────
+  // `agy plugin list --json` reports `version` + `path` for the installed package (the real CLI
+  // does; keeping only `name` is what this fixture used to do). Emitted with the `printf`
+  // BUILTIN — PATH here holds only this fixture's bin, so an external `cat` would not resolve.
+  const agyListJson = JSON.stringify([{ name: 'quay', version, path: agyPlugin }])
   writeSh(path.join(bin, 'codex'), `if [ "$1" = "mcp" ] && [ "$2" = "list" ]; then\n  printf 'quay        node     %s mcp\\n' ${JSON.stringify(dist)}\nfi\nexit 0`)
   writeSh(
     path.join(bin, 'agy'),
     [
       'if [ "$1" = "--version" ]; then echo "9.9.9"; exit 0; fi',
-      'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then echo \'[{"name":"quay"}]\'; exit 0; fi',
+      `if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then printf '%s\\n' '${agyListJson.replace(/'/g, "'\\''")}'; exit 0; fi`,
       `if [ "$1" = "mcp" ] && [ "$2" = "list" ]; then echo "quay  stdio  enabled  node ${dist} mcp"; exit 0; fi`,
       'exit 0',
     ].join('\n')
   )
 
-  return { root, home, ws, bin, dist, version, codexPlugin, claudeInstall }
+  return { root, home, ws, bin, dist, version, codexPlugin, claudeInstall, agyPlugin }
 }
 
 function runDoctor({ home, workspace, host = null, pathEnv = null }) {
@@ -237,6 +245,55 @@ test('host-doctor: agy skills are judged by CANONICAL names — a quay-init-only
   assert.equal(states(red, 'agy')['agy.skillsAvailable'], 'failed', 'a quay-init-only package must be red')
   const check = red.json.hosts.find((h) => h.host === 'agy').checks.find((c) => c.name === 'agy.skillsAvailable')
   assert.match(check.detail, /missing=\["init"\]/, 'the red must name the canonical skill that is absent')
+})
+
+// ── agy version parity vs the stable dist (Codex parity: `codex.versionVsStableDist`) ───────
+
+test('host-doctor: agy version parity — equal is passed, skew is failed naming BOTH versions', () => {
+  const m = makeMachine()
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+  const s = states(report, 'agy')
+  assert.equal(s['agy.versionVsStableDist'], 'passed', `equal versions must be green: ${report.stdout}\n${report.stderr}`)
+  // AC1: the three readings the check is built from are IN the report, not just internal state.
+  const readings = report.json.hosts[0].readings
+  assert.equal(readings.installedVersion, m.version)
+  assert.equal(readings.installedPath, path.resolve(m.agyPlugin), 'the installed side is the package agy names')
+  assert.equal(readings.stableDistVersion, m.version)
+
+  // The installed package lags the stable dist: a red whose detail names both sides.
+  const skewed = makeMachine()
+  writeJson(path.join(skewed.agyPlugin, 'plugin.json'), { name: 'quay', version: '1.0.0' })
+  const red = runDoctor({ home: skewed.home, workspace: skewed.ws, host: 'agy', pathEnv: skewed.bin })
+  assert.equal(states(red, 'agy')['agy.versionVsStableDist'], 'failed')
+  const check = red.json.hosts[0].checks.find((c) => c.name === 'agy.versionVsStableDist')
+  assert.match(check.detail, /installed 1\.0\.0/, 'the red must name the installed version')
+  assert.match(check.detail, /stable dist 1\.2\.3/, 'the red must name the stable version')
+  assert.equal(red.status, 1, 'a red version check must reach the exit code')
+})
+
+test('host-doctor: agy version parity — a missing or corrupt plugin.json is not-evaluated, never passed/failed', () => {
+  const m = makeMachine()
+
+  // ① deleted — an absent reading, never a version comparison
+  fs.rmSync(path.join(m.agyPlugin, 'plugin.json'))
+  const gone = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+  assert.equal(states(gone, 'agy')['agy.versionVsStableDist'], 'not-evaluated', 'a deleted plugin.json is not a version')
+  const goneCheck = gone.json.hosts[0].checks.find((c) => c.name === 'agy.versionVsStableDist')
+  assert.match(goneCheck.detail, /installed plugin\.json unreadable/, 'the detail must name the side that is unreadable')
+  assert.notEqual(gone.json.hosts[0].verdict, 'compatible', 'an untaken reading must not yield compatible')
+  assert.equal(gone.status, 3)
+
+  // ② corrupt (unparseable) — the SAME not-evaluated state, not a failed comparison against garbage
+  writeFile(path.join(m.agyPlugin, 'plugin.json'), '{ this is not json')
+  const corrupt = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+  assert.equal(states(corrupt, 'agy')['agy.versionVsStableDist'], 'not-evaluated')
+  assert.notEqual(corrupt.json.hosts[0].verdict, 'compatible')
+
+  // ③ restored — back to a deterministic reading (so the arms above cannot pass by being constant)
+  writeJson(path.join(m.agyPlugin, 'plugin.json'), { name: 'quay', version: m.version })
+  const restored = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+  assert.equal(states(restored, 'agy')['agy.versionVsStableDist'], 'passed')
+  assert.equal(restored.json.hosts[0].verdict, 'compatible', 'restoring a readable manifest returns a certain reading')
 })
 
 // ── the 2026-12-07 decision: default_tools_approval_mode ────────────────────────────────────
