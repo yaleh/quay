@@ -1,7 +1,7 @@
 ---
 id: gap-agy-skill-body-limit-remeasure-and-headroom
 title: agy 24KB 上限按当前版本重测，并给 init/quay-file-task 留出可读余量（测不到即 not-evaluated）
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -94,11 +94,3 @@ extra:
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal AC；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
-
-## Blocker
-
-**2026-12-10T03:31:44.745Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC4：文档必须逐字列出 quay 附加的内部 flag --buckets（否则 doc 与 code 双副本漂移）
-- run_id：wk-prod-anchor
-- session_id：230767f1-e471-4fa4-a46c-c771bbb79718
