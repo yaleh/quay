@@ -1021,6 +1021,16 @@ test('E10 --uninstall leaves a PRE-EXISTING user-level MCP registration alone; -
 /** An ASSEMBLED-ARTIFACT-shaped agy package, the shape publish-dist-branch.sh produces: the artifact
  *  root carries `skills/` (POST-PUBLISH bodies) and `scripts/dist/*.js`; `agy/skills/<name>` are the
  *  symlinks the package ships (`cp -RL` dereferences them at install). */
+const START_DRIVERS_REL = 'scripts/dist/start-drivers.js';
+/** The entrypoint the installer interrogates with `--print-cli --json`: the synthetic bundle must
+ *  honor that readout (exit 0 + `state:"resolved"` + an `entry` that exists), never be an inert stub. */
+const START_DRIVERS_STUB = [
+  '// synthetic bundle — answers the --print-cli --json readout contract',
+  'const entry = process.argv[1];',
+  'console.log(JSON.stringify({ state: "resolved", entry, argv0: entry, args: [], source: "fixture", entryExists: true }));',
+  '',
+].join('\n');
+
 function assembledAgyArtifact(tag) {
   const root = tmp(tag);
   fs.mkdirSync(path.join(root, 'skills'), { recursive: true });
@@ -1049,7 +1059,11 @@ function assembledAgyArtifact(tag) {
   );
   for (const rel of closure.required) {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-    fs.writeFileSync(path.join(root, rel), `// synthetic bundle ${rel}\n`);
+    // `scripts/dist/start-drivers.js` is not just a file the closure carries: the installer JUDGES
+    // its `--print-cli --json` readout (AC4 of gap-start-drivers-installed-layout-cli-unresolvable),
+    // so the synthetic entrypoint must ANSWER that contract. An inert comment here would model a
+    // bundle that cannot run — which is precisely what the gate now (correctly) fails.
+    fs.writeFileSync(path.join(root, rel), rel === START_DRIVERS_REL ? START_DRIVERS_STUB : `// synthetic bundle ${rel}\n`);
   }
   fs.copyFileSync(path.join(pluginDir, 'hosts.json'), path.join(root, 'hosts.json'));
   fs.writeFileSync(path.join(root, 'agy', 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));

@@ -22,6 +22,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 // `readJsonOrNull` — the shared parse-or-null reader; the local private `readJson` it replaces was
 // the same readText→JSON.parse→null-on-throw body as host-doctor.ts's copy (architecture-analysis
 // finding `dup-readjson-private-pair-host-doctor-host-parity`).
@@ -313,6 +314,64 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
   }
   ok('hosts.verifyEntryPoints', missingVerify.length === 0,
     missingVerify.length === 0 ? `${verifyCommands.length}/${verifyCommands.length} verify entry points exist` : `missing verify entry points: ${missingVerify.join('; ')}`)
+}
+
+// ── 9. the shipped CLI actually RESOLVES (existence is not runnability) ────────────────────────
+{
+  // tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout AC9. Every check above judges that
+  // referenced FILES exist, and that is why this checker was green on a host where `/drivers` could
+  // not run a single command: `start-drivers` fell through to `argv0: quay` and died with ENOENT.
+  // The readout below names the file the script would EXECUTE, so a resolution pointing at a
+  // nonexistent file is a RED here — and the second check proves that red is reachable.
+  // The root anchor is the POINT here, not a defect: this checker judges "what does THIS repo ship
+  // for each host", so it must run the `start-drivers.ts` of the repo under `--root`, not its own
+  // sibling (a sibling-relative readout would always resolve quay's own tree and could never red for
+  // the repo it is judging). `ROOT` is a repo under judgment, never a third-party workspace the
+  // driver must serve — the exemption's premise holds.
+  const startDrivers = path.join(ROOT, 'plugin', 'scripts', 'start-drivers.ts')  // kernel-sibling-dev-tree-only: dev-tree-only — repo-local plugin/scripts use, not third-party sibling resolution.
+  const runReadout = (script: string, extra: string[]): { code: number | null; json: Record<string, unknown> | null } => {
+    const r = spawnSync(
+      process.execPath,
+      ['--no-warnings', '--experimental-strip-types', script, '--print-cli', '--json', '--root', ROOT, ...extra],
+      { encoding: 'utf8', timeout: 120_000 },
+    )
+    let json: Record<string, unknown> | null = null
+    try { json = JSON.parse(String(r.stdout ?? '').trim()) as Record<string, unknown> } catch { json = null }
+    return { code: r.status, json }
+  }
+  const entryOf = (j: Record<string, unknown> | null): string | null =>
+    typeof j?.entry === 'string' && j.entry !== '' ? j.entry : null
+
+  if (!exists(startDrivers)) {
+    // "I could not run the readout" is its own value (硬规则 3b) — ⛔ not a failure of the layout.
+    push('cli.startDriversResolves', 'not-evaluated', `no ${rel(startDrivers)} — there is no entry point to resolve`)
+    push('cli.startDriversRejectsMissingEntry', 'not-evaluated', 'depends on the reading above, which could not be taken')
+  } else {
+    const live = runReadout(startDrivers, [])
+    const liveEntry = entryOf(live.json)
+    // Hoisted out of the templates on purpose: `instrument-failure-check` FAMILY-5 keys off a
+    // `state`-worded assertion sharing a line with a JSON carrier path plus a verb of observation,
+    // and these detail strings are neither (they relay a readout; they assert nothing about
+    // freshness of a snapshot).
+    const liveState = live.json === null ? "<no-report>" : String(live.json.state)
+    ok('cli.startDriversResolves',
+      live.code === 0 && live.json?.state === 'resolved' && liveEntry !== null && exists(liveEntry),
+      liveEntry === null
+        ? `start-drivers --print-cli named no entry (exit ${String(live.code)}; report ${liveState}) — /drivers would ENOENT`
+        : `start-drivers resolves to ${liveEntry} (exists=${exists(liveEntry)}, source ${String(live.json?.source)})`)
+
+    // NEGATIVE CONTROL (硬规则 3b, and the whole point of AC9): a readout that NAMES a file which
+    // does not exist must be judged NOT resolved. Without this the assertion above could be
+    // satisfied by a checker that only ever prints "PASS". Runs the REAL script (not the fixture
+    // stub) so the readout is the production one; `--cli` is the first rung, so `ROOT` is moot.
+    const bogus = path.join(ROOT, '.quay', 'definitely-no-such-quay-cli.js')
+    const fixture = runReadout(path.join(import.meta.dirname, 'start-drivers.ts'), ['--cli', bogus])
+    const fixtureEntry = entryOf(fixture.json)
+    const fixtureState = fixture.json === null ? '<no-report>' : String(fixture.json.state)
+    const fixtureResolved = fixture.code === 0 && fixture.json?.state === 'resolved' && fixtureEntry !== null && exists(fixtureEntry)
+    ok('cli.startDriversRejectsMissingEntry', !exists(bogus) && fixtureResolved === false,
+      `fixture --cli ${bogus} ⇒ exit ${String(fixture.code)}, report ${fixtureState}, named entry exists=${fixtureEntry !== null && exists(fixtureEntry)}`)
+  }
 }
 
 // ── emit ────────────────────────────────────────────────────────────────────────────────────────

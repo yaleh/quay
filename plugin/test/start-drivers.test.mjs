@@ -301,15 +301,15 @@ test("resolveCliInvocation — explicit .ts / explicit .js / source-tree / PATH 
   fs.writeFileSync(path.join(root, "packages", "quay", "bin", "quay.ts"), "");
   const src = resolveCliInvocation(root);
   assert.deepEqual(src.args, ["--experimental-strip-types", path.join(root, "packages", "quay", "bin", "quay.ts")]);
-  // PATH fallback when no source tree AND no vendor bundle.
+  // No source tree, no vendor bundle ⇒ NULL, never `quay` on PATH
+  // (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout removed that substitution).
   // `pluginRoot: null` is the explicit "there is no plugin root to probe" seam — the vendor branch
   // (`<plugin-root>/vendor/quay/dist/quay.js`, gap-start-drivers-cli-resolve-blind-to-vendor-layout-
-  // and-swallows-enoent) sits between the source tree and PATH, and would otherwise find THIS repo's
-  // real bundle here and never reach PATH.
+  // and-swallows-enoent) sits between the source tree and the install tiers, and would otherwise
+  // find THIS repo's real bundle here.
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), "sdr-cli2-"));
   const pathFallback = resolveCliInvocation(bare, undefined, { pluginRoot: null });
-  assert.equal(pathFallback.argv0, "quay");
-  assert.deepEqual(pathFallback.args, []);
+  assert.equal(pathFallback, null, "an unresolvable code root is not a PATH lookup");
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(bare, { recursive: true, force: true });
 });

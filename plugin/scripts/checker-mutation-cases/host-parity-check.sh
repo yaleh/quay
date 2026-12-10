@@ -80,6 +80,26 @@ EOF
   printf '# CLAUDE\n' > "${workdir}/CLAUDE.md"
   printf '#!/usr/bin/env bash\nexit 0\n' > "${workdir}/plugin/scripts/verify-stub.ts"
   printf '#!/usr/bin/env bash\nexit 0\n' > "${workdir}/plugin/scripts/runtime-helper.ts"
+  # Check 9 spawns the judged repo's OWN `plugin/scripts/start-drivers.ts` with `--print-cli --json`
+  # and judges the readout. The fixture must therefore CARRY that entry point (without it check 9 is
+  # NOT-EVALUATED → exit 3 → the baseline can never be green, which is how this case went always-red).
+  # The stub answers the readout CONTRACT only; whether a resolution is honest is re-judged by the
+  # checker (`exists(entry)`), which is what arm 5 exercises.
+  write_start_drivers_stub "${workdir}/plugin/scripts/verify-stub.ts"
+}
+
+# The `--print-cli` readout contract: `state` + `entry` (+ `source`). `--cli` wins over the derived
+# answer, exactly like the real ladder's first rung.
+write_start_drivers_stub() {
+  local default_entry="$1" out="${2:-${workdir}/plugin/scripts/start-drivers.ts}"
+  cat > "${out}" <<EOF
+#!/usr/bin/env node
+const argv = process.argv.slice(2)
+const val = (flag: string) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null }
+const entry = val('--cli') ?? ${default_entry@Q}
+process.stdout.write(JSON.stringify({ state: 'resolved', entry, source: 'fixture' }) + '\n')
+EOF
+  chmod +x "${out}"
 }
 for _s in alpha beta gamma; do mkdir -p "${workdir}/plugin/skills/${_s}"; done
 write_fixture
@@ -155,5 +175,17 @@ expect_red_on "a skill naming a runtime file the package does not carry" "codex.
 run_checker | grep -q 'missing: scripts/runtime-helper.ts' || { echo "WRONG-REASON — the failure must name scripts/runtime-helper.ts" >&2; exit 2; }
 mv "${workdir}/runtime-helper.bak" "${workdir}/plugin/scripts/runtime-helper.ts"
 expect_green "after restoring the runtime file"
+
+# ── arm 5: the CLI readout NAMES a file that does not exist ─────────────────────────────────────
+# Check 9 exists because every arm above judges that referenced files EXIST, which is why this
+# checker was green on host packages where `/drivers` could not run anything. A readout whose entry
+# does not exist must be a RED — that is the difference between "a document says so" and "the
+# resolution really lands on a file" (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout AC9).
+cp "${workdir}/plugin/scripts/start-drivers.ts" "${workdir}/start-drivers.bak"
+write_start_drivers_stub "${workdir}/.quay/definitely-no-such-quay-cli.js" "${workdir}/plugin/scripts/start-drivers.ts"
+expect_red_on "a --print-cli readout naming a nonexistent entry" "cli.startDriversResolves"
+run_checker | grep -q 'exists=false' || { echo "WRONG-REASON — the detail must report the named entry exists=false" >&2; exit 2; }
+cp "${workdir}/start-drivers.bak" "${workdir}/plugin/scripts/start-drivers.ts"
+expect_green "after restoring the readout"
 
 exit 0
