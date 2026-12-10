@@ -75,3 +75,11 @@ Codex 有 dev dogfood：`plugin/hosts.json:150` 的 `devWorkspace.mcpArgs` 指�
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal AC；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
+
+## Blocker
+
+**2026-12-10T06:18:18.211Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AGENTS.md must be concise (133 non-empty lines <= 120)
+- run_id：wk-prod-anchor
+- session_id：1d6b47d6-660e-44fb-a7e2-fca9a3dc14e3
