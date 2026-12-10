@@ -1,7 +1,7 @@
 ---
 id: gap-host-docs-supported-hosts-pointer
 title: README/plugin README/init 安装参考补齐 supported-hosts 指针（不复制 recipe）
-status: ready
+status: done
 labels:
   - gap
 parent: null
