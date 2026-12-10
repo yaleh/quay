@@ -92,6 +92,10 @@ import { resolveServeEnvelope, scopeLaunchArgv, serveScopeUnavailableReport } fr
 // The alternative — keep a private generic flag loop forever — is the duplication this task exists
 // to remove (semantic-dedup-scan `parseargs-handrolled-residuals`).
 import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
+// ⛔ The install tiers are NOT re-derived here: `resolve-quay-cli.ts` is the ONE fact source for
+// "where is quay installed" (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout). A fifth
+// copy of the layout knowledge is exactly the drift this repo keeps removing (硬规则 5b).
+import { resolveQuayCli } from "./resolve-quay-cli.ts";
 // The serve host's in-memory ceiling (`NODE_OPTIONS=--max-old-space-size=…`) is SINGLE-SOURCED in the
 // Core leaf `packages/quay/src/serve/serve-heap-cap.ts` — the SAME implementation this host's other spawn
 // site (`packages/quay/src/cli/server.ts:spawnHost`) uses
@@ -187,7 +191,16 @@ export function resolveWorkspaceRoot(startDir: string): string | null {
  *  set: an explicit answer beats a derived guess, and a harness that names a root is authoritative
  *  even when the bundle is not there (we then report "not found", we do not silently probe a
  *  different tree). Otherwise derive it from this file's own location, which needs no env at all.
- *  Returns null only when neither source yields a path. */
+ *  Returns null only when neither source yields a path.
+ *
+ *  ⛔ INSTALLED PACKAGES ARE `<plugin-root>/scripts/dist/start-drivers.js`, NOT `…/scripts/…`
+ *  (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout). The old `basename(dir) !== "scripts"
+ *  ⇒ null` test was structurally blind to every install layout — the agy package
+ *  (`~/.gemini/config/plugins/quay/scripts/dist/`) and the Codex one
+ *  (`~/.codex/plugins/cache/quay-local/quay/<v>/scripts/dist/`) both put the entry one level deeper
+ *  — so the vendor branch was skipped on exactly the hosts that have no source tree, and the script
+ *  fell through to a PATH lookup that can only fail. `dist/` is the BUILD OUTPUT directory of
+ *  `scripts/`, so walking up past it recovers the same plugin root the source layout yields. */
 export function resolvePluginRoot(
   env: NodeJS.ProcessEnv = process.env,
   scriptUrl: string = import.meta.url,
@@ -195,7 +208,8 @@ export function resolvePluginRoot(
   const fromEnv = env.CLAUDE_PLUGIN_ROOT;
   if (typeof fromEnv === "string" && fromEnv.trim() !== "") return path.resolve(fromEnv.trim());
   const scriptPath = scriptUrl.startsWith("file:") ? fileURLToPath(scriptUrl) : scriptUrl;
-  const dir = path.dirname(path.resolve(scriptPath));
+  let dir = path.dirname(path.resolve(scriptPath));
+  while (path.basename(dir) === "dist") dir = path.dirname(dir); // installed: <plugin-root>/scripts/dist/
   if (path.basename(dir) !== "scripts") return null; // not the <plugin-root>/scripts/ layout
   return path.dirname(dir);
 }
@@ -205,40 +219,104 @@ export interface CliResolveOptions {
    *  file's own path); `null` ⇒ no plugin root, so skip the vendor branch entirely (test seam). */
   pluginRoot?: string | null;
   env?: NodeJS.ProcessEnv;
+  /** Home directory for tier ④ (the install record / stable dist). Default `os.homedir()`; a test
+   *  seam so the tier can be pointed at an EMPTY home instead of the machine's real one. */
+  homeDir?: string;
 }
 
-/** Resolve how to invoke the `quay` CLI. Precedence:
- *    explicit `--cli` > source-tree `<root>/packages/quay/bin/quay.ts` (dev checkout) >
- *    bundled `<plugin-root>/vendor/quay/dist/quay.js` (quay-init's upgrade-channel layout —
- *    the provider path points at `<plugin-root>/vendor/quay-native`, so the CLI bundle is a
- *    sibling and NOT on PATH) > `quay` on PATH (user-scope install).
+/** Which rung of the ladder produced the invocation — enumerated, so a log line can say whether
+ *  the third-party project is running the CLI its install record pins or the stable dist. */
+export type CliSource = "explicit" | "source-tree" | "plugin-vendor" | "install-record" | "stable-dist";
+
+export interface CliEntry {
+  /** The file that is actually executed. A PATH, not a boolean: it is the thing that must EXIST,
+   *  and "resolved" is not checkable for staleness while a path is (硬规则 3 — this is the value
+   *  `--print-cli` publishes and the two verify gates assert on). */
+  entry: string;
+  argv0: string;
+  args: string[];
+  source: CliSource;
+}
+
+/**
+ * The CODE-ROOT half of the ladder — every branch that answers "which quay does the tree I was
+ * handed contain?", and nothing else:
  *
- *  The vendor branch is why a third-party project can run this at all: quay-init's runtime
- *  migration installs the bundles under the plugin root and never puts `quay` on PATH, so
- *  before this branch existed the third-party case fell straight through to a PATH lookup
- *  that could only fail. */
-export function resolveCliInvocation(
+ *   ① explicit `--cli` > ② source-tree `<root>/packages/quay/bin/quay.ts` (dev checkout) >
+ *   ③ bundled `<plugin-root>/vendor/quay/dist/quay.js` (quay-init's upgrade-channel layout —
+ *      the provider path points at `<plugin-root>/vendor/quay-native`, so the CLI bundle is a
+ *      sibling and NOT on PATH)
+ *
+ *  ⛔ There is deliberately NO PATH fallback: `quay` on PATH may be a different build with
+ *  different verbs and different `.quay/` semantics, so "I could not tell" must not be laundered
+ *  into "I ran some quay" (硬规则 3b). `null` is the not-evaluated answer.
+ *
+ *  ⛔ The INSTALL tiers (Claude Code install record, stable dist) are NOT here: this function
+ *  answers ONLY for the code root it was given, which is what `meta-driver.ts`'s `goalCliResolvable`
+ *  needs (a fixture root must be able to resolve to nothing). The script's full ladder is
+ *  `resolveStartDriversCli` below.
+ */
+function resolveCodeRootCli(
   root: string,
-  explicitCli?: string,
-  opts: CliResolveOptions = {},
-): { argv0: string; args: string[] } {
+  explicitCli: string | undefined,
+  opts: CliResolveOptions,
+): CliEntry | null {
   if (typeof explicitCli === "string" && explicitCli.trim() !== "") {
     const p = path.resolve(explicitCli);
-    if (p.endsWith(".ts")) return { argv0: process.execPath, args: ["--experimental-strip-types", p] };
-    return { argv0: process.execPath, args: [p] };
+    if (p.endsWith(".ts")) return { entry: p, argv0: process.execPath, args: ["--experimental-strip-types", p], source: "explicit" };
+    return { entry: p, argv0: process.execPath, args: [p], source: "explicit" };
   }
   const srcTs = path.join(root, "packages", "quay", "bin", "quay.ts");
   if (fs.existsSync(srcTs)) {
-    return { argv0: process.execPath, args: ["--experimental-strip-types", srcTs] };
+    return { entry: srcTs, argv0: process.execPath, args: ["--experimental-strip-types", srcTs], source: "source-tree" };
   }
   const pluginRoot = opts.pluginRoot === undefined ? resolvePluginRoot(opts.env) : opts.pluginRoot;
   if (pluginRoot) {
     const vendorJs = path.join(pluginRoot, "vendor", "quay", "dist", "quay.js");
     if (fs.existsSync(vendorJs)) {
-      return { argv0: process.execPath, args: [vendorJs] };
+      return { entry: vendorJs, argv0: process.execPath, args: [vendorJs], source: "plugin-vendor" };
     }
   }
-  return { argv0: "quay", args: [] };
+  return null;
+}
+
+/** Resolve how to invoke the `quay` CLI. See `resolveCodeRootCli` for the branches; returns
+ *  `null` when none of them applies (⛔ never a PATH substitution). */
+export function resolveCliInvocation(
+  root: string,
+  explicitCli?: string,
+  opts: CliResolveOptions = {},
+): { argv0: string; args: string[] } | null {
+  const e = resolveCodeRootCli(root, explicitCli, opts);
+  return e === null ? null : { argv0: e.argv0, args: e.args };
+}
+
+/**
+ * The FULL ladder this script runs — the code-root half, then tier ④: the CLI **fact source**
+ * `plugin/scripts/resolve-quay-cli.ts` (install record → stable dist), which is the ONE place that
+ * knows where quay is installed (`docs/references/external-consumer-cli-location.md`). ⛔ Not a
+ * fifth parser: an installed package (`~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js`,
+ * `~/.codex/plugins/cache/quay-local/quay/<v>/scripts/dist/`) has neither `packages/` nor
+ * `vendor/`, and the stable dist at `~/.local/share/quay/quay.js` is what the skills' host tables
+ * already promise for those hosts. Delegating is what keeps that promise from rotting.
+ */
+export function resolveStartDriversCli(
+  root: string,
+  explicitCli?: string,
+  opts: CliResolveOptions = {},
+): CliEntry | null {
+  const fromCodeRoot = resolveCodeRootCli(root, explicitCli, opts);
+  if (fromCodeRoot !== null) return fromCodeRoot;
+  const r = resolveQuayCli({ projectDir: root, homeDir: opts.homeDir });
+  if (r.state !== "resolved") return null;
+  // The record's `bin/quay` is a +x shim ⇒ exec it directly; a bare `vendor/.../quay.js` (or the
+  // stable dist when it lost +x) is a JS module ⇒ run it with this Node.
+  if (r.cli !== null && r.cliExecutable === true) {
+    return { entry: r.cli, argv0: r.cli, args: [], source: r.tier === "stable-dist" ? "stable-dist" : "install-record" };
+  }
+  const js = r.bundle ?? r.cli;
+  if (js === null) return null;
+  return { entry: js, argv0: process.execPath, args: [js], source: r.tier === "stable-dist" ? "stable-dist" : "install-record" };
 }
 
 /** Human-readable one-liner for a resolved invocation (used for the stderr self-report). */
@@ -667,6 +745,12 @@ interface Options {
   cli?: string;
   serveTimeoutMs: number;
   json: boolean;
+  /** `--print-cli`: resolve and REPORT the CLI, then exit without starting anything. A readout,
+   *  not an action — it exists so `agy-plugin-install.sh --verify` and `host-parity-check.ts` can
+   *  assert "on this host the package resolves to a file that EXISTS" instead of asserting a
+   *  document says so (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout AC9: both gates
+   *  were green while `/drivers` could not run a single command). */
+  printCli: boolean;
 }
 
 const USAGE = `start-drivers — start promotion + worker + outer + goal drivers and the web server (idempotent)
@@ -684,7 +768,10 @@ Flags:
                          the port is resolved by the same definition point and defaults to 0 =
                          kernel-assigned ephemeral (read back from .quay/server.json). Pass it only
                          to pin an exact port; a real collision then fails loudly.
-  --cli <path>           Explicit quay CLI path (default: auto-resolve source-tree → plugin vendor bundle → PATH).
+  --cli <path>           Explicit quay CLI path (default: auto-resolve source-tree → plugin vendor
+                         bundle → Claude Code install record → stable dist; ⛔ never PATH).
+  --print-cli            Resolve and report the quay CLI, then exit — no drivers, no server. Exit 0
+                         when a rung resolved, 3 when none did (not-evaluated). Read-only.
   --serve-timeout <ms>   How long to wait for the spawned serve host to report its verdict (default: ${DEFAULT_SERVE_TIMEOUT_MS}).
   --json                 Machine-readable summary on stdout.
 
@@ -720,7 +807,7 @@ host, wait for its pid to die, spawn a fresh one); unreadable ⇒ LEFT ALONE and
 function parseArgs(argv: string[]): { opts: Options; help: boolean; error?: string } {
   const { flags, help, error } = baseParseArgs(argv, {
     minArgs: 0,
-    usage: "[--root <path>] [--host <ip>] [--port <p>] [--cli <path>] [--serve-timeout <ms>] [--json]",
+    usage: "[--root <path>] [--host <ip>] [--port <p>] [--cli <path>] [--print-cli] [--serve-timeout <ms>] [--json]",
     help: "return",
     unknown: "reject",
     errors: "return",
@@ -729,6 +816,7 @@ function parseArgs(argv: string[]): { opts: Options; help: boolean; error?: stri
       host: { type: "string" },
       port: { type: "string" },
       cli: { type: "string" },
+      "print-cli": { type: "boolean" },
       "serve-timeout": { type: "string" },
       json: { type: "boolean" },
     },
@@ -747,6 +835,7 @@ function parseArgs(argv: string[]): { opts: Options; help: boolean; error?: stri
       cli: str(flags.cli),
       serveTimeoutMs: num(flags["serve-timeout"], DEFAULT_SERVE_TIMEOUT_MS),
       json: flags.json === true,
+      printCli: flags["print-cli"] === true,
     },
     help: help === true,
     error,
@@ -778,7 +867,13 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
-  const root = resolveWorkspaceRoot(opts.root ?? process.cwd());
+  // `--print-cli` is a LAYOUT readout, not a workspace operation: it must work in a tree with no
+  // `.quay/config.yml` (CI checkout, a freshly installed plugin package), because that is exactly
+  // where the two verify gates run it. Requiring a workspace there would make the assertion
+  // "could not evaluate" on the trees it is meant to judge (硬规则 3b).
+  const root = opts.printCli
+    ? path.resolve(opts.root ?? process.cwd())
+    : resolveWorkspaceRoot(opts.root ?? process.cwd());
   if (!root) {
     process.stderr.write(
       `start-drivers: no .quay/config.yml found (searched from ${opts.root ?? process.cwd()} upward). ` +
@@ -786,11 +881,40 @@ async function main(argv: string[]): Promise<number> {
     );
     return 1;
   }
-  const inv = resolveCliInvocation(root, opts.cli);
+  const inv = resolveStartDriversCli(root, opts.cli);
+  if (inv === null) {
+    // ⛔ NOT `argv0: "quay"` — that PATH fallback is the defect this task removes (the install
+    // flow never puts `quay` on PATH, so it could only end in ENOENT). "Could not resolve" is its
+    // own answer, and it says which rungs were tried.
+    process.stderr.write(
+      `start-drivers: quay CLI NOT-EVALUATED for ${root} — tried: explicit --cli, ` +
+        `${path.join(root, "packages", "quay", "bin", "quay.ts")} (source tree), ` +
+        `<plugin-root>/vendor/quay/dist/quay.js (plugin bundle), the Claude Code install record, and the ` +
+        `stable dist ~/.local/share/quay/quay.js. ⛔ Not falling back to \`quay\` on PATH.\n`,
+    );
+    return 3;
+  }
   // Self-report WHICH quay is being driven (stderr, so --json stdout stays machine-readable). The
   // third-party failure mode this task fixes was a silent one: zero bytes of output plus a PATH
   // lookup nobody could see. One line makes the selected CLI part of the record.
-  process.stderr.write(`start-drivers: quay CLI = ${formatInvocation(inv)}\n`);
+  process.stderr.write(`start-drivers: quay CLI = ${formatInvocation(inv)} (${inv.source})\n`);
+  if (opts.printCli) {
+    // Read-only: the resolution IS the product. `entry` is the file that must exist, so the two
+    // verify gates assert on a path rather than on a document's claim (AC9).
+    const entryExists = fs.existsSync(inv.entry);
+    if (opts.json) {
+      process.stdout.write(
+        `${JSON.stringify({ state: entryExists ? "resolved" : "not-evaluated", ...inv, entryExists, root }, null, 2)}\n`,
+      );
+    } else {
+      process.stdout.write(`${formatInvocation(inv)}\nsource: ${inv.source}\nentry:  ${inv.entry}\n`);
+    }
+    return entryExists ? 0 : 3;
+  }
+  // Self-report WHICH quay is being driven (stderr, so --json stdout stays machine-readable). The
+  // third-party failure mode this task fixes was a silent one: zero bytes of output plus a PATH
+  // lookup nobody could see. One line makes the selected CLI part of the record.
+  process.stderr.write(`start-drivers: quay CLI = ${formatInvocation(inv)} (${inv.source})\n`);
 
   const report: Record<string, unknown> = { root, cli: formatInvocation(inv), drivers: {} as Record<string, unknown>, serve: {} as Record<string, unknown> };
   const drv = report.drivers as Record<string, unknown>;
