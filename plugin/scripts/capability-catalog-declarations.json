@@ -465,7 +465,10 @@
     "host-readiness-probe.ts": "Does this machine's HOST reading actually RUN on a cadence — a due round executes host-doctor --json once and appends {ts, exit, hosts[], classification} to .quay/host-doctor-round.jsonl, with exit 0 = healthy, exit 1 = finding, and exit 3 = not-evaluated carrying a NON-EMPTY reason (a reading that was NOT taken is never filed as a finding and never dressed as healthy), while the doctor itself stays out of runner-static-gate / scripts/test.sh / .github / fan-in because it reads $HOME and spawns host CLIs? (tasks/gap-host-doctor-scheduled-machine-readings)",
     "host-parity-check.ts": "Does this REPO ship the per-host surface plugin/hosts.json declares — every portable skill delivered to each host package, every portable skill carrying a host mapping for all three hosts, and no agy skill over its 24 KB loader limit?",
     "agy-plugin-install.sh": "Does the agy host actually carry quay skill capability after an install — the package matching plugin/hosts.json portableSkills (12/12), agy plugin validate --strict green on the source AND the installed tree, the installed plugin reporting every declared skill, and the user-level MCP server registered — with --dry-run printing the exact plan and writing nothing, and every reading that could not be taken (no agy, unauthenticated, declaration unreadable, no stable dist) reported as its own NOT-EVALUATED instead of as a pass?",
-    "workspace-driver-reconciliation.ts": "Which Quay workspaces under a given root are deployed the way their configuration says, and which are silently not — reconciling, per workspace, configured routines against their effective schedules/owners and installed probe specs, declared/active/alive driver kinds, and the latest SUCCESSFUL round versus the latest attempt (which may have failed), all through the existing runtime readers and with every absent or unreadable input kept as its own state (no anchor / unreadable-or-malformed anchor / driver not enabled / routine not installed or never-trigger / failed run / missing-or-unreadable carrier / not evaluated)? (tasks/gap-workspace-driver-deployment-reconciliation)"
+    "workspace-driver-reconciliation.ts": "Which Quay workspaces under a given root are deployed the way their configuration says, and which are silently not — reconciling, per workspace, configured routines against their effective schedules/owners and installed probe specs, declared/active/alive driver kinds, and the latest SUCCESSFUL round versus the latest attempt (which may have failed), all through the existing runtime readers and with every absent or unreadable input kept as its own state (no anchor / unreadable-or-malformed anchor / driver not enabled / routine not installed or never-trigger / failed run / missing-or-unreadable carrier / not evaluated)? (tasks/gap-workspace-driver-deployment-reconciliation)",
+    "codebuddy-probe-lib.ts": "What are the shared Phase 0 measuring primitives for the two CodeBuddy probes — the isolated spawn (HOME + CODEBUDDY_CONFIG_DIR redirected, CODEBUDDY_BASE_URL pointed at a discard port), the per-invocation record that makes \"no model service was called\" a reading, the byte-level user-config fingerprint, the 'mcp list' health-check parsing (stdout AND stderr), and the embedded recording/proxy MCP shims? (tasks/gap-codebuddy-mcp-phase0-probe)",
+    "codebuddy-compat-probe.ts": "Can the INSTALLED CodeBuddy CLI be handed an MCP server declaration through an ISOLATED config root (CODEBUDDY_CONFIG_DIR + redirected HOME), read it, spawn the server from a nested cwd, and complete a real JSON-RPC handshake — while the current user's ~/.codebuddy config files stay byte-identical and no model service is called? Reports passed / failed / not-evaluated, records the user's CURRENT config state as its own cell, measures user/local/project config scopes, and exercises four negative arms (missing client, corrupted config, unspawnable server, initialize-refusing server) each with a checkable reading. (tasks/gap-codebuddy-mcp-phase0-probe, goal AC-954)",
+    "codebuddy-mcp-path-probe.ts": "What argv does CodeBuddy spawn for the local Quay MCP server (resolved from .quay/config.yml with Core's provider semantics), from which cwd does the server run when the client is launched from a nested workspace, does the CLIENT complete JSON-RPC initialize, and how many tools does it discover — measured through a transparent stdio proxy so the count is the client's own tools/list response rather than the probe's handshake? Each reading is three-valued; two broken controls (initialize refused / tools/list failed) must be distinguished by the same judge, and dimensions Phase 0 does not attempt (project scope inside an approved session, model-session tool discovery) are recorded not-evaluated with their reason. (tasks/gap-codebuddy-mcp-phase0-probe, goal AC-954)"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -917,7 +920,10 @@
     "host-readiness-probe.ts": "按需",
     "host-parity-check.ts": "按需",
     "agy-plugin-install.sh": "按需",
-    "workspace-driver-reconciliation.ts": "按需"
+    "workspace-driver-reconciliation.ts": "按需",
+    "codebuddy-probe-lib.ts": "按需",
+    "codebuddy-compat-probe.ts": "按需",
+    "codebuddy-mcp-path-probe.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1359,7 +1365,10 @@
     "host-readiness-probe.ts": "失效前提：① .quay/config.yml 的 loop.host_readiness: 不再是本例程的声明处（改由 driver 代码或另一个平面声明）；② quality-gate-driver 不再把本例程装进 Layer-1b 例程表；③ host-doctor --json 的契约改变（hosts[] 形状、per-host verdict 词表 compatible|incompatible|not-evaluated、退出码 0|1|3）；④ .quay/routine-last-run.json 不再是持久窗口。任一发生 ⇒ 判据需重写，而不是继续引用本模块。",
     "host-parity-check.ts": "失效前提：① plugin/hosts.json remains the declaration and plugin/skills/<name>/SKILL.md the canonical content; ② the Codex package skill set is still declared by plugin/hosts.json portableSkills/hostOnlySkills (plugin/codex-skills.json was deleted by gap-host-skills-single-source) and hosts.codex.skills.packageRoot still names the package-root directory; ③ agy still has the 24000-byte skill body limit. If the declaration moves, update this checker's source path rather than the claim.",
     "agy-plugin-install.sh": "失效前提：agy 仍提供 plugin validate --strict --json / plugin install / plugin list --json / mcp list / mcp add 子命令；插件仍安装到 ~/.gemini/config/plugins/NAME 且 skills 仍从包根 skills/ 读取；agy 仍拒绝逃逸插件根的符号链接（故需先 dereference）；agy 仍不在 args 里展开 ~（故只需改写安装副本里的稳定 dist 路径）。任一变化都要按「读不懂即未评估」处理，不得回落为 pass",
-    "workspace-driver-reconciliation.ts": "失效前提：① DRIVER_KINDS 的 carriers/tsKey 或 anchor.pid/anchor.json/anchor-desired.json/anchor-kind-stops.json 的布局变更；② driver-version-readings.loadedVersionReading 的 loadedKernelSource 两值（proc-cmdline / anchor-state）改名或消失；③ probe-routine.ts 的 readRoutinesConfig/selectProbeRoutines/resolveProbeSpecRoot/PROBE_TRACK_OWNER 或 quality-gate-driver 的 DEFAULT_PROBE_ROUTINE_DECLS 变更；④ round 记录不再以 ts + error/action=error/stopped_mid_round/facts[].state 表达轮结局（结局词表需按新形状重写）；⑤ 两层模式重新引入迭代计数器（every(N) 再次可 due）。"
+    "workspace-driver-reconciliation.ts": "失效前提：① DRIVER_KINDS 的 carriers/tsKey 或 anchor.pid/anchor.json/anchor-desired.json/anchor-kind-stops.json 的布局变更；② driver-version-readings.loadedVersionReading 的 loadedKernelSource 两值（proc-cmdline / anchor-state）改名或消失；③ probe-routine.ts 的 readRoutinesConfig/selectProbeRoutines/resolveProbeSpecRoot/PROBE_TRACK_OWNER 或 quality-gate-driver 的 DEFAULT_PROBE_ROUTINE_DECLS 变更；④ round 记录不再以 ts + error/action=error/stopped_mid_round/facts[].state 表达轮结局（结局词表需按新形状重写）；⑤ 两层模式重新引入迭代计数器（every(N) 再次可 due）。",
+    "codebuddy-probe-lib.ts": "失效前提：① CodeBuddy still resolves its config root from CODEBUDDY_CONFIG_DIR (default ~/.codebuddy) and still writes user scope to <configDir>/.mcp.json、local scope 到 <configDir>/.codebuddy.json（per-project 键）—— measured on 2.190.0, 2026-12-10；② 'mcp list' still performs its own local JSON-RPC health check（initialize → notifications/initialized → tools/list）without a model call，并仍把 project-scope 的 Needs approval 行写在 STDERR；③ 'mcp add-json -s user' 仍是 CLI 自己的配置写入口；④ 模型调用仍由 CODEBUDDY_BASE_URL 决定，因此指向 discard 端口可以让它本地失败。任一条不再成立时，调用方 probe 必须报 not-evaluated，而不是把旧形状当读数。",
+    "codebuddy-compat-probe.ts": "失效前提：① CodeBuddy 2.190.0 的配置/健康检查形状不变（mcp add-json 写 <CODEBUDDY_CONFIG_DIR>/.mcp.json；mcp list 真连本地 server；project scope 以 Needs approval 出现在 stderr）；② CODEBUDDY_CONFIG_DIR 仍是配置根且 mcp add/mcp list 都服从它（measured 2026-12-10）；③ 坏配置仍被静默当作「没有 server」而不是被命名——本 probe 把这个缺口记成 diagnosticNamed:false，若某版本开始点名，该字段跟着变而不影响 verdict。",
+    "codebuddy-mcp-path-probe.ts": "失效前提：① .quay/config.yml providers.<id>.{path, mcp_entry, env} 仍是 Quay MCP 启动声明的单一正本，且 Core connectResolvedProvider 仍以 provider dir 为 cwd、./ 环境值相对 workspace root 解析；② CodeBuddy 仍从 session cwd 启动 stdio server（因此 argv 里的相对路径必须由本 probe 绝对化）；③ mcp list 仍会 initialize + tools/list（否则 tools 计数无法从 proxy 日志读到）；④ mcp list 的 ✓ Connected 仍不覆盖 tools 步骤（measured：tools/list 失败仍打印 ✓）——这正是 probe 从 tools/list 响应而非 ✓ 取计数的原因。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1801,7 +1810,10 @@
     "host-readiness-probe.ts": "2026-12-10",
     "host-parity-check.ts": "2026-12-07",
     "agy-plugin-install.sh": "2026-12-07",
-    "workspace-driver-reconciliation.ts": "2026-12-10"
+    "workspace-driver-reconciliation.ts": "2026-12-10",
+    "codebuddy-probe-lib.ts": "2026-12-10",
+    "codebuddy-compat-probe.ts": "2026-12-10",
+    "codebuddy-mcp-path-probe.ts": "2026-12-10"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2243,7 +2255,10 @@
     "host-readiness-probe.ts": "keyword",
     "host-parity-check.ts": "enumerative",
     "agy-plugin-install.sh": "keyword",
-    "workspace-driver-reconciliation.ts": "enumerative"
+    "workspace-driver-reconciliation.ts": "enumerative",
+    "codebuddy-probe-lib.ts": "enumerative",
+    "codebuddy-compat-probe.ts": "enumerative",
+    "codebuddy-mcp-path-probe.ts": "enumerative"
   },
   "CONSUMER": {
     "agy-compat-probe.ts": "谁按：AGENTS.md 的 agy 段与 plugin/scripts/agy-stage1-selfcheck.sh 的读者；运行 node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 不是 Core 运行时依赖。",
@@ -2483,7 +2498,10 @@
     "host-readiness-probe.ts": "谁按：quality-gate-driver.ts 的 Layer-1b 常驻例程环 —— 启动时 hostReadinessRoutineFromConfig(root) 读 .quay/config.yml loop.host_readiness: 装配例程，每 due 轮跑一次 host-doctor --json 并把 {ts, exit, hosts[], classification} 追加进 .quay/host-doctor-round.jsonl（exit 3 = not-evaluated 且 reason 非空）。也可直接跑 CLI：node --experimental-strip-types plugin/scripts/host-readiness-probe.ts --root <ws> --json。⛔ 不立案、不写 tasks/ 或 goals/、不进 static gate / suite / fan-in。",
     "host-parity-check.ts": "谁按：① suite 的 CODE-class 静态门 —— runner-static-gate.ts 的 run_static_checks 以 always 层注册（每个任务的 scoped 门 + 每次 full-suite 都跑，gap-host-verification-parity AC1）；② 两个宿主 selfcheck 的声明集读取走 gate-script-lib.sh#hosts_declared_portable_skills（同一个 shell 读者，两个 selfcheck 都不带自己的技能清单，AC4）；③ 人按需 node --experimental-strip-types plugin/scripts/host-parity-check.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。",
     "agy-plugin-install.sh": "谁按：publish-dist-branch.sh 的 --install-agy 分支（从发布产物 artifact/agy 安装，绝不装 dev 检出）；人/会话按需运行 --dry-run 预览、--verify 复核已装状态；plugin/scripts/agy-stage1-selfcheck.sh 与其共享同一份 hosts.json 声明集",
-    "workspace-driver-reconciliation.ts": "谁按：人/CI 手动 —— node --experimental-strip-types plugin/scripts/workspace-driver-reconciliation.ts --root <workspace-or-parent> [--discover] [--json] [--now <epoch-ms>] [--plugin-root <dir>] [--max-depth <n>]；退出码 0=报告产出、2=用法/选择错。测试面 = plugin/test/workspace-driver-reconciliation.test.mjs（proc-cmdline vs anchor-state 来源、per-kind enabled/active/alive、not-due vs never-trigger、失败轮不覆盖 last success 的 ts/status/carrier、八种缺失/不可读状态、发现+选中+重复 JSON 字节一致、只读负控制 + 注入正控制）。⛔ 不进 fan-in / scoped-gate / 任何每任务热路径。"
+    "workspace-driver-reconciliation.ts": "谁按：人/CI 手动 —— node --experimental-strip-types plugin/scripts/workspace-driver-reconciliation.ts --root <workspace-or-parent> [--discover] [--json] [--now <epoch-ms>] [--plugin-root <dir>] [--max-depth <n>]；退出码 0=报告产出、2=用法/选择错。测试面 = plugin/test/workspace-driver-reconciliation.test.mjs（proc-cmdline vs anchor-state 来源、per-kind enabled/active/alive、not-due vs never-trigger、失败轮不覆盖 last success 的 ts/status/carrier、八种缺失/不可读状态、发现+选中+重复 JSON 字节一致、只读负控制 + 注入正控制）。⛔ 不进 fan-in / scoped-gate / 任何每任务热路径。",
+    "codebuddy-probe-lib.ts": "谁按：codebuddy-compat-probe.ts 与 codebuddy-mcp-path-probe.ts（唯一两个消费者；本文件是库，无 CLI 入口，被 import 时不执行任何测量）。⛔ 不是 Core 运行时依赖，不改 Provider ABI。",
+    "codebuddy-compat-probe.ts": "谁按：goal AC-954 的 runnable criterion（'node --experimental-strip-types plugin/scripts/codebuddy-compat-probe.ts --json --assert-measured'，退出码 0=passed / 1=failed / 3=not-evaluated）、codebuddy-mcp-path-probe.ts --evidence 的组合报告、与 plugin/test/codebuddy-stage1-adapter.test.mjs。⛔ 不写用户配置、不调模型服务、不是 Core 运行时依赖。",
+    "codebuddy-mcp-path-probe.ts": "谁按：goal AC-954 的 runnable criterion（'node --experimental-strip-types plugin/scripts/codebuddy-mcp-path-probe.ts --json --assert-measured'，0/1/3）、docs/evidence/codebuddy-phase0-measurement.json 的唯一生成入口（--evidence，组合 compat 报告）、与 plugin/test/codebuddy-stage1-adapter.test.mjs。⛔ 不写用户配置、不调模型服务、不是 Core 运行时依赖。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
