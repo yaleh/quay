@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { resolvePluginRoot, resolveStartDriversCli } from "../scripts/start-drivers.ts";
 import { resolveQuayCli, resolveStableDist } from "../scripts/resolve-quay-cli.ts";
@@ -96,6 +96,46 @@ test("① an installed package (no packages/, no vendor/) resolves through the i
   }
 });
 
+// ── AC2 (tasks/gap-start-drivers-installed-layout-cli-unresolvable) — the DERIVED path ────────
+//
+// The previous task's AC2 handed a synthetic plugin root to the resolver as an ARGUMENT, i.e. it
+// gave the function the answer and then checked that the function echoed it — so the real path
+// (`opts.pluginRoot` omitted ⇒ derive from this file's own location) was never asserted. This test
+// asserts THAT path: the entry lives at `<root>/scripts/dist/start-drivers.js` — the layout every
+// install package ships — and the ONLY thing the resolver is allowed to read is the entry's own
+// location. `CLAUDE_PLUGIN_ROOT` is empty and `opts.pluginRoot` is not supplied to the derivation.
+test("AC2 — a `<root>/scripts/dist/` package with no packages/ derives <root> and resolves its OWN vendor bundle", () => {
+  const tmp = tmpdir("sdt-ac2-");
+  try {
+    // The installed shape: <root>/scripts/dist/start-drivers.js + <root>/vendor/quay/dist/quay.js,
+    // and NO <root>/packages/quay (so the source-tree rung cannot answer).
+    const root = path.join(tmp, "installed-plugin");
+    const entry = path.join(root, "scripts", "dist", "start-drivers.js");
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, "// fixture entry — the derivation reads only its path\n", "utf8");
+    const vendor = path.join(root, "vendor", "quay", "dist", "quay.js");
+    fs.mkdirSync(path.dirname(vendor), { recursive: true });
+    fs.writeFileSync(vendor, "// fixture bundled CLI — never executed by this test\n", "utf8");
+    const workspace = path.join(tmp, "ws");
+    fs.mkdirSync(path.join(workspace, ".quay"), { recursive: true });
+    fs.writeFileSync(path.join(workspace, ".quay", "config.yml"), "providers: {}\n", "utf8");
+
+    // ⛔ The plugin root is DERIVED by the code under test from the fixture entry's own path (no
+    // env, no hand-built answer). Revert `while (basename(dir) === "dist") dir = dirname(dir)` to
+    // the pre-fix `const dir = dirname(scriptPath)` and this assertion is the first to go red.
+    const derived = resolvePluginRoot({}, pathToFileURL(entry).href);
+    assert.equal(derived, root, "the derivation must climb out of the build-output dir (`scripts/dist/`)");
+
+    const inv = resolveStartDriversCli(workspace, undefined, { pluginRoot: derived, homeDir: emptyHome(tmp) });
+    assert.notEqual(inv, null, "the vendor rung must answer — the pre-fix ladder answered `quay` on PATH");
+    assert.equal(inv.source, "plugin-vendor", "the PACKAGE's own bundle, not a machine-wide install surface");
+    assert.equal(inv.entry, vendor);
+    assert.ok(path.isAbsolute(inv.entry) && fs.existsSync(inv.entry), "an absolute path to a file that exists");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // ── ② tier ② is the stable dist ─────────────────────────────────────────────────────────────
 
 test("② resolveStableDist — a path always, an executability reading only when the file is there", () => {
@@ -133,6 +173,52 @@ test("② resolveQuayCli — no install record + a stable dist ⇒ resolved / ti
     const cli = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", RESOLVER, "--project", project, "--home", home, "--field", "cli"], { encoding: "utf8" });
     assert.equal(cli.status, 0);
     assert.equal(cli.stdout.trim(), dist);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ── AC3 (tasks/gap-start-drivers-installed-layout-cli-unresolvable) — the dist is MOVEABLE ─────
+//
+// A tier that can only ever answer "resolved" is not a measurement. This arm takes the reading,
+// then MOVES THE FILE AWAY and requires the reading to change state — with a fake `quay` first on
+// PATH, so any laundering of "I could not tell" into "I ran some quay" would be visible in the
+// output instead of silent.
+test("AC3 — stable dist present ⇒ resolved; MOVE IT AWAY ⇒ not-evaluated + exit 3, and a `quay` on PATH is never substituted", () => {
+  const tmp = tmpdir("sdt-ac3-");
+  try {
+    const { home, dist } = stableDistHome(tmp);
+    const project = path.join(tmp, "consumer");
+    fs.mkdirSync(project, { recursive: true });
+
+    const before = resolveQuayCli({ homeDir: home, projectDir: project });
+    assert.equal(before.state, "resolved");
+    assert.equal(before.tier, "stable-dist");
+    assert.equal(before.bundle, dist);
+    assert.ok(fs.existsSync(dist), "the resolved dist is a REAL file — the agy/Codex answer from the host table");
+
+    // The agitation half: the same home, the same project, one file gone.
+    fs.rmSync(dist);
+
+    const fakeBin = path.join(tmp, "fakebin");
+    fs.mkdirSync(fakeBin, { recursive: true });
+    const fake = path.join(fakeBin, "quay");
+    fs.writeFileSync(fake, "#!/usr/bin/env node\nprocess.stdout.write('FAKE-QUAY-FROM-PATH\\n')\n", "utf8");
+    fs.chmodSync(fake, 0o755);
+
+    const r = spawnSync(
+      process.execPath,
+      ["--no-warnings", "--experimental-strip-types", RESOLVER, "--project", project, "--home", home, "--json"],
+      { encoding: "utf8", env: { ...process.env, PATH: `${fakeBin}${path.delimiter}${process.env.PATH ?? ""}` } },
+    );
+
+    assert.equal(r.status, 3, "not-evaluated has its own exit code — never 0 once the dist is gone");
+    const out = stripNodeNoise(`${r.stdout}\n${r.stderr}`);
+    assert.doesNotMatch(out, /FAKE-QUAY-FROM-PATH/, "⛔ nothing on PATH was executed");
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.state, "not-evaluated");
+    assert.equal(j.stableDist, null);
+    assert.match(String(j.reason), /no stable dist/, "the reason names the file it wanted");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

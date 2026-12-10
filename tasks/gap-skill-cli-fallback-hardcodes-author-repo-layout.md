@@ -220,3 +220,11 @@ PASS cli.startDriversRejectsMissingEntry: fixture --cli …/definitely-no-such-q
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
+
+## Blocker
+
+**2026-12-10T06:21:57.267Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (682/682 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：6b366649-b543-43f8-82b4-ccacb8f7ab25

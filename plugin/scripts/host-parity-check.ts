@@ -323,7 +323,12 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
   // not run a single command: `start-drivers` fell through to `argv0: quay` and died with ENOENT.
   // The readout below names the file the script would EXECUTE, so a resolution pointing at a
   // nonexistent file is a RED here — and the second check proves that red is reachable.
-  const startDrivers = path.join(ROOT, 'plugin', 'scripts', 'start-drivers.ts')
+  // The root anchor is the POINT here, not a defect: this checker judges "what does THIS repo ship
+  // for each host", so it must run the `start-drivers.ts` of the repo under `--root`, not its own
+  // sibling (a sibling-relative readout would always resolve quay's own tree and could never red for
+  // the repo it is judging). `ROOT` is a repo under judgment, never a third-party workspace the
+  // driver must serve — the exemption's premise holds.
+  const startDrivers = path.join(ROOT, 'plugin', 'scripts', 'start-drivers.ts')  // kernel-sibling-dev-tree-only: dev-tree-only — repo-local plugin/scripts use, not third-party sibling resolution.
   const runReadout = (script: string, extra: string[]): { code: number | null; json: Record<string, unknown> | null } => {
     const r = spawnSync(
       process.execPath,
