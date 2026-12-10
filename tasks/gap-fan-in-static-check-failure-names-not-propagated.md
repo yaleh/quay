@@ -90,25 +90,6 @@ OUTCOME { "outcome": "red", "step": "suite",
 **⑥ AC2 `## Blocker` 文本**（`formatExitedNotLandedReason` → `buildBlockerSection`，即 `projectBlockerToTaskRecord` 的同一入口）：
 
 ```
-## Blocker
-
-**2026-12-10T00:00:00.000Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (682/682 files) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /tmp/baselinerered-staticgate-*/suite.log
-- run_id：staticgate
-```
-
-`grep -c "floor concurrency"` = **0**；`grep -c "kernel-sibling-resolution-check"` = **1**。
-
-**⑦ 负控制（普通测试红 tests>0）**——同一个 `runMechanicalFanIn`、同一份 `## Blocker` 构造入口：
-
-```
-{"step":"suite-end","ok":false,"reason":"suite red"}
-```
-
-记录里**没有** `failedCheckers` / `staticCheck` / `tests` 键（缺键 = 不适用，硬规则 6），Blocker 文本不含任何静态 checker 名。⇒ 两者在载体上可区分（AC3 的两个方向都取到读数）。
-
-**测试**：`plugin/test/worker-fan-in-baseline-red.test.mjs` 新增 4 个用例（单元三态 + 真 `runMechanicalFanIn` 静态门中止 + 普通测试红负控制 + 恢复梯每档携带名字），29/29 绿。
 
 ## Dark axis (ADR-007)
 
