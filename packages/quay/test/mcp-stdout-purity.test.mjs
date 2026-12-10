@@ -40,6 +40,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { test } from "node:test";
 import { QUAY_CLI, QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 import { createStore } from "../../quay-native/src/store.ts";
 
@@ -167,7 +168,10 @@ rl.on("line", (line) => {
 });
 `;
 
-async function main() {
+// `node:test` (not a hand-rolled PASS/FAIL counter) — the repo's test-framework policy requires it
+// for every NEW test file; the raw-stdio client below is the harness under test, not a substitute
+// for the test runner.
+test("mcp stdout purity: every registered tool call leaves an all-JSON stdout", async () => {
   const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "quay-mcp-purity-workspace-"));
   const tasksDir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-mcp-purity-tasks-"));
   const TASK = "MCP-PURITY-1";
@@ -310,6 +314,4 @@ async function main() {
     fs.rmSync(workspaceRoot, { recursive: true, force: true });
     fs.rmSync(tasksDir, { recursive: true, force: true });
   }
-}
-
-await main();
+});

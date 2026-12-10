@@ -628,8 +628,25 @@
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
       },
       "structural": "plugin/scripts/develop-deliver-tgz.sh 2114 -> 2115 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-10 (gap-mcp-stdout-pollution-drops-strict-client — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6580,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6882,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+302) — a deliberate, one-off cost, and the SMALLEST of the three shapes this task could have taken. plugin/scripts/agy-stage1-selfcheck.sh was a pure shell harness (embedded=[]); AC6 moves its Stage-4 evidence from agy's `tools/list` records to a REAL `tools/call`, and that reading is produced by the ONE existing implementation — plugin/scripts/agy-mcp-path-probe.ts (硬规则 5b: a second handshake inside the .sh would be exactly the drift this repo deleted once). The self-check therefore invokes it (one `node --experimental-strip-types …/agy-mcp-path-probe.ts … --call-status` command substitution), which is a command-position `node … .ts` ⇒ the census charges ALL of the file's code lines, not just the added ones. That is why +302 > the +20 lines actually added. The two rejected alternatives each cost MORE on the axis this census measures: (a) `node -e '<inline JSON parser>'` — measured first, it charged the same 302 AND added an embedded program on top; (b) copy the handshake logic into bash — a second implementation, invisible to every checker. Raising the ratchet is the honest response here: the gain this task buys is on L_T (a strict client stops dropping the server), not on this axis. ⛔ Not folded in silently: the task's whole `.sh` delta is exactly this file.",
+      "attribution": {
+        "embeddedInterpreterLines": "+302 = plugin/scripts/agy-stage1-selfcheck.sh 282 -> 302 code lines, embedded [] -> [node]: its ENTIRE code-line count moves onto the axis (0 charged before, 302 charged now). Measured with the checker's OWN primitives (countCodeLines + extractEmbeddedInterpreters) on `git show develop:plugin/scripts/agy-stage1-selfcheck.sh` (282 code lines, embedded []) vs this tree (302, embedded [node]); live `sh-census-check.ts --json` totals = 6882 and its `files[]` entry for this path reads {codeLines:302, embedded:[\"node\"]}. Residual = 0 BY CONSTRUCTION: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/agy-stage1-selfcheck.sh — every other touched file is .ts/.mjs/.json, outside a `*.sh` census.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/agy-stage1-selfcheck.sh 282 -> 302 code lines, embedded [] -> [node]; per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
     }
   ],
-  "embeddedInterpreterLines": 6580,
+  "embeddedInterpreterLines": 6882,
   "duplicateCopies": 0
 }

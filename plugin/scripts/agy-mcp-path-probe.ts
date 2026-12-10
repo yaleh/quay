@@ -118,6 +118,11 @@ interface Args {
   server: string;
   live: boolean;
   timeoutSec: number;
+  /** Machinery mode for shell consumers (agy-stage1-selfcheck.sh): print ONE token describing the
+   *  call-path reading and exit 0. This exists so a `.sh` calls the probe and reads a token instead
+   *  of embedding its own JSON parser — one implementation of the judgement (硬规则 5b), and the
+   *  judgement stays in TS where the report shape is known. */
+  callStatus: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -130,6 +135,7 @@ function parseArgs(argv: string[]): Args {
     unknown: 'reject',
     flags: {
       json: { type: 'boolean' },
+      'call-status': { type: 'boolean' },
       'no-live': { type: 'boolean' },
       project: { type: 'string' },
       cwd: { type: 'string' },
@@ -140,8 +146,9 @@ function parseArgs(argv: string[]): Args {
   });
   if (parsed.help) {
     process.stdout.write(
-      'Usage: node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project <dir> --cwd <dir> [--json] [--agy <path>] [--server quay] [--no-live] [--timeout <seconds>]\n' +
-        '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated\n',
+      'Usage: node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project <dir> --cwd <dir> [--json] [--call-status] [--agy <path>] [--server quay] [--no-live] [--timeout <seconds>]\n' +
+        '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated\n' +
+        '  --call-status: print one token (ok:<tool> | impure:<n> | call-failed:<why> | no-call | unreadable) and exit 0\n',
     );
     process.exit(0);
   }
@@ -164,6 +171,7 @@ function parseArgs(argv: string[]): Args {
     project: project === undefined ? cwd : path.resolve(project),
     cwd: requestedCwd === undefined ? cwd : path.resolve(requestedCwd),
     json: parsed.flags.json === true,
+    callStatus: parsed.flags['call-status'] === true,
     agyPath: agyPath ? agyPath : 'agy',
     server: server ? server : 'quay',
     live: parsed.flags['no-live'] !== true,
@@ -747,9 +755,28 @@ function printHuman(r: McpPathReport): void {
   out(`=== VERDICT: ${r.verdict.toUpperCase()} ===`);
 }
 
+/**
+ * The call-path reading as ONE machine token, for shell consumers.
+ *
+ * Precedence is deliberate: a polluted stdout outranks everything (a strict client is already gone
+ * before it can use the response), then the call outcome, then the absent-tool case. `unreadable`
+ * is the "the report itself could not be produced" state — never folded into `ok`.
+ */
+export function callStatusToken(r: McpPathReport): string {
+  const impure = r.handshake.unparseableLines.count;
+  if (impure > 0) return `impure:${impure}`;
+  if (!r.handshake.call) return 'no-call';
+  const c = r.handshake.call;
+  return c.ok ? `ok:${c.name}` : `call-failed:${(c.error ?? 'unknown').replace(/\s+/g, ' ').slice(0, 200)}`;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const report = await probe(args);
+  if (args.callStatus) {
+    process.stdout.write(`${callStatusToken(report)}\n`);
+    process.exit(0);
+  }
   if (args.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else printHuman(report);
   process.exit(report.verdict === 'compatible' ? 0 : report.verdict === 'incompatible' ? 1 : 3);

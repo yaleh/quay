@@ -359,25 +359,15 @@ if [ "$DO_REGISTER" -eq 1 ]; then
   #
   # `--no-live` on purpose: this block judges the call path, not agy's spawn cwd (Stage 6 above and
   # the probe's own live mode own that), so we avoid spawning agy twice for one reading.
-  PROBE_JSON="$(node --experimental-strip-types "$SCRIPT_DIR/agy-mcp-path-probe.ts" --project "$REPO_ROOT" --cwd "$NESTED" --server "$PLUGIN_NAME" --no-live --json --timeout 60 2>/dev/null)"
-  CALL_STATE="$(printf '%s' "$PROBE_JSON" | node --input-type=module -e '
-    let s = "";
-    process.stdin.on("data", (d) => { s += d; });
-    process.stdin.on("end", () => {
-      let r; try { r = JSON.parse(s); } catch { console.log("unreadable"); return; }
-      const call = r?.handshake?.call;
-      const impure = Number(r?.handshake?.unparseableLines?.count ?? 0);
-      if (impure > 0) { console.log("impure:" + impure); return; }
-      if (!call) { console.log("no-call"); return; }
-      console.log(call.ok === true ? "ok:" + call.name : "call-failed:" + String(call.error ?? "unknown"));
-    });
-  ' 2>/dev/null)"
+  # `--call-status` prints ONE token and exits 0: the judgement stays in the TS probe (硬规则 5b — a
+  # second, inline copy of the report parser here would be the drift this repo deletes on sight).
+  CALL_STATE="$(node --experimental-strip-types "$SCRIPT_DIR/agy-mcp-path-probe.ts" --project "$REPO_ROOT" --cwd "$NESTED" --server "$PLUGIN_NAME" --no-live --call-status --timeout 60 2>/dev/null | head -1 | tr -d '[:space:]')"
   case "$CALL_STATE" in
     ok:*)      pass "the probe completed a real tools/call (${CALL_STATE#ok:}) with a clean stdout — the call path is live, not merely listed" ;;
     impure:*)  bad "the server wrote ${CALL_STATE#impure:} non-JSON line(s) to stdout — a strict client (agy's mcp_manager.go:2233) drops this whole server" ;;
     call-failed:*) skip "a real tools/call was made but FAILED (${CALL_STATE#call-failed:}) — the call path is not proven" ;;
     no-call)   skip "no real tools/call was made (the server exposes no init tool) — a tools/list-only reading is not a call-path reading" ;;
-    *)         skip "the probe produced no readable report — the call path could not be evaluated" ;;
+    *)         skip "the probe produced no readable call-status token — the call path could not be evaluated" ;;
   esac
   if [ "$DO_INSTALL" -eq 1 ]; then
     PLUGIN_TOOL_COUNT="$(ls "$PLUGIN_TOOLS"/*.json 2>/dev/null | wc -l | tr -d ' ')"
