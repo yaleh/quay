@@ -1,7 +1,7 @@
 ---
 id: AC-954
 title: CodeBuddy Phase 0 的兼容与 MCP 路径测量可重复执行并保留真实读数
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-917
 criterion: "node -e 'const
@@ -29,6 +29,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-10T05:15:16.198Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
