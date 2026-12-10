@@ -574,26 +574,40 @@ function doctorAgy(): HostReport {
       : { name: 'agy.versionVsStableDist', state: 'failed', detail: `installed ${installedVersion} (at ${installedPath}) != stable dist ${distV}` })
   }
 
-  // Skills actually visible to an agy session: installed plugin skills if present, else the
-  // workspace .agents/skills fallback (agy resolves it from the workspace root).
+  // Skills of the INSTALLED agy package. The package is agy's delivery surface
+  // (plugin/hosts.json `hosts.agy.skills.delivery: "package"`); `.agents/skills` is the workspace
+  // DEV-SWITCH fallback (`quay init --agents-skills`, off by default), which is a DIFFERENT surface.
   // ⛔ Read the plugins dir from DISK, not from `agy plugin list`: gating a filesystem
   // reading on the CLI made a present-but-unlisted package report "0 of 12 skills" — that
   // is a FAILED reading produced by a MISSING one (hard rule 3b).
+  // ⛔ And when there is NO installed package, the reading is not-evaluated, never failed: judging
+  // the dev-switch fallback against the DECLARED package surface turned "agy is not installed here"
+  // into "agy is installed and its package is incomplete" — a failure manufactured by an absent
+  // input, and the reason a host with no agy install could never reach exit 3 (hard rule 3b; the
+  // Claude/Codex siblings already report a missing install as not-evaluated).
   const pluginSkills = dirNames(path.join(HOME, '.gemini', 'config', 'plugins', 'quay', 'skills'))
   const workspaceSkills = dirNames(path.join(WORKSPACE, '.agents', 'skills'))
   readings.pluginSkills = pluginSkills
   readings.workspaceSkills = workspaceSkills
-  const visible = pluginSkills.length > 0 ? pluginSkills : workspaceSkills
   // ⛔ agy's package uses the CANONICAL skill directory names: its strict validator rejects a
   // folder name that differs from the SKILL.md frontmatter name (measured 2026-12-07, agy
   // 1.5.25). `packageName` is Codex-only (the Codex builder rewrites the frontmatter); applying
   // it here would report a correctly installed agy package's `init` as a missing `quay-init`
   // forever (gap-host-doctor-agy-canonical-skill-names).
   const want = portableNames().sort()
-  const missing = want.filter((s) => !visible.includes(s))
-  checks.push(missing.length === 0
-    ? { name: 'agy.skillsAvailable', state: 'passed', detail: `${visible.length} quay skills visible == declared ${want.length}` }
-    : { name: 'agy.skillsAvailable', state: 'failed', detail: `quay skills visible=${visible.length} vs declared ${want.length}; missing=${JSON.stringify(missing)}` })
+  if (pluginSkills.length === 0) {
+    const pkgDir = path.join(HOME, '.gemini', 'config', 'plugins', 'quay')
+    checks.push({
+      name: 'agy.skillsAvailable',
+      state: 'not-evaluated',
+      detail: `no installed agy package to inspect (${pkgDir} has no skills/); the workspace .agents/skills fallback holds ${workspaceSkills.length} (a dev switch, not the declared package surface)`,
+    })
+  } else {
+    const missing = want.filter((s) => !pluginSkills.includes(s))
+    checks.push(missing.length === 0
+      ? { name: 'agy.skillsAvailable', state: 'passed', detail: `${pluginSkills.length} quay skills visible == declared ${want.length}` }
+      : { name: 'agy.skillsAvailable', state: 'failed', detail: `quay skills visible=${pluginSkills.length} vs declared ${want.length}; missing=${JSON.stringify(missing)}` })
+  }
 
   // agy's 24KB body limit — the two big skills are truncated on this host.
   const oversized: Array<{ name: string; bytes: number }> = []

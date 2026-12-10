@@ -1,7 +1,7 @@
 ---
 id: gap-host-doctor-scheduled-machine-readings
 title: host-doctor 的机器侧读数纳入定时 routine（not-evaluated 不立案）
-status: ready
+status: done
 labels:
   - gap
 parent: null

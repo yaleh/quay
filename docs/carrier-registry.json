@@ -68,6 +68,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "host-doctor-round.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/host-readiness-probe.ts",
+      "readers": "unaudited"
+    },
+    {
       "name": "baseline-red-rounds.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/worker-fan-in.ts",

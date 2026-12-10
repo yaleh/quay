@@ -253,6 +253,19 @@ import {
   type CarrierSpec as InstrumentDecayCarrierSpec,
 } from "./instrument-decay-check.ts";
 
+// HOST-READINESS 轨道（gap-host-doctor-scheduled-machine-readings）：`plugin/scripts/host-doctor.ts`
+// 是**机器侧**宿主读数（Claude Code / Codex / agy 的用户态安装漂移），此前只有人手动跑——实测
+// 2026-12-10 在 runner-static-gate / test.sh / .github 里 0 命中。本轨把它接成声明式只读例程
+// （`loop.host_readiness:`）：每 due 轮跑一次 `host-doctor --json` 并把 `{ts, exit, hosts[],
+// classification}` 追加进 `.quay/host-doctor-round.jsonl`，三值 = healthy / finding / not-evaluated
+// （exit 3 = 读数没取到，既不是 finding 也不是健康）。**零模型调用、⛔ 不立案**。
+// ⛔ 不进 runner-static-gate / test.sh / fan-in：它读 $HOME、spawn 宿主 CLI，结构上非 hermetic。
+import {
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_HOST_READINESS_INTERVAL_MIN,
+  formatHostReadinessAssembly,
+  hostReadinessRoutineFromConfig,
+} from "./host-readiness-probe.ts";
+
 // ── 常量（由 DRIVER_KINDS registry 派生，⛔ 不另写一份路径字面量）──────────────────────────
 const QUALITY_SPEC = DRIVER_KINDS.quality;
 /** 轮记录载体（.quay/quality-round.jsonl，gitignored 运行时日志——heartbeat，与 round 记录同族）。 */
@@ -3672,6 +3685,12 @@ export interface QualityGateOptions {
    *  **report-only**：读数写成 `state: "instrument-dark"` 的 Fact（⛔ 不 ratchet），有新腐烂才 spawn
    *  gap-filing；已立案的 (载体, 形态) 不重复立案。 */
   instrumentDecayRoutine?: RoutineSpec | null;
+  /** host-readiness 例程（gap-host-doctor-scheduled-machine-readings）：同族的声明式注入纪律
+   *  （main() 从 `.quay/config.yml` `loop.host_readiness:` 装配后注入）。缺省 null = 未装配 ⇒
+   *  未声明的工作区例程表逐条不变。**report-only**：每 due 轮跑一次 `host-doctor --json`，把
+   *  `{ts, exit, hosts[], classification}` 追加进 `.quay/host-doctor-round.jsonl`；三值分类，exit 3
+   *  = not-evaluated（⛔ 不写成 finding、⛔ 不写成健康）。⛔ 不立案、不进 fan-in/scoped-gate。 */
+  hostReadinessRoutine?: RoutineSpec | null;
 }
 
 /** 四条例程（B15 pool-quality-judge + B17 judgment-consumer-check + 架构复核 + packaging-hygiene）。
@@ -3779,6 +3798,14 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // **它回答的问题**：「我们用来观测系统的仪器本身还在读数吗」——A/B 写手停写、C 内容全暗、
     // D 过期的已评估、uncovered 未覆盖。⛔ 不是 fan-in 热路径上的检查。
     ...(opts.instrumentDecayRoutine ? [opts.instrumentDecayRoutine] : []),
+    // 第十六类：HOST-READINESS 例程（同一「声明式 + 可观测」族：间隔与开关来自 `.quay/config.yml`
+    // `loop.host_readiness:`）。缺席 ⇒ 不加入（老行为，内建四条不变）；加入而段缺席/写坏 ⇒ 仍装配并记
+    // not-evaluated:disabled / failed（kill switch 与坏配置的可观测面）。
+    // **它回答的问题**：「这台机器的三宿主用户态安装现在是否还 parity」——机器侧读数，此前只有人手动
+    // 跑（repo 侧的 host-parity-check 每轮 static gate 在跑，缺的正是这一半）。report-only，⛔ 不立案：
+    // finding 是一条 Fact/记录，立案是下游的动作。⛔ 不在 fan-in 热路径上（读 $HOME、spawn 宿主 CLI，
+    // 结构上非 hermetic）。
+    ...(opts.hostReadinessRoutine ? [opts.hostReadinessRoutine] : []),
   ];
 }
 
@@ -4714,6 +4741,21 @@ export async function main(argv: string[]): Promise<number> {
     })}`);
   }
 
+  // host-readiness 轨道：读 `.quay/config.yml` `loop.host_readiness:`（同一注入纪律）。
+  // 未声明 ⇒ 不装配（例程表逐条不变）；声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed
+  // 必须可观测，硬规则 3b）。**report-only**：每 due 轮跑一次 `host-doctor --json` 并把
+  // `{ts, exit, hosts[], classification}` 追加进 `.quay/host-doctor-round.jsonl`；exit 3 = 读数
+  // 没取到 ⇒ not-evaluated（⛔ 不是 finding、⛔ 不是健康）。⛔ 不进 runner-static-gate / test.sh /
+  // fan-in：它读 $HOME、spawn 宿主 CLI，结构上非 hermetic。
+  const hostReadiness = hostReadinessRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatHostReadinessAssembly({
+    present: hostReadiness.present,
+    error: hostReadiness.error,
+    enabled: hostReadiness.enabled,
+    intervalMinutes:
+      (hostReadiness.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_HOST_READINESS_INTERVAL_MIN,
+  })}`);
+
   const routines = qualityGateRoutines(rootDir, {
     planCmd: planCmd ? splitArgs(planCmd) : null,
     judgeArgv: judgeCmd ? splitArgs(judgeCmd) : null,
@@ -4744,6 +4786,7 @@ export async function main(argv: string[]): Promise<number> {
     designEvolutionRoutine: designEvolution.routine,
     adrEnforcementRoutine: adrEnforcement.routine,
     instrumentDecayRoutine: instrumentDecay.routine,
+    hostReadinessRoutine: hostReadiness.routine,
   });
 
   return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });
