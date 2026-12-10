@@ -71,7 +71,7 @@ import { normalizeRel } from "./gate-script-base.ts";
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
 import { buildMirrorState, writeMirrorState, shouldSkipMirrorWrite, readCurrentState } from "./mirror-full-suite-state.ts";
-import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker } from "./full-suite-runner.ts";
+import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker } from "./full-suite-runner.ts";
 import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
@@ -583,6 +583,11 @@ export interface MechanicalFanInResult {
   /** suite 日志点名的失败测试文件读数；`null` = suite 从未红（**不适用**，⛔ 不是「未评估」——
    *  未评估在 `evaluated:false` 上）。 */
   failedTestFiles: FailedTestFilesReading | null;
+  /** gap-fan-in-static-check-failure-names-not-propagated — 静态门 fail-closed 的【具名】读数：失败
+   *  checker 的名字与退出码（`STATIC_CHECK_FAILED: <name> exit=<rc>` 的投影）。**缺键** = 本轮的 suite
+   *  红不是静态门红（不适用，硬规则 6：⛔ 不用空数组冒充「查过、没有」）。它与 `failedTestFiles` 同层
+   *  ——两者是 suite 红的两条互斥来路（测试相位 / 静态相位）。 */
+  failedCheckers?: FailedStaticChecker[];
   /** 本轮内重跑读数；`null` = suite 从未红（不适用）。suite 红 ⇒ 恒非 null（三态必有其一）。 */
   rerun: RerunReading | null;
   /** 既存红等价 A/B 读数（gap-fanin-suite-gate-no-baseline-equivalent-exception）。`null` = 本轮没有
@@ -1010,6 +1015,95 @@ function retargetLogFile(base: string[], logFile: string): string[] {
   }
   if (!placed) out.push("--log-file", logFile);
   return out;
+}
+
+// ── 静态门 fail-closed 的【具名】读数（gap-fan-in-static-check-failure-names-not-propagated）────────
+//
+// 病（2026-12-10 14:19–14:40 两个任务各中一次，逐字读数见任务体）：静态门 fail-closed 时，失败的
+// checker 名只存在于 suite 日志里（`STATIC_CHECK_FAILED: <checker> exit=<rc>`），**不进** fan-in 的
+// `suite-end` / `suite-incomplete` 步记录，也不进 `## Blocker`。后果可核：Blocker 与下一次派发 prompt
+// 把 unlanded 原因写成「incomplete suite … recovery exhausted at floor concurrency 16 … needs a
+// code/config fix, see plugin/scripts/full-suite-runner.ts」——把 worker 引向**并发调参**，而真因是
+// 三条确定性的静态检查（降并发结构上不可能改变它们）。
+//
+// ⛔ 单一来源（硬规则 5b 的镜像：修一个别漏一簇，但也不许再造第三份拷贝）：机器行的解析复用
+// `full-suite-runner.ts` 的 `extractFailClosedChecker`（`pre-verified-round-record.ts` 与
+// `worker-driver.ts` 的既有读法同源同形），本模块只做**透传**——把它算出的 `{name, exitCode}` 收成
+// 一个可供 trace / reason / Blocker 共用的读数。
+
+/** 一条 fail-closed 静态检查器的读数（机械行 `STATIC_CHECK_FAILED: <name> exit=<rc>` 的投影）。 */
+export interface FailedStaticChecker {
+  name: string;
+  exitCode: number;
+}
+
+/** 静态门 fail-closed 的具名读数。
+ *
+ *  三态（硬规则 3b/6，⛔ 不得压平）：
+ *    · `red=true`  ∧ `failedCheckers` 非空 —— 静态相位红，**有名有码**；
+ *    · `red=true`  ∧ `failedCheckers` 为空 —— 静态相位红了（收尾行 `# suite red static-check` 在），
+ *      但一个名字都读不出。**独立取值**：⛔ 不得与「不是静态门红」同形（那会把「读不懂」伪装成
+ *      「普通测试红」），也⛔ 不得伪造成一个空名字清单。
+ *    · `red=false` —— 不是静态门红（普通测试红 / 绿轮）。
+ */
+export interface StaticGateFailureReading {
+  red: boolean;
+  failedCheckers: FailedStaticChecker[];
+  /** 本轮执行的测试数（日志尾的 `# tests <N>`）。读不出 ⇒ `null`（⛔ 不是 0——缺值 = 未查）。 */
+  tests: number | null;
+}
+
+/** 静态相位红的 suite 收尾行（`scripts/test.sh` 打的字面量；与机器行互补——任一在 ⇒ 这是静态相位红）。 */
+const STATIC_GATE_RED_END_RE = /^#\s*suite red static-check\s*$/;
+/** 日志尾的测试计数行（`# tests <N>`；静态门中止 ⇒ 0）。 */
+const SUITE_TESTS_LINE_RE = /^#\s*tests\s+(\d+)\s*$/;
+
+/** suite 日志 → 静态门 fail-closed 的具名读数。 */
+export function readStaticGateFailure(combined: string): StaticGateFailureReading {
+  const failedCheckers: FailedStaticChecker[] = [];
+  let red = false;
+  let tests: number | null = null;
+  for (const raw of String(combined ?? "").split("\n")) {
+    const line = raw.replace(/\r$/, "").trim();
+    if (line === "") continue;
+    const checker = extractFailClosedChecker(line);
+    if (checker !== null) {
+      red = true;
+      if (!failedCheckers.some((c) => c.name === checker.name && c.exitCode === checker.exitCode)) {
+        failedCheckers.push({ name: checker.name, exitCode: checker.exitCode });
+      }
+      continue;
+    }
+    if (STATIC_GATE_RED_END_RE.test(line)) { red = true; continue; }
+    if (tests === null) {
+      const m = SUITE_TESTS_LINE_RE.exec(line);
+      if (m) tests = Number(m[1]);
+    }
+  }
+  return { red, failedCheckers, tests };
+}
+
+/** 静态门红的**判词**（`suite-end` / `suite-incomplete` / 恢复梯 / `## Blocker` 共用一份措辞——
+ *  ⛔ 不在四个写点各拼一份 = 漂移）。名字为空时**如实**说「读不出名字」，⛔ 不拼出一个空清单。
+ *  带 `static-check` token（AC3 的「专门 reason token」）与 `N tests executed`（AC3 的「0 tests
+ *  executed」独立取值）。 */
+export function staticGateReason(r: StaticGateFailureReading): string {
+  const names = r.failedCheckers.map((c) => `${c.name}(exit=${c.exitCode})`).join(", ");
+  const executed = r.tests === null ? "test count unreadable" : `${r.tests} tests executed`;
+  return names === ""
+    ? `static-check red — the static gate failed closed (${executed}) but the log names no checker`
+    : `static-check red — failed checkers: ${names} (${executed})`;
+}
+
+/** 静态门红时的「具名下一步」。⛔ 不得回落到「floor concurrency」那类并发调参误指（AC2/AC4）：
+ *  真因是**确定性**的静态检查器，降并发结构上不可能改变它；下一步只能是「修被点名的 checker」。 */
+export function staticGateNextStep(r: StaticGateFailureReading, suiteLogPath: string): string {
+  const names = r.failedCheckers.map((c) => `${c.name}(exit=${c.exitCode})`).join(", ");
+  return (
+    (names === "" ? "static gate failed closed and the log names no checker" : `static gate failed closed on ${names}`) +
+    ` — a deterministic static-check failure, so lowering the suite concurrency cannot change it; ` +
+    `fix the named checker(s), true-cause suite log: ${suiteLogPath}`
+  );
 }
 
 /**
@@ -3432,6 +3526,11 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   let developSha: string | null = null;
   let failedTestFiles: FailedTestFilesReading | null = null;
   let rerun: RerunReading | null = null;
+  // 静态门 fail-closed 的具名读数（gap-fan-in-static-check-failure-names-not-propagated）。`null` =
+  // 本轮的 suite 红**不是**静态门红（不适用；⛔ 与「红了但读不出名字」不同形——那在
+  // `failedCheckers: []` 上）。durable 载体是 `mechanical_fan_in.failedCheckers`，与 `failedTestFiles`
+  // 同一层（`## Blocker` 与续做 prompt 的读者据此不必解析人读措辞）。
+  let staticGateFailure: StaticGateFailureReading | null = null;
   // 既存红等价 A/B 读数（null = 本轮没进 A/B；见 BaselineEquivalenceReading 的注释——那是**不适用**）。
   let baselineEquivalence: BaselineEquivalenceReading | null = null;
 
@@ -3445,6 +3544,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       fanInLog: path.basename(fanInLog),
       mergeTreeSha, developSha, failedTestFiles, rerun,
       baselineEquivalence,
+      // gap-fan-in-static-check-failure-names-not-propagated AC1 — 静态门红的具名读数进 durable 载体
+      // （`mechanical_fan_in.failedCheckers`，与 `failedTestFiles` 同层）。缺键/ null = 不是静态门红
+      // （不适用），⛔ 不用空数组冒充「查过、没有」。
+      ...(staticGateFailure !== null ? { failedCheckers: staticGateFailure.failedCheckers } : {}),
     } as unknown as MechanicalFanInResult; // 锁字段在 finally release 后填（见 pendingRed）
     pendingRed = r;
     return r;
@@ -4082,13 +4185,31 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       if (sr.outcome !== "done") {
         refusalLine = extractSuiteNotRunLine(suiteLogText);
       }
+      // gap-fan-in-static-check-failure-names-not-propagated — 静态门 fail-closed 的【具名】读数。
+      // 它的三个消费面（`suite-end` / `suite-incomplete` / 恢复梯判词）必须写同一份措辞，⛔ 不各拼一份。
+      // ⛔ 只在「真跑过一轮 suite 且它是红的」时才算：拒绝轮（没跑）由上面那条分支先返回。
+      const staticGate = sr.outcome !== "done" && refusalLine === null
+        ? readStaticGateFailure(suiteLogText)
+        : { red: false, failedCheckers: [], tests: null } as StaticGateFailureReading;
+      // durable 载体（`mechanical_fan_in.failedCheckers`）在**任何** failSuite 之前定下来（failSuite 读它）。
+      staticGateFailure = staticGate.red ? staticGate : null;
       traceSuiteEvent("suite-end", {
         exit: sr.exitCode, wall_ms: sr.durationMs, ok: sr.outcome === "done",
         ...(sr.outcome === "done"
           ? {}
           : refusalLine !== null
             ? { reason: `suite not run (refused): ${refusalLine}`, refused: true }
-            : { reason: sr.error ?? `suite ${sr.outcome}` }),
+            // AC3 的两半：静态门中止是**独立取值**（`staticCheck:true` + 专门 reason token + 名字 +
+            // tests:0），⛔ 不与普通测试红同形——后者的 reason 逐字仍是 `suite red` 且**没有**
+            // `failedCheckers` 键（缺键 = 不适用，硬规则 6；⛔ 不用空数组冒充「查过、没有」）。
+            : staticGate.red
+              ? {
+                  reason: staticGateReason(staticGate),
+                  staticCheck: true,
+                  failedCheckers: staticGate.failedCheckers,
+                  tests: staticGate.tests ?? 0,
+                }
+              : { reason: sr.error ?? `suite ${sr.outcome}` }),
       });
       if (sr.outcome !== "done") {
         // 红 suite 记录由 full-suite-runner.ts --buckets 在 suite 退出时写入（gap-fan-in-red-bucket-run-
@@ -4128,10 +4249,22 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               ? `incomplete suite (${incompleteMarker.missing}/${incompleteMarker.planned ?? "?"} files)${oomNote}`
               : `oom-killed (${incompleteMarker.oomKill})`;
           traceSuiteEvent("suite-incomplete", {
-            exit: sr.exitCode, wall_ms: 0, ok: false, reason,
+            exit: sr.exitCode, wall_ms: 0, ok: false,
+            // AC1/AC4 — 静态门红时 reason 必须**点名**失败的 checker（⛔ 只报「incomplete suite」与并发），
+            // 且名字与退出码同时进结构化字段（读者不必解析措辞）。非静态门红的记录逐字不变。
+            ...(staticGate.red ? { reason: `${reason} — ${staticGateReason(staticGate)}` } : { reason }),
             planned: incompleteMarker.planned, terminal: incompleteMarker.terminal,
             missing: incompleteMarker.missing, oomKill: incompleteMarker.oomKill,
             files: incompleteMarker.files.slice(0, 40),
+            // AC3 — 「0 tests executed」的独立取值：0 个终态文件 + 名字 + 退出码同一条记录里。
+            ...(staticGate.red
+              ? {
+                  staticCheck: true,
+                  failedCheckers: staticGate.failedCheckers,
+                  tests: staticGate.tests ?? 0,
+                  terminalFiles: incompleteMarker.terminal,
+                }
+              : {}),
           });
 
           // ── AC10/AC11/AC12/AC13：完整的、更低并发的【恢复重跑】─────────────────────────────────
@@ -4152,13 +4285,19 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           if (steps.length === 0) {
             // AC13(a) — 梯子上没有低于**原轮并发**的档：已经到/低于地板 ⇒ 阻塞 + 具名下一步，
             // ⛔ 绝不用同一组参数重试（这正是 AC13 要禁止的无限循环）。
-            const next =
-              `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — the round's own concurrency ` +
-              `(${originalConcurrency ?? "unknown"}) leaves no lower declared rung; needs a code/config fix, ` +
-              `see plugin/scripts/full-suite-runner.ts`;
+            // AC2/AC4 — 真因是静态检查时，判词⛔ 不得只说「floor concurrency」（那会把 worker 引向并发
+            // 调参）；点名失败的 checker 就是下一步。
+            const next = staticGate.red
+              ? staticGateNextStep(staticGate, suiteLogFile)
+              : `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — the round's own concurrency ` +
+                `(${originalConcurrency ?? "unknown"}) leaves no lower declared rung; needs a code/config fix, ` +
+                `see plugin/scripts/full-suite-runner.ts`;
             traceSuiteEvent("suite-recovery-exhausted", {
               exit: 0, wall_ms: 0, ok: false, reason: next,
               originalConcurrency, ladder: [...SUITE_RECOVERY_CONCURRENCY_LADDER],
+              ...(staticGate.red
+                ? { staticCheck: true, failedCheckers: staticGate.failedCheckers, tests: staticGate.tests ?? 0 }
+                : {}),
             });
             return failSuite(`${reason} — ${next}`, sr.exitCode);
           }
@@ -4231,11 +4370,19 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
             }
             if (reading.kind === "incomplete") {
               // 降档后**还是**没跑全 / 又被 OOM 杀 ⇒ 继续降到下一档（AC11：要么继续降、要么耗尽边界）。
+              // AC4 — 本轮**自己**的日志若也是静态门红，名字取它自己的；否则沿用原轮的读数（真因在原轮）。
+              // ⛔ 两轮都读不出名字时如实说「读不出」，⛔ 不拼空清单（硬规则 3b/6）。
               const m = reading.marker;
+              const recStatic = readStaticGateFailure(recLog);
+              const gate = recStatic.red ? recStatic : staticGate;
               traceSuiteEvent("suite-recovery", {
                 exit: reading.run.exitCode, wall_ms: recWall, ok: false, concurrency: n,
-                reason: m.reason, planned: m.planned, terminal: m.terminal,
+                reason: gate.red ? `${m.reason} — ${staticGateReason(gate)}` : m.reason,
+                planned: m.planned, terminal: m.terminal,
                 missing: m.missing, oomKill: m.oomKill, files: m.files.slice(0, 40),
+                ...(gate.red
+                  ? { staticCheck: true, failedCheckers: gate.failedCheckers, tests: gate.tests ?? 0 }
+                  : {}),
               });
               continue;
             }
@@ -4312,30 +4459,45 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
 
           if (certifiedRun === null) {
             const detail =
-              // ⚠️ 括号不可省：`a ?? b ? c : d` 解析成 `(a ?? b) ? c : d`（`??` 优先级高于 `?:`）——
-              //    省掉这对括号会让「有 blockedNextStep（真结论）」的每一轮都去求值 `refusedSeen`，
-              //    而它此时恒为 null ⇒ 整条 fan-in 抛 TypeError（2026-11-06 本任务当场撞到，4 个既有测试红）。
-              blockedNextStep ??
-              // gap-meta-classifyrecoveryround — 整条梯子一档都没认证、而至少一档是**被拒绝（没跑）**：
-              // 判词必须说「没跑」+ 被哪条闸拒的，⛔ 不得说 `needs a code fix`（实测代价：一次
-              // `resource-gate-wait` 过载拒绝被写成「baseline-equivalence not evaluable — needs a code fix」，
-              // 指向受害任务自己的代码）。⛔ 也不是 `no-conclusion`/`log-unreadable`：日志**读到了**，
-              // 它明确写着「本轮没跑」（硬规则 3b：明知没跑 ≠ 读不懂）。
-              (refusedSeen !== null
-                ? `recovery round NOT run (refused at concurrency ${refusedSeen.concurrency}) — ${refusedSeen.line}; ` +
-                  `⛔ no test was executed by this round, so this is NOT evidence of a code defect ` +
-                  `(branch=${refusedSeen.branch ?? "unknown"}, re-tick when the runner accepts; ` +
-                  `see plugin/scripts/full-suite-runner.ts)`
-                // ⛔ 措辞不得只说「仍然 incomplete/OOM」：走到这里的每一档可能是**没结论**（看门狗杀 / 没起来 /
-                //    日志读不出），那与「跑了且 incomplete」不是同一件事（硬规则 3b）。说**没产出完整判词**对
-                //    两种成因都成立，且仍指到地板与下一步。
-                : `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — no declared rung produced a complete verdict ` +
-                  `(${steps.join(",")}); needs a code/config fix, see plugin/scripts/full-suite-runner.ts`);
+              // AC2/AC4 — 静态门红是**确定性**真因：整条梯子都在同一个静态闸上中止，判词必须点名 checker，
+              // ⛔ 不得回落成「recovery exhausted at floor concurrency …」这类把 worker 引向**并发调参**的
+              // 误指（降并发结构上不可能改变一条确定性的静态检查）。名字优先于任何档位结论——那些结论
+              // 都建立在「恢复轮真的跑过测试」之上，而静态门中止时一个测试也没执行。
+              staticGate.red
+                ? staticGateNextStep(staticGate, suiteLogFile)
+                // ⚠️ 括号不可省：`a ?? b ? c : d` 解析成 `(a ?? b) ? c : d`（`??` 优先级高于 `?:`）——
+                //    省掉这对括号会让「有 blockedNextStep（真结论）」的每一轮都去求值 `refusedSeen`，
+                //    而它此时恒为 null ⇒ 整条 fan-in 抛 TypeError（2026-11-06 本任务当场撞到，4 个既有测试红）。
+                : (blockedNextStep ??
+                  // gap-meta-classifyrecoveryround — 整条梯子一档都没认证、而至少一档是**被拒绝（没跑）**：
+                  // 判词必须说「没跑」+ 被哪条闸拒的，⛔ 不得说 `needs a code fix`（实测代价：一次
+                  // `resource-gate-wait` 过载拒绝被写成「baseline-equivalence not evaluable — needs a code fix」，
+                  // 指向受害任务自己的代码）。⛔ 也不是 `no-conclusion`/`log-unreadable`：日志**读到了**，
+                  // 它明确写着「本轮没跑」（硬规则 3b：明知没跑 ≠ 读不懂）。
+                  (refusedSeen !== null
+                    ? `recovery round NOT run (refused at concurrency ${refusedSeen.concurrency}) — ${refusedSeen.line}; ` +
+                      `⛔ no test was executed by this round, so this is NOT evidence of a code defect ` +
+                      `(branch=${refusedSeen.branch ?? "unknown"}, re-tick when the runner accepts; ` +
+                      `see plugin/scripts/full-suite-runner.ts)`
+                    // ⛔ 措辞不得只说「仍然 incomplete/OOM」：走到这里的每一档可能是**没结论**（看门狗杀 / 没起来 /
+                    //    日志读不出），那与「跑了且 incomplete」不是同一件事（硬规则 3b）。说**没产出完整判词**对
+                    //    两种成因都成立，且仍指到地板与下一步。
+                    : `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — no declared rung produced a complete verdict ` +
+                      `(${steps.join(",")}); needs a code/config fix, see plugin/scripts/full-suite-runner.ts`));
             traceSuiteEvent("suite-recovery-blocked", {
               exit: 0, wall_ms: 0, ok: false, reason: detail,
               originalConcurrency, steps: [...steps],
               refused: refusedSeen !== null,
               refusal: refusedSeen?.line ?? null,
+              // AC3/AC4 — 静态门红的独立取值（名字 + 退出码 + 0 个终态文件），⛔ 与「并发耗尽」同形。
+              ...(staticGate.red
+                ? {
+                    staticCheck: true,
+                    failedCheckers: staticGate.failedCheckers,
+                    tests: staticGate.tests ?? 0,
+                    terminalFiles: incompleteMarker.terminal,
+                  }
+                : {}),
             });
             return failSuite(`${reason} — ${detail}`, sr.exitCode);
           }
@@ -4440,7 +4602,12 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         const baselineNote = baselineEquivalence !== null && baselineEquivalence.verdict.kind === "hard-red"
           ? ` [baseline A/B: HARD RED (${baselineEquivalence.verdict.reason}) — the task's red set is NOT a subset of the ${mergeTarget} baseline red set: added=${baselineEquivalence.verdict.added.map((a) => a.file).join(",") || "-"} changed=${baselineEquivalence.verdict.changed.map((c) => c.file).join(",") || "-"}]`
           : "";
-        return failSuite((firstFailure || `suite ${sr.outcome}${sr.error ? `: ${sr.error}` : ""}`) + baselineNote, sr.exitCode);
+        // gap-fan-in-static-check-failure-names-not-propagated AC1/AC2 — 静态门红时**每一条**红出口的判词
+        // 都要点名 checker（硬规则 5b：成簇的写点一起改，⛔ 只改 suite-end 那一个）。这条出口走到的
+        // 情形是「runner 没写 SUITE-INCOMPLETE 标记的静态门红」——firstFailure 只会是 `# fail 10`
+        // 这类计数行，名字不补就仍然丢失。⛔ 非静态门红时逐字不变（负控制：s10 的 `suite red`）。
+        const staticNote = staticGate.red ? ` [${staticGateReason(staticGate)}]` : "";
+        return failSuite((firstFailure || `suite ${sr.outcome}${sr.error ? `: ${sr.error}` : ""}`) + staticNote + baselineNote, sr.exitCode);
         }
         }
         } // if (!recoveredCertified)
