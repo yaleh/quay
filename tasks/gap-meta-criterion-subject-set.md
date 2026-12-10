@@ -1,7 +1,7 @@
 ---
 id: gap-meta-criterion-subject-set
 title: AC-956 的判据在 GOAL-917 完成那一刻把「active 集合为空」判成失败：改为对完成稳定的主体集合并自述 subjectCount
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
