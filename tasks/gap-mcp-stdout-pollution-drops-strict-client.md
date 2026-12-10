@@ -132,7 +132,16 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 **E7 — 首次 scoped gate 的两条静态层红，都从源头修（未放宽任何棘轮）**
 
 - `test-framework-policy-check`：新测试被拒（文件自带的 PASS/FAIL runner）。改为 `node:test`；raw-stdio client 保留为被测 harness。现 `PASS: every test file uses node:test or is a listed legacy exemption`。
-- `sh-census-check`：selfcheck 一 invoke TS probe（`node … .ts`）就整个文件变成 embedded-interpreter .sh。第一版用 `node -e` 解析 probe 的 JSON，测得被收 **同样的 302 行**且多一个内嵌程序 ⇒ 改成 probe 的 `--call-status` 模式输出一个 token（判断留在 TS，硬规则 5b）。轴位移按机制记进 `plugin/sh-census-baseline.json` 的 `_reanchorLog`（UPWARD +302，attribution = 该文件全部 code lines 从「不计」变为计入，residual 0），并提交（未提交的 bump 会被 shrink-guard 判红）。
+- `sh-census-check`：selfcheck 一 invoke TS probe（`node … .ts`）就整个文件变成 embedded-interpreter .sh。第一版用 `node -e` 解析 probe 的 JSON，测得被收 **302 行**且多一个内嵌程序 ⇒ 改成 probe 的 `--call-status` 模式输出一个 token（判断留在 TS，硬规则 5b）。**最终形态**的读数是该文件 290 code lines、全仓 6870。轴位移按机制记进 `plugin/sh-census-baseline.json` 的 `_reanchorLog`（UPWARD +290，attribution = 该文件全部 code lines 从「不计」变为计入，residual 0），并提交（未提交的 bump 会被 shrink-guard 判红）。**注**：该条目最初按中间形态写成 +302/6882；`b0138e83e` 把解析器移进 probe 后，AC6 的「committed baseline == live reading」等式要求记录最终读数，故在**同一条目内**更正为 +290/6870（一次动作一条记录，不新增条目）。
+
+**E8 — 落地方向的 suite 红归因（本轮，共 3 条）**
+
+上一轮 fan-in 的 suite 有 3 个红，本轮逐条归因：
+
+1. `plugin/test/sh-census-check.test.mjs` AC6（**本任务自己的**）：committed baseline 6882 vs live reading 6870 —— E7 的 `--call-status` 重构让 selfcheck 少了 12 code lines，而 baseline 仍停在中间形态。已在同条目内更正并提交 `ea5abe1f0`；该 test 现 23/23 绿（本轮在本 worktree 实跑）。
+2. `packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` 的 2 条（**develop 侧既存红，不是本任务**）：`goals/AC-954-codebuddy-phase-0-的兼容与-mcp-路径测量可重复执行并保留真实读数.md` 的 `criterion` 要求 `plugin/scripts/codebuddy-compat-probe.ts` 与 `plugin/scripts/codebuddy-mcp-path-probe.ts` 存在，而这两个文件在 develop 上**不存在**（`git cat-file -e develop:<path>` 失败；该 goal 于 2026-12-10T03:44:56Z 由 `cli:4051061` 创建并激活，探针文件尚未由任何任务创建）。本任务 Touches 不含该 goal，`git diff --name-status develop...HEAD` 也未触碰任何 codebuddy 路径；该 test 在 develop 基线上逐字同红 ⇒ fan-in 的 baseline A/B 应判 exempt。**留给 develop 侧的任务/owner 处理，不在本任务分支改 goal。**
+
+`git diff --name-status develop...HEAD -- '*.sh'` 仍只有 `M plugin/scripts/agy-stage1-selfcheck.sh`，census residual 0 不变。
 
 ## Touches
 
@@ -164,10 +173,3 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
-
-## Blocker
-
-**2026-12-10T03:55:44.923Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
-- run_id：wk-prod-anchor
