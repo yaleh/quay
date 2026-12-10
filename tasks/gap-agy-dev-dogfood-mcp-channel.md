@@ -52,11 +52,6 @@ Codex 有 dev dogfood：`plugin/hosts.json:150` 的 `devWorkspace.mcpArgs` 指�
 
 ⇒ agy 1.5.27 上 **`disabled: true` 并不能阻止 server 被 spawn 与枚举**；移除该行是两者不并存的唯一状态，所以单开关**移除**它，靠快照保证无损。
 
-- 两个 user-level **server** 并存：`agy mcp list` 两行都在，会话启动后各 29 个工具 schema；模型面只有一个 dispatcher ⇒ 同名工具不互相遮蔽。
-- 两个 **plugin** 同名技能 ⇒ **重复而非遮蔽**，无命名空间 ⇒ 不安全。
-- 真机追加测量：**`disabled: true` 的行仍会被 spawn**（删缓存 → `quay` 行 disabled → 开会话 ⇒ `mcp/quay/` 回来 29 个；把该行**移除** ⇒ 0 个）⇒ 单开关必须移除 release 行，不能只禁用。
-- 配额读数：模型回合全部 429（0% 周额度，2026-12-13 恢复）；上述读数都取自 **session init / 工具缓存**，不需要模型回合。因此「模型真的调用了 quay-dev」= `not-evaluated`，未写成「dev 可用」。
-
 （`AGENTS.md` 有 120 非空行的 conciseness 硬上限——`scripts/agents-claude-drift-check.ts` 与 `plugin/test/codex-stage1-adapter.test.mjs` 判——故完整表放在本任务体，AGENTS.md 只留判定与开关用法。）
 
 ## AC
