@@ -70,3 +70,10 @@ extra:
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal AC；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
+
+## Blocker
+
+**2026-12-10T03:55:57.028Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: goal criterion(s) name a .ts path that no longer exists — locate the carrier by what it EXPORTS (or by the production surface), do not re-pin the old directory:
+- run_id：wk-prod-anchor
