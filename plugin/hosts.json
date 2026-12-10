@@ -177,6 +177,11 @@
       },
       "skillBodyLimitBytes": 24000,
       "skillBodyLimitWhy": "agy 1.5.27 loads only the first 24000 bytes of a skill body — re-measured 2026-12-10 by `agy-compat-probe` running agy's own validator over controlled 200000/24000/24001-byte boundary fixtures (24000 accepted, 24001 warns; the 1.5.22 reading was the same value). This declaration is the repo-side baseline for host-parity-check/host-doctor; the probe re-measures the installed version per run and reports each skill's body bytes + headroomBytes, so a version bump cannot silently inherit this constant.",
+      "devWorkspace": {
+        "mcpArgs": ["plugin/vendor/quay/dist/quay.js", "mcp"],
+        "switch": "bash plugin/scripts/agy-mcp-sync.sh --status | --dev | --release",
+        "why": "agy honors NO project-scoped MCP config (measured 2026-12-04 on 1.5.22), so the dev workspace's spawn source can only be the USER-level registration — unlike Codex, there is no .codex/config.toml to pin in-repo. The dev dogfood channel is therefore a SWITCH, not a second registration: two ENABLED plugins carrying the same 12 skill names surface duplicate same-name slash commands (measured 2026-12-10 on 1.5.27; AGENTS.md), so exactly one quay server is CONFIGURED at a time (--dev removes the release row: a disabled row still spawns, measured). host-doctor reads the channel (release | dev | ambiguous | none | not-evaluated) in the dev workspace; a dev-workspace channel is a READING, never a consumer-machine red."
+      },
       "verify": {
         "cmd": "bash plugin/scripts/agy-stage1-selfcheck.sh",
         "exit": "0=pass / 1=fail / 3=not-evaluated"

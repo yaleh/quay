@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -70,8 +71,11 @@ function runNode(script, args, opts = {}) {
  *  `installSkills` makes `plugin install` materialise the staged package into `$HOME` (the shape a
  *  real agy install has), and makes `plugin list --json` report the plugin — the two readings the
  *  self-check takes AFTER an install. `installedPluginSkills` scripts how many skill dirs the
- *  manifest-materialising install writes (default: whatever the staged package carries). */
-function fakeAgy(dir, { expand = true, authenticate = true, validatorExit = 0, mcpList = '', onSession = null, installSkills = false, emitBodyLimit = true, bodyLimit = 24000 } = {}) {
+ *  manifest-materialising install writes (default: whatever the staged package carries).
+ *  `mcpRegistry` makes the `mcp` verbs operate on `$HOME/.gemini/config/mcp_config.json` (add =
+ *  upsert, remove = delete, enable/disable = the `disabled` flag) and `mcp list` derive from that
+ *  file — the shape agy-mcp-sync.sh both drives and reads back. */
+function fakeAgy(dir, { expand = true, authenticate = true, validatorExit = 0, mcpList = '', onSession = null, installSkills = false, emitBodyLimit = true, bodyLimit = 24000, mcpRegistry = false } = {}) {
   const bin = path.join(dir, 'agy');
   const invocationLog = path.join(dir, 'invocations.log');
   fs.writeFileSync(
@@ -129,6 +133,41 @@ if (args[0] === 'plugin' && args[1] === 'list') {
   process.exit(0);
 }
 if (args[0] === 'plugin') process.exit(0);
+// ── the USER-level MCP registry, when the caller asks for it (mcpRegistry: true) ──────────────
+// agy-mcp-sync.sh drives the host through these verbs and then READS the result back via the
+// 'mcp list' row table; a fake that only printed a canned string could not tell a switch from a
+// no-op (hard rule 4). This arm rewrites $HOME/.gemini/config/mcp_config.json exactly as agy does —
+// an upsert on add, a delete on remove, a 'disabled' flag on enable/disable — and derives the
+// list from the file, so the script's readings are readings of an object it changed.
+if (${mcpRegistry} && args[0] === 'mcp') {
+  const cfgPath = path.join(process.env.HOME, '.gemini', 'config', 'mcp_config.json');
+  const readCfg = () => { try { return JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch { return { mcpServers: {} }; } };
+  const writeCfg = (o) => { fs.mkdirSync(path.dirname(cfgPath), { recursive: true }); fs.writeFileSync(cfgPath, JSON.stringify(o, null, 2) + '\\n'); };
+  if (args[1] === 'list') {
+    const servers = readCfg().mcpServers || {};
+    const rows = ['NAME             TYPE   STATUS    COMMAND/URL'];
+    for (const [n, s] of Object.entries(servers)) {
+      rows.push(n.padEnd(16) + ' stdio  ' + (s.disabled === true ? 'disabled' : 'enabled').padEnd(10) + (s.command || '') + ' ' + ((s.args || []).join(' ')));
+    }
+    process.stdout.write(rows.join('\\n') + '\\n');
+    process.exit(0);
+  }
+  if (args[1] === 'add') {
+    const o = readCfg(); o.mcpServers = o.mcpServers || {};
+    o.mcpServers[args[2]] = { command: args[3], args: args.slice(4), disabled: false };
+    writeCfg(o); process.stdout.write('Added MCP server "' + args[2] + '" (stdio)\\n'); process.exit(0);
+  }
+  if (args[1] === 'remove') {
+    const o = readCfg(); if (o.mcpServers) delete o.mcpServers[args[2]];
+    writeCfg(o); process.stdout.write('Removed MCP server "' + args[2] + '"\\n'); process.exit(0);
+  }
+  if (args[1] === 'enable' || args[1] === 'disable') {
+    const o = readCfg();
+    if (o.mcpServers && o.mcpServers[args[2]]) { o.mcpServers[args[2]].disabled = args[1] === 'disable'; writeCfg(o); }
+    process.exit(0);
+  }
+  process.exit(0);
+}
 if (args[0] === 'mcp' && args[1] === 'list') { process.stdout.write(${JSON.stringify(mcpList)} + '\\n'); process.exit(0); }
 if (args[0] === 'mcp') process.exit(0);
 const prompt = (args.find((a) => a.startsWith('-p=')) || '').slice(3);
@@ -1142,3 +1181,180 @@ test('E14 (AC3): the INSTALLED package must resolve its OWN scripts — stable C
   assert.equal(green.status, 0, `the installed package must pass once it resolves its own scripts:\n${green.stdout}\n${green.stderr}`);
   assert.match(green.stdout, /installed: \d+ skill runtime reference\(s\) resolve under/, `the pass must name the installed root:\n${green.stdout}`);
 });
+
+// ── agy-mcp-sync.sh: the SINGLE-SWITCH dev dogfood channel (gap-agy-dev-dogfood-mcp-channel) ───
+//
+// The measurement (AGENTS.md) fixed the shape: two user-level SERVERS coexist safely, but two
+// ENABLED plugins carrying the same skill names surface duplicate same-name slash commands. So the
+// dev channel is a switch over ONE registration, and the properties that matter are mechanical:
+//   · --dev leaves exactly one ENABLED quay server, and it is `quay-dev` at the dev build;
+//   · the release registration's command/args are never rewritten (it is DISABLED, not removed);
+//   · --release restores the pre-dev registry BYTE-FOR-BYTE (sha256), not "an equivalent file";
+//   · a second --dev does not overwrite the restore point with the dev state it produced;
+//   · anything it could not read, and anything an operator changed underneath it, is NOT-EVALUATED
+//     or a refusal — never a silent clobber.
+
+const syncScript = path.join(pluginDir, 'scripts', 'agy-mcp-sync.sh');
+
+/** sha256 of bytes — the ONLY evidence that a restore is byte-exact rather than merely valid. */
+const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+
+/** A machine with one release registration (+ an unrelated server) and a dev build on disk. */
+function syncFixture() {
+  const root = tmp('agy-sync-')
+  const home = path.join(root, 'home')
+  const bin = path.join(root, 'bin')
+  fs.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true })
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true })
+  fs.mkdirSync(bin, { recursive: true })
+  const stable = path.join(home, '.local', 'share', 'quay', 'quay.js')
+  fs.writeFileSync(stable, '// stable dist\n')
+  const devDist = path.join(root, 'plugin', 'vendor', 'quay', 'dist', 'quay.js')
+  fs.mkdirSync(path.dirname(devDist), { recursive: true })
+  fs.writeFileSync(devDist, '// vendored dev build\n')
+  const registry = path.join(home, '.gemini', 'config', 'mcp_config.json')
+  const servers = {
+    playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest'], disabled: false },
+    quay: { command: 'node', args: [stable, 'mcp'], disabled: false },
+  }
+  fs.writeFileSync(registry, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`)
+  const fake = fakeAgy(bin, { mcpRegistry: true })
+  return { root, home, bin, registry, stable, devDist, fake }
+}
+
+function runSync(f, args, env = {}) {
+  return spawnSync('bash', [syncScript, ...args, '--dist', f.devDist], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, HOME: f.home, PATH: `${f.bin}${path.delimiter}${process.env.PATH}`, ...env },
+  })
+}
+
+const readRegistry = (f) => JSON.parse(fs.readFileSync(f.registry, 'utf8'))
+
+test('S1 (AC4/AC5): --dev leaves EXACTLY ONE enabled quay server (quay-dev at the dev build) and --release restores the bytes', () => {
+  const f = syncFixture()
+  const before = fs.readFileSync(f.registry)
+  const beforeSha = sha256(before)
+
+  const status = runSync(f, ['--status'])
+  assert.equal(status.status, 0, `a release-only machine is one channel:\n${status.stdout}`)
+  assert.match(status.stdout, /release channel active: quay ->/, status.stdout)
+
+  const dev = runSync(f, ['--dev'])
+  assert.equal(dev.status, 0, `--dev must switch cleanly:\n${dev.stdout}\n${dev.stderr}`)
+  const switched = readRegistry(f)
+  // MEASURED 2026-12-10: a `disabled: true` row still spawns and still enumerates its tools, so
+  // "one registration" requires the row to be GONE — and the snapshot is what keeps that lossless.
+  assert.equal(switched.mcpServers.quay, undefined, 'the release row is REMOVED (a disabled row still spawns)')
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${f.registry}.quay-release.bak`, 'utf8')).mcpServers.quay.args, [f.stable, 'mcp'], 'the snapshot carries the release row intact')
+  assert.equal(switched.mcpServers['quay-dev'].disabled, false)
+  assert.deepEqual(switched.mcpServers['quay-dev'].args, [f.devDist, 'mcp'])
+  assert.deepEqual(switched.mcpServers.playwright, readRegistry(f).mcpServers.playwright, 'unrelated servers survive')
+  assert.match(dev.stdout, /channel=dev/, dev.stdout)
+
+  const snapshot = `${f.registry}.quay-release.bak`
+  assert.ok(fs.existsSync(snapshot), 'the pre-dev snapshot must exist (the restore point)')
+
+  // Idempotent: a second --dev keeps the ORIGINAL snapshot (never the dev state it produced).
+  const devAgain = runSync(f, ['--dev'])
+  assert.equal(devAgain.status, 0, `a second --dev must stay green:\n${devAgain.stdout}`)
+  assert.equal(
+    sha256(fs.readFileSync(snapshot)),
+    beforeSha,
+    'the restore point must still be the PRE-DEV bytes',
+  )
+
+  const release = runSync(f, ['--release'])
+  assert.equal(release.status, 0, `--release must restore cleanly:\n${release.stdout}\n${release.stderr}`)
+  assert.match(release.stdout, /restored bytes match the snapshot/, release.stdout)
+  assert.equal(
+    sha256(fs.readFileSync(f.registry)),
+    beforeSha,
+    'the registry must be byte-identical to its pre-dev state',
+  )
+  assert.ok(!fs.existsSync(snapshot), 'the snapshot is consumed once the release state is live again')
+  assert.equal(readRegistry(f).mcpServers['quay-dev'], undefined, 'no dev row survives --release')
+})
+
+test('S2 (AC4): the hazard state — BOTH enabled — is a FAIL, and --dev repairs it', () => {
+  const f = syncFixture()
+  const cfg = readRegistry(f)
+  cfg.mcpServers['quay-dev'] = { command: 'node', args: [f.devDist, 'mcp'], disabled: false }
+  fs.writeFileSync(f.registry, `${JSON.stringify(cfg, null, 2)}\n`)
+
+  const both = runSync(f, ['--status'])
+  assert.equal(both.status, 1, `two enabled channels must exit 1:\n${both.stdout}`)
+  assert.match(both.stdout, /BOTH 'quay' and 'quay-dev' are ENABLED/, both.stdout)
+
+  const repaired = runSync(f, ['--dev'])
+  assert.equal(repaired.status, 0, `--dev must repair the ambiguous state:\n${repaired.stdout}`)
+  const after = readRegistry(f)
+  assert.equal(after.mcpServers.quay, undefined, 'the repair removes the release row, not just disables it')
+  assert.equal(after.mcpServers['quay-dev'].disabled, false)
+  assert.equal(runSync(f, ['--status']).status, 0, 'exactly one channel is active again')
+})
+
+test('S3 (AC3 硬规则 3b): an unreadable input is NOT-EVALUATED — never a pass, and nothing is written', () => {
+  const f = syncFixture()
+  const before = fs.readFileSync(f.registry)
+  const missingDist = spawnSync('bash', [syncScript, '--dev', '--dist', path.join(f.root, 'gone', 'quay.js')], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: f.home, PATH: `${f.bin}${path.delimiter}${process.env.PATH}` },
+  })
+  assert.equal(missingDist.status, 3, `an absent dev build must exit 3:\n${missingDist.stdout}`)
+  assert.match(missingDist.stdout, /NOT-EVALUATED/, missingDist.stdout)
+  assert.deepEqual(fs.readFileSync(f.registry), before, 'a not-evaluated run writes nothing')
+
+  // An agy CLI that is not there: `command -v` fails, so the registry cannot be read. (PATH is NOT
+  // emptied — a PATH without /bin would fail to spawn bash itself, and that failure would be read
+  // as this script's verdict, hard rule 4.)
+  const noAgy = runSync(f, ['--status', '--agy', path.join(f.root, 'gone', 'agy')])
+  assert.equal(noAgy.status, 3, `a missing agy CLI must exit 3:\n${noAgy.stdout}`)
+  assert.match(noAgy.stdout, /agy CLI missing/, noAgy.stdout)
+
+  const noRows = syncFixture()
+  fs.writeFileSync(noRows.registry, `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`)
+  const none = runSync(noRows, ['--status'])
+  assert.equal(none.status, 3, `no quay registration is not "one channel":\n${none.stdout}`)
+})
+
+test('S4 (AC2 边角): --release REFUSES to clobber an operator edit, and --dev refuses a foreign quay-dev', () => {
+  // Arm 1: the operator removed our dev row under a live snapshot → restore is refused, file untouched.
+  const f = syncFixture()
+  assert.equal(runSync(f, ['--dev']).status, 0)
+  const edited = readRegistry(f)
+  delete edited.mcpServers['quay-dev']
+  fs.writeFileSync(f.registry, `${JSON.stringify(edited, null, 2)}\n`)
+  const editedBytes = fs.readFileSync(f.registry)
+  const refused = runSync(f, ['--release'])
+  assert.equal(refused.status, 1, `an operator edit must be refused, not overwritten:\n${refused.stdout}`)
+  assert.match(refused.stdout, /refusing to restore/, refused.stdout)
+  assert.deepEqual(fs.readFileSync(f.registry), editedBytes, 'the refusal must not write')
+
+  // Arm 2: a pre-existing quay-dev at a FOREIGN path is state this tool did not create.
+  const g = syncFixture()
+  const cfg = readRegistry(g)
+  cfg.mcpServers['quay-dev'] = { command: 'node', args: ['/opt/other/quay.js', 'mcp'], disabled: false }
+  fs.writeFileSync(g.registry, `${JSON.stringify(cfg, null, 2)}\n`)
+  const foreignBytes = fs.readFileSync(g.registry)
+  const foreign = runSync(g, ['--dev'])
+  assert.equal(foreign.status, 1, `a foreign quay-dev must be refused:\n${foreign.stdout}`)
+  assert.match(foreign.stdout, /would overwrite a registration this script did not create/, foreign.stdout)
+  assert.deepEqual(fs.readFileSync(g.registry), foreignBytes, 'the refusal must not write')
+})
+
+test('S5 (AC2): --release without a snapshot undoes the switch through agy verbs (dev rows, disabled release)', () => {
+  const f = syncFixture()
+  const cfg = readRegistry(f)
+  delete cfg.mcpServers.quay // the shape --dev itself leaves behind
+  cfg.mcpServers['quay-dev'] = { command: 'node', args: [f.devDist, 'mcp'], disabled: false }
+  fs.writeFileSync(f.registry, `${JSON.stringify(cfg, null, 2)}\n`)
+
+  const release = runSync(f, ['--release'])
+  assert.equal(release.status, 0, `the verb path must restore the release channel:\n${release.stdout}\n${release.stderr}`)
+  const after = readRegistry(f)
+  assert.equal(after.mcpServers['quay-dev'], undefined, 'the dev row is removed')
+  assert.deepEqual(after.mcpServers.quay.args, [f.stable, 'mcp'], 'the release row is re-added at the stable dist')
+  assert.equal(runSync(f, ['--status']).status, 0)
+})

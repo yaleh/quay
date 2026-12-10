@@ -32,6 +32,11 @@
  *     `plugin/vendor/quay/dist/quay.js` and a declared cwd must resolve to a directory.
  *   · the quay dev workspace runs the Claude DEV channel (quay@quay-dev), so the
  *     user-scope-vs-stable-dist version skew is an independent READING there, not a red.
+ *   · agy has NO project-scoped MCP config (measured 2026-12-04), so its dev dogfood channel is a
+ *     SWITCH over the USER-level registry (`agy-mcp-sync.sh --dev|--release`). In the dev
+ *     workspace the CHANNEL is a reading (`agy.devWorkspaceMcpSource`: release | dev | ambiguous |
+ *     none); only "two channels enabled at once" is a red, because two plugins' same-named skills
+ *     DUPLICATE rather than shadow (measured 2026-12-10; AGENTS.md).
  *
  * Usage:
  *   node --experimental-strip-types plugin/scripts/host-doctor.ts [--json]
@@ -502,16 +507,90 @@ function doctorAgy(): HostReport {
   const arg0 = entry?.args?.[0]
   readings.userMcp = userMcp
   readings.userMcpArg0 = arg0 ?? null
+
+  // ── the CHANNEL (gap-agy-dev-dogfood-mcp-channel) ───────────────────────────────────────────
+  // agy has NO project-scoped MCP config (measured 2026-12-04), so a dev workspace cannot pin its
+  // spawn source the way Codex pins `.codex/config.toml`. The dev dogfood channel is a SWITCH over
+  // the USER-level registry (`agy-mcp-sync.sh --dev|--release`), and this is the reading of which
+  // one is live. It is derived from the registry's OWN `disabled` flags — never from the sync
+  // script's say-so (hard rule 4b: a quantity the writer produces is not a measurement of the host).
+  const devEntry = mcp?.mcpServers?.['quay-dev']
+  const devDistRel = String((h?.devWorkspace?.mcpArgs || ['plugin/vendor/quay/dist/quay.js', 'mcp'])[0])
+  const devDist = path.resolve(WORKSPACE, devDistRel)
+  const registrationPath = (e: any): string | null => {
+    const a = e?.args?.[0]
+    return typeof a === 'string' && a ? path.resolve(expandHome(a)) : null
+  }
+  const releaseActive = Boolean(entry) && entry.disabled !== true
+  const devActive = Boolean(devEntry) && devEntry.disabled !== true
+  const channel = !mcp
+    ? 'not-evaluated'
+    : releaseActive && devActive
+      ? 'ambiguous'
+      : devActive
+        ? (registrationPath(devEntry) === devDist ? 'dev' : 'dev-other')
+        : releaseActive
+          ? (registrationPath(entry) === path.resolve(dist) ? 'release' : 'release-other')
+          : 'none'
+  readings.agyChannel = channel
+  readings.agyDevDist = devDist
+  readings.agyRegistrations = {
+    quay: entry ? { enabled: releaseActive, args: entry.args ?? null } : null,
+    'quay-dev': devEntry ? { enabled: devActive, args: devEntry.args ?? null } : null,
+  }
+
   if (!mcp) {
     checks.push({ name: 'agy.userMcp', state: 'not-evaluated', detail: `cannot read ${userMcp}` })
+  } else if (IS_DEV_WORKSPACE) {
+    // The dev workspace dogfoods the VENDORED build, but a consumer project consumes the release:
+    // judging the dev channel against the consumer expectation would make every dev round red for
+    // a state the switch exists to produce (hard rule 12 — a prerequisite that can never be
+    // satisfied blocks forever). Which channel is live is a READING here; a broken one is a red.
+    if (channel === 'ambiguous') {
+      checks.push({ name: 'agy.userMcp', state: 'failed', detail: `'quay' and 'quay-dev' are BOTH enabled in ${userMcp} — two channels at once; run agy-mcp-sync.sh --dev|--release` })
+    } else if (channel === 'dev') {
+      checks.push({ name: 'agy.userMcp', state: 'passed', detail: `dev workspace: dev channel active -> ${devDist} (no 'quay' row — one registration; a disabled row still spawns, measured)` })
+    } else if (channel === 'release') {
+      checks.push({ name: 'agy.userMcp', state: 'passed', detail: `dev workspace: release channel active -> ${arg0} (the dev switch is off — a reading, not a red)` })
+    } else if (channel === 'dev-other') {
+      checks.push({ name: 'agy.userMcp', state: 'failed', detail: `'quay-dev' spawns ${registrationPath(devEntry)} — not this checkout's vendored build ${devDist}` })
+    } else if (channel === 'release-other') {
+      checks.push({ name: 'agy.userMcp', state: 'failed', detail: `'quay' spawns ${registrationPath(entry)} — not the stable dist ${dist}` })
+    } else {
+      checks.push({ name: 'agy.userMcp', state: 'failed', detail: `no ENABLED quay server in ${userMcp} (both rows absent or disabled)` })
+    }
   } else if (!entry || entry.disabled === true) {
     checks.push({ name: 'agy.userMcp', state: 'failed', detail: `no enabled quay server in ${userMcp}` })
+  } else if (devActive) {
+    checks.push({ name: 'agy.userMcp', state: 'failed', detail: `'quay-dev' is enabled next to 'quay' in ${userMcp} — a consumer machine must not run two channels` })
   } else if (!arg0 || !exists(expandHome(String(arg0)))) {
     checks.push({ name: 'agy.userMcp', state: 'failed', detail: `quay args[0]=${arg0 ?? 'missing'} does not resolve` })
   } else if (path.resolve(expandHome(String(arg0))) !== path.resolve(dist)) {
     checks.push({ name: 'agy.userMcp', state: 'failed', detail: `quay args[0]=${arg0} is not the stable dist ${dist}` })
   } else {
     checks.push({ name: 'agy.userMcp', state: 'passed', detail: `user-level quay -> ${arg0}` })
+  }
+
+  // ── the dev workspace's MCP source (Codex parity: `codex.devWorkspaceMcpSource`) ─────────────
+  // Only judged in the dev workspace (mirroring Codex): a consumer project has no dev channel to
+  // be wrong about. The reading is WHICH channel is live and WHERE it spawns from; the measured
+  // unsafe state is two channels at once (duplicate same-name slash commands, 2026-12-10).
+  if (IS_DEV_WORKSPACE) {
+    if (!mcp) {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: 'not-evaluated', detail: `cannot read ${userMcp} — the channel cannot be read` })
+    } else if (channel === 'dev') {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: exists(devDist) ? 'passed' : 'failed', detail: exists(devDist) ? `dev channel: quay-dev -> ${devDist}` : `dev channel: quay-dev -> ${devDist}, which does NOT exist (the vendored build is gitignored — build it)` })
+    } else if (channel === 'release') {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: 'passed', detail: `release channel: quay -> ${registrationPath(entry)} (the dev switch is off; recorded as a reading, not a red)` })
+    } else if (channel === 'ambiguous') {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: 'failed', detail: `both 'quay' and 'quay-dev' are enabled — they do not shadow each other, they DUPLICATE (measured 2026-12-10); run agy-mcp-sync.sh --dev|--release` })
+    } else if (channel === 'dev-other') {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: 'failed', detail: `the dev channel spawns ${registrationPath(devEntry)}; expected the vendored build ${devDist}` })
+    } else if (channel === 'release-other') {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: 'failed', detail: `the release channel spawns ${registrationPath(entry)}; expected the stable dist ${dist}` })
+    } else {
+      checks.push({ name: 'agy.devWorkspaceMcpSource', state: 'failed', detail: `no enabled quay registration in ${userMcp} (channel=none)` })
+    }
   }
 
   const agyBin = which('agy')
