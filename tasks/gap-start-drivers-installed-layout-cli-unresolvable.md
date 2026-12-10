@@ -2,7 +2,7 @@
 id: gap-start-drivers-installed-layout-cli-unresolvable
 title: start-drivers 在安装态必然 ENOENT——resolvePluginRoot 只认 <plugin>/scripts/ 而安装包是
   <plugin>/scripts/dist/，且文档承诺的 stable-dist 兜底无实现
-status: ready
+status: done
 labels:
   - gap
   - defect
