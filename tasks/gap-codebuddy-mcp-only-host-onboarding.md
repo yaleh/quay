@@ -41,6 +41,7 @@ goal_ac: AC-955
 - `plugin/hosts.json`
 - `plugin/codebuddy/mcp_config.json`
 - `plugin/scripts/codebuddy-mcp-install.sh`
+- `plugin/scripts/codebuddy-stage1-selfcheck.sh`
 - `plugin/scripts/host-doctor.ts`
 - `plugin/scripts/host-parity-check.ts`
 - `plugin/test/host-doctor.test.mjs`

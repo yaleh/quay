@@ -112,9 +112,9 @@ The prohibition list above is unchanged by this section; routing is additive.
    a plugin, `node "${CLAUDE_PLUGIN_ROOT}/scripts/task-schema-check.ts" ...`). A FAIL
    means fix the task body, not the script.
 9. **CLI readback.** Independently read the SAME values through the CLI fallback —
-   `node packages/quay/bin/quay.ts task view <id> --json` and
-   `node packages/quay/bin/quay.ts task check <id> --json` — proving the MCP and CLI
-   surfaces agree (provider-neutral, not an MCP-only artifact).
+   `"$QUAY_CLI" task view <id> --json` and `"$QUAY_CLI" task check <id> --json`
+   (resolve `QUAY_CLI` once, per "MCP-first, CLI-fallback" below) — proving the MCP and
+   CLI surfaces agree (provider-neutral, not an MCP-only artifact).
 10. **Scoped Git diff + commit.** `git diff --name-only` must show ONLY the authorized
     task artifact (and authorized adapter/evidence files). Stage and commit ONLY those
     paths. If the worktree has unrelated dirty files, leave them untouched — never
@@ -125,9 +125,29 @@ The prohibition list above is unchanged by this section; routing is additive.
 
 Prefer the Quay MCP tools (they exercise the same provider-neutral surface the product
 dogfoods). If the project Quay MCP server is unavailable, degrade EXPLICITLY: report
-"MCP unavailable — using CLI fallback," and use
-`node packages/quay/bin/quay.ts task list/get/view/check ...` for the read path. The
-read path (list/get/check) must remain operational without MCP. A write still requires
+"MCP unavailable — using CLI fallback," and use `"$QUAY_CLI" task list/get/view/check ...`
+for the read path.
+
+Resolve `QUAY_CLI` **once**, from the host table above — ⛔ NEVER the author's `packages/`
+checkout of the CLI: a consumer workspace has no `packages/` tree, so it fails with
+`Cannot find module`. The single fact source is `plugin/scripts/resolve-quay-cli.ts`
+(`docs/references/external-consumer-cli-location.md`); its two tiers are exactly the host
+table's two rows:
+
+```sh
+if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+  # Claude Code — the plugin install record (and the plugin's own bin/quay shim).
+  QUAY_CLI=$(node --experimental-strip-types "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-quay-cli.ts" --project "$PWD" --field cli)
+else
+  # agy / Codex — no install record; the stable dist the host table names.
+  QUAY_CLI="$HOME/.local/share/quay/quay.js"; [ -x "$QUAY_CLI" ] || QUAY_CLI=""
+fi
+# Neither tier available ⇒ not-evaluated, and STOP. ⛔ Never fall back to `quay` on PATH
+# (a different build, different verbs, different `.quay/` semantics) and never to `packages/`.
+[ -n "$QUAY_CLI" ] || { printf 'quay CLI not-evaluated for %s — no install record and no stable dist at ~/.local/share/quay/quay.js\n' "$PWD" >&2; exit 3; }
+```
+
+The read path (list/get/check) must remain operational without MCP. A write still requires
 authorization and, via the CLI, `task edit --expect-status <read-status>` for the same
 CAS discipline. Missing MCP is a degraded-but-working state, never a reason to skip
 authorization or schema checks.

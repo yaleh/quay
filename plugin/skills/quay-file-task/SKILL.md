@@ -176,9 +176,16 @@ ready-made body.
    `node plugin/scripts/task-schema-check.ts tasks/<id>.md` (or, when installed as a plugin,
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/task-schema-check.ts" ...`). A FAIL means fix the task
    body, not the script. Then independently confirm shape-aware completeness the same way the
-   promotion gate will — `node packages/quay/bin/quay.ts task check <id> --json` (the CLI-surfaced
-   equivalent of `artifactsComplete()`/`detectShape()` in `plugin/scripts/ready-pool-check.ts`) —
-   its `missing` must be `[]`. Do not commit on a non-empty `missing`.
+   promotion gate will — `"$QUAY_CLI" task check <id> --json` — the CLI-surfaced equivalent of
+   `artifactsComplete()`/`detectShape()` in `plugin/scripts/ready-pool-check.ts` — its `missing`
+   must be `[]`. Do not commit on a non-empty `missing`.
+
+   Resolve `QUAY_CLI` from the host table above, exactly as `quay-task-operator`'s
+   "MCP-first, CLI-fallback" section does: Claude Code → the plugin's
+   `scripts/resolve-quay-cli.ts --project "$PWD" --field cli`; agy/Codex → the stable dist
+   `~/.local/share/quay/quay.js`; neither ⇒ report `not-evaluated` and stop. ⛔ NEVER the author's
+   `packages/` checkout of the CLI — a consumer workspace has no `packages/` tree (it fails with
+   `Cannot find module`).
 
 8. **Land it — no worktree needed, on either kind of host; commit directly.** Every mutation
    this skill makes goes through `task_write` (MCP) — never a raw `Edit`/`Write` on the task

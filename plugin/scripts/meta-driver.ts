@@ -374,7 +374,7 @@ export function goalStoreArgv(scriptRoot: string | null, sub: string[], dataRoot
 function resolveGoalCliEntry(scriptRoot: string | null): string[] {
   if (scriptRoot !== null) {
     const inv = resolveCliInvocation(scriptRoot, undefined, { pluginRoot: null });
-    if (inv.args.length > 0) return inv.args;
+    if (inv !== null) return inv.args;
     return [path.join(scriptRoot, GOAL_CLI_UNRESOLVED_BASENAME)];
   }
   // 出厂布局：`resolveQuayCodeRoot()` 为 null ⇔ 本 kernel 不在源检出里（源检出恒非 null）
@@ -394,7 +394,7 @@ const GOAL_CLI_UNRESOLVED_BASENAME = "quay-cli-unresolved";
  *  不存在的路径」正是本函数要与之区分的东西）。 */
 export function goalCliResolvable(scriptRoot: string | null): boolean {
   if (scriptRoot !== null) {
-    return resolveCliInvocation(scriptRoot, undefined, { pluginRoot: null }).args.length > 0;
+    return resolveCliInvocation(scriptRoot, undefined, { pluginRoot: null }) !== null;
   }
   return fs.existsSync(path.join(resolveKernelPluginRoot(), "vendor", "quay", "dist", "quay.js"));
 }
