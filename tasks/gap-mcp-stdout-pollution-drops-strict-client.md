@@ -38,6 +38,7 @@ extra:
 
 ## AC
 
+- [ ] 本任务立案前已完成的最小切片被应用到本任务分支（fork point 为 develop HEAD，因此**不自动携带**）：把 `fix(mcp): pass a stderr log sink to runInit ...`（`3a3abac1b`，branch `handoff/gap-mcp-stdout-pollution-p0-1-init-log`，+18/−1）`git cherry-pick 3a3abac1b` 进 `task/gap-mcp-stdout-pollution-drops-strict-client`，并保留其注释（引用 agy 会话 `8ecd061d` 与 `mcp_manager.go:2233`）；Evidence 贴 cherry-pick 后的 `git log --oneline -1`。
 - [ ] 新增 `packages/quay/test/mcp-stdout-purity.test.mjs`，用 **raw stdio**（⛔ 不用 SDK `Client`——它会把污染吞掉）起 `node <dist>/quay.js mcp`，对**每个**已注册工具发一次 `tools/call`，断言 `stdout` 的**每一行**都能 `JSON.parse`；在未修的 dist 上该测试必须为红（当前 15 处污染站点）。
 - [ ] `gate/lifecycle.ts` 的 13 处 `console.log`（280/318/334/345/379/400/419/472/498/528/551/562/683）改为经 `LifecycleArgs.log` 的 sink；`mcp-handlers.ts` 的 5 个 lifecycle 调用点（331/692/725/759/796）传 stderr sink。
 - [ ] `action.ts:124-125` 的 2 处裸 `console.log` 经 `deliverTrigger` 新增的 `log` 参数；`mcp-handlers.ts:1193` 传 stderr sink。
@@ -66,8 +67,12 @@ extra:
 
 ## Dark axis (ADR-007)
 
-- L_D: 不新增 `packages/` 模块依赖边；import-graph 读数在实施轮取。
-- L_G: 不新增 package 边界/循环；archguard 读数在实施轮取。
+本 workspace 的 `.quay/config.yml` 声明了 `ADR-007`，故 `ready→done` 会要求本段有读数或显式豁免。以下为**立案基线**读数（HEAD `c52ef8181`），实施轮在**本任务分支**复取一次并把两次读数一并贴进 Evidence。
+
+- L_D plugin/scripts import graph（`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）: valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok
+- L_G archguard package scope（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`）: entitySccCount=0 directoryCycleCount=0，6 个 scope 全 PASS
+
+本任务的改动不新增 `packages/**` 模块依赖边（只给既有函数传参数、把 `console.log` 换成注入的 sink），预期两轴保持 0/0；实施轮读数若变化，必须在 Evidence 里显式说明为什么。
 
 ## Rule compliance (delivery-critical / goal_ac)
 

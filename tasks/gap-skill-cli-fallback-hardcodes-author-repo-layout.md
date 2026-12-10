@@ -83,8 +83,12 @@ $ node /home/yale/.local/share/quay/quay.js task list --json
 
 ## Dark axis (ADR-007)
 
-- L_D: 不新增 `packages/` 模块依赖边；import-graph 读数在实施轮取。
-- L_G: 不新增 package 边界/循环；archguard 读数在实施轮取。
+本 workspace 的 `.quay/config.yml` 声明了 `ADR-007`，故 `ready→done` 会要求本段有读数或显式豁免。以下为**立案基线**读数（HEAD `c52ef8181`；本任务只改 skill 正文与契约文档，不触碰 `packages/**`）。
+
+- L_D plugin/scripts import graph（`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）: valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok
+- L_G archguard package scope（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`）: entitySccCount=0 directoryCycleCount=0，6 个 scope 全 PASS
+
+本任务预期不改任何 import 边（`resolve-quay-cli.ts` 已存在，只是没被 skill 引用），两轴应保持 0/0；实施轮在分支上复取读数并贴回。
 
 ## Rule compliance (delivery-critical / goal_ac)
 
