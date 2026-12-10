@@ -176,7 +176,8 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 
 ## Blocker
 
-**2026-12-10T03:55:44.923Z — worker 未落地（exited-not-landed）**
+**2026-12-10T04:38:15.511Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: goal criterion(s) name a .ts path that no longer exists — locate the carrier by what it EXPORTS (or by the production surface), do not re-pin the old directory:
 - run_id：wk-prod-anchor
+- session_id：049c6be6-94ad-4c27-8d5a-d8bc20befd3c
