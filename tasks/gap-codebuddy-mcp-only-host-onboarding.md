@@ -41,7 +41,9 @@ goal_ac: AC-955
 - `plugin/hosts.json`
 - `plugin/codebuddy/mcp_config.json`
 - `plugin/scripts/codebuddy-mcp-install.sh`
+- `plugin/scripts/codebuddy-mcp-install.ts`
 - `plugin/scripts/codebuddy-stage1-selfcheck.sh`
+- `plugin/scripts/codebuddy-stage1-selfcheck.ts`
 - `plugin/scripts/host-doctor.ts`
 - `plugin/scripts/host-parity-check.ts`
 - `plugin/test/host-doctor.test.mjs`
@@ -50,7 +52,9 @@ goal_ac: AC-955
 - `plugin/scripts/publish-dist-branch.sh`
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/shipped-set-baseline.json`
+- `plugin/sh-census-baseline.json`
 - `AGENTS.md`
+- `plugin/.codex/AGENTS.md`
 - `docs/references/host-onboarding-new-coding-agent.md`
 - `README.md`
 - `plugin/README.md`
