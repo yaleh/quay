@@ -343,9 +343,47 @@ $ /data/home/yale/.claude/plugins/cache/quay/quay/0.19.0/bin/quay --version   �
 Each matches `.claude-plugin/plugin.json`'s `version` and the record's `version` (no
 disagreement was observed on this host).
 
+### 5.4 Tier ② — the stable dist, for hosts that write no install record (agy / Codex)
+
+**Measured 2026-12-10** (task `gap-skill-cli-fallback-hardcodes-author-repo-layout`). The record
+tier above is **Claude Code's** registry. Two of the three shipped hosts do not write it, and
+their plugin packages ship no `vendor/` tree either:
+
+| install location | `vendor/quay/dist/quay.js` | record entry |
+|---|---|---|
+| `~/.claude/plugins/cache/quay/quay/0.34.0` | **yes** | yes |
+| `~/.codex/plugins/cache/quay-local/quay/0.34.0` | no | **no** |
+| `~/.gemini/config/plugins/quay` (agy) | no | **no** |
+
+So on agy/Codex the record tier is *structurally* blind, and a resolver that stops there reports
+"no quay installed" on a machine where quay is installed. The second tier is the **stable
+version-independent dist**:
+
+```
+~/.local/share/quay/quay.js          # +x, `#!/usr/bin/env node`; written by quay's own installer
+```
+
+It is a quay-provided build (`plugin/scripts/codex-mcp-sync.sh --install-only`,
+`plugin/scripts/agy-plugin-install.sh --dist-root`) — ⛔ **not** an arbitrary `quay` from `PATH`,
+and it does not weaken §1.1/§6: which tier won is always reported (`tier: stable-dist`), so
+"you got the dist you installed" is never confused with "you got the version this project pinned".
+
+```
+$ node --experimental-strip-types plugin/scripts/resolve-quay-cli.ts --project /data/home/yale/work/meta-cc
+state:    resolved
+tier:     stable-dist
+root:     /home/yale/.local/share/quay
+cli:      /home/yale/.local/share/quay/quay.js
+bundle:   /home/yale/.local/share/quay/quay.js
+exit=0
+```
+
+`start-drivers.ts` delegates **both** tiers to this resolver (`resolveStartDriversCli`), so the
+`/drivers` skill and the two SKILL.md CLI-fallback snippets cannot drift from each other.
+
 ---
 
-## 6. Negative controls — the three ways this must refuse
+## 6. Negative controls — the four ways this must refuse
 
 Measured 2026-10-26, Claude Code 2.1.310, with a **fake `quay` first on `PATH`**
 (`PATH=<tmp>/fakebin:$PATH`, where that `quay` prints `FAKE-QUAY-FROM-PATH`) so a PATH fallback
@@ -380,6 +418,26 @@ reason:   the winning quay@quay entry (scope user, version 9.9.9) names <tmp>/ca
 Three distinct reasons, two distinct states. ⛔ A resolver that returns "not found" for all three is
 **not** following this contract: ① and ② mean *you cannot know*, ③ means *the record is stale*.
 Note that ③ is the outcome you get after §4's deletion has happened to the version you were using.
+
+**④ neither tier** (§5.4: no record **and** no stable dist) — `not-evaluated`, exit 3. The
+reason names **both** rungs, because "the record said nothing" and "the dist is not installed" are
+two different missing things:
+
+```
+$ node --experimental-strip-types plugin/scripts/resolve-quay-cli.ts --project <tmp>/proj --home <tmp>/home
+state:    not-evaluated
+reason:   no Claude Code plugin install record at <tmp>/home/.claude/plugins/installed_plugins.json
+          — nothing to read — and no stable dist at <tmp>/home/.local/share/quay/quay.js
+          (agy/Codex tier; install it with `bash plugin/scripts/codex-mcp-sync.sh --install-only`).
+          ⛔ Not falling back to `quay` on PATH.
+exit=3
+```
+
+`start-drivers --print-cli` is the same ladder with a machine-readable readout (AC9 of the task):
+exit 0 + `{state:"resolved", entry, entryExists:true}` when a rung resolves, exit 3 when none
+does. Both verify gates (`agy-plugin-install.sh --verify`, `host-parity-check.ts`) assert on
+`entryExists`, so a fixture whose readout names a **nonexistent** file FAILS — which is exactly
+what the pre-fix gates could not do while reporting PASS.
 
 ---
 

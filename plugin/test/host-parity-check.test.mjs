@@ -55,6 +55,20 @@ function writeFile(file, content) {
   fs.writeFileSync(file, content)
 }
 const writeJson = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`)
+
+/**
+ * The fixture's stand-in for `plugin/scripts/start-drivers.ts`. It answers `--print-cli` because
+ * `host-parity-check`'s `cli.startDrivers*` arms run the script's OWN readout
+ * (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout AC9) — an existence check over a
+ * document is what let both gates report PASS while `/drivers` could not run. A stub that printed
+ * nothing would make that arm `not-evaluated`, which is a different fact from "the CLI resolves to
+ * a file that is not there".
+ */
+const START_DRIVERS_STUB =
+  '\nif (process.argv.includes("--print-cli")) {\n' +
+  '  process.stdout.write(JSON.stringify({ state: "resolved", entry: new URL(import.meta.url).pathname, entryExists: true }) + "\\n")\n' +
+  '}\nexport const fixture = 1\n'
+
 const skillBody = (name, extra = '') =>
   `# ${name}\n\n## Host mapping\n\n| invoke | Claude Code | Codex | agy |\n|---|---|---|---|\n| \`/${name}\` | \`/${name}\` | \`$${name}\` | \`/${name}\` |\n\n${extra}`
 
@@ -80,7 +94,7 @@ function makeRepo() {
     at('plugin', 'skills', 'drivers', 'SKILL.md'),
     skillBody('drivers', 'Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/start-drivers.ts"`.\n'),
   )
-  writeFile(at('plugin', 'scripts', 'start-drivers.ts'), '\nexport const fixture = 1\n')
+  writeFile(at('plugin', 'scripts', 'start-drivers.ts'), START_DRIVERS_STUB)
   for (const name of HOST_ONLY) writeFile(at('plugin', 'skills', name, 'SKILL.md'), `# ${name}\n\nClaude Code only.\n`)
 
   // Claude package.
@@ -251,7 +265,7 @@ test('host-parity-check: a portable skill naming a script that does not exist is
   assert.equal(report.status, 1)
 
   // Recovery arm: restoring the file returns the SAME readings to pass.
-  writeFile(repo.at('plugin', 'scripts', 'start-drivers.ts'), '\nexport const fixture = 1\n')
+  writeFile(repo.at('plugin', 'scripts', 'start-drivers.ts'), START_DRIVERS_STUB)
   const restored = runParity(repo.root)
   assert.equal(check(restored, 'codex.runtimeClosure').state, 'passed', check(restored, 'codex.runtimeClosure').detail)
   assert.equal(check(restored, 'agy.runtimeClosure').state, 'passed', check(restored, 'agy.runtimeClosure').detail)
