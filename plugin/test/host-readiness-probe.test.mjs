@@ -51,6 +51,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(__dirname, "..");
 const probeScript = path.join(pluginDir, "scripts", "host-readiness-probe.ts");
 const doctorScript = path.join(pluginDir, "scripts", "host-doctor.ts");
+/** The declared host set — `plugin/hosts.json` is the ONE source (no second list in this file). */
+const DECLARED_HOSTS = Object.keys(
+  JSON.parse(fs.readFileSync(path.join(pluginDir, "hosts.json"), "utf8")).hosts || {},
+).sort();
 
 // Every temp root is recorded here and removed once, after the last test — the carrier-array + after()
 // pairing that plugin/scripts/tmp-leak-pairing-check.ts requires.
@@ -243,7 +247,7 @@ test("round — a doctor that contradicts itself ⇒ not-evaluated record (never
 
 // ── AC2: the negative arm — HOME empty / host CLI absent ───────────────────────────────────────────
 
-test("AC2 negative arm — empty HOME + no host CLI + no workspace config ⇒ all three hosts not-evaluated, exit 3, NO finding", () => {
+test("AC2 negative arm — empty HOME + no host CLI + no workspace config ⇒ every DECLARED host is not-evaluated, exit 3, NO finding", () => {
   const m = emptyMachine("host-readiness-neg-");
   // The REAL doctor, over a machine with no installs and no CLIs on PATH. PATH carries NOTHING (the
   // probe re-execs node by absolute path), which is the "缺宿主 CLI" stimulus; HOME is empty, which is
@@ -258,8 +262,12 @@ test("AC2 negative arm — empty HOME + no host CLI + no workspace config ⇒ al
   assert.notEqual(rec.classification, "finding", "a missing reading must NOT be filed as a finding");
   assert.notEqual(rec.classification, "healthy", "a missing reading must NOT be filed as healthy");
   assert.ok(rec.reason && rec.reason.length > 0, "the not-evaluated record must carry a non-empty reason");
-  assert.deepEqual(rec.hosts.map((h) => h.host).sort(), ["agy", "claude", "codex"]);
-  assert.deepEqual(rec.hosts.map((h) => h.verdict), ["not-evaluated", "not-evaluated", "not-evaluated"], "each host is individually not-evaluated");
+  // The expected host set is READ from the single declaration (`plugin/hosts.json`), never a literal:
+  // a hand-written triple here is the second source that drifts the moment a host is added
+  // (gap-codebuddy-mcp-only-host-onboarding added CodeBuddy and this arm caught the hardcoded list —
+  // the fix is to consume the declaration, not to grow the literal).
+  assert.deepEqual(rec.hosts.map((h) => h.host).sort(), DECLARED_HOSTS);
+  assert.deepEqual(rec.hosts.map((h) => h.verdict), DECLARED_HOSTS.map(() => "not-evaluated"), "each declared host is individually not-evaluated");
 });
 
 test("AC2 restore arm — the same root returns to a certain reading once a doctor can be read (live host behind QUAY_TEST_LIVE_HOST)", () => {
