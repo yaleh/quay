@@ -33,9 +33,9 @@ goal_ac: AC-954
 ## Touches
 
 - `tasks/gap-codebuddy-mcp-phase0-probe.md`
-- `plugin/scripts/codebuddy-compat-probe.ts`
-- `plugin/scripts/codebuddy-mcp-path-probe.ts`
-- `plugin/test/codebuddy-stage1-adapter.test.mjs`
+- `plugin/scripts/codebuddy-compat-probe.ts` (new)
+- `plugin/scripts/codebuddy-mcp-path-probe.ts` (new)
+- `plugin/test/codebuddy-stage1-adapter.test.mjs` (new)
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/shipped-set-baseline.json`
-- `docs/evidence/codebuddy-phase0-measurement.json`
+- `docs/evidence/codebuddy-phase0-measurement.json` (new)
