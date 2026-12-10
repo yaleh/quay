@@ -207,6 +207,15 @@ exit=0
 
 ⇒ 改后三包都解析到**存在**的文件；结果取决于该包自己带不带 `vendor/`（带 ⇒ 用包内 bundle，不带 ⇒ 用 stable dist），不再取决于有没有人把 `quay` 放进 PATH。
 
+### 落地前的静态门修复（2026-12-10 第二轮）
+
+第一轮 `exited-not-landed` 的表因是 `step=suite: incomplete suite (682/682 files)`——它的真正原因是**静态检查在测试开跑前就红了**（`reason:"static-check"`，`terminalFiles:0`，39 秒），三条：`kernel-sibling-resolution-check`、`checker-mutation-check`、`checker-mutation-check-changed`。两条都是本任务新增的 `cli.startDriversResolves` 检查带来的，逐条修：
+
+1. `kernel-sibling-resolution-check`：`host-parity-check.ts` 里 `path.join(ROOT, 'plugin', 'scripts', 'start-drivers.ts')` 被判 P2 target-root。这里 root 锚点是**判据本身**（本 checker 判的是「被 `--root` 指名的那个仓库为自己的 host 装了什么」，改成 sibling 相对路径就会永远解析 quaray 自己的树、对该仓库永不变红），故按该 checker 自带的 `kernel-sibling-dev-tree-only:` 豁免（理由随行）落地，而不是削弱判据。
+2. `checker-mutation-check`（whole-store + change-tier）：`host-parity-check` 的 mutation case 因检查 9 变成 `always-red` —— fixture 里没有 `plugin/scripts/start-drivers.ts`，读数是 `NOT-EVALUATED`(exit 3)，baseline 永远不可能绿。修法：fixture 写出一个遵守 `--print-cli` 读数契约的 stub，并新增第 5 条臂（stub 的默认 entry 指向不存在的文件 ⇒ `cli.startDriversResolves` 必须 RED 且 detail 报 `exists=false`；还原 ⇒ 绿）。
+
+复跑读数：`kernel-sibling-resolution-check` PASS（551 files, 0 naive）；`checker-mutation-check.sh --check-changed` PASS（carriers=1, stayed-green=0, always-red=0）；`host-parity-check.sh` mutation case exit 0（五条臂全绿）。
+
 ### 观察（既存缺陷，不在本任务范围，未修）
 
 `resolve-quay-cli.ts` 的 direct-entry guard 用 `path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)` 比较两侧。当入口经 `/home` → `/data/home` 符号链接路径调用时（本仓库 worktree 的路径形），`import.meta.url` 是真路径而 `argv[1]` 是调用者拼的路径 ⇒ guard 不成立 ⇒ 进程**零输出且 exit 0**（与「resolved」同形，硬规则 3b）。测试与生产调用点都用真路径，本任务未触发；已作为独立缺陷留待立案。
@@ -218,6 +227,7 @@ exit=0
 - plugin/scripts/host-parity-check.ts
 - plugin/scripts/agy-plugin-install.sh
 - plugin/scripts/meta-driver.ts
+- plugin/scripts/checker-mutation-cases/host-parity-check.sh
 - plugin/test/start-drivers-cli-resolution.test.mjs
 - plugin/test/start-drivers-cli-tiers.test.mjs
 - plugin/test/start-drivers.test.mjs
@@ -232,3 +242,4 @@ exit=0
 - 未落地原因：step=suite: incomplete suite (682/682 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
 - run_id：wk-prod-anchor
 - session_id：b579bf13-c789-4b45-bad1-fd1d1356fa4d
+- 已诊断并修复：真正表因是三条静态检查红（见 Evidence「落地前的静态门修复」），上游 `incomplete suite` 是测试开跑前就退出后的次生读数。
