@@ -1,7 +1,7 @@
 ---
 id: AC-954
 title: CodeBuddy Phase 0 的兼容与 MCP 路径测量可重复执行并保留真实读数
-status: draft
+status: active
 kind: criterion
 goal: GOAL-917
 criterion: "node -e 'const
@@ -22,4 +22,15 @@ expect: Both probes run successfully and emit measured JSON. The record
 origin: Human decision on 2026-12-10 selected CodeBuddy as an MCP-only
   task-management host; this AC measures Phase 0 before the install and
   declaration design is locked.
+activatedAt: 2026-12-10T03:44:56.050Z
+statusLog:
+  - at: 2026-12-10T03:44:56.050Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
+fidelity:
+  verdict: not-evaluated
+  reason: no judge configured
+  at: 2026-12-10T03:44:56.049Z
 ---
