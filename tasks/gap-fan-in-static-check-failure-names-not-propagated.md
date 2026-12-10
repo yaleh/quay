@@ -83,13 +83,22 @@ STATIC_CHECK_FAILED: kernel-sibling-resolution-check exit=1
 
 ```
 OUTCOME { "outcome": "red", "step": "suite",
-  "reason": "incomplete suite (682/682 files) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /tmp/sgprobe2-1796890517/suite-fanin.log",
+  "reason": "incomplete suite (682/682 files) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s); true-cause suite log: /tmp/sgprobe2-1796890517/suite-fanin.log",
   "failedCheckers": [ { "name": "kernel-sibling-resolution-check", "exitCode": 1 } ] }
 ```
 
 **⑥ AC2 `## Blocker` 文本**（`formatExitedNotLandedReason` → `buildBlockerSection`，即 `projectBlockerToTaskRecord` 的同一入口）：
 
-```
+实测（2026-12-10，`node --experimental-strip-types --test --test-name-pattern "static-gate abort names" plugin/test/worker-fan-in-baseline-red.test.mjs` ⇒ `tests 1 / pass 1`）；以下为测试打印的原文：
+
+    ## Blocker
+
+    **2026-12-10T00:00:00.000Z — worker 未落地（exited-not-landed）**
+
+    - 未落地原因：step=suite: incomplete suite (682/682 files) — static gate failed closed on checker-mutation-check(exit=1), kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s); true-cause suite log: /tmp/baselinered-staticgate-k21UDw/suite.log
+    - run_id：staticgate
+
+按位置判读（硬规则 2）：`grep -c "floor concurrency"` = 0；`checker-mutation-check` 与 `kernel-sibling-resolution-check` 各 ≥1 次；断言在 `plugin/test/worker-fan-in-baseline-red.test.mjs:604-613`。
 
 ## Dark axis (ADR-007)
 
