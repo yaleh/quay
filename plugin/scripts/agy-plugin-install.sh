@@ -25,6 +25,10 @@
 #   3. `agy plugin install <stage>`, then checks the install report NAMES the MCP server — the
 #      installer (unlike the validator) reads mcp_config.json as STRICT JSON and silently drops a
 #      commented declaration while still exiting 0;
+#   3b. CARRIES THE SKILL REFERENCE CLOSURE: every `references/<dir>/<file>.md` a skill body points
+#      at ("Read `references/x.md` when …") must exist relative to that skill's own directory in
+#      the package being judged. The set is DERIVED from the bodies; a pointer to a file that did
+#      not travel is a dead end an agent follows and finds nothing.
 #   4. idempotently registers the USER-level MCP server (`agy mcp list` first, then `agy mcp add`).
 #      Measured: a user-level server is spawned with the SESSION cwd (what Core's findConfig needs),
 #      a plugin-level one with the installed plugin directory;
@@ -33,10 +37,10 @@
 # MODES
 #   --dry-run   print the declared skill set, the per-skill package check and every command that
 #               would run — and WRITE NOTHING (no staging dir, no install, no `agy mcp add`).
-#   --verify    judge an EXISTING install: the installed package carries every declared skill, the
-#               installed MCP declaration names the server, `agy mcp list` carries the user-level
-#               registration, and the validator's own tally agrees with the declaration. Missing
-#               package or missing skill ⇒ non-zero.
+#   --verify    judge an EXISTING install: the installed package carries every declared skill, every
+#               `references/` file its bodies point at, the installed MCP declaration names the
+#               server, `agy mcp list` carries the user-level registration, and the validator's own
+#               tally agrees with the declaration. Missing package / skill / reference ⇒ non-zero.
 #
 # THREE-VALUED, NEVER BOOLEAN (hard rule 3b): a reading that could not be taken (agy missing, the
 # declaration unreadable, no stable dist for the user-level registration) is NOT-EVALUATED (exit 3),
@@ -227,6 +231,45 @@ judge_package() {
   done
   if [ "$missing" -eq 0 ] && [ "$DECLARED" -gt 0 ]; then
     pass "${label}: carries ${DECLARED}/${DECLARED} declared portable skills"
+  fi
+  judge_skill_references "$dir" "$label"
+}
+
+# ── the references/ files a skill BODY points at must travel with it ────────────────────────────
+# A body that says "Read `references/x.md` when …" is a pointer; if the file did not travel with the
+# package, the agent follows it into nothing. The set is DERIVED from the package's own bodies (no
+# filename list here — a list would drift the moment a body gains a reference), and each entry is
+# resolved relative to its OWN skill directory.
+#
+# Only skill-relative matches count: the pattern requires a NON-path character before `references/`,
+# so prose like `docs/references/ownership.md` (a repo document, not a packaged reference) is not
+# misread as a missing packaged file.
+#
+# Zero derived references ⇒ SKIP, never a pass: "no pointers exist" and "we could not read any"
+# must not share an output (硬规则 3b). `-L` follows the package's own skill SYMLINKS — the source
+# package shares plugin/skills by link.
+judge_skill_references() {
+  local dir="$1" label="$2" skill ref total=0 bad=0
+  if [ ! -d "${dir}/skills" ]; then return 0; fi
+  while IFS= read -r skill; do
+    [ -n "$skill" ] || continue
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      total=$((total + 1))
+      [ -f "${skill}/${ref}" ] && continue
+      fail "${label}: '${ref}' is referenced by $(basename "$skill")/SKILL.md but absent from ${dir} — the pointer leads to nothing"
+      bad=$((bad + 1))
+    done < <(grep -hoIE '(^|[^A-Za-z0-9._/-])references/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.md' "${skill}/SKILL.md" 2>/dev/null \
+               | sed -E 's#^.*(references/)#\1#' | sort -u)
+  done < <(find -L "${dir}/skills" -maxdepth 2 -name SKILL.md -type f -exec dirname {} + 2>/dev/null)
+  if [ "$bad" -eq 0 ] && [ "$total" -gt 0 ]; then
+    pass "${label}: ${total} references/ file(s) named by the skill bodies resolve under ${dir}"
+  elif [ "$total" -eq 0 ]; then
+    # A NOTE, not a skip: the derivation itself succeeded and found no pointer — "this package
+    # carries no references/ pointers" is a fact about the package (the check's predicate, "every
+    # referenced file exists", is measured true over the empty set), not a reading we could not take.
+    # Marking it not-evaluated would make every reference-free install exit 3.
+    note "${label}: 0 references/ pointers in the skill bodies — nothing to resolve"
   fi
 }
 

@@ -158,13 +158,11 @@ categories). `--check-drift` / `--check-dependency-closure` are retired (no copy
 
 ## `loop.test_command` contract (what quay appends to your test entrypoint)
 
-**Read this before writing `scripts/test.sh`.** quay's mechanical fan-in runs the project's suite
-inside the task worktree. **Which command it runs is decided ONLY by the `loop:` declarations in
-your `.quay/config.yml`** (see "The `loop:` fan-in contract keys" below) — `quay-init` writes
-`suite_runner: delegated`, so a fresh project runs `bash -c "cd <worktree> && <loop.test_command>"`
-and nothing in this section applies. If you additionally ship a bucket-protocol `scripts/test.sh`
-and declare `suite_runner: quay-buckets`, quay invokes **that** script with its **own value-taking
-flags appended**:
+**Read this before writing `scripts/test.sh`.** **Which command it runs is decided ONLY by the
+`loop:` declarations in your `.quay/config.yml`** — `quay-init` writes `suite_runner: delegated`,
+so a fresh project runs `bash -c "cd <worktree> && <loop.test_command>"` and nothing below applies.
+A project that additionally ships a bucket-protocol `scripts/test.sh` and declares
+`suite_runner: quay-buckets` has **that** script invoked with its own value-taking flags appended:
 
 ```
 bash scripts/test.sh --buckets <task-id> --root <worktree> --state-dir <root>/.quay \
@@ -172,33 +170,17 @@ bash scripts/test.sh --buckets <task-id> --root <worktree> --state-dir <root>/.q
                      --test-concurrency=<N>
 ```
 
-The flag set above is the real one passed to quay's suite runner (`--buckets` / `--root` /
-`--state-dir` / `--runner` / `--log-file` / `--run-id`), plus `--test-concurrency=<N>` which the
-runner splices into the command it hands to `test.sh`. Under `suite_runner: delegated` (the
-`quay-init` default) the full suite is `bash -c "cd <worktree> && <loop.test_command>"` —
-`loop.test_command` itself never receives these flags.
+⚠️ **Your tolerance obligations** (a violation burns whole worker sessions): **consume each
+value-taking flag together with its value**, **never read a flag's value as a positional test-file
+argument**, and **treat a positional path that does not exist as an ERROR, not a skip**.
 
-⚠️ **Your tolerance obligations.** A violation is not harmless — it burns whole worker sessions
-(quay-fleet, 2026-09-13: three consecutive fan-in rounds with byte-identical logs, caused by the
-first item below). The drop-in `case` head is in `references/loop-fan-in-keys.md`; the three
-obligations are:
+⚠️ **The decision is a DECLARATION, never a file's existence** (GOAL-027 / AC-316): shipping a file
+no longer changes quay's behaviour; declaring the capability does.
 
-1. **Consume a value-taking flag together with its value.** Shifting only the flag leaves the value
-   behind, where your positional handling reads it as a test file name (`--buckets <task-id>`
-   produced `Could not find '<task-id>'`).
-2. **Never treat a flag's value as a positional test-file argument.** Anything you do not recognize
-   as a flag must not be consumed as a path.
-3. **A positional path that does not exist is an ERROR, not a skip.** Skipping it empties your file
-   list and makes a criterion naming a missing file pass unconditionally — a green that cannot go
-   red is not a measurement.
-
-⚠️ **The decision is a DECLARATION, never a file's existence** (GOAL-027 / AC-316): quay used to
-treat "this project has a `scripts/test.sh`" as "this project is quay-shaped" and then called that
-script with quay's own flags. A third-party project that correctly named its own entrypoint
-`scripts/test.sh` (the name `--test-command` detection suggests) therefore had quay's flags handed
-to a script that never agreed to consume them, and every mismatch surfaced as "read nothing"
-rather than as an error. Shipping a file no longer changes quay's behaviour; declaring the
-capability does.
+**Read `references/loop-fan-in-keys.md` when** you are writing or debugging the project's
+`scripts/test.sh`, its scoped entrypoint, or its doc-check entrypoint — it carries the per-key
+value table, the three tolerance obligations with their measured cost, the drop-in flag-consumption
+head, and what violating them does to a fan-in round.
 
 ### The REQUIRED `loop:` keys — `board` and `gates`
 
@@ -236,110 +218,34 @@ value table, the three tolerance obligations, the drop-in flag-consumption head,
 them costs (a burned worker session per round; the driver stops after one unattributable suite-red
 and reaches `needs-human` earlier still on byte-identical logs).
 
-## The scoped gate's output contract (`SCOPED-THIN`) — read this before writing a scoped entrypoint
+## The scoped gate's output contract (`SCOPED-THIN`)
 
-quay's mechanical fan-in has a **scoped gate**: before the full suite it runs the project's scoped
-entrypoint (`.quay/config.yml` `loop.scoped_command`; a project that declares none is recorded as
-`not-evaluated` — quay does not invent a scoped run for you) so that a per-task regression is
-caught in seconds instead of after a full suite.
+Fan-in runs your declared `loop.scoped_command` before the full suite so a per-task regression is
+caught in seconds; a project that declares none is recorded `not-evaluated` — quay does not invent a
+scoped run for you. **The contract:** when the scoped entrypoint resolves **no test files to
+evaluate**, it MUST print `SCOPED-THIN selected=0` **at the start of a line** on stdout and still
+exit **0**. Without the marker, "I ran your tests and they passed" and "I ran nothing" are the same
+value (exit 0) — a green that cannot go red is not a measurement. Adopt it: Touches names test
+files ⇒ really run them (no marker); Touches names none ⇒ run the check you do have and print the
+marker only if that measured nothing either; **never print it to make a red run green**.
 
-**The contract (one line, and it is the whole point of this section):** when the scoped
-entrypoint resolves **no test files to evaluate** for the task (= nothing was measured), it MUST
-print one line on stdout
-
-```
-SCOPED-THIN selected=0
-```
-
-and still exit **0**. The marker is matched **at the start of a line** (after trimming) — a
-sentence that merely *mentions* `SCOPED-THIN` somewhere in its middle is not a match.
-
-**Why this is required, not a nicety.** Exit-code-only signalling cannot tell "I ran your tests
-and they passed" apart from "I ran nothing": both exit 0. quay records the two as *different
-values* — `green` vs `not-evaluated` — and the only witness to "nothing was measured" is the
-entrypoint itself. Without the marker, a scoped gate that measured nothing is recorded as a pass,
-which is a green that can never go red. Two real consequences you will otherwise hit:
-
-- Tasks whose deliverable is shell/script/config files list no test files in `## Touches`, so a
-  "select the test files named in Touches" entrypoint selects **zero** and, without the marker,
-  silently reports success on every round.
-- A human reading a `scoped-gate: ok` record cannot tell whether the gate worked at all.
-
-**Adopt it like this:**
-
-1. **Touches names test files ⇒ the scoped run MUST really run them.** If your selector finds the
-   files the task declares but runs none of them, that is a defect in your selector, not something
-   to report as success. Do **not** print the marker in this case.
-2. **Touches names no test files ⇒ run the check you do have** (your own linter/contract checker/
-   build) and print the marker only if that check measured nothing either. A project-delivered
-   checker that genuinely ran is a real scoped run: exit 0 with no marker, and it will be recorded
-   `green`.
-3. **Never print the marker to make a red run green.** A non-zero exit is recorded `red`
-   regardless of the marker; the marker is only read when the command exited 0.
-
-**What quay records** (`.quay/fan-in-step-trace.jsonl`, one `scoped-gate` `step-end` record per
-fan-in; `ok` is the control-flow field, `verdict` is the value):
-
-| scoped run | `verdict` | `reason` |
-|---|---|---|
-| ran ≥1 test file, all green | `green` | — |
-| ran ≥1 test file, some red | `red` | the failure summary (and the step fails the fan-in) |
-| exit 0 + `SCOPED-THIN …` | `not-evaluated` | `scoped-thin(selected=0)` |
-| no scoped command declared | `not-evaluated` | `no-scoped-command-declared` |
-
-`not-evaluated` does **not** fail the fan-in (the full suite still runs, and it is the only thing
-that actually measured the change) — it is there so that "nothing was measured" is never written
-down as a pass.
+**Read `references/loop-fan-in-keys.md` when** you need the recorded verdict table
+(`green` / `red` / `not-evaluated` and their reasons), the exact marker-matching rule, or the
+adoption steps in full.
 
 ## `loop.doc_surfaces` — what quay is allowed to skip the full suite for
 
-Before running the full suite, quay's mechanical fan-in classifies the task branch's delta
-(`git diff --name-only <fork> HEAD`) as **doc** (the scoped + doc phases already verified it ⇒ the
-full suite is skipped) or **code** (the full suite must re-run). Which paths count as doc is decided
-in three states, never a bare yes/no:
+Before the full suite, fan-in classifies the task branch's delta as **doc** (the scoped + doc
+phases already verified it ⇒ the full suite is skipped) or **code** (the full suite must re-run).
+quay itself is judged by its own checker registry; a project without one uses the declared path
+prefixes, and with neither only `tasks/`, `goals/`, `.quay/` count as doc — so declare your
+documentation and telemetry directories. **Anything not listed is CODE (fail-closed):** declaring a
+path quay has no checker for costs a suite run; failing to declare one a checker reads loses a
+verification. Only one of those is recoverable.
 
-| state | when | doc = |
-|---|---|---|
-| `registry` | the tree carries quay's own checker registry (`runner-static-gate.ts`, under the plugin's `scripts/` directory) | the paths no change/full-tier checker's `@static-object` glob matches, among quay's own surfaces |
-| `declared` | no registry, and `.quay/config.yml` declares `loop.doc_surfaces` | those path prefixes, plus `tasks/` |
-| `conservative-default` | neither | only `tasks/`, `goals/`, `.quay/` — the surfaces quay itself writes |
-
-**Why you should declare it.** `quay-init` writes the conservative default so that a project is
-never left without a judgment, but that default names only quay's own directories: in **your**
-project a delta under `docs/`, `website/`, `notes/` — or whatever your documentation and telemetry
-live in — counts as **code**, and every such task pays a full suite. Add them:
-
-```yaml
-loop:
-  doc_surfaces: ["tasks/", "goals/", ".quay/", "docs/", "website/docs/"]
-```
-
-Rules of the declaration:
-
-1. **A listed entry is a path PREFIX, matched segment-wise** — `docs` covers `docs/a/b.md` but not
-   `docs-old/a.md`. A trailing slash, a leading `./` and a doubled slash are all normalised away, so
-   write it the way your tree reads.
-2. **Anything not listed is CODE** (fail-closed): an unrecognized path may break a suite quay cannot
-   see, so it is never assumed harmless. Declaring a path quay has no checker for costs a suite run;
-   failing to declare a path a checker reads loses a verification. Only one of those is recoverable.
-3. **`tasks/` is always doc**, declared or not — it is the fan-in's own task file, already covered by
-   the scoped and doc phases.
-4. **The declaration is yours.** `quay-init` writes it only when the key is absent; a value you set
-   is preserved verbatim by every upgrade.
-5. **It only applies where there is no registry.** A tree carrying quay's checker registry (i.e.
-   quay itself) is judged by that registry — so **do not commit a copy of that registry into your
-   project** to make classification "work": it does not fix the judgment, it makes quay's checker
-   list decide your project's doc/code split.
-
-Run the judgment yourself, on any set of paths:
-
-```bash
-node --experimental-strip-types <plugin-root>/scripts/select-static-checks-for-touches.ts \
-     --classify-delta --root . docs/a.md server/x.ts
-```
-
-It prints the CODE paths (one per line, empty = the whole delta is doc) and always exits 0 for
-well-formed input — no registry required.
+**Read `references/loop-fan-in-keys.md` when** you are deciding `loop.doc_surfaces` — it carries
+the three states, the segment-wise prefix rules, the `--classify-delta` command, and why committing
+quay's checker registry into your own project is the wrong fix.
 
 ## Steps
 

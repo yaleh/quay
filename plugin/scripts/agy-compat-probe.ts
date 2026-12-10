@@ -62,8 +62,21 @@ import { parseArgs as baseParseArgs } from './gate-script-base.ts';
 const SKILL_NAME = 'quay-task-operator';
 const CONTROL_SKILL_NAME = 'agy-compat-control';
 const CONTROL_TOKEN = 'AGY_COMPAT_CONTROL';
-/** agy 1.5.22 loads only the first 24000 bytes of a skill body (validator warning, measured). */
-const SKILL_BODY_LIMIT_BYTES = 24000;
+/**
+ * The body size of the fixture this probe gives the loader's OWN validator to make it name its
+ * limit. Deliberately far above any plausible limit: the point is that the NUMBER COMES FROM AGY,
+ * never from `plugin/hosts.json` (a check that confirms a constant it supplied itself cannot tell
+ * "re-measured on this version" from "the old declaration is still there").
+ *
+ * ── WHY THIS REPLACED A CONSTANT ──────────────────────────────────────────────────────────────
+ * Until gap-agy-skill-body-limit-remeasure-and-headroom this file carried
+ * `SKILL_BODY_LIMIT_BYTES = 24000` with a comment "measured on 1.5.22". The CLI it judges moves;
+ * the constant did not, so after an upgrade the probe kept reporting the OLD version's limit as a
+ * current reading (硬规则 4 推论三: a judge satisfied by its own fixture proves "can produce", not
+ * "measured"). Now the limit is read per run from the validator's own warning; an agy that no
+ * longer emits it yields `not-evaluated`, never a pass.
+ */
+const LIMIT_PROBE_BODY_BYTES = 200_000;
 
 type Verdict = 'compatible' | 'incompatible' | 'not-evaluated';
 
@@ -120,6 +133,10 @@ export interface CompatReport {
     positiveControl: CheckResult;
     packaging: CheckResult;
     packageSkills: CheckResult;
+    /** The loader's OWN body limit, re-measured on the installed version (never the declaration's
+     *  constant), plus each declared skill's `bytes` and `headroomBytes`. `not-evaluated` when the
+     *  version produced no readable limit — a missing reading is never folded into a pass. */
+    skillBodyLimit: CheckResult;
   };
   observations: string[];
   verdict: Verdict;
@@ -243,11 +260,193 @@ function readPortableSkills(workspace: string): { names: string[]; error: string
   return { names, error: null };
 }
 
+/** The reading ONE `agy plugin validate --json` gives about a fixture skill's body length. */
+interface TruncationReading {
+  state: 'read' | 'error';
+  warned?: boolean;
+  reportedBodyBytes?: number;
+  limitBytes?: number;
+  detail?: string;
+}
+
+interface SkillBodyLimitReading {
+  limitBytes: number | null;
+  measuredOn: { agyVersion: string | null; date: string; method: string } | null;
+  /** The boundary arm: a body of exactly `limitBytes` must NOT warn, `limitBytes + 1` MUST. */
+  boundary: {
+    atLimit: { bodyBytes: number; warned: boolean };
+    overLimit: { bodyBytes: number; warned: boolean };
+  } | null;
+  reason: string | null;
+}
+
+/** Write a controlled fixture skill whose body is EXACTLY `bodyBytes` (frontmatter excluded). */
+function writeLimitFixture(dir: string, bodyBytes: number): void {
+  const skillDir = path.join(dir, 'skills', 'agy-body-limit-fixture');
+  fs.mkdirSync(skillDir, { recursive: true });
+  const head =
+    '---\nname: agy-body-limit-fixture\ndescription: Controlled fixture used to read the loader body limit. Use only when explicitly named.\n---\n';
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), `${head}${'A'.repeat(bodyBytes)}`);
+}
+
+/** Ask the loader's validator whether THIS fixture is truncated, and read the number it names. */
+function readTruncationWarning(agyPath: string, dir: string, timeoutSec: number): TruncationReading {
+  const r = run(agyPath, ['plugin', 'validate', '--json', dir], { timeoutMs: Math.min(timeoutSec, 60) * 1000 });
+  if (r.error) return { state: 'error', detail: `${r.error} (exit ${r.status === null ? 'null' : r.status})` };
+  let parsed: any;
+  try {
+    parsed = JSON.parse(r.stdout);
+  } catch {
+    return {
+      state: 'error',
+      detail: `validator produced unparseable output (exit ${r.status}): ${(r.stdout + r.stderr).slice(0, 200)}`,
+    };
+  }
+  const findings: any[] = Array.isArray(parsed?.findings) ? parsed.findings : [];
+  const messages = findings
+    .filter((f) => String(f?.file ?? '').endsWith('SKILL.md'))
+    .map((f) => String(f?.message ?? ''));
+  const match = messages
+    .map((m) => m.match(/the body is (\d+) bytes; only the first (\d+) are loaded/))
+    .find((m): m is RegExpMatchArray => Boolean(m));
+  if (!match) return { state: 'read', warned: false };
+  return { state: 'read', warned: true, reportedBodyBytes: Number(match[1]), limitBytes: Number(match[2]) };
+}
+
+/**
+ * Re-measure the installed CLI's skill-body limit — from agy's OWN validator, on controlled
+ * fixtures, never from `plugin/hosts.json`.
+ *
+ * Three readings, because one is not enough to distinguish a limit from a coincidence:
+ *   1. a LIMIT_PROBE_BODY_BYTES body ⇒ the warning must appear AND must name that exact size
+ *      (otherwise the number in the message is not the size we handed it);
+ *   2. a body of exactly the named limit ⇒ NO warning (the limit is inclusive);
+ *   3. a body of limit + 1 ⇒ a warning naming the same limit (the boundary is where we think it is).
+ * Any arm that cannot be read returns `limitBytes: null` + a non-empty reason. This is the
+ * difference between "the declared constant is still in the tree" and "this version was measured".
+ */
+function measureSkillBodyLimit(agyPath: string, version: string | null, timeoutSec: number): SkillBodyLimitReading {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-body-limit-'));
+  const failed = (reason: string): SkillBodyLimitReading => ({ limitBytes: null, measuredOn: null, boundary: null, reason });
+  try {
+    fs.writeFileSync(
+      path.join(root, 'plugin.json'),
+      JSON.stringify({ name: 'agy-body-limit-probe', version: '0.0.0', description: 'controlled fixture package' }),
+    );
+
+    writeLimitFixture(root, LIMIT_PROBE_BODY_BYTES);
+    const probe = readTruncationWarning(agyPath, root, timeoutSec);
+    if (probe.state === 'error') return failed(`the loader validator produced no readable output: ${probe.detail}`);
+    if (!probe.warned || !probe.limitBytes) {
+      return failed(
+        `agy ${version ?? '(unknown version)'} produced no body-limit warning for a ${LIMIT_PROBE_BODY_BYTES}-byte skill body, ` +
+          'so the limit is unknown — the constant in hosts.json cannot stand in for this run',
+      );
+    }
+    if (probe.reportedBodyBytes !== LIMIT_PROBE_BODY_BYTES) {
+      return failed(
+        `the validator reported ${probe.reportedBodyBytes} bytes for a ${LIMIT_PROBE_BODY_BYTES}-byte fixture — the reading is not about our fixture`,
+      );
+    }
+    const limitBytes = probe.limitBytes;
+
+    writeLimitFixture(root, limitBytes);
+    const atLimit = readTruncationWarning(agyPath, root, timeoutSec);
+    if (atLimit.state === 'error') return failed(`the at-limit boundary fixture produced no readable output: ${atLimit.detail}`);
+    if (atLimit.warned) {
+      return failed(`a ${limitBytes}-byte body was reported as truncated, so ${limitBytes} is not this version's accepted limit`);
+    }
+
+    writeLimitFixture(root, limitBytes + 1);
+    const overLimit = readTruncationWarning(agyPath, root, timeoutSec);
+    if (overLimit.state === 'error') return failed(`the over-limit boundary fixture produced no readable output: ${overLimit.detail}`);
+    if (!overLimit.warned) {
+      return failed(`a ${limitBytes + 1}-byte body produced no truncation warning, so ${limitBytes} is not a measured boundary`);
+    }
+    if (overLimit.limitBytes !== limitBytes) {
+      return failed(`the boundary arms disagree: ${limitBytes} from the probe arm, ${overLimit.limitBytes} from the ${limitBytes + 1}-byte arm`);
+    }
+
+    return {
+      limitBytes,
+      measuredOn: {
+        agyVersion: version,
+        date: new Date().toISOString().slice(0, 10),
+        method: 'agy plugin validate --json over controlled boundary fixtures (' +
+          `${LIMIT_PROBE_BODY_BYTES} / ${limitBytes} / ${limitBytes + 1}-byte bodies)`,
+      },
+      boundary: {
+        atLimit: { bodyBytes: limitBytes, warned: false },
+        overLimit: { bodyBytes: limitBytes + 1, warned: true },
+      },
+      reason: null,
+    };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** The check object for the report: the measured limit + one row per declared skill. */
+function buildSkillBodyLimitCheck(
+  reading: SkillBodyLimitReading,
+  portfolio: SkillEntry[],
+  version: string | null,
+): CheckResult {
+  const perSkill = portfolio.map((s) => ({
+    name: s.name,
+    bytes: s.bodyBytes,
+    headroomBytes: reading.limitBytes === null || s.bodyBytes === null ? null : reading.limitBytes - s.bodyBytes,
+  }));
+  const evidence: Record<string, unknown> = {
+    limitBytes: reading.limitBytes,
+    measuredOn: reading.measuredOn,
+    perSkill,
+    boundary: reading.boundary,
+  };
+  if (reading.limitBytes === null) {
+    return {
+      state: 'not-evaluated',
+      detail: reading.reason ?? 'the loader body limit could not be measured on this version',
+      evidence,
+    };
+  }
+  if (perSkill.length === 0) {
+    return {
+      state: 'not-evaluated',
+      detail: 'the limit was measured, but no declared skill body could be read — the per-skill headroom side is unmeasured',
+      evidence,
+    };
+  }
+  const limit = reading.limitBytes;
+  const oversized = perSkill.filter((p) => p.headroomBytes !== null && p.headroomBytes < 0).map((p) => p.name);
+  const unmeasured = perSkill.filter((p) => p.bytes === null).map((p) => p.name);
+  if (oversized.length > 0) {
+    return {
+      state: 'failed',
+      detail: `agy ${version ?? '(unknown version)'} loads only the first ${limit} bytes of a skill body; over it: ${oversized.join(', ')}`,
+      evidence,
+    };
+  }
+  if (unmeasured.length > 0) {
+    return { state: 'not-evaluated', detail: `measured limit ${limit} B, but these bodies could not be read: ${unmeasured.join(', ')}`, evidence };
+  }
+  const headrooms = perSkill.map((p) => p.headroomBytes as number);
+  const minHeadroom = Math.min(...headrooms);
+  return {
+    state: 'passed',
+    detail:
+      `agy ${version ?? '(unknown version)'} loads only the first ${limit} bytes of a skill body ` +
+      `(measured ${reading.measuredOn?.date ?? 'today'} by agy's own validator, boundary ${limit}/${limit + 1} B); ` +
+      `${perSkill.length}/${perSkill.length} declared skills measured, min headroom ${minHeadroom} B`,
+    evidence,
+  };
+}
+
 /** Judge every declared skill against the two surfaces the probe can read WITHOUT the CLI:
  *  the workspace overlay (`.agents/skills/<name>`) and the package (`plugin/agy/skills/<name>`).
  *  The package surface is what an `agy plugin install` actually delivers — the defect this task
  *  closes was exactly a package carrying 1 of the 12 declared skills. */
-function readSkillPortfolio(workspace: string, names: string[]): SkillEntry[] {
+function readSkillPortfolio(workspace: string, names: string[], limitBytes: number | null): SkillEntry[] {
   return names.map((name) => {
     const workspacePath = path.join(workspace, '.agents', 'skills', name);
     const packagePath = path.join(workspace, 'plugin', 'agy', 'skills', name);
@@ -265,8 +464,9 @@ function readSkillPortfolio(workspace: string, names: string[]): SkillEntry[] {
     } catch {
       packagePresent = false;
     }
-    // Body size is measured on the PACKAGE copy (or the workspace copy when the package has none):
-    // agy loads only the first 24000 bytes, and a truncated skill is a real capability loss.
+    // Body size is measured on the PACKAGE copy (or the workspace copy when the package has none).
+    // Truncation is judged against the limit MEASURED THIS RUN; when it could not be measured the
+    // value is null ("unexamined"), never a comparison against the declaration's stale constant.
     const readPath = packagePresent ? packagePath : workspacePath;
     let bodyBytes: number | null = null;
     let bodyTruncated: boolean | null = null;
@@ -274,12 +474,12 @@ function readSkillPortfolio(workspace: string, names: string[]): SkillEntry[] {
       const raw = fs.readFileSync(path.join(fs.realpathSync(readPath), 'SKILL.md'), 'utf8');
       const fm = raw.match(/^---\n([\s\S]*?)\n---\n?/);
       bodyBytes = Buffer.byteLength(fm ? raw.slice(fm[0].length) : raw, 'utf8');
-      bodyTruncated = bodyBytes > SKILL_BODY_LIMIT_BYTES;
+      bodyTruncated = limitBytes === null ? null : bodyBytes > limitBytes;
     } catch {
       bodyBytes = null;
       bodyTruncated = null;
     }
-    return { name, workspacePath, workspacePresent, workspaceIsSymlink, packagePath, packagePresent, bodyBytes, bodyTruncated, ...judgeSkill(name, { packagePresent, bodyBytes, bodyTruncated, workspacePresent }) };
+    return { name, workspacePath, workspacePresent, workspaceIsSymlink, packagePath, packagePresent, bodyBytes, bodyTruncated, ...judgeSkill(name, { packagePresent, bodyBytes, bodyTruncated, workspacePresent }, limitBytes) };
   });
 }
 
@@ -295,6 +495,7 @@ function readSkillPortfolio(workspace: string, names: string[]): SkillEntry[] {
 function judgeSkill(
   name: string,
   r: { packagePresent: boolean; workspacePresent: boolean; bodyBytes: number | null; bodyTruncated: boolean | null },
+  limitBytes: number | null,
 ): { verdict: Verdict; reasons: string[] } {
   const reasons: string[] = [];
   // Delivery FIRST: an absent skill is a fact, not an unmeasured one — reporting `not-evaluated`
@@ -307,13 +508,21 @@ function judgeSkill(
   if (r.bodyBytes === null) {
     return { verdict: 'not-evaluated', reasons: [`${name}: the packaged SKILL.md body could not be read, so its size was not measured`] };
   }
-  if (r.bodyTruncated === true) reasons.push(`${name}: body ${r.bodyBytes} bytes exceeds agy's ${SKILL_BODY_LIMIT_BYTES}-byte load limit (the tail never reaches the model)`);
+  if (r.bodyTruncated === null) {
+    return {
+      verdict: 'not-evaluated',
+      reasons: [
+        `${name}: body is ${r.bodyBytes} bytes, but this version's load limit could not be measured — truncation is unknown, not absent`,
+      ],
+    };
+  }
+  if (r.bodyTruncated === true) reasons.push(`${name}: body ${r.bodyBytes} bytes exceeds agy's ${limitBytes}-byte measured load limit (the tail never reaches the model)`);
   if (!r.workspacePresent) reasons.push(`${name}: not in the workspace overlay .agents/skills/ (this repo's dev convenience only — not part of the agy delivery claim)`);
   const incompatible = !r.packagePresent || r.bodyTruncated === true;
   return { verdict: incompatible ? 'incompatible' : 'compatible', reasons };
 }
 
-function readSkill(workspace: string): CompatReport['skill'] {
+function readSkill(workspace: string, limitBytes: number | null): CompatReport['skill'] {
   const skillPath = path.join(workspace, '.agents', 'skills', SKILL_NAME);
   let isSymlink = false;
   let symlinkTarget: string | null = null;
@@ -338,7 +547,7 @@ function readSkill(workspace: string): CompatReport['skill'] {
       const fm = raw.match(/^---\n([\s\S]*?)\n---\n?/);
       const body = fm ? raw.slice(fm[0].length) : raw;
       bodyBytes = Buffer.byteLength(body, 'utf8');
-      bodyTruncated = bodyBytes > SKILL_BODY_LIMIT_BYTES;
+      bodyTruncated = limitBytes === null ? null : bodyBytes > limitBytes;
       if (fm) {
         frontmatterFields = fm[1]
           .split('\n')
@@ -510,9 +719,20 @@ export function probe(args: Args): CompatReport {
   const observations: string[] = [];
   const notEvaluatedReasons: string[] = [];
   const version = readVersion(args.agyPath);
-  const skill = readSkill(args.workspace);
+  // The limit is measured BEFORE the bodies are judged: every truncation reading below compares
+  // against THIS run's measurement, never against the declaration's constant.
+  const limitReading: SkillBodyLimitReading = version.found
+    ? measureSkillBodyLimit(args.agyPath, version.version, args.timeoutSec)
+    : {
+        limitBytes: null,
+        measuredOn: null,
+        boundary: null,
+        reason: `agy not found at "${args.agyPath}" — the skill-body limit cannot be measured`,
+      };
+  if (limitReading.limitBytes === null && limitReading.reason) notEvaluatedReasons.push(limitReading.reason);
+  const skill = readSkill(args.workspace, limitReading.limitBytes);
   const declared = readPortableSkills(args.workspace);
-  const portfolio = readSkillPortfolio(args.workspace, declared.names);
+  const portfolio = readSkillPortfolio(args.workspace, declared.names, limitReading.limitBytes);
 
   const report: CompatReport = {
     probe: 'agy-compat-probe',
@@ -527,6 +747,7 @@ export function probe(args: Args): CompatReport {
       positiveControl: { state: 'not-evaluated', detail: 'not run' },
       packaging: { state: 'not-evaluated', detail: 'not run' },
       packageSkills: { state: 'not-evaluated', detail: 'not run' },
+      skillBodyLimit: buildSkillBodyLimitCheck(limitReading, portfolio, version.version),
     },
     observations,
     verdict: 'not-evaluated',
@@ -553,7 +774,7 @@ export function probe(args: Args): CompatReport {
             detail:
               `plugin/agy/skills/ carries ${portfolio.length - absentFromPackage.length}/${portfolio.length} declared skills` +
               (absentFromPackage.length > 0 ? `; missing: ${absentFromPackage.join(', ')}` : '') +
-              (oversized.length > 0 ? `; over the ${SKILL_BODY_LIMIT_BYTES}-byte body limit: ${oversized.join(', ')}` : ''),
+              (oversized.length > 0 ? `; over the measured ${limitReading.limitBytes}-byte body limit: ${oversized.join(', ')}` : ''),
             evidence: { declared: portfolio.length, absent: absentFromPackage, oversized, absentFromWorkspace, perSkill },
           }
         : notEvaluated.length > 0
@@ -573,7 +794,7 @@ export function probe(args: Args): CompatReport {
       );
     }
     for (const s of portfolio.filter((x) => x.bodyTruncated)) {
-      observations.push(`${s.name}: body ${s.bodyBytes} bytes exceeds agy's ${SKILL_BODY_LIMIT_BYTES}-byte load limit (the tail is not in the model's context)`);
+      observations.push(`${s.name}: body ${s.bodyBytes} bytes exceeds agy's measured ${limitReading.limitBytes}-byte load limit (the tail is not in the model's context)`);
     }
   }
 
@@ -595,7 +816,7 @@ export function probe(args: Args): CompatReport {
   }
   if (skill.bodyTruncated) {
     observations.push(
-      `skill body is ${skill.bodyBytes} bytes; agy loads only the first ${SKILL_BODY_LIMIT_BYTES} (the tail is not in the model's context)`,
+      `skill body is ${skill.bodyBytes} bytes; agy loads only the first ${limitReading.limitBytes} (the tail is not in the model's context)`,
     );
   }
   if (skill.frontmatterFields.length) {
@@ -705,6 +926,17 @@ function printHuman(r: CompatReport): void {
     for (const reason of s.reasons) out(`       — ${reason}`);
   }
   for (const [name, c] of Object.entries(r.checks)) out(`${c.state === 'passed' ? 'PASS' : c.state === 'failed' ? 'FAIL' : 'SKIP'} ${name}: ${c.detail}`);
+  const limitEvidence = r.checks.skillBodyLimit.evidence as
+    | { limitBytes?: number | null; measuredOn?: { agyVersion: string | null; date: string } | null; perSkill?: Array<{ name: string; bytes: number | null; headroomBytes: number | null }> }
+    | undefined;
+  if (limitEvidence?.limitBytes != null) {
+    out(`skill body limit: ${limitEvidence.limitBytes} B (measured on agy ${limitEvidence.measuredOn?.agyVersion ?? '?'}, ${limitEvidence.measuredOn?.date ?? '?'})`);
+    for (const s of limitEvidence.perSkill ?? []) {
+      out(`  ${s.name}: body=${s.bytes ?? '?'}B headroom=${s.headroomBytes ?? '?'}B`);
+    }
+  } else if (limitEvidence) {
+    out('skill body limit: NOT MEASURED (see the skillBodyLimit check)');
+  }
   for (const o of r.observations) out(`note: ${o}`);
   for (const n of r.notEvaluatedReasons) out(`not-evaluated: ${n}`);
   out(`=== VERDICT: ${r.verdict.toUpperCase()} ===`);
