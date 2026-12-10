@@ -112,22 +112,39 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       not-evaluated, and achieved-but-superseder-unmet — no mechanism owns them). ⛔ `not-evaluated`
       is `none` ON PURPOSE: the goal-driver merely RE-RUNS an unmeasurable criterion every round —
       that is the failing instrument, not a handler for it. Person-territory (raise the deadline /
-      repair the invocation / declare the capability). ⛔ `active-but-failing` is `none` for the same
-      kind of reason, from the other side: the goal-driver flips an AC ONLY when its criterion
-      PASSES, so on a failing criterion it structurally does nothing — reporting it `healthy` would let
-      you suppress a divergence that is NOT a transient window (that suppression is the 290-round
-      silence this kind exists to remove). It is not `worker` either — the worker/fan-in pipeline
-      lands work for an AC that already has a TASK, and these readings carry no AC→task link, so
-      `worker` would assert a handler nobody verified. The real escapes are landing the work that
-      makes the criterion pass, or a PERSON re-scoping / retiring the AC. ⛔
+      repair the invocation / declare the capability). `active-but-failing` is NOT `goal` for the
+      same kind of reason, from the other side: the goal-driver flips an AC ONLY when its criterion
+      PASSES, so on a failing criterion it structurally does nothing — reporting it `goal/healthy`
+      would let you suppress a divergence that is NOT a transient window (that suppression is the
+      290-round silence this kind exists to remove). It is `worker` **only when the `goalAcTasks`
+      reading proves it**: a task carrying `goal_ac: <this AC>` is in a live status (`todo`/`ready`),
+      i.e. the task→worker pipeline really is on it — `handler.taskId` then names that task. With no
+      such live task (none declares this AC, or the linked one is `done`/`superseded`/`needs-human`),
+      it stays `none` — the real escapes are landing the work that makes the criterion pass, or a
+      PERSON re-scoping / retiring the AC. ⛔
       `achieved-but-superseder-unmet` is `none` for the same
       kind of reason: re-gating the superseder does not LAND it — the goal-driver cannot do that.
       Two real handlers only: the worker/fan-in pipeline landing the superseder's own task, or a
       person retiring the old AC. Do not read `handler.kind: none` as "nobody cares".
     - `handler.state` — one of: `healthy` (the handler is present AND running), `stalled` (present
       but NOT running — driver process dead / carrier stale), `absent` (no such handler exists),
-      `unreadable` (the drivers reading itself could not be read). ⛔ `absent` ≠ `unreadable`: "there
-      is none" and "I could not tell" are different, and call for different responses.
+      `unreadable` (the driver aliveness — or, for `active-but-failing`, the AC→task link reading —
+      could not be read). ⛔ `absent` ≠ `unreadable`: "there is none" and "I could not tell" are
+      different, and call for different responses.
+    - `handler.taskId` — present ONLY when the handler was proven by the `goalAcTasks` reading (a
+      task with `goal_ac: <this AC>` in `todo`/`ready`). It names the task the worker pipeline is
+      executing, so a `stalled` conclusion can name it instead of concluding "nobody owns this AC".
+- `goalAcTasks` — the AC→task links read from `tasks/*.md`'s top-level `goal_ac`: each row is
+  `{ac, taskId, status}` (`status` is the task's own flow state, not the AC's). It has THREE states,
+  and they are not interchangeable: `evaluated:true` + a list means the task store was read; the list
+  may legitimately be empty (= "checked, no task declares any AC"); `evaluated:false` + `cause` means
+  the task store could NOT be read — in that case no conclusion about ownership may be drawn from a
+  *missing* row, because absence of a reading is not evidence of absence. This reading is what makes
+  `active-but-failing`'s `handler.kind` decidable: a linked task in `todo`/`ready` ⇒ `worker`; a
+  linked task in `done`/`superseded`/`needs-human`, or no link at all ⇒ `none`; an unreadable link
+  store ⇒ `handler.state: unreadable` (⛔ never `absent`). Disposition: read it only to interpret a
+  `divergences` entry's handler — ⛔ do not turn an empty list into "nobody owns this AC" (empty is
+  a measurement, unreadable is not) and ⛔ do not file anything from this reading alone.
 - `drivers`: every registered driver kind with whether it is `running`, its carrier's record count,
   and `staleSecs` (how long since that carrier last got a record). A carrier that stopped updating is
   NOT evidence of "nothing to do" — it is evidence of nothing, and you should say which.
@@ -296,8 +313,16 @@ YOUR TWO OUTPUTS:
      (its etymology) — escalate it (`proposals` / `autoDrive` / `decisions` as the reading
      warrants), because nobody is going to come fix it.
    - `handler.state === "unreadable"` → you cannot tell whether a handler exists. Say THAT
-     ("drivers reading unreadable"), ⛔ do NOT treat it as `absent` — do not escalate on a reading
+     ("drivers reading unreadable", or for `active-but-failing` "`goalAcTasks` unreadable — the task
+     store could not be read"), ⛔ do NOT treat it as `absent` — do not escalate on a reading
      you could not actually take.
+   EXCEPTION — `active-but-failing` with `handler.kind: worker`: this is the one case where
+   "healthy ⇒ silence" applies to this kind, and only because the link is PROVEN (`handler.taskId`
+   names a task in `todo`/`ready` that declares this AC): a live task is the thing that lands the
+   work the criterion waits for, so a healthy worker pipeline is a real transient window — ⛔ do NOT
+   emit a per-AC symptom and ⛔ do NOT re-file a task for an AC that already has one. If it is
+   `stalled`, report the HANDLER (the worker driver being down), naming `handler.taskId`, ⛔ not each
+   AC. If there is no live linked task the kind is `none`/`absent` — escalate as usual.
    EXCEPTION — `no-criterion`: its handler (`worker` — the task→worker pipeline) exists and may be
    healthy, but the fix needs an EXPLICIT trigger: a task must be filed to add the criterion. So
    `no-criterion` → file ONE task via `autoDrive` (the task that adds the criterion), ⛔ do NOT

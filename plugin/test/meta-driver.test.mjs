@@ -21,6 +21,7 @@ import {
   DIVERGENCE_HANDLER_KIND,
   attachDivergenceHandlers,
   handlerStateFor,
+  collectGoalAcTasks,
   computeDivergenceRecurrence,
   extractJudgeRounds,
   readMetaCarrier,
@@ -2852,6 +2853,99 @@ test('回放：goal-driver 缺席时 7 条 pass-but-unflipped 归为处理者停
   }
 });
 
+// ── AC→任务链接（`goal_ac`）路由（gap-meta-attachdivergencehandlers）──────────────────────────────
+// 缺陷原样：`DIVERGENCE_HANDLER_KIND["active-but-failing"]="none"` 的**书面前提**是「readings 不带
+// AC→task 链接」——而顶层 `goal_ac:` 已经落地、meta-driver 却从不收集 ⇒ 一条 ready 且带
+// `goal_ac: AC-X` 的任务正在 worker 流水线里跑时，AC-X 的偏离仍报「没人管」，与真正无人认领的 AC
+// 同形（硬规则 3b）。两个方向都必须取得到假：在办链接必须翻转 kind+state，done/他 AC 必须不翻转。
+const liveLink = (ac, taskId, status) => ({ ac, taskId, status });
+
+test('attachDivergenceHandlers(goal_ac): 在办任务 ⇒ worker/healthy|stalled；done 或他 AC ⇒ 保持 none/absent', () => {
+  const activeFailing = () => computeDivergences([
+    { id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+  ]);
+  const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
+  const off = [{ kind: 'worker', running: false, staleSecs: 900 }];
+  // ① ready 链接 + worker 在跑 ⇒ 处理者确实是 worker 流水线，并点名那条在办任务。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-live', 'ready')])[0].handler,
+    { kind: 'worker', state: 'healthy', taskId: 't-live' },
+  );
+  // ② 同一链接、worker 停 ⇒ stalled（⛔ 不是 absent：处理者存在，只是没在跑）。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), off, [liveLink('AC-T', 't-live', 'ready')])[0].handler,
+    { kind: 'worker', state: 'stalled', taskId: 't-live' },
+  );
+  // ③ todo 同样是「在办」（已立案、待派发）。
+  assert.equal(attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-todo', 'todo')])[0].handler.kind, 'worker');
+  // ④ 链接任务已 done ⇒ 处理者不成立 ⇒ 保持 none/absent（AC-936 那一侧的语义必须不变）。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-done', 'done')])[0].handler,
+    { kind: 'none', state: 'absent' },
+  );
+  // ⑤ 只有【别的 AC】的任务在办 ⇒ 不得给本 AC 认领处理者。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-OTHER', 't-other', 'ready')])[0].handler,
+    { kind: 'none', state: 'absent' },
+  );
+  // ⑥ needs-human 是停放（处理者是人，不是在办）⇒ 不构成 worker 流水线的处理者。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-park', 'needs-human')])[0].handler,
+    { kind: 'none', state: 'absent' },
+  );
+  // ⑦ 链接读数读不懂（null）⇒ 独立取值 unreadable（⛔ 不与 absent =「确实没人管」同形）。
+  assert.deepEqual(attachDivergenceHandlers(activeFailing(), on, null)[0].handler, { kind: 'none', state: 'unreadable' });
+  // ⑧ 其余 kind 不受链接影响——静态映射照旧（⛔ 别把「有任务链接」误读成「所有 kind 都归 worker」）。
+  assert.equal(
+    attachDivergenceHandlers([hDiv('AC-T', 'pass-but-unflipped')], on, [liveLink('AC-T', 't-live', 'ready')])[0].handler.kind,
+    'goal',
+  );
+});
+
+test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值（⛔ 不与「没有链接」同形）', () => {
+  const mk = (files) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-goal-ac-'));
+    fs.mkdirSync(path.join(root, 'tasks'));
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+    return root;
+  };
+  const ready = mk({
+    't-ready.md': '---\nid: t-ready\nstatus: ready\ngoal_ac: AC-955\n---\n## body\n',
+    't-done.md': '---\nid: t-done\nstatus: done\ngoal_ac: AC-936\n---\n## body\n',
+    // 不声明 goal_ac 的任务不进链接集（缺值 ≠ 空字符串）。
+    't-nolink.md': '---\nid: t-nolink\nstatus: todo\n---\n## body\n',
+    // 正文/注释里提到 goal_ac 不算（按位置判定，硬规则 2）。
+    't-prose.md': '---\nid: t-prose\nstatus: ready\n---\ngoal_ac: AC-955\n',
+  });
+  try {
+    const r = collectGoalAcTasks(ready);
+    assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    assert.deepEqual(r.links, [
+      { ac: 'AC-936', taskId: 't-done', status: 'done' },
+      { ac: 'AC-955', taskId: 't-ready', status: 'ready' },
+    ], '只收 frontmatter 顶层 goal_ac；按 ac/taskId 稳定排序');
+  } finally { fs.rmSync(ready, { recursive: true, force: true }); }
+
+  // 取假的一侧 ①：任务目录不存在 ⇒ evaluated:false（「查过、零链接」与「没查成」必须不同取值）。
+  const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-goal-ac-missing-'));
+  try {
+    const r = collectGoalAcTasks(emptyRoot);
+    assert.equal(r.evaluated, false);
+    assert.equal(r.links, null);
+    assert.match(r.cause, /tasks-dir-unreadable/);
+  } finally { fs.rmSync(emptyRoot, { recursive: true, force: true }); }
+
+  // 取假的一侧 ②：有一个任务文件读不懂 ⇒ 整份读数 evaluated:false（部分缺席会把链接藏起来，
+  // 而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。
+  const broken = mk({ 't-bad.md': '---\nfoo: [unclosed\n---\n' });
+  try {
+    const r = collectGoalAcTasks(broken);
+    assert.equal(r.evaluated, false);
+    assert.equal(r.links, null);
+    assert.match(r.cause, /task-files-unreadable:1/);
+  } finally { fs.rmSync(broken, { recursive: true, force: true }); }
+});
+
 // AC3（成本护栏）：handler 三态进摘要；仅 staleSecs 数值变化（三态不变）⇒ 摘要不变。
 test('readingsDigest: handler 三态进摘要；仅 staleSecs 变而三态不变 ⇒ 摘要不变（两个方向都断言）', () => {
   const base = mkReadings('pass', 'n1');
@@ -4167,7 +4261,7 @@ const META_DRIVER_SPEC = fs.readFileSync(META_DRIVER_SPEC_PATH, 'utf8');
 
 /** 反空转断言点名的键：`timeSeries` / `inertCheckers` / `actionRecordFailures` / `parking`（上一任务）
  *  + `draftGoals`（gap-meta-collectreadings——加维度就必须同时加声明块，这里让它一并被密度/口径判）。 */
-const UNDECLARED_READINGS_KEYS = ['timeSeries', 'inertCheckers', 'actionRecordFailures', 'parking', 'draftGoals'];
+const UNDECLARED_READINGS_KEYS = ['timeSeries', 'inertCheckers', 'actionRecordFailures', 'parking', 'draftGoals', 'goalAcTasks'];
 
 /** 处置口径必须落到的输出通道词表（parking 的处置面是「人/manager」，故 manager 也在内）。 */
 const DISPOSITION_CHANNELS = ['divergences', 'proposals', 'autoDrive', 'decisions', 'metaRecordOpinions', 'manager'];
