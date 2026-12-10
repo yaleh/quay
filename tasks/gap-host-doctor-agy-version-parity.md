@@ -1,7 +1,7 @@
 ---
 id: gap-host-doctor-agy-version-parity
 title: host-doctor 的 agy 分支补 installed-vs-stable 版本判定（不可读即 not-evaluated）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
