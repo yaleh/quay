@@ -56,7 +56,7 @@ extra:
 | init | 23774 | 226 | 18437 | 5563 | 23999 → 18662 |
 | quay-file-task | 21194 | 2806 | 18838 | 5162 | 22363 → 20007 |
 
-其余 10 个 portable 技能未改动，body 均 ≤ 24000（最小余量 5760，见 probe `perSkill`）。迁移去向：
+其余 10 个 portable 技能未改动，body 均 ≤ 24000；全量最小余量为 5162 B（`quay-file-task`），见 probe `perSkill`。迁移去向：
 `init` 的 test-command 细节 / SCOPED-THIN 记录表 / `loop.doc_surfaces` 三态与规则 → `plugin/skills/init/references/loop-fan-in-keys.md`（正文保留摘要 + `**Read … when**` 触发指针）；
 `quay-file-task` 的 Granularity 成本表 → `plugin/skills/quay-file-task/references/granularity.md`（正文保留结论 + 指针）。
 
