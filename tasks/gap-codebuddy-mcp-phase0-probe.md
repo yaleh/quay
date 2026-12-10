@@ -1,7 +1,7 @@
 ---
 id: gap-codebuddy-mcp-phase0-probe
 title: 为 CodeBuddy MCP-only host 建立 Phase 0 兼容与路径探针
-status: todo
+status: ready
 labels:
   - gap
 parent: null

@@ -528,6 +528,30 @@
         "shLines": 8562
       },
       "why": "v0.34.0 release preflight: canonical release-form artifact built from develop fcf56db1b by publish-dist-branch.sh. The derived portable-skill runtime closure increases the real artifact shell reading from files 341 / shLines 8505 to files 341 / shLines 8562 (+57); forbidden-content axes remain 0/0/0. Re-anchor from the artifact own measured totals; bytes are reported but not a gated axis."
+    },
+    {
+      "when": "2026-12-10T03:34:31.000Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 341,
+          "bytes": 81101588,
+          "shLines": 8562
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 342,
+        "bytes": 81133910,
+        "shLines": 8562
+      },
+      "why": "gap-host-doctor-scheduled-machine-readings: 新增 plugin/scripts/host-readiness-probe.ts（host-doctor 的定时机器侧读数探针 + 三值分类 + 同族声明式例程）。source-side increment: files 341->342, bytes 81101588->81133910 (+32322 = 该脚本在源树中的字节数；release-form 产物若把它并入既有 bundle，下一次 release-form 测量会按真实 artifact 回调）。forbidden 三轴保持 0/0/0——本次没有把任何 dev-only 内容带进 artifact。"
     }
   ],
   "_axes": {
@@ -541,8 +565,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 341,
-    "bytes": 81101588,
+    "files": 342,
+    "bytes": 81133910,
     "shLines": 8562
   }
 }
