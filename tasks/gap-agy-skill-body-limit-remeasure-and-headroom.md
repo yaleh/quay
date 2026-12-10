@@ -30,15 +30,41 @@ extra:
 
 ## AC
 
-- [ ] `agy-compat-probe --json` 报告 `limitBytes` / `measuredOn` / 每技能 `bytes` 与 `headroomBytes`；上限不可测时该 check 为 `not-evaluated` 且 reason 非空，不得沿用旧常量报 passed。
-- [ ] 改前/改后 `wc -c` 读数贴进任务证据；所有 portable 正文 ≤ 当前实测上限；`init` 的余量 > 0（余量本身是读数，不是新门）。
-- [ ] `agy-plugin-install.sh --verify` 对已安装包逐项确认 references 存在；删掉一个 reference ⇒ 非零并点名。
-- [ ] `node --experimental-strip-types plugin/scripts/host-parity-check.ts --json` 的 `agy.skillBodyLimit` 仍 passed。
-- [ ] 没有新增 agy/Codex 执行面；MCP-only 不变。
+- [x] `agy-compat-probe --json` 报告 `limitBytes` / `measuredOn` / 每技能 `bytes` 与 `headroomBytes`；上限不可测时该 check 为 `not-evaluated` 且 reason 非空，不得沿用旧常量报 passed。
+- [x] 改前/改后 `wc -c` 读数贴进任务证据；所有 portable 正文 ≤ 当前实测上限；`init` 的余量 > 0（余量本身是读数，不是新门）。
+- [x] `agy-plugin-install.sh --verify` 对已安装包逐项确认 references 存在；删掉一个 reference ⇒ 非零并点名。
+- [x] `node --experimental-strip-types plugin/scripts/host-parity-check.ts --json` 的 `agy.skillBodyLimit` 仍 passed。
+- [x] 没有新增 agy/Codex 执行面；MCP-only 不变。
 
 ## DoD
 
 对当前安装的 agy 真机跑过 probe（不是只读 fixture），得到带版本/日期的上限或明确的 `not-evaluated`；`init` 与 `quay-file-task` 的正文读数低于上限且有余量；安装包 references 校验可复现。
+
+## Evidence (2026-12-10, agy 1.5.27)
+
+**上限真机复测**（`node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json --no-live`，本机 agy 1.5.27）：
+
+- `checks.skillBodyLimit.state = passed`
+- `evidence.limitBytes = 24000`，`evidence.measuredOn = {agyVersion: "1.5.27", date: "2026-12-10", method: "agy plugin validate --json over controlled boundary fixtures (200000 / 24000 / 24001-byte bodies)"}`
+- `evidence.boundary = {atLimit: {bodyBytes: 24000, warned: false}, overLimit: {bodyBytes: 24001, warned: true}}`（agy 自己的 validator 报文：`the body is 24001 bytes; only the first 24000 are loaded`）
+- `evidence.perSkill` = 12 条声明技能的 `{name, bytes, headroomBytes}`
+
+**正文读数（frontmatter 之后，agy 自己的口径 = body bytes）**：
+
+| skill | 改前 body | 改前余量 | 改后 body | 改后余量 | `wc -c` 改前 → 改后 |
+|---|---|---|---|---|---|
+| init | 23774 | 226 | 18437 | 5563 | 23999 → 18662 |
+| quay-file-task | 21194 | 2806 | 18838 | 5162 | 22363 → 20007 |
+
+其余 10 个 portable 技能未改动，body 均 ≤ 24000（最小余量 5760，见 probe `perSkill`）。迁移去向：
+`init` 的 test-command 细节 / SCOPED-THIN 记录表 / `loop.doc_surfaces` 三态与规则 → `plugin/skills/init/references/loop-fan-in-keys.md`（正文保留摘要 + `**Read … when**` 触发指针）；
+`quay-file-task` 的 Granularity 成本表 → `plugin/skills/quay-file-task/references/granularity.md`（正文保留结论 + 指针）。
+
+**references 校验**：`bash plugin/scripts/agy-plugin-install.sh --dry-run` 输出 `PASS: source: 5 references/ file(s) named by the skill bodies resolve under …/plugin/agy`；`plugin/test/agy-stage1-adapter.test.mjs` E6b 覆盖负臂（删掉一个 reference ⇒ `--verify` exit 1 并点名 `references/absent-reference.md` 与所属技能）与正臂（补回文件后出现 reference PASS）。
+
+**AC4**：`node --experimental-strip-types plugin/scripts/host-parity-check.ts --json` → `verdict: compatible`，`{"name":"agy.skillBodyLimit","state":"passed","detail":"all portable skills <= 24000 B"}`。
+
+**AC5**：改动只落在 `plugin/scripts/{agy-compat-probe.ts,agy-plugin-install.sh}`、`plugin/hosts.json`、两个技能的正文/引用文档与两个测试文件；`packages/` 零改动（`git diff --stat develop...HEAD -- packages/` 为空），没有新增 agy/Codex 执行入口或 MCP 配置，MCP-only 不变。
 
 ## Touches
 
@@ -52,13 +78,14 @@ extra:
 - plugin/skills/init/references/spec-declaration.md
 - plugin/skills/init/references/loop-fan-in-keys.md
 - plugin/skills/quay-file-task/SKILL.md
+- plugin/skills/quay-file-task/references/granularity.md
 - plugin/test/agy-stage1-adapter.test.mjs
 - plugin/test/host-parity-check.test.mjs
 
 ## Dark axis (ADR-007)
 
-- L_D: 不新增 `packages/` 模块依赖边；import-graph 读数在实施轮取。
-- L_G: 不新增 package 边界/循环；archguard 读数在实施轮取。
+- L_G import-graph: valueSccs=0 typeSccs=0 gateLayerViolations=0 files=663 edges=1940（`node --experimental-strip-types plugin/scripts/import-graph-check.ts --root . --json`，2026-12-10；本任务不改 `packages/` 的模块依赖边，故 archguard 包图读数与本次改动面无关，改用仓库自带 import-graph 直接量）
+- 该轴仍暗,理由:本任务只改 `plugin/scripts` 的两个探针/校验脚本与技能正文及 references，不新增 `packages/` 模块依赖、不新建包边界，L_D(code:doc + archguard) 在本次改动面上无新增输入
 
 ## Rule compliance (delivery-critical / goal_ac)
 
