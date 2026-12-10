@@ -36,6 +36,8 @@ import http from "node:http";
 import {
   startServer,
   computeStaleStatus,
+  serveAnchorCandidates,
+  QUAY_SOURCE_REPO_ENV,
   isStale,
   processStartMs,
   isServeAdmissionRefused,
@@ -2193,10 +2195,27 @@ async function main() {
       const healthBody = JSON.parse(health.body);
       assert(healthBody.ok === true, "AC1: /health body.ok === true (liveness)");
       assert(Object.prototype.hasOwnProperty.call(healthBody, "stale"), "AC1: /health body carries a `stale` field");
-      assert(healthBody.evaluated === false, "AC1: /health on a non-git workspace reports evaluated === false");
-      assert(healthBody.stale === null, "AC1: /health on a non-git workspace reports stale === null");
       assert(typeof healthBody.processStartedAt === "string" && !Number.isNaN(Date.parse(healthBody.processStartedAt)),
         "AC1: /health processStartedAt is a parseable ISO timestamp");
+      // gap-serve-staleness-anchors-consumer-not-dist: the anchor is the RUNNING CODE's repo, NOT the
+      // workspace. This workspace is a NON-GIT tmp dir, so the old (defective) implementation reported
+      // evaluated:false HERE for the wrong reason. The fix must not name the workspace as the anchor,
+      // and — in this test process, whose module lives inside a quay checkout — it must reach that
+      // checkout. A packed/tarball run has no `.git`; then the refusal must be NAMED, never "fresh".
+      assert(healthBody.anchorRepo !== healthWorkspaceRoot,
+        "anchor: /health must never anchor on the consumer workspace (got the workspace as anchorRepo)");
+      if (healthBody.evaluated) {
+        assert(typeof healthBody.stale === "boolean", "anchor: an evaluated reading carries a boolean stale");
+        assert(typeof healthBody.anchorRepo === "string" && path.isAbsolute(healthBody.anchorRepo),
+          "anchor: an evaluated reading names the absolute repo it measured");
+        assert(healthBody.reason === null, "anchor: an evaluated reading carries no failure reason");
+        assert(Array.isArray(healthBody.codePaths) && healthBody.codePaths.length > 0,
+          "anchor: an evaluated reading names the code paths it used");
+      } else {
+        assert(healthBody.stale === null, "anchor: a not-evaluated reading is stale:null, never stale:false");
+        assert(typeof healthBody.reason === "string" && healthBody.reason.length > 0,
+          "anchor: a not-evaluated reading names WHY (hard rule 3b — unreadable is not 'fresh')");
+      }
     } finally {
       if (healthServer) {
         healthServer.close();
@@ -2205,6 +2224,145 @@ async function main() {
       process.chdir(healthOrigCwd);
       fs.rmSync(healthWorkspaceRoot, { recursive: true, force: true });
       fs.rmSync(healthTasksDir, { recursive: true, force: true });
+    }
+  }
+
+  // gap-serve-staleness-anchors-consumer-not-dist: the freshness reading is anchored on the repo the
+  // RUNNING CODE came from (never the consumer workspace), it takes BOTH values, and every "cannot
+  // read" mode is a NAMED value of its own (硬規則 3b — never laundered into `stale:false`).
+  {
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "anchor-test", GIT_AUTHOR_EMAIL: "anchor@example.com",
+      GIT_COMMITTER_NAME: "anchor-test", GIT_COMMITTER_EMAIL: "anchor@example.com",
+    };
+    const initRepo = () => {
+      const repo = fs.mkdtempSync(path.join(os.tmpdir(), "quay-anchor-"));
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      return repo;
+    };
+    const commitAt = (repo, iso, msg) => {
+      execFileSync("git", ["-C", repo, "add", "-A"], { env: gitEnv });
+      execFileSync("git", ["-C", repo, "commit", "-q", "-m", msg], {
+        env: { ...gitEnv, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso },
+      });
+      return execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    };
+    const serveFile = (repo) => {
+      const f = path.join(repo, "packages", "quay", "src", "serve", "serve.ts");
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      return f;
+    };
+
+    // ── AC1/AC2 positive arm: the reading follows the repo's HEAD, not the workspace. TWO commits on
+    // the SAME code path, HEAD rolled between them, process-start instant held FIXED between the two
+    // commit instants. Both readings are evaluated:true; ONLY `stale` differs (⛔ not a constant).
+    const biRepo = initRepo();
+    try {
+      fs.writeFileSync(serveFile(biRepo), "export const v = 1;\n");
+      const oldSha = commitAt(biRepo, "2020-01-01T00:00:00Z", "old serve commit");
+      fs.writeFileSync(serveFile(biRepo), "export const v = 2;\n");
+      const newSha = commitAt(biRepo, "2020-01-02T00:00:00Z", "new serve commit");
+      const startBetween = Date.parse("2020-01-01T12:00:00Z");
+      const asEnvAnchor = { path: biRepo, exact: true, origin: "env" };
+
+      execFileSync("git", ["-C", biRepo, "checkout", "-q", oldSha]);
+      const behind = computeStaleStatus(asEnvAnchor, startBetween);
+      assert(behind.evaluated === true, "AC2: HEAD behind the process ⇒ evaluated === true");
+      assert(behind.stale === false, "AC2: HEAD commit older than process start ⇒ stale === false");
+      assert(behind.anchorRepo === biRepo, "AC2: the reading names the repo it measured");
+      assert(behind.reason === null, "AC2: an evaluated reading carries no failure reason");
+      assert(behind.source === "git", "AC2: an evaluated reading names its source");
+
+      execFileSync("git", ["-C", biRepo, "checkout", "-q", newSha]);
+      const ahead = computeStaleStatus(asEnvAnchor, startBetween);
+      assert(ahead.evaluated === true, "AC2: HEAD ahead of the process ⇒ evaluated === true");
+      assert(ahead.stale === true, "AC2: HEAD commit newer than process start ⇒ stale === true");
+      assert(ahead.latestCodeCommitAtMs > behind.latestCodeCommitAtMs,
+        "AC2: the two readings differ in the MEASURED quantity (latestCodeCommitAtMs)");
+      assert(ahead.anchorRepo === behind.anchorRepo, "AC2: both readings measure the SAME repo");
+    } finally {
+      fs.rmSync(biRepo, { recursive: true, force: true });
+    }
+
+    // ── AC3: each unreadable mode is its OWN named value, and NONE of them is `stale:false`.
+    const missingPath = path.join(os.tmpdir(), `quay-anchor-missing-${process.pid}-${Date.now()}`);
+    const rMissing = computeStaleStatus({ path: missingPath, exact: true, origin: "env" });
+    assert(rMissing.evaluated === false && rMissing.stale === null,
+      "AC3: a non-existent anchor ⇒ evaluated:false + stale:null (never stale:false)");
+    assert(rMissing.reason === "anchor-not-found", `AC3: non-existent anchor names anchor-not-found (got ${rMissing.reason})`);
+
+    const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-anchor-notgit-"));
+    try {
+      const rNotGit = computeStaleStatus({ path: nonGitDir, exact: true, origin: "env" });
+      assert(rNotGit.evaluated === false && rNotGit.stale === null,
+        "AC3: a non-git anchor ⇒ evaluated:false + stale:null (never stale:false)");
+      assert(rNotGit.reason === "anchor-not-a-repo", `AC3: non-git anchor names anchor-not-a-repo (got ${rNotGit.reason})`);
+    } finally {
+      fs.rmSync(nonGitDir, { recursive: true, force: true });
+    }
+
+    const noCommitRepo = initRepo();
+    try {
+      // The quay code path EXISTS on disk but has never been committed — "no commit touches it".
+      fs.writeFileSync(serveFile(noCommitRepo), "export const v = 1;\n");
+      fs.writeFileSync(path.join(noCommitRepo, "README.md"), "fixture\n");
+      execFileSync("git", ["-C", noCommitRepo, "add", "README.md"], { env: gitEnv });
+      execFileSync("git", ["-C", noCommitRepo, "commit", "-q", "-m", "no serve commit"], {
+        env: { ...gitEnv, GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" },
+      });
+      const rNoCommit = computeStaleStatus({ path: noCommitRepo, exact: true, origin: "env" });
+      assert(rNoCommit.evaluated === false && rNoCommit.stale === null,
+        "AC3: a repo with no serve-path commit ⇒ evaluated:false + stale:null");
+      assert(rNoCommit.reason === "no-quay-commit", `AC3: no-serve-commit names no-quay-commit (got ${rNoCommit.reason})`);
+      assert(rNoCommit.anchorRepo === noCommitRepo, "AC3: the refusal still names the repo it looked at");
+    } finally {
+      fs.rmSync(noCommitRepo, { recursive: true, force: true });
+    }
+
+    // A git repo that is NOT a quay checkout (the consumer-workspace shape) is refused BY NAME —
+    // this is the guard that stops the anchor from silently landing on the consumer's own repo.
+    const plainRepo = initRepo();
+    try {
+      fs.mkdirSync(path.join(plainRepo, "src"), { recursive: true });
+      fs.writeFileSync(path.join(plainRepo, "src", "index.js"), "// consumer\n");
+      commitAt(plainRepo, "2020-01-01T00:00:00Z", "consumer commit");
+      const rPlain = computeStaleStatus({ path: plainRepo, exact: true, origin: "env" });
+      assert(rPlain.evaluated === false && rPlain.stale === null, "AC3: a non-quay repo ⇒ evaluated:false + stale:null");
+      assert(rPlain.reason === "anchor-not-a-quay-repo", `AC3: non-quay repo names anchor-not-a-quay-repo (got ${rPlain.reason})`);
+    } finally {
+      fs.rmSync(plainRepo, { recursive: true, force: true });
+    }
+
+    // ── The explicit env anchor is EXCLUSIVE: a named-but-wrong path is reported, never silently
+    // replaced by an ancestor repo (⛔ that is the "guess a different tree" failure mode).
+    const exclusive = serveAnchorCandidates(
+      { [QUAY_SOURCE_REPO_ENV]: "/nonexistent/quay-source", CLAUDE_PLUGIN_ROOT: "/nonexistent/plugin" },
+      "/nonexistent/elsewhere/quay.ts",
+      "file:///nonexistent/module.ts",
+    );
+    assert(exclusive.length === 1, "anchor: an explicit env anchor is the ONLY candidate");
+    assert(exclusive[0].origin === "env" && exclusive[0].exact === true,
+      "anchor: the env anchor is exact (used as-is), not searched upward");
+
+    // ── Derived candidates come from the RUNNING CODE (entry script → module URL → plugin root) and
+    // resolve to the quay checkout that hosts this test. Tarball runs have no `.git`: then the reading
+    // must be NAMED, not "fresh" (a packed artifact legitimately cannot answer this question).
+    const derived = serveAnchorCandidates({}, path.join(__dirname, "..", "bin", "quay.ts"), import.meta.url);
+    assert(derived.length >= 1 && derived.every((c) => c.exact === false),
+      "anchor: derived candidates are start dirs searched upward");
+    assert(derived.some((c) => c.origin === "entry") && derived.some((c) => c.origin === "module"),
+      "anchor: both the entry script and the module URL are consulted");
+    const derivedReading = computeStaleStatus(derived);
+    const quayRepoRoot = path.resolve(__dirname, "..", "..", "..");
+    if (derivedReading.evaluated) {
+      assert(derivedReading.codePaths.join(",") === "packages/quay/src,packages/quay/bin",
+        "anchor: the dev checkout's code paths are the ones measured");
+      assert(fs.realpathSync(derivedReading.anchorRepo) === fs.realpathSync(quayRepoRoot),
+        "anchor: the derived anchor is the quay checkout that hosts the running code");
+    } else {
+      assert(derivedReading.stale === null && typeof derivedReading.reason === "string",
+        "anchor: without a checkout the reading is NAMED, never stale:false");
     }
   }
 
