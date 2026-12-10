@@ -301,7 +301,24 @@ function registerBootstrapHandlers(server: McpServer): void {
     },
     async ({ root, project, dryRun }) => {
       try {
-        const result = runInit({ root, dryRun: dryRun === true, project });
+        // ⛔ `log` MUST be supplied. `runInit`'s human-facing progress lines default to
+        // `console.log`, which is THIS process's `process.stdout` — i.e. the MCP JSON-RPC channel
+        // (`StdioServerTransport` writes its frames there). A single stray line makes a STRICT
+        // client (agy's Go `mcp_manager.go`) treat the stream as malformed and drop the whole
+        // server, so every later tool call in that session fails with
+        // `server name quay failed to load` — measured 2026-12-10 in agy session
+        // 8ecd061d-196b-4f50-a6f7-7c1ee22c424e, whose first poisoned call was this very tool
+        // (`init`). The CLI already does exactly this (`cli/init.ts` builds a stderr `say` and
+        // passes it as `log`); this is the same wiring, not a new mechanism. A client that is
+        // LENIENT about stdout pollution (the official SDK client, and this repo's own
+        // `mcp-*.test.mjs` suites) cannot detect the regression — see
+        // tasks/gap-mcp-stdout-pollution-drops-strict-client.
+        const result = runInit({
+          root,
+          dryRun: dryRun === true,
+          project,
+          log: (line) => process.stderr.write(line + "\n"),
+        });
         // ⛔ THE SAME DOCUMENT `quay init --json` prints — one builder (`buildInitReport`), so the two
         // surfaces cannot drift apart field by field.
         const report = buildInitReport(result, { dryRun: dryRun === true });
