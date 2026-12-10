@@ -1,7 +1,7 @@
 ---
 id: AC-966
 title: META-INCREMENTAL：finding fingerprint 增量扫描与跨轮去重
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: node --test plugin/test/meta-driver-human-call-dedup.test.mjs && node
@@ -17,4 +17,10 @@ expect: The linked task's runnable acceptance exits 0 and the task ABI reports a
 origin: 用户 2026-12-11 明确授权创建并激活 Quay Execution Throughput Optimization goal：近
   72h 基线优先，独立实验并行，变更依赖实证；主指标为通过完整验收后落地的 tasks/h，匹配复杂度，且首次落地率、返工、回归和人工干预不恶化。
 activatedAt: 2026-12-10T23:43:42.503Z
+statusLog:
+  - at: 2026-12-10T23:49:13.065Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
