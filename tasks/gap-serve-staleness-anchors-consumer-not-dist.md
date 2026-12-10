@@ -2,7 +2,7 @@
 id: gap-serve-staleness-anchors-consumer-not-dist
 title: serve 的新鲜度判定锚在消费方 workspace，永远 evaluated:false——/health 恒为
   stale:null，/drivers 永久 NOT-EVALUATED
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -169,10 +169,3 @@ QUAY_SOURCE_REPO=/data/home/yale/work/quay ... serve --host 127.0.0.1 --port 508
 - packages/quay/test/serve.test.mjs
 - plugin/test/start-drivers.test.mjs
 - tasks/gap-serve-staleness-anchors-consumer-not-dist.md
-
-## Blocker
-
-**2026-12-10T03:55:44.972Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: goal criterion(s) name a .ts path that no longer exists — locate the carrier by what it EXPORTS (or by the production surface), do not re-pin the old directory:
-- run_id：wk-prod-anchor
