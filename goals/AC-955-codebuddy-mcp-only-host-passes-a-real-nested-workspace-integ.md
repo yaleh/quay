@@ -1,7 +1,7 @@
 ---
 id: AC-955
 title: CodeBuddy MCP-only host passes a real nested-workspace integration selfcheck
-status: draft
+status: active
 kind: criterion
 goal: GOAL-917
 criterion: "node -e 'const
@@ -21,4 +21,15 @@ expect: The stage-1 selfcheck consumes the Phase 0 report and proves CodeBuddy
   configuration. No driver or code-execution capability is claimed.
 origin: Human decision on 2026-12-10 selected CodeBuddy as MCP-only; Claude Code
   remains the sole host whose drivers execute tasks.
+activatedAt: 2026-12-10T03:44:57.358Z
+statusLog:
+  - at: 2026-12-10T03:44:57.358Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
+fidelity:
+  verdict: not-evaluated
+  reason: no judge configured
+  at: 2026-12-10T03:44:57.358Z
 ---
