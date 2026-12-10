@@ -2,7 +2,7 @@
 id: gap-mcp-stdout-pollution-drops-strict-client
 title: MCP stdout 污染（init/lifecycle/action 的 console.log）会让严格客户端丢弃整个
   server；probe 与回归测试必须能抓到
-status: ready
+status: done
 labels:
   - gap
   - defect
