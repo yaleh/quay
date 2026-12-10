@@ -1,7 +1,7 @@
 ---
 id: gap-agy-skill-body-limit-remeasure-and-headroom
 title: agy 24KB 上限按当前版本重测，并给 init/quay-file-task 留出可读余量（测不到即 not-evaluated）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
