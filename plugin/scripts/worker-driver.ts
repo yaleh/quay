@@ -468,6 +468,10 @@ import {
   compareFailureSignatures,
   resolveRerunCommand,
   mechSh,
+  // gap-verify-run-baseline-worktree-lacks-dist：基线树的预构建 dist 与 fan-in 基线 A/B / 任务侧
+  // **同一入口**（同一套 build 命令 + 按 HEAD^{tree} 键控的复用）——⛔ 不复制第二份构建逻辑。
+  ensurePrebuiltDist,
+  type PrebuiltDistSource,
   combinedOutput,
   scopedGateCommandFor,
   workerDriverSelfInvocation,
@@ -7118,6 +7122,11 @@ export interface VerifyRunReading {
   baselineAvailable: boolean;
   failures: VerifyFailureRow[];
   reason: string | null;
+  /** 基线树 dist 的出处（AC3：与 fan-in 侧**同一套词表**，见 `PrebuiltDistSource`）；
+   *  null = 本次没做基线 A/B（绿轮 / argv 无法解析）。 */
+  prebuiltSource: PrebuiltDistSource | null;
+  /** 基线树本次【真 build】的实测墙钟；`null` = 缓存命中 / 不适用 / 没做 A/B（⛔ 不是 0）。 */
+  build_dist_ms: number | null;
   /** 写下的 verify-state 文件（供 --verify-rerun 读）；未写 ⇒ null。 */
   stateFile: string | null;
 }
@@ -7138,27 +7147,70 @@ async function runVerifyBaseline(
   worktree: string,
   root: string,
   files: string[],
-): Promise<{ signatures: FailureSignatureParse | null; reason: string | null; baselineRoot: string | null }> {
+): Promise<{
+  signatures: FailureSignatureParse | null;
+  reason: string | null;
+  baselineRoot: string | null;
+  prebuiltSource: PrebuiltDistSource | null;
+  buildDistMs: number | null;
+}> {
   const baseDir = path.join(path.dirname(worktree), `.verify-baseline-${task}-${process.pid}-${Date.now()}`);
   let cleaned = false;
+  // 基线重跑期间的出处 = 基线树自己的；退出时还原调用方的值（与 fan-in 基线路径同一手法）。
+  const prevPrebuiltSourceEnv = process.env.QUAY_PREBUILT_DIST_SOURCE;
   const cleanup = async (): Promise<void> => {
     if (cleaned) return;
     cleaned = true;
+    if (prevPrebuiltSourceEnv === undefined) delete process.env.QUAY_PREBUILT_DIST_SOURCE;
+    else process.env.QUAY_PREBUILT_DIST_SOURCE = prevPrebuiltSourceEnv;
     try { fs.rmSync(baseDir, { recursive: true, force: true }); } catch { /* best-effort */ }
     await mechSh(["git", "-C", worktree, "worktree", "prune"], 60_000).catch(() => undefined);
   };
   try {
     const add = await mechSh(["git", "-C", worktree, "worktree", "add", "--detach", baseDir, "develop"], 120_000);
     if (!add.ok) {
-      return { signatures: null, reason: `baseline-worktree-add-failed: ${(add.stderr || add.stdout || "").trim() || `exit ${add.status}`}`, baselineRoot: null };
+      return {
+        signatures: null,
+        reason: `baseline-worktree-add-failed: ${(add.stderr || add.stdout || "").trim() || `exit ${add.status}`}`,
+        baselineRoot: null, prebuiltSource: null, buildDistMs: null,
+      };
     }
     // 基线树要能跑 rerun_command（本仓库 = bash <base>/scripts/test.sh）⇒ node_modules + config.yml。
     const provisionScript = resolveKernelShellSibling("dispatch-worktree-setup.sh");
     if (provisionScript !== null) {
       await mechSh(["bash", provisionScript, baseDir, "--root", root], 300_000);
     }
+    // ── 基线树的预构建 dist（gap-verify-run-baseline-worktree-lacks-dist）────────────────────────
+    // 病：`dispatch-worktree-setup.sh` 头注释明写 **"No dist build"**——它只复制 `.quay/config.yml` 与
+    // 已存在的 `plugin/vendor/*/dist`，不建 `packages/*/dist`。于是基线 `scripts/test.sh` 以
+    // `PREBUILT_DIST_MISSING` + `# tests 0` + exit 3 结束（本仓库 `scripts/test.sh` 只消费预构建产物），
+    // 一条失败签名行都没有 ⇒ `parseFailureSignatures` 读不懂 ⇒ `signatures:null` ⇒ 既存红在 verify 侧
+    // **恒为 not-evaluated**（与 fan-in 基线侧同形，那半边已由
+    // gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist 修复）。
+    // 修法：与任务侧 / fan-in 基线侧**同一入口** `ensurePrebuiltDist`（同一套 build 命令 + 按
+    // `HEAD^{tree}` 键控的预构建复用）⇒ 基线树也有一份真 dist，且同一 develop tree 不重复构建。
+    // ⛔ 构建失败 = fail-closed：`signatures:null` + reason **点名构建失败**，⛔ 绝不退化成「基线干净」
+    //    （硬规则 3b：读不懂的输入不得返回与「合格」同形的值）。
+    // ⛔ 放在 provisioning 之后、`resolveRerunCommand` 之前：build 需要 provisioning 建的 node_modules，
+    //    而重跑需要 build 产物。
+    const prebuilt = await ensurePrebuiltDist({ worktree: baseDir, root });
+    if (!prebuilt.ok) {
+      return {
+        signatures: null,
+        reason: `baseline-prebuild-failed: ${prebuilt.reason ?? `build exit ${prebuilt.last?.status ?? "unknown"}`}`,
+        baselineRoot: baseDir,
+        prebuiltSource: prebuilt.source,
+        buildDistMs: prebuilt.buildDistMs,
+      };
+    }
+    if (prebuilt.source !== "not-applicable") process.env.QUAY_PREBUILT_DIST_SOURCE = prebuilt.source;
     const resolved = resolveRerunCommand(worktree, baseDir, files);
-    if (resolved.kind !== "run") return { signatures: null, reason: resolved.reason, baselineRoot: baseDir };
+    if (resolved.kind !== "run") {
+      return {
+        signatures: null, reason: resolved.reason, baselineRoot: baseDir,
+        prebuiltSource: prebuilt.source, buildDistMs: prebuilt.buildDistMs,
+      };
+    }
     const rr = await mechSh(resolved.argv, VERIFY_BASELINE_RERUN_TIMEOUT_MS);
     const text = combinedOutput(rr.stdout, rr.stderr);
     const parsed = parseFailureSignatures(text, baseDir);
@@ -7168,9 +7220,15 @@ async function runVerifyBaseline(
       : (rr.status === 0 && parsed.reason === "no-failure-signature-lines"
           ? { evaluated: true, signatures: [] }
           : parsed);
-    return { signatures, reason: null, baselineRoot: baseDir };
+    return {
+      signatures, reason: null, baselineRoot: baseDir,
+      prebuiltSource: prebuilt.source, buildDistMs: prebuilt.buildDistMs,
+    };
   } catch (e) {
-    return { signatures: null, reason: `baseline-A-B-error: ${(e as Error)?.message ?? String(e)}`, baselineRoot: null };
+    return {
+      signatures: null, reason: `baseline-A-B-error: ${(e as Error)?.message ?? String(e)}`,
+      baselineRoot: null, prebuiltSource: null, buildDistMs: null,
+    };
   } finally {
     await cleanup();
   }
@@ -7194,7 +7252,8 @@ export async function runVerify(opts: {
     return {
       task, worktree, argv: null, argvReason: r.kind === "fail" ? r.reason : r.reason, exitCode: null,
       wallMs: 0, classification: "not-evaluated", mustFix: [], baselineRed: [], baselineAvailable: false,
-      failures: [], reason: r.kind === "fail" ? r.reason : r.reason, stateFile: null,
+      failures: [], reason: r.kind === "fail" ? r.reason : r.reason,
+      prebuiltSource: null, build_dist_ms: null, stateFile: null,
     };
   }
   const run = await mechSh(argv, timeoutMs);
@@ -7203,17 +7262,22 @@ export async function runVerify(opts: {
   if (run.status === 0) {
     return {
       task, worktree, argv, argvReason: null, exitCode: 0, wallMs, classification: "green",
-      mustFix: [], baselineRed: [], baselineAvailable: true, failures: [], reason: null, stateFile: null,
+      mustFix: [], baselineRed: [], baselineAvailable: true, failures: [], reason: null,
+      prebuiltSource: null, build_dist_ms: null, stateFile: null,
     };
   }
   const failed = readFailedTestFiles(output, worktree);
   const taskSignatures = parseFailureSignatures(output, worktree);
   const baseline = opts.runBaseline === false
-    ? { signatures: null, reason: "baseline-disabled", baselineRoot: null }
+    ? { signatures: null, reason: "baseline-disabled", baselineRoot: null, prebuiltSource: null, buildDistMs: null }
     : (failed.evaluated
         ? await runVerifyBaseline(task, worktree, root, failed.files)
-        : { signatures: null, reason: failed.reason, baselineRoot: null });
+        : { signatures: null, reason: failed.reason, baselineRoot: null, prebuiltSource: null, buildDistMs: null });
   const classification = classifyVerifyFailures(failed, taskSignatures, baseline.signatures);
+  // AC1：基线不可用的成因必须可读——构建失败要与「读不懂/没跑」可区分（⛔ 不与基线干净同形）。
+  const reason = classification.reason === "baseline-tree-unavailable" && baseline.reason !== null
+    ? `baseline-tree-unavailable: ${baseline.reason}`
+    : classification.reason;
   const failures = classification.taskSignatures.evaluated
     ? failureRowsFromSigs(classification.taskSignatures.signatures)
     : failed.evaluated ? failed.files.map((f) => ({ file: f, test: null, cause: "" })) : [];
@@ -7223,7 +7287,11 @@ export async function runVerify(opts: {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify({
       task, mustFix: classification.mustFix, baselineRed: classification.baselineRed,
-      classification: classification.classification, writtenAt: new Date().toISOString(),
+      classification: classification.classification,
+      // AC3：与 fan-in 侧共享同一对词表（prebuiltSource / build_dist_ms）——同一 develop tree 的
+      // 第二次 A/B 命中的是 tree-cache，故 build_dist_ms 为 null（没测就是不适用，⛔ 不是 0）。
+      prebuiltSource: baseline.prebuiltSource, build_dist_ms: baseline.buildDistMs,
+      writtenAt: new Date().toISOString(),
     })}\n`, "utf8");
     stateFile = file;
   } catch { /* best-effort：写失败不改变读数 */ }
@@ -7231,7 +7299,8 @@ export async function runVerify(opts: {
     task, worktree, argv, argvReason: null, exitCode: run.status, wallMs,
     classification: classification.classification, mustFix: classification.mustFix,
     baselineRed: classification.baselineRed, baselineAvailable: classification.baselineAvailable,
-    failures, reason: classification.reason, stateFile,
+    failures, reason, prebuiltSource: baseline.prebuiltSource, build_dist_ms: baseline.buildDistMs,
+    stateFile,
   };
 }
 
