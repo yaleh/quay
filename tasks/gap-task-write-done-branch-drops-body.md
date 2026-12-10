@@ -1,7 +1,7 @@
 ---
 id: gap-task-write-done-branch-drops-body
 title: task_write 的 status:'done' 分支丢弃 body（及其它 patch 字段）并返回 ok —— 静默丢弃，与硬规则 3b 同形
-status: ready
+status: done
 labels:
   - gap
   - defect
