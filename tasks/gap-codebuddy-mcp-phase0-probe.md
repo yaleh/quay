@@ -50,6 +50,7 @@ goal_ac: AC-954
 - `plugin/test/codebuddy-stage1-adapter.test.mjs` (new)
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/shipped-set-baseline.json`
+- `docs/carrier-registry.json` (carrier declarations for the probes' isolated-scratch log names — required by carrier-registry-completeness.test.mjs)
 - `docs/evidence/codebuddy-phase0-measurement.json` (new)
 
 ## Blocker
