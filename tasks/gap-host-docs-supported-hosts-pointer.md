@@ -1,7 +1,7 @@
 ---
 id: gap-host-docs-supported-hosts-pointer
 title: README/plugin README/init 安装参考补齐 supported-hosts 指针（不复制 recipe）
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -70,13 +70,3 @@ extra:
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal AC；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
-
-## Blocker
-
-**2026-12-10T05:41:45.143Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-host-docs-supported-hosts-pointer.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-host-docs-supported-hosts-pointer -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
-fan-in-ff-merge: measure ff_only_locked=false
-- run_id：wk-prod-anchor
-- session_id：7a5b51af-2d74-4336-aa89-29a6c232757c

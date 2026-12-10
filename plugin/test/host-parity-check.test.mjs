@@ -35,6 +35,11 @@ const hostsJson = JSON.parse(fs.readFileSync(hostsJsonPath, 'utf8'))
 
 const PORTABLE = hostsJson.portableSkills.map((s) => s.name)
 const HOST_ONLY = Object.keys(hostsJson.hostOnlySkills)
+// The supported-hosts pointer arm (gap-host-docs-supported-hosts-pointer): ONE guide, three
+// carrier docs. The path is the predicate — a carrier that merely says "see the docs" does not
+// name the file and must not count.
+const GUIDE = 'docs/references/host-onboarding-new-coding-agent.md'
+const POINTER_CARRIERS = ['README.md', 'plugin/README.md', 'plugin/skills/init/references/host-install.md']
 // ⛔ The agy package carries the CANONICAL skill names, NOT the Codex `packageName` rename: agy's
 // strict validator rejects a packaged skill whose folder name differs from its SKILL.md `name:`
 // (measured 2026-12-07 on 1.5.25 — packaging init as `quay-init` fails with a mismatch warning).
@@ -119,6 +124,12 @@ function makeRepo() {
   // Docs the declaration names.
   writeFile(at('AGENTS.md'), '# AGENTS\n\nCodex and agy both drive quay.\n')
   writeFile(at('CLAUDE.md'), '# CLAUDE\n')
+
+  // Supported-hosts docs (gap-host-docs-supported-hosts-pointer): the three carriers point at the
+  // onboarding guide AND the guide itself is readable — without both, the pointer arm is
+  // `not-evaluated` and the positive control below could never be green.
+  writeFile(at('docs', 'references', 'host-onboarding-new-coding-agent.md'), '# Host onboarding\n\nThe measured procedure.\n')
+  for (const p of POINTER_CARRIERS) writeFile(at(...p.split('/')), `# ${p}\n\nSee [the guide](${GUIDE}).\n`)
 
   // Verify entry points named by hosts.json.
   for (const p of ['plugin/scripts/host-doctor.ts', 'plugin/scripts/codex-stage1-selfcheck.sh', 'plugin/scripts/agy-stage1-selfcheck.sh']) {
@@ -246,6 +257,64 @@ test('host-parity-check: an unreadable/corrupt hosts.json is not-evaluated (exit
   assert.equal(c.state, 'not-evaluated')
   assert.equal(report.json.verdict, 'not-evaluated')
   assert.equal(report.status, 3)
+})
+
+// ── supported-hosts pointers (gap-host-docs-supported-hosts-pointer) ───────────────────
+// The docs may POINT at the onboarding guide; they may not become a second declaration. These
+// arms are what makes the pointer arm a reading rather than a constant: remove a pointer and it
+// reds naming that carrier; remove/rename a target and it is `not-evaluated` naming that file;
+// restore either and the same check returns to passed.
+
+test('host-parity-check: all three docs point at the onboarding guide, and the guide is readable', () => {
+  const repo = makeRepo()
+  const report = runParity(repo.root)
+  const c = check(report, 'docs.supportedHostPointers')
+  assert.equal(c.state, 'passed', c.detail)
+  assert.match(c.detail, /\b3\/3\b/, 'the detail must carry the carrier count')
+  assert.ok(c.detail.includes(GUIDE), 'the detail must name the guide it judged')
+  assert.equal(report.status, 0)
+})
+
+test('host-parity-check: one carrier without a pointer is failed and NAMES that carrier', () => {
+  const repo = makeRepo()
+  writeFile(repo.at('plugin', 'README.md'), '# quay plugin\n\nHosts are declared in plugin/hosts.json.\n')
+
+  const report = runParity(repo.root)
+  const c = check(report, 'docs.supportedHostPointers')
+  assert.equal(c.state, 'failed')
+  assert.match(c.detail, /\b1\/3\b/, 'the detail must carry the missing/present carrier count')
+  assert.ok(c.detail.endsWith('plugin/README.md'), `the detail must name ONLY the missing carrier, got: ${c.detail}`)
+  assert.equal(report.status, 1)
+
+  // Recovery arm: the same check returns to passed once the pointer is back.
+  writeFile(repo.at('plugin', 'README.md'), `# quay plugin\n\nSee [the guide](../../docs/references/host-onboarding-new-coding-agent.md).\n`)
+  assert.equal(check(runParity(repo.root), 'docs.supportedHostPointers').state, 'passed')
+})
+
+test('host-parity-check: a missing/renamed guide or carrier is not-evaluated (never a silent pass), and restore returns it to passed', () => {
+  const repo = makeRepo()
+
+  // (a) the TARGET disappears: a pointer can no longer be judged, so the state must be
+  //     `not-evaluated` naming the guide — never "pointer present" and never a plain red.
+  fs.rmSync(repo.at('docs', 'references', 'host-onboarding-new-coding-agent.md'))
+  let report = runParity(repo.root)
+  let c = check(report, 'docs.supportedHostPointers')
+  assert.equal(c.state, 'not-evaluated')
+  assert.ok(c.detail.includes(GUIDE), `the detail must name the unreadable target, got: ${c.detail}`)
+  assert.equal(report.status, 3)
+
+  // (b) restore the guide, rename a CARRIER: same tri-state rule.
+  writeFile(repo.at('docs', 'references', 'host-onboarding-new-coding-agent.md'), '# Host onboarding\n\nThe measured procedure.\n')
+  fs.renameSync(repo.at('README.md'), repo.at('README.md.bak'))
+  report = runParity(repo.root)
+  c = check(report, 'docs.supportedHostPointers')
+  assert.equal(c.state, 'not-evaluated')
+  assert.ok(c.detail.includes('README.md'), `the detail must name the unreadable carrier, got: ${c.detail}`)
+  assert.equal(report.status, 3)
+
+  // (c) restore both: the SAME check is passed again (the arm is not constant in either direction).
+  fs.renameSync(repo.at('README.md.bak'), repo.at('README.md'))
+  assert.equal(check(runParity(repo.root), 'docs.supportedHostPointers').state, 'passed')
 })
 
 // ── the skill RUNTIME CLOSURE arms (gap-portable-skill-runtime-closure AC4) ─────────────

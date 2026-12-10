@@ -110,6 +110,10 @@ import { realpathOrResolve } from "./fs-path.ts";
 // （gap-meta-readmetacarrier DoD：不新建并行机制；`streamLines` 来自
 // gap-prod-data-audit-whole-file-read-crashes-on-carrier-over-v8-string-limit 已落地的机制）。
 import { streamLines } from "./prod-data-audit.ts";
+// tasks/*.md 的 frontmatter 解析与 `goal_ac` 投影的单一真相源 —— ⛔ 不在本文件再写一份正则/解析
+// （本文件此前的手写 `status:` 正则只服务 findOwningTasks；goal_ac 是【顶层标量】，由 canonical
+//  parser 读，缺值/空值 ⇒ null 的语义由 task-schema 定义，硬规则 5b）。
+import { parseFrontmatterCompletely, frontmatterGoalAc } from "./task-schema.ts";
 
 /** 载体：每轮一条记录（与 quality-round.jsonl 同族，gitignored 运行时状态）。 */
 export const ROUND_CARRIER_REL = path.join(".quay", "meta-driver-round.jsonl");
@@ -212,10 +216,13 @@ export type DivergenceKind =
 export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable";
 
 /** 一条偏离的处理者信息（机械可算，由 drivers 读数派生，⛔ 非语义判断）。
- *  kind = 处理者标识（driver kind，或 "none"）；state = 三态。 */
+ *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable。
+ *  `taskId`：当处理者是 worker 流水线、且**由 `goal_ac` 链接**证实（不是猜）时，带上那条在办任务
+ *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。 */
 export interface DivergenceHandler {
   kind: string;
   state: DivergenceHandlerState;
+  taskId?: string;
 }
 
 export interface Divergence {
@@ -293,6 +300,12 @@ export interface MetaRoundReadings {
   divergences: Divergence[];
   /** 机制生态：每个 driver kind 在不在跑、载体多久没动。 */
   drivers: DriverReading[];
+  /** 【AC→任务链接】`tasks/*.md` 的顶层 `goal_ac` + 任务 status（gap-meta-attachdivergencehandlers）。
+   *  用途：给 `active-but-failing` 偏离判定「处理者是否真的存在」——此前的 "none" 建立在
+   *  「readings 不带 AC→task 链接」这个**已失效**的前提上（goal_ac 字段已落地）。三态见
+   *  `GoalAcTasksReading`：⛔ `evaluated:false`（读不出）不得与「查过、没有链接」同形（硬规则 3b），
+   *  它会让 active-but-failing 的 handler.state 取独立值 `unreadable` 而不是 `absent`。 */
+  goalAcTasks: GoalAcTasksReading;
   /** author↔develop 同步的成败计数（该机制自己的产物）。 */
   syncHealth: SyncHealth;
   /** 【寄给 meta-driver 的消息】——`meta/META-NNN.md` 的 `proposed` 记录（第五种 store kind，
@@ -654,6 +667,68 @@ function computeSupersederDivergences(readings: CriterionReading[]): Divergence[
   return out;
 }
 
+// ── AC→任务链接（`goal_ac`）读数（gap-meta-attachdivergencehandlers）──────────────────────────────
+// 缺陷原样：`DIVERGENCE_HANDLER_KIND["active-but-failing"] = "none"` 的**书面前提**是
+// 「`readings` 不带 AC→task 链接」——而顶层 `goal_ac:` 字段已经落地
+// （gap-goal-ac-task-linkage-top-level-field, done），meta-driver 却从未收集它 ⇒ 一条 ready、
+// 依赖已满足、带 `goal_ac: <AC>` 的任务正在 worker 流水线里跑，而该 AC 的偏离仍报
+// `handler: {kind:"none", state:"absent"}`（=「没人管」）——与真正无人认领的 AC 同形（硬规则 3b）。
+// ⛔ 修法不是替语义半下结论（那仍归 probe），而是把这个机械可算的链接读数交给路由层：
+// 有在办链接任务 ⇒ 处理者是 worker 流水线；没有/链接任务已 done ⇒ 保持 none。
+
+/** 一条 AC→任务链接：`tasks/<taskId>.md` 的顶层 `goal_ac` 指向 `ac`。 */
+export interface GoalAcTaskLink {
+  ac: string;
+  taskId: string;
+  status: string;
+}
+
+/** 任务链接读数的**三态**（硬规则 3b）。⛔「没读成」与「查过、没有链接」不得同形：
+ *  `evaluated:false` ⇒ `links` 为 null 且给出 `cause`；只有 `evaluated:true` 才允许读成「没有」。 */
+export type GoalAcTasksReading =
+  | { evaluated: true; links: GoalAcTaskLink[] }
+  | { evaluated: false; links: null; cause: string };
+
+/** 让「这条 AC 正被一条任务处理」成立的任务状态——即 task schema 的流动区间：
+ *  `todo`（已立案、待派发）/ `ready`（已可派发）。`done`/`superseded` 是结束态；`needs-human`
+ *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。 */
+export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
+
+/** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status。
+ *  解析走 task-schema 的 canonical parser（⛔ 本文件不写第二份 frontmatter 正则）。
+ *  ⛔ 单个文件读不出/解析不了 ⇒ **整份读数标 evaluated:false**（部分缺席会把链接藏起来，
+ *  而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。 */
+export function collectGoalAcTasks(root: string): GoalAcTasksReading {
+  const dir = path.join(root, "tasks");
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
+  } catch (e) {
+    return { evaluated: false, links: null, cause: `tasks-dir-unreadable:${(e as NodeJS.ErrnoException)?.code ?? "unknown"}` };
+  }
+  const links: GoalAcTaskLink[] = [];
+  let unreadable = 0;
+  for (const f of files) {
+    let text: string;
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { unreadable += 1; continue; }
+    // frontmatter 块：`---\n…\n---`；没有闭合分隔符 ⇒ 没有 frontmatter（不是读不出）。
+    const end = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    const fmRaw = end > 0 ? text.slice(3, end) : "";
+    let fm: Record<string, unknown>;
+    try { fm = parseFrontmatterCompletely(fmRaw) as Record<string, unknown>; } catch { unreadable += 1; continue; }
+    const ac = frontmatterGoalAc(fm);
+    if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
+    const status = typeof fm.status === "string" && fm.status.trim() !== "" ? fm.status.trim() : "unknown";
+    links.push({ ac, taskId: f.replace(/\.md$/, ""), status });
+  }
+  if (unreadable > 0) {
+    return { evaluated: false, links: null, cause: `task-files-unreadable:${unreadable}` };
+  }
+  // 稳定顺序（同一批盘上任务必须产出同一读数载体；载体/摘要可比，硬规则 4）。
+  links.sort((a, b) => (a.ac === b.ac ? a.taskId.localeCompare(b.taskId) : a.ac.localeCompare(b.ac)));
+  return { evaluated: true, links };
+}
+
 // ── 处理者路由（gap-meta-divergences-not-routed-by-handler-existence）────────────────────────────
 // computeDivergences 按「AC 的 status × verdict」分类，各类 kind 逐字段同形——而它们的处理者
 // 存在性截然不同（pass-but-unflipped → goal-driver 全自动翻；no-criterion → task→worker 但需显式触发；
@@ -691,11 +766,18 @@ export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   //     it — so `handler.state` would read `healthy` and the probe spec suppresses healthy handlers
   //     as a transient window. That is exactly the invisibility this kind exists to remove.
   //   · "worker" would claim a handler this reading CANNOT verify: the worker/fan-in pipeline lands
-  //     work only for an AC that already has a TASK, and `readings` carries no AC→task link — so
-  //     asserting it exists would turn "I could not tell" into "it exists" (hard rule 3b). The
-  //     deterministic escapes are (a) land the work that makes the criterion pass (then the
-  //     goal-driver flips it), or (b) a PERSON re-scopes / retires the AC. Neither is one driver
-  //     round, so `none` + `handler.state: absent` is the honest routing: escalate it.
+  //     work only for an AC that already has a TASK, and when this map was written `readings` carried
+  //     no AC→task link — so asserting it exists would turn "I could not tell" into "it exists"
+  //     (hard rule 3b). The deterministic escapes are (a) land the work that makes the criterion
+  //     pass (then the goal-driver flips it), or (b) a PERSON re-scopes / retires the AC. Neither is
+  //     one driver round, so `none` + `handler.state: absent` is the honest routing: escalate it.
+  //
+  //   ⚠️ 2026-12-10 (gap-meta-attachdivergencehandlers): "worker" is no longer unverifiable — the
+  //   top-level `goal_ac:` link landed and `collectGoalAcTasks` reads it. This entry is now the
+  //   STATIC DEFAULT (used when the link reading is unavailable / the caller supplied none); the
+  //   per-divergence routing in `attachDivergenceHandlers` upgrades it to "worker" only when a task
+  //   with `goal_ac: <this AC>` is actually in a live status. ⛔ Keep this default at "none":
+  //   assuming worker ownership without a link is exactly the "could not tell → it exists" failure.
   "active-but-failing": "none",
 };
 
@@ -712,14 +794,40 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
   return "stalled"; // 存在但不跑（含陈旧载体：进程死 ⇒ 停摆）
 }
 
-/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state}（纯函数，不改输入）。 */
+/** 处理者标识：静态映射 + **一条**由 `goal_ac` 链接读数支撑的动态判定。
+ *  ⛔ 只有 `active-but-failing` 参与动态判定（其余 kind 的 none 各有独立理由，见上表注释）：
+ *  有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker 流水线，并带上是哪条任务
+ *  （stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+ *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
+export function handlerKindFor(
+  d: Divergence,
+  goalAcTasks: GoalAcTaskLink[] | null | undefined,
+): { kind: string; taskId: string | null } {
+  const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
+  if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
+  const live = goalAcTasks.find((l) => l && l.ac === d.id && GOAL_AC_LIVE_TASK_STATUSES.includes(l.status));
+  return live ? { kind: "worker", taskId: live.taskId } : { kind: "none", taskId: null };
+}
+
+/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state}（纯函数，不改输入）。
+ *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者；
+ *   · `null` = 读不懂 ⇒ active-but-failing 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
+ *     ⛔ 不冒充 absent =「确实没人管」）；
+ *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
   drivers: DriverReading[] | null | undefined,
+  goalAcTasks?: GoalAcTaskLink[] | null,
 ): Divergence[] {
   return divergences.map((d) => {
-    const kind = DIVERGENCE_HANDLER_KIND[d.kind];
-    return { ...d, handler: { kind, state: handlerStateFor(kind, drivers) } };
+    if (d.kind === "active-but-failing" && goalAcTasks === null) {
+      return { ...d, handler: { kind: "none", state: "unreadable" as const } };
+    }
+    const { kind, taskId } = handlerKindFor(d, goalAcTasks);
+    const handler: DivergenceHandler = { kind, state: handlerStateFor(kind, drivers) };
+    if (taskId !== null) handler.taskId = taskId;
+    return { ...d, handler };
   });
 }
 
@@ -1794,9 +1902,17 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
     });
   }
   const drivers = collectDriverReadings(root);
-  // 处理者路由：先附 handler 三态（由 drivers 读数派生），再算重复计数。⛔ 顺序无关紧要，但
-  // handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
-  const divergences = attachDivergenceHandlers(computeDivergences(criteria), drivers);
+  // AC→任务链接：active-but-failing 的处理者判定此前建立在「readings 不带链接」这个已失效的
+  // 前提上（goal_ac 顶层字段已落地）⇒ 这里把它读进本轮读数。⛔ 读不出 ⇒ null（不是 []），
+  // 让 attachDivergenceHandlers 给出 handler.state=unreadable，而不是「没人管」（硬规则 3b）。
+  const goalAcTasks = collectGoalAcTasks(root);
+  // 处理者路由：先附 handler 三态（由 drivers + goal_ac 链接读数派生），再算重复计数。⛔ 顺序
+  // 无关紧要，但 handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
+  const divergences = attachDivergenceHandlers(
+    computeDivergences(criteria),
+    drivers,
+    goalAcTasks.evaluated ? goalAcTasks.links : null,
+  );
   // 重复计数：从自己的载体机械算出（⛔ 不进摘要，见 readingsDigest），逐条附到 divergence 上。
   // 载体读不懂（`ok:false`）⇒ repeatCount/recurrenceEvaluated 出**独立取值**（null/false），
   // ⛔ 不报 0——0 是「本轮首次」这个可取假的读数，与「没读成」同形正是本任务要消除的缺陷（硬规则 3b）。
@@ -1824,6 +1940,9 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   const actionRecordFailures = await collectActionRecordFailures(root);
   return {
     goals, draftGoals, criteria, divergences, drivers,
+    // AC→任务链接读数（gap-meta-attachdivergencehandlers）：与 handler 判定同源，一并进读数让
+    // probe 能点名「这条 AC 由哪条在办任务处理」。三态，见 GoalAcTasksReading。
+    goalAcTasks,
     syncHealth: collectSyncHealth(root),
     metaRecords: collectMetaRecords(root),
     inertCheckers: collectInertCheckers(root),
