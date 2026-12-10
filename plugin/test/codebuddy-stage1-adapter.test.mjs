@@ -652,7 +652,9 @@ test('E2 (opt-in) the REAL selfcheck: nested-cwd initialize naming the Quay task
     t.skip('QUAY_TEST_LIVE_CODEBUDDY is unset — the live CodeBuddy session reading is opt-in (a named skip, never a pass)');
     return;
   }
-  const r = runNode(selfcheckTs, ['--json'], { timeoutMs: 900_000 });
+  // --require-phase0 is part of THIS arm: AC-955's runnable criterion is that exact invocation, and
+  // the cross-judgment needs the live reading below, so it can only be taken here.
+  const r = runNode(selfcheckTs, ['--json', '--require-phase0', 'docs/evidence/codebuddy-phase0-measurement.json'], { timeoutMs: 900_000 });
   const doc = parseJsonOut(r, 'E2');
   assert.equal(r.status, 0, `the live selfcheck must pass: ${JSON.stringify(doc.checks.map((c) => [c.name, c.state, c.detail.slice(0, 200)]))}`);
   assert.equal(doc.checks.find((c) => c.name === 'session.tools').state, 'passed');
@@ -661,6 +663,13 @@ test('E2 (opt-in) the REAL selfcheck: nested-cwd initialize naming the Quay task
   assert.equal(doc.checks.find((c) => c.name === 'install.idempotent').state, 'passed');
   assert.equal(doc.checks.find((c) => c.name === 'isolation.userConfigUntouched').state, 'passed');
   assert.equal(doc.checks.find((c) => c.name === 'isolation.zeroModelCalls').state, 'passed');
+  // The Phase 0 report is CONSUMED and cross-judged against the live reading taken above.
+  for (const name of ['phase0.consumed', 'phase0.taskManagementTools', 'phase0.initialize', 'phase0.nestedCwd', 'phase0.dimensionsNotAttempted']) {
+    const c = doc.checks.find((x) => x.name === name);
+    assert.ok(c, `${name} must be present when --require-phase0 is given`);
+    assert.equal(c.state, 'passed', `${name}: ${c.detail}`);
+  }
+  assert.match(doc.checks.find((c) => c.name === 'phase0.taskManagementTools').detail, /absent from live = \[\]/);
 });
 
 test('E3 an UNAUTHENTICATED client is not-evaluated (named reason), never failed and never passed', () => {
@@ -690,4 +699,86 @@ process.exit(2);
   // The static + install readings still pass: an auth failure says nothing about the declaration.
   assert.equal(doc.checks.find((c) => c.name === 'config.tracked').state, 'passed');
   assert.equal(doc.checks.find((c) => c.name === 'install.foreignEntryVerbatim').state, 'passed');
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// F. --require-phase0 CONSUMPTION (task gap-codebuddy-stage1-phase0-consumption / goal AC-955)
+//    ⛔ The flag existing and exiting 0 would be an ECHO: these arms judge the CONSUMPTION CONTRACT
+//    itself — an absent / unparsable / unmeasured report is not-evaluated WITH THE CAUSE NAMED, and a
+//    USABLE report is never a pass while the live cross-reading is absent (--no-live). The passing
+//    cross-judgment, and the four mutation arms that must make it take FALSE, need a REAL CodeBuddy
+//    session and therefore live in the opt-in E2 arm and the AC-955 criterion run.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A mutated COPY of the committed Phase 0 report, written to a throwaway dir (never docs/evidence).
+ *  The mutator MAY RETURN a raw string (e.g. '{' for the unparsable arm); returning nothing keeps
+ *  the mutated object. */
+function phase0Mutation(name, mutate = (d) => d) {
+  const doc = JSON.parse(fs.readFileSync(evidenceFile, 'utf8'));
+  const out = mutate(doc);
+  const file = path.join(tmp('codebuddy-phase0-'), `${name}.json`);
+  fs.writeFileSync(file, typeof out === 'string' ? out : JSON.stringify(out ?? doc));
+  return file;
+}
+
+const phase0Checks = (doc) => doc.checks.filter((c) => c.name.startsWith('phase0.'));
+
+test('F1 --require-phase0 with a MISSING report ⇒ not-evaluated (exit 3), the path named', () => {
+  const missing = path.join(tmp('codebuddy-phase0-missing-'), 'no-such-phase0.json');
+  const r = runNode(selfcheckTs, ['--json', '--no-live', '--require-phase0', missing], { timeoutMs: 300_000 });
+  assert.equal(r.status, 3, `a missing required report must exit 3, got ${r.status}`);
+  const doc = parseJsonOut(r, 'F1');
+  assert.equal(doc.verdict, 'not-evaluated');
+  const c = doc.checks.find((x) => x.name === 'phase0.consumed');
+  assert.equal(c.state, 'not-evaluated');
+  assert.ok(c.detail.includes(missing), `the detail must name the missing path ${missing}, got: ${c.detail}`);
+  assert.notEqual(c.state, 'passed', 'an absent carrier may never read as consumed');
+});
+
+test('F2 --require-phase0 with an UNPARSABLE report ⇒ exit 3 naming the parse error', () => {
+  const broken = phase0Mutation('broken', () => '{');
+  const r = runNode(selfcheckTs, ['--json', '--no-live', '--require-phase0', broken], { timeoutMs: 300_000 });
+  assert.equal(r.status, 3, `an unparsable report must exit 3, got ${r.status}`);
+  const doc = parseJsonOut(r, 'F2');
+  const c = doc.checks.find((x) => x.name === 'phase0.consumed');
+  assert.equal(c.state, 'not-evaluated');
+  assert.match(c.detail, /NOT parseable JSON/, `the detail must name the parse failure, got: ${c.detail}`);
+});
+
+test('F3 --require-phase0 with assertMeasured.ok=false ⇒ exit 3 naming assertMeasured (never a partial pass)', () => {
+  const unmeasured = phase0Mutation('unmeasured', (d) => { d.assertMeasured.ok = false; });
+  const r = runNode(selfcheckTs, ['--json', '--no-live', '--require-phase0', unmeasured], { timeoutMs: 300_000 });
+  assert.equal(r.status, 3, `an unmeasured report must exit 3, got ${r.status}`);
+  const doc = parseJsonOut(r, 'F3');
+  const c = doc.checks.find((x) => x.name === 'phase0.consumed');
+  assert.equal(c.state, 'not-evaluated');
+  assert.match(c.detail, /assertMeasured/, `the detail must name assertMeasured, got: ${c.detail}`);
+});
+
+test('F4 a USABLE report without the live reading ⇒ consumed passes but the LIVE cross arms stay not-evaluated (exit 3)', () => {
+  const r = runNode(selfcheckTs, ['--json', '--no-live', '--require-phase0', 'docs/evidence/codebuddy-phase0-measurement.json'], { timeoutMs: 300_000 });
+  const doc = parseJsonOut(r, 'F4');
+  assert.equal(doc.checks.find((x) => x.name === 'phase0.consumed').state, 'passed', 'a usable report IS consumed even with --no-live');
+  // Report-internal arm: it needs no live reading, so --no-live does not demote it.
+  assert.equal(doc.checks.find((x) => x.name === 'phase0.dimensionsNotAttempted').state, 'passed');
+  for (const name of ['phase0.taskManagementTools', 'phase0.initialize', 'phase0.nestedCwd']) {
+    const c = doc.checks.find((x) => x.name === name);
+    assert.equal(c.state, 'not-evaluated', `${name} has no live reading to judge against`);
+    assert.match(c.detail, /--no-live|live/, `${name} must name why it could not be taken`);
+  }
+  assert.equal(r.status, 3, 'a consumed report with no live cross-reading is not a pass');
+});
+
+test('F5 without --require-phase0 no phase0.* check exists (the default run is byte-for-byte unchanged)', () => {
+  const r = runNode(selfcheckTs, ['--json', '--no-live'], { timeoutMs: 300_000 });
+  const doc = parseJsonOut(r, 'F5');
+  assert.equal(r.status, 3);
+  assert.equal(phase0Checks(doc).length, 0, `no phase0 check may appear without the flag, got ${JSON.stringify(phase0Checks(doc).map((c) => c.name))}`);
+  // The EXACT pre-existing --no-live check set (a live run adds session.initialize for 17).
+  assert.deepEqual(doc.checks.map((c) => c.name), [
+    'declaration.codebuddy', 'declaration.skillsNone', 'declaration.noDriverSkillsDelivered',
+    'config.tracked', 'config.stableDist', 'config.noMachinePath', 'dist.installed', 'workspace.prepared',
+    'install.foreignEntryVerbatim', 'install.ran', 'install.idempotent', 'install.verify',
+    'session.directConnect', 'session.tools', 'isolation.userConfigUntouched', 'isolation.zeroModelCalls',
+  ]);
 });

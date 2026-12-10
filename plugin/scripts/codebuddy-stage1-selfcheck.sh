@@ -8,7 +8,10 @@
 # through a transparent proxy (a `✓ Connected` is not a tool count — measured 2026-12-10).
 #
 # Usage: bash plugin/scripts/codebuddy-stage1-selfcheck.sh [--json] [--codebuddy <path>]
-#          [--timeout <seconds>] [--no-live]
+#          [--timeout <seconds>] [--no-live] [--require-phase0 <path>]
+#        --require-phase0 CONSUMES docs/evidence/codebuddy-phase0-measurement.json as a REQUIRED
+#        input: absent / unparsable / unmeasured ⇒ not-evaluated (exit 3), usable ⇒ cross-judged
+#        against the live reading (a contradiction ⇒ exit 1).
 # Exit: 0 = pass · 1 = fail · 3 = not evaluated (CLI absent / isolated dist cannot be installed)
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

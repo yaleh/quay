@@ -30,9 +30,19 @@
  * (the vendored build is gitignored — a fresh worktree has none), or an unreadable config exit 3
  * with a named reason. None of them is a pass, and none is reported as a CodeBuddy defect.
  *
+ * 6. PHASE 0 CONSUMPTION (task gap-codebuddy-stage1-phase0-consumption) — with `--require-phase0
+ *    <path>` the Phase 0 evidence report becomes a REQUIRED INPUT, not a decoration: an absent /
+ *    unparsable / unmeasured report is `not-evaluated` (exit 3, the path named) and NEVER a pass,
+ *    while a usable report is CROSS-JUDGED against the live reading taken above (report tool set ⊆
+ *    live tool set, protocolVersion equal, both spawn cwds nested, not-evaluated dimensions still
+ *    declared). A mutation of the report that contradicts the live reading ⇒ `failed` (exit 1).
+ *    ⛔ Accepting the flag and exiting 0 would be an ECHO (硬规则 4 推论三): it proves the parser
+ *    saw a path, not that the report was read.
+ *
  * Usage:
  *   node --experimental-strip-types plugin/scripts/codebuddy-stage1-selfcheck.ts [--json]
  *        [--codebuddy <path>] [--timeout <seconds>] [--no-live]
+ *        [--require-phase0 <path>]
  *
  * Exit: 0 = pass · 1 = fail · 3 = not evaluated (named reason).
  */
@@ -75,6 +85,11 @@ const SERVER_NAME = 'quay'
 const PROXIED_SERVER_NAME = 'quay-proxied'
 /** The tools a Quay MCP host must be able to CALL — the same subset the Phase 0 probe recorded. */
 const TASK_MANAGEMENT_TOOLS = ['task_list', 'task_get', 'task_write', 'task_check']
+/** The `probe` name the consumed Phase 0 report MUST carry (anything else is a different carrier). */
+const PHASE0_PROBE = 'codebuddy-phase0-measurement'
+/** The Phase 0 dimensions that must STAY declared not-evaluated — a report that silently claims
+ *  them measured is exactly the "we measured everything" drift this cross-check exists to catch. */
+const PHASE0_UNATTEMPTED_DIMENSIONS = ['projectScopeInSession', 'modelRoundTripToolDiscovery']
 /** A host whose DECLARATION must never hand CodeBuddy execution authority. */
 const FORBIDDEN_DELIVERED_SKILLS = ['execute', 'loop-driver', 'drivers']
 
@@ -87,6 +102,10 @@ const USAGE = [
   '  --codebuddy <path>  the CLI to drive (default: codebuddy)',
   '  --timeout <s>       per-spawn timeout (default: 180)',
   '  --no-live           skip the live arms (they then report not-evaluated, never passed)',
+  '  --require-phase0 <path>',
+  '                      consume the Phase 0 report as a REQUIRED input: absent/unparsable/',
+  '                      unmeasured ⇒ not-evaluated (exit 3), usable ⇒ cross-judged against the',
+  '                      live reading below (a contradiction ⇒ failed)',
   '',
   'Exit: 0 = pass · 1 = fail · 3 = not evaluated',
   '⛔ Writes only inside a throwaway isolated HOME/config dir; the operator\'s ~/.codebuddy is read-only.',
@@ -94,8 +113,14 @@ const USAGE = [
 
 const parsed = baseParseArgs(process.argv, {
   minArgs: 0,
-  usage: '[--json] [--codebuddy <path>] [--timeout <s>] [--no-live]',
-  flags: { json: { type: 'boolean' }, codebuddy: { type: 'string' }, timeout: { type: 'string' }, 'no-live': { type: 'boolean' } },
+  usage: '[--json] [--codebuddy <path>] [--timeout <s>] [--no-live] [--require-phase0 <path>]',
+  flags: {
+    json: { type: 'boolean' },
+    codebuddy: { type: 'string' },
+    timeout: { type: 'string' },
+    'no-live': { type: 'boolean' },
+    'require-phase0': { type: 'string' },
+  },
   help: 'return',
   unknown: 'reject',
 })
@@ -109,6 +134,8 @@ const AS_JSON = parsed.flags.json === true
 const CLI = typeof parsed.flags.codebuddy === 'string' ? parsed.flags.codebuddy : (process.env.CODEBUDDY_BIN || 'codebuddy')
 const TIMEOUT_MS = Number(typeof parsed.flags.timeout === 'string' ? parsed.flags.timeout : 180) * 1000
 const LIVE = parsed.flags['no-live'] !== true
+/** The Phase 0 report the caller requires us to CONSUME — null = not required (flag absent). */
+const REQUIRE_PHASE0 = typeof parsed.flags['require-phase0'] === 'string' ? (parsed.flags['require-phase0'] as string) : null
 
 const checks: Check[] = []
 const push = (name: string, state: Verdict, detail: string, evidence?: unknown) =>
@@ -247,6 +274,147 @@ function prepareWorkspace(workspace: string): { ok: boolean; reason: string; lin
   return missing.length === 0
     ? { ok: true, reason: `copied .quay/config.yml; ${links.length} relative path(s) resolve (${links.join(', ')})`, links }
     : { ok: false, reason: `the copied config names ${missing.length} relative path(s) with no workspace counterpart: ${missing.join(', ')}`, links }
+}
+
+// ── 6. the Phase 0 report as a REQUIRED input (--require-phase0) ───────────────────────────────
+//
+// ⛔ The flag existing and exiting 0 would be an ECHO (硬规则 4 推论三): it shows the parser saw a
+// path, not that the report was read. So the report's readings ENTER the verdict in two ways:
+//   · unreadable/unmeasured ⇒ every phase0 arm not-evaluated (exit 3), the path/reason named;
+//   · usable ⇒ the report is CROSS-JUDGED against the LIVE reading taken above. Each cross arm can
+//     be made to take FALSE by a report mutation (see the negative arms in
+//     plugin/test/codebuddy-stage1-adapter.test.mjs) — that mutability is what makes it a
+//     measurement rather than a restatement of the report.
+
+function phase0Path(p: string): string {
+  // The SAME root anchor the tracked-config arm uses (REPO_ROOT from import.meta.dirname), so the
+  // criterion's own cwd cannot change what gets read.
+  return path.isAbsolute(p) ? p : path.join(REPO_ROOT, p)
+}
+
+function checkPhase0Consumption(requested: string): void {
+  const file = phase0Path(requested)
+  const live = (readings.proxied as any)?.judgment ?? null
+  const dependentsNotEvaluated = (why: string): void => {
+    for (const name of ['phase0.taskManagementTools', 'phase0.initialize', 'phase0.nestedCwd', 'phase0.dimensionsNotAttempted']) {
+      push(name, 'not-evaluated', why)
+    }
+  }
+
+  const raw = readText(file)
+  if (raw === null) {
+    push('phase0.consumed', 'not-evaluated',
+      `the required Phase 0 report is MISSING at ${file} — an absent carrier is not a measurement (硬规则 5)`)
+    dependentsNotEvaluated(`the Phase 0 report at ${file} could not be read, so there is nothing to cross-judge`)
+    return
+  }
+  let doc: any = null
+  try { doc = JSON.parse(raw) } catch (err: any) {
+    push('phase0.consumed', 'not-evaluated',
+      `the required Phase 0 report at ${file} is NOT parseable JSON (${err?.message ?? String(err)}) — an unreadable report is not a pass`)
+    dependentsNotEvaluated(`the Phase 0 report at ${file} is unparsable, so there is nothing to cross-judge`)
+    return
+  }
+  if (doc?.probe !== PHASE0_PROBE) {
+    push('phase0.consumed', 'not-evaluated',
+      `the file at ${file} is not the Phase 0 report: probe=${JSON.stringify(doc?.probe ?? null)} (required ${JSON.stringify(PHASE0_PROBE)})`)
+    dependentsNotEvaluated(`the file at ${file} is not the Phase 0 report, so there is nothing to cross-judge`)
+    return
+  }
+  if (doc?.assertMeasured?.ok !== true) {
+    push('phase0.consumed', 'not-evaluated',
+      `the Phase 0 report at ${file} does not assert a complete measurement: assertMeasured=${JSON.stringify(doc?.assertMeasured ?? null)} — an unmeasured report is not a pass`)
+    dependentsNotEvaluated(`the Phase 0 report at ${file} is unmeasured (assertMeasured.ok !== true), so its readings cannot be cross-judged`)
+    return
+  }
+  push('phase0.consumed', 'passed',
+    `consumed ${file}: probe=${String(doc.probe)}, assertMeasured.ok=true, verdicts={compatibility:${String(doc?.verdicts?.compatibility)}, mcpPath:${String(doc?.verdicts?.mcpPath)}}`)
+
+  // ── arm 6a. the report's tool set must be a SUBSET of the live client's tools/list ──────────
+  const reportTools: string[] = Array.isArray(doc?.quayPositiveControl?.toolsResponse?.names)
+    ? doc.quayPositiveControl.toolsResponse.names.map((n: unknown) => String(n))
+    : []
+  const liveTools: string[] = live && Array.isArray(live?.toolsResponse?.names) && live.toolsResponse.ok === true
+    ? live.toolsResponse.names.map((n: unknown) => String(n))
+    : []
+  const reportLacksTaskTools = TASK_MANAGEMENT_TOOLS.filter((t) => !reportTools.includes(t))
+  const absentFromLive = reportTools.filter((t) => !liveTools.includes(t))
+  if (reportTools.length === 0) {
+    push('phase0.taskManagementTools', 'not-evaluated',
+      `the Phase 0 report names no tools under quayPositiveControl.toolsResponse.names — nothing to cross-judge`)
+  } else if (reportLacksTaskTools.length > 0) {
+    push('phase0.taskManagementTools', 'failed',
+      `the Phase 0 report does not declare the Quay task-management tools ${reportLacksTaskTools.join('/')} (it names ${reportTools.length}: ${reportTools.join(', ')}) — the consumed report must be about THIS host`)
+  } else if (liveTools.length === 0) {
+    push('phase0.taskManagementTools', 'not-evaluated',
+      `no live tools/list reading was taken (${LIVE ? 'the live arm did not produce a tool set' : '--no-live'}), so the report's ${reportTools.length} tool(s) cannot be cross-judged`)
+  } else if (absentFromLive.length > 0) {
+    push('phase0.taskManagementTools', 'failed',
+      `the Phase 0 report declares ${reportTools.length} tool(s); ${absentFromLive.length} do NOT appear in the live client's tools/list: ${absentFromLive.join(', ')} (live count ${liveTools.length})`)
+  } else {
+    push('phase0.taskManagementTools', 'passed',
+      `all ${reportTools.length} Phase 0 tool(s) are present in the live tools/list (${liveTools.length} live tool(s), absent from live = [])`)
+  }
+
+  // ── arm 6b. initialize protocolVersion must be the SAME on both sides ───────────────────────
+  const reportInit = doc?.quayPositiveControl?.initializeResponse
+  const reportProto = typeof reportInit?.protocolVersion === 'string' ? reportInit.protocolVersion : null
+  const liveProto = typeof live?.initializeResponse?.protocolVersion === 'string' ? live.initializeResponse.protocolVersion : null
+  const liveInitOk = Boolean(live?.initializeResponse?.seen === true && live?.initializeResponse?.ok === true)
+  if (reportInit?.seen !== true || reportInit?.ok !== true || reportProto === null) {
+    push('phase0.initialize', 'not-evaluated',
+      `the Phase 0 report does not carry a completed initialize (seen=${String(reportInit?.seen ?? null)}, ok=${String(reportInit?.ok ?? null)}, protocolVersion=${JSON.stringify(reportProto)}) — nothing to cross-judge`)
+  } else if (!liveInitOk || liveProto === null) {
+    push('phase0.initialize', 'not-evaluated',
+      `the live client's initialize was not observed (${LIVE ? 'the live arm produced no completed handshake' : '--no-live'}), so protocolVersion ${reportProto} cannot be cross-judged`)
+  } else if (reportProto !== liveProto) {
+    push('phase0.initialize', 'failed',
+      `protocolVersion mismatch: the Phase 0 report says ${reportProto}, the live client negotiated ${liveProto}`)
+  } else {
+    push('phase0.initialize', 'passed',
+      `protocolVersion agrees on both sides: report=${reportProto}, live=${liveProto} (live initialize seen && ok)`)
+  }
+
+  // ── arm 6c. BOTH spawn cwds must be a nested session cwd ────────────────────────────────────
+  // A path SEGMENT test, not a substring test: "/tmp/not-nested" contains "nested" as a substring
+  // and would otherwise be reported as a nested cwd (the negative arm below pins this).
+  const isNestedCwd = (cwd: unknown): boolean => typeof cwd === 'string' && cwd.split(/[\\/]+/).includes('nested')
+  const reportCwd = doc?.quayPositiveControl?.proxySpawn?.cwd
+  const liveCwd = live?.proxySpawn?.cwd
+  if (typeof reportCwd !== 'string' || reportCwd.length === 0) {
+    push('phase0.nestedCwd', 'not-evaluated',
+      `the Phase 0 report carries no proxySpawn.cwd (${JSON.stringify(reportCwd ?? null)}) — nothing to cross-judge`)
+  } else if (!isNestedCwd(reportCwd)) {
+    push('phase0.nestedCwd', 'failed',
+      `the Phase 0 report's session cwd is NOT nested: ${reportCwd} (no "nested" path segment); live cwd: ${String(liveCwd ?? '(none)')}`)
+  } else if (typeof liveCwd !== 'string' || liveCwd.length === 0) {
+    push('phase0.nestedCwd', 'not-evaluated',
+      `no live session cwd was observed (${LIVE ? 'the live arm produced no proxy spawn' : '--no-live'}), so report cwd ${reportCwd} cannot be cross-judged`)
+  } else if (!isNestedCwd(liveCwd)) {
+    push('phase0.nestedCwd', 'failed',
+      `the LIVE session cwd is NOT nested: ${liveCwd} (no "nested" path segment); report cwd: ${reportCwd}`)
+  } else {
+    push('phase0.nestedCwd', 'passed',
+      `both session cwds are nested: report=${reportCwd}, live=${liveCwd}`)
+  }
+
+  // ── arm 6d. the un-attempted dimensions must STILL be declared, with reasons ────────────────
+  const notEvaluated = Array.isArray(doc?.notEvaluated) ? doc.notEvaluated : null
+  if (notEvaluated === null) {
+    push('phase0.dimensionsNotAttempted', 'not-evaluated',
+      `the Phase 0 report carries no notEvaluated array — the un-attempted dimensions cannot be read`)
+  } else {
+    const named = (d: string): any => notEvaluated.find((e: any) => typeof e?.dimension === 'string' && String(e.dimension).includes(d))
+    const missing = PHASE0_UNATTEMPTED_DIMENSIONS.filter((d) => !named(d))
+    const noReason = PHASE0_UNATTEMPTED_DIMENSIONS.filter((d) => { const e = named(d); return e && !(typeof e.reason === 'string' && e.reason.trim().length > 0) })
+    if (missing.length > 0 || noReason.length > 0) {
+      push('phase0.dimensionsNotAttempted', 'failed',
+        `the Phase 0 report no longer declares its un-attempted dimension(s) with a reason: missing=${missing.join(', ') || '[]'}, no-reason=${noReason.join(', ') || '[]'} (notEvaluated now carries ${notEvaluated.length} entr(y/ies)) — a report that claims everything measured must not pass silently`)
+    } else {
+      push('phase0.dimensionsNotAttempted', 'passed',
+        `${PHASE0_UNATTEMPTED_DIMENSIONS.length} dimension(s) still declared not-evaluated WITH reasons: ${PHASE0_UNATTEMPTED_DIMENSIONS.join(', ')} (notEvaluated carries ${notEvaluated.length} entr(y/ies))`)
+    }
+  }
 }
 
 // ── the run ────────────────────────────────────────────────────────────────────────────────────
@@ -447,5 +615,8 @@ if (!LIVE || !version.present || !ws.ok) {
         : `tools/list did not return a tool set (ok=${tools.ok}, error=${JSON.stringify(tools.error)}) — a ✓ Connected is NOT a tool count (measured 2026-12-10)`)
   }
 }
+
+// The Phase 0 report is CONSUMED last: every cross arm needs the live reading above to exist.
+if (REQUIRE_PHASE0 !== null) checkPhase0Consumption(REQUIRE_PHASE0)
 
 finish()

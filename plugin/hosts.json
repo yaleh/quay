@@ -215,8 +215,9 @@
         "why": "MCP-only: there is no package and no skill to install. The tracked `plugin/codebuddy/mcp_config.json` is the portable declaration; the installer expands `~` into the per-machine $HOME at install time (node does not expand `~` in args — measured on agy, same direct-spawn shape)."
       },
       "verify": {
-        "cmd": "bash plugin/scripts/codebuddy-stage1-selfcheck.sh",
-        "exit": "0=pass / 1=fail / 3=not-evaluated (CodeBuddy CLI absent / the isolated dist could not be installed)"
+        "cmd": "bash plugin/scripts/codebuddy-stage1-selfcheck.sh --json --require-phase0 docs/evidence/codebuddy-phase0-measurement.json",
+        "exit": "0=pass / 1=fail / 3=not-evaluated (CodeBuddy CLI absent, the isolated dist could not be installed, or the Phase 0 report is unreadable/unmeasured)",
+        "why": "ONE command, TWO consumers: this is the same invocation AC-955's runnable criterion executes (task gap-codebuddy-stage1-phase0-consumption), so the declared verification and the goal's judging command can no longer drift apart. --require-phase0 makes the Phase 0 report a REQUIRED INPUT — absent/unparsable/unmeasured ⇒ not-evaluated (exit 3, never a pass); usable ⇒ cross-judged against the live session reading, and a contradiction (the report's tool set not covered by the live tools/list, a differing protocolVersion, a cwd without a nested segment, or the not-evaluated dimensions silently claimed measured) ⇒ exit 1."
       },
       "docs": ["AGENTS.md"]
     }
