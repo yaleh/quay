@@ -704,6 +704,32 @@ test('E7 the self-check reports the declared skill count and the MCP connection 
   const home = tmp('agy-home-');
   fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
   fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  // The per-tool `*.json` records above are a `tools/list` reading — they CANNOT prove the CALL path
+  // (the self-check's block 6b requires ≥1 successful `tools/call`). So the fixture HOME registers a
+  // real server behind `quay` and answers one call; a `tools/list`-only fixture must now read
+  // NOT-EVALUATED, which is exactly the three-valued behaviour block 6b adds.
+  const srvDir = tmp('agy-srv-');
+  const srv = path.join(srvDir, 'server.mjs');
+  fs.writeFileSync(
+    srv,
+    `import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let m; try { m = JSON.parse(line); } catch { return; }
+  const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+  if (m.method === "server/discover") out({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+  else if (m.method === "initialize") out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fake-quay", version: "0.0.0" } } });
+  else if (m.method === "tools/list") out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "init" }] } });
+  else if (m.method === "tools/call") out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "{\\"dryRun\\": true}" }] } });
+});
+`,
+  );
+  fs.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(home, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { quay: { command: process.execPath, args: [srv] } } }),
+  );
   const r = spawnSync('bash', [selfcheck], {
     encoding: 'utf8',
     timeout: 180_000,
@@ -712,6 +738,7 @@ test('E7 the self-check reports the declared skill count and the MCP connection 
   assert.equal(r.status, 0, `the self-check must pass on a complete install:\n${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, new RegExp(`carries ${DECLARED_PORTABLE.length}/${DECLARED_PORTABLE.length} declared skills`));
   assert.match(r.stdout, /connected to the user-level 'quay' server/);
+  assert.match(r.stdout, /real tools\/call/);
   assert.match(r.stdout, /RESULT: PASS/);
 });
 
@@ -749,6 +776,36 @@ test('E9 an UNAUTHENTICATED client is reported as NOT-EVALUATED, not as a packag
   assert.match(r.stdout, /not authenticated/);
   assert.match(r.stdout, /RESULT: NOT-EVALUATED/);
   assert.doesNotMatch(r.stdout, /left no tool schemas/, 'an auth failure must not be reported as a broken package');
+});
+
+test('E15 a tools/list-only installation is NOT-EVALUATED: the call path needs a real tools/call', () => {
+  // The defect this pins: agy's per-tool `*.json` files come from `tools/list`. They prove the server
+  // ANSWERED A LIST and say nothing about `tools/call` — the path a real session uses, and the path
+  // the stdout pollution was measured on. So a complete-looking install with NO reachable server
+  // (nothing for the probe to call) must read NOT-EVALUATED (exit 3), never a PASS.
+  const fake = fakeAgy(tmp('agy-fake-'), {
+    installSkills: true,
+    onSession: () => `
+  const root = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'mcp');
+  for (const d of ['quay', 'quay_quay']) {
+    fs.mkdirSync(path.join(root, d), { recursive: true });
+    fs.writeFileSync(path.join(root, d, 'task_list.json'), '{}');
+  }
+`,
+  });
+  const home = tmp('agy-home-nocall-');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  // ⛔ Deliberately NO ~/.gemini/config/mcp_config.json: `agy mcp list` says quay is registered, but
+  // there is no server definition for the probe to handshake, so no call can be made.
+  const r = spawnSync('bash', [selfcheck], {
+    encoding: 'utf8',
+    timeout: 180_000,
+    env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+  });
+  assert.equal(r.status, 3, `a list-only install must be NOT-EVALUATED (exit 3), got ${r.status}:\n${r.stdout}`);
+  assert.match(r.stdout, /no real tools\/call was made/, 'the reading must say WHAT is missing, not just go red');
+  assert.match(r.stdout, /RESULT: NOT-EVALUATED/);
 });
 
 test('E10 --uninstall leaves a PRE-EXISTING user-level MCP registration alone; --unregister removes it', () => {

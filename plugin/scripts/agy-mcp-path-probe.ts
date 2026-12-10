@@ -23,7 +23,11 @@
  *
  * ── THREE-VALUED ────────────────────────────────────────────────────────────────────────────────
  * verdict `compatible` requires: agy present, the spawn cwd measured at the level being judged, the
- * configured Quay server reachable from that cwd, and a JSON-RPC result carrying `serverInfo`.
+ * configured Quay server reachable from that cwd, a JSON-RPC result carrying `serverInfo`, and a
+ * CLEAN stdout — every complete line must parse as JSON, and at least one real `tools/call` is made.
+ * One non-JSON line ⇒ `incompatible` (a strict client, agy's Go `mcp_manager.go:2233`, drops the
+ * server on the first such line; the repo's own suites stayed green over 15 pollution sites because
+ * they used the lenient SDK client or skipped unparseable lines).
  * Missing agy, an unauthenticated session, or any unreadable input ⇒ `not-evaluated` (exit 3),
  * NEVER a compatible verdict (hard rule 6).
  *
@@ -89,6 +93,11 @@ export interface McpPathReport {
     discover: { ok: boolean; error: string | null };
     initialize: { ok: boolean; protocolVersion: string | null; serverInfo: Record<string, unknown> | null };
     tools: { count: number; sample: string[] };
+    /** Non-JSON stdout lines seen while handshaking. ANY value > 0 makes the verdict
+     *  `incompatible` — a strict client drops the server on the first one. */
+    unparseableLines: { count: number; sample: string[] };
+    /** The one real `tools/call` the probe made (null when the server exposes no `init` tool). */
+    call: { name: string; ok: boolean; error: string | null } | null;
     workspace: { configFound: boolean; degradedOutput: boolean };
   };
   agyRun: {
@@ -278,12 +287,25 @@ interface HandshakeResult {
   discover: { ok: boolean; error: string | null; result: unknown };
   initialize: { ok: boolean; protocolVersion: string | null; serverInfo: Record<string, unknown> | null };
   tools: string[];
+  /**
+   * Complete stdout lines that are NOT valid JSON. A JSON-RPC server must emit nothing else on
+   * stdout: a strict client (agy's Go `mcp_manager.go:2233`) drops the whole server on the FIRST
+   * such line and every later tool call in that session fails. The probe therefore RECORDS these
+   * instead of skipping them — before this, `catch { continue }` made a polluted server read exactly
+   * like a clean one (the repo's own suites stayed green through 15 real pollution sites).
+   */
+  unparseableLines: string[];
+  /** The one real `tools/call` this probe makes. A `tools/list`-only reading cannot distinguish
+   *  "connected" from "takes a call", and the preserved pollution order was `log line at stdout
+   *  index 1, tools/call response at index 2` — i.e. the strict client died before the result
+   *  arrived. Only a call measures the channel a client actually uses. */
+  call: { name: string; ok: boolean; error: string | null; result: unknown } | null;
   stderr: string;
 }
 
 /**
  * Reproduce agy's own opening sequence against `command`+`args` from `cwd`:
- *   server/discover → (on -32601) initialize → notifications/initialized → tools/list
+ *   server/discover → (on -32601) initialize → notifications/initialized → tools/list → tools/call
  * Resolves only when the handshake completes or the deadline expires (never on a bare spawn).
  */
 async function handshake(opts: {
@@ -303,6 +325,8 @@ async function handshake(opts: {
     discover: { ok: false, error: null, result: null },
     initialize: { ok: false, protocolVersion: null, serverInfo: null },
     tools: [],
+    unparseableLines: [],
+    call: null,
     stderr: '',
   };
   child.stdout.on('data', (chunk) => {
@@ -316,6 +340,10 @@ async function handshake(opts: {
       try {
         msg = JSON.parse(line);
       } catch {
+        // ⛔ NOT `continue`. A non-JSON line on stdout IS the defect this probe exists to catch;
+        // dropping it here is how the defect stayed invisible (hard rule 3b: "could not read this"
+        // must not come out shaped like "nothing was here").
+        result.unparseableLines.push(line.slice(0, 500));
         continue;
       }
       const id = typeof msg.id === 'number' ? (msg.id as number) : null;
@@ -369,6 +397,30 @@ async function handshake(opts: {
     const listed = await request(3, 'tools/list', {});
     const tools = ((listed.result ?? {}) as { tools?: Array<{ name?: string }> }).tools ?? [];
     result.tools = tools.map((t) => String(t.name ?? ''));
+    // ── the ONE real call ────────────────────────────────────────────────────────────────────────
+    // `tools/list` proves the server answered a LIST; it never touches the call path, which is
+    // where the pollution was measured (`stdout[1]` = a progress line, `stdout[2]` = this call's
+    // response — a strict client is already gone by then). `init` with `dryRun:true` is chosen
+    // because it is the tool that ACTUALLY poisoned agy sessions and its dry run is side-effect
+    // free. A missing tool / a tool-level error is RECORDED (`ok:false` with the error text), not
+    // thrown: the reading "the server answers calls" and the reading "this call failed" are two
+    // different facts, and only the first one this probe is entitled to demand here.
+    if (result.tools.includes('init')) {
+      // `root` is REQUIRED by the `init` tool: without it the handler refuses at the schema boundary
+      // and never reaches `runInit` — i.e. the call would exercise nothing, least of all the progress
+      // lines that poisoned real agy sessions. `opts.cwd` is the server's own working directory, the
+      // same place agy spawns it, so this is the workspace the call is ABOUT. `dryRun` keeps it
+      // side-effect free.
+      const called = await request(4, 'tools/call', { name: 'init', arguments: { root: opts.cwd, dryRun: true } });
+      const callErr = (called.error ?? null) as { message?: string } | null;
+      const payload = (called.result ?? null) as { isError?: boolean; content?: unknown } | null;
+      result.call = {
+        name: 'init',
+        ok: !callErr && payload !== null && payload.isError !== true,
+        error: callErr ? String(callErr.message ?? JSON.stringify(callErr)) : payload?.isError === true ? 'tool returned isError:true' : null,
+        result: payload,
+      };
+    }
   } finally {
     result.stderr = stderr;
     child.stdin.end();
@@ -500,6 +552,8 @@ export async function probe(args: Args): Promise<McpPathReport> {
       discover: { ok: false, error: null },
       initialize: { ok: false, protocolVersion: null, serverInfo: null },
       tools: { count: 0, sample: [] },
+      unparseableLines: { count: 0, sample: [] },
+      call: null,
       workspace: { configFound: false, degradedOutput: false },
     },
     agyRun: { ran: false, exit: null, sessionCwd: null, serverToolDirs: {} },
@@ -632,6 +686,8 @@ export async function probe(args: Args): Promise<McpPathReport> {
     report.handshake.discover = { ok: hs.discover.ok, error: hs.discover.error };
     report.handshake.initialize = hs.initialize;
     report.handshake.tools = { count: hs.tools.length, sample: hs.tools.slice(0, 10) };
+    report.handshake.unparseableLines = { count: hs.unparseableLines.length, sample: hs.unparseableLines.slice(0, 10) };
+    report.handshake.call = hs.call ? { name: hs.call.name, ok: hs.call.ok, error: hs.call.error } : null;
   }
 
   const spawnMeasured = report.spawnCwd.measured && (target.level === 'user' ? report.spawnCwd.userLevel !== null : report.spawnCwd.pluginLevel !== null);
@@ -642,9 +698,21 @@ export async function probe(args: Args): Promise<McpPathReport> {
   if (!spawnMeasured) notEvaluatedReasons.push(`the ${target.level}-level spawn cwd was not measured`);
   if (!report.handshake.initialize.ok) notEvaluatedReasons.push('the JSON-RPC initialize produced no serverInfo');
   if (args.live && !agySawServer) notEvaluatedReasons.push(`agy recorded no tool schemas for "${args.server}" — it did not connect on this run`);
+  if (hs && !hs.call) notEvaluatedReasons.push(`the server exposes no "init" tool, so no real tools/call was made (a tools/list-only reading is not a call-path reading)`);
 
+  // ⛔ A non-JSON line on stdout is a MEASURED protocol violation, not a missing reading: a strict
+  // client (agy's `mcp_manager.go:2233`) drops the server on the first one, so the verdict must say
+  // `incompatible` even when every other reading is green. This is the branch that makes the probe
+  // able to red where it used to stay silent.
+  const protocolViolated = report.handshake.unparseableLines.count > 0;
   const failed = Boolean(report.handshake.discover.error && report.handshake.discover.error !== 'Method not found') || (hs !== null && !hs.initialize.ok);
-  report.verdict = report.handshake.initialize.ok && spawnMeasured && (!args.live || agySawServer) ? 'compatible' : failed ? 'incompatible' : 'not-evaluated';
+  report.verdict = protocolViolated
+    ? 'incompatible'
+    : report.handshake.initialize.ok && spawnMeasured && (!args.live || agySawServer)
+      ? 'compatible'
+      : failed
+        ? 'incompatible'
+        : 'not-evaluated';
   return report;
 }
 
@@ -662,6 +730,18 @@ function printHuman(r: McpPathReport): void {
   out(`  server/discover: ${r.handshake.discover.ok ? 'ok' : `fallback (${r.handshake.discover.error ?? 'no answer'})`}`);
   out(`  initialize:      ${r.handshake.initialize.ok ? `ok (protocol ${r.handshake.initialize.protocolVersion})` : 'FAILED'}`);
   out(`  tools:           ${r.handshake.tools.count}`);
+  out(
+    `  tools/call:      ${
+      r.handshake.call ? `${r.handshake.call.name} -> ${r.handshake.call.ok ? 'ok' : `FAILED (${r.handshake.call.error ?? 'unknown'})`}` : 'none made (no `init` tool on this server)'
+    }`,
+  );
+  out(
+    `  stdout purity:   ${
+      r.handshake.unparseableLines.count === 0
+        ? 'clean (every line parsed as JSON)'
+        : `${r.handshake.unparseableLines.count} NON-JSON line(s) — a strict client drops this server (first: ${JSON.stringify(r.handshake.unparseableLines.sample[0] ?? '')})`
+    }`,
+  );
   out(`  workspace cfg:   ${r.handshake.workspace.configFound ? 'found' : 'NOT found (server degrades)'}`);
   for (const n of r.notEvaluatedReasons) out(`not-evaluated: ${n}`);
   out(`=== VERDICT: ${r.verdict.toUpperCase()} ===`);
