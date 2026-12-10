@@ -2,7 +2,7 @@
 id: gap-serve-staleness-anchors-consumer-not-dist
 title: serve 的新鲜度判定锚在消费方 workspace，永远 evaluated:false——/health 恒为
   stale:null，/drivers 永久 NOT-EVALUATED
-status: todo
+status: ready
 labels:
   - gap
   - defect
