@@ -71,6 +71,48 @@ node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project .
 bash plugin/scripts/agy-stage1-selfcheck.sh
 ```
 
+## agy dev channel: the 2026-12-10 measurement (and the switch it justifies)
+
+Codex dogfoods the vendored build through a project-scoped `.codex/config.toml`; agy honors NO
+project-scoped MCP config, so its spawn source is always the USER-level registry. Whether a second,
+dev channel could simply be ADDED was measured on **agy 1.5.27, 2026-12-10**, against a throwaway
+`HOME` and then the real `HOME` (real binary and `agy` verbs, not a fixture); the full tables live in
+`tasks/gap-agy-dev-dogfood-mcp-channel.md`.
+
+- two user-level SERVERS (`quay` → stable dist, `quay-dev` → vendored): BOTH spawn and each cache all
+  29 tool schemas, and calls go through ONE `call_mcp_tool {ServerName, ToolName, Arguments}`
+  dispatcher ⇒ identical tool names cannot shadow each other. Safe, but pointless.
+- two PLUGIN packages carrying the same 12 skill names: `available_commands` carries **`drivers`
+  TWICE** (release body + marked dev body) — same-named skills DUPLICATE instead of shadowing and get
+  no namespace ⇒ unsafe, so no second package was landed.
+- `disabled: true` does NOT stop a server from being spawned: a DISABLED `quay` row still produced
+  `mcp/quay/` = 29 schemas after a session start (plugin also disabled — same result), and only
+  REMOVING the row gave 0. The row, not the flag, is the switch.
+- **quota**: every model turn returned 429 (`Individual quota reached`, 0 % weekly until 2026-12-13).
+  Every reading above comes from session init / the per-server tool cache, so "the model actually
+  called quay-dev" stays **not-evaluated**, never "dev works".
+
+**Verdict: co-existing PLUGINS are unsafe; co-existing SERVERS are safe but pointless** ⇒ the dev
+channel is a **SINGLE SWITCH**, `plugin/scripts/agy-mcp-sync.sh`:
+
+```
+bash plugin/scripts/agy-mcp-sync.sh --status    # release | dev | both | none | unreadable
+bash plugin/scripts/agy-mcp-sync.sh --dev       # snapshot, upsert quay-dev, REMOVE the quay row
+bash plugin/scripts/agy-mcp-sync.sh --release   # restore the snapshot byte-for-byte (sha256)
+```
+
+Exactly one quay server is CONFIGURED at a time. `--dev` removes the release row (never hand-writes
+its command/args); `--release` restores the pre-dev file byte-for-byte, sha256-verified, then deletes
+the snapshot; a second `--dev` keeps the ORIGINAL restore point; a registry that lost this script's
+own `quay-dev` row is REFUSED rather than overwritten (an operator edit is not the tool's to discard);
+an absent dev build or unreadable CLI is `NOT-EVALUATED`. The vendored build is gitignored — build first.
+
+Real-host reading (2026-12-10): `agy mcp list` went `quay enabled` → `quay-dev enabled` (no `quay`
+row; `mcp/quay/`=0, `mcp/quay-dev/`=29) → `quay enabled`, `mcp_config.json` sha256 `6a790766…5a6d`
+identical before and after. `host-doctor --host agy` reads the channel (`agy.devWorkspaceMcpSource`):
+in the dev workspace release OR dev are both readings (neither red), only "both enabled at once" is
+red, and a consumer project still expects release. Skill delivery stays `agy-plugin-install.sh`'s job.
+
 ## The write discipline (every mutation)
 
 read + capability check → EXPLICIT human authorization → before-snapshot + semantic diff
