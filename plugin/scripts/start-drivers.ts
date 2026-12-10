@@ -883,7 +883,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const inv = resolveStartDriversCli(root, opts.cli);
   if (inv === null) {
-    // ⛔ NOT `argv0: "quay"` — that PATH fallback is the defect this task removes (the install
+    // ⛔ NOT a bare `quay` argv0 — that PATH fallback is the defect this task removes (the install
     // flow never puts `quay` on PATH, so it could only end in ENOENT). "Could not resolve" is its
     // own answer, and it says which rungs were tried.
     process.stderr.write(
