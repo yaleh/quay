@@ -53,10 +53,14 @@ extra:
 
 | skill | 改前 body | 改前余量 | 改后 body | 改后余量 | `wc -c` 改前 → 改后 |
 |---|---|---|---|---|---|
-| init | 23774 | 226 | 18437 | 5563 | 23999 → 18662 |
+| init | 23774 | 226 | 18629 | 5371 | 23999 → 18854 |
 | quay-file-task | 21194 | 2806 | 18838 | 5162 | 22363 → 20007 |
 
-其余 10 个 portable 技能未改动，body 均 ≤ 24000；全量最小余量为 5162 B（`quay-file-task`），见 probe `perSkill`。迁移去向：
+其余 10 个 portable 技能未改动，body 均 ≤ 24000；全量最小余量为 5162 B（`quay-file-task`），见 probe `perSkill`。
+
+**AC4 回归修复后重测（2026-12-10）**：首次 fan-in 的 `plugin/test/worker-driver-retry-classification.test.mjs` AC4（`plugin/skills/init/SKILL.md` 必须逐字列出 quay 传给 `full-suite-runner.ts` 的每个内部 flag）因正文压缩丢了 backticked flag 列表而红。已在 `## loop.test_command contract` 段代码块后补回 `--buckets` / `--root` / `--state-dir` / `--runner` / `--log-file` / `--run-id` 的逐字列表（并把三条容忍义务写成单行，`positional test-file argument` 不再被换行拆开）；`init` 的 body 读数因此由 18437 变为 18629 B（余量 5371 B > 0），`node --test --test-name-pattern="AC4 — adopter 可见文档逐字列出" plugin/test/worker-driver-retry-classification.test.mjs` 转绿。
+
+迁移去向：
 `init` 的 test-command 细节 / SCOPED-THIN 记录表 / `loop.doc_surfaces` 三态与规则 → `plugin/skills/init/references/loop-fan-in-keys.md`（正文保留摘要 + `**Read … when**` 触发指针）；
 `quay-file-task` 的 Granularity 成本表 → `plugin/skills/quay-file-task/references/granularity.md`（正文保留结论 + 指针）。
 
@@ -90,3 +94,11 @@ extra:
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal AC；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
+
+## Blocker
+
+**2026-12-10T03:31:44.745Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC4：文档必须逐字列出 quay 附加的内部 flag --buckets（否则 doc 与 code 双副本漂移）
+- run_id：wk-prod-anchor
+- session_id：230767f1-e471-4fa4-a46c-c771bbb79718
