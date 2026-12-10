@@ -61,6 +61,7 @@ extra:
 **E1 — 最小切片 cherry-pick（AC1）**
 
 ```
+44d87d786 test(mcp-purity): use node:test, and keep the call-status judgement in the probe
 f2fc03f52 fix(mcp): route every human-facing progress line off the JSON-RPC stdout
 d9414b598 fix(mcp): pass a stderr log sink to runInit so init progress lines leave the JSON-RPC stdout
 ```
@@ -69,9 +70,10 @@ d9414b598 fix(mcp): pass a stderr log sink to runInit so init progress lines lea
 
 **E2 — 纯净性测试 before/after（AC2；同一文件、同一断言、只换被判断的 dist）**
 
-ARM A（本分支 dist，修后）：
+ARM A（本分支 dist，修后；测试体为 `node:test`，raw-stdio client 是被测的 harness 而非 runner）：
 ```
 PASS: 29 tool calls, 31 stdout line(s) all parsed as JSON, 4 progress line(s) redirected to stderr, and the negative control caught 1 junk line
+✔ mcp stdout purity: every registered tool call leaves an all-JSON stdout
 ```
 ARM B（`QUAY_MCP_PURITY_CLI=~/.local/share/quay/quay.js`，修前安装版 0.34.0）：
 ```
@@ -84,7 +86,7 @@ AssertionError: 7 non-JSON line(s) reached stdout — a STRICT client (agy mcp_m
   'Run this to drive the task:'
   "  Drive task MCP-PURITY-1 forward one status transition using its current status's Skill (see status_skill_map)."
 ```
-7 行覆盖 lifecycle 的 4 条路径 + action 的 2 处 `console.log`（其中一条自身含换行 ⇒ 2 行）。测试红在**污染**上，不是红在工具缺失上。字节计数（15 处站点 vs 本场景 7 行）不同，是因为场景只走 7 条可达路径；AC 要求的是「未修的 dist 上为红」，已满足。ARM B 用的是机器上现存的 pre-fix 构建（0.34.0），不是本分支代码的回退构建——版本差异已在上面写明。
+7 行覆盖 lifecycle 的 4 条路径 + action 的 2 处 `console.log`（其中一条自身含换行 ⇒ 2 行）。测试红在**污染**上，不是红在工具缺失上。站点数（15）与场景行数（7）不同，是因为场景只走 7 条可达路径；AC 要求的是「未修的 dist 上为红」，已满足。ARM B 用的是机器上现存的 pre-fix 构建（0.34.0），不是本分支代码的回退构建——版本差异已写明。
 
 **E3 — probe 在真实污染输入上的读数（AC5 主读数；AC4 的 verdict 侧）**
 
@@ -103,7 +105,7 @@ verdict: not-evaluated   (--no-live ⇒ 未测 spawn cwd，三值诚实)
 tools: 29 | call: {"name":"init","ok":true,"error":null}
 unparseableLines.count: 0
 ```
-`grep -c "tools/call"` 从 **0 → 8**（真实请求在 `request(4, 'tools/call', …)`，不只是注释）。
+`grep -c "tools/call"` 从 **0 → 8**（真实请求在 `request(4, 'tools/call', …)`，不只是注释）。probe 的 `init` 调用**必须**带 `root`（schema 必填）：早一版只发 `{dryRun:true}` 时 handler 在 schema 边界就拒绝，根本到不了 `runInit`，读数因此曾假绿为 0 条污染——本任务已修。
 
 **E4 — selfcheck 三值（AC6）**
 
@@ -127,6 +129,11 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 ```
 会话在 1 turn / 0 token 处终止，未产生 `mcp_manager.go:2233` 记录也无法证明「无记录」——缺的是**读数**，不是能力。探针用的临时注册已复原：`agy mcp list` 现为 `node /home/yale/.local/share/quay/quay.js mcp`（与改动前一致）。
 
+**E7 — 首次 scoped gate 的两条静态层红，都从源头修（未放宽任何棘轮）**
+
+- `test-framework-policy-check`：新测试被拒（文件自带的 PASS/FAIL runner）。改为 `node:test`；raw-stdio client 保留为被测 harness。现 `PASS: every test file uses node:test or is a listed legacy exemption`。
+- `sh-census-check`：selfcheck 一 invoke TS probe（`node … .ts`）就整个文件变成 embedded-interpreter .sh。第一版用 `node -e` 解析 probe 的 JSON，测得被收 **同样的 302 行**且多一个内嵌程序 ⇒ 改成 probe 的 `--call-status` 模式输出一个 token（判断留在 TS，硬规则 5b）。轴位移按机制记进 `plugin/sh-census-baseline.json` 的 `_reanchorLog`（UPWARD +302，attribution = 该文件全部 code lines 从「不计」变为计入，residual 0），并提交（未提交的 bump 会被 shrink-guard 判红）。
+
 ## Touches
 
 - tasks/gap-mcp-stdout-pollution-drops-strict-client.md
@@ -138,6 +145,7 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 - plugin/scripts/agy-mcp-path-probe.ts
 - plugin/scripts/agy-stage1-selfcheck.sh
 - plugin/test/agy-stage1-adapter.test.mjs
+- plugin/sh-census-baseline.json
 
 ## Dark axis (ADR-007)
 
