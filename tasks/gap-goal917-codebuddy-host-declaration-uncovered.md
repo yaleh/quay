@@ -4,7 +4,7 @@ title: GOAL-917 充分性 insufficient 跨整轮未变：退出条件要「the f
   design」且要求 selfcheck「prove only the declared task-management support」，而在域
   AC-954/955 的 criterion 都不读任何 host 声明 ⇒ 提 option (a)：新加一条 AC（候选 AC-956）要求
   CodeBuddy 声明落在 plugin/hosts.json 并被 host-parity-check 两臂判定
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
