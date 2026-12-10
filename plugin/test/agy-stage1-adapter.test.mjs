@@ -71,7 +71,7 @@ function runNode(script, args, opts = {}) {
  *  real agy install has), and makes `plugin list --json` report the plugin — the two readings the
  *  self-check takes AFTER an install. `installedPluginSkills` scripts how many skill dirs the
  *  manifest-materialising install writes (default: whatever the staged package carries). */
-function fakeAgy(dir, { expand = true, authenticate = true, validatorExit = 0, mcpList = '', onSession = null, installSkills = false } = {}) {
+function fakeAgy(dir, { expand = true, authenticate = true, validatorExit = 0, mcpList = '', onSession = null, installSkills = false, emitBodyLimit = true, bodyLimit = 24000 } = {}) {
   const bin = path.join(dir, 'agy');
   const invocationLog = path.join(dir, 'invocations.log');
   fs.writeFileSync(
@@ -90,7 +90,27 @@ if (args[0] === 'plugin' && args[1] === 'validate') {
   const target = args.find((a) => a !== 'plugin' && a !== 'validate' && !a.startsWith('--'));
   let skills = 1;
   try { skills = fs.readdirSync(path.join(target, 'skills')).length; } catch { skills = 1; }
-  process.stdout.write(JSON.stringify({ dir: '.', components: { skills, mcpServers: 1, agents: 0, hooks: 0, rules: 0, sidecars: 0 }, findings: ${validatorExit === 0 ? '[]' : '[{"severity":"error","file":"plugin.json","message":"scripted failure"}]'} }) + '\\n');
+  // ── the loader's body-size rule (agy 1.5.27 measured: a body of N is accepted, N+1 warns with
+  // "only the first N are loaded"). Emulated here so the probe's LIMIT MEASUREMENT has a client to
+  // read — a fake that always claimed a limit could not tell a re-measured boundary from a constant.
+  // emitBodyLimit=false models an upgrade that stopped emitting the warning: the probe must then
+  // report not-evaluated, never reuse plugin/hosts.json.
+  const findings = [];
+  if (${emitBodyLimit}) {
+    let names = [];
+    try { names = fs.readdirSync(path.join(target, 'skills')); } catch { names = []; }
+    for (const n of names) {
+      let raw;
+      try { raw = fs.readFileSync(path.join(target, 'skills', n, 'SKILL.md'), 'utf8'); } catch { continue; }
+      const fm = raw.match(/^---\\n[\\s\\S]*?\\n---\\n?/);
+      const bodyBytes = Buffer.byteLength(fm ? raw.slice(fm[0].length) : raw, 'utf8');
+      if (bodyBytes > ${bodyLimit}) {
+        findings.push({ severity: 'warning', file: 'skills/' + n + '/SKILL.md', message: 'the body is ' + bodyBytes + ' bytes; only the first ${bodyLimit} are loaded' });
+      }
+    }
+  }
+  if (${validatorExit} !== 0) findings.push({ severity: 'error', file: 'plugin.json', message: 'scripted failure' });
+  process.stdout.write(JSON.stringify({ dir: '.', components: { skills, mcpServers: 1, agents: 0, hooks: 0, rules: 0, sidecars: 0 }, findings }) + '\\n');
   process.exit(${validatorExit});
 }
 if (args[0] === 'plugin' && args[1] === 'install') {
@@ -397,6 +417,86 @@ test('B8 a package missing ONE declared skill marks THAT skill incompatible (per
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
+// B9–B11. gap-agy-skill-body-limit-remeasure-and-headroom — the loader body limit is MEASURED on
+// the installed version (never read from plugin/hosts.json), and every declared skill carries its
+// body bytes + headroom. Three arms: a real reading, the 24001-byte negative arm, and an upgrade
+// that stopped emitting the warning (⇒ not-evaluated, never the old constant reported as a pass).
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+test('B9 --json reports limitBytes / measuredOn / per-skill bytes+headroomBytes from the CLI, not the declaration', () => {
+  const dir = tmp('agy-fake-');
+  const { bin } = fakeAgy(dir, { bodyLimit: 24000 });
+  const r = runNode(compatProbe, ['--json', '--no-live', '--agy', bin], { timeoutMs: 60_000 });
+  const report = JSON.parse(r.stdout);
+  const check = report.checks.skillBodyLimit;
+  assert.equal(check.state, 'passed', check.detail);
+
+  // The NUMBER came from the fake CLI's own warning for a 200000-byte fixture, and the boundary
+  // arms (24000 accepted / 24001 warned) are recorded — a test that read hosts.json could not.
+  assert.equal(check.evidence.limitBytes, 24000);
+  assert.equal(check.evidence.measuredOn.agyVersion, '9.9.9');
+  assert.match(check.evidence.measuredOn.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(check.evidence.boundary, {
+    atLimit: { bodyBytes: 24000, warned: false },
+    overLimit: { bodyBytes: 24001, warned: true },
+  });
+
+  assert.equal(check.evidence.perSkill.length, report.declaredSkills.length, 'one row per declared skill');
+  for (const row of check.evidence.perSkill) {
+    assert.ok(Number.isInteger(row.bytes) && row.bytes > 0, `${row.name}: bytes must be a measured integer, got ${row.bytes}`);
+    assert.equal(row.headroomBytes, 24000 - row.bytes, `${row.name}: headroom must be limit - bytes`);
+  }
+  const init = check.evidence.perSkill.find((s) => s.name === 'init');
+  assert.ok(init, 'init must be in the per-skill readings');
+  assert.ok(init.headroomBytes > 0, `init must keep a positive headroom, got ${init.headroomBytes} B`);
+});
+
+test('B10 a 24001-byte body is RED on both the limit check and the package check (the negative arm)', () => {
+  const ws = tmp('agy-probe-oversize-');
+  fs.mkdirSync(path.join(ws, 'plugin', 'agy', 'skills'), { recursive: true });
+  fs.copyFileSync(path.join(pluginDir, 'hosts.json'), path.join(ws, 'plugin', 'hosts.json'));
+  fs.writeFileSync(path.join(ws, 'plugin', 'agy', 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));
+  const declared = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hosts.json'), 'utf8')).portableSkills.map((s) => s.name);
+  const head = '---\nname: NAME\ndescription: fixture\n---\n';
+  for (const name of declared) {
+    const skillDir = path.join(ws, 'plugin', 'agy', 'skills', name);
+    fs.mkdirSync(skillDir, { recursive: true });
+    const body = name === declared[0] ? 'x'.repeat(24001) : '\nbody\n';
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), head.replace('NAME', name) + body);
+  }
+
+  const dir = tmp('agy-fake-');
+  const { bin } = fakeAgy(dir);
+  const r = runNode(compatProbe, ['--json', '--no-live', '--workspace', ws, '--agy', bin], { timeoutMs: 60_000 });
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.checks.skillBodyLimit.state, 'failed', 'one byte over the measured limit must be red');
+  assert.match(report.checks.skillBodyLimit.detail, new RegExp(declared[0]));
+  assert.equal(report.checks.packageSkills.state, 'failed');
+  const verdicts = Object.fromEntries(report.skillPortfolio.map((s) => [s.name, s.verdict]));
+  assert.equal(verdicts[declared[0]], 'incompatible');
+  const row = report.checks.skillBodyLimit.evidence.perSkill.find((s) => s.name === declared[0]);
+  assert.equal(row.headroomBytes, -1, 'the over-limit body must report a negative headroom');
+});
+
+test('B11 an agy that emits no body-limit warning ⇒ not-evaluated with a reason, NEVER the declared 24000 as a pass', () => {
+  const dir = tmp('agy-fake-');
+  // Models a version bump that changed/removed the warning: the declaration still says 24000, and a
+  // probe that trusted it would report "passed" without having measured anything.
+  const { bin } = fakeAgy(dir, { emitBodyLimit: false });
+  const r = runNode(compatProbe, ['--json', '--no-live', '--agy', bin], { timeoutMs: 60_000 });
+  const report = JSON.parse(r.stdout);
+  const check = report.checks.skillBodyLimit;
+  assert.equal(check.state, 'not-evaluated', `expected not-evaluated, got ${check.state}: ${check.detail}`);
+  assert.equal(check.evidence.limitBytes, null, 'a missing reading must not be filled from hosts.json');
+  assert.ok(typeof check.detail === 'string' && check.detail.trim().length > 0, 'a not-evaluated check must carry its reason');
+  assert.ok(report.notEvaluatedReasons.some((x) => /body-limit warning|could not be measured/i.test(x)), report.notEvaluatedReasons.join(' | '));
+  assert.equal(report.checks.packageSkills.state, 'not-evaluated', 'unknown truncation must not be judged compatible');
+  assert.notEqual(report.verdict, 'compatible');
+});
+
+
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
 // C. agy-mcp-path-probe — configuration resolution + handshake (AC2)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -684,6 +784,48 @@ test('E6 the installer --verify names a declared skill that the installed packag
   });
   assert.equal(r.status, 1, `a missing declared skill must fail (exit 1), got ${r.status}:\n${r.stdout}`);
   assert.ok(r.stdout.includes(missing), `the failure must name ${missing}:\n${r.stdout}`);
+});
+
+test('E6b the installer --verify names a references/ file a skill body points at but the install lacks', () => {
+  const home = tmp('agy-install-refs-');
+  const installed = path.join(home, '.gemini', 'config', 'plugins', 'quay');
+  fs.mkdirSync(path.join(installed, 'skills'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'plugin.json'), JSON.stringify({ name: 'quay', version: '0.0.0' }));
+  fs.writeFileSync(
+    path.join(installed, 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { quay: { command: 'node', args: [path.join(home, '.local', 'share', 'quay', 'quay.js'), 'mcp'] } } }),
+  );
+  const carrier = DECLARED_PORTABLE[0];
+  for (const name of DECLARED_PORTABLE) {
+    fs.mkdirSync(path.join(installed, 'skills', name), { recursive: true });
+    // The FIRST skill's body points at a reference; the file is deliberately NOT written.
+    const body = name === carrier
+      ? '\n**Read `references/absent-reference.md` when** you need the moved detail.\n'
+      : '\nbody\n';
+    fs.writeFileSync(path.join(installed, 'skills', name, 'SKILL.md'), `---\nname: ${name}\n---\n${body}`);
+  }
+  // A fake that reports the plugin as installed, so the ONLY failure in the negative arm is the
+  // dangling reference (otherwise "plugin list is empty" would mask what this test judges).
+  const fake = fakeAgy(tmp('agy-fake-'), { installSkills: true });
+  const runVerify = () =>
+    spawnSync('bash', [installerScript, '--verify', '--no-register', '--agy', fake.bin], {
+      encoding: 'utf8',
+      timeout: 120_000,
+      env: { ...process.env, HOME: home, AGY_BIN: fake.bin },
+    });
+
+  const red = runVerify();
+  assert.equal(red.status, 1, `a dangling references/ pointer must fail (exit 1), got ${red.status}:\n${red.stdout}`);
+  assert.match(red.stdout, /references\/absent-reference\.md/, `the failure must name the missing file:\n${red.stdout}`);
+  assert.match(red.stdout, new RegExp(carrier), 'the failure must name the skill whose body points at it');
+
+  // POSITIVE ARM: the same package with the file present passes the reference check, so the red
+  // above is the file's absence and not a check that is red for everything.
+  fs.mkdirSync(path.join(installed, 'skills', carrier, 'references'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'skills', carrier, 'references', 'absent-reference.md'), '# detail\n');
+  const green = runVerify();
+  assert.match(green.stdout, /references\/ file\(s\) named by the skill bodies resolve/, `expected a reference PASS:\n${green.stdout}`);
+  assert.doesNotMatch(green.stdout, /FAIL: installed: 'references\/absent-reference\.md'/, green.stdout);
 });
 
 test('E7 the self-check reports the declared skill count and the MCP connection after a real install', () => {
