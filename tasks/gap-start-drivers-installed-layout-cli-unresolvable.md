@@ -224,3 +224,11 @@ exit=0
 - plugin/test/host-parity-check.test.mjs
 - docs/references/external-consumer-cli-location.md
 - tasks/gap-start-drivers-installed-layout-cli-unresolvable.md
+
+## Blocker
+
+**2026-12-10T06:40:59.706Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (682/682 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
+- session_id：b579bf13-c789-4b45-bad1-fd1d1356fa4d
