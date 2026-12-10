@@ -274,15 +274,28 @@ judge_skill_references() {
 }
 
 # ── the installed state (shared by install mode and --verify) ───────────────────────────────────
-# THE PACKAGE MUST BE ABLE TO RUN ITS OWN CLI (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout).
+# THE PACKAGE MUST BE ABLE TO RUN ITS OWN CLI (tasks/gap-start-drivers-installed-layout-cli-unresolvable).
 # ⛔ This gate exists because it was green while /drivers was not: `--verify` returned PASS (12/12
 # skills, MCP registered) on a host where `start-drivers` resolved to `argv0: quay` + ENOENT — every
 # reading was about FILES, none about whether the documented command RUNS. The readout is
 # `start-drivers --print-cli` (read-only, no drivers started); a state of `resolved` whose `entry`
 # does not exist is a FAIL, which is precisely what the pre-fix gates could not say.
+#
+# APPLICABILITY IS DERIVED FROM THE PACKAGE, NOT ASSUMED: the command is judged only when the
+# package's OWN skill bodies name its entrypoint (`published_refs`, the same derivation the runtime
+# closure uses). A package that never points at `scripts/dist/start-drivers.js` makes no claim that
+# /drivers runs, so demanding that file here would fail it for a file its own skills never promise —
+# and "no claim" is a fact about the package (vacuously true), NOT an unreadable reading, so it is a
+# `note` and must not turn every such install into NOT-EVALUATED (硬规则 3b, same rule as the
+# reference-free case above).
+START_DRIVERS_REL="scripts/dist/start-drivers.js"
 judge_cli_startable() {
   local pkg="$1" label="$2"
   local entry="${pkg}/scripts/dist/start-drivers.js"
+  if ! published_refs "$pkg" | grep -qxF "$START_DRIVERS_REL"; then
+    note "${label}: the skill bodies name no ${START_DRIVERS_REL} — the CLI readout does not apply"
+    return
+  fi
   if [ ! -f "$entry" ]; then
     fail "${label}: no start-drivers bundle at ${entry} — /drivers cannot run at all"
     return
