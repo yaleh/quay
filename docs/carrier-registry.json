@@ -206,6 +206,15 @@
       "readers": "unaudited"
     },
     {
+      "name": "fail-init-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-compat-probe.ts"
+      ],
+      "note": "probe scratch log written by the fail-init shim under an isolated mkdtemp root (the path probe's fail-init arm writes the same name in its own root); not a .quay/ persistent carrier"
+    },
+    {
       "name": "fan-in-ff-escalations.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
@@ -349,6 +358,13 @@
       ]
     },
     {
+      "name": "local-shim-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": "unaudited",
+      "note": "probe scratch log written by the recording shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
       "name": "malformed.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
@@ -439,6 +455,13 @@
       "readers": "unaudited"
     },
     {
+      "name": "project-shim-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": "unaudited",
+      "note": "probe scratch log written by the recording shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
       "name": "promotion-control.json",
       "kind": "control-json",
       "owner": "plugin/scripts/promotion-driver.ts",
@@ -455,6 +478,33 @@
       "kind": "jsonl-log",
       "owner": "plugin/scripts/promotion-driver.ts",
       "readers": "unaudited"
+    },
+    {
+      "name": "proxy-fail-init.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-mcp-path-probe.ts"
+      ],
+      "note": "probe scratch log written by the embedded MCP proxy under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
+      "name": "proxy-quay.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-mcp-path-probe.ts"
+      ],
+      "note": "probe scratch log written by the embedded MCP proxy under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
+      "name": "proxy-tools-error.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-mcp-path-probe.ts"
+      ],
+      "note": "probe scratch log written by the embedded MCP proxy under an isolated mkdtemp root; not a .quay/ persistent carrier"
     },
     {
       "name": "pty-keys-audit.jsonl",
@@ -559,6 +609,15 @@
       "readers": "unaudited"
     },
     {
+      "name": "shim-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-compat-probe.ts"
+      ],
+      "note": "probe scratch log written by the recording shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
       "name": "stage-journal.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
@@ -629,6 +688,13 @@
       "kind": "jsonl-log",
       "owner": "unowned-yet",
       "readers": "unaudited"
+    },
+    {
+      "name": "tools-error-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": "unaudited",
+      "note": "probe scratch log written by the tools-error shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
     },
     {
       "name": "two-phase-state.json",
