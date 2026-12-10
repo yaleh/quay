@@ -173,11 +173,3 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 ## Rule compliance (delivery-critical / goal_ac)
 
 不带 `delivery-critical`，不写 `goal_ac`：当前没有覆盖该保证的活动 goal；若 owner 升级为 delivery-critical，先立案/指向活动 goal AC。
-
-## Blocker
-
-**2026-12-10T04:38:15.511Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: goal criterion(s) name a .ts path that no longer exists — locate the carrier by what it EXPORTS (or by the production surface), do not re-pin the old directory:
-- run_id：wk-prod-anchor
-- session_id：049c6be6-94ad-4c27-8d5a-d8bc20befd3c
