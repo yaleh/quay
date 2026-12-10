@@ -397,3 +397,130 @@ test('host-doctor: user-scope version skew is a READING in the dev workspace but
   const consumerReport = runDoctor({ home: consumer.home, workspace: consumer.ws, host: 'claude', pathEnv: consumer.bin })
   assert.equal(states(consumerReport, 'claude')['claude.versionSkewVsStableDist'], 'failed', 'in a consumer project the user-scope install IS the capability')
 })
+
+// ── agy's dev dogfood channel: a SWITCH over the user-level registry ─────────────────────────
+//
+// agy honors no project-scoped MCP config (measured 2026-12-04), so unlike Codex there is nothing
+// in-repo to pin: the dev workspace's spawn source can only be the USER-level registration, and
+// the channel is switched with `agy-mcp-sync.sh`. These arms fix the judgment the doctor owes:
+//   · which channel is live is a READING in the dev workspace (a consumer machine's stable-dist
+//     expectation must not be applied to it — that red would fire every dev round);
+//   · the one state that IS a red is two channels enabled at once (measured 2026-12-10: two
+//     plugins' same-named skills DUPLICATE into same-name slash commands instead of shadowing);
+//   · an unreadable registry is not-evaluated, never compatible and never incompatible.
+
+/** The dev workspace's vendored build (gitignored, so a fixture must create it explicitly). */
+const devDistPath = (ws) => path.join(ws, 'plugin', 'vendor', 'quay', 'dist', 'quay.js')
+
+function makeDevWorkspaceMachine(opts = {}) {
+  const m = makeMachine(opts)
+  writeJson(path.join(m.ws, 'plugin', 'hosts.json'), { fixture: 'dev workspace marker' })
+  return m
+}
+
+test('host-doctor: agy dev workspace — the RELEASE channel is a reading, not a consumer red', () => {
+  const m = makeDevWorkspaceMachine()
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+
+  const s = states(report, 'agy')
+  assert.equal(s['agy.devWorkspaceMcpSource'], 'passed', `the channel must be read in a dev workspace:\n${report.stdout}`)
+  assert.equal(s['agy.userMcp'], 'passed', 'the release channel satisfies the dev workspace (the switch is merely off)')
+  assert.equal(report.json.hosts[0].readings.agyChannel, 'release')
+  assert.equal(report.json.hosts[0].verdict, 'compatible', `a dev workspace on the release channel is not a red:\n${report.stdout}`)
+  assert.equal(report.status, 0)
+})
+
+test('host-doctor: agy dev workspace — the DEV channel (quay disabled + quay-dev at the vendored build) passes', () => {
+  const m = makeDevWorkspaceMachine()
+  const devDist = devDistPath(m.ws)
+  writeFile(devDist, '// vendored build\n')
+  writeJson(path.join(m.home, '.gemini', 'config', 'mcp_config.json'), {
+    mcpServers: {
+      quay: { command: 'node', args: [m.dist, 'mcp'], disabled: true },
+      'quay-dev': { command: 'node', args: [devDist, 'mcp'], disabled: false },
+    },
+  })
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+
+  const s = states(report, 'agy')
+  assert.equal(report.json.hosts[0].readings.agyChannel, 'dev')
+  assert.equal(s['agy.devWorkspaceMcpSource'], 'passed', `the dev channel is the dogfooded state:\n${report.stdout}`)
+  assert.equal(s['agy.userMcp'], 'passed', 'a consumer-project red must NOT be manufactured by the dev switch')
+  // The vendored build is not the stable dist, so the OTHER agy checks must still be read honestly
+  // (this arm exists to prove the dev channel is judged as itself, not waved through).
+  assert.equal(s['agy.versionVsStableDist'], 'passed')
+  assert.equal(report.status, 0, `the dev channel must be green:\n${report.stdout}`)
+})
+
+test('host-doctor: agy dev workspace — BOTH channels enabled is the hazard red (they duplicate, not shadow)', () => {
+  const m = makeDevWorkspaceMachine()
+  const devDist = devDistPath(m.ws)
+  writeFile(devDist, '// vendored build\n')
+  writeJson(path.join(m.home, '.gemini', 'config', 'mcp_config.json'), {
+    mcpServers: {
+      quay: { command: 'node', args: [m.dist, 'mcp'], disabled: false },
+      'quay-dev': { command: 'node', args: [devDist, 'mcp'], disabled: false },
+    },
+  })
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+
+  const s = states(report, 'agy')
+  assert.equal(report.json.hosts[0].readings.agyChannel, 'ambiguous')
+  assert.equal(s['agy.devWorkspaceMcpSource'], 'failed')
+  assert.equal(s['agy.userMcp'], 'failed')
+  assert.equal(report.status, 1, 'two enabled channels must reach the exit code')
+  const check = report.json.hosts[0].checks.find((c) => c.name === 'agy.devWorkspaceMcpSource')
+  assert.match(check.detail, /DUPLICATE/, 'the red must say WHY two channels are unsafe, not merely that there are two')
+})
+
+test('host-doctor: agy dev workspace — a dev channel whose vendored build is MISSING is red, naming the build', () => {
+  const m = makeDevWorkspaceMachine()
+  const devDist = devDistPath(m.ws)
+  writeJson(path.join(m.home, '.gemini', 'config', 'mcp_config.json'), {
+    mcpServers: {
+      quay: { command: 'node', args: [m.dist, 'mcp'], disabled: true },
+      'quay-dev': { command: 'node', args: [devDist, 'mcp'], disabled: false },
+    },
+  })
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+
+  assert.equal(report.json.hosts[0].readings.agyChannel, 'dev', 'the channel is still READ — the build being absent is the finding')
+  assert.equal(states(report, 'agy')['agy.devWorkspaceMcpSource'], 'failed')
+  const check = report.json.hosts[0].checks.find((c) => c.name === 'agy.devWorkspaceMcpSource')
+  assert.ok(check.detail.includes(devDist), `the red must name the missing build path:\n${check.detail}`)
+  assert.equal(report.status, 1)
+})
+
+test('host-doctor: agy dev workspace — an UNREADABLE registry is not-evaluated, never compatible/incompatible', () => {
+  const m = makeDevWorkspaceMachine()
+  writeFile(path.join(m.home, '.gemini', 'config', 'mcp_config.json'), '{ this is not json')
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+
+  const s = states(report, 'agy')
+  assert.equal(s['agy.devWorkspaceMcpSource'], 'not-evaluated')
+  assert.equal(s['agy.userMcp'], 'not-evaluated')
+  assert.equal(report.json.hosts[0].verdict, 'not-evaluated')
+  assert.equal(report.status, 3, `an untaken reading must exit 3, got ${report.status}`)
+})
+
+test('host-doctor: agy — the dev-channel reading exists ONLY in the dev workspace (consumer projects do not get it)', () => {
+  const consumer = makeMachine() // no plugin/hosts.json ⇒ not the dev workspace
+  const report = runDoctor({ home: consumer.home, workspace: consumer.ws, host: 'agy', pathEnv: consumer.bin })
+  assert.equal(states(report, 'agy')['agy.devWorkspaceMcpSource'], undefined, 'a consumer project has no dev channel to judge')
+
+  // …but a CONSUMER machine running two channels is still a red (the switch is a dev-workspace tool;
+  // a consumer that ended up with both rows would double-load skills in every session).
+  const doubled = makeMachine()
+  const devDist = path.join(doubled.root, 'dev-quay.js')
+  writeFile(devDist, '// dev\n')
+  writeJson(path.join(doubled.home, '.gemini', 'config', 'mcp_config.json'), {
+    mcpServers: {
+      quay: { command: 'node', args: [doubled.dist, 'mcp'], disabled: false },
+      'quay-dev': { command: 'node', args: [devDist, 'mcp'], disabled: false },
+    },
+  })
+  const red = runDoctor({ home: doubled.home, workspace: doubled.ws, host: 'agy', pathEnv: doubled.bin })
+  assert.equal(states(red, 'agy')['agy.userMcp'], 'failed', 'two channels on a consumer machine is a red')
+  assert.equal(states(red, 'agy')['agy.devWorkspaceMcpSource'], undefined)
+  assert.equal(red.status, 1)
+})
