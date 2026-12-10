@@ -489,6 +489,284 @@ test("fail-closed — an unevaluable A/B is not-evaluated and the suite stays re
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist
+//
+// 缺陷：`dispatch-worktree-setup.sh` 的头注释明写 **"No dist build"**（只复制 `.quay/config.yml` 与
+// 已存在的 `plugin/vendor/*/dist`），任务侧在 step 5.7 有 `ensurePrebuiltDist`，**基线侧没有对应调用**。
+// 于是基线 `scripts/test.sh` 以 `PREBUILT_DIST_MISSING` + `# tests 0` + exit 3 结束：一条失败签名行
+// 都没有、exit≠0 ⇒ 「exit 0 且无失败行 = 干净」那条臂不成立 ⇒ `not-evaluated` ⇒ 既存红永远无法被豁免
+// （2026-12-10 12:27–14:18 的每一份 `fan-in-suite-*~baseline-*.log` 都这样结束）。
+//
+// 本节夹具**不是桩日志**：基线 `scripts/test.sh` 是真脚本，源的是**真**
+// `plugin/scripts/prebuilt-dist-preflight.sh`（四 bundle + stale 判据），三个 build 命令也是真的
+// `node`/`bash` 子进程；`git worktree add` / merge / anti-drift / ac-gate / flip / ff 全真跑。
+// ⛔ 基线侧重跑用 `emit()` 桩替代就正好绕开了本缺陷（桩不看 dist）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const R2 = "plugin/test/r2.test.mjs";
+const MINE = "plugin/test/mine.test.mjs";
+/** 一条红点的日志体（两侧同一条红点的断言文本必须逐字相同才判「同一个红点」）。 */
+const redFor = (f) => redLog(f, `${f} is broken`);
+
+/** 夹具的 `scripts/test.sh`：**真消费** prebuilt-dist 契约（四 bundle 齐全才开跑），随后按本棵树
+ *  `fixture-red.txt` 点名的文件吐 `__PERFILE__ … passed=false` + AssertionError（与生产 runner 同形）。
+ *  ⇒ dist 缺席时它 exit 3 且**没有任何失败签名行**，正是本缺陷的逐字形态。 */
+const FIXTURE_TEST_SH = [
+  "#!/usr/bin/env bash",
+  "set -uo pipefail",
+  'TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"',
+  'source "${TREE}/plugin/scripts/prebuilt-dist-preflight.sh"',
+  'PREBUILT_DIST_ROOT="${TREE}" require_prebuilt_dist',
+  'red="${TREE}/fixture-red.txt"',
+  '[ -f "${red}" ] || exit 0',
+  'while IFS= read -r f; do',
+  '  [ -n "${f}" ] || continue',
+  '  printf \'__PERFILE__ duration_ms=1 %s passed=false end_ms=1\\n  AssertionError [ERR_ASSERTION]: %s is broken\\n\' "${f}" "${f}"',
+  'done < "${red}"',
+  "exit 1",
+  "",
+].join("\n");
+
+/** 夹具的三个 build 命令（与生产**同序同名**）：core dist、native dist、`sync-vendor --sync-dist`。
+ *  `mode:"fail"` ⇒ 只对 `$FIXTURE_FAIL_BUILD_FOR` 点名的那棵树退出 1（⛔ 不是「所有树都失败」：任务侧
+ *  step 5.7 会先构建任务树并先失败，那样根本走不到基线侧，AC1 的 fail-closed 臂就没被测到）。
+ *  每跑一次往 `$FIXTURE_BUILD_LOG` 追加一行「本棵树的绝对路径」——「同一 tree 不重复构建」因此是**直接量**
+ *  （数一数基线路径的行数），⛔ 不是从 `prebuiltSource` 这个自报标签反推。 */
+function writeBuildEntry(repo, mode) {
+  const trace = (treeExpr) => `const log = process.env.FIXTURE_BUILD_LOG; if (log) fs.appendFileSync(log, ${treeExpr} + "\\n");`;
+  const fail = mode === "fail"
+    ? 'if (process.env.FIXTURE_FAIL_BUILD_FOR === TREE) { console.error("fixture build failed"); process.exit(1); }\n'
+    : "";
+  write(repo, "packages/quay/scripts/build-dist.mjs", [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'const TREE = path.resolve(import.meta.dirname, "..", "..", "..");',
+    trace("TREE"),
+    fail + 'const out = path.join(TREE, "packages/quay/dist");',
+    'fs.mkdirSync(out, { recursive: true });',
+    'fs.writeFileSync(path.join(out, "quay.js"), "export const value = 1;\\n");',
+    "",
+  ].join("\n"));
+  write(repo, "packages/quay-native/scripts/build-dist.mjs", [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'const TREE = path.resolve(import.meta.dirname, "..", "..", "..");',
+    'const out = path.join(TREE, "packages/quay-native/dist");',
+    'fs.mkdirSync(out, { recursive: true });',
+    'fs.writeFileSync(path.join(out, "quay-native.js"), "export const value = 1;\\n");',
+    "",
+  ].join("\n"));
+  write(repo, "plugin/scripts/sync-vendor.sh", [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    'TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"',
+    'for p in quay quay-native; do',
+    '  mkdir -p "${TREE}/plugin/vendor/${p}/dist"',
+    '  echo "export const value = 1;" > "${TREE}/plugin/vendor/${p}/dist/${p}.js"',
+    "done",
+    "",
+  ].join("\n"));
+}
+
+/** 真仓库 + 真 `scripts/test.sh`（消费 prebuilt-dist 契约）+ 可选的真 build 入口。
+ *  `build:"absent"` ⇒ `ensurePrebuiltDist` 读成 `not-applicable`（**不改动前行为**：一棵被 provisioning
+ *  过、但从不构建的基线树）——本缺陷的对照组。 */
+function makePrebuildFixture(tag, task, { build }) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), `baselinered-dist-${tag}-`));
+  const repo = path.join(base, "repo");
+  const worktree = path.join(base, "wt");
+  fs.mkdirSync(path.join(repo, "plugin/scripts"), { recursive: true });
+  git(repo, ["init", "-q"]);
+  git(repo, ["config", "user.name", "baseline-red-test"]);
+  git(repo, ["config", "user.email", "baseline-red@example.com"]);
+  git(repo, ["branch", "-M", "develop"]);
+  // 真 preflight：夹具的 test.sh 源的就是它（四 bundle 的词表与 stale 判据都来自生产）。
+  fs.copyFileSync(
+    path.join(REPO, "plugin", "scripts", "prebuilt-dist-preflight.sh"),
+    path.join(repo, "plugin", "scripts", "prebuilt-dist-preflight.sh"),
+  );
+  write(repo, "scripts/test.sh", FIXTURE_TEST_SH);
+  fs.chmodSync(path.join(repo, "scripts/test.sh"), 0o755);
+  write(repo, "plugin/scripts/runner-static-gate.ts", "// hermetic registry stub — empty registry\n");
+  write(repo, "fixture-red.txt", `${R2}\n`);
+  write(repo, `tasks/${task}.md`, taskBody(task));
+  if (build !== "absent") writeBuildEntry(repo, build);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", "base"]);
+  git(repo, ["checkout", "-q", "-b", "author"]);
+  git(repo, ["worktree", "add", "-q", worktree, "-b", `task/${task}`, "develop"]);
+  return { base, repo, worktree, task, slotBase: path.join(base, "full-suite.lock"), capture: path.join(base, "suite.env") };
+}
+
+/** 任务分支上的真实代码提交（`CODE_FILE` 在任务体 Touches 里）。 */
+function commitTaskChange(fx) {
+  write(fx.worktree, CODE_FILE, "export const feature = 1;\n");
+  git(fx.worktree, ["add", "-A"]);
+  git(fx.worktree, ["commit", "-q", "-m", "implement feature"]);
+}
+
+/** 基线侧重跑 = **真脚本**（⛔ 不用 `emit()` 桩替代）——它跑在真 `git worktree add` 出来的基线树上。 */
+function distFanInOpts(fx, runId, { suiteLog, rerunLog }) {
+  return {
+    ...fanInOpts(fx, runId, { suiteLog, rerunLog }),
+    baselineWorktree: path.join(fx.base, "baseline"),
+    baselineRerunCommand: ["bash", path.join(fx.base, "baseline", "scripts", "test.sh")],
+  };
+}
+
+/** 共享 step trace 里本任务的 `baseline-red` 事件（AC3 的读数面）。 */
+function baselineRedEvents(fx) {
+  const f = path.join(fx.repo, ".quay", "fan-in-step-trace.jsonl");
+  if (!fs.existsSync(f)) return [];
+  return fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean)
+    .map((l) => JSON.parse(l)).filter((r) => r.step === "baseline-red" && r.task === fx.task);
+}
+
+/** `.quay/` 下最新的基线重跑日志（`fan-in-suite-<task>~<runId>~baseline-*.log`）。
+ *  ⚠️ 只能用在不落地的轮上：落地会 `pruneTaskSuiteLogs` 把同族的日志轮转掉（落地轮的读法是 verdict /
+ *  共享 step trace，⛔ 不是日志文件）。 */
+function newestBaselineLog(fx) {
+  const dir = path.join(fx.repo, ".quay");
+  const files = fs.readdirSync(dir).filter((f) => f.includes("~baseline-") && f.endsWith(".log")).sort();
+  assert.ok(files.length > 0, "a baseline rerun log must have been written");
+  return fs.readFileSync(path.join(dir, files[files.length - 1]), "utf8");
+}
+
+// ── AC1 对照组：一棵被 provisioning 过、但从不构建的基线树 ⇒ PREBUILT_DIST_MISSING ⇒ 未评估 ──────────
+test("AC1 (pre-fix control) — a provisioned-but-never-built baseline worktree dies on PREBUILT_DIST_MISSING: the A/B is not-evaluated and the pre-existing red can never be exempted", async (t) => {
+  const fx = makePrebuildFixture("nobuild", "gap-baselinered-dist-nobuild", { build: "absent" });
+  t.after(() => cleanup(fx));
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-nobuild", {
+    suiteLog: redFor(R2), rerunLog: redFor(R2),
+  }));
+  assert.equal(r.outcome, "red", `the pre-fix state must block the task (got ${r.outcome}/${r.step})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated");
+  assert.match(String(r.baselineEquivalence.verdict.reason), /baseline-side signatures unevaluable/);
+  // 逐字形态：基线重跑日志以 PREBUILT_DIST_MISSING 结束（没有失败签名行 ⇒ 判不出等价）。
+  assert.match(newestBaselineLog(fx), /PREBUILT_DIST_MISSING/);
+  assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "not-applicable");
+  assert.ok(!traceSteps(fx, "dist-nobuild").includes("baseline-red-exempt"));
+  console.log(`[AC1 pre-fix control] verdict=${r.baselineEquivalence.verdict.kind} prebuiltSource=${r.baselineEquivalence.prebuild?.prebuiltSource} reason=${r.baselineEquivalence.verdict.reason}`);
+});
+
+// ── AC1 正臂 / AC2 正臂：基线树拿到 dist ⇒ 真重跑 ⇒ 既存红判 exempt 并落地 ─────────────────────────
+test("AC1+AC2 (positive arm) — the baseline worktree IS prebuilt before the rerun (fresh-build, real build commands) and the pre-existing red reads exempt: baseline log carries the preflight provenance line and NO PREBUILT_DIST_MISSING", async (t) => {
+  const fx = makePrebuildFixture("built", "gap-baselinered-dist-built", { build: "ok" });
+  const buildLog = path.join(fx.base, "builds.txt");
+  const prevEnv = process.env.FIXTURE_BUILD_LOG;
+  process.env.FIXTURE_BUILD_LOG = buildLog;
+  t.after(() => { if (prevEnv === undefined) delete process.env.FIXTURE_BUILD_LOG; else process.env.FIXTURE_BUILD_LOG = prevEnv; cleanup(fx); });
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-built", {
+    suiteLog: redFor(R2), rerunLog: redFor(R2),
+  }));
+  assert.equal(r.outcome, "landed", `the pre-existing red must be exempted (step=${r.step} reason=${r.reason})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "exempt");
+  // ⚠️ 落地会轮转掉套件日志族（`pruneTaskSuiteLogs`）⇒ 这一臂的读法只能是 verdict / 共享 step trace /
+  // build 计数。`exempt` 本身要求基线侧解析出**签名**，而签名行只可能出现在 `require_prebuilt_dist`
+  // 通过之后 ⇒ `PREBUILT_DIST_MISSING` 在这一轮结构上不可能与 `exempt` 共存（日志正文由下面那条不落地的
+  // 负控臂直接给出）。
+  // AC3 读数：真构建的墙钟 + 出处；不是从缓存复用。
+  assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "fresh-build");
+  assert.equal(typeof r.baselineEquivalence.prebuild?.buildDistMs, "number");
+  assert.equal(r.baselineEquivalence.prebuild?.treeKeyedReuse, false);
+  const ev = baselineRedEvents(fx).filter((e) => e.task === fx.task);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].prebuiltSource, "fresh-build");
+  assert.equal(typeof ev[0].build_dist_ms, "number");
+  assert.equal(ev[0].treeKeyedReuse, false);
+  // 基线树真的被构建过一次（build 脚本的自报行 = 基线路径）。
+  assert.equal(fs.readFileSync(buildLog, "utf8").split("\n").filter((l) => l === path.join(fx.base, "baseline")).length, 1);
+  console.log(`[AC1/AC2 positive] verdict=${r.baselineEquivalence.verdict.kind} build_dist_ms=${r.baselineEquivalence.prebuild.buildDistMs} prebuiltSource=${r.baselineEquivalence.prebuild.prebuiltSource}`);
+});
+
+// ── AC1 fail-closed：构建失败 ⇒ 仍 not-evaluated，且 reason **点名构建失败**（⛔ 不退化成 exempt/干净）──
+test("AC1 (fail-closed) — a FAILED baseline build stays not-evaluated with reasonKind baseline-prebuild-failed and a reason naming the build; it never degrades into exempt/clean", async (t) => {
+  const fx = makePrebuildFixture("buildfail", "gap-baselinered-dist-buildfail", { build: "fail" });
+  const baselineDir = path.join(fx.base, "baseline");
+  const prevFailFor = process.env.FIXTURE_FAIL_BUILD_FOR;
+  process.env.FIXTURE_FAIL_BUILD_FOR = baselineDir; // 只让**基线树**的构建失败（任务树照常构建）
+  t.after(() => {
+    if (prevFailFor === undefined) delete process.env.FIXTURE_FAIL_BUILD_FOR; else process.env.FIXTURE_FAIL_BUILD_FOR = prevFailFor;
+    cleanup(fx);
+  });
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-buildfail", {
+    suiteLog: redFor(R2), rerunLog: redFor(R2),
+  }));
+  assert.equal(r.outcome, "red");
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated", "a failed build is 'could not check', never an exemption");
+  const reason = String(r.baselineEquivalence.verdict.reason);
+  assert.match(reason, /baseline prebuild failed/);
+  assert.match(reason, /build-dist\.mjs/, "the reason must name the build command that failed");
+  const obs = r.baselineEquivalence.developRedObservation;
+  assert.equal(obs.state, "not-evaluated");
+  assert.equal(obs.reasonKind, "baseline-prebuild-failed");
+  assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "build-failed");
+  assert.equal(typeof r.baselineEquivalence.prebuild?.buildDistMs, "number", "the failed build still reports the wall clock it burned");
+  assert.ok(!traceSteps(fx, "dist-buildfail").includes("baseline-red-exempt"));
+  // 基线重跑**根本没跑**（构建先失败）⇒ 这一轮没有基线重跑日志（⛔ 不是「跑了但读不懂」）。
+  const baselineLogs = fs.readdirSync(path.join(fx.repo, ".quay")).filter((f) => f.includes("~baseline-") && f.endsWith(".log"));
+  assert.deepEqual(baselineLogs, [], "the rerun must not even start when the build failed");
+  console.log(`[AC1 fail-closed] verdict=${r.baselineEquivalence.verdict.kind} reasonKind=${obs.reasonKind} reason=${reason}`);
+});
+
+// ── AC2 负臂（真基线树 + 真 dist）：任务自己引入的红仍不豁免 ─────────────────────────────────────────
+test("AC2 (negative control, real baseline) — with a built baseline worktree, a red the task introduced is STILL hard-red (task-introduced-red)", async (t) => {
+  const fx = makePrebuildFixture("negdist", "gap-baselinered-dist-neg", { build: "ok" });
+  t.after(() => cleanup(fx));
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-neg", {
+    // 合并树上是既存红 R2 **和**任务自己引入的 mine；基线树上只有 R2。
+    suiteLog: redFor(R2) + redFor(MINE), rerunLog: redFor(R2) + redFor(MINE),
+  }));
+  assert.equal(r.outcome, "red", `a task-introduced red must stay red (got ${r.outcome}/${r.step})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "hard-red");
+  assert.equal(r.baselineEquivalence.verdict.reason, "task-introduced-red");
+  // 基线这一次**真的跑成了**（非 PREBUILT_DIST_MISSING）：判词来自真签名比较，不是「读不懂」的兜底。
+  const log = newestBaselineLog(fx);
+  assert.doesNotMatch(log, /PREBUILT_DIST_MISSING/);
+  // 基线日志的 provenance 行说出**基线自己**的 source（⛔ 不是沿用任务树那个）。
+  assert.match(log, /prebuilt-dist source=fresh-build fresh/);
+  assert.match(log, /plugin\/test\/r2\.test\.mjs/);
+  assert.ok(!log.includes(MINE), "the baseline tree must NOT produce the task-introduced red");
+  assert.ok(!traceSteps(fx, "dist-neg").includes("baseline-red-exempt"));
+  console.log(`[AC2 negative] verdict=${r.baselineEquivalence.verdict.kind}/${r.baselineEquivalence.verdict.reason} prebuiltSource=${r.baselineEquivalence.prebuild?.prebuiltSource}`);
+});
+
+// ── AC3：同一 tree 不重复构建（第二轮的基线预构建命中 tree 缓存）────────────────────────────────────
+test("AC3 — the SAME develop tree is not rebuilt: a second A/B on an unchanged baseline reads prebuiltSource=tree-cache with build_dist_ms=null, and the build log shows the baseline was built exactly once", async (t) => {
+  const fx = makePrebuildFixture("reuse", "gap-baselinered-dist-reuse", { build: "ok" });
+  const buildLog = path.join(fx.base, "builds.txt");
+  const prevEnv = process.env.FIXTURE_BUILD_LOG;
+  process.env.FIXTURE_BUILD_LOG = buildLog;
+  t.after(() => { if (prevEnv === undefined) delete process.env.FIXTURE_BUILD_LOG; else process.env.FIXTURE_BUILD_LOG = prevEnv; cleanup(fx); });
+  commitTaskChange(fx);
+  const suiteLog = redFor(R2) + redFor(MINE);
+  const rerunLog = redFor(R2) + redFor(MINE);
+  // 两轮都判 hard-red ⇒ develop **不动** ⇒ 第二轮的基线树是同一棵 tree。
+  const r1 = await runMechanicalFanIn(distFanInOpts(fx, "dist-reuse-1", { suiteLog, rerunLog }));
+  const r2 = await runMechanicalFanIn(distFanInOpts(fx, "dist-reuse-2", { suiteLog, rerunLog }));
+  assert.equal(r1.baselineEquivalence?.prebuild?.prebuiltSource, "fresh-build");
+  assert.equal(typeof r1.baselineEquivalence.prebuild.buildDistMs, "number");
+  assert.equal(r2.baselineEquivalence?.prebuild?.prebuiltSource, "tree-cache", "the second A/B must reuse the tree-keyed prebuild");
+  assert.equal(r2.baselineEquivalence.prebuild.buildDistMs, null, "no build ran ⇒ 0 would be a lie (缺值 = 未查)");
+  assert.equal(r2.baselineEquivalence.prebuild.treeKeyedReuse, true);
+  // 直接量：build 脚本自报的行里，基线路径只出现一次（⛔ 不靠 prebuiltSource 这个自报标签反推）。
+  const baselineRuns = fs.readFileSync(buildLog, "utf8").split("\n")
+    .filter((l) => l === path.join(fx.base, "baseline")).length;
+  assert.equal(baselineRuns, 1, "one tree ⇒ one build (the second round restored the prebuild instead)");
+  const ev = baselineRedEvents(fx).filter((e) => e.task === fx.task);
+  assert.equal(ev.length, 2);
+  assert.deepEqual(ev.map((e) => e.prebuiltSource), ["fresh-build", "tree-cache"]);
+  assert.equal(ev[1].build_dist_ms, null);
+  assert.equal(ev[1].treeKeyedReuse, true);
+  console.log(`[AC3] round1=${ev[0].prebuiltSource}/${ev[0].build_dist_ms}ms round2=${ev[1].prebuiltSource}/${ev[1].build_dist_ms} baselineBuilds=${baselineRuns}`);
+});
+
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
 // gap-fan-in-baseline-comparison-blind-to-spec-reporter-misparks-develop-wide-red
 //
 // 缺陷：真实 suite 日志是 node **spec reporter**（`✖ <test name> (<ms>)` + `test at <file>:<line>:<col>`），

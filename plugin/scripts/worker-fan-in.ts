@@ -591,6 +591,20 @@ export interface MechanicalFanInResult {
   baselineEquivalence?: BaselineEquivalenceReading | null;
 }
 
+/** 基线树的预构建读数（`gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist` AC3）。
+ *  基线树也是 `scripts/test.sh` 的一条消费面：它同样只消费预构建 dist（`PREBUILT_DIST_MISSING` ⇒
+ *  exit 3），所以「这一轮基线树拿到 dist 了吗、代价多少」必须是一条**读数**，不是隐含行为。
+ *  ⛔ 两字段含义不同、⛔ 不合并：`prebuiltSource` 说【怎么拿到的】，`buildDistMs` 说【真构建的墙钟】。 */
+export interface BaselinePrebuildReading {
+  /** 真 build 的实测墙钟毫秒；`null` = 本次**没构建**（tree 缓存复用 / 该项目不适用），⛔ 不是 0。 */
+  buildDistMs: number | null;
+  /** 与任务侧 / `scripts/test.sh` preflight **同一套**词表（⛔ 不另造一个名字）。 */
+  prebuiltSource: PrebuiltDistSource;
+  /** 按 `HEAD^{tree}` 命中已有预构建（同一 tree 不重复构建）——`prebuiltSource === "tree-cache"` 的
+   *  布尔投影，给「同一 tree 不重复构建」这条 AC 一个可直接 grep 的读法。 */
+  treeKeyedReuse: boolean;
+}
+
 /** 既存红 A/B 的读数（落进 `mechanical_fan_in.baselineEquivalence`）。 */
 export interface BaselineEquivalenceReading {
   /** 等价判定（三态）。 */
@@ -609,6 +623,9 @@ export interface BaselineEquivalenceReading {
    *    · `null` —— 这一轮**根本没进 A/B**（不适用）。⛔ 与 `not-evaluated` 不同形。
    *  ⚠️ 旧实现把后两者都压成 `null` ⇒ 载体这一轮不动 ⇒ 旧的 `reds: []` 继续说「develop 干净」。 */
   developRedObservation?: DevelopRedReading | null;
+  /** 基线树的预构建读数（AC3）。`null` = 这一轮**没走到**预构建（没起基线树 / 在预构建之前就返回），
+   *  ⛔ 与「构建过」不同形（硬规则 3b）。 */
+  prebuild?: BaselinePrebuildReading | null;
 }
 
 /** runAsync 的结果收窄为「成/败 + 输出」，机械 fan-in 各步骤的共用判定（⛔ 不各写一遍 status!==0）。 */
@@ -1862,6 +1879,7 @@ export type DevelopRedReasonKind =
   | "watchdog-killed"
   | "spawn-failed"
   | "baseline-worktree-add-failed"
+  | "baseline-prebuild-failed"
   | "no-baseline-rerun-command"
   | "task-side-signatures-unevaluable"
   | "baseline-side-signatures-unevaluable"
@@ -1962,6 +1980,7 @@ export type DevelopRedSetRead =
 /** 成因 token 的闭集（读侧校验用）。⛔ 不在这里就「猜一个」：不认识 ⇒ 读不懂（硬规则 3b）。 */
 const DEVELOP_RED_REASON_KINDS: ReadonlySet<string> = new Set<DevelopRedReasonKind>([
   "oom-killed", "incomplete", "watchdog-killed", "spawn-failed", "baseline-worktree-add-failed",
+  "baseline-prebuild-failed",
   "no-baseline-rerun-command", "task-side-signatures-unevaluable", "baseline-side-signatures-unevaluable",
   "missing-develop-sha", "baseline-ab-error", "legacy-carrier-no-state",
 ]);
@@ -3486,10 +3505,28 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     failed: FailedTestFilesReading,
   ): Promise<BaselineEquivalenceReading> => {
     const t0 = Date.now();
+    // `scripts/test.sh` 的 preflight 把 `QUAY_PREBUILT_DIST_SOURCE` 原样打印成 provenance（唯一消费者是
+    // `prebuilt-dist-preflight.sh:120` 的那行 echo）。step 5.7 曾为**任务树**设过它；基线树是另一棵树，
+    // 沿用会让基线日志写出一条指向任务树的出处（归因错位）。⇒ 基线重跑期间临时改成基线自己的 source，
+    // `finally` 里还原（⛔ 不留给 fan-in 后续步骤一个别棵树的出处）。
+    const prevPrebuiltSourceEnv = process.env.QUAY_PREBUILT_DIST_SOURCE;
+    // 基线树的预构建读数（AC3）。`null` = 还没走到那一步 / 这一轮没起基线树——⛔ 与「构建过」不同形。
+    // WHY 它必须在 `traceVerdict` 之外先声明：三条 verdict 路径（exempt / hard-red / not-evaluated）
+    // **每一条**都要带上这两读数，否则「构建代价可见」只在成功臂成立，而失败臂恰好是最需要读代价的那条。
+    let prebuildReading: BaselinePrebuildReading | null = null;
+    /** `baseline-red` trace 上恒带的三读数：`build_dist_ms` / `prebuiltSource`（AC3）+ 布尔投影
+     *  `treeKeyedReuse`（「同一 tree 不重复构建」的可 grep 读法）。没走到预构建 ⇒ 三个都是 `null`
+     *  （⛔ 不是 0 / false——缺值 = 未查，硬规则 6）。 */
+    const prebuildTrace = (): Record<string, unknown> => ({
+      build_dist_ms: prebuildReading === null ? null : prebuildReading.buildDistMs,
+      prebuiltSource: prebuildReading === null ? null : prebuildReading.prebuiltSource,
+      treeKeyedReuse: prebuildReading === null ? null : prebuildReading.treeKeyedReuse,
+    });
     const traceVerdict = (verdict: BaselineEquivalenceVerdict, extra: Record<string, unknown> = {}): void => {
       traceSuiteEvent("baseline-red", {
         exit: 0, wall_ms: Date.now() - t0, ok: verdict.kind === "exempt",
         verdict: verdict.kind,
+        ...prebuildTrace(),
         ...(verdict.kind === "hard-red" ? { hardReason: verdict.reason, added: verdict.added.length, changed: verdict.changed.length } : {}),
         ...(verdict.kind === "not-evaluated" ? { reason: verdict.reason } : {}),
         ...extra,
@@ -3506,6 +3543,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         developRedObservation: {
           state: "not-evaluated", task, evaluatedAt: new Date().toISOString(), reasonKind, reason,
         },
+        prebuild: prebuildReading,
       };
     };
     if (!failed.evaluated) {
@@ -3542,6 +3580,40 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           }
         }
       }
+      // ── 基线树的预构建 dist（gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist）─────────────────
+      // 病：`dispatch-worktree-setup.sh` 头注释明写 **"No dist build"**（它只复制 `.quay/config.yml` 与
+      // 已存在的 `plugin/vendor/*/dist`），而任务侧在 step 5.7 有 `ensurePrebuiltDist` —— **基线侧没有
+      // 对应调用**。于是基线 `scripts/test.sh` 以 `PREBUILT_DIST_MISSING` + `# tests 0` + exit 3 结束：
+      // 一条失败签名行都没有，且 exit≠0 ⇒ 下面那条「exit 0 且无失败行 = 干净」不成立 ⇒
+      // `notEvaluated("baseline-side-signatures-unevaluable")`。**既存红因此永远无法被豁免**：
+      // 2026-12-10 12:27–14:18 的每一份 `fan-in-suite-*~baseline-*.log` 都这样结束（四个无关任务各被
+      // 挡一轮），`.quay/develop-red-set.json` 停在 `state:"not-evaluated"`。
+      // 修法：与任务侧**同一入口** `ensurePrebuiltDist`（同一套 build 命令 + 按 `HEAD^{tree}` 键控的
+      // 预构建复用）⇒ 基线树也有一份真 dist，且同一 tree 不重复构建。
+      // ⛔ 构建失败 = **fail-closed**：基线读不出来 ⇒ `not-evaluated` 且 reason 点名构建失败，
+      //    ⛔ 绝不退化成 `exempt` / 「基线干净」（硬规则 3b：读不懂的输入不得返回与「合格」同形的值）。
+      // ⛔ 放在重跑之前、provisioning 之后：build 需要 provisioning 建的 `node_modules`。
+      const prebuiltT0 = Date.now();
+      const prebuilt = await ensurePrebuiltDist({ worktree: baseDir, root });
+      const prebuiltWallMs = Date.now() - prebuiltT0;
+      prebuildReading = {
+        buildDistMs: prebuilt.buildDistMs,
+        prebuiltSource: prebuilt.source,
+        treeKeyedReuse: prebuilt.source === "tree-cache",
+      };
+      trace({
+        step: "baseline-prebuild", exit: prebuilt.ok ? 0 : 1, wall_ms: prebuiltWallMs, ok: prebuilt.ok,
+        ...prebuildTrace(),
+        ...(prebuilt.reason === null ? {} : { reason: prebuilt.reason }),
+      });
+      if (!prebuilt.ok) {
+        return notEvaluated(
+          "baseline-prebuild-failed",
+          `baseline prebuild failed: ${prebuilt.reason ?? `build exit ${prebuilt.last?.status ?? "unknown"}`}`,
+        );
+      }
+      // 基线重跑期间的出处 = 基线树自己的（见本节顶部 prevPrebuiltSourceEnv 的注释）。
+      if (prebuilt.source !== "not-applicable") process.env.QUAY_PREBUILT_DIST_SOURCE = prebuilt.source;
       // 基线重跑的目标文件 = 本轮 task 侧失败文件 ∪ 载体里**已记录的 develop 红文件**。
       // WHY 并上后者（`gap-develop-red-set-writer` AC3 的**可达性**）：A/B 原本只重跑「task 树失败的
       // 文件」⇒「某个 develop 红被修好了」永远不在重跑清单里 ⇒ 载体只能增不能减，「红消失」这条机械
@@ -3654,13 +3726,17 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         reds: developRedObservation.points.length,
         evaluatedFiles: developRedObservation.evaluatedFiles.length,
       });
-      return { verdict, baselineWorktree: baseDir, log: baselineLog, developRedObservation };
+      return { verdict, baselineWorktree: baseDir, log: baselineLog, developRedObservation, prebuild: prebuildReading };
     } catch (e) {
       return notEvaluated("baseline-ab-error", `baseline A/B error: ${(e as Error)?.message ?? String(e)}`);
     } finally {
       // 基线树是临时的：无论成败都清掉（best-effort）。
       try { fs.rmSync(baseDir, { recursive: true, force: true }); } catch { /* best-effort */ }
       await mechSh(["git", "-C", worktree, "worktree", "prune"], 60_000).catch(() => undefined);
+      // 还原 fan-in 层面的出处（step 5.7 为任务树设的那一个）——基线树已经清掉了，它的 source 不能留在
+      // 进程环境里给后续步骤冒名。
+      if (prevPrebuiltSourceEnv === undefined) delete process.env.QUAY_PREBUILT_DIST_SOURCE;
+      else process.env.QUAY_PREBUILT_DIST_SOURCE = prevPrebuiltSourceEnv;
     }
   };
 
