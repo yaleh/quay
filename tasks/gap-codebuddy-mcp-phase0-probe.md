@@ -35,6 +35,7 @@ goal_ac: AC-954
 - `tasks/gap-codebuddy-mcp-phase0-probe.md`
 - `plugin/scripts/codebuddy-compat-probe.ts` (new)
 - `plugin/scripts/codebuddy-mcp-path-probe.ts` (new)
+- `plugin/scripts/codebuddy-probe-lib.ts` (new — the two probes' shared measuring primitives: isolated spawn, invocation log, user-config fingerprint, `mcp list` parsing, embedded recording/proxy shims)
 - `plugin/test/codebuddy-stage1-adapter.test.mjs` (new)
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/shipped-set-baseline.json`
