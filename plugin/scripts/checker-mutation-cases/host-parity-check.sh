@@ -35,7 +35,7 @@ CHECKER="${checker_dir}/host-parity-check.ts"
 
 # ── the fixture: a repo that ships every surface plugin/hosts.json declares ──────────────────────
 rm -rf "${workdir:?}"/* 2>/dev/null
-mkdir -p "${workdir}/plugin/skills" "${workdir}/plugin/agy/skills" "${workdir}/.codex-plugin" \
+mkdir -p "${workdir}/plugin/skills" "${workdir}/plugin/agy/skills" "${workdir}/plugin/codebuddy" "${workdir}/.codex-plugin" \
          "${workdir}/plugin/.claude-plugin" "${workdir}/packages/quay/src" \
          "${workdir}/packages/quay-native/src" "${workdir}/plugin/scripts"
 
@@ -66,7 +66,8 @@ write_fixture() {
   "hosts": {
     "claude": { "skills": { "set": "all", "delivery": "plugin" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
     "codex": { "skills": { "set": "portable", "delivery": "package", "packageRoot": "skills" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
-    "agy": { "skillBodyLimitBytes": 24000, "skills": { "set": "portable", "delivery": "package" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } }
+    "agy": { "skillBodyLimitBytes": 24000, "skills": { "set": "portable", "delivery": "package" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
+    "codebuddy": { "role": "interactive", "skills": { "set": "none", "delivery": "none" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } }
   }
 }
 EOF
@@ -77,10 +78,11 @@ EOF
   printf '{"name":"quay","version":"0.0.0","skills":"./skills/"}\n' > "${workdir}/.codex-plugin/plugin.json"
   printf '{"mcpServers":{}}\n' > "${workdir}/.codex-plugin/.mcp.json"
   printf '{"name":"quay"}\n' > "${workdir}/plugin/agy/plugin.json"
+  printf '{"mcpServers":{"quay":{"type":"stdio","command":"node","args":["~/.local/share/quay/quay.js","mcp"]}}}\n' > "${workdir}/plugin/codebuddy/mcp_config.json"
   printf '{"mcpServers":{}}\n' > "${workdir}/plugin/agy/mcp_config.json"
   printf 'export const core = 1\n' > "${workdir}/packages/quay/src/index.ts"
   printf 'export const native = 1\n' > "${workdir}/packages/quay-native/src/index.ts"
-  printf '# AGENTS\n\nCodex and agy both drive quay.\n' > "${workdir}/AGENTS.md"
+  printf '# AGENTS\n\nCodex, agy and CodeBuddy both drive quay.\n' > "${workdir}/AGENTS.md"
   printf '# CLAUDE\n' > "${workdir}/CLAUDE.md"
   # Supported-hosts pointers (gap-host-docs-supported-hosts-pointer): three carriers + one
   # readable guide. Without them the pointer arm is NOT-EVALUATED and the baseline cannot be green.
