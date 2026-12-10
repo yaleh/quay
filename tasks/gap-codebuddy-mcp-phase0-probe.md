@@ -50,4 +50,12 @@ goal_ac: AC-954
 - `plugin/test/codebuddy-stage1-adapter.test.mjs` (new)
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/shipped-set-baseline.json`
+- `docs/carrier-registry.json` (carrier declarations for the probes' isolated-scratch log names — required by carrier-registry-completeness.test.mjs)
 - `docs/evidence/codebuddy-phase0-measurement.json` (new)
+
+## Blocker
+
+**2026-12-10T04:38:08.433Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 未登记的载体 / unregistered carriers (code has a carrier name that docs/carrier-registry.json does not declare — add an entry):
+- run_id：wk-prod-anchor
