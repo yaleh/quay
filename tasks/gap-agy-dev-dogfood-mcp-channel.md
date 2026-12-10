@@ -1,7 +1,7 @@
 ---
 id: gap-agy-dev-dogfood-mcp-channel
 title: agy 开发态 dogfood：先测多 server/plugin 优先级，再决定 dev 通道（读不懂即 not-evaluated）
-status: ready
+status: done
 labels:
   - gap
 parent: null
