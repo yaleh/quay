@@ -315,6 +315,34 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
     missingVerify.length === 0 ? `${verifyCommands.length}/${verifyCommands.length} verify entry points exist` : `missing verify entry points: ${missingVerify.join('; ')}`)
 }
 
+// ── 9. docs: the supported-hosts POINTER (a pointer, never a second declaration) ─────────────────
+// (task gap-host-docs-supported-hosts-pointer.) The declaration is plugin/hosts.json and the
+// install commands' single source is the init skill's printInstallSteps() renderer plus each
+// host's own selfcheck; the human-facing docs must POINT at the onboarding guide without copying
+// either. ⛔ Three-valued by construction (hard rule 3b): a carrier and/or the guide being
+// unreadable is `not-evaluated` naming the file. A boolean here would make "the guide was deleted
+// or renamed" indistinguishable from "the pointer is present" — the exact failure this file's
+// three-state vocabulary exists to prevent.
+{
+  const GUIDE = 'docs/references/host-onboarding-new-coding-agent.md'
+  const CARRIERS = ['README.md', 'plugin/README.md', 'plugin/skills/init/references/host-install.md']
+  const texts = CARRIERS.map((p) => [p, readText(path.join(ROOT, p))] as const)
+  const guideText = readText(path.join(ROOT, GUIDE))
+  const unreadable = [...(guideText === null ? [GUIDE] : []), ...texts.filter(([, t]) => t === null).map(([p]) => p)]
+  if (unreadable.length > 0) {
+    push('docs.supportedHostPointers', 'not-evaluated',
+      `cannot read ${unreadable.length}/${CARRIERS.length + 1} doc(s): ${unreadable.join(', ')} — a pointer cannot be judged against a target that is not readable`)
+  } else {
+    // The predicate is the guide's repo-relative PATH, not a keyword: each carrier must actually
+    // name the file (a bare "see the docs" sentence is not a pointer).
+    const missing = texts.filter(([, t]) => !(t as string).includes(GUIDE)).map(([p]) => p)
+    push('docs.supportedHostPointers', missing.length === 0 ? 'passed' : 'failed',
+      missing.length === 0
+        ? `${CARRIERS.length}/${CARRIERS.length} docs point at ${GUIDE}, which is readable`
+        : `${missing.length}/${CARRIERS.length} docs carry no pointer to ${GUIDE}: ${missing.join(', ')}`)
+  }
+}
+
 // ── emit ────────────────────────────────────────────────────────────────────────────────────────
 function emitAndExit(): never {
   const failed = checks.some((c) => c.state === 'failed')

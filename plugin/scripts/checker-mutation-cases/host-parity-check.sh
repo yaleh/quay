@@ -12,13 +12,17 @@
 #
 # Arms:
 #   baseline GREEN                              ⇒ exit 0
-#   INJECT: plugin/agy/skills/<name> removed     ⇒ exit 1, `agy.skillsDelivered` RED, count 1/2
+#   INJECT: plugin/agy/skills/<name> removed     ⇒ exit 1, `agy.skillsDelivered` RED, count 2/3
 #   RESTORE                                      ⇒ exit 0
 #   INJECT: a canonical SKILL.md grown > 24000 B ⇒ exit 1, `agy.skillBodyLimit` RED with its size
 #   RESTORE                                      ⇒ exit 0
 #   INJECT: hosts.json corrupted                 ⇒ exit 3, `hostsJson.readable` NOT-EVALUATED
 #   RESTORE                                      ⇒ exit 0
 #   INJECT: a referenced runtime .ts removed     ⇒ exit 1, `codex.runtimeClosure` RED, names it
+#   RESTORE                                      ⇒ exit 0
+#   INJECT: a carrier doc loses its pointer      ⇒ exit 1, `docs.supportedHostPointers` RED, names it
+#   RESTORE                                      ⇒ exit 0
+#   INJECT: the onboarding guide removed         ⇒ exit 3, `docs.supportedHostPointers` NOT-EVALUATED
 #   RESTORE                                      ⇒ exit 0
 #
 # Exit: 0 = every arm behaved · 3 = stayed-green · 4 = always-red · 2 = red for the WRONG reason /
@@ -52,7 +56,7 @@ EOF
 write_fixture() {
   cat > "${workdir}/plugin/hosts.json" <<'EOF'
 {
-  "portableSkills": [{ "name": "alpha" }, { "name": "beta", "packageName": "quay-beta" }],
+  "portableSkills": [{ "name": "alpha" }, { "name": "beta", "packageName": "quay-beta" }, { "name": "init" }],
   "hostOnlySkills": { "gamma": "Claude Code only — host-tool dependent, not part of the parity claim." },
   "skillRuntimeClosure": {
     "publishedCode": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/dist/[A-Za-z0-9_.-]+[.](js|mjs|cjs)",
@@ -66,8 +70,8 @@ write_fixture() {
   }
 }
 EOF
-  for _s in alpha beta gamma; do skill_body "$_s" > "${workdir}/plugin/skills/${_s}/SKILL.md"; done
-  for _s in alpha beta; do mkdir -p "${workdir}/plugin/agy/skills/${_s}"; skill_body "$_s" > "${workdir}/plugin/agy/skills/${_s}/SKILL.md"; done
+  for _s in alpha beta init gamma; do skill_body "$_s" > "${workdir}/plugin/skills/${_s}/SKILL.md"; done
+  for _s in alpha beta init; do mkdir -p "${workdir}/plugin/agy/skills/${_s}"; skill_body "$_s" > "${workdir}/plugin/agy/skills/${_s}/SKILL.md"; done
   printf '{"name":"quay","version":"0.0.0"}\n' > "${workdir}/plugin/.claude-plugin/plugin.json"
   printf '{"mcpServers":{}}\n' > "${workdir}/plugin/.mcp.json"
   printf '{"name":"quay","version":"0.0.0","skills":"./skills/"}\n' > "${workdir}/.codex-plugin/plugin.json"
@@ -78,10 +82,17 @@ EOF
   printf 'export const native = 1\n' > "${workdir}/packages/quay-native/src/index.ts"
   printf '# AGENTS\n\nCodex and agy both drive quay.\n' > "${workdir}/AGENTS.md"
   printf '# CLAUDE\n' > "${workdir}/CLAUDE.md"
+  # Supported-hosts pointers (gap-host-docs-supported-hosts-pointer): three carriers + one
+  # readable guide. Without them the pointer arm is NOT-EVALUATED and the baseline cannot be green.
+  mkdir -p "${workdir}/docs/references" "${workdir}/plugin/skills/init/references"
+  printf '# Host onboarding\n\nfixture guide\n' > "${workdir}/docs/references/host-onboarding-new-coding-agent.md"
+  for _doc in README.md plugin/README.md plugin/skills/init/references/host-install.md; do
+    printf '# %s\n\nSee docs/references/host-onboarding-new-coding-agent.md.\n' "${_doc}" > "${workdir}/${_doc}"
+  done
   printf '#!/usr/bin/env bash\nexit 0\n' > "${workdir}/plugin/scripts/verify-stub.ts"
   printf '#!/usr/bin/env bash\nexit 0\n' > "${workdir}/plugin/scripts/runtime-helper.ts"
 }
-for _s in alpha beta gamma; do mkdir -p "${workdir}/plugin/skills/${_s}"; done
+for _s in alpha beta init gamma; do mkdir -p "${workdir}/plugin/skills/${_s}"; done
 write_fixture
 
 run_checker() {
@@ -120,7 +131,7 @@ expect_green "baseline"
 # ── arm 1: a host package that forgets a declared portable skill ─────────────────────────────────
 rm -rf "${workdir:?}/plugin/agy/skills/beta"
 expect_red_on "agy package missing one declared skill" "agy.skillsDelivered"
-run_checker | grep -q '1/2' || { echo "WRONG-REASON — the detail must carry the 1/2 delivered/declared count" >&2; exit 2; }
+run_checker | grep -q '2/3' || { echo "WRONG-REASON — the detail must carry the 2/3 delivered/declared count" >&2; exit 2; }
 mkdir -p "${workdir}/plugin/agy/skills/beta"; skill_body beta > "${workdir}/plugin/agy/skills/beta/SKILL.md"
 expect_green "after restoring the missing skill"
 
@@ -155,5 +166,31 @@ expect_red_on "a skill naming a runtime file the package does not carry" "codex.
 run_checker | grep -q 'missing: scripts/runtime-helper.ts' || { echo "WRONG-REASON — the failure must name scripts/runtime-helper.ts" >&2; exit 2; }
 mv "${workdir}/runtime-helper.bak" "${workdir}/plugin/scripts/runtime-helper.ts"
 expect_green "after restoring the runtime file"
+
+# ── arm 5: a carrier doc loses its supported-hosts pointer ───────────────────────────────────────
+# The docs may POINT at the onboarding guide; a carrier that stops naming it must red THIS claim,
+# and the detail must name that carrier (not the guide, not merely any non-zero exit).
+cp "${workdir}/plugin/README.md" "${workdir}/plugin-readme.bak"
+printf '# quay plugin\n\nno pointer here\n' > "${workdir}/plugin/README.md"
+expect_red_on "a carrier doc without the supported-hosts pointer" "docs.supportedHostPointers"
+run_checker | grep -q 'plugin/README.md' || { echo "WRONG-REASON — the failure must name plugin/README.md" >&2; exit 2; }
+cp "${workdir}/plugin-readme.bak" "${workdir}/plugin/README.md"
+expect_green "after restoring the pointer"
+
+# ── arm 6: the pointer's TARGET disappears ⇒ NOT-EVALUATED, never a silent pass ───────────────────
+# "Cannot judge" is a distinct value from "judged and passed" (hard rule 3b): a deleted guide must
+# never read like a satisfied pointer.
+mv "${workdir}/docs/references/host-onboarding-new-coding-agent.md" "${workdir}/guide.bak"
+out="$(run_checker)"; rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "STAYED-GREEN — a missing onboarding guide still reported PASS" >&2
+  exit 3
+fi
+if [ "$rc" -ne 3 ] || ! printf '%s\n' "$out" | grep -q 'NOT-EVALUATED  *docs.supportedHostPointers'; then
+  echo "WRONG-REASON — a missing guide must be exit 3 + docs.supportedHostPointers NOT-EVALUATED, got exit ${rc}:\n${out}" >&2
+  exit 2
+fi
+mv "${workdir}/guide.bak" "${workdir}/docs/references/host-onboarding-new-coding-agent.md"
+expect_green "after restoring the onboarding guide"
 
 exit 0

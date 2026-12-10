@@ -1,5 +1,14 @@
 # Host install, upgrade and retirement
 
+> **Scope: Claude Code only.** This file carries the Claude Code plugin install/upgrade procedure.
+> The other supported hosts (Codex, `agy`) and what each one receives are declared once in
+> [`plugin/hosts.json`](../../../../plugin/hosts.json); the measured procedure for adding a fourth
+> host is
+> [`docs/references/host-onboarding-new-coding-agent.md`](../../../../docs/references/host-onboarding-new-coding-agent.md).
+> ⛔ Install commands are **not** copied here or anywhere else in the docs: their single source is
+> `printInstallSteps()` (`packages/quay/src/init/delivery-surface.ts`) plus each host's own
+> self-check (`plugin/scripts/<host>-stage1-selfcheck.sh`).
+
 **When to read this:** the init skill's own body carries only the summary. Read this file when you
 need what `printInstallSteps()` (the authoritative renderer, `packages/quay/src/init/delivery-surface.ts`)
 does not carry in its printout: the full scope table and why a second `project`/`local` record PINS a
