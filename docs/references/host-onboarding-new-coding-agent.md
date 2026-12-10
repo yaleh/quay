@@ -224,6 +224,10 @@ package arms. Minimum checks:
 - `core.noAgyBranch` (or its renamed successor) — extend the host-literal branch scan to the new
   host name;
 - `docs.agentsMd` — `AGENTS.md` names the host;
+- `docs.supportedHostPointers` — `README.md`, `plugin/README.md` and the init
+  `host-install.md` reference each POINT at **this guide** (by repo-relative path) and the guide
+  is readable; a missing pointer is `failed` naming the carrier, an unreadable carrier or guide is
+  `not-evaluated` naming the file (three values, never a boolean);
 - `hosts.verifyEntryPoints` — every declared `verify.cmd` exists (automatic across `hosts`).
 
 This checker is hermetic and is wired into the static gate (`runner-static-gate.ts`,
