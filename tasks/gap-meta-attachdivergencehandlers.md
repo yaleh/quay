@@ -16,8 +16,8 @@ extra: {}
 本轮读数（divergences）= `[{"id":"AC-936","status":"active","verdict":"fail","reason":"acceptance failed (exit 1) — no goal-requests ledger","kind":"active-but-failing","handler":{"kind":"none","state":"absent"},"repeatCount":80,"lastRecommendation":"Emit nothing: no task, no decision, no mechanism change, and do not re-file GOAL-915 (dedup will refuse it) or activate it. A person closes this by either running one real `quay goal request GOAL-914 AC-936` from the main checkout — which makes the producer reading honest — or re-scoping/retiring AC-936 so GOAL-914's exit does not depend on an out-of-loop act. Anything that makes a mechanism inject the request is criterion-gaming, not evidence.","recurrenceEvaluated":true},{"id":"AC-955","status":"active","verdict":"fail","reason":"acceptance failed (exit 1) — missing CodeBuddy stage1 selfcheck: plugin/scripts/codebuddy-stage1-selfcheck.sh","kind":"active-but-failing","handler":{"kind":"none","state":"absent"},"repeatCount":11,"lastRecommendation":"Make no 11th recommendation and file nothing — a ready, authorized task exists for exactly this artifact. Observe whether it dispatches once `gap-host-docs-supported-hosts-pointer` lands. If the artifact appears and AC-955 still reads fail, the gap is at the criterion-vs-task-AC contract layer; fix that contract rather than opening another recommendation round.","recurrenceEvaluated":true}]`，采于 2026-12-10T08:40:34Z，由 meta-driver 机械采集。
 涉及机制关键词：`attachDivergenceHandlers`（立案前已搜既有任务，无人认领）。
 
-## AC（draft）
-- [ ] `node --experimental-strip-types --input-type=module -e '
+## Acceptance Criteria
+- [x] `node --experimental-strip-types --input-type=module -e '
 const m = await import("./plugin/scripts/meta-driver.ts");
 const divs = m.computeDivergences([{id:"AC-T",title:null,goal:"GOAL-T",status:"active",criterion:"false",verdict:"fail",reason:"exit 1"}]);
 const on = [{kind:"worker",running:true,staleSecs:5}];
@@ -30,9 +30,13 @@ chk("another AC live task must not route this AC", m.attachDivergenceHandlers(di
 console.log("ok");
 '` ⇒ With a linked task in todo/ready and the worker driver running, the active-but-failing handler reads worker/healthy; with the worker driver down it reads worker/stalled; with the linked task done, or with only another AC's task in flight, it still reads none/absent — the current escalation semantics for genuinely unowned ACs are preserved unchanged.
 
-## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+## Definition of Done
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Dark-axis record (ADR-007)
+- L_D import-graph-check (worktree, post-change): valueSccs=0, typeSccs=0, reverseEdges=0
+  files=667, edges=1952, kernelViolations=0, gateLayerViolations=0 — verdict=ok
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
