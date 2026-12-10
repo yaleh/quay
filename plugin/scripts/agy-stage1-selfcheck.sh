@@ -28,6 +28,8 @@
 #      OWN record of the MCP handshake: `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`, one file
 #      per tool it listed. That is a direct reading (agy writes it only after a successful connect +
 #      tools/list), so a server that fails to initialize cannot pass as "configured".
+#      ⛔ `tools/list` alone is NOT the call path (task 6b): a real `tools/call` is required, made by
+#      the probe and consumed here; a list-only reading is NOT-EVALUATED, never a pass.
 #
 # ⛔ Deliberately OUT of scope (Stage 1): resident sessions, ACP, dispatch, automated lifecycle
 #    authority, model/reasoning/sandbox/approval defaults, and any agy/x provider branch in Core
@@ -346,6 +348,27 @@ if [ "$DO_REGISTER" -eq 1 ]; then
   else
     bad "agy left no tool schemas for '$PLUGIN_NAME' — the MCP server did not initialize in this session"
   fi
+
+  # ── 6b. THE CALL PATH, not just the LIST path ────────────────────────────────────────────────
+  # agy's per-tool files are produced by `tools/list`. They prove the server ANSWERED A LIST; they
+  # say nothing about `tools/call`, which is the path a real session uses AND the path the stdout
+  # pollution was measured on (a progress line arrived at stdout index 1, the call response at
+  # index 2 — a strict client is gone by then). So the evidence is only `compatible` with ≥1
+  # SUCCESSFUL call; a tools/list-only reading is NOT-EVALUATED (three-valued, hard rule 3b), never
+  # a pass. The call is made by the PROBE (one implementation, 硬规则 5b), consumed here.
+  #
+  # `--no-live` on purpose: this block judges the call path, not agy's spawn cwd (Stage 6 above and
+  # the probe's own live mode own that), so we avoid spawning agy twice for one reading.
+  # `--call-status` prints ONE token and exits 0: the judgement stays in the TS probe (硬规则 5b — a
+  # second, inline copy of the report parser here would be the drift this repo deletes on sight).
+  CALL_STATE="$(node --experimental-strip-types "$SCRIPT_DIR/agy-mcp-path-probe.ts" --project "$REPO_ROOT" --cwd "$NESTED" --server "$PLUGIN_NAME" --no-live --call-status --timeout 60 2>/dev/null | head -1 | tr -d '[:space:]')"
+  case "$CALL_STATE" in
+    ok:*)      pass "the probe completed a real tools/call (${CALL_STATE#ok:}) with a clean stdout — the call path is live, not merely listed" ;;
+    impure:*)  bad "the server wrote ${CALL_STATE#impure:} non-JSON line(s) to stdout — a strict client (agy's mcp_manager.go:2233) drops this whole server" ;;
+    call-failed:*) skip "a real tools/call was made but FAILED (${CALL_STATE#call-failed:}) — the call path is not proven" ;;
+    no-call)   skip "no real tools/call was made (the server exposes no init tool) — a tools/list-only reading is not a call-path reading" ;;
+    *)         skip "the probe produced no readable call-status token — the call path could not be evaluated" ;;
+  esac
   if [ "$DO_INSTALL" -eq 1 ]; then
     PLUGIN_TOOL_COUNT="$(ls "$PLUGIN_TOOLS"/*.json 2>/dev/null | wc -l | tr -d ' ')"
     if [ "${PLUGIN_TOOL_COUNT:-0}" -gt 0 ]; then

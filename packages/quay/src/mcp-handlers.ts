@@ -26,6 +26,22 @@ export interface ConnectedProvider {
   client: ProviderClient;
 }
 
+/**
+ * The MCP-side progress sink: STDERR.
+ *
+ * ⛔ Never `console.log` here. `process.stdout` is the JSON-RPC channel — `StdioServerTransport`
+ * writes its frames there — so one human-readable line makes a STRICT client (agy's Go
+ * `mcp_manager.go:2233`) treat the stream as malformed and drop the whole server; every later tool
+ * call in that session then fails with `server name quay failed to load`. A LENIENT client (the
+ * official SDK) only fires `onerror` and carries on, which is why the repo's own suites stayed green
+ * over this defect (measured 2026-12-10, agy session 8ecd061d-196b-4f50-a6f7-7c1ee22c424e).
+ * The line still reaches the operator — on stderr, next to the server's other diagnostics.
+ * (gap-mcp-stdout-pollution-drops-strict-client)
+ */
+const mcpProgress = (line: string): void => {
+  process.stderr.write(`${line}\n`);
+};
+
 // stripHeadings (the heading-stripped search index) is the ONE shared
 // product-layer leaf — see ./search-index.ts for the semantics and the drift
 // history (QX-041/QX-044 chased the same inFence fix into two separate inline
@@ -336,6 +352,7 @@ export function registerTaskHandlers(
             reason: completeReason,
             expectedStatus: (patch as { expectedStatus?: string }).expectedStatus,
             ...provenance,
+            log: mcpProgress,
           });
           process.exitCode = 0; // MCP is long-running: never leak the lifecycle helper's exitCode
           if (!result.ok) {
@@ -689,7 +706,7 @@ export function registerLifecycleHandlers(
         process.env.QUAY_ACCEPTANCE_CWD = cfg.workspaceRoot;
         // actorKind:"mcp" — same reason as task_write's own stamp: this handler IS the MCP surface
         // (gap-task-status-events-abi-writes-and-creation).
-        const result = await runComplete({ client: client as unknown as Parameters<typeof runComplete>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp" });
+        const result = await runComplete({ client: client as unknown as Parameters<typeof runComplete>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp", log: mcpProgress });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -722,7 +739,7 @@ export function registerLifecycleHandlers(
       try {
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
-        const result = await runAdjudicate({ client: client as unknown as Parameters<typeof runAdjudicate>[0]['client'], id, logPath });
+        const result = await runAdjudicate({ client: client as unknown as Parameters<typeof runAdjudicate>[0]['client'], id, logPath, log: mcpProgress });
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
           structuredContent: result as unknown as Record<string, unknown>,
@@ -756,7 +773,7 @@ export function registerLifecycleHandlers(
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
         process.env.QUAY_ACCEPTANCE_CWD = cfg.workspaceRoot;
-        const result = await runPromote({ client: client as unknown as Parameters<typeof runPromote>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp" });
+        const result = await runPromote({ client: client as unknown as Parameters<typeof runPromote>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp", log: mcpProgress });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -793,7 +810,7 @@ export function registerLifecycleHandlers(
       try {
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
-        const result = await runRetreat({ client: client as unknown as Parameters<typeof runRetreat>[0]['client'], id, reason, logPath, actorKind: "mcp" });
+        const result = await runRetreat({ client: client as unknown as Parameters<typeof runRetreat>[0]['client'], id, reason, logPath, actorKind: "mcp", log: mcpProgress });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -1195,6 +1212,7 @@ export function registerActionHandlers(
         channel,
         payloadObj,
         mockLogPath: envMockLogPath,
+        log: mcpProgress,
       });
       const combined = { ...payloadObj, channel, ...result };
       return {
