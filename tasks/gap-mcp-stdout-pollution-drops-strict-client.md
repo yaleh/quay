@@ -143,6 +143,16 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 
 `git diff --name-status develop...HEAD -- '*.sh'` 仍只有 `M plugin/scripts/agy-stage1-selfcheck.sh`，census residual 0 不变。
 
+**E9 — 续做轮：全树红已由 owner 任务落地清除，scoped 门复取绿（并更正 E8 的 A/B 预期）**
+
+- 起始态：本 worktree 合并 develop 后，`packages/quay/test/goal-criterion-import-specifiers-resolve.test.mjs` 在本树红，签名与上一轮逐字相同（`goals/AC-954-…md → plugin/scripts/codebuddy-{compat,mcp-path}-probe.ts` 不存在）。
+- 解药落地（**不是**本任务改 goal）：`gap-codebuddy-mcp-phase0-probe` 落地后 develop 携带三个探针（`git cat-file -e develop:plugin/scripts/codebuddy-compat-probe.ts` 成功）；本 worktree `git merge develop`（`4ff5b698e`）后同一测试 **25 tests / 25 pass / 0 fail**，红消失。
+- 本轮 scoped 门（最终树，`bash scripts/test.sh --for-task gap-mcp-stdout-pollution-drops-strict-client --allow-thin`）：exit 0；本任务载体 `packages/quay/test/mcp-stdout-purity.test.mjs` 复取到 `PASS: 29 tool calls, 31 stdout line(s) all parsed as JSON, 4 progress line(s) redirected to stderr, and the negative control caught 1 junk line`。
+- **更正 E8 的预期（实测反例，硬规则 3b）**：E8 写「在 develop 基线上逐字同红 ⇒ fan-in 的 baseline A/B 应判 exempt」，实际**没有**判 exempt，判为 `not-evaluated`（`baseline-side signatures unevaluable: no-failure-signature-lines`）。本轮读到的两条成因（`.quay/fan-in-suite-gap-mcp-stdout-pollution-drops-strict-client~wk-prod-anchor~baseline-1796877467679-525f1f.log`）：
+  - 基线 worktree 无预构建 dist ⇒ `scripts/test.sh: PREBUILT_DIST_MISSING`（exit 3，无失败签名行）；
+  - 且 `refresh-worktree-quay.sh` exit 3：`SNAPSHOT OVER BOUND — 775297748 bytes > REFRESH_SNAPSHOT_MAX_BYTES=536870912`。
+  ⇒ 在源码检出里，「无关任务不被 develop 全树红阻塞」的第三档出口当前不可用；这是**机制事实**，不是本任务的豁免理由——本任务全程以「等 owner 落地」解阻，未放宽任何判据。
+
 ## Touches
 
 - tasks/gap-mcp-stdout-pollution-drops-strict-client.md
@@ -181,3 +191,8 @@ AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,.
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: goal criterion(s) name a .ts path that no longer exists — locate the carrier by what it EXPORTS (or by the production surface), do not re-pin the old directory:
 - run_id：wk-prod-anchor
 - session_id：049c6be6-94ad-4c27-8d5a-d8bc20befd3c
+
+**2026-12-10T05:12:23Z — 上一轮 exited-not-landed 记录的收尾（已解阻）**
+
+- 上一轮 suite 红（`AC-954` 点名的两个 codebuddy 探针在 develop 上不存在）已由 `gap-codebuddy-mcp-phase0-probe` 落地清除；本 worktree 已 merge develop（`4ff5b698e`），该测试 25/25 绿、scoped 门 exit 0（读数见 E9）。
+- 本任务剩余唯一未勾项是 AC8（真 agy 会话，agy 429 配额）——（待外部），不是实现缺口。
