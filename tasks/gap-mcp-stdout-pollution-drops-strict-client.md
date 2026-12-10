@@ -38,21 +38,94 @@ extra:
 
 ## AC
 
-- [ ] 本任务立案前已完成的最小切片被应用到本任务分支（fork point 为 develop HEAD，因此**不自动携带**）：把 `fix(mcp): pass a stderr log sink to runInit ...`（`3a3abac1b`，branch `handoff/gap-mcp-stdout-pollution-p0-1-init-log`，+18/−1）`git cherry-pick 3a3abac1b` 进 `task/gap-mcp-stdout-pollution-drops-strict-client`，并保留其注释（引用 agy 会话 `8ecd061d` 与 `mcp_manager.go:2233`）；Evidence 贴 cherry-pick 后的 `git log --oneline -1`。
-- [ ] 新增 `packages/quay/test/mcp-stdout-purity.test.mjs`，用 **raw stdio**（⛔ 不用 SDK `Client`——它会把污染吞掉）起 `node <dist>/quay.js mcp`，对**每个**已注册工具发一次 `tools/call`，断言 `stdout` 的**每一行**都能 `JSON.parse`；在未修的 dist 上该测试必须为红（当前 15 处污染站点）。
-- [ ] `gate/lifecycle.ts` 的 13 处 `console.log`（280/318/334/345/379/400/419/472/498/528/551/562/683）改为经 `LifecycleArgs.log` 的 sink；`mcp-handlers.ts` 的 5 个 lifecycle 调用点（331/692/725/759/796）传 stderr sink。
-- [ ] `action.ts:124-125` 的 2 处裸 `console.log` 经 `deliverTrigger` 新增的 `log` 参数；`mcp-handlers.ts:1193` 传 stderr sink。
-- [ ] `plugin/scripts/agy-mcp-path-probe.ts:316-320` **不再** `catch { continue }`：不可解析行计入 `unparseableLines` 并使 `verdict` 非 `compatible`。
-- [ ] 该 probe **至少发一次真实 `tools/call`**（无副作用的一次，如 `init --dry-run`），`grep -c "tools/call"` 从 0 变为 > 0。
-- [ ] `agy-stage1-selfcheck.sh` 的 Stage-4 证据要求「≥1 次成功 `tools/call`」；只有 `tools/list` 产物时判 `not-evaluated`（三值，不是 `compatible`）。
-- [ ] `startMcpServer()` 在 `connect(transport)`（`mcp-server.ts:575`）之前把 `console.log` 重定向到 stderr——进程级护栏，让未来任何裸 `console.log` 都不再污染通道（同时该行仍在 stderr 可见，不丢信息）。
-- [ ] 一次真 agy 会话连调 `init` 与第二个工具，`~/.gemini/antigravity-cli/log/cli-*.log` 中**无**新增 `mcp_manager.go:2233` 掉线记录。
+- [x] 本任务立案前已完成的最小切片被应用到本任务分支（fork point 为 develop HEAD，因此**不自动携带**）：把 `fix(mcp): pass a stderr log sink to runInit ...`（`3a3abac1b`，branch `handoff/gap-mcp-stdout-pollution-p0-1-init-log`，+18/−1）`git cherry-pick 3a3abac1b` 进 `task/gap-mcp-stdout-pollution-drops-strict-client`，并保留其注释（引用 agy 会话 `8ecd061d` 与 `mcp_manager.go:2233`）；Evidence 贴 cherry-pick 后的 `git log --oneline -1`。
+- [x] 新增 `packages/quay/test/mcp-stdout-purity.test.mjs`，用 **raw stdio**（⛔ 不用 SDK `Client`——它会把污染吞掉）起 `node <dist>/quay.js mcp`，对**每个**已注册工具发一次 `tools/call`，断言 `stdout` 的**每一行**都能 `JSON.parse`；在未修的 dist 上该测试必须为红（当前 15 处污染站点）。
+- [x] `gate/lifecycle.ts` 的 13 处 `console.log`（280/318/334/345/379/400/419/472/498/528/551/562/683）改为经 `LifecycleArgs.log` 的 sink；`mcp-handlers.ts` 的 5 个 lifecycle 调用点（331/692/725/759/796）传 stderr sink。
+- [x] `action.ts:124-125` 的 2 处裸 `console.log` 经 `deliverTrigger` 新增的 `log` 参数；`mcp-handlers.ts:1193` 传 stderr sink。
+- [x] `plugin/scripts/agy-mcp-path-probe.ts:316-320` **不再** `catch { continue }`：不可解析行计入 `unparseableLines` 并使 `verdict` 非 `compatible`。
+- [x] 该 probe **至少发一次真实 `tools/call`**（无副作用的一次，如 `init --dry-run`），`grep -c "tools/call"` 从 0 变为 > 0。
+- [x] `agy-stage1-selfcheck.sh` 的 Stage-4 证据要求「≥1 次成功 `tools/call`」；只有 `tools/list` 产物时判 `not-evaluated`（三值，不是 `compatible`）。
+- [x] `startMcpServer()` 在 `connect(transport)`（`mcp-server.ts:575`）之前把 `console.log` 重定向到 stderr——进程级护栏，让未来任何裸 `console.log` 都不再污染通道（同时该行仍在 stderr 可见，不丢信息）。
+- [ ] 一次真 agy 会话连调 `init` 与第二个工具，`~/.gemini/antigravity-cli/log/cli-*.log` 中**无**新增 `mcp_manager.go:2233` 掉线记录。本轮取不到这一读数：agy 2026-12-10 返回 `RESOURCE_EXHAUSTED (code 429): Individual quota reached`（91h52m16s 后重置），会话无法发起；恢复后取证命令：`agy mcp add quay node <worktree>/packages/quay/dist/quay.js mcp`，`agy --output-format json --print-timeout 200s -p='<先 init 再 task_list>'`，再 `grep -c 'mcp_manager.go:2233' ~/.gemini/antigravity-cli/log/cli-*.log`，用后 `agy mcp remove quay && agy mcp add quay node ~/.local/share/quay/quay.js mcp` 复原（待外部）。
 
 ## DoD
 
 真实落地（不是「文件存在」）：在**一个真实 agy 会话**里先调 `init`、再调一个非 `init` 工具（如 `task_list`），两次都返回正常结果，且该会话时间窗内 `~/.gemini/antigravity-cli/log/cli-*.log` 没有新的 `mcp_manager.go:2233` 掉线记录；raw-stdio 纯净性测试对全部已注册工具为绿；probe 在一条被人为污染的输入上判 `not-compatible` 而不是 `compatible`。
 
+本轮状态：后两条已在真实载体上取到读数（见 Evidence 的 before/after 与真实污染 probe 读数）；前一条（真 agy 会话）因 agy 配额 429 无法取证，与 AC8 同一外部阻塞，标（待外部）。
+
 证据留档：A/B 两次 agy 调用的原文结果 + 掉线日志行号 + 探针 exit code + 纯净性测试的 before/after 计数，贴进本任务 Evidence 段。
+
+## Evidence
+
+**E1 — 最小切片 cherry-pick（AC1）**
+
+```
+f2fc03f52 fix(mcp): route every human-facing progress line off the JSON-RPC stdout
+d9414b598 fix(mcp): pass a stderr log sink to runInit so init progress lines leave the JSON-RPC stdout
+```
+
+`d9414b598` 即 `3a3abac1b` 的 cherry-pick（分支 fork point = develop `8aade0e91`，因此不自动携带）。原注释保留：`grep -c "mcp_manager.go" packages/quay/src/mcp-server.ts` = 1，且引用会话 `8ecd061d`。
+
+**E2 — 纯净性测试 before/after（AC2；同一文件、同一断言、只换被判断的 dist）**
+
+ARM A（本分支 dist，修后）：
+```
+PASS: 29 tool calls, 31 stdout line(s) all parsed as JSON, 4 progress line(s) redirected to stderr, and the negative control caught 1 junk line
+```
+ARM B（`QUAY_MCP_PURITY_CLI=~/.local/share/quay/quay.js`，修前安装版 0.34.0）：
+```
+AssertionError: 7 non-JSON line(s) reached stdout — a STRICT client (agy mcp_manager.go:2233) drops the whole server on the first one. First three:
+  'out-of-band completion refused: reason must carry ≥8 non-whitespace chars (got 3) — ...'
+  'FAIL — missing artifacts: ac, dod'
+  'illegal transition: todo cannot complete (must be ready)'
+  'AUDIT fail — missing artifacts: ac, dod'
+  '[quay action run] manda not available — degraded delivery.'
+  'Run this to drive the task:'
+  "  Drive task MCP-PURITY-1 forward one status transition using its current status's Skill (see status_skill_map)."
+```
+7 行覆盖 lifecycle 的 4 条路径 + action 的 2 处 `console.log`（其中一条自身含换行 ⇒ 2 行）。测试红在**污染**上，不是红在工具缺失上。字节计数（15 处站点 vs 本场景 7 行）不同，是因为场景只走 7 条可达路径；AC 要求的是「未修的 dist 上为红」，已满足。ARM B 用的是机器上现存的 pre-fix 构建（0.34.0），不是本分支代码的回退构建——版本差异已在上面写明。
+
+**E3 — probe 在真实污染输入上的读数（AC5 主读数；AC4 的 verdict 侧）**
+
+对**真实**（非 fixture）安装版 server `~/.gemini/config/mcp_config.json` 的 `quay` 条目，`--no-live --json`：
+```
+verdict: incompatible
+tools: 29 | call: {"name":"init","ok":true,"error":null}
+unparseableLines.count: 4
+sample: ["detected test command: bash scripts/test.sh ...", "detected tmux session: quay-1 ...",
+         "worktree root: /home/yale/work/quay-worktrees ...", "would-retire: .quay/plugin -> ../plugin ..."]
+exit: 1
+```
+四条正是 `init` 的进度行：**call 成功、通道已脏**——严格客户端读不到这条成功响应（硬规则 3b 形态）。同一 probe 换成本分支 dist（临时 `agy mcp add quay .../worktree/.../dist/quay.js mcp`）：
+```
+verdict: not-evaluated   (--no-live ⇒ 未测 spawn cwd，三值诚实)
+tools: 29 | call: {"name":"init","ok":true,"error":null}
+unparseableLines.count: 0
+```
+`grep -c "tools/call"` 从 **0 → 8**（真实请求在 `request(4, 'tools/call', …)`，不只是注释）。
+
+**E4 — selfcheck 三值（AC6）**
+
+`node --test plugin/test/agy-stage1-adapter.test.mjs` ⇒ 37/37 pass，其中：
+- `E7`（完整安装 ⇒ PASS，且断言 stdout 含 `real tools/call`）——fixture 现在**真的**提供一个应答 `tools/call` 的 server，不再用 `tools/list` 产物冒充 call 证据；
+- `E15`（**只有 `tools/list` 产物、无可握手 server**）⇒ exit 3 + `no real tools/call was made` + `RESULT: NOT-EVALUATED`。
+
+**E5 — Dark axis 实施轮复取（本任务分支 f2fc03f52 之后的树）**
+
+- L_D plugin/scripts import graph（`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）: valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok（files=663, edges=1940）
+- L_G archguard package scope（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`）: entitySccCount=0 directoryCycleCount=0，6 个 scope 全 evaluated=true 并 PASS
+
+与立案基线（`c52ef8181`：0/0）一致：本轮只给既有函数加参数、把 `console.log` 换成注入 sink，未新增 `packages/**` 模块依赖边、未新增 package 边界。
+
+**E6 — 真 agy 会话（AC8 / DoD 前半）：外部阻塞**
+
+```
+agy --output-format json --print-timeout 200s -p='...'
+error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 91h52m16s.
+AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429) ...","retryable":true,...}
+```
+会话在 1 turn / 0 token 处终止，未产生 `mcp_manager.go:2233` 记录也无法证明「无记录」——缺的是**读数**，不是能力。探针用的临时注册已复原：`agy mcp list` 现为 `node /home/yale/.local/share/quay/quay.js mcp`（与改动前一致）。
 
 ## Touches
 
@@ -64,6 +137,7 @@ extra:
 - packages/quay/test/mcp-stdout-purity.test.mjs
 - plugin/scripts/agy-mcp-path-probe.ts
 - plugin/scripts/agy-stage1-selfcheck.sh
+- plugin/test/agy-stage1-adapter.test.mjs
 
 ## Dark axis (ADR-007)
 
@@ -72,7 +146,12 @@ extra:
 - L_D plugin/scripts import graph（`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）: valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok
 - L_G archguard package scope（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`）: entitySccCount=0 directoryCycleCount=0，6 个 scope 全 PASS
 
-本任务的改动不新增 `packages/**` 模块依赖边（只给既有函数传参数、把 `console.log` 换成注入的 sink），预期两轴保持 0/0；实施轮读数若变化，必须在 Evidence 里显式说明为什么。
+实施轮复取（分支 `task/gap-mcp-stdout-pollution-drops-strict-client`，见 Evidence E5）：
+
+- L_D plugin/scripts import graph: valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok
+- L_G archguard package scope: entitySccCount=0 directoryCycleCount=0，6 个 scope 全 evaluated=true PASS
+
+本任务的改动不新增 `packages/**` 模块依赖边（只给既有函数传参数、把 `console.log` 换成注入的 sink），两轴保持 0/0。
 
 ## Rule compliance (delivery-critical / goal_ac)
 
