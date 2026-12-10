@@ -98,15 +98,93 @@ return { argv0: "quay", args: [] };                  // 静默落 PATH
 
 ## AC
 
-- [ ] `grep -rn "packages/quay/bin/quay.ts" plugin/skills/` 返回空（四个站点全部替换；canonical 与安装副本都算）。
-- [ ] 两个 SKILL.md 的 CLI 兜底段各自给出**按 host 分档**的可执行命令：Claude Code 档走 `resolve-quay-cli.ts --field cli`，agy/Codex 档走 `node ~/.local/share/quay/quay.js`，与第 20 行 host 表逐字一致（不得再出现与 host 表矛盾的路径）。
-- [ ] 在**消费方** workspace（`/data/home/yale/work/meta-cc`，无 `packages/` 树）实跑 SKILL.md 现在给出的每条命令，退出码 0 且 JSON 在 stdout；把每条的实测输出与原 `Cannot find module` 对照贴进 Evidence。
-- [ ] 两档都不可得时命令**非零退出并报 `not-evaluated`**：用 `--project` 指向一个无安装记录的临时目录复现，断言不静默回退到 PATH 或 `packages/`。
-- [ ] 重跑 `bash plugin/scripts/agy-plugin-install.sh` 后读 installed 副本（`~/.gemini/config/plugins/quay/skills/`）同样为空 grep，证明发布链带上了修复，而不只是 canonical。
-- [ ] `wc -c` 改前/改后读数贴进 Evidence，两个 SKILL.md 均仍 ≤ 24000 B。
-- [ ] `plugin/scripts/start-drivers.ts` 的 CLI 解析委托 `resolve-quay-cli.ts`，不再自带第四份解析：`grep -n 'argv0: "quay"' plugin/scripts/start-drivers.ts` 返回空（⛔ 无静默 PATH 兜底分支）。
-- [ ] 在**安装态** agy 包上实跑：改前 `node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --root /data/home/yale/work/meta-cc` 得 `argv0: quay` + `ENOENT`（负控制），改后同一命令（**不传** `--cli`、**不设** `CLAUDE_PLUGIN_ROOT`）exit 0 且输出含 `promotion: already running (alive)` 或 `promotion: started`；两次读数并列贴进 Evidence。
-- [ ] `start-drivers` 提供只读 `--print-cli` 读数，`agy-plugin-install.sh --verify` 与 `host-parity-check.ts` 各自断言「该读数指向的文件真实存在」；用一个指向不存在文件的 fixture 证明该断言会 FAIL（改前两者 PASS 而 `/drivers` 不可运行 = 假绿）。
+- [x] `grep -rn "packages/quay/bin/quay.ts" plugin/skills/` 返回空（四个站点全部替换；canonical 与安装副本都算）。
+- [x] 两个 SKILL.md 的 CLI 兜底段各自给出**按 host 分档**的可执行命令：Claude Code 档走 `resolve-quay-cli.ts --field cli`，agy/Codex 档走 `node ~/.local/share/quay/quay.js`，与第 20 行 host 表逐字一致（不得再出现与 host 表矛盾的路径）。
+- [x] 在**消费方** workspace（`/data/home/yale/work/meta-cc`，无 `packages/` 树）实跑 SKILL.md 现在给出的每条命令，退出码 0 且 JSON 在 stdout；把每条的实测输出与原 `Cannot find module` 对照贴进 Evidence。
+- [x] 两档都不可得时命令**非零退出并报 `not-evaluated`**：用 `--project` 指向一个无安装记录的临时目录复现，断言不静默回退到 PATH 或 `packages/`。
+- [x] 重跑 `bash plugin/scripts/agy-plugin-install.sh` 后读 installed 副本（`~/.gemini/config/plugins/quay/skills/`）同样为空 grep，证明发布链带上了修复，而不只是 canonical。
+- [x] `wc -c` 改前/改后读数贴进 Evidence，两个 SKILL.md 均仍 ≤ 24000 B。
+- [x] `plugin/scripts/start-drivers.ts` 的 CLI 解析委托 `resolve-quay-cli.ts`，不再自带第四份解析：`grep -n 'argv0: "quay"' plugin/scripts/start-drivers.ts` 返回空（⛔ 无静默 PATH 兜底分支）。
+- [x] 在**安装态** agy 包上实跑：改前 `node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --root /data/home/yale/work/meta-cc` 得 `argv0: quay` + `ENOENT`（负控制），改后同一命令（**不传** `--cli`、**不设** `CLAUDE_PLUGIN_ROOT`）exit 0 且输出含 `promotion: already running (alive)` 或 `promotion: started`；两次读数并列贴进 Evidence。
+- [x] `start-drivers` 提供只读 `--print-cli` 读数，`agy-plugin-install.sh --verify` 与 `host-parity-check.ts` 各自断言「该读数指向的文件真实存在」；用一个指向不存在文件的 fixture 证明该断言会 FAIL（改前两者 PASS 而 `/drivers` 不可运行 = 假绿）。
+
+## Evidence
+
+改前（消费方 workspace，作者仓路径）：
+
+```
+$ cd /data/home/yale/work/meta-cc && node packages/quay/bin/quay.ts task list --json
+Error: Cannot find module '/data/home/yale/work/meta-cc/packages/quay/bin/quay.ts'
+```
+
+改后 —— 档 ① Claude Code（`resolve-quay-cli.ts --field cli`），在 `meta-cc` 实跑：
+
+```
+$ QUAY_CLI=$(node --experimental-strip-types <wt>/plugin/scripts/resolve-quay-cli.ts --project "$PWD" --field cli)
+$ echo "$QUAY_CLI"
+/data/home/yale/.claude/plugins/cache/quay/quay/0.34.0/bin/quay
+$ "$QUAY_CLI" task list --json     → exit 0, JSON on stdout (`[ { "id": "AC118-001", … } ]`)
+$ "$QUAY_CLI" task view AC118-001 --json  → exit 0, JSON on stdout
+$ "$QUAY_CLI" task check AC118-001 --json → exit 0, {"gate":"none","ok":true,"reason":"terminal"}
+```
+
+改后 —— 档 ② agy/Codex stable dist，同一 workspace：
+
+```
+$ node /home/yale/.local/share/quay/quay.js task list --json    → exit 0, JSON on stdout
+$ node /home/yale/.local/share/quay/quay.js task view AC118-001 --json  → exit 0
+$ node /home/yale/.local/share/quay/quay.js task check AC118-001 --json → exit 0
+```
+
+两档都不可得（AC4）：
+
+```
+$ node …/resolve-quay-cli.ts --project /tmp/ac4-proj --home /tmp/ac4-home
+state:    not-evaluated
+reason:   no Claude Code plugin install record at /tmp/ac4-home/.claude/plugins/installed_plugins.json
+          — nothing to read — and no stable dist at /tmp/ac4-home/.local/share/quay/quay.json
+          (agy/Codex tier; …). ⛔ Not falling back to `quay` on PATH.
+exit=3
+```
+
+字节预算（AC6）：`quay-task-operator/SKILL.md` 10047 → **11201**；`quay-file-task/SKILL.md` 20007 → **20466**（均 ≤ 24000）。
+
+安装态 agy 包（AC5 / AC8）—— 负控制（改前 bundle）：
+
+```
+$ env -u CLAUDE_PLUGIN_ROOT PATH=/usr/bin:/bin node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --root /data/home/yale/work/meta-cc
+start-drivers: quay CLI = quay
+start-drivers: the quay CLI did not run successfully (spawn).
+  argv0: quay
+  error: ENOENT — spawnSync quay ENOENT
+exit=1
+```
+
+改后（重跑 `bash plugin/scripts/agy-plugin-install.sh` 后同一命令）：
+
+```
+$ env -u CLAUDE_PLUGIN_ROOT node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --root /data/home/yale/work/meta-cc
+start-drivers: quay CLI = /data/home/yale/.claude/plugins/cache/quay/quay/0.34.0/bin/quay (install-record)
+promotion: already running (alive)
+worker: already running (alive)
+outer: already running (alive)
+goal: already running (alive)
+exit=0
+```
+
+`agy-plugin-install.sh --verify` 现在含新断言并通过：
+
+```
+PASS: installed: start-drivers --print-cli resolves to a file that EXISTS (…/quay/0.34.0/bin/quay)
+=== RESULT: PASS (12/12 declared skills installed, MCP server registered) ===
+```
+
+`host-parity-check.ts` 两条新断言（`@static-tier always`，每个 scoped gate 都跑）：
+
+```
+PASS cli.startDriversResolves: … source-tree
+PASS cli.startDriversRejectsMissingEntry: fixture --cli …/definitely-no-such-quay-cli.js ⇒ exit 3, report not-evaluated
+```
 
 ## DoD
 
@@ -122,16 +200,22 @@ return { argv0: "quay", args: [] };                  // 静默落 PATH
 - docs/references/external-consumer-cli-location.md
 - plugin/scripts/resolve-quay-cli.ts
 - plugin/scripts/start-drivers.ts
+- plugin/scripts/meta-driver.ts
+- plugin/scripts/agy-plugin-install.sh
 - plugin/scripts/host-parity-check.ts
+- plugin/test/start-drivers.test.mjs
+- plugin/test/start-drivers-cli-resolution.test.mjs
+- plugin/test/start-drivers-cli-tiers.test.mjs
+- plugin/test/host-parity-check.test.mjs
 
 ## Dark axis (ADR-007)
 
-本 workspace 的 `.quay/config.yml` 声明了 `ADR-007`，故 `ready→done` 会要求本段有读数或显式豁免。以下为**立案基线**读数（HEAD `c52ef8181`；本任务只改 skill 正文与契约文档，不触碰 `packages/**`）。
+本 workspace 的 `.quay/config.yml` 声明了 `ADR-007`，故 `ready→done` 会要求本段有读数或显式豁免。以下为**实施分支上复取**的读数（本任务只改 skill 正文、契约文档与 `plugin/scripts` 的解析器，不触碰 `packages/**`）：
 
 - L_D plugin/scripts import graph（`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）: valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok
 - L_G archguard package scope（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`）: entitySccCount=0 directoryCycleCount=0，6 个 scope 全 PASS
 
-本任务预期不改任何 import 边（`resolve-quay-cli.ts` 已存在，只是没被 skill 与 start-drivers 引用），两轴应保持 0/0；实施轮在分支上复取读数并贴回。
+新增的唯一 import 边是 `start-drivers.ts → resolve-quay-cli.ts`（同目录、无环），两轴保持 0/0。
 
 ## Rule compliance (delivery-critical / goal_ac)
 
