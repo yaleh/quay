@@ -1,6 +1,6 @@
 #!/usr/bin/env node --experimental-strip-types
 /**
- * host-parity-check.ts — READ-ONLY repo-state parity checker for the three hosts.
+ * host-parity-check.ts — READ-ONLY repo-state parity checker for the four hosts.
  *
  * Companion to host-doctor.ts:
  *   · host-doctor      answers "what does THIS MACHINE actually have installed?"
@@ -38,7 +38,7 @@ import {
 } from './codex-plugin-package.ts'
 
 const USAGE = [
-  'host-parity-check — READ-ONLY repo parity checker for the Claude Code / Codex / agy hosts',
+  'host-parity-check — READ-ONLY repo parity checker for the Claude Code / Codex / agy / CodeBuddy hosts',
   '',
   'usage: node --experimental-strip-types plugin/scripts/host-parity-check.ts [options]',
   '',
@@ -104,7 +104,7 @@ const pkgName = (s: { name: string; packageName?: string }) => s.packageName || 
 
 push('hostsJson.readable', 'passed', `${portable.length} portable + ${Object.keys(hostOnly).length} host-only skills declared`)
 
-ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null),
+ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hosts[h] != null),
   `declared hosts: ${Object.keys(hosts).join(', ') || '(none)'}`)
 
 // ── 1. every portable skill exists in the canonical source ────────────────────────────────────────
@@ -182,6 +182,45 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
     missing.length === 0
       ? `${portable.length}/${portable.length} skills in plugin/agy/skills/`
       : `plugin/agy/skills/ carries ${portable.length - missing.length}/${portable.length}; missing: ${missing.map((s) => s.name).join(', ')}`)
+}
+
+// ── 4b. the CodeBuddy MCP-ONLY host: a carried declaration and NOTHING else ────────────────────
+// (task gap-codebuddy-mcp-only-host-onboarding, AC2.) CodeBuddy is the one host that receives the
+// quay MCP server and NO skill (`hosts.codebuddy.skills = {set:"none", delivery:"none"}`). Its
+// shipped surface is therefore exactly ONE file — `plugin/codebuddy/mcp_config.json` — and the
+// check has TWO halves, because either one alone is satisfiable by the wrong tree:
+//   · the declaration EXISTS and names the portable, version-independent stable dist (a package
+//     that silently pointed at a checkout path would install an unspawnable server), and
+//   · the host delivers NO driver skill — a skills/ tree under plugin/codebuddy/, or any of the
+//     three execution skills inside it, would hand CodeBuddy authority its declaration denies.
+// ⛔ `skills.hostMappingCoversAllHosts` deliberately does NOT require CodeBuddy: a portable skill's
+//    `## Host mapping` describes SKILL delivery, and this host receives no skill at all.
+{
+  const h = hosts.codebuddy
+  const pkgMcp = path.join(ROOT, 'plugin', 'codebuddy', 'mcp_config.json')
+  const rawText = readText(pkgMcp)
+  let doc: any = null
+  try { doc = rawText === null ? null : JSON.parse(rawText) } catch { doc = null }
+  const entry = doc?.mcpServers?.quay
+  const args: string[] = Array.isArray(entry?.args) ? entry.args.map(String) : []
+  // STRICT JSON: CodeBuddy reads JSON, not JSONC. A `//`/`/*` comment is a file it cannot load, so it
+  // is judged HERE rather than discovered at install time (the agy package shipped that defect once).
+  const strictJson = rawText !== null && doc !== null && !/^\s*(?:\/\/|\/\*)/m.test(rawText)
+  const portableDist = args[0] === '~/.local/share/quay/quay.js'
+  const hasMcpSubcommand = args.includes('mcp')
+  const machinePath = rawText !== null && /"(?:\/(?:home|Users|data|tmp)\/)/.test(rawText)
+  ok('codebuddy.packageFiles', strictJson && portableDist && hasMcpSubcommand && !machinePath,
+    `plugin/codebuddy/mcp_config.json: strictJson=${strictJson}, args=${JSON.stringify(args)}, portable stable dist=${portableDist}, mcp subcommand=${hasMcpSubcommand}, machine-absolute path=${machinePath}`)
+
+  const settings = hosts.codebuddy?.skills || {}
+  const mcpOnly = settings.set === 'none' && settings.delivery === 'none'
+  const skillsTree = isDir(path.join(ROOT, 'plugin', 'codebuddy', 'skills'))
+  // The delivered TREE must not carry an execution skill — positional: a directory of that name.
+  const forbidden = ['execute', 'loop-driver', 'drivers']
+  const deliveredDirs = forbidden.filter((n) => isDir(path.join(ROOT, 'plugin', 'codebuddy', n)) || isDir(path.join(ROOT, 'plugin', 'codebuddy', 'skills', n)))
+  const interactive = hosts.codebuddy?.role === 'interactive'
+  ok('codebuddy.mcpOnly', mcpOnly && !skillsTree && deliveredDirs.length === 0 && interactive,
+    `hosts.codebuddy role=${JSON.stringify(hosts.codebuddy?.role ?? null)} skills=${JSON.stringify(settings)}; plugin/codebuddy/skills exists=${skillsTree}; delivered execution skill(s)=${deliveredDirs.length === 0 ? 'none' : deliveredDirs.join(', ')}`)
 }
 
 // ── 5. every portable skill declares a Host mapping covering all three hosts ─────────────────────
@@ -273,13 +312,16 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
   }
 }
 
-// ── 7. no agy/antigravity BRANCH in Core (positional: code + host-literal branch shapes) ─────────
-// ⛔ Not a bare token scan. `quay init` legitimately NAMES the host in the install instructions it
-// prints (user-facing strings), and a bare `\b(agy|antigravity)\b` over comments-masked-only text
-// reports those strings as a branch — a checker judging the wrong positions (硬规则 2/3b). The
-// shared predicate in checker-lib judges code positions plus branch SHAPES on the host literal.
+// ── 7. no per-host BRANCH in Core (positional: code + host-literal branch shapes) ────────────────
+// ⛔ Not a bare token scan. `quay init` legitimately NAMES the hosts in the install instructions it
+// prints (user-facing strings), and a bare `\b(agy|antigravity|codebuddy)\b` over
+// comments-masked-only text reports those strings as a branch — a checker judging the wrong
+// positions (硬规则 2/3b). The shared predicate in checker-lib judges code positions plus branch
+// SHAPES on the host literal. ⛔ The HOST LIST is extended here when a host is declared (the
+// CodeBuddy host joined 2026-12-10) — the check NAME is kept so existing consumers keep pointing.
 {
   const roots = ['packages/quay/src', 'packages/quay-native/src']
+  const HOST_LITERALS = ['agy', 'antigravity', 'codebuddy']
   const hits: string[] = []
   const walk = (dir: string) => {
     let entries: fs.Dirent[] = []
@@ -290,21 +332,22 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy'].every((h) => hosts[h] != null
       else if (/\.(ts|tsx|js|mjs|cjs)$/.test(e.name)) {
         const src = readText(p)
         if (src === null) continue
-        for (const line of hostNameBranchLines(src, ['agy', 'antigravity'])) hits.push(`${rel(p)}:${line}`)
+        for (const line of hostNameBranchLines(src, HOST_LITERALS)) hits.push(`${rel(p)}:${line}`)
       }
     }
   }
   for (const r of roots) walk(path.join(ROOT, r))
   ok('core.noAgyBranch', hits.length === 0,
-    hits.length === 0 ? '0 agy/antigravity branch hits in Core (code positions + host-literal branch shapes)' : `agy/antigravity branch hits: ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ` (+${hits.length - 8} more)` : ''}`)
+    hits.length === 0 ? `0 ${HOST_LITERALS.join('/')} branch hits in Core (code positions + host-literal branch shapes)` : `${HOST_LITERALS.join('/')} branch hits: ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ` (+${hits.length - 8} more)` : ''}`)
 }
 
 // ── 8. docs + per-host verify entry points ─────────────────────────────────────────────────────
 {
   const agents = readText(path.join(ROOT, 'AGENTS.md')) || ''
   const claudeDoc = exists(path.join(ROOT, 'CLAUDE.md'))
-  ok('docs.agentsMd', claudeDoc && /\bCodex\b/.test(agents) && /\b(agy|Antigravity)\b/i.test(agents),
-    `CLAUDE.md=${claudeDoc}, AGENTS.md mentions Codex=${/\bCodex\b/.test(agents)}, agy=${/\b(agy|Antigravity)\b/i.test(agents)}`)
+  const mentionsCodebuddy = /\bCodeBuddy\b/i.test(agents)
+  ok('docs.agentsMd', claudeDoc && /\bCodex\b/.test(agents) && /\b(agy|Antigravity)\b/i.test(agents) && mentionsCodebuddy,
+    `CLAUDE.md=${claudeDoc}, AGENTS.md mentions Codex=${/\bCodex\b/.test(agents)}, agy=${/\b(agy|Antigravity)\b/i.test(agents)}, CodeBuddy=${mentionsCodebuddy}`)
 
   const verifyCommands: Array<[string, string]> = Object.entries(hosts).map(([h, v]: [string, any]) => [h, String(v?.verify?.cmd || '')])
   const missingVerify: string[] = []

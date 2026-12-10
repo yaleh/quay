@@ -1,6 +1,6 @@
 #!/usr/bin/env node --experimental-strip-types
 /**
- * host-doctor.ts — READ-ONLY machine-state doctor for quay's three in-session hosts.
+ * host-doctor.ts — READ-ONLY machine-state doctor for quay's four in-session hosts.
  *
  * Answers ONE question per host: "does this machine's USER-SPACE install give a session
  * the same quay capability the other hosts get?" It reads only; it never installs,
@@ -53,14 +53,14 @@ import { spawnSync } from 'node:child_process'
 import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
 
 const USAGE = [
-  'host-doctor — READ-ONLY machine doctor for the Claude Code / Codex / agy quay surfaces',
+  'host-doctor — READ-ONLY machine doctor for the Claude Code / Codex / agy / CodeBuddy quay surfaces',
   '',
   'usage: node --experimental-strip-types plugin/scripts/host-doctor.ts [options]',
   '',
   '  --json               machine-readable report (one object: { hosts, verdict, exit })',
   '  --workspace <dir>    project whose .claude/.codex/.agents state is judged (default: cwd)',
   '  --home <dir>         HOME to read user-level installs from (default: $HOME)',
-  '  --host <id>          limit to one host: claude | codex | agy (default: all three)',
+  '  --host <id>          limit to one host: claude | codex | agy | codebuddy (default: all four)',
   '',
   'Exit: 0 compatible · 1 incompatible · 3 not-evaluated',
   '⛔ READ-ONLY: no install, no write, no rewrite of any host config.',
@@ -719,12 +719,100 @@ function doctorAgy(): HostReport {
   return { host: 'agy', verdict: verdictOf(checks), checks, readings }
 }
 
+// ── CodeBuddy adapter (MCP-ONLY host) ───────────────────────────────────────────────────────────
+//
+// CodeBuddy receives the quay MCP server and NO skill (hosts.codebuddy.skills.set = "none"): there
+// is no package, no skills tree and no versioned manifest to compare, so the machine reading is
+// about the ONE surface it owns — the user-level `.mcp.json` registration — plus the CLI's own
+// `mcp list` row.
+//
+// ⛔ THE SPAWN SOURCE IS A READING, NOT A CONSUMER RED. The tracked declaration names the stable
+// dist `~/.local/share/quay/quay.js`; a machine whose row points somewhere else (a dev checkout, a
+// different channel) is REPORTED with both paths. Judging "not the stable dist" red here would make
+// every dev round permanently red for a state the decision accepts (hard rule 12). What IS red is
+// an entry that does not resolve at all, or a missing/disabled row when the CLI is present.
+function doctorCodebuddy(): HostReport {
+  const checks: Check[] = []
+  const readings: Record<string, unknown> = {}
+  const h = HOSTS_JSON?.hosts?.codebuddy
+  const envKey = typeof h?.mcp?.configDirEnv === 'string' && h.mcp.configDirEnv ? String(h.mcp.configDirEnv) : 'CODEBUDDY_CONFIG_DIR'
+  const envDir = process.env[envKey]
+  const declaredConfig = path.resolve(expandHome(String(h?.mcp?.config ?? '~/.codebuddy/.mcp.json')))
+  // The CLI honours the config-dir env var; the doctor must read the file the CLI would read.
+  const configFile = envDir ? path.join(path.resolve(envDir), '.mcp.json') : declaredConfig
+  const dist = path.join(HOME, '.local', 'share', 'quay', 'quay.js')
+  readings.configDirEnv = envKey
+  readings.configDirEnvValue = envDir ? path.resolve(envDir) : null
+  readings.configFile = configFile
+  readings.stableDist = dist
+
+  const doc = readJsonOrNull<any>(configFile)
+  const text = readText(configFile)
+  const entry = doc?.mcpServers?.quay
+  const arg0 = Array.isArray(entry?.args) ? entry.args[0] : undefined
+  const foreign = doc?.mcpServers && typeof doc.mcpServers === 'object' ? Object.keys(doc.mcpServers).filter((n) => n !== 'quay') : []
+  readings.mcpEntries = doc?.mcpServers ? Object.keys(doc.mcpServers) : null
+  readings.foreignEntries = foreign
+
+  if (text === null) {
+    checks.push({ name: 'codebuddy.userMcp', state: 'not-evaluated', detail: `no readable ${configFile} — there is no user-level CodeBuddy install to inspect` })
+  } else if (!doc) {
+    checks.push({ name: 'codebuddy.userMcp', state: 'not-evaluated', detail: `${configFile} is not parseable JSON — the registration cannot be judged` })
+  } else if (!entry || typeof entry !== 'object') {
+    checks.push({ name: 'codebuddy.userMcp', state: 'failed', detail: `${configFile} carries no mcpServers.quay (entries: ${JSON.stringify(readings.mcpEntries)})` })
+  } else if (typeof arg0 !== 'string' || arg0 === '') {
+    checks.push({ name: 'codebuddy.userMcp', state: 'failed', detail: `mcpServers.quay.args[0] is ${JSON.stringify(arg0 ?? null)}` })
+  } else {
+    const resolved = path.resolve(expandHome(arg0))
+    readings.resolvedArgv0 = resolved
+    if (!exists(resolved)) {
+      checks.push({ name: 'codebuddy.userMcp', state: 'failed', detail: `quay args[0]=${arg0} does not resolve (${resolved})` })
+    } else if (resolved === path.resolve(dist)) {
+      checks.push({ name: 'codebuddy.userMcp', state: 'passed', detail: `user-level quay -> the stable dist ${arg0} (${foreign.length} other entr${foreign.length === 1 ? 'y' : 'ies'} preserved)` })
+    } else {
+      // A READING with both paths, not a red: another channel (dev checkout) is a legitimate state
+      // for this machine, and the doctor reports which source is live rather than judging it.
+      checks.push({ name: 'codebuddy.userMcp', state: 'passed', detail: `user-level quay -> ${arg0} (readable; NOT the stable dist ${dist} — recorded as a reading, not a red)` })
+    }
+  }
+
+  const cliPresent = which('codebuddy')
+  readings.cliPresent = cliPresent
+  const ver = cliPresent ? run('codebuddy', ['--version'], { cwd: WORKSPACE, timeoutMs: 20000 }) : null
+  readings.codebuddyVersion = ver ? ver.out.trim().split(/\r?\n/)[0] : null
+  if (!cliPresent) {
+    checks.push({ name: 'codebuddy.liveMcpList', state: 'not-evaluated', detail: 'codebuddy CLI absent — a missing client is not a pass' })
+  } else {
+    const list = run('codebuddy', ['mcp', 'list'], { cwd: WORKSPACE, timeoutMs: 30000 })
+    if (!list) {
+      checks.push({ name: 'codebuddy.liveMcpList', state: 'not-evaluated', detail: '`codebuddy mcp list` could not be executed' })
+    } else {
+      // `Needs approval` rows arrive on stderr (measured 2026-12-10) — both streams are scanned.
+      const out = list.out
+      const row = out.split(/\r?\n/).find((l) => /^\s*quay\s*:/.test(l))
+      readings.liveMcpRow = row ? row.trim() : null
+      if (!row) {
+        checks.push({ name: 'codebuddy.liveMcpList', state: 'failed', detail: `codebuddy mcp list has no quay row (command ok=${list.ok}; output: ${out.trim().slice(0, 200) || '(empty)'})` })
+      } else if (/✓\s*Connected/.test(row)) {
+        // ⛔ A ✓ is a CONNECT reading, never a tool count: measured 2026-12-10, the CLI prints ✓ even
+        // when tools/list fails. The tool count belongs to codebuddy-stage1-selfcheck's proxied arm.
+        checks.push({ name: 'codebuddy.liveMcpList', state: 'passed', detail: `${row.trim()} (a connect row — the tool count is read by codebuddy-stage1-selfcheck)` })
+      } else {
+        checks.push({ name: 'codebuddy.liveMcpList', state: 'failed', detail: `the quay row is not connected: ${row.trim()}` })
+      }
+    }
+  }
+
+  return { host: 'codebuddy', verdict: verdictOf(checks), checks, readings }
+}
+
 // ── main ─────────────────────────────────────────────────────────────────────────────────────────
 
-const want = ONLY ? [ONLY] : ['claude', 'codex', 'agy']
-const unknownHost = want.find((h) => !['claude', 'codex', 'agy'].includes(h))
+const ALL_HOSTS = ['claude', 'codex', 'agy', 'codebuddy']
+const want = ONLY ? [ONLY] : ALL_HOSTS
+const unknownHost = want.find((h) => !ALL_HOSTS.includes(h))
 if (unknownHost) {
-  console.error(`unknown --host: ${unknownHost} (expected claude | codex | agy)`)
+  console.error(`unknown --host: ${unknownHost} (expected ${ALL_HOSTS.join(' | ')})`)
   process.exit(2)
 }
 
@@ -732,7 +820,8 @@ const reports: HostReport[] = []
 for (const host of want) {
   if (host === 'claude') reports.push(doctorClaude())
   else if (host === 'codex') reports.push(doctorCodex())
-  else reports.push(doctorAgy())
+  else if (host === 'agy') reports.push(doctorAgy())
+  else reports.push(doctorCodebuddy())
 }
 
 const failed = reports.some((r) => r.verdict === 'incompatible')

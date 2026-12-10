@@ -498,3 +498,167 @@ test('C6 --evidence composes a report both probes can be read back from', () => 
   assert.equal(evidence.modelServiceProof.mcpPath.modelCapableInvocations, 0);
   assert.deepEqual(evidence.isolationProof.mcpPath.differences, []);
 });
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// D. the INSTALL surface (task gap-codebuddy-mcp-only-host-onboarding, AC3)
+//    The installer writes ONE member of `<config dir>/.mcp.json`. Every arm below is a reading of
+//    the FILE — sha256, the foreign entry's own bytes, the parse — never the installer's self-report.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const installerTs = path.join(pluginDir, 'scripts', 'codebuddy-mcp-install.ts');
+const selfcheckTs = path.join(pluginDir, 'scripts', 'codebuddy-stage1-selfcheck.ts');
+
+function isoInstallDirs(prefix = 'codebuddy-install-') {
+  const root = tmp(prefix);
+  const home = path.join(root, 'home');
+  const configDir = path.join(root, 'config');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.mkdirSync(configDir, { recursive: true });
+  // The stable dist the declaration expands to — an empty readable file is all the argv resolver reads.
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// fixture dist\n');
+  return { root, home, configDir, configFile: path.join(configDir, '.mcp.json') };
+}
+
+const install = (dirs, ...args) =>
+  runNode(installerTs, ['--json', '--config-dir', dirs.configDir, '--home', dirs.home, ...args], {
+    env: { HOME: dirs.home, CODEBUDDY_CONFIG_DIR: dirs.configDir },
+  });
+
+const FOREIGN_TEXT =
+  '{\n  "mcpServers": {\n    "foreign-entry": {\n      "command": "node",\n      "args": ["/opt/foreign/not-ours.mjs", "--serve"],\n      "env": {"FOREIGN_MARKER": "someone-else"}\n    }\n  }\n}\n';
+
+test('D1 the installer adds exactly one member, is idempotent (byte reading), and --verify judges the installed state', () => {
+  const dirs = isoInstallDirs();
+  fs.writeFileSync(dirs.configFile, FOREIGN_TEXT);
+
+  const first = install(dirs);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  const doc1 = parseJsonOut(first, 'D1-first');
+  assert.equal(doc1.verdict, 'installed');
+  assert.equal(doc1.readings.mergeMode, 'verbatim');
+
+  const parsed = JSON.parse(fs.readFileSync(dirs.configFile, 'utf8'));
+  const quay = parsed.mcpServers.quay;
+  assert.equal(quay.command, 'node', 'the declaration command is preserved');
+  assert.equal(quay.args[0], path.join(dirs.home, '.local', 'share', 'quay', 'quay.js'), '`~` is expanded to THIS machine\'s HOME');
+  assert.deepEqual(quay.args.slice(1), ['mcp']);
+  assert.deepEqual(Object.keys(parsed.mcpServers), ['foreign-entry', 'quay'], 'exactly one member was added');
+
+  const sha1 = fs.readFileSync(dirs.configFile);
+  const second = install(dirs);
+  const doc2 = parseJsonOut(second, 'D1-second');
+  assert.equal(second.status, 0);
+  assert.equal(doc2.verdict, 'unchanged', 'a second install with the same declaration writes nothing');
+  assert.ok(fs.readFileSync(dirs.configFile).equals(sha1), 'the file is byte-identical after the second install');
+
+  const verify = install(dirs, '--verify');
+  const doc3 = parseJsonOut(verify, 'D1-verify');
+  assert.equal(verify.status, 0, `${verify.stdout}\n${verify.stderr}`);
+  assert.equal(doc3.verdict, 'verified');
+  assert.equal(doc3.checks.find((c) => c.name === 'server.registered').state, 'passed');
+});
+
+test('D2 a pre-existing foreign entry survives VERBATIM through install and verify; --uninstall round-trips byte-identically', () => {
+  const dirs = isoInstallDirs();
+  fs.writeFileSync(dirs.configFile, FOREIGN_TEXT);
+  const foreignBlock = FOREIGN_TEXT.slice(FOREIGN_TEXT.indexOf('"foreign-entry"'), FOREIGN_TEXT.indexOf('}\n  }') + 1);
+
+  install(dirs);
+  const afterInstall = fs.readFileSync(dirs.configFile, 'utf8');
+  assert.ok(afterInstall.includes(foreignBlock), 'the foreign entry must be byte-identical after install');
+
+  install(dirs, '--verify');
+  const afterVerify = fs.readFileSync(dirs.configFile, 'utf8');
+  assert.equal(afterVerify, afterInstall, '--verify writes nothing at all');
+
+  const un = install(dirs, '--uninstall');
+  assert.equal(un.status, 0);
+  assert.equal(parseJsonOut(un, 'D2-uninstall').verdict, 'uninstalled');
+  assert.equal(fs.readFileSync(dirs.configFile, 'utf8'), FOREIGN_TEXT, 'install then uninstall returns the ORIGINAL bytes — the foreign entry was never reformatted');
+});
+
+test('D3 an unreadable/corrupt config is NOT-EVALUATED (exit 3) and the file is left untouched', () => {
+  const dirs = isoInstallDirs();
+  const corrupt = '{ "mcpServers": { "foreign-entry": { "command": "node" } '
+  fs.writeFileSync(dirs.configFile, corrupt);
+
+  const r = install(dirs);
+  const doc = parseJsonOut(r, 'D3');
+  assert.equal(r.status, 3, `a config that cannot be read must exit 3, got ${r.status}`);
+  assert.equal(doc.verdict, 'not-evaluated');
+  assert.ok(doc.checks.some((c) => c.state === 'not-evaluated' && /not JSON|mcpServers/.test(c.detail)), 'the refusal must NAME why');
+  assert.equal(fs.readFileSync(dirs.configFile, 'utf8'), corrupt, 'a refused install must not touch the file');
+
+  // Recovery arm: a readable config with the same foreign entry installs fine (the arm is not constant).
+  fs.writeFileSync(dirs.configFile, FOREIGN_TEXT);
+  assert.equal(install(dirs).status, 0);
+});
+
+test('D4 a declaration that is not the stable dist fails the declaration arm; a missing declaration is not-evaluated', () => {
+  const dirs = isoInstallDirs();
+  const badDecl = path.join(dirs.root, 'bad-mcp_config.json');
+  fs.writeFileSync(badDecl, JSON.stringify({ mcpServers: { quay: { type: 'stdio', command: 'node', args: ['/opt/somewhere/quay.js', 'mcp'] } } }));
+  const bad = install(dirs, '--declaration', badDecl);
+  const doc = parseJsonOut(bad, 'D4-bad');
+  assert.equal(bad.status, 1);
+  assert.equal(doc.checks.find((c) => c.name === 'declaration.stableDist').state, 'failed');
+
+  const gone = install(dirs, '--declaration', path.join(dirs.root, 'no-such-declaration.json'));
+  assert.equal(gone.status, 3, 'an unreadable declaration is not-evaluated, never installed');
+  assert.equal(parseJsonOut(gone, 'D4-gone').verdict, 'not-evaluated');
+});
+
+test('D5 --live reads the CLI row and a missing CLI is not-evaluated (never a pass)', () => {
+  const dirs = isoInstallDirs();
+  const fakeDir = tmp('codebuddy-install-fake-');
+  const { bin } = fakeCodebuddy(fakeDir, { mode: 'always-connected' });
+  const live = install(dirs, '--live', '--codebuddy', bin);
+  const doc = parseJsonOut(live, 'D5-live');
+  assert.equal(live.status, 0, `${live.stdout}\n${live.stderr}`);
+  assert.equal(doc.checks.find((c) => c.name === 'live.mcpRow').state, 'passed');
+
+  const missing = install(dirs, '--live', '--codebuddy', path.join(dirs.root, 'no-such-cli'));
+  const d2 = parseJsonOut(missing, 'D5-missing');
+  assert.equal(missing.status, 3, 'a missing client must not read as verified');
+  assert.equal(d2.checks.find((c) => c.name === 'live.mcpRow').state, 'not-evaluated');
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// E. the SELFCHECK (task gap-codebuddy-mcp-only-host-onboarding, AC4/AC5)
+//    The default-suite arm runs the REAL selfcheck with --no-live: it must reach NOT-EVALUATED on
+//    its session arms with reasons, never a pass on an unread input. The full live reading (real
+//    CodeBuddy from a nested cwd) is OPT-IN — it needs a vendored build and a signed-in CLI, and
+//    the guide's §4.4 rule is that an unset opt-in is a NAMED skip, never a pass.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+test('E1 --no-live: the session arms are not-evaluated with reasons; the static arms still take real readings', () => {
+  const r = runNode(selfcheckTs, ['--json', '--no-live'], { timeoutMs: 300_000 });
+  const doc = parseJsonOut(r, 'E1');
+  assert.equal(r.status, 3, `--no-live must exit 3, got ${r.status}`);
+  assert.equal(doc.verdict, 'not-evaluated');
+  for (const name of ['session.directConnect', 'session.tools']) {
+    const c = doc.checks.find((x) => x.name === name);
+    assert.equal(c.state, 'not-evaluated', `${name} must not pass without a live session`);
+    assert.ok(c.detail.trim().length > 0, `${name} needs a non-empty reason`);
+  }
+  // The declaration + tracked-config arms read the REPO, so they are real readings even with --no-live.
+  for (const name of ['declaration.codebuddy', 'declaration.skillsNone', 'declaration.noDriverSkillsDelivered', 'config.tracked', 'config.stableDist', 'config.noMachinePath']) {
+    assert.equal(doc.checks.find((x) => x.name === name).state, 'passed', `${name} must read the repo, not depend on the CLI`);
+  }
+});
+
+test('E2 (opt-in) the REAL selfcheck: nested-cwd initialize naming the Quay task-management tools', (t) => {
+  if (process.env.QUAY_TEST_LIVE_CODEBUDDY !== '1') {
+    t.skip('QUAY_TEST_LIVE_CODEBUDDY is unset — the live CodeBuddy session reading is opt-in (a named skip, never a pass)');
+    return;
+  }
+  const r = runNode(selfcheckTs, ['--json'], { timeoutMs: 900_000 });
+  const doc = parseJsonOut(r, 'E2');
+  assert.equal(r.status, 0, `the live selfcheck must pass: ${JSON.stringify(doc.checks.map((c) => [c.name, c.state, c.detail.slice(0, 200)]))}`);
+  assert.equal(doc.checks.find((c) => c.name === 'session.tools').state, 'passed');
+  assert.match(doc.checks.find((c) => c.name === 'session.tools').detail, /task_list\/task_get\/task_write\/task_check/);
+  assert.equal(doc.checks.find((c) => c.name === 'install.foreignEntryVerbatim').state, 'passed');
+  assert.equal(doc.checks.find((c) => c.name === 'install.idempotent').state, 'passed');
+  assert.equal(doc.checks.find((c) => c.name === 'isolation.userConfigUntouched').state, 'passed');
+  assert.equal(doc.checks.find((c) => c.name === 'isolation.zeroModelCalls').state, 'passed');
+});

@@ -31,10 +31,12 @@ any time `packages/quay/{bin,src}` changes without a full reinstall.
 
 ## Supported hosts
 
-The plugin is delivered to three coding-agent hosts — **Claude Code** (`driver+interactive`; the
+The plugin is delivered to four coding-agent hosts — **Claude Code** (`driver+interactive`; the
 only host that runs quay's autonomous driver loop), **Codex** and **Google Antigravity CLI
 (`agy`)** (`interactive`; they invoke the portable skills and reach the quay MCP server, with no
-autonomous lifecycle authority).
+autonomous lifecycle authority), and **CodeBuddy** (`interactive`, **MCP-only** — it reaches the
+quay task-management MCP tools and receives NO skill, so it can never execute a task or start a
+driver).
 
 What each host receives is declared **once**, in [`hosts.json`](hosts.json): the portable skill
 set, the host-only exclusions (with reasons), MCP registration shape, and delivery kind. The

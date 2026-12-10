@@ -32,13 +32,17 @@ deeper research story. Neither is required reading to install or use `quay`.
 
 ## Supported hosts
 
-`quay` is delivered to three coding-agent hosts today:
+`quay` is delivered to four coding-agent hosts today:
 
 - **Claude Code** — `driver+interactive`: the only host that can run the autonomous driver loop
   (subagent dispatch, cross-session delivery, host scheduling).
 - **Codex** and **Google Antigravity CLI (`agy`)** — `interactive`: a human-authorized operator
   session can invoke the portable skills and reach the quay MCP server; neither has autonomous
   lifecycle authority.
+- **CodeBuddy** — `interactive`, **MCP-only**: it reaches the same quay task-management MCP tools
+  and receives **no skill** (`skills.set: "none"`) — it never executes a task and never starts a
+  driver. Register it with `bash plugin/scripts/codebuddy-mcp-install.sh`; verify with
+  `bash plugin/scripts/codebuddy-stage1-selfcheck.sh`.
 
 There is exactly **one** declaration of what each host receives and how: [`plugin/hosts.json`](plugin/hosts.json).
 Two checkers make it falsifiable — `plugin/scripts/host-doctor.ts` judges the machine state,

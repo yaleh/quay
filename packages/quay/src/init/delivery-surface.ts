@@ -433,6 +433,7 @@ export function printInstallSteps(opts: InstallStepsOptions = {}): string {
     ...(userScope.state === "present" ? upgradeAndTrustSteps() : freshInstallSteps(opts.requestedScope)),
     ...codexInstallSteps(),
     ...agyInstallSteps(),
+    ...codebuddyInstallSteps(homeDir),
     "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
     "",
   ].join("\n");
@@ -571,6 +572,65 @@ function agyInstallSteps(): string[] {
     "  # VERIFY (three-valued):",
     "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/agy-stage1-selfcheck.sh\"",
   ];
+}
+
+/**
+ * The CodeBuddy section — an MCP-ONLY host (task gap-codebuddy-mcp-only-host-onboarding).
+ *
+ * It DETECTS before installing, like every other host here: the user-scope config is read first, so
+ * an already-registered server is never duplicated. Two measured facts shape it (CodeBuddy 2.190.0,
+ * 2026-12-10): the CLI's writer is USER scope (`CODEBUDDY_CONFIG_DIR/.mcp.json`, default
+ * `~/.codebuddy/.mcp.json`), and `mcp list` prints `Needs approval` for a project-scoped server —
+ * which is why this prints no project-scoped recipe at all.
+ *
+ * ⛔ `quay init` does NOT install here. It prints the ONE command, and that command is the installer
+ * (verbatim merge: entries it did not create stay byte-identical). No skill is delivered to this
+ * host — the declaration is `skills.set: "none"`.
+ */
+function codebuddyInstallSteps(homeDir: string): string[] {
+  const configFile = path.join(process.env.CODEBUDDY_CONFIG_DIR || path.join(homeDir, ".codebuddy"), ".mcp.json");
+  const reading = readQuayRegistration(configFile);
+  const state =
+    reading === "present"
+      ? "  ✓ ALREADY REGISTERED at user scope — do NOT add a second entry."
+      : reading === "absent"
+        ? "  (no quay entry yet)"
+        : "  ⚠ the CodeBuddy user config could not be read — CHECK IT FIRST (see the command below);";
+  return [
+    "",
+    "── 4. CodeBuddy (MCP-only — no skill is delivered to this host) ────────────────",
+    `  # DETECT FIRST — the user-scope config is ${configFile}`,
+    "  node -e \"const d=require(process.argv[1]);console.log(d.mcpServers&&d.mcpServers.quay?'quay present':'no quay entry')\" \"" + configFile + "\" 2>/dev/null",
+    state,
+    "  #",
+    "  # INSTALL / VERIFY — the installer merges ONE member and leaves every other entry verbatim;",
+    "  # a second run writes nothing. Three-valued exit: 0 ok · 1 failed · 3 not evaluated.",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codebuddy-mcp-install.sh\"",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codebuddy-mcp-install.sh\" --verify",
+    "  #",
+    "  # REMOVE (only the quay member; other servers are untouched):",
+    "  bash \"${CLAUDE_PLUGIN_ROOT}/scripts/codebuddy-mcp-install.sh\" --uninstall",
+  ];
+}
+
+/**
+ * Three-valued read of a CodeBuddy user config: `present` (a `quay` member exists), `absent` (the
+ * file is readable and carries none), `not-evaluated` (unreadable / unparseable — the caller must
+ * say so, never print the `absent` recipe for it; 硬规则 3b).
+ */
+function readQuayRegistration(configFile: string): "present" | "absent" | "not-evaluated" {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configFile, "utf8");
+  } catch {
+    return "not-evaluated";
+  }
+  try {
+    const doc = JSON.parse(raw) as { mcpServers?: Record<string, unknown> };
+    return doc.mcpServers && typeof doc.mcpServers === "object" && "quay" in doc.mcpServers ? "present" : "absent";
+  } catch {
+    return "not-evaluated";
+  }
 }
 
 /**

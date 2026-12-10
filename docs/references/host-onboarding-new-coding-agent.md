@@ -7,14 +7,15 @@
 > the file wins and this guide is the bug.
 >
 > **Audience.** A maintainer (human or agent) adding support for a coding-agent CLI that is not
-> Claude Code, Codex, or agy. The work is *host integration*, not product architecture: quay Core
-> and the Provider ABI stay host-agnostic.
+> Claude Code, Codex, agy, or CodeBuddy. The work is *host integration*, not product architecture:
+> quay Core and the Provider ABI stay host-agnostic.
 >
 > **Measured, not assumed.** Every host-specific claim below carries a date and a version. The
-> three current hosts are declared in `plugin/hosts.json`; read that file first. The 2026-12-10
+> four current hosts are declared in `plugin/hosts.json`; read that file first. The 2026-12-10
 > reading was: Claude Code `driver+interactive` / 15 skills / plugin delivery; Codex `interactive`
 > / 12 portable skills / package delivery; agy `interactive` / 12 portable skills / package
-> delivery with a user-level MCP registration.
+> delivery with a user-level MCP registration; CodeBuddy `interactive` / **0 skills (MCP-only)** /
+> user-level MCP registration.
 
 ---
 
@@ -25,7 +26,7 @@ A host is supported only when **four** surfaces exist and are judged:
 | Surface | Question it answers | Where it lives | How it is judged |
 |---|---|---|---|
 | **Declared** | What does this host receive, and how? | `plugin/hosts.json` | `host-parity-check` (`hosts.allDeclared`) |
-| **Packaged** | Does the package actually carry the declared skills, MCP declaration, and runtime files? | `plugin/<host>/` (package hosts) or `plugin/` (plugin hosts) | `host-parity-check` package arms + package builder/installer |
+| **Packaged** | Does the package actually carry the declared skills, MCP declaration, and runtime files? | `plugin/<host>/` (package hosts) or `plugin/` (plugin hosts); an MCP-only host carries `plugin/<host>/mcp_config.json` and nothing else | `host-parity-check` package arms + package builder/installer |
 | **Installable** | Can a user install it reproducibly, and does the installed state match? | `plugin/scripts/<host>-plugin-install.sh` (+ optional package builder) | installer `--verify`, `<host>-stage1-selfcheck.sh`, `host-doctor` |
 | **Judged** | Can each claim be false, and is "could not measure" a distinct value? | doctor/parity checks + tests | exit `0/1/3`, positive and negative arms |
 
@@ -40,6 +41,12 @@ discovers and executes the skill" are different claims; do not collapse them int
   delivery, host scheduling). Only Claude Code has this today.
 - `interactive` — a human-authorized operator session can invoke skills and reach MCP; no
   autonomous lifecycle authority.
+- `interactive`, **MCP-only** (`skills.set: "none"`) — the host receives the quay MCP server and
+  NO skill (CodeBuddy, measured 2026-12-10). This is a legitimate fourth shape, not a gap: an MCP
+  client that manages tasks needs the task tools, and giving it `execute` / `loop-driver` /
+  `drivers` would hand it authority its declaration denies. `host-parity-check`'s
+  `codebuddy.mcpOnly` arm reds if the delivered tree ever grows a skill, and `session.tools` in the
+  self-check names the task tools the client actually lists.
 
 Do not claim `driver` for a host that has no subagent/session primitive. If a host can execute
 tasks serially but cannot dispatch subagents, say so in every skill's `## Host mapping` and keep
@@ -66,8 +73,8 @@ Add one `hosts.<id>` block. Never add a parallel list elsewhere.
   "role": "interactive",                       // or "driver+interactive"
   "invocation": "$",                           // "/" or "$" — the host's skill invocation syntax
   "skills": {
-    "set": "portable",                         // "all" (15 incl. host-only) or "portable"
-    "delivery": "package",                     // "plugin" or "package"
+    "set": "portable",                         // "all" (15 incl. host-only), "portable", or "none" (MCP-only)
+    "delivery": "package",                     // "plugin", "package", or "none" (MCP-only)
     "packageRoot": "skills"                    // only when the host reads a package-root skills/
   },
   "mcp": {
@@ -207,6 +214,12 @@ Add `doctor<Host>()`, dispatch it, and extend the host list (the file currently 
 | `<host>.liveMcpList` | a `<host> mcp list` row names the server | not-evaluated if CLI absent |
 | `<host>.versionVsStableDist` | installed version == stable dist version | not-evaluated when either is unreadable |
 
+An MCP-only host has no skills and no versioned manifest, so its doctor adapter judges the ONE
+surface it owns: the user-level config parses, an enabled `quay` member exists, and its `args[0]`
+RESOLVES (a resolvable source that is not the stable dist is a READING naming both paths — a dev
+channel must be able to reach exit 0, hard rule 12), plus the CLI's own `mcp list` row. A missing
+config, a missing CLI, or an unparseable config is `not-evaluated`, never `compatible`.
+
 `host-doctor` is **not** hermetic (it reads `$HOME`, spawns CLIs). Do not put it in the suite or
 fan-in gates. It is a manual/scheduled instrument; a scheduled run must report exit 3 separately
 from exit 1.
@@ -216,7 +229,10 @@ from exit 1.
 Add the host to `hosts.allDeclared`, add the token to `skills.hostMappingCoversAllHosts`, and add
 package arms. Minimum checks:
 
-- `<host>.packageFiles` — manifest + MCP declaration exist;
+- `<host>.packageFiles` — manifest + MCP declaration exist (an MCP-only host: the MCP declaration
+  only, STRICT JSON, naming the stable dist and no machine-absolute path);
+- `<host>.mcpOnly` (MCP-only hosts) — the declaration delivers no skill set AND the shipped tree
+  carries no `skills/` and none of `execute` / `loop-driver` / `drivers`;
 - `<host>.skillsDelivered` — every `portableSkills` entry present under the package root;
 - `<host>.runtimeClosure` — the derived runtime references resolve inside the package;
 - `<host>.skillBodyLimit` — every portable body ≤ the declared limit;
@@ -266,7 +282,6 @@ behind `QUAY_TEST_LIVE_<HOST>=1`. Unset ⇒ a named skip, never a pass. If the h
 ### 5.1 `## Host mapping` in every portable skill
 
 Each portable `plugin/skills/<name>/SKILL.md` gets a row/column covering:
-
 | Capability | Required content |
 |---|---|
 | invoke | the host's syntax (`/name`, `$name`, …) |
@@ -274,6 +289,10 @@ Each portable `plugin/skills/<name>/SKILL.md` gets a row/column covering:
 | cross-session | available / not available — never silently omitted |
 | MCP | how the server is registered and how the tool is spelled |
 | plugin root | `${CLAUDE_PLUGIN_ROOT}` / package root / installed dir / stable dist |
+
+⛔ A `skills.set: "none"` (MCP-only) host is deliberately NOT in these mappings: the section
+describes SKILL delivery, and requiring an MCP-only host there would be a second, contradictory
+declaration. `plugin/test/host-parity-check.test.mjs` pins that exclusion with its own arm.
 
 `execute`, `loop-driver`, and `quay-task-to-plan` must state both the no-subagent serial fallback
 and a fail-closed condition.
@@ -411,6 +430,12 @@ These cost real rounds. Treat them as constraints to measure, not folklore.
 - `plugin/scripts/codex-plugin-package.ts` — the package build/verify/install precedent.
 - `plugin/scripts/agy-plugin-install.sh` — the package stage/install/verify precedent.
 - `plugin/scripts/agy-compat-probe.ts`, `agy-mcp-path-probe.ts` — the measurement precedent.
+- `plugin/scripts/codebuddy-mcp-install.ts` (+ `.sh`) — the MCP-ONLY install precedent: a
+  verbatim, idempotent merge into the user config, with entries it did not create left
+  byte-identical.
+- `plugin/scripts/codebuddy-stage1-selfcheck.ts` (+ `.sh`) — the MCP-only self-check precedent:
+  isolated install + a REAL nested-cwd initialize whose tool count comes from the client's own
+  proxied `tools/list`.
 - `plugin/test/agy-recover-dispatch-live.test.mjs` — the opt-in behavior-eval precedent.
 - `AGENTS.md` — the host-facing operating surface.
 - `docs/references/external-consumer-cli-location.md` — the repo's "measured, dated, no second

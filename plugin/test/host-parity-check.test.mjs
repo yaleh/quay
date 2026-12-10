@@ -117,12 +117,20 @@ function makeRepo() {
   fs.mkdirSync(at('plugin', 'agy', 'skills'), { recursive: true })
   for (const name of PORTABLE) fs.symlinkSync(path.join('..', '..', 'skills', name), at('plugin', 'agy', 'skills', name))
 
+  // CodeBuddy — the MCP-ONLY host (task gap-codebuddy-mcp-only-host-onboarding): ONE tracked
+  // declaration and NO skill tree. Both halves are supplied here, because the positive control
+  // has to be green for the RIGHT reason: the `codebuddy.mcpOnly` arm reds on a skills/ tree, and
+  // the `codebuddy.packageFiles` arm reds on a declaration that is not the strict-JSON stable dist.
+  writeJson(at('plugin', 'codebuddy', 'mcp_config.json'), {
+    mcpServers: { quay: { type: 'stdio', command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] } },
+  })
+
   // Core (must carry no agy/antigravity branch).
   writeFile(at('packages', 'quay', 'src', 'index.ts'), 'export const core = 1\n')
   writeFile(at('packages', 'quay-native', 'src', 'index.ts'), 'export const native = 1\n')
 
   // Docs the declaration names.
-  writeFile(at('AGENTS.md'), '# AGENTS\n\nCodex and agy both drive quay.\n')
+  writeFile(at('AGENTS.md'), '# AGENTS\n\nCodex, agy and CodeBuddy both drive quay.\n')
   writeFile(at('CLAUDE.md'), '# CLAUDE\n')
 
   // Supported-hosts docs (gap-host-docs-supported-hosts-pointer): the three carriers point at the
@@ -132,7 +140,7 @@ function makeRepo() {
   for (const p of POINTER_CARRIERS) writeFile(at(...p.split('/')), `# ${p}\n\nSee [the guide](${GUIDE}).\n`)
 
   // Verify entry points named by hosts.json.
-  for (const p of ['plugin/scripts/host-doctor.ts', 'plugin/scripts/codex-stage1-selfcheck.sh', 'plugin/scripts/agy-stage1-selfcheck.sh']) {
+  for (const p of ['plugin/scripts/host-doctor.ts', 'plugin/scripts/codex-stage1-selfcheck.sh', 'plugin/scripts/agy-stage1-selfcheck.sh', 'plugin/scripts/codebuddy-stage1-selfcheck.sh']) {
     writeFile(at(...p.split('/')), '\n')
   }
 
@@ -202,6 +210,113 @@ test('host-parity-check: a canonical SKILL.md missing from plugin/skills is red 
   assert.equal(c.state, 'failed')
   assert.match(c.detail, /drivers/)
   assert.match(c.detail, /\b11\/12\b/)
+})
+
+// ── CodeBuddy: the MCP-ONLY host (task gap-codebuddy-mcp-only-host-onboarding, AC2) ──────
+// Two claims, and each gets its own arms because either one alone is satisfiable by a wrong tree:
+// the carried declaration must exist AND be the strict-JSON stable dist, and the host must deliver
+// NO execution skill. Restore arms are included, so neither check passes by being constant.
+
+test('host-parity-check: the codebuddy declaration is strict JSON naming the stable dist and the mcp subcommand', () => {
+  const repo = makeRepo()
+  const green = check(runParity(repo.root), 'codebuddy.packageFiles')
+  assert.equal(green.state, 'passed', green.detail)
+  assert.match(green.detail, /strictJson=true/)
+  assert.match(green.detail, /portable stable dist=true/)
+
+  // ① a COMMENTED declaration: agy's installer-vs-validator trap, judged here instead of at install.
+  writeFile(repo.at('plugin', 'codebuddy', 'mcp_config.json'), '// a comment\n{ "mcpServers": { "quay": { "command": "node", "args": ["~/.local/share/quay/quay.js", "mcp"] } } }\n')
+  const commented = check(runParity(repo.root), 'codebuddy.packageFiles')
+  assert.equal(commented.state, 'failed')
+  assert.match(commented.detail, /strictJson=false/)
+
+  // ② a machine-absolute path: the tracked file must stay portable.
+  writeJson(repo.at('plugin', 'codebuddy', 'mcp_config.json'), {
+    mcpServers: { quay: { type: 'stdio', command: 'node', args: ['/home/someone/work/quay/plugin/vendor/quay/dist/quay.js', 'mcp'] } },
+  })
+  const absolute = check(runParity(repo.root), 'codebuddy.packageFiles')
+  assert.equal(absolute.state, 'failed')
+  assert.match(absolute.detail, /machine-absolute path=true/)
+
+  // ③ restore: the SAME check is green again.
+  writeJson(repo.at('plugin', 'codebuddy', 'mcp_config.json'), {
+    mcpServers: { quay: { type: 'stdio', command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] } },
+  })
+  assert.equal(check(runParity(repo.root), 'codebuddy.packageFiles').state, 'passed')
+})
+
+test('host-parity-check: codebuddy delivers NO skill — a skills/ tree with execute is red, and the declaration drifting to "portable" is red', () => {
+  const repo = makeRepo()
+  assert.equal(check(runParity(repo.root), 'codebuddy.mcpOnly').state, 'passed')
+
+  // ① a delivered execution skill (the exact thing the host declaration denies).
+  fs.mkdirSync(repo.at('plugin', 'codebuddy', 'skills', 'execute'), { recursive: true })
+  writeFile(repo.at('plugin', 'codebuddy', 'skills', 'execute', 'SKILL.md'), '# execute\n')
+  const withSkill = check(runParity(repo.root), 'codebuddy.mcpOnly')
+  assert.equal(withSkill.state, 'failed')
+  assert.match(withSkill.detail, /execute/, 'the red must NAME the delivered execution skill')
+  assert.match(withSkill.detail, /skills exists=true/)
+
+  // ② remove the tree, drift the DECLARATION instead → same check, other half.
+  fs.rmSync(repo.at('plugin', 'codebuddy', 'skills'), { recursive: true, force: true })
+  const drifted = JSON.parse(fs.readFileSync(repo.at('plugin', 'hosts.json'), 'utf8'))
+  drifted.hosts.codebuddy.skills = { set: 'portable', delivery: 'package' }
+  writeJson(repo.at('plugin', 'hosts.json'), drifted)
+  const declRed = check(runParity(repo.root), 'codebuddy.mcpOnly')
+  assert.equal(declRed.state, 'failed')
+  assert.match(declRed.detail, /"set":"portable"/, 'the red must quote the drifted declaration')
+
+  // ③ restore BOTH: green again (the check is not constant in either direction).
+  writeJson(repo.at('plugin', 'hosts.json'), JSON.parse(fs.readFileSync(hostsJsonPath, 'utf8')))
+  assert.equal(check(runParity(repo.root), 'codebuddy.mcpOnly').state, 'passed')
+})
+
+test('host-parity-check: hosts.allDeclared reds when the CodeBuddy declaration disappears, naming the declared set', () => {
+  const repo = makeRepo()
+  const hosts = JSON.parse(fs.readFileSync(repo.at('plugin', 'hosts.json'), 'utf8'))
+  delete hosts.hosts.codebuddy
+  writeJson(repo.at('plugin', 'hosts.json'), hosts)
+
+  const report = runParity(repo.root)
+  const c = check(report, 'hosts.allDeclared')
+  assert.equal(c.state, 'failed')
+  assert.match(c.detail, /declared hosts: claude, codex, agy$/, 'the detail must enumerate the hosts it DID find')
+  assert.equal(report.status, 1)
+})
+
+test('host-parity-check: a portable skill does NOT have to name CodeBuddy in its ## Host mapping (MCP-only host)', () => {
+  // The `## Host mapping` section describes SKILL delivery; CodeBuddy receives no skill at all, so
+  // requiring it there would be a second, contradictory declaration. The fixture's bodies name the
+  // three skill-delivering hosts only — the positive control above already proves that is green;
+  // this arm names the REASON so a future edit cannot "fix" it into a requirement.
+  const repo = makeRepo()
+  const report = runParity(repo.root)
+  assert.equal(check(report, 'skills.hostMappingCoversAllHosts').state, 'passed')
+  for (const name of PORTABLE) {
+    const body = fs.readFileSync(repo.at('plugin', 'skills', name, 'SKILL.md'), 'utf8')
+    assert.doesNotMatch(body, /CodeBuddy/i, `${name}'s mapping must not be required to name the MCP-only host`)
+  }
+})
+
+test('host-parity-check: AGENTS.md must name the MCP-only host, and Core must carry no CodeBuddy BRANCH', () => {
+  const repo = makeRepo()
+  // ① docs.agentsMd — a host the docs never name is a host a reader cannot find.
+  writeFile(repo.at('AGENTS.md'), '# AGENTS\n\nCodex and agy both drive quay.\n')
+  const docs = check(runParity(repo.root), 'docs.agentsMd')
+  assert.equal(docs.state, 'failed')
+  assert.match(docs.detail, /CodeBuddy=false/)
+  writeFile(repo.at('AGENTS.md'), '# AGENTS\n\nCodex, agy and CodeBuddy both drive quay.\n')
+  assert.equal(check(runParity(repo.root), 'docs.agentsMd').state, 'passed')
+
+  // ② core.noAgyBranch's literal list now includes the new host: a real COMPARISON reds, naming the
+  //    file and the literal; restoring the Core file returns it to green.
+  writeFile(repo.at('packages', 'quay', 'src', 'index.ts'), 'export const pick = (host: string) => host === "codebuddy"\n')
+  const branch = check(runParity(repo.root), 'core.noAgyBranch')
+  assert.equal(branch.state, 'failed')
+  assert.match(branch.detail, /packages\/quay\/src\/index\.ts/)
+  assert.match(branch.detail, /codebuddy/)
+  writeFile(repo.at('packages', 'quay', 'src', 'index.ts'), 'export const core = 1\n')
+  assert.equal(check(runParity(repo.root), 'core.noAgyBranch').state, 'passed')
 })
 
 // ── Host mapping arms ───────────────────────────────────────────────────────────────────

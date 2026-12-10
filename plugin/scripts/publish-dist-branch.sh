@@ -16,7 +16,7 @@
 # commit to assemble + push the dist-plugin branch, and cleans that worktree
 # up afterward. Safe to re-run.
 #
-# Usage: bash plugin/scripts/publish-dist-branch.sh [--remote <name>] [--branch <name>] [--push] [--install-codex] [--install-agy]
+# Usage: bash plugin/scripts/publish-dist-branch.sh [--remote <name>] [--branch <name>] [--push] [--install-codex] [--install-agy] [--install-codebuddy]
 #   --remote <name>   git remote to push to (default: origin)
 #   --branch <name>   orphan branch name (default: dist-plugin)
 #   --push            actually push to the remote (default: build + commit locally only,
@@ -47,7 +47,7 @@ REMOTE="origin"
 BRANCH="dist-plugin"
 DO_PUSH=false
 DO_BUILD=true
-INSTALL_CODEX=false; INSTALL_AGY=false
+INSTALL_CODEX=false; INSTALL_AGY=false; INSTALL_CODEBUDDY=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -57,6 +57,7 @@ while [ $# -gt 0 ]; do
     --no-build) DO_BUILD=false; shift ;;
     --install-codex) INSTALL_CODEX=true; shift ;;
     --install-agy) INSTALL_AGY=true; shift ;;
+    --install-codebuddy) INSTALL_CODEBUDDY=true; shift ;;
     *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -185,7 +186,7 @@ SHELL_EXCLUDES="$(node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/s
 # unreadable. Chained onto the existing rsync line (⛔ not a new code line: `plugin/scripts/
 # sh-census-check.ts` ratchets this file's effective-line count), fail-closed under `set -e`'s
 # explicit form — the `|| {…; exit 1; }` arm keeps the abort even if a caller disables errexit.
-rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}" && [ -s "${WORK}/agy/plugin.json" ] && [ -s "${WORK}/hosts.json" ] || { echo "ERROR: the assembled artifact is missing agy/plugin.json or hosts.json — refusing to publish a tree that cannot carry the agy package or its single declaration." >&2; exit 1; }
+rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}" && [ -s "${WORK}/agy/plugin.json" ] && [ -s "${WORK}/hosts.json" ] && [ -s "${WORK}/codebuddy/mcp_config.json" ] || { echo "ERROR: the assembled artifact is missing agy/plugin.json, codebuddy/mcp_config.json or hosts.json — refusing to publish a tree that cannot carry a host package or its single declaration." >&2; exit 1; }
 
 # ── THE CODEX PLUGIN SURFACE (gap-codex-plugin-surface-not-installable; layout + args fixed by
 #    gap-codex-plugin-mcp-json-nested-in-wrong-level — Bug A layout, Bug B session-cwd-independence;
@@ -389,3 +390,12 @@ fi
 # dereferenced, installs, idempotently registers the user-level MCP server, and judges the result.
 # ⛔ CI never passes this flag (the workflow's publish step has no --install-agy).
 if $INSTALL_AGY; then echo "[publish-dist-branch] installing the agy package from the artifact (--install-agy) ..."; bash "${PLUGIN_DIR}/scripts/agy-plugin-install.sh" --package "${WORK}/agy" --dist-root "$WORK"; fi
+
+# ── CODEBUDDY MCP-ONLY INSTALL (--install-codebuddy ONLY) ──────────────────────────────────────
+# CodeBuddy receives the MCP server and NO skill (plugin/hosts.json hosts.codebuddy.skills.set =
+# "none"), so there is no package to assemble — the artifact carries `codebuddy/mcp_config.json` and
+# the installer merges ONE member into the user's `.mcp.json` (verbatim; entries it did not create
+# stay byte-identical). The dist is synced from the just-published artifact root for the same reason
+# as the agy/codex arms: a publisher must not install a stale dev checkout's bundle.
+# ⛔ CI never passes this flag (the workflow's publish step has none), so a runner's $HOME is untouched.
+if $INSTALL_CODEBUDDY; then echo "[publish-dist-branch] installing the CodeBuddy MCP registration from the artifact (--install-codebuddy) ..."; bash "${PLUGIN_DIR}/scripts/codex-mcp-sync.sh" --install-only --dist-root "$WORK" && bash "${PLUGIN_DIR}/scripts/codebuddy-mcp-install.sh" --declaration "${WORK}/codebuddy/mcp_config.json"; fi

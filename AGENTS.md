@@ -113,6 +113,35 @@ identical before and after. `host-doctor --host agy` reads the channel (`agy.dev
 in the dev workspace release OR dev are both readings (neither red), only "both enabled at once" is
 red, and a consumer project still expects release. Skill delivery stays `agy-plugin-install.sh`'s job.
 
+## CodeBuddy — MCP-only host (measured, not assumed)
+
+CodeBuddy is the one host that receives **no skill at all**: `plugin/hosts.json` declares
+`hosts.codebuddy.skills = {"set": "none", "delivery": "none"}`, role `interactive`. It is a
+task-management surface — never an execution host, never a driver, and `execute` / `loop-driver` /
+`drivers` are deliberately NOT delivered to it.
+
+MCP is the whole onboarding, and the shape was MEASURED on CodeBuddy 2.190.0 (2026-12-10):
+
+- the CLI's own writer is user scope: `codebuddy mcp add-json -s user quay <json>` writes
+  `<CODEBUDDY_CONFIG_DIR>/.mcp.json` (default `~/.codebuddy/.mcp.json`);
+- a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`, and whether an
+  APPROVED SESSION reads it needs a model round-trip — recorded `not-evaluated`, never passed;
+- `mcp list` prints `✓ Connected` even when the server's `tools/list` FAILS, so a ✓ is a connect
+  row, not a tool count.
+
+Install (idempotent; ONLY the `quay` member is written — an MCP entry this tool did not create is
+left byte-identical, because the CLI's own `add-json` re-serializes the whole file):
+
+```bash
+bash plugin/scripts/codebuddy-mcp-install.sh            # install (idempotent)
+bash plugin/scripts/codebuddy-mcp-install.sh --verify   # judge the installed state
+bash plugin/scripts/codebuddy-mcp-install.sh --uninstall # remove ONLY the quay member
+bash plugin/scripts/codebuddy-stage1-selfcheck.sh       # isolated install + real nested-cwd initialize
+```
+
+Exit codes are three-valued everywhere: `0` pass · `1` fail · `3` not-evaluated (CLI absent,
+unreadable config, or the stable dist could not be installed) — a missing CLI is never a pass.
+
 ## The write discipline (every mutation)
 
 read + capability check → EXPLICIT human authorization → before-snapshot + semantic diff

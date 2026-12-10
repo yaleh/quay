@@ -116,6 +116,17 @@ function makeMachine(opts = {}) {
   // equals the stable dist's by construction, so a green machine is green for a reason.
   writeJson(path.join(agyPlugin, 'plugin.json'), { name: 'quay', version })
 
+  // ── CodeBuddy user-level MCP registration (MCP-ONLY host, task
+  //    gap-codebuddy-mcp-only-host-onboarding): the ONE surface it owns. Two foreign entries are
+  //    present on purpose — the host is a task-management surface that must not disturb other
+  //    servers a user already registered.
+  writeJson(path.join(home, '.codebuddy', '.mcp.json'), {
+    mcpServers: {
+      'foreign-entry': { command: 'node', args: [path.join(root, 'foreign.mjs'), '--serve'] },
+      quay: { type: 'stdio', command: 'node', args: [dist, 'mcp'] },
+    },
+  })
+
   // ── the workspace the doctor judges ─────────────────────────────────────────────────────
   // Portable skill bodies, small enough to sit under agy's 24 KB loader limit.
   for (const name of PORTABLE) writeFile(path.join(ws, 'plugin', 'skills', name, 'SKILL.md'), `# ${name}\n\nfixture body\n`)
@@ -138,14 +149,28 @@ function makeMachine(opts = {}) {
       'exit 0',
     ].join('\n')
   )
+  // The CodeBuddy CLI: `--version` + `mcp list`. The row shape is the MEASURED one (2026-12-10):
+  // `name: <argv> - ✓ Connected`. `CODEBUDDY_TEST_ROW` lets one arm bend the row into the
+  // failed-to-connect form without a second fixture.
+  writeSh(
+    path.join(bin, 'codebuddy'),
+    [
+      'if [ "$1" = "--version" ]; then echo "2.190.0"; exit 0; fi',
+      `if [ "$1" = "mcp" ] && [ "$2" = "list" ]; then echo "Checking MCP server health..."; echo "quay: node ${dist} mcp - \${CODEBUDDY_TEST_ROW:-✓ Connected}"; exit 0; fi`,
+      'exit 0',
+    ].join('\n')
+  )
 
   return { root, home, ws, bin, dist, version, codexPlugin, claudeInstall, agyPlugin }
 }
 
-function runDoctor({ home, workspace, host = null, pathEnv = null }) {
+function runDoctor({ home, workspace, host = null, pathEnv = null, extraEnv = {} }) {
   const args = ['--experimental-strip-types', doctor, '--json', '--workspace', workspace, '--home', home]
   if (host) args.push('--host', host)
-  const env = { ...process.env }
+  // ⛔ CODEBUDDY_CONFIG_DIR is cleared: the CLI honours it, so an ambient value from the operator's
+  // shell would make this fixture read a config the test never created (hard rule 4 — a machine
+  // reading this test did not take).
+  const env = { ...process.env, CODEBUDDY_CONFIG_DIR: '', ...extraEnv }
   if (pathEnv !== null) env.PATH = pathEnv
   const r = spawnSync(process.execPath, args, { encoding: 'utf8', env, timeout: 120_000 })
   let json = null
@@ -174,7 +199,7 @@ test('host-doctor: a fully provisioned machine reports every host compatible and
 
   assert.equal(report.status, 0, `expected exit 0, got ${report.status}\n${report.stdout}\n${report.stderr}`)
   assert.equal(report.json.verdict, 'compatible')
-  assert.deepEqual(report.json.hosts.map((h) => h.host), ['claude', 'codex', 'agy'])
+  assert.deepEqual(report.json.hosts.map((h) => h.host), ['claude', 'codex', 'agy', 'codebuddy'])
   for (const host of report.json.hosts) {
     const red = host.checks.filter((c) => c.state !== 'passed')
     assert.equal(host.verdict, 'compatible', `${host.host} is not compatible: ${JSON.stringify(red)}`)
@@ -523,4 +548,111 @@ test('host-doctor: agy — the dev-channel reading exists ONLY in the dev worksp
   assert.equal(states(red, 'agy')['agy.userMcp'], 'failed', 'two channels on a consumer machine is a red')
   assert.equal(states(red, 'agy')['agy.devWorkspaceMcpSource'], undefined)
   assert.equal(red.status, 1)
+})
+
+// ── CodeBuddy: the MCP-ONLY host (task gap-codebuddy-mcp-only-host-onboarding, AC5) ───────────────
+//
+// CodeBuddy owns exactly ONE machine surface — the user-level `.mcp.json` registration — plus the
+// CLI's own `mcp list` row. The four arms below fix the judgment:
+//   · a registration that resolves is a PASS, and a resolvable one on a DIFFERENT source is a
+//     READING (both paths named), never a consumer red (hard rule 12 — a dev channel must be able
+//     to reach exit 0);
+//   · a registration that does NOT resolve, or a missing quay row, is a red;
+//   · an absent config / absent CLI is NOT-EVALUATED, never compatible (硬规则 6/3b).
+
+test('host-doctor: codebuddy — a registered user-level server that resolves is compatible, and the foreign entries are reported', () => {
+  const m = makeMachine()
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'codebuddy', pathEnv: m.bin })
+
+  const s = states(report, 'codebuddy')
+  assert.equal(s['codebuddy.userMcp'], 'passed', `${report.stdout}\n${report.stderr}`)
+  assert.equal(s['codebuddy.liveMcpList'], 'passed')
+  assert.equal(report.json.hosts[0].readings.resolvedArgv0, m.dist, 'the reading names the dist that would be spawned')
+  assert.deepEqual(report.json.hosts[0].readings.foreignEntries, ['foreign-entry'], 'other servers are reported, never judged')
+  assert.equal(report.json.hosts[0].readings.codebuddyVersion, '2.190.0')
+  assert.equal(report.status, 0)
+})
+
+test('host-doctor: codebuddy — a registration pointing at a missing dist is red; a DIFFERENT but resolvable source is a reading, not a red', () => {
+  const broken = makeMachine()
+  writeJson(path.join(broken.home, '.codebuddy', '.mcp.json'), {
+    mcpServers: { quay: { type: 'stdio', command: 'node', args: [path.join(broken.root, 'gone', 'quay.js'), 'mcp'] } },
+  })
+  const red = runDoctor({ home: broken.home, workspace: broken.ws, host: 'codebuddy', pathEnv: broken.bin })
+  assert.equal(states(red, 'codebuddy')['codebuddy.userMcp'], 'failed')
+  assert.match(red.json.hosts[0].checks.find((c) => c.name === 'codebuddy.userMcp').detail, /does not resolve/)
+  assert.equal(red.status, 1)
+
+  // A dev-checkout source: readable, resolvable, NOT the stable dist — a reading that names both.
+  const dev = makeMachine()
+  const devDist = path.join(dev.root, 'dev-quay.js')
+  writeFile(devDist, '// dev build\n')
+  writeJson(path.join(dev.home, '.codebuddy', '.mcp.json'), {
+    mcpServers: { quay: { type: 'stdio', command: 'node', args: [devDist, 'mcp'] } },
+  })
+  const reading = runDoctor({ home: dev.home, workspace: dev.ws, host: 'codebuddy', pathEnv: dev.bin })
+  assert.equal(states(reading, 'codebuddy')['codebuddy.userMcp'], 'passed', 'a dev channel is a reading, never a permanent red')
+  const detail = reading.json.hosts[0].checks.find((c) => c.name === 'codebuddy.userMcp').detail
+  assert.match(detail, /NOT the stable dist/, 'the reading must name the skew')
+  assert.ok(detail.includes(devDist), 'and the source it actually spawns')
+})
+
+test('host-doctor: codebuddy — an absent config or an absent CLI is not-evaluated, never compatible', () => {
+  // ① no user-level config at all (onboarding never ran here) — a raw reading, not a red.
+  const m = makeMachine()
+  fs.rmSync(path.join(m.home, '.codebuddy', '.mcp.json'))
+  const noCfg = runDoctor({ home: m.home, workspace: m.ws, host: 'codebuddy', pathEnv: m.bin })
+  assert.equal(states(noCfg, 'codebuddy')['codebuddy.userMcp'], 'not-evaluated')
+  assert.notEqual(noCfg.json.hosts[0].verdict, 'compatible')
+  assert.equal(noCfg.status, 3, 'a missing install must exit 3 (hard rule 6)')
+
+  // ② a config with NO quay member: the file is readable, so this IS a red.
+  const absent = makeMachine()
+  writeJson(path.join(absent.home, '.codebuddy', '.mcp.json'), { mcpServers: { 'foreign-entry': { command: 'node', args: ['/x'] } } })
+  const red = runDoctor({ home: absent.home, workspace: absent.ws, host: 'codebuddy', pathEnv: absent.bin })
+  assert.equal(states(red, 'codebuddy')['codebuddy.userMcp'], 'failed')
+  assert.equal(red.status, 1)
+
+  // ③ the CLI disappears: the FILE reading still passes, the live row is not-evaluated.
+  const noCli = makeMachine()
+  const emptyPath = tmp('host-doctor-codebuddy-nopath-')
+  const report = runDoctor({ home: noCli.home, workspace: noCli.ws, host: 'codebuddy', pathEnv: emptyPath })
+  assert.equal(states(report, 'codebuddy')['codebuddy.userMcp'], 'passed')
+  assert.equal(states(report, 'codebuddy')['codebuddy.liveMcpList'], 'not-evaluated')
+  assert.equal(report.status, 3, `a missing CLI must not read as compatible; exit=${report.status}`)
+})
+
+test('host-doctor: codebuddy — a row that is NOT connected is red (the failed-to-connect shape, measured 2026-12-10)', () => {
+  const m = makeMachine()
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'codebuddy', pathEnv: m.bin, extraEnv: { CODEBUDDY_TEST_ROW: '✗ Failed to connect' } })
+  assert.equal(states(report, 'codebuddy')['codebuddy.liveMcpList'], 'failed')
+  assert.match(report.json.hosts[0].checks.find((c) => c.name === 'codebuddy.liveMcpList').detail, /not connected/)
+  assert.equal(report.status, 1)
+})
+
+test('host-doctor: codebuddy — one broken host does not flip the others (independence arm)', () => {
+  const m = makeMachine()
+  writeJson(path.join(m.home, '.codebuddy', '.mcp.json'), { mcpServers: { quay: { command: 'node', args: [path.join(m.root, 'gone', 'x.js')] } } })
+  const report = runDoctor({ home: m.home, workspace: m.ws, pathEnv: m.bin })
+  const byHost = Object.fromEntries(report.json.hosts.map((h) => [h.host, h.verdict]))
+  assert.equal(byHost.codebuddy, 'incompatible')
+  for (const other of ['claude', 'codex', 'agy']) assert.equal(byHost[other], 'compatible', `${other} must not inherit codebuddy's red`)
+  assert.equal(report.status, 1)
+})
+
+test('host-doctor: the doctor is a SCHEDULED instrument — it is not wired into the suite or the static gate', () => {
+  // AC5 of gap-codebuddy-mcp-only-host-onboarding keeps the guide's §4.1 rule: a NON-hermetic
+  // instrument (it reads $HOME and spawns CLIs) must not run in the suite or the fan-in gate. This
+  // arm is what makes that claim falsifiable — a future edit that registers it in
+  // runner-static-gate.ts (or in scripts/test.sh's check list) reds HERE instead of silently
+  // turning every scoped run into a machine reading. The main-suite TEST above is hermetic
+  // (throwaway HOME/workspace/PATH), which is why it may run there.
+  const root = path.resolve(__dirname, '..', '..')
+  const carriers = [path.join(root, 'plugin', 'scripts', 'runner-static-gate.ts'), path.join(root, 'scripts', 'test.sh')]
+  for (const file of carriers) {
+    const src = fs.readFileSync(file, 'utf8')
+    // Positional: a run_checker/call to host-doctor.ts, not a prose mention of its name.
+    const invoked = new RegExp(`(?:run_checker|node[^\\n]*)\\s[^\\n]*host-doctor\\.ts`).test(src)
+    assert.equal(invoked, false, `${path.relative(root, file)} must not INVOKE host-doctor.ts (scheduled instrument, not a gate)`)
+  }
 })

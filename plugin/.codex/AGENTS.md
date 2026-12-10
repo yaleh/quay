@@ -21,6 +21,11 @@ Tools: `task_list`, `task_get`, `task_check`, `task_write`. If the server is una
 degrade explicitly to the quay CLI read path — never skip an authorization or a check because
 the MCP server is down.
 
+CodeBuddy reaches the SAME server MCP-ONLY: it receives the quay task-management tools and NO
+skill (it is never an execution host), so register it once at user scope with
+`bash plugin/scripts/codebuddy-mcp-install.sh` (idempotent; other MCP entries are untouched) and
+judge it with `bash plugin/scripts/codebuddy-stage1-selfcheck.sh` (exit 3 = not evaluated).
+
 ## quay Skills (invoke explicitly)
 
 - `$quay-task-operator` (Claude/Codex) or `/quay-task-operator` (agy) — bounded,
