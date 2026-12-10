@@ -2,7 +2,7 @@
 id: gap-meta-attachdivergencehandlers
 title: meta-driver 的 divergence handler 派生必须测量 goal_ac 链接，而不是把
   active-but-failing 一律读成「无处理者」
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
