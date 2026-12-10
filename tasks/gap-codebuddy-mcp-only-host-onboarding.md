@@ -60,6 +60,7 @@ goal_ac: AC-955
 - `plugin/scripts/host-parity-check.ts`
 - `plugin/test/host-doctor.test.mjs`
 - `plugin/test/host-parity-check.test.mjs`
+- `plugin/test/host-readiness-probe.test.mjs`
 - `plugin/test/codebuddy-stage1-adapter.test.mjs`
 - `plugin/scripts/publish-dist-branch.sh`
 - `plugin/scripts/capability-catalog-declarations.json`
