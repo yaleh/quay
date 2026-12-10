@@ -247,6 +247,31 @@ test('host-doctor: agy skills are judged by CANONICAL names — a quay-init-only
   assert.match(check.detail, /missing=\["init"\]/, 'the red must name the canonical skill that is absent')
 })
 
+test('host-doctor: NO installed agy package ⇒ skillsAvailable is not-evaluated, never failed', () => {
+  // gap-host-doctor-scheduled-machine-readings (AC2 negative arm): a machine with no agy install must
+  // be able to reach exit 3. Judging the workspace `.agents/skills` DEV-SWITCH fallback against the
+  // DECLARED package surface turned "not installed" into "installed but incomplete" — a failed
+  // reading manufactured by a missing one (硬规则 3b).
+  const m = makeMachine()
+  fs.rmSync(m.agyPlugin, { recursive: true, force: true })
+  // The dev-switch fallback exists and is PARTIAL (as in this repo): it must not become the verdict.
+  fs.mkdirSync(path.join(m.ws, '.agents', 'skills', 'quay-directive'), { recursive: true })
+
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'agy', pathEnv: m.bin })
+  assert.equal(states(report, 'agy')['agy.skillsAvailable'], 'not-evaluated')
+  const check = report.json.hosts[0].checks.find((c) => c.name === 'agy.skillsAvailable')
+  assert.match(check.detail, /no installed agy package/, 'the refusal must name what is absent')
+  assert.match(check.detail, /dev switch/, 'and must say why the workspace fallback is not the surface')
+  assert.equal(report.json.hosts[0].verdict, 'not-evaluated', 'no install ⇒ the host is not-evaluable, not incompatible')
+  assert.equal(report.status, 3, `a missing install must exit 3, got ${report.status}`)
+
+  // Restore arm: the package back on disk returns a certain reading (the arm above cannot pass by
+  // being constant).
+  const restored = makeMachine()
+  const green = runDoctor({ home: restored.home, workspace: restored.ws, host: 'agy', pathEnv: restored.bin })
+  assert.equal(states(green, 'agy')['agy.skillsAvailable'], 'passed')
+})
+
 // ── agy version parity vs the stable dist (Codex parity: `codex.versionVsStableDist`) ───────
 
 test('host-doctor: agy version parity — equal is passed, skew is failed naming BOTH versions', () => {
