@@ -29,13 +29,35 @@ Codex 有 dev dogfood：`plugin/hosts.json:150` 的 `devWorkspace.mcpArgs` 指�
 
 **实施轮走的是第 5 步**（测量判定「两个插件并存不安全」），第 2/3 步不落地：没有 `quay-dev` 插件包、`agy-plugin-install.sh` 未改；第 4/6/7 步照做。
 
-## Measurement（agy 1.5.27, 2026-12-10；完整表在 `AGENTS.md`「agy dev channel: the 2026-12-10 measurement」）
+## Measurement（agy 1.5.27, 2026-12-10；完整表在本节，`AGENTS.md` 只留判定与开关用法）
 
-- 两个 user-level **server** 并存：`agy mcp list` 两行都在，会话启动后 `~/.gemini/antigravity-cli/mcp/quay/` 与 `…/quay-dev/` 各 29 个工具 schema；模型面只有一个 dispatcher `call_mcp_tool {ServerName, ToolName, Arguments}`（真实 2026-12-07 transcript 同形）⇒ 同名工具不互相遮蔽。
-- 两个 **plugin** 同 12 技能名（dev 副本的 `drivers` description 打了 DEV-MARKER）：`available_commands` 出现 **`drivers` ×2**——一个 release 体、一个 DEV-MARKER 体。同内容副本会被折叠，内容不同则**重复而非遮蔽**，无命名空间 ⇒ 不安全。
-- release 插件 DISABLE + dev 插件 ENABLE：只剩一个 `drivers` 且是 dev 体（插件开关本身是干净的切换杆，但不在本任务落地范围）。
+**轮 1 — 临时 `HOME`**（真二进制、真 `agy` 动词，非 fixture）：
+
+| 放进 temp HOME 的东西 | nested 会话实际看到的 |
+|---|---|
+| 两个 user-level MCP **server**（`quay` → stable dist，`quay-dev` → vendored build） | 两个都 spawn 并枚举；`~/.gemini/antigravity-cli/mcp/quay/` 与 `…/quay-dev/` 各 29 个工具 schema。工具调用只经一个 dispatcher `call_mcp_tool {ServerName, ToolName, Arguments}`（真实 2026-12-07 transcript 同形）⇒ 同名工具不互相遮蔽。 |
+| 两个 **plugin** 包（`quay` 0.35.0-dev、`quay-dev` 0.35.0-dev），同一批 12 个技能名，dev 副本的 `drivers` description 打了标记 | `available_commands` 出现 **`drivers` ×2**——一个 release 体、一个带标记的 dev 体。同名技能**既不遮蔽也不加命名空间**，而是**复制成两个同名 slash 命令**。逐字节相同的副本会被折叠，内容不同的不会。 |
+| release 插件 DISABLE + dev 插件 ENABLE | 只剩一个 `drivers` 且是 dev 体——插件 enable/disable 本身是干净的切换杆（但不在本任务落地范围） |
+| 本机**配额** | 每个模型回合都 429（`Individual quota reached`，周额度 0%，2026-12-13 恢复）。上表读数全部**不依赖模型回合**：session init（`agy -p … --output-format stream-json` 在回合前先发 `init`）与 per-server 工具缓存都在 session setup 阶段产生。故「模型真的调用了 quay-dev」= **not-evaluated**，不是「dev 可用」。 |
+| 既有怪癖（仅 release 的机器） | 只装一个插件时 `quay-directive` 与 `quay-task-operator` 已经各出现 **两次**（真 `HOME` 同样）——agy 的 dedupe 按内容而非按名字，与本通道无关。 |
+
+**轮 2 — 真 `HOME`**（同机同日；temp HOME 看不到已安装插件自己的 server）。删掉 per-server 缓存后开会话，看哪些行真的 spawn：
+
+| 注册状态 | 会话启动后 `mcp/quay/` | `mcp/quay-dev/` |
+|---|---|---|
+| dev：`quay` 行 DISABLED，`quay-dev` enabled | **29 个 schema — 仍被 spawn** | 29 |
+| dev：release **插件** disabled + `quay` 行 DISABLED | **29 — 仍被 spawn**（说明是那行，不是插件） | 29 |
+| dev：`quay` 行**移除** | **0** | 29 |
+| release：`quay` enabled，无 `quay-dev` 行 | 29 | 0 |
+
+⇒ agy 1.5.27 上 **`disabled: true` 并不能阻止 server 被 spawn 与枚举**；移除该行是两者不并存的唯一状态，所以单开关**移除**它，靠快照保证无损。
+
+- 两个 user-level **server** 并存：`agy mcp list` 两行都在，会话启动后各 29 个工具 schema；模型面只有一个 dispatcher ⇒ 同名工具不互相遮蔽。
+- 两个 **plugin** 同名技能 ⇒ **重复而非遮蔽**，无命名空间 ⇒ 不安全。
 - 真机追加测量：**`disabled: true` 的行仍会被 spawn**（删缓存 → `quay` 行 disabled → 开会话 ⇒ `mcp/quay/` 回来 29 个；把该行**移除** ⇒ 0 个）⇒ 单开关必须移除 release 行，不能只禁用。
 - 配额读数：模型回合全部 429（0% 周额度，2026-12-13 恢复）；上述读数都取自 **session init / 工具缓存**，不需要模型回合。因此「模型真的调用了 quay-dev」= `not-evaluated`，未写成「dev 可用」。
+
+（`AGENTS.md` 有 120 非空行的 conciseness 硬上限——`scripts/agents-claude-drift-check.ts` 与 `plugin/test/codex-stage1-adapter.test.mjs` 判——故完整表放在本任务体，AGENTS.md 只留判定与开关用法。）
 
 ## AC
 
