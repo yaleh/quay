@@ -1,7 +1,7 @@
 ---
 id: gap-codebuddy-mcp-only-host-onboarding
 title: 将 CodeBuddy 接入 Quay 为 MCP-only 任务管理 host
-status: ready
+status: done
 labels:
   - gap
 parent: null
