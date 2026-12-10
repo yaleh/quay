@@ -645,8 +645,20 @@
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
       },
       "structural": "plugin/scripts/agy-stage1-selfcheck.sh 282 -> 290 code lines, embedded [] -> [node]; per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-10 (gap-codebuddy-mcp-only-host-onboarding — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6870,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6878,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+8) —— 两个 MCP-only host 的入口：plugin/scripts/codebuddy-mcp-install.sh 与 codebuddy-stage1-selfcheck.sh。它们各自只有 3 条 code line（set/srcdir/exec node --experimental-strip-types …ts \"$@\"），是薄转发器（census 自报 tsTwin:true），可执行体在 .ts 侧、不受本轴计入。按本轴的计法，命令位置出现 node + .ts 即整文件计费，故 +6；另 +2 来自 plugin/scripts/publish-dist-branch.sh 的 artifact 断言链与 --install-codebuddy 分支（该文件本就整份计费）。⛔ 未把逻辑塞回 .sh：bash 侧手写 JSON 合并会是第二实现，且它正是本任务要避开的「把非本工具创建的 entry 重排」缺陷。更低成本的替代（省略两个 .sh 而只留 .ts）被否决 —— plugin/hosts.json 的 verify.cmd 与 host 惯例都指向 .sh 入口。"
     }
   ],
-  "embeddedInterpreterLines": 6870,
+  "embeddedInterpreterLines": 6878,
   "duplicateCopies": 0
 }
