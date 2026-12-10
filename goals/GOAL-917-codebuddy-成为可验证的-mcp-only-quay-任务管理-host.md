@@ -1,7 +1,7 @@
 ---
 id: GOAL-917
 title: CodeBuddy 成为可验证的 MCP-only Quay 任务管理 host
-status: active
+status: achieved
 kind: goal
 origin: Human decision on 2026-12-10 selected the MCP-only CodeBuddy host
   profile; Claude Code alone uses drivers to execute tasks, while agy, Codex,
@@ -13,6 +13,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-10T11:21:56.620Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 
