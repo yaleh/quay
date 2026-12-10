@@ -1,7 +1,7 @@
 ---
 id: gap-verify-run-baseline-worktree-lacks-dist
 title: --verify-run 的基线 A/B（runVerifyBaseline）不建 dist，既存红在 verify 侧恒为 not-evaluated
-status: ready
+status: done
 labels:
   - gap
   - defect
