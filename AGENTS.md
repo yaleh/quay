@@ -74,23 +74,19 @@ bash plugin/scripts/agy-stage1-selfcheck.sh
 ## agy dev channel: the 2026-12-10 measurement (and the switch it justifies)
 
 Codex dogfoods the vendored build through a project-scoped `.codex/config.toml`; agy honors NO
-project-scoped MCP config, so its spawn source is always the USER-level registry. Whether a second,
-dev channel could simply be ADDED was measured on **agy 1.5.27, 2026-12-10**, against a throwaway
-`HOME` and then the real `HOME` (real binary and `agy` verbs, not a fixture); the full tables live in
-`tasks/gap-agy-dev-dogfood-mcp-channel.md`.
+project-scoped MCP config, so its spawn source is always the USER-level registry. The measurement
+(**agy 1.5.27, 2026-12-10**, real binary, throwaway then real `HOME`) is in
+`tasks/gap-agy-dev-dogfood-mcp-channel.md` — summary:
 
-- two user-level SERVERS (`quay` → stable dist, `quay-dev` → vendored): BOTH spawn and each cache all
-  29 tool schemas, and calls go through ONE `call_mcp_tool {ServerName, ToolName, Arguments}`
-  dispatcher ⇒ identical tool names cannot shadow each other. Safe, but pointless.
+- two user-level SERVERS (`quay`, `quay-dev`): BOTH spawn, each caches all 29 tool schemas, and calls
+  go through ONE `call_mcp_tool {ServerName, …}` dispatcher ⇒ no shadowing. Safe, but pointless.
 - two PLUGIN packages carrying the same 12 skill names: `available_commands` carries **`drivers`
-  TWICE** (release body + marked dev body) — same-named skills DUPLICATE instead of shadowing and get
-  no namespace ⇒ unsafe, so no second package was landed.
+  TWICE** — same-named skills DUPLICATE without a namespace ⇒ unsafe; no second package was landed.
 - `disabled: true` does NOT stop a server from being spawned: a DISABLED `quay` row still produced
   `mcp/quay/` = 29 schemas after a session start (plugin also disabled — same result), and only
   REMOVING the row gave 0. The row, not the flag, is the switch.
-- **quota**: every model turn returned 429 (`Individual quota reached`, 0 % weekly until 2026-12-13).
-  Every reading above comes from session init / the per-server tool cache, so "the model actually
-  called quay-dev" stays **not-evaluated**, never "dev works".
+- **quota**: every model turn returned 429 (`Individual quota reached`), so "the model called
+  quay-dev" stays **not-evaluated** — every reading above is session init / the tool cache.
 
 **Verdict: co-existing PLUGINS are unsafe; co-existing SERVERS are safe but pointless** ⇒ the dev
 channel is a **SINGLE SWITCH**, `plugin/scripts/agy-mcp-sync.sh`:
@@ -108,39 +104,17 @@ own `quay-dev` row is REFUSED rather than overwritten (an operator edit is not t
 an absent dev build or unreadable CLI is `NOT-EVALUATED`. The vendored build is gitignored — build first.
 
 Real-host reading (2026-12-10): `agy mcp list` went `quay enabled` → `quay-dev enabled` (no `quay`
-row; `mcp/quay/`=0, `mcp/quay-dev/`=29) → `quay enabled`, `mcp_config.json` sha256 `6a790766…5a6d`
-identical before and after. `host-doctor --host agy` reads the channel (`agy.devWorkspaceMcpSource`):
+row; `mcp/quay/`=0, `mcp/quay-dev/`=29) → `quay enabled`, `mcp_config.json` sha256 unchanged.
+`host-doctor --host agy` reads the channel (`agy.devWorkspaceMcpSource`):
 in the dev workspace release OR dev are both readings (neither red), only "both enabled at once" is
 red, and a consumer project still expects release. Skill delivery stays `agy-plugin-install.sh`'s job.
 
 ## CodeBuddy — MCP-only host (measured, not assumed)
 
-CodeBuddy is the one host that receives **no skill at all**: `plugin/hosts.json` declares
-`hosts.codebuddy.skills = {"set": "none", "delivery": "none"}`, role `interactive`. It is a
-task-management surface — never an execution host, never a driver, and `execute` / `loop-driver` /
-`drivers` are deliberately NOT delivered to it.
-
-MCP is the whole onboarding, and the shape was MEASURED on CodeBuddy 2.190.0 (2026-12-10):
-
-- the CLI's own writer is user scope: `codebuddy mcp add-json -s user quay <json>` writes
-  `<CODEBUDDY_CONFIG_DIR>/.mcp.json` (default `~/.codebuddy/.mcp.json`);
-- a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`, and whether an
-  APPROVED SESSION reads it needs a model round-trip — recorded `not-evaluated`, never passed;
-- `mcp list` prints `✓ Connected` even when the server's `tools/list` FAILS, so a ✓ is a connect
-  row, not a tool count.
-
-Install (idempotent; ONLY the `quay` member is written — an MCP entry this tool did not create is
-left byte-identical, because the CLI's own `add-json` re-serializes the whole file):
-
-```bash
-bash plugin/scripts/codebuddy-mcp-install.sh            # install (idempotent)
-bash plugin/scripts/codebuddy-mcp-install.sh --verify   # judge the installed state
-bash plugin/scripts/codebuddy-mcp-install.sh --uninstall # remove ONLY the quay member
-bash plugin/scripts/codebuddy-stage1-selfcheck.sh       # isolated install + real nested-cwd initialize
-```
-
-Exit codes are three-valued everywhere: `0` pass · `1` fail · `3` not-evaluated (CLI absent,
-unreadable config, or the stable dist could not be installed) — a missing CLI is never a pass.
+CodeBuddy gets the quay MCP server and **no skill** (`hosts.codebuddy.skills.set: "none"`) — never an
+execution host or a driver; the contract is `plugin/hosts.json`, the measured procedure is the host
+onboarding guide. Install/verify/remove: `bash plugin/scripts/codebuddy-mcp-install.sh
+[--verify|--uninstall]`; real reading (0/1/3): `bash plugin/scripts/codebuddy-stage1-selfcheck.sh`.
 
 ## The write discipline (every mutation)
 
