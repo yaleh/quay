@@ -2,7 +2,7 @@
 id: gap-skill-cli-fallback-hardcodes-author-repo-layout
 title: skill 的 CLI 兜底硬编码作者仓 packages/ 路径，消费方必然 Cannot find module；应接既有
   resolve-quay-cli 并按 host 分档
-status: todo
+status: ready
 labels:
   - gap
   - defect
