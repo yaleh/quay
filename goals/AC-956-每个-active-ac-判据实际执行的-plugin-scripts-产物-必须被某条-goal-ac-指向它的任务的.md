@@ -1,7 +1,7 @@
 ---
 id: AC-956
 title: "每个 active AC 判据实际执行的 plugin/scripts 产物，必须被某条 goal_ac 指向它的任务的 ## Touches 授权"
-status: draft
+status: achieved
 kind: criterion
 goal: GOAL-917
 criterion: "node -e 'const
@@ -36,4 +36,20 @@ origin: "divergences AC-955 (active-but-failing, repeatCount 6) plus timeSeries
   goal-driver sees an in-flight task, files nothing, and the AC cannot close.
   Dry-ran this command read-only this round: exit 1 naming AC-955 and that
   path."
+activatedAt: 2026-12-10T07:31:53.846Z
+statusLog:
+  - at: 2026-12-10T07:31:53.846Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+  - at: 2026-12-10T07:37:43.893Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-10T07:31:53.846Z
 ---

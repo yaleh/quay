@@ -274,7 +274,9 @@ judge_skill_references() {
 }
 
 # ── the installed state (shared by install mode and --verify) ───────────────────────────────────
-# THE PACKAGE MUST BE ABLE TO RUN ITS OWN CLI (tasks/gap-start-drivers-installed-layout-cli-unresolvable).
+# THE PACKAGE MUST BE ABLE TO RUN ITS OWN CLI
+# (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout AC9 +
+#  tasks/gap-start-drivers-installed-layout-cli-unresolvable).
 # ⛔ This gate exists because it was green while /drivers was not: `--verify` returned PASS (12/12
 # skills, MCP registered) on a host where `start-drivers` resolved to `argv0: quay` + ENOENT — every
 # reading was about FILES, none about whether the documented command RUNS. The readout is

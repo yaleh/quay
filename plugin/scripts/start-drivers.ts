@@ -883,7 +883,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const inv = resolveStartDriversCli(root, opts.cli);
   if (inv === null) {
-    // ⛔ NOT `argv0: "quay"` — that PATH fallback is the defect this task removes (the install
+    // ⛔ NOT a bare `quay` argv0 — that PATH fallback is the defect this task removes (the install
     // flow never puts `quay` on PATH, so it could only end in ENOENT). "Could not resolve" is its
     // own answer, and it says which rungs were tried.
     process.stderr.write(
@@ -911,10 +911,6 @@ async function main(argv: string[]): Promise<number> {
     }
     return entryExists ? 0 : 3;
   }
-  // Self-report WHICH quay is being driven (stderr, so --json stdout stays machine-readable). The
-  // third-party failure mode this task fixes was a silent one: zero bytes of output plus a PATH
-  // lookup nobody could see. One line makes the selected CLI part of the record.
-  process.stderr.write(`start-drivers: quay CLI = ${formatInvocation(inv)} (${inv.source})\n`);
 
   const report: Record<string, unknown> = { root, cli: formatInvocation(inv), drivers: {} as Record<string, unknown>, serve: {} as Record<string, unknown> };
   const drv = report.drivers as Record<string, unknown>;
