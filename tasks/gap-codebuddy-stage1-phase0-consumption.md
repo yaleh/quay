@@ -2,7 +2,7 @@
 id: gap-codebuddy-stage1-phase0-consumption
 title: stage-1 selfcheck 消费 Phase 0 报告（--require-phase0）：AC-955 的 runnable
   criterion 今天 exit 2「unknown argument」
-status: todo
+status: ready
 labels:
   - gap
   - defect
