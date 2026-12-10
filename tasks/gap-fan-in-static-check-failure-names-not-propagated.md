@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-static-check-failure-names-not-propagated
 title: fan-in 静态门 fail-closed 时失败 checker 名不进入 step-trace 与 Blocker
-status: todo
+status: ready
 labels:
   - gap
   - defect
