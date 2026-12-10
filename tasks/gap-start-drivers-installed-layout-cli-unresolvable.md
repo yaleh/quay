@@ -216,6 +216,31 @@ exit=0
 
 复跑读数：`kernel-sibling-resolution-check` PASS（551 files, 0 naive）；`checker-mutation-check.sh --check-changed` PASS（carriers=1, stayed-green=0, always-red=0）；`host-parity-check.sh` mutation case exit 0（五条臂全绿）。
 
+### suite 红修复（2026-12-10 第三轮）：CLI-startable 门改为「包自身主张」派生
+
+上一轮 suite 红的两条（`plugin/test/agy-stage1-adapter.test.mjs` 的 E13/E14）根因：`judge_cli_startable` **无条件**要求 `scripts/dist/start-drivers.js`。
+
+- E13：fixture 的 bundle 是 `// synthetic bundle` 注释桩 ⇒ `--print-cli` exit 0 但无读数 ⇒ unreadable ⇒ 红；
+- E14：手工构造的最小安装包本来就不带该 bundle（它的技能体也不引用它）⇒ 一个从未声称 `/drivers` 可跑的包被判失败 ⇒ 红。
+
+修法（硬规则 5b「推导而非清单」）：门只判**包自己的技能体点名了该入口**的情形——`published_refs "$pkg" | grep -qxF scripts/dist/start-drivers.js`；无主张是**关于包的事实**（空集上谓词恒真），记 `note`，⛔ 不升成 NOT-EVALUATED（否则每个不带该入口的包都 exit 3）。E13 fixture 的合成入口改为回答读数契约（exit 0 + `state:"resolved"` + 存在的 `entry`）。
+
+负控制（本机，同一 `--verify`，同一最小安装包）：
+
+```
+=== ARM 1: 读数指向不存在文件 ===
+FAIL: installed: start-drivers --print-cli did not resolve to an existing file (exit 0, state=resolved, entry=--print-cli) — /drivers would ENOENT
+FAILED: installed: start-drivers --print-cli did not resolve to an existing file …
+=== RESULT: FAIL (1 failed reading(s)) ===   exit=1
+=== ARM 2: 包体不引用该入口 ===
+note: installed: the skill bodies name no scripts/dist/start-drivers.js — the CLI readout does not apply
+（不产生 FAIL）
+```
+
+复跑：`node --test plugin/test/agy-stage1-adapter.test.mjs` ⇒ `tests 41 pass 41 fail 0`。
+
+Touches 随之加入 `plugin/test/agy-stage1-adapter.test.mjs`（该 fixture 的合成 bundle 契约是新增门的直接消费面）。
+
 ### 观察（既存缺陷，不在本任务范围，未修）
 
 `resolve-quay-cli.ts` 的 direct-entry guard 用 `path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)` 比较两侧。当入口经 `/home` → `/data/home` 符号链接路径调用时（本仓库 worktree 的路径形），`import.meta.url` 是真路径而 `argv[1]` 是调用者拼的路径 ⇒ guard 不成立 ⇒ 进程**零输出且 exit 0**（与「resolved」同形，硬规则 3b）。测试与生产调用点都用真路径，本任务未触发；已作为独立缺陷留待立案。
@@ -232,6 +257,7 @@ exit=0
 - plugin/test/start-drivers-cli-tiers.test.mjs
 - plugin/test/start-drivers.test.mjs
 - plugin/test/host-parity-check.test.mjs
+- plugin/test/agy-stage1-adapter.test.mjs
 - docs/references/external-consumer-cli-location.md
 - tasks/gap-start-drivers-installed-layout-cli-unresolvable.md
 
@@ -242,3 +268,4 @@ exit=0
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: a complete assembled package must install cleanly:
 - run_id：wk-prod-anchor
 - session_id：39b5d4b8-9bf0-4d21-a87b-dc15d316f717
+- 已修复（第三轮，见 Evidence「suite 红修复」）：`judge_cli_startable` 的适用性改由包自身技能体派生 + fixture 合成入口遵守读数契约；两条红已复跑为绿。
