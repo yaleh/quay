@@ -170,9 +170,10 @@ bash scripts/test.sh --buckets <task-id> --root <worktree> --state-dir <root>/.q
                      --test-concurrency=<N>
 ```
 
-⚠️ **Your tolerance obligations** (a violation burns whole worker sessions): **consume each
-value-taking flag together with its value**, **never read a flag's value as a positional test-file
-argument**, and **treat a positional path that does not exist as an ERROR, not a skip**.
+The flags are `--buckets` / `--root` / `--state-dir` / `--runner` / `--log-file` / `--run-id`,
+plus `--test-concurrency=<N>`, which the runner splices into the command it hands to `test.sh`.
+
+⚠️ **Your tolerance obligations** (a violation burns whole worker sessions): **consume each value-taking flag together with its value**, **never read a flag's value as a positional test-file argument**, and **treat a positional path that does not exist as an ERROR, not a skip**.
 
 ⚠️ **The decision is a DECLARATION, never a file's existence** (GOAL-027 / AC-316): shipping a file
 no longer changes quay's behaviour; declaring the capability does.
