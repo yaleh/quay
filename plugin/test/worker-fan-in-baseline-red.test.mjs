@@ -44,12 +44,17 @@ import {
   baselineRedDeadlockReading,
   probeBlockedRedPoints,
   BASELINE_RED_ROUNDS_REL,
+  readStaticGateFailure,
+  staticGateReason,
+  staticGateNextStep,
 } from "../scripts/worker-fan-in.ts";
 import {
   judgeRetryExemption,
   decideExitedNotLandedAction,
   exitedNotLandedStopNote,
+  buildBlockerSection,
 } from "../scripts/worker-driver.ts";
+import { formatExitedNotLandedReason } from "../scripts/driver-filters.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -486,6 +491,174 @@ test("fail-closed — an unevaluable A/B is not-evaluated and the suite stays re
   assert.equal(r.outcome, "red");
   assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated");
   assert.ok(!traceSteps(fx, "baselinered-notcl").includes("baseline-red-exempt"));
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-fan-in-static-check-failure-names-not-propagated
+//
+// 缺陷（2026-12-10 14:19–14:40，两个任务各中一次）：静态门 fail-closed 时，失败的 checker 名只存在
+// 于 suite 日志里（`STATIC_CHECK_FAILED: <checker> exit=<rc>`），**不进** `suite-end` /
+// `suite-incomplete` 步记录，也不进 `## Blocker`。后果可核：Blocker 与下一次派发 prompt 把 unlanded
+// 原因写成「incomplete suite … recovery exhausted at floor concurrency 16 … needs a code/config fix」，
+// 把 worker 引向**并发调参**，而真因是三条确定性静态检查（降并发结构上不可能改变它们）。
+//
+// ⛔ 这些用例驱动**真** `runMechanicalFanIn`（worktree/merge/anti-drift/ac-gate/flip/ff 全真跑），
+// 只有 suite 命令是桩——它就是判据读取的那条缝合线。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const STATIC_CHECKER_A = "checker-mutation-check";
+const STATIC_CHECKER_B = "kernel-sibling-resolution-check";
+/** 生产日志（`.quay/fan-in-suite-*` 静态门中止轮）的逐字形态：机器行 + 违规明细 + 收尾行。 */
+const STATIC_GATE_LOG = [
+  `${STATIC_CHECKER_A} — 133 checker(s), 1 violation(s), 0 exempted`,
+  "FAIL: 1 unexempted violation(s):",
+  "  - checker-mutation-check.ts (json): --json claimed but no JSON primitive",
+  `STATIC_CHECK_FAILED: ${STATIC_CHECKER_A} exit=1`,
+  `STATIC_CHECK_FAILED: ${STATIC_CHECKER_B} exit=1`,
+  "# tests 0",
+  "# pass 0",
+  "# fail 10",
+  "# cancelled 0",
+  "# suite red static-check",
+  "",
+].join("\n");
+/** runner 的完整性标记行（静态门中止 ⇒ 0 个终态文件 / 全部计划文件缺结论）。 */
+const STATIC_GATE_INCOMPLETE_MARKER =
+  "[full-suite-runner] SUITE-INCOMPLETE reason=incomplete planned=682 terminal=0 missing=682 oomKill=unknown files=";
+/** runner 的并发档位读数（恢复梯的输入；⛔ 不写死一个「刚好地板」的值靠猜）。 */
+const runnerPlanLine = (laneCount) =>
+  `[full-suite-runner] SUITE-PLAN planned=682 terminal=0 missing=682 completeness=incomplete oomKill=unknown laneCount=${laneCount}`;
+
+const EXPECTED_CHECKERS = [
+  { name: STATIC_CHECKER_A, exitCode: 1 },
+  { name: STATIC_CHECKER_B, exitCode: 1 },
+];
+
+/** 共享载体 `.quay/fan-in-step-trace.jsonl`（跨任务/跨时间聚合的读者）。 */
+function sharedTrace(repo) {
+  return fs.readFileSync(path.join(repo, ".quay", "fan-in-step-trace.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+test("unit — readStaticGateFailure is three-valued: named fail-closed checkers / red-without-names / not-a-static-red", () => {
+  const named = readStaticGateFailure(STATIC_GATE_LOG);
+  assert.equal(named.red, true);
+  assert.deepEqual(named.failedCheckers, EXPECTED_CHECKERS, "name + exit code, in first-appearance order");
+  assert.equal(named.tests, 0, "the tail `# tests 0` reading (0 tests executed)");
+  // 去重：同一 checker 的重复机器行不得变成两条读数。
+  assert.deepEqual(readStaticGateFailure(`STATIC_CHECK_FAILED: a exit=1\nSTATIC_CHECK_FAILED: a exit=1\n`).failedCheckers, [{ name: "a", exitCode: 1 }]);
+  // 红但读不出名字：收尾行在、机器行不在 ⇒ 独立取值（⛔ 不是「不是静态门红」）。
+  const nameless = readStaticGateFailure("# tests 0\n# suite red static-check\n");
+  assert.equal(nameless.red, true);
+  assert.deepEqual(nameless.failedCheckers, []);
+  assert.match(staticGateReason(nameless), /names no checker/, "the verdict must SAY it could not read a name");
+  // 普通测试红 ⇒ red=false（负控制的一半；另一半是 e2e 断言记录里没有 failedCheckers 键）。
+  const plain = readStaticGateFailure(`__PERFILE__ duration_ms=1 plugin/test/a.test.mjs passed=false end_ms=1\n# tests 512\n# fail 1\n`);
+  assert.equal(plain.red, false);
+  assert.deepEqual(plain.failedCheckers, []);
+  // 判词必须点名名字 + 退出码，且⛔ 不提「floor concurrency」。
+  assert.match(staticGateReason(named), new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+  assert.equal(staticGateNextStep(named, "/tmp/x.log").includes("floor concurrency"), false);
+});
+
+test("AC1/AC2/AC3/AC4 — a static-gate abort names its failed checkers in suite-end, suite-incomplete, the recovery ladder AND the `## Blocker` text", async (t) => {
+  const fx = makeFixture("staticgate", "gap-staticgate-fixture");
+  t.after(() => cleanup(fx));
+  // 模板日志：runner 的 SUITE-INCOMPLETE 标记 + 静态门机器行 + 收尾行。
+  const suiteLog = `${STATIC_GATE_LOG}\n${STATIC_GATE_INCOMPLETE_MARKER}\n`;
+  const r = await runMechanicalFanIn(fanInOpts(fx, "staticgate", { suiteLog, rerunLog: "" }));
+  assert.equal(r.outcome, "red", `a static-gate abort must never land (step=${r.step})`);
+  assert.equal(r.step, "suite");
+
+  const trace = sharedTrace(fx.repo);
+
+  // ── AC1：suite-end 与 suite-incomplete 都带名字 + 退出码，且 reason 点名 ─────────────────────────
+  const end = trace.find((e) => e.step === "suite-end" && e.runId === "staticgate");
+  assert.ok(end, "the suite-end decision event is traced durably");
+  assert.equal(end.ok, false);
+  assert.deepEqual(end.failedCheckers, EXPECTED_CHECKERS, "suite-end carries the failed checkers (name + exit code)");
+  assert.equal(end.staticCheck, true, "the static phase is an INDEPENDENT value (⛔ not a plain test red)");
+  assert.equal(end.tests, 0, "0 tests executed is recorded as the reading");
+  assert.match(end.reason, /static-check red/);
+  assert.match(end.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`), "the reason NAMES the checker");
+  assert.match(end.reason, new RegExp(`${STATIC_CHECKER_B}\\(exit=1\\)`));
+
+  const inc = trace.find((e) => e.step === "suite-incomplete" && e.runId === "staticgate");
+  assert.ok(inc, "the incomplete marker is still handled (it is the OOM/incomplete channel)");
+  assert.deepEqual(inc.failedCheckers, EXPECTED_CHECKERS);
+  assert.equal(inc.tests, 0);
+  assert.equal(inc.terminalFiles, 0, "0 terminal files — the suite never reached the test phase");
+  assert.match(inc.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`), "suite-incomplete names the checker too");
+  assert.match(inc.reason, /static-check red/);
+
+  // ── AC4：恢复梯这一轮也携带名字（⛔ 只报并发）────────────────────────────────────────────────
+  const blocked = trace.find((e) => e.step === "suite-recovery-blocked" && e.runId === "staticgate");
+  assert.ok(blocked, "the ladder's terminal event is written (the instrument-decay contract pairs it with suite-incomplete)");
+  assert.deepEqual(blocked.failedCheckers, EXPECTED_CHECKERS);
+  assert.match(blocked.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+  assert.equal(blocked.reason.includes("floor concurrency"), false, "⛔ the misleading concurrency sentence is gone");
+
+  // ── durable 载体：mechanical_fan_in.failedCheckers ────────────────────────────────────────────
+  assert.deepEqual(r.failedCheckers, EXPECTED_CHECKERS, "the outcome carrier has the names (⛔ not only the reason string)");
+
+  // ── AC2：`## Blocker` 文本点名 checker，且不再出现「floor concurrency」──────────────────────────
+  const landReason = formatExitedNotLandedReason("worker exited 0 but task did not land", {
+    step: r.step, reason: r.reason, suiteLog: r.suiteLog, failedCheckers: r.failedCheckers,
+  });
+  assert.equal(typeof landReason, "string");
+  const blocker = buildBlockerSection(landReason, { ts: "2026-12-10T00:00:00.000Z", runId: "staticgate" });
+  assert.equal((blocker.match(/floor concurrency/g) ?? []).length, 0, `the Blocker must NOT misdirect to concurrency:\n${blocker}`);
+  assert.ok((blocker.match(new RegExp(STATIC_CHECKER_A, "g")) ?? []).length >= 1, `the Blocker names the failing checker:\n${blocker}`);
+  assert.ok((blocker.match(new RegExp(STATIC_CHECKER_B, "g")) ?? []).length >= 1);
+  console.log(`[AC2] ## Blocker text:\n${blocker}`);
+});
+
+test("AC3 (negative control) — a plain TEST red (tests>0) is still `suite red`, carries NO failedCheckers, and its Blocker names no static checker", async (t) => {
+  const fx = makeFixture("staticneg", "gap-staticgate-neg");
+  t.after(() => cleanup(fx));
+  const r = await runMechanicalFanIn(fanInOpts(fx, "staticneg", {
+    suiteLog: redLog("plugin/test/mine.test.mjs", "my new test fails") + "# tests 512\n# fail 1\n# cancelled 0\n",
+    rerunLog: "",
+  }));
+  assert.equal(r.outcome, "red");
+  const end = sharedTrace(fx.repo).find((e) => e.step === "suite-end" && e.runId === "staticneg");
+  assert.ok(end);
+  assert.equal(end.reason, "suite red", "a plain test red keeps its verbatim reason (⛔ no static token)");
+  assert.equal("failedCheckers" in end, false, "缺键 = 不是静态门红 (⛔ not an empty array pretending 「checked, none」)");
+  assert.equal("staticCheck" in end, false);
+  assert.equal(r.failedCheckers, undefined, "the outcome carrier has no failedCheckers key either");
+  const blocker = buildBlockerSection(
+    formatExitedNotLandedReason("worker exited 0 but task did not land", { step: r.step, reason: r.reason, suiteLog: r.suiteLog }),
+    { ts: "2026-12-10T00:00:00.000Z", runId: "staticneg" },
+  );
+  assert.equal(blocker.includes(STATIC_CHECKER_A), false, "a plain test red must not be dressed up as a static-gate red");
+  assert.equal(blocker.includes(STATIC_CHECKER_B), false);
+});
+
+test("AC4 — the recovery ladder's own rungs (suite-recovery) name the checkers, and the floor-exhausted verdict does not fall back to 「floor concurrency」", async (t) => {
+  const fx = makeFixture("staticladder", "gap-staticgate-ladder");
+  t.after(() => cleanup(fx));
+  // 一条**有已知并发旋钮**的 runner 形态命令（`full-suite-runner.ts` token + `--lane-count`），原轮档位
+  // 64 ⇒ 梯子是 [48,32,16]。每一档都重放同一份静态门日志 ⇒ 每档都判 incomplete 且带名字。
+  const suiteLog = `${STATIC_GATE_LOG}\n${STATIC_GATE_INCOMPLETE_MARKER}\n${runnerPlanLine(64)}\n`;
+  const argv = [...emit(suiteLog, 1), "full-suite-runner.ts", "--lane-count", "64"];
+  const r = await runMechanicalFanIn({
+    ...fanInOpts(fx, "staticladder", { suiteLog, rerunLog: "" }),
+    suiteCommand: argv,
+  });
+  assert.equal(r.outcome, "red");
+  const trace = sharedTrace(fx.repo);
+  const rungs = trace.filter((e) => e.step === "suite-recovery" && e.runId === "staticladder");
+  assert.ok(rungs.length >= 1, "at least one recovery rung actually ran (the ladder is live — otherwise this test measures nothing)");
+  for (const rung of rungs) {
+    assert.deepEqual(rung.failedCheckers, EXPECTED_CHECKERS, "each rung's record names the failed checkers");
+    assert.match(rung.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+    assert.equal(rung.reason.includes("floor concurrency"), false);
+  }
+  const blocked = trace.find((e) => e.step === "suite-recovery-blocked" && e.runId === "staticladder");
+  assert.ok(blocked, "the ladder terminates with a blocked verdict");
+  assert.match(blocked.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+  assert.equal(blocked.reason.includes("floor concurrency"), false, `the blocked verdict must name the real cause:\n${blocked.reason}`);
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
