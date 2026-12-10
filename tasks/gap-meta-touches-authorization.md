@@ -2,7 +2,7 @@
 id: gap-meta-touches-authorization
 title: "Authorize AC-955's required artifact in its goal_ac task's ## Touches so
   the ready task can create it"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
