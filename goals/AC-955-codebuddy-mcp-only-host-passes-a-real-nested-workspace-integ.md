@@ -1,7 +1,7 @@
 ---
 id: AC-955
 title: CodeBuddy MCP-only host passes a real nested-workspace integration selfcheck
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-917
 criterion: "node -e 'const
@@ -28,6 +28,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-10T10:34:13.032Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
