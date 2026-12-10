@@ -361,6 +361,10 @@ export interface ServeStaleness {
   stale: boolean | null;
   /** Machine-readable token naming WHY it was not evaluated; null when evaluated. */
   reason: string | null;
+  /** The repo the SERVER measured, relayed verbatim from `/health` (`anchorRepo`); null when the
+   *  server did not name one. Relayed so the operator can verify WHICH repo a "fresh" verdict is
+   *  about instead of taking it on faith (gap-serve-staleness-anchors-consumer-not-dist). */
+  anchorRepo: string | null;
 }
 
 /** `GET /health` → the three-valued staleness reading. Never throws: every failure mode becomes
@@ -378,7 +382,8 @@ export function probeServeStaleness(
       done = true;
       resolve(v);
     };
-    const notEvaluated = (reason: string): ServeStaleness => ({ evaluated: false, stale: null, reason });
+    const notEvaluated = (reason: string, anchorRepo: string | null = null): ServeStaleness =>
+      ({ evaluated: false, stale: null, reason, anchorRepo });
     const req = http.request({ host, port, path: "/health", method: "GET", timeout: timeoutMs }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(Buffer.from(c)));
@@ -392,11 +397,20 @@ export function probeServeStaleness(
           return finish(notEvaluated("unparseable-body"));
         }
         if (typeof obj !== "object" || obj === null) return finish(notEvaluated("body-not-an-object"));
-        const stale = (obj as { stale?: unknown }).stale;
-        if (typeof stale === "boolean") return finish({ evaluated: true, stale, reason: null });
+        const body = obj as { stale?: unknown; anchorRepo?: unknown; reason?: unknown };
+        // The anchor is a REPORTED field, never an inferred one. A server that does not send it (or
+        // sends a non-string) is relayed as null — this script does not guess which repo was read.
+        const anchorRepo = typeof body.anchorRepo === "string" && body.anchorRepo !== "" ? body.anchorRepo : null;
+        const stale = body.stale;
+        if (typeof stale === "boolean") return finish({ evaluated: true, stale, reason: null, anchorRepo });
         // The server itself says it could not determine (its own 硬規則 3b value) — NOT "fresh".
-        if (stale === null) return finish(notEvaluated("health-says-not-evaluated"));
-        return finish(notEvaluated(stale === undefined ? "no-stale-field" : "stale-not-boolean"));
+        // Its OWN named reason (if it sent one) is appended, so an operator can tell `anchor-not-a-repo`
+        // from `no-quay-commit` without opening the server's process.
+        if (stale === null) {
+          const serverReason = typeof body.reason === "string" && body.reason !== "" ? `:${body.reason}` : "";
+          return finish(notEvaluated(`health-says-not-evaluated${serverReason}`, anchorRepo));
+        }
+        return finish(notEvaluated(stale === undefined ? "no-stale-field" : "stale-not-boolean", anchorRepo));
       });
       res.on("error", () => finish(notEvaluated("response-error")));
     });
@@ -887,13 +901,13 @@ async function main(argv: string[]): Promise<number> {
     if (carrier.state !== "present") {
       // Three-way carrier (硬規則 3b): "exists but unusable" is its own literal, never folded into
       // "no server" — we know a host is live (the lock said so) but cannot read its freshness.
-      staleness = { evaluated: false, stale: null, reason: `carrier-${carrier.state}${carrier.state === "unreadable" ? `:${carrier.reason}` : ""}` };
+      staleness = { evaluated: false, stale: null, reason: `carrier-${carrier.state}${carrier.state === "unreadable" ? `:${carrier.reason}` : ""}`, anchorRepo: null };
     } else if (livePort == null) {
-      staleness = { evaluated: false, stale: null, reason: "carrier-no-web-port" };
+      staleness = { evaluated: false, stale: null, reason: "carrier-no-web-port", anchorRepo: null };
     } else if (liveHost == null) {
       // A live host with a usable port but NO address to reach it: a reading we could not take, with
       // its own literal (⛔ not a hardcoded probe host, and ⛔ not "fresh").
-      staleness = { evaluated: false, stale: null, reason: "carrier-no-web-host" };
+      staleness = { evaluated: false, stale: null, reason: "carrier-no-web-host", anchorRepo: null };
     } else {
       staleness = await probeServeStaleness(liveHost, livePort);
     }
@@ -912,16 +926,22 @@ async function main(argv: string[]): Promise<number> {
         pid: carrier.state === "present" ? carrier.pid : (admission.holderPid ?? null),
         staleness: kind,
         stalenessReason: staleness.reason,
+        // WHICH repo the server measured — relayed from its own reading, never inferred here.
+        stalenessAnchor: staleness.anchorRepo,
       };
       if (staleness.evaluated) {
-        if (!opts.json) process.stdout.write(`serve: already running (pid=${carrier.state === "present" ? carrier.pid : "?"}) on http://${liveHost ?? "?"}:${livePort} (code fresh)\n`);
+        // The bracket keeps `(code fresh)` byte-identical (its own literal) while naming the anchor
+        // the verdict was taken against: "fresh" is only meaningful if the repo is known.
+        const anchor = staleness.anchorRepo != null ? ` [anchor=${staleness.anchorRepo}]` : "";
+        if (!opts.json) process.stdout.write(`serve: already running (pid=${carrier.state === "present" ? carrier.pid : "?"}) on http://${liveHost ?? "?"}:${livePort} (code fresh)${anchor}\n`);
       } else {
         // ...and is LOUD, because the alternative reading is "no signal at all" — the 2026-08-23
         // state this task exists to close. ⛔ Still no restart: we do not tear down a running server
         // on a reading we could not take.
+        const anchor = staleness.anchorRepo != null ? `, anchor: ${staleness.anchorRepo}` : "";
         process.stderr.write(
           `serve: already running (pid=${carrier.state === "present" ? carrier.pid : "?"}) — ⛔ staleness NOT-EVALUATED ` +
-          `(reason: ${staleness.reason}); NOT restarting (a reading we could not take is not a verdict).\n`,
+          `(reason: ${staleness.reason}${anchor}); NOT restarting (a reading we could not take is not a verdict).\n`,
         );
         if (!opts.json) process.stdout.write(`serve: already running on http://${liveHost ?? "?"}:${livePort ?? "?"} (staleness NOT-EVALUATED: ${staleness.reason})\n`);
       }
