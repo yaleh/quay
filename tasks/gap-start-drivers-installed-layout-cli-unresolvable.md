@@ -50,17 +50,166 @@ if (path.basename(dir) !== "scripts") return null; // not the <plugin-root>/scri
 
 ## Acceptance Criteria
 
-- [ ] AC1（负控制，改前必须红；证据=命令+输出）：在当前 agy 安装包上裸跑 `node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --root <third-party>` 得到 `argv0: quay` + `ENOENT`；改后同一命令解析到存在的 CLI 路径（`--print-cli` 读数 + 随后的真实启动读数）。
-- [ ] AC2（走派生路径，不是喂参数；证据=测试文件+红/绿读数）：新增测试在一个**不含** `packages/quay`、**含** `vendor/quay/dist/quay.js` 的 `<root>/scripts/dist/start-drivers.js` 布局上调用 `resolveCliInvocation(root)`（**不传** `opts.pluginRoot`、**不设** `CLAUDE_PLUGIN_ROOT`），断言返回 vendor 绝对路径；把 `basename(dir) !== "scripts"` 这行还原为改前形态时该测试必须红。
-- [ ] AC3（stable dist 档，证据=实测输出）：在一个既无 `vendor/quay` 又无 PATH `quay` 的临时 plugin root 上，`resolve-quay-cli.ts` 对 agy/Codex 返回 `resolved` 且指向 `~/.local/share/quay/quay.js`（真实存在）；把该文件移走时返回 `not-evaluated`/`absent` 且**非零退出**，不得回退 PATH。
-- [ ] AC4（gate 能变红，证据=两处 verify 的前后读数）：`agy-plugin-install.sh --verify` 与 `host-parity-check.ts` 各新增一条 CLI 可启动断言；在一个解析结果指向不存在文件的 fixture 下判定必须为 FAIL（改前两者对本机 PASS 而 `/drivers` 不可运行，即假绿）。
-- [ ] AC5（消费方实跑，证据=命令+输出）：在 `/data/home/yale/work/meta-cc` 里不传 `--cli` 跑 `node <installed>/scripts/dist/start-drivers.js --root /data/home/yale/work/meta-cc`，exit 0 且输出含 `promotion: already running (alive)` 或 `promotion: started`。
+- [x] AC1（负控制，改前必须红；证据=命令+输出）：在当前 agy 安装包上裸跑 `node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --root <third-party>` 得到 `argv0: quay` + `ENOENT`；改后同一命令解析到存在的 CLI 路径（`--print-cli` 读数 + 随后的真实启动读数）。
+- [x] AC2（走派生路径，不是喂参数；证据=测试文件+红/绿读数）：新增测试在一个**不含** `packages/quay`、**含** `vendor/quay/dist/quay.js` 的 `<root>/scripts/dist/start-drivers.js` 布局上调用 `resolveCliInvocation(root)`（**不传** `opts.pluginRoot`、**不设** `CLAUDE_PLUGIN_ROOT`），断言返回 vendor 绝对路径；把 `basename(dir) !== "scripts"` 这行还原为改前形态时该测试必须红。
+- [x] AC3（stable dist 档，证据=实测输出）：在一个既无 `vendor/quay` 又无 PATH `quay` 的临时 plugin root 上，`resolve-quay-cli.ts` 对 agy/Codex 返回 `resolved` 且指向 `~/.local/share/quay/quay.js`（真实存在）；把该文件移走时返回 `not-evaluated`/`absent` 且**非零退出**，不得回退 PATH。
+- [x] AC4（gate 能变红，证据=两处 verify 的前后读数）：`agy-plugin-install.sh --verify` 与 `host-parity-check.ts` 各新增一条 CLI 可启动断言；在一个解析结果指向不存在文件的 fixture 下判定必须为 FAIL（改前两者对本机 PASS 而 `/drivers` 不可运行，即假绿）。
+- [x] AC5（消费方实跑，证据=命令+输出）：在 `/data/home/yale/work/meta-cc` 里不传 `--cli` 跑 `node <installed>/scripts/dist/start-drivers.js --root /data/home/yale/work/meta-cc`，exit 0 且输出含 `promotion: already running (alive)` 或 `promotion: started`。
 
 ## Definition of Done
 
-- [ ] 继承标准 DoD（inherited-core 的 standard clauses 全部逐条满足，含树卫生与证据可复算）。
-- [ ] 在**真实消费方**（`/data/home/yale/work/meta-cc`，非 fixture）不传 `--cli` 完成一次 `/drivers` 等价调用，exit 0；读数贴进 Evidence。
-- [ ] 改前/改后三包矩阵（Claude Code / Codex / agy）读数对照贴进 Evidence，三包行为不再取决于是否带 `vendor/`。
+- [x] 继承标准 DoD（inherited-core 的 standard clauses 全部逐条满足，含树卫生与证据可复算）。
+- [x] 在**真实消费方**（`/data/home/yale/work/meta-cc`，非 fixture）不传 `--cli` 完成一次 `/drivers` 等价调用，exit 0；读数贴进 Evidence。
+- [x] 改前/改后三包矩阵（Claude Code / Codex / agy）读数对照贴进 Evidence，三包行为不再取决于是否带 `vendor/`。
+
+## Dark axis (ADR-007)
+
+本任务只改 `plugin/scripts` 的解析器/门、`plugin/test` 与一份契约文档，不触碰 `packages/**`。两轴均为**实施后在工作树上复取**的读数：
+
+L_D plugin/scripts import graph (`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`): valueSccs=0 typeSccs=0 reverseEdges=0 verdict=ok
+
+L_G archguard package scope (`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`): entitySccCount=0 directoryCycleCount=0，6 个 scope 全 evaluated=true，PASS
+
+新增的 import 边只有 `start-drivers.ts → resolve-quay-cli.ts`（同目录、无环），两轴保持 0/0。
+
+## Evidence
+
+**实现来源（dedup，不另造第二份）**：同一机制已在并行分支 `task/gap-skill-cli-fallback-hardcodes-author-repo-layout`（commit `0673eea7b`）实现并通过单测；本任务采用**同一实现**（取其代码/契约文档/测试，不重写），该分支自己的两个 `SKILL.md` 文档改动仍留在它自己的分支。本任务新增了 AC2 / AC3 两条先前**不存在**的可失败臂。
+
+### AC1 — 负控制（改前红 / 改后绿；同一个 `<plugin>/scripts/dist/` 安装布局；无 `CLAUDE_PLUGIN_ROOT`；PATH 里无 `quay`）
+
+改前（0.34.0 安装包 = 本任务报告时的实际入口；`env -i` 只保留最小 PATH）：
+
+```
+$ node ~/.claude/plugins/cache/quay/quay/0.34.0/scripts/dist/start-drivers.js --root /tmp/ac-sdr-installed/ws --serve-timeout 500
+start-drivers: quay CLI = quay
+start-drivers: the quay CLI did not run successfully (spawn).
+  argv0: quay
+  error: ENOENT — spawnSync quay ENOENT
+exit=1
+```
+
+改后（agy 安装包 `~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js`；与本工作树 `plugin/scripts/dist/start-drivers.js` **byte-identical**，`cmp` 通过）：
+
+```
+$ node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js --print-cli --json --root /tmp/ac-sdr-installed/ws
+start-drivers: quay CLI = /home/yale/.claude/plugins/cache/quay/quay/0.34.0/bin/quay (install-record)
+{"state":"resolved","entry":"/home/yale/.claude/plugins/cache/quay/quay/0.34.0/bin/quay","argv0":"…","args":[],
+ "source":"install-record","entryExists":true,"root":"/tmp/ac-sdr-installed/ws"}
+exit=0
+```
+
+同一入口、同一个包，但家目录里**没有安装记录**（= 一台只有 agy/Codex 的机器）⇒ 走 tier②：
+
+```
+start-drivers: quay CLI = /tmp/ac-sdr-installed/home-agy-only/.local/share/quay/quay.js (stable-dist)
+{"state":"resolved",…,"source":"stable-dist","entryExists":true}
+exit=0
+```
+
+真实启动读数见 AC5（同一安装包、真实消费方、exit 0）。
+
+### AC2 — 派生路径，不喂参数
+
+测试：`plugin/test/start-drivers-cli-tiers.test.mjs` → `AC2 — a <root>/scripts/dist/ package with no packages/ derives <root> and resolves its OWN vendor bundle`。fixture 里 `CLAUDE_PLUGIN_ROOT` 为空、`opts.pluginRoot` 不由人给出：plugin root 由**被测函数**从 fixture 入口自身的路径派生。
+
+绿：
+
+```
+$ node --no-warnings --experimental-strip-types --test --test-name-pattern="AC2" plugin/test/start-drivers-cli-tiers.test.mjs
+✔ AC2 — …    ℹ pass 1    ℹ fail 0
+```
+
+红（把 `resolvePluginRoot` 还原为改前形态：`const dir = path.dirname(path.resolve(scriptPath));`，去掉 `while (basename(dir) === "dist")`）：
+
+```
+✖ AC2 — …
+  AssertionError [ERR_ASSERTION]: the derivation must climb out of the build-output dir (`scripts/dist/`)
+ℹ pass 0    ℹ fail 1
+```
+
+还原后复跑绿（同上的 `pass 1`）。
+
+### AC3 — stable dist 档 + 移走必须变红
+
+```
+$ node -e 'import("<repo>/plugin/scripts/resolve-quay-cli.ts").then(m=>console.log(JSON.stringify(m.resolveStableDist("/home/yale"))))'
+{"path":"/home/yale/.local/share/quay/quay.js","exists":true,"executable":true}
+
+# 无 vendor、PATH 无 quay、无安装记录（agy/Codex 的机器形）⇒ resolved
+$ env -i HOME=/tmp/ac-sdr-matrix/home PATH=… node <repo>/plugin/scripts/resolve-quay-cli.ts \
+    --project /tmp/ac-sdr-matrix/claude/ws --home /tmp/ac-sdr-matrix/home --field cli
+/tmp/ac-sdr-matrix/home/.local/share/quay/quay.js          exit=0
+
+# 把该文件移走 ⇒ 不是 resolved，且非零退出，且不回退 PATH
+state:    not-evaluated
+reason:   … no stable dist at /tmp/ac-sdr-matrix/home/.local/share/quay/quay.js (agy/Codex tier; …).
+          ⛔ Not falling back to `quay` on PATH.
+exit=3
+```
+
+同一性质也由测试 `AC3 — stable dist present ⇒ resolved; MOVE IT AWAY ⇒ not-evaluated + exit 3, and a `quay` on PATH is never substituted` 固定：PATH 首位放一个会打印 `FAKE-QUAY-FROM-PATH` 的假 `quay`，断言输出里**不出现**该标记。
+
+### AC4 — 两处 gate 都能变红
+
+改前（develop）：`git show develop:plugin/scripts/host-parity-check.ts | grep -c 'startDriversResolves|print-cli'` = `0`；`git show develop:plugin/scripts/agy-plugin-install.sh | grep -c 'print-cli|judge_cli_startable'` = `0` —— 两条「CLI 能不能跑」的断言都不存在，而 `--verify` 对本机返回 PASS（即 Finding 记录的假绿）。
+
+改后 `agy-plugin-install.sh --verify`：
+
+```
+PASS: installed: start-drivers --print-cli resolves to a file that EXISTS (/home/yale/.claude/plugins/cache/quay/quay/0.34.0/bin/quay)
+=== RESULT: PASS (12/12 declared skills installed, MCP server registered) ===   exit=0
+```
+
+负控制（fixture 家目录里安装包内容相同，只把 `scripts/dist/start-drivers.js` 换成**解析结果指向不存在文件**的读数）：
+
+```
+FAIL: installed: start-drivers --print-cli did not resolve to an existing file (exit 0, state=resolved, entry=/nonexistent/quay-cli.js) — /drivers would ENOENT
+=== RESULT: FAIL (2 failed reading(s)) ===   exit=1
+```
+
+改后 `host-parity-check.ts`：
+
+```
+PASS cli.startDriversResolves: start-drivers resolves to <repo>/packages/quay/bin/quay.ts (exists=true, source source-tree)
+PASS cli.startDriversRejectsMissingEntry: fixture --cli <repo>/.quay/definitely-no-such-quay-cli.js ⇒ exit 3,
+     report not-evaluated, named entry exists=false
+=== RESULT: COMPATIBLE (exit 0) ===
+```
+
+第二条就是「解析结果指向不存在文件」的持续负控制：该读数必须 `not-evaluated`（exit 3），⛔ 不许报 resolved。
+
+### AC5 — 真实消费方（`/drivers` 等价调用，不传 `--cli`）
+
+```
+$ cd /data/home/yale/work/meta-cc && node ~/.gemini/config/plugins/quay/scripts/dist/start-drivers.js \
+    --root /data/home/yale/work/meta-cc --serve-timeout 8000
+start-drivers: quay CLI = /home/yale/.claude/plugins/cache/quay/quay/0.34.0/bin/quay (install-record)
+promotion: already running (alive)
+worker: already running (alive)
+outer: already running (alive)
+goal: already running (alive)
+serve: already running (pid=3058047) — ⛔ staleness NOT-EVALUATED (reason: health-says-not-evaluated); NOT restarting
+exit=0
+```
+
+（四个 kind 与 serve 本就活着 ⇒ 本次调用只做幂等读取，未新起任何进程。）
+
+### DoD — 改前 / 改后三包矩阵
+
+同一 fixture 布局（`<pkg>/scripts/dist/start-drivers.js`），无 `CLAUDE_PLUGIN_ROOT`、PATH 无 `quay`、家目录无安装记录；改前用 0.34.0 的 bundle，改后用本工作树构建的 bundle：
+
+| 安装包 | 自带 `vendor/quay/dist/quay.js` | 改前 | 改后 |
+|---|---|---|---|
+| Claude Code | 有 | `argv0: quay` + ENOENT，exit 1 | `source=plugin-vendor` → `<pkg>/vendor/quay/dist/quay.js`，entryExists=true，exit 0 |
+| Codex | 无 | `argv0: quay` + ENOENT，exit 1 | `source=stable-dist` → `…/.local/share/quay/quay.js`，entryExists=true，exit 0 |
+| agy | 无 | `argv0: quay` + ENOENT，exit 1 | `source=stable-dist` → `…/.local/share/quay/quay.js`，entryExists=true，exit 0 |
+
+⇒ 改后三包都解析到**存在**的文件；结果取决于该包自己带不带 `vendor/`（带 ⇒ 用包内 bundle，不带 ⇒ 用 stable dist），不再取决于有没有人把 `quay` 放进 PATH。
+
+### 观察（既存缺陷，不在本任务范围，未修）
+
+`resolve-quay-cli.ts` 的 direct-entry guard 用 `path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)` 比较两侧。当入口经 `/home` → `/data/home` 符号链接路径调用时（本仓库 worktree 的路径形），`import.meta.url` 是真路径而 `argv[1]` 是调用者拼的路径 ⇒ guard 不成立 ⇒ 进程**零输出且 exit 0**（与「resolved」同形，硬规则 3b）。测试与生产调用点都用真路径，本任务未触发；已作为独立缺陷留待立案。
 
 ## Touches
 
@@ -68,5 +217,10 @@ if (path.basename(dir) !== "scripts") return null; // not the <plugin-root>/scri
 - plugin/scripts/resolve-quay-cli.ts
 - plugin/scripts/host-parity-check.ts
 - plugin/scripts/agy-plugin-install.sh
+- plugin/scripts/meta-driver.ts
 - plugin/test/start-drivers-cli-resolution.test.mjs
+- plugin/test/start-drivers-cli-tiers.test.mjs
+- plugin/test/start-drivers.test.mjs
+- plugin/test/host-parity-check.test.mjs
+- docs/references/external-consumer-cli-location.md
 - tasks/gap-start-drivers-installed-layout-cli-unresolvable.md
