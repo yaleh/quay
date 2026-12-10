@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist
 title: fan-in 的 baseline-red A/B 基线 worktree 不建 dist，既存红永远无法被豁免
-status: ready
+status: done
 labels:
   - gap
   - defect
