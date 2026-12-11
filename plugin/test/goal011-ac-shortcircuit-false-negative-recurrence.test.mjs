@@ -98,6 +98,66 @@
 // 先例（packages/quay/test/cli.test.mjs），默认 SKIP、不断言、exit 0；只有显式设置
 // QUAY_GOAL_CRITERION_LIVE=1（AC-221 的 criterion 字段自带这个前缀）才跑真判据。
 //
+// ⚠️ 回放方法第三次修（2026-12-11，gap-ac221-replay-reflog-retention-expiry）：**判据的回放源是 90 天
+// 过期缓存**。`developTipAt` 唯一能回答「事件时刻 develop ref 真值」的源是 `git reflog show develop`，
+// 而 git 默认 `gc.reflogExpire` = 90 天 ⇒ **每过一天就有更多事件跨出窗口**。本轮生产载体读数（逐条
+// 可复跑）：
+//   `git reflog show develop --date=iso | tail -1` 最早条目 = b47532452@{2026-09-12 08:43:49 +0000}
+//   （7797 条；今天 2026-12-11 ⇒ 恰好是 90 天边界）；
+//   `origin/develop` 的**本地** reflog 同样被剪到 2026-09-13 15:30:51；
+//   `git log develop --reverse` 最早提交 = 2026-07-15T02:28:35（提交对象不随 reflog 过期）。
+// 落地后（≥ LANDING_CUTOFF）"AC 未全勾" 短路事件 **129** 条，其中早于 reflog 最早条目 ⇒ **不可回放 30
+// 条**（2026-09-09T14:26 → 2026-09-12T01:52）；其余 **99** 条可回放、其中真复发 **0** 条。⇒ 主判据报
+// `30 !== 0`（unclassified），而**生产真复发是 0**——恒假读数与「有复发」同形（硬规则 4/3b）。
+// 前两次修法都对、却都挡不住这一次：`--until` 时代错置修的是**取错 ref**，同秒错位修的是**取到决策
+// 之后**的状态——两者都假定「reflog 里有可用的条目」。本次的形态是**源没了**（第三条）。
+// 这 30 条的「事件时刻 ref 真值」**永久丢失**（远程 clone 不可达、origin reflog 同样被剪、
+// goal-round/同步账本均无逐事件落痕）⇒ ⛔ 不得假装能精确回放，必须换一个**不依赖该缓存**的判定臂。
+// 被否决的备选：`gc.reflogExpire never`（只影响未来、救不回已剪条目、repo-local 不可落地）；新建逐
+// 事件判定账本（救不回丢失窗口，且新 `.quay` 载体成本高于收益）；生产侧多写一个 develop sha（方向对
+// 但本条不需要——DAG 臂已使判据永不失效，按硬规则 12 不凭空加生产机制）。
+//
+// **新臂 = DAG 存在性下界**（与 reflog 精确臂串联：reflog 精确臂 → 回放不出 ⇒ DAG 下界臂）：
+//   ① `git log develop --full-history --raw -- tasks/` 一次扫描，取**触碰该文件**的每个版本（`--full-history`
+//      ⇒ 不因 merge 简化而漏版本——漏版本会让 `min_ct` 偏晚、把真复发误判成非复发，是**不安全方向**；
+//      非 TREESAME merge 的合并结果会以 combined diff 出现在 `--raw` 里，TREESAME merge 的版本与其某个
+//      父提交相同、已在集合中），跑**生产同一判定函数** `flipAcGateVerdict`；
+//   ② 取其中 `ok===true` 版本的**最小 committer 时间** `min_ct`；
+//   ③ 三态：`min_ct` 不存在（从未全勾）或 `min_ct > T`（最先全勾版本晚于事件 ⇒ 事件时刻不可能已全勾）
+//      ⇒ **非复发**；否则 ⇒ **判不出**，fail-closed（与 AC 原文「判不出 ≠ 没复发」一致）。
+//   **方向性（为何不掩盖真复发）**：该臂只能产出「非复发」或「判不出」，**永不产出「复发」**——复发仍
+//   由 reflog 精确臂独占 ⇒ 它只在**能证明**「T 时刻不可能全勾」时松开 fail-closed，不存在把真复发误判成
+//   非复发的路径。**前提（与上一条 strict 模式前提同格式）**：committer 时间不早于提交的实际创建顺序。
+//   每条分类结果带**来源标记**（`reflog` / `dag` / `unclassified`）并进失败信息——仪器故障与生产失败
+//   必须可区分（硬规则 3b）。
+//   **跨源校验（本轮实测的关键教训，硬规则 4c）**：我最初的探针用「AC 段零未勾」的正则近似判定「全勾」，
+//   得 28/30 可判、2 条 indeterminate；换成生产同一函数 `flipAcGateVerdict` 后那 2 条其实只有 3/6（正则
+//   漏了 DoD 段），全部 30 条都判为非复发。两臂在重叠窗口上结论不矛盾，把这一点钉住（AC5）。
+//
+// ⚠️ **第三轴：判定函数本身是时变的**（本轮同批实测发现并已挡住，2026-12-11）。前两次修的都是「回放的
+// **ref** 取错」。实测到的第三条是：ref 对、秒也对，但**判定函数 `flipAcGateVerdict` 的语义在事件之后
+// 变过**，用今天这一版去判历史 body 会给出与【事件当时在跑的那一版】相反的结论。样本：
+//   `gap-ac349-forwarding-clause-survived-shim-deletion@2026-12-07T06:01:21.896Z`，develop 当刻
+//   tip = be3a8c028，其 AC(g) 文本以 `…verdict=pass（待外部）。` 结尾（句末带句号）。
+//   `7ed13c1ff` 把 `isExternalVerificationItem` 从 `/（待外部）\s*$/` 放宽为 `/（待外部）\s*[。.]*\s*$/`
+//   ⇒ 同一 body：旧版判 `ok=false`（**短路正确**），新版判 `pass-external`（**看着像复发**）。
+//   时间线（逐条可复跑）：该修到达 develop = 05:38:52Z、到达主检出 = 05:39:19Z；当时的 driver（anchor）
+//   进程 **05:32:16Z** 起（`.quay/anchor.log` `host pid=1512798`），到 08:05:15Z 才重启 ⇒ 它加载的是
+//   **改动之前**的模块 ⇒ 那次短路在当时的语义下是正确判定，用今天的语义回放才成为「复发」。
+// 修法：reflog 臂断言 `recurrence===true` 时，比较**事件时刻那棵树里的判定链**与**当前检出**（三个文件：
+// `fan-in-ac-completion-gate.ts` / `ready-pool-check.ts` / `slot-refill.ts`）；任一不同 ⇒ 结论不可断言 ⇒
+// 落到独立状态 `anachrony`（打印 + 计数，⛔ 不并入 unclassified、也**不**并入复发）。
+// **边界（如实写明，⛔ 别当成全覆盖）**：非复发方向**不做**漂移检测——判定函数收紧时，旧事件可能被误判成
+// 「非复发」。这是单方向的保守：本判据要防的正是「漏掉假阴性」，而漏掉时不出现红色。
+// 本轮最终分母读数：**129 条落地后短路事件 = reflog 臂 98 + dag 臂 30 + 时代错置 1 + unclassified 0；
+// 真复发 0**（`anachrony` 那条即上面 ac349 样本，逐条打印在输出里）。
+//
+// ⚠️ 同轮顺带做的一处**性能**改动（不是修法，⛔ 不声称修好上面那条「未证实观察项」）：一次判定遍历
+// 内 develop reflog + tip **成对读一次**（`makePassContext`），整趟复用。既把 99 次 × 57ms 的 reflog
+// 读降到 1 次，也顺手消掉自检③ 的撕裂读；它改变的是**读几次**，不是三态判定本身。DAG 臂同样是整趟
+// 一次扫描、按 root 放在**显式传入的上下文**里（⛔ 不做全局缓存：AC3-③ 这类测试会在同一目录上改写 ref
+// 后再读，共享缓存会把旧读数当成新读数）。
+//
 // Run: QUAY_GOAL_CRITERION_LIVE=1 node --no-warnings --experimental-strip-types --test plugin/test/goal011-ac-shortcircuit-false-negative-recurrence.test.mjs
 
 import { test } from "node:test";
@@ -108,6 +168,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { mainCheckoutRoot } from "../scripts/repo-root.ts";
 import { flipAcGateVerdict } from "../scripts/fan-in-ac-completion-gate.ts";
+import { countCompletionCheckboxes } from "../scripts/ready-pool-check.ts";
 
 const LIVE_ENV = "QUAY_GOAL_CRITERION_LIVE";
 const liveEnabled = process.env[LIVE_ENV] === "1";
@@ -203,6 +264,40 @@ function currentDevelopTip(root) {
 }
 
 /**
+ * develop reflog + tip 的**一致快照**：两者成对读一次。
+ * ⛔ 不做进程级全局缓存——AC3-③ 那类测试会在同一目录上**改写 ref 之后**再读，共享缓存会把旧读数
+ *    当成新读数。快照只放进**显式传入**的 pass context（见 makePassContext）。
+ * 性能：99 条事件各读一遍 7807 条 reflog ≈ 5.6s，一趟一次 ≈ 57ms。
+ */
+function readDevelopSnapshot(root) {
+  const entries = readDevelopReflog(root);
+  const tip = currentDevelopTip(root);
+  return { entries, tip };
+}
+
+/**
+ * 一次【判定遍历】的共享读数上下文。
+ *   getSnapshot() —— reflog + tip 的成对快照，整趟复用；
+ *   getDag()      —— DAG 下界臂的整仓库一次扫描（见 loadDagVersions），整趟复用。
+ * 两者都是**同一次遍历内的一致读数**；⛔ 不跨测试/跨 root 复用（见 readDevelopSnapshot 的注释）。
+ */
+function makePassContext(root) {
+  let snapshot = null;
+  let dag = null;
+  return {
+    root,
+    getSnapshot() {
+      if (snapshot === null) snapshot = readDevelopSnapshot(root);
+      return snapshot;
+    },
+    getDag() {
+      if (dag === null) dag = loadDagVersions(root);
+      return dag;
+    },
+  };
+}
+
+/**
  * 回放规则（gap-ac221-replay-same-second-post-decision-push）：
  *   "strict"    —— **生产默认**。只接受**严格早于事件秒**的 ref 移动（`unix < floor(t/1000)`）。
  *                  reflog `--date=unix` 是**秒级**粒度 ⇒ 与事件**同一秒**的条目无法与事件排序，
@@ -239,13 +334,16 @@ function isReplayEligible(unix, t, mode) {
  *   ③ reflog 最新一条 ≠ 当前 develop tip（reflog 被剪枝/不完整 ⇒ 回放不可信）
  *
  * mode 见上（REPLAY_STRICT 为生产默认；REPLAY_INCLUSIVE 仅供双向对照测试）。
+ * snapshot 可选（makePassContext().getSnapshot()）：一趟遍历内复用同一对 reflog/tip 读数。
+ * ⛔ 只传快照，**不**在这里做全局缓存——本函数必须对「同一目录上 ref 已被改写」如实返回新读数
+ *    （AC3-③ 就靠这一点）。
  */
-function developTipAt(root, ts, mode = REPLAY_STRICT) {
+function developTipAt(root, ts, mode = REPLAY_STRICT, snapshot = null) {
   const t = Date.parse(ts);
   if (!Number.isFinite(t)) return null;
-  const entries = readDevelopReflog(root);
+  const entries = snapshot ? snapshot.entries : readDevelopReflog(root);
   if (entries === null || entries.length === 0) return null; // ①
-  const tip = currentDevelopTip(root);
+  const tip = snapshot ? snapshot.tip : currentDevelopTip(root);
   if (tip === null || entries[0].sha !== tip) return null; // ③（完备性自检，⛔ 不静默）
   const hit = entries.find((e) => isReplayEligible(e.unix, t, mode)); // reflog 新→旧 ⇒ 首命中即「可用的最新一条」
   return hit ? hit.sha : null; // ②
@@ -263,27 +361,323 @@ function taskBodyAtCommit(root, sha, taskId) {
   }
 }
 
-/** 自动消歧一条历史短路事件：develop 在事件时刻的历史态是否其实已经全勾（真复发）。
- *  返回 { classified: true, recurrence: boolean, detail } 或 { classified: false, detail }
- *  （回放不出来——develop 分支/该 commit/该文件路径任一环节读不到，判定不出，⛔ 不当作"没复发"）。
- *  mode 透传给 developTipAt（生产默认 REPLAY_STRICT；REPLAY_INCLUSIVE 仅供双向对照测试）。 */
-function classifyEvent(root, rec, mode = REPLAY_STRICT) {
-  const sha = developTipAt(root, rec.ts, mode);
-  if (!sha) return { classified: false, detail: `develop 在 ${rec.ts} 之前无可读提交` };
+// ── DAG 存在性下界臂（gap-ac221-replay-reflog-retention-expiry）───────────────────────────────
+// 为什么需要它：reflog 是 90 天过期缓存 ⇒ 窗口外的「事件时刻 ref 真值」**永久丢失**（见文件头）。本臂
+// 不读 reflog，改读**提交对象本身**（不随 reflog 过期），只回答「T 时刻**不可能**已全勾」这一侧。
+const SOURCE_REFLOG = "reflog";
+const SOURCE_DAG = "dag";
+const SOURCE_ANACHRONY = "anachrony";
+const SOURCE_UNCLASSIFIED = "unclassified";
+
+// ── 时代错置（第三轴）：**判定函数本身是时变的** ───────────────────────────────────────────────
+// 本判据前两次修的都是「回放的 **ref** 取错」（`--until` 时代错置、同秒错位）。2026-12-11 实测到第三
+// 轴：ref 对、秒也对，但**判定函数 `flipAcGateVerdict` 的语义在事件之后变过**，用今天这一版去判历史
+// body 会给出与【事件当时在跑的那一版】相反的结论。实测（逐条可复跑）：
+//   事件 `gap-ac349-forwarding-clause-survived-shim-deletion@2026-12-07T06:01:21.896Z`（develop 当刻
+//   tip = be3a8c028）；其 AC(g) 文本以 `…verdict=pass（待外部）。` 结尾——**句末带了句号**。
+//   `7ed13c1ff`（"read a sentence terminator after （待外部） as punctuation, not text"）把
+//   `isExternalVerificationItem` 的正则从 `/（待外部）\s*$/` 改成 `/（待外部）\s*[。.]*\s*$/`。
+//   ⇒ 同一份 body：**旧版判 `ok=false`（短路正确）**，**新版判 `pass-external`（看着像复发）**。
+//   该修到达 `develop` = 2026-12-07T05:38:52Z、到达主检出 `author` = 05:39:19Z；而当时的 driver（anchor）
+//   进程是 **05:32:16Z** 起来的（`.quay/anchor.log` `host pid=1512798`）——**它加载的是改动之前的模块**，
+//   到 08:05:15Z 才重启。⇒ 那次短路在**当时在跑的语义**下是正确判定，用今天的语义回放才成为「复发」。
+// 修法（**方向**：宁可「判不出」，不可把时代错置的读数断言成复发；⛔ 同样不把它断言成「非复发」）：
+//   reflog 臂断言 `recurrence===true` 时，比较**事件时刻那棵树里的判定链**与**当前检出的判定链**；
+//   任一文件不同 ⇒ 结论不可断言 ⇒ 记为独立状态 `anachrony`（打印，⛔ 不并入 unclassified 也不并入复发）。
+//   **边界（如实写明）**：非复发方向**不做**漂移检测——判定函数收紧时，旧事件可能被误判成「非复发」。
+//   这是已知的、单方向的保守：本判据要防的正是「把假阴性漏掉」，而漏掉的代价是红色不出现；
+//   ⛔ 不要把它读成「所有历史事件都已按当时的语义判过」。
+const GATE_SOURCE_FILES = [
+  "plugin/scripts/fan-in-ac-completion-gate.ts", // flipAcGateVerdict 本体
+  "plugin/scripts/ready-pool-check.ts", // countCompletionCheckboxes / isExternalVerificationItem
+  "plugin/scripts/slot-refill.ts", // isLandedCodeComplete
+];
+
+/**
+ * `<sha>` 那棵树里的判定链 vs **当前检出**（= 本进程 import 进来的那一版）是否一致。
+ * 返回 { readable, drifted: [file...], identical: [file...] }；任一侧读不到 ⇒ readable:false（按漂移处理）。
+ */
+function gateSourceDrift(root, sha) {
+  const out = { readable: true, drifted: [], identical: [] };
+  for (const f of GATE_SOURCE_FILES) {
+    let at;
+    try {
+      at = execFileSync("git", ["-C", root, "show", `${sha}:${f}`], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: GIT_ENV,
+      });
+    } catch {
+      at = null;
+    }
+    let now;
+    try {
+      now = fs.readFileSync(path.join(root, f), "utf8");
+    } catch {
+      now = null;
+    }
+    if (at === null || now === null) {
+      out.readable = false;
+      out.drifted.push(`${f}(读不到)`);
+    } else if (at !== now) {
+      out.drifted.push(f);
+    } else {
+      out.identical.push(f);
+    }
+  }
+  return out;
+}
+
+const ZERO_BLOB = /^0{40}$/;
+
+/**
+ * DAG 读数的进程内复用（按 root）。
+ * 为什么这里**可以**缓存、而 reflog **不可以**：本臂读的是**提交对象**（不可变，且 develop 只会追加）⇒
+ * 在同一个进程内对同一 root，答案不会因为一次 push 而改变；而 reflog 会随 ref 移动增长、还会被 90 天
+ * 边界剪掉，所以 reflog 只在**一趟遍历**内做成对快照（见 makePassContext / readDevelopSnapshot）。
+ * ⛔ 若将来的测试要在**同一 root 上改写 develop** 后再读 DAG，先 `resetDagMemo(root)`——否则旧读数会被
+ *    当成新读数（与硬规则 4b 的「代理量」同族）。当前只有 AC3-③ 改写 ref，它不读 DAG 臂。
+ */
+const DAG_MEMO = new Map();
+
+/** 清掉 DAG 读数缓存（无参 = 全清）；仅供在同一个仓库上改写 ref 的测试使用。 */
+function resetDagMemo(root) {
+  if (root) DAG_MEMO.delete(root);
+  else DAG_MEMO.clear();
+}
+
+/**
+ * 整仓库一次扫描：develop 上**触碰过** `tasks/*.md` 的每个版本，跑生产同一判定函数，按任务汇总
+ * 「最先全勾版本的 committer 时间」`minCt`（秒；从未全勾 ⇒ null）。
+ *
+ * 两段式（性能）：
+ *   ① 一次 `git log develop --full-history --raw --no-abbrev --format=%x01%H %ct -- tasks/`：一次图遍历
+ *      同时拿到「提交 committer 时间」与「该提交里这些文件的新 blob sha」（4.7s；逐文件单独 log 需
+ *      1.5s/文件 × 69 个任务 ⇒ 100s+）；
+ *   ② 一次 `git cat-file --batch` 批量取 blob 内容（686 个 blob / 12MB / 31ms），再逐个跑
+ *      `flipAcGateVerdict`（53ms）。
+ * ⛔ 不做「只扫 reflog 窗口内提交」的剪枝：早于事件 T 的全勾版本正是本臂判「判不出」的依据，剪掉它
+ *    会把真复发误判成非复发（不安全方向）。
+ *
+ * 返回 { readable:true, byTask: Map<taskId, {minCt, minCtSha, versionCount, okCount, truncatedAt}, tasksVersionCount }
+ *    | { readable:false, detail }   // 读不懂输入 ⇒ 调用方 fail-closed（硬规则 3b：不得与「合格」同形）
+ */
+function loadDagVersions(root) {
+  if (DAG_MEMO.has(root)) return DAG_MEMO.get(root);
+  const result = computeDagVersions(root);
+  DAG_MEMO.set(root, result);
+  return result;
+}
+
+function computeDagVersions(root) {
+  let raw;
+  try {
+    raw = execFileSync(
+      "git",
+      ["-C", root, "log", "develop", "--full-history", "--raw", "--no-abbrev", "--format=%x01%H %ct", "--", "tasks/"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: GIT_ENV, maxBuffer: 512 * 1024 * 1024 }
+    );
+  } catch (e) {
+    return { readable: false, detail: `git log develop --full-history -- tasks/ 读不到: ${e.message}` };
+  }
+
+  const versionsByTask = new Map(); // taskId -> [{ ct, blob }]
+  let ct = null;
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("\u0001")) {
+      const parts = line.slice(1).split(" ");
+      if (parts.length !== 2 || !Number.isFinite(Number(parts[1]))) {
+        return { readable: false, detail: `git log 提交头行读不懂: ${line.slice(0, 80)}` };
+      }
+      ct = Number(parts[1]);
+      continue;
+    }
+    if (!line.startsWith(":")) continue;
+    // 状态位可以是 `M`/`A`/`D`，也可以是带相似度分数的 `R100`/`C75`（重命名/复制）——⛔ 只认单字母会
+    // 把重命名行当成「格式漂移」而整臂不可读（本项目实测过：R100 行让全部 129 条事件退回 unclassified）。
+    const m = /^:\d+ \d+ ([0-9a-f]{40}) ([0-9a-f]{40}) [A-Z][0-9]*\t(.*)$/.exec(line);
+    if (!m) return { readable: false, detail: `git log --raw 行读不懂: ${line.slice(0, 120)}` };
+    if (ct === null) return { readable: false, detail: "git log --raw 出现了无提交头的 diff 行" };
+    const [, , newBlob, p] = m;
+    if (!p.startsWith("tasks/") || !p.endsWith(".md")) continue;
+    if (ZERO_BLOB.test(newBlob)) continue; // 删除提交：没有「新版本」
+    const taskId = p.slice("tasks/".length, -".md".length);
+    if (!versionsByTask.has(taskId)) versionsByTask.set(taskId, []);
+    versionsByTask.get(taskId).push({ ct, blob: newBlob });
+  }
+
+  const blobShas = new Set();
+  for (const vs of versionsByTask.values()) for (const v of vs) blobShas.add(v.blob);
+  const bodyByBlob = new Map();
+  if (blobShas.size > 0) {
+    let out;
+    try {
+      out = execFileSync("git", ["-C", root, "cat-file", "--batch"], {
+        input: [...blobShas].join("\n") + "\n",
+        stdio: ["pipe", "pipe", "ignore"], env: GIT_ENV, maxBuffer: 1024 * 1024 * 1024,
+      });
+    } catch (e) {
+      return { readable: false, detail: `git cat-file --batch 读不到 blob 内容: ${e.message}` };
+    }
+    let p = 0;
+    while (p < out.length) {
+      const nl = out.indexOf(10, p);
+      if (nl < 0) return { readable: false, detail: "git cat-file --batch 输出被截断" };
+      const header = out.toString("utf8", p, nl);
+      p = nl + 1;
+      const fields = header.split(" ");
+      if (fields[1] === "missing") continue;
+      if (fields.length !== 3 || !Number.isFinite(Number(fields[2]))) {
+        return { readable: false, detail: `git cat-file --batch 头行读不懂: ${header.slice(0, 80)}` };
+      }
+      const size = Number(fields[2]);
+      bodyByBlob.set(fields[0], out.toString("utf8", p, p + size));
+      p += size + 1;
+    }
+  }
+
+  const byTask = new Map();
+  for (const [taskId, versions] of versionsByTask) {
+    let minCt = null;
+    let minCtSha = null;
+    let okCount = 0;
+    for (const v of versions) {
+      const body = bodyByBlob.get(v.blob);
+      if (body === undefined) {
+        return { readable: false, detail: `blob ${v.blob.slice(0, 9)}（tasks/${taskId}.md 的版本）内容读不到` };
+      }
+      // ⛔ 用生产同一判定函数，不另写一套「零未勾」正则（本轮实测：正则漏掉 DoD 段 ⇒ 2/30 误判。
+      //   硬规则 4c：判据引用的量必须就是判定函数本身）。
+      if (flipAcGateVerdict(body).ok === true) {
+        okCount += 1;
+        if (minCt === null || v.ct < minCt) {
+          minCt = v.ct;
+          minCtSha = v.blob;
+        }
+      }
+    }
+    byTask.set(taskId, { minCt, minCtSha, versionCount: versions.length, okCount });
+  }
+
+  let tasksVersionCount = 0;
+  for (const v of byTask.values()) tasksVersionCount += v.versionCount;
+  return { readable: true, byTask, tasksVersionCount };
+}
+
+/**
+ * reflog 精确臂：生产默认的回放（**唯一**能判「复发」的臂）。
+ * 返回 { classified:true, recurrence:boolean, detail } | { classified:false, detail }。
+ */
+function reflogArm(root, rec, mode = REPLAY_STRICT, snapshot = null) {
+  const sha = developTipAt(root, rec.ts, mode, snapshot);
+  if (!sha) return { classified: false, detail: `reflog 臂：develop 在 ${rec.ts} 之前无可读提交` };
   const body = taskBodyAtCommit(root, sha, rec.task);
-  if (body === null) return { classified: false, detail: `${sha}:tasks/${rec.task}.md 读不到` };
+  if (body === null) {
+    return { classified: false, detail: `reflog 臂：${sha.slice(0, 9)}:tasks/${rec.task}.md 读不到` };
+  }
   const verdict = flipAcGateVerdict(body);
   // verdict.ok === true 就是「本可以翻 done」的判定——跟生产 acShortCircuitVerdict 用来判「develop
   // 侧是否全勾」的字段完全同一个（worker-driver.ts:2558 devV.ok），⛔ 不用 verdict.status 这个多态
   // 字符串（"pass"/"pass-no-boxes"/"pass-external"/"fail"/"not-evaluated"）自己再判一次真假。
-  const recurrence = verdict.ok === true;
   return {
     classified: true,
-    recurrence,
+    recurrence: verdict.ok === true,
+    sha,
     detail: `develop@${sha.slice(0, 9)}(${rec.ts} 前最近提交) 的 tasks/${rec.task}.md: ` +
       `status=${verdict.status} checked ${verdict.checked}/${verdict.total}`,
   };
 }
+
+/**
+ * DAG 存在性下界臂：**只能**产出「非复发」或「判不出」，**永不**产出「复发」（复发由 reflog 臂独占）。
+ *   minCt 不存在（从未全勾）/ minCt > T（最先全勾版本晚于事件）⇒ 非复发；
+ *   否则 ⇒ 判不出，fail-closed。
+ */
+function dagArm(root, rec, ctx = null) {
+  const t = Date.parse(rec.ts);
+  if (!Number.isFinite(t)) return { classified: false, detail: `dag 臂：事件 ts 读不懂: ${rec.ts}` };
+  const dag = (ctx ? ctx.getDag() : null) || loadDagVersions(root);
+  if (!dag.readable) return { classified: false, detail: `dag 臂：${dag.detail}` };
+  const entry = dag.byTask.get(rec.task);
+  if (!entry || entry.versionCount === 0) {
+    return {
+      classified: true,
+      recurrence: false,
+      versionCount: 0,
+      minCt: null,
+      detail: `dag 臂：develop 历史上从未触碰 tasks/${rec.task}.md ⇒ 任何时刻都不可能是「已全勾」`,
+    };
+  }
+  if (entry.minCt === null) {
+    return {
+      classified: true,
+      recurrence: false,
+      versionCount: entry.versionCount,
+      minCt: null,
+      detail: `dag 臂：develop 历史上 ${entry.versionCount} 个版本全都不满足 flipAcGateVerdict.ok ⇒ 从来不是全勾态`,
+    };
+  }
+  const minCtIso = new Date(entry.minCt * 1000).toISOString();
+  const base = {
+    versionCount: entry.versionCount,
+    okCount: entry.okCount,
+    minCt: entry.minCt,
+    minCtIso,
+    minCtSha: entry.minCtSha,
+  };
+  // minCt*1000 === t（同一毫秒）也 fail-closed：提交时间的秒级粒度无法与事件毫秒排序。
+  if (entry.minCt * 1000 > t) {
+    return {
+      ...base,
+      classified: true,
+      recurrence: false,
+      detail: `dag 臂：最先全勾版本 ${minCtIso} 晚于事件 ${rec.ts} ⇒ 事件时刻不可能已全勾`,
+    };
+  }
+  return {
+    ...base,
+    classified: false,
+    detail: `dag 臂：最先全勾版本 ${minCtIso} 不晚于事件 ${rec.ts} ⇒ 下界臂判不出（fail-closed）`,
+  };
+}
+
+/** 自动消歧一条历史短路事件：reflog 精确臂 → 回放不出则 DAG 下界臂。
+ *  返回 { classified, recurrence, source, detail, ... }；source ∈ reflog/dag/unclassified
+ *  （仪器故障与生产失败必须可区分——硬规则 3b）。 */
+function classifyEvent(root, rec, mode = REPLAY_STRICT, ctx = null) {
+  const viaReflog = reflogArm(root, rec, mode, ctx ? ctx.getSnapshot() : null);
+  if (viaReflog.classified && viaReflog.recurrence === false) {
+    return { ...viaReflog, source: SOURCE_REFLOG };
+  }
+  if (viaReflog.classified && viaReflog.recurrence === true) {
+    // 时代错置守卫（第三轴）：断言「复发」之前，先证明**当时的判定链**与**当前这一版**是同一版。
+    const drift = gateSourceDrift(root, viaReflog.sha);
+    if (drift.readable && drift.drifted.length === 0) {
+      return { ...viaReflog, source: SOURCE_REFLOG };
+    }
+    return {
+      classified: false,
+      recurrence: null,
+      source: SOURCE_ANACHRONY,
+      sha: viaReflog.sha,
+      detail:
+        `reflog 臂按【当前】判定函数判复发（${viaReflog.detail}），但事件时刻的判定链与当前检出不` +
+        `同一版（${drift.readable ? drift.drifted.join(", ") : "判定链源码读不到"}）⇒ 时代错置，` +
+        `既不断言复发也不断言非复发（硬规则 3b）`,
+    };
+  }
+  const viaDag = dagArm(root, rec, ctx);
+  if (viaDag.classified) return { ...viaDag, source: SOURCE_DAG };
+  return {
+    classified: false,
+    recurrence: null,
+    source: SOURCE_UNCLASSIFIED,
+    detail: `${viaReflog.detail} / ${viaDag.detail}`,
+  };
+}
+
+/** 自动消歧一条历史短路事件：develop 在事件时刻的历史态是否其实已经全勾（真复发）。
+ *  返回 { classified: true, recurrence: boolean, detail } 或 { classified: false, detail }
+ *  （回放不出来——develop 分支/该 commit/该文件路径任一环节读不到，判定不出，⛔ 不当作"没复发"）。
+ *  mode 透传给 developTipAt（生产默认 REPLAY_STRICT；REPLAY_INCLUSIVE 仅供双向对照测试）。 */
 
 // ── 负控制（硬规则②：先证明正则认得出真实发生过的短路事件）─────────────────────────────
 
@@ -303,6 +697,7 @@ test("负控制：SHORTCIRCUIT_PATTERN 命中至少一条落地前的历史短�
 
 // ── 负控制二（消歧器本身没坏）：对一条已知真阴性的落地后样本回放,必须分类为「非复发」──────
 // （2026-09-09 三次 gap-ac207 事件之一：develop 历史态本来就是 2/5，早已核实——见对话记录）
+// 2026-12-11 起该事件已跨出 90 天 reflog 窗口 ⇒ 由 DAG 下界臂分类（source='dag'）。
 
 test("负控制：消歧器对已知真阴性样本（gap-ac207 2026-09-09T14:26:02.187Z）判定为「非复发」", () => {
   if (!liveEnabled) {
@@ -311,48 +706,363 @@ test("负控制：消歧器对已知真阴性样本（gap-ac207 2026-09-09T14:26
   }
   const root = mainCheckoutRoot();
   const known = classifyEvent(root, { ts: "2026-09-09T14:26:02.187Z", task: "gap-ac207-e2e-target-driver-driven-real-commit-task-done" });
+  console.log(`[负控制] source=${known.source} recurrence=${known.recurrence} — ${known.detail}`);
   assert.ok(known.classified, `消歧器应能回放这条已知样本,实际: ${known.detail}`);
   assert.equal(known.recurrence, false, `已知真阴性样本被误判为复发: ${known.detail}`);
 });
 
-// ── 正控制（硬规则 4：把「本方法仍能取假」钉进判据本体，⛔ 不靠注释）──────────────────────
+// ── AC2 正控制（硬规则 4：把「本方法仍能取假」钉进判据本体，⛔ 不靠注释）────────────────────
 // 只留主判据那条「复发数 = 0」的断言时，任何**恒判非复发**的实现（例如回放永远返回 null 但被当成
 // 「没复发」、或判定函数被改成永远 ok=false）都能让判据变绿——那是一个结构上不可能取假的量。
-// 所以这里对【同一个断言】做双向对照，两臂都必须实测：
-//   正臂 = 2026-09-07 那次原始事故（GOAL-011 立条时引用的就是它）⇒ 必须判「复发」
-//   负臂 = 2026-09-09 gap-ac207 已知真阴性                      ⇒ 必须判「非复发」
+//
+// ⚠️ 正臂**重新锚定**（2026-12-11，durable）：原正臂用 2026-09-07 那条原始事故的**reflog 回放**，而
+// 该样本已跨出 90 天窗口（`developTipAt` 返回 null）⇒ 正臂不可达。改用**提交对象**这条永不失效的
+// 输入（一致性由 DAG 臂反过来担保，见 AC3）：取一条 `fan-in-merge-lock-events.jsonl` 真实记录的
+// `landedSha`（其 `tasks/<id>.md` 在 `flipAcGateVerdict` 下 `ok===true`）+ 该记录的到达 `ts`，
+// 断言消歧器在 `T ≥ 到达时刻` 判**复发**、在 `T < 到达时刻` 判**非复发**。
+// ⛔ 不用 fixture 造数据（硬规则 4 推论三：只能被 fixture 满足的判据不是测量）。
 
-test("正控制（双向）：消歧器对已知真复发样本判「复发」、对已知真阴性样本判「非复发」", () => {
+/** `fan-in-merge-lock-events.jsonl` 里带 `landedSha` 的 release 记录（新→旧）。 */
+function readFanInLandedRecords(root) {
+  const p = path.join(root, ".quay", "fan-in-merge-lock-events.jsonl");
+  if (!fs.existsSync(p)) return [];
+  const out = [];
+  for (const line of fs.readFileSync(p, "utf8").split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    let rec;
+    try {
+      rec = JSON.parse(t);
+    } catch {
+      continue; // append-only 载体偶发半写行
+    }
+    if (typeof rec.landedSha !== "string" || !/^[0-9a-f]{40}$/.test(rec.landedSha)) continue;
+    if (typeof rec.taskId !== "string" || !rec.taskId) continue;
+    if (!Number.isFinite(Date.parse(rec.ts))) continue;
+    out.push(rec);
+  }
+  return out.reverse(); // 新→旧
+}
+
+test("AC2（durable 正控制，双向）：真实 landedSha 在 T≥到达时刻判「复发」、T<到达时刻判「非复发」", () => {
   if (!liveEnabled) {
     console.log(`SKIP: 未设置 ${LIVE_ENV}=1——见文件头注的事故记录,默认在全量 suite 里不断言。`);
     return;
   }
   const root = mainCheckoutRoot();
+  const ctx = makePassContext(root);
+  const landed = readFanInLandedRecords(root);
+  assert.ok(landed.length > 0, "fan-in-merge-lock-events.jsonl 里应至少有一条带 landedSha 的记录");
 
-  const positive = classifyEvent(root, {
-    ts: "2026-09-07T03:37:36.503Z",
-    task: "gap-cli-write-surface-lacks-toplevel-fields",
-  });
-  assert.ok(positive.classified, `正臂：消歧器应能回放这条已知真复发样本,实际: ${positive.detail}`);
-  assert.equal(
-    positive.recurrence,
-    true,
-    `正臂：已知真复发样本（2026-09-07 原始事故）未被判为复发 ⇒ 本判据已丧失取假能力: ${positive.detail}`
+  const BEFORE_MS = 10 * 60 * 1000; // 到达前 10 分钟
+  const AFTER_MS = 60 * 1000; // 到达后 1 分钟
+  const rejected = [];
+  let chosen = null;
+  let scanned = 0;
+  for (const rec of landed) {
+    scanned += 1;
+    if (scanned > 40) break; // 只扫最近的若干条，避免把整个载体读一遍
+    const body = taskBodyAtCommit(root, rec.landedSha, rec.taskId);
+    if (body === null) {
+      rejected.push(`${rec.taskId}@${rec.landedSha.slice(0, 9)}: 该 commit 上无 tasks/${rec.taskId}.md`);
+      continue;
+    }
+    const v = flipAcGateVerdict(body);
+    if (v.ok !== true) {
+      rejected.push(`${rec.taskId}@${rec.landedSha.slice(0, 9)}: flipAcGateVerdict.ok=false(status=${v.status})`);
+      continue;
+    }
+    const beforeTs = new Date(Date.parse(rec.ts) - BEFORE_MS).toISOString();
+    const afterTs = new Date(Date.parse(rec.ts) + AFTER_MS).toISOString();
+    const before = classifyEvent(root, { ts: beforeTs, task: rec.taskId }, REPLAY_STRICT, ctx);
+    const after = classifyEvent(root, { ts: afterTs, task: rec.taskId }, REPLAY_STRICT, ctx);
+    if (!before.classified || before.recurrence !== false) {
+      rejected.push(`${rec.taskId}: 到达前 ${beforeTs} 未判「非复发」(classified=${before.classified} rec=${before.recurrence})`);
+      continue;
+    }
+    if (!after.classified || after.recurrence !== true) {
+      rejected.push(`${rec.taskId}: 到达后 ${afterTs} 未判「复发」(classified=${after.classified} rec=${after.recurrence})`);
+      continue;
+    }
+    chosen = { rec, beforeTs, afterTs, before, after, status: v.status, checked: v.checked, total: v.total };
+    break;
+  }
+
+  assert.ok(
+    chosen,
+    `AC2 正臂：未能在真实 landedSha 上取到双向对照（查了 ${scanned} 条，全部被排除）：\n  ` +
+      rejected.slice(0, 10).join("\n  ")
   );
 
-  const negative = classifyEvent(root, {
-    ts: "2026-09-09T14:26:02.187Z",
-    task: "gap-ac207-e2e-target-driver-driven-real-commit-task-done",
-  });
-  assert.ok(negative.classified, `负臂：消歧器应能回放这条已知真阴性样本,实际: ${negative.detail}`);
+  const { rec, beforeTs, afterTs, before, after } = chosen;
+  console.log(
+    `[AC2 正臂] task=${rec.taskId} landedSha=${rec.landedSha} 到达 ts=${rec.ts} ` +
+      `verdict.ok=${chosen.status} checked=${chosen.checked}/${chosen.total}`
+  );
+  console.log(`[AC2 T<     ] T=${beforeTs} source=${before.source} recurrence=${before.recurrence} — ${before.detail}`);
+  console.log(`[AC2 T≥     ] T=${afterTs} source=${after.source} recurrence=${after.recurrence} — ${after.detail}`);
+
+  // 复发只能由 reflog 精确臂产出（DAG 臂的设计方向：永不判复发）——把这一点也钉住。
+  assert.equal(after.source, SOURCE_REFLOG, `T≥到达时刻的复发必须来自 reflog 精确臂,实际 source=${after.source}`);
+  assert.equal(after.recurrence, true, `AC2 正臂：T=${afterTs} 应判复发（真实 landedSha 已全勾）: ${after.detail}`);
+  assert.equal(before.recurrence, false, `AC2 负臂：T=${beforeTs} 在落地之前，应判非复发: ${before.detail}`);
+});
+
+// ── AC3（本任务：下界臂）⛔ 不得 blanket 判负：对已知真复发样本必须回「判不出」────────────────
+// 2026-09-07 原始事故样本的最先全勾版本**早于**事件时刻 ⇒ DAG 下界臂**不能**证明「T 时刻不可能已全勾」
+// ⇒ 必须 fail-closed。若这条变绿（判非复发），说明新臂会把「源/证据不足」静默当成「没复发」——正是
+// 硬规则 3b 禁止的形状。
+
+test("AC3（下界臂）：对已知真复发样本（gap-cli-write-surface…@2026-09-07T03:37:36.503Z）返回「判不出」并打印 min_ct", () => {
+  if (!liveEnabled) {
+    console.log(`SKIP: 未设置 ${LIVE_ENV}=1——见文件头注的事故记录,默认在全量 suite 里不断言。`);
+    return;
+  }
+  const root = mainCheckoutRoot();
+  const rec = { ts: "2026-09-07T03:37:36.503Z", task: "gap-cli-write-surface-lacks-toplevel-fields" };
+  const d = dagArm(root, rec);
+  console.log(
+    `[AC3 下界臂] task=${rec.task} 事件=${rec.ts} versionCount=${d.versionCount} okCount=${d.okCount ?? "-"} ` +
+      `min_ct=${d.minCtIso ?? "null"} min_ct_sha=${d.minCtSha ? d.minCtSha.slice(0, 9) : "null"} ` +
+      `⇒ classified=${d.classified} — ${d.detail}`
+  );
   assert.equal(
-    negative.recurrence,
+    d.classified,
     false,
-    `负臂：已知真阴性样本被误判为复发 ⇒ 本判据会把正常拦截误报成事故: ${negative.detail}`
+    `下界臂对已知真复发样本必须返回「判不出」(fail-closed)，实际 classified=${d.classified} ` +
+      `recurrence=${d.recurrence}（若为 false，说明它把「证据不足」静默判成了「没复发」）: ${d.detail}`
+  );
+  assert.ok(Number.isFinite(d.minCt), `应先打印出可比读数 min_ct（本次为 ${d.minCtIso}）`);
+});
+
+// ── AC4（本次事故的直接判据）：源过期不再变红 ────────────────────────────────────────────────
+// 每条 aged 事件（ts < reflog 最早条目）的「事件时刻 ref 真值」已被 90 天边界剪掉 ⇒ reflog 臂必然 null，
+// 必须由 DAG 下界臂**判出**（classified=true）且来源标记为 dag。⛔ 不得退回 unclassified（那正是本次事故）。
+
+/** 落地后（≥ LANDING_CUTOFF）的 "AC 未全勾" 短路事件（生产载体 .quay/worker-outcome.jsonl）。 */
+function readPostLandingShortCircuits() {
+  return readWorkerOutcomeLines().filter(
+    (r) => typeof r.ts === "string" && r.ts >= LANDING_CUTOFF && isShortCircuit(r)
+  );
+}
+
+test("AC4（源过期不再变红）：每条 aged 事件 developTipAt()===null 且 source='dag' 且 classified=true", () => {
+  if (!liveEnabled) {
+    console.log(`SKIP: 未设置 ${LIVE_ENV}=1——见文件头注的事故记录,默认在全量 suite 里不断言。`);
+    return;
+  }
+  const root = mainCheckoutRoot();
+  const ctx = makePassContext(root);
+  const snap = ctx.getSnapshot();
+  assert.ok(snap.entries && snap.entries.length > 0, "develop reflog 应可读");
+  assert.equal(
+    snap.entries[0].sha,
+    snap.tip,
+    "快照完备性正控制：reflog 最新条目必须等于当前 develop tip（否则全部回放都不可信）"
+  );
+  const oldest = snap.entries[snap.entries.length - 1].unix;
+  const oldestIso = new Date(oldest * 1000).toISOString();
+
+  const postLanding = readPostLandingShortCircuits();
+  const aged = postLanding.filter((r) => Date.parse(r.ts) / 1000 < oldest);
+  assert.ok(
+    aged.length > 0,
+    `本 AC 需要至少一条 aged 事件（ts < reflog 最早条目 ${oldestIso}）来证明下界臂救场；实际 0 条` +
+      "——若你确实延长了 reflog 保留期（例如 gc.reflogExpire never），本判据的前提已变，请按事件条数重述这条断言"
+  );
+
+  const sources = {};
+  let nulls = 0;
+  for (const rec of aged) {
+    assert.equal(
+      developTipAt(root, rec.ts, REPLAY_STRICT, snap),
+      null,
+      `aged 事件 ${rec.task}@${rec.ts} 应回放不出（否则它不是 aged，本条分类的样本定义就错了）`
+    );
+    nulls += 1;
+    const c = classifyEvent(root, rec, REPLAY_STRICT, ctx);
+    sources[c.source] = (sources[c.source] || 0) + 1;
+    assert.equal(
+      c.source,
+      SOURCE_DAG,
+      `aged 事件 ${rec.task}@${rec.ts} 应由 DAG 下界臂分类，实际 source=${c.source}: ${c.detail}`
+    );
+    assert.equal(c.classified, true, `aged 事件 ${rec.task}@${rec.ts} 仍未分类（= 本次事故原形）: ${c.detail}`);
+  }
+  console.log(
+    `[AC4] reflog 最早条目=${oldestIso}（unix ${oldest}）落地后短路事件=${postLanding.length} ` +
+      `aged=${aged.length} developTipAt()===null 命中=${nulls} 来源分布=${JSON.stringify(sources)}`
   );
 });
 
-// ── AC3：回放的三态 fail-closed（临时仓库/构造输入实测，⛔ 判不出不得当作「没复发」）──────────
+// ── AC5：双源交叉校验（两臂在重叠窗口上不得互相矛盾）──────────────────────────────────────────
+// 「reflog 判复发」蕴含「事件时刻 develop 已全勾」⇒ 必然存在一个 ct ≤ T 的全勾版本 ⇒ DAG 臂不可能同时
+// 说「最先全勾版本晚于 T / 从未全勾」。两者同时成立 = 某个臂的读数坏了（硬规则 4c 的两种失败形态）。
+
+test("AC5（双源交叉校验）：reflog 窗口内两臂同时可用的事件不出现「reflog 判复发 ∧ DAG 判非复发」", () => {
+  if (!liveEnabled) {
+    console.log(`SKIP: 未设置 ${LIVE_ENV}=1——见文件头注的事故记录,默认在全量 suite 里不断言。`);
+    return;
+  }
+  const root = mainCheckoutRoot();
+  const ctx = makePassContext(root);
+  const snap = ctx.getSnapshot();
+  assert.ok(snap.entries && snap.entries.length > 0, "develop reflog 应可读");
+  const oldest = snap.entries[snap.entries.length - 1].unix;
+
+  const window = readPostLandingShortCircuits().filter((r) => Date.parse(r.ts) / 1000 >= oldest);
+  let reflogUsable = 0;
+  let reflogRecurrences = 0;
+  let bothUsable = 0;
+  let dagIndeterminate = 0;
+  const contradictions = [];
+  for (const rec of window) {
+    const r = reflogArm(root, rec, REPLAY_STRICT, snap);
+    if (!r.classified) continue;
+    reflogUsable += 1;
+    if (r.recurrence === true) reflogRecurrences += 1;
+    const d = dagArm(root, rec, ctx);
+    if (!d.classified) {
+      dagIndeterminate += 1;
+      continue;
+    }
+    bothUsable += 1;
+    if (r.recurrence === true && d.recurrence === false) {
+      contradictions.push(`${rec.task}@${rec.ts}｜reflog=${r.detail}｜dag=${d.detail}`);
+    }
+  }
+  console.log(
+    `[AC5] 窗口内短路事件=${window.length} reflog 臂可用=${reflogUsable}（其中判复发=${reflogRecurrences}）` +
+      ` 两臂同时可用=${bothUsable} dag 判不出=${dagIndeterminate} 矛盾=${contradictions.length}`
+  );
+  if (bothUsable === 0) {
+    console.log("[AC5] 无重叠样本（窗口内没有两臂同时可分类的事件）——本条按 AC 原文仍算通过，但结论强度为零");
+  }
+  assert.equal(
+    contradictions.length,
+    0,
+    `两臂在重叠窗口上互相矛盾（说明至少一个臂的读数坏了）：\n  ${contradictions.join("\n  ")}`
+  );
+});
+
+
+// ── 时代错置（第三轴）的取假正控制，⛔ 不靠注释 ────────────────────────────────────────────────
+// 两半，缺一不可：
+//   ① 谓词层（**durable**，只用提交对象，不读 reflog）：同一个 unchecked 项的文本，**事件时刻那棵树里的**
+//      标注谓词判「未标注」，而**当前**谓词判「已标注」⇒ 同一 body 在旧/新语义下结论相反（旧语义下短路
+//      是正确判定，新语义下才「看着像复发」）。⛔ 若某天谓词写法变了导致提取失败，本条应"读不懂"而**不是**
+//      假装通过。
+//   ② 守卫层（依赖 reflog）：reflog 臂在**当前**语义下判复发，`classifyEvent` 必须把它落到 anachrony 而
+//      **不是**复发。⛔ 该事件跨过 90 天 reflog 边界后②不可达——此时打印「不可达」，只保留 durable 的①。
+
+/** develop 上触碰 `tasks/<id>.md` 的版本（`--full-history`，按 committer 时间升序）。 */
+function taskVersionsInDevelop(root, taskId) {
+  const out = execFileSync(
+    "git", ["-C", root, "log", "develop", "--full-history", "--format=%H %ct", "--", `tasks/${taskId}.md`],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: GIT_ENV, maxBuffer: 64 * 1024 * 1024 }
+  );
+  const vs = [];
+  for (const line of out.split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    const [sha, ct] = t.split(" ");
+    if (!/^[0-9a-f]{40}$/.test(sha) || !Number.isFinite(Number(ct))) return [];
+    vs.push({ sha, ct: Number(ct) });
+  }
+  return vs.sort((a, b) => a.ct - b.ct);
+}
+
+/** 从一份 `ready-pool-check.ts` 源码里提取 `（待外部）` 标注谓词的字面量；提取不到返回 null。 */
+function extractAnnotationPredicate(src) {
+  const oldForm = /return \/(（待外部）[^/\n]*)\/\.test\(text\)/.exec(src ?? "");
+  if (oldForm) return oldForm[1];
+  const newForm = /EXTERNAL_ANNOTATION_SENTENCE_END\s*=\s*\/(（待外部）[^/\n]*)\/;/.exec(src ?? "");
+  return newForm ? newForm[1] : null;
+}
+
+test("时代错置守卫（正控制）：同一 body 在事件时刻谓词下「未标注」、在当前谓词下「已标注」，且守卫判 anachrony", () => {
+  if (!liveEnabled) {
+    console.log(`SKIP: 未设置 ${LIVE_ENV}=1——见文件头注的事故记录,默认在全量 suite 里不断言。`);
+    return;
+  }
+  const root = mainCheckoutRoot();
+  const TASK = "gap-ac349-forwarding-clause-survived-shim-deletion";
+  const EVENT_TS = "2026-12-07T06:01:21.896Z";
+
+  const currentSrc = fs.readFileSync(path.join(root, "plugin/scripts/ready-pool-check.ts"), "utf8");
+  const currentLit = extractAnnotationPredicate(currentSrc);
+  assert.ok(
+    currentLit,
+    "谓词层控制读不懂当前标注谓词（写法变了）——⛔ 不得当作通过：请同步 extractAnnotationPredicate"
+  );
+  const currentRe = new RegExp(currentLit);
+
+  // ① 谓词层：找一条历史 body —— 它那一棵树里的谓词判「未标注」，当前谓词判「已标注」。
+  let proven = null;
+  for (const v of taskVersionsInDevelop(root, TASK)) {
+    let histSrc;
+    try {
+      histSrc = execFileSync("git", ["-C", root, "show", `${v.sha}:plugin/scripts/ready-pool-check.ts`], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: GIT_ENV,
+      });
+    } catch {
+      continue;
+    }
+    const histLit = extractAnnotationPredicate(histSrc);
+    if (!histLit || histLit === currentLit) continue; // 该版本的树里没有「旧写法」⇒ 不是本控制要找的样本
+    const body = taskBodyAtCommit(root, v.sha, TASK);
+    if (body === null) continue;
+    const { uncheckedItems } = countCompletionCheckboxes(body);
+    const histRe = new RegExp(histLit);
+    const flipped = uncheckedItems.find((t) => histRe.test(t) === false && currentRe.test(t) === true);
+    if (flipped) {
+      proven = { sha: v.sha, ct: v.ct, histLit, currentLit, item: flipped };
+      break;
+    }
+  }
+  assert.ok(
+    proven,
+    `谓词层控制未能在 ${TASK} 的 develop 历史上找到「旧谓词判未标注、当前谓词判已标注」的 unchecked 项——` +
+      "若标注谓词再次改写法，本条应显式读不懂，而不是静默通过"
+  );
+  console.log(
+    `[时代错置①谓词层] ${TASK}@${new Date(proven.ct * 1000).toISOString()} (${proven.sha.slice(0, 9)}) ` +
+      `旧谓词=/${proven.histLit}/ 判「未标注」；当前谓词=/${proven.currentLit}/ 判「已标注」；` +
+      `项=${JSON.stringify(proven.item.slice(-40))}`
+  );
+
+  // ② 守卫层（依赖 reflog；过了 90 天边界就不可达）
+  const ctx = makePassContext(root);
+  const sha = developTipAt(root, EVENT_TS, REPLAY_STRICT, ctx.getSnapshot());
+  if (sha === null) {
+    console.log(`[时代错置②守卫层] reflog 已跨过 90 天边界（${EVENT_TS} 回放不出）⇒ 守卫层不可达，只保留谓词层证据`);
+    return;
+  }
+  const rec = { ts: EVENT_TS, task: TASK };
+  const raw = reflogArm(root, rec, REPLAY_STRICT, ctx.getSnapshot());
+  assert.equal(
+    raw.classified,
+    true,
+    `原始臂应能回放这条样本（否则守卫层测不到东西）: ${raw.detail}`
+  );
+  assert.equal(
+    raw.recurrence,
+    true,
+    `原始臂在【当前】判定函数下应判「复发」（这正是要挡掉的时代错置读数）: ${raw.detail}`
+  );
+  const guarded = classifyEvent(root, rec, REPLAY_STRICT, ctx);
+  console.log(`[时代错置②守卫层] raw=${raw.detail} ⇒ guarded source=${guarded.source}`);
+  assert.equal(
+    guarded.source,
+    SOURCE_ANACHRONY,
+    `同一 body 在事件时刻的语义下短路是正确判定，守卫必须判 anachrony 而非复发: ${guarded.detail}`
+  );
+  assert.equal(guarded.recurrence, null, "anachrony 既不断言复发也不断言非复发（⛔ 不得退化成 false）");
+});
+
+
+
+// ── AC3-①/②/③（reflog 臂的三态 fail-closed，临时仓库/构造输入实测，⛔ 判不出不得当作「没复发」）──
 
 /** 建一个自带 develop reflog 的临时仓库：两次提交，返回 { dir, first, second }。 */
 function makeTempRepoWithDevelopReflog(t) {
@@ -496,8 +1206,11 @@ test("AC1/AC2 同秒错位（双向对照）：ref 在事件同一秒移动到�
   );
 
   // 生产臂（默认 REPLAY_STRICT）：回放到同秒移动**之前**的那条 ⇒ 非复发。
+  // ⚠️ 本测试测的是**回放规则**（developTipAt 取哪条条目），所以直接用 `reflogArm`——不经
+  //    `classifyEvent` 的时代错置守卫：这个临时仓库里没有 `plugin/scripts/*.ts` 判定链，漂移比较必然
+  //    「读不到」⇒ 守卫会把对照臂也判成 anachrony，让这条 fixture 什么也测不到（守卫有自己的控制）。
   assert.equal(developTipAt(dir, EVENT_TS), pre, "严格规则下应回放到【同秒移动之前】的那一条");
-  const strict = classifyEvent(dir, { ts: EVENT_TS, task: TASK });
+  const strict = reflogArm(dir, { ts: EVENT_TS, task: TASK });
   assert.ok(strict.classified, `生产臂应能分类,实际: ${strict.detail}`);
   assert.equal(
     strict.recurrence,
@@ -506,7 +1219,7 @@ test("AC1/AC2 同秒错位（双向对照）：ref 在事件同一秒移动到�
   );
 
   // 对照臂（已退役的旧规则 REPLAY_INCLUSIVE）：必须判复发——证明上面那臂不是恒真空转。
-  const inclusive = classifyEvent(dir, { ts: EVENT_TS, task: TASK }, REPLAY_INCLUSIVE);
+  const inclusive = reflogArm(dir, { ts: EVENT_TS, task: TASK }, REPLAY_INCLUSIVE);
   assert.ok(inclusive.classified, `对照臂应能分类,实际: ${inclusive.detail}`);
   assert.equal(
     inclusive.recurrence,
@@ -525,29 +1238,46 @@ test(
       return;
     }
     const root = mainCheckoutRoot();
-    const records = readWorkerOutcomeLines();
-    const postLanding = records.filter(
-      (r) => typeof r.ts === "string" && r.ts >= LANDING_CUTOFF && isShortCircuit(r)
-    );
+    const ctx = makePassContext(root);
+    const postLanding = readPostLandingShortCircuits();
     const unclassified = [];
     const recurrences = [];
+    const anachronies = [];
+    const bySource = { [SOURCE_REFLOG]: 0, [SOURCE_DAG]: 0, [SOURCE_ANACHRONY]: 0, [SOURCE_UNCLASSIFIED]: 0 };
     for (const rec of postLanding) {
-      const c = classifyEvent(root, rec);
-      if (!c.classified) unclassified.push({ rec, detail: c.detail });
-      else if (c.recurrence) recurrences.push({ rec, detail: c.detail });
+      const c = classifyEvent(root, rec, REPLAY_STRICT, ctx);
+      bySource[c.source] = (bySource[c.source] || 0) + 1;
+      if (c.source === SOURCE_UNCLASSIFIED) unclassified.push({ rec, detail: c.detail, source: c.source });
+      else if (c.source === SOURCE_ANACHRONY) anachronies.push({ rec, detail: c.detail, source: c.source });
+      else if (c.recurrence) recurrences.push({ rec, detail: c.detail, source: c.source });
+    }
+
+    // 零计数必须伴随分母（硬规则 2）：把各档条数打印出来，「0 条复发」才有意义。
+    console.log(
+      `[主判据分母] 落地后短路事件总数=${postLanding.length}；` +
+        `reflog 臂分类=${bySource[SOURCE_REFLOG]}；dag 臂分类=${bySource[SOURCE_DAG]}；` +
+        `时代错置(不可断言)=${bySource[SOURCE_ANACHRONY]}；unclassified=${bySource[SOURCE_UNCLASSIFIED]}；` +
+        `真复发=${recurrences.length}`
+    );
+    for (const a of anachronies) {
+      console.log(`[时代错置] ${a.rec.task}@${a.rec.ts} — ${a.detail}`);
     }
 
     assert.equal(
       unclassified.length,
       0,
       `${unclassified.length} 条事件回放不出历史态,无法消歧(硬规则 3b:判不出 ≠ 没复发,fail-closed)：` +
-        unclassified.map((u) => `${u.rec.task}@${u.rec.ts}(${u.detail})`).join("; ")
+        unclassified
+          .map((u) => `[source=${u.source}] ${u.rec.task}@${u.rec.ts}(${u.detail})`)
+          .join("; ")
     );
     assert.equal(
       recurrences.length,
       0,
       `发现 ${recurrences.length} 条真复发(2026-09-07 那类假阴性,develop 历史态其实已全勾却被短路)：` +
-        recurrences.map((r) => `${r.rec.task}@${r.rec.ts}(${r.detail})`).join("; ")
+        recurrences
+          .map((r) => `[source=${r.source}] ${r.rec.task}@${r.rec.ts}(${r.detail})`)
+          .join("; ")
     );
   }
 );

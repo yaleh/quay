@@ -52,6 +52,18 @@ import { resolveCgroupV2Dir } from "./suite-accounting.ts";
 
 // ── the reading contract ─────────────────────────────────────────────────────────────────────────
 
+/** TEST SEAM (the same family as the runner's QUAY_TEST_SYSTEMD_RUN_LIMITS): the unit name for the
+ *  transient scope a bounded launch creates. Unset ⇒ systemd auto-names it (`run-uXXXX.scope`).
+ *
+ *  WHY IT EXISTS (gap-oom-fixture-unit-naming-and-classifier): a test that OOM-kills a process ON
+ *  PURPOSE must name its scope, because the kernel records that name in `oom_memcg=` — and that field
+ *  is the ONLY thing that lets `plugin/scripts/oom-classify.ts` tell the deliberate control from a
+ *  real runaway afterwards. With an auto-name, ~390 intentional OOM kills/day and one real incident
+ *  shared one shape in `journalctl -k` (硬规则 3b on the log plane). It rides the adapter because the
+ *  adapter is the ONE place that builds a scope argv (硬规则 5b); no signature grows a unit-name
+ *  parameter (the interface deliberately names no unit). */
+export const SUITE_SCOPE_UNIT_ENV = "QUAY_TEST_SYSTEMD_RUN_UNIT";
+
 /** A reading that is EITHER a value OR a NAMED reason why it could not be produced (硬规则 3b).
  *  `value === null` and `reason === null` never co-occur, and `reason` is null exactly when `value`
  *  is present — so 「not evaluated」 has its own shape and cannot masquerade as 「evaluated」. */
@@ -551,8 +563,16 @@ export function createLinuxCgroupV2Adapter(): HostResourceAdapter {
     return ok({ pids, processes, unavailableFields });
   };
 
-  const launchArgv = (command: string, limits: ResourceLimits): string[] =>
-    boundedScopeArgv(["bash", "-c", command], limits, { quiet: true });
+  const launchArgv = (command: string, limits: ResourceLimits): string[] => {
+    // The naming seam is read HERE, not passed in: the adapter contract deliberately names no unit
+    // (it is a supervisor-specific concept). Unset ⇒ `boundedScopeArgv` omits `--unit` and systemd
+    // auto-names the scope — the pre-seam behaviour, byte for byte.
+    const unit = process.env[SUITE_SCOPE_UNIT_ENV];
+    return boundedScopeArgv(["bash", "-c", command], limits, {
+      quiet: true,
+      ...(unit ? { unit } : {}),
+    });
+  };
 
   return { kind: KIND, available, scopeOf, readMemory, readMemoryEvents, readProcessTree, launchArgv };
 }

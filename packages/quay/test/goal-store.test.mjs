@@ -1151,25 +1151,37 @@ test("AC3: 激活的 criterion deadline 认 record 的 timeoutMs（record > env�
 // 也必须过三道激活闸。改动前 `activating` 只认 draft→active ⇒ achieved/needs-human → active 一道闸都
 // 不触发（实测占激活总数 ~19%）。这里逐条在【真实 CLI】上跑（⛔ 非纯 import 单测）。
 
-test("AC1 (P6 reopen) — achieved→active 触发可评估性闸：不可评估拒且不写状态；可跑（含 exit≠0）放行", () => {
+test("AC1 (P6 reopen) — achieved→active：存量判据原样不动 ⇒ 纯状态清退豁免准入闸；空/改写的判据仍拒且不写状态", () => {
   const root = tmpDir("cli-ac1-reopen");
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "goals"), { recursive: true });
   const n = (cmd) => runCli([...cmd, "--root", root]);
   seedAcCli(n, "GOAL-001");
   n(["write", "GOAL-001", "--title", "p", "--status", "active", "--origin", "o", "--body", GOAL_BODY]);
-  // 方向①放行：一条已 achieved、判据 exit≠0（`false`）的 AC——确定性判决 ⇒ 可评估 ⇒ 重开放行。
+  // 方向①放行：一条已 achieved、判据 exit≠0（`false`）的 AC，且这次写**不改写** criterion/expect。
+  // ⚠️ 2026-12-11 起放行的理由是**纯状态清退豁免**（gap-meta-capabilityrefusalreason：准入闸问的是
+  // 「有没有新东西被准入」，同一条判据进 active 时已判过，achieved 期间每轮也仍在跑），不再是「判据可跑
+  // ⇒ 可评估 ⇒ 放行」——那条现在是方向③的判据。
   n(["write", "AC-001", "--title", "a", "--status", "achieved", "--goal", "GOAL-001", "--criterion", "false", "--origin", "o", "--expect", EXPECT]);
   const ok = n(["write", "AC-001", "--status", "active"]);
-  assert.equal(ok.status, 0, "achieved→active with a runnable (exit≠0) criterion must pass:\n" + ok.stdout + ok.stderr);
+  assert.equal(ok.status, 0, "achieved→active with an unchanged criterion must pass:\n" + ok.stdout + ok.stderr);
   assert.equal(JSON.parse(n(["get", "AC-001"]).stdout).status, "active");
   // 方向②拒绝（空 criterion）：遗留 achieved 记录无 criterion 字段 ⇒ 重开被拒且状态不写（仍 achieved）。
+  // ⛔ 空 criterion 不算「纯状态清退」：它从未被准入过，准入闸是唯一拦住它重新武装的东西。
   fs.writeFileSync(path.join(root, "goals", "AC-003-legacy.md"),
     "---\nid: AC-003\ntitle: no-criterion\nstatus: achieved\nkind: criterion\ngoal: GOAL-001\norigin: o\n---\n## Rationale\nlegacy\n", "utf8");
   const bad = n(["write", "AC-003", "--status", "active"]);
   assert.notEqual(bad.status, 0, "achieved→active with an empty criterion must fail:\n" + bad.stdout + bad.stderr);
   assert.match(bad.stderr, /not-evaluated/);
   assert.equal(JSON.parse(n(["get", "AC-003"]).stdout).status, "achieved", "⛔ 拒绝激活 ⇒ 状态不被写（仍 achieved）");
+  // 方向③拒绝（**改写**判据）：清退的同时把判据换成一条能力不可证成的 —— 这不是纯状态清退，
+  // 准入闸照旧生效（能力臂，⛔ 不是可评估性臂：`quay task check` 在非 done/不可读任务上是状态依赖闸）。
+  const rewrite = n(["write", "AC-001", "--status", "achieved", "--criterion", "true"]);
+  assert.equal(rewrite.status, 0, "先退成 achieved（判据改写本身不是激活）:\n" + rewrite.stdout + rewrite.stderr);
+  const reopened = n(["write", "AC-001", "--status", "active", "--criterion", `quay task check no-such-task --root ${root}`]);
+  assert.notEqual(reopened.status, 0, "改写了判据的 reopen 必须仍过准入闸:\n" + reopened.stdout + reopened.stderr);
+  assert.match(reopened.stderr, /criterion-status-dependent-gate/);
+  assert.equal(JSON.parse(n(["get", "AC-001"]).stdout).status, "achieved", "⛔ 拒绝激活 ⇒ 状态不被写（仍 achieved）");
 });
 
 test("AC4 (P6 create) — create-as-active 不过闸（无 'criterion ran' 痕迹、不写 fidelity）", () => {

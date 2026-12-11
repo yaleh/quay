@@ -1252,5 +1252,10 @@ function main(): number {
 }
 
 if (isDirectEntry(import.meta, process.argv[1], "arch-coverage-report")) {
-  process.exit(main());
+  // ⛔ Same defect class as sh-census-check (gap-ac305-…-pipe-exit-truncation, 硬规则 5b): a piped
+  // stdout is written asynchronously, so `process.exit(main())` drops everything past the first
+  // completed write chunk (measured 2026-12-11: 11,064 B to a file vs 8,192 B through a pipe on the
+  // real repo; 159,940 B vs 8,192 B on a 500-scope manifest fixture). `process.exitCode` lets the
+  // event loop drain, and keeps the report's own codes verbatim (0 / 2 / 4 — see the header contract).
+  process.exitCode = main();
 }

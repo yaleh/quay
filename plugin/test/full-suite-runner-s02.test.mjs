@@ -36,9 +36,18 @@ test("AC3 — resource gate WAIT ⇒ the runner does NOT start and leaves the st
         QUAY_TEST_SKIP_RESOURCE_GATE: "0", // force the REAL gate path, with seams
         RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // high PSI is observational
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
-        RESOURCE_GATE_TEST_NPROC: "4",
-        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // WAIT (load >= 2*nproc)
-        // The WAIT must come from the explicit overload-window boundary, not PSI.
+        // gap-resource-gate-host-psi-starves-idle-workspace: the gate now converts a HOST-band cpu
+        // WAIT into GO when THIS cgroup is idle (own cpu.pressure < 1, runq < nproc). That is the
+        // right production verdict, but this test asserts the HOST-band WAIT path ⇒ pin the
+        // own-cgroup-idle decision OFF (the documented kill-switch) so WAIT is deterministic on an
+        // idle test cgroup. gap-develop-baseline-fix-20261211t0851z.
+        RESOURCE_GATE_OWN_IDLE: "0",
+        // Determinism for the OVERLOAD-WINDOW load seam (same convention as resource-gate.test.mjs
+        // runGate): the real /proc/loadavg on a busy host under the full suite's own 4-lane load
+        // would nondeterministically flip the new load_wait verdict and make this WAIT test
+        // attributable to load instead of CPU. Pin the load LOW so the WAIT verdict is exactly the
+        // CPU stall the test title names. gap-r274-flake-ac3-go-load-seam-unpinned.
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1",
       },
     });
     const { code } = await waitExit(child);
