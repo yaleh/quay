@@ -1,7 +1,7 @@
 ---
 id: gap-meta-goalactasks
 title: meta-driver 的 goalAcTasks 读数丢弃已解析的 depends_on，载体任务为何卡在 todo 无处可读
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
