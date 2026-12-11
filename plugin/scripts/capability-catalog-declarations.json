@@ -474,7 +474,8 @@
     "codebuddy-stage1-selfcheck.ts": "Is the CodeBuddy MCP-only host actually LIVE — declaration is interactive and skill-less, the tracked declaration is the strict-JSON stable dist, the installer is verbatim and idempotent in an isolated config dir, and a REAL codebuddy mcp list from a NESTED cwd both connects and carries the CLIENT OWN initialize + tools/list<｜begin▁of▁sentence｜># naming the Quay task-management tools — and with --require-phase0 <path> does it CONSUME the Phase 0 evidence report (absent/unparsable/unmeasured ⇒ not-evaluated with the path or field named, usable ⇒ cross-judged against that live reading so a contradicting report is failed)?",
     "codebuddy-mcp-install.sh": "Thin forwarder to codebuddy-mcp-install.ts — the CodeBuddy MCP installation entry point a human runs (same three-valued exit 0/1/3).",
     "codebuddy-stage1-selfcheck.sh": "Thin forwarder to codebuddy-stage1-selfcheck.ts — the CodeBuddy Stage-1 self-check entry point declared as hosts.codebuddy.verify.cmd (same three-valued exit 0/1/3).",
-    "execution-throughput-profile.ts": "Across the three real projects (quay / claudecodeui / meta-cc), over ONE frozen 72h UTC window: what are the P50/P95 of every execution stage (queue / selector / worker-LLM / tool / shell / scoped-test / suite / fan-in / land / merge-develop / typecheck / suite-wait), the accepted landed tasks per hour, the retry distribution, slot busy/idle, and — stratified by changed-lines / Touches / test tier — which stage carries the largest P95 critical-path share?"
+    "execution-throughput-profile.ts": "Across the three real projects (quay / claudecodeui / meta-cc), over ONE frozen 72h UTC window: what are the P50/P95 of every execution stage (queue / selector / worker-LLM / tool / shell / scoped-test / suite / fan-in / land / merge-develop / typecheck / suite-wait), the accepted landed tasks per hour, the retry distribution, slot busy/idle, and — stratified by changed-lines / Touches / test tier — which stage carries the largest P95 critical-path share?",
+    "dispatch-gap-profile.ts": "Across quay / claudecodeui / meta-cc over ONE frozen 72h UTC window: from the instant a worker slot is released to the instant the next dispatch is written, how long is the gap, and how much of it is the worker loop's ~50s polling versus candidate supply (nothing ready / depends_on / Touches overlap / pool eligibility) versus the dispatch spine itself (selector failure / wrong workspace root)?"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -935,7 +936,8 @@
     "codebuddy-stage1-selfcheck.ts": "按需",
     "codebuddy-mcp-install.sh": "按需",
     "codebuddy-stage1-selfcheck.sh": "按需",
-    "execution-throughput-profile.ts": "按需"
+    "execution-throughput-profile.ts": "按需",
+    "dispatch-gap-profile.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1386,7 +1388,8 @@
     "codebuddy-stage1-selfcheck.ts": "失效前提：① CodeBuddy 仍以 CODEBUDDY_CONFIG_DIR/HOME 定位用户配置；② 稳定 dist 仍是 ~/.local/share/quay/quay.js 且仍由 codex-mcp-sync.sh --install-only 可装；③ mcp list 仍打印 name: argv - ✓ Connected（且 ✓ 仍不等于 tools/list 成功，故工具数来自代理侧客户端自己的响应）。任一条变化都要重核，否则自检会把未读到的部分当作合格",
     "codebuddy-mcp-install.sh": "失效前提：一条 exec 转发（exec node --no-warnings --experimental-strip-types codebuddy-mcp-install.ts \"$@\"）—— 若包装不再转发到该 .ts 或不再透传退出码，则本条与 .ts 条目失效",
     "codebuddy-stage1-selfcheck.sh": "失效前提：一条 exec 转发（exec node --no-warnings --experimental-strip-types codebuddy-stage1-selfcheck.ts \"$@\"）—— 若包装不再转发到该 .ts 或不再透传退出码，则本条与 .ts 条目失效",
-    "execution-throughput-profile.ts": "失效前提：三项目的 driver 载体仍写在 .quay/ 的 worker-round / worker-outcome / fan-in-step-trace / verification-round / checker-cost / task-status-events / promotion-outcome / per-task-suite-records 里，且 ts / task / in_flight / wall_clock_ms / durationMs / started_at / ended_at 仍由各自 driver 写；落地仍以目标分支上的 done-flip 提交（tasks: 翻 <id> done）为可观测落点；任务体量仍取自 Merge branch 'develop' into task/<id> 的 develop 一侧 numstat，复杂度仍由 changed-lines / Touches / test tier 分桶；若载体改名或改 schema、落地不再产生该提交、或复杂度不再按这三轴匹配，本条无对象，退休"
+    "execution-throughput-profile.ts": "失效前提：三项目的 driver 载体仍写在 .quay/ 的 worker-round / worker-outcome / fan-in-step-trace / verification-round / checker-cost / task-status-events / promotion-outcome / per-task-suite-records 里，且 ts / task / in_flight / wall_clock_ms / durationMs / started_at / ended_at 仍由各自 driver 写；落地仍以目标分支上的 done-flip 提交（tasks: 翻 <id> done）为可观测落点；任务体量仍取自 Merge branch 'develop' into task/<id> 的 develop 一侧 numstat，复杂度仍由 changed-lines / Touches / test tier 分桶；若载体改名或改 schema、落地不再产生该提交、或复杂度不再按这三轴匹配，本条无对象，退休",
+    "dispatch-gap-profile.ts": "失效前提：三项目的 .quay/worker-outcome.jsonl 仍写 dispatched_at / fanin_ended_at / worker_exited_at，.quay/worker-round.jsonl 仍写 ts / in_flight / pool / filter_trace / in_flight_tasks，.quay/task-status-events.jsonl 仍写 to:ready，任务文件的 depends_on 与 ## Touches 仍是依赖边与 Touches 的单一正本；若任一载体改名或改 schema、或这些相位不再由 driver 写，本条无对象，退休"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1837,7 +1840,8 @@
     "codebuddy-stage1-selfcheck.ts": "2026-12-10",
     "codebuddy-mcp-install.sh": "2026-12-10",
     "codebuddy-stage1-selfcheck.sh": "2026-12-10",
-    "execution-throughput-profile.ts": "2026-12-11"
+    "execution-throughput-profile.ts": "2026-12-11",
+    "dispatch-gap-profile.ts": "2026-12-11"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2288,7 +2292,8 @@
     "codebuddy-stage1-selfcheck.ts": "enumerative",
     "codebuddy-mcp-install.sh": "keyword",
     "codebuddy-stage1-selfcheck.sh": "keyword",
-    "execution-throughput-profile.ts": "position"
+    "execution-throughput-profile.ts": "position",
+    "dispatch-gap-profile.ts": "position"
   },
   "CONSUMER": {
     "agy-compat-probe.ts": "谁按：AGENTS.md 的 agy 段与 plugin/scripts/agy-stage1-selfcheck.sh 的读者；运行 node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 不是 Core 运行时依赖。",
@@ -2537,7 +2542,8 @@
     "codebuddy-stage1-selfcheck.ts": "谁按：plugin/hosts.json hosts.codebuddy.verify.cmd 指向本脚本的 .sh 包装；host-doctor 不调用它（doctor 只读单机状态）；完整 live 读数在 plugin/test/codebuddy-stage1-adapter.test.mjs 的 E2 以 QUAY_TEST_LIVE_CODEBUDDY=1 选入，未设时是有名 skip 而非 pass。退出码 0=pass，1=fail，3=未评估（缺 CLI / 隔离 dist 装不上）",
     "codebuddy-mcp-install.sh": "谁按：plugin/scripts/publish-dist-branch.sh 的 --install-codebuddy 分支与 plugin/hosts.json hosts.codebuddy.userInstall.installer；人/会话按需运行",
     "codebuddy-stage1-selfcheck.sh": "谁按：plugin/hosts.json hosts.codebuddy.verify.cmd；人/会话按需运行 bash plugin/scripts/codebuddy-stage1-selfcheck.sh 复核 CodeBuddy 的 MCP-only onboarding 是否仍然成立",
-    "execution-throughput-profile.ts": "谁按：执行吞吐优化的基线与前后对照（后续任何 dispatch / worker / suite / fan-in 行为变更在宣称提速前，先按其 changed-lines / Touches / test-tier 同复杂度 bucket 对照本工具产出的 artifact）；条件=要复核 docs/analysis/execution-throughput-profile-72h.json 的输入指纹与分阶段 P50/P95、或要在同一 72h UTC 窗口上重跑基线时，跑 node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --project <id>=<root> ... --snapshot-out <dir> --out-json <file>，并用 --snapshot-in <dir> 重放"
+    "execution-throughput-profile.ts": "谁按：执行吞吐优化的基线与前后对照（后续任何 dispatch / worker / suite / fan-in 行为变更在宣称提速前，先按其 changed-lines / Touches / test-tier 同复杂度 bucket 对照本工具产出的 artifact）；条件=要复核 docs/analysis/execution-throughput-profile-72h.json 的输入指纹与分阶段 P50/P95、或要在同一 72h UTC 窗口上重跑基线时，跑 node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --project <id>=<root> ... --snapshot-out <dir> --out-json <file>，并用 --snapshot-in <dir> 重放",
+    "dispatch-gap-profile.ts": "谁按：dispatch / worker 调度拓扑的任何行为变更（事件化唤醒、cap 调整、filter 顺序）在宣称提速前，先按其 slot-release→dispatch 的 supply/spine 归因对照本工具产出的 artifact；条件=要复核 docs/analysis/dispatch-gap-72h.json 的输入指纹与分解、或在同一 72h UTC 窗口重跑时，跑 node --experimental-strip-types plugin/scripts/dispatch-gap-profile.ts --project <id>=<root> ... --out-json <file> --out-md <file>"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
