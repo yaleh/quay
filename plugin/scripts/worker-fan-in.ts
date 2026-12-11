@@ -3739,16 +3739,32 @@ function prunePrebuiltDistCache(cacheRoot: string, keep: string): void {
 /**
  * 保证 worktree 里有一份**新鲜的**预构建 dist（fan-in 的 scoped 门/全量 suite 之前唯一入口）。
  * 第三方项目（无 quay build 入口）⇒ `not-applicable` + ok（⛔ 不假装构建过）。
+ *
+ * ⛔ EVERY path here is PHYSICAL (`fs.realpath`), never the caller's spelling. WHY (measured
+ * 2026-12-11): a build entry decides "was I RUN, or IMPORTED?" from `argv[1]`, and the entries that
+ * predate `packages/quay/scripts/build-entry-guard.mjs` compare it by URL equality —
+ * `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` — which is FALSE whenever a path
+ * component is a symlink, because the ESM loader realpaths `import.meta.url` (this host:
+ * `/home/yale` → `/data/home/yale`). Such an entry then exits **0 having built nothing**, and the
+ * failure surfaces two steps later as `sync-vendor.sh … requires a built Core bundle` (exit 2).
+ * The BASELINE tree is always a fresh checkout of develop, so it carries whatever guard develop has
+ * ⇒ spawning it by real path is what keeps the fan-in A/B working on a tree that does not yet have
+ * the guard fix. Same principle as `isDirectEntry` (plugin/scripts/gate-script-base.ts): a guard
+ * must not depend on how the caller spelled the path.
  */
 export async function ensurePrebuiltDist(o: { worktree: string; root: string }): Promise<PrebuiltDistReading> {
-  const buildScript = path.join(o.worktree, "packages/quay/scripts/build-dist.mjs");
+  let worktree = o.worktree;
+  try {
+    worktree = fs.realpathSync(o.worktree);
+  } catch { /* 算不出实路径 ⇒ 用原拼法（⛔ 不因此判失败：构建结果本身才是判据） */ }
+  const buildScript = path.join(worktree, "packages/quay/scripts/build-dist.mjs");
   if (!fs.existsSync(buildScript)) {
     return { ok: true, source: "not-applicable", buildDistMs: null, reason: "no quay build entry in this worktree", last: null };
   }
 
   let treeSha = "";
   try {
-    const head = await mechSh(["git", "-C", o.worktree, "rev-parse", "HEAD^{tree}"], 30_000);
+    const head = await mechSh(["git", "-C", worktree, "rev-parse", "HEAD^{tree}"], 30_000);
     if (head.ok) treeSha = head.stdout.trim();
   } catch { /* 读不出 tree ⇒ 不缓存（照常构建，fail-open 到「构建」而不是「跳过」） */ }
   const cacheRoot = path.join(o.root, ".quay", "prebuilt-dist");
@@ -3756,7 +3772,7 @@ export async function ensurePrebuiltDist(o: { worktree: string; root: string }):
 
   if (cacheDir && verifyPrebuiltDistCache(cacheDir, treeSha)) {
     try {
-      restorePrebuiltDistCache(cacheDir, o.worktree);
+      restorePrebuiltDistCache(cacheDir, worktree);
       return { ok: true, source: "tree-cache", buildDistMs: null, reason: null, last: null };
     } catch {
       // 拷贝失败 ⇒ 落到真 build（⛔ 不能把「拷贝失败 + 旧 dist」当命中）
@@ -3765,9 +3781,9 @@ export async function ensurePrebuiltDist(o: { worktree: string; root: string }):
 
   const buildT0 = Date.now();
   const commands: string[][] = [
-    ["node", path.join(o.worktree, "packages/quay/scripts/build-dist.mjs")],
-    ["node", path.join(o.worktree, "packages/quay-native/scripts/build-dist.mjs")],
-    ["bash", path.join(o.worktree, "plugin/scripts/sync-vendor.sh"), "--sync-dist"],
+    ["node", path.join(worktree, "packages/quay/scripts/build-dist.mjs")],
+    ["node", path.join(worktree, "packages/quay-native/scripts/build-dist.mjs")],
+    ["bash", path.join(worktree, "plugin/scripts/sync-vendor.sh"), "--sync-dist"],
   ];
   for (const argv of commands) {
     const r = await mechSh(argv, 600_000);
@@ -3784,7 +3800,7 @@ export async function ensurePrebuiltDist(o: { worktree: string; root: string }):
   const buildDistMs = Date.now() - buildT0;
   if (cacheDir) {
     try {
-      writePrebuiltDistCache(cacheDir, o.worktree, treeSha);
+      writePrebuiltDistCache(cacheDir, worktree, treeSha);
       prunePrebuiltDistCache(cacheRoot, cacheDir);
     } catch { /* 缓存是加速器，不是正确性：写失败只记录 fresh-build */ }
   }

@@ -2,7 +2,7 @@
 id: gap-meta-capabilityrefusalreason
 title: "Make AC-967's carrier retreat executable: P6's capability arm currently
   blocks achieved→active de-claims"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
