@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { runThroughShellPipe, runToFile, writeExitingProducer, writeExitCodeProducer } from "./helpers/shell-pipe-producer.mjs";
 import {
   BASELINE_AXES,
   BASELINE_FILE_REL,
@@ -423,4 +424,110 @@ test("AC6: the committed baseline EXISTS and equals the live reading on both rat
   });
   // And the gate itself is GREEN on the real tree (the reading is ≤ the baseline it just recorded).
   assert.equal(decide(REPO_ROOT).code, 0);
+});
+
+// ── AC-305 (gap-ac305-sh-census-json-pipe-exit-truncation) ──────────────────────────────────────────
+// THE CARRIER AC-305's THIRD ARM ACTUALLY USES. The checker was healthy (`--selftest` green, a
+// `--json > file` redirect complete) while `--json | node -e …JSON.parse…` read `Unterminated string
+// … at position 8192`: Node writes stdout to a PIPE asynchronously, and `process.exit(main(...))`
+// killed the process before libuv flushed it (硬规则 4c — the reading did not survive the layer
+// between producer and consumer). The 23 tests this file carried did not include ONE that put the
+// payload through a pipe, so the contract could be (and was) false on landing day.
+//
+// ⛔ THE CARRIER IS NOT INTERCHANGEABLE — do not "simplify" these arms back to `spawn(stdio:"pipe")`.
+// Node hands a spawned child a SOCKETPAIR (`/proc/<pid>/fd/1` → `socket:[…]`, never `pipe:[…]`), whose
+// buffer swallows the whole payload, so a `process.exit()` producer reads COMPLETE through it and the
+// assertion silently proves nothing. Measured 2026-12-11 on the 86,187-byte fixture reading:
+//     shell pipe (`… | wc -c`)   →  8,192   (truncated EVERY run)
+//     spawn stdio pipe           → 86,187   (complete EVERY run — arm is hollow)
+//     file redirect              → 86,187   (complete: file writes are synchronous)
+// Hence `runThroughShellPipe` (helpers/shell-pipe-producer.mjs): a real `bash -c 'producer | consumer'`,
+// which is also literally the carrier AC-305's third arm uses.
+//
+// ⚠️ WHY THE >64 KiB ARM EXISTS — the REAL-REPO payload (53,551 B) is not a reliable negative control:
+// unter `process.exit()` + a shell pipe it read 8192 in 7 of 10 cold runs and the FULL 53551 in 3 (the
+// race resolves on libuv chunk completion, not on a constant). A payload larger than one pipe buffer
+// (65,536 B here) is truncated EVERY time, so that arm is the one that can still fail deterministically.
+// ⛔ Do not delete it as "redundant" — it is the half that makes "did the producer regress?" answerable.
+
+const SCRIPT = path.join(REPO_ROOT, "plugin", "scripts", "sh-census-check.ts");
+const producerOf = (args) => ({ cmd: process.execPath, args: ["--no-warnings", "--experimental-strip-types", SCRIPT, ...args] });
+
+test("AC-305: `--json` through a REAL SHELL PIPE equals the file-redirect bytes (> 8192) and parses", async () => {
+  const piped = await runThroughShellPipe(producerOf(["--json"]));
+  assert.equal(piped.status, 0, `the pipe consumer must succeed (stderr=${piped.stderr})`);
+  assert.ok(piped.report, `the consumer's own report must be readable (stderr=${piped.stderr})`);
+  // ① the reading AC-305's third arm performs — it must SUCCEED, not merely "not throw".
+  assert.equal(piped.report.parseOk, true, `JSON.parse failed: ${piped.report.error ?? ""}`);
+  assert.equal(piped.report.evaluated, true, "the census must be evaluated, not NOT-EVALUATED");
+  assert.ok(piped.report.scripts > 0, `expected a real census, got ${piped.report.scripts}`);
+  assert.equal(piped.report.filesIsArray, true);
+  // ② the carrier comparison: "parses" alone is not the contract (硬规则 3b — a payload truncated at a
+  //    JSON boundary parses and is WRONG). Bytes through the pipe must equal the same run's file bytes.
+  const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "ac305-pipe-"));
+  try {
+    const file = runToFile(producerOf(["--json"]), path.join(tmpDir, "reading.json"));
+    assert.equal(file.status, 0, `the file-redirect arm must be green (stderr=${file.stderr})`);
+    assert.equal(piped.report.bytes, file.bytes, "the piped payload must be byte-identical to the file payload");
+    // ③ the anti-hollow floor: if the census ever shrinks under one buffer block this arm would pass
+    //    for the wrong reason, so the payload is asserted to be larger than the block it was cut at.
+    assert.ok(file.bytes > 8192, `the payload must exceed the 8192-byte block this task was filed about (got ${file.bytes})`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("AC-305: a >64 KiB payload from the SAME producer arrives complete through the shell pipe (deterministic)", async () => {
+  // 300 glue shells ⇒ an ~86 KB reading (measured 2026-12-11), i.e. past one pipe buffer. With
+  // `process.exit(main(...))` this arm reads 8192/16384 EVERY run; with `process.exitCode` it reads
+  // the full 86187 every run. That asymmetry is what makes this the determinism half of the pair.
+  const files = {
+    "plugin/sh-census-exceptions.txt": "",
+    "plugin/sh-census-baseline.json": JSON.stringify({ embeddedInterpreterLines: 0, duplicateCopies: 0 }) + "\n",
+  };
+  for (let i = 0; i < 300; i++) {
+    files[`plugin/scripts/glue-${String(i).padStart(4, "0")}.sh`] = "#!/usr/bin/env bash\nset -eu\necho hi\n";
+  }
+  const root = buildFixture(files);
+  const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "ac305-big-"));
+  try {
+    const piped = await runThroughShellPipe(producerOf([root, "--json"]));
+    assert.equal(piped.status, 0, `the pipe consumer must succeed (stderr=${piped.stderr})`);
+    assert.ok(piped.report, "the consumer's own report must be readable");
+    assert.equal(piped.report.parseOk, true, `JSON.parse failed: ${piped.report.error ?? ""}`);
+    const file = runToFile(producerOf([root, "--json"]), path.join(tmpDir, "reading.json"));
+    // The precondition of determinism: ⛔ if this ever fails the arm has gone hollow (the payload no
+    // longer exceeds a pipe buffer) and must be re-sized, not relaxed.
+    assert.ok(file.bytes > 65536, `this arm is only deterministic while the payload exceeds one pipe buffer (got ${file.bytes})`);
+    assert.equal(piped.report.bytes, file.bytes, "a payload larger than one pipe buffer must still arrive complete");
+    assert.equal(piped.report.evaluated, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("AC-305 carrier liveness: this host's shell pipe STILL truncates a >64 KiB `process.exit()` producer", async () => {
+  // 硬规则 4 推论三 / 3b: without this arm the two tests above could be passing because the carrier
+  // stopped truncating anything, and a "pipe == file" assertion would then be an echo. A fixture
+  // producer with the OLD exit form MUST lose bytes here; the fixed form MUST not.
+  const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "ac305-carrier-"));
+  try {
+    const payload = 120000; // > one pipe buffer, so the outcome is not a race
+    const exiting = writeExitingProducer(tmpDir, payload);
+    const fixed = writeExitCodeProducer(tmpDir, payload);
+    const bad = await runThroughShellPipe({ cmd: process.execPath, args: [exiting, String(payload)] });
+    assert.ok(bad.report, "the consumer report must be readable even when the payload is truncated");
+    assert.equal(bad.report.parseOk, false, "a truncated payload must NOT parse — otherwise this carrier never truncates");
+    assert.ok(
+      bad.report.bytes < payload,
+      `the carrier must still truncate the exit() form (received ${bad.report.bytes} of ~${payload}) — if it no longer does, this task's premise changed; re-measure before relaxing anything`,
+    );
+    const good = await runThroughShellPipe({ cmd: process.execPath, args: [fixed, String(payload)] });
+    assert.equal(good.status, 0, `the exitCode form must survive (stderr=${good.stderr})`);
+    assert.equal(good.report.parseOk, true, "the exitCode form must arrive complete and parse");
+    assert.ok(good.report.bytes > payload, `the exitCode form must deliver the whole payload (got ${good.report.bytes})`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
