@@ -328,5 +328,7 @@ function main(argv: string[]): number {
 }
 
 if (isDirectEntry(import.meta, undefined, "oom-classify")) {
-  process.exit(main(process.argv));
+  // `process.exitCode`, not `process.exit()`: this script writes JSON to stdout, and a piped stdout is
+  // flushed asynchronously — `process.exit()` truncates it (stdout-pipe-exit-guard axis B).
+  process.exitCode = main(process.argv);
 }
