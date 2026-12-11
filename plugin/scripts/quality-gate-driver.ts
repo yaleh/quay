@@ -2237,8 +2237,8 @@ export interface ArchCycleRoundOptions {
   refresh?: boolean;
 }
 
-/** Append one line to the carrier. Returns the fail-closed `{ok, error}` shape (never throws): a write
- *  failure must surface as `failed`, not as a silently verified round.
+/** Append one line to the carrier. Returns the fail-closed `{path, ok, error}` shape (never throws): a
+ *  write failure must surface as `failed`, not as a silently verified round.
  *
  *  ⛔ The append itself is NOT implemented here: Core's `appendJsonlRow` is the one implementation
  *  (semantic-dedup-scan finding `history-append-byte-identical` — this body and
