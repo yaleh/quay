@@ -2,7 +2,7 @@
 id: gap-goal918-throughput-ab-production-carrier
 title: GOAL-918 主指标 A/B 生产载体：AC-957 冻结基线 + ≥10 落地候选窗的 accepted landed tasks/h 与
   bootstrap CI
-status: todo
+status: ready
 labels:
   - gap
   - optimization
