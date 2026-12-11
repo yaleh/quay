@@ -926,7 +926,7 @@ export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string): AcCar
   const linked = taskFacts.filter((t) => t.goalAc === acId);
   if (linked.length === 0) return { ac: acId, state: "unlinked", tasks: [] };
   const tasks = linked.map((t) => ({ id: t.id, status: t.status }));
-  if (linked.some((t) => t.status === "done")) return { ac: acId, state: "backed", tasks };
+  if (linked.some((t) => t.status === TASK_STATUS.DONE)) return { ac: acId, state: "backed", tasks };
   return { ac: acId, state: "not-done", tasks };
 }
 

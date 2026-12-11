@@ -349,3 +349,18 @@ test("acCarrierGate 四态互不同形：null/零 link/非 done link/done link",
   assert.equal(new Set(states.map((s) => s.state)).size, 4, "四态必须是四个互不相同的取值");
   assert.deepEqual(states[2].tasks, [{ id: "t1", status: "ready" }, { id: "t3", status: null }], "not-done 枚举每条 link");
 });
+
+// ── AC-343 护栏回归（gap-goal-driver-accarriergate-done-literal-canonicalization） ─────────────
+//
+// goal 台账的 AC-343 census 子句把 `goal-driver.ts` 的裸生命周期字面量计数钉在
+// `todo=2 / ready=2 / done=0`。它是一份【快照】——此后任何在这个文件里新增裸 `"done"` 比较的
+// 无关特性都会把它打红（AC-967 的 `acCarrierGate` 就是这么红的）。
+// 本护栏把那条外部 grep 搬进仓库 suite：done 比较必须消费 task-status.ts 的正本常量
+// （其头注释契约逐字是「Named status constants so consumers never write a raw lifecycle literal」）。
+
+test("AC-343 护栏：goal-driver.ts 的 done 比较消费 TASK_STATUS.DONE，无裸 done 字面量", () => {
+  const src = fs.readFileSync(new URL("../scripts/goal-driver.ts", import.meta.url), "utf8");
+  const bareDone = src.match(/===\s*"done"/g) ?? [];
+  assert.equal(bareDone.length, 0, `裸 \`=== "done"\` 比较必须为 0 处，实际 ${bareDone.length} 处`);
+  assert.match(src, /TASK_STATUS\.DONE/, "acCarrierGate 的 done 比较必须消费 TASK_STATUS.DONE 正本常量");
+});
