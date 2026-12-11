@@ -68,5 +68,6 @@ goal_ac: AC-963
 - plugin/test/shell-exec-bench.test.mjs (new)
 - docs/analysis/shell-exec-bench.json (new)
 - plugin/scripts/capability-catalog-declarations.json
+- plugin/scripts/task-file-bypass-check.ts
 - docs/proposals/quay-product-outline.md
 - tasks/gap-shell-bench-bash-dash-direct-exec.md
