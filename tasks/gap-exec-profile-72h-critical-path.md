@@ -2,7 +2,7 @@
 id: gap-exec-profile-72h-critical-path
 title: P0 EXEC-PROFILE：近 72h 三项目原始日志分阶段 P50/P95、landed tasks/h、retry/slot 与
   LLM/tool/shell 关键路径基线
-status: ready
+status: done
 labels:
   - gap
   - optimization
