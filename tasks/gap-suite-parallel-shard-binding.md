@@ -1,7 +1,7 @@
 ---
 id: gap-suite-parallel-shard-binding
 title: P1 SUITE-PARALLEL：shard 并行与 base/candidate/config 绑定证据
-status: todo
+status: ready
 labels:
   - gap
   - optimization
