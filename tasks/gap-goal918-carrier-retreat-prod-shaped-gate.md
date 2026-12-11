@@ -62,7 +62,7 @@ AC-967（GOAL-918）的 runnable 判据要求：GOAL-918 的每条 `achieved` AC
 
 ## Evidence
 
-工作树 `/home/yale/work/quay-worktrees/gap-goal918-carrier-retreat-prod-shaped-gate`，2026-12-11T08:0x–08:1xZ。
+工作树 `/home/yale/work/quay-worktrees/gap-goal918-carrier-retreat-prod-shaped-gate`，2026-12-11T08:0x–08:1xZ（第 1 轮）／09:0xZ（第 2 轮）。
 
 **Plan 步骤 1（修前复现，两条读数）**
 
@@ -72,7 +72,7 @@ AC-967（GOAL-918）的 runnable 判据要求：GOAL-918 的每条 `achieved` AC
 **AC1（测试绿 + 判据可取假）**
 
 - `node --test plugin/test/goal-ac-carrier-gate.test.mjs` ⇒ `EXIT=0`，`tests 9 / pass 9 / fail 0`；⑤ 断言 `flip.ok === true` 且磁盘 `status: active`，⑧ 三条负控全绿。
-- 变异：把 `activating` 尾部的 `&& !pureRetreat` 去掉后跑 `--test-name-pattern "⑤"` ⇒ 红：`AssertionError … achieved 但无 done 载体 ⇒ 退回 active（不是人工写入）`，`actual: 'achieved'` / `expected: 'active'`（写被 capability 臂拒绝，磁盘没变）。恢复后 9/9 绿。
+- 变异：把 P6 条件里的 `&& !pureRetreat` 去掉后跑 `--test-name-pattern "⑤"` ⇒ 红：`AssertionError … achieved 但无 done 载体 ⇒ 退回 active（不是人工写入）`，`actual: 'achieved'` / `expected: 'active'`（写被 capability 臂拒绝，磁盘没变）。恢复后 9/9 绿。
 
 **AC2（AC-967 的判据在生产形状下 pass）**
 
@@ -94,9 +94,16 @@ AC-967（GOAL-918）的 runnable 判据要求：GOAL-918 的每条 `achieved` AC
 
 - 两条 AC 的 criterion 是 status-dependent 的 `task check <非 done 载体>`：`goal gate` 一面即被 capability 闸判 `not-evaluated`（cause `capability`），I2 只在 `verdict === "pass"` 时翻 achieved ⇒ 保持 `active`。
 
+**第 2 轮（fan-in 的两个 task-introduced 红，均已修）：**
+
+fan-in 全量 suite 读数为 `# tests 6402 / # fail 5`，其中 2 个文件是本任务引入（`full-suite-runner-s10` 的 AC2 与 `cap-suite` 系列 3 条在 develop 基线红集里，非本任务引入，`.quay/develop-red-set.json` 逐条核对）。
+
+- `packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs::RATCHET 1` — 红：`createGoalStore is 911 lines (lines 516-1426); the ratchet is 900`。原因：第 1 轮把 21 行注释 + 5 行谓词内联进了 `createGoalStore`。修法：谓词与注释移为模块级 `isPureCriterionRetreat()`，工厂内只剩一次 5 行调用 ⇒ 复跑 `node --test packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs` ⇒ `tests 6 / pass 6 / fail 0`。
+- `plugin/test/criterion-fidelity-gate.test.mjs` 的 ⑦ / ⑦b / ⑨ — 红：`⛔ --force 重开必须在记录里留痕（fidelity.verdict=forced）` 等。原因：第 1 轮把 `!pureRetreat` 加在 `activating` 上，等于把 **P6b（保真性）与 `--force` 留痕**也一并豁免。修法：`activating` 恢复原谓词，豁免只加在 P6 块（`if (activating && !pureRetreat && …)`）——纯清退不再重跑/被拒于已在生效的判据，而保真性与 `--force` 留痕照旧。复跑 `node --test plugin/test/criterion-fidelity-gate.test.mjs` ⇒ `tests 10 / pass 10 / fail 0`；同轮复跑 `plugin/test/goal-ac-carrier-gate.test.mjs` ⇒ 9/9 绿、`goal gate AC-967` ⇒ `EXIT=0 / "verdict": "pass"`。
+
 ## ADR-007 dark axis
 
-该轴仍暗，理由：本 diff 只在既有 `activating` 谓词上收窄一个输入（不新增 import / 调用边 / 包结构），改一个测试 fixture，并写两条 goal 记录；`packages/quay/src` 与 `packages/quay-native/src` 的跨包边一条未增删。本轮未跑 archguard analyze，故没有可比的前后 `L_D` / `L_G` 读数可贴。
+该轴仍暗，理由：本 diff 只把既有 `activating` 上的一个豁免下沉为模块级谓词并加在 P6 块条件上（不新增 import / 调用边 / 包结构），改一个测试 fixture，并写两条 goal 记录；`packages/quay/src` 与 `packages/quay-native/src` 的跨包边一条未增删。本轮未跑 archguard analyze，故没有可比的前后 `L_D` / `L_G` 读数可贴。
 
 ## Touches
 

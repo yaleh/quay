@@ -2,7 +2,7 @@
 id: gap-scoped-gate-misses-directory-scan-ratchets
 title: scoped gate 按 basename/import 选测试，漏掉「目录扫描型 family-wide ratchet」⇒ 新增脚本的任务在
   fan-in 才红
-status: ready
+status: done
 labels:
   - gap
   - defect
