@@ -573,6 +573,28 @@ test("AC1 — an EDIT-ONLY task (no added path) does NOT fire the scan scope", (
   }
 });
 
+test("AC1/3b — an UNREADABLE baseline is a distinct state, never 'nothing to add'", () => {
+  // A NON-git workspace (the minimal fixtures everywhere else in this file): the scope rule cannot
+  // decide newness, and it must SAY SO rather than silently returning the same output as "no
+  // additions" (硬规则 3b).
+  const root = makeWorkspace({
+    "plugin/scripts/brand-new.ts": "export const y = 2;\n",
+    "plugin/test/family-ratchet.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: JSON.stringify(SCAN_FIXTURE_DECL),
+  });
+  try {
+    writeTask(root, "ts1c", "## Touches\n- plugin/scripts/brand-new.ts\n");
+    const r = runCli(root, "--task", "ts1c", "--allow-thin");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /scan-scope: not applied — no git baseline/);
+    const j = runCli(root, "--task", "ts1c", "--json", "--allow-thin");
+    assert.ok(!JSON.parse(j.stdout).selected.includes("plugin/test/family-ratchet.test.mjs"),
+      "an undecidable baseline must not add tests");
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("AC2 — a touch OUTSIDE the declared scope does not select the scan-scope ratchet", () => {
   const root = makeGitWorkspace({
     "packages/quay/src/foo.ts": "export const x = 1;\n",

@@ -573,14 +573,18 @@ export function makeBaselineNewness(root) {
  * Rule 6 — apply the scan-scope declarations to a task's touches.
  *
  * A touch fires a scope when (a) its normalized path is inside the declared scope prefix and (b) it is
- * NEW relative to the baseline (absent from `develop`/`HEAD`). Fired scopes contribute their declared
- * tests that EXIST in the index. Nothing is counted toward coverageRatio (same convention as the
- * cross-cut registry: this is the changed surface's family coverage, not a per-touch resolution).
+ * NEW relative to the baseline (absent from `develop`/`HEAD`, present in the gated tree). Fired scopes
+ * contribute their declared tests that EXIST in the index. Nothing is counted toward coverageRatio
+ * (same convention as the cross-cut registry: this is the changed surface's family coverage, not a
+ * per-touch resolution).
+ *
+ * `inScope` counts the touches that fell inside ANY declared scope (fired or not) so the CLI can tell
+ * "no in-scope touch at all" apart from "in scope, but the baseline was unreadable" (硬规则 3b).
  *
  * @param {string[]} touches
  * @param {{byBasename: Map<string, Set<string>>, allPaths: Set<string>}} index
  * @param {{declarations: {scope: string, tests: string[], reason?: string}[], isNewPath?: (rel: string) => boolean | null, baseline?: {available: boolean, ref: string | null, reason: string}}} opts
- * @returns {{tests: string[], fired: {scope: string, touch: string, tests: string[]}[], newness: string, added: number}}
+ * @returns {{tests: string[], fired: {scope: string, touch: string, tests: string[]}[], newness: string, added: number, inScope: number}}
  */
 export function applyScanScope(touches, index, opts) {
   const declarations = opts?.declarations ?? [];
@@ -588,8 +592,9 @@ export function applyScanScope(touches, index, opts) {
   const baseline = opts?.baseline ?? { available: false, ref: null, reason: "baseline not consulted" };
   const fired = [];
   const tests = new Set();
+  let inScope = 0;
   if (declarations.length === 0) {
-    return { tests: [], fired, newness: baseline.reason, added: 0 };
+    return { tests: [], fired, newness: baseline.reason, added: 0, inScope };
   }
   for (const entry of touches) {
     const rel = normalizeRel(entry);
@@ -599,6 +604,7 @@ export function applyScanScope(touches, index, opts) {
       return scope && (rel === scope.replace(/\/$/, "") || rel.startsWith(scope));
     });
     if (matching.length === 0) continue;
+    inScope++;
     const isNew = isNewPath(rel);
     if (isNew !== true) continue; // false = already in the baseline; null = undecidable (reported below)
     for (const d of matching) {
@@ -612,7 +618,7 @@ export function applyScanScope(touches, index, opts) {
       fired.push({ scope: normalizeRel(d.scope), touch: rel, tests: added });
     }
   }
-  return { tests: [...tests].sort(), fired, newness: baseline.reason, added: tests.size };
+  return { tests: [...tests].sort(), fired, newness: baseline.reason, added: tests.size, inScope };
 }
 
 
@@ -984,7 +990,9 @@ export function main(argv) {
       process.stdout.write(
         `scan-scope: ${result.scanScope.tests.length} test file(s) added from ${result.scanScope.fired.length} fired scope(s); ${result.scanScope.newness}\n`,
       );
-    } else if (decl.declarations.length > 0 && !newness.available) {
+    } else if (decl.declarations.length > 0 && result.scanScope.inScope > 0 && !newness.available) {
+      // The task DOES touch a declared scope but the baseline could not be read: say so, instead of
+      // letting "no ratchets were added" masquerade as "nothing to add" (硬规则 3b).
       process.stdout.write(`scan-scope: not applied — ${result.scanScope.newness}\n`);
     }
     if (result.unresolved.length > 0) {
