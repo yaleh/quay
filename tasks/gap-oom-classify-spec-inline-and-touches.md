@@ -10,6 +10,9 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 实测（2026-12-11T05:48Z，承载任务 `gap-oom-fixture-unit-naming-and-classifier` 的 worktree `4458b999e`）：`node --no-warnings --experimental-strip-types --test plugin/test/gate-script-base-adoption.test.mjs` ⇒ 25/26，唯一红为 `AssertionError: could not read the spec object of these calls: oom-classify.ts:270`。`plugin/scripts/oom-classify.ts:269-282` 的 spec 已声明 `unknown: "reject"`，但 `:283` 的调用是 `baseParseArgs(argv, spec)`；`plugin/test/gate-script-base-adoption.test.mjs` 的 `specVerdicts` 只取实参里的第一个顶层对象字面量，具名绑定读不出 ⇒ 返回 `unevaluatable`（这是诚实的三态读数，不是假绿；但它把一种合法写法判红，并把整个承载任务硬红）。

@@ -9,6 +9,9 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 `packages/quay/test/goal-store.test.mjs:2300` 的 `能力闸 AC8(生产面) — 本仓库真 goals 树零误报` 读的是**仓库真实 `goals/` 树**（全局生产读数），不是任务的 delta。它在本窗口红了 4 轮（round 68/71/84/85），承载任务分别是 `gap-early-gate-ratchet-import-boundary` / `gap-meta-criterion-capability-2` / `gap-routine-semantic-dedup-scan-history-append-byte-identical` / `gap-suite-parallel-shard-binding`——没有一条与 `goals/` 或其判据输入相关。4 次都被 baseline A/B 豁免并落地，所以没有造成错关任务；但它污染了每条任务的红集，并在该轮同时存在任务级红时把红集顶到 4 条（round 84）。
