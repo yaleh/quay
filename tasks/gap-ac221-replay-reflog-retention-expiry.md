@@ -100,14 +100,14 @@ gap-ac207-...@2026-09-09T14:26:02.187Z(develop 在 2026-09-09T14:26:02.187Z 之�
 
 ## Acceptance Criteria
 
-- [ ] AC1 主判据在生产载体上跑绿：`QUAY_GOAL_CRITERION_LIVE=1 node --no-warnings --experimental-strip-types --test plugin/test/goal011-ac-shortcircuit-false-negative-recurrence.test.mjs` 退出码 0、`fail 0`，且主断言 **unclassified = 0 且 recurrences = 0**；输出须打印分母三档条数（落地后事件总数 / reflog 臂分类数 / DAG 臂分类数）——零计数必须伴随分母（硬规则 2）。
-- [ ] AC2 复发臂仍能取假（durable，不用 fixture）：对一条 `fan-in-merge-lock-events.jsonl` 中记录、`flipAcGateVerdict` 为 `ok===true` 的真实 `landedSha`，在 `T ≥` 其记录到达 `ts` 时断言 `recurrence===true`；同时对该任务在 `T <` 到达时刻断言不判复发。两臂读数（sha / ts / T / verdict）打印进输出。
-- [ ] AC3 下界臂不会 blanket 判负：对已知真复发样本（`gap-cli-write-surface-lacks-toplevel-fields`@2026-09-07T03:37:36.503Z），DAG 臂返回 `classified:false`（indeterminate），并打印其 `min_ct` 读数。
-- [ ] AC4 源过期不再变红（本次事故的直接判据）：对每条 aged 事件（ts < reflog 最早条目）同时断言 `developTipAt()===null` 且 `classifyEvent().source==='dag'` 且 `classified===true`；打印 aged 事件条数与来源分布。
-- [ ] AC5 双源交叉校验：对 reflog 窗口内两臂同时可用的事件，断言不出现「reflog 判复发 ∧ DAG 判非复发」的矛盾；打印重叠事件条数（为 0 时显式报「无重叠样本」并仍算通过）。
-- [ ] AC6 运行时长不退化：同一命令实测耗时不超过修复前读数 + 50%（修复前本轮实测约 10.6s / `duration_ms 10583`），把前后两个读数贴进 Evidence。
-- [ ] AC7 默认路径不变：不设 `QUAY_GOAL_CRITERION_LIVE` 时该文件仍 skip 且 exit 0（不拖垮无关任务的 suite——文件头既有约束）。
-- [ ] AC8 文件头注释按 Plan 末段更新，含 90 天边界、129/99/30/0 条数、第三次修法口径与 committer 时间前提。
+- [x] AC1 主判据在生产载体上跑绿：`QUAY_GOAL_CRITERION_LIVE=1 node --no-warnings --experimental-strip-types --test plugin/test/goal011-ac-shortcircuit-false-negative-recurrence.test.mjs` 退出码 0、`fail 0`，且主断言 **unclassified = 0 且 recurrences = 0**；输出须打印分母三档条数（落地后事件总数 / reflog 臂分类数 / DAG 臂分类数）——零计数必须伴随分母（硬规则 2）。
+- [x] AC2 复发臂仍能取假（durable，不用 fixture）：对一条 `fan-in-merge-lock-events.jsonl` 中记录、`flipAcGateVerdict` 为 `ok===true` 的真实 `landedSha`，在 `T ≥` 其记录到达 `ts` 时断言 `recurrence===true`；同时对该任务在 `T <` 到达时刻断言不判复发。两臂读数（sha / ts / T / verdict）打印进输出。
+- [x] AC3 下界臂不会 blanket 判负：对已知真复发样本（`gap-cli-write-surface-lacks-toplevel-fields`@2026-09-07T03:37:36.503Z），DAG 臂返回 `classified:false`（indeterminate），并打印其 `min_ct` 读数。
+- [x] AC4 源过期不再变红（本次事故的直接判据）：对每条 aged 事件（ts < reflog 最早条目）同时断言 `developTipAt()===null` 且 `classifyEvent().source==='dag'` 且 `classified===true`；打印 aged 事件条数与来源分布。
+- [x] AC5 双源交叉校验：对 reflog 窗口内两臂同时可用的事件，断言不出现「reflog 判复发 ∧ DAG 判非复发」的矛盾；打印重叠事件条数（为 0 时显式报「无重叠样本」并仍算通过）。
+- [x] AC6 运行时长不退化：同一命令实测耗时不超过修复前读数 + 50%（修复前本轮实测约 10.6s / `duration_ms 10583`），把前后两个读数贴进 Evidence。
+- [x] AC7 默认路径不变：不设 `QUAY_GOAL_CRITERION_LIVE` 时该文件仍 skip 且 exit 0（不拖垮无关任务的 suite——文件头既有约束）。
+- [x] AC8 文件头注释按 Plan 末段更新，含 90 天边界、129/99/30/0 条数、第三次修法口径与 committer 时间前提。
 
 ## Definition of Done
 
@@ -115,6 +115,106 @@ gap-ac207-...@2026-09-09T14:26:02.187Z(develop 在 2026-09-09T14:26:02.187Z 之�
 - AC2/AC3/AC4/AC5/AC6 各自的**读数**（sha、时间戳、条数、耗时）逐条贴进 Evidence，而不是写「应当通过」；任一条取不出可比读数即视为未完成（硬规则 4c 两种失败形态都要认：恒假与空转）。
 - `scripts/test.sh --for-task <本任务 id>` 的 scoped 门（含静态检查）通过；该门日志按既有惯例重定向到 `/tmp`（`.quay` 内的日志会被 run refresh 删除）。
 - 无新增 `.quay` 载体、无生产代码改动（本条只修判据仪器；若执行中发现必须动生产，先停下回报，不得自行扩大范围）。
+
+## Evidence
+
+执行分支 `task/gap-ac221-replay-reflog-retention-expiry`，改动 1 文件（判据自身）。以下每条都是**本轮实跑的读数**。
+
+### AC1 主判据（生产载体：主检出 `.quay/worker-outcome.jsonl` + 真实 `develop`）
+
+```
+QUAY_GOAL_CRITERION_LIVE=1 node --no-warnings --experimental-strip-types --test \
+  plugin/test/goal011-ac-shortcircuit-false-negative-recurrence.test.mjs
+⇒ exit 0
+ℹ tests 12 · ℹ pass 12 · ℹ fail 0 · ℹ duration_ms 12006.249508
+[主判据分母] 落地后短路事件总数=129；reflog 臂分类=98；dag 臂分类=30；
+             时代错置(不可断言)=1；unclassified=0；真复发=0
+```
+
+⚠️ **必须与这个 1 条「时代错置」一起读**（本轮实测新发现的**第三轴**，已单独挡住并打印，⛔ 不并入复发、也不并入
+unclassified）：`gap-ac349-forwarding-clause-survived-shim-deletion@2026-12-07T06:01:21.896Z`。按**当前**版
+`flipAcGateVerdict` 它是「复发」（`develop@be3a8c028` 的 body `status=pass-external checked 6/7`），但它的 AC(g) 以
+`…verdict=pass（待外部）。` 结尾，而 `7ed13c1ff` 才把 `isExternalVerificationItem` 从 `/（待外部）\s*$/` 放宽为
+`/（待外部）\s*[。.]*\s*$/` ⇒ **同一 body 在旧语义下是 `ok=false`（那次短路是正确判定）**。时间线：
+该修到达 `develop` 05:38:52Z / 主检出 05:39:19Z，而当次 driver（anchor）进程 **05:32:16Z** 起、08:05:15Z 才重启
+（`.quay/anchor.log` `host pid=1512798`）⇒ 它加载的是改动之前的模块。谓词层证据由新测试实测打印：
+`旧谓词=/（待外部）\s*$/ 判「未标注」；当前谓词=/（待外部）\s*[。.]*\s*$/ 判「已标注」`。
+⇒ 本条不是生产复发；判据把它记为 `anachrony`（既不断言复发也不断言非复发，硬规则 3b）。
+
+### AC2 复发臂仍能取假（durable，真实 landedSha，非 fixture）
+
+```
+[AC2 正臂] task=gap-resource-gate-cpu-limit-override-retire-ordered
+           landedSha=fc07463b46605b67f4b1b4c2513c52656e86bde6 到达 ts=2026-12-11T10:59:17Z
+           verdict.ok=pass checked=8/8
+[AC2 T<  ] T=2026-12-11T10:49:17.000Z source=reflog recurrence=false
+           — develop@eff82aae5 的 tasks/…md: status=fail checked 0/8
+[AC2 T≥  ] T=2026-12-11T11:00:17.000Z source=reflog recurrence=true
+           — develop@fc07463b4 的 tasks/…md: status=pass checked 8/8
+```
+（候选从 `fan-in-merge-lock-events.jsonl` 最新的 landedSha 往回扫，对每条先验 `flipAcGateVerdict.ok===true`，
+再验双向；取第一条两臂都成立的。⛔ 无 fixture。）
+
+### AC3 下界臂不会 blanket 判负（已知真复发样本 ⇒ 判不出）
+
+```
+[AC3 下界臂] task=gap-cli-write-surface-lacks-toplevel-fields 事件=2026-09-07T03:37:36.503Z
+             versionCount=6 okCount=4 min_ct=2026-09-07T03:32:16.000Z min_ct_sha=74d1f955f
+             ⇒ classified=false（dag 臂：最先全勾版本不晚于事件 ⇒ 判不出，fail-closed）
+```
+
+### AC4 源过期不再变红（30 条 aged 全部由 dag 臂分类）
+
+```
+[AC4] reflog 最早条目=2026-09-12T08:43:49.000Z（unix 1789202629）
+      落地后短路事件=129  aged=30  developTipAt()===null 命中=30  来源分布={"dag":30}
+```
+修复前同一批事件是 30 条 `unclassified`（`30 !== 0`，即本条事故原形）。
+
+### AC5 双源交叉校验
+
+```
+[AC5] 窗口内短路事件=99  reflog 臂可用=99（其中判复发=1）  两臂同时可用=82  dag 判不出=17  矛盾=0
+```
+（重叠样本 82 条 ≠ 0，不是空转；矛盾数 0。窗口内那条"判复发"即上面 AC1 里的时代错置样本，DAG 臂对它
+判「判不出」⇒ 不构成矛盾。）
+
+### AC6 运行时长（前后两个读数）
+
+| | 读数 |
+|---|---|
+| 修复前（同一命令、本轮改代码之前） | `ℹ duration_ms 11097.97675`（任务立案时记的是 10583） |
+| 修复后 | `ℹ duration_ms 12006.249508` |
+| 比值 | **1.082×**（上限 +50% ⇒ 16647ms，未超） |
+
+DAG 臂的代价被两处抵消/摊薄：整仓库 `git log --full-history --raw -- tasks/` **一次**扫描（4.7s，687 blob
+`cat-file --batch` 31ms + 判定 53ms），以及每趟遍历只取**一次** reflog+tip 成对快照（99 次 × 57ms → 1 次）。
+
+### AC7 默认路径不变
+
+```
+node --no-warnings --experimental-strip-types --test plugin/test/goal011-…test.mjs   （不设 LIVE 变量）
+⇒ exit 0 · ℹ tests 12 · ℹ pass 12 · ℹ fail 0   （7 条 LIVE 门内用例打印 SKIP 后 return，不断言）
+```
+
+### AC8 文件头
+
+新增「⚠️ 回放方法第三次修（2026-12-11）」段：90 天边界读数（reflog 最早条目 2026-09-12 08:43:49 / origin 剪到
+2026-09-13 / 今天 2026-12-11）、129/99/30/0 四档条数、前两次修法为何挡不住、DAG 臂定义与**方向性**证明、
+`committer 时间不早于提交实际创建顺序` 前提、以及第三轴（判定函数语义漂移）的时间线与边界。末行给出本轮
+最终分母口径。
+
+### 门 / 校验
+
+- scoped 门：`bash scripts/test.sh --for-task gap-ac221-replay-reflog-retention-expiry --allow-thin` ⇒ **exit 0**
+  （日志 `/tmp/ac221-scoped-gate2.log`；首次 exit 3 是 `PREBUILT_DIST_MISSING`，按既有惯例在 worktree 内先跑
+  `build-dist.mjs ×2 + sync-vendor.sh --sync-dist` 后重跑）。
+- `worker-driver --verify-run` ⇒ `classification: green`、`mustFix: []`（wallMs 40073）。
+- `anti-drift-touches-check --merge-target develop` ⇒ `ANTI-DRIFT OK … 1 actual file(s), all within declared Touches`。
+
+## ADR-007 暗轴
+
+该轴仍暗,理由:本条只改判据仪器（plugin/test 下 1 个文件），不新增/移动任何生产模块，生产依赖结构不变，故未重跑 archguard 的 L_D/L_G 读数。
 
 ## Touches
 
