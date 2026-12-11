@@ -1,5 +1,13 @@
 # quay CI runner image — the reproducible definition of the tokyo-alpha `test` job's host.
 #
+# ⚠️ PAIRED FILE: `.github/runner/gh-runner-quay.service` is the host unit that STARTS this image,
+# and the host copy is a verbatim `cp` of it. Two halves, two homes: the image's PREREQUISITES
+# (packages, the PID-1 systemd, the runner service) live here; the container's RESOURCE ENVELOPE
+# (`--cpus` / `--cpuset-cpus` / `--memory` / `--memory-swap` / `--pids-limit`) lives there. Neither
+# alone determines what a job runs on — a limit changed only here is invisible after the container
+# was created, and a limit changed only on the host is invisible to review
+# (tasks/gap-ci-runner-container-memory-cpu-swap-limits).
+#
 # Why this file exists (tasks/gap-ac282-runner-prereqs-already-present, GOAL-022 scope item 3
 # 「自定义 runner 镜像消除重复装包」): the `test` job runs on an **ephemeral** self-hosted runner
 # container. `gh-runner-quay.service` starts it with `--rm` + `ExecStartPre=docker rm -f` +
@@ -170,6 +178,20 @@ RUN mkdir -p /etc/systemd/system/user@0.service.d \
 # exit actions ever stop firing, the failure degrades to today's behaviour instead of a container
 # that sits alive with no runner at all. `plugin/test/ci-runner-container-recycle.test.mjs` pins the
 # placement (and goes red if the config is deleted) for exactly this reason.
+#
+# ── WHY `TasksMax=infinity` (trap 8, 2026-12-11) ────────────────────────────────────────────────
+# ⛔ WITHOUT THIS LINE THE SUITE DIES, AND NOTHING IN THE SUITE'S OUTPUT SAYS WHY.
+# Measured 2026-12-11 (tasks/gap-ci-runner-container-memory-cpu-swap-limits): giving the container a
+# `--pids-limit=4096` backstop made `DefaultTasksMax=614` here (systemd derives 15% of the cgroup's
+# `pids.max`), so this service — and therefore every test process the suite spawns under it — was
+# capped at 614 tasks. The suite's measured peak is ~650, so `fork` started returning EAGAIN, the
+# runner lost communication with the server, and the job was reported as "Out of memory." with an
+# EMPTY log (the negative control: before the pids limit the same suite topped out at ~450 pids).
+# The container-level `pids.max=4096` is the backstop we want; systemd's 15% sub-limit is an
+# ACCIDENT of that number, not a second policy. `infinity` is systemd's own "no limit" keyword —
+# express "no sub-limit" by setting no sub-limit, never by a literal that happens to be large
+# (CLAUDE.md 硬规则 4 推论二). The suite's OWN scope-level TasksMax negative control is unaffected:
+# it is set by `systemd-run -p TasksMax=…` on the scope the test creates, not by this default.
 RUN printf '%s\n' \
       '[Unit]' \
       'Description=GitHub Actions runner (yaleh/quay)' \
@@ -179,6 +201,7 @@ RUN printf '%s\n' \
       'FailureAction=exit' \
       '[Service]' \
       'Type=simple' \
+      'TasksMax=infinity' \
       'Environment=XDG_RUNTIME_DIR=/run/user/0' \
       'PassEnvironment=HOME HOSTNAME PATH LANG LANGUAGE LC_ALL DEBIAN_FRONTEND REPO_URL ACCESS_TOKEN RUNNER_NAME RUNNER_WORKDIR LABELS EPHEMERAL DISABLE_AUTO_UPDATE AGENT_TOOLSDIRECTORY' \
       'WorkingDirectory=/actions-runner' \
@@ -251,6 +274,7 @@ RUN set -eux; \
     test -d /opt/hostedtoolcache; \
     grep -q '^Environment=RUNNER_TOOL_CACHE=/opt/hostedtoolcache$' /etc/systemd/system/gh-runner.service.d/30-toolcache.conf; \
     grep -q '^SuccessAction=exit$' /etc/systemd/system/gh-runner.service; \
-    grep -q '^FailureAction=exit$' /etc/systemd/system/gh-runner.service
+    grep -q '^FailureAction=exit$' /etc/systemd/system/gh-runner.service; \
+    grep -q '^TasksMax=infinity$' /etc/systemd/system/gh-runner.service
 
 ENTRYPOINT ["/lib/systemd/systemd"]
