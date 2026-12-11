@@ -200,8 +200,12 @@ test("AC1 — real two-runner race: a stale runner finishing red does NOT overwr
   try {
     // A starts first and establishes the generation.
     const childA = runRunner({ root, command: `bash ${staleF}`, laneCount: 4 });
-    await poll(() => fs.existsSync(staleStarted), { timeoutMs: 8000 });
-    await poll(() => readState(root)?.state === "running", { timeoutMs: 8000 });
+    // 20s, the same bound every other shard uses (gap-full-suite-runner-test-poll-timeout-load-flake
+    // in the harness header): the runner's PRE-SUITE temp-root sweep walks /tmp, whose size is HOST
+    // state — on this box it alone can exceed the 8s these two polls used to allow, so the warm-up
+    // was being judged as "the suite never started". The wait is a bound, not a delay.
+    await poll(() => fs.existsSync(staleStarted), { timeoutMs: 20000 });
+    await poll(() => readState(root)?.state === "running", { timeoutMs: 20000 });
     const runIdA = readState(root).runId;
     assert.ok(runIdA, "runner A's running state carries a runId");
 

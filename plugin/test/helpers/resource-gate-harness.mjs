@@ -124,6 +124,19 @@ const TEST_SH = path.join(REPO_ROOT, "scripts", "test.sh");
 // subshells below must source it too.
 const SUITE_SLOT_LIB = path.join(REPO_ROOT, "plugin", "scripts", "suite-slot-lib.sh");
 
+/** The five PRODUCTION gate-threshold knobs (resource-gate.sh reads each as
+ *  `NAME="${NAME:-<default>}"`). A test is hermetic against every one of them: `runGate` clears
+ *  each unless the test names it explicitly. Exported so the shard's own direct-spawn sites and the
+ *  `scripts/test.sh` boundary test (plugin/test/resource-gate-hermeticity.test.mjs) read the SAME
+ *  list instead of re-declaring a second copy that can drift. */
+const PRODUCTION_GATE_KNOBS = Object.freeze([
+  "RESOURCE_GATE_CPU_LIMIT",
+  "RESOURCE_GATE_MEM_LIMIT_MB",
+  "RESOURCE_GATE_LOAD_OVER_FACTOR",
+  "RESOURCE_GATE_WORKTREE_LOAD_MIN",
+  "RESOURCE_GATE_WORKTREE_PRIORITY_CEILING",
+]);
+
 function runGate(envOverrides = {}, args = []) {
   const env = { ...process.env, ...envOverrides };
   // Determinism for the OVERLOAD-WINDOW load seam (gap-resource-gate-psi-does-not-capture-load-
@@ -135,13 +148,18 @@ function runGate(envOverrides = {}, args = []) {
   if (!("RESOURCE_GATE_TEST_LOAD_OVERRIDE" in envOverrides)) {
     env.RESOURCE_GATE_TEST_LOAD_OVERRIDE = "1";
   }
-  // Determinism for the CPU_LIMIT override: PRODUCTION may run the anchor with an ambient
-  // RESOURCE_GATE_CPU_LIMIT (the 2026-12-11 temporary mitigation restarted the anchor with 85).
-  // A verdict test that asserts the DEFAULT band (60) must never let that ambient mitigation decide
-  // its outcome — the suite runs under the driver's environment. Tests that want the override set it
-  // explicitly (which keeps `in` true and skips this delete).
-  if (!("RESOURCE_GATE_CPU_LIMIT" in envOverrides)) {
-    delete env.RESOURCE_GATE_CPU_LIMIT;
+  // ── production-knob hermeticity (gap-resource-gate-test-surface-env-hermeticity, AC1) ───────────
+  // The five PRODUCTION dispatch knobs (the gate's thresholds) must never decide what a test
+  // measures. The suite runs inside the DRIVER's environment, which may carry a temporary mitigation
+  // (2026-12-11: the anchor was restarted with RESOURCE_GATE_CPU_LIMIT=85 to survive host PSI 79-80
+  // vs limit 60, recorded in .quay/worker-dispatch.json as 「必须回退」). Any of the five can be
+  // exported just as easily, and an ambient value silently re-anchors the band a verdict test
+  // asserts — 14 baseline reds on 2026-12-11 were nothing but this leak.
+  // ⛔ Enumerate, don't boolean (硬规则 3): each name is CLEARED unless the test names it
+  // explicitly in `envOverrides` (which keeps `in` true and skips the delete — that is how a test
+  // that DOES want a non-default band drives it).
+  for (const knob of PRODUCTION_GATE_KNOBS) {
+    if (!(knob in envOverrides)) delete env[knob];
   }
   // Determinism for the OWN-CGROUP seam (gap-resource-gate-host-psi-starves-idle-workspace): the
   // own-cgroup-idle GO branch reads the caller's real cgroup, whose PSI is 0.00 on an idle dev box —
@@ -304,4 +322,4 @@ function runnerLaneCount(seams) {
 
 const PROCESS_BUDGET = path.join(REPO_ROOT, "plugin", "scripts", "process-budget.sh");
 
-export { CONCURRENCY_ENV, GATE, PROCESS_BUDGET, REPO_ROOT, SUITE_SLOT_LIB, TEST_SH, WAIT_THRESHOLD, __dirname, _findRepoRoot, assert, bashSlotCount, concurrentPhaseCount, concurrentSuiteSlots, currentDefaultConcurrency, defaultCpuLimit, defaultLaneCount, defaultLowconcConcurrency, defaultPhaseConcurrencyDirect, defaultTestConcurrency, derivedConcurrency, derivedConcurrencyNoSeam, execSync, fileURLToPath, fs, hostParallelism, os, ownCgroupFixture, path, phaseConcurrencyDefault, phaseConcurrencyDefaultNoSeam, runGate, runnerLaneCount, spawn, spawnSync, test, withSeams };
+export { CONCURRENCY_ENV, GATE, PRODUCTION_GATE_KNOBS, PROCESS_BUDGET, REPO_ROOT, SUITE_SLOT_LIB, TEST_SH, WAIT_THRESHOLD, __dirname, _findRepoRoot, assert, bashSlotCount, concurrentPhaseCount, concurrentSuiteSlots, currentDefaultConcurrency, defaultCpuLimit, defaultLaneCount, defaultLowconcConcurrency, defaultPhaseConcurrencyDirect, defaultTestConcurrency, derivedConcurrency, derivedConcurrencyNoSeam, execSync, fileURLToPath, fs, hostParallelism, os, ownCgroupFixture, path, phaseConcurrencyDefault, phaseConcurrencyDefaultNoSeam, runGate, runnerLaneCount, spawn, spawnSync, test, withSeams };
