@@ -43,6 +43,19 @@ import { fileURLToPath } from "node:url";
 // writer and the record is located by the real reader, so a drift between the two fails HERE — a
 // hand-copied paragraph in this file would keep passing while production silently stopped matching.
 import { buildBlockerSection, blockerRecordInBody, UNREADABLE_BLOCKER_REASON } from "../scripts/worker-driver.ts";
+// The REGISTRY itself + the flip gate's verdict function: JUDGE2 asserts against the real objects, so a
+// token/judge that is renamed or dropped from the registry fails HERE rather than silently re-bucketing
+// the whole population into `no-registered-judge` (the defect this file's JUDGE2 block exists to pin).
+import { PARKING_JUDGES } from "../scripts/needs-human-parking-recheck.ts";
+import { flipAcGateVerdict } from "../scripts/fan-in-ac-completion-gate.ts";
+
+/** The registered judge whose token the recorded reason carries — the SAME lookup `recheckOne` does
+ *  (`reason.includes(judge.token)`), so an arm built on it exercises the production selection rule. */
+function registeredJudgeFor(reason) {
+  const judge = PARKING_JUDGES.find((j) => reason.includes(j.token));
+  assert.ok(judge, `no registered judge token matches the recorded reason: ${reason}`);
+  return judge;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -63,14 +76,16 @@ const RECORDED_UNSAT_REASON =
 /** Write a task file. `acItems` are the raw `- [ ]` lines; `needsHumanReason` adds the
  *  `## Needs-Human` record exactly as driver-filters.markNeedsHuman writes it (null = no record);
  *  `blockerSection` adds a `## Blocker` record (raw text — callers pass buildBlockerSection's output so
- *  the fixture is the PRODUCER's real shape); `tail` appends arbitrary body text after everything (the
- *  hand-written `人工暂停` park line goes here). */
+ *  the fixture is the PRODUCER's real shape); `dodItems` adds a `## DoD` section (null = none, the shape
+ *  the flip gate refuses to evaluate; see JUDGE2); `tail` appends arbitrary body text after everything
+ *  (the hand-written `人工暂停` park line goes here). */
 function writeTask(
   root,
   id,
-  { status = "needs-human", acItems = [], needsHumanReason = null, withAcSection = true, blockerSection = null, tail = "" } = {},
+  { status = "needs-human", acItems = [], needsHumanReason = null, withAcSection = true, blockerSection = null, dodItems = null, tail = "" } = {},
 ) {
   const ac = withAcSection ? `\n## Acceptance Criteria\n\n${acItems.join("\n")}\n` : "";
+  const dod = dodItems === null ? "" : `\n## DoD\n\n${dodItems.join("\n")}\n`;
   const record =
     needsHumanReason === null
       ? ""
@@ -80,6 +95,7 @@ function writeTask(
     `---\nid: ${id}\ntitle: "fixture ${id}"\nstatus: ${status}\nlabels:\n  - gap\nparent: null\nchildren: []\nextra: {}\n---\n` +
     `## Proposal\n\nFixture task for needs-human-parking-recheck (well over forty non-whitespace characters).\n` +
     ac +
+    dod +
     record +
     blocker +
     tail;
@@ -423,6 +439,136 @@ test("AC1 — the REAL store: the reading partitions every needs-human task (no 
   // The archived needs-human-recheck.ts is NOT the mechanism here: it never re-ran a criterion.
   const archived = path.join(REPO_ROOT, "archive/2026-09-07-zero-call-scripts/plugin/scripts/needs-human-recheck.ts");
   assert.ok(fs.existsSync(archived), "the archived time/survival-axis detector stays archived (not resurrected)");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// JUDGE 2 — 「AC 未全勾」 is a REGISTERED parking criterion (tasks/gap-meta-recheckneedshumanparking)
+//
+// THE DEFECT THIS PINS: PARKING_JUDGES registered only `unsatisfiableUnannotatedAc`, while the WORKER
+// path parks on the AC-completion criterion — worker-driver.acShortCircuitVerdict writes
+// `- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC`. Measured 2026-12-11,
+// parking.needsHuman.counts = {"parking-reason-stale":1,"still-blocked":0,"no-registered-judge":5,
+// "not-evaluated":3}: the whole worker population fell in `no-registered-judge` and was never
+// re-judged, so AC-965's carrier `gap-fleet-concurrency-resource-scan` sat on that reason with its AC
+// block ALREADY 5/5 ticked and the flip gate returning `pass` — and nothing reported it.
+//
+// Coverage map:
+//   JUDGE2(a) the REAL recorded sentence selects a registered judge, and the state follows the BODY
+//             alone (recorded reason byte-identical both times): unticked ⇒ still-blocked, ticked ⇒
+//             parking-reason-stale (reported).
+//   JUDGE2(b) the criterion can go RED (⛔ DoD: 判据本身能取假): the fully-ticked body must not read
+//             `hit`, the unticked body must not read `clean`, and NEITHER may read `not-evaluated`.
+//   JUDGE2(c) parity with the flip gate over the REAL task store: wherever `flipAcGateVerdict` can
+//             evaluate a body, this judge's clean/hit IS that gate's verdict (⛔ not a parallel judge).
+//   JUDGE2(d) a body declaring NEITHER an AC nor a DoD section is `not-evaluated`, never `clean`.
+//   JUDGE2(e) `（待外部）` / 外层验证 leftovers read CLEAN — the classifier the flip predicate itself uses.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The recorded reason the WORKER path writes, verbatim from production
+ *  (tasks/gap-fleet-concurrency-resource-scan `## Blocker`). */
+const RECORDED_AC_NOT_CHECKED_REASON = "AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC";
+
+test("JUDGE2(a) — the WORKER 'AC 未全勾' park is now a REGISTERED judge, and its state follows the BODY", () => {
+  const root = makeRoot("ac-judge");
+  try {
+    const id = "gap-fixture-ac-parked";
+    const blocker = buildBlockerSection(RECORDED_AC_NOT_CHECKED_REASON, { ts: "2026-12-11T20:13:31.000Z", runId: "r-ac" });
+    // Run 1 — the round the parking reason describes: the AC is still unticked ⇒ the criterion still
+    // fires ⇒ the park is still justified ⇒ NOT reported.
+    writeTask(root, id, { acItems: ["- [ ] AC1 贴出证据"], blockerSection: blocker });
+    const first = readReading(root).tasks.find((t) => t.id === id);
+    assert.equal(first.judge, "acNotAllChecked", `the recorded sentence must select the registered judge: ${JSON.stringify(first)}`);
+    assert.equal(first.state, "still-blocked", `an unticked AC block must NOT be reported: ${JSON.stringify(first)}`);
+    assert.deepEqual(first.currentHits, ["AC1 贴出证据"], "the still-unchecked item is carried verbatim");
+
+    // Run 2 — the SAME recorded reason (the record does not change until the worker rewrites it), only
+    // the BODY changed: the AC block is now ALL TICKED (the state AC-965's carrier reached) ⇒ the
+    // recorded criterion is clean today ⇒ the parking reason has expired ⇒ REPORTED. A detector that
+    // trusted the recorded text (or had no judge for it) could never produce this flip.
+    writeTask(root, id, { acItems: ["- [x] AC1 贴出证据"], blockerSection: blocker });
+    const second = readReading(root);
+    const secondTask = second.tasks.find((t) => t.id === id);
+    assert.equal(secondTask.state, "parking-reason-stale", `a NOW-fully-ticked AC block MUST be reported: ${JSON.stringify(secondTask)}`);
+    assert.equal(secondTask.judge, "acNotAllChecked");
+    assert.equal(secondTask.recordedReason, RECORDED_AC_NOT_CHECKED_REASON, "the recorded reason is carried verbatim");
+    assert.deepEqual(second.stale.map((t) => t.id), [id], "the stale list names the task");
+    assert.equal(second.counts["no-registered-judge"], 0, `this reason must NOT fall in no-registered-judge: ${JSON.stringify(second.counts)}`);
+
+    // Runs 3/4 — the SAME flip on the body shape the FLIP GATE ITSELF can read (both an AC and a DoD
+    // section present ⇒ judgeAcNotAllChecked takes its ① branch and the gate's verdict IS the answer).
+    // ⛔ Without this arm the two runs above pin only the section-pair branch, and a ① branch that
+    // returned a CONSTANT would still pass them (measured: a "① always clean" / "① always hit" mutation
+    // left them green — only JUDGE2(c) caught it).
+    writeTask(root, id, { acItems: ["- [ ] AC1 贴出证据"], dodItems: ["- [x] DoD1 实现落地"], blockerSection: blocker });
+    const third = readReading(root).tasks.find((t) => t.id === id);
+    assert.equal(third.state, "still-blocked", `gate-readable body, AC unticked ⇒ still blocking: ${JSON.stringify(third)}`);
+    assert.deepEqual(third.currentHits, ["AC1 贴出证据"], "①'s hit list carries the pending item texts");
+    writeTask(root, id, { acItems: ["- [x] AC1 贴出证据"], dodItems: ["- [x] DoD1 实现落地"], blockerSection: blocker });
+    const fourth = readReading(root).tasks.find((t) => t.id === id);
+    assert.equal(fourth.state, "parking-reason-stale", `gate-readable body, AC all ticked ⇒ the reason expired: ${JSON.stringify(fourth)}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("JUDGE2(b) — the criterion can take FALSE: fully-ticked ≠ hit, unticked ≠ clean, neither not-evaluated", () => {
+  const L = String.fromCharCode(10);
+  // The two bodies differ ONLY in the checkboxes — the same shape the AC's own command builds.
+  const full = ["## AC", "- [x] a", "- [x] b"].join(L);
+  const part = ["## AC", "- [x] a", "- [ ] b"].join(L);
+  const reason = `- 未落地原因：${RECORDED_AC_NOT_CHECKED_REASON}——续做只需验证并勾选 AC`;
+  const judge = registeredJudgeFor(reason);
+  assert.ok(judge, "the worker reason line must be matched by a registered judge token");
+
+  const f = judge.judge(full);
+  const p = judge.judge(part);
+  // Both directions are asserted: an implementation that returns a constant (always-hit or always-clean)
+  // fails exactly one of these, and an implementation that cannot read the section fails both.
+  assert.equal(f.evaluated, true, `a fully-ticked AC block must be READ, not 未评估: ${JSON.stringify(f)}`);
+  assert.notEqual(f.status, "hit", `fully-ticked must not read as blocking: ${JSON.stringify(f)}`);
+  assert.deepEqual(f.hits, [], "no offending items once every box is ticked");
+  assert.equal(p.evaluated, true, `an unticked AC block must be READ, not 未评估: ${JSON.stringify(p)}`);
+  assert.equal(p.status, "hit", `an unticked box must read as blocking: ${JSON.stringify(p)}`);
+  assert.deepEqual(p.hits, ["b"], "the offending item text is carried verbatim");
+});
+
+test("JUDGE2(c) — PARITY with the flip gate on the REAL task store (⛔ not a parallel criterion)", () => {
+  const tasksDir = path.join(REPO_ROOT, "tasks");
+  const files = fs.readdirSync(tasksDir).filter((f) => f.endsWith(".md"));
+  assert.ok(files.length > 0, "the real task store must carry bodies to compare over");
+  const judge = registeredJudgeFor(`- 未落地原因：${RECORDED_AC_NOT_CHECKED_REASON}`);
+  let compared = 0;
+  const disagreements = [];
+  for (const file of files) {
+    const body = fs.readFileSync(path.join(tasksDir, file), "utf8");
+    const gate = flipAcGateVerdict(body);
+    if (gate.status === "not-evaluated") continue; // the gate cannot read it ⇒ nothing to compare
+    compared += 1;
+    const v = judge.judge(body);
+    const mine = v.evaluated === true && v.status !== "hit" ? "pass" : "refused";
+    const theirs = gate.ok ? "pass" : "refused";
+    if (mine !== theirs) disagreements.push(`${file}: judge=${mine} gate=${theirs} (${JSON.stringify(v)})`);
+  }
+  // A zero-comparison run would make this arm vacuous — fail loudly instead (硬规则 3b on the test itself).
+  assert.ok(compared > 50, `the parity arm must actually compare real bodies (compared=${compared})`);
+  assert.deepEqual(disagreements, [], `every gate-readable body must judge identically: ${JSON.stringify(disagreements.slice(0, 3))}`);
+});
+
+test("JUDGE2(d) — a body declaring NEITHER section is not-evaluated, NEVER clean (hard rule 3b)", () => {
+  const judge = registeredJudgeFor(`- 未落地原因：${RECORDED_AC_NOT_CHECKED_REASON}`);
+  const v = judge.judge("## Proposal" + String.fromCharCode(10) + String.fromCharCode(10) + "no boxes here at all");
+  assert.equal(v.evaluated, false, `an unreadable body must not read as clean: ${JSON.stringify(v)}`);
+  assert.deepEqual(v.hits, [], "未评估 carries no hits");
+});
+
+test("JUDGE2(e) — `（待外部）` / 外层验证 leftovers read CLEAN (the flip predicate's own classifier)", () => {
+  const L = String.fromCharCode(10);
+  const judge = registeredJudgeFor(`- 未落地原因：${RECORDED_AC_NOT_CHECKED_REASON}`);
+  const external = ["## AC", "- [x] a", "- [ ] b（待外部）", "- [ ] c ——外层 verification-round 验证"].join(L);
+  const v = judge.judge(external);
+  assert.equal(v.evaluated, true, `the body is readable: ${JSON.stringify(v)}`);
+  assert.equal(v.status, "clean", `every remaining item is externally satisfied ⇒ not blocking: ${JSON.stringify(v)}`);
+  assert.deepEqual(v.hits, []);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
