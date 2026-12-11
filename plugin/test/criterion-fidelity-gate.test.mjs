@@ -52,15 +52,11 @@ function readRecordFile(tmp, id) {
 }
 
 /** spawn 真 goal-store CLI 激活一条 AC。judge===undefined ⇒ 不注入 env seam；judgeArgv 给定时经
- *  `--fidelity-judge-argv`（JSON argv 数组）注入 robust seam。
- *  `rewrite` 用来注入一次**改写**（criterion/expect）——见 ⑦ 的头注释：纯状态清退（什么都不改写）
- *  自 2026-12-11 起豁免准入闸，保真性闸只在**声明被改写**的 reopen 上生效。 */
-function activate(tmp, id, { judge = undefined, judgeArgv = undefined, force = false, rewrite = undefined } = {}) {
+ *  `--fidelity-judge-argv`（JSON argv 数组）注入 robust seam。 */
+function activate(tmp, id, { judge = undefined, judgeArgv = undefined, force = false } = {}) {
   const args = ['--no-warnings', '--experimental-strip-types', goalStorePath, 'write', id, '--status', 'active', '--root', tmp];
   if (force) args.push('--force');
   if (judgeArgv !== undefined) args.push('--fidelity-judge-argv', JSON.stringify(judgeArgv));
-  if (rewrite?.expect !== undefined) args.push('--expect', rewrite.expect);
-  if (rewrite?.criterion !== undefined) args.push('--criterion', rewrite.criterion);
   const env = { ...process.env };
   if (judge === undefined) delete env.QUAY_GOAL_FIDELITY_JUDGE;
   else env.QUAY_GOAL_FIDELITY_JUDGE = judge;
@@ -187,34 +183,26 @@ test('⑥ --fidelity-judge-argv（JSON argv 数组）⇒ 跑判定器：vacuous 
 // ── ⑦ achieved→active 重开也过保真性闸（gap-activation-gates-bypassed-on-reopen-path-…）──
 // 改动前：`activating` 只认 draft→active ⇒ 重开路径（achieved/needs-human → active）三道闸一道不触发。
 // 改动后：任何进入 active 的转换都触发保真性闸 ⇒ 重开记录必须留 fidelity.verdict（字段缺失不算通过）。
-//
-// ⚠️ 2026-12-11（gap-meta-capabilityrefusalreason）之后的**唯一收窄**：一次**纯状态清退**
-// （achieved→active 且 criterion/expect 逐字不动）豁免准入闸——它什么都没新准入，而 goal-driver 的
-// 载体清退（AC-967）每轮都会走这条路，在这里挂一个 LLM 判官既贵（150s/条/轮）又能把确定性清退再
-// 拒一次。⇒ 本组三条臂从此都**改写**声明（`rewrite`），这正是保真性闸存在的理由（裁定原文：
-// 「criterion rewritten mid-reopen entered active unchecked」）；纯清退不判，由
-// plugin/test/goal-store-declaim-activation-gate.test.mjs 的 A8 臂守着。
 
-test('⑦ achieved→active 重开（改写 expect）⇒ 保真性闸生效（faithful 放行 + fidelity.verdict 落记录）', () => {
+test('⑦ achieved→active 重开 ⇒ 保真性闸生效（faithful 放行 + fidelity.verdict 落记录）', () => {
   const tmp = makeWorkspace();
   try {
     writeDraftAc(tmp, { id: 'AC-901', status: 'achieved' });
-    const r = activate(tmp, 'AC-901', { judge: JUDGE_FAITHFUL, rewrite: { expect: 'a REWRITTEN claim the judge must see' } });
+    const r = activate(tmp, 'AC-901', { judge: JUDGE_FAITHFUL });
     assert.equal(r.status, 0, `achieved→active faithful ⇒ exit 0（stderr: ${r.stderr}）`);
     const raw = readRecordFile(tmp, 'AC-901');
     assert.ok(/^status: active/m.test(raw), 'achieved→active ⇒ 状态确实变 active');
     assert.ok(raw.includes('fidelity:') && raw.includes('faithful'), '⛔ 字段缺失不算通过——fidelity.verdict=faithful 落记录');
-    assert.ok(raw.includes('a REWRITTEN claim'), '改写确实落盘（本条臂的前提）');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('⑦b achieved→active 重开（改写 expect）+ vacuous 判定器 ⇒ 拒绝激活（非零退出 + 不写状态）', () => {
+test('⑦b achieved→active 重开 + vacuous 判定器 ⇒ 拒绝激活（非零退出 + 不写状态）', () => {
   const tmp = makeWorkspace();
   try {
     writeDraftAc(tmp, { id: 'AC-901', status: 'achieved' });
-    const r = activate(tmp, 'AC-901', { judge: JUDGE_VACUOUS, rewrite: { expect: 'a REWRITTEN claim the judge must see' } });
+    const r = activate(tmp, 'AC-901', { judge: JUDGE_VACUOUS });
     assert.notEqual(r.status, 0, 'achieved→active vacuous ⇒ 非零退出（闸能拒，非恒放行）');
     const raw = readRecordFile(tmp, 'AC-901');
     assert.ok(/^status: achieved/m.test(raw), '⛔ 不写状态——记录仍是 achieved，未变 active');
@@ -242,14 +230,11 @@ test('⑧ needs-human→active 重开 ⇒ 保真性闸生效（faithful 放行 +
 
 // ── ⑨ --force 重开也留痕（改动前该分支在重开路径不触发 ⇒ 静默越权）────────────────────
 
-test('⑨ --force 重开（achieved→active，改写 expect）⇒ fidelity.verdict === "forced"（⛔ 静默越权被堵）', () => {
+test('⑨ --force 重开（achieved→active）⇒ fidelity.verdict === "forced"（⛔ 静默越权被堵）', () => {
   const tmp = makeWorkspace();
   try {
     writeDraftAc(tmp, { id: 'AC-901', status: 'achieved' });
-    // 改写一路：--force 在这里是【真的】跳过了一道会跑的闸，故必须留痕。
-    // ⛔ 纯状态清退 + --force 不留 forced：那次写没有任何闸因 --force 而被跳过（豁免先于闸生效），
-    // 记一条 "forced" 会把「没有闸要跳」写成「我跳过了闸」——A8 臂守着这一半。
-    const r = activate(tmp, 'AC-901', { force: true, rewrite: { expect: 'a REWRITTEN claim' } });
+    const r = activate(tmp, 'AC-901', { force: true });
     assert.equal(r.status, 0, `--force 重开 ⇒ exit 0（stderr: ${r.stderr}）`);
     const raw = readRecordFile(tmp, 'AC-901');
     assert.ok(/^status: active/m.test(raw), '--force ⇒ 状态变 active');

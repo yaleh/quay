@@ -9,6 +9,9 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 goal-driver's deterministic `achieved→active` retreat (AC-967) is routed through goal-store's P6, whose `activating` predicate (`nextStatus === "active" && prevStatus !== "active"`) includes achieved→active, so the non-overridable capability arm refuses every de-claim whose criterion embeds `quay task check <non-done task>`; five GOAL-918 ACs therefore stay `achieved` over non-done carriers and AC-967 can never pass.
@@ -102,7 +105,8 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 
 ## Blocker
 
-**2026-12-11T05:03:12.381Z — worker 未落地（exited-not-landed）**
+**2026-12-11T06:04:07.726Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 926 lines (lines 516-1441); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=resource-gate-wait ts=2026-12-11T06:04:07.689Z reason="resource gate says WAIT — => WAIT: CPU 饥饿（some avg10 >= 60）。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s）" — no test was executed by this round
 - run_id：wk-prod-anchor
+- session_id：3d40c16a-7053-4bdb-a39d-4a5a9add8dc9

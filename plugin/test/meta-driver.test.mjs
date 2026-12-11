@@ -2921,8 +2921,8 @@ test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值�
     const r = collectGoalAcTasks(ready);
     assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
     assert.deepEqual(r.links, [
-      { ac: 'AC-936', taskId: 't-done', status: 'done' },
-      { ac: 'AC-955', taskId: 't-ready', status: 'ready' },
+      { ac: 'AC-936', taskId: 't-done', status: 'done', blockingDeps: [] },
+      { ac: 'AC-955', taskId: 't-ready', status: 'ready', blockingDeps: [] },
     ], '只收 frontmatter 顶层 goal_ac；按 ac/taskId 稳定排序');
   } finally { fs.rmSync(ready, { recursive: true, force: true }); }
 
@@ -2944,6 +2944,42 @@ test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值�
     assert.equal(r.links, null);
     assert.match(r.cause, /task-files-unreadable:1/);
   } finally { fs.rmSync(broken, { recursive: true, force: true }); }
+});
+
+// gap-meta-goalactasks AC：每条链接带 blockingDeps = 它自己声明的 depends_on 里未 done/未 superseded 的 id。
+// 两臂同钉（blocked 非空 / unblocked 空）⇒ 该字段不可能是一个常量；第三条臂钉「读源是整库快照，
+// 不取决于文件顺序」（依赖按字母序排在载体之后的 done 任务，也必须读成不阻塞）。
+test('collectGoalAcTasks: blockingDeps 逐条给出——阻塞/未阻塞两臂 + 退役依赖不阻塞 + 与文件顺序无关', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-goal-ac-deps-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  // 载体：三档依赖并存——todo ⇒ 阻塞；done / superseded ⇒ 都不阻塞（superseded 走自己的集合，
+  // ⛔ 既不伪装成 done 也不伪装成 blocking，硬规则 3b）。
+  write('t-blocked.md', '---\nid: t-blocked\nstatus: todo\ngoal_ac: AC-901\ndepends_on:\n  - t-dep-open\n  - t-dep-done\n  - t-dep-retired\n---\n## body\n');
+  // 载体：依赖已 done ⇒ blockingDeps 必须是空数组（与上一条同形断言，取假的一侧）。
+  write('t-unblocked.md', '---\nid: t-unblocked\nstatus: ready\ngoal_ac: AC-902\ndepends_on:\n  - t-dep-done\n---\n## body\n');
+  // 顺序臂：载体 `a-…` 按字母序在依赖 `z-dep-done` 之前；依赖是 done ⇒ 仍须读成不阻塞
+  // （一遍内边读边判会让「依赖排在本任务之后」被误判成 blocking ⇒ 同一批盘上任务产出两种读数）。
+  write('a-order-carrier.md', '---\nid: a-order-carrier\nstatus: ready\ngoal_ac: AC-900\ndepends_on:\n  - z-dep-done\n---\n## body\n');
+  write('z-dep-done.md', '---\nid: z-dep-done\nstatus: done\n---\n## body\n');
+  write('t-dep-open.md', '---\nid: t-dep-open\nstatus: todo\n---\n## body\n');
+  write('t-dep-done.md', '---\nid: t-dep-done\nstatus: done\n---\n## body\n');
+  write('t-dep-retired.md', '---\nid: t-dep-retired\nstatus: superseded\n---\n## body\n');
+  try {
+    const r = collectGoalAcTasks(root);
+    assert.equal(r.evaluated, true);
+    const byId = new Map(r.links.map((l) => [l.taskId, l]));
+    // 臂一（blocked）：只有未满足的那条进集合；done 与 superseded 都不进。
+    assert.deepEqual(byId.get('t-blocked').blockingDeps, ['t-dep-open'],
+      'todo 依赖阻塞；done/superseded 依赖都不阻塞（superseded 不并入 done，也不并入 blocking）');
+    // 臂二（unblocked）：依赖全 done ⇒ 空数组（⛔ 与 missing 字段/undefined 不同形）。
+    assert.deepEqual(byId.get('t-unblocked').blockingDeps, []);
+    // 臂三（顺序无关）：依赖排在载体之后且已 done ⇒ 不阻塞。
+    assert.deepEqual(byId.get('a-order-carrier').blockingDeps, [],
+      '依赖状态必须取整库快照，⛔ 不得取决于文件的字母序');
+    // 该字段对每条链接都存在（⛔ 不是只有被阻塞的那些才带）。
+    for (const l of r.links) assert.ok(Array.isArray(l.blockingDeps), `${l.taskId} 的 blockingDeps 必须是数组`);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 // AC3（成本护栏）：handler 三态进摘要；仅 staleSecs 数值变化（三态不变）⇒ 摘要不变。

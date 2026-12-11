@@ -248,3 +248,78 @@ test("AC2 e2e — a GREEN round archives stderr __OVERHEAD__ phase lines (stderr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+// ── gap-ac8-production-surface-billed-per-task AC3 — spec-reporter failure-file attribution ──────────
+// THE DEFECT (production, round 68): `.quay/verification-round.jsonl` recorded the goal-store AC8
+// failure as `{"line":"✖ 能力闸 AC8(生产面) …","file":"plugin/test/dispatch-gap-profile.test.mjs"}` — a
+// SIBLING file — while the same round's `__PERFILE__ … packages/quay/test/goal-store.test.mjs
+// passed=false` line named the real file. The node spec reporter states the file on the line
+// IMMEDIATELY BEFORE the `✖ <name> (<ms>)` line (`test at <file>:<line>:<col>`), but the old attribution
+// only scanned FORWARD for a path token; with the dual reporter (spec→stdout, measure→stderr) the two
+// pipes interleave, so a sibling file's `__PERFILE__` line won the guess.
+// The fixture below replays the round-68 line ORDER (verbatim failure line + the interleaved sibling
+// line inside the old lookahead window).
+test("AC3 e2e — a spec-reporter failure is attributed to its own preceding `test at` file, never to an interleaved sibling line (round-68 shape)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-specattr-"));
+  const { f, dir } = fakeSuite(
+    [
+      'echo "✖ failing tests:"',
+      'echo ""',
+      'echo "test at packages/quay/test/goal-store.test.mjs:2381:1"',
+      'echo "✖ 能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝 (83.239163ms)"',
+      'echo "  AssertionError [ERR_ASSERTION]: 1 条现存判据被误判为非只读"',
+      // the interleaved sibling line the OLD forward lookahead grabbed (passed=true ⇒ not a failure itself)
+      'echo "__PERFILE__ duration_ms=12 plugin/test/dispatch-gap-profile.test.mjs passed=true"',
+      'echo "ℹ fail 1"',
+      "exit 1",
+    ].join("\n"),
+  );
+  try {
+    const child = runRunner({ root, command: `bash ${f}` });
+    const { code } = await waitExit(child);
+    assert.notEqual(code, 0, "the red suite exits non-zero");
+    const s = readState(root);
+    const ac8 = (s.failures ?? []).filter((x) => String(x.line).includes("能力闸 AC8"));
+    assert.equal(ac8.length, 1, `the AC8 failure line must be recorded exactly once; got ${JSON.stringify(s.failures)}`);
+    assert.equal(
+      ac8[0].file,
+      "packages/quay/test/goal-store.test.mjs",
+      `the ✖ line must be attributed to the file its own \`test at\` line names (round-68 negative control: dispatch-gap-profile.test.mjs); got ${ac8[0].file}`,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC3 negative control e2e — a spec-reporter ✖ line with NO preceding `test at` gets NO file (never a forward guess)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-specattr-neg-"));
+  const { f, dir } = fakeSuite(
+    [
+      'echo "✖ a lone spec failure (7.5ms)"',
+      'echo "__PERFILE__ duration_ms=12 plugin/test/sibling.test.mjs passed=true"',
+      'echo "ℹ fail 1"',
+      "exit 1",
+    ].join("\n"),
+  );
+  try {
+    const child = runRunner({ root, command: `bash ${f}` });
+    await waitExit(child);
+    const s = readState(root);
+    // A failure with no resolvable file is carried in `unattributed` (⛔ NOT dropped, ⛔ NOT billed to a
+    // sibling): the round must say "this red has no known file", which is a different value from
+    // "attributed to plugin/test/sibling.test.mjs".
+    const unattributed = (s.unattributed ?? []).filter((x) => String(x.line).includes("a lone spec failure"));
+    assert.equal(unattributed.length, 1, `the lone failure must be recorded as UNATTRIBUTED; got ${JSON.stringify({ failures: s.failures, unattributed: s.unattributed })}`);
+    assert.equal(unattributed[0].file, undefined, "no structured identity ⇒ file stays unknown");
+    assert.equal(
+      (s.failures ?? []).filter((x) => String(x.line).includes("a lone spec failure")).length,
+      0,
+      `the sibling line must NOT buy an attribution; got ${JSON.stringify(s.failures)}`,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

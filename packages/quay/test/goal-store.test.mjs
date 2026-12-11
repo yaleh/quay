@@ -2309,19 +2309,40 @@ test("能力闸 AC8 — 不回归：全只读判据集上 sweep 行为不变（�
   assert.deepEqual(JSON.parse(after.stdout).verifiedFresh, ["AC-917", "AC-918"]);
 });
 
-test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝", () => {
-  // The live goals/ store of THIS workspace (packages/quay/test/ → the repo root's goals/).
-  const goalsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "goals");
+/** One frontmatter field of a goal/AC record (`status:`, `goal:`, …). Parsed from the LEADING
+ *  frontmatter block only — a `status:` occurrence inside a folded `origin:`/`criterion:` body is
+ *  data, not a record field (hard rule 2: position decides, not a keyword anywhere in the text). */
+function frontmatterField(text, key) {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+  return new RegExp(`^${key}:\\s*(.*)$`, "m").exec(block)?.[1]?.trim() ?? "";
+}
+
+/**
+ * The ONE fold behind the AC8(生产面) reading: walk one `goals/` tree, judge every `criterion:` the way
+ * production does (criterionCwdFor → judgeCriterionCapability), and return what the capability gate
+ * would refuse. Parameterised by the goals dir so the production-face test (this repo's real tree)
+ * and the fixture arms below exercise the SAME code — the reading and its negative controls cannot
+ * drift apart.
+ *
+ * Two refinements decide what counts toward "非只读判据数为 0":
+ *  - a branch-mode goal's criterion runs on its detached criterion worktree (goal-driver provisions
+ *    <namespace>/goal-<GOAL-NNN>) and may legitimately reference a branch-only script (AC-927 →
+ *    codex-stage1-spawn-verify.sh, delivered on goal/GOAL-912). That is goal-driver's
+ *    `missingCarriers` report, not an over-rejection by this sweep.
+ *  - a `status: draft` AC is a PROPOSAL whose carrier has not been delivered yet — the SAME
+ *    goal-driver domain (`ActivationBlockedReading.missingCarriers`). A draft AC whose ONLY refusal
+ *    is `uncertifiable-executed-artifact` is therefore not a production false positive. ⛔ The
+ *    exemption is deliberately narrow: a DECLARED capability (real infra / write-capable command)
+ *    on a draft AC still counts, and `achieved`/`active` ACs are untouched (fixture arms enforce
+ *    both).
+ *
+ * Returns `{ fileCount, criteriaJudged, flagged }` — `criteriaJudged` is the anti-vacuity reading:
+ * an exemption must not be reached by judging nothing at all (硬规则 3b / 4).
+ */
+function scanGoalsTreeCapabilityRefusals(goalsDir) {
   const mainRoot = path.dirname(goalsDir);
   const files = fs.existsSync(goalsDir) ? fs.readdirSync(goalsDir).filter((f) => f.endsWith(".md")) : [];
-  assert.ok(files.length > 100, `真 goals 树必须在场，这条才有意义（实测 ${files.length} 个文件）`);
 
-  // A branch-mode goal's criterion runs on ITS detached criterion worktree (goal-driver provisions
-  // <namespace>/goal-<GOAL-NNN>), NOT on the main checkout — so it may legitimately reference a
-  // script that exists only on goal/<id> (AC-927 → codex-stage1-spawn-verify.sh, delivered on
-  // goal/GOAL-912). Resolve each criterion's cwd the way production does (criterionCwdFor), and never
-  // flag a branch-mode criterion for a branch-only artifact: that is goal-driver's `missingCarriers`
-  // report, not an over-rejection by this sweep.
   const fileTexts = new Map();
   for (const file of files) fileTexts.set(file, fs.readFileSync(path.join(goalsDir, file), "utf8"));
 
@@ -2338,8 +2359,10 @@ test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸�
   const byGoal = buildCriterionRoots(mainRoot, goals);
 
   const flagged = [];
+  let criteriaJudged = 0;
   for (const [file, text] of fileTexts) {
     const goalId = /^goal:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+    const status = frontmatterField(text, "status");
     const root = criterionCwdFor(mainRoot, byGoal, { goal: goalId });
     // A branch-mode criterion's worktree may not be provisioned HERE (a fresh CI checkout): then the
     // gate could not read its artifact, which is an environment fact, not an over-rejection (硬规则 3b).
@@ -2351,14 +2374,77 @@ test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸�
       const parts = [m[1]];
       for (let j = i + 1; j < lines.length && !/^\S/.test(lines[j]); j++) parts.push(lines[j]);
       const criterion = parts.join("\n").trim();
+      criteriaJudged++;
       const j2 = judgeCriterionCapability(criterion, { root });
       if (j2.capability === "read-only") continue;
       // Only the branch-only-artifact refusal is goal-driver's domain; a DECLARED capability is a
       // real finding that must still be surfaced even for a branch-mode goal.
-      const onlyUncertifiable = j2.reasons.every((r) => r.rule === "uncertifiable-executed-artifact");
+      const onlyUncertifiable = j2.reasons.length > 0 && j2.reasons.every((r) => r.rule === "uncertifiable-executed-artifact");
       if (branchMode.has(goalId) && onlyUncertifiable) continue;
-      flagged.push(`${file}: ${j2.capability} ${JSON.stringify(j2.reasons)}`);
+      // A draft AC is a proposal awaiting its carrier (goal-driver's missingCarriers domain) — but
+      // ONLY the "carrier not delivered yet" refusal is exempt; a declared capability still lands.
+      if (status === "draft" && onlyUncertifiable) continue;
+      flagged.push({ file, capability: j2.capability, reasons: j2.reasons });
     }
   }
+  return { fileCount: files.length, criteriaJudged, flagged };
+}
+
+test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝", () => {
+  // The live goals/ store of THIS workspace (packages/quay/test/ → the repo root's goals/).
+  const goalsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "goals");
+  const { fileCount, flagged } = scanGoalsTreeCapabilityRefusals(goalsDir);
+  assert.ok(fileCount > 100, `真 goals 树必须在场，这条才有意义（实测 ${fileCount} 个文件）`);
   assert.deepEqual(flagged, [], `${flagged.length} 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据`);
+});
+
+test("能力闸 AC8生产面 fixture 双臂 — achieved 的未交付载体照旧报红 / draft 提案不计入（防无差别放行）", () => {
+  // A fixture goals/ tree so the SAME fold above runs on known inputs: the production assertion
+  // "零误报" is worthless unless the scan it runs can still flag a real refusal.
+  const root = tmpDir("cap-ac8-population");
+  const goalsDir = path.join(root, "goals");
+  fs.mkdirSync(goalsDir, { recursive: true });
+  // A real artifact that declares its own capability in its bytes (the same pragma the AC1 fixture
+  // uses) — so a *draft* AC that DECLARES a capability is still countable.
+  fs.mkdirSync(path.join(root, "tools"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "tools", "writer.mjs"),
+    "// @real-infra cloudcli-write: really opens sessions on the live gateway\n",
+    "utf8",
+  );
+  const goalFile = (id, status) => `---\nid: ${id}\ntitle: fixture ${id}\nstatus: ${status}\nkind: goal\n---\n`;
+  // AC-969's shape exactly: `node --test <file that does not resolve under the criterion's cwd>`.
+  const acFile = (id, status, goal, criterion) =>
+    `---\nid: ${id}\ntitle: fixture ${id}\nstatus: ${status}\nkind: criterion\ngoal: ${goal}\ncriterion: ${criterion}\nexpect: exit 0\n---\n`;
+  fs.writeFileSync(path.join(goalsDir, "GOAL-971-fixture-achieved.md"), goalFile("GOAL-971", "active"), "utf8");
+  fs.writeFileSync(path.join(goalsDir, "GOAL-972-fixture-draft.md"), goalFile("GOAL-972", "draft"), "utf8");
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-971-achieved-absent.md"),
+    acFile("AC-971", "achieved", "GOAL-971", "node --test plugin/test/absent-achieved.test.mjs"),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-972-draft-absent.md"),
+    acFile("AC-972", "draft", "GOAL-972", "node --test plugin/test/absent-draft.test.mjs"),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-973-draft-declared.md"),
+    acFile("AC-973", "draft", "GOAL-972", "node tools/writer.mjs"),
+    "utf8",
+  );
+
+  const { fileCount, criteriaJudged, flagged } = scanGoalsTreeCapabilityRefusals(goalsDir);
+  assert.equal(fileCount, 5, "五条 fixture 记录必须都被扫描到");
+  assert.equal(criteriaJudged, 3, "三条 criterion 必须都被判定 —— 否则「不计入」可能只是没看（空转，硬规则 4）");
+  const byFile = new Map(flagged.map((f) => [f.file, f]));
+  // (a) ACHIEVED +未交付载体 ⇒ 仍被 flagged（正臂：这把闸没有变成无差别放行）。
+  assert.ok(byFile.has("AC-971-achieved-absent.md"), `achieved AC 的未交付载体必须仍被 reported:\n${JSON.stringify(flagged)}`);
+  assert.deepEqual(byFile.get("AC-971-achieved-absent.md").reasons.map((r) => r.rule), ["uncertifiable-executed-artifact"]);
+  // (b) DRAFT + 同形 criterion ⇒ 不计入 flagged（提案态：载体属于尚未交付的实现工作）。
+  assert.equal(byFile.has("AC-972-draft-absent.md"), false, `draft 提案的未交付载体不该算进分母:\n${JSON.stringify(flagged)}`);
+  // (c) 防无差别放行：draft + 一个 DECLARED capability ⇒ 仍被 flagged（豁免只覆盖「载体未交付」，不是 draft 全免）。
+  assert.ok(byFile.has("AC-973-draft-declared.md"), `draft 上的真能力声明必须仍被 reported:\n${JSON.stringify(flagged)}`);
+  assert.deepEqual(byFile.get("AC-973-draft-declared.md").reasons.map((r) => r.rule), ["declared-real-infra-artifact"]);
+  assert.equal(flagged.length, 2, `恰好两条被 flagged（achieved 未交付 + draft 声明），实测 ${JSON.stringify(flagged)}`);
 });

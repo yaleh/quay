@@ -8,7 +8,9 @@ parent: null
 children: []
 extra:
   schema: execution
-depends_on: []
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Proposal
 
@@ -93,6 +95,7 @@ Evidence 目录（`.quay/` 之外，绝对路径）：`/home/yale/work/quay-evid
 
 ## Touches
 
+- plugin/test/gate-script-base-adoption.test.mjs
 - plugin/scripts/oom-classify.ts (new)
 - plugin/test/oom-classify.test.mjs (new)
 - plugin/test/full-suite-runner-cgroup.test.mjs
@@ -113,7 +116,10 @@ Evidence 目录（`.quay/` 之外，绝对路径）：`/home/yale/work/quay-evid
 
 ## Blocker
 
-**2026-12-11T05:05:32.591Z — worker 未落地（exited-not-landed）**
+**2026-12-11T11:42:08.181Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: could not read the spec object of these calls: oom-classify.ts:270 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/gate-script-base-adoption.test.mjs changed=-]
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-oom-fixture-unit-naming-and-classifier.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-oom-fixture-unit-naming-and-classifier -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
 - run_id：wk-prod-anchor
+- session_id：ef6a4a91-c9e4-4435-abf9-2a8acfe9efb1
