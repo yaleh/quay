@@ -39,6 +39,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { isDirectEntry } from "./gate-script-base.ts";
+// 唯一一份 JSONL append 实现（semantic-dedup-scan finding `history-append-byte-identical`：本文件的
+// `appendArchCycleHistory` 与 design-evolution-readings.ts 的 `appendHistoryRecord` 除载体常量外逐字节
+// 相同）。静态字面量＝shipped-bundle 的 aliasing 规则（build-plugin-dist.mjs `coreSrcAliasPlugin`
+// 内联该说明符）；⛔ 不用计算式 specifier。
+import { appendJsonlRow, type JsonlAppendResult } from "../../packages/quay/src/core/goal-request.ts";
 // 同族例程的 trigger 解析器（`interval:<N>m` 的单一实现——⛔ 不再写第二个正则，
 // arch_discovery / cross_project_dogfood / probe 轨道都经它解析各自的 interval 声明）。
 import { parseTrigger } from "./routine-scheduler.ts";
@@ -2232,21 +2237,20 @@ export interface ArchCycleRoundOptions {
   refresh?: boolean;
 }
 
-/** Append one line to the carrier. Returns the fail-closed `{ok, error}` shape (never throws): a write
- *  failure must surface as `failed`, not as a silently verified round. */
+/** Append one line to the carrier. Returns the fail-closed `{path, ok, error}` shape (never throws): a
+ *  write failure must surface as `failed`, not as a silently verified round.
+ *
+ *  ⛔ The append itself is NOT implemented here: Core's `appendJsonlRow` is the one implementation
+ *  (semantic-dedup-scan finding `history-append-byte-identical` — this body and
+ *  `design-evolution-readings.ts`'s `appendHistoryRecord` were byte-identical except for the carrier
+ *  constant). What stays here is this carrier's own default-path derivation and test seam. */
 export function appendArchCycleHistory(
   root: string,
   record: ArchCycleHistoryRecord,
   opts: { historyPath?: string } = {},
-): { path: string; ok: boolean; error: string | null } {
+): JsonlAppendResult {
   const file = opts.historyPath ? path.resolve(opts.historyPath) : path.join(path.resolve(root), ARCH_CYCLE_HISTORY_REL);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(record) + "\n");
-    return { path: file, ok: true, error: null };
-  } catch (e) {
-    return { path: file, ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  return appendJsonlRow(file, record);
 }
 
 /** Run ONE arch-cycle round: refresh at most one behind scope, read the directory cycles the last

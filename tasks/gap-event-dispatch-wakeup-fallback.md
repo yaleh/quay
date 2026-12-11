@@ -51,6 +51,8 @@ goal_ac: AC-962
 - 类型：`npx tsc --noEmit -p tsconfig.json` exit 0（改动文件无错误）。
 - 测量读数全文：docs/analysis/event-dispatch-replay.json（coverage+gaps / wake_latency / fallback / replay_equivalence / ab_tasks_h / guardrails / production_switch）。
 - 生产可观测载体：round 记录的 `dispatch_wake` 字段（event 模式 = 对象；polling = null 三态）。
+- 载体登记（2026-12-11，修上一轮 suite 红）：新 carrier `.quay/dispatch-wake-events.jsonl` 已登记进 docs/carrier-registry.json（kind=jsonl-log，owner=plugin/scripts/driver-runtime.ts，readers 枚举 driver-runtime.ts + worker-driver.ts）；`.gitignore` 忽略 `.quay/dispatch-wake-events.jsonl` 与 `.quay/dispatch-wake-cursor.json`（游标是 `.json`，不在 registry 载体名谓词内，只由 gitignore 覆盖）。验证：`node --no-warnings --experimental-strip-types --test plugin/test/carrier-registry-completeness.test.mjs` → 7/7 pass；`node --no-warnings --experimental-strip-types plugin/scripts/gitignore-runtime-coverage-check.ts` → PASS（marked=13 manifest=13）。
+- 上一轮 suite 第二条红（plugin/test/early-gate-boundary.test.mjs AC5 `added wall time P95 Infinityms`）是 develop 基线的既有红，不是本任务引入：fan-in 的 baseline A/B 把该文件归入 "not added"，develop 基线日志 `.quay/fan-in-suite-gap-event-dispatch-wakeup-fallback~wk-prod-anchor~baseline-1796958728419-881451.log:2084` 载有同一 `AC5 … P95` 断言失败（worktree `.baseline-red-…`），而本 worktree 单独运行该文件 13/13 pass。
 
 ## DoD
 
@@ -66,6 +68,8 @@ goal_ac: AC-962
 - plugin/scripts/worker-driver.ts
 - plugin/test/worker-driver-resident-s08.test.mjs
 - docs/analysis/event-dispatch-replay.json (new)
+- docs/carrier-registry.json
+- .gitignore
 - tasks/gap-event-dispatch-wakeup-fallback.md
 
 ## Blocker
