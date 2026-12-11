@@ -1862,10 +1862,23 @@ export function readCgroupMemoryPeak(cgroupDir: string): number | null {
  * the write-only shape is backward compatible without touching a second file.
  */
 export type SuiteMemoryEvidenceWritten =
-  Omit<SuiteMemoryEvidence, "peakBytes" | "oom" | "oomKill"> & {
+  Omit<
+    SuiteMemoryEvidence,
+    "peakBytes" | "oom" | "oomKill" | "localOomKill" | "oomKillDescendants" | "localEventsSource" | "localEventsReason"
+  > & {
     peakBytes: number | "unknown";
     oom: number | "unknown";
+    /** THIS cgroup's OWN kills (the verdict input). `"unknown"` when no sample ever read it. */
     oomKill: number | "unknown";
+    /** The same reading under its explicit name (gap-suite-oom-events-local-vs-hierarchical). */
+    localOomKill: number | "unknown";
+    /** Descendant-cgroup kills — report-only, ⛔ never a verdict input. `"unknown"` when the host could
+     *  not distinguish the two readings (⛔ never 0 — 0 would read as 「measured: no descendant OOM」). */
+    oomKillDescendants: number | "unknown";
+    /** WHERE the own-kill reading came from (`local` / labelled `hierarchical-fallback`), or null when
+     *  no sample produced a reading at all. */
+    localEventsSource: "local" | "hierarchical-fallback" | null;
+    localEventsReason: string | null;
     /** 「这一维评估过没有」的独立取值（AC9）：`ok` = 至少一次采样读到了 memory.events + memory.peak；
      *  `unknown` = 一次都没读到。⛔ 不与「读到且为 0」共用输出。 */
     telemetry: "ok" | "unknown";
@@ -2227,7 +2240,16 @@ export function startSuiteMemorySampler(opts: {
   let memory: MemoryReading | null = null;
   let peakBytes: number | null = null;
   let oom = 0;
-  let oomKill = 0;
+  // ── gap-suite-oom-events-local-vs-hierarchical ───────────────────────────────────────────────────
+  // `memory.events` is a HIERARCHICAL aggregate; `memory.events.local` is THIS cgroup's own events.
+  // The verdict consumes ONLY the local kill count — a fixture's deliberate OOM nested under the
+  // suite's cgroup must stay visible (`oomKillDescendants`) without ever reading as 「the suite was
+  // OOM-killed」. Counters are monotonic, so the MAX over samples is this round's count.
+  let oomKill = 0; // = localOomKill (kept under the old name for the existing consumers)
+  let localOomKill = 0;
+  let oomKillDescendants: number | null = null;
+  let localEventsSource: "local" | "hierarchical-fallback" | null = null;
+  let localEventsReason: string | null = null;
   let lastPhase = "";
   let oomPhase: string | null = null;
   let samples = 0;
@@ -2375,10 +2397,21 @@ export function startSuiteMemorySampler(opts: {
     if (ev.value !== null) {
       eventsRead = true;
       // The phase at the moment oom_kill FIRST became positive is where the OOM happened. Only latch
-      // it on the 0→>0 transition so a later sample in another phase cannot overwrite it.
+      // it on the 0→>0 transition so a later sample in another phase cannot overwrite it. `oomKill`
+      // is the LOCAL counter (the adapter's verdict-facing value), ⛔ not the hierarchical aggregate.
       if (ev.value.oomKill > 0 && oomKill === 0) oomPhase = lastPhase;
       oom = Math.max(oom, ev.value.oom);
       oomKill = Math.max(oomKill, ev.value.oomKill);
+      // The explicit local name (same value as `oomKill`) and the descendant share (report-only) are
+      // tracked independently so the evidence can carry both fields — ⛔ never one merged number.
+      localOomKill = Math.max(localOomKill, ev.value.localOomKill);
+      if (ev.value.oomKillDescendants !== null) {
+        oomKillDescendants = Math.max(oomKillDescendants ?? 0, ev.value.oomKillDescendants);
+      }
+      if (ev.value.localEvents) {
+        localEventsSource = ev.value.localEvents.source;
+        localEventsReason = ev.value.localEvents.reason;
+      }
       if (eventsFirst === null) {
         eventsFirst = ev.value;
         oomKillAtFirst = ev.value.oomKill;
@@ -2457,6 +2490,14 @@ export function startSuiteMemorySampler(opts: {
         ...(opts.memoryMaxPolicy ? { memoryMaxPolicy: opts.memoryMaxPolicy } : {}),
         oom: eventsRead ? oom : "unknown",
         oomKill: eventsRead ? oomKill : "unknown",
+        // gap-suite-oom-events-local-vs-hierarchical — the two readings stay in TWO fields (⛔ never one
+        // merged number): the local count is what a verdict may consume, the descendant count is report-
+        // only. `"unknown"` means no sample ever produced that reading (⛔ not 0 — 3b/6).
+        localOomKill: eventsRead ? localOomKill : "unknown",
+        oomKillDescendants:
+          eventsRead && oomKillDescendants !== null ? oomKillDescendants : "unknown",
+        localEventsSource: eventsRead ? localEventsSource : null,
+        localEventsReason: eventsRead ? localEventsReason : null,
         telemetry: eventsRead && peakRead ? "ok" : "unknown",
         phase: oomPhase ?? lastPhase,
         scopeUnit: opts.scopeUnit ?? null,
@@ -4830,6 +4871,10 @@ export async function run(argv: string[]): Promise<number> {
   // ALSO consumed by the verdict (it used to be written to a side file and never read): `oomKill > 0`
   // means the suite scope really OOM-killed processes during THIS round, so the round can never be green.
   let oomKillReading: number | "unknown" = "unknown";
+  // gap-suite-oom-events-local-vs-hierarchical — the DESCENDANT share is report-only: it is never fed
+  // to the verdict (⛔ not even as a second trigger), so a fixture's deliberate OOM nested under the
+  // suite's cgroup can never make the round `oom-killed`.
+  let oomKillDescendantsReading: number | "unknown" = "unknown";
   // AC9 — 「这一维**试过**读没有」是独立取值：没被 scope 包住的一轮（非 systemd 路径，历史上就不带
   // `scope_unit`/`cpu_time_s`）**没有** telemetry 这一维（缺键 ≠ unknown）；被包住却一次都没读到才是
   // `unknown`。⛔ 两者不得压平。
@@ -4842,7 +4887,10 @@ export async function run(argv: string[]): Promise<number> {
     // the round/state records — a round with no scope carries NO telemetry key (缺键 ≠ unknown).
     telemetryAttempted = useSystemdRun;
     const ev = memorySampler.stop();
-    oomKillReading = ev.oomKill;
+    // ⛔ ONLY the local counter reaches the verdict (`ev.oomKill` IS the local counter — the adapter
+    // answers `memory.events.local`). The hierarchical aggregate is not consulted here at all.
+    oomKillReading = ev.localOomKill;
+    oomKillDescendantsReading = ev.oomKillDescendants;
     // gap-suite-memory-telemetry-…-unknown-not-zero — keep the landed evidence so the concurrency
     // dimension (computable only once the round's per-file intervals + phase windows are complete) can
     // be added to the SAME file at finalize. `null` ⇒ no file to widen.
@@ -5248,6 +5296,11 @@ export async function run(argv: string[]): Promise<number> {
         ` missing=${completeness.missing.length} source=${plannedResolution.source}` +
         ` plan_error=${JSON.stringify(plannedResolution.error)} completeness=${completenessToken}` +
         ` oomKill=${oomKillReading} telemetry=${telemetryAttempted ? (telemetryUnreadable ? "unknown" : "ok") : "absent"}` +
+        // gap-suite-oom-events-local-vs-hierarchical — the descendant share is printed NEXT TO the
+        // local count, never folded into it: the same round can report `localOomKill=0` while
+        // `oomKillDescendants>=3` (a fixture's deliberate OOM nested under this cgroup). `oomKill=` above
+        // is the LOCAL counter (the verdict input), so a fan-in that reads this line is unaffected.
+        ` localOomKill=${oomKillReading} oomKillDescendants=${oomKillDescendantsReading}` +
         // gap-suite-verdict-green-on-oom-killed-incomplete-run-lands-on-11-percent-of-files AC10 — the
         // round's own concurrency, so the fan-in can step DOWN from THIS value (⛔ not from a guessed
         // default): a recovery re-run must be at a strictly lower concurrency than the round that failed,
