@@ -68,9 +68,78 @@
 # annotation (and an optional `# @static-class <doc|operational>` class marker) that
 # select-static-checks-for-touches.ts parses (the SAME single source checker-mutation-check.sh
 # parses — never a hand-maintained list, AC3).
+# ── EARLY GATE (tasks/gap-early-gate-ratchet-import-boundary, AC-960) ─────────────────────────────
+# run_early_gate — run the MACHINE-DETERMINABLE ratchet / import-boundary checkers at the EARLIEST
+# shared gate, BEFORE the expensive stages (the suite lock queue, the .quay refresh, the whole
+# 70-checker fan-out, the scoped/root test run). A failing ratchet is a property of the SOURCE TREE,
+# so nothing that runs after it can change that verdict; paying an 8-minute suite first is pure
+# waste (real case replayed in plugin/test/early-gate-boundary.test.mjs: an AC-913 provider→gate
+# import sat in the tree 27.8 days and a ratchet red on 2026-12-10 burned two ~6-minute suites).
+#
+# THE SET IS REGISTRY-DERIVED, NOT A HAND LIST: a checker joins it by carrying `# @early-gate` in
+# the annotation block that precedes its `run_checker` line — the SAME registry block
+# select-static-checks-for-touches.ts and checker-mutation-check.sh parse. ⛔ An EMPTY selection is
+# NOT a pass: run_early_gate fails closed (exit 1) when no registry line carries the marker, so a
+# renamed/removed checker cannot silently turn this gate into a no-op (硬规则 3b: 读不懂 ⇒ 独立取值).
+#
+# THE COMPLETE GATE IS UNCHANGED (AC — 完整验收未被删除或降级): run_static_checks still runs the
+# same checker and stays the final authority; this function only moves a verdict EARLIER. The suite
+# still runs the checker's own test file, so `early red` and `final red` are the same verdict on the
+# same input (plugin/test/early-gate-boundary.test.mjs pins that equivalence both ways).
+#
+# Every early attempt is recorded through the EXISTING timing recorder (checker-cost-lib.sh's
+# `_run_checker_one`, the single three-state mapping site) under the DISTINCT name `early-<checker>`:
+# the early row and the final row of the same checker therefore never share a name (硬规则 3b —
+# "the early gate ran and passed" must not be readable as "the full gate ran and passed"), and no
+# new carrier is introduced (.quay/checker-cost.jsonl is already registered). The begin/end/verdict
+# machine lines go to stderr, where the run log already captures them.
+# ⛔ NOT parallel: the earliest gate fails FAST — the first red aborts before the next checker, and
+# each end/verdict line is emitted before the next begin.
+run_early_gate() {
+  # Same two states run_static_checks honors: a nested invocation's tree was already judged by the
+  # outer run, and a 0-match/smoke nested run must not race a sibling's transient untracked fixture.
+  if [ "${QUAY_TEST_NESTED:-}" = "1" ] && [ "${QUAY_TEST_NESTED_ROOT:-}" = "${repo_root}" ]; then
+    echo "scripts/test.sh: QUAY_TEST_NESTED=1 — skipping the early gate (nested invocation; outer suite ran it)" >&2
+    return 0
+  fi
+  if [ "${QUAY_TEST_SKIP_STATIC_CHECKS:-}" = "1" ]; then
+    echo "scripts/test.sh: QUAY_TEST_SKIP_STATIC_CHECKS=1 — skipping the early gate" >&2
+    return 0
+  fi
+  local _reg="${repo_root}/plugin/scripts/runner-static-gate.ts"
+  local -a _lines=()
+  # `want` survives intervening annotation lines and is cleared by the run_checker it belongs to.
+  mapfile -t _lines < <(awk '/^[ \t]*# @early-gate([ \t]|$)/ { want = 1; next } /^[ \t]*run_checker[ \t]+"/ { if (want) { print; want = 0 } }' "$_reg")
+  if [ "${#_lines[@]}" -eq 0 ]; then
+    echo "EARLY_GATE_FAILED: no run_checker line carries '# @early-gate' in ${_reg} — an empty early set is NOT a pass" >&2
+    return 1
+  fi
+  local _line _args _name _early _rc=0
+  for _line in "${_lines[@]}"; do
+    _args="${_line#*run_checker }"                 # '"<label>" <argv…>'
+    _name="${_args#\"}"; _name="${_name%%\"*}"
+    _early="early-${_name}"
+    _args="\"${_early}\"${_args#\"${_name}\"}"
+    echo "EARLY_GATE_BEGIN: ${_early}" >&2
+    if eval "_run_checker_one ${_args}"; then _rc=0; else _rc=$?; fi
+    if [ "$_rc" -eq 0 ]; then
+      echo "EARLY_GATE_END: ${_early} verdict=pass" >&2
+    elif [ "$_rc" -eq "${RUN_CHECKER_EXIT_NOT_EVALUATED:-3}" ]; then
+      # NOT-EVALUATED is a THIRD state: neither a pass nor a red (checker-cost-lib's convention).
+      echo "EARLY_GATE_END: ${_early} verdict=not-evaluated exit=${_rc}" >&2
+    else
+      echo "EARLY_GATE_END: ${_early} verdict=fail exit=${_rc}" >&2
+      echo "EARLY_GATE_FAILED: ${_early} exit=${_rc}" >&2
+      return "$_rc"
+    fi
+  done
+  return 0
+}
+
 # @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
 # plugin/scripts/checker-count-drift-check.ts). Adding/removing a checker means updating this line,
 # and the check is what tells you; do not restate the number in prose.
+#
 run_static_checks() {
   # QUAY_TEST_NESTED — set by mark_nested() right before the outer suite's node --test. A nested
   # invocation (a test that spawns scripts/test.sh) inherits it and skips the whole-store checks
@@ -1048,6 +1117,13 @@ run_static_checks() {
   # unreadable input is a violation of the invariant, and run_checker treats 2 as RED (never吞成 0).
   # @static-tier change
   # @static-object plugin/ packages/ experiments/ scripts/ plugin/import-graph-baseline.json plugin/scripts/import-graph-check.ts plugin/test/import-graph-check.test.mjs plugin/scripts/checker-mutation-cases/import-graph-check.sh
+  # @early-gate — this checker ALSO runs at the earliest shared gate (run_early_gate above), before
+  # the lock queue / .quay refresh / full checker fan-out / test run. It is the one predicate in this
+  # registry that is a pure read of the checked-in tree (no runtime state, no dist, no build), so its
+  # verdict cannot change later in the run — exactly the shape that must not wait for the suite.
+  # ⛔ The annotation is a SEPARATE line, never a trailing comment on the run_checker line: the
+  # scoped selector appends `--strict-subset …` to that line's RAW TEXT (buildCommand), and a
+  # trailing `#` would swallow those arguments.
   run_checker "import-graph-check" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/import-graph-check.ts" --root "${repo_root}"
   echo "== sh-census ratchet (tasks/gap-arch-sh-census-check — SPEC-architecture-consolidation §2 P2/P4 / §5 Phase 0b) =="
   # The shell layer's census: for every tracked `.sh`, whether it is a PROGRAM (an embedded
