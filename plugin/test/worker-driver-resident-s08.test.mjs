@@ -5,7 +5,6 @@
 //   重启 replay / polling 等价）。追加测试见文件末尾的「dispatch wake」段。
 
 import { test } from "node:test";
-import os from "node:os";
 import { DRIVER, WORKER_OUTCOME_REL, WORKER_ROUND_REL, __dirname, after, assert, branchHeadSubject, buildContinueWorkerPrompt, exitedNotLandedAttempts, fs, lastExitedNotLandedReason, makeRoot, markNeedsHuman, path, readOutcomeLines, readRoundLines, rmSafe, spawnResident, waitFor } from "./helpers/worker-driver-resident-harness.mjs";
 import {
   DISPATCH_WAKE_EVENTS_REL,
@@ -297,14 +296,17 @@ test("AC1 (pure, 能取假) — DispatchWakeObserver 从**真实 store 迁移**�
   assert.deepEqual(ev2.map((e) => `${e.class}:${e.task}`), ["task-status:gap-obs-b"], "非 done 迁移只发 task-status");
 
   // 三态：tasks/ 不存在 ⇒ unavailable（⛔ 与「看着但没事件」同形）。
-  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "wake-bare-"));
+  // ⚠️ 用一个 makeRoot 下的**不存在子目录**而不是 mkdtempSync：tmp-leak-pairing/test-isolation 两个
+  // 检查器要求每个 mkdtemp 结果都有可识别的配对清理，这里不需要另一个临时根。
+  const bareRoot = makeRoot("wake-bare");
+  const bare = path.join(bareRoot, "no-tasks-here");
   const obs2 = new DispatchWakeObserver(bare, { onEmit: () => {} });
   assert.equal(obs2.reading().state, "unavailable", "not-started 不是 watching");
   const reading = obs2.start();
   assert.equal(reading.state, "unavailable", "无法 watch ⇒ unavailable，⛔ 不冒充 watching");
   assert.match(String(reading.reason), /watch-start-failed|watch-error/);
   obs2.stop();
-  rmSafe(bare);
+  rmSafe(bareRoot);
   rmSafe(root);
 });
 

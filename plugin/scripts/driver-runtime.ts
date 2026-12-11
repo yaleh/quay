@@ -146,9 +146,9 @@ export const DISPATCH_WAKE_CLASSES = ["task-status", "slot-release", "dep-comple
 export type DispatchWakeClass = (typeof DISPATCH_WAKE_CLASSES)[number];
 
 /** 去抖静默窗（ms）：最后一个事件之后安静这么久才唤醒一次（burst 合并）。 */
-export const DISPATCH_WAKE_COALESCE_MS_DEFAULT = 250;
+export const WAKE_EVENT_COALESCE_MS_DEFAULT = 250;
 /** 去抖最大延迟（ms）：持续 burst 下也必须醒一次，⛔ 不无限推迟。 */
-export const DISPATCH_WAKE_MAX_DELAY_MS_DEFAULT = 2000;
+export const WAKE_EVENT_MAX_DELAY_MS_DEFAULT = 2000;
 
 export function dispatchWakeEventsFile(root: string): string {
   return path.join(root, DISPATCH_WAKE_EVENTS_REL);
@@ -345,8 +345,8 @@ export class DispatchWakeQueue {
   #lastIngestAt = 0;
 
   constructor(opts: DispatchWakeQueueOptions = {}) {
-    this.coalesceMs = Math.max(0, Math.floor(opts.coalesceMs ?? DISPATCH_WAKE_COALESCE_MS_DEFAULT));
-    this.maxDelayMs = Math.max(this.coalesceMs, Math.floor(opts.maxDelayMs ?? DISPATCH_WAKE_MAX_DELAY_MS_DEFAULT));
+    this.coalesceMs = Math.max(0, Math.floor(opts.coalesceMs ?? WAKE_EVENT_COALESCE_MS_DEFAULT));
+    this.maxDelayMs = Math.max(this.coalesceMs, Math.floor(opts.maxDelayMs ?? WAKE_EVENT_MAX_DELAY_MS_DEFAULT));
   }
 
   ingest(events: readonly DispatchWakeEvent[], nowMs: number = Date.now()): DispatchWakeIngestResult {

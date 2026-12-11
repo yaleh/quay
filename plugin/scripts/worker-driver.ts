@@ -296,7 +296,7 @@ import {
   DISPATCH_WAKE_EVENTS_REL,
   DISPATCH_WAKE_CURSOR_REL,
   DISPATCH_WAKE_CLASSES,
-  DISPATCH_WAKE_COALESCE_MS_DEFAULT,
+  WAKE_EVENT_COALESCE_MS_DEFAULT,
   appendDispatchWakeEvents,
   readDispatchWakeCursor,
   replayDispatchWakeEvents,
@@ -4725,11 +4725,11 @@ export function parseDispatchWakeMode(raw: string | undefined): "polling" | "eve
   return raw === "event" ? "event" : "polling";
 }
 
-/** 解析 `--dispatch-wake-debounce-ms <ms>`；缺省/非法 ⇒ 250（DISPATCH_WAKE_COALESCE_MS_DEFAULT）。 */
+/** 解析 `--dispatch-wake-debounce-ms <ms>`；缺省/非法 ⇒ 250（WAKE_EVENT_COALESCE_MS_DEFAULT）。 */
 export function parseDispatchWakeDebounceMs(raw: string | undefined): number {
-  if (raw == null) return DISPATCH_WAKE_COALESCE_MS_DEFAULT;
+  if (raw == null) return WAKE_EVENT_COALESCE_MS_DEFAULT;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DISPATCH_WAKE_COALESCE_MS_DEFAULT;
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : WAKE_EVENT_COALESCE_MS_DEFAULT;
 }
 
 /** 解析 --reconcile-interval <s>（秒，协调地板周期）。缺省 = drivers.yml 的 reconcile_interval_secs
@@ -6658,7 +6658,7 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   //   · 读数（每轮写进 round 记录 `dispatch_wake`）：ingested / duplicates / classes / wake_count /
   //     fallback_count / latencies_ms / observer 三态 / cursor。生产 driver argv 无 --json ⇒ round 记录是
   //     这一机制唯一的可观测载体。
-  const wakeQueue = new DispatchWakeQueue({ coalesceMs: opts.dispatchWakeDebounceMs ?? DISPATCH_WAKE_COALESCE_MS_DEFAULT });
+  const wakeQueue = new DispatchWakeQueue({ coalesceMs: opts.dispatchWakeDebounceMs ?? WAKE_EVENT_COALESCE_MS_DEFAULT });
   const wakeReadings = {
     ingested: 0,
     duplicates: 0,
