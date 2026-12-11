@@ -292,9 +292,12 @@ export { listGoalRecords, gateCriterion };
  *  surface-semantics P2：回传快照里的 origin 会在「人改了 origin 而快照是旧的」时静默覆盖新值——
  *  goal-store 的 write 本就是 patch 语义，省略 `--origin` 即保留存储值，竞态随回传一起消失）。
  *
- *  ⚠️ 【无反向翻转】（gap-goal-driver-draft-ac-invisible-yet-blocking AC4）：全仓本函数恰好 2 个
- *  调用点（:268 / :276，本驱动内），都写 `"achieved"`——没有任何路径把 achieved 翻回 active/draft。
- *  一旦翻成 achieved 即【永久锁定】。⇒ 后果：只有「达成后不再回退」的状态才配写成目标判据；
+ *  ⚠️ 【反向翻转只有一处受控例外】（gap-goal918-achieved-requires-done-carrier / AC-967）：调用点写
+ *  `"achieved"`（I2 达成 / GOAL 达成）或 `"active"`（⑧ 分诊激活 + I2 的载体清退）。**载体清退是唯一
+ *  把 achieved 写回 active 的路径**——依据是**载体证据的确定性判定**（该 AC 的 `goal_ac` 关联任务无一
+ *  done），⛔ 不是「判据暂时红」的回退（后者仍归 I5 只报红、不翻状态，见
+ *  gap-goal-achieved-but-failing-no-handler）。除此之外没有任何路径把 achieved 翻回 active/draft；
+ *  一旦翻成 achieved 且载体证据成立即【锁定】。⇒ 只有「达成后不再回退」的状态才配写成目标判据；
  *  活性/监控类判据（如「某载体末次写入距今 < N 分钟」）会回退，翻 achieved 后该记录将永久声称
  *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。 */
 export async function writeGoalStatus(
@@ -891,6 +894,37 @@ export function countTaskFiles(dataRoot: string): number | null {
 }
 
 // ── 纯推导（可单测）────────────────────────────────────────────────────────────────────────
+
+/** AC-967（GOAL-918）——一条 AC 的「载体背书」四态。实验 AC 只有在其 `goal_ac` 关联任务**已 done**
+ *  之后才配 achieved；`unlinked` 是历史记录的逃生口（全仓 27 条 achieved 记录从不写 `goal_ac`，
+ *  必须原样不动——只有「至少有一条关联任务」的 AC 才受本闸约束）。 */
+export type AcCarrierState = "backed" | "not-done" | "unlinked" | "not-evaluated";
+
+/** 一条 AC 的载体读数（`acCarrierGate` 的输出）。`tasks` = `goal_ac` 关联的每条任务 `{id,status}`；
+ *  `unlinked` / `not-evaluated` 时为 `[]`（那两种态下没有「未 done 的关联任务」可枚举）。 */
+export interface AcCarrierReading {
+  ac: string;
+  state: AcCarrierState;
+  tasks: Array<{ id: string; status: string | null }>;
+}
+
+/** AC-967（GOAL-918）的纯判定：出四态，⛔ 不折成布尔（硬规则 3b）。
+ *
+ *    · `backed`        — 至少一条关联任务 `status=done` ⇒ 可翻 achieved / 已 achieved 保持不变；
+ *    · `not-done`      — 有 link、但无一 done（`tasks` 枚举每条的 `{id,status}`）⇒ 不翻 / 已 achieved 退回；
+ *    · `unlinked`      — 零 link ⇒ 不受本闸约束（沿用既有行为，历史 achieved 记录原样不动）；
+ *    · `not-evaluated` — `taskFacts === null`（`tasks/` 读不到）⇒ 不放行，也 ⛔ 不回退：读不到输入
+ *      不是「没有载体」的证据，与 `unlinked` 绝不共用取值。
+ *
+ *  链接口径只沿用 `TaskFact.goalAc`（`readTaskFacts` 的单一 tasks/ 读取路径），⛔ 不新开第二条。 */
+export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string): AcCarrierReading {
+  if (taskFacts === null) return { ac: acId, state: "not-evaluated", tasks: [] };
+  const linked = taskFacts.filter((t) => t.goalAc === acId);
+  if (linked.length === 0) return { ac: acId, state: "unlinked", tasks: [] };
+  const tasks = linked.map((t) => ({ id: t.id, status: t.status }));
+  if (linked.some((t) => t.status === "done")) return { ac: acId, state: "backed", tasks };
+  return { ac: acId, state: "not-done", tasks };
+}
 
 /** 一条 GOAL 的【在域】AC 集合（status ∈ {active, achieved, needs-human}）。draft/superseded/retired
  *  不在域。goalAchievedFromRecords 与充分性判定共用此口径（⛔ 口径分叉会重演 draft 三头不占）。 */
@@ -4630,6 +4664,11 @@ export interface GoalRoundReadings {
    *  ⛔ 空数组 = 本轮无补建（「查过且零条」），不是「没跑这条」——本 pass 无条件执行（硬规则 3b）。 */
   goalBranchBackfills: GoalBranchBackfillReading[];
   criteria: Array<{ id: string; goal: string; status: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string }>;
+  /** AC-967（GOAL-918）——本轮每条【判据 pass】的 AC 的载体背书态（`acCarrierGate` 的四态）。
+   *  `not-done` 带 `tasks`（`{id,status}` 列表），使「被闸挡住」/「零关联任务」/「tasks 读不到」三者在
+   *  `.quay/goal-round.jsonl` 上互相可区分（⛔ 布尔折叠，硬规则 3b）。空数组 = 本轮没有 pass 的 AC
+   *  （「查过且零条」），不是「没跑这条」——pass 1 无条件执行。 */
+  acCarriers: Array<{ id: string; goal: string; state: AcCarrierState; tasks: Array<{ id: string; status: string | null }> }>;
   /** SPEC-goal-branch §4.7 (裁定⑭⑮) — branch-mode goals whose ACs are split by phase.
    *  `excluded`: this round's post-merge ACs NOT evaluated before the merge (their `criteria` entry is
    *  `not-evaluated` / `pre-merge-phase`, and they are absent from `gaps`). `maybePostMerge`: a
@@ -5026,6 +5065,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const preMergePhaseAcIds = preMergePhaseExcludedAcIds(records, (gid) => branchModeGoalIds.has(gid));
   const phaseSplit: GoalRoundReadings["phaseSplit"] = { excluded: [...preMergePhaseAcIds], maybePostMerge: [] };
   const criteria: GoalRoundReadings["criteria"] = [];
+  const acCarriers: GoalRoundReadings["acCarriers"] = [];
   const flips: GoalRoundReadings["flips"] = [];
   const closeBlocks: GoalRoundReadings["closeBlocks"] = [];
   const sufficiencyFacts: Array<Fact<Record<string, unknown>>> = [];
@@ -5094,17 +5134,42 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       if (branchModeGoalIds.has(gid) && ac.phase !== "post-merge" && verdict === "not-evaluated" && cause === "declared") {
         phaseSplit.maybePostMerge.push(id);
       }
+      // AC-967（GOAL-918）的载体闸：`taskFacts` 在本轮开头就已读出（立案台账核对需要它），故这里复用
+      // 同一份快照，⛔ 不新开第二条 tasks/ 读取路径。`taskFacts === null`（tasks/ 读不到）是独立的
+      // `not-evaluated` 取值，⛔ 不与「没有关联任务」（unlinked）同形（硬规则 3b）。
+      const carrier = acCarrierGate(taskFacts, id);
       // I2（AC 层）：判据 pass 且 AC 为 active ⇒ 机械 flip active→achieved（裁定 5 的确定性推导，不算自动晋升）。
       // ⛔ 裁定 3：draft→active（激活）是人/manager 手动——本驱动不得把 draft（或 superseded/retired）AC 翻成 achieved。
+      // AC-967：只有 `backed`（有 done 载体）/ `unlinked`（历史无链接记录，不受本闸约束）才放行；
+      // `not-done` / `not-evaluated` 不翻——AF 自由率由下面的 `acCarriers` 读数逐条点名，使「被闸挡住」
+      // 与「判据没跑」在生产载体上互相可区分。
       if (verdict === "pass" && ac.status === "active") {
-        const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs }));
-        flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
-        if (w.ok) ac.status = "achieved";
+        if (carrier.state === "backed" || carrier.state === "unlinked") {
+          const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs }));
+          flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
+          if (w.ok) ac.status = "achieved";
+        }
+      } else if (ac.status === "achieved" && carrier.state === "not-done") {
+        // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但没有 done 载体 = 该 AC 从未
+        // 由实验落地背书。⛔ 不是「判据暂时红」的回退——判据在此不参与，载体证据才是确定性判定。
+        // `activating` 写回 active 会过 goal-store 的 P6 评估闸（判据必须可评估）；写被拒时把失败
+        // 如实记进 flips，下一轮照旧重判（不丢信息）。
+        const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
+        const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
+          actor: "goal-driver",
+          reason: `AC-967: achieved without a done goal_ac carrier (${linked})`,
+          recordTimeoutMs: ac.timeoutMs,
+        }));
+        flips.push({ id, to: "active", ok: w.ok, reason: w.reason });
+        if (w.ok) ac.status = "active";
       }
+      // 载体读数：每条【判据 pass】的 AC 一条，四态互不同形（not-done 带任务列表）。
+      if (verdict === "pass") acCarriers.push({ id, goal: gid, state: carrier.state, tasks: carrier.tasks });
       // achieved-but-failing（status=achieved 而 criterion 现 fail）由 goal-store
       // `check --achieved-failing` 的 achievedButFailing 桶报出（见下方 ③④ achievedFailing 读数，
       // 随本轮 Fact 落地），本驱动不翻回——⛔ 反向翻转（achieved→active）会与裁定 3（激活归人）
-      // 打架，且判据可能只是暂时红。
+      // 打架，且判据可能只是暂时红。唯一例外是上面 AC-967 的载体清退（依据是 done 载体缺失这条
+      // 确定性证据，⛔ 不是判据红）。
     }
     // 停机闸（第二处，见上）：判据之后、两条判官之前。判官是**外部 LLM spawn**（生产实测 150s / 轮），
     // 停机之后 ⛔ 一条都不再发起——否则「一轮被截断」还会顺带把预算花在一件没人等它的重活上。
@@ -5632,6 +5697,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     criterionWorktrees,
     goalBranchBackfills,
     criteria,
+    acCarriers,
     phaseSplit,
     flips,
     closeBlocks,
