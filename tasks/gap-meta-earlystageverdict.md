@@ -34,13 +34,3 @@ plugin/test/early-gate-boundary.test.mjs 的 AC5 用 `row?.ms ?? Number.POSITIVE
 ## Touches
 - `plugin/test/early-gate-boundary.test.mjs`
 - `tasks/gap-meta-earlystageverdict.md`
-
-## Blocker
-
-**2026-12-11T04:51:24.291Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-meta-earlystageverdict.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-meta-earlystageverdict -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
-fan-in-ff-merge: measure ff_only_locked=false
-- run_id：wk-prod-anchor
-- session_id：2d831360-3fcb-4566-a40d-5048ac9586ec
