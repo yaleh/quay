@@ -337,3 +337,49 @@ export function lastSuiteStartOffset(text: string): number {
   while ((m = re.exec(text)) !== null) last = m.index;
   return last;
 }
+
+// ── 命中行 + 紧邻注释块（第五轮同族抽库）────────────────────────────────────────────────────────
+//
+// PROVENANCE: finding `declaration-block-lines-dup` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1796952100026`, kind `byte-identical-body`, verdict `real-duplication`)
+// reported the walk in TWO carriers with no shared edge —
+//   concurrency-literal-check.ts        `export function declarationBlockLines` (marker: concurrency-default-fallback)
+//   kernel-sibling-resolution-check.ts  `function declarationBlockLines`, PRIVATE  (marker: kernel-sibling-dev-tree-only)
+// — differing only in brace layout and comments; the `// *` `#` continuation predicate and the
+// "skip blanks, stop at the first CODE line" rule were identical.
+//
+// A 硬规则 5b sweep of the same carrier (`plugin/scripts/*.ts`, predicate
+// `const block: string[] = [srcLines[<idx>]`) found the SAME walk inlined a THIRD time, inside
+// suite-slot-ssot-check.ts#carriesExceptionMarker (marker: suite-slot-ssot-exception) — the routine
+// named two of the three. All three now reach this one function.
+//
+// ⛔ WHAT IS DELIBERATELY *NOT* UNIFIED (same discipline as the strippers above; each was read and
+// rejected as a family member, not overlooked): the MARKER PREDICATES stay per-carrier —
+// `carriesFallbackMarker` / `isDefinitionPoint` (concurrency-literal-check.ts) and
+// `carriesExceptionMarker` (suite-slot-ssot-check.ts). They agree on "walk up to the block" but
+// differ in the token they search for AND in what they do with other lines (isDefinitionPoint also
+// tests the block for a `process.env.QUAY_MAX_*` READ), so folding them would fuse three checks with
+// three different exemptions into one — the 硬规则 3b shape where a checker that reads the wrong
+// token returns the "pass" shape.
+//
+// ⛔ `srcLines[hitLineIdx] ?? ""` (the suite-slot/kernel spelling), NOT the bare index (the
+// concurrency spelling): they are identical for every in-range hit, and the bare index would hand
+// `undefined` to a `.includes`/`.test` call on an out-of-range one. Keeping the defensive form is
+// the only choice that does not ADD a crash to two of the three carriers. The walk-up applies the
+// same `?? ""` so the function is TOTAL over any index — no caller produces an out-of-range one, but
+// a helper that throws on one is a latent crash, not a measurement.
+
+/** 取命中行及其紧邻的注释块（命中行 + 向上连续注释行；跳过空行，遇第一条代码行终止）。
+ *
+ *  用于「豁免标记是否贴在【这一处】声明上」的判定：标记若贴在几行之外的**另一处**声明上，
+ *  不得授权本命中。`srcLines` 是 `src.split("\n")`，`hitLineIdx` 是 0-based 行下标。 */
+export function declarationBlockLines(srcLines: string[], hitLineIdx: number): string[] {
+  const block: string[] = [srcLines[hitLineIdx] ?? ""];
+  for (let i = hitLineIdx - 1; i >= 0; i--) {
+    const t = (srcLines[i] ?? "").trim();
+    if (t === "") continue; // blank — keep looking up (a blank separates block comments)
+    if (/^(\/\/|\*|#)/.test(t)) { block.push(srcLines[i]); continue; }
+    break; // a code line — the attached comment block ended
+  }
+  return block;
+}
