@@ -67,6 +67,9 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
+// 单一解析器（硬规则 5b）：⛔ 不在这里手写 token 循环 —— 家族级棘轮
+// （plugin/test/gate-script-base-adoption.test.mjs）会红。
+import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { quantile, percentileOrNull, NOT_EVALUATED, type MaybeNum } from "./dist-stats.ts";
 
 export { NOT_EVALUATED, type MaybeNum };
@@ -1098,20 +1101,54 @@ export function runBench(opts: BenchOpts): BenchResult {
 
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────
 function parseArgs(argv: string[]): { mode: "run" | "select" | "check" | "help"; root?: string; warmup?: number; measure?: number; sites?: string[]; out?: string; json?: boolean } | { error: string } {
-  const out: any = { mode: "run" };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--help" || a === "-h") out.mode = "help";
-    else if (a === "--run") out.mode = "run";
-    else if (a === "--select") out.mode = "select";
-    else if (a === "--check") out.mode = "check";
-    else if (a === "--json") out.json = true;
-    else if (a === "--root") { out.root = argv[++i]; if (!out.root) return { error: "--root needs a value" }; }
-    else if (a === "--warmup") { const v = Number(argv[++i]); if (!Number.isFinite(v)) return { error: "--warmup needs a number" }; out.warmup = v; }
-    else if (a === "--measure") { const v = Number(argv[++i]); if (!Number.isFinite(v)) return { error: "--measure needs a number" }; out.measure = v; }
-    else if (a === "--sites") { const v = argv[++i]; if (!v) return { error: "--sites needs a comma-separated list" }; out.sites = v.split(",").map((s) => s.trim()).filter(Boolean); }
-    else if (a === "--out") { out.out = argv[++i]; if (!out.out) return { error: "--out needs a path" }; }
-    else return { error: `unknown argument: ${a}` };
+  const parsed = baseParseArgs(["node", "shell-exec-bench.ts", ...argv], {
+    minArgs: 0,
+    usage: "[--run|--select|--check] [--json] [--root <dir>] [--warmup <n>] [--measure <n>] [--sites id,id] [--out <path>]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      run: { type: "boolean" },
+      select: { type: "boolean" },
+      check: { type: "boolean" },
+      json: { type: "boolean" },
+      root: { type: "string" },
+      warmup: { type: "string" },
+      measure: { type: "string" },
+      sites: { type: "string" },
+      out: { type: "string" },
+    },
+  });
+  if (parsed.help) return { mode: "help" };
+  if (parsed.error) return { error: parsed.error };
+  if (parsed.args.length > 0) return { error: `unexpected positional argument: ${parsed.args[0]}` };
+  const modes = (["run", "select", "check"] as const).filter((m) => parsed.flags[m] === true);
+  if (modes.length > 1) return { error: `only one of --run / --select / --check may be given (saw ${modes.map((m) => `--${m}`).join(", ")})` };
+  const out: { mode: "run" | "select" | "check" | "help"; root?: string; warmup?: number; measure?: number; sites?: string[]; out?: string; json?: boolean } = { mode: modes[0] ?? "run" };
+  if (parsed.flags.json === true) out.json = true;
+  const str = (name: string): string | undefined => {
+    const v = parsed.flags[name];
+    return typeof v === "string" && v.length > 0 ? v : undefined;
+  };
+  out.root = str("root");
+  out.out = str("out");
+  for (const name of ["warmup", "measure"] as const) {
+    const raw = parsed.flags[name];
+    if (raw === undefined) continue;
+    const v = typeof raw === "string" && raw.length > 0 ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(v)) return { error: `--${name} needs a number` };
+    out[name] = v;
+  }
+  const sites = str("sites");
+  if (sites !== undefined) {
+    const list = sites.split(",").map((s) => s.trim()).filter(Boolean);
+    if (list.length === 0) return { error: "--sites needs a comma-separated list" };
+    out.sites = list;
+  }
+  // A value flag whose token was present but empty (`--root ""`) must not read as "not supplied"
+  // (硬规则 3b): the user DID pass the flag, it just carried no usable value.
+  for (const name of ["root", "out"]) {
+    if (parsed.flags[name] !== undefined && str(name) === undefined) return { error: `--${name} needs a value` };
   }
   return out;
 }
