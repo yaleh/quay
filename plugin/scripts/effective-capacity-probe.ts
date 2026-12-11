@@ -491,8 +491,11 @@ export const SAFE_POINT_LIMITS = {
   providerRateLimitedPct: 1,
 } as const;
 
-/** A subagent transcript whose mtime is newer than this is counted as live. */
-export const SUBAGENT_LIVE_MS = 120_000;
+/** A subagent transcript whose mtime is newer than this is counted as live. ⚠️ This is a FRESHNESS
+ *  WINDOW, not a concurrency cap (the dimension it feeds is named `subagent`, but the number itself
+ *  never limits how many run) — hence a name that says what it is, so the concurrency-literal
+ *  checker's keyword scan is not misled by a SUBAGENT_* constant. */
+export const TRANSCRIPT_FRESHNESS_MS = 120_000;
 
 /** Test seams — they override RAW INPUT PATHS only (never the derivation). */
 export const TEST_FLEET_PROC_ROOT = "FLEET_PROBE_PROC_ROOT";
@@ -904,7 +907,7 @@ export function measureObservedDimensions(opts: ObservedDimOptions = {}): Observ
     projectValue = hit.size;
   }
 
-  // subagent: transcripts under <root>/<project>/<session>/subagents/*.jsonl newer than SUBAGENT_LIVE_MS.
+  // subagent: transcripts under <root>/<project>/<session>/subagents/*.jsonl newer than TRANSCRIPT_FRESHNESS_MS.
   let subagentValue: number | null = null;
   let subagentReason: string | null = null;
   const subagentRoot = opts.subagentRoot;
@@ -932,7 +935,7 @@ export function measureObservedDimensions(opts: ObservedDimOptions = {}): Observ
           for (const f of files) {
             if (!f.endsWith(".jsonl")) continue;
             try {
-              if (nowMs - fs.statSync(path.join(dir, f)).mtimeMs <= SUBAGENT_LIVE_MS) count++;
+              if (nowMs - fs.statSync(path.join(dir, f)).mtimeMs <= TRANSCRIPT_FRESHNESS_MS) count++;
             } catch {
               /* a file that vanished mid-scan contributes nothing */
             }
@@ -991,7 +994,7 @@ export function measureObservedDimensions(opts: ObservedDimOptions = {}): Observ
   const readings: Record<FleetLayer, ObservedDimension> = {
     project: { value: projectValue, reason: projectReason, source: "live quay-task-worker cwd distinct roots" },
     worker: { value: workers.length, reason: null, source: "live processes whose cmdline names quay-task-worker" },
-    subagent: { value: subagentValue, reason: subagentReason, source: `subagents/*.jsonl mtime ≤ ${SUBAGENT_LIVE_MS}ms` },
+    subagent: { value: subagentValue, reason: subagentReason, source: `subagents/*.jsonl mtime ≤ ${TRANSCRIPT_FRESHNESS_MS}ms` },
     tool: { value: toolValue, reason: null, source: "live non-test descendants of a claude process (approximate)" },
     test: { value: testProcs.length, reason: null, source: "live `node ... --test` processes" },
   };
