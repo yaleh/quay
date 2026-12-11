@@ -93,6 +93,7 @@ Evidence 目录（`.quay/` 之外，绝对路径）：`/home/yale/work/quay-evid
 
 ## Touches
 
+- plugin/test/gate-script-base-adoption.test.mjs
 - plugin/scripts/oom-classify.ts (new)
 - plugin/test/oom-classify.test.mjs (new)
 - plugin/test/full-suite-runner-cgroup.test.mjs
