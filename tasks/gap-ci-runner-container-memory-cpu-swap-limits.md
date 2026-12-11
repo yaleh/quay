@@ -9,7 +9,9 @@ parent: null
 children: []
 extra:
   schema: execution
-depends_on: []
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Proposal
 

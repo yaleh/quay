@@ -56,11 +56,21 @@
 #                           (gap-resource-gate-reads-lagging-loadavg-not-instantaneous-rd)
 #   band      cpu_ok      = some avg10 < 60
 #   band      load_ok     = load < nproc × LOAD_OVER_FACTOR（默认 2）——过载窗口 WAIT
-#   invariant nproc 在判定前后一致
-#   invariant psi_still_waits = PSI 高位仍 WAIT（load 判据不削弱 PSI 主判据）
+#   measure   own_psi     = <own cgroup>/cpu.pressure 的 some avg10（DIRECT——本 cgroup 自己是否
+#                           在等 CPU；host 的 /proc/pressure/cpu 是**整机聚合**，共享宿主上会被
+#                           别的 cgroup 抬高。gap-resource-gate-host-psi-starves-idle-workspace）
+#   measure   own_throttle = <own cgroup>/cpu.stat 的 nr_throttled 在 100ms 窗口内的**增量**
+#                           （cumulative>0 会永久否决，见 read_own_throttle 注释）
+#   band      own_idle_ok = own_psi < OWN_PSI_LIMIT（默认 1）∧ runq < nproc ∧ 未 throttle
+#   invariant own_idle_not_sufficient_shape = own_idle 的 reason 与「资源充足」不同形，且
+#                           host cpu_wait 保持原义（它是 host band）；两侧读数都打印
+#   invariant own_unreadable_never_idle = cgroup v1 / 缺 cpu.pressure / runq unreadable ⇒ 不声称空闲
+#   invariant mem_load_not_overridden = own_idle 分支只在 mem_wait=0 ∧ load_wait=0 时成立
+#   invariant psi_still_waits = 宿主 PSI 高位且本 cgroup 不可判为空闲 ⇒ 仍 WAIT
 #   invoke    `plugin/scripts/resource-gate.sh --for full-suite`
 #   control   人为把 cpu some avg10 压高（起 N 个 busy loop）⇒ gate 必须返回 WAIT
 #   control   注入 load ≥ nproc×2（RESOURCE_GATE_TEST_LOAD_OVERRIDE）⇒ gate 必须返回 WAIT
+#   control   host some avg10 ≥ limit + own cpu.pressure 0.00 + runq < nproc ⇒ GO（own-cgroup-idle）
 #
 # AC4 — the node-process count enumerates via CMDLINE (host-independent — the `node-MainThread` comm
 # literal is host/Node-version-dependent: boheidc Node v24.19.0 comm=`MainThread` ⇒ 恒 0). NOT
@@ -82,6 +92,11 @@
 #   RESOURCE_GATE_TEST_PROCS_RUNNING / RESOURCE_GATE_TEST_PROCS_BLOCKED — override the /proc/stat
 #                                     run-queue components (integers; telemetry-only readings — they
 #                                     change no verdict, so these seams only pin the printed/JSON values)
+#   RESOURCE_GATE_TEST_CGROUP_DIR   — override the own-cgroup directory whose cpu.pressure / cpu.max /
+#                                     cpu.stat are read (the AC1/AC2 controlled-run seam; the real
+#                                     derivation is /sys/fs/cgroup + /proc/self/cgroup `0::<path>`)
+#   RESOURCE_GATE_OWN_PSI_LIMIT     — own-idle band (default 1); RESOURCE_GATE_OWN_IDLE=0 is the
+#                                     kill-switch that restores the host-only verdict (printed, never silent)
 #
 # CROSS-LAYER TOTAL BUDGET (gap-test-concurrency-cap-does-not-scope-nested-spawns AC1, the A face):
 # the gate REPORTS the same shared total-process-budget authority
@@ -205,6 +220,39 @@ read_swap_kb() {
 # claude sessions, the quantities that tracked the red rounds (load 6.4/6.04/11.76 while PSI 8-10).
 read_loadavg() {
   awk '{print $1}' /proc/loadavg
+}
+
+# ── own-cgroup readers (gap-resource-gate-host-psi-starves-idle-workspace) ─────────────────────────
+# The host `/proc/pressure/cpu` is an AGGREGATE over every cgroup on the machine. On a shared host a
+# neighbouring tenant can pin it above CPU_LIMIT while THIS workspace's cgroup never stalls
+# (measured 2026-12-11 14:15-14:26: host some avg10 79-84 vs own cpu.pressure 0.00, cpu.max=max,
+# nr_throttled=0, CPU 83-91% idle, runq 12-15 of 128) — the old gate read only the aggregate and
+# refused a completely idle workspace for >10 min (硬规则 4b: proxy vs direct quantity; 硬规则 3b:
+# one reading could not tell "the machine is busy with someone else" from "I will run slowly").
+# cgroup v2 line in /proc/self/cgroup is `0::<path>`; the unified mount root is /sys/fs/cgroup.
+# ⛔ No host literal and no fabricated 0: cgroup v1 / missing cpu.pressure / unreadable runq all
+# come back as `unreadable` and can NEVER claim idle — the verdict then degrades to the pre-existing
+# host-only behaviour (fail-closed).
+own_cgroup_path() {
+  awk -F: '$1=="0" && $2=="" {print $3; exit}' /proc/self/cgroup 2>/dev/null
+}
+read_own_cpu_psi() {
+  local v="$(awk 'NR==1{for(i=1;i<=NF;i++){if($i ~ /^avg10=/){sub(/^avg10=/,"",$i); print $i; exit}}}' "$1/cpu.pressure" 2>/dev/null)"
+  echo "${v:-unreadable}"
+}
+# Own-cgroup CPU throttling is a DELTA over a 100 ms window, NOT the cumulative nr_throttled: a
+# cgroup throttled once at boot keeps nr_throttled>0 forever, and a cumulative veto would disable
+# own-idle for that cgroup permanently. `not-limited` (cpu.max=max) is the structural proof that
+# this cgroup cannot be throttled at all, so no sampling is spent on the common case.
+read_own_throttle() {
+  local d="$1" q a b
+  q="$(awk 'NR==1{print $1}' "$d/cpu.max" 2>/dev/null)"
+  [ "$q" = "max" ] && { echo "not-limited"; return; }
+  a="$(awk '$1=="nr_throttled"{print $2; f=1} END{if(!f)print "unreadable"}' "$d/cpu.stat" 2>/dev/null)"
+  sleep 0.1
+  b="$(awk '$1=="nr_throttled"{print $2; f=1} END{if(!f)print "unreadable"}' "$d/cpu.stat" 2>/dev/null)"
+  case "${a}${b}" in ""|*[!0-9]*) echo "unreadable"; return ;; esac
+  [ "$b" -gt "$a" ] && echo "throttling" || echo "ok"
 }
 
 # Instantaneous run-queue components from /proc/stat — `procs_running` (R: running + runnable) and
@@ -385,6 +433,15 @@ node_procs="${RESOURCE_GATE_TEST_NODE_PROCS:-$(read_node_procs)}"
 # QUAY_TEST_SYSTEMD_RUN_LIMITS seam can set CPUQuota=200%); RESOURCE_GATE_TEST_NPROC remains the
 # deterministic test seam.
 nproc_before="${RESOURCE_GATE_TEST_NPROC:-$(nproc --all 2>/dev/null || nproc 2>/dev/null || echo 1)}"
+# ── own-cgroup readings (the DIRECT quantity behind the own-cgroup-idle verdict) ───────────────────
+# OWN_PSI_LIMIT: own `some avg10` below this band ⇒ this cgroup was stalled for <1% of the last 10 s,
+# i.e. it is not waiting on CPU. It is a band constant with an env override (like CPU_LIMIT), NOT a
+# host-derived literal. OWN_IDLE_ENABLE=0 is the kill-switch: it restores the host-only verdict
+# without editing the script (and is printed, so a disabled mechanism is never silent).
+own_psi_limit="${RESOURCE_GATE_OWN_PSI_LIMIT:-1}"
+own_idle_enable="${RESOURCE_GATE_OWN_IDLE:-1}"
+own_cgroup_dir="${RESOURCE_GATE_TEST_CGROUP_DIR:-/sys/fs/cgroup$(own_cgroup_path)}"
+own_psi="$(read_own_cpu_psi "${own_cgroup_dir}")"
 if [ -n "${RESOURCE_GATE_TEST_ORPHANS:-}" ]; then
   orphan_list="${RESOURCE_GATE_TEST_ORPHANS}"
 else
@@ -480,6 +537,21 @@ if [ "${PRIORITY}" = "1" ] && [ "${caller_scope}" = "main" ] && [ "${MODE}" = "f
   priority_override=1
 fi
 
+# ── own-cgroup-idle (har规则 4b: the aggregate is a proxy, this cgroup's PSI is the direct mean) ────
+# Fires ONLY when the host aggregate is above the limit (cpu_wait=1) and mem/load are fine (their
+# verdicts keep their existing meaning — this branch never overrides mem_wait or load_wait) AND this
+# cgroup's own PSI is in the idle band AND the instantaneous run-queue is below the host CPU count
+# AND the cgroup is not being throttled right now. ⛔ `unreadable`/`not-evaluated` never count as idle
+# (硬规则 3b). own_throttle is sampled only on the candidate path — the common case pays nothing.
+own_idle=0
+own_throttle="not-evaluated"
+if [ "${own_idle_enable}" = "1" ] && [ "${cpu_wait}" = "1" ] && [ "${mem_wait}" = "0" ] && [ "${load_wait}" = "0" ] && \
+   awk -v v="${own_psi}" -v l="${own_psi_limit}" 'BEGIN{exit !(v ~ /^[0-9]+(\.[0-9]+)?$/ && v < l)}' && \
+   awk -v v="${runq}" -v n="${nproc_before}" 'BEGIN{exit !(v ~ /^[0-9]+$/ && v < n)}'; then
+  own_throttle="$(read_own_throttle "${own_cgroup_dir}")"
+  case "${own_throttle}" in throttling|unreadable|not-evaluated) : ;; *) own_idle=1 ;; esac
+fi
+
 # ── verdict determination (shared by text + JSON output) ──────────────────────────────────────────
 # VERDICT/REASON are computed ONCE; the text branch prints REASON, the JSON branch carries both as
 # structured fields. Format strings are byte-identical to the pre-refactor text output.
@@ -492,6 +564,12 @@ if [ "$priority_override" = "1" ]; then
   VERDICT="GO"
   printf -v REASON '=> GO: 主仓 full-suite 优先——阻塞负载来自 worktree scoped（可延后，%s node --test），主仓套件是等在等的信号；CPU 未超 ceiling %s（AC2）' \
     "$worktree_node_tests" "$WORKTREE_PRIORITY_CEILING"
+elif [ "$own_idle" = "1" ]; then
+  VERDICT="GO"
+  # NOT the same shape as "资源充足": the host aggregate is ABOVE the limit and still the verdict is
+  # GO, because the stall is someone else's. The reason names both readings in one line.
+  printf -v REASON '=> GO: own-cgroup-idle（本 cgroup 空闲，非「资源充足」）— 宿主 some avg10=%s >= %s 来自其他 cgroup；本 cgroup cpu.pressure some avg10=%s < %s、runq=%s < nproc=%s、own_throttled=%s ⇒ 本 workspace 不会跑慢' \
+    "$cpu_stall" "$CPU_LIMIT" "$own_psi" "$own_psi_limit" "$runq" "$nproc_before" "$own_throttle"
 elif [ "$cpu_wait" = 1 ] && [ "$mem_wait" = 1 ]; then
   VERDICT="WAIT"
   if [ "$cpu_stall" = "UNMEASURABLE" ]; then
@@ -549,6 +627,8 @@ if [ "$JSON" = "1" ]; then
   RG_WORKTREE_NODE_TESTS="$worktree_node_tests" RG_CALLER_SCOPE="$caller_scope" \
   RG_ORPHANS="${orphan_list:-}" RG_PRIORITY_OVERRIDE="${priority_override:-0}" \
   RG_CPU_WAIT="${cpu_wait:-0}" RG_MEM_WAIT="${mem_wait:-0}" RG_LOAD_WAIT="${load_wait:-0}" \
+  RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" \
+  RG_OWN_THROTTLE="$own_throttle" RG_OWN_IDLE="$own_idle" RG_OWN_IDLE_ENABLE="$own_idle_enable" \
   RG_VERDICT="$VERDICT" RG_REASON="$REASON" python3 - <<'PYEOF'
 import json, os
 def num(v):
@@ -594,6 +674,17 @@ print(json.dumps({
     "cpu_wait": num_int(os.environ.get("RG_CPU_WAIT")),
     "mem_wait": num_int(os.environ.get("RG_MEM_WAIT")),
     "load_wait": num_int(os.environ.get("RG_LOAD_WAIT")),
+    # gap-resource-gate-host-psi-starves-idle-workspace — the DIRECT own-cgroup reading beside the
+    # host aggregate. own_cpu_stall_avg10 is null when unreadable (never 0). own_idle=1 is the
+    # independent reason: host aggregate above the limit but this cgroup is not stalling, so
+    # cpu_wait stays 1 (it is the HOST band) while verdict=GO. A reader that only looks at
+    # cpu_wait would misread this row — hence own_idle/own_throttled exist as separate fields.
+    "own_cgroup": os.environ.get("RG_OWN_CGROUP_DIR"),
+    "own_cpu_stall_avg10": num(os.environ.get("RG_OWN_PSI")),
+    "own_psi_limit": num(os.environ.get("RG_OWN_PSI_LIMIT")),
+    "own_throttled": os.environ.get("RG_OWN_THROTTLE"),
+    "own_idle": num_int(os.environ.get("RG_OWN_IDLE")),
+    "own_idle_enabled": num_int(os.environ.get("RG_OWN_IDLE_ENABLE")),
     "verdict": os.environ.get("RG_VERDICT"),
     "reason": os.environ.get("RG_REASON"),
 }, ensure_ascii=False))
@@ -627,6 +718,17 @@ else
 fi
 printf 'nproc=%s  node_procs=%s  %s  [nproc-invariant %s]\n' \
   "$nproc_before" "$node_procs" "$swap_label" "$nproc_invariant"
+# own-cgroup lines (gap-resource-gate-host-psi-starves-idle-workspace) — printed beside the host
+# aggregate above so the two readings a verdict is built from are BOTH visible. `own_throttled`
+# says `not-evaluated` when the candidate path did not run (honest: not the same as "ok").
+if [ "$own_psi" = "unreadable" ]; then
+  printf 'own_cpu_psi(some avg10)=%s  [own-idle band < %s]  not-idle\n' "$own_psi" "$own_psi_limit"
+else
+  printf 'own_cpu_psi(some avg10)=%.2f  [own-idle band < %s] %s\n' \
+    "$own_psi" "$own_psi_limit" "$([ "$own_idle" = 1 ] && echo own-idle || echo not-idle)"
+fi
+printf 'own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s  [direct: this cgroup only — the host aggregate is shared]\n' \
+  "$own_cgroup_dir" "$own_throttle" "$own_idle_enable"
 # gap-resource-gate-reads-lagging-loadavg-not-instantaneous-rd — the INSTANTANEOUS run-queue
 # components, printed beside the lagging loadavg line above. INFORMATIONAL, and the line says so:
 # unlike the cpu_stall/mem_avail/loadavg lines it carries NO WAIT/ok marker, and nothing below reads
@@ -677,9 +779,11 @@ fi  # end else (text mode); --json branch emitted above
 
 # ── exit code: report mode always 0; gate mode 0=GO / 1=WAIT ───────────────────────────────────────
 if [ "$MODE" = "full-suite" ]; then
-  if [ "$priority_override" = "1" ]; then
+  if [ "$priority_override" = "1" ] || [ "$own_idle" = "1" ]; then
     # AC2 — the main-repo full suite proceeds despite CPU-WAIT / load-WAIT (worktree-sourced load is
     # deferrable); memory is still a hard blocker (OOM cliff).
+    # own-cgroup-idle — the host CPU-WAIT is someone else's cgroup; mem/load were already required
+    # to be 0 when own_idle was decided above, so the same memory-only rule applies.
     [ "$mem_wait" = 0 ]
   else
     [ "$cpu_wait" = 0 ] && [ "$mem_wait" = 0 ] && [ "$load_wait" = 0 ]

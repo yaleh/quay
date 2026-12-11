@@ -2,7 +2,7 @@
 id: gap-resource-gate-host-psi-starves-idle-workspace
 title: 共享宿主 PSI 让空闲 workspace 被 resource-gate 挡死：宿主 some avg10 82 而本 cgroup
   PSI=0.00、CPU 91% idle
-status: ready
+status: done
 labels:
   - gap
   - defect
