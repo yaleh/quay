@@ -73,3 +73,11 @@ goal_ac: AC-961
 - plugin/test/worker-driver-retry-classification.test.mjs
 - docs/analysis/prompt-compact-replay.json (new)
 - tasks/gap-prompt-compact-driver-retry-packet.md
+
+## Blocker
+
+**2026-12-11T02:26:44.220Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/dist-stats-ssot.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：0312597e-7c78-4664-8152-b2b27b6730b8

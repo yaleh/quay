@@ -80,8 +80,9 @@ import { scanKernelSurface as scanSurface } from "./fs-walk.ts";
 // `runCheckerCli` — this file no longer carries a copy of it (finding `literal-checker-main-pairs`).
 import { runCheckerCli } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
-// lineOf / snippetOf now live once in source-text-lib.ts (semantic-dedup-scan `lineof-lineat`).
-import { lineOf, snippetOf } from "./source-text-lib.ts";
+// lineOf / snippetOf now live once in source-text-lib.ts (semantic-dedup-scan `lineof-lineat`);
+// declarationBlockLines joins them here (semantic-dedup-scan `declaration-block-lines-dup`).
+import { lineOf, snippetOf, declarationBlockLines } from "./source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 默认受检面 = quay 仓库根（本脚本位于 <repo>/plugin/scripts/）。 */
@@ -348,20 +349,9 @@ export function templateLiteralBodies(src: string): Array<{ start: number; body:
   return out;
 }
 
-/** 取命中行及其紧邻的注释块（跳过空行；遇代码行终止），用于 DEV-TREE-ONLY 豁免标记查找。 */
-function declarationBlockLines(srcLines: string[], hitLineIdx: number): string[] {
-  const block: string[] = [srcLines[hitLineIdx]];
-  for (let i = hitLineIdx - 1; i >= 0; i--) {
-    const t = srcLines[i].trim();
-    if (t === "") continue;
-    if (/^(\/\/|\*|#)/.test(t)) {
-      block.push(srcLines[i]);
-      continue;
-    }
-    break;
-  }
-  return block;
-}
+/** 取命中行及其紧邻的注释块（跳过空行；遇代码行终止），用于 DEV-TREE-ONLY 豁免标记查找。
+ *  ⛔ 实现已上收 source-text-lib.ts（semantic-dedup-scan `declaration-block-lines-dup`：此处曾是
+ *  与 concurrency-literal-check.ts 逐字节相同、但一份 export 一份 private 的副本）。 */
 
 /** 从 P3 命中文本里取脚本文件名。 */
 function scriptFromMatch(text: string): string {

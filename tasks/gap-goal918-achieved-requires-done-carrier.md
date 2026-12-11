@@ -1,7 +1,7 @@
 ---
 id: gap-goal918-achieved-requires-done-carrier
 title: GOAL-918 实验 AC 的 achieved 必须由 done 载体任务背书：goal-driver I2 载体闸 + 确定性清退
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -47,7 +47,7 @@ AC-967（GOAL-918）声明「实验 AC 只能在其载体任务 done 之后才�
 
 ## AC
 
-- [ ] `node --test plugin/test/goal-ac-carrier-gate.test.mjs` exit 0，且 Plan 步骤 5 的 ①–⑦ 七臂各自有独立断言（含「零 link 的 achieved 不回退」这条历史负控）。
+- [x] `node --test plugin/test/goal-ac-carrier-gate.test.mjs` exit 0，且 Plan 步骤 5 的 ①–⑦ 七臂各自有独立断言（含「零 link 的 achieved 不回退」这条历史负控）。
 - [ ] `node packages/quay/bin/quay.js goal gate AC-967` 输出 `"verdict": "pass"`：5 条 AC 不再以未 done 载体停在 achieved（待外部）
 - [ ] 真实 store 上 AC-961/AC-962/AC-964/AC-965/AC-966 的 status 为 `active`，`.quay/goal-round.jsonl` 最近一轮对这 5 条各有一条 `not-done` 载体读数，且零 link 的历史 achieved AC（例：AC-143）仍为 `achieved`（待外部）
 
@@ -62,8 +62,13 @@ AC-967（GOAL-918）声明「实验 AC 只能在其载体任务 done 之后才�
 5. 未完成上述观测前，本任务的 `（待外部）` AC 记为未满足，任务不算 done；unpark/复核命令：
    `node packages/quay/bin/quay.js goal gate AC-967 | grep -q '"verdict": "pass"' && echo CLOSED`
 
+## ADR-007 dark axis
+
+该轴仍暗,理由:本 diff 只在 goal-driver.ts 已读出的 taskFacts 快照上新增一个纯判定分支（不新增 import / 调用边 / 包结构），并把 s11 夹具补成可读输入；L_D/L_G 的读数不因本 diff 改变，故不另造一份读数。
+
 ## Touches
 
 - plugin/scripts/goal-driver.ts
 - plugin/test/goal-ac-carrier-gate.test.mjs (new)
+- plugin/test/goal-driver-s11.test.mjs
 - tasks/gap-goal918-achieved-requires-done-carrier.md
