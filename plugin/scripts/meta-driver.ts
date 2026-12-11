@@ -2968,6 +2968,29 @@ export const ID_KEYED_READING_ARRAYS: Record<string, string> = {
   metaRecords: "id",
 };
 
+/** 读数里【按 AC id 索引】的数组：`<数组名>.<AC-id>[.<字段>]` 的 `<AC-id>` 就是一条 AC 本身。
+ *  ⛔ 只列这两个：其它 id-keyed 数组（drivers/goals/metaRecords）的第二段是 driver kind / GOAL id /
+ *  记录 id，即便某段字面量形如 `AC-7`，它也不是「这条 AC」——把它写进 `goal_ac` 会把任务挂到
+ *  别人的 AC 上（比不写更坏：读数里出现一个有主的假链接）。 */
+export const AC_KEYED_READING_ARRAYS: readonly string[] = ["criteria", "divergences"];
+
+/** evidenceKey ⇒ 它点名的 AC id（`divergences.AC-964.handler` ⇒ `AC-964`；`criteria.AC-180.verdict`
+ *  ⇒ `AC-180`）。**三态**（硬规则 3b）：返回 AC id = 该 evidenceKey 确实点名一条 AC；
+ *  `null` = 未点名 AC（`drivers.goal.running` / `syncHealth.notFf` / `goals.GOAL-002.status` …）
+ *  ⇒ 调用方**不写** `goal_ac`，⛔ 不臆造一个。
+ *
+ *  为什么这个投影要存在（gap-meta-createautodrivetask）：下一轮的处理者读数
+ *  `collectGoalAcTasks` 只读 `tasks/*.md` 的**顶层 `goal_ac`**。meta-driver 为自己立的修复任务
+ *  若不写它，同一份读数里就查不到「已有在办 owner」——一条 ready 的修复任务在跑，而该 AC 的偏离
+ *  仍报 `handler: {kind:"none", state:"absent"}`（=「没人管」）⇒ 重复报告 / 重复立案无法收敛。
+ *  修法是把机械可算的链接写进去，⛔ 不是替语义半下结论。 */
+export function goalAcFromEvidenceKey(evidenceKey: string): string | null {
+  const parts = String(evidenceKey ?? "").split(".").filter(Boolean);
+  if (parts.length < 2) return null;
+  if (!AC_KEYED_READING_ARRAYS.includes(parts[0])) return null;
+  return /^AC-\d+$/.test(parts[1]) ? parts[1] : null;
+}
+
 /** 按点号路径在本轮读数里解析证据。`<数组名>.<业务键>[.<字段>]` 按 ID_KEYED_READING_ARRAYS 查。
  *  解析不出 ⇒ undefined（调用侧据此拒绝——⛔ 不允许「引用了一个不存在的读数」的自动驱动）。 */
 export function resolveEvidence(readings: MetaRoundReadings, key: string): unknown {
@@ -3230,9 +3253,14 @@ export function renderAutoDriveBody(item: AutoDriveItem, evidence: unknown, at: 
 }
 
 /** 立一条任务（复用 quay-native 的 task create CLI，⛔ 不手搓 markdown 落盘）。
- *  **单一构造点**：autoDrive 与 needs-human-task 两条落地路径共用它，⛔ 不各拼一份 argv。 */
+ *  **单一构造点**：autoDrive 与 needs-human-task 两条落地路径共用它，⛔ 不各拼一份 argv。
+ *
+ *  `goalAc`：顶层 `goal_ac`（task→AC 上移背书）。⛔ 缺值/空串 ⇒ **不传该旗标**——写一个空串会被
+ *  下一轮 `collectGoalAcTasks` 读成一条指向 `""` 的链接（与「该任务不声明链接」不同形，硬规则 3b）。
+ *  ⛔ 调用方只传【真点名了一条 AC】的值（`goalAcFromEvidenceKey`），不臆造。 */
 export async function createTask(
   root: string, id: string, title: string, labels: string[], body: string, status?: string,
+  goalAc?: string | null,
 ): Promise<{ ok: boolean; reason: string }> {
   const argv = [
     "node", "--no-warnings", "--experimental-strip-types",
@@ -3241,6 +3269,7 @@ export async function createTask(
     "--title", title,
     "--labels", labels.join(","),
     ...(status ? ["--status", status] : []),
+    ...(goalAc ? ["--goal-ac", goalAc] : []),
     "--body", body,
   ];
   const r = await runAsync(argv, { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });
@@ -3249,11 +3278,18 @@ export async function createTask(
   return { ok: true, reason: `filed as ${id}` };
 }
 
-/** autoDrive 的落地（保持既有标签集不变）。 */
+/** autoDrive 的落地（保持既有标签集不变）。
+ *  **写入顶层 `goal_ac`**：evidenceKey 点名的是一条 AC ⇒ 把它写进任务 frontmatter，让下一轮
+ *  `collectGoalAcTasks` 能认出「这条 AC 已有在办 owner」；未点名 AC ⇒ 不写（见
+ *  `goalAcFromEvidenceKey` 的三态）。⛔ 这是本缺陷（gap-meta-createautodrivetask）的修法本体：
+ *  只传 --title/--labels/--body 的立案在下一轮读数里**结构上不可见**。 */
 export async function createAutoDriveTask(
   root: string, id: string, item: AutoDriveItem, body: string,
 ): Promise<{ ok: boolean; reason: string }> {
-  return createTask(root, id, item.title, ["meta-driver", "driver-candidate"], body);
+  return createTask(
+    root, id, item.title, ["meta-driver", "driver-candidate"], body,
+    undefined, goalAcFromEvidenceKey(item.evidenceKey),
+  );
 }
 
 export interface AutoDriveResult { item: AutoDriveItem; id: string | null; accepted: boolean; reason: string }
@@ -3761,6 +3797,10 @@ export async function fileDecisions(
         out.push({ item, id: taskId, accepted: true, reason: `dry-run: would file as needs-human task ${taskId}` });
       } else {
         const body = renderHumanCallBody(item, ev, opts.at, taskId);
+        // ⛔ 这条**有意不传 goal_ac**（硬规则 5b 的显式裁决，不是漏改）：它落的是 needs-human
+        // 停放态，而 `collectGoalAcTasks` 的「在办」只认 todo/ready ⇒ 写上也不会改变处理者读数；
+        // 且该任务的 owner 是人，不是 worker 流水线——声明一条 AC 链接会把「谁该处理这条 AC」
+        // 说成 worker，正是 `handlerKindFor` 用状态白名单防的那种误读。
         const r = await createTask(root, taskId, item.title, [HUMAN_CALL_LABEL, "meta-driver"], body, "needs-human");
         if (!r.ok) { out.push({ item, id: taskId, accepted: false, reason: r.reason }); continue; }
         out.push({ item, id: taskId, accepted: true, reason: `routed as needs-human task ${taskId}（占用唯一名额，关闭后才可再升级）` });
