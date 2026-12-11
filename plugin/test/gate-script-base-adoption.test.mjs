@@ -47,9 +47,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-// Comment masking for the spec-key scan (length-preserving, so line numbers stay valid). The lossy
+// Comment masking for the spec-key scan. `codeOnlyText` is length-preserving AND now
+// line-preserving (maskComments never masks a line terminator), but the reported line is still read
+// from the RAW `source` via `lineOf` — the checker must not depend on a mask's semantics to report a
+// line number (gap-adoption-checker-named-spec-unevaluatable: before the fix the same hit was
+// reported 13 lines early because block-comment newlines were blanked). The lossy
 // `stripCommentsAndLiterals` is deliberately NOT used — it renumbers the source it judges.
-import { codeOnlyText } from "../scripts/source-text-lib.ts";
+import { codeOnlyText, lineOf } from "../scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.resolve(__dirname, "..", "scripts");
@@ -267,8 +271,16 @@ test("the family-wide scan's negative control — a synthetic bypassing module I
 /** The declared-key verdicts for every `baseParseArgs(...)` call in `source`.
  *  `"declared"`  — the spec object carries `unknown:` or `strict:` (an explicit choice).
  *  `"omitted"`   — the key is absent, so the base's `"accept"` default applies.
- *  `"unevaluatable"` — the spec is not an inline object literal, so this test CANNOT read the key;
- *  a distinct value rather than a pass (硬规则 3b: "cannot evaluate" must not look like "declared"). */
+ *  `"unevaluatable"` — this test CANNOT read the key: the spec is not an object literal it can
+ *  resolve statically (an imported binding, a conditional/constructed value, a top-level spread that
+ *  may carry the key, an unterminated call). A distinct value rather than a pass (硬规则 3b:
+ *  "cannot evaluate" must not look like "declared") — and, since the Finding, also not a red: a
+ *  NAMED `const spec: CliSpec = {...}` IS resolved to its declared object literal below, so a
+ *  perfectly legal `baseParseArgs(argv, spec)` no longer reads as an instrument failure.
+ *
+ *  `line` is the 1-based line of the CALL in the ORIGINAL `source` (`lineOf`), never a count over
+ *  masked text. `spec` names which arm produced the verdict ("inline" / "named:<id>" / "unresolved")
+ *  so a report that says `unevaluatable` says WHERE that judgment came from. */
 function specVerdicts(source) {
   const code = codeOnlyText(source);
   const out = [];
@@ -277,34 +289,104 @@ function specVerdicts(source) {
     const lineStart = code.lastIndexOf("\n", i) + 1;
     if (/^\s*import\b/.test(code.slice(lineStart, i))) continue; // the import specifier, not a call
     const open = code.indexOf("(", i + "baseParseArgs".length);
-    let d = 0;
-    let close = -1;
-    for (let j = open; j < code.length; j++) {
-      if (code[j] === "(") d++;
-      else if (code[j] === ")" && --d === 0) { close = j; break; }
+    const close = matchingBracket(code, open);
+    const line = lineOf(source, i);
+    if (close < 0) { out.push({ line, verdict: "unevaluatable", spec: "unresolved", reason: "unterminated call" }); continue; }
+    // The spec is the SECOND (last) argument (`argv` / an array literal may precede it).
+    const args = topLevelArgSpans(code, open, close);
+    const [argStart, argEnd] = trimmedSpan(code, ...args[args.length - 1]);
+    const argText = code.slice(argStart, argEnd);
+    if (argText.startsWith("{")) {
+      const end = matchingBracket(code, argStart);
+      // A malformed literal is a "cannot read", not a pass — never slice past its opener.
+      if (end < 0) { out.push({ line, verdict: "unevaluatable", spec: "inline", reason: "unbalanced object literal" }); continue; }
+      out.push({ line, ...verdictOfSpecObject(code.slice(argStart, end + 1)), spec: "inline" });
+      continue;
     }
-    if (close < 0) { out.push({ line: code.slice(0, i).split("\n").length, verdict: "unevaluatable" }); continue; }
-    // The spec is the first top-level `{...}` of the argument list (`argv` / an array literal may
-    // precede it and carries no braces of its own).
-    const call = code.slice(open + 1, close);
-    let depth = 0;
-    let objStart = -1;
-    let spec = null;
-    for (let k = 0; k < call.length; k++) {
-      const c = call[k];
-      if (c === "{" || c === "(" || c === "[") {
-        if (depth === 0 && c === "{") objStart = k;
-        depth++;
-      } else if (c === "}" || c === ")" || c === "]") {
-        depth--;
-        if (depth === 0 && c === "}" && objStart >= 0) spec = call.slice(objStart, k + 1);
+    if (/^[A-Za-z_$][\w$]*$/.test(argText)) {
+      const object = resolveNamedSpecObject(code, argText);
+      if (object === null) {
+        out.push({ line, verdict: "unevaluatable", spec: `named:${argText}`, reason: "no module-level object-literal declaration" });
+        continue;
       }
+      out.push({ line, ...verdictOfSpecObject(object), spec: `named:${argText}` });
+      continue;
     }
-    const line = code.slice(0, i).split("\n").length;
-    if (spec === null) out.push({ line, verdict: "unevaluatable" });
-    else out.push({ line, verdict: /\bunknown\s*:|\bstrict\s*:/.test(spec) ? "declared" : "omitted" });
+    out.push({ line, verdict: "unevaluatable", spec: "unresolved", reason: `spec argument is not an identifier or object literal: ${argText.slice(0, 40)}` });
   }
   return out;
+}
+
+/** Index of the bracket that closes the one at `open` (`(`, `{` or `[`), or -1 when it never closes.
+ *  Brackets inside masked (comment) text are spaces, so only real code counts. */
+function matchingBracket(code, open) {
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    const c = code[i];
+    if (c === "(" || c === "{" || c === "[") depth++;
+    else if (c === ")" || c === "}" || c === "]") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** `[start,end)` spans of the top-level arguments of the call whose `(` is at `open` and `)` at
+ *  `close`. Splitting on depth-0 commas keeps `f(["a","b"], spec)` as TWO arguments. */
+function topLevelArgSpans(code, open, close) {
+  const spans = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let i = open + 1; i < close; i++) {
+    const c = code[i];
+    if (c === "{" || c === "(" || c === "[") depth++;
+    else if (c === "}" || c === ")" || c === "]") depth--;
+    else if (c === "," && depth === 0) { spans.push([start, i]); start = i + 1; }
+  }
+  spans.push([start, close]);
+  return spans;
+}
+
+/** `[start,end)` with surrounding whitespace removed. */
+function trimmedSpan(code, start, end) {
+  while (start < end && /\s/.test(code[start])) start++;
+  while (end > start && /\s/.test(code[end - 1])) end--;
+  return [start, end];
+}
+
+/** The object literal a NAMED spec binding resolves to (`const spec: CliSpec = { ... }`), or null
+ *  when no module-level `const|let|var <id> = {` exists (an imported binding, a call, a conditional —
+ *  all genuinely unreadable here). `[^;{}]*` keeps the search from jumping over a statement boundary
+ *  into an unrelated `{`. */
+function resolveNamedSpecObject(code, name) {
+  const escaped = name.replace(/[$]/g, "\\$");
+  const m = new RegExp(`(?:const|let|var)\\s+${escaped}\\b[^;{}]*=\\s*\\{`).exec(code);
+  if (!m) return null;
+  const brace = m.index + m[0].length - 1;
+  const end = matchingBracket(code, brace);
+  return end < 0 ? null : code.slice(brace, end + 1);
+}
+
+/** Verdict for ONE resolved spec object literal. An explicit `unknown:` / `strict:` key is a
+ *  decision; with no such key, a TOP-LEVEL `...spread` can still carry it, so that is
+ *  `unevaluatable` rather than `omitted` (硬规则 3b — "cannot tell" must not read as "absent"). */
+function verdictOfSpecObject(object) {
+  if (/\bunknown\s*:|\bstrict\s*:/.test(object)) return { verdict: "declared" };
+  if (hasTopLevelSpread(object)) return { verdict: "unevaluatable", reason: "top-level spread may carry the key" };
+  return { verdict: "omitted" };
+}
+
+/** Does the object literal carry a `...` at its OWN depth (not inside `flags: { ... }` etc.)? */
+function hasTopLevelSpread(object) {
+  let depth = 0;
+  for (let i = 0; i < object.length; i++) {
+    const c = object[i];
+    if (c === "{" || c === "(" || c === "[") depth++;
+    else if (c === "}" || c === ")" || c === "]") depth--;
+    else if (c === "." && depth === 1 && object[i + 1] === "." && object[i + 2] === ".") return true;
+  }
+  return false;
 }
 
 test("every baseParseArgs spec in plugin/scripts DECLARES its unknown-arg mode (family-wide)", () => {
@@ -357,3 +439,88 @@ test("the spec-verdict predicate takes BOTH values — omitted vs declared, and 
   assert.deepEqual(verdictOf(strictForm), ["declared"]);
   assert.deepEqual(verdictOf(arrayFirst), ["omitted"]);
 });
+
+// ── the NAMED-spec arm (gap-adoption-checker-named-spec-unevaluatable) ────────────────────────────
+//
+// Finding: `specVerdicts` read only an INLINE object literal, so the equally legal
+// `const spec: CliSpec = { ... }; baseParseArgs(argv, spec)` returned `unevaluatable` — reported as
+// `could not read the spec object`, which reads like an instrument failure rather than the (true)
+// statement that the reader was too narrow. It reddened the carrier holding `oom-classify.ts`
+// family-wide. `unevaluatable` stays a distinct third value; what changes is HOW MUCH is read
+// statically before it is returned.
+
+test("specVerdicts: FOUR arms, four distinguishable readings — inline / named / omitted / unreadable", () => {
+  const inline = `const p = baseParseArgs(argv, { minArgs: 0, usage: "u", unknown: "reject" });`;
+  // The real shape (plugin/scripts/oom-classify.ts:269-283): a typed named const, then the call.
+  const named = `const spec: CliSpec = {
+  minArgs: 0,
+  usage: "u",
+  // a comment INSIDE the literal is not code (硬规则 2)
+  unknown: "reject",
+};
+function main(argv: string[]): number {
+  const parsed = baseParseArgs(argv, spec);
+}`;
+  const namedOmitted = `const spec: CliSpec = { minArgs: 0, usage: "u" };
+const p = baseParseArgs(argv, spec);`;
+  // (d) statically unreadable — imported binding / conditional construction / spread.
+  const imported = `import { SPEC } from "./cli-specs.ts";\nconst p = baseParseArgs(argv, SPEC);`;
+  const conditional = `const spec = cond ? SPEC_A : SPEC_B;\nconst p = baseParseArgs(argv, spec);`;
+  const spreadNamed = `const spec = { ...BASE_SPEC };\nconst p = baseParseArgs(argv, spec);`;
+  const spreadInline = `const p = baseParseArgs(argv, { ...BASE_SPEC });`;
+  const arms = [
+    ["(a) inline + unknown", inline, "declared"],
+    ["(b) named const + unknown", named, "declared"],
+    ["(c) named const, no unknown", namedOmitted, "omitted"],
+    ["(d1) imported binding", imported, "unevaluatable"],
+    ["(d2) conditional construction", conditional, "unevaluatable"],
+    ["(d3) named spread-only", spreadNamed, "unevaluatable"],
+    ["(d4) inline spread-only", spreadInline, "unevaluatable"],
+  ];
+  for (const [label, src, expected] of arms) {
+    const got = specVerdicts(src);
+    // Printed as an ENUMERATION, one line per arm (硬规则 3: the reading names each case).
+    console.log(`  ${label} => ${got.map((v) => `${v.verdict}/${v.spec}`).join(",")}`);
+    assert.deepEqual(got.map((v) => v.verdict), [expected], `${label} must read ${expected}`);
+  }
+  // The named arm resolves to a DIFFERENT object than the inline one, and the verdict names where it
+  // came from — "declared" alone would not distinguish "read the literal" from "guessed".
+  assert.equal(specVerdicts(named)[0].spec, "named:spec");
+  assert.equal(specVerdicts(inline)[0].spec, "inline");
+});
+
+test("specVerdicts: a reported line is the REAL call line in the raw source — a block comment does not renumber it", () => {
+  const src = `/* one\ntwo\nthree */\nfunction main(argv) {\n  const p = baseParseArgs(argv, { minArgs: 0, usage: "u", unknown: "reject" });\n}`;
+  const [v] = specVerdicts(src);
+  assert.equal(v.line, 5, "the call is on line 5 of the RAW source");
+  assert.match(src.split("\n")[v.line - 1], /baseParseArgs\(/, "so line 5 must BE the call line");
+  // Negative control: the pre-fix reading counted newlines over text whose block-comment newlines
+  // were blanked — the same call was then reported one line early PER blanked newline (here 2).
+  const preFixMasked = src.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[\s\S]/g, " "));
+  assert.equal(
+    preFixMasked.slice(0, preFixMasked.indexOf("baseParseArgs(")).split("\n").length,
+    3,
+    "negative control: blanking a block comment's newlines reports line 3 for a call on line 5",
+  );
+});
+
+test("every reported line points AT a baseParseArgs( call in the raw plugin/scripts source (family-wide)", () => {
+  const names = fs.readdirSync(SCRIPTS).filter((f) => /\.(ts|mjs|js)$/.test(f)).sort();
+  const wrong = [];
+  let checked = 0;
+  for (const name of names) {
+    const src = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
+    const srcLines = src.split("\n");
+    for (const { line } of specVerdicts(src)) {
+      checked++;
+      const text = srcLines[line - 1] ?? "";
+      if (!text.includes("baseParseArgs(")) wrong.push(`${name}:${line} => ${JSON.stringify(text.trim().slice(0, 60))}`);
+    }
+  }
+  assert.ok(checked >= 20, `expected plugin/scripts to hold many baseParseArgs calls, saw ${checked}`);
+  assert.deepEqual(wrong, [], `these reported lines do NOT point at a baseParseArgs( call in the raw source: ${wrong.join(" | ")}`);
+});
+
+// Exported so a task's acceptance run can call the predicate DIRECTLY (one arm per call), instead of
+// re-implementing it or reading the assertion messages.
+export { specVerdicts };
