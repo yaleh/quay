@@ -99,16 +99,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
 // ⛔ The host-parallelism reading has exactly ONE definition point (runner-concurrency.ts — the SSOT
 // ratchet in plugin/test/pre-verified-round-record.test.mjs makes "exactly one" executable). This
 // module must REACH that binding, never re-declare the expression: a local copy is a second home,
 // free to drift on any seam change (it would silently miss RESOURCE_GATE_NPROC).
 import { hostParallelism } from "./runner-concurrency.ts";
-// The ONE accepted-landed-tasks/h definition (gap-exec-profile-72h-critical-path): a distinct task id
-// with a done-flip commit inside the window. ⛔ This file must not re-derive "what counts as landed"
-// (硬规则 5b) — the fleet scan's throughput reading IS that instrument's numerator.
-import { readGitExtract } from "./execution-throughput-profile.ts";
+// The ONE done-flip SUBJECT definition (硬规则 5b): `tasks: 翻 <id> done（…）` lives as the exported
+// `DONE_SUBJECT` in defect-latency-pair.ts, and `buildLandingIndex` indexes it in one `git log`.
+// ⛔ This file must not re-derive "what counts as landed" — and it must NOT import
+// execution-throughput-profile.ts: that module already reaches this one through full-suite-runner's
+// `readEffectiveTotalMemBytes()` consumer edge, and a static value import closes a value SCC that
+// import-graph-check refuses (measured on this branch: valueSccs 1 > baseline 0).
+import { buildLandingIndex } from "./defect-latency-pair.ts";
 
 export const CGROUP_ROOT = "/sys/fs/cgroup";
 export const PROC_SELF_CGROUP = "/proc/self/cgroup";
@@ -1194,7 +1198,11 @@ export function aggregateLevel(level: FleetLevelDecl, samples: FleetSample[], ac
   const medianGapMs = gaps.length === 0 ? 0 : gaps[Math.floor(gaps.length / 2)];
   const coverageMs = steadySpanMs + medianGapMs;
   const tooFew = steady.length < 2;
-  const shortSpan = coverageMs < level.steadyMs;
+  // A window held to its declared length can read a few hundred ms short through timestamp
+  // rounding alone; half a percent (6s on a 20-minute window) is the tolerance, NOT a free pass:
+  // a truncated run misses by minutes, not by milliseconds.
+  const toleranceMs = Math.max(1000, Math.round(level.steadyMs * 0.005));
+  const shortSpan = coverageMs + toleranceMs < level.steadyMs;
   const partial = tooFew || shortSpan;
   const reason = tooFew
     ? `partial-sample: ${steady.length} steady sample(s) after warmup`
@@ -1294,8 +1302,22 @@ export function adjudicateLevel(r: LevelReport): { verdict: SafetyVerdict; reaso
   return breaches.length > 0 ? { verdict: "unsafe", reasons: breaches } : { verdict: "safe", reasons: [] };
 }
 
-/** Compute accepted landed tasks/h for a level window from the project roots (reused definition:
- *  execution-throughput-profile.ts's `readGitExtract` — the done-flip commit set). */
+/** The target ref of a project root: the branch the fleet lands on (develop, else master, else main). */
+function resolveTargetRef(root: string): string | null {
+  for (const b of ["develop", "master", "main"]) {
+    try {
+      execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${b}^{commit}`], { stdio: ["ignore", "ignore", "ignore"] });
+      return b;
+    } catch {
+      /* try the next name */
+    }
+  }
+  return null;
+}
+
+/** Compute accepted landed tasks/h for a level window from the project roots. The landed set is the
+ *  canonical done-flip SUBJECT index (`buildLandingIndex`, defect-latency-pair.ts), windowed by the
+ *  done commit's OWN committer time — never by a working-tree or carrier guess. */
 export function acceptedRateForWindow(roots: string[], window: { startMs: number; endMs: number }): AcceptedRate {
   if (roots.length === 0) {
     return { evaluated: false, reason: "no --root supplied", acceptedTasks: 0, hours: 0, perHour: null };
@@ -1305,15 +1327,25 @@ export function acceptedRateForWindow(roots: string[], window: { startMs: number
   const ids = new Set<string>();
   let anyEvaluated = false;
   for (const root of roots) {
+    const ref = resolveTargetRef(root);
+    if (ref === null) continue;
     try {
-      const extract = readGitExtract(root, window.startMs, window.endMs);
-      if (extract.evaluated) anyEvaluated = true;
-      for (const c of extract.landed) ids.add(c.taskId);
+      const index = buildLandingIndex(root, ref);
+      anyEvaluated = true;
+      for (const [taskId, commits] of index.done) {
+        for (const c of commits) {
+          const ms = Date.parse(c.iso);
+          if (Number.isFinite(ms) && ms >= window.startMs && ms < window.endMs) {
+            ids.add(taskId);
+            break;
+          }
+        }
+      }
     } catch {
       /* an unreadable root contributes nothing; if NO root is evaluated the reading stays not-evaluated */
     }
   }
-  if (!anyEvaluated) return { evaluated: false, reason: "no readable project root (git extract not evaluated)", acceptedTasks: 0, hours, perHour: null };
+  if (!anyEvaluated) return { evaluated: false, reason: "no readable project root (landing index not evaluated)", acceptedTasks: 0, hours, perHour: null };
   return { evaluated: true, reason: null, acceptedTasks: ids.size, hours: Number(hours.toFixed(4)), perHour: Number((ids.size / hours).toFixed(4)) };
 }
 
@@ -1541,7 +1573,15 @@ export function formatScanMarkdown(r: FleetScanReport): string {
   lines.push("");
   lines.push("## Safe point (AC4: PSI full avg60 < 2%, OOM = 0, provider 429 < 1%, guardrail not worsened)");
   lines.push("");
-  lines.push(`First saturation: ${r.saturation.firstSaturationIndex === null ? "none reached" : `level ${r.saturation.firstSaturationIndex} (${r.saturation.firstSaturationLayer}=${r.saturation.firstSaturationValue})`}`);
+  lines.push(
+    `First saturation: ${
+      r.saturation.firstSaturationIndex === null
+        ? "none reached"
+        : r.saturation.firstSaturationLayer === null
+          ? `level ${r.saturation.firstSaturationIndex} (baseline/ambient — no layer was raised yet)`
+          : `level ${r.saturation.firstSaturationIndex} (${r.saturation.firstSaturationLayer}=${r.saturation.firstSaturationValue})`
+    }`,
+  );
   for (const reason of r.saturation.reasons) lines.push(`- ${reason}`);
   lines.push(`Recommendation: **${r.recommendation.action}** — recommended max level: ${r.recommendation.recommendedMaxLevel ?? "none"}`);
   for (const reason of r.recommendation.reasons) lines.push(`- ${reason}`);

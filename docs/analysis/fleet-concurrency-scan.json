@@ -1,7 +1,7 @@
 {
   "schema": "quay.fleet-concurrency-scan",
   "version": 1,
-  "generatedAt": "2026-12-11T02:33:04.682Z",
+  "generatedAt": "2026-12-11T02:36:05.778Z",
   "scanId": "fleet-concurrency-2026-12-11T0135Z",
   "host": {
     "nproc": 128,
