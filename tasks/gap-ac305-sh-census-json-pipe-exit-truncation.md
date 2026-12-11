@@ -2,7 +2,7 @@
 id: gap-ac305-sh-census-json-pipe-exit-truncation
 title: AC-305 回归（同机制第 3/4 实例）：sh-census-check --json 经管道被 process.exit()
   截断在管道缓冲，判据第三支取假
-status: todo
+status: ready
 labels:
   - gap
   - defect
