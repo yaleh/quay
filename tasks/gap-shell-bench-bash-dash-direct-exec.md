@@ -38,15 +38,29 @@ goal_ac: AC-963
 
 ## AC
 
-- [ ] `node --test plugin/test/shell-exec-bench.test.mjs` exit 0，覆盖 argv 空格/引号、pipefail 差异、signal、nonzero exit 和 global-scope 拒绝。
-- [ ] 真实宿主前 10 高频调用点每形态 warmup≥10、measure≥100；记录 Node/shell 版本、CPU governor、load 与 PSI。
-- [ ] 每点输出 wall P50/P95、user/sys CPU、max RSS、output+exit sha256；任一语义 hash 不同即 ineligible。
-- [ ] candidate 需 P95 改善≥15% 且 bootstrap 95% CI 下界>0；不达标逐点 maintain，不聚合后偷换。
-- [ ] artifact 中 global replacement count 必须为 0；若实施具体调用点变更，统一 tasks/h 与 guardrail 仍须通过。
+- [x] `node --test plugin/test/shell-exec-bench.test.mjs` exit 0，覆盖 argv 空格/引号、pipefail 差异、signal、nonzero exit 和 global-scope 拒绝。
+- [x] 真实宿主前 10 高频调用点每形态 warmup≥10、measure≥100；记录 Node/shell 版本、CPU governor、load 与 PSI。
+- [x] 每点输出 wall P50/P95、user/sys CPU、max RSS、output+exit sha256；任一语义 hash 不同即 ineligible。
+- [x] candidate 需 P95 改善≥15% 且 bootstrap 95% CI 下界>0；不达标逐点 maintain，不聚合后偷换。
+- [x] artifact 中 global replacement count 必须为 0；若实施具体调用点变更，统一 tasks/h 与 guardrail 仍须通过。
 
 ## DoD
 
 三种执行形态在真实宿主上实际运行真实调用 fixture，并形成逐调用点可复跑结论；不允许仅靠 microbenchmark 推出全局替换。
+
+## Evidence
+
+- **AC1**：`node --test plugin/test/shell-exec-bench.test.mjs` ⇒ `tests 17 / pass 17 / fail 0`（2026-12-11，worktree `gap-shell-bench-bash-dash-direct-exec`）。覆盖：argv 空格/引号/`$`/`*`/换行跨三形态逐字一致、`set -o pipefail` 的 bash 接受 vs dash 拒绝、SIGTERM（exit=null）与 exit 143 的 hash 可区分、`exit 7` 三形态一致、`globalReplacementCount≠0` / `scope:"global"` / `implementedCallSiteChanges≠0` 均被 `validateArtifact` 拒绝。
+- **AC2**：artifact `method.warmup=10`、`method.measure=100`，10 个调用点 × 3 形态各 100 个有效样本（`forms[].samples.n=100`）。宿主读数：`node v24.21.0`、`GNU bash 5.2.21(1)-release`、`/bin/sh -> dash`（dash 0.5.12）、`cpuGovernor=null` + `cpuGovernorNote=NOT-EVALUATED: ...no cpufreq driver exposed`（⛔ 不写成「未知 governor」）、`loadBefore.load1=43.44 → loadavg1=71.81`（同时有别的 worker suite 在跑，故只作同窗口对照）、PSI `cpu avg10=1.43 / io 0.00 / memory 0.00`。
+- **AC3**：每点每形态有 wall P50/P95、`userMs/sysMs/maxRssKb`（GNU time 单独一轮，5 次取中位）、`semantics.hash=sha256([exit,signal,stdout,stderr])`。10 个点的三形态 hash **全部相同**（`same:true`），无 form 因语义差异被排除；唯一被 normalise 的是 `(node:<pid>)` 进程号（`normalizeOutput`，其余字节不动）。
+- **AC4**：`summary = {measured:10, candidates:0, maintain:10, ineligible:0, notEvaluated:0}`。最好的替代形态与当前形态的 P95 差都在 ±15.3% 以内且 bootstrap CI 下界全部 ≤0（例：merge-develop 当前 form=direct，bash −15.3%；threshold-scope-check 当前 dash，bash +9.2%），逐点 maintain，未做任何聚合计。决策规则另加一条更严的生产权重门：`(P95_base−P95_alt) ≥ 15% × 该点真实均值`（防 bounded fixture 造出假 candidate）。
+- **AC5**：`globalReplacementCount=0`、`implementedCallSiteChanges=0`；`validateArtifact` 对任何 `scope:"global"` 与任何非零实现计数报错。⛔ 本轮**未实施**任何生产调用点变更（生产代码零改动），故「tasks/h + guardrail」条件本轮无对象；任何 future candidate 的落地都必须带自己的同复杂度基线对照。
+- **选中口径（可复跑）**：排名由 artifact 内 `selection.ranked` 逐条给出（来源 = `docs/analysis/execution-throughput-profile-72h.json` 的冻结窗口 `2026-12-07T23:00Z → 2026-12-10T23:00Z` 内 `fan-in-step-trace.jsonl` 的 `step-end.durationMs` + `checker-cost.jsonl` 的 `ms`）。in-process 步骤（delta-shadow / dark-axis / ff / rerun / baseline-red / suite-*）不是 shell 调用点，排除。**三个排名更高但无法 110× 采样的点带探针记入 `selection.excluded`，未静默丢弃**：scoped-gate（真实均值 33.8s）与 doc-check（26.9s）跑 `bash -n`/`dash -n scripts/test.sh` ⇒ dash `exit 2 Syntax error: redirection unexpected`、bash `exit 0`（脚本是 bash 专用，换解释器在语义上不可行）；build-dist 在模块加载期就 `import * as esbuild` 并串行于共享 esbuild flock（每次调用、含 `--help`，都先起 `flock -n -x /run/user/<uid>/quay-esbuild-*.lock` 子进程），110× 采到的是并发 suite 的构锁调度而不是 shell 层。
+- **复跑**：`node --experimental-strip-types plugin/scripts/shell-exec-bench.ts --select`（只看排名）/ `--run`（重生成 artifact）/ `--check`（形状门，含 global-scope 拒绝）。artifact 内 `generatedAt=2026-12-11T01:59:13.624Z`。
+
+## Dark axis（ADR-007）
+
+- L_G import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0（files=671, edges=1966, evaluated=true，`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）—— 本刀只在 plugin/scripts 新增一个叶子脚本，它 import 既有的 repo-root.ts / dist-stats.ts，未新增跨层依赖、无反向边。
 
 ## Touches
 
@@ -54,5 +68,6 @@ goal_ac: AC-963
 - plugin/test/shell-exec-bench.test.mjs (new)
 - docs/analysis/shell-exec-bench.json (new)
 - plugin/scripts/capability-catalog-declarations.json
+- plugin/scripts/task-file-bypass-check.ts
 - docs/proposals/quay-product-outline.md
 - tasks/gap-shell-bench-bash-dash-direct-exec.md

@@ -98,15 +98,33 @@ export function recordCheckerCost(opts: { root: string; name: string; ms: number
   return file;
 }
 
-/** Read every parsed record from a checker-cost.jsonl file (skips malformed lines fail-open). */
-export function readCheckerCost(file: string): CheckerCostRecord[] {
+/**
+ * Read every parsed record from a checker-cost.jsonl file (skips malformed lines fail-open).
+ *
+ * ONE reader for every consumer of this carrier. `accept` is an OPTIONAL record predicate applied on
+ * TOP of the always-on `{r && typeof r.name === "string"}` shape guard — a caller whose dataset needs
+ * a stricter record (e.g. "only rows whose `ms` is a finite number") passes a predicate HERE instead
+ * of carrying a private copy of this loop. That parameterization replaced the second copy in
+ * `verification-marginal-return.ts`, which differed only by an added `Number.isFinite(r.ms)`
+ * (semantic-dedup-scan finding `duplicate-readcheckercost`, runId
+ * `semantic-dedup-scan-1796952100026`, verdict `real-duplication`).
+ *
+ * ⛔ Do NOT give that predicate its own loop again: two copies of a fail-open skip-malformed loop
+ * drift on the axes that matter (line splitting, the non-object guard) and the same carrier then
+ * yields different row sets per caller (the `readJsonLines` finding, runId
+ * `semantic-dedup-scan-1790118332027`, is the same lesson one carrier over).
+ */
+export function readCheckerCost(
+  file: string,
+  accept: (r: CheckerCostRecord) => boolean = () => true,
+): CheckerCostRecord[] {
   if (!fs.existsSync(file)) return [];
   const out: CheckerCostRecord[] = [];
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r && typeof r.name === "string") out.push(r);
+      if (r && typeof r.name === "string" && accept(r)) out.push(r);
     } catch {
       // malformed line — skip fail-open (pure-append store must never break readers)
     }

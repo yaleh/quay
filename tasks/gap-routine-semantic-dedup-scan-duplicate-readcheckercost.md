@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-duplicate-readcheckercost
 title: "semantic-dedup-scan: The same symbol name parses the same
   checker-cost.jsonl carrier with the same skip-malformed loop, differing only
   in an added Number.isFinite(ms) predicate"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
