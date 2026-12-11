@@ -24,7 +24,6 @@ import { KNOWN_KINDS, NEVER_RESIDENT_DRIVER, READY_AFTER_DRIVER, assert, driverP
 // gap-selector-fastpath-deterministic-replay: the fast-path decision / canonical-root / replay surface.
 // 直接 import SUT（与 harness 同一份模块实例；⛔ 不在测试里复制判定逻辑）。
 import {
-  consumeForcedOverride,
   readLatestForcedOverride,
   replaySelectorFastPath,
   resolveSelectorRoot,
