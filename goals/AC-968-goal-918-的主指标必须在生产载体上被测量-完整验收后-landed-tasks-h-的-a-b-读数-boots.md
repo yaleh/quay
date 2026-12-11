@@ -47,8 +47,19 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-11T03:03:03.193Z
+    from: achieved
+    to: active
+    actor: goal-driver
+    reason: "AC-967: achieved without a done goal_ac carrier
+      (gap-goal918-throughput-ab-production-carrier:ready)"
+  - at: 2026-12-11T03:53:16.985Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
-  at: 2026-12-11T02:09:32.615Z
+  at: 2026-12-11T03:03:03.192Z
 ---

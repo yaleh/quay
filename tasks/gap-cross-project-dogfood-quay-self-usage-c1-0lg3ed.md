@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c1-0lg3ed
 title: "[cross-project dogfood] goal-driver only reads exit conditions under a
   heading literally starting `退出条件`; a `## 统一指标与退出条件` section reads as…"
-status: ready
+status: done
 labels:
   - gap
   - cross-project-dogfood

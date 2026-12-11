@@ -55,9 +55,6 @@ import { git as runGit } from "./git-runner.ts";
 // 缺失载体——store 把它回传成**被截断到 200 字符**的 stderr，路径正好落在截断点之外（硬规则 4c：
 // 判据点名的量必须穿过所有中间层还取得到）；同一判定器在本进程重判得到的 `reasons[].detail` 才是。
 import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, appendJsonlRow, type Fact, type RoutineSpec, type RoutineRunContext, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask } from "./driver-runtime.ts";
-// The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body at
-// the heading-literal site (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
-import { escapeRegExp } from "./regex-escape.ts";
 // Layer 1b 常驻循环（quality-gate-driver 的通用例程型循环 + 统一轮记录信封，同 meta-driver 的接法）。
 import { runResidentQualityGateLoop } from "./quality-gate-driver.ts";
 // goal 动词的 argv 单一构造点 + 「quay CLI 解析得出吗」的判据（同 meta-driver，⛔ 本文件不另拼路径）。
@@ -1177,22 +1174,16 @@ interface BodySection {
   text: string;
 }
 
-/** 通用『取 body 里标题为 `heading` 的全部节』帮助函数（`退出条件` 与 `范围` 两处共用一份正则逻辑，
- *  ⛔ 不抄第二份——两份漂移是下一个「读不到」缺陷的源头）。
+/** 把 body 按 `## ` 标题切分成节（**唯一**一份切分正则；⛔ 不抄第二份——两份漂移是下一个「读不到」
+ *  缺陷的源头，同 `regex-escape.ts` 收拢十二条逐字重复体的理由）。
  *
- *  `heading` 逐字匹配（正则元字符转义）。`allowHeadingSuffix` 打开时标题按**前缀**匹配（`## 范围` 命中
- *  `## 范围（…）` / `## 范围与非目标`）——真实 GOAL 的节标题几乎都带后缀（quay-fleet 的
- *  `## 范围（docs/design/quay-fleet-design.md §2/§3.1/§7 阶段2）`、本仓的 `## 范围与非目标`），
- *  逐字正则在这种情况下**结构上读不到这一节**，正是本任务要修的缺陷原样重现（同
- *  `task-status-drift-check.ts` 的 `## Acceptance Criteria (runnable — …)` 那个实例）。
- *  ⛔ 退出条件**不开**该项：`hasExitConditions` 是机械可证层，其语义不得因本次改动而变。
+ *  `heading` = 标题行去掉前导 `##`/尾随水平空白后的文本；`text` = 标题后至下一 `## ` 标题（或结尾）的
+ *  节体，已 trim。**按哪种标题取节**由各调用方的谓词决定（逐字 / 前缀 / 段级），本函数不认识「退出条件」。
  *
- *  ⛔ 标题后只允许水平空白（或整行剩余文本），不用 `\s*`——`\s` 含 \n，会把「标题后紧跟的空行 + 下一节
- *  标题」吞进标题匹配，导致空节被误判为「有内容」（原 `exitConditionsText` 注释的同一理由）。 */
-function extractSections(body: string, heading: string, opts: { allowHeadingSuffix?: boolean } = {}): BodySection[] {
-  const esc = escapeRegExp(heading);
-  const suffix = opts.allowHeadingSuffix === true ? "[^\\r\\n]*" : "[ \\t]*";
-  const re = new RegExp(`##[ \\t]+(${esc}${suffix})\\r?\\n([\\s\\S]*?)(?=\\r?\\n##[ \\t]|$)`, "g");
+ *  ⛔ 标题后只允许水平空白，不用 `\s*`——`\s` 含 \n，会把「标题后紧跟的空行 + 下一节标题」吞进标题
+ *  匹配，导致空节被误判为「有内容」（原 `exitConditionsText` 注释的同一理由）。 */
+function splitSections(body: string): BodySection[] {
+  const re = /##[ \t]+([^\r\n]*?)[ \t]*\r?\n([\s\S]*?)(?=\r?\n##[ \t]|$)/g;
   const out: BodySection[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(body)) !== null) {
@@ -1203,10 +1194,52 @@ function extractSections(body: string, heading: string, opts: { allowHeadingSuff
   return out;
 }
 
+/** 取 body 里标题逐字等于 `heading`（`allowHeadingSuffix` 打开时改为**前缀**匹配）的全部节。
+ *
+ *  `allowHeadingSuffix` 用于 `范围`（真实标题几乎都带后缀：`## 范围（docs/…）` / `## 范围与非目标`），
+ *  逐字匹配在这种情况下**结构上读不到这一节**，正是本任务要修的缺陷原样重现（同
+ *  `task-status-drift-check.ts` 的 `## Acceptance Criteria (runnable — …)` 那个实例）。
+ *
+ *  ⚠️ 退出条件**不走本函数**：`## 统一指标与退出条件` 把限定语放在**前面**，前缀模式同样读不到，
+ *  故它走段级谓词 `isExitConditionsHeading`（见下）。 */
+function extractSections(body: string, heading: string, opts: { allowHeadingSuffix?: boolean } = {}): BodySection[] {
+  return splitSections(body).filter((s) =>
+    opts.allowHeadingSuffix === true ? s.heading.startsWith(heading) : s.heading === heading,
+  );
+}
+
+/** 合并标题里连接两个并列块的**段分隔符**（`## 统一指标与退出条件` 的 `与`、`## 退出条件、范围` 的 `、` …）。 */
+const HEADING_SEGMENT_SEP = /[与和及、,，/／]/;
+
+/** 一个 `## ` 标题是否**就是**（或**并列含有**）`segment` 这一节（本文件两处按名取节共用**一份**谓词：
+ *  `退出条件` 与 `业务目标`；⛔ 不抄第二份）。
+ *
+ *  接受（以 `退出条件` 为例）：`退出条件`、`退出条件（终态）`、`统一指标与退出条件`、`退出条件与元机制回读`。
+ *  ⛔ 拒绝：`教训回读（不是退出条件）`、`非退出条件`——含 token 但**不是**这一节，所以按「段」判：
+ *  以分隔符切开、剥掉段尾的括号限定语后，**某一段逐字等于** `segment`。直接用 `includes("退出条件")`
+ *  会把本仓 GOAL-909/910 的真实标题 `## 教训回读（不是退出条件）` 读成退出条件节。
+ *
+ *  WHY（2026-12-11 cross-project dogfood `c1-0lg3ed`，本仓 GOAL-918 实例）：旧实现要求标题逐字
+ *  等于 `退出条件`，`## 统一指标与退出条件` 结构上读不到 ⇒ `hasExitConditions` 返回 false ⇒
+ *  `goalSufficiencyVerdict` 在**读任何在域 AC 之前**就 `return "insufficient"`（硬规则 3b 的镜像
+ *  形态：不是把「读不懂」伪装成合格，而是把「写下了」读成「没写」，目标静默卡死）。
+ *  ⛔ 三态语义不变：本谓词只扩大「这一节在哪」的识别面；判不出仍取 insufficient，方向不变。 */
+function headingCarriesSegment(heading: string, segment: string): boolean {
+  return heading
+    .split(HEADING_SEGMENT_SEP)
+    .map((seg) => seg.trim().replace(/[（(][\s\S]*$/, ""))
+    .some((seg) => seg === segment);
+}
+
+/** `## 退出条件`（含合并/带限定语形态）的标题谓词，见 `headingCarriesSegment`。 */
+function isExitConditionsHeading(heading: string): boolean {
+  return headingCarriesSegment(heading, "退出条件");
+}
+
 /** 取 body 的 `## 退出条件` 节文本（标题后至下一 `## ` 标题或结尾；节体 trim）。无该节 / 节体空 ⇒ ""。
- *  ⛔ 逐字标题（`allowHeadingSuffix` 不开）——行为与本次改动前逐字节一致，机械层不受影响。 */
+ *  多个命中取**第一个**（与本次改动前 `all[0]` 的行为一致）。标题识别见 `isExitConditionsHeading`。 */
 function exitConditionsText(body: string): string {
-  const all = extractSections(body, "退出条件");
+  const all = splitSections(body).filter((s) => isExitConditionsHeading(s.heading));
   return all.length > 0 ? all[0].text : "";
 }
 
@@ -1710,10 +1743,11 @@ export function objectiveAssertionCommand(
 
 /** 业务目标的正文文本：body 的 `## 业务目标` 节；无该节 ⇒ ""（⛔ 不拿整篇 body 顶替——那是把「没写明」
  *  伪装成「写明了」，硬规则 6）。无该节时 prompt 明确告知判定器「未显式写下，从标题与退出条件推断」，
- *  使「目标未写明」本身成为一个可被判定器看见的事实，而不是一段空白。 */
+ *  使「目标未写明」本身成为一个可被判定器看见的事实，而不是一段空白。
+ *  标题识别走 `headingCarriesSegment`（与退出条件同一个谓词）：`## 业务目标（…）` 是写下了，不是没写。 */
 function businessObjectiveText(body: string): string {
-  const m = body.match(/##[ \t]+业务目标[ \t]*\r?\n([\s\S]*?)(?=\r?\n##[ \t]|$)/);
-  return m !== null ? m[1].trim() : "";
+  const all = splitSections(body).filter((s) => headingCarriesSegment(s.heading, "业务目标"));
+  return all.length > 0 ? all[0].text : "";
 }
 
 /** 业务目标层的 prompt：把**两层命题分别**摆明（第一层：AC 覆盖退出条件；第二层：退出条件在**实际

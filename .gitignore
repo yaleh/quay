@@ -778,3 +778,10 @@ meta/*.lock
 # the cursor is `.json` (outside the registry's carrier-name predicate) and is covered here only.
 **/.quay/dispatch-wake-events.jsonl
 **/.quay/dispatch-wake-cursor.json
+# GOAL-918 / AC-968's throughput A/B carrier (.quay/throughput-ab.json) —
+# gap-goal918-throughput-ab-production-carrier. plugin/scripts/throughput-ab.ts writes ONE artifact
+# into the MAIN checkout's .quay/ (that is where AC-968's criterion reads it): the frozen baseline
+# arm, the candidate arm's window + accepted-landed rate, and the seeded bootstrap interval. Runtime
+# state, never git-tracked — the same family as goal-freshness-margin.json / worker-outcome.jsonl.
+# Per-carrier entry, deliberately: this repo has NO `.quay/` catch-all rule.
+**/.quay/throughput-ab.json
