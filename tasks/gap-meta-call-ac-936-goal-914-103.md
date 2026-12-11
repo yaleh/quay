@@ -22,8 +22,6 @@ AC-936 要求主检出 `.quay/goal-requests.jsonl` 里存在一条被 driver 消
 - `goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md`：「结果是：goal 的推进仍然依赖人读 round fact、人写任务、人恢复卡住的任务。」
 - `docs/evidence/2026-11-06-goal-request-queue.md`：「它由第一个真正调用该动词的人创建。worker 的写守卫禁止把主检出路径当作写目标」
 
-**PARKED**（2026-11-07，worker 会话；等人工裁定，见下 ## Worker Reading）：行首标记是本任务的机械停放信号（`ready-pool-check.isParked` 据此把它排除出待派池），目的是让一件【机器结构上做不到】的待人决策不再每轮烧掉一个 worker 会话。解除条件是一条可跑的只读检查，见 ## Worker Reading §4。⛔ 本标记不表示任何人已作出裁定。
-
 ## Worker Reading (2026-11-07) — 本任务要的东西 worker 产不出来
 
 ### 1. 现场读数（直接量，2026-11-07T06:2xZ 采集）
