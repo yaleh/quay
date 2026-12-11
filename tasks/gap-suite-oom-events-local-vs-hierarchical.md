@@ -1,7 +1,7 @@
 ---
 id: gap-suite-oom-events-local-vs-hierarchical
 title: 套件 OOM 判据读层级 memory.events：fixture 的故意 OOM 一旦嵌套进套件 cgroup 就会把整轮判成 oom-killed
-status: todo
+status: ready
 labels:
   - gap
 parent: null
