@@ -93,6 +93,12 @@
 //     [--state-file <path>]          # default: <state-dir>/full-suite-state.json
 //     [--log-file <path>]            # default: <state-dir>/full-suite.log
 //     [--lane-count <n>]             # default: max(1, floor(nproc/1.0)) = nproc (AC1, cost-side-verified)
+//     [--shards <n>]                 # OPT-IN shard mode (gap-suite-parallel-shard-binding): default 1
+//                                    #   (the single scheduler). ≥2 ⇒ the scheduler runs n shard children
+//                                    #   in parallel and fan-ins their certificates (same base/candidate/
+//                                    #   config; selections partition the full set exactly). Whether it
+//                                    #   may become the default is decided by the A/B in
+//                                    #   docs/analysis/suite-parallel-ab.json, not by this flag.
 //     [--serial-concurrency <n>]     # serial-phase internal concurrency, passed to test.sh as
 //                                    #   QUAY_SERIAL_CONCURRENCY (default: host parallelism —
 //                                    #   os.availableParallelism(), gap-ac44-concurrent-phases-
@@ -3133,6 +3139,22 @@ export async function run(argv: string[]): Promise<number> {
     recordSuiteNotRun(logFile, "invalid-args", `invalid --lane-count '${laneCountArg}' (must be a positive integer)`);
     return 1;
   }
+  // gap-suite-parallel-shard-binding — OPT-IN shard mode. 1/unset ⇒ the single scheduler, which is
+  // the DEFAULT: the adjudicating A/B (docs/analysis/suite-parallel-ab.json) may only move the default
+  // on a measured wall-P95 improvement ≥20% with the four guardrails and PSI unchanged. ≥2 ⇒
+  // test.sh's suite-scheduler splits the selected set into that many shards, runs one child per shard
+  // in parallel, and accepts the round only if the shard certificates bind the same base/candidate/
+  // config and their selections partition the full set exactly (the fan-in is inside the scheduler).
+  const shardsArg = flagValue(argv, "--shards");
+  const shardCount = shardsArg === undefined ? 1 : Number(shardsArg);
+  if (shardsArg !== undefined && (!Number.isInteger(shardCount) || shardCount < 1)) {
+    process.stderr.write(`full-suite-runner: invalid --shards '${shardsArg}' (must be a positive integer; 1 = single scheduler)\n`);
+    recordSuiteNotRun(logFile, "invalid-args", `invalid --shards '${shardsArg}' (must be a positive integer; 1 = single scheduler)`);
+    return 1;
+  }
+  if (shardCount >= 2) {
+    process.stderr.write(`full-suite-runner: shard mode ON — ${shardCount} shards (certificates under <root>/.quay/suite-shard-certs/)\n`);
+  }
 
   // gap-load-sensitive-serial-phase-unbounded-growth-measure-first AC2/AC3 (measure-first): the
   // load-sensitive phase concurrency overrides. An explicit --serial-concurrency / --lowconc-
@@ -3909,6 +3931,10 @@ export async function run(argv: string[]): Promise<number> {
           QUAY_SUITE_HEAVY_MAX_CONCURRENT: String(heavyMaxConcurrent),
         }
       : {}),
+    // gap-suite-parallel-shard-binding — the OPT-IN shard count (env, not a flag: test.sh invokes
+    // suite-scheduler with its own argv and cannot carry this flag without editing test.sh). Absent
+    // ⇒ the single scheduler (the default, unchanged).
+    ...(shardCount >= 2 ? { QUAY_SUITE_SHARDS: String(shardCount) } : {}),
   };
   if (useSystemdRun) {
     // The bounded child is started BY THE ADAPTER (Plan §1's second method): the runner hands it the
@@ -6022,6 +6048,7 @@ const RUNNER_VALUE_FLAGS: readonly string[] = [
   "--log-file",
   "--command",
   "--lane-count",
+  "--shards",
   "--serial-concurrency",
   "--lowconc-concurrency",
   "--buckets",
@@ -6080,6 +6107,12 @@ Options:
   --command <cmd>               the suite command (default: bash scripts/test.sh)
   --buckets <task-id>           run the task's bucket subset via test.sh --buckets
   --lane-count <n>              test.sh concurrency (default: host-derived)
+  --shards <n>                  OPT-IN shard mode (default 1 = single scheduler): the suite scheduler
+                                splits the selected set into n shards, runs them in parallel, and
+                                accepts the round only when the shard certificates bind one
+                                base/candidate/config and partition the full selection exactly
+                                (docs/analysis/suite-parallel-ab.json holds the A/B that adjudicates
+                                whether this may become the default)
   --serial-concurrency <n>      serial-phase concurrency (QUAY_SERIAL_CONCURRENCY)
   --lowconc-concurrency <n>     lowconc-phase concurrency (QUAY_LOWCONC_CONCURRENCY)
   --runner <outer|inner>        layer identity recorded on the round

@@ -66,6 +66,10 @@
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import path from "node:path";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { classifyFile, type DeclaredGroup } from "./runner-grouping.ts";
 import { loadDurationAverages, orderByLpt, loadBaselineDurations, type LptReport } from "./suite-lpt-order.ts";
@@ -353,6 +357,10 @@ export interface RunResult {
   failed: number;
   /** files that finished with a non-zero exit (or a signal) — the pass/fail-neutral aggregate. */
   failedFiles: string[];
+  /** EVERY dispatched file with its verdict, in dispatch order — the shard certificate's result
+   *  payload (gap-suite-parallel-shard-binding). `failedFiles` alone cannot prove the result covers
+   *  the shard's DECLARED selection; this list can. */
+  perFile: Array<{ file: string; passed: boolean }>;
 }
 
 // The raw-diagnostic filter (`dropRawDiagnostics`) is IMPORTED from measure-suite-reporter.mjs —
@@ -396,6 +404,7 @@ export function runScheduler(opts: {
   let nextId = 1;
   const running = new Map<number, { file: string; group: SuiteGroup | "heavy"; startMs: number }>();
   const failedFiles: string[] = [];
+  const perFile: Array<{ file: string; passed: boolean }> = [];
   const schedulerStartMs = Date.now();
   // ── the HEAVY tail's own accounting (deliberately OUTSIDE `stats`/`active`) ────────────────────
   // `active` and `stats` are keyed by `SuiteGroup`, i.e. by the reliability-cap core's buckets. The
@@ -424,6 +433,7 @@ export function runScheduler(opts: {
       const st = isHeavy ? heavyStats : stats[rec.group];
       const passed = failedCount === 0;
       st.durs.push(dur);
+      perFile.push({ file: rec.file, passed });
       if (!passed) {
         st.failed++;
         failedFiles.push(rec.file);
@@ -529,7 +539,7 @@ export function runScheduler(opts: {
         heavyQueue.length === 0
       ) {
         process.stderr.write(`__OVERHEAD__ scheduler_ms=${Date.now() - schedulerStartMs}\n`);
-        resolve({ failed: failedFiles.length, failedFiles });
+        resolve({ failed: failedFiles.length, failedFiles, perFile });
       }
     };
 
@@ -551,6 +561,669 @@ function emitGroup(group: SuiteGroup | "heavy", concurrency: number, st: GroupSt
     `__GROUP__ concurrency=${concurrency} files=${st.durs.length} sum_ms=${sumMs} floor_ms=${floorMs} capped=0\n`,
   );
   process.stderr.write(`__OVERHEAD__ ${group}_phase_ms=${st.endMs - st.startMs}\n`);
+}
+
+// ── shard parallel + certificate binding (gap-suite-parallel-shard-binding) ──────────────────────
+//
+// OPT-IN shard mode. `QUAY_SUITE_SHARDS=<n>` (or --shards <n>) turns the one scheduler into a PARENT
+// that: (1) splits the selected file list into n deterministic shards, (2) runs one CHILD scheduler
+// per shard in parallel, (3) fan-ins the shards only when every shard certificate binds the same
+// base SHA / candidate SHA / config hash AND the shard selections partition the full selection
+// exactly (no duplicate, no omission) AND each shard's per-file result covers its declared selection.
+//
+// Lane budget: the parent DIVIDES its aggregate budget (floor(budget/n), minimum 1 per shard) — the
+// shard mode compares SCHEDULING SHAPE at an equal lane budget, it does not manufacture speed by
+// multiplying concurrency (which would confound the A/B and risk the memory ceiling).
+//
+// WHY THE FIVE FIELDS: a parallel suite's verdict is only as trustworthy as the claim that all its
+// pieces measured the SAME thing. baseSha/candidateSha bind the code under test, configSha256 binds
+// the suite configuration (budgets, groups, LPT, heavy bucket, test patterns, shard count),
+// selectionSha256 binds the shard's own test set, resultSha256 binds its per-file verdicts. The
+// verifier RECOMPUTES the two hashes from the certificate's own payload, so a spliced certificate
+// from another commit/config/test-set is a HARD failure (exit 1). ⛔ A verifier that cannot read its
+// inputs returns `evaluated:false` AND `ok:false` — "not evaluated" must never share the shape of
+// "passed" (硬规则 3b), and fan-in must not wave it through.
+//
+// The DEFAULT stays OFF (one scheduler, no certificates). AC5 of the introducing task is explicit:
+// the default may only change on a measured wall-P95 improvement ≥20% with the guardrails and PSI
+// unchanged; the A/B that adjudicates it is docs/analysis/suite-parallel-ab.json.
+
+export const SHARD_CERT_SCHEMA = "quay-suite-shard-cert/v1";
+export const SHARD_FANIN_SCHEMA = "quay-suite-shard-fanin/v1";
+export const SHARD_CONFIG_SCHEMA = "quay-suite-shard-config/v1";
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const HEX_SHA = /^[0-9a-f]{40,64}$/;
+
+export function sha256Hex(text: string): string {
+  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** The ONE canonical spelling a selection/result hash is computed over: repo-relative (when the file
+ *  lives under `root`), sorted, de-duplicated. Two spellings of the same file (absolute from
+ *  `test.sh --list-files`, repo-relative from a round record) hash identically — otherwise a shard
+ *  certificate would be "different" from itself depending on how it was spelled. */
+export function canonicalSelection(files: string[], root: string): string[] {
+  const out = new Set<string>();
+  for (const f of files) out.add(normFileKey(f, root));
+  return [...out].sort();
+}
+
+export function selectionSha256(files: string[], root: string): string {
+  return sha256Hex(`selection/v1\n${canonicalSelection(files, root).join("\n")}\n`);
+}
+
+/** The shard-run configuration every shard must share. Fields are supplied by the caller from ITS OWN
+ *  state (argv/env); the parent and each child each build this object themselves and hash it — the
+ *  hash is therefore DERIVED on both sides, never copied parent→child (a copied hash would be a
+ *  value that cannot be false: 硬规则 4). */
+export interface ShardSuiteConfig {
+  shardCount: number;
+  budgetsPerShard: SchedulerBudgets;
+  groups: string | null;
+  lptEnabled: boolean;
+  lptRounds: number;
+  baseline: string | null;
+  heavyFiles: string[];
+  heavyMaxConcurrent: number | null;
+  testNamePatterns: string[];
+  nodeVersion: string;
+}
+
+export function shardConfigCanonical(c: ShardSuiteConfig): string {
+  return JSON.stringify({
+    schema: SHARD_CONFIG_SCHEMA,
+    shardCount: c.shardCount,
+    budgetsPerShard: {
+      serial: c.budgetsPerShard.serial,
+      lowconc: c.budgetsPerShard.lowconc,
+      main: c.budgetsPerShard.main,
+    },
+    groups: c.groups ?? null,
+    lptEnabled: c.lptEnabled,
+    lptRounds: c.lptRounds,
+    baseline: c.baseline ?? null,
+    heavyFiles: [...c.heavyFiles].sort(),
+    heavyMaxConcurrent: c.heavyMaxConcurrent ?? null,
+    testNamePatterns: [...c.testNamePatterns].sort(),
+    node: c.nodeVersion,
+  });
+}
+
+export function shardConfigSha256(c: ShardSuiteConfig): string {
+  return sha256Hex(`config/v1\n${shardConfigCanonical(c)}\n`);
+}
+
+/** Per-shard group budgets: the parent's aggregate budget DIVIDED across shards (floor, minimum 1).
+ *  Sum ≤ the aggregate, so the shard arm never gets more lanes than the serial arm it is compared to. */
+export function divideBudgets(b: SchedulerBudgets, shardCount: number): SchedulerBudgets {
+  const n = Math.max(1, Math.floor(shardCount));
+  const div = (v: number) => Math.max(1, Math.floor(Math.max(1, v) / n));
+  return { serial: div(b.serial), lowconc: div(b.lowconc), main: div(b.main) };
+}
+
+/** A deterministic, load-balanced shard plan (LPT greedy over the EXISTING duration carrier:
+ *  `.quay/verification-round.jsonl` — no new measurer). Files are keyed by canonical repo-relative
+ *  spelling for ordering (stable across absolute/relative inputs) but handed back in their ORIGINAL
+ *  spelling, because the child feeds them straight into node:test. Ties break on the key, so the
+ *  same (files, durations, count) always yields the same plan. */
+export function buildShardPlan(
+  files: string[],
+  count: number,
+  durations: Map<string, number>,
+  root: string,
+): string[][] {
+  const n = Math.max(1, Math.floor(count));
+  const byKey = new Map<string, string>();
+  for (const f of files) {
+    const k = normFileKey(f, root);
+    if (!byKey.has(k)) byKey.set(k, f);
+  }
+  const keys = [...byKey.keys()].sort();
+  const dur = (k: string) => durations.get(k) ?? 0;
+  keys.sort((a, b) => dur(b) - dur(a) || (a < b ? -1 : a > b ? 1 : 0));
+  const shards: string[][] = Array.from({ length: n }, () => []);
+  const loads = new Array<number>(n).fill(0);
+  for (const k of keys) {
+    // Least loaded shard; ties break on the FEWER-FILES shard, then on the lowest index. The file
+    // count tie-break is load-bearing when no duration is known (a fresh checkout: every load is 0),
+    // where a load-only comparison would pile EVERY file onto shard 0 and leave the other shards empty.
+    let pick = 0;
+    for (let i = 1; i < n; i++) {
+      if (loads[i] < loads[pick] || (loads[i] === loads[pick] && shards[i].length < shards[pick].length)) pick = i;
+    }
+    shards[pick].push(k);
+    loads[pick] += dur(k);
+  }
+  // Deterministic order INSIDE a shard (by key), spelled as the caller handed it in.
+  return shards.map((keysOfShard) => keysOfShard.sort().map((k) => byKey.get(k) as string));
+}
+
+export interface ShardCertificate {
+  schema: typeof SHARD_CERT_SCHEMA;
+  shardIndex: number;
+  shardCount: number;
+  baseSha: string | null;
+  candidateSha: string | null;
+  configSha256: string | null;
+  selectionSha256: string | null;
+  resultSha256: string | null;
+  /** Canonical (repo-relative where possible, sorted) spelling of this shard's DECLARED selection. */
+  files: string[];
+  /** Every dispatched file with its verdict — the payload resultSha256 binds. */
+  perFile: Array<{ file: string; passed: boolean }>;
+  counts: { files: number; failed: number };
+  exitCode: number;
+  startedAtMs: number;
+  endedAtMs: number;
+  wallMs: number;
+}
+
+/** Hash the per-file verdict payload + exit code. Sorted so dispatch order cannot change the hash. */
+export function resultSha256(
+  perFile: Array<{ file: string; passed: boolean }>,
+  exitCode: number,
+  root: string,
+): string {
+  const rows = perFile
+    .map((p) => `${normFileKey(p.file, root)}\t${p.passed ? "pass" : "fail"}`)
+    .sort()
+    .join("\n");
+  return sha256Hex(`result/v1\nexit=${exitCode}\n${rows}\n`);
+}
+
+export type ShardMismatchKind =
+  | "incomplete"
+  | "missing-shard"
+  | "duplicate-shard"
+  | "base"
+  | "candidate"
+  | "config"
+  | "selection"
+  | "overlap"
+  | "missing-file"
+  | "extra"
+  | "result";
+
+export interface ShardMismatch {
+  kind: ShardMismatchKind;
+  shard: number | null;
+  detail: string;
+}
+
+export interface ShardExpectations {
+  shardCount: number;
+  /** The FULL selection the shards must partition, in any spelling. */
+  files: string[];
+  /** Normalization root for `files` and for recomputing the certificates' hashes. */
+  root: string;
+  baseSha?: string | null;
+  candidateSha?: string | null;
+  configSha256?: string | null;
+}
+
+export interface ShardVerification {
+  evaluated: boolean;
+  ok: boolean;
+  shardCount: number;
+  mismatches: ShardMismatch[];
+  /** Aggregated verdicts: canonical file key → passed. A file cannot appear twice (overlap is a
+   *  mismatch), so this map IS the fan-in of the shard results. */
+  verdicts: Record<string, boolean>;
+  failedFiles: string[];
+  files: number;
+}
+
+/**
+ * THE FAN-IN VERIFIER. Takes raw (untrusted) certificates — as parsed from disk — plus the
+ * round's expectations, and decides whether the shard set may be accepted.
+ *
+ * Hard-fail rules (each maps to one of the four negative controls in the AC):
+ *   · base      — every certificate's baseSha equals the expectation (cross-version splice rejected);
+ *   · candidate — same for candidateSha;
+ *   · config    — same for configSha256 (budgets/groups/LPT/heavy/patterns/shard count);
+ *   · selection — the union of the shards' declared selections EQUALS the full selection exactly
+ *                 (no missing file, no overlap/duplicate, no extra); each certificate's own
+ *                 selectionSha256 must recompute from its `files`;
+ *   · result    — each certificate's resultSha256 must recompute from its own perFile+exitCode, its
+ *                 perFile files must equal its declared selection, and its exitCode must agree with
+ *                 its failure count.
+ * Missing/unreadable certificates are NOT a pass: `evaluated` says whether the input could be read at
+ * all, and `ok` is false whenever anything is incomplete or mismatched (硬规则 3b).
+ */
+export function verifyShardCertificates(certs: unknown[], exp: ShardExpectations): ShardVerification {
+  const mismatches: ShardMismatch[] = [];
+  const verdicts: Record<string, boolean> = {};
+  const failedFiles: string[] = [];
+  const shardCount = Math.max(1, Math.floor(exp.shardCount));
+  const expectedKeys = new Set(canonicalSelection(exp.files, exp.root));
+  const byIndex = new Map<number, ShardCertificate>();
+
+  if (certs.length === 0) {
+    return {
+      evaluated: false,
+      ok: false,
+      shardCount,
+      mismatches: [
+        { kind: "incomplete", shard: null, detail: "no shard certificates were readable — verdict not evaluated (⛔ not a pass)" },
+      ],
+      verdicts,
+      failedFiles,
+      files: 0,
+    };
+  }
+
+  const asCert = (raw: unknown): ShardCertificate | null => {
+    if (typeof raw !== "object" || raw === null) return null;
+    const c = raw as Partial<ShardCertificate>;
+    if (c.schema !== SHARD_CERT_SCHEMA) return null;
+    if (!Number.isInteger(c.shardIndex) || !Number.isInteger(c.shardCount)) return null;
+    if (typeof c.shardIndex !== "number" || typeof c.shardCount !== "number") return null;
+    if (!Array.isArray(c.files) || !Array.isArray(c.perFile)) return null;
+    if (typeof c.counts !== "object" || c.counts === null) return null;
+    return c as ShardCertificate;
+  };
+
+  for (const raw of certs) {
+    const cert = asCert(raw);
+    if (cert === null) {
+      mismatches.push({ kind: "incomplete", shard: null, detail: "a certificate is unreadable or carries an unknown schema" });
+      continue;
+    }
+    if (cert.shardCount !== shardCount) {
+      mismatches.push({
+        kind: "incomplete",
+        shard: cert.shardIndex,
+        detail: `certificate declares shardCount=${cert.shardCount}, the round expects ${shardCount}`,
+      });
+      continue;
+    }
+    if (!Number.isInteger(cert.shardIndex) || cert.shardIndex < 0 || cert.shardIndex >= shardCount) {
+      mismatches.push({ kind: "incomplete", shard: cert.shardIndex, detail: "shardIndex out of range" });
+      continue;
+    }
+    if (byIndex.has(cert.shardIndex)) {
+      mismatches.push({ kind: "duplicate-shard", shard: cert.shardIndex, detail: "two certificates claim the same shardIndex" });
+      continue;
+    }
+    byIndex.set(cert.shardIndex, cert);
+  }
+  for (let i = 0; i < shardCount; i++) {
+    if (!byIndex.has(i)) {
+      mismatches.push({ kind: "missing-shard", shard: i, detail: `shard ${i} produced no certificate (it crashed, or never ran)` });
+    }
+  }
+
+  const firstOf = (pick: (c: ShardCertificate) => string | null): string | null => {
+    for (const c of byIndex.values()) {
+      const v = pick(c);
+      if (typeof v === "string" && v !== "") return v;
+    }
+    return null;
+  };
+
+  // ── identity fields: complete, and identical across every shard ───────────────────────────────
+  const identity = (field: "baseSha" | "candidateSha", kind: "base" | "candidate") => {
+    for (const [i, c] of byIndex) {
+      const v = c[field];
+      if (typeof v !== "string" || !HEX_SHA.test(v)) {
+        mismatches.push({ kind: "incomplete", shard: i, detail: `${field} is missing or not a git SHA` });
+      }
+    }
+    if (mismatches.some((m) => m.kind === "incomplete")) return;
+    const distinct = new Set([...byIndex.values()].map((c) => c[field] as string));
+    if (distinct.size > 1) {
+      mismatches.push({
+        kind,
+        shard: null,
+        detail: `shards disagree on ${field}: ${[...distinct].join(", ")} (cross-version splice)`,
+      });
+    }
+    const expected = field === "baseSha" ? exp.baseSha : exp.candidateSha;
+    if (expected !== undefined && expected !== null) {
+      const first = firstOf((c) => c[field]);
+      if (first !== expected) {
+        mismatches.push({ kind, shard: null, detail: `${field} ${first ?? "<missing>"} ≠ expected ${expected}` });
+      }
+    }
+  };
+  identity("baseSha", "base");
+  identity("candidateSha", "candidate");
+
+  // ── config: complete, identical, and equal to what the round ran with ──────────────────────────
+  const configs = new Set<string>();
+  for (const [i, c] of byIndex) {
+    if (typeof c.configSha256 !== "string" || !HEX64.test(c.configSha256)) {
+      mismatches.push({ kind: "incomplete", shard: i, detail: "configSha256 is missing or malformed" });
+      continue;
+    }
+    configs.add(c.configSha256);
+  }
+  if (configs.size > 1) {
+    mismatches.push({ kind: "config", shard: null, detail: `shards ran with different configs: ${[...configs].join(", ")}` });
+  }
+  if (exp.configSha256 !== undefined && exp.configSha256 !== null) {
+    const first = firstOf((c) => c.configSha256);
+    if (first !== exp.configSha256) {
+      mismatches.push({ kind: "config", shard: null, detail: `configSha256 ${first ?? "<missing>"} ≠ expected ${exp.configSha256}` });
+    }
+  }
+
+  // ── selection: each hash recomputes; the union is EXACTLY the full selection ───────────────────
+  const seen = new Map<string, number>();
+  for (const [i, c] of byIndex) {
+    if (typeof c.selectionSha256 !== "string" || !HEX64.test(c.selectionSha256)) {
+      mismatches.push({ kind: "incomplete", shard: i, detail: "selectionSha256 is missing or malformed" });
+      continue;
+    }
+    const keys = canonicalSelection(c.files, exp.root);
+    const recomputed = selectionSha256(keys, "");
+    if (recomputed !== c.selectionSha256) {
+      mismatches.push({
+        kind: "selection",
+        shard: i,
+        detail: `selectionSha256 does not match the certificate's own file list (declared ${c.selectionSha256.slice(0, 12)}…, recomputed ${recomputed.slice(0, 12)}…)`,
+      });
+    }
+    for (const k of keys) {
+      const prev = seen.get(k);
+      if (prev !== undefined) {
+        mismatches.push({ kind: "overlap", shard: i, detail: `${k} is claimed by shard ${prev} AND shard ${i} (duplicate execution)` });
+      } else {
+        seen.set(k, i);
+      }
+    }
+  }
+  for (const k of expectedKeys) {
+    if (!seen.has(k)) mismatches.push({ kind: "missing-file", shard: null, detail: `${k} is in the full selection but in no shard` });
+  }
+  for (const k of seen.keys()) {
+    if (!expectedKeys.has(k)) mismatches.push({ kind: "extra", shard: null, detail: `${k} was run by a shard but is not in the round's selection` });
+  }
+
+  // ── result: recomputes from its own payload, and covers the shard's declared selection ────────
+  for (const [i, c] of byIndex) {
+    const declared = new Set(canonicalSelection(c.files, exp.root));
+    const ran = new Set(canonicalPerFileKeys(c.perFile, exp.root));
+    for (const k of declared) {
+      if (!ran.has(k)) mismatches.push({ kind: "result", shard: i, detail: `${k} was assigned to shard ${i} but has no result row` });
+    }
+    for (const k of ran) {
+      if (!declared.has(k)) mismatches.push({ kind: "result", shard: i, detail: `${k} has a result row in shard ${i} but is not in its declared selection` });
+    }
+    if (typeof c.resultSha256 !== "string" || !HEX64.test(c.resultSha256)) {
+      mismatches.push({ kind: "incomplete", shard: i, detail: "resultSha256 is missing or malformed" });
+    } else {
+      const recomputed = resultSha256(c.perFile, c.exitCode, exp.root);
+      if (recomputed !== c.resultSha256) {
+        mismatches.push({
+          kind: "result",
+          shard: i,
+          detail: `resultSha256 does not match the certificate's own per-file results (declared ${c.resultSha256.slice(0, 12)}…, recomputed ${recomputed.slice(0, 12)}…)`,
+        });
+      }
+    }
+    const failedRows = c.perFile.filter((p) => p.passed !== true).length;
+    if (c.counts.files !== c.perFile.length) {
+      mismatches.push({ kind: "result", shard: i, detail: `counts.files=${c.counts.files} ≠ ${c.perFile.length} result rows` });
+    }
+    if (c.counts.failed !== failedRows) {
+      mismatches.push({ kind: "result", shard: i, detail: `counts.failed=${c.counts.failed} ≠ ${failedRows} failed rows` });
+    }
+    const expectedExit = failedRows > 0 ? 1 : 0;
+    if (c.exitCode !== expectedExit) {
+      mismatches.push({ kind: "result", shard: i, detail: `exitCode=${c.exitCode} disagrees with ${failedRows} failed file(s)` });
+    }
+    for (const p of c.perFile) {
+      const k = normFileKey(p.file, exp.root);
+      verdicts[k] = p.passed === true;
+      if (p.passed !== true) failedFiles.push(k);
+    }
+  }
+
+  return {
+    evaluated: true,
+    ok: mismatches.length === 0,
+    shardCount,
+    mismatches,
+    verdicts,
+    failedFiles: failedFiles.sort(),
+    files: Object.keys(verdicts).length,
+  };
+}
+
+function canonicalPerFileKeys(perFile: Array<{ file: string; passed: boolean }>, root: string): string[] {
+  return [...new Set(perFile.map((p) => normFileKey(p.file, root)))];
+}
+
+/** Read a round's shard certificates from disk and verify them against the round's OWN manifest
+ *  (`fan-in.json`, written by the parent before verification — it carries the expectations, not the
+ *  verdict). A missing/unreadable manifest is `evaluated:false` + `ok:false`: never a pass. */
+export function verifyShardCertDir(dir: string): ShardVerification {
+  let manifest: {
+    schema?: unknown;
+    shardCount?: unknown;
+    root?: unknown;
+    baseSha?: unknown;
+    candidateSha?: unknown;
+    configSha256?: unknown;
+    files?: unknown;
+  } | null = null;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(dir, "fan-in.json"), "utf8"));
+  } catch {
+    manifest = null;
+  }
+  const empty: ShardVerification = {
+    evaluated: false,
+    ok: false,
+    shardCount: 0,
+    mismatches: [{ kind: "incomplete", shard: null, detail: `fan-in.json is missing/unreadable in ${dir} — verdict not evaluated (⛔ not a pass)` }],
+    verdicts: {},
+    failedFiles: [],
+    files: 0,
+  };
+  if (
+    manifest === null ||
+    manifest.schema !== SHARD_FANIN_SCHEMA ||
+    typeof manifest.shardCount !== "number" ||
+    !Array.isArray(manifest.files)
+  ) {
+    return empty;
+  }
+  const certs: unknown[] = [];
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => /^shard-\d+\.json$/.test(n)).sort();
+  } catch {
+    names = [];
+  }
+  for (const n of names) {
+    try {
+      certs.push(JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")));
+    } catch {
+      certs.push(null); // unreadable certificate → the verifier reports it, never silently drops it
+    }
+  }
+  return verifyShardCertificates(certs, {
+    shardCount: manifest.shardCount,
+    files: manifest.files as string[],
+    root: typeof manifest.root === "string" ? manifest.root : "",
+    baseSha: typeof manifest.baseSha === "string" ? manifest.baseSha : null,
+    candidateSha: typeof manifest.candidateSha === "string" ? manifest.candidateSha : null,
+    configSha256: typeof manifest.configSha256 === "string" ? manifest.configSha256 : null,
+  });
+}
+
+export function resolveSuiteIdentity(root: string): { baseSha: string | null; candidateSha: string | null } {
+  const git = (args: string[]): string | null => {
+    try {
+      const out = execFileSync("git", ["-C", root, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      return out === "" ? null : out;
+    } catch {
+      return null;
+    }
+  };
+  const candidateSha = git(["rev-parse", "HEAD"]);
+  let baseSha: string | null = null;
+  for (const ref of ["develop", "origin/develop"]) {
+    baseSha = git(["merge-base", "HEAD", ref]);
+    if (baseSha !== null) break;
+  }
+  if (baseSha === null) baseSha = process.env.QUAY_SUITE_BASE_SHA ?? null;
+  return { baseSha, candidateSha };
+}
+
+export interface ShardRunOptions {
+  files: string[];
+  budgets: SchedulerBudgets;
+  groups?: string;
+  rounds: number;
+  lptEnabled: boolean;
+  baseline?: string;
+  heavyFiles: string[];
+  heavyMaxConcurrent: number | null;
+  testNamePatterns: string[];
+  root: string;
+  mainRoot: string;
+  shardCount: number;
+  /** Explicit certificate directory. Default: <root>/.quay/suite-shard-certs/<run-id>. */
+  certDir?: string;
+  /** The parent's own argv, forwarded to the children (so they see the same flags/env). */
+  argv: string[];
+}
+
+export interface ShardRunResult {
+  verification: ShardVerification;
+  certDir: string;
+  childExitCodes: number[];
+}
+
+/** Spawn one scheduler child per shard, then fan in from the WRITTEN certificates. */
+export async function runShardedSuite(opts: ShardRunOptions): Promise<ShardRunResult> {
+  const shardCount = Math.max(2, Math.floor(opts.shardCount));
+  const budgetsPerShard = divideBudgets(opts.budgets, shardCount);
+  const runId = process.env.QUAY_SUITE_RUN_ID || `${Date.now()}-${process.pid}`;
+  const certDir = opts.certDir ?? path.join(opts.root, ".quay", "suite-shard-certs", runId);
+  fs.mkdirSync(certDir, { recursive: true });
+
+  const config: ShardSuiteConfig = {
+    shardCount,
+    budgetsPerShard,
+    groups: opts.groups ?? null,
+    lptEnabled: opts.lptEnabled,
+    lptRounds: opts.rounds,
+    baseline: opts.baseline ?? null,
+    heavyFiles: opts.heavyFiles,
+    heavyMaxConcurrent: opts.heavyMaxConcurrent,
+    testNamePatterns: opts.testNamePatterns,
+    nodeVersion: process.version,
+  };
+  const configSha256 = shardConfigSha256(config);
+  const { baseSha, candidateSha } = resolveSuiteIdentity(opts.root);
+
+  const durations = loadDurationAverages(
+    path.join(opts.mainRoot, ".quay", "verification-round.jsonl"),
+    opts.mainRoot,
+    opts.rounds,
+  );
+  const plan = buildShardPlan(opts.files, shardCount, durations, opts.root);
+  const fullSelection = plan.flatMap((s) => canonicalSelection(s, opts.root));
+  const shardHashes = plan.map((s) => selectionSha256(s, opts.root));
+
+  // The manifest carries the EXPECTATIONS (not a verdict) — verification reads it back from disk, so
+  // the accept/reject decision is made on the artifacts a later reader/splicer would also see.
+  const manifest = {
+    schema: SHARD_FANIN_SCHEMA,
+    runId,
+    root: opts.root,
+    shardCount,
+    baseSha,
+    candidateSha,
+    configSha256,
+    config,
+    files: fullSelection,
+    shardSelectionSha256: shardHashes,
+    shardFiles: plan.map((s) => canonicalSelection(s, opts.root).length),
+    createdAtMs: Date.now(),
+  };
+  const manifestPath = path.join(certDir, "fan-in.json");
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+  process.stderr.write(
+    `scheduler: shard mode shards=${shardCount} budgets_per_shard=serial:${budgetsPerShard.serial},lowconc:${budgetsPerShard.lowconc},main:${budgetsPerShard.main} ` +
+      `files=${opts.files.length} base=${baseSha ?? "<unresolved>"} candidate=${candidateSha ?? "<unresolved>"} dir=${certDir}\n`,
+  );
+
+  const scriptPath = fileURLToPath(import.meta.url);
+  const forwarded: string[] = [];
+  for (let i = 0; i < opts.argv.length; i++) {
+    const a = opts.argv[i];
+    if (a === "--shards" || a === "--shard-certs-dir" || a === "--verify-shard-certs") {
+      i++; // drop the flag AND its value — the child gets its shard identity from the environment
+      continue;
+    }
+    forwarded.push(a);
+  }
+  const startedAtMs = Date.now();
+  const childExitCodes: number[] = [];
+  const children = plan.map((shardFiles, index) => {
+    const certPath = path.join(certDir, `shard-${index}.json`);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      QUAY_SUITE_SHARD_INDEX: String(index),
+      QUAY_SUITE_SHARD_COUNT: String(shardCount),
+      QUAY_SUITE_SHARD_CERT: certPath,
+      QUAY_SUITE_SHARD_BUDGETS: JSON.stringify(budgetsPerShard),
+    };
+    const child = spawn(process.execPath, [...process.execArgv, scriptPath, ...forwarded], {
+      cwd: process.cwd(),
+      stdio: ["pipe", "inherit", "inherit"],
+      env,
+    });
+    child.stdin.write(`${shardFiles.join("\n")}\n`);
+    child.stdin.end();
+    return new Promise<number>((resolve) => {
+      child.on("error", () => resolve(126));
+      child.on("close", (code, signal) => {
+        const exit = code === null ? (signal ? 137 : 1) : code;
+        childExitCodes[index] = exit;
+        resolve(exit);
+      });
+    });
+  });
+  await Promise.all(children);
+
+  const verification = verifyShardCertDir(certDir);
+  // Record the fan-in verdict beside the expectations (readers may consume either; the VERDICT is
+  // recomputed on every verification, so this copy is convenience, never the source of truth).
+  fs.writeFileSync(
+    manifestPath,
+    `${JSON.stringify(
+      {
+        ...manifest,
+        finishedAtMs: Date.now(),
+        wallMs: Date.now() - startedAtMs,
+        childExitCodes,
+        verdict: { evaluated: verification.evaluated, ok: verification.ok, files: verification.files, failed: verification.failedFiles.length },
+        mismatches: verification.mismatches,
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  process.stderr.write(
+    `__SHARD_FANIN__ evaluated=${verification.evaluated} ok=${verification.ok} shards=${shardCount} files=${verification.files} ` +
+      `failed=${verification.failedFiles.length} mismatches=${verification.mismatches.length} dir=${certDir}\n`,
+  );
+  for (const m of verification.mismatches) {
+    process.stderr.write(`__SHARD_MISMATCH__ kind=${m.kind} shard=${m.shard ?? "null"} ${m.detail}\n`);
+  }
+  return { verification, certDir, childExitCodes };
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────────
@@ -582,10 +1255,14 @@ function parseArgs(argv: string[]): {
   groups?: string;
   rounds: number;
   help: boolean;
+  /** Shard mode (gap-suite-parallel-shard-binding): 0/1 = off (the default), ≥2 = shard count. */
+  shards: number;
+  shardCertDir?: string;
+  verifyShardCerts?: string;
 } {
   const { flags, lists, help } = baseParseArgs(argv, {
     minArgs: 0,
-    usage: "--root <repo> --main-root <main-checkout> --serial-concurrency <S> --lowconc-concurrency <L> --main-concurrency <M> [--groups <csv>] [--rounds <N>] [--baseline <path>] [<node --test flags...>]",
+    usage: "--root <repo> --main-root <main-checkout> --serial-concurrency <S> --lowconc-concurrency <L> --main-concurrency <M> [--groups <csv>] [--rounds <N>] [--baseline <path>] [--shards <n>] [--shard-certs-dir <dir>] [--verify-shard-certs <dir>] [<node --test flags...>]",
     help: "return",
     unknown: "skip",
     flags: {
@@ -599,6 +1276,12 @@ function parseArgs(argv: string[]): {
       "main-concurrency": { type: "string" },
       "test-concurrency": { type: "string" },
       "test-name-pattern": { type: "string[]" },
+      // Shard mode flags (gap-suite-parallel-shard-binding). Declared so the parser maps each onto the
+      // typed shape; `QUAY_SUITE_SHARDS` is the production entry (test.sh invokes this CLI and the
+      // runner cannot add flags to that invocation without editing test.sh).
+      shards: { type: "string" },
+      "shard-certs-dir": { type: "string" },
+      "verify-shard-certs": { type: "string" },
     },
   });
   // A flag that carried no value at all reads as "" from the parser (trailing `--flag`, or an
@@ -613,6 +1296,11 @@ function parseArgs(argv: string[]): {
   if (Number.isInteger(n) && n >= 1) rounds = n;
   const root = str(flags.root) ?? process.cwd();
   const mainRoot = str(flags["main-root"]) ?? "";
+  // Shard count: the flag wins, else the declared env (`QUAY_SUITE_SHARDS` — the production entry
+  // used by test.sh/full-suite-runner). Anything below 2 is "off": the default stays the single
+  // scheduler until the A/B in docs/analysis/suite-parallel-ab.json justifies changing it (AC5).
+  const shardsRaw = Number(str(flags.shards) ?? process.env.QUAY_SUITE_SHARDS ?? "");
+  const shards = Number.isInteger(shardsRaw) && shardsRaw >= 2 ? shardsRaw : 0;
   return {
     budgets: {
       serial: budget(flags["serial-concurrency"]),
@@ -625,6 +1313,9 @@ function parseArgs(argv: string[]): {
     groups: str(flags.groups),
     rounds,
     help: help === true,
+    shards,
+    shardCertDir: str(flags["shard-certs-dir"]),
+    verifyShardCerts: str(flags["verify-shard-certs"]),
   };
 }
 
@@ -639,7 +1330,19 @@ async function readFiles(): Promise<string[]> {
 }
 
 async function main(argv: string[]): Promise<number> {
-  const { budgets, testNamePatterns, root: filesRoot, mainRoot, baseline, groups: groupsArg, rounds, help } = parseArgs(argv);
+  const {
+    budgets,
+    testNamePatterns,
+    root: filesRoot,
+    mainRoot,
+    baseline,
+    groups: groupsArg,
+    rounds,
+    help,
+    shards: shardFlag,
+    shardCertDir,
+    verifyShardCerts,
+  } = parseArgs(argv);
   if (help) {
     // `--help` is DETECTED by the shared parser (`help: "return"`) and PRINTED here — the text stays
     // at the command that owns the contract. Unchanged: stderr, exit 0.
@@ -648,12 +1351,28 @@ async function main(argv: string[]): Promise<number> {
         "usage: <raw file paths on stdin, one per line> | node suite-scheduler.ts \\\n" +
         "         --root <repo> --main-root <main-checkout> \\\n" +
         "         --serial-concurrency <S> --lowconc-concurrency <L> --main-concurrency <M> \\\n" +
-        "         [--groups <csv>] [--rounds <N>] [--baseline <path>] [<node --test flags...>]\n",
+        "         [--groups <csv>] [--rounds <N>] [--baseline <path>] [<node --test flags...>]\n" +
+        "       node suite-scheduler.ts --verify-shard-certs <dir>   (re-verify a round's shard certificates)\n" +
+        "       QUAY_SUITE_SHARDS=<n> <file list on stdin> | node suite-scheduler.ts ...   (opt-in shard mode)\n",
     );
     return 0;
   }
+  // ── verifier mode (gap-suite-parallel-shard-binding) ───────────────────────────────────────────
+  // Re-verify a round's certificates from DISK against the round's own manifest. This is the same
+  // decision the parent makes at the end of a real shard run, exposed so a later reader (or an
+  // auditor replaying a splice) gets the identical verdict. ⛔ exit 1 when not evaluated/not ok.
+  if (verifyShardCerts) {
+    const v = verifyShardCertDir(verifyShardCerts);
+    process.stdout.write(`${JSON.stringify(v, null, 2)}\n`);
+    if (!v.evaluated) process.stderr.write("suite-scheduler: shard certificates not evaluated (⛔ not a pass)\n");
+    return v.ok ? 0 : 1;
+  }
   const files = await readFiles();
-  if (files.length === 0) {
+  // A shard CHILD may legitimately receive ZERO files (more shards than files, or a small scoped
+  // selection): it still writes a certificate with an empty selection, so the fan-in sees a real
+  // "this shard ran nothing" fact instead of a missing certificate (which is a hard red).
+  const isShardChild = process.env.QUAY_SUITE_SHARD_INDEX !== undefined;
+  if (files.length === 0 && !isShardChild) {
     process.stderr.write("suite-scheduler: no test files on stdin\n");
     return 2;
   }
@@ -685,11 +1404,12 @@ async function main(argv: string[]): Promise<number> {
       );
     }
   }
+  const lptEnabled = process.env.QUAY_TEST_LPT_ORDER !== "0";
   const groups = classifyAndOrder(files, {
     root: mainRoot,
     filesRoot,
     rounds,
-    lptEnabled: process.env.QUAY_TEST_LPT_ORDER !== "0",
+    lptEnabled,
     groups: groupsArg,
     baseline: baseline || undefined,
     heavyFiles: new Set(heavyFiles),
@@ -707,10 +1427,110 @@ async function main(argv: string[]): Promise<number> {
       ),
   });
   const total = groups.serial.length + groups.lowconc.length + groups.main.length + partitionedHeavy.length;
-  if (total === 0) {
+  if (total === 0 && process.env.QUAY_SUITE_SHARD_INDEX === undefined) {
     process.stderr.write(`suite-scheduler: no test files matched --groups '${groupsArg ?? "all"}' on stdin\n`);
     return 2;
   }
+  const heavyForRun =
+    partitionedHeavy.length > 0
+      ? { files: partitionedHeavy, concurrency: heavyConcurrencyBudget }
+      : undefined;
+  const sharedConfig = {
+    groups: groupsArg ?? null,
+    lptEnabled,
+    lptRounds: rounds,
+    baseline: baseline || null,
+    heavyFiles,
+    heavyMaxConcurrent: heavyConcurrencyBudget > 0 ? heavyConcurrencyBudget : null,
+    testNamePatterns,
+  };
+
+  // ── shard CHILD (spawned by a shard parent; its identity comes from the environment) ───────────
+  if (process.env.QUAY_SUITE_SHARD_INDEX !== undefined) {
+    const index = Number(process.env.QUAY_SUITE_SHARD_INDEX ?? "");
+    const shardCount = Number(process.env.QUAY_SUITE_SHARD_COUNT ?? "");
+    const certPath = process.env.QUAY_SUITE_SHARD_CERT ?? "";
+    let childBudgets: SchedulerBudgets | null = null;
+    try {
+      const raw = JSON.parse(process.env.QUAY_SUITE_SHARD_BUDGETS ?? "") as Partial<SchedulerBudgets>;
+      const pos = (v: unknown): number | null =>
+        typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : null;
+      const s = pos(raw?.serial);
+      const l = pos(raw?.lowconc);
+      const m = pos(raw?.main);
+      if (s !== null && l !== null && m !== null) childBudgets = { serial: s, lowconc: l, main: m };
+    } catch {
+      childBudgets = null;
+    }
+    if (!Number.isInteger(index) || index < 0 || !Number.isInteger(shardCount) || shardCount < 2 || certPath === "" || childBudgets === null) {
+      process.stderr.write(
+        `suite-scheduler: shard child environment is incomplete (index='${process.env.QUAY_SUITE_SHARD_INDEX ?? ""}' ` +
+          `count='${process.env.QUAY_SUITE_SHARD_COUNT ?? ""}' budgets='${process.env.QUAY_SUITE_SHARD_BUDGETS ?? ""}' ` +
+          `cert='${certPath}') — refusing to run without a verifiable identity\n`,
+      );
+      return 2;
+    }
+    const startedAtMs = Date.now();
+    const result = await runScheduler({
+      budgets: childBudgets,
+      groups,
+      testNamePatterns,
+      ...(heavyForRun ? { heavy: heavyForRun } : {}),
+    });
+    const endedAtMs = Date.now();
+    const exitCode = result.failed > 0 ? 1 : 0;
+    const identity = resolveSuiteIdentity(filesRoot);
+    const assigned = canonicalSelection(files, filesRoot);
+    const perFile = result.perFile.map((p) => ({ file: normFileKey(p.file, filesRoot), passed: p.passed }));
+    const cert: ShardCertificate = {
+      schema: SHARD_CERT_SCHEMA,
+      shardIndex: index,
+      shardCount,
+      baseSha: identity.baseSha,
+      candidateSha: identity.candidateSha,
+      configSha256: shardConfigSha256({
+        shardCount,
+        budgetsPerShard: childBudgets,
+        nodeVersion: process.version,
+        ...sharedConfig,
+      }),
+      selectionSha256: selectionSha256(assigned, ""),
+      resultSha256: resultSha256(perFile, exitCode, filesRoot),
+      files: assigned,
+      perFile,
+      counts: { files: perFile.length, failed: result.failed },
+      exitCode,
+      startedAtMs,
+      endedAtMs,
+      wallMs: endedAtMs - startedAtMs,
+    };
+    const tmp = `${certPath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, `${JSON.stringify(cert, null, 2)}\n`, "utf8");
+    fs.renameSync(tmp, certPath);
+    process.stderr.write(
+      `__SHARD__ shard=${index}/${shardCount} files=${perFile.length} failed=${result.failed} wall_ms=${cert.wallMs} cert=${certPath}\n`,
+    );
+    return exitCode;
+  }
+
+  // ── shard PARENT (opt-in via --shards ≥2 / QUAY_SUITE_SHARDS ≥2) ───────────────────────────────
+  if (shardFlag >= 2) {
+    const { verification } = await runShardedSuite({
+      files,
+      budgets,
+      root: filesRoot,
+      mainRoot,
+      rounds,
+      shardCount: shardFlag,
+      argv: argv.slice(2),
+      ...sharedConfig,
+      ...(shardCertDir ? { certDir: shardCertDir } : {}),
+    });
+    // Hard fan-in: a mismatch OR any failed file means the round is NOT accepted (no splice, no
+    // double-counted verdict), regardless of what individual shards exited with.
+    return verification.evaluated && verification.ok && verification.failedFiles.length === 0 ? 0 : 1;
+  }
+
   process.stderr.write(
     `scheduler: serial=${groups.serial.length}≤${budgets.serial} lowconc=${groups.lowconc.length}≤${budgets.lowconc} main=${groups.main.length}≤${budgets.main} (reliability cap: total ≤ min budget of active groups)\n`,
   );
@@ -718,7 +1538,7 @@ async function main(argv: string[]): Promise<number> {
     budgets,
     groups,
     testNamePatterns,
-    ...(partitionedHeavy.length > 0 ? { heavy: { files: partitionedHeavy, concurrency: heavyConcurrencyBudget } } : {}),
+    ...(heavyForRun ? { heavy: heavyForRun } : {}),
   });
   return result.failed > 0 ? 1 : 0;
 }
