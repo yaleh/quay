@@ -16,11 +16,20 @@ plugin/test/early-gate-boundary.test.mjs 的 AC5 用 `row?.ms ?? Number.POSITIVE
 涉及机制关键词：`earlyStageVerdict`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --test plugin/test/early-gate-boundary.test.mjs && ! grep -q 'Number.POSITIVE_INFINITY' plugin/test/early-gate-boundary.test.mjs` ⇒ 该测试保持全绿，且「读不到成本行」不再被替换成无限墙钟值（应与 run_early_gate 的 QUAY_TEST_NESTED / QUAY_TEST_SKIP_STATIC_CHECKS 跳过态一致地按 not-evaluated 处理），因而不再把一次合法跳过伪装成 2000ms 预算超支。
+- [x] `node --test plugin/test/early-gate-boundary.test.mjs && ! grep -q 'Number.POSITIVE_INFINITY' plugin/test/early-gate-boundary.test.mjs` ⇒ 该测试保持全绿，且「读不到成本行」不再被替换成无限墙钟值（应与 run_early_gate 的 QUAY_TEST_NESTED / QUAY_TEST_SKIP_STATIC_CHECKS 跳过态一致地按 not-evaluated 处理），因而不再把一次合法跳过伪装成 2000ms 预算超支。
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Evidence
+- 前置复现（修复前，同一 worktree，`QUAY_TEST_NESTED=1` + `QUAY_TEST_NESTED_ROOT=<worktree>`）：`✖ AC5 … AssertionError: added wall time P95 Infinityms must stay ≤2000ms`。机制确认：`run_early_gate` 的 nested guard 命中 ⇒ 写 no cost row ⇒ 旧代码 `row?.ms ?? Number.POSITIVE_INFINITY`。
+- 判据实跑（修复后，逐字命令 `node --test plugin/test/early-gate-boundary.test.mjs && ! grep -q 'Number.POSITIVE_INFINITY' …`）：`pass 13 / fail 0` + `AC_COMMAND_PASS`。nested 环境下同样全绿，并给出 `AC5: 5/5 ambient invocations declared a legal early-gate skip; the budget was measured on the skip-cleared re-run instead of fabricating a value`。
+- 修法（三态，硬规则 3b）：`earlyStageVerdict` 现返回 `evaluated`（有成本行）/ `skipped`（run_early_gate 自己声明的合法跳过，无行）/ 两者皆无（仪器故障，调用方必须红）；成本文件改为每次调用新建（旧实现用 `<repo>/../early-gate-cost-<basename>.jsonl`，上一轮的行会让「跳过」看起来像「已测」）。AC5 识别跳过态后，以清空 ambient skip seams（`QUAY_TEST_NESTED`/`QUAY_TEST_NESTED_ROOT`/`QUAY_TEST_SKIP_STATIC_CHECKS` 置空）重跑，**实测**墙钟，而不是给缺失行编造数值。
+- 判据能取假（两个方向，均在 worktree 内改动后实跑并还原）：
+  - M1 把 `runs.push(r.row.ms)` 改回 `runs.push(r.row?.ms ?? Number.POSITIVE_INFINITY)` ⇒ 判据的 grep 半边 `rc=1`（该命令整体红）。
+  - M2 删掉「清空 skip seams 重跑」那句 ⇒ nested 环境下 `✖ AC5 … the early gate must not skip the measurement run — a skip is not a latency reading`（pass 12 / fail 1）。
+- 该轴仍暗,理由:本任务只改一个 plugin/test 测试文件内的三态判定，import 列表与模块边界逐字未变，archguard 的 L_D/L_G 对本 diff 无增量读数（任何数值都会与改动前完全相同，因而零信息）。
 
 ## Touches
 - `plugin/test/early-gate-boundary.test.mjs`
