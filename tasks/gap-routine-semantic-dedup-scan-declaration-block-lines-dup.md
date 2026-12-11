@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-declaration-block-lines-dup
 title: "semantic-dedup-scan: Identical hit-line-plus-contiguous-comment-block
   walk (skip blanks, continue on // * or #, stop on code) one exported and one
   private with no shared edge"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
