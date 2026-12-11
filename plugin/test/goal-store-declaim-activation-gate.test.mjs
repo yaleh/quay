@@ -222,6 +222,30 @@ test("A6 输入边界：清退只改写 expect ⇒ 仍被拒（豁免窄到「�
   assert.equal(diskStatus(root, "AC-002"), "achieved");
 });
 
+// ── A7 负臂：无 criterion 的遗留 achieved 记录不是纯状态清退 ────────────────────────────────
+
+test("A7 负臂：遗留 achieved 记录无 criterion 字段 ⇒ 清退仍被拒（not-evaluated），盘上仍是 achieved", () => {
+  const root = mkRoot();
+  // 手写一条**没有 criterion** 的遗留记录（这是该形态唯一能存在的方式：写入面不会造出它）。
+  fs.writeFileSync(
+    path.join(root, "goals", "AC-002-t.md"),
+    ["---", "id: AC-002", "title: t", "status: achieved", "kind: criterion", "goal: GOAL-001", "origin: test fixture", "---", "", "## body", "x", ""].join("\n"),
+    "utf8",
+  );
+  seedTask(root, { status: "todo" });
+
+  const store = storeFor(root);
+  assert.throws(
+    () => store.write("AC-002", { status: "active", actor: "goal-driver", reason: "arm A7" }),
+    (err) => {
+      assert.match(String(err.message), /cannot activate AC-002: criterion not-evaluated \(no criterion defined\)/);
+      return true;
+    },
+    "空 criterion 的记录不得因「纯状态清退」豁免而被重新武装进热循环",
+  );
+  assert.equal(diskStatus(root, "AC-002"), "achieved", "被拒的写不得留下任何改动");
+});
+
 // ── B1 端到端：AC-967 的清退路径真的通了 ────────────────────────────────────────────────────
 
 test("B1 端到端（真 goal 轮）：achieved AC + 非 done 载体 ⇒ flips 记 to=active ok:true，盘上读 active", async () => {

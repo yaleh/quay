@@ -852,8 +852,17 @@ export function createGoalStore(
       // being admitted?" whose answer here is no. The negative arms are deliberately kept: a
       // `draft → active` (or any retreat) that CHANGES the criterion still runs every gate below, and
       // so does one that rewrites `expect` (the fidelity gate's own input, P6b).
+      //
+      // ⛔ AND A RECORD WITH NO CRITERION IS NOT A PURE RETREAT EITHER. `priorCriterion` non-empty is
+      // part of the conjunction on purpose: on a legacy `achieved` record that carries NO criterion
+      // field (or only whitespace), nothing was ever admitted, so P6's `not-evaluated (no criterion
+      // defined)` refusal is the ONLY thing keeping such a record from being re-armed into the hot
+      // loop — the pre-existing contract `AC1 (P6 reopen)` in packages/quay/test/goal-store.test.mjs
+      // asserts exactly that refusal, and it survives this narrowing unchanged.
+      const priorCriterionText = typeof priorCriterion === "string" ? priorCriterion : "";
       const pureRetreat =
         prevStatus === "achieved" &&
+        priorCriterionText.trim() !== "" &&
         frontmatter.criterion === priorCriterion &&
         frontmatter.expect === priorExpect;
       const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active" && !pureRetreat;
