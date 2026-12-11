@@ -272,3 +272,71 @@ test("AC3 — 两个标记在两态间可取假：非拒绝轮有 RUN-START 无 
   assert.ok(rejLog.includes(SUITE_NOT_RUN), "拒绝轮：有 NOT-RUN");
   assert.ok(!rejLog.includes(SUITE_RUN_START), "拒绝轮：⛔ 无 RUN-START（它没进执行段——这正是 0 字节的旧歧义所在）");
 });
+
+// ── gap-suite-parallel-shard-binding — the runner's OPT-IN --shards wiring ────────────────────────
+// The scheduler's shard mode is entered through QUAY_SUITE_SHARDS (test.sh forwards its environment
+// unchanged), so the runner is the ONE place the flag becomes that env var. These tests assert the
+// WIRING ONLY (a fake suite echoes what it received) — the shard mechanics themselves live in
+// suite-scheduler.test.mjs and the A/B evidence in docs/analysis/suite-parallel-ab.json.
+// ⛔ The default must stay OFF: --shards absent ⇒ the environment variable is UNSET (not "1").
+async function runRunnerShards(root, extraArgs) {
+  const command = `bash -c 'echo "SHARDS=\${QUAY_SUITE_SHARDS:-unset}"; echo "# tests 1"; echo "# pass 1"; echo "# fail 0"; echo "# cancelled 0"'`;
+  // The SUITE THIS TEST RUNS UNDER may itself be in shard mode (QUAY_SUITE_SHARDS in the ambient
+  // env). Scrub it so the assertion measures what the RUNNER decides — not what the test inherited.
+  const env = { ...process.env, QUAY_TEST_SKIP_RESOURCE_GATE: "1" };
+  for (const k of Object.keys(env)) if (k.startsWith("QUAY_SUITE_SHARD")) delete env[k];
+  delete env.QUAY_SUITE_SHARDS;
+  const child = spawn(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", RUNNER,
+      "--root", root, "--state-dir", path.join(root, ".quay"),
+      "--command", command, "--no-systemd-run", ...extraArgs],
+    { stdio: ["ignore", "pipe", "pipe"], env },
+  );
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  const { code } = await waitExit(child);
+  const logPath = path.join(root, ".quay", "full-suite.log");
+  const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
+  return { code, stderr, log };
+}
+
+test("gap-suite-parallel-shard-binding — --shards <n> reaches the suite as QUAY_SUITE_SHARDS=<n> (opt-in wiring)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-shards-on-"));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  try {
+    const { code, log } = await runRunnerShards(root, ["--shards", "3"]);
+    assert.equal(code, 0, `a green fake suite under --shards 3 exits 0 (log: ${log})`);
+    assert.match(log, /SHARDS=3/, `the suite must receive QUAY_SUITE_SHARDS=3 (log: ${log})`);
+    assert.ok(log.includes(SUITE_RUN_START), "the suite actually ran (RUN-START present)");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("gap-suite-parallel-shard-binding — DEFAULT is OFF: without --shards the suite sees the variable UNSET (no silent shard mode)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-shards-off-"));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  try {
+    const { code, log } = await runRunnerShards(root, []);
+    assert.equal(code, 0, `a green fake suite with no --shards exits 0 (log: ${log})`);
+    assert.match(log, /SHARDS=unset/, `the default must leave QUAY_SUITE_SHARDS unset (log: ${log})`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("gap-suite-parallel-shard-binding — an invalid --shards value refuses the round (SUITE-NOT-RUN), never runs a half-configured suite", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-shards-bad-"));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  try {
+    const { code, stderr, log } = await runRunnerShards(root, ["--shards", "0"]);
+    assert.notEqual(code, 0, "an invalid shard count is a refusal, not a default");
+    assert.match(stderr, /invalid --shards '0'/, stderr);
+    assert.ok(log.includes(SUITE_NOT_RUN), `suite log carries the refusal marker (log: ${log})`);
+    assert.match(log, /branch=invalid-args/, log);
+    assert.ok(!log.includes("SHARDS="), "the suite was never spawned");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
