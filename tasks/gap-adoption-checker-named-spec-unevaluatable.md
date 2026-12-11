@@ -2,7 +2,7 @@
 id: gap-adoption-checker-named-spec-unevaluatable
 title: adoption 检查器只读内联 spec ⇒ 具名 const spec 的合法写法被判 unevaluatable；且
   codeOnlyText 让报出的行号偏移
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -44,13 +44,3 @@ extra:
 - plugin/test/source-text-lib.test.mjs
 - plugin/scripts/source-text-lib.ts
 - tasks/gap-adoption-checker-named-spec-unevaluatable.md
-
-## Blocker
-
-**2026-12-11T06:54:06.777Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-adoption-checker-named-spec-unevaluatable.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-adoption-checker-named-spec-unevaluatable -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
-fan-in-ff-merge: measure ff_only_locked=false
-- run_id：wk-prod-anchor
-- session_id：7106917b-5990-42cc-9bf1-e15bc1d42fea
