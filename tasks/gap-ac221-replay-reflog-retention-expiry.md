@@ -2,7 +2,7 @@
 id: gap-ac221-replay-reflog-retention-expiry
 title: AC-221 判据的回放源是【90 天过期缓存】——git gc 剪枝 develop reflog 后 30
   条落地后短路事件永久无法消歧、判据恒红；新增【DAG 存在性下界】臂（永不失效、跑生产同一判定函数 flipAcGateVerdict）并加双源交叉校验
-status: todo
+status: ready
 labels:
   - gap
   - defect
