@@ -1,7 +1,7 @@
 ---
 id: gap-meta-criterion-capability-2
 title: goal 判据不得把「todo 任务的上门通过」当成落地证据：`quay task check <T>` 是状态相关的
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
