@@ -2,7 +2,7 @@
 id: gap-ac335-standing-reachability-test-deleted-by-build-purge
 title: AC-335 的常驻判据随 2026-12-06「测试不跑构建」错误删除：以零构建、源侧派生 + 装配面位置锚定重建
   plugin/test/shipped-shell-reachability.test.mjs（≤55s）
-status: todo
+status: ready
 labels:
   - gap
   - defect
@@ -44,15 +44,15 @@ AC-335 的常驻判据此刻为假：2026-12-11T06:46:43.863Z 的 gate 读数是
 
 ## AC
 
-- [ ] `plugin/test/shipped-shell-reachability.test.mjs` 存在，且 AC-335 的判据原样实跑退出 0：`timeout 55 node --experimental-strip-types --test plugin/test/shipped-shell-reachability.test.mjs`；完成记录贴出 `time` 读数（目标 <10s，硬顶 55s）与测试自身的 `# pass` 计数。
-- [ ] 判据是零构建的源侧不变量：测试从真实检出调用 `deriveReachability(repoRoot)` + `candidateShells(repoRoot, parseRules(...))`，断言 `reading.evaluated === true`、`reading.reachable.length > 0`、且候选集合中不存在不在 `reading.reachable` 里的条目；完成记录贴出 `reachable / unreachable / rootFiles / rulesInForce` 四个数字。
-- [ ] 装配面按位置绑定且有双程控制：测试读取真实的 `plugin/scripts/publish-dist-branch.sh`，要求 `SHELL_EXCLUDES=` 行内出现 `shipped-shell-reachability.ts` 与 `--print-excludes`，且后置删除行出现 `rm -f "${WORK}/${_ex}"`；对真文件判 PASS，对删掉删除行的临时副本判 FAIL 并点名。完成记录贴两段判定输出。
-- [ ] 两个点名工具出局且决策层承重：`scripts/verify-deliver-coldstart.sh`、`scripts/develop-deliver-tgz.sh` ∈ `UNSHIPPED_BY_DECISION`、∉ `reading.reachable`、∈ `shippedShellExcludes(reading)`；反向控制 `deriveReachability(root, { unshippedByDecision: {} })` 让两者都变成 reachable（贴出该读数）。
-- [ ] catalog 根控制实跑：从 `QUESTION` 里探出至少一个「只经 catalog 可达」的 `.sh`，移除后断言精确路径由 reachable 移入 unreachable；探不到时输出 `NOT-EVALUATED` + 具名原因并让测试红（贴出实跑输出）。
-- [ ] 红控制断言读数：临时 artifact 内的 `scripts/orphan-tool.sh` 与放回的 `scripts/verify-deliver-coldstart.sh` 都使 `judgeShellReachability` 返回 `FAIL`，且 `detail` 分别点名对应路径（贴出两段 detail）。
-- [ ] 真产物臂三值化：`QUAY_E2E_KERNEL_DIR` 缺失时该臂输出 `not-evaluated` + 具名原因（不与 PASS 同形），存在时对该 layout 判 PASS；两种状态各贴一次实跑输出。
-- [ ] 测试进默认套件且作用域门绿：新文件带 `// @test-group product`，`bash scripts/test.sh --for-task gap-ac335-standing-reachability-test-deleted-by-build-purge` 退出 0 且执行 ≥1 个测试文件。
-- [ ] 判据命令三次连续实跑均退出 0（无 flake），三次耗时一起贴进完成记录。
+- [x] `plugin/test/shipped-shell-reachability.test.mjs` 存在，且 AC-335 的判据原样实跑退出 0：`timeout 55 node --experimental-strip-types --test plugin/test/shipped-shell-reachability.test.mjs`；完成记录贴出 `time` 读数（目标 <10s，硬顶 55s）与测试自身的 `# pass` 计数。
+- [x] 判据是零构建的源侧不变量：测试从真实检出调用 `deriveReachability(repoRoot)` + `candidateShells(repoRoot, parseRules(...))`，断言 `reading.evaluated === true`、`reading.reachable.length > 0`、且候选集合中不存在不在 `reading.reachable` 里的条目；完成记录贴出 `reachable / unreachable / rootFiles / rulesInForce` 四个数字。
+- [x] 装配面按位置绑定且有双程控制：测试读取真实的 `plugin/scripts/publish-dist-branch.sh`，要求 `SHELL_EXCLUDES=` 行内出现 `shipped-shell-reachability.ts` 与 `--print-excludes`，且后置删除行出现 `rm -f "${WORK}/${_ex}"`；对真文件判 PASS，对删掉删除行的临时副本判 FAIL 并点名。完成记录贴两段判定输出。
+- [x] 两个点名工具出局且决策层承重：`scripts/verify-deliver-coldstart.sh`、`scripts/develop-deliver-tgz.sh` ∈ `UNSHIPPED_BY_DECISION`、∉ `reading.reachable`、∈ `shippedShellExcludes(reading)`；反向控制 `deriveReachability(root, { unshippedByDecision: {} })` 让两者都变成 reachable（贴出该读数）。
+- [x] catalog 根控制实跑：从 `QUESTION` 里探出至少一个「只经 catalog 可达」的 `.sh`，移除后断言精确路径由 reachable 移入 unreachable；探不到时输出 `NOT-EVALUATED` + 具名原因并让测试红（贴出实跑输出）。
+- [x] 红控制断言读数：临时 artifact 内的 `scripts/orphan-tool.sh` 与放回的 `scripts/verify-deliver-coldstart.sh` 都使 `judgeShellReachability` 返回 `FAIL`，且 `detail` 分别点名对应路径（贴出两段 detail）。
+- [x] 真产物臂三值化：`QUAY_E2E_KERNEL_DIR` 缺失时该臂输出 `not-evaluated` + 具名原因（不与 PASS 同形），存在时对该 layout 判 PASS；两种状态各贴一次实跑输出。
+- [x] 测试进默认套件且作用域门绿：新文件带 `// @test-group product`，`bash scripts/test.sh --for-task gap-ac335-standing-reachability-test-deleted-by-build-purge` 退出 0 且执行 ≥1 个测试文件。
+- [x] 判据命令三次连续实跑均退出 0（无 flake），三次耗时一起贴进完成记录。
 
 ## DoD
 
@@ -63,3 +63,29 @@ AC-335 的常驻判据此刻为假：2026-12-11T06:46:43.863Z 的 gate 读数是
 - `plugin/test/shipped-shell-reachability.test.mjs`
 - `plugin/scripts/shipped-shell-reachability.ts`
 - `tasks/gap-ac335-standing-reachability-test-deleted-by-build-purge.md`
+
+## ADR-007 dark-axis record
+
+- 该轴仍暗,理由:本任务只新增一个零构建测试机件（一个测试文件），未改变 plugin/ 的模块依赖结构或包边界；L_D/L_G 无新增读数。
+
+## 完成记录（2026-12-11）
+
+**改前**（author/develop/master）：`git cat-file -e develop:plugin/test/shipped-shell-reachability.test.mjs` ⇒ rc=128（路径不在 develop 中）；AC-335 判据读数 `CAUSE=shell-reachability-test-absent`。
+
+**改后判据**（合并 `develop` 后的任务工作树，连续三次；命令 `timeout 55 node --experimental-strip-types --test plugin/test/shipped-shell-reachability.test.mjs`）：run#1 exit=0 wall=0.91s pass=8 · run#2 exit=0 wall=0.89s pass=8 · run#3 exit=0 wall=0.89s pass=8。
+
+实现：新增 `plugin/test/shipped-shell-reachability.test.mjs`（320 行，首行 `// @test-group product`），直接 import 真实检出的 `deriveReachability` / `candidateShells` / `parseRules` / `shippedShellExcludes` / `judgeShellReachability`；零构建、无 bundling、无 publish，临时 artifact 一律在 `makeTmpDir` 下建并自动清理。
+
+- **AC2 源侧不变量**：`reachable=82 unreachable=9 rootFiles=250 rulesInForce=21 (candidates=91, artifactSide=82)`；`candidates − excludes === reachable`，partition residual=0。
+- **AC3 装配面 pin 两段**：
+  - 真文件 PASS：`SHELL_EXCLUDES= at line 180 invokes shipped-shell-reachability.ts --print-excludes; prune at line 290`
+  - 删掉删除行的临时副本 FAIL：`the post-build prune line is absent (expected rm -f "${WORK}/${_ex}" with "the derived list and the tree disagree")`
+- **AC4 决策层**：两工具 ∈ `UNSHIPPED_BY_DECISION`、∉ `reachable`、∈ `shippedShellExcludes`；反向控制 `empty table ⇒ reachable scripts/verify-deliver-coldstart.sh=true scripts/develop-deliver-tgz.sh=true (reachable 85)`。
+- **AC5 catalog 根**：`removed agy-mcp-sync.sh from QUESTION ⇒ scripts/agy-mcp-sync.sh reachable→unreachable (reason: no executing reference from any root (无引用))`（实测 30 个只经 catalog 可达的候选）。
+- **AC6 红控制 detail**：
+  - `1 .sh file(s) in the artifact no runtime surface reaches: scripts/orphan-tool.sh — the assembly step shipped tooling nothing executes (plugin/scripts/publish-dist-branch.sh + plugin/scripts/shipped-shell-reachability.ts)`
+  - `1 .sh file(s) in the artifact no runtime surface reaches: scripts/verify-deliver-coldstart.sh — the assembly step shipped tooling nothing executes (plugin/scripts/publish-dist-branch.sh + plugin/scripts/shipped-shell-reachability.ts)`
+- **AC7 真产物臂**：缺失时 `real-artifact arm: not-evaluated — QUAY_E2E_KERNEL_DIR is unset — no published plugin layout was supplied...`（不与 PASS 同形）；存在时 `QUAY_E2E_KERNEL_DIR=/data/home/yale/work/quay-worktrees/artifact-shipped-set-3634668` ⇒ `real-artifact arm: PASS — all 78 artifact .sh file(s) are reachable from the runtime roots (82 reachable, 250 root file(s) read)`。
+- **AC8 作用域门**：`bash scripts/test.sh --for-task gap-ac335-standing-reachability-test-deleted-by-build-purge --allow-thin` 退出 0（WALL=33.14s），选中并执行 `plugin/test/shipped-shell-reachability.test.mjs`（8 tests / 8 pass）。
+
+DoD 落地：文件随 fan-in 进入 `develop` 并由默认套件拾取；AC-335 的 ledger 由 goal-driver 下一轮判据实跑翻转（外部事件，`not-evaluated` 不与 pass 同形）。

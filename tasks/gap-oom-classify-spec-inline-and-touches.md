@@ -73,3 +73,11 @@ worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touche
 ## Unpark
 
 - **unpark 检查（只读、可直接跑）**：`git cat-file -e develop:plugin/scripts/oom-classify.ts && echo unparked` —— 输出 `unparked`（承载任务的脚本已到 develop）表示本任务重新可执行，或已被承载任务的落地覆盖；届时删掉上面的 `**PARKED` 行，按 AC1/AC2/AC3 复核。
+
+## Blocker
+
+**2026-12-11T07:03:10.590Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=flip-done: expected status 'ready' or 'done', got "todo"
+- run_id：wk-prod-anchor
+- session_id：a87e9509-73c5-4934-926a-6507272a7d4b
