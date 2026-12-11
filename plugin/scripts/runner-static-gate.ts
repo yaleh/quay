@@ -68,10 +68,6 @@
 # annotation (and an optional `# @static-class <doc|operational>` class marker) that
 # select-static-checks-for-touches.ts parses (the SAME single source checker-mutation-check.sh
 # parses — never a hand-maintained list, AC3).
-# @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
-# plugin/scripts/checker-count-drift-check.ts). Adding/removing a checker means updating this line,
-# and the check is what tells you; do not restate the number in prose.
-#
 # ── EARLY GATE (tasks/gap-early-gate-ratchet-import-boundary, AC-960) ─────────────────────────────
 # run_early_gate — run the MACHINE-DETERMINABLE ratchet / import-boundary checkers at the EARLIEST
 # shared gate, BEFORE the expensive stages (the suite lock queue, the .quay refresh, the whole
@@ -140,6 +136,10 @@ run_early_gate() {
   return 0
 }
 
+# @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
+# plugin/scripts/checker-count-drift-check.ts). Adding/removing a checker means updating this line,
+# and the check is what tells you; do not restate the number in prose.
+#
 run_static_checks() {
   # QUAY_TEST_NESTED — set by mark_nested() right before the outer suite's node --test. A nested
   # invocation (a test that spawns scripts/test.sh) inherits it and skips the whole-store checks
