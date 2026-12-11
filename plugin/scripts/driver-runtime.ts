@@ -3021,18 +3021,222 @@ export interface SelectorFailClosedDetail {
   cause: "infra-failure" | "no-valid-pick" | null;
 }
 
+// ── SELECTOR FAST PATH（gap-selector-fastpath-deterministic-replay）──────────────────────────────
+//
+// 一次 selector 决策 = 一次 LLM 往返。当「派谁」在**结构上唯一确定**时，这次往返买不到任何信息。
+// 本段把两类可机械决定的决策直接判出：
+//   ① single-candidate    —— 过滤后恰一个候选（没有可选的，选择不存在）；
+//   ② deterministic-override —— 控制面 `forced[]` 的**最新**一条点名了一个仍在候选集里的任务。
+// 其余（≥2 候选且没有生效的 override）**逐字走原 selector**：多候选的语义选择一点没变。
+//
+// ⛔ 生产默认关闭：`QUAY_SELECTOR_FASTPATH` 未设 ⇒ 快路不参与任何决策，`runSelectorWorker` 的
+// 调用路径/超时/fail-closed 语义逐字不变。开关只在 replay 与统一吞吐门槛都通过后才切（本任务 DoD）。
+
+/** 快路开关的环境变量名（单一真相源；测试与 replay 都读它）。 */
+export const SELECTOR_FASTPATH_ENV = "QUAY_SELECTOR_FASTPATH";
+
+/** 快路是否启用。**默认关闭**；`1` / `on` / `true`（大小写不敏感）为开，其余一律关。
+ *  ⛔ 不用「非空即开」：拼错的值会静默打开一条**改变派发语义**的路径（硬规则 3b）。 */
+export function selectorFastPathEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = String(env[SELECTOR_FASTPATH_ENV] ?? "").trim().toLowerCase();
+  return v === "1" || v === "on" || v === "true";
+}
+
+/** selector 的**读写根**解析结果（硬规则 3b：解析失败是一个独立取值，⛔ 不与「解析成功」同形）。
+ *  - `ok:true`  ⇒ `root` 是 provider 所属的 workspace 根（主检出），`source` 说明它是怎么来的；
+ *  - `ok:false` ⇒ **绝不**回退 `process.cwd()`（那正是本任务要消灭的缺陷形态），调用方须 fail-closed。 */
+export type SelectorRootResult =
+  | { ok: true; root: string; source: "explicit" | "walk-up" | "worktree-to-main" }
+  | { ok: false; reason: "no-root" | "root-not-found" | "not-a-workspace-root"; detail: string };
+
+/** workspace 根的形状判据（**provider 根**，⛔ 不是「任意 git 仓库」）：
+ *  ① consumer/bundle：`.quay/config.yml`（provider map 的载体）；
+ *  ② bundle 回退：`package.json` + `plugin/` + `scripts/test.sh`（与 repo-root.ts 的 bundle 形状同源）。
+ *  ⛔ 只认 `.git` 会让任意仓库子目录被当成 workspace 根 —— 那是「解析到了却没有 provider」的假成功。 */
+function isWorkspaceRootShape(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, ".quay", "config.yml"))) return true;
+  return (
+    fs.existsSync(path.join(dir, "package.json")) &&
+    fs.existsSync(path.join(dir, "plugin")) &&
+    fs.existsSync(path.join(dir, "scripts", "test.sh"))
+  );
+}
+
+/** 自 `start` 向上找**最近的** provider 根（⛔ 无 `process.cwd()` 兜底、⛔ 不接受裸 `.git`）。
+ *  深度与 repo-root.ts 的 MAX_DEPTH 一致（16）。 */
+function walkToWorkspaceRoot(start: string): string | null {
+  let dir = path.resolve(start);
+  for (let i = 0; i < 16; i++) {
+    if (isWorkspaceRootShape(dir)) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+/** selector 的 canonical 根（AC4）。三层输入各走一条**可核**的路径：
+ *   - 主检出 root        → `source:"explicit"`（本身就是 provider 根）；
+ *   - nested cwd（子目录）→ 向上走找到 workspace 根 ⇒ `source:"walk-up"`；
+ *   - task worktree      → 其 `.quay/config.yml` 是 worktree-include 的**副本**，provider 正本在主检出
+ *                          ⇒ 经 `git rev-parse --git-common-dir` 归位 ⇒ `source:"worktree-to-main"`。
+ *
+ *  ⛔ `root` 与 `startDir` 都缺 ⇒ `no-root`（**不**读 process.cwd()）。⛔ 解析不出 ⇒ `not-a-workspace-root`
+ *  （调用方 fail-closed，不得拿一个「看着像路径」的值继续跑）。 */
+export function resolveSelectorRoot(
+  input: { root?: string | null; startDir?: string | null } = {},
+): SelectorRootResult {
+  const explicit = typeof input.root === "string" && input.root.trim() ? input.root : null;
+  const startDir = typeof input.startDir === "string" && input.startDir.trim() ? input.startDir : null;
+  const start = explicit ?? startDir;
+  if (!start) return { ok: false, reason: "no-root", detail: "no --root and no startDir (process.cwd() fallback is forbidden)" };
+  const abs = path.resolve(start);
+  if (!fs.existsSync(abs)) return { ok: false, reason: "root-not-found", detail: `not on disk: ${abs}` };
+  if (!fs.statSync(abs).isDirectory()) return { ok: false, reason: "not-a-workspace-root", detail: `not a directory: ${abs}` };
+  const found = walkToWorkspaceRoot(abs);
+  if (!found) {
+    return {
+      ok: false,
+      reason: "not-a-workspace-root",
+      detail: `${abs} and its ancestors carry neither .quay/config.yml nor package.json+plugin/+scripts/test.sh`,
+    };
+  }
+  const source: "explicit" | "walk-up" = found === abs ? "explicit" : "walk-up";
+  // 链接 worktree → 主检出（provider 正本所在）。只在「目标确实是 provider 根」时归位，⛔ 不盲信 git。
+  const main = mainCheckoutRoot(found);
+  if (main && main !== found && fs.existsSync(main) && isWorkspaceRootShape(main)) {
+    return { ok: true, root: main, source: "worktree-to-main" };
+  }
+  return { ok: true, root: found, source };
+}
+
+/** 一次快路判定（Layer 1a · select 的**纯函数**半边；⛔ 不做 I/O，故可被 replay 逐条重放）。 */
+export type SelectorFastPathDecision =
+  | { kind: "fast-path"; via: "single-candidate" | "deterministic-override"; task: string; reason: string }
+  | { kind: "ambiguous"; candidateCount: number; reason: string };
+
+/** 结构上唯一确定 ⇒ 直接判；否则 `ambiguous`（调用方走原 selector）。
+ *  `overrideTask` 是控制面 `forced[]` 里**最新的一条**（旧条目一律忽略：一条被消费/过期的强制派发
+ *  不得在日后重新生效）。去重是必要的：同一 id 出现两次在语义上仍只有一个候选。 */
+export function selectorFastPathDecision(
+  candidates: readonly string[],
+  overrideTask: string | null = null,
+): SelectorFastPathDecision {
+  const unique = [...new Set(candidates.map(String).map((s) => s.trim()).filter(Boolean))];
+  if (unique.length === 0) return { kind: "ambiguous", candidateCount: 0, reason: "no-candidates" };
+  if (unique.length === 1) {
+    return {
+      kind: "fast-path",
+      via: "single-candidate",
+      task: unique[0],
+      reason: `fast-path/single-candidate: ${unique[0]} is the only dispatchable candidate (0 selector LLM calls)`,
+    };
+  }
+  const ov = typeof overrideTask === "string" && overrideTask.trim() ? overrideTask.trim() : null;
+  if (ov && unique.includes(ov)) {
+    return {
+      kind: "fast-path",
+      via: "deterministic-override",
+      task: ov,
+      reason: `fast-path/deterministic-override: ${ov} is the latest control-state forced[] entry and is dispatchable (0 selector LLM calls)`,
+    };
+  }
+  return {
+    kind: "ambiguous",
+    candidateCount: unique.length,
+    reason: ov
+      ? `latest forced override ${ov} is not in the candidate set`
+      : "no deterministic override; multi-candidate decisions keep the semantic selector",
+  };
+}
+
+/** 读控制面 `forced[]` 的**最新一条**（provider 根下的 `.quay/worker-control.json`）。
+ *  ⛔ 三态：`ok`（读到并点名）/ `absent`（载体存在或不存在但没有条目）/ `unreadable`（解析失败）。
+ *  `unreadable` 时**不使用 override**，但也不把整条决策判成合格（调用方按 `detail` 落诊断）。 */
+export function readLatestForcedOverride(root: string): {
+  task: string | null;
+  state: "ok" | "absent" | "unreadable";
+  detail: string | null;
+} {
+  try {
+    const r = readControlState(root);
+    if (r.parseError) return { task: null, state: "unreadable", detail: r.parseError };
+    const list = Array.isArray(r.state?.forced) ? r.state.forced : [];
+    const last = list.length > 0 ? list[list.length - 1] : null;
+    const task = last && typeof last.task === "string" && last.task.trim() ? last.task.trim() : null;
+    return task ? { task, state: "ok", detail: null } : { task: null, state: "absent", detail: null };
+  } catch (e: any) {
+    return { task: null, state: "unreadable", detail: `control state read threw: ${String(e?.message ?? e).slice(0, 200)}` };
+  }
+}
+
+/** 消费一条已生效的强制派发（控制面工具的契约：「consumed by the resident driver's selector loop」）。
+ *  只删**最后一条**同名条目；写失败返回 false（⛔ 不静默：调用方把 false 记录在案）。 */
+export function consumeForcedOverride(root: string, task: string): boolean {
+  try {
+    const r = readControlState(root);
+    if (r.parseError) return false;
+    const tasks = (Array.isArray(r.state?.forced) ? r.state.forced : []).map((f) => String(f.task ?? ""));
+    const idx = tasks.lastIndexOf(task);
+    if (idx < 0) return false;
+    const forced = r.state.forced.filter((_, i) => i !== idx);
+    writeControlState(root, { ...r.state, forced });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 交短命 selector worker（Layer 1a · select）。永不 throw。
  *
  *  返回值只剩两种：命中契约的 `{task, reason}`，或 `null`（= 本轮**不派发**）。`null` 的内部成因由
- *  `failure.cause` 区分（exit-0 未守约 vs 子进程基建故障）——⛔ 两者都不得退化成「派一个任意候选」。 */
+ *  `failure.cause` 区分（exit-0 未守约 vs 子进程基建故障）——⛔ 两者都不得退化成「派一个任意候选」。
+ *
+ *  `opts.fastPath`（可选，默认 = `selectorFastPathEnabled()` ∧ 没有显式 selector 命令）：
+ *   - `true`  ⇒ 显式启用（测试/操作者 seam），可与 `fixedArgv` 同时出现；
+ *   - `false` ⇒ 显式关闭；
+ *   - 缺省    ⇒ 读 `QUAY_SELECTOR_FASTPATH`；**生产默认关闭**，且配置了 `--selector-cmd` 时不启用
+ *               （操作者的显式命令优先，⛔ 不被快路抢答）。
+ *  启用时 root 先经 `resolveSelectorRoot` 归位；解析失败 ⇒ **fail-closed 不派发**（诊断带原因）。 */
 export async function runSelectorWorker(
   candidates: string[],
   fixedArgv: string[] | null,
   root: string,
   failure: SelectorFailClosedDetail | null = null,
+  opts: { fastPath?: boolean } = {},
 ): Promise<{ task: string; reason: string } | null> {
   if (candidates.length === 0) return null;
-  const argv = fixedArgv ?? defaultSelectorArgv(candidates, root);
+  const fastPathActive = typeof opts.fastPath === "boolean" ? opts.fastPath : selectorFastPathEnabled() && fixedArgv === null;
+  let selRoot = root;
+  if (fastPathActive) {
+    const rr = resolveSelectorRoot({ root });
+    if (rr.ok === false) {
+      // 读不懂「根」⇒ 不派发：快速判定与 override 读取都依赖这个根，猜一个只会把错误记在任务头上。
+      if (failure) {
+        failure.cause = "infra-failure";
+        failure.detail = `selector-root ${rr.reason}: ${rr.detail}`;
+      }
+      return null;
+    }
+    selRoot = rr.root;
+    const ov = readLatestForcedOverride(selRoot);
+    const decision = selectorFastPathDecision(candidates, ov.task);
+    if (decision.kind === "fast-path") {
+      if (decision.via === "deterministic-override" && !consumeForcedOverride(selRoot, decision.task)) {
+        // 消费失败不阻塞本次已判定的派发，但⛔ 不静默（否则「强制派发已消费」与「会一直生效」同形）。
+        process.stderr.write(`driver-runtime: forced-dispatch consumption failed for ${decision.task}; the entry may fire again\n`);
+      }
+      if (failure) {
+        failure.cause = null;
+        failure.detail = null;
+      }
+      return { task: decision.task, reason: decision.reason };
+    }
+    if (ov.state === "unreadable") {
+      process.stderr.write(`driver-runtime: control-state unreadable (${ov.detail ?? "no detail"}); falling through to the semantic selector\n`);
+    }
+  }
+  const argv = fixedArgv ?? defaultSelectorArgv(candidates, selRoot);
   const r = await runAsync(argv, { timeoutMs: 120_000, collectStderr: true });
   const exitCode = r.error ? null : r.status;
   const stderr = r.stderr.trim();
@@ -3051,6 +3255,184 @@ export async function runSelectorWorker(
     failure.detail = `${parsed.detail}${errPart}`;
   }
   return null;
+}
+
+// ── SELECTOR FAST-PATH REPLAY（AC2 / DoD 的**冻结决策流**重放，纯函数、⛔ 无 I/O）──────────────────
+//
+// 输入 = 真实运行载体里**已经冻结**的两份记录：
+//   · `.quay/worker-round.jsonl`   —— 每轮的 `pool`（= 本轮 ready 池大小，**含在飞**：在飞任务状态仍是
+//     ready，过滤由驱动侧的 notInFlight 谓词做）与 `in_flight_task_starts`（task → 派发时刻）；
+//   · `.quay/worker-outcome.jsonl` —— 每个**被派发**任务的 `dispatched_at` 与 `selector_reason`（旧
+//     selector 的真实选择与其自述理由）。
+//
+// 「fast-path eligible」的判据必须**可从冻结记录证明**，否则重放只是在复述实现：
+//   一个派发事件（在 (prev.ts, cur.ts] 内新出现的 in_flight_task_starts 条目）是**可证明的单候选决策**
+//   ⇔ 它在该轮**唯一**（恰 1 条新派发）∧ `cur.pool === 1`。
+//   证明：`pool === 1` ⇒ 决策时刻 ready 池里只有一个任务；被派发的任务必然是候选之一 ⇒ 它就是那个任务；
+//   过滤只会删不会增 ⇒ selector 看到的候选集恰为 {task}。其余轮次（pool>1 / 同轮多次派发）**不可评估**
+//   —— ⛔ 不从 `filter_trace` 猜候选集：它只记**被滤掉**的候选（通过的候选不落条目），拿它反推会把
+//   「过滤后剩几个」读成「池里剩几个」，正是本任务要防的假读数。
+//
+// 一致性判据（AC2）：可证明单候选决策里，快路的 pick 必须 == 冻结 outcome 里**旧 selector 实际派发**的
+// 任务（按 dispatched_at 最近的记录配对——⛔ 不按 task 配对，那会让一致率恒等于 1）。不一致计数 > 0
+// ⇒ 快路不得启用。
+
+/** 冻结 round 记录里本重放用到的字段（✓ 生产载体字段名，snake_case）。 */
+export interface FrozenRoundRow {
+  ts: string;
+  pool?: number | null;
+  in_flight_task_starts?: Record<string, string>;
+}
+/** 冻结 outcome 记录里本重放用到的字段。`dispatched_at` 是现载体字段；更早的记录只带 `started_at`
+ *  （同一时刻的派发起点，实测 3917 条里 3 条如此）⇒ 两者按顺序取，⛔ 不因缺新字段把决策读成「没有旧选择」。 */
+export interface FrozenOutcomeRow {
+  ts: string;
+  task: string;
+  dispatched_at?: string;
+  started_at?: string;
+  selector_reason?: string | null;
+}
+
+export interface SelectorReplayDecision {
+  /** 决策时刻 = 承载该派发的 round 的 ts（UTC ISO）。 */
+  ts: string;
+  /** 快路的 pick；不可评估时为 null。 */
+  fastPathTask: string | null;
+  /** 冻结记录里旧 selector 实际派发的任务；找不到对应 outcome 时为 null。 */
+  oldSelectorTask: string | null;
+  oldSelectorReason: string | null;
+  eligibility: "provable-single-candidate" | "not-evaluable";
+  notEvaluableReason: string | null;
+  agreement: "agree" | "mismatch" | "not-applicable";
+}
+
+export interface SelectorReplayReport {
+  /** 输入读不懂时 evaluated:false + reason（硬规则 3b：⛔ 不与「重放通过」同形）。 */
+  evaluated: boolean;
+  reason: string | null;
+  window: { start: string; end: string; utc: true } | null;
+  inputs: { rounds: number; outcomes: number; dispatchEvents: number };
+  eligible: number;
+  notEvaluable: number;
+  agreements: number;
+  mismatches: number;
+  /** `agreements / (agreements + mismatches)`；分母为 0 ⇒ **null**（⛔ 不是 1.0）。 */
+  agreementRate: number | null;
+  llmCallsSaved: number;
+  decisions: SelectorReplayDecision[];
+}
+
+function parseInstant(s: unknown): number | null {
+  if (typeof s !== "string" || !s.trim()) return null;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** 从冻结载体重放一遍 fast-path 决策，并与旧 selector 的真实选择逐条对照。 */
+export function replaySelectorFastPath(opts: {
+  rounds: readonly FrozenRoundRow[];
+  outcomes: readonly FrozenOutcomeRow[];
+  windowStartIso: string;
+  windowEndIso: string;
+  /** outcome 与 round 派发时刻的配对容差（默认 120s）。 */
+  pairToleranceMs?: number;
+}): SelectorReplayReport {
+  const start = parseInstant(opts.windowStartIso);
+  const end = parseInstant(opts.windowEndIso);
+  const empty: SelectorReplayReport = {
+    evaluated: false,
+    reason: null,
+    window: null,
+    inputs: { rounds: 0, outcomes: 0, dispatchEvents: 0 },
+    eligible: 0,
+    notEvaluable: 0,
+    agreements: 0,
+    mismatches: 0,
+    agreementRate: null,
+    llmCallsSaved: 0,
+    decisions: [],
+  };
+  if (start === null || end === null || end <= start) {
+    return { ...empty, reason: "window is not a valid UTC [start, end) interval" };
+  }
+  const rounds = [...opts.rounds]
+    .map((r) => ({ row: r, ms: parseInstant(r?.ts) }))
+    .filter((x): x is { row: FrozenRoundRow; ms: number } => x.ms !== null)
+    .sort((a, b) => a.ms - b.ms);
+  if (rounds.length < 2) return { ...empty, reason: `need >=2 parseable round records, got ${rounds.length}` };
+  const outcomes = opts.outcomes
+    .map((o) => ({ row: o, ms: parseInstant(o?.dispatched_at ?? o?.started_at) }))
+    .filter((x): x is { row: FrozenOutcomeRow; ms: number } => x.ms !== null && typeof x.row?.task === "string");
+  const tol = typeof opts.pairToleranceMs === "number" && opts.pairToleranceMs > 0 ? opts.pairToleranceMs : 120_000;
+
+  const decisions: SelectorReplayDecision[] = [];
+  for (let i = 1; i < rounds.length; i++) {
+    const prev = rounds[i - 1];
+    const cur = rounds[i];
+    if (cur.ms <= prev.ms || cur.ms < start || cur.ms > end) continue;
+    const starts = cur.row.in_flight_task_starts ?? {};
+    const dispatched: Array<{ task: string; ms: number }> = [];
+    for (const [task, iso] of Object.entries(starts)) {
+      const ms = parseInstant(iso);
+      if (ms !== null && ms > prev.ms && ms <= cur.ms) dispatched.push({ task, ms });
+    }
+    if (dispatched.length === 0) continue;
+    for (const d of dispatched) {
+      // 旧 selector 的选择按**时间**配对（最近的 dispatched_at），⛔ 不按 task：按 task 配对会让
+      // 「一致率」变成恒等式（实现里写什么就比什么）。
+      let before: { row: FrozenOutcomeRow; ms: number } | null = null;
+      for (const o of outcomes) {
+        const delta = Math.abs(o.ms - d.ms);
+        if (delta <= tol && (before === null || delta < Math.abs(before.ms - d.ms))) before = o;
+      }
+      const pool = typeof cur.row.pool === "number" ? cur.row.pool : null;
+      const provable = dispatched.length === 1 && pool === 1;
+      if (!provable) {
+        decisions.push({
+          ts: cur.row.ts,
+          fastPathTask: null,
+          oldSelectorTask: before?.row.task ?? null,
+          oldSelectorReason: before?.row.selector_reason ?? null,
+          eligibility: "not-evaluable",
+          notEvaluableReason:
+            dispatched.length > 1
+              ? `multi-dispatch-round (${dispatched.length} new dispatches in one round; per-decision candidate sets are not separable)`
+              : `pool=${pool ?? "unreadable"} at the decision round (candidate set size not provable from frozen records)`,
+          agreement: "not-applicable",
+        });
+        continue;
+      }
+      const decision = selectorFastPathDecision([d.task], null);
+      const fastPathTask = decision.kind === "fast-path" ? decision.task : null;
+      const oldTask = before?.row.task ?? null;
+      decisions.push({
+        ts: cur.row.ts,
+        fastPathTask,
+        oldSelectorTask: oldTask,
+        oldSelectorReason: before?.row.selector_reason ?? null,
+        eligibility: "provable-single-candidate",
+        notEvaluableReason: null,
+        agreement: oldTask === null ? "not-applicable" : fastPathTask === oldTask ? "agree" : "mismatch",
+      });
+    }
+  }
+
+  const eligibleDecisions = decisions.filter((d) => d.eligibility === "provable-single-candidate");
+  const agreements = eligibleDecisions.filter((d) => d.agreement === "agree").length;
+  const mismatches = eligibleDecisions.filter((d) => d.agreement === "mismatch").length;
+  return {
+    evaluated: true,
+    reason: null,
+    window: { start: new Date(start).toISOString(), end: new Date(end).toISOString(), utc: true },
+    inputs: { rounds: rounds.length, outcomes: outcomes.length, dispatchEvents: decisions.length },
+    eligible: eligibleDecisions.length,
+    notEvaluable: decisions.length - eligibleDecisions.length,
+    agreements,
+    mismatches,
+    agreementRate: agreements + mismatches > 0 ? agreements / (agreements + mismatches) : null,
+    llmCallsSaved: eligibleDecisions.length,
+    decisions,
+  };
 }
 
 // ── Layer 1b · routine（routines / schedule / collect / report）────────────────────────────────────
