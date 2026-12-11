@@ -1,7 +1,7 @@
 ---
 id: AC-968
 title: GOAL-918 的主指标必须在生产载体上被测量：完整验收后 landed tasks/h 的 A/B 读数（bootstrap CI 下界 > 0）
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -35,4 +35,15 @@ origin: "Readings: GOAL-918's nine criteria (AC-957..AC-967) are all of the form
   task/goal whose objective is to produce a reading must carry at least one AC
   reading the production carrier, with N counted only after the implementation
   landed)."
+activatedAt: 2026-12-11T02:09:32.615Z
+statusLog:
+  - at: 2026-12-11T02:09:32.615Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-11T02:09:32.615Z
 ---
