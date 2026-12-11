@@ -1,7 +1,7 @@
 ---
 id: AC-966
 title: META-INCREMENTAL：finding fingerprint 增量扫描与跨轮去重
-status: achieved
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: node --test plugin/test/meta-driver-human-call-dedup.test.mjs && node
@@ -23,4 +23,10 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-11T08:09:42.331Z
+    from: achieved
+    to: active
+    actor: gap-goal918-carrier-retreat-prod-shaped-gate
+    reason: "AC-967: achieved without a done goal_ac carrier
+      (gap-meta-incremental-finding-fingerprint:todo)"
 ---

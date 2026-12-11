@@ -5,16 +5,17 @@
 // `achieved`，从不看 `goal_ac` 关联任务的 status ⇒ 任务体写好（判据可跑）就能让 GOAL-918 的实验 AC
 // 达标，goal 在没有任何实验落地的情况下可被关闭。
 //
-// 七臂（Plan 步骤 5），每条独立断言：
+// 八臂（Plan 步骤 5），每条独立断言：
 //   ① 正控：done 载体 ⇒ 翻 achieved，读数 backed；
 //   ② 负控：ready/todo 载体 ⇒ 不翻 + not-done 读数（带任务列表）；
 //   ③ 跨 AC 的 goal_ac 不计入（AC-002 只有 AC-OTHER 的 link ⇒ unlinked，沿用历史行为）；
 //   ④ tasks/ 不可读 ⇒ not-evaluated，既不翻（active）也不退（achieved）；
-//   ⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（flips to=active）；
+//   ⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（flips to=active），且判据是【生产形状】
+//      （`quay task check <非 done 载体>` —— 它 exit 0 正是 AC-967 要禁的「任务体写好即达标」）；
 //   ⑥ 历史负控：achieved + 零 link ⇒ 保持 achieved；
-//   ⑦ 对照：同一 fixture 只把载体 status 从 ready 改成 done，翻转才发生。
-//   ⑧ 清退能落地且 P6 仍被区分（gap-meta-accarriergate）：判据内嵌 `quay task check <非 done 载体>`
-//      ⇒ achieved→active 的载体清退写成功（ok:true）；同一判据的 draft→active 仍被 P6 拒（负控）。
+//   ⑦ 对照：同一 fixture 只把载体 status 从 ready 改成 done，翻转才发生；
+//   ⑧ 负控（AC-967 的纯清退豁免只放行 no-op 再入）：draft→active、achieved→active 但改写
+//      criterion、achieved→active 但改写 expect —— 三条都仍被 capability 闸拒绝。
 //
 // 跑真的 goal-store CLI（`runGoalRound`，沿用 goal-driver-s14 的形态），⛔ 不是纯 fixture 回声。
 //
@@ -27,26 +28,83 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  goalStoreArgv,
   repoRoot,
   runGoalRound,
+  spawnSync,
   writeStandingGoalFile,
 } from "./helpers/goal-driver-harness.mjs";
-import { acCarrierGate, writeGoalStatus } from "../scripts/goal-driver.ts";
+import { acCarrierGate } from "../scripts/goal-driver.ts";
 
 /** tasks/<id>.md（`readTaskFacts` 读的那几个 frontmatter 字段）——沿用 goal-driver-s14 的 writeTask 形态。 */
-function writeTask(root, { id, status = "todo", goalAc = null }) {
+function writeTask(root, { id, status = "todo", goalAc = null, body = "body" }) {
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
   const fm = ["---", `id: ${id}`, "title: t", `status: ${status}`];
   if (goalAc !== null) fm.push(`goal_ac: ${goalAc}`);
-  fm.push("---", "", "body", "");
+  fm.push("---", "", body, "");
   fs.writeFileSync(path.join(root, "tasks", `${id}.md`), fm.join("\n"));
 }
+
+/** 四件产物齐全（每条 ≥40 非空白字符）的 plan-shape 任务体 —— 非 done 载体在 author→ready
+ *  形状闸下 exit 0 的形状，即 AC-967 的缺陷形态（「任务体写好即达标」）而不是残缺任务。 */
+const COMPLETE_BODY = [
+  "## Proposal",
+  "",
+  "A fixture proposal paragraph that is clearly longer than forty non-whitespace characters.",
+  "",
+  "## Plan",
+  "",
+  "A fixture plan paragraph that is clearly longer than forty non-whitespace characters.",
+  "",
+  "## AC",
+  "",
+  "- [ ] A fixture acceptance criterion whose text is longer than forty non-whitespace characters.",
+  "",
+  "## DoD",
+  "",
+  "1. A fixture definition of done whose text is longer than forty non-whitespace characters.",
+  "",
+].join("\n");
 
 /** 裸数据根（goals/ 就位；⛔ 不写 .quay/config.yml——`--store` 方言跑的正是无 config 的裸目录形态）。 */
 function mkRoot() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goal-ac-carrier-"));
   fs.mkdirSync(path.join(tmp, "goals"), { recursive: true });
   return tmp;
+}
+
+/** 生产形状夹具根：`goals/` + 真 `.quay/config.yml`（`quay task check` 要求合法 workspace ——
+ *  裸 tasks 目录不是 workspace，config 是 provider map 而非扁平路径）。⑤/⑧ 的判据要真的跑 CLI。 */
+function mkProdRoot() {
+  const tmp = mkRoot();
+  fs.mkdirSync(path.join(tmp, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(tmp, "tasks"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, ".quay", "config.yml"), [
+    "providers:",
+    "  native:",
+    "    enabled: true",
+    `    path: "${path.join(repoRoot, "packages/quay-native")}"`,
+    '    tasks_dir: "./tasks"',
+    '    mcp_entry: ["node", "./bin/quay-native.ts", "mcp"]',
+    "    env:",
+    '      QUAY_NATIVE_TASKS_DIR: "./tasks"',
+    "",
+  ].join("\n"));
+  return tmp;
+}
+
+/** 生产形状判据（AC-965 / AC-966 的 criterion 形态）：`quay task check` 的闸由载体【当前 status】
+ *  选择 —— 非 done 载体走 author→ready 形状闸，任务体四件产物齐全即 exit 0。这正是 AC-967 要禁的
+ *  形态，⛔ 不是旧 fixture 的 `exit 0` 替身（那个 read-only 判据永远不会触发生产 capability 闸）。 */
+function productionCriterion(tmp, carrierId) {
+  return `node --experimental-strip-types ${path.join(repoRoot, "packages/quay/bin/quay.ts")} task check ${carrierId} --root ${tmp}`;
+}
+
+/** 真 goal-store CLI 的一次 `goal write`（与 goal-driver 的写路径同一条 ABI：`goalStoreArgv`）。 */
+function runGoalWrite(tmp, sub) {
+  const argv = goalStoreArgv(repoRoot, sub, tmp);
+  const r = spawnSync(argv[0], argv.slice(1), { encoding: "utf8", timeout: 120000 });
+  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? "") };
 }
 
 /** 一轮（真 goal-store CLI）。`readyPoolCmd` 固定为 `true`：本文件断言的是载体闸，不是全池判定。 */
@@ -161,22 +219,28 @@ test("④ tasks/ 不可读 ⇒ not-evaluated：active 不翻、achieved 不退�
   }
 });
 
-// ── ⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active ───────────────────────────────────────
+// ── ⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（生产形状判据） ───────────────────────────
+//
+// ⛔ 上一版这一臂用的是 `seed()` 的默认 criterion `exit 0`：read-only、永远不会触发生产 capability
+// 闸，于是它断言的效果（flip.ok===true + 磁盘 active）只在 fixture 里成立，生产形状下写以 exit 2 被
+// 拒（2026-12-11 AC-965/AC-966 实测：`criterion-status-dependent-gate`）。本臂改用生产形状判据 ——
+// 非 done 载体的 `quay task check` 在形状闸下 exit 0，正是假提升的来源；纯清退豁免必须让这条写成功。
 
-test("⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（flips to=active，reason 点名 AC-967）", async () => {
-  const tmp = mkRoot();
+test("⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（生产形状判据：非 done 载体的 task check 仍 exit 0）", async () => {
+  const tmp = mkProdRoot();
   try {
-    seed(tmp, { acStatus: "achieved" });
-    writeTask(tmp, { id: "carrier-todo", status: "todo", goalAc: "AC-002" });
+    seed(tmp, { acStatus: "achieved", criterion: productionCriterion(tmp, "carrier-todo") });
+    writeTask(tmp, { id: "carrier-todo", status: "todo", goalAc: "AC-002", body: COMPLETE_BODY });
     const v = await runRound(tmp);
     assert.equal(statusOf(tmp, "AC-002"), "active", "achieved 但无 done 载体 ⇒ 退回 active（不是人工写入）");
     const flip = v.flips.find((f) => f.id === "AC-002" && f.to === "active");
     assert.ok(flip, "flips 记录一条 to=active");
-    assert.equal(flip.ok, true);
+    assert.equal(flip.ok, true, `生产形状判据下清退写必须成功（reason: ${flip.reason}）`);
     assert.match(flip.reason, /written/, "goal-store 写成功");
-    const c = carrierOf(v, "AC-002");
-    assert.equal(c.state, "not-done");
-    assert.deepEqual(c.tasks, [{ id: "carrier-todo", status: "todo" }]);
+    // ⛔ 这里不再断言 `acCarriers` 的 not-done 读数：生产形状的 status-dependent 判据在 `goal gate`
+    // 一面就被 capability 闸拦成 `not-evaluated`（goal-store.ts 的 gate 子命令），而 driver 只对
+    // `verdict === "pass"` 的 AC 落载体读数。本臂量的是【清退写本身】是否被同一个 capability 臂挡住 ——
+    // 上一次修复的仪器缺陷正是把这条写藏在 `exit 0` 的 fixture 判据后面。
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -223,45 +287,45 @@ test("⑦ 对照：同一 fixture 只把载体 status ready→done，翻转才�
   }
 });
 
-// ── ⑧ 清退能落地，且 P6 仍被区分（gap-meta-accarriergate） ─────────────────────────────────────
+// ── ⑧ 负控：纯清退豁免只放行「判据/expect 逐字未变」的 achieved→active ──────────────────────────
+//
+// 步骤 3 的豁免是 `prevStatus === "achieved" && criterion 非空白 && criterion 逐字未变 &&
+// expect 逐字未变`。它必须恰好是「no-op 再入」（把已经在效的判据原样放回 active），⛔ 不是
+// 「任何 achieved→active 都放行」—— 否则它就成了一条越过 P6 capability 闸的旁路。三条负控各改一个
+// 输入，每一条都必须仍以 exit 2 / `criterion-status-dependent-gate` 被拒。
 
-test("⑧ 状态依赖判据（quay task check <非 done 载体>）：achieved→active 清退写成功；draft→active 仍被 P6 拒", async () => {
-  const tmp = mkRoot();
+test("⑧ 负控：draft→active 同判据被拒；achieved→active 但改写 criterion / expect 也被拒", () => {
+  const tmp = mkProdRoot();
   try {
-    // 判据内嵌 `quay task check <载体>`——这正是 capability 轴判定 status-dependent 的形态。
-    // 末尾 `; exit 0` 让这条判据在裸夹具里仍然可跑通（与生产里 `… && node … quay.ts task check …` 同形），
-    // 从而也覆盖「判据 pass 但载体未 done」这条读数路径。
-    const carrierId = "carrier-todo";
-    const criterion = `quay task check ${carrierId} --root ${tmp}; exit 0`;
-    seed(tmp, { acStatus: "achieved", criterion });
-    writeTask(tmp, { id: carrierId, status: "todo", goalAc: "AC-002" });
+    const prod = productionCriterion(tmp, "carrier-todo");
+    writeStandingGoalFile(tmp, { id: "GOAL-001", status: "active", kind: "goal" });
+    // 这条 AC 是 draft：同一 status-dependent criterion，但它不是清退 —— capability 闸必须照旧拦。
+    writeStandingGoalFile(tmp, { id: "AC-002", status: "draft", kind: "criterion", goal: "GOAL-001", criterion: prod });
+    writeTask(tmp, { id: "carrier-todo", status: "todo", goalAc: "AC-002", body: COMPLETE_BODY });
+    writeTask(tmp, { id: "carrier-other", status: "ready", goalAc: "AC-002", body: COMPLETE_BODY });
 
-    // 正臂：旧实现里这条写被 goal-store 以 exit 2 `criterion-status-dependent-gate` 硬拒 ⇒ 清退永不落地。
-    const v = await runRound(tmp);
-    assert.equal(statusOf(tmp, "AC-002"), "active", "achieved + 非 done 载体 ⇒ 清退必须真的落地");
-    const flip = v.flips.find((f) => f.id === "AC-002" && f.to === "active");
-    assert.ok(flip, "flips 记录一条 to=active");
-    assert.equal(flip.ok, true, `清退写必须成功（失败原因：${flip && flip.reason}）`);
-    assert.doesNotMatch(String(flip.reason), /criterion-status-dependent-gate/, "⛔ 不得再被 P6 的能力轴拒绝");
-    // ⚠️ 不在此断言 `acCarriers` 读数：`gateCriterion` 对状态依赖判据本身也 fail-closed（verdict
-    // not-evaluated），故该读数只在判据真 pass 时出现——本臂的被测对象是「清退写能否落地」，不是读数。
+    // (a) draft→active，同一 criterion：不是清退，必被拒。
+    const a = runGoalWrite(tmp, ["write", "AC-002", "--status", "active"]);
+    assert.equal(a.status, 2, `draft→active 必须 exit 2，实际 ${a.status}\n${a.stderr}`);
+    assert.match(a.stderr, /criterion-status-dependent-gate/, "拒绝理由必须点名 capability 代码");
+    assert.equal(statusOf(tmp, "AC-002"), "draft", "被拒的写不得落盘");
 
-    // 负控①：同一判据的 draft→active 全新激活仍被 P6 的能力轴拒（P6 被区分，⛔ 不是被删除）。
-    writeStandingGoalFile(tmp, { id: "AC-003", status: "draft", kind: "criterion", goal: "GOAL-001", criterion });
-    const fresh = await writeGoalStatus(repoRoot, "AC-003", "active", tmp, {
-      actor: "test", reason: "negative control: fresh activation with a status-dependent criterion",
-    });
-    assert.equal(fresh.ok, false, "draft→active 不得借道载体清退旁路");
-    assert.match(fresh.reason, /criterion-status-dependent-gate/, `负控必须由 P6 的能力轴拒绝（实测：${fresh.reason}）`);
-    assert.equal(statusOf(tmp, "AC-003"), "draft", "被拒的新激活不写状态");
+    // 复位为 achieved：下面是两条「形式上是清退、但输入变了」的负控。
+    writeStandingGoalFile(tmp, { id: "AC-002", status: "achieved", kind: "criterion", goal: "GOAL-001", criterion: prod });
 
-    // 负控②：即使显式请求 carrierDemotion，draft→active 也被 store 拒绝 —— 该开关不是通用激活旁路。
-    const misuse = await writeGoalStatus(repoRoot, "AC-003", "active", tmp, {
-      actor: "test", reason: "misuse control: carrier demotion on a fresh activation", carrierDemotion: true,
-    });
-    assert.equal(misuse.ok, false, "carrierDemotion 用在 draft→active 上必须被拒");
-    assert.match(misuse.reason, /--carrier-demotion is only valid/, `实测：${misuse.reason}`);
-    assert.equal(statusOf(tmp, "AC-003"), "draft", "被拒的误用同样不写状态");
+    // (b) achieved→active 但改写了 criterion ⇒ 新判据必须重新过闸（闸真的重判了新文本，不是放行形状）。
+    const rewritten = productionCriterion(tmp, "carrier-other");
+    const b = runGoalWrite(tmp, ["write", "AC-002", "--status", "active", "--criterion", rewritten]);
+    assert.equal(b.status, 2, `改写 criterion 的清退必须 exit 2，实际 ${b.status}\n${b.stderr}`);
+    assert.match(b.stderr, /criterion-status-dependent-gate/, "拒绝理由必须点名 capability 代码");
+    assert.match(b.stderr, /carrier-other/, "闸必须判的是【新】判据（carrier-other），不是旧的那条");
+    assert.equal(statusOf(tmp, "AC-002"), "achieved", "被拒的写不得落盘");
+
+    // (c) achieved→active 但改写了 expect ⇒ 判据虽未变，也不是 no-op 再入，必被拒。
+    const c = runGoalWrite(tmp, ["write", "AC-002", "--status", "active", "--expect", "a different expected outcome"]);
+    assert.equal(c.status, 2, `改写 expect 的清退必须 exit 2，实际 ${c.status}\n${c.stderr}`);
+    assert.match(c.stderr, /criterion-status-dependent-gate/, "拒绝理由必须点名 capability 代码");
+    assert.equal(statusOf(tmp, "AC-002"), "achieved", "被拒的写不得落盘");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

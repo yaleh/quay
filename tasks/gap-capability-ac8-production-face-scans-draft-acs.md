@@ -2,7 +2,7 @@
 id: gap-capability-ac8-production-face-scans-draft-acs
 title: 能力闸 AC8(生产面) 把 draft 提案算进「真判据」分母：AC-969 未交付的载体让 goal-store.test.mjs 转红 ⇒
   AC-355 的七个测试文件转假——扫描面收窄到承诺态，保留 achieved 正臂
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -54,9 +54,9 @@ $ node --no-warnings --experimental-strip-types --test \
 
 ## AC
 
-- [ ] AC1（正臂，真树）：改后在同一棵树跑 `node --no-warnings --experimental-strip-types --test --test-name-pattern="能力闸 AC8" packages/quay/test/goal-store.test.mjs` ⇒ exit 0（真 `goals/` 树仍含 AC-969 draft）；可证伪：把新加的 draft 豁免改回原样（或删掉该豁免分支）后同一命令 ⇒ exit 1 且失败行仍点名 AC-969，贴两条原始读数。
-- [ ] AC2（负臂 + 防无差别放行）：在同一文件里用一个按 goals 目录参数化的扫描 seam（把现有 fold 抽成 helper，或等价做法）新增 fixture 双臂——(a) 一条 **achieved** AC 的 criterion 执行一个不存在的文件 ⇒ 仍被 flagged；(b) 一条 **draft** AC 的同形 criterion ⇒ 不计入 flagged。命令：`node --no-warnings --experimental-strip-types --test --test-name-pattern="AC8(生产面)" packages/quay/test/goal-store.test.mjs` ⇒ exit 0；把 (a) 的期望翻成「不计入」⇒ 该臂红（可证伪）。
-- [ ] AC3（AC-355 的七个文件一起绿）：`node --no-warnings --experimental-strip-types --test packages/quay/test/gate-config-loader.test.mjs packages/quay/test/gate.test.mjs packages/quay/test/goal-store.test.mjs packages/quay/test/acceptance.test.mjs packages/quay/test/acceptance-env.test.mjs packages/quay/test/gate-diagnostics.test.mjs packages/quay/test/gate-ergonomics.test.mjs` ⇒ exit 0，`fail 0`（fix 前本轮读数为 `tests 223 / pass 222 / fail 1`）。
+- [x] AC1（正臂，真树）：改后在同一棵树跑 `node --no-warnings --experimental-strip-types --test --test-name-pattern="能力闸 AC8" packages/quay/test/goal-store.test.mjs` ⇒ exit 0（真 `goals/` 树仍含 AC-969 draft）；可证伪：把新加的 draft 豁免改回原样（或删掉该豁免分支）后同一命令 ⇒ exit 1 且失败行仍点名 AC-969，贴两条原始读数。
+- [x] AC2（负臂 + 防无差别放行）：在同一文件里用一个按 goals 目录参数化的扫描 seam（把现有 fold 抽成 helper，或等价做法）新增 fixture 双臂——(a) 一条 **achieved** AC 的 criterion 执行一个不存在的文件 ⇒ 仍被 flagged；(b) 一条 **draft** AC 的同形 criterion ⇒ 不计入 flagged。命令：`node --no-warnings --experimental-strip-types --test --test-name-pattern="AC8(生产面)" packages/quay/test/goal-store.test.mjs` ⇒ exit 0；把 (a) 的期望翻成「不计入」⇒ 该臂红（可证伪）。
+- [x] AC3（AC-355 的七个文件一起绿）：`node --no-warnings --experimental-strip-types --test packages/quay/test/gate-config-loader.test.mjs packages/quay/test/gate.test.mjs packages/quay/test/goal-store.test.mjs packages/quay/test/acceptance.test.mjs packages/quay/test/acceptance-env.test.mjs packages/quay/test/gate-diagnostics.test.mjs packages/quay/test/gate-ergonomics.test.mjs` ⇒ exit 0，`fail 0`（fix 前本轮读数为 `tests 223 / pass 222 / fail 1`）。
 
 ## DoD
 
@@ -64,6 +64,37 @@ $ node --no-warnings --experimental-strip-types --test \
 - 不弱化闸：生产面测试仍在同一文件、同一全局 lane、以同一「零非只读」谓词跑真 `goals/` 树，文件内测试数不减少；豁免只对 `status: draft` 且原因**仅为** `uncertifiable-executed-artifact` 的条目生效，`achieved`/`active` 的同类拒绝照旧报红（AC2(a) 是这一点的机械读数）。
 - 无新机制：不新增脚本、不改 `criterion-capability.ts` 的判定规则、不改 `goal-driver.ts`；只收窄一个测试的扫描 population，并在任务体写出改动前后的 flagged 读数（1 → 0）。
 - 合并后 AC-355 的台账尾由 driver 复跑翻 pass；这条读数只能合入后取，不由 worker 在本分支上伪造或认领（待外部）。
+
+## Evidence
+
+原始读数均取在本任务工作树 `/data/home/yale/work/quay-worktrees/gap-capability-ac8-production-face-scans-draft-acs`（commit `f95ef7f1e`，develop 基线 `032055560`），命令逐字照 AC 所写。
+
+### AC1 — 真树正臂
+
+- 改前（同一棵真 `goals/` 树，AC-969 仍在）：`node --no-warnings --experimental-strip-types --test --test-name-pattern="能力闸 AC8" packages/quay/test/goal-store.test.mjs` ⇒ **EXIT=1**；`ℹ tests 2 / pass 1 / fail 1`；失败行逐字点名 `AC-969-timeseries-…-硬规则-3b.md: not-evaluated [{"rule":"uncertifiable-executed-artifact","detail":"plugin/test/meta-driver-timeseries-cause.test.mjs",…}]`。
+- 改后：同一命令 ⇒ **EXIT=0**；`ℹ tests 3 / pass 3 / fail 0`（多出的 1 条是 AC2 新增的 fixture 双臂）。
+- 可证伪（删掉 `if (status === "draft" && onlyUncertifiable) continue;` 这一行后同一命令）：**EXIT=1**；`ℹ tests 3 / pass 1 / fail 2`；生产面臂失败行再现 `file: 'AC-969-…-硬规则-3b.md'` ⇒ 这条绿不是恒真。
+- flagged 读数（真树、同一 fold）：改前 **1**（仅 AC-969）→ 改后 **0**。改后的 0 是直接读出来的：把该断言临时改成 `assert.equal(flagged.length, 99)` 触发打印，得 `actual: 0, expected: 99`（EXIT=1 即该读取动作本身），随后还原。
+
+### AC2 — fixture 双臂
+
+命令：`node --no-warnings --experimental-strip-types --test --test-name-pattern="AC8(生产面)" packages/quay/test/goal-store.test.mjs` ⇒ **EXIT=0**；`ℹ tests 1 / pass 1 / fail 0`。
+（`--test-name-pattern` 是正则、`(生产面)` 是分组，故它匹配新增的 `能力闸 AC8生产面 fixture 双臂…`；生产面测试名里是字面括号，由 AC1 的 `能力闸 AC8` 覆盖。）
+
+fixture 扫描（同一 helper；`fileCount=5`、`criteriaJudged=3` —— 三条 criterion 全部被判定，防「不计入」只是没看）：
+
+- (a) `achieved` AC 的 criterion `node --test plugin/test/absent-achieved.test.mjs`（文件不存在）⇒ **仍 flagged**，reasons 恰为 `["uncertifiable-executed-artifact"]`；
+- (b) `draft` AC 的同形 criterion ⇒ **不在 flagged**；
+- (c) 防无差别放行（DoD 要求「豁免只对 draft 且原因仅为 uncertifiable」）：`draft` AC 的 criterion `node tools/writer.mjs`（文件头带 `@real-infra` 声明）⇒ **仍 flagged**，reasons 恰为 `["declared-real-infra-artifact"]` —— draft 不是一个放行开关。
+- 可证伪：把 (a) 的期望翻成「不计入」⇒ 同一命令 **EXIT=1**，fixture 臂红。
+
+### AC3 — AC-355 的七个文件
+
+`node --no-warnings --experimental-strip-types --test packages/quay/test/gate-config-loader.test.mjs packages/quay/test/gate.test.mjs packages/quay/test/goal-store.test.mjs packages/quay/test/acceptance.test.mjs packages/quay/test/acceptance-env.test.mjs packages/quay/test/gate-diagnostics.test.mjs packages/quay/test/gate-ergonomics.test.mjs` ⇒ **EXIT=0**；`ℹ tests 224 / pass 224 / fail 0`（改前本轮：`tests 223 / pass 222 / fail 1`）。文件内测试数 +1（新增 fixture 臂），未减少。
+
+### ADR-007 暗轴
+
+- 该轴仍暗,理由:本任务只收窄一个测试的扫描 population（`packages/quay/test/goal-store.test.mjs`），不改包/依赖结构，无可测的 L_D/L_G 读数。
 
 ## Touches
 

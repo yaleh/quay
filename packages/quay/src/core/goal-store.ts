@@ -502,6 +502,40 @@ export function parseAdjudicationTable(text: string): {
 }
 
 /**
+ * AC-967 (gap-goal918-carrier-retreat-prod-shaped-gate): is this write a PURE RETREAT — the
+ * goal-driver's `achieved → active` carrier retreat that changes NEITHER `criterion` NOR `expect`?
+ *
+ * `achieved → active` is what the driver writes when an AC was flipped to `achieved` while its
+ * `goal_ac` carrier task is NOT done. When the write leaves both fields byte-identical to what is
+ * stored (and the criterion is non-blank) there is no NEW criterion to judge — and the stored one is
+ * exactly the criterion that produced the false `achieved`: typically a status-dependent
+ * `quay task check <carrier>`, which the P6 capability arm refuses BY CONSTRUCTION while the carrier
+ * is not done. Running P6 on the retreat therefore guarantees the AC can never be un-achieved — the
+ * fix and the gate select the same record forever (2026-12-11: AC-965/AC-966 stayed achieved with
+ * needs-human/todo carriers; `.quay/goal-round.jsonl` round 1 recorded `flips` to active with
+ * `ok:false`, reason `write exit 2: … criterion-status-dependent-gate`).
+ *
+ * ⛔ It exempts ONLY the P6 capability/evaluability block (which would otherwise RE-EXECUTE — and
+ * refuse — a criterion already in force). P6b (fidelity) and the `--force` verdict recording still
+ * run for every transition INTO active, including this one; and every reopen that REWRITES criterion
+ * or expect (draft/needs-human/superseded/retired → active) still runs the full ladder (hard rule 5b:
+ * the principle is "no UNCHECKED criterion may enter active", not "achieved→active is exempt").
+ */
+function isPureCriterionRetreat(
+  prevStatus: string | undefined,
+  stored: { criterion?: string; expect?: string },
+  next: { criterion?: string; expect?: string },
+): boolean {
+  return (
+    prevStatus === "achieved" &&
+    typeof stored.criterion === "string" &&
+    stored.criterion.trim() !== "" &&
+    next.criterion === stored.criterion &&
+    next.expect === stored.expect
+  );
+}
+
+/**
  * @param {string} goalDir absolute path to the goal directory (e.g. `<workspaceRoot>/goals`)
  * @param {{cap?: number, staleMs?: number, fidelityJudge?: FidelityInvokeJudge}} opts I1′/I3 policy
  *   values (default cap=3, stale=7d — readGoalConfig supplies the .quay/config.yml values at the CLI
@@ -648,7 +682,6 @@ export function createGoalStore(
     title, status, goal, criterion, expect, origin,
     supersedes, supersededBy, body, disposeOld, longTerm, branch, phase, timeoutMs,
     force = false,
-    carrierDemotion = false,
     actor,
     reason,
     dryRun = false,
@@ -691,14 +724,6 @@ export function createGoalStore(
     fidelityJudge?: FidelityInvokeJudge;
     /** P6: skip the activation gate (a deliberate "I know it's not evaluable" override). */
     force?: boolean;
-    /** gap-meta-accarriergate (AC-967 carrier clearing): the ONE transition allowed to skip P6's
-     *  CAPABILITY refusal — `achieved→active` on a criterion that is deliberately status-dependent
-     *  (`quay task check <a non-done carrier>`). It is ⛔ NOT an activation bypass: the store REFUSES
-     *  the flag on every other transition (create, draft→active, needs-human→active, …), so a fresh
-     *  activation still meets P6 in full. Nothing enters active through it that was not already
-     *  admitted there; it only lets the driver's deterministic carrier-evidence demotion record the
-     *  truth instead of being trapped between two gates that select the same records. */
-    carrierDemotion?: boolean;
     /** P3: the actor recorded in a statusLog entry (default "goal-cli"). */
     actor?: string;
     /** P3: the reason recorded in a statusLog entry. */
@@ -775,8 +800,11 @@ export function createGoalStore(
       // (statusLog, P3) and the draft→active activation gate (P6).
       const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
       // The criterion AS STORED, captured BEFORE this write's `criterion` param overwrites it — the
-      // basis for the write-side attribution gate's shrink-only comparison (see below).
+      // basis for the write-side attribution gate's shrink-only comparison (see below) AND for the
+      // pure-retreat test below (AC-967: was the criterion left byte-identical?).
       const priorCriterion = frontmatter.criterion;
+      // The `expect` AS STORED — same question, second field: a pure retreat changes NEITHER.
+      const priorExpect = frontmatter.expect;
       // ── goal-branch lifecycle pre-computation (SPEC-goal-branch §4.1/§4.2) ──────────────────────
       // All of it is read-only and happens before any mutation, so a refused write leaves nothing.
       // `root` is the git root of the goals dir (⛔ not `path.dirname` — hard rule 4 corollary 2);
@@ -841,34 +869,15 @@ export function createGoalStore(
       // ruling, precisely when criterion/expect were most likely just rewritten.
       // ⛔ The `prevStatus !== undefined` half is justified ONLY for those two CRITERION gates; it is
       // NOT a statement that the create path is gate-free (gap-goal-create-as-active-skips-zero-ac-gate).
+      // AC-967: `activating` is deliberately UNCHANGED — a pure retreat still runs P6b (fidelity) and
+      // the `--force` verdict recording. The retreat exemption is applied at the P6 block only; see
+      // `isPureCriterionRetreat` for why re-running P6 there would make the retreat a no-op forever.
+      const pureRetreat = isPureCriterionRetreat(
+        prevStatus,
+        { criterion: priorCriterion, expect: priorExpect },
+        { criterion: frontmatter.criterion, expect: frontmatter.expect },
+      );
       const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active";
-      // ── gap-meta-accarriergate (AC-967): the carrier-demotion seam ────────────────────────────
-      // AC-967's clearing (achieved→active when the `goal_ac` carrier is not done) was structurally
-      // impossible under P6's capability axis: the very criterion that makes the AC worth having
-      // (`quay task check <carrier>`) is judged `criterion-status-dependent-gate` while that carrier
-      // is non-done — so the write that should record "this AC was never backed" was refused by the
-      // gate that asks "can this criterion run". Two gates selected the same records and blocked each
-      // other every round. The seam is deliberately NARROW: only `achieved→active` on a CRITERION, and
-      // the flag is REFUSED (⛔ never silently ignored) anywhere else — a draft→active activation still
-      // meets P6 in full (the negative control in goal-ac-carrier-gate.test.mjs pins exactly that).
-      // `prevStatus === "active"` is accepted as an idempotent no-op re-write (nothing enters active,
-      // so there is no gate to skip); a create (`prevStatus === undefined`) is NOT.
-      const carrierDemotionBypass = carrierDemotion && !isGoalRecord && nextStatus === "active" &&
-        (prevStatus === "achieved" || prevStatus === "active");
-      if (carrierDemotion && !carrierDemotionBypass) {
-        throw new Error(
-          `${id}: --carrier-demotion is only valid for a CRITERION record on achieved→active ` +
-            `(the AC-967 carrier clearing), got ${isGoalRecord ? "a GOAL record" : `${prevStatus ?? "(create)"}→${nextStatus}`}`,
-        );
-      }
-      if (carrierDemotionBypass && prevStatus === "achieved") {
-        // Visible, never silent (hard rule 3b): a reader of stderr can tell this transition skipped
-        // P6 and WHY, instead of inferring it from an absent "activated" line.
-        console.error(
-          `goal-store: ${id} achieved→active via AC-967 carrier demotion — P6 activation gate deliberately skipped ` +
-            `(the criterion is status-dependent on a carrier that is not done; this is a status correction, not an activation)`,
-        );
-      }
       // P6-goal's OWN predicate — deliberately wider than `activating` by exactly the create half
       // (`prevStatus === undefined`), because P6-goal asks a DIFFERENT quantity (see the gate body):
       // how many AC records name this GOAL. The create completeness contract does not answer that
@@ -1053,12 +1062,10 @@ export function createGoalStore(
       // ⇒ REJECT with the reason surfaced on stderr. `--force` overrides for a deliberate
       // "I know it's not evaluable". Running the criterion is also the ONLY honest proof that it
       // survived the YAML round-trip — proven by running, not by remembering to check.
-      // `--carrier-demotion` (gap-meta-accarriergate): the AC-967 carrier clearing is a status
-      // CORRECTION back to a state the criterion was already admitted in, not an activation — and its
-      // criterion is status-dependent by construction (`quay task check <non-done carrier>`), which is
-      // exactly what P6's capability axis refuses. The bypass is validated above to be ONLY that
-      // transition; every other activation (incl. draft→active) still runs this gate unchanged.
-      if (activating && !isGoalRecord && !force && !carrierDemotionBypass) {
+      // ⛔ AC-967: `!pureRetreat` — a retreat that leaves criterion/expect byte-identical must NOT
+      // re-execute (and be refused by) the criterion already in force. This is the ONLY gate the
+      // exemption touches; P6b below still runs for the same write.
+      if (activating && !pureRetreat && !isGoalRecord && !force) {
         const criterionCmd = typeof frontmatter.criterion === "string" ? frontmatter.criterion : "";
         if (criterionCmd.trim() === "") {
           throw new Error(`cannot activate ${id}: criterion not-evaluated (no criterion defined) — pass --force to override`);
@@ -1176,9 +1183,7 @@ export function createGoalStore(
       // `not-evaluated / "no judge configured"` value (visibility — 字段缺失不再与「判过且放行」同形).
       // ⛔ NOT in the ~42s hot loop — this is the activation hook only (goal-driver's per-round gate
       // path never calls it).
-      // `!carrierDemotionBypass`: the AC-967 clearing is a status CORRECTION, not an admission — the
-      // same reason P6 above is skipped. A configured store-level judge must not re-block it.
-      if (activating && !isGoalRecord && !force && !carrierDemotionBypass) {
+      if (activating && !isGoalRecord && !force) {
         const judge = fidelityJudge ?? storeFidelityJudge;
         if (typeof judge === "function") {
           const fidelityCmd = typeof frontmatter.criterion === "string" ? frontmatter.criterion : "";
@@ -1706,7 +1711,6 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
       if (!id) { console.error("goal-store: write requires <id>"); return 2; }
       const opts: Record<string, unknown> = {};
       let force = false;
-      let carrierDemotion = false;
       let dryRun = false;
       let intent: "absent" | "existing" | undefined;
       let fidelityJudgeArgv: string[] | undefined;
@@ -1715,7 +1719,6 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
         if (!k.startsWith("--")) continue;
         const key = k.slice(2);
         if (key === "force") { force = true; continue; }
-        if (key === "carrier-demotion") { carrierDemotion = true; continue; }
         if (key === "dry-run") { dryRun = true; continue; }
         if (key === "expect-absent") { intent = "absent"; continue; }
         if (key === "expect-existing") { intent = "existing"; continue; }
@@ -1855,7 +1858,6 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           // semantics, exactly like `phase`.
           timeoutMs: opts["timeout-ms"] as number | undefined,
           force,
-          carrierDemotion,
           actor: opts.actor as string | undefined,
           reason: opts.reason as string | undefined,
           dryRun,

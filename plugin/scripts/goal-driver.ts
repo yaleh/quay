@@ -296,27 +296,17 @@ export { listGoalRecords, gateCriterion };
  *  gap-goal-achieved-but-failing-no-handler）。除此之外没有任何路径把 achieved 翻回 active/draft；
  *  一旦翻成 achieved 且载体证据成立即【锁定】。⇒ 只有「达成后不再回退」的状态才配写成目标判据；
  *  活性/监控类判据（如「某载体末次写入距今 < N 分钟」）会回退，翻 achieved 后该记录将永久声称
- *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。
- *
- *  ⚠️ 载体清退走 `carrierDemotion: true`（`--carrier-demotion`）：这类 AC 的判据按构造就是状态依赖的
- *  （`quay task check <非 done 载体>`），goal-store 的 P6 能力轴会硬拒 achieved→active ⇒ 清退永远落不了地
- *  （gap-meta-accarriergate）。该开关在 store 侧只对【achieved→active 的 CRITERION】生效，其余激活路径
- *  仍照常过 P6。 */
+ *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。 */
 export async function writeGoalStatus(
   scriptRoot: string | null,
   id: string,
   status: string,
   dataRoot: string,
-  opts: { actor?: string; reason?: string; fidelityJudgeArgv?: string; carrierDemotion?: boolean; recordTimeoutMs?: unknown; spawnTimeoutMs?: number } = {},
+  opts: { actor?: string; reason?: string; fidelityJudgeArgv?: string; recordTimeoutMs?: unknown; spawnTimeoutMs?: number } = {},
 ): Promise<{ ok: boolean; reason: string }> {
   const extra: string[] = [];
   if (opts.actor) extra.push("--actor", opts.actor);
   if (opts.reason) extra.push("--reason", opts.reason);
-  // AC-967 载体清退专用（gap-meta-accarriergate）：成就 AC 的判据按构造就是状态依赖的
-  // （`quay task check <非 done 载体>`），P6 的能力轴会以 `criterion-status-dependent-gate` 硬拒这条
-  // achieved→active 写入 ⇒ 两道闸互相锁死。goal-store 只在该精确转换上接受此开关，draft→active 等
-  // 全新激活仍照常过 P6（负控在 goal-ac-carrier-gate.test.mjs）。⛔ 不是 `--force` 的通用旁路。
-  if (opts.carrierDemotion) extra.push("--carrier-demotion");
   // 保真性判定器 argv（JSON 数组）——仅激活路径传；goal-store 把 prompt 作末参数追加。缺省不传 ⇒
   // goal-store 记 `fidelity: {verdict:"not-evaluated", reason:"no judge configured"}`（诚实留痕，
   // fail-open）。⛔ 不入每轮 gate 路径（本函数只被 ⑧ 激活与 I2 达成两处调用，达成不传）。
@@ -5202,15 +5192,12 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       } else if (ac.status === "achieved" && carrier.state === "not-done") {
         // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但没有 done 载体 = 该 AC 从未
         // 由实验落地背书。⛔ 不是「判据暂时红」的回退——判据在此不参与，载体证据才是确定性判定。
-        // `activating` 写回 active 会过 goal-store 的 P6 评估闸（判据必须可评估）；而成就 AC 的判据按构造
-        // 就是状态依赖的（`quay task check <非 done 载体>`）⇒ P6 的能力轴会硬拒这条写（gap-meta-accarriergate）。
-        // `carrierDemotion: true` 是 store 侧只对 achieved→active 的 CRITERION 开放的精确旁路（⛔ 非 `--force`），
-        // 其余激活路径仍照常过 P6；写仍被拒时照实记进 flips，下一轮照旧重判（不丢信息）。
+        // `activating` 写回 active 会过 goal-store 的 P6 评估闸（判据必须可评估）；写被拒时把失败
+        // 如实记进 flips，下一轮照旧重判（不丢信息）。
         const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
         const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
           actor: "goal-driver",
           reason: `AC-967: achieved without a done goal_ac carrier (${linked})`,
-          carrierDemotion: true,
           recordTimeoutMs: ac.timeoutMs,
         }));
         flips.push({ id, to: "active", ok: w.ok, reason: w.reason });

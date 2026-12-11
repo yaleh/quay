@@ -8,6 +8,9 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 goal-driver 每轮按 AC-967 载体规则把 AC-961/962/964/965/966 从 achieved 清退回 active，每轮写入都以 exit 2 `criterion-status-dependent-gate` 被拒；两道闸按构造选中同一批记录，清退永远不可能落地。
@@ -35,3 +38,24 @@ goal-driver 每轮按 AC-967 载体规则把 AC-961/962/964/965/966 从 achieved
 - `plugin/scripts/goal-driver.ts`
 - `plugin/test/goal-ac-carrier-gate.test.mjs`
 - `tasks/gap-meta-accarriergate.md`
+
+## Blocker
+
+**2026-12-11T07:05:17.001Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-meta-accarriergate/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-meta-accarriergate"
+test-impl-census: checked 1126 test files · clean 1126 · impl-deleted 0
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+test-isolation-check — 1126 glob file(s), 19 current violation(s) [fixed-path-write=10 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+  packages/quay-native/test/gate-checked-state.test.mjs:fixed-path-write  (line 26) const tasksDir = path.join(__dirname, ".tmp-gate-checked-state-test");
+PASS: all 19 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+PASS: no checked-in-tree writes: 80 write-verb call(s) across 1 executed input(s), 0 inside the tree — delta against develop (1 of 4 delta path(s) judged; unchanged test files are NOT judged by --changed)
+✖ 能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝 (103.958899ms)
+ℹ fail 1
+✖ failing tests:
+✖ 能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝 (103.958899ms)
+  AssertionError [ERR_ASSERTION]: 1 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据
+    actual: [ `AC-969-timeseries-的暗信号必须自述成因-evaluated-false-不得与-无历史-同形-硬规则-3b.md: not-evaluated [{"rule":"uncertifiable-executed-artifact","detail":"plugin/test/meta-driver-timeseries-cause.test.mjs","proof":"does not resolve under the criterion's cwd, so its capability cannot be established (and the interpreter would report its absence as a plain failure, ⛔ not as not-evaluated)"}]` ],
+    expected: [],
+- run_id：wk-prod-anchor
+- session_id：36206c3e-d0dc-48d5-8a99-1ada1938c31b

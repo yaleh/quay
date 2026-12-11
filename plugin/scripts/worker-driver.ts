@@ -507,6 +507,18 @@ import {
   maintainDevelopRedSet,
   markDevelopRedNotEvaluated,
   writeDevelopRedSet,
+  // 派生读数 + 阈值动作（`gap-develop-red-set-no-priority-signal`）：读数/判定/立案 spec 都在
+  // `worker-fan-in.ts`（与载体形状同处），本文件只负责在**唯一写点**上启用动作并落盘。
+  DEVELOP_RED_PRIORITY_THRESHOLDS,
+  developRedPrioritySignal,
+  developRedReadingReport,
+  developRedPriorityTaskSpec,
+  existingDevelopRedPriorityFiling,
+  fileDevelopRedPriorityTask,
+  type DevelopRedSetReading,
+  type DevelopRedPrioritySignalRecord,
+  type DevelopRedPriorityTaskSpec,
+  type DevelopRedPriorityThresholds,
   type DevelopRedReading,
   type DevelopRedState,
   runGoalMergeFanIn,
@@ -608,6 +620,9 @@ export {
   type BaselineRedRound,
   type CircuitBreakerVerdict,
 } from "./worker-fan-in.ts";
+// gap-ac8-production-surface-billed-per-task — the GLOBAL production-surface registry + splitter live in
+// runner-red-parse.ts (the red-parsing family's leaf; ⛔ one definition, consumed by fan-in / verify).
+import { splitAttributableFailures } from "./runner-red-parse.ts";
 
 // ── 常量 ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1875,6 +1890,22 @@ export function isShaAncestorOfBranch(root: string, sha: string, branch: string 
 // （`state` + `reasonKind` + `reason`，`reds` 原样沿用），⛔ 不再「本轮不写」—— 那会让旧的 `reds: []`
 // 继续冒充「基线干净」，正是本任务要消灭的折叠。`null`（这一轮没进 A/B）仍不写：它是不适用，⛔ 不是
 // 「没评估成」（两者在类型上分开）。
+/** 阈值动作（AC2）的启用/注入面。
+ *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
+ *  入口打开（`priority.enabled`）—— 于是纯维护调用（含既有测试）保持逐字行为，而「动作来自读数」
+ *  是一条可核的接线，不是隐式副作用。
+ *  `deriveReading:false` = **把派生读数关掉**（DoD 的反例判据）：读数落 `null` ⇒ 阈值判定拿不到
+ *  读数 ⇒ 动作消失，而载体的三态 / 红集**逐字不变**。
+ *  `filer` = 注入缝（测试用固定时钟 + 假立案器）；缺省经 Provider ABI 真立案。 */
+export interface DevelopRedPriorityOptions {
+  enabled: boolean;
+  deriveReading?: boolean;
+  thresholds?: DevelopRedPriorityThresholds;
+  quayNativeCli?: string;
+  /** 注入缝：`null` = 真实立案。返回 `{ ok, taskId, reason }`。 */
+  filer?: ((spec: DevelopRedPriorityTaskSpec) => { ok: boolean; taskId: string; reason: string }) | null;
+}
+
 export function applyDevelopRedObservation(opts: {
   root: string;
   /** 取 SHA 祖先关系的 git 上下文（通常是 fan-in worktree）；缺省 = root。 */
@@ -1882,20 +1913,28 @@ export function applyDevelopRedObservation(opts: {
   observation: DevelopRedReading | null | undefined;
   /** 注入缝（测试用）；缺省走 `git merge-base --is-ancestor`。 */
   isAncestor?: (ancestor: string, descendant: string) => boolean | null;
+  /** 阈值动作（AC2）：缺省 `null` ⇒ 只落读数与判定，不立案。 */
+  priority?: DevelopRedPriorityOptions | null;
+  /** 时钟注入缝（动作记录的时刻）；缺省真实时钟。 */
+  now?: () => Date;
 }): {
   written: boolean; reason: string | null; develop: string | null; reds: number;
   /** 本次落盘的评估态（未写 ⇒ null）。消费方据**这三个互不相等的取值**分叉，⛔ 不据 `reds.length`。 */
   state: DevelopRedState | null;
+  /** 本次落盘的派生读数（未写 / 读数被关掉 ⇒ null）。 */
+  reading: DevelopRedSetReading | null;
+  /** 本次落盘的阈值动作记录（未写或未启用动作 ⇒ 仍是纯判定记录，`action:"none"`）。 */
+  prioritySignal: DevelopRedPrioritySignalRecord | null;
 } {
   const obs = opts.observation;
   if (obs === null || obs === undefined) {
-    return { written: false, reason: "no-observation", develop: null, reds: 0, state: null };
+    return { written: false, reason: "no-observation", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prev = readDevelopRedSet(opts.root);
   // 读不懂现有载体（坏 JSON / 坏行）⇒ **本轮不写**：把「读不出旧红集」当成「旧红集为空」会让
   // 所有未观测到的 key 静默消失（硬规则 3b 的反面）。文件缺失是合法的首轮状态，不算读不懂。
   if (!prev.evaluated && prev.reason !== "missing-file") {
-    return { written: false, reason: `carrier-unreadable: ${prev.reason}`, develop: null, reds: 0, state: null };
+    return { written: false, reason: `carrier-unreadable: ${prev.reason}`, develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prevSet = prev.evaluated ? prev.set : null;
   // ── 两条分支，**一个**写调用点（既有 AC4 的「写者唯一」判据按调用点数计，⛔ 不因新增分支而放宽）──
@@ -1906,7 +1945,7 @@ export function applyDevelopRedObservation(opts: {
     // ⛔ 一个说不出 develop 是谁的载体没有信息量（且会让旧读者把它当「这一版 develop 上没有红」）。
     // 首轮就没评估成 ⇒ 不写（调用方已被告知 reason），⛔ 不伪造一个 SHA。
     if (next.develop.trim() === "") {
-      return { written: false, reason: "not-evaluated-without-develop-sha", develop: null, reds: 0, state: null };
+      return { written: false, reason: "not-evaluated-without-develop-sha", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
     }
   } else {
     const gitDir = opts.worktree ?? opts.root;
@@ -1923,8 +1962,56 @@ export function applyDevelopRedObservation(opts: {
     const advanced = prevSet !== null ? isAncestor(prevSet.develop, obs.develop) === true : true;
     next = maintainDevelopRedSet(prevSet, obs, { developAdvanced: advanced });
   }
+
+  // ── 阈值动作（AC2）──────────────────────────────────────────────────────────────────────────────
+  // `priority` 缺省 null ⇒ 只落读数与判定（`action:"none"`）。生产动作只由 `--mechanical-fan-in`
+  // 入口启用 —— 「动作来自读数」因此是一条可核的接线，而不是隐式副作用。
+  const priority = opts.priority ?? null;
+  if (priority !== null && priority.enabled) {
+    // 注入阈值（测试缝）：阈值原样落进载体的 `prioritySignal.threshold`，于是「声明阈值」可核。
+    const thresholds = priority.thresholds ?? DEVELOP_RED_PRIORITY_THRESHOLDS;
+    if (priority.deriveReading === false) {
+      // DoD 反例判据：**把派生读数关掉** —— 读数 `null` ⇒ 判定拿不到读数 ⇒ 动作必然消失；
+      // 载体的 `state` / `reds` / `reasonKind` 逐字不变（⛔ 不是把整条求值旁路掉）。
+      next.reading = null;
+      next.prioritySignal = developRedPrioritySignal(null, next.evaluatedAt, thresholds);
+    } else if (next.prioritySignal !== null) {
+      next.prioritySignal = {
+        ...developRedPrioritySignal(next.reading, next.evaluatedAt, thresholds),
+      };
+      if (next.reading !== null && next.prioritySignal.crossed) {
+        const actedAt = (opts.now ?? (() => new Date()))().toISOString();
+        const already = existingDevelopRedPriorityFiling(prevSet, next.reading);
+        if (already !== null) {
+          next.prioritySignal = {
+            ...next.prioritySignal,
+            action: "already-filed",
+            taskId: already,
+            reason: null,
+            actedAt,
+          };
+        } else {
+          const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
+          const filed = priority.filer
+            ? priority.filer(spec)
+            : fileDevelopRedPriorityTask(opts.root, spec, { quayNativeCli: priority.quayNativeCli });
+          next.prioritySignal = {
+            ...next.prioritySignal,
+            action: filed.ok ? "filed" : "filing-failed",
+            taskId: filed.ok ? filed.taskId : null,
+            reason: filed.ok ? null : filed.reason,
+            actedAt,
+          };
+        }
+      }
+    }
+  }
+
   const w = writeDevelopRedSet(opts.root, next);
-  return { written: w.written, reason: w.reason, develop: next.develop, reds: next.reds.length, state: next.state };
+  return {
+    written: w.written, reason: w.reason, develop: next.develop, reds: next.reds.length, state: next.state,
+    reading: next.reading, prioritySignal: next.prioritySignal,
+  };
 }
 
 /** 落地判定（AC1 判据），经 AC153 单一不变式 verifyIndependently 表达成 DriverResult（⛔ 不信
@@ -4206,7 +4293,13 @@ export function suiteRunIdFromOutcome(outcome: unknown): string | null {
 
 /** Read the per-run cgroup OOM evidence `<root>/.quay/suite-memory-evidence-<runId>.json`. Returns null
  *  when the runId is unknown, the file is absent, or it does not carry the ONE field the classification
- *  needs (`oomKill`) — 「读不到」 ≠ 「无 OOM」 (硬规则 3b/6; the caller falls through unchanged). */
+ *  needs (`oomKill`) — 「读不到」 ≠ 「无 OOM」 (硬规则 3b/6; the caller falls through unchanged).
+ *
+ *  gap-suite-oom-events-local-vs-hierarchical — `oomKill` is the scope's OWN (`memory.events.local`)
+ *  kill count, ⛔ not the hierarchical `memory.events` aggregate: a deliberate fixture OOM nested under
+ *  the suite's cgroup lands in `oomKillDescendants` and must never classify the suite as `suite-oom`.
+ *  A one-release COMPATIBLE read keeps working against an evidence file written before `localOomKill`
+ *  existed (those carry only the old field, whose value was the only reading available then). */
 export function readSuiteMemoryEvidence(root: string, runId: string | null): SuiteMemoryEvidence | null {
   if (!runId) return null;
   let raw: unknown;
@@ -4217,16 +4310,27 @@ export function readSuiteMemoryEvidence(root: string, runId: string | null): Sui
   }
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  if (typeof o.oomKill !== "number" || !Number.isFinite(o.oomKill)) return null;
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  // Prefer the EXPLICIT local reading; fall back to the legacy `oomKill` (the one-release compatible
+  // read). Both being non-numeric ⇒ no own-kill reading ⇒ null (the caller must not treat it as 0).
+  const ownKill = num(o.localOomKill) ?? num(o.oomKill);
+  if (ownKill === null) return null;
+  const source = o.localEventsSource;
   return {
     runId: typeof o.runId === "string" ? o.runId : runId,
-    peakBytes: typeof o.peakBytes === "number" && Number.isFinite(o.peakBytes) ? o.peakBytes : null,
-    memoryMaxBytes: typeof o.memoryMaxBytes === "number" && Number.isFinite(o.memoryMaxBytes) ? o.memoryMaxBytes : null,
+    peakBytes: num(o.peakBytes),
+    memoryMaxBytes: num(o.memoryMaxBytes),
     // 硬规则 6 / 3b (gap-suite-resource-measurement-needs-a-host-adapter-not-inline-cgroup-calls):
     // an `oom` the record does not carry is UNKNOWN (`null`), never 0 — `0` is a measurement
     // (「no OOM event occurred」) and this reader did not make one.
-    oom: typeof o.oom === "number" && Number.isFinite(o.oom) ? o.oom : null,
-    oomKill: o.oomKill,
+    oom: num(o.oom),
+    oomKill: ownKill,
+    // The explicit split, carried through untouched: `localOomKill` equals `oomKill` here, and the
+    // descendant share stays SEPARATE (report-only, ⛔ never merged into the classification trigger).
+    localOomKill: ownKill,
+    oomKillDescendants: num(o.oomKillDescendants),
+    localEventsSource: source === "local" || source === "hierarchical-fallback" ? source : null,
+    localEventsReason: typeof o.localEventsReason === "string" ? o.localEventsReason : null,
     phase: typeof o.phase === "string" ? o.phase : "",
     scopeUnit: typeof o.scopeUnit === "string" ? o.scopeUnit : null,
     samples: typeof o.samples === "number" && Number.isFinite(o.samples) ? o.samples : 0,
@@ -4241,12 +4345,18 @@ function formatEvidenceBytes(v: number | null): string {
 }
 
 /** The `suite-oom` judgment reason — names the OOM count, the phase it happened in, and the peak vs the
- *  MemoryMax limit (the读数 the stop note must carry instead of 「基建/契约疑似」). */
+ *  MemoryMax limit (the读数 the stop note must carry instead of 「基建/契约疑似」). The count is the
+ *  scope's OWN kills; a descendant share, when the evidence recorded one, is named SEPARATELY
+ *  (gap-suite-oom-events-local-vs-hierarchical: report-only, ⛔ never folded into the trigger). */
 export function suiteOomReason(ev: SuiteMemoryEvidence): string {
   const limit = ev.memoryMaxBytes === null ? "unset" : formatEvidenceBytes(ev.memoryMaxBytes);
+  const descendants =
+    typeof ev.oomKillDescendants === "number" && Number.isFinite(ev.oomKillDescendants) && ev.oomKillDescendants > 0
+      ? `; ${ev.oomKillDescendants} delegate descendant-cgroup OOM kill(s) recorded separately (⛔ not attributed to this scope)`
+      : "";
   return (
     `suite red: the cgroup scope OOM-killed ${ev.oomKill} process(es) during phase '${ev.phase || "?"}' ` +
-    `(peak ${formatEvidenceBytes(ev.peakBytes)} vs MemoryMax ${limit}; run ${ev.runId}) — ` +
+    `(peak ${formatEvidenceBytes(ev.peakBytes)} vs MemoryMax ${limit}; run ${ev.runId})${descendants} — ` +
     `memory/environment, not an implementable defect`
   );
 }
@@ -8221,8 +8331,12 @@ export interface VerifyFailureClassification {
   mustFix: string[];
   /** baseline-red 文件（去重排序）：逐字也在 develop 基线红集合里。 */
   baselineRed: string[];
-  /** 聚合分类：任一 must-fix ⇒ must-fix；全 baseline-red ⇒ baseline-red；读不懂 ⇒ not-evaluated。 */
-  classification: "baseline-red" | "must-fix" | "not-evaluated";
+  /** gap-ac8-production-surface-billed-per-task — 全局生产面读数（注册表见 runner-red-parse.ts）：
+   *  本任务 delta 不触碰其输入面的失败文件。⛔ 不进 mustFix、不参与 verdict。 */
+  globalSurface: string[];
+  /** 聚合分类：任一 must-fix ⇒ must-fix；只有全局生产面读数 ⇒ global-surface；其余红全 baseline-red ⇒
+   *  baseline-red；读不懂 ⇒ not-evaluated。 */
+  classification: "baseline-red" | "global-surface" | "must-fix" | "not-evaluated";
   /** classification === "not-evaluated" 时的成因 token（非空）；其余为 null。 */
   reason: string | null;
 }
@@ -8234,48 +8348,61 @@ export function classifyVerifyFailures(
   failed: FailedTestFilesReading,
   taskSignatures: FailureSignatureParse,
   baselineSignatures: FailureSignatureParse | null,
+  /** gap-ac8-production-surface-billed-per-task — 本任务 delta（repo-relative 路径）。缺省/`null` =
+   *  delta 读不出来 ⇒ ⛔ 不做任何 global 归类（全部按任务可归因，fail-closed）。 */
+  deltaPaths: readonly string[] | null = null,
 ): VerifyFailureClassification {
   if (!failed.evaluated) {
     return {
       failed, baselineAvailable: false, taskSignatures, baselineSignatures,
-      mustFix: [], baselineRed: [], classification: "not-evaluated", reason: failed.reason,
+      mustFix: [], baselineRed: [], globalSurface: [], classification: "not-evaluated", reason: failed.reason,
     };
   }
   if (baselineSignatures === null) {
     return {
       failed, baselineAvailable: false, taskSignatures, baselineSignatures,
-      mustFix: [...failed.files].sort(), baselineRed: [],
+      mustFix: [...failed.files].sort(), baselineRed: [], globalSurface: [],
       classification: "not-evaluated", reason: "baseline-tree-unavailable",
     };
   }
   if (!taskSignatures.evaluated || !baselineSignatures.evaluated) {
     return {
       failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-      mustFix: [...failed.files].sort(), baselineRed: [], classification: "not-evaluated",
+      mustFix: [...failed.files].sort(), baselineRed: [], globalSurface: [], classification: "not-evaluated",
       reason: !taskSignatures.evaluated ? `task-signatures: ${taskSignatures.reason}` : `baseline-signatures: ${baselineSignatures.reason}`,
     };
   }
-  const verdict = compareFailureSignatures(taskSignatures.signatures, baselineSignatures.signatures);
+  // gap-ac8-production-surface-billed-per-task — 先把注册为全局生产面的失败点分离出去（本任务 delta
+  // 不触碰其输入面时）；⛔ 它们不进 mustFix、也不进 verdict 的 added/changed。delta 读不出（null）⇒
+  // 不分离，行为逐字等于改动前。
+  const split = splitAttributableFailures(taskSignatures.signatures, deltaPaths);
+  const globalSurface = [...new Set(split.global.map((s) => s.file))].sort();
+  const globalSet = new Set(globalSurface);
+  const verdict = compareFailureSignatures(split.attributable, baselineSignatures.signatures);
   if (verdict.kind === "not-evaluated") {
     return {
       failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-      mustFix: [...failed.files].sort(), baselineRed: [], classification: "not-evaluated", reason: verdict.reason,
+      mustFix: [...failed.files].sort(), baselineRed: [], globalSurface, classification: "not-evaluated", reason: verdict.reason,
     };
   }
   if (verdict.kind === "exempt") {
+    const baselineRed = failed.files.filter((f) => !globalSet.has(f)).sort();
+    // 只有全局生产面读数、且这些文件在基线上还逐字红 ⇒ baseline-red（仍然是既有红，分类不变）；
+    // 基线上这些文件其实绿（本任务树之外的环境红）⇒ 独立取值 global-surface，⛔ 不伪装成 must-fix。
+    const classification = baselineRed.length === 0 && globalSurface.length > 0 ? "global-surface" : "baseline-red";
     return {
       failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-      mustFix: [], baselineRed: [...failed.files].sort(), classification: "baseline-red", reason: null,
+      mustFix: [], baselineRed, globalSurface, classification, reason: null,
     };
   }
   const mustFixSet = new Set<string>();
   for (const a of verdict.added) mustFixSet.add(a.file);
   for (const c of verdict.changed) mustFixSet.add(c.file);
   const mustFix = [...mustFixSet].sort();
-  const baselineRed = failed.files.filter((f) => !mustFixSet.has(f)).sort();
+  const baselineRed = failed.files.filter((f) => !mustFixSet.has(f) && !globalSet.has(f)).sort();
   return {
     failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-    mustFix, baselineRed, classification: "must-fix", reason: null,
+    mustFix, baselineRed, globalSurface, classification: "must-fix", reason: null,
   };
 }
 
@@ -8297,6 +8424,9 @@ export interface VerifyRunReading {
   classification: "green" | VerifyFailureClassification["classification"];
   mustFix: string[];
   baselineRed: string[];
+  /** gap-ac8-production-surface-billed-per-task — 全局生产面读数的失败文件（⛔ 不需要本任务修，⛔ 不计入
+   *  mustFix）。`[]` = 没有 / delta 读不出（此时不归类，全部按任务可归因）。 */
+  globalSurface: string[];
   baselineAvailable: boolean;
   failures: VerifyFailureRow[];
   reason: string | null;
@@ -8307,6 +8437,27 @@ export interface VerifyRunReading {
   build_dist_ms: number | null;
   /** 写下的 verify-state 文件（供 --verify-rerun 读）；未写 ⇒ null。 */
   stateFile: string | null;
+}
+
+/**
+ * gap-ac8-production-surface-billed-per-task — the task worktree's OWN committed delta (repo-relative
+ * paths), read the same way fan-in reads it: `git diff --name-only $(git merge-base develop HEAD) HEAD`.
+ * Uncommitted working-tree edits are deliberately NOT part of the delta (they are environment state, not
+ * the task's change). ANY read failure ⇒ `null` (the caller must then skip global reclassification —
+ * ⛔ "unknown delta" never buys an exemption, 硬规则 3b).
+ */
+export function readTaskDeltaPaths(worktree: string): string[] | null {
+  try {
+    const base = spawnSync("git", ["-C", worktree, "merge-base", "develop", "HEAD"], { encoding: "utf8" });
+    if (base.status !== 0) return null;
+    const sha = (base.stdout ?? "").trim();
+    if (sha === "") return null;
+    const d = spawnSync("git", ["-C", worktree, "-c", "core.quotepath=false", "diff", "--name-only", sha, "HEAD"], { encoding: "utf8" });
+    if (d.status !== 0) return null;
+    return (d.stdout ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+  } catch {
+    return null;
+  }
 }
 
 /** verify-run 状态文件的路径（worktree 内 gitignored .quay/，⛔ 不进分支）。 */
@@ -8429,7 +8580,7 @@ export async function runVerify(opts: {
     const r = resolveScopedGateCommand(task, worktree, worktree);
     return {
       task, worktree, argv: null, argvReason: r.kind === "fail" ? r.reason : r.reason, exitCode: null,
-      wallMs: 0, classification: "not-evaluated", mustFix: [], baselineRed: [], baselineAvailable: false,
+      wallMs: 0, classification: "not-evaluated", mustFix: [], baselineRed: [], globalSurface: [], baselineAvailable: false,
       failures: [], reason: r.kind === "fail" ? r.reason : r.reason,
       prebuiltSource: null, build_dist_ms: null, stateFile: null,
     };
@@ -8440,7 +8591,7 @@ export async function runVerify(opts: {
   if (run.status === 0) {
     return {
       task, worktree, argv, argvReason: null, exitCode: 0, wallMs, classification: "green",
-      mustFix: [], baselineRed: [], baselineAvailable: true, failures: [], reason: null,
+      mustFix: [], baselineRed: [], globalSurface: [], baselineAvailable: true, failures: [], reason: null,
       prebuiltSource: null, build_dist_ms: null, stateFile: null,
     };
   }
@@ -8451,7 +8602,11 @@ export async function runVerify(opts: {
     : (failed.evaluated
         ? await runVerifyBaseline(task, worktree, root, failed.files)
         : { signatures: null, reason: failed.reason, baselineRoot: null, prebuiltSource: null, buildDistMs: null });
-  const classification = classifyVerifyFailures(failed, taskSignatures, baseline.signatures);
+  // gap-ac8-production-surface-billed-per-task — the task's OWN delta (committed diff vs. the develop
+  // merge-base) decides whether a registered global reading is billable to this task. Unreadable ⇒ null ⇒
+  // no reclassification (fail-closed; behaviour identical to before this mechanism).
+  const deltaPaths = readTaskDeltaPaths(worktree);
+  const classification = classifyVerifyFailures(failed, taskSignatures, baseline.signatures, deltaPaths);
   // AC1：基线不可用的成因必须可读——构建失败要与「读不懂/没跑」可区分（⛔ 不与基线干净同形）。
   const reason = classification.reason === "baseline-tree-unavailable" && baseline.reason !== null
     ? `baseline-tree-unavailable: ${baseline.reason}`
@@ -8465,6 +8620,7 @@ export async function runVerify(opts: {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify({
       task, mustFix: classification.mustFix, baselineRed: classification.baselineRed,
+      globalSurface: classification.globalSurface,
       classification: classification.classification,
       // AC3：与 fan-in 侧共享同一对词表（prebuiltSource / build_dist_ms）——同一 develop tree 的
       // 第二次 A/B 命中的是 tree-cache，故 build_dist_ms 为 null（没测就是不适用，⛔ 不是 0）。
@@ -8476,7 +8632,8 @@ export async function runVerify(opts: {
   return {
     task, worktree, argv, argvReason: null, exitCode: run.status, wallMs,
     classification: classification.classification, mustFix: classification.mustFix,
-    baselineRed: classification.baselineRed, baselineAvailable: classification.baselineAvailable,
+    baselineRed: classification.baselineRed, globalSurface: classification.globalSurface,
+    baselineAvailable: classification.baselineAvailable,
     failures, reason, prebuiltSource: baseline.prebuiltSource, build_dist_ms: baseline.buildDistMs,
     stateFile,
   };
@@ -8590,6 +8747,7 @@ export async function main(argv: string[]): Promise<number> {
   let appendCompleteGateEventFlag = false;
   let appendCompleteActor: string | undefined;
   let fanInFlakeReport = false;
+  let developRedReadingFlag = false;
   let recordSemanticFallbackFlag = false;
   let semanticFallbackPhase: string | undefined;
   let semanticFallbackOutcome: string | undefined;
@@ -8635,6 +8793,7 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--append-complete-gate-event") appendCompleteGateEventFlag = true;
     else if (a === "--actor") appendCompleteActor = args[++i];
     else if (a === "--fan-in-flake-report") fanInFlakeReport = true;
+    else if (a === "--develop-red-reading") developRedReadingFlag = true;
     else if (a === "--record-semantic-fallback") recordSemanticFallbackFlag = true;
     else if (a === "--phase") semanticFallbackPhase = args[++i];
     else if (a === "--fallback-outcome") semanticFallbackOutcome = args[++i];
@@ -8669,6 +8828,7 @@ export async function main(argv: string[]): Promise<number> {
           "  --prompt-compact-replay [--root <repo>] [--out <path>] [--first-samples <n>] [--retry-samples <n>]  只读：真实任务/失败记录上 A/B 复现 compact packet 的 token、证据覆盖与判定一致性；--out 写 artifact（缺省 stdout JSON）\n" +
           "  --append-complete-gate-event --task <id> [--actor <a>]  写 `complete` pass GateEvent 到 <root>/.quay/gate-events.jsonl（语义 fan-in workflow 的 flip 落地补写；exit 0=已写 / 2=缺参）\n" +
           "  --fan-in-flake-report [--root <repo>] [--json]  只读：按失败测试文件聚合 .quay/worker-outcome.jsonl 里的 suite 红轮次（redRounds / tasks / 首红→末红 / rerunGreenRounds），stdout 单行 JSON\n" +
+          "  --develop-red-reading [--root <repo>] [--json]  只读：从真实载体 .quay/develop-red-set.json 打印派生读数（consecutiveNonClean / nonCleanSince / 距今年龄 / 阈值 / 是否越线 / 最近动作），stdout 单行 JSON\n" +
           "  --record-semantic-fallback --task <id> --phase <start|end> [--fallback-outcome <landed|red|aborted>] [--run-id <id>] [--reason <s>]  写一条语义兜底尝试到 <root>/.quay/fan-in-semantic-fallback.jsonl（--phase end 必须带 --fallback-outcome；exit 0=已写 / 2=缺参或词表外取值）\n" +
           "  --semantic-fallback-report [--root <repo>]  只读：回答「语义兜底跑过几次、结果如何」——join 新台账 + 既有 .quay/gate-events.jsonl 的 actor=quay-fan-in-workflow complete 落地，stdout 单行 JSON\n" +
           "  ⛔ 无 --serve：MCP 控制面（halt / setPreference / forceDispatch）已上收进 Layer 0——由每个 kind 的\n" +
@@ -8708,9 +8868,22 @@ export async function main(argv: string[]): Promise<number> {
       root: rootDir,
       worktree: mechWorktree,
       observation: result.baselineEquivalence?.developRedObservation ?? null,
+      // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
+      // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
+      priority: { enabled: true },
     });
     if (!redSet.written && redSet.reason !== "no-observation") {
       process.stderr.write(`worker-driver: develop-red-set not written: ${redSet.reason}\n`);
+    }
+    // 具名事件（AC2/AC3）：动作发生/跳过都打一行到 stderr（stdout 的单行 JSON 契约不动）。
+    if (redSet.prioritySignal !== null && redSet.prioritySignal.crossed) {
+      const sig = redSet.prioritySignal;
+      const r = redSet.reading;
+      process.stderr.write(
+        `worker-driver: develop-red-priority crossed (consecutiveNonClean=${r?.consecutiveNonClean ?? "?"},` +
+          `ageMinutes=${r?.ageMinutes ?? "?"}; threshold N=${sig.threshold.consecutiveNonClean} T=${sig.threshold.ageMinutes};` +
+          `triggeredBy=${sig.triggeredBy.join(",")}) action=${sig.action}${sig.taskId === null ? "" : ` task=${sig.taskId}`}\n`,
+      );
     }
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return result.outcome === "landed" ? 0 : 2;
@@ -8721,6 +8894,17 @@ export async function main(argv: string[]): Promise<number> {
   // 上红转绿过」。stdout 单行 JSON（同本文件其它 --flag 入口的形态）。
   if (fanInFlakeReport) {
     process.stdout.write(`${JSON.stringify(aggregateRerunFlakes(rootDir))}\n`);
+    return 0;
+  }
+
+  // --develop-red-reading：AC1 的**可运行命令** —— 从真实载体 `.quay/develop-red-set.json` 打印派生读数与距今年龄
+  // （`liveAgeMinutes` 是「距今多少分钟」的直接量，不是快照自述的时间戳；
+  // 连续非 clean 轮数 / 起点 / 以现在为基准的年龄 / 阈值 / 是否越线 / 最近动作）。⛔ 只读：不创建、不
+  // 改写、不 touch 载体（与 fleet 只读不变式同一条）。stdout 单行 JSON（同本文件其它 --flag 入口）。
+  // 载体缺失 / 读不懂 ⇒ exit 0 + `evaluated:false`：缺文件是合法的首轮状态，「读不出」不是「干净」。
+  if (developRedReadingFlag) {
+    const report = developRedReadingReport(readDevelopRedSet(rootDir), new Date());
+    process.stdout.write(`${JSON.stringify(report)}\n`);
     return 0;
   }
 

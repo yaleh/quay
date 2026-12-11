@@ -54,6 +54,8 @@ import {
   exitedNotLandedStopNote,
   buildBlockerSection,
 } from "../scripts/worker-driver.ts";
+// gap-ac8-production-surface-billed-per-task — the registry + splitter live in the red-parsing leaf.
+import { splitAttributableFailures } from "../scripts/runner-red-parse.ts";
 import { formatExitedNotLandedReason } from "../scripts/driver-filters.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -364,7 +366,7 @@ function makeFixture(tag, task) {
   return { base, repo, worktree, task, slotBase: path.join(base, "full-suite.lock"), capture: path.join(base, "suite.env") };
 }
 
-function fanInOpts(fx, runId, { suiteLog, rerunLog }) {
+function fanInOpts(fx, runId, { suiteLog, rerunLog, baselineRerunCommand }) {
   return {
     task: fx.task,
     worktree: fx.worktree,
@@ -381,6 +383,11 @@ function fanInOpts(fx, runId, { suiteLog, rerunLog }) {
     suiteLogFile: path.join(fx.base, "suite.log"),
     suiteCommand: emit(suiteLog, 1),
     rerunCommand: emit(rerunLog, 1),
+    // gap-ac8-production-surface-billed-per-task — the BASELINE rerun can be a different command than
+    // the in-round rerun: the AC1 fixture needs the task-side red set to survive the in-round rerun
+    // while the develop baseline is clean, so the A/B is the gate that would (pre-fix) bill the global
+    // reading to the task.
+    ...(baselineRerunCommand === undefined ? {} : { baselineRerunCommand }),
     // hermetic: the baseline worktree inherits the fixture's own scripts/test.sh ⇒ no node_modules copy.
     baselineProvisionCommand: null,
     scopedGateCommand: ["true"],
@@ -1139,4 +1146,139 @@ test("AC4 — the needs-human/stop wording never says 「无法归因」 while t
   // AC4 要求「贴渲染文本」——入测试输出（证据取自真实运行，⛔ 不是手抄）。
   console.log(`AC4 arm A (failingTestFiles 非空): ${note}`);
   console.log(`AC4 arm B (failingTestFiles 为空): ${noteEmpty}`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-ac8-production-surface-billed-per-task — GLOBAL production-surface readings
+//
+// THE DEFECT (production, rounds 68/71/84/85): `packages/quay/test/goal-store.test.mjs`'s
+// "能力闸 AC8(生产面) — 本仓库真 goals 树零误报" reads this workspace's LIVE `goals/` tree — a BASELINE
+// property — yet its red was billed to every task's red set (and, with a second task-level red in the
+// same round, pushed the set to 4). Four rounds were baseline-A/B-exempted and landed, so no task was
+// closed wrongly, but the billing polluted every task's red set and the attribution named sibling
+// files.
+//
+// THE MECHANISM: an explicit registry (runner-red-parse.ts GLOBAL_SURFACE_TESTS) names the failure
+// point (`file` + exact spec-reporter test name) and the SURFACE whose change makes it attributable
+// (`goals/` + the judge implementation + the test file itself). A signature is split OUT of the
+// task-attributable red set only when (a) it matches the registry AND (b) the task's own committed
+// delta does not touch that surface. The verdict (and therefore `.quay/baseline-red-rounds.jsonl`'s
+// signature) is derived from the attributable set only.
+//
+// FALSIFIABILITY: AC1's e2e uses a clean develop baseline — without the split the AC8 point is
+// `task-introduced-red` and the task cannot land; with it the task lands. AC2's e2e is the same
+// fixture with a `goals/` change in the task's delta — it must stay hard-red and the durable red-set
+// signature must name it.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+const AC8_TEST_NAME = "能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝";
+const AC8_TEST_FILE = "packages/quay/test/goal-store.test.mjs";
+/** The verbatim round-68 spec-reporter block (assertion text abbreviated after the AssertionError line). */
+function ac8SpecRedLog() {
+  return [
+    "✖ failing tests:",
+    "",
+    `test at ${AC8_TEST_FILE}:2381:1`,
+    `✖ ${AC8_TEST_NAME} (83.239163ms)`,
+    "  AssertionError [ERR_ASSERTION]: 1 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据",
+    "ℹ fail 1",
+    "",
+  ].join("\n");
+}
+const CLEAN_BASELINE_LOG = ["ℹ tests 0", "ℹ pass 0", "ℹ fail 0", "ℹ cancelled 0", ""].join("\n");
+function ac8Signature() {
+  return { file: AC8_TEST_FILE, text: AC8_TEST_NAME, name: AC8_TEST_NAME };
+}
+function sharedStepTrace(root) {
+  const f = path.join(root, ".quay", "fan-in-step-trace.jsonl");
+  if (!fs.existsSync(f)) return [];
+  return fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+test("unit (gap-ac8) — splitAttributableFailures: a registered global reading is split out iff the task delta does NOT touch its surface", () => {
+  const sig = ac8Signature();
+  // (a) task delta unrelated to goals/ ⇒ GLOBAL (not attributable).
+  const unrelated = splitAttributableFailures([sig], [CODE_FILE]);
+  assert.deepEqual(unrelated.attributable, [], "an unrelated delta must not be billed for a global reading");
+  assert.deepEqual(unrelated.global, [sig]);
+  assert.deepEqual(unrelated.globalDeclarations.map((d) => d.id), ["goal-store-ac8-production-face"]);
+  // (b) the input surface itself changed ⇒ ATTRIBUTABLE (the gate is being broken, not observed).
+  for (const d of ["goals/AC-999-fixture.md", "packages/quay/src/core/criterion-capability.ts", "packages/quay/src/core/goal-store.ts", AC8_TEST_FILE]) {
+    const s = splitAttributableFailures([sig], [d]);
+    assert.deepEqual(s.attributable, [sig], `a delta touching ${d} must stay task-attributable`);
+    assert.deepEqual(s.global, []);
+  }
+  // (c) unknown delta ⇒ nothing split (fail-closed: "unknown" must not buy an exemption).
+  assert.deepEqual(splitAttributableFailures([sig], null).attributable, [sig]);
+  // (d) no test NAME (a file-level __PERFILE__ marker / TAP line) ⇒ not tied to the declared test.
+  const unnamed = { file: AC8_TEST_FILE, text: "some assertion text" };
+  assert.deepEqual(splitAttributableFailures([unnamed], [CODE_FILE]).attributable, [unnamed]);
+  // (e) the registry is keyed by (file AND exact name): another test in the SAME file stays attributable.
+  const siblingTest = { file: AC8_TEST_FILE, text: "能力闸 AC9 — another test", name: "能力闸 AC9 — another test" };
+  assert.deepEqual(splitAttributableFailures([siblingTest], [CODE_FILE]).attributable, [siblingTest]);
+  // (f) the same NAME in a DIFFERENT file stays attributable.
+  const otherFile = { file: "plugin/test/other.test.mjs", text: AC8_TEST_NAME, name: AC8_TEST_NAME };
+  assert.deepEqual(splitAttributableFailures([otherFile], [CODE_FILE]).attributable, [otherFile]);
+});
+
+test("AC1 e2e (gap-ac8) — a task that does not touch goals/ is NOT billed for the global AC8(生产面) reading: the real fan-in lands it on a CLEAN develop baseline", async (t) => {
+  const fx = makeFixture("ac8global", "gap-ac8-fixture-global");
+  t.after(() => cleanup(fx));
+  const r = await runMechanicalFanIn(fanInOpts(fx, "ac8-global", {
+    suiteLog: ac8SpecRedLog(),
+    rerunLog: ac8SpecRedLog(),
+    // develop is CLEAN on this reading ⇒ pre-fix the A/B reads the AC8 point as task-introduced.
+    baselineRerunCommand: emit(CLEAN_BASELINE_LOG, 0),
+  }));
+  assert.equal(r.outcome, "landed", `a task unrelated to goals/ must land despite the global red (step=${r.step} reason=${r.reason})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "exempt");
+  assert.equal(r.baselineEquivalence?.verdict?.unchanged, 0, "zero attributable red points reach the A/B (the global one was split out)");
+  assert.equal(r.baselineEquivalence?.verdict?.signature, "", "the red-set signature is derived from ATTRIBUTABLE reds only (empty here)");
+  assert.deepEqual((r.baselineEquivalence?.globalSurface ?? []).map((s) => s.file), [AC8_TEST_FILE]);
+  assert.deepEqual(r.baselineEquivalence?.globalSurfaceDeclarations?.map((d) => d.id), ["goal-store-ac8-production-face"]);
+  // Production carrier: the shared step trace records the classification (not prose).
+  const trace = sharedStepTrace(fx.repo).filter((e) => e.step === "baseline-red" && e.runId === "ac8-global");
+  assert.equal(trace.length, 1, `the baseline-red trace must be recorded once; got ${JSON.stringify(trace)}`);
+  assert.equal(trace[0].globalSurfaceRed, 1);
+  assert.deepEqual(trace[0].globalSurfaceTests, ["goal-store-ac8-production-face"]);
+  // …and the durable red-set carrier has NO row for a landed round.
+  assert.deepEqual(readBaselineRedRounds(fx.repo), []);
+});
+
+test("AC2 e2e (gap-ac8) — a task whose OWN delta changes the reading's input surface (goals/) stays task-attributable hard-red", async (t) => {
+  const fx = makeFixture("ac8attr", "gap-ac8-fixture-attributable");
+  t.after(() => cleanup(fx));
+  // The task itself adds a goal criterion (the "新增一条会误拒的 goal criterion" arm) and declares it.
+  write(fx.worktree, "goals/AC-999-fixture.md", "---\nid: AC-999\nkind: criterion\nstatus: achieved\ngoal: GOAL-999\ncriterion: exit 0\n---\n");
+  const taskFile = path.join(fx.worktree, "tasks", `${fx.task}.md`);
+  const bodyText = fs.readFileSync(taskFile, "utf8").replace(`- tasks/${fx.task}.md`, `- goals/AC-999-fixture.md\n- tasks/${fx.task}.md`);
+  fs.writeFileSync(taskFile, bodyText, "utf8");
+  git(fx.worktree, ["add", "-A"]);
+  git(fx.worktree, ["commit", "-q", "-m", "add a goal criterion (touches the reading's input surface)"]);
+  const r = await runMechanicalFanIn(fanInOpts(fx, "ac8-attr", {
+    suiteLog: ac8SpecRedLog(),
+    rerunLog: ac8SpecRedLog(),
+    baselineRerunCommand: emit(CLEAN_BASELINE_LOG, 0),
+  }));
+  assert.equal(r.outcome, "red", `a task that changed goals/ must stay red (got ${r.outcome})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "hard-red");
+  assert.equal(r.baselineEquivalence?.verdict?.reason, "task-introduced-red");
+  assert.deepEqual(r.baselineEquivalence?.verdict?.added.map((a) => a.file), [AC8_TEST_FILE]);
+  assert.deepEqual(r.baselineEquivalence?.globalSurface ?? [], [], "no global split when the delta touches the surface");
+  // The durable red-set carrier DOES name it here — classification is not a blanket pass.
+  const rounds = readBaselineRedRounds(fx.repo);
+  assert.equal(rounds.length, 1);
+  assert.deepEqual(rounds[0].blocked, [AC8_TEST_FILE]);
+  assert.match(rounds[0].signature, /能力闸 AC8\(生产面\)/);
+});
+
+test("AC4 guard — the AC8(生产面) test still runs in the real file with the same predicate, and the file's test count has not shrunk", () => {
+  const src = fs.readFileSync(path.join(REPO, AC8_TEST_FILE), "utf8");
+  // The declared test still exists, by its exact name…
+  assert.ok(src.includes(`test("${AC8_TEST_NAME}"`), "the registered test name must exist verbatim in the real file (⛔ registry drift)");
+  // …still reads the workspace's LIVE goals/ tree (the global input the registry names)…
+  assert.match(src, /const goalsDir = path\.resolve\([\s\S]*?"goals"\)/, "the production-face test must still read the live goals/ tree");
+  // …and the file still carries at least the tests it carried when this mechanism landed (ratchet: ⛔ no
+  // test may be deleted or skipped to make the global red disappear).
+  const count = (src.match(/^\s*test\(/gm) ?? []).length;
+  assert.ok(count >= 103, `goal-store.test.mjs must keep >= 103 tests (got ${count}) — ⛔ the gate is not weakened by removing tests`);
 });
