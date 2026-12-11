@@ -37,21 +37,20 @@ AC-936 要求主检出 `.quay/goal-requests.jsonl` 里存在一条被 driver 消
 
 两个方向都跑过（硬规则 2）⇒ 判据**不是空转的**，它只是还没有输入。
 
-### 2. 为什么本 worker 消不掉它
+### 2. 为什么本 worker 消不掉它（2026-11-07 当时成立）
 
 AC1 要的是「人选定 ①②③ 之一」。①②③ 的差别不是实现选择，而是『这条判据还要不要能取假』；
-选项 ① 还要求写入主检出，而 worker 的写守卫逐字禁止把主检出当写目标。⛔ 本轮未勾任何 AC/DoD 框，
+选项 ① 还要求写入主检出，而 worker 的写守卫逐字禁止把主检出当写目标。⛔ 2026-11-07 那轮未勾任何 AC/DoD 框，
 没有替人选边、没有改判据、没有改 goal-driver 的世界门控分支。
 
-### 3. 同一份裁定现在有 4 个载体（本 worker 直接计数）
+### 3. 同一份裁定当时有 4 个载体（本 worker 直接计数）
 
 1. `quay goal next` 每轮机械产出的 `ask-human` 行（`owner:"human"`, `escalated:true`）——**唯一每轮重算、且不经 status 写路径的入口**；
 2. `goals/GOAL-915-*.md` + `goals/AC-944-*.md`（draft，`/goal?status=draft` 面；其 origin 自己写着「⛔ 不是再造一条同形任务」）；
 3. `tasks/gap-meta-call-ac-936-needs-a-human-run-goal-request-in.md`（`todo` + 行首 `PARKED`）；
 4. 本任务。
 
-⇒ 本 worker 的处置：把本任务停在 **PARKED**（不再进派发池），把裁定面指回 1 + 2，⛔ 不新建第 5 份长文。
-**这一条是载体簿记判断（「同一裁定的重复载体」），不是方向裁定**——①②③ 选哪一条仍然是人的事。
+⇒ 当时处置：把本任务停在 **PARKED**（不再进派发池），把裁定面指回 1 + 2，⛔ 不新建第 5 份长文。
 
 ### 4. 解除条件（只读、可直接跑）
 
@@ -59,24 +58,95 @@ AC1 要的是「人选定 ①②③ 之一」。①②③ 的差别不是实现�
 
 - **unpark 检查（只读、可直接跑）**：`node -e "const fs=require('fs');const g=fs.readdirSync('goals').find(n=>/^GOAL-915-/.test(n));let ruled=false;if(g){const m=fs.readFileSync('goals/'+g,'utf8').match(/^status:\s*(\S+)\s*$/m);ruled=!!m&&m[1]!=='draft'}let consumed=0;const p='.quay/goal-requests.jsonl';if(fs.existsSync(p)){consumed=fs.readFileSync(p,'utf8').split('\n').filter(Boolean).map(s=>{try{return JSON.parse(s)}catch(e){return null}}).filter(r=>r&&['accepted','refused','not-evaluated'].includes(r.state)&&typeof r.consumedAt==='string'&&r.consumedAt).length}console.log(JSON.stringify({ruled,consumed}));process.exit(ruled||consumed>0?0:1)"`
 
-三个方向本 worker 都跑过：真状态 = `{"ruled":false,"consumed":0}` / exit 1（停放成立）；GOAL-915 `status: active` = exit 0；
+2026-11-07 复查：真状态 = `{"ruled":false,"consumed":0}` / exit 1（停放成立）；GOAL-915 `status: active` = exit 0；
 台账含一条 `consumedAt` 终态行 = exit 0。该命令只读，每轮复跑安全。
 
 ### 5. 记录边界（硬规则 4b / 4c）
 
 上表每一项都取自生产载体（主检出文件系统 / goal 记录 / `goal next`），不是 fixture；「4 个载体」是 `ls` + `grep` 的直接计数。
-⛔ 未验证：人选 ② 或 ③ 之后 AC-936 是否仍能取假——那要人先选才有得测。
 
-## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体（或以 DIR 记录该裁定）
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+## 裁定已落地与逐条验收（2026-12-11 worker 复核）
 
-## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+**解除条件 #4 的那个只读检查现在 exit 0**：`{"ruled":false,"consumed":1}` —— 主检出台账里出现了带
+`consumedAt` 的终态行，即**选项 ① 已由人执行并已被 goal-driver 消费**。所以本任务不再需要停放：
+它的两条 AC 现在都能对着生产载体逐条核，而不是对着一次「已回答」。
+
+### A. 人的裁定（2026-12-11，选项 ①）
+
+**人选定 ①**：由人在主检出提交一次**真实**请求，保留 AC-936 判据的取假能力。⛔ 未选 ②（driver 自产请求 ⇒
+台账此后分不清真外部请求与自产请求，AC-936 永久失去取假能力）；⛔ 未选 ③（放宽判据接受 worktree 证据 ⇒
+撤回 AC-938 / AC-941 建立的生产载体纪律）。
+裁定原文与可核执行记录的唯一正本 = `tasks/gap-meta-call-ac-936-goal-914.md` 的 `## 人的裁定`（已 `done`、已在 develop）。
+⛔ 本节只是**指针 + 验收读数**，不是第 5 份长文（遵守 §3 的载体簿记判断）。
+
+### B. 逐条验收读数（全部取自生产载体，`cwd=/data/home/yale/work/quay`）
+
+**AC1 — 人作出选择，并已写进可被后续读到的正本**
+
+```
+$ python/grep: tasks/gap-meta-call-ac-936-goal-914.md '## 人的裁定'  → 存在；该任务 status: done（develop 上可读）
+$ cat .quay/goal-requests.jsonl | head -1
+{"state":"submitted","requestId":"GOAL-914|AC-936|8b260f7720be0ed9","goal":"GOAL-914","ac":"AC-936",
+ "reason":"human ruling 2026-12-11: option ① — re-evaluate AC-936 against a genuine request, …",
+ "at":"2026-12-11T15:22:08.863Z"}
+```
+
+⇒ 选择既是**人写的**（载体由人在主检出创建，⛔ 不是任何 worker/worktree 造出来的），也已落在正本里；
+本任务体也据此补了本节（`本任务体` 那一臂）。
+
+**AC2 — 依该选择产生的后续工作已落地（不是「已回答」本身）**
+
+```
+$ git merge-base --is-ancestor 381699305 develop && echo YES      # 裁定落地提交已在 develop  ⇒ YES
+
+$ node -e '<AC-936 criterion 逐字>'            # cwd=/data/yale/work/quay（主检出 = 生产载体）
+{"rows":2,"consumed":1,"last":"GOAL-914|AC-936|8b260f7720be0ed9"}   exit=0
+
+$ .quay/goal-round.jsonl → round 5 的 facts[goal-ring].value.requests
+{"evaluated":true,"cause":null,"openBefore":1,"openAfter":0,"appended":1,
+ "settled":[{"requestId":"GOAL-914|AC-936|8b260f7720be0ed9","state":"refused",
+             "verdict":"fail","detail":"acceptance failed (exit 1) — {\"rows\":1,\"consumed\":0}"}]}
+
+$ goals/AC-936-*.md statusLog
+{at: 2026-12-11T15:40:02.575Z, from: active, to: achieved, actor: goal-driver, reason: "I2: criterion pass"}
+```
+
+⛔ `refused` 不是「AC-936 不成立」：那一刻载体上只有 1 行、0 条终态 ⇒ 判据如实判红；**是那条终态行自身落地**
+使 `rows=2 / consumed=1 / consumedAt 非空 / requestId 不重复` 成立 ⇒ 判据转绿、goal 记录 `active→achieved`。
+这正是 AC-941 要的形状（绿由落地后的生产写入产生），不是 2026-11-07 那轮担心的「worktree 一次性证据」。
+
+**DoD1 — 裁定记录在可被后续读到的正本里（不是只在对话里）**
+
+- `tasks/gap-meta-call-ac-936-goal-914.md` `## 人的裁定`（`develop` 上 status: done）
+- `goals/GOAL-914-*.md` 第 22 行起的就地标注
+- `docs/evidence/2026-11-06-goal-request-queue.md` §「2026-12-11 续读」
+- 以上三者均由提交 `381699305` 落在 **develop**（`git merge-base --is-ancestor 381699305 develop` ⇒ YES）
+
+**DoD2 — 两条互相矛盾的立场，落败方已被就地标注**
+
+| 立场 | 处置 | 复核命令 |
+|---|---|---|
+| `goals/GOAL-914-*.md` §命题「人恢复卡住的任务」 | **落败半句**，第 22 行就地标注「依赖人在此是设计，不是债务」 | `grep -c '2026-12-11 人的裁定' goals/GOAL-914-*.md` ⇒ **1** |
+| `docs/evidence/2026-11-06-goal-request-queue.md`「载体此刻不存在」 | 机制主张**胜出**；日期化读数续读为已被生产读数取代，并与上一行互指 | `grep -c '2026-12-11 续读' docs/evidence/2026-11-06-goal-request-queue.md` ⇒ **1** |
+
+负控（硬规则 2 的另一半）：`grep -c '选项 ②被采纳'` 两文件均 = **0** ⇒ 上面的命中确实是被标注的那两处，不是别处的巧合。
+
+### C. 本 worker 的边界
+
+本轮**只做验收与簿记**：复核生产读数、把裁定指针补进本任务体、勾 AC/DoD。
+⛔ 没有替人选项（① 是人在 2026-12-11 选的）、⛔ 没碰 `.quay/goal-requests.jsonl`（gitignored 生产载体）、
+⛔ 没改 goal-driver、⛔ 没改任何 `goals/AC-*` 的判据。
+
+## Acceptance Criteria
+- [x] 人在上述选项中作出选择，并把选择写进本任务体（或以 DIR 记录该裁定）——2026-12-11 人选 **①**；正本 = `tasks/gap-meta-call-ac-936-goal-914.md` `## 人的裁定`（develop, done）+ `goals/GOAL-914-*.md` 就地标注 + 主检出台账 `submitted` 行的 reason 逐字写着 `human ruling 2026-12-11: option ①`；本节 B/AC1 与 AC2 两段给出可复跑的读取命令与取值。
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）——选项 ① 的请求 `GOAL-914|AC-936|8b260f7720be0ed9` 已被 goal-driver 于 round 5 消费（`openBefore:1 → openAfter:0, appended:1`），终态行 `consumedAt=2026-12-11T15:35:55.688Z`，`goals/AC-936-*.md` statusLog 记 `active→achieved, actor=goal-driver, reason="I2: criterion pass"`（2026-12-11T15:40:02.575Z）；主检出逐字复跑 AC-936 criterion 得 `{"rows":2,"consumed":1,…}` exit 0。
+
+## Definition of Done
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中——三处 tracked 正本（`tasks/gap-meta-call-ac-936-goal-914.md`、`goals/GOAL-914-*.md`、`docs/evidence/2026-11-06-goal-request-queue.md`）由提交 `381699305` 落在 develop（`git merge-base --is-ancestor 381699305 develop` ⇒ YES），不是会话记录。
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突——`goals/GOAL-914-*.md:22` 标注「人恢复卡住的任务」这半句落败；`docs/evidence/2026-11-06-goal-request-queue.md` §续读标注机制主张胜出并给出生产读数；两处互为指针。复核：两个 `grep -c` 各 = 1，负控 `选项 ②被采纳` = 0。
 
 ## Dark Axis（ADR-007）
-该轴仍暗,理由:本任务本轮只落停放与读数，未改 packages/、依赖或模块结构，L_D/L_G 无本任务可归因的结构读数；选项 ② 若被裁定执行会改 goal-driver 生产代码，届时应另采结构读数。
+该轴仍暗,理由:本轮只做验收与簿记——改的是任务体（`tasks/gap-meta-call-ac-936-goal-914-103.md`）与读数复核，未改 `packages/`、未改依赖、未改模块结构，L_D/L_G 无本任务可归因的结构读数；人有裁定废弃了选项 ②（那条才会改 goal-driver 生产代码），届时另采结构读数。
 
 ## Touches
 - `goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md`
@@ -90,3 +160,4 @@ AC1 要的是「人选定 ①②③ 之一」。①②③ 的差别不是实现�
 - 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：9fc88f18-0869-4210-baae-9157a394f958
+- **已被 2026-12-11 复核取代**：人的裁定（选项 ①）已执行并被 goal-driver 消费，四条 AC/DoD 现在都对着生产载体成立，见 §「裁定已落地与逐条验收」。
