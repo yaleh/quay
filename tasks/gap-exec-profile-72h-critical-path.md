@@ -36,13 +36,30 @@ goal_ac: AC-957
 - docs/analysis/execution-throughput-profile-72h.md：阶段分解、复杂度分层与关键路径判读。
 - 对照为项目内同复杂度 bucket 与跨项目分层，不用总平均掩盖 workload mix。
 
+## Result
+
+窗口 = 2026-12-07T23:00:00Z → 2026-12-10T23:00:00Z（UTC，72h）。完整读数、每阶段 n/分母与输入指纹见 docs/analysis/execution-throughput-profile-72h.json。
+
+- quay：36 accepted landed = 0.500 tasks/h；最大 P95 关键路径 = queue，component P95=8828.970s，share=0.460（worker=3139.078s，fan-in=7217.158s；逐任务路径总 P95=18763.621s，n=30）。
+- claudecodeui：92 accepted landed = 1.278 tasks/h；最大 P95 关键路径 = queue，component P95=6585.335s，share=0.554（worker=2543.406s，fan-in=2766.963s）。
+- meta-cc：5 accepted landed = 0.069 tasks/h；最大 P95 关键路径 = worker-llm，component P95=1169.797s，share=0.763（queue=222.020s，fan-in=140.959s）。
+- not-evaluated 面（不补零）：selector 三项目均无载体；scoped-test 在 claudecodeui/meta-cc 全部是 skip/cache（0 executed，131/6 条记录已逐条记账）；quay 有 12 条 worker-outcome 记录无法把 worker 会话从 fan-in 中分离（fanin_ended_at 缺写），已排除并计数。
+- artifact replay：canonical JSON sha256 = 0076e67afaae9b576cc2247c54bba90be902f140535d17e82ede9aa8d71a28f9；同一 frozen snapshot 连续重放两次相同（除 generatedAt）。
+
 ## AC
 
-- [ ] `node --test plugin/test/execution-throughput-profile.test.mjs` exit 0；夹具覆盖完整、缺失、损坏三种载体，缺失/损坏不得读成 0。
-- [ ] 真实运行记录三个项目各 72h UTC 窗口；每项目 raw source ≥2 类且写出 path、sha256、lineCount，任一项目不可读时 artifact 明示 not-evaluated。
-- [ ] artifact 对每项目给出 ≥8 个阶段的 P50/P95、accepted landed tasks/h、retry/task P50/P95、slot busy/idle 比例；样本数 n 与分母逐项存在。
-- [ ] 复杂度控制至少包含 changed-lines、Touches 数、test tier 三轴；每个可比较 bucket n≥5，否则标 insufficient-sample，不跨 bucket 外推。
-- [ ] 同一 frozen input 连续重放 2 次，除 generatedAt 外 canonical JSON sha256 相同。
+- [x] `node --test plugin/test/execution-throughput-profile.test.mjs` exit 0；夹具覆盖完整、缺失、损坏三种载体，缺失/损坏不得读成 0。
+- [x] 真实运行记录三个项目各 72h UTC 窗口；每项目 raw source ≥2 类且写出 path、sha256、lineCount，任一项目不可读时 artifact 明示 not-evaluated。
+- [x] artifact 对每项目给出 ≥8 个阶段的 P50/P95、accepted landed tasks/h、retry/task P50/P95、slot busy/idle 比例；样本数 n 与分母逐项存在。
+- [x] 复杂度控制至少包含 changed-lines、Touches 数、test tier 三轴；每个可比较 bucket n≥5，否则标 insufficient-sample，不跨 bucket 外推。
+- [x] 同一 frozen input 连续重放 2 次，除 generatedAt 外 canonical JSON sha256 相同。
+
+## Dark axis (ADR-007)
+
+- L_G archguard: cycles=0
+  provenance: main-checkout scope quay (b4f87b21), snapshot generated 2026-12-10, older than HEAD.
+  本分支只新增一个只读叶子脚本与其单测：import 既有 dist-stats / rework-predictors /
+  touches-parser / gate-script-base，无任何既有模块反向 import 它，因此不新增依赖边、不改变环数读数。
 
 ## DoD
 
