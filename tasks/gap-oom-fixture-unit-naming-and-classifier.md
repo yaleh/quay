@@ -110,3 +110,10 @@ Evidence 目录（`.quay/` 之外，绝对路径）：`/home/yale/work/quay-evid
 ## ADR-007 dark axis
 
 该轴仍暗,理由:本任务只新增一个 leaf 脚本（只 import node 内建 + gate-script-base）、一个测试文件与 adapter 的一处 env 读取点，未新增/删除任何既有模块之间的依赖边，L_D/L_G 结构对本次改动无信息量（archguard `detect_cycles` 读数 cycles=0，但快照 2026-12-07T01:55Z 早于本分支，按硬规则 4c 不以过期读数充数）。
+
+## Blocker
+
+**2026-12-11T05:05:32.591Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: could not read the spec object of these calls: oom-classify.ts:270 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/gate-script-base-adoption.test.mjs changed=-]
+- run_id：wk-prod-anchor
