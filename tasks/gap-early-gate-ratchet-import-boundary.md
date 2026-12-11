@@ -38,20 +38,34 @@ goal_ac: AC-960
 
 ## AC
 
-- [ ] `node --test plugin/test/early-gate-boundary.test.mjs` exit 0；同一真实案例 pre 必须 late-detected、post 必须 early-detected，且最终 verdict 相同。
-- [ ] fixture 不运行 `git show`、不锚短生命周期 SHA；文件内记录来源 commit 内容 sha256 与逐字 payload。
-- [ ] import 判定只调用 `plugin/scripts/import-graph-check.ts` 的现有实现；mutation 令该调用失效时历史负控必须红。
-- [ ] 真实 replay 的 failure-detection P50/P95 至少下降 50%，且避免的 LLM/tool/shell/test 次数逐类给出；无足够样本则 maintain。
-- [ ] 全绿输入上 early+final 与旧 final 的 verdict 100% 等价，新增 wall time P95 ≤2s；否则不前移。
+- [x] `node --test plugin/test/early-gate-boundary.test.mjs` exit 0；同一真实案例 pre 必须 late-detected、post 必须 early-detected，且最终 verdict 相同。
+- [x] fixture 不运行 `git show`、不锚短生命周期 SHA；文件内记录来源 commit 内容 sha256 与逐字 payload。
+- [x] import 判定只调用 `plugin/scripts/import-graph-check.ts` 的现有实现；mutation 令该调用失效时历史负控必须红。
+- [x] 真实 replay 的 failure-detection P50/P95 至少下降 50%，且避免的 LLM/tool/shell/test 工作逐类给出；无足够样本则 maintain。
+- [x] 全绿输入上 early+final 与旧 final 的 verdict 100% 等价，新增 wall time P95 ≤2s；否则不前移。
 
 ## DoD
 
 一个真实历史 red 被新路径在昂贵阶段前实际拦截，且同一输入最终判决不变；完整验收未被删除或降级。
 
+## Evidence
+
+- 真实案例：AC-913 provider→Core gate 的 import（`packages/quay-native/src/mcp-server.ts`），2026-09-23T14:16:37Z 引入、2026-10-21T08:37:06Z 移除，实测驻留 2398829s（27.8 天）。两份 fixture 携带同一 payload（sha256 相同），只有 plan 不同：`pre`=只在 final static stage 判（late），`post`=run_early_gate 先判（early），两者 final verdict 同为 RED、同两条 named edge。
+- 验收实跑：`node --test plugin/test/early-gate-boundary.test.mjs` → exit 0，13/13 pass。
+- 活体拦截：在任务 worktree 里真实加一条 provider→gate import 并 `git add` 后跑 `bash scripts/test.sh --for-task … --allow-thin` → **exit 1**，第 6–18 行即 `EARLY_GATE_BEGIN` / `import-graph-check: FAIL — provider package imports Core's gate layer (1 edge(s))` / `EARLY_GATE_END … verdict=fail` / `EARLY_GATE_FAILED`，**没有任何 `ℹ tests` 行**（测试阶段从未开始）；删除探针后重跑 exit 0（48/48）。
+- P50/P95（`docs/analysis/early-gate-replay.json`，读数来自 `.quay/fan-in-step-trace.jsonl` 的 4 个真实 round 与 `.quay/checker-cost.jsonl` 的 7 次活体 `early-import-graph-check` 行）：pre P50=120118ms / P95=121699ms；post P50=736ms / P95=815ms；降幅 99.39% / 99.33%。避免工作量逐类：shell 6 次/round、test 11794 次、LLM 0、tool 0（均带 measured/source）。因 n 低于任务体要求的样本下限，结论按 AC 原文记 **maintain**，不切换生产默认。
+- 完整验收未降级：`run_static_checks` 的 import-graph-check 注册行逐字未改（仍 70 条、checker-count-drift 3/3 evaluated），suite 仍跑 `import-graph-check.test.mjs`；早判只前移时刻、不替换完整门。
+
+## Dark axis (ADR-007)
+
+- L_G import-graph-check（本 worktree 实测）: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, gateLayerViolations=0
+- L_D 该轴仍暗,理由:本任务不改模块依赖结构（只动 runner 时序 + 注册面一行注释 + 测试/fixture），L_D 的依赖结构读数本刀无变化，未单独取 archguard 读数
+
 ## Touches
 
 - plugin/scripts/runner-static-gate.ts
 - plugin/scripts/import-graph-check.ts
+- scripts/test.sh
 - plugin/test/import-graph-check.test.mjs
 - plugin/test/early-gate-boundary.test.mjs (new)
 - plugin/test/fixtures/early-gate/real-pre.json (new)
