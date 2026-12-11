@@ -1013,8 +1013,14 @@ export interface FleetSample {
   rssMb: number | null;
   rssReason: string | null;
   psi: PsiBundle;
+  /** HOST-wide cumulative `oom_kill` (/proc/vmstat) — the safe-point input on a shared host: a kill
+   *  in ANY cgroup means the host reached its memory edge during this level. */
   oomKill: number | null;
   oomReason: string | null;
+  /** THIS process's cgroup `memory.events` oom_kill (the fleet's own envelope), reported beside the
+   *  host reading. `null` + reason when the cgroup dir is not readable — never 0. */
+  oomKillCgroup: number | null;
+  oomKillCgroupReason: string | null;
   forkRatePerSec: number | null;
   forkReason: string | null;
 }
@@ -1051,8 +1057,10 @@ export function collectFleetSample(opts: FleetSampleOptions = {}): FleetSampleRe
   const vmstat = readFileOrNull(path.join(procRoot, "vmstat"));
   const cgOom = parseCgroupMemoryEvents(memEvents);
   const vmOom = parseOomKillVmstat(vmstat);
-  const oomKill = cgOom !== null ? cgOom : vmOom;
-  const oomReason = oomKill === null ? "no readable cgroup memory.events or /proc/vmstat oom_kill" : null;
+  // The HOST reading is primary (a shared host is safe only when no cgroup anywhere is OOM-killed);
+  // the cgroup reading rides beside it so "our envelope" and "the host" can differ visibly.
+  const oomKill = vmOom;
+  const oomReason = oomKill === null ? "/proc/vmstat oom_kill unreadable" : null;
 
   const memAvailable = parseMemAvailableMb(readFileOrNull(path.join(procRoot, "meminfo")));
   const rss = cgDir === null ? null : parseMemoryCurrentMb(readFileOrNull(path.join(cgDir, "memory.current")));
@@ -1074,6 +1082,8 @@ export function collectFleetSample(opts: FleetSampleOptions = {}): FleetSampleRe
     psi: readPsiBundle(procRoot),
     oomKill,
     oomReason,
+    oomKillCgroup: cgOom,
+    oomKillCgroupReason: cgOom === null ? (cgDir === null ? "no cgroup dir resolved" : `no oom_kill in ${path.join(cgDir, "memory.events")}`) : null,
     forkRatePerSec: prev ? ratePerSecond(prev.processes, processes, dtMs) : null,
     forkReason: prev ? (ratePerSecond(prev.processes, processes, dtMs) === null ? "degenerate fork window (unreadable /proc/stat processes)" : null) : "first sample: no previous processes counter",
   };
@@ -1104,6 +1114,8 @@ export interface LevelResources {
   psi: { available: boolean; reason: string | null; cpu: PsiStats | null; memory: PsiStats | null; io: PsiStats | null };
   oomKillDelta: number | null;
   oomReason: string | null;
+  oomKillCgroupDelta: number | null;
+  oomKillCgroupReason: string | null;
   forkRatePerSecMean: number | null;
   forkReason: string | null;
 }
@@ -1183,6 +1195,8 @@ export function aggregateLevel(level: FleetLevelDecl, samples: FleetSample[], ac
   const psiReason = psiAvailable ? null : (steady[0]?.psi.reason ?? "no steady samples");
   const oomValues = steady.map((s) => s.oomKill).filter((v): v is number => v !== null);
   const oomKillDelta = oomValues.length >= 2 ? oomValues[oomValues.length - 1] - oomValues[0] : null;
+  const oomCgroupValues = steady.map((s) => s.oomKillCgroup).filter((v): v is number => v !== null);
+  const oomKillCgroupDelta = oomCgroupValues.length >= 2 ? oomCgroupValues[oomCgroupValues.length - 1] - oomCgroupValues[0] : null;
   const forkValues = steady.map((s) => s.forkRatePerSec).filter((v): v is number => v !== null);
 
   const resources: LevelResources = {
@@ -1204,7 +1218,9 @@ export function aggregateLevel(level: FleetLevelDecl, samples: FleetSample[], ac
       io: psiAvailable ? psiStats(steady, "io", "full") : null,
     },
     oomKillDelta,
-    oomReason: oomKillDelta === null ? "fewer than 2 readable oom_kill counters in the steady window" : null,
+    oomReason: oomKillDelta === null ? "fewer than 2 readable host oom_kill counters in the steady window" : null,
+    oomKillCgroupDelta,
+    oomKillCgroupReason: oomKillCgroupDelta === null ? "fewer than 2 readable cgroup oom_kill counters in the steady window" : null,
     forkRatePerSecMean: mean(forkValues),
     forkReason: forkValues.length === 0 ? "no readable fork-rate samples (first-sample delta only)" : null,
   };
@@ -1468,12 +1484,12 @@ export function formatScanMarkdown(r: FleetScanReport): string {
   lines.push("");
   lines.push("PSI cells are full-line avg10/avg60/avg300 (%), one resource per column.");
   lines.push("");
-  lines.push("| # | raised | dims p/w/s/t/c | steady | samples | CPU% | RSStotal MB | PSI cpu | PSI mem | PSI io | OOM kills | fork/s | provider 429 | accepted tasks/h | verdict |");
+  lines.push("| # | raised | dims p/w/s/t/c | steady | samples | CPU% | RSStotal MB | PSI cpu | PSI mem | PSI io | OOM kills host | OOM kills cgroup | fork/s | provider 429 | accepted tasks/h | verdict |");
   lines.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const lv of r.levels) {
     const d = lv.dims;
     lines.push(
-      `| ${lv.index} | ${lv.raisedLayer ?? "baseline"} | ${d.project}/${d.worker}/${d.subagent}/${d.tool}/${d.test} | ${Math.round(lv.steadySpanMs / 1000)}s | ${lv.sampleCount} | ${fmt(lv.resources.cpuUtilPctMean)} | ${fmt(lv.resources.rssMbMax, 0)} | ${psiCell(lv.resources.psi.cpu)} | ${psiCell(lv.resources.psi.memory)} | ${psiCell(lv.resources.psi.io)} | ${lv.resources.oomKillDelta ?? "—"} | ${fmt(lv.resources.forkRatePerSecMean, 2)} | ${lv.provider.rateLimitedPct === null ? "—" : fmt(lv.provider.rateLimitedPct, 3) + "%"} | ${fmt(lv.accepted.perHour, 3)} | ${lv.safety.verdict} |`,
+      `| ${lv.index} | ${lv.raisedLayer ?? "baseline"} | ${d.project}/${d.worker}/${d.subagent}/${d.tool}/${d.test} | ${Math.round(lv.steadySpanMs / 1000)}s | ${lv.sampleCount} | ${fmt(lv.resources.cpuUtilPctMean)} | ${fmt(lv.resources.rssMbMax, 0)} | ${psiCell(lv.resources.psi.cpu)} | ${psiCell(lv.resources.psi.memory)} | ${psiCell(lv.resources.psi.io)} | ${lv.resources.oomKillDelta ?? "—"} | ${lv.resources.oomKillCgroupDelta ?? "—"} | ${fmt(lv.resources.forkRatePerSecMean, 2)} | ${lv.provider.rateLimitedPct === null ? "—" : fmt(lv.provider.rateLimitedPct, 3) + "%"} | ${fmt(lv.accepted.perHour, 3)} | ${lv.safety.verdict} |`,
     );
   }
   lines.push("");
@@ -1525,6 +1541,13 @@ export async function runScanPlan(plan: FleetScanPlan, opts: RunScanOptions): Pr
   const now = opts.now ?? (() => Date.now());
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const interval = Math.max(250, opts.intervalMs ?? plan.sampleIntervalMs ?? 5000);
+  // Default the cgroup dir to THIS process's own cgroup: RSS and OOM then read the envelope the
+  // fleet actually runs inside, instead of a null that renders as "no reading".
+  let cgroupRelPath = opts.cgroupRelPath;
+  if (cgroupRelPath === undefined) {
+    const text = readFileOrNull(PROC_SELF_CGROUP);
+    cgroupRelPath = text === null ? null : selfCgroupRelPath(text);
+  }
   const log = opts.log ?? ((line: string) => process.stderr.write(line + "\n"));
   fs.mkdirSync(path.dirname(opts.outFile), { recursive: true });
   const out = fs.createWriteStream(opts.outFile, { flags: "a" });
@@ -1540,7 +1563,7 @@ export async function runScanPlan(plan: FleetScanPlan, opts: RunScanOptions): Pr
         const { sample, counters } = collectFleetSample({
           procRoot: opts.procRoot,
           cgroupRoot: opts.cgroupRoot,
-          cgroupRelPath: opts.cgroupRelPath,
+          cgroupRelPath,
           roots: opts.roots,
           subagentRoot: opts.subagentRoot,
           prev,

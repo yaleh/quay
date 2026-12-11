@@ -614,6 +614,8 @@ function mkSample(tsMs, over = {}) {
     psi,
     oomKill: 0,
     oomReason: null,
+    oomKillCgroup: 0,
+    oomKillCgroupReason: null,
     forkRatePerSec: 10,
     forkReason: null,
     ...over,
@@ -701,6 +703,9 @@ test("FLEET — OOM: a positive oom_kill delta is UNSAFE; an unreadable counter 
   assert.equal(level.resources.oomKillDelta, 3);
   assert.equal(level.safety.verdict, "unsafe");
   assert.ok(level.safety.reasons.some((r) => /OOM kills=3/.test(r)));
+
+  // The cgroup reading rides beside the host reading and its delta is computed independently.
+  assert.equal(level.resources.oomKillCgroupDelta, 0, "fixture cgroup counter is constant");
 
   // Unreadable counter ⇒ not-evaluated (never "0 OOM ⇒ safe").
   const unreadable = aggregateLevel(mkLevel(), [mkSample(0, { oomKill: null }), mkSample(20 * 60 * 1000, { oomKill: null })], ACCEPTED_OK);
