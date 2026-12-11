@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c2-0lg3ed
 title: "[cross-project dogfood] buildSufficiencyFollowupPrompt states '正文缺非空 ##
   退出条件 节' whenever exit text is empty, so a combined-heading goal is…"
-status: todo
+status: ready
 labels:
   - gap
   - cross-project-dogfood
