@@ -1130,7 +1130,14 @@ export function staticGateNextStep(r: StaticGateFailureReading, suiteLogPath: st
  * （硬规则 3b：降不了档必须与降了档可区分）。
  */
 export function recoverySuiteCommand(base: string[], n: number, recLogFile: string): string[] | null {
-  const isRunner = base.some((a) => /(^|[\\/])full-suite-runner\.ts$/.test(a));
+  // 两种交付形态都认（gap-suite-recovery-lane-js-dist-detection）：源检出里 argv 是
+  // `plugin/scripts/full-suite-runner.ts`，而**出厂安装**里 `resolveKernelSibling` 把它解析成
+  // `scripts/dist/full-suite-runner.js`（`driver-runtime.ts:226-237`；源树不存在 ⇒ dist 回退）。
+  // 旧谓词只认 `.ts$` ⇒ 安装形态下恒 `null` ⇒ 每个 hang/incomplete/OOM 轮直接记
+  // `suite-recovery-unsupported`，一次恢复轮也不跑（claudecodeui 实测 3 轮，最近 2026-12-11T02:48Z）。
+  // ⛔ 不放松「非 runner ⇒ null」：`delegated` / `loop.test_command` 仍无已知并发旋钮，必须可区分地返回
+  // null（硬规则 3b）。⛔ 仍按 basename 锚定（`xfull-suite-runner.js` / `full-suite-runner.ts.bak` 不命中）。
+  const isRunner = base.some((a) => /(^|[\\/])full-suite-runner\.(ts|js)$/.test(a));
   if (!isRunner) return null;
   // 空路径 = 接线错误（会让本轮回到「runner 写一处、调用方读另一处」的原始缺陷）。抛，⛔ 不静默产出一条
   // 指向错文件的 argv（硬规则 3b：读不懂/不成立必须与「合格」可区分）。唯一调用点传的是 `path.join(...)`。

@@ -1,7 +1,7 @@
 ---
 id: gap-shell-bench-bash-dash-direct-exec
 title: P1 SHELL-BENCH：bash/dash/direct exec 实测，按调用点决策且不做全局替换
-status: ready
+status: done
 labels:
   - gap
   - optimization
@@ -57,10 +57,13 @@ goal_ac: AC-963
 - **AC5**：`globalReplacementCount=0`、`implementedCallSiteChanges=0`；`validateArtifact` 对任何 `scope:"global"` 与任何非零实现计数报错。⛔ 本轮**未实施**任何生产调用点变更（生产代码零改动），故「tasks/h + guardrail」条件本轮无对象；任何 future candidate 的落地都必须带自己的同复杂度基线对照。
 - **选中口径（可复跑）**：排名由 artifact 内 `selection.ranked` 逐条给出（来源 = `docs/analysis/execution-throughput-profile-72h.json` 的冻结窗口 `2026-12-07T23:00Z → 2026-12-10T23:00Z` 内 `fan-in-step-trace.jsonl` 的 `step-end.durationMs` + `checker-cost.jsonl` 的 `ms`）。in-process 步骤（delta-shadow / dark-axis / ff / rerun / baseline-red / suite-*）不是 shell 调用点，排除。**三个排名更高但无法 110× 采样的点带探针记入 `selection.excluded`，未静默丢弃**：scoped-gate（真实均值 33.8s）与 doc-check（26.9s）跑 `bash -n`/`dash -n scripts/test.sh` ⇒ dash `exit 2 Syntax error: redirection unexpected`、bash `exit 0`（脚本是 bash 专用，换解释器在语义上不可行）；build-dist 在模块加载期就 `import * as esbuild` 并串行于共享 esbuild flock（每次调用、含 `--help`，都先起 `flock -n -x /run/user/<uid>/quay-esbuild-*.lock` 子进程），110× 采到的是并发 suite 的构锁调度而不是 shell 层。
 - **复跑**：`node --experimental-strip-types plugin/scripts/shell-exec-bench.ts --select`（只看排名）/ `--run`（重生成 artifact）/ `--check`（形状门，含 global-scope 拒绝）。artifact 内 `generatedAt=2026-12-11T01:59:13.624Z`。
+- **重做轮（2026-12-11，上一轮 exited-not-landed 的真红）**：上一轮 suite 的两条红已分别定性 ——
+  ① **本任务引入的真红（已修）**：`plugin/test/gate-script-base-adoption.test.mjs` 的家族级棘轮（"no module-level parseArgs in plugin/scripts bypasses the shared parser"）报 `shell-exec-bench.ts`。该棘轮按**目录**扫描，新文件不需要出现在任何列表里，所以 delta-relatedness 的 `UNRELATED` 提示在这里是错的。修法不是改名绕开：改为声明 spec 并调用 `baseParseArgs`（`unknown:"reject"`），保持原输入语言（三选一 mode、`--sites id,id`、`--warmup/--measure` 数值校验、空值 value flag 报 `needs a value`）；该测试 26/26 通过。
+  ② **与本 delta 无关的既有 develop 红（未改一字）**：`plugin/test/early-gate-boundary.test.mjs::AC5` 的 `P95 Infinity`。对照复现（硬规则 4 推论四）：`run_early_gate` 在 `QUAY_TEST_NESTED=1` 且 `QUAY_TEST_NESTED_ROOT === repo_root` 时**直接 return 0 且不写 cost 行**（runner-static-gate.ts:101），而 AC5 从固定路径 `../early-gate-cost-<basename>.jsonl` 读 `early-import-graph-check` 行 ⇒ suite 内行缺失即 `Infinity`；把该陈旧文件移走后，非 nested 单独跑也复现同一红。该条已在 `.quay/develop-red-set.json` 的已知 develop red 中（firstSeen 2026-12-11T01:04Z），故属基线红而非本任务红。
 
 ## Dark axis（ADR-007）
 
-- L_G import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0（files=671, edges=1966, evaluated=true，`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）—— 本刀只在 plugin/scripts 新增一个叶子脚本，它 import 既有的 repo-root.ts / dist-stats.ts，未新增跨层依赖、无反向边。
+- L_G import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0（files=673, edges=1977, evaluated=true，`node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`）—— 本刀只在 plugin/scripts 新增一个叶子脚本，它 import 既有的 repo-root.ts / dist-stats.ts / gate-script-base.ts，未新增跨层依赖、无反向边。
 
 ## Touches
 
@@ -71,10 +74,3 @@ goal_ac: AC-963
 - plugin/scripts/task-file-bypass-check.ts
 - docs/proposals/quay-product-outline.md
 - tasks/gap-shell-bench-bash-dash-direct-exec.md
-
-## Blocker
-
-**2026-12-11T02:07:08.859Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/gate-script-base-adoption.test.mjs changed=-]
-- run_id：wk-prod-anchor
