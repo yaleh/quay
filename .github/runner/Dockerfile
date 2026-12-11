@@ -1,5 +1,13 @@
 # quay CI runner image — the reproducible definition of the tokyo-alpha `test` job's host.
 #
+# ⚠️ PAIRED FILE: `.github/runner/gh-runner-quay.service` is the host unit that STARTS this image,
+# and the host copy is a verbatim `cp` of it. Two halves, two homes: the image's PREREQUISITES
+# (packages, the PID-1 systemd, the runner service) live here; the container's RESOURCE ENVELOPE
+# (`--cpus` / `--cpuset-cpus` / `--memory` / `--memory-swap` / `--pids-limit`) lives there. Neither
+# alone determines what a job runs on — a limit changed only here is invisible after the container
+# was created, and a limit changed only on the host is invisible to review
+# (tasks/gap-ci-runner-container-memory-cpu-swap-limits).
+#
 # Why this file exists (tasks/gap-ac282-runner-prereqs-already-present, GOAL-022 scope item 3
 # 「自定义 runner 镜像消除重复装包」): the `test` job runs on an **ephemeral** self-hosted runner
 # container. `gh-runner-quay.service` starts it with `--rm` + `ExecStartPre=docker rm -f` +
