@@ -1,7 +1,7 @@
 ---
 id: AC-968
 title: GOAL-918 的主指标必须在生产载体上被测量：完整验收后 landed tasks/h 的 A/B 读数（bootstrap CI 下界 > 0）
-status: achieved
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -47,8 +47,14 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-11T03:03:03.193Z
+    from: achieved
+    to: active
+    actor: goal-driver
+    reason: "AC-967: achieved without a done goal_ac carrier
+      (gap-goal918-throughput-ab-production-carrier:ready)"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
-  at: 2026-12-11T02:09:32.615Z
+  at: 2026-12-11T03:03:03.192Z
 ---

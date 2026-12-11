@@ -64,6 +64,7 @@ import {
   maskComments,
   codeOnlyText,
   lastSuiteStartOffset,
+  declarationBlockLines,
 } from "../scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -533,5 +534,82 @@ test("regression: the fan-in workflow's FIX_SCOPE_GATE imports the shared helper
   );
   assert.ok(wf.includes("const _roundMk = lastSuiteStartOffset(logText);"), "it must CALL the helper");
   assert.ok(!wf.includes("_roundMkRe"), "the inlined marker regex must be gone from the workflow");
+});
+
+// ── declarationBlockLines（命中行 + 紧邻注释块）──────────────────────────────────────────────────
+
+test("declarationBlockLines: hit line + contiguous comment block, blanks skipped, first CODE line stops", () => {
+  const src = [
+    "// far-away marker: not attached (a code line intervenes)",
+    "const unrelated = 1;",
+    "",
+    "// attached line 1",
+    "* attached line 2",
+    "# attached line 3",
+    "",
+    "export const CAP = 5;",
+  ].join("\n");
+  const lines = src.split("\n");
+  // The hit is the CAP line (index 7). Blank lines are skipped, the three comment forms continue,
+  // and the walk stops at the first CODE line (`const unrelated = 1;`, index 1) — so the far-away
+  // marker on index 0 is NOT part of the block.
+  assert.deepEqual(declarationBlockLines(lines, 7), [
+    "export const CAP = 5;",
+    "# attached line 3",
+    "* attached line 2",
+    "// attached line 1",
+  ]);
+  // The `const unrelated = 1;` line is itself a hit line, and the comment above it IS attached.
+  assert.deepEqual(declarationBlockLines(lines, 1), [
+    "const unrelated = 1;",
+    "// far-away marker: not attached (a code line intervenes)",
+  ]);
+  // A hit on the first line has nothing above it.
+  assert.deepEqual(declarationBlockLines(lines, 0), ["// far-away marker: not attached (a code line intervenes)"]);
+  // Out-of-range index: the hit-line slot is the empty string, not `undefined` (the defensive form
+  // all three former carriers needed — see the module header).
+  assert.deepEqual(declarationBlockLines([], 3), [""]);
+});
+
+/** The three carriers that each held the walk before the extraction. The routine named TWO of them;
+ *  the 硬规则 5b sweep of `plugin/scripts/*.ts` found the third (inlined inside
+ *  suite-slot-ssot-check.ts#carriesExceptionMarker). Every one must now reach the shared module. */
+const DECLARATION_BLOCK_CARRIERS = [
+  "concurrency-literal-check.ts",
+  "kernel-sibling-resolution-check.ts",
+  "suite-slot-ssot-check.ts",
+];
+
+test("regression: no other plugin/scripts file declares its own copy of the declaration-block walk", () => {
+  // 硬规则 2 — by POSITION, not keyword: the predicate runs over the non-code mask, so the doc
+  // comments the extraction left behind (which do spell the name) can never satisfy it.
+  const scriptsDir = path.join(REPO_ROOT, "plugin", "scripts");
+  const decl = /function\s+declarationBlockLines\s*\(/g;
+  const offenders = [];
+  for (const name of fs.readdirSync(scriptsDir)) {
+    if (!/\.(ts|mjs|js)$/.test(name)) continue;
+    if (name === "source-text-lib.ts") continue; // the one declared home
+    const src = fs.readFileSync(path.join(scriptsDir, name), "utf8");
+    const mask = buildNonCodeMask(src);
+    for (const m of src.matchAll(decl)) {
+      if (mask[m.index] === 0) offenders.push(`${name}:${src.slice(0, m.index).split("\n").length}`);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `a private copy of the declaration-block walk reappeared (finding \`declaration-block-lines-dup\` is back) — got ${offenders.length}: ${JSON.stringify(offenders)}`,
+  );
+});
+
+test("regression: every carrier imports declarationBlockLines from source-text-lib", () => {
+  for (const name of DECLARATION_BLOCK_CARRIERS) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", name), "utf8");
+    assert.match(
+      src,
+      /import\s*\{[^}]*\bdeclarationBlockLines\b[^}]*\}\s*from\s*"\.\/source-text-lib\.ts"/,
+      `${name} must import declarationBlockLines from source-text-lib.ts`,
+    );
+  }
 });
 
