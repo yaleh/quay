@@ -60,17 +60,30 @@ GOAL-918 的主指标是「通过完整验收后落到目标分支的 tasks/h」
 
 ## AC
 
-- [ ] `node --test plugin/test/throughput-ab.test.mjs` exit 0；Plan 步骤 8 的 (a)–(e) 五臂各有独立断言，含「缺失/损坏不得读成 0」与「同 seed 重跑 ciLow 相同」。
-- [ ] 基线控制成立：`2026-12-07T23:00:00Z→2026-12-10T23:00:00Z` 从 git 重算 quay 的 accepted landed = 36、72h ⇒ 0.5 tasks/h，与 `docs/analysis/execution-throughput-profile-72h.json` 相等；不等时 `evaluated:false` 且 `reason:"baseline-not-reproduced"`。
-- [ ] 真实运行写出主检出的 `.quay/throughput-ab.json`，含两臂窗口逐字起止、`baseline.acceptedLandedTasksPerHour`、`candidate.acceptedLandedTasksPerHour`、整数 `candidate.landedTasks`、`bootstrap.ciLow`、`bootstrap.seed`、`bootstrap.iterations`、`evaluated`。
-- [ ] AC-968 的判据命令在主检出 exit 0（收口门）：`cd /data/home/yale/work/quay && node -e "const fs=require('fs');const p='.quay/throughput-ab.json';if(!fs.existsSync(p)){console.error('no throughput A/B carrier');process.exit(1)};const d=JSON.parse(fs.readFileSync(p,'utf8'));const b=d&&d.baseline,c=d&&d.candidate,s=d&&d.bootstrap;if(!b||!c||!s){console.error('carrier lacks baseline/candidate/bootstrap');process.exit(1)};const num=v=>typeof v==='number'&&Number.isFinite(v);if(!num(b.acceptedLandedTasksPerHour)||!num(c.acceptedLandedTasksPerHour)){console.error('an arm lacks acceptedLandedTasksPerHour');process.exit(1)};if(!Number.isInteger(c.landedTasks)||c.landedTasks<10){console.error('candidate sample too small: '+c.landedTasks);process.exit(1)};if(!num(s.ciLow)||!(s.ciLow>0)){console.error('improvement CI lower bound not > 0: '+JSON.stringify(s));process.exit(1)};console.log(JSON.stringify({baseline:b.acceptedLandedTasksPerHour,candidate:c.acceptedLandedTasksPerHour,ciLow:s.ciLow,landedTasks:c.landedTasks}))"`。
-- [ ] 复杂度块按 changed-lines / Touches / test tier 分桶，n<5 标 `insufficientSample:true` 且不跨桶外推；`pointEstimate` 与相对提升逐字记录。
+- [x] `node --test plugin/test/throughput-ab.test.mjs` exit 0；Plan 步骤 8 的 (a)–(e) 五臂各有独立断言，含「缺失/损坏不得读成 0」与「同 seed 重跑 ciLow 相同」。
+- [x] 基线控制成立：`2026-12-07T23:00:00Z→2026-12-10T23:00:00Z` 从 git 重算 quay 的 accepted landed = 36、72h ⇒ 0.5 tasks/h，与 `docs/analysis/execution-throughput-profile-72h.json` 相等；不等时 `evaluated:false` 且 `reason:"baseline-not-reproduced"`。
+- [x] 真实运行写出主检出的 `.quay/throughput-ab.json`，含两臂窗口逐字起止、`baseline.acceptedLandedTasksPerHour`、`candidate.acceptedLandedTasksPerHour`、整数 `candidate.landedTasks`、`bootstrap.ciLow`、`bootstrap.seed`、`bootstrap.iterations`、`evaluated`。
+- [x] AC-968 的判据命令在主检出 exit 0（收口门）：`cd /data/home/yale/work/quay && node -e "const fs=require('fs');const p='.quay/throughput-ab.json';if(!fs.existsSync(p)){console.error('no throughput A/B carrier');process.exit(1)};const d=JSON.parse(fs.readFileSync(p,'utf8'));const b=d&&d.baseline,c=d&&d.candidate,s=d&&d.bootstrap;if(!b||!c||!s){console.error('carrier lacks baseline/candidate/bootstrap');process.exit(1)};const num=v=>typeof v==='number'&&Number.isFinite(v);if(!num(b.acceptedLandedTasksPerHour)||!num(c.acceptedLandedTasksPerHour)){console.error('an arm lacks acceptedLandedTasksPerHour');process.exit(1)};if(!Number.isInteger(c.landedTasks)||c.landedTasks<10){console.error('candidate sample too small: '+c.landedTasks);process.exit(1)};if(!num(s.ciLow)||!(s.ciLow>0)){console.error('improvement CI lower bound not > 0: '+JSON.stringify(s));process.exit(1)};console.log(JSON.stringify({baseline:b.acceptedLandedTasksPerHour,candidate:c.acceptedLandedTasksPerHour,ciLow:s.ciLow,landedTasks:c.landedTasks}))"`。
+- [x] 复杂度块按 changed-lines / Touches / test tier 分桶，n<5 标 `insufficientSample:true` 且不跨桶外推；`pointEstimate` 与相对提升逐字记录。
 
 ## DoD
 
 生产读数，不是 fixture：在**主检出** `/data/home/yale/work/quay` 跑 producer，`.quay/throughput-ab.json` 被 AC-968 判据读到并 exit 0（baseline 0.5、candidate `landedTasks>=10`、`ciLow>0` 逐字可复核）；只提交脚本与测试不算落地。
 
 ⚠️ 时间门与停泊：候选窗要求变更锚点之后已累积 ≥10 个完整验收落地。若执行时不足 10 个，carrier 必须写 `evaluated:false` + `reason`（含 `candidate.landedTasks` 实数），执行者不得伪造窗口、不得把缺失补零；本轮以 not-landed 结束，等落地累积后重跑（unpark = producer 命令 + AC-968 判据命令，均在主检出执行）。判据 exit 0 之后才可勾掉 AC-968 那条。
+
+## Evidence (2026-12-11, worktree commit 22e7e29db)
+
+- AC1: `node --test plugin/test/throughput-ab.test.mjs` ⇒ `tests 12 | pass 12 | fail 0`。臂 (a) 断言 `evaluated:true` + 控制复现 36/0.5 + 同 seed 两次 `ciLow` 逐字相等（不同 seed 不等）；(b) `baseline-artifact-missing`、(c) `baseline-not-reproduced`（count 面与 rate 面各一）、(d) `candidate-sample-too-small`（`landedTasks=9` 实数，非 0）、(e) `baseline-artifact-corrupt` 各有独立断言，且每个不可读面都断言为 `null` 而非 0；谓词正控两枚：`goal_ac` FRONTMATTER 谓词对已知真/已知假样本、`readObjectsAt` 对已知真 blob 读到 / 缺失路径为 `null`（不是空串）。
+- AC2: 主检出 carrier `baseline.control = {reproduced:true, recomputedAcceptedLandedTasks:36, recomputedTasksPerHour:0.5, tolerance:1e-9}`，与 artifact `36 / 0.5` 相等；不等路径由上述 (c) 断言（两种不等面）。
+- AC3: `/data/home/yale/work/quay/.quay/throughput-ab.json`（38191 bytes，`generatedAt=2026-12-11T02:52:43.898Z`）：baseline window `2026-12-07T23:00:00.000Z→2026-12-10T23:00:00.000Z`（72h，`baseline.acceptedLandedTasksPerHour=0.5`，landedTasks=36）；candidate window `2026-12-07T02:06:01.000Z→2026-12-11T02:52:10.582Z`（96.76932833333333h，锚点 `gap-meta-routinewatchdogms` @ `e61f18fe985878dd5b52f6ef8e3adedb0e34c676`，机械派生），`candidate.acceptedLandedTasksPerHour=0.8473759342168973`，`candidate.landedTasks=82`（整数），`bootstrap={method:"seeded-poisson-count-bootstrap-difference-of-rates", iterations:10000, seed:91820261211, ciLow:0.09870095518270594, ciHigh:0.5928271324599554, pointEstimate:0.3473759342168973}`，`evaluated:true`。
+- AC4: 主检出重跑 AC-968 判据命令 ⇒ stdout `{"baseline":0.5,"candidate":0.8473759342168973,"ciLow":0.09870095518270594,"landedTasks":82}`，exit 0。
+- AC5: carrier `complexity.candidate.buckets` = changedLines `0-50=10 / 51-200=13 / >200=54`，touches `1-3=24 / 4-8=27 / >8=26`，testTier `none=12 / unit=64 / e2e=1`（e2e 桶 `insufficientSample:true`、`stats:null`——n<5 不渲染统计、不跨桶外推）；`complexity.baseline.buckets` 逐字取自冻结 artifact（9 桶）；`pointEstimate=0.3473759342168973`，`relativeImprovement=0.6947518684337946`，`goal918ExitThreshold=0.1`，`meetsGoal918ExitThreshold=true`。
+
+## Dark-axis (ADR-007)
+
+- L_D import-graph-check (worktree HEAD 22e7e29db, 2026-12-11): files=672 edges=1972 valueSccs=0 typeSccs=0 reverseEdges=0 — 新模块是四个既有模块（execution-throughput-profile / dist-stats / touches-parser / gate-script-base）的叶子消费者，除测试外无人 import 它，未新增任何 value/type 环或反向边；`PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0`。
+- L_G archguard: 该轴仍暗,理由: archguard 把 plugin/scripts 当单个 (root) 包、不解析其内部文件依赖与重复抽象，故对本变更（改动全部落在 plugin/scripts + 一个 test + 一个 declarations JSON）没有输入；它在此处返回的「无环/无重复」与「未评估」同形（gap-arch-coverage-self-report 已证），故不伪造为该轴的读数。
 
 ## Touches
 
