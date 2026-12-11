@@ -2,7 +2,7 @@
 id: gap-fleet-concurrency-resource-scan
 title: P1 FLEET-CONCURRENCY：多项目/worker/subagent/tool/test 逐级扫描 CPU/RAM/IO PSI 与
   provider 限制
-status: todo
+status: ready
 labels:
   - gap
   - optimization
