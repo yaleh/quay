@@ -127,6 +127,9 @@ import { isDirectEntry, normalizeRel } from "./gate-script-base.ts";
 import { RESOLVE_ALL_FLAG } from "./conflict-resolution-rules.ts";
 import { readProcCmdlineText } from "../../packages/quay/src/kernel/proc-identity.ts";
 import { TASK_STATUS } from "./task-status.ts";
+// P50/P95 走【唯一分位叶子】（dist-stats.ts）：nearest-rank 索引数学只在那里声明，
+// ⛔ 不在本文件再推导 `ceil(p·n)−1`（dist-stats-ssot.test.mjs ⑧b 按位置钉死这一点）。
+import { quantile } from "./dist-stats.ts";
 import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc } from "./task-schema.ts";
 // PROMPT-COMPACT packet 的 `## Touches` 读数走【唯一解析器】（touches-parser.ts，ADR-004 单一真相源）；
 // ⛔ 不在本文件再写一份 bullet 解析（两份解析器对同一行的判断会分叉）。
@@ -5342,14 +5345,6 @@ export function estimatePromptTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, "utf8") / 4);
 }
 
-/** 最近整数分位（nearest-rank）：`sorted[ceil(p*n)-1]`。空样本 ⇒ null（⛔ 不返回 0）。 */
-function nearestRank(values: number[], p: number): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
-  return sorted[idx];
-}
-
 function pctDrop(oldValue: number | null, newValue: number | null): number | null {
   if (oldValue === null || newValue === null || oldValue === 0) return null;
   return Number((((oldValue - newValue) / oldValue) * 100).toFixed(2));
@@ -5524,10 +5519,10 @@ export function replayPromptCompaction(opts: {
 
   const oldTokens = samples.map((s) => s.oldTokens);
   const newTokens = samples.map((s) => s.newTokens);
-  const oldP50 = nearestRank(oldTokens, 0.5);
-  const newP50 = nearestRank(newTokens, 0.5);
-  const oldP95 = nearestRank(oldTokens, 0.95);
-  const newP95 = nearestRank(newTokens, 0.95);
+  const oldP50 = quantile(oldTokens, 0.5);
+  const newP50 = quantile(newTokens, 0.5);
+  const oldP95 = quantile(oldTokens, 0.95);
+  const newP95 = quantile(newTokens, 0.95);
   const coveragePct = samples.length
     ? Number(((samples.filter((s) => s.coverage.missing.length === 0).length / samples.length) * 100).toFixed(2))
     : null;
