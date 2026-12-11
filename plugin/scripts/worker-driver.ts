@@ -507,6 +507,18 @@ import {
   maintainDevelopRedSet,
   markDevelopRedNotEvaluated,
   writeDevelopRedSet,
+  // 派生读数 + 阈值动作（`gap-develop-red-set-no-priority-signal`）：读数/判定/立案 spec 都在
+  // `worker-fan-in.ts`（与载体形状同处），本文件只负责在**唯一写点**上启用动作并落盘。
+  DEVELOP_RED_PRIORITY_THRESHOLDS,
+  developRedPrioritySignal,
+  developRedReadingReport,
+  developRedPriorityTaskSpec,
+  existingDevelopRedPriorityFiling,
+  fileDevelopRedPriorityTask,
+  type DevelopRedSetReading,
+  type DevelopRedPrioritySignalRecord,
+  type DevelopRedPriorityTaskSpec,
+  type DevelopRedPriorityThresholds,
   type DevelopRedReading,
   type DevelopRedState,
   runGoalMergeFanIn,
@@ -1875,6 +1887,22 @@ export function isShaAncestorOfBranch(root: string, sha: string, branch: string 
 // （`state` + `reasonKind` + `reason`，`reds` 原样沿用），⛔ 不再「本轮不写」—— 那会让旧的 `reds: []`
 // 继续冒充「基线干净」，正是本任务要消灭的折叠。`null`（这一轮没进 A/B）仍不写：它是不适用，⛔ 不是
 // 「没评估成」（两者在类型上分开）。
+/** 阈值动作（AC2）的启用/注入面。
+ *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
+ *  入口打开（`priority.enabled`）—— 于是纯维护调用（含既有测试）保持逐字行为，而「动作来自读数」
+ *  是一条可核的接线，不是隐式副作用。
+ *  `deriveReading:false` = **把派生读数关掉**（DoD 的反例判据）：读数落 `null` ⇒ 阈值判定拿不到
+ *  读数 ⇒ 动作消失，而载体的三态 / 红集**逐字不变**。
+ *  `filer` = 注入缝（测试用固定时钟 + 假立案器）；缺省经 Provider ABI 真立案。 */
+export interface DevelopRedPriorityOptions {
+  enabled: boolean;
+  deriveReading?: boolean;
+  thresholds?: DevelopRedPriorityThresholds;
+  quayNativeCli?: string;
+  /** 注入缝：`null` = 真实立案。返回 `{ ok, taskId, reason }`。 */
+  filer?: ((spec: DevelopRedPriorityTaskSpec) => { ok: boolean; taskId: string; reason: string }) | null;
+}
+
 export function applyDevelopRedObservation(opts: {
   root: string;
   /** 取 SHA 祖先关系的 git 上下文（通常是 fan-in worktree）；缺省 = root。 */
@@ -1882,20 +1910,28 @@ export function applyDevelopRedObservation(opts: {
   observation: DevelopRedReading | null | undefined;
   /** 注入缝（测试用）；缺省走 `git merge-base --is-ancestor`。 */
   isAncestor?: (ancestor: string, descendant: string) => boolean | null;
+  /** 阈值动作（AC2）：缺省 `null` ⇒ 只落读数与判定，不立案。 */
+  priority?: DevelopRedPriorityOptions | null;
+  /** 时钟注入缝（动作记录的时刻）；缺省真实时钟。 */
+  now?: () => Date;
 }): {
   written: boolean; reason: string | null; develop: string | null; reds: number;
   /** 本次落盘的评估态（未写 ⇒ null）。消费方据**这三个互不相等的取值**分叉，⛔ 不据 `reds.length`。 */
   state: DevelopRedState | null;
+  /** 本次落盘的派生读数（未写 / 读数被关掉 ⇒ null）。 */
+  reading: DevelopRedSetReading | null;
+  /** 本次落盘的阈值动作记录（未写或未启用动作 ⇒ 仍是纯判定记录，`action:"none"`）。 */
+  prioritySignal: DevelopRedPrioritySignalRecord | null;
 } {
   const obs = opts.observation;
   if (obs === null || obs === undefined) {
-    return { written: false, reason: "no-observation", develop: null, reds: 0, state: null };
+    return { written: false, reason: "no-observation", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prev = readDevelopRedSet(opts.root);
   // 读不懂现有载体（坏 JSON / 坏行）⇒ **本轮不写**：把「读不出旧红集」当成「旧红集为空」会让
   // 所有未观测到的 key 静默消失（硬规则 3b 的反面）。文件缺失是合法的首轮状态，不算读不懂。
   if (!prev.evaluated && prev.reason !== "missing-file") {
-    return { written: false, reason: `carrier-unreadable: ${prev.reason}`, develop: null, reds: 0, state: null };
+    return { written: false, reason: `carrier-unreadable: ${prev.reason}`, develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prevSet = prev.evaluated ? prev.set : null;
   // ── 两条分支，**一个**写调用点（既有 AC4 的「写者唯一」判据按调用点数计，⛔ 不因新增分支而放宽）──
@@ -1906,7 +1942,7 @@ export function applyDevelopRedObservation(opts: {
     // ⛔ 一个说不出 develop 是谁的载体没有信息量（且会让旧读者把它当「这一版 develop 上没有红」）。
     // 首轮就没评估成 ⇒ 不写（调用方已被告知 reason），⛔ 不伪造一个 SHA。
     if (next.develop.trim() === "") {
-      return { written: false, reason: "not-evaluated-without-develop-sha", develop: null, reds: 0, state: null };
+      return { written: false, reason: "not-evaluated-without-develop-sha", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
     }
   } else {
     const gitDir = opts.worktree ?? opts.root;
@@ -1923,8 +1959,56 @@ export function applyDevelopRedObservation(opts: {
     const advanced = prevSet !== null ? isAncestor(prevSet.develop, obs.develop) === true : true;
     next = maintainDevelopRedSet(prevSet, obs, { developAdvanced: advanced });
   }
+
+  // ── 阈值动作（AC2）──────────────────────────────────────────────────────────────────────────────
+  // `priority` 缺省 null ⇒ 只落读数与判定（`action:"none"`）。生产动作只由 `--mechanical-fan-in`
+  // 入口启用 —— 「动作来自读数」因此是一条可核的接线，而不是隐式副作用。
+  const priority = opts.priority ?? null;
+  if (priority !== null && priority.enabled) {
+    // 注入阈值（测试缝）：阈值原样落进载体的 `prioritySignal.threshold`，于是「声明阈值」可核。
+    const thresholds = priority.thresholds ?? DEVELOP_RED_PRIORITY_THRESHOLDS;
+    if (priority.deriveReading === false) {
+      // DoD 反例判据：**把派生读数关掉** —— 读数 `null` ⇒ 判定拿不到读数 ⇒ 动作必然消失；
+      // 载体的 `state` / `reds` / `reasonKind` 逐字不变（⛔ 不是把整条求值旁路掉）。
+      next.reading = null;
+      next.prioritySignal = developRedPrioritySignal(null, next.evaluatedAt, thresholds);
+    } else if (next.prioritySignal !== null) {
+      next.prioritySignal = {
+        ...developRedPrioritySignal(next.reading, next.evaluatedAt, thresholds),
+      };
+      if (next.reading !== null && next.prioritySignal.crossed) {
+        const actedAt = (opts.now ?? (() => new Date()))().toISOString();
+        const already = existingDevelopRedPriorityFiling(prevSet, next.reading);
+        if (already !== null) {
+          next.prioritySignal = {
+            ...next.prioritySignal,
+            action: "already-filed",
+            taskId: already,
+            reason: null,
+            actedAt,
+          };
+        } else {
+          const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
+          const filed = priority.filer
+            ? priority.filer(spec)
+            : fileDevelopRedPriorityTask(opts.root, spec, { quayNativeCli: priority.quayNativeCli });
+          next.prioritySignal = {
+            ...next.prioritySignal,
+            action: filed.ok ? "filed" : "filing-failed",
+            taskId: filed.ok ? filed.taskId : null,
+            reason: filed.ok ? null : filed.reason,
+            actedAt,
+          };
+        }
+      }
+    }
+  }
+
   const w = writeDevelopRedSet(opts.root, next);
-  return { written: w.written, reason: w.reason, develop: next.develop, reds: next.reds.length, state: next.state };
+  return {
+    written: w.written, reason: w.reason, develop: next.develop, reds: next.reds.length, state: next.state,
+    reading: next.reading, prioritySignal: next.prioritySignal,
+  };
 }
 
 /** 落地判定（AC1 判据），经 AC153 单一不变式 verifyIndependently 表达成 DriverResult（⛔ 不信
@@ -8613,6 +8697,7 @@ export async function main(argv: string[]): Promise<number> {
   let appendCompleteGateEventFlag = false;
   let appendCompleteActor: string | undefined;
   let fanInFlakeReport = false;
+  let developRedReadingFlag = false;
   let recordSemanticFallbackFlag = false;
   let semanticFallbackPhase: string | undefined;
   let semanticFallbackOutcome: string | undefined;
@@ -8658,6 +8743,7 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--append-complete-gate-event") appendCompleteGateEventFlag = true;
     else if (a === "--actor") appendCompleteActor = args[++i];
     else if (a === "--fan-in-flake-report") fanInFlakeReport = true;
+    else if (a === "--develop-red-reading") developRedReadingFlag = true;
     else if (a === "--record-semantic-fallback") recordSemanticFallbackFlag = true;
     else if (a === "--phase") semanticFallbackPhase = args[++i];
     else if (a === "--fallback-outcome") semanticFallbackOutcome = args[++i];
@@ -8692,6 +8778,7 @@ export async function main(argv: string[]): Promise<number> {
           "  --prompt-compact-replay [--root <repo>] [--out <path>] [--first-samples <n>] [--retry-samples <n>]  只读：真实任务/失败记录上 A/B 复现 compact packet 的 token、证据覆盖与判定一致性；--out 写 artifact（缺省 stdout JSON）\n" +
           "  --append-complete-gate-event --task <id> [--actor <a>]  写 `complete` pass GateEvent 到 <root>/.quay/gate-events.jsonl（语义 fan-in workflow 的 flip 落地补写；exit 0=已写 / 2=缺参）\n" +
           "  --fan-in-flake-report [--root <repo>] [--json]  只读：按失败测试文件聚合 .quay/worker-outcome.jsonl 里的 suite 红轮次（redRounds / tasks / 首红→末红 / rerunGreenRounds），stdout 单行 JSON\n" +
+          "  --develop-red-reading [--root <repo>] [--json]  只读：从真实载体 .quay/develop-red-set.json 打印派生读数（consecutiveNonClean / nonCleanSince / 距今年龄 / 阈值 / 是否越线 / 最近动作），stdout 单行 JSON\n" +
           "  --record-semantic-fallback --task <id> --phase <start|end> [--fallback-outcome <landed|red|aborted>] [--run-id <id>] [--reason <s>]  写一条语义兜底尝试到 <root>/.quay/fan-in-semantic-fallback.jsonl（--phase end 必须带 --fallback-outcome；exit 0=已写 / 2=缺参或词表外取值）\n" +
           "  --semantic-fallback-report [--root <repo>]  只读：回答「语义兜底跑过几次、结果如何」——join 新台账 + 既有 .quay/gate-events.jsonl 的 actor=quay-fan-in-workflow complete 落地，stdout 单行 JSON\n" +
           "  ⛔ 无 --serve：MCP 控制面（halt / setPreference / forceDispatch）已上收进 Layer 0——由每个 kind 的\n" +
@@ -8731,9 +8818,22 @@ export async function main(argv: string[]): Promise<number> {
       root: rootDir,
       worktree: mechWorktree,
       observation: result.baselineEquivalence?.developRedObservation ?? null,
+      // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
+      // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
+      priority: { enabled: true },
     });
     if (!redSet.written && redSet.reason !== "no-observation") {
       process.stderr.write(`worker-driver: develop-red-set not written: ${redSet.reason}\n`);
+    }
+    // 具名事件（AC2/AC3）：动作发生/跳过都打一行到 stderr（stdout 的单行 JSON 契约不动）。
+    if (redSet.prioritySignal !== null && redSet.prioritySignal.crossed) {
+      const sig = redSet.prioritySignal;
+      const r = redSet.reading;
+      process.stderr.write(
+        `worker-driver: develop-red-priority crossed (consecutiveNonClean=${r?.consecutiveNonClean ?? "?"},` +
+          `ageMinutes=${r?.ageMinutes ?? "?"}; threshold N=${sig.threshold.consecutiveNonClean} T=${sig.threshold.ageMinutes};` +
+          `triggeredBy=${sig.triggeredBy.join(",")}) action=${sig.action}${sig.taskId === null ? "" : ` task=${sig.taskId}`}\n`,
+      );
     }
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return result.outcome === "landed" ? 0 : 2;
@@ -8744,6 +8844,17 @@ export async function main(argv: string[]): Promise<number> {
   // 上红转绿过」。stdout 单行 JSON（同本文件其它 --flag 入口的形态）。
   if (fanInFlakeReport) {
     process.stdout.write(`${JSON.stringify(aggregateRerunFlakes(rootDir))}\n`);
+    return 0;
+  }
+
+  // --develop-red-reading：AC1 的**可运行命令** —— 从真实载体 `.quay/develop-red-set.json` 打印派生读数与距今年龄
+  // （`liveAgeMinutes` 是「距今多少分钟」的直接量，不是快照自述的时间戳；
+  // 连续非 clean 轮数 / 起点 / 以现在为基准的年龄 / 阈值 / 是否越线 / 最近动作）。⛔ 只读：不创建、不
+  // 改写、不 touch 载体（与 fleet 只读不变式同一条）。stdout 单行 JSON（同本文件其它 --flag 入口）。
+  // 载体缺失 / 读不懂 ⇒ exit 0 + `evaluated:false`：缺文件是合法的首轮状态，「读不出」不是「干净」。
+  if (developRedReadingFlag) {
+    const report = developRedReadingReport(readDevelopRedSet(rootDir), new Date());
+    process.stdout.write(`${JSON.stringify(report)}\n`);
     return 0;
   }
 
