@@ -2,7 +2,7 @@
 id: gap-ac335-standing-reachability-test-deleted-by-build-purge
 title: AC-335 的常驻判据随 2026-12-06「测试不跑构建」错误删除：以零构建、源侧派生 + 装配面位置锚定重建
   plugin/test/shipped-shell-reachability.test.mjs（≤55s）
-status: todo
+status: ready
 labels:
   - gap
   - defect
