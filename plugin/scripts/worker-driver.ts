@@ -292,6 +292,20 @@ import {
   resolveKernelShellSibling,
   resolveQuaySrcModule,
   type LivenessResult,
+  // dispatch wake events（gap-event-dispatch-wakeup-fallback）：事件 carrier + 去抖队列 + store 侧生产者。
+  DISPATCH_WAKE_EVENTS_REL,
+  DISPATCH_WAKE_CURSOR_REL,
+  DISPATCH_WAKE_CLASSES,
+  WAKE_EVENT_COALESCE_MS_DEFAULT,
+  appendDispatchWakeEvents,
+  readDispatchWakeCursor,
+  replayDispatchWakeEvents,
+  writeDispatchWakeCursor,
+  DispatchWakeQueue,
+  DispatchWakeObserver,
+  type DispatchWakeClass,
+  type DispatchWakeEvent,
+  type DispatchWakeObserverReading,
 } from "./driver-runtime.ts";
 // worker 进程名解析（resolveWorkerProcessName）已随进程身份判定迁到 driver-shared.ts。
 // 机械 fan-in（gap-fan-in-driver-mechanical-orchestration / SPEC-fan-in-driver-mechanical-
@@ -2272,6 +2286,22 @@ export function computeWorkerRoundAction(opts: {
  * 「死亡」；round 每轮循环无条件写一条（含池空/判停轮），作 liveness 直接量。ts 是首字段
  * （supervisor _carrier_stats 的 `"ts"` grep 依赖）。
  */
+export interface DispatchWakeRoundRecord {
+  mode: "event";
+  /** observer 三态读数：watching / unavailable（+ reason）。⛔ 「没在看」不得与「看了没事件」同形。 */
+  observer: DispatchWakeObserverReading | null;
+  ingested_total: number;
+  duplicates_total: number;
+  classes_total: Record<DispatchWakeClass, number>;
+  wake_count_total: number;
+  fallback_count_total: number;
+  replayed_events: number;
+  /** 本轮「事件 ts → 派发成功」的时延（ms，逐事件；AC2 的 P50/P95 读它）。 */
+  latencies_ms: number[];
+  last_drain: { events: number; tasks: string[]; cursor: number } | null;
+  cursor_consumed: number;
+}
+
 export function computeWorkerRoundRecord(opts: {
   round: number;
   runId: string;
@@ -2371,6 +2401,11 @@ export function computeWorkerRoundRecord(opts: {
    *           可收紧；或本步之前就抛错的 error 轮）。⛔ null ≠ 「跑过且未超阈值」。
    *  缺省 null = 没跑该步。 */
   autoTighten?: AutoTightenRoundRecord | null;
+  /** dispatch wake 读数（gap-event-dispatch-wakeup-fallback）。三态（硬规则 3b）：
+   *   对象   — event 模式：本轮的 wake/fallback/时延/cursor 读数；
+   *    null  — 本轮**没跑**事件面（`dispatchWakeMode === "polling"`，生产默认）。
+   *   ⛔ 不用「全 0」伪装成「跑了但没事件」。 */
+  dispatchWake?: DispatchWakeRoundRecord | null;
 }) {
   return {
     ts: opts.at,
@@ -2413,6 +2448,8 @@ export function computeWorkerRoundRecord(opts: {
     // GOAL-037（AC-367）：本轮自动收紧读数（对象 = 跑过带读数；null = 没跑该步——⛔ 与「跑过且未
     // 超阈值」可区分，同 superseded_reclaim 的约定）。
     auto_tighten: opts.autoTighten ?? null,
+    // dispatch wake（gap-event-dispatch-wakeup-fallback）：event 模式 = 对象；polling（生产默认）= null。
+    dispatch_wake: opts.dispatchWake ?? null,
   };
 }
 
@@ -4681,6 +4718,20 @@ export function parseIntervalMs(raw: string | undefined, root?: string): number 
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def;
 }
 
+/** 解析 `--dispatch-wake-mode <polling|event>`（gap-event-dispatch-wakeup-fallback）。缺省/非法 ⇒
+ *  `polling` —— **生产默认必须是 polling**（只在统一 tasks/h +10%/95% CI 与四项 guardrail 通过后才可
+ *  切换；当前 72h 读数是 MAINTAIN）。⛔ 不因 flag 拼写改变生产默认。 */
+export function parseDispatchWakeMode(raw: string | undefined): "polling" | "event" {
+  return raw === "event" ? "event" : "polling";
+}
+
+/** 解析 `--dispatch-wake-debounce-ms <ms>`；缺省/非法 ⇒ 250（WAKE_EVENT_COALESCE_MS_DEFAULT）。 */
+export function parseDispatchWakeDebounceMs(raw: string | undefined): number {
+  if (raw == null) return WAKE_EVENT_COALESCE_MS_DEFAULT;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : WAKE_EVENT_COALESCE_MS_DEFAULT;
+}
+
 /** 解析 --reconcile-interval <s>（秒，协调地板周期）。缺省 = drivers.yml 的 reconcile_interval_secs
  *  （root 缺省时回退 RECONCILE_INTERVAL_SECS_DEFAULT 常量，保守）；非法（非有限 / 负数）⇒ 缺省
  *  （⛔ 不因 flag 拼写炸常驻循环）。返回毫秒（内部统一用 ms）。 */
@@ -5965,8 +6016,17 @@ export interface ResidentOptions {
   pidFile?: string;
   /** liveness 检查命令覆盖（测试缝）；null = 用 defaultLivenessCheckArgv(rootDir, "worker")。 */
   livenessCmd: string[] | null;
-  /** 无在飞 worker 且瞬时 WAIT 时的轮询间隔（ms）；缺省 RESIDENT_INTERVAL_MS_DEFAULT。测试缝传小值。 */
+  /** 无在飞 worker 且瞬时 WAIT 时的轮询间隔（ms）；缺省 RESIDENT_INTERVAL_MS_DEFAULT。测试缝传小值。
+   *  ⚠️ gap-event-dispatch-wakeup-fallback：本值**仍是**丢事件/重启时的 fallback 上界——event 模式也
+   *  ⛔ 不得延长或移除它（AC3）。 */
   intervalMs: number;
+  /** dispatch wake 模式（gap-event-dispatch-wakeup-fallback）。缺省 `polling`（生产默认）：无在飞时的等待
+   *  就是原样 `sleep(intervalMs)`。`event` = 状态变化唤醒、轮询保留为 fallback。⚠️ 生产默认只在
+   *  docs/analysis/event-dispatch-replay.json 的统一 tasks/h +10%/95% CI 与四项 guardrail 通过后才可切换；
+   *  当前读数 `proceedToEventDispatch:false` ⇒ 默认保持 polling。 */
+  dispatchWakeMode?: "polling" | "event";
+  /** 事件去抖静默窗（ms，缺省 250）；仅 event 模式生效。测试缝传小值。 */
+  dispatchWakeDebounceMs?: number;
   /** 协调地板（gap-worker-driver-reconcile-interval）：至少每 reconcileMs 协调一次，哪怕所有边沿事件
    *  （worker 退出）都丢了 ⇒ 降级「慢但正确」而非「静默停摆」。缺省 RECONCILE_INTERVAL_SECS_DEFAULT*1000。 */
   reconcileMs: number;
@@ -6002,6 +6062,8 @@ export interface ResidentOptions {
  */
 export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   const { rootDir, cap, timeoutMs, workerCmdOpts, selectorArgv, readyPoolArgv, resourceGateArgv, outcomeFile, runId, runPrefix, json, pidFile, livenessCmd, intervalMs, reconcileMs, maxRetries, backoffCfg } = opts;
+  // dispatch wake（gap-event-dispatch-wakeup-fallback）：缺省 polling = 与改动前逐字相同的行为。
+  const dispatchWakeMode: "polling" | "event" = opts.dispatchWakeMode ?? "polling";
   // push 滞后检查的被推分支/远端（gap-fan-in-push-silently-fails-no-detection）：缺省 = 机械 fan-in 的
   // merge target（develop）/ origin —— 该分支正是本驱动 ff 落地的那条线，也是「领先 orgin 就该推」的对象。
   const pushBranch = opts.pushBranch ?? "develop";
@@ -6155,6 +6217,29 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   // round 心跳（AC138-3）：worker-outcome 只在任务真完成时写，池空时 outcome 停更会被 supervisor
   // status 的 last_record_ts（读全载体 max）误读为「死亡」；round 每轮循环无条件写一条作 liveness 直接量。
   const roundFile = path.join(rootDir, WORKER_ROUND_REL);
+  /** dispatch wake 的本轮读数（gap-event-dispatch-wakeup-fallback）。polling ⇒ null（三态，⛔ 不用全 0
+   *  伪装成「跑了但没事件」）。同时推进消费游标到**已 drain** 的位置（⛔ 不推进到「已 ingest」——
+   *  崩溃在 ingest 与派发之间时必须重放，否则丢一次唤醒）。 */
+  const dispatchWakeReading = (): DispatchWakeRoundRecord | null => {
+    if (dispatchWakeMode !== "event") return null;
+    const reading: DispatchWakeRoundRecord = {
+      mode: "event",
+      // 现读（⛔ 不用启动时的一次性快照：watch 后来失败必须如实变成 unavailable，否则「没在看」与
+      // 「看了没事件」在 round 载体上同形）。
+      observer: wakeObserver ? wakeObserver.reading() : wakeObserverReading,
+      ingested_total: wakeReadings.ingested,
+      duplicates_total: wakeReadings.duplicates,
+      classes_total: { ...wakeReadings.classes },
+      wake_count_total: wakeReadings.wakeCount,
+      fallback_count_total: wakeReadings.fallbackCount,
+      replayed_events: wakeReadings.replayed,
+      latencies_ms: wakeReadings.latenciesMs.splice(0),
+      last_drain: wakeReadings.lastDrain,
+      cursor_consumed: wakeReadings.consumedLine,
+    };
+    writeDispatchWakeCursor(rootDir, { consumed: wakeReadings.consumedLine });
+    return reading;
+  };
   const writeRound = (round: number, inFlight: number, pool: number | null, reason: string | null, terminal: boolean, spawned: number, liveness: LivenessResult | null, reconciled: string[], supersededReclaim: ReclaimSupersededResult | null, detached: { detached: string[]; undetachable: string[] } = { detached: [], undetachable: [] }): void => {
     computeGoalBranchReading(); // SPEC-goal-branch §4.3/§4.9：写记录前现读本轮在飞任务的落地目标与未标注重叠
     const record = computeWorkerRoundRecord({
@@ -6204,6 +6289,8 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // kind 停机轮里【脱钩交给下一个循环】与【不可脱钩（收尾流水线在跑）】的在飞 task。
       detachedWorkers: detached.detached,
       undetachableWorkers: detached.undetachable,
+      // gap-event-dispatch-wakeup-fallback：本轮 wake/fallback/时延读数（polling ⇒ null）。
+      dispatchWake: dispatchWakeReading(),
     });
     try { appendHeartbeatLine(roundFile, record); } catch { /* 记录写失败不致命（运行时日志，⛔ 不因日志炸循环） */ }
     // ④ live-state 心跳（每轮无条件一次）：保底新鲜度 —— 三个边沿事件之外，读者最多看到一个 round
@@ -6254,6 +6341,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // GOAL-037（AC-367）：同款——自动收紧步【之后】才抛错时本轮确实跑过它 ⇒ 带上读数。在该步之前
       // 抛错 ⇒ 闭包仍为 null（⛔ 两者不得同形）。
       autoTighten: autoTightenReading,
+      // gap-event-dispatch-wakeup-fallback：错误轮同样带上本轮 wake 读数（⛔ 不因 error 抹成 null，
+      // 否则「event 面在跑」与「polling」在错误轮上不可区分）。
+      dispatchWake: dispatchWakeReading(),
     });
     try { appendHeartbeatLine(roundFile, record); } catch { /* 记录写失败不致命（运行时日志，⛔ 不因日志炸循环） */ }
     if (json) process.stdout.write(`${JSON.stringify({ event: "round", ...record })}\n`);
@@ -6435,6 +6525,15 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
    *     计入连续未落地会因基建原因把任务 park。 */
   const onWorkerFinished = (rw: RunningWorker, r: WorkerRunResult): WorkerRunResult => {
     rw.done = true;
+    // dispatch wake 的会话侧两事件（gap-event-dispatch-wakeup-fallback）：worker 终态 = 槽释放 ∧ 它的
+    // Touches 阻塞释放。⛔ 不直接 spawn：这里只是把「状态变了」写进 carrier 并尝试唤醒当前那一觉，
+    // 醒来后仍走同一条权威派发路径。
+    if (dispatchWakeMode === "event") {
+      ingestWakeEvents(appendDispatchWakeEvents(rootDir, [
+        { class: "slot-release", task: rw.task, detail: `worker terminal (exit=${r.exitCode ?? "null"})` },
+        { class: "touches-release", task: rw.task, detail: `Touches of ${rw.task} released at worker terminal` },
+      ]));
+    }
     // ③ live-state：终态计算完成 ⇒ 该条目离开在飞快照（已落地 / 已判非在飞）。放在 done 之后：
     // 即使投影的 heartbeat 恰在此刻跑，`liveStateInputs` 也已把它滤掉（同一份 `done` 标志）。
     liveState.terminal(rw.task);
@@ -6545,6 +6644,115 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       if (remaining <= 0) return;
       await new Promise<void>((resolve) => setTimeout(resolve, Math.min(WORKER_STOP_POLL_MS, remaining)));
     }
+  };
+
+  // ── dispatch wake（gap-event-dispatch-wakeup-fallback）───────────────────────────────────────────
+  // 语义（逐条对应任务 AC）：
+  //   · 只有 `dispatchWakeMode === "event"` 才装事件面；`polling` 下 `wakeSleep` 就是上面的 `sleep`
+  //     ——生产默认行为与改动前逐字相同（AC5 的「否则默认 polling」）。
+  //   · 唤醒只让 `running.length === 0` 的那一觉提前结束，醒来后走**同一条** dispatch-loop
+  //     （ready-pool → applyTaskFilters → selector → spawn）。⛔ 不写第二条派发路径、⛔ 不直接 spawn。
+  //   · **fallback 就是 intervalMs（缺省 50s）**：`wakeSleep` 的 deadline 恒为 intervalMs，事件只可能让它
+  //     提前返回，⛔ 不可能延长（AC3「fallback 不得被移除或延长」在结构上成立）。
+  //   · 重启 replay：环启动时把 cursor 之后的事件灌进队列 ⇒ 下一觉立刻 due（丢事件/重启不丢唤醒）。
+  //   · 读数（每轮写进 round 记录 `dispatch_wake`）：ingested / duplicates / classes / wake_count /
+  //     fallback_count / latencies_ms / observer 三态 / cursor。生产 driver argv 无 --json ⇒ round 记录是
+  //     这一机制唯一的可观测载体。
+  const wakeQueue = new DispatchWakeQueue({ coalesceMs: opts.dispatchWakeDebounceMs ?? WAKE_EVENT_COALESCE_MS_DEFAULT });
+  const wakeReadings = {
+    ingested: 0,
+    duplicates: 0,
+    classes: Object.fromEntries(DISPATCH_WAKE_CLASSES.map((c) => [c, 0])) as Record<DispatchWakeClass, number>,
+    wakeCount: 0,
+    fallbackCount: 0,
+    /** **本轮**事件 → 派发成功的时延（ms）。派发时取走、写进本轮 round 后清空。 */
+    latenciesMs: [] as number[],
+    replayed: 0,
+    lastDrain: null as null | { events: number; tasks: string[]; cursor: number },
+    /** 已 wake、但尚未走到派发的事件（多次 wake 合并到同一轮也逐条计时）。 */
+    drainedEvents: [] as DispatchWakeEvent[],
+    /** 已 drain（= 已在本轮权威路径上被重新求值）的最大 carrier 行号——游标只前进到这里。 */
+    consumedLine: 0,
+  };
+  let wakeResolver: (() => void) | null = null;
+  /** 在当前这一觉上登记唤醒；返回 true = 确实打断了在飞等待。 */
+  const notifyWake = (): boolean => {
+    if (!wakeResolver) return false;
+    const r = wakeResolver;
+    wakeResolver = null;
+    r();
+    return true;
+  };
+  const ingestWakeEvents = (events: readonly DispatchWakeEvent[], nowMs: number = Date.now()): void => {
+    const r = wakeQueue.ingest(events, nowMs);
+    wakeReadings.duplicates += r.duplicates.length;
+    for (const e of r.accepted) {
+      wakeReadings.ingested += 1;
+      wakeReadings.classes[e.class] += 1;
+    }
+    if (r.accepted.length > 0) notifyWake();
+  };
+  let wakeObserver: DispatchWakeObserver | null = null;
+  let wakeObserverReading: DispatchWakeObserverReading | null = null;
+  if (dispatchWakeMode === "event") {
+    // 重启 replay（先于 observer：replay 的是**上次进程**看到的状态变化，既存状态不会被 observer 二次
+    // 发射——observer 的 seed 是静默的）。
+    const replayed = replayDispatchWakeEvents(rootDir);
+    wakeReadings.replayed = replayed.length;
+    if (replayed.length > 0) ingestWakeEvents(replayed);
+    wakeObserver = new DispatchWakeObserver(rootDir, {
+      onEmit: (inputs) => {
+        const written = appendDispatchWakeEvents(rootDir, inputs);
+        if (json) process.stdout.write(`${JSON.stringify({ event: "dispatch-wake-emit", count: written.length, classes: inputs.map((i) => i.class) })}\n`);
+        ingestWakeEvents(written);
+      },
+    });
+    wakeObserverReading = wakeObserver.start();
+    if (json) process.stdout.write(`${JSON.stringify({ event: "dispatch-wake-observer", ...wakeObserverReading })}\n`);
+  }
+  /** event 模式下的「这一觉」：到点（fallback）/ 去抖后的事件 due / 停机，三者取先到者。
+   *  返回 `event` 时把 pending 事件 drain 进 `wakeReadings.drainedEvents`（派发成功时才算时延）；
+   *  返回 `fallback` = 这一觉睡满了 intervalMs（丢事件 / 无事件的轮询兜底）。 */
+  const wakeSleep = async (ms: number): Promise<"event" | "fallback" | "stop"> => {
+    if (dispatchWakeMode !== "event") { await sleep(ms); return "fallback"; }
+    const deadline = Date.now() + Math.max(0, ms);
+    while (!workerStopRequested()) {
+      const now = Date.now();
+      if (wakeQueue.isDue(now)) {
+        const drained = wakeQueue.drain();
+        wakeReadings.wakeCount += 1;
+        wakeReadings.drainedEvents.push(...drained.events);
+        for (const e of drained.events) wakeReadings.consumedLine = Math.max(wakeReadings.consumedLine, e.line);
+        wakeReadings.lastDrain = { events: drained.events.length, tasks: drained.tasks, cursor: wakeReadings.consumedLine };
+        return "event";
+      }
+      const remaining = deadline - now;
+      if (remaining <= 0) {
+        // 走到 deadline 仍无 due 事件 ⇒ 这一次是轮询兜底（AC3：丢事件/无事件都必须靠它派发）。
+        wakeReadings.fallbackCount += 1;
+        return "fallback";
+      }
+      const dueAt = wakeQueue.nextDueAt(now);
+      const sliceMs = Math.min(WORKER_STOP_POLL_MS, remaining, dueAt !== null ? Math.max(1, dueAt - now) : remaining);
+      const woke = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const wakeThis = (): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          if (wakeResolver === wakeThis) wakeResolver = null;
+          resolve(false);
+        }, sliceMs);
+        wakeResolver = wakeThis;
+      });
+      if (!woke) continue; // 分片到点：回到循环顶部重判 due / deadline / 停机
+    }
+    return "stop";
   };
 
   // 地板 race：等【任一 worker 退出】或【地板到期】取先到者。⛔ 地板定时器必须在 race 结束时清除
@@ -6907,6 +7115,16 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
           }
         }
         await spawnSelected(sel);
+        // dispatch wake 读数（AC2：事件 → 派发成功的时延）。只有**真派发**的轮才有意义（wake 后池被
+        // 过滤空 ⇒ 没有 dispatch，不记时延）。逐事件记 event.ts → 本次 spawn 的墙钟差。
+        if (dispatchWakeMode === "event" && wakeReadings.drainedEvents.length > 0) {
+          const now = Date.now();
+          for (const e of wakeReadings.drainedEvents) {
+            const t = Date.parse(e.ts);
+            if (Number.isFinite(t)) wakeReadings.latenciesMs.push(Math.max(0, now - t));
+          }
+          wakeReadings.drainedEvents = [];
+        }
         spawnedThisRound += 1; // spawnSelected 成功返回即本轮实际 spawn 了一个 worker（⛔ 抛错则走 error 轮）
       }
 
@@ -6961,8 +7179,10 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       //    （重复判会让「已停机 ∧ 无在飞」这条轮次多写一条无意义的 stop round）。
       if (running.length === 0) {
         if (stopReason) break;
+        // dispatch wake（gap-event-dispatch-wakeup-fallback）：polling 模式 = 原样 sleep；event 模式 =
+        // 事件去抖唤醒，deadline 仍是 intervalMs（fallback 不延长）。醒后 continue 回同一条权威派发路径。
         step = "sleep";
-        await sleep(intervalMs);
+        await wakeSleep(intervalMs);
         continue;
       }
 
@@ -7010,6 +7230,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   if (json && stopReason) {
     process.stdout.write(`${JSON.stringify({ event: "resident-stop", reason: stopReason })}\n`);
   }
+  // dispatch wake：环退出 ⇒ 关掉 fs.watch（⛔ 不让 watcher 挂着拖住进程退出——与 raceWithFloor 的
+  // 定时器同一条纪律）。
+  wakeObserver?.stop();
   const bad = results.find((r) => r && r.exitCode !== 0);
   return bad ? bad.exitCode : 0;
 }
@@ -7392,6 +7615,8 @@ export async function main(argv: string[]): Promise<number> {
   let concurrency: number | undefined;
   let timeoutRaw: string | undefined;
   let intervalRaw: string | undefined;
+  let dispatchWakeModeRaw: string | undefined;
+  let dispatchWakeDebounceRaw: string | undefined;
   let reconcileRaw: string | undefined;
   let maxRetriesRaw: string | undefined;
   let quickDeathMsRaw: string | undefined;
@@ -7431,6 +7656,8 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--concurrency") concurrency = Number(args[++i]);
     else if (a === "--timeout") timeoutRaw = args[++i];
     else if (a === "--interval") intervalRaw = args[++i];
+    else if (a === "--dispatch-wake-mode") dispatchWakeModeRaw = args[++i];
+    else if (a === "--dispatch-wake-debounce-ms") dispatchWakeDebounceRaw = args[++i];
     else if (a === "--reconcile-interval") reconcileRaw = args[++i];
     else if (a === "--max-retries") maxRetriesRaw = args[++i];
     else if (a === "--quick-death-ms") quickDeathMsRaw = args[++i];
@@ -7463,6 +7690,8 @@ export async function main(argv: string[]): Promise<number> {
           "  ⛔ 无 --task ⇒ 常驻选择环（不再报错退出）\n" +
           "  [--selector-cmd \"<argv>\"] [--ready-pool-cmd \"<argv>\"] [--resource-gate-cmd \"<argv>\"] [--liveness-cmd \"<argv>\"]\n" +
           "  [--interval <ms>]   无在飞 worker 且瞬时 WAIT 时的轮询间隔（缺省 30000；测试缝传小值）\n" +
+          "  [--dispatch-wake-mode <polling|event>]  dispatch wake（缺省 polling = 生产默认；event = 状态变化唤醒，--interval 仍是有界 fallback）\n" +
+          "  [--dispatch-wake-debounce-ms <ms>]  event 模式的 burst 去抖静默窗（缺省 250）\n" +
           "  [--reconcile-interval <s>]  协调地板：至少每 N 秒协调一次，边沿事件全丢也降级「慢但正确」而非静默停摆（缺省 300；0 = 无地板）\n" +
           "  [--max-retries <n>]  重试上限：同一任务连续 N 次 exited-not-landed 未落地 ⇒ 标 needs-human 并停止重派（缺省 3，同 promotion --max-fix-retries）\n" +
           "  [--quick-death-ms <ms>]  快速死亡判据：worker 墙钟 < 此值视为快速死亡（缺省 60000）\n" +
@@ -7680,6 +7909,9 @@ export async function main(argv: string[]): Promise<number> {
       reconcileMs,
       maxRetries,
       backoffCfg,
+      // 缺省 polling（生产默认）——见 docs/analysis/event-dispatch-replay.json 的 switch 读数。
+      dispatchWakeMode: parseDispatchWakeMode(dispatchWakeModeRaw),
+      dispatchWakeDebounceMs: parseDispatchWakeDebounceMs(dispatchWakeDebounceRaw),
     });
   }
 
