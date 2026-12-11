@@ -42,13 +42,79 @@ re-run coldstart-face on hosts B and C with a --driving-profiles model the targe
 - recorded_at: 2026-12-11T07:20:59.691Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `freshness-stale-goal-009-ac-201`（routine `freshness-refresh`，runId `freshness-refresh-1796973659691`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `freshness-stale-goal-009-ac-201`（routine `freshness-refresh`，runId `freshness-refresh-1796973659691`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/freshness-producers.json`
 - `tasks/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-201-6c7fd635.md`
+
+## Evidence
+
+**处置 = 修掉（⛔ 不是「已注意到」，也⛔ 不是「已有机制在管」归档）。** finding 的 `suggestedAction` 就是「re-run coldstart-face on hosts B and C with a --driving-profiles model the target gateways accept」——本轮由**派发链（本 worker 会话）**按登记面 `producers[].command` 真跑，B/C 两台各自落账，AC-214 判据在 `2026-12-11T12:39:58Z` 的快照上转绿。
+
+### ① 复核：立案读数 → 处置后读数（同一实现）
+
+| 量 | 立案时（finding ts `2026-12-11T07:20:59.691Z`；快照 `11:12:03Z`） | 处置后（快照 `at=2026-12-11T12:39:58Z`） |
+|---|---|---|
+| AC-201 最新载体记录 | `ts=2026-12-07T23:55:21Z`，`build_sha=665c74b1…`（age 79.2h / 83.28h） | **`ts=2026-12-11T12:00:41Z`（host C）+ `ts=2026-12-11T11:23:52Z`（host B），`build_sha=cc973f6396a4…`** |
+| `d`（交付面内容距离，`K=200`） | 106（立案）/ 115（`11:12:03Z` 快照） | **12** |
+| `margin = K − d` | 106 / 85 | **188** |
+| `evidence_age_hours` | 79.2 / 83.28 | **0.65** |
+
+独立重算（`delivery_face.command` 的**同一实现**，cwd = 本任务 worktree，改动前）：
+
+```
+node --experimental-strip-types plugin/scripts/freshness-producer-coverage-check.ts \
+  --delivery-face-distance --from 665c74b19e1ea64dc3eedcae14c1a704b494c8fe --json
+→ {"state":"computed","distance":115,"contentCommits":109,"contentMerges":6,
+   "bookkeepingMerges":95,"tip":"cc973f6396a4fee0512df5a6e131ac3395785c87"}
+```
+
+**负控制（硬规则 4「判据能取假」）**：同一谓词对旧证据 sha `c80040ad49b335df44269ac07ea829d2a3511843` 干跑 ⇒ `{"state":"computed","distance":1369,…}` ≫ K=200 ⇒ 它不是恒绿。
+
+判据本体（`goals/AC-214-*.md` 的 `criterion:` 折叠块，`YAML.parseAllDocuments()[0].get("criterion")` 取出后 `bash` 执行，cwd = **主检出** —— 载体是 gitignored 运行产物，只在主检出存在）处置后逐字输出：
+
+```
+freshness GOAL-009-AC-201: 12/200 (margin 188)
+freshness GOAL-009-AC-232: 12/200 (margin 188)
+freshness GOAL-009-AC-205: 12/200 (margin 188)
+freshness GOAL-009-AC-207: 12/200 (margin 188)
+freshness GOAL-009-AC-203: 12/200 (margin 188)
+freshness GOAL-009-AC-238: 127/200 (margin 73)
+freshness GOAL-009-AC-239: 127/200 (margin 73)
+EXIT=0
+```
+
+### ② 前置当场复核（⛔ 不采信上一轮读数）
+
+- **可达性**：`ssh -o BatchMode=yes -o ConnectTimeout=8 yale@orangevps.wan.hwang.men 'echo B-PROBE-OK; df -h /'` ⇒ rc=0 / `B-PROBE-OK` / `/dev/sda1 96G 85G 12G 89%`；`… yale@ad-arm1.wan.hwang.men` ⇒ rc=0 / `/dev/sda1 45G 31G 15G 69%`。⛔ 这只证明**可达**（`execution_probe` 的 `executable` 含义），不证明可执行。
+- **目标网关认得的 profiles**：`ssh … yale@orangevps.wan.hwang.men 'sha256sum ~/quay-driving-profiles.yml'` ⇒ 135 字节，sha256 `777eab79bb555dec9565bc62aa4289d4dc9917eb403f8677fe0655df8480def6`，内容逐字 `launcher: claude-fjdac` / `model: deepseek-v4-pro-anthropic` / `auth: token`。本仓 `.quay/profiles.yml` 的 `worker-default.model` 是 `v4pro-anthropic`（驱动主机 127.0.0.1 网关专属）⇒ ⛔ 不能用它顶替。逐字取回：`ssh … 'cat ~/quay-driving-profiles.yml' > <WT>/.quay/ac201-driving-profiles.yml`（本地副本 sha256 与远端一致）。
+
+### ③ 真跑（逐字命令 + 两台各自的结果）
+
+命令（登记面 `coldstart-face.command` 的本机执行形式；完整日志 `<WT>/.quay/ac201-producer-run.log`，远端 stdout 落在主检出 `.quay/verify-coldstart-remote-{B,C}-cc973f63.log`）：
+
+```
+bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e --hosts "B C" --force \
+  --root /data/home/yale/work/quay --driving-profiles <WT>/.quay/ac201-driving-profiles.yml
+```
+
+- **构建**：develop tip `cc973f6396a4…`；两个 .tgz `quay-0.35.0-dev.tgz`（sha256 `802583739a99724417dc05e18e8d5bae20be86cf68f5add0b72a6908c579410f`）/ `quay-native-0.35.0-dev.tgz`，在 `<repo>/.quay/deliver-worktree-cc973f6396a4` 的临时分支 worktree 上构建（结束已回收）。
+- **host B（orangevps）**：`remote verify rc=0 evidence_lines=10`；`target-profiles: configured (launcher=claude-fjdac model=deepseek-v4-pro-anthropic auth=token)`；`E2E_CLOSURE_SELF_EVIDENCED=1` / `E2E-PAIR OK host=orangevps roots=/home/yale/quay-verify-coldstart-cc973f63-root`；AC-207 腿 `task_status=done commit_sha=d4be9d81b345 commit_files=["e2e-marker.txt"] gate_events=2 produced_by_driver=1`；`EVIDENCE-TRANSPORT appended=10` / `evidence-completeness COMPLETE present=6`。
+- **host C（instance-20221019-1509）**：`remote verify rc=0 evidence_lines=9`；同式 `target-profiles: configured`；`E2E_CLOSURE_SELF_EVIDENCED=1` / `E2E-PAIR OK`；`appended=9` / `evidence-completeness PARTIAL present=5 missing=1 list=GOAL-009-AC-205` —— 缺的正是 **AC-205（会话投递）**，其直接量 `delivery_outcome=held hold_precheck=will-hold send_rc=0`（C 上没有允许入站的活会话）⇒ ⛔ **不是本 finding 的主体，也不是「机制坏了」**；该前置的处置属 `gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-f050d5a5`。
+- **载体新增 19 行**（`.quay/productization-verification.jsonl:485-503`）；AC-201 两条：`ts=2026-12-11T11:23:52Z`（host B）与 `ts=2026-12-11T12:00:41Z`（host C），`build_sha` 均 `cc973f6396a4fee0512df5a6e131ac3395785c87`。
+- ⚠️ **两次远端都以 `VERIFY-RC 1` 收尾 —— ⛔ 别读成「没刷新」**：`AC88_VERIFY=fail` / `COLDSTART_LIVE=no`（隔离副本里没有活的 three-layer 循环；历次运行同形，是数据不是缺陷）。要读的是 `ac201 record appended`、`E2E_CLOSURE_SELF_EVIDENCED=1` 与载体新增行。整轮脚本退出码 = PARTIAL（只因 C 少 AC-205 一条，见上）。
+
+### ④ 落地改动（可核）
+
+`plugin/freshness-producers.json` 的 `coldstart-face.preconditions` 新增一条 dated 条目（commit `5bfb7339a`）——**钉住那个 profiles 文件在哪**（B 的 `~/quay-driving-profiles.yml`：135 字节 / sha256 / 内容逐字）、取回命令、B 与 C 两台实测都接受、以及 `VERIFY-RC 1 ≠ 没刷新` 的正确读法。理由：finding 的 `suggestedAction` 只写「换一个认得的 model」而**没说那个文件在哪**，不钉住则下一轮立案仍要现场猜一遍（这正是同一 subject 反复立案的代价面）。
+
+### ⑤ ADR-007 暗轴
+
+- L_D import-graph-check: files=674 edges=1989 valueSccs=0 typeSccs=0 reverseEdges=0（本任务分支 tip `5bfb7339a` 上实跑 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json`，`verdict.ok=true`；本变更只加一条 JSON 字符串，未新增/移动/删除任何 import 边）
+- L_G 该轴仍暗,理由:本次只改 producer 映射的一条前置文本与任务体，未改 packages/ 依赖结构，未运行 archguard 仪器
