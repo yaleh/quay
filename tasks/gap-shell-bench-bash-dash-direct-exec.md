@@ -1,7 +1,7 @@
 ---
 id: gap-shell-bench-bash-dash-direct-exec
 title: P1 SHELL-BENCH：bash/dash/direct exec 实测，按调用点决策且不做全局替换
-status: ready
+status: done
 labels:
   - gap
   - optimization
