@@ -1,7 +1,7 @@
 ---
 id: gap-goal918-exclusive-arm-window
 title: GOAL-918 主指标两臂排他：候选窗起点钳到冻结基线终点（max(锚点,基线终点)）并重跑生产载体，使 AC-970 通过
-status: ready
+status: done
 labels:
   - gap
   - optimization
