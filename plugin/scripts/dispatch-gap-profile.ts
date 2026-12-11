@@ -1966,7 +1966,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   return 0;
 }
 
-if (isDirectEntry(import.meta.url, process.argv[1], "dispatch-gap-profile")) {
+if (isDirectEntry(import.meta, process.argv[1], "dispatch-gap-profile")) {
   main().then((code) => process.exit(code));
 }
 
