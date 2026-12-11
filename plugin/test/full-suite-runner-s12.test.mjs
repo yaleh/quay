@@ -194,14 +194,22 @@ test("AC1 — 资源闸 WAIT 同样留标记（第二条「未跑就返回」分
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0",
-        RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // WAIT（cpu 饥饿）
-        RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
-        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1",
-        // gap-resource-gate-host-psi-starves-idle-workspace：闸会把 HOST 段的 cpu WAIT 转成 GO
-        // （本 cgroup 空闲时）。本用例断言的是 HOST 段 WAIT 分支，故关掉 own-cgroup-idle 决策
-        // （文档化 kill-switch），否则空闲测试 cgroup 上永远 GO。
-        // gap-develop-baseline-fix-20261211t0851z.
-        RESOURCE_GATE_OWN_IDLE: "0",
+        // 2026-12-11（gap-meta-host-psi-high-capacity-available）：本用例原先注入
+        // RESOURCE_GATE_TEST_CPU_AVG10=84.77 + LOAD_OVERRIDE=1 来逼出 WAIT —— 那是 032e9611c 之前的
+        // 合同。现在高 host cpu PSI 在 mem/load 都在带内时是【观测量】（classification=
+        // host-psi-high-capacity-available ⇒ GO），所以旧 env 让 runner 真的跑起来、退出 0，断言恒红。
+        // 保留 CPU_AVG10 高值作为【负控制】的一半（高 PSI 本身不再拒绝），把 WAIT 改由【仍然存在的】
+        // 硬 load 闸驱动：load >= nproc × LOAD_OVER_FACTOR —— 与 s02 AC3-WAIT 完全同一套 recipe。
+        // ⛔ 不是删掉这条用例：它断言的是「资源闸 WAIT 这条未跑就返回分支也留 SUITE-NOT-RUN」。
+        // temp root 不是 linked worktree ⇒ runner 会给闸传 --main-repo-priority；把本 fixture 标成
+        // worktree caller，WAIT 才走硬 load 闸而不是 priority override。
+        // （旧的 RESOURCE_GATE_OWN_IDLE:"0" kill-switch 已退役：own_idle 不再参与 verdict 判定。）
+        RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // 高 host PSI = 观测量，不再单独导致 WAIT
+        RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", // 2048 门槛之上 ⇒ mem_wait=0
+        RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
+        RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "0",
+        RESOURCE_GATE_TEST_NPROC: "4",
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // WAIT（load >= 2*nproc = 8）
       },
     });
     const { code } = await waitExit(child);
