@@ -2,7 +2,7 @@
 id: gap-goal918-exit-conditions-combined-heading-unreadable
 title: "GOAL-918 充分性 insufficient 跨整轮未变：退出条件实质已写下但挂在合并标题「## 统一指标与退出条件」下、机械层逐字读不到
   ⇒ 提案（选项 b）拆成逐字 ## 退出条件 + ## 统一指标"
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
