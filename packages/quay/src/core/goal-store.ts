@@ -766,8 +766,11 @@ export function createGoalStore(
       // (statusLog, P3) and the draft→active activation gate (P6).
       const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
       // The criterion AS STORED, captured BEFORE this write's `criterion` param overwrites it — the
-      // basis for the write-side attribution gate's shrink-only comparison (see below).
+      // basis for the write-side attribution gate's shrink-only comparison (see below) AND for the
+      // pure-retreat test below (AC-967: was the criterion left byte-identical?).
       const priorCriterion = frontmatter.criterion;
+      // The `expect` AS STORED — same question, second field: a pure retreat changes NEITHER.
+      const priorExpect = frontmatter.expect;
       // ── goal-branch lifecycle pre-computation (SPEC-goal-branch §4.1/§4.2) ──────────────────────
       // All of it is read-only and happens before any mutation, so a refused write leaves nothing.
       // `root` is the git root of the goals dir (⛔ not `path.dirname` — hard rule 4 corollary 2);
@@ -832,7 +835,29 @@ export function createGoalStore(
       // ruling, precisely when criterion/expect were most likely just rewritten.
       // ⛔ The `prevStatus !== undefined` half is justified ONLY for those two CRITERION gates; it is
       // NOT a statement that the create path is gate-free (gap-goal-create-as-active-skips-zero-ac-gate).
-      const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active";
+      //
+      // ── AC-967: a PURE RETREAT is not an activation ────────────────────────────────────────────
+      // `achieved → active` is the goal-driver's carrier retreat (goal-driver.ts: an AC flipped to
+      // achieved while its `goal_ac` carrier task was NOT done). When the write changes NEITHER
+      // `criterion` NOR `expect` (both byte-identical to what is stored; criterion non-blank) there
+      // is no new criterion to judge — and the STORED criterion is exactly the one that produced the
+      // false `achieved`: typically a status-dependent `quay task check <carrier>`, which the
+      // capability arm below refuses BY CONSTRUCTION for as long as the carrier is not done. Gating
+      // the retreat on it therefore guarantees the AC can never be un-achieved — the fix and the gate
+      // select the same record forever (2026-12-11: AC-965/AC-966 stayed achieved with
+      // needs-human/todo carriers; `.quay/goal-round.jsonl` round 1 recorded `flips` to active with
+      // `ok:false`, reason `write exit 2: … criterion-status-dependent-gate`).
+      // ⛔ This does NOT weaken any gate (hard rule 5b — the PRINCIPLE is "no unchecked criterion may
+      // ENTER active", not "achieved→active is exempt"): every other transition into active
+      // (draft/needs-human/superseded/retired → active) still runs the full P6/P6b/P6c ladder, and so
+      // does an achieved→active that REWRITES criterion or expect — new text is admitted unchecked
+      // by nothing. Only the no-op re-entry of a criterion already in force is exempt.
+      const pureRetreat =
+        prevStatus === "achieved" &&
+        typeof frontmatter.criterion === "string" && frontmatter.criterion.trim() !== "" &&
+        frontmatter.criterion === priorCriterion &&
+        frontmatter.expect === priorExpect;
+      const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active" && !pureRetreat;
       // P6-goal's OWN predicate — deliberately wider than `activating` by exactly the create half
       // (`prevStatus === undefined`), because P6-goal asks a DIFFERENT quantity (see the gate body):
       // how many AC records name this GOAL. The create completeness contract does not answer that
