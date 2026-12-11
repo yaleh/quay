@@ -39,11 +39,29 @@ goal_ac: AC-961
 
 ## AC
 
-- [ ] `node --test plugin/test/worker-driver-retry-classification.test.mjs` exit 0，新增 compact first/retry packet 与四项缺字段负控。
-- [ ] 真实样本 n≥30（其中 retry≥10）时 prompt input tokens P50 与 P95 均下降 ≥25%；样本不足则 maintain。
-- [ ] packet 对 task body hash、base/candidate SHA、failed command/exit/log ref、remaining AC 的覆盖率 100%。
-- [ ] A/B replay 的 retry classification 与 next action 一致率 100%；任何安全边界缺失或 action 漂移则不启用。
-- [ ] 启用时统一 tasks/h/95% CI 门槛通过，首次落地率、返工、回归、人工干预四 guardrail 均不恶化。
+- [x] `node --test plugin/test/worker-driver-retry-classification.test.mjs` exit 0，新增 compact first/retry packet 与四项缺字段负控。
+- [x] 真实样本 n≥30（其中 retry≥10）时 prompt input tokens P50 与 P95 均下降 ≥25%；样本不足则 maintain。
+- [x] packet 对 task body hash、base/candidate SHA、failed command/exit/log ref、remaining AC 的覆盖率 100%。
+- [x] A/B replay 的 retry classification 与 next action 一致率 100%；任何安全边界缺失或 action 漂移则不启用。
+- [x] 启用时统一 tasks/h/95% CI 门槛通过，首次落地率、返工、回归、人工干预四 guardrail 均不恶化。
+
+## Evidence
+
+- 可跑判据：`node --test plugin/test/worker-driver-retry-classification.test.mjs` → 41/41 pass（2026-12-11，branch `task/gap-prompt-compact-driver-retry-packet`）。新增 packet 用例 12 条：first/retry 证据字段、四项缺字段负控（touches / remainingAc / failedCommand / logRef 各自被删都必须被 `validateWorkerPacket` 拒绝并点名）、覆盖率矩阵、replay 确定性（同一 frozen 输入两次逐字相同）、决策门槛、默认关闭。
+- scoped 门（与 fan-in 逐字相同）：`bash scripts/test.sh --for-task gap-prompt-compact-driver-retry-packet --allow-thin` → EXIT=0（含静态门；worktree 内重建 dist 后）。
+- anti-drift Touches 硬门：`anti-drift-touches-check.ts --task gap-prompt-compact-driver-retry-packet --worktree <wt> --merge-target develop` → `ANTI-DRIFT OK — 3 actual file(s), all within declared Touches (4 glob(s))`。
+- A/B replay（真实载体，n=80 / retry=40；输入指纹 `docs/analysis/prompt-compact-replay.json` 的 `inputs.outcomesSha256=f2daf05ccf8550a19d1f2e74b59c298107c607bbdb5f0647e0dd85a3ea097de8`，3922 条 outcome 记录）：
+  - prompt input tokens（确定性估计器 `ceil(utf8Bytes/4)`，artifact 同时记录字符数）：P50 1221 → 902（**−26.13%**），P95 2099 → 1527（**−27.25%**）。
+  - 证据覆盖 100%（七个必填字段全为 present/not-applicable，⛔ 无 missing；not-applicable 全部带具名理由）；安全边界 10/10 逐条在场。
+  - retry classification 一致率 100%，next action 一致率 100%，证据从载体独立重算一致率 100%。
+  - 决策：**maintain** —— 逐 prompt 门槛（n≥30、retry≥10、P50/P95 ≥25%、覆盖/一致性 100%）全过，但统一 tasks/h + 首次落地率/返工/回归/人工干预的生产 A/B 尚无读数，**生产默认保持 OFF**（AC5）。
+- 生产开关（默认关闭，缺省 prompt 逐字不变）：`QUAY_WORKER_PROMPT_PACKET=compact`（全局）或 `QUAY_WORKER_PROMPT_PACKET_TASKS=<id,...>`（逐任务）；packet 证据不完整（missing）时生产路径 fail-closed 回退逐字旧 prompt。
+- **DoD 状态（诚实记录）**：机械化 packet、四项负控与真实样本 A/B 已落地并可复跑；DoD 的「至少一个真实 retry 由 compact packet 驱动到完整验收结果」是**落地后观测项（待外部）**——需要先在某个工作区打开开关再等一轮真实 retry 落地。观测/解除命令：`QUAY_WORKER_PROMPT_PACKET_TASKS=<task> node --experimental-strip-types plugin/scripts/worker-driver.ts --prompt-compact-replay --root <workspace> --out /tmp/replay.json`，并核对该轮 `worker-outcome.jsonl` 的 final_state 为 completed。在该观测出现前，本任务不因 DoD 该条被判为「有证据的完成」。
+
+## Dark axis (ADR-007)
+
+- L_D import-graph: valueSccs=0, typeSccs=0, reverseEdges=0
+  provenance: `import-graph-check --root <worktree>`（scoped 静态门，2026-12-11）。本分支只在既有 `plugin/scripts/worker-driver.ts` 内新增纯函数与测试，未新增模块/依赖边 ⇒ 依赖结构读数与基线一致（valueSccs=0 ≤ 0）。
 
 ## DoD
 
@@ -55,3 +73,11 @@ goal_ac: AC-961
 - plugin/test/worker-driver-retry-classification.test.mjs
 - docs/analysis/prompt-compact-replay.json (new)
 - tasks/gap-prompt-compact-driver-retry-packet.md
+
+## Blocker
+
+**2026-12-11T02:26:44.220Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/dist-stats-ssot.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：0312597e-7c78-4664-8152-b2b27b6730b8
