@@ -24,12 +24,17 @@
 //   re-derived into the arm: it is read verbatim, and a CONTROL re-computes the same window from git
 //   and demands byte-for-byte agreement (36 ids, 0.5 tasks/h). A mismatch is
 //   `evaluated:false` + `reason:"baseline-not-reproduced"` — the baseline is never silently swapped.
-// * candidate arm = [change anchor, read time). The anchor is MECHANICALLY derived, never hand-
-//   picked: the committer time of the first done-flip commit on the target branch whose own
-//   `tasks/<id>.md` frontmatter carries `goal_ac: AC-9[5-6][0-9]` (the goal's own AC family). The
-//   read time is the run's `now`; both window endpoints are recorded verbatim. `landedTasks >= 10`
-//   is ONLY a sample-size floor — a short window is reported as such, never extended until it "has
-//   enough" (that would let the window be chosen by its result).
+// * candidate arm = [max(change anchor, baseline window end), read time). The anchor is MECHANICALLY
+//   derived, never hand-picked: the committer time of the first done-flip commit on the target
+//   branch whose own `tasks/<id>.md` frontmatter carries `goal_ac: AC-9[5-6][0-9]` (the goal's own
+//   AC family). Clamping the start to the baseline's END makes the two half-open windows EXCLUSIVE
+//   (AC-970): a comparison is never drawn from a period the frozen baseline already covers. The
+//   clamp is a fixed rule, applied before any number is read. The read time is the run's `now`; both
+//   window endpoints, the raw anchor, and `changeAnchorPrecedesBaseline` are recorded verbatim — the
+//   clamp makes the arms disjoint, it does NOT make the window "post-change" evidence when the
+//   anchor precedes the baseline. `landedTasks >= 10` is ONLY a sample-size floor — a short window
+//   is reported as such, never extended until it "has enough" (that would let the window be chosen
+//   by its result).
 // * bootstrap = deterministic seeded bootstrap of the hourly rate DIFFERENCE (see
 //   `bootstrapRateDifference`): two arms, each replicate draws `n* ~ Poisson(n_observed)` landings
 //   uniformly with replacement from that arm's landed set, statistic = rate*_cand − rate*_base.
@@ -510,10 +515,55 @@ export function poissonSample(rng: () => number, lambda: number): number {
   return k - 1;
 }
 
+/** Are the two half-open windows disjoint? `true`/`false` is a READING of the two edges the
+ *  artifact carries (`candidate.windowStart >= baseline.windowEnd`); an unparseable edge answers
+ *  `null` ("could not compare"), never a boolean that would masquerade as an exclusivity claim
+ *  (硬规则 3b). */
+export function armsDisjoint(
+  baseline: { windowEnd: string },
+  candidate: { windowStart: string },
+): boolean | null {
+  const bEnd = Date.parse(baseline.windowEnd);
+  const cStart = Date.parse(candidate.windowStart);
+  if (!Number.isFinite(bEnd) || !Number.isFinite(cStart)) return null;
+  return cStart >= bEnd;
+}
+
+/** The bootstrap's exclusivity claim, DERIVED from the two window edges (⛔ not a memory of the
+ *  pre-clamp design — 硬规则 4: a sentence that is structurally always true is not a reading). */
+export function bootstrapAssumption(
+  baseline: { windowEnd: string },
+  candidate: { windowStart: string },
+): string {
+  const head = "each arm's landing count is Poisson(n_observed); rate = count / that arm's window hours; ";
+  const disjoint = armsDisjoint(baseline, candidate);
+  if (disjoint === null) {
+    return (
+      head +
+      `the window edges could not be compared (baseline.windowEnd=${JSON.stringify(baseline.windowEnd)}, ` +
+      `candidate.windowStart=${JSON.stringify(candidate.windowStart)}), so no exclusivity claim is made`
+    );
+  }
+  return (
+    head +
+    (disjoint
+      ? `the two windows are disjoint (candidate starts ${candidate.windowStart} at/after baseline end ` +
+        `${baseline.windowEnd}), so the interval is exclusive-arm evidence`
+      : `the candidate window starts ${candidate.windowStart} before the baseline window ends ` +
+        `${baseline.windowEnd}, so the interval is a comparison against a fixed historical baseline ` +
+        `rather than exclusive-arm evidence`)
+  );
+}
+
 /** A refused bootstrap: the interval is only meaningful when BOTH arms are evaluated (a candidate
  *  below the sample floor and a baseline that failed its control are unreadable comparisons, not
- *  weak ones). Everything that would carry a number is `null`, never 0. */
-export function bootstrapRefusal(detail: string, opts: { iterations: number; seed: number }): BootstrapResult {
+ *  weak ones). Everything that would carry a number is `null`, never 0. `assumption` is the
+ *  boundary-derived reading when the caller has one; the default names the missing comparison. */
+export function bootstrapRefusal(
+  detail: string,
+  opts: { iterations: number; seed: number },
+  assumption?: string,
+): BootstrapResult {
   return {
     evaluated: false,
     reason: REASON.bootstrapNotEvaluable,
@@ -521,9 +571,9 @@ export function bootstrapRefusal(detail: string, opts: { iterations: number; see
     method: "seeded-poisson-count-bootstrap-difference-of-rates",
     resample: "uniform-with-replacement-from-each-arms-landed-set",
     assumption:
+      assumption ??
       "each arm's landing count is Poisson(n_observed); rate = count / that arm's window hours; " +
-      "the two windows are NOT disjoint (the candidate window contains the frozen baseline window), " +
-      "so the interval is a comparison against a fixed historical baseline, not exclusive-arm evidence",
+        "the interval is not computed, so no exclusivity claim is made",
     iterations: opts.iterations,
     seed: opts.seed,
     ciLow: null,
@@ -547,10 +597,7 @@ export function bootstrapRateDifference(
 ): BootstrapResult {
   const method = "seeded-poisson-count-bootstrap-difference-of-rates";
   const resample = "uniform-with-replacement-from-each-arms-landed-set";
-  const assumption =
-    "each arm's landing count is Poisson(n_observed); rate = count / that arm's window hours; " +
-    "the two windows are NOT disjoint (the candidate window contains the frozen baseline window), " +
-    "so the interval is a comparison against a fixed historical baseline, not exclusive-arm evidence";
+  const assumption = bootstrapAssumption(baseline, candidate);
   const baseRate = baseline.acceptedLandedTasksPerHour;
   const candRate = candidate.acceptedLandedTasksPerHour;
   const pointEstimate = baseRate !== null && candRate !== null ? candRate - baseRate : null;
@@ -809,7 +856,14 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
 
   // ONE full-history git extract serves the anchor scan AND the candidate window; the profile's
   // readGitExtract is the only done-flip parser (nothing re-derived here).
-  const fullHistory = readGitExtract(root, 0, nowMs);
+  // The scan end is the LATER of the read time and the frozen baseline's end: the baseline CONTROL
+  // is a check of the artifact's fixed past window (it must reproduce 36 / 72h even under a
+  // time-traveled `--now`, otherwise a negative-control run reports `baseline-not-reproduced` and
+  // masks the candidate face it is meant to exercise). The candidate arm is unaffected — its own
+  // window still ENDS at `nowMs` (`readArmWindow` filters on that edge), so no post-read-time
+  // commit enters a rate.
+  const historyScanEndMs = Math.max(nowMs, Date.parse(BASELINE_WINDOW.endIso));
+  const fullHistory = readGitExtract(root, 0, historyScanEndMs);
   if (!fullHistory.evaluated) noteReason("git-extract", REASON.gitExtractNotEvaluated);
 
   const baseline = readBaselineArm(artifactPath, fullHistory);
@@ -821,6 +875,10 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   let candidate: CarrierDoc["candidate"];
   let candidateReason: ReasonToken | null = null;
   let candidateDetail: string | null = null;
+  // Clamp readings — `null` means "not evaluated" (no anchor), ⛔ not `false`.
+  let effectiveStartIso: string | null = null;
+  let clampedByBaseline: boolean | null = null;
+  let changeAnchorPrecedesBaseline: boolean | null = null;
   if (!changeAnchor.evaluated || changeAnchor.iso === null) {
     // No anchor ⇒ no window. Report the arm as unreadable rather than inventing a start.
     candidate = {
@@ -831,7 +889,20 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     };
   } else {
     const anchorMs = Date.parse(changeAnchor.iso);
-    const arm = readArmWindow(fullHistory.landed, anchorMs, nowMs);
+    // The candidate arm starts AFTER the frozen baseline ends: the window is fixed by a rule that
+    // never looks at the result, so it cannot be widened to make the comparison look good. The
+    // clamp target is the baseline END the carrier itself publishes (artifact verbatim when
+    // readable, the frozen constant otherwise) — never earlier than the frozen constant, so the two
+    // edges AC-970 reads stay self-consistent.
+    const baselineEndMs = Math.max(
+      Date.parse(baseline.windowEnd),
+      Date.parse(BASELINE_WINDOW.endIso),
+    );
+    const effectiveStartMs = Math.max(anchorMs, baselineEndMs);
+    effectiveStartIso = isoOf(effectiveStartMs);
+    clampedByBaseline = anchorMs < baselineEndMs;
+    changeAnchorPrecedesBaseline = anchorMs < Date.parse(BASELINE_WINDOW.startIso);
+    const arm = readArmWindow(fullHistory.landed, effectiveStartMs, nowMs);
     if (arm.windowHours <= 0) candidateReason = REASON.candidateWindowEmpty;
     else if (arm.landedTasks === 0) candidateReason = REASON.candidateSampleEmpty;
     else if (arm.landedTasks < MIN_CANDIDATE_LANDED) candidateReason = REASON.candidateSampleTooSmall;
@@ -843,7 +914,9 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
       candidateDetail = `candidate window ${arm.windowStart} → ${arm.windowEnd} held 0 accepted landed tasks ` +
         `(rate is null, NOT 0 — an empty sample is unreadable, not a 0/h measurement)`;
     } else if (candidateReason === REASON.candidateWindowEmpty) {
-      candidateDetail = `window hours ${arm.windowHours} <= 0`;
+      candidateDetail =
+        `window hours ${arm.windowHours} <= 0 (candidate start ${arm.windowStart} is not before the ` +
+        `read time ${arm.windowEnd}); the start is never rolled back to the change anchor`;
     }
     candidate = { ...arm, evaluated: candidateReason === null, reason: candidateReason, detail: candidateDetail };
     if (candidateReason) noteReason("candidate", candidateReason);
@@ -871,6 +944,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           `prerequisites: baseline.evaluated=${baseline.evaluated} (${baseline.reason ?? "ok"}), ` +
             `candidate.evaluated=${candidate.evaluated} (${candidate.reason ?? "ok"})`,
           { iterations, seed },
+          bootstrapAssumption(baseline, candidate),
         );
   if (!bootstrap.evaluated && bootstrap.reason) noteReason("bootstrap", bootstrap.reason);
 
@@ -911,24 +985,38 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
       reusedFrom: "plugin/scripts/execution-throughput-profile.ts#readGitExtract (the ONE landed-set 口径)",
       targetBranch: fullHistory.targetBranch,
       head: fullHistory.head,
+      historyScanEnd: isoOf(historyScanEndMs),
       baselineArm: {
         kind: "frozen-artifact",
         artifact: BASELINE_ARTIFACT_REL,
         window: BASELINE_WINDOW,
-        control: "recompute the same window from git and demand agreement (integer exactly, rate within tolerance)",
+        control:
+          "recompute the same FROZEN window from git (history scanned through max(read time, baseline end)) " +
+          "and demand agreement (integer exactly, rate within tolerance)",
       },
       candidateArm: {
         kind: "rolling-window-since-change-anchor",
+        startRule: "max(changeAnchor, baselineWindowEnd)",
         anchorRule: changeAnchor.derivedBy,
         anchor: changeAnchor.iso,
+        effectiveStart: effectiveStartIso,
+        clampedByBaseline,
+        changeAnchorPrecedesBaseline,
         anchorTaskId: changeAnchor.taskId,
         anchorSha: changeAnchor.sha,
         end: isoOf(nowMs),
         sampleFloor: MIN_CANDIDATE_LANDED,
         floorSemantics: "sample-size floor only; the window is fixed BEFORE the reading and is never extended to reach the floor",
       },
-      windowOverlap:
-        "the candidate window [anchor, read time] CONTAINS the frozen baseline window (the anchor precedes it); the two arms are therefore not disjoint, and the interval is a comparison against a fixed historical baseline rather than exclusive-arm evidence",
+      // DERIVED from the two window edges the artifact publishes (硬规则 4: a hardcoded overlap
+      // sentence is not a reading — it would keep saying "overlap" after the clamp, and could not
+      // say "disjoint" even when it is).
+      windowOverlap: {
+        rule: "candidate.windowStart >= baseline.windowEnd (half-open windows; a shared edge instant is not an overlap)",
+        baselineEnd: baseline.windowEnd,
+        candidateStart: candidate.windowStart,
+        armsDisjoint: armsDisjoint(baseline, candidate),
+      },
       bootstrap: {
         method: bootstrap.method,
         resample: bootstrap.resample,

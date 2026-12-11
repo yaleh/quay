@@ -9,6 +9,11 @@
 //   (d) candidate n < 10          ⇒ evaluated:false, reason "candidate-sample-too-small", and the
 //                                   REAL landedTasks count is recorded (⛔ not 0, not an absent field)
 //   (e) carrier/artifact corrupt  ⇒ evaluated:false, reason "baseline-artifact-corrupt"
+//   (f) anchor BEFORE baseline end ⇒ the candidate start is CLAMPED to baseline.windowEnd; landings
+//                                   inside the baseline window are NOT counted in the candidate arm
+//                                   and later ones are (a real clamp control: unclamped it is 77)
+//   (g) read time < baseline end  ⇒ evaluated:false + "candidate-window-empty"; the rate is null and
+//                                   the landed count is a REAL 0 — never a 0/h "success" (硬规则 3b)
 //   (+) predicate controls: the goal_ac FRONTMATTER predicate and the `git cat-file --batch`
 //       reader are each asserted to match a known-true sample and reject a known-false one.
 //
@@ -42,6 +47,7 @@ import {
   MIN_CANDIDATE_LANDED,
   REASON,
 } from "../scripts/throughput-ab.ts";
+import { readGitExtract } from "../scripts/execution-throughput-profile.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const NOW_MS = Date.parse("2026-12-11T00:30:00Z");
@@ -187,13 +193,13 @@ test("(a) healthy fixture: evaluated:true, control reproduces 36/0.5, same seed 
   assert.equal(doc.baseline.control.reproduced, true);
   assert.equal(doc.baseline.control.recomputedAcceptedLandedTasks, 36);
   assert.equal(doc.baseline.control.recomputedTasksPerHour, 0.5);
-  // The candidate window is the mechanically derived anchor → read time. The arm is half-open
-  // [anchor, read time), so the anchor's OWN done-flip (at the start instant) is a landing in it.
+  // The candidate window STARTS at the frozen baseline's end (AC-970's exclusive-arm rule): the
+  // raw anchor precedes the baseline, so the clamp is what makes the two arms disjoint.
   assert.equal(doc.changeAnchor.taskId, "anchor-task");
   assert.equal(doc.changeAnchor.evaluated, true);
-  assert.equal(doc.candidate.windowStart, new Date(Date.parse(ANCHOR_ISO)).toISOString());
+  assert.equal(doc.candidate.windowStart, new Date(BASELINE_END_MS).toISOString());
   assert.equal(doc.candidate.windowEnd, new Date(NOW_MS).toISOString());
-  assert.equal(doc.candidate.landedTasks, 1 + 36 + 40);
+  assert.equal(doc.candidate.landedTasks, 40, "only the 40 post-baseline landings count");
   assert.ok(doc.candidate.acceptedLandedTasksPerHour > 0.5);
   assert.ok(Number.isFinite(doc.bootstrap.ciLow));
   assert.ok(doc.bootstrap.ciLow > 0, `ciLow must clear AC-968's hard gate, got ${doc.bootstrap.ciLow}`);
@@ -258,13 +264,13 @@ test("(c) baseline not reproduced ⇒ evaluated:false + baseline-not-reproduced 
 // ── (d) candidate sample below the floor ────────────────────────────────────────────────────────
 
 test("(d) candidate n<10 ⇒ evaluated:false + candidate-sample-too-small with the REAL count", (t) => {
-  const repo = buildHealthyFixture(t, { baselineCount: 6, extras: 2 }); // candidate = 1 anchor + 6 + 2
+  const repo = buildHealthyFixture(t, { baselineCount: 6, extras: 2 }); // candidate = 2 (post-baseline)
   const artifact = writeArtifact(t, { acceptedTasks: 6, tasksPerHour: 6 / 72 });
   const doc = buildCarrier(buildOpts(repo, artifact));
   assert.equal(doc.evaluated, false);
   assert.equal(doc.reason, REASON.candidateSampleTooSmall);
   assert.equal(doc.candidate.evaluated, false);
-  assert.equal(doc.candidate.landedTasks, 9, "the REAL count must be recorded — never rounded to 0 or 10");
+  assert.equal(doc.candidate.landedTasks, 2, "the REAL count must be recorded — never rounded to 0 or 10");
   assert.notEqual(doc.candidate.landedTasks, 0);
   assert.equal(doc.bootstrap.evaluated, false);
   assert.ok(doc.reasons.some((r) => r.reason === REASON.candidateSampleTooSmall));
@@ -284,6 +290,74 @@ test("(e) corrupt baseline artifact ⇒ evaluated:false + baseline-artifact-corr
   assert.equal(doc.reason, REASON.artifactCorrupt);
   assert.equal(doc.baseline.acceptedLandedTasksPerHour, null);
   assert.equal(doc.baseline.artifactSha256 === null, false, "a corrupt-but-readable artifact is still fingerprinted");
+});
+
+// ── (f) the exclusive-arm clamp (AC-970) ──────────────────────────────────────────────────────
+
+test("(f) anchor precedes baseline end ⇒ candidate start clamped to baseline end, in-window landings excluded", (t) => {
+  const repo = buildHealthyFixture(t); // anchor 2026-12-07T02:06Z < baseline end 2026-12-10T23:00Z
+  const artifact = writeArtifact(t);
+  const doc = buildCarrier(buildOpts(repo, artifact));
+
+  // The clamp: candidate start === baseline end, and the carrier says WHY in machine-readable keys.
+  assert.equal(Date.parse(doc.changeAnchor.iso), Date.parse(ANCHOR_ISO));
+  assert.equal(doc.candidate.windowStart, doc.baseline.windowEnd);
+  assert.equal(doc.method.candidateArm.startRule, "max(changeAnchor, baselineWindowEnd)");
+  assert.equal(doc.method.candidateArm.anchor, doc.changeAnchor.iso);
+  assert.equal(doc.method.candidateArm.effectiveStart, doc.baseline.windowEnd);
+  assert.equal(doc.method.candidateArm.clampedByBaseline, true, "the anchor precedes the baseline end");
+  assert.equal(
+    doc.method.candidateArm.changeAnchorPrecedesBaseline,
+    true,
+    "the clamp does NOT make this post-change evidence — the anchor still precedes the baseline start",
+  );
+
+  // 37 landings live inside the baseline window (the anchor + 36 baseline flips); exactly the 40
+  // post-baseline extras are in the candidate arm.
+  assert.deepEqual(
+    doc.candidate.taskIds,
+    Array.from({ length: 40 }, (_, i) => `fixture-extra-${i}`).sort(),
+    "no baseline-window task id may appear in the candidate arm",
+  );
+  assert.equal(doc.candidate.landedTasks, 40);
+
+  // FALSIFIABILITY (硬规则 4 推论四): the same landed set read from the RAW anchor counts 77. The
+  // clamp is what removes 37, so the assertion above is a real reading of the clamp, not a tautology.
+  const extract = readGitExtract(repo, 0, NOW_MS);
+  assert.equal(extract.evaluated, true);
+  const unclamped = readArmWindow(extract.landed, Date.parse(ANCHOR_ISO), NOW_MS);
+  assert.equal(unclamped.landedTasks, 77);
+  assert.equal(unclamped.landedTasks - doc.candidate.landedTasks, 1 + 36);
+
+  // The overlap claim is DERIVED from the two edges, never hardcoded prose (硬规则 4).
+  assert.equal(doc.method.windowOverlap.armsDisjoint, true);
+  assert.equal(doc.method.windowOverlap.baselineEnd, doc.baseline.windowEnd);
+  assert.equal(doc.method.windowOverlap.candidateStart, doc.candidate.windowStart);
+  assert.match(doc.bootstrap.assumption, /disjoint/);
+  assert.ok(
+    !doc.bootstrap.assumption.includes("NOT disjoint"),
+    "the derived assumption must not still assert the pre-clamp overlap",
+  );
+});
+
+test("(g) read time before baseline end ⇒ evaluated:false + candidate-window-empty (real 0, null rate)", (t) => {
+  const repo = buildHealthyFixture(t);
+  const artifact = writeArtifact(t);
+  const doc = buildCarrier(buildOpts(repo, artifact, { nowMs: Date.parse("2026-12-10T00:00:00Z") }));
+
+  assert.equal(doc.evaluated, false);
+  assert.equal(doc.reason, REASON.candidateWindowEmpty);
+  assert.equal(doc.candidate.evaluated, false);
+  assert.equal(doc.candidate.reason, REASON.candidateWindowEmpty);
+  assert.equal(doc.candidate.landedTasks, 0, "a real count of 0 — not a missing field");
+  assert.equal(
+    doc.candidate.acceptedLandedTasksPerHour,
+    null,
+    "an empty window is unreadable, never a 0/h measurement (硬规则 3b)",
+  );
+  assert.equal(doc.bootstrap.evaluated, false);
+  assert.equal(doc.bootstrap.ciLow, null);
+  assert.ok(doc.reasons.some((r) => r.reason === REASON.candidateWindowEmpty));
 });
 
 // ── an empty window is unreadable, NOT a 0/h measurement ──────────────────────────────────────
