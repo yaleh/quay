@@ -42,11 +42,12 @@ depends_on: []
 4. 声明新脚本进 `plugin/capability-catalog-declarations.json`（catalog 的 unclassified 计数必须回到 0）。
 5. 在任务 Evidence 记录一次真实窗口读数：跑三处 fixture 后，对同一时间窗运行分类器，`expectedControl == N`、`incident == 0`，并把 N 写进文档（每次套件预期 OOM 次数）。
 
-## Implementation notes（实现相对 Plan 的三处偏离，均记录理由）
+## Implementation notes（实现相对 Plan 的偏离，均记录理由）
 
 1. **`--summary` 多一个键 `outOfWindow`**（Plan 只列了三个键）。理由：内核日志是**全宿主共享**的（本窗口内实测同一 38 分钟里有 6 条别的项目/容器的 OOM），窗口必须能按 cgroup 子树绑定；被窗口排除的事件**计数**而不静默丢弃（硬规则 3b 的「不丢证据」半边）。新增 `--cgroup-prefix <substr>` 就是那个窗口。
 2. **runner 自己的 suite scope 也要命名**（Plan 只点名三处 fixture 的 spawn argv，但 oom-policy AC2 的 300M OOM 发生在 runner 子进程**内部**创建的 scope 里，测试侧没有 argv 可改）。做法：`plugin/scripts/host-resource-adapter.ts` 新增测试 seam `QUAY_TEST_SYSTEMD_RUN_UNIT`（与既有 `QUAY_TEST_SYSTEMD_RUN_LIMITS` 同族），在**唯一**的 argv builder `launchArgv` 里读取；未设时行为逐字节不变（有单测钉住「只有 unit token 变了」）。⛔ 没有给 adapter 接口加 unit 参数（接口刻意不命名 unit）。
 3. **日志读不到时 exit 3**（Plan 只规定 incident>0 ⇒ exit 1）。`--since` 直连 journal 且本用户看不到内核消息时输出 `{evaluated:false, reason:"journal-invisible-to-user: …"}` 并 exit 3 —— 「读不到」必须有独立取值，⛔ 不能报成「0 次 OOM」（硬规则 3b）。
+4. **登记文件路径更正**：Plan/初版 Touches 写的 `plugin/capability-catalog-declarations.json` 实际位于 `plugin/scripts/capability-catalog-declarations.json` —— `select-static-checks-for-touches.ts` 按**真实**路径做集合比对；且 Touches 条目必须是**裸路径**（`normalizeTouchEntry` 只剥尾部 ASCII `(...)` 标注，行内 em-dash 说明会让整行不再是路径）。
 
 ## Acceptance Criteria
 
@@ -97,9 +98,14 @@ Evidence 目录（`.quay/` 之外，绝对路径）：`/home/yale/work/quay-evid
 - plugin/test/full-suite-runner-cgroup.test.mjs
 - plugin/test/full-suite-runner-oom-policy.test.mjs
 - plugin/test/driver-anchor-memory-envelope.test.mjs
-- plugin/capability-catalog-declarations.json
-- plugin/scripts/host-resource-adapter.ts — 新增 `QUAY_TEST_SYSTEMD_RUN_UNIT` seam（oom-policy AC2 的 runner 轮要给它自己的 suite scope 命名；读点在**唯一**的 argv builder `launchArgv` 里，未设时行为逐字节不变，有单测钉住）
+- plugin/scripts/capability-catalog-declarations.json
+- plugin/scripts/host-resource-adapter.ts
 - tasks/gap-oom-fixture-unit-naming-and-classifier.md
+
+两条需要说明的 Touches 条目（说明故意不写在列表行内：`normalizeTouchEntry` 只剥尾部 ASCII `(...)`，行内 em-dash 说明会让整行不再是路径 ⇒ 注册检查 fail-closed）：
+
+- `plugin/scripts/capability-catalog-declarations.json` 是新脚本的登记点（真实路径；初版 Plan 少写了 `scripts/` 一级）。
+- `plugin/scripts/host-resource-adapter.ts` 新增 `QUAY_TEST_SYSTEMD_RUN_UNIT` seam（oom-policy AC2 的 runner 轮要给它自己的 suite scope 命名；读点在**唯一**的 argv builder `launchArgv` 里，未设时行为逐字节不变，有单测钉住「只有 unit token 变了」）。
 
 ## ADR-007 dark axis
 
