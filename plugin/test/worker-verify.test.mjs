@@ -343,3 +343,46 @@ test("AC3 — 同一 develop tree 的第二次 A/B 命中 tree-cache（build_dis
   assert.equal(state.prebuiltSource, "tree-cache");
   assert.equal(state.build_dist_ms, null);
 });
+
+// ── gap-ac8-production-surface-billed-per-task — global production-surface readings in --verify-run ──
+// The goal-store AC8(生产面) test reads the LIVE goals/ tree; its red is a baseline property unless the
+// task's own delta touches that surface. `runVerify` now reads the task's committed delta and passes it
+// to `classifyVerifyFailures`, so such a red is NOT reported as must-fix. ⛔ delta unreadable ⇒ no split
+// (fail-closed: behavior identical to before this mechanism).
+const AC8_VERIFY_NAME = "能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝";
+const AC8_VERIFY_FILE = "packages/quay/test/goal-store.test.mjs";
+const AC8_VERIFY_LOG = specFail(AC8_VERIFY_FILE, AC8_VERIFY_NAME);
+
+test("gap-ac8 AC1 — a registered global reading is split out of must-fix when the task delta does NOT touch its surface", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, parseFailureSignatures(AC8_VERIFY_LOG), { evaluated: true, signatures: [] }, ["src/feature.js"]);
+  assert.equal(c.classification, "global-surface", `a clean baseline + unrelated delta must read global-surface, got ${JSON.stringify(c)}`);
+  assert.deepEqual(c.mustFix, [], "the global reading is not the task's to fix");
+  assert.deepEqual(c.globalSurface, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.baselineRed, []);
+});
+
+test("gap-ac8 AC1 (baseline also red) — the global reading is carried in globalSurface, not baselineRed, when the delta is unrelated", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const sigs = parseFailureSignatures(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, sigs, sigs, ["src/feature.js"]);
+  assert.deepEqual(c.mustFix, []);
+  assert.deepEqual(c.globalSurface, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.baselineRed, [], "a global reading is not merely 'baseline-red' — it has its own bucket");
+});
+
+test("gap-ac8 AC2 (negative control) — the same reading STAYS must-fix when the delta touches goals/ (the gate can still catch a real break)", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, parseFailureSignatures(AC8_VERIFY_LOG), { evaluated: true, signatures: [] }, ["goals/AC-999-fixture.md"]);
+  assert.equal(c.classification, "must-fix");
+  assert.deepEqual(c.mustFix, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.globalSurface, []);
+});
+
+test("gap-ac8 fail-closed — an unreadable delta (null) buys NO exemption: the reading stays must-fix", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, parseFailureSignatures(AC8_VERIFY_LOG), { evaluated: true, signatures: [] }, null);
+  assert.equal(c.classification, "must-fix");
+  assert.deepEqual(c.mustFix, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.globalSurface, []);
+});
