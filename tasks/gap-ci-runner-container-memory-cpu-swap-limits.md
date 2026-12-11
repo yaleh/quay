@@ -2,7 +2,7 @@
 id: gap-ci-runner-container-memory-cpu-swap-limits
 title: CI runner 容器 --memory=64g 却额外开 64 GiB swap，且 --cpus=32 不设 cpuset（默认 node
   v18 读成 128 核）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
