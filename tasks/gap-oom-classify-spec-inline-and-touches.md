@@ -2,7 +2,7 @@
 id: gap-oom-classify-spec-inline-and-touches
 title: oom-classify.ts 的 spec 是具名变量 ⇒ family-wide adoption 闸读不出 unknown
   模式；且该闸不在承载任务的 scoped gate 里
-status: ready
+status: todo
 labels:
   - gap
   - defect
@@ -65,3 +65,19 @@ worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touche
 ## ADR-007 dark axis
 
 该轴仍暗,理由:本次只把既有 spec 对象字面量内联进 baseParseArgs 调用（并带入该 leaf 脚本的单测与 catalog 声明），未新增或删除任何模块之间的依赖边，L_D/L_G 结构对本次改动无信息量。
+
+## Parked
+
+**PARKED**（2026-12-11T06:43Z — 本任务不能独立落地：`plugin/scripts/oom-classify.ts` 只存在于未落地的承载任务 `gap-oom-fixture-unit-naming-and-classifier` 的分支上；本任务 worktree 基于 develop，worker 复制该文件后实测 `plugin/test/capability-catalog.test.mjs` 红（1 unclassified），fan-in 全量 suite 会硬红。停损：退回 todo 并 park，承载任务保持 ready。）
+
+## Unpark
+
+- **unpark 检查（只读、可直接跑）**：`git cat-file -e develop:plugin/scripts/oom-classify.ts && echo unparked` —— 输出 `unparked`（承载任务的脚本已到 develop）表示本任务重新可执行，或已被承载任务的落地覆盖；届时删掉上面的 `**PARKED` 行，按 AC1/AC2/AC3 复核。
+
+## Blocker
+
+**2026-12-11T07:03:10.590Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=flip-done: expected status 'ready' or 'done', got "todo"
+- run_id：wk-prod-anchor
+- session_id：a87e9509-73c5-4934-926a-6507272a7d4b
