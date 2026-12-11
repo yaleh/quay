@@ -2163,7 +2163,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 }
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-if (isDirectEntry(import.meta.url, process.argv[1], "execution-throughput-profile")) {
+if (isDirectEntry(import.meta, process.argv[1], "execution-throughput-profile")) {
   main().then((code) => process.exit(code));
 }
 
