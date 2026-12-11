@@ -223,11 +223,11 @@ export function snippetOf(src: string, idx: number, maxLen = Infinity): string {
  *  `codeOnlyText(src).split("\n").length` differ from `src.split("\n").length`, so a caller
  *  reporting a hit's line number would report a SMALLER line (one per block-comment line) while the
  *  character offsets stayed exact — a reading that is length-preserving and line-renumbering at once
- *  (硬规则 4: a structurally impossible promise reads as a measurement). Measured:
- *  `plugin/scripts/oom-classify.ts` (15580 bytes, 330 newlines) yielded 15580 bytes and 317
- *  newlines, and its real `:283` call was reported as `:270`
- *  (gap-adoption-checker-named-spec-unevaluatable). The `//` and `#` branches always stopped AT the
- *  newline; the block branch was the odd one out.
+ *  (硬规则 4: a structurally impossible promise reads as a measurement). Measured on the revision
+ *  the filing cites — `plugin/scripts/oom-classify.ts`, 15580 bytes, 331 newlines: the old text kept
+ *  15580 bytes but only 318 newlines (13 blanked), and the file's real `:283` call was reported as
+ *  `:270` — exactly the 13-line shift. The `//` and `#` branches always stopped AT the newline; the
+ *  block branch was the odd one out. (gap-adoption-checker-named-spec-unevaluatable)
  *
  *  ⛔ String / template literals are SKIPPED, never masked: an import specifier
  *  (`from "./x.ts"`) or a quoted filename (`file: "x.sh"`) is a REAL call surface and must land in
