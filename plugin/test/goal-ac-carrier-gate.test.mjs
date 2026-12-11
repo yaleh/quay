@@ -13,6 +13,8 @@
 //   ⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（flips to=active）；
 //   ⑥ 历史负控：achieved + 零 link ⇒ 保持 achieved；
 //   ⑦ 对照：同一 fixture 只把载体 status 从 ready 改成 done，翻转才发生。
+//   ⑧ 清退能落地且 P6 仍被区分（gap-meta-accarriergate）：判据内嵌 `quay task check <非 done 载体>`
+//      ⇒ achieved→active 的载体清退写成功（ok:true）；同一判据的 draft→active 仍被 P6 拒（负控）。
 //
 // 跑真的 goal-store CLI（`runGoalRound`，沿用 goal-driver-s14 的形态），⛔ 不是纯 fixture 回声。
 //
@@ -29,7 +31,7 @@ import {
   runGoalRound,
   writeStandingGoalFile,
 } from "./helpers/goal-driver-harness.mjs";
-import { acCarrierGate } from "../scripts/goal-driver.ts";
+import { acCarrierGate, writeGoalStatus } from "../scripts/goal-driver.ts";
 
 /** tasks/<id>.md（`readTaskFacts` 读的那几个 frontmatter 字段）——沿用 goal-driver-s14 的 writeTask 形态。 */
 function writeTask(root, { id, status = "todo", goalAc = null }) {
@@ -216,6 +218,50 @@ test("⑦ 对照：同一 fixture 只把载体 status ready→done，翻转才�
     assert.equal(statusOf(tmp, "AC-002"), "achieved", "done ⇒ 同一 I2 自然翻 achieved");
     assert.equal(carrierOf(after, "AC-002").state, "backed");
     assert.ok(after.flips.some((f) => f.id === "AC-002" && f.to === "achieved" && f.ok), "after 才有 achieved 写");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ── ⑧ 清退能落地，且 P6 仍被区分（gap-meta-accarriergate） ─────────────────────────────────────
+
+test("⑧ 状态依赖判据（quay task check <非 done 载体>）：achieved→active 清退写成功；draft→active 仍被 P6 拒", async () => {
+  const tmp = mkRoot();
+  try {
+    // 判据内嵌 `quay task check <载体>`——这正是 capability 轴判定 status-dependent 的形态。
+    // 末尾 `; exit 0` 让这条判据在裸夹具里仍然可跑通（与生产里 `… && node … quay.ts task check …` 同形），
+    // 从而也覆盖「判据 pass 但载体未 done」这条读数路径。
+    const carrierId = "carrier-todo";
+    const criterion = `quay task check ${carrierId} --root ${tmp}; exit 0`;
+    seed(tmp, { acStatus: "achieved", criterion });
+    writeTask(tmp, { id: carrierId, status: "todo", goalAc: "AC-002" });
+
+    // 正臂：旧实现里这条写被 goal-store 以 exit 2 `criterion-status-dependent-gate` 硬拒 ⇒ 清退永不落地。
+    const v = await runRound(tmp);
+    assert.equal(statusOf(tmp, "AC-002"), "active", "achieved + 非 done 载体 ⇒ 清退必须真的落地");
+    const flip = v.flips.find((f) => f.id === "AC-002" && f.to === "active");
+    assert.ok(flip, "flips 记录一条 to=active");
+    assert.equal(flip.ok, true, `清退写必须成功（失败原因：${flip && flip.reason}）`);
+    assert.doesNotMatch(String(flip.reason), /criterion-status-dependent-gate/, "⛔ 不得再被 P6 的能力轴拒绝");
+    // ⚠️ 不在此断言 `acCarriers` 读数：`gateCriterion` 对状态依赖判据本身也 fail-closed（verdict
+    // not-evaluated），故该读数只在判据真 pass 时出现——本臂的被测对象是「清退写能否落地」，不是读数。
+
+    // 负控①：同一判据的 draft→active 全新激活仍被 P6 的能力轴拒（P6 被区分，⛔ 不是被删除）。
+    writeStandingGoalFile(tmp, { id: "AC-003", status: "draft", kind: "criterion", goal: "GOAL-001", criterion });
+    const fresh = await writeGoalStatus(repoRoot, "AC-003", "active", tmp, {
+      actor: "test", reason: "negative control: fresh activation with a status-dependent criterion",
+    });
+    assert.equal(fresh.ok, false, "draft→active 不得借道载体清退旁路");
+    assert.match(fresh.reason, /criterion-status-dependent-gate/, `负控必须由 P6 的能力轴拒绝（实测：${fresh.reason}）`);
+    assert.equal(statusOf(tmp, "AC-003"), "draft", "被拒的新激活不写状态");
+
+    // 负控②：即使显式请求 carrierDemotion，draft→active 也被 store 拒绝 —— 该开关不是通用激活旁路。
+    const misuse = await writeGoalStatus(repoRoot, "AC-003", "active", tmp, {
+      actor: "test", reason: "misuse control: carrier demotion on a fresh activation", carrierDemotion: true,
+    });
+    assert.equal(misuse.ok, false, "carrierDemotion 用在 draft→active 上必须被拒");
+    assert.match(misuse.reason, /--carrier-demotion is only valid/, `实测：${misuse.reason}`);
+    assert.equal(statusOf(tmp, "AC-003"), "draft", "被拒的误用同样不写状态");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
