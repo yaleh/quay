@@ -47,7 +47,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { isDirectEntry, flagValue, sleep } from "./gate-script-base.ts";
+import { isDirectEntry, flagValue, sleep, readFrontmatter } from "./gate-script-base.ts";
 // 回读面载体的原子写只有一份实现（kernel `writeJsonAtomic`）。anchor 退出记录（ANCHOR_EXIT_REL）与其他
 // `.quay/*.json` 回读面同款：⛔ 不在这里内联第二份 tmp+rename（finding `write-state-atomic-split`）。
 import { writeJsonAtomic } from "./write-json-atomic.ts";
@@ -114,6 +114,420 @@ export {
 export { residentLoopStop, DISK_STOP_POLL_MS_DEFAULT, type DiskStopReading, type ResidentLoopStop, type ResidentLoopStopOptions } from "./driver-shared.ts";
 // Layer 1a · filters（re-export，两 driver 经本文件消费同一谓词列表）。
 export { TASK_FILTERS, applyTaskFilters, makeFilterContext, allDepsDone, readTaskStatus };
+
+// ── Layer 0 · dispatch wake events（task gap-event-dispatch-wakeup-fallback）───────────────────────
+//
+// 病根：常驻 worker 环发现「槽空了 / 任务变 ready / 依赖完成 / Touches 阻塞释放」的**唯一**途径是无在飞
+// 时的 ~50s 轮询（`sleep(intervalMs)`）。dispatch-gap 仪器的 72h 读数（docs/analysis/dispatch-gap-72h.json）
+// 把 poll-wait 单独计量，任务据此要求 EVENT-DISPATCH：真实状态变化**立刻唤醒**同一选择环，而**有界轮询
+// 保留为丢事件 / 重启 fallback**（⛔ 不得移除、不得延长——那是「慢但正确」的兜底，不是旧实现的遗留）。
+//
+// 分工（⛔ 不写第二条派发路径：唤醒只让循环回到同一个 applyTaskFilters/selector/dispatch 权威路径）：
+//   · carrier  `<root>/.quay/dispatch-wake-events.jsonl` —— 追加式，一行一个完整事件，`seq` 单调。
+//   · cursor   `<root>/.quay/dispatch-wake-cursor.json` —— `{consumed:<已消费行数>, lastEventId, ts}`。
+//     重启 replay = 只重放 `line > consumed` 的事件；按 `eventId` 去重 ⇒ 重复事件幂等。
+//     ⚠️ 用**行号**而不是 writer 的 `seq` 作游标：多个进程可能同时追加、各自 r/m/w 取到的 max seq 会撞；
+//     行的物理顺序是追加顺序，跨 writer 仍是全序（seq 只是同一 writer 内的单调标记，进记录便于诊断）。
+//   · queue    `DispatchWakeQueue` —— burst 去抖（静默窗）+ 最大延迟上限、按 eventId 去重、回答「该醒了没」。
+//   · observer `DispatchWakeObserver` —— store 侧两类事件的**生产者**：`fs.watch(<root>/tasks/…)` 用
+//     inotify（⛔ 不是又一个 poll），状态迁移 ⇒ `task-status`；迁移到 done ⇒ 对其每个 dependent
+//     `dep-complete`。会话侧两类（`slot-release` / `touches-release`）由常驻环在 worker 终态自己发。
+//
+// 三态（硬规则 3b）：observer 只有 `watching` / `unavailable`（+ 未 start）。**watch 不可用 ≠ 没有事件
+// 发生**——必须如实记录，因为此时 fallback 是唯一唤醒路径。⛔ 不得让「没在看」与「看了没事件」同形。
+
+/** 事件 carrier（相对 workspace root）。 */
+export const DISPATCH_WAKE_EVENTS_REL = ".quay/dispatch-wake-events.jsonl";
+/** 消费游标（相对 workspace root）。 */
+export const DISPATCH_WAKE_CURSOR_REL = ".quay/dispatch-wake-cursor.json";
+
+/** 四类 wake 事件（任务 Proposal 的四类真实状态变化）。枚举而非布尔：新增一类 = 这里加一个词。 */
+export const DISPATCH_WAKE_CLASSES = ["task-status", "slot-release", "dep-complete", "touches-release"] as const;
+export type DispatchWakeClass = (typeof DISPATCH_WAKE_CLASSES)[number];
+
+/** 去抖静默窗（ms）：最后一个事件之后安静这么久才唤醒一次（burst 合并）。 */
+export const DISPATCH_WAKE_COALESCE_MS_DEFAULT = 250;
+/** 去抖最大延迟（ms）：持续 burst 下也必须醒一次，⛔ 不无限推迟。 */
+export const DISPATCH_WAKE_MAX_DELAY_MS_DEFAULT = 2000;
+
+export function dispatchWakeEventsFile(root: string): string {
+  return path.join(root, DISPATCH_WAKE_EVENTS_REL);
+}
+export function dispatchWakeCursorFile(root: string): string {
+  return path.join(root, DISPATCH_WAKE_CURSOR_REL);
+}
+
+export interface DispatchWakeInput {
+  class: DispatchWakeClass;
+  task?: string | null;
+  detail?: string;
+}
+
+export interface DispatchWakeEvent {
+  /** 去重键。同一 eventId 出现两次（重放/重复追加）⇒ 只计一次（幂等）。 */
+  eventId: string;
+  /** writer 侧单调序（同一 writer 内严格递增；仅诊断用，⛔ 不当跨进程游标）。 */
+  seq: number;
+  ts: string;
+  class: DispatchWakeClass;
+  task: string | null;
+  detail: string;
+  /** 在 carrier 中的**完整行**物理序号（1-based）——消费游标的唯一口径。 */
+  line: number;
+}
+
+interface DispatchWakeCarrier {
+  events: DispatchWakeEvent[];
+  /** carrier 里已完整写入的行数（torn 尾行不计——「还没写完」不是「已写的事件」）。 */
+  totalLines: number;
+  /** 末尾是否有未写完的片段（另一个 writer 正在追加）。真 ⇒ 追加前必须先补一个换行，否则新事件会
+   *  接在片段后面变成一条无法解析的行（丢事件且无痕）。 */
+  tornTail: boolean;
+}
+
+function isDispatchWakeClass(x: unknown): x is DispatchWakeClass {
+  return typeof x === "string" && (DISPATCH_WAKE_CLASSES as readonly string[]).includes(x);
+}
+
+/** 读 carrier 全文并按行解析。torn 尾行（没有结尾换行的那一行）按「还没写完」丢弃——与 round/outcome
+ *  载体的读法同款（gap-driver-test-fixture-json-read-before-write-complete-race）。malformed 完整行
+ *  占一个物理行号但不出现在 events 里（⛔ 不让后续行的游标位移）。 */
+function readDispatchWakeCarrier(root: string): DispatchWakeCarrier {
+  let text = "";
+  try {
+    text = fs.readFileSync(dispatchWakeEventsFile(root), "utf8");
+  } catch {
+    return { events: [], totalLines: 0, tornTail: false };
+  }
+  if (text.length === 0) return { events: [], totalLines: 0, tornTail: false };
+  const endsWithNewline = text.endsWith("\n");
+  const parts = text.split("\n");
+  if (endsWithNewline) parts.pop(); // 结尾换行右侧的空段
+  else parts.pop(); // torn 尾行
+  const events: DispatchWakeEvent[] = [];
+  const seen = new Set<string>();
+  parts.forEach((raw, idx) => {
+    let j: any;
+    try {
+      j = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!j || typeof j !== "object" || !isDispatchWakeClass(j.class)) return;
+    if (typeof j.eventId !== "string" || j.eventId.length === 0) return;
+    if (seen.has(j.eventId)) return; // 重复事件幂等
+    seen.add(j.eventId);
+    events.push({
+      eventId: j.eventId,
+      seq: typeof j.seq === "number" && Number.isFinite(j.seq) ? j.seq : 0,
+      ts: typeof j.ts === "string" ? j.ts : "",
+      class: j.class,
+      task: typeof j.task === "string" ? j.task : null,
+      detail: typeof j.detail === "string" ? j.detail : "",
+      line: idx + 1,
+    });
+  });
+  const tornTail = !endsWithNewline;
+  return { events, totalLines: parts.length + (endsWithNewline ? 0 : 1), tornTail };
+}
+
+/** 读 carrier 全部事件（按 carrier 顺序；重复 eventId 只保留第一次）。 */
+export function readDispatchWakeEvents(root: string): DispatchWakeEvent[] {
+  return readDispatchWakeCarrier(root).events;
+}
+
+/** 追加一批事件，返回实际写入的事件（含分配的 seq / eventId）。空批次 = 零写入。 */
+export function appendDispatchWakeEvents(
+  root: string,
+  inputs: readonly DispatchWakeInput[],
+  opts: { nowMs?: number; ts?: string } = {},
+): DispatchWakeEvent[] {
+  if (inputs.length === 0) return [];
+  const carrier = readDispatchWakeCarrier(root);
+  let seq = carrier.events.reduce((m, e) => Math.max(m, e.seq), 0);
+  const ts = opts.ts ?? new Date(opts.nowMs ?? Date.now()).toISOString();
+  const written: DispatchWakeEvent[] = [];
+  const lines: string[] = [];
+  for (const input of inputs) {
+    seq += 1;
+    const event = {
+      eventId: `${process.pid}-${seq}`,
+      seq,
+      ts,
+      class: input.class,
+      task: input.task ?? null,
+      detail: input.detail ?? "",
+    };
+    written.push({ ...event, line: carrier.totalLines + written.length + 1 });
+    lines.push(JSON.stringify(event));
+  }
+  const file = dispatchWakeEventsFile(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // 单次 appendFileSync（O_APPEND 单写）⇒ 读者最多看到 torn 尾行（上面的读法会丢弃它），⛔ 不会读到
+  // 半批交错的行。⚠️ carrier 末尾若有别的 writer 留下的未完成片段，必须先补一个换行把它结束掉，
+  // 否则新事件会接在片段尾部（整行不可解析 ⇒ 静默丢事件）。
+  fs.appendFileSync(file, (carrier.tornTail ? "\n" : "") + lines.join("\n") + "\n", "utf8");
+  return written;
+}
+
+export interface DispatchWakeCursor {
+  consumed: number;
+  lastEventId: string | null;
+  ts: string | null;
+}
+
+/** 读消费游标；缺文件/读不懂 ⇒ `consumed:0`（= 从头 replay，保守：宁可多醒一次也不漏事件）。 */
+export function readDispatchWakeCursor(root: string): DispatchWakeCursor {
+  try {
+    const j = JSON.parse(fs.readFileSync(dispatchWakeCursorFile(root), "utf8"));
+    const consumed = Number(j?.consumed);
+    return {
+      consumed: Number.isFinite(consumed) && consumed >= 0 ? Math.floor(consumed) : 0,
+      lastEventId: typeof j?.lastEventId === "string" ? j.lastEventId : null,
+      ts: typeof j?.ts === "string" ? j.ts : null,
+    };
+  } catch {
+    return { consumed: 0, lastEventId: null, ts: null };
+  }
+}
+
+export function writeDispatchWakeCursor(root: string, cursor: { consumed: number; lastEventId?: string | null; nowMs?: number }): void {
+  const payload: DispatchWakeCursor = {
+    consumed: Math.max(0, Math.floor(cursor.consumed)),
+    lastEventId: cursor.lastEventId ?? null,
+    ts: new Date(cursor.nowMs ?? Date.now()).toISOString(),
+  };
+  try {
+    fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+    writeJsonAtomic(dispatchWakeCursorFile(root), payload);
+  } catch {
+    /* 游标写失败 ⇒ 下次从头 replay（多醒一次，不漏）——⛔ 不让日志写失败炸循环 */
+  }
+}
+
+/** 重启 replay：只返回游标之后的事件（行号口径），按 carrier 顺序。 */
+export function replayDispatchWakeEvents(root: string, cursor: DispatchWakeCursor = readDispatchWakeCursor(root)): DispatchWakeEvent[] {
+  return readDispatchWakeEvents(root).filter((e) => e.line > cursor.consumed);
+}
+
+export interface DispatchWakeQueueOptions {
+  /** 静默窗（ms）。 */
+  coalesceMs?: number;
+  /** 最大延迟（ms）：持续 burst 也必须醒。 */
+  maxDelayMs?: number;
+}
+
+export interface DispatchWakeIngestResult {
+  accepted: DispatchWakeEvent[];
+  duplicates: DispatchWakeEvent[];
+}
+
+export interface DispatchWakeDrain {
+  events: DispatchWakeEvent[];
+  classes: Record<DispatchWakeClass, number>;
+  tasks: string[];
+  duplicates: number;
+}
+
+/**
+ * 去抖队列：把 burst 合并成一次唤醒，同时按 eventId 幂等。
+ *   语义：`isDue` 为真 ⇔ 有待消费事件 ∧（距最后一次 ingest ≥ coalesceMs ∨ 距第一个 pending ≥ maxDelayMs）。
+ *   ⛔ 重复事件不延长静默窗（否则一个反复追加的相同事件能无限推迟唤醒）：duplicate 只计数、不更新
+ *   `lastIngestAt`。
+ */
+export class DispatchWakeQueue {
+  readonly coalesceMs: number;
+  readonly maxDelayMs: number;
+  #pending = new Map<string, DispatchWakeEvent>();
+  #acceptedTotal = 0;
+  #duplicateTotal = 0;
+  #firstPendingAt: number | null = null;
+  #lastIngestAt = 0;
+
+  constructor(opts: DispatchWakeQueueOptions = {}) {
+    this.coalesceMs = Math.max(0, Math.floor(opts.coalesceMs ?? DISPATCH_WAKE_COALESCE_MS_DEFAULT));
+    this.maxDelayMs = Math.max(this.coalesceMs, Math.floor(opts.maxDelayMs ?? DISPATCH_WAKE_MAX_DELAY_MS_DEFAULT));
+  }
+
+  ingest(events: readonly DispatchWakeEvent[], nowMs: number = Date.now()): DispatchWakeIngestResult {
+    const accepted: DispatchWakeEvent[] = [];
+    const duplicates: DispatchWakeEvent[] = [];
+    for (const e of events) {
+      if (this.#pending.has(e.eventId)) { duplicates.push(e); continue; }
+      this.#pending.set(e.eventId, e);
+      accepted.push(e);
+    }
+    this.#acceptedTotal += accepted.length;
+    this.#duplicateTotal += duplicates.length;
+    if (accepted.length > 0) {
+      if (this.#firstPendingAt === null) this.#firstPendingAt = nowMs;
+      this.#lastIngestAt = nowMs;
+    }
+    return { accepted, duplicates };
+  }
+
+  get size(): number {
+    return this.#pending.size;
+  }
+
+  get acceptedTotal(): number {
+    return this.#acceptedTotal;
+  }
+
+  get duplicateTotal(): number {
+    return this.#duplicateTotal;
+  }
+
+  /** 最早可以唤醒的时刻（ms epoch）；无 pending ⇒ null。 */
+  nextDueAt(nowMs: number = Date.now()): number | null {
+    if (this.#pending.size === 0 || this.#firstPendingAt === null) return null;
+    const quietAt = this.#lastIngestAt + this.coalesceMs;
+    const capAt = this.#firstPendingAt + this.maxDelayMs;
+    return Math.min(Math.max(quietAt, nowMs), capAt);
+  }
+
+  isDue(nowMs: number = Date.now()): boolean {
+    if (this.#pending.size === 0 || this.#firstPendingAt === null) return false;
+    return nowMs - this.#lastIngestAt >= this.coalesceMs || nowMs - this.#firstPendingAt >= this.maxDelayMs;
+  }
+
+  /** 取走全部 pending（⛔ 不消费 duplicate——它们从未进入 pending）。 */
+  drain(): DispatchWakeDrain {
+    const events = [...this.#pending.values()].sort((a, b) => a.line - b.line);
+    const classes = Object.fromEntries(DISPATCH_WAKE_CLASSES.map((c) => [c, 0])) as Record<DispatchWakeClass, number>;
+    const tasks: string[] = [];
+    for (const e of events) {
+      classes[e.class] += 1;
+      if (e.task && !tasks.includes(e.task)) tasks.push(e.task);
+    }
+    const drain: DispatchWakeDrain = { events, classes, tasks, duplicates: this.#duplicateTotal };
+    this.#pending.clear();
+    this.#firstPendingAt = null;
+    this.#lastIngestAt = 0;
+    return drain;
+  }
+}
+
+/** observer 的一趟读数（三态：watching / unavailable / 未 start 由调用方以 null 表示）。 */
+export interface DispatchWakeObserverReading {
+  state: "watching" | "unavailable";
+  reason: string | null;
+  watchedDir: string;
+}
+
+export interface DispatchWakeObserverOptions {
+  /** 生产者把新事件交给调用方（调用方负责 appendDispatchWakeEvents + queue.ingest + 唤醒）。 */
+  onEmit: (inputs: DispatchWakeInput[]) => void;
+  /** fs.watch 边沿的去抖（ms，缺省 30）：一次写盘常产生多个 inotify 记录，合并成一次扫描。 */
+  debounceMs?: number;
+}
+
+/**
+ * store 侧事件生产者：watch `<root>/tasks/`（inotify），把**真实状态迁移**翻译成事件。
+ *   - 任何 status 迁移 ⇒ `task-status`；
+ *   - 迁移到 `done` ⇒ 对每个 `depends_on` 含它的任务各发一条 `dep-complete`（只有真的有 dependent
+ *     才发——「没有依赖者」与「依赖者没醒」必须可分）。
+ * 启动时静默 seed（现存状态不产生事件：重启不是状态变化）。`refresh()` 是纯扫描+diff，测试可直接调。
+ */
+export class DispatchWakeObserver {
+  #root: string;
+  #onEmit: (inputs: DispatchWakeInput[]) => void;
+  #debounceMs: number;
+  #watcher: fs.FSWatcher | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #reading: DispatchWakeObserverReading;
+  #status = new Map<string, string>();
+  #deps = new Map<string, string[]>();
+  #seeded = false;
+
+  constructor(root: string, opts: DispatchWakeObserverOptions) {
+    this.#root = root;
+    this.#onEmit = opts.onEmit;
+    this.#debounceMs = Math.max(0, Math.floor(opts.debounceMs ?? 30));
+    this.#reading = { state: "unavailable", reason: "not-started", watchedDir: path.join(root, "tasks") };
+  }
+
+  reading(): DispatchWakeObserverReading {
+    return this.#reading;
+  }
+
+  start(): DispatchWakeObserverReading {
+    const dir = path.join(this.#root, "tasks");
+    this.refresh(); // 静默 seed
+    this.#seeded = true;
+    try {
+      this.#watcher = fs.watch(dir, { persistent: false }, () => this.#schedule());
+      this.#watcher.on("error", (err) => {
+        this.#reading = { state: "unavailable", reason: `watch-error: ${(err as Error)?.message ?? String(err)}`, watchedDir: dir };
+      });
+      this.#reading = { state: "watching", reason: null, watchedDir: dir };
+    } catch (err) {
+      this.#reading = { state: "unavailable", reason: `watch-start-failed: ${(err as Error)?.message ?? String(err)}`, watchedDir: dir };
+    }
+    return this.#reading;
+  }
+
+  stop(): void {
+    if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+    if (this.#watcher) { try { this.#watcher.close(); } catch { /* already closed */ } this.#watcher = null; }
+  }
+
+  #schedule(): void {
+    if (this.#timer !== null) return; // 已有一次在排队 ⇒ 合并
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      const events = this.refresh();
+      if (events.length > 0) {
+        try { this.#onEmit(events); } catch { /* 生产者侧失败不炸 watcher */ }
+      }
+    }, this.#debounceMs);
+  }
+
+  /** 扫描 tasks/*.md 并与上次快照 diff，返回事件（不 emit）。不 seed 时把当前状态当基线（零事件）。 */
+  refresh(): DispatchWakeInput[] {
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(path.join(this.#root, "tasks")).filter((f) => f.endsWith(".md"));
+    } catch {
+      return []; // tasks/ 不存在/不可读 ⇒ 无事件（watch 的 state 已如实记录，⛔ 不伪造成「无迁移」）
+    }
+    const nextStatus = new Map<string, string>();
+    const nextDeps = new Map<string, string[]>();
+    for (const file of entries) {
+      const taskId = file.slice(0, -3);
+      const fm = readFrontmatter(path.join(this.#root, "tasks", file));
+      if (!fm) continue;
+      const status = typeof fm.status === "string" ? fm.status : null;
+      if (!status) continue;
+      nextStatus.set(taskId, status);
+      const rawDeps = fm.depends_on;
+      const deps = Array.isArray(rawDeps) ? rawDeps.map(String) : typeof rawDeps === "string" && rawDeps.length > 0 ? [rawDeps] : [];
+      nextDeps.set(taskId, deps);
+    }
+    const events: DispatchWakeInput[] = [];
+    if (!this.#seeded) {
+      this.#status = nextStatus;
+      this.#deps = nextDeps;
+      this.#seeded = true; // 首次扫描 = 基线（⛔ 重复调用不得永远静默）
+      return events;
+    }
+    for (const [taskId, status] of nextStatus) {
+      const before = this.#status.get(taskId);
+      if (before === status) continue;
+      events.push({ class: "task-status", task: taskId, detail: `${before ?? "absent"}->${status}` });
+      if (status === "done") {
+        for (const [other, deps] of nextDeps) {
+          if (other !== taskId && deps.includes(taskId)) {
+            events.push({ class: "dep-complete", task: other, detail: `depends_on ${taskId} is done` });
+          }
+        }
+      }
+    }
+    this.#status = nextStatus;
+    this.#deps = nextDeps;
+    return events;
+  }
+}
 
 // ── Layer 0 · registry 表（数据，由 promotion-driver-launch.sh 港进）───────────────────────────────
 // 每个 kind 的差异全部由这张【数据表】承载（⛔ 非两份代码分支，AC139-2）。新增一个 kind = 这里加一行 +
