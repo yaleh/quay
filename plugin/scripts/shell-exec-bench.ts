@@ -1147,7 +1147,7 @@ function parseArgs(argv: string[]): { mode: "run" | "select" | "check" | "help";
   }
   // A value flag whose token was present but empty (`--root ""`) must not read as "not supplied"
   // (硬规则 3b): the user DID pass the flag, it just carried no usable value.
-  for (const name of ["root", "out"]) {
+  for (const name of ["root", "out", "sites"]) {
     if (parsed.flags[name] !== undefined && str(name) === undefined) return { error: `--${name} needs a value` };
   }
   return out;
