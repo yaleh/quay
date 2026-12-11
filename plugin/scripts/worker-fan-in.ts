@@ -68,6 +68,7 @@ import {
 // gate-script-base 是叶子（只 import node 内建）——⛔ 不成环。normalizeRel 供本文件的 suite 日志
 // 失败行解析（自 worker-driver.ts 迁入，见该簇的注释）。
 import { normalizeRel } from "./gate-script-base.ts";
+import { splitAttributableFailures, type GlobalSurfaceTestDeclaration } from "./runner-red-parse.ts";
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
 import { buildMirrorState, writeMirrorState, shouldSkipMirrorWrite, readCurrentState } from "./mirror-full-suite-state.ts";
@@ -631,6 +632,12 @@ export interface BaselineEquivalenceReading {
   /** 基线树的预构建读数（AC3）。`null` = 这一轮**没走到**预构建（没起基线树 / 在预构建之前就返回），
    *  ⛔ 与「构建过」不同形（硬规则 3b）。 */
   prebuild?: BaselinePrebuildReading | null;
+  /** gap-ac8-production-surface-billed-per-task — 被归类为**全局生产面读数**（不是本任务可归因红）的失败签名。
+   *  `null` = 本任务 delta 读不出来 / 这一轮没走到 A/B（⛔ 与「评估过、零全局红」不同形：后者是 `[]`）。
+   *  它们**不参与** verdict（`signature` / `added` 只由 attributable 集合产生）。 */
+  globalSurface?: FailureSignature[] | null;
+  /** 与 `globalSurface` 同序的注册表声明（trace/诊断用，⛔ 不参与判定）。 */
+  globalSurfaceDeclarations?: GlobalSurfaceTestDeclaration[] | null;
 }
 
 /** runAsync 的结果收窄为「成/败 + 输出」，机械 fan-in 各步骤的共用判定（⛔ 不各写一遍 status!==0）。 */
@@ -4057,6 +4064,9 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   const runBaselineEquivalence = async (
     taskLogText: string,
     failed: FailedTestFilesReading,
+    /** gap-ac8-production-surface-billed-per-task — 本任务的实际 delta（`git diff --name-only <merge-base> HEAD`）。
+     *  `null` = 读不出 ⇒ ⛔ 不做任何 global 归类（全部仍按任务可归因，fail-closed）。 */
+    taskDeltaPaths: readonly string[] | null,
   ): Promise<BaselineEquivalenceReading> => {
     const t0 = Date.now();
     // `scripts/test.sh` 的 preflight 把 `QUAY_PREBUILT_DIST_SOURCE` 原样打印成 provenance（唯一消费者是
@@ -4098,6 +4108,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           state: "not-evaluated", task, evaluatedAt: new Date().toISOString(), reasonKind, reason,
         },
         prebuild: prebuildReading,
+        // `null` = 没评估成 ⇒ 没做归类（⛔ 不与「评估过、零全局红 = []」同形，硬规则 3b）。
+        globalSurface: null, globalSurfaceDeclarations: null,
       };
     };
     if (!failed.evaluated) {
@@ -4107,6 +4119,13 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     if (!taskParse.evaluated) {
       return notEvaluated("task-side-signatures-unevaluable", `task-side signatures unevaluable: ${taskParse.reason}`);
     }
+    // gap-ac8-production-surface-billed-per-task — 全局生产面读数（注册表在 runner-red-parse.ts，
+    // 唯一正本）在这里**先**从任务可归因红集里分离出去：本任务 delta 不触碰该读数的输入面（如 `goals/`）
+    // ⇒ 它是基线性质，不是本任务引入的。⛔ verdict 只由 attributable 集合产生 ⇒ `signature`（写进
+    // `.quay/baseline-red-rounds.jsonl` 的那份红集规范串）不再把该读数写成任务签名；`hard-red` 的
+    // `added`/`changed` 也不会点名它。AC2 的反面：delta 一旦触碰输入面（如新增一条会误拒的 goal
+    // criterion / 改判据实现），它仍留在 attributable 里 ⇒ 照常硬红。
+    const split = splitAttributableFailures(taskParse.signatures, taskDeltaPaths);
     const baseDir = opts.baselineWorktree
       ?? path.join(path.dirname(worktree), `.baseline-red-${task}-${runIdSafe}`);
     let baselineLog: string | null = null;
@@ -4251,8 +4270,16 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       if (!baseParse.evaluated) {
         return notEvaluated("baseline-side-signatures-unevaluable", `baseline-side signatures unevaluable: ${baseParse.reason}`);
       }
-      const verdict = compareFailureSignatures(taskParse.signatures, baseParse.signatures);
-      traceVerdict(verdict, { baselineFiles: baseParse.signatures.length, taskFiles: taskParse.signatures.length });
+      const verdict = compareFailureSignatures(split.attributable, baseParse.signatures);
+      traceVerdict(verdict, {
+        baselineFiles: baseParse.signatures.length,
+        taskFiles: split.attributable.length,
+        // gap-ac8-production-surface-billed-per-task — 归类的可核对读数（不是 prose）：多少条红点被
+        // 判为全局生产面、分别是哪条注册声明。`[]` = 评估过且零全局 ⇒ 与「delta 读不出 ⇒ 不归类」
+        // （`globalSurface: null`）不同形。
+        globalSurfaceRed: split.global.length,
+        globalSurfaceTests: split.globalDeclarations.map((d) => d.id),
+      });
       // develop 红签名集的**观测**（`gap-develop-red-set-writer`）：基线树此刻就检在 mergeTarget 上，
       // 所以它的 HEAD 就是「这次重跑实际跑的那个 develop」——⛔ 不拿 merge 之前的 developSha 近似
       // （develop 可能在本轮中途前进）。取不到 SHA ⇒ 观测是**未评估**（⛔ 不伪造一个 develop 值，
@@ -4280,7 +4307,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         reds: developRedObservation.points.length,
         evaluatedFiles: developRedObservation.evaluatedFiles.length,
       });
-      return { verdict, baselineWorktree: baseDir, log: baselineLog, developRedObservation, prebuild: prebuildReading };
+      return {
+        verdict, baselineWorktree: baseDir, log: baselineLog, developRedObservation, prebuild: prebuildReading,
+        globalSurface: split.global, globalSurfaceDeclarations: split.globalDeclarations,
+      };
     } catch (e) {
       return notEvaluated("baseline-ab-error", `baseline A/B error: ${(e as Error)?.message ?? String(e)}`);
     } finally {
@@ -4869,7 +4899,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               break;
             }
             // AC12 — 完整跑完的真红：**只在这一条路径上**走上既存 baseline-equivalence（⛔ 只喂真实签名）。
-            const be = await runBaselineEquivalence(recLog, recFailed);
+            const be = await runBaselineEquivalence(recLog, recFailed, deltaList);
             if (be !== null && be.verdict.kind === "exempt") {
               // AC12 — 「与 develop 基线等价」**本身不足以上床**：候选自己声明的 Touches 相关测试也必须
               // 干净。用**既存的** scoped 门命令再取一次真实读数（⛔ 不靠「本步之前已经跑过一次」这句
@@ -5015,7 +5045,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         // （落到下面的绿块，继续 typecheck/ff），不等价/读不懂 ⇒ 维持硬红。
         // ⛔ 「本轮无结论」形态已在上面 return（看门狗 SIGKILL 整组 / suite 从未起来）——它们**不进 A/B**
         //    （日志不是一轮完整 suite 的失败集合，拿它当「签名集合」去比对是本机制自己的 3b 违规）。
-        baselineEquivalence = await runBaselineEquivalence(suiteLogText, failedTestFiles);
+        baselineEquivalence = await runBaselineEquivalence(suiteLogText, failedTestFiles, deltaList);
         if (baselineEquivalence !== null && baselineEquivalence.verdict.kind === "exempt") {
           traceSuiteEvent("baseline-red-exempt", {
             exit: 0, wall_ms: 0, ok: true,

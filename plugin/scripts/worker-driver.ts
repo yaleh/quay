@@ -620,6 +620,9 @@ export {
   type BaselineRedRound,
   type CircuitBreakerVerdict,
 } from "./worker-fan-in.ts";
+// gap-ac8-production-surface-billed-per-task — the GLOBAL production-surface registry + splitter live in
+// runner-red-parse.ts (the red-parsing family's leaf; ⛔ one definition, consumed by fan-in / verify).
+import { splitAttributableFailures } from "./runner-red-parse.ts";
 
 // ── 常量 ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -8328,8 +8331,12 @@ export interface VerifyFailureClassification {
   mustFix: string[];
   /** baseline-red 文件（去重排序）：逐字也在 develop 基线红集合里。 */
   baselineRed: string[];
-  /** 聚合分类：任一 must-fix ⇒ must-fix；全 baseline-red ⇒ baseline-red；读不懂 ⇒ not-evaluated。 */
-  classification: "baseline-red" | "must-fix" | "not-evaluated";
+  /** gap-ac8-production-surface-billed-per-task — 全局生产面读数（注册表见 runner-red-parse.ts）：
+   *  本任务 delta 不触碰其输入面的失败文件。⛔ 不进 mustFix、不参与 verdict。 */
+  globalSurface: string[];
+  /** 聚合分类：任一 must-fix ⇒ must-fix；只有全局生产面读数 ⇒ global-surface；其余红全 baseline-red ⇒
+   *  baseline-red；读不懂 ⇒ not-evaluated。 */
+  classification: "baseline-red" | "global-surface" | "must-fix" | "not-evaluated";
   /** classification === "not-evaluated" 时的成因 token（非空）；其余为 null。 */
   reason: string | null;
 }
@@ -8341,48 +8348,61 @@ export function classifyVerifyFailures(
   failed: FailedTestFilesReading,
   taskSignatures: FailureSignatureParse,
   baselineSignatures: FailureSignatureParse | null,
+  /** gap-ac8-production-surface-billed-per-task — 本任务 delta（repo-relative 路径）。缺省/`null` =
+   *  delta 读不出来 ⇒ ⛔ 不做任何 global 归类（全部按任务可归因，fail-closed）。 */
+  deltaPaths: readonly string[] | null = null,
 ): VerifyFailureClassification {
   if (!failed.evaluated) {
     return {
       failed, baselineAvailable: false, taskSignatures, baselineSignatures,
-      mustFix: [], baselineRed: [], classification: "not-evaluated", reason: failed.reason,
+      mustFix: [], baselineRed: [], globalSurface: [], classification: "not-evaluated", reason: failed.reason,
     };
   }
   if (baselineSignatures === null) {
     return {
       failed, baselineAvailable: false, taskSignatures, baselineSignatures,
-      mustFix: [...failed.files].sort(), baselineRed: [],
+      mustFix: [...failed.files].sort(), baselineRed: [], globalSurface: [],
       classification: "not-evaluated", reason: "baseline-tree-unavailable",
     };
   }
   if (!taskSignatures.evaluated || !baselineSignatures.evaluated) {
     return {
       failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-      mustFix: [...failed.files].sort(), baselineRed: [], classification: "not-evaluated",
+      mustFix: [...failed.files].sort(), baselineRed: [], globalSurface: [], classification: "not-evaluated",
       reason: !taskSignatures.evaluated ? `task-signatures: ${taskSignatures.reason}` : `baseline-signatures: ${baselineSignatures.reason}`,
     };
   }
-  const verdict = compareFailureSignatures(taskSignatures.signatures, baselineSignatures.signatures);
+  // gap-ac8-production-surface-billed-per-task — 先把注册为全局生产面的失败点分离出去（本任务 delta
+  // 不触碰其输入面时）；⛔ 它们不进 mustFix、也不进 verdict 的 added/changed。delta 读不出（null）⇒
+  // 不分离，行为逐字等于改动前。
+  const split = splitAttributableFailures(taskSignatures.signatures, deltaPaths);
+  const globalSurface = [...new Set(split.global.map((s) => s.file))].sort();
+  const globalSet = new Set(globalSurface);
+  const verdict = compareFailureSignatures(split.attributable, baselineSignatures.signatures);
   if (verdict.kind === "not-evaluated") {
     return {
       failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-      mustFix: [...failed.files].sort(), baselineRed: [], classification: "not-evaluated", reason: verdict.reason,
+      mustFix: [...failed.files].sort(), baselineRed: [], globalSurface, classification: "not-evaluated", reason: verdict.reason,
     };
   }
   if (verdict.kind === "exempt") {
+    const baselineRed = failed.files.filter((f) => !globalSet.has(f)).sort();
+    // 只有全局生产面读数、且这些文件在基线上还逐字红 ⇒ baseline-red（仍然是既有红，分类不变）；
+    // 基线上这些文件其实绿（本任务树之外的环境红）⇒ 独立取值 global-surface，⛔ 不伪装成 must-fix。
+    const classification = baselineRed.length === 0 && globalSurface.length > 0 ? "global-surface" : "baseline-red";
     return {
       failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-      mustFix: [], baselineRed: [...failed.files].sort(), classification: "baseline-red", reason: null,
+      mustFix: [], baselineRed, globalSurface, classification, reason: null,
     };
   }
   const mustFixSet = new Set<string>();
   for (const a of verdict.added) mustFixSet.add(a.file);
   for (const c of verdict.changed) mustFixSet.add(c.file);
   const mustFix = [...mustFixSet].sort();
-  const baselineRed = failed.files.filter((f) => !mustFixSet.has(f)).sort();
+  const baselineRed = failed.files.filter((f) => !mustFixSet.has(f) && !globalSet.has(f)).sort();
   return {
     failed, baselineAvailable: true, taskSignatures, baselineSignatures,
-    mustFix, baselineRed, classification: "must-fix", reason: null,
+    mustFix, baselineRed, globalSurface, classification: "must-fix", reason: null,
   };
 }
 
@@ -8404,6 +8424,9 @@ export interface VerifyRunReading {
   classification: "green" | VerifyFailureClassification["classification"];
   mustFix: string[];
   baselineRed: string[];
+  /** gap-ac8-production-surface-billed-per-task — 全局生产面读数的失败文件（⛔ 不需要本任务修，⛔ 不计入
+   *  mustFix）。`[]` = 没有 / delta 读不出（此时不归类，全部按任务可归因）。 */
+  globalSurface: string[];
   baselineAvailable: boolean;
   failures: VerifyFailureRow[];
   reason: string | null;
@@ -8414,6 +8437,27 @@ export interface VerifyRunReading {
   build_dist_ms: number | null;
   /** 写下的 verify-state 文件（供 --verify-rerun 读）；未写 ⇒ null。 */
   stateFile: string | null;
+}
+
+/**
+ * gap-ac8-production-surface-billed-per-task — the task worktree's OWN committed delta (repo-relative
+ * paths), read the same way fan-in reads it: `git diff --name-only $(git merge-base develop HEAD) HEAD`.
+ * Uncommitted working-tree edits are deliberately NOT part of the delta (they are environment state, not
+ * the task's change). ANY read failure ⇒ `null` (the caller must then skip global reclassification —
+ * ⛔ "unknown delta" never buys an exemption, 硬规则 3b).
+ */
+export function readTaskDeltaPaths(worktree: string): string[] | null {
+  try {
+    const base = spawnSync("git", ["-C", worktree, "merge-base", "develop", "HEAD"], { encoding: "utf8" });
+    if (base.status !== 0) return null;
+    const sha = (base.stdout ?? "").trim();
+    if (sha === "") return null;
+    const d = spawnSync("git", ["-C", worktree, "-c", "core.quotepath=false", "diff", "--name-only", sha, "HEAD"], { encoding: "utf8" });
+    if (d.status !== 0) return null;
+    return (d.stdout ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+  } catch {
+    return null;
+  }
 }
 
 /** verify-run 状态文件的路径（worktree 内 gitignored .quay/，⛔ 不进分支）。 */
@@ -8536,7 +8580,7 @@ export async function runVerify(opts: {
     const r = resolveScopedGateCommand(task, worktree, worktree);
     return {
       task, worktree, argv: null, argvReason: r.kind === "fail" ? r.reason : r.reason, exitCode: null,
-      wallMs: 0, classification: "not-evaluated", mustFix: [], baselineRed: [], baselineAvailable: false,
+      wallMs: 0, classification: "not-evaluated", mustFix: [], baselineRed: [], globalSurface: [], baselineAvailable: false,
       failures: [], reason: r.kind === "fail" ? r.reason : r.reason,
       prebuiltSource: null, build_dist_ms: null, stateFile: null,
     };
@@ -8547,7 +8591,7 @@ export async function runVerify(opts: {
   if (run.status === 0) {
     return {
       task, worktree, argv, argvReason: null, exitCode: 0, wallMs, classification: "green",
-      mustFix: [], baselineRed: [], baselineAvailable: true, failures: [], reason: null,
+      mustFix: [], baselineRed: [], globalSurface: [], baselineAvailable: true, failures: [], reason: null,
       prebuiltSource: null, build_dist_ms: null, stateFile: null,
     };
   }
@@ -8558,7 +8602,11 @@ export async function runVerify(opts: {
     : (failed.evaluated
         ? await runVerifyBaseline(task, worktree, root, failed.files)
         : { signatures: null, reason: failed.reason, baselineRoot: null, prebuiltSource: null, buildDistMs: null });
-  const classification = classifyVerifyFailures(failed, taskSignatures, baseline.signatures);
+  // gap-ac8-production-surface-billed-per-task — the task's OWN delta (committed diff vs. the develop
+  // merge-base) decides whether a registered global reading is billable to this task. Unreadable ⇒ null ⇒
+  // no reclassification (fail-closed; behaviour identical to before this mechanism).
+  const deltaPaths = readTaskDeltaPaths(worktree);
+  const classification = classifyVerifyFailures(failed, taskSignatures, baseline.signatures, deltaPaths);
   // AC1：基线不可用的成因必须可读——构建失败要与「读不懂/没跑」可区分（⛔ 不与基线干净同形）。
   const reason = classification.reason === "baseline-tree-unavailable" && baseline.reason !== null
     ? `baseline-tree-unavailable: ${baseline.reason}`
@@ -8572,6 +8620,7 @@ export async function runVerify(opts: {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify({
       task, mustFix: classification.mustFix, baselineRed: classification.baselineRed,
+      globalSurface: classification.globalSurface,
       classification: classification.classification,
       // AC3：与 fan-in 侧共享同一对词表（prebuiltSource / build_dist_ms）——同一 develop tree 的
       // 第二次 A/B 命中的是 tree-cache，故 build_dist_ms 为 null（没测就是不适用，⛔ 不是 0）。
@@ -8583,7 +8632,8 @@ export async function runVerify(opts: {
   return {
     task, worktree, argv, argvReason: null, exitCode: run.status, wallMs,
     classification: classification.classification, mustFix: classification.mustFix,
-    baselineRed: classification.baselineRed, baselineAvailable: classification.baselineAvailable,
+    baselineRed: classification.baselineRed, globalSurface: classification.globalSurface,
+    baselineAvailable: classification.baselineAvailable,
     failures, reason, prebuiltSource: baseline.prebuiltSource, build_dist_ms: baseline.buildDistMs,
     stateFile,
   };

@@ -1,7 +1,7 @@
 ---
 id: gap-ac8-production-surface-billed-per-task
 title: goal-store AC8(生产面) 是全局生产读数，却按任务红计入红集：6 小时 4 轮与 delta 无关的红，且失败文件的归因还会指错兄弟文件
-status: ready
+status: done
 labels:
   - gap
   - defect
