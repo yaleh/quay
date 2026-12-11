@@ -9,7 +9,8 @@ labels:
   - priority:p1
 parent: null
 children: []
-extra: {}
+extra:
+  schema: execution
 goal_ac: AC-334
 ---
 ## Proposal
