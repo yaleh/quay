@@ -723,7 +723,7 @@ test("FLEET — partial sample: a steady span shorter than the declared window i
   const short = aggregateLevel(mkLevel(), [mkSample(0), mkSample(60_000)], ACCEPTED_OK);
   assert.equal(short.partial, true);
   assert.equal(short.evaluated, false);
-  assert.match(short.reason, /partial-sample: steady span 60s < declared 1200s/);
+  assert.match(short.reason, /partial-sample: steady coverage 120s < declared 1200s/);
   assert.equal(short.safety.verdict, "not-evaluated");
 
   // A single sample after warmup is partial even if the clock says the window elapsed.
@@ -746,6 +746,14 @@ test("FLEET — partial sample: a steady span shorter than the declared window i
   const full = aggregateLevel(mkLevel(), [mkSample(0), mkSample(20 * 60 * 1000)], ACCEPTED_OK);
   assert.equal(full.partial, false);
   assert.equal(full.evaluated, true);
+
+  // ⚠️ The span between the FIRST and LAST sample is one interval shorter than the held window. A
+  // 20-minute hold sampled every 5s must NOT be marked partial (the coverage adds the median gap).
+  const dense = Array.from({ length: 240 }, (_, i) => mkSample(i * 5000));
+  const denseAgg = aggregateLevel(mkLevel(), dense, ACCEPTED_OK);
+  assert.equal(denseAgg.steadySpanMs, 239 * 5000, "bare span is one interval short");
+  assert.equal(denseAgg.steadyCoverageMs, 240 * 5000, "coverage restores the final interval");
+  assert.equal(denseAgg.partial, false, "a correctly held 20-minute window is complete");
 });
 
 // ── AC1 arm 5: dimension-mix rejection ─────────────────────────────────────────────────────────

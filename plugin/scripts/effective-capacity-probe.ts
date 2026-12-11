@@ -1131,6 +1131,8 @@ export interface LevelReport {
   sampleCount: number;
   spanMs: number;
   steadySpanMs: number;
+  /** steadySpanMs + the median sampling gap (the window the samples actually cover). */
+  steadyCoverageMs: number;
   evaluated: boolean;
   partial: boolean;
   reason: string | null;
@@ -1182,13 +1184,22 @@ export function aggregateLevel(level: FleetLevelDecl, samples: FleetSample[], ac
   const steadyFrom = startMs + level.warmupMs;
   const steady = sorted.filter((s) => s.tsMs >= steadyFrom);
   const steadySpanMs = steady.length > 1 ? steady[steady.length - 1].tsMs - steady[0].tsMs : 0;
+  // ⚠️ The span between the FIRST and LAST sample is one sampling interval SHORTER than the window
+  // the runner actually held (the last sample represents the interval after it). Judging the window
+  // by the bare span would mark every correctly-held 20-minute level "partial" — a measurement
+  // artifact, not a truncated run. The coverage adds the median inter-sample gap back.
+  const gaps: number[] = [];
+  for (let i = 1; i < steady.length; i++) gaps.push(steady[i].tsMs - steady[i - 1].tsMs);
+  gaps.sort((a, b) => a - b);
+  const medianGapMs = gaps.length === 0 ? 0 : gaps[Math.floor(gaps.length / 2)];
+  const coverageMs = steadySpanMs + medianGapMs;
   const tooFew = steady.length < 2;
-  const shortSpan = steadySpanMs < level.steadyMs;
+  const shortSpan = coverageMs < level.steadyMs;
   const partial = tooFew || shortSpan;
   const reason = tooFew
     ? `partial-sample: ${steady.length} steady sample(s) after warmup`
     : shortSpan
-      ? `partial-sample: steady span ${Math.round(steadySpanMs / 1000)}s < declared ${Math.round(level.steadyMs / 1000)}s`
+      ? `partial-sample: steady coverage ${Math.round(coverageMs / 1000)}s < declared ${Math.round(level.steadyMs / 1000)}s`
       : null;
 
   const psiAvailable = steady.some((s) => s.psi.available);
@@ -1234,6 +1245,7 @@ export function aggregateLevel(level: FleetLevelDecl, samples: FleetSample[], ac
     sampleCount: steady.length,
     spanMs,
     steadySpanMs,
+    steadyCoverageMs: coverageMs,
     evaluated: !partial,
     partial,
     reason,
@@ -1523,7 +1535,7 @@ export function formatScanMarkdown(r: FleetScanReport): string {
   for (const lv of r.levels) {
     const d = lv.dims;
     lines.push(
-      `| ${lv.index} | ${lv.raisedLayer ?? "baseline"} | ${d.project}/${d.worker}/${d.subagent}/${d.tool}/${d.test} | ${Math.round(lv.steadySpanMs / 1000)}s | ${lv.sampleCount} | ${fmt(lv.resources.cpuUtilPctMean)} | ${fmt(lv.resources.rssMbMax, 0)} | ${psiCell(lv.resources.psi.cpu)} | ${psiCell(lv.resources.psi.memory)} | ${psiCell(lv.resources.psi.io)} | ${lv.resources.oomKillDelta ?? "—"} | ${lv.resources.oomKillCgroupDelta ?? "—"} | ${fmt(lv.resources.forkRatePerSecMean, 2)} | ${lv.provider.rateLimitedPct === null ? "—" : fmt(lv.provider.rateLimitedPct, 3) + "%"} | ${fmt(lv.accepted.perHour, 3)} | ${lv.safety.verdict} |`,
+      `| ${lv.index} | ${lv.raisedLayer ?? "baseline"} | ${d.project}/${d.worker}/${d.subagent}/${d.tool}/${d.test} | ${Math.round(lv.steadyCoverageMs / 1000)}s | ${lv.sampleCount} | ${fmt(lv.resources.cpuUtilPctMean)} | ${fmt(lv.resources.rssMbMax, 0)} | ${psiCell(lv.resources.psi.cpu)} | ${psiCell(lv.resources.psi.memory)} | ${psiCell(lv.resources.psi.io)} | ${lv.resources.oomKillDelta ?? "—"} | ${lv.resources.oomKillCgroupDelta ?? "—"} | ${fmt(lv.resources.forkRatePerSecMean, 2)} | ${lv.provider.rateLimitedPct === null ? "—" : fmt(lv.provider.rateLimitedPct, 3) + "%"} | ${fmt(lv.accepted.perHour, 3)} | ${lv.safety.verdict} |`,
     );
   }
   lines.push("");
