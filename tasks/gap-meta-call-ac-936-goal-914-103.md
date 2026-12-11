@@ -84,8 +84,13 @@ AC1 要的是「人选定 ①②③ 之一」。①②③ 的差别不是实现�
 **AC1 — 人作出选择，并已写进可被后续读到的正本**
 
 ```
-$ python/grep: tasks/gap-meta-call-ac-936-goal-914.md '## 人的裁定'  → 存在；该任务 status: done（develop 上可读）
-$ cat .quay/goal-requests.jsonl | head -1
+$ grep -n '^## 人的裁定' tasks/gap-meta-call-ac-936-goal-914.md
+⇒ 命中（裁定原文所在行）；同一文件 `## Acceptance Criteria` 段两条均 `- [x]`、`status: done`
+
+$ git show develop:tasks/gap-meta-call-ac-936-goal-914.md | grep -m1 '^status:'
+status: done
+
+$ head -1 .quay/goal-requests.jsonl
 {"state":"submitted","requestId":"GOAL-914|AC-936|8b260f7720be0ed9","goal":"GOAL-914","ac":"AC-936",
  "reason":"human ruling 2026-12-11: option ① — re-evaluate AC-936 against a genuine request, …",
  "at":"2026-12-11T15:22:08.863Z"}
@@ -97,17 +102,18 @@ $ cat .quay/goal-requests.jsonl | head -1
 **AC2 — 依该选择产生的后续工作已落地（不是「已回答」本身）**
 
 ```
-$ git merge-base --is-ancestor 381699305 develop && echo YES      # 裁定落地提交已在 develop  ⇒ YES
+$ git merge-base --is-ancestor 381699305 develop && echo YES      # 裁定落地提交已在 develop
+YES
 
 $ node -e '<AC-936 criterion 逐字>'            # cwd=/data/yale/work/quay（主检出 = 生产载体）
-{"rows":2,"consumed":1,"last":"GOAL-914|AC-936|8b260f7720be0ed9"}   exit=0
+{"rows":2,"consumed":1,"last":"GOAL-914|AC-936|8b260f7720be0ed9"}            exit=0
 
 $ .quay/goal-round.jsonl → round 5 的 facts[goal-ring].value.requests
 {"evaluated":true,"cause":null,"openBefore":1,"openAfter":0,"appended":1,
  "settled":[{"requestId":"GOAL-914|AC-936|8b260f7720be0ed9","state":"refused",
              "verdict":"fail","detail":"acceptance failed (exit 1) — {\"rows\":1,\"consumed\":0}"}]}
 
-$ goals/AC-936-*.md statusLog
+$ grep -A4 'statusLog:' goals/AC-936-*.md
 {at: 2026-12-11T15:40:02.575Z, from: active, to: achieved, actor: goal-driver, reason: "I2: criterion pass"}
 ```
 
