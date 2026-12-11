@@ -43,4 +43,8 @@ Cross-project Quay dogfooding round `cpd-736818-1796953824871-0lg3ed` read the r
 
 ## Touches
 - `plugin/scripts/goal-driver.ts`
+- `plugin/test/goal-sufficiency-followup.test.mjs`
 - `tasks/gap-cross-project-dogfood-quay-self-usage-c2-0lg3ed.md`
+
+## Dark Axis
+该轴仍暗,理由:本切片只改 goal-driver 内「card-facing 机械句由哪个谓词选定」一处及其回归测试；无新增模块、无新增/删除 import 边，包间依赖拓扑未变，L_D/L_G 无新读数可采。
