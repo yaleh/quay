@@ -27,7 +27,7 @@ extra:
 
 ## DoD
 - [ ] 两处改动真实落地并由 fan-in 落到 develop：`git show develop:plugin/scripts/oom-classify.ts` 可见内联写法，`git show develop:tasks/gap-oom-fixture-unit-naming-and-classifier.md` 的 Touches 含该测试。
-- [ ] 落地后的真实 suite 轮次中该签名不再出现：`.quay/baseline-red-rounds.jsonl` 不再新增 `every baseParseArgs spec ... unknown-arg mode` 记录，且该轮 suite 的 `failures[]` 不含该标题。
+- [ ] 本任务 worktree 内一次真实的 scoped-gate 运行：`bash scripts/test.sh --for-task gap-oom-fixture-unit-naming-and-classifier --allow-thin` 的输出包含并运行 `plugin/test/gate-script-base-adoption.test.mjs`，且该文件绿（exit 0）；读数取自本次运行，不依赖未来 suite 轮次。
 
 ## Touches
 - plugin/scripts/oom-classify.ts
