@@ -779,3 +779,10 @@ meta/*.lock
 # The TRACKED evidence is docs/analysis/suite-parallel-ab.json (aggregated readings); this directory is
 # the local raw log the aggregation is regenerated from, so it must never dirty the tree.
 **/.quay/shard-ab/
+# GOAL-918 / AC-968's throughput A/B carrier (.quay/throughput-ab.json) —
+# gap-goal918-throughput-ab-production-carrier. plugin/scripts/throughput-ab.ts writes ONE artifact
+# into the MAIN checkout's .quay/ (that is where AC-968's criterion reads it): the frozen baseline
+# arm, the candidate arm's window + accepted-landed rate, and the seeded bootstrap interval. Runtime
+# state, never git-tracked — the same family as goal-freshness-margin.json / worker-outcome.jsonl.
+# Per-carrier entry, deliberately: this repo has NO `.quay/` catch-all rule.
+**/.quay/throughput-ab.json
