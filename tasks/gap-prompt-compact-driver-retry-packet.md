@@ -1,7 +1,7 @@
 ---
 id: gap-prompt-compact-driver-retry-packet
 title: P1 PROMPT-COMPACT：机械化 driver prompt 与 retry packet，缩短上下文但保留失败证据
-status: ready
+status: done
 labels:
   - gap
   - optimization
