@@ -71,3 +71,10 @@ goal_ac: AC-963
 - plugin/scripts/task-file-bypass-check.ts
 - docs/proposals/quay-product-outline.md
 - tasks/gap-shell-bench-bash-dash-direct-exec.md
+
+## Blocker
+
+**2026-12-11T02:07:08.859Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/gate-script-base-adoption.test.mjs changed=-]
+- run_id：wk-prod-anchor
