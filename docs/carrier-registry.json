@@ -194,6 +194,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "dispatch-wake-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/driver-runtime.ts",
+      "readers": ["plugin/scripts/driver-runtime.ts", "plugin/scripts/worker-driver.ts"]
+    },
+    {
       "name": "doc-develop-sync.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",

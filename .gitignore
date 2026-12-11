@@ -769,3 +769,12 @@ meta/*.lock
 # to that exact directory; if ownership is ambiguous, retain it. This scratch is not a durable carrier,
 # so it intentionally has no docs/carrier-registry.json entry.
 **/.quay/per-file-cpu-*/
+# gap-event-dispatch-wakeup-fallback (2026-12-11): the resident dispatch loop's wake carriers —
+# `.quay/dispatch-wake-events.jsonl` (append-only, one wake event per line, four classes) and
+# `.quay/dispatch-wake-cursor.json` (the consumer's consumed-line cursor). Runtime state, never
+# git-tracked; same gitignored runtime-state family as worker-outcome.jsonl / gate-events.jsonl — a
+# live file here dirties the checkout and makes fan-in-ff-merge's cleanTreeCheck refuse the ff.
+# The events carrier is declared in docs/carrier-registry.json (owner: plugin/scripts/driver-runtime.ts);
+# the cursor is `.json` (outside the registry's carrier-name predicate) and is covered here only.
+**/.quay/dispatch-wake-events.jsonl
+**/.quay/dispatch-wake-cursor.json
