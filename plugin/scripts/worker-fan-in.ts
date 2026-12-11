@@ -2008,6 +2008,77 @@ export interface DevelopRedSet {
   /** 成因的**逐字**说明（含计数/细节），落盘可读；⛔ 当且仅当 `state === "not-evaluated"` 时非空。 */
   reason: string | null;
   reds: DevelopRedEntry[];
+  /** 派生读数（`gap-develop-red-set-no-priority-signal` AC1）：每次求值都落一份。
+   *  ⛔ `null` 只表示「这份载体没有读数」（旧载体 / 读数被刻意关掉的变异臂）——它与 `clean` 的
+   *  「读数 = 0」不是一回事（硬规则 3b / 6）。 */
+  reading: DevelopRedSetReading | null;
+  /** 阈值动作记录（AC2/AC3）：`crossed` 是读数驱动出的判定，`action` 是 driver **实际做了什么**。
+   *  ⛔ `crossed:false` 时 `action` 恒 `none`、`taskId` 恒 `null`（自洽，⛔ 不出现「没越线却立了案」）。 */
+  prioritySignal: DevelopRedPrioritySignalRecord | null;
+}
+
+/** develop 基线的**连续非 clean 读数**（AC1）。
+ *
+ *  病（本任务的 Finding）：载体有三态，但没有任何东西把「develop 自己连续多轮非 clean」变成可读的量
+ *  ⇒ 4 小时窗口里 17/18 轮 suite 红、14 次 baseline-red-exempt 照常落地，**没有优先修信号**。
+ *
+ *  ⛔ 三态下都可区分（AC1 的判据）：
+ *    · `clean`         ⇒ `consecutiveNonClean = 0` ∧ `nonCleanSince = null` ∧ `ageMinutes = null`；
+ *    · `reds`          ⇒ `consecutiveNonClean ≥ 1` ∧ `nonCleanSince ≠ null` ∧ `state = "reds"`；
+ *    · `not-evaluated` ⇒ `consecutiveNonClean ≥ 1` ∧ `nonCleanSince ≠ null` ∧ `state = "not-evaluated"`。
+ *  ⇒ 「连续非 clean」按字面计（`state !== "clean"`）：一次读不懂的评估**不把读数归零**（那正是前一个
+ *  任务消灭的折叠），但它与 `reds` 仍由 `state` 分开。
+ *
+ *  ⛔ 旧载体没有这份读数 ⇒ 连续计数**从 1 起算**，⛔ 不伪造「已经连续 N 轮」（硬规则 6：缺值 = 未查）。 */
+export interface DevelopRedSetReading {
+  /** `state !== "clean"` 的连续求值次数；一次 `clean` 归零。 */
+  consecutiveNonClean: number;
+  /** 当前非 clean 连续段的第一次求值时刻（ISO）；`consecutiveNonClean === 0` 时恒 `null`。 */
+  nonCleanSince: string | null;
+  /** `nonCleanSince` → 本次 `evaluatedAt` 的整分钟数；`clean` / 时间戳读不懂 ⇒ `null`（⛔ 不伪造 0）。 */
+  ageMinutes: number | null;
+  /** 本次求值的载体态（三值）——读数自身携带它，消费方不必回头读 `state` 才能区分三态。 */
+  state: DevelopRedState;
+}
+
+/** 阈值（AC2 的「声明阈值」）。⛔ 数值有理由，不是随手取的：
+ *  · `consecutiveNonClean = 3` —— 本轮窗口里同一段 red 连续被 ≥3 次完整 fan-in 观测到，就足以把
+ *    「这是基线自己的红」与「一次偶发」分开（baseline-red-exempt 本身是逐字相等判据，偶发红不会连续
+ *    三份基线重跑给出同一 key 集）；
+ *  · `ageMinutes = 60` —— 与 suite 轮次节奏同阶（实测单轮数十分钟）：红超过 1 小时仍未修，就已远超
+ *    一次「等下一轮自然转绿」的期待，但远小于本 Finding 里实际发生的 4 小时。 */
+export const DEVELOP_RED_PRIORITY_THRESHOLDS: DevelopRedPriorityThresholds = {
+  consecutiveNonClean: 3,
+  ageMinutes: 60,
+};
+
+export interface DevelopRedPriorityThresholds {
+  consecutiveNonClean: number;
+  ageMinutes: number;
+}
+
+/** 阈值动作的词表（闭集；⛔ 不用 `null`/`false` 兼表两件事 —— 硬规则 3b）。
+ *  · `none`         —— 读数没越线（或没有读数）⇒ 什么都不做（AC2 的下臂）；
+ *  · `filed`        —— 本轮真的经 Provider ABI 立了一条 `priority:p1` 基线修复任务；
+ *  · `already-filed`—— 本连续段已经立过（载体里 `taskId` 仍在），⛔ 不重复立案；
+ *  · `filing-failed`—— 尝试立案但失败，`reason` 是逐字失败原因（读不懂 ≠ 已处理）。 */
+export type DevelopRedPriorityAction = "none" | "filed" | "already-filed" | "filing-failed";
+
+/** 载体里的**具名动作记录**（AC2/AC3）：判定 + 动作 + 身份，一次求值一条，落在同一个载体里
+ *  （⛔ 不另造第二个红集载体 —— 本任务约束）。 */
+export interface DevelopRedPrioritySignalRecord {
+  threshold: DevelopRedPriorityThresholds;
+  crossed: boolean;
+  triggeredBy: Array<"consecutiveNonClean" | "ageMinutes">;
+  /** 作出该判定的求值时刻（ISO）。 */
+  at: string;
+  action: DevelopRedPriorityAction;
+  /** 立出的任务 id（`filed` / `already-filed` 时非空；其余恒 `null`）。 */
+  taskId: string | null;
+  /** `filing-failed` 的逐字原因；其余恒 `null`。 */
+  reason: string | null;
+  /** 动作尝试的时刻（ISO）；`action === "none"` 时恒 `null`。 */
+  actedAt: string | null;
 }
 
 /** 一条**观测到的**红点（`FailureSignature` 的投影）：身份三件套。 */
@@ -2171,7 +2242,84 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
   // 但 reds 非空」这种载体在两个读者眼里会得到相反的结论）。
   if (state === "clean" && reds.length !== 0) return { evaluated: false, reason: "state-clean-with-reds" };
   if (state === "reds" && reds.length === 0) return { evaluated: false, reason: "state-reds-without-reds" };
-  return { evaluated: true, set: { develop: obj.develop, evaluatedAt: obj.evaluatedAt, state, reasonKind, reason, reds } };
+  // ── 派生读数 + 阈值动作记录（`gap-develop-red-set-no-priority-signal`）──────────────────────────
+  // 两者都是**可选**字段：旧载体（本任务落地之前写的）没有它们 ⇒ `null` ——
+  // 但 `null` 与「clean 的 reading=0」不是一回事（硬规则 3b/6）。带字段时逐字段校验；读不懂 ⇒
+  // `evaluated:false`（⛔ 不让半个读数冒充完整读数）。
+  let reading: DevelopRedSetReading | null = null;
+  if (obj.reading !== undefined && obj.reading !== null) {
+    const r = obj.reading as Record<string, unknown>;
+    if (typeof r !== "object" || Array.isArray(r)) return { evaluated: false, reason: "bad-reading" };
+    if (typeof r.consecutiveNonClean !== "number" || !Number.isFinite(r.consecutiveNonClean) || r.consecutiveNonClean < 0) {
+      return { evaluated: false, reason: "bad-reading:consecutiveNonClean" };
+    }
+    if (r.state !== "clean" && r.state !== "reds" && r.state !== "not-evaluated") {
+      return { evaluated: false, reason: `bad-reading:state ${JSON.stringify(r.state)}` };
+    }
+    if (r.state !== state) return { evaluated: false, reason: "reading-state-mismatch" };
+    const sinceOk = typeof r.nonCleanSince === "string" && r.nonCleanSince.trim() !== "";
+    const ageOk = typeof r.ageMinutes === "number" && Number.isFinite(r.ageMinutes);
+    if (r.state === "clean") {
+      // clean ⇔ 计数 0 ∧ 起点 null ∧ 年龄 null；⛔ 一个「clean 但带着连续段」的读数是可两边读的。
+      if (r.consecutiveNonClean !== 0 || r.nonCleanSince !== null || r.ageMinutes !== null) {
+        return { evaluated: false, reason: "bad-reading:clean-with-streak" };
+      }
+    } else if (r.consecutiveNonClean < 1 || !sinceOk) {
+      return { evaluated: false, reason: "bad-reading:non-clean-without-streak" };
+    }
+    if (r.state !== "clean" && r.ageMinutes !== null && !ageOk) return { evaluated: false, reason: "bad-reading:ageMinutes" };
+    reading = {
+      consecutiveNonClean: r.consecutiveNonClean,
+      nonCleanSince: (r.nonCleanSince as string | null) ?? null,
+      ageMinutes: (r.ageMinutes as number | null) ?? null,
+      state: r.state,
+    };
+  }
+  let prioritySignal: DevelopRedPrioritySignalRecord | null = null;
+  if (obj.prioritySignal !== undefined && obj.prioritySignal !== null) {
+    const p = obj.prioritySignal as Record<string, unknown>;
+    if (typeof p !== "object" || Array.isArray(p)) return { evaluated: false, reason: "bad-prioritySignal" };
+    const th = p.threshold as Record<string, unknown> | null;
+    if (th === null || typeof th !== "object" || Array.isArray(th)
+      || typeof th.consecutiveNonClean !== "number" || !Number.isFinite(th.consecutiveNonClean)
+      || typeof th.ageMinutes !== "number" || !Number.isFinite(th.ageMinutes)) {
+      return { evaluated: false, reason: "bad-prioritySignal:threshold" };
+    }
+    if (typeof p.crossed !== "boolean") return { evaluated: false, reason: "bad-prioritySignal:crossed" };
+    if (!Array.isArray(p.triggeredBy) || !p.triggeredBy.every((t) => t === "consecutiveNonClean" || t === "ageMinutes")) {
+      return { evaluated: false, reason: "bad-prioritySignal:triggeredBy" };
+    }
+    if (typeof p.at !== "string" || p.at.trim() === "") return { evaluated: false, reason: "bad-prioritySignal:at" };
+    const actions: ReadonlySet<string> = new Set(["none", "filed", "already-filed", "filing-failed"]);
+    if (typeof p.action !== "string" || !actions.has(p.action)) return { evaluated: false, reason: "bad-prioritySignal:action" };
+    if (p.taskId !== null && typeof p.taskId !== "string") return { evaluated: false, reason: "bad-prioritySignal:taskId" };
+    if (p.reason !== null && typeof p.reason !== "string") return { evaluated: false, reason: "bad-prioritySignal:reason" };
+    if (p.actedAt !== null && typeof p.actedAt !== "string") return { evaluated: false, reason: "bad-prioritySignal:actedAt" };
+    // 自洽：没越线的记录不得带动作/身份；立案类动作必须带 taskId；`filing-failed` 必须带 reason。
+    if (p.crossed === false && (p.action !== "none" || p.taskId !== null)) {
+      return { evaluated: false, reason: "bad-prioritySignal:action-on-not-crossed" };
+    }
+    if ((p.action === "filed" || p.action === "already-filed") && typeof p.taskId !== "string") {
+      return { evaluated: false, reason: "bad-prioritySignal:filed-without-taskId" };
+    }
+    if (p.action === "filing-failed" && (typeof p.reason !== "string" || p.reason.trim() === "")) {
+      return { evaluated: false, reason: "bad-prioritySignal:filing-failed-without-reason" };
+    }
+    prioritySignal = {
+      threshold: { consecutiveNonClean: th.consecutiveNonClean, ageMinutes: th.ageMinutes },
+      crossed: p.crossed,
+      triggeredBy: [...(p.triggeredBy as Array<"consecutiveNonClean" | "ageMinutes">)],
+      at: p.at,
+      action: p.action as DevelopRedPriorityAction,
+      taskId: (p.taskId as string | null) ?? null,
+      reason: (p.reason as string | null) ?? null,
+      actedAt: (p.actedAt as string | null) ?? null,
+    };
+  }
+  return {
+    evaluated: true,
+    set: { develop: obj.develop, evaluatedAt: obj.evaluatedAt, state, reasonKind, reason, reds, reading, prioritySignal },
+  };
 }
 
 /** 载体对**消费侧**的投影（AC2）：三个取值互不相等，消费方必须**分别**处理。
@@ -2198,6 +2346,287 @@ export function developRedSetView(read: DevelopRedSetRead): DevelopRedSetView {
     return { kind: "not-evaluated", reason: set.reason ?? "unspecified", reasonKind: set.reasonKind, set };
   }
   return set.state === "reds" ? { kind: "reds", set } : { kind: "clean", set };
+}
+
+// ── 派生读数 + 阈值动作（`gap-develop-red-set-no-priority-signal`）───────────────────────────────
+//
+// 病（Finding）：机制本身是对的（baseline-red-exempt 逐字相等、新红仍硬红），但**没有任何读数**把
+// 「develop 自己连续几轮非 clean」变成可判的量 ⇒ 4 小时里 17/18 轮 suite 红、14 次照常落地，基线修复
+// 任务是在 ~3h50m 后由人立案的。本段给出：
+//   · `advanceDevelopRedReading` —— **每个**求值都产出一份派生读数（纯函数，时钟 = 观测自带的
+//     `evaluatedAt`，⛔ 不读墙钟 ⇒ 两个方向可用同一 fixture 时钟实测）；
+//   · `developRedPrioritySignal` —— 读数 vs 声明阈值的**判定**（纯函数）；
+//   · 立案 spec / filer —— driver 越过阈值时经 Provider ABI 立一条 `priority:p1` 基线修复任务。
+// ⛔ 不改 baseline-red-exempt 的豁免判据、不复活 `.halt`、不另造第二个红集载体（本任务约束）。
+
+/** 分钟差（`from` → `to`，整分钟向下取整）。任一不可解析 / 反向（时钟回卷）⇒ `null`
+ *  —— ⛔ 不把「读不懂」写成 0（硬规则 3b：0 是一个真实的年龄）。 */
+export function minutesBetween(from: string, to: string): number | null {
+  const a = Date.parse(from);
+  const b = Date.parse(to);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (b < a) return null;
+  return Math.floor((b - a) / 60_000);
+}
+
+/** 本次求值的派生读数（纯）。⛔ 三条不能取假的性质：
+ *  ① `clean` ⇒ 计数 0、起点 null、年龄 null（一次干净求值把连续段归零 —— AC4）；
+ *  ② 非 clean 且上一份读数也在非 clean 连续段里 ⇒ 计数 +1、**起点沿用**（⛔ 每轮重置会让「红了多久」
+ *     不可读）；
+ *  ③ 上一份**没有**读数（旧载体 / 读数被关掉）⇒ 从 1 起算、起点 = 本轮时刻 —— ⛔ 不伪造历史（硬规则 6）。 */
+export function advanceDevelopRedReading(
+  prev: DevelopRedSetReading | null | undefined,
+  evaluatedAt: string,
+  state: DevelopRedState,
+): DevelopRedSetReading {
+  if (state === "clean") {
+    return { consecutiveNonClean: 0, nonCleanSince: null, ageMinutes: null, state: "clean" };
+  }
+  const prevLive = prev !== null && prev !== undefined && Number.isFinite(prev.consecutiveNonClean) && prev.consecutiveNonClean > 0;
+  const consecutiveNonClean = (prevLive ? prev!.consecutiveNonClean : 0) + 1;
+  const nonCleanSince =
+    prevLive && typeof prev!.nonCleanSince === "string" && prev!.nonCleanSince.trim() !== ""
+      ? prev!.nonCleanSince
+      : evaluatedAt;
+  return { consecutiveNonClean, nonCleanSince, ageMinutes: minutesBetween(nonCleanSince, evaluatedAt), state };
+}
+
+/** 读数 → 阈值判定（纯）。⛔ 两个方向都从**同一份读数**算：`crossed` 只能由
+ *  `consecutiveNonClean >= N` 或 `ageMinutes >= T` 之一为真（AC2）；没有读数 ⇒ 恒 `false`
+ *  （没有读数不是越线，⛔ 也不是「安全」—— 后者由 `reading === null` 单独可辨）。 */
+export function developRedPrioritySignal(
+  reading: DevelopRedSetReading | null,
+  evaluatedAt: string,
+  thresholds: DevelopRedPriorityThresholds = DEVELOP_RED_PRIORITY_THRESHOLDS,
+): DevelopRedPrioritySignalRecord {
+  const threshold: DevelopRedPriorityThresholds = {
+    consecutiveNonClean: thresholds.consecutiveNonClean,
+    ageMinutes: thresholds.ageMinutes,
+  };
+  const triggeredBy: Array<"consecutiveNonClean" | "ageMinutes"> = [];
+  if (reading !== null) {
+    if (reading.consecutiveNonClean >= threshold.consecutiveNonClean) triggeredBy.push("consecutiveNonClean");
+    if (reading.ageMinutes !== null && reading.ageMinutes >= threshold.ageMinutes) triggeredBy.push("ageMinutes");
+  }
+  return {
+    threshold,
+    crossed: triggeredBy.length > 0,
+    triggeredBy,
+    at: evaluatedAt,
+    action: "none",
+    taskId: null,
+    reason: null,
+    actedAt: null,
+  };
+}
+
+/** 立案身份（**每个连续段一个 id**）。用连续段起点的 UTC 分钟作后缀：同一段内幂等（不重复立案），
+ *  下一段必然拿到新 id（⛔ 复用 id 会把缺席伪装成在场 —— 硬规则 8）。 */
+export function developRedPriorityTaskId(reading: DevelopRedSetReading): string {
+  const since = reading.nonCleanSince ?? "";
+  const m = since.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  // `20261211t0728z` — 分钟精度足够（两个连续段在同一分钟内开始是不可能的：一段结束需要一次 clean 求值）。
+  const stamp = m !== null ? `${m[1]}${m[2]}${m[3]}t${m[4]}${m[5]}z` : since.replace(/[^0-9A-Za-z]/g, "").slice(0, 13);
+  return `gap-develop-baseline-fix-${stamp === "" ? "unknown" : stamp}`;
+}
+
+export interface DevelopRedPriorityTaskSpec {
+  taskId: string;
+  title: string;
+  labels: string[];
+  extra: Record<string, unknown>;
+  body: string;
+}
+
+/** 立案体（finding shape：`## Finding` + `## AC（draft）` + `## DoD（draft）`，与
+ *  `renderGoalBranchUnmergedBody` 同形 —— 共用同一个 shape 判据）。 */
+export function renderDevelopRedPriorityBody(
+  set: DevelopRedSet,
+  reading: DevelopRedSetReading,
+  signal: DevelopRedPrioritySignalRecord,
+  taskId: string,
+): string {
+  const stateLine = reading.state === "not-evaluated"
+    ? `state=not-evaluated (${set.reasonKind ?? "unknown"}: ${set.reason ?? ""})`
+    : "state=reds";
+  const redLines = set.reds.length === 0
+    ? ["- (载体里没有已记录的红文件：本轮是 `not-evaluated`，基线评估本身没跑成)"]
+    : set.reds.map((e) => `- \`${e.key}\` (files: ${e.files.join(", ") || "—"}; firstSeen ${e.firstSeenAt})`);
+  return [
+    "## Finding",
+    `develop 基线已经连续 **${reading.consecutiveNonClean}** 次求值非 clean` +
+      `（起点 \`${reading.nonCleanSince}\`，年龄 ${reading.ageMinutes ?? "unreadable"} 分钟；${stateLine}）。`,
+    `阈值 \`consecutiveNonClean >= ${signal.threshold.consecutiveNonClean}\` 或 \`ageMinutes >= ${signal.threshold.ageMinutes}\` 已越线（命中：${signal.triggeredBy.join(", ") || "none"}）。`,
+    `这份记录由 \`worker-driver.ts --mechanical-fan-in\` 在写入 \`.quay/develop-red-set.json\` 时机械产生 —— ` +
+      "同一个机制此前会在 develop 自己红着的时候**照常**以 baseline-red-exempt 落地其它任务，而没有任何优先修信号" +
+      "（`gap-develop-red-set-no-priority-signal` 的 4 小时窗口）。",
+    "",
+    `当前记录的 develop 红文件（develop=${set.develop}，evaluatedAt=${set.evaluatedAt}）：`,
+    ...redLines,
+    "",
+    "## Requested action",
+    "修掉 develop 基线：要么让上面列出的红测试在 develop 上变绿（改代码 / 改成正确断言），要么修好基线评估本身" +
+      "（`not-evaluated` 的成因见上方）。修好之后的下一次真实求值会把 `.quay/develop-red-set.json` 写成" +
+      "`state: \"clean\"` 且 `consecutiveNonClean: 0`，本优先信号随之消失。",
+    "⛔ 不要为同一连续段再立第二条任务：载体在 `prioritySignal.taskId` 里记住这一条，重复的轮次只会写 `already-filed`。",
+    "",
+    "## Touches",
+    `- tasks/${taskId}.md`,
+    ...(set.reds.length > 0
+      ? [...new Set(set.reds.flatMap((e) => e.files))].sort().map((f) => `- ${f}`)
+      : []),
+    "",
+    "## AC（draft）",
+    `- [ ] \`node --test <上面列出的红文件>\` 在 develop 上全绿 \`（待本任务）\``,
+    `- [ ] \`.quay/develop-red-set.json\` 的下一次真实求值写出 \`state: "clean"\` 且 \`consecutiveNonClean: 0\` \`（待外部）\``,
+    "",
+    "## DoD（draft）",
+    "- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线 `（待外部）`",
+    "",
+  ].join("\n");
+}
+
+/** 读数 + 判定 → 立案 spec（纯）。⛔ `priority:p1` 是**已有机制读者**的标签（ready-pool-check 的
+ *  promotion sort 读 `priorityLevel`），不是新造的优先级通道。 */
+export function developRedPriorityTaskSpec(
+  set: DevelopRedSet,
+  reading: DevelopRedSetReading,
+  signal: DevelopRedPrioritySignalRecord,
+): DevelopRedPriorityTaskSpec {
+  const taskId = developRedPriorityTaskId(reading);
+  return {
+    taskId,
+    title: `develop 基线连续 ${reading.consecutiveNonClean} 次非 clean（${reading.ageMinutes ?? "?"} 分钟，${reading.state}）—— 修基线，别让 baseline-red-exempt 继续照常落地`,
+    labels: ["gap", "priority:p1"],
+    extra: {
+      kind: "develop-red-priority",
+      develop: set.develop,
+      nonCleanSince: reading.nonCleanSince,
+      consecutiveNonClean: reading.consecutiveNonClean,
+      ageMinutes: reading.ageMinutes,
+      state: reading.state,
+    },
+    body: renderDevelopRedPriorityBody(set, reading, signal, taskId),
+  };
+}
+
+/** 经 Provider ABI 立案（`quay-native task edit` 对未知 id 是 upsert —— 与 goal 立案同一手法）。
+ *  ⛔ 永不抛：spawn 失败返回 `{ ok:false, reason }`，由调用方落 `filing-failed`（读不懂 ≠ 已处理）。 */
+export function fileDevelopRedPriorityTask(
+  root: string,
+  spec: DevelopRedPriorityTaskSpec,
+  opts: { quayNativeCli?: string } = {},
+): { ok: boolean; taskId: string; reason: string } {
+  const cli = opts.quayNativeCli ?? path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
+  const argv = [
+    "node", "--no-warnings", "--experimental-strip-types", cli,
+    "task", "edit", spec.taskId,
+    "--title", spec.title,
+    "--labels", spec.labels.join(","),
+    "--extra", JSON.stringify(spec.extra),
+    "--body", spec.body,
+  ];
+  let r: ReturnType<typeof spawnSync>;
+  try {
+    r = spawnSync(argv[0], argv.slice(1), {
+      cwd: root,
+      env: { ...process.env, QUAY_NATIVE_TASKS_DIR: path.join(root, "tasks") },
+      encoding: "utf8",
+    });
+  } catch (e) {
+    return { ok: false, taskId: spec.taskId, reason: `spawn threw: ${(e as Error)?.message ?? String(e)}` };
+  }
+  if ((r.status ?? 1) !== 0) {
+    const detail = ((r.stderr ?? "").trim() || (r.stdout ?? "").trim()).slice(0, 400);
+    return { ok: false, taskId: spec.taskId, reason: `task edit exit ${r.status}: ${detail}` };
+  }
+  return { ok: true, taskId: spec.taskId, reason: `filed as ${spec.taskId}` };
+}
+
+/** 本连续段是否已经立过案（AC2 去重）：载体上一轮的 `taskId` 仍在 `tasks/` 里 ⇒ `already-filed`。
+ *  ⛔ 只在**同一个连续段**（`nonCleanSince` 相同）内去重 —— 连续段变了就是另一件事，必须重新立案。 */
+export function existingDevelopRedPriorityFiling(
+  root: string,
+  prev: DevelopRedSet | null,
+  reading: DevelopRedSetReading,
+): string | null {
+  const rec = prev?.prioritySignal ?? null;
+  if (rec === null || rec.taskId === null) return null;
+  if (rec.action !== "filed" && rec.action !== "already-filed") return null;
+  const prevSince = prev?.reading?.nonCleanSince ?? null;
+  if (prevSince === null || prevSince !== reading.nonCleanSince) return null;
+  try {
+    return fs.statSync(path.join(root, "tasks", `${rec.taskId}.md`)).isFile() ? rec.taskId : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── 可运行读数命令的投影（AC1「一条可运行命令从真实载体打印它」）──────────────────────────────────
+
+export interface DevelopRedReadingReport {
+  carrier: string;
+  /** 载体能否读出（⛔ 与「基线是否评估成」是两个轴 —— 与 `DevelopRedSetRead.evaluated` 同义）。 */
+  evaluated: boolean;
+  /** 载体读不懂的原因（`evaluated:false` 时非空）。 */
+  reason: string | null;
+  develop: string | null;
+  evaluatedAt: string | null;
+  state: DevelopRedState | "unreadable";
+  /** 载体里落下的读数（AC1）；旧载体没有 ⇒ `null`。 */
+  reading: DevelopRedSetReading | null;
+  /** 读数是否由旧载体的红 `firstSeenAt` **推导**而来（⛔ 不是新写者落下的；`consecutiveNonClean` 未知）。 */
+  derived: boolean;
+  /** 以**现在**为基准的年龄（分钟）；推导臂与落盘读数都算 —— 读不懂 ⇒ `null`。 */
+  liveAgeMinutes: number | null;
+  threshold: DevelopRedPriorityThresholds;
+  crossed: boolean;
+  triggeredBy: Array<"consecutiveNonClean" | "ageMinutes">;
+  /** 载体里记下的动作（最近一轮）；旧载体 ⇒ `null`。 */
+  action: DevelopRedPrioritySignalRecord | null;
+}
+
+/** 载体 → 可打印读数（纯）。⛔ 旧载体（没有 `reading`）时**从真实红集的 `firstSeenAt` 推导**一个
+ *  年龄并标 `derived:true`，但 `reading` 保持 `null`（连续轮数未知）—— 这是「读数可读」与「计数已知」
+ *  两个不同的量（硬规则 3b/6：⛔ 不把未知的连续计数伪造成 0 或 1）。 */
+export function developRedReadingReport(read: DevelopRedSetRead, now: Date): DevelopRedReadingReport {
+  if (!read.evaluated) {
+    return {
+      carrier: DEVELOP_RED_SET_REL, evaluated: false, reason: read.reason, develop: null, evaluatedAt: null,
+      state: "unreadable", reading: null, derived: false, liveAgeMinutes: null,
+      threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [], action: null,
+    };
+  }
+  const set = read.set;
+  let reading = set.reading;
+  let derived = false;
+  if (reading === null && set.reds.length > 0) {
+    // ⛔ 旧载体没有「连续几轮」这个量：只从真实红集的 `firstSeenAt` 推导**年龄**，并把 `derived` 标成
+    //    true；`reading` 保持 `null`（⛔ 不用 0 伪造「clean」、也不用 1 伪造「连续 1 轮」——硬规则 6）。
+    //    `not-evaluated` 沿用的上一份已知红集同样适用：那批红存在了多久**是**一个可推导的真实年龄，
+    //    而「连续几轮没评估成」仍由 `state` 与 `reading:null` 分开表达。
+    const firsts = set.reds.map((e) => e.firstSeenAt).filter((s) => Number.isFinite(Date.parse(s)));
+    const nonCleanSince = firsts.sort()[0] ?? null;
+    if (nonCleanSince !== null) {
+      return {
+        carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
+        state: set.state, reading: null, derived: true,
+        liveAgeMinutes: minutesBetween(nonCleanSince, now.toISOString()),
+        threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [],
+        action: set.prioritySignal,
+      };
+    }
+  }
+  const liveAgeMinutes = reading !== null && reading.nonCleanSince !== null
+    ? minutesBetween(reading.nonCleanSince, now.toISOString())
+    : null;
+  const decision = developRedPrioritySignal(reading, set.evaluatedAt);
+  return {
+    carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
+    state: set.state, reading, derived, liveAgeMinutes,
+    threshold: decision.threshold, crossed: decision.crossed, triggeredBy: decision.triggeredBy,
+    action: set.prioritySignal,
+  };
 }
 
 /** 观测 → 下一份快照（**纯函数**，⛔ 不碰磁盘——AC3/AC5 的判据都在这上面可判）。
@@ -2247,14 +2676,21 @@ export function maintainDevelopRedSet(
     if (ranThisRound && opts.developAdvanced) byKey.delete(key);
   }
   const nextReds = [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const nextState: DevelopRedState = nextReds.length === 0 ? "clean" : "reds";
+  // 派生读数（AC1）：每次求值都算一份；时钟 = 观测自带的 `evaluatedAt`（⛔ 不读墙钟 ⇒ 可用 fixture 时钟）。
+  const derivedReading = advanceDevelopRedReading(prev?.reading ?? null, obs.evaluatedAt, nextState);
   return {
     develop: obs.develop,
     evaluatedAt: obs.evaluatedAt,
     // 一次**完整**的评估 ⇒ 评估态由红集本身决定，⛔ 不再借用 `reds: []` 表达两件事。
-    state: nextReds.length === 0 ? "clean" : "reds",
+    state: nextState,
     reasonKind: null,
     reason: null,
     reds: nextReds,
+    reading: derivedReading,
+    // 判定在纯函数里就落（无动作）：`applyDevelopRedObservation` 只会在**越过阈值且 driver 启用动作**时
+    // 改写 `action` —— 于是「纯维护 + 无动作」与「driver 未启用动作」得到同一份记录（AC1 的逐字断言）。
+    prioritySignal: developRedPrioritySignal(derivedReading, obs.evaluatedAt),
   };
 }
 
@@ -2271,6 +2707,7 @@ export function markDevelopRedNotEvaluated(
   prev: DevelopRedSet | null,
   reading: DevelopRedNotEvaluated,
 ): DevelopRedSet {
+  const derivedReading = advanceDevelopRedReading(prev?.reading ?? null, reading.evaluatedAt, "not-evaluated");
   return {
     // ⛔ 不伪造 SHA：本轮确实知道基线树在哪 ⇒ 用它；否则沿用上一份（没有上一份 ⇒ 空串由调用方拒绝写）。
     develop: reading.develop ?? prev?.develop ?? "",
@@ -2279,6 +2716,10 @@ export function markDevelopRedNotEvaluated(
     reasonKind: reading.reasonKind,
     reason: reading.reason,
     reds: (prev?.reds ?? []).map((e) => ({ ...e, files: [...e.files], blockedTasks: [...e.blockedTasks] })),
+    // 派生读数（AC1）：`not-evaluated` **不把连续段归零**（一次读不懂的评估不是一次 clean 求值），
+    // 但它与 `reds` 由读数自带的 `state` 分开 —— 三态在读数层仍可区分。
+    reading: derivedReading,
+    prioritySignal: developRedPrioritySignal(derivedReading, reading.evaluatedAt),
   };
 }
 
