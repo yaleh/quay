@@ -691,8 +691,42 @@
         "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
       },
       "structural": "plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (capacity-based-resource-gate-admission)",
+      "from": {
+        "embeddedInterpreterLines": 6950,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6943,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-7) — replace the caller-cgroup-idle veto with a capacity-based admission decision: host PSI is observational, while unreadable PSI, low available memory, and the load-overload window remain named hard stops. All changed shell census lines are in plugin/scripts/resource-gate.sh.",
+      "attribution": {
+        "embeddedInterpreterLines": "-7 = plugin/scripts/resource-gate.sh 420 -> 413 code lines, still embedded [python3]. The live sh-census-check --json files[] reports codeLines=413; total embeddedInterpreterLines=6943, duplicateCopies=0. Residual = 0 by construction: only this .sh changed.",
+        "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 420 -> 413 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (suite-gate-classification-and-scope-attribution)",
+      "from": {
+        "embeddedInterpreterLines": 6943,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6947,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+4) — add explicit admission classifications/reasons and mark the direct cgroup as gate-caller telemetry, never the not-yet-created suite scope. Capacity guard behavior is independently tested on memory/load arms.",
+      "attribution": {
+        "embeddedInterpreterLines": "+4 = plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides. The checker --json files[] reports codeLines=417 and total embeddedInterpreterLines=6947. `git diff --name-status -- '*.sh'` identifies only this file, residual=0.",
+        "duplicateCopies": "0 — unchanged."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides."
     }
   ],
-  "embeddedInterpreterLines": 6950,
+  "embeddedInterpreterLines": 6947,
   "duplicateCopies": 0
 }

@@ -89,9 +89,9 @@ test("AC99 — process-budget.sh --json emits ONE valid JSON document carrying t
 });
 
 
-test("AC99 — no --json ⇒ report text output is byte-identical (cap-from-gate back-compat)", () => {
+test("AC99 — no --json ⇒ text output keeps parser labels and distinguishes observation from veto", () => {
   const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "30", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" });
-  assert.match(r.stdout, /cpu_stall\(some avg10\)=30\.00  \[limit 60\]   ok/, "text cpu_stall line unchanged");
+  assert.match(r.stdout, /cpu_stall\(some avg10\)=30\.00  \[observation band < 60\]   ok/, "text PSI label and observation band must be printed");
   assert.match(r.stdout, /=> GO/, "text verdict line unchanged");
   assert.doesNotMatch(r.stdout, /^\s*\{/m, "text mode must not emit a JSON object on its own");
 });

@@ -31,15 +31,13 @@
 # real two-project simultaneous-GO collision is ever observed; until then this stays an OBSERVATION
 # ITEM, recorded in the gap task above — ⛔ not implemented here.
 #
-# Why PSI stays the PRIMARY signal (AC2): `/proc/pressure/cpu` `some avg10` measures "the fraction
-# of time some task was stalled waiting for CPU" directly — the structural CPU-contention quantity.
-# But PSI ALONE missed the load-flake driver (gap-resource-gate-psi-does-not-capture-load-flake-driver):
-# round-230/231/232 loop-shipping passed=false at load 6.4/6.04/11.76 with PSI some avg10 8-10 < 60
-# and the gate returned GO — the red rounds tracked LOAD (the /proc/loadavg 1-min runnable +
-# uninterruptible queue depth, which includes the loop's own claude sessions), not PSI. Load average
-# is therefore a SUPPLEMENTARY overload-window criterion (load >= nproc × LOAD_OVER_FACTOR ⇒ WAIT),
-# NOT a replacement — PSI stays primary. Same proxy→structural arc as orchestrator-loop-tick.md
-# step 0b's table.
+# Admission policy (2026-12-11 capacity review): host PSI `some avg10` is recorded as a latency /
+# contention observation, not a machine-capacity veto. It measures whether SOME task stalled, not the
+# fraction of all CPU capacity consumed; observed 77% idle on a 128-CPU host while PSI avg10 was high.
+# The hard CPU stop remains the load-overload window (load >= nproc × LOAD_OVER_FACTOR ⇒ WAIT), whose
+# red-round correlation is recorded in gap-resource-gate-psi-does-not-capture-load-flake-driver. Memory
+# availability stays a hard OOM guard. Caller-cgroup PSI is telemetry only: the suite's systemd scope
+# is created after this admission check, so the caller cgroup cannot predict future suite pressure.
 #
 # Usage:
 #   plugin/scripts/resource-gate.sh                    # report mode: print numbers + verdict, exit 0
@@ -54,23 +52,15 @@
 #                           与滞后的 loadavg(1-min EWMA) 并列【记录】。⛔ 不进任何判定（无 WAIT 标记）；
 #                           判据是否改用它们，由落地后的分量回归决定
 #                           (gap-resource-gate-reads-lagging-loadavg-not-instantaneous-rd)
-#   band      cpu_ok      = some avg10 < 60
-#   band      load_ok     = load < nproc × LOAD_OVER_FACTOR（默认 2）——过载窗口 WAIT
-#   measure   own_psi     = <own cgroup>/cpu.pressure 的 some avg10（DIRECT——本 cgroup 自己是否
-#                           在等 CPU；host 的 /proc/pressure/cpu 是**整机聚合**，共享宿主上会被
-#                           别的 cgroup 抬高。gap-resource-gate-host-psi-starves-idle-workspace）
-#   measure   own_throttle = <own cgroup>/cpu.stat 的 nr_throttled 在 100ms 窗口内的**增量**
-#                           （cumulative>0 会永久否决，见 read_own_throttle 注释）
-#   band      own_idle_ok = own_psi < OWN_PSI_LIMIT（默认 1）∧ runq < nproc ∧ 未 throttle
-#   invariant own_idle_not_sufficient_shape = own_idle 的 reason 与「资源充足」不同形，且
-#                           host cpu_wait 保持原义（它是 host band）；两侧读数都打印
-#   invariant own_unreadable_never_idle = cgroup v1 / 缺 cpu.pressure / runq unreadable ⇒ 不声称空闲
-#   invariant mem_load_not_overridden = own_idle 分支只在 mem_wait=0 ∧ load_wait=0 时成立
-#   invariant psi_still_waits = 宿主 PSI 高位且本 cgroup 不可判为空闲 ⇒ 仍 WAIT
-#   invoke    `plugin/scripts/resource-gate.sh --for full-suite`
-#   control   人为把 cpu some avg10 压高（起 N 个 busy loop）⇒ gate 必须返回 WAIT
-#   control   注入 load ≥ nproc×2（RESOURCE_GATE_TEST_LOAD_OVERRIDE）⇒ gate 必须返回 WAIT
-#   control   host some avg10 ≥ limit + own cpu.pressure 0.00 + runq < nproc ⇒ GO（own-cgroup-idle）
+#   measure   cpu_stall   = host /proc/pressure/cpu `some avg10`（telemetry; cpu_wait marks band only）
+#   measure   own_psi / own_throttle = caller cgroup direct readings (telemetry only; not future suite scope)
+#   band      mem_ok      = free -m available >= MEM_LIMIT_MB
+#   band      load_ok     = load < nproc × LOAD_OVER_FACTOR（默认 2）
+#   invariant host_psi_is_not_capacity_veto = high numeric PSI + memory/load headroom ⇒ GO
+#   invariant missing_required_signal_fails_closed = unreadable host PSI/load/memory ⇒ WAIT
+#   invoke    `plugin/scripts/resource-gate.sh --for full-suite --json`
+#   control   host some avg10 high + load/memory in band ⇒ GO, classification=host-psi-high-capacity-available
+#   control   inject load >= nproc×2 or memory < MEM_LIMIT_MB ⇒ WAIT
 #
 # AC4 — the node-process count enumerates via CMDLINE (host-independent — the `node-MainThread` comm
 # literal is host/Node-version-dependent: boheidc Node v24.19.0 comm=`MainThread` ⇒ 恒 0). NOT
@@ -133,26 +123,24 @@ MEM_LIMIT_MB="${RESOURCE_GATE_MEM_LIMIT_MB:-2048}"
 # oversubscription) with PSI only 8.27 (< 60) returned GO and the round started into an overload
 # window (loop-shipping flake at load 6.4/6.04/11.76, round-230/231/232). Load average (the
 # /proc/loadavg 1-min field — runnable + uninterruptible queue depth, including the loop's own
-# claude sessions) is what actually tracked the red rounds. It is a SUPPLEMENT to PSI, NOT a
-# replacement: load >= nproc × LOAD_OVER_FACTOR ⇒ WAIT only refuses the overload window; the PSI
-# band below stays the primary/structural CPU-contention gate.
+# claude sessions) is the hard overload-window criterion: load >= nproc × LOAD_OVER_FACTOR ⇒ WAIT.
+# Host PSI remains a latency observation and does not veto while memory/load capacity is available.
 LOAD_OVER_FACTOR="${RESOURCE_GATE_LOAD_OVER_FACTOR:-2}"
 # Concurrent-suite slot count S (QUAY_MAX_CONCURRENT_SUITES — 旋钮②, current 2): the number of full
-# suites the single-flight lock allows to run at once. The gate does NOT relax its machine-health
-# thresholds for more slots — CPU/load/mem limits stay ABSOLUTE (a genuinely overloaded machine must
-# WAIT regardless of how many suites are allowed; relaxing them would let an unaccounted THIRD suite
-# in). The gate itself does NOT RE-READ S for verdict purposes (the per-suite lane budget is a PURE
+# suites the single-flight lock allows to run at once. The gate itself does NOT RE-READ S for verdict
+# purposes; suite concurrency and slots are enforced by the shared budget and lock. The gate does NOT
+# reject a numerically high PSI by itself; it still refuses the memory cliff and load overload window.
+# The per-suite lane budget is a PURE
 # computation in the lane derivations — gap-suite-budget-oversubscribe); the knob is read live by
 # full-suite-runner.ts's concurrentSuiteSlots()/defaultLaneCount() and test.sh's
 # serial_lowconc_host_default / default_concurrency_formula.
 # ── AC2 (gap-worktree-scoped-runs-consume-resources-but-produce-no-signal) ───────────────────────────
-# main-repo vs worktree priority: the main repo's full-suite caller passes --main-repo-priority; the
-# gate then RELAXES the CPU verdict when the blocking load is worktree-sourced (deferrable). A
-# worktree's own full-suite caller does NOT pass the flag — worktree runs are deferrable and must
-# yield to the machine like any other heavy op.
+# main-repo vs worktree priority: the main repo may pass --main-repo-priority to bypass load_wait only
+# when worktree node --test processes are the measured, deferrable load source. A worktree caller never
+# receives this override. Neither priority nor PSI can override the memory hard stop.
 PRIORITY=0                     # 1 = caller passed --main-repo-priority (AC2)
 WORKTREE_LOAD_MIN="${RESOURCE_GATE_WORKTREE_LOAD_MIN:-4}"              # min worktree node --test procs to consider worktree load "dominant"
-WORKTREE_PRIORITY_CEILING="${RESOURCE_GATE_WORKTREE_PRIORITY_CEILING:-85}"  # cpu avg10 above which even priority refuses (machine too loaded)
+WORKTREE_PRIORITY_CEILING="${RESOURCE_GATE_WORKTREE_PRIORITY_CEILING:-85}" # telemetry band only; never an admission veto
 
 # ── argument parsing ───────────────────────────────────────────────────────────────────────────────
 # AC99 — machine-readable interface: `--json` emits ONE JSON document on stdout (the System view
@@ -532,17 +520,15 @@ fi
 # guards keep the override safe:
 #   1. PRIORITY=1 — the caller must OPT IN (the full-suite-runner passes it for the main repo only);
 #   2. caller_scope = main — a worktree full-suite caller is itself deferrable (no override);
-#   3. cpu_stall < WORKTREE_PRIORITY_CEILING — above it the machine is too loaded to run ANY heavy
-#      op regardless of provenance (the main suite would tear itself apart / hit cancelled).
+#   3. the gate's structural CPU, memory and load readings must be evaluable; PSI magnitude itself is
+#      not an admission ceiling. A single saturated task can produce high PSI while the host retains
+#      substantial idle capacity (observed 77% idle on 128 CPUs); a future suite scope does not exist yet.
 # mem_wait is NEVER overridden — running out of RAM is an OOM cliff, not a deferrable load.
-# NB the flake-driver scenario (load high from the loop's OWN claude sessions, round-230/231/232)
-# is NOT overridden: there worktree_node_tests is typically < WORKTREE_LOAD_MIN, so the override
-# does not fire and the overload-window WAIT stands.
+# The unrelated loop-shipping flake remains covered by load_wait when its load is not worktree-sourced.
 priority_override=0
 if [ "${PRIORITY}" = "1" ] && [ "${caller_scope}" = "main" ] && [ "${MODE}" = "full-suite" ] && \
-   [ "${mem_wait}" = "0" ] && \
-   awk -v v="${worktree_node_tests}" -v m="${WORKTREE_LOAD_MIN}" 'BEGIN{exit !(v ~ /^[0-9]+$/ && v >= m)}' && \
-   awk -v v="${cpu_stall}" -v c="${WORKTREE_PRIORITY_CEILING}" 'BEGIN{exit !(v ~ /^[0-9]+(\.[0-9]+)?$/ && v < c)}'; then
+   [ "${mem_wait}" = "0" ] && [ "${cpu_stall}" != "UNMEASURABLE" ] && [ "${load_avg}" != "UNMEASURABLE" ] && \
+   awk -v v="${worktree_node_tests}" -v m="${WORKTREE_LOAD_MIN}" 'BEGIN{exit !(v ~ /^[0-9]+$/ && v >= m)}'; then
   priority_override=1
 fi
 
@@ -566,55 +552,52 @@ if [ "${own_idle_enable}" = "1" ] && [ "${cpu_wait}" = "1" ] && [ "${mem_wait}" 
 fi
 
 # ── verdict determination (shared by text + JSON output) ──────────────────────────────────────────
-# VERDICT/REASON are computed ONCE; the text branch prints REASON, the JSON branch carries both as
-# structured fields. Format strings are byte-identical to the pre-refactor text output.
-# load_threshold (nproc × LOAD_OVER_FACTOR — AC3: computed from nproc, never a host literal) is
-# needed by BOTH the load-wait REASON and the loadavg output line, so it is computed up front.
+# Host CPU PSI is a latency/contestion observation, not an admission veto by itself: `some avg10`
+# means at least one runnable task was stalled, not that the whole machine ran out of cores. Admission
+# hard stops remain unmeasurable PSI/load/memory, low available memory, and the load-overload window.
+# The caller cgroup is recorded for attribution only; before the suite starts it is NOT the future
+# suite scope and cannot predict that scope's PSI/throttling. Full-suite-runner applies the declared
+# systemd scope to the suite after this host-capacity admission decision.
 load_threshold="$(awk -v n="$nproc_before" -v f="$LOAD_OVER_FACTOR" 'BEGIN{printf "%.0f", n*f}')"
 VERDICT=""
 REASON=""
+CLASSIFICATION=""
 if [ "$priority_override" = "1" ]; then
   VERDICT="GO"
-  printf -v REASON '=> GO: 主仓 full-suite 优先——阻塞负载来自 worktree scoped（可延后，%s node --test），主仓套件是等在等的信号；CPU 未超 ceiling %s（AC2）' \
-    "$worktree_node_tests" "$WORKTREE_PRIORITY_CEILING"
-elif [ "$own_idle" = "1" ]; then
-  VERDICT="GO"
-  # NOT the same shape as "资源充足": the host aggregate is ABOVE the limit and still the verdict is
-  # GO, because the stall is someone else's. The reason names both readings in one line.
-  printf -v REASON '=> GO: own-cgroup-idle（本 cgroup 空闲，非「资源充足」）— 宿主 some avg10=%s >= %s 来自其他 cgroup；本 cgroup cpu.pressure some avg10=%s < %s、runq=%s < nproc=%s、own_throttled=%s ⇒ 本 workspace 不会跑慢' \
-    "$cpu_stall" "$CPU_LIMIT" "$own_psi" "$own_psi_limit" "$runq" "$nproc_before" "$own_throttle"
-elif [ "$cpu_wait" = 1 ] && [ "$mem_wait" = 1 ]; then
+  CLASSIFICATION="main-repo-priority"
+  printf -v REASON '=> GO: 主仓 full-suite 优先——已观测的 worktree 测试负载可延后（%s node --test）；内存充足，suite 并发仍受共享预算约束' \
+    "$worktree_node_tests"
+elif [ "$cpu_stall" = "UNMEASURABLE" ]; then
   VERDICT="WAIT"
-  if [ "$cpu_stall" = "UNMEASURABLE" ]; then
-    REASON='=> WAIT: 无法读取 /proc/pressure/cpu（内核无 PSI?）且内存不足——结构信号缺失时 fail-closed'
-  else
-    REASON='=> WAIT: CPU 饥饿 且 内存不足。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s），OOM 无降级段'
-  fi
-elif [ "$cpu_wait" = 1 ]; then
-  VERDICT="WAIT"
-  if [ "$cpu_stall" = "UNMEASURABLE" ]; then
-    REASON='=> WAIT: 无法读取 /proc/pressure/cpu（内核无 PSI?）——结构信号缺失时必须 fail-closed'
-  else
-    printf -v REASON '=> WAIT: CPU 饥饿（some avg10 >= %s）。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s）' "$CPU_LIMIT"
-  fi
+  CLASSIFICATION="cpu-pressure-unreadable"
+  REASON='=> WAIT: 无法读取 /proc/pressure/cpu；资源压力仪器未评估，按 fail-closed 处理'
 elif [ "$mem_wait" = 1 ]; then
   VERDICT="WAIT"
+  CLASSIFICATION="memory-pressure"
   if [ "${swap_kb:-0}" = "0" ]; then
-    printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB）。swap=0，OOM 是悬崖不是斜坡；RSS 最大的进程正是 claude 会话本身' "$MEM_LIMIT_MB"
+    printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB）。swap=0，OOM 是悬崖不是斜坡' "$MEM_LIMIT_MB"
   else
-    printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB，swap 有限）。OOM 时最先被杀的仍是 RSS 最大的 claude 会话' "$MEM_LIMIT_MB"
+    printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB，swap 有限）；等待可用内存恢复' "$MEM_LIMIT_MB"
   fi
 elif [ "$load_wait" = 1 ]; then
   VERDICT="WAIT"
+  CLASSIFICATION="overload-window"
   if [ "$load_avg" = "UNMEASURABLE" ]; then
-    REASON='=> WAIT: 无法读取 /proc/loadavg（load 信号缺失）——过载窗口判据 fail-closed'
+    REASON='=> WAIT: 无法读取 /proc/loadavg；过载窗口未评估，按 fail-closed 处理'
   else
-    printf -v REASON '=> WAIT: 过载窗口（load %.2f >= nproc×%s≈%s）。实测 load 11.76/nproc=4 时 PSI 仅 8.27<60 ⇒ 红轮在过载窗口起跑（loop-shipping flake 反复）' \
+    printf -v REASON '=> WAIT: 过载窗口（load %.2f >= nproc×%s≈%s）' \
       "$load_avg" "$LOAD_OVER_FACTOR" "$load_threshold"
   fi
 else
   VERDICT="GO"
-  REASON='=> GO: 资源充足，可以跑'
+  if [ "$cpu_wait" = "1" ]; then
+    CLASSIFICATION="host-psi-high-capacity-available"
+    printf -v REASON '=> GO: host PSI avg10=%s >= %s is observational; MemAvailable=%sMB, load=%.2f < %.0f, shared concurrency budget governs suite parallelism' \
+      "$cpu_stall" "$CPU_LIMIT" "$mem_avail_mb" "$load_avg" "$load_threshold"
+  else
+    CLASSIFICATION="capacity-available"
+    REASON='=> GO: 内存与 host load 均在准入范围内；suite 并发由共享预算约束'
+  fi
 fi
 
 # AC1 (gap-test-concurrency-cap-does-not-scope-nested-spawns) — the CROSS-LAYER total budget read
@@ -637,14 +620,14 @@ if [ "$JSON" = "1" ]; then
   RG_NPROC_INVARIANT="$nproc_invariant" RG_COMM_COUNT="$comm_count" RG_CMDLINE_COUNT="$cmdline_count" \
   RG_INSTRUMENT_FAILURE="${instrument_failure:-0}" RG_BUDGET_TOTAL="${budget_total:-}" \
   RG_BUDGET_IN_USE="${budget_in_use:-}" RG_BUDGET_AVAILABLE="${budget_available:-}" \
-  RG_WORKTREE_NODE_TESTS="$worktree_node_tests" RG_CALLER_SCOPE="$caller_scope" \
+  RG_WORKTREE_NODE_TESTS="$worktree_node_tests" RG_CALLER_SCOPE="$caller_scope" RG_WORKTREE_LOAD_MIN="$WORKTREE_LOAD_MIN" RG_WORKTREE_PRIORITY_CEILING="$WORKTREE_PRIORITY_CEILING" \
   RG_ORPHANS="${orphan_list:-}" RG_PRIORITY_OVERRIDE="${priority_override:-0}" \
   RG_CPU_WAIT="${cpu_wait:-0}" RG_MEM_WAIT="${mem_wait:-0}" RG_LOAD_WAIT="${load_wait:-0}" \
   RG_GATE_TIMESTAMP="$GATE_TIMESTAMP" RG_GATE_PID="$GATE_PID" \
   RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_CPU_MAX="$own_cpu_max" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" \
   RG_OWN_THROTTLE="$own_throttle" RG_OWN_NR_BEFORE="$own_nr_throttled_before" RG_OWN_NR_AFTER="$own_nr_throttled_after" RG_OWN_NR_DELTA="$own_nr_throttled_delta" \
   RG_OWN_IDLE="$own_idle" RG_OWN_IDLE_ENABLE="$own_idle_enable" \
-  RG_VERDICT="$VERDICT" RG_REASON="$REASON" python3 - <<'PYEOF'
+  RG_VERDICT="$VERDICT" RG_CLASSIFICATION="$CLASSIFICATION" RG_REASON="$REASON" python3 - <<'PYEOF'
 import json, os
 def num(v):
     if v is None or v == "" or v == "UNMEASURABLE": return None
@@ -685,6 +668,9 @@ print(json.dumps({
     "budget_available": num_int(os.environ.get("RG_BUDGET_AVAILABLE")),
     "worktree_node_tests": num_int(os.environ.get("RG_WORKTREE_NODE_TESTS")),
     "caller_scope": os.environ.get("RG_CALLER_SCOPE"),
+    "worktree_load_min": num_int(os.environ.get("RG_WORKTREE_LOAD_MIN")),
+    "cpu_psi_observation_ceiling": num(os.environ.get("RG_WORKTREE_PRIORITY_CEILING")),
+    "cpu_psi_extreme_observed": None if num(os.environ.get("RG_CPU_STALL")) is None else num(os.environ.get("RG_CPU_STALL")) >= num(os.environ.get("RG_WORKTREE_PRIORITY_CEILING")),
     "orphans": orphans,
     "priority_override": num_int(os.environ.get("RG_PRIORITY_OVERRIDE")),
     "cpu_wait": num_int(os.environ.get("RG_CPU_WAIT")),
@@ -695,6 +681,7 @@ print(json.dumps({
     # independent reason: host aggregate above the limit but this cgroup is not stalling, so
     # cpu_wait stays 1 (it is the HOST band) while verdict=GO. A reader that only looks at
     # cpu_wait would misread this row — hence own_idle/own_throttled exist as separate fields.
+    "cgroup_role": "gate-caller",
     "own_cgroup": os.environ.get("RG_OWN_CGROUP_DIR"), "own_cpu_max": os.environ.get("RG_OWN_CPU_MAX"),
     "own_cpu_stall_avg10": num(os.environ.get("RG_OWN_PSI")),
     "own_psi_limit": num(os.environ.get("RG_OWN_PSI_LIMIT")),
@@ -704,6 +691,7 @@ print(json.dumps({
     "own_nr_throttled_delta": num_int(os.environ.get("RG_OWN_NR_DELTA")),
     "own_idle": num_int(os.environ.get("RG_OWN_IDLE")),
     "own_idle_enabled": num_int(os.environ.get("RG_OWN_IDLE_ENABLE")),
+    "classification": os.environ.get("RG_CLASSIFICATION"),
     "verdict": os.environ.get("RG_VERDICT"),
     "reason": os.environ.get("RG_REASON"),
 }, ensure_ascii=False))
@@ -716,8 +704,8 @@ printf 'gate_timestamp=%s gate_pid=%s\n' "$GATE_TIMESTAMP" "$GATE_PID"
 if [ "$cpu_stall" = "UNMEASURABLE" ]; then
   printf 'cpu_stall(some avg10)=%s  [limit %s]   %s\n' "$cpu_stall" "$CPU_LIMIT" "WAIT"
 else
-  printf 'cpu_stall(some avg10)=%.2f  [limit %s]   %s\n' \
-    "$cpu_stall" "$CPU_LIMIT" "$([ "$cpu_wait" = 1 ] && echo WAIT || echo ok)"
+  printf 'cpu_stall(some avg10)=%.2f  [observation band < %s]   %s\n' \
+    "$cpu_stall" "$CPU_LIMIT" "$([ "$cpu_wait" = 1 ] && echo OBSERVE || echo ok)"
 fi
 # avg300 line — consumed by cap-from-gate (adaptive concurrency). Stable field name for the parser.
 if [ -z "${cpu_stall_avg300}" ]; then
@@ -747,7 +735,7 @@ else
   printf 'own_cpu_psi(some avg10)=%.2f  [own-idle band < %s] %s\n' \
     "$own_psi" "$own_psi_limit" "$([ "$own_idle" = 1 ] && echo own-idle || echo not-idle)"
 fi
-printf 'own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s own_cpu_max="%s" nr_throttled_before=%s nr_throttled_after=%s nr_throttled_delta=%s  [direct: this cgroup only — the host aggregate is shared]\n' \
+printf 'cgroup_role=gate-caller own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s own_cpu_max="%s" nr_throttled_before=%s nr_throttled_after=%s nr_throttled_delta=%s  [telemetry only; suite scope is created after admission]\n' \
   "$own_cgroup_dir" "$own_throttle" "$own_idle_enable" "$own_cpu_max" "$own_nr_throttled_before" "$own_nr_throttled_after" "$own_nr_throttled_delta"
 # gap-resource-gate-reads-lagging-loadavg-not-instantaneous-rd — the INSTANTANEOUS run-queue
 # components, printed beside the lagging loadavg line above. INFORMATIONAL, and the line says so:
@@ -782,8 +770,8 @@ if [ -n "${orphan_list}" ]; then
 fi
 
 if [ "$priority_override" = "1" ]; then
-  printf 'worktree_priority: ON (main-repo full suite — worktree scoped load %s node --test deferrable; CPU ceiling %s)\n' \
-    "$worktree_node_tests" "$WORKTREE_PRIORITY_CEILING"
+  printf 'worktree_priority: ON (main-repo full suite — worktree scoped load %s node --test is deferrable)\n' \
+    "$worktree_node_tests"
 fi
 
 # ── verdict line ───────────────────────────────────────────────────────────────────────────────────
@@ -797,17 +785,9 @@ if [ "$mem_wait" = 1 ] && [ "$MODE" = "full-suite" ]; then
 fi
 fi  # end else (text mode); --json branch emitted above
 
-# ── exit code: report mode always 0; gate mode 0=GO / 1=WAIT ───────────────────────────────────────
+# ── exit code: report mode always 0; gate mode follows the single VERDICT source ────────────────────
 if [ "$MODE" = "full-suite" ]; then
-  if [ "$priority_override" = "1" ] || [ "$own_idle" = "1" ]; then
-    # AC2 — the main-repo full suite proceeds despite CPU-WAIT / load-WAIT (worktree-sourced load is
-    # deferrable); memory is still a hard blocker (OOM cliff).
-    # own-cgroup-idle — the host CPU-WAIT is someone else's cgroup; mem/load were already required
-    # to be 0 when own_idle was decided above, so the same memory-only rule applies.
-    [ "$mem_wait" = 0 ]
-  else
-    [ "$cpu_wait" = 0 ] && [ "$mem_wait" = 0 ] && [ "$load_wait" = 0 ]
-  fi
+  [ "$VERDICT" = "GO" ]
   exit $?
 fi
 exit 0

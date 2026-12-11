@@ -52,13 +52,6 @@ const HOSTILE_AMBIENT = Object.freeze({
   RESOURCE_GATE_WORKTREE_PRIORITY_CEILING: "1",
 });
 
-/** The gate's `[limit …]` tokens — the bands it DECIDED WITH, in order. Compared instead of the
- *  whole report because the report also carries genuinely volatile readings (run queue, node proc
- *  counts) that are not the object of this test. */
-function limitBands(stdout) {
-  return stdout.match(/\[limit [^\]]*\]/g) ?? [];
-}
-
 /** Run `fn` with `process.env` carrying the given ambient knobs, restoring every touched key. */
 function withAmbient(knobs, fn) {
   const saved = new Map();
@@ -96,13 +89,13 @@ function markNestedUnsetStatement() {
 }
 
 // ── AC1 — runGate clears the production knobs ────────────────────────────────────────────────────
-test("AC1 — runGate is hermetic: an ambient RESOURCE_GATE_CPU_LIMIT=85 must not re-anchor the band", () => {
+test("AC1 — runGate is hermetic: an ambient RESOURCE_GATE_CPU_LIMIT=85 must not re-anchor the observation band", () => {
   const armed = withAmbient({ RESOURCE_GATE_CPU_LIMIT: "85" }, () =>
     runGate({ ...PINNED_SEAMS }, ["--for", "full-suite"]),
   );
   assert.equal(armed.status, 0, `cpu avg10=10 < 60 ⇒ GO (exit 0); got ${armed.status}\n${armed.stdout}`);
-  assert.match(armed.stdout, /\[limit 60\]/, "the gate must decide with its DEFAULT band, not the ambient mitigation");
-  assert.doesNotMatch(armed.stdout, /\[limit 85\]/, "the ambient RESOURCE_GATE_CPU_LIMIT=85 leaked into the gate's band");
+  assert.match(armed.stdout, /\[observation band < 60\]/, "the gate must report its DEFAULT observation band, not the ambient mitigation");
+  assert.doesNotMatch(armed.stdout, /observation band < 85/, "the ambient RESOURCE_GATE_CPU_LIMIT=85 leaked into the gate's observation band");
 });
 
 test("AC1 control — the clearing table is not a dead path: an EXPLICIT override still reaches the gate", () => {
@@ -112,7 +105,7 @@ test("AC1 control — the clearing table is not a dead path: an EXPLICIT overrid
   // directions: the same knob, named explicitly, MUST read 85.
   const explicit = runGate({ ...PINNED_SEAMS, RESOURCE_GATE_CPU_LIMIT: "85" }, ["--for", "full-suite"]);
   assert.equal(explicit.status, 0, `cpu avg10=10 < 85 ⇒ GO; got ${explicit.status}\n${explicit.stdout}`);
-  assert.match(explicit.stdout, /\[limit 85\]/, "an explicitly named override must reach the gate (otherwise AC1's arm is vacuous)");
+  assert.match(explicit.stdout, /\[observation band < 85\]/, "an explicitly named override must reach the gate (otherwise AC1's arm is vacuous)");
 });
 
 test("AC1 — the cleared set is DERIVED from resource-gate.sh, not hand-copied", () => {
@@ -130,16 +123,17 @@ test("AC1 — the cleared set is DERIVED from resource-gate.sh, not hand-copied"
   );
 });
 
-test("AC1 — ALL FIVE ambient knobs together change no `[limit …]` band (an un-cleared one cannot hide)", () => {
-  // One run with every hostile value set at once: any single un-cleared knob changes at least one
-  // band relative to the clean baseline, so this is a per-knob assertion at a fifth of the cost.
-  const clean = runGate({ ...PINNED_SEAMS }, ["--for", "full-suite"]);
-  const polluted = withAmbient(HOSTILE_AMBIENT, () => runGate({ ...PINNED_SEAMS }, ["--for", "full-suite"]));
-  assert.ok(limitBands(clean.stdout).length > 0, `the gate must print its bands; got:\n${clean.stdout}`);
+test("AC1 — ALL FIVE ambient knobs leave capacity policy values unchanged", () => {
+  const clean = runGate({ ...PINNED_SEAMS }, ["--for", "full-suite", "--json"]);
+  const polluted = withAmbient(HOSTILE_AMBIENT, () => runGate({ ...PINNED_SEAMS }, ["--for", "full-suite", "--json"]));
+  const values = (stdout) => {
+    const j = JSON.parse(stdout.trim());
+    return [j.cpu_limit, j.mem_limit_mb, j.load_over_factor, j.worktree_load_min, j.cpu_psi_observation_ceiling];
+  };
   assert.deepEqual(
-    limitBands(polluted.stdout),
-    limitBands(clean.stdout),
-    `an ambient production knob changed the gate's band.\nclean:\n${clean.stdout}\npolluted:\n${polluted.stdout}`,
+    values(polluted.stdout),
+    values(clean.stdout),
+    `an ambient production knob changed the reported policy values.\nclean:\n${clean.stdout}\npolluted:\n${polluted.stdout}`,
   );
 });
 
@@ -154,7 +148,7 @@ test("AC2 — mark_nested() unsets exactly the five production gate knobs", () =
   );
 });
 
-test("AC2 — the boundary statement, executed, makes a child read [limit 60] (and the control reads [limit 85])", () => {
+test("AC2 — the exec-to-node boundary preserves the host-admission observation defaults", () => {
   // The statement is READ OUT of scripts/test.sh (markNestedUnsetStatement) and executed by a real
   // bash — so deleting or emptying the unset reds HERE, and a re-typed copy in this file could
   // never mask that. The gate is the child, exactly as `exec node --test` would inherit it.
@@ -165,15 +159,15 @@ test("AC2 — the boundary statement, executed, makes a child read [limit 60] (a
 
   const armed = run(stmt);
   assert.equal(armed.status, 0, `GO expected (avg10=10); got ${armed.status}\n${armed.stdout}\n${armed.stderr}`);
-  assert.match(armed.stdout, /\[limit 60\]/, "a child of the exec-to-node boundary must read the DEFAULT band");
-  assert.doesNotMatch(armed.stdout, /\[limit 85\]/);
+  assert.match(armed.stdout, /\[observation band < 60\]/, "a child of the exec-to-node boundary must read the DEFAULT band");
+  assert.doesNotMatch(armed.stdout, /observation band < 85/);
 
-  // Negative control: the SAME command without the statement inherits the ambient 85 ⇒ [limit 85].
+  // Negative control: the SAME command without the statement inherits the ambient 85 observation band.
   // Without this arm the assertion above would also pass if the gate simply ignored the knob.
   const control = spawnSync("bash", ["-c", `bash "$1" --for full-suite`, "bash", GATE], { encoding: "utf8", env });
   assert.match(
     control.stdout,
-    /\[limit 85\]/,
+    /\[observation band < 85\]/,
     `control: an UNGUARDED child must inherit the ambient band (else the arm above proves nothing)\n${control.stdout}`,
   );
 });

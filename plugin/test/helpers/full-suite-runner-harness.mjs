@@ -127,12 +127,10 @@ export function runRunner({ root, command, laneCount, stateDir, runner, buckets,
   for (const knob of PRODUCTION_GATE_KNOBS) {
     if (!(knob in env)) delete mergedEnv[knob];
   }
-  // ── own-cgroup hermeticity (same task, AC4) ──────────────────────────────────────────────────────
-  // Those same WAIT tests assert the HOST-only verdict, but the gate's own-cgroup-idle branch reads
-  // the CALLER's real cgroup — idle (PSI 0.00) on a dev box, so it turns their WAIT into GO and
-  // makes the assertion host-state dependent. Disable that branch with its documented kill-switch,
-  // which the gate PRINTS (`own_idle_enabled=0`), so a disabled mechanism is never silent. A test
-  // that wants the own-idle branch drives it explicitly (resource-gate-s02 pins a busy fixture).
+  // ── caller-cgroup telemetry hermeticity ─────────────────────────────────────────────────────────
+  // The caller cgroup is not the future suite scope and no longer decides admission. Pin its
+  // diagnostic own-idle branch off by default so runner assertions do not depend on this test
+  // process's live cgroup; tests that inspect it opt in explicitly.
   if (!("RESOURCE_GATE_OWN_IDLE" in env)) mergedEnv.RESOURCE_GATE_OWN_IDLE = "0";
   // gap-systemd-run-limits-for-suite-and-heavy-ops seam — hermetic tests skip the REAL systemd-run
   // cgroup-scope wrapper by default (a temp-root fake suite needs no user systemd session); the

@@ -1406,9 +1406,9 @@ run_operational_checks() {
 }
 
 
-# resource_gate_check — consult the shared resource gate BEFORE a FULL-SUITE (glob-based default)
-# run (gap-no-resource-awareness-heavy-ops-run-blind, AC7). WAIT → the gate printed the numbers,
-# this exits non-zero — NEVER silently wait (silent wait is indistinguishable from a hang).
+# resource_gate_check — consult the host-capacity gate BEFORE a FULL-SUITE (glob-based default)
+# run (gap-no-resource-awareness-heavy-ops-run-blind, AC7). A WAIT means memory/load capacity is
+# unavailable or unmeasurable; high PSI is telemetry only when capacity headroom remains.
 # Scoped paths (explicit files, --for-task, non-default --group) skip the gate — they are the
 # verification path that must stay usable under load. QUAY_TEST_SKIP_RESOURCE_GATE=1 is the
 # test-only escape for a nested runner invoked inside an outer suite.
