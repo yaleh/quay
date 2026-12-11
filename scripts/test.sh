@@ -1123,7 +1123,12 @@ run_selected() {
   oh_full=0
   # Fail-closed pre-flight (AC0b): an unknown @test-group declaration must abort, not silently
   # degrade to engine — a dropped group cancels the isolation guarantee without going red.
-  check_group_declarations
+  # `run_early_gate` (runner-static-gate.ts, gap-early-gate-ratchet-import-boundary) rides on this
+  # line — same fold-onto-an-existing-line convention as the members above (this file's code lines
+  # are a shrink-only sh-census axis): the ratchet/import-boundary verdict is a pure read of the
+  # checked-in tree, so it is settled HERE, before the single-flight lock queue / resource gate /
+  # 70-checker fan-out / test run. ⛔ Additions use free comment lines, never new code lines.
+  check_group_declarations; run_early_gate
   # The resource gate guards the FULL-SUITE default (product,engine). A non-default --group is a
   # subset run (e.g. --group serial) — scoped, skip it (QUAY_TEST_SKIP_RESOURCE_GATE=1 is
   # honored inside resource_gate_check for nested runners).
@@ -1678,7 +1683,11 @@ elif [ "${1:-}" = "--for-task" ] || [ "${1:-}" = "--scoped" ]; then
     exit "${sel_code}"
   fi
   # Scoped static-check tier — the change-relevant subset (the full set is the full-suite gate's job).
-  run_scoped_static_checks "${task_id}"
+  # `run_early_gate` rides on the same line (gap-early-gate-ratchet-import-boundary): the
+  # ratchet/import-boundary checkers run BEFORE the scoped tier and the test run, so a red is settled
+  # in ~1s instead of after the selection + test stage. The full static gate re-runs the SHELL checkers
+  # unchanged (final authority); the suite re-runs their own test files, so the verdict is the same.
+  run_early_gate; run_scoped_static_checks "${task_id}"
   # A here-string always appends a newline, so `mapfile <<< ""` yields a 1-element [""] array — the
   # empty case MUST be guarded on the string itself, not on the array length.
   if [ -z "${sel_out}" ]; then
