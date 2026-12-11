@@ -281,12 +281,17 @@ test("AC3 — 两个标记在两态间可取假：非拒绝轮有 RUN-START 无 
 // ⛔ The default must stay OFF: --shards absent ⇒ the environment variable is UNSET (not "1").
 async function runRunnerShards(root, extraArgs) {
   const command = `bash -c 'echo "SHARDS=\${QUAY_SUITE_SHARDS:-unset}"; echo "# tests 1"; echo "# pass 1"; echo "# fail 0"; echo "# cancelled 0"'`;
+  // The SUITE THIS TEST RUNS UNDER may itself be in shard mode (QUAY_SUITE_SHARDS in the ambient
+  // env). Scrub it so the assertion measures what the RUNNER decides — not what the test inherited.
+  const env = { ...process.env, QUAY_TEST_SKIP_RESOURCE_GATE: "1" };
+  for (const k of Object.keys(env)) if (k.startsWith("QUAY_SUITE_SHARD")) delete env[k];
+  delete env.QUAY_SUITE_SHARDS;
   const child = spawn(
     process.execPath,
     ["--no-warnings", "--experimental-strip-types", RUNNER,
       "--root", root, "--state-dir", path.join(root, ".quay"),
       "--command", command, "--no-systemd-run", ...extraArgs],
-    { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, QUAY_TEST_SKIP_RESOURCE_GATE: "1" } },
+    { stdio: ["ignore", "pipe", "pipe"], env },
   );
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));

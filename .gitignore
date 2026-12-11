@@ -769,3 +769,9 @@ meta/*.lock
 # to that exact directory; if ownership is ambiguous, retain it. This scratch is not a durable carrier,
 # so it intentionally has no docs/carrier-registry.json entry.
 **/.quay/per-file-cpu-*/
+# Shard-mode certificates (gap-suite-parallel-shard-binding): one `<run>/shard-<i>.json` per shard
+# plus `<run>/fan-in.json`, written under the TESTED checkout's .quay by suite-scheduler's shard
+# parent. They are per-run evidence, never tracked source; leaving them untracked would dirty the
+# tree and make fan-in's clean-tree ff refuse EVERY task. (No docs/carrier-registry.json entry:
+# registry names are *.jsonl / *-control.json / *-state.json, and these are plain per-run .json.)
+**/.quay/suite-shard-certs/

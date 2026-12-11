@@ -954,7 +954,7 @@ test("shard mode CLI — a FAILING file inside a shard is red, but the certifica
       ["--no-warnings", "--experimental-strip-types", SCHEDULER_CLI,
         "--root", REPO_ROOT, "--main-root", REPO_ROOT,
         "--serial-concurrency", "1", "--lowconc-concurrency", "1", "--main-concurrency", "2",
-        "--shards", "2"],
+        "--shards", "2", "--shard-certs-dir", path.join(dir, "certs")],
       { input: `${f}\n`, encoding: "utf8", env: childEnv },
     );
     assert.equal(r.status, 1, `a failed file must make the shard round red (stderr: ${r.stderr})`);
