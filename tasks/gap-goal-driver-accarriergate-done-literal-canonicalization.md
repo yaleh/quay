@@ -1,7 +1,7 @@
 ---
 id: gap-goal-driver-accarriergate-done-literal-canonicalization
 title: AC-343 护栏回归：goal-driver.ts acCarrierGate 的裸 "done" 字面量迁移到 TASK_STATUS.DONE
-status: todo
+status: ready
 labels:
   - gap
   - defect
