@@ -1,7 +1,7 @@
 ---
 id: gap-event-dispatch-wakeup-fallback
 title: P1 EVENT-DISPATCH：事件唤醒派发并保留有界轮询 fallback
-status: todo
+status: ready
 labels:
   - gap
   - optimization

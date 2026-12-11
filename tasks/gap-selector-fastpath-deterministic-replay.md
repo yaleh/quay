@@ -1,7 +1,7 @@
 ---
 id: gap-selector-fastpath-deterministic-replay
 title: P0 SELECTOR-FASTPATH：单候选/确定性 override 快路、正确 repo root 与 replay
-status: ready
+status: done
 labels:
   - gap
   - optimization
@@ -77,11 +77,3 @@ goal_ac: AC-959
 - 真因：`kernel-sibling-resolution-check` exit=1，唯一命中 `[driver-root-anchor] plugin/scripts/driver-runtime.ts:3060 fs.existsSync(path.join(dir, "plugin"))` —— 快路在 driver-scope 文件里重拼了 workspace 形状，正是该规则禁的「布局知识散成两处」。
 - 修法：形状判据与向上走查收敛到 `repo-root.ts`（新增 `{strict:true}` 模式：只认 provider-root 两形 `.quay/config.yml` / bundle，miss=`""`，⛔ 不落裸 `.git`、不 spawn git、不回退 `process.cwd()`）；`driver-runtime.ts` 的 `isWorkspaceRootShape`/`walkToWorkspaceRoot` 变成对共享访问器的两行封装。⛔ 未改检查器、未加白名单/豁免。
 - 实测：checker `PASS — 554 kernel file(s) scanned, 0 naive kernel resource resolution(s)`；`driver-runtime-s12.test.mjs` 9/9；`kernel-sibling-resolution-check.test.mjs` 27/27 + mutation case exit 0；`repo-root{,-unification,-derivation-check}.test.mjs` 20/20。
-
-## Blocker
-
-**2026-12-11T00:41:23.299Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (683/683 files) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-selector-fastpath-deterministic-replay~wk-prod-anchor~1796949505458-971e6c.log
-- run_id：wk-prod-anchor
-- session_id：fc43e721-c0d4-4c18-8df1-e00c0b7a49ae
