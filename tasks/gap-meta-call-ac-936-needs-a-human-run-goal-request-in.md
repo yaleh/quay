@@ -22,8 +22,6 @@ AC-936 的判据要求主检出 `.quay/goal-requests.jsonl` 里至少一条被 d
 - `docs/evidence/2026-11-06-goal-request-queue.md`：「它由第一个真正调用该动词的人创建。worker 的写守卫禁止把主检出路径当作写目标」
 - `goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md`：「结果是：goal 的推进仍然依赖人读 round fact、人写任务、人恢复卡住的任务。」
 
-**PARKED**（2026-11-07，worker 会话记录，等人工裁定）：见 ## Worker Reading（读数 + 三条落地清单）与 ## Needs-Human（人可读的阻碍原因）；放的机械条件是一条可直接跑的只读检查，见 §5。本标记的理由见 §4：本任务的 `needs-human` 停放已被外部写入连退回三次。
-
 ## Worker Reading (2026-11-07) — 本任务需要 worker 产不出的东西
 
 **这是读数与落地清单，⛔ 不是裁定。** 本 worker 会话**未勾任何 AC**：两条 AC 的内容都是「人作出选择并落实」，
