@@ -1,7 +1,7 @@
 ---
 id: gap-meta-createautodrivetask
 title: meta-driver 自己立的修复任务不带 goal_ac，下一轮 AC→task 链接读不到『已有在办 owner』
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
