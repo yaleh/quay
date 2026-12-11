@@ -2,7 +2,7 @@
 id: gap-capability-ac8-production-face-scans-draft-acs
 title: 能力闸 AC8(生产面) 把 draft 提案算进「真判据」分母：AC-969 未交付的载体让 goal-store.test.mjs 转红 ⇒
   AC-355 的七个测试文件转假——扫描面收窄到承诺态，保留 achieved 正臂
-status: ready
+status: done
 labels:
   - gap
   - defect
