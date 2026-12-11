@@ -296,7 +296,11 @@ export { listGoalRecords, gateCriterion };
  *  gap-goal-achieved-but-failing-no-handler）。除此之外没有任何路径把 achieved 翻回 active/draft；
  *  一旦翻成 achieved 且载体证据成立即【锁定】。⇒ 只有「达成后不再回退」的状态才配写成目标判据；
  *  活性/监控类判据（如「某载体末次写入距今 < N 分钟」）会回退，翻 achieved 后该记录将永久声称
- *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。 */
+ *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。
+ *
+ *  ⛔ 本函数只发 `--status/--actor/--reason`（+ 可选 fidelity seam），**从不回传 criterion/expect**
+ *  ⇒ 载体清退在 goal-store 侧恒为**纯状态清退**（`pureRetreat`），不触发 P6/P6b 两道准入闸；清退
+ *  因此不需要 `--force`，那也正是 AC-967 能落地的前提（gap-meta-capabilityrefusalreason）。 */
 export async function writeGoalStatus(
   scriptRoot: string | null,
   id: string,
@@ -5192,8 +5196,12 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       } else if (ac.status === "achieved" && carrier.state === "not-done") {
         // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但没有 done 载体 = 该 AC 从未
         // 由实验落地背书。⛔ 不是「判据暂时红」的回退——判据在此不参与，载体证据才是确定性判定。
-        // `activating` 写回 active 会过 goal-store 的 P6 评估闸（判据必须可评估）；写被拒时把失败
-        // 如实记进 flips，下一轮照旧重判（不丢信息）。
+        // 写回 active 是一【纯状态清退】：只带 `--status/--actor/--reason`，criterion 与 expect 原样不动
+        // ⇒ goal-store 的 `pureRetreat` 判定成立，P6/P6b 这两道【准入】闸不再拦它（gap-meta-
+        // capabilityrefusalreason：此前它们把「清退」当成「新准入」来判，凡是 criterion 里嵌
+        // `quay task check <非 done 任务>` 的 AC（GOAL-918 的 AC-961/962/964/965/966 全是）就永远退不回来，
+        // 而这些 AC 恰恰是被 AC-967 要求退的 ⇒ 死锁）。写仍可能因其它原因被拒（如锁/竞态）：把失败
+        // 如实记进 flips，下一轮照旧重判（不丢信息），⛔ 不在此吞掉。
         const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
         const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
           actor: "goal-driver",

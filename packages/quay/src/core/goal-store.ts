@@ -766,8 +766,12 @@ export function createGoalStore(
       // (statusLog, P3) and the draft→active activation gate (P6).
       const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
       // The criterion AS STORED, captured BEFORE this write's `criterion` param overwrites it — the
-      // basis for the write-side attribution gate's shrink-only comparison (see below).
+      // basis for the write-side attribution gate's shrink-only comparison (see below), AND for the
+      // status-only-retreat exemption from the activation gates (see `pureRetreat` below).
       const priorCriterion = frontmatter.criterion;
+      // The `expect` AS STORED — the second input of the fidelity gate (P6b). Captured for the same
+      // reason as `priorCriterion`: a retreat that rewrites the claim is NOT a pure status retreat.
+      const priorExpect = frontmatter.expect;
       // ── goal-branch lifecycle pre-computation (SPEC-goal-branch §4.1/§4.2) ──────────────────────
       // All of it is read-only and happens before any mutation, so a refused write leaves nothing.
       // `root` is the git root of the goals dir (⛔ not `path.dirname` — hard rule 4 corollary 2);
@@ -832,7 +836,27 @@ export function createGoalStore(
       // ruling, precisely when criterion/expect were most likely just rewritten.
       // ⛔ The `prevStatus !== undefined` half is justified ONLY for those two CRITERION gates; it is
       // NOT a statement that the create path is gate-free (gap-goal-create-as-active-skips-zero-ac-gate).
-      const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active";
+      //
+      // ⛔ PURE STATUS RETREAT IS NOT AN ACTIVATION (gap-meta-capabilityrefusalreason, 2026-12-11).
+      // `achieved → active` with BOTH inputs of the admission gates unchanged (criterion AND expect)
+      // admits NOTHING new: the identical criterion was already judged and admitted when it first
+      // became active, and an `achieved` AC is re-run every round anyway (`check --achieved-failing`,
+      // the frozen sweep), so the retreat does not widen the execution surface by one command. What it
+      // DID do was deadlock the deterministic de-claim: goal-driver's AC-967 carrier retreat
+      // (achieved with no `done` `goal_ac` carrier ⇒ write `active`) routes through THIS predicate,
+      // and the non-overridable capability arm refused every de-claim whose criterion embeds
+      // `quay task check <non-done task>` — measured 2026-12-11 on GOAL-918: AC-961/962/964/965/966
+      // all refused with `criterion-status-dependent-gate`, so they stayed `achieved` over `ready`/
+      // `todo` carriers forever and AC-967 (the invariant forbidding exactly that state) could never
+      // pass. ⛔ The capability judgment itself is NOT relaxed — it is the question "is something NEW
+      // being admitted?" whose answer here is no. The negative arms are deliberately kept: a
+      // `draft → active` (or any retreat) that CHANGES the criterion still runs every gate below, and
+      // so does one that rewrites `expect` (the fidelity gate's own input, P6b).
+      const pureRetreat =
+        prevStatus === "achieved" &&
+        frontmatter.criterion === priorCriterion &&
+        frontmatter.expect === priorExpect;
+      const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active" && !pureRetreat;
       // P6-goal's OWN predicate — deliberately wider than `activating` by exactly the create half
       // (`prevStatus === undefined`), because P6-goal asks a DIFFERENT quantity (see the gate body):
       // how many AC records name this GOAL. The create completeness contract does not answer that
@@ -1017,6 +1041,10 @@ export function createGoalStore(
       // ⇒ REJECT with the reason surfaced on stderr. `--force` overrides for a deliberate
       // "I know it's not evaluable". Running the criterion is also the ONLY honest proof that it
       // survived the YAML round-trip — proven by running, not by remembering to check.
+      // ⚠️ `achieved → active` is EXEMPT here when it is a pure status retreat (see `pureRetreat`):
+      // the criterion is not being admitted, it is being de-claimed — it was judged on the way in and
+      // is re-run every round while achieved. Every other transition into active, and every retreat
+      // that rewrites criterion/expect, still hits both arms below.
       if (activating && !isGoalRecord && !force) {
         const criterionCmd = typeof frontmatter.criterion === "string" ? frontmatter.criterion : "";
         if (criterionCmd.trim() === "") {
@@ -1135,6 +1163,9 @@ export function createGoalStore(
       // `not-evaluated / "no judge configured"` value (visibility — 字段缺失不再与「判过且放行」同形).
       // ⛔ NOT in the ~42s hot loop — this is the activation hook only (goal-driver's per-round gate
       // path never calls it).
+      // Same `pureRetreat` exemption as P6, and for the same reason: the (criterion, expect) PAIR this
+      // gate judges is unchanged, so the verdict it would reach is the one already stored on the
+      // record (`fidelity:`) — a retreat that rewrites either input is NOT pure and is judged here.
       if (activating && !isGoalRecord && !force) {
         const judge = fidelityJudge ?? storeFidelityJudge;
         if (typeof judge === "function") {
