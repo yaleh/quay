@@ -1,7 +1,7 @@
 ---
 id: gap-oom-fixture-unit-naming-and-classifier
 title: 故意 OOM 的负控制 scope 全用自动名，内核日志里预期控制与真事故同形 ⇒ 无法分类
-status: todo
+status: ready
 labels:
   - gap
 parent: null
