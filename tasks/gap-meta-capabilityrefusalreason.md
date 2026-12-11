@@ -57,6 +57,9 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
+## Dark axis（ADR-007）
+- L_G：该轴仍暗,理由: 本改动只在既有函数内收窄一个谓词（goal-store 的 activating 输入），新模块 build-entry-guard.mjs 仅被构建脚本 import、不进包间依赖图，packages/quay/src 与 packages/quay-native/src 的依赖边一条未增删；本轮未跑 archguard analyze，故没有可比的前后 L_D/L_G 读数可贴。
+
 ## Evidence
 **① 修前实测** —— 五条真 AC 的判据经同一 `judgeCriterionCapability` 全部被能力臂拒：
 `AC-961/962/964/965/966 => not-evaluated criterion-status-dependent-gate status-dependent-task-check:<carrier>`。
@@ -78,7 +81,7 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 - `plugin/test/criterion-fidelity-gate.test.mjs` ⑦/⑦b/⑨：改为**改写 expect** 的 reopen，原断言不变。
 - 构建入口守卫从 3 处各写一份改为**共用一份** `packages/quay/scripts/build-entry-guard.mjs`；剩余未修的同族点（`plugin/scripts/*.ts` 共 11 个文件的 `path.resolve(argv[1]) === fileURLToPath(import.meta.url)`、`packages/quay/test/helpers/shared-dist-build.mjs`、`plugin/test/helpers/real-install-shared-build.mjs`）已 grep 计数，属另一个（TS 侧）清扫面，本任务不扩。
 
-**⑥ scoped 门** —— 见 Verify（唯一红为已登记的基线红 `能力闸 AC8(生产面)`）。
+**⑥ 验证读数** —— scoped 门 `scripts/test.sh --for-task … --allow-thin`：`tests 207 / pass 207 / fail 0`（exit 0）；`--verify-run`：`classification:"green"`, `mustFix:[]`（wall 83s）。此前唯一的红 `能力闸 AC8(生产面)` 是本轮早些时候的**基线红**（AC-964 的载体 `gap-suite-parallel-shard-binding` 当时是 `ready`），该载体本轮已 done ⇒ 该红已消失，无需 A/B 豁免。
 
 ## Touches
 - `packages/quay/src/core/goal-store.ts`
