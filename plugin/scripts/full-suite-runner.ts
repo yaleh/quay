@@ -188,7 +188,7 @@ import { readSuiteParams, suiteParamsToEnv } from "./suite-params.ts";
 // file is a HUB (suite-bucket-hub-list.ts HUB_FILES), so a change to any of them still forces the full
 // suite (harness-critical must be fully verified). `writeState` is imported but NOT re-exported (it
 // stays module-private to this boundary, same as before the split).
-import { gateScanCause, isFailureLine, buildStaticCheckFailures } from "./runner-red-parse.ts";
+import { gateScanCause, isFailureLine, buildStaticCheckFailures, specTestAtFile, specFailureTestName } from "./runner-red-parse.ts";
 import { concurrentSuiteSlots, hostParallelism, spliceConcurrency, defaultLowconcConcurrency, testProcessesInUse } from "./runner-concurrency.ts";
 import { readVerifiedCommit, readTreeState, contentHash, snapshotAssertionSurface } from "./runner-tree-state.ts";
 import type { AssertionSurfaceSnapshot } from "./runner-tree-state.ts";
@@ -4190,6 +4190,16 @@ export async function run(argv: string[]): Promise<number> {
   const redFailures: SuiteFailure[] = [];
   let pendingFailure: SuiteFailure | null = null;
   let detailRemaining = 0;
+  // gap-ac8-production-surface-billed-per-task AC3 — spec-reporter STRUCTURED attribution. The reporter
+  // emits `test at <file>:<line>:<col>` immediately BEFORE its `✖ <name> (<ms>)`; the failure line
+  // itself carries no path. The old code only scanned FORWARD for a path token, so with the dual
+  // reporter (spec→stdout, measure-suite-reporter→stderr) an interleaved sibling file's `__PERFILE__`
+  // line won the attribution (round 68: goal-store.test.mjs's AC8 red was recorded under
+  // plugin/test/dispatch-gap-profile.test.mjs). `pendingSpecTestAt` is the (one-shot) identity the
+  // reporter itself stated; a stale one is bounded by SPEC_TEST_AT_WINDOW lines.
+  let pendingSpecTestAt: { file: string; seq: number } | null = null;
+  let streamSeq = 0;
+  const SPEC_TEST_AT_WINDOW = 6;
   // gap-concurrent-write-mutable-tree-false-positive-red — PROVISIONAL tree-mutation annotation at
   // EARLY-red time (memoized): the FIRST red write fires the SUITE-RED event, so it must carry the
   // concurrent-write FP-candidate annotation for the event to show it (the terminal write later
@@ -4428,8 +4438,19 @@ export async function run(argv: string[]): Promise<number> {
 
   const onLine = (line: string) => {
     logStream.write(line + "\n");
+    streamSeq += 1;
     // Keep the last non-empty stream line for the fail-closed catch-all synthesis (AC1).
     if (line.trim()) lastStreamLine = line;
+    // gap-ac8-production-surface-billed-per-task AC3 — remember the identity the reporter stated for
+    // the NEXT `✖ <name> (<ms>)` line (`test at <file>:<line>:<col>`, emitted on stdout immediately
+    // before it). Out-of-repo / unreadable paths leave it unset (⛔ no fabricated attribution).
+    {
+      const testAt = specTestAtFile(line);
+      if (testAt !== null) {
+        const rel = normalizeFailureFile(testAt, root);
+        if (rel) pendingSpecTestAt = { file: rel, seq: streamSeq };
+      }
+    }
     // gap-verification-round-observability-holes AC1 — time the flock wait from test.sh's own
     // lock-acquire markers. First marker wins; the acquired marker closes it. Independent of the
     // phase/verdict machinery below (pure addition — it cannot flip the verdict).
@@ -4738,12 +4759,28 @@ export async function run(argv: string[]): Promise<number> {
       // AC2 — mark RED immediately, while the run is still in progress. reason=failed (AC5: this
       // IS a real failure — the stop-dispatch signal). Record the failure LINE (the 判定信息 —
       // which test failed is already known) + open a short detail lookahead for the file context.
-      // A file on the failure line itself (vitest `❯ <file>` / `test at <file>`) is captured now;
-      // TAP detail-block files are captured by the lookahead.
-      const failure: SuiteFailure = enrichFailure({ line: summaryLine, file: extractFailureFile(summaryLine, root) });
+      // A file on the failure line itself (vitest `❯ <file>`) is captured now; TAP detail-block files
+      // are captured by the lookahead.
+      // ⛔ gap-ac8-production-surface-billed-per-task AC3: a spec-reporter per-test failure
+      // (`✖ <name> (<ms>)`) gets its file ONLY from the structured `test at` line the reporter emitted
+      // immediately before it. Forward lookahead is DISABLED for that shape: with the dual reporter it
+      // can walk into an interleaved sibling file's lines and bill the red to the wrong file (round 68:
+      // goal-store AC8 → plugin/test/dispatch-gap-profile.test.mjs). No `test at` ⇒ no file (unknown),
+      // never a guess from the test NAME's own path tokens.
+      const specName = specFailureTestName(summaryLine);
+      let failureFile: string | undefined;
+      if (specName !== null) {
+        if (pendingSpecTestAt !== null && streamSeq - pendingSpecTestAt.seq <= SPEC_TEST_AT_WINDOW) {
+          failureFile = pendingSpecTestAt.file;
+        }
+        pendingSpecTestAt = null; // one-shot: one `test at` prefaces exactly one `✖` line
+      } else {
+        failureFile = extractFailureFile(summaryLine, root);
+      }
+      const failure: SuiteFailure = enrichFailure({ line: summaryLine, ...(failureFile === undefined ? {} : { file: failureFile }) });
       if (redFailures.length < MAX_RECORDED_FAILURES) redFailures.push(failure);
       pendingFailure = failure;
-      detailRemaining = 15;
+      detailRemaining = specName === null ? 15 : 0;
       if (!redAtIso) redAtIso = new Date().toISOString();
       writeSuiteState({
         state: "red",
