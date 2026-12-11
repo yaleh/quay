@@ -46,10 +46,10 @@ AC-967（GOAL-918）的 runnable 判据要求：GOAL-918 的每条 `achieved` AC
 
 ## AC
 
-- [ ] `node --test plugin/test/goal-ac-carrier-gate.test.mjs` exit 0，且生产形状臂断言 `flip.ok === true` 与磁盘 `status: active`；判据可取假：去掉纯清退豁免后该臂变红（红读数贴进 Evidence）。
-- [ ] 在本任务工作树内 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-967` 输出 `"verdict": "pass"`（exit 0）。
-- [ ] 工作树内 `goals/AC-965-*.md` 与 `goals/AC-966-*.md` 的 `status: active`，且 statusLog 有一条 actor 为本任务、reason 点名非 done 载体的记录。
-- [ ] 同测试文件的负控通过：`draft→active`（同一 status-dependent criterion）仍 exit 2 `criterion-status-dependent-gate`；`achieved→active` 但改写了 criterion 的转换仍走完整闸。
+- [x] `node --test plugin/test/goal-ac-carrier-gate.test.mjs` exit 0，且生产形状臂断言 `flip.ok === true` 与磁盘 `status: active`；判据可取假：去掉纯清退豁免后该臂变红（红读数贴进 Evidence）。
+- [x] 在本任务工作树内 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-967` 输出 `"verdict": "pass"`（exit 0）。
+- [x] 工作树内 `goals/AC-965-*.md` 与 `goals/AC-966-*.md` 的 `status: active`，且 statusLog 有一条 actor 为本任务、reason 点名非 done 载体的记录。
+- [x] 同测试文件的负控通过：`draft→active`（同一 status-dependent criterion）仍 exit 2 `criterion-status-dependent-gate`；`achieved→active` 但改写了 criterion 的转换仍走完整闸。
 
 ## DoD
 
@@ -59,6 +59,40 @@ AC-967（GOAL-918）的 runnable 判据要求：GOAL-918 的每条 `achieved` AC
 2. 合并可见于主检出后，下一轮 `.quay/goal-round.jsonl` 的 `criteria` 里 AC-967 为 `verdict: "pass"`，GOAL-918 不再有「achieved 且载体非 done」的 AC；AC-965/AC-966 保持 `active`，没有被 I2 翻回 achieved。
 3. 清退机制由**效果**证明（`flips.ok === true` + 磁盘写入），不是由「发起过写」证明——这正是上一次修复的仪器缺陷。
 4. 复核命令：`node packages/quay/bin/quay.js goal gate AC-967 | grep -q '"verdict": "pass"' && echo CLOSED`。
+
+## Evidence
+
+工作树 `/home/yale/work/quay-worktrees/gap-goal918-carrier-retreat-prod-shaped-gate`，2026-12-11T08:0x–08:1xZ。
+
+**Plan 步骤 1（修前复现，两条读数）**
+
+- `goal gate AC-967` ⇒ `EXIT=1`，`"verdict": "fail"`，reason 逐字：`acceptance failed (exit 1) — achieved ACs not backed by a done experiment task: AC-965->gap-fleet-concurrency-resource-scan:needs-human | AC-966->gap-meta-incremental-finding-fingerprint:todo`
+- `goal write AC-965 --status active --actor … --reason "probe"` ⇒ `EXIT=2`，`goal-store: write failed: cannot activate AC-965: criterion-status-dependent-gate: criterion refused BEFORE execution … status-dependent-task-check: gap-fleet-concurrency-resource-scan … declares status=needs-human …`
+
+**AC1（测试绿 + 判据可取假）**
+
+- `node --test plugin/test/goal-ac-carrier-gate.test.mjs` ⇒ `EXIT=0`，`tests 9 / pass 9 / fail 0`；⑤ 断言 `flip.ok === true` 且磁盘 `status: active`，⑧ 三条负控全绿。
+- 变异：把 `activating` 尾部的 `&& !pureRetreat` 去掉后跑 `--test-name-pattern "⑤"` ⇒ 红：`AssertionError … achieved 但无 done 载体 ⇒ 退回 active（不是人工写入）`，`actual: 'achieved'` / `expected: 'active'`（写被 capability 臂拒绝，磁盘没变）。恢复后 9/9 绿。
+
+**AC2（AC-967 的判据在生产形状下 pass）**
+
+- `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-967 --root <worktree>` ⇒ `EXIT=0`，`"verdict": "pass"`，reason `acceptance passed (exit 0)`。
+
+**AC3（两条真实 AC 经 ABI 清退）**
+
+- `goal write AC-965 --status active --actor gap-goal918-carrier-retreat-prod-shaped-gate --reason "AC-967: achieved without a done goal_ac carrier (gap-fleet-concurrency-resource-scan:needs-human)"` ⇒ `EXIT=0`；`goals/AC-965-*.md` = `status: active`，statusLog 末条 `from: achieved / to: active / actor: gap-goal918-carrier-retreat-prod-shaped-gate / reason: "AC-967: achieved without a done goal_ac carrier (gap-fleet-concurrency-resource-scan:needs-human)"`。
+- AC-966 同形，reason 点名 `gap-meta-incremental-finding-fingerprint:todo`；`status: active`，statusLog 同上。
+- 两条都不是手改 `status:` 字段：写入由 goal-store CLI 完成（`updatedAt` 与 statusLog `at` 均为本次写）。
+
+**AC4（负控）**
+
+- `draft→active`（同一 status-dependent criterion）⇒ `EXIT=2`，stderr 含 `criterion-status-dependent-gate`，磁盘仍 `draft`。
+- `achieved→active` 但 `--criterion` 改写为指向 `carrier-other` 的判据 ⇒ `EXIT=2`，stderr 同时含 `criterion-status-dependent-gate` 与 `carrier-other`（闸判的是**新**文本），磁盘仍 `achieved`。
+- `achieved→active` 但 `--expect` 改写 ⇒ `EXIT=2`，`criterion-status-dependent-gate`，磁盘仍 `achieved`。
+
+**Plan 步骤 6（不会被 I2 翻回）**
+
+- 两条 AC 的 criterion 是 status-dependent 的 `task check <非 done 载体>`：`goal gate` 一面即被 capability 闸判 `not-evaluated`（cause `capability`），I2 只在 `verdict === "pass"` 时翻 achieved ⇒ 保持 `active`。
 
 ## ADR-007 dark axis
 
