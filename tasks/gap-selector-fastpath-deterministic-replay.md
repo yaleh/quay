@@ -1,7 +1,7 @@
 ---
 id: gap-selector-fastpath-deterministic-replay
 title: P0 SELECTOR-FASTPATH：单候选/确定性 override 快路、正确 repo root 与 replay
-status: ready
+status: done
 labels:
   - gap
   - optimization
