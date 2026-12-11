@@ -10,12 +10,16 @@
 // AC-961/962/964/965/966 全是）就永远退不回 active，而 AC-967 —— 那条**禁止**「achieved 却无 done 载体」
 // 的判据 —— 因此永远过不了。2026-12-11T03:37:14Z 的生产读数（divergences.AC-967.reason）逐条点名了它们。
 //
-// 修法（⛔ 不新建并行机制）：把「准入」judge 的输入改对——P6/P6b 问的是「有没有**新东西**被准入」。
-// achieved→active 且 criterion 与 expect 都未改写 ⇒ 什么都没新准入（同一条判据当初正是过这两道闸才进的
+// 修法（⛔ 不新建并行机制）：把「准入」judge 的输入改对——准入闸问的是「有没有**新东西**被准入」。
+// achieved→active 且 criterion 与 expect 都未改写 ⇒ 什么都没新准入（同一条判据当初正是过 P6 才进的
 // active，且 achieved 的 AC 每轮本来就被 `check --achieved-failing` / 冻结轮转重跑）⇒ 不是激活。
 // 负臂原样保留：draft→active，以及任何**改写了** criterion/expect 的 reopen，照旧过全部闸。
 //
-// 七臂，各自独立取假：
+// ⚠️ 豁免的边界（2026-12-11 语义合并）：**只到 P6（能力/可评估性臂），不到 P6b（保真性臂）**。
+// 本分支最初的写法是「从 `activating` 整体豁免」，那会连 P6b 与 `--force` 留痕一起关掉；develop
+// 221b0de17 已裁定收窄到 P6 并落地，本文件按该裁定对齐（详见 A8 臂头注释）。
+//
+// 九臂，各自独立取假：
 //   A1 正臂   —— achieved + criterion 嵌 `quay task check <非 done>` ⇒ 写 active **被接受**（statusLog 留痕）；
 //   A2 负臂   —— 同一判据 draft→active ⇒ **被拒**，code = criterion-status-dependent-gate，盘上仍是 draft；
 //   A3 负臂   —— achieved→active 但**改写 criterion**（仍嵌 task check）⇒ **被拒**，盘上仍是 achieved；
@@ -23,6 +27,9 @@
 //   A5 值相等 —— achieved→active 且**显式重传逐字相同的** criterion/expect ⇒ 仍被接受（豁免按内容，
 //                ⛔ 不是按「argv 里有没有这个参数」——后者会让一次幂等回传意外关掉豁免）；
 //   A6 输入边界 —— achieved→active 只改写 `expect` ⇒ **被拒**（豁免窄到「两道闸的输入都没变」）；
+//   A7 负臂   —— 遗留 achieved 记录**无 criterion** ⇒ 清退仍被拒（not-evaluated：它从未被准入过）；
+//   A8 边界   —— 纯清退豁免 P6 但**照旧过 P6b**：vacuous 判官仍拒 / faithful 放行并落 fidelity，
+//                且 draft→active 同判同拒（豁免没有扩到保真性臂，也没有顺带削弱准入面）；
 //   B1 端到端 —— 真 goal 轮（`runGoalRound`）：achieved AC + 非 done 载体 + 上述判据 ⇒ flips 记
 //                `to=active, ok:true` 且盘上读 active（AC-967 的那条路真的通了，⛔ 不是 store 单测的回声）。
 //
@@ -246,28 +253,80 @@ test("A7 负臂：遗留 achieved 记录无 criterion 字段 ⇒ 清退仍被拒
   assert.equal(diskStatus(root, "AC-002"), "achieved", "被拒的写不得留下任何改动");
 });
 
-// ── A8 负控制：纯清退不咨询保真性判官（⛔ 每轮一次 LLM spawn，且它能再拒一次确定性清退） ────────
+// ── A8 负控制：豁免的边界 = P6（能力臂），⛔ 不到 P6b（保真性臂） ───────────────────────────
+//
+// 本臂的判据在语义合并时改过一次，理由要留在这里（硬规则 8：同一编号不复用，但同一臂的
+// 判据可以随已落地的裁定收窄——必须写明是谁裁的）：
+//   develop 221b0de17（2026-12-11T16:55+0800，晚于本任务分支的 11d91d5e8）明确裁定
+//   「pure retreat skips ONLY the P6 capability block, not the fidelity gate」，理由是整体豁免
+//   activating 会连带关掉 P6b 与 --force 留痕，三条既有保真性闸臂（⑦/⑦b/⑨）变红。
+//   ⇒ 本任务分支原先「连 P6b 一起豁免」的写法是对该裁定的反转，语义合并时以 develop 为准。
+// 于是本臂要守的**不是**「不咨询判官」，而是「豁免的边界就在 P6」：
+//   · 纯清退 + vacuous 判官 ⇒ 仍被 P6b 拒（豁免没有扩到保真性臂）；
+//   · 纯清退 + faithful 判官 ⇒ 放行且 fidelity 落记录（P6b 真的跑过，⛔ 不是字段缺失）；
+//   · 负控制：draft→active 同判同拒（P6b 不是 retreat-only，收窄没有顺带削弱准入面）。
 
-test("A8 负控制：纯状态清退不 spawn 保真性判官，也不写 fidelity（判官哪怕判 vacuous 也拦不住清退）", () => {
-  const root = mkRoot();
-  const criterion = taskCheckCriterion(root);
-  seedAc(root, { criterion, status: "achieved" });
-  seedTask(root, { status: "todo" });
+test("A8 边界：纯状态清退豁免 P6（能力臂）但照旧过 P6b（保真性臂）——vacuous 仍拒 / faithful 放行并落 fidelity", () => {
+  const vacuous = (() => {
+    const root = mkRoot();
+    seedAc(root, { criterion: taskCheckCriterion(root), status: "achieved" });
+    seedTask(root, { status: "todo" });
+    let judgeCalls = 0;
+    const store = createGoalStore(path.join(root, "goals"), {
+      fidelityJudge: () => {
+        judgeCalls += 1;
+        return { stdout: '{"verdict":"vacuous"}', exitCode: 0 };
+      },
+    });
+    assert.throws(
+      () => store.write("AC-002", { status: "active", actor: "goal-driver", reason: "AC-967 carrier retreat" }),
+      (err) => {
+        assert.match(String(err.message), /cannot activate AC-002/);
+        return true;
+      },
+      "纯清退仍须过 P6b：vacuous 判官拒它（豁免若扩到 P6b，这条会变绿 ⇒ 判据能取假）",
+    );
+    assert.equal(judgeCalls, 1, "P6b 被咨询了一次（直接量：判官调用计数）");
+    assert.equal(diskStatus(root, "AC-002"), "achieved", "被拒的清退不得留下任何改动");
+  })();
 
-  // 判官接缝直接注入：call 计数是直接量（⛔ 不看 stderr、不看耗时）。
-  let judgeCalls = 0;
-  const store = createGoalStore(path.join(root, "goals"), {
-    fidelityJudge: () => {
-      judgeCalls += 1;
-      return { verdict: "vacuous", reason: "would refuse an admission" };
-    },
-  });
-  const vm = store.write("AC-002", { status: "active", actor: "goal-driver", reason: "AC-967 carrier retreat" });
+  const faithful = (() => {
+    const root = mkRoot();
+    seedAc(root, { criterion: taskCheckCriterion(root), status: "achieved" });
+    seedTask(root, { status: "todo" });
+    let judgeCalls = 0;
+    const store = createGoalStore(path.join(root, "goals"), {
+      fidelityJudge: () => {
+        judgeCalls += 1;
+        return { stdout: '{"verdict":"faithful"}', exitCode: 0 };
+      },
+    });
+    const vm = store.write("AC-002", { status: "active", actor: "goal-driver", reason: "AC-967 carrier retreat" });
+    assert.equal(vm.status, "active", "P6 豁免 ⇒ 能力臂不再拒这条清退（这是 A1 的同一路径，此处重述其边界）");
+    assert.equal(judgeCalls, 1, "P6b 跑过（⛔ 不是「没人问过」）");
+    assert.equal(vm.fidelity?.verdict, "faithful", "P6b 的判定落记录（⛔ 字段缺失不算通过）");
+    assert.equal(diskStatus(root, "AC-002"), "active");
+  })();
 
-  assert.equal(vm.status, "active", "清退必须被接受");
-  assert.equal(judgeCalls, 0, "纯状态清退不得 spawn 保真性判官（被 judged 的输入没变）");
-  assert.equal(vm.fidelity, undefined, "豁免成立 ⇒ 不写 fidelity（⛔ 不把没跑过的闸写成 not-evaluated）");
-  assert.equal(diskStatus(root, "AC-002"), "active");
+  const draftNegative = (() => {
+    const root = mkRoot();
+    seedAc(root, { criterion: taskCheckCriterion(root), status: "draft" });
+    seedTask(root, { status: "todo" });
+    const store = createGoalStore(path.join(root, "goals"), {
+      fidelityJudge: () => ({ stdout: '{"verdict":"vacuous"}', exitCode: 0 }),
+    });
+    assert.throws(
+      () => store.write("AC-002", { status: "active" }),
+      (err) => {
+        assert.match(String(err.message), /cannot activate AC-002/);
+        return true;
+      },
+      "负控制：draft→active 同样过 P6b——收窄没有把准入面一起削弱",
+    );
+    assert.equal(diskStatus(root, "AC-002"), "draft");
+  })();
+
+  void vacuous; void faithful; void draftNegative;
 });
 
 // ── B1 端到端：AC-967 的清退路径真的通了 ────────────────────────────────────────────────────

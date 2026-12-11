@@ -299,8 +299,11 @@ export { listGoalRecords, gateCriterion };
  *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。
  *
  *  ⛔ 本函数只发 `--status/--actor/--reason`（+ 可选 fidelity seam），**从不回传 criterion/expect**
- *  ⇒ 载体清退在 goal-store 侧恒为**纯状态清退**（`pureRetreat`），不触发 P6/P6b 两道准入闸；清退
- *  因此不需要 `--force`，那也正是 AC-967 能落地的前提（gap-meta-capabilityrefusalreason）。 */
+ *  ⇒ 载体清退在 goal-store 侧恒为**纯状态清退**（`pureRetreat`），P6（能力/可评估性）不再拦它；清退
+ *  因此不需要 `--force`，那也正是 AC-967 能落地的前提（gap-meta-capabilityrefusalreason）。
+ *  ⚠️ 豁免的边界**只到 P6，不到 P6b**（develop 221b0de17 的裁定：整体豁免会连 P6b 与 `--force`
+ *  留痕一起关掉）。P6b 在清退上照旧执行——生产里没有接 `fidelityJudge` seam 时它只落一个
+ *  `not-evaluated / no judge configured` 值、不拒绝，所以清退这条路是通的；⛔ 别据此以为 P6b 被关掉了。 */
 export async function writeGoalStatus(
   scriptRoot: string | null,
   id: string,
@@ -5197,10 +5200,12 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但没有 done 载体 = 该 AC 从未
         // 由实验落地背书。⛔ 不是「判据暂时红」的回退——判据在此不参与，载体证据才是确定性判定。
         // 写回 active 是一【纯状态清退】：只带 `--status/--actor/--reason`，criterion 与 expect 原样不动
-        // ⇒ goal-store 的 `pureRetreat` 判定成立，P6/P6b 这两道【准入】闸不再拦它（gap-meta-
-        // capabilityrefusalreason：此前它们把「清退」当成「新准入」来判，凡是 criterion 里嵌
+        // ⇒ goal-store 的 `pureRetreat` 判定成立，P6（能力/可评估性）这道【准入】闸不再拦它（gap-meta-
+        // capabilityrefusalreason：此前它把「清退」当成「新准入」来判，凡是 criterion 里嵌
         // `quay task check <非 done 任务>` 的 AC（GOAL-918 的 AC-961/962/964/965/966 全是）就永远退不回来，
-        // 而这些 AC 恰恰是被 AC-967 要求退的 ⇒ 死锁）。写仍可能因其它原因被拒（如锁/竞态）：把失败
+        // 而这些 AC 恰恰是被 AC-967 要求退的 ⇒ 死锁）。
+        // ⚠️ P6b（保真性）**仍在**：豁免只到 P6（develop 221b0de17 裁定）；生产未接 judge seam，
+        // 它只落 `not-evaluated / no judge configured`、不拒绝。写仍可能因其它原因被拒（如锁/竞态）：把失败
         // 如实记进 flips，下一轮照旧重判（不丢信息），⛔ 不在此吞掉。
         const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
         const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
