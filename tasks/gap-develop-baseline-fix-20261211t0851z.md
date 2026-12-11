@@ -57,13 +57,6 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-11T08:51:3
 ## ADR-007 暗轴
 该轴仍暗,理由:本任务只改测试夹具的 hermeticity 与断言确定性（ambient RESOURCE_GATE_CPU_LIMIT 泄漏、own-cgroup-idle 杀开关、poll 预算），未改变模块依赖结构，无新增 L_D/L_G 读数。
 
-## Blocker
-
-**2026-12-11T09:39:55.722Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (1128/1128 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-develop-baseline-fix-20261211t0851z~wk-prod-anchor~1796981996156-86bcb1.log
-- run_id：wk-prod-anchor
-
 ## 本轮验证记录（2026-12-11T17:5xZ，worker）
 
 上一轮 suite 的静态门 `it0-split-or-commit-check(exit=1)` **不是**本任务改动引入的：它在 worktree 的**陈旧任务快照**上判定 `gap-ac8-production-surface-billed-per-task` 为 done 而其 `depends_on` 仍是 ready。develop 上该任务实际是 `ready`、两条依赖均 `done` —— 即 worktree 落后 develop 51 个提交造成的时点假象。修法 = 按要求合并 develop（3 个测试文件冲突，均取 develop 侧已落地的 `gap-resource-gate-test-surface-env-hermeticity` 更强版本：`gateSpawnEnv` 辅助 / `RACE_READY_BOUND_MS` / 五个生产阈值全部 `undefined` 清除），随后重跑该 checker ⇒ `PASS: 3376 task(s) checked — no split-or-commit violations`。
@@ -74,3 +67,13 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-11T08:51:3
 - `worker-driver.ts --verify-run` ⇒ `classification: "green"`, `exitCode: 0`, `mustFix: []`, `failures: []`
 - `anti-drift-touches-check` ⇒ `ANTI-DRIFT OK — 4 actual file(s), all within declared Touches (7 glob(s))`
 - `it0-split-or-commit-check --root <worktree>` ⇒ **PASS**
+
+## Blocker
+
+**2026-12-11T11:17:53.441Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-develop-baseline-fix-20261211t0851z.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-develop-baseline-fix-20261211t0851z -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor
+- session_id：f282115d-079f-4f59-84b3-1051ca7b0ee9

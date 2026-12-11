@@ -1,7 +1,7 @@
 ---
 id: gap-meta-accarriergate
 title: AC-967 的载体清退写入被 goal-store 的 P6 激活闸硬拒：achieved→active 结构性不可达
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
