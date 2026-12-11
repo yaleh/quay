@@ -45,8 +45,12 @@ ExecStartPre=-/usr/bin/docker rm -f gh-runner-quay
 #    the HOST's 31/31 GiB swap was already full). swap == memory ⇒ `memory.swap.max=0`: 64 GiB is
 #    the OOM line, not a speed bump that drags the host into thrash.
 #  · --pids-limit=4096 — the container-level backstop for fork bombs (was `PidsLimit=null`). This
-#    is a ceiling, not a target (measured peak ~450 pids in a full job); `pids.events`'s `max`
-#    counter is the direct reading for "did it ever bind".
+#    is a ceiling, not a target (measured peak ~650 pids during a real `test` job); `pids.events`'s
+#    `max` counter is the direct reading for "did it ever bind".
+#    ⛔ 4096 also feeds systemd's `DefaultTasksMax` (15% × 4096 = 614) INSIDE the container, which
+#    capped the runner service below the suite's peak and killed jobs with `fork: EAGAIN`. That half
+#    is fixed in the image (`.github/runner/Dockerfile` → `gh-runner.service` `[Service]`
+#    `TasksMax=infinity`) — not by raising this number.
 #  · --cpuset-cpus=0-31 — `--cpus=32` only writes `cpu.max`; it does NOT enter the affinity mask,
 #    so `nproc` and `os.availableParallelism()` inside the container still report 128 (the image's
 #    default node v18 reads sched_getaffinity) — every tool that does not go through setup-node
