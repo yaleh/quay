@@ -96,3 +96,10 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 - `packages/quay/scripts/build-plugin-dist.mjs`
 - `packages/quay-native/scripts/build-dist.mjs`
 - `tasks/gap-meta-capabilityrefusalreason.md`
+
+## Blocker
+
+**2026-12-11T05:03:12.381Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 926 lines (lines 516-1441); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- run_id：wk-prod-anchor
