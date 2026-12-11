@@ -99,3 +99,10 @@ ANTI-DRIFT OK: … 2 actual file(s), all within declared Touches (3 glob(s))
 - .github/runner/gh-runner-quay.service (new)
 - .github/runner/Dockerfile
 - tasks/gap-ci-runner-container-memory-cpu-swap-limits.md
+
+## Blocker
+
+**2026-12-11T06:13:55.321Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=resource-gate-wait ts=2026-12-11T06:15:17.317Z reason="resource gate says WAIT — => WAIT: CPU 饥饿（some avg10 >= 60）。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s）" — no test was executed by this round
+- run_id：wk-prod-anchor
