@@ -93,11 +93,11 @@ EXIT=0
 ### ② 前置当场复核（⛔ 不采信上一轮读数）
 
 - **可达性**：`ssh -o BatchMode=yes -o ConnectTimeout=8 yale@orangevps.wan.hwang.men 'echo B-PROBE-OK; df -h /'` ⇒ rc=0 / `B-PROBE-OK` / `/dev/sda1 96G 85G 12G 89%`；`… yale@ad-arm1.wan.hwang.men` ⇒ rc=0 / `/dev/sda1 45G 31G 15G 69%`。⛔ 这只证明**可达**（`execution_probe` 的 `executable` 含义），不证明可执行。
-- **目标网关认得的 profiles**：`ssh … yale@orangevps.wan.hwang.men 'sha256sum ~/quay-driving-profiles.yml'` ⇒ 135 字节，sha256 `777eab79bb555dec9565bc62aa4289d4dc9917eb403f8677fe0655df8480def6`，内容逐字 `launcher: claude-fjdac` / `model: deepseek-v4-pro-anthropic` / `auth: token`。本仓 `.quay/profiles.yml` 的 `worker-default.model` 是 `v4pro-anthropic`（驱动主机 127.0.0.1 网关专属）⇒ ⛔ 不能用它顶替。逐字取回：`ssh … 'cat ~/quay-driving-profiles.yml' > <WT>/.quay/ac201-driving-profiles.yml`（本地副本 sha256 与远端一致）。
+- **目标网关认得的 profiles**：`ssh … yale@orangevps.wan.hwang.men 'sha256sum ~/quay-driving-profiles.yml'` ⇒ 135 字节，sha256 `777eab79bb555dec9565bc62aa4289d4dc9917eb403f8677fe0655df8480def6`，内容逐字 `launcher: claude-fjdac` / `model: deepseek-v4-pro-anthropic` / `auth: token`。本仓 `.quay/profiles.yml` 的 `worker-default.model` 是 `v4pro-anthropic`（驱动主机 127.0.0.1 网关专属）⇒ ⛔ 不能用它顶替。逐字取回：`ssh … 'cat ~/quay-driving-profiles.yml' > <WT>/.quay/ac201-driving-profiles.yml`（续做轮复核：本地副本 135 字节、`sha256sum` = 上值，与远端一致）。
 
 ### ③ 真跑（逐字命令 + 两台各自的结果）
 
-命令（登记面 `coldstart-face.command` 的本机执行形式；完整日志 `<WT>/.quay/ac201-producer-run.log`，远端 stdout 落在主检出 `.quay/verify-coldstart-remote-{B,C}-cc973f63.log`）：
+命令（登记面 `coldstart-face.command` 的本机执行形式；远端 stdout 逐字落在主检出 `.quay/verify-coldstart-remote-B-cc973f63.log`（`evidence_lines=10`）与 `…-C-cc973f63.log`（`evidence_lines=9`），两份尾部都含 `ac201 record appended`。⚠️ 续做轮复核时**本地包装层没有留下 `ac201-producer-run.log`**（`<WT>/.quay/ac201-producer-run.log` 不存在）⇒ 此处不引用它，也⛔ 不补造一份；可核的直接量是那两份远端日志与载体新增行）：
 
 ```
 bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e --hosts "B C" --force \
@@ -107,7 +107,7 @@ bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e --host
 - **构建**：develop tip `cc973f6396a4…`；两个 .tgz `quay-0.35.0-dev.tgz`（sha256 `802583739a99724417dc05e18e8d5bae20be86cf68f5add0b72a6908c579410f`）/ `quay-native-0.35.0-dev.tgz`，在 `<repo>/.quay/deliver-worktree-cc973f6396a4` 的临时分支 worktree 上构建（结束已回收）。
 - **host B（orangevps）**：`remote verify rc=0 evidence_lines=10`；`target-profiles: configured (launcher=claude-fjdac model=deepseek-v4-pro-anthropic auth=token)`；`E2E_CLOSURE_SELF_EVIDENCED=1` / `E2E-PAIR OK host=orangevps roots=/home/yale/quay-verify-coldstart-cc973f63-root`；AC-207 腿 `task_status=done commit_sha=d4be9d81b345 commit_files=["e2e-marker.txt"] gate_events=2 produced_by_driver=1`；`EVIDENCE-TRANSPORT appended=10` / `evidence-completeness COMPLETE present=6`。
 - **host C（instance-20221019-1509）**：`remote verify rc=0 evidence_lines=9`；同式 `target-profiles: configured`；`E2E_CLOSURE_SELF_EVIDENCED=1` / `E2E-PAIR OK`；`appended=9` / `evidence-completeness PARTIAL present=5 missing=1 list=GOAL-009-AC-205` —— 缺的正是 **AC-205（会话投递）**，其直接量 `delivery_outcome=held hold_precheck=will-hold send_rc=0`（C 上没有允许入站的活会话）⇒ ⛔ **不是本 finding 的主体，也不是「机制坏了」**；该前置的处置属 `gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-f050d5a5`。
-- **载体新增 19 行**（`.quay/productization-verification.jsonl:485-503`）；AC-201 两条：`ts=2026-12-11T11:23:52Z`（host B）与 `ts=2026-12-11T12:00:41Z`（host C），`build_sha` 均 `cc973f6396a4fee0512df5a6e131ac3395785c87`。
+- **载体新增 19 行**（`.quay/productization-verification.jsonl:485-503`）；AC-201 两条：`ts=2026-12-11T11:23:52Z`（host B，其所在 9 行块含 AC-205 ⇒ 与 B 的 `COMPLETE present=6` 对应）与 `ts=2026-12-11T12:00:41Z`（host C，其块无 AC-205 ⇒ 与 C 的 `missing=GOAL-009-AC-205` 对应），`build_sha` 均 `cc973f6396a4fee0512df5a6e131ac3395785c87`。
 - ⚠️ **两次远端都以 `VERIFY-RC 1` 收尾 —— ⛔ 别读成「没刷新」**：`AC88_VERIFY=fail` / `COLDSTART_LIVE=no`（隔离副本里没有活的 three-layer 循环；历次运行同形，是数据不是缺陷）。要读的是 `ac201 record appended`、`E2E_CLOSURE_SELF_EVIDENCED=1` 与载体新增行。整轮脚本退出码 = PARTIAL（只因 C 少 AC-205 一条，见上）。
 
 ### ④ 落地改动（可核）
