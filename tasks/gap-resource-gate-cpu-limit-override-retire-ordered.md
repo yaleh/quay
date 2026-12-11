@@ -1,7 +1,7 @@
 ---
 id: gap-resource-gate-cpu-limit-override-retire-ordered
 title: 按次序回退 anchor 的 RESOURCE_GATE_CPU_LIMIT=85：先落测试面隔离，等结构性修复与 PSI<60 后重启
-status: todo
+status: ready
 labels:
   - gap
   - priority:p1

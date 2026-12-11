@@ -1,7 +1,7 @@
 ---
 id: AC-967
 title: GOAL-918 的实验 AC 只能在其载体任务 done 之后才可 achieved（禁止「任务体写好即达标」）
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -44,6 +44,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-11T10:22:26.341Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
