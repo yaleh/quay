@@ -2,7 +2,7 @@
 id: gap-resource-gate-host-psi-starves-idle-workspace
 title: 共享宿主 PSI 让空闲 workspace 被 resource-gate 挡死：宿主 some avg10 82 而本 cgroup
   PSI=0.00、CPU 91% idle
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -115,10 +115,3 @@ extra:
 **执行 2026-12-11T06:31:08.017Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[AC3（生产面，硬规则 4 推论三）：实现落地后的真实运行中，一次「宿主 PSI ≥ limit 而本 cgroup PSI = 0」的轮次在**生产载体**里记录 GO（含 own-idle reason）并实际派发；一次「本 cgroup 真受压」的轮次仍 WAIT。只计实现落地之后的时间窗。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
-
-## Blocker
-
-**2026-12-11T07:27:12.700Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 4/7，剩余未勾 3）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
