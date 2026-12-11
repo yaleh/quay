@@ -1380,6 +1380,26 @@ export function buildScanReport(plan: FleetScanPlan, samples: FleetSample[], opt
     levels.push(report);
   }
 
+  // AC4's guardrail arm: a level whose throughput is BELOW the baseline's is not recommendable,
+  // even when its resource readings are inside the limits. Compared only when BOTH are evaluated —
+  // an unread throughput stays in notEvaluated instead of becoming an "unchanged" claim.
+  const baseline = levels.find((lv) => lv.raisedLayer === null && lv.accepted.perHour !== null) ?? null;
+  if (baseline && baseline.accepted.perHour !== null) {
+    for (const lv of levels) {
+      if (lv.index === baseline.index) continue;
+      if (lv.accepted.perHour === null) continue;
+      if (lv.accepted.perHour < baseline.accepted.perHour) {
+        lv.safety = {
+          verdict: "unsafe",
+          reasons: [
+            ...lv.safety.reasons,
+            `guardrail worsened: accepted tasks/h ${lv.accepted.perHour} < baseline ${baseline.accepted.perHour}`,
+          ],
+        };
+      }
+    }
+  }
+
   const ladder = validateLadder(plan.levels);
   const layers = Object.fromEntries(
     FLEET_LAYERS.map((layer) => {
@@ -1762,8 +1782,11 @@ if (isDirectEntry(import.meta, process.argv[1], "effective-capacity-probe")) {
     const outMd = flagValueOne(argv, "--out-md");
     if (outJson) fs.writeFileSync(outJson, json + "\n");
     if (outMd) fs.writeFileSync(outMd, md + "\n");
-    if (argv.includes("--md")) process.stdout.write(md + "\n");
-    else if (argv.includes("--json") || (!outJson && !outMd)) process.stdout.write(json + "\n");
+    // ⛔ fs.writeSync(1, …) — a piped stdout is ASYNC, and process.exit() would truncate a multi-KB
+    // report at the pipe buffer boundary (observed: 8192 bytes). The report must reach the consumer
+    // whole, so write synchronously before exiting.
+    if (argv.includes("--md")) fs.writeSync(1, md + "\n");
+    else if (argv.includes("--json") || (!outJson && !outMd)) fs.writeSync(1, json + "\n");
     process.exit(0);
   } else {
     const unknown = argv.filter((a) => a !== "--json");
