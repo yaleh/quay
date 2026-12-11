@@ -101,6 +101,11 @@ import { repoRoot as findRepoRoot } from "./repo-root.ts";
 // phase-declare.ts is direct-entry guarded, so importing it never runs its CLI.
 import { readPhaseStaleness } from "./phase-declare.ts";
 import type { PhaseStalenessReading } from "./phase-declare.ts";
+// The append itself is Core's ONE implementation (semantic-dedup-scan finding
+// `history-append-byte-identical`: this module's appender and quality-gate-driver's were
+// byte-identical except for the carrier constant). Static literal = the shipped-bundle aliasing rule
+// (build-plugin-dist.mjs `coreSrcAliasPlugin` inlines these specifiers — ⛔ never a computed one).
+import { appendJsonlRow, type JsonlAppendResult } from "../../packages/quay/src/core/goal-request.ts";
 
 /** The append-only carrier (gitignored; registered in `docs/carrier-registry.json`). */
 export const DESIGN_EVOLUTION_HISTORY_REL = path.posix.join(".quay", "design-evolution-history.jsonl");
@@ -1211,21 +1216,21 @@ export function buildReadings(root: string, opts: ReadingsOptions): DesignEvolut
   };
 }
 
-/** Append one line to the carrier. Fail-closed `{ok,error}` (never throws): a write failure must
- *  surface as `failed`, not as a silently verified round. */
+/** Append one line to the carrier. Fail-closed `{path,ok,error}` (never throws): a write failure must
+ *  surface as `failed`, not as a silently verified round.
+ *
+ *  ⛔ The append itself is NOT implemented here: Core's `appendJsonlRow` is the one implementation
+ *  (semantic-dedup-scan finding `history-append-byte-identical` — this body and
+ *  `quality-gate-driver.ts`'s `appendArchCycleHistory` were byte-identical except for the carrier
+ *  constant). What stays in this module is what is genuinely this carrier's own: the default-path
+ *  derivation and the test seam. */
 export function appendHistoryRecord(
   root: string,
   record: DesignEvolutionReadingsRecord,
   opts: { historyPath?: string } = {},
-): { path: string; ok: boolean; error: string | null } {
+): JsonlAppendResult {
   const file = opts.historyPath ? path.resolve(opts.historyPath) : path.join(path.resolve(root), DESIGN_EVOLUTION_HISTORY_REL);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(record) + "\n");
-    return { path: file, ok: true, error: null };
-  } catch (e) {
-    return { path: file, ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  return appendJsonlRow(file, record);
 }
 
 /** The previous round's watermark, read from the LAST line of the carrier.
