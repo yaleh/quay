@@ -116,10 +116,8 @@ Evidence 目录（`.quay/` 之外，绝对路径）：`/home/yale/work/quay-evid
 
 ## Blocker
 
-**2026-12-11T11:42:08.181Z — worker 未落地（exited-not-landed）**
+**2026-12-11T12:34:08.403Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-oom-fixture-unit-naming-and-classifier.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-oom-fixture-unit-naming-and-classifier -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
-fan-in-ff-merge: measure ff_only_locked=false
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：ef6a4a91-c9e4-4435-abf9-2a8acfe9efb1
+- session_id：0e88c461-7c79-4d34-9f1b-53e81375679d
