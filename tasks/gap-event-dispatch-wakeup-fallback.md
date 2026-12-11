@@ -74,7 +74,10 @@ goal_ac: AC-962
 
 ## Blocker
 
-**2026-12-11T02:56:00.026Z — worker 未落地（exited-not-landed）**
+**2026-12-11T04:30:29.119Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs changed=-]
+- 未落地原因：step=merge-develop: error: Merging is not possible because you have unmerged files.
+hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+hint: as appropriate to mark resolution and make a commit.
+fatal: Exiting because of an unresolved conflict.
 - run_id：wk-prod-anchor
