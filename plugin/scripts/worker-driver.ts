@@ -4206,7 +4206,13 @@ export function suiteRunIdFromOutcome(outcome: unknown): string | null {
 
 /** Read the per-run cgroup OOM evidence `<root>/.quay/suite-memory-evidence-<runId>.json`. Returns null
  *  when the runId is unknown, the file is absent, or it does not carry the ONE field the classification
- *  needs (`oomKill`) — 「读不到」 ≠ 「无 OOM」 (硬规则 3b/6; the caller falls through unchanged). */
+ *  needs (`oomKill`) — 「读不到」 ≠ 「无 OOM」 (硬规则 3b/6; the caller falls through unchanged).
+ *
+ *  gap-suite-oom-events-local-vs-hierarchical — `oomKill` is the scope's OWN (`memory.events.local`)
+ *  kill count, ⛔ not the hierarchical `memory.events` aggregate: a deliberate fixture OOM nested under
+ *  the suite's cgroup lands in `oomKillDescendants` and must never classify the suite as `suite-oom`.
+ *  A one-release COMPATIBLE read keeps working against an evidence file written before `localOomKill`
+ *  existed (those carry only the old field, whose value was the only reading available then). */
 export function readSuiteMemoryEvidence(root: string, runId: string | null): SuiteMemoryEvidence | null {
   if (!runId) return null;
   let raw: unknown;
@@ -4217,16 +4223,27 @@ export function readSuiteMemoryEvidence(root: string, runId: string | null): Sui
   }
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  if (typeof o.oomKill !== "number" || !Number.isFinite(o.oomKill)) return null;
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  // Prefer the EXPLICIT local reading; fall back to the legacy `oomKill` (the one-release compatible
+  // read). Both being non-numeric ⇒ no own-kill reading ⇒ null (the caller must not treat it as 0).
+  const ownKill = num(o.localOomKill) ?? num(o.oomKill);
+  if (ownKill === null) return null;
+  const source = o.localEventsSource;
   return {
     runId: typeof o.runId === "string" ? o.runId : runId,
-    peakBytes: typeof o.peakBytes === "number" && Number.isFinite(o.peakBytes) ? o.peakBytes : null,
-    memoryMaxBytes: typeof o.memoryMaxBytes === "number" && Number.isFinite(o.memoryMaxBytes) ? o.memoryMaxBytes : null,
+    peakBytes: num(o.peakBytes),
+    memoryMaxBytes: num(o.memoryMaxBytes),
     // 硬规则 6 / 3b (gap-suite-resource-measurement-needs-a-host-adapter-not-inline-cgroup-calls):
     // an `oom` the record does not carry is UNKNOWN (`null`), never 0 — `0` is a measurement
     // (「no OOM event occurred」) and this reader did not make one.
-    oom: typeof o.oom === "number" && Number.isFinite(o.oom) ? o.oom : null,
-    oomKill: o.oomKill,
+    oom: num(o.oom),
+    oomKill: ownKill,
+    // The explicit split, carried through untouched: `localOomKill` equals `oomKill` here, and the
+    // descendant share stays SEPARATE (report-only, ⛔ never merged into the classification trigger).
+    localOomKill: ownKill,
+    oomKillDescendants: num(o.oomKillDescendants),
+    localEventsSource: source === "local" || source === "hierarchical-fallback" ? source : null,
+    localEventsReason: typeof o.localEventsReason === "string" ? o.localEventsReason : null,
     phase: typeof o.phase === "string" ? o.phase : "",
     scopeUnit: typeof o.scopeUnit === "string" ? o.scopeUnit : null,
     samples: typeof o.samples === "number" && Number.isFinite(o.samples) ? o.samples : 0,
@@ -4241,12 +4258,18 @@ function formatEvidenceBytes(v: number | null): string {
 }
 
 /** The `suite-oom` judgment reason — names the OOM count, the phase it happened in, and the peak vs the
- *  MemoryMax limit (the读数 the stop note must carry instead of 「基建/契约疑似」). */
+ *  MemoryMax limit (the读数 the stop note must carry instead of 「基建/契约疑似」). The count is the
+ *  scope's OWN kills; a descendant share, when the evidence recorded one, is named SEPARATELY
+ *  (gap-suite-oom-events-local-vs-hierarchical: report-only, ⛔ never folded into the trigger). */
 export function suiteOomReason(ev: SuiteMemoryEvidence): string {
   const limit = ev.memoryMaxBytes === null ? "unset" : formatEvidenceBytes(ev.memoryMaxBytes);
+  const descendants =
+    typeof ev.oomKillDescendants === "number" && Number.isFinite(ev.oomKillDescendants) && ev.oomKillDescendants > 0
+      ? `; ${ev.oomKillDescendants} delegate descendant-cgroup OOM kill(s) recorded separately (⛔ not attributed to this scope)`
+      : "";
   return (
     `suite red: the cgroup scope OOM-killed ${ev.oomKill} process(es) during phase '${ev.phase || "?"}' ` +
-    `(peak ${formatEvidenceBytes(ev.peakBytes)} vs MemoryMax ${limit}; run ${ev.runId}) — ` +
+    `(peak ${formatEvidenceBytes(ev.peakBytes)} vs MemoryMax ${limit}; run ${ev.runId})${descendants} — ` +
     `memory/environment, not an implementable defect`
   );
 }

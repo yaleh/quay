@@ -726,8 +726,26 @@ export interface SuiteMemoryEvidence {
   oom: number | null;
   /** The scope's `oom_kill` event counter (the red-attribution trigger), or `null` when no reading was
    *  ever produced — same three-valued contract as `oom`. A consumer that treats `null` as `0` invents
-   *  「no OOM」; the reader in worker-driver already falls through on a non-number (硬规则 3b/6). */
+   *  「no OOM」; the reader in worker-driver already falls through on a non-number (硬规则 3b/6).
+   *
+   *  gap-suite-oom-events-local-vs-hierarchical — this is THIS CGROUP'S OWN counter
+   *  (`memory.events.local`), ⛔ not the hierarchical `memory.events` aggregate: a fixture's deliberate
+   *  OOM nested under the scope would otherwise be attributed to the suite and (via `oomKill > 0`,
+   *  which is never green) poison every round. `oomKillDescendants` carries the descendant share as a
+   *  SEPARATE, report-only field. Older evidence files have no `localOomKill`, and readers keep a
+   *  one-release compatible read (`localOomKill ?? oomKill`). */
   oomKill: number | null;
+  /** The explicit name for the same reading as `oomKill`: this cgroup's OWN kills. Optional so an
+   *  evidence file written before this field existed still parses (缺键 ≠ 0). */
+  localOomKill?: number | null;
+  /** `oom_kill` events in DESCENDANT cgroups (`memory.events` − `.local`) — report-only; ⛔ never a
+   *  verdict input. `null`/absent when the host could not distinguish the two readings. */
+  oomKillDescendants?: number | null;
+  /** WHERE the own-kill reading came from (`local` vs a labelled `hierarchical-fallback`), and the
+   *  reason when it fell back — 硬规则 3b: 「could not distinguish」 must not share the 「read locally」
+   *  shape. Optional: older files carry neither key. */
+  localEventsSource?: "local" | "hierarchical-fallback" | null;
+  localEventsReason?: string | null;
   /** The suite phase NAME at the moment `oomKill` first became positive (else the last phase seen). */
   phase: string;
   /** The transient scope unit name when captured (`null` otherwise). */
