@@ -2,7 +2,7 @@
 id: gap-meta-host-psi-high-capacity-available
 title: full-suite-runner-s12 AC1 still injects a CPU-only refusal the
   capacity-admission gate no longer honours
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
