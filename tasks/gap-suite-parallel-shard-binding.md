@@ -71,12 +71,3 @@ goal_ac: AC-964
 ## ADR-007 dark axis
 
 该轴仍暗,理由:本任务只在 suite-scheduler 内新增 shard 执行/证书校验层并给 full-suite-runner 加一个 opt-in 开关，未新增包/模块间依赖边（只引入 node 内建 crypto/fs/child_process），L_D/L_G 无可测变化。
-
-## Blocker
-
-**2026-12-11T03:09:50.160Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging .gitignore
-CONFLICT (content): Merge conflict in .gitignore
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
