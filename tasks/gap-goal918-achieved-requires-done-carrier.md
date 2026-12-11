@@ -1,7 +1,7 @@
 ---
 id: gap-goal918-achieved-requires-done-carrier
 title: GOAL-918 实验 AC 的 achieved 必须由 done 载体任务背书：goal-driver I2 载体闸 + 确定性清退
-status: ready
+status: done
 labels:
   - gap
   - defect
