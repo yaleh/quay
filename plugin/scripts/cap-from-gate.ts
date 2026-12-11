@@ -300,6 +300,13 @@ export interface GateReport {
   cpu_stall: number | null;
   load_avg: number | null;
   budget: BudgetSnapshot | null;
+  /** gap-resource-gate-host-psi-starves-idle-workspace — the gate's DIRECT own-cgroup PSI reading
+   *  (null when the gate could not read it). Observation beside cpu_stall (the HOST aggregate);
+   *  ⛔ it does NOT feed the band: the band is defined on the host signal, and the gate itself is
+   *  the one that turns own_idle=1 into a GO verdict. */
+  own_cpu_stall: number | null;
+  /** The gate's own-cgroup-idle verdict input (host aggregate >= limit AND this cgroup idle). */
+  own_idle: boolean;
 }
 
 export function readGateReport(repoRoot: string, env: NodeJS.ProcessEnv = process.env): GateReport | null {
@@ -313,6 +320,13 @@ export function readGateReport(repoRoot: string, env: NodeJS.ProcessEnv = proces
   const stall = stallM && stallM[1] !== "UNMEASURABLE" ? Number(stallM[1]) : null;
   const loadM = out.match(/loadavg=([0-9.]+|UNMEASURABLE)/);
   const load = loadM && loadM[1] !== "UNMEASURABLE" ? Number(loadM[1]) : null;
+  // Own-cgroup reading (the DIRECT signal). ⛔ Anchored on `own_cpu_psi(some avg10)=` — it must not
+  // be able to match the HOST `cpu_stall(some avg10)=` line (different field, different meaning).
+  const ownM = out.match(/own_cpu_psi\(some avg10\)=([0-9.]+|unreadable)/);
+  const own = ownM && ownM[1] !== "unreadable" ? Number(ownM[1]) : null;
+  // ⛔ Anchored on the marker AFTER the `]` (the field label also contains the words "own-idle band",
+  // so a bare /own-idle/ would read every line — including `not-idle` — as idle).
+  const ownIdle = /own_cpu_psi\(some avg10\)=([0-9.]+|unreadable)[^\n]*\]\s+own-idle\b/.test(out);
   // ⛔ Anchored on `budget_in_use=`/`budget_available=`, NOT bare `in_use=`/`available=`: the gate's
   // line prefixes both, and process-budget.sh's own bare spellings are a DIFFERENT contract (this
   // reader must never silently accept one for the other).
@@ -327,6 +341,8 @@ export function readGateReport(repoRoot: string, env: NodeJS.ProcessEnv = proces
   return {
     cpu_stall: stall !== null && Number.isFinite(stall) ? stall : null,
     load_avg: load !== null && Number.isFinite(load) ? load : null,
+    own_cpu_stall: own !== null && Number.isFinite(own) ? own : null,
+    own_idle: ownIdle,
     budget:
       Number.isFinite(total) && Number.isFinite(inUse) && Number.isFinite(avail)
         ? { total_budget: total, in_use: inUse, available: avail }
@@ -393,6 +409,8 @@ export function computeEffectiveCap(opts: {
   switched: boolean;
   cpu_stall: number | null;
   load_avg: number | null;
+  own_cpu_stall: number | null;
+  own_idle: boolean;
   stateFile: string;
   budget_available: number | null;
   budget_total: number | null;
@@ -409,6 +427,10 @@ export function computeEffectiveCap(opts: {
   const report = readGateReport(repoRoot, env);
   const cpuStall = report ? report.cpu_stall : readCpuStallFromGate(repoRoot, env);
   const loadAvg = report ? report.load_avg : readLoadAvgFromGate(repoRoot, env);
+  // The band stays defined on the HOST signal (cpuStall): it is the observation axis shared with the
+  // gate's cpu_wait field. The own-cgroup-idle GO is the GATE's verdict (resourceGateCheck reads the
+  // JSON verdict), reported here beside the band — ⛔ do not fold own-idle into the band, or the band
+  // would disagree with the reading it is derived from.
   const desired = computeDesiredBand(cpuStall);
   const loaded = loadState(stateFile);
   const { band, consecutive, switched } = applyHysteresis(loaded, desired, samples, now);
@@ -436,6 +458,8 @@ export function computeEffectiveCap(opts: {
     switched,
     cpu_stall: cpuStall,
     load_avg: loadAvg,
+    own_cpu_stall: report ? report.own_cpu_stall : null,
+    own_idle: report ? report.own_idle : false,
     stateFile,
     budget_available: budget?.available ?? null,
     budget_total: budget?.total_budget ?? null,
@@ -471,6 +495,9 @@ function main(argv: string[]): number {
   );
   console.log(
     `load: loadavg(1min)=${load}  [overload-window: gate WAITs at load >= nproc x LOAD_OVER_FACTOR — gap-resource-gate-psi-does-not-capture-load-flake-driver]`,
+  );
+  console.log(
+    `own_cgroup: cpu.pressure(some avg10)=${result.own_cpu_stall === null ? "unreadable" : result.own_cpu_stall.toFixed(2)}  own-idle=${result.own_idle ? "yes" : "no"}  [direct: this cgroup only — gap-resource-gate-host-psi-starves-idle-workspace; the band above stays HOST-defined]`,
   );
   console.log(
     `band: ${result.band}  desired=${result.desired}  consecutive=${result.consecutive}/${samples}  switched=${result.switched ? "yes" : "no"}`,

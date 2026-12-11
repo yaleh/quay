@@ -233,6 +233,25 @@ test("codeOnlyText: blanks exactly the masked positions — length and offsets p
   for (let i = 0; i < src.length; i++) assert.equal(code[i], mask[i] === 1 ? " " : src[i], `offset ${i}`);
 });
 
+test("codeOnlyText: LINE NUMBERS are preserved too — a block comment never renumbers the source", () => {
+  // gap-adoption-checker-named-spec-unevaluatable: a multi-line block comment used to have its
+  // newlines blanked, so the text was length-preserving but LINE-RENUMBERING (measured on
+  // plugin/scripts/oom-classify.ts: 15580 chars preserved, 330 → 317 newlines, the real `:283`
+  // call reported as `:270`). A `\n` is a POSITION, not comment text.
+  const src = "a();\n/* first\nsecond\nthird */\nb();\n";
+  const code = codeOnlyText(src);
+  assert.equal(code.split("\n").length, src.split("\n").length, "same LINE count, not merely the same byte count");
+  assert.equal(code.indexOf("b();"), src.indexOf("b();"), "the offset is still exact");
+  // The newline INSIDE the block comment is not a comment character…
+  const insideNl = src.indexOf("\n", src.indexOf("first"));
+  assert.equal(maskComments(src)[insideNl], 0, "the newline inside a block comment is not masked");
+  assert.equal(maskComments(src)[src.indexOf("second")], 1, "…while the comment's own text still is");
+  // …so reading a hit's line from either surface agrees, offset for offset.
+  for (let i = 0; i <= src.length; i++) {
+    assert.equal(lineOf(src, i), code.slice(0, i).split("\n").length, `line disagreement at offset ${i}`);
+  }
+});
+
 // ── the cross-primitive control for maskComments (same reason as the strippers above) ──────────
 
 test("control: one input, FOUR different answers — none of the four is a stand-in for another", () => {

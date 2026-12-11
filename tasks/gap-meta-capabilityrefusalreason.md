@@ -9,6 +9,9 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 goal-driver's deterministic `achieved→active` retreat (AC-967) is routed through goal-store's P6, whose `activating` predicate (`nextStatus === "active" && prevStatus !== "active"`) includes achieved→active, so the non-overridable capability arm refuses every de-claim whose criterion embeds `quay task check <non-done task>`; five GOAL-918 ACs therefore stay `achieved` over non-done carriers and AC-967 can never pass.
@@ -58,7 +61,7 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Dark axis（ADR-007）
-- L_G：该轴仍暗,理由: 本改动只在既有函数内收窄一个谓词（goal-store 的 activating 输入），新模块 build-entry-guard.mjs 仅被构建脚本 import、不进包间依赖图，packages/quay/src 与 packages/quay-native/src 的依赖边一条未增删；本轮未跑 archguard analyze，故没有可比的前后 L_D/L_G 读数可贴。
+- L_G：该轴仍暗,理由: 本改动只在既有函数内收窄一个谓词（goal-store 的 activating 输入），并把该谓词搬进同包的 goal-store-activation.ts（packages/quay/src 内的边，⛔ 无包间依赖新增）；两个新模块（build-entry-guard.mjs 仅被构建脚本 import）均不进包间依赖图，packages/quay/src 与 packages/quay-native/src 的跨包边一条未增删；本轮未跑 archguard analyze，故没有可比的前后 L_D/L_G 读数可贴。
 
 ## Evidence
 **① 修前实测** —— 五条真 AC 的判据经同一 `judgeCriterionCapability` 全部被能力臂拒：
@@ -83,8 +86,11 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 
 **⑥ 验证读数** —— scoped 门 `scripts/test.sh --for-task … --allow-thin`：`tests 207 / pass 207 / fail 0`（exit 0）；`--verify-run`：`classification:"green"`, `mustFix:[]`（wall 83s）。此前唯一的红 `能力闸 AC8(生产面)` 是本轮早些时候的**基线红**（AC-964 的载体 `gap-suite-parallel-shard-binding` 当时是 `ready`），该载体本轮已 done ⇒ 该红已消失，无需 A/B 豁免。
 
+**⑦ 结构闸（2026-12-11 续做轮补，上一轮 exited-not-landed 的真实原因）** —— 上一轮把理由注释与谓词**内联**在 `createGoalStore` 里，span 926 > 900 ratchet（`packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs` RATCHET 1）。按该 ratchet 自己的意图（「Re-inlining an extracted sub-surface trips this」）把谓词**与其理由**搬进 `packages/quay/src/core/goal-store-activation.ts`（`isPureStatusRetreat`，纯函数、零 import），工厂侧只留一次调用：develop 实测 886 行 → 本轮 **897 行**（限 900，留 3 行余量）；RATCHET 1/2 + 仪器自检 + 15-verb ABI 共 6/6 pass。同批受影响测试（declaim 8 臂、goal-store、criterion-fidelity、build-entry-guard）124/124 pass；`npx tsc --noEmit -p packages/quay` 与 `-p packages/quay-native` 均 exit 0。
+
 ## Touches
 - `packages/quay/src/core/goal-store.ts`
+- `packages/quay/src/core/goal-store-activation.ts`
 - `plugin/scripts/goal-driver.ts`
 - `plugin/scripts/worker-fan-in.ts`
 - `plugin/test/goal-store-declaim-activation-gate.test.mjs`
@@ -96,3 +102,11 @@ reopen、以及**无 criterion** 的遗留 achieved 记录，照旧过全部闸�
 - `packages/quay/scripts/build-plugin-dist.mjs`
 - `packages/quay-native/scripts/build-dist.mjs`
 - `tasks/gap-meta-capabilityrefusalreason.md`
+
+## Blocker
+
+**2026-12-11T06:04:07.726Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=resource-gate-wait ts=2026-12-11T06:04:07.689Z reason="resource gate says WAIT — => WAIT: CPU 饥饿（some avg10 >= 60）。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s）" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：3d40c16a-7053-4bdb-a39d-4a5a9add8dc9

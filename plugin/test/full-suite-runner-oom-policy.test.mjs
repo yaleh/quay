@@ -223,11 +223,25 @@ test("AC3 unit — the per-run evidence file carries peakBytes/memoryMaxBytes/oo
     // produced whenever a scope was readable — which is exactly this fixture. `concurrency` is absent
     // HERE and present on a real ROUND: it is computed from the round's own per-file intervals and
     // phase windows, neither of which exists at the sampler's stop() (see the runner's augment path).
+    // gap-suite-oom-events-local-vs-hierarchical widened the closure by exactly four keys: the local
+    // count (`localOomKill` — the verdict input, same value as `oomKill`), the descendant share
+    // (`oomKillDescendants`, report-only) and the two 「where did the own-kill reading come from」
+    // fields. This fixture has NO `memory.events.local` ⇒ the honest answer is the LABELLED
+    // hierarchical fallback (⛔ never presented as this cgroup's own kills).
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(f1, "utf8"))).sort(), [
-      "adapter", "capturedAt", "memory", "memoryMaxBytes", "memoryTelemetry", "oom", "oomKill",
-      "peakBytes", "phase", "processTreeAccounting", "processTreePids", "runId", "samples", "scopeUnit",
-      "telemetry",
+      "adapter", "capturedAt", "localEventsReason", "localEventsSource", "localOomKill", "memory",
+      "memoryMaxBytes", "memoryTelemetry", "oom", "oomKill", "oomKillDescendants", "peakBytes", "phase",
+      "processTreeAccounting", "processTreePids", "runId", "samples", "scopeUnit", "telemetry",
     ]);
+    // The split is real and LABELLED (硬规则 3b): `oomKill`/`localOomKill` carry the hierarchical value
+    // because `.local` is absent, and `oomKillDescendants` is UNKNOWN (⛔ not 0 — it would read as
+    // 「measured: no descendant OOM happened」).
+    const splitOnDisk = JSON.parse(fs.readFileSync(f1, "utf8"));
+    assert.equal(splitOnDisk.localOomKill, 2, "the verdict-facing field carries the own-kill reading");
+    assert.equal(splitOnDisk.oomKill, splitOnDisk.localOomKill, "the two names agree on the same reading");
+    assert.equal(splitOnDisk.oomKillDescendants, "unknown", "no .local ⇒ the descendant share is UNKNOWN, ⛔ not 0");
+    assert.equal(splitOnDisk.localEventsSource, "hierarchical-fallback", "the fallback is LABELLED, not silently presented as local");
+    assert.match(splitOnDisk.localEventsReason ?? "", /local-events-unavailable:hierarchical/);
     // …and the two widened blocks keep the same three-valued contract as every other field: this
     // fixture's scope carries `memory.peak` / `memory.events` / `cgroup.procs` and NOTHING else, so
     // the stat/PSI/swap aggregates must be `null` + a NAMED reason (⛔ never 0), while the counters it
@@ -439,6 +453,7 @@ import {
   readPlannedManifest,
 } from "../scripts/full-suite-runner.ts";
 import { extractSuiteIncompleteMarker } from "../scripts/worker-fan-in.ts";
+import { readSuiteMemoryEvidence } from "../scripts/worker-driver.ts";
 
 /** `__PERFILE__ <abs>` 行（measure-suite-reporter 的形状；runner 只缓冲这一形状的行）。 */
 function perFileLine(root, rel, passed = "true") {
@@ -749,6 +764,115 @@ test(
     }
   },
 );
+
+// ── AC5/AC6：local vs hierarchical —— 判定只读 local，后代 OOM 只做报告 ────────────────────────────
+// gap-suite-oom-events-local-vs-hierarchical. Two REAL runner rounds over the SAME complete fixture
+// suite; the ONLY difference is the cgroup content the sampler reads (a real bounded scope is still
+// created — the reading is redirected to its fixture files by the runner's documented seam):
+//   arm A: hierarchical oom_kill=3, .local oom_kill=0  ⇒ the three kills are DESCENDANT kills. The
+//          round must be GREEN with `localOomKill=0` / `oomKillDescendants=3` in separate fields, and
+//          fan-in must see NO incomplete/OOM marker (⛔ descendants cannot block a landing).
+//   arm B: local oom_kill=1 (negative control) ⇒ the round must be `not-evaluated: oom-killed (1)` and
+//          the marker fan-in reads must say oomKilled=1. Both arms are assertions, not prose.
+test(
+  "AC5/AC6 — a round whose DESCENDANT cgroups OOM (local=0) stays green and fan-in-clear; injecting local=1 makes it `oom-killed`",
+  { skip: systemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope not usable on this host — the two-arm round was not run" },
+  async () => {
+    const arm = async (tag, hierKill, localKill) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), `fsr-oom-split-${tag}-`));
+      const cg = fs.mkdtempSync(path.join(os.tmpdir(), `fsr-oom-split-cg-${tag}-`));
+      fs.writeFileSync(path.join(cg, "memory.events"), `low 0\nhigh 0\nmax 0\noom ${hierKill}\noom_kill ${hierKill}\n`);
+      fs.writeFileSync(path.join(cg, "memory.events.local"), `low 0\nhigh 0\nmax 0\noom ${localKill}\noom_kill ${localKill}\n`);
+      fs.writeFileSync(path.join(cg, "memory.peak"), `${512 * 1024 * 1024}\n`);
+      const { f, dir } = fakeSuite(suiteBody(root, [PLAN_A]));
+      const runId = `oom-split-${tag}`;
+      try {
+        const child = runRunner({
+          root, command: `bash ${f}`, laneCount: 1, runId,
+          env: {
+            QUAY_TEST_PLANNED_FILES: PLAN_A,
+            QUAY_TEST_SYSTEMD_RUN_AVAILABLE: "1",
+            QUAY_TEST_SKIP_SYSTEMD_RUN: "0",
+            QUAY_TEST_SYSTEMD_RUN_LIMITS: "MemoryMax=16G",
+            QUAY_TEST_CGROUP_DIR: cg,
+          },
+        });
+        const { code } = await waitExit(child, { timeoutMs: 240_000 });
+        const state = readState(root);
+        const log = fs.readFileSync(path.join(root, ".quay", "full-suite.log"), "utf8");
+        const evidence = JSON.parse(
+          fs.readFileSync(path.join(root, ".quay", `suite-memory-evidence-${runId}.json`), "utf8"),
+        );
+        return { code, state, log, evidence };
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(cg, { recursive: true, force: true });
+      }
+    };
+
+    // ── arm A: descendants only ─────────────────────────────────────────────────────────────────
+    const a = await arm("desc", 3, 0);
+    assert.equal(a.code, 0, "a complete round whose only OOMs are DESCENDANT kills is not a failure");
+    assert.equal(a.state.state, "green", "the descendant share must NOT red the round");
+    assert.equal(a.state.notEvaluated, undefined, "⛔ no `oom-killed` token from a descendant kill");
+    assert.equal(a.state.oomKill, undefined, "the state's absent-unless-applicable oomKill key stays ABSENT (local=0)");
+    // The two readings are SEPARATE fields in the round's evidence — never one merged number.
+    assert.equal(a.evidence.localOomKill, 0, "localOomKill = this cgroup's OWN kills (a real 0, ⛔ not unknown)");
+    assert.equal(a.evidence.oomKillDescendants, 3, "the three kills are attributed to DESCENDANT cgroups");
+    assert.equal(a.evidence.oomKill, 0, "the verdict-facing field follows the LOCAL reading");
+    assert.equal(a.evidence.localEventsSource, "local", "the reading came from memory.events.local");
+    // …and the fan-in-visible carriers say the same thing: no incomplete/OOM marker, and the plan line
+    // prints both numbers separately.
+    assert.equal(extractSuiteIncompleteMarker(a.log), null, "⛔ no SUITE-INCOMPLETE marker — descendant OOMs cannot block the landing");
+    assert.match(a.log, /localOomKill=0/, "the plan line prints the local count");
+    assert.match(a.log, /oomKillDescendants=3/, "…and the descendant share under its OWN key");
+
+    // ── arm B: the negative control — ONE local kill ───────────────────────────────────────────
+    const b = await arm("local", 1, 1);
+    assert.notEqual(b.code, 0, "an own-scope OOM is never green");
+    assert.equal(b.state.state, "red");
+    assert.equal(b.state.notEvaluated, "oom-killed (1)", "the verdict fires on the LOCAL counter");
+    assert.equal(b.state.oomKill, 1, "the own kill count is surfaced on the verdict");
+    assert.equal(b.evidence.localOomKill, 1);
+    assert.equal(b.evidence.oomKillDescendants, 0, "the descendant share is a real 0 here (no nested kill)");
+    const marker = extractSuiteIncompleteMarker(b.log);
+    assert.ok(marker, "the OOM round writes the marker fan-in reads");
+    assert.equal(marker.reason, "oom-killed");
+    assert.equal(marker.oomKill, 1, "fan-in reads the LOCAL count");
+  },
+);
+
+test("AC6 unit — the fan-in reader consumes the LOCAL kill count: descendants>0 with local=0 is NOT a suite-oom trigger, and local=1 is", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-oom-reader-"));
+  const write = (runId, body) => {
+    fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".quay", `suite-memory-evidence-${runId}.json`), JSON.stringify({ runId, ...body }));
+  };
+  try {
+    // (a) the defect's exact shape: descendant kills only.
+    write("r-descendants", { peakBytes: 1024, oom: 3, oomKill: 0, localOomKill: 0, oomKillDescendants: 3, localEventsSource: "local" });
+    const desc = readSuiteMemoryEvidence(root, "r-descendants");
+    assert.ok(desc, "the file IS read (a real 0 own-kill reading is a reading)");
+    assert.equal(desc.oomKill, 0, "the classification trigger (`oomKill > 0`) is the LOCAL count ⇒ descendant kills cannot classify suite-oom");
+    assert.equal(desc.localOomKill, 0);
+    assert.equal(desc.oomKillDescendants, 3, "the descendant share is carried through as its own report-only field");
+    // (b) the negative control: one LOCAL kill ⇒ the trigger fires.
+    write("r-local", { peakBytes: 2048, oom: 1, oomKill: 1, localOomKill: 1, oomKillDescendants: 0, localEventsSource: "local" });
+    const local = readSuiteMemoryEvidence(root, "r-local");
+    assert.equal(local.oomKill, 1, "a local kill IS the suite-oom trigger");
+    // (c) one-release compatible read: a file written BEFORE localOomKill existed still parses.
+    write("r-legacy", { peakBytes: 4096, oom: 2, oomKill: 2 });
+    const legacy = readSuiteMemoryEvidence(root, "r-legacy");
+    assert.equal(legacy.oomKill, 2, "the legacy field is still honoured (⛔ not a null/missed attribution)");
+    assert.equal(legacy.oomKillDescendants, null, "an absent descendant share is null (缺值 ≠ 0)");
+    // (d) no own-kill reading at all ⇒ null (the caller keeps its pre-existing fall-through, ⛔ not 0).
+    write("r-blind", { peakBytes: "unknown", oom: "unknown", oomKill: "unknown", localOomKill: "unknown" });
+    assert.equal(readSuiteMemoryEvidence(root, "r-blind"), null, "unreadable own-kill telemetry is 「no reading」, ⛔ not 「no OOM」");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("AC9 — unreadable memory telemetry is recorded as `unknown`, ⛔ never 0 (a non-scope round omits the dimension entirely — 缺键 ≠ unknown)", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-telemetry-"));

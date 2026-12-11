@@ -30,6 +30,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+// The real-store AC4 comparison parses the REAL task bodies — reuse the ONE section parser and the
+// ONE path normalizer (ADR-004: no second copy of the task format in a test).
+import { extractSection } from "../scripts/task-schema.ts";
+import { normalizeRel } from "../scripts/gate-script-base.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -474,6 +478,328 @@ test("AC7 — a quay-github src change selects quay-github's own gate tests (qua
     const r = runCli(root, "--task", "tqg");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /crosscut: .*quay-github-src/, "default output names the quay-github-src cross-cut");
+  } finally {
+    cleanup(root);
+  }
+});
+
+// ── Scan scope: gap-scoped-gate-misses-directory-scan-ratchets ──────────────────────────────────────
+//
+// THE DEFECT: rules 1–5 map a Touch to a test by path/basename/import, so a directory-scan ratchet
+// (readdirSync over a source dir + a family-wide assertion over its inventory) is never selected for
+// the task that ADDS a member — measured twice in six hours (`shell-exec-bench.ts` round 74,
+// `oom-classify.ts` round 91), each time red at fan-in after a GREEN pre-merge scoped gate.
+//
+// The tests below exercise the two halves separately:
+//   * MECHANISM (AC1/AC2): declaration → selection, both arms — a NEW in-scope path selects the
+//     declared ratchet; a path outside the scope, or a removed declaration, does not.
+//   * COMPLETENESS (AC3): every test that directly readdirSyncs a repo directory is declared or
+//     exempt, over the REAL repo, with the counts printed.
+//   * NO REGRESSION (AC4): over the REAL task store, a task whose Touches add nothing keeps the
+//     rules-1–5 selection byte-identical.
+
+const SCAN_DECL_REL = "plugin/scripts/scan-scope-declarations.json";
+const SCAN_FIXTURE_DECL = {
+  declarations: [
+    { scope: "plugin/scripts/", tests: ["plugin/test/family-ratchet.test.mjs"], reason: "fixture scope" },
+  ],
+  exemptions: [],
+};
+
+/** A workspace that is a real git repo with ONE commit (the baseline), so newness is decidable.
+ *  Files given here are the BASELINE; the caller adds new paths afterwards. */
+function makeGitWorkspace(files) {
+  const root = makeWorkspace(files);
+  const git = (...args) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  const init = git("-c", "init.defaultBranch=main", "init", "-q");
+  assert.equal(init.status, 0, `git init: ${init.stderr}`);
+  const add = git("add", "-A");
+  assert.equal(add.status, 0, `git add: ${add.stderr}`);
+  const commit = git(
+    "-c", "user.email=seltests@example.invalid", "-c", "user.name=seltests",
+    "commit", "-q", "-m", "baseline",
+  );
+  assert.equal(commit.status, 0, `git commit: ${commit.stderr}`);
+  return root;
+}
+
+test("AC1 — a task ADDING plugin/scripts/<new>.ts selects the declared scan-scope ratchet (listed + counted)", () => {
+  const root = makeGitWorkspace({
+    "plugin/scripts/existing.ts": "export const x = 1;\n",
+    "plugin/test/existing.test.mjs": TEST_FILE_CONTENT,
+    "plugin/test/family-ratchet.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: JSON.stringify(SCAN_FIXTURE_DECL),
+  });
+  try {
+    // The task touches ONE existing file (baseline) and ADDS one script: the added file is ON DISK
+    // (that is what the scoped gate sees after implementation) while ABSENT from the baseline commit.
+    fs.writeFileSync(path.join(root, "plugin/scripts/brand-new.ts"), "export const y = 2;\n", "utf8");
+    writeTask(root, "ts1", "## Touches\n- plugin/scripts/existing.ts\n- plugin/scripts/brand-new.ts\n");
+    const r = runCli(root, "--task", "ts1");
+    assert.equal(r.status, 0, r.stderr);
+    // per-file listing of the declared ratchet (AC1: 逐条列出)
+    assert.match(r.stdout, /scan-scope test: plugin\/test\/family-ratchet\.test\.mjs/);
+    // the fired (scope, touch) pair, naming the NEW path
+    assert.match(r.stdout, /scan-scope: plugin\/scripts <- plugin\/scripts\/brand-new\.ts \(new\)/);
+    // the added-file count (AC1: 打印总文件数) and the overall selection count
+    assert.match(r.stdout, /scan-scope: 1 test file\(s\) added from 1 fired scope\(s\)/);
+    assert.match(r.stdout, /task ts1: 2 test file\(s\)/);
+    // the ADDED ratchet is genuinely in the runnable set (not only in the marker text)
+    const p = runCli(root, "--task", "ts1", "--paths-only");
+    assert.equal(p.status, 0, p.stderr);
+    assert.ok(p.stdout.includes("plugin/test/family-ratchet.test.mjs"), p.stdout);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC1 — an EDIT-ONLY task (no added path) does NOT fire the scan scope", () => {
+  const root = makeGitWorkspace({
+    "plugin/scripts/existing.ts": "export const x = 1;\n",
+    "plugin/test/existing.test.mjs": TEST_FILE_CONTENT,
+    "plugin/test/family-ratchet.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: JSON.stringify(SCAN_FIXTURE_DECL),
+  });
+  try {
+    writeTask(root, "ts1b", "## Touches\n- plugin/scripts/existing.ts\n");
+    const r = runCli(root, "--task", "ts1b");
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /scan-scope:/, "an edit inside the scope must not fire the rule");
+    const j = runCli(root, "--task", "ts1b", "--json");
+    const out = JSON.parse(j.stdout);
+    assert.ok(!out.selected.includes("plugin/test/family-ratchet.test.mjs"), out.selected);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC1/3b — an UNREADABLE baseline is a distinct state, never 'nothing to add'", () => {
+  // A NON-git workspace (the minimal fixtures everywhere else in this file): the scope rule cannot
+  // decide newness, and it must SAY SO rather than silently returning the same output as "no
+  // additions" (硬规则 3b).
+  const root = makeWorkspace({
+    "plugin/scripts/brand-new.ts": "export const y = 2;\n",
+    "plugin/test/family-ratchet.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: JSON.stringify(SCAN_FIXTURE_DECL),
+  });
+  try {
+    writeTask(root, "ts1c", "## Touches\n- plugin/scripts/brand-new.ts\n");
+    const r = runCli(root, "--task", "ts1c", "--allow-thin");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /scan-scope: not applied — no git baseline/);
+    const j = runCli(root, "--task", "ts1c", "--json", "--allow-thin");
+    assert.ok(!JSON.parse(j.stdout).selected.includes("plugin/test/family-ratchet.test.mjs"),
+      "an undecidable baseline must not add tests");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC2 — a touch OUTSIDE the declared scope does not select the scan-scope ratchet", () => {
+  const root = makeGitWorkspace({
+    "packages/quay/src/foo.ts": "export const x = 1;\n",
+    "plugin/test/family-ratchet.test.mjs": TEST_FILE_CONTENT,
+    // A same-basename pair for the src file so the touch is not merely unresolved noise.
+    "packages/quay/test/foo.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: JSON.stringify(SCAN_FIXTURE_DECL),
+  });
+  try {
+    writeTask(root, "ts2a", "## Touches\n- packages/quay/src/foo.ts\n");
+    const j = runCli(root, "--task", "ts2a", "--json");
+    assert.equal(j.status, 0, j.stderr);
+    const out = JSON.parse(j.stdout);
+    assert.ok(!out.selected.includes("plugin/test/family-ratchet.test.mjs"), `outside scope must not select it: ${out.selected}`);
+    const r = runCli(root, "--task", "ts2a");
+    assert.doesNotMatch(r.stdout, /scan-scope:/, "no scope fired for a path outside every declared scope");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC2 — removing the declaration removes the test from the SAME task's selection (seam)", () => {
+  const root = makeGitWorkspace({
+    "plugin/scripts/existing.ts": "export const x = 1;\n",
+    "plugin/test/existing.test.mjs": TEST_FILE_CONTENT,
+    "plugin/test/family-ratchet.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: JSON.stringify(SCAN_FIXTURE_DECL),
+  });
+  try {
+    fs.writeFileSync(path.join(root, "plugin/scripts/brand-new.ts"), "export const y = 2;\n", "utf8");
+    writeTask(root, "ts2b", "## Touches\n- plugin/scripts/existing.ts\n- plugin/scripts/brand-new.ts\n");
+    const withDecl = runCli(root, "--task", "ts2b", "--json");
+    assert.ok(JSON.parse(withDecl.stdout).selected.includes("plugin/test/family-ratchet.test.mjs"));
+    // The negative-control seam: same root, same task, a declaration store WITHOUT that entry.
+    const stripped = path.join(root, "decl-stripped.json");
+    fs.writeFileSync(stripped, JSON.stringify({ declarations: [], exemptions: [] }), "utf8");
+    const withoutDecl = runCli(root, "--task", "ts2b", "--json", "--scan-scope-declarations", stripped);
+    assert.equal(withoutDecl.status, 0, withoutDecl.stderr);
+    assert.ok(
+      !JSON.parse(withoutDecl.stdout).selected.includes("plugin/test/family-ratchet.test.mjs"),
+      "with the declaration removed the ratchet must disappear from the same selection",
+    );
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC1/AC3 — the detector reads POSITION, not keyword (comment/string mentions are not call sites)", async () => {
+  // Positive arm: a real code call resolving through `__dirname` + const aliasing is detected.
+  const root = makeGitWorkspace({
+    "plugin/scripts/existing.ts": "export const x = 1;\n",
+    "plugin/test/deep-scan.test.mjs":
+      'const SCRIPTS = path.resolve(__dirname, "..", "scripts");\n' +
+      'for (const f of fs.readdirSync(SCRIPTS)) { void f; }\n',
+    "plugin/test/mention-only.test.mjs":
+      "// this file talks about fs.readdirSync(SCRIPTS) but never calls it\n" +
+      'const NOTE = "fs.readdirSync(SCRIPTS)";\n' + "void NOTE;\n",
+    "plugin/test/tmp-only.test.mjs":
+      'const d = fs.mkdtempSync(path.join(os.tmpdir(), "x-"));\n' +
+      "for (const f of fs.readdirSync(d)) { void f; }\n",
+  });
+  try {
+    const m = await importMod();
+    const detected = m.detectRepoDirectoryScans(root);
+    const tests = detected.map((d) => d.test);
+    assert.ok(tests.includes("plugin/test/deep-scan.test.mjs"), `code call must be detected: ${tests}`);
+    assert.ok(!tests.includes("plugin/test/mention-only.test.mjs"), "a comment/string mention is NOT a call site");
+    assert.ok(!tests.includes("plugin/test/tmp-only.test.mjs"), "a temp-dir scan is not a repo-directory scan");
+    const deep = detected.find((d) => d.test === "plugin/test/deep-scan.test.mjs");
+    assert.deepEqual(deep.dirs, ["plugin/scripts"]);
+    // And the other direction of the same predicate: an UNDECLARED detected test is an audit failure.
+    const a = m.auditScanScopes(root);
+    assert.ok(a.unclassified.includes("plugin/test/deep-scan.test.mjs"), JSON.stringify(a.counts));
+    assert.equal(a.counts.declared + a.counts.exempt + a.counts.unclassified, a.counts.detected);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("AC3 — the REAL repo: declared + exempt = detected, 0 unclassified (--scan-scope-audit)", () => {
+  const r = spawnSync("node", ["--no-warnings", "--experimental-strip-types", CLI,
+    "--scan-scope-audit", "--root", REPO_ROOT], { encoding: "utf8" });
+  assert.equal(r.status, 0, `audit must be clean:\n${r.stdout}\n${r.stderr}`);
+  const num = (label) => {
+    const m = r.stdout.match(new RegExp(`^${label}: (\\d+)$`, "m"));
+    assert.ok(m, `audit must print "${label}: <n>":\n${r.stdout}`);
+    return Number(m[1]);
+  };
+  const detected = num("detected scan-type tests");
+  const declared = num("declared");
+  const exempt = num("exempt");
+  const unclassified = num("unclassified");
+  assert.equal(unclassified, 0, `every scan-type test must be declared or exempt:\n${r.stdout}`);
+  assert.equal(declared + exempt, detected, "declared + exempt must equal the detected family size");
+  assert.ok(detected >= 20, `the detector must see a real family, not a degenerate set: ${detected}`);
+  // AC3's "print the first 3" requirement — the counts must be checkable against real content.
+  assert.match(r.stdout, /declared \(first 3\):\n {2}\S+/);
+  assert.match(r.stdout, /exempt \(first 3\):\n {2}\S+/);
+  assert.match(r.stdout, /OK: every scan-type test is declared or exempt/);
+});
+
+test("AC1 — the REAL plugin/scripts declaration names the eight ratchets the Finding measured", () => {
+  const data = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, SCAN_DECL_REL), "utf8"));
+  const scope = data.declarations.find((d) => d.scope === "plugin/scripts/");
+  assert.ok(scope, "plugin/scripts/ must be a declared scan scope");
+  const named = [
+    "gate-script-base-adoption",
+    "capability-catalog",
+    "archive-exclusion-wiring",
+    "entry-guard-adoption",
+    "list-script-basenames-single-source",
+    "path-scope-single-source",
+    "repo-root-unification",
+    "help-contract-incompatible-behaviors",
+  ];
+  for (const n of named) {
+    assert.ok(
+      scope.tests.some((t) => t.endsWith(`/${n}.test.mjs`)),
+      `the Finding's ratchet ${n} must be declared for plugin/scripts/: ${JSON.stringify(scope.tests)}`,
+    );
+  }
+});
+
+test("AC4 — no regression: over the REAL store, tasks that add no file keep the rules-1–5 selection", async () => {
+  const m = await importMod();
+  const root = REPO_ROOT;
+  const index = m.indexTestFiles(root);
+  const decl = m.loadScanScopeDeclarations(root);
+  assert.equal(decl.found, true, "the real workspace must ship the declaration data");
+  assert.equal(decl.error, null, decl.error);
+  const newness = m.makeBaselineNewness(root);
+  assert.equal(newness.available, true, `the real workspace must have a baseline: ${newness.reason}`);
+  const tasksDir = path.join(root, "tasks");
+  const files = fs.readdirSync(tasksDir).filter((f) => f.endsWith(".md")).sort();
+  assert.ok(files.length > 100, `expected a real task store, got ${files.length}`);
+  // Sampling: the first SAMPLE task files of the real store. Enough to contain dozens of untouched
+  // tasks and a handful of in-flight ones that add a path, without paying 3000 × 2 selections (the
+  // FULL-store diff is run as evidence for AC4 and recorded on the task, not on every suite run).
+  const SAMPLE = 160;
+  const sample = files.slice(0, SAMPLE);
+  let compared = 0;
+  const changed = [];
+  for (const f of sample) {
+    const body = fs.readFileSync(path.join(tasksDir, f), "utf8");
+    const taskId = f.replace(/\.md$/, "");
+    const before = m.selectTestsForTask(body, taskId, index);
+    const after = m.selectTestsForTask(body, taskId, index, {
+      scanScope: {
+        declarations: decl.declarations,
+        isNewPath: newness.isNew,
+        baseline: { available: newness.available, ref: newness.ref, reason: newness.reason },
+      },
+    });
+    compared++;
+    const added = after.selected.filter((p) => !before.selected.includes(p));
+    const removed = before.selected.filter((p) => !after.selected.includes(p));
+    assert.deepEqual(removed, [], `${taskId}: rule 6 must never REMOVE a test`);
+    if (added.length > 0) changed.push({ taskId, added });
+  }
+  assert.ok(compared >= 100, `expected a real sample, compared ${compared}`);
+  // Every difference must be a declared scan-scope addition (never an unrelated set change), and a
+  // task with no added path must be byte-identical.
+  const declaredTests = new Set(decl.declarations.flatMap((d) => d.tests));
+  for (const c of changed) {
+    for (const p of c.added) {
+      assert.ok(declaredTests.has(p), `${c.taskId}: ${p} was added but is not a declared scan-scope test`);
+    }
+  }
+  // The regression claim proper: sample tasks whose Touches add nothing (all paths in the baseline)
+  // and require an IDENTICAL selection. Counted, not asserted on a hardcoded list.
+  // Only touches INSIDE a declared scope need the (git-spawning) newness check — the rule cannot fire
+  // for any other path, so an out-of-scope task is sampled without touching git at all.
+  const scopes = decl.declarations.map((d) => normalizeRel(d.scope));
+  const inDeclaredScope = (t) => {
+    const n = normalizeRel(t);
+    return scopes.some((s) => n === s.replace(/\/$/, "") || n.startsWith(s));
+  };
+  let unchangedSampled = 0;
+  for (const f of sample) {
+    const body = fs.readFileSync(path.join(tasksDir, f), "utf8");
+    const touches = m.parseBulletList(extractSection(body, "Touches") ?? "");
+    if (touches.length === 0) continue;
+    if (touches.some((t) => inDeclaredScope(t) && newness.isNew(t) === true)) continue; // adds a path — exempt
+    const taskId = f.replace(/\.md$/, "");
+    const before = m.selectTestsForTask(body, taskId, index);
+    const after = m.selectTestsForTask(body, taskId, index, { scanScope: { declarations: decl.declarations, isNewPath: newness.isNew } });
+    assert.deepEqual(after.selected, before.selected, `${taskId}: a task adding no file must be unchanged`);
+    unchangedSampled++;
+  }
+  assert.ok(unchangedSampled >= 20, `expected a real sample of add-nothing tasks, got ${unchangedSampled}`);
+});
+
+test("AC2/3b — a PRESENT-but-unreadable declaration store fails closed (never reads as 'no declarations')", () => {
+  const root = makeGitWorkspace({
+    "plugin/scripts/existing.ts": "export const x = 1;\n",
+    "plugin/test/existing.test.mjs": TEST_FILE_CONTENT,
+    [SCAN_DECL_REL]: "{ this is not json",
+  });
+  try {
+    writeTask(root, "ts3", "## Touches\n- plugin/scripts/existing.ts\n");
+    const r = runCli(root, "--task", "ts3");
+    assert.equal(r.status, 2, `a corrupt declaration store must exit 2, got ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /scan-scope-declarations\.json/);
+    const a = runCli(root, "--scan-scope-audit");
+    assert.equal(a.status, 2, "the audit must also refuse to read a corrupt store as an empty one");
   } finally {
     cleanup(root);
   }

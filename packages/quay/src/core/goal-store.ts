@@ -502,6 +502,40 @@ export function parseAdjudicationTable(text: string): {
 }
 
 /**
+ * AC-967 (gap-goal918-carrier-retreat-prod-shaped-gate): is this write a PURE RETREAT — the
+ * goal-driver's `achieved → active` carrier retreat that changes NEITHER `criterion` NOR `expect`?
+ *
+ * `achieved → active` is what the driver writes when an AC was flipped to `achieved` while its
+ * `goal_ac` carrier task is NOT done. When the write leaves both fields byte-identical to what is
+ * stored (and the criterion is non-blank) there is no NEW criterion to judge — and the stored one is
+ * exactly the criterion that produced the false `achieved`: typically a status-dependent
+ * `quay task check <carrier>`, which the P6 capability arm refuses BY CONSTRUCTION while the carrier
+ * is not done. Running P6 on the retreat therefore guarantees the AC can never be un-achieved — the
+ * fix and the gate select the same record forever (2026-12-11: AC-965/AC-966 stayed achieved with
+ * needs-human/todo carriers; `.quay/goal-round.jsonl` round 1 recorded `flips` to active with
+ * `ok:false`, reason `write exit 2: … criterion-status-dependent-gate`).
+ *
+ * ⛔ It exempts ONLY the P6 capability/evaluability block (which would otherwise RE-EXECUTE — and
+ * refuse — a criterion already in force). P6b (fidelity) and the `--force` verdict recording still
+ * run for every transition INTO active, including this one; and every reopen that REWRITES criterion
+ * or expect (draft/needs-human/superseded/retired → active) still runs the full ladder (hard rule 5b:
+ * the principle is "no UNCHECKED criterion may enter active", not "achieved→active is exempt").
+ */
+function isPureCriterionRetreat(
+  prevStatus: string | undefined,
+  stored: { criterion?: string; expect?: string },
+  next: { criterion?: string; expect?: string },
+): boolean {
+  return (
+    prevStatus === "achieved" &&
+    typeof stored.criterion === "string" &&
+    stored.criterion.trim() !== "" &&
+    next.criterion === stored.criterion &&
+    next.expect === stored.expect
+  );
+}
+
+/**
  * @param {string} goalDir absolute path to the goal directory (e.g. `<workspaceRoot>/goals`)
  * @param {{cap?: number, staleMs?: number, fidelityJudge?: FidelityInvokeJudge}} opts I1′/I3 policy
  *   values (default cap=3, stale=7d — readGoalConfig supplies the .quay/config.yml values at the CLI
@@ -766,8 +800,11 @@ export function createGoalStore(
       // (statusLog, P3) and the draft→active activation gate (P6).
       const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
       // The criterion AS STORED, captured BEFORE this write's `criterion` param overwrites it — the
-      // basis for the write-side attribution gate's shrink-only comparison (see below).
+      // basis for the write-side attribution gate's shrink-only comparison (see below) AND for the
+      // pure-retreat test below (AC-967: was the criterion left byte-identical?).
       const priorCriterion = frontmatter.criterion;
+      // The `expect` AS STORED — same question, second field: a pure retreat changes NEITHER.
+      const priorExpect = frontmatter.expect;
       // ── goal-branch lifecycle pre-computation (SPEC-goal-branch §4.1/§4.2) ──────────────────────
       // All of it is read-only and happens before any mutation, so a refused write leaves nothing.
       // `root` is the git root of the goals dir (⛔ not `path.dirname` — hard rule 4 corollary 2);
@@ -832,6 +869,14 @@ export function createGoalStore(
       // ruling, precisely when criterion/expect were most likely just rewritten.
       // ⛔ The `prevStatus !== undefined` half is justified ONLY for those two CRITERION gates; it is
       // NOT a statement that the create path is gate-free (gap-goal-create-as-active-skips-zero-ac-gate).
+      // AC-967: `activating` is deliberately UNCHANGED — a pure retreat still runs P6b (fidelity) and
+      // the `--force` verdict recording. The retreat exemption is applied at the P6 block only; see
+      // `isPureCriterionRetreat` for why re-running P6 there would make the retreat a no-op forever.
+      const pureRetreat = isPureCriterionRetreat(
+        prevStatus,
+        { criterion: priorCriterion, expect: priorExpect },
+        { criterion: frontmatter.criterion, expect: frontmatter.expect },
+      );
       const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active";
       // P6-goal's OWN predicate — deliberately wider than `activating` by exactly the create half
       // (`prevStatus === undefined`), because P6-goal asks a DIFFERENT quantity (see the gate body):
@@ -1017,7 +1062,10 @@ export function createGoalStore(
       // ⇒ REJECT with the reason surfaced on stderr. `--force` overrides for a deliberate
       // "I know it's not evaluable". Running the criterion is also the ONLY honest proof that it
       // survived the YAML round-trip — proven by running, not by remembering to check.
-      if (activating && !isGoalRecord && !force) {
+      // ⛔ AC-967: `!pureRetreat` — a retreat that leaves criterion/expect byte-identical must NOT
+      // re-execute (and be refused by) the criterion already in force. This is the ONLY gate the
+      // exemption touches; P6b below still runs for the same write.
+      if (activating && !pureRetreat && !isGoalRecord && !force) {
         const criterionCmd = typeof frontmatter.criterion === "string" ? frontmatter.criterion : "";
         if (criterionCmd.trim() === "") {
           throw new Error(`cannot activate ${id}: criterion not-evaluated (no criterion defined) — pass --force to override`);

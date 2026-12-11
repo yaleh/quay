@@ -32,10 +32,27 @@ import {
   RETRY_EXEMPTION_WINDOW_MS_DEFAULT,
   readTaskStatus,
   WORKER_OUTCOME_REL,
+  // ── PROMPT-COMPACT（gap-prompt-compact-driver-retry-packet）────────────────────────────────
+  WORKER_PACKET_SCHEMA,
+  PACKET_SAFETY_BOUNDARY_MARKERS,
+  PACKET_REQUIRED_EVIDENCE,
+  buildWorkerPacket,
+  renderWorkerPacket,
+  validateWorkerPacket,
+  packetSafetyBoundariesPresent,
+  estimatePromptTokens,
+  decidePromptCompaction,
+  replayPromptCompaction,
+  workerPacketEnabled,
+  workerPromptForTask,
+  buildWorkerPrompt,
+  buildContinueWorkerPrompt,
+  continueStateForTaskUnchecked,
 } from "../scripts/worker-driver.ts";
 import {
   makeRoot,
   makeGitRoot,
+  runGit,
   spawnResident,
   waitFor,
   readOutcomeLines,
@@ -754,3 +771,329 @@ test("AC1（双向控制）— 无 mechanical_fan_in 且【非】AC 短路 ⇒ �
   assert.match(d.reason, /no suite ran/, "判词如实说「没有 suite 跑过」（⛔ 不是把没发生的相位写成成因）");
 });
 
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-prompt-compact-driver-retry-packet — 机械化 worker packet：首轮/重试紧凑渲染 + 证据覆盖 + 四项负控
+//
+// 缺陷：首轮/续做 prompt 用长散文复述义务（续做实测 7.0k 字符），而真正可核的失败证据（任务体哈希、
+// base/candidate SHA、失败命令/exit/log 引用、剩余 AC）反而不在 prompt 上。本段测【packet 的判定与
+// 覆盖】：哪个字段该在、缺了必须拒绝（fail-closed），以及 A/B replay 的判定一致性。
+// ⛔ 本文件只测判定/接线；真实载体上的 token 读数见 docs/analysis/prompt-compact-replay.json（DoD）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** 建一个带 develop 基线的真实 git root（baseSha/candidateSha 读数需要真 ref）。 */
+function makePacketRoot(tag) {
+  const root = makeGitRoot(tag);
+  fs.writeFileSync(path.join(root, "README.md"), "base\n");
+  runGit(root, ["add", "README.md"]);
+  runGit(root, ["commit", "-q", "-m", "base"]);
+  runGit(root, ["checkout", "-q", "-b", "develop"]);
+  return root;
+}
+
+/** 写一个带 `## AC` / `## Touches` 的任务体（packet 的两个安全段）。 */
+function writePacketTask(root, id, { touches = ["plugin/scripts/worker-driver.ts"], acs = ["AC one — evidence", "AC two — evidence"], checked = 0 } = {}) {
+  const acLines = acs.map((t, i) => `- [${i < checked ? "x" : " "}] ${t}`).join("\n");
+  const touchesBlock = touches === null ? "" : `\n## Touches\n\n${touches.map((t) => `- \`${t}\``).join("\n")}\n`;
+  fs.writeFileSync(
+    path.join(root, "tasks", `${id}.md`),
+    `---\nid: ${id}\nstatus: ready\n---\n\n## Proposal\n\nprose body\n\n## AC\n\n${acLines}\n${touchesBlock}`,
+    "utf8",
+  );
+}
+
+/** 提交任务文件到 develop（真实分支上的载体）。 */
+function commitTaskFile(root, id) {
+  runGit(root, ["add", `tasks/${id}.md`]);
+  runGit(root, ["commit", "-q", "-m", `tasks: ${id}`]);
+}
+
+/** 一个带 suite 日志 + mechanical_fan_in.verdict 的真实 outcome 记录（driver 的分类输入）。 */
+function writePacketOutcome(root, taskId, { ts = T0, runId = "run-1", step = "suite", exitCode = 1 } = {}) {
+  const suiteLog = `fan-in-suite-${taskId}-${runId}.log`;
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".quay", suiteLog),
+    "__PERFILE__ duration_ms=10 plugin/test/some.test.mjs passed=false end_ms=1\n  AssertionError [ERR_ASSERTION]: probe must be alive\n",
+    "utf8",
+  );
+  const record = {
+    ts,
+    task: taskId,
+    run_id: runId,
+    session_id: "s",
+    final_state: "exited-not-landed",
+    failure_reason: "suite red",
+    mechanical_fan_in: {
+      outcome: "red",
+      step,
+      reason: "suite red",
+      suiteLog,
+      fanInLog: null,
+      verdict: { step, verdict: "failed", exitCode, summary: "suite red", logFile: path.join(root, ".quay", suiteLog) },
+    },
+  };
+  fs.appendFileSync(path.join(root, WORKER_OUTCOME_REL), JSON.stringify(record) + "\n", "utf8");
+  return record;
+}
+
+test("AC2/AC3（first packet）— 证据字段逐项 present，渲染保留全部安全边界，且较旧 prompt 降幅 ≥25%", (t) => {
+  const root = makePacketRoot("pc-first");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-first", { acs: ["AC1 — runnable", "AC2 — evidence", "AC3 — coverage"], checked: 1 });
+  commitTaskFile(root, "gap-pc-first");
+
+  const packet = buildWorkerPacket("gap-pc-first", root, { mode: "first", nowMs: NOW });
+  assert.equal(packet.schema, WORKER_PACKET_SCHEMA, "packet schema 逐字");
+  assert.equal(packet.mode, "first");
+  assert.equal(packet.taskBodySha256.state, "present", "task body hash 是 present（AC3）");
+  // 证据独立重算：哈希必须就是盘上 body 的 sha256。
+  const raw = fs.readFileSync(path.join(root, "tasks", "gap-pc-first.md"), "utf8");
+  const body = raw.slice(raw.indexOf("\n---\n") + 5);
+  assert.equal(packet.taskBodySha256.value, crypto.createHash("sha256").update(body, "utf8").digest("hex"), "taskBodySha256 从盘上重算一致");
+  assert.equal(packet.baseSha.value, runGit(root, ["rev-parse", "develop"]).trim(), "baseSha = mergeTarget 的真实 sha");
+  assert.equal(packet.candidateSha.state, "not-applicable", "首轮还没有 task 分支（可区分取值）");
+  assert.ok(packet.candidateSha.note, "not-applicable 必须带具名理由（硬规则 3b）");
+  assert.equal(packet.remainingAc.state, "present");
+  assert.equal(packet.remainingAc.total, 3);
+  assert.equal(packet.remainingAc.checked, 1);
+  assert.deepEqual(packet.remainingAc.ordinals, [2, 3], "剩余 AC 按条目标号点名（#2,#3）");
+  assert.equal(packet.touches.state, "present");
+  assert.deepEqual(packet.touches.entries, ["plugin/scripts/worker-driver.ts"]);
+
+  const validation = validateWorkerPacket(packet);
+  assert.equal(validation.ok, true, `packet 必须可启用：${JSON.stringify(validation.missing)}`);
+  const rendered = renderWorkerPacket(packet);
+  const boundary = packetSafetyBoundariesPresent(rendered);
+  assert.equal(boundary.allPresent, true, `紧凑渲染不得删安全边界：缺 ${boundary.missing.join(", ")}`);
+
+  const oldPrompt = buildWorkerPrompt("gap-pc-first", root);
+  const drop = (1 - estimatePromptTokens(rendered) / estimatePromptTokens(oldPrompt)) * 100;
+  assert.ok(drop >= 25, `first packet 的 token 降幅必须 ≥25%（实测 ${drop.toFixed(2)}%：${estimatePromptTokens(oldPrompt)} → ${estimatePromptTokens(rendered)}）`);
+});
+
+test("AC2/AC3（retry packet）— 失败命令/exit/log 引用/剩余 AC 全覆盖，分类与 driver 判定同一实现", (t) => {
+  const root = makePacketRoot("pc-retry");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-retry");
+  commitTaskFile(root, "gap-pc-retry");
+  // 真实 task 分支（candidateSha 读数）+ suite 红记录（分类输入）。
+  runGit(root, ["checkout", "-q", "-b", "task/gap-pc-retry"]);
+  fs.writeFileSync(path.join(root, "work.txt"), "work\n");
+  runGit(root, ["add", "work.txt"]);
+  runGit(root, ["commit", "-q", "-m", "work"]);
+  runGit(root, ["checkout", "-q", "develop"]);
+  const outcome = writePacketOutcome(root, "gap-pc-retry");
+
+  const packet = buildWorkerPacket("gap-pc-retry", root, { mode: "retry", nowMs: NOW });
+  assert.equal(packet.mode, "retry");
+  assert.equal(packet.candidateSha.state, "present", "retry 轮 task 分支存在 ⇒ candidateSha present");
+  assert.equal(packet.candidateSha.value, runGit(root, ["rev-parse", "task/gap-pc-retry"]).trim());
+  const failure = packet.failure;
+  assert.ok(failure, "retry packet 必须带结构化失败证据");
+  assert.equal(failure.command.state, "present", "failed command 从 fan-in 的 argv 构造函数派生（⛔ 不写第二份字面量）");
+  assert.ok(failure.command.value && failure.command.value.length > 0, "命令非空");
+  assert.equal(failure.exitCode.state, "present");
+  assert.equal(failure.exitCode.value, "1", "exit code 来自 mechanical_fan_in.verdict.exitCode");
+  assert.equal(failure.logRef.state, "present");
+  assert.equal(failure.logRef.value, outcome.mechanical_fan_in.verdict.logFile, "log 引用逐字来自载体");
+  assert.equal(failure.logSha256.value, crypto.createHash("sha256").update(fs.readFileSync(failure.logRef.value)).digest("hex"), "log 内容哈希可复核");
+  assert.equal(failure.classification, judgeRetryExemption(root, "gap-pc-retry", outcome, { nowMs: NOW }).verdict, "classification 与 driver 判定同一实现");
+  assert.equal(failure.nextAction, decideExitedNotLandedAction(root, "gap-pc-retry", outcome, judgeRetryExemption(root, "gap-pc-retry", outcome, { nowMs: NOW }), { nowMs: NOW }).kind, "nextAction 与 driver 判定同一实现");
+
+  const validation = validateWorkerPacket(packet);
+  assert.equal(validation.ok, true, `retry packet 必须可启用：${JSON.stringify(validation.missing)}`);
+  const rendered = renderWorkerPacket(packet);
+  assert.equal(packetSafetyBoundariesPresent(rendered).allPresent, true, "retry 渲染同样不得删安全边界");
+  const oldPrompt = buildContinueWorkerPrompt("gap-pc-retry", root, continueStateForTaskUnchecked(root, "gap-pc-retry"));
+  const drop = (1 - estimatePromptTokens(rendered) / estimatePromptTokens(oldPrompt)) * 100;
+  assert.ok(drop >= 25, `retry packet 的 token 降幅必须 ≥25%（实测 ${drop.toFixed(2)}%）`);
+});
+
+// ── 四项缺字段负控（AC1）：每项删除后 builder/test 必须拒绝，且【点名】缺的是哪一项 ──────────────
+
+test("AC1（负控① Touches 段缺失）— validate 拒绝并点名 touches", (t) => {
+  const root = makePacketRoot("pc-neg-touches");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-neg1", { touches: null });
+  commitTaskFile(root, "gap-pc-neg1");
+  const packet = buildWorkerPacket("gap-pc-neg1", root, { mode: "first", nowMs: NOW });
+  assert.equal(packet.touches.state, "missing", "无 `## Touches` ⇒ missing（fan-in 无法判改动集）");
+  const v = validateWorkerPacket(packet);
+  assert.equal(v.ok, false, "缺 Touches 的 packet 不得启用");
+  assert.ok(v.missing.includes("touches"), `missing 必须点名 touches：${JSON.stringify(v.missing)}`);
+});
+
+test("AC1（负控② 验收段缺失）— validate 拒绝并点名 remainingAc", (t) => {
+  const root = makePacketRoot("pc-neg-ac");
+  t.after(() => rmSafe(root));
+  fs.writeFileSync(path.join(root, "tasks", "gap-pc-neg2.md"), "---\nid: gap-pc-neg2\nstatus: ready\n---\n\n## Proposal\n\nprose\n\n## Touches\n\n- `plugin/scripts/worker-driver.ts`\n", "utf8");
+  commitTaskFile(root, "gap-pc-neg2");
+  const packet = buildWorkerPacket("gap-pc-neg2", root, { mode: "first", nowMs: NOW });
+  assert.equal(packet.remainingAc.state, "missing", "无 AC 段 ⇒ 验收不可评估（⛔ 不是「0 条剩余」）");
+  const v = validateWorkerPacket(packet);
+  assert.equal(v.ok, false, "缺验收段的 packet 不得启用");
+  assert.ok(v.missing.includes("remainingAc"), `missing 必须点名 remainingAc：${JSON.stringify(v.missing)}`);
+});
+
+test("AC1（负控③ 失败命令被删）— validate 拒绝并点名 failedCommand", (t) => {
+  const root = makePacketRoot("pc-neg-cmd");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-neg3");
+  commitTaskFile(root, "gap-pc-neg3");
+  writePacketOutcome(root, "gap-pc-neg3");
+  const packet = buildWorkerPacket("gap-pc-neg3", root, { mode: "retry", nowMs: NOW });
+  assert.equal(validateWorkerPacket(packet).ok, true, "前置：未删字段的 retry packet 合格");
+  delete packet.failure.command;
+  const v = validateWorkerPacket(packet);
+  assert.equal(v.ok, false, "删掉失败命令后必须拒绝");
+  assert.ok(v.missing.includes("failedCommand"), `missing 必须点名 failedCommand：${JSON.stringify(v.missing)}`);
+});
+
+test("AC1（负控④ 日志引用被删）— validate 拒绝并点名 logRef", (t) => {
+  const root = makePacketRoot("pc-neg-log");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-neg4");
+  commitTaskFile(root, "gap-pc-neg4");
+  writePacketOutcome(root, "gap-pc-neg4");
+  const packet = buildWorkerPacket("gap-pc-neg4", root, { mode: "retry", nowMs: NOW });
+  assert.equal(packet.failure.logRef.state, "present", "前置：载体记录了日志引用");
+  delete packet.failure.logRef;
+  const v = validateWorkerPacket(packet);
+  assert.equal(v.ok, false, "删掉日志引用后必须拒绝");
+  assert.ok(v.missing.includes("logRef"), `missing 必须点名 logRef：${JSON.stringify(v.missing)}`);
+});
+
+test("AC3（覆盖率）— 七个必填证据字段 + touches 全部 present/not-applicable，无 missing", (t) => {
+  const root = makePacketRoot("pc-coverage");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-cov");
+  commitTaskFile(root, "gap-pc-cov");
+  writePacketOutcome(root, "gap-pc-cov");
+  for (const mode of ["first", "retry"]) {
+    const packet = buildWorkerPacket("gap-pc-cov", root, { mode, nowMs: NOW });
+    const v = validateWorkerPacket(packet);
+    const fields = v.coverage.map((r) => r.field);
+    for (const required of [...PACKET_REQUIRED_EVIDENCE, "touches"]) {
+      assert.ok(fields.includes(required), `${mode}: 覆盖矩阵必须含 ${required}：${JSON.stringify(fields)}`);
+    }
+    assert.deepEqual(v.missing, [], `${mode}: 无 missing（覆盖 100%）`);
+    for (const row of v.coverage) {
+      assert.ok(row.state === "present" || row.state === "not-applicable", `${mode}/${row.field}: 状态必须可区分（${row.state}）`);
+      if (row.state === "not-applicable") assert.ok(row.note && row.note.length > 0, `${mode}/${row.field}: not-applicable 必须带具名理由`);
+    }
+  }
+});
+
+// ── AC4：A/B replay 的判定一致率 100%（fixture 载体上确定性重放；真实读数见 artifact）─────────────
+
+test("AC4（A/B replay）— 同一真实失败序列上 retry 分类与 next action 一致率 100%，安全边界完整", (t) => {
+  const root = makePacketRoot("pc-replay");
+  t.after(() => rmSafe(root));
+  // 12 个 retry 样本（真实 outcome + 任务体 + suite 日志）+ 20 个 first 样本 ⇒ 超过 n≥30 / retry≥10 门槛。
+  for (let i = 0; i < 12; i += 1) {
+    const id = `gap-pc-r${String(i).padStart(2, "0")}`;
+    writePacketTask(root, id, { acs: [`AC1 — sample ${i}`, `AC2 — sample ${i}`], checked: i % 2 });
+    commitTaskFile(root, id);
+    writePacketOutcome(root, id, { ts: `2026-09-13T09:${String(10 + i).padStart(2, "0")}:00.000Z`, runId: `run-${i}` });
+  }
+  for (let i = 0; i < 20; i += 1) {
+    const id = `gap-pc-f${String(i).padStart(2, "0")}`;
+    writePacketTask(root, id);
+    commitTaskFile(root, id);
+  }
+
+  const report = replayPromptCompaction({ root, firstLimit: 20, retryLimit: 12, nowMs: NOW });
+  assert.equal(report.schema, "quay.prompt-compact-replay/v1");
+  assert.ok(report.summary.samples.total >= 30, `样本 n≥30（实测 ${report.summary.samples.total}）`);
+  assert.ok(report.summary.samples.retry >= 10, `retry 样本 ≥10（实测 ${report.summary.samples.retry}）`);
+  assert.equal(report.summary.classificationConsistencyPct, 100, "retry classification 一致率必须 100%");
+  assert.equal(report.summary.nextActionConsistencyPct, 100, "next action 一致率必须 100%");
+  assert.equal(report.summary.coveragePct, 100, "证据覆盖 100%");
+  assert.equal(report.summary.safetyBoundariesComplete, true, "任何安全边界缺失 ⇒ 不得启用");
+  assert.equal(report.summary.evidenceVerifiedPct, 100, "每个证据字段都能从载体重算");
+  assert.equal(report.summary.decision, "maintain", "统一 tasks/h A/B 未测 ⇒ 生产默认不切换（AC5）");
+
+  // 确定性：同一 frozen 输入重放两次逐字相同（generatedAt 由 nowMs 固定）。
+  const again = replayPromptCompaction({ root, firstLimit: 20, retryLimit: 12, nowMs: NOW });
+  assert.equal(JSON.stringify(again), JSON.stringify(report), "同一 frozen 输入重放必须逐字一致");
+});
+
+test("AC4（artifact 载体）— docs/analysis/prompt-compact-replay.json 是真实样本的 A/B 读数（n≥30 / retry≥10）", () => {
+  const artifactPath = path.join(REPO_ROOT, "docs", "analysis", "prompt-compact-replay.json");
+  assert.ok(fs.existsSync(artifactPath), `artifact 必须存在：${artifactPath}`);
+  const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  assert.equal(artifact.schema, "quay.prompt-compact-replay/v1");
+  assert.ok(artifact.summary.samples.total >= 30, `artifact n≥30（实测 ${artifact.summary.samples.total}）`);
+  assert.ok(artifact.summary.samples.retry >= 10, `artifact retry≥10（实测 ${artifact.summary.samples.retry}）`);
+  assert.ok(artifact.summary.tokens.p50ReductionPct >= 25, `P50 token 降幅 ≥25%（实测 ${artifact.summary.tokens.p50ReductionPct}%）`);
+  assert.ok(artifact.summary.tokens.p95ReductionPct >= 25, `P95 token 降幅 ≥25%（实测 ${artifact.summary.tokens.p95ReductionPct}%）`);
+  assert.equal(artifact.summary.coveragePct, 100, "artifact 证据覆盖 100%");
+  assert.equal(artifact.summary.classificationConsistencyPct, 100, "artifact 分类一致率 100%");
+  assert.equal(artifact.summary.nextActionConsistencyPct, 100, "artifact next action 一致率 100%");
+  assert.equal(artifact.summary.safetyBoundariesComplete, true, "artifact 安全边界完整");
+  assert.equal(artifact.summary.decision, "maintain", "AC5：统一门槛未测 ⇒ maintain，不切换生产默认");
+  assert.ok(artifact.inputs.outcomesSha256, "artifact 记录输入指纹（可复核）");
+});
+
+// ── AC5：决策门槛必须能取假（样本不足 / 降幅不足 / 覆盖不足 / 生产 A/B 未测 都 ⇒ maintain）───────
+
+test("AC5（决策）— 任一门槛不达 ⇒ maintain；全部逐 prompt 门槛通过但生产 A/B 未测 ⇒ 仍 maintain", () => {
+  const base = {
+    samples: { total: 80, first: 40, retry: 40 },
+    tokens: { oldP50: 1200, newP50: 800, oldP95: 2000, newP95: 1300, p50ReductionPct: 33.33, p95ReductionPct: 35 },
+    coveragePct: 100,
+    safetyBoundariesComplete: true,
+    classificationConsistencyPct: 100,
+    nextActionConsistencyPct: 100,
+    evidenceVerifiedPct: 100,
+  };
+  const thresholds = { minSamples: 30, minRetries: 10, minReductionPct: 25, productionAbPassed: false };
+  assert.equal(decidePromptCompaction(base, thresholds).decision, "maintain", "生产 A/B 未测 ⇒ 不得切换默认");
+  assert.match(decidePromptCompaction(base, thresholds).reasons.join(" "), /production reading/i, "理由说明缺生产读数");
+
+  const few = { ...base, samples: { total: 12, first: 12, retry: 0 } };
+  assert.equal(decidePromptCompaction(few, thresholds).decision, "maintain", "样本不足 ⇒ maintain（AC2）");
+  assert.match(decidePromptCompaction(few, thresholds).reasons.join(" "), /real samples 12 < 30/);
+
+  const smallDrop = { ...base, tokens: { ...base.tokens, p50ReductionPct: 24.9 } };
+  assert.equal(decidePromptCompaction(smallDrop, thresholds).decision, "maintain", "降幅不足 ⇒ maintain");
+
+  const missingBoundary = { ...base, safetyBoundariesComplete: false };
+  assert.equal(decidePromptCompaction(missingBoundary, thresholds).decision, "maintain", "安全边界缺失 ⇒ 不得启用");
+
+  const drift = { ...base, nextActionConsistencyPct: 97 };
+  assert.equal(decidePromptCompaction(drift, thresholds).decision, "maintain", "action 漂移 ⇒ 不得启用");
+
+  assert.equal(
+    decidePromptCompaction(base, { ...thresholds, productionAbPassed: true }).decision,
+    "enable-candidate",
+    "全部门槛（含生产 A/B）通过才可能是启用候选",
+  );
+});
+
+// ── 默认关闭：生产 prompt 逐字不变（AC5「不得切换生产默认」的机械判据）────────────────────────────
+
+test("AC5（默认关闭）— 未显式开启时 workerPacketEnabled=false，workerPromptForTask 返回逐字旧 prompt", (t) => {
+  const root = makePacketRoot("pc-default-off");
+  t.after(() => rmSafe(root));
+  writePacketTask(root, "gap-pc-off");
+  commitTaskFile(root, "gap-pc-off");
+  const saved = { a: process.env.QUAY_WORKER_PROMPT_PACKET, b: process.env.QUAY_WORKER_PROMPT_PACKET_TASKS };
+  t.after(() => {
+    if (saved.a === undefined) delete process.env.QUAY_WORKER_PROMPT_PACKET; else process.env.QUAY_WORKER_PROMPT_PACKET = saved.a;
+    if (saved.b === undefined) delete process.env.QUAY_WORKER_PROMPT_PACKET_TASKS; else process.env.QUAY_WORKER_PROMPT_PACKET_TASKS = saved.b;
+  });
+  delete process.env.QUAY_WORKER_PROMPT_PACKET;
+  delete process.env.QUAY_WORKER_PROMPT_PACKET_TASKS;
+
+  assert.equal(workerPacketEnabled("gap-pc-off"), false, "缺省关闭");
+  assert.equal(workerPromptForTask("gap-pc-off", root), buildWorkerPrompt("gap-pc-off", root), "缺省 prompt 逐字不变");
+
+  process.env.QUAY_WORKER_PROMPT_PACKET_TASKS = "gap-pc-off";
+  assert.equal(workerPacketEnabled("gap-pc-off"), true, "逐任务开关生效");
+  assert.equal(workerPacketEnabled("gap-other"), false, "只对点名的任务开启");
+  const compact = workerPromptForTask("gap-pc-off", root);
+  assert.notEqual(compact, buildWorkerPrompt("gap-pc-off", root), "开启后走 compact 渲染");
+  assert.match(compact, /PACKET v1/, "compact 渲染带 packet 头");
+});
