@@ -38,15 +38,29 @@ goal_ac: AC-959
 
 ## AC
 
-- [ ] `node --test plugin/test/driver-runtime-s12.test.mjs` exit 0，并含 single-candidate、deterministic-override、ambiguous、wrong-root 四臂。
-- [ ] frozen 72h replay 对所有 fast-path eligible 决策 selectedTask 与旧 selector 成功结果一致率 100%；不一致任一例则不启用。
-- [ ] eligible 决策的 selector LLM calls 降为 0；非 eligible 的调用路径、超时和 fail-closed 语义逐字保持。
-- [ ] root 断言同时覆盖主检出、nested cwd、task worktree；三者均解析到任务 provider 所属根，错误根 fixture exit 非 0。
-- [ ] 若行为变更启用，匹配复杂度 tasks/h 达统一 +10%/95% CI 门槛且四项 guardrail 不恶化；否则落 maintain artifact。
+- [x] `node --test plugin/test/driver-runtime-s12.test.mjs` exit 0，并含 single-candidate、deterministic-override、ambiguous、wrong-root 四臂。
+  - 实测：9/9 pass（四臂 + AC4 三根臂 + replay + artifact + 真常驻派发环集成臂）。四臂的「0 次 LLM 调用」用**会写标记文件的 selector 命令**做直接量：标记文件不存在 = 真的没 spawn。
+- [x] frozen 72h replay 对所有 fast-path eligible 决策 selectedTask 与旧 selector 成功结果一致率 100%；不一致任一例则不启用。
+  - 实测（docs/analysis/selector-fastpath-replay.json）：窗口 UTC `2026-12-08T00:25:35.662Z` → `2026-12-11T00:25:35.662Z`（逐字；round 载体只覆盖其中 42.3h，已在 artifact 的 `carrier_coverage` 明写）；eligible=11，agreements=11，mismatches=0，agreement_rate=1.0。旧选择按 `dispatched_at`（时间）配对，⛔ 不按 task 配对；s12 里有把旧选择换成不同任务的负控 ⇒ mismatches=1 / rate=0，证明判据可失败。
+- [x] eligible 决策的 selector LLM calls 降为 0；非 eligible 的调用路径、超时和 fail-closed 语义逐字保持。
+  - eligible：single-candidate 与 deterministic-override 两臂都断言 selector 标记文件不存在（0 spawn）；真常驻环集成臂的 `selector-picked` 事件理由 = `fast-path/single-candidate: …`。
+  - 非 eligible：ambiguous 臂断言 selector **真的** spawn 并产出选择；`driver-runtime-s01` 5/5、`worker-driver-resident-s01` 10/10 全绿（no-valid-pick / infra-failure / 超时语义未改）。快路默认关闭（`QUAY_SELECTOR_FASTPATH` 未设 ⇒ off），配置了 `--selector-cmd` 时也不启用。
+- [x] root 断言同时覆盖主检出、nested cwd、task worktree；三者均解析到任务 provider 所属根，错误根 fixture exit 非 0。
+  - 实测（s12「AC4 root」臂，自造 git 夹具）：`root=主检出` → source=explicit；`startDir=<主检出>/plugin/scripts` → source=walk-up；`root=<task worktree>`（带 worktree-include 的 `.quay/config.yml` 副本）→ source=worktree-to-main；三者 realpath 相同 = provider 根。
+  - 错误根：`resolveSelectorRoot` 返回独立三态 `no-root` / `root-not-found` / `not-a-workspace-root`；`runSelectorWorker` 在快路开启时 fail-closed（`failure.cause=infra-failure`，不 spawn），错误根 fixture 进程 exit=2（⛔ 不是任意非零）。
+- [x] 若行为变更启用，匹配复杂度 tasks/h 达统一 +10%/95% CI 门槛且四项 guardrail 不恶化；否则落 maintain artifact。
+  - 结论 **maintain**（artifact `throughput.decision`）：生产默认未切换（`production_default_switched=false`，`fastpath_enabled_by_default=false`）。replay 也给出了上界读数：真实决策里只有 11/52 = 21.2% 是 eligible，因此即使全部命中，selector 调用也只减少约五分之一；selector 自身墙钟无载体（`worker-outcome.jsonl` 只有 `dispatched_at` 与 worker 墙钟），成本结构未知 ⇒ 按硬规则 4 不设 tasks/h 点估计与 CI，四项 guardrail 全部 `not-evaluated`。
 
 ## DoD
 
 快路在真实 frozen decision stream 上实际选择任务并生成 dispatch 等价读数；不是只新增分支单测。生产默认只在 replay 与统一吞吐门槛都通过时切换。
+
+实测：`replaySelectorFastPath()` 在真实 `worker-round.jsonl` × `worker-outcome.jsonl` 上重放 52 个派发决策，其中 11 个可**结构证明**为单候选（`pool===1` ∧ 该轮唯一新派发），逐条产出 before（旧 selector 的 task + `selector_reason`）/ after（快路 pick）/ agreement；另有真常驻 worker-driver 集成臂：唯一 ready 候选 + `QUAY_SELECTOR_FASTPATH=1` ⇒ worker 真被 spawn（worker 自己写的标记文件），`selector-picked` 事件理由来自快路，selector 侧未注入任何命令（快路失效时默认 selector 只会 fail-closed，不会派发）。⛔ 未切换生产默认。
+
+## ADR-007 dark axis
+
+- L_D import-edges: added=0 removed=0 — 快路复用的是 driver-runtime.ts 已经 import 的 `readControlState` / `writeControlState` / `mainCheckoutRoot`；`git diff develop...HEAD -- plugin/scripts/driver-runtime.ts | grep -cE '^[+-](import |\} from )'` = 0。
+- L_G archguard: not-evaluated（本次未对 worktree 跑 archguard_analyze）；模块体量代理 driver-runtime.ts lines=5607 delta=+386 vs develop（该模块本已有一条 god-module finding）。该轴仍暗,理由:没有对本次 diff 跑 archguard_analyze，而仓内 L_G fallback 探针因 sibling 依赖迁走报 ERR_MODULE_NOT_FOUND，所以只记录可复算的模块体量代理，不冒充结构读数。
 
 ## Touches
 
