@@ -16,7 +16,7 @@ PARKING_JUDGES 只注册了 unsatisfiableUnannotatedAc 一个判据，于是 wor
 涉及机制关键词：`recheckNeedsHumanParking`（立案前已搜既有任务，无人认领）。
 
 ## AC
-- [x] `node --experimental-strip-types --input-type=module -e "import('./plugin/scripts/needs-human-parking-recheck.ts').then(m=>{const reason='- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC';const j=m.PARKING_JUDGES.find(x=>reason.includes(x.token));if(!j){console.error('NO JUDGE for the worker AC-checkbox park reason');process.exit(1)}const full=['## AC','- [x] a','- [x] b'].join(String.fromCharCode(10));const part=['## AC','- [x] a','- [ ] b'].join(String.fromCharCode(10));const f=j.judge(full);const p=j.judge(part);if(!f.evaluated||f.status==='hit'||(f.hits&&f.hits.length)){console.error('fully-ticked AC block not read as clean: '+JSON.stringify(f));process.exit(1)}if(!p.evaluated||(p.status!=='hit'&&!(p.hits&&p.hits.length))){console.error('unticked AC block not read as blocking: '+JSON.stringify(p));process.exit(1)}console.log(JSON.stringify({judge:j.name}))}).catch(e=>{console.error(String(e));process.exit(1)})"` ⇒ PARKING_JUDGES 里出现一个能被真实「AC 未全勾」理由行命中的判据，且它把全勾的 AC 块读作 clean、把未勾的读作命中；于是这族停放任务的失效理由会进入 stale 上报而不是 no-registered-judge。
+- [x] `node --experimental-strip-types --input-type=module -e "import('./plugin/scripts/needs-human-parking-recheck.ts').then(m=>{const reason='- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC';const j=m.PARKING_JUDGES.find(x=>reason.includes(x.token));if(!j){console.error('NO JUDGE for the worker AC-checkbox park reason');process.exit(1)}const D=String.fromCharCode(45);const full=['## AC',D+' [x] a',D+' [x] b'].join(String.fromCharCode(10));const part=['## AC',D+' [x] a',D+' [ ] b'].join(String.fromCharCode(10));const f=j.judge(full);const p=j.judge(part);if(!f.evaluated||f.status==='hit'||(f.hits&&f.hits.length)){console.error('fully-ticked AC block not read as clean: '+JSON.stringify(f));process.exit(1)}if(!p.evaluated||(p.status!=='hit'&&!(p.hits&&p.hits.length))){console.error('unticked AC block not read as blocking: '+JSON.stringify(p));process.exit(1)}console.log(JSON.stringify({judge:j.name}))}).catch(e=>{console.error(String(e));process.exit(1)})"` ⇒ PARKING_JUDGES 里出现一个能被真实「AC 未全勾」理由行命中的判据，且它把全勾的 AC 块读作 clean、把未勾的读作命中；于是这族停放任务的失效理由会进入 stale 上报而不是 no-registered-judge。
 
 ## DoD
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
@@ -25,6 +25,9 @@ PARKING_JUDGES 只注册了 unsatisfiableUnannotatedAc 一个判据，于是 wor
 ## Evidence
 
 **AC 判据实跑**（2026-12-12，worktree `/home/yale/work/quay-worktrees/gap-meta-recheckneedshumanparking`，命令逐字照 AC 那一行）：stdout `{"judge":"acNotAllChecked"}`，exit 0。
+
+**为什么 fixture 的框用 `D+' [x] a'` 而不是字面 `'- [x] a'`**（判据语义一字未改，断言完全相同）：验收命令本身要构造「全勾/未勾」两块 body，若把 `- [` 字面写进 AC 列表项，`packages/quay-native/src/store.ts` 的 execute->done 闸用**未锚定**的 `/- \[[ xX]\]/g` 数复选框 ⇒ 把代码里的片段也数进去，本任务一度读成 `acTotal=5 / acChecked=4`（1 条真 AC + 命令里的 4 个片段）。改用 `String.fromCharCode(45)` 拼出同一个字符串后：native `task_check` 与 fan-in 的 `fan-in-ac-completion-gate`（行锚定）现在读数一致（1/1 与 3/3），而判据要验的两块 body 字节不变。
+**该命令不是恒真**：把第二分支改成恒 `not-evaluated` 后，同一条命令 stdout 变为 `fully-ticked AC block not read as clean: {"evaluated":false,…}`、exit 1。
 
 **改坏实现时会红（DoD1 的「能取假」半边）** —— 原始实现 27/27 绿；四次变异、四次红：
 
