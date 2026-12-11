@@ -30,27 +30,75 @@ import { fileURLToPath } from "node:url";
 const MAX_DEPTH = 16;
 
 /**
+ * PROVIDER-root shape — the shape a caller that must anchor on the workspace carrying a provider map
+ * (`.quay/config.yml`) recognizes. Two forms:
+ *   - `.quay/config.yml` alone: that file IS the provider map; quay's Provider ABI reads it and
+ *     nothing in it depends on npm metadata, so a config-only workspace is a real provider root
+ *     even without `package.json` (the driver/selector fixtures build exactly that shape);
+ *   - bundle: `package.json` + `plugin/` + `scripts/test.sh` (this repo / a task worktree).
+ * ⛔ Not the plain-`.git` shape: any git subdirectory would then pass as a "root" that has no
+ * provider — a resolution that succeeded and still cannot dispatch.
+ *
+ * This is deliberately NOT the default `repoRoot()` consumer shape (which additionally requires
+ * `package.json`): `repoRoot()` answers "which repo root am I in" and must not mistake a stray
+ * config file for one, while a provider-root caller must accept the config as the marker.
+ */
+function isProviderRootShape(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, ".quay", "config.yml"))) return true;
+  return (
+    fs.existsSync(path.join(dir, "package.json")) &&
+    fs.existsSync(path.join(dir, "plugin")) &&
+    fs.existsSync(path.join(dir, "scripts", "test.sh"))
+  );
+}
+
+export interface RepoRootOptions {
+  /** strict — accept ONLY the provider-root shapes (`isProviderRootShape`: `.quay/config.yml`, or
+   *  bundle `package.json` + `plugin/` + `scripts/test.sh`) and return `""` when the upward walk
+   *  finds none. It refuses all three non-workspace shortcuts: the plain-`.git` shape,
+   *  `git rev-parse --show-toplevel`, and `process.cwd()`.
+   *
+   *  Why an explicit mode and not a separate function: the shape knowledge must live in ONE place
+   *  (the same reason `resolveKernelSibling` exists for kernel siblings). Callers that need a
+   *  fail-closed root — a selector's read/write root, say — cannot use the default fallbacks,
+   *  because a "looks like a path" value there is indistinguishable from a successful resolution
+   *  (hard rule 3b). `""` is the miss value, distinct from any resolved path. */
+  strict?: boolean;
+}
+
+/**
  * Resolve the quay repo/workspace root by walking upward from `startDir` (default: this file's
  * directory). Returns the first ancestor that is a recognized root shape (bundle → consumer →
  * plain-git), else `git rev-parse --show-toplevel`, else `process.cwd()`.
+ *
+ * With `{ strict: true }` only the provider-root shapes count (see `isProviderRootShape`) and the
+ * miss value is `""` — no `.git`, no git invocation, no `process.cwd()` fallback.
  */
-export function repoRoot(startDir: string = path.dirname(fileURLToPath(import.meta.url))): string {
+export function repoRoot(
+  startDir: string = path.dirname(fileURLToPath(import.meta.url)),
+  opts: RepoRootOptions = {},
+): string {
   let dir = path.resolve(startDir);
   for (let i = 0; i < MAX_DEPTH; i++) {
-    const hasPkg = fs.existsSync(path.join(dir, "package.json"));
-    if (hasPkg && fs.existsSync(path.join(dir, "plugin")) && fs.existsSync(path.join(dir, "scripts", "test.sh"))) {
-      return dir;
-    }
-    if (hasPkg && fs.existsSync(path.join(dir, ".quay", "config.yml"))) {
-      return dir;
-    }
-    if (fs.existsSync(path.join(dir, ".git"))) {
-      return dir;
+    if (opts.strict) {
+      if (isProviderRootShape(dir)) return dir;
+    } else {
+      const hasPkg = fs.existsSync(path.join(dir, "package.json"));
+      if (hasPkg && fs.existsSync(path.join(dir, "plugin")) && fs.existsSync(path.join(dir, "scripts", "test.sh"))) {
+        return dir;
+      }
+      if (hasPkg && fs.existsSync(path.join(dir, ".quay", "config.yml"))) {
+        return dir;
+      }
+      if (fs.existsSync(path.join(dir, ".git"))) {
+        return dir;
+      }
     }
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
+  if (opts.strict) return "";
   try {
     return execFileSync("git", ["rev-parse", "--show-toplevel"], {
       encoding: "utf8",
