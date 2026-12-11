@@ -213,9 +213,21 @@ export function snippetOf(src: string, idx: number, maxLen = Infinity): string {
 // Collapsing any of them would silently change WHICH positions a checker judges — the 硬规则 3b
 // failure shape, where a checker reading the wrong surface returns the "pass" shape.
 
-/** Mark every COMMENT position: `mask[i] === 1` ⇔ byte `i` of `src` is inside a `//` line comment, a
- *  slash-star block comment, or a bash `#` line comment. Length-preserving and indexed exactly like
- *  `src`, so callers can report the line/column of a hit against the ORIGINAL text.
+/** Mark every COMMENT position: `mask[i] === 1` ⇔ byte `i` of `src` is a comment CHARACTER of a `//`
+ *  line comment, a slash-star block comment, or a bash `#` line comment. Length-preserving and
+ *  indexed exactly like `src`, so callers can report the line/column of a hit against the ORIGINAL
+ *  text.
+ *
+ *  ⛔ LINE TERMINATORS ARE NEVER MASKED — not even inside a block comment. The mask marks the
+ *  characters a comment OWNS, and a `\n` is a position, not comment text: masking it would make
+ *  `codeOnlyText(src).split("\n").length` differ from `src.split("\n").length`, so a caller
+ *  reporting a hit's line number would report a SMALLER line (one per block-comment line) while the
+ *  character offsets stayed exact — a reading that is length-preserving and line-renumbering at once
+ *  (硬规则 4: a structurally impossible promise reads as a measurement). Measured on the revision
+ *  the filing cites — `plugin/scripts/oom-classify.ts`, 15580 bytes, 331 newlines: the old text kept
+ *  15580 bytes but only 318 newlines (13 blanked), and the file's real `:283` call was reported as
+ *  `:270` — exactly the 13-line shift. The `//` and `#` branches always stopped AT the newline; the
+ *  block branch was the odd one out. (gap-adoption-checker-named-spec-unevaluatable)
  *
  *  ⛔ String / template literals are SKIPPED, never masked: an import specifier
  *  (`from "./x.ts"`) or a quoted filename (`file: "x.sh"`) is a REAL call surface and must land in
@@ -250,7 +262,9 @@ export function maskComments(src: string): Uint8Array {
       mask[i + 1] = 1;
       i += 2;
       while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
-        mask[i] = 1;
+        // A line terminator is a POSITION, not comment text — masking it renumbers every later line
+        // (same rule the `//` / `#` branches above already follow by stopping AT the newline).
+        if (src[i] !== "\n") mask[i] = 1;
         i++;
       }
       if (i < n) {
@@ -295,7 +309,12 @@ export function maskComments(src: string): Uint8Array {
  *  plain `includes` / `RegExp.test` on the result is a code-position judgment (硬规则 2).
  *
  *  Exactly "blank the mask" — `codeOnlyText(s)` ≡ the mask applied to `s` position by position.
- *  ⛔ The space (not deletion) is load-bearing: deleting would shift every later offset. */
+ *  ⛔ The space (not deletion) is load-bearing: deleting would shift every later offset.
+ *  ⛔ LINE NUMBERS ARE PRESERVED TOO (`split("\n").length` is identical to `src`'s), because
+ *  `maskComments` never masks a line terminator — so this text is BOTH offset- and line-preserving
+ *  and a caller may read a hit's line from either surface. A caller that does its own pass over
+ *  `src` can equally use `lineOf(src, idx)`; the two agree by construction (pinned by
+ *  `plugin/test/source-text-lib.test.mjs`). */
 export function codeOnlyText(src: string): string {
   const mask = maskComments(src);
   const chars: string[] = [];
