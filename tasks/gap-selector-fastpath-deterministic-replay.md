@@ -68,3 +68,11 @@ goal_ac: AC-959
 - plugin/test/driver-runtime-s12.test.mjs
 - docs/analysis/selector-fastpath-replay.json (new)
 - tasks/gap-selector-fastpath-deterministic-replay.md
+
+## Blocker
+
+**2026-12-11T00:41:23.299Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (683/683 files) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-selector-fastpath-deterministic-replay~wk-prod-anchor~1796949505458-971e6c.log
+- run_id：wk-prod-anchor
+- session_id：fc43e721-c0d4-4c18-8df1-e00c0b7a49ae
