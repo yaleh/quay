@@ -1,0 +1,453 @@
+{
+  "schema": "quay.fleet-concurrency-scan",
+  "version": 1,
+  "generatedAt": "2026-12-11T02:33:04.682Z",
+  "scanId": "fleet-concurrency-2026-12-11T0135Z",
+  "host": {
+    "nproc": 128,
+    "effective_cpu": 128,
+    "effective_mem_mb": 26624,
+    "cgroup_v2": true
+  },
+  "window": {
+    "startMs": 1796952172096,
+    "endMs": 1796956128089,
+    "startIso": "2026-12-11T01:22:52.096Z",
+    "endIso": "2026-12-11T02:28:48.089Z"
+  },
+  "ladder": {
+    "ok": true,
+    "violations": [],
+    "layerValues": {
+      "project": [
+        1
+      ],
+      "worker": [
+        3
+      ],
+      "subagent": [
+        0
+      ],
+      "tool": [
+        36
+      ],
+      "test": [
+        8,
+        16,
+        32
+      ]
+    },
+    "layersBelowMinLevels": [
+      "project",
+      "worker",
+      "subagent",
+      "tool"
+    ]
+  },
+  "levels": [
+    {
+      "index": 1,
+      "raisedLayer": null,
+      "dims": {
+        "project": 1,
+        "worker": 3,
+        "subagent": 0,
+        "tool": 36,
+        "test": 8
+      },
+      "warmupMs": 120000,
+      "steadyMs": 1200000,
+      "sampleCount": 227,
+      "spanMs": 1318331,
+      "steadySpanMs": 1196778,
+      "steadyCoverageMs": 1202069,
+      "evaluated": true,
+      "partial": false,
+      "reason": null,
+      "window": {
+        "startMs": 1796952172096,
+        "endMs": 1796953490427
+      },
+      "resources": {
+        "cpuUtilPctMean": 33.0215,
+        "loadavg1Mean": 44.5339,
+        "memAvailableMbMin": 145655,
+        "rssMbMax": 7033,
+        "psi": {
+          "available": true,
+          "reason": null,
+          "cpu": {
+            "avg10": 0,
+            "avg60": 0,
+            "avg300": 0
+          },
+          "memory": {
+            "avg10": 0,
+            "avg60": 0,
+            "avg300": 0
+          },
+          "io": {
+            "avg10": 0.2587,
+            "avg60": 0.3826,
+            "avg300": 0.4481
+          }
+        },
+        "oomKillDelta": 56,
+        "oomReason": null,
+        "oomKillCgroupDelta": 0,
+        "oomKillCgroupReason": null,
+        "forkRatePerSecMean": 4501.2995,
+        "forkReason": null
+      },
+      "provider": {
+        "evaluated": true,
+        "reason": null,
+        "requests": 1167,
+        "rateLimited": 0,
+        "rateLimitedPct": 0,
+        "queueDepthMax": null
+      },
+      "accepted": {
+        "evaluated": true,
+        "reason": null,
+        "acceptedTasks": 1,
+        "hours": 0.3662,
+        "perHour": 2.7307
+      },
+      "observedRange": {
+        "project": {
+          "min": 1,
+          "max": 1,
+          "reason": null
+        },
+        "worker": {
+          "min": 4,
+          "max": 6,
+          "reason": null
+        },
+        "subagent": {
+          "min": 0,
+          "max": 5,
+          "reason": null
+        },
+        "tool": {
+          "min": 15,
+          "max": 93,
+          "reason": null
+        },
+        "test": {
+          "min": 3,
+          "max": 71,
+          "reason": null
+        }
+      },
+      "safety": {
+        "verdict": "unsafe",
+        "reasons": [
+          "OOM kills=56 (limit 0)"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "raisedLayer": "test",
+      "dims": {
+        "project": 1,
+        "worker": 3,
+        "subagent": 0,
+        "tool": 36,
+        "test": 16
+      },
+      "warmupMs": 120000,
+      "steadyMs": 1200000,
+      "sampleCount": 227,
+      "spanMs": 1319156,
+      "steadySpanMs": 1197547,
+      "steadyCoverageMs": 1202837,
+      "evaluated": true,
+      "partial": false,
+      "reason": null,
+      "window": {
+        "startMs": 1796953492098,
+        "endMs": 1796954811254
+      },
+      "resources": {
+        "cpuUtilPctMean": 35.7195,
+        "loadavg1Mean": 59.6305,
+        "memAvailableMbMin": 148310,
+        "rssMbMax": 8203,
+        "psi": {
+          "available": true,
+          "reason": null,
+          "cpu": {
+            "avg10": 0,
+            "avg60": 0,
+            "avg300": 0
+          },
+          "memory": {
+            "avg10": 0.0016,
+            "avg60": 0.0007,
+            "avg300": 0
+          },
+          "io": {
+            "avg10": 10.0716,
+            "avg60": 9.6544,
+            "avg300": 6.9885
+          }
+        },
+        "oomKillDelta": 66,
+        "oomReason": null,
+        "oomKillCgroupDelta": 0,
+        "oomKillCgroupReason": null,
+        "forkRatePerSecMean": 5315.4332,
+        "forkReason": null
+      },
+      "provider": {
+        "evaluated": true,
+        "reason": null,
+        "requests": 562,
+        "rateLimited": 0,
+        "rateLimitedPct": 0,
+        "queueDepthMax": null
+      },
+      "accepted": {
+        "evaluated": true,
+        "reason": null,
+        "acceptedTasks": 0,
+        "hours": 0.3664,
+        "perHour": 0
+      },
+      "observedRange": {
+        "project": {
+          "min": 1,
+          "max": 1,
+          "reason": null
+        },
+        "worker": {
+          "min": 3,
+          "max": 6,
+          "reason": null
+        },
+        "subagent": {
+          "min": 0,
+          "max": 0,
+          "reason": null
+        },
+        "tool": {
+          "min": 23,
+          "max": 79,
+          "reason": null
+        },
+        "test": {
+          "min": 7,
+          "max": 79,
+          "reason": null
+        }
+      },
+      "safety": {
+        "verdict": "unsafe",
+        "reasons": [
+          "PSI io full avg60=9.6544% ≥ 2%",
+          "OOM kills=66 (limit 0)",
+          "guardrail worsened: accepted tasks/h 0 < baseline 2.7307"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "raisedLayer": "test",
+      "dims": {
+        "project": 1,
+        "worker": 3,
+        "subagent": 0,
+        "tool": 36,
+        "test": 32
+      },
+      "warmupMs": 120000,
+      "steadyMs": 1200000,
+      "sampleCount": 226,
+      "spanMs": 1315990,
+      "steadySpanMs": 1194499,
+      "steadyCoverageMs": 1199794,
+      "evaluated": true,
+      "partial": false,
+      "reason": null,
+      "window": {
+        "startMs": 1796954812099,
+        "endMs": 1796956128089
+      },
+      "resources": {
+        "cpuUtilPctMean": 36.8635,
+        "loadavg1Mean": 54.857,
+        "memAvailableMbMin": 143440,
+        "rssMbMax": 9389,
+        "psi": {
+          "available": true,
+          "reason": null,
+          "cpu": {
+            "avg10": 0,
+            "avg60": 0,
+            "avg300": 0
+          },
+          "memory": {
+            "avg10": 0,
+            "avg60": 0,
+            "avg300": 0
+          },
+          "io": {
+            "avg10": 0.524,
+            "avg60": 0.3161,
+            "avg300": 2.1733
+          }
+        },
+        "oomKillDelta": 68,
+        "oomReason": null,
+        "oomKillCgroupDelta": 0,
+        "oomKillCgroupReason": null,
+        "forkRatePerSecMean": 5080.0963,
+        "forkReason": null
+      },
+      "provider": {
+        "evaluated": true,
+        "reason": null,
+        "requests": 435,
+        "rateLimited": 0,
+        "rateLimitedPct": 0,
+        "queueDepthMax": null
+      },
+      "accepted": {
+        "evaluated": true,
+        "reason": null,
+        "acceptedTasks": 1,
+        "hours": 0.3656,
+        "perHour": 2.7356
+      },
+      "observedRange": {
+        "project": {
+          "min": 1,
+          "max": 1,
+          "reason": null
+        },
+        "worker": {
+          "min": 2,
+          "max": 4,
+          "reason": null
+        },
+        "subagent": {
+          "min": 0,
+          "max": 0,
+          "reason": null
+        },
+        "tool": {
+          "min": 22,
+          "max": 68,
+          "reason": null
+        },
+        "test": {
+          "min": 4,
+          "max": 133,
+          "reason": null
+        }
+      },
+      "safety": {
+        "verdict": "unsafe",
+        "reasons": [
+          "OOM kills=68 (limit 0)"
+        ]
+      }
+    }
+  ],
+  "layers": {
+    "project": {
+      "values": [
+        1
+      ],
+      "measuredLevels": [],
+      "levelCount": 1,
+      "complete": false,
+      "reason": "only 1 distinct evaluated value(s); AC2 requires 3",
+      "observedMin": 1,
+      "observedMax": 1,
+      "observedReason": null
+    },
+    "worker": {
+      "values": [
+        3
+      ],
+      "measuredLevels": [],
+      "levelCount": 1,
+      "complete": false,
+      "reason": "only 1 distinct evaluated value(s); AC2 requires 3",
+      "observedMin": 2,
+      "observedMax": 6,
+      "observedReason": null
+    },
+    "subagent": {
+      "values": [
+        0
+      ],
+      "measuredLevels": [],
+      "levelCount": 1,
+      "complete": false,
+      "reason": "only 1 distinct evaluated value(s); AC2 requires 3",
+      "observedMin": 0,
+      "observedMax": 5,
+      "observedReason": null
+    },
+    "tool": {
+      "values": [
+        36
+      ],
+      "measuredLevels": [],
+      "levelCount": 1,
+      "complete": false,
+      "reason": "only 1 distinct evaluated value(s); AC2 requires 3",
+      "observedMin": 15,
+      "observedMax": 93,
+      "observedReason": null
+    },
+    "test": {
+      "values": [
+        8,
+        16,
+        32
+      ],
+      "measuredLevels": [
+        2,
+        3
+      ],
+      "levelCount": 3,
+      "complete": true,
+      "reason": null,
+      "observedMin": 3,
+      "observedMax": 133,
+      "observedReason": null
+    }
+  },
+  "saturation": {
+    "firstSaturationIndex": 1,
+    "firstSaturationLayer": null,
+    "firstSaturationValue": null,
+    "reasons": [
+      "OOM kills=56 (limit 0)"
+    ]
+  },
+  "recommendation": {
+    "action": "maintain",
+    "recommendedMaxLevel": null,
+    "reasons": [
+      "no level has a complete, safe steady window"
+    ]
+  },
+  "notEvaluated": [
+    "layer project: only 1 distinct evaluated value(s); AC2 requires 3",
+    "layer worker: only 1 distinct evaluated value(s); AC2 requires 3",
+    "layer subagent: only 1 distinct evaluated value(s); AC2 requires 3",
+    "layer tool: only 1 distinct evaluated value(s); AC2 requires 3"
+  ],
+  "notes": [
+    "Controlled dimension: test. Level value = the load generator's --test-concurrency (8 / 16 / 32) held for 20 minutes after a 2-minute warmup.",
+    "Load generator: 200 real plugin/test/*.test.mjs files, run in a loop with `node --test --test-concurrency=N` (a fixed workload mix; nested-suite/e2e/smoke files excluded).",
+    "The other four dimensions (project/worker/subagent/tool) are AMBIENT production concurrency on the shared host, recorded per sample as observedRange; they are NOT controlled by this plan. OFAT validity is on the declared vector; the observed range is published so the reader can see the ambient drift."
+  ]
+}
