@@ -17,6 +17,8 @@ depends_on:
   - gap-shell-bench-bash-dash-direct-exec
   - gap-suite-parallel-shard-binding
   - gap-fleet-concurrency-resource-scan
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 goal_ac: AC-966
 ---
 ## Proposal
