@@ -1,9 +1,9 @@
 # 执行吞吐 72h 分阶段画像（机器基线）
 
-> 生成于 `2026-12-11T00:03:22.502Z` · 窗口 `2026-12-07T23:00:00.000Z` → `2026-12-10T23:00:00.000Z`（UTC，72h）
+> 生成于 `2026-12-11T00:08:13.371Z` · 窗口 `2026-12-07T23:00:00.000Z` → `2026-12-10T23:00:00.000Z`（UTC，72h）
 >
 > 机器基线是 `docs/analysis/execution-throughput-profile-72h.json`；本文是它的可读视图。
-> 复跑：见文末命令。同一 frozen input 的 canonical JSON sha256 = `0076e67afaae9b576cc2247c54bba90be902f140535d17e82ede9aa8d71a28f9`。
+> 复跑：见文末命令。同一 frozen input 的 canonical JSON sha256 = `70f5d11e8e4593ab1719f28a676ad09ba3c1a728f618643eba7285031b299252`。
 
 ## 口径
 
@@ -29,14 +29,14 @@
 
 | source | path | sha256 | lineCount | windowRecords | malformed | evaluated |
 |---|---|---|---|---|---|---|
-| checker-cost | `/data/home/yale/work/claudecodeui/.quay/checker-cost.jsonl` | `c612a513ca8f3eaf949b024f7fb35d9f921875c2f2382568c36acecd88133660` | 747006 | 27057 | 0 | yes |
+| checker-cost | `/data/home/yale/work/claudecodeui/.quay/checker-cost.jsonl` | `c612a513ca8f3eaf949b024f7fb35d9f921875c2f2382568c36acecd88133660` | 747034 | 27057 | 0 | yes |
 | fan-in-step-trace | `/data/home/yale/work/claudecodeui/.quay/fan-in-step-trace.jsonl` | `e6559c82ec55ff609e29a851a775bde13789a88457029b96c928391c7de133d6` | 38974 | 2483 | 0 | yes |
 | per-task-suite-records | `/data/home/yale/work/claudecodeui/.quay/per-task-suite-records.jsonl` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | 3 | 0 | 0 | yes |
 | promotion-outcome | `/data/home/yale/work/claudecodeui/.quay/promotion-outcome.jsonl` | `cd32b7ea171ba7d242f00dbb1986a151819cf5487e68b92d3470c50496da5fd3` | 137384 | 3648 | 0 | yes |
 | task-status-events | `/data/home/yale/work/claudecodeui/.quay/task-status-events.jsonl` | `d7fca65d694b64bf94e0960c63891425a041efc1250c547bf4374fd42598a475` | 3566 | 613 | 0 | yes |
 | verification-round | `/data/home/yale/work/claudecodeui/.quay/verification-round.jsonl` | `6f6ba2a3aaa94bb3d1d190fab333344ec3e7559fb3c5b21e9ae87a1fb9f88c6c` | 2280 | 126 | 0 | yes |
 | worker-outcome | `/data/home/yale/work/claudecodeui/.quay/worker-outcome.jsonl` | `f0bf0a87422b54ffebffaea8de6cd50ae74945da5e3a2a0b58d0eb1c720eb284` | 2712 | 134 | 0 | yes |
-| worker-round | `/data/home/yale/work/claudecodeui/.quay/worker-round.jsonl` | `7f4ea4c9fef8fb3fd5cbff8ba738dfa19fd6c8e789fb8f38fe859af4881a9513` | 123036 | 3716 | 0 | yes |
+| worker-round | `/data/home/yale/work/claudecodeui/.quay/worker-round.jsonl` | `7f4ea4c9fef8fb3fd5cbff8ba738dfa19fd6c8e789fb8f38fe859af4881a9513` | 123041 | 3716 | 0 | yes |
 
 ### 阶段 P50/P95
 
@@ -117,14 +117,14 @@
 
 | source | path | sha256 | lineCount | windowRecords | malformed | evaluated |
 |---|---|---|---|---|---|---|
-| checker-cost | `/data/home/yale/work/meta-cc/.quay/checker-cost.jsonl` | `57cb447e90f841a949169ee756e5264085c49098599cd187dfec8aa75eea8e2f` | 171952 | 36534 | 0 | yes |
+| checker-cost | `/data/home/yale/work/meta-cc/.quay/checker-cost.jsonl` | `57cb447e90f841a949169ee756e5264085c49098599cd187dfec8aa75eea8e2f` | 171996 | 36534 | 0 | yes |
 | fan-in-step-trace | `/data/home/yale/work/meta-cc/.quay/fan-in-step-trace.jsonl` | `f8cc39b2de060bb4a09b6ef9e2ecfb1ea3e3414c21f7218e797a9ca83b0737cd` | 2035 | 115 | 0 | yes |
 | per-task-suite-records | `/data/home/yale/work/meta-cc/.quay/per-task-suite-records.jsonl` | `—` | — | — | — | no (snapshot-carrier-not-evaluated: absent at freeze time) |
 | promotion-outcome | `/data/home/yale/work/meta-cc/.quay/promotion-outcome.jsonl` | `e15c45264fed58753f8bc07ff0702c89a7528d6e80f4d8c944323e25410e1fa7` | 670 | 140 | 0 | yes |
 | task-status-events | `/data/home/yale/work/meta-cc/.quay/task-status-events.jsonl` | `60b59ce2c796bbfc40112cbd976faf6837110eb4eb4e1ab4485eb4470c6cff2f` | 257 | 17 | 0 | yes |
 | verification-round | `/data/home/yale/work/meta-cc/.quay/verification-round.jsonl` | `397dd05ab6f9c844672a1a3f251bc407a21b5e31579b321135f89cc68ad56576` | 101 | 6 | 0 | yes |
 | worker-outcome | `/data/home/yale/work/meta-cc/.quay/worker-outcome.jsonl` | `7e957e8c2c0a8bedaa71a5fb322aab0dd659903ae87ff7297c356bdb19769e4d` | 115 | 6 | 0 | yes |
-| worker-round | `/data/home/yale/work/meta-cc/.quay/worker-round.jsonl` | `842d62b1099bc53a2922b4c27fd35994ac340dc15b0d9d3c8dfced36d934c2ea` | 34419 | 7080 | 0 | yes |
+| worker-round | `/data/home/yale/work/meta-cc/.quay/worker-round.jsonl` | `842d62b1099bc53a2922b4c27fd35994ac340dc15b0d9d3c8dfced36d934c2ea` | 34427 | 7080 | 0 | yes |
 
 ### 阶段 P50/P95
 
@@ -194,20 +194,20 @@
 
 ## quay
 
-- root: `/data/home/yale/work/quay` · target branch: `develop` · head: `495cf13e8b4ba3bef27a83053207e707d0525807`
+- root: `/data/home/yale/work/quay` · target branch: `develop` · head: `ebcffe83661900430a511e57f2e834f548db475a`
 
 ### 原始输入（指纹）
 
 | source | path | sha256 | lineCount | windowRecords | malformed | evaluated |
 |---|---|---|---|---|---|---|
-| checker-cost | `/data/home/yale/work/quay/.quay/checker-cost.jsonl` | `d3c12024401ede75abd85df8419ce31fea3780c97154bf990849ff19c12f3a5b` | 553301 | 25314 | 0 | yes |
+| checker-cost | `/data/home/yale/work/quay/.quay/checker-cost.jsonl` | `d3c12024401ede75abd85df8419ce31fea3780c97154bf990849ff19c12f3a5b` | 553324 | 25314 | 0 | yes |
 | fan-in-step-trace | `/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl` | `6c9b3413b96ea7af048f3833052fdf943dad8d142ccf447f0f9a3a579b484650` | 30646 | 1226 | 0 | yes |
 | per-task-suite-records | `/data/home/yale/work/quay/.quay/per-task-suite-records.jsonl` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | 635 | 0 | 0 | yes |
-| promotion-outcome | `/data/home/yale/work/quay/.quay/promotion-outcome.jsonl` | `fe59a15b1703a458f952d0f26eeb94c4ee138a7773df9def15220a5570d975c9` | 79688 | 407 | 0 | yes |
+| promotion-outcome | `/data/home/yale/work/quay/.quay/promotion-outcome.jsonl` | `fe59a15b1703a458f952d0f26eeb94c4ee138a7773df9def15220a5570d975c9` | 79742 | 407 | 0 | yes |
 | task-status-events | `/data/home/yale/work/quay/.quay/task-status-events.jsonl` | `dee8cfc1078abb31f0f66df5f414aa4d6354cfe30c47428c8b253eab5bac308c` | 2284 | 118 | 0 | yes |
 | verification-round | `/data/home/yale/work/quay/.quay/verification-round.jsonl` | `caf8e32944223ba378ed6205e01ac68d6ca7be5b7e31b5a1e8d815e17bcf2831` | 64 | 57 | 0 | yes |
 | worker-outcome | `/data/home/yale/work/quay/.quay/worker-outcome.jsonl` | `9a16ca8e105f8a358eba700ccd14d3c29d5bd8c69882aa9520e8d5a80a8bcbf6` | 3916 | 55 | 0 | yes |
-| worker-round | `/data/home/yale/work/quay/.quay/worker-round.jsonl` | `e4ae60f023675748f955eacf2fff40532c7587dc6f3e76f46b5c567798f9542b` | 2209 | 2154 | 0 | yes |
+| worker-round | `/data/home/yale/work/quay/.quay/worker-round.jsonl` | `e4ae60f023675748f955eacf2fff40532c7587dc6f3e76f46b5c567798f9542b` | 2210 | 2154 | 0 | yes |
 
 ### 阶段 P50/P95
 
@@ -288,4 +288,4 @@
 node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --snapshot-in .quay/execution-profile-snapshot-2026-12-10T23Z --json
 ```
 
-> 同一 frozen input 重放两次，除 `generatedAt` 外 canonical JSON 的 sha256 相同：`0076e67afaae9b576cc2247c54bba90be902f140535d17e82ede9aa8d71a28f9`。
+> 同一 frozen input 重放两次，除 `generatedAt` 外 canonical JSON 的 sha256 相同：`70f5d11e8e4593ab1719f28a676ad09ba3c1a728f618643eba7285031b299252`。

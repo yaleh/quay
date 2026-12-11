@@ -81,7 +81,7 @@ export const DEFAULT_WINDOW_HOURS = 72;
 /** A bucket below this is unreadable, not empty (AC4). */
 export const MIN_BUCKET_N = 5;
 /** Slot time-weighting: gaps longer than this are driver downtime, not a busy/idle interval. */
-export const SLOT_DT_CAP_MS = 10 * 60 * 1000;
+export const INTER_ROUND_GAP_WINDOW_MS = 10 * 60 * 1000;
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -1227,7 +1227,7 @@ export interface ProjectProfile {
     busyTimeRatio: number | null;
     meanInFlight: number | null;
     maxInFlight: number | null;
-    dtCapMs: number;
+    interRoundGapWindowMs: number;
     denominator: string;
   };
   complexity: {
@@ -1473,7 +1473,7 @@ export function buildProjectProfile(input: ProjectInput, windowStartMs: number, 
       busyTimeRatio: null,
       meanInFlight: null,
       maxInFlight: null,
-      dtCapMs: SLOT_DT_CAP_MS,
+      interRoundGapWindowMs: INTER_ROUND_GAP_WINDOW_MS,
       denominator: "worker-round records with a numeric in_flight (n)",
     };
   } else {
@@ -1481,7 +1481,7 @@ export function buildProjectProfile(input: ProjectInput, windowStartMs: number, 
     let busyDt = 0;
     let totalDt = 0;
     for (let i = 1; i < points.length; i++) {
-      const dt = Math.min(SLOT_DT_CAP_MS, Math.max(0, points[i].t - points[i - 1].t));
+      const dt = Math.min(INTER_ROUND_GAP_WINDOW_MS, Math.max(0, points[i].t - points[i - 1].t));
       totalDt += dt;
       if (points[i - 1].inFlight > 0) busyDt += dt;
     }
@@ -1494,8 +1494,8 @@ export function buildProjectProfile(input: ProjectInput, windowStartMs: number, 
       busyTimeRatio: ratio(busyDt, totalDt),
       meanInFlight: Math.round((points.reduce((a, p) => a + p.inFlight, 0) / points.length) * 1e6) / 1e6,
       maxInFlight: points.reduce((a, p) => (p.inFlight > a ? p.inFlight : a), 0),
-      dtCapMs: SLOT_DT_CAP_MS,
-      denominator: `time-weighted over ${points.length} rounds; inter-round dt capped at ${SLOT_DT_CAP_MS}ms`,
+      interRoundGapWindowMs: INTER_ROUND_GAP_WINDOW_MS,
+      denominator: `time-weighted over ${points.length} rounds; inter-round dt capped at ${INTER_ROUND_GAP_WINDOW_MS}ms`,
     };
   }
 
@@ -1753,7 +1753,7 @@ export function buildProfileDoc(opts: {
       },
       minBucketN: MIN_BUCKET_N,
       retryDefinition: "rounds per task = non-reconstructed worker-outcome records per task; retries = rounds − 1",
-      slotDefinition: `round-busy = in_flight>0; time-weighted busy ratio over inter-round dt capped at ${SLOT_DT_CAP_MS}ms`,
+      slotDefinition: `round-busy = in_flight>0; time-weighted busy ratio over inter-round dt capped at ${INTER_ROUND_GAP_WINDOW_MS}ms`,
       acceptedLandedDefinition:
         "distinct task ids with a done-flip commit on the target branch inside the window; the flip is fan-in's product after acceptance, not re-adjudicated here",
     },

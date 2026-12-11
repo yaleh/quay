@@ -1,7 +1,7 @@
 {
   "schema": "quay.execution-throughput-profile",
   "version": 1,
-  "generatedAt": "2026-12-11T00:03:22.502Z",
+  "generatedAt": "2026-12-11T00:08:13.371Z",
   "window": {
     "start": "2026-12-07T23:00:00.000Z",
     "end": "2026-12-10T23:00:00.000Z",
@@ -127,7 +127,7 @@
     "mode": "snapshot",
     "snapshotPath": ".quay/execution-profile-snapshot-2026-12-10T23Z",
     "frozen": true,
-    "manifestSha256": "670ad9887c0c4677de46b62f523b1eb181c56b3ff411e503d503b1f6b80a6086"
+    "manifestSha256": "0e81759618425b105ce61b21a3e4824cd94efb91206be86b581543eee53a8c69"
   },
   "projects": [
     {
@@ -142,7 +142,7 @@
           "type": "checker-cost",
           "path": "/data/home/yale/work/claudecodeui/.quay/checker-cost.jsonl",
           "sha256": "c612a513ca8f3eaf949b024f7fb35d9f921875c2f2382568c36acecd88133660",
-          "lineCount": 747006,
+          "lineCount": 747034,
           "windowRecordCount": 27057,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -219,7 +219,7 @@
           "type": "worker-round",
           "path": "/data/home/yale/work/claudecodeui/.quay/worker-round.jsonl",
           "sha256": "7f4ea4c9fef8fb3fd5cbff8ba738dfa19fd6c8e789fb8f38fe859af4881a9513",
-          "lineCount": 123036,
+          "lineCount": 123041,
           "windowRecordCount": 3716,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -671,7 +671,7 @@
         "busyTimeRatio": 0.413132,
         "meanInFlight": 0.184607,
         "maxInFlight": 5,
-        "dtCapMs": 600000,
+        "interRoundGapWindowMs": 600000,
         "denominator": "time-weighted over 3716 rounds; inter-round dt capped at 600000ms"
       },
       "complexity": {
@@ -1547,7 +1547,7 @@
           "type": "checker-cost",
           "path": "/data/home/yale/work/meta-cc/.quay/checker-cost.jsonl",
           "sha256": "57cb447e90f841a949169ee756e5264085c49098599cd187dfec8aa75eea8e2f",
-          "lineCount": 171952,
+          "lineCount": 171996,
           "windowRecordCount": 36534,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -1624,7 +1624,7 @@
           "type": "worker-round",
           "path": "/data/home/yale/work/meta-cc/.quay/worker-round.jsonl",
           "sha256": "842d62b1099bc53a2922b4c27fd35994ac340dc15b0d9d3c8dfced36d934c2ea",
-          "lineCount": 34419,
+          "lineCount": 34427,
           "windowRecordCount": 7080,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -2029,7 +2029,7 @@
         "busyTimeRatio": 0.011741,
         "meanInFlight": 0.002542,
         "maxInFlight": 2,
-        "dtCapMs": 600000,
+        "interRoundGapWindowMs": 600000,
         "denominator": "time-weighted over 7080 rounds; inter-round dt capped at 600000ms"
       },
       "complexity": {
@@ -2207,13 +2207,13 @@
       "evaluated": true,
       "reason": null,
       "targetBranch": "develop",
-      "head": "495cf13e8b4ba3bef27a83053207e707d0525807",
+      "head": "ebcffe83661900430a511e57f2e834f548db475a",
       "sources": [
         {
           "type": "checker-cost",
           "path": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
           "sha256": "d3c12024401ede75abd85df8419ce31fea3780c97154bf990849ff19c12f3a5b",
-          "lineCount": 553301,
+          "lineCount": 553324,
           "windowRecordCount": 25314,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -2246,7 +2246,7 @@
           "type": "promotion-outcome",
           "path": "/data/home/yale/work/quay/.quay/promotion-outcome.jsonl",
           "sha256": "fe59a15b1703a458f952d0f26eeb94c4ee138a7773df9def15220a5570d975c9",
-          "lineCount": 79688,
+          "lineCount": 79742,
           "windowRecordCount": 407,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -2290,7 +2290,7 @@
           "type": "worker-round",
           "path": "/data/home/yale/work/quay/.quay/worker-round.jsonl",
           "sha256": "e4ae60f023675748f955eacf2fff40532c7587dc6f3e76f46b5c567798f9542b",
-          "lineCount": 2209,
+          "lineCount": 2210,
           "windowRecordCount": 2154,
           "malformedLines": 0,
           "undatedLines": 0,
@@ -2754,7 +2754,7 @@
         "busyTimeRatio": 0.293745,
         "meanInFlight": 0.148097,
         "maxInFlight": 4,
-        "dtCapMs": 600000,
+        "interRoundGapWindowMs": 600000,
         "denominator": "time-weighted over 2154 rounds; inter-round dt capped at 600000ms"
       },
       "complexity": {
@@ -3205,7 +3205,7 @@
   ],
   "replay": {
     "generatedAtExcluded": true,
-    "canonicalSha256": "0076e67afaae9b576cc2247c54bba90be902f140535d17e82ede9aa8d71a28f9",
+    "canonicalSha256": "70f5d11e8e4593ab1719f28a676ad09ba3c1a728f618643eba7285031b299252",
     "replayCommand": "node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --snapshot-in .quay/execution-profile-snapshot-2026-12-10T23Z --json"
   }
 }
