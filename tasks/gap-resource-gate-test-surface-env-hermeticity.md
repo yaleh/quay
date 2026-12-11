@@ -28,6 +28,8 @@ actual:   'cpu_stall(some avg10)=10.00  [limit 85]   ok'
 
 根因是**测量面不设防**：`plugin/test/helpers/resource-gate-harness.mjs:127` 的 `runGate()` 先展开 `process.env` 再合并 override，`scripts/test.sh` 也把生产旋钮原样交给 `node --test` 子进程。生产派发旋钮（gate 阈值）不得改变被测语义；修复只动测试面与 suite 边界，不改任何产品代码、不改代码默认值 60。
 
+**2026-12-11 落地面（本轮实测的新事实，供后续读者校正上面的立案读数）**：`runGate()` 当时已单独 `delete RESOURCE_GATE_CPU_LIMIT`（部分止血），所以本轮在本机复现出的未修复读数是 **6 红 / 124 绿**，不是 14 —— 剩余红点由三处同族泄漏构成：①`runGate()` 只清 1/5 个旋钮；②`scripts/test.sh` 的 `mark_nested()` 一个都不清；③三个 direct-spawn 站点（cap-from-gate-config-budget / suite-state-trigger / runRunner）不设防，且 gate 的 own-cgroup-idle 分支读**调用方真实 cgroup**（本机空闲，PSI 0.00）把 WAIT 断言翻成 GO。14 是立案轮（另一台 cgroup 忙碌的宿主）的读数，不是「本机未修复时」的读数。
+
 ## AC
 - [ ] AC1（runGate 赫米化）：`runGate()` 在未显式传入时清除 `RESOURCE_GATE_CPU_LIMIT` / `RESOURCE_GATE_MEM_LIMIT_MB` / `RESOURCE_GATE_LOAD_OVER_FACTOR` / `RESOURCE_GATE_WORKTREE_LOAD_MIN` / `RESOURCE_GATE_WORKTREE_PRIORITY_CEILING`；判据：在 `process.env.RESOURCE_GATE_CPU_LIMIT=85` 的进程里调用 `runGate({RESOURCE_GATE_TEST_CPU_AVG10:"10",RESOURCE_GATE_TEST_MEM_AVAIL_MB:"4000"}, ["--for","full-suite"])`，输出必须含 `[limit 60]` 且 exit 0。
 - [ ] AC2（test.sh 边界）：`scripts/test.sh` 的 `mark_nested()`（:1052，exec-to-node 边界）对子测试进程 unset 同一组 5 个变量，而 test.sh 自己的启动 gate 仍读 ambient 值；判据：`env RESOURCE_GATE_CPU_LIMIT=85 bash scripts/test.sh <一条只读 gate 测试文件>` 的子进程输出是 `[limit 60]`，同一次启动的 test.sh 自身 gate 读数仍是 `[limit 85]`（两条都贴出）。
@@ -40,9 +42,15 @@ actual:   'cpu_stall(some avg10)=10.00  [limit 85]   ok'
 - [ ] 真实落地：修复在 develop 上可见（`git show develop:scripts/test.sh` 含 unset 行、`git show develop:plugin/test/helpers/resource-gate-harness.mjs` 含清除表），并用一条生产式命令复跑：`env RESOURCE_GATE_CPU_LIMIT=85 node --test <9 文件>` ⇒ exit 0。
 - [ ] 明确不改变 `resource-gate.sh` 的默认 60，也不删除/回退 anchor 的临时 override（那是 gap-resource-gate-cpu-limit-override-retire-ordered 的范围）。
 
+## Dark axis (ADR-007)
+该轴仍暗,理由:本轮是本机测试面 hermeticity 修复（9 个测试文件 + 1 条 suite 边界行），archguard 的 L_D/L_G 依赖结构读数在本会话不可用（archguard MCP 工具在本 worker 会话里未暴露），故不伪造一次 L_G 读数；该轴的依赖结构量不在本任务的变更面内。
+
 ## Touches
 - `plugin/test/helpers/resource-gate-harness.mjs`
 - `plugin/test/helpers/full-suite-runner-harness.mjs`
 - `scripts/test.sh`
 - `plugin/test/resource-gate-hermeticity.test.mjs`
+- `plugin/test/cap-from-gate-config-budget.test.mjs`
+- `plugin/test/full-suite-runner-s10.test.mjs`
+- `plugin/test/suite-state-trigger.test.mjs`
 - `tasks/gap-resource-gate-test-surface-env-hermeticity.md`
