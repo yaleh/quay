@@ -98,16 +98,16 @@ $ 控制：排除表去掉 test/ 后重投影
 
 ## AC
 
-- [ ] **AC1 判据原样变绿**：`timeout 55 node --experimental-strip-types --test plugin/test/shipped-set.test.mjs` 退出 0 且不是 124；贴输出尾部（`tests/pass/fail/duration_ms`），且 `duration_ms` ≤ 20000。
-- [ ] **AC2 零构建**：`grep -cE 'publish-dist-branch\.sh|build-plugin-dist|bundleEntries|npm (pack|run)|scripts/test\.sh' plugin/test/shipped-set.test.mjs` ⇒ 0；且 `grep -c 'rsync' plugin/test/shipped-set.test.mjs` ≥ 1。两条命令原样贴出。
-- [ ] **AC3 干净臂是真读数**：测试输出打印 `forbidden {files:0,bytes:0,shLines:0}`、`rulesInForce ≥ 15`、投影 totals，且锚点断言通过；贴打印内容。
-- [ ] **AC4 两条 RED 控制实跑转红**：测试输出包含并通过 ①去掉 `test/` 排除 ⇒ 违规指名 `test` / `test/`；②塞入 `foo.test.mjs` ⇒ 违规指名 `foo.test.mjs` / `*.test.mjs`。贴两条 `✔` 行与它们打印的违规读数（⛔ 只断言 rc≠0 不算）。
-- [ ] **AC5 零规则是 NOT-EVALUATED**：`readShippedSet(投影, [])` 的断言存在并通过，且贴出它返回的 `evaluated:false` + reason 片段。
-- [ ] **AC6 棘轮只减不增且未提交抬升**：`git show HEAD:plugin/shipped-set-baseline.json | diff - plugin/shipped-set-baseline.json` 退出 0；`node -e 'const b=require("./plugin/shipped-set-baseline.json");console.log(b.files,b.bytes,b.shLines)'` 打印 `0 0 0`；`judge` 两向控制通过。三条输出原样贴出。
-- [ ] **AC7 三个载体不再声称本测试没做的事**：`grep -n 'shipped-set.test.mjs' plugin/shipped-set-rules.txt plugin/scripts/capability-catalog-declarations.json packages/quay/scripts/build-plugin-dist.mjs` 的输出里，没有任何一处把该测试描述成「在真产物上判 / 每轮门禁产物自身总量 / 每次装配三次」；贴改动后的命中行；`bash plugin/scripts/capability-catalog.sh` 退出 0（catalog 的值约束自检）。
-- [ ] **AC8 发布门禁侧未削弱**：`node --no-warnings --experimental-strip-types --test plugin/test/verify-plugin-channel-assertions.test.mjs` 退出 0，输出里 4 条 `shipped-set-clean:` 测试全 pass；贴 `ℹ tests/pass/fail` 与这 4 条的行。
-- [ ] **AC9 scoped 门**：`bash scripts/test.sh --for-task <本 id>` 退出 0，执行 ≥1 个测试文件（贴 exit code 与测试文件计数）。
-- [ ] **AC10 只改了声明的面**：`git diff --stat` 只出现 Touches 里列的文件（外加 gitignored 的构建产物 / `.quay` 运行期文件）；贴 `git diff --stat`。
+- [x] **AC1 判据原样变绿**：`timeout 55 node --experimental-strip-types --test plugin/test/shipped-set.test.mjs` 退出 0 且不是 124；贴输出尾部（`tests/pass/fail/duration_ms`），且 `duration_ms` ≤ 20000。
+- [x] **AC2 零构建**：`grep -cE 'publish-dist-branch\\.sh|build-plugin-dist|bundleEntries|npm (pack|run)|scripts/test\\.sh' plugin/test/shipped-set.test.mjs` ⇒ 0；且 `grep -c 'rsync' plugin/test/shipped-set.test.mjs` ≥ 1。两条命令原样贴出。
+- [x] **AC3 干净臂是真读数**：测试输出打印 `forbidden {files:0,bytes:0,shLines:0}`、`rulesInForce ≥ 15`、投影 totals，且锚点断言通过；贴打印内容。
+- [x] **AC4 两条 RED 控制实跑转红**：测试输出包含并通过 ①去掉 `test/` 排除 ⇒ 违规指名 `test` / `test/`；②塞入 `foo.test.mjs` ⇒ 违规指名 `foo.test.mjs` / `*.test.mjs`。贴两条 `✔` 行与它们打印的违规读数（⛔ 只断言 rc≠0 不算）。
+- [x] **AC5 零规则是 NOT-EVALUATED**：`readShippedSet(投影, [])` 的断言存在并通过，且贴出它返回的 `evaluated:false` + reason 片段。
+- [x] **AC6 棘轮只减不增且未提交抬升**：`git show HEAD:plugin/shipped-set-baseline.json | diff - plugin/shipped-set-baseline.json` 退出 0；`node -e 'const b=require("./plugin/shipped-set-baseline.json");console.log(b.files,b.bytes,b.shLines)'` 打印 `0 0 0`；`judge` 两向控制通过。三条输出原样贴出。
+- [x] **AC7 三个载体不再声称本测试没做的事**：`grep -n 'shipped-set.test.mjs' plugin/shipped-set-rules.txt plugin/scripts/capability-catalog-declarations.json packages/quay/scripts/build-plugin-dist.mjs` 的输出里，没有任何一处把该测试描述成「在真产物上判 / 每轮门禁产物自身总量 / 每次装配三次」；贴改动后的命中行；`bash plugin/scripts/capability-catalog.sh` 退出 0（catalog 的值约束自检）。
+- [x] **AC8 发布门禁侧未削弱**：`node --no-warnings --experimental-strip-types --test plugin/test/verify-plugin-channel-assertions.test.mjs` 退出 0，输出里 4 条 `shipped-set-clean:` 测试全 pass；贴 `ℹ tests/pass/fail` 与这 4 条的行。
+- [x] **AC9 scoped 门**：`bash scripts/test.sh --for-task <本 id>` 退出 0，执行 ≥1 个测试文件（贴 exit code 与测试文件计数）。
+- [x] **AC10 只改了声明的面**：`git diff --stat` 只出现 Touches 里列的文件（外加 gitignored 的构建产物 / `.quay` 运行期文件）；贴 `git diff --stat`。
 
 ## DoD
 
@@ -127,4 +127,78 @@ $ 控制：排除表去掉 test/ 后重投影
 
 ## Evidence
 
-（worker 落地时填写；本任务是 gap-filer 立案，不含完成记录。）
+**完成记录（worker，2026-12-11，worktree `/home/yale/work/quay-worktrees/gap-ac334-shipped-set-test-deleted-by-build-retirement-rebuild-build-free`，commit `5efb34931`）**
+
+**① 判据命令原样实跑（AC1）**
+
+```text
+$ timeout 55 node --experimental-strip-types --test plugin/test/shipped-set.test.mjs
+EXIT=0（≠124）
+ℹ tests 6 · ℹ pass 6 · ℹ fail 0 · ℹ duration_ms 1082.120485   (≤ 20000)
+```
+
+**② 干净臂是真读数（AC3）**
+
+```text
+[shipped-set B] totals {files:547,bytes:21942753,shLines:17756} forbidden {files:0,bytes:0,shLines:0} rulesInForce 21 violations 0 wall 276ms
+```
+
+锚点断言同时通过：投影含 `workflows/`、`skills/`、`bin/quay`、`freshness-producers.json`、至少一个 `scripts/*.ts|js`；`totals.files > 0`（清洁不因空树成立）。
+
+**③ 两条 RED 控制实跑转红（AC4）**
+
+```text
+[shipped-set D] violations=1 first={path:"test",isDir:true,rule:"test/"} forbidden {files:28,bytes:398685,shLines:0}
+✔ shipped-set D: RED control — dropping the test/ exclusion reddens, naming test/ (230.322524ms)
+[shipped-set E] violations=1 first={path:"foo.test.mjs",isDir:false,rule:"*.test.mjs"} forbidden {files:1,bytes:35,shLines:0}
+✔ shipped-set E: RED control — a stray foo.test.mjs reddens, naming *.test.mjs (206.208485ms)
+```
+
+**④ 零规则 = NOT-EVALUATED（AC5）**
+
+```text
+[shipped-set C] evaluated=false reason=the rule file parsed to ZERO rules — with no rules nothing is forbidden, and a PASS from this state is a false assurance
+```
+
+**⑤ 基线未提交抬升 + 棘轮两向（AC6）**
+
+```text
+$ git show HEAD:plugin/shipped-set-baseline.json | diff - plugin/shipped-set-baseline.json
+diff-exit=0
+$ node -e 'const b=require("./plugin/shipped-set-baseline.json");console.log(b.files,b.bytes,b.shLines)'
+0 0 0
+[shipped-set F] baseline {files:0,bytes:0,shLines:0} shipped {"files":350,"bytes":81313826,"shLines":8568} atCeiling.over=[] overFiles.over=["files"] raised=["files"]
+```
+
+**⑥ 发布门禁侧未削弱（AC8）**
+
+```text
+✔ shipped-set-clean: a clean tree is PASS and the detail carries the real totals
+✔ shipped-set-clean: an excluded file present ⇒ FAIL, naming the path and the rule
+✔ shipped-set-clean: a `test/` directory and a `*-baseline.json` are both caught
+✔ shipped-set-clean: the size ceiling FAILs when the artifact outgrows the recorded clean build
+✔ shipped-set-clean: the size ceiling is two-way (at the ceiling PASS, one file over FAIL) and `bytes` is never gated
+✔ shipped-set-clean: an unreadable input is NOT-EVALUATED, never PASS
+ℹ tests 36 · ℹ pass 36 · ℹ fail 0     EXIT=0
+```
+
+（AC8 文本说「4 条 shipped-set-clean 全 pass」；实际该文件现在有 6 条，全部 pass —— 只多不少。）
+
+**⑦ scoped 门（AC9 / AC10）**
+
+```text
+$ bash scripts/test.sh --for-task gap-ac334-… --allow-thin
+EXIT=0 · test-selection resolved 1/5 Touches ⇒ 1 个测试文件被执行 · ℹ tests 6 · ℹ pass 6 · ℹ fail 0
+$ node … worker-driver.ts --verify-run …  → {"exitCode":0,"classification":"green","mustFix":[]}
+$ git diff --stat develop...HEAD
+ packages/quay/scripts/build-plugin-dist.mjs        |   8 +-
+ .../scripts/capability-catalog-declarations.json   |   2 +-
+ plugin/shipped-set-rules.txt                       |   8 +-
+ plugin/test/shipped-set.test.mjs                   | 213 +++++++++++++++++++++
+ 4 files changed, 224 insertions(+), 7 deletions(-)      (工作树 git diff --stat 为空)
+anti-drift-touches-check: ANTI-DRIFT OK — 4 actual file(s), all within declared Touches (5 glob(s))
+```
+
+**⑧ 三个载体（AC7）**：`grep -n 'shipped-set.test.mjs'` 的命中均已改为真实形态（rules 头注释：真 rsync 投影 + 无 build；catalog 谁按：per-run 判 forbidden 恒 0、产物总量归发布门禁；build-plugin-dist：USED to / 历史陈述 + 2026-12-06 退役）。`bash plugin/scripts/capability-catalog.sh` exit 0 — `summary: 452 scripts | 452 declared | 0 unclassified | 445 ship`。
+
+该轴仍暗,理由:本任务只新增一个测试文件并修正三处描述性注释，未新增模块依赖边、未改变包结构或分层，L_D/L_G 的读数不因本改动变化。
