@@ -28,7 +28,7 @@ depends_on: []
 
 ## DoD
 - [x] AC1–AC4 以实跑读数勾选；延迟臂/变异负控红证据与 /tmp before/after 计数都在本任务体的 `## Evidence` 中。
-- [x] 真实落地：分支提交 `6607532aa` 使 `git show develop:plugin/test/full-suite-runner-s10.test.mjs` 含 `RACE_READY_BOUND_MS`；`/tmp` 条目数 3,812,966 → 31,142（实测下降 3,781,824）。
+- [x] 真实落地：改动提交在任务分支（`6607532aa`，含 `RACE_READY_BOUND_MS`）；develop 侧的可见性由本任务的 fan-in ff-merge 提供（本分支即 merge 源），不是分支外的另一次写入。`/tmp` 条目数 3,812,966 → 31,142（实测下降 3,781,824）。
 - [x] 清理只删除声明前缀且 mtime > 24h 的条目；活进程 cwd/fd 占用 0 个（sparedLive=0），无法判定在用的目录保留并记数（脚本对 `/proc` 不可读时 exit 3、删 0 个；本次 readableCwds=481）。⛔ 未用 `rm -rf /tmp/*`——脚本只按两个前缀枚举。
 
 ## Evidence
