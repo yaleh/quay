@@ -1345,5 +1345,12 @@ export function main(argv: string[]): number {
 }
 
 if (isDirectEntry(import.meta, undefined, "sh-census-check")) {
-  process.exit(main(process.argv));
+  // ⛔ `process.exit(main(...))` TRUNCATES a piped stdout: Node writes to a PIPE asynchronously, so
+  // exiting inside the same tick kills the process before libuv flushes the buffer. AC-305's third
+  // arm (`--json | node -e …JSON.parse…`) then read only the first completed chunk of a 53 KB payload
+  // and the predicate took FALSE while the checker itself was healthy
+  // (gap-ac305-sh-census-json-pipe-exit-truncation).
+  // `process.exitCode` lets the event loop drain, and still preserves 0/1/2 verbatim — the exit-code
+  // fidelity is what the `--selftest` arms (no-sh-not-evaluated ⇒ 2, baseline-raised ⇒ 1) pin.
+  process.exitCode = main(process.argv);
 }
