@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-history-append-byte-identical
 title: "semantic-dedup-scan: Byte-identical fail-closed append (resolve path,
   mkdirSync recursive, appendFileSync(JSON.stringify(record)+newline), return
   {path,ok,error}) differing only in"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
