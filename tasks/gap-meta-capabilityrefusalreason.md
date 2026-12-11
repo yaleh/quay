@@ -9,6 +9,9 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 goal-driver's deterministic `achieved→active` retreat (AC-967) is routed through goal-store's P6, whose `activating` predicate (`nextStatus === "active" && prevStatus !== "active"`) includes achieved→active, so the non-overridable capability arm refuses every de-claim whose criterion embeds `quay task check <non-done task>`; five GOAL-918 ACs therefore stay `achieved` over non-done carriers and AC-967 can never pass.

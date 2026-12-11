@@ -1,7 +1,7 @@
 ---
 id: gap-develop-red-set-no-priority-signal
 title: develop 基线红持续约 4 小时没有「优先修」信号：17/18 轮 suite 红、14 次 baseline-red-exempt 照常落地
-status: ready
+status: done
 labels:
   - gap
   - defect

@@ -11,6 +11,9 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 margin 105 commits is below the 143 commits a worst-case hourly burst would consume before the next look plus a run finishes; its session precondition currently HOLDS on host B and not on C, so B is the only refresh path
