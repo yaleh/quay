@@ -39,7 +39,7 @@ goal_ac: AC-958
 
 ## Result
 
-窗口 = 2026-12-08T00:30:00Z → 2026-12-11T00:30:00Z（UTC，72h，半开）。完整读数、逐事件 refs、输入指纹与 not-evaluated 面见 `docs/analysis/dispatch-gap-72h.json`（canonical sha256 = `a1e52e1105d6…`，全文在 artifact 的 `canonicalSha256` 字段）。
+窗口 = 2026-12-08T00:30:00Z → 2026-12-11T00:30:00Z（UTC，72h，半开）。完整读数、逐事件 refs、输入指纹与 not-evaluated 面见 `docs/analysis/dispatch-gap-72h.json`（canonical sha256 = `80c80a9d82c3…`，全文在 artifact 的 `canonicalSha256` 字段）。
 
 口径（写在读之前，artifact 的 `definitions` 逐条复述）：一次 dispatch 与其**消耗**的 slot-release 配对（FIFO，每个 release 只配对一次）；gap = `dispatched_at − releaseAt`；再拆成 **supply**（候选还没 ready）与 **spine**（slot 与候选都就绪后的派发写入延迟）。窗口内落在 driver 停机（相邻 round 间隔 > 10min）或窗口起点哨兵上的样本单独计数并从百分位剔除。Touches 判定一律用生产 `checkTouchesPair`；依赖判定用生产 `judgeDeps` 在该 round 自己的时刻求值；百分位用 `dist-stats.quantile`。
 
