@@ -1,7 +1,7 @@
 ---
 id: gap-dispatch-gap-slot-to-dispatch
 title: P0 DISPATCH-GAP：slot 释放→派发延迟、50s 轮询/分支/Touches 阻塞分解
-status: ready
+status: done
 labels:
   - gap
   - optimization
