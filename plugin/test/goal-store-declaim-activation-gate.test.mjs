@@ -246,6 +246,30 @@ test("A7 负臂：遗留 achieved 记录无 criterion 字段 ⇒ 清退仍被拒
   assert.equal(diskStatus(root, "AC-002"), "achieved", "被拒的写不得留下任何改动");
 });
 
+// ── A8 负控制：纯清退不咨询保真性判官（⛔ 每轮一次 LLM spawn，且它能再拒一次确定性清退） ────────
+
+test("A8 负控制：纯状态清退不 spawn 保真性判官，也不写 fidelity（判官哪怕判 vacuous 也拦不住清退）", () => {
+  const root = mkRoot();
+  const criterion = taskCheckCriterion(root);
+  seedAc(root, { criterion, status: "achieved" });
+  seedTask(root, { status: "todo" });
+
+  // 判官接缝直接注入：call 计数是直接量（⛔ 不看 stderr、不看耗时）。
+  let judgeCalls = 0;
+  const store = createGoalStore(path.join(root, "goals"), {
+    fidelityJudge: () => {
+      judgeCalls += 1;
+      return { verdict: "vacuous", reason: "would refuse an admission" };
+    },
+  });
+  const vm = store.write("AC-002", { status: "active", actor: "goal-driver", reason: "AC-967 carrier retreat" });
+
+  assert.equal(vm.status, "active", "清退必须被接受");
+  assert.equal(judgeCalls, 0, "纯状态清退不得 spawn 保真性判官（被 judged 的输入没变）");
+  assert.equal(vm.fidelity, undefined, "豁免成立 ⇒ 不写 fidelity（⛔ 不把没跑过的闸写成 not-evaluated）");
+  assert.equal(diskStatus(root, "AC-002"), "active");
+});
+
 // ── B1 端到端：AC-967 的清退路径真的通了 ────────────────────────────────────────────────────
 
 test("B1 端到端（真 goal 轮）：achieved AC + 非 done 载体 ⇒ flips 记 to=active ok:true，盘上读 active", async () => {
