@@ -22,13 +22,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 
 import {
   HOST_RESOURCE_ADAPTER_ENV,
   LINUX_CGROUP_V2_KIND,
+  LOCAL_EVENTS_FALLBACK_REASON,
   UNSUPPORTED_HOST_KIND,
   createLinuxCgroupV2Adapter,
   createUnsupportedHostAdapter,
+  isCgroupDescendant,
   parseCgroupKeyValues,
   parseCgroupNumber,
   resolveHostResourceAdapter,
@@ -36,6 +39,7 @@ import {
   spawnBounded,
 } from "../scripts/host-resource-adapter.ts";
 import { buildSystemdRunArgv, DEFAULT_SYSTEMD_RUN_LIMITS } from "../scripts/full-suite-runner.ts";
+import { resolveCgroupV2Dir } from "../scripts/suite-accounting.ts";
 
 /** The contract's reading methods, ENUMERATED (⛔ not a boolean "has methods" check): every one of
  *  them must exist on every implementation and must answer `null` + a reason on a blind host. */
@@ -122,6 +126,9 @@ function fakeCgroupDir() {
   );
   fs.writeFileSync(path.join(dir, "memory.pressure"), "some avg10=1.00 avg60=0.50 avg300=0.10 total=12345\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=99\n");
   fs.writeFileSync(path.join(dir, "memory.events"), "low 0\nhigh 4\nmax 7\noom 3\noom_kill 2\n");
+  // cgroup v2's `memory.events.local` = THIS cgroup's own events (the hierarchical file above also
+  // counts descendants). gap-suite-oom-events-local-vs-hierarchical: the verdict input comes from here.
+  fs.writeFileSync(path.join(dir, "memory.events.local"), "low 0\nhigh 4\nmax 7\noom 3\noom_kill 2\n");
   fs.writeFileSync(path.join(dir, "cgroup.procs"), "4242\n4243\n");
   return dir;
 }
@@ -155,7 +162,20 @@ test("linux adapter — reads current/peak/limit/swap/stat-breakdown/PSI/events/
     assert.deepEqual(mem.value.unavailableFields, { "stat.kernelBytes": `memory.stat under ${dir} carries no 'kernel' key` }, "the one stat key the kernel did not report is named — the others are NOT (a readable field must never share the 「unavailable」 shape)");
     assert.match(mem.value.pressure, /^some avg10=1\.00/);
     const ev = adapter.readMemoryEvents(scope);
-    assert.deepEqual(ev.value, { oom: 3, oomKill: 2, max: 7, high: 4, unavailableFields: {} });
+    // gap-suite-oom-events-local-vs-hierarchical — the reading carries THREE named parts, never one
+    // merged number: the verdict-facing own-kill count, the descendant share (report-only), and where
+    // the own-kill reading came from. Here `.local` was readable and equal to the hierarchical value,
+    // so the descendant share is a REAL 0 (a measurement, distinct from `null`).
+    assert.deepEqual(ev.value, {
+      oom: 3,
+      oomKill: 2,
+      localOomKill: 2,
+      oomKillDescendants: 0,
+      max: 7,
+      high: 4,
+      localEvents: { source: "local", reason: null },
+      unavailableFields: {},
+    });
     const tree = adapter.readProcessTree(scope);
     assert.deepEqual(tree.value.pids, [4242, 4243]);
     // The pids are DESCRIBED as far as /proc allows: both are (almost certainly) gone on this host, so
@@ -216,6 +236,144 @@ test("linux adapter — the parsers treat `max` as 「no ceiling」 (not 0) and 
   assert.equal(kv.get("shmem"), 34);
   assert.equal(kv.size, 2, "malformed lines contribute nothing (⛔ no fabricated keys)");
 });
+
+// ── ④b local vs hierarchical `memory.events` (gap-suite-oom-events-local-vs-hierarchical) ──────────
+// `memory.events` is a cgroup v2 HIERARCHICAL aggregate (this cgroup + every descendant); `memory.events.local`
+// is this cgroup's own events. The verdict consumes ONLY the local kill count, so a fixture's deliberate OOM
+// nested under the suite's cgroup stays visible as a SEPARATE report-only field instead of reading as
+// 「the suite was OOM-killed」 (硬规则 4b/3b).
+
+test("AC1 unit — events=5 / events.local=1 ⇒ localOomKill=1, oomKillDescendants=4; the verdict input is the LOCAL 1 (⛔ not the hierarchical 5)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hra-local-"));
+  try {
+    fs.writeFileSync(path.join(dir, "memory.events"), "low 0\nhigh 0\nmax 0\noom 7\noom_kill 5\n");
+    fs.writeFileSync(path.join(dir, "memory.events.local"), "low 0\nhigh 0\nmax 0\noom 3\noom_kill 1\n");
+    const r = createLinuxCgroupV2Adapter().readMemoryEvents(scopeHandleFromDir(dir));
+    assert.equal(r.reason, null, "a readable .local carries NO reason");
+    assert.equal(r.value.localOomKill, 1, "the own-kill count comes from memory.events.local");
+    assert.equal(r.value.oomKillDescendants, 4, "the descendant share is hierarchical − local, kept in its OWN field");
+    assert.equal(r.value.oomKill, 1, "the verdict-facing field is the LOCAL counter — ⛔ never the hierarchical 5");
+    assert.equal(r.value.oom, 7, "the non-kill counter keeps its hierarchical (report-only) meaning");
+    assert.equal(r.value.localEvents.source, "local");
+    assert.equal(r.value.localEvents.reason, null);
+    assert.deepEqual(r.value.unavailableFields, {}, "every field this scope reported is readable — no fabricated reasons");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC1 fallback — no memory.events.local ⇒ the hierarchical value WITH a named reason (⛔ not 0, ⛔ not an unlabelled 5)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hra-fallback-"));
+  try {
+    fs.writeFileSync(path.join(dir, "memory.events"), "low 0\nhigh 0\nmax 0\noom 7\noom_kill 5\n");
+    const r = createLinuxCgroupV2Adapter().readMemoryEvents(scopeHandleFromDir(dir));
+    assert.equal(r.reason, null);
+    assert.equal(r.value.oomKill, 5, "the hierarchical value is still returned (old kernels stay usable)…");
+    assert.equal(r.value.localOomKill, 5, "…under the local name too…");
+    assert.equal(r.value.localEvents.source, "hierarchical-fallback", "…but the fallback is LABELLED");
+    assert.equal(r.value.localEvents.reason, LOCAL_EVENTS_FALLBACK_REASON, "…with the exported named reason");
+    assert.match(r.value.localEvents.reason, /local-events-unavailable:hierarchical/);
+    assert.equal(r.value.oomKillDescendants, null, "descendant share cannot be computed ⇒ null (缺值 ≠ 0)");
+    assert.match(r.value.unavailableFields.localOomKill ?? "", /local-events-unavailable:hierarchical/, "the fallback is named per-field too");
+    assert.match(r.value.unavailableFields.oomKillDescendants ?? "", /local-events-unavailable:hierarchical/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC2 negative control — .local exists but lacks oom_kill ⇒ NOT-EVALUATED (⛔ neither 0 nor the hierarchical 5)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hra-nolocalkill-"));
+  try {
+    fs.writeFileSync(path.join(dir, "memory.events"), "low 0\nhigh 0\nmax 0\noom 7\noom_kill 5\n");
+    fs.writeFileSync(path.join(dir, "memory.events.local"), "low 0\nhigh 0\n");
+    const r = createLinuxCgroupV2Adapter().readMemoryEvents(scopeHandleFromDir(dir));
+    assert.equal(r.value, null, "a .local without oom_kill must NOT be read as 0 and must NOT fall back to the hierarchical 5");
+    assert.match(r.reason, /carries no 'oom_kill' counter/);
+    assert.match(r.reason, /neither 0 nor the hierarchical 5/);
+    // The predicate is not vacuous: adding the one missing key turns the same directory into a value.
+    fs.writeFileSync(path.join(dir, "memory.events.local"), "low 0\nhigh 0\noom 2\noom_kill 0\n");
+    const ok = createLinuxCgroupV2Adapter().readMemoryEvents(scopeHandleFromDir(dir));
+    assert.equal(ok.value.localOomKill, 0, "a READ zero is a zero (⛔ distinct from the not-evaluated shape above)");
+    assert.equal(ok.value.oomKillDescendants, 5);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// AC3 — the same split on a REAL cgroup. This asserts the INVARIANT RELATIONSHIP (own = .local's
+// oom_kill; descendant share = max(0, hierarchical − own)) rather than a host-specific number, so it
+// holds on any cgroup v2 host AND under the suite's own scope during a real fan-in run. The concrete
+// container reading (local=0, hierarchical>=1000) is recorded in the task's evidence bundle.
+const OWN_DIR = resolveCgroupV2Dir(process.pid);
+const OWN_LOCAL_READABLE = OWN_DIR !== null && fs.existsSync(path.join(OWN_DIR, "memory.events.local"));
+test(
+  "AC3 real cgroup — the adapter splits this host's real own-kill count from the descendant share",
+  { skip: OWN_LOCAL_READABLE ? false : "not-evaluated: this process's cgroup has no readable memory.events.local" },
+  () => {
+    const r = createLinuxCgroupV2Adapter().readMemoryEvents(scopeHandleFromDir(OWN_DIR));
+    assert.equal(r.reason, null, `the real cgroup ${OWN_DIR} must produce a reading`);
+    const localKv = parseCgroupKeyValues(fs.readFileSync(path.join(OWN_DIR, "memory.events.local"), "utf8"));
+    const hierKv = parseCgroupKeyValues(fs.readFileSync(path.join(OWN_DIR, "memory.events"), "utf8"));
+    const own = localKv.get("oom_kill");
+    const hier = hierKv.get("oom_kill");
+    assert.equal(r.value.localOomKill, own, ".local's oom_kill IS the own-kill reading");
+    assert.equal(r.value.oomKill, own, "the verdict input is that same own-kill reading");
+    assert.equal(r.value.oomKillDescendants, Math.max(0, (hier ?? 0) - (own ?? 0)), "the descendant share is hierarchical − own");
+    assert.equal(r.value.localEvents.source, "local", "a real .local was read ⇒ NOT the fallback");
+  },
+);
+
+// AC4 — the LAYOUT invariant that keeps the hierarchical aggregate harmless: the deliberate-OOM
+// fixture's transient scope is a SIBLING of the suite's scope, not a descendant. Evaluated on REAL
+// cgroup paths when this test runs inside a systemd scope (which is exactly how the production suite
+// runs under fan-in); reported as not-evaluated otherwise, ⛔ never faked green.
+const SUITE_CGROUP_DIR = resolveCgroupV2Dir(process.pid);
+const SUITE_IS_SCOPE = SUITE_CGROUP_DIR !== null && path.basename(SUITE_CGROUP_DIR).endsWith(".scope");
+test(
+  "AC4 invariant — the deliberate-OOM fixture scope is a SIBLING, not a descendant, of the suite cgroup",
+  { skip: SUITE_IS_SCOPE ? false : `not-evaluated: this test is not running inside a systemd scope (cgroup=${SUITE_CGROUP_DIR})` },
+  async (t) => {
+    // A REAL fixture scope of the same shape the OOM fixtures use (`systemd-run --user --scope`),
+    // printing its own cgroup path so the assertion runs on the kernel's answer, not on a guess.
+    const probe = 'awk -F: \'/^0::/{print $3}\' /proc/self/cgroup';
+    let rel;
+    try {
+      rel = await new Promise((resolve, reject) => {
+        const child = spawn("systemd-run", ["--user", "--scope", "--quiet", "bash", "-c", probe], { stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        let err = "";
+        child.stdout.on("data", (d) => (out += d));
+        child.stderr.on("data", (d) => (err += d));
+        child.once("error", reject);
+        child.once("exit", (code) => {
+          if (code !== 0) reject(new Error(`fixture scope failed (exit ${code}): ${err}`));
+          else resolve(out.trim());
+        });
+      });
+    } catch (e) {
+      // A loaded host can refuse/queue the transient scope. Say 「not evaluated」 instead of reding —
+      // a red here would prove nothing about the LAYOUT (硬规则 3b).
+      t.skip(`not-evaluated: could not create a real fixture scope (${e.message})`);
+      return;
+    }
+    const fixtureDir = path.join("/sys/fs/cgroup", rel);
+    assert.equal(path.basename(fixtureDir).endsWith(".scope"), true, `the fixture's unit path is a scope (${fixtureDir})`);
+    assert.notEqual(fixtureDir, SUITE_CGROUP_DIR, "the fixture has its OWN unit, ⛔ not the suite's");
+    assert.equal(
+      isCgroupDescendant(SUITE_CGROUP_DIR, fixtureDir),
+      false,
+      `the fixture unit ${fixtureDir} must NOT be a descendant of the suite cgroup ${SUITE_CGROUP_DIR} — if it nested, its deliberate OOM would enter the suite's hierarchical memory.events`,
+    );
+    // NEGATIVE CONTROL (AC4's 「注入一次负控制并贴出红证据」, runnable as one assertion): the SAME
+    // predicate on a NESTED fixture path is TRUE ⇒ if a fixture ever moved inside the suite's cgroup,
+    // the assertion above would go red instead of silently passing.
+    assert.equal(
+      isCgroupDescendant(SUITE_CGROUP_DIR, path.join(SUITE_CGROUP_DIR, "run-nested-fixture.scope")),
+      true,
+      "the predicate is not vacuous: a nested fixture unit path IS a descendant",
+    );
+  },
+);
 
 // ── ⑤ ONE argv builder: the adapter and the runner cannot drift ──────────────────────────────────
 

@@ -830,6 +830,11 @@ export interface SuiteIncompleteReading {
   planned: number | null;
   terminal: number;
   missing: number;
+  /** The runner's LOCAL OOM-kill count (`memory.events.local` = the scope's OWN kills), ⛔ not the
+   *  hierarchical aggregate: gap-suite-oom-events-local-vs-hierarchical — a fixture's deliberate OOM
+   *  nested under the suite cgroup is recorded separately (`oomKillDescendants=` on the SUITE-PLAN
+   *  line) and `oom-killed` is emitted ONLY when this local count rose. `"unknown"` = telemetry 读不到，
+   *  ⛔ 不是 0. */
   oomKill: number | "unknown";
   files: string[];
 }
