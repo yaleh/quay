@@ -130,10 +130,23 @@ export interface MemoryReading {
 }
 
 export interface MemoryEventReading {
-  /** OOM events that did NOT kill (the kernel tried, reclaim succeeded). */
+  /** OOM events that did NOT kill (the kernel tried, reclaim succeeded) — the HIERARCHICAL counter
+   *  (`memory.events`), i.e. this cgroup plus every descendant cgroup. Report-only: no verdict
+   *  consumes it. */
   oom: number;
-  /** OOM events that DID kill a process — the red-attribution trigger. */
+  /** THIS CGROUP'S OWN OOM kills — `memory.events.local`'s `oom_kill`, the red-attribution trigger and
+   *  the ONLY value a verdict may consume. (Where `.local` is unreadable this carries the hierarchical
+   *  value AND `localEvents.source` says `hierarchical-fallback` — 硬规则 3b: the fallback is labelled,
+   *  never silently presented as 「this cgroup's own kills」.) */
   oomKill: number;
+  /** The same number as `oomKill`, under the name the per-round evidence file carries. Kept as an
+   *  explicit field so 「this scope's OWN kills」 can never be confused with the hierarchical total. */
+  localOomKill: number;
+  /** `oom_kill` events that happened in DESCENDANT cgroups (`memory.events` − `memory.events.local`).
+   *  Report-only: a fixture's deliberate OOM nested inside this cgroup must stay visible here without
+   *  ever being attributed to this cgroup. `null` when the host could not distinguish the two readings
+   *  (no `.local`, or no hierarchical `oom_kill`) — 缺值 ≠ 0. */
+  oomKillDescendants: number | null;
   /** How many times the scope hit its ceiling while reclaiming (`memory.events` `max`), or `null`
    *  when the mechanism does not report it. */
   max: number | null;
@@ -141,10 +154,24 @@ export interface MemoryEventReading {
    *  when the mechanism does not report it. Distinct from `max`: `high` is throttling (the kernel
    *  reclaims), `max` is the hard ceiling being hit. `null` ⇒ ⛔ not a zero. */
   high: number | null;
+  /** WHERE the own-kill reading came from (硬规则 3b — 「could not distinguish」 has its own shape):
+   *  `local` = `memory.events.local` was read; `hierarchical-fallback` = it was not, so `localOomKill`
+   *  carries the hierarchical counter and `reason` names why. */
+  localEvents: {
+    source: "local" | "hierarchical-fallback";
+    reason: string | null;
+  };
   /** Per-field 「this reading could not produce it」 reasons, keyed by the reading-field name (硬规则
    *  3b). A key present here means that field is `null` — and it must NEVER be read as a 0. */
   unavailableFields: Record<string, string>;
 }
+
+/** The named reason recorded when `memory.events.local` cannot be read: the value that comes back is
+ *  the HIERARCHICAL counter, ⛔ not this cgroup's own kills. Exported so tests/evidence assert the one
+ *  string instead of retyping it. */
+export const LOCAL_EVENTS_FALLBACK_REASON =
+  "local-events-unavailable:hierarchical — memory.events.local is not readable under this scope, so the " +
+  "value returned is the hierarchical counter (this cgroup + all descendants), NOT this cgroup's own kills";
 
 /** One process inside the scope, as the host's own process table reports it. Every field is
  *  independently three-valued: a process that vanished between the scope listing and this read is
@@ -276,6 +303,20 @@ export function parseCgroupKeyValues(text: string): Map<string, number> {
 }
 
 /**
+ * TRUE iff `candidateDir` is a STRICT descendant of `ancestorDir` in the cgroup v2 tree.
+ *
+ * gap-suite-oom-events-local-vs-hierarchical — the property that keeps the hierarchical
+ * `memory.events` aggregate from attributing a fixture's deliberate OOM to the suite is a LAYOUT
+ * fact: the fixture's transient scope is a SIBLING of the suite's scope, not a descendant. Exported
+ * so that layout can be asserted on real cgroup paths (and a nested fixture shown to red it), instead
+ * of being a sentence in a comment.
+ */
+export function isCgroupDescendant(ancestorDir: string, candidateDir: string): boolean {
+  const rel = path.relative(path.resolve(ancestorDir), path.resolve(candidateDir));
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
  * The Linux cgroup v2 + systemd-run adapter. Every method that touches a cgroup file lives HERE (and
  * nowhere else in the suite's path) so a second host implementation is a matter of writing another
  * object against `HostResourceAdapter`, not of finding the scattered reads.
@@ -399,22 +440,74 @@ export function createLinuxCgroupV2Adapter(): HostResourceAdapter {
     if (text === null) return unavailable(`memory.events is not readable under ${scope.id}`);
     const kv = parseCgroupKeyValues(text);
     const oom = kv.get("oom");
-    const oomKill = kv.get("oom_kill");
-    if (oom === undefined && oomKill === undefined) {
+    const hierOomKill = kv.get("oom_kill");
+    if (oom === undefined && hierOomKill === undefined) {
       // The file exists but carries NEITHER counter ⇒ this kernel does not report them. That is 「not
       // readable」, ⛔ not 「0 OOMs」 — the caller keeps its reading unknown (硬规则 3b/6).
       return unavailable(`memory.events under ${scope.id} carries neither an oom nor an oom_kill counter`);
     }
+    // ── local vs hierarchical (gap-suite-oom-events-local-vs-hierarchical) ─────────────────────────
+    // `memory.events` is a HIERARCHICAL aggregate (cgroup v2): it counts this cgroup AND every
+    // descendant cgroup. A fixture's DELIBERATE OOM nested under the suite's cgroup would therefore
+    // share the exact shape of 「the suite was OOM-killed」 — the verdict consumes `localOomKill`
+    // (`.local` = this cgroup only) and the descendant part is report-only, under its own name.
+    const unavailableFields: Record<string, string> = {};
+    const localText = readFileOrNull(scope.id, "memory.events.local");
+    let localOomKill: number;
+    let oomKillDescendants: number | null;
+    let localEvents: MemoryEventReading["localEvents"];
+    if (localText !== null) {
+      const kvLocal = parseCgroupKeyValues(localText);
+      const localKill = kvLocal.get("oom_kill");
+      if (localKill === undefined) {
+        // AC2 (负控制): the file EXISTS but does not carry the one counter that separates own kills
+        // from descendant kills. That is 「cannot evaluate」 — ⛔ not 0, and ⛔ not the hierarchical
+        // value silently presented as this cgroup's own. (硬规则 3b)
+        return unavailable(
+          `memory.events.local under ${scope.id} carries no 'oom_kill' counter — this cgroup's own kills ` +
+            `cannot be distinguished from descendant kills (⛔ neither 0 nor the hierarchical ` +
+            `${hierOomKill ?? "unknown"} is a valid own-kill reading)`,
+        );
+      }
+      localOomKill = localKill;
+      localEvents = { source: "local", reason: null };
+      if (hierOomKill === undefined) {
+        oomKillDescendants = null;
+        unavailableFields.oomKillDescendants =
+          `memory.events under ${scope.id} carries no 'oom_kill' counter — the descendant share of ${localKill} own kill(s) is unknown (⛔ not 0)`;
+      } else {
+        oomKillDescendants = Math.max(0, hierOomKill - localOomKill);
+      }
+    } else if (hierOomKill === undefined) {
+      return unavailable(
+        `memory.events under ${scope.id} carries no 'oom_kill' counter and memory.events.local is unreadable — no own-kill reading can be produced`,
+      );
+    } else {
+      // Keep the two-valued shape usable on an old kernel, but LABEL it (硬规则 3b): the value is the
+      // hierarchical one, so a reader must not present it as 「this cgroup's own kills」.
+      localOomKill = hierOomKill;
+      oomKillDescendants = null;
+      localEvents = { source: "hierarchical-fallback", reason: LOCAL_EVENTS_FALLBACK_REASON };
+      unavailableFields.localOomKill = LOCAL_EVENTS_FALLBACK_REASON;
+      unavailableFields.oomKillDescendants = LOCAL_EVENTS_FALLBACK_REASON;
+    }
     // `high` guards the ceiling (reclaim throttling); kernels without it answer `null` + a reason, so a
     // reader can tell 「this kernel does not report high」 from 「high = 0」.
     const high = kv.has("high") ? (kv.get("high") as number) : null;
+    if (high === null) {
+      unavailableFields.high = `memory.events under ${scope.id} carries no 'high' counter`;
+    }
     return ok({
+      // `oom` stays the HIERARCHICAL non-kill counter (report-only; ⛔ no verdict consumes it).
       oom: oom ?? 0,
-      oomKill: oomKill ?? 0,
+      // The verdict-facing counter: this cgroup's OWN kills (or the LABELLED hierarchical fallback).
+      oomKill: localOomKill,
+      localOomKill,
+      oomKillDescendants,
       max: kv.has("max") ? (kv.get("max") as number) : null,
       high,
-      unavailableFields:
-        high === null ? { high: `memory.events under ${scope.id} carries no 'high' counter` } : {},
+      localEvents,
+      unavailableFields,
     });
   };
 

@@ -113,7 +113,11 @@ import { streamLines } from "./prod-data-audit.ts";
 // tasks/*.md 的 frontmatter 解析与 `goal_ac` 投影的单一真相源 —— ⛔ 不在本文件再写一份正则/解析
 // （本文件此前的手写 `status:` 正则只服务 findOwningTasks；goal_ac 是【顶层标量】，由 canonical
 //  parser 读，缺值/空值 ⇒ null 的语义由 task-schema 定义，硬规则 5b）。
-import { parseFrontmatterCompletely, frontmatterGoalAc } from "./task-schema.ts";
+import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+// 依赖判定的【单一核】（gap-meta-goalactasks）：`judgeDeps` 是 done/superseded/blocking 三值判定的
+// 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
+// ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
+import { judgeDeps } from "./driver-filters.ts";
 
 /** 载体：每轮一条记录（与 quality-round.jsonl 同族，gitignored 运行时状态）。 */
 export const ROUND_CARRIER_REL = path.join(".quay", "meta-driver-round.jsonl");
@@ -681,6 +685,11 @@ export interface GoalAcTaskLink {
   ac: string;
   taskId: string;
   status: string;
+  /** 该任务**自己声明的 `depends_on`** 里仍阻塞的 id 集（`judgeDeps` 的 `blockingDeps`：
+   *  非 done / 非 superseded 的都算阻塞，含读不出 ⇒ fail-closed）。空数组 = 未被依赖阻塞。
+   *  ⛔ 它**不是**「读不懂」的承载者——整份读数读不懂走 `evaluated:false`（见 GoalAcTasksReading）；
+   *  也⛔ 不含 parent 边（本字段按契约只答「它自己声明的依赖里哪些还没满足」）。 */
+  blockingDeps: string[];
 }
 
 /** 任务链接读数的**三态**（硬规则 3b）。⛔「没读成」与「查过、没有链接」不得同形：
@@ -694,10 +703,20 @@ export type GoalAcTasksReading =
  *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。 */
 export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
 
-/** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status。
+/** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status + **依赖阻塞读数**。
  *  解析走 task-schema 的 canonical parser（⛔ 本文件不写第二份 frontmatter 正则）。
  *  ⛔ 单个文件读不出/解析不了 ⇒ **整份读数标 evaluated:false**（部分缺席会把链接藏起来，
- *  而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。 */
+ *  而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。
+ *
+ *  `blockingDeps` 的修法（gap-meta-goalactasks）：**把已经存在的准入判官接进读数**，⛔ 不新建机制。
+ *  依赖判定复用 driver-filters.ts 的 `judgeDeps`（三值核，done/superseded/blocking 单一实现），
+ *  依赖解析复用 task-schema.ts 的 `frontmatterDependsOn`（`readDependsOn` 的同一投影，不重新 parse）；
+ *  依赖状态读源与 ready-pool-check `depsReadinessFor` 一致：**canonical develop ref 优先**
+ *  （`readTaskStatusAtRef`，硬规则 4b——盘上主检出是陈旧代理量），ref 读不可用（非 git root /
+ *  依赖不在 ref）退回本轮扫描到的盘上 status（null ⇒ fail-closed 阻塞）。
+ *  缺陷原样：`collectGoalAcTasks` 已解析了每个任务的完整 frontmatter，却只吐 {ac,taskId,status}，
+ *  准入判官算出的「未满足 depends_on」判定从不进读数 ⇒ 挂在 goal 上的载体可以永远停在 todo、
+ *  而 probe 只能写「无法判断晋升为何没选中它」（连续 12 轮）。 */
 export function collectGoalAcTasks(root: string): GoalAcTasksReading {
   const dir = path.join(root, "tasks");
   let files: string[];
@@ -706,8 +725,11 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
   } catch (e) {
     return { evaluated: false, links: null, cause: `tasks-dir-unreadable:${(e as NodeJS.ErrnoException)?.code ?? "unknown"}` };
   }
-  const links: GoalAcTaskLink[] = [];
+  // 两遍：先解析出【整库】 status（依赖可能在按字母序排在本任务之后——一遍内读 Map 会让判定
+  // 取决于文件顺序，同一批盘上任务就产出不了同一读数，硬规则 4），再算每条链接的阻塞集。
   let unreadable = 0;
+  const parsed: Array<{ taskId: string; fm: Record<string, unknown> }> = [];
+  const statusById = new Map<string, string>();
   for (const f of files) {
     let text: string;
     try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { unreadable += 1; continue; }
@@ -716,13 +738,33 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
     const fmRaw = end > 0 ? text.slice(3, end) : "";
     let fm: Record<string, unknown>;
     try { fm = parseFrontmatterCompletely(fmRaw) as Record<string, unknown>; } catch { unreadable += 1; continue; }
-    const ac = frontmatterGoalAc(fm);
-    if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
+    const taskId = f.replace(/\.md$/, "");
     const status = typeof fm.status === "string" && fm.status.trim() !== "" ? fm.status.trim() : "unknown";
-    links.push({ ac, taskId: f.replace(/\.md$/, ""), status });
+    statusById.set(taskId, status);
+    parsed.push({ taskId, fm });
   }
   if (unreadable > 0) {
     return { evaluated: false, links: null, cause: `task-files-unreadable:${unreadable}` };
+  }
+  // 依赖状态读源（与 depsReadinessFor 同一判定顺序）：develop ref 优先，退回本轮盘上快照，否则 null
+  // （null ⇒ judgeDeps 判 blocking，fail-closed）。同一 dep 只读一次（175 条依赖边里有大量共享）。
+  const depStatusCache = new Map<string, string | null>();
+  const statusOfDep = (depId: string): string | null => {
+    if (depStatusCache.has(depId)) return depStatusCache.get(depId)!;
+    const s = readTaskStatusAtRef(root, "develop", depId) ?? statusById.get(depId) ?? null;
+    depStatusCache.set(depId, s);
+    return s;
+  };
+  const links: GoalAcTaskLink[] = [];
+  for (const { taskId, fm } of parsed) {
+    const ac = frontmatterGoalAc(fm);
+    if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
+    links.push({
+      ac,
+      taskId,
+      status: statusById.get(taskId)!,
+      blockingDeps: judgeDeps(frontmatterDependsOn(fm), statusOfDep).blockingDeps,
+    });
   }
   // 稳定顺序（同一批盘上任务必须产出同一读数载体；载体/摘要可比，硬规则 4）。
   links.sort((a, b) => (a.ac === b.ac ? a.taskId.localeCompare(b.taskId) : a.ac.localeCompare(b.ac)));

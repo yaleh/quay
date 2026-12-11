@@ -135,16 +135,24 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       task with `goal_ac: <this AC>` in `todo`/`ready`). It names the task the worker pipeline is
       executing, so a `stalled` conclusion can name it instead of concluding "nobody owns this AC".
 - `goalAcTasks` — the AC→task links read from `tasks/*.md`'s top-level `goal_ac`: each row is
-  `{ac, taskId, status}` (`status` is the task's own flow state, not the AC's). It has THREE states,
+  `{ac, taskId, status, blockingDeps}` (`status` is the task's own flow state, not the AC's;
+  `blockingDeps` is the subset of THAT task's own declared `depends_on` that is neither `done` nor
+  `superseded` — read from the same three-valued judge the admission gate uses, canonical develop ref
+  first). It has THREE states,
   and they are not interchangeable: `evaluated:true` + a list means the task store was read; the list
   may legitimately be empty (= "checked, no task declares any AC"); `evaluated:false` + `cause` means
   the task store could NOT be read — in that case no conclusion about ownership may be drawn from a
   *missing* row, because absence of a reading is not evidence of absence. This reading is what makes
   `active-but-failing`'s `handler.kind` decidable: a linked task in `todo`/`ready` ⇒ `worker`; a
   linked task in `done`/`superseded`/`needs-human`, or no link at all ⇒ `none`; an unreadable link
-  store ⇒ `handler.state: unreadable` (⛔ never `absent`). Disposition: read it only to interpret a
-  `divergences` entry's handler — ⛔ do not turn an empty list into "nobody owns this AC" (empty is
-  a measurement, unreadable is not) and ⛔ do not file anything from this reading alone.
+  store ⇒ `handler.state: unreadable` (⛔ never `absent`). `blockingDeps` is the answer to "why is a
+  goal-linked carrier still sitting in `todo`/`ready`?" — a non-empty list NAMES the unmet
+  prerequisite(s), so never write "cannot determine why it was not selected" when this list is
+  non-empty; an EMPTY list on a stuck carrier means dependencies are NOT the reason and the cause lies
+  elsewhere in the driver readings. Disposition: read it only to interpret a
+  `divergences` entry's handler and to explain a non-advancing carrier — ⛔ do not turn an empty list
+  into "nobody owns this AC" (empty is a measurement, unreadable is not) and ⛔ do not file anything
+  from this reading alone.
 - `drivers`: every registered driver kind with whether it is `running`, its carrier's record count,
   and `staleSecs` (how long since that carrier last got a record). A carrier that stopped updating is
   NOT evidence of "nothing to do" — it is evidence of nothing, and you should say which.
