@@ -2942,19 +2942,25 @@ export function buildSufficiencyFollowupPrompt(
 ): string {
   const gid = String(goal.id ?? "");
   const title = String(goal.title ?? "").replace(/\s+/g, " ").trim();
-  const exit = exitConditionsText(String(goal.body ?? "")).trim();
+  const body = String(goal.body ?? "");
+  const exit = exitConditionsText(body).trim();
   const acs = inScopeAcs.map(
     (ac) => `  - ${String(ac.id ?? "")}: ${String(ac.title ?? "").replace(/\s+/g, " ").trim()}\n    expect: ${String(ac.expect ?? "").replace(/\s+/g, " ").trim()}`,
   );
-  // card-facing 摘要的机械句（⛔ 零 LLM：句子按机械分支选定、不生成）。分支顺序与
-  // `goalSufficiencyVerdict` 一致——先判无退出条件、再判零在域 AC；语义 insufficient（有退出条件 +
-  // 有在域 AC）没有机械句，故为 null（其 card-facing 摘要仍由下方「quote VERBATIM」的既有指令承载）。
+  // card-facing 摘要的机械句（⛔ 零 LLM：句子按机械分支选定、不生成）。**句子由产生该裁决的同一个
+  // 函数选定**：先问 `goalSufficiencyVerdict`——它不是 `insufficient` ⇒ 没有机械句（语义裁决的卡片摘要
+  // 仍由下方「quote VERBATIM」的既有指令承载）；是 ⇒ 用裁决自己的谓词 `hasExitConditions` / 零在域 AC
+  // 区分两条机械句。⛔ 不在这里重推 `exit === ""` 那份平行判据：dogfood `c2-0lg3ed` 的形态就是「句子由
+  // 一个本地重写的谓词选定」——谓词与裁决一旦漂移，卡片就把作者支到错的修法（合并标题读成「缺节」）。
+  const verdict = goalSufficiencyVerdict(goal, inScopeAcs);
   const mechanicalReason =
-    exit === ""
-      ? `${gid} 充分性 insufficient：正文缺非空 ## 退出条件 节`
-      : acs.length === 0
-        ? `${gid} 充分性 insufficient：在域 AC 集合为空`
-        : null;
+    verdict !== "insufficient"
+      ? null
+      : !hasExitConditions(body)
+        ? `${gid} 充分性 insufficient：正文缺非空 ## 退出条件 节`
+        : acs.length === 0
+          ? `${gid} 充分性 insufficient：在域 AC 集合为空`
+          : null;
   return [
     "You are a goal-sufficiency follow-up agent in the quay repo. A goal's sufficiency judge has rendered a DETERMINATE verdict of `insufficient` for this goal, and that verdict has stayed unchanged well past one full judge+look cycle. The verdict means: the goal's in-scope AC set does NOT cover the goal's exit conditions.",
     "⛔ No other mechanism consumes this verdict. It has been repeating in the round log every round with nobody acting on it, so the goal will stay stuck at `active` forever unless someone changes either the AC set or the exit-conditions text. That is the job your task creates.",

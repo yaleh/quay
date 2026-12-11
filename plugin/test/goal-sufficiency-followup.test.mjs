@@ -29,6 +29,7 @@ import {
   SUFFICIENCY_TIMEOUT_MS,
   buildSufficiencyFollowupArgv,
   buildSufficiencyFollowupPrompt,
+  goalSufficiencyVerdict,
   resetSufficiencyCacheForTest,
   runGoalRound,
   runSufficiencyFollowupPass,
@@ -422,6 +423,39 @@ test('AC1/AC2: prompt 内嵌 card-facing 摘要——机械两分支各含对应
   // ⛔ 语义 insufficient（有退出条件 + 有在域 AC）没有机械句——不误发「在域 AC 为空」。
   const pSemantic = buildSufficiencyFollowupPrompt({ id: 'GOAL-005', title: 't', body: EXIT_CONDITIONS }, [{ id: 'AC-061', title: 'a', expect: 'e' }], '/tmp/r', 1);
   assert.ok(!pSemantic.includes('在域 AC 集合为空'), '语义 insufficient ⛔ 不得误带机械句');
+});
+
+// dogfood `c2-0lg3ed`：card-facing 机械句必须由**产生裁决的同一个函数**选定。合并标题
+// （`## 统一指标与退出条件`，GOAL-918 的真实标题）在 `c1-0lg3ed` 修好 `exitConditionsText` 之后
+// 已可读 ⇒ 该 goal ⛔ 不得再被报成「正文缺非空 ## 退出条件 节」（那会把作者支到「补写新要求」，
+// 而实质早已写下）；且退出条件原文必须进 prompt（否则信号 agent 没有输入）。
+// ⛔ 负控制同轮在场：真的没有退出条件时同一句必须出现——证明谓词能取真也能取假（硬规则 2 的两半）。
+test('c2: 合并标题不再被报成「缺 ## 退出条件 节」；机械句与 goalSufficiencyVerdict 同源', () => {
+  const combined = '## 统一指标与退出条件\n\n1. 合并标题下的退出条件原文。\n';
+  const ac = [{ id: 'AC-061', title: 'a', expect: 'e' }];
+  const pCombined = buildSufficiencyFollowupPrompt({ id: 'GOAL-918', title: 't', body: combined }, ac, '/tmp/r', 1);
+  assert.ok(!pCombined.includes('正文缺非空 ## 退出条件 节'), '合并标题 ⛔ 不得被报成缺节');
+  assert.ok(!pCombined.includes('(NONE'), '退出条件原文本进 prompt，⛔ 不是 NONE 哨兵');
+  assert.ok(pCombined.includes('1. 合并标题下的退出条件原文。'), '合并标题下的节体原文进 prompt（不只是布尔可读）');
+  // 负控制：真的没有退出条件 ⇒ 同一句必须出现。
+  const pMissing = buildSufficiencyFollowupPrompt({ id: 'GOAL-918', title: 't', body: '## body\nx' }, ac, '/tmp/r', 1);
+  assert.ok(pMissing.includes('GOAL-918 充分性 insufficient：正文缺非空 ## 退出条件 节'), '真缺节时机械句仍在（谓词能取假也能取真）');
+  // 机械句 ⟺ 裁决是 insufficient：四组输入把两条机械分支与非机械两态都覆盖。
+  const cases = [
+    [combined, ac],
+    ['## 退出条件\n\n1. x\n', ac],
+    ['## body\nx', []],
+    ['## 退出条件\n\n1. x\n', []],
+  ];
+  for (const [body, acs] of cases) {
+    const goal = { id: 'GOAL-918', title: 't', body };
+    const p = buildSufficiencyFollowupPrompt(goal, acs, '/tmp/r', 1);
+    assert.equal(
+      p.includes('GOAL-918 充分性 insufficient：'),
+      goalSufficiencyVerdict(goal, acs) === 'insufficient',
+      `机械句必须与裁决同源（body=${JSON.stringify(body)} acs=${acs.length}）`,
+    );
+  }
 });
 
 // ── ⑤ runGoalRound 集成（轮记录 + 端到端落一条记录）──────────────────────────────────────
