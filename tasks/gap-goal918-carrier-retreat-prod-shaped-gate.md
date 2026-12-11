@@ -105,3 +105,10 @@ AC-967（GOAL-918）的 runnable 判据要求：GOAL-918 的每条 `achieved` AC
 - goals/AC-965-fleet-concurrency-多项目-worker-subagent-tool-test-逐级扫描-cpu-ram.md
 - goals/AC-966-meta-incremental-finding-fingerprint-增量扫描与跨轮去重.md
 - tasks/gap-goal918-carrier-retreat-prod-shaped-gate.md
+
+## Blocker
+
+**2026-12-11T08:25:11.273Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: worktree-scope caller stays WAIT (deferrable — no priority override) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/criterion-fidelity-gate.test.mjs,plugin/test/criterion-fidelity-gate.test.mjs,plugin/test/criterion-fidelity-gate.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- run_id：wk-prod-anchor
