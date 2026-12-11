@@ -16,14 +16,19 @@ extra: {}
 涉及机制关键词：`goalAcTasks`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --test plugin/test/meta-driver.test.mjs && node --experimental-strip-types --input-type=module -e "import { collectGoalAcTasks } from './plugin/scripts/meta-driver.ts'; const r = collectGoalAcTasks(process.cwd()); if (!r.evaluated) { console.error('goalAcTasks unreadable: ' + r.cause); process.exit(3); } const bad = r.links.filter((l) => !Array.isArray(l.blockingDeps)); if (bad.length) { console.error('links carry no blockingDeps array: ' + bad.slice(0, 3).map((l) => l.taskId).join(',')); process.exit(1); } const doneBlocked = r.links.filter((l) => l.status === 'done' && l.blockingDeps.length > 0); if (doneBlocked.length) { console.error('done carriers report unmet deps: ' + doneBlocked.map((l) => l.taskId).join(',')); process.exit(1); } const blocked = r.links.filter((l) => l.blockingDeps.length > 0); if (!blocked.length) { console.error('no link reports a blocking dependency — field unproven on the production store'); process.exit(1); } console.log(JSON.stringify(blocked.map((l) => ({ taskId: l.taskId, ac: l.ac, blockingDeps: l.blockingDeps }))));"` ⇒ Every goalAcTasks link carries `blockingDeps` = the ids from its own declared depends_on that are not `done`/`superseded` (empty array when unblocked; a done carrier never reports one), so a carrier stuck in `todo` is explained by the readings alone — and the fixture arms in the unit test pin the blocked/unblocked pair so the field cannot be a constant.
+- [x] `node --test plugin/test/meta-driver.test.mjs && node --experimental-strip-types --input-type=module -e "import { collectGoalAcTasks } from './plugin/scripts/meta-driver.ts'; const r = collectGoalAcTasks(process.cwd()); if (!r.evaluated) { console.error('goalAcTasks unreadable: ' + r.cause); process.exit(3); } const bad = r.links.filter((l) => !Array.isArray(l.blockingDeps)); if (bad.length) { console.error('links carry no blockingDeps array: ' + bad.slice(0, 3).map((l) => l.taskId).join(',')); process.exit(1); } const doneBlocked = r.links.filter((l) => l.status === 'done' && l.blockingDeps.length > 0); if (doneBlocked.length) { console.error('done carriers report unmet deps: ' + doneBlocked.map((l) => l.taskId).join(',')); process.exit(1); } const blocked = r.links.filter((l) => l.blockingDeps.length > 0); if (!blocked.length) { console.error('no link reports a blocking dependency — field unproven on the production store'); process.exit(1); } console.log(JSON.stringify(blocked.map((l) => ({ taskId: l.taskId, ac: l.ac, blockingDeps: l.blockingDeps }))));"` ⇒ Every goalAcTasks link carries `blockingDeps` = the ids from its own declared depends_on that are not `done`/`superseded` (empty array when unblocked; a done carrier never reports one), so a carrier stuck in `todo` is explained by the readings alone — and the fixture arms in the unit test pin the blocked/unblocked pair so the field cannot be a constant.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## ADR-007 暗轴记录
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=673 edges=1982（本任务新增 meta-driver→driver-filters 一条静态边后实测；命令 `node --experimental-strip-types plugin/scripts/import-graph-check.ts`，2026-12-11）
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
+- `plugin/probes/meta-driver.md`
 - `plugin/scripts/ready-pool-check.ts`
 - `plugin/scripts/driver-filters.ts`
 - `plugin/test/meta-driver.test.mjs`
