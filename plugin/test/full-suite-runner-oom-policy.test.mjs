@@ -38,7 +38,37 @@ import {
   ok,
   scopeHandleFromDir,
   unavailable,
+  SUITE_SCOPE_UNIT_ENV,
 } from "../scripts/host-resource-adapter.ts";
+
+// ── deliberate-OOM fixtures: NAMED scopes + machine-readable markers (gap-oom-fixture-unit-naming-and-classifier)
+// An OOM this suite CAUSES ON PURPOSE used to run in an auto-named `run-uXXXX.scope`, so `journalctl -k`
+// showed it with exactly the shape of a real runaway (2026-12-11: ~2730 OOM kills in 7 days, one real).
+// The kernel records the scope name in `oom_memcg=`; `plugin/scripts/oom-classify.ts` reads that field
+// to split expected-control from incident. The marker is the second, INDEPENDENT carrier (the test's own
+// stdout), so 「the fixture ran」 is not self-certified by the same artifact it is measured with.
+import { NEGCTL_OOM_UNIT_PREFIX } from "../scripts/oom-classify.ts";
+
+/** Deliberate OOMs this file performs: AC5(a) with + without OOMPolicy (two scopes), AC2's runner
+ *  round. The closing test pins the marker count to this number. */
+const EXPECTED_OOM_FIXTURE_MARKERS = 3;
+const OOM_FIXTURE_MARKERS = [];
+
+/** Print the marker and record what the fixture ACTUALLY passed down — `argv` for a direct spawn,
+ *  `env` for the runner round (whose scope argv is built inside the child). */
+function emitOomFixtureMarker(marker) {
+  OOM_FIXTURE_MARKERS.push(marker);
+  console.log(`[quay-oom-fixture] unit=${marker.unit} limit=${marker.limit} expect=oom_kill`);
+}
+
+/** Insert `--unit=<unit>` into an argv built by `buildSystemdRunArgv` WITHOUT re-spelling the builder:
+ *  the insertion point is derived from the builder's own `--scope` token (position, ⛔ a magic index). */
+function withUnit(argv, unit) {
+  const i = argv.indexOf("--scope");
+  if (i < 0) throw new Error(`not a systemd-run --scope argv: ${JSON.stringify(argv)}`);
+  return [...argv.slice(0, i + 1), `--unit=${unit}`, ...argv.slice(i + 1)];
+}
+
 
 /** The sampler's LINEAR cgroup-dir scope provider (the pre-adapter test shape, now expressed through
  *  the adapter's contract): a directory IS a scope handle for the linux-cgroup-v2 adapter. */
@@ -284,12 +314,20 @@ test(
       fs.writeFileSync(withoutScript, "#!/usr/bin/env bash\n" + oomSuiteScript(withoutMark) + "\n", { mode: 0o755 });
 
       const base = buildSystemdRunArgv(`bash ${withScript}`, { memoryMax: "300M", cpuQuota: "", tasksMax: "", memorySwapMax: "0" });
-      const withContinue = base;
-      const withoutContinue = withoutProperty(base, "OOMPolicy=continue");
+      // gap-oom-fixture-unit-naming-and-classifier — BOTH deliberate OOM scopes are named (they kill
+      // differently: one continues after the kill, one is TERM'd by the default OOMPolicy). Two
+      // distinct names ⇒ two distinct kernel records the classifier can attribute to controls.
+      const tag = `${Date.now()}-${process.pid}`;
+      const withUnitName = `${NEGCTL_OOM_UNIT_PREFIX}policy-negctl-with-${tag}.scope`;
+      const withoutUnitName = `${NEGCTL_OOM_UNIT_PREFIX}policy-negctl-without-${tag}.scope`;
+      const withContinue = withUnit(base, withUnitName);
+      const withoutContinue = withUnit(withoutProperty(base, "OOMPolicy=continue"), withoutUnitName);
       // the mutation is EXACTLY the property under test — nothing else moved.
       assert.equal(withContinue.includes("OOMPolicy=continue"), true);
       assert.equal(withoutContinue.includes("OOMPolicy=continue"), false, "the negative control's argv really dropped the property");
+      assert.notEqual(withUnitName, withoutUnitName, "the two OOM controls cannot share a unit (systemd refuses a duplicate name)");
 
+      emitOomFixtureMarker({ site: "AC5-with-OOMPolicy", unit: withUnitName, limit: "300M", argv: withContinue });
       const withRes = await spawnCmd(withContinue);
       // OOMPolicy=continue: the hog dies, the sibling survives, the scope exits with the script's own status (1).
       assert.ok(fs.existsSync(withMark), `with OOMPolicy=continue the sibling MUST survive (scope not TERM'd); stdout=${withRes.out} stderr=${withRes.err}`);
@@ -298,6 +336,7 @@ test(
       assert.equal(withRes.code, 1, "the scope returned the suite's own non-zero exit, not a TERM");
 
       // DEFAULT OOMPolicy (stop): the SAME suite, minus `OOMPolicy=continue` ⇒ one OOM TERMs the whole scope.
+      emitOomFixtureMarker({ site: "AC5-without-OOMPolicy", unit: withoutUnitName, limit: "300M", argv: withoutContinue });
       const withoutRes = await spawnCmd(withoutContinue);
       assert.ok(!fs.existsSync(withoutMark), `without OOMPolicy the whole scope is TERM'd ⇒ the sibling never survives; stdout=${withoutRes.out} stderr=${withoutRes.err}`);
       assert.ok(
@@ -320,18 +359,28 @@ test(
     const marker = path.join(root, "sibling-alive");
     const { f, dir } = fakeSuite(oomSuiteScript(marker));
     const runId = "oom-r1";
+    // gap-oom-fixture-unit-naming-and-classifier — the runner's OWN suite scope must be named too: its
+    // OOM is caused on purpose, and the kernel records the name in `oom_memcg=`. The name rides the
+    // adapter's test seam (QUAY_TEST_SYSTEMD_RUN_UNIT), the same way the limits ride
+    // QUAY_TEST_SYSTEMD_RUN_LIMITS — ⛔ no ad-hoc argv surgery inside the child.
+    const suiteScopeUnit = `${NEGCTL_OOM_UNIT_PREFIX}policy-runner-${Date.now()}-${process.pid}.scope`;
+    const runnerEnv = {
+      QUAY_TEST_SYSTEMD_RUN_AVAILABLE: "1",
+      QUAY_TEST_SKIP_SYSTEMD_RUN: "0",
+      QUAY_TEST_SYSTEMD_RUN_LIMITS: "MemoryMax=300M MemorySwapMax=0",
+      // the `--unit=quay-negctl-oom-…` the runner's scope is created with (env seam, read by the host
+      // adapter's ONE argv builder). The unit test on that seam is below the OOM cases.
+      [SUITE_SCOPE_UNIT_ENV]: suiteScopeUnit,
+    };
     try {
+      emitOomFixtureMarker({ site: "AC2-runner-300M", unit: suiteScopeUnit, limit: "300M", env: runnerEnv });
       const child = runRunner({
         root,
         command: `bash ${f}`,
         laneCount: 1,
         runId,
         // a REAL scope with a 300M cap and NO swap escape ⇒ the hog must be OOM-killed, deterministically.
-        env: {
-          QUAY_TEST_SYSTEMD_RUN_AVAILABLE: "1",
-          QUAY_TEST_SKIP_SYSTEMD_RUN: "0",
-          QUAY_TEST_SYSTEMD_RUN_LIMITS: "MemoryMax=300M MemorySwapMax=0",
-        },
+        env: runnerEnv,
       });
       const { code } = await waitExit(child);
       assert.notEqual(code, 0, "the runner exits non-zero (the suite went red)");
@@ -1613,3 +1662,47 @@ test("gap-meta-classifyrecoveryround — the CONSUMER half: every rung of the re
   assert.equal(blocked.refused, true, "…且标记为「被拒绝」而非「跑完没结论」");
   assert.match(String(blocked.refusal), /SUITE-NOT-RUN/, "…带上拒绝证据");
 });
+
+// ── the named-scope seam + the closing invariant over every deliberate OOM in this file ──────────────
+// gap-oom-fixture-unit-naming-and-classifier.
+
+test("unit — the scope-naming seam really reaches the built argv (unset ⇒ the pre-fix auto-named shape)", () => {
+  const saved = process.env[SUITE_SCOPE_UNIT_ENV];
+  try {
+    delete process.env[SUITE_SCOPE_UNIT_ENV];
+    const auto = buildSystemdRunArgv("true", DEFAULT_SYSTEMD_RUN_LIMITS);
+    assert.equal(auto.some((t) => t === "--unit" || t.startsWith("--unit=")), false, "unset ⇒ systemd auto-names the scope (unchanged behaviour)");
+    process.env[SUITE_SCOPE_UNIT_ENV] = `${NEGCTL_OOM_UNIT_PREFIX}seam-unit-test.scope`;
+    const named = buildSystemdRunArgv("true", DEFAULT_SYSTEMD_RUN_LIMITS);
+    assert.ok(named.includes(`--unit=${NEGCTL_OOM_UNIT_PREFIX}seam-unit-test.scope`), `the seam must land in the argv: ${JSON.stringify(named)}`);
+    assert.ok(named.includes("--scope"), "still a plain transient scope (the naming seam changes nothing else)");
+    assert.deepEqual(named.filter((t) => !t.startsWith("--unit")), auto, "the ONLY difference is the unit token");
+  } finally {
+    if (saved === undefined) delete process.env[SUITE_SCOPE_UNIT_ENV];
+    else process.env[SUITE_SCOPE_UNIT_ENV] = saved;
+  }
+});
+
+test(
+  "OOM fixture markers — every deliberate OOM in this file named a `quay-negctl-oom-…` scope and printed its marker",
+  { skip: systemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope not usable on this host — no OOM fixture ran, so there is nothing to count" },
+  () => {
+    assert.equal(
+      OOM_FIXTURE_MARKERS.length,
+      EXPECTED_OOM_FIXTURE_MARKERS,
+      `this file performs ${EXPECTED_OOM_FIXTURE_MARKERS} deliberate OOM(s); got ${JSON.stringify(OOM_FIXTURE_MARKERS.map((m) => m.site))}`,
+    );
+    for (const m of OOM_FIXTURE_MARKERS) {
+      assert.ok(m.unit.startsWith(NEGCTL_OOM_UNIT_PREFIX), `${m.site}: the unit name must carry the classifier's prefix, got ${m.unit}`);
+      assert.ok(m.unit.endsWith(".scope"), `${m.site}: a transient scope unit name ends in .scope (got ${m.unit})`);
+      if (m.argv) {
+        assert.ok(m.argv.includes(`--unit=${m.unit}`), `${m.site}: the spawned argv really carries --unit=${m.unit}: ${JSON.stringify(m.argv)}`);
+        assert.ok(m.argv.includes(`MemoryMax=${m.limit}`), `${m.site}: the marker's declared limit is the limit the argv applies (${m.limit})`);
+        assert.ok(m.argv.includes("MemorySwapMax=0"), `${m.site}: the control must not escape into swap (else the limit is not what kills it)`);
+      } else {
+        assert.equal(m.env[SUITE_SCOPE_UNIT_ENV], m.unit, `${m.site}: the runner got the unit through the adapter seam`);
+        assert.match(String(m.env.QUAY_TEST_SYSTEMD_RUN_LIMITS), new RegExp(`MemoryMax=${m.limit}`), `${m.site}: the marker's limit is the runner's applied limit`);
+      }
+    }
+  },
+);
