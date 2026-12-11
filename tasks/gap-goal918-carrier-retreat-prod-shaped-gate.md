@@ -112,3 +112,10 @@ fan-in 全量 suite 读数为 `# tests 6402 / # fail 5`，其中 2 个文件是�
 - goals/AC-965-fleet-concurrency-多项目-worker-subagent-tool-test-逐级扫描-cpu-ram.md
 - goals/AC-966-meta-incremental-finding-fingerprint-增量扫描与跨轮去重.md
 - tasks/gap-goal918-carrier-retreat-prod-shaped-gate.md
+
+## Blocker
+
+**2026-12-11T09:31:20.422Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (630/630 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-goal918-carrier-retreat-prod-shaped-gate~wk-prod-anchor~1796981480921-117bf6.log
+- run_id：wk-prod-anchor
