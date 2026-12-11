@@ -48,6 +48,9 @@ import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import { isDirectEntry, flagValue, sleep, readFrontmatter } from "./gate-script-base.ts";
+// watch 作用域（gap-meta-watchedmax）：注释里提到一个路径不算依赖 —— 只在**代码位置**匹配 import 说明符，
+// 复用既有的 length-preserving 遮蔽实现（硬规则 1/2：⛔ 不在这里手搓第二个 strip 器）。
+import { codeOnlyText } from "./source-text-lib.ts";
 // 回读面载体的原子写只有一份实现（kernel `writeJsonAtomic`）。anchor 退出记录（ANCHOR_EXIT_REL）与其他
 // `.quay/*.json` 回读面同款：⛔ 不在这里内联第二份 tmp+rename（finding `write-state-atomic-split`）。
 import { writeJsonAtomic } from "./write-json-atomic.ts";
@@ -3997,9 +4000,15 @@ export function reportFacts(
 // exit→respawn 循环（⛔ 不新建并行重启机制），driver 以新进程重新 import 全部依赖（driver-filters 的
 // sync/filter 单一实现随之刷新）。判据取假（DoD）：关掉这个对照 ⇒ 源码变更后 driver 永不自愈 ⇒ 测试红。
 
-/** 被监视的共享源码（相对 <root>/plugin/scripts/）：driver 自身入口 + 两 driver 共用、会独立于重启
- *  而变更的 Layer 0/1a 模块。driver-filters.ts 是 AC-184 的根（sync/filter 单一实现）；driver-runtime.ts
- *  （kernel）与 driver-result/shared/config 同族——driver 启动时一次性 import，任一变更 ⇒ 常驻进程陈旧。 */
+/** watch 的**种子**（相对 <root>/plugin/scripts/）：kind 入口 + 两 driver 共用、会独立于重启而变更的
+ *  Layer 0/1a 模块。driver-filters.ts 是 AC-184 的根（sync/filter 单一实现）；driver-runtime.ts（kernel）
+ *  与 driver-result/shared/config 同族——driver 启动时一次性 import，任一变更 ⇒ 常驻进程陈旧。
+ *
+ *  ⛔ 种子**不是**作用域的全部：真正的 watch 集是这些种子文件的 **import 传递闭包**（见
+ *  `watchedModuleClosure`）。把清单当全集正是 gap-meta-watchedmax —— promotion-driver.ts import 的
+ *  `needs-human-parking-recheck.ts` 不在任何手写名字里 ⇒ 20:29Z 的修复不推进 watch，18:51Z 起的 anchor
+ *  继续跑 pre-fix 模块图并报 pre-fix 判词。种子保留的理由：它们同时是 `kernelSourceScriptsDir()` 的
+ *  源树探针，且 anchor（宿主）自己不在任何 kind 入口的闭包里。 */
 const SHARED_SOURCE_FILES: readonly string[] = [
   "driver-filters.ts",
   "driver-runtime.ts",
@@ -4011,15 +4020,88 @@ const SHARED_SOURCE_FILES: readonly string[] = [
   "driver-anchor.ts",
 ];
 
-/** 一个 kind 的 driver 进程须监视的源码文件（相对 <root>/plugin/scripts/）。 */
-export function watchedSourceFiles(kind: DriverKind): string[] {
-  return [DRIVER_KINDS[kind].driver, ...SHARED_SOURCE_FILES];
+/** 一个源文件里的**相对** import 说明符，三种写法都算：
+ *    `import … from "spec"` / `export … from "spec"`（含多行）、副作用 `import "spec"`、动态 `import("spec")`。
+ *  匹配在 `codeOnlyText` 的产物上做（注释已被空格遮蔽）——注释里提到 `from "./x.ts"` 不算该文件载入了 x
+ *  （硬规则 2：按位置判定，不按关键词）。⚠️ 副作用 import 曾漏掉：夹具里 `import "./x.ts"` 被判成
+ *  「无 import」⇒ 闭包只剩种子 ⇒ 判据仍红。 */
+const RELATIVE_IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
+
+/** 读一个源文件的相对 import 说明符；文件缺失/读失败 ⇒ []（watch 是**观测**，⛔ 不因缺文件抛）。 */
+function relativeImportSpecifiers(absFile: string): string[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(absFile, "utf8");
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const m of codeOnlyText(text).matchAll(RELATIVE_IMPORT_RE)) out.push(m[1]);
+  return out;
 }
 
-/** 一个目录里被监视文件的最新 mtime（mtimeMs 的 max）；一个都 stat 不到 ⇒ 0。 */
+/** 把 import 说明符解析成盘上真实存在的模块文件；都不存在 ⇒ null。
+ *  候选含 `.js`↔`.ts` 互换与 `index.*`：本仓源码写 `./x.ts`（type-stripping 直跑），但 TS ESM 惯用
+ *  `./x.js` 指向源文件，两种拼法都不能静默漏掉。 */
+function resolveRelativeModule(fromAbs: string, spec: string): string | null {
+  const base = path.resolve(path.dirname(fromAbs), spec);
+  const candidates = [base];
+  if (/\.js$/i.test(base)) candidates.push(base.replace(/\.js$/i, ".ts"));
+  else if (/\.ts$/i.test(base)) candidates.push(base.replace(/\.ts$/i, ".js"));
+  else candidates.push(`${base}.ts`, `${base}.js`, path.join(base, "index.ts"), path.join(base, "index.js"));
+  for (const c of candidates) {
+    try {
+      if (fs.statSync(c).isFile()) return c;
+    } catch {
+      /* 试下一个候选 */
+    }
+  }
+  return null;
+}
+
+/** 种子文件的 **import 传递闭包**（相对 `scriptsDir`；`../` 形式原样保留 —— 跨树模块
+ *  （`packages/quay/src/**`）同样是「该 kind 的循环载入的源码」，改它同样要求自刷新）。
+ *  缺失的种子保留在结果里（stat 由 `watchedMax` 跳过），行为对「一个种子都没有」与旧实现逐字相同。 */
+function watchedModuleClosure(scriptsDir: string, seeds: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const queue: string[] = seeds.map((rel) => path.resolve(scriptsDir, rel));
+  const rels: string[] = [];
+  while (queue.length > 0) {
+    const abs = queue.pop() as string;
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    rels.push(path.relative(scriptsDir, abs));
+    for (const spec of relativeImportSpecifiers(abs)) {
+      const target = resolveRelativeModule(abs, spec);
+      if (target) queue.push(target);
+    }
+  }
+  return rels;
+}
+
+/** (scriptsDir, kind) → 闭包。**进程生存期内**不变：模块图就是进程启动时载入的那一份；任何 import
+ *  变化都落在某个被监视文件上 ⇒ 推进 watch ⇒ 重启 ⇒ 新进程重算。⛔ 不用「目录 mtime / 在飞集合」之类
+ *  的代理量做失效判定（硬规则 4b：由被测对象自己维护的量在它停摆时与「一切正常」同形）。 */
+const _watchedClosureCache = new Map<string, string[]>();
+
+/** 一个 kind 的 driver 进程须监视的源码文件（相对 `scriptsDir`）。
+ *  - 省略 `scriptsDir` ⇒ 只返回**种子**（既有夹具/断言面的名字与含义不变）；
+ *  - 给出 `scriptsDir` ⇒ 返回该目录下种子的 **import 传递闭包**（self-refresh 真正比较的集合）。 */
+export function watchedSourceFiles(kind: DriverKind, scriptsDir?: string): string[] {
+  const seeds = [DRIVER_KINDS[kind].driver, ...SHARED_SOURCE_FILES];
+  if (!scriptsDir) return [...seeds];
+  const key = `${path.resolve(scriptsDir)}\u0000${kind}`;
+  const cached = _watchedClosureCache.get(key);
+  if (cached) return cached;
+  const out = watchedModuleClosure(scriptsDir, seeds);
+  _watchedClosureCache.set(key, out);
+  return out;
+}
+
+/** 一个目录里被监视文件（该 kind 的模块图）的最新 mtime（mtimeMs 的 max）；一个都 stat 不到 ⇒ 0。 */
 function watchedMax(dir: string, kind: DriverKind): number {
   let max = 0;
-  for (const rel of watchedSourceFiles(kind)) {
+  for (const rel of watchedSourceFiles(kind, dir)) {
     try {
       const st = fs.statSync(path.join(dir, rel));
       if (st.mtimeMs > max) max = st.mtimeMs;
