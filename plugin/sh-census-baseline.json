@@ -674,8 +674,25 @@
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
       },
       "structural": "plugin/scripts/resource-gate.sh 348 -> 397 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (resource-gate-call-cgroup-observation-fields)",
+      "from": {
+        "embeddedInterpreterLines": 6927,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6950,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+23) — add gate timestamp/PID, raw caller-cgroup cpu.max, and nr_throttled before/after/delta observations without changing verdict thresholds or branches. The source is one already-counted embedded-Python shell file; the new evidence makes each measurement attributable to the exact gate invocation and cgroup.",
+      "attribution": {
+        "embeddedInterpreterLines": "+23 = plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides. Measured by the checker's own countCodeLines + extractEmbeddedInterpreters primitives; the live files[] reading is 420. `git diff --name-status -- '*.sh'` names exactly M plugin/scripts/resource-gate.sh, so residual = 0.",
+        "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides."
     }
   ],
-  "embeddedInterpreterLines": 6927,
+  "embeddedInterpreterLines": 6950,
   "duplicateCopies": 0
 }

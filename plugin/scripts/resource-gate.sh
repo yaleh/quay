@@ -114,6 +114,8 @@ fi
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+GATE_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
+GATE_PID=$$
 
 MODE="report"        # report | full-suite
 # CPU_LIMIT — the binary full-suite gate's WAIT threshold on cpu `some avg10`. UNIFIED with
@@ -240,19 +242,25 @@ read_own_cpu_psi() {
   local v="$(awk 'NR==1{for(i=1;i<=NF;i++){if($i ~ /^avg10=/){sub(/^avg10=/,"",$i); print $i; exit}}}' "$1/cpu.pressure" 2>/dev/null)"
   echo "${v:-unreadable}"
 }
-# Own-cgroup CPU throttling is a DELTA over a 100 ms window, NOT the cumulative nr_throttled: a
-# cgroup throttled once at boot keeps nr_throttled>0 forever, and a cumulative veto would disable
-# own-idle for that cgroup permanently. `not-limited` (cpu.max=max) is the structural proof that
-# this cgroup cannot be throttled at all, so no sampling is spent on the common case.
+read_own_cpu_max() {
+  local v="$(awk 'NR==1{print $1 " " $2; exit}' "$1/cpu.max" 2>/dev/null)"
+  echo "${v:-unreadable}"
+}
+# Own-cgroup CPU throttling is a DELTA over a 100 ms window, NOT cumulative nr_throttled.
 read_own_throttle() {
-  local d="$1" q a b
-  q="$(awk 'NR==1{print $1}' "$d/cpu.max" 2>/dev/null)"
-  [ "$q" = "max" ] && { echo "not-limited"; return; }
+  local d="$1" q="$2" a b delta state
+  [ "$q" = "unreadable" ] && { echo "unreadable|unreadable|unreadable|unreadable"; return; }
+  [ "${q%% *}" = "max" ] && { echo "not-limited|not-evaluated|not-evaluated|not-evaluated"; return; }
   a="$(awk '$1=="nr_throttled"{print $2; f=1} END{if(!f)print "unreadable"}' "$d/cpu.stat" 2>/dev/null)"
+  case "$a" in ""|*[!0-9]*) echo "unreadable|unreadable|unreadable|unreadable"; return ;; esac
   sleep 0.1
   b="$(awk '$1=="nr_throttled"{print $2; f=1} END{if(!f)print "unreadable"}' "$d/cpu.stat" 2>/dev/null)"
-  case "${a}${b}" in ""|*[!0-9]*) echo "unreadable"; return ;; esac
-  [ "$b" -gt "$a" ] && echo "throttling" || echo "ok"
+  case "$b" in ""|*[!0-9]*) echo "unreadable|$a|unreadable|unreadable"; return ;; esac
+  delta=$((b-a))
+  if [ "$delta" -lt 0 ]; then state="unreadable"; delta="counter-reset"
+  elif [ "$delta" -gt 0 ]; then state="throttling"
+  else state="ok"; fi
+  echo "$state|$a|$b|$delta"
 }
 
 # Instantaneous run-queue components from /proc/stat — `procs_running` (R: running + runnable) and
@@ -442,6 +450,7 @@ own_psi_limit="${RESOURCE_GATE_OWN_PSI_LIMIT:-1}"
 own_idle_enable="${RESOURCE_GATE_OWN_IDLE:-1}"
 own_cgroup_dir="${RESOURCE_GATE_TEST_CGROUP_DIR:-/sys/fs/cgroup$(own_cgroup_path)}"
 own_psi="$(read_own_cpu_psi "${own_cgroup_dir}")"
+own_cpu_max="$(read_own_cpu_max "${own_cgroup_dir}")"
 if [ -n "${RESOURCE_GATE_TEST_ORPHANS:-}" ]; then
   orphan_list="${RESOURCE_GATE_TEST_ORPHANS}"
 else
@@ -545,10 +554,14 @@ fi
 # (硬规则 3b). own_throttle is sampled only on the candidate path — the common case pays nothing.
 own_idle=0
 own_throttle="not-evaluated"
+own_nr_throttled_before="not-evaluated"
+own_nr_throttled_after="not-evaluated"
+own_nr_throttled_delta="not-evaluated"
 if [ "${own_idle_enable}" = "1" ] && [ "${cpu_wait}" = "1" ] && [ "${mem_wait}" = "0" ] && [ "${load_wait}" = "0" ] && \
    awk -v v="${own_psi}" -v l="${own_psi_limit}" 'BEGIN{exit !(v ~ /^[0-9]+(\.[0-9]+)?$/ && v < l)}' && \
    awk -v v="${runq}" -v n="${nproc_before}" 'BEGIN{exit !(v ~ /^[0-9]+$/ && v < n)}'; then
-  own_throttle="$(read_own_throttle "${own_cgroup_dir}")"
+  IFS='|' read -r own_throttle own_nr_throttled_before own_nr_throttled_after own_nr_throttled_delta \
+    <<< "$(read_own_throttle "${own_cgroup_dir}" "${own_cpu_max}")"
   case "${own_throttle}" in throttling|unreadable|not-evaluated) : ;; *) own_idle=1 ;; esac
 fi
 
@@ -627,8 +640,10 @@ if [ "$JSON" = "1" ]; then
   RG_WORKTREE_NODE_TESTS="$worktree_node_tests" RG_CALLER_SCOPE="$caller_scope" \
   RG_ORPHANS="${orphan_list:-}" RG_PRIORITY_OVERRIDE="${priority_override:-0}" \
   RG_CPU_WAIT="${cpu_wait:-0}" RG_MEM_WAIT="${mem_wait:-0}" RG_LOAD_WAIT="${load_wait:-0}" \
-  RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" \
-  RG_OWN_THROTTLE="$own_throttle" RG_OWN_IDLE="$own_idle" RG_OWN_IDLE_ENABLE="$own_idle_enable" \
+  RG_GATE_TIMESTAMP="$GATE_TIMESTAMP" RG_GATE_PID="$GATE_PID" \
+  RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_CPU_MAX="$own_cpu_max" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" \
+  RG_OWN_THROTTLE="$own_throttle" RG_OWN_NR_BEFORE="$own_nr_throttled_before" RG_OWN_NR_AFTER="$own_nr_throttled_after" RG_OWN_NR_DELTA="$own_nr_throttled_delta" \
+  RG_OWN_IDLE="$own_idle" RG_OWN_IDLE_ENABLE="$own_idle_enable" \
   RG_VERDICT="$VERDICT" RG_REASON="$REASON" python3 - <<'PYEOF'
 import json, os
 def num(v):
@@ -636,7 +651,7 @@ def num(v):
     try: return float(v)
     except ValueError: return None
 def num_int(v):
-    if v is None or v == "" or v == "unreadable": return None
+    if v is None or v in ("", "unreadable", "not-evaluated", "counter-reset"): return None
     try: return int(v)
     except ValueError: return None
 note = None
@@ -644,6 +659,7 @@ if os.environ.get("RG_INSTRUMENT_FAILURE") == "1":
     note = ("comm 字面量 node-MainThread 恒 0 但 cmdline 见 %s 个 node 进程 —— comm 是宿主/Node 版本相关的（本机 comm 为 MainThread）; 读数以 cmdline 为准，勿按 comm 判空" % os.environ.get("RG_CMDLINE_COUNT", "?"))
 orphans = [o for o in os.environ.get("RG_ORPHANS", "").replace(";", "\n").split("\n") if o.strip()]
 print(json.dumps({
+    "gate_timestamp": os.environ.get("RG_GATE_TIMESTAMP"), "gate_pid": num_int(os.environ.get("RG_GATE_PID")),
     "cpu_stall_avg10": num(os.environ.get("RG_CPU_STALL")),
     "cpu_stall_avg300": num(os.environ.get("RG_CPU_STALL_AVG300")),
     "cpu_limit": num(os.environ.get("RG_CPU_LIMIT")),
@@ -679,10 +695,13 @@ print(json.dumps({
     # independent reason: host aggregate above the limit but this cgroup is not stalling, so
     # cpu_wait stays 1 (it is the HOST band) while verdict=GO. A reader that only looks at
     # cpu_wait would misread this row — hence own_idle/own_throttled exist as separate fields.
-    "own_cgroup": os.environ.get("RG_OWN_CGROUP_DIR"),
+    "own_cgroup": os.environ.get("RG_OWN_CGROUP_DIR"), "own_cpu_max": os.environ.get("RG_OWN_CPU_MAX"),
     "own_cpu_stall_avg10": num(os.environ.get("RG_OWN_PSI")),
     "own_psi_limit": num(os.environ.get("RG_OWN_PSI_LIMIT")),
     "own_throttled": os.environ.get("RG_OWN_THROTTLE"),
+    "own_nr_throttled_before": num_int(os.environ.get("RG_OWN_NR_BEFORE")),
+    "own_nr_throttled_after": num_int(os.environ.get("RG_OWN_NR_AFTER")),
+    "own_nr_throttled_delta": num_int(os.environ.get("RG_OWN_NR_DELTA")),
     "own_idle": num_int(os.environ.get("RG_OWN_IDLE")),
     "own_idle_enabled": num_int(os.environ.get("RG_OWN_IDLE_ENABLE")),
     "verdict": os.environ.get("RG_VERDICT"),
@@ -692,7 +711,8 @@ PYEOF
   # text mode is skipped in --json; fall through to the shared exit-code logic below
   # (report mode 0; full-suite mode 0=GO / 1=WAIT).
 else
-  # ── output: numbers + limits, then the verdict line (text mode — byte-identical to pre-AC99) ──────
+  # ── output: invocation identity, readings, then the verdict line (text parser labels stay stable) ──
+printf 'gate_timestamp=%s gate_pid=%s\n' "$GATE_TIMESTAMP" "$GATE_PID"
 if [ "$cpu_stall" = "UNMEASURABLE" ]; then
   printf 'cpu_stall(some avg10)=%s  [limit %s]   %s\n' "$cpu_stall" "$CPU_LIMIT" "WAIT"
 else
@@ -727,8 +747,8 @@ else
   printf 'own_cpu_psi(some avg10)=%.2f  [own-idle band < %s] %s\n' \
     "$own_psi" "$own_psi_limit" "$([ "$own_idle" = 1 ] && echo own-idle || echo not-idle)"
 fi
-printf 'own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s  [direct: this cgroup only — the host aggregate is shared]\n' \
-  "$own_cgroup_dir" "$own_throttle" "$own_idle_enable"
+printf 'own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s own_cpu_max="%s" nr_throttled_before=%s nr_throttled_after=%s nr_throttled_delta=%s  [direct: this cgroup only — the host aggregate is shared]\n' \
+  "$own_cgroup_dir" "$own_throttle" "$own_idle_enable" "$own_cpu_max" "$own_nr_throttled_before" "$own_nr_throttled_after" "$own_nr_throttled_delta"
 # gap-resource-gate-reads-lagging-loadavg-not-instantaneous-rd — the INSTANTANEOUS run-queue
 # components, printed beside the lagging loadavg line above. INFORMATIONAL, and the line says so:
 # unlike the cpu_stall/mem_avail/loadavg lines it carries NO WAIT/ok marker, and nothing below reads

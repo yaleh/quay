@@ -56,3 +56,10 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-11T08:51:3
 
 ## ADR-007 暗轴
 该轴仍暗,理由:本任务只改测试夹具的 hermeticity 与断言确定性（ambient RESOURCE_GATE_CPU_LIMIT 泄漏、own-cgroup-idle 杀开关、poll 预算），未改变模块依赖结构，无新增 L_D/L_G 读数。
+
+## Blocker
+
+**2026-12-11T09:39:55.722Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (1128/1128 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-develop-baseline-fix-20261211t0851z~wk-prod-anchor~1796981996156-86bcb1.log
+- run_id：wk-prod-anchor

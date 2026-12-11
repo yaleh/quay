@@ -461,9 +461,15 @@ test("AC5 — both loop docs carry the failed vs aborted stop-dispatch ruling (r
 
 function runCli(script, args, env = {}) {
   return new Promise((resolve, reject) => {
+    // `...process.env` first, so a test's overrides win — and a key explicitly set to `undefined`
+    // is DROPPED rather than stringified to "undefined" (spawn would otherwise pass that literal
+    // through). That form is how a test CLEARS an ambient production knob
+    // (gap-resource-gate-test-surface-env-hermeticity); `null`/"" keep their normal meaning.
+    const merged = { ...process.env, ...env };
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete merged[k];
     const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", script, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...env },
+      env: merged,
     });
     let out = "";
     let err = "";
@@ -698,12 +704,18 @@ test("AC4 — the retrigger reuses the runner's resource gate: WAIT blocks the r
       QUAY_TEST_SKIP_SYSTEMD_RUN: "1",
       RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // WAIT (cpu stalled)
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
-      // gap-develop-baseline-fix-20261211t0851z: (a) pin the unified CPU limit to its 60 default so
-      // the 2026-12-11 ambient RESOURCE_GATE_CPU_LIMIT=85 mitigation cannot swallow the WAIT;
-      // (b) turn off the own-cgroup-idle path (gap-resource-gate-host-psi-starves-idle-workspace) —
-      // on an idle test cgroup it converts the HOST-band cpu WAIT into GO, but this test asserts
-      // WAIT blocks the retrigger. Both are the documented seams, not production behaviour changes.
-      RESOURCE_GATE_CPU_LIMIT: "60",
+      // ── hermeticity (gap-resource-gate-test-surface-env-hermeticity) ────────────────────────────
+      // `runCli` merges `process.env`, so two ambient readings would decide this verdict instead of
+      // the seams above: (a) the five PRODUCTION gate-threshold knobs — the 2026-12-11 anchor ran
+      // with RESOURCE_GATE_CPU_LIMIT=85, under which 84.77 < 85 is GO and the suite would spawn;
+      // (b) the own-cgroup-idle branch, which reads the CALLER's real cgroup (idle on a dev box,
+      // PSI 0.00) and turns this WAIT into GO. Clear the knobs and disable that branch (the gate
+      // PRINTS `own_idle_enabled=0`, so a disabled mechanism is never silent).
+      RESOURCE_GATE_CPU_LIMIT: undefined,
+      RESOURCE_GATE_MEM_LIMIT_MB: undefined,
+      RESOURCE_GATE_LOAD_OVER_FACTOR: undefined,
+      RESOURCE_GATE_WORKTREE_LOAD_MIN: undefined,
+      RESOURCE_GATE_WORKTREE_PRIORITY_CEILING: undefined,
       RESOURCE_GATE_OWN_IDLE: "0",
     });
     assert.notEqual(code, 0, "WAIT ⇒ the runner exits non-zero (did not start the suite)");

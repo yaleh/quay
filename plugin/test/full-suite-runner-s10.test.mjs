@@ -189,6 +189,19 @@ test("AC1 unit — the generation guard rejects a stale runner's write (stale ru
 });
 
 
+// ── gap-fan-in-s10-race-poll-host-independent-bound ────────────────────────────────────────────────
+// The two readiness polls below used to be 8s wall-clock bounds (raised to 20s by
+// gap-full-suite-runner-test-poll-timeout-load-flake — still host-dependent). full-suite-runner runs
+// a PRE-SUITE temp-root backlog sweep that walks ambient /tmp; on 2026-12-11 this host held
+// 3,812,418 entries (99.2% stale playwright-artifacts-* / playwright_chromiumdev_profile-* dirs), so
+// spawn → `state:"running"` alone measured 8.5-8.8s (4.4-4.5s with the sweep skipped) — the poll was
+// measuring the HOST, not the runner. A bound is a fail-fast backstop, never a delay, so it must sit
+// far above any plausible bootstrap. 60s is that backstop; the fixture additionally DELAYS
+// `staleStarted` by 10s on purpose so every green run proves the bound no longer tracks host
+// bootstrap time (mutation negative control: revert this constant to 8000 ⇒ the same fixture reds).
+const RACE_READY_BOUND_MS = 60_000;
+const STALE_START_DELAY_MS = 10_000;
+
 test("AC1 — real two-runner race: a stale runner finishing red does NOT overwrite the newer runner's green", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-race-"));
   const staleStarted = path.join(root, "stale-started");
@@ -198,19 +211,21 @@ test("AC1 — real two-runner race: a stale runner finishing red does NOT overwr
   // runner's hard wait while keeping A "in flight" during B's takeover.
   const gate = releaseGate(root, "stale");
   const { f: staleF, dir: staleDir } = fakeSuite(
-    `touch "${staleStarted}"; ${gate.wait}; echo "not ok 1 - stale red (superseded runner)"; exit 1`,
+    // STALE_START_DELAY_MS is deliberate: >8s of suite-side delay means the old 8s readiness bound
+    // could only ever pass by luck. With RACE_READY_BOUND_MS the same fixture is green — that is the
+    // regression witness, not a sleep for its own sake.
+    `sleep ${STALE_START_DELAY_MS / 1000}; touch "${staleStarted}"; ${gate.wait}; echo "not ok 1 - stale red (superseded runner)"; exit 1`,
   );
   // Runner B is the CURRENT runner: a fast green suite.
   const { f: freshF, dir: freshDir } = fakeSuite(GREEN_SUITE);
   try {
     // A starts first and establishes the generation.
     const childA = runRunner({ root, command: `bash ${staleF}`, laneCount: 4 });
-    // Load-hardening (gap-develop-baseline-fix-20261211t0851z): runner bootstrap + fake-suite child
-    // spawn measured ~8.5s on a loaded host, so the 8s polls flaked RED here while the rest of this
-    // family was already raised to 20s (see the file header: "the 5s polls were already raised to
-    // 20s"). Match that convention — this judges A's start on the state file, not a bootstrap race.
-    await poll(() => fs.existsSync(staleStarted), { timeoutMs: 20000 });
-    await poll(() => readState(root)?.state === "running", { timeoutMs: 20000 });
+    // RACE_READY_BOUND_MS — a fail-fast backstop, not the expected latency (see the block above the
+    // test): the runner's PRE-SUITE /tmp sweep makes spawn→running HOST state, so an 8s/20s
+    // wall-clock bound judges the machine instead of the runner.
+    await poll(() => fs.existsSync(staleStarted), { timeoutMs: RACE_READY_BOUND_MS });
+    await poll(() => readState(root)?.state === "running", { timeoutMs: RACE_READY_BOUND_MS });
     const runIdA = readState(root).runId;
     assert.ok(runIdA, "runner A's running state carries a runId");
 

@@ -1,7 +1,7 @@
 ---
 id: gap-resource-gate-test-surface-env-hermeticity
 title: 资源闸测试面对生产旋钮不设防：RESOURCE_GATE_CPU_LIMIT=85 把 14 条基线红点从 test.sh/gate 测试一路污染
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -83,10 +83,3 @@ actual:   'cpu_stall(some avg10)=10.00  [limit 85]   ok'
 - `plugin/test/full-suite-runner-s10.test.mjs`
 - `plugin/test/suite-state-trigger.test.mjs`
 - `tasks/gap-resource-gate-test-surface-env-hermeticity.md`
-
-## Blocker
-
-**2026-12-11T09:31:20.368Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (1129/1129 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-resource-gate-test-surface-env-hermeticity~wk-prod-anchor~1796981480866-9b1c86.log
-- run_id：wk-prod-anchor
