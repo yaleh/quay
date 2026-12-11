@@ -59,15 +59,24 @@ goal_ac: AC-959
 
 ## ADR-007 dark axis
 
-- L_D import-edges: added=0 removed=0 — 快路复用的是 driver-runtime.ts 已经 import 的 `readControlState` / `writeControlState` / `mainCheckoutRoot`；`git diff develop...HEAD -- plugin/scripts/driver-runtime.ts | grep -cE '^[+-](import |\} from )'` = 0。
+- L_D import-edges: added=0 removed=0 — 快路复用的是 driver-runtime.ts 已经 import 的 `readControlState` / `writeControlState` / `mainCheckoutRoot`；`git diff develop...HEAD -- plugin/scripts/driver-runtime.ts | grep -cE '^[+-](import |\} from )'` = 0。续轮修静态检查时 repo-root.ts 的改动也不增删 import（该文件零 import 变化）。
 - L_G archguard: not-evaluated（本次未对 worktree 跑 archguard_analyze）；模块体量代理 driver-runtime.ts lines=5607 delta=+386 vs develop（该模块本已有一条 god-module finding）。该轴仍暗,理由:没有对本次 diff 跑 archguard_analyze，而仓内 L_G fallback 探针因 sibling 依赖迁走报 ERR_MODULE_NOT_FOUND，所以只记录可复算的模块体量代理，不冒充结构读数。
 
 ## Touches
 
 - plugin/scripts/driver-runtime.ts
+- plugin/scripts/repo-root.ts（strict provider-root 形状模式：布局知识正本收敛于此，driver 层只调共享访问器）
 - plugin/test/driver-runtime-s12.test.mjs
 - docs/analysis/selector-fastpath-replay.json (new)
 - tasks/gap-selector-fastpath-deterministic-replay.md
+
+## Evidence
+
+**2026-12-11 续轮修静态检查（上一轮 exited-not-landed 的真因）**
+
+- 真因：`kernel-sibling-resolution-check` exit=1，唯一命中 `[driver-root-anchor] plugin/scripts/driver-runtime.ts:3060 fs.existsSync(path.join(dir, "plugin"))` —— 快路在 driver-scope 文件里重拼了 workspace 形状，正是该规则禁的「布局知识散成两处」。
+- 修法：形状判据与向上走查收敛到 `repo-root.ts`（新增 `{strict:true}` 模式：只认 provider-root 两形 `.quay/config.yml` / bundle，miss=`""`，⛔ 不落裸 `.git`、不 spawn git、不回退 `process.cwd()`）；`driver-runtime.ts` 的 `isWorkspaceRootShape`/`walkToWorkspaceRoot` 变成对共享访问器的两行封装。⛔ 未改检查器、未加白名单/豁免。
+- 实测：checker `PASS — 554 kernel file(s) scanned, 0 naive kernel resource resolution(s)`；`driver-runtime-s12.test.mjs` 9/9；`kernel-sibling-resolution-check.test.mjs` 27/27 + mutation case exit 0；`repo-root{,-unification,-derivation-check}.test.mjs` 20/20。
 
 ## Blocker
 
