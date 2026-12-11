@@ -1,7 +1,7 @@
 ---
 id: gap-meta-earlystageverdict
 title: early-gate AC5 把「成本行缺失」计成 Infinityms 预算超支，使合法落地被判 task-introduced-red
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
