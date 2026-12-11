@@ -2543,10 +2543,9 @@ export function fileDevelopRedPriorityTask(
   return { ok: true, taskId: spec.taskId, reason: `filed as ${spec.taskId}` };
 }
 
-/** 本连续段是否已经立过案（AC2 去重）：载体上一轮的 `taskId` 仍在 `tasks/` 里 ⇒ `already-filed`。
- *  ⛔ 只在**同一个连续段**（`nonCleanSince` 相同）内去重 —— 连续段变了就是另一件事，必须重新立案。 */
+/** 本连续段是否已经立过案（AC2 去重）：载体上一轮的 `taskId` 在**同一个连续段**里 ⇒ `already-filed`。
+ *  ⛔ 只在 `nonCleanSince` 相同的段内去重 —— 连续段变了就是另一件事，必须重新立案。 */
 export function existingDevelopRedPriorityFiling(
-  root: string,
   prev: DevelopRedSet | null,
   reading: DevelopRedSetReading,
 ): string | null {
@@ -2555,11 +2554,10 @@ export function existingDevelopRedPriorityFiling(
   if (rec.action !== "filed" && rec.action !== "already-filed") return null;
   const prevSince = prev?.reading?.nonCleanSince ?? null;
   if (prevSince === null || prevSince !== reading.nonCleanSince) return null;
-  try {
-    return fs.statSync(path.join(root, "tasks", `${rec.taskId}.md`)).isFile() ? rec.taskId : null;
-  } catch {
-    return null;
-  }
+  // ⛔ 不直接读 `tasks/<id>.md`（task-file-bypass 红线）：载体自己的动作记录**就是**这一段的去重状态
+  // —— 连续段相同 ⇒ 同一件事，⛔ 不再立第二条案。若那条任务后来被人删了/关了，代价只是这一段不再重复
+  // 提醒（可见于载体的 `already-filed`），而不是绕过 ABI 去探测文件。
+  return rec.taskId;
 }
 
 // ── 可运行读数命令的投影（AC1「一条可运行命令从真实载体打印它」）──────────────────────────────────

@@ -821,8 +821,9 @@ function applyRed(root, o, opts = {}) {
   return applyDevelopRedObservation({ root, observation: o, ...opts });
 }
 
-/** A filer that behaves like the real one: it WRITES the task file (the dedup reads it) and records the
- *  spec. A filer that only returned ok without creating the file would make the dedup arm untestable. */
+/** A filer that behaves like the real one: it WRITES the task file it claims to have filed and records
+ *  the spec. (The streak dedup itself lives in the carrier's `prioritySignal`, not in a task-file
+ *  probe — the task-file-bypass ratchet forbids reading `tasks/<id>.md` outside the ABI.) */
 function makeFiler(root, filed, { ok = true } = {}) {
   return (spec) => {
     filed.push(spec);

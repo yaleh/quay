@@ -1978,7 +1978,7 @@ export function applyDevelopRedObservation(opts: {
       };
       if (next.reading !== null && next.prioritySignal.crossed) {
         const actedAt = (opts.now ?? (() => new Date()))().toISOString();
-        const already = existingDevelopRedPriorityFiling(opts.root, prevSet, next.reading);
+        const already = existingDevelopRedPriorityFiling(prevSet, next.reading);
         if (already !== null) {
           next.prioritySignal = {
             ...next.prioritySignal,
