@@ -135,6 +135,14 @@ function runGate(envOverrides = {}, args = []) {
   if (!("RESOURCE_GATE_TEST_LOAD_OVERRIDE" in envOverrides)) {
     env.RESOURCE_GATE_TEST_LOAD_OVERRIDE = "1";
   }
+  // Determinism for the CPU_LIMIT override: PRODUCTION may run the anchor with an ambient
+  // RESOURCE_GATE_CPU_LIMIT (the 2026-12-11 temporary mitigation restarted the anchor with 85).
+  // A verdict test that asserts the DEFAULT band (60) must never let that ambient mitigation decide
+  // its outcome — the suite runs under the driver's environment. Tests that want the override set it
+  // explicitly (which keeps `in` true and skips this delete).
+  if (!("RESOURCE_GATE_CPU_LIMIT" in envOverrides)) {
+    delete env.RESOURCE_GATE_CPU_LIMIT;
+  }
   // Determinism for the OWN-CGROUP seam (gap-resource-gate-host-psi-starves-idle-workspace): the
   // own-cgroup-idle GO branch reads the caller's real cgroup, whose PSI is 0.00 on an idle dev box —
   // that would turn the pre-existing "host PSI high ⇒ WAIT" assertions into GO and make them
