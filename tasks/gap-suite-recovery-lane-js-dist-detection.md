@@ -2,7 +2,7 @@
 id: gap-suite-recovery-lane-js-dist-detection
 title: fan-in 恢复阶梯在安装形态下不可用：runner 判据只认 full-suite-runner.ts，而出厂 argv 是
   scripts/dist/full-suite-runner.js
-status: todo
+status: ready
 labels:
   - gap
 parent: null
