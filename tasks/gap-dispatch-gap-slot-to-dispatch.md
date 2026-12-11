@@ -39,7 +39,7 @@ goal_ac: AC-958
 
 ## Result
 
-窗口 = 2026-12-08T00:30:00Z → 2026-12-11T00:30:00Z（UTC，72h，半开）。完整读数、逐事件 refs、输入指纹与 not-evaluated 面见 `docs/analysis/dispatch-gap-72h.json`（canonical sha256 = `a1e52e1105d6…`，全文在 artifact 的 `canonicalSha256` 字段）。
+窗口 = 2026-12-08T00:30:00Z → 2026-12-11T00:30:00Z（UTC，72h，半开）。完整读数、逐事件 refs、输入指纹与 not-evaluated 面见 `docs/analysis/dispatch-gap-72h.json`（canonical sha256 = `a481d78b0b97…`，全文在 artifact 的 `canonicalSha256` 字段）。
 
 口径（写在读之前，artifact 的 `definitions` 逐条复述）：一次 dispatch 与其**消耗**的 slot-release 配对（FIFO，每个 release 只配对一次）；gap = `dispatched_at − releaseAt`；再拆成 **supply**（候选还没 ready）与 **spine**（slot 与候选都就绪后的派发写入延迟）。窗口内落在 driver 停机（相邻 round 间隔 > 10min）或窗口起点哨兵上的样本单独计数并从百分位剔除。Touches 判定一律用生产 `checkTouchesPair`；依赖判定用生产 `judgeDeps` 在该 round 自己的时刻求值；百分位用 `dist-stats.quantile`。
 
@@ -48,7 +48,7 @@ goal_ac: AC-958
 - meta-cc：n=1（**insufficient-sample**，n<20），gap=25.4m；idle 358.85h 中 358.80h 是 no-ready-candidate（窗口内该项目的 dispatch 供给近乎为零）。
 - **结论**：50s 轮询**不是**瓶颈——poll-wait 仅占三个项目 gap 时间的 0.6% / 0.7% / 0.8%；spine（两个前提都成立后的延迟）P50 分别为 8.0m / 4.6m / 12.2s，其中大部分恰好是一个轮询周期。占主导的是 supply：task-not-ready（quay 60.0%、claudecodeui 48.6%）与 depends-on（22.8% / 19.9%），idle slot-hours 亦然。
 - **DoD 的端到端链**：quay `gap-exec-profile-72h-critical-path` —— slot 释放 2026-12-10T09:11:03.964Z（`worker-outcome.jsonl:3911`），候选 ready 23:44:29.519Z，dispatch 写入 23:45:21.756Z（`:3916`）⇒ gap 52457.792s = supply 52405.555s（`task-not-ready`）+ spine 52.237s（`poll-wait`）；唯一归因 `task-not-ready`，每条 ref 可回到 raw 行。
-- **阈值 / 是否进入 EVENT-DISPATCH**：按 Proposal 自己的门槛（tasks/h 点估计 ≥ +10% 且 bootstrap 95% CI 下界 >0），poll-zero 反事实只把 dispatch rate 提高 0.5%（CI 下界 0.1%），且避免的 idle slot-hours 仅 2.26h/72h ⇒ **MAINTAIN**，不据此改生产默认（`counterfactual.productionDefaultChanged=false`，本仪器不写任何配置）。
+- **阈值 / 是否进入 EVENT-DISPATCH**：按 Proposal 自己的门槛（tasks/h 点估计 ≥ +10% 且 bootstrap 95% CI 下界 >0），poll-zero 反事实只把 dispatch rate 提高 0.5%（CI 下界 0.1%），避免的 idle slot-hours 仅 ~2.3h/72h，理论 tasks/h 上限仅从 0.61→0.63（quay）⇒ **MAINTAIN**，不据此改生产默认（`counterfactual.productionDefaultChanged=false`，本仪器不写任何配置）。
 
 ## AC
 
