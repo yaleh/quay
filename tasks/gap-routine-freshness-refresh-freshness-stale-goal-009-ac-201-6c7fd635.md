@@ -132,12 +132,3 @@ bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e --host
 5. **复发观测窗（Effect Prediction 的另一半，⛔ 不谎报为已测量）**：`.quay/routine-findings.jsonl` 中同 concept_key 记录数 **12**，最新两条仍是立案那次（`finding` + `filing-round`，ts `2026-12-11T07:20:59.691Z`）；`freshness-refresh` 的最后一条记录是 `2026-12-11T09:39:13.498Z` 的 `scan-round`（`findings:0 filed:[]`，**早于** `11:23:52Z/12:00:41Z` 的处置刷新）⇒ 「修复后同 concept_key 复发数 = 0」目前是 **尚未产生观测窗口**，不是一条已测读数；下一次该例程扫描才会把它变成可测，本任务⛔ 不为此编一个假读数。
 
 **L_D 重跑**（分支 tip，本变更只加一条 JSON 字符串，未新增/移动/删除任何 import 边）：`import-graph-check.ts --json` ⇒ `files=674 edges=1989 valueEdges=1820 typeEdges=169 valueSccs=0 typeSccs=0 reverseEdges=0`、`verdict.ok=true`。
-
-
-## Blocker
-
-**2026-12-11T12:43:13.353Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：5602cbf2-e39c-418a-be3a-f90c323fc73e
