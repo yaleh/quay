@@ -119,6 +119,21 @@ bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e --host
 - L_D import-graph-check: files=674 edges=1989 valueSccs=0 typeSccs=0 reverseEdges=0（本任务分支 tip `5bfb7339a` 上实跑 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json`，`verdict.ok=true`；本变更只加一条 JSON 字符串，未新增/移动/删除任何 import 边）
 - L_G 该轴仍暗,理由:本次只改 producer 映射的一条前置文本与任务体，未改 packages/ 依赖结构，未运行 archguard 仪器
 
+### ⑥ 续做轮复核（2026-12-11T13:05Z）—— ⛔ 不采信上一轮读数，五条逐条重取
+
+上一轮以 `exited-not-landed` 收尾（原因写的是「AC 未全勾 checked 0/4」）——那是 fan-in 侧**读到了任务分支上尚未带上 tick 的任务体**，不是判据没过（主检出 `author` 上四条全勾，见 `## AC`/`## DoD`）。本续做轮不改判断，只把五条直接量当场重取一遍：
+
+1. **交付面距离（同一实现，cwd = 本任务 worktree）**
+   `node --experimental-strip-types plugin/scripts/freshness-producer-coverage-check.ts --delivery-face-distance --from cc973f6396a4fee0512df5a6e131ac3395785c87 --json`
+   ⇒ `{"state":"computed","distance":12,"contentCommits":10,"contentMerges":2,"bookkeepingMerges":14,"tip":"2aca39ba38e1…"}` ⇒ `margin = 200 − 12 = 188`。
+2. **负控制（硬规则 4：判据能取假）** 同一谓词对**处置前最后一次**证据 sha `665c74b19e1ea64dc3eedcae14c1a704b494c8fe` 干跑 ⇒ `distance=127 / contentCommits=119 / contentMerges=8` ≫ 12 ⇒ ⛔ 不是恒绿；且这次读数是在**更晚的 develop tip**（`2aca39ba`）上取的，与 ① 里 `11:12:03Z` 的 115 不可直接相减（tip 不同），⛔ 不据此声称「距离在涨」。
+3. **判据本体逐字再跑**：`goals/AC-214-交付证据必须新鲜-*.md` 的 `criterion`（`YAML.parseAllDocuments()[0].get("criterion")` 取出后 `bash`，cwd = 主检出）⇒ 七行与上一轮逐字同形（`AC-201/203/205/207/232: 12/200 (margin 188)`、`AC-238/239: 127/200 (margin 73)`），`EXIT=0`。
+4. **登记面完整性**：`freshness-producer-coverage-check.ts --json` ⇒ `evaluated:true ok:true`，7 observed / 7 registered / margin 快照 7 主体（`findings: []`）。
+5. **复发观测窗（Effect Prediction 的另一半，⛔ 不谎报为已测量）**：`.quay/routine-findings.jsonl` 中同 concept_key 记录数 **12**，最新两条仍是立案那次（`finding` + `filing-round`，ts `2026-12-11T07:20:59.691Z`）；`freshness-refresh` 的最后一条记录是 `2026-12-11T09:39:13.498Z` 的 `scan-round`（`findings:0 filed:[]`，**早于** `11:23:52Z/12:00:41Z` 的处置刷新）⇒ 「修复后同 concept_key 复发数 = 0」目前是 **尚未产生观测窗口**，不是一条已测读数；下一次该例程扫描才会把它变成可测，本任务⛔ 不为此编一个假读数。
+
+**L_D 重跑**（分支 tip，本变更只加一条 JSON 字符串，未新增/移动/删除任何 import 边）：`import-graph-check.ts --json` ⇒ `files=674 edges=1989 valueEdges=1820 typeEdges=169 valueSccs=0 typeSccs=0 reverseEdges=0`、`verdict.ok=true`。
+
+
 ## Blocker
 
 **2026-12-11T12:43:13.353Z — worker 未落地（exited-not-landed）**
