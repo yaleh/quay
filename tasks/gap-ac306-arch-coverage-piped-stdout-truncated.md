@@ -2,7 +2,7 @@
 id: gap-ac306-arch-coverage-piped-stdout-truncated
 title: AC-306 回归（同机制第 4 实例）：arch-coverage-report --json 经管道被 process.exit() 截断在
   8192 B，判据第三支取假
-status: todo
+status: ready
 labels:
   - gap
   - defect

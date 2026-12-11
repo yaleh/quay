@@ -197,6 +197,11 @@ test("AC1 — 资源闸 WAIT 同样留标记（第二条「未跑就返回」分
         RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // WAIT（cpu 饥饿）
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
         RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1",
+        // gap-resource-gate-host-psi-starves-idle-workspace：闸会把 HOST 段的 cpu WAIT 转成 GO
+        // （本 cgroup 空闲时）。本用例断言的是 HOST 段 WAIT 分支，故关掉 own-cgroup-idle 决策
+        // （文档化 kill-switch），否则空闲测试 cgroup 上永远 GO。
+        // gap-develop-baseline-fix-20261211t0851z.
+        RESOURCE_GATE_OWN_IDLE: "0",
       },
     });
     const { code } = await waitExit(child);
