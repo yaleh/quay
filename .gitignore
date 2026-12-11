@@ -775,3 +775,7 @@ meta/*.lock
 # tree and make fan-in's clean-tree ff refuse EVERY task. (No docs/carrier-registry.json entry:
 # registry names are *.jsonl / *-control.json / *-state.json, and these are plain per-run .json.)
 **/.quay/suite-shard-certs/
+# Raw A/B harness + per-round readings for the shard-mode experiment (gap-suite-parallel-shard-binding).
+# The TRACKED evidence is docs/analysis/suite-parallel-ab.json (aggregated readings); this directory is
+# the local raw log the aggregation is regenerated from, so it must never dirty the tree.
+**/.quay/shard-ab/
