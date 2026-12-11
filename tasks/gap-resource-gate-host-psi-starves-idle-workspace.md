@@ -34,8 +34,8 @@ extra:
 - [x] AC4（不回归 / 不固化临时值）：`RESOURCE_GATE_CPU_LIMIT` 仍是覆盖项而非新默认；`CPU_LIMIT` 与 `cap-from-gate.ts` 的 WAIT_THRESHOLD 漂移不变量仍绿；mem/load/`instrument_failure` 字段语义不变；现有 8 个 `resource-gate-s0*.test.mjs` 全绿。若改 `resource-gate.sh` 触发 sh-census 基线，按既有规则**提交**基线变更（⛔ 静默下调）。
 
 ## DoD
-- [ ] 真实落地：`resource-gate.sh` 从 `/proc/self/cgroup` 派生并读取**本 workspace 自己的 cgroup PSI**，与宿主 PSI 并列输出；AC1 场景在**不设置** `RESOURCE_GATE_CPU_LIMIT` 的情况下实际 GO 并派发（实现已落地并在真实载体上 GO，见 Evidence；「实际派发」待落地后的生产轮次 — 待外部）
-- [ ] 回退完成并留痕：宿主 PSI 持续 < 60 后，anchor 以不带 `RESOURCE_GATE_CPU_LIMIT` 的方式重启；任务体记录重启时刻与回退后的 gate 读数（证明临时值没有变成默认）（待外部：操作者动作 + 前置未满足，见 Evidence 的 **PARKED** 行）
+- [ ] 真实落地：`resource-gate.sh` 从 `/proc/self/cgroup` 派生并读取**本 workspace 自己的 cgroup PSI**，与宿主 PSI 并列输出；AC1 场景在**不设置** `RESOURCE_GATE_CPU_LIMIT` 的情况下实际 GO 并派发（实现已在分支落地并在真实载体上 GO，见 Evidence；「落地后生产轮次的实际派发」只计落地之后的时间窗）（待外部）
+- [ ] 回退完成并留痕：宿主 PSI 持续 < 60 后，anchor 以不带 `RESOURCE_GATE_CPU_LIMIT` 的方式重启；任务体记录重启时刻与回退后的 gate 读数（证明临时值没有变成默认）——操作者动作 + 前置未满足，见 Evidence 的 **PARKED** 行（待外部）
 - [x] 硬规则 4c：在 Evidence 里写出「`/sys/fs/cgroup/.../cpu.pressure` → 读取层 → verdict 字段」的完整链路，逐层说明该量不会被改写/抹掉。
 
 ## Touches
@@ -58,7 +58,7 @@ extra:
 **实现（分支 `task/gap-resource-gate-host-psi-starves-idle-workspace`，commit 9dbc45309）**
 - `plugin/scripts/resource-gate.sh`：从 `/proc/self/cgroup` 派生 `0::<path>` 并以 `/sys/fs/cgroup` 为挂载根；`read_own_cpu_psi` 读 `<own>/cpu.pressure` 的 `some avg10`；`read_own_throttle` 读 `<own>/cpu.max`（`max` ⇒ `not-limited`，结构上不可能被 throttle）与 `<own>/cpu.stat` 的 `nr_throttled` 在 100ms 窗口内的**增量**（cumulative>0 会永久否决，故取增量）。新增 verdict 分支 `own-cgroup-idle`；文本新增 `own_cpu_psi(some avg10)=…` 与 `own_cgroup=… own_throttled=… own_idle_enabled=…` 两行；JSON 新增 `own_cgroup/own_cpu_stall_avg10/own_psi_limit/own_throttled/own_idle/own_idle_enabled`。
 - `plugin/scripts/cap-from-gate.ts`：`GateReport` 解析 `own_cpu_psi(...)`（⛔ 与 host `cpu_stall(...)` 不同字段）与 own-idle 标记；`computeEffectiveCap` 结果多两个字段，CLI 并列打印。**band 仍按 host 定义**（observation 轴与 gate 的 `cpu_wait` 同义；own-idle 的 GO 是 gate 的 verdict，由 `resourceGateCheck` 读 JSON 的 `verdict`）。
-- `plugin/test/helpers/resource-gate-harness.mjs`：`runGate` 默认把 own-cgroup 钉到一个 **busy** fixture（own PSI 50）⇒ 既有测试的 host-only 语义与宿主无关；`ownCgroupFixture()` 造 per-test fixture；`RESOURCE_GATE_TEST_CGROUP_DIR: null` = 不设 seam（读真实 `/proc/self/cgroup`）。
+- `plugin/test/helpers/resource-gate-harness.mjs`：`runGate` 默认把 own-cgroup 钉到一个 **busy** fixture（own PSI 50）⇒ 既有测试的 host-only 语义与宿主无关；`ownCgroupFixture()` 造 per-test fixture；`RESOURCE_GATE_TEST_CGROUP_DIR: null` = 不设 seam（读真实 `/proc/self/cgroup`）。另 pin `RESOURCE_GATE_CPU_LIMIT`（上轮 commit e15b9f2a1）——否则生产临时覆盖 85 会改写受控 shard 的阈值。
 - `plugin/sh-census-baseline.json`：6878 → 6927（+49 code lines，唯一 `.sh` = `resource-gate.sh` 348→397；`_reanchorLog` 内逐条归因，已随同一个提交落盘）。`sh-census-check.ts --json` exit 0。
 
 **AC1（受控正臂）** — `node --test plugin/test/resource-gate-s02.test.mjs`：`AC1 (own-idle positive arm) …` PASS。
@@ -78,8 +78,8 @@ extra:
 - mutation 方向 2（3b）：AC1 输入 + own cgroup 不可读 ⇒ `own_cpu_psi(some avg10)=unreadable` ⇒ WAIT（不可读不得伪装成空闲）
 
 **AC4（不回归 / 不固化临时值）**
-- `node --test plugin/test/resource-gate-s0{1..8}.test.mjs` 8 个 shard **71 tests 全绿**（s01 9 / s02 16 / s03 8 / s04 8 / s05 9 / s06 8 / s07 8 / s08 8）。
-- `node --test plugin/test/cap-from-gate-*.test.mjs` **26 tests 全绿**。
+- `node --test plugin/test/resource-gate-s0{1..8}.test.mjs` 8 个 shard **71 tests 全绿**（s01 9 / s02 16 / s03 8 / s04 8 / s05 9 / s06 8 / s07 8 / s08 8）。续做轮（merge develop b5249f1b 后）复跑 ⇒ **74 tests 全绿**（见下方「续做轮」）。
+- `node --test plugin/test/cap-from-gate-*.test.mjs` **26 tests 全绿**（须 `env -u RESOURCE_GATE_CPU_LIMIT`，见「续做轮」）。
 - 默认值：源码仍为 `CPU_LIMIT="${RESOURCE_GATE_CPU_LIMIT:-60}"`；漂移不变量测试 `AC2 — … CPU_LIMIT default is UNIFIED with cap-from-gate's WAIT_THRESHOLD` PASS。`RESOURCE_GATE_CPU_LIMIT` 只是覆盖项（生产里 85 是临时缓解，不是默认）。
 - `mem_wait` / `load_wait` / `instrument_failure` 语义未动：own-idle 分支**要求** `mem_wait=0 ∧ load_wait=0`；优先级 override 排在它之前、行为不变；`cpu_wait` 保持 host band 原义（JSON 里 `cpu_wait=1` 同时 `verdict=GO`，由 `own_idle` 区分）。
 - sh-census：基线变更**已提交**（+49，逐条归因），⛔ 无静默下调；checker exit 0。
@@ -95,8 +95,15 @@ extra:
 6. 消费面：driver `resourceGateCheck` 读 `--json` 的 `verdict` 字段（`GO`）与 `reason`；`cap-from-gate.readGateReport` 读 `own_cpu_psi(...)`（锚定独立字段名，不会误配 host 的 `cpu_stall(...)` 行——该误配已在测试中发现并修正：`own-idle` 不能用作裸词匹配，因为字段标签 `[own-idle band < 1]` 也含该词）。
 ⚠️ 已知边界（定义域，不是被抹掉）：gate 是 suite **起跑前的一次性快照**（文件头 SCOPE 段）；suite 随后在 `systemd-run --scope` 里跑，该新 scope 的 PSI 不在本读数内。进程若在两次调用间被换 cgroup，读到的是「调用者当时所在 cgroup」——这正是「本 workspace 自己」的定义。
 
+**续做轮验证（2026-12-11T08:13Z，worktree 已 merge develop b5249f1b）**
+- `node --test plugin/test/resource-gate-s0{1..8}.test.mjs` ⇒ **74 tests / 0 fail**。环境里**带着**生产临时覆盖 `RESOURCE_GATE_CPU_LIMIT=85` ⇒ 上轮 commit e15b9f2a1 的 harness pin 生效：ambient override 不再改写受控 shard 的阈值（不 pin 时同一批 shard 会有 8 条红，见 `.quay/develop-red-set.json` 的 resource-gate-s01/s02/s07/s08 条目）。
+- `node --test plugin/test/cap-from-gate-*.test.mjs` ⇒ 26 / 0 fail **（`env -u RESOURCE_GATE_CPU_LIMIT`）**。带 ambient 85 时 `cap-from-gate-config-budget.test.mjs::AC4 …the suite gate and the dispatch cap AGREE…` 一例红（它直接 spawn gate 且 `{...process.env}` 继承覆盖 ⇒ gate 打印 `[limit 85]`，断言 `[limit 60]`）。该红在 develop 上**已存在**（`.quay/develop-red-set.json` 同 signature，firstSeen 2026-12-11T07:28:03Z），本分支未新增；它属 harness-pin 的兄弟实例（硬规则 5b），但该文件不在本 Task 的 `## Touches` 内，本轮只记录、不代修。
+- `plugin/scripts/sh-census-check.ts --json` ⇒ exit 0（embeddedInterpreterLines=6927 = 本分支提交的基线，duplicateCopies=0）。
+- **真实载体（worktree 分支代码，⛔ 未设 `RESOURCE_GATE_CPU_LIMIT`）**：`cpu_stall(some avg10)=74.12 [limit 60] WAIT` / `own_cpu_psi(some avg10)=0.00 [own-idle band < 1] own-idle` / `own_cgroup=/sys/fs/cgroup/user.slice/user-1004.slice/user@1004.service/app.slice/quay-anchor-quay-1796974163359.scope` / `own_throttled=not-limited` / `runq(R+D)=37 < nproc=128` ⇒ `=> GO: own-cgroup-idle` **EXIT=0**。⇒ AC1 在真实生产载体（非 seam）上复现；这是 DoD1 第一条「实现面」的证据，唯一剩下的部分是落地**之后**的生产轮次派发。
+- 分支顺带转绿的 develop 红（同一 ambient override 下实测本分支全绿）：`resource-gate-s01 invariant psi_still_waits`、`s02 AC3×3 + AC4`、`s07 AC2 negative ×3`、`s08 AC99` —— 它们的成因正是 ambient `RESOURCE_GATE_CPU_LIMIT=85` 抬高了 develop 旧版 gate 的阈值。
+
 **DoD 2（回退，待外部 — 操作者动作）**
-- **PARKED**（不重派：worker 不得重启 anchor，且前置未满足）。当前生产仍带 `RESOURCE_GATE_CPU_LIMIT=85`（env 实测），宿主 `some avg10` ≈ 79–80 ⇒ 尚未满足 DoD 的「持续 < 60」前置；且回退必须发生在本修复**落地后**（否则主检出旧代码在 limit 60 下重新拒派）。
+- **PARKED**（不重派：worker 不得重启 anchor，且前置未满足）。当前生产仍带 `RESOURCE_GATE_CPU_LIMIT=85`（env 实测），宿主 `some avg10` ≈ 74–80 ⇒ 尚未满足 DoD 的「持续 < 60」前置；且回退必须发生在本修复**落地后**（否则主检出旧代码在 limit 60 下重新拒派）。
 - unpark 检查（一条命令，可判真假）：`env -u RESOURCE_GATE_CPU_LIMIT bash plugin/scripts/resource-gate.sh --for full-suite; echo EXIT=$?` ⇒ 回退后应为 `cpu_stall(some avg10)=<host> [limit 60] WAIT` + `own_cpu_psi(some avg10)=<own> own-idle` + `=> GO: own-cgroup-idle` + `EXIT=0`（若 own 读数 ≥ 1 或排空后仍未出现 own-idle，则前置/修复均未成立）。
 - 重启配方（按 Finding 记录的既有内部配方，操作者执行）：`driver-anchor.ts __anchor --root /data/home/yale/work/quay --takeover <旧 pid>` + SIGTERM 旧 anchor，环境**不带** `RESOURCE_GATE_CPU_LIMIT`；随后记录重启时刻与上述 gate 读数。
 
