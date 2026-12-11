@@ -29,6 +29,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { runBoundedBuild, runBoundedOperation } from "../../quay/scripts/build-memory-scope.mjs";
+import { isInvokedAsScript } from "../../quay/scripts/build-entry-guard.mjs";
 
 // ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
 // MEASURED 2026-12-04: a long-lived esbuild service with GOMEMLIMIT=4GiB reached 29,169,076 kB RSS
@@ -97,7 +98,9 @@ export async function buildDist(opts = {}) {
 // Run as a script (build-dist.sh / CI): build the default target, exit non-zero
 // on any failure. Skipped when imported (e.g. by the test), so coverage of the
 // build logic is measured in-process.
-const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// ⛔ Not `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` — FALSE under any symlinked path
+// component, and the entry then exits 0 having built nothing (build-entry-guard.mjs).
+const invokedAsScript = isInvokedAsScript(process.argv[1], import.meta.url);
 if (invokedAsScript) {
   const rootDir = path.resolve(pkgDir, "../..");
   const boundedStatus = runBoundedBuild({

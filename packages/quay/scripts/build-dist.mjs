@@ -30,6 +30,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { runBoundedBuild, runBoundedOperation } from "./build-memory-scope.mjs";
+import { isInvokedAsScript } from "./build-entry-guard.mjs";
 
 // ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
 // MEASURED 2026-12-04: a long-lived esbuild service with GOMEMLIMIT=4GiB reached 29,169,076 kB RSS
@@ -266,7 +267,11 @@ export async function buildDashboardKernel(opts = {}) {
 // build-dist.sh before `npm pack`, and the exported `./dashboard-kernel` subpath resolves only when
 // dist/dashboard-kernel.js exists — a build entry that produced one but not the other would ship a
 // tarball whose own `exports` map points at a missing file.
-const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+//
+// ⛔ The guard is NOT `path.resolve(argv[1]) === fileURLToPath(import.meta.url)`: that is FALSE under
+// any symlinked path component (the loader realpaths `import.meta.url`, argv[1] keeps the caller's
+// spelling) and the entry then exits 0 having built nothing — see build-entry-guard.mjs.
+const invokedAsScript = isInvokedAsScript(process.argv[1], import.meta.url);
 if (invokedAsScript) {
   const rootDir = path.resolve(pkgDir, "../..");
   const boundedStatus = runBoundedBuild({

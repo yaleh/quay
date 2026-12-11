@@ -38,6 +38,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildConcurrency, runBoundedBuild, runBoundedOperation } from "./build-memory-scope.mjs";
+import { isInvokedAsScript } from "./build-entry-guard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
@@ -1561,8 +1562,9 @@ export async function buildPluginDist(pluginRoot = DEFAULT_PLUGIN_ROOT) {
   return built.length;
 }
 
-// Run as a script.
-const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// Run as a script. ⛔ Not `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` — that is FALSE
+// under any symlinked path component and the entry then exits 0 having done nothing (build-entry-guard.mjs).
+const invokedAsScript = isInvokedAsScript(process.argv[1], import.meta.url);
 if (invokedAsScript) {
   const args = process.argv.slice(2);
   const rewrite = args.includes("--rewrite");
