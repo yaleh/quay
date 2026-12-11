@@ -233,13 +233,10 @@ test("resource-gate.sh reports BOTH avg10 and avg300 lines (single source for th
   assert.match(r.stdout, /cpu_stall\(some avg300\)=54\.50/, "report mode must print the avg300 line (kept for the record)");
 });
 
-// ── gap-resource-gate-two-thresholds-test-sh-vs-cap-from-gate: AC4 cross-gate alignment ────────────
-test("AC4 — the suite gate and the dispatch cap AGREE in the old 40-60 dead-zone (avg10=49.56 ⇒ both GO)", () => {
-  // The manager's observed load-peak imbalance (2026-08-08 21:1xZ): at avg10=49.56 the full-suite
-  // gate WAITed (limit 40 — suite refused) while the dispatch cap stayed GO (< 60 — dispatch
-  // continued). After the threshold unification the suite gate's limit IS the cap's GO/WAIT
-  // boundary, so this exact sample must be GO on BOTH layers — no "suite refuses + dispatch
-  // continues" imbalance.
+// ── gap-resource-gate-two-thresholds-test-sh-vs-cap-from-gate: band reporting remains aligned ─────
+test("AC4 — avg10=49.56 remains below the dispatch band and does not block suite capacity", () => {
+  // The CPU threshold remains the shared observation-band boundary. Suite admission is now governed
+  // by memory/load capacity, so this low-PSI sample is GO on both the dispatch band and suite gate.
   // LOAD_OVERRIDE=1: the overload-window load seam (gap-resource-gate-psi-does-not-capture-load-
   // flake-driver) must be LOW so the real /proc/loadavg (8.86 right now on this box, above the
   // nproc×2=8 threshold) cannot nondeterministically flip this cross-gate GO alignment to WAIT.
@@ -249,5 +246,5 @@ test("AC4 — the suite gate and the dispatch cap AGREE in the old 40-60 dead-zo
   // Suite side: the full-suite gate must report GO too (exit 0) at the same sample.
   const suite = spawnSync("bash", [GATE, "--for", "full-suite"], { cwd: REPO_ROOT, encoding: "utf8", env });
   assert.equal(suite.status, 0, `avg10=49.56 must be GO (exit 0), got ${suite.status}\n${suite.stdout}\n${suite.stderr}`);
-  assert.match(suite.stdout, /\[limit 60\]   ok/, "the full-suite gate reports GO under the unified limit");
+  assert.match(suite.stdout, /\[observation band < 60\]   ok/, "the full-suite gate reports the low PSI observation band");
 });

@@ -143,7 +143,7 @@ function runGate(envOverrides = {}, args = []) {
   // flake-driver): the real /proc/loadavg on a busy host (this box: 6.9-7.1 right now, close to the
   // nproc×2=8 threshold) would nondeterministically flip the new load_wait verdict and break the
   // verdict-asserting tests. Default the load seam LOW unless a test explicitly drives it — the
-  // load-specific tests (AC4 negative control, psi_still_waits) set RESOURCE_GATE_TEST_LOAD_OVERRIDE
+  // load-specific tests (AC4 negative control, capacity-admission controls) set RESOURCE_GATE_TEST_LOAD_OVERRIDE
   // themselves. Same convention the CPU/MEM seams already use (explicit in every verdict test).
   if (!("RESOURCE_GATE_TEST_LOAD_OVERRIDE" in envOverrides)) {
     env.RESOURCE_GATE_TEST_LOAD_OVERRIDE = "1";
@@ -161,12 +161,10 @@ function runGate(envOverrides = {}, args = []) {
   for (const knob of PRODUCTION_GATE_KNOBS) {
     if (!(knob in envOverrides)) delete env[knob];
   }
-  // Determinism for the OWN-CGROUP seam (gap-resource-gate-host-psi-starves-idle-workspace): the
-  // own-cgroup-idle GO branch reads the caller's real cgroup, whose PSI is 0.00 on an idle dev box —
-  // that would turn the pre-existing "host PSI high ⇒ WAIT" assertions into GO and make them
-  // host-dependent. Default to a BUSY own-cgroup fixture (own PSI 50 >= the own-idle band) so the
-  // HOST-only semantics these tests pin stay true on any host; the own-idle tests pass their own
-  // fixture dir explicitly. `null` means "no seam" (read the real /proc/self/cgroup).
+  // Determinism for the caller-cgroup telemetry (gap-resource-gate-host-psi-starves-idle-workspace):
+  // legacy own_idle observations remain available, but do not decide suite admission because this
+  // pre-suite caller cgroup is not the future suite scope. Default to a BUSY fixture so those
+  // observation fields stay independent of the host; tests that inspect their true cgroup pass null.
   if (!("RESOURCE_GATE_TEST_CGROUP_DIR" in envOverrides)) {
     env.RESOURCE_GATE_TEST_CGROUP_DIR = OWN_CGROUP_BUSY_DIR;
   } else if (envOverrides.RESOURCE_GATE_TEST_CGROUP_DIR === null) {

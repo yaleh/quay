@@ -13,7 +13,7 @@
 // SPLIT from full-suite-runner.test.mjs by gap-suite-split-15-over-30s-test-files — shard 2/12 (7 tests). Shared fixtures: ./helpers/full-suite-runner-shards-harness.mjs (single source).
 
 import { test } from "node:test";
-import { REPO_ROOT, RUNNER, after, assert, fakeSuite, fakeTestShRecordingArgs, fs, os, path, poll, read, readState, runCli, runOnce, runRunner, spawn, statePath, waitExit } from "./helpers/full-suite-runner-shards-harness.mjs";
+import { REPO_ROOT, RUNNER, after, assert, fakeSuite, fakeTestShRecordingArgs, fs, lastRoundRecord, os, path, poll, read, readState, runCli, runOnce, runRunner, spawn, statePath, waitExit } from "./helpers/full-suite-runner-shards-harness.mjs";
 
 test("AC3 — resource gate WAIT ⇒ the runner does NOT start and leaves the state file untouched", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-ac3-"));
@@ -34,14 +34,11 @@ test("AC3 — resource gate WAIT ⇒ the runner does NOT start and leaves the st
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0", // force the REAL gate path, with seams
-        RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // WAIT (cpu stalled)
+        RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // high PSI is observational
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
-        // Determinism for the OVERLOAD-WINDOW load seam (same convention as resource-gate.test.mjs
-        // runGate): the real /proc/loadavg on a busy host under the full suite's own 4-lane load
-        // would nondeterministically flip the new load_wait verdict and make this WAIT test
-        // attributable to load instead of CPU. Pin the load LOW so the WAIT verdict is exactly the
-        // CPU stall the test title names. gap-r274-flake-ac3-go-load-seam-unpinned.
-        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1",
+        RESOURCE_GATE_TEST_NPROC: "4",
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // WAIT (load >= 2*nproc)
+        // The WAIT must come from the explicit overload-window boundary, not PSI.
       },
     });
     const { code } = await waitExit(child);
@@ -50,6 +47,8 @@ test("AC3 — resource gate WAIT ⇒ the runner does NOT start and leaves the st
     assert.equal(s.state, "green", "state stays green (untouched) on WAIT");
     assert.equal(s.durationMs, 300000, "the prior state object is byte-untouched");
     assert.ok(!fs.existsSync(argsLog), "the suite was NEVER spawned on WAIT");
+    const log = fs.readFileSync(path.join(root, ".quay", "full-suite.log"), "utf8");
+    assert.match(log, /^# RESOURCE-GATE-REPORT /m, "the full WAIT report must persist in the round log");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -64,8 +63,9 @@ test("AC3 — resource gate GO ⇒ the runner starts (state=running then green)"
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0",
-        RESOURCE_GATE_TEST_CPU_AVG10: "10", // GO (cpu calm)
+        RESOURCE_GATE_TEST_CPU_AVG10: "80", // high PSI is observational with capacity headroom
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+        RESOURCE_GATE_TEST_NPROC: "128",
         // Determinism for the OVERLOAD-WINDOW load seam (same convention as resource-gate.test.mjs
         // runGate): the real /proc/loadavg on a busy host under the full suite's own 4-lane load
         // would nondeterministically flip the new load_wait verdict and make this GO test WAIT
@@ -78,6 +78,11 @@ test("AC3 — resource gate GO ⇒ the runner starts (state=running then green)"
     assert.equal(code, 0, "GO ⇒ the runner runs and exits 0 on green");
     assert.equal(readState(root).state, "green");
     assert.ok(fs.existsSync(argsLog), "the suite WAS spawned on GO");
+    const round = lastRoundRecord(root);
+    assert.equal(round.resourceGate.verdict, "GO");
+    assert.equal(round.resourceGate.cpu_wait, 1);
+    assert.equal(round.resourceGate.classification, "host-psi-high-capacity-available");
+    assert.match(round.resourceGate.gate_timestamp, /^\d{4}-\d{2}-\d{2}T/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

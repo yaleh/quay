@@ -1015,23 +1015,33 @@ export function teardownOneShotWorktree(mainRoot: string, wtPath: string): void 
  * linked worktree, NO priority flag: a worktree full-suite caller is itself deferrable and must yield
  * to the machine.
  */
-export function checkResourceGate(root: string): { ok: boolean; output: string } {
+export function checkResourceGate(root: string): { ok: boolean; output: string; report: Record<string, unknown> | null } {
   const gate = path.join(resolveKernelPluginRoot(), "scripts", "resource-gate.sh");
-  const gateArgs = ["--for", "full-suite"];
+  const gateArgs = ["--for", "full-suite", "--json"];
   if (!isGitWorktree(root)) gateArgs.push("--main-repo-priority");
+  const readReport = (output: string): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(output);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
   try {
     const output = execFileSync("bash", [gate, ...gateArgs], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return { ok: true, output };
+    const report = readReport(output);
+    return { ok: report?.verdict === "GO", output, report };
   } catch (e) {
     const err = e as { stdout?: string | Buffer; stderr?: string | Buffer; status?: number };
-    return {
-      ok: false,
-      output: `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`,
-    };
+    const output = `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`;
+    const report = readReport(output);
+    return { ok: false, output, report };
   }
 }
 
@@ -3248,9 +3258,9 @@ export async function run(argv: string[]): Promise<number> {
       : baseCommand;
 
   // gap-runner-spawn-single-flight AC1 — SPAWN-LAYER single-flight: refuse to start when a runner is
-  // already in flight (state=running + live pid). The resource gate below checks only LOAD (PSI/
-  // loadavg) — it does not know "another suite is already running". Two concurrent runners both pass
-  // the load gate, both write state=running (last-write-wins clobber), and both spawn — the round
+  // already in flight (state=running + live pid). The resource gate below checks host capacity and
+  // telemetry but does not know "another suite is already running". Two concurrent runners both pass
+  // the capacity gate, both write state=running (last-write-wins clobber), and both spawn — the round
   // 129/131/132 retrigger storm. This check MUST be before the gate AND before any worktree
   // provisioning: refusing here costs nothing (no fork, no worktree). Lightweight controls
   // (--fail-fast-check/--static-check-check/--wait-check) skip it, matching the gate's skip.
@@ -3278,28 +3288,32 @@ export async function run(argv: string[]): Promise<number> {
     }
   }
 
-  // AC3 — the resource gate MUST be consulted BEFORE the suite starts (state=running is written
-  // AFTER the gate, so a WAIT leaves the previous state — running/green — untouched). --fail-fast-check
+  // AC3 — the host-capacity gate MUST be consulted BEFORE the suite starts (state=running is written
+  // AFTER the gate, so a WAIT leaves the previous state — running/green — untouched). Its caller-cgroup
+  // readings are telemetry only; the bounded suite scope is created after admission, so its future PSI
+  // cannot be sampled here. The applied scope limits and scope unit are recorded with the suite round.
+  // --fail-fast-check
   // / --wait-check are lightweight hermetic controls, not heavy ops — they skip the gate.
   const skipGate =
     process.env.QUAY_TEST_SKIP_RESOURCE_GATE === "1" ||
     argv.includes("--fail-fast-check") ||
     argv.includes("--static-check-check") ||
     argv.includes("--wait-check");
+  let resourceGateReport: Record<string, unknown> | null = null;
   if (!skipGate) {
     const gate = checkResourceGate(root);
+    resourceGateReport = gate.report;
+    const gateJson = gate.report ? JSON.stringify(gate.report) : JSON.stringify({ evaluated: false, raw: gate.output });
+    const gateReason = String(gate.report?.reason ?? "resource gate report was unreadable");
     if (!gate.ok) {
       process.stderr.write(
         `full-suite-runner: resource gate says WAIT — NOT starting (state untouched; re-tick when the gate reports GO)\n${gate.output}\n`
       );
-      // AC1 — same as the single-flight refusal above: the WAIT branch returns before the suite log
-      // stream opens, so without this line the round's log is 0 bytes (indistinguishable from a red run).
-      // 取 gate 的判词行（输出的最后一条非空行 = `=> WAIT: <成因>`），⛔ 不把整块诊断压进一行。
-      const gateVerdict = gate.output.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "resource gate says WAIT";
-      recordSuiteNotRun(logFile, "resource-gate-wait", `resource gate says WAIT — ${gateVerdict}`);
+      appendSuiteLogMarker(logFile, `# RESOURCE-GATE-REPORT ${gateJson}`);
+      recordSuiteNotRun(logFile, "resource-gate-wait", `resource gate says WAIT — ${gateReason}`);
       return 1;
     }
-    process.stderr.write("full-suite-runner: resource gate says GO — starting\n");
+    process.stderr.write(`full-suite-runner: resource gate says GO — starting\n${gate.output}\n`);
   }
 
   const startedAt = new Date().toISOString();
@@ -5651,6 +5665,7 @@ export async function run(argv: string[]): Promise<number> {
     // (only the suite STATE's green shape is pinned), so this is where the reading lives in full.
     ...roundCompletenessFields,
     ...(roundGate ? { gate: roundGate } : {}),
+    ...(resourceGateReport ? { resourceGate: resourceGateReport } : {}),
     runner: base.runner,
     scope,
     // gap-verification-round-in-one-shot-worktree — carry the isolation the round actually used (the
