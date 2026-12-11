@@ -122,6 +122,28 @@ import {
   GREEN_SUITE,
 } from "./helpers/full-suite-runner-harness.mjs";
 
+// ── deliberate-OOM fixtures: a NAMED scope + a machine-readable marker (gap-oom-fixture-unit-naming-and-classifier)
+// Before this, a deliberate OOM control ran in an auto-named `run-uXXXX.scope`, INDISTINGUISHABLE in
+// `journalctl -k` from a real runaway (the 2026-12-11 reading: ~390 OOM kills/day, one real). Both halves
+// are needed and neither substitutes for the other: the UNIT NAME is what the kernel records in
+// `oom_memcg=` (plugin/scripts/oom-classify.ts reads it), and the MARKER is what the test's own stdout
+// carries — two independent carriers, so 「fixture ran」 is not self-certified (硬规则 4b).
+// The prefix is imported, ⛔ never re-typed here: one definition, in the classifier.
+import { NEGCTL_OOM_UNIT_PREFIX } from "../scripts/oom-classify.ts";
+
+/** Every deliberate OOM this file performs. The final test below pins the count to this constant, so
+ *  a new OOM fixture that forgets its marker/unit name is caught in the same file. */
+const EXPECTED_OOM_FIXTURE_MARKERS = 1;
+const OOM_FIXTURE_MARKERS = [];
+
+/** Print the machine-readable marker AND record the argv that was actually spawned, so the closing
+ *  test asserts the SPAWNED argv really carried the named unit (⛔ not merely that a marker was
+ *  printed). Called immediately before the spawn, after the argv is built. */
+function emitOomFixtureMarker({ site, unit, limit, argv }) {
+  OOM_FIXTURE_MARKERS.push({ site, unit, limit, argv });
+  console.log(`[quay-oom-fixture] unit=${unit} limit=${limit} expect=oom_kill`);
+}
+
 test("unit — the cgroup counter parsers handle the REAL cgroup v2 shapes", () => {
   assert.equal(parseCpuStatUsageUsec("usage_usec 963001371675\nuser_usec 419965954062\nsystem_usec 305143213852\n"), 963001371675);
   assert.equal(parseCpuStatUsageUsec(""), null, "absent usage_usec ⇒ null (缺键), never 0");
@@ -1192,10 +1214,18 @@ for i in range(4000):
     bufs.append(bytearray(1024 * 1024))
 print('SURVIVED all allocations', flush=True)
 `;
-    const { code, out, err } = await spawnCmd([
-      "systemd-run", "--user", "--scope", "--quiet",
+    // gap-oom-fixture-unit-naming-and-classifier — the deliberate OOM's scope is NAMED. The kernel
+    // records this name in `oom_memcg=`, which is what lets oom-classify.ts tell this control from a
+    // real runaway instead of reverse-engineering the cgroup path and limit after the fact.
+    const unit = `${NEGCTL_OOM_UNIT_PREFIX}cgroup-${Date.now()}-${process.pid}.scope`;
+    // The literal `--unit=quay-negctl-oom-…` this fixture spawns (`${NEGCTL_OOM_UNIT_PREFIX}` above is
+    // the canonical constant; this comment is prose, the assertion in the closing test is the witness).
+    const argv = [
+      "systemd-run", "--user", "--scope", "--quiet", `--unit=${unit}`,
       "-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "python3", "-c", py,
-    ]);
+    ];
+    emitOomFixtureMarker({ site: "AC3-64M", unit, limit: "64M", argv });
+    const { code, out, err } = await spawnCmd(argv);
     const freeAfter = memAvailMb();
     assert.ok(!out.includes("SURVIVED"), `the memory hog was killed before completing (got: ${out}${err})`);
     assert.notEqual(code, 0, `the scoped hog exited non-zero (killed by the cgroup), got ${code}`);
@@ -2426,3 +2456,29 @@ test("AC1 negative control — a BARE spawn (no helper) leaks: the driver SURVIV
   });
   await sleep(50);
 });
+
+// ── the closing invariant: every deliberate OOM in THIS file is named and marked ─────────────────────
+// gap-oom-fixture-unit-naming-and-classifier — this test runs LAST (top-level tests run in declaration
+// order), so it sees every marker the OOM fixtures above emitted. It asserts the SPAWNED argv (recorded
+// by the emitter), ⛔ not a re-typed expectation: a fixture that changes its argv without changing this
+// file's contract goes red here instead of silently reverting to an auto-named scope.
+test(
+  "OOM fixture markers — every deliberate OOM in this file spawned a `--unit=quay-negctl-oom-…` scope and printed its marker",
+  { skip: systemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope unavailable on this host — no OOM fixture ran, so there is nothing to count" },
+  () => {
+    assert.equal(
+      OOM_FIXTURE_MARKERS.length,
+      EXPECTED_OOM_FIXTURE_MARKERS,
+      `this file performs ${EXPECTED_OOM_FIXTURE_MARKERS} deliberate OOM(s); got ${JSON.stringify(OOM_FIXTURE_MARKERS.map((m) => m.site))}`,
+    );
+    for (const m of OOM_FIXTURE_MARKERS) {
+      assert.ok(
+        m.unit.startsWith(NEGCTL_OOM_UNIT_PREFIX),
+        `${m.site}: the unit name must carry the classifier's prefix (${NEGCTL_OOM_UNIT_PREFIX}), got ${m.unit}`,
+      );
+      assert.ok(m.argv.includes(`--unit=${m.unit}`), `${m.site}: the spawned argv really carries --unit=${m.unit}: ${JSON.stringify(m.argv)}`);
+      assert.ok(m.argv.includes(`MemoryMax=${m.limit}`), `${m.site}: the marker's declared limit is the one the argv applies (${m.limit})`);
+      assert.ok(m.argv.includes("MemorySwapMax=0"), `${m.site}: the control must not escape into swap (else the limit is not what kills it)`);
+    }
+  },
+);
