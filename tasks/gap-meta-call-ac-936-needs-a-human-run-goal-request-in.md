@@ -205,12 +205,3 @@ node --experimental-strip-types packages/quay/bin/quay.ts goal request GOAL-914 
 
 **✅ 2026-12-11 已解除**：人已裁定选项 ① 并执行，生产载体已产生并被消费（见 `## 人的裁定（2026-12-11）— 转录指针`）。
 本段保留为历史记录，⛔ 不再构成阻塞。
-
-## Blocker
-
-**2026-11-06T20:36:38.013Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-
-**✅ 2026-12-11 已清**：上文四条 AC/DoD 已逐条验证并勾选（证据见各条目；来源均为主检出生产载体与 `git show develop:` 可读正本）。
