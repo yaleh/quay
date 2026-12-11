@@ -67,3 +67,10 @@ goal_ac: AC-962
 - plugin/test/worker-driver-resident-s08.test.mjs
 - docs/analysis/event-dispatch-replay.json (new)
 - tasks/gap-event-dispatch-wakeup-fallback.md
+
+## Blocker
+
+**2026-12-11T02:56:00.026Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs changed=-]
+- run_id：wk-prod-anchor
