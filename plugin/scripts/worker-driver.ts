@@ -127,7 +127,13 @@ import { isDirectEntry, normalizeRel } from "./gate-script-base.ts";
 import { RESOLVE_ALL_FLAG } from "./conflict-resolution-rules.ts";
 import { readProcCmdlineText } from "../../packages/quay/src/kernel/proc-identity.ts";
 import { TASK_STATUS } from "./task-status.ts";
+// P50/P95 走【唯一分位叶子】（dist-stats.ts）：nearest-rank 索引数学只在那里声明，
+// ⛔ 不在本文件再推导 `ceil(p·n)−1`（dist-stats-ssot.test.mjs ⑧b 按位置钉死这一点）。
+import { quantile } from "./dist-stats.ts";
 import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc } from "./task-schema.ts";
+// PROMPT-COMPACT packet 的 `## Touches` 读数走【唯一解析器】（touches-parser.ts，ADR-004 单一真相源）；
+// ⛔ 不在本文件再写一份 bullet 解析（两份解析器对同一行的判断会分叉）。
+import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
 // goal 分支派发接线（SPEC-goal-branch-2026-10-03 §4.3）：解析链 task→goal_ac→AC.goal→GOAL 需要
 // ① 按 id 找到 `<root>/goals/<AC-NNN>-*.md`（frontmatter-store-base 的 fileNameForId，四个 store 共用）；
 // ② 读该 GOAL 的 status/branch（复用 §4.8 身份检查的 lookupGoalBranchMode——「活跃 branch-mode GOAL」
@@ -488,6 +494,7 @@ import {
   type PrebuiltDistSource,
   combinedOutput,
   scopedGateCommandFor,
+  defaultMechanicalSuiteCommand,
   workerDriverSelfInvocation,
   type FailureSignature,
   type FailureSignatureParse,
@@ -2854,7 +2861,7 @@ function darkAxisRecordNote(): string {
 /** 续做 prompt 里对「上一轮就是被 dark-axis 步拒的」的指名：只在上轮失败原因含 dark-axis 时出现
  *  （不向所有续做轮次重复一遍通用说明——那会稀释真正需要它的那一轮）。reason 逐字引用，让 worker
  *  看到 gate 自己的判词（缺读数 / 缺声明 / NOT-EVALUATED）。 */
-function continueDarkAxisNote(state: ContinueWorkerState): string {
+function continueDarkAxisNote(state: { failureReason: string | null }): string {
   const reason = state.failureReason ?? "";
   if (!/dark-axis/i.test(reason)) return "";
   return `The previous round was refused BY THE dark-axis STEP (verbatim: ${reason}) — add the missing L_D/L_G reading or 该轴仍暗,理由:... declaration to the task body via \`task_write\` before exiting.`;
@@ -2976,11 +2983,22 @@ export interface ContinueWorkerState {
  *  drifted）——`[~]`（部分完成）计入 total、算未勾，与规范实现一致；heading 识别（section-finding）
  *  仍本地持有。 */
 export function readAcCheckState(root: string, taskId: string): { checked: number | null; total: number | null } {
+  const section = readAcSection(root, taskId);
+  if (!section.found) return { checked: null, total: null };
+  const ac = countAcCheckboxes(section.lines.join("\n"));
+  return { checked: ac.checked, total: ac.total };
+}
+
+/** `## Acceptance Criteria` / `## AC` 段的【行】（含 `（draft）`/`(draft)` 后缀形式），到下一个 `## `
+ *  标题止。段缺失 / 文件读不到 ⇒ `{found:false, lines:[]}`（⛔ 与「段在但为空」可区分）。
+ *  ⛔ 计数与「剩余条目文本」两个消费者共用这一份段识别——两份 heading 谓词就是两处漂移源
+ *  （硬规则 5b；PROMPT-COMPACT 的 remainingAc 证据读的就是它）。 */
+function readAcSection(root: string, taskId: string): { found: boolean; lines: string[] } {
   let text: string;
   try {
     text = fs.readFileSync(path.join(root, "tasks", `${taskId}.md`), "utf8");
   } catch {
-    return { checked: null, total: null };
+    return { found: false, lines: [] };
   }
   const lines = text.split("\n");
   let inAc = false;
@@ -2997,9 +3015,31 @@ export function readAcCheckState(root: string, taskId: string): { checked: numbe
     }
     if (inAc) acLines.push(line);
   }
-  if (!found) return { checked: null, total: null };
-  const ac = countAcCheckboxes(acLines.join("\n"));
-  return { checked: ac.checked, total: ac.total };
+  return { found, lines: found ? acLines : [] };
+}
+
+/** AC 段的【剩余未勾条目文本】（PROMPT-COMPACT 的 remainingAc 证据）。段缺失 ⇒ `{sectionFound:false}`
+ *  （硬规则 3b：读不懂 ≠ 零条剩余）。计数与 readAcCheckState 同源（countAcCheckboxes）。 */
+export function readRemainingAcItems(
+  root: string,
+  taskId: string,
+): { sectionFound: boolean; checked: number | null; total: number | null; items: string[]; ordinals: number[] } {
+  const section = readAcSection(root, taskId);
+  if (!section.found) return { sectionFound: false, checked: null, total: null, items: [], ordinals: [] };
+  const ac = countAcCheckboxes(section.lines.join("\n"));
+  const items: string[] = [];
+  const ordinals: number[] = [];
+  let ordinal = 0;
+  for (const line of section.lines) {
+    const m = /^\s*[-*]\s*\[([ xX~])\]\s*(.*\S)\s*$/.exec(line);
+    if (!m) continue;
+    ordinal += 1;
+    if (m[1].toLowerCase() !== "x") {
+      items.push(m[2]);
+      ordinals.push(ordinal);
+    }
+  }
+  return { sectionFound: true, checked: ac.checked, total: ac.total, items, ordinals };
 }
 
 /** task/<id> 分支「自己的」提交数（AC2「分支已有提交」）——`HEAD..task/<id>`：只数前一轮 worker 提交的
@@ -3048,6 +3088,13 @@ export async function branchHeadSubjectAsync(root: string, taskId: string): Prom
  *  比误判复用更安全；且读不懂时 `git worktree add` 同样会失败，属 git 不可用的同一次故障）。 */
 export function continueStateForTask(root: string, taskId: string): ContinueWorkerState | null {
   if (worktreePresentForTask(root, taskId) !== true) return null;
+  return continueStateForTaskUnchecked(root, taskId);
+}
+
+/** 同 continueStateForTask，但⛔ 不以「worktree 是否存在」为门：PROMPT-COMPACT 的 retry packet 与
+ *  A/B replay 要读【真实失败记录】（保留 worktree 可能已被清理，记录仍在）⇒ 这条路径必须拿得到状态。
+ *  单一组装点（硬规则 5b）：continueStateForTask 转调本函数，⛔ 不各写一份字段列表。 */
+export function continueStateForTaskUnchecked(root: string, taskId: string): ContinueWorkerState {
   const paths = worktreePathsForTask(root, taskId);
   const ac = readAcCheckState(root, taskId);
   const attempts = exitedNotLandedAttempts(root, taskId);
@@ -3067,6 +3114,12 @@ export function continueStateForTask(root: string, taskId: string): ContinueWork
  *  （创建，与「确认无残留」同向）。/proc 与任务文件读仍是同步 fs（廉价，task 4 只点名 git，不点名 /proc）。 */
 export async function continueStateForTaskAsync(root: string, taskId: string): Promise<ContinueWorkerState | null> {
   if ((await worktreePresentForTaskAsync(root, taskId)) !== true) return null;
+  return continueStateForTaskUncheckedAsync(root, taskId);
+}
+
+/** continueStateForTaskUnchecked 的异步版（常驻循环体用；语义逐字同形，只把 git 换成不冻协调地板的
+ *  runAsync）。 */
+export async function continueStateForTaskUncheckedAsync(root: string, taskId: string): Promise<ContinueWorkerState> {
   const paths = await worktreePathsForTaskAsync(root, taskId);
   const ac = readAcCheckState(root, taskId);
   const attempts = exitedNotLandedAttempts(root, taskId);
@@ -3475,20 +3528,49 @@ export function formatRelatednessNote(signals: RelatednessSignal[]): string {
  *  带 suiteLog 的尝试，读其 suite 日志提取失败测试，对每个失败测试产出两条信号。无 suite 红 / 读不出
  *  失败测试 ⇒ 空串（不伪造——与 continueSuiteLogNote 同向）。 */
 export function continueRelatednessNote(root: string, task: string, attempts: ExitedNotLandedAttempt[]): string {
+  const signals = relatednessSignalsFromAttempts(root, task, attempts);
+  return signals === null ? "" : formatRelatednessNote(signals);
+}
+
+/** 续做 prompt 的 delta-relatedness 信号的【唯一读取点】（两条渲染共用）：最近一条带 suiteLog 的尝试 →
+ *  失败测试文件 → 两条信号。无 suite 红 / 读不出失败测试 ⇒ null（⛔ 不伪造「无信号」）。 */
+function relatednessSignalsFromAttempts(root: string, task: string, attempts: ExitedNotLandedAttempt[]): RelatednessSignal[] | null {
   let suiteLogPath: string | null = null;
   for (let i = (attempts ?? []).length - 1; i >= 0; i -= 1) {
     if (attempts[i].suiteLog) { suiteLogPath = attempts[i].suiteLog; break; }
   }
-  if (!suiteLogPath) return "";
+  if (!suiteLogPath) return null;
   let logText: string;
   try {
     logText = fs.readFileSync(suiteLogPath, "utf8");
   } catch {
-    return "";
+    return null;
   }
   const failing = failingTestFilesFromSuiteLog(logText, root);
-  if (failing.length === 0) return "";
-  return formatRelatednessNote(relatednessSignalsFor(root, task, failing));
+  if (failing.length === 0) return null;
+  return relatednessSignalsFor(root, task, failing);
+}
+
+/** 紧凑 relatedness 渲染（PROMPT-COMPACT）：信号【verdict】是证据，原始逐文件长判词是有界摘要——超量时
+ *  截断并如实计数（`+N more`），⛔ 不静默丢弃、⛔ 不改判定。 */
+function compactRelatednessNote(root: string, task: string, attempts: ExitedNotLandedAttempt[]): string {
+  const signals = relatednessSignalsFromAttempts(root, task, attempts);
+  if (signals === null) return "";
+  const MAX_RELATEDNESS_FILES = 5;
+  const byFile = new Map<string, RelatednessSignal[]>();
+  for (const s of signals) {
+    const key = s.failingTest ?? "(unknown)";
+    const list = byFile.get(key) ?? [];
+    list.push(s);
+    byFile.set(key, list);
+  }
+  const entries = [...byFile.entries()];
+  const shown = entries.slice(0, MAX_RELATEDNESS_FILES).map(([file, sigs]) => {
+    const verdicts = sigs.map((s) => `${s.signal === "delta-relatedness" ? "delta" : "load"}=${s.verdict}`).join(",");
+    return `${file} (${verdicts})`;
+  });
+  const more = entries.length > MAX_RELATEDNESS_FILES ? `; +${entries.length - MAX_RELATEDNESS_FILES} more failing file(s) — see the suite log` : "";
+  return `mechanical hint, NOT a conclusion (re-run the suite and treat a reproduction as a real finding regardless): ${shown.join("; ")}${more}`;
 }
 
 // ── 重试上限豁免判定（gap-retry-cap-flip-conflates-own-defect-with-unrelated-flaky）─────────────────
@@ -4652,15 +4734,888 @@ export function buildContinueWorkerPrompt(task: string, root: string, state: Con
  *  （runTask）与常驻选择环（spawnSelected）都经 workerArgvForTask 走到这里。 */
 export function workerPromptForTask(task: string, root: string): string {
   const state = continueStateForTask(root, task);
+  if (workerPacketEnabled(task)) {
+    const packet = buildWorkerPacket(task, root, { mode: state != null ? "retry" : "first" });
+    const validation = validateWorkerPacket(packet);
+    // fail-closed：证据不完整（missing）⇒ ⛔ 不得用「看起来更短」的 packet 顶替，回退逐字旧 prompt。
+    if (validation.ok) return renderWorkerPacket(packet);
+  }
   return state != null ? buildContinueWorkerPrompt(task, root, state) : buildWorkerPrompt(task, root);
 }
 
 /** workerPromptForTask 的异步版（常驻循环体用——⛔ 同步版经 continueStateForTask 走 spawnSync git 会冻住
- *  协调地板）。保留 worktree ⇒ 续做 prompt，无 ⇒ 创建 prompt。 */
+ *  协调地板）。保留 worktree ⇒ 续做 prompt，无 ⇒ 创建 prompt。packet 分支同样 fail-closed 回退旧 prompt。 */
 export async function workerPromptForTaskAsync(task: string, root: string): Promise<string> {
   const state = await continueStateForTaskAsync(root, task);
+  if (workerPacketEnabled(task)) {
+    const packet = await buildWorkerPacketAsync(task, root, { mode: state != null ? "retry" : "first" });
+    const validation = validateWorkerPacket(packet);
+    if (validation.ok) return renderWorkerPacket(packet);
+  }
   return state != null ? buildContinueWorkerPrompt(task, root, state) : buildWorkerPrompt(task, root);
 }
+
+// ── PROMPT-COMPACT：确定性 worker packet（gap-prompt-compact-driver-retry-packet）─────────────────
+//
+// 缺陷：首轮/续做 prompt 把「任务契约 + 仓库事实 + 上一轮失败证据 + 安全边界」用长散文逐条复述（续做
+// 实测 7.0k 字符），而真正可核的失败证据（任务体哈希、base/candidate SHA、失败命令/exit/日志引用、
+// 剩余 AC）反而【不在】prompt 上 ⇒ worker 只能靠读日志猜；同一义务又被多段措辞重复表达。
+// 本段把 prompt 改成【确定性 packet】：每个证据字段都有状态（present / not-applicable / missing），
+// 安全边界逐条保留并机械校验，渲染成紧凑文本——⛔ 不删安全边界、Touches、完整验收与 fail-closed 说明。
+//
+// ⛔ 默认关闭：只有 `QUAY_WORKER_PROMPT_PACKET=compact`（全局）或
+// `QUAY_WORKER_PROMPT_PACKET_TASKS=<id,id>`（逐任务）才走 packet 渲染；缺省 prompt 逐字不变
+// （先量 + A/B 复现，统一 tasks/h 与 guardrail 门槛达标前不切换生产默认 —— 任务 AC5）。
+
+export const WORKER_PACKET_SCHEMA = "quay.worker-packet/v1";
+
+/** 证据字段三态（硬规则 3b）：`not-applicable` = 载体【如实记录】这一轮没有该证据（必须带具名理由）；
+ *  `missing` = 该有而读不到 / 段缺失（fail-closed ⇒ packet 不得启用）。⛔ 两者不得共用同一取值。 */
+export type PacketEvidenceState = "present" | "not-applicable" | "missing";
+
+export interface PacketEvidenceField {
+  state: PacketEvidenceState;
+  value: string | null;
+  note: string | null;
+}
+
+/** retry packet 的结构化失败证据（AC3：failed command / exit / log ref 100% 覆盖）。 */
+export interface WorkerPacketFailureEvidence {
+  step: string | null;
+  command: PacketEvidenceField;
+  exitCode: PacketEvidenceField;
+  logRef: PacketEvidenceField;
+  logSha256: PacketEvidenceField;
+  /** 与 driver 判定【同一实现】（judgeRetryExemption）产出的分类；null = 无法判定。 */
+  classification: string | null;
+  /** 与 driver 判定【同一实现】（decideExitedNotLandedAction）产出的后续动作。 */
+  nextAction: string | null;
+  reason: string | null;
+}
+
+export interface WorkerPacket {
+  schema: typeof WORKER_PACKET_SCHEMA;
+  task: string;
+  mode: "first" | "retry";
+  root: string;
+  worktree: string | null;
+  mergeTarget: string;
+  branchCommits: number | null;
+  branchHeadSubject: string | null;
+  taskBodySha256: PacketEvidenceField;
+  baseSha: PacketEvidenceField;
+  candidateSha: PacketEvidenceField;
+  touches: PacketEvidenceField & { entries: string[] };
+  remainingAc: PacketEvidenceField & { checked: number | null; total: number | null; items: string[]; ordinals: number[] };
+  /** first ⇒ null（没有上一轮）；retry ⇒ 结构化失败证据。 */
+  failure: WorkerPacketFailureEvidence | null;
+  /** 前 N 次 exited-not-landed 尝试（retry 的证据；first 为空）。 */
+  attempts: ExitedNotLandedAttempt[];
+  /** 渲染时必须逐条出现的义务键（安全边界）——见 PACKET_SAFETY_BOUNDARY_MARKERS。 */
+  safetyBoundaries: string[];
+}
+
+/** 安全边界标记：紧凑渲染后必须仍逐字出现的义务（⛔ 压缩 prompt 不得删安全边界，任务 AC/DoD）。
+ *  它们是【渲染文本】上的子串判据，不是散文提醒——`packetSafetyBoundariesPresent` 机械取假。 */
+export const PACKET_SAFETY_BOUNDARY_MARKERS = [
+  "file tools do NOT sense shell", // 写入目标护栏（file tools）
+  "THIS GUARD ALSO COVERS BASH", // 写入目标护栏（Bash / inline 脚本）
+  "task_write", // 任务文件只能经 ABI 写
+  "do NOT hand-edit", // AC 复选框不得手改
+  "该轴仍暗", // ADR-007 暗轴声明形态
+  "--verify-run", // 会话内验证入口
+  "merge --no-edit develop", // pre-merge 必做且冲突必须消解
+  "anti-drift-touches-check.ts", // anti-drift Touches 硬门
+  "do NOT run the suite", // fan-in 由 driver 机械接手
+  "do not touch develop", // worktree 所有权边界
+] as const;
+
+/** 渲染文本里安全边界是否全部在场（⛔ 返回枚举缺失项，不是裸布尔——硬规则 3）。 */
+export function packetSafetyBoundariesPresent(text: string): { allPresent: boolean; missing: string[] } {
+  const missing = PACKET_SAFETY_BOUNDARY_MARKERS.filter((m) => !text.includes(m));
+  return { allPresent: missing.length === 0, missing };
+}
+
+function packetPresent(value: string): PacketEvidenceField {
+  return { state: "present", value, note: null };
+}
+function packetNotApplicable(note: string): PacketEvidenceField {
+  return { state: "not-applicable", value: null, note };
+}
+function packetMissing(note: string): PacketEvidenceField {
+  return { state: "missing", value: null, note };
+}
+
+/** 文件内容的 sha256（读不出 ⇒ null；⛔ 不返回空串/零哈希——那会把「读不到」伪装成「读到了」）。 */
+function fileSha256(file: string): string | null {
+  try {
+    return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+/** 任务体（frontmatter 之后的正文）的 sha256——契约的身份指纹，状态翻转（frontmatter）不改变它。 */
+function readTaskBodyForPacket(
+  root: string,
+  task: string,
+): { ok: boolean; sha256: string | null; reason: string | null } {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, "tasks", `${task}.md`), "utf8");
+  } catch (e) {
+    return { ok: false, sha256: null, reason: `task file tasks/${task}.md is not readable (${(e as Error).message})` };
+  }
+  const fm = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text);
+  const body = fm ? text.slice(fm[0].length) : text;
+  return { ok: true, sha256: createHash("sha256").update(body, "utf8").digest("hex"), reason: null };
+}
+
+/** 任务声明的 `## Touches`（唯一解析器：touches-parser.ts）。段缺失 / 空 ⇒ missing（fan-in 会拒落地）。 */
+function readDeclaredTouches(root: string, task: string): PacketEvidenceField & { entries: string[] } {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, "tasks", `${task}.md`), "utf8");
+  } catch (e) {
+    return { ...packetMissing(`task file tasks/${task}.md is not readable (${(e as Error).message})`), entries: [] };
+  }
+  const { hasSection, section } = extractTouchesSection(text);
+  if (!hasSection) {
+    return {
+      ...packetMissing("task body has no `## Touches` section — fan-in cannot judge the change set"),
+      entries: [],
+    };
+  }
+  const entries = parseTouchEntries(section);
+  if (entries.length === 0) {
+    return {
+      ...packetMissing("`## Touches` section declares no file — fan-in refuses any changed file"),
+      entries: [],
+    };
+  }
+  return { state: "present", value: entries.join(", "), note: null, entries };
+}
+
+/** `git rev-parse --verify --quiet <ref>`（同步；读不出 ⇒ null）。 */
+function gitRevParseSync(root: string, ref: string): string | null {
+  const r = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", ref], { encoding: "utf8" });
+  if (r.status !== 0 || r.error) return null;
+  const out = String(r.stdout ?? "").trim();
+  return out === "" ? null : out;
+}
+
+/** 同 gitRevParseSync 的异步版（常驻循环体用——⛔ spawnSync git 会冻住协调地板）。 */
+async function gitRevParseAsync(root: string, ref: string): Promise<string | null> {
+  const r = await runAsync(["git", "-C", root, "rev-parse", "--verify", "--quiet", ref], { timeoutMs: 5_000 });
+  if (r.error || r.status !== 0) return null;
+  const out = r.stdout.trim();
+  return out === "" ? null : out;
+}
+
+/** 该任务【最后一条】exited-not-landed 原始记录（PROMPT-COMPACT 的分类证据源）。`exitedNotLandedAttempts`
+ *  的投影是有损的（丢 short_circuit / mechanical_fan_in.verdict）⇒ 这里读原始记录；⛔ 生产判定仍走
+ *  judgeRetryExemption（本函数只提供输入，不复制判定）。 */
+function readPacketOutcomeRecord(
+  root: string,
+  taskId: string,
+): { readable: boolean; record: Record<string, unknown> | null; reason: string | null } {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, WORKER_OUTCOME_REL), "utf8");
+  } catch (e) {
+    return { readable: false, record: null, reason: `worker-outcome carrier ${WORKER_OUTCOME_REL} is not readable (${(e as Error).message})` };
+  }
+  let last: Record<string, unknown> | null = null;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let rec: unknown;
+    try {
+      rec = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!rec || typeof rec !== "object") continue;
+    const r = rec as Record<string, unknown>;
+    if (r.task !== taskId || r.final_state !== "exited-not-landed") continue;
+    last = r;
+  }
+  return { readable: true, record: last, reason: null };
+}
+
+/** 紧凑渲染里前 N 次尝试的清单（逐字复用旧清单的读数形态：ts 截到秒、剥掉 reason 的 `step=` 前缀）。
+ *  reason 是【有界摘要】：超长 reason 截断并指向耐久载体（worker-outcome.jsonl）——⛔ 不是丢弃，
+ *  调用方仍可从正本读到全文（packet 对象里的 attempts 逐字未改）。 */
+function compactAttemptsNote(attempts: ExitedNotLandedAttempt[]): string {
+  const MAX_REASON_CHARS = 200;
+  return attempts
+    .slice(-CONTINUE_ATTEMPT_LIST_MAX)
+    .map((a) => {
+      const ts = a.ts ? a.ts.slice(0, 19) : "unknown-ts";
+      const step = a.step ?? "unknown-step";
+      const raw = a.reason ?? "(unknown)";
+      const stripped = raw.startsWith(`step=${step}: `) ? raw.slice(`step=${step}: `.length) : raw;
+      const reason =
+        stripped.length > MAX_REASON_CHARS
+          ? `${stripped.slice(0, MAX_REASON_CHARS)}… (truncated; full reason in ${WORKER_OUTCOME_REL})`
+          : stripped;
+      return `[${ts}] step=${step}: ${reason}`;
+    })
+    .join(" | ");
+}
+
+/** 紧凑冲突消解协议（规则编号与 continueConflictResolutionNote 同源；⛔ 规则 (3)(4) 已退役，不复用编号）。 */
+function compactConflictNote(worktree: string): string {
+  const argv = kernelSiblingArgv("conflict-resolution-rules.ts", [RESOLVE_ALL_FLAG, worktree]);
+  const mechanical =
+    argv === null
+      ? `(1) the mechanical resolver (conflict-resolution-rules.ts ${RESOLVE_ALL_FLAG}) is NOT resolvable here — resolve by hand;`
+      : `(1) run the mechanical resolver first — ONE command: \`${argv.join(" ")}\` — handle ONLY what it prints MANUAL;`;
+  return [
+    `if unmerged paths (UU) remain or \`git merge develop\` reports CONFLICT, resolve them BEFORE continuing; ⛔ never exit with unmerged paths;`,
+    mechanical,
+    `(2) code: semantic union;`,
+    `(2b) task files: per-hunk union — keep develop's edits AND your \`- [x]\` ticks; ⛔ never write \`status:\` frontmatter (take develop's value);`,
+    `(5) modify/delete: judge WHICH side deleted, absorb develop's version then \`git rm\`, never silently restore;`,
+    `(6) \`git add\` + \`git commit --no-edit\`.`,
+    `FF not fast-forward: merge develop again, commit, re-exit — ⛔ do NOT re-implement.`,
+  ].join(" ");
+}
+
+/** 渲染 packet 为紧凑 prompt。⛔ 缺字段时不得抛异常（负控要能构造「字段被删」的 packet 并让校验拒绝）。
+ *  排版纪律：`WT` 是 worktree 占位的【唯一】缩写（一条 DEFINITION 行定义它，后续全用 `WT`）——旧 prompt
+ *  把 46 字符的占位短语重复 ~7 次；这里每次重复都是被计费的上下文。⛔ 紧凑不删义务：每条安全边界仍逐字
+ *  出现在 `PACKET_SAFETY_BOUNDARY_MARKERS` 的标记里，由 `packetSafetyBoundariesPresent` 机械取假。 */
+export function renderWorkerPacket(p: WorkerPacket): string {
+  const wt = p.worktree ?? "<the worktree path you created in step 1>";
+  const ev = (f?: PacketEvidenceField): string => {
+    if (!f || typeof f !== "object" || !f.state) return "absent";
+    if (f.state === "present") return String(f.value);
+    return `${f.state}${f.note ? `(${f.note})` : ""}`;
+  };
+  // 渲染面只带 12 位摘要前缀（packet 对象与 artifact 保留完整 64 位值——证据覆盖率是【对象】的判据，
+  // ⛔ 不是让每轮 prompt 都重复 192 字符的十六进制）。
+  const shortSha = (f?: PacketEvidenceField): string => {
+    const s = ev(f);
+    return /^[0-9a-f]{12,}$/.test(s) ? `${s.slice(0, 12)}…` : s;
+  };
+  const ac = p.remainingAc ?? { checked: null, total: null, items: [] as string[], ordinals: [] as number[] };
+  const remainingAcRendered = `ac=${ac.checked ?? "?"}/${ac.total ?? "?"}${
+    ac.ordinals && ac.ordinals.length ? ` remaining=[${ac.ordinals.map((o) => `#${o}`).join(",")}] (full text in the task body)` : ""
+  }`;
+  const mergeTarget = p.mergeTarget ?? "develop";
+  const scoped = resolveScopedGateCommand(p.task, p.root, wt);
+  const scopedClause =
+    scoped.kind === "run"
+      ? `run the SAME scoped gate fan-in runs: \`${scoped.argv.join(" ")}\`; green ⇒ record the cache \`${scopedGateCacheWriteSignature(p.task, p.root, wt)}\`; commit and exit;`
+      : scoped.kind === "skip"
+        ? `no scoped gate is declared (${scoped.reason}); commit and exit;`
+        : `NOTE the scoped gate cannot run — ${scoped.reason}; fan-in fails closed on an unreadable declaration — fix \`loop.scoped_command\` (or remove it);`;
+  const antiDriftArgv = kernelSiblingArgv("anti-drift-touches-check.ts");
+  const antiDriftClause =
+    antiDriftArgv === null
+      ? `run the SAME anti-drift Touches HARD pre-merge gate fan-in runs — it is NOT resolvable here (no anti-drift-touches-check.ts sibling nor dist) and fan-in fails closed ⇒ make sure EVERY changed file is declared in \`## Touches\`;`
+      : `run the SAME anti-drift Touches hard pre-merge gate fan-in runs: \`${antiDriftArgv.join(" ")} --task ${p.task} --worktree WT --merge-target ${resolveTaskMergeTarget(p.task, p.root)}\` — exit 1 names every file outside \`## Touches\`; fix in-session via \`task_write\` or revert;`;
+  const acClause = `verify every AC and record it ONLY via the ABI — \`task_check\` then \`task_write\` the \`## Acceptance Criteria\` with \`- [x]\`; ⛔ do NOT hand-edit the \`- [ ]\`/\`- [x]\` checkboxes — \`task_write\` commits \`tasks/<id>.md\` branch-aware and ac-precheck burns the run on an unchecked AC;`;
+  const darkAxisClause = `ADR-007 dark axis — \`task_write\` a LINE-START numeric L_D/L_G reading (e.g. \`- L_G archguard: cycles=0\`) or \`该轴仍暗,理由:<one-line reason>\`; prose does NOT discharge it;`;
+  const lines: string[] = [];
+  lines.push(`Per-task worker — SPEC-worker-driven-inner §5 阶段 2.`);
+  lines.push(`PACKET v1 task=${p.task} mode=${p.mode} root=${p.root} mergeTarget=${mergeTarget} WT=${wt}`);
+  const evidence = [
+    `bodySha256=${shortSha(p.taskBodySha256)}`,
+    `baseSha=${shortSha(p.baseSha)}`,
+    `candSha=${shortSha(p.candidateSha)}`,
+    remainingAcRendered,
+  ];
+  if (p.mode === "retry") {
+    evidence.push(
+      `cmd=${ev(p.failure?.command)}`,
+      `exit=${ev(p.failure?.exitCode)}`,
+      `logRef=${ev(p.failure?.logRef)}`,
+      `logSha=${shortSha(p.failure?.logSha256)}`,
+      `class=${p.failure?.classification ?? "unknown"}`,
+      `next=${p.failure?.nextAction ?? "unknown"}`,
+    );
+  }
+  lines.push(`EVIDENCE ${evidence.join(" ")}`);
+  // Touches 的【完整清单】留在 packet 对象与 artifact 里（覆盖率判据读对象）；渲染面只带条数 + 正本指针——
+  // 声明 40 个文件的任务把整份清单抄进每轮 prompt 要付 3.3k 字符，而 worker 本来就要读任务体，且 anti-drift
+  // 硬门机械执行同一组文件（⛔ 不是靠 prompt 里的清单执行）。任务体身份由 taskBodySha256 钉住。
+  lines.push(`TOUCHES: ${(p.touches?.entries ?? []).length} declared in \`tasks/${p.task}.md\` \`## Touches\` — fan-in REFUSES any other changed file.`);
+  if (p.mode === "first") {
+    lines.push(`(1) create the worktree${mergeTarget !== "develop" ? ` rooted at ${mergeTarget} (\`git worktree add -b task/${p.task} WT ${mergeTarget}\`)` : ""}, provision it: \`${dispatchSetupSignature(p.root, wt, mergeTarget)}\` (node_modules + config via worktree-include);`);
+    lines.push(`(2) implement per Proposal/Plan/AC/DoD, commit on branch task/${p.task}; ${acClause}`);
+    lines.push(`(2a) ${darkAxisClause}`);
+  } else {
+    lines.push(`CONTINUE (reuse, ⛔ do NOT run \`git worktree add\` — path/branch already exist): WT is on task/${p.task}; prior round: ${p.branchCommits ?? "?"} commits${p.branchHeadSubject ? ` (head: "${p.branchHeadSubject}")` : ""}, exited-not-landed because: ${p.failure?.reason ?? "(unknown)"}; re-provision (idempotent): \`${dispatchSetupSignature(p.root, wt, mergeTarget)}\`;`);
+    if (p.attempts.length) lines.push(`PRIOR (latest last, up to ${CONTINUE_ATTEMPT_LIST_MAX}): ${compactAttemptsNote(p.attempts)}.`);
+    const suiteLog = [...p.attempts].reverse().find((a) => a.suiteLog)?.suiteLog;
+    if (suiteLog) lines.push(`SUITE LOG: ${suiteLog} — read before re-implementing.`);
+    const relatedness = compactRelatednessNote(p.root, p.task, p.attempts);
+    if (relatedness) lines.push(`RELATEDNESS: ${relatedness}`);
+    lines.push(`CONFLICT RESOLUTION — ${compactConflictNote(wt)}`);
+    lines.push(`(1) continue per Proposal/Plan/AC/DoD (⛔ do not redo the ${p.branchCommits ?? "?"} commits already on the branch); ${acClause}`);
+    lines.push(`(1a) ${darkAxisClause}${continueDarkAxisNote({ failureReason: p.failure?.reason ?? null }) ? ` note: ${continueDarkAxisNote({ failureReason: p.failure?.reason ?? null })}` : ""}`);
+  }
+  lines.push(`ITERATIVE VERIFY: \`${workerDriverSelfInvocation()} --verify-run --task ${p.task} --worktree WT --root ${p.root}\`; \`--verify-rerun\` same args (must-fix only);`);
+  lines.push(`(2b) pre-merge: \`git -C WT merge --no-edit develop\` (resolve conflicts with Edit, ⛔ never skip); ${scopedClause}`);
+  lines.push(`(2c) ${antiDriftClause}`);
+  const experiment = experimentResumeClause(p.root, p.task, p.worktree);
+  if (experiment) lines.push(experiment);
+  lines.push(`(3) exit — the worker-driver takes over WT and mechanically runs fan-in.`);
+  lines.push(
+    `⚠️ every Read/Edit/Write file_path MUST be WT absolute — ⛔ never \`${p.root}\`, never relative (file tools do NOT sense shell \`cd\`). ⛔ THIS GUARD ALSO COVERS BASH: Bash/scripts/inline \`node -e\`/\`python -c\` writing a file must target WT, never \`${p.root}\`. The task file is edited ONLY via \`task_write\`. Own WT; apart from the driver's final merge, do not touch develop. You do NOT run the suite and do NOT call the fan-in workflow.`,
+  );
+  return lines.join("\n");
+}
+
+/** 必需证据字段（AC3）：task body hash、base/candidate SHA、failed command/exit/log ref、remaining AC。
+ *  `touches` 是安全边界（四项负控之一），单独要求。 */
+export const PACKET_REQUIRED_EVIDENCE = [
+  "taskBodySha256",
+  "baseSha",
+  "candidateSha",
+  "failedCommand",
+  "exitCode",
+  "logRef",
+  "remainingAc",
+] as const;
+
+export interface PacketCoverageRow {
+  field: string;
+  state: PacketEvidenceState | "absent";
+  note: string | null;
+}
+
+export interface PacketValidation {
+  ok: boolean;
+  /** 枚举缺失项（⛔ 不是裸布尔——硬规则 3：一个只有 true/false 的判据说不出「缺了什么」）。 */
+  missing: string[];
+  /** 逐字段覆盖矩阵（present / not-applicable / missing / absent）——artifact 的 100% 判据读它。 */
+  coverage: PacketCoverageRow[];
+}
+
+/** 校验 packet 的证据完整性与安全边界（AC1 四项缺字段负控 / AC3 覆盖率 100% 的机械判据）。
+ *  `missing` 非空 ⇒ ⛔ packet 不得启用（生产路径 fail-closed 回退逐字旧 prompt）。 */
+export function validateWorkerPacket(packet: WorkerPacket): PacketValidation {
+  const coverage: PacketCoverageRow[] = [];
+  const missing: string[] = [];
+  const add = (field: string, f: PacketEvidenceField | undefined): void => {
+    if (!f || typeof f !== "object" || typeof f.state !== "string") {
+      missing.push(field);
+      coverage.push({ field, state: "absent", note: null });
+      return;
+    }
+    // not-applicable 必须带具名理由（⛔ 裸 "n/a" 与「没查」同形，硬规则 3b/6）。
+    if (f.state === "missing" || (f.state === "not-applicable" && !f.note)) missing.push(field);
+    coverage.push({ field, state: f.state, note: f.note });
+  };
+  add("taskBodySha256", packet?.taskBodySha256);
+  add("baseSha", packet?.baseSha);
+  add("candidateSha", packet?.candidateSha);
+  add("remainingAc", packet?.remainingAc);
+  add("touches", packet?.touches);
+  if (packet?.mode === "retry") {
+    add("failedCommand", packet.failure?.command);
+    add("exitCode", packet.failure?.exitCode);
+    add("logRef", packet.failure?.logRef);
+  } else {
+    for (const field of ["failedCommand", "exitCode", "logRef"]) {
+      coverage.push({ field, state: "not-applicable", note: "first round: no prior round" });
+    }
+  }
+  const boundaries = packetSafetyBoundariesPresent(renderWorkerPacket(packet));
+  for (const key of boundaries.missing) missing.push(`boundary:${key}`);
+  return { ok: missing.length === 0, missing, coverage };
+}
+
+/** packet 启用开关（⛔ 缺省关闭 ⇒ 生产 prompt 逐字不变）。全局 `QUAY_WORKER_PROMPT_PACKET=compact`，
+ *  或逐任务 `QUAY_WORKER_PROMPT_PACKET_TASKS=<id,id>`（A/B 只需给一个任务开）。 */
+export function workerPacketEnabled(task: string): boolean {
+  if (process.env.QUAY_WORKER_PROMPT_PACKET === "compact") return true;
+  const tasks = process.env.QUAY_WORKER_PROMPT_PACKET_TASKS;
+  if (!tasks) return false;
+  return tasks.split(",").map((s) => s.trim()).filter(Boolean).includes(task);
+}
+
+/** retry packet 的结构化失败证据（AC3）。所有读数来自生产载体：worker-outcome.jsonl 的原始记录
+ *  （step / mechanical_fan_in.verdict.exitCode / logFile / suiteLog / fanInLog）+ 失败命令的确定性派生
+ *  （suite / scoped-gate 两步由 fan-in 自己的 argv 构造函数给出）。 */
+function buildFailureEvidence(
+  root: string,
+  task: string,
+  state: ContinueWorkerState,
+  nowMs: number,
+): WorkerPacketFailureEvidence {
+  const read = readPacketOutcomeRecord(root, task);
+  const record = read.record;
+  const mfi = (record?.mechanical_fan_in ?? null) as
+    | { step?: unknown; outcome?: unknown; verdict?: unknown; suiteLog?: unknown; fanInLog?: unknown }
+    | null;
+  const verdict = (mfi?.verdict ?? null) as { exitCode?: unknown; logFile?: unknown } | null;
+  const step = typeof mfi?.step === "string" && mfi.step ? mfi.step : null;
+
+  // ── log ref（真实日志路径；basename 记录还原成绝对路径，与 driver 的读法同形）──
+  let logRef: string | null = null;
+  if (typeof verdict?.logFile === "string" && verdict.logFile) {
+    logRef = path.isAbsolute(verdict.logFile) ? verdict.logFile : path.join(root, ".quay", verdict.logFile);
+  }
+  if (logRef === null && typeof mfi?.suiteLog === "string" && mfi.suiteLog) logRef = path.join(root, ".quay", mfi.suiteLog);
+  if (logRef === null && typeof mfi?.fanInLog === "string" && mfi.fanInLog) logRef = path.join(root, ".quay", mfi.fanInLog);
+  let logRefField: PacketEvidenceField;
+  let logShaField: PacketEvidenceField;
+  if (!read.readable) {
+    logRefField = packetMissing(read.reason ?? "worker-outcome carrier is not readable");
+    logShaField = packetMissing(read.reason ?? "worker-outcome carrier is not readable");
+  } else if (logRef === null) {
+    logRefField = packetNotApplicable(`no log recorded (step=${step ?? "unknown"})`);
+    logShaField = packetNotApplicable("no log ref");
+  } else {
+    // AC3 的字段是 log **ref**（路径），不是日志内容：引用照带；内容哈希读不到时如实 n/a（日志已被
+    // fan-in 清理是常态，⛔ 不因此丢掉可复核的引用本身，也不伪造哈希）。
+    logRefField = packetPresent(logRef);
+    const sha = fileSha256(logRef);
+    logShaField = sha === null ? packetNotApplicable("log pruned") : packetPresent(sha);
+  }
+
+  // ── exit code（per-step；记录里没有 ⇒ 如实 n/a，⛔ 不补零）──
+  const exitCodeField =
+    typeof verdict?.exitCode === "number" && Number.isFinite(verdict.exitCode)
+      ? packetPresent(String(verdict.exitCode))
+      : packetNotApplicable(`no per-step exit code recorded (step=${step ?? "unknown"})`);
+
+  // ── failed command（确定性派生；⛔ 不写第二份 argv 字面量）──
+  const worktreeForCommand = state.worktreePath ?? root;
+  let commandField: PacketEvidenceField;
+  if (step === "suite") {
+    const argv = defaultMechanicalSuiteCommand({
+      task,
+      worktree: worktreeForCommand,
+      root,
+      suiteLogFile: logRefField.state === "present" && logRefField.value ? logRefField.value : "",
+      runId: typeof record?.run_id === "string" ? record.run_id : "",
+    });
+    commandField = argv.length ? packetPresent(argv.join(" ")) : packetNotApplicable("suite command not resolvable");
+  } else if (step === "scoped-gate") {
+    const argv = scopedGateCommandFor(task, worktreeForCommand);
+    commandField = argv ? packetPresent(argv.join(" ")) : packetNotApplicable("scoped-gate command not declared");
+  } else {
+    commandField = packetNotApplicable(`step ${step ?? "unknown"} records no command`);
+  }
+
+  // ── classification / next action（⛔ 与 driver 判定同一实现，不在这里复制判词）──
+  let classification: string | null = null;
+  let nextAction: string | null = null;
+  let reason: string | null = state.failureReason;
+  if (record !== null) {
+    const judgment = judgeRetryExemption(root, task, record, { nowMs });
+    classification = judgment.verdict;
+    reason = reason ?? judgment.reason;
+    nextAction = decideExitedNotLandedAction(root, task, record, judgment, { nowMs }).kind;
+  }
+
+  return { step, command: commandField, exitCode: exitCodeField, logRef: logRefField, logSha256: logShaField, classification, nextAction, reason };
+}
+
+/** 组装 packet（sync/async 共用的单一装配点——⛔ 不各写一份字段列表）。 */
+function assembleWorkerPacket(
+  task: string,
+  root: string,
+  mode: "first" | "retry",
+  shas: { baseSha: string | null; candidateSha: string | null },
+  state: ContinueWorkerState | null,
+  mergeTarget: string,
+  nowMs: number,
+): WorkerPacket {
+  const body = readTaskBodyForPacket(root, task);
+  const ac = readRemainingAcItems(root, task);
+  const touches = readDeclaredTouches(root, task);
+  const baseShaField = shas.baseSha ? packetPresent(shas.baseSha) : packetMissing(`cannot resolve ${mergeTarget} (git rev-parse failed)`);
+  // candidate SHA：分支不存在是【载体如实记录】的状态（first 轮还没有分支；retry 轮的保留分支可能已被清理），
+  // 带具名理由记 not-applicable —— ⛔ 与「该读而读不到」（missing）同形（硬规则 3b/6）。
+  const candidateShaField = shas.candidateSha
+    ? packetPresent(shas.candidateSha)
+    : packetNotApplicable(
+        mode === "retry"
+          ? `task branch task/${task} no longer exists (deleted after the prior round) — re-provisioning recreates it`
+          : `no task branch exists yet for ${task} (first round)`,
+      );
+  const remainingAcField: WorkerPacket["remainingAc"] = ac.sectionFound
+    ? { state: "present", value: `${ac.checked}/${ac.total}`, note: null, checked: ac.checked, total: ac.total, items: ac.items, ordinals: ac.ordinals }
+    : {
+        ...packetMissing("task body has no recognizable `## Acceptance Criteria`/`## AC` section — acceptance cannot be evaluated"),
+        checked: null,
+        total: null,
+        items: [] as string[],
+        ordinals: [] as number[],
+      };
+  return {
+    schema: WORKER_PACKET_SCHEMA,
+    task,
+    mode,
+    root,
+    worktree: state?.worktreePath ?? null,
+    mergeTarget,
+    branchCommits: state?.branchCommits ?? null,
+    branchHeadSubject: state?.branchHeadSubject ?? null,
+    taskBodySha256: body.sha256 ? packetPresent(body.sha256) : packetMissing(body.reason ?? "task body is not readable"),
+    baseSha: baseShaField,
+    candidateSha: candidateShaField,
+    touches,
+    remainingAc: remainingAcField,
+    failure: mode === "retry" && state ? buildFailureEvidence(root, task, state, nowMs) : null,
+    attempts: state?.attempts ?? [],
+    safetyBoundaries: [...PACKET_SAFETY_BOUNDARY_MARKERS],
+  };
+}
+
+/** 构造 packet（同步；显式批量派发用）。 */
+export function buildWorkerPacket(
+  task: string,
+  root: string,
+  opts: { mode?: "first" | "retry"; nowMs?: number } = {},
+): WorkerPacket {
+  const mode = opts.mode ?? "first";
+  const nowMs = opts.nowMs ?? Date.now();
+  const mergeTarget = resolveTaskMergeTarget(task, root);
+  const state = mode === "retry" ? continueStateForTaskUnchecked(root, task) : null;
+  return assembleWorkerPacket(
+    task,
+    root,
+    mode,
+    { baseSha: gitRevParseSync(root, mergeTarget), candidateSha: gitRevParseSync(root, `task/${task}`) },
+    state,
+    mergeTarget,
+    nowMs,
+  );
+}
+
+/** 构造 packet 的异步版（常驻循环体用——⛔ spawnSync git 会冻住协调地板）。 */
+export async function buildWorkerPacketAsync(
+  task: string,
+  root: string,
+  opts: { mode?: "first" | "retry"; nowMs?: number } = {},
+): Promise<WorkerPacket> {
+  const mode = opts.mode ?? "first";
+  const nowMs = opts.nowMs ?? Date.now();
+  const mergeTarget = resolveTaskMergeTarget(task, root);
+  const state = mode === "retry" ? await continueStateForTaskUncheckedAsync(root, task) : null;
+  return assembleWorkerPacket(
+    task,
+    root,
+    mode,
+    { baseSha: await gitRevParseAsync(root, mergeTarget), candidateSha: await gitRevParseAsync(root, `task/${task}`) },
+    state,
+    mergeTarget,
+    nowMs,
+  );
+}
+
+// ── A/B replay：真实载体上的 token / 证据保留 / 判定一致性（PROMPT-COMPACT 的测量面）───────────────
+//
+// 观测口径（⛔ 不是自证）：
+//   · token 估计器 = `ceil(utf8Bytes / 4)`（本仓库无 tokenizer 依赖；artifact 同时记录字符数，读数可复核）。
+//   · 样本 = 生产载体上的【真实】任务（`.quay/worker-outcome.jsonl` 的 exited-not-landed 记录 + 对应
+//     `tasks/<id>.md`），first 样本 = 无失败记录的真实任务。⛔ 不用手写 fixture 充当读数（硬规则 4 推论三）。
+//   · 一致性 = packet 的 classification/nextAction 与【独立重算】的 judgeRetryExemption /
+//     decideExitedNotLandedAction 逐字相同；同时每个证据字段都从载体重算（哈希 / 日志内容 / AC / SHA）——
+//     packet 丢证据或改写证据会让它取假。
+
+/** 一个样本的 A/B 读数。 */
+export interface PromptCompactionSample {
+  kind: "first" | "retry";
+  task: string;
+  oldChars: number;
+  newChars: number;
+  oldTokens: number;
+  newTokens: number;
+  tokenReductionPct: number;
+  coverage: { covered: number; total: number; missing: string[] };
+  safetyBoundariesPresent: boolean;
+  safetyBoundariesMissing: string[];
+  /** 证据是否从载体独立重算一致（哈希 / 日志内容 / AC / SHA）。 */
+  evidenceVerified: boolean;
+  evidenceProblems: string[];
+  classification: string | null;
+  nextAction: string | null;
+  classificationConsistent: boolean;
+  nextActionConsistent: boolean;
+}
+
+export interface PromptCompactionReplay {
+  schema: "quay.prompt-compact-replay/v1";
+  generatedAt: string;
+  tokenEstimator: string;
+  inputs: {
+    root: string;
+    outcomesSha256: string | null;
+    outcomesRecords: number;
+    taskFiles: number;
+    firstSamples: number;
+    retrySamples: number;
+    nowMs: number;
+  };
+  thresholds: { minSamples: number; minRetries: number; minReductionPct: number };
+  summary: {
+    samples: { total: number; first: number; retry: number };
+    tokens: {
+      oldP50: number | null;
+      newP50: number | null;
+      oldP95: number | null;
+      newP95: number | null;
+      p50ReductionPct: number | null;
+      p95ReductionPct: number | null;
+    };
+    coveragePct: number | null;
+    safetyBoundariesComplete: boolean;
+    classificationConsistencyPct: number | null;
+    nextActionConsistencyPct: number | null;
+    evidenceVerifiedPct: number | null;
+    decision: "maintain" | "enable-candidate";
+    reasons: string[];
+  };
+  samples: PromptCompactionSample[];
+}
+
+/** token 估计器（确定性、可复核）：`ceil(utf8Bytes / 4)`。 */
+export function estimatePromptTokens(text: string): number {
+  return Math.ceil(Buffer.byteLength(text, "utf8") / 4);
+}
+
+function pctDrop(oldValue: number | null, newValue: number | null): number | null {
+  if (oldValue === null || newValue === null || oldValue === 0) return null;
+  return Number((((oldValue - newValue) / oldValue) * 100).toFixed(2));
+}
+
+/** 决策（AC5）：样本不足 ⇒ maintain；token 降幅 <25% ⇒ maintain；证据覆盖/安全边界/一致性任一不达
+ *  100% ⇒ maintain（不启用）；即使逐 prompt 门槛全过，统一 tasks/h + guardrail 的【生产 A/B】未测 ⇒
+ *  仍 maintain（⛔ 不以一次 replay 切换生产默认）。 */
+export function decidePromptCompaction(
+  summary: Pick<PromptCompactionReplay["summary"], "samples" | "tokens" | "coveragePct" | "safetyBoundariesComplete" | "classificationConsistencyPct" | "nextActionConsistencyPct">,
+  opts: { minSamples: number; minRetries: number; minReductionPct: number; productionAbPassed: boolean },
+): { decision: "maintain" | "enable-candidate"; reasons: string[] } {
+  const reasons: string[] = [];
+  if (summary.samples.total < opts.minSamples) reasons.push(`real samples ${summary.samples.total} < ${opts.minSamples}`);
+  if (summary.samples.retry < opts.minRetries) reasons.push(`real retry samples ${summary.samples.retry} < ${opts.minRetries}`);
+  if ((summary.tokens.p50ReductionPct ?? 0) < opts.minReductionPct) reasons.push(`P50 token drop ${summary.tokens.p50ReductionPct ?? "n/a"}% < ${opts.minReductionPct}%`);
+  if ((summary.tokens.p95ReductionPct ?? 0) < opts.minReductionPct) reasons.push(`P95 token drop ${summary.tokens.p95ReductionPct ?? "n/a"}% < ${opts.minReductionPct}%`);
+  if (summary.coveragePct !== 100) reasons.push(`evidence coverage ${summary.coveragePct ?? "n/a"}% < 100%`);
+  if (!summary.safetyBoundariesComplete) reasons.push("a safety boundary is missing from the compact rendering");
+  if (summary.classificationConsistencyPct !== 100) reasons.push(`retry classification consistency ${summary.classificationConsistencyPct ?? "n/a"}% < 100%`);
+  if (summary.nextActionConsistencyPct !== 100) reasons.push(`next-action consistency ${summary.nextActionConsistencyPct ?? "n/a"}% < 100%`);
+  if (reasons.length > 0) return { decision: "maintain", reasons };
+  if (!opts.productionAbPassed) {
+    reasons.push("per-prompt gates pass, but the unified tasks/h + first-landing/rework/regression/human-intervention A/B has no production reading yet — production default stays OFF (AC5)");
+    return { decision: "maintain", reasons };
+  }
+  reasons.push("per-prompt gates and the unified production A/B both pass");
+  return { decision: "enable-candidate", reasons };
+}
+
+/** 真实载体上的 A/B replay（CLI：`--prompt-compact-replay --out <path>`）。只读载体，写一个 artifact。 */
+export function replayPromptCompaction(opts: {
+  root: string;
+  firstLimit?: number;
+  retryLimit?: number;
+  nowMs?: number;
+  productionAbPassed?: boolean;
+}): PromptCompactionReplay {
+  const root = path.resolve(opts.root);
+  const firstLimit = opts.firstLimit ?? 40;
+  const retryLimit = opts.retryLimit ?? 40;
+  const nowMs = opts.nowMs ?? Date.now();
+  const outcomesPath = path.join(root, WORKER_OUTCOME_REL);
+  const outcomesSha = fileSha256(outcomesPath);
+
+  // ── 真实 retry 样本：每个任务取【最后一条】exited-not-landed 记录 ──
+  const records: Array<{ task: string; record: Record<string, unknown>; ts: string }> = [];
+  let outcomesRecords = 0;
+  try {
+    for (const line of fs.readFileSync(outcomesPath, "utf8").split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      outcomesRecords += 1;
+      let rec: unknown;
+      try {
+        rec = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+      if (!rec || typeof rec !== "object") continue;
+      const r = rec as Record<string, unknown>;
+      if (r.final_state !== "exited-not-landed" || typeof r.task !== "string") continue;
+      records.push({ task: r.task, record: r, ts: typeof r.ts === "string" ? r.ts : "" });
+    }
+  } catch {
+    // 载体不可读 ⇒ 0 个 retry 样本（决策因此 maintain；⛔ 不补零成「无失败」）。
+  }
+  const byTask = new Map<string, { record: Record<string, unknown>; ts: string }>();
+  for (const r of records) byTask.set(r.task, { record: r.record, ts: r.ts });
+  const retryTasks = fs.existsSync(path.join(root, "tasks"))
+    ? [...byTask.entries()]
+        .filter(([task]) => fs.existsSync(path.join(root, "tasks", `${task}.md`)))
+        .sort((a, b) => (a[1].ts < b[1].ts ? 1 : a[1].ts > b[1].ts ? -1 : a[0].localeCompare(b[0])))
+        .slice(0, retryLimit)
+        .map(([task]) => task)
+    : [];
+
+  // ── 真实 first 样本：没有失败记录的真实任务文件 ──
+  const taskFiles = fs.existsSync(path.join(root, "tasks"))
+    ? fs.readdirSync(path.join(root, "tasks")).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3))
+    : [];
+  const firstTasks = taskFiles
+    .filter((t) => !byTask.has(t))
+    .slice()
+    .sort((a, b) => {
+      const ma = fs.statSync(path.join(root, "tasks", `${a}.md`)).mtimeMs;
+      const mb = fs.statSync(path.join(root, "tasks", `${b}.md`)).mtimeMs;
+      return mb - ma || a.localeCompare(b);
+    })
+    .slice(0, firstLimit);
+
+  const samples: PromptCompactionSample[] = [];
+
+  const measure = (
+    kind: "first" | "retry",
+    task: string,
+    oldPrompt: string,
+    packet: WorkerPacket,
+  ): void => {
+    const newPrompt = renderWorkerPacket(packet);
+    const validation = validateWorkerPacket(packet);
+    const boundary = packetSafetyBoundariesPresent(newPrompt);
+    const evidenceProblems: string[] = [];
+    // 证据独立重算：packet 的每个 present 证据都必须从载体重新读得到相同值。
+    const bodyRead = readTaskBodyForPacket(root, task);
+    if (packet.taskBodySha256.state === "present" && packet.taskBodySha256.value !== bodyRead.sha256) {
+      evidenceProblems.push("taskBodySha256 does not match the task file on disk");
+    }
+    if (packet.baseSha.state === "present" && packet.baseSha.value !== gitRevParseSync(root, packet.mergeTarget)) {
+      evidenceProblems.push("baseSha does not match the merge target on disk");
+    }
+    if (packet.candidateSha.state === "present" && packet.candidateSha.value !== gitRevParseSync(root, `task/${task}`)) {
+      evidenceProblems.push("candidateSha does not match the task branch on disk");
+    }
+    const acRead = readRemainingAcItems(root, task);
+    if (packet.remainingAc.state === "present" && (packet.remainingAc.checked !== acRead.checked || packet.remainingAc.total !== acRead.total)) {
+      evidenceProblems.push("remainingAc does not match the task file on disk");
+    }
+    if (packet.failure && packet.failure.logRef.state === "present" && packet.failure.logRef.value) {
+      if (packet.failure.logSha256.value !== fileSha256(packet.failure.logRef.value)) {
+        evidenceProblems.push("logSha256 does not match the referenced log file");
+      }
+    }
+    // 判定一致性：独立重算 judgeRetryExemption / decideExitedNotLandedAction。
+    let classification: string | null = null;
+    let nextAction: string | null = null;
+    let classificationConsistent = true;
+    let nextActionConsistent = true;
+    if (kind === "retry") {
+      const record = byTask.get(task)?.record ?? null;
+      if (record !== null) {
+        const judgment = judgeRetryExemption(root, task, record, { nowMs });
+        const action = decideExitedNotLandedAction(root, task, record, judgment, { nowMs });
+        classification = judgment.verdict;
+        nextAction = action.kind;
+        classificationConsistent = packet.failure?.classification === classification;
+        nextActionConsistent = packet.failure?.nextAction === nextAction;
+      }
+    }
+    const oldTokens = estimatePromptTokens(oldPrompt);
+    const newTokens = estimatePromptTokens(newPrompt);
+    const covered = validation.coverage.filter((r) => r.state === "present" || r.state === "not-applicable").length;
+    samples.push({
+      kind,
+      task,
+      oldChars: oldPrompt.length,
+      newChars: newPrompt.length,
+      oldTokens,
+      newTokens,
+      tokenReductionPct: pctDrop(oldTokens, newTokens) ?? 0,
+      coverage: { covered, total: validation.coverage.length, missing: validation.missing },
+      safetyBoundariesPresent: boundary.allPresent,
+      safetyBoundariesMissing: boundary.missing,
+      evidenceVerified: evidenceProblems.length === 0,
+      evidenceProblems,
+      classification,
+      nextAction,
+      classificationConsistent,
+      nextActionConsistent,
+    });
+  };
+
+  for (const task of retryTasks) {
+    const state = continueStateForTaskUnchecked(root, task);
+    const oldPrompt = buildContinueWorkerPrompt(task, root, state);
+    measure("retry", task, oldPrompt, buildWorkerPacket(task, root, { mode: "retry", nowMs }));
+  }
+  for (const task of firstTasks) {
+    const oldPrompt = buildWorkerPrompt(task, root);
+    measure("first", task, oldPrompt, buildWorkerPacket(task, root, { mode: "first", nowMs }));
+  }
+
+  const oldTokens = samples.map((s) => s.oldTokens);
+  const newTokens = samples.map((s) => s.newTokens);
+  const oldP50 = quantile(oldTokens, 0.5);
+  const newP50 = quantile(newTokens, 0.5);
+  const oldP95 = quantile(oldTokens, 0.95);
+  const newP95 = quantile(newTokens, 0.95);
+  const coveragePct = samples.length
+    ? Number(((samples.filter((s) => s.coverage.missing.length === 0).length / samples.length) * 100).toFixed(2))
+    : null;
+  const classificationConsistencyPct = samples.length
+    ? Number(((samples.filter((s) => s.classificationConsistent).length / samples.length) * 100).toFixed(2))
+    : null;
+  const nextActionConsistencyPct = samples.length
+    ? Number(((samples.filter((s) => s.nextActionConsistent).length / samples.length) * 100).toFixed(2))
+    : null;
+  const evidenceVerifiedPct = samples.length
+    ? Number(((samples.filter((s) => s.evidenceVerified).length / samples.length) * 100).toFixed(2))
+    : null;
+  const thresholds = { minSamples: 30, minRetries: 10, minReductionPct: 25 };
+  const summaryBase = {
+    samples: {
+      total: samples.length,
+      first: samples.filter((s) => s.kind === "first").length,
+      retry: samples.filter((s) => s.kind === "retry").length,
+    },
+    tokens: {
+      oldP50,
+      newP50,
+      oldP95,
+      newP95,
+      p50ReductionPct: pctDrop(oldP50, newP50),
+      p95ReductionPct: pctDrop(oldP95, newP95),
+    },
+    coveragePct,
+    safetyBoundariesComplete: samples.every((s) => s.safetyBoundariesPresent),
+    classificationConsistencyPct,
+    nextActionConsistencyPct,
+    evidenceVerifiedPct,
+  };
+  const decision = decidePromptCompaction(summaryBase, {
+    ...thresholds,
+    productionAbPassed: opts.productionAbPassed ?? false,
+  });
+  return {
+    schema: "quay.prompt-compact-replay/v1",
+    generatedAt: new Date(nowMs).toISOString(),
+    tokenEstimator: "ceil(utf8Bytes / 4) — deterministic approximation; char counts are recorded alongside",
+    inputs: {
+      root,
+      outcomesSha256: outcomesSha,
+      outcomesRecords,
+      taskFiles: taskFiles.length,
+      firstSamples: firstTasks.length,
+      retrySamples: retryTasks.length,
+      nowMs,
+    },
+    thresholds,
+    summary: { ...summaryBase, decision: decision.decision, reasons: decision.reasons },
+    samples,
+  };
+}
+
 
 /** workerArgvForTask 的异步版（常驻循环体用）：覆盖语义同同步版（exact > prefix > 缺省 launchArgv），
  *  prompt 经 workerPromptForTaskAsync 取（⛔ 同步版走 continueStateForTask 的 spawnSync git）。 */
@@ -7641,6 +8596,10 @@ export async function main(argv: string[]): Promise<number> {
   let semanticFallbackReportFlag = false;
   let verifyRunFlag = false;
   let verifyRerunFlag = false;
+  let promptCompactReplayFlag = false;
+  let promptCompactOut: string | undefined;
+  let promptCompactFirstSamples: number | undefined;
+  let promptCompactRetrySamples: number | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -7682,6 +8641,11 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--semantic-fallback-report") semanticFallbackReportFlag = true;
     else if (a === "--verify-run") verifyRunFlag = true;
     else if (a === "--verify-rerun") verifyRerunFlag = true;
+    // PROMPT-COMPACT A/B replay（只读生产载体，写一个 artifact；⛔ 不参与任何派发控制流）。
+    else if (a === "--prompt-compact-replay") promptCompactReplayFlag = true;
+    else if (a === "--out") promptCompactOut = args[++i];
+    else if (a === "--first-samples") promptCompactFirstSamples = Number(args[++i]);
+    else if (a === "--retry-samples") promptCompactRetrySamples = Number(args[++i]);
     else if (a === "--help" || a === "-h") {
       console.log(
         "worker-driver — SPEC §5 阶段 2+3+4：spawn 多 worker（并发 N + 超时 SIGTERM + ⛔ 不 stash 主检出 + MCP 控制面 + 常驻选择环）\n" +
@@ -7702,6 +8666,7 @@ export async function main(argv: string[]): Promise<number> {
           "  --write-scoped-gate-cache --task <id> --develop-sha <sha>  写 scoped-gate 缓存（worker 退出前跑绿后调用；stdout 单行 JSON）\n" +
           "  --verify-run --task <id> --worktree <path> [--root <repo>]  跑逐字相同的 scoped 门并把日志压成紧凑失败表 + baseline A/B 分类（baseline-red / must-fix）；stdout 单行 JSON（exit 0=已读数 / 2=缺参）\n" +
           "  --verify-rerun --task <id> --worktree <path>  只重跑 verify-run 落下的 must-fix 文件（`{files}` 整元素 splice）；must-fix 为空 ⇒ nothing-to-rerun；rerun_command 未声明 ⇒ not-evaluated 并退回完整 scoped 门；stdout 单行 JSON\n" +
+          "  --prompt-compact-replay [--root <repo>] [--out <path>] [--first-samples <n>] [--retry-samples <n>]  只读：真实任务/失败记录上 A/B 复现 compact packet 的 token、证据覆盖与判定一致性；--out 写 artifact（缺省 stdout JSON）\n" +
           "  --append-complete-gate-event --task <id> [--actor <a>]  写 `complete` pass GateEvent 到 <root>/.quay/gate-events.jsonl（语义 fan-in workflow 的 flip 落地补写；exit 0=已写 / 2=缺参）\n" +
           "  --fan-in-flake-report [--root <repo>] [--json]  只读：按失败测试文件聚合 .quay/worker-outcome.jsonl 里的 suite 红轮次（redRounds / tasks / 首红→末红 / rerunGreenRounds），stdout 单行 JSON\n" +
           "  --record-semantic-fallback --task <id> --phase <start|end> [--fallback-outcome <landed|red|aborted>] [--run-id <id>] [--reason <s>]  写一条语义兜底尝试到 <root>/.quay/fan-in-semantic-fallback.jsonl（--phase end 必须带 --fallback-outcome；exit 0=已写 / 2=缺参或词表外取值）\n" +
@@ -7820,6 +8785,28 @@ export async function main(argv: string[]): Promise<number> {
     const cacheFile = path.join(rootDir, ".quay", "scoped-gate-cache.json");
     writeScopedGateCache(cacheFile, scopedGateKey(task, scopedGateCacheDevelopSha));
     process.stdout.write(`${JSON.stringify({ event: "scoped-gate-cache-written", task, developSha: scopedGateCacheDevelopSha, cacheFile })}\n`);
+    return 0;
+  }
+
+  // --prompt-compact-replay：PROMPT-COMPACT 的 A/B replay（只读生产载体 → 一个 artifact）。⛔ 不参与任何
+  // 派发控制流、不写任何运行态；`--out` 缺省把 artifact 打到 stdout。exit 0 = 已读数。
+  if (promptCompactReplayFlag) {
+    const report = replayPromptCompaction({
+      root: rootDir,
+      firstLimit: Number.isFinite(promptCompactFirstSamples) ? promptCompactFirstSamples : undefined,
+      retryLimit: Number.isFinite(promptCompactRetrySamples) ? promptCompactRetrySamples : undefined,
+    });
+    const json = JSON.stringify(report, null, 2) + "\n";
+    if (promptCompactOut) {
+      const outPath = path.resolve(promptCompactOut);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, json, "utf8");
+      process.stdout.write(
+        `${JSON.stringify({ event: "prompt-compact-replay", out: outPath, ...report.summary })}\n`,
+      );
+    } else {
+      process.stdout.write(json);
+    }
     return 0;
   }
 
