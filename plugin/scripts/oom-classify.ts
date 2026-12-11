@@ -56,7 +56,7 @@
 
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
-import { isDirectEntry, parseArgs as baseParseArgs, type CliSpec } from "./gate-script-base.ts";
+import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 
 /** The ONE definition of the deliberate-OOM scope prefix. Fixtures import it (⛔ they do not re-type
  *  the literal), and the verdict rule below is the only reader of it. */
@@ -266,7 +266,10 @@ function usage(script: string): string {
 }
 
 function main(argv: string[]): number {
-  const spec: CliSpec = {
+  // The spec must stay an INLINE object literal in the call: the family-wide
+  // `gate-script-base-adoption` check reads the `unknown:` mode out of the literal argument
+  // (a `const spec` indirection is unreadable to it ⇒ reported "unevaluatable").
+  const parsed = baseParseArgs(argv, {
     flags: {
       input: { type: "string" },
       since: { type: "string" },
@@ -279,8 +282,7 @@ function main(argv: string[]): number {
     minArgs: 0,
     unknown: "reject",
     help: "return",
-  };
-  const parsed = baseParseArgs(argv, spec);
+  });
   if (parsed.help) {
     process.stdout.write(usage("oom-classify.ts") + "\n");
     return 0;
