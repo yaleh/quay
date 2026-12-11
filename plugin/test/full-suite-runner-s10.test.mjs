@@ -118,6 +118,10 @@ test("AC2 negative control — a WORKTREE-scope caller is NOT let through the WA
   const { argsLog } = fakeTestShRecordingArgs(root);
   try {
     // Same seams but caller_scope=worktree ⇒ the override requires caller_scope=main ⇒ WAIT stands.
+    // RESOURCE_GATE_OWN_IDLE=0: the gate's own-cgroup-idle path (gap-resource-gate-host-psi-starves-
+    // idle-workspace) would otherwise turn the HOST-band cpu WAIT into GO on this idle test cgroup;
+    // this negative control is about the priority-override path, so the host-band WAIT must be the
+    // verdict that stands. gap-develop-baseline-fix-20261211t0851z.
     const child = runRunner({
       root,
       env: {
@@ -126,6 +130,7 @@ test("AC2 negative control — a WORKTREE-scope caller is NOT let through the WA
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
         RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
         RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
+        RESOURCE_GATE_OWN_IDLE: "0",
       },
     });
     const { code } = await waitExit(child);
@@ -200,8 +205,12 @@ test("AC1 — real two-runner race: a stale runner finishing red does NOT overwr
   try {
     // A starts first and establishes the generation.
     const childA = runRunner({ root, command: `bash ${staleF}`, laneCount: 4 });
-    await poll(() => fs.existsSync(staleStarted), { timeoutMs: 8000 });
-    await poll(() => readState(root)?.state === "running", { timeoutMs: 8000 });
+    // Load-hardening (gap-develop-baseline-fix-20261211t0851z): runner bootstrap + fake-suite child
+    // spawn measured ~8.5s on a loaded host, so the 8s polls flaked RED here while the rest of this
+    // family was already raised to 20s (see the file header: "the 5s polls were already raised to
+    // 20s"). Match that convention — this judges A's start on the state file, not a bootstrap race.
+    await poll(() => fs.existsSync(staleStarted), { timeoutMs: 20000 });
+    await poll(() => readState(root)?.state === "running", { timeoutMs: 20000 });
     const runIdA = readState(root).runId;
     assert.ok(runIdA, "runner A's running state carries a runId");
 

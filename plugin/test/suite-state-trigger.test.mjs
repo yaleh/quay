@@ -698,6 +698,13 @@ test("AC4 — the retrigger reuses the runner's resource gate: WAIT blocks the r
       QUAY_TEST_SKIP_SYSTEMD_RUN: "1",
       RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // WAIT (cpu stalled)
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+      // gap-develop-baseline-fix-20261211t0851z: (a) pin the unified CPU limit to its 60 default so
+      // the 2026-12-11 ambient RESOURCE_GATE_CPU_LIMIT=85 mitigation cannot swallow the WAIT;
+      // (b) turn off the own-cgroup-idle path (gap-resource-gate-host-psi-starves-idle-workspace) —
+      // on an idle test cgroup it converts the HOST-band cpu WAIT into GO, but this test asserts
+      // WAIT blocks the retrigger. Both are the documented seams, not production behaviour changes.
+      RESOURCE_GATE_CPU_LIMIT: "60",
+      RESOURCE_GATE_OWN_IDLE: "0",
     });
     assert.notEqual(code, 0, "WAIT ⇒ the runner exits non-zero (did not start the suite)");
     const s = readSuiteState(root);

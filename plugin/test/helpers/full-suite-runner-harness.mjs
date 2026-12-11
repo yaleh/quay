@@ -121,6 +121,13 @@ export function runRunner({ root, command, laneCount, stateDir, runner, buckets,
   // 200% the runner uses when the override is absent. Unless a test explicitly provides its own
   // limits, drop the inherited override so the child uses the runner's DEFAULT_SYSTEMD_RUN_LIMITS.
   if (!("QUAY_TEST_SYSTEMD_RUN_LIMITS" in env)) delete mergedEnv.QUAY_TEST_SYSTEMD_RUN_LIMITS;
+  // HERMETICITY (gap-develop-baseline-fix-20261211t0851z): the anchor may run under the 2026-12-11
+  // temporary mitigation that sets RESOURCE_GATE_CPU_LIMIT=85 in the ambient environment. Without
+  // clearing it, a child runner's gate reads 85 instead of the unified default 60, so the CPU-WAIT
+  // tests (cpu=70/84.77, chosen just above 60) observe GO and their "WAIT ⇒ the runner does not
+  // start" assertion fails. Same leak class as the QUAY_TEST_SYSTEMD_RUN_LIMITS deletion above; the
+  // resource-gate harness already drops it. Tests that drive the limit explicitly pass it in `env`.
+  if (!("RESOURCE_GATE_CPU_LIMIT" in env)) delete mergedEnv.RESOURCE_GATE_CPU_LIMIT;
   // gap-suite-knobs-config-file-priority: hermetic phase-concurrency knobs. The real suite launch
   // (full-suite-runner → test.sh) passes QUAY_SERIAL_CONCURRENCY / QUAY_LOWCONC_CONCURRENCY into the
   // test-file process env; those leak into the nested runner child via `...process.env` and mask the
