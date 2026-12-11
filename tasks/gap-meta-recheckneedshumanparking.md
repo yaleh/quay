@@ -1,7 +1,7 @@
 ---
 id: gap-meta-recheckneedshumanparking
 title: needs-human 复跑器缺「AC 未全勾」判据：worker 写入的这族停放理由永远落在 no-registered-judge
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
