@@ -2,7 +2,7 @@
 id: gap-adoption-checker-named-spec-unevaluatable
 title: adoption 检查器只读内联 spec ⇒ 具名 const spec 的合法写法被判 unevaluatable；且
   codeOnlyText 让报出的行号偏移
-status: todo
+status: ready
 labels:
   - gap
   - defect
