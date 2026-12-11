@@ -361,9 +361,13 @@ function trimmedSpan(code, start, end) {
  *  into an unrelated `{`. */
 function resolveNamedSpecObject(code, name) {
   const escaped = name.replace(/[$]/g, "\\$");
-  const m = new RegExp(`(?:const|let|var)\\s+${escaped}\\b[^;{}]*=\\s*\\{`).exec(code);
-  if (!m) return null;
-  const brace = m.index + m[0].length - 1;
+  const decl = new RegExp(`(?:const|let|var)\\s+${escaped}\\b[^;{}]*=\\s*\\{`, "g");
+  const hits = [...code.matchAll(decl)];
+  // TWO declarations of the same name (two functions, two files' worth of code) make the binding
+  // AMBIGUOUS: picking the first would be guessing which spec the call sees, and a guess that reads
+  // `declared` is the false-green shape (硬规则 3b). "Cannot tell" stays `unevaluatable`.
+  if (hits.length !== 1) return null;
+  const brace = hits[0].index + hits[0][0].length - 1;
   const end = matchingBracket(code, brace);
   return end < 0 ? null : code.slice(brace, end + 1);
 }
@@ -449,7 +453,7 @@ test("the spec-verdict predicate takes BOTH values — omitted vs declared, and 
 // family-wide. `unevaluatable` stays a distinct third value; what changes is HOW MUCH is read
 // statically before it is returned.
 
-test("specVerdicts: FOUR arms, four distinguishable readings — inline / named / omitted / unreadable", () => {
+test("specVerdicts: four DISTINCT readings across the arms — inline / named / omitted / unreadable", () => {
   const inline = `const p = baseParseArgs(argv, { minArgs: 0, usage: "u", unknown: "reject" });`;
   // The real shape (plugin/scripts/oom-classify.ts:269-283): a typed named const, then the call.
   const named = `const spec: CliSpec = {
@@ -468,6 +472,9 @@ const p = baseParseArgs(argv, spec);`;
   const conditional = `const spec = cond ? SPEC_A : SPEC_B;\nconst p = baseParseArgs(argv, spec);`;
   const spreadNamed = `const spec = { ...BASE_SPEC };\nconst p = baseParseArgs(argv, spec);`;
   const spreadInline = `const p = baseParseArgs(argv, { ...BASE_SPEC });`;
+  // An AMBIGUOUS binding: two declarations of the same name. Reading either one would be a guess, and
+  // a guess that answers "declared" is the false-green shape — so it is `unevaluatable`.
+  const ambiguous = `const spec = { minArgs: 0, usage: "a", unknown: "reject" };\nfunction f() {\n  const spec = { minArgs: 0, usage: "b" };\n  return baseParseArgs(argv, spec);\n}`;
   const arms = [
     ["(a) inline + unknown", inline, "declared"],
     ["(b) named const + unknown", named, "declared"],
@@ -476,6 +483,7 @@ const p = baseParseArgs(argv, spec);`;
     ["(d2) conditional construction", conditional, "unevaluatable"],
     ["(d3) named spread-only", spreadNamed, "unevaluatable"],
     ["(d4) inline spread-only", spreadInline, "unevaluatable"],
+    ["(d5) ambiguously declared binding", ambiguous, "unevaluatable"],
   ];
   for (const [label, src, expected] of arms) {
     const got = specVerdicts(src);
