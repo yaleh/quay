@@ -74,6 +74,10 @@ import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts
 import { classifyFile, type DeclaredGroup } from "./runner-grouping.ts";
 import { loadDurationAverages, orderByLpt, loadBaselineDurations, type LptReport } from "./suite-lpt-order.ts";
 import { dropRawDiagnostics, readPerFileCpuMs, readPerFileMemPeakKb } from "./measure-suite-reporter.mjs";
+// gap-suite-parallel-shard-binding — the shard PLAN reads the same rolling carrier the LPT order
+// reads; spell it through the canonical module rather than a fourth inline derivation (the
+// quay-state-paths ④ ratchet is downward-only and a new inline `path.join(root, ".quay", …)` reds it).
+import { verificationRoundPath } from "./quay-state-paths.ts";
 
 export type SuiteGroup = "serial" | "lowconc" | "main";
 export const SUITE_GROUPS: SuiteGroup[] = ["serial", "lowconc", "main"];
@@ -1125,11 +1129,7 @@ export async function runShardedSuite(opts: ShardRunOptions): Promise<ShardRunRe
   const configSha256 = shardConfigSha256(config);
   const { baseSha, candidateSha } = resolveSuiteIdentity(opts.root);
 
-  const durations = loadDurationAverages(
-    path.join(opts.mainRoot, ".quay", "verification-round.jsonl"),
-    opts.mainRoot,
-    opts.rounds,
-  );
+  const durations = loadDurationAverages(verificationRoundPath(opts.mainRoot), opts.mainRoot, opts.rounds);
   const plan = buildShardPlan(opts.files, shardCount, durations, opts.root);
   const fullSelection = plan.flatMap((s) => canonicalSelection(s, opts.root));
   const shardHashes = plan.map((s) => selectionSha256(s, opts.root));
