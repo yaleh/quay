@@ -34,11 +34,26 @@ import {
   classifyAndOrder,
   toSuiteGroup,
   groupsArgToSuiteGroups,
+  buildShardPlan,
+  divideBudgets,
+  canonicalSelection,
+  selectionSha256,
+  shardConfigSha256,
+  resultSha256,
+  sha256Hex,
+  verifyShardCertificates,
+  verifyShardCertDir,
+  normFileKey,
+  SHARD_CERT_SCHEMA,
+  SHARD_FANIN_SCHEMA,
 } from "../scripts/suite-scheduler.ts";
 import { readPerFileCpuMs } from "../scripts/measure-suite-reporter.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEDULER_CLI = path.join(__dirname, "..", "scripts", "suite-scheduler.ts");
+/** The tested checkout — the shard identity (base/candidate SHA) is resolved from a git repo, so the
+ *  shard-mode CLI tests point `--root` here while their fixture test FILES live in a temp dir. */
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
 const empty = () => ({ serial: 0, lowconc: 0, main: 0 });
 
@@ -369,7 +384,10 @@ test("runScheduler — pass/fail-neutral execution: exit aggregate = failed-file
     // nested test workers (which would skip their files and report a false green).
     const childEnv = { ...process.env };
     for (const k of Object.keys(childEnv)) {
-      if (k.startsWith("NODE_TEST_")) delete childEnv[k];
+      // Also scrub the shard-mode env: a suite run under QUAY_SUITE_SHARDS would otherwise make
+      // every INNER scheduler spawn in this file enter shard mode against its temp root (no git
+      // identity ⇒ the fan-in refuses, and the inner test reds for a reason it never asked for).
+      if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
     }
     // The scheduler now takes a RAW file list (one path per line) — classification + LPT live inside
     // (gap-suite-classification-lpt-scheduler-ts-ization). Both files are undeclared ⇒ engine ⇒ main.
@@ -417,7 +435,10 @@ test("runScheduler — the declared heavy tail runs AFTER the body and never co-
 
     const childEnv = { ...process.env, HEAVY_TRACE: trace, QUAY_SUITE_HEAVY_FILES: `${heavy1}\n${heavy2}`, QUAY_SUITE_HEAVY_MAX_CONCURRENT: "1" };
     for (const k of Object.keys(childEnv)) {
-      if (k.startsWith("NODE_TEST_")) delete childEnv[k];
+      // Also scrub the shard-mode env: a suite run under QUAY_SUITE_SHARDS would otherwise make
+      // every INNER scheduler spawn in this file enter shard mode against its temp root (no git
+      // identity ⇒ the fan-in refuses, and the inner test reds for a reason it never asked for).
+      if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
     }
     const r = spawnSync(
       process.execPath,
@@ -493,7 +514,10 @@ test("runScheduler — unified-scheduler __PERFILE__ line carries cpu_ms (route 
     fs.writeFileSync(okFile, 'import { test } from "node:test";\ntest("passes", () => {});\n');
     const childEnv = { ...process.env };
     for (const k of Object.keys(childEnv)) {
-      if (k.startsWith("NODE_TEST_")) delete childEnv[k];
+      // Also scrub the shard-mode env: a suite run under QUAY_SUITE_SHARDS would otherwise make
+      // every INNER scheduler spawn in this file enter shard mode against its temp root (no git
+      // identity ⇒ the fan-in refuses, and the inner test reds for a reason it never asked for).
+      if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
     }
     // Wire the route (a) preload seam the same way full-suite-runner.ts's suiteEnv does: the scheduler's
     // run({isolation:"process"}) children inherit NODE_OPTIONS and write their own process.cpuUsage() to
@@ -542,7 +566,10 @@ test("runScheduler — unified-scheduler __PERFILE__ line carries mem_peak_kb (r
     );
     const childEnv = { ...process.env };
     for (const k of Object.keys(childEnv)) {
-      if (k.startsWith("NODE_TEST_")) delete childEnv[k];
+      // Also scrub the shard-mode env: a suite run under QUAY_SUITE_SHARDS would otherwise make
+      // every INNER scheduler spawn in this file enter shard mode against its temp root (no git
+      // identity ⇒ the fan-in refuses, and the inner test reds for a reason it never asked for).
+      if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
     }
     // Same route (a) wiring as full-suite-runner.ts's suiteEnv (see the cpu sibling above).
     childEnv.QUAY_PERFILE_CPU_DIR = cpuDir;
@@ -566,6 +593,372 @@ test("runScheduler — unified-scheduler __PERFILE__ line carries mem_peak_kb (r
       Number(m[1]) > 90_000,
       `mem_peak_kb must reflect the fixture's real peak (>90000KB); got ${m[1]}KB`,
     );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── gap-suite-parallel-shard-binding — shard plan, certificate binding, fan-in verifier ──────────
+// The AC's four negative controls live here (base / candidate / config / test-set). They are
+// NEGATIVE CONTROLS, not fixture-only demonstrations of "can produce a hash": each one mutates ONE
+// field of ONE real certificate and asserts the fan-in refuses — with `evaluated:true`, i.e. a
+// genuine evaluated RED, never "not evaluated" waved through (硬规则 3b).
+
+const SHA_BASE = "a".repeat(40);
+const SHA_CAND = "b".repeat(40);
+const CFG_HASH = sha256Hex("config-fixture");
+
+/** A well-formed certificate for the fixture round (optionally overridden per field). */
+function certFor(files, index, count, over = {}) {
+  const assigned = canonicalSelection(files, "");
+  const perFile = (over.perFile ?? assigned.map((f) => ({ file: f, passed: true }))).map((p) => ({
+    file: p.file,
+    passed: p.passed,
+  }));
+  const exitCode = perFile.some((p) => !p.passed) ? 1 : 0;
+  const base = {
+    schema: SHARD_CERT_SCHEMA,
+    shardIndex: index,
+    shardCount: count,
+    baseSha: SHA_BASE,
+    candidateSha: SHA_CAND,
+    configSha256: CFG_HASH,
+    selectionSha256: selectionSha256(assigned, ""),
+    resultSha256: resultSha256(perFile, exitCode, ""),
+    files: assigned,
+    perFile,
+    counts: { files: perFile.length, failed: perFile.filter((p) => !p.passed).length },
+    exitCode,
+    startedAtMs: 0,
+    endedAtMs: 0,
+    wallMs: 0,
+  };
+  for (const [k, v] of Object.entries(over)) if (k !== "perFile") base[k] = v;
+  return base;
+}
+
+const FIXTURE_SHARDS = [
+  ["plugin/test/a.test.mjs", "plugin/test/d.test.mjs"],
+  ["plugin/test/b.test.mjs"],
+  ["plugin/test/c.test.mjs"],
+];
+const FIXTURE_FULL = FIXTURE_SHARDS.flat();
+const fixtureExpectations = { shardCount: 3, files: FIXTURE_FULL, root: "", baseSha: SHA_BASE, candidateSha: SHA_CAND, configSha256: CFG_HASH };
+
+test("buildShardPlan — deterministic LPT partition: disjoint, complete, and identical across input spellings/orders", () => {
+  const files = ["/r/x.test.mjs", "/r/a.test.mjs", "/r/b.test.mjs", "/r/c.test.mjs"];
+  const durations = new Map([
+    ["x.test.mjs", 10],
+    ["a.test.mjs", 8],
+    ["b.test.mjs", 1],
+    ["c.test.mjs", 1],
+  ]);
+  const plan = buildShardPlan(files, 2, durations, "/r");
+  assert.equal(plan.length, 2);
+  assert.deepEqual(plan.flat().sort(), [...files].sort(), "every file appears exactly once, in its ORIGINAL spelling");
+  // LPT greedy: x→s0, a→s1, b→s1 (8 < 10), c→s1 (9 < 10) ⇒ s0={x}, s1={a,b,c}.
+  assert.deepEqual(plan[0], ["/r/x.test.mjs"]);
+  assert.deepEqual(plan[1], ["/r/a.test.mjs", "/r/b.test.mjs", "/r/c.test.mjs"]);
+  // Same plan from the repo-relative spellings and from a shuffled input.
+  const rel = buildShardPlan(["x.test.mjs", "a.test.mjs", "b.test.mjs", "c.test.mjs"], 2, durations, "/r");
+  assert.deepEqual(rel, [
+    ["x.test.mjs"],
+    ["a.test.mjs", "b.test.mjs", "c.test.mjs"],
+  ]);
+  const shuffled = buildShardPlan(["c.test.mjs", "a.test.mjs", "x.test.mjs", "b.test.mjs"], 2, durations, "/r");
+  assert.deepEqual(shuffled, rel, "input order must not change the plan");
+  // Degenerate counts: more shards than files (some shards are empty, none loses a file) and 1 shard.
+  const many = buildShardPlan(files, 6, durations, "/r");
+  assert.equal(many.length, 6);
+  assert.equal(many.flat().length, files.length);
+  assert.deepEqual(buildShardPlan(files, 1, durations, "/r").flat().length, files.length);
+});
+
+test("divideBudgets — the parent's aggregate lane budget is DIVIDED across shards (never multiplied)", () => {
+  assert.deepEqual(divideBudgets({ serial: 8, lowconc: 4, main: 21 }, 4), { serial: 2, lowconc: 1, main: 5 });
+  const d = divideBudgets({ serial: 8, lowconc: 4, main: 21 }, 4);
+  assert.ok(d.serial + d.lowconc + d.main <= 33, "the shard arm never gets more lanes than the serial arm");
+  assert.deepEqual(divideBudgets({ serial: 1, lowconc: 1, main: 1 }, 8), { serial: 1, lowconc: 1, main: 1 });
+});
+
+test("canonicalSelection / selectionSha256 — one file, two spellings, ONE hash (absolute vs repo-relative)", () => {
+  assert.deepEqual(canonicalSelection(["/r/plugin/test/x.test.mjs", "plugin/test/x.test.mjs"], "/r"), ["plugin/test/x.test.mjs"]);
+  assert.equal(
+    selectionSha256(["/r/plugin/test/x.test.mjs", "/r/plugin/test/y.test.mjs"], "/r"),
+    selectionSha256(["plugin/test/y.test.mjs", "plugin/test/x.test.mjs"], "/r"),
+    "spelling AND order must not change the selection hash",
+  );
+  assert.notEqual(
+    selectionSha256(["plugin/test/x.test.mjs"], "/r"),
+    selectionSha256(["plugin/test/x.test.mjs", "plugin/test/y.test.mjs"], "/r"),
+    "a different set must change the hash",
+  );
+});
+
+test("shardConfigSha256 — identical effective config ⇒ identical hash; every bound field changes it", () => {
+  const base = {
+    shardCount: 4,
+    budgetsPerShard: { serial: 2, lowconc: 1, main: 5 },
+    groups: "product,engine,serial,lowconc",
+    lptEnabled: true,
+    lptRounds: 3,
+    baseline: "/r/.quay/lpt-baseline.json",
+    heavyFiles: ["plugin/test/h1.test.mjs", "plugin/test/h2.test.mjs"],
+    heavyMaxConcurrent: 1,
+    testNamePatterns: [],
+    nodeVersion: "v24.0.0",
+  };
+  const h = shardConfigSha256(base);
+  assert.equal(shardConfigSha256({ ...base, heavyFiles: [...base.heavyFiles].reverse() }), h, "member ORDER is not a config difference");
+  const variants = [
+    { shardCount: 2 },
+    { budgetsPerShard: { serial: 3, lowconc: 1, main: 5 } },
+    { groups: "product,engine" },
+    { lptEnabled: false },
+    { lptRounds: 5 },
+    { baseline: null },
+    { heavyFiles: [] },
+    { heavyMaxConcurrent: null },
+    { testNamePatterns: ["ac-1"] },
+    { nodeVersion: "v25.0.0" },
+  ];
+  for (const v of variants) {
+    assert.notEqual(shardConfigSha256({ ...base, ...v }), h, `config hash must bind ${JSON.stringify(Object.keys(v))}`);
+  }
+});
+
+test("verifyShardCertificates — a complete, consistent shard set is ACCEPTED (ok, evaluated, full verdict aggregation)", () => {
+  const certs = FIXTURE_SHARDS.map((files, i) => certFor(files, i, 3));
+  const v = verifyShardCertificates(certs, fixtureExpectations);
+  assert.equal(v.evaluated, true);
+  assert.deepEqual(v.mismatches, []);
+  assert.equal(v.ok, true);
+  assert.equal(v.files, FIXTURE_FULL.length);
+  assert.deepEqual(v.failedFiles, []);
+  assert.equal(v.verdicts["plugin/test/b.test.mjs"], true);
+  // A failed file in one shard is aggregated (and makes the round non-green at the fan-in).
+  const withFail = FIXTURE_SHARDS.map((files, i) =>
+    i === 1 ? certFor(files, i, 3, { perFile: [{ file: files[0], passed: false }] }) : certFor(files, i, 3),
+  );
+  const vf = verifyShardCertificates(withFail, fixtureExpectations);
+  assert.equal(vf.ok, true, "a failed FILE is a red round, not a broken certificate set");
+  assert.deepEqual(vf.failedFiles, ["plugin/test/b.test.mjs"]);
+});
+
+test("verifyShardCertificates AC2 负控 ①base ②candidate ③config ④test-set — each splice is a HARD red, never not-evaluated", () => {
+  const good = () => FIXTURE_SHARDS.map((files, i) => certFor(files, i, 3));
+
+  // ① base: one shard ran on another base ⇒ the shards disagree on baseSha.
+  {
+    const certs = good();
+    certs[1] = { ...certs[1], baseSha: "c".repeat(40) };
+    const v = verifyShardCertificates(certs, fixtureExpectations);
+    assert.equal(v.evaluated, true, "a mismatch must be EVALUATED — 'not evaluated' would share the shape of a pass");
+    assert.equal(v.ok, false);
+    assert.ok(v.mismatches.some((m) => m.kind === "base"), `expected a base mismatch, got ${JSON.stringify(v.mismatches)}`);
+  }
+  // ② candidate: one shard ran on another candidate commit.
+  {
+    const certs = good();
+    certs[2] = { ...certs[2], candidateSha: "d".repeat(40) };
+    const v = verifyShardCertificates(certs, fixtureExpectations);
+    assert.equal(v.evaluated, true);
+    assert.equal(v.ok, false);
+    assert.ok(v.mismatches.some((m) => m.kind === "candidate"), JSON.stringify(v.mismatches));
+  }
+  // ③ config: one shard ran with a different suite configuration.
+  {
+    const certs = good();
+    certs[0] = { ...certs[0], configSha256: sha256Hex("another-config") };
+    const v = verifyShardCertificates(certs, fixtureExpectations);
+    assert.equal(v.evaluated, true);
+    assert.equal(v.ok, false);
+    assert.ok(v.mismatches.some((m) => m.kind === "config"), JSON.stringify(v.mismatches));
+  }
+  // ④ test-set: shard 0 claims a file that shard 1 also ran (its own selection hash is recomputed so
+  //    the splice is INTERNALLY consistent — only the union check can catch it).
+  {
+    const certs = good();
+    const moved = [certs[0].files[0], certs[1].files[0]];
+    certs[0] = {
+      ...certs[0],
+      files: moved,
+      selectionSha256: selectionSha256(moved, ""),
+      perFile: [...certs[0].perFile, { file: certs[1].files[0], passed: true }],
+      counts: { files: certs[0].perFile.length + 1, failed: 0 },
+      resultSha256: resultSha256([...certs[0].perFile, { file: certs[1].files[0], passed: true }], 0, ""),
+    };
+    const v = verifyShardCertificates(certs, fixtureExpectations);
+    assert.equal(v.evaluated, true);
+    assert.equal(v.ok, false);
+    assert.ok(v.mismatches.some((m) => m.kind === "overlap"), JSON.stringify(v.mismatches));
+  }
+  // A dropped file (shard 1's only file vanishes from its selection) ⇒ missing-file.
+  {
+    const certs = good();
+    certs[1] = { ...certs[1], files: [], perFile: [], selectionSha256: selectionSha256([], ""), counts: { files: 0, failed: 0 }, resultSha256: resultSha256([], 0, "") };
+    const v = verifyShardCertificates(certs, fixtureExpectations);
+    assert.equal(v.evaluated, true);
+    assert.equal(v.ok, false);
+    assert.ok(v.mismatches.some((m) => m.kind === "missing-file"), JSON.stringify(v.mismatches));
+  }
+});
+
+test("verifyShardCertificates — zero certificates / a missing shard / a tampered result are never a pass", () => {
+  const none = verifyShardCertificates([], fixtureExpectations);
+  assert.equal(none.evaluated, false, "nothing read ⇒ NOT evaluated");
+  assert.equal(none.ok, false, "⛔ not-evaluated must not be shaped like a pass");
+  assert.ok(none.mismatches.some((m) => m.kind === "incomplete"));
+
+  const missing = verifyShardCertificates([certFor(FIXTURE_SHARDS[0], 0, 3), certFor(FIXTURE_SHARDS[2], 2, 3)], fixtureExpectations);
+  assert.equal(missing.evaluated, true);
+  assert.equal(missing.ok, false);
+  assert.ok(missing.mismatches.some((m) => m.kind === "missing-shard" && m.shard === 1), JSON.stringify(missing.mismatches));
+
+  // A result hash that no longer matches its own payload (a verdict was edited after the run).
+  const certs = FIXTURE_SHARDS.map((files, i) => certFor(files, i, 3));
+  certs[0] = { ...certs[0], perFile: [{ file: certs[0].files[0], passed: false }] };
+  const tampered = verifyShardCertificates(certs, fixtureExpectations);
+  assert.equal(tampered.ok, false);
+  assert.ok(tampered.mismatches.some((m) => m.kind === "result"), JSON.stringify(tampered.mismatches));
+});
+
+test("shard mode CLI — a REAL 3-shard run is fan-ined from disk; the verifier CLI re-verifies it, and the four splices exit 1", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sched-shard-"));
+  const certsDir = path.join(dir, "certs");
+  const files = [];
+  for (const name of ["fa", "fb", "fc"]) {
+    const f = path.join(dir, `${name}.test.mjs`);
+    fs.writeFileSync(f, `import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("${name}", () => { assert.equal(1, 1); });\n`);
+    files.push(f);
+  }
+  const childEnv = { ...process.env };
+  for (const k of Object.keys(childEnv)) {
+    if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
+  }
+  delete childEnv.QUAY_SUITE_SHARDS;
+  const runSchedulerCli = (args, input) =>
+    spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", SCHEDULER_CLI, ...args], {
+      input,
+      encoding: "utf8",
+      env: childEnv,
+    });
+  try {
+    // The REAL run: 3 shards, each child writes its own certificate; the parent verifies from disk.
+    const r = runSchedulerCli(
+      [
+        "--root", REPO_ROOT, "--main-root", REPO_ROOT,
+        "--serial-concurrency", "2", "--lowconc-concurrency", "2", "--main-concurrency", "3",
+        "--shards", "3", "--shard-certs-dir", certsDir,
+      ],
+      `${files.join("\n")}\n`,
+    );
+    assert.equal(r.status, 0, `a complete shard run must be accepted (stderr: ${r.stderr})`);
+    assert.match(r.stderr, /__SHARD_FANIN__ evaluated=true ok=true shards=3 files=3 failed=0/, r.stderr);
+    const certNames = fs.readdirSync(certsDir).filter((n) => /^shard-\d+\.json$/.test(n)).sort();
+    assert.equal(certNames.length, 3, `3 shard certificates: ${certNames}`);
+    const certs = certNames.map((n) => JSON.parse(fs.readFileSync(path.join(certsDir, n), "utf8")));
+    for (const [i, c] of certs.entries()) {
+      assert.equal(c.schema, SHARD_CERT_SCHEMA);
+      assert.equal(c.shardIndex, i);
+      assert.equal(c.shardCount, 3);
+      // AC2 — the FIVE binding fields are all present on every shard certificate.
+      assert.match(c.baseSha, /^[0-9a-f]{40}$/, `shard ${i} baseSha`);
+      assert.match(c.candidateSha, /^[0-9a-f]{40}$/, `shard ${i} candidateSha`);
+      assert.match(c.configSha256, /^[0-9a-f]{64}$/, `shard ${i} configSha256`);
+      assert.match(c.selectionSha256, /^[0-9a-f]{64}$/, `shard ${i} selectionSha256`);
+      assert.match(c.resultSha256, /^[0-9a-f]{64}$/, `shard ${i} resultSha256`);
+      assert.equal(c.counts.files, c.files.length);
+      assert.equal(c.files.length, 1, "3 files over 3 shards partitions into one each");
+    }
+    assert.equal(new Set(certs.map((c) => c.baseSha)).size, 1, "all shards bind ONE base");
+    assert.equal(new Set(certs.map((c) => c.candidateSha)).size, 1, "all shards bind ONE candidate");
+    assert.equal(new Set(certs.map((c) => c.configSha256)).size, 1, "all shards bind ONE config");
+    assert.deepEqual(certs.flatMap((c) => c.files).sort(), [...files].sort(), "the shard selections partition the full set");
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(certsDir, "fan-in.json"), "utf8"));
+    assert.equal(manifest.schema, SHARD_FANIN_SCHEMA);
+    assert.equal(manifest.verdict.ok, true);
+    assert.equal(manifest.verdict.evaluated, true);
+
+    // The verifier CLI re-derives the verdict FROM DISK (the same decision a later auditor gets).
+    const verified = runSchedulerCli(["--verify-shard-certs", certsDir], "");
+    assert.equal(verified.status, 0, `fan-in must re-verify green (stderr: ${verified.stderr})`);
+    const vJson = JSON.parse(verified.stdout);
+    assert.deepEqual([vJson.evaluated, vJson.ok, vJson.files], [true, true, 3]);
+
+    // The four splice controls THROUGH THE CLI: copy the round, mutate one field, expect exit 1.
+    const copyRound = (tag) => {
+      const d = path.join(dir, `splice-${tag}`);
+      fs.cpSync(certsDir, d, { recursive: true });
+      return d;
+    };
+    const mutate = (d, name, fn) => {
+      const p = path.join(d, name);
+      const cert = JSON.parse(fs.readFileSync(p, "utf8"));
+      fs.writeFileSync(p, `${JSON.stringify(fn(cert), null, 2)}\n`, "utf8");
+    };
+    const cases = [
+      ["base", "shard-0.json", (c) => ({ ...c, baseSha: "e".repeat(40) }), "base"],
+      ["candidate", "shard-1.json", (c) => ({ ...c, candidateSha: "f".repeat(40) }), "candidate"],
+      ["config", "shard-2.json", (c) => ({ ...c, configSha256: sha256Hex("spliced-config") }), "config"],
+      [
+        "test-set",
+        "shard-0.json",
+        (c) => {
+          const extra = JSON.parse(fs.readFileSync(path.join(certsDir, "shard-1.json"), "utf8")).files[0];
+          const files = [...c.files, extra].sort();
+          const perFile = [...c.perFile, { file: extra, passed: true }];
+          return {
+            ...c,
+            files,
+            perFile,
+            counts: { files: perFile.length, failed: 0 },
+            selectionSha256: selectionSha256(files, ""),
+            resultSha256: resultSha256(perFile, 0, ""),
+          };
+        },
+        "overlap",
+      ],
+    ];
+    for (const [tag, name, fn, expectedKind] of cases) {
+      const d = copyRound(tag);
+      mutate(d, name, fn);
+      const res = runSchedulerCli(["--verify-shard-certs", d], "");
+      assert.equal(res.status, 1, `splice '${tag}' must exit 1 (stdout: ${res.stdout})`);
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.evaluated, true, `splice '${tag}' must be EVALUATED, not 'not evaluated'`);
+      assert.equal(parsed.ok, false);
+      assert.ok(
+        parsed.mismatches.some((m) => m.kind === expectedKind),
+        `splice '${tag}' must report kind '${expectedKind}'; got ${JSON.stringify(parsed.mismatches)}`,
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("shard mode CLI — a FAILING file inside a shard is red, but the certificates still verify (the failure travels as a verdict, not as a broken binding)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sched-shard-red-"));
+  const f = path.join(dir, "boom.test.mjs");
+  fs.writeFileSync(f, 'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("boom", () => { assert.equal(1, 2); });\n');
+  const childEnv = { ...process.env };
+  for (const k of Object.keys(childEnv)) {
+    if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
+  }
+  delete childEnv.QUAY_SUITE_SHARDS;
+  try {
+    const r = spawnSync(
+      process.execPath,
+      ["--no-warnings", "--experimental-strip-types", SCHEDULER_CLI,
+        "--root", REPO_ROOT, "--main-root", REPO_ROOT,
+        "--serial-concurrency", "1", "--lowconc-concurrency", "1", "--main-concurrency", "2",
+        "--shards", "2", "--shard-certs-dir", path.join(dir, "certs")],
+      { input: `${f}\n`, encoding: "utf8", env: childEnv },
+    );
+    assert.equal(r.status, 1, `a failed file must make the shard round red (stderr: ${r.stderr})`);
+    assert.match(r.stderr, /__SHARD_FANIN__ evaluated=true ok=true shards=2 files=1 failed=1/, r.stderr);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
