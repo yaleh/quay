@@ -3049,30 +3049,19 @@ export type SelectorRootResult =
   | { ok: true; root: string; source: "explicit" | "walk-up" | "worktree-to-main" }
   | { ok: false; reason: "no-root" | "root-not-found" | "not-a-workspace-root"; detail: string };
 
-/** workspace 根的形状判据（**provider 根**，⛔ 不是「任意 git 仓库」）：
- *  ① consumer/bundle：`.quay/config.yml`（provider map 的载体）；
- *  ② bundle 回退：`package.json` + `plugin/` + `scripts/test.sh`（与 repo-root.ts 的 bundle 形状同源）。
+/** workspace 根的形状判据与向上走查：**正本在 repo-root.ts**（`repoRoot(dir, { strict: true })`
+ *  只认 provider 根两形——`.quay/config.yml` 或 bundle——且 ⛔ 不落裸 `.git` / `git rev-parse` /
+ *  `process.cwd()`，miss 值 `""`）。
+ *  ⛔ 在本文件里再拼一次 `path.join(dir, "plugin")` 会同时犯两个错：布局知识散成两处（kernel-sibling-
+ *  resolution-check 的 driver-root-anchor 规则正是判这个），且它的 miss 半边会与「解析成功」同形。
  *  ⛔ 只认 `.git` 会让任意仓库子目录被当成 workspace 根 —— 那是「解析到了却没有 provider」的假成功。 */
-function isWorkspaceRootShape(dir: string): boolean {
-  if (fs.existsSync(path.join(dir, ".quay", "config.yml"))) return true;
-  return (
-    fs.existsSync(path.join(dir, "package.json")) &&
-    fs.existsSync(path.join(dir, "plugin")) &&
-    fs.existsSync(path.join(dir, "scripts", "test.sh"))
-  );
+function walkToWorkspaceRoot(start: string): string | null {
+  return repoRoot(start, { strict: true }) || null;
 }
 
-/** 自 `start` 向上找**最近的** provider 根（⛔ 无 `process.cwd()` 兜底、⛔ 不接受裸 `.git`）。
- *  深度与 repo-root.ts 的 MAX_DEPTH 一致（16）。 */
-function walkToWorkspaceRoot(start: string): string | null {
-  let dir = path.resolve(start);
-  for (let i = 0; i < 16; i++) {
-    if (isWorkspaceRootShape(dir)) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-  return null;
+/** `dir` 自身是否就是 workspace 根（⛔ 不是「它的某个祖先」——strict 的走查会向上走，故比对返回值）。 */
+function isWorkspaceRootShape(dir: string): boolean {
+  return repoRoot(dir, { strict: true }) === path.resolve(dir);
 }
 
 /** selector 的 canonical 根（AC4）。三层输入各走一条**可核**的路径：
