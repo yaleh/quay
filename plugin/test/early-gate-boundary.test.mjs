@@ -30,7 +30,14 @@
 //         carriers via docs/analysis/early-gate-replay.json; with n below the task body's sample
 //         floor the recorded conclusion is `maintain` (not a cut-over claim).
 //   AC5 — on a green input early+final and the old final agree, and the added wall time is measured
-//         live here and checked against the 2s P95 budget.
+//         live here and checked against the 2s P95 budget. ⛔ An ABSENT cost row is a THIRD state,
+//         never a number: run_early_gate legitimately writes no row when a nested invocation's tree
+//         was already judged (QUAY_TEST_NESTED + same root) or when QUAY_TEST_SKIP_STATIC_CHECKS=1.
+//         Reading that absence as `Infinity` (this test used to do `row?.ms ?? Infinity`) turned a
+//         legal skip into a fabricated budget overrun that fan-in's baseline A/B then billed to the
+//         task. The declared skip is now recognised, re-run with the ambient skip seams cleared so
+//         the budget is MEASURED, and a row-less non-skip run fails as an instrument fault
+//         (硬规则 3b — "no reading" must not share the shape of a pass).
 //
 // Run: node --no-warnings --experimental-strip-types --test plugin/test/early-gate-boundary.test.mjs
 
@@ -53,6 +60,18 @@ const POST = readJson(path.join(FIXTURE_DIR, "real-post.json"));
 const REPLAY = readJson(REPLAY_PATH);
 
 const sha256 = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
+
+// run_early_gate's TWO DECLARED skip states. Each prints its own line to stderr and writes NO cost
+// row, because the early verdict for this tree was already taken by the outer suite (same-root
+// nested invocation) or is deliberately suppressed (0-match/smoke run). The declared message is the
+// evidence: an absent row WITHOUT it is an instrument fault, never a skip.
+const EARLY_GATE_SKIP_RE = /QUAY_TEST_(?:NESTED|SKIP_STATIC_CHECKS)=[^\n]*skipping the early gate/;
+
+// Re-running with these seams cleared makes the gate take the same code path a direct (non-suite)
+// invocation takes — the skip is a property of the AMBIENT invocation, not of the tree. Empty (not
+// deleted) values keep the variables "set" while failing the guards' `= 1` comparison.
+const CLEAR_SKIP_SEAMS = { QUAY_TEST_NESTED: "", QUAY_TEST_NESTED_ROOT: "", QUAY_TEST_SKIP_STATIC_CHECKS: "" };
+
 const tmpRoots = [];
 const mkTmp = (prefix) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -152,9 +171,16 @@ function finalStageVerdict(root) {
 /**
  * The EARLY stage: `run_early_gate` from the real registry, sourced the way the suite entry sources
  * it. It must settle the boundary verdict before any later stage exists.
+ *
+ * Three states, never two (硬规则 3b): `evaluated` (a cost row exists), `skipped` (the gate declared
+ * one of its legal skips and legitimately wrote no row), and NEITHER — an instrument fault the caller
+ * must fail on rather than read as a pass or as a number.
  */
 function earlyStageVerdict(root, extraEnv = {}) {
-  const costFile = path.join(root, "..", `early-gate-cost-${path.basename(root)}.jsonl`);
+  // A FRESH cost file per invocation. A stable path leaked rows between runs, so a skip looked like
+  // an evaluated run whenever an EARLIER invocation had recorded one — the state was unobservable
+  // exactly when it mattered (it also littered the worktree's parent directory).
+  const costFile = path.join(mkTmp("early-gate-cost-"), "cost.jsonl");
   const r = spawnSync(
     "bash",
     [
@@ -175,7 +201,17 @@ function earlyStageVerdict(root, extraEnv = {}) {
   } catch {
     cost = [];
   }
-  return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", cost };
+  const stderr = r.stderr ?? "";
+  const row = cost.find((c) => c.name === "early-import-graph-check") ?? null;
+  return {
+    code: r.status,
+    stdout: r.stdout ?? "",
+    stderr,
+    cost,
+    row,
+    evaluated: row !== null,
+    skipped: EARLY_GATE_SKIP_RE.test(stderr),
+  };
 }
 
 /** Drive a fixture's PLAN: only the stage its plan names performs the boundary judgment. */
@@ -350,14 +386,31 @@ test("AC4 — avoided work is given per class, and the conclusion is maintain wh
 
 // ── AC5 — green equivalence and the added wall-time budget ────────────────────────────────────────
 
-test("AC5 — on a green input early+final and the old final agree, and the added wall time stays under 2s P95", () => {
+test("AC5 — on a green input early+final and the old final agree, and the added wall time stays under 2s P95", (t) => {
   const runs = [];
   const verdicts = [];
+  let skipObserved = 0;
   for (let i = 0; i < 5; i += 1) {
-    const r = earlyStageVerdict(REPO_ROOT);
+    let r = earlyStageVerdict(REPO_ROOT);
+    if (r.skipped && !r.evaluated) {
+      // The ambient (suite) invocation declared a legal skip ⇒ NO cost reading exists for it.
+      // That is not a number and it is not a budget overrun: re-run with the ambient skip seams
+      // cleared so the gate actually evaluates, and measure THAT.
+      skipObserved += 1;
+      r = earlyStageVerdict(REPO_ROOT, CLEAR_SKIP_SEAMS);
+    }
+    assert.equal(r.skipped, false, `the early gate must not skip the measurement run — a skip is not a latency reading (stderr: ${r.stderr})`);
+    assert.ok(
+      r.row,
+      `run_early_gate must record an 'early-import-graph-check' cost row on ${REPO_ROOT}: a missing row with NO declared skip is an instrument fault, not a pass (exit=${r.code}, stderr: ${r.stderr})`,
+    );
+    assert.equal(r.row.verdict, "pass", `the measured row must be a real PASS, not the checker's not-evaluated third state (row: ${JSON.stringify(r.row)})`);
+    assert.equal(typeof r.row.ms, "number", `the recorded cost must be a NUMBER, never a substituted sentinel (row: ${JSON.stringify(r.row)})`);
     verdicts.push(r.code);
-    const row = r.cost.find((c) => c.name === "early-import-graph-check");
-    runs.push(row?.ms ?? Number.POSITIVE_INFINITY);
+    runs.push(r.row.ms);
+  }
+  if (skipObserved > 0) {
+    t.diagnostic(`AC5: ${skipObserved}/5 ambient invocations declared a legal early-gate skip; the budget was measured on the skip-cleared re-run instead of fabricating a value`);
   }
   assert.deepEqual(verdicts, [0, 0, 0, 0, 0], "the early gate is GREEN on this all-green tree");
   const final = finalStageVerdict(REPO_ROOT);
