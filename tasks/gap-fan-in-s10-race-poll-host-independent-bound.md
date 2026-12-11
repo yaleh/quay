@@ -2,7 +2,7 @@
 id: gap-fan-in-s10-race-poll-host-independent-bound
 title: full-suite-runner-s10 的 AC1 两跑者竞态用 8s 墙钟 poll，宿主 runner 启动 8.6s ⇒ 恒红；并清理
   /tmp 381 万陈旧条目
-status: ready
+status: done
 labels:
   - gap
   - defect
