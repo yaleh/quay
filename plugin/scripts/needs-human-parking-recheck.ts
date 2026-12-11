@@ -180,8 +180,10 @@ function firstSection(body: string, headings: readonly string[]): string | null 
 /** The UNCHECKED checkbox item texts of a section, fence-masked (`[~]` counts as unchecked — the same
  *  semantics as the kernel's countAcCheckboxes). Only the HIT LIST is built from these texts; the
  *  clean/hit VERDICT is the imported criterion's (see judgeAcNotAllChecked). The matcher mirrors
- *  ready-pool-check's unexported `uncheckedItems(stripFencedBlocks(…))`, pinned by the parity test
- *  `AC2(c)` in plugin/test/needs-human-parking-recheck.test.mjs. */
+ *  ready-pool-check's unexported `uncheckedItems(stripFencedBlocks(…))`; its item texts and item
+ *  classification are pinned by `JUDGE2(b)` / `JUDGE2(e)`, and `JUDGE2(c)` pins the VERDICT against the
+ *  flip gate over every real `tasks/*.md` body the gate can read
+ *  (plugin/test/needs-human-parking-recheck.test.mjs). */
 function uncheckedItemTexts(section: string | null): string[] {
   if (section === null) return [];
   const unfenced = section.replace(/^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$/gm, "");
