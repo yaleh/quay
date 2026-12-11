@@ -1,6 +1,6 @@
 # Dispatch gap — slot-free & candidate-ready → dispatch written (72h)
 
-Window: **2026-12-08T00:30:00.000Z → 2026-12-11T00:30:00.000Z** (72h, UTC). Generated 2026-12-11T00:38:45.971Z.
+Window: **2026-12-08T00:30:00.000Z → 2026-12-11T00:30:00.000Z** (72h, UTC). Generated 2026-12-11T00:42:08.287Z.
 
 ## 与 AC69 的区分（先读这一行）
 
@@ -8,8 +8,8 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 ## 结论（先读这一段）
 
-- **The ~50s poll is not the dispatch bottleneck.** poll-wait is quay: 0.6% · claudecodeui: 0.7% · meta-cc: 0.8% of each project's measured gap time.
-- **Candidate supply dominates:** task-not-ready quay: 60.0% · claudecodeui: 48.6% · meta-cc: 0.0%; depends-on quay: 22.8% · claudecodeui: 19.9% · meta-cc: 99.2%; touches quay: 11.3% · claudecodeui: 8.2% · meta-cc: 0.0%.
+- **The ~50s poll is not the dispatch bottleneck.** poll-wait is quay: 0.5% · claudecodeui: 0.7% · meta-cc: 0.8% of each project's measured gap time.
+- **Candidate supply dominates:** task-not-ready quay: 52.5% · claudecodeui: 48.6% · meta-cc: 0.0%; depends-on quay: 32.5% · claudecodeui: 19.9% · meta-cc: 99.2%; touches quay: 9.8% · claudecodeui: 8.2% · meta-cc: 0.0%.
 - **Idle slot-hours, per project** (never summed across a mixed workload): quay → depends-on 148.15h of 187.56h idle; claudecodeui → depends-on 207.92h of 309.43h idle; meta-cc → no-ready-candidate 358.80h of 358.85h idle.
 - **Dispatch spine** (free slot + ready candidate → dispatch written) P50/P95: quay 8.0m/1.21h · claudecodeui 4.6m/49.5m · meta-cc 12.2s/12.2s.
 - **Verdict for EVENT-DISPATCH: MAINTAIN** — the poll-zero counterfactual lifts the dispatch rate by 0.5% (the bar is ≥10% with a CI lower bound > 0). The slot-hours are in supply (depends_on / Touches / pool eligibility), not in wake-up mechanics.
@@ -39,7 +39,7 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 | project | evaluated | n | P50 | P95 | >50s | >100s | insufficient-sample | anchor-clamped | driver-down |
 |---|---|---|---|---|---|---|---|---|---|
-| quay | yes | 44 | 59.8m | 9.56h | 100.0% | 100.0% | no | 4 | 9 |
+| quay | yes | 45 | 1.03h | 9.61h | 100.0% | 100.0% | no | 4 | 9 |
 | claudecodeui | yes | 125 | 59.7m | 7.22h | 100.0% | 100.0% | no | 5 | 7 |
 | meta-cc | yes | 1 | 25.4m | 25.4m | 100.0% | 100.0% | **insufficient-sample** | 5 | 0 |
 
@@ -47,7 +47,7 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 | project | samples | spine P50 | spine P95 | poll-wait ms | poll-wait share of all gap ms |
 |---|---|---|---|---|---|
-| quay | 44 | 8.0m | 1.21h | 1946595 | 0.6% |
+| quay | 45 | 8.0m | 1.21h | 2106732 | 0.5% |
 | claudecodeui | 125 | 4.6m | 49.5m | 6176220 | 0.7% |
 | meta-cc | 1 | 12.2s | 12.2s | 12179 | 0.8% |
 
@@ -55,15 +55,15 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 | project | class | ms | share (ms) | count (primary) |
 |---|---|---|---|---|
-| quay | poll-wait | 1946595 | 0.6% | 0 |
-| quay | selector | 13652650 | 3.9% | 5 |
-| quay | touches | 39279333 | 11.3% | 15 |
-| quay | depends-on | 79429657 | 22.8% | 6 |
+| quay | poll-wait | 2106732 | 0.5% | 0 |
+| quay | selector | 13652650 | 3.4% | 5 |
+| quay | touches | 39279333 | 9.8% | 15 |
+| quay | depends-on | 129737313 | 32.5% | 7 |
 | quay | wrong-root | 0 | 0.0% | 0 |
 | quay | no-ready-candidate | 73258 | 0.0% | 0 |
-| quay | pool-ineligible | 2143882 | 0.6% | 0 |
-| quay | task-not-ready | 209349314 | 60.0% | 17 |
-| quay | unknown | 2794914 | 0.8% | 1 |
+| quay | pool-ineligible | 2143882 | 0.5% | 0 |
+| quay | task-not-ready | 209349314 | 52.5% | 17 |
+| quay | unknown | 2794914 | 0.7% | 1 |
 | claudecodeui | poll-wait | 6176220 | 0.7% | 0 |
 | claudecodeui | selector | 181434 | 0.0% | 0 |
 | claudecodeui | touches | 69552862 | 8.2% | 23 |
@@ -95,7 +95,7 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 | project | n | coverage by ms | coverage by count | unknown samples (with refs) |
 |---|---|---|---|---|
-| quay | 44 | 99.2% | 97.7% | 1 |
+| quay | 45 | 99.3% | 97.8% | 1 |
 | claudecodeui | 125 | 100.0% | 100.0% | 0 |
 | meta-cc | 1 | 100.0% | 100.0% | 0 |
 
@@ -107,7 +107,7 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 | project | dispatch events checked | readings | match | mismatch | not-evaluated |
 |---|---|---|---|---|---|
-| quay | 41 | 205 | 82 | 0 | 123 |
+| quay | 42 | 210 | 84 | 0 | 126 |
 | claudecodeui | 137 | 411 | 137 | 0 | 274 |
 | meta-cc | 6 | 30 | 6 | 0 | 24 |
 
@@ -115,9 +115,9 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 ## 50s 反事实 replay (AC5) — a READING, not a change
 
-| project | n | poll-wait ms | avoided idle slot-hours | observed dispatches/h | ceiling dispatches/h | uplift |
+| project | n | poll-wait ms | avoided idle slot-hours | observed dispatches/h | ceiling tasks/h (upper bound) | uplift |
 |---|---|---|---|---|---|---|
-| quay | 44 | 1946595 | 0.541 | 0.611 | 0.612 | 0.2% |
+| quay | 45 | 2106732 | 0.585 | 0.625 | 0.626 | 0.2% |
 | claudecodeui | 125 | 6176220 | 1.716 | 1.736 | 1.744 | 0.5% |
 | meta-cc | 1 | 12179 | 0.003 | 0.014 | 0.014 | 0.0% |
 
@@ -165,9 +165,9 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 | source | exists | lines | in window | sha256 | first | last |
 |---|---|---|---|---|---|---|
-| task-status-events | yes | 2291 | 131 | 9ead2d0c2f0f0464 | 2026-10-08T23:30:43.072Z | 2026-12-11T00:19:59.239Z |
-| worker-outcome | yes | 3917 | 107 | 5f44067b54f05a84 | 2026-08-23T07:54:29.704Z | 2026-12-11T00:19:53.588Z |
-| worker-round | yes | 2216 | 2214 | 3e380c4682df430a | 2026-12-09T06:04:51.216Z | 2026-12-11T00:35:50.911Z |
+| task-status-events | yes | 2292 | 131 | bd699641f04d8f47 | 2026-10-08T23:30:43.072Z | 2026-12-11T00:41:37.697Z |
+| worker-outcome | yes | 3918 | 108 | 1ed16a438bbaeee1 | 2026-08-23T07:54:29.704Z | 2026-12-11T00:41:23.299Z |
+| worker-round | yes | 2217 | 2214 | 02c0c6c98e29c490 | 2026-12-09T06:04:51.216Z | 2026-12-11T00:41:23.134Z |
 | dispatch-record (legacy) | yes | 304 | 0 | a9b6e39c8b563ba1 | 2026-08-14T02:50:37.569Z | 2026-10-07T08:33:02.972Z |
 
 ### claudecodeui (/data/home/yale/work/claudecodeui)
@@ -176,7 +176,7 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 |---|---|---|---|---|---|---|
 | task-status-events | yes | 3566 | 614 | 033cac99650045fd | 2026-10-10T10:48:19.311Z | 2026-12-10T23:48:31.233Z |
 | worker-outcome | yes | 2712 | 274 | eb42c2a331b244c8 | 2026-09-20T03:05:31.215Z | 2026-12-10T23:48:47.355Z |
-| worker-round | yes | 123077 | 3681 | 0edc7e0201c5f738 | 2026-09-20T02:28:52.498Z | 2026-12-11T00:38:13.010Z |
+| worker-round | yes | 123081 | 3681 | dd710cf02601672d | 2026-09-20T02:28:52.498Z | 2026-12-11T00:41:30.258Z |
 | dispatch-record (legacy) | **no** | 0 | — | — | — | — |
 
 ### meta-cc (/data/home/yale/work/meta-cc)
@@ -190,4 +190,4 @@ AC69 (`gap-ac69-suite-slot-full-should-queue-not-wait`, **done**) measured the *
 
 Replay: `node --experimental-strip-types plugin/scripts/dispatch-gap-profile.ts --project quay=/data/home/yale/work/quay --project claudecodeui=/data/home/yale/work/claudecodeui --project meta-cc=/data/home/yale/work/meta-cc --end 2026-12-11T00:30:00.000Z --window-hours 72 --out-json docs/analysis/dispatch-gap-72h.json --out-md docs/analysis/dispatch-gap-72h.md`
 
-Canonical sha256 (generatedAt removed): `80c80a9d82c3b25a640abae6870d138f8569d05834c86640d8f27403406f49d8`
+Canonical sha256 (generatedAt removed): `a481d78b0b97811d3c966133e3b69c73699c1e60fcc1f042dafaa7f5470a8469`

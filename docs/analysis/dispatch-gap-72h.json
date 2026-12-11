@@ -1,7 +1,7 @@
 {
   "schema": "quay.dispatch-gap-profile",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-11T00:38:45.971Z",
+  "generatedAt": "2026-12-11T00:42:08.287Z",
   "window": {
     "start": "2026-12-08T00:30:00.000Z",
     "end": "2026-12-11T00:30:00.000Z",
@@ -36,7 +36,7 @@
       "reason": null,
       "tasks": {
         "dir": "/data/home/yale/work/quay/tasks",
-        "files": 3342,
+        "files": 3343,
         "dependsOnEdges": 461,
         "unreadable": 0
       },
@@ -58,11 +58,11 @@
           "relPath": ".quay/task-status-events.jsonl",
           "path": "/data/home/yale/work/quay/.quay/task-status-events.jsonl",
           "exists": true,
-          "sha256": "9ead2d0c2f0f0464c88ef35b2b0d8fd3cc45dc86545e0228bf435fd86c108306",
-          "lineCount": 2291,
+          "sha256": "bd699641f04d8f47e08c578044698b2e617405d0e932cfccf6345e1f56d8c22c",
+          "lineCount": 2292,
           "malformed": 0,
           "firstRecordAt": "2026-10-08T23:30:43.072Z",
-          "lastRecordAt": "2026-12-11T00:19:59.239Z",
+          "lastRecordAt": "2026-12-11T00:41:37.697Z",
           "coversWindowStart": true,
           "evaluated": true,
           "reason": null,
@@ -73,26 +73,26 @@
           "relPath": ".quay/worker-outcome.jsonl",
           "path": "/data/home/yale/work/quay/.quay/worker-outcome.jsonl",
           "exists": true,
-          "sha256": "5f44067b54f05a848203d64fe8cda8bbb4a6935b5c69f8b86ed408bba3def86a",
-          "lineCount": 3917,
+          "sha256": "1ed16a438bbaeee16000aac0b06a9a361a7ba7b55e47dc577b5483d8bd25e579",
+          "lineCount": 3918,
           "malformed": 0,
           "firstRecordAt": "2026-08-23T07:54:29.704Z",
-          "lastRecordAt": "2026-12-11T00:19:53.588Z",
+          "lastRecordAt": "2026-12-11T00:41:23.299Z",
           "coversWindowStart": true,
           "evaluated": true,
           "reason": null,
           "type": "worker-outcome",
-          "inWindowRecords": 107
+          "inWindowRecords": 108
         },
         {
           "relPath": ".quay/worker-round.jsonl",
           "path": "/data/home/yale/work/quay/.quay/worker-round.jsonl",
           "exists": true,
-          "sha256": "3e380c4682df430a1afc142d2410f5e774d8c599312bbbf00525bd41288c5404",
-          "lineCount": 2216,
+          "sha256": "02c0c6c98e29c490dad1a8746328d3f429a7b3910c9755326bbd18fa56ad71f2",
+          "lineCount": 2217,
           "malformed": 0,
           "firstRecordAt": "2026-12-09T06:04:51.216Z",
-          "lastRecordAt": "2026-12-11T00:35:50.911Z",
+          "lastRecordAt": "2026-12-11T00:41:23.134Z",
           "coversWindowStart": false,
           "evaluated": true,
           "reason": null,
@@ -116,7 +116,7 @@
         }
       ],
       "events": {
-        "dispatches": 53,
+        "dispatches": 54,
         "releases": 54,
         "readyFlipsInWindow": 43,
         "dispatchesBeforeWindowIgnored": 3861,
@@ -125,10 +125,10 @@
       },
       "slotReleaseToDispatch": {
         "evaluated": true,
-        "n": 44,
+        "n": 45,
         "insufficientSample": false,
-        "p50Ms": 3588066,
-        "p95Ms": 34405575,
+        "p50Ms": 3712920,
+        "p95Ms": 34608474,
         "gt50sShare": 1,
         "gt100sShare": 1,
         "reason": null,
@@ -136,23 +136,23 @@
         "driverDownSamples": 9,
         "driverDownMs": 674095835,
         "slotNotFreeSamples": 0,
-        "samples": 44
+        "samples": 45
       },
       "spine": {
         "evaluated": true,
-        "n": 44,
+        "n": 45,
         "p50Ms": 479627,
         "p95Ms": 4341592,
         "insufficientSample": false
       },
       "attribution": {
         "evaluated": true,
-        "n": 44,
+        "n": 45,
         "byMs": {
-          "poll-wait": 1946595,
+          "poll-wait": 2106732,
           "selector": 13652650,
           "touches": 39279333,
-          "depends-on": 79429657,
+          "depends-on": 129737313,
           "wrong-root": 0,
           "no-ready-candidate": 73258,
           "pool-ineligible": 2143882,
@@ -163,7 +163,7 @@
           "poll-wait": 0,
           "selector": 5,
           "touches": 15,
-          "depends-on": 6,
+          "depends-on": 7,
           "wrong-root": 0,
           "no-ready-candidate": 0,
           "pool-ineligible": 0,
@@ -171,29 +171,29 @@
           "unknown": 1
         },
         "byMsShare": {
-          "poll-wait": 0.006,
-          "selector": 0.039,
-          "touches": 0.113,
-          "depends-on": 0.228,
+          "poll-wait": 0.005,
+          "selector": 0.034,
+          "touches": 0.098,
+          "depends-on": 0.325,
           "wrong-root": 0,
           "no-ready-candidate": 0,
-          "pool-ineligible": 0.006,
-          "task-not-ready": 0.6,
-          "unknown": 0.008
+          "pool-ineligible": 0.005,
+          "task-not-ready": 0.525,
+          "unknown": 0.007
         },
         "byCountShare": {
           "poll-wait": 0,
-          "selector": 0.114,
-          "touches": 0.341,
-          "depends-on": 0.136,
+          "selector": 0.111,
+          "touches": 0.333,
+          "depends-on": 0.156,
           "wrong-root": 0,
           "no-ready-candidate": 0,
           "pool-ineligible": 0,
-          "task-not-ready": 0.386,
-          "unknown": 0.023
+          "task-not-ready": 0.378,
+          "unknown": 0.022
         },
-        "coverageByMs": 0.992,
-        "coverageByCount": 0.977,
+        "coverageByMs": 0.993,
+        "coverageByCount": 0.978,
         "unknownSamples": [
           {
             "task": "gap-workspace-driver-deployment-reconciliation",
@@ -1488,6 +1488,38 @@
             "candidateReadyAt=2026-12-10T23:44:29.519Z",
             "spine: 52s ≤ poll budget 287s (observed round cadence p95 + round work)"
           ]
+        },
+        {
+          "task": "gap-selector-fastpath-deterministic-replay",
+          "dispatchAt": "2026-12-11T00:22:39.253Z",
+          "slotReleaseAt": "2026-12-10T10:21:31.460Z",
+          "candidateReadyAt": "2026-12-11T00:19:59.116Z",
+          "gapSeconds": 50467.793,
+          "supplySeconds": 50307.656,
+          "spineSeconds": 160.137,
+          "primaryClass": "depends-on",
+          "classes": [
+            {
+              "class": "depends-on",
+              "bucket": "supply",
+              "seconds": 50307.656
+            },
+            {
+              "class": "poll-wait",
+              "bucket": "spine",
+              "seconds": 160.137
+            }
+          ],
+          "refs": [
+            "worker-outcome.jsonl:3917 (dispatch)",
+            "task=gap-selector-fastpath-deterministic-replay",
+            "dispAt=2026-12-11T00:22:39.253Z",
+            "slotReleaseAt=2026-12-10T10:21:31.460Z (worker-outcome.jsonl:3912)",
+            "occupancyBefore=0/5",
+            "supply: gap-selector-fastpath-deterministic-replay depends_on unmet at 2026-12-10T10:21:31.460Z → gap-exec-profile-72h-critical-path (judgeDeps)",
+            "candidateReadyAt=2026-12-11T00:19:59.116Z",
+            "spine: 160s ≤ poll budget 287s (observed round cadence p95 + round work)"
+          ]
         }
       ],
       "idleSlot": {
@@ -1510,11 +1542,11 @@
       },
       "wrongRoot": {
         "evaluated": true,
-        "checkedEvents": 41,
-        "readings": 205,
-        "match": 82,
+        "checkedEvents": 42,
+        "readings": 210,
+        "match": 84,
         "mismatch": 0,
-        "notEvaluated": 123,
+        "notEvaluated": 126,
         "dispatchEventsMismatched": 0,
         "dispatchEventsNotEvaluated": 12,
         "samples": [],
@@ -1556,12 +1588,13 @@
       ],
       "counterfactual": {
         "evaluated": true,
-        "n": 44,
-        "pollWaitMs": 1946595,
-        "avoidedIdleSlotHours": 0.541,
+        "n": 45,
+        "pollWaitMs": 2106732,
+        "avoidedIdleSlotHours": 0.585,
         "windowHours": 72,
-        "observedDispatchesPerHour": 0.611,
-        "theoreticalCeilingDispatchesPerHour": 0.612,
+        "observedDispatchesPerHour": 0.625,
+        "theoreticalCeilingDispatchesPerHour": 0.626,
+        "theoreticalCeilingTasksPerHour": 0.626,
         "upliftPoint": 0.002,
         "assumption": "the poll-wait component alone is removed (set to 0 ms); every other component, the dispatch count and the slot cap are unchanged. The ceiling treats the recovered time as wall-clock available for dispatch, i.e. rate × window/(window − avoided/cap).",
         "productionDefaultChanged": false,
@@ -1636,11 +1669,11 @@
           "relPath": ".quay/worker-round.jsonl",
           "path": "/data/home/yale/work/claudecodeui/.quay/worker-round.jsonl",
           "exists": true,
-          "sha256": "0edc7e0201c5f738a2a2b7f74588169b081005f6596f1ae7fce099c1d1e32742",
-          "lineCount": 123077,
+          "sha256": "dd710cf02601672daf2cbc6f5f48bd9f74f06ff2ab0310122db78698a2183855",
+          "lineCount": 123081,
           "malformed": 2,
           "firstRecordAt": "2026-09-20T02:28:52.498Z",
-          "lastRecordAt": "2026-12-11T00:38:13.010Z",
+          "lastRecordAt": "2026-12-11T00:41:30.258Z",
           "coversWindowStart": true,
           "evaluated": true,
           "reason": null,
@@ -5643,6 +5676,7 @@
         "windowHours": 72,
         "observedDispatchesPerHour": 1.736,
         "theoreticalCeilingDispatchesPerHour": 1.744,
+        "theoreticalCeilingTasksPerHour": 1.744,
         "upliftPoint": 0.005,
         "assumption": "the poll-wait component alone is removed (set to 0 ms); every other component, the dispatch count and the slot cap are unchanged. The ceiling treats the recovered time as wall-clock available for dispatch, i.e. rate × window/(window − avoided/cap).",
         "productionDefaultChanged": false,
@@ -5931,6 +5965,7 @@
         "windowHours": 72,
         "observedDispatchesPerHour": 0.014,
         "theoreticalCeilingDispatchesPerHour": 0.014,
+        "theoreticalCeilingTasksPerHour": 0.014,
         "upliftPoint": 0,
         "assumption": "the poll-wait component alone is removed (set to 0 ms); every other component, the dispatch count and the slot cap are unchanged. The ceiling treats the recovered time as wall-clock available for dispatch, i.e. rate × window/(window − avoided/cap).",
         "productionDefaultChanged": false,
@@ -5947,9 +5982,9 @@
   "counterfactual": {
     "pollZero": {
       "evaluatedProjects": 3,
-      "n": 170,
-      "avoidedIdleSlotHours": 2.26,
-      "pollWaitSlotHours": 2.26
+      "n": 171,
+      "avoidedIdleSlotHours": 2.304,
+      "pollWaitSlotHours": 2.304
     },
     "assumptions": "pollZero replays the same samples with the poll-wait component set to 0 ms and every other component unchanged; a reading, NOT an action (no config is written)"
   },
@@ -5966,5 +6001,5 @@
     "note": "recorded because the task has no numeric L_D/L_G reading of its own; see the task body's Dark axis section."
   },
   "replayCommand": "node --experimental-strip-types plugin/scripts/dispatch-gap-profile.ts --project quay=/data/home/yale/work/quay --project claudecodeui=/data/home/yale/work/claudecodeui --project meta-cc=/data/home/yale/work/meta-cc --end 2026-12-11T00:30:00.000Z --window-hours 72 --out-json docs/analysis/dispatch-gap-72h.json --out-md docs/analysis/dispatch-gap-72h.md",
-  "canonicalSha256": "80c80a9d82c3b25a640abae6870d138f8569d05834c86640d8f27403406f49d8"
+  "canonicalSha256": "a481d78b0b97811d3c966133e3b69c73699c1e60fcc1f042dafaa7f5470a8469"
 }

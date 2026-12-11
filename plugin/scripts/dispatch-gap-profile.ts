@@ -1480,6 +1480,9 @@ export async function buildProjectProfile(
     windowHours: round3(windowHours),
     observedDispatchesPerHour: round3(observedDispatchRatePerHour),
     theoreticalCeilingDispatchesPerHour: round3(ceilingRatePerHour),
+    // AC5 names the ceiling in tasks/h. One dispatch is one task attempt, and landings are a SUBSET
+    // of dispatches, so this is an UPPER bound on tasks/h — never an estimate of landed tasks/h.
+    theoreticalCeilingTasksPerHour: round3(ceilingRatePerHour),
     upliftPoint: observedDispatchRatePerHour > 0 ? round3((ceilingRatePerHour - observedDispatchRatePerHour) / observedDispatchRatePerHour) : null,
     assumption:
       "the poll-wait component alone is removed (set to 0 ms); every other component, the dispatch count and the slot cap are unchanged. The ceiling treats the recovered time as wall-clock available for dispatch, i.e. rate × window/(window − avoided/cap).",
@@ -1808,7 +1811,7 @@ export function renderMarkdown(doc: DispatchGapDoc): string {
   L.push("");
   L.push("## 50s 反事实 replay (AC5) — a READING, not a change");
   L.push("");
-  L.push("| project | n | poll-wait ms | avoided idle slot-hours | observed dispatches/h | ceiling dispatches/h | uplift |");
+  L.push("| project | n | poll-wait ms | avoided idle slot-hours | observed dispatches/h | ceiling tasks/h (upper bound) | uplift |");
   L.push("|---|---|---|---|---|---|---|");
   for (const p of doc.projects) {
     const c = p.counterfactual;
