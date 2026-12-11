@@ -41,7 +41,7 @@ goal_ac: AC-960
 - [ ] `node --test plugin/test/early-gate-boundary.test.mjs` exit 0；同一真实案例 pre 必须 late-detected、post 必须 early-detected，且最终 verdict 相同。
 - [ ] fixture 不运行 `git show`、不锚短生命周期 SHA；文件内记录来源 commit 内容 sha256 与逐字 payload。
 - [ ] import 判定只调用 `plugin/scripts/import-graph-check.ts` 的现有实现；mutation 令该调用失效时历史负控必须红。
-- [ ] 真实 replay 的 failure-detection P50/P95 至少下降 50%，且避免的 LLM/tool/shell/test 次数逐类给出；无足够样本则 maintain。
+- [ ] 真实 replay 的 failure-detection P50/P95 至少下降 50%，且避免的 LLM/tool/shell/test 工作逐类给出；无足够样本则 maintain。
 - [ ] 全绿输入上 early+final 与旧 final 的 verdict 100% 等价，新增 wall time P95 ≤2s；否则不前移。
 
 ## DoD
@@ -52,6 +52,7 @@ goal_ac: AC-960
 
 - plugin/scripts/runner-static-gate.ts
 - plugin/scripts/import-graph-check.ts
+- scripts/test.sh
 - plugin/test/import-graph-check.test.mjs
 - plugin/test/early-gate-boundary.test.mjs (new)
 - plugin/test/fixtures/early-gate/real-pre.json (new)
