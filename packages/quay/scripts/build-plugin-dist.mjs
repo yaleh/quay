@@ -717,9 +717,11 @@ function coreSrcAliasPlugin() {
  *   in /tmp (ext4, /dev/vda2, ~180k entries in the tmp root)   116 ms each
  *   in /data (xfs, /dev/vdb)                                    14 ms each
  * The published artifact's own assembly happens in a throwaway tree under the RESOLVED tmp root, so
- * every real publish paid the slow side of that: 115 × ~127 ms ≈ 15 s PER PUBLISH, and
- * `plugin/test/shipped-set.test.mjs` assembles three times ⇒ ~44 s of its 55 s AC-334 budget was
- * the same unmodified source being re-bundled through this loop.
+ * every real publish paid the slow side of that: 115 × ~127 ms ≈ 15 s PER PUBLISH. HISTORICAL, not
+ * present tense: `plugin/test/shipped-set.test.mjs` USED to assemble three times through this loop
+ * ⇒ ~44 s of its 55 s AC-334 budget was the same unmodified source re-bundled here; that in-test
+ * build path was retired on 2026-12-06 (automated test paths stopped running builds) and the present
+ * criterion never calls this loop.
  *
  * ⛔ A host-read, never a literal (CLAUDE.md 硬规则 4 推论二): a hardcoded width is a host-dependent
  * constant that silently becomes a real, wrong limit on a different machine. The pool is
