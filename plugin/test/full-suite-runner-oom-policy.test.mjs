@@ -947,6 +947,37 @@ function concurrencyAwareSuite(m, { scriptFile, argvFile, firstLogFile, recovery
   return { suiteCommand: ["bash", scriptFile, "full-suite-runner.ts", "--log-file", suiteLogFile], suiteLogFile };
 }
 
+/**
+ * 与 `concurrencyAwareSuite` **同一行为契约**，但 argv 是**出厂安装形态**：
+ * `["node","--no-warnings","<dir>/dist/full-suite-runner.js","--log-file",<suiteLogFile>]`
+ * ——即 `driver-runtime.ts::resolveKernelSibling` 在非源检出里产出、`defaultMechanicalSuiteCommand`
+ * 交给恢复阶梯的那一条（gap-suite-recovery-lane-js-dist-detection 的生产输入）。
+ *
+ * ⚠️ `scriptFile` 的 basename **必须**是 `full-suite-runner.js`（谓词按 basename 锚定），且它住在
+ * `<dir>/dist/` 下以保持与安装产物同形。临时目录没有 package.json ⇒ `.js` 按 CommonJS 求值（用 `require`）。
+ */
+function concurrencyAwareSuiteDist(m, { scriptFile, argvFile, firstLogFile, recoveryLogFile, recoveryExit }) {
+  const suiteLogFile = path.join(m.base, "suite.log");
+  const script = [
+    'const fs = require("node:fs");',
+    `const argvFile = ${JSON.stringify(argvFile)};`,
+    `const firstLogFile = ${JSON.stringify(firstLogFile)};`,
+    `const recoveryLogFile = ${JSON.stringify(recoveryLogFile)};`,
+    `const recoveryExit = ${recoveryExit};`,
+    "const argv = process.argv.slice(2);",
+    'fs.appendFileSync(argvFile, `${argv.join(" ")}\\n`);',
+    "let logFile = null;",
+    'for (let i = 0; i < argv.length; i++) { if (argv[i] === "--log-file") logFile = argv[i + 1]; }',
+    'if (!logFile) { process.stderr.write("fixture: no --log-file in argv\\n"); process.exit(3); }',
+    'const isRecovery = argv.includes("--lane-count");',
+    'fs.writeFileSync(logFile, fs.readFileSync(isRecovery ? recoveryLogFile : firstLogFile, "utf8"));',
+    "process.exit(isRecovery ? recoveryExit : 1);",
+  ].join("\n");
+  fs.mkdirSync(path.dirname(scriptFile), { recursive: true });
+  fs.writeFileSync(scriptFile, `${script}\n`, "utf8");
+  return { suiteCommand: ["node", "--no-warnings", scriptFile, "--log-file", suiteLogFile], suiteLogFile };
+}
+
 /** **恢复轮**收到的旗标（每个恢复轮一行，由夹具的假 runner 落盘；文件不存在 ⇒ 空，⛔ 不是「读失败」）。
  *  谓词是 `--lane-count`：恢复轮的 argv 由 `recoverySuiteCommand` 构造 ⇒ **恒**带这一对（那正是「降了一档」
  *  的机械定义），而原轮的 argv 不带它 —— 夹具的 base 现在（生产同形地）带 `--log-file`，故不能再靠
@@ -1040,6 +1071,42 @@ test("unit — the recovery ladder is DECLARED and bounded; the step-down is com
   );
   // 非 runner 形态没有已知的并发旋钮 ⇒ null（调用方记独立 token，⛔ 不伪造「已降档」）。
   assert.equal(recoverySuiteCommand(["bash", "-c", "true"], 48), null);
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-suite-recovery-lane-js-dist-detection — 出厂安装形态下恢复阶梯**结构性不可用**。
+//
+// 缺陷：谓词只认 `full-suite-runner\.ts$`，而出厂安装里 `resolveKernelSibling`（driver-runtime.ts）
+// 把 runner 解析成 `scripts/dist/full-suite-runner.js` ⇒ `recoverySuiteCommand` 恒 null ⇒ 每个
+// hang/incomplete/OOM 轮直接记 `suite-recovery-unsupported`、一次恢复轮也不跑（claudecodeui 实测 3 轮：
+// 2026-10-29 / 2026-11-03 / 2026-12-11）。
+// ⛔ 本簇**不放松**「非 runner ⇒ null」：那正是 `delegated` / `loop.test_command` 的可区分态（硬规则 3b）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+test("AC1/AC2 unit — the runner predicate accepts BOTH delivery forms (source `.ts` / installed `dist/*.js`) on the BASENAME, and a non-runner command still yields null (a distinct, non-degradeable token)", () => {
+  // AC1 — 安装形态 argv 逐字取自 driver-runtime.ts resolveKernelSibling 的产出形状：
+  // `["node","--no-warnings","<plugin>/scripts/dist/full-suite-runner.js", …]`。
+  const installedArgv = ["node", "--no-warnings", "/x/plugin/scripts/dist/full-suite-runner.js", "--buckets", "gap-x", "--log-file", "/tmp/orig.log"];
+  const rec = recoverySuiteCommand(installedArgv, 48, "/tmp/rec-48.log");
+  assert.ok(rec !== null, "⛔ pre-fix this was null ⇒ the installed form got zero recovery rounds");
+  assert.deepEqual(
+    rec,
+    ["node", "--no-warnings", "/x/plugin/scripts/dist/full-suite-runner.js", "--buckets", "gap-x", "--log-file", "/tmp/rec-48.log", "--lane-count", "48"],
+    "the dist argv is retargeted exactly like the source form: own --log-file, then --lane-count <n>",
+  );
+  assert.equal(rec[rec.indexOf("--lane-count") + 1], "48");
+  assert.ok(!rec.includes("/tmp/orig.log"), "the original round's log path is gone");
+  // Windows separator form stays basename-anchored (the `[\\/]` half of the predicate).
+  const winArgv = ["node", "--no-warnings", "C:\\plug\\scripts\\dist\\full-suite-runner.js", "--log-file", "/tmp/orig.log"];
+  assert.notEqual(recoverySuiteCommand(winArgv, 32, "/tmp/rec-32.log"), null, "a Windows-separated dist path is still runner form");
+  // 源码形态（本仓库）照旧命中 —— 既有 `.ts` 用例已逐字钉死，这里补一条两种形态并存的对照。
+  assert.notEqual(recoverySuiteCommand(["node", "--no-warnings", "/x/plugin/scripts/full-suite-runner.ts", "--log-file", "/tmp/orig.log"], 48, "/tmp/rec-48.log"), null);
+
+  // AC2 — 非 runner 形态仍必须**可区分地**返回 null（⛔ 不是「任意 .js 都认」）。
+  assert.equal(recoverySuiteCommand(["bash", "-c", "cd /w && npm test"], 48, "/tmp/rec-48.log"), null, "a delegated shell command has no known concurrency knob");
+  assert.equal(recoverySuiteCommand(["node", "--no-warnings", "/x/plugin/scripts/some-other-runner.js"], 48, "/tmp/rec-48.log"), null, "a DIFFERENT .js is not the runner (the predicate is anchored, not `.js`-wide)");
+  // basename 锚定的两半：前缀不同 / 后缀不同都不命中。
+  assert.equal(recoverySuiteCommand(["node", "/x/scripts/xfull-suite-runner.js"], 48, "/tmp/rec-48.log"), null, "the anchor needs a path separator (or string start)");
+  assert.equal(recoverySuiteCommand(["node", "/x/scripts/full-suite-runner.ts.bak"], 48, "/tmp/rec-48.log"), null, "…and the basename must END with the runner name");
 });
 
 test("AC12 unit — the recovery reading is a FOUR-WAY SHAPE: only `complete-red` carries a failure set, so an OOM/missing record is STRUCTURALLY unable to reach the signature comparator (a mixed log keeps only the real failure)", () => {
@@ -1222,6 +1289,65 @@ test("AC10/AC11 — an incomplete round triggers EXACTLY ONE independent, full, 
   }));
   assert.equal(r2.outcome, "red", "a recovery round that is itself incomplete is never certified");
   assert.ok(!laneCountsOf(recoveryRoundsSeen(bad.argvFile)).includes("64"), "⛔ the recovery never re-runs at the ORIGINAL concurrency");
+});
+
+test("AC4 — the INSTALLED-form suite argv (`node --no-warnings …/dist/full-suite-runner.js`) really SPAWNS the recovery rung; the same dist fixture under a non-runner basename spawns ZERO (the predicate's other half, not a vacuous reading)", async (t) => {
+  const makeDistScenario = (tag) => {
+    const m = makeMechRepo(tag);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `rec-dist-${tag}-`));
+    const argvFile = path.join(dir, "argv.txt");
+    const firstLogFile = path.join(dir, "first.log");
+    const recoveryLogFile = path.join(dir, "recovery.log");
+    // 原轮：与 AC10/AC11 同形 —— 579 计划 / 65 终态 / oomKill=4，原轮并发 64（降档起点）。
+    fs.writeFileSync(firstLogFile, [
+      planLine({ planned: 579, terminal: 65, missing: 514, oomKill: 4, laneCount: 64, completeness: "not-evaluated" }),
+      formatSuiteIncompleteMarker({ reason: "oom-killed", planned: 579, terminal: 65, missing: 514, oomKill: 4, files: [] }),
+      "",
+    ].join("\n"));
+    // 恢复轮：完整、零 OOM ⇒ 应在**它自己的**读数上被认证。
+    fs.writeFileSync(recoveryLogFile, [planLine({ planned: 579, terminal: 579, missing: 0, oomKill: 0, laneCount: 48 }), ""].join("\n"));
+    const distDir = path.join(dir, "dist");
+    return {
+      m, dir, argvFile,
+      ...concurrencyAwareSuiteDist(m, {
+        scriptFile: path.join(distDir, "full-suite-runner.js"),
+        argvFile, firstLogFile, recoveryLogFile, recoveryExit: 0,
+      }),
+    };
+  };
+
+  // ① 安装形态 ⇒ 恢复轮真的被 spawn（修复前 `recoverySuiteCommand` 返回 null ⇒ 0 轮，见任务体的负控制）。
+  const ok = makeDistScenario("ok");
+  t.after(() => { rmSafe(ok.m.base); fs.rmSync(ok.dir, { recursive: true, force: true }); });
+  const r = await runMechanicalFanIn(mechOpts(ok.m, "mfi-rec-dist", {
+    task: "gap-mfh", perSuiteRunId: "mfi-rec-dist", rerunCommand: ["bash", "-c", "exit 0"],
+    suiteCommand: ok.suiteCommand, suiteLogFile: ok.suiteLogFile,
+  }));
+  assert.equal(r.outcome, "landed", `the installed-form recovery round certifies landing (step=${r.step} reason=${r.reason})`);
+  // 安装形态的固定语义穿过了整条链：fan-in 的 argv 是 `node … full-suite-runner.js`，恢复轮仍带 `--lane-count`。
+  assert.equal(ok.suiteCommand[0], "node");
+  assert.match(ok.suiteCommand[2], /(?:^|[\\/])full-suite-runner\.js$/);
+  const seen = recoveryRoundsSeen(ok.argvFile);
+  assert.ok(seen.length >= 1, `⛔ pre-fix this was 0 (suite-recovery-unsupported); post-fix the rung really ran: ${JSON.stringify(seen)}`);
+  assert.deepEqual(laneCountsOf(seen), ["48"], "…exactly one rung, at the next declared lower value");
+  const steps = trackedSteps(ok.m.repo, "mfi-rec-dist");
+  assert.equal(steps.filter((e) => e.step === "suite-recovery-unsupported").length, 0, "the installed form never falls into the unsupported branch");
+  assert.ok(steps.some((e) => e.step === "suite-recovery-certified"), "…it reaches the certification branch instead");
+
+  // ② 取假对照（同一 dist 夹具、同一条 argv 形状，只有 basename 不同）⇒ 恢复轮 = 0 且记 unsupported。
+  //    这条负控制让 ①「≥1」不可能是空转：谓词的另一半仍然对非 runner 可区分地返回 null。
+  const notRunner = makeDistScenario("notrunner");
+  t.after(() => { rmSafe(notRunner.m.base); fs.rmSync(notRunner.dir, { recursive: true, force: true }); });
+  const otherRunner = ["node", "--no-warnings", path.join(notRunner.dir, "dist", "some-other-runner.js"), ...notRunner.suiteCommand.slice(3)];
+  fs.copyFileSync(path.join(notRunner.dir, "dist", "full-suite-runner.js"), path.join(notRunner.dir, "dist", "some-other-runner.js"));
+  const r2 = await runMechanicalFanIn(mechOpts(notRunner.m, "mfi-rec-dist-nr", {
+    task: "gap-mfh", perSuiteRunId: "mfi-rec-dist-nr", rerunCommand: ["bash", "-c", "exit 0"],
+    suiteCommand: otherRunner, suiteLogFile: notRunner.suiteLogFile,
+  }));
+  assert.equal(r2.outcome, "red", "a non-runner dist command cannot be retried at a lower concurrency");
+  assert.match(String(r2.reason), /recovery unsupported for this suite entry/, "…it keeps its own distinct token");
+  // ⚠️ 零读数的配套动作：谓词对**已知为真**的样本（① 的 argvFile）是命中的 —— 已在上面断言 ≥1。
+  assert.equal(recoveryRoundsSeen(notRunner.argvFile).length, 0, "⛔ ZERO recovery attempts for a non-runner command");
 });
 
 test("AC13(a) — bounded retry: exhausting the declared ladder at its FLOOR blocks with a concrete next step naming that floor (⛔ never the same parameters again); a round already at/below the floor blocks with the distinct exhausted token", async (t) => {
