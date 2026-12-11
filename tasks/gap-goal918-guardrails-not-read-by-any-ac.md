@@ -2,7 +2,7 @@
 id: gap-goal918-guardrails-not-read-by-any-ac
 title: GOAL-918 退出条件的护栏子句没有任何判据读：提案（选项 a）新增一条 AC，在与主指标同一个生产 A/B 载体上判首次落地率 /
   worker rounds per task P50,P95 / 回归与人工干预
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
