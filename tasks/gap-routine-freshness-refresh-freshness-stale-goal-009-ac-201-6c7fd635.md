@@ -11,6 +11,9 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 margin 106 commits is below the 143 commits the tip would advance at the worst observed hourly burst before the next look plus a coldstart run finishes; evidence is already 79.2h old
