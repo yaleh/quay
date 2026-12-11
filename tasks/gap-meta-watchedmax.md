@@ -1,7 +1,7 @@
 ---
 id: gap-meta-watchedmax
 title: resident anchor never self-refreshes on a fix to a module a kind's loop IMPORTS
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
