@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c1-5ibcgo
 title: "[cross-project dogfood] Quay's ready-pool-check flags AC text containing
   '落地后' as executor-unsatisfiable even when it is only a deadline bound…"
-status: ready
+status: done
 labels:
   - gap
   - cross-project-dogfood
