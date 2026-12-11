@@ -3303,13 +3303,21 @@ export async function run(argv: string[]): Promise<number> {
   if (!skipGate) {
     const gate = checkResourceGate(root);
     resourceGateReport = gate.report;
-    const gateJson = gate.report ? JSON.stringify(gate.report) : JSON.stringify({ evaluated: false, raw: gate.output });
+    // The gate is invoked with `--json`, so its OWN stdout already IS the serialized report — persist
+    // that text instead of re-serializing the parsed object. ⛔ Not cosmetic: a code-position
+    // `JSON.stringify(` here would enrol this file in the stdout-pipe-exit ratchet
+    // (plugin/test/stdout-pipe-exit-guard.test.mjs) for a payload that is written to a LOG FILE and
+    // never to stdout — a false positive the ratchet cannot distinguish, and its baseline may never
+    // be raised. Flatten to ONE bounded line (the report is one JSON object; a 4KB single line is
+    // exactly what the sibling markers avoid).
+    const gateReportLine =
+      gate.output.split("\n").map((line) => line.trim()).filter(Boolean).join(" ") || "(no report)";
     const gateReason = String(gate.report?.reason ?? "resource gate report was unreadable");
     if (!gate.ok) {
       process.stderr.write(
         `full-suite-runner: resource gate says WAIT — NOT starting (state untouched; re-tick when the gate reports GO)\n${gate.output}\n`
       );
-      appendSuiteLogMarker(logFile, `# RESOURCE-GATE-REPORT ${gateJson}`);
+      appendSuiteLogMarker(logFile, `# RESOURCE-GATE-REPORT ${gateReportLine}`);
       recordSuiteNotRun(logFile, "resource-gate-wait", `resource gate says WAIT — ${gateReason}`);
       return 1;
     }

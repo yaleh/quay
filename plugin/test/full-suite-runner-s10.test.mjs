@@ -90,17 +90,26 @@ test("AC2 — for a MAIN-scope root the runner passes --main-repo-priority: the 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-ac2p-"));
   const { argsLog } = fakeTestShRecordingArgs(root);
   try {
-    // cpu=70 is above the base limit (60) ⇒ WAIT normally. caller_scope=main + worktree_node_tests=6
-    // ⇒ the AC2 priority override fires ONLY IF the runner passed --main-repo-priority (it does for a
-    // non-worktree root). If the flag were absent the gate would WAIT and the suite would never spawn.
+    // 2026-12-11 (032e9611c, gap-meta-host-psi-high-capacity-available): the WAIT this pair asserts
+    // is now driven by the HARD LOAD gate, not by cpu PSI — a high host cpu PSI with mem/load in band
+    // is an OBSERVATION (classification=host-psi-high-capacity-available ⇒ GO), so the old
+    // CPU_AVG10=70 recipe made both arms GO and this positive control pass vacuously.
+    // pre-fix reading: cpu=70 alone ⇒ verdict=GO ⇒ priority_override never consulted.
+    // Now: load >= nproc × LOAD_OVER_FACTOR (8 >= 2×4) really WAITs, and caller_scope=main +
+    // worktree_node_tests=6 lets the priority override flip it to GO ONLY IF the runner passed
+    // --main-repo-priority (it does for a non-worktree root). Same recipe as s02 AC3-WAIT / s12 AC1.
+    // A high CPU_AVG10 value stays in as the other half of the control (high PSI alone no longer
+    // refuses). RESOURCE_GATE_OWN_IDLE is gone on purpose: own_idle no longer feeds the verdict.
     const child = runRunner({
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0",
-        RESOURCE_GATE_TEST_CPU_AVG10: "70",
-        RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+        RESOURCE_GATE_TEST_CPU_AVG10: "70", // high host PSI = observation, not a refusal
+        RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", // 2048 threshold ⇒ mem_wait=0
         RESOURCE_GATE_TEST_CALLER_SCOPE: "main",
         RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
+        RESOURCE_GATE_TEST_NPROC: "4",
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // hard load WAIT (load >= 2*nproc)
       },
     });
     const { code } = await waitExit(child);
@@ -117,20 +126,19 @@ test("AC2 negative control — a WORKTREE-scope caller is NOT let through the WA
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-ac2n-"));
   const { argsLog } = fakeTestShRecordingArgs(root);
   try {
-    // Same seams but caller_scope=worktree ⇒ the override requires caller_scope=main ⇒ WAIT stands.
-    // RESOURCE_GATE_OWN_IDLE=0: the gate's own-cgroup-idle path (gap-resource-gate-host-psi-starves-
-    // idle-workspace) would otherwise turn the HOST-band cpu WAIT into GO on this idle test cgroup;
-    // this negative control is about the priority-override path, so the host-band WAIT must be the
-    // verdict that stands. gap-develop-baseline-fix-20261211t0851z.
+    // Same seams as the positive control BUT caller_scope=worktree ⇒ the priority override requires
+    // caller_scope=main ⇒ the load WAIT stands. The fixture differs from the positive control in
+    // exactly ONE value, so a green here is attributable to the scope half and nothing else.
     const child = runRunner({
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0",
-        RESOURCE_GATE_TEST_CPU_AVG10: "70",
+        RESOURCE_GATE_TEST_CPU_AVG10: "70", // high host PSI = observation, not a refusal
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
         RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
         RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
-        RESOURCE_GATE_OWN_IDLE: "0",
+        RESOURCE_GATE_TEST_NPROC: "4",
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // the same hard load WAIT as the positive control
       },
     });
     const { code } = await waitExit(child);
