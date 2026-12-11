@@ -1184,6 +1184,11 @@ export async function runShardedSuite(opts: ShardRunOptions): Promise<ShardRunRe
       stdio: ["pipe", "inherit", "inherit"],
       env,
     });
+    // A child that exits before draining stdin (it refused an incomplete environment, or crashed
+    // during startup) closes the pipe under the write. WITHOUT this handler that EPIPE surfaces as
+    // an unhandled 'error' event and kills the PARENT — turning one broken shard into "no verdict at
+    // all" instead of the honest "shard N produced no certificate" (which the verifier reports).
+    child.stdin.on("error", () => {});
     child.stdin.write(`${shardFiles.join("\n")}\n`);
     child.stdin.end();
     return new Promise<number>((resolve) => {
