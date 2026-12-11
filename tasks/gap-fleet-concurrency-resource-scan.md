@@ -79,3 +79,10 @@ goal_ac: AC-965
 - docs/analysis/fleet-concurrency-scan.json (new)
 - docs/analysis/fleet-concurrency-scan.md (new)
 - tasks/gap-fleet-concurrency-resource-scan.md
+
+## Blocker
+
+**2026-12-11T02:43:04.244Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
