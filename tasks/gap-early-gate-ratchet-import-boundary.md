@@ -1,7 +1,7 @@
 ---
 id: gap-early-gate-ratchet-import-boundary
 title: P0 EARLY-GATE：ratchet/import 边界前移并用 AC230 形态做真实历史双向复现
-status: ready
+status: done
 labels:
   - gap
   - optimization
