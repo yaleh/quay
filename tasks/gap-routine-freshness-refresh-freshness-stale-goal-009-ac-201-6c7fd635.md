@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-201-6c7fd635
 title: "freshness-refresh: margin 106 commits is below the 143 commits the tip
   would advance at the worst observed hourly burst before the next look plus a
   coldstart run finishes; evidence"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
