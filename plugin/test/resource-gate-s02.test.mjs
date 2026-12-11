@@ -170,6 +170,36 @@ test("AC1 (structural + real carrier) — the own cgroup is derived from /proc/s
   assert.match(r.stdout, /own_idle_enabled=1/, "the mechanism must be on by default");
 });
 
+test("AC1 (observation record) — JSON binds timestamp, gate PID, direct cgroup path, quota, and throttle fields", () => {
+  const dir = ownCgroupFixture({ psi: "0.00" });
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+  const j = JSON.parse(r.stdout.trim());
+  assert.match(j.gate_timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.ok(Number.isInteger(j.gate_pid) && j.gate_pid > 0, "the gate PID must be a positive integer");
+  assert.match(fs.readFileSync(GATE, "utf8"), /^GATE_PID=\$\$$/m, "the recorded PID must come from this gate process");
+  assert.equal(j.own_cgroup, dir, "the direct cgroup path must be the same path used for its readings");
+  assert.equal(j.own_cpu_max, "max 100000");
+  assert.equal(j.own_throttled, "not-limited");
+  assert.equal(j.own_nr_throttled_before, null);
+  assert.equal(j.own_nr_throttled_after, null);
+  assert.equal(j.own_nr_throttled_delta, null);
+});
+
+test("AC2 (observation negative) — missing cpu.max is explicit and cannot claim own-idle", () => {
+  const dir = ownCgroupFixture({ psi: "0.00" });
+  fs.rmSync(`${dir}/cpu.max`);
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.own_cpu_stall_avg10, 0);
+  assert.equal(j.own_cpu_max, "unreadable");
+  assert.equal(j.own_throttled, "unreadable");
+  assert.equal(j.own_nr_throttled_before, null);
+  assert.equal(j.own_nr_throttled_after, null);
+  assert.equal(j.own_nr_throttled_delta, null);
+  assert.equal(j.own_idle, 0);
+  assert.equal(j.verdict, "WAIT");
+});
+
 test("AC2 (negative arm) — same host reading but the own cgroup IS stalled ⇒ WAIT (the own reading can take the false direction)", () => {
   const dir = ownCgroupFixture({ psi: "50.00" });
   const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite"]);
@@ -199,10 +229,16 @@ test("AC2 (negative arm, REAL throttle read) — same host reading but the own c
     `for i in $(seq 1 60); do printf 'nr_periods 10\\nnr_throttled %s\\nthrottled_usec 0\\n' "$i" > '${dir}/cpu.stat'; sleep 0.02; done`,
   ]);
   try {
-    const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite"]);
+    const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
     assert.equal(r.status, 1, `a throttling own cgroup must WAIT, got ${r.status}\n${r.stdout}`);
-    assert.match(r.stdout, /own_throttled=throttling/, "the throttle reading must be printed, not folded away");
-    assert.match(r.stdout, /=> WAIT: CPU 饥饿/);
+    const j = JSON.parse(r.stdout.trim());
+    assert.equal(j.verdict, "WAIT");
+    assert.equal(j.own_cpu_max, "50000 100000");
+    assert.equal(j.own_throttled, "throttling");
+    assert.ok(Number.isInteger(j.own_nr_throttled_before));
+    assert.ok(Number.isInteger(j.own_nr_throttled_after));
+    assert.equal(j.own_nr_throttled_delta, j.own_nr_throttled_after - j.own_nr_throttled_before);
+    assert.ok(j.own_nr_throttled_delta > 0, "the recorded throttle delta must be positive");
   } finally {
     writer.kill("SIGKILL");
   }
