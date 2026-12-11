@@ -569,6 +569,15 @@ test("human report — the NOT-EVALUATED language/dir counts appear ABOVE the de
 // Two arms, because one cannot do both jobs: the real-repo arm asserts the contract on the payload
 // consumers actually read; the >64 KiB arm is the only one that fails DETERMINISTICALLY if the
 // producer regresses (the 11 KB payload is a race).
+//
+// AC-306 regression (gap-ac306-arch-coverage-piped-stdout-truncated) — why the real-repo arm asserts
+// `evaluated === true` and not only "it parses": AC-306's criterion branch 3 is
+// `--json | node -e '…JSON.parse(…); j.evaluated===true && …'`, and the goal ledger holds that SAME
+// tree on BOTH sides of the defect (11:14:24 verdict=pass, 11:37:45 verdict=fail). A parse-only
+// assertion would have stayed green whenever the payload happened to shrink under one 8192-byte
+// block (硬规则 3b: the arm would go hollow without saying so). So this test pins every branch the
+// criterion itself judges — parseOk ∧ evaluated===true ∧ pipe bytes == file bytes ∧ > 8192 — on the
+// criterion's own carrier, and the >64 KiB arm keeps the truncation reproducible non-racily.
 
 const ARCH_PRODUCER = (args) => ({ cmd: process.execPath, args: ["--no-warnings", "--experimental-strip-types", SCRIPT, ...args] });
 
@@ -583,6 +592,10 @@ test("AC-305: `--json` through a REAL SHELL PIPE is byte-identical to the file r
   assert.equal(piped.status, 0, `the pipe consumer must succeed (stderr=${piped.stderr})`);
   assert.ok(piped.report, "the consumer's own report must be readable");
   assert.equal(piped.report.parseOk, true, `JSON.parse failed: ${piped.report.error ?? ""}`);
+  // AC-306's criterion branch 3 judges `j.evaluated===true`; pin it on the pipe, not only on the
+  // in-process run below. The consumer reports `null` when the key is absent, so this cannot pass by
+  // the document merely being parseable (硬规则 3b).
+  assert.equal(piped.report.evaluated, true, "the piped report must still claim evaluated:true — a report whose input could not be read is exit 2, not a pass");
   const file = runToFile(ARCH_PRODUCER(args), path.join(tmp, "report.json"));
   assert.equal(file.status, 0, `the file-redirect arm must be green (stderr=${file.stderr})`);
   assert.equal(piped.report.bytes, file.bytes, "the piped report must be byte-identical to the file report");
