@@ -118,3 +118,11 @@ bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e --host
 
 - L_D import-graph-check: files=674 edges=1989 valueSccs=0 typeSccs=0 reverseEdges=0（本任务分支 tip `5bfb7339a` 上实跑 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json`，`verdict.ok=true`；本变更只加一条 JSON 字符串，未新增/移动/删除任何 import 边）
 - L_G 该轴仍暗,理由:本次只改 producer 映射的一条前置文本与任务体，未改 packages/ 依赖结构，未运行 archguard 仪器
+
+## Blocker
+
+**2026-12-11T12:43:13.353Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：5602cbf2-e39c-418a-be3a-f90c323fc73e
