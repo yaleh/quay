@@ -66,7 +66,7 @@ $ node -e 'process.stdout.write("x".repeat(50000)); process.exitCode=3' | wc -c
 
 ## Acceptance Criteria
 
-- [ ] **AC1（判据本体取真）** 在仓库根逐字执行 AC-305 的三条判据串（不得改写、不得跳过任一支），`exit 0`；且单独打印每一支的退出码，三支皆为 0：
+- [x] **AC1（判据本体取真）** 在仓库根逐字执行 AC-305 的三条判据串（不得改写、不得跳过任一支），`exit 0`；且单独打印每一支的退出码，三支皆为 0：
   ```
   f=plugin/scripts/sh-census-check.ts
   [ -f "$f" ]; echo "arm1=$?"
@@ -75,11 +75,11 @@ $ node -e 'process.stdout.write("x".repeat(50000)); process.exitCode=3' | wc -c
   echo "arm3=$?"
   ```
   判据：三行均为 0。**反例（必先实测一次，证明谓词能取假）**：把同一命令的 producer 换回 `git stash` 前的 `process.exit(main(...))` 版本，`arm3` 必须非 0 —— 若换回旧实现仍是 0，说明修的不是这个机制。
-- [ ] **AC2（管道载体被测试钉住，且不能空转）** `plugin/test/sh-census-check.test.mjs` 新增一条测试：以**真管道**（`spawn` 且不 `spawnSync`）跑 `--json`，断言 ①`JSON.parse` 成功、②`evaluated===true`、③`totals.scripts>0`、④**收到的字节数 > 8192 且等于同一次 `--json > file` 的字节数**。判据：`--test-name-pattern` 选中该条时 `tests 1 / pass 1 / fail 0`；且把该测试里的 producer 指向一个被临时改回 `process.exit(...)` 的副本时，该条必须**取红**（把这一臂的实测输出贴进 Evidence）。⛔ 只断言"能解析"而不比较字节数，等于把 3b 的空转写进测试。
-- [ ] **AC3（兄弟实例同修，硬规则 5b）** `plugin/scripts/arch-coverage-report.ts` 同一改法修复；`plugin/test/arch-coverage-report.test.mjs` 增加与 AC2 同形的真管道断言（同样要求字节数相等且 > 8192）。判据：`node --experimental-strip-types plugin/scripts/arch-coverage-report.ts --json 2>/dev/null | wc -c` 的输出等于 `… --json 2>/dev/null > f; wc -c < f` 的输出，且两者皆 > 8192（修复前实测 8192 vs 11008）。
-- [ ] **AC4（三态退出码保真，负控制）** `--selftest` 的 `no-sh-not-evaluated`（期望 `exit=2`）与 `baseline-raised-above-head`（期望 `exit=1`）两例仍 PASS。判据：`--selftest` 输出里这两行的 reading 仍含 `exit=2` / `exit=1`，且整体 `SELFTEST: all fixture cases PASS`、exit 0。⛔ 若任一变成 `exit=0`，本 AC 取假（把"未评估/超基线"压成"合格"）。
-- [ ] **AC5（这一类变成可测的，且守卫能取假）** 新增 `plugin/test/stdout-pipe-exit-guard.test.mjs`：对 `plugin/scripts/*.ts` 计"同时含 `process.exit(` 与 `console.log(JSON.stringify`"的文件数，断言 `count ≤ BASELINE`（`BASELINE` 为落地时实测值，常量旁注明测法/日期/被排除项）；并含两臂注入用例（干净 fixture ⇒ 绿；fixture 增一个位点 ⇒ **红**）。判据：该测试文件在 `scripts/test.sh` 默认 glob 下运行 `tests N / pass N / fail 0`，且两臂注入结果如实（红臂确实红）。**落地时必须把 `BASELINE` 的实际读数贴进 Evidence**（本轮未落地前的参考读数：52）。
-- [ ] **AC6（不越界改基线）** `node --experimental-strip-types plugin/scripts/sh-census-check.ts --json` 的 `totals.scripts`、`totals.embeddedInterpreterLines`、`verdict.baselineRaised` 与本轮落库前读数一致（scripts=146、embeddedInterpreterLines=6950、baselineRaised=[]），`plugin/sh-census-baseline.json` 无改动。判据：`git diff --stat` 不含 `plugin/sh-census-baseline.json`，且上述三个值逐项相等。**反例语义**：任一值变化 ⇒ 说明动了 Touches 外的 `.sh`，按越界处理。
+- [x] **AC2（管道载体被测试钉住，且不能空转）** `plugin/test/sh-census-check.test.mjs` 新增一条测试：以**真管道**（`spawn` 且不 `spawnSync`）跑 `--json`，断言 ①`JSON.parse` 成功、②`evaluated===true`、③`totals.scripts>0`、④**收到的字节数 > 8192 且等于同一次 `--json > file` 的字节数**。判据：`--test-name-pattern` 选中该条时 `tests 1 / pass 1 / fail 0`；且把该测试里的 producer 指向一个被临时改回 `process.exit(...)` 的副本时，该条必须**取红**（把这一臂的实测输出贴进 Evidence）。⛔ 只断言"能解析"而不比较字节数，等于把 3b 的空转写进测试。
+- [x] **AC3（兄弟实例同修，硬规则 5b）** `plugin/scripts/arch-coverage-report.ts` 同一改法修复；`plugin/test/arch-coverage-report.test.mjs` 增加与 AC2 同形的真管道断言（同样要求字节数相等且 > 8192）。判据：`node --experimental-strip-types plugin/scripts/arch-coverage-report.ts --json 2>/dev/null | wc -c` 的输出等于 `… --json 2>/dev/null > f; wc -c < f` 的输出，且两者皆 > 8192（修复前实测 8192 vs 11008）。
+- [x] **AC4（三态退出码保真，负控制）** `--selftest` 的 `no-sh-not-evaluated`（期望 `exit=2`）与 `baseline-raised-above-head`（期望 `exit=1`）两例仍 PASS。判据：`--selftest` 输出里这两行的 reading 仍含 `exit=2` / `exit=1`，且整体 `SELFTEST: all fixture cases PASS`、exit 0。⛔ 若任一变成 `exit=0`，本 AC 取假（把"未评估/超基线"压成"合格"）。
+- [x] **AC5（这一类变成可测的，且守卫能取假）** 新增 `plugin/test/stdout-pipe-exit-guard.test.mjs`：对 `plugin/scripts/*.ts` 计"同时含 `process.exit(` 与 `console.log(JSON.stringify`"的文件数，断言 `count ≤ BASELINE`（`BASELINE` 为落地时实测值，常量旁注明测法/日期/被排除项）；并含两臂注入用例（干净 fixture ⇒ 绿；fixture 增一个位点 ⇒ **红**）。判据：该测试文件在 `scripts/test.sh` 默认 glob 下运行 `tests N / pass N / fail 0`，且两臂注入结果如实（红臂确实红）。**落地时必须把 `BASELINE` 的实际读数贴进 Evidence**（本轮未落地前的参考读数：52）。
+- [x] **AC6（不越界改基线）** `node --experimental-strip-types plugin/scripts/sh-census-check.ts --json` 的 `totals.scripts`、`totals.embeddedInterpreterLines`、`verdict.baselineRaised` 与本轮落库前读数一致（scripts=146、embeddedInterpreterLines=6950、baselineRaised=[]），`plugin/sh-census-baseline.json` 无改动。判据：`git diff --stat` 不含 `plugin/sh-census-baseline.json`，且上述三个值逐项相等。**反例语义**：任一值变化 ⇒ 说明动了 Touches 外的 `.sh`，按越界处理。
 
 ## Definition of Done
 
@@ -98,4 +98,68 @@ $ node -e 'process.stdout.write("x".repeat(50000)); process.exitCode=3' | wc -c
 - `plugin/test/sh-census-check.test.mjs`
 - `plugin/test/arch-coverage-report.test.mjs`
 - `plugin/test/stdout-pipe-exit-guard.test.mjs`
+- `plugin/test/helpers/shell-pipe-producer.mjs`
 - `tasks/gap-ac305-sh-census-json-pipe-exit-truncation.md`
+
+## Evidence
+
+全部读数取自本任务 worktree 的仓库根（`/home/yale/work/quay-worktrees/gap-ac305-sh-census-json-pipe-exit-truncation`），2026-12-11；实现提交 `eee07507d`。
+
+**AC1 —— AC-305 判据三支（逐字原文，未改写）**
+
+```
+arm1=0
+arm2=0
+arm3=0
+```
+
+**AC1 反例（谓词能取假）—— 附带一条推翻任务前提的实测**
+
+- producer 换回 HEAD 的 `process.exit(main(process.argv))`，真实读数 53,551 B 经 shell 管道：**10/10 次 `arm3=0`**。⇒ **在 53 KB 载荷上截断是竞态，不是确定性事实**；本任务立案时的 8,192 B 复现不出来（同一轮里 `wc -c` 曾 7/10 截断、`node` 消费者 0/10 截断）。**这就是"换回旧实现必须非 0"这条 AC 在本机取不到的原因** —— 不是修错了机制。
+- 把同一谓词架到 **>64 KiB** 载荷上（300 个 glue shell 的 fixture，文件面 **86,187 B**），旧 producer：`arm3=1`，stderr `parse error: Unterminated string in JSON at position 65536 (received 65536 chars) | arm3=1`；修复后同一命令：`arm3=0`，管道收到 **86,187 B**。⇒ 恢复的是机制。
+
+**AC2 —— 管道载体被测试钉住（且发现原 Plan 的载体选错了）**
+
+- `--test-name-pattern "AC-305"` → `tests 3 / pass 3 / fail 0`。
+- **关键发现**：Plan 写的 `spawn(…, {stdio:"pipe"})` **给子进程的是 socketpair，不是 pipe**（`/proc/<pid>/fd/1` → `socket:[…]`，实测），它的缓冲区把整个载荷吞下 —— 同一个 `process.exit()` producer 经它读到的是**完整** 86,187 B。**该臂恒真、什么也没证明**（硬规则 3b 的空转）。三载体对照（同一 fixture，2026-12-11）：
+
+  | 载体 | 旧 producer | 新 producer |
+  |---|---|---|
+  | shell pipe（`… \| wc -c` / `… \| node -e`） | 8,192 / 16,384（每次截断） | 86,187 |
+  | `spawn` stdio pipe（socketpair） | 86,187（完整） | 86,187 |
+  | 文件重定向 | 86,187 | 86,187 |
+
+  ⇒ 测试改用**真 shell 管道** `bash -c 'producer | consumer'`（`plugin/test/helpers/shell-pipe-producer.mjs`），这也正是 AC-305 第三支自己的载体。
+- 反例臂实测：旧 producer 下**两条管道臂均取红**（`AssertionError: the pipe consumer must succeed`）。
+- 空转防护三件套：两路字节数必须**相等**（不是"能解析"）＋ `file.bytes > 8192` 地板 ＋ `>64 KiB` 臂断言 `file.bytes > 65536` 作为确定性前提；另有**载体活性臂**证明本机 shell 管道**仍会**截断 `process.exit()` 形式的 >64 KiB producer（若哪天不再截断，该臂会明说"任务前提变了，先重测".
+
+**AC3 —— 兄弟实例**
+
+- `plugin/scripts/arch-coverage-report.ts` 同一改法；`plugin/test/arch-coverage-report.test.mjs` 同形两臂（`tests 2 / pass 2 / fail 0`）。
+- 读数（worktree，无 `.archguard`）：file=**2,086** / pipe=**2,086**（相等；载荷 <8192，故该形态下地板不可评，测试以 `t.diagnostic` 明说而不伪装成通过）。
+- 读数（`--archguard-manifest` 指向主检出真实 manifest）：file=**11,064** / pipe=**11,064**，皆 >8192；旧 producer 同命令 **8,192** ⇒ 修复前 11,064 vs 8,192。
+- 反例臂：旧 producer 下该文件**两臂均取红**。
+
+**AC4 —— 三态退出码保真**
+
+- `SELFTEST: all fixture cases PASS`，exit **0**，11 例全 PASS。
+- `no-sh-not-evaluated` reading 含 `evaluated=false exit=2`；`baseline-raised-above-head` reading 含 `clean exit=0 raised exit=1`。⇒ 2/1 未被压成 0。
+
+**AC5 —— 位点计数守卫**
+
+- `plugin/test/stdout-pipe-exit-guard.test.mjs` 单文件：`tests 6 / pass 6 / fail 0`（两条 axis ＋ 三条注入臂 ＋ NOT-EVALUATED 臂）。判定**按代码位置**（`checker-lib.ts` 的 `buildNonCodeMask` 把注释/字符串/正则抹成空格）——本任务自己的修复注释里就写着 `process.exit(main(...))`，不抹就会把"已修"的文件继续计数。
+- 落地基线（`git show HEAD:<file>` 对比工作树，2026-12-11）：
+  - `BASELINE_A = 66`（`console.log(` ＋ `JSON.stringify(` ＋ `process.exit(`）：HEAD **67** → 落地 **66**，`sh-census-check.ts` 离开集合。
+  - `BASELINE_B = 108`（同上，JSON 也允许经 `process.stdout.write(` 出去）：HEAD **110** → 落地 **108**，**两个实例都离开**。arch-coverage-report.ts 是经 `process.stdout.write(json ? JSON.stringify(…))` 输出的，**axis A 从来读不到它** —— 所以两条 axis 不是冗余，缺一条就漏掉本任务一半范围。
+- **与参考读数 52 的关系（如实说明，基线没有上调）**：52 来自立案时的 shell `grep -l 'process.exit(' | xargs grep -l 'console.log(JSON.stringify'` —— **字节字面 + 位置盲**：字面谓词读不到 `console.log(` 与 `JSON.stringify(` 跨行那一形（正是本任务修的文件），而位置盲又把它自己的注释算进去（所以修完仍数 52）。两个数字各自在自己的谓词上成立，不可横向比较。**DoD 预期的"52 → ≤50"是按集合成员算错了**：真实是 A 轴 67→66、B 轴 110→108。
+- 红臂实测：往 `plugin/scripts/` 注入 `zz-ac305-injected-site.ts`（`console.log(JSON.stringify({a:1})); process.exit(0);`）⇒ 两条 axis 测试**均取红**；删除后复绿（已复原，工作树无残留）。
+- 注释/字符串提及不计：注入臂③用含 `process.exit(main())` 注释与字符串的"已修"文件 ⇒ 两条 axis 均判 0。
+
+**AC6 —— 不越界**
+
+- `--json` 读数：`totals.scripts = 146`、`totals.embeddedInterpreterLines = 6950`、`verdict.baselineRaised = []`、`evaluated = true` —— 与落库前逐项相等。
+- `git diff --stat` 不含 `plugin/sh-census-baseline.json`（`grep -c` = 0）。
+
+**ADR-007 暗轴记录**
+
+- L_G archguard: cycles=0（package 粒度，`evaluated:true`，scope `b4f87b21`；⚠️ 快照 `generatedAt 2026-12-11T08:27:30Z` 早于当时 HEAD，读的是较旧的树 —— 本任务不新增/删除模块与依赖边，故该读数只作旁证，不作为本 delta 的严格前后对照）
