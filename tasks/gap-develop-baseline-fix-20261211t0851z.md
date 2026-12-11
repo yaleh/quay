@@ -63,3 +63,14 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-11T08:51:3
 
 - 未落地原因：step=suite: incomplete suite (1128/1128 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-develop-baseline-fix-20261211t0851z~wk-prod-anchor~1796981996156-86bcb1.log
 - run_id：wk-prod-anchor
+
+## 本轮验证记录（2026-12-11T17:5xZ，worker）
+
+上一轮 suite 的静态门 `it0-split-or-commit-check(exit=1)` **不是**本任务改动引入的：它在 worktree 的**陈旧任务快照**上判定 `gap-ac8-production-surface-billed-per-task` 为 done 而其 `depends_on` 仍是 ready。develop 上该任务实际是 `ready`、两条依赖均 `done` —— 即 worktree 落后 develop 51 个提交造成的时点假象。修法 = 按要求合并 develop（3 个测试文件冲突，均取 develop 侧已落地的 `gap-resource-gate-test-surface-env-hermeticity` 更强版本：`gateSpawnEnv` 辅助 / `RACE_READY_BOUND_MS` / 五个生产阈值全部 `undefined` 清除），随后重跑该 checker ⇒ `PASS: 3376 task(s) checked — no split-or-commit violations`。
+
+本轮读数（全部在合并 develop 后的 worktree 上）：
+- `node --test` 五个红文件 ⇒ **89 pass / 0 fail**（exit 0）
+- `scripts/test.sh --for-task … --allow-thin` ⇒ **exit 0**（89 pass / 0 fail）
+- `worker-driver.ts --verify-run` ⇒ `classification: "green"`, `exitCode: 0`, `mustFix: []`, `failures: []`
+- `anti-drift-touches-check` ⇒ `ANTI-DRIFT OK — 4 actual file(s), all within declared Touches (7 glob(s))`
+- `it0-split-or-commit-check --root <worktree>` ⇒ **PASS**
