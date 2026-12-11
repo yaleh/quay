@@ -63,10 +63,10 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-11T13:07:1
 
 ## AC（draft）
 - [x] `node --test <上面列出的红文件>` 在 develop 上全绿 `（待本任务）`
-- [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0` `（待外部）`
+- [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0`（待外部）
 
 ## DoD（draft）
-- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线 `（待外部）`
+- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）
 
 ## ADR-007 暗轴
 该轴仍暗,理由:本任务只迁移资源闸夹具的 WAIT 驱动 seam 并去掉一处 code-position JSON.stringify，未改变模块依赖结构，无新增 L_D/L_G 读数。
