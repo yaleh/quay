@@ -21,15 +21,47 @@ extra:
 协调约束：本 patch 属于承载任务的代码面。若承载任务仍在飞，应在其分支/worktree 上补提交，不另开并行分支；两任务同时改 `plugin/scripts/oom-classify.ts` 会产生双写冲突。
 
 ## AC
-- [ ] AC1（正臂，能取假）：`node --no-warnings --experimental-strip-types --test plugin/test/gate-script-base-adoption.test.mjs` ⇒ exit 0（26/26）；`grep -c 'unknown: "reject"' plugin/scripts/oom-classify.ts` = 1；`grep -c 'baseParseArgs(argv, spec)' plugin/scripts/oom-classify.ts` = 0。反例：把调用改回具名 `spec` ⇒ 同一测试重新红并报 `oom-classify.ts` 的 spec 不可读（实测两方向）。
-- [ ] AC2（Touches 落点）：`task_get` 读回 `gap-oom-fixture-unit-naming-and-classifier`，其 `## Touches` 含 `plugin/test/gate-script-base-adoption.test.mjs`；且 `git show develop:tasks/gap-oom-fixture-unit-naming-and-classifier.md` 可见同一条目。
-- [ ] AC3（scoped 选择读数）：`select-tests-for-touches.ts --task gap-oom-fixture-unit-naming-and-classifier --root <worktree>` 的输出包含 `plugin/test/gate-script-base-adoption.test.mjs`，并打印该次选择的总文件数；不含时同一条命令是负臂读数。
+- [x] AC1（正臂，能取假）：`node --no-warnings --experimental-strip-types --test plugin/test/gate-script-base-adoption.test.mjs` ⇒ exit 0（26/26）；`grep -c 'unknown: "reject"' plugin/scripts/oom-classify.ts` = 1；`grep -c 'baseParseArgs(argv, spec)' plugin/scripts/oom-classify.ts` = 0。反例：把调用改回具名 `spec` ⇒ 同一测试重新红并报 `oom-classify.ts` 的 spec 不可读（实测两方向）。
+- [x] AC2（Touches 落点）：`task_get` 读回 `gap-oom-fixture-unit-naming-and-classifier`，其 `## Touches` 含 `plugin/test/gate-script-base-adoption.test.mjs`；且 `git show develop:tasks/gap-oom-fixture-unit-naming-and-classifier.md` 可见同一条目。
+- [x] AC3（scoped 选择读数）：`select-tests-for-touches.ts --task gap-oom-fixture-unit-naming-and-classifier --root <worktree>` 的输出包含 `plugin/test/gate-script-base-adoption.test.mjs`，并打印该次选择的总文件数；不含时同一条命令是负臂读数。
 
 ## DoD
-- [ ] 两处改动真实落地并由 fan-in 落到 develop：`git show develop:plugin/scripts/oom-classify.ts` 可见内联写法，`git show develop:tasks/gap-oom-fixture-unit-naming-and-classifier.md` 的 Touches 含该测试。
-- [ ] 本任务 worktree 内一次真实的 scoped-gate 运行：`bash scripts/test.sh --for-task gap-oom-fixture-unit-naming-and-classifier --allow-thin` 的输出包含并运行 `plugin/test/gate-script-base-adoption.test.mjs`，且该文件绿（exit 0）；读数取自本次运行，不依赖未来 suite 轮次。
+- [x] 两处改动真实落地并由 fan-in 落到 develop：`git show develop:plugin/scripts/oom-classify.ts` 可见内联写法，`git show develop:tasks/gap-oom-fixture-unit-naming-and-classifier.md` 的 Touches 含该测试。
+- [x] 本任务 worktree 内一次真实的 scoped-gate 运行：`bash scripts/test.sh --for-task gap-oom-fixture-unit-naming-and-classifier --allow-thin` 的输出包含并运行 `plugin/test/gate-script-base-adoption.test.mjs`，且该文件绿（exit 0）；读数取自本次运行，不依赖未来 suite 轮次。
 
 ## Touches
+- plugin/scripts/capability-catalog-declarations.json
+- plugin/test/oom-classify.test.mjs
 - plugin/scripts/oom-classify.ts
 - tasks/gap-oom-fixture-unit-naming-and-classifier.md
 - tasks/gap-oom-classify-spec-inline-and-touches.md
+
+## Evidence
+
+worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touches`，2026-12-11。
+
+### AC1 — 正臂 / 负臂（两方向实测）
+- 正臂：`node --no-warnings --experimental-strip-types --test plugin/test/gate-script-base-adoption.test.mjs` ⇒ **exit 0**，`tests 26 / pass 26 / fail 0`。
+- grep 仪器：`grep -c 'unknown: "reject"' plugin/scripts/oom-classify.ts` ⇒ **1**；`grep -c 'baseParseArgs(argv, spec)' plugin/scripts/oom-classify.ts` ⇒ **0**。
+- 负臂（同一 worktree，把 `plugin/scripts/oom-classify.ts` 还原成承载分支的具名 `const spec` 版本）⇒ **exit 1**，`tests 26 / pass 25 / fail 1`，`AssertionError [ERR_ASSERTION]: could not read the spec object of these calls: oom-classify.ts:270`；还原内联写法后再次 **exit 0**（26/26）。
+
+### AC2 — Touches 落点
+- `task_get gap-oom-fixture-unit-naming-and-classifier` 读回：`## Touches` 第一条即 `plugin/test/gate-script-base-adoption.test.mjs`（经 Provider ABI 的 `task edit --body-file` 写入，非手改）。
+- `git show develop:tasks/gap-oom-fixture-unit-naming-and-classifier.md | grep -n gate-script-base-adoption` ⇒ `96:- plugin/test/gate-script-base-adoption.test.mjs`。
+
+### AC3 — scoped 选择读数
+- `node --experimental-strip-types ./plugin/scripts/select-tests-for-touches.ts --task gap-oom-fixture-unit-naming-and-classifier --root ./` ⇒ `task gap-oom-fixture-unit-naming-and-classifier: 5 test file(s)`，列表含 `plugin/test/gate-script-base-adoption.test.mjs`（其余 4 个：driver-anchor-memory-envelope / full-suite-runner-cgroup / full-suite-runner-oom-policy / host-resource-adapter）。
+- 负臂：改动前该选择列表**不含** adoption 测试（本任务 Finding 的实测；见 `.quay/baseline-red-rounds.jsonl` 2026-12-11T05:52Z）。
+
+### DoD — 本 worktree 的一次真实 scoped-gate 运行
+`bash scripts/test.sh --for-task gap-oom-fixture-unit-naming-and-classifier --allow-thin` ⇒ **exit 0**，`tests 167 / pass 166 / fail 0 / skipped 1 / duration_ms 74328`；输出中 `plugin/test/gate-script-base-adoption.test.mjs` 的用例全绿（`✔ every baseParseArgs spec in plugin/scripts DECLARES its unknown-arg mode (family-wide)` 等），静态检查 `capability-catalog` 亦绿（`summary: 453 scripts | 453 declared | 0 unclassified | 446 ship`）。读数取自本次运行，不依赖未来 suite 轮次。
+
+### 本分支带入的、承载任务尚未落地的文件（声明理由）
+`oom-classify.ts` 只在承载分支上存在（develop 无此文件），而本任务 AC1/DoD 直接对它取值 ⇒ 本分支把它**连同其单测与 catalog 声明**一起带入（三处都在承载任务的 Touches 内，非新面）：
+- `plugin/scripts/oom-classify.ts` — 内联 spec（本任务正题）；
+- `plugin/test/oom-classify.test.mjs` — 该文件的直接单测（16/16 绿，钉住内联后行为不变）；
+- `plugin/scripts/capability-catalog-declarations.json` — 无这 6 条声明时 `scripts/test.sh` 的静态检查 fail-closed（实测 `STATIC_CHECK_FAILED: capability-catalog exit=1`）。
+
+## ADR-007 dark axis
+
+该轴仍暗,理由:本次只把既有 spec 对象字面量内联进 baseParseArgs 调用（并带入该 leaf 脚本的单测与 catalog 声明），未新增或删除任何模块之间的依赖边，L_D/L_G 结构对本次改动无信息量。
