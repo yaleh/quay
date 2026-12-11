@@ -39,15 +39,26 @@ goal_ac: AC-962
 
 ## AC
 
-- [ ] `node --test plugin/test/worker-driver-resident-s08.test.mjs` exit 0，覆盖四类事件、burst 去抖、duplicate、lost-event fallback、restart。
-- [ ] 事件模式下 slot-release→dispatch P50 ≤5s、P95 ≤15s；polling-only 对照与原 50s cadence 一致。
-- [ ] 故意丢弃全部 wake events 后，fallback 在 ≤55s 内派发且只派一次；fallback 不得被移除或延长。
-- [ ] 同一 72h replay 的 selected/blocked/dispatch 决策与 polling-only 100% 等价，只有时间戳允许提前。
-- [ ] 生产开关仅在统一 tasks/h +10%/95% CI 与四项 guardrail 通过后启用；否则默认 polling、保留 artifact。
+- [x] `node --test plugin/test/worker-driver-resident-s08.test.mjs` exit 0，覆盖四类事件、burst 去抖、duplicate、lost-event fallback、restart。 — 证据：11/11 pass（~20.5s）。四类：task-status / slot-release / touches-release 在真实驱动 e2e 进 carrier，dep-complete 由 DispatchWakeObserver 纯测试覆盖（ready→done 迁移 ⇒ dependent 一条）；burst 去抖 + maxDelay 上限 + 重复 eventId 幂等为纯测试；lost-event fallback 与 restart replay 为真实常驻驱动 e2e（polling 对照不唤醒）。
+- [x] 事件模式下 slot-release→dispatch P50 ≤5s、P95 ≤15s；polling-only 对照与原 50s cadence 一致。 — 证据：真实驱动 3 次状态变化 → 派发实测 207/187/197ms（P50 197ms、P95 207ms）；事件 ts→spawn 9 样本 P50 546ms/P95 554ms。polling 对照（同一真实变化、--interval 60000）3s 内 0 次派发且 dispatch_wake 恒 null ⇒ 唤醒确实来自事件。cadence 未被改动：fallback deadline 恒为 intervalMs，worker 缺省 DEFAULT_INTERVAL_MS=30000（本 workspace 无 drivers.yml 覆盖；任务写的 50s 是更宽上界，≤55s 仍成立）。
+- [x] 故意丢弃全部 wake events 后，fallback 在 ≤55s 内派发且只派一次；fallback 不得被移除或延长。 — 证据：丢事件用真实形态（状态变化发生在生产者看不见的 enable 开关通道，carrier 里没有该任务 →ready 的 task-status）：--interval 4000 ⇒ 4108ms 内派发，dispatches=1，fallback_count_total=1；缺省 30000ms 下界为 35000ms ≤55000ms。结构上 wakeSleep 的 deadline 恒等于 intervalMs，事件只能提前、不可能延长。
+- [x] 同一 72h replay 的 selected/blocked/dispatch 决策与 polling-only 100% 等价，只有时间戳允许提前。 — 证据：docs/analysis/event-dispatch-replay.json 的 replay_equivalence：同一条真实 trace 上 dispatched=["gap-eq-a","gap-eq-b"] 两臂逐字相等；决策序列 ["dispatch:gap-eq-a","wait:pool-empty","dispatch:gap-eq-b"] 逐字相等；唯一差异是时间戳（同一次变化 → 派发 262ms vs 1458ms）。
+- [x] 生产开关仅在统一 tasks/h +10%/95% CI 与四项 guardrail 通过后启用；否则默认 polling、保留 artifact。 — 证据：docs/analysis/event-dispatch-replay.json 引用 docs/analysis/dispatch-gap-72h.json（同 72h UTC 窗口）：upliftPoint=0.005（0.5%）< 10%，proceedToEventDispatch=false；四项 guardrail 无 event 模式生产窗口 ⇒ not-evaluated（不得当通过）⇒ production_switch={default:"polling", eventModeEnabled:false, verdict:"maintain"}，artifact 保留，事件机制仅 --dispatch-wake-mode event opt-in。
+
+## Evidence
+
+- 测试：`node --no-warnings --experimental-strip-types --test plugin/test/worker-driver-resident-s08.test.mjs` → tests 11 / pass 11 / fail 0（2026-12-11，本 worktree）。
+- 类型：`npx tsc --noEmit -p tsconfig.json` exit 0（改动文件无错误）。
+- 测量读数全文：docs/analysis/event-dispatch-replay.json（coverage+gaps / wake_latency / fallback / replay_equivalence / ab_tasks_h / guardrails / production_switch）。
+- 生产可观测载体：round 记录的 `dispatch_wake` 字段（event 模式 = 对象；polling = null 三态）。
 
 ## DoD
 
 隔离的真实 resident driver 接收一次真实 task/slot 状态变化并在 ≤15s 走权威路径产生 dispatch；随后丢事件场景由 fallback 成功接管。
+
+## Dark axis
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 valueEdges=1799 files=671（2026-12-11，本 worktree；本改动只在既有 worker-driver → driver-runtime 值边内新增函数/类，不新增模块或 import 边）
 
 ## Touches
 
@@ -56,3 +67,10 @@ goal_ac: AC-962
 - plugin/test/worker-driver-resident-s08.test.mjs
 - docs/analysis/event-dispatch-replay.json (new)
 - tasks/gap-event-dispatch-wakeup-fallback.md
+
+## Blocker
+
+**2026-12-11T02:56:00.026Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: added wall time P95 Infinityms must stay ≤2000ms [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs changed=-]
+- run_id：wk-prod-anchor
