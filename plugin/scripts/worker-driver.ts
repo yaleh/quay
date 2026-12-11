@@ -3516,7 +3516,7 @@ function relatednessSignalsFromAttempts(root: string, task: string, attempts: Ex
 function compactRelatednessNote(root: string, task: string, attempts: ExitedNotLandedAttempt[]): string {
   const signals = relatednessSignalsFromAttempts(root, task, attempts);
   if (signals === null) return "";
-  const CAP = 5;
+  const MAX_RELATEDNESS_FILES = 5;
   const byFile = new Map<string, RelatednessSignal[]>();
   for (const s of signals) {
     const key = s.failingTest ?? "(unknown)";
@@ -3525,11 +3525,11 @@ function compactRelatednessNote(root: string, task: string, attempts: ExitedNotL
     byFile.set(key, list);
   }
   const entries = [...byFile.entries()];
-  const shown = entries.slice(0, CAP).map(([file, sigs]) => {
+  const shown = entries.slice(0, MAX_RELATEDNESS_FILES).map(([file, sigs]) => {
     const verdicts = sigs.map((s) => `${s.signal === "delta-relatedness" ? "delta" : "load"}=${s.verdict}`).join(",");
     return `${file} (${verdicts})`;
   });
-  const more = entries.length > CAP ? `; +${entries.length - CAP} more failing file(s) — see the suite log` : "";
+  const more = entries.length > MAX_RELATEDNESS_FILES ? `; +${entries.length - MAX_RELATEDNESS_FILES} more failing file(s) — see the suite log` : "";
   return `mechanical hint, NOT a conclusion (re-run the suite and treat a reproduction as a real finding regardless): ${shown.join("; ")}${more}`;
 }
 
@@ -4907,7 +4907,7 @@ function readPacketOutcomeRecord(
  *  reason 是【有界摘要】：超长 reason 截断并指向耐久载体（worker-outcome.jsonl）——⛔ 不是丢弃，
  *  调用方仍可从正本读到全文（packet 对象里的 attempts 逐字未改）。 */
 function compactAttemptsNote(attempts: ExitedNotLandedAttempt[]): string {
-  const REASON_CAP = 200;
+  const MAX_REASON_CHARS = 200;
   return attempts
     .slice(-CONTINUE_ATTEMPT_LIST_MAX)
     .map((a) => {
@@ -4916,8 +4916,8 @@ function compactAttemptsNote(attempts: ExitedNotLandedAttempt[]): string {
       const raw = a.reason ?? "(unknown)";
       const stripped = raw.startsWith(`step=${step}: `) ? raw.slice(`step=${step}: `.length) : raw;
       const reason =
-        stripped.length > REASON_CAP
-          ? `${stripped.slice(0, REASON_CAP)}… (truncated; full reason in ${WORKER_OUTCOME_REL})`
+        stripped.length > MAX_REASON_CHARS
+          ? `${stripped.slice(0, MAX_REASON_CHARS)}… (truncated; full reason in ${WORKER_OUTCOME_REL})`
           : stripped;
       return `[${ts}] step=${step}: ${reason}`;
     })
