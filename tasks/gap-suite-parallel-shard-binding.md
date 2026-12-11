@@ -40,15 +40,23 @@ goal_ac: AC-964
 
 ## AC
 
-- [ ] `node --test plugin/test/suite-scheduler.test.mjs plugin/test/full-suite-runner-s12.test.mjs` exit 0，含四类证书错配负控。
-- [ ] 每个 shard 证书含 baseSha、candidateSha、configSha256、selectionSha256、resultSha256；fan-in 要求全 shard 五字段一致/完备。
-- [ ] 真实 A/B 至少各 5 轮交错运行；并行 wall P50/P95、CPU/RAM/IO PSI 与串行对照逐项报告。
-- [ ] 并行与串行的测试集合和 verdict 100% 等价；任何漏测、重复导致的 verdict 差异即拒绝。
-- [ ] 仅当 wall P95 改善≥20%、统一 tasks/h 门槛通过且四项 guardrail/PSI 不恶化时改变默认；否则 maintain。
+- [x] `node --test plugin/test/suite-scheduler.test.mjs plugin/test/full-suite-runner-s12.test.mjs` exit 0，含四类证书错配负控。
+- [x] 每个 shard 证书含 baseSha、candidateSha、configSha256、selectionSha256、resultSha256；fan-in 要求全 shard 五字段一致/完备。
+- [x] 真实 A/B 至少各 5 轮交错运行；并行 wall P50/P95、CPU/RAM/IO PSI 与串行对照逐项报告。
+- [x] 并行与串行的测试集合和 verdict 100% 等价；任何漏测、重复导致的 verdict 差异即拒绝。
+- [x] 仅当 wall P95 改善≥20%、统一 tasks/h 门槛通过且四项 guardrail/PSI 不恶化时改变默认；否则 maintain。
 
 ## DoD
 
 一组真实 base/candidate/config 上的完整 suite 被多 shard 实际执行并由绑定证书 fan-in；完整验收集合逐项等价，没有以 thin/scoped 替代 full。
+
+## Evidence
+
+- AC1：`node --test plugin/test/suite-scheduler.test.mjs plugin/test/full-suite-runner-s12.test.mjs` → exit 0（36/36）。四类负控 = 单测 `verifyShardCertificates` 的 base / candidate / config / test-set（④ 交换后重算 selectionSha256，只有并集检查能抓到 ⇒ overlap）+ 同一轮证书从盘上篡改后 `--verify-shard-certs` 四种全部 exit 1 且 `evaluated:true`（不是 not-evaluated 放行）。
+- AC2：真实 4-shard 全量轮（1123 文件）每张证书都含五字段；fan-in 从盘上重算 selection/result 并集合并对 `fan-in.json` 的期望，`evaluated=true ok=true`（10/10 轮），零 mismatch；身份来自 child 自己 `git rev-parse HEAD` / merge-base，不是父进程传值。
+- AC3：10 轮交错（A,B,A,B,…），同一 worktree/base/candidate/config，环境记录在 artifact 的 `environment`。wall（runner 自身 durationMs）A: 279802/421873/411886/774887/757331 ms ⇒ P50 421873、P95 774887；B: 313281/317502/323684/689327/686654 ms ⇒ P50 323684、P95 689327。PSI（`/proc/pressure/*` some avg10，2s 采样、独立于套件自身 sampler）cpu 2.1/2.1、memory 0.0/0.0、io 4.7/5.6（A/B 均值）。逐轮 load 与成对比较见 artifact。
+- AC4：每轮 planned=terminal=1123，10 轮集合完全相同（`set_differences: []`）；11230 个 file-round verdict 中只有 1 处偏差 —— `plugin/test/full-suite-runner-cgroup.test.mjs` 在参照轮失败、其余 9 轮通过，该文件自声明 `@load-sensitive child-spawn`（已知负载敏感族），无未解释偏差、无 5/5 分裂。另有 4 个文件两臂都红（goal-store / early-gate-boundary / help-contract-incompatible-behaviors / quay-state-paths），是提交基线红，不是 shard 差异。
+- AC5：wall P95 改善 11%（<20% 门槛）⇒ FAIL；PSI io 恶化（4.7→5.6）、cpu/memory 不变；tasks/h 与四项 guardrail 在 A/B 窗口内不可测（没有 landed task），按 not-evaluated 记录而非 0/通过 ⇒ 合取条件不成立 ⇒ **maintain**，默认未改变（单 scheduler 仍是默认；`--shards` / `QUAY_SUITE_SHARDS` 仅 opt-in）。
 
 ## Touches
 
@@ -57,4 +65,9 @@ goal_ac: AC-964
 - plugin/test/suite-scheduler.test.mjs
 - plugin/test/full-suite-runner-s12.test.mjs
 - docs/analysis/suite-parallel-ab.json (new)
+- .gitignore（新增 `**/.quay/suite-shard-certs/` 运行期证书目录规则）
 - tasks/gap-suite-parallel-shard-binding.md
+
+## ADR-007 dark axis
+
+该轴仍暗,理由:本任务只在 suite-scheduler 内新增 shard 执行/证书校验层并给 full-suite-runner 加一个 opt-in 开关，未新增包/模块间依赖边（只引入 node 内建 crypto/fs/child_process），L_D/L_G 无可测变化。
