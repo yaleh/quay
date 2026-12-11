@@ -2,7 +2,7 @@
 id: gap-ac334-shipped-set-test-deleted-by-build-retirement-rebuild-build-free
 title: AC-334 的常驻判据 plugin/test/shipped-set.test.mjs 自 2026-12-06
   被整批删除后缺席——以零构建的真 rsync 投影树重建它（真排除表 + 两向控制 + 只减不增棘轮）
-status: todo
+status: ready
 labels:
   - gap
   - defect
