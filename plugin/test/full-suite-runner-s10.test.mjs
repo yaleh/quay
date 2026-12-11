@@ -118,6 +118,10 @@ test("AC2 negative control — a WORKTREE-scope caller is NOT let through the WA
   const { argsLog } = fakeTestShRecordingArgs(root);
   try {
     // Same seams but caller_scope=worktree ⇒ the override requires caller_scope=main ⇒ WAIT stands.
+    // RESOURCE_GATE_OWN_IDLE=0: the gate's own-cgroup-idle path (gap-resource-gate-host-psi-starves-
+    // idle-workspace) would otherwise turn the HOST-band cpu WAIT into GO on this idle test cgroup;
+    // this negative control is about the priority-override path, so the host-band WAIT must be the
+    // verdict that stands. gap-develop-baseline-fix-20261211t0851z.
     const child = runRunner({
       root,
       env: {
@@ -126,6 +130,7 @@ test("AC2 negative control — a WORKTREE-scope caller is NOT let through the WA
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
         RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
         RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
+        RESOURCE_GATE_OWN_IDLE: "0",
       },
     });
     const { code } = await waitExit(child);
