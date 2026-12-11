@@ -9,10 +9,16 @@ parent: null
 children: []
 extra: {}
 ---
-**PARKED**（2026-11-09，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
-
 ## Unpark
 - **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-ac-936-goal-914.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
+
+## 人的裁定
+
+**2026-12-11，人选定选项 ①**：由人在主检出提交一次**真实**请求，保留 AC-936 判据的取假能力。⛔ 未选 ②（goal-driver 自产请求 —— 此后台账分不清真外部请求与自产请求，AC-936 永久失去取假能力）；⛔ 未选 ③（放宽判据接受 worktree 证据 —— 撤回 AC-938 / AC-941 建立的生产载体纪律）。
+
+**执行记录（可核）**：在主检出 `/data/home/yale/work/quay` 运行
+`node --experimental-strip-types packages/quay/bin/quay.ts goal request GOAL-914 AC-936 --root /data/home/yale/work/quay --reason 'human ruling 2026-12-11: option ① …'`
+⇒ `request submitted: GOAL-914|AC-936|8b260f7720be0ed9`；`.quay/goal-requests.jsonl` 先出现 `state:"submitted"` 行（`at=2026-12-11T15:22:08.863Z`），再由 goal-driver 于 round 5 追加终态行 `state:"refused"` + `consumedAt=2026-12-11T15:35:55.688Z`（`.quay/goal-round.jsonl` 的 `facts[goal-ring].value.requests`：`openBefore:1, openAfter:0, appended:1`）。⛔ 消费半边以生产轮记录为证，不以本任务对话为证。
 
 ## Finding
 GOAL-914 的退出条件（goals/GOAL-914-*.md:39『AC-936 至少一条真实请求被 driver 消费』）要求主检出 .quay/goal-requests.jsonl 存在一条终态行，而该行只能由人在主检出写入。三条路选哪一条：① 人在主检出执行一次 `quay goal request GOAL-914 AC-936 --reason …`；② 让 goal-driver 在世界门控时自产请求；③ 放宽 AC-936 判据、接受 worktree 内的证据？
