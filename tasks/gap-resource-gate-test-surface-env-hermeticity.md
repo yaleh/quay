@@ -1,7 +1,7 @@
 ---
 id: gap-resource-gate-test-surface-env-hermeticity
 title: 资源闸测试面对生产旋钮不设防：RESOURCE_GATE_CPU_LIMIT=85 把 14 条基线红点从 test.sh/gate 测试一路污染
-status: ready
+status: done
 labels:
   - gap
   - defect
