@@ -1,6 +1,6 @@
 ---
 id: gap-goal918-carrier-retreat-prod-shaped-gate
-title: AC-967：载体清退的回归臂改用生产形状判据（task check &lt;非 done&gt;），并修好被它揭出的 P6 清退死锁
+title: AC-967：载体清退的回归臂改用生产形状判据（task check <非 done>），并修好被它揭出的 P6 清退死锁
 status: todo
 labels:
   - gap
