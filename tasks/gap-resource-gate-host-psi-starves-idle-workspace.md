@@ -2,7 +2,7 @@
 id: gap-resource-gate-host-psi-starves-idle-workspace
 title: 共享宿主 PSI 让空闲 workspace 被 resource-gate 挡死：宿主 some avg10 82 而本 cgroup
   PSI=0.00、CPU 91% idle
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -30,7 +30,7 @@ extra:
 ## AC
 - [ ] AC1（正臂，own-idle）：受控运行中输入「宿主 `some avg10` ≥ CPU_LIMIT」+「本 cgroup `cpu.pressure` = 0.00」+「runq < nproc」⇒ gate 返回 GO，并同时打印两个读数与一个**独立**的 reason（如 `own-cgroup-idle`），不得与「资源充足」同形。用既有 `RESOURCE_GATE_TEST_CPU_AVG10` 等 seam + 一个 cgroup 路径 seam 即可复现，不依赖真实宿主负载。
 - [ ] AC2（负臂，能取假）：同样的宿主读数下，本 cgroup pressure 高（或本 cgroup 被 throttle / runq ≥ nproc）⇒ WAIT；并且把「读本 cgroup」这一步关掉后，AC1 的输入必须回到 WAIT（mutation 实测，两个方向都要打印）。
-- [ ] AC3（生产面，硬规则 4 推论三）：实现落地后的真实运行中，一次「宿主 PSI ≥ limit 而本 cgroup PSI = 0」的轮次在**生产载体**里记录 GO（含 own-idle reason）并实际派发；一次「本 cgroup 真受压」的轮次仍 WAIT。只计实现落地之后的时间窗。
+- [ ] AC3（生产面，硬规则 4 推论三）：实现落地后的真实运行中，一次「宿主 PSI ≥ limit 而本 cgroup PSI = 0」的轮次在**生产载体**里记录 GO（含 own-idle reason）并实际派发；一次「本 cgroup 真受压」的轮次仍 WAIT。只计实现落地之后的时间窗（待外部）。
 - [ ] AC4（不回归 / 不固化临时值）：`RESOURCE_GATE_CPU_LIMIT` 仍是覆盖项而非新默认；`CPU_LIMIT` 与 `cap-from-gate.ts` 的 WAIT_THRESHOLD 漂移不变量仍绿；mem/load/`instrument_failure` 字段语义不变；现有 8 个 `resource-gate-s0*.test.mjs` 全绿。若改 `resource-gate.sh` 触发 sh-census 基线，按既有规则**提交**基线变更（⛔ 静默下调）。
 
 ## DoD
