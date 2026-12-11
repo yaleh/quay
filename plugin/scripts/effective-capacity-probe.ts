@@ -1314,6 +1314,12 @@ export interface LayerCoverage {
   levelCount: number;
   complete: boolean;
   reason: string | null;
+  /** The fleet's OBSERVED range for this dimension across the whole scan. On a shared host the
+   *  ambient layer is not controlled by the plan; publishing the observed range is what keeps
+   *  "held constant" an auditable claim (硬规则 4b) instead of an assumption. */
+  observedMin: number | null;
+  observedMax: number | null;
+  observedReason: string | null;
 }
 
 export interface FleetScanReport {
@@ -1389,6 +1395,10 @@ export function buildScanReport(plan: FleetScanPlan, samples: FleetSample[], opt
       const completeValues = new Set<number>();
       for (const lv of levels) if (lv.evaluated) completeValues.add(lv.dims[layer]);
       const levelCount = completeValues.size;
+      const observedVals = samples.map((sm) => sm.observed?.[layer]?.value).filter((v): v is number => typeof v === "number");
+      const observedReason = observedVals.length > 0
+        ? null
+        : (samples.find((sm) => sm.observed?.[layer])?.observed[layer].reason ?? "no observed samples");
       return [
         layer,
         {
@@ -1397,6 +1407,9 @@ export function buildScanReport(plan: FleetScanPlan, samples: FleetSample[], opt
           levelCount,
           complete: levelCount >= MIN_LEVELS_PER_LAYER,
           reason: levelCount >= MIN_LEVELS_PER_LAYER ? null : `only ${levelCount} distinct evaluated value(s); AC2 requires ${MIN_LEVELS_PER_LAYER}`,
+          observedMin: observedVals.length === 0 ? null : Math.min(...observedVals),
+          observedMax: observedVals.length === 0 ? null : Math.max(...observedVals),
+          observedReason,
         },
       ];
     }),
@@ -1473,11 +1486,12 @@ export function formatScanMarkdown(r: FleetScanReport): string {
   lines.push("");
   lines.push("## Per-layer coverage");
   lines.push("");
-  lines.push("| layer | distinct values | evaluated levels | complete (≥3) | note |");
-  lines.push("|---|---|---|---|---|");
+  lines.push("| layer | declared values | observed (min–max) | evaluated levels | complete (≥3) | note |");
+  lines.push("|---|---|---|---|---|---|");
   for (const layer of FLEET_LAYERS) {
     const c = r.layers[layer];
-    lines.push(`| ${layer} | ${c.values.join(", ") || "—"} | ${c.measuredLevels.join(", ") || "—"} | ${c.complete} | ${c.reason ?? ""} |`);
+    const observed = c.observedMin === null ? `— (${c.observedReason ?? "not measured"})` : `${c.observedMin}–${c.observedMax}`;
+    lines.push(`| ${layer} | ${c.values.join(", ") || "—"} | ${observed} | ${c.measuredLevels.join(", ") || "—"} | ${c.complete} | ${c.reason ?? ""} |`);
   }
   lines.push("");
   lines.push("## Per-level readings");
