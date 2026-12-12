@@ -2,7 +2,7 @@
 id: gap-goal918-guardrails-not-read-by-any-ac
 title: GOAL-918 退出条件的护栏子句没有任何判据读：提案（选项 a）新增一条 AC，在与主指标同一个生产 A/B 载体上判首次落地率 /
   worker rounds per task P50,P95 / 回归与人工干预
-status: needs-human
+status: ready
 labels:
   - gap
   - goal-sufficiency
@@ -137,3 +137,12 @@ complexity.candidate.statsNotRead = ["workerMsP50","workerMsP95","retriesPerTask
 complexity.candidate.reasonStatsNotRead = "this instrument reads the landing merge + landed task file only; it does not read the worker carriers, so these statistics are null (never 0)"
 candidate.rows[*].workerMs = null, candidate.rows[*].retries = null
 ```
+
+## Resolution
+
+**2026-12-12 — 人（本会话）裁定：批准（选项 a：新增 goal AC）。**
+
+- 新 criterion 已写进 goal store：**AC-973**（`goals/AC-973-…md`，status `draft`，由 goal-driver triage 激活；提交 `7f6242d4f`）。
+- 编号说明：提案正文里的“暂称 AC-971”已被另一条（主指标载体新鲜度）于 2026-12-12 占用，故按现有序列分配 **AC-973**；AC-972 是主指标周期产出者，与本条不重叠。
+- 本任务现在只需执行者复核 AC1–AC5 并勾选；⛔ 执行者不得再改 `goals/`（AC5 仍然有效）。
+- AC-973 在生产载体上的首次实跑读数（本会话干跑，逐字）：exit 1 — `carrier has no guardrails block: only the benefit side of the exit condition is carried`。这是**正确的初始态**：判据已就位，等载体带上 `guardrails` 块才转绿；⛔ 不得补 0 或放宽阈值换绿。
