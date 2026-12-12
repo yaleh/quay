@@ -2,7 +2,7 @@
 id: gap-meta-buildguardrails
 title: throughput-ab guardrails must report 'not measured' — not a violated
   bound — when the candidate arm is below the headline's sample floor
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
