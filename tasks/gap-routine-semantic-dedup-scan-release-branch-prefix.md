@@ -11,6 +11,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-routine-semantic-dedup-scan-discovery-config-reader-template
 ---
 ## Finding
 the globs-to-prefix derivation is exported by the declared release-model authority yet release-cut.mjs hand-copies it although it already spawns that module for --print-model
@@ -84,6 +86,7 @@ Node ≥22.6），因此它**不能** import 这个 `.ts`。于是：
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `release-branch-prefix`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1793943196283`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [ ] AC3（2026-12-12 重发）：develop 已删除 `plugin/test/release-cut.test.mjs`（commit `8b1cb76f4 refactor(test): remove build verification from automated test paths`）⇒ ⛔ 不得复活该文件；把该文件上的断言迁进存活的 `plugin/test/release-model-check.test.mjs` 并跑绿；贴出两文件在 develop 的存在性（`git cat-file -e`）与测试结果。
 
 ## DoD
 - [x] 上面的判据实跑通过
@@ -116,3 +119,4 @@ Node ≥22.6），因此它**不能** import 这个 `.ts`。于是：
 - **人工暂停条件已满足**（本会话复验）：`gap-process-budget-in-use-undercounts-real-test-load` 与 `gap-anchor-polling-git-fork-storm` 均 `done`；宿主 `loadavg 23.46 / 128 核`（< 核数）；`process-budget.sh --json` 今天返回 `in_use:7` 且计数恒等式自洽。
 - 试合冲突（`git merge-tree`）：`plugin/test/release-cut.test.mjs` 在 develop **已被删除**（2026-12-06 `8b1cb76f4 refactor(test): remove build verification from automated test paths`），而本分支给该文件加了 40 行断言 ⇒ **不得复活该文件**；把断言迁进存活的 `plugin/test/release-model-check.test.mjs`（本分支已在该文件加 27 行）后再跑两条测试。
 - 两个源文件在 develop 侧只变动 5 / 15 行，修复本身可原样应用。
+- **2026-12-12 依赖设置**：本任务声明 `depends_on: [gap-routine-semantic-dedup-scan-discovery-config-reader-template]`，挂到 `todo` 等待；该依赖在 develop 上 `done` 后由 promotion driver 提升到 `ready` 并派发。两者 Touches 交集为空（技术独立），此依赖是**排程约束**（一次只跑一个 dedup + 单 suite 槽），不是代码耦合。
