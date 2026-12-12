@@ -142,10 +142,8 @@ $ gh run list --limit 3
 
 ## Blocker
 
-**2026-11-06T10:55:40.417Z — worker 未落地（exited-not-landed）**
+**2026-12-12T13:13:56.387Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: oom-killed (2) — recovery red set is NOT a subset of the develop baseline red set: added=plugin/test/ci-runner-env-prereqs.test.mjs changed=- — needs a code fix
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/send-keys-reliable.test.mjs,plugin/test/tmux-isolated.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：af606876-fc38-431a-8ae8-2e8c6ea8d4f7
-
-> **2026-12-12 已处理**：点名项的根因已定位并修复——`plugin/test/ci-runner-env-prereqs.test.mjs` 的旧不变量（suite 并发必须 host-derived）与本任务冲突，收窄为「pin 合法 ⇔ 同一步给出具名 cgroup scope + `/proc/self/cgroup` 自证」后该文件 6/6 绿（详见 `### 本轮核验（2026-12-12）`）。
+- session_id：6d7d79ca-8d57-473d-ae05-da006a28bf9f
