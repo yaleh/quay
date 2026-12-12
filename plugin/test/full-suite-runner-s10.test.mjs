@@ -90,17 +90,26 @@ test("AC2 — for a MAIN-scope root the runner passes --main-repo-priority: the 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-ac2p-"));
   const { argsLog } = fakeTestShRecordingArgs(root);
   try {
-    // cpu=70 is above the base limit (60) ⇒ WAIT normally. caller_scope=main + worktree_node_tests=6
-    // ⇒ the AC2 priority override fires ONLY IF the runner passed --main-repo-priority (it does for a
-    // non-worktree root). If the flag were absent the gate would WAIT and the suite would never spawn.
+    // 2026-12-11 (032e9611c, gap-meta-host-psi-high-capacity-available): the WAIT this pair asserts
+    // is now driven by the HARD LOAD gate, not by cpu PSI — a high host cpu PSI with mem/load in band
+    // is an OBSERVATION (classification=host-psi-high-capacity-available ⇒ GO), so the old
+    // CPU_AVG10=70 recipe made both arms GO and this positive control pass vacuously.
+    // pre-fix reading: cpu=70 alone ⇒ verdict=GO ⇒ priority_override never consulted.
+    // Now: load >= nproc × LOAD_OVER_FACTOR (8 >= 2×4) really WAITs, and caller_scope=main +
+    // worktree_node_tests=6 lets the priority override flip it to GO ONLY IF the runner passed
+    // --main-repo-priority (it does for a non-worktree root). Same recipe as s02 AC3-WAIT / s12 AC1.
+    // A high CPU_AVG10 value stays in as the other half of the control (high PSI alone no longer
+    // refuses). RESOURCE_GATE_OWN_IDLE is gone on purpose: own_idle no longer feeds the verdict.
     const child = runRunner({
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0",
-        RESOURCE_GATE_TEST_CPU_AVG10: "70",
-        RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+        RESOURCE_GATE_TEST_CPU_AVG10: "70", // high host PSI = observation, not a refusal
+        RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", // 2048 threshold ⇒ mem_wait=0
         RESOURCE_GATE_TEST_CALLER_SCOPE: "main",
         RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
+        RESOURCE_GATE_TEST_NPROC: "4",
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // hard load WAIT (load >= 2*nproc)
       },
     });
     const { code } = await waitExit(child);
@@ -117,15 +126,19 @@ test("AC2 negative control — a WORKTREE-scope caller is NOT let through the WA
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-ac2n-"));
   const { argsLog } = fakeTestShRecordingArgs(root);
   try {
-    // Same seams but caller_scope=worktree ⇒ the override requires caller_scope=main ⇒ WAIT stands.
+    // Same seams as the positive control BUT caller_scope=worktree ⇒ the priority override requires
+    // caller_scope=main ⇒ the load WAIT stands. The fixture differs from the positive control in
+    // exactly ONE value, so a green here is attributable to the scope half and nothing else.
     const child = runRunner({
       root,
       env: {
         QUAY_TEST_SKIP_RESOURCE_GATE: "0",
-        RESOURCE_GATE_TEST_CPU_AVG10: "70",
+        RESOURCE_GATE_TEST_CPU_AVG10: "70", // high host PSI = observation, not a refusal
         RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
         RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
         RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
+        RESOURCE_GATE_TEST_NPROC: "4",
+        RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // the same hard load WAIT as the positive control
       },
     });
     const { code } = await waitExit(child);
@@ -184,6 +197,19 @@ test("AC1 unit — the generation guard rejects a stale runner's write (stale ru
 });
 
 
+// ── gap-fan-in-s10-race-poll-host-independent-bound ────────────────────────────────────────────────
+// The two readiness polls below used to be 8s wall-clock bounds (raised to 20s by
+// gap-full-suite-runner-test-poll-timeout-load-flake — still host-dependent). full-suite-runner runs
+// a PRE-SUITE temp-root backlog sweep that walks ambient /tmp; on 2026-12-11 this host held
+// 3,812,418 entries (99.2% stale playwright-artifacts-* / playwright_chromiumdev_profile-* dirs), so
+// spawn → `state:"running"` alone measured 8.5-8.8s (4.4-4.5s with the sweep skipped) — the poll was
+// measuring the HOST, not the runner. A bound is a fail-fast backstop, never a delay, so it must sit
+// far above any plausible bootstrap. 60s is that backstop; the fixture additionally DELAYS
+// `staleStarted` by 10s on purpose so every green run proves the bound no longer tracks host
+// bootstrap time (mutation negative control: revert this constant to 8000 ⇒ the same fixture reds).
+const RACE_READY_BOUND_MS = 60_000;
+const STALE_START_DELAY_MS = 10_000;
+
 test("AC1 — real two-runner race: a stale runner finishing red does NOT overwrite the newer runner's green", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-race-"));
   const staleStarted = path.join(root, "stale-started");
@@ -193,15 +219,21 @@ test("AC1 — real two-runner race: a stale runner finishing red does NOT overwr
   // runner's hard wait while keeping A "in flight" during B's takeover.
   const gate = releaseGate(root, "stale");
   const { f: staleF, dir: staleDir } = fakeSuite(
-    `touch "${staleStarted}"; ${gate.wait}; echo "not ok 1 - stale red (superseded runner)"; exit 1`,
+    // STALE_START_DELAY_MS is deliberate: >8s of suite-side delay means the old 8s readiness bound
+    // could only ever pass by luck. With RACE_READY_BOUND_MS the same fixture is green — that is the
+    // regression witness, not a sleep for its own sake.
+    `sleep ${STALE_START_DELAY_MS / 1000}; touch "${staleStarted}"; ${gate.wait}; echo "not ok 1 - stale red (superseded runner)"; exit 1`,
   );
   // Runner B is the CURRENT runner: a fast green suite.
   const { f: freshF, dir: freshDir } = fakeSuite(GREEN_SUITE);
   try {
     // A starts first and establishes the generation.
     const childA = runRunner({ root, command: `bash ${staleF}`, laneCount: 4 });
-    await poll(() => fs.existsSync(staleStarted), { timeoutMs: 8000 });
-    await poll(() => readState(root)?.state === "running", { timeoutMs: 8000 });
+    // RACE_READY_BOUND_MS — a fail-fast backstop, not the expected latency (see the block above the
+    // test): the runner's PRE-SUITE /tmp sweep makes spawn→running HOST state, so an 8s/20s
+    // wall-clock bound judges the machine instead of the runner.
+    await poll(() => fs.existsSync(staleStarted), { timeoutMs: RACE_READY_BOUND_MS });
+    await poll(() => readState(root)?.state === "running", { timeoutMs: RACE_READY_BOUND_MS });
     const runIdA = readState(root).runId;
     assert.ok(runIdA, "runner A's running state carries a runId");
 

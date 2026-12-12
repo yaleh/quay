@@ -1080,11 +1080,18 @@ export function isPendingImplementationItem(text) {
 //   · AFTER-LANDING family (`合入 develop` / `落地后`): counts as a DECLARATION only when its owning
 //     clause is declarative — i.e. the phrase is NOT preceded, within the same strong clause, by
 //     (a) an evidence-demand verb (`贴出` / `提供` / `输出` / `记录` / …) or (b) a conditional marker
-//     (`若` / `如果` / `一旦` / …). Clause = text between `。` / `；` / `;` / newline — NOT `，`, because
+//     (`若` / `如果` / `一旦` / …), and the phrase is NOT the OPERAND of a temporal bound (see (c)).
+//     Clause = text between `。` / `；` / `;` / newline — NOT `，`, because
 //     in the evidence sample the phrase is separated from `贴出` only by a comma/parenthesis. This
 //     keeps the real declarations HIT (`落地后实测复查：…`, `真实落地（合入 develop …）：…`, the
 //     `实现落地后，…读数` corpus form, and `落地后时间窗内…（贴路径…）` where the phrase PRECEDES the
 //     evidence verb) while the evidence-instruction and hypothetical-fallback families go CLEAN.
+//     (c) TEMPORAL BOUND (gap-cross-project-dogfood-quay-self-usage-c1-5ibcgo): `不晚于落地后 30 天`
+//     is a DEADLINE — a reference point for a time window, inside which the executor picks a date —
+//     not a statement that the item is only satisfiable after landing. The bound operator must
+//     GOVERN the phrase (immediately before it); an unrelated `晚于` elsewhere in the clause does
+//     not clear a real declaration. Verbatim production sample: `续期到新日期（晚于落地时刻、
+//     不晚于落地后 30 天）` was judged `hit` and the task was parked needs-human 3 rounds.
 //
 // Why the annotation is not "guessed": the existing ruling (gap-ready-pool-remaining-external-vs-
 // implementation, 人 2026-08-12) is 判据只读注解、不猜. This check does not ADD a new judgment about
@@ -1128,6 +1135,16 @@ export const CONDITIONAL_CLAUSE_MARKERS = Object.freeze([
   "若", "如果", "假若", "倘若", "如若", "一旦", "除非", "要是",
 ]);
 
+/** Temporal-bound operators: `不晚于落地后 30 天` / `晚于合入 develop 的提交` names a DEADLINE — a
+ *  reference point for a time window — NOT a declaration that the executor cannot satisfy the item.
+ *  The executor picks a date/commit INSIDE the bound, so the item is dispatchable. Closed enum, one
+ *  place. (Verbatim production sample — tasks/gap-instrument-decay-fan-in-step-trace-adjudications-
+ *  expired.md AC4 `续期到新日期（晚于落地时刻、不晚于落地后 30 天）` — was judged `hit` ⇒ the task
+ *  was parked needs-human on 3 consecutive rounds while it was satisfiable.) */
+export const TEMPORAL_BOUND_OPERATORS = Object.freeze([
+  "不晚于", "不早于", "不迟于", "晚于", "早于", "迟于", "截止",
+]);
+
 /** Index just past the last STRONG clause boundary before `at` (0 when there is none). Commas are
  *  deliberately NOT boundaries: in the evidence sample (`贴出…（exit 2，CAUSE=…）与落地后红灯…`) the
  *  evidence verb and the phrase are separated only by a comma/parenthesis, so splitting on `，` would
@@ -1141,11 +1158,22 @@ function clauseStartBefore(text, at) {
   return start;
 }
 
-/** Is the occurrence at `at` in a DECLARATIVE position? (inside an evidence instruction or a
- *  hypothetical clause ⇒ no). Position-based judgment: only the clause prefix before the phrase is
- *  read, never the phrase's own wording. */
+/** Is the phrase the OPERAND of a temporal bound? i.e. does the text immediately before it (spaces
+ *  and an opening bracket allowed) END with a bound operator (`…不晚于|落地后`). ADJACENCY is the
+ *  judgment: an unrelated `晚于` earlier in the same clause must NOT clear a real post-landing
+ *  declaration (`…commit 晚于基线，落地后实测复查…` stays HIT) — only the operator that GOVERNS the
+ *  phrase turns it into a deadline. */
+function inTemporalBoundPosition(prefix) {
+  const tail = prefix.replace(/[\s（(【\[]+$/, "");
+  return TEMPORAL_BOUND_OPERATORS.some((op) => tail.endsWith(op));
+}
+
+/** Is the occurrence at `at` in a DECLARATIVE position? (inside an evidence instruction, a
+ *  hypothetical clause, or a temporal bound ⇒ no). Position-based judgment: only the clause prefix
+ *  before the phrase is read, never the phrase's own wording. */
 function inDeclarativePosition(text, at) {
   const prefix = text.slice(clauseStartBefore(text, at), at);
+  if (inTemporalBoundPosition(prefix)) return false;
   if (EVIDENCE_DEMAND_VERBS.some((v) => prefix.includes(v))) return false;
   if (CONDITIONAL_CLAUSE_MARKERS.some((m) => prefix.includes(m))) return false;
   return true;

@@ -35,6 +35,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runThroughShellPipe, runToFile } from "./helpers/shell-pipe-producer.mjs";
 import { LANGUAGES, EXCLUSION_RULES, isExcluded, dirInsideSource, canonicalPath } from "../scripts/arch-coverage-report.ts";
 import {
   buildHistoryRecord,
@@ -555,4 +556,75 @@ test("human report — the NOT-EVALUATED language/dir counts appear ABOVE the de
   assert.match(r.stdout, new RegExp(`NOT-EVALUATED: \\d+/${LANGUAGES.length} language\\(s\\)`));
   assert.match(r.stdout, /no analyzer at all: 4 \[mjs, js, sh, py\]/);
   assert.match(r.stdout, /uncovered \.ts dirs: (NOT EVALUATED|\d+)/);
+});
+
+// ── AC-305 / 硬规则 5b (gap-ac305-sh-census-json-pipe-exit-truncation) ──────────────────────────────
+// This report's `--json` consumer got HALF A DOCUMENT and had no test that would notice: the entry
+// point was `process.exit(main())`, and Node writes stdout to a PIPE asynchronously, so the exit beat
+// the flush (measured 2026-12-11: 11,064 B to a file vs 8,192 B through a shell pipe; 159,940 vs
+// 8,192 on the 500-scope manifest below). ⛔ The carrier is a SHELL pipe on purpose — a
+// `spawn(stdio:"pipe")` child gets a SOCKETPAIR, not a pipe, and reads complete even with the defect
+// (see plugin/test/helpers/shell-pipe-producer.mjs for the measurements).
+//
+// Two arms, because one cannot do both jobs: the real-repo arm asserts the contract on the payload
+// consumers actually read; the >64 KiB arm is the only one that fails DETERMINISTICALLY if the
+// producer regresses (the 11 KB payload is a race).
+//
+// AC-306 regression (gap-ac306-arch-coverage-piped-stdout-truncated) — why the real-repo arm asserts
+// `evaluated === true` and not only "it parses": AC-306's criterion branch 3 is
+// `--json | node -e '…JSON.parse(…); j.evaluated===true && …'`, and the goal ledger holds that SAME
+// tree on BOTH sides of the defect (11:14:24 verdict=pass, 11:37:45 verdict=fail). A parse-only
+// assertion would have stayed green whenever the payload happened to shrink under one 8192-byte
+// block (硬规则 3b: the arm would go hollow without saying so). So this test pins every branch the
+// criterion itself judges — parseOk ∧ evaluated===true ∧ pipe bytes == file bytes ∧ > 8192 — on the
+// criterion's own carrier, and the >64 KiB arm keeps the truncation reproducible non-racily.
+
+const ARCH_PRODUCER = (args) => ({ cmd: process.execPath, args: ["--no-warnings", "--experimental-strip-types", SCRIPT, ...args] });
+
+test("AC-305: `--json` through a REAL SHELL PIPE is byte-identical to the file run and parses", async (t) => {
+  // The manifest is a generated, gitignored artifact — absent on a fresh clone/CI checkout. Without
+  // one the report is ~2 KB, i.e. under the 8192-byte block, so the FLOOR cannot be judged there;
+  // that is said out loud (硬规则 3b) rather than silently asserted as a pass.
+  const args = [REPO_ROOT, "--archguard-manifest", REAL_MANIFEST, "--json"];
+  const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "arch305-arch-pipe-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const piped = await runThroughShellPipe(ARCH_PRODUCER(args));
+  assert.equal(piped.status, 0, `the pipe consumer must succeed (stderr=${piped.stderr})`);
+  assert.ok(piped.report, "the consumer's own report must be readable");
+  assert.equal(piped.report.parseOk, true, `JSON.parse failed: ${piped.report.error ?? ""}`);
+  // AC-306's criterion branch 3 judges `j.evaluated===true`; pin it on the pipe, not only on the
+  // in-process run below. The consumer reports `null` when the key is absent, so this cannot pass by
+  // the document merely being parseable (硬规则 3b).
+  assert.equal(piped.report.evaluated, true, "the piped report must still claim evaluated:true — a report whose input could not be read is exit 2, not a pass");
+  const file = runToFile(ARCH_PRODUCER(args), path.join(tmp, "report.json"));
+  assert.equal(file.status, 0, `the file-redirect arm must be green (stderr=${file.stderr})`);
+  assert.equal(piped.report.bytes, file.bytes, "the piped report must be byte-identical to the file report");
+  if (HAS_REAL_MANIFEST) {
+    assert.ok(file.bytes > 8192, `with the real manifest the report must exceed one 8192-byte block (got ${file.bytes})`);
+  } else {
+    t.diagnostic(`no ${REAL_MANIFEST} — payload is ${file.bytes} B, so the >8192 floor is NOT-EVALUATED here; the >64 KiB arm below carries the truncation proof`);
+  }
+});
+
+test("AC-305: a >64 KiB report arrives complete through the shell pipe (deterministic arm)", async (t) => {
+  // 500 declared scopes ⇒ a 159,940-byte report (measured 2026-12-11), past one pipe buffer: with
+  // `process.exit(main())` it reads 8192/16384 EVERY run, with `process.exitCode` 159940 every run.
+  const scopes = [];
+  for (let i = 0; i < 500; i++) {
+    scopes.push({ key: `S${i}`, label: `scope-${i}`, sources: [path.join(MAIN_ROOT, "packages", "quay", "src", `mod${i}`)], entityCount: i });
+  }
+  const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "arch305-arch-big-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const manifest = path.join(tmp, "manifest-big.json");
+  fs.writeFileSync(manifest, JSON.stringify({ version: "1.0", globalScopeKey: "S0", scopes }));
+  const args = [REPO_ROOT, "--archguard-manifest", manifest, "--json"];
+  const piped = await runThroughShellPipe(ARCH_PRODUCER(args));
+  assert.equal(piped.status, 0, `the pipe consumer must succeed (stderr=${piped.stderr})`);
+  assert.ok(piped.report, "the consumer's own report must be readable");
+  assert.equal(piped.report.parseOk, true, `JSON.parse failed: ${piped.report.error ?? ""}`);
+  const file = runToFile(ARCH_PRODUCER(args), path.join(tmp, "report.json"));
+  assert.equal(file.status, 0, `the file-redirect arm must be green (stderr=${file.stderr})`);
+  // ⛔ the determinism precondition — if it ever fails the arm has gone hollow; re-size, do not relax.
+  assert.ok(file.bytes > 65536, `this arm is only deterministic while the payload exceeds one pipe buffer (got ${file.bytes})`);
+  assert.equal(piped.report.bytes, file.bytes, "a payload larger than one pipe buffer must still arrive complete");
 });

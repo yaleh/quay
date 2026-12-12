@@ -159,31 +159,46 @@ export function readGoalRequestLedger(ledgerPath: string): GoalRequestLedgerRead
   return { readable: true, rows, badLines, cause: null };
 }
 
+/** The result of appending one row: the PATH actually written to (a caller records it in its own
+ *  reading — `history: {path, appended, error}`), plus the fail-closed `{ok, error}` pair. */
+export interface JsonlAppendResult {
+  path: string;
+  ok: boolean;
+  error: string | null;
+}
+
 /** Append exactly one JSONL row (fsync-less; mkdir -p the parent). Returns a named error instead of
  *  throwing: a read-only workspace must surface as a REFUSAL the caller can record, ⛔ not as an
  *  unhandled crash.
  *
- *  THE ONE IMPLEMENTATION for both goal ledgers — the request queue here and goal-driver's filing
- *  ledger (`appendGoalFilingRow`), which surfaces this symbol through `driver-runtime.ts`. ⛔ Not a
- *  second copy: the two bodies were byte-identical except for the row type name (semantic-dedup-scan
- *  finding `goal-ledger-row-appenders`), and the driver already re-exports the reader/writer symbols
- *  of this module precisely so no import boundary excuses a duplicate. */
-export function appendJsonlRow<T>(ledgerPath: string, row: T): { ok: boolean; error: string | null } {
+ *  THE ONE IMPLEMENTATION for every append-only `.jsonl` carrier that needs it — the two goal ledgers
+ *  (the request queue here and goal-driver's filing ledger `appendGoalFilingRow`, which surfaces this
+ *  symbol through `driver-runtime.ts`) and the two history appenders
+ *  (`appendHistoryRecord` / `appendArchCycleHistory` in `plugin/scripts/design-evolution-readings.ts`
+ *  and `plugin/scripts/quality-gate-driver.ts`, imported directly). ⛔ Not a second copy: the bodies
+ *  were byte-identical each time the routine found them (semantic-dedup-scan findings
+ *  `goal-ledger-row-appenders`, then `history-append-byte-identical` — which asked for exactly this:
+ *  ONE **path-returning** `appendJsonlRow`, the previous signature simply omitted `path`). The
+ *  `path` field is in the RESULT, never re-derived by a caller: two derivations of the same carrier
+ *  path is how a reading ends up naming a file it never wrote to.
+ *
+ *  `error` is the thrown message for an `Error`, and `String(e)` for anything else — ⛔ not
+ *  `(e as Error).message`, which silently yields `undefined` for a non-Error throw while the
+ *  declared type says `string | null` (硬规则 3b: an unknown failure must not masquerade as a value
+ *  of the success shape). */
+export function appendJsonlRow<T>(ledgerPath: string, row: T): JsonlAppendResult {
   try {
     fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
     fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`);
-    return { ok: true, error: null };
+    return { path: ledgerPath, ok: true, error: null };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { path: ledgerPath, ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
 /** Append exactly one request row. Type-pinned alias of `appendJsonlRow` — ⛔ the implementation is
  *  written once (above); this name is the request-queue's surface. */
-export const appendGoalRequestRow: (
-  ledgerPath: string,
-  row: GoalRequestRow,
-) => { ok: boolean; error: string | null } = appendJsonlRow;
+export const appendGoalRequestRow: (ledgerPath: string, row: GoalRequestRow) => JsonlAppendResult = appendJsonlRow;
 
 /** The requestIds that already carry a terminal row (the consume-side dedupe key). */
 export function settledRequestIds(rows: GoalRequestRow[]): Set<string> {

@@ -1,5 +1,5 @@
 {
   "name": "quay",
-  "version": "0.35.0-dev",
+  "version": "0.36.0-dev",
   "description": "quay: a provider-agnostic task board. Carries the 12 portable quay skills declared in plugin/hosts.json (shared by symlink with plugin/skills, so there is one policy) and registers the existing provider-neutral quay stdio MCP server."
 }

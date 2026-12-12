@@ -93,6 +93,12 @@
 //     [--state-file <path>]          # default: <state-dir>/full-suite-state.json
 //     [--log-file <path>]            # default: <state-dir>/full-suite.log
 //     [--lane-count <n>]             # default: max(1, floor(nproc/1.0)) = nproc (AC1, cost-side-verified)
+//     [--shards <n>]                 # OPT-IN shard mode (gap-suite-parallel-shard-binding): default 1
+//                                    #   (the single scheduler). ≥2 ⇒ the scheduler runs n shard children
+//                                    #   in parallel and fan-ins their certificates (same base/candidate/
+//                                    #   config; selections partition the full set exactly). Whether it
+//                                    #   may become the default is decided by the A/B in
+//                                    #   docs/analysis/suite-parallel-ab.json, not by this flag.
 //     [--serial-concurrency <n>]     # serial-phase internal concurrency, passed to test.sh as
 //                                    #   QUAY_SERIAL_CONCURRENCY (default: host parallelism —
 //                                    #   os.availableParallelism(), gap-ac44-concurrent-phases-
@@ -182,7 +188,7 @@ import { readSuiteParams, suiteParamsToEnv } from "./suite-params.ts";
 // file is a HUB (suite-bucket-hub-list.ts HUB_FILES), so a change to any of them still forces the full
 // suite (harness-critical must be fully verified). `writeState` is imported but NOT re-exported (it
 // stays module-private to this boundary, same as before the split).
-import { gateScanCause, isFailureLine, buildStaticCheckFailures } from "./runner-red-parse.ts";
+import { gateScanCause, isFailureLine, buildStaticCheckFailures, specTestAtFile, specFailureTestName } from "./runner-red-parse.ts";
 import { concurrentSuiteSlots, hostParallelism, spliceConcurrency, defaultLowconcConcurrency, testProcessesInUse } from "./runner-concurrency.ts";
 import { readVerifiedCommit, readTreeState, contentHash, snapshotAssertionSurface } from "./runner-tree-state.ts";
 import type { AssertionSurfaceSnapshot } from "./runner-tree-state.ts";
@@ -1009,23 +1015,33 @@ export function teardownOneShotWorktree(mainRoot: string, wtPath: string): void 
  * linked worktree, NO priority flag: a worktree full-suite caller is itself deferrable and must yield
  * to the machine.
  */
-export function checkResourceGate(root: string): { ok: boolean; output: string } {
+export function checkResourceGate(root: string): { ok: boolean; output: string; report: Record<string, unknown> | null } {
   const gate = path.join(resolveKernelPluginRoot(), "scripts", "resource-gate.sh");
-  const gateArgs = ["--for", "full-suite"];
+  const gateArgs = ["--for", "full-suite", "--json"];
   if (!isGitWorktree(root)) gateArgs.push("--main-repo-priority");
+  const readReport = (output: string): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(output);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
   try {
     const output = execFileSync("bash", [gate, ...gateArgs], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return { ok: true, output };
+    const report = readReport(output);
+    return { ok: report?.verdict === "GO", output, report };
   } catch (e) {
     const err = e as { stdout?: string | Buffer; stderr?: string | Buffer; status?: number };
-    return {
-      ok: false,
-      output: `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`,
-    };
+    const output = `${String(err.stdout ?? "")}${String(err.stderr ?? "")}`;
+    const report = readReport(output);
+    return { ok: false, output, report };
   }
 }
 
@@ -1856,10 +1872,23 @@ export function readCgroupMemoryPeak(cgroupDir: string): number | null {
  * the write-only shape is backward compatible without touching a second file.
  */
 export type SuiteMemoryEvidenceWritten =
-  Omit<SuiteMemoryEvidence, "peakBytes" | "oom" | "oomKill"> & {
+  Omit<
+    SuiteMemoryEvidence,
+    "peakBytes" | "oom" | "oomKill" | "localOomKill" | "oomKillDescendants" | "localEventsSource" | "localEventsReason"
+  > & {
     peakBytes: number | "unknown";
     oom: number | "unknown";
+    /** THIS cgroup's OWN kills (the verdict input). `"unknown"` when no sample ever read it. */
     oomKill: number | "unknown";
+    /** The same reading under its explicit name (gap-suite-oom-events-local-vs-hierarchical). */
+    localOomKill: number | "unknown";
+    /** Descendant-cgroup kills — report-only, ⛔ never a verdict input. `"unknown"` when the host could
+     *  not distinguish the two readings (⛔ never 0 — 0 would read as 「measured: no descendant OOM」). */
+    oomKillDescendants: number | "unknown";
+    /** WHERE the own-kill reading came from (`local` / labelled `hierarchical-fallback`), or null when
+     *  no sample produced a reading at all. */
+    localEventsSource: "local" | "hierarchical-fallback" | null;
+    localEventsReason: string | null;
     /** 「这一维评估过没有」的独立取值（AC9）：`ok` = 至少一次采样读到了 memory.events + memory.peak；
      *  `unknown` = 一次都没读到。⛔ 不与「读到且为 0」共用输出。 */
     telemetry: "ok" | "unknown";
@@ -2221,7 +2250,16 @@ export function startSuiteMemorySampler(opts: {
   let memory: MemoryReading | null = null;
   let peakBytes: number | null = null;
   let oom = 0;
-  let oomKill = 0;
+  // ── gap-suite-oom-events-local-vs-hierarchical ───────────────────────────────────────────────────
+  // `memory.events` is a HIERARCHICAL aggregate; `memory.events.local` is THIS cgroup's own events.
+  // The verdict consumes ONLY the local kill count — a fixture's deliberate OOM nested under the
+  // suite's cgroup must stay visible (`oomKillDescendants`) without ever reading as 「the suite was
+  // OOM-killed」. Counters are monotonic, so the MAX over samples is this round's count.
+  let oomKill = 0; // = localOomKill (kept under the old name for the existing consumers)
+  let localOomKill = 0;
+  let oomKillDescendants: number | null = null;
+  let localEventsSource: "local" | "hierarchical-fallback" | null = null;
+  let localEventsReason: string | null = null;
   let lastPhase = "";
   let oomPhase: string | null = null;
   let samples = 0;
@@ -2369,10 +2407,21 @@ export function startSuiteMemorySampler(opts: {
     if (ev.value !== null) {
       eventsRead = true;
       // The phase at the moment oom_kill FIRST became positive is where the OOM happened. Only latch
-      // it on the 0→>0 transition so a later sample in another phase cannot overwrite it.
+      // it on the 0→>0 transition so a later sample in another phase cannot overwrite it. `oomKill`
+      // is the LOCAL counter (the adapter's verdict-facing value), ⛔ not the hierarchical aggregate.
       if (ev.value.oomKill > 0 && oomKill === 0) oomPhase = lastPhase;
       oom = Math.max(oom, ev.value.oom);
       oomKill = Math.max(oomKill, ev.value.oomKill);
+      // The explicit local name (same value as `oomKill`) and the descendant share (report-only) are
+      // tracked independently so the evidence can carry both fields — ⛔ never one merged number.
+      localOomKill = Math.max(localOomKill, ev.value.localOomKill);
+      if (ev.value.oomKillDescendants !== null) {
+        oomKillDescendants = Math.max(oomKillDescendants ?? 0, ev.value.oomKillDescendants);
+      }
+      if (ev.value.localEvents) {
+        localEventsSource = ev.value.localEvents.source;
+        localEventsReason = ev.value.localEvents.reason;
+      }
       if (eventsFirst === null) {
         eventsFirst = ev.value;
         oomKillAtFirst = ev.value.oomKill;
@@ -2451,6 +2500,14 @@ export function startSuiteMemorySampler(opts: {
         ...(opts.memoryMaxPolicy ? { memoryMaxPolicy: opts.memoryMaxPolicy } : {}),
         oom: eventsRead ? oom : "unknown",
         oomKill: eventsRead ? oomKill : "unknown",
+        // gap-suite-oom-events-local-vs-hierarchical — the two readings stay in TWO fields (⛔ never one
+        // merged number): the local count is what a verdict may consume, the descendant count is report-
+        // only. `"unknown"` means no sample ever produced that reading (⛔ not 0 — 3b/6).
+        localOomKill: eventsRead ? localOomKill : "unknown",
+        oomKillDescendants:
+          eventsRead && oomKillDescendants !== null ? oomKillDescendants : "unknown",
+        localEventsSource: eventsRead ? localEventsSource : null,
+        localEventsReason: eventsRead ? localEventsReason : null,
         telemetry: eventsRead && peakRead ? "ok" : "unknown",
         phase: oomPhase ?? lastPhase,
         scopeUnit: opts.scopeUnit ?? null,
@@ -3133,6 +3190,22 @@ export async function run(argv: string[]): Promise<number> {
     recordSuiteNotRun(logFile, "invalid-args", `invalid --lane-count '${laneCountArg}' (must be a positive integer)`);
     return 1;
   }
+  // gap-suite-parallel-shard-binding — OPT-IN shard mode. 1/unset ⇒ the single scheduler, which is
+  // the DEFAULT: the adjudicating A/B (docs/analysis/suite-parallel-ab.json) may only move the default
+  // on a measured wall-P95 improvement ≥20% with the four guardrails and PSI unchanged. ≥2 ⇒
+  // test.sh's suite-scheduler splits the selected set into that many shards, runs one child per shard
+  // in parallel, and accepts the round only if the shard certificates bind the same base/candidate/
+  // config and their selections partition the full set exactly (the fan-in is inside the scheduler).
+  const shardsArg = flagValue(argv, "--shards");
+  const shardCount = shardsArg === undefined ? 1 : Number(shardsArg);
+  if (shardsArg !== undefined && (!Number.isInteger(shardCount) || shardCount < 1)) {
+    process.stderr.write(`full-suite-runner: invalid --shards '${shardsArg}' (must be a positive integer; 1 = single scheduler)\n`);
+    recordSuiteNotRun(logFile, "invalid-args", `invalid --shards '${shardsArg}' (must be a positive integer; 1 = single scheduler)`);
+    return 1;
+  }
+  if (shardCount >= 2) {
+    process.stderr.write(`full-suite-runner: shard mode ON — ${shardCount} shards (certificates under <root>/.quay/suite-shard-certs/)\n`);
+  }
 
   // gap-load-sensitive-serial-phase-unbounded-growth-measure-first AC2/AC3 (measure-first): the
   // load-sensitive phase concurrency overrides. An explicit --serial-concurrency / --lowconc-
@@ -3185,9 +3258,9 @@ export async function run(argv: string[]): Promise<number> {
       : baseCommand;
 
   // gap-runner-spawn-single-flight AC1 — SPAWN-LAYER single-flight: refuse to start when a runner is
-  // already in flight (state=running + live pid). The resource gate below checks only LOAD (PSI/
-  // loadavg) — it does not know "another suite is already running". Two concurrent runners both pass
-  // the load gate, both write state=running (last-write-wins clobber), and both spawn — the round
+  // already in flight (state=running + live pid). The resource gate below checks host capacity and
+  // telemetry but does not know "another suite is already running". Two concurrent runners both pass
+  // the capacity gate, both write state=running (last-write-wins clobber), and both spawn — the round
   // 129/131/132 retrigger storm. This check MUST be before the gate AND before any worktree
   // provisioning: refusing here costs nothing (no fork, no worktree). Lightweight controls
   // (--fail-fast-check/--static-check-check/--wait-check) skip it, matching the gate's skip.
@@ -3215,28 +3288,40 @@ export async function run(argv: string[]): Promise<number> {
     }
   }
 
-  // AC3 — the resource gate MUST be consulted BEFORE the suite starts (state=running is written
-  // AFTER the gate, so a WAIT leaves the previous state — running/green — untouched). --fail-fast-check
+  // AC3 — the host-capacity gate MUST be consulted BEFORE the suite starts (state=running is written
+  // AFTER the gate, so a WAIT leaves the previous state — running/green — untouched). Its caller-cgroup
+  // readings are telemetry only; the bounded suite scope is created after admission, so its future PSI
+  // cannot be sampled here. The applied scope limits and scope unit are recorded with the suite round.
+  // --fail-fast-check
   // / --wait-check are lightweight hermetic controls, not heavy ops — they skip the gate.
   const skipGate =
     process.env.QUAY_TEST_SKIP_RESOURCE_GATE === "1" ||
     argv.includes("--fail-fast-check") ||
     argv.includes("--static-check-check") ||
     argv.includes("--wait-check");
+  let resourceGateReport: Record<string, unknown> | null = null;
   if (!skipGate) {
     const gate = checkResourceGate(root);
+    resourceGateReport = gate.report;
+    // The gate is invoked with `--json`, so its OWN stdout already IS the serialized report — persist
+    // that text instead of re-serializing the parsed object. ⛔ Not cosmetic: a code-position
+    // `JSON.stringify(` here would enrol this file in the stdout-pipe-exit ratchet
+    // (plugin/test/stdout-pipe-exit-guard.test.mjs) for a payload that is written to a LOG FILE and
+    // never to stdout — a false positive the ratchet cannot distinguish, and its baseline may never
+    // be raised. Flatten to ONE bounded line (the report is one JSON object; a 4KB single line is
+    // exactly what the sibling markers avoid).
+    const gateReportLine =
+      gate.output.split("\n").map((line) => line.trim()).filter(Boolean).join(" ") || "(no report)";
+    const gateReason = String(gate.report?.reason ?? "resource gate report was unreadable");
     if (!gate.ok) {
       process.stderr.write(
         `full-suite-runner: resource gate says WAIT — NOT starting (state untouched; re-tick when the gate reports GO)\n${gate.output}\n`
       );
-      // AC1 — same as the single-flight refusal above: the WAIT branch returns before the suite log
-      // stream opens, so without this line the round's log is 0 bytes (indistinguishable from a red run).
-      // 取 gate 的判词行（输出的最后一条非空行 = `=> WAIT: <成因>`），⛔ 不把整块诊断压进一行。
-      const gateVerdict = gate.output.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "resource gate says WAIT";
-      recordSuiteNotRun(logFile, "resource-gate-wait", `resource gate says WAIT — ${gateVerdict}`);
+      appendSuiteLogMarker(logFile, `# RESOURCE-GATE-REPORT ${gateReportLine}`);
+      recordSuiteNotRun(logFile, "resource-gate-wait", `resource gate says WAIT — ${gateReason}`);
       return 1;
     }
-    process.stderr.write("full-suite-runner: resource gate says GO — starting\n");
+    process.stderr.write(`full-suite-runner: resource gate says GO — starting\n${gate.output}\n`);
   }
 
   const startedAt = new Date().toISOString();
@@ -3909,6 +3994,10 @@ export async function run(argv: string[]): Promise<number> {
           QUAY_SUITE_HEAVY_MAX_CONCURRENT: String(heavyMaxConcurrent),
         }
       : {}),
+    // gap-suite-parallel-shard-binding — the OPT-IN shard count (env, not a flag: test.sh invokes
+    // suite-scheduler with its own argv and cannot carry this flag without editing test.sh). Absent
+    // ⇒ the single scheduler (the default, unchanged).
+    ...(shardCount >= 2 ? { QUAY_SUITE_SHARDS: String(shardCount) } : {}),
   };
   if (useSystemdRun) {
     // The bounded child is started BY THE ADAPTER (Plan §1's second method): the runner hands it the
@@ -4123,6 +4212,16 @@ export async function run(argv: string[]): Promise<number> {
   const redFailures: SuiteFailure[] = [];
   let pendingFailure: SuiteFailure | null = null;
   let detailRemaining = 0;
+  // gap-ac8-production-surface-billed-per-task AC3 — spec-reporter STRUCTURED attribution. The reporter
+  // emits `test at <file>:<line>:<col>` immediately BEFORE its `✖ <name> (<ms>)`; the failure line
+  // itself carries no path. The old code only scanned FORWARD for a path token, so with the dual
+  // reporter (spec→stdout, measure-suite-reporter→stderr) an interleaved sibling file's `__PERFILE__`
+  // line won the attribution (round 68: goal-store.test.mjs's AC8 red was recorded under
+  // plugin/test/dispatch-gap-profile.test.mjs). `pendingSpecTestAt` is the (one-shot) identity the
+  // reporter itself stated; a stale one is bounded by SPEC_TEST_AT_WINDOW lines.
+  let pendingSpecTestAt: { file: string; seq: number } | null = null;
+  let streamSeq = 0;
+  const SPEC_TEST_AT_WINDOW = 6;
   // gap-concurrent-write-mutable-tree-false-positive-red — PROVISIONAL tree-mutation annotation at
   // EARLY-red time (memoized): the FIRST red write fires the SUITE-RED event, so it must carry the
   // concurrent-write FP-candidate annotation for the event to show it (the terminal write later
@@ -4361,8 +4460,19 @@ export async function run(argv: string[]): Promise<number> {
 
   const onLine = (line: string) => {
     logStream.write(line + "\n");
+    streamSeq += 1;
     // Keep the last non-empty stream line for the fail-closed catch-all synthesis (AC1).
     if (line.trim()) lastStreamLine = line;
+    // gap-ac8-production-surface-billed-per-task AC3 — remember the identity the reporter stated for
+    // the NEXT `✖ <name> (<ms>)` line (`test at <file>:<line>:<col>`, emitted on stdout immediately
+    // before it). Out-of-repo / unreadable paths leave it unset (⛔ no fabricated attribution).
+    {
+      const testAt = specTestAtFile(line);
+      if (testAt !== null) {
+        const rel = normalizeFailureFile(testAt, root);
+        if (rel) pendingSpecTestAt = { file: rel, seq: streamSeq };
+      }
+    }
     // gap-verification-round-observability-holes AC1 — time the flock wait from test.sh's own
     // lock-acquire markers. First marker wins; the acquired marker closes it. Independent of the
     // phase/verdict machinery below (pure addition — it cannot flip the verdict).
@@ -4671,12 +4781,28 @@ export async function run(argv: string[]): Promise<number> {
       // AC2 — mark RED immediately, while the run is still in progress. reason=failed (AC5: this
       // IS a real failure — the stop-dispatch signal). Record the failure LINE (the 判定信息 —
       // which test failed is already known) + open a short detail lookahead for the file context.
-      // A file on the failure line itself (vitest `❯ <file>` / `test at <file>`) is captured now;
-      // TAP detail-block files are captured by the lookahead.
-      const failure: SuiteFailure = enrichFailure({ line: summaryLine, file: extractFailureFile(summaryLine, root) });
+      // A file on the failure line itself (vitest `❯ <file>`) is captured now; TAP detail-block files
+      // are captured by the lookahead.
+      // ⛔ gap-ac8-production-surface-billed-per-task AC3: a spec-reporter per-test failure
+      // (`✖ <name> (<ms>)`) gets its file ONLY from the structured `test at` line the reporter emitted
+      // immediately before it. Forward lookahead is DISABLED for that shape: with the dual reporter it
+      // can walk into an interleaved sibling file's lines and bill the red to the wrong file (round 68:
+      // goal-store AC8 → plugin/test/dispatch-gap-profile.test.mjs). No `test at` ⇒ no file (unknown),
+      // never a guess from the test NAME's own path tokens.
+      const specName = specFailureTestName(summaryLine);
+      let failureFile: string | undefined;
+      if (specName !== null) {
+        if (pendingSpecTestAt !== null && streamSeq - pendingSpecTestAt.seq <= SPEC_TEST_AT_WINDOW) {
+          failureFile = pendingSpecTestAt.file;
+        }
+        pendingSpecTestAt = null; // one-shot: one `test at` prefaces exactly one `✖` line
+      } else {
+        failureFile = extractFailureFile(summaryLine, root);
+      }
+      const failure: SuiteFailure = enrichFailure({ line: summaryLine, ...(failureFile === undefined ? {} : { file: failureFile }) });
       if (redFailures.length < MAX_RECORDED_FAILURES) redFailures.push(failure);
       pendingFailure = failure;
-      detailRemaining = 15;
+      detailRemaining = specName === null ? 15 : 0;
       if (!redAtIso) redAtIso = new Date().toISOString();
       writeSuiteState({
         state: "red",
@@ -4804,6 +4930,10 @@ export async function run(argv: string[]): Promise<number> {
   // ALSO consumed by the verdict (it used to be written to a side file and never read): `oomKill > 0`
   // means the suite scope really OOM-killed processes during THIS round, so the round can never be green.
   let oomKillReading: number | "unknown" = "unknown";
+  // gap-suite-oom-events-local-vs-hierarchical — the DESCENDANT share is report-only: it is never fed
+  // to the verdict (⛔ not even as a second trigger), so a fixture's deliberate OOM nested under the
+  // suite's cgroup can never make the round `oom-killed`.
+  let oomKillDescendantsReading: number | "unknown" = "unknown";
   // AC9 — 「这一维**试过**读没有」是独立取值：没被 scope 包住的一轮（非 systemd 路径，历史上就不带
   // `scope_unit`/`cpu_time_s`）**没有** telemetry 这一维（缺键 ≠ unknown）；被包住却一次都没读到才是
   // `unknown`。⛔ 两者不得压平。
@@ -4816,7 +4946,10 @@ export async function run(argv: string[]): Promise<number> {
     // the round/state records — a round with no scope carries NO telemetry key (缺键 ≠ unknown).
     telemetryAttempted = useSystemdRun;
     const ev = memorySampler.stop();
-    oomKillReading = ev.oomKill;
+    // ⛔ ONLY the local counter reaches the verdict (`ev.oomKill` IS the local counter — the adapter
+    // answers `memory.events.local`). The hierarchical aggregate is not consulted here at all.
+    oomKillReading = ev.localOomKill;
+    oomKillDescendantsReading = ev.oomKillDescendants;
     // gap-suite-memory-telemetry-…-unknown-not-zero — keep the landed evidence so the concurrency
     // dimension (computable only once the round's per-file intervals + phase windows are complete) can
     // be added to the SAME file at finalize. `null` ⇒ no file to widen.
@@ -5222,6 +5355,11 @@ export async function run(argv: string[]): Promise<number> {
         ` missing=${completeness.missing.length} source=${plannedResolution.source}` +
         ` plan_error=${JSON.stringify(plannedResolution.error)} completeness=${completenessToken}` +
         ` oomKill=${oomKillReading} telemetry=${telemetryAttempted ? (telemetryUnreadable ? "unknown" : "ok") : "absent"}` +
+        // gap-suite-oom-events-local-vs-hierarchical — the descendant share is printed NEXT TO the
+        // local count, never folded into it: the same round can report `localOomKill=0` while
+        // `oomKillDescendants>=3` (a fixture's deliberate OOM nested under this cgroup). `oomKill=` above
+        // is the LOCAL counter (the verdict input), so a fan-in that reads this line is unaffected.
+        ` localOomKill=${oomKillReading} oomKillDescendants=${oomKillDescendantsReading}` +
         // gap-suite-verdict-green-on-oom-killed-incomplete-run-lands-on-11-percent-of-files AC10 — the
         // round's own concurrency, so the fan-in can step DOWN from THIS value (⛔ not from a guessed
         // default): a recovery re-run must be at a strictly lower concurrency than the round that failed,
@@ -5535,6 +5673,7 @@ export async function run(argv: string[]): Promise<number> {
     // (only the suite STATE's green shape is pinned), so this is where the reading lives in full.
     ...roundCompletenessFields,
     ...(roundGate ? { gate: roundGate } : {}),
+    ...(resourceGateReport ? { resourceGate: resourceGateReport } : {}),
     runner: base.runner,
     scope,
     // gap-verification-round-in-one-shot-worktree — carry the isolation the round actually used (the
@@ -6022,6 +6161,7 @@ const RUNNER_VALUE_FLAGS: readonly string[] = [
   "--log-file",
   "--command",
   "--lane-count",
+  "--shards",
   "--serial-concurrency",
   "--lowconc-concurrency",
   "--buckets",
@@ -6080,6 +6220,12 @@ Options:
   --command <cmd>               the suite command (default: bash scripts/test.sh)
   --buckets <task-id>           run the task's bucket subset via test.sh --buckets
   --lane-count <n>              test.sh concurrency (default: host-derived)
+  --shards <n>                  OPT-IN shard mode (default 1 = single scheduler): the suite scheduler
+                                splits the selected set into n shards, runs them in parallel, and
+                                accepts the round only when the shard certificates bind one
+                                base/candidate/config and partition the full selection exactly
+                                (docs/analysis/suite-parallel-ab.json holds the A/B that adjudicates
+                                whether this may become the default)
   --serial-concurrency <n>      serial-phase concurrency (QUAY_SERIAL_CONCURRENCY)
   --lowconc-concurrency <n>     lowconc-phase concurrency (QUAY_LOWCONC_CONCURRENCY)
   --runner <outer|inner>        layer identity recorded on the round

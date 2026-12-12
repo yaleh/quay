@@ -55,9 +55,6 @@ import { git as runGit } from "./git-runner.ts";
 // 缺失载体——store 把它回传成**被截断到 200 字符**的 stderr，路径正好落在截断点之外（硬规则 4c：
 // 判据点名的量必须穿过所有中间层还取得到）；同一判定器在本进程重判得到的 `reasons[].detail` 才是。
 import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, appendJsonlRow, type Fact, type RoutineSpec, type RoutineRunContext, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask } from "./driver-runtime.ts";
-// The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body at
-// the heading-literal site (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
-import { escapeRegExp } from "./regex-escape.ts";
 // Layer 1b 常驻循环（quality-gate-driver 的通用例程型循环 + 统一轮记录信封，同 meta-driver 的接法）。
 import { runResidentQualityGateLoop } from "./quality-gate-driver.ts";
 // goal 动词的 argv 单一构造点 + 「quay CLI 解析得出吗」的判据（同 meta-driver，⛔ 本文件不另拼路径）。
@@ -292,11 +289,21 @@ export { listGoalRecords, gateCriterion };
  *  surface-semantics P2：回传快照里的 origin 会在「人改了 origin 而快照是旧的」时静默覆盖新值——
  *  goal-store 的 write 本就是 patch 语义，省略 `--origin` 即保留存储值，竞态随回传一起消失）。
  *
- *  ⚠️ 【无反向翻转】（gap-goal-driver-draft-ac-invisible-yet-blocking AC4）：全仓本函数恰好 2 个
- *  调用点（:268 / :276，本驱动内），都写 `"achieved"`——没有任何路径把 achieved 翻回 active/draft。
- *  一旦翻成 achieved 即【永久锁定】。⇒ 后果：只有「达成后不再回退」的状态才配写成目标判据；
+ *  ⚠️ 【反向翻转只有一处受控例外】（gap-goal918-achieved-requires-done-carrier / AC-967）：调用点写
+ *  `"achieved"`（I2 达成 / GOAL 达成）或 `"active"`（⑧ 分诊激活 + I2 的载体清退）。**载体清退是唯一
+ *  把 achieved 写回 active 的路径**——依据是**载体证据的确定性判定**（该 AC 的 `goal_ac` 关联任务无一
+ *  done），⛔ 不是「判据暂时红」的回退（后者仍归 I5 只报红、不翻状态，见
+ *  gap-goal-achieved-but-failing-no-handler）。除此之外没有任何路径把 achieved 翻回 active/draft；
+ *  一旦翻成 achieved 且载体证据成立即【锁定】。⇒ 只有「达成后不再回退」的状态才配写成目标判据；
  *  活性/监控类判据（如「某载体末次写入距今 < N 分钟」）会回退，翻 achieved 后该记录将永久声称
- *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。 */
+ *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。
+ *
+ *  ⛔ 本函数只发 `--status/--actor/--reason`（+ 可选 fidelity seam），**从不回传 criterion/expect**
+ *  ⇒ 载体清退在 goal-store 侧恒为**纯状态清退**（`pureRetreat`），P6（能力/可评估性）不再拦它；清退
+ *  因此不需要 `--force`，那也正是 AC-967 能落地的前提（gap-meta-capabilityrefusalreason）。
+ *  ⚠️ 豁免的边界**只到 P6，不到 P6b**（develop 221b0de17 的裁定：整体豁免会连 P6b 与 `--force`
+ *  留痕一起关掉）。P6b 在清退上照旧执行——生产里没有接 `fidelityJudge` seam 时它只落一个
+ *  `not-evaluated / no judge configured` 值、不拒绝，所以清退这条路是通的；⛔ 别据此以为 P6b 被关掉了。 */
 export async function writeGoalStatus(
   scriptRoot: string | null,
   id: string,
@@ -892,6 +899,37 @@ export function countTaskFiles(dataRoot: string): number | null {
 
 // ── 纯推导（可单测）────────────────────────────────────────────────────────────────────────
 
+/** AC-967（GOAL-918）——一条 AC 的「载体背书」四态。实验 AC 只有在其 `goal_ac` 关联任务**已 done**
+ *  之后才配 achieved；`unlinked` 是历史记录的逃生口（全仓 27 条 achieved 记录从不写 `goal_ac`，
+ *  必须原样不动——只有「至少有一条关联任务」的 AC 才受本闸约束）。 */
+export type AcCarrierState = "backed" | "not-done" | "unlinked" | "not-evaluated";
+
+/** 一条 AC 的载体读数（`acCarrierGate` 的输出）。`tasks` = `goal_ac` 关联的每条任务 `{id,status}`；
+ *  `unlinked` / `not-evaluated` 时为 `[]`（那两种态下没有「未 done 的关联任务」可枚举）。 */
+export interface AcCarrierReading {
+  ac: string;
+  state: AcCarrierState;
+  tasks: Array<{ id: string; status: string | null }>;
+}
+
+/** AC-967（GOAL-918）的纯判定：出四态，⛔ 不折成布尔（硬规则 3b）。
+ *
+ *    · `backed`        — 至少一条关联任务 `status=done` ⇒ 可翻 achieved / 已 achieved 保持不变；
+ *    · `not-done`      — 有 link、但无一 done（`tasks` 枚举每条的 `{id,status}`）⇒ 不翻 / 已 achieved 退回；
+ *    · `unlinked`      — 零 link ⇒ 不受本闸约束（沿用既有行为，历史 achieved 记录原样不动）；
+ *    · `not-evaluated` — `taskFacts === null`（`tasks/` 读不到）⇒ 不放行，也 ⛔ 不回退：读不到输入
+ *      不是「没有载体」的证据，与 `unlinked` 绝不共用取值。
+ *
+ *  链接口径只沿用 `TaskFact.goalAc`（`readTaskFacts` 的单一 tasks/ 读取路径），⛔ 不新开第二条。 */
+export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string): AcCarrierReading {
+  if (taskFacts === null) return { ac: acId, state: "not-evaluated", tasks: [] };
+  const linked = taskFacts.filter((t) => t.goalAc === acId);
+  if (linked.length === 0) return { ac: acId, state: "unlinked", tasks: [] };
+  const tasks = linked.map((t) => ({ id: t.id, status: t.status }));
+  if (linked.some((t) => t.status === TASK_STATUS.DONE)) return { ac: acId, state: "backed", tasks };
+  return { ac: acId, state: "not-done", tasks };
+}
+
 /** 一条 GOAL 的【在域】AC 集合（status ∈ {active, achieved, needs-human}）。draft/superseded/retired
  *  不在域。goalAchievedFromRecords 与充分性判定共用此口径（⛔ 口径分叉会重演 draft 三头不占）。 */
 export function inScopeAcsOf(records: Array<Record<string, unknown>>, goalId: string): Array<Record<string, unknown>> {
@@ -1143,22 +1181,16 @@ interface BodySection {
   text: string;
 }
 
-/** 通用『取 body 里标题为 `heading` 的全部节』帮助函数（`退出条件` 与 `范围` 两处共用一份正则逻辑，
- *  ⛔ 不抄第二份——两份漂移是下一个「读不到」缺陷的源头）。
+/** 把 body 按 `## ` 标题切分成节（**唯一**一份切分正则；⛔ 不抄第二份——两份漂移是下一个「读不到」
+ *  缺陷的源头，同 `regex-escape.ts` 收拢十二条逐字重复体的理由）。
  *
- *  `heading` 逐字匹配（正则元字符转义）。`allowHeadingSuffix` 打开时标题按**前缀**匹配（`## 范围` 命中
- *  `## 范围（…）` / `## 范围与非目标`）——真实 GOAL 的节标题几乎都带后缀（quay-fleet 的
- *  `## 范围（docs/design/quay-fleet-design.md §2/§3.1/§7 阶段2）`、本仓的 `## 范围与非目标`），
- *  逐字正则在这种情况下**结构上读不到这一节**，正是本任务要修的缺陷原样重现（同
- *  `task-status-drift-check.ts` 的 `## Acceptance Criteria (runnable — …)` 那个实例）。
- *  ⛔ 退出条件**不开**该项：`hasExitConditions` 是机械可证层，其语义不得因本次改动而变。
+ *  `heading` = 标题行去掉前导 `##`/尾随水平空白后的文本；`text` = 标题后至下一 `## ` 标题（或结尾）的
+ *  节体，已 trim。**按哪种标题取节**由各调用方的谓词决定（逐字 / 前缀 / 段级），本函数不认识「退出条件」。
  *
- *  ⛔ 标题后只允许水平空白（或整行剩余文本），不用 `\s*`——`\s` 含 \n，会把「标题后紧跟的空行 + 下一节
- *  标题」吞进标题匹配，导致空节被误判为「有内容」（原 `exitConditionsText` 注释的同一理由）。 */
-function extractSections(body: string, heading: string, opts: { allowHeadingSuffix?: boolean } = {}): BodySection[] {
-  const esc = escapeRegExp(heading);
-  const suffix = opts.allowHeadingSuffix === true ? "[^\\r\\n]*" : "[ \\t]*";
-  const re = new RegExp(`##[ \\t]+(${esc}${suffix})\\r?\\n([\\s\\S]*?)(?=\\r?\\n##[ \\t]|$)`, "g");
+ *  ⛔ 标题后只允许水平空白，不用 `\s*`——`\s` 含 \n，会把「标题后紧跟的空行 + 下一节标题」吞进标题
+ *  匹配，导致空节被误判为「有内容」（原 `exitConditionsText` 注释的同一理由）。 */
+function splitSections(body: string): BodySection[] {
+  const re = /##[ \t]+([^\r\n]*?)[ \t]*\r?\n([\s\S]*?)(?=\r?\n##[ \t]|$)/g;
   const out: BodySection[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(body)) !== null) {
@@ -1169,10 +1201,52 @@ function extractSections(body: string, heading: string, opts: { allowHeadingSuff
   return out;
 }
 
+/** 取 body 里标题逐字等于 `heading`（`allowHeadingSuffix` 打开时改为**前缀**匹配）的全部节。
+ *
+ *  `allowHeadingSuffix` 用于 `范围`（真实标题几乎都带后缀：`## 范围（docs/…）` / `## 范围与非目标`），
+ *  逐字匹配在这种情况下**结构上读不到这一节**，正是本任务要修的缺陷原样重现（同
+ *  `task-status-drift-check.ts` 的 `## Acceptance Criteria (runnable — …)` 那个实例）。
+ *
+ *  ⚠️ 退出条件**不走本函数**：`## 统一指标与退出条件` 把限定语放在**前面**，前缀模式同样读不到，
+ *  故它走段级谓词 `isExitConditionsHeading`（见下）。 */
+function extractSections(body: string, heading: string, opts: { allowHeadingSuffix?: boolean } = {}): BodySection[] {
+  return splitSections(body).filter((s) =>
+    opts.allowHeadingSuffix === true ? s.heading.startsWith(heading) : s.heading === heading,
+  );
+}
+
+/** 合并标题里连接两个并列块的**段分隔符**（`## 统一指标与退出条件` 的 `与`、`## 退出条件、范围` 的 `、` …）。 */
+const HEADING_SEGMENT_SEP = /[与和及、,，/／]/;
+
+/** 一个 `## ` 标题是否**就是**（或**并列含有**）`segment` 这一节（本文件两处按名取节共用**一份**谓词：
+ *  `退出条件` 与 `业务目标`；⛔ 不抄第二份）。
+ *
+ *  接受（以 `退出条件` 为例）：`退出条件`、`退出条件（终态）`、`统一指标与退出条件`、`退出条件与元机制回读`。
+ *  ⛔ 拒绝：`教训回读（不是退出条件）`、`非退出条件`——含 token 但**不是**这一节，所以按「段」判：
+ *  以分隔符切开、剥掉段尾的括号限定语后，**某一段逐字等于** `segment`。直接用 `includes("退出条件")`
+ *  会把本仓 GOAL-909/910 的真实标题 `## 教训回读（不是退出条件）` 读成退出条件节。
+ *
+ *  WHY（2026-12-11 cross-project dogfood `c1-0lg3ed`，本仓 GOAL-918 实例）：旧实现要求标题逐字
+ *  等于 `退出条件`，`## 统一指标与退出条件` 结构上读不到 ⇒ `hasExitConditions` 返回 false ⇒
+ *  `goalSufficiencyVerdict` 在**读任何在域 AC 之前**就 `return "insufficient"`（硬规则 3b 的镜像
+ *  形态：不是把「读不懂」伪装成合格，而是把「写下了」读成「没写」，目标静默卡死）。
+ *  ⛔ 三态语义不变：本谓词只扩大「这一节在哪」的识别面；判不出仍取 insufficient，方向不变。 */
+function headingCarriesSegment(heading: string, segment: string): boolean {
+  return heading
+    .split(HEADING_SEGMENT_SEP)
+    .map((seg) => seg.trim().replace(/[（(][\s\S]*$/, ""))
+    .some((seg) => seg === segment);
+}
+
+/** `## 退出条件`（含合并/带限定语形态）的标题谓词，见 `headingCarriesSegment`。 */
+function isExitConditionsHeading(heading: string): boolean {
+  return headingCarriesSegment(heading, "退出条件");
+}
+
 /** 取 body 的 `## 退出条件` 节文本（标题后至下一 `## ` 标题或结尾；节体 trim）。无该节 / 节体空 ⇒ ""。
- *  ⛔ 逐字标题（`allowHeadingSuffix` 不开）——行为与本次改动前逐字节一致，机械层不受影响。 */
+ *  多个命中取**第一个**（与本次改动前 `all[0]` 的行为一致）。标题识别见 `isExitConditionsHeading`。 */
 function exitConditionsText(body: string): string {
-  const all = extractSections(body, "退出条件");
+  const all = splitSections(body).filter((s) => isExitConditionsHeading(s.heading));
   return all.length > 0 ? all[0].text : "";
 }
 
@@ -1676,10 +1750,11 @@ export function objectiveAssertionCommand(
 
 /** 业务目标的正文文本：body 的 `## 业务目标` 节；无该节 ⇒ ""（⛔ 不拿整篇 body 顶替——那是把「没写明」
  *  伪装成「写明了」，硬规则 6）。无该节时 prompt 明确告知判定器「未显式写下，从标题与退出条件推断」，
- *  使「目标未写明」本身成为一个可被判定器看见的事实，而不是一段空白。 */
+ *  使「目标未写明」本身成为一个可被判定器看见的事实，而不是一段空白。
+ *  标题识别走 `headingCarriesSegment`（与退出条件同一个谓词）：`## 业务目标（…）` 是写下了，不是没写。 */
 function businessObjectiveText(body: string): string {
-  const m = body.match(/##[ \t]+业务目标[ \t]*\r?\n([\s\S]*?)(?=\r?\n##[ \t]|$)/);
-  return m !== null ? m[1].trim() : "";
+  const all = splitSections(body).filter((s) => headingCarriesSegment(s.heading, "业务目标"));
+  return all.length > 0 ? all[0].text : "";
 }
 
 /** 业务目标层的 prompt：把**两层命题分别**摆明（第一层：AC 覆盖退出条件；第二层：退出条件在**实际
@@ -2874,19 +2949,25 @@ export function buildSufficiencyFollowupPrompt(
 ): string {
   const gid = String(goal.id ?? "");
   const title = String(goal.title ?? "").replace(/\s+/g, " ").trim();
-  const exit = exitConditionsText(String(goal.body ?? "")).trim();
+  const body = String(goal.body ?? "");
+  const exit = exitConditionsText(body).trim();
   const acs = inScopeAcs.map(
     (ac) => `  - ${String(ac.id ?? "")}: ${String(ac.title ?? "").replace(/\s+/g, " ").trim()}\n    expect: ${String(ac.expect ?? "").replace(/\s+/g, " ").trim()}`,
   );
-  // card-facing 摘要的机械句（⛔ 零 LLM：句子按机械分支选定、不生成）。分支顺序与
-  // `goalSufficiencyVerdict` 一致——先判无退出条件、再判零在域 AC；语义 insufficient（有退出条件 +
-  // 有在域 AC）没有机械句，故为 null（其 card-facing 摘要仍由下方「quote VERBATIM」的既有指令承载）。
+  // card-facing 摘要的机械句（⛔ 零 LLM：句子按机械分支选定、不生成）。**句子由产生该裁决的同一个
+  // 函数选定**：先问 `goalSufficiencyVerdict`——它不是 `insufficient` ⇒ 没有机械句（语义裁决的卡片摘要
+  // 仍由下方「quote VERBATIM」的既有指令承载）；是 ⇒ 用裁决自己的谓词 `hasExitConditions` / 零在域 AC
+  // 区分两条机械句。⛔ 不在这里重推 `exit === ""` 那份平行判据：dogfood `c2-0lg3ed` 的形态就是「句子由
+  // 一个本地重写的谓词选定」——谓词与裁决一旦漂移，卡片就把作者支到错的修法（合并标题读成「缺节」）。
+  const verdict = goalSufficiencyVerdict(goal, inScopeAcs);
   const mechanicalReason =
-    exit === ""
-      ? `${gid} 充分性 insufficient：正文缺非空 ## 退出条件 节`
-      : acs.length === 0
-        ? `${gid} 充分性 insufficient：在域 AC 集合为空`
-        : null;
+    verdict !== "insufficient"
+      ? null
+      : !hasExitConditions(body)
+        ? `${gid} 充分性 insufficient：正文缺非空 ## 退出条件 节`
+        : acs.length === 0
+          ? `${gid} 充分性 insufficient：在域 AC 集合为空`
+          : null;
   return [
     "You are a goal-sufficiency follow-up agent in the quay repo. A goal's sufficiency judge has rendered a DETERMINATE verdict of `insufficient` for this goal, and that verdict has stayed unchanged well past one full judge+look cycle. The verdict means: the goal's in-scope AC set does NOT cover the goal's exit conditions.",
     "⛔ No other mechanism consumes this verdict. It has been repeating in the round log every round with nobody acting on it, so the goal will stay stuck at `active` forever unless someone changes either the AC set or the exit-conditions text. That is the job your task creates.",
@@ -4630,6 +4711,11 @@ export interface GoalRoundReadings {
    *  ⛔ 空数组 = 本轮无补建（「查过且零条」），不是「没跑这条」——本 pass 无条件执行（硬规则 3b）。 */
   goalBranchBackfills: GoalBranchBackfillReading[];
   criteria: Array<{ id: string; goal: string; status: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string }>;
+  /** AC-967（GOAL-918）——本轮每条【判据 pass】的 AC 的载体背书态（`acCarrierGate` 的四态）。
+   *  `not-done` 带 `tasks`（`{id,status}` 列表），使「被闸挡住」/「零关联任务」/「tasks 读不到」三者在
+   *  `.quay/goal-round.jsonl` 上互相可区分（⛔ 布尔折叠，硬规则 3b）。空数组 = 本轮没有 pass 的 AC
+   *  （「查过且零条」），不是「没跑这条」——pass 1 无条件执行。 */
+  acCarriers: Array<{ id: string; goal: string; state: AcCarrierState; tasks: Array<{ id: string; status: string | null }> }>;
   /** SPEC-goal-branch §4.7 (裁定⑭⑮) — branch-mode goals whose ACs are split by phase.
    *  `excluded`: this round's post-merge ACs NOT evaluated before the merge (their `criteria` entry is
    *  `not-evaluated` / `pre-merge-phase`, and they are absent from `gaps`). `maybePostMerge`: a
@@ -5026,6 +5112,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const preMergePhaseAcIds = preMergePhaseExcludedAcIds(records, (gid) => branchModeGoalIds.has(gid));
   const phaseSplit: GoalRoundReadings["phaseSplit"] = { excluded: [...preMergePhaseAcIds], maybePostMerge: [] };
   const criteria: GoalRoundReadings["criteria"] = [];
+  const acCarriers: GoalRoundReadings["acCarriers"] = [];
   const flips: GoalRoundReadings["flips"] = [];
   const closeBlocks: GoalRoundReadings["closeBlocks"] = [];
   const sufficiencyFacts: Array<Fact<Record<string, unknown>>> = [];
@@ -5094,17 +5181,48 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       if (branchModeGoalIds.has(gid) && ac.phase !== "post-merge" && verdict === "not-evaluated" && cause === "declared") {
         phaseSplit.maybePostMerge.push(id);
       }
+      // AC-967（GOAL-918）的载体闸：`taskFacts` 在本轮开头就已读出（立案台账核对需要它），故这里复用
+      // 同一份快照，⛔ 不新开第二条 tasks/ 读取路径。`taskFacts === null`（tasks/ 读不到）是独立的
+      // `not-evaluated` 取值，⛔ 不与「没有关联任务」（unlinked）同形（硬规则 3b）。
+      const carrier = acCarrierGate(taskFacts, id);
       // I2（AC 层）：判据 pass 且 AC 为 active ⇒ 机械 flip active→achieved（裁定 5 的确定性推导，不算自动晋升）。
       // ⛔ 裁定 3：draft→active（激活）是人/manager 手动——本驱动不得把 draft（或 superseded/retired）AC 翻成 achieved。
+      // AC-967：只有 `backed`（有 done 载体）/ `unlinked`（历史无链接记录，不受本闸约束）才放行；
+      // `not-done` / `not-evaluated` 不翻——AF 自由率由下面的 `acCarriers` 读数逐条点名，使「被闸挡住」
+      // 与「判据没跑」在生产载体上互相可区分。
       if (verdict === "pass" && ac.status === "active") {
-        const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs }));
-        flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
-        if (w.ok) ac.status = "achieved";
+        if (carrier.state === "backed" || carrier.state === "unlinked") {
+          const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs }));
+          flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
+          if (w.ok) ac.status = "achieved";
+        }
+      } else if (ac.status === "achieved" && carrier.state === "not-done") {
+        // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但没有 done 载体 = 该 AC 从未
+        // 由实验落地背书。⛔ 不是「判据暂时红」的回退——判据在此不参与，载体证据才是确定性判定。
+        // 写回 active 是一【纯状态清退】：只带 `--status/--actor/--reason`，criterion 与 expect 原样不动
+        // ⇒ goal-store 的 `pureRetreat` 判定成立，P6（能力/可评估性）这道【准入】闸不再拦它（gap-meta-
+        // capabilityrefusalreason：此前它把「清退」当成「新准入」来判，凡是 criterion 里嵌
+        // `quay task check <非 done 任务>` 的 AC（GOAL-918 的 AC-961/962/964/965/966 全是）就永远退不回来，
+        // 而这些 AC 恰恰是被 AC-967 要求退的 ⇒ 死锁）。
+        // ⚠️ P6b（保真性）**仍在**：豁免只到 P6（develop 221b0de17 裁定）；生产未接 judge seam，
+        // 它只落 `not-evaluated / no judge configured`、不拒绝。写仍可能因其它原因被拒（如锁/竞态）：把失败
+        // 如实记进 flips，下一轮照旧重判（不丢信息），⛔ 不在此吞掉。
+        const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
+        const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
+          actor: "goal-driver",
+          reason: `AC-967: achieved without a done goal_ac carrier (${linked})`,
+          recordTimeoutMs: ac.timeoutMs,
+        }));
+        flips.push({ id, to: "active", ok: w.ok, reason: w.reason });
+        if (w.ok) ac.status = "active";
       }
+      // 载体读数：每条【判据 pass】的 AC 一条，四态互不同形（not-done 带任务列表）。
+      if (verdict === "pass") acCarriers.push({ id, goal: gid, state: carrier.state, tasks: carrier.tasks });
       // achieved-but-failing（status=achieved 而 criterion 现 fail）由 goal-store
       // `check --achieved-failing` 的 achievedButFailing 桶报出（见下方 ③④ achievedFailing 读数，
       // 随本轮 Fact 落地），本驱动不翻回——⛔ 反向翻转（achieved→active）会与裁定 3（激活归人）
-      // 打架，且判据可能只是暂时红。
+      // 打架，且判据可能只是暂时红。唯一例外是上面 AC-967 的载体清退（依据是 done 载体缺失这条
+      // 确定性证据，⛔ 不是判据红）。
     }
     // 停机闸（第二处，见上）：判据之后、两条判官之前。判官是**外部 LLM spawn**（生产实测 150s / 轮），
     // 停机之后 ⛔ 一条都不再发起——否则「一轮被截断」还会顺带把预算花在一件没人等它的重活上。
@@ -5632,6 +5750,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     criterionWorktrees,
     goalBranchBackfills,
     criteria,
+    acCarriers,
     phaseSplit,
     flips,
     closeBlocks,

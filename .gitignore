@@ -769,3 +769,29 @@ meta/*.lock
 # to that exact directory; if ownership is ambiguous, retain it. This scratch is not a durable carrier,
 # so it intentionally has no docs/carrier-registry.json entry.
 **/.quay/per-file-cpu-*/
+# gap-event-dispatch-wakeup-fallback (2026-12-11): the resident dispatch loop's wake carriers —
+# `.quay/dispatch-wake-events.jsonl` (append-only, one wake event per line, four classes) and
+# `.quay/dispatch-wake-cursor.json` (the consumer's consumed-line cursor). Runtime state, never
+# git-tracked; same gitignored runtime-state family as worker-outcome.jsonl / gate-events.jsonl — a
+# live file here dirties the checkout and makes fan-in-ff-merge's cleanTreeCheck refuse the ff.
+# The events carrier is declared in docs/carrier-registry.json (owner: plugin/scripts/driver-runtime.ts);
+# the cursor is `.json` (outside the registry's carrier-name predicate) and is covered here only.
+**/.quay/dispatch-wake-events.jsonl
+**/.quay/dispatch-wake-cursor.json
+# Shard-mode certificates (gap-suite-parallel-shard-binding): one `<run>/shard-<i>.json` per shard
+# plus `<run>/fan-in.json`, written under the TESTED checkout's .quay by suite-scheduler's shard
+# parent. They are per-run evidence, never tracked source; leaving them untracked would dirty the
+# tree and make fan-in's clean-tree ff refuse EVERY task. (No docs/carrier-registry.json entry:
+# registry names are *.jsonl / *-control.json / *-state.json, and these are plain per-run .json.)
+**/.quay/suite-shard-certs/
+# Raw A/B harness + per-round readings for the shard-mode experiment (gap-suite-parallel-shard-binding).
+# The TRACKED evidence is docs/analysis/suite-parallel-ab.json (aggregated readings); this directory is
+# the local raw log the aggregation is regenerated from, so it must never dirty the tree.
+**/.quay/shard-ab/
+# GOAL-918 / AC-968's throughput A/B carrier (.quay/throughput-ab.json) —
+# gap-goal918-throughput-ab-production-carrier. plugin/scripts/throughput-ab.ts writes ONE artifact
+# into the MAIN checkout's .quay/ (that is where AC-968's criterion reads it): the frozen baseline
+# arm, the candidate arm's window + accepted-landed rate, and the seeded bootstrap interval. Runtime
+# state, never git-tracked — the same family as goal-freshness-margin.json / worker-outcome.jsonl.
+# Per-carrier entry, deliberately: this repo has NO `.quay/` catch-all rule.
+**/.quay/throughput-ab.json

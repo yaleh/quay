@@ -30,8 +30,32 @@
 node --experimental-strip-types packages/quay/bin/quay.ts goal request <GOAL-NNN> <AC-NNN> --reason '<why now>'
 ```
 
-（在 `/data/home/yale/work/quay` 下直接执行，`--root` 缺省即该目录；下一轮 goal-driver 消费它并把
-终态行追加到同一份载体。）
+（在 `/data/home/yale/work/quay` 下直接执行；下一轮 goal-driver 消费它并把终态行追加到同一份载体。）
+
+---
+
+## ⚖️ 2026-12-11 续读：主检出生产载体**已经存在**（人的裁定 ① 落地）
+
+上面 §边界 表里那句「**主检出** `…/.quay/goal-requests.jsonl` 此刻**不存在**」是**写本文件那一刻
+（2026-11-06）的读数**，不是一条永久事实。它在 2026-12-11 被生产读数取代——**本行其余部分（机制）逐字命中**：
+
+| 该项预测 | 2026-12-11 的实际发生 |
+|---|---|
+| 「它由**第一个真正调用该动词的人**创建」 | 人于 `2026-12-11T15:22:08.863Z` 在主检出执行 §1 那条**逐字相同**的命令（裁定文本与理由见 `tasks/gap-meta-call-ac-936-goal-914.md` 的 `## 人的裁定`），写入 `requestId=GOAL-914\|AC-936\|8b260f7720be0ed9` 的 `submitted` 行。 |
+| 「**worker** 的写守卫禁止把主检出路径当作写目标」 | 成立且被遵守：载体由人创建，⛔ 不是任何 worker/worktree 造出来的；本文档自己的 §1–§7 读数仍然全部来自 worktree。 |
+| 「下一轮 goal-driver 消费它」 | goal-driver **round 5** 消费：`{"evaluated":true,"cause":null,"openBefore":1,"openAfter":0,"appended":1,"settled":[{"requestId":"GOAL-914\|AC-936\|8b260f7720be0ed9","state":"refused","verdict":"fail","detail":"acceptance failed (exit 1) — {\"rows\":1,\"consumed\":0}"}]}`，终态行 `consumedAt=2026-12-11T15:35:55.688Z`。 |
+
+**⛔ 别把终态是 `refused` 读成「AC-936 不成立」。** 那一刻载体上只有 1 行、0 条终态 ⇒ AC-936 判据如实
+判红（与本文档 §2 逐字同构）。判据的绿由**那条终态行自身落地**产生：`refused` 行一追加，`rows=2 / consumed=1
+/ consumedAt 非空 / requestId 不重复` ⇒ 判据转绿，`goal gate AC-936 --store` 得
+`{"verdict":"pass","reason":"acceptance passed (exit 0)"}`（2026-12-11T15:42:08.908Z，
+evaluationRoot=/data/home/yale/work/quay），`goals/AC-936-*.md` 的 statusLog 记
+`active→achieved, actor=goal-driver, reason="I2: criterion pass"`（2026-12-11T15:40:02.575Z）。
+
+⇒ 本文档与 `goals/GOAL-914-*.md` §命题 之间那条**互相矛盾的立场**已由 2026-12-11 人的裁定（选项 ①）
+判明：**本文件的机制主张（生产载体必须由真实外部调用者创建，worker 不得代造）胜出并成为登记的设计**；
+`goals/GOAL-914-*.md` §命题 里「人恢复卡住的任务」那一项被就地标注为**落败的半句**（依赖人在这里是
+设计，不是本 goal 要消除的债务）。两处标注互为指针，⛔ 不留任一处独立制造同一次冲突。
 
 ---
 

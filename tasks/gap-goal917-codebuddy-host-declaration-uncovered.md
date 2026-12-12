@@ -4,7 +4,7 @@ title: GOAL-917 充分性 insufficient 跨整轮未变：退出条件要「the f
   design」且要求 selfcheck「prove only the declared task-management support」，而在域
   AC-954/955 的 criterion 都不读任何 host 声明 ⇒ 提 option (a)：新加一条 AC（候选 AC-956）要求
   CodeBuddy 声明落在 plugin/hosts.json 并被 host-parity-check 两臂判定
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
@@ -224,3 +224,16 @@ goal-round.jsonl: GOAL-917 goal-sufficiency facts = 2  (round1 04:09:57.345Z / r
 goal-round.jsonl: 其它 goal 的 goal-sufficiency facts = 452   ← 负控制
 goal-sufficiency-followup.json entries["GOAL-917"].since = 2026-12-10T04:09:24.898Z, filedAt=null（本次 spawn 前）
 ```
+
+
+## Resolution（2026-12-12，人授权复核后放弃）
+
+**判定：superseded —— 本提案的前提已消失，不需要新增 AC；未执行任何 goal store 写。**
+
+- **GOAL-917 已于 2026-12-10/11 随 AC-954 / AC-955 达成**：`quay goal show GOAL-917 --json` 实读 `status: "achieved"`；`goals/AC-954-*.md`、`goals/AC-955-*.md`、`goals/AC-956-*.md` 三条均实读 `status: achieved`。
+- **CodeBuddy 声明已落地**：`plugin/hosts.json` 现有 `hosts.codebuddy` —— `role: "interactive"`、`skills: {set: "none", delivery: "none"}`、`mcp.config: "~/.codebuddy/.mcp.json"`、`verify.cmd` 指向 `plugin/scripts/codebuddy-stage1-selfcheck.sh`。本任务立案轮读到的 `Object.keys(hosts) = [claude, codex, agy]` 已过期。
+- **parity 已判 codebuddy**：`node --experimental-strip-types plugin/scripts/host-parity-check.ts --json` 实跑 exit 0，逐条输出 `codebuddy.packageFiles=passed`、`codebuddy.mcpOnly=passed`；本任务立案轮“名字含 codebuddy 的 check = 0”的核心缺口不存在了。
+- **编号 AC-956 已被另一条无关 AC 占用**：`goals/AC-956-*` 的主题是 active AC 产物与 goal_ac-linked 任务的 Touches 授权，不是 host 声明；本提案从未被采纳为 AC，而 GOAL-917 已达成，也不再需要它。
+- **未改动**：本任务从未写 goal store；`git status --porcelain goals/` 为空（复核时点 2026-12-12）。
+
+⇒ 继续停在 needs-human 只会永久占位。若未来 CodeBuddy 的支持面需要重新验收，应针对当时的仓库态新立一条 finding，而不是复活本提案。

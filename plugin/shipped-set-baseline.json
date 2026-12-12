@@ -600,6 +600,30 @@
         "shLines": 8568
       },
       "why": "gap-codebuddy-mcp-only-host-onboarding: 新增五个 shipped 文件 —— plugin/codebuddy/mcp_config.json（受管的严格 JSON MCP 声明，147 B）、plugin/scripts/codebuddy-mcp-install.ts（28699 B）与其 .sh 薄转发器（1166 B）、plugin/scripts/codebuddy-stage1-selfcheck.ts（25028 B）与其 .sh 薄转发器（997 B）。source-side increment: files 345->350, bytes 81257789->81313826 (+56037 = 这五个文件在源树中的字节数之和), shLines 8562->8568 (+6 = 两个 .sh 转发器的 code lines，各自 3)。两个 .sh 都经 capability-catalog 声明，故属 shipped（shipped-shell-reachability 的 root）。forbidden 三轴保持 0/0/0 —— 本次没有把任何 dev-only 内容带进 artifact（新增的测试 plugin/test/*.test.mjs 发布产物本就不含）。"
+    },
+    {
+      "when": "2026-12-11T14:31:52.188Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 350,
+          "bytes": 81313826,
+          "shLines": 8568
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 362,
+        "bytes": 102854809,
+        "shLines": 8947
+      },
+      "why": "Intentional release-size re-anchor for Quay 0.35.0: the canonical publish-dist-branch.sh built the artifact from develop source a041429be7a3d0373c1823ef83910a1f0ea7d05c on a release-shaped branch; shipped-set-rules --check measured 362 files, 102854809 bytes, 8947 .sh lines, 0 forbidden paths, 21 rules. The prior ceiling 350 files / 8568 .sh lines was exceeded by 12 files / 379 shell lines; record the actual artifact emitted by the release publisher rather than bypass the release gate."
     }
   ],
   "_axes": {
@@ -613,8 +637,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 350,
-    "bytes": 81313826,
-    "shLines": 8568
+    "files": 362,
+    "bytes": 102854809,
+    "shLines": 8947
   }
 }

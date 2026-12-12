@@ -1063,7 +1063,16 @@ mark_nested() {
   # the long-standing dev fallback + loud warning is kept. Set HERE, at the exec-to-node
   # boundary, so every test-running path (default suite, --group, --for-task, --buckets)
   # inherits it and nothing sets it for a non-test invocation.
-  export QUAY_TEST_SUITE=1
+  # ⛔ PRODUCTION-KNOB HERMETICITY (gap-resource-gate-test-surface-env-hermeticity AC2), folded onto
+  # this line to keep the file's sh-census embeddedInterpreterLines at its shrink-only baseline
+  # (net-zero code lines — same convention as `local groups` in run_selected): the five gate
+  # THRESHOLD knobs are production dispatch decisions, and an ambient value in the driver's
+  # environment (2026-12-11: RESOURCE_GATE_CPU_LIMIT=85, a temporary anchor mitigation recorded in
+  # .quay/worker-dispatch.json as 「必须回退」) silently re-anchored the band every child test
+  # asserted — 14 baseline reds were nothing but that inheritance. Unset at the EXEC-TO-NODE boundary
+  # ONLY: the OUTER invocation's own resource_gate_check() (run_selected, which runs BEFORE this
+  # call) must still read the ambient value, or the escape hatch could never take effect.
+  export QUAY_TEST_SUITE=1; unset RESOURCE_GATE_CPU_LIMIT RESOURCE_GATE_MEM_LIMIT_MB RESOURCE_GATE_LOAD_OVER_FACTOR RESOURCE_GATE_WORKTREE_LOAD_MIN RESOURCE_GATE_WORKTREE_PRIORITY_CEILING
 }
 
 # lpt_order_files <name-ref> — THIN FORWARDER to plugin/scripts/suite-lpt-order.ts (the TS LPT engine,

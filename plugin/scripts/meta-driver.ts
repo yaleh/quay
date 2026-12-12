@@ -113,7 +113,11 @@ import { streamLines } from "./prod-data-audit.ts";
 // tasks/*.md 的 frontmatter 解析与 `goal_ac` 投影的单一真相源 —— ⛔ 不在本文件再写一份正则/解析
 // （本文件此前的手写 `status:` 正则只服务 findOwningTasks；goal_ac 是【顶层标量】，由 canonical
 //  parser 读，缺值/空值 ⇒ null 的语义由 task-schema 定义，硬规则 5b）。
-import { parseFrontmatterCompletely, frontmatterGoalAc } from "./task-schema.ts";
+import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+// 依赖判定的【单一核】（gap-meta-goalactasks）：`judgeDeps` 是 done/superseded/blocking 三值判定的
+// 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
+// ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
+import { judgeDeps } from "./driver-filters.ts";
 
 /** 载体：每轮一条记录（与 quality-round.jsonl 同族，gitignored 运行时状态）。 */
 export const ROUND_CARRIER_REL = path.join(".quay", "meta-driver-round.jsonl");
@@ -681,6 +685,11 @@ export interface GoalAcTaskLink {
   ac: string;
   taskId: string;
   status: string;
+  /** 该任务**自己声明的 `depends_on`** 里仍阻塞的 id 集（`judgeDeps` 的 `blockingDeps`：
+   *  非 done / 非 superseded 的都算阻塞，含读不出 ⇒ fail-closed）。空数组 = 未被依赖阻塞。
+   *  ⛔ 它**不是**「读不懂」的承载者——整份读数读不懂走 `evaluated:false`（见 GoalAcTasksReading）；
+   *  也⛔ 不含 parent 边（本字段按契约只答「它自己声明的依赖里哪些还没满足」）。 */
+  blockingDeps: string[];
 }
 
 /** 任务链接读数的**三态**（硬规则 3b）。⛔「没读成」与「查过、没有链接」不得同形：
@@ -694,10 +703,20 @@ export type GoalAcTasksReading =
  *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。 */
 export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
 
-/** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status。
+/** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status + **依赖阻塞读数**。
  *  解析走 task-schema 的 canonical parser（⛔ 本文件不写第二份 frontmatter 正则）。
  *  ⛔ 单个文件读不出/解析不了 ⇒ **整份读数标 evaluated:false**（部分缺席会把链接藏起来，
- *  而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。 */
+ *  而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。
+ *
+ *  `blockingDeps` 的修法（gap-meta-goalactasks）：**把已经存在的准入判官接进读数**，⛔ 不新建机制。
+ *  依赖判定复用 driver-filters.ts 的 `judgeDeps`（三值核，done/superseded/blocking 单一实现），
+ *  依赖解析复用 task-schema.ts 的 `frontmatterDependsOn`（`readDependsOn` 的同一投影，不重新 parse）；
+ *  依赖状态读源与 ready-pool-check `depsReadinessFor` 一致：**canonical develop ref 优先**
+ *  （`readTaskStatusAtRef`，硬规则 4b——盘上主检出是陈旧代理量），ref 读不可用（非 git root /
+ *  依赖不在 ref）退回本轮扫描到的盘上 status（null ⇒ fail-closed 阻塞）。
+ *  缺陷原样：`collectGoalAcTasks` 已解析了每个任务的完整 frontmatter，却只吐 {ac,taskId,status}，
+ *  准入判官算出的「未满足 depends_on」判定从不进读数 ⇒ 挂在 goal 上的载体可以永远停在 todo、
+ *  而 probe 只能写「无法判断晋升为何没选中它」（连续 12 轮）。 */
 export function collectGoalAcTasks(root: string): GoalAcTasksReading {
   const dir = path.join(root, "tasks");
   let files: string[];
@@ -706,8 +725,11 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
   } catch (e) {
     return { evaluated: false, links: null, cause: `tasks-dir-unreadable:${(e as NodeJS.ErrnoException)?.code ?? "unknown"}` };
   }
-  const links: GoalAcTaskLink[] = [];
+  // 两遍：先解析出【整库】 status（依赖可能在按字母序排在本任务之后——一遍内读 Map 会让判定
+  // 取决于文件顺序，同一批盘上任务就产出不了同一读数，硬规则 4），再算每条链接的阻塞集。
   let unreadable = 0;
+  const parsed: Array<{ taskId: string; fm: Record<string, unknown> }> = [];
+  const statusById = new Map<string, string>();
   for (const f of files) {
     let text: string;
     try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { unreadable += 1; continue; }
@@ -716,13 +738,33 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
     const fmRaw = end > 0 ? text.slice(3, end) : "";
     let fm: Record<string, unknown>;
     try { fm = parseFrontmatterCompletely(fmRaw) as Record<string, unknown>; } catch { unreadable += 1; continue; }
-    const ac = frontmatterGoalAc(fm);
-    if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
+    const taskId = f.replace(/\.md$/, "");
     const status = typeof fm.status === "string" && fm.status.trim() !== "" ? fm.status.trim() : "unknown";
-    links.push({ ac, taskId: f.replace(/\.md$/, ""), status });
+    statusById.set(taskId, status);
+    parsed.push({ taskId, fm });
   }
   if (unreadable > 0) {
     return { evaluated: false, links: null, cause: `task-files-unreadable:${unreadable}` };
+  }
+  // 依赖状态读源（与 depsReadinessFor 同一判定顺序）：develop ref 优先，退回本轮盘上快照，否则 null
+  // （null ⇒ judgeDeps 判 blocking，fail-closed）。同一 dep 只读一次（175 条依赖边里有大量共享）。
+  const depStatusCache = new Map<string, string | null>();
+  const statusOfDep = (depId: string): string | null => {
+    if (depStatusCache.has(depId)) return depStatusCache.get(depId)!;
+    const s = readTaskStatusAtRef(root, "develop", depId) ?? statusById.get(depId) ?? null;
+    depStatusCache.set(depId, s);
+    return s;
+  };
+  const links: GoalAcTaskLink[] = [];
+  for (const { taskId, fm } of parsed) {
+    const ac = frontmatterGoalAc(fm);
+    if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
+    links.push({
+      ac,
+      taskId,
+      status: statusById.get(taskId)!,
+      blockingDeps: judgeDeps(frontmatterDependsOn(fm), statusOfDep).blockingDeps,
+    });
   }
   // 稳定顺序（同一批盘上任务必须产出同一读数载体；载体/摘要可比，硬规则 4）。
   links.sort((a, b) => (a.ac === b.ac ? a.taskId.localeCompare(b.taskId) : a.ac.localeCompare(b.ac)));
@@ -2926,6 +2968,29 @@ export const ID_KEYED_READING_ARRAYS: Record<string, string> = {
   metaRecords: "id",
 };
 
+/** 读数里【按 AC id 索引】的数组：`<数组名>.<AC-id>[.<字段>]` 的 `<AC-id>` 就是一条 AC 本身。
+ *  ⛔ 只列这两个：其它 id-keyed 数组（drivers/goals/metaRecords）的第二段是 driver kind / GOAL id /
+ *  记录 id，即便某段字面量形如 `AC-7`，它也不是「这条 AC」——把它写进 `goal_ac` 会把任务挂到
+ *  别人的 AC 上（比不写更坏：读数里出现一个有主的假链接）。 */
+export const AC_KEYED_READING_ARRAYS: readonly string[] = ["criteria", "divergences"];
+
+/** evidenceKey ⇒ 它点名的 AC id（`divergences.AC-964.handler` ⇒ `AC-964`；`criteria.AC-180.verdict`
+ *  ⇒ `AC-180`）。**三态**（硬规则 3b）：返回 AC id = 该 evidenceKey 确实点名一条 AC；
+ *  `null` = 未点名 AC（`drivers.goal.running` / `syncHealth.notFf` / `goals.GOAL-002.status` …）
+ *  ⇒ 调用方**不写** `goal_ac`，⛔ 不臆造一个。
+ *
+ *  为什么这个投影要存在（gap-meta-createautodrivetask）：下一轮的处理者读数
+ *  `collectGoalAcTasks` 只读 `tasks/*.md` 的**顶层 `goal_ac`**。meta-driver 为自己立的修复任务
+ *  若不写它，同一份读数里就查不到「已有在办 owner」——一条 ready 的修复任务在跑，而该 AC 的偏离
+ *  仍报 `handler: {kind:"none", state:"absent"}`（=「没人管」）⇒ 重复报告 / 重复立案无法收敛。
+ *  修法是把机械可算的链接写进去，⛔ 不是替语义半下结论。 */
+export function goalAcFromEvidenceKey(evidenceKey: string): string | null {
+  const parts = String(evidenceKey ?? "").split(".").filter(Boolean);
+  if (parts.length < 2) return null;
+  if (!AC_KEYED_READING_ARRAYS.includes(parts[0])) return null;
+  return /^AC-\d+$/.test(parts[1]) ? parts[1] : null;
+}
+
 /** 按点号路径在本轮读数里解析证据。`<数组名>.<业务键>[.<字段>]` 按 ID_KEYED_READING_ARRAYS 查。
  *  解析不出 ⇒ undefined（调用侧据此拒绝——⛔ 不允许「引用了一个不存在的读数」的自动驱动）。 */
 export function resolveEvidence(readings: MetaRoundReadings, key: string): unknown {
@@ -3188,9 +3253,14 @@ export function renderAutoDriveBody(item: AutoDriveItem, evidence: unknown, at: 
 }
 
 /** 立一条任务（复用 quay-native 的 task create CLI，⛔ 不手搓 markdown 落盘）。
- *  **单一构造点**：autoDrive 与 needs-human-task 两条落地路径共用它，⛔ 不各拼一份 argv。 */
+ *  **单一构造点**：autoDrive 与 needs-human-task 两条落地路径共用它，⛔ 不各拼一份 argv。
+ *
+ *  `goalAc`：顶层 `goal_ac`（task→AC 上移背书）。⛔ 缺值/空串 ⇒ **不传该旗标**——写一个空串会被
+ *  下一轮 `collectGoalAcTasks` 读成一条指向 `""` 的链接（与「该任务不声明链接」不同形，硬规则 3b）。
+ *  ⛔ 调用方只传【真点名了一条 AC】的值（`goalAcFromEvidenceKey`），不臆造。 */
 export async function createTask(
   root: string, id: string, title: string, labels: string[], body: string, status?: string,
+  goalAc?: string | null,
 ): Promise<{ ok: boolean; reason: string }> {
   const argv = [
     "node", "--no-warnings", "--experimental-strip-types",
@@ -3199,6 +3269,7 @@ export async function createTask(
     "--title", title,
     "--labels", labels.join(","),
     ...(status ? ["--status", status] : []),
+    ...(goalAc ? ["--goal-ac", goalAc] : []),
     "--body", body,
   ];
   const r = await runAsync(argv, { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });
@@ -3207,11 +3278,18 @@ export async function createTask(
   return { ok: true, reason: `filed as ${id}` };
 }
 
-/** autoDrive 的落地（保持既有标签集不变）。 */
+/** autoDrive 的落地（保持既有标签集不变）。
+ *  **写入顶层 `goal_ac`**：evidenceKey 点名的是一条 AC ⇒ 把它写进任务 frontmatter，让下一轮
+ *  `collectGoalAcTasks` 能认出「这条 AC 已有在办 owner」；未点名 AC ⇒ 不写（见
+ *  `goalAcFromEvidenceKey` 的三态）。⛔ 这是本缺陷（gap-meta-createautodrivetask）的修法本体：
+ *  只传 --title/--labels/--body 的立案在下一轮读数里**结构上不可见**。 */
 export async function createAutoDriveTask(
   root: string, id: string, item: AutoDriveItem, body: string,
 ): Promise<{ ok: boolean; reason: string }> {
-  return createTask(root, id, item.title, ["meta-driver", "driver-candidate"], body);
+  return createTask(
+    root, id, item.title, ["meta-driver", "driver-candidate"], body,
+    undefined, goalAcFromEvidenceKey(item.evidenceKey),
+  );
 }
 
 export interface AutoDriveResult { item: AutoDriveItem; id: string | null; accepted: boolean; reason: string }
@@ -3719,6 +3797,10 @@ export async function fileDecisions(
         out.push({ item, id: taskId, accepted: true, reason: `dry-run: would file as needs-human task ${taskId}` });
       } else {
         const body = renderHumanCallBody(item, ev, opts.at, taskId);
+        // ⛔ 这条**有意不传 goal_ac**（硬规则 5b 的显式裁决，不是漏改）：它落的是 needs-human
+        // 停放态，而 `collectGoalAcTasks` 的「在办」只认 todo/ready ⇒ 写上也不会改变处理者读数；
+        // 且该任务的 owner 是人，不是 worker 流水线——声明一条 AC 链接会把「谁该处理这条 AC」
+        // 说成 worker，正是 `handlerKindFor` 用状态白名单防的那种误读。
         const r = await createTask(root, taskId, item.title, [HUMAN_CALL_LABEL, "meta-driver"], body, "needs-human");
         if (!r.ok) { out.push({ item, id: taskId, accepted: false, reason: r.reason }); continue; }
         out.push({ item, id: taskId, accepted: true, reason: `routed as needs-human task ${taskId}（占用唯一名额，关闭后才可再升级）` });

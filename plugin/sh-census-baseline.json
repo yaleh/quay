@@ -657,8 +657,76 @@
         "duplicateCopies": 0
       },
       "why": "UPWARD re-anchor (+8) —— 两个 MCP-only host 的入口：plugin/scripts/codebuddy-mcp-install.sh 与 codebuddy-stage1-selfcheck.sh。它们各自只有 3 条 code line（set/srcdir/exec node --experimental-strip-types …ts \"$@\"），是薄转发器（census 自报 tsTwin:true），可执行体在 .ts 侧、不受本轴计入。按本轴的计法，命令位置出现 node + .ts 即整文件计费，故 +6；另 +2 来自 plugin/scripts/publish-dist-branch.sh 的 artifact 断言链与 --install-codebuddy 分支（该文件本就整份计费）。⛔ 未把逻辑塞回 .sh：bash 侧手写 JSON 合并会是第二实现，且它正是本任务要避开的「把非本工具创建的 entry 重排」缺陷。更低成本的替代（省略两个 .sh 而只留 .ts）被否决 —— plugin/hosts.json 的 verify.cmd 与 host 惯例都指向 .sh 入口。"
+    },
+    {
+      "when": "2026-12-11 (gap-resource-gate-host-psi-starves-idle-workspace — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6878,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6927,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+49) — the deliberate cost of the own-cgroup DIRECT reading in plugin/scripts/resource-gate.sh. The gate is a zero-slack embedded-interpreter file (it carries a python3 JSON emitter), so every code line added to it is charged on this axis; the measured delta is +49 code lines (348 -> 397) and it is exactly this one file. The change is what this task buys on L_T: the shared-host aggregate `/proc/pressure/cpu` can no longer starve an idle workspace's dispatch (2026-12-11 measured host some avg10 79-84 vs own cgroup 0.00 for >10 min). ⛔ Not folded in silently: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/resource-gate.sh.",
+      "attribution": {
+        "embeddedInterpreterLines": "+49 = plugin/scripts/resource-gate.sh 348 -> 397 code lines, embedded [python3] on both sides (the file was already IN the axis). Measured with the checker's OWN primitives (countCodeLines + extractEmbeddedInterpreters) on `git show develop:plugin/scripts/resource-gate.sh` vs this tree; live `sh-census-check.ts --json` totals = 6927 and its `files[]` entry for this path reads {codeLines:397, embedded:[\"python3\"]}. Residual = 0 BY CONSTRUCTION: the branch diffs no other `*.sh`.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 348 -> 397 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (resource-gate-call-cgroup-observation-fields)",
+      "from": {
+        "embeddedInterpreterLines": 6927,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6950,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+23) — add gate timestamp/PID, raw caller-cgroup cpu.max, and nr_throttled before/after/delta observations without changing verdict thresholds or branches. The source is one already-counted embedded-Python shell file; the new evidence makes each measurement attributable to the exact gate invocation and cgroup.",
+      "attribution": {
+        "embeddedInterpreterLines": "+23 = plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides. Measured by the checker's own countCodeLines + extractEmbeddedInterpreters primitives; the live files[] reading is 420. `git diff --name-status -- '*.sh'` names exactly M plugin/scripts/resource-gate.sh, so residual = 0.",
+        "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (capacity-based-resource-gate-admission)",
+      "from": {
+        "embeddedInterpreterLines": 6950,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6943,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-7) — replace the caller-cgroup-idle veto with a capacity-based admission decision: host PSI is observational, while unreadable PSI, low available memory, and the load-overload window remain named hard stops. All changed shell census lines are in plugin/scripts/resource-gate.sh.",
+      "attribution": {
+        "embeddedInterpreterLines": "-7 = plugin/scripts/resource-gate.sh 420 -> 413 code lines, still embedded [python3]. The live sh-census-check --json files[] reports codeLines=413; total embeddedInterpreterLines=6943, duplicateCopies=0. Residual = 0 by construction: only this .sh changed.",
+        "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 420 -> 413 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (suite-gate-classification-and-scope-attribution)",
+      "from": {
+        "embeddedInterpreterLines": 6943,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6947,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+4) — add explicit admission classifications/reasons and mark the direct cgroup as gate-caller telemetry, never the not-yet-created suite scope. Capacity guard behavior is independently tested on memory/load arms.",
+      "attribution": {
+        "embeddedInterpreterLines": "+4 = plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides. The checker --json files[] reports codeLines=417 and total embeddedInterpreterLines=6947. `git diff --name-status -- '*.sh'` identifies only this file, residual=0.",
+        "duplicateCopies": "0 — unchanged."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides."
     }
   ],
-  "embeddedInterpreterLines": 6878,
+  "embeddedInterpreterLines": 6947,
   "duplicateCopies": 0
 }

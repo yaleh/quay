@@ -38,7 +38,37 @@ import {
   ok,
   scopeHandleFromDir,
   unavailable,
+  SUITE_SCOPE_UNIT_ENV,
 } from "../scripts/host-resource-adapter.ts";
+
+// ── deliberate-OOM fixtures: NAMED scopes + machine-readable markers (gap-oom-fixture-unit-naming-and-classifier)
+// An OOM this suite CAUSES ON PURPOSE used to run in an auto-named `run-uXXXX.scope`, so `journalctl -k`
+// showed it with exactly the shape of a real runaway (2026-12-11: ~2730 OOM kills in 7 days, one real).
+// The kernel records the scope name in `oom_memcg=`; `plugin/scripts/oom-classify.ts` reads that field
+// to split expected-control from incident. The marker is the second, INDEPENDENT carrier (the test's own
+// stdout), so 「the fixture ran」 is not self-certified by the same artifact it is measured with.
+import { NEGCTL_OOM_UNIT_PREFIX } from "../scripts/oom-classify.ts";
+
+/** Deliberate OOMs this file performs: AC5(a) with + without OOMPolicy (two scopes), AC2's runner
+ *  round. The closing test pins the marker count to this number. */
+const EXPECTED_OOM_FIXTURE_MARKERS = 3;
+const OOM_FIXTURE_MARKERS = [];
+
+/** Print the marker and record what the fixture ACTUALLY passed down — `argv` for a direct spawn,
+ *  `env` for the runner round (whose scope argv is built inside the child). */
+function emitOomFixtureMarker(marker) {
+  OOM_FIXTURE_MARKERS.push(marker);
+  console.log(`[quay-oom-fixture] unit=${marker.unit} limit=${marker.limit} expect=oom_kill`);
+}
+
+/** Insert `--unit=<unit>` into an argv built by `buildSystemdRunArgv` WITHOUT re-spelling the builder:
+ *  the insertion point is derived from the builder's own `--scope` token (position, ⛔ a magic index). */
+function withUnit(argv, unit) {
+  const i = argv.indexOf("--scope");
+  if (i < 0) throw new Error(`not a systemd-run --scope argv: ${JSON.stringify(argv)}`);
+  return [...argv.slice(0, i + 1), `--unit=${unit}`, ...argv.slice(i + 1)];
+}
+
 
 /** The sampler's LINEAR cgroup-dir scope provider (the pre-adapter test shape, now expressed through
  *  the adapter's contract): a directory IS a scope handle for the linux-cgroup-v2 adapter. */
@@ -193,11 +223,25 @@ test("AC3 unit — the per-run evidence file carries peakBytes/memoryMaxBytes/oo
     // produced whenever a scope was readable — which is exactly this fixture. `concurrency` is absent
     // HERE and present on a real ROUND: it is computed from the round's own per-file intervals and
     // phase windows, neither of which exists at the sampler's stop() (see the runner's augment path).
+    // gap-suite-oom-events-local-vs-hierarchical widened the closure by exactly four keys: the local
+    // count (`localOomKill` — the verdict input, same value as `oomKill`), the descendant share
+    // (`oomKillDescendants`, report-only) and the two 「where did the own-kill reading come from」
+    // fields. This fixture has NO `memory.events.local` ⇒ the honest answer is the LABELLED
+    // hierarchical fallback (⛔ never presented as this cgroup's own kills).
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(f1, "utf8"))).sort(), [
-      "adapter", "capturedAt", "memory", "memoryMaxBytes", "memoryTelemetry", "oom", "oomKill",
-      "peakBytes", "phase", "processTreeAccounting", "processTreePids", "runId", "samples", "scopeUnit",
-      "telemetry",
+      "adapter", "capturedAt", "localEventsReason", "localEventsSource", "localOomKill", "memory",
+      "memoryMaxBytes", "memoryTelemetry", "oom", "oomKill", "oomKillDescendants", "peakBytes", "phase",
+      "processTreeAccounting", "processTreePids", "runId", "samples", "scopeUnit", "telemetry",
     ]);
+    // The split is real and LABELLED (硬规则 3b): `oomKill`/`localOomKill` carry the hierarchical value
+    // because `.local` is absent, and `oomKillDescendants` is UNKNOWN (⛔ not 0 — it would read as
+    // 「measured: no descendant OOM happened」).
+    const splitOnDisk = JSON.parse(fs.readFileSync(f1, "utf8"));
+    assert.equal(splitOnDisk.localOomKill, 2, "the verdict-facing field carries the own-kill reading");
+    assert.equal(splitOnDisk.oomKill, splitOnDisk.localOomKill, "the two names agree on the same reading");
+    assert.equal(splitOnDisk.oomKillDescendants, "unknown", "no .local ⇒ the descendant share is UNKNOWN, ⛔ not 0");
+    assert.equal(splitOnDisk.localEventsSource, "hierarchical-fallback", "the fallback is LABELLED, not silently presented as local");
+    assert.match(splitOnDisk.localEventsReason ?? "", /local-events-unavailable:hierarchical/);
     // …and the two widened blocks keep the same three-valued contract as every other field: this
     // fixture's scope carries `memory.peak` / `memory.events` / `cgroup.procs` and NOTHING else, so
     // the stat/PSI/swap aggregates must be `null` + a NAMED reason (⛔ never 0), while the counters it
@@ -284,12 +328,20 @@ test(
       fs.writeFileSync(withoutScript, "#!/usr/bin/env bash\n" + oomSuiteScript(withoutMark) + "\n", { mode: 0o755 });
 
       const base = buildSystemdRunArgv(`bash ${withScript}`, { memoryMax: "300M", cpuQuota: "", tasksMax: "", memorySwapMax: "0" });
-      const withContinue = base;
-      const withoutContinue = withoutProperty(base, "OOMPolicy=continue");
+      // gap-oom-fixture-unit-naming-and-classifier — BOTH deliberate OOM scopes are named (they kill
+      // differently: one continues after the kill, one is TERM'd by the default OOMPolicy). Two
+      // distinct names ⇒ two distinct kernel records the classifier can attribute to controls.
+      const tag = `${Date.now()}-${process.pid}`;
+      const withUnitName = `${NEGCTL_OOM_UNIT_PREFIX}policy-negctl-with-${tag}.scope`;
+      const withoutUnitName = `${NEGCTL_OOM_UNIT_PREFIX}policy-negctl-without-${tag}.scope`;
+      const withContinue = withUnit(base, withUnitName);
+      const withoutContinue = withUnit(withoutProperty(base, "OOMPolicy=continue"), withoutUnitName);
       // the mutation is EXACTLY the property under test — nothing else moved.
       assert.equal(withContinue.includes("OOMPolicy=continue"), true);
       assert.equal(withoutContinue.includes("OOMPolicy=continue"), false, "the negative control's argv really dropped the property");
+      assert.notEqual(withUnitName, withoutUnitName, "the two OOM controls cannot share a unit (systemd refuses a duplicate name)");
 
+      emitOomFixtureMarker({ site: "AC5-with-OOMPolicy", unit: withUnitName, limit: "300M", argv: withContinue });
       const withRes = await spawnCmd(withContinue);
       // OOMPolicy=continue: the hog dies, the sibling survives, the scope exits with the script's own status (1).
       assert.ok(fs.existsSync(withMark), `with OOMPolicy=continue the sibling MUST survive (scope not TERM'd); stdout=${withRes.out} stderr=${withRes.err}`);
@@ -298,6 +350,7 @@ test(
       assert.equal(withRes.code, 1, "the scope returned the suite's own non-zero exit, not a TERM");
 
       // DEFAULT OOMPolicy (stop): the SAME suite, minus `OOMPolicy=continue` ⇒ one OOM TERMs the whole scope.
+      emitOomFixtureMarker({ site: "AC5-without-OOMPolicy", unit: withoutUnitName, limit: "300M", argv: withoutContinue });
       const withoutRes = await spawnCmd(withoutContinue);
       assert.ok(!fs.existsSync(withoutMark), `without OOMPolicy the whole scope is TERM'd ⇒ the sibling never survives; stdout=${withoutRes.out} stderr=${withoutRes.err}`);
       assert.ok(
@@ -320,18 +373,28 @@ test(
     const marker = path.join(root, "sibling-alive");
     const { f, dir } = fakeSuite(oomSuiteScript(marker));
     const runId = "oom-r1";
+    // gap-oom-fixture-unit-naming-and-classifier — the runner's OWN suite scope must be named too: its
+    // OOM is caused on purpose, and the kernel records the name in `oom_memcg=`. The name rides the
+    // adapter's test seam (QUAY_TEST_SYSTEMD_RUN_UNIT), the same way the limits ride
+    // QUAY_TEST_SYSTEMD_RUN_LIMITS — ⛔ no ad-hoc argv surgery inside the child.
+    const suiteScopeUnit = `${NEGCTL_OOM_UNIT_PREFIX}policy-runner-${Date.now()}-${process.pid}.scope`;
+    const runnerEnv = {
+      QUAY_TEST_SYSTEMD_RUN_AVAILABLE: "1",
+      QUAY_TEST_SKIP_SYSTEMD_RUN: "0",
+      QUAY_TEST_SYSTEMD_RUN_LIMITS: "MemoryMax=300M MemorySwapMax=0",
+      // the `--unit=quay-negctl-oom-…` the runner's scope is created with (env seam, read by the host
+      // adapter's ONE argv builder). The unit test on that seam is below the OOM cases.
+      [SUITE_SCOPE_UNIT_ENV]: suiteScopeUnit,
+    };
     try {
+      emitOomFixtureMarker({ site: "AC2-runner-300M", unit: suiteScopeUnit, limit: "300M", env: runnerEnv });
       const child = runRunner({
         root,
         command: `bash ${f}`,
         laneCount: 1,
         runId,
         // a REAL scope with a 300M cap and NO swap escape ⇒ the hog must be OOM-killed, deterministically.
-        env: {
-          QUAY_TEST_SYSTEMD_RUN_AVAILABLE: "1",
-          QUAY_TEST_SKIP_SYSTEMD_RUN: "0",
-          QUAY_TEST_SYSTEMD_RUN_LIMITS: "MemoryMax=300M MemorySwapMax=0",
-        },
+        env: runnerEnv,
       });
       const { code } = await waitExit(child);
       assert.notEqual(code, 0, "the runner exits non-zero (the suite went red)");
@@ -390,6 +453,7 @@ import {
   readPlannedManifest,
 } from "../scripts/full-suite-runner.ts";
 import { extractSuiteIncompleteMarker } from "../scripts/worker-fan-in.ts";
+import { readSuiteMemoryEvidence } from "../scripts/worker-driver.ts";
 
 /** `__PERFILE__ <abs>` 行（measure-suite-reporter 的形状；runner 只缓冲这一形状的行）。 */
 function perFileLine(root, rel, passed = "true") {
@@ -701,6 +765,115 @@ test(
   },
 );
 
+// ── AC5/AC6：local vs hierarchical —— 判定只读 local，后代 OOM 只做报告 ────────────────────────────
+// gap-suite-oom-events-local-vs-hierarchical. Two REAL runner rounds over the SAME complete fixture
+// suite; the ONLY difference is the cgroup content the sampler reads (a real bounded scope is still
+// created — the reading is redirected to its fixture files by the runner's documented seam):
+//   arm A: hierarchical oom_kill=3, .local oom_kill=0  ⇒ the three kills are DESCENDANT kills. The
+//          round must be GREEN with `localOomKill=0` / `oomKillDescendants=3` in separate fields, and
+//          fan-in must see NO incomplete/OOM marker (⛔ descendants cannot block a landing).
+//   arm B: local oom_kill=1 (negative control) ⇒ the round must be `not-evaluated: oom-killed (1)` and
+//          the marker fan-in reads must say oomKilled=1. Both arms are assertions, not prose.
+test(
+  "AC5/AC6 — a round whose DESCENDANT cgroups OOM (local=0) stays green and fan-in-clear; injecting local=1 makes it `oom-killed`",
+  { skip: systemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope not usable on this host — the two-arm round was not run" },
+  async () => {
+    const arm = async (tag, hierKill, localKill) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), `fsr-oom-split-${tag}-`));
+      const cg = fs.mkdtempSync(path.join(os.tmpdir(), `fsr-oom-split-cg-${tag}-`));
+      fs.writeFileSync(path.join(cg, "memory.events"), `low 0\nhigh 0\nmax 0\noom ${hierKill}\noom_kill ${hierKill}\n`);
+      fs.writeFileSync(path.join(cg, "memory.events.local"), `low 0\nhigh 0\nmax 0\noom ${localKill}\noom_kill ${localKill}\n`);
+      fs.writeFileSync(path.join(cg, "memory.peak"), `${512 * 1024 * 1024}\n`);
+      const { f, dir } = fakeSuite(suiteBody(root, [PLAN_A]));
+      const runId = `oom-split-${tag}`;
+      try {
+        const child = runRunner({
+          root, command: `bash ${f}`, laneCount: 1, runId,
+          env: {
+            QUAY_TEST_PLANNED_FILES: PLAN_A,
+            QUAY_TEST_SYSTEMD_RUN_AVAILABLE: "1",
+            QUAY_TEST_SKIP_SYSTEMD_RUN: "0",
+            QUAY_TEST_SYSTEMD_RUN_LIMITS: "MemoryMax=16G",
+            QUAY_TEST_CGROUP_DIR: cg,
+          },
+        });
+        const { code } = await waitExit(child, { timeoutMs: 240_000 });
+        const state = readState(root);
+        const log = fs.readFileSync(path.join(root, ".quay", "full-suite.log"), "utf8");
+        const evidence = JSON.parse(
+          fs.readFileSync(path.join(root, ".quay", `suite-memory-evidence-${runId}.json`), "utf8"),
+        );
+        return { code, state, log, evidence };
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(cg, { recursive: true, force: true });
+      }
+    };
+
+    // ── arm A: descendants only ─────────────────────────────────────────────────────────────────
+    const a = await arm("desc", 3, 0);
+    assert.equal(a.code, 0, "a complete round whose only OOMs are DESCENDANT kills is not a failure");
+    assert.equal(a.state.state, "green", "the descendant share must NOT red the round");
+    assert.equal(a.state.notEvaluated, undefined, "⛔ no `oom-killed` token from a descendant kill");
+    assert.equal(a.state.oomKill, undefined, "the state's absent-unless-applicable oomKill key stays ABSENT (local=0)");
+    // The two readings are SEPARATE fields in the round's evidence — never one merged number.
+    assert.equal(a.evidence.localOomKill, 0, "localOomKill = this cgroup's OWN kills (a real 0, ⛔ not unknown)");
+    assert.equal(a.evidence.oomKillDescendants, 3, "the three kills are attributed to DESCENDANT cgroups");
+    assert.equal(a.evidence.oomKill, 0, "the verdict-facing field follows the LOCAL reading");
+    assert.equal(a.evidence.localEventsSource, "local", "the reading came from memory.events.local");
+    // …and the fan-in-visible carriers say the same thing: no incomplete/OOM marker, and the plan line
+    // prints both numbers separately.
+    assert.equal(extractSuiteIncompleteMarker(a.log), null, "⛔ no SUITE-INCOMPLETE marker — descendant OOMs cannot block the landing");
+    assert.match(a.log, /localOomKill=0/, "the plan line prints the local count");
+    assert.match(a.log, /oomKillDescendants=3/, "…and the descendant share under its OWN key");
+
+    // ── arm B: the negative control — ONE local kill ───────────────────────────────────────────
+    const b = await arm("local", 1, 1);
+    assert.notEqual(b.code, 0, "an own-scope OOM is never green");
+    assert.equal(b.state.state, "red");
+    assert.equal(b.state.notEvaluated, "oom-killed (1)", "the verdict fires on the LOCAL counter");
+    assert.equal(b.state.oomKill, 1, "the own kill count is surfaced on the verdict");
+    assert.equal(b.evidence.localOomKill, 1);
+    assert.equal(b.evidence.oomKillDescendants, 0, "the descendant share is a real 0 here (no nested kill)");
+    const marker = extractSuiteIncompleteMarker(b.log);
+    assert.ok(marker, "the OOM round writes the marker fan-in reads");
+    assert.equal(marker.reason, "oom-killed");
+    assert.equal(marker.oomKill, 1, "fan-in reads the LOCAL count");
+  },
+);
+
+test("AC6 unit — the fan-in reader consumes the LOCAL kill count: descendants>0 with local=0 is NOT a suite-oom trigger, and local=1 is", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-oom-reader-"));
+  const write = (runId, body) => {
+    fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".quay", `suite-memory-evidence-${runId}.json`), JSON.stringify({ runId, ...body }));
+  };
+  try {
+    // (a) the defect's exact shape: descendant kills only.
+    write("r-descendants", { peakBytes: 1024, oom: 3, oomKill: 0, localOomKill: 0, oomKillDescendants: 3, localEventsSource: "local" });
+    const desc = readSuiteMemoryEvidence(root, "r-descendants");
+    assert.ok(desc, "the file IS read (a real 0 own-kill reading is a reading)");
+    assert.equal(desc.oomKill, 0, "the classification trigger (`oomKill > 0`) is the LOCAL count ⇒ descendant kills cannot classify suite-oom");
+    assert.equal(desc.localOomKill, 0);
+    assert.equal(desc.oomKillDescendants, 3, "the descendant share is carried through as its own report-only field");
+    // (b) the negative control: one LOCAL kill ⇒ the trigger fires.
+    write("r-local", { peakBytes: 2048, oom: 1, oomKill: 1, localOomKill: 1, oomKillDescendants: 0, localEventsSource: "local" });
+    const local = readSuiteMemoryEvidence(root, "r-local");
+    assert.equal(local.oomKill, 1, "a local kill IS the suite-oom trigger");
+    // (c) one-release compatible read: a file written BEFORE localOomKill existed still parses.
+    write("r-legacy", { peakBytes: 4096, oom: 2, oomKill: 2 });
+    const legacy = readSuiteMemoryEvidence(root, "r-legacy");
+    assert.equal(legacy.oomKill, 2, "the legacy field is still honoured (⛔ not a null/missed attribution)");
+    assert.equal(legacy.oomKillDescendants, null, "an absent descendant share is null (缺值 ≠ 0)");
+    // (d) no own-kill reading at all ⇒ null (the caller keeps its pre-existing fall-through, ⛔ not 0).
+    write("r-blind", { peakBytes: "unknown", oom: "unknown", oomKill: "unknown", localOomKill: "unknown" });
+    assert.equal(readSuiteMemoryEvidence(root, "r-blind"), null, "unreadable own-kill telemetry is 「no reading」, ⛔ not 「no OOM」");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("AC9 — unreadable memory telemetry is recorded as `unknown`, ⛔ never 0 (a non-scope round omits the dimension entirely — 缺键 ≠ unknown)", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-telemetry-"));
   try {
@@ -947,6 +1120,37 @@ function concurrencyAwareSuite(m, { scriptFile, argvFile, firstLogFile, recovery
   return { suiteCommand: ["bash", scriptFile, "full-suite-runner.ts", "--log-file", suiteLogFile], suiteLogFile };
 }
 
+/**
+ * 与 `concurrencyAwareSuite` **同一行为契约**，但 argv 是**出厂安装形态**：
+ * `["node","--no-warnings","<dir>/dist/full-suite-runner.js","--log-file",<suiteLogFile>]`
+ * ——即 `driver-runtime.ts::resolveKernelSibling` 在非源检出里产出、`defaultMechanicalSuiteCommand`
+ * 交给恢复阶梯的那一条（gap-suite-recovery-lane-js-dist-detection 的生产输入）。
+ *
+ * ⚠️ `scriptFile` 的 basename **必须**是 `full-suite-runner.js`（谓词按 basename 锚定），且它住在
+ * `<dir>/dist/` 下以保持与安装产物同形。临时目录没有 package.json ⇒ `.js` 按 CommonJS 求值（用 `require`）。
+ */
+function concurrencyAwareSuiteDist(m, { scriptFile, argvFile, firstLogFile, recoveryLogFile, recoveryExit }) {
+  const suiteLogFile = path.join(m.base, "suite.log");
+  const script = [
+    'const fs = require("node:fs");',
+    `const argvFile = ${JSON.stringify(argvFile)};`,
+    `const firstLogFile = ${JSON.stringify(firstLogFile)};`,
+    `const recoveryLogFile = ${JSON.stringify(recoveryLogFile)};`,
+    `const recoveryExit = ${recoveryExit};`,
+    "const argv = process.argv.slice(2);",
+    'fs.appendFileSync(argvFile, `${argv.join(" ")}\\n`);',
+    "let logFile = null;",
+    'for (let i = 0; i < argv.length; i++) { if (argv[i] === "--log-file") logFile = argv[i + 1]; }',
+    'if (!logFile) { process.stderr.write("fixture: no --log-file in argv\\n"); process.exit(3); }',
+    'const isRecovery = argv.includes("--lane-count");',
+    'fs.writeFileSync(logFile, fs.readFileSync(isRecovery ? recoveryLogFile : firstLogFile, "utf8"));',
+    "process.exit(isRecovery ? recoveryExit : 1);",
+  ].join("\n");
+  fs.mkdirSync(path.dirname(scriptFile), { recursive: true });
+  fs.writeFileSync(scriptFile, `${script}\n`, "utf8");
+  return { suiteCommand: ["node", "--no-warnings", scriptFile, "--log-file", suiteLogFile], suiteLogFile };
+}
+
 /** **恢复轮**收到的旗标（每个恢复轮一行，由夹具的假 runner 落盘；文件不存在 ⇒ 空，⛔ 不是「读失败」）。
  *  谓词是 `--lane-count`：恢复轮的 argv 由 `recoverySuiteCommand` 构造 ⇒ **恒**带这一对（那正是「降了一档」
  *  的机械定义），而原轮的 argv 不带它 —— 夹具的 base 现在（生产同形地）带 `--log-file`，故不能再靠
@@ -1040,6 +1244,42 @@ test("unit — the recovery ladder is DECLARED and bounded; the step-down is com
   );
   // 非 runner 形态没有已知的并发旋钮 ⇒ null（调用方记独立 token，⛔ 不伪造「已降档」）。
   assert.equal(recoverySuiteCommand(["bash", "-c", "true"], 48), null);
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-suite-recovery-lane-js-dist-detection — 出厂安装形态下恢复阶梯**结构性不可用**。
+//
+// 缺陷：谓词只认 `full-suite-runner\.ts$`，而出厂安装里 `resolveKernelSibling`（driver-runtime.ts）
+// 把 runner 解析成 `scripts/dist/full-suite-runner.js` ⇒ `recoverySuiteCommand` 恒 null ⇒ 每个
+// hang/incomplete/OOM 轮直接记 `suite-recovery-unsupported`、一次恢复轮也不跑（claudecodeui 实测 3 轮：
+// 2026-10-29 / 2026-11-03 / 2026-12-11）。
+// ⛔ 本簇**不放松**「非 runner ⇒ null」：那正是 `delegated` / `loop.test_command` 的可区分态（硬规则 3b）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+test("AC1/AC2 unit — the runner predicate accepts BOTH delivery forms (source `.ts` / installed `dist/*.js`) on the BASENAME, and a non-runner command still yields null (a distinct, non-degradeable token)", () => {
+  // AC1 — 安装形态 argv 逐字取自 driver-runtime.ts resolveKernelSibling 的产出形状：
+  // `["node","--no-warnings","<plugin>/scripts/dist/full-suite-runner.js", …]`。
+  const installedArgv = ["node", "--no-warnings", "/x/plugin/scripts/dist/full-suite-runner.js", "--buckets", "gap-x", "--log-file", "/tmp/orig.log"];
+  const rec = recoverySuiteCommand(installedArgv, 48, "/tmp/rec-48.log");
+  assert.ok(rec !== null, "⛔ pre-fix this was null ⇒ the installed form got zero recovery rounds");
+  assert.deepEqual(
+    rec,
+    ["node", "--no-warnings", "/x/plugin/scripts/dist/full-suite-runner.js", "--buckets", "gap-x", "--log-file", "/tmp/rec-48.log", "--lane-count", "48"],
+    "the dist argv is retargeted exactly like the source form: own --log-file, then --lane-count <n>",
+  );
+  assert.equal(rec[rec.indexOf("--lane-count") + 1], "48");
+  assert.ok(!rec.includes("/tmp/orig.log"), "the original round's log path is gone");
+  // Windows separator form stays basename-anchored (the `[\\/]` half of the predicate).
+  const winArgv = ["node", "--no-warnings", "C:\\plug\\scripts\\dist\\full-suite-runner.js", "--log-file", "/tmp/orig.log"];
+  assert.notEqual(recoverySuiteCommand(winArgv, 32, "/tmp/rec-32.log"), null, "a Windows-separated dist path is still runner form");
+  // 源码形态（本仓库）照旧命中 —— 既有 `.ts` 用例已逐字钉死，这里补一条两种形态并存的对照。
+  assert.notEqual(recoverySuiteCommand(["node", "--no-warnings", "/x/plugin/scripts/full-suite-runner.ts", "--log-file", "/tmp/orig.log"], 48, "/tmp/rec-48.log"), null);
+
+  // AC2 — 非 runner 形态仍必须**可区分地**返回 null（⛔ 不是「任意 .js 都认」）。
+  assert.equal(recoverySuiteCommand(["bash", "-c", "cd /w && npm test"], 48, "/tmp/rec-48.log"), null, "a delegated shell command has no known concurrency knob");
+  assert.equal(recoverySuiteCommand(["node", "--no-warnings", "/x/plugin/scripts/some-other-runner.js"], 48, "/tmp/rec-48.log"), null, "a DIFFERENT .js is not the runner (the predicate is anchored, not `.js`-wide)");
+  // basename 锚定的两半：前缀不同 / 后缀不同都不命中。
+  assert.equal(recoverySuiteCommand(["node", "/x/scripts/xfull-suite-runner.js"], 48, "/tmp/rec-48.log"), null, "the anchor needs a path separator (or string start)");
+  assert.equal(recoverySuiteCommand(["node", "/x/scripts/full-suite-runner.ts.bak"], 48, "/tmp/rec-48.log"), null, "…and the basename must END with the runner name");
 });
 
 test("AC12 unit — the recovery reading is a FOUR-WAY SHAPE: only `complete-red` carries a failure set, so an OOM/missing record is STRUCTURALLY unable to reach the signature comparator (a mixed log keeps only the real failure)", () => {
@@ -1222,6 +1462,65 @@ test("AC10/AC11 — an incomplete round triggers EXACTLY ONE independent, full, 
   }));
   assert.equal(r2.outcome, "red", "a recovery round that is itself incomplete is never certified");
   assert.ok(!laneCountsOf(recoveryRoundsSeen(bad.argvFile)).includes("64"), "⛔ the recovery never re-runs at the ORIGINAL concurrency");
+});
+
+test("AC4 — the INSTALLED-form suite argv (`node --no-warnings …/dist/full-suite-runner.js`) really SPAWNS the recovery rung; the same dist fixture under a non-runner basename spawns ZERO (the predicate's other half, not a vacuous reading)", async (t) => {
+  const makeDistScenario = (tag) => {
+    const m = makeMechRepo(tag);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `rec-dist-${tag}-`));
+    const argvFile = path.join(dir, "argv.txt");
+    const firstLogFile = path.join(dir, "first.log");
+    const recoveryLogFile = path.join(dir, "recovery.log");
+    // 原轮：与 AC10/AC11 同形 —— 579 计划 / 65 终态 / oomKill=4，原轮并发 64（降档起点）。
+    fs.writeFileSync(firstLogFile, [
+      planLine({ planned: 579, terminal: 65, missing: 514, oomKill: 4, laneCount: 64, completeness: "not-evaluated" }),
+      formatSuiteIncompleteMarker({ reason: "oom-killed", planned: 579, terminal: 65, missing: 514, oomKill: 4, files: [] }),
+      "",
+    ].join("\n"));
+    // 恢复轮：完整、零 OOM ⇒ 应在**它自己的**读数上被认证。
+    fs.writeFileSync(recoveryLogFile, [planLine({ planned: 579, terminal: 579, missing: 0, oomKill: 0, laneCount: 48 }), ""].join("\n"));
+    const distDir = path.join(dir, "dist");
+    return {
+      m, dir, argvFile,
+      ...concurrencyAwareSuiteDist(m, {
+        scriptFile: path.join(distDir, "full-suite-runner.js"),
+        argvFile, firstLogFile, recoveryLogFile, recoveryExit: 0,
+      }),
+    };
+  };
+
+  // ① 安装形态 ⇒ 恢复轮真的被 spawn（修复前 `recoverySuiteCommand` 返回 null ⇒ 0 轮，见任务体的负控制）。
+  const ok = makeDistScenario("ok");
+  t.after(() => { rmSafe(ok.m.base); fs.rmSync(ok.dir, { recursive: true, force: true }); });
+  const r = await runMechanicalFanIn(mechOpts(ok.m, "mfi-rec-dist", {
+    task: "gap-mfh", perSuiteRunId: "mfi-rec-dist", rerunCommand: ["bash", "-c", "exit 0"],
+    suiteCommand: ok.suiteCommand, suiteLogFile: ok.suiteLogFile,
+  }));
+  assert.equal(r.outcome, "landed", `the installed-form recovery round certifies landing (step=${r.step} reason=${r.reason})`);
+  // 安装形态的固定语义穿过了整条链：fan-in 的 argv 是 `node … full-suite-runner.js`，恢复轮仍带 `--lane-count`。
+  assert.equal(ok.suiteCommand[0], "node");
+  assert.match(ok.suiteCommand[2], /(?:^|[\\/])full-suite-runner\.js$/);
+  const seen = recoveryRoundsSeen(ok.argvFile);
+  assert.ok(seen.length >= 1, `⛔ pre-fix this was 0 (suite-recovery-unsupported); post-fix the rung really ran: ${JSON.stringify(seen)}`);
+  assert.deepEqual(laneCountsOf(seen), ["48"], "…exactly one rung, at the next declared lower value");
+  const steps = trackedSteps(ok.m.repo, "mfi-rec-dist");
+  assert.equal(steps.filter((e) => e.step === "suite-recovery-unsupported").length, 0, "the installed form never falls into the unsupported branch");
+  assert.ok(steps.some((e) => e.step === "suite-recovery-certified"), "…it reaches the certification branch instead");
+
+  // ② 取假对照（同一 dist 夹具、同一条 argv 形状，只有 basename 不同）⇒ 恢复轮 = 0 且记 unsupported。
+  //    这条负控制让 ①「≥1」不可能是空转：谓词的另一半仍然对非 runner 可区分地返回 null。
+  const notRunner = makeDistScenario("notrunner");
+  t.after(() => { rmSafe(notRunner.m.base); fs.rmSync(notRunner.dir, { recursive: true, force: true }); });
+  const otherRunner = ["node", "--no-warnings", path.join(notRunner.dir, "dist", "some-other-runner.js"), ...notRunner.suiteCommand.slice(3)];
+  fs.copyFileSync(path.join(notRunner.dir, "dist", "full-suite-runner.js"), path.join(notRunner.dir, "dist", "some-other-runner.js"));
+  const r2 = await runMechanicalFanIn(mechOpts(notRunner.m, "mfi-rec-dist-nr", {
+    task: "gap-mfh", perSuiteRunId: "mfi-rec-dist-nr", rerunCommand: ["bash", "-c", "exit 0"],
+    suiteCommand: otherRunner, suiteLogFile: notRunner.suiteLogFile,
+  }));
+  assert.equal(r2.outcome, "red", "a non-runner dist command cannot be retried at a lower concurrency");
+  assert.match(String(r2.reason), /recovery unsupported for this suite entry/, "…it keeps its own distinct token");
+  // ⚠️ 零读数的配套动作：谓词对**已知为真**的样本（① 的 argvFile）是命中的 —— 已在上面断言 ≥1。
+  assert.equal(recoveryRoundsSeen(notRunner.argvFile).length, 0, "⛔ ZERO recovery attempts for a non-runner command");
 });
 
 test("AC13(a) — bounded retry: exhausting the declared ladder at its FLOOR blocks with a concrete next step naming that floor (⛔ never the same parameters again); a round already at/below the floor blocks with the distinct exhausted token", async (t) => {
@@ -1487,3 +1786,47 @@ test("gap-meta-classifyrecoveryround — the CONSUMER half: every rung of the re
   assert.equal(blocked.refused, true, "…且标记为「被拒绝」而非「跑完没结论」");
   assert.match(String(blocked.refusal), /SUITE-NOT-RUN/, "…带上拒绝证据");
 });
+
+// ── the named-scope seam + the closing invariant over every deliberate OOM in this file ──────────────
+// gap-oom-fixture-unit-naming-and-classifier.
+
+test("unit — the scope-naming seam really reaches the built argv (unset ⇒ the pre-fix auto-named shape)", () => {
+  const saved = process.env[SUITE_SCOPE_UNIT_ENV];
+  try {
+    delete process.env[SUITE_SCOPE_UNIT_ENV];
+    const auto = buildSystemdRunArgv("true", DEFAULT_SYSTEMD_RUN_LIMITS);
+    assert.equal(auto.some((t) => t === "--unit" || t.startsWith("--unit=")), false, "unset ⇒ systemd auto-names the scope (unchanged behaviour)");
+    process.env[SUITE_SCOPE_UNIT_ENV] = `${NEGCTL_OOM_UNIT_PREFIX}seam-unit-test.scope`;
+    const named = buildSystemdRunArgv("true", DEFAULT_SYSTEMD_RUN_LIMITS);
+    assert.ok(named.includes(`--unit=${NEGCTL_OOM_UNIT_PREFIX}seam-unit-test.scope`), `the seam must land in the argv: ${JSON.stringify(named)}`);
+    assert.ok(named.includes("--scope"), "still a plain transient scope (the naming seam changes nothing else)");
+    assert.deepEqual(named.filter((t) => !t.startsWith("--unit")), auto, "the ONLY difference is the unit token");
+  } finally {
+    if (saved === undefined) delete process.env[SUITE_SCOPE_UNIT_ENV];
+    else process.env[SUITE_SCOPE_UNIT_ENV] = saved;
+  }
+});
+
+test(
+  "OOM fixture markers — every deliberate OOM in this file named a `quay-negctl-oom-…` scope and printed its marker",
+  { skip: systemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope not usable on this host — no OOM fixture ran, so there is nothing to count" },
+  () => {
+    assert.equal(
+      OOM_FIXTURE_MARKERS.length,
+      EXPECTED_OOM_FIXTURE_MARKERS,
+      `this file performs ${EXPECTED_OOM_FIXTURE_MARKERS} deliberate OOM(s); got ${JSON.stringify(OOM_FIXTURE_MARKERS.map((m) => m.site))}`,
+    );
+    for (const m of OOM_FIXTURE_MARKERS) {
+      assert.ok(m.unit.startsWith(NEGCTL_OOM_UNIT_PREFIX), `${m.site}: the unit name must carry the classifier's prefix, got ${m.unit}`);
+      assert.ok(m.unit.endsWith(".scope"), `${m.site}: a transient scope unit name ends in .scope (got ${m.unit})`);
+      if (m.argv) {
+        assert.ok(m.argv.includes(`--unit=${m.unit}`), `${m.site}: the spawned argv really carries --unit=${m.unit}: ${JSON.stringify(m.argv)}`);
+        assert.ok(m.argv.includes(`MemoryMax=${m.limit}`), `${m.site}: the marker's declared limit is the limit the argv applies (${m.limit})`);
+        assert.ok(m.argv.includes("MemorySwapMax=0"), `${m.site}: the control must not escape into swap (else the limit is not what kills it)`);
+      } else {
+        assert.equal(m.env[SUITE_SCOPE_UNIT_ENV], m.unit, `${m.site}: the runner got the unit through the adapter seam`);
+        assert.match(String(m.env.QUAY_TEST_SYSTEMD_RUN_LIMITS), new RegExp(`MemoryMax=${m.limit}`), `${m.site}: the marker's limit is the runner's applied limit`);
+      }
+    }
+  },
+);

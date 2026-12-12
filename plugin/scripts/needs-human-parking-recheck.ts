@@ -49,6 +49,16 @@
 // SINGLE SOURCE of the judges: the SAME function that parked the task is imported and re-run
 // (⛔ 不新建并行判据、⛔ 不复制一份词表) — see PARKING_JUDGES.
 //
+// ⛔ A PARKING REASON WITH NO REGISTERED JUDGE IS AN INVISIBLE PARK (tasks/gap-meta-recheckneedshumanparking):
+//   the registry above started with ONE entry (`unsatisfiableUnannotatedAc`), while the WORKER path
+//   parks on a DIFFERENT criterion — `- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并
+//   勾选 AC` (worker-driver.acShortCircuitVerdict) — so that whole family fell in
+//   `no-registered-judge` and was never re-judged. Measured 2026-12-11 (parking.needsHuman.counts):
+//   `no-registered-judge: 5` of 9 parked tasks, `still-blocked: 0`; AC-965's carrier
+//   `gap-fleet-concurrency-resource-scan` sat on that reason while its AC block was ALREADY 5/5 ticked
+//   and the flip gate returned `pass` — the task's real blocker (nothing re-queued it) was invisible on
+//   the human face. ⇒ the AC-completion criterion is now REGISTERED (`acNotAllChecked`, below).
+//
 // LIVE CONSUMER (AC: 「接到一个每轮真跑的活消费者上」): promotion-driver.ts calls
 // `recheckNeedsHumanParking` once per resident round, writes the reading to
 // `.quay/needs-human-parking-recheck.json` (durable, observable) and carries it in the round JSON
@@ -94,6 +104,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntry, readFrontmatter } from "./gate-script-base.ts";
 import { TASK_STATUS } from "./task-status.ts";
+import { extractSection } from "./task-schema.ts";
+// The AC/DoD heading VOCABULARY (⛔ never a local copy of it): the same registry BOTH shape judges read.
+import { SHAPE_SECTIONS } from "./shape-sections.ts";
+// The AC-completion criterion the WORKER path parks on — the flip gate's verdict FUNCTION (the one that
+// writes the recorded `AC 未全勾（checked N/M…）` sentence via worker-driver.acShortCircuitVerdict), and
+// its `（待外部）`/外层验证 item classifier. ⛔ Imported, never re-implemented (same rule as PARKING_JUDGES).
+import { flipAcGateVerdict } from "./fan-in-ac-completion-gate.ts";
+import { isOuterVerificationItem } from "./slot-refill.ts";
 // SINGLE SOURCE of the parking judge: the function that produced the recorded `unsatisfiableUnannotatedAc=[…]`
 // reason is the ONE that re-runs it. ⛔ Never re-implement the criterion here (that would be a parallel
 // mechanism whose "clean" could drift from the gate's).
@@ -136,6 +154,77 @@ export interface ParkingJudge {
   judge: (body: string) => { evaluated: boolean; status?: string; hits: unknown[]; reason?: string };
 }
 
+/** The AC/DoD heading FAMILIES a parked task's body may use — the union of every shape's registered
+ *  list, read from the SINGLE registry (`shape-sections.ts`, the same table the shape judges read).
+ *  ⛔ No heading is invented here; this is only WHICH heading the boxes sit under. The union (rather
+ *  than one shape's list) is required because a parking record does not say which shape the task was
+ *  authored in, and the AC-completion judgment is identical under every shape's heading. */
+const SHAPE_LIST = Object.values(SHAPE_SECTIONS) as ReadonlyArray<{ readonly ac: readonly string[]; readonly dod: readonly string[] }>;
+function headingFamily(kind: "ac" | "dod"): readonly string[] {
+  return Object.freeze([...new Set(SHAPE_LIST.flatMap((s) => s[kind]))]);
+}
+const AC_HEADINGS = headingFamily("ac");
+const DOD_HEADINGS = headingFamily("dod");
+
+/** The FIRST section found under an alias list, or null when none matches. ⛔ Not `sectionAfterHeading`
+ *  (kernel): it folds 「heading absent」 and 「heading present but empty」 into `""`, and this judge must
+ *  tell them apart (an ABSENT AC+DoD pair is 未评估, an EMPTY one is a real reading). */
+function firstSection(body: string, headings: readonly string[]): string | null {
+  for (const h of headings) {
+    const sec = extractSection(body, h);
+    if (sec !== null) return sec;
+  }
+  return null;
+}
+
+/** The UNCHECKED checkbox item texts of a section, fence-masked (`[~]` counts as unchecked — the same
+ *  semantics as the kernel's countAcCheckboxes). Only the HIT LIST is built from these texts; the
+ *  clean/hit VERDICT is the imported criterion's (see judgeAcNotAllChecked). The matcher mirrors
+ *  ready-pool-check's unexported `uncheckedItems(stripFencedBlocks(…))`; its item texts and item
+ *  classification are pinned by `JUDGE2(b)` / `JUDGE2(e)`, and `JUDGE2(c)` pins the VERDICT against the
+ *  flip gate over every real `tasks/*.md` body the gate can read
+ *  (plugin/test/needs-human-parking-recheck.test.mjs). */
+function uncheckedItemTexts(section: string | null): string[] {
+  if (section === null) return [];
+  const unfenced = section.replace(/^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$/gm, "");
+  return (unfenced.match(/^\s*-\s+\[[^xX]\]\s+(.+)$/gm) ?? [])
+    .map((line) => line.replace(/^\s*-\s+\[[^xX]\]\s+/, "").trim())
+    .filter(Boolean);
+}
+
+/** JUDGE 2 — 「AC 未全勾」 (tasks/gap-meta-recheckneedshumanparking): the criterion the WORKER path
+ *  parks on. Re-runs the AC-COMPLETION gate's own verdict function against the CURRENT body:
+ *    hit   ⟺ the flip gate still refuses (`AC 未全勾（checked N/M…）`) — the park is still justified
+ *    clean ⟺ the gate now allows the flip (all ticked / no boxes / only （待外部）·外层验证 items left)
+ *    not-evaluated ⟺ NEITHER an AC nor a DoD section can be located at all (硬规则 3b — never clean)
+ *
+ *  ⛔ WHY the second half exists (and why it is NOT a parallel criterion): `flipAcGateVerdict` refuses
+ *  to evaluate unless BOTH the AC **and** the DoD section are recognizable (`sectionFound` conjoins
+ *  them) and the body's shape is registered. That conjunction is correct for a done-flip and WRONG for
+ *  a parking re-check: the parked task declared its boxes under whatever headings it has, and a body
+ *  carrying only ONE of the two sections still states a re-runnable criterion. ⇒ when the gate cannot
+ *  read the pair, the boxes are read from the SAME registry vocabulary and the SAME item classifier
+ *  (`isOuterVerificationItem`, the classifier `isLandedCodeComplete` itself uses), and `not-evaluated`
+ *  is reserved for the body that declares NEITHER section — the convention the module's OTHER
+ *  registered judge (`judgeUnsatisfiableUnannotatedAc`) already uses. */
+export function judgeAcNotAllChecked(body: string): { evaluated: boolean; status?: string; hits: unknown[]; reason?: string } {
+  const gate = flipAcGateVerdict(String(body ?? ""));
+  const acText = firstSection(String(body ?? ""), AC_HEADINGS);
+  const dodText = firstSection(String(body ?? ""), DOD_HEADINGS);
+  const pending = [...uncheckedItemTexts(acText), ...uncheckedItemTexts(dodText)].filter((item) => !isOuterVerificationItem(item));
+  // ① The gate could read the body ⇒ its verdict IS the answer (the recorded reason's own producer).
+  if (gate.status !== "not-evaluated") {
+    if (gate.ok) return { evaluated: true, status: "clean", hits: [] };
+    return { evaluated: true, status: "hit", hits: pending.length > 0 ? pending : [gate.message] };
+  }
+  // ② The gate could not read the section PAIR. Read the sections that ARE declared; 未评估 only when
+  //    the body declares neither (an unreadable input never reads as clean).
+  if (acText === null && dodText === null) {
+    return { evaluated: false, status: "not-evaluated", hits: [], reason: "no-ac-or-dod-section" };
+  }
+  return { evaluated: true, status: pending.length > 0 ? "hit" : "clean", hits: pending };
+}
+
 /** The registry. Adding a judge = adding an entry whose `token` matches the reason string the parking
  *  path writes AND whose `judge` is the same function that path calls. ⛔ Never a re-implementation. */
 export const PARKING_JUDGES: readonly ParkingJudge[] = Object.freeze([
@@ -143,6 +232,17 @@ export const PARKING_JUDGES: readonly ParkingJudge[] = Object.freeze([
     name: "unsatisfiableUnannotatedAc",
     token: "unsatisfiableUnannotatedAc=[",
     judge: judgeUnsatisfiableUnannotatedAc,
+  }),
+  Object.freeze({
+    // EVERY producer of this family opens with this sentence: the worker short-circuit
+    // (`AC 未全勾（checked N/M，剩余未勾 K）——续做只需验证并勾选 AC`, the recorded 未落地原因), its
+    // unreadable-input branch (`AC 未全勾（AC/DoD 段缺失或无法识别…）`), the flip gate
+    // (`AC 未全勾（checked N/M…）——未翻 done`) and fan-in's suite前 ac-precheck
+    // (`AC 未全勾（N/M）——suite 前 fail-fast 拒翻`). The token only IDENTIFIES the family — the verdict
+    // is re-run against the current body (never read off the recorded text).
+    name: "acNotAllChecked",
+    token: "AC 未全勾",
+    judge: judgeAcNotAllChecked,
   }),
 ]);
 

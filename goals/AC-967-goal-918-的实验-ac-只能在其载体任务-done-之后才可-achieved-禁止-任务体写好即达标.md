@@ -1,7 +1,7 @@
 ---
 id: AC-967
 title: GOAL-918 的实验 AC 只能在其载体任务 done 之后才可 achieved（禁止「任务体写好即达标」）
-status: draft
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -37,4 +37,20 @@ origin: "criteria reading: AC-959/961/962/964/965/966 are `achieved`;
   experiment executed, and GOAL-918's exit condition is exactly 'AC-957..AC-966
   全部由各自 runnable criterion 达成' — without this invariant the goal can close on
   task-file shape alone."
+activatedAt: 2026-12-11T01:35:38.439Z
+statusLog:
+  - at: 2026-12-11T01:35:38.439Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+  - at: 2026-12-11T10:22:26.341Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-11T01:35:38.439Z
 ---

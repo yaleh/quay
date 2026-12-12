@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-ac-936-needs-a-human-run-goal-request-in
 title: AC-936 needs a human-run goal request in the main checkout
-status: todo
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -22,7 +22,28 @@ AC-936 的判据要求主检出 `.quay/goal-requests.jsonl` 里至少一条被 d
 - `docs/evidence/2026-11-06-goal-request-queue.md`：「它由第一个真正调用该动词的人创建。worker 的写守卫禁止把主检出路径当作写目标」
 - `goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md`：「结果是：goal 的推进仍然依赖人读 round fact、人写任务、人恢复卡住的任务。」
 
-**PARKED**（2026-11-07，worker 会话记录，等人工裁定）：见 ## Worker Reading（读数 + 三条落地清单）与 ## Needs-Human（人可读的阻碍原因）；放的机械条件是一条可直接跑的只读检查，见 §5。本标记的理由见 §4：本任务的 `needs-human` 停放已被外部写入连退回三次。
+## 人的裁定（2026-12-11）— 转录指针
+
+**⚖️ 2026-12-11，人选定选项 ①**（逐字转录）。**原始载体 = `tasks/gap-meta-call-ac-936-goal-914.md` 的
+`## 人的裁定` 段；本节不是原始正本，只是一条指过去的转录指针**，⛔ 不要把它当作第二份可漂移的正本。
+
+裁定内容：由人在主检出提交一次**真实**请求，保留 AC-936 判据的取假能力。⛔ 未选 ②（goal-driver 自产请求 ——
+此后台账分不清真外部请求与自产请求，AC-936 永久失去取假能力）；⛔ 未选 ③（放宽判据接受 worktree 证据 ——
+撤回 AC-938 / AC-941 建立的生产载体纪律）。
+
+**选项 ① 的执行记录（全部是主检出生产载体上的可复跑读数）**：
+
+| 读数 | 取值 | 采集方式 |
+|---|---|---|
+| 载体由真实调用创建 | 文件 birth `2026-12-11 23:22:08.862 +0800` ≡ `15:22:08.862Z`，与该行 `at` 相符 | `stat -c '%w' .quay/goal-requests.jsonl` |
+| 首行 | `state:"submitted"`，`requestId=GOAL-914\|AC-936\|8b260f7720be0ed9`，`at=2026-12-11T15:22:08.863Z` | 读 `.quay/goal-requests.jsonl` |
+| driver 消费 | 追加终态行 `state:"refused"`，`consumedAt=2026-12-11T15:35:55.688Z` | 同上（`rows:2, terminal:1`） |
+| 判据 | `{"verdict":"pass","reason":"acceptance passed (exit 0)"}`，`evaluationRoot=/data/home/yale/work/quay` | `quay goal gate AC-936 --store --root /data/home/yale/work/quay --json` |
+| AC 记录 | `status: achieved`，statusLog `active→achieved, actor=goal-driver, reason="I2: criterion pass"`（`2026-12-11T15:40:02.575Z`） | `goals/AC-936-*.md` |
+| 本任务 unpark 检查 | `AC-936-request-consumed=1` / exit 0 | 见 ## Worker Reading §5 |
+
+**⚠️ 终态是 `refused` 不等于「AC-936 不成立」**：消费那一刻载体只有 1 行、0 条终态 ⇒ 判据如实判红；那条终态行
+**自身**落地后 `rows=2 / consumed=1 / consumedAt 非空 / requestId 不重复` ⇒ 判据转绿。
 
 ## Worker Reading (2026-11-07) — 本任务需要 worker 产不出的东西
 
@@ -66,7 +87,7 @@ node --experimental-strip-types packages/quay/bin/quay.ts goal request GOAL-914 
 的链是 `docs/evidence/2026-11-06-goal-request-queue.md` §2–3 的实测原件，不是推测。
 裁定落地后还需：把选择写进本任务体（或 DIR）并勾 AC1；消费落定后勾 AC2。
 
-**② 让 goal-driver 自产请求** —— ⛔ 三个选项里唯一**不可撤销**的
+**② 让 goal-driver 自产请求** —— ⛔ 三个选项里唯一**不可撤销的**
 
 改 `plugin/scripts/goal-driver.ts` 的世界门控分支（`worldGatedRoutes` / `readsProductionCarrier` 判定之后），
 在 gapState=world-gated 且判据读 `.quay/goal-requests.jsonl` 时由 driver 自己 append 一条 `requested-by:driver` 的行。
@@ -112,6 +133,7 @@ node --experimental-strip-types packages/quay/bin/quay.ts goal request GOAL-914 
 的 `isParked` 按它把任务排除出候选池），并把机械放行条件写成一条可直接跑的只读检查（§5）。⛔ 这不是替人做裁定：
 标记的放行条件是「主检出里真的出现了被消费的请求」，一条与人无关的机械判据。
 该标记已用**真判据**验过两个方向：`isParked(真实 body)` = `true`，把标记行删掉后 = `false`。
+（2026-12-11 复核：当前任务体的行首已无 `**PARKED**` 行 —— 上文出现的都是行内引用，不是标记行。）
 
 这与已立案的 `tasks/gap-needs-human-park-overwritten-by-inflight-worker.md` 是**同一形态的再现**（该任务自己
 在 2026-11-06T10:28/10:35 也被退回两次）。
@@ -137,15 +159,34 @@ node --experimental-strip-types packages/quay/bin/quay.ts goal request GOAL-914 
 
 - 本节的 52 轮、AC 集合、投影、消费者读数全部取自 `.quay/goal-round.jsonl` 的**生产轮记录**，不是 fixture。
 - 未验证的部分：主检出载体在候选人执行 ① 之后是否**真的**被下一轮消费——那要等执行之后才存在，本轮无从测量。
+  **（2026-12-11 已由生产读数补上：见上方 `## 人的裁定（2026-12-11）` 表 —— 载体于 15:22:08Z 由真实调用创建，
+  goal-driver 于 15:35:55Z 消费并落终态行，判据转 pass。）**
 - 未验证的部分（2）：§4 那三次退回的具体写入者没有定论（见 §4 的「未验证」行）。
 
 ## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体（或以 DIR 记录该裁定）
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+- [x] 人在上述选项中作出选择，并把选择写进本任务体（或以 DIR 记录该裁定）
+      **证据（2026-12-11 复核，可复跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-ac-936-goal-914.md && echo ruled` ⇒ `ruled`；
+      该段逐字记「**2026-12-11，人选定选项 ①**」，并具名排除 ②（goal-driver 自产请求）与 ③（放宽判据接受 worktree 证据）。
+      本任务体上方新增的 `## 人的裁定（2026-12-11）— 转录指针` 是转录 + 指针，原始载体是上述任务体；
+      ⛔ 本裁定未以 DIR 记录 ⇒ 无需 DIR 指针（该分支不触发）。
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+      **证据（2026-12-11，全部为生产载体上的可复跑读数）**：选项 ① 的后续工作 = 一次真实请求被创建并被消费，**已落地**：
+      ① 主检出 `.quay/goal-requests.jsonl` 由真实外部调用**创建**（文件 birth `2026-12-11T15:22:08.862Z` ≡ `submitted` 行 `at=2026-12-11T15:22:08.863Z`；此前该文件不存在），`requestId=GOAL-914|AC-936|8b260f7720be0ed9`；
+      ② goal-driver 消费并追加终态行 `state:"refused"`、`consumedAt=2026-12-11T15:35:55.688Z`（`{rows:2, terminal:1}`）；
+      ③ `quay goal gate AC-936 --store --root /data/home/yale/work/quay --json` ⇒ `{"verdict":"pass","reason":"acceptance passed (exit 0)"}`；`goals/AC-936-*.md` ⇒ `status: achieved`（statusLog `active→achieved, actor=goal-driver, reason="I2: criterion pass"`，`2026-12-11T15:40:02.575Z`）；
+      ④ 本任务 unpark 检查 ⇒ `AC-936-request-consumed=1`（exit 0）。
+      并列的落地任务 `tasks/gap-meta-call-ac-936-goal-914.md` 已 `status: done`，与本题共享同一份裁定与同一份生产载体（⛔ 不重复造第二条请求）。
 
 ## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
+      **证据**：三处持久正本，均可用 `git show develop:<path>` 读到：
+      ① `tasks/gap-meta-call-ac-936-goal-914.md` 的 `## 人的裁定` 段（**原始记录**，逐字含「2026-12-11，人选定选项 ①」）；
+      ② `goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md` §命题 之后的裁定块（`2026-12-11 人的裁定（选项 ①）就地更正…`，第 27 行）；
+      ③ `docs/evidence/2026-11-06-goal-request-queue.md` 的「⚖️ 2026-12-11 续读」节（第 37 行）。
+      本任务体上方只放**转录指针**（指向 ①），⛔ 不另立一份会漂移的正本。
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+      **落败方**：`goals/GOAL-914-*.md` §命题 里「人恢复卡住的任务」这一项 —— 若被读成「凡依赖人就是本 goal 要消除的缺陷」，**那半句落败**。已在**原处**（§命题 后紧接的块）标注，并写明裁定后本 goal 消除的是「人替 driver 读读数、人替 driver 写任务」，⛔ 不消除「人在需要时提交/恢复一次」（登记过的设计）。`grep -c 落败 goals/GOAL-914-*.md` ⇒ `2`。
+      **胜出方**：`docs/evidence/2026-11-06-goal-request-queue.md` 的机制主张（主检出生产载体必须由**真实外部调用者**创建、worker 不得代造）—— 未被改动；其 §边界 表里「主检出…此刻**不存在**」这条**日期化读数**已在同文件「⚖️ 2026-12-11 续读」节就地续读为「已被 2026-12-11 的生产读数取代」，并逐项对上该行其余预测（由人创建 ✔ / worker 未代造 ✔ / 下一轮 driver 消费 ✔）。`grep -c 落败 docs/evidence/2026-11-06-goal-request-queue.md` ⇒ `1`。
 
 ## Dark Axis（ADR-007）
 该轴仍暗,理由:本任务若按现状收尾只写裁定与文档标注、不改包/依赖结构，L_D/L_G 无本任务可归因的结构读数；三条选项中只有 ② 会改生产代码，其结构读数应在执行该项时另采。
@@ -162,9 +203,5 @@ node --experimental-strip-types packages/quay/bin/quay.ts goal request GOAL-914 
 
 - 阻碍原因：AC-936 是 GOAL-914 唯一未达成的 AC，判据要主检出 `.quay/goal-requests.jsonl` 里有一条被消费的请求；worker 写守卫禁止写主检出、goal-driver 又把该 AC 判为 world-gated 不派活 ⇒ 需人从 ①②③ 裁定由谁产生这份证据（现场读数与三条落地清单见本任务体 ## Worker Reading）
 
-## Blocker
-
-**2026-11-06T20:36:38.013Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
+**✅ 2026-12-11 已解除**：人已裁定选项 ① 并执行，生产载体已产生并被消费（见 `## 人的裁定（2026-12-11）— 转录指针`）。
+本段保留为历史记录，⛔ 不再构成阻塞。

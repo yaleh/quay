@@ -39,6 +39,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { isDirectEntry } from "./gate-script-base.ts";
+// 唯一一份 JSONL append 实现（semantic-dedup-scan finding `history-append-byte-identical`：本文件的
+// `appendArchCycleHistory` 与 design-evolution-readings.ts 的 `appendHistoryRecord` 除载体常量外逐字节
+// 相同）。静态字面量＝shipped-bundle 的 aliasing 规则（build-plugin-dist.mjs `coreSrcAliasPlugin`
+// 内联该说明符）；⛔ 不用计算式 specifier。
+import { appendJsonlRow, type JsonlAppendResult } from "../../packages/quay/src/core/goal-request.ts";
 // 同族例程的 trigger 解析器（`interval:<N>m` 的单一实现——⛔ 不再写第二个正则，
 // arch_discovery / cross_project_dogfood / probe 轨道都经它解析各自的 interval 声明）。
 import { parseTrigger } from "./routine-scheduler.ts";
@@ -2232,21 +2237,20 @@ export interface ArchCycleRoundOptions {
   refresh?: boolean;
 }
 
-/** Append one line to the carrier. Returns the fail-closed `{ok, error}` shape (never throws): a write
- *  failure must surface as `failed`, not as a silently verified round. */
+/** Append one line to the carrier. Returns the fail-closed `{path, ok, error}` shape (never throws): a
+ *  write failure must surface as `failed`, not as a silently verified round.
+ *
+ *  ⛔ The append itself is NOT implemented here: Core's `appendJsonlRow` is the one implementation
+ *  (semantic-dedup-scan finding `history-append-byte-identical` — this body and
+ *  `design-evolution-readings.ts`'s `appendHistoryRecord` were byte-identical except for the carrier
+ *  constant). What stays here is this carrier's own default-path derivation and test seam. */
 export function appendArchCycleHistory(
   root: string,
   record: ArchCycleHistoryRecord,
   opts: { historyPath?: string } = {},
-): { path: string; ok: boolean; error: string | null } {
+): JsonlAppendResult {
   const file = opts.historyPath ? path.resolve(opts.historyPath) : path.join(path.resolve(root), ARCH_CYCLE_HISTORY_REL);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(record) + "\n");
-    return { path: file, ok: true, error: null };
-  } catch (e) {
-    return { path: file, ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  return appendJsonlRow(file, record);
 }
 
 /** Run ONE arch-cycle round: refresh at most one behind scope, read the directory cycles the last
@@ -3812,11 +3816,13 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
 /** The discovery-method ASSEMBLY LINE, as ONE string.
  *
  *  ⛔ WHY THIS IS A FUNCTION AND NOT AN INLINE `console.error` (gap-discovery-method-24h-budget-hard-
- *  reservation, Plan item 7 — DEPLOYMENT): the anchor's self-refresh watches only the kind's driver file
- *  plus the shared kernel files (`driver-runtime.ts` `watchedSourceFiles`), NOT routine modules. A delta
- *  confined to `discovery-method-routine.ts` would therefore land INERT and production would keep running
- *  the old soft budget indefinitely. Touching THIS file is what makes the anchor reload — and the reload
- *  is observable exactly here, because this line is what startup prints.
+ *  reservation, Plan item 7 — DEPLOYMENT): the anchor's self-refresh compares the newest mtime in the
+ *  kind's **loaded module graph** (`driver-runtime.ts` `watchedSourceFiles(kind, scriptsDir)`: the kind
+ *  driver + shared kernel seeds + their transitive relative imports) against the host start time. An
+ *  mtime advance reloads the driver, but the reload does not say **what** it assembled — that is only
+ *  knowable here, and a module outside that graph still lands INERT with production running the old
+ *  soft budget indefinitely. Touching THIS file reloads the anchor (the kind driver is a watch seed) —
+ *  and the reload is observable exactly here, because this line is what startup prints.
  *
  *  It names every constraint the assembly actually CARRIED:
  *   • `interval` — and whether a temporary `interval_until` window is still in force (a 60m cadence that
@@ -3865,20 +3871,19 @@ export function formatDiscoveryMethodAssembly(dm: {
 
 /** The OPEN-SEMANTIC-DISCOVERY ASSEMBLY LINE, as ONE string (task gap-open-semantic-discovery-routine-track).
  *
- * ⛔ WHY IT IS A FUNCTION PRINTED FROM `main()`. The anchor's self-refresh watches only the kind's driver
- * file plus the shared kernel files (`driver-runtime.ts` `watchedSourceFiles`) — a routine MODULE is not
- * watched, so a delta confined to `open-semantic-discovery-routine.ts` would land INERT, with production
- * running the old assembly indefinitely. Touching this file is what makes the anchor reload it, and this
- * line is the reload's own evidence.
+ * ⛔ WHY IT IS A FUNCTION PRINTED FROM `main()`. The anchor's self-refresh compares the newest mtime in
+ * the kind's **loaded module graph** (`driver-runtime.ts` `watchedSourceFiles(kind, scriptsDir)`), so a
+ * routine module the driver statically imports IS watched (on the old hand-list scope a routine delta
+ * landed INERT — gap-meta-watchedmax). But a reload says nothing about WHAT it assembled: that is the
+ * line startup prints, and it is the reload's own evidence.
  * ⛔ WHAT IT MUST NAME: the cadence that was actually assembled (a declared `interval_until` can already
  * have expired ⇒ the round reverts to the permanent default), BOTH 24h ceilings (they are per-routine and
  * are not shared with discovery-method's 240), and the per-step turn bounds — because "which bounds are
  * production actually running under" is answerable at startup ONLY from this line (硬规则 3b/9: an
  * assembly that cannot say what it assembled is indistinguishable from one that assembled nothing).
  * It ALSO names the METHOD-GUIDANCE policy the loaded module carries (task
- * gap-open-discovery-method-guidance-active-shadow): a routine module is not a watched source file, so
- * the only visible evidence that the resident driver reloaded a routine whose PROMPT policy changed is a
- * line in this file. */
+ * gap-open-discovery-method-guidance-active-shadow): an mtime advance reloads the driver, but the only
+ * visible evidence of WHICH prompt policy the reloaded process runs is a line in this file. */
 export function formatOpenSemanticDiscoveryAssembly(od: {
   enabled: boolean;
   intervalMinutes: number | null;
@@ -3895,8 +3900,9 @@ export function formatOpenSemanticDiscoveryAssembly(od: {
 }): string {
   // The policy the loaded routine module implements, stated as what it IS rather than as config:
   // `active` ⇒ production guidance, `draft`/`trial` ⇒ an isolated shadow arm, retired/quarantined/
-  // contaminated ⇒ never, none ⇒ baseline. A routine module is NOT in `watchedSourceFiles`, so this
-  // clause is the reload's evidence for a prompt-policy change.
+  // contaminated ⇒ never, none ⇒ baseline. A routine module reached through the driver's import graph is
+  // watched (gap-meta-watchedmax), but the watch cannot say WHICH policy was loaded — so this clause is
+  // the reload's evidence for a prompt-policy change.
   const methods = ", methods: active ⇒ 生产轮 guidance / draft|trial ⇒ shadow 臂（shadow:true，不入 Portfolio）/ retired|quarantined|contaminated ⇒ 永不选取 / 无 ⇒ baseline（不抑制轮次）";
   if (!od.enabled) return "open-semantic-discovery 例程已装配（enabled:false — 每轮记 not-evaluated:disabled，零 spawn）";
   const until = od.intervalUntil === null ? "" : `, interval_until=${new Date(od.intervalUntil).toISOString()}`;
