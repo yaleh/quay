@@ -52,7 +52,7 @@ AC-972（GOAL-918，active）要求 `.quay/config.yml` 的 `loop.routines` 出�
 ## 关闭复核（2026-12-12）
 
 - 裁定 ① 的落地半已完成：`gap-ac972-throughput-routine-witness-anchor` status=done；`plugin/probes/throughput-ab.md` 与 `plugin/test/throughput-ab-probe-routine.test.mjs` 已在 develop；`node packages/quay/bin/quay.js goal gate AC-972` = **pass (exit 0)**；`node --test plugin/test/throughput-ab-probe-routine.test.mjs` = 4/4 绿。
-- AC1/AC2、DoD1/DoD2 均已满足：裁定在 `## 人的裁定`（第 44 行）；后续工作已落地；落败立场（判据锚在 gitignored `.quay/config.yml`）已由 AC-972 的 title/criterion 重锚就地更正。
+- AC1/AC2、DoD1/DoD2 均已满足：裁定在 `## 人的裁定`（`## 人的裁定` 标题处）；后续工作已落地；落败立场（判据锚在 gitignored `.quay/config.yml`）已由 AC-972 的 title/criterion 重锚就地更正。
 
 ## Dark Axis
 
