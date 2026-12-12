@@ -46,6 +46,13 @@
 //   artifact; a bucket with n < 5 is `insufficientSample:true` and carries no statistics, and nothing
 //   is extrapolated across buckets. This instrument does NOT read the worker carriers, so the
 //   worker-ms / retry statistics of a candidate bucket are `null` (NOT 0) — see `statsNotRead`.
+// * complexity.matched = the COVERAGE DECLARATION AC-975 reads before it can recompute anything:
+//   per axis, per arm, `bucketed` (the sum of that axis' bucket `n`) + `unbucketed` (landings that
+//   axis could not place in a bucket) must equal the arm's `landedTasks`. The per-stratum rates and
+//   the baseline-n-weighted ratio are NOT duplicated here (they are derived quantities that could
+//   drift silently); AC-975 recomputes them from `complexity.<arm>.buckets` + each arm's
+//   `windowHours`. `ratioByAxis` IS emitted, but only as a value the criterion reconciles against its
+//   own recomputation — a drifted claim reds the criterion instead of passing quietly.
 //
 // ── 读不懂的输入 (硬规则 3b) ──────────────────────────────────────────────────────────────────────
 // A missing artifact, a corrupt artifact, an artifact whose declared window is not the frozen one,
@@ -104,6 +111,13 @@ export const BASELINE_ARTIFACT_REL = "docs/analysis/execution-throughput-profile
 export const BASELINE_PROJECT_ID = "quay";
 /** AC-968's sample floor: below this the arm is reported, not filled. */
 export const MIN_CANDIDATE_LANDED = 10;
+/** The ONE declaration of the complexity boundaries: `method.complexity.boundaries` (what AC-975
+ *  reads) and the matched-coverage builder both take it from here, so the two cannot drift apart. */
+export const COMPLEXITY_BOUNDARIES: Record<string, string[]> = {
+  changedLines: CHANGED_LINE_BUCKETS.map((b) => b.id),
+  touches: TOUCHES_BUCKETS.map((b) => b.id),
+  testTier: [...TEST_TIERS],
+};
 /** Deterministic by construction; the value is recorded in the artifact and re-used by replays. */
 export const DEFAULT_SEED = 91820261211;
 export const DEFAULT_ITERATIONS = 10000;
@@ -810,6 +824,191 @@ export function buildCandidateComplexity(git: GitExtract, taskIds: string[]): Ca
     nMissingTouches: touchesMissing,
     statsNotRead,
     reasonStatsNotRead,
+  };
+}
+
+// ── complexity matching coverage (AC-975) ───────────────────────────────────────────────────────
+//
+// AC-975's criterion refuses an UNMATCHED aggregate: the headline accepted-landed-tasks/h only counts
+// as GOAL-918's main metric if the improvement also holds inside each complexity stratum. Before this
+// block the carrier published the two arms' buckets but never declared how much of each arm's landed
+// set the buckets actually cover — so a landing that no axis could bucket was silently dropped, and
+// the criterion had nothing to reconcile against.
+//
+// WHAT IS DECLARED HERE (and what is deliberately NOT):
+// * `coverage[axis][arm].bucketed` = the sum of that arm's bucket `n` on that axis — the SAME sum the
+//   criterion recomputes from `complexity.<arm>.buckets`.
+// * `coverage[axis][arm].unbucketed` = `landedTasks - bucketed`, always explicit (0 is a real 0: every
+//   landing was placed).
+// * `ratioByAxis[axis]` = the baseline-n-weighted stratum ratio, emitted ONLY so the criterion can
+//   reconcile it against its own recomputation; ⛔ the per-stratum rates / per-stratum ratios are not
+//   copied here, because a derived statistic that nothing recomputes is exactly the driftable copy
+//   this carrier must not carry (single source = the buckets + windowHours).
+//
+// 硬规则 3b: every input that cannot be read (missing declared boundaries, an arm whose landed count
+// or window is not a number, a bucket `n` that is not an integer, a bucket set that does not match the
+// declared boundaries, a bucket sum that exceeds the arm's landed count) answers `evaluated:false`
+// with a NAMED reason — never a `0`-shaped coverage declaration.
+
+export const COMPLEXITY_AXES = ["changedLines", "touches", "testTier"] as const;
+export type ComplexityAxis = (typeof COMPLEXITY_AXES)[number];
+
+export interface ComplexityMatchedCoverageArm {
+  /** Sum of this axis' bucket `n` in this arm — the value AC-975 recomputes. `null` when unreadable. */
+  bucketed: number | null;
+  /** `landedTasks - bucketed`: landings this axis could not place. `null` when unreadable. */
+  unbucketed: number | null;
+}
+export interface ComplexityMatchedArmInput {
+  /** The arm's own bucket rows (`complexity.<arm>.buckets`), verbatim — the SAME rows the criterion reads. */
+  buckets: unknown[];
+  landedTasks: number | null;
+  windowHours: number | null;
+  /** Only known for the candidate arm: did the instrument manage to bucket its landed set at all? */
+  evaluated?: boolean;
+  evaluatedReason?: string | null;
+}
+export interface ComplexityMatched {
+  /** The coverage DECLARATION is complete and reconciled — NOT the matching verdict (AC-975 owns it). */
+  evaluated: boolean;
+  reason: string | null;
+  reasons: string[];
+  coverage: Record<ComplexityAxis, { baseline: ComplexityMatchedCoverageArm; candidate: ComplexityMatchedCoverageArm }>;
+  /** Reconciliation target for AC-975 (declared order, evaluable strata only); `null` = not computable. */
+  ratioByAxis: Record<ComplexityAxis, number | null>;
+  note: string;
+}
+
+const MATCHED_NOTE =
+  "evaluated=true means the coverage declaration is complete and reconciles against both arms' bucket n sums and landedTasks; " +
+  "it is NOT the matching verdict. AC-975 recomputes the per-stratum rates (bucket n / that arm's windowHours) and the " +
+  "baseline-n-weighted stratum ratio from complexity.<arm>.buckets, gated by method.complexity.floor; ratioByAxis is emitted " +
+  "only so that recomputation can be reconciled (a drifted claim reds the criterion). The per-stratum rates are NOT copied here.";
+
+export function buildComplexityMatched(input: {
+  boundaries: Record<string, string[] | undefined>;
+  floor: number;
+  baseline: ComplexityMatchedArmInput;
+  candidate: ComplexityMatchedArmInput;
+}): ComplexityMatched {
+  const reasons: string[] = [];
+  const floor = input.floor;
+
+  const declared = {} as Record<ComplexityAxis, string[]>;
+  for (const axis of COMPLEXITY_AXES) {
+    const b = input.boundaries?.[axis];
+    if (!Array.isArray(b) || b.length === 0) {
+      reasons.push(`method.complexity.boundaries.${axis} is missing or empty => the matched strata have no declared buckets`);
+      declared[axis] = [];
+    } else {
+      declared[axis] = b.filter((x): x is string => typeof x === "string");
+    }
+  }
+
+  const arms = ["baseline", "candidate"] as const;
+  const counts = {
+    baseline: {} as Record<ComplexityAxis, Map<string, number> | null>,
+    candidate: {} as Record<ComplexityAxis, Map<string, number> | null>,
+  };
+  for (const armName of arms) {
+    const arm = input[armName];
+    if (arm.evaluated === false) {
+      reasons.push(
+        `${armName} complexity is not evaluated (${arm.evaluatedReason ?? "no reason recorded"}) => there is no ${armName} bucket set to match the other arm against`,
+      );
+    }
+    if (!Number.isInteger(arm.landedTasks)) {
+      reasons.push(
+        `${armName}.landedTasks=${JSON.stringify(arm.landedTasks)} is not an integer => coverage cannot be reconciled (a missing value is not 0)`,
+      );
+    }
+    if (!(typeof arm.windowHours === "number" && Number.isFinite(arm.windowHours) && arm.windowHours > 0)) {
+      reasons.push(
+        `${armName}.windowHours=${JSON.stringify(arm.windowHours)} is not a positive number => per-stratum rates would not be recomputable from this arm`,
+      );
+    }
+    for (const axis of COMPLEXITY_AXES) {
+      const rows = (Array.isArray(arm.buckets) ? arm.buckets : []).filter(
+        (r): r is { axis: string; bucket: string; n: unknown } =>
+          !!r && typeof r === "object" && (r as any).axis === axis && typeof (r as any).bucket === "string",
+      );
+      if (rows.length === 0) {
+        counts[armName][axis] = new Map();
+        reasons.push(`${armName} ${axis}: the carrier carries no bucket row on this axis => nothing to match on`);
+        continue;
+      }
+      const m = new Map<string, number>();
+      let blocked = false;
+      for (const r of rows) {
+        if (!Number.isInteger((r as any).n)) {
+          reasons.push(`${armName} ${axis}/${r.bucket}: n=${JSON.stringify((r as any).n)} is not an integer => the bucket cannot be summed`);
+          blocked = true;
+          continue;
+        }
+        m.set(r.bucket, (r as any).n as number); // last row wins, the same 口径 as the criterion's counts()
+      }
+      counts[armName][axis] = blocked ? null : m;
+      const got = [...new Set(rows.map((r) => r.bucket))];
+      for (const x of declared[axis]) if (!got.includes(x)) reasons.push(`${armName} ${axis} omits declared bucket ${x}`);
+      for (const g of got) if (!declared[axis].includes(g)) reasons.push(`${armName} ${axis} carries undeclared bucket ${g} (post-hoc buckets could be tuned to pass)`);
+    }
+  }
+
+  const coverage = {} as ComplexityMatched["coverage"];
+  for (const axis of COMPLEXITY_AXES) {
+    const perAxis = {} as ComplexityMatched["coverage"][ComplexityAxis];
+    for (const armName of arms) {
+      const arm = input[armName];
+      const m = counts[armName][axis];
+      if (m === null || !Number.isInteger(arm.landedTasks)) {
+        perAxis[armName] = { bucketed: null, unbucketed: null };
+        continue;
+      }
+      const bucketed = [...m.values()].reduce((a, b) => a + b, 0);
+      const unbucketed = (arm.landedTasks as number) - bucketed;
+      if (unbucketed < 0) {
+        reasons.push(
+          `${armName} ${axis}: bucket n sums to ${bucketed} > landedTasks ${arm.landedTasks} => the buckets and the landed set disagree; coverage cannot be reconciled`,
+        );
+      }
+      perAxis[armName] = { bucketed, unbucketed };
+    }
+    coverage[axis] = perAxis;
+  }
+
+  const bH = input.baseline.windowHours;
+  const cH = input.candidate.windowHours;
+  const ratesComputable = typeof bH === "number" && Number.isFinite(bH) && bH > 0 && typeof cH === "number" && Number.isFinite(cH) && cH > 0;
+  const ratioByAxis = {} as ComplexityMatched["ratioByAxis"];
+  for (const axis of COMPLEXITY_AXES) {
+    ratioByAxis[axis] = null;
+    const bM = counts.baseline[axis];
+    const cM = counts.candidate[axis];
+    if (!bM || !cM || !ratesComputable || !Number.isInteger(floor)) continue;
+    const evaluable: { xb: number; xc: number }[] = [];
+    for (const bk of declared[axis]) {
+      const xb = bM.get(bk);
+      const xc = cM.get(bk);
+      const ok = Number.isInteger(xb) && Number.isInteger(xc);
+      if (ok && (xb as number) >= floor && (xc as number) >= floor) evaluable.push({ xb: xb as number, xc: xc as number });
+    }
+    if (evaluable.length === 0) continue;
+    const w = evaluable.reduce((a, s) => a + s.xb, 0);
+    // The EXACT expression AC-975 recomputes with ((baselineN/w) * ratio), so the reconciliation is
+    // not fought by a different association order.
+    ratioByAxis[axis] = evaluable.reduce(
+      (a, s) => a + (s.xb / w) * ((s.xc / (cH as number)) / (s.xb / (bH as number))),
+      0,
+    );
+  }
+
+  return {
+    evaluated: reasons.length === 0,
+    reason: reasons[0] ?? null,
+    reasons,
+    coverage,
+    ratioByAxis,
+    note: MATCHED_NOTE,
   };
 }
 
@@ -1544,6 +1743,8 @@ export interface CarrierDoc {
     reason: string | null;
     baseline: { source: string; buckets: unknown[]; nLanded: number | null };
     candidate: CandidateComplexity;
+    /** AC-975's coverage declaration (read BEFORE any stratum rate can be recomputed). */
+    matched: ComplexityMatched;
     pointEstimate: number | null;
     relativeImprovement: number | null;
     goal918ExitThreshold: number;
@@ -1676,6 +1877,26 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   // The baseline axis is the frozen artifact's OWN buckets, verbatim. An unreadable artifact yields
   // [] here, but the baseline arm has already recorded the NAMED refusal — never a silent empty pass.
   const baselineComplexityBuckets = readArtifactComplexityBuckets(artifactPath);
+  // AC-975's coverage declaration — built from the SAME two bucket arrays the carrier publishes, so
+  // `coverage.*.bucketed` is literally the sum the criterion recomputes (never a separate count).
+  const complexityMatched = buildComplexityMatched({
+    boundaries: COMPLEXITY_BOUNDARIES,
+    floor: MIN_BUCKET_N,
+    baseline: {
+      buckets: baselineComplexityBuckets,
+      landedTasks: baseline.landedTasks,
+      windowHours: baseline.windowHours,
+      evaluated: baseline.evaluated,
+      evaluatedReason: baseline.reason,
+    },
+    candidate: {
+      buckets: candidateComplexity.buckets,
+      landedTasks: candidate.landedTasks,
+      windowHours: candidate.windowHours,
+      evaluated: candidateComplexity.evaluated,
+      evaluatedReason: candidateComplexity.reason,
+    },
+  });
   const pointEstimate = bootstrap.pointEstimate;
   const baseRate = baseline.acceptedLandedTasksPerHour;
   const relativeImprovement =
@@ -1749,12 +1970,8 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         seed: bootstrap.seed,
       },
       complexity: {
-        axes: ["changedLines", "touches", "testTier"],
-        boundaries: {
-          changedLines: CHANGED_LINE_BUCKETS.map((b) => b.id),
-          touches: TOUCHES_BUCKETS.map((b) => b.id),
-          testTier: [...TEST_TIERS],
-        },
+        axes: [...COMPLEXITY_AXES],
+        boundaries: COMPLEXITY_BOUNDARIES,
         floor: MIN_BUCKET_N,
         baselineSource: "frozen artifact buckets (verbatim)",
         noExtrapolation: "a bucket with n < floor renders no statistics and nothing is taken from another bucket",
@@ -1778,6 +1995,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         nLanded: baseline.landedTasks,
       },
       candidate: candidateComplexity,
+      matched: complexityMatched,
       pointEstimate,
       relativeImprovement,
       goal918ExitThreshold: GOAL918_EXIT_THRESHOLD,

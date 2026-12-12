@@ -38,6 +38,8 @@ import {
   buildCarrier,
   bootstrapRateDifference,
   buildCandidateComplexity,
+  buildComplexityMatched,
+  COMPLEXITY_BOUNDARIES,
   frontmatterOf,
   readObjectsAt,
   readArmWindow,
@@ -318,6 +320,12 @@ test("(a) healthy fixture: evaluated:true, control reproduces 36/0.5, same seed 
   assert.match(String(doc.complexity.reason), /landing-merge diff/);
   assert.equal(doc.complexity.pointEstimate, doc.bootstrap.pointEstimate);
   assert.ok(typeof doc.complexity.relativeImprovement === "number");
+  // AC-975: the coverage declaration is present in the REAL carrier document even when the candidate
+  // arm could not be bucketed — a NAMED refusal, never an absent (or 0-shaped) block (硬规则 3b).
+  assert.equal(typeof doc.complexity.matched, "object");
+  assert.equal(doc.complexity.matched.evaluated, false);
+  assert.match(String(doc.complexity.matched.reason), /omits declared bucket|candidate complexity is not evaluated/);
+  assert.deepEqual(doc.complexity.matched.coverage.changedLines.baseline, { bucketed: 2, unbucketed: 34 });
 });
 
 // ── (b) baseline artifact missing ───────────────────────────────────────────────────────────────
@@ -575,8 +583,302 @@ test("complexity: n>=5 gets stats, n<5 is insufficientSample with null stats (no
   assert.equal(c.buckets.filter((b) => b.axis === "changedLines").reduce((a, b) => a + b.n, 0), 8);
 });
 
-// ── AC-973 guardrails: measured vs unmeasurable are DIFFERENT shapes ───────────────────────────
+// ── complexity.matched: the AC-975 coverage declaration ────────────────────────────────────────
 //
+// AC-975's criterion is a CARRIER-level predicate: it reads `complexity.matched` for the coverage
+// declaration, then RECOMPUTES every per-stratum rate and the baseline-n-weighted ratio from the two
+// arms' `complexity.<arm>.buckets` + `windowHours`. `ac975Judge` below is a faithful port of that
+// predicate (goals/AC-975), so these arms exercise the rules the real goal gate applies — the AC's
+// own runnable probe reads the PRODUCTION carrier and is verified by the AC run itself.
+//
+//   (n1) well-formed block            ⇒ predicate passes (positive control, 硬规则 2)
+//   (n2) one stratum's ratio < 1      ⇒ predicate reds on THAT stratum; the weighted ratio alone
+//                                       would have hidden it (a measurement, not an echo)
+//   (n3) drifted ratioByAxis claim    ⇒ predicate reds (reconciliation, not a self-report)
+//   (n4) silently dropped landing     ⇒ predicate reds (bucketed must equal the buckets' n sum)
+//   (n5) no matched block             ⇒ predicate reds with the "UNMATCHED aggregate" message
+//   (n6) not-evaluated arm            ⇒ evaluated:false + a NAMED reason (never 0-shaped coverage)
+//   (n7) boundary/bucket drift        ⇒ a NAMED refusal, never a silent pass
+
+const MATCHED_AXES = ["changedLines", "touches", "testTier"];
+
+/** Faithful port of goals/AC-975's per-carrier predicate. Returns the list of failures ([] = pass). */
+function ac975Judge(d) {
+  const num = (v) => typeof v === "number" && Number.isFinite(v);
+  const bad = [];
+  const cx = d.complexity || {};
+  const method = ((d.method || {}).complexity) || {};
+  const bnd = method.boundaries || {};
+  const floor = num(method.floor) ? method.floor : null;
+  if (floor === null) bad.push("method.complexity.floor missing => nothing declares which strata are evaluable");
+  const b = d.baseline || {};
+  const c = d.candidate || {};
+  if (b.evaluated !== true) bad.push(`baseline.evaluated=${JSON.stringify(b.evaluated)} (a not-evaluated arm must not read as a complexity-matched pass)`);
+  if (c.evaluated !== true) bad.push(`candidate.evaluated=${JSON.stringify(c.evaluated)} (a not-evaluated arm must not read as a complexity-matched pass)`);
+  const bH = b.windowHours;
+  const cH = c.windowHours;
+  if (!num(bH) || !(bH > 0)) bad.push("baseline.windowHours is not positive");
+  if (!num(cH) || !(cH > 0)) bad.push("candidate.windowHours is not positive");
+  if (!Number.isInteger(b.landedTasks)) bad.push("baseline.landedTasks is not an integer");
+  if (!Number.isInteger(c.landedTasks)) bad.push("candidate.landedTasks is not an integer");
+  const m = cx.matched;
+  if (!m || typeof m !== "object") {
+    bad.push(
+      "carrier has no complexity.matched block — the headline accepted-landed-tasks/h is an UNMATCHED aggregate",
+    );
+    return bad;
+  }
+  if (m.evaluated !== true) bad.push(`complexity.matched.evaluated=${JSON.stringify(m.evaluated)} (not-evaluated must not read as a pass)`);
+  const cov = m.coverage || {};
+  const rowsOf = (arm) => {
+    const s = (cx[arm] || {}).buckets;
+    return Array.isArray(s) ? s.filter((r) => r && typeof r.axis === "string" && typeof r.bucket === "string") : [];
+  };
+  const arms = {
+    baseline: { rows: rowsOf("baseline"), landed: b.landedTasks, hours: bH },
+    candidate: { rows: rowsOf("candidate"), landed: c.landedTasks, hours: cH },
+  };
+  for (const axis of MATCHED_AXES) {
+    const declared = bnd[axis];
+    if (!Array.isArray(declared) || declared.length === 0) {
+      bad.push(`method.complexity.boundaries.${axis} missing => matched strata have no declared buckets`);
+      continue;
+    }
+    for (const name of ["baseline", "candidate"]) {
+      const arm = arms[name];
+      if (!arm.rows.length) continue;
+      const got = arm.rows.filter((r) => r.axis === axis).map((r) => r.bucket);
+      for (const x of declared) if (!got.includes(x)) bad.push(`${name} ${axis} omits declared bucket ${x}`);
+      for (const g of got) if (!declared.includes(g)) bad.push(`${name} ${axis} carries undeclared bucket ${g} (post-hoc buckets could be tuned to pass)`);
+    }
+    const counts = (name) => {
+      const rows = arms[name].rows.filter((r) => r.axis === axis);
+      const n = {};
+      for (const r of rows) n[r.bucket] = Number.isInteger(r.n) ? r.n : null;
+      return n;
+    };
+    const bN = counts("baseline");
+    const cN = counts("candidate");
+    const sum = (n) => Object.values(n).reduce((a, v) => a + (Number.isInteger(v) ? v : 0), 0);
+    const sB = sum(bN);
+    const sC = sum(cN);
+    const cvg = cov[axis] || {};
+    for (const side of [["baseline", sB, arms.baseline.landed], ["candidate", sC, arms.candidate.landed]]) {
+      const e = cvg[side[0]] || {};
+      if (!Number.isInteger(e.bucketed) || !Number.isInteger(e.unbucketed)) {
+        bad.push(`complexity.matched.coverage.${axis}.${side[0]} must declare integer bucketed/unbucketed`);
+        continue;
+      }
+      if (e.bucketed !== side[1]) bad.push(`complexity.matched.coverage.${axis}.${side[0]}.bucketed=${e.bucketed} disagrees with the carrier buckets own n sum ${side[1]}`);
+      if (side[1] + e.unbucketed !== side[2]) bad.push(`complexity.matched.coverage.${axis}.${side[0]} does not reconcile with landedTasks`);
+    }
+    if (floor === null || !num(bH) || !(bH > 0) || !num(cH) || !(cH > 0)) continue;
+    const strata = declared.map((bk) => {
+      const xb = bN[bk];
+      const xc = cN[bk];
+      const ok = Number.isInteger(xb) && Number.isInteger(xc);
+      const ev = ok && xb >= floor && xc >= floor;
+      return { bucket: bk, baselineN: ok ? xb : null, candidateN: ok ? xc : null, evaluated: ev, ratio: ev ? xc / cH / (xb / bH) : null };
+    });
+    const ev = strata.filter((s) => s.evaluated);
+    if (ev.length === 0) {
+      bad.push(`matched ${axis}: no stratum has n>=${floor} in BOTH arms`);
+      continue;
+    }
+    for (const s of ev) if (!(s.ratio >= 1)) bad.push(`matched ${axis}/${s.bucket}: ratio ${s.ratio.toFixed(3)} < 1 (the headline improvement does not hold inside this complexity stratum)`);
+    const w = ev.reduce((a, s) => a + s.baselineN, 0);
+    const mRatio = ev.reduce((a, s) => a + (s.baselineN / w) * s.ratio, 0);
+    if (!(mRatio > 1)) bad.push(`matched ${axis}: baseline-weighted stratum ratio ${mRatio.toFixed(3)} is not > 1`);
+    const claim = (m.ratioByAxis || {})[axis];
+    if (claim !== undefined && claim !== null) {
+      if (!num(claim) || Math.abs(claim - mRatio) > 1e-6 * Math.max(1, Math.abs(mRatio))) {
+        bad.push(`complexity.matched.ratioByAxis.${axis}=${JSON.stringify(claim)} disagrees with the recomputed baseline-weighted stratum ratio ${mRatio.toFixed(6)}`);
+      }
+    }
+  }
+  return bad;
+}
+
+/** Every axis must cover the SAME landed count (one `landedTasks` is shared by all three axes). */
+const perAxisSum = (buckets) =>
+  Object.fromEntries(MATCHED_AXES.map((ax) => [ax, buckets.filter((r) => r.axis === ax).reduce((a, r) => a + r.n, 0)]));
+
+/** Build the TWO-ARM carrier shape AC-975 reads, with `complexity.matched` from the real builder. */
+function matchedCarrier({
+  base,
+  cand,
+  baseHours = 72,
+  candHours = 36,
+  floor = 5,
+  baseUnbucketed = 0,
+  candUnbucketed = 0,
+  candidateEvaluated = true,
+  candidateBucketsOverride = null,
+  boundaries = COMPLEXITY_BOUNDARIES,
+} = {}) {
+  const rowsOf = (m) =>
+    Object.entries(m).flatMap(([axis, perBucket]) => Object.entries(perBucket).map(([bucket, n]) => ({ axis, bucket, n })));
+  const baseBuckets = rowsOf(base);
+  const candBuckets = candidateBucketsOverride ?? rowsOf(cand);
+  const sums = perAxisSum(baseBuckets);
+  assert.equal(new Set(Object.values(sums)).size, 1, "fixture: every baseline axis must cover the same landed count");
+  const baseLanded = Object.values(sums)[0] + baseUnbucketed;
+  const candLanded = Object.values(perAxisSum(candBuckets))[0] + candUnbucketed;
+  const matched = buildComplexityMatched({
+    boundaries,
+    floor,
+    baseline: { buckets: baseBuckets, landedTasks: baseLanded, windowHours: baseHours },
+    candidate: {
+      buckets: candBuckets,
+      landedTasks: candLanded,
+      windowHours: candHours,
+      evaluated: candidateEvaluated,
+      evaluatedReason: candidateEvaluated ? null : "no landed task has a landing-merge diff",
+    },
+  });
+  return {
+    method: { complexity: { axes: MATCHED_AXES, boundaries, floor } },
+    baseline: { evaluated: true, windowHours: baseHours, landedTasks: baseLanded },
+    candidate: { evaluated: true, windowHours: candHours, landedTasks: candLanded },
+    complexity: { baseline: { buckets: baseBuckets }, candidate: { buckets: candBuckets }, matched },
+  };
+}
+
+// Each axis sums to 20 (baseline) / 40 (candidate); the candidate rate is 2x per stratum over half
+// the window ⇒ every stratum ratio is exactly 4.
+const BASE_BUCKETS = {
+  changedLines: { "0-50": 5, "51-200": 8, ">200": 7 },
+  touches: { "1-3": 6, "4-8": 6, ">8": 8 },
+  testTier: { none: 6, unit: 8, e2e: 6 },
+};
+const CAND_BUCKETS = {
+  changedLines: { "0-50": 10, "51-200": 16, ">200": 14 },
+  touches: { "1-3": 12, "4-8": 12, ">8": 16 },
+  testTier: { none: 12, unit: 16, e2e: 12 },
+};
+
+test("(n1) matched: coverage reconciles, unbucketed is explicit, ratioByAxis equals the recomputation", () => {
+  const doc = matchedCarrier({ base: BASE_BUCKETS, cand: CAND_BUCKETS, baseUnbucketed: 1, candUnbucketed: 2 });
+  const m = doc.complexity.matched;
+  assert.equal(m.evaluated, true, `expected evaluated:true, reasons=${JSON.stringify(m.reasons)}`);
+  assert.deepEqual(m.reasons, []);
+  // Coverage: bucketed is literally the sum of the buckets' own n (the value the criterion recomputes),
+  // and the landing that could not be bucketed is DISCLOSED, not dropped (硬规则 3b).
+  for (const axis of MATCHED_AXES) {
+    assert.deepEqual(m.coverage[axis].baseline, { bucketed: 20, unbucketed: 1 });
+    assert.deepEqual(m.coverage[axis].candidate, { bucketed: 40, unbucketed: 2 });
+    assert.equal(
+      m.coverage[axis].baseline.bucketed + m.coverage[axis].baseline.unbucketed,
+      doc.baseline.landedTasks,
+      "coverage must reconcile with landedTasks",
+    );
+    assert.ok(Math.abs(m.ratioByAxis[axis] - 4) < 1e-9, `ratioByAxis.${axis}=${m.ratioByAxis[axis]} should be 4`);
+  }
+  // Positive control: the AC-975 predicate passes on a well-formed block (硬规则 2 — dry-run the
+  // predicate against a known-true sample before trusting its red).
+  assert.deepEqual(ac975Judge(doc), []);
+});
+
+test("(n2) matched: a stratum with ratio<1 reds THAT stratum (the weighted ratio would hide it)", () => {
+  const doc = matchedCarrier({
+    base: BASE_BUCKETS,
+    // Same window length as the baseline ⇒ each ratio is the raw count ratio. touches/>8 goes DOWN
+    // (6 vs 8 ⇒ 0.75 < 1) while every other stratum doubles.
+    cand: {
+      changedLines: { "0-50": 6, "51-200": 18, ">200": 12 },
+      touches: { "1-3": 12, "4-8": 18, ">8": 6 },
+      testTier: { none: 6, unit: 24, e2e: 6 },
+    },
+    candHours: 72,
+  });
+  const bad = ac975Judge(doc);
+  assert.equal(bad.length, 1, `exactly the failing stratum must be named, got ${JSON.stringify(bad)}`);
+  assert.match(bad[0], /matched touches\/>8: .*ratio 0\.750 < 1/);
+  // The failure is INSIDE one stratum: the block itself is complete and evaluated — a per-stratum
+  // failure is not the same shape as "not evaluated" (硬规则 3b).
+  assert.equal(doc.complexity.matched.evaluated, true);
+  // …and the baseline-n-weighted ratio (1.8) would NOT have caught it, which is why AC-975 checks
+  // every evaluable stratum and not just the aggregate.
+  assert.ok(doc.complexity.matched.ratioByAxis.touches > 1);
+});
+
+test("(n3) matched: a drifted ratioByAxis claim is caught by reconciliation, not trusted", () => {
+  const doc = matchedCarrier({ base: BASE_BUCKETS, cand: CAND_BUCKETS });
+  doc.complexity.matched.ratioByAxis.changedLines = 4.5; // a stale/hardcoded claim
+  const bad = ac975Judge(doc);
+  assert.equal(bad.length, 1, JSON.stringify(bad));
+  assert.match(bad[0], /ratioByAxis\.changedLines=4\.5 disagrees with the recomputed/);
+});
+
+test("(n4) matched: silently dropping a landing from coverage is caught", () => {
+  const doc = matchedCarrier({ base: BASE_BUCKETS, cand: CAND_BUCKETS, candUnbucketed: 2 });
+  doc.complexity.matched.coverage.touches.candidate.bucketed = 38; // one landing vanished
+  const bad = ac975Judge(doc);
+  assert.ok(bad.some((m) => /coverage\.touches\.candidate\.bucketed=38 disagrees with the carrier buckets own n sum 40/.test(m)), JSON.stringify(bad));
+});
+
+test("(n5) matched: an absent block reads as an UNMATCHED aggregate, never as a pass", () => {
+  const doc = matchedCarrier({ base: BASE_BUCKETS, cand: CAND_BUCKETS });
+  delete doc.complexity.matched;
+  const bad = ac975Judge(doc);
+  assert.equal(bad.length, 1, JSON.stringify(bad));
+  assert.match(bad[0], /no complexity\.matched block — the headline accepted-landed-tasks\/h is an UNMATCHED aggregate/);
+});
+
+test("(n6) matched: a not-evaluated candidate arm is a NAMED refusal, not 0-shaped coverage", () => {
+  const doc = matchedCarrier({
+    base: BASE_BUCKETS,
+    cand: CAND_BUCKETS,
+    candidateEvaluated: false,
+    candidateBucketsOverride: [], // the instrument could not bucket anything
+  });
+  const m = doc.complexity.matched;
+  assert.equal(m.evaluated, false);
+  assert.match(String(m.reason), /candidate complexity is not evaluated .*no landed task has a landing-merge diff/);
+  assert.ok(m.reasons.length >= 1);
+  // The refusal is distinguishable from "covered nothing": evaluated:false, and no ratio claim.
+  for (const axis of MATCHED_AXES) assert.equal(m.ratioByAxis[axis], null);
+  // …and the AC-975 predicate reds on the not-evaluated flag, not on a false "0 matched" reading.
+  assert.ok(ac975Judge(doc).some((x) => /complexity\.matched\.evaluated=false/.test(x)));
+});
+
+test("(n7) matched: boundary/bucket drift is a named refusal, never a silent pass", () => {
+  const noTouches = { changedLines: COMPLEXITY_BOUNDARIES.changedLines, testTier: COMPLEXITY_BOUNDARIES.testTier };
+  const missing = matchedCarrier({ base: BASE_BUCKETS, cand: CAND_BUCKETS, boundaries: noTouches }).complexity.matched;
+  assert.equal(missing.evaluated, false);
+  assert.match(String(missing.reason), /method\.complexity\.boundaries\.touches is missing or empty/);
+
+  // An undeclared bucket row (the "post-hoc buckets tuned to pass" shape) is refused by name.
+  const candRows = Object.entries(CAND_BUCKETS).flatMap(([axis, per]) =>
+    Object.entries(per).map(([bucket, n]) => ({ axis, bucket, n })),
+  );
+  candRows.push({ axis: "touches", bucket: "9-12", n: 4 });
+  const undeclared = matchedCarrier({
+    base: BASE_BUCKETS,
+    cand: CAND_BUCKETS,
+    candidateBucketsOverride: candRows,
+    candUnbucketed: 2,
+  }).complexity.matched;
+  assert.equal(undeclared.evaluated, false);
+  assert.ok(
+    undeclared.reasons.some((r) => /candidate touches carries undeclared bucket 9-12/.test(r)),
+    JSON.stringify(undeclared.reasons),
+  );
+
+  // A bucket whose n is not an integer cannot be summed: coverage is null, never 0.
+  const broken = matchedCarrier({
+    base: BASE_BUCKETS,
+    cand: CAND_BUCKETS,
+    candidateBucketsOverride: Object.entries(CAND_BUCKETS).flatMap(([axis, per]) =>
+      Object.entries(per).map(([bucket, n]) => ({ axis, bucket, n: axis === "testTier" && bucket === "none" ? null : n })),
+    ),
+  }).complexity.matched;
+  assert.equal(broken.evaluated, false);
+  assert.deepEqual(broken.coverage.testTier.candidate, { bucketed: null, unbucketed: null });
+  assert.ok(broken.reasons.some((r) => /testTier\/none: n=null is not an integer/.test(r)), JSON.stringify(broken.reasons));
+});
+
+// ── AC-973 guardrails: measured vs unmeasurable are DIFFERENT shapes ───────────────────────────
 // (h) no guardrail carriers      ⇒ evaluated:false + a named reason, every reading NULL (not 0)
 // (i) healthy carriers           ⇒ evaluated:true on the candidate arm's window, both arms numeric,
 //                                  the baseline rounds CONTROL reproduces the frozen artifact, and
