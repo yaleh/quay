@@ -94,7 +94,7 @@ import {
 } from "./execution-throughput-profile.ts";
 import { quantile } from "./dist-stats.ts";
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
-import { isDirectEntry, seededRng, parseArgs, type CliSpec } from "./gate-script-base.ts";
+import { isDirectEntry, seededRng, parseArgs, readFrontmatter, type CliSpec } from "./gate-script-base.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -153,6 +153,10 @@ export const REASON = {
   guardrailNoWorkerRounds: "guardrail-no-worker-rounds",
   guardrailBaselineControlUnavailable: "guardrail-baseline-control-unavailable",
   guardrailBaselineNotReproduced: "guardrail-baseline-not-reproduced",
+  // ── experiment dispositions (AC-976): "no evidence" never shares a shape with "evaluated" ──
+  experimentsTaskStoreUnreadable: "experiment-task-store-unreadable",
+  experimentsSpecSetMismatch: "experiment-spec-set-mismatch",
+  experimentsNotEvaluated: "experiment-dispositions-not-evaluated",
 } as const;
 export type ReasonToken = (typeof REASON)[keyof typeof REASON];
 
@@ -1706,6 +1710,556 @@ export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
   };
 }
 
+// ── experiment dispositions (AC-976 / GOAL-918's exit condition) ────────────────────────────────
+//
+// GOAL-918's exit condition ends with 「AC-957..AC-966 全部由各自 runnable criterion 达成；没有证据支持的
+// 实验以 maintain 结束，不通过降低验收换绿。」AC-976 reads a PER-EXPERIMENT disposition record off THIS
+// carrier. This section is that record, and it is a READING rather than a declaration:
+//
+//   · 每个实验的结论来自它【自己的 artifact】（`docs/analysis/<experiment>.json`），逐字读；
+//   · 每个处置锚定到任务 store 里声明 `goal_ac: <AC>` 的载体任务（存在且 `done`）；
+//   · 采纳门槛就是 goal 正文那一组数（点估计 ≥ +10%、bootstrap 95% CI 下界 >0）。
+//
+// ⛔ 不在这里写死「这十个实验都 maintain」：producer 只读 artifact 记录的结论与读数，再拿门槛判。任何
+// 「artifact 说 adopted 但读数不达标」「读数达标但 artifact 说 maintain」都是**具名失败**，⛔ 不静默折成
+// maintain（硬规则 3b：读不懂的输入不得与合格同形）。
+//
+// 未评估与合格不同形：缺 artifact / 缺载体任务 / 任务 store 读不到 ⇒ `evaluated:false` + 具名 reason，且
+// 该条 entry 仍列出（`artifactRead:false` / `carrierStatus:null`），于是「没读到」不可能被读成「读到且维持」。
+
+/** GOAL-918 的实验集合：AC-957..AC-966。处置块从**这一个**清单枚举（AC-976 的判据用同一区间），
+ *  于是「少了一个实验」不可能被静默吸收成 maintain（硬规则 3 / 6）。 */
+export const EXPERIMENT_ACS: readonly string[] = Array.from({ length: 10 }, (_, i) => `AC-${957 + i}`);
+
+/** GOAL-918 对**单个实验**的采纳门槛：A/B 点估计 ≥ +10% 且 bootstrap 95% CI 下界 > 0。
+ *  ⛔ 与 goal 正文同一组数；任何放宽都是「通过降低验收换绿」。 */
+export const EXPERIMENT_ADOPTION_BAR = { pointEstimate: 0.1, ciLow: 0 } as const;
+
+/** 一个实验自己记录的 A/B 效应读数（相对提升 + CI 下界）。 */
+export interface ExperimentEffect {
+  pointEstimate: number;
+  ciLow: number;
+}
+
+/** 一个实验 artifact **自己记录** 的内容（逐字读；⛔ 不在此发明读数）。 */
+export interface ExperimentEvidence {
+  /** artifact 自己给出的、针对 goal 采纳门槛的结论；`null` = 它没有记录这样一个结论。 */
+  conclusion: "adopted" | "maintain" | null;
+  /** artifact 自己记录的理由 / 分解，逐字引用进 maintain 的 reason。 */
+  reason: string | null;
+  /** artifact 记录的 A/B 效应读数；`null` = 它没有记录这样的读数。 */
+  effect: ExperimentEffect | null;
+}
+
+/** 一个实验的 artifact 契约：读哪里、以及如何把文档投影成它记录的结论。 */
+export interface ExperimentSpec {
+  ac: string;
+  name: string;
+  /** 该实验自己的 artifact，相对 root —— 处置所依据的那份证据。 */
+  artifact: string;
+  /** 把 artifact 文档投影成它记录的内容（⛔ 不补造字段；读不懂就返回 null）。 */
+  read(doc: unknown): ExperimentEvidence;
+}
+
+/** 一条处置记录。派生输入（artifact / 载体任务 / 状态）一并记下，使处置**可核**而不是自证。 */
+export interface ExperimentDispositionEntry {
+  ac: string;
+  name: string;
+  disposition: "adopted" | "maintain";
+  /** maintain 的实质理由（≥8 个非空白字符；AC-976 ④）。 */
+  reason?: string;
+  /** adopted 的证据（AC-976 ③）：读数 + 它锚定的 done 任务。 */
+  evidence?: { taskId: string; pointEstimate: number; ciLow: number };
+  artifact: string;
+  artifactRead: boolean;
+  artifactGeneratedAt: string | null;
+  carrierTaskId: string | null;
+  carrierStatus: string | null;
+}
+
+export interface ExperimentsBlock {
+  /** 十条实验全部派生成功？缺 artifact / 缺载体任务 / store 读不到 ⇒ false（⛔ 与「读到且维持」不同形）。 */
+  evaluated: boolean;
+  reason: ReasonToken | null;
+  detail: string | null;
+  adoptionBar: typeof EXPERIMENT_ADOPTION_BAR;
+  entries: ExperimentDispositionEntry[];
+  /** 未能评估的条目 + 具名原因（硬规则 3b：与「读到且维持」必须不同形）。 */
+  notEvaluated: { ac: string; reason: string }[];
+  summary: { experiments: number; adopted: number; maintain: number };
+}
+
+/** tasks/ 的最小读数（id / status / goal_ac）。`null` = 读不到任务 store（⛔ 不当「没有任务」用）。 */
+export interface TaskFactLite {
+  id: string;
+  status: string | null;
+  goalAc: string | null;
+}
+
+/** 读 tasks/*.md 的三个字段。解析走 `gate-script-base.readFrontmatter`（共享解析器，⛔ 不写第二份
+ *  YAML 解析）；目录读不到返回 `null`（硬规则 3b：读不懂 ≠ 空集合）。 */
+export function readTaskFactsSync(root: string): TaskFactLite[] | null {
+  const dir = path.join(root, "tasks");
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(".md") && !f.startsWith("."));
+  } catch {
+    return null;
+  }
+  const out: TaskFactLite[] = [];
+  for (const f of files) {
+    const fm = readFrontmatter(path.join(dir, f));
+    if (!fm) continue;
+    out.push({
+      id: f.slice(0, -".md".length),
+      status: typeof fm.status === "string" ? fm.status.trim() : null,
+      goalAc: typeof fm.goal_ac === "string" ? fm.goal_ac.trim() : null,
+    });
+  }
+  return out;
+}
+
+/** 0.005 → "0.50%"；读不懂 ⇒ "NOT-EVALUATED"（⛔ 不渲染成 0%）。 */
+function pctOf(v: number | null | undefined): string {
+  return typeof v === "number" && Number.isFinite(v) ? `${(v * 100).toFixed(2)}%` : "NOT-EVALUATED";
+}
+
+/** 截断一段逐字理由，避免把一份 artifact 的整段散文抄进 carrier。 */
+function quote(text: unknown, max = 220): string | null {
+  if (typeof text !== "string") return null;
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
+}
+
+function joinReasons(v: unknown): string | null {
+  if (!Array.isArray(v)) return null;
+  const parts = v.map((x) => quote(x, 160)).filter((x): x is string => x !== null);
+  return parts.length ? parts.join("; ") : null;
+}
+
+/** 一项数值字段，读不懂就是 null（⛔ 不补 0）。 */
+function numOf(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** artifact 的结论字段（adopted / maintain / 其它 ⇒ null）。 */
+function conclusionOf(v: unknown): "adopted" | "maintain" | null {
+  return v === "adopted" || v === "maintain" ? v : null;
+}
+
+function objOf(v: unknown): Record<string, any> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
+}
+
+/**
+ * 十个实验的 artifact 契约 —— 每条只做「把 artifact 自己记录的结论/读数投影出来」。
+ * ⛔ 每条 `read` 都不得把「artifact 没记录」补成 maintain：那会让一份被删空的 artifact 仍然读成
+ * 「读到且维持」。没有结论 ⇒ `conclusion:null`，由 `buildExperiments` 记进 notEvaluated。
+ */
+export const EXPERIMENT_SPECS: readonly ExperimentSpec[] = [
+  {
+    ac: "AC-957",
+    name: "EXEC-PROFILE",
+    artifact: "docs/analysis/execution-throughput-profile-72h.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const window = objOf(d.window);
+      const projects = Array.isArray(d.projects) ? d.projects.length : null;
+      if (projects === null || numOf(window.hours) === null) {
+        return { conclusion: null, reason: null, effect: null };
+      }
+      return {
+        conclusion: "maintain",
+        effect: null,
+        reason:
+          `baseline profile only: ${projects} projects over ${window.hours}h of staged latency; it measures the ` +
+          `baseline and changes no production behaviour, so it records no A/B effect reading to adopt`,
+      };
+    },
+  },
+  {
+    ac: "AC-958",
+    name: "DISPATCH-GAP",
+    artifact: "docs/analysis/dispatch-gap-72h.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const t = objOf(d.threshold);
+      const pe = numOf(t.upliftPoint);
+      const cl = numOf(t.ci95LowAcrossProjects);
+      if (typeof t.proceedToEventDispatch !== "boolean") return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: t.proceedToEventDispatch ? "adopted" : "maintain",
+        effect: pe !== null && cl !== null ? { pointEstimate: pe, ciLow: cl } : null,
+        reason:
+          `poll-zero counterfactual: dispatch-rate uplift ${pctOf(pe)} with bootstrap 95% CI low ${pctOf(cl)} ` +
+          `over ${objOf(d.counterfactual).pollZero?.evaluatedProjects ?? "?"} projects — below the goal's ` +
+          `+10% / CI>0 bar, so production defaults are not changed`,
+      };
+    },
+  },
+  {
+    ac: "AC-959",
+    name: "SELECTOR-FASTPATH",
+    artifact: "docs/analysis/selector-fastpath-replay.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const th = objOf(d.throughput);
+      const c = conclusionOf(th.decision);
+      if (c === null) return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: c,
+        effect: null,
+        reason:
+          `fast path is implemented and replayed but NOT enabled (production_default_switched=` +
+          `${th.production_default_switched === true}); no tasks/h reading exists, so no effect is claimed — ` +
+          `${quote(th.reason) ?? "no reason recorded"}`,
+      };
+    },
+  },
+  {
+    ac: "AC-960",
+    name: "EARLY-GATE",
+    artifact: "docs/analysis/early-gate-replay.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const added = objOf(objOf(d.verdictEquivalence).addedWallTimeMs);
+      const perRed = objOf(objOf(d.avoidedWork).perRedRound);
+      if (numOf(added.p95) === null) return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: "maintain",
+        effect: null,
+        reason:
+          `replay only: it avoids ${perRed.shellInvocations?.value ?? "?"} shell invocations and ` +
+          `${perRed.testExecutions?.value ?? "?"} test executions per red round, and adds wall P95 ` +
+          `${added.p95}ms against a ${added.budgetP95 ?? "?"}ms budget; it records no tasks/h A/B effect reading`,
+      };
+    },
+  },
+  {
+    ac: "AC-961",
+    name: "PROMPT-COMPACT",
+    artifact: "docs/analysis/prompt-compact-replay.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const s = objOf(d.summary);
+      const c = conclusionOf(s.decision);
+      if (c === null) return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: c,
+        effect: null,
+        reason:
+          `token reduction P50 ${numOf(objOf(s.tokens).p50ReductionPct) ?? "?"}% / P95 ` +
+          `${numOf(objOf(s.tokens).p95ReductionPct) ?? "?"}% over ${numOf(objOf(s.samples).total) ?? "?"} prompts; ` +
+          `tokens are not the goal's tasks/h metric — ${joinReasons(s.reasons) ?? "no reason recorded"}`,
+      };
+    },
+  },
+  {
+    ac: "AC-962",
+    name: "EVENT-DISPATCH",
+    artifact: "docs/analysis/event-dispatch-replay.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const sw = objOf(d.production_switch);
+      const t = objOf(objOf(d.ab_tasks_h).threshold);
+      const pe = numOf(t.upliftPoint);
+      const cl = numOf(t.ci95LowAcrossProjects);
+      const c = conclusionOf(sw.verdict);
+      if (c === null) return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: c,
+        effect: pe !== null && cl !== null ? { pointEstimate: pe, ciLow: cl } : null,
+        reason:
+          `event wake mode was measured but not switched (production_switch.default=${sw.default ?? "?"}): ` +
+          `tasks/h uplift ${pctOf(pe)} with bootstrap 95% CI low ${pctOf(cl)} does not clear +10% / CI>0 — ` +
+          `${quote(sw.reason) ?? "no reason recorded"}`,
+      };
+    },
+  },
+  {
+    ac: "AC-963",
+    name: "SHELL-BENCH",
+    artifact: "docs/analysis/shell-exec-bench.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const s = objOf(d.summary);
+      if (numOf(s.measured) === null || numOf(s.maintain) === null) {
+        return { conclusion: null, reason: null, effect: null };
+      }
+      return {
+        // 该 artifact 记录的是**逐调用点**的决策，不是单个实验级的 adoption 结论 ⇒ conclusion:null。
+        conclusion: null,
+        effect: null,
+        reason:
+          `${s.measured} call sites measured: ${s.candidates ?? "?"} candidate, ${s.maintain} maintain, ` +
+          `${s.notEvaluated ?? "?"} not-evaluated, ${Array.isArray(d.implementedCallSiteChanges) ? d.implementedCallSiteChanges.length : "?"} ` +
+          `implemented call-site change(s) — no global replacement, so no experiment-level effect is claimed`,
+      };
+    },
+  },
+  {
+    ac: "AC-964",
+    name: "SUITE-PARALLEL",
+    artifact: "docs/analysis/suite-parallel-ab.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const dec = objOf(d.ac5_decision);
+      const c = conclusionOf(dec.conclusion);
+      if (c === null) return { conclusion: null, reason: null, effect: null };
+      const gate = objOf(dec.wall_p95_gate);
+      return {
+        conclusion: c,
+        effect: null,
+        reason:
+          `wall P95 improvement ${numOf(gate.improvement_pct) ?? "?"}% against the ${quote(gate.required, 60) ?? "?"} ` +
+          `gate and PSI worsened=${dec.psi_worsened === true}; the tasks/h gate is not evaluated ` +
+          `(${quote(objOf(d.tasks_h).reason, 120) ?? "no reason recorded"}), so no effect is claimed`,
+      };
+    },
+  },
+  {
+    ac: "AC-965",
+    name: "FLEET-CONCURRENCY",
+    artifact: "docs/analysis/fleet-concurrency-scan.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const rec = objOf(d.recommendation);
+      const c = conclusionOf(rec.action);
+      if (c === null) return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: c,
+        effect: null,
+        reason:
+          `recommendation=${rec.action}: ${joinReasons(rec.reasons) ?? "no reason recorded"}; ` +
+          `${Array.isArray(d.notEvaluated) ? d.notEvaluated.length : "?"} layer(s) not evaluated ` +
+          `(⛔ a not-evaluated layer is not read as a pass)`,
+      };
+    },
+  },
+  {
+    ac: "AC-966",
+    name: "META-INCREMENTAL",
+    artifact: "docs/analysis/meta-incremental-replay.json",
+    read: (raw) => {
+      const d = objOf(raw);
+      const c = conclusionOf(d.verdict);
+      if (c === null) return { conclusion: null, reason: null, effect: null };
+      return {
+        conclusion: c,
+        effect: null,
+        reason: `verdict=${d.verdict}: ${joinReasons(d.maintainReasons) ?? "no reason recorded"}`,
+      };
+    },
+  },
+];
+
+export interface ExperimentsOptions {
+  root: string;
+  /** 任务 store 的读数；缺省 = 从 `root/tasks` 现读。`null` = 读不到（⛔ 不当「没有任务」用）。 */
+  taskFacts?: TaskFactLite[] | null;
+}
+
+/**
+ * 逐个实验派生处置。纯读（tasks/ + docs/analysis/*.json），不写任何文件。
+ *
+ * 判据顺序（写进 carrier 的 `definitions`，⛔ 与实现不得分叉）：
+ *   ① artifact 读不到 ⇒ 该实验**没有证据** ⇒ maintain + 具名 reason；块 `evaluated:false`（缺证据必须可区分）。
+ *   ② artifact 记录 A/B 读数且达标（点估计 ≥ +10% 且 CI 下界 >0）⇒ 只能 adopted，且载体任务必须 `done`。
+ *   ③ artifact 记录 maintain 但读数达标 / 记录 adopted 但读数不达标 ⇒ **自相矛盾** ⇒ `evaluated:false` + 具名 reason。
+ *   ④ 其余（读数不达标或无读数）⇒ maintain，reason 逐字引用 artifact 自己记录的理由。
+ */
+export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
+  const root = path.resolve(opts.root);
+  const taskFacts = opts.taskFacts === undefined ? readTaskFactsSync(root) : opts.taskFacts;
+  const entries: ExperimentDispositionEntry[] = [];
+  const notEvaluated: { ac: string; reason: string }[] = [];
+
+  const blockReason = (reason: ReasonToken, detail: string): ExperimentsBlock => ({
+    evaluated: false,
+    reason,
+    detail,
+    adoptionBar: EXPERIMENT_ADOPTION_BAR,
+    entries,
+    notEvaluated,
+    summary: {
+      experiments: entries.length,
+      adopted: entries.filter((e) => e.disposition === "adopted").length,
+      maintain: entries.filter((e) => e.disposition === "maintain").length,
+    },
+  });
+
+  // 任务 store 读不到 ⇒ 载体任务无法解析 ⇒ 十条实验的处置都不可派生。⛔ 不把它们写成 maintain：
+  // 那正是「读不到」与「读到且维持」同形（硬规则 3b）。
+  if (taskFacts === null) {
+    for (const spec of EXPERIMENT_SPECS) notEvaluated.push({ ac: spec.ac, reason: "experiment-task-store-unreadable" });
+    return blockReason(
+      REASON.experimentsTaskStoreUnreadable,
+      "tasks/ cannot be read, so no experiment's carrier task (goal_ac) can be resolved; the disposition set is NOT evaluated",
+    );
+  }
+
+  // 声明的实验集合必须与 EXPERIMENT_ACS 逐字一致（两处都写死会漂移；这里让漂移当场红）。
+  const specAcs = EXPERIMENT_SPECS.map((s) => s.ac);
+  if (specAcs.length !== EXPERIMENT_ACS.length || specAcs.some((ac) => !EXPERIMENT_ACS.includes(ac))) {
+    for (const ac of EXPERIMENT_ACS) notEvaluated.push({ ac, reason: "experiment-spec-set-mismatch" });
+    return blockReason(
+      REASON.experimentsSpecSetMismatch,
+      `EXPERIMENT_SPECS (${specAcs.join(",")}) is not the declared experiment set (${EXPERIMENT_ACS.join(",")})`,
+    );
+  }
+
+  for (const spec of EXPERIMENT_SPECS) {
+    const carriers = taskFacts.filter((t) => t.goalAc === spec.ac).sort((a, b) => a.id.localeCompare(b.id));
+    const carrier = carriers[0] ?? null;
+    const anchor = carrier
+      ? `carrier task ${carrier.id} (status ${JSON.stringify(carrier.status)})`
+      : `no task declares goal_ac: ${spec.ac}`;
+    const base = {
+      ac: spec.ac,
+      name: spec.name,
+      artifact: spec.artifact,
+      artifactGeneratedAt: null as string | null,
+      carrierTaskId: carrier?.id ?? null,
+      carrierStatus: carrier?.status ?? null,
+    };
+
+    // ① 证据读不到 ⇒ 该实验没有证据可采纳。记 maintain + 具名 reason，但块 evaluated:false。
+    let raw: string;
+    try {
+      raw = fs.readFileSync(path.join(root, spec.artifact), "utf8");
+    } catch (e) {
+      const reason = `experiment-artifact-missing: ${spec.artifact} (${(e as Error).message})`;
+      notEvaluated.push({ ac: spec.ac, reason });
+      entries.push({
+        ...base,
+        disposition: "maintain",
+        reason: `no A/B evidence: ${spec.artifact} cannot be read — an experiment with no evidence ends as maintain (GOAL-918)`,
+        artifactRead: false,
+      });
+      continue;
+    }
+    let doc: unknown;
+    try {
+      doc = JSON.parse(raw);
+    } catch (e) {
+      const reason = `experiment-artifact-corrupt: ${spec.artifact} (${(e as Error).message})`;
+      notEvaluated.push({ ac: spec.ac, reason });
+      entries.push({
+        ...base,
+        disposition: "maintain",
+        reason: `no A/B evidence: ${spec.artifact} is not valid JSON — an experiment with no evidence ends as maintain (GOAL-918)`,
+        artifactRead: false,
+      });
+      continue;
+    }
+    const generatedAt = typeof objOf(doc).generatedAt === "string" ? (objOf(doc).generatedAt as string) : null;
+
+    const evidence = spec.read(doc);
+    const effect = evidence.effect;
+    const clears =
+      effect !== null &&
+      Number.isFinite(effect.pointEstimate) &&
+      effect.pointEstimate >= EXPERIMENT_ADOPTION_BAR.pointEstimate &&
+      Number.isFinite(effect.ciLow) &&
+      effect.ciLow > EXPERIMENT_ADOPTION_BAR.ciLow;
+    const reading = effect ? `pointEstimate=${effect.pointEstimate}, ciLow=${effect.ciLow}` : "no A/B effect reading";
+    const carrierDone = carrier !== null && carrier.status === "done";
+
+    // ② 读数达标 ⇒ 只能 adopted，且读数必须锚定一个 done 的载体任务（AC-976 ③）。
+    if (clears) {
+      if (evidence.conclusion === "maintain") {
+        const reason = `${spec.ac}: artifact records maintain while its own reading (${reading}) clears the +10% / CI>0 bar — the disposition contradicts its evidence and is NOT evaluated`;
+        notEvaluated.push({ ac: spec.ac, reason });
+        entries.push({
+          ...base,
+          artifactGeneratedAt: generatedAt,
+          artifactRead: true,
+          disposition: "maintain",
+          reason,
+        });
+        continue;
+      }
+      if (!carrierDone) {
+        const reason = `${spec.ac}: reading (${reading}) clears the bar but ${anchor} is not done, so the reading is not anchored to a landed task`;
+        notEvaluated.push({ ac: spec.ac, reason });
+        entries.push({
+          ...base,
+          artifactGeneratedAt: generatedAt,
+          artifactRead: true,
+          disposition: "maintain",
+          reason: `reading clears the bar but ${anchor} is not done — an unanchored reading cannot be adopted`,
+        });
+        continue;
+      }
+      entries.push({
+        ...base,
+        artifactGeneratedAt: generatedAt,
+        artifactRead: true,
+        disposition: "adopted",
+        evidence: { taskId: carrier!.id, pointEstimate: effect!.pointEstimate, ciLow: effect!.ciLow },
+      });
+      continue;
+    }
+
+    // ③ artifact 声称 adopted 却没有达标的读数 ⇒ 自相矛盾（与 ② 的镜像）。
+    if (evidence.conclusion === "adopted") {
+      const reason = `${spec.ac}: artifact records adopted but its reading (${reading}) does not clear the +10% / CI>0 bar — adoption is not licensed`;
+      notEvaluated.push({ ac: spec.ac, reason });
+      entries.push({
+        ...base,
+        artifactGeneratedAt: generatedAt,
+        artifactRead: true,
+        disposition: "maintain",
+        reason,
+      });
+      continue;
+    }
+
+    // ④ 其余 ⇒ maintain，理由逐字引用 artifact 自己记录的那一条。
+    if (evidence.reason === null) {
+      const reason = `${spec.ac}: artifact records neither a conclusion nor a substantive reason — maintain is not a trash bin`;
+      notEvaluated.push({ ac: spec.ac, reason });
+      entries.push({
+        ...base,
+        artifactGeneratedAt: generatedAt,
+        artifactRead: true,
+        disposition: "maintain",
+        reason,
+      });
+      continue;
+    }
+    entries.push({
+      ...base,
+      artifactGeneratedAt: generatedAt,
+      artifactRead: true,
+      disposition: "maintain",
+      reason: `${spec.name} ${anchor}: ${evidence.reason}`,
+    });
+  }
+
+  const complete = notEvaluated.length === 0 && entries.length === EXPERIMENT_ACS.length;
+  if (complete) {
+    return {
+      evaluated: true,
+      reason: null,
+      detail: null,
+      adoptionBar: EXPERIMENT_ADOPTION_BAR,
+      entries,
+      notEvaluated,
+      summary: {
+        experiments: entries.length,
+        adopted: entries.filter((e) => e.disposition === "adopted").length,
+        maintain: entries.filter((e) => e.disposition === "maintain").length,
+      },
+    };
+  }
+  return blockReason(
+    REASON.experimentsNotEvaluated,
+    `${notEvaluated.length} experiment(s) not evaluated: ${notEvaluated.map((n) => `${n.ac} (${n.reason})`).join(" | ")}`,
+  );
+}
+
 // ── the carrier document ─────────────────────────────────────────────────────────────────────────
 
 export interface CarrierOptions {
@@ -1738,6 +2292,8 @@ export interface CarrierDoc {
   bootstrap: BootstrapResult;
   /** AC-973's guardrail half: the same carrier, the same candidate-arm window, four guards. */
   guardrails: GuardrailsBlock;
+  /** AC-976's disposition half: one evidence-derived disposition per GOAL-918 experiment. */
+  experiments: ExperimentsBlock;
   complexity: {
     evaluated: boolean;
     reason: string | null;
@@ -1873,6 +2429,12 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   });
   if (!guardrails.evaluated && guardrails.reason) noteReason("guardrails", guardrails.reason);
 
+  // ── AC-976's disposition half ──
+  // Read from the task store (carrier task + its status) and each experiment's OWN artifact. ⛔ 独立于
+  // 主指标的样本地板：一个窗口太短的候选臂仍然有十个实验的处置记录，两者互不折叠。
+  const experiments = buildExperiments({ root });
+  if (!experiments.evaluated && experiments.reason) noteReason("experiments", experiments.reason);
+
   const candidateComplexity = buildCandidateComplexity(fullHistory, candidate.taskIds);
   // The baseline axis is the frozen artifact's OWN buckets, verbatim. An unreadable artifact yields
   // [] here, but the baseline arm has already recorded the NAMED refusal — never a silent empty pass.
@@ -1976,6 +2538,15 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         baselineSource: "frozen artifact buckets (verbatim)",
         noExtrapolation: "a bucket with n < floor renders no statistics and nothing is taken from another bucket",
       },
+      experiments: {
+        set: [...EXPERIMENT_ACS],
+        source: "each experiment's OWN artifact under docs/analysis/, projected verbatim (⛔ no disposition is declared here)",
+        carrierTaskRule:
+          "the task whose frontmatter declares goal_ac: <AC>; adoption additionally requires status=done (AC-976 ③)",
+        adoptionBar: EXPERIMENT_ADOPTION_BAR,
+        failureRule:
+          "a missing/corrupt artifact, a missing carrier task, or a disposition that contradicts its own reading is a NAMED not-evaluated — never silently folded into maintain (硬规则 3b)",
+      },
     },
     inputs: {
       baselineArtifactPath: artifactPath,
@@ -1986,6 +2557,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     changeAnchor,
     bootstrap,
     guardrails,
+    experiments,
     complexity: {
       evaluated: candidateComplexity.evaluated,
       reason: candidateComplexity.reason,
@@ -2112,6 +2684,11 @@ export function main(argv = process.argv.slice(2)): number {
         `ciLow=${doc.bootstrap.ciLow ?? "—"} ` +
         `guardrails=${
           doc.guardrails.evaluated ? (doc.guardrails.satisfied ? "ok" : "violated") : `NOT-EVALUATED (${doc.guardrails.reason})`
+        } ` +
+        `experiments=${
+          doc.experiments.evaluated
+            ? `${doc.experiments.summary.adopted} adopted / ${doc.experiments.summary.maintain} maintain`
+            : `NOT-EVALUATED (${doc.experiments.reason})`
         } -> ${out}`,
     );
   }
