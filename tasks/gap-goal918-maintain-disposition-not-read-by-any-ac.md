@@ -175,3 +175,13 @@ GOAL-918 AC-change proposals in flight: gap-goal918-complexity-matched-main-metr
 - 生产载体首次实跑（本会话干跑，逐字）：`exit 1` — `experiment dispositions not established: carrier has no experiments block, so an experiment that produced no supporting evidence has no recorded maintain outcome, while GOAL-918 requires it to end as maintain`。这是提案 DoD 允许的初始态（尚未实现，而非判据写错）；补 `experiments` 块是批准之后另一条执行任务。
 - **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-976`；执行者复核 AC1–AC5 并翻 done 后即满足 AC-967 的「至少一条声明 goal_ac 的任务 done」。producer 侧另由 goal-driver 机械立案（同 AC-972/973 的 `gap-meta-*` 模式）。
 - 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
+
+## Blocker
+
+**2026-12-12T12:27:39.782Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-goal918-maintain-disposition-not-read-by-any-ac -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor
+- session_id：51d219d7-7fb2-4b15-b794-007af7fe417c
