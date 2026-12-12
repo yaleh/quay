@@ -2,7 +2,7 @@
 id: gap-routine-semantic-dedup-scan-string-flag-x4
 title: "semantic-dedup-scan: Four byte-identical three-line flag narrowers over
   the same baseParseArgs output, and all four files already import that parser."
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
