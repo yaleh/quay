@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-ac-972-gitignored-quay-config-yml
 title: AC-972 的判据锚在 gitignored 的 .quay/config.yml：改锚点、由人声明例程，还是退役？
-status: needs-human
+status: done
 labels:
   - meta-human-call
   - meta-driver
