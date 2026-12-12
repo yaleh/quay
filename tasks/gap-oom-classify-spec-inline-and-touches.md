@@ -2,7 +2,7 @@
 id: gap-oom-classify-spec-inline-and-touches
 title: oom-classify.ts 的 spec 是具名变量 ⇒ family-wide adoption 闸读不出 unknown
   模式；且该闸不在承载任务的 scoped gate 里
-status: todo
+status: done
 labels:
   - gap
   - defect
@@ -68,8 +68,6 @@ worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touche
 ## ADR-007 dark axis
 
 该轴仍暗,理由:本次只把既有 spec 对象字面量内联进 baseParseArgs 调用（并带入该 leaf 脚本的单测与 catalog 声明），未新增或删除任何模块之间的依赖边，L_D/L_G 结构对本次改动无信息量。
-
-## Parked
 
 ## Unpark
 

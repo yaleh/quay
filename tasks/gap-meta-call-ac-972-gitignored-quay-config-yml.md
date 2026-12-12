@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-ac-972-gitignored-quay-config-yml
 title: AC-972 的判据锚在 gitignored 的 .quay/config.yml：改锚点、由人声明例程，还是退役？
-status: needs-human
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -9,8 +9,6 @@ parent: null
 children: []
 extra: {}
 ---
-**PARKED**（2026-12-12，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
-
 ## Unpark
 - **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
 
@@ -29,12 +27,12 @@ AC-972（GOAL-918，active）要求 `.quay/config.yml` 的 `loop.routines` 出�
 - `tasks/gap-goal918-throughput-ab-carrier-freshness-refresh.md`：「它是 gitignored 的工作区文件，改它进不了任何分支」
 
 ## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+- [x] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
 
 ## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
 
 ## Touches
 - `plugin/probes/throughput-ab.md`
@@ -50,3 +48,12 @@ AC-972（GOAL-918，active）要求 `.quay/config.yml` 的 `loop.routines` 出�
 - 不选 ②：再往 gitignored 配置加声明会与已在跑的代码例程形成第二个周期 spawn 路径（违反 witness task 红线 4：同一生产者只许一条周期路径）。
 - 不选 ③：机制确实在跑，退役只丢 goal 级归因；检测仍由 AC-971 承担（今天 exit 0）。
 - 后续工作已立案并解停：`gap-ac972-throughput-routine-witness-anchor`（`goal_ac: AC-972`）将落 probe spec + 单测；落成后 AC-972 的 criterion 才可执行（今天 capability 检查为 `not-evaluated`，因为测试文件尚不存在——这是诚实的未评估，不是通过）。
+
+## 关闭复核（2026-12-12）
+
+- 裁定 ① 的落地半已完成：`gap-ac972-throughput-routine-witness-anchor` status=done；`plugin/probes/throughput-ab.md` 与 `plugin/test/throughput-ab-probe-routine.test.mjs` 已在 develop；`node packages/quay/bin/quay.js goal gate AC-972` = **pass (exit 0)**；`node --test plugin/test/throughput-ab-probe-routine.test.mjs` = 4/4 绿。
+- AC1/AC2、DoD1/DoD2 均已满足：裁定在 `## 人的裁定`（`## 人的裁定` 标题处）；后续工作已落地；落败立场（判据锚在 gitignored `.quay/config.yml`）已由 AC-972 的 title/criterion 重锚就地更正。
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并把既有落地任务收口，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。

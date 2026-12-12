@@ -2,7 +2,7 @@
 id: gap-meta-call-sync-promotion-c-quote-doc-develop-todo
 title: sync/promotion 互锁已无机器出路：C-quote 假阳性冻结 doc→develop，而每个修复任务又因同一冻结停在
   todo——由人选定破环路径
-status: todo
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -10,8 +10,6 @@ parent: null
 children: []
 extra: {}
 ---
-**PARKED**（2026-12-07，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
-
 ## Unpark
 - **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-sync-promotion-c-quote-doc-develop-todo.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
 
@@ -44,14 +42,28 @@ doc→develop 从 2026-12-06T22:48Z 起被 `discardedTouchedPaths` 的 git C-quo
 6. 后续工作：C-quote 修复**不另立新任务**——已作为 `gap-meta-discardedtouchedpaths`（done）存在且判据在当前树上实跑为绿，重复立案违反去重纪律。
 
 ## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+- [x] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
 
 ## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
 
 ## Touches
 - `plugin/scripts/driver-filters.ts`
 - `plugin/scripts/ready-pool-check.ts`
 - `tasks/gap-meta-call-sync-promotion-c-quote-doc-develop-todo.md`
+
+## 人的裁定
+
+**2026-12-12 — 人（本会话）裁定：条件已消失，按「已完成/不需要」关闭。**
+
+- 该任务自身的 `## 人的裁定`（2026-12-07）已执行并回填：`docToDevelop:true`、`develop..author = author..develop = 0`、选项 C 的丢弃未发生；C-quote 修复由 `gap-meta-discardedtouchedpaths`（done）落地。
+- 今天复核：`git rev-list --count develop..author` = 0，`author..develop` = 0 ⇒ 冻结不再存在。
+- 落败立场（DoD 2）：「sync/promotion 互锁仍无机器出路」已被 12-07 的执行读数推翻。
+
+（本段取代 2026-12-07 的 `## 人的裁定` 作为终态处置。）
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并勾选既有判据，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。

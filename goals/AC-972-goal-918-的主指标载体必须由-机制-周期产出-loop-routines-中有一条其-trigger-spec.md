@@ -2,7 +2,7 @@
 id: AC-972
 title: GOAL-918 的主指标载体必须由【机制】周期产出：tracked 的 throughput-ab 探针规格与 quality driver
   的例程表真正指向 plugin/scripts/throughput-ab.ts，而不是靠人手动跑「按需」脚本
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node --experimental-strip-types --input-type=module -e \"import fs
@@ -47,6 +47,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-12T12:34:00.608Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

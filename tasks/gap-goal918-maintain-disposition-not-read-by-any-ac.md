@@ -2,7 +2,7 @@
 id: gap-goal918-maintain-disposition-not-read-by-any-ac
 title: GOAL-918 退出条件的「没有证据支持的实验以 maintain 结束」没有任何判据读：提案（选项 a）新增一条 AC，让生产载体为实验
   AC-957..AC-966 逐个记录一个证据派生的 adopted/maintain 处置
-status: ready
+status: done
 labels:
   - gap
   - goal-sufficiency
@@ -116,11 +116,11 @@ node -e "const fs=require('fs'); const p='.quay/throughput-ab.json'; let d; try{
 
 ## AC
 
-- [ ] AC1 逐字子句在 goal 正文与本任务里都能机械命中：`grep -qF '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' goals/GOAL-918-*.md && grep -qF '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md` 退出 0。
-- [ ] AC2 复跑第二节第 1 条的逐条解析并贴出原始读数：16 条在域 AC 的 `titleHits` / `critHits` / `expHits` 对 `maintain|disposition|adopted|处置|降低验收` 全为空；若某条 title 或 criterion 开始读处置，本提案即失效，须把该读数写进 Resolution。
-- [ ] AC3 第三节的 criterion 可执行且能取假：在生产载体**只读复制**上 exit 1 并打印 `carrier has no experiments block`；正控制（只补分担置）exit 0 并打印 `{"experiments":10,"adopted":1,"maintain":9}`；负控 ②（adopted 无证据）与负控 ④（maintain 与自身读数矛盾）各 exit 1 并打印对应理由。⛔ 不改写生产 `.quay/throughput-ab.json`（前后 sha256 相同才算过）。
-- [ ] AC4 不重复性有读数：贴出 `in-flight mentioning the maintain clause verbatim: []` 与 `in-flight proposing a disposition/experiments-block AC: []`，以及三条在飞 GOAL-918 提案任务的 id 与 status。
-- [ ] AC5 未写 goal store：`git status --porcelain goals/` 为空；本任务的落地提交只含 `tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md`。
+- [x] AC1 逐字子句在 goal 正文与本任务里都能机械命中：`grep -qF '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' goals/GOAL-918-*.md && grep -qF '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md` 退出 0。
+- [x] AC2 复跑第二节第 1 条的逐条解析并贴出原始读数：16 条在域 AC 的 `titleHits` / `critHits` / `expHits` 对 `maintain|disposition|adopted|处置|降低验收` 全为空；若某条 title 或 criterion 开始读处置，本提案即失效，须把该读数写进 Resolution。
+- [x] AC3 第三节的 criterion 可执行且能取假：在生产载体**只读复制**上 exit 1 并打印 `carrier has no experiments block`；正控制（只补分担置）exit 0 并打印 `{"experiments":10,"adopted":1,"maintain":9}`；负控 ②（adopted 无证据）与负控 ④（maintain 与自身读数矛盾）各 exit 1 并打印对应理由。⛔ 不改写生产 `.quay/throughput-ab.json`（前后 sha256 相同才算过）。
+- [x] AC4 不重复性有读数：贴出 `in-flight mentioning the maintain clause verbatim: []` 与 `in-flight proposing a disposition/experiments-block AC: []`，以及三条在飞 GOAL-918 提案任务的 id 与 status。
+- [x] AC5 未写 goal store：`git status --porcelain goals/` 为空；本任务的落地提交只含 `tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md`。
 
 ## DoD
 
@@ -175,3 +175,119 @@ GOAL-918 AC-change proposals in flight: gap-goal918-complexity-matched-main-metr
 - 生产载体首次实跑（本会话干跑，逐字）：`exit 1` — `experiment dispositions not established: carrier has no experiments block, so an experiment that produced no supporting evidence has no recorded maintain outcome, while GOAL-918 requires it to end as maintain`。这是提案 DoD 允许的初始态（尚未实现，而非判据写错）；补 `experiments` 块是批准之后另一条执行任务。
 - **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-976`；执行者复核 AC1–AC5 并翻 done 后即满足 AC-967 的「至少一条声明 goal_ac 的任务 done」。producer 侧另由 goal-driver 机械立案（同 AC-972/973 的 `gap-meta-*` 模式）。
 - 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
+
+## Verification（执行轮，2026-12-12）
+
+执行者按 Resolution 复核 AC1–AC5，逐条复跑并贴原始读数。⛔ 未改 `goals/`（AC5 仍然有效）。
+
+### AC1 — 逐字子句在 goal 正文与本任务里都能机械命中
+
+```
+$ grep -qF '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' goals/GOAL-918-*.md   # exit 0
+$ grep -qF '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md   # exit 0
+$ grep -c '没有证据支持的实验以 maintain 结束，不通过降低验收换绿。' goals/GOAL-918-*.md
+1
+```
+
+### AC2 — 逐条解析在域 AC 的处置关键词（title / criterion / expect 分开计）
+
+立案轮的 16 条读数**逐字复现**（AC-957..AC-973 去掉 AC-969）：
+
+```
+{"acsScanned":16,"statuses":{"achieved":14,"active":2},"titleHits":[],"critHits":[],"expHits":[]}
+```
+
+今日全量（19 条；AC-974/975/976 为立案后新增）——**唯一命中者是本提案自己的 AC-976**：
+
+```
+ALL  : {"acsScanned":19,"statuses":{"achieved":14,"active":4,"draft":1},"titleHits":[{"id":"AC-976","field":"title","hits":["maintain","adopted","处置"]}],"critHits":[{"id":"AC-976","field":"criterion","hits":["maintain","disposition","adopted"]}],"expHits":[{"id":"AC-976","field":"expect","hits":["maintain","adopted","处置"]}]}
+EXCL.: {"acsScanned":18,"statuses":{"achieved":14,"active":4},"titleHits":[],"critHits":[],"expHits":[]}
+```
+
+⇒ 除 AC-976 本身外，**18 条在域 AC 三处全为空**；提案识别的缺口未被任何其它 AC 覆盖（AC-976 正是本提案落进 goal store 的那条）。
+
+### AC3 — 第三节 criterion 可执行且能取假
+
+判据从 goal store 的 `goals/AC-976-*.md` 的 YAML `criterion` 字段**原样提取**（`node /tmp/g918/extract-criterion.mjs`，3609 bytes）后逐臂执行；生产载体只被**只读复制**到 `/tmp/g918/arms/production/`，全程未被改写。
+
+```
+=== production : exit=1
+experiment dispositions not established: carrier has no experiments block, so an experiment that produced no supporting evidence has no recorded maintain outcome, while GOAL-918 requires it to end as maintain
+
+=== positive : exit=0
+{"experiments":10,"adopted":1,"maintain":9}
+
+=== neg1-missing : exit=1
+experiment dispositions not satisfied: no disposition recorded for experiment AC-963 (a missing experiment must not be silently absorbed into maintain)
+
+=== neg2-adopted-no-evidence : exit=1
+experiment dispositions not satisfied: AC-960: adopted with no evidence (evidence is what licenses adoption; without it the experiment must end as maintain)
+
+=== neg3-below-threshold : exit=1
+experiment dispositions not satisfied: AC-960: adopted but evidence.pointEstimate=0.06 is not a numeric >= +10%
+
+=== neg4-maintain-contradicts : exit=1
+experiment dispositions not satisfied: AC-957: maintain contradicts its own evidence (pointEstimate=0.5 >= 0.10 and ciLow=0.1 > 0): record it as adopted or correct the evidence
+
+=== neg5-not-evaluated : exit=1
+experiment dispositions not satisfied: experiments.evaluated=false (a not-evaluated disposition block must not read as a pass)
+
+=== neg6-task-not-done : exit=1
+experiment dispositions not satisfied: AC-960: evidence.taskId=gap-goal918-point-estimate-threshold-not-read-by-any-ac is at status "ready", not done
+
+=== neg7-duplicate : exit=1
+experiment dispositions not satisfied: duplicate disposition entry for AC-957
+
+=== neg8-bad-disposition : exit=1
+experiment dispositions not satisfied: AC-958: disposition="kept" (must be adopted or maintain)
+```
+
+生产载体未被改写（前后 sha256 **与 mtime 逐字相同**）：
+
+```
+before: a5e4538e335f57625b4bcbe1bccbd7d03b20fe4a6ef7bf4008cefe6e897385dd  2026-12-12 17:48:10.957357828 +0800
+after:  a5e4538e335f57625b4bcbe1bccbd7d03b20fe4a6ef7bf4008cefe6e897385dd  2026-12-12 17:48:10.957357828 +0800
+```
+
+⇒ 谓词可执行、能取假（8 个互相可区分的失败原因），且有让它 exit 0 的合规形态。
+
+### AC4 — 不重复性读数
+
+```
+in-flight total (excluding this proposal): 12
+in-flight mentioning the maintain clause verbatim (excluding self): []
+in-flight proposing a disposition/experiments-block AC (raw regex, excluding self): ["gap-meta-call-lift-or-explicitly-park-the-20h-delibera:todo","gap-routine-semantic-dedup-scan-release-branch-prefix:needs-human"]
+```
+
+两条 raw 命中经逐条核对**均为误报**：前者的命中是路径 `experiments/quay-perpetual-stream/scripts/...`（不是 `experiments` 块），后者是一个与本主题无关的 `## Disposition` 小节。⇒ 实质重复数 **0**。
+
+三条 GOAL-918 提案任务的当前 id 与 status（立案时三条都是 needs-human；其中两条其后获批准并落地为 AC-974 / AC-975）：
+
+```
+gap-goal918-complexity-matched-main-metric -> status=done goal_ac=AC-975
+gap-goal918-point-estimate-threshold-not-read-by-any-ac -> status=done goal_ac=AC-974
+gap-meta-call-ac-972-gitignored-quay-config-yml -> status=needs-human goal_ac=null
+```
+
+### AC5 — 未写 goal store
+
+```
+$ git status --porcelain goals/
+（空）
+```
+
+本任务的落地提交只含 `tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md`。
+
+### ADR-007 暗轴
+
+`dark-axis-record-check.ts` 判定 `state=DISCLAIMED`（line 122，退出 0）——沿用任务体内既有的「该轴仍暗，理由：…」声明，本执行轮不改变其成立性。
+
+## Blocker
+
+**2026-12-12T12:27:39.782Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-goal918-maintain-disposition-not-read-by-any-ac.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-goal918-maintain-disposition-not-read-by-any-ac -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor
+- session_id：51d219d7-7fb2-4b15-b794-007af7fe417c

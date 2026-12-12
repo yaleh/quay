@@ -2,7 +2,7 @@
 id: AC-976
 title: GOAL-918 的每个实验必须带一个证据派生的处置：没有 A/B 证据支持的实验以 maintain 结束，adopted 必须指向满足
   +10% / CI 下界 >0 的读数与一条真实 done 的任务
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'); const
@@ -74,4 +74,15 @@ origin: "用户 2026-12-12 在本会话批准提案（父任务
   experiments 块；criterion 首次实跑 exit 1，逐字 'experiment dispositions not
   established: carrier has no experiments block, ...'（2026-12-12T12:1xZ）。本
   criterion 只判处置记录，不回滚任何代码。"
+activatedAt: 2026-12-12T12:27:35.316Z
+statusLog:
+  - at: 2026-12-12T12:27:35.316Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-12T12:27:35.315Z
 ---
