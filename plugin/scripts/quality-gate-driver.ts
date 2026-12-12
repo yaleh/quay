@@ -37,7 +37,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site. The `yaml`
+// import moved with it: this file no longer parses YAML itself.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 // 唯一一份 JSONL append 实现（semantic-dedup-scan finding `history-append-byte-identical`：本文件的
 // `appendArchCycleHistory` 与 design-evolution-readings.ts 的 `appendHistoryRecord` 除载体常量外逐字节
@@ -1678,28 +1681,10 @@ export function parseArchitectureReviewSection(raw: unknown): { config: Architec
 }
 
 /** 读 `.quay/config.yml` `loop.architecture_review:`（同族读法：无 config 文件 / 无 `loop:` / 无段
- *  ⇒ `present:false`；YAML 或段写坏 ⇒ `error` 置位，fail-closed）。 */
+ *  ⇒ `present:false`；YAML 或段写坏 ⇒ `error` 置位，fail-closed）。信封本体在
+ *  `loop-section-config.ts` 一处（semantic-dedup-scan finding `discovery-config-reader-template`）。 */
 export function readArchitectureReviewConfig(workspaceRoot: string): ArchitectureReviewConfigRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return { present: false, config: null, error: null };
-  }
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch (e) {
-    return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === null || loop === undefined) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).architecture_review;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseArchitectureReviewSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "architecture_review", parseArchitectureReviewSection);
 }
 
 /** 门态（三态枚举，⛔ 不是布尔——硬规则 3：「读不懂」与「读到了 enabled:false」必须不同形）。
@@ -1800,26 +1785,7 @@ export function parseArchCoverageSection(raw: unknown): { config: ArchCoverageCo
 /** 读 `.quay/config.yml` `loop.arch_coverage_report:`（同族读法：无 config / 无 `loop:` / 无段
  *  ⇒ `present:false`；YAML 或段写坏 ⇒ `error` 置位，fail-closed）。 */
 export function readArchCoverageConfig(workspaceRoot: string): ArchCoverageConfigRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return { present: false, config: null, error: null };
-  }
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch (e) {
-    return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === null || loop === undefined) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).arch_coverage_report;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseArchCoverageSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "arch_coverage_report", parseArchCoverageSection);
 }
 
 /** The arch-coverage-round Fact value — the reading the routine contributes to `quality-round.jsonl`.
@@ -2035,26 +2001,7 @@ export function parseArchCycleSection(raw: unknown): { config: ArchCycleConfig |
 /** 读 `.quay/config.yml` `loop.arch_cycle_report:`（同族读法：无 config / 无 `loop:` / 无段 ⇒
  *  `present:false`；YAML 或段写坏 ⇒ `error` 置位，fail-closed）。 */
 export function readArchCycleConfig(workspaceRoot: string): ArchCycleConfigRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return { present: false, config: null, error: null };
-  }
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch (e) {
-    return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === null || loop === undefined) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).arch_cycle_report;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseArchCycleSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "arch_cycle_report", parseArchCycleSection);
 }
 
 /** One carrier line: the reading itself (per-scope cycle members) plus its evaluated state.
@@ -2725,26 +2672,7 @@ export function parseAdrEnforcementSection(raw: unknown): { config: AdrEnforceme
 /** Read `.quay/config.yml` `loop.adr_enforcement_report:`. Absent (incl. no config / no `loop:`)
  *  is NOT an error here — unlike the sibling routines it means "default cadence", see the header. */
 export function readAdrEnforcementConfig(workspaceRoot: string): AdrEnforcementConfigRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return { present: false, config: null, error: null };
-  }
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch (e) {
-    return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === null || loop === undefined) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).adr_enforcement_report;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseAdrEnforcementSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "adr_enforcement_report", parseAdrEnforcementSection);
 }
 
 /** One ADR's gate execution, as it is recorded in the round Fact (the GateEvent itself is the
@@ -3240,26 +3168,7 @@ export function parseInstrumentDecaySection(raw: unknown): { config: InstrumentD
 /** 读 `.quay/config.yml` `loop.instrument_decay:`（同族读法：无 config / 无 `loop:` / 无段 ⇒
  *  `present:false`；YAML 或段写坏 ⇒ `error` 置位，fail-closed）。 */
 export function readInstrumentDecayConfig(workspaceRoot: string): InstrumentDecayConfigRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return { present: false, config: null, error: null };
-  }
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch (e) {
-    return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === null || loop === undefined) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).instrument_decay;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseInstrumentDecaySection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "instrument_decay", parseInstrumentDecaySection);
 }
 
 /** 一个（载体，形态）的立案结局。`already-filed` 的证据来自**上一轮的 Fact**（下面是 readPrior…）——

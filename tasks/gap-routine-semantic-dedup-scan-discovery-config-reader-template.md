@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-discovery-config-reader-template
 title: "semantic-dedup-scan: the three readers are one 1154-char template
   differing only in the loop key and parse callee, and each of the three
   routines carries about six more near-identi"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -69,19 +69,20 @@ extract
 
 ## 黑暗轴（ADR-007）
 - L_D identity-replication-check: judgmentRewrites=1 byteIdenticalPairs=0 pathConstants=0
-- L_D envelope-copies: before=12 files after=1 file
+- L_D envelope-copies: before=14 files after=1 file
 - L_G 该轴仍暗,理由:archguard 索引未在本 worktree 建立（改动只新增 plugin/scripts 同目录 import，不新增跨包边）
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `discovery-config-reader-template`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1793943196283`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
-- [ ] AC3（5b 扩展，2026-12-12 重发）：develop 上 2026-12-10 新增的 `plugin/scripts/host-readiness-probe.ts` 携带同一 `'loop:' must be a mapping` 信封 ⇒ 它必须改为委派 `loop-section-config.ts`，且位置判据的期望文件集合包含它（多一份拷贝仍会红）。贴出全族信封计数：修复前 develop 实测 **9 个文件 / 13 处**；修复后应为 **1 个文件**（`loop-section-config.ts`）＋已登记的抛错变体。
+- [x] AC3（5b 扩展，2026-12-12 重发）：develop 上 2026-12-10 新增的 `plugin/scripts/host-readiness-probe.ts` 携带同一 `'loop:' must be a mapping` 信封 ⇒ 它必须改为委派 `loop-section-config.ts`，且位置判据的期望文件集合包含它（多一份拷贝仍会红）。贴出全族信封计数：修复前 develop 实测 **9 个文件 / 13 处**；修复后应为 **1 个文件**（`loop-section-config.ts`）＋已登记的抛错变体。
 
 ## DoD
 - [x] 上面的判据实跑通过
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
+- `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/scripts/arch-discovery-routine.ts`
 - `plugin/scripts/discovery-method-routine.ts`
 - `plugin/scripts/open-semantic-discovery-routine.ts`
@@ -91,16 +92,58 @@ extract
 - `plugin/scripts/cross-project-dogfood-routine.ts`
 - `plugin/scripts/quality-gate-driver.ts`
 - `plugin/scripts/host-readiness-probe.ts`
+- `plugin/scripts/throughput-ab-refresh-routine.ts`
 - `plugin/scripts/loop-section-config.ts`
 - `plugin/test/loop-section-config.test.mjs`
 - `packages/quay/src/init/provider-maintenance.ts`
 - `tasks/gap-routine-semantic-dedup-scan-discovery-config-reader-template.md`
+
+## Evidence
+
+**2026-11-06（worker 续做轮）—— suite 红 plugin/test/archive-exclusion-wiring.test.mjs 的真因与修复**
+
+- 红的那一条：`capability-catalog excludes archive/** (negative control)` 在「catalog 在 fixture 里仍须绿」这一步退出 1。
+  原因不是 archive 排除失效，而是本任务新增的 `plugin/scripts/loop-section-config.ts` **没有在 capability catalog 的数据文件里申报** ——
+  catalog 的检查集由 `plugin/scripts/*.{sh,ts,mjs}` 派生，未申报的新脚本即 `unclassified` ⇒ 目录退出非零；该 fixture 把 `plugin/scripts` 整个复制过去，于是把这份未申报也复制了进去。
+- 修复：在 `plugin/scripts/capability-catalog-declarations.json` 为 `loop-section-config.ts` 补 QUESTION / CADENCE / INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER 六项
+  （这正是 `select-static-checks-for-touches.ts` 的 `NEW_SCRIPT_REGISTRATION_REQUIRED` 要求、也是 `## Touches` 必须申报该文件的原因）。
+- 读数（本 worktree 实跑）：
+  - `bash plugin/scripts/capability-catalog.sh --summary` ⇒ `capability-catalog: 414 scripts | 414 declared | 0 unclassified | 407 ship`，exit 0（修前：413 declared / 1 unclassified，exit 1，unclassified 的正是 `loop-section-config.ts`）。
+  - `node --test plugin/test/archive-exclusion-wiring.test.mjs plugin/test/loop-section-config.test.mjs` ⇒ `tests 15 | pass 15 | fail 0`。
+
+**2026-12-12（重发轮，AC3 / 硬规则 5b 扩展）—— develop 侧两份新拷贝收编，位置判据期望集合随之更新**
+
+- merge develop：`git merge --no-edit develop`（本分支落后 develop **3518** 提交）⇒ 3 处冲突，机械消解器先跑（`conflict-resolution-rules.ts --resolve-all` ⇒ 0 machine-decided / 3 MANUAL），随后语义并集收尾：
+  `capability-catalog-declarations.json`（六张表各取 develop 新增项 + 本任务的 `loop-section-config.ts` 项）、`design-evolution-readings.ts`（import 取并集：`readLoopSectionConfig` + develop 新增的 `compileGlobPattern`/`GLOB_DIALECTS`）、本任务体（per-hunk 并集：保留 develop 的 Re-dispatch 段与旧的 blocker 记录）。合并提交 `8b51ca479`。
+- 修复前全族信封计数（**EXACT 指纹** `'loop:' must be a mapping`，合并后 worktree 实跑 `grep -rl` + `grep -rc`）：
+  **10 个文件 / 14 处** —— `arch-discovery-routine.ts`(1) · `design-evolution-readings.ts`(1) · `discovery-method-routine.ts`(1) · `host-readiness-probe.ts`(1) · `open-semantic-discovery-routine.ts`(1) · `probe-routine.ts`(1，抛错变体) · `quality-gate-driver.ts`(5) · `resource-anomaly-detector.ts`(1) · `throughput-ab-refresh-routine.ts`(1) · `touches-relax-config.ts`(1)。
+  ⚠️ 与 AC3 落笔时的「9 个文件 / 13 处」差 1 文件 / 1 处：`throughput-ab-refresh-routine.ts` 于 **2026-12-12 17:30**（`732691ae3`）才落 develop，晚于 AC3 落笔 ⇒ 按硬规则 5b 一并收编，而不是把它留作第二份残留。
+- 本轮新收编的两个委派点（`grep -rn 'readLoopSectionConfig\|readLoopSectionRaw' plugin/scripts/*.ts`）：
+  `host-readiness-probe.ts:379` ⇒ `readLoopSectionConfig(workspaceRoot, "host_readiness", parseHostReadinessSection)`；
+  `throughput-ab-refresh-routine.ts:219` ⇒ `readLoopSectionConfig(workspaceRoot, "throughput_ab_refresh", parseThroughputAbRefreshSection)`。
+  全族现为 **14 个读取点 / 10 个文件**；`loop-section-config.ts` 头注释、catalog 的 QUESTION 与 CONSUMER 两处计数同步改为 14 / 10。
+- 修复后全族信封计数：**1 个文件**（`plugin/scripts/loop-section-config.ts` 本身）＋**已登记的抛错变体** `probe-routine.ts`（`loop.routines`，fail-closed `throw`，契约不同故不迁，仍留在位置判据的期望集合里）。`grep -rl "'loop:' must be a mapping" plugin/scripts/` ⇒ 恰为这两个文件。
+- 位置判据期望集合：`EXPECTED_LOOP_MAPPING_FILES = ["loop-section-config.ts", "probe-routine.ts"]`（值未变，仍能取假）；**`host-readiness-probe.ts` 与 `throughput-ab-refresh-routine.ts` 已加入复发守卫的 FAMILY 枚举**（位置判据同一测试同时断言「import 共享模块」与「不再持有信封」）⇒ 「多一份拷贝仍会红」对这两个新成员成立。
+- 读数（本 worktree 实跑）：
+  - `node --test plugin/test/loop-section-config.test.mjs` ⇒ `tests 9 | pass 9 | fail 0`（family 断言覆盖 14 个读取点）。
+  - `node --test plugin/test/host-readiness-probe.test.mjs plugin/test/throughput-ab-refresh-routine.test.mjs` ⇒ `tests 39 | pass 39 | fail 0`（两个新委派点的行为未变）。
+  - negative control：把指纹作为一行复制回 `host-readiness-probe.ts` ⇒ `tests 9 | fail 2`，分别是
+    `a NEW copy of the loop-section envelope appeared ... host-readiness-probe.ts, loop-section-config.ts, probe-routine.ts` 与
+    `host-readiness-probe.ts still carries a copy of the envelope's \`loop:\` walk`；revert 后重回 `9/9 pass`。
 
 ## Blocker
 
 **2026-11-06T09:28:50.802Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=suite: incomplete suite (897/994 files) oomKill=1 — recovery baseline-equivalence not evaluable at concurrency 16 — needs a code fix
+- run_id：wk-prod-anchor
+- session_id：773208ce-65bb-4efb-83c0-f407058089c0
+
+**2026-11-06T06:40:16.854Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
+  goals/AC-934-立案生命周期-spawn-filed-not-filed-的可核实终态.md goals/AC-935-下一步投影-每个-active-goal-一行-owner-action-并有-goal-next-读面.md goals/AC-936-goal-request-队列-提交-消费-幂等.md goals/AC-937-端到端-driver-自己立案的任务落地并使本-ac-机械翻-achieved.md goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md packages/quay/src/cli/help.ts packages/quay/src/core/goal-store-checks.ts packages/quay/src/core/goal-store.ts packages/quay/test/goal-criterion-timeout-resolution.test.mjs packages/quay/test/goal-store.test.mjs plugin/scripts/goal-driver.ts plugin/test/goal-driver-s03.test.mjs tasks/gap-goal-achieved-failing-folds-not-evaluated-into-red.md tasks/gap-goal-driver-blocked-taxonomy.md tasks/gap-goal-driver-filing-ledger.md tasks/gap-goal-driver-filing-throttle.md tasks/gap-goal-next-projection.md tasks/gap-goal-request-queue.md tasks/gap-primitives-decouple-from-quay-fleet.md
+Merge with strategy ort failed.
 - run_id：wk-prod-anchor
 - session_id：5b584620-f65e-41c0-b911-2ff71782169a
 

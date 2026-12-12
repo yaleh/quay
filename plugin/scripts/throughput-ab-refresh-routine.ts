@@ -79,10 +79,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
 import { kernelSiblingArgv, runAsync, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "throughput-ab-refresh";
@@ -214,23 +216,7 @@ export function parseThroughputAbRefreshSection(raw: unknown): { config: Through
  *  `present:false` (the routine is still assembled when the carrier exists — see the header).
  *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE). */
 export function readThroughputAbRefreshConfig(workspaceRoot: string): ThroughputAbRefreshConfigRead {
-  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (!fs.existsSync(configPath)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(fs.readFileSync(configPath, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) {
-    return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  }
-  const raw = (loop as Record<string, unknown>).throughput_ab_refresh;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseThroughputAbRefreshSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "throughput_ab_refresh", parseThroughputAbRefreshSection);
 }
 
 // ── the carrier read (five-valued: ok / missing / unreadable / foreign-schema) ───────────────────
