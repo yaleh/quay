@@ -1142,14 +1142,41 @@ export function goalRingValue(round: Record<string, unknown>): Record<string, un
  *      goal-ring 自己可能已经跑完（quality-gate-driver 是**按例程**置这个旗标的）。
  *   ③ 反过来，`value` 带着 `criteria` 读数 ⇒ **算观测到了**（数据优先于旗标）：
  *      真读到读数的一轮不该因为一个旗标被丢掉。
+ *   ③b **判据阶段被停机推迟的一轮不是「观测到了」**（gap-meta-goalringroundaborted-2）：
+ *      这种轮把 `criteria` 写成**空数组**、把没跑的阶段记进 `value.stop`，所以上面 ③ 的
+ *      `Array.isArray` 会在空数组上放行，让派生层对每个 AC 记 `null` ⇒ 整份 timeSeries 变暗
+ *      （生产 2026-12-12T14:01:54Z：`criteria: []` + `stop.criteriaDeferred: 20`，
+ *      21 个 AC × 2 类的 `evaluated` 全 false，且 `skippedAbortedRounds` 只认了 4 轮）。
+ *      ⇒ **只有非空 `criteria` 才算读数**；空数组 + 结构化推迟声明 ⇒ 按「没读到」跳过。
  *   ④ `state:"failed"`（store 读失败，`value` 只有 `{phase:"list"}`）**不是**被打断：
  *      那一轮**跑完了**、只是没读到 ⇒ 仍记 `null`。两者不同形（硬规则 3b：
  *      「跑完了但没读到」会打断连续，「没跑完」不会）。 */
 export function goalRingRoundAborted(round: Record<string, unknown>): boolean {
   const v = goalRingValue(round);
-  if (v !== null && Array.isArray(v.criteria)) return false; // ③ 有读数 ⇒ 算观测到
+  // ③ 有读数 ⇒ 算观测到。⚠️ 只有**非空**数组才算读数：推迟轮写下的 `criteria: []`
+  //    与「读到零条」同形，它会静默地给每个 AC 记 null（见 ③b）。
+  if (v !== null && Array.isArray(v.criteria) && v.criteria.length > 0) return false;
+  // ③b 判据阶段被推迟 ⇒ 这一轮对该阶段没有读数：整轮跳过（⛔ 不记 null）。
+  if (v !== null && criteriaPhaseDeferred(v)) return true;
   if (v !== null) return v.stopped_mid_round === true;       // ①
   return round.stopped_mid_round === true;                   // ②
+}
+
+/** 该轮的 `criteria` 是否属于「判据阶段被停机推迟、根本没读」，而不是「读到零条」。
+ *  只读**结构化字段**（⛔ 不匹配 reason 文本，硬规则 2）；两个形状都认：
+ *    · `value.stop.criteriaDeferred > 0` —— 生产形状（goal-driver.ts 把推迟计数写在 `value.stop`）；
+ *    · `value.stop.phase === "criteria"` / `value.stop.deferred` 含 `"criteria"` —— 阶段名与
+ *      阶段清单是结构化枚举，不是自由文本；
+ *    · `value.criteriaDeferred > 0` —— value 级的同一读数（判据 fixture / 未来平铺形态）。
+ *  ⚠️ 只在 `criteria` 为空数组时才该问这个问题：非空数组说明真读到过读数，数据优先于旗标。 */
+function criteriaPhaseDeferred(v: Record<string, unknown>): boolean {
+  if (typeof v.criteriaDeferred === "number" && v.criteriaDeferred > 0) return true;
+  const stop = v.stop;
+  if (stop === null || typeof stop !== "object") return false;
+  const s = stop as Record<string, unknown>;
+  if (typeof s.criteriaDeferred === "number" && s.criteriaDeferred > 0) return true;
+  if (s.phase === "criteria") return true;
+  return Array.isArray(s.deferred) && (s.deferred as unknown[]).includes("criteria");
 }
 
 /** 「连续 N 轮 spawn 了但零产出」的阈值——安全网非调优值（⛔ 不是按成本/收益调出来的，硬规则 4 推论一）。
@@ -1170,7 +1197,8 @@ export const VERDICT_UNCHANGED_THRESHOLD = 8;
  *  gap-goal-gap-done-task-not-traction-respawns-every-round 已修好的实例，本函数只【读】它产出的
  *  gap_spawns/gaps 快照，做跨轮派生（DoD3）。
  *
- *  ⚠️ 被停机打断的轮（`goalRingRoundAborted`）**整轮跳过**、⛔ 不记 `null`：它们既不算「取值变了」
+ *  ⚠️ 被停机打断 / 判据阶段被推迟、因而没有 criteria 读数的轮（`goalRingRoundAborted` ③b）
+ *  也**整轮跳过**、⛔ 不记 `null`：它们既不算「取值变了」
  *  也不算「没有历史」，记 null 会让安全网在中止轮附近全失效（gap-meta-derivegoalcarriersignals，
  *  实测：最近 40 轮里 7 轮是中止轮，且最后一条就是 ⇒ 旧实现下整份 timeSeries 全是 evaluated:false）。
  *  跳过的轮数由 `skippedAbortedRounds` 独立带出（⛔ 不折叠进 count/evaluated——那会把
