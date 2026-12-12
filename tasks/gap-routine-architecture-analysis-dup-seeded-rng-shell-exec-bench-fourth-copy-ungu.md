@@ -38,12 +38,12 @@ Re-export the canonical seededRng from ./gate-script-base.ts in shell-exec-bench
 - recorded_at: 2026-12-12T06:05:51.496Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`（routine `architecture-analysis`，runId `architecture-analysis-1797055551496`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`（routine `architecture-analysis`，runId `architecture-analysis-1797055551496`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## 复核（两半各自独立复算，⛔ 不转抄 finding 的结论）
 - 命中范围：`grep -rn '0x6d2b79f5'`（大小写不敏感）收敛前 3 处 —— `gate-script-base.ts:844`（canonical）、
@@ -70,7 +70,13 @@ Re-export the canonical seededRng from ./gate-script-base.ts in shell-exec-bench
   → tests 8 / pass 8 / fail 0（含两条控制 + 正半 + 两条目录扫描 + 定义唯一性 + 身份 + 序列钉死）。
 - `plugin/test/shell-exec-bench.test.mjs` 17 / pass 17；`plugin/test/capability-catalog.test.mjs` 18 / pass 18
   —— 迁移后既有断言（含 AC5 的 seeded 抽样）仍绿，序列未变。
-- scoped gate 与 anti-drift 读数见下方「L_G」块与本轮 fan-in 记录。
+- scoped gate（与 fan-in 同一条）：`bash scripts/test.sh --for-task <本任务> --allow-thin`
+  → tests 184 / pass 184 / fail 0 / exit 0。
+- `anti-drift-touches-check.ts --merge-target develop`：`ANTI-DRIFT OK — 4 actual file(s), all within declared Touches (5 glob(s))`。
+
+## Dark axis (ADR-007)
+- L_G import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, verdict=ok
+  该测量照旧是收敛后的读数（去重只删一份私有可执行体、未新增 import 边；shell-exec-bench.ts 本来就已经 import gate-script-base）。
 
 ## Touches
 - `plugin/scripts/shell-exec-bench.ts`
