@@ -3,7 +3,7 @@ id: gap-meta-throughput-ab-refresh
 title: "throughput-ab producer write mode bypasses the refresh routine's
   promotion gate: an evaluated:false measurement can replace the production
   carrier"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
