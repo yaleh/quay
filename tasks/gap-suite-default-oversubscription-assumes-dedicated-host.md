@@ -99,7 +99,9 @@ extra:
 - AC7：`bash scripts/test.sh --for-task gap-suite-default-oversubscription-assumes-dedicated-host --allow-thin` exit 0（360 tests / 359 pass / 0 fail / 1 skip）。
 - **DoD 轮（默认配置）**：把工作树 gitignored `.quay/config.yml` 的 `suite:` 段临时移除（备份 → 运行 → 原样恢复；`QUAY_TEST_SKIP_QUAY_REFRESH=1` 挡住 refresh 还原）后跑 `bash scripts/test.sh plugin/test/full-suite-runner-phases.test.mjs` ⇒ ① spawned exec 行 `+ exec node --test --test-concurrency=15 …`（exit 0）；② `loadavg` 52.74 → 峰值 **77.83** → 33.19，宿主同轮并发 `--test-concurrency=` 进程峰值 **68**（运行前 57 个 `node --test`）；宿主项目根 `/data/home/yale/work/*/` ≥ 26 个。⇒ 默认不再是「按 nproc 开满」（同机 nproc=128），也不是手工写的小值。
 
-**ADR-007 dark-axis record**：该轴仍暗,理由:本次只新增一个叶子模块 plugin/scripts/host-share.ts 并由两个既有 hub 模块消费，没有新增/移动包边界或层内环——L_D/L_G 结构量在改动前后应逐字不变，故不产生新的可测读数；archguard MCP 的 schema 在本 worker 会话里 ToolSearch 取不到（零结果），故如实记为未评估而非「查过且合格」。
+**ADR-007 dark-axis record**
+
+该轴仍暗,理由:本次只新增一个叶子模块 plugin/scripts/host-share.ts 并由两个既有 hub 模块（runner-concurrency.ts、full-suite-runner.ts）消费，没有新增/移动包边界或层内环——L_D/L_G 结构量在改动前后应逐字不变，故不产生新的可测读数；archguard CLI 在本机 PATH 上不存在（`command -v archguard` 无输出，archguard-runner.ts 头注释亦记此），archguard MCP 的 schema 在本 worker 会话里 ToolSearch 也取不到（零结果），故如实记为未评估而非「查过且合格」。
 
 ## Landing notes
 
