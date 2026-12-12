@@ -30,3 +30,11 @@ GOAL-918 的五条 criterion（AC-968/970/973/974/975）读 .quay/throughput-ab.
 - `goals/AC-975-goal-918-的主指标必须按复杂度匹配-a-b-改进须在-changed-lines-touches-test-ti.md`
 - `plugin/test/goal918-carrier-criteria-three-state.test.mjs`
 - `tasks/gap-meta-verdictfromacceptance.md`
+
+## Blocker
+
+**2026-12-12T20:09:47.809Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/select-tests-for-touches.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：dada6355-16c0-47fc-a78e-883c9eccb5b3
