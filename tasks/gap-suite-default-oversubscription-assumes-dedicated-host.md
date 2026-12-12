@@ -56,12 +56,20 @@ extra:
 - plugin/scripts/runner-concurrency.ts
 - plugin/scripts/full-suite-runner.ts
 - plugin/scripts/quay-init.sh
+- plugin/scripts/host-share.ts (new)
+- plugin/scripts/capability-catalog-declarations.json
 - plugin/test/suite-params.test.mjs
 - plugin/test/suite-default-host-share.test.mjs (new)
+- plugin/test/fixtures/host-share-single.yml (new)
+- plugin/test/runner-concurrency.test.mjs
+- plugin/test/helpers/resource-gate-harness.mjs
+- plugin/test/resource-gate-s03.test.mjs
+- plugin/test/full-suite-runner-cgroup.test.mjs
 - tasks/gap-suite-default-oversubscription-assumes-dedicated-host.md
 
 > Touches 里 `quay-init.sh` 是 init 侧的落点；若裁定走「init 模板带 `suite:` 段」而模板实际在别处（skill 模板 / provider 维护代码），执行器按实情把真实路径补进本节并留痕。
-
+>
+> 2026-12-12 执行者留痕（按裁定候选 1 落实）：**init 侧无需改动** —— 派生不读任何 workspace 路径（既无 `--root` 也无 `.quay/config.yml`），所以 `quay init` 新 workspace 与老 workspace 自动读同一份宿主声明；`quay-init.sh` 与 `suite-params.ts` 因此保持未改（仍在 Touches 内，仅表示允许面）。新增的真实落点是 `plugin/scripts/host-share.ts` + `plugin/test/fixtures/host-share-single.yml` + `plugin/scripts/capability-catalog-declarations.json`（新脚本的 5 项 catalog 声明），以及三个 pinned-formula 测试文件：把「分享前公式形状」固定到 `sharers: 1` fixture 上。
 
 2026-11-06 人工暂停（等待人的裁定）：本任务的修复形状未定 —— 宿主级「份额」默认值 / quay init 模板里带 suite: 段 / 新增显式 test_concurrency 键，三者取舍需要人决定（本任务 AC 已带（待外部）标注）。裁定后改回 ready 即可重派。
 
@@ -73,3 +81,9 @@ extra:
 - 老 workspace 与 `quay init` 新 workspace 读同一份声明 ⇒ 同时满足 AC2/AC3/AC4。
 - 2026-11-06 立案时的急性根因（`process-budget.sh in_use` 假阴性）已由 `gap-process-budget-in-use-undercounts-real-test-load`（done）修掉；今天读数为 `{"total_budget":128,"in_use":7,"available":121,"verdict":"GO"}` 且计数恒等式自洽。本条仍要解决的是**默认语义**（空闲宿主上默认仍等于 nproc；suite 锁 per-repo、无宿主级预约）。
 - Touches 追加：宿主级声明的读取模块与其新测试的真实路径（执行者按实情补并把真实路径写进 Touches）。
+
+## Implementation（2026-12-12）
+
+- 单一正本 `plugin/scripts/host-share.ts`：封闭 schema 的宿主级声明（`sharers` + 可选 `max_test_concurrency`），解析顺序 `$QUAY_HOST_SHARE_FILE`（独占 seam）→ `/etc/quay/host-share.yml` → `$XDG_CONFIG_HOME/quay/host-share.yml` → `~/.config/quay/host-share.yml`。缺失/不可读/畸形/未知键/非法值一律**保守份额**（`declared:false` + `fallback_reason`，绝不再退回「整台宿主」），且 `source:null` 使其与「读到了声明」不同形（硬规则 3b）。
+- 两条派生同时接入：`runner-concurrency.ts`（直连路径 `defaultTestConcurrency` / `defaultPhaseConcurrencyDirect`）与 `full-suite-runner.ts`（runner 路径 `defaultLaneCount` / `defaultPhaseConcurrency`）。
+- **不双重折算**：workspace 显式声明了自己的宿主份额时（`QUAY_MAX_OVERSUBSCRIPTION` / `RESOURCE_GATE_OVERSUBSCRIPTION` 非空 —— 人 2026-11-06 的 `0.1875 = 24/128` 正是这种声明），宿主级缺省让位（`hostShareForDefault()` 返回 null），否则 24 车道会被再除一次成 2 车道。
