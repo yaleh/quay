@@ -2,7 +2,7 @@
 id: AC-975
 title: GOAL-918 的主指标必须按复杂度匹配：A/B 改进须在 changed-lines / Touches / test-tier
   的每个可评估分层内成立，两臂未分层的落地数必须显式披露
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'); const
@@ -116,4 +116,15 @@ origin: "用户 2026-12-12 在本会话批准提案（父任务
   1.297，candidate landed=51 时成立），不是判据写错。criterion 首次实跑 exit 1，逐字 'complexity
   matching not established: carrier has no complexity.matched block — ...'（提案
   DoD 允许的初始态）。"
+activatedAt: 2026-12-12T12:09:20.718Z
+statusLog:
+  - at: 2026-12-12T12:09:20.718Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-12T12:09:20.718Z
 ---
