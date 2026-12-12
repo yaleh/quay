@@ -56,11 +56,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import YAML from "yaml";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
 import { kernelSiblingArgv, runAsync, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { appendJsonlRecords, helpExit, isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "host-readiness";
@@ -374,23 +376,7 @@ export function parseHostReadinessSection(raw: unknown): { config: HostReadiness
  *  `present:false` (off by default — the driver's routine table must stay exactly what it was).
  *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE). */
 export function readHostReadinessConfig(workspaceRoot: string): HostReadinessConfigRead {
-  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (!fs.existsSync(configPath)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = YAML.parse(fs.readFileSync(configPath, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) {
-    return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  }
-  const raw = (loop as Record<string, unknown>).host_readiness;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseHostReadinessSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "host_readiness", parseHostReadinessSection);
 }
 
 // ── the routine ─────────────────────────────────────────────────────────────────────────────────────

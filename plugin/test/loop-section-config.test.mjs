@@ -13,7 +13,7 @@
 //   (d) **复发守卫**：全族读取器在「配置文件存在但读不出来」这一臂上必须给出**同一个**读数。
 //       这一臂是判别力的来源——把信封复制回调用点的读者会走它自己的 `catch { return
 //       {present:false,…} }`（或直接抛出），本文件立刻变红。⛔ 只断言「绿」的测试区分不了
-//       「共享实现」与「十二份恰好都对的拷贝」。
+//       「共享实现」与「十四份恰好都对的拷贝」。
 //   (e) 位置判据：模板指纹在 plugin/scripts 里只剩**枚举出来的**那几处；新增一份拷贝 ⇒
 //       文件集合变大 ⇒ 红（这是这条 finding 复发时的报警器）。
 
@@ -160,6 +160,9 @@ const FAMILY = [
   { file: "quality-gate-driver.ts", exportName: "readArchCycleConfig", key: "arch_cycle_report" },
   { file: "quality-gate-driver.ts", exportName: "readAdrEnforcementConfig", key: "adr_enforcement_report" },
   { file: "quality-gate-driver.ts", exportName: "readInstrumentDecayConfig", key: "instrument_decay" },
+  // 2026-12-10 之后新增、仍带手抄信封的两个读取点（硬规则 5b：同族新拷贝必须一并收编）：
+  { file: "host-readiness-probe.ts", exportName: "readHostReadinessConfig", key: "host_readiness" },
+  { file: "throughput-ab-refresh-routine.ts", exportName: "readThroughputAbRefreshConfig", key: "throughput_ab_refresh" },
 ];
 
 test("family — every loop-section reader DELEGATES: same verdict on absent / unreadable", async () => {

@@ -2,18 +2,21 @@
 //
 // WHY THIS EXISTS (task gap-routine-semantic-dedup-scan-discovery-config-reader-template, routine
 // `semantic-dedup-scan`, finding `discovery-config-reader-template`, runId
-// `semantic-dedup-scan-1793943196283`): TWELVE `read*Config(workspaceRoot)` functions across EIGHT
+// `semantic-dedup-scan-1793943196283`): FOURTEEN `read*Config(workspaceRoot)` functions across TEN
 // files carried a BYTE-IDENTICAL 1154-char envelope — open `.quay/config.yml`, parse it, walk
 // `loop:`, extract the section, hand it to a per-routine `parse*Section` — each copy differing only
-// in (a) the loop key it names and (b) the parse callee it calls. Twelve copies of a FAIL-CLOSED
-// judgement is twelve places a reader can drift into wearing the same face as "合格" (硬规则 3b),
+// in (a) the loop key it names and (b) the parse callee it calls. Fourteen copies of a FAIL-CLOSED
+// judgement is fourteen places a reader can drift into wearing the same face as "合格" (硬规则 3b),
 // so the envelope now lives here ONCE and each routine keeps only what is genuinely its own: its
 // section key and its parser.
 //
 // THE FAMILY (each call site is one line now): arch_discovery · discovery_method ·
 // open_semantic_discovery · resource_diagnostic · design_evolution_readings · touches_relax ·
 // cross_project_dogfood · architecture_review · arch_coverage_report · arch_cycle_report ·
-// adr_enforcement_report · instrument_decay.
+// adr_enforcement_report · instrument_decay · host_readiness · throughput_ab_refresh.
+// (The last two landed AFTER this module did — host_readiness 2026-12-10, throughput_ab_refresh
+// 2026-12-12 — carrying fresh hand copies; 硬规则 5b: a same-family new copy is absorbed here, and
+// the position test's file enumeration is what makes the next one red.)
 //
 // ⛔ THE RESIDUAL COPIERS, AND WHY THEY ARE NOT THIS TEMPLATE (硬规则 5b: the count, not a vague
 // "elsewhere" — `plugin/test/loop-section-config.test.mjs` pins the exact file sets):
