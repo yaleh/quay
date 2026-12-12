@@ -67,6 +67,7 @@ AC-971 的判据此刻 exit 0：`{"ageHours":13.27,"windowEnd":"2026-12-11T19:49
 - plugin/scripts/quality-gate-driver.ts
 - plugin/test/throughput-ab-refresh-routine.test.mjs (new)
 - plugin/scripts/capability-catalog-declarations.json
+- .gitignore
 - tasks/gap-goal918-throughput-ab-carrier-freshness-refresh.md
 
 ## Dark Axis
