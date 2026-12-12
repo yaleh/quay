@@ -2,7 +2,7 @@
 id: gap-task-check-self-touch-single-verdict-landing
 title: 落地并独立验收 fix/task-check-self-touch-single-verdict：self-touch 谓词收敛到单一
   domain 叶子，task_check 与 ready-pool 同判（分支落后 develop 65，worktree 缺 4 个预构建 dist）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
