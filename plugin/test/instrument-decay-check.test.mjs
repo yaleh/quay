@@ -872,6 +872,7 @@ function suiteChainFixture({
   extraLedger = [],
   extraIncompleteTask = null, // 追加一条 incomplete（无终端）⇒ 负控制 ④
   certWithoutBranch = false, // 追加一次「没有来路的认证」⇒ 负控制 ⑤
+  exemptWithoutAccepted = false, // 追加一条【没有下游 accepted 的认证前置】⇒ 负控制 ④/⑧（2026-12-12 新不变式）
   recoveryOomRound = false, // 追加一条【恢复轮】OOM ⇒ 正控制 ⑥（必须仍被排除）
 } = {}) {
   const dir = tmpDir("idc-suite-chain-");
@@ -899,6 +900,12 @@ function suiteChainFixture({
     const t2 = new Date(Date.parse(SUITE_OLD) + 31 * 60000).toISOString();
     addRecordedIncomplete("gap-x2", t1);
     rows.push({ ...stepRec("suite-recovery-accepted", t2), task: "gap-x2" });
+  }
+  if (exemptWithoutAccepted) {
+    // 一条认证前置（exempt）配不到同 task 的下游 accepted ⇒ 2026-12-12 的下游写手不变式取假。
+    // ⚠️ 用 SUITE_OLD2（本组自己的末次写入时刻）：只加计数、不改任何分组的 lastWrite，
+    //    因而不会顺手把 suite-recovery-certified/baseline-exempt 的分组陈旧度读数搅动。
+    rows.push({ ...stepRec("suite-recovery-baseline-exempt", SUITE_OLD2), task: "gap-x-orphan" });
   }
   for (const r of extraRows) rows.push(r);
   writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
@@ -945,10 +952,13 @@ test("生产 MANIFEST 第 9–11 条 — 3 个下游终端全部 explained-absen
   assert.equal(res.adjudicated.find((x) => x.group === "suite-recovery-accepted").lastWriteMs, Date.parse(SUITE_OLD2));
 });
 
-test("生产 MANIFEST 负控制 ④（AC3 的负控制）— incomplete 等不到认证（及无来路认证、无记录 OOM 轮）⇒ 三组全部回到 decayed[]", () => {
+test("生产 MANIFEST 负控制 ④（AC3 的负控制）— 无终端 incomplete / 无来路认证 / 无记录 OOM 轮 / 前置认证缺下游 accepted ⇒ 三组全部回到 decayed[]", () => {
   const dir = suiteChainFixture({
     extraIncompleteTask: "gap-unresolved",
     certWithoutBranch: true,
+    // 2026-12-12 的方案 A 收窄了 suite-recovery-accepted 的条件：它不再读「incomplete 等不到终端」，
+    // 改读下游写手不变式 ⇒ 本用例必须另外注入一条【前置认证缺下游 accepted】，三组才都会取假。
+    exemptWithoutAccepted: true,
     // 账本里另有一条没人记账的原轮 OOM（C1 的负控制）
     extraLedger: [ledgerRound({
       runId: "mfi-negative-control-1", taskId: "gap-negative-control",
@@ -957,7 +967,7 @@ test("生产 MANIFEST 负控制 ④（AC3 的负控制）— incomplete 等不�
   });
   const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
   assert.deepEqual(rateStoppedGroups(res), [...SUITE_CHAIN_GROUPS].sort(),
-    "an incomplete that never gets a terminal, and an OOM round with no suite-incomplete, re-expose ALL three");
+    "a terminal-less incomplete, a branchless certification, and a precondition without a downstream accepted re-expose ALL three");
   for (const g of SUITE_CHAIN_GROUPS) {
     const d = res.decayed.find((x) => x.group === g);
     assert.match(d.detail, /condition command did not hold \(exit 1\)/, `${g}: the false condition must be named`);
@@ -972,6 +982,26 @@ test("生产 MANIFEST 负控制 ⑤ — 一次认证找不到来路（无 certif
     "the exempt reading is per-certification branch attribution, not a copy of the accepted reading");
   assert.match(res.decayed.find((d) => d.group === "suite-recovery-baseline-exempt").detail, /condition command did not hold \(exit 1\)/);
   assert.equal(res.adjudicated.length, 2, "the other two still hold");
+});
+
+test("生产 MANIFEST 负控制 ⑧（2026-12-12 人裁定方案 A 的必带负控）— 一条认证前置没有下游 accepted ⇒ 只有 suite-recovery-accepted 回到 decayed[]", () => {
+  const dir = suiteChainFixture({ exemptWithoutAccepted: true });
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), ["suite-recovery-accepted"],
+    "a certified/baseline-exempt record with no same-task accepted downstream is exactly the writer rot this declares away");
+  assert.match(res.decayed.find((d) => d.group === "suite-recovery-accepted").detail,
+    /condition command did not hold \(exit 1\)/, "the false condition must be named");
+  assert.equal(res.adjudicated.length, 2, "the other two still hold");
+});
+
+test("生产 MANIFEST 正控制 ⑨ — 同毫秒落盘的 baseline-exempt + accepted 必须算配对（`>=` 而非 `>`）", () => {
+  // 生产载体里 66 条前置认证中只有 28 条**严格**晚于对应 accepted（其余 38 条同毫秒）。
+  // 若把条件收紧成 `>`，这 38 条合法配对会被误判成「缺下游」，裁定立刻恒红——与它要消灭的误报同形。
+  const dir = suiteChainFixture(); // 本夹具的 baseline-exempt 与 accepted 同为 SUITE_OLD2 ⇒ 同毫秒
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const a = res.adjudicated.find((x) => x.group === "suite-recovery-accepted");
+  assert.ok(a, "suite-recovery-accepted must stay adjudicated");
+  assert.equal(a.condition.exitCode, 0, "same-millisecond pairing is a real pairing, not a missing downstream");
 });
 
 test("生产 MANIFEST 负控制 ⑥ — 恢复轮自己也 OOM（同一 runId 的第二条）⇒ suite-incomplete 的裁定仍然成立", () => {
