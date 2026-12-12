@@ -46,8 +46,16 @@
         "plugin/test/perfile-failure-rate.test.mjs",
         "plugin/test/repo-root-unification.test.mjs",
         "plugin/test/source-text-lib.test.mjs",
+        "plugin/test/task-body-by-id.test.mjs",
         "plugin/test/transcript-set-single-implementation.test.mjs",
         "plugin/test/verification-marginal-return.test.mjs"
+      ]
+    },
+    {
+      "scope": "packages/",
+      "reason": "packages/*/src is the product source family. The {id}→{id,body} reader ratchet (task-body-by-id.test.mjs) walks every packages/<pkg>/src file and asserts the canonical definition AND its vanished-id marker appear in EXACTLY ONE file across both the plugin/scripts and packages/*/src surfaces — so a NEW src file re-declaring that body reds it, while its basename pairing selects nothing. Detected by --scan-scope-audit via its readdirSync(packagesDir); the plugin/scripts half of the same assertion is declared under the plugin/scripts/ scope. Cost in scoped mode: one test file (~0.3s).",
+      "tests": [
+        "plugin/test/task-body-by-id.test.mjs"
       ]
     },
     {
@@ -80,11 +88,12 @@
     },
     {
       "scope": "tasks/",
-      "reason": "Task-file parsing is ratcheted against the LIVE store (parity across the repo's section parsers, frontmatter tolerance). A NEW task file is a new input to those parsers, so it can red them; declaring the scope adds no bloat for ordinary task-file edits (those files already exist in the baseline, so the newness gate does not fire).",
+      "reason": "Task-file parsing is ratcheted against the LIVE store (parity across the repo's section parsers, frontmatter tolerance; the needs-human AC-completion parking judge's parity arm re-judges EVERY real body against the flip gate). A NEW task file is a new input to those parsers and to that parity arm, so it can red them; declaring the scope adds no bloat for ordinary task-file edits (those files already exist in the baseline, so the newness gate does not fire).",
       "tests": [
         "packages/quay-native/test/goal-ac-write-face.test.mjs",
         "packages/quay/test/gap-webui-task-detail-flat-body-needs-structure.test.mjs",
         "packages/quay/test/unparseable-frontmatter.test.mjs",
+        "plugin/test/needs-human-parking-recheck.test.mjs",
         "plugin/test/task-parsing-parity.test.mjs"
       ]
     },
