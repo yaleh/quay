@@ -2,7 +2,7 @@
 id: gap-meta-call-sync-promotion-c-quote-doc-develop-todo
 title: sync/promotion 互锁已无机器出路：C-quote 假阳性冻结 doc→develop，而每个修复任务又因同一冻结停在
   todo——由人选定破环路径
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
