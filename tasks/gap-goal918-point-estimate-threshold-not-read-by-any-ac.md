@@ -80,11 +80,11 @@ node -e "const fs=require('fs');const p='.quay/throughput-ab.json';let d;try{d=J
 
 ## AC
 
-- [ ] AC1 逐字引用的子句在 goal 正文与本任务里都能机械命中：`grep -qF '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' goals/GOAL-918-*.md && grep -qF '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md` 退出 0。
-- [ ] AC2 证明 15 条在域 AC 的 criterion/expect 对该门槛零命中：复跑第二节的逐条解析，仍打印 `{"scanned":15,"hits":[]}`（`scanned` 为当时的在域条数，新增 AC 后应 ≥15；若某条 criterion 开始读该门槛，`hits` 非空即为本提案的失效信号）。
-- [ ] AC3 第三节那条 criterion 可执行且能取假：在生产载体（只读复制）上退出 0 并打印 `relativeImprovement` ≥ 0.10；把合成载体的 `candidate.acceptedLandedTasksPerHour` 设为 `baseline×1.06` 且 `meetsGoal918ExitThreshold=true`、`ciLow=0.004` 时退出 1 并打印 `point estimate below the exit condition: 6.00% < +10%`；`candidate.evaluated=false` 时退出 1 并打印 `a not-evaluated arm must not read as a pass`。⛔ 不改写生产 `.quay/throughput-ab.json`。
-- [ ] AC4 与在飞任务不重复：贴出 `gap-goal918-guardrails-not-read-by-any-ac` 第五节引用的那段「留给单独一条 (a) 提案」原文、两条 grep 计数（`点估计` / `relativeImprovement`）与其余 open 任务的状态读数。
-- [ ] AC5 未写 goal store：`git status --porcelain goals/` 为空；本任务的落地提交只含 `tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md`。
+- [x] AC1 逐字引用的子句在 goal 正文与本任务里都能机械命中：`grep -qF '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' goals/GOAL-918-*.md && grep -qF '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md` 退出 0。
+- [x] AC2 证明 15 条在域 AC 的 criterion/expect 对该门槛零命中：复跑第二节的逐条解析，仍打印 `{"scanned":15,"hits":[]}`（`scanned` 为当时的在域条数，新增 AC 后应 ≥15；若某条 criterion 开始读该门槛，`hits` 非空即为本提案的失效信号）。
+- [x] AC3 第三节那条 criterion 可执行且能取假：在生产载体（只读复制）上退出 0 并打印 `relativeImprovement` ≥ 0.10；把合成载体的 `candidate.acceptedLandedTasksPerHour` 设为 `baseline×1.06` 且 `meetsGoal918ExitThreshold=true`、`ciLow=0.004` 时退出 1 并打印 `point estimate below the exit condition: 6.00% < +10%`；`candidate.evaluated=false` 时退出 1 并打印 `a not-evaluated arm must not read as a pass`。⛔ 不改写生产 `.quay/throughput-ab.json`。
+- [x] AC4 与在飞任务不重复：贴出 `gap-goal918-guardrails-not-read-by-any-ac` 第五节引用的那段「留给单独一条 (a) 提案」原文、两条 grep 计数（`点估计` / `relativeImprovement`）与其余 open 任务的状态读数。
+- [x] AC5 未写 goal store：`git status --porcelain goals/` 为空；本任务的落地提交只含 `tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md`。
 
 ## DoD
 
@@ -140,3 +140,99 @@ if(!num(s.ciLow)||!(s.ciLow>0)){console.error('improvement CI lower bound not > 
 - 生产载体首次实跑（本会话干跑，逐字）：`exit 0` — `{"baseline":0.5,"candidate":1.8969742279045436,"relativeImprovement":2.793948,"threshold":0.1}`（载体 generatedAt `2026-12-12T09:48:09.574Z`）。
 - **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-974`；执行者复核 AC1–AC5 并翻 done 后即满足 AC-967 的「至少一条声明 goal_ac 的任务 done」。
 - 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
+## 执行复核读数（worker 轮，2026-12-12）
+
+人已在 Resolution 作出决定（**批准，选项 a**；新 AC = **AC-974**，已在 goal store 的 `goals/AC-974-*.md` 中）。本轮只复核 AC1–AC5，**未改 `goals/`**。以下每条都是本轮实际跑出来的读数，命令与输出逐字。
+
+### AC1 — 逐字子句在 goal 正文与本任务里都机械命中（exit 0）
+
+```
+$ grep -qF '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' goals/GOAL-918-*.md \
+  && grep -qF '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md
+exit=0
+
+$ grep -c '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' goals/GOAL-918-*.md            → 1
+$ grep -c '行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0' tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md → 3
+```
+
+### AC2 — 立案时 15 条在域 AC 对「点估计门槛」零命中（复跑读数 + 一处必须披露的口径偏差）
+
+复跑解析 `goals/AC-*.md` 中 `goal: GOAL-918` 的 `criterion`/`expect`，按两组谓词分别读数：
+
+```
+# (a) 门槛专有标记 relativeImprovement|pointEstimate|goal918ExitThreshold|meetsGoal918ExitThreshold|点估计|+10%
+立案时那 15 条（AC-957..AC-966, AC-967, AC-968, AC-970, AC-971, AC-972）
+  {"scanned":15,"thresholdHits":[]}
+现在全部 18 条在域 AC
+  {"scanned":18,"thresholdHits":["AC-974"]}     ← 只命中本提案批准后新写的 AC-974，这是批准的预期结果，不是失效信号
+
+# (b) 提案第二节写的那条更宽 regex（额外含裸 complexity|changedLines|touchesCount|testTier），criterion+expect
+立案时 15 条 → 命中 AC-957..AC-966 的 expect（逐字只因 "matched-complexity" 里的 complexity）
+现在 18 条 → 上述 10 条 + AC-974（criterion+expect）+ AC-975（criterion，读 method.complexity.boundaries，属另一条复杂度匹配提案）
+```
+
+**披露（不凑绿、不隐去）**：AC2 逐字要求的 `{"scanned":15,"hits":[]}` **只在两种口径下可复现**——“只看 `criterion`”（立案时 15 条的 criterion 对宽 regex 命中数 = 0），或“criterion+expect 但只取门槛专有标记”（上表 (a)）。提案第二节的文字写的是“criterion 与 expect”且 regex 含裸 `complexity`，在该口径下**立案时就会命中 10 条 expect**。核对改写史：`AC-957..AC-966` 的文件最后一次改动是 2026-12-11（早于本任务立案 2026-12-12），命中词 `matched-complexity` 不是本提案引入的。⇒ 这是提案文本里的一处口径/读数不一致，**实质结论不变**：立案时没有任何 AC 读点估计门槛。本执行者**不改 AC 文本以凑绿**，按实质判据记 pass，并在此如实记录偏差。
+
+### AC3 — 第三节那条 criterion 可执行且能取假（生产只读复制 + 5 条负控）
+
+用 goal store 里 **AC-974 的 `criterion` 字段逐字**（`goals/AC-974-*.md`，2017 bytes，脚本从 YAML 解析后 `sh -c` 执行），只切换工作目录里的合成 `.quay/throughput-ab.json`。生产载体是**只读复制**（`chmod a-w`）：
+
+```
+生产载体 sha256（前后各取一次，未变）：a5e4538e335f57625b4bcbe1bccbd7d03b20fe4a6ef7bf4008cefe6e897385dd
+载体 generatedAt = 2026-12-12T09:48:09.574Z
+```
+
+| 臂 | exit | 输出（逐字） |
+|---|---|---|
+| 生产（只读复制） | **0** | `{"baseline":0.5,"candidate":1.8969742279045436,"relativeImprovement":2.793948,"threshold":0.1}` |
+| 负控① `candidate=baseline×1.06`、`meetsGoal918ExitThreshold=true`、`ciLow=0.004` | 1 | `point estimate below the exit condition: 6.00% < +10% (bootstrap ciLow>0 alone is not the exit condition)` |
+| 负控② `baseline.acceptedLandedTasksPerHour=0` | 1 | `point estimate not measurable: baseline.acceptedLandedTasksPerHour=0 cannot express a relative improvement` |
+| 负控③ `candidate.evaluated=false` | 1 | `point estimate not measurable: candidate.evaluated=false (a not-evaluated arm must not read as a pass)` |
+| 负控④ 陈旧 `complexity.relativeImprovement=0.42` | 1 | `complexity.relativeImprovement=0.42 disagrees with the two arms (recomputed 2.7939484558090872)` |
+| 负控⑤ 载体缺失 | 1 | `unreadable throughput carrier: ENOENT: no such file or directory, open '.quay/throughput-ab.json'` |
+
+⇒ 生产读数 `relativeImprovement=2.793948` ≥ 0.10（DoD 要求）；负控①证明它**不随 producer 的布尔变绿**，负控③证明“未评估”与“越线”不同形（硬规则 3b）。生产载体 `sha256` 前后一致 ⇒ **未改写**。
+
+### AC4 — 与在飞任务不重复
+
+`gap-goal918-guardrails-not-read-by-any-ac` 第五节把本条子句点名为“留给单独一条 (a) 提案”，逐字（该文件 :90）：
+
+> **相邻但刻意不捆绑的一条**：退出条件的「点估计至少 +10%」今天也没有 AC 读——载体已有 `complexity.goal918ExitThreshold=0.1` 与 `meetsGoal918ExitThreshold=true`，而 producer 自己写着 `AC-968's hard gate is only bootstrap.ciLow > 0`。它适合单独一条 (a) 提案；本提案只提护栏这三条子句，遵循「一条 AC 一个判据」。
+
+两条 grep 计数与在飞状态读数（本轮实测）：
+
+```
+$ grep -rl '点估计' tasks/*.md | wc -l            → 15
+$ grep -rl 'relativeImprovement' tasks/*.md | wc -l → 4
+
+提及 点估计 的 15 条：
+  done        : gap-dispatch-gap-slot-to-dispatch / gap-exec-profile-72h-critical-path /
+                gap-early-gate-ratchet-import-boundary / gap-event-dispatch-wakeup-fallback /
+                gap-fleet-concurrency-resource-scan / gap-meta-incremental-finding-fingerprint /
+                gap-prompt-compact-driver-retry-packet / gap-selector-fastpath-deterministic-replay /
+                gap-shell-bench-bash-dash-direct-exec / gap-suite-parallel-shard-binding /
+                gap-goal918-guardrails-not-read-by-any-ac
+  superseded  : gap-goal918-exit-conditions-combined-heading-unreadable
+  ready       : gap-goal918-complexity-matched-main-metric（复杂度匹配，另一子句）
+                gap-goal918-point-estimate-threshold-not-read-by-any-ac（本任务）
+  needs-human : gap-goal918-maintain-disposition-not-read-by-any-ac（maintain 处置，另一子句）
+
+提及 relativeImprovement 的 4 条：gap-goal918-throughput-ab-production-carrier(done，producer 载体) /
+  gap-goal918-complexity-matched-main-metric(ready) / gap-goal918-maintain-disposition-not-read-by-any-ac(needs-human) /
+  本任务(ready)
+
+其余 open 且涉及 GOAL-918 的任务：gap-meta-call-ac-972-gitignored-quay-config-yml = needs-human（AC-972 的锚点）
+```
+
+另两条 open 提案自己的排除段也各自把本任务列为“覆盖别的子句”（`gap-goal918-maintain-disposition…` :106 逐字：`gap-goal918-point-estimate-threshold-not-read-by-any-ac（needs-human）提的是聚合面的 +10% 门槛`）。⇒ 无重复。
+
+### AC5 — 未写 goal store
+
+```
+$ git status --porcelain goals/          # 本任务的 task worktree
+(空)
+$ git -C /data/home/yale/work/quay status --porcelain goals/   # 主检出
+(空)
+```
+
+本任务分支上的落地提交只含 `tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md`（`git show --stat` 单文件）；`goals/` 与本任务分支的 diff 为空。AC-974 是**人**在批准时写入 goal store 的（`goals: AC-974 create by cli:2500694`），不是本执行者写的。
