@@ -3,7 +3,7 @@ id: gap-instrument-decay-suite-incomplete-recovery-adjudications-expired
 title: "instrument-decay: fan-in-step-trace.jsonl 的 3 个 rate-stopped
   分组（suite-incomplete / suite-recovery / suite-recovery-blocked）裁定于 2026-11-22
   过期 — 复核后刷新 reviewAfter"
-status: ready
+status: done
 labels:
   - gap
   - defect
