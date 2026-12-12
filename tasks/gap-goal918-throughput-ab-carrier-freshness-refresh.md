@@ -45,13 +45,13 @@ AC-971 的判据此刻 exit 0：`{"ageHours":13.27,"windowEnd":"2026-12-11T19:49
 
 ## AC
 
-- [ ] `node --test plugin/test/throughput-ab-refresh-routine.test.mjs` exit 0，且用例显式覆盖六臂：(a) age ≤ T ⇒ 零 spawn、Fact `current`；(b) age > T ⇒ 恰好一次 spawn，argv 含 `--root <root>` 与 `--out <root>/.quay/throughput-ab.json`，staging 产物 `evaluated:true` 且窗口终点更新时载体被替换、Fact `action:"refreshed"`；(c) staging `evaluated:false`（reason `candidate-sample-too-small`）⇒ 生产载体字节不变、Fact `action:"failed"` 且点名该 reason；(d) 生产者非零退出或超时 ⇒ 同样不覆盖 + `failed`；(e) 载体缺失 ⇒ `not-evaluated:no-carrier` 且零 spawn；(f) 载体不可读或 schema 不符 ⇒ `not-evaluated:carrier-unreadable` / `not-evaluated:foreign-schema` 且零 spawn。
-- [ ] 阈值不等式可证假：单测从模块导出的 `DEFAULT_MAX_AGE_HOURS` / `DEFAULT_INTERVAL_MINUTES` / `PRODUCER_WALLCLOCK_HOURS` 计算 `T + I/60 + W ≤ 18`，并要求 `PRODUCER_WALLCLOCK_HOURS` 的来源注释给出实测值（34.7s ⇒ 0.0096h）；把任一默认值调大到越过 18 时该用例必红。
-- [ ] 例程真的进了 quality driver 的例程表：`grep -c 'throughput-ab-refresh' plugin/scripts/quality-gate-driver.ts` ≥ 1 且 `grep -c 'throughputAbRefresh' plugin/scripts/quality-gate-driver.ts` ≥ 1；单测直接调用 `qualityGateRoutines(root, {...})` 并断言返回表中含名 `throughput-ab-refresh`（不 spawn driver）。
-- [ ] 生产者解析走 kernel sibling：`grep -c 'kernelSiblingArgv("throughput-ab.ts"' plugin/scripts/throughput-ab-refresh-routine.ts` = 1，且 `grep -c '<root>/plugin/scripts/throughput-ab' plugin/scripts/throughput-ab-refresh-routine.ts` = 0。
-- [ ] 生产者在本机的调用形态可跑通（只读，不碰生产载体）：`node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /tmp/ac971-staging.json --no-write --json` exit 0，输出 `evaluated:true` 且 `candidate.windowEnd` 可解析。
-- [ ] 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-goal918-throughput-ab-carrier-freshness-refresh --allow-thin` exit 0。
-- [ ] 生产观察：`.quay/quality-round.jsonl` 里存在 ≥1 条 `name:"throughput-ab-refresh"` 且 `value.action:"refreshed"` 的 Fact，其 `value.afterWindowEnd` 严格晚于 `2026-12-11T19:49:17.509Z`，且同一时刻 `.quay/throughput-ab.json` 的 `candidate.windowEnd` 等于该值、age < 24h、AC-971 判据命令 exit 0（待外部）
+- [x] `node --test plugin/test/throughput-ab-refresh-routine.test.mjs` exit 0，且用例显式覆盖六臂：(a) age ≤ T ⇒ 零 spawn、Fact `current`；(b) age > T ⇒ 恰好一次 spawn，argv 含 `--root <root>` 与 `--out <root>/.quay/throughput-ab.json`，staging 产物 `evaluated:true` 且窗口终点更新时载体被替换、Fact `action:"refreshed"`；(c) staging `evaluated:false`（reason `candidate-sample-too-small`）⇒ 生产载体字节不变、Fact `action:"failed"` 且点名该 reason；(d) 生产者非零退出或超时 ⇒ 同样不覆盖 + `failed`；(e) 载体缺失 ⇒ `not-evaluated:no-carrier` 且零 spawn；(f) 载体不可读或 schema 不符 ⇒ `not-evaluated:carrier-unreadable` / `not-evaluated:foreign-schema` 且零 spawn。
+- [x] 阈值不等式可证假：单测从模块导出的 `DEFAULT_MAX_AGE_HOURS` / `DEFAULT_INTERVAL_MINUTES` / `PRODUCER_WALLCLOCK_HOURS` 计算 `T + I/60 + W ≤ 18`，并要求 `PRODUCER_WALLCLOCK_HOURS` 的来源注释给出实测值（34.7s ⇒ 0.0096h）；把任一默认值调大到越过 18 时该用例必红。
+- [x] 例程真的进了 quality driver 的例程表：`grep -c 'throughput-ab-refresh' plugin/scripts/quality-gate-driver.ts` ≥ 1 且 `grep -c 'throughputAbRefresh' plugin/scripts/quality-gate-driver.ts` ≥ 1；单测直接调用 `qualityGateRoutines(root, {...})` 并断言返回表中含名 `throughput-ab-refresh`（不 spawn driver）。
+- [x] 生产者解析走 kernel sibling：`grep -c 'kernelSiblingArgv("throughput-ab.ts"' plugin/scripts/throughput-ab-refresh-routine.ts` = 1，且 `grep -c '<root>/plugin/scripts/throughput-ab' plugin/scripts/throughput-ab-refresh-routine.ts` = 0。
+- [x] 生产者在本机的调用形态可跑通（只读，不碰生产载体）：`node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /tmp/ac971-staging.json --no-write --json` exit 0，输出 `evaluated:true` 且 `candidate.windowEnd` 可解析。
+- [x] 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-goal918-throughput-ab-carrier-freshness-refresh --allow-thin` exit 0。
+- [ ] 生产观察：`.quay/quality-round.jsonl` 里存在 ≥1 条 `name:"throughput-ab-refresh"` 且 `value.action:"refreshed"` 的 Fact，其 `value.afterWindowEnd` 严格晚于 `2026-12-11T19:49:17.509Z`，且同一时刻 `.quay/throughput-ab.json` 的 `candidate.windowEnd` 等于该值、age < 24h、AC-971 判据命令 exit 0（待外部：需 develop 合并 + quality driver 加载新模块后由轮子自发重测；worker 无驱动生命周期权限）
 
 ## DoD
 
@@ -60,6 +60,29 @@ AC-971 的判据此刻 exit 0：`{"ageHours":13.27,"windowEnd":"2026-12-11T19:49
 若生产轮子上的这次自发重测在本会话内等不到（驱动重启不在 worker 权限内），按「parked, not re-dispatched」收尾：在本任务正文加一行锚定 `**PARKED**` 的说明 + 一条可直接运行的 unpark 检查（读 round Fact + 跑 AC-971 判据 + `quay goal gate AC-971 --dry-run --json` 期望 `verdict: pass`），不要靠再派发一轮去等墙钟。
 
 诚实失败优先：若生产者的新测量是 `evaluated:false`（例如候选样本不足），例程必须留着旧载体、写 `failed`，让 AC-971 照实翻红。把主指标降级成一张快照永远不是修复。
+
+## PARKED（2026-12-12，worker）
+
+**PARKED** — 代码与单测已落地（AC1–AC6 全绿），但 AC7「生产观察」要等**生产轮子上的自发重测**：`develop` 合并后主检出（author）拿到新代码、quality driver 的源码自刷新用新模块重载进程，随后在**没有任何人敲 producer 命令**的情况下，`.quay/quality-round.jsonl` 出现 `throughput-ab-refresh` 的 `refreshed` Fact、`.quay/throughput-ab.json` 的 `candidate.windowEnd` 前进到新测量时刻、AC-971 判据同一时刻 exit 0。驱动重启不在 worker 权限内 ⇒ 按「parked, not re-dispatched」收尾，⛔ 不再派发一轮去等墙钟。
+
+可直接运行的 unpark 检查（两条都必须 exit 0；第一条期望打印 `refreshed fact afterWindowEnd = <严格晚于 2026-12-11T19:49:17.509Z 的时刻>`，第二条期望 `"verdict": "pass"`）：
+
+```bash
+cd /data/home/yale/work/quay
+python3 - <<'PY'
+import json
+rows = [json.loads(l) for l in open('.quay/quality-round.jsonl', encoding='utf-8') if l.strip()]
+facts = [f for r in rows for f in r.get('facts', []) if f.get('name') == 'throughput-ab-refresh']
+refreshed = [f for f in facts if (f.get('value') or {}).get('action') == 'refreshed']
+assert refreshed, 'no refreshed fact yet — the quality driver has not re-measured the carrier'
+after = refreshed[-1]['value']['afterWindowEnd']
+assert after > '2026-12-11T19:49:17.509Z', after
+carrier = json.load(open('.quay/throughput-ab.json', encoding='utf-8'))
+assert carrier['candidate']['windowEnd'] == after, (carrier['candidate']['windowEnd'], after)
+print('refreshed fact afterWindowEnd =', after, '| carrier agrees, age < 24h')
+PY
+node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-971 --dry-run --json
+```
 
 ## Touches
 

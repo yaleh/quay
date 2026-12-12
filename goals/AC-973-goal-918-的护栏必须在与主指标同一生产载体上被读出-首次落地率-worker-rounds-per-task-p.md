@@ -1,0 +1,53 @@
+---
+id: AC-973
+title: GOAL-918 的护栏必须在与主指标同一生产载体上被读出：首次落地率 / worker rounds per task P50,P95 /
+  回归与人工干预每 landed task
+status: draft
+kind: criterion
+goal: GOAL-918
+criterion: "node -e \"const fs=require('fs');let
+  d;try{d=JSON.parse(fs.readFileSync('.quay/throughput-ab.json','utf8'))}catch(\
+  e){console.error('unreadable carrier: '+e.message);process.exit(1)}const
+  g=d.guardrails;if(!g||typeof g!=='object'){console.error('carrier has no
+  guardrails block: only the benefit side of the exit condition is
+  carried');process.exit(1)}const num=v=>typeof
+  v==='number'&&Number.isFinite(v);const
+  bad=[];if(g.evaluated!==true)bad.push('guardrails.evaluated='+JSON.stringify(\
+  g.evaluated)+' (a not-evaluated guardrail must not read as a pass)');const
+  cw=(d.candidate||{}).windowStart,ce=(d.candidate||{}).windowEnd,gw=g.window||\
+  {};if(gw.start!==cw||gw.end!==ce)bad.push('guardrails.window='+JSON.stringify\
+  (gw)+' is not the candidate arm window
+  '+JSON.stringify({start:cw,end:ce}));const pair=(n,o)=>{if(!o||typeof
+  o!=='object'){bad.push(n+': missing');return
+  null}if(!num(o.baseline)||!num(o.candidate)){bad.push(n+': needs numeric
+  baseline/candidate (null is not 0)');return null}return o};const
+  fl=pair('firstLandingRate',g.firstLandingRate);if(fl){const
+  dropPp=(fl.baseline-fl.candidate)*100;if(dropPp>2)bad.push('firstLandingRate:
+  dropped '+dropPp.toFixed(2)+'pp > 2pp')}const
+  wr=g.workerRoundsPerTask||{};for(const k of ['P50','P95']){const
+  b=wr['baseline'+k],c=wr['candidate'+k];if(!num(b)||!num(c)){bad.push('workerR\
+  oundsPerTask.'+k+': needs numeric baseline/candidate (null is not
+  0)');continue}if(!(b>0)){bad.push('workerRoundsPerTask.'+k+': baseline='+b+'
+  cannot express a 5% bound');continue}const
+  inc=(c-b)/b;if(inc>0.05)bad.push('workerRoundsPerTask.'+k+':
+  +'+(inc*100).toFixed(2)+'% > 5%')}for(const n of
+  ['regressionPerLandedTask','humanInterventionPerLandedTask']){const
+  o=pair(n,g[n]);if(o){const
+  incPp=(o.candidate-o.baseline)*100;if(incPp>1)bad.push(n+':
+  +'+incPp.toFixed(2)+'pp > 1pp')}}if(bad.length){console.error('guardrails not
+  satisfied: '+bad.join(' |
+  '));process.exit(1)}console.log(JSON.stringify({guardrails:'ok',window:gw}))\
+  \""
+expect: 同一生产载体 .quay/throughput-ab.json 必须在候选臂同一窗口上带一份 guardrails 读数：首次落地率降幅 ≤2
+  个百分点、worker rounds/task P50/P95 增幅各 ≤5%、回归与人工干预每 landed task 增幅各 ≤1
+  个百分点；任一护栏缺失、为 null 或 evaluated:false、或越线即失败。⛔ 缺值不得读成 0（硬规则 3b），⛔ 不得用 fixture
+  满足（判据读生产载体）。
+origin: "用户 2026-12-12 在本会话批准提案（父任务
+  gap-goal918-guardrails-not-read-by-any-ac）。读数：GOAL-918 的 13 条在域 AC 的 criterion
+  中护栏关键词零命中（{\"acsScanned\":13,\"criterionHits\":0,\"expectHits\":10}），护栏只出现在
+  AC-957..AC-966 的 expect 散文里并被委派给任务体；生产载体 .quay/throughput-ab.json 今天没有
+  guardrails 块（criterion 实跑 exit 1，reason 逐字 'carrier has no guardrails block:
+  only the benefit side of the exit condition is
+  carried'），candidate.statsNotRead 自述 workerMs/retries 未读。本 criterion
+  与主指标读同一载体同一候选臂窗口（两臂排他已由 AC-970 判），把退出条件里三条护栏变成可判定终态；缺值/未评估与越线分开报（硬规则 3b）。"
+---

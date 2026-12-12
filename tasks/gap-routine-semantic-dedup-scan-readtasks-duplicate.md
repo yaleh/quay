@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-readtasks-duplicate
 title: "semantic-dedup-scan: the first two carry the same tasks/<id>.md to
   {id,body} reader (vanished-id skip) while a canonical single-task parser
   already exists in task-schema.ts; the th"
-status: needs-human
+status: ready
 labels:
   - gap
   - routine-filed
@@ -48,8 +48,7 @@ extract
 - 新**唯一**定义 `plugin/scripts/task-body-by-id.ts`：`readTaskBodiesById(tasksDir, ids)`，契约写在头注释里
   （保输入顺序 / 缺失 id 跳过而非报错 / `body` 是**未解析的原文**、frontmatter 保留 / 文件在但读失败则抛，
   不与「不存在」同形）。
-- `plugin/scripts/inner-wakeup-heartbeat-check.ts`（`runMachineSlotRefill`）与
-  `plugin/scripts/ready-pool-check.ts`（`main`）**删除各自的 `readTasks` 闭包**，改为 import 同一函数
+- `plugin/scripts/inner-wakeup-heartbeat-check.ts`（`runMachineSlotRefill`）与 `plugin/scripts/ready-pool-check.ts`（`main`）**删除各自的 `readTasks` 闭包**，改为 import 同一函数
   ⇒ 两侧喂给 slot-refill 的 in-flight / closed-but-live 视图不再可能一次编辑只落一边（AC53 结束不变式闸
   比较的正是这两个输入）。
 - **第三个 `readTasks` 不合并**：`long-term-guarantee-goal-backed-check.ts:106` 是**全 store 的批量投影**
@@ -101,3 +100,11 @@ extract
 - 未落地原因：step=suite: incomplete suite (637/637 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
 - run_id：wk-prod-anchor
 - session_id：bb873060-7039-4624-8ee0-c1ace4c2fb26
+
+## Re-dispatch（2026-12-12，人裁定：重派；三个 dedup 任务按顺序排第一个）
+
+- 分支/工作树保留：`task/gap-routine-semantic-dedup-scan-readtasks-duplicate`（领先 develop 6、落后 3271）。
+- develop 侧复核（按位置）：`inner-wakeup-heartbeat-check.ts` 与 `ready-pool-check.ts` 今天仍各有一份局部 `readTasks` ⇒ 原 finding 仍成立，未在别处被修掉。
+- `git merge-tree` 试合：代码文件全部自动合并，唯一冲突是本任务体文件。
+- 落地前必须：merge develop → 重跑 `plugin/test/task-body-by-id.test.mjs` 与两个消费者 CLI 冒烟 → `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-readtasks-duplicate --allow-thin` → 机械 fan-in 全量 suite。
+- ⛔ 第三个 `readTasks`（`long-term-guarantee-goal-backed-check.ts:106`）不合并（命名碰撞，非重复），结论不变。
