@@ -2,7 +2,7 @@
 id: AC-976
 title: GOAL-918 的每个实验必须带一个证据派生的处置：没有 A/B 证据支持的实验以 maintain 结束，adopted 必须指向满足
   +10% / CI 下界 >0 的读数与一条真实 done 的任务
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'); const
@@ -81,6 +81,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-12T17:13:27.580Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
