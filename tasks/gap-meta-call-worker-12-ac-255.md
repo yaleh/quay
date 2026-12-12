@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-worker-12-ac-255
 title: Worker 执行器已停约 12 小时：恢复派发，还是书面裁定保持停止并改判 AC-255？
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
