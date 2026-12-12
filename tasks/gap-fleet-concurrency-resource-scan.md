@@ -67,7 +67,7 @@ goal_ac: AC-965
 
 - L_D import-graph-check: valueSccs=0
 
-**PARKED —— 剩余工作（2026-12-11 重新界定，人工授权 re-scope）。** 五层受控阶梯的**时长**不是障碍（11 档 × 22min ≈ 3.7h），**障碍是四个层没有可复现生成器**（见「逐层生成器」），且当时基线档宿主 OOM 已 56–68 kills/20min、AC4 判每一档 `unsafe`。⇒ AC2 从「每层 ≥3 个 level」改判为「逐层可核覆盖判决」；「补四个层的生成器」列为**独立前置工作**，生成器落地后本任务仍须按 (a) 侧补那四层的 ≥3 档阶梯。
+**UNPARKED（2026-12-12）—— 原停车记录（2026-12-11 重新界定，人工授权 re-scope）：** 五层受控阶梯的**时长**不是障碍（11 档 × 22min ≈ 3.7h），**障碍是四个层没有可复现生成器**（见「逐层生成器」），且当时基线档宿主 OOM 已 56–68 kills/20min、AC4 判每一档 `unsafe`。⇒ AC2 从「每层 ≥3 个 level」改判为「逐层可核覆盖判决」；「补四个层的生成器」列为**独立前置工作**，生成器落地后本任务仍须按 (a) 侧补那四层的 ≥3 档阶梯。
 **Unpark 判据（可跑，一条命令）：**
 
 ```
@@ -75,6 +75,8 @@ node -e "const a=require('./docs/analysis/fleet-concurrency-scan.json');const L=
 ```
 
 输出 `{"test":"3 controlled levels","notEvaluated":[...]}` ⇒ AC2 的 (a)+(b) 判决成立；⛔ 仍不得声称五层全覆盖。
+
+**2026-12-12 unpark 读数：** 在任务 worktree（`/home/yale/work/quay-worktrees/gap-fleet-concurrency-resource-scan`）里跑本段声明的判据 ⇒ exit 0，输出 `{"test":"3 controlled levels","notEvaluated":["project","worker","subagent","tool"]}`。主检出此刻还没有 `docs/analysis/fleet-concurrency-scan.json`（它在任务分支上），所以主检出直跑同一命令是 ENOENT —— 这不是判据失败，而是“产物尚未落地”本身；保持 marker 会让任务永远不被派发、产物也永远无法落地。故按判据在载体所在分支的读数解除停车（人 2026-12-12 授权重发）。
 
 
 ## 逐层生成器（AC2(b) 的可核半边）
