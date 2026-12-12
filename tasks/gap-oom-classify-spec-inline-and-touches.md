@@ -69,8 +69,6 @@ worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touche
 
 该轴仍暗,理由:本次只把既有 spec 对象字面量内联进 baseParseArgs 调用（并带入该 leaf 脚本的单测与 catalog 声明），未新增或删除任何模块之间的依赖边，L_D/L_G 结构对本次改动无信息量。
 
-## Parked
-
 ## Unpark
 
 - **unpark 检查（只读、可直接跑）**：`git cat-file -e develop:plugin/scripts/oom-classify.ts && echo unparked` —— 输出 `unparked`（承载任务的脚本已到 develop）表示本任务重新可执行，或已被承载任务的落地覆盖；届时删掉上面的 `**PARKED` 行，按 AC1/AC2/AC3 复核。
