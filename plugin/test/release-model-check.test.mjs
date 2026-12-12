@@ -33,7 +33,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,6 +92,19 @@ const CUSTOM = [
   '  baseline: "trunk"',
   '  globs: ["rel/*"]',
   '  tag_prefix: ""',
+  '  advance: "manual"',
+  "",
+].join("\n");
+
+// Every glob starts with `*` ⇒ the derived prefix is the EMPTY string. Used to pin that the seam's
+// `branch_prefix=` line is judged by PRESENCE, not by emptiness (硬规则 3b): absent means "this
+// reader predates the seam", empty means "the declared model derives no literal prefix".
+const WILDCARD = [
+  "release:",
+  '  line: "main"',
+  '  baseline: "trunk"',
+  '  globs: ["*"]',
+  '  tag_prefix: "v"',
   '  advance: "manual"',
   "",
 ].join("\n");
@@ -208,6 +221,7 @@ test("--print-model reports source=config|default, and an unreadable section exi
   const configured = makeRepo({ config: CUSTOM });
   const plain = makeRepo();
   const broken = makeRepo({ config: "release:\n  line: \"\"\n" });
+  const wildcard = makeRepo({ config: WILDCARD });
   try {
     const c = run(["--print-model", "--root", configured]);
     assert.equal(c.status, 0, c.stderr);
@@ -215,11 +229,23 @@ test("--print-model reports source=config|default, and an unreadable section exi
     assert.match(c.stdout, /^line=main$/m);
     assert.match(c.stdout, /^baseline=trunk$/m);
     assert.match(c.stdout, /^glob=rel\/\*$/m);
+    // The release-branch prefix is DERIVED HERE and carried to the plain-ESM carriers
+    // (`release-cut.mjs`) on this line — the one derivation, not a copy in the carrier
+    // (routine `semantic-dedup-scan`, finding `release-branch-prefix`).
+    assert.match(c.stdout, /^branch_prefix=rel\/$/m);
 
     const d = run(["--print-model", "--root", plain]);
     assert.equal(d.status, 0, d.stderr);
     assert.match(d.stdout, /#source=default/);
     assert.match(d.stdout, /^line=master$/m, "the historical model is the fallback for carriers, but source says default");
+
+    // EMPTY ≠ ABSENT: the line is printed even when the derivation yields "". A carrier that judged
+    // this by emptiness would refuse a legitimate model; one that judged an absent line as "no
+    // prefix" would silently invent one (硬规则 3b).
+    const w = run(["--print-model", "--root", wildcard]);
+    assert.equal(w.status, 0, w.stderr);
+    assert.match(w.stdout, /^glob=\*$/m);
+    assert.match(w.stdout, /^branch_prefix=$/m, "an EMPTY derivation is still a PRESENT line");
 
     const b = run(["--print-model", "--root", broken]);
     assert.equal(b.status, 3, "a present-but-unreadable section must not fall back to defaults");
@@ -228,6 +254,7 @@ test("--print-model reports source=config|default, and an unreadable section exi
     cleanup(configured);
     cleanup(plain);
     cleanup(broken);
+    cleanup(wildcard);
   }
 });
 
@@ -397,4 +424,44 @@ test("CLI: NO ARGUMENTS is a usage error (exit 2), never an implicit judgement o
   const r = run([]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Usage:/);
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// The model seam: the release-branch prefix is DERIVED once, in `release-model-check.ts`
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+//
+// routine `semantic-dedup-scan`, finding `release-branch-prefix` (dupKind `byte-identical-body`):
+// `release-cut.mjs` used to carry a hand-copied `releaseBranchPrefix()` because it is plain ESM and
+// cannot import the TypeScript module. The copy is gone — the renderer reads `branch_prefix=` off
+// the `--print-model` seam it already spawns. This arm is the NEGATIVE CONTROL for that merge: a
+// reader that predates the seam (a complete model WITHOUT that line) must be REFUSED, ⛔ not
+// answered by re-deriving the prefix locally (which would make the two bodies silently agree until
+// the day they don't — 硬规则 3b).
+//
+// ⛔ Cheap by construction: it spawns `node` on a COPY of the renderer beside a fake reader, so it
+// needs no clone, no shipped-set artifact and no `run()` (which would trigger the shared build).
+// ⛔ It lives HERE (not in `release-cut.test.mjs`): develop deleted that file (commit 8b1cb76f4),
+// and this arm is about the SEAM between the two modules, which belongs to the reader's carrier.
+test("an ABSENT branch_prefix= on the model seam is REFUSED, ⛔ never re-derived locally", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-cut-model-seam-"));
+  try {
+    const renderer = join(dir, "release-cut.mjs");
+    copyFileSync(join(repoRoot, "plugin", "scripts", "release-cut.mjs"), renderer);
+    // A COMPLETE pre-seam model: every other key the renderer needs, and no `branch_prefix=`.
+    writeFileSync(
+      join(dir, "release-model-check.ts"),
+      "process.stdout.write('#source=config\\nline=main\\nbaseline=trunk\\ntag_prefix=v\\nadvance=manual\\nglob=release/*\\n');\n",
+    );
+    // `--root` only has to exist for the model read to be reached; the refusal happens BEFORE any
+    // repository check, which is exactly the property being pinned (a partial model is never acted on).
+    const root = join(dir, "root");
+    mkdirSync(root);
+    const r = spawnSync(process.execPath, [renderer, "9.9.9", "--root", root, "--dry-run"], { encoding: "utf8" });
+
+    assert.equal(r.status, 2, `a partial model is a preflight refusal (exit 2): ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /CAUSE=release-cut-release-model-unreadable/);
+    assert.match(r.stderr, /branch_prefix=ABSENT/, "the refusal must NAME the missing seam line, not print a generic 'incomplete model'");
+  } finally {
+    cleanup(dir);
+  }
 });

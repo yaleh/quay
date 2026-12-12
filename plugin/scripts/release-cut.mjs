@@ -333,18 +333,23 @@ function readReleaseModel(startDir) {
       2,
     );
   }
-  const model = { baseline: "", tag_prefix: null, globs: [] };
+  const model = { baseline: "", tag_prefix: null, branch_prefix: null, globs: [] };
   for (const raw of (r.stdout ?? "").split("\n")) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#")) continue;
     if (line.startsWith("baseline=")) model.baseline = line.slice("baseline=".length);
     else if (line.startsWith("tag_prefix=")) model.tag_prefix = line.slice("tag_prefix=".length);
+    else if (line.startsWith("branch_prefix=")) model.branch_prefix = line.slice("branch_prefix=".length);
     else if (line.startsWith("glob=")) model.globs.push(line.slice("glob=".length));
   }
-  if (model.baseline === "" || model.tag_prefix === null || model.globs.length === 0) {
+  // `branch_prefix` is judged by PRESENCE (null), not by emptiness: "" is a legitimate derivation
+  // (every declared glob starts with `*`), while an ABSENT line means the reader predates the seam
+  // and does not know the derivation — we then refuse, instead of deriving it a second time here
+  // (硬规则 3b; routine `semantic-dedup-scan`, finding `release-branch-prefix`).
+  if (model.baseline === "" || model.tag_prefix === null || model.branch_prefix === null || model.globs.length === 0) {
     fail(
       "release-cut-release-model-unreadable",
-      `the model reader returned an incomplete model (baseline='${model.baseline}', tag_prefix=${model.tag_prefix === null ? "null" : `'${model.tag_prefix}'`}, globs=${model.globs.length}); refusing to cut with a partially-read model`,
+      `the model reader returned an incomplete model (baseline='${model.baseline}', tag_prefix=${model.tag_prefix === null ? "null" : `'${model.tag_prefix}'`}, branch_prefix=${model.branch_prefix === null ? "ABSENT (the reader beside this renderer predates the branch_prefix= seam)" : `'${model.branch_prefix}'`}, globs=${model.globs.length}); refusing to cut with a partially-read model`,
       2,
     );
   }
@@ -353,16 +358,11 @@ function readReleaseModel(startDir) {
 const releaseModel = readReleaseModel(root);
 if (!base) base = releaseModel.baseline;
 
-/** The literal prefix a new release branch must start with, derived from `release.globs`
- *  (e.g. the slash-terminated prefix of a slash-glob). */
-function releaseBranchPrefix(globs) {
-  for (const g of globs) {
-    const i = g.indexOf("*");
-    if (i > 0) return g.slice(0, i);
-    if (i === -1) return g.endsWith("/") ? g : g + "/";
-  }
-  return "";
-}
+// ⛔ There is deliberately NO local `releaseBranchPrefix` here. The derivation is exported by
+// `release-model-check.ts` and arrives through the `--print-model` seam as `branch_prefix=` — the
+// renderer is plain ESM (see "WHY THIS IS A `.mjs`") and cannot import that module, which is
+// exactly the shape that invited a hand-copied second body until routine `semantic-dedup-scan`
+// (finding `release-branch-prefix`, dupKind `byte-identical-body`) measured it.
 
 // ── the version and the two names derived from it (⛔ the version is never guessed) ────────────
 function badVersion(why) {
@@ -385,7 +385,7 @@ if (!parts.every((p) => /^[0-9]+$/.test(p))) {
 }
 const [vMajor, vMinor] = parts;
 const tag = `${releaseModel.tag_prefix}${version}`;
-const branch = `${releaseBranchPrefix(releaseModel.globs)}${tag}`;
+const branch = `${releaseModel.branch_prefix}${tag}`;
 const nextVersion = `${vMajor}.${Number(vMinor) + 1}.0`;
 
 // ── is `--root` a checkout at all? ─────────────────────────────────────────────────────────────
@@ -639,8 +639,10 @@ function precheckShippedSetSize(rootDir, baseRef) {
   // A release-shaped prefix — see the NOT-EVALUATED note above. Unique per process so two concurrent
   // probes (or a peer's) never delete each other's refs; `publish-dist-branch.sh` deletes any
   // same-named branch before it starts, which is safe only because the name cannot belong to anyone
-  // else. The prefix comes from the DECLARED model (`releaseBranchPrefix`), not a literal here.
-  const releasePrefix = releaseBranchPrefix(releaseModel.globs);
+  // else. The prefix comes from the DECLARED model's ONE derivation (`release-model-check.ts`'s
+  // `releaseBranchPrefix`, carried on the `--print-model` seam as `branch_prefix=`), not a literal
+  // and ⛔ not a copy of the derivation in this renderer.
+  const releasePrefix = releaseModel.branch_prefix;
   const probeBranch = `${releasePrefix}preflight-v${version}-${process.pid}`;
   const artifactBranch = `${releasePrefix}cut-preflight-artifact-${process.pid}`;
   try {

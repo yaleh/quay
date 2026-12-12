@@ -35,6 +35,12 @@
 //   node --experimental-strip-types plugin/scripts/release-model-check.ts --print-globs --root <repo>
 //     (config-reader mode for the shell carrier: `#source=config|default` then one glob per line;
 //      exit 3 when a present `release:` section is unreadable — ⛔ never a silent default)
+//   node --experimental-strip-types plugin/scripts/release-model-check.ts --print-model --root <repo>
+//     (the same seam for a carrier that cannot IMPORT this module — `release-cut.mjs` is plain ESM
+//      on purpose: `#source=` / `line=` / `baseline=` / `tag_prefix=` / `branch_prefix=` /
+//      `advance=` / one `glob=` per glob. `branch_prefix=` is the ONE derivation of the
+//      release-branch prefix, emitted here rather than copied into the carrier; the line is always
+//      present, even when its value is empty.)
 //   ⛔ With no arguments this is a USAGE ERROR (exit 2): an exit-0 run that judged nothing would be
 //   isomorphic to the `pass` reading.
 
@@ -175,7 +181,15 @@ export function makeBranchMatcher(globs: readonly string[]): (branch: string) =>
   return (branch: string) => res.some((re) => re.test(branch));
 }
 
-/** The literal prefix a script needs when CREATING a release branch (`release/*` ⇒ `release/`). */
+/** The literal prefix a script needs when CREATING a release branch (`release/*` ⇒ `release/`).
+ *
+ *  THE ONE derivation of it. `release-cut.mjs` is plain ESM on purpose (it must run under the
+ *  `node` on PATH at cut time — see its "WHY THIS IS A `.mjs`" block) and therefore cannot import
+ *  this TypeScript module; it asks for the value through the `--print-model` seam as
+ *  `branch_prefix=<value>` instead of carrying a second copy of these six lines
+ *  (routine `semantic-dedup-scan`, finding `release-branch-prefix`, dupKind
+ *  `byte-identical-body`). ⛔ Do not re-add a local copy there: that seam line IS the merge point,
+ *  and an absent one is refused by the consumer rather than defaulted. */
 export function releaseBranchPrefix(globs: readonly string[]): string {
   for (const g of globs) {
     const i = g.indexOf("*");
@@ -466,6 +480,11 @@ function main(argv: string[]): number {
         `line=${resolved.config.line}`,
         `baseline=${resolved.config.baseline}`,
         `tag_prefix=${resolved.config.tag_prefix}`,
+        // The ONE derivation reaches the plain-ESM carriers through this seam (see
+        // `releaseBranchPrefix` above). It is emitted even when EMPTY — the line's PRESENCE is the
+        // carrier's completeness check, so an absent line means "this reader does not know the
+        // derivation" (consumer refuses), never "the prefix happens to be empty".
+        `branch_prefix=${releaseBranchPrefix(resolved.config.globs)}`,
         `advance=${resolved.config.advance}`,
         ...resolved.config.globs.map((g) => `glob=${g}`),
       ].join("\n") + "\n"
