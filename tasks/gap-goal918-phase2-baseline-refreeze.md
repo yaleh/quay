@@ -27,7 +27,7 @@ measure phase2-window = `node --experimental-strip-types plugin/scripts/throughp
 band phase2-window = `baseline.windowStart === "2026-12-09T17:00:00.000Z"` 且 `baseline.windowEnd === "2026-12-12T17:00:00.000Z"` 且 `candidate.windowStart >= baseline.windowEnd`
 invariant arms-disjoint = AC-970 的两臂不重叠在重测后仍成立；护栏判据的阈值/字段语义逐字未变
 invoke `node --test plugin/test/throughput-ab.test.mjs`
-control 把 `BASELINE_WINDOW.endIso` 改回旧值而 artifact 不动 ⇒ producer 必须 `artifact-window-mismatch`（exit 1），证明两处必须一起改
+control 把 `BASELINE_WINDOW.endIso` 改回旧值而 artifact 不动 ⇒ producer 的输出 `evaluated:false` 且 `reasons` 含 `baseline-artifact-window-mismatch`（⛔ 不是 exit 1：producer 的 exit 0 只表示「写出了载体」，评估失败以 evaluated/reasons 表达；实测 2026-12-12T17:18Z 已得到该读数），证明两处必须一起改
 resume n/a: 本任务不改 driver 生命周期或轮次续跑状态
 
 ## AC
