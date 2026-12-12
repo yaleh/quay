@@ -51,6 +51,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { parseArgs as baseParseArgs, isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+// The `.quay/config.yml` ancestor walk is shared with the agy probe — ONE implementation (routine
+// finding dup-workspace-config-found-copied-into-two-host-probes).
+import { workspaceConfigFound } from './probe-primitives.ts';
 import { probe as compatProbe, type CompatReport } from './codebuddy-compat-probe.ts';
 import {
   BLOCKED_MODEL_BASE_URL,
@@ -403,18 +406,6 @@ export function judgeProxyLog(events: Array<Record<string, unknown>>): ProxyJudg
       target: spawn ? spawn.target ?? null : null,
     },
   };
-}
-
-/** A nested directory inside the isolated workspace (`.quay/config.yml` is copied one level up, so
- *  the server sees a workspace config from the chain — a genuine nested-workspace cwd). */
-function workspaceConfigFound(dir: string): boolean {
-  let cur = path.resolve(dir);
-  for (;;) {
-    if (fs.existsSync(path.join(cur, '.quay', 'config.yml'))) return true;
-    const parent = path.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
-  }
 }
 
 interface ProbeInnerArgs extends Args {
