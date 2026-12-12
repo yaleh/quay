@@ -746,7 +746,7 @@
     "probe-routine.ts": "按需",
     "probe-write-guard.ts": "按需",
     "ready-pool-check.ts": "每里程碑",
-    "ready-pool-starvation.ts": "每轮",
+    "ready-pool-starvation.ts": "按需",
     "real-target-verify.sh": "冷启动",
     "red-window-triage.ts": "每轮",
     "registry-bare-filename-scan.ts": "每轮",
