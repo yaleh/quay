@@ -2,7 +2,7 @@
 id: gap-ready-pool-starvation-readings
 title: ready 池“为什么没任务可派”只有 pool=0：新增只读分因计数与 top-N
   阻塞清单（PARKED/needs-human/Touches/依赖/label/AC 未勾）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
