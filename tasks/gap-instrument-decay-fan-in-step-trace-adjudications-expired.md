@@ -246,6 +246,14 @@ scoped 静态检查（Touches / concurrency-literal / test-group-downgrade / tes
 - 停车记录：上面的两条 `## Needs-Human` 保留为历史；`needs-human-parking-recheck` 今天判 `parking-reason-stale`（`unsatisfiableUnannotatedAc` 在当前 body 上 clean）。
 - 本次重发只做复核与续期，不新增机制。
 
+## Blocker
+
+**2026-12-12T05:27:18.280Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 4/9，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：113eed47-c292-4a40-acaa-c63a9e9a30de
+
 ## Needs-Human
 
 **执行 2026-12-12T14:0x:xx — AC2/AC5① 互斥（第 3 次；这次是 AC 之间的真冲突，不是不可派）**
