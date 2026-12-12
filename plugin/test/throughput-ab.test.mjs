@@ -124,8 +124,15 @@ function buildHealthyFixture(t, { baselineCount = 36, extras = 40 } = {}) {
   return repo;
 }
 
-/** The frozen artifact the healthy fixture reproduces: window/hours verbatim, quay landed 36/0.5. */
-function writeArtifact(t, { acceptedTasks = 36, tasksPerHour = 0.5, raw = null } = {}) {
+/** The frozen artifact the healthy fixture reproduces: window/hours verbatim, quay landed 36/0.5.
+ *  `retry` is the CONTROL the guardrail block re-derives the baseline worker-rounds reading from;
+ *  a minimal artifact that omits it must make the guards answer `not-evaluated`, never pass. */
+function writeArtifact(t, {
+  acceptedTasks = 36,
+  tasksPerHour = 0.5,
+  raw = null,
+  retry = { nTasks: 36, nRounds: 55, roundsPerTaskP50: 1, roundsPerTaskP95: 3 },
+} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-throughput-ab-artifact-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const p = path.join(dir, "profile.json");
@@ -154,6 +161,7 @@ function writeArtifact(t, { acceptedTasks = 36, tasksPerHour = 0.5, raw = null }
             tasksPerHour,
             denominator: "distinct done-flip task ids / 72h window",
           },
+          ...(retry === null ? {} : { retry }),
           complexity: {
             evaluated: true,
             reason: null,
@@ -177,6 +185,93 @@ const buildOpts = (repo, artifact, extra = {}) => ({
   iterations: 400,
   ...extra,
 });
+
+// ── guardrail fixture helpers (AC-973) ─────────────────────────────────────────────────────────
+
+/** The healthy fixture's landed ids per arm, matching buildHealthyFixture's commit times. */
+const baselineLandedIds = (n = 36) => Array.from({ length: n }, (_, i) => `fixture-base-${i}`);
+const candidateLandedIds = (n = 40) => Array.from({ length: n }, (_, i) => `fixture-extra-${i}`);
+
+/** The PRODUCTION rounds distribution measured on the frozen window (23 tasks with 1 round, 8 with
+ *  2, 4 with 3, 1 with 4 ⇒ the frozen artifact's own roundsPerTaskP50=1 / P95=3). Pinning the fixture
+ *  to the real distribution keeps the control exercised with the numbers it must reproduce. */
+const BASELINE_ROUND_COUNTS = [...Array(23).fill(1), ...Array(8).fill(2), ...Array(4).fill(3), 4];
+/** A candidate arm that landed every task on its FIRST round. */
+const CANDIDATE_ROUND_COUNTS = (n = 40) => Array(n).fill(1);
+
+/** Expand per-task round counts into `worker-outcome` records inside one arm's window. */
+function workerOutcomeRecords(ids, counts, tsBaseIso, stepMs = 60_000) {
+  const base = Date.parse(tsBaseIso);
+  const out = [];
+  let k = 0;
+  ids.forEach((id, i) => {
+    for (let r = 0; r < (counts[i] ?? 1); r++) {
+      out.push({
+        ts: new Date(base + k++ * stepMs).toISOString(),
+        task: id,
+        final_state: "completed",
+        exit_code: 0,
+        reconstructed: false,
+      });
+    }
+  });
+  return out;
+}
+
+function statusEvent(tsIso, taskId, from, to, kind = "promote") {
+  return { ts: tsIso, taskId, from, to, kind };
+}
+
+/** Write the guardrail carriers into the fixture repo's (gitignored) `.quay/`. Each carrier starts
+ *  with one record BEFORE the frozen window so the coverage witness holds — the truncated-carrier
+ *  case is exercised explicitly by `firstTs`. */
+function writeGuardrailCarriers(repo, {
+  workerOutcome = [],
+  statusEvents = [],
+  firstTs = "2026-12-07T00:00:00.000Z",
+} = {}) {
+  const dir = path.join(repo, ".quay");
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = (recs) => recs.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  fs.writeFileSync(
+    path.join(dir, "worker-outcome.jsonl"),
+    rows([{ ts: firstTs, task: "carrier-witness", final_state: "completed" }, ...workerOutcome]),
+  );
+  fs.writeFileSync(
+    path.join(dir, "task-status-events.jsonl"),
+    rows([statusEvent(firstTs, "carrier-witness", "todo", "ready"), ...statusEvents]),
+  );
+}
+
+/** The healthy guardrail fixture: the same git fixture the headline tests use, plus production-shaped
+ *  carriers and a frozen artifact whose `retry` block the baseline arm reproduces. Every piece can be
+ *  overridden so a negative arm changes exactly ONE input. */
+const DEFAULT_BASELINE_STATUS = [
+  statusEvent("2026-12-09T00:00:00.000Z", "fixture-base-1", "ready", "done"),
+  statusEvent("2026-12-09T01:00:00.000Z", "fixture-base-2", "done", "ready", "retreat"),
+  statusEvent("2026-12-09T02:00:00.000Z", "fixture-base-3", "done", "ready", "retreat"),
+  statusEvent("2026-12-09T03:00:00.000Z", "fixture-base-4", "ready", "needs-human", "escalate"),
+];
+const DEFAULT_CANDIDATE_STATUS = [
+  statusEvent("2026-12-11T00:10:00.000Z", "fixture-extra-1", "ready", "done"),
+  statusEvent("2026-12-11T00:11:00.000Z", "fixture-extra-2", "done", "ready", "retreat"),
+  statusEvent("2026-12-11T00:12:00.000Z", "fixture-extra-3", "ready", "needs-human", "escalate"),
+];
+
+function buildGuardrailFixture(t, opts = {}) {
+  const repo = buildHealthyFixture(t);
+  const workerOutcome = opts.workerOutcome ?? [
+    ...workerOutcomeRecords(baselineLandedIds(), BASELINE_ROUND_COUNTS, "2026-12-08T00:00:00.000Z"),
+    // 1s apart: all 40 candidate rounds must sit inside [baseline end, NOW_MS) = a 90-minute window.
+    ...workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), "2026-12-11T00:00:00.000Z", 1_000),
+  ];
+  writeGuardrailCarriers(repo, {
+    workerOutcome,
+    statusEvents: [...(opts.baselineStatus ?? DEFAULT_BASELINE_STATUS), ...(opts.candidateStatus ?? DEFAULT_CANDIDATE_STATUS)],
+    firstTs: opts.firstTs,
+  });
+  return { repo, artifact: writeArtifact(t, opts.artifact ?? {}) };
+}
 
 // ── (a) both arms readable + same-seed reproducibility ──────────────────────────────────────────
 
@@ -479,6 +574,173 @@ test("complexity: n>=5 gets stats, n<5 is insufficientSample with null stats (no
   // Every row is counted exactly once per axis it can be placed on (no cross-bucket double count).
   assert.equal(c.buckets.filter((b) => b.axis === "changedLines").reduce((a, b) => a + b.n, 0), 8);
 });
+
+// ── AC-973 guardrails: measured vs unmeasurable are DIFFERENT shapes ───────────────────────────
+//
+// (h) no guardrail carriers      ⇒ evaluated:false + a named reason, every reading NULL (not 0)
+// (i) healthy carriers           ⇒ evaluated:true on the candidate arm's window, both arms numeric,
+//                                  the baseline rounds CONTROL reproduces the frozen artifact, and
+//                                  the bounds are judged (satisfied:true here)
+// (j) one guard crosses its bound ⇒ evaluated:true + satisfied:false (a measured violation is NOT
+//                                  "not evaluated")
+// (k) the baseline control breaks ⇒ evaluated:false + guardrail-baseline-not-reproduced (the frozen
+//                                  baseline is never silently swapped for a fresh re-derivation)
+// (l) a carrier truncated before the frozen window ⇒ guardrail-carrier-not-covering-window (a
+//                                  rotated carrier is not a measured 0)
+// (m) 3b positive control: a window with ZERO interventions is a MEASURED 0.0, whereas a missing
+//     carrier is null — the two must be distinguishable on the produced block.
+
+const GUARDRAIL_READING_KEYS = ["firstLandingRate", "regressionPerLandedTask", "humanInterventionPerLandedTask"];
+
+test("(h) no guardrail carriers ⇒ evaluated:false + named reason, every reading null (never 0)", (t) => {
+  const repo = buildHealthyFixture(t);
+  const artifact = writeArtifact(t);
+  const doc = buildCarrier(buildOpts(repo, artifact));
+  const g = doc.guardrails;
+
+  assert.equal(g.evaluated, false);
+  assert.equal(g.reason, REASON.guardrailCarrierMissing, `got ${g.reason}: ${g.detail}`);
+  assert.equal(g.satisfied, null, "unmeasurable ⇒ satisfied is null, never false-as-if-violated");
+  for (const k of GUARDRAIL_READING_KEYS) {
+    assert.equal(g[k].baseline, null, `${k}.baseline must be null, not 0 (硬规则 3b)`);
+    assert.equal(g[k].candidate, null, `${k}.candidate must be null, not 0`);
+  }
+  for (const k of ["baselineP50", "candidateP50", "baselineP95", "candidateP95"]) {
+    assert.equal(g.workerRoundsPerTask[k], null, `workerRoundsPerTask.${k} must be null`);
+  }
+  assert.deepEqual(
+    Object.values(g.verdicts).filter((v) => v === "pass"),
+    [],
+    "an unreadable guardrail must not read as a pass",
+  );
+  assert.ok(g.notEvaluated.length > 0);
+  // The block is still WINDOW-BOUND even when it cannot measure — the reader can see which arms it
+  // would have described.
+  assert.equal(g.window.start, doc.candidate.windowStart);
+  assert.equal(g.window.end, doc.candidate.windowEnd);
+  assert.ok(doc.reasons.some((r) => r.stage === "guardrails" && r.reason === REASON.guardrailCarrierMissing));
+});
+
+test("(i) healthy carriers ⇒ evaluated:true on the candidate arm window, both arms numeric, bounds judged", (t) => {
+  const { repo, artifact } = buildGuardrailFixture(t);
+  const doc = buildCarrier(buildOpts(repo, artifact));
+  const g = doc.guardrails;
+
+  assert.equal(g.evaluated, true, `expected evaluated:true, got ${g.reason}: ${g.detail}`);
+  assert.equal(g.reason, null);
+  // AC-973's window clause: the guards are read on the SAME pair of arms as the headline metric.
+  assert.equal(g.window.start, doc.candidate.windowStart);
+  assert.equal(g.window.end, doc.candidate.windowEnd);
+  assert.equal(doc.candidate.windowStart, new Date(BASELINE_END_MS).toISOString());
+
+  // The baseline arm is re-derived from the carriers AND controlled against the frozen artifact's
+  // own retry block (P50=1 / P95=3 — the real profile's reading).
+  assert.equal(g.control.baselineWorkerRoundsReproduced, true, `control: ${JSON.stringify(g.control)}`);
+  assert.equal(g.workerRoundsPerTask.baselineP50, 1);
+  assert.equal(g.workerRoundsPerTask.baselineP95, 3);
+  assert.equal(g.workerRoundsPerTask.candidateP50, 1);
+  assert.equal(g.workerRoundsPerTask.candidateP95, 1);
+
+  // firstLandingRate: 23 of the 36 baseline landings took one round; every candidate landing did.
+  assert.equal(g.firstLandingRate.baseline, Math.round((23 / 36) * 1e6) / 1e6);
+  assert.equal(g.firstLandingRate.candidate, 1);
+  assert.equal(g.firstLandingRate.baselineLandedWithWorkerRounds, 36);
+  assert.equal(g.firstLandingRate.candidateLandedWithWorkerRounds, 40);
+
+  // 2 of 36 baseline landings were rolled back; 1 of 40 candidate landings was.
+  assert.equal(g.regressionPerLandedTask.baseline, Math.round((2 / 36) * 1e6) / 1e6);
+  assert.equal(g.regressionPerLandedTask.candidate, Math.round((1 / 40) * 1e6) / 1e6);
+  // 1 of 36 baseline landings needed a human; 1 of 40 candidate landings did.
+  assert.equal(g.humanInterventionPerLandedTask.baseline, Math.round((1 / 36) * 1e6) / 1e6);
+  assert.equal(g.humanInterventionPerLandedTask.candidate, Math.round((1 / 40) * 1e6) / 1e6);
+
+  // Every guard inside its bound ⇒ satisfied:true, and no verdict is "not-evaluated".
+  assert.deepEqual(g.verdicts, {
+    firstLandingRate: "pass",
+    workerRoundsPerTaskP50: "pass",
+    workerRoundsPerTaskP95: "pass",
+    regressionPerLandedTask: "pass",
+    humanInterventionPerLandedTask: "pass",
+  });
+  assert.equal(g.satisfied, true);
+
+  // AC-973's own shape predicate, applied to the produced block.
+  const num = (v) => typeof v === "number" && Number.isFinite(v);
+  for (const k of GUARDRAIL_READING_KEYS) assert.ok(num(g[k].baseline) && num(g[k].candidate), k);
+  for (const k of ["baselineP50", "candidateP50", "baselineP95", "candidateP95"]) {
+    assert.ok(num(g.workerRoundsPerTask[k]), k);
+  }
+  assert.equal(g.evaluated, true);
+});
+
+test("(j) a guard that crosses its bound is MEASURED and unsatisfied — not 'not evaluated'", (t) => {
+  // 8 of the 40 candidate landings escalate to a human → 20% vs the baseline's 2.78% (+17.2pp > 1pp).
+  const extra = candidateLandedIds()
+    .slice(4, 11)
+    .map((id, i) => statusEvent(`2026-12-11T00:2${i}:00.000Z`, id, "ready", "needs-human", "escalate"));
+  const { repo, artifact } = buildGuardrailFixture(t, { candidateStatus: [...DEFAULT_CANDIDATE_STATUS, ...extra] });
+  const g = buildCarrier(buildOpts(repo, artifact)).guardrails;
+
+  assert.equal(g.evaluated, true, `a violation is still a MEASUREMENT: ${g.reason}: ${g.detail}`);
+  assert.equal(g.satisfied, false, "a bound must be able to fail");
+  assert.equal(g.verdicts.humanInterventionPerLandedTask, "fail");
+  assert.equal(g.verdicts.firstLandingRate, "pass");
+  assert.ok(
+    g.humanInterventionPerLandedTask.increasePp > 1,
+    `increasePp=${g.humanInterventionPerLandedTask.increasePp}`,
+  );
+  assert.equal(g.humanInterventionPerLandedTask.candidate, Math.round((8 / 40) * 1e6) / 1e6);
+});
+
+test("(k) baseline control broken ⇒ evaluated:false + guardrail-baseline-not-reproduced (no silent swap)", (t) => {
+  const { repo, artifact } = buildGuardrailFixture(t, {
+    artifact: { retry: { nTasks: 36, nRounds: 55, roundsPerTaskP50: 2, roundsPerTaskP95: 3 } },
+  });
+  const g = buildCarrier(buildOpts(repo, artifact)).guardrails;
+
+  assert.equal(g.evaluated, false);
+  assert.equal(g.reason, REASON.guardrailBaselineNotReproduced, `got ${g.reason}: ${g.detail}`);
+  assert.equal(g.control.baselineWorkerRoundsReproduced, false);
+  assert.equal(g.control.recomputedFromCarriers.roundsPerTaskP50, 1);
+  assert.equal(g.control.artifact.roundsPerTaskP50, 2);
+  // The re-derived reading is still VISIBLE (the mismatch is disclosed, not hidden).
+  assert.equal(g.workerRoundsPerTask.baselineP50, 1);
+  assert.equal(g.satisfied, null);
+});
+
+test("(l) a carrier truncated before the frozen window ⇒ guardrail-carrier-not-covering-window", (t) => {
+  // The worker-outcome carrier starts INSIDE the candidate window: it cannot witness the frozen
+  // baseline at all (exactly how verification-round.jsonl lost the frozen window).
+  const { repo, artifact } = buildGuardrailFixture(t, {
+    firstTs: "2026-12-11T00:00:00.000Z",
+    workerOutcome: workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), "2026-12-11T00:00:00.000Z", 1_000),
+    baselineStatus: [],
+  });
+  const g = buildCarrier(buildOpts(repo, artifact)).guardrails;
+
+  assert.equal(g.evaluated, false);
+  assert.equal(g.reason, REASON.guardrailCarrierNotCoveringWindow, `got ${g.reason}: ${g.detail}`);
+  assert.equal(g.carriers.workerOutcome.fileFirstTs, "2026-12-11T00:00:00.000Z");
+  assert.equal(g.workerRoundsPerTask.baselineP50, null, "an uncovered window is not a measured 1 round/task");
+  assert.equal(g.firstLandingRate.baseline, null);
+  assert.ok(g.notEvaluated.some((n) => n.reason.includes(REASON.guardrailCarrierNotCoveringWindow)));
+});
+
+test("(m) 3b control: zero interventions is a MEASURED 0.0; a missing carrier is null", (t) => {
+  const zero = buildGuardrailFixture(t, { baselineStatus: [], candidateStatus: [] });
+  const gz = buildCarrier(buildOpts(zero.repo, zero.artifact)).guardrails;
+  assert.equal(gz.evaluated, true, `zero events is readable: ${gz.reason}: ${gz.detail}`);
+  assert.equal(gz.humanInterventionPerLandedTask.baseline, 0, "a measured zero is a reading");
+  assert.equal(gz.humanInterventionPerLandedTask.candidate, 0);
+  assert.equal(gz.regressionPerLandedTask.baseline, 0);
+  assert.equal(gz.verdicts.humanInterventionPerLandedTask, "pass");
+
+  // Same predicate, unreadable input: NULL — never the same shape as the measured 0 above.
+  const none = buildCarrier(buildOpts(buildHealthyFixture(t), writeArtifact(t))).guardrails;
+  assert.equal(none.humanInterventionPerLandedTask.baseline, null);
+  assert.notEqual(none.evaluated, gz.evaluated);
+});
+
 
 // ── the frozen contract the real artifact must keep ────────────────────────────────────────────
 

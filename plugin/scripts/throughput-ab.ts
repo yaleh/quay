@@ -74,6 +74,8 @@ import {
   readGitExtract,
   sha256Hex,
   isoOf,
+  parseTimeMs,
+  SOURCE_SPECS,
   CHANGED_LINE_BUCKETS,
   TOUCHES_BUCKETS,
   TEST_TIERS,
@@ -81,6 +83,7 @@ import {
   countsTowardChangedLines,
   testTierOf,
   type GitExtract,
+  type SourceSpec,
 } from "./execution-throughput-profile.ts";
 import { quantile } from "./dist-stats.ts";
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
@@ -127,6 +130,15 @@ export const REASON = {
   candidateSampleEmpty: "candidate-sample-empty",
   candidateSampleTooSmall: "candidate-sample-too-small",
   bootstrapNotEvaluable: "bootstrap-not-evaluable",
+  // ── guardrails (AC-973): "could not measure" never shares a shape with "measured" ──
+  guardrailCarrierMissing: "guardrail-carrier-missing",
+  guardrailCarrierUnreadable: "guardrail-carrier-unreadable",
+  guardrailCarrierNotCoveringWindow: "guardrail-carrier-not-covering-window",
+  guardrailWindowUnbound: "guardrail-window-unbound",
+  guardrailNoLandedTasks: "guardrail-no-landed-tasks",
+  guardrailNoWorkerRounds: "guardrail-no-worker-rounds",
+  guardrailBaselineControlUnavailable: "guardrail-baseline-control-unavailable",
+  guardrailBaselineNotReproduced: "guardrail-baseline-not-reproduced",
 } as const;
 export type ReasonToken = (typeof REASON)[keyof typeof REASON];
 
@@ -801,6 +813,700 @@ export function buildCandidateComplexity(git: GitExtract, taskIds: string[]): Ca
   };
 }
 
+// ── guardrails (AC-973 / GOAL-918's exit-condition guards) ───────────────────────────────────────
+//
+// AC-973's criterion reads a `guardrails` block on THIS carrier, on the SAME candidate-arm window as
+// the headline metric. Before this block the carrier carried only the benefit side of the exit
+// condition: a window that doubled throughput while first-landing collapsed and human interventions
+// doubled would have passed every goal criterion silently. The four guards and their 口径 are fixed
+// here, BEFORE any number is read, and every unreadable input answers `evaluated:false` with a NAMED
+// reason instead of a 0 (硬规则 3b: a missing value must not read as a healthy measurement).
+//
+// 口径 (all four are read from the SAME production carriers the profile's `retry` block reads; ⛔ no
+// fixture, ⛔ no synthesized value):
+// * worker rounds per task = non-reconstructed `worker-outcome` records per task inside the arm's
+//   window (the profile's `retry.roundsPerTask*` 口径, reused verbatim through SOURCE_SPECS). P50/P95
+//   are the point percentiles of that per-task count over every task with ≥1 round in the window.
+//   The BASELINE arm is re-derived from the carriers and then CONTROLLED against the frozen
+//   artifact's own `retry.roundsPerTaskP50/P95` — a re-derivation that no longer reproduces the
+//   frozen reading is `guardrail-baseline-not-reproduced`, never a silent new baseline.
+// * firstLandingRate = of the arm's accepted landed tasks that have ≥1 worker round in the window,
+//   the share whose landing took exactly ONE round. Denominator = landed∩dispatched (a landed task
+//   with no carrier record is EXCLUDED and counted, never counted as a failed first landing).
+// * regressionPerLandedTask = of the arm's landed tasks, the share that was ROLLED BACK after
+//   landing (a `done → non-done` task-status event in the window). A post-landing rollback is the
+//   carrier-measurable form of "the landing regressed": the fan-in's sharper `task-introduced-red`
+//   classification exists only for the candidate arm (every baseline-window record is
+//   `verdict:not-evaluated`), so it is DISCLOSED as a non-comparable signal rather than used as an
+//   arm-comparable guardrail.
+// * humanInterventionPerLandedTask = of the arm's landed tasks, the share with a `→ needs-human`
+//   event in the window.
+// ⛔ The three proportions are compared in PERCENTAGE POINTS and the rounds reading in PERCENT, both
+// bounds taken verbatim from GOAL-918's body. `evaluated` answers "was the guardrail MEASURED";
+// `satisfied` answers "did it stay inside its bound". A measured violation is `evaluated:true,
+// satisfied:false` — it must never be conflated with "could not measure" (AC-973 reads the pair
+// separately, and only `evaluated:false` is a missing block).
+//
+// ENTRY POINT is unchanged (the producer is run from the MAIN CHECKOUT); the guardrail carriers are
+// read from `<root>/.quay/`, so a worktree run without those carriers answers `evaluated:false`
+// (`guardrail-carrier-missing`) rather than comparing two empty windows.
+
+/** GOAL-918's exit-condition bounds, verbatim from the goal body's `统一指标与退出条件` paragraph. */
+export const GUARDRAIL_BOUNDS = {
+  /** 首次落地率下降不超过 2 个百分点 */
+  firstLandingRateDropPp: 2,
+  /** worker rounds/task P50/P95 不增加超过 5% */
+  workerRoundsIncreasePct: 5,
+  /** 回归 ... 每 landed task 均不增加超过 1 个百分点 */
+  regressionIncreasePp: 1,
+  /** 人工干预 ... 每 landed task 均不增加超过 1 个百分点 */
+  humanInterventionIncreasePp: 1,
+} as const;
+
+/** The carriers the guards read. Names resolve through the profile's SOURCE_SPECS (ONE path/ts-field
+ *  table — ⛔ never a second copy of `.quay/...` paths here). */
+export const GUARDRAIL_CARRIER_TYPES = {
+  workerOutcome: "worker-outcome",
+  taskStatusEvents: "task-status-events",
+  fanInStepTrace: "fan-in-step-trace",
+} as const;
+
+export type GuardrailVerdict = "pass" | "fail" | "not-evaluated";
+
+export interface CarrierWindowRead {
+  type: string;
+  path: string;
+  evaluated: boolean;
+  reason: string | null;
+  lineCount: number;
+  /** Records whose OWN timestamp is inside [startMs, endMs). */
+  inRangeCount: number;
+  malformedLines: number;
+  undatedLines: number;
+  /** Earliest / latest own-timestamp anywhere in the FILE — the coverage witness. A carrier whose
+   *  earliest record is AFTER the window start cannot witness that window (a rotated/truncated
+   *  carrier), which is exactly how `verification-round.jsonl` lost the frozen window. */
+  fileFirstTs: string | null;
+  fileLastTs: string | null;
+  records: unknown[];
+}
+
+/** Read one JSONL carrier, keeping only records whose own timestamp is in `[startMs, endMs)`.
+ *  Mirrors the profile's windowing rules (out-of-window lines are never decoded; malformed and
+ *  undated lines are COUNTED, not silently dropped) but stays synchronous — `buildCarrier` is a
+ *  pure sync function and the four guards must not turn it async. */
+export function readCarrierWindowSync(
+  root: string,
+  type: string,
+  startMs: number,
+  endMs: number,
+): CarrierWindowRead {
+  const base: CarrierWindowRead = {
+    type,
+    path: "",
+    evaluated: false,
+    reason: null,
+    lineCount: 0,
+    inRangeCount: 0,
+    malformedLines: 0,
+    undatedLines: 0,
+    fileFirstTs: null,
+    fileLastTs: null,
+    records: [],
+  };
+  const spec = SOURCE_SPECS.find((s) => s.type === type);
+  if (!spec) return { ...base, reason: `${REASON.guardrailCarrierUnreadable}: no source spec for "${type}"` };
+  const file = path.join(root, spec.relPath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch (e) {
+    return { ...base, path: file, reason: `${REASON.guardrailCarrierMissing}: ${file}: ${(e as Error).message}` };
+  }
+  if (!stat.isFile()) return { ...base, path: file, reason: `${REASON.guardrailCarrierUnreadable}: ${file} is not a file` };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { ...base, path: file, reason: `${REASON.guardrailCarrierUnreadable}: ${file}: ${(e as Error).message}` };
+  }
+  const records: unknown[] = [];
+  let lineCount = 0;
+  let malformedLines = 0;
+  let undatedLines = 0;
+  let firstMs = Number.POSITIVE_INFINITY;
+  let lastMs = Number.NEGATIVE_INFINITY;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    lineCount += 1;
+    let rec: unknown = null;
+    let decoded = false;
+    let t = rawTsOfLine(line, spec.tsFields);
+    if (t === null) {
+      try {
+        rec = JSON.parse(line);
+        decoded = true;
+      } catch {
+        malformedLines += 1;
+        continue;
+      }
+      t = ownTimeOf(rec, spec.tsFields);
+      if (t === null) {
+        undatedLines += 1;
+        continue;
+      }
+    }
+    if (t < firstMs) firstMs = t;
+    if (t > lastMs) lastMs = t;
+    if (t < startMs || t >= endMs) continue;
+    if (!decoded) {
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        malformedLines += 1;
+        continue;
+      }
+    }
+    records.push(rec);
+  }
+  const readable = lineCount > 0;
+  // A file whose every in-range line is malformed is UNPARSEABLE, not "0 records" (3b mirror half).
+  const unparseable = records.length === 0 && malformedLines > 0;
+  return {
+    type,
+    path: file,
+    evaluated: readable && !unparseable,
+    reason: unparseable
+      ? `${REASON.guardrailCarrierUnreadable}: ${file}: every in-range line failed JSON.parse`
+      : readable
+        ? null
+        : `${REASON.guardrailCarrierUnreadable}: ${file}: carrier-empty`,
+    lineCount,
+    inRangeCount: records.length,
+    malformedLines,
+    undatedLines,
+    fileFirstTs: Number.isFinite(firstMs) ? isoOf(firstMs) : null,
+    fileLastTs: Number.isFinite(lastMs) ? isoOf(lastMs) : null,
+    records,
+  };
+}
+
+/** Cheap pre-decode timestamp lookup (the big carriers are hundreds of MB; a regex avoids decoding
+ *  out-of-window history). Position is not claimed here — the record's OWN field is re-read after
+ *  decode for the coverage witness. */
+function rawTsOfLine(line: string, fields: string[]): number | null {
+  for (const f of fields) {
+    const m = new RegExp(`"${f}"\\s*:\\s*"([^"]+)"`).exec(line);
+    if (m) {
+      const t = parseTimeMs(m[1]);
+      if (t !== null) return t;
+    }
+  }
+  return null;
+}
+
+function ownTimeOf(rec: unknown, fields: string[]): number | null {
+  if (!rec || typeof rec !== "object") return null;
+  for (const f of fields) {
+    const t = parseTimeMs((rec as Record<string, unknown>)[f]);
+    if (t !== null) return t;
+  }
+  return null;
+}
+
+/** One arm's guardrail readings. Every field that would carry a number is `null` when its input is
+ *  unreadable or its denominator is empty — never 0. */
+export interface GuardrailArm {
+  windowStart: string;
+  windowEnd: string;
+  windowHours: number;
+  landedTasks: number;
+  /** Counts are `null` (not 0) when their carrier is unreadable or does not cover the window: a
+   *  count read off an absent/truncated carrier is a false reading, not an empty one. */
+  tasksWithWorkerRounds: number | null;
+  roundsPerTaskP50: number | null;
+  roundsPerTaskP95: number | null;
+  /** landed ∩ dispatched, and how many of those landed in exactly one round. */
+  landedWithWorkerRounds: number | null;
+  firstRoundLandings: number | null;
+  firstLandingRate: number | null;
+  regressedLandedTasks: number | null;
+  regressionPerLandedTask: number | null;
+  humanInterventionLandedTasks: number | null;
+  humanInterventionPerLandedTask: number | null;
+  /** The fan-in's sharper regression classification. DISCLOSURE ONLY: it is not arm-comparable
+   *  (every frozen-window record is `verdict:not-evaluated`), so it never feeds the guardrail. */
+  taskIntroducedRed: {
+    evaluated: boolean;
+    classified: number;
+    hardRed: number;
+    exempt: number;
+    notEvaluated: number;
+    reason: string | null;
+  };
+  reasons: string[];
+}
+
+export interface GuardrailArmInputs {
+  windowStartMs: number;
+  windowEndMs: number;
+  landedIds: string[];
+  workerOutcome: CarrierWindowRead;
+  taskStatusEvents: CarrierWindowRead;
+  fanInStepTrace: CarrierWindowRead;
+}
+
+function shareOf(n: number, d: number): number | null {
+  return d > 0 ? Math.round((n / d) * 1e6) / 1e6 : null;
+}
+
+/** Can this carrier WITNESS a window starting at `startMs`? A carrier whose earliest record is
+ *  after the window start was rotated/created later — its silence about that window is not a 0. */
+export function coversWindow(read: CarrierWindowRead, startMs: number): boolean {
+  if (read.fileFirstTs === null) return false;
+  const first = Date.parse(read.fileFirstTs);
+  return Number.isFinite(first) && first <= startMs;
+}
+
+export function readGuardrailArm(input: GuardrailArmInputs): GuardrailArm {
+  const { windowStartMs, windowEndMs, landedIds } = input;
+  const reasons: string[] = [];
+  const inWin = (rec: unknown, tsFields: string[]): boolean => {
+    const t = ownTimeOf(rec, tsFields);
+    return t !== null && t >= windowStartMs && t < windowEndMs;
+  };
+  const woUsable = input.workerOutcome.evaluated && coversWindow(input.workerOutcome, windowStartMs);
+  const tsUsable = input.taskStatusEvents.evaluated && coversWindow(input.taskStatusEvents, windowStartMs);
+  if (!woUsable) {
+    reasons.push(
+      input.workerOutcome.reason ??
+        `${REASON.guardrailCarrierNotCoveringWindow}: worker-outcome ${input.workerOutcome.path} ` +
+          `first record ${input.workerOutcome.fileFirstTs} is after this arm's window start ${isoOf(windowStartMs)}`,
+    );
+  }
+  if (!tsUsable) {
+    reasons.push(
+      input.taskStatusEvents.reason ??
+        `${REASON.guardrailCarrierNotCoveringWindow}: task-status-events ${input.taskStatusEvents.path} ` +
+          `first record ${input.taskStatusEvents.fileFirstTs} is after this arm's window start ${isoOf(windowStartMs)}`,
+    );
+  }
+
+  // ── worker rounds (the profile's retry 口径: non-reconstructed records per task) ──
+  const roundsByTask = new Map<string, number>();
+  for (const rec of input.workerOutcome.records) {
+    if (!inWin(rec, ["ts"])) continue;
+    const r = rec as Record<string, unknown>;
+    if (r.reconstructed === true) continue;
+    if (typeof r.task !== "string") continue;
+    roundsByTask.set(r.task, (roundsByTask.get(r.task) ?? 0) + 1);
+  }
+  const rounds = [...roundsByTask.values()];
+  const landedWithRounds = landedIds.filter((id) => roundsByTask.has(id));
+  const firstRoundLandings = landedWithRounds.filter((id) => roundsByTask.get(id) === 1).length;
+
+  // ── post-landing rollbacks / human interventions ──
+  const regressed = new Set<string>();
+  const human = new Set<string>();
+  for (const rec of input.taskStatusEvents.records) {
+    if (!inWin(rec, ["ts", "at"])) continue;
+    const r = rec as Record<string, unknown>;
+    if (typeof r.taskId !== "string") continue;
+    if (r.to === "needs-human") human.add(r.taskId);
+    if (r.from === "done" && r.to !== "done") regressed.add(r.taskId);
+  }
+  const regressedLanded = landedIds.filter((id) => regressed.has(id)).length;
+  const humanLanded = landedIds.filter((id) => human.has(id)).length;
+
+  // ── the disclosure signal (not arm-comparable, never a guardrail input) ──
+  let classified = 0;
+  let hardRed = 0;
+  let exempt = 0;
+  let notEvaluated = 0;
+  for (const rec of input.fanInStepTrace.records) {
+    if (!inWin(rec, ["ts"])) continue;
+    const r = rec as Record<string, unknown>;
+    if (r.step !== "baseline-red" || r.event !== "step-end") continue;
+    classified += 1;
+    if (r.hardReason === "task-introduced-red" || r.verdict === "hard-red") hardRed += 1;
+    else if (r.verdict === "exempt") exempt += 1;
+    else notEvaluated += 1;
+  }
+
+  if (landedIds.length === 0) reasons.push(REASON.guardrailNoLandedTasks);
+  if (woUsable && rounds.length === 0) reasons.push(REASON.guardrailNoWorkerRounds);
+
+  return {
+    windowStart: isoOf(windowStartMs),
+    windowEnd: isoOf(windowEndMs),
+    windowHours: (windowEndMs - windowStartMs) / HOUR_MS,
+    landedTasks: landedIds.length,
+    tasksWithWorkerRounds: woUsable ? rounds.length : null,
+    roundsPerTaskP50: woUsable && rounds.length > 0 ? quantile(rounds, 0.5) : null,
+    roundsPerTaskP95: woUsable && rounds.length > 0 ? quantile(rounds, 0.95) : null,
+    landedWithWorkerRounds: woUsable ? landedWithRounds.length : null,
+    firstRoundLandings: woUsable ? firstRoundLandings : null,
+    firstLandingRate: woUsable ? shareOf(firstRoundLandings, landedWithRounds.length) : null,
+    regressedLandedTasks: tsUsable ? regressedLanded : null,
+    regressionPerLandedTask: tsUsable ? shareOf(regressedLanded, landedIds.length) : null,
+    humanInterventionLandedTasks: tsUsable ? humanLanded : null,
+    humanInterventionPerLandedTask: tsUsable ? shareOf(humanLanded, landedIds.length) : null,
+    taskIntroducedRed: {
+      evaluated: input.fanInStepTrace.evaluated,
+      classified,
+      hardRed,
+      exempt,
+      notEvaluated,
+      reason: input.fanInStepTrace.evaluated ? null : input.fanInStepTrace.reason,
+    },
+    reasons,
+  };
+}
+
+/** The frozen artifact's own retry reading — the CONTROL the re-derived baseline guardrail must
+ *  reproduce (⛔ the frozen baseline is never silently swapped for a fresh re-derivation). */
+export interface ArtifactRetryReading {
+  evaluated: boolean;
+  roundsPerTaskP50: number | null;
+  roundsPerTaskP95: number | null;
+  nTasks: number | null;
+  nRounds: number | null;
+  reason: string | null;
+}
+
+export function readArtifactRetry(artifactPath: string): ArtifactRetryReading {
+  const dead = (reason: string): ArtifactRetryReading => ({
+    evaluated: false,
+    roundsPerTaskP50: null,
+    roundsPerTaskP95: null,
+    nTasks: null,
+    nRounds: null,
+    reason,
+  });
+  let doc: any;
+  try {
+    doc = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+  } catch (e) {
+    return dead(`${REASON.guardrailBaselineControlUnavailable}: cannot read ${artifactPath}: ${(e as Error).message}`);
+  }
+  const project = (Array.isArray(doc?.projects) ? doc.projects : []).find((p: any) => p && p.id === BASELINE_PROJECT_ID);
+  if (!project) return dead(`${REASON.guardrailBaselineControlUnavailable}: no project id="${BASELINE_PROJECT_ID}"`);
+  const retry = project.retry;
+  const p50 = typeof retry?.roundsPerTaskP50 === "number" && Number.isFinite(retry.roundsPerTaskP50) ? retry.roundsPerTaskP50 : null;
+  const p95 = typeof retry?.roundsPerTaskP95 === "number" && Number.isFinite(retry.roundsPerTaskP95) ? retry.roundsPerTaskP95 : null;
+  if (p50 === null || p95 === null) {
+    return {
+      ...dead(`${REASON.guardrailBaselineControlUnavailable}: quay.retry has no numeric roundsPerTaskP50/P95`),
+      nTasks: typeof retry?.nTasks === "number" ? retry.nTasks : null,
+      nRounds: typeof retry?.nRounds === "number" ? retry.nRounds : null,
+    };
+  }
+  return {
+    evaluated: true,
+    roundsPerTaskP50: p50,
+    roundsPerTaskP95: p95,
+    nTasks: typeof retry?.nTasks === "number" ? retry.nTasks : null,
+    nRounds: typeof retry?.nRounds === "number" ? retry.nRounds : null,
+    reason: null,
+  };
+}
+
+/** A carrier read with its records stripped — what the artifact records about its own inputs. */
+export type CarrierWindowSummary = Omit<CarrierWindowRead, "records">;
+
+export function carrierSummary(read: CarrierWindowRead): CarrierWindowSummary {
+  const { records: _records, ...rest } = read;
+  return rest;
+}
+
+export interface GuardrailsBlock {  /** Was every guardrail MEASURED? (A violated bound is still `evaluated:true`.) */
+  evaluated: boolean;
+  reason: ReasonToken | null;
+  detail: string | null;
+  /** The candidate arm's window, VERBATIM — the guards are read on the same pair of arms as the
+   *  headline metric (the arms' disjointness is AC-970's judge, not this block's). */
+  window: { start: string; end: string };
+  windowSource: string;
+  bounds: typeof GUARDRAIL_BOUNDS;
+  satisfied: boolean | null;
+  verdicts: {
+    firstLandingRate: GuardrailVerdict;
+    workerRoundsPerTaskP50: GuardrailVerdict;
+    workerRoundsPerTaskP95: GuardrailVerdict;
+    regressionPerLandedTask: GuardrailVerdict;
+    humanInterventionPerLandedTask: GuardrailVerdict;
+  };
+  firstLandingRate: {
+    baseline: number | null;
+    candidate: number | null;
+    dropPp: number | null;
+    baselineLandedWithWorkerRounds: number | null;
+    candidateLandedWithWorkerRounds: number | null;
+  };
+  workerRoundsPerTask: {
+    baselineP50: number | null;
+    candidateP50: number | null;
+    baselineP95: number | null;
+    candidateP95: number | null;
+    increasePctP50: number | null;
+    increasePctP95: number | null;
+  };
+  regressionPerLandedTask: {
+    baseline: number | null;
+    candidate: number | null;
+    increasePp: number | null;
+    baselineRegressedLanded: number | null;
+    candidateRegressedLanded: number | null;
+  };
+  humanInterventionPerLandedTask: {
+    baseline: number | null;
+    candidate: number | null;
+    increasePp: number | null;
+    baselineIntervenedLanded: number | null;
+    candidateIntervenedLanded: number | null;
+  };
+  control: {
+    baselineWorkerRoundsReproduced: boolean | null;
+    artifact: ArtifactRetryReading;
+    recomputedFromCarriers: { roundsPerTaskP50: number | null; roundsPerTaskP95: number | null };
+    reason: ReasonToken | null;
+    detail: string | null;
+  };
+  /** What was READ from each carrier — the counts and the coverage witness, ⛔ never the records
+   *  themselves (embedding them would inflate this artifact by two orders of magnitude). */
+  carriers: Record<string, CarrierWindowSummary>;
+  arms: { baseline: GuardrailArm; candidate: GuardrailArm };
+  definitions: Record<string, string>;
+  notEvaluated: { id: string; reason: string }[];
+}
+
+export interface GuardrailsOptions {
+  root: string;
+  baselineArtifactPath: string;
+  baselineLandedIds: string[];
+  candidateLandedIds: string[];
+  windowStartIso: string;
+  windowEndIso: string;
+}
+
+/** Read the four guards on the SAME two-arm window pair the headline metric uses. */
+export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
+  const root = path.resolve(opts.root);
+  const candStartMs = Date.parse(opts.windowStartIso);
+  const candEndMs = Date.parse(opts.windowEndIso);
+  const baseStartMs = Date.parse(BASELINE_WINDOW.startIso);
+  const baseEndMs = Date.parse(BASELINE_WINDOW.endIso);
+  const window = { start: opts.windowStartIso, end: opts.windowEndIso };
+  const definitions = {
+    workerRoundsPerTask:
+      "non-reconstructed worker-outcome records per task inside the arm's window (the profile's retry.roundsPerTask* 口径); P50/P95 are point percentiles over every task with ≥1 round in the window",
+    firstLandingRate:
+      "of the arm's accepted landed tasks that carry ≥1 worker round in the window, the share whose landing took exactly ONE round; a landed task with no carrier record is excluded and counted, never treated as a failed first landing",
+    regressionPerLandedTask:
+      "of the arm's accepted landed tasks, the share rolled back after landing (a done→non-done task-status event inside the window); the fan-in's task-introduced-red classification is disclosed in arms[*].taskIntroducedRed but is NOT arm-comparable, so it is never the guardrail input",
+    humanInterventionPerLandedTask:
+      "of the arm's accepted landed tasks, the share with a → needs-human task-status event inside the window",
+    comparison:
+      "firstLandingRate / regressionPerLandedTask / humanInterventionPerLandedTask are proportions compared in PERCENTAGE POINTS; workerRoundsPerTask is compared in PERCENT. evaluated = measured; satisfied = inside every bound (a measured violation is evaluated:true, satisfied:false)",
+  } satisfies Record<string, string>;
+
+  // Read each carrier ONCE across the union of the two arm windows (one pass, then split per arm).
+  const unionStart = Math.min(baseStartMs, candStartMs);
+  const unionEnd = Math.max(baseEndMs, candEndMs);
+  const carriers: Record<string, CarrierWindowRead> = {
+    workerOutcome: readCarrierWindowSync(root, GUARDRAIL_CARRIER_TYPES.workerOutcome, unionStart, unionEnd),
+    taskStatusEvents: readCarrierWindowSync(root, GUARDRAIL_CARRIER_TYPES.taskStatusEvents, unionStart, unionEnd),
+    fanInStepTrace: readCarrierWindowSync(root, GUARDRAIL_CARRIER_TYPES.fanInStepTrace, unionStart, unionEnd),
+  };
+  const baselineArm = readGuardrailArm({
+    windowStartMs: baseStartMs,
+    windowEndMs: baseEndMs,
+    landedIds: opts.baselineLandedIds,
+    workerOutcome: carriers.workerOutcome!,
+    taskStatusEvents: carriers.taskStatusEvents!,
+    fanInStepTrace: carriers.fanInStepTrace!,
+  });
+  const candidateArm = readGuardrailArm({
+    windowStartMs: candStartMs,
+    windowEndMs: candEndMs,
+    landedIds: opts.candidateLandedIds,
+    workerOutcome: carriers.workerOutcome!,
+    taskStatusEvents: carriers.taskStatusEvents!,
+    fanInStepTrace: carriers.fanInStepTrace!,
+  });
+
+  const notEvaluated: { id: string; reason: string }[] = [];
+  const fail = (id: string, reason: string): void => {
+    notEvaluated.push({ id, reason });
+  };
+
+  // ── window binding: the guards are read on the candidate arm's OWN edges ──
+  const windowUsable = Number.isFinite(candStartMs) && Number.isFinite(candEndMs) && candEndMs > candStartMs;
+  const reasonsSeen: ReasonToken[] = [];
+  if (!windowUsable) {
+    reasonsSeen.push(REASON.guardrailWindowUnbound);
+    fail("window", `candidate window ${opts.windowStartIso} → ${opts.windowEndIso} is not a positive interval`);
+  }
+
+  // ── carrier readability + coverage of BOTH arms ──
+  for (const [key, read] of Object.entries(carriers)) {
+    if (key === "fanInStepTrace") continue; // disclosure only — its absence never voids the guards
+    if (!read.evaluated) {
+      const token = (read.reason ?? "").startsWith(REASON.guardrailCarrierMissing)
+        ? REASON.guardrailCarrierMissing
+        : REASON.guardrailCarrierUnreadable;
+      if (!reasonsSeen.includes(token)) reasonsSeen.push(token);
+      fail(key, read.reason ?? `${REASON.guardrailCarrierUnreadable}: unknown`);
+      continue;
+    }
+    // Coverage: a carrier whose earliest record is AFTER an arm's window start cannot witness that
+    // arm (a rotated/truncated carrier reads as "0 events", which is exactly the 3b trap).
+    if (!coversWindow(read, baseStartMs)) {
+      reasonsSeen.push(REASON.guardrailCarrierNotCoveringWindow);
+      fail(
+        key,
+        `${REASON.guardrailCarrierNotCoveringWindow}: ${read.path} first record ${read.fileFirstTs} ` +
+          `is after the baseline window start ${BASELINE_WINDOW.startIso}`,
+      );
+    }
+  }
+  for (const arm of [baselineArm, candidateArm]) {
+    for (const r of arm.reasons) {
+      const token = (Object.values(REASON) as string[]).find((t) => r.startsWith(t));
+      if (!token) continue;
+      if (!reasonsSeen.includes(token as ReasonToken)) reasonsSeen.push(token as ReasonToken);
+      fail(arm === baselineArm ? "baseline-arm" : "candidate-arm", r);
+    }
+  }
+
+  // ── the baseline control: the re-derived baseline rounds must reproduce the frozen artifact ──
+  const artifact = readArtifactRetry(opts.baselineArtifactPath);
+  const recomputed = {
+    roundsPerTaskP50: baselineArm.roundsPerTaskP50,
+    roundsPerTaskP95: baselineArm.roundsPerTaskP95,
+  };
+  let reproduced: boolean | null = null;
+  let controlReason: ReasonToken | null = null;
+  let controlDetail: string | null = null;
+  if (!artifact.evaluated) {
+    controlReason = REASON.guardrailBaselineControlUnavailable;
+    controlDetail = artifact.reason;
+  } else if (recomputed.roundsPerTaskP50 === null || recomputed.roundsPerTaskP95 === null) {
+    controlReason = REASON.guardrailCarrierUnreadable;
+    controlDetail = "the baseline arm produced no rounds/task reading to compare with the frozen artifact";
+  } else {
+    reproduced =
+      recomputed.roundsPerTaskP50 === artifact.roundsPerTaskP50 &&
+      recomputed.roundsPerTaskP95 === artifact.roundsPerTaskP95;
+    if (!reproduced) {
+      controlReason = REASON.guardrailBaselineNotReproduced;
+      controlDetail =
+        `recomputed rounds/task P50=${recomputed.roundsPerTaskP50} P95=${recomputed.roundsPerTaskP95}; ` +
+        `frozen artifact ${artifact.roundsPerTaskP50}/${artifact.roundsPerTaskP95}`;
+    }
+  }
+  if (controlReason) {
+    if (!reasonsSeen.includes(controlReason)) reasonsSeen.push(controlReason);
+    fail("baseline-control", `${controlReason}: ${controlDetail ?? ""}`);
+  }
+
+  // ── readings + verdicts ──
+  const num = (v: number | null): boolean => typeof v === "number" && Number.isFinite(v);
+  const fl = {
+    baseline: baselineArm.firstLandingRate,
+    candidate: candidateArm.firstLandingRate,
+    dropPp:
+      num(baselineArm.firstLandingRate) && num(candidateArm.firstLandingRate)
+        ? Math.round(((baselineArm.firstLandingRate! - candidateArm.firstLandingRate!) * 100) * 1e4) / 1e4
+        : null,
+    baselineLandedWithWorkerRounds: baselineArm.landedWithWorkerRounds,
+    candidateLandedWithWorkerRounds: candidateArm.landedWithWorkerRounds,
+  };
+  const increasePct = (b: number | null, c: number | null): number | null =>
+    num(b) && num(c) && b! > 0 ? Math.round((((c! - b!) / b!) * 100) * 1e4) / 1e4 : null;
+  const increasePp = (b: number | null, c: number | null): number | null =>
+    num(b) && num(c) ? Math.round(((c! - b!) * 100) * 1e4) / 1e4 : null;
+  const wr = {
+    baselineP50: baselineArm.roundsPerTaskP50,
+    candidateP50: candidateArm.roundsPerTaskP50,
+    baselineP95: baselineArm.roundsPerTaskP95,
+    candidateP95: candidateArm.roundsPerTaskP95,
+    increasePctP50: increasePct(baselineArm.roundsPerTaskP50, candidateArm.roundsPerTaskP50),
+    increasePctP95: increasePct(baselineArm.roundsPerTaskP95, candidateArm.roundsPerTaskP95),
+  };
+  const rg = {
+    baseline: baselineArm.regressionPerLandedTask,
+    candidate: candidateArm.regressionPerLandedTask,
+    increasePp: increasePp(baselineArm.regressionPerLandedTask, candidateArm.regressionPerLandedTask),
+    baselineRegressedLanded: baselineArm.regressedLandedTasks,
+    candidateRegressedLanded: candidateArm.regressedLandedTasks,
+  };
+  const hi = {
+    baseline: baselineArm.humanInterventionPerLandedTask,
+    candidate: candidateArm.humanInterventionPerLandedTask,
+    increasePp: increasePp(baselineArm.humanInterventionPerLandedTask, candidateArm.humanInterventionPerLandedTask),
+    baselineIntervenedLanded: baselineArm.humanInterventionLandedTasks,
+    candidateIntervenedLanded: candidateArm.humanInterventionLandedTasks,
+  };
+  // A reading that could not be measured is "not-evaluated" — ⛔ never "fail" (that would claim a
+  // violation) and ⛔ never "pass".
+  const verdictPct = (v: number | null, boundPct: number): GuardrailVerdict =>
+    v === null ? "not-evaluated" : v > boundPct ? "fail" : "pass";
+  const verdictPp = (v: number | null, boundPp: number): GuardrailVerdict =>
+    v === null ? "not-evaluated" : v > boundPp ? "fail" : "pass";
+  const verdicts = {
+    firstLandingRate: verdictPp(fl.dropPp, GUARDRAIL_BOUNDS.firstLandingRateDropPp),
+    workerRoundsPerTaskP50: verdictPct(wr.increasePctP50, GUARDRAIL_BOUNDS.workerRoundsIncreasePct),
+    workerRoundsPerTaskP95: verdictPct(wr.increasePctP95, GUARDRAIL_BOUNDS.workerRoundsIncreasePct),
+    regressionPerLandedTask: verdictPp(rg.increasePp, GUARDRAIL_BOUNDS.regressionIncreasePp),
+    humanInterventionPerLandedTask: verdictPp(hi.increasePp, GUARDRAIL_BOUNDS.humanInterventionIncreasePp),
+  };
+  const measurementsReadable =
+    num(fl.baseline) && num(fl.candidate) &&
+    num(wr.baselineP50) && num(wr.candidateP50) && num(wr.baselineP95) && num(wr.candidateP95) &&
+    num(rg.baseline) && num(rg.candidate) &&
+    num(hi.baseline) && num(hi.candidate);
+  const evaluated = windowUsable && notEvaluated.length === 0 && measurementsReadable && reproduced === true;
+  const verdictList = Object.values(verdicts);
+  const satisfied = !evaluated
+    ? null
+    : verdictList.some((v) => v === "fail")
+      ? false
+      : verdictList.every((v) => v === "pass")
+        ? true
+        : null;
+
+  const firstReason = reasonsSeen[0] ?? null;
+  return {
+    evaluated,
+    reason: evaluated ? null : (firstReason ?? REASON.guardrailCarrierUnreadable),
+    detail: evaluated
+      ? null
+      : notEvaluated.map((n) => `${n.id}: ${n.reason}`).join(" | ") ||
+        "the four guardrail readings are not both-arm numeric",
+    window,
+    windowSource: "candidate.windowStart/End (the same arm pair the headline metric reads)",
+    bounds: GUARDRAIL_BOUNDS,
+    satisfied,
+    verdicts,
+    firstLandingRate: fl,
+    workerRoundsPerTask: wr,
+    regressionPerLandedTask: rg,
+    humanInterventionPerLandedTask: hi,
+    control: {
+      baselineWorkerRoundsReproduced: reproduced,
+      artifact,
+      recomputedFromCarriers: recomputed,
+      reason: controlReason,
+      detail: controlDetail,
+    },
+    carriers: Object.fromEntries(Object.entries(carriers).map(([k, r]) => [k, carrierSummary(r)])),
+    arms: { baseline: baselineArm, candidate: candidateArm },
+    definitions,
+    notEvaluated,
+  };
+}
+
 // ── the carrier document ─────────────────────────────────────────────────────────────────────────
 
 export interface CarrierOptions {
@@ -831,6 +1537,8 @@ export interface CarrierDoc {
   candidate: ArmReading & { evaluated: boolean; reason: ReasonToken | null; detail: string | null };
   changeAnchor: ChangeAnchorReading;
   bootstrap: BootstrapResult;
+  /** AC-973's guardrail half: the same carrier, the same candidate-arm window, four guards. */
+  guardrails: GuardrailsBlock;
   complexity: {
     evaluated: boolean;
     reason: string | null;
@@ -922,18 +1630,19 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     if (candidateReason) noteReason("candidate", candidateReason);
   }
 
+  // The frozen window's OWN landed set (first flip per distinct id) — the bootstrap's resampling
+  // frame AND the guardrail baseline's denominator. ⛔ never the artifact's aggregate alone.
+  const baselineLanded = readArmWindow(
+    fullHistory.landed,
+    Date.parse(BASELINE_WINDOW.startIso),
+    Date.parse(BASELINE_WINDOW.endIso),
+  );
   const bootstrap =
     baseline.evaluated && candidate.evaluated
       ? bootstrapRateDifference(
           {
             ...baseline,
-            // The resampling frame is the baseline window's OWN landed set (first flip per distinct
-            // id), read through the same ONE口径 — never the artifact's aggregate alone.
-            ...readArmWindow(
-              fullHistory.landed,
-              Date.parse(BASELINE_WINDOW.startIso),
-              Date.parse(BASELINE_WINDOW.endIso),
-            ),
+            ...baselineLanded,
             acceptedLandedTasksPerHour: baseline.acceptedLandedTasksPerHour,
             landedTasks: baseline.landedTasks ?? 0,
           } satisfies ArmReading,
@@ -947,6 +1656,21 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           bootstrapAssumption(baseline, candidate),
         );
   if (!bootstrap.evaluated && bootstrap.reason) noteReason("bootstrap", bootstrap.reason);
+
+  // ── AC-973's guardrail half ──
+  // Read on the SAME two arms (the candidate arm's own window edges) and the same production
+  // carriers. ⛔ Independent of the headline metric's sample floor: a short candidate window whose
+  // throughput sample is `candidate-sample-too-small` still has guardrail readings, and a guardrail
+  // that cannot be measured answers `evaluated:false` — neither face is folded into the other.
+  const guardrails = buildGuardrails({
+    root,
+    baselineArtifactPath: artifactPath,
+    baselineLandedIds: baselineLanded.taskIds,
+    candidateLandedIds: candidate.taskIds,
+    windowStartIso: candidate.windowStart,
+    windowEndIso: candidate.windowEnd,
+  });
+  if (!guardrails.evaluated && guardrails.reason) noteReason("guardrails", guardrails.reason);
 
   const candidateComplexity = buildCandidateComplexity(fullHistory, candidate.taskIds);
   // The baseline axis is the frozen artifact's OWN buckets, verbatim. An unreadable artifact yields
@@ -1044,6 +1768,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     candidate,
     changeAnchor,
     bootstrap,
+    guardrails,
     complexity: {
       evaluated: candidateComplexity.evaluated,
       reason: candidateComplexity.reason,
@@ -1166,7 +1891,10 @@ export function main(argv = process.argv.slice(2)): number {
         `baseline=${doc.baseline.acceptedLandedTasksPerHour ?? "—"} ` +
         `candidateLanded=${doc.candidate.landedTasks} ` +
         `candidate=${doc.candidate.acceptedLandedTasksPerHour ?? "—"} ` +
-        `ciLow=${doc.bootstrap.ciLow ?? "—"} -> ${out}`,
+        `ciLow=${doc.bootstrap.ciLow ?? "—"} ` +
+        `guardrails=${
+          doc.guardrails.evaluated ? (doc.guardrails.satisfied ? "ok" : "violated") : `NOT-EVALUATED (${doc.guardrails.reason})`
+        } -> ${out}`,
     );
   }
   return 0;
