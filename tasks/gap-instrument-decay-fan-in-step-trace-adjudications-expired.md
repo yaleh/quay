@@ -124,3 +124,11 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 - 重写原因：AC1/AC3/AC5 的期望读数停在 2026-12-04 的 7 组；今天实读 6 组且组成变化（见开头现状更新）。AC4 去掉被判为不可派的长句（`judgeUnsatisfiableUnannotatedAc`）。
 - 停车记录：下面的两条 `## Needs-Human` 保留为历史；`needs-human-parking-recheck` 今天判 `parking-reason-stale`（`unsatisfiableUnannotatedAc` 在当前 body 上 clean）。
 - 本次重发只做复核与续期，不新增机制。
+
+## Blocker
+
+**2026-12-12T05:27:18.280Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 4/9，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：113eed47-c292-4a40-acaa-c63a9e9a30de
