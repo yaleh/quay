@@ -2,7 +2,7 @@
 id: gap-meta-guardrailsblock
 title: throughput-ab 生产载体不产出 guardrails 块：AC-973 的护栏半（首次落地率 / worker rounds
   P50,P95 / 回归与人工干预每 landed task）无产出者
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
