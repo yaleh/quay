@@ -1,7 +1,7 @@
 ---
 id: gap-meta-incremental-finding-fingerprint
 title: P2 META-INCREMENTAL：finding fingerprint 增量扫描与跨轮去重
-status: ready
+status: done
 labels:
   - gap
   - optimization
