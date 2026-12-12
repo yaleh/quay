@@ -872,12 +872,19 @@ function discardedTouchedPaths(root: string): string[] | null {
   }
 }
 
-/** 路径是否落在任务板/文档面（DOC_SURFACES 单一真相源）。`tasks/` 等条目自带尾斜杠 ⇒ 同时匹配
- *  目录本身与其内容（`tasks` / `tasks/x.md`）。未知路径 ⇒ false（fail-closed，硬规则 3b）。 */
-function isDiscardableSurfacePath(rel: string): boolean {
+/** 路径是否落在**给定的**面清单里（`tasks/` 等条目自带尾斜杠 ⇒ 同时匹配目录本身与其内容
+ *  （`tasks` / `tasks/x.md`））。⛔ 只有这一份匹配实现：可弃性判定（DOC_SURFACES）与
+ *  恢复归档判定（`RECOVERY_ARCHIVE_SURFACES`）共用它——硬规则 1/5b，不写第二份前缀匹配。
+ *  未知路径 ⇒ false（fail-closed，硬规则 3b）。 */
+function matchesSurfacePath(rel: string, surfaces: readonly string[]): boolean {
   const p = String(rel).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
   if (!p) return true;
-  return DOC_SURFACES.some((s) => (s.endsWith("/") ? p === s.slice(0, -1) || p.startsWith(s) : p === s));
+  return surfaces.some((s) => (s.endsWith("/") ? p === s.slice(0, -1) || p.startsWith(s) : p === s));
+}
+
+/** 路径是否落在任务板/文档面（DOC_SURFACES 单一真相源）。 */
+function isDiscardableSurfacePath(rel: string): boolean {
+  return matchesSurfacePath(rel, DOC_SURFACES);
 }
 
 /** 可弃性判定结果（三态可区分：可弃 / 不可弃【带成因】/ 读不懂——⛔ 后两者不同形，硬规则 3b）。 */
@@ -906,6 +913,110 @@ export function discardedCommitsAreDisposable(root: string): DiscardabilityVerdi
     return { disposable: false, reason: "develop-missing-task-board", offendingPaths: [] };
   }
   return { disposable: true, reason: "disposable", offendingPaths: [] };
+}
+
+// ── 终局解的【恢复把手】：reset 前把被丢弃的板面提交写成 patch ─────────────────────────────────
+//
+// 问题（gap-doc-develop-discard-patch-recovery-handle，人 2026-12-12 裁定 = 选项 A + 恢复把手）：
+// `git reset --hard develop` 之后，被丢弃的 doc 侧提交只剩 reflog（90 天）与事件里的 50 条 oneline
+// （`discarded`）——**没有任何可重建的内容**。生产读数：4 次 take-develop 中 2 次丢弃非空
+// （2026-09-07 丢 14 条 `goals:` 写盘、2026-09-15 丢 1 条 `tasks:` promotion），恢复只能靠 reflog
+// 或外部备份。
+//
+// 裁定：**保留**「取 develop 永远是有效解 ⇒ 语义同步必成功、永不卡死」的不变式（⛔ 不改成拒绝），
+// 只加一个**条件性**恢复产物——当丢弃集合含 `tasks/` 或 `goals/` 时，reset 前把这些提交在这些面上的
+// diff 写进 `.quay/doc-develop-sync-archive/<ts>.patch`，事件里用 `archivePatch` 引用它。
+// ⛔ 不含 `tasks/`/`goals/` 的丢弃**不生成**（常态路径零新增成本）——存档面刻意窄于 DOC_SURFACES：
+// `docs/`、`adr/` 等文档面可从 develop 侧重写，任务板/目标存储是**状态载体**，丢了就是丢状态。
+// ⛔ 写 patch 失败**不改判**（不变式优先）：只把成因写进事件的 `archivePatchError`——「没东西可归档」
+// （`archivePatch: null` 且无 error 字段）与「该归档却没归档成」（error 字段在场）由此不同形
+// （硬规则 3b）。
+
+/** 恢复归档的落点（runtime 产物，与 `.quay/doc-develop-sync.jsonl` 同族；人 2026-12-12 裁定具名）。 */
+export const DISCARD_ARCHIVE_DIR_REL = ".quay/doc-develop-sync-archive";
+
+/** 触发归档的**状态载体面**（裁定原文：`tasks/` 或 `goals/`）。⛔ 是 DOC_SURFACES 的**子集**，
+ *  不是第二份文档面清单——复用上面同一个 `matchesSurfacePath`。 */
+export const RECOVERY_ARCHIVE_SURFACES: readonly string[] = ["tasks/", "goals/"];
+
+/** `archiveDiscardedBoardCommits` 的三态读数（硬规则 3b）：
+ *   · needed:false                                  — 丢弃集合不含板面 ⇒ 不写文件（事件 `archivePatch: null`）。
+ *   · needed:true, path≠null, error:null            — 已写出 patch（事件带 `archivePatch` + 行数 + 路径清单）。
+ *   · needed:true, path:null,  error≠null           — 该归档但没归档成（读不懂 / diff 失败 / 写盘失败）。
+ *  ⛔ 后两者绝不共用形态：`error` 字段是那个「未评估/失败」的独立取值。 */
+export interface DiscardArchive {
+  needed: boolean;
+  /** 仓库相对路径（如 `.quay/doc-develop-sync-archive/2026-12-12T04-19-12-345Z.patch`）。 */
+  path: string | null;
+  /** patch 文本的行数（`git diff develop..HEAD -- tasks/ goals/` 的逐行输出；空 diff ⇒ 0）。 */
+  diffLines: number;
+  /** 被丢弃提交触碰的板面路径（截前 20 条，进事件用）。 */
+  paths: string[];
+  /** needed:true 却没写成时的成因；其余情形 ⇒ null。 */
+  error: string | null;
+}
+
+/** 写盘用的时间戳（`:``.` 换成 `-`：文件名不得含路径分隔符/冒号，且排序仍是字典序）。 */
+function archiveStamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+/** 在 `<root>/.quay/doc-develop-sync-archive/` 下占一个不冲突的文件名（同一毫秒内两次归档 ⇒ `-2`/`-3`）。
+ *  ⛔ 用 `wx` 原子占位：先 stat 再 write 会与另一个进程在同毫秒内撞名（静默覆盖前一次的补丁）。 */
+function reserveArchiveRel(root: string): { rel: string; fd: number } {
+  const dir = path.join(root, DISCARD_ARCHIVE_DIR_REL);
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = archiveStamp();
+  for (let n = 1; n <= 50; n++) {
+    const rel = path.posix.join(DISCARD_ARCHIVE_DIR_REL, n === 1 ? `${stamp}.patch` : `${stamp}-${n}.patch`);
+    try {
+      return { rel, fd: fs.openSync(path.join(root, rel), "wx") };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw e;
+    }
+  }
+  throw new Error(`could not reserve a unique archive name under ${DISCARD_ARCHIVE_DIR_REL}`);
+}
+
+/** 终局解前：把「即将被 reset 丢弃、且落在 `tasks/`/`goals/` 上」的 diff 写成恢复 patch。
+ *  ⛔ 纯读 git + 写一个**新** runtime 文件；**不改变任何 git 状态**（不 stage、不 commit、不 reset）。
+ *  必须在 `git reset --hard develop` **之前**调用（之后那些提交已被丢弃，patch 里的内容就取不到了）。 */
+export function archiveDiscardedBoardCommits(root: string): DiscardArchive {
+  const untouched: DiscardArchive = { needed: false, path: null, diffLines: 0, paths: [], error: null };
+  const touched = discardedTouchedPaths(root);
+  if (touched === null) {
+    // 读不出被丢弃的路径 ⇒ 无法判定「是否含板面」。⛔ 不因此拒绝终局解（不变式），
+    // ⛔ 也不得与「无需归档」同形 ⇒ needed:true + 独立成因。
+    return { needed: true, path: null, diffLines: 0, paths: [], error: "discard-paths-unreadable" };
+  }
+  const boardPaths = touched.filter((p) => matchesSurfacePath(p, RECOVERY_ARCHIVE_SURFACES));
+  if (boardPaths.length === 0) return untouched;
+  const reported = boardPaths.slice(0, 20);
+  let diffText: string;
+  try {
+    diffText = execFileSync("git", [
+      "-C", root, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "develop..HEAD", "--",
+      "tasks/", "goals/",
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) {
+    return { needed: true, path: null, diffLines: 0, paths: reported, error: `git-diff-failed: ${(e as Error).message}` };
+  }
+  const diffLines = diffText === "" ? 0 : diffText.replace(/\n$/, "").split("\n").length;
+  let reserved: { rel: string; fd: number };
+  try {
+    reserved = reserveArchiveRel(root);
+  } catch (e) {
+    return { needed: true, path: null, diffLines, paths: reported, error: `archive-open-failed: ${(e as Error).message}` };
+  }
+  try {
+    fs.writeFileSync(reserved.fd, diffText, "utf8");
+    fs.closeSync(reserved.fd);
+  } catch (e) {
+    try { fs.closeSync(reserved.fd); } catch { /* already closed */ }
+    return { needed: true, path: null, diffLines, paths: reported, error: `archive-write-failed: ${(e as Error).message}` };
+  }
+  return { needed: true, path: reserved.rel, diffLines, paths: reported, error: null };
 }
 
 // ── 终局解的【工作树】守卫（gap-develop-sync-take-develop-reset-hard-wipes-uncommitted-tracked-edits-
@@ -1095,6 +1206,13 @@ export function takeDevelopDiscardingDoc(root: string, cur: string): boolean {
     refuseTakeDevelop(root, cur, wtreeReason, paths.slice(0, 20), discarded, `refused-${wtreeReason}`);
     return false;
   }
+  // ⊕ 恢复把手（gap-doc-develop-discard-patch-recovery-handle，人 2026-12-12 裁定 = 选项 A + 恢复把手）：
+  // 上面两个守卫放行 ⇒ reset 会执行，被丢弃的板面提交**之后只存在于 reflog（90 天）**。故 reset 之前
+  // 先把「落在 tasks/ 或 goals/ 上的」那部分 diff 写进 `.quay/doc-develop-sync-archive/<ts>.patch`，
+  // 事件用 `archivePatch` 引用它。⛔ 位置必须在这里（判定之后、reset 之前）：判定之前写会让工作树守卫
+  // 读到我们自己刚造的文件，reset 之后写则提交已被丢弃、内容取不回来。
+  // ⛔ 失败不改判：不变式「取 develop 永远是有效解」优先，失败只留痕（archivePatchError）。
+  const archive = archiveDiscardedBoardCommits(root);
   try {
     execFileSync("git", ["-C", root, "reset", "--hard", "develop"], { stdio: "ignore" });
   } catch {
@@ -1106,6 +1224,13 @@ export function takeDevelopDiscardingDoc(root: string, cur: string): boolean {
   writeDocDevelopSyncEvent(root, {
     event: "doc-develop-sync-semantic-resolved", phase: "take-develop", branch: cur,
     resolution: "discarded-doc-commits", discardedCount: discarded.length, discarded,
+    // 恢复把手（三态可区分）：null ⇒ 丢弃集合不含板面（常态，零新增成本）；非 null ⇒ 该 patch 文件里
+    // 有被丢提交在 tasks//goals/ 上的 diff；`archivePatchError` 在场 ⇒ 该归档却没归档成（⛔ 不与前者同形）。
+    archivePatch: archive.needed ? archive.path : null,
+    ...(archive.needed
+      ? { archivePatchDiffLines: archive.diffLines, archivePatchPaths: archive.paths }
+      : {}),
+    ...(archive.error !== null ? { archivePatchError: archive.error } : {}),
     ...(dirt.untracked.length > 0 ? { workingTree: { trackedDirty: [], untracked: dirt.untracked } } : {}),
   });
   return true;
