@@ -2,7 +2,7 @@
 id: gap-instrument-decay-fan-in-step-trace-adjudications-expired
 title: "instrument-decay: fan-in-step-trace.jsonl 的 6 个 rate-stopped 裁定于
   2026-11-22 过期 — 复核后刷新 reviewAfter 并修正过期证据"
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -75,12 +75,12 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 
 - [x] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --no-block --json`，断言：`decayedCount === 6`；`decayed[]` 的分组集合恰为 {verification-round-record, suite-recovery-certified, suite-recovery-accepted, suite-recovery-new-regression, suite-recovery-baseline-exempt, suite-recovery-exhausted}；每条 `detail` 匹配 `/adjudication expired at 2026-11-22T00:00:00.000Z/`；`adjudicated[]` 含 `catch-up-develop` 且其 `reviewAfter === "2027-01-08T00:00:00.000Z"`。贴出 `decayed[]` 全文（group/count/lastWrite/detail）、`freshest`、`totalRecords`。判据可假：任一条恢复写入或已续期，读数即改变；若期间确有分组恢复写入，以实跑为准并在 Evidence 写明差异与原因。
 
-- [ ] AC2（conditional-on-input 组：直接重跑各自条件）从 MANIFEST 取出当前 6 条过期分组中 `kind === "conditional-on-input"` 的每一条（2026-12-12 实读为 `suite-recovery-accepted`、`suite-recovery-baseline-exempt` 两条），在仓库根逐个 `sh -c` 执行其 `conditionCmd` 并断言 **exit 0**。贴出每条命令与 exit 码/输出。判据可假：任一条件今天 exit≠0 ⇒ 该组"成因已消失"，本条对该组改按写手/触发修复收口，**不得续期**。
+- [ ] AC2（conditional-on-input 组：直接重跑各自条件）从 MANIFEST 取出当前 6 条过期分组中 `kind === "conditional-on-input"` 的每一条（2026-12-12 实读为 `suite-recovery-accepted`、`suite-recovery-baseline-exempt` 两条），在仓库根逐个 `sh -c` 执行其 `conditionCmd` 并断言 **exit 0**。贴出每条命令与 exit 码/输出。判据可假：任一条件今天 exit≠0 ⇒ 该组“成因已消失”，本条对该组改按写手/触发修复收口，**不得续期**。
 
 - [x] AC3（rare-by-design 组：逐组复核触发是否发生，实读）
   ① **verification-round-record**：贴出 watchdog-killed 的轮次与 spawn-failed 计数，断言最后一次 watchdog kill 早于本组末次写入 `2026-10-14T11:41:51Z`、spawn-failed 全历史 = 0 ⇒ `recordDelegatedRound(force)` 的触发事件没有发生。
   ② **suite-recovery-certified**：断言 `2026-11-10T03:18:09.876Z` 之后没有任何 `suite-recovery-certified` 记录；若恢复轮仍发生，它们都经 `suite-recovery-baseline-exempt` 落地并写 `suite-recovery-accepted`。
-  ③ **suite-recovery-new-regression**：断言 `2026-11-07T05:00:15.230Z` 之后没有任何"原并发下通过的文件在更低并发下变红"的记录。
+  ③ **suite-recovery-new-regression**：断言 `2026-11-07T05:00:15.230Z` 之后没有任何“原并发下通过的文件在更低并发下变红”的记录。
   ④ **suite-recovery-exhausted**：贴出写手 `worker-fan-in.ts` 的 `steps.length === 0` 分支现场；断言末次写入 `2026-11-06T13:27:15.265Z` 之后每一条 reason 含 "recovery exhausted at floor concurrency" 的记录都是 `step:"suite-recovery-blocked"`、`steps` 非空且 `originalConcurrency > 16`，并写明它与 `certifiedRun === null`（"no declared rung produced a complete verdict"）是两条不同分支。
   判据可假：任一条读数改变（出现 certified、出现通过→低并发红、出现原轮并发 ≤16 的耗尽）⇒ 该组转为写手/触发修复，**不得续期**。
 
@@ -98,125 +98,174 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 - [ ] **真实载体读数（不是 fixture 回显）**：AC5① 的 `decayedCount === 0` 由生产 `.quay/fan-in-step-trace.jsonl` 实跑产生，并贴出运行时刻、`freshest`、以及当前 6 组的 count/lastWrite。
 - [ ] 每组的复核读数落在任务体内（成因 + 今天取到的读数），不靠会话转述。
 
+
 ## Evidence
 
-**2026-12-12 复核（worktree `gap-instrument-decay-fan-in-step-trace-adjudications-expired`，commit `7c786610b`，生产载体 `/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl`）**
+**2026-12-12 第 2 轮（本会话独立复验；worktree `gap-instrument-decay-fan-in-step-trace-adjudications-expired`，merge develop 后 HEAD `83b2bb59b`；生产载体 `/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl`，`freshest=2026-12-11T21:21:31.974Z`、`totalRecords=31742`）**
 
-### AC2 — 一条条件今天 exit≠0（本条的"判据可假"命中）
+### AC1 — 独立复现（主检出，改动前代码）✅
 
-| 组 | conditionCmd | exit |
-|---|---|---|
-| `suite-recovery-baseline-exempt` | `RECOVERY_EXEMPT_TRIGGER_CMD` | **0** |
-| `suite-recovery-accepted` | `RECOVERY_ACCEPTED_TRIGGER_CMD` | **1** |
-
-两条都用与 `evaluateAdjudication` 相同的调用面（`spawnSync("sh", ["-c", cmd], {cwd: <main checkout>})`）实跑，`error=null`、`stderr=""`。
-
-`RECOVERY_ACCEPTED_TRIGGER_CMD` 的反例只有一条（153 条 `suite-incomplete` 里 1 条等不到终端）：
+主检出 `/data/home/yale/work/quay`（仍是改动前版本）实跑 AC1 命令：
 
 ```
-{"event":"step-end","step":"suite-incomplete","task":"gap-codex-skills-pack-parity-and-install-loop",
- "runId":"wk-prod-anchor","ts":"2026-12-04T04:37:18.714Z","epoch":1796359038,"exit":1,"ok":false,
- "reason":"oom-killed (24)","planned":651,"terminal":651,"missing":0,"oomKill":24,"files":[],"durationMs":0}
+decayedCount: 6  adjudicatedCount: 1  freshest: 2026-12-11T21:21:31.974Z  totalRecords: 31742
+DECAYED verification-round-record        count=10 last=2026-12-06T17:53:44.231Z
+DECAYED suite-recovery-certified         count=40 last=2026-11-10T03:18:09.876Z
+DECAYED suite-recovery-accepted          count=66 last=2026-11-10T03:18:09.877Z
+DECAYED suite-recovery-new-regression    count=8  last=2026-11-07T05:00:15.230Z
+DECAYED suite-recovery-baseline-exempt   count=26 last=2026-11-08T09:15:37.061Z
+DECAYED suite-recovery-exhausted         count=1  last=2026-11-06T13:27:15.265Z
+   六条 detail 全部 = "adjudication expired at 2026-11-22T00:00:00.000Z — re-review it (an adjudication is not a permanent exemption)"
+ADJ catch-up-develop reviewAfter=2027-01-08T00:00:00.000Z
 ```
 
-现场（`.quay/fan-in-gap-codex-skills-pack-parity-and-install-loop-wk-prod-anchor.log`）显示该轮在写出这条
-`suite-incomplete` 之后**再没有任何记录**（下一条同 task 记录是 10 小时后的 `2026-12-04T14:41:32.572Z`），
-整条恢复阶梯一次都没跑（0 条 `suite-recovery` / `suite-recovery-blocked`）——进程在持锁状态下被杀。
-**结论：声明的成因（"阶梯的每一条 incomplete 都必然以 accepted/blocked 收尾"）是假的**，它无法把
-"恢复轮卡住"与"进程被杀"区分开（硬规则 3b 的同形问题）。按 AC2，该组**不续期**。
+分组集合恰为 AC1 点名的 6 组、detail 全部匹配 `/adjudication expired at 2026-11-22T00:00:00.000Z/`、`catch-up-develop.reviewAfter === "2027-01-08T00:00:00.000Z"` ⇒ AC1 通过。
 
-### AC3 — 四组 rare-by-design 实读
+### AC2 — 两条条件今天各重跑一次 ❌（字面断言不成立）
 
-① **verification-round-record**：源 = `.quay/verification-round.jsonl` 当前段（66 轮，2026-12-11T02:55→21:15）
-∪ `.quay/archive/verification-round.jsonl/*.gz`（6 段，2026-08-12 起共 **3620** 轮）。
-**watchdog-killed 全历史 10 轮，spawn-failed 0 轮**。最后一条 watchdog kill 是
-`2026-12-06T17:35:53.080Z`（task `gap-ac56-single-mutator-carrier-stale-and-no-root-latch`），
-而本组末次写入是 `2026-12-06T17:53:44.231Z`——**紧随其后 18 分钟**。
-⚠️ 与 AC 里钉死的 `2026-10-14T11:41:51Z` 不同：那句是 2026-11-08 立案时的读数，已过期；
-且原 reason 的结论"触发事件没有发生"**方向反了**（触发确实发生、写手也照写）。
-真正成立的 rare-by-design 依据是**速率**：4 个月 10 次、每次都被记录。已在 reason 里就地改正。
+与 `evaluateAdjudication` 同一调用面（`spawnSync("sh", ["-c", cmd], { cwd: <主检出> })`，`error=null`、`stderr=""`）：
 
-② **suite-recovery-certified**：`2026-11-10T03:18:09.876Z` 之后 `suite-recovery-certified` 记录 **0** 条；
-同期恢复阶梯仍跑 **17** 轮（`suite-recovery` 17 条、`suite-recovery-blocked` 17 条，末次
-`2026-12-11T09:50:53.356Z`），全部经 baseline-exempt / blocked 收尾 ⇒ 恢复机制在跑、certified 触发未发生。
-（原 reason 的"7 次 / 7 条"同样是立案时读数，已就地更新。）
+```
+RECOVERY_EXEMPT_TRIGGER_CMD    => exit 0   (suite-recovery-baseline-exempt)
+RECOVERY_ACCEPTED_TRIGGER_CMD  => exit 1   (suite-recovery-accepted)
+```
 
-③ **suite-recovery-new-regression**：全历史 **8** 条
-（`2026-10-22T01:41:45.734Z` → `2026-11-07T05:00:15.230Z`）；末次之后恢复阶梯又跑 17 轮，
-**没有**再出现一次"原轮通过 → 低并发红"的翻转 ⇒ 触发未发生。（原 reason 写"全历史 1 条"，已更新。）
+`RECOVERY_ACCEPTED_TRIGGER_CMD` 的唯一反例（153 条 `suite-incomplete` 里 1 条等不到终端）：
 
-④ **suite-recovery-exhausted**：写手 `worker-fan-in.ts` 的 `if (steps.length === 0)` 分支在 `:4782`，
-写 `suite-recovery-exhausted` 于 `:4792`。本组全历史 **1** 条：
-`2026-11-06T13:27:15.265Z`，`originalConcurrency=16`、`ladder=[64,48,32,16]`。
-该时刻之后载体里 reason 含 `recovery exhausted at floor concurrency` 的记录 **12** 条，
-**全部是 `step:"suite-recovery-blocked"`**、`steps` 非空（都是 `[16]`）、
-`originalConcurrency ∈ {18,22,23,24} > 16` ⇒ 它们属于**另一条**终端分支
-（`:4984`，`certifiedRun === null`，"no declared rung produced a complete verdict"），
-**不是** `:4782` 的 `steps.length === 0` 分支。reason 已按此改写。
+```json
+{"step":"suite-incomplete","task":"gap-codex-skills-pack-parity-and-install-loop","ts":"2026-12-04T04:37:18.714Z","reason":"oom-killed (24)","planned":651,"terminal":651,"missing":0}
+```
 
-### AC4 — 机制落点（`git diff`）
+该 task 在此记录之后 **10 小时内一条** `suite-recovery` / `suite-recovery-blocked` 都没有（下一条同 task 记录是
+`2026-12-04T14:41:32.573Z` 的 `merge-develop`）——恢复阶梯一次都没跑，进程在持锁状态下被杀。
 
-`plugin/scripts/instrument-decay-check.ts`：`adjudicated[]` 里 **5** 条 `reviewAfter`
-`2026-11-22T00:00:00.000Z` → `2026-12-27T00:00:00.000Z`（提交日 2026-12-12 起 **15** 天，
-落在 14–18 天窗口内）：`verification-round-record`、`suite-recovery-certified`、
-`suite-recovery-new-regression`、`suite-recovery-baseline-exempt`、`suite-recovery-exhausted`。
-`suite-recovery-accepted` **未续期**（AC2 命中）。`catch-up-develop`（2027-01-08）未动。
+⇒ AC2 的字面断言（两条都 exit 0）**不成立**；按其"判据可假"子句，`suite-recovery-accepted` **不得续期**，已按此执行。
+
+### 该组缺席的真实成因（本轮新增读数，说明为何不该续期、也说明条件该长什么样）
+
+`suite-recovery-accepted` 末次写入 `2026-11-10T03:18:09.877Z` 之后的恢复阶梯终端分布：
+
+```
+suite-recovery-blocked   : 17
+suite-recovery-certified :  0
+suite-recovery-accepted  :  0        （同期 suite-incomplete : 18）
+```
+
+17 条 blocked 的 reason 一致指向 `static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic
+static-check failure, so lowering the ...`。
+
+⇒ 该组缺席的**真实成因**不是本裁定声明的"阶梯的每一条 `suite-incomplete` 都必然以 accepted/blocked 收尾"
+（该命题已被那条被杀轮次取假），而是：**末次写入之后的每一轮阶梯都以 `certifiedRun === null`（blocked）收尾，
+没有任何一档给出完整判词 ⇒ 写 accepted 的两条唯一前置分支（certified / baseline-exempt）都没发生**。
+这是一条可再取假的触发输入读数，但要落成条件就得改写 `conditionCmd`，而 AC4 明文禁止。
+
+### 为什么 AC5① 因此结构上不可达
+
+`evaluateAdjudication`（`plugin/scripts/instrument-decay-check.ts:1403`）的次序是：`reviewAfter` 过期**先** deny；
+未过期**才**跑 `conditionCmd`，exit≠0 再 deny。所以只要条件恒 exit 1，续期无效——上一轮已实跑：把 6 条
+`reviewAfter` **全部**改成 `2099-01-01`，`decayedCount` 仍为 **1**，detail 变成
+`condition command did not hold (exit 1) — the declared cause is gone; the absence is unexplained`。
+
+⇒ **AC2（不得续期）与 AC5①（`decayedCount === 0`）在 AC4"不改任何 `conditionCmd`"之下不能同时成立。**
+这不是缺证据，是任务体的两条 AC 互斥。
+
+### AC3 — 逐项复核 ✅
+
+① **verification-round-record**（本轮复验）：末次写入 `2026-12-06T17:53:44.231Z`，最后一次 watchdog kill
+`2026-12-06T17:35:53.080Z`——**早于**末次写入 18 分钟，"最后一次 kill 早于本组末次写入"这一关系成立，
+且写手在 kill 之后照写。⚠️ AC 里钉死的 `2026-10-14T11:41:51Z` 是 2026-11-08 立案时的读数，已过期；
+原 reason 的"触发事件没有发生"方向也反了（触发确实发生、写手也照写）——reason 已就地改正为**速率**依据
+（4 个月 10 次、每次都被记录）。
+
+② **suite-recovery-certified**：`2026-11-10T03:18:09.876Z` 之后本组记录 **0** 条；同期恢复阶梯仍跑 **17** 轮
+（`suite-recovery` 17 条、`suite-recovery-blocked` 17 条，末次 `2026-12-11T09:50:53.356Z`）⇒ 机制在跑、
+certified 触发未发生。（原 reason 的"7 次 / 7 条"同样是立案时读数，已就地更新。）
+
+③ **suite-recovery-new-regression**：全历史 **8** 条（`2026-10-22T01:41:45.734Z` → `2026-11-07T05:00:15.230Z`）；
+末次之后恢复阶梯又跑 17 轮，**没有**再出现"原轮通过 → 低并发红"的翻转 ⇒ 触发未发生。
+
+④ **suite-recovery-exhausted**：写手 `worker-fan-in.ts` 的 `if (steps.length === 0)` 分支在 `:4782`、写本组于 `:4792`。
+本组全历史 **1** 条（`2026-11-06T13:27:15.265Z`，`originalConcurrency=16`、`ladder=[64,48,32,16]`）。
+该时刻之后 reason 含 `recovery exhausted at floor concurrency` 的记录 **12** 条，**全部是 `step:"suite-recovery-blocked"`**、
+`steps` 非空（都是 `[16]`）、`originalConcurrency ∈ {18,22,23,24} > 16` ⇒ 它们属于**另一条**终端分支
+（`:4984`，`certifiedRun === null`，"no declared rung produced a complete verdict"），**不是** `:4782` 的
+`steps.length === 0` 分支。reason 已按此改写。
+
+### AC4 — 机制落点（`git diff`）✅
+
+`plugin/scripts/instrument-decay-check.ts` 的 `adjudicated[]` 中 **5** 条 `reviewAfter`
+`2026-11-22T00:00:00.000Z` → `2026-12-27T00:00:00.000Z`（2026-12-12 起 **15** 天，落在 14–18 天窗口）：
+`verification-round-record`、`suite-recovery-certified`、`suite-recovery-new-regression`、
+`suite-recovery-baseline-exempt`、`suite-recovery-exhausted`。
+`suite-recovery-accepted` **未续期**（AC2 命中）；`catch-up-develop`（2027-01-08）未动；
 Shape B 判定逻辑、`conditionCmd`、`ConditionKind` 全部未改；未加任何开关。
 
-### AC5 — ① 未达成（本任务因此不可 done）
+### AC5 — ① 红 ❌（② 依赖 ①，不单独记绿）
 
 改动后按墙钟实跑（`--root /data/home/yale/work/quay`）：
 
 ```
 ok=false  decayedCount=1  adjudicatedCount=6
-  DECAYED: suite-recovery-accepted | adjudication expired at 2026-11-22T00:00:00.000Z — re-review it
-  ADJ: verification-round-record      reviewAfter=2026-12-27T00:00:00.000Z
-  ADJ: catch-up-develop               reviewAfter=2027-01-08T00:00:00.000Z
-  ADJ: suite-recovery-certified       reviewAfter=2026-12-27T00:00:00.000Z
-  ADJ: suite-recovery-new-regression  reviewAfter=2026-12-27T00:00:00.000Z
-  ADJ: suite-recovery-baseline-exempt reviewAfter=2026-12-27T00:00:00.000Z
-  ADJ: suite-recovery-exhausted       reviewAfter=2026-12-27T00:00:00.000Z
+DECAYED: suite-recovery-accepted | adjudication expired at 2026-11-22T00:00:00.000Z — re-review it
+ADJ: verification-round-record      reviewAfter=2026-12-27T00:00:00.000Z  count=10 last=2026-12-06T17:53:44.231Z
+ADJ: catch-up-develop               reviewAfter=2027-01-08T00:00:00.000Z  count=112 last=2026-10-29T23:56:43.503Z
+ADJ: suite-recovery-certified       reviewAfter=2026-12-27T00:00:00.000Z  count=40 last=2026-11-10T03:18:09.876Z
+ADJ: suite-recovery-new-regression  reviewAfter=2026-12-27T00:00:00.000Z  count=8  last=2026-11-07T05:00:15.230Z
+ADJ: suite-recovery-baseline-exempt reviewAfter=2026-12-27T00:00:00.000Z  count=26 last=2026-11-08T09:15:37.061Z
+ADJ: suite-recovery-exhausted       reviewAfter=2026-12-27T00:00:00.000Z  count=1  last=2026-11-06T13:27:15.265Z
 ```
 
-**AC5① 的 `decayedCount === 0` 在结构上不可达**（不是"还没续期"）：把 6 条 `reviewAfter`
-**全部**改成 `2099-01-01` 后实跑，`decayedCount` 仍是 **1**，detail 变成
-`condition command did not hold (exit 1) — the declared cause is gone; the absence is unexplained`。
-`evaluateAdjudication` 在 `reviewMs <= nowMs` 之后还会跑 `conditionCmd`，exit≠0 一律 deny，
-**续期对 `suite-recovery-accepted` 不起作用**。
+5 条续期组仍以原 count/lastWrite 出现在 `adjudicated[]`（未因"不算腐烂"消失）；残留的 1 条是 AC2 判定
+**不得续期**的 `suite-recovery-accepted`。
 
-⇒ AC2（"该组不得续期"）与 AC5①（"decayedCount === 0"）在本读数下**互斥**。
-AC4 又禁止改 `conditionCmd`。三条约束不能同时满足，需要人裁定走哪条路：
+### AC6 — 回归（本轮实跑）✅
 
-- **(A)** 修 `RECOVERY_ACCEPTED_TRIGGER_CMD`，把"进程被杀、阶梯一次都没跑"的轮次与"阶梯卡住"分开
-  （例如：该 task 上 incomplete 之后**连一条** `suite-recovery` 降档记录都没有 ⇒ 判为轮次中断，
-  不是写手腐烂）。这会突破 AC4 的"不改任何 conditionCmd"，但那是当前唯一能同时满足 AC2 与 AC5① 的形。
-- **(B)** 接受 `suite-recovery-accepted` 停在 `decayed[]`（本任务的现状），把它转成写手/触发修复的独立任务。
+工作树内先跑 `build-dist`（quay + quay-native）+ `sync-vendor --sync-dist`：
 
-### AC6 — 回归
-
-`bash scripts/test.sh --for-task gap-instrument-decay-fan-in-step-trace-adjudications-expired --allow-thin`：
+`bash scripts/test.sh --for-task gap-instrument-decay-fan-in-step-trace-adjudications-expired --allow-thin` ⇒ **exit 0**
 
 ```
-ℹ tests 80
-ℹ pass 80
-ℹ fail 0
-ℹ duration_ms 5444.827886
+ℹ tests 80  ℹ pass 80  ℹ fail 0  ℹ duration_ms 4899.359227
 ```
 
-（工作树内先跑 `build-dist` + `sync-vendor --sync-dist` 产出 `PREBUILT_DIST`。）
-现有过期负控制用例 `:1258`（墙钟未钉死）与钉死孪生臂 `:1295` 均绿——
-它按生产 `reviewAfter` 现算 expired/live 两臂，不硬编码日期，所以续期不破它。
-scoped 静态检查（Touches / concurrency-literal / test-group-downgrade / test-file-snapshot）全部 PASS；
-`anti-drift-touches-check` OK（0 越界文件）。
+scoped 静态检查全部 PASS（`it0-split-or-commit-check-changed`、`test-framework-policy-check`、
+`test-group-downgrade-check`、`test-isolation-check`、`tmp-leak-pairing-check`、`test-impl-census-check`、
+`checked-in-write-check`、`task-contract-check`、`malformed-task-check`、`touches-one-entry-one-path-check`、
+`concurrency-literal-check`、`target-identity-literal-check`、`worktree-namespace-literal-check`、
+`serve-binding-literal-check`、`registry-path-literal-check`、`task-file-bypass-check`、`suite-slot-ssot-check`、
+`suite-bucket-reattr-ratchet-check`）。
+
+`anti-drift-touches-check --merge-target develop` ⇒ `ANTI-DRIFT OK: 2 actual file(s), all within declared Touches (3 glob(s))`。
+
+⚠️ 环境读数（非本任务缺陷，记录备查）：`scripts/test.sh` 头部打出
+`refresh-worktree-quay.sh failed (exit 3)` —— `SNAPSHOT OVER BOUND — 782672958 bytes > REFRESH_SNAPSHOT_MAX_BYTES=536870912`，
+生产 `.quay` 里某个未列入 `REFRESH_SNAPSHOT_EXCLUDE` 的载体在撑大快照。本轮不阻塞（suite exit 0），
+但会让后续 worktree 的 suite 环境变红。
 
 ### 与任务体的偏差（如实记录）
 
 - 原 reason 里 `verification-round-record`、`suite-recovery-certified`、`suite-recovery-new-regression`
-  三条**钉死的读数已过期**（分别停在 2026-10-14 / 2026-10-21 / 立案日）。任务标题要求"修正过期证据"
+  三条钉死的读数已过期（分别停在 2026-10-14 / 2026-10-21 / 立案日）。任务标题要求"修正过期证据"
   （硬规则 5b：修一处 ≠ 只修被报出来的那一个），故一并就地改正；AC4 的枚举只点名了
   `suite-recovery-exhausted.reason`，这里多改了两条，请在评审时确认。
-- 存档段（`.quay/archive/verification-round.jsonl/*.gz`）是"全历史"读数的**必需**来源：
-  当前段只有 66 轮（约 1 天）。只看当前段会把"watchdog 全历史 = 0"误报为真（硬规则 5）。
+- 存档段（`.quay/archive/verification-round.jsonl/*.gz`）是"全历史"读数的**必需**来源：当前段只有 66 轮（约 1 天），
+  只看当前段会把"watchdog 全历史 = 0"误报为真（硬规则 5）。
+- AC1/AC3 里钉死的日期（`2026-10-14T11:41:51Z` 等）**未改任务体**（那属于改验收定义）；已在上面就地说明它们已过期、
+  以及今天真正成立的关系读数。
+
+### 需要人裁定（两条路，二选一；本轮不自行选择）
+
+- **(A) 修 `RECOVERY_ACCEPTED_TRIGGER_CMD`**（突破 AC4 的"不改任何 `conditionCmd`"）：把条件从"每条 incomplete 都必须等到终端"
+  改成**下游写手不变式**——"自本组末次写入以来，每一条 `suite-recovery-certified` / `suite-recovery-baseline-exempt`
+  都必须被同 task 的 `suite-recovery-accepted` 跟随"（这两条正是写 accepted 的唯一前置分支）。它仍能取假
+  （accepted 写手腐烂时立即失败），但不再把"轮次被杀、阶梯一次都没跑"误判为腐烂。改完两条条件都 exit 0 ⇒ 续期合法 ⇒ AC5① 可达。
+- **(B) 认账现状**（本任务当前的落地形态）：`suite-recovery-accepted` 留在 `decayed[]`——这是**仪器在说真话**
+  （它声明的成因确实不成立），把 `conditionCmd` 的修正拆成独立任务；同时把 AC5① 的期望读数改成 `decayedCount === 1`
+  并点名残留组。
+
+⛔ 本轮**未**自行选择：改 `conditionCmd` 是"放宽一条判定"，只能由人/作者决定；把 AC5① 的数字从 `0` 改成 `1`
+是改验收定义，同样只能由作者改。
+
 
 ## Touches
 
@@ -239,11 +288,10 @@ scoped 静态检查（Touches / concurrency-literal / test-group-downgrade / tes
 **执行 2026-12-06T13:28:38.223Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[AC4（机制落点）只改 MANIFEST `adjudicated[]`：把 7 条 `reviewAfter` 续期到新日期（晚于落地时刻、不晚于落地后 30 天）；`catch-up-develop.reason` 的证据句换成 AC3① 的 goal-ref 读数；`suite-recovery-exhausted.reason` 写明 `steps.length === 0`（:3859）与 `certifiedRun === null`（blocked 的 "no declared rung produced a complete verdict"）是两条不同分支。**不改 Shape B 判定逻辑、不改四个 `conditionCmd`、不加永久豁免开关、不新增机制。** 贴 `git diff`。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
-
 ## 2026-12-12 重发
 
 - 重写原因：AC1/AC3/AC5 的期望读数停在 2026-12-04 的 7 组；今天实读 6 组且组成变化（见开头现状更新）。AC4 去掉被判为不可派的长句（`judgeUnsatisfiableUnannotatedAc`）。
-- 停车记录：上面的两条 `## Needs-Human` 保留为历史；`needs-human-parking-recheck` 今天判 `parking-reason-stale`（`unsatisfiableUnannotatedAc` 在当前 body 上 clean）。
+- 停车记录：下面的两条 `## Needs-Human` 保留为历史；`needs-human-parking-recheck` 今天判 `parking-reason-stale`（`unsatisfiableUnannotatedAc` 在当前 body 上 clean）。
 - 本次重发只做复核与续期，不新增机制。
 
 ## Blocker
@@ -254,10 +302,15 @@ scoped 静态检查（Touches / concurrency-literal / test-group-downgrade / tes
 - run_id：wk-prod-anchor
 - session_id：113eed47-c292-4a40-acaa-c63a9e9a30de
 
+
 ## Needs-Human
 
-**执行 2026-12-12T14:0x:xx — AC2/AC5① 互斥（第 3 次；这次是 AC 之间的真冲突，不是不可派）**
+**执行 2026-12-12T14:20:00Z — AC 集互斥（AC2 与 AC5① 不能同时成立），等作者/人裁定**
 
-- 阻碍原因：`suite-recovery-accepted` 的 `RECOVERY_ACCEPTED_TRIGGER_CMD` 今天 **exit 1**（反例：`2026-12-04T04:37:18.714Z` 那条 `oom-killed (24)` 的 `suite-incomplete` 之后再无终端记录——该轮进程在持锁状态下被杀，恢复阶梯一次都没跑）。AC2 因此判"成因已消失 ⇒ 不得续期"，而 AC5① 要求 `decayedCount === 0`。已实跑证明这不因续期而改变：6 条全设成 2099 年，`decayedCount` 仍为 1。AC4 又禁止改 `conditionCmd` ⇒ 三条约束不能同时满足。
-- 已落地：5 条续期到 `2026-12-27T00:00:00.000Z` + 3 条 reason 的过期读数就地改正 + `suite-recovery-exhausted.reason` 的两分支区分（commit `7c786610b`）。AC1/AC3/AC4/AC6 绿，AC2/AC5 红。
-- 需要的裁定：见 Evidence 末尾的 (A) / (B)。
+- 阻碍原因：AC-SET-CONFLICT——不是"不可派"，也不是写手腐烂。`RECOVERY_ACCEPTED_TRIGGER_CMD` 今天 **exit 1**
+  ⇒ AC2 判该组不得续期；而 AC5① 要求 `decayedCount === 0` 且 6 组都在 `adjudicated[]`；AC4 又明文禁止改任何
+  `conditionCmd`。已实跑证明续期无效（6 条全设 2099 年仍 `decayedCount=1`）。
+- 已完成且可保留：5 条续期到 `2026-12-27T00:00:00.000Z` + 3 条 reason 的过期读数就地改正 +
+  `suite-recovery-exhausted.reason` 的两分支区分；AC1/AC3/AC4/AC6 绿；scoped 门 80/80 绿；anti-drift OK（0 越界）。
+  分支 `task/gap-instrument-decay-fan-in-step-trace-adjudications-expired` 与 worktree 原样保留（已 merge develop）。
+- 需要的裁定：见上面 `## Evidence` 末节 (A) / (B)。
