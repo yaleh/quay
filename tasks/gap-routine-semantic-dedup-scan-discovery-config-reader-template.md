@@ -96,14 +96,6 @@ extract
 - `packages/quay/src/init/provider-maintenance.ts`
 - `tasks/gap-routine-semantic-dedup-scan-discovery-config-reader-template.md`
 
-## Blocker
-
-**2026-11-06T09:28:50.802Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (897/994 files) oomKill=1 — recovery baseline-equivalence not evaluable at concurrency 16 — needs a code fix
-- run_id：wk-prod-anchor
-- session_id：5b584620-f65e-41c0-b911-2ff71782169a
-
 ## Re-dispatch（2026-12-12，人裁定：重派；按顺序排第二个，等 readtasks 落地后再改 status）
 
 - develop 侧复核：`'loop:' must be a mapping` 信封今天在 **9 个文件 / 13 处**，其中 `plugin/scripts/host-readiness-probe.ts`（2026-12-10 新增，晚于本分支）带了一份**新拷贝** ⇒ 按硬规则 5b 必须一并纳入 `loop-section-config.ts` 的委派与位置判据，并把该文件加入 Touches。
