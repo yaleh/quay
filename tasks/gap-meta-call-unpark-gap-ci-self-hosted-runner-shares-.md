@@ -45,3 +45,7 @@ The task's declarative unpark check (`gh api … .runners[]|select(.name=="tokyo
 - 实测（本会话只读）：`gh run list --repo yaleh/quay` 显示 2026-12-12T11:59:27Z / 12:01:25Z / 12:06:58Z（completed）、12:11:59Z（in_progress）、12:16:59Z（pending）的 push-triggered runs；`gh api repos/yaleh/quay/actions/workflows` → `CI state=active`；runner `tokyo-alpha-1` = `online`。⇒ CI 通道已恢复，不是「runner online ≠ CI 可用」的问题。
 - 后续工作（AC2）：原选项 ① 已在本轮执行——`gap-ci-self-hosted-runner-shares-fleet-host` 的 PARKED 标记已解除，重新进入派发池去抓 DoD 要的那份真实 run 的 job log。
 - 落败立场（DoD 2）：「CI 通道此刻被运维决定关闭」这一前提已被上述读数推翻，本裁定即为就地更正。
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并勾选既有判据，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。
