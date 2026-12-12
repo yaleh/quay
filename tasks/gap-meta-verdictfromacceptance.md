@@ -32,5 +32,6 @@ GOAL-918 的五条 criterion（AC-968/970/973/974/975）读 .quay/throughput-ab.
 - `goals/AC-973-goal-918-的护栏必须在与主指标同一生产载体上被读出-首次落地率-worker-rounds-per-task-p.md`
 - `goals/AC-974-goal-918-的退出条件-点估计至少-10-必须由两臂重算-相对提升-10-且与载体自带-claim-对账-而不只判.md`
 - `goals/AC-975-goal-918-的主指标必须按复杂度匹配-a-b-改进须在-changed-lines-touches-test-ti.md`
+- `plugin/scripts/scan-scope-declarations.json`
 - `plugin/test/goal918-carrier-criteria-three-state.test.mjs`
 - `tasks/gap-meta-verdictfromacceptance.md`
