@@ -3055,25 +3055,90 @@ export const AC_KEYED_READING_ARRAYS: readonly string[] = ["criteria", "divergen
  *  若不写它，同一份读数里就查不到「已有在办 owner」——一条 ready 的修复任务在跑，而该 AC 的偏离
  *  仍报 `handler: {kind:"none", state:"absent"}`（=「没人管」）⇒ 重复报告 / 重复立案无法收敛。
  *  修法是把机械可算的链接写进去，⛔ 不是替语义半下结论。 */
+/** 把 evidenceKey 切成路径段。**三种等价写法都必须认**（gap-meta-resolveevidence）：
+ *  `divergences.AC-973.repeatCount`（业务键）/ `divergences.0.repeatCount`（点号数字下标）/
+ *  `divergences[0].repeatCount`（方括号下标，方括号里也可带引号）。
+ *
+ *  为什么这是闸的**准入面**而不是便利函数：语义半自然会写出后两种形态，而旧实现只认点号业务键
+ *  ⇒ 一条**正确且可执行**的 autoDrive 会被闸以「证据解析不出」静默拒掉（AC-973 的 guardrails 臂
+ *  修法就是这样丢的），且拒绝理由只落在**下一轮全新上下文读不到的**轮载体里 ⇒ 同一语法错误无限重复。
+ *  「闸允许什么」必须与「人自然写什么」同形（硬规则 3b 的反向：读得懂就必须读）。
+ *
+ *  三态（硬规则 3b）：方括号未闭合 / 空下标 ⇒ **空数组 = 读不懂**，由调用侧照常判「解析不出」，
+ *  ⛔ 不与「解析得出」共用取值。 */
+export function evidenceKeySegments(evidenceKey: string): string[] {
+  const text = String(evidenceKey ?? "");
+  const parts: string[] = [];
+  let buf = "";
+  const flush = () => { if (buf !== "") { parts.push(buf); buf = ""; } };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === ".") { flush(); continue; }
+    if (ch === "[") {
+      flush();
+      const close = text.indexOf("]", i + 1);
+      if (close < 0) return []; // 未闭合 ⇒ 读不懂
+      let inner = text.slice(i + 1, close).trim();
+      if (inner.length >= 2 && (inner[0] === '"' || inner[0] === "'") && inner[inner.length - 1] === inner[0]) {
+        inner = inner.slice(1, -1);
+      }
+      if (inner === "") return []; // 空下标 ⇒ 读不懂
+      parts.push(inner);
+      i = close;
+      continue;
+    }
+    buf += ch;
+  }
+  flush();
+  return parts;
+}
+
+/** 非负十进制整数字面量（`0` / `7`；⛔ `-1` / `01` / `1.5` 不是下标）。 */
+const ARRAY_INDEX_SEGMENT = /^(?:0|[1-9]\d*)$/;
+
+/** 在 id-keyed 数组里按**业务键**取一条；业务键不命中时，若该段是**数字下标**则按**位置**取。
+ *  业务键优先：既有语义不变（`drivers.goal.running` 仍按 `kind` 索引），数字下标只是补上
+ *  「语义半自然写的第 0 条」这种寻址。越界 ⇒ undefined（⛔ 不把「越界」伪装成「有证据」）。 */
+function findIdKeyed(
+  arr: readonly unknown[],
+  idField: string,
+  segment: string,
+): Record<string, unknown> | undefined {
+  const byKey = arr.find((x) => String((x as Record<string, unknown> | null)?.[idField]) === segment) as
+    | Record<string, unknown>
+    | undefined;
+  if (byKey) return byKey;
+  if (!ARRAY_INDEX_SEGMENT.test(segment)) return undefined;
+  const byIndex = arr[Number(segment)] as Record<string, unknown> | undefined;
+  return byIndex ?? undefined;
+}
+
 export function goalAcFromEvidenceKey(evidenceKey: string): string | null {
-  const parts = String(evidenceKey ?? "").split(".").filter(Boolean);
+  const parts = evidenceKeySegments(evidenceKey);
   if (parts.length < 2) return null;
   if (!AC_KEYED_READING_ARRAYS.includes(parts[0])) return null;
   return /^AC-\d+$/.test(parts[1]) ? parts[1] : null;
 }
 
-/** 按点号路径在本轮读数里解析证据。`<数组名>.<业务键>[.<字段>]` 按 ID_KEYED_READING_ARRAYS 查。
+/** 按路径在本轮读数里解析证据。`<数组名>.<业务键|下标>[.<字段>…]` 按 ID_KEYED_READING_ARRAYS 查
+ *  （业务键优先，数字下标兜底；方括号写法与点号等价，见 `evidenceKeySegments`）。
  *  解析不出 ⇒ undefined（调用侧据此拒绝——⛔ 不允许「引用了一个不存在的读数」的自动驱动）。 */
 export function resolveEvidence(readings: MetaRoundReadings, key: string): unknown {
-  const parts = String(key ?? "").split(".").filter(Boolean);
+  const parts = evidenceKeySegments(key);
   if (parts.length === 0) return undefined;
   const idField = ID_KEYED_READING_ARRAYS[parts[0]];
   if (idField && parts.length >= 2) {
     const arr = (readings as unknown as Record<string, unknown>)[parts[0]];
     if (!Array.isArray(arr)) return undefined;
-    const hit = (arr as Array<Record<string, unknown>>).find((x) => String(x?.[idField]) === parts[1]);
-    if (!hit) return undefined;
-    return parts.length === 2 ? hit : hit[parts[2]];
+    let cur: unknown = findIdKeyed(arr, idField, parts[1]);
+    if (cur === undefined) return undefined;
+    // 余下各段与通用分支同语义地逐段下钻（⛔ 不做「只取第 3 段、第 4 段起静默丢弃」的特化）
+    for (const p of parts.slice(2)) {
+      if (cur === null || typeof cur !== "object") return undefined;
+      cur = (cur as Record<string, unknown>)[p];
+      if (cur === undefined) return undefined;
+    }
+    return cur;
   }
   let cur: unknown = readings as unknown;
   for (const p of parts) {

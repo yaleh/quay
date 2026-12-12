@@ -999,6 +999,46 @@ test('resolveEvidence: criteria/divergences/goals 也按 id 索引（⛔ 只特�
   assert.equal(resolveEvidence(idKeyedReadings, 'criteria.AC-180').id, 'AC-180');
 });
 
+// gap-meta-resolveevidence：语义半**自然写出**的数字下标 / 方括号下标此前解析成 undefined，闸随即以
+// 「证据解析不出」静默拒掉**正确且可执行**的 autoDrive（AC-973 的 guardrails 臂修法就是这样丢的），
+// 且拒绝理由只落在下一轮全新上下文读不到的轮载体里 ⇒ 同一语法错误无限重复。
+// 夹具照抄生产读数形态（`divergences.AC-973.repeatCount` = 16，采于 2026-12-12T18:03:21Z）。
+const indexedReadings = {
+  ...ecoReadings,
+  divergences: [{ id: 'AC-973', kind: 'active-but-failing', repeatCount: 16 }],
+  drivers: [{ kind: 'goal', running: true }],
+};
+
+test('resolveEvidence: 业务键 / 点号数字下标 / 方括号下标三种寻址解析出同一个值；越界仍 undefined', () => {
+  const want = [
+    ['divergences.AC-973.repeatCount', 16],
+    ['divergences.0.repeatCount', 16],
+    ['divergences[0].repeatCount', 16],
+    ['divergences["AC-973"].repeatCount', 16],
+    ['drivers.0.running', true],
+    ['drivers[0].running', true],
+  ];
+  const bad = want.filter(([k, v]) => resolveEvidence(indexedReadings, k) !== v).map(([k]) => k);
+  assert.deepEqual(bad, [], `这些寻址形态必须解析得出（实际解析不出：${bad.join(',')}）`);
+
+  // 能取假的一侧：越界 / 不存在的下标与业务键仍须是 undefined，⛔ 不得因放宽而变成「什么都能引」——
+  // 否则闸会把「读不懂」伪装成「有证据」（硬规则 3b）。
+  for (const k of [
+    'divergences.99.repeatCount',
+    'divergences[9].repeatCount',
+    'divergences.AC-999.repeatCount',
+    'divergences[0].nosuch',
+    'divergences[-1].repeatCount',
+    'divergences[0.repeatCount',
+  ]) {
+    assert.equal(resolveEvidence(indexedReadings, k), undefined, `${k} 不存在/读不懂 ⇒ undefined`);
+  }
+
+  // 既有业务键语义不变（数字下标是**补**上的寻址形态，⛔ 不是替换）
+  assert.equal(resolveEvidence(indexedReadings, 'drivers.goal.running'), true, '业务键仍按 kind 索引');
+  assert.equal(resolveEvidence(indexedReadings, 'divergences[0]').id, 'AC-973', '整条对象也可引');
+});
+
 const goodItem = {
   touches: 'plugin/scripts/driver-filters.ts',
   title: '查清 author↔develop 语义兜底为何从不成功',
