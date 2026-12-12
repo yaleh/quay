@@ -34,7 +34,7 @@ resume n/a: 只读统计，不改 driver 生命周期或轮次续跑状态
   - 控制（Contract `control`）：同一 fixture 移除 `gap-parked` 的 PARKED 标记 ⇒ `reasons.parked` 1→0、该任务进入 `dispatchable`、`excludedTotal` 6→5；恢复标记 ⇒ `parked` 回到 1、`total` 回到 6（测试 `control: removing the PARKED marker…` 逐条断言）。
 - [x] AC2 生产 root 跑出 `total` + top 10（task id + reason），贴读数；至少点名一个可行动阻塞任务。
   - 证据（2026-12-12，生产 root = 主检出 `/data/home/yale/work/quay`；`node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root /data/home/yale/work/quay --top 10 --json`，exit 0）：`scanned=3417`（全店扫描，⛔ 不是 fixture 读数）、`population={todo:2, ready:1, needs-human:0, other:0}`、`total=2`、`excludedTotal=2`、`dispatchable=["gap-ready-pool-starvation-readings"]`、`reasons={needs-human:0, parked:1, non-dispatchable-label:0, compound-role:0, deps-unmet:1, touches-missing:0, todo-awaiting-promotion:0, unknown:0}`、`acOpenTotal=10`、`acOpenUnknown=0`。`top` 10 实际 2 条（`truncated=false`）：① `gap-fan-in-critical-path-readings [deps-unmet] live unmet deps: gap-ready-pool-starvation-readings`（acOpen=6）② `gap-prompt-compact-pilot [parked] PARKED marker at line 1`（acOpen=4）。
-  - **可行动阻塞任务**：`gap-prompt-compact-pilot` —— 它唯一的阻塞是首行的 PARKED 标记（AC1 的 control 臂已证明移除标记后该任务即刻离开 `parked` 并变 dispatchable）；`gap-fan-in-critical-path-readings` 的唯一前置就是本任务本身（本任务落地即解锁，其 `acOpen=6` 就是下一个可派单元的待办量）。⇒ 两个阻塞项都点到了「谁该动哪一手」。
+  - **可行动项**：`gap-prompt-compact-pilot` 当前因首行 PARKED 标记而不可派（AC1 的 control 臂已证明移除标记后该任务即刻离开 `parked` 并变 dispatchable）；`gap-fan-in-critical-path-readings` 的依赖边指向本任务（方向是它等我，不是我等它；本任务落地即解锁，其 `acOpen=6` 就是下一个可派单元的待办量）。⇒ 两个可行动项都点到了「谁该动哪一手」。
 - [x] AC3 输入不可读 ⇒ `evaluated:false` + 具名 reason，⛔ 不补零。
   - 证据（2026-12-12，两臂，均 exit 3）：**臂①** `--root /tmp/no-such-store-xyz --json` → `evaluated:false`, `reason:"tasks-dir-missing"`, 且 `scanned/population/excludedTotal/total/dispatchable/reasons/acOpenTotal/acOpenUnknown` 全部 `null`（⛔ 没有任何 0 形状的字段）。**臂②** 可读店里放一份 `chmod 000` 的 `tasks/gap-sealed.md` → `evaluated:false`, `reason:"task-file-unreadable: gap-sealed.md (EACCES: permission denied, open '…/tasks/gap-sealed.md')"`，计数同样全 `null`。测试 `AC3: an unreadable input is NOT-EVALUATED…` 逐字段断言这两个臂。
 - [x] AC4 `node --test plugin/test/ready-pool-starvation.test.mjs` exit 0；贴 tests/pass/fail。
@@ -51,7 +51,7 @@ resume n/a: 只读统计，不改 driver 生命周期或轮次续跑状态
 
 ## Evidence
 
-- 实现（任务分支 `task/gap-ready-pool-starvation-readings`，worktree `/data/home/yale/work/quay-worktrees/gap-ready-pool-starvation-readings`）：提交 `1043f440f` = `plugin/scripts/ready-pool-starvation.ts`（新，只读分因读数 + top-N）、`plugin/test/ready-pool-starvation.test.mjs`（新，9 用例）、`plugin/scripts/capability-catalog-declarations.json`（六字段声明）。
+- 实现（任务分支 `task/gap-ready-pool-starvation-readings`，worktree `/home/yale/work/quay-worktrees/gap-ready-pool-starvation-readings`）：提交 `1043f440f` = `plugin/scripts/ready-pool-starvation.ts`（新，只读分因读数 + top-N）、`plugin/test/ready-pool-starvation.test.mjs`（新，9 用例）、`plugin/scripts/capability-catalog-declarations.json`（六字段声明）。
 - 只读自证：脚本不含任何写动作（不写 `tasks/**`、不写 `.quay/` 载体、不调 lifecycle/gate 动词）；每个判定谓词都 `import` 单源（`isParked`/`isCompoundTask`/`depsReadinessFor`/`countCompletionCheckboxes` ← ready-pool-check.ts；`checkTaskTouchesResolve`/`NON_DISPATCHABLE_LABELS` ← touches-orthogonality-check.ts；`TASK_STATUS(ES)` ← task-status.ts），⛔ 没有第二份判定实现。
 - 构建前置：`node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、`bash plugin/scripts/sync-vendor.sh --sync-dist` 三条 exit 0（scoped 门首次运行报 `PREBUILT_DIST_MISSING`，按既有流程在 worktree 内补齐产物后重跑）。
 - scoped-gate cache：`--write-scoped-gate-cache --task gap-ready-pool-starvation-readings --develop-sha 988b88ee20abf253d37d030e14ab249b214ecd8f（= 本次 merge 的 develop tip；cache 文件 /data/home/yale/work/quay/.quay/scoped-gate-cache.json 已写入该 sha）`。
@@ -66,3 +66,10 @@ resume n/a: 只读统计，不改 driver 生命周期或轮次续跑状态
 ## Dark Axis
 
 该轴仍暗,理由:新增一个只读统计叶子与其测试，不改变调度或状态写入路径，不新增并发行为，无 L_D / L_G 读数可采。
+
+## Blocker
+
+**2026-12-12T15:56:36.343Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (707/707 files) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ready-pool-starvation-readings~wk-prod-anchor~1797090996807-9b7ee0.log
+- run_id：wk-prod-anchor
