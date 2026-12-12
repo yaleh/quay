@@ -2,7 +2,7 @@
 id: gap-goal918-phase2-baseline-refreeze
 title: GOAL-918 phase-2：重冻 72h 基线到
   2026-12-09T17:00Z→2026-12-12T17:00Z，保持护栏语义不变并按 AC-970 重测不重叠两臂
-status: ready
+status: done
 labels:
   - gap
 parent: null
