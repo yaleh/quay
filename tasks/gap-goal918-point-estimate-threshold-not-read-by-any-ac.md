@@ -1,7 +1,7 @@
 ---
 id: gap-goal918-point-estimate-threshold-not-read-by-any-ac
 title: GOAL-918 退出条件的「点估计至少 +10%」没有任何判据读：提案（选项 a）新增一条 AC，从两臂重算相对提升并与载体自带 claim 对账
-status: needs-human
+status: ready
 labels:
   - gap
   - goal-sufficiency
@@ -10,6 +10,7 @@ parent: null
 children: []
 extra:
   schema: execution
+goal_ac: AC-974
 ---
 ## Proposal
 
@@ -129,3 +130,13 @@ plugin/scripts/throughput-ab.ts:1062 note = "GOAL-918's exit condition is a >= +
 # 7) AC-968 硬门（逐字）
 if(!num(s.ciLow)||!(s.ciLow>0)){console.error('improvement CI lower bound not > 0: '+JSON.stringify(s));process.exit(1)}
 ```
+
+## Resolution
+
+**2026-12-12 — 人（本会话）裁定：批准（选项 a）。**
+
+- 新 criterion 已写进 goal store：**AC-974**（status `draft`，由 goal-driver triage 激活；`goals/AC-974-…md`）。
+- 编号说明：提案正文的“暂称 AC-973”已在本日被护栏 criterion 占用，故分配 **AC-974**。
+- 生产载体首次实跑（本会话干跑，逐字）：`exit 0` — `{"baseline":0.5,"candidate":1.8969742279045436,"relativeImprovement":2.793948,"threshold":0.1}`（载体 generatedAt `2026-12-12T09:48:09.574Z`）。
+- **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-974`；执行者复核 AC1–AC5 并翻 done 后即满足 AC-967 的「至少一条声明 goal_ac 的任务 done」。
+- 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
