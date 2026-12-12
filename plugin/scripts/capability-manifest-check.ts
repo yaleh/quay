@@ -40,6 +40,7 @@ import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
 // driver-runtime.ts is widely imported at runtime (outer-driver.test.mjs, meta-driver.ts, …) — import-safe.
 import { DRIVER_KINDS } from "./driver-runtime.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 export const MANIFEST_REL = "delivery-manifest.json";
 
@@ -305,10 +306,7 @@ export function main(argv: string[]): number {
   return res.ok ? 0 : 1;
 }
 
-const isDirect =
-  process.argv[1] &&
-  fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) &&
-  path.basename(process.argv[1]).replace(/.(?:js|ts|mjs)$/, "") === "capability-manifest-check";
+const isDirect = isDirectEntry(import.meta, undefined, "capability-manifest-check");
 if (isDirect) {
   process.exitCode = main(process.argv);
 }

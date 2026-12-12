@@ -1729,6 +1729,112 @@ test("AC5 负控制② — 落在【离脊 tip】括注区间内的真直投仍�
   }
 });
 
+// ── 第七次变假（tasks/gap-meta-direct-to-develop-bypass-check）：merge tip 的第二父线 ───────────────
+// 生产读数（2026-12-07T10:50:22Z）：inertCheckers.names = ["direct-to-develop-bypass-check"]——判据在自己的
+// 输入上 exit 3，**整轮未评估**。根因不是 action 词汇表（第三/四/五次），而是括注的**引入集算法**：
+// `708e1e77`/`1ec4c24d`/`cff6ea8b`/`1927ec02`（4 条 task-store 提交，设计内面）是 author 分支上的 commit，
+// 经 `3511e03c5`（`Merge branch 'author' into develop`，reflog action=`push`）的**第二父线**进入 develop；
+// 随后 `d19a64daf`（`Merge branch 'develop' into author`，first parent 是 author 线）把 spine 重新根到
+// author 线上 ⇒ 它们在**窗内 spine 上**，却不在任何括注的 `rev-list --first-parent P..T` 里（该读法只走
+// merge tip 的**首父链**，被并入的第二父线结构上看不见）⇒ 无家可归 ⇒ unclassifiable ⇒ NOT-EVALUATED。
+// 修法 = 引入集改**全 DAG** `rev-list P..T`（仍只把 spine 成员记入 `refMoveCovered`）。对非 merge tip 两种
+// 读法逐字节等价（单亲 tip 的祖先集就是首父链；`A..B` 的排除侧本来就是全可达性）⇒ 只扩展 merge tip 这一类。
+//
+// 夹具拓扑（逐字复刻上面那条生产链）：
+//   · base ─┬─ d1                        （develop 上的设计内直投 ⇒ 括注 [M,d1] 的 P）
+//           └─ a1 → a2                   （lineA：经 merge 第二父线进入 develop 的提交）
+//   · M = merge(first=d1, second=a2)，`git branch -f develop M` ⇒ reflog `branch: Reset to`（refMove）
+//   · a2 → c1 → c2                      （lineC）
+//   · N = merge(first=c2, second=M)，`git branch -f develop N`
+//   ⇒ spine（base..develop 的 first-parent）= N → c2 → c1 → a2 → a1
+//   ⇒ a1/a2 在 spine 上、且**不在** `rev-list --first-parent d1..M`（旧读法漏掉）里，
+//     但在 `rev-list d1..M`（全 DAG）里 ⇒ 新读法覆盖它们。
+// 三个方向缺一不能取假：
+//   ① 回归：evaluated:true ∧ unclassifiable=0（旧读法在**本夹具**上 exit 3，实测过）；
+//   ② 夹具前提：first-parent intro 不含 a1/a2、全 DAG intro 含 a1/a2（⛔ 前提不成立则本用例空转）；
+//   ③ 负控制：同一仓库再直投一条 code-surface ⇒ 仍 RED（全 DAG 覆盖不得洗白真直投——`directSet` 优先）。
+function buildMergeLandingFixture(dir) {
+  initRepo(dir);
+  const base = gitCmd(dir, "rev-parse", "HEAD").stdout.trim();
+  // lineA（从 base 起）：a1 → a2 —— 之后经 merge 的第二父线进入 develop。
+  gitCmd(dir, "checkout", "-q", "-b", "lineA", base);
+  for (const n of ["a1", "a2"]) {
+    fs.writeFileSync(path.join(dir, `a-${n}.md`), `${n}\n`, "utf8");
+    gitCmd(dir, "add", "-A");
+    gitCommitFixed(dir, FIXED_PAST, `tasks: ${n}`);
+  }
+  const a1 = gitCmd(dir, "rev-parse", "HEAD~1").stdout.trim();
+  const a2 = gitCmd(dir, "rev-parse", "HEAD").stdout.trim();
+  // develop：设计内直投 d1（= 括注 [M,d1] 的 P）。
+  gitCmd(dir, "checkout", "-q", "develop");
+  fs.writeFileSync(path.join(dir, "tasks", "d1.md"), "d1\n", "utf8");
+  gitCmd(dir, "add", "-A");
+  gitCommitFixed(dir, FIXED_PAST, "tasks: d1");
+  const d1 = gitCmd(dir, "rev-parse", "HEAD").stdout.trim();
+  // M = merge(first=d1, second=a2)：生产形态 `Merge branch 'author' into develop`。
+  gitCmd(dir, "checkout", "-q", "-b", "mergeM", "develop");
+  const mgM = gitCmd(dir, "merge", "-q", "--no-ff", "-m", "Merge branch 'author' into develop", a2);
+  assert.equal(mgM.status, 0, `夹具 merge M 应成功: ${mgM.stdout}${mgM.stderr}`);
+  const m = gitCmd(dir, "rev-parse", "HEAD").stdout.trim();
+  gitCmd(dir, "checkout", "-q", "--detach");
+  assert.equal(gitCmd(dir, "branch", "-f", "develop", m).status, 0, "branch -f develop M 应成功");
+  // lineC（从 a2 起）：c1 → c2。
+  gitCmd(dir, "checkout", "-q", "-b", "lineC", a2);
+  for (const n of ["c1", "c2"]) {
+    fs.writeFileSync(path.join(dir, `c-${n}.md`), `${n}\n`, "utf8");
+    gitCmd(dir, "add", "-A");
+    gitCommitFixed(dir, FIXED_PAST, `tasks: ${n}`);
+  }
+  const c2 = gitCmd(dir, "rev-parse", "HEAD").stdout.trim();
+  // N = merge(first=c2, second=M)：生产形态 `Merge branch 'develop' into author`（把头重新根到 author 线）。
+  gitCmd(dir, "checkout", "-q", "-b", "mergeN", "lineC");
+  const mgN = gitCmd(dir, "merge", "-q", "--no-ff", "-m", "Merge branch 'develop' into author", m);
+  assert.equal(mgN.status, 0, `夹具 merge N 应成功: ${mgN.stdout}${mgN.stderr}`);
+  const n = gitCmd(dir, "rev-parse", "HEAD").stdout.trim();
+  gitCmd(dir, "checkout", "-q", "--detach");
+  assert.equal(gitCmd(dir, "branch", "-f", "develop", n).status, 0, "branch -f develop N 应成功");
+  return { base, a1, a2, c2, d1, m, n };
+}
+
+test("第七次变假 CLI — merge tip 的第二父线也属于该次落地的引入集（全 DAG）⇒ 生产形态不再恒 NOT-EVALUATED", () => {
+  const dir = makeTmp("cli-mergelanding");
+  try {
+    const { base, a1, a2, d1, m, n } = buildMergeLandingFixture(dir);
+    // ② 夹具前提（⛔ 不成立则本用例空转——硬规则④）：a1/a2 在 spine 上、旧读法漏掉、全 DAG 读到。
+    const spine = gitCmd(dir, "rev-list", "--first-parent", `${base}..develop`).stdout.split("\n").filter(Boolean);
+    assert.equal(spine[0], n, "develop tip 必须是 N");
+    assert.ok(spine.includes(a1) && spine.includes(a2), "a1/a2 必须在窗内 first-parent spine 上（生产形态）");
+    const fpIntro = gitCmd(dir, "rev-list", "--first-parent", `${d1}..${m}`).stdout.split("\n").filter(Boolean);
+    assert.equal(fpIntro.includes(a1) || fpIntro.includes(a2), false,
+      "a1/a2 必须【不在】首父读法 d1..M 的引入集里（这正是旧读法的盲区；不成立则本用例什么也没验到）");
+    const fullIntro = gitCmd(dir, "rev-list", `${d1}..${m}`).stdout.split("\n").filter(Boolean);
+    assert.ok(fullIntro.includes(a1) && fullIntro.includes(a2),
+      "a1/a2 必须【在】全 DAG 引入集 d1..M 里（第二父线）");
+
+    // ① 回归：新读法把它们判 fan-in delivered ⇒ evaluated:true ∧ unclassifiable 归零（旧读法 exit 3）。
+    const r = runChecker(["--root", dir, "--baseline", base]);
+    assert.equal(r.status, 0, `merge 第二父线的 spine 提交必须可分类 ⇒ exit 0: ${r.stdout}${r.stderr}`);
+    const out = jsonOut(r);
+    assert.equal(out.evaluated, true, "判据必须给出确定结论（⛔ 旧读法这里 evaluated:false / exit 3）");
+    assert.equal(out.ok, true);
+    assert.equal(out.unclassifiableCommits, 0, "a1/a2 不得落进 unclassifiable（⛔ 生产 exit 3 的直接来源）");
+    assert.equal(out.denominator.unclassifiableCommits, 0, "denominator 同步归零");
+    assert.equal(out.classification.ratio, 1, "全部 first-parent 提交可分类");
+
+    // ③ 负控制：同一仓库再直投一条 code-surface ⇒ 仍 RED（全 DAG 覆盖不得洗白真直投）。
+    gitCmd(dir, "checkout", "-q", "develop");
+    fs.mkdirSync(path.join(dir, "plugin", "test"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "plugin", "test", "direct.test.mjs"), "export const d = 1;\n", "utf8");
+    gitCmd(dir, "add", "-A");
+    gitCmd(dir, "commit", "-q", "-m", "test: direct code-surface commit");
+    const r2 = runChecker(["--root", dir, "--baseline", base]);
+    assert.equal(r2.status, 1, `真直投仍须 RED（directSet 优先于括注覆盖）: ${r2.stdout}${r2.stderr}`);
+    assert.equal(jsonOut(r2).reason, "direct-commit-bypasses-fan-in");
+  } finally {
+    cleanup(dir);
+  }
+});
+
 // ── CLI 集成：ledger 判定（AC2）与 reflog 剪后退 NOT-EVALUATED（AC3）─────────────────────────────
 
 test("AC2 CLI — rev-list 命中的 code-surface commit 在 ledger 里 ⇒ 判 fan-in 落地不算直投（不报 RED）", () => {

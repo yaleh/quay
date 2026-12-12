@@ -16,7 +16,18 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 
-const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+/**
+ * The ONE leading-frontmatter splitter (anchored, non-greedy, closes at the
+ * FIRST `\n---` line). Exported because the SAME literal was duplicated in
+ * quay-native's task store (`store.ts`), which already reads/writes through
+ * this package — so the native store now imports this constant instead of
+ * carrying a byte-identical copy (routine finding
+ * `strip-leading-frontmatter-pair`, semantic-dedup-scan).
+ *
+ * Safe to share: the pattern has no `g`/`y` flag, so `.exec()` carries no
+ * `lastIndex` state between callers.
+ */
+export const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 
 /**
  * Parse a raw file's `---\n<yaml>\n---\n<body>` shape.
@@ -147,6 +158,91 @@ export function slugify(title, fallback = "adr") {
 export function fileNameForId(dir, id) {
   const files = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
   return files.find((f) => f === `${id}.md` || f.startsWith(`${id}-`)) ?? null;
+}
+
+/** One malformed carrier file: its name and the parser's own message. */
+export interface MalformedCarrierEntry {
+  file: string;
+  error: string;
+}
+
+/**
+ * Inputs to {@link walkCarrierStore}. Only the per-kind SCHEMA stays with the
+ * caller: the filename predicate, the parser (so each kind keeps its own error
+ * wording), the view-model projection, and its filter predicates.
+ */
+export interface CarrierWalkOptions<TViewModel> {
+  /** Directory holding the `<id>[-<slug>].md` carriers. */
+  dir: string;
+  /** Name-level collection predicate — `.md` is added by the walk. */
+  filePredicate: (file: string) => boolean;
+  /** The kind's own parser. Only a throw from HERE is collected as malformed. */
+  parse: (raw: string) => { frontmatter: any; body: string };
+  /** Project a parsed carrier into the kind's view model. */
+  toViewModel: (frontmatter: any, body: string, updatedAt?: number) => TViewModel;
+  /** Per-kind filter predicates; ALL must pass. */
+  filters?: Array<(item: TViewModel) => boolean>;
+  /** Runs over the FULL parseable list BEFORE filtering (see below). */
+  postProcess?: (items: TViewModel[]) => void;
+}
+
+/**
+ * The ONE tolerant carrier walk shared by the four Core stores (ADR /
+ * document / goal / meta). Each store's `listWithMalformed()` used to carry a
+ * byte-for-byte copy of this loop, differing only in the prefix, parser,
+ * filter predicates and projection (routine finding
+ * `store-listwithmalformed-four-copies`, semantic-dedup-scan):
+ *
+ *   readdir → name predicate → read → parse-in-try/catch collecting
+ *   `{ file, error }` → stat mtime → toViewModel → filter → id-sort.
+ *
+ * Collect-vs-throw is decided by TYPE of failure, never by convenience:
+ *   - `readdirSync` is NOT caught — a missing/unreadable carrier DIRECTORY
+ *     throws; a loud failure must never degrade into an empty listing.
+ *   - `readFileSync` is NOT caught — an unreadable FILE (EACCES/ENOENT) is a
+ *     real read failure and still throws. It is not a parse failure.
+ *   - ONLY `parse()` is caught → collected as a malformed entry.
+ *
+ * `postProcess` runs over the FULL parseable list BEFORE filtering — the goal
+ * store derives goal progress/staleness that way (a filter must never change
+ * what a rollup reads as — hard rule 3b). Filtering and the id sort run after
+ * it, in that order, so every sibling's output ordering is identical.
+ *
+ * @param {CarrierWalkOptions<TViewModel>} options
+ * @returns {{ items: TViewModel[], malformed: MalformedCarrierEntry[] }}
+ */
+export function walkCarrierStore<TViewModel extends { id?: unknown }>(
+  options: CarrierWalkOptions<TViewModel>,
+): { items: TViewModel[]; malformed: MalformedCarrierEntry[] } {
+  const { dir, filePredicate, parse, toViewModel, filters = [], postProcess } = options;
+  const malformed: MalformedCarrierEntry[] = [];
+  const items: TViewModel[] = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!(f.endsWith(".md") && filePredicate(f))) continue;
+    const p = path.join(dir, f);
+    const raw = fs.readFileSync(p, "utf8");
+    let parsed: { frontmatter: any; body: string } | null = null;
+    try {
+      parsed = parse(raw);
+    } catch (err) {
+      malformed.push({ file: f, error: (err as Error).message });
+    }
+    if (!parsed) continue;
+    let updatedAt: number | undefined;
+    try {
+      updatedAt = fs.statSync(p).mtimeMs;
+    } catch {
+      /* optional mtime, same as the sibling get() */
+    }
+    items.push(toViewModel(parsed.frontmatter, parsed.body, updatedAt));
+  }
+  if (postProcess) postProcess(items);
+  return {
+    items: items
+      .filter((item) => filters.every((matches) => matches(item)))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+    malformed,
+  };
 }
 
 const STALE_LOCK_MS = 5000;

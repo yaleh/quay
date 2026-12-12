@@ -8,6 +8,9 @@ parent: null
 children: []
 extra:
   schema: execution
+depends_on:
+  - gap-resource-gate-test-surface-env-hermeticity
+  - gap-fan-in-s10-race-poll-host-independent-bound
 ---
 ## Finding
 
@@ -56,7 +59,7 @@ extra:
 
 ## Evidence
 
-> **PARKED** — DoD 的唯一未达项是一次**真实 CI run**，而 CI 通道此刻被运维决定关闭（见下）；这是**裁定/运维依赖型**，不是实现缺口。实现与静态判据已落地且互锁；按 `unsatisfiable-ac-annotate-park-or-reword` + `postlanding-observation-window-park-instead-of-redispatch` 的约定 park，⛔ 不宣称 done。
+> **UNPARKED**（2026-12-12）：CI 通道已恢复——真实 push-triggered runs 在跑（`gh run list --repo yaleh/quay`：2026-12-12T12:11:59Z in_progress、12:16:59Z pending；`gh api .../actions/workflows` → `CI state=active`），runner `tokyo-alpha-1` = `online`。本任务重新进入派发池，DoD 由一次真实 run 的 job log（`--test-concurrency` + cgroup/slice）取证。
 >
 > **Unpark 判据（可跑，一条命令）**：
 > `gh api repos/yaleh/quay/actions/runners --jq '.runners[]|select(.name=="tokyo-alpha-1")|.status'` → 输出 `online` ⇒ 解除 park。
@@ -110,3 +113,11 @@ $ gh run list --limit 3
 - tasks/gap-ci-self-hosted-runner-shares-fleet-host.md
 
 > `plugin/test/ci-bounded-concurrency.test.mjs` 是对 workflow YAML 的静态断言（⛔ 不是新增 `plugin/scripts/*.ts`，故不触发 capability-catalog / outline / laydown 三道登记闸）；`full-suite-runner.ts` 是 fleet 侧宿主预算的声明点（本次按实情只加「CI 消费者不在此处收敛」的注释指针，指向 `docs/operations/host-budget.md`）。
+
+## Blocker
+
+**2026-11-06T10:55:40.417Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: oom-killed (2) — recovery red set is NOT a subset of the develop baseline red set: added=plugin/test/ci-runner-env-prereqs.test.mjs changed=- — needs a code fix
+- run_id：wk-prod-anchor
+- session_id：af606876-fc38-431a-8ae8-2e8c6ea8d4f7

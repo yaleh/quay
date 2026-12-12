@@ -1,6 +1,6 @@
 # quay plugin
 
-quay plugin v0.32.0-dev — distributes the quay MCP server, skills, vendored agent types, and distributable workflows and gate scripts.
+quay plugin v0.36.0-dev — distributes the quay MCP server, skills, vendored agent types, and distributable workflows and gate scripts.
 
 ## Installation
 
@@ -28,6 +28,24 @@ bundle — only its source, `packages/quay/{bin,src}`.
 `npm install` regenerates the gitignored `plugin/vendor/quay/dist/quay.js`
 locally with no manual step. Re-run `bash plugin/scripts/sync-vendor.sh` by hand
 any time `packages/quay/{bin,src}` changes without a full reinstall.
+
+## Supported hosts
+
+The plugin is delivered to four coding-agent hosts — **Claude Code** (`driver+interactive`; the
+only host that runs quay's autonomous driver loop), **Codex** and **Google Antigravity CLI
+(`agy`)** (`interactive`; they invoke the portable skills and reach the quay MCP server, with no
+autonomous lifecycle authority), and **CodeBuddy** (`interactive`, **MCP-only** — it reaches the
+quay task-management MCP tools and receives NO skill, so it can never execute a task or start a
+driver).
+
+What each host receives is declared **once**, in [`hosts.json`](hosts.json): the portable skill
+set, the host-only exclusions (with reasons), MCP registration shape, and delivery kind. The
+repo-side checker `scripts/host-parity-check.ts` and the machine-side `scripts/host-doctor.ts`
+read that same declaration; neither carries its own list. Install commands are rendered by the
+`init` skill's `printInstallSteps()` and verified by each host's self-check — not copied here.
+
+**Adding a new coding-agent host** (declare → package → install → judge, with the negative
+arms): [`../docs/references/host-onboarding-new-coding-agent.md`](../docs/references/host-onboarding-new-coding-agent.md).
 
 ## Adoption tiers
 

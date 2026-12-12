@@ -27,11 +27,17 @@ import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
 // this command's shape. It could not fold while the shared parser `process.exit()`ed on `--help`
 // (now it uses the non-exiting `help: "return"` mode and prints its own usage from `main`).
 // `main` takes the SLICED argv tail, so the two leading slots the shared parser skips are re-attached.
+//
+// `unknown: "reject"` is DECLARED, not left to the base's default (semantic-dedup-scan finding
+// `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`): the omitted key inherited
+// `"accept"`, so a typo'd `--require-manifes` was stored as an undeclared flag and the check the
+// caller meant to enable never ran — a silent downgrade of the gate (硬规则 3b).
 function parseArgs(argv) {
   const { args, flags, help } = baseParseArgs(["node", "workflow-invariant-ownership.mjs", ...argv], {
     minArgs: 0,
     usage: "<manifest-path> [--workspace-root <dir>] [--require-manifest] [--check-dsl-mirrors|--check-adapters] [--help]",
     help: "return",
+    unknown: "reject",
     flags: {
       "workspace-root": { type: "string" },
       "require-manifest": { type: "boolean" },

@@ -65,6 +65,8 @@ import {
   DRIVER_KINDS,
   KNOWN_KINDS,
   preferredAnchorKernel,
+  readAnchorExitRecord,
+  readAnchorExitRecordFile,
   writeDesired,
 } from "../scripts/driver-runtime.ts";
 // ⚠️ 本文件**只剩** anchor 进程边界那半边（收敛 / 心跳判据 / stop --kind / 崩溃边界 / 双派发硬闸）。
@@ -301,7 +303,7 @@ function makeHarnessRoot(tag) {
   return root;
 }
 
-function startHarness(root, harnessFile) {
+function startHarness(root, harnessFile, extraEnv = {}) {
   return spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", harnessFile, root], {
     stdio: ["ignore", "ignore", "pipe"],
     env: {
@@ -309,6 +311,7 @@ function startHarness(root, harnessFile) {
       QUAY_PLUGIN_ROOT: path.join(root, "plugin"),
       // 有界停机宽限调小（测试缝）：RED 形态下 anchor 的唯一出口是它，60000ms 会让本测慢到没法跑。
       QUAY_ANCHOR_SHUTDOWN_GRACE_MS: "2000",
+      ...extraEnv,
     },
   });
 }
@@ -477,4 +480,276 @@ test("双派发硬闸 — 盘上已有活 anchor（不是我）⇒ 第二个 anc
   // 原 anchor 的循环不受影响（⛔ 第二个进程没有抢走它）。
   assert.equal(anchorPidOf(root), first, "the incumbent still owns anchor.pid");
   await waitFor(() => fs.statSync(carrier).mtimeMs > before, 20_000, "the incumbent's loop to keep beating");
+});
+
+// ── 退出记录（gap-anchor-exit-without-trace-result-success）────────────────────────────────────────
+//
+// 现场（2026-12-04，证据 `.quay/anchor-exit-2026-12-04.{json,evidence.txt}`）：anchor（pid 3462492）
+// 消失，systemd 读 `Result=success`，而它自己的三条生命周期日志行一条都没写 ⇒ 「排空后正常退出」与
+// 「被杀死 / 走进一条没人记录的路」在**任何**盘上读数上同形（硬规则 3b）。
+//
+// 判据（逐条取假）：
+//   AC1  三条**能执行的**退出路径各自留下 machine-readable 的 `exitKind`；SIGKILL 那条（写不了记录）
+//        读回 `unrecorded-exit` —— 四态互斥，⛔ 无一条落成「成功」。
+//   AC2  负控制：把**退出**写入关掉，同一套夹具必须报 `unrecorded-exit` —— 证明该值来自退出本身，
+//        ⛔ 不是夹具/读者编出来的。
+//   AC3  `quay driver status --kind worker` 把该字段报出来，alive / exited:<kind> / unrecorded-exit
+//        三者不同形（⛔ 不是挂在成功行上的一句告警）。
+//   AC5  2026-12-04 的生产现场快照（已入库）读回 `unrecorded-exit`。
+//   DoD  下一个 anchor 启动时把上一个的 `unrecorded-exit` 报出来。
+
+const EXIT_REL = path.join(".quay", "anchor-exit-state.json");
+const readExitFile = (root) => JSON.parse(fs.readFileSync(path.join(root, EXIT_REL), "utf8"));
+
+/** 退出记录专用 harness：`extraRunOptions` 是**源码文本**（可含函数），拼进 `runAnchor` 的入参对象。
+ *  ⛔ 不复用 `writeAnchorHarness`（那一个的参数面被「stop 后不得重起」那组判据钉住，加参数会模糊它）。 */
+function writeExitHarness(root, kinds, extraRunOptions = "") {
+  const file = path.join(root, "anchor-harness.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { runAnchor } from ${JSON.stringify(ANCHOR_SCRIPT)};
+
+const root = process.argv[2];
+await runAnchor({
+  root,
+  kinds: ${JSON.stringify(kinds)},
+  reconcileMs: 30,
+  restartDelaySecs: 1, // 事件循环层 respawn 的退避基准（代码里下限就是 1s）
+  logFile: path.join(root, ".quay", "anchor.log"),
+  invokeKind: async (kind) => {
+    fs.appendFileSync(path.join(root, ".quay", "invoke.jsonl"), JSON.stringify({ kind, pid: process.pid }) + "\\n");
+    return 0;
+  },${extraRunOptions}
+});
+`,
+    "utf8",
+  );
+  return { file, replacementPidFile: path.join(root, ".quay", "replacement.pid") };
+}
+
+/** 自刷新的替换进程：一个真进程（`exitKind=self-refresh` 要求「替换 pid 活着」），测试收尾时杀掉。 */
+const SELF_REFRESH_RUN_OPTIONS = `
+  selfRefresh: {
+    stale: () => true,
+    spawnReplacement: () => {
+      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "ignore" });
+      child.unref();
+      fs.writeFileSync(path.join(root, ".quay", "replacement.pid"), String(child.pid), "utf8");
+      return { pid: child.pid ?? null, error: child.pid ? null : "no pid" };
+    },
+  },`;
+
+function killReplacement(root) {
+  const p = path.join(root, ".quay", "replacement.pid");
+  if (!fs.existsSync(p)) return;
+  const pid = Number(fs.readFileSync(p, "utf8").trim());
+  if (Number.isInteger(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+}
+
+/** 等子进程真的退出**并被回收**（`process.kill(pid, 0)` 对僵尸进程会成功 ⇒ 只等 exit 事件不够）。 */
+function waitExit(child) {
+  return new Promise((res) => {
+    if (child.exitCode !== null || child.signalCode !== null) return res();
+    child.once("exit", () => res());
+  });
+}
+
+test("AC1(a) — SIGTERM 停机 ⇒ 记录 exitKind=graceful-stop（⛔ 不是 success / 缺字段）", async (t) => {
+  const root = makeHarnessRoot("exit-graceful");
+  const { file } = writeExitHarness(root, ["outer"]);
+  const child = startHarness(root, file);
+  t.after(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root, { recursive: true, force: true }); });
+
+  // 正控制：alive 记录先落盘（否则下面的「exited」可能只是根本没写过记录）。
+  await waitFor(() => fs.existsSync(path.join(root, EXIT_REL)), 20_000, "the alive exit record");
+  const alive = readExitFile(root);
+  assert.equal(alive.state, "alive", `alive 记录必须落盘: ${JSON.stringify(alive)}`);
+  assert.equal(alive.exitKind, null, "alive 记录的 exitKind 必为 null（⛔ 空串 / 缺失字段）");
+  assert.equal(alive.pid, child.pid, "记录点名的是承载进程（本 harness 进程）");
+
+  // ⚠️ 等 SIGTERM 处理器**注册完成**再发信号：alive 记录写在处理器注册之前，那个窗口里到达的
+  // SIGTERM 走的是 Node 缺省动作（立即终止、不写记录）——那是一个**正确的** unrecorded-exit，
+  // ⛔ 不是本 AC 要验的 graceful-stop。`event-loop respawn` 行在处理器注册之后才可能出现。
+  await waitFor(() => /event-loop respawn #1/.test(anchorLogOf(root)), 20_000, "the anchor to be fully inside its resident loop");
+  child.kill("SIGTERM");
+  await waitExit(child);
+  const rec = readExitFile(root);
+  assert.equal(rec.state, "exited", `SIGTERM 路径必须改写记录: ${JSON.stringify(rec)}`);
+  assert.equal(rec.exitKind, "graceful-stop", `exitKind 必须是具名值（⛔ success/缺失）: ${JSON.stringify(rec)}`);
+  assert.equal(rec.pid, child.pid);
+  assert.equal(typeof rec.exitedAt, "string", "exitedAt 必须落盘（⛔ 空）");
+  // 读者（与 status 同一个实现）在同一份记录上给出一致判定。
+  const reading = readAnchorExitRecord(root);
+  assert.equal(reading.state, "exited", `读者判定: ${JSON.stringify(reading)}`);
+  assert.equal(reading.exitKind, "graceful-stop");
+});
+
+test("AC1(b) — AC-184 自刷新交棒 ⇒ 记录 exitKind=self-refresh", async (t) => {
+  const root = makeHarnessRoot("exit-selfrefresh");
+  const { file } = writeExitHarness(root, ["outer"], SELF_REFRESH_RUN_OPTIONS);
+  const child = startHarness(root, file);
+  t.after(() => {
+    try { child.kill("SIGKILL"); } catch { /* gone */ }
+    killReplacement(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  await waitExit(child);
+  // 正控制：确实是**自刷新**那条路（日志行在），⛔ 不是宽限超时/别的出口。
+  assert.match(anchorLogOf(root), /restarting anchor \(AC-184 self-refresh/, "自刷新路径确实走过");
+  assert.match(anchorLogOf(root), /replacement pid=\d+ alive — stopping this anchor/, "交棒发生在替换进程活着之后");
+  const rec = readExitFile(root);
+  assert.equal(rec.state, "exited", `记录: ${JSON.stringify(rec)}`);
+  assert.equal(rec.exitKind, "self-refresh", `exitKind 必须是 self-refresh: ${JSON.stringify(rec)}`);
+});
+
+test("AC1(c) — 自停机（reconcile 预算用尽、零循环在跑）⇒ 记录 exitKind=drain-complete", async (t) => {
+  const root = makeHarnessRoot("exit-drain");
+  const { file } = writeExitHarness(root, ["outer"], "\n  maxReconcilePasses: 3,");
+  const child = startHarness(root, file);
+  t.after(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root, { recursive: true, force: true }); });
+
+  await waitExit(child);
+  const rec = readExitFile(root);
+  assert.equal(rec.state, "exited", `记录: ${JSON.stringify(rec)}`);
+  assert.equal(rec.exitKind, "drain-complete", `exitKind 必须是 drain-complete: ${JSON.stringify(rec)}`);
+  assert.equal(rec.reason, null, "drain-complete 是干净结局（⛔ 带 error reason）");
+});
+
+test("AC1(d) — SIGKILL（写不了记录）⇒ 读回 unrecorded-exit，⛔ 永不 success / 缺字段", async (t) => {
+  const root = makeHarnessRoot("exit-killed");
+  const { file } = writeExitHarness(root, ["outer"]);
+  const child = startHarness(root, file);
+  t.after(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root, { recursive: true, force: true }); });
+
+  await waitFor(() => fs.existsSync(path.join(root, EXIT_REL)), 20_000, "the alive exit record");
+  child.kill("SIGKILL");
+  await waitExit(child);
+
+  // 盘上停在上一次 `alive`（SIGKILL 写不了任何东西）——这正是缺陷形态本身。
+  const raw = readExitFile(root);
+  assert.equal(raw.state, "alive", `SIGKILL 后盘上仍是 alive 记录: ${JSON.stringify(raw)}`);
+  assert.equal(raw.exitKind, null);
+
+  // 读者：pid 已死 ∧ exitKind 从未写过 ⇒ **第三个取值**。
+  const reading = readAnchorExitRecord(root);
+  assert.equal(reading.state, "unrecorded-exit", `读者必须报 unrecorded-exit: ${JSON.stringify(reading)}`);
+  assert.equal(reading.pid, child.pid);
+  assert.notEqual(reading.state, "exited", "⛔ 无痕退出不得折进任何干净退出取值");
+});
+
+test("DoD — 下一个 anchor 启动时把上一个 anchor 的 unrecorded-exit 报出来（⛔ 不是只给夹具看）", async (t) => {
+  const root = makeHarnessRoot("exit-nextstart");
+  const first = writeExitHarness(root, ["outer"]);
+  const firstChild = startHarness(root, first.file);
+  t.after(() => { try { firstChild.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root, { recursive: true, force: true }); });
+
+  await waitFor(() => fs.existsSync(path.join(root, EXIT_REL)), 20_000, "the first anchor's alive record");
+  firstChild.kill("SIGKILL");
+  await waitExit(firstChild);
+
+  // 下一个 anchor：启动时先读上一条，再把 alive 记录换成自己的 —— 顺序是承重的（反了就擦掉证据）。
+  const second = writeExitHarness(root, ["outer"]);
+  const secondChild = startHarness(root, second.file);
+  t.after(() => { try { secondChild.kill("SIGKILL"); } catch { /* gone */ } });
+  const logFile = path.join(root, ".quay", "anchor.log");
+  await waitFor(
+    () => fs.existsSync(logFile) && new RegExp(`previous anchor record — state=unrecorded-exit pid=${firstChild.pid}\\b`).test(fs.readFileSync(logFile, "utf8")),
+    20_000,
+    "the next anchor to REPORT the previous unrecorded exit",
+  );
+  assert.match(fs.readFileSync(logFile, "utf8"), /NO exit record \(pid is gone, exitKind was never written\)/, "日志具名说明「无痕」");
+  // 而且它没有把这条读数折成「干净退出」：新记录是它自己的 alive。
+  // ⚠️ 顺序是「先读上一条 + 写日志，再写自己的 alive」——所以日志行出现**不等于**新记录已落盘。
+  // 直接紧读会与那次写盘赛跑（2026-12-07 的 fan-in 套件在负载下撞上过这条假红）。这里等那次写完成，
+  // 断言的强度不变：记录若**永不**被覆盖，waitFor 仍以超时失败。
+  await waitFor(() => readExitFile(root).pid === secondChild.pid, 20_000, "the new anchor's own alive record");
+  assert.equal(readExitFile(root).pid, secondChild.pid, "新 anchor 覆盖 alive 记录（⛔ 不是删掉证据后什么都不写）");
+});
+
+test("AC2 (负控制) — 关掉**退出**写入后，同一夹具报 unrecorded-exit（值来自退出，不是夹具）", async (t) => {
+  const root = makeHarnessRoot("exit-noexitwrite");
+  const { file } = writeExitHarness(root, ["outer"]);
+  const child = startHarness(root, file, { QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE: "1" });
+  t.after(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root, { recursive: true, force: true }); });
+
+  await waitFor(() => fs.existsSync(path.join(root, EXIT_REL)), 20_000, "the alive exit record");
+  child.kill("SIGKILL");
+  await waitExit(child);
+  assert.equal(
+    readAnchorExitRecord(root).state,
+    "unrecorded-exit",
+    "写入被关掉 ⇒ 读者只能报 unrecorded-exit（该值来自**没有**退出记录这件事）",
+  );
+
+  // 更强的一半：**优雅停机**在关掉退出写入后同样报 unrecorded-exit —— 读者不会自己编出 graceful-stop。
+  const root2 = makeHarnessRoot("exit-noexitwrite-graceful");
+  const second = writeExitHarness(root2, ["outer"]);
+  const child2 = startHarness(root2, second.file, { QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE: "1" });
+  t.after(() => { try { child2.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root2, { recursive: true, force: true }); });
+  await waitFor(() => fs.existsSync(path.join(root2, EXIT_REL)), 20_000, "the second alive exit record");
+  // 同上：等处理器注册完成再发信号（否则测的是 Node 缺省终止，不是 graceful-stop 头写的那条路）。
+  await waitFor(() => /event-loop respawn #1/.test(anchorLogOf(root2)), 20_000, "the second anchor to be resident");
+  child2.kill("SIGTERM");
+  await waitExit(child2);
+  assert.equal(
+    readAnchorExitRecord(root2).state,
+    "unrecorded-exit",
+    "关掉写入后，优雅停机也只剩 unrecorded-exit（⛔ 读者按日志/进程状态猜一个值）",
+  );
+  // 日志如实说出「这次没写」——⛔ 不打印一个盘上不存在的 exitKind。
+  assert.match(anchorLogOf(root2), /exitKind=NOT-RECORDED \(seam QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1/);
+});
+
+test("AC3 — `quay driver status --kind worker` 报出 anchor_exit，且 alive / exited:<kind> / unrecorded-exit 三者不同形", async (t) => {
+  const root = makeHarnessRoot("exit-status");
+  const { file } = writeExitHarness(root, ["outer"]);
+  const child = startHarness(root, file);
+  t.after(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(root, { recursive: true, force: true }); });
+
+  await waitFor(() => fs.existsSync(path.join(root, EXIT_REL)), 20_000, "the alive exit record");
+  const aliveOut = kernel(["status", "--kind", "worker", "--root", root], root).stdout;
+  assert.match(aliveOut, /anchor_exit=alive\b/, `alive 形态: ${aliveOut}`);
+
+  // 同上：等处理器注册完成再发信号（否则拿到的是 Node 缺省终止 ⇒ 正确的 unrecorded-exit）。
+  await waitFor(() => /event-loop respawn #1/.test(anchorLogOf(root)), 20_000, "the anchor to be resident");
+  child.kill("SIGTERM");
+  await waitExit(child);
+  const exitedOut = kernel(["status", "--kind", "worker", "--root", root], root).stdout;
+  assert.match(exitedOut, /anchor_exit=exited:graceful-stop\b/, `干净停机形态: ${exitedOut}`);
+  assert.notEqual(aliveOut, exitedOut, "两种结局必须在 status 上不同形");
+
+  // 第三种取值（无痕退出）：独立的一条记录、独立的一行。
+  const killed = makeHarnessRoot("exit-status-killed");
+  const k = writeExitHarness(killed, ["outer"]);
+  const killedChild = startHarness(killed, k.file);
+  t.after(() => { try { killedChild.kill("SIGKILL"); } catch { /* gone */ } fs.rmSync(killed, { recursive: true, force: true }); });
+  await waitFor(() => fs.existsSync(path.join(killed, EXIT_REL)), 20_000, "the killed arm's alive record");
+  killedChild.kill("SIGKILL");
+  await waitExit(killedChild);
+
+  const humanOut = kernel(["status", "--kind", "worker", "--root", killed], killed).stdout;
+  assert.match(humanOut, /anchor_exit=unrecorded-exit\b/, `无痕退出形态: ${humanOut}`);
+  assert.match(humanOut, /left NO exit record/, "人类可读形态必须说出「没有退出记录」");
+  // 恰好一行正文 + 尾换行（既有判据 driver-status-carrier-path.test.mjs AC3 钉住）。
+  assert.equal(humanOut.split("\n").length, 2, `status 仍是一行: ${JSON.stringify(humanOut)}`);
+
+  const j = JSON.parse(kernel(["status", "--kind", "worker", "--root", killed, "--json"], killed).stdout);
+  assert.equal(j.anchor_exit, "unrecorded-exit", `JSON 面是独立字段: ${JSON.stringify(j)}`);
+  assert.equal(j.anchor_exit_detail.pid, killedChild.pid);
+  assert.equal(j.anchor_exit_detail.exit_kind, null, "无痕退出的 exit_kind 必须是 null（⛔ 缺失字段）");
+});
+
+test("AC5 — 2026-12-04 生产现场快照（已入库）读回 unrecorded-exit", () => {
+  const artifact = path.join(REPO_ROOT, ".quay", "anchor-exit-2026-12-04.json");
+  assert.ok(fs.existsSync(artifact), `生产现场快照必须已入库: ${artifact}`);
+  const j = JSON.parse(fs.readFileSync(artifact, "utf8"));
+  assert.equal(j.pid, 3462492, "现场快照点名的 pid");
+  assert.equal(j.exitKind, undefined, "快照早于本修复 ⇒ 从未写过 exitKind（这正是缺陷形态）");
+  const reading = readAnchorExitRecordFile(artifact);
+  assert.equal(reading.state, "unrecorded-exit", `读者必须报 unrecorded-exit: ${JSON.stringify(reading)}`);
+  assert.equal(reading.pid, 3462492);
 });

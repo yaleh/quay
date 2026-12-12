@@ -21,7 +21,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { readFrontmatter } from "./gate-script-base.ts";
+import { appendJsonlLineStrict, readFrontmatter } from "./gate-script-base.ts";
 import { parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
 // gap-task-ops-consolidate-driver-frontmatter-writers：frontmatter parse/patch + commit 单一真相源
 // 上收到 task-ops.ts（⛔ 本文件不再各写一份 regex+writeFileSync+git 序列）。
@@ -30,7 +30,7 @@ import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile,
 // 转移表判 kind + git blob 摘要（`git hash-object` 的纯函数形）。⛔ 不在此重写「写事件」的第二份。
 // GOAL-037（AC-362）filtered-empty 归因：waitedMinutes 的载体读面 = kernel 单一转移视图读取器
 // （⛔ 不手搓 jsonl 解析，硬规则 1）。
-import { edgeKindFor, appendTaskStatusEvent, gitBlobSha, readTaskStatusTransitions } from "../../packages/quay/src/kernel/task-transition.ts";
+import { edgeKindFor, appendTaskStatusEvent, gitBlobSha, readTaskStatusTransitions } from "../../packages/quay/src/domain/task-transition.ts";
 import { parseTouches, checkTouchesPair, normalizePath, matchGlob, isOverbroadDeclaration } from "./touches-orthogonality-check.ts";
 import { expandDeclaredTouches } from "./concurrent-batch-scheduler.ts";
 // GOAL-037（AC-365）放宽谓词的【配置面】：只读，单一实现在 AC-364 的模块里（硬规则 1 / 5b——
@@ -756,12 +756,14 @@ assertStatusPriorityCoversVocabulary();
  *  「已消解出胜者」与「输入读不懂」。 */
 export const UNKNOWN_STATUS_PREFIX = "unknown:";
 
-/** 追加一条 doc↔develop 同步事件（create dir/file as needed）。纯 I/O。 */
+/** 追加一条 doc↔develop 同步事件（create dir/file as needed）。纯 I/O。
+ *  ⛔ FAIL-LOUD（不吞异常）：这是「同步失败落痕」的写入面——写不进去必须冒泡，⛔ 不得让
+ *  「ledger 里没有失败记录」与「ledger 根本写不进去」在盘上同形（硬规则 3b）。
+ *  实现归一到 `gate-script-base.appendJsonlLineStrict`（semantic-dedup-scan finding
+ *  `doc-develop-sync-vs-push-lag-event`，runId `semantic-dedup-scan-1794036444725`）；
+ *  本处保留历史导出名，因为调用点与测试按这个名字引用。 */
 export function writeDocDevelopSyncEvent(root: string, record: Record<string, unknown>): string {
-  const file = path.join(root, DOC_DEVELOP_SYNC_EVENT_REL);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\n", "utf8");
-  return file;
+  return appendJsonlLineStrict(path.join(root, DOC_DEVELOP_SYNC_EVENT_REL), { ts: new Date().toISOString(), ...record });
 }
 
 /** 确定性状态消解（AC2）：两状态分叉取优先级更高者（见 `STATUS_PRIORITY`）。纯函数，无 LLM、无 I/O。
@@ -834,11 +836,21 @@ function ffPushToDevelop(root: string, src: string): { ok: boolean; detail?: str
 // ⛔ 返回 false 不是「静默失败」：调用方（promotion-driver:687-690）明示该返回值【仅供观测、不阻断本轮】，
 // 且本条额外写一条可区分的 `…-take-develop-refused` 事件（硬规则 3b：拒绝与「已同步」不同形）。
 
+// ⚠️ `-c core.quotepath=false`（本文件的【每一个】输出路径的 git 调用都要带）：
+//    git 默认对含非 ASCII 的文件名输出 C-quoted 形态（前导 `"` + `\ooo` 八进制转义），例：
+//    `goals/AC-950-中文目标.md` → `"goals/AC-950-\346\226\207…md"`。本文件全部路径判据
+//    （DOC_SURFACES 匹配 / 树内路径比对 / `.md` 后缀过滤）都是逐字节比较 ⇒ C-quoted 形态会把
+//    【合法路径】判成【不认识的路径】，且两个方向都错（既漏判、也误判）。关闭 quotepath 让输出
+//    恢复原始 UTF-8 字节。同根因已在 anti-drift-touches-check.ts / dev-stats-collect.ts /
+//    direct-to-develop-bypass-check.ts 修过（gap-ff-merge-quotepath-breaks-inert-retry）；
+//    本文件是漏网的第 4 个（gap-meta-discardedtouchedpaths）。实测三处 git 子命令（log/ls-tree/
+//    status）都受它影响，故四处调用点同改（硬规则 5b：同一载体里成簇的兄弟实例一起修）。
+
 /** 读 `<ref>:<dir>/` 下的文件清单（`git ls-tree -r --name-only <ref> -- <dir>`）。读失败 ⇒ null
  *  （读不懂 ≠ 空，硬规则 6——「develop 没有任务板」与「读不出 develop」不得同形）。 */
 function lsTreeDir(root: string, ref: string, dir: string): string[] | null {
   try {
-    const out = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", ref, "--", dir], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", ref, "--", dir], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     return out.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -851,7 +863,7 @@ function lsTreeDir(root: string, ref: string, dir: string): string[] | null {
  *  develop..HEAD`）。读失败 ⇒ null（读不懂 ≠ 无路径）。 */
 function discardedTouchedPaths(root: string): string[] | null {
   try {
-    const out = execFileSync("git", ["-C", root, "log", "--pretty=format:", "--name-only", "develop..HEAD"], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "log", "--pretty=format:", "--name-only", "develop..HEAD"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     return [...new Set(out.split("\n").map((l) => l.trim()).filter(Boolean))];
@@ -948,7 +960,7 @@ export function parsePorcelain(raw: string): { trackedDirty: string[]; untracked
  *  失真（折叠后的目录名匹配不上树里的文件路径）。 */
 export function workingTreeDirtiness(root: string): WorkingTreeDirtiness {
   try {
-    const out = execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     const { trackedDirty, untracked } = parsePorcelain(out);
@@ -1193,7 +1205,7 @@ export function collectStatusAlignments(root: string, cur: string): StatusAlignm
  *  「更前进」的增强，非必须；读不到 ⇒ 不增强，⛔ 不伪装成已对齐）。 */
 function listTaskFiles(root: string, cur: string): string[] {
   try {
-    const out = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", cur, "--", "tasks/"], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", cur, "--", "tasks/"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     return out.split("\n").map((l) => l.trim()).filter((l) => l.endsWith(".md"));
@@ -1674,19 +1686,24 @@ export function markNeedsHuman(root: string, id: string, reason: string, kind: N
 }
 
 /** 「标记一个任务 needs-human」这【一个决策】的全部副作用的唯一拥有者：内存 latch（needsHuman 集合 +
- *  可选 counts 覆写）与磁盘落盘承诺（markNeedsHuman）在这一处配对。worker-driver 的三条路径
- *  （stop-terminal / retry-cap / quick-death）都必须经此函数——⛔ 调用方不得再直接动
- *  state.needsHuman/state.counts（GOAL-035 AC-356 按位置核验：worker-driver.ts 对
+ *  可选 counts 覆写）与磁盘落盘承诺（markNeedsHuman）在这一处配对。消费方是 `worker-pool.ts` 的
+ *  转移面（`applyTransition` / `applyNeedsHumanTransition` 方法）——三条路径（stop-terminal /
+ *  retry-cap / quick-death）都以声明式转移经此函数——⛔ 调用方不得再直接动
+ *  state.needsHuman/state.counts（GOAL-035 AC-356 按位置核验：消费方对
  *  `retryState.needsHuman.add(`/`retryState.counts.set(` 的直接调用各为 0）。
  *  语义：已标记的 id 不重复加（latch 幂等，与 advanceRetryCap 的去重一致），但【磁盘承诺照常执行并
  *  返回】——返回值永不丢弃（旧 quick-death 调用点丢弃返回值 ⇒ 该转移在 needsHumanResults/`needs-human`
  *  json 事件里结构上不可见，正是硬规则 9「可见性 ≠ 执行」的一个真实实例）。
  *  `countsOverride` 供 stop-terminal 路径把重试预算记满（counts.set(id, maxRetries)，与旧行为逐字一致）；
  *  仅在该 id 尚未标记时生效（幂等）。失败态（missing / no-frontmatter / not-todo·ready / repo-less
- *  uncommitted）如实返回 ok:false/committed:false，⛔ 不抛、⛔ 不吞。 */
+ *  uncommitted）如实返回 ok:false/committed:false，⛔ 不抛、⛔ 不吞。
+ *  **`root == null` = memory-only 分支**（AC-914 起 `WorkerPool` 可无盘构造）：latch + 可选 counts
+ *  覆写照常生效，但在 `markNeedsHuman(` 这一磁盘承诺【之前】早返回 `committed:false`。
+ *  这条分支必须住在本函数里——否则每个无 root 调用方都得自己重写一份 latch，那正是 AC-356
+ *  「单一 mutator」在内存路径上为假的形态。 */
 export function applyNeedsHumanTransition(
   state: RetryState,
-  root: string,
+  root: string | null,
   write: { id: string; reason: string; kind: NeedsHumanKind },
   opts: { countsOverride?: number } = {},
 ): { id: string; ok: boolean; reason: string; committed: boolean } {
@@ -1694,6 +1711,8 @@ export function applyNeedsHumanTransition(
     state.needsHuman.add(write.id);
     if (opts.countsOverride !== undefined) state.counts.set(write.id, opts.countsOverride);
   }
+  // memory-only：latch 已落，但无 root ⇒ 无磁盘承诺（⛔ 不碰盘、⛔ 不伪装成已提交）。
+  if (root == null) return { id: write.id, ok: true, reason: write.reason, committed: false };
   return markNeedsHuman(root, write.id, write.reason, write.kind);
 }
 

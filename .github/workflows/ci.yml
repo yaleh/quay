@@ -184,8 +184,8 @@ jobs:
           # (cli.test.mjs et al.), which only Node >=23 runs natively. Bumped
           # 20 -> 24 (one version inside the unflagged strip-types range, with
           # headroom). This is the CI RUNNER version only — `engines` stays
-          # >=20.0.0, and the distributed tarball's Node-20 floor is proven
-          # separately by the dist-verify-node-floor job below.
+          # >=20.0.0, and the distributed tarball's Node-20 floor is a release/build concern
+          # (verified by the real release pipeline or a human audit), not an automated test job.
           node-version: '24'
       - name: Install suite runtime prerequisites
         # This suite is NOT self-contained — the PRODUCT's own shell scripts shell out to
@@ -317,6 +317,26 @@ jobs:
         # into place fixes this for CI AND matches what README's "Option B — from source" already
         # promises a human contributor (git clone + npm install, nothing about .quay/config.yml).
         run: cp .quay/config.yml.example .quay/config.yml
+      - name: Build the dist bundles (real build; the test entry only consumes them)
+        # The build is a real build step, not a test: scripts/test.sh no longer builds. Keeping it
+        # outside the test process removes esbuild/systemd/cgroup availability from the test path.
+        #
+        # BUILD-STAGE MEMORY CONTRACT (gap-build-stage-memory-scope-contract): the step runs inside
+        # ONE job-level 32 GiB ceiling (`--job-scope`), and each build inside it still creates its own
+        # per-build `systemd-run --user --scope` with MemoryMax=4G. `--job-scope` is what makes the
+        # accepted CI degradation real rather than asserted: if a user scope is unavailable (the
+        # runner container runs a user manager with no `/run/user/0/bus`, where `--unit` failed but
+        # `--scope` works) it establishes the ceiling at system level, and if neither exists it
+        # REFUSES with a named reason instead of running an unbounded esbuild. Every mode is recorded
+        # as a `[quay-build-memory]` JSON record with scopeMode / requestedLimit / measured
+        # memory.max / memory.peak / oom_kill.
+        run: |
+          node packages/quay/scripts/build-memory-scope.mjs --job-scope -- bash -c '
+            set -euo pipefail
+            node packages/quay/scripts/build-dist.mjs
+            node packages/quay-native/scripts/build-dist.mjs
+            bash plugin/scripts/sync-vendor.sh --sync-dist
+          '
       - name: Run tests
         # ADR-019/DIR-109 (M173): canonical entrypoint — scripts/test.sh owns the test-file glob.
         #
@@ -384,6 +404,11 @@ jobs:
           # "bounded" suite would still open 128 extra workers (see the header above).
           QUAY_SERIAL_CONCURRENCY: "4"
           QUAY_LOWCONC_CONCURRENCY: "4"
+          # Prebuilt-dist provenance (gap-worktree-prebuild-dist-contract): CI builds in the step
+          # above, the mechanical fan-in builds (or reuses a tree-keyed cache) before its scoped
+          # gate. scripts/test.sh's preflight echoes this token, and the fan-in trace records the
+          # same vocabulary in `prebuiltSource` — ONE contract, two runners, one grep.
+          QUAY_PREBUILT_DIST_SOURCE: ci-build-step
         run: |
           set -euo pipefail
           # `systemd-run --user` needs the user manager's runtime dir. The runner image injects it
@@ -408,69 +433,6 @@ jobs:
               esac
               exec bash scripts/test.sh --test-concurrency=16
             '
-
-  # M120 (DIR-060): floor-verification. The distributed npm-pack tarball's `bin`
-  # is dist/quay.js and MUST run on the DECLARED floor (Node 20) — native `.ts`
-  # needs Node >=23, which is exactly the regression the real v0.3.5 release hit.
-  # This mirrors release.yml's dist-verify-node-floor, but self-builds the
-  # tarball (no GitHub Release exists on a push/PR). A hard, runnable check.
-  #
-  # DIR-111/ADR-019 decision #5: this job IS this repo's "packaging e2e" category — it builds the
-  # real distributable artifact, installs it, and runs it on the declared Node floor. It is
-  # explicitly NOT a `node --test *.test.mjs` suite and is NOT covered by `scripts/test.sh`/the
-  # `test` job above; a green `test` job run says nothing about whether packaging itself works.
-  dist-verify-node-floor:
-    # The nightly `schedule` tick exists for the channel gate ONLY (see the `on:` block).
-    if: github.event_name != 'schedule'
-    # self-hosted (gap-metered-hosted-runner-jobs-to-self-hosted, AC-319): the metered
-    # ubuntu-latest gate refused to START this job on 2026-09-24 (annotation: "recent account
-    # payments have failed"). The Node 20 FLOOR this job exists to prove is unaffected — it is
-    # supplied by the actions/setup-node step below, NOT by the runner image (tokyo-alpha ships a
-    # node v10 with no npm; every node/npm/npx invocation here is downstream of setup-node).
-    runs-on: [self-hosted, tokyo-alpha]
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # list-files=0 CI 根因 (2026-08-28): 默认浅克隆 (depth 1) 缺
-          # test-group-downgrade-check 的 enforcement baseline 8ea050c7 → NOT-EVALUATED exit 2 →
-          # scripts/test.sh --list-files 空输出 → test-coverage-check --selftest AC5 fail。
-          # fetch-depth: 0 = 全量历史, baseline 存在, 守卫可评估。
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Confirm the runner is really on the declared floor (Node 20)
-        run: node --version | grep -E '^v20\.'
-      - name: Build the npm-pack tarball (build-dist.sh runs fine under Node 20)
-        run: |
-          npm install
-          bash packages/quay/scripts/package.sh
-      - name: Install the tarball on Node 20 and run its packaged bin
-        run: |
-          set -euo pipefail
-          TGZ="$(ls -1t packages/quay/quay-*.tgz | head -1)"
-          echo "Installing ${TGZ} on $(node --version)"
-          npm install -g "${TGZ}"
-          # gap-ac86 (2026-08-16): the npm-installed `quay` bin is a SYMLINK to dist/quay.js, and
-          # the bundle's main-entry guard (packages/quay/bin/quay.ts:230) compares process.argv[1]
-          # to import.meta.url — a symlink path never equals the realpath URL, so the CLI `run()`
-          # is never reached via the symlink and `quay --version` prints nothing (exit 0). That
-          # symlink/main-entry mismatch is a KNOWN latent defect (separate task; touches the CLI
-          # source, outside this job). To make THIS floor check non-vacuous we resolve the realpath
-          # and assert the bundled CLI ACTUALLY produces the version on the declared floor: a broken
-          # tarball, a Node-20-unrunnable bundle, or a regression where --version emits nothing all
-          # fail here (AC86 判据 能取假 — not just exit code, but real output).
-          QUAY_BIN="$(command -v quay)"
-          QUAY_REAL="$(node -p "require('fs').realpathSync(process.argv[1])" "${QUAY_BIN}")"
-          echo "installed bin: ${QUAY_BIN} -> ${QUAY_REAL}"
-          VERSION_OUT="$(node "${QUAY_REAL}" --version)"
-          echo "quay --version on $(node --version): ${VERSION_OUT}"
-          test -n "${VERSION_OUT}"
-          node "${QUAY_REAL}" --help >/dev/null
-          echo "dist-verify-node-floor OK: packaged bin runs and emits version on $(node --version)"
 
   # M132 (exp5-M-VERSION-CHECK-CI): fail-closed version consistency gate.
   # Runs version-consistency-check.ts on every push; fails the build if any

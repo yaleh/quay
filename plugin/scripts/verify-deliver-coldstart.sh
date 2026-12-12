@@ -451,6 +451,9 @@ AC239_GATE_EVENTS=-1
 AC239_PRODUCED_BY_DRIVER=0
 AC239_TASK_CREATED=0                         # 1 = 任务创建成功（⛔ 与「驱动到 done」分开记账，缺值可区分）
 AC239_DRIVERS_STARTED=0                      # 1 = promotion+worker driver start 均返回 0
+AC239_TREE_PREP="not-attempted"              # clean | committed | commit-failed | not-a-git-copy
+                                             # | not-attempted —— ①b 在 driver 激活前把副本的 tracked
+                                             # 树归一的结果（激活闸 2026-12-06 起要求干净；见 ①b 注释）
 AC239_PROFILES_STATUS="not-attempted"        # configured | not-configured | not-attempted（三态，⛔ 不同形）
 AC239_TOOLCHAIN_STATUS="not-attempted"       # resolved | go-absent | not-attempted —— 目标项目是 Go 项目
                                              # （① 的任务体 AC3/AC4 就是 go build/go test）⇒ worker 的
@@ -990,8 +993,10 @@ ac_record_append() {
 # 两条判据并行，前者是主体（绕不过），后者覆盖「不落在这三棵子树」的安装 auto-commit。
 
 # 该提交触及的文件（每行一条，去空行）。读不出（merge 合并差分 / 非提交对象）⇒ 空输出。
+# ⚠️ -c core.quotepath=false：下面的 ac207_is_bookkeeping_commit 用这些路径判断「是否全在记账路径下」；
+# C-quoted 的非 ASCII 路径不匹配记账前缀 ⇒ 一条纯记账提交会被判成非记账（假红）。
 ac207_commit_files() {
-  git -C "$1" show --pretty=format: --name-only "$2" 2>/dev/null | sed '/^[[:space:]]*$/d'
+  git -C "$1" -c core.quotepath=false show --pretty=format: --name-only "$2" 2>/dev/null | sed '/^[[:space:]]*$/d'
 }
 
 # 0 = 记账提交（触及文件全在记账路径下，或一个文件都读不出）；1 = 至少一个文件在记账路径之外。
@@ -1688,6 +1693,47 @@ ac239_baseline_state() {
 #    交付面），AC-238 步骤刚刚亲眼看着它被退休到 backup。⇒ 「这个项目自己的 runtime」在当前语义下
 #    **就是本次交付物**（config 的 mcp_entry 指过去的正是它）——所以本步骤用交付物 CLI 配 `--root $root`
 #    驱动，与 AC-207 同一形态；被测的「项目自身」由 `--root` + 它升级后的 config/loop/profiles 承载。
+# ── ac239_prepare_tracked_tree <root> —— ⑦b ② 之前的 tracked 树归一（单点实现）──────────────────
+#   为什么需要：`driver start` 的每一种 kind 都走 checkFastActivationSafety
+#   （packages/quay/src/domain/control-state.ts:194，2026-12-06 起生效）：driver 必须由主检出承载，
+#   且 tracked/index 干净，否则逐字拒绝
+#     `refusing start; shared fast safety check blocked activation: - tracked files or index contain
+#      uncommitted changes`
+#   升级副本【总是】不干净，而两类脏源都与 AC-239 要测的东西无关：
+#     (a) 升级动作自己的铺设面：③ 用 `--auto-commit-skip` 调用 quay-init（理由见该处）⇒
+#         `.gitignore` / `.quay/config.yml` 留在工作树；`.quay/profiles.yml` 由
+#         configure_target_profiles 的 commit 段自己提交（那段对【新建】项目够用，但本副本带着
+#         被升级项目自己的 pre-commit hook，见下）。
+#     (b) aged 源【自带】的未提交 tracked 改动随 `cp -a` 一起被复制进来（实测 2026-12-07
+#         `work/meta-cc-aged-ac238-copy` 的 `M .quay/gate-events.jsonl`，自 2026-09-14 起）。
+#   实测后果（2026-12-07 于 B）：⑦b 以「驱动起不来」收场（120s 空轮询、零记录），而该形态与
+#   「实现失败」同形（硬规则 3b）；修前远端日志只有 `driver start: promotion rc=1 worker rc=1`。
+#   ⇒ 在【副本】里把这些 tracked 改动提交掉（⛔ 源只读，从不写；本副本是一次性取证载体）。
+#   ⚠️ 提交信息【必须】以 `chore(quay-init):` 开头：`ac207_select_implementation_commit` 按【前缀】
+#     跳过它 ⇒ 它不会被选成 AC-239 的「实现提交」（`.gitignore` 不在 tasks/goals/.quay 三元组之下，
+#     只靠按位置的记账判定拦不住它，会伪造出一条 AC-239 记录）。
+#   `--no-verify`：本副本带着 aged 源的 `core.hooksPath`，实测其 pre-commit 缺 python 依赖 ⇒
+#     任何普通提交都失败（无 `--no-verify` 时 profiles 的 commit 段同样落成 WARNING）。
+#   读数四态可区分（硬规则 3b）：clean（本来就干净，未做动作）| committed | commit-failed |
+#   not-a-git-copy。结果写全局 AC239_TREE_PREP；--selfcheck 直接驱动本函数（⛔ 不让夹具复刻判定）。
+ac239_prepare_tracked_tree() {
+  local root="$1" tree_prep="not-a-git-copy" before="" after=""
+  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+    tree_prep="clean"; before="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+    if [ -n "$before" ]; then
+      tree_prep="commit-failed"
+      if git -C "$root" add -u -- . >/dev/null 2>&1 && git -C "$root" -c user.name=quay-verify -c user.email=verify@localhost commit -q --no-verify -m "chore(quay-init): commit isolated-copy tracked tree before AC-239 driver activation (upgrade laydown + inherited aged-source changes)" >/dev/null 2>&1; then
+        tree_prep="committed"
+      fi
+    fi
+    after="$(git -C "$root" status --porcelain=v1 --untracked-files=no 2>/dev/null || true)"
+  fi
+  AC239_TREE_PREP="$tree_prep"; echo "  [⑦b] tracked-tree prep: $tree_prep (dirty before=$(printf '%s\n' "$before" | grep -c . || true), after=$(printf '%s\n' "$after" | grep -c . || true))"
+  if [ -n "$before" ]; then echo "    pre-existing tracked changes in the isolated copy:"; printf '%s\n' "$before"; fi
+  if [ -n "$after" ]; then echo "  [⑦b] WARNING: tracked tree STILL dirty after prep ⇒ driver activation will refuse it (checkFastActivationSafety)" >&2; fi
+  return 0
+}
+
 step_upgrade_drive_continue() {
   local root="$1" qrl task_id goal_id bodyfile i status_json
   qrl="${STEP1_PREFIX}/bin/quay"
@@ -1846,22 +1892,31 @@ BODY
   AC239_TASK_CREATED=1
   echo "  [⑦b] real defect-fix task created in the upgraded project: $task_id"
 
+  # ①b 【driver 激活前的 tracked 树归一】—— 见 ac239_prepare_tracked_tree 的注释（单点实现，⛔ 不在此复刻）。
+  ac239_prepare_tracked_tree "$root"
+
   # ② 起【它自己的】promotion/worker drivers（⛔ 不是本仓库的 drivers）。
   # ⛔ 刻意【不】把退出码捕获写成「命令 … 或运算 赋给 rc」的一行形式：instrument-failure-check 的
   # FAMILY-3 规则是 raw indexOf 找第一个竖线字符（不区分单竖线与双竖线），那种写法会被读成
   # 「管道后读退出码」并往该族新增一条实例，而那一族的门是 shrink-only。同本文件 ③ 升级动作那里的
   # set +e / 取 rc / set -e 既有形（该处注释记着同一件事，落地时被 pre-commit guard 实测拦下过）。
-  local d_rc_p=0 d_rc_w=0
+  local d_rc_p=0 d_rc_w=0 d_err_p="" d_err_w="" d_err_file="$(mktemp -t ac239-driver-start.XXXXXX)"
+  # stderr 落文件再读回：不丢流的理由是「起不来的原因」只有那里有 —— 实测 2026-12-07 远端日志只有
+  # `driver start: promotion rc=1 worker rc=1 started=0`，真原因（激活闸拒绝脏树）要另起 ssh 手动复现
+  # 才看得到 ⇒ 失败形态与「实现失败」同形（硬规则 3b）。
   set +e
-  (cd "$root" && node "$qrl" driver start --kind promotion --root "$root") >/dev/null 2>&1
-  d_rc_p=$?
-  (cd "$root" && node "$qrl" driver start --kind worker --root "$root") >/dev/null 2>&1
-  d_rc_w=$?
+  (cd "$root" && node "$qrl" driver start --kind promotion --root "$root") >/dev/null 2>"$d_err_file"
+  d_rc_p=$?; d_err_p="$(head -4 "$d_err_file" 2>/dev/null || true)"
+  (cd "$root" && node "$qrl" driver start --kind worker --root "$root") >/dev/null 2>"$d_err_file"
+  d_rc_w=$?; d_err_w="$(head -4 "$d_err_file" 2>/dev/null || true)"
+  rm -f "$d_err_file"
   set -e
   if [ "$d_rc_p" = "0" ] && [ "$d_rc_w" = "0" ]; then AC239_DRIVERS_STARTED=1; fi
-  echo "  [⑦b] driver start: promotion rc=$d_rc_p worker rc=$d_rc_w started=$AC239_DRIVERS_STARTED"
+  echo "  [⑦b] driver start: promotion rc=$d_rc_p worker rc=$d_rc_w started=$AC239_DRIVERS_STARTED (tracked-tree prep=$AC239_TREE_PREP)"
   if [ "$AC239_DRIVERS_STARTED" != "1" ]; then
     echo "  [⑦b] not-evaluated: 升级后项目的 driver 起不来 ⇒ 记录 NOT written（这本身就是 AC-239 要测的失败，如实记，⛔ 不写成「未评估」以外的结论）"
+    if [ -n "$d_err_p" ]; then echo "    promotion stderr:"; printf '%s\n' "$d_err_p"; fi
+    if [ -n "$d_err_w" ]; then echo "    worker stderr:"; printf '%s\n' "$d_err_w"; fi
   fi
 
   # ③ 轮询 done（至多 AC239_POLL_SECS，缺省 3600s）。fail-closed：超时不写记录。
@@ -4740,6 +4795,30 @@ configure_target_profiles() {
     sed -i -e "/^  worker-default:/,/^  [a-zA-Z_-]*:/ { s|^    auth:.*|    auth: ${auth}|; }" "$prof"
   fi
 
+  # ── commit the write: driver activation refuses a tree whose TRACKED files are dirty
+  #    (checkFastActivationSafety, packages/quay/src/domain/control-state.ts, 2026-12-06). quay-init
+  #    auto-committed .quay/profiles.yml, so the sed above turns this fresh third-party project into
+  #    exactly that state and the AC-207 e2e leg can NEVER start its drivers. Measured 2026-12-07 on
+  #    host B (`/home/yale/quay-verify-coldstart-b6318294-root`: ` M .quay/profiles.yml`; step ⑤
+  #    `driver start` ⇒ `refusing start; … tracked files or index contain uncommitted changes`), the
+  #    e2e degenerated into the 3600s poll and the whole producer run died before transport ⇒ AC-207
+  #    got no record while its four siblings (which do not need driver activation) did.
+  #    The commit subject keeps the `chore(quay-init):` prefix so the cold-start liveness direct
+  #    measure still EXCLUDES it (硬规则 4b — an auto-commit must not read as "the loop is live"),
+  #    and .quay/ paths are bookkeeping-only for the AC-207 implementation-commit selector.
+  #    Not silent when it cannot commit: a dirty tree is exactly the block this step exists to avoid.
+  if git -C "$target" rev-parse --git-dir >/dev/null 2>&1; then
+    if [ -n "$(git -C "$target" status --porcelain=v1 --untracked-files=no -- .quay/profiles.yml 2>/dev/null)" ]; then
+      if git -C "$target" add -- .quay/profiles.yml >/dev/null 2>&1 \
+         && git -C "$target" -c user.name=quay-verify -c user.email=verify@localhost \
+              commit -q -m "chore(quay-init): configure target profiles (worker-default launcher/model/auth)" >/dev/null 2>&1; then
+        echo "  target-profiles: committed .quay/profiles.yml ($(git -C "$target" rev-parse --short HEAD 2>/dev/null || echo '?')) — driver activation needs a clean tracked tree"
+      else
+        echo "  target-profiles: WARNING — could not commit .quay/profiles.yml; driver activation will refuse the dirty tracked tree"
+      fi
+    fi
+  fi
+
   TARGET_PROFILES_STATUS="configured"
   echo "  target-profiles: configured (launcher=${launcher} model=${model} auth=${auth:-<derived-none>} → $prof)"
   return 0
@@ -6351,10 +6430,15 @@ FAKE_NPM
   #   worker-default 三字段被改写、status=configured（AC1 正向）。负(26)：无驱动方 + 无覆盖 ⇒
   #   not-configured、return 2（AC2 反向，⛔ 不静默跳过，硬规则 3b）。覆盖(27)：--target-launcher/model
   #   覆盖派生（auth 仍走派生）——AC2 CLI 覆盖面。
+  #   commit 控制（tp_git_*，2026-12-08）：git 目标里 quay-init 已把 .quay/profiles.yml 提交掉，sed
+  #   之后若不提交，driver 激活闸（checkFastActivationSafety）会以「tracked files or index contain
+  #   uncommitted changes」拒绝 driver start —— 实测 2026-12-07 AC-207 e2e 腿因此整条跑不动。
   local tp_driving="$tmp/tp-driving-profiles.yml" tp_target="$tmp/tp-target" tp_ok=0
   local tp_pos_rc=0 tp_pos_status="" tp_pos_launcher="" tp_pos_model="" tp_pos_auth=""
   local tp_neg_status="" tp_neg_rc=0 tp_ovr_status="" tp_ovr_launcher="" tp_ovr_model="" tp_ovr_auth=""
   local tp_res1="" tp_res2="" tp_buildroot="$tmp/tp-buildroot"
+  local tp_git_clean=0 tp_git_dirty_after_undo=0
+  local ac239_prep_committed=0 ac239_prep_clean_noop=0 ac239_prep_nogit=0
   printf 'version: 1\nprofiles:\n  worker-default:\n    launcher: claude-fjdac\n    model: deepseek-v4-pro-anthropic\n    bare: false\n    auth: token\n  manager-local:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n' > "$tp_driving"
   mkdir -p "$tp_target/.quay"
   printf 'version: 1\nprofiles:\n  worker-default:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n  manager-local:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n' > "$tp_target/.quay/profiles.yml"
@@ -6385,6 +6469,51 @@ FAKE_NPM
   tp_ovr_model="$(profile_worker_default_field "$tp_target/.quay/profiles.yml" model 2>/dev/null || true)"
   tp_ovr_auth="$(profile_worker_default_field "$tp_target/.quay/profiles.yml" auth 2>/dev/null || true)"
 
+  # control 27b (commit): the profiles WRITE must leave the target's TRACKED tree clean, else driver
+  #   activation refuses to start (measured 2026-12-07). Positive: after configure the fixture git
+  #   repo is clean. Negative: undoing that commit reproduces the pre-fix dirty tree — so the
+  #   assertion is not vacuously true.
+  local tp_git_target="$tmp/tp-git-target"
+  mkdir -p "$tp_git_target/.quay"
+  printf 'version: 1\nprofiles:\n  worker-default:\n    launcher: claude\n    model: null\n    bare: false\n    auth: key\n' > "$tp_git_target/.quay/profiles.yml"
+  if git -C "$tp_git_target" init -q 2>/dev/null; then
+    git -C "$tp_git_target" -c user.name=fixture -c user.email=fixture@localhost add -- .quay/profiles.yml >/dev/null 2>&1
+    git -C "$tp_git_target" -c user.name=fixture -c user.email=fixture@localhost commit -q -m "chore(quay-init): fixture" >/dev/null 2>&1
+    configure_target_profiles "$tp_git_target" "$tp_driving" "" "" "" >/dev/null 2>&1 || true
+    [ -z "$(git -C "$tp_git_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ] && tp_git_clean=1
+    # 负控制：撤掉那条提交（soft 保留索引 ⇒ 再 unstage）⇒ 复刻修前的脏树形态。
+    git -C "$tp_git_target" reset -q --soft HEAD~1 >/dev/null 2>&1 || true
+    git -C "$tp_git_target" reset -q HEAD -- .quay/profiles.yml >/dev/null 2>&1 || true
+    [ -n "$(git -C "$tp_git_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ] && tp_git_dirty_after_undo=1
+  fi
+
+  # control 27c (AC-239 ⑦b ①b, 2026-12-08): the isolated copy's tracked tree must be committed
+  #   BEFORE `driver start`, else the shared activation gate refuses it (measured 2026-12-07 on B:
+  #   4 dirty entries ⇒ rc=1 `tracked files or index contain uncommitted changes` ⇒ 120s empty poll,
+  #   zero AC-239 record). Driven through the PRODUCT function, never a fixture re-implementation.
+  #   Arm 1 (dirty + a FAILING pre-commit hook, i.e. the real aged copy): state=committed, tree clean
+  #   after, and the commit count grew by exactly 1 — so `--no-verify` is what makes it possible.
+  #   Arm 2 (clean fixture): state=clean and the commit count does NOT change — a function that always
+  #   commits would fail this arm, so arm 1 is not vacuously true.
+  #   Arm 3 (plain dir, no .git): state=not-a-git-copy — 读不懂 ≠ 合格（硬规则 3b）.
+  local ac239_prep_target="$tmp/ac239-prep-target" ac239_prep_plain="$tmp/ac239-prep-plain"; mkdir -p "$ac239_prep_target/.quay" "$ac239_prep_plain"
+  printf 'a\n' > "$ac239_prep_target/tracked.txt"; printf 'b\n' > "$ac239_prep_target/.quay/config.yml"
+  if git -C "$ac239_prep_target" init -q 2>/dev/null; then
+    git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost add -A >/dev/null 2>&1 && git -C "$ac239_prep_target" -c user.name=fixture -c user.email=fixture@localhost commit -q -m "fixture" >/dev/null 2>&1
+    printf '#!/bin/sh\nexit 1\n' > "$ac239_prep_target/.git/hooks/pre-commit"; chmod +x "$ac239_prep_target/.git/hooks/pre-commit"
+    printf 'a2\n' >> "$ac239_prep_target/tracked.txt"
+    AC239_TREE_PREP=""; ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
+    local ac239_prep_state="$AC239_TREE_PREP" ac239_prep_count=0 ac239_prep_count2=0
+    ac239_prep_count="$(git -C "$ac239_prep_target" rev-list --count HEAD 2>/dev/null || echo 0)"
+    if [ "$ac239_prep_state" = "committed" ] && [ "$ac239_prep_count" = "2" ] && [ -z "$(git -C "$ac239_prep_target" status --porcelain=v1 --untracked-files=no 2>/dev/null)" ]; then ac239_prep_committed=1; fi
+    AC239_TREE_PREP=""; ac239_prepare_tracked_tree "$ac239_prep_target" >/dev/null 2>&1 || true
+    ac239_prep_count2="$(git -C "$ac239_prep_target" rev-list --count HEAD 2>/dev/null || echo 0)"
+    [ "$AC239_TREE_PREP" = "clean" ] && [ "$ac239_prep_count2" = "$ac239_prep_count" ] && ac239_prep_clean_noop=1
+  fi
+  AC239_TREE_PREP=""; ac239_prepare_tracked_tree "$ac239_prep_plain" >/dev/null 2>&1 || true
+  [ "$AC239_TREE_PREP" = "not-a-git-copy" ] && ac239_prep_nogit=1
+  AC239_TREE_PREP=""
+
   # control 28 (路径推导): --driving-profiles 显式 > --build-root <repo>/.quay/profiles.yml。
   DRIVING_PROFILES="$tp_driving"; tp_res1="$(resolve_driving_profiles || true)"
   DRIVING_PROFILES=""; mkdir -p "$tp_buildroot/.quay"
@@ -6396,13 +6525,17 @@ FAKE_NPM
      && [ "$tp_pos_launcher" = "claude-fjdac" ] && [ "$tp_pos_model" = "deepseek-v4-pro-anthropic" ] && [ "$tp_pos_auth" = "token" ] \
      && [ "$tp_neg_rc" = "2" ] && [ "$tp_neg_status" = "not-configured" ] \
      && [ "$tp_ovr_status" = "configured" ] && [ "$tp_ovr_launcher" = "custom-launcher" ] && [ "$tp_ovr_model" = "custom-model" ] && [ "$tp_ovr_auth" = "token" ] \
-     && [ "$tp_res1" = "$tp_driving" ] && [ "$tp_res2" = "$tp_buildroot/.quay/profiles.yml" ]; then
+     && [ "$tp_res1" = "$tp_driving" ] && [ "$tp_res2" = "$tp_buildroot/.quay/profiles.yml" ] \
+     && [ "$tp_git_clean" = "1" ] && [ "$tp_git_dirty_after_undo" = "1" ] \
+     && [ "$ac239_prep_committed" = "1" ] && [ "$ac239_prep_clean_noop" = "1" ] && [ "$ac239_prep_nogit" = "1" ]; then
     tp_ok=1
   fi
   echo "selfcheck: target-profiles(derived) status=$tp_pos_status rc=$tp_pos_rc launcher=$tp_pos_launcher model=$tp_pos_model auth=$tp_pos_auth (expect configured/0/claude-fjdac/deepseek-v4-pro-anthropic/token)"
   echo "selfcheck: target-profiles(no-source) status=$tp_neg_status rc=$tp_neg_rc (expect not-configured/2 — 缺输入 ≠ 配置好了, 硬规则 3b)"
   echo "selfcheck: target-profiles(override) status=$tp_ovr_status launcher=$tp_ovr_launcher model=$tp_ovr_model auth=$tp_ovr_auth (expect configured/custom-launcher/custom-model/token)"
   echo "selfcheck: target-profiles(resolve) explicit=$([ "$tp_res1" = "$tp_driving" ] && echo 1 || echo 0) buildroot=$([ "$tp_res2" = "$tp_buildroot/.quay/profiles.yml" ] && echo 1 || echo 0) (expect 1/1 — 显式 > --build-root)"
+  echo "selfcheck: target-profiles(commit) clean_after_configure=$tp_git_clean dirty_after_undo=$tp_git_dirty_after_undo (expect 1/1 — 提交后 driver 激活闸可通过；撤掉提交即复现 2026-12-07 的脏树拒绝)"
+  echo "selfcheck: ac239-tracked-tree-prep committed=$ac239_prep_committed clean_noop=$ac239_prep_clean_noop nogit=$ac239_prep_nogit (expect 1/1/1 — 脏树（带失败 pre-commit hook）⇒ committed 且恰增 1 提交；干净树 ⇒ clean 且不新增提交；非 git ⇒ not-a-git-copy)"
 
   # control 29/30/31/32 (AC-234 内容级计数 + 载体记录正/负控制, hermetic ——
   # gap-ac234-web-third-party-renders-carriers-and-round-records):
@@ -7098,7 +7231,7 @@ AC250NEG
     echo "selfcheck: PASS — AC2 direct measures can take false (chore auto-commit excluded; proc_ok demoted by startup-prompt) and true (loop work; proc_ok + passed-prompt); L1 closed-set is parsed from SPEC (spec-mutate flips verdict, missing-spec is NOT-evaluated ≠ qualified); AC5 can take false (old build), true (recent build), and be distinct when not evaluated; marketplace channel (AC168) registers via register-plugin.mjs and can take false (no-register ⇒ no entry) and true (register ⇒ entry + no enabledPlugins leak), and a register failure is recorded structurally (exit code not swallowed, AC5); AC-203 carrier record writes the six criterion fields verbatim (has_plugin_dir=false literal, driver_alive=1, carrier_records>0, kind=<the kind actually started>) and refuses to write a dead-driver record (fail-closed) as well as an empty or ill-formed kind, and the AC-203 CRITERION itself can take all three values against a fixture root carrying the real goal file (one recorded kind ⇒ rerun_rc=1, two DISTINCT kinds ⇒ 0, two IDENTICAL kinds ⇒ 1 — so "some unnamed kind was alive" can no longer be read as "the driver is really alive", gap-ac203-record-schema-has-no-kind-dimension AC1/AC2); AC-201 record append writes top-level {ts,ac,build_sha,tgz_sha256} only when BUILD_SHA and SHA256_QUAY are both non-empty (positive 40-hex/64-hex; negative empty-BUILD_SHA writes nothing, 硬规则 3b); GOAL-009 anchor helper appends top-level build_sha on a 40-hex BUILD_SHA and refuses (non-zero, no write) on an empty BUILD_SHA (AC-214 fail-closed); AC-206 carrier record writes the four boolean fields verbatim (goals_dir_created/tasks_dir_created/goal_store_readable/task_store_readable) and refuses an empty-host record (fail-closed); AC-204 carrier record writes the five criterion fields verbatim (forbidden_count=0 integer, enable_declared=true literal) and refuses a forbidden-copy or no-enable record (fail-closed, 成对判定); AC-205 carrier record writes the three criterion fields verbatim (shipped_from_installed_artifact=true + transcript_confirmed=true literals, top-level build_sha) with transcript_confirmed derived from transcript-delivery-check reading the transcript (hit ⇒ delivered / miss ⇒ not) — never from a send exit code — and refuses shipped=false / transcript_confirmed=false / empty-host (fail-closed, AC4 负控制); AC-234 render counts are derived from rendered HTML content (task/goal anchors + round-row anchors — never an HTTP status code, AC2) and can take false (empty-shell page ⇒ 0/0/0); the AC-234 carrier record writes the six criterion fields verbatim (tasks_rendered/goals_rendered/round_records_rendered as JSON integers) and refuses a zero-count or empty-host record (fail-closed, AC4 负控制); the AC-232 carrier record writes the three criterion fields verbatim (goal_write_ok/goal_read_back_ok as JSON literals, goal_records as a JSON integer) with a top-level build_sha anchor, truthfully writes false/0 when the goal write fails or read-back is empty (缺件如实非静默, AC4 负控制 — 写调用 0 与空文件同形), and refuses an empty-host record (fail-closed, 硬规则 3b); AC-207 carrier record writes the eight criterion fields verbatim (produced_by_driver=true literal, gate_events>0, task_status=done, commit_sha/task_id non-empty, commit_files non-empty JSON array with ≥1 path outside the tasks/ goals/ .quay/ triplet, top-level build_sha) and refuses produced_by_driver=false / gate_events=0 / bookkeeping-files-only / no-files (fail-closed, 硬规则 3b); AC-207 implementation-commit SELECTION picks the real implementation commit even when newer bookkeeping commits sit on top of it (the old grep-v-chore-quay-init-then-head-1 form picked the 翻-done commit — gap-ac207-commit-sha-points-at-bookkeeping-flip-not-implementation-commit), yields empty + non-zero when only bookkeeping commits exist (⇒ no record, never a bookkeeping commit dressed up as one), and the bookkeeping judgment is positional (touched files, not commit-message text); AC-240 run-level closure self-evidence takes three DISTINGUISHABLE values (1 = AC-203 and AC-207 both written by THIS run for the SAME project_root; 0 = this run attempted the e2e but the closure is not self-evidenced, with a non-empty NOTE naming the sub-reason; not-evaluated = --ac207-e2e not passed — 未评估 ≠ 不合格, 硬规则 3b), where 0 also covers the origin defect's own shape (AC-207 written, AC-203 never probed in step⑤) and the both-written-but-different-roots case (the pairing is on the SAME project_root, not on both being non-empty), and the AC-203 generation-side probe/write call is POSITIONALLY inside step5_e2e's body (0 before this task — the same-run pairing existed only as an accident, never as a requirement); segment ① (step1_install, the delivery-install path) leaves the operator's real ~/.claude/settings.json BYTE-IDENTICAL (HOME isolated to \${PREFIX}.home + QUAY_SKIP_PLUGIN_CLI=1 — the CLI materialization that re-reddened AC-161), with the isolated HOME proven to have received the postinstall write (so the green is not a not-run vacuity), and that assertion can take FALSE (isolation target pointed back at the real HOME ⇒ signature changes); and the AC-239 landing-baseline pre-flight classifier takes every value (REUSED⇒compatible / ADOPTED⇒divergent / BLOCKED⇒divergent / CREATED⇒absent / no-line-or-rc≠0⇒unreadable) — so a target copy whose 'develop' is a foreign fork stops ⑦b with an attributable 5-second reading instead of an hour-long poll whose non-done end state is indistinguishable from a worker that failed to implement (gap-aged-project-post-upgrade-driver-e2e 本轮新增); and the AC-247 takeover producer writes its eight criterion fields verbatim (host / project_root / pre_task_count / post_task_count / stale_days / driver_alive / carrier_records, plus the top-level build_sha coming from the ONE anchor choke point — the writer's own body carries no second anchor literal) and refuses EVERY one of them when it cannot be read (including stale_days one thousandth below the 14-day boundary, while 14.000 itself is accepted — so the threshold is neither always-true nor always-false), takes its liveness reading from the SAME status carrier the AC-203 parser reads and never from \`driver start\`'s exit code (negative control: swapping the right-hand side to the start rc flips the predicate), counts the project's OWN task store through its own ABI with ONE implementation read at both moments (a non-JSON or empty CLI reply is NOT a zero — it prints nothing and returns non-zero), and derives stale_days from the HEAD commit time captured BEFORE the takeover action (GOAL-016 AC-247 本轮新增); and the AC-248 adr-check producer reads a FLIP — the SAME reading (the target project's OWN checker's candidate set, taken by calling that checker's own exported enumerator, never a quay-side 「equivalent」 ADR-007 judgment) at the implementation commit's parent and at the implementation commit itself, both materialized with \`git archive\` into isolated paths so the two runs differ by the fix alone; it writes the record ONLY when the newly-entered tool name (the set difference — empty ⇒ no probe ⇒ no record) is strictly outside the before set and strictly inside the after set, refuses reversed direction / \`0\`-\`1\` / \`\"false\"\` strings / missing fields / bookkeeping-only commit_files / empty probe tool, and its writer body carries ZERO \`true\`/\`false\` literals (the booleans are the two run readings verbatim, emitted as JSON booleans; a single run's exit code is never a criterion field — that is exactly the value that is already green today and therefore carries no information) (GOAL-016 AC-248 本轮新增); and the AC-record schema mechanism (gap-ac-record-schema-duplicated-between-criterion-and-writer) makes the field list a SINGLE declarative source (AC_RECORD_SCHEMA) enforced at the ONE write choke point: a record missing a declared field (or carrying the wrong JSON type, or belonging to an unregistered ac) is REFUSED at production time with the field named and NOTHING written — the failing write writes zero lines, the completed one writes exactly one, and an unregistered ac is refused too (so adding an AC means adding a declaration row, not a new hand-written writer); a brand-new AC produces a valid record by adding ONE schema row and calling the generic write_ac_record with NO new write_acNNN_record function; every declared field of GOAL-016 AC-247/248/249/250 is individually enforced at write time (omitting any one of them is refused); and after a record lands the corresponding criterion is AUTOMATICALLY re-run with its exit code recorded (a green criterion records rerun_rc=0 silently, while an appended record whose criterion still exits 1 is recorded rerun_rc=1 AND loudly reported as AC-RECORD-RERUN-FAILED — never silently treated as success); and the drift report can take FALSE (dropping a criterion-read field from the declaration flips it to DRIFT naming that field, and removing a whole declaration row is caught by the producer-side unregistered check — 硬规则 4/5: 一个永远打印 ok 的检查不是测量, 而「少一行」会让按行驱动的报告打印全绿)"
     rc=0
   else
-    echo "selfcheck: FAIL — d1=$d1 d2=$d2 a1=$a1 a2=$a2 ac249_self_ok=$ac249_self_ok p1=$p1 p2=$p2 p3=$p3 p4=$p4 p5=$p5 n1=$n1 n2=$n2 s_ok1=$s_ok1 s_cnt1=$s_cnt1 s_ok2=$s_ok2 s_cnt2=$s_cnt2 c3_e=$c3_e c3_ok=$c3_ok c4_e=$c4_e c4_ok=$c4_ok c5_e=$c5_e c5_ok=$c5_ok m1_ev=$m1_ev m1_reg=$m1_reg m1_ok=$m1_ok m1_leak=$m1_leak m2_ok=$m2_ok m3_ok=$m3_ok m3_leak=$m3_leak m4_reg=$m4_reg m4_rc=$m4_rc ac203_wrote=$ac203_wrote ac203_fields_ok=$ac203_fields_ok ac203_refused=$ac203_refused ac203_parse_alive=$ac203_parse_alive ac203_parse_recs=$ac203_parse_recs ac201_pos_w=$ac201_pos_w ac201_pos_ac=$ac201_pos_ac ac201_neg_w=$ac201_neg_w ac201_neg_lines=$ac201_neg_lines g15_rc=$g15_rc g15_pos=$g15_pos g15_build=$g15_build g16_rc=$g16_rc g16_before=$g16_before g16_after=$g16_after ac206_wrote=$ac206_wrote ac206_fields_ok=$ac206_fields_ok ac206_neg_ok=$ac206_neg_ok ac206_refused=$ac206_refused ac204_wrote=$ac204_wrote ac204_fields_ok=$ac204_fields_ok ac204_refused_fc=$ac204_refused_fc ac204_refused_en=$ac204_refused_en ac205_tc_hit=$ac205_tc_hit ac205_tc_miss=$ac205_tc_miss ac205_wrote=$ac205_wrote ac205_fields_ok=$ac205_fields_ok ac205_ship_refused=$ac205_ship_refused ac205_conf_refused=$ac205_conf_refused ac205_host_refused=$ac205_host_refused ac234_tasks_pos=$ac234_tasks_pos ac234_goals_pos=$ac234_goals_pos ac234_rounds_pos=$ac234_rounds_pos ac234_tasks_neg=$ac234_tasks_neg ac234_goals_neg=$ac234_goals_neg ac234_rounds_neg=$ac234_rounds_neg ac234_wrote=$ac234_wrote ac234_fields_ok=$ac234_fields_ok ac234_refused_zc=$ac234_refused_zc ac234_refused_em=$ac234_refused_em ac232_wrote=$ac232_wrote ac232_fields_ok=$ac232_fields_ok ac232_neg_ok=$ac232_neg_ok ac232_refused=$ac232_refused ac207_wrote=$ac207_wrote ac207_fields_ok=$ac207_fields_ok ac207_refused_pdb=$ac207_refused_pdb ac207_refused_ge=$ac207_refused_ge ac207_refused_bkfiles=$ac207_refused_bkfiles ac207_refused_nofiles=$ac207_refused_nofiles ac207_sel_rc=$ac207_sel_rc ac207_only_rc=$ac207_only_rc ac207_bk_tasks_only=$ac207_bk_tasks_only ac207_impl_marker=$ac207_impl_marker ac207_before=$ac207_before ac207_after_neg=$ac207_after_neg ac207_neg_trace=$ac207_neg_trace ac207_after_pos=$ac207_after_pos ac207_pipe_grep=$ac207_pipe_grep ac240_v1=$ac240_v1 ac240_v0=$ac240_v0 ac240_vdiff=$ac240_vdiff ac240_vne=$ac240_vne ac240_step5_hits=$ac240_step5_hits fn_v_pos=$fn_v_pos fn_w_pos=$fn_w_pos fn_iso_written=$fn_iso_written fn_sent_same=$fn_sent_same fn_v_neg=$fn_v_neg fn_w_neg=$fn_w_neg tp_ok=$tp_ok tp_pos_status=$tp_pos_status tp_pos_launcher=$tp_pos_launcher tp_pos_model=$tp_pos_model tp_pos_auth=$tp_pos_auth tp_neg_status=$tp_neg_status tp_neg_rc=$tp_neg_rc tp_ovr_launcher=$tp_ovr_launcher tp_ovr_model=$tp_ovr_model tp_ovr_auth=$tp_ovr_auth tp_res1=$tp_res1 tp_res2=$tp_res2 bl_ok=$bl_ok bl_reused=$bl_reused bl_adopted=$bl_adopted bl_blocked=$bl_blocked bl_created=$bl_created bl_noline=$bl_noline bl_badrc=$bl_badrc"
+    echo "selfcheck: FAIL — d1=$d1 d2=$d2 a1=$a1 a2=$a2 ac249_self_ok=$ac249_self_ok p1=$p1 p2=$p2 p3=$p3 p4=$p4 p5=$p5 n1=$n1 n2=$n2 s_ok1=$s_ok1 s_cnt1=$s_cnt1 s_ok2=$s_ok2 s_cnt2=$s_cnt2 c3_e=$c3_e c3_ok=$c3_ok c4_e=$c4_e c4_ok=$c4_ok c5_e=$c5_e c5_ok=$c5_ok m1_ev=$m1_ev m1_reg=$m1_reg m1_ok=$m1_ok m1_leak=$m1_leak m2_ok=$m2_ok m3_ok=$m3_ok m3_leak=$m3_leak m4_reg=$m4_reg m4_rc=$m4_rc ac203_wrote=$ac203_wrote ac203_fields_ok=$ac203_fields_ok ac203_refused=$ac203_refused ac203_parse_alive=$ac203_parse_alive ac203_parse_recs=$ac203_parse_recs ac201_pos_w=$ac201_pos_w ac201_pos_ac=$ac201_pos_ac ac201_neg_w=$ac201_neg_w ac201_neg_lines=$ac201_neg_lines g15_rc=$g15_rc g15_pos=$g15_pos g15_build=$g15_build g16_rc=$g16_rc g16_before=$g16_before g16_after=$g16_after ac206_wrote=$ac206_wrote ac206_fields_ok=$ac206_fields_ok ac206_neg_ok=$ac206_neg_ok ac206_refused=$ac206_refused ac204_wrote=$ac204_wrote ac204_fields_ok=$ac204_fields_ok ac204_refused_fc=$ac204_refused_fc ac204_refused_en=$ac204_refused_en ac205_tc_hit=$ac205_tc_hit ac205_tc_miss=$ac205_tc_miss ac205_wrote=$ac205_wrote ac205_fields_ok=$ac205_fields_ok ac205_ship_refused=$ac205_ship_refused ac205_conf_refused=$ac205_conf_refused ac205_host_refused=$ac205_host_refused ac234_tasks_pos=$ac234_tasks_pos ac234_goals_pos=$ac234_goals_pos ac234_rounds_pos=$ac234_rounds_pos ac234_tasks_neg=$ac234_tasks_neg ac234_goals_neg=$ac234_goals_neg ac234_rounds_neg=$ac234_rounds_neg ac234_wrote=$ac234_wrote ac234_fields_ok=$ac234_fields_ok ac234_refused_zc=$ac234_refused_zc ac234_refused_em=$ac234_refused_em ac232_wrote=$ac232_wrote ac232_fields_ok=$ac232_fields_ok ac232_neg_ok=$ac232_neg_ok ac232_refused=$ac232_refused ac207_wrote=$ac207_wrote ac207_fields_ok=$ac207_fields_ok ac207_refused_pdb=$ac207_refused_pdb ac207_refused_ge=$ac207_refused_ge ac207_refused_bkfiles=$ac207_refused_bkfiles ac207_refused_nofiles=$ac207_refused_nofiles ac207_sel_rc=$ac207_sel_rc ac207_only_rc=$ac207_only_rc ac207_bk_tasks_only=$ac207_bk_tasks_only ac207_impl_marker=$ac207_impl_marker ac207_before=$ac207_before ac207_after_neg=$ac207_after_neg ac207_neg_trace=$ac207_neg_trace ac207_after_pos=$ac207_after_pos ac207_pipe_grep=$ac207_pipe_grep ac240_v1=$ac240_v1 ac240_v0=$ac240_v0 ac240_vdiff=$ac240_vdiff ac240_vne=$ac240_vne ac240_step5_hits=$ac240_step5_hits fn_v_pos=$fn_v_pos fn_w_pos=$fn_w_pos fn_iso_written=$fn_iso_written fn_sent_same=$fn_sent_same fn_v_neg=$fn_v_neg fn_w_neg=$fn_w_neg tp_ok=$tp_ok tp_pos_status=$tp_pos_status tp_pos_launcher=$tp_pos_launcher tp_pos_model=$tp_pos_model tp_pos_auth=$tp_pos_auth tp_neg_status=$tp_neg_status tp_neg_rc=$tp_neg_rc tp_ovr_launcher=$tp_ovr_launcher tp_ovr_model=$tp_ovr_model tp_ovr_auth=$tp_ovr_auth tp_res1=$tp_res1 tp_res2=$tp_res2 tp_git_clean=$tp_git_clean tp_git_dirty_after_undo=$tp_git_dirty_after_undo ac239_prep_committed=$ac239_prep_committed ac239_prep_clean_noop=$ac239_prep_clean_noop ac239_prep_nogit=$ac239_prep_nogit bl_ok=$bl_ok bl_reused=$bl_reused bl_adopted=$bl_adopted bl_blocked=$bl_blocked bl_created=$bl_created bl_noline=$bl_noline bl_badrc=$bl_badrc"
     rc=1
   fi
   rm -rf "$tmp"
@@ -7780,264 +7913,11 @@ write_ac_record() {
 ac_record_schema_report() {
   local repo_root
   repo_root="$(cd "$(dirname "$0")/../.." && pwd -P)"
-  python3 - "$AC_RECORD_SCHEMA" "$repo_root" "$0" <<'PY'
-import ast, glob, os, re, sys
-
-schema_text, repo_root, script_path = sys.argv[1], sys.argv[2], sys.argv[3]
-src = open(script_path, encoding="utf-8").read()
-try:
-    import yaml
-except Exception:
-    print("AC-RECORD-SCHEMA-REPORT: NOT-EVALUATED — pyyaml unavailable, cannot read goals/*.md criterion")
-    sys.exit(3)
-
-if not os.path.isdir(os.path.join(repo_root, "goals")):
-    print("AC-RECORD-SCHEMA-REPORT: NOT-EVALUATED — no goals/ under %s" % repo_root)
-    sys.exit(3)
-
-STRUCTURAL = {"ac", "build_sha", "ts"}
-GUARD_RE = re.compile(r"^(?:GOAL-\d+-)?AC-\d+$")
-
-
-def extract_python(crit):
-    """criterion 是 shell 包 python heredoc（python3 - <<'P' … P）⇒ 取出 python 程序原文。"""
-    m = re.search(r"<<'?(\w+)'?\n(.*?)\n\1\s*$", crit, re.S | re.M)
-    return m.group(2) if m else crit
-
-
-def _is_ac_read(node):
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
-        return bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "ac"
-    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "r":
-        return isinstance(node.slice, ast.Constant) and node.slice.value == "ac"
-    return False
-
-
-def _guard_of(test):
-    """`r.get("ac")!="GOAL-…"` / `… or not external(r)` ⇒ 取出该段归属的 AC（按位置，⛔ 不按关键词）。"""
-    if isinstance(test, ast.BoolOp):
-        for v in test.values:
-            g = _guard_of(v)
-            if g:
-                return g
-        return None
-    if isinstance(test, ast.UnaryOp):
-        return _guard_of(test.operand)
-    if isinstance(test, ast.Compare) and len(test.comparators) == 1:
-        if _is_ac_read(test.left) and isinstance(test.comparators[0], ast.Constant):
-            v = test.comparators[0].value
-            if isinstance(v, str) and GUARD_RE.match(v):
-                return v
-    return None
-
-
-def _field_read(node):
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
-        if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
-            if node.args[0].value != "ac":
-                return node.args[0].value
-    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "r":
-        if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
-            return node.slice.value
-    return None
-
-
-def _keys_on_write_lines(lines):
-    """从若干行里取【写入 choke point 调用行】上的字面 JSON 键（按位置，⛔ 不是全文关键词）。"""
-    keys, seen = [], set()
-    for line in lines:
-        if "ac_record_append \"" not in line:
-            continue
-        for mm in re.finditer(r'\\"([A-Za-z_][A-Za-z0-9_]*)\\"\s*:', line):
-            k = mm.group(1)
-            if k not in seen:
-                seen.add(k)
-                keys.append(k)
-    return keys
-
-
-def writer_fields_inline(ac):
-    """AC-238 形：记录构造【内联】在调用它的步骤函数里，没有同名的 write_acNNN_record 函数。
-
-    ⛔ 仍按位置判定（硬规则 2）：只在【带写入调用 ∧ 带该 ac 字面量】的行上取键，不是对全文 grep
-    字段名——node 内联程序与注释里的字段名都不会被误计。取不到任何一行 ⇒ None（独立取值，
-    ⛔ 不与「取到 0 个字段」同形）。
-    """
-    tok = '\\"ac\\":\\"%s\\"' % ac
-    lines = [l for l in src.split("\n") if tok in l]
-    if not lines:
-        return None
-    return _keys_on_write_lines(lines)
-
-
-def writer_fields(ac):
-    """产出侧【实写】的字段集：从 write_acNNN_record 函数体的【落盘那一行】取 JSON 键。
-
-    ⛔ 不是对全文 grep 关键词（硬规则 2 按位置判定）：只认函数体内含落盘调用的那一行，
-    这样 node 内联程序里的 `p => …`、注释里的字段名都不会被误计。AC-201 的产出侧函数名不同
-    （append_ac201_record），单独按同一个位置谓词处理。AC-238 没有同名函数（构造内联在
-    step_upgrade_existing() 里）⇒ 走 writer_fields_inline 的同形位置谓词。
-    """
-    num = ac.rsplit("-", 1)[1]
-    m = re.search(r"^write_ac%s_record\(\)\s*\{(.*?)^\}" % num, src, re.S | re.M)
-    if not m:
-        m = re.search(r"^append_ac(%s)_record\(\)\s*\{(.*?)^\}" % num, src, re.S | re.M)
-        if not m:
-            return writer_fields_inline(ac)
-        body = m.group(2)
-    else:
-        body = m.group(1)
-    return _keys_on_write_lines(body.split("\n"))
-
-
-def _pos(n):
-    return (n.lineno, n.col_offset)
-
-
-def scoped_fields(crit):
-    """按【位置】把字段读归给守卫它的那个 `r.get("ac")==…` 段。
-
-    ⛔ 守卫不按 `ast.If` 找：criterion 里同一个过滤也可能写成列表推导的 if 子句
-    （AC-201 逐字是 `rs=[r for r in rs if r.get("ac")=="GOAL-009-AC-201" and r.get("build_sha") …]`），
-    只认 ast.If 会把它整条读成「没有守卫段」⇒ AC-201 恒 NOT-EVALUATED。
-    ⇒ 改成对【任意上下文里的 Compare】取位置锚，读按 (lineno, col) 归给最近的前置锚。
-    """
-    tree = ast.parse(extract_python(crit))
-    guards, reads = [], []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Compare):
-            g = _guard_of(node)
-            if g:
-                guards.append((_pos(node), g))
-        f = _field_read(node)
-        if f:
-            reads.append((_pos(node), f))
-    guards.sort()
-    per_ac, shared = {}, []
-    for p, f in sorted(reads):
-        ac = None
-        for gp, ga in guards:
-            if gp <= p:
-                ac = ga
-            else:
-                break
-        if ac is None:
-            if f not in shared:
-                shared.append(f)
-        else:
-            per_ac.setdefault(ac, [])
-            if f not in per_ac[ac]:
-                per_ac[ac].append(f)
-    return per_ac, shared
-
-
-rows = []
-for line in schema_text.split("\n"):
-    line = line.strip()
-    if not line or line.startswith("#"):
-        continue
-    parts = line.split()
-    rows.append((parts[0], [p.split(":")[0] for p in parts[1:]]))
-registered = {r[0] for r in rows}
-
-# 完备性半边（硬规则 5：在某个来源搜不到，只有当该来源完备时才等于「不存在」）：
-# 本报告按【声明行】驱动，所以一条 AC 只要整行从声明里消失，它就同时从报告里消失——
-# 一个「少了一行」的声明会打印出全绿的报告。⇒ 另从【产出侧】反推：脚本里每个产出函数的
-# 落盘行都写着它产出的 ac，凡产出侧存在而声明里没有的 ac ⇒ 报 UNREGISTERED（硬缺陷）。
-# gap-ac-record-choke-point-naming-dedup-ac238-bypass：改用【全文件的位置谓词】而不是只扫
-# write_acNNN_record 函数体——AC-238 的记录构造内联在 step_upgrade_existing() 里，没有同名函数，
-# 只扫函数体它会被整条漏掉（在报告里静默消失，硬规则 3b）。判据仍是「带写入 choke point 调用
-# ∧ 带该 ac 字面量的那一行」，⛔ 不是全文 grep 字段名。
-# ⛔ 只收 AC id 形态的字面量：通用通道 write_ac_record 的落盘行写的是 `\"ac\":\"$ac\"`（占位符，
-# 不是某个 AC），把它当 ac 会报一条恒假的 UNREGISTERED（实测：那次输出里多出 `$ac` 一行）。
-PRODUCER_AC_RE = re.compile(r"^GOAL-\d+-AC-\d+$")
-producers = {}
-for _line in src.split("\n"):
-    if "ac_record_append \"" not in _line:
-        continue
-    for am in re.finditer(r'\\"ac\\":\\"([^"\\]+)\\"', _line):
-        if PRODUCER_AC_RE.match(am.group(1)):
-            producers[am.group(1)] = True
-unregistered = sorted(a for a in producers if a not in registered)
-
-print("AC-RECORD-SCHEMA-REPORT — criterion（判读侧真源）vs AC_RECORD_SCHEMA（产出侧声明）vs writer（产出侧实写）")
-print("  criterion 侧：goals/AC-<n>-*.md 的 criterion，AST 取 r.get()/r[] 的读字段，按 `r.get(\"ac\")!=…` 守卫分段")
-print("  writer  侧：写入 choke point 调用行上的 JSON 键（按位置取：函数体内落盘那一行，或记录构造内联的步骤函数；⛔ 不是全文 grep 关键词）")
-print("  结构字段（每条记录都有，由写入通道注入）：ac build_sha ts")
-missing_d = 0    # 判据读、声明缺 ⇒ 写入期闸有洞（AC3 的守卫漏了该字段）——硬缺陷
-missing_c = 0    # 判据读、writer 不写 ⇒ 记录看着完整而判据恒 exit 1（本任务要消灭的形态）——硬缺陷
-missing_s = 0    # 声明有、writer 不写 ⇒ 写入期会被 ac_record_schema_validate_fragment 拒（AC3）——硬缺陷
-surplus = 0      # 声明有、判据不读 ⇒ 多余字段，记录在案，⛔ 不是硬缺陷
-unevaluated = 0  # 读不成 ⇒ 独立取值，⛔ 不与「已核对且无差集」同形（硬规则 3b）
-
-for ac, sfields in rows:
-    num = ac.rsplit("-", 1)[1]
-    # 声明行里的结构字段（如 AC-201 的 build_sha——它由 append_ac201_record 自己补，不经补锚点）
-    # 在【写入期】由 ac_record_schema_validate_fragment 照常强制；两向差集只比 AC 专属字段，
-    # 否则每一条结构字段都会以「声明有、判据不读」的形态出现在每一行里，把真读数埋掉。
-    sfields_ac = [f for f in sfields if f not in STRUCTURAL]
-    gs = glob.glob(os.path.join(repo_root, "goals", "AC-%s-*.md" % num))
-    if not gs:
-        print("  %-18s [NOT-EVALUATED] no goals/AC-%s-*.md — schema=%d" % (ac, num, len(sfields_ac)))
-        unevaluated += 1
-        continue
-    try:
-        fm = yaml.safe_load(re.match(r"^---\n(.*?)\n---\n", open(gs[0], encoding="utf-8").read(), re.S).group(1)) or {}
-    except Exception as e:
-        print("  %-18s [NOT-EVALUATED] frontmatter unreadable: %s" % (ac, e))
-        unevaluated += 1
-        continue
-    try:
-        per_ac, shared = scoped_fields(fm.get("criterion") or "")
-    except SyntaxError as e:
-        print("  %-18s [NOT-EVALUATED] criterion program unparseable: %s" % (ac, e))
-        unevaluated += 1
-        continue
-    own = per_ac.get(ac)
-    if own is None:
-        print("  %-18s [NOT-EVALUATED] criterion has no `ac == %s` guard segment" % (ac, ac))
-        unevaluated += 1
-        continue
-    cset = [f for f in (own + shared) if f not in STRUCTURAL]
-    wset = writer_fields(ac)
-    if wset is None:
-        print("  %-18s [NOT-EVALUATED] no writer call carrying ac=%s in %s (neither a write_ac%s_record/append_ac%s_record body nor an inline write line)" % (ac, ac, os.path.basename(script_path), num, num))
-        unevaluated += 1
-        continue
-    wset_ac = [f for f in wset if f not in STRUCTURAL]
-    # 三侧 {criterion, schema(声明), writer(实写)} 的差集。三侧都要比：只比 criterion↔writer 会漏掉
-    # 「判据读、声明缺」这一种——那时 writer 今天恰好还在写，记录看着没问题，但【写入期的闸（AC3）
-    # 已经漏了该字段】，下一次改动就能静默放行一条判据永远读不懂的记录（实测：本报告第一版正是
-    # 只比了两对，AC1 的可失败控制在它上面取不到假）。
-    crit_not_declared = [f for f in cset if f not in sfields_ac]     # 判据读、声明缺 —— 写入期闸有洞
-    crit_not_written = [f for f in cset if f not in wset_ac]         # 判据读、writer 不写 —— 恒 exit 1
-    decl_not_written = [f for f in sfields_ac if f not in wset_ac]   # 声明有、writer 不写 —— 写入期拒
-    surplus_fields = [f for f in dict.fromkeys(sfields_ac + wset_ac) if f not in cset]  # 不读 —— 多余
-    hard = bool(crit_not_declared or crit_not_written or decl_not_written)
-    tag = "DRIFT" if hard else ("surplus" if surplus_fields else "ok")
-    print("  %-18s [%s] criterion=%d schema=%d writer=%d%s"
-          % (ac, tag, len(cset), len(sfields_ac), len(wset_ac),
-             "" if not shared else "  (含 %d 个判据共享字段)" % len(shared)))
-    if crit_not_declared:
-        missing_d += 1
-        print("      ⚠ 判据读、声明缺（写入期的闸漏了该字段 ⇒ 下次改动可静默放行）: %s" % crit_not_declared)
-    if crit_not_written:
-        missing_c += 1
-        print("      ⚠ 判据读、writer 不写（记录看着完整而判据恒 exit 1）: %s" % crit_not_written)
-    if decl_not_written:
-        missing_s += 1
-        print("      ⚠ 声明有、writer 不写（写入期即被拒，AC3 fail-closed）: %s" % decl_not_written)
-    if surplus_fields:
-        surplus += 1
-        print("      · 声明/实写有、判据不读（多余字段，记录在案，⛔ 不是硬缺陷）: %s" % surplus_fields)
-for a in unregistered:
-    print("  %-18s [UNREGISTERED] 产出侧存在而 AC_RECORD_SCHEMA 里没有这一行 ⇒ 写入期必被拒（AC3），且本条在报告里会整行消失" % a)
-print("AC-RECORD-SCHEMA-REPORT: %d AC registered, %d producer(s) in script, missing(criterion-vs-schema)=%d missing(criterion-vs-writer)=%d missing(schema-vs-writer)=%d surplus=%d unregistered=%d not-evaluated=%d"
-      % (len(rows), len(producers), missing_d, missing_c, missing_s, surplus, len(unregistered), unevaluated))
-if missing_d or missing_c or missing_s or unregistered:
-    sys.exit(1)
-sys.exit(3 if unevaluated else 0)
-PY
+  # 判读侧程序住在同目录的 ac-record-schema-report.py —— ⛔ 不再内嵌 python heredoc：
+  # 把内嵌解释器程序搬出 shell 是 sh-census 的方向（例外文件有效行 −256；
+  # tasks/gap-ac315-exception-ceiling-unguarded-against-exception-file-growth.md）。
+  # 参数与退出码逐字保持：argv = <AC_RECORD_SCHEMA> <repo_root> <本脚本路径>；exit 0/1/3 语义不变。
+  python3 "$SCRIPT_DIR/ac-record-schema-report.py" "$AC_RECORD_SCHEMA" "$repo_root" "$0"
 }
 
 # ── selfcheck_ac_record_schema — AC 记录 schema 机制的 hermetic 正/负控制 ─────────────────────

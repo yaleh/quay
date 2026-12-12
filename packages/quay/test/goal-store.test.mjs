@@ -436,6 +436,81 @@ test("goal-store list/get/write round-trip through the CLI (invoke surface)", ()
   assert.equal(got.title, "p");
 });
 
+// ── tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline AC1 ────────────────────────────
+// The record's OWN acceptance deadline (`timeoutMs`) is the TOP rung of `resolveAcceptanceTimeout` —
+// the value `goal gate` honours BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the 60000ms default. Until this
+// write face existed it had no supported way in: `goal write --help` carried no flag, `batch`'s field
+// whitelist dropped it, and the only production path was hand-editing `goals/*.md` (bypassing the
+// store's validation and auto-commit). Each assertion below is falsifiable in a distinguishable way:
+// a DROPPED field reads `undefined` on the round-trip; a silently-IGNORED bad value exits 0 with the
+// file unchanged; and a coerced one (`--timeout-ms 1.5` ⇒ 1) would still satisfy "some number".
+test("AC1 — --timeout-ms lands on the record through the CLI, and every invalid value is REFUSED un-written", () => {
+  const { root } = gitRepo("timeout-ms");
+  const n = (cmd) => spawnSync(
+    "node",
+    ["--experimental-strip-types", new URL("../src/core/goal-store.ts", import.meta.url).pathname, "--root", root, ...cmd],
+    { encoding: "utf8" },
+  );
+  const ac = n([
+    "write", "AC-901", "--title", "deadline carrier", "--status", "draft", "--goal", "GOAL-001",
+    "--criterion", "true", "--origin", "test fixture", "--expect", EXPECT, "--timeout-ms", "180000",
+  ]);
+  assert.equal(ac.status, 0, `--timeout-ms must be accepted by the write CLI:\n${ac.stdout}${ac.stderr}`);
+  // (a) the value is READ BACK from the production carrier — `get` projects the stored frontmatter,
+  // so this distinguishes "accepted the flag" from "stored the deadline".
+  assert.equal(JSON.parse(n(["get", "AC-901"]).stdout).timeoutMs, 180000, "the deadline must round-trip through the store");
+
+  // Patch semantics: a write that does not mention the field must not clear it (`undefined` ≠ `0`).
+  const patched = n(["write", "AC-901", "--title", "deadline carrier (retitled)"]);
+  assert.equal(patched.status, 0, `an unrelated patch write must succeed:\n${patched.stdout}${patched.stderr}`);
+  assert.equal(JSON.parse(n(["get", "AC-901"]).stdout).timeoutMs, 180000, "an omitted --timeout-ms keeps the stored deadline");
+
+  // (b) invalid values: NON-ZERO exit AND the record byte-identical. Both halves matter — the second is
+  // what separates "refused" from "reported a warning and wrote something anyway".
+  const goalsDir = path.join(root, "goals");
+  const file = path.join(goalsDir, fs.readdirSync(goalsDir).find((f) => f.startsWith("AC-901-")));
+  const before = fs.readFileSync(file, "utf8");
+  for (const bad of ["0", "-1", "abc", "1.5"]) {
+    const r = n(["write", "AC-901", "--timeout-ms", bad]);
+    assert.notEqual(r.status, 0, `--timeout-ms ${bad} must be refused (got exit ${r.status}):\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /positive integer number of milliseconds/, `the refusal names the requirement: ${r.stderr}`);
+    assert.equal(fs.readFileSync(file, "utf8"), before, `--timeout-ms ${bad} must leave the record byte-identical`);
+  }
+});
+
+// AC1(c) — `goal batch` must CARRY the field. Before this, the batch mapping copied a fixed whitelist
+// of keys, so `{…, timeoutMs: 180000}` exited 0 and the deadline silently vanished — the failure shape
+// the AC names explicitly (hard rule 3b: "not honoured" and "honoured" must not look the same).
+test("AC1(c) — goal batch carries timeoutMs, and a non-number is REFUSED rather than dropped", () => {
+  const { root } = gitRepo("timeout-ms-batch");
+  const n = (cmd) => spawnSync(
+    "node",
+    ["--experimental-strip-types", new URL("../src/core/goal-store.ts", import.meta.url).pathname, "--root", root, ...cmd],
+    { encoding: "utf8" },
+  );
+  const batch = (records) => n(["batch", "--json", JSON.stringify(records)]);
+  const ok = batch([{
+    id: "AC-902", title: "batched deadline", status: "draft", goal: "GOAL-002",
+    criterion: "true", expect: EXPECT, origin: "test fixture", timeoutMs: 180000,
+  }]);
+  assert.equal(ok.status, 0, `a batch record carrying timeoutMs must be accepted:\n${ok.stdout}${ok.stderr}`);
+  assert.equal(JSON.parse(n(["get", "AC-902"]).stdout).timeoutMs, 180000, "the batched deadline must land on the record");
+
+  // A string ("180000") is not coerced and not dropped: it reaches `write()`'s validation, the batch
+  // fails as a whole, and NO record is left behind without its deadline.
+  const bad = batch([{
+    id: "AC-903", title: "batched bad deadline", status: "draft", goal: "GOAL-003",
+    criterion: "true", expect: EXPECT, origin: "test fixture", timeoutMs: "180000",
+  }]);
+  assert.notEqual(bad.status, 0, `a non-numeric timeoutMs must fail the batch (got exit ${bad.status}):\n${bad.stdout}${bad.stderr}`);
+  assert.match(bad.stderr, /timeoutMs must be a positive integer/, `the refusal names the field: ${bad.stderr}`);
+  const goalsDir = path.join(root, "goals");
+  assert.equal(
+    fs.readdirSync(goalsDir).some((f) => f.startsWith("AC-903-")), false,
+    "the rejected batch record must not be written (a partial write would leave a record with no deadline)",
+  );
+});
+
 // ── migration completeness (gap-goal-store-migrate-prose-phase-acs-to-records AC4) ───────────────
 // 保号无缺漏：AC143..AC155（当前阶段 GOAL-002）与 AC156..AC169（下一阶段 GOAL-003）共 27 个编号，
 // 每个在 <repo>/goals 下【恰有一个】记录文件。生产 goals 目录由测试文件位置派生（绝不靠 cwd），
@@ -1076,25 +1151,37 @@ test("AC3: 激活的 criterion deadline 认 record 的 timeoutMs（record > env�
 // 也必须过三道激活闸。改动前 `activating` 只认 draft→active ⇒ achieved/needs-human → active 一道闸都
 // 不触发（实测占激活总数 ~19%）。这里逐条在【真实 CLI】上跑（⛔ 非纯 import 单测）。
 
-test("AC1 (P6 reopen) — achieved→active 触发可评估性闸：不可评估拒且不写状态；可跑（含 exit≠0）放行", () => {
+test("AC1 (P6 reopen) — achieved→active：存量判据原样不动 ⇒ 纯状态清退豁免准入闸；空/改写的判据仍拒且不写状态", () => {
   const root = tmpDir("cli-ac1-reopen");
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "goals"), { recursive: true });
   const n = (cmd) => runCli([...cmd, "--root", root]);
   seedAcCli(n, "GOAL-001");
   n(["write", "GOAL-001", "--title", "p", "--status", "active", "--origin", "o", "--body", GOAL_BODY]);
-  // 方向①放行：一条已 achieved、判据 exit≠0（`false`）的 AC——确定性判决 ⇒ 可评估 ⇒ 重开放行。
+  // 方向①放行：一条已 achieved、判据 exit≠0（`false`）的 AC，且这次写**不改写** criterion/expect。
+  // ⚠️ 2026-12-11 起放行的理由是**纯状态清退豁免**（gap-meta-capabilityrefusalreason：准入闸问的是
+  // 「有没有新东西被准入」，同一条判据进 active 时已判过，achieved 期间每轮也仍在跑），不再是「判据可跑
+  // ⇒ 可评估 ⇒ 放行」——那条现在是方向③的判据。
   n(["write", "AC-001", "--title", "a", "--status", "achieved", "--goal", "GOAL-001", "--criterion", "false", "--origin", "o", "--expect", EXPECT]);
   const ok = n(["write", "AC-001", "--status", "active"]);
-  assert.equal(ok.status, 0, "achieved→active with a runnable (exit≠0) criterion must pass:\n" + ok.stdout + ok.stderr);
+  assert.equal(ok.status, 0, "achieved→active with an unchanged criterion must pass:\n" + ok.stdout + ok.stderr);
   assert.equal(JSON.parse(n(["get", "AC-001"]).stdout).status, "active");
   // 方向②拒绝（空 criterion）：遗留 achieved 记录无 criterion 字段 ⇒ 重开被拒且状态不写（仍 achieved）。
+  // ⛔ 空 criterion 不算「纯状态清退」：它从未被准入过，准入闸是唯一拦住它重新武装的东西。
   fs.writeFileSync(path.join(root, "goals", "AC-003-legacy.md"),
     "---\nid: AC-003\ntitle: no-criterion\nstatus: achieved\nkind: criterion\ngoal: GOAL-001\norigin: o\n---\n## Rationale\nlegacy\n", "utf8");
   const bad = n(["write", "AC-003", "--status", "active"]);
   assert.notEqual(bad.status, 0, "achieved→active with an empty criterion must fail:\n" + bad.stdout + bad.stderr);
   assert.match(bad.stderr, /not-evaluated/);
   assert.equal(JSON.parse(n(["get", "AC-003"]).stdout).status, "achieved", "⛔ 拒绝激活 ⇒ 状态不被写（仍 achieved）");
+  // 方向③拒绝（**改写**判据）：清退的同时把判据换成一条能力不可证成的 —— 这不是纯状态清退，
+  // 准入闸照旧生效（能力臂，⛔ 不是可评估性臂：`quay task check` 在非 done/不可读任务上是状态依赖闸）。
+  const rewrite = n(["write", "AC-001", "--status", "achieved", "--criterion", "true"]);
+  assert.equal(rewrite.status, 0, "先退成 achieved（判据改写本身不是激活）:\n" + rewrite.stdout + rewrite.stderr);
+  const reopened = n(["write", "AC-001", "--status", "active", "--criterion", `quay task check no-such-task --root ${root}`]);
+  assert.notEqual(reopened.status, 0, "改写了判据的 reopen 必须仍过准入闸:\n" + reopened.stdout + reopened.stderr);
+  assert.match(reopened.stderr, /criterion-status-dependent-gate/);
+  assert.equal(JSON.parse(n(["get", "AC-001"]).stdout).status, "achieved", "⛔ 拒绝激活 ⇒ 状态不被写（仍 achieved）");
 });
 
 test("AC4 (P6 create) — create-as-active 不过闸（无 'criterion ran' 痕迹、不写 fidelity）", () => {
@@ -2222,19 +2309,40 @@ test("能力闸 AC8 — 不回归：全只读判据集上 sweep 行为不变（�
   assert.deepEqual(JSON.parse(after.stdout).verifiedFresh, ["AC-917", "AC-918"]);
 });
 
-test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝", () => {
-  // The live goals/ store of THIS workspace (packages/quay/test/ → the repo root's goals/).
-  const goalsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "goals");
+/** One frontmatter field of a goal/AC record (`status:`, `goal:`, …). Parsed from the LEADING
+ *  frontmatter block only — a `status:` occurrence inside a folded `origin:`/`criterion:` body is
+ *  data, not a record field (hard rule 2: position decides, not a keyword anywhere in the text). */
+function frontmatterField(text, key) {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+  return new RegExp(`^${key}:\\s*(.*)$`, "m").exec(block)?.[1]?.trim() ?? "";
+}
+
+/**
+ * The ONE fold behind the AC8(生产面) reading: walk one `goals/` tree, judge every `criterion:` the way
+ * production does (criterionCwdFor → judgeCriterionCapability), and return what the capability gate
+ * would refuse. Parameterised by the goals dir so the production-face test (this repo's real tree)
+ * and the fixture arms below exercise the SAME code — the reading and its negative controls cannot
+ * drift apart.
+ *
+ * Two refinements decide what counts toward "非只读判据数为 0":
+ *  - a branch-mode goal's criterion runs on its detached criterion worktree (goal-driver provisions
+ *    <namespace>/goal-<GOAL-NNN>) and may legitimately reference a branch-only script (AC-927 →
+ *    codex-stage1-spawn-verify.sh, delivered on goal/GOAL-912). That is goal-driver's
+ *    `missingCarriers` report, not an over-rejection by this sweep.
+ *  - a `status: draft` AC is a PROPOSAL whose carrier has not been delivered yet — the SAME
+ *    goal-driver domain (`ActivationBlockedReading.missingCarriers`). A draft AC whose ONLY refusal
+ *    is `uncertifiable-executed-artifact` is therefore not a production false positive. ⛔ The
+ *    exemption is deliberately narrow: a DECLARED capability (real infra / write-capable command)
+ *    on a draft AC still counts, and `achieved`/`active` ACs are untouched (fixture arms enforce
+ *    both).
+ *
+ * Returns `{ fileCount, criteriaJudged, flagged }` — `criteriaJudged` is the anti-vacuity reading:
+ * an exemption must not be reached by judging nothing at all (硬规则 3b / 4).
+ */
+function scanGoalsTreeCapabilityRefusals(goalsDir) {
   const mainRoot = path.dirname(goalsDir);
   const files = fs.existsSync(goalsDir) ? fs.readdirSync(goalsDir).filter((f) => f.endsWith(".md")) : [];
-  assert.ok(files.length > 100, `真 goals 树必须在场，这条才有意义（实测 ${files.length} 个文件）`);
 
-  // A branch-mode goal's criterion runs on ITS detached criterion worktree (goal-driver provisions
-  // <namespace>/goal-<GOAL-NNN>), NOT on the main checkout — so it may legitimately reference a
-  // script that exists only on goal/<id> (AC-927 → codex-stage1-spawn-verify.sh, delivered on
-  // goal/GOAL-912). Resolve each criterion's cwd the way production does (criterionCwdFor), and never
-  // flag a branch-mode criterion for a branch-only artifact: that is goal-driver's `missingCarriers`
-  // report, not an over-rejection by this sweep.
   const fileTexts = new Map();
   for (const file of files) fileTexts.set(file, fs.readFileSync(path.join(goalsDir, file), "utf8"));
 
@@ -2251,8 +2359,10 @@ test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸�
   const byGoal = buildCriterionRoots(mainRoot, goals);
 
   const flagged = [];
+  let criteriaJudged = 0;
   for (const [file, text] of fileTexts) {
     const goalId = /^goal:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+    const status = frontmatterField(text, "status");
     const root = criterionCwdFor(mainRoot, byGoal, { goal: goalId });
     // A branch-mode criterion's worktree may not be provisioned HERE (a fresh CI checkout): then the
     // gate could not read its artifact, which is an environment fact, not an over-rejection (硬规则 3b).
@@ -2264,14 +2374,77 @@ test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸�
       const parts = [m[1]];
       for (let j = i + 1; j < lines.length && !/^\S/.test(lines[j]); j++) parts.push(lines[j]);
       const criterion = parts.join("\n").trim();
+      criteriaJudged++;
       const j2 = judgeCriterionCapability(criterion, { root });
       if (j2.capability === "read-only") continue;
       // Only the branch-only-artifact refusal is goal-driver's domain; a DECLARED capability is a
       // real finding that must still be surfaced even for a branch-mode goal.
-      const onlyUncertifiable = j2.reasons.every((r) => r.rule === "uncertifiable-executed-artifact");
+      const onlyUncertifiable = j2.reasons.length > 0 && j2.reasons.every((r) => r.rule === "uncertifiable-executed-artifact");
       if (branchMode.has(goalId) && onlyUncertifiable) continue;
-      flagged.push(`${file}: ${j2.capability} ${JSON.stringify(j2.reasons)}`);
+      // A draft AC is a proposal awaiting its carrier (goal-driver's missingCarriers domain) — but
+      // ONLY the "carrier not delivered yet" refusal is exempt; a declared capability still lands.
+      if (status === "draft" && onlyUncertifiable) continue;
+      flagged.push({ file, capability: j2.capability, reasons: j2.reasons });
     }
   }
+  return { fileCount: files.length, criteriaJudged, flagged };
+}
+
+test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝", () => {
+  // The live goals/ store of THIS workspace (packages/quay/test/ → the repo root's goals/).
+  const goalsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "goals");
+  const { fileCount, flagged } = scanGoalsTreeCapabilityRefusals(goalsDir);
+  assert.ok(fileCount > 100, `真 goals 树必须在场，这条才有意义（实测 ${fileCount} 个文件）`);
   assert.deepEqual(flagged, [], `${flagged.length} 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据`);
+});
+
+test("能力闸 AC8生产面 fixture 双臂 — achieved 的未交付载体照旧报红 / draft 提案不计入（防无差别放行）", () => {
+  // A fixture goals/ tree so the SAME fold above runs on known inputs: the production assertion
+  // "零误报" is worthless unless the scan it runs can still flag a real refusal.
+  const root = tmpDir("cap-ac8-population");
+  const goalsDir = path.join(root, "goals");
+  fs.mkdirSync(goalsDir, { recursive: true });
+  // A real artifact that declares its own capability in its bytes (the same pragma the AC1 fixture
+  // uses) — so a *draft* AC that DECLARES a capability is still countable.
+  fs.mkdirSync(path.join(root, "tools"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "tools", "writer.mjs"),
+    "// @real-infra cloudcli-write: really opens sessions on the live gateway\n",
+    "utf8",
+  );
+  const goalFile = (id, status) => `---\nid: ${id}\ntitle: fixture ${id}\nstatus: ${status}\nkind: goal\n---\n`;
+  // AC-969's shape exactly: `node --test <file that does not resolve under the criterion's cwd>`.
+  const acFile = (id, status, goal, criterion) =>
+    `---\nid: ${id}\ntitle: fixture ${id}\nstatus: ${status}\nkind: criterion\ngoal: ${goal}\ncriterion: ${criterion}\nexpect: exit 0\n---\n`;
+  fs.writeFileSync(path.join(goalsDir, "GOAL-971-fixture-achieved.md"), goalFile("GOAL-971", "active"), "utf8");
+  fs.writeFileSync(path.join(goalsDir, "GOAL-972-fixture-draft.md"), goalFile("GOAL-972", "draft"), "utf8");
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-971-achieved-absent.md"),
+    acFile("AC-971", "achieved", "GOAL-971", "node --test plugin/test/absent-achieved.test.mjs"),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-972-draft-absent.md"),
+    acFile("AC-972", "draft", "GOAL-972", "node --test plugin/test/absent-draft.test.mjs"),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-973-draft-declared.md"),
+    acFile("AC-973", "draft", "GOAL-972", "node tools/writer.mjs"),
+    "utf8",
+  );
+
+  const { fileCount, criteriaJudged, flagged } = scanGoalsTreeCapabilityRefusals(goalsDir);
+  assert.equal(fileCount, 5, "五条 fixture 记录必须都被扫描到");
+  assert.equal(criteriaJudged, 3, "三条 criterion 必须都被判定 —— 否则「不计入」可能只是没看（空转，硬规则 4）");
+  const byFile = new Map(flagged.map((f) => [f.file, f]));
+  // (a) ACHIEVED +未交付载体 ⇒ 仍被 flagged（正臂：这把闸没有变成无差别放行）。
+  assert.ok(byFile.has("AC-971-achieved-absent.md"), `achieved AC 的未交付载体必须仍被 reported:\n${JSON.stringify(flagged)}`);
+  assert.deepEqual(byFile.get("AC-971-achieved-absent.md").reasons.map((r) => r.rule), ["uncertifiable-executed-artifact"]);
+  // (b) DRAFT + 同形 criterion ⇒ 不计入 flagged（提案态：载体属于尚未交付的实现工作）。
+  assert.equal(byFile.has("AC-972-draft-absent.md"), false, `draft 提案的未交付载体不该算进分母:\n${JSON.stringify(flagged)}`);
+  // (c) 防无差别放行：draft + 一个 DECLARED capability ⇒ 仍被 flagged（豁免只覆盖「载体未交付」，不是 draft 全免）。
+  assert.ok(byFile.has("AC-973-draft-declared.md"), `draft 上的真能力声明必须仍被 reported:\n${JSON.stringify(flagged)}`);
+  assert.deepEqual(byFile.get("AC-973-draft-declared.md").reasons.map((r) => r.rule), ["declared-real-infra-artifact"]);
+  assert.equal(flagged.length, 2, `恰好两条被 flagged（achieved 未交付 + draft 声明），实测 ${JSON.stringify(flagged)}`);
 });

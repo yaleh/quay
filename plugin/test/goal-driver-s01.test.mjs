@@ -1,14 +1,14 @@
 // @test-group serial
-// goal-driver.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
+// goal-driver-s01.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
 //
 // 覆盖四件事：①I2 的纯推导（goalAchievedFromRecords）；②真实机械环端到端（跑真的 goal-store CLI，
 // 非 fixture 注入 seam——载体有 verdict、evidence 不回写、I2 flip、draft 不动、无 tasks 写）；
 // ③cli/driver.ts 的 KINDS 与 kernel DRIVER_KINDS 集合一致（AC6）；
 // ④CLI 冒烟（--help / 未知参数）。
 //
-// Run: node --test plugin/test/goal-driver.test.mjs
+// Run: node --test plugin/test/goal-driver-s01.test.mjs
 
-// SPLIT from goal-driver.test.mjs by gap-suite-split-15-over-30s-test-files — shard 1/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
+// SPLIT from the former monolithic goal-driver test by gap-suite-split-15-over-30s-test-files — shard 1/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
 
 import { test } from "node:test";
 import { CRITERION_KINDS, GAP_WORKER_TIMEOUT_MS_DEFAULT, GOAL_SPAWN_CAP_DEFAULT, assert, buildGapWorkerPrompt, classifyCriterionKind, computeGoalGaps, fs, goalAchievedFromRecords, goalGapWorkerTimeoutMs, goalSpawnCap, isFilingGapState, isTaskStuck, os, path, productionCarriersOf, readTaskFacts, readsProductionCarrier, repoRoot, runGapSpawnPass, runGoalRound, spawn, writeStandingGoalFile } from "./helpers/goal-driver-harness.mjs";
@@ -16,7 +16,7 @@ import { CRITERION_KINDS, GAP_WORKER_TIMEOUT_MS_DEFAULT, GOAL_SPAWN_CAP_DEFAULT,
 // OUTER spawn bound (AC1) and the driver's pid-matched lock cleanup (AC4), taken directly from their
 // single implementations (⛔ no harness re-export — the harness is shared by every shard).
 import { goalDriverChildTimeoutMs } from "../scripts/driver-runtime.ts";
-import { writeGoalStatus, removeOrphanedGoalLock } from "../scripts/goal-driver.ts";
+import { buildSufficiencyFollowupPrompt, writeGoalStatus, removeOrphanedGoalLock } from "../scripts/goal-driver.ts";
 
 test('goalAchievedFromRecords: 零 AC ⇒ false；全 achieved ⇒ true；有未达成 ⇒ false', () => {
   assert.equal(goalAchievedFromRecords([], 'GOAL-001'), false, '零 AC 不可达成（与 goal-store.isGoalAchieved 同源）');
@@ -139,11 +139,11 @@ test('readTaskFacts: 读 tasks/*.md 的 status+goal_ac；目录不存在 ⇒ nul
 // ── G9 缺口语义环（tasks/gap-goal-driver-gap-semantic-filing-ring）──────────────────────────
 
 
-test('computeGoalGaps 四态：stalled = 关联任务全无法自行前进（结构量，⛔ 计时器）', () => {
+test('computeGoalGaps 四态：关联任务全无法自行前进 ⇒ 按成因分 blocked-promotion / blocked-dispatch（⛔ 计时器）', () => {
   const records = [
-    { id: 'AC-170', goal: 'GOAL-001', status: 'active' },  // 关联 todo 被判不合格 ⇒ stalled
+    { id: 'AC-170', goal: 'GOAL-001', status: 'active' },  // 关联 todo 被判不合格 ⇒ blocked-promotion
     { id: 'AC-171', goal: 'GOAL-001', status: 'active' },  // 关联 todo 合格 ⇒ in-progress
-    { id: 'AC-172', goal: 'GOAL-001', status: 'active' },  // 关联 ready 被排除 ⇒ stalled
+    { id: 'AC-172', goal: 'GOAL-001', status: 'active' },  // 关联 ready 被排除 ⇒ blocked-dispatch
     { id: 'AC-173', goal: 'GOAL-001', status: 'active' },  // 关联 ready 可派发 ⇒ in-progress
     { id: 'AC-174', goal: 'GOAL-001', status: 'active' },  // 无关联任务 ⇒ gap
   ];
@@ -159,15 +159,23 @@ test('computeGoalGaps 四态：stalled = 关联任务全无法自行前进（结
   };
   const gaps = computeGoalGaps(records, taskFacts, judgment);
   const g = (ac) => gaps.find((x) => x.ac === ac);
-  assert.equal(g('AC-170').state, 'stalled', '关联 todo 全被判不合格 ⇒ stalled');
+  assert.equal(g('AC-170').state, 'blocked-promotion', '关联 todo 全被判不合格 ⇒ blocked-promotion（缺四件套）');
   assert.equal(g('AC-171').state, 'in-progress', '关联 todo 有合格者 ⇒ in-progress');
-  assert.equal(g('AC-172').state, 'stalled', '关联 ready 全被排除 ⇒ stalled');
+  assert.equal(g('AC-172').state, 'blocked-dispatch', '关联 ready 全被排除 ⇒ blocked-dispatch（派不出去）');
   assert.equal(g('AC-173').state, 'in-progress', '关联 ready 有可派发者 ⇒ in-progress');
   assert.equal(g('AC-174').state, 'gap');
   assert.equal(g('AC-174').taskCount, 0);
-  // judgment===null（读不到 ready-pool-check）⇒ 不判 stalled（⛔ 读不懂 ≠ 卡住，回到 in-progress）
+  // 每条 blocked 行带 blocker：cause 与 state 一致，tasks 逐条带出是哪条任务、哪种成因（⛔ 不是布尔）
+  assert.deepEqual(g('AC-170').blocker, { cause: 'blocked-promotion', tasks: [{ id: 't-stuck-todo', cause: 'blocked-promotion' }] });
+  assert.deepEqual(g('AC-172').blocker, { cause: 'blocked-dispatch', tasks: [{ id: 't-stuck-ready', cause: 'blocked-dispatch' }] });
+  // 非阻断态不装 blocker（⛔ 不给它们补一个空对象——那会与「查过且无阻断」同形）
+  assert.equal(g('AC-171').blocker, undefined);
+  assert.equal(g('AC-173').blocker, undefined);
+  assert.equal(g('AC-174').blocker, undefined);
+  // judgment===null（读不到 ready-pool-check）⇒ 不判阻断（⛔ 读不懂 ≠ 卡住，回到 in-progress）
   const noJudgment = computeGoalGaps(records, taskFacts, null);
-  assert.equal(noJudgment.find((x) => x.ac === 'AC-170').state, 'in-progress', 'judgment=null ⇒ 不判 stalled');
+  assert.equal(noJudgment.find((x) => x.ac === 'AC-170').state, 'in-progress', 'judgment=null ⇒ 不判 blocked-promotion');
+  assert.equal(noJudgment.find((x) => x.ac === 'AC-172').state, 'in-progress', 'judgment=null ⇒ 不判 blocked-dispatch');
 });
 
 
@@ -182,46 +190,84 @@ test('isTaskStuck: todo 不在 eligible 集合 ⇒ stuck；ready 在 excluded �
   assert.equal(isTaskStuck({ id: 'e', status: 'superseded' }, judgment), false);
 });
 
-// ── needs-human ⇒ stalled（gap-goal-gap-needs-human-invisible-burns-spawn-slot）────────────────
-// 关联任务翻 needs-human 后，computeGoalGaps 不再报 gap（taskCount=0），而是 stalled（taskCount=真实
-// 关联数）——needs-human 是「有处理者、但不能自行前进」，与「无任务 ⇒ gap」不同形。
+// ── needs-human ⇒ blocked-needs-human（gap-goal-gap-needs-human-invisible-burns-spawn-slot）──────
+// 关联任务翻 needs-human 后，computeGoalGaps 不再报 gap（taskCount=0），而是 blocked-needs-human
+// （taskCount=真实关联数）——needs-human 是「有处理者、但不能自行前进」，与「无任务 ⇒ gap」不同形。
 
 
-test('AC1: 关联任务全为 needs-human ⇒ stalled，taskCount = 该 AC 的 needs-human 任务数（不再是 0）', () => {
+test('AC1: 关联任务全为 needs-human ⇒ blocked-needs-human，taskCount = 该 AC 的 needs-human 任务数（不再是 0）', () => {
   const records = [{ id: 'AC-X', goal: 'GOAL-001', status: 'active' }];
   const taskFacts = [{ id: 'gap-ac158', status: 'needs-human', goalAc: 'AC-X' }];
   const gaps = computeGoalGaps(records, taskFacts);
   assert.equal(gaps.length, 1);
-  assert.equal(gaps[0].state, 'stalled');
+  assert.equal(gaps[0].state, 'blocked-needs-human');
   assert.equal(gaps[0].taskCount, 1);
+  assert.deepEqual(gaps[0].blocker, { cause: 'blocked-needs-human', tasks: [{ id: 'gap-ac158', cause: 'blocked-needs-human' }] }, 'blocker 逐条带出哪条任务要人处理');
   // 两条 needs-human 任务 ⇒ taskCount=2（枚举关联数，⛔ 非布尔化——硬规则 3）
   const gaps2 = computeGoalGaps(records, [
     { id: 'gap-a', status: 'needs-human', goalAc: 'AC-X' },
     { id: 'gap-b', status: 'needs-human', goalAc: 'AC-X' },
   ]);
-  assert.equal(gaps2[0].state, 'stalled');
+  assert.equal(gaps2[0].state, 'blocked-needs-human');
   assert.equal(gaps2[0].taskCount, 2);
+  assert.deepEqual(gaps2[0].blocker.tasks.map((t) => t.id), ['gap-a', 'gap-b'], 'blocker.tasks 枚举（按 id 排序，稳定）');
 });
 
 
-test('AC2: 负控制——三态两两不等（needs-human ⇒ stalled；ready 可晋升 ⇒ in-progress；无关联 ⇒ gap）', () => {
+test('AC2: 负控制——三态两两不等（needs-human ⇒ blocked-needs-human；ready 可晋升 ⇒ in-progress；无关联 ⇒ gap）', () => {
   const records = [{ id: 'AC-X', goal: 'GOAL-001', status: 'active' }];
-  // needs-human ⇒ stalled（正）
-  const stalled = computeGoalGaps(records, [{ id: 't', status: 'needs-human', goalAc: 'AC-X' }])[0];
+  // needs-human ⇒ blocked-needs-human（正）
+  const blocked = computeGoalGaps(records, [{ id: 't', status: 'needs-human', goalAc: 'AC-X' }])[0];
   // ready + judgment 判其可晋升（不在 excluded）⇒ in-progress
   const judgment = { eligibleTodoIds: new Set(), excludedReadyIds: new Set() };
   const inProgress = computeGoalGaps(records, [{ id: 't', status: 'ready', goalAc: 'AC-X' }], judgment)[0];
   // taskFacts 不含该 goalAc ⇒ gap、taskCount=0
   const gap = computeGoalGaps(records, [{ id: 'other', status: 'todo', goalAc: 'AC-OTHER' }])[0];
-  assert.equal(stalled.state, 'stalled');
-  assert.equal(stalled.taskCount, 1);
+  assert.equal(blocked.state, 'blocked-needs-human');
+  assert.equal(blocked.taskCount, 1);
   assert.equal(inProgress.state, 'in-progress');
   assert.equal(gap.state, 'gap');
   assert.equal(gap.taskCount, 0);
   // 三次断言的 state 必须两两不等（判据能取假）
-  assert.notEqual(stalled.state, inProgress.state, 'stalled ≠ in-progress');
-  assert.notEqual(stalled.state, gap.state, 'stalled ≠ gap');
+  assert.notEqual(blocked.state, inProgress.state, 'blocked-needs-human ≠ in-progress');
+  assert.notEqual(blocked.state, gap.state, 'blocked-needs-human ≠ gap');
   assert.notEqual(inProgress.state, gap.state, 'in-progress ≠ gap');
+});
+
+
+test('AC3: 负控制——两种成因不互相误判（needs-human 不判成 promotion；过不了晋升门的 todo 不判成 needs-human）', () => {
+  const records = [{ id: 'AC-X', goal: 'GOAL-001', status: 'active' }];
+  const judgment = { eligibleTodoIds: new Set(['t-ok']), excludedReadyIds: new Set(['t-ready-excluded']) };
+  // ① needs-human 正控 + promotion / dispatch 负控：needs-human 这条绝不落成另外两态
+  const nh = computeGoalGaps(records, [{ id: 't-nh', status: 'needs-human', goalAc: 'AC-X' }], judgment)[0];
+  assert.equal(nh.state, 'blocked-needs-human');
+  assert.notEqual(nh.state, 'blocked-promotion', 'needs-human 不被判成 blocked-promotion');
+  assert.notEqual(nh.state, 'blocked-dispatch', 'needs-human 不被判成 blocked-dispatch');
+  // ② promotion 正控 + needs-human 负控：一条不合格的 todo 不是「需要人处理」
+  const promo = computeGoalGaps(records, [{ id: 't-bad-todo', status: 'todo', goalAc: 'AC-X' }], judgment)[0];
+  assert.equal(promo.state, 'blocked-promotion');
+  assert.notEqual(promo.state, 'blocked-needs-human', 'todo 过不了晋升门不被判成 blocked-needs-human');
+  // ③ dispatch 正控 + promotion 负控：一条被 pool 排除的 ready 不是「缺四件套」（它已经 ready 了）
+  const disp = computeGoalGaps(records, [{ id: 't-ready-excluded', status: 'ready', goalAc: 'AC-X' }], judgment)[0];
+  assert.equal(disp.state, 'blocked-dispatch');
+  assert.notEqual(disp.state, 'blocked-promotion', 'ready 被排除不被判成 blocked-promotion');
+  // ④ 混合成因：needs-human 优先（人的决定解开其余一切），但 blocker.tasks 逐条保留各自成因
+  const mixed = computeGoalGaps(records, [
+    { id: 't-nh', status: 'needs-human', goalAc: 'AC-X' },
+    { id: 't-bad-todo', status: 'todo', goalAc: 'AC-X' },
+  ], judgment)[0];
+  assert.equal(mixed.state, 'blocked-needs-human', 'needs-human 优先级最高');
+  assert.deepEqual(mixed.blocker.tasks, [
+    { id: 't-bad-todo', cause: 'blocked-promotion' },
+    { id: 't-nh', cause: 'blocked-needs-human' },
+  ], '⛔ 第二种成因不被压在第一种下面（硬规则 3 枚举）');
+  // ⑤ 混合且有一条可自行前进 ⇒ 不是阻断（in-progress），⛔ 不被「有 stuck」布尔化误判
+  const progressing = computeGoalGaps(records, [
+    { id: 't-nh', status: 'needs-human', goalAc: 'AC-X' },
+    { id: 't-ok', status: 'todo', goalAc: 'AC-X' },
+  ], judgment)[0];
+  assert.equal(progressing.state, 'in-progress', '有一条能自己走 ⇒ 整组不是 blocked');
+  assert.equal(progressing.blocker, undefined);
 });
 
 
@@ -325,8 +371,14 @@ test('AC2：workable 进入 runGapSpawnPass 选取面；world-gated / unclassifi
 
 
 test('AC2 词表可区分：GapState 含 workable/world-gated/unclassified，与 gap/in-progress 两两不同（读源 + 行为判定）', () => {
-  const src = fs.readFileSync(new URL('../scripts/goal-driver.ts', import.meta.url), 'utf8');
-  assert.match(src, /export type GapState = "in-progress" \| "gap" \| "workable" \| "world-gated" \| "unclassified" \| "stalled" \| "not-evaluated"/, 'GapState 词表含 workable/world-gated/unclassified');
+  // 词表已上收 Core（gap-goal-next-projection：同一套词表有两个消费者——本 driver 写 `goal-next` fact、
+  // Core CLI `quay goal next` 读它；两处各写一份就是硬规则 5b 的漂移）。⇒ 「读源」半边读 Core 的**唯一
+  // 定义处**，driver 侧另 pin 一条「仍经 Layer 0 的导入面 re-export」，既有导入面不变。断言强度不降：
+  // 原来的字面量断言在 goal-driver.ts 上，现在拆成「Core 定义 + driver 取符号」两半。
+  const coreSrc = fs.readFileSync(new URL('../../packages/quay/src/core/goal-analysis.ts', import.meta.url), 'utf8');
+  assert.match(coreSrc, /export type GapState =\s*\|\s*"in-progress"\s*\|\s*"gap"\s*\|\s*"workable"\s*\|\s*"world-gated"\s*\|\s*"unclassified"\s*\|\s*"stalled"\s*\|\s*"blocked-needs-human"\s*\|\s*"blocked-promotion"\s*\|\s*"blocked-dispatch"\s*\|\s*"not-evaluated"/, 'GapState 词表含 workable/world-gated/unclassified + blocked 三态（Core 唯一定义处）');
+  const driverSrc = fs.readFileSync(new URL('../scripts/goal-driver.ts', import.meta.url), 'utf8');
+  assert.match(driverSrc, /export type \{ GapState \} from "\.\/driver-runtime\.ts"/, 'driver 仍经 driver-runtime 的 Core 导入面 re-export GapState（既有导入面不变）');
   const workRec = { id: 'AC-X', goal: 'GOAL-001', status: 'active', criterion: 'test -f src/x.ts' };
   const worldRec = { id: 'AC-X', goal: 'GOAL-001', status: 'active', criterion: 'cat .quay/ci-runs.jsonl' };
   const unkRec = { id: 'AC-X', goal: 'GOAL-001', status: 'active' };
@@ -355,7 +407,7 @@ test('AC3 两处同修：牵引判定收进 isTractionStatus，字面量重复�
 });
 
 
-test('AC4: stalled 不消耗 spawn 名额（选取面只取 state==="gap"）', () => {
+test('AC4: blocked-* 不消耗 spawn 名额（选取面只取 state==="gap"）', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-driver-stalledspawn-'));
   try {
     const records = [
@@ -364,12 +416,12 @@ test('AC4: stalled 不消耗 spawn 名额（选取面只取 state==="gap"）', (
       { id: 'AC-159', goal: 'GOAL-001', title: 'a159', expect: 'e2', status: 'active' },
     ];
     const gaps = [
-      { goal: 'GOAL-001', ac: 'AC-158', state: 'stalled', taskCount: 1 },
+      { goal: 'GOAL-001', ac: 'AC-158', state: 'blocked-promotion', taskCount: 1 },
       { goal: 'GOAL-001', ac: 'AC-159', state: 'gap', taskCount: 0 },
     ];
     const r = runGapSpawnPass(gaps, records, tmp, { gapWorkerCmd: 'true', resourceGateArgv: ['true'], spawnCap: 3 });
     assert.equal(r.spawned, 1, '只有 AC-159 一条 gap ⇒ spawn 1');
-    // 选取结果的 ac 集合与仅 state==="gap" 的子集逐一相等（stalled 不在选取面）
+    // 选取结果的 ac 集合与仅 state==="gap" 的子集逐一相等（blocked-* 不在选取面）
     const gapOnlyAcs = gaps.filter((g) => g.state === 'gap').map((g) => g.ac);
     assert.deepEqual(r.outcomes.map((o) => o.ac), gapOnlyAcs);
   } finally {
@@ -413,6 +465,28 @@ test('buildGapWorkerPrompt: 含 quay-file-task 去重指令 + 顶层 goal_ac 指
   assert.ok(p.includes('MECHANISM-BASED dedup'), 'prompt 必须含按机制去重指令');
   assert.ok(p.includes('goal_ac: AC-185'), 'prompt 必须要求顶层 goal_ac');
   assert.ok(p.includes('needs-human'), 'prompt 必须说明 needs-human 也不重复立案');
+});
+
+// gap-meta-buildgapworkerprompt：注册名是 `quay:quay-file-task`（插件命名空间），裸名 `quay-file-task`
+// 让被派发的 filing agent 的 Skill 调用返回 `Unknown skill: quay-file-task` —— 立案回路静默丢掉执行者
+// （driver 侧只看到「agent 没落盘」；corpus 读数 9 个不同会话命中）。与本文件上方 goal_get 全限定名
+// 是【同一个 prompt 上的兄弟实例】（硬规则 5b）：修了一个名字，同行另一个没修。
+test('gap-filing prompts: 任何状态分支都不得出现裸 quay-file-task（gap-meta-buildgapworkerprompt）', () => {
+  const prompts = [
+    ...['gap', 'workable', 'standing-violated', 'frozen-violated'].map((state) => [
+      `gap:${state}`,
+      buildGapWorkerPrompt({ goal: 'GOAL-001', ac: 'AC-185', state, taskCount: 0 }, 'g', 'a', 'e', '/repo'),
+    ]),
+    ['sufficiency-followup', buildSufficiencyFollowupPrompt({ id: 'GOAL-001', title: 't', body: '## 退出条件\nx' }, [], '/repo', 0)],
+  ];
+  for (const [name, prompt] of prompts) {
+    assert.ok(prompt.includes('quay:quay-file-task'), `${name} prompt 必须点名含命名空间的技能名`);
+    assert.equal(
+      (prompt.match(/(?<!quay:)quay-file-task/g) || []).length,
+      0,
+      `${name} prompt 出现裸 quay-file-task（Skill 调用必报 Unknown skill）`,
+    );
+  }
 });
 
 // gap-goal-get-meta-get-mcp-name-collision：gap-worker prompt 曾逐字写「(goal_get MCP)」——一个在
@@ -580,10 +654,17 @@ test('AC1: goalDriverChildTimeoutMs 对每个 inner 都严格大于 inner（gate
 });
 
 test('AC1 负控制: gate/activation 站点绑定派生值，⛔ 不保留 120s 字面量（改回 ⇒ 本测试红）', () => {
-  const src = fs.readFileSync(path.join(repoRoot, 'plugin/scripts/goal-driver.ts'), 'utf8');
+  // `gateCriterion` 的单一实现在 meta-driver（goal-driver import + re-export；routine
+  // semantic-dedup-scan finding `gate-criterion-driver-twin`）⇒ 判定跟着【定义】走，⛔ 不因为
+  // 它被 re-export 就把这道负控制读成 0 命中（硬规则 3b）。
+  const definingFileOf = {
+    gateCriterion: 'plugin/scripts/meta-driver.ts',
+    writeGoalStatus: 'plugin/scripts/goal-driver.ts',
+  };
   const bodyOf = (name) => {
+    const src = fs.readFileSync(path.join(repoRoot, definingFileOf[name]), 'utf8');
     const start = src.indexOf(`export async function ${name}(`);
-    assert.notEqual(start, -1, `前置：${name} 必须存在（读成空串也会「0 命中」——同硬规则 3b）`);
+    assert.notEqual(start, -1, `前置：${name} 必须在 ${definingFileOf[name]} 里定义（读成空串也会「0 命中」——同硬规则 3b）`);
     const end = src.indexOf('\nexport ', start + 1);
     const body = src.slice(start, end === -1 ? undefined : end);
     assert.ok(body.length > 0, `前置：${name} 体非空`);
@@ -592,11 +673,30 @@ test('AC1 负控制: gate/activation 站点绑定派生值，⛔ 不保留 120s 
   // 零计数半边（硬规则 2）：谓词先对着【已知为真】的旧写法干跑一次，证明它能命中。
   const knownTrue = 'const r = await runAsync(argv, { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });';
   assert.match(knownTrue, /timeoutMs:\s*CRITERION_TIMEOUT_MS/, '自检：谓词对旧的 120s 站点必须命中');
-  for (const name of ['gateCriterion', 'writeGoalStatus']) {
+  for (const name of Object.keys(definingFileOf)) {
     const body = bodyOf(name);
     assert.match(body, /goalDriverChildTimeoutMs\(/, `${name} 必须从派生函数取外层上限`);
     assert.doesNotMatch(body, /timeoutMs:\s*CRITERION_TIMEOUT_MS/, `${name} ⛔ 不得保留 120s 字面量（负控制：把站点改回字面量 ⇒ 本行红）`);
   }
+});
+
+test('semantic-dedup: gateCriterion 只有一份定义（meta-driver），goal-driver 只 re-export', () => {
+  // routine semantic-dedup-scan finding `gate-criterion-driver-twin`（同一 subject 5 周内复发 4 次——
+  // 前几轮只记录未处置）。本测试把「合并后的形状」钉住：再在 goal-driver 里写第二份定义 ⇒ 红。
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+  const countDefs = (src) => (src.match(/export async function gateCriterion\(/g) || []).length;
+  const metaSrc = read('plugin/scripts/meta-driver.ts');
+  const goalSrc = read('plugin/scripts/goal-driver.ts');
+  assert.equal(countDefs(metaSrc), 1, 'meta-driver 必须持有唯一一份 gateCriterion 定义');
+  assert.equal(countDefs(goalSrc), 0, 'goal-driver ⛔ 不得再定义 gateCriterion（只能 re-export）');
+  assert.match(goalSrc, /export \{ listGoalRecords, gateCriterion \};/, 'goal-driver 必须 re-export 既有 import 面');
+  // 零计数半边（硬规则 2）：同一谓词对 goal-driver 里【已知存在】的定义必须命中——
+  // 否则 `countDefs(goalSrc)===0` 只是在证明谓词坏掉，不是在证明没有副本。
+  assert.equal(
+    (goalSrc.match(/export async function writeGoalStatus\(/g) || []).length,
+    1,
+    '自检：谓词对 goal-driver 自己的定义命中（否则上一条的 0 是假绿）',
+  );
 });
 
 test('AC4: 驱动杀掉持锁的 activate 子进程 ⇒ 孤儿 goals/<id>.lock 被按 pid 清除；pid 不匹配不删', async () => {

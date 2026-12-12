@@ -248,10 +248,10 @@ test('A6 (negative): drift check FAILS when a host surface is an independent cop
 test('A7: .codex/config.toml registers ONLY the quay stdio MCP server, no forbidden keys', () => {
   const cfg = read(path.join(repoRoot, '.codex', 'config.toml'));
   assert.match(cfg, /^\[mcp_servers\.quay\]/m, 'must register [mcp_servers.quay]');
-  assert.match(cfg, /quay\.ts/, 'must invoke the existing quay.ts stdio server');
+  assert.match(cfg, /plugin\/vendor\/quay\/dist\/quay\.js/, 'must invoke the vendored build (the dev dogfood artifact)');
   // Strip comment lines, then assert none of the forbidden Stage-1 surfaces are configured.
   const body = cfg.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-  for (const forbidden of [/model\s*=/i, /reasoning/i, /\[sandbox/i, /approval_policy/i, /\[hooks/i, /automation/i, /telemetry/i, /otel/i, /model_providers/i, /meta[-_]cc/i]) {
+  for (const forbidden of [/model\s*=/i, /reasoning/i, /\[sandbox/i, /approval_policy/i, /default_tools_approval_mode/i, /\[hooks/i, /automation/i, /telemetry/i, /otel/i, /model_providers/i, /meta[-_]cc/i]) {
     assert.ok(!forbidden.test(body), `.codex/config.toml must NOT configure a forbidden Stage-1 surface: ${forbidden}`);
   }
 });

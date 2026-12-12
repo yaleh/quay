@@ -1,10 +1,23 @@
 ---
 name: quay-webui-bootstrap-methodology
-description: Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a fresh-context holistic verdict, four-mode viewport grid, Lighthouse-before-holistic sequencing, browser-tool conflict rule) and the cross-experiment effectiveness-timing corpus used to calibrate a new scope's throughput expectations. Use when a change's quality is a soft/visual criterion that needs dual evidence, not a single mechanical check. Delta reference to quay-native-methodology.
+description: "Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a fresh-context holistic verdict, four-mode viewport grid, Lighthouse-before-holistic sequencing, browser-tool conflict rule) and the cross-experiment effectiveness-timing corpus used to calibrate a new scope's throughput expectations. Use when a change's quality is a soft/visual criterion that needs dual evidence, not a single mechanical check. Delta reference to quay-native-methodology."
 allowed-tools: Read
 ---
 
 # quay-webui-bootstrap-methodology
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:quay-webui-bootstrap-methodology` (reference material — usually read, not run) | `$quay-webui-bootstrap-methodology`, or read `SKILL.md` directly | `/quay-webui-bootstrap-methodology`, or read `SKILL.md` directly |
+| subagent | not used directly; the §0c holistic verdict requires a **fresh context**, which the caller must supply (`Agent` on Claude Code, `codex exec` on Codex) — on a host that supplies neither, label the verdict same-session and fail closed rather than calling it independent | as stated | as stated |
+| cross-session | `ListAgents` → `SendMessage` | not available | not available |
+| MCP | browser/Lighthouse MCP where the host offers one | host-dependent | host-dependent |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir |
 
 Portable reference material for frontend/visual/UX-shaped work: the §0c independent holistic
 visual review mechanism and the cross-experiment effectiveness-timing corpus. This is the

@@ -13,17 +13,32 @@
 #   1. ONLY release branch names. `<branch>` must match the DECLARED `release.globs` model in
 #      `.quay/config.yml`; anything
 #      else is refused (a generic deleter would get misused).
-#   2. NO LICENSE TO DELETE ⇒ REFUSED. A branch may be deleted when EITHER of AC-271's two
-#      compliant forms holds — this is the SAME compliance definition the criterion uses, and
-#      it is the whole point of this file (gap-ac271-release-branch-outlives-its-tag-again):
+#   2. NO LICENSE TO DELETE ⇒ REFUSED. A branch may be deleted when ANY of THREE forms holds —
+#      this is the SAME compliance definition the criterion uses, and it is the whole point of
+#      this file (gap-ac271-release-branch-outlives-its-tag-again):
 #        (a) it is merged back — `git rev-list --count <base>..<branch>` == 0; or
 #        (b) its tip is contained in a tag — `git tag --contains <branch>` non-empty, i.e. the
 #            tip is parked on (or is an ancestor of) its version tag, so the tag holds every
-#            commit and deleting the branch loses nothing.
-#      Neither ⇒ REFUSED, with its own exit code and CAUSE= (that is the only真 "would lose
-#      work" shape, and it must stay refused — a looser rule would degrade into "everything
-#      is acceptable"). A tag scan that cannot be PERFORMED is its own failure, never read as
-#      "no tag" (hard rule 3b).
+#            commit and deleting the branch loses nothing; or
+#        (c) it is the ORPHAN PUBLISH ARTIFACT of `plugin/scripts/publish-dist-branch.sh`
+#            (gap-ac271-dist-publish-scratch-branch-outlives-its-build). This is the THIRD
+#            producer of release-named refs, and it is the one the first two forms can never
+#            license: the publisher builds a ROOT commit and force-updates a free-named branch,
+#            so its output has no parent (never "merged") and nothing tags it. Measured cost:
+#            `release/hotfix-0301-reanchor-2463269` kept AC-271 red for 1537 consecutive readings
+#            (2026-11-01 → 2026-12-04) because EVERY arm declined. The fourth form is deliberately
+#            narrow — ALL FOUR properties are required, and each is its own read whose failure has
+#            its own CAUSE (⛔ never read as "not an artifact", hard rule 3b):
+#              (i)  the tip is a ROOT commit (`rev-list --parents -n 1` names no parent);
+#              (ii) its message carries the publisher's provenance line (the literal
+#                   `Built by plugin/scripts/publish-dist-branch.sh` the commit body really has);
+#              (iii) no `refs/remotes/*` ref contains it (a published branch is someone else's);
+#              (iv) its tree IS the shipped artifact root: `.claude-plugin/plugin.json` present
+#                   and no `tasks/` (the source tree shape is ⛔ not this one).
+#      None of the three ⇒ REFUSED, with its own exit code and CAUSE= (that is the only真 "would
+#      lose work" shape, and it must stay refused — a looser rule would degrade into "everything
+#      is acceptable"). A scan that cannot be PERFORMED is its own failure, never read as
+#      "no license" (hard rule 3b).
 #   3. A FAILED REMOTE DELETE IS NEVER SWALLOWED. After the local delete, if the same ref
 #      exists on the remote (origin, or --remote), it is deleted too; a failure there leaves a
 #      trace (its own CAUSE=) and exits non-zero. A remote that cannot be READ is also a
@@ -68,6 +83,7 @@
 #                            [--remote <name>] [--no-remote] [--dry-run] [--trace <file>]
 #   release-branch-finish.sh --log [--trace <file>] [--root <repo>]
 #   release-branch-finish.sh --trace-path [--trace <file>] [--root <repo>]
+#   release-branch-finish.sh --assert-scratch-name <name> [--root <repo>]
 #   <branch>     a release branch name matching the DECLARED release.globs patterns
 #   --root       repo to operate on (default: the repo this script lives in)
 #   --remote     remote to also delete the ref from (default: origin)
@@ -86,17 +102,29 @@
 #   --log        READ the finish record: print one line per recorded decision (branch, time,
 #                form, tag, result) + the record count. Absent trace file ⇒ exit 2 with its own
 #                CAUSE (never ran is ⛔ not "ran with no records")
+#   --assert-scratch-name <name>
+#                THE PREVENTION FACE (gap-ac271-dist-publish-scratch-branch-outlives-its-build):
+#                answer "may a THROWAWAY producer branch carry this name?" using the SAME DECLARED
+#                release model as property 1. Exit 0 = admissible, ⛔ prints nothing (it is a guard,
+#                not a report). Exit 2 with `CAUSE=publish-dist-branch-release-namespace-refused`
+#                when the name is release-shaped but is NOT the one legal scratch form
+#                `<declared-prefix>cut-preflight-artifact-<pid>` that `release-cut.mjs`'s shipped-set
+#                preflight really uses. The model lives HERE so a producer cannot invent its own
+#                idea of "release-shaped" (⛔ and cannot hardcode the globs); an unreadable
+#                declaration refuses (exit 2, `CAUSE=release-model-unreadable`) rather than falling
+#                back to a guess.
 #
 # Exit codes:
 #   0  finished — the branch is gone locally (and remotely, when a remote was consulted);
 #      also 0 when it was already gone (idempotent finish), and for `--log` on a readable trace,
-#      and for `--trace-path`
+#      and for `--trace-path`, and for an ADMITTED `--assert-scratch-name`
 #   1  a delete actually failed, or the remote could not be read / deleted, or a --cut stage
 #      after the merge failed — CAUSE= names which
 #   2  usage error / the name is not a release branch / the check could not be performed /
 #      a --cut precondition failed / the trace could not be read or written /
-#      the record's landing root could not be derived
-#   3  no license to delete: the branch is neither merged into <base> nor contained in any tag
+#      the record's landing root could not be derived / `--assert-scratch-name` REFUSED the name
+#   3  no license to delete: the branch is neither merged into <base>, nor contained in any tag,
+#      nor the orphan publish artifact of `plugin/scripts/publish-dist-branch.sh`
 #      — refused, nothing deleted
 # ── 统一 --help（gap-scripts-sprawl：用法在前、退出 0、无业务副作用）────────────────────
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
@@ -118,6 +146,8 @@ cut_tag=""
 trace_file=""
 log_mode=0
 trace_path_mode=0
+assert_scratch_name=""
+assert_scratch_set=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -131,6 +161,7 @@ while [ "$#" -gt 0 ]; do
     --trace) trace_file="$2"; shift 2 ;;
     --trace-path) trace_path_mode=1; shift ;;
     --log) log_mode=1; shift ;;
+    --assert-scratch-name) assert_scratch_name="${2:-}"; assert_scratch_set=1; shift 2 ;;
     -*) echo "release-branch-finish: unknown option: $1" >&2; exit 2 ;;
     *) branch="$1"; shift ;;
   esac
@@ -220,6 +251,68 @@ load_release_model() {
   [ "${#release_globs[@]}" -gt 0 ] && [ -n "$release_baseline" ] || return 1
   return 0
 }
+
+# ── the model's NAME predicates (ONE definition; property 1 and --assert-scratch-name both use them)
+# These are extracted rather than re-written at each call site: a second copy of "which names are
+# release-shaped" is the drift this script exists to prevent, and the publisher's guard is only
+# worth anything if it asks the SAME question the finisher asks.
+release_model_matches() { # <name> → 0 when the name matches a DECLARED release.globs pattern
+  local g
+  for g in "${release_globs[@]}"; do
+    # shellcheck disable=SC2254  # the pattern is DATA from the declared model, not a literal here
+    case "$1" in $g) return 0 ;; esac
+  done
+  return 1
+}
+release_model_prefix() { # → the literal prefix a NEW release-named branch starts with
+  local g head
+  for g in "${release_globs[@]}"; do
+    head="${g%%\**}"
+    if [ "$head" != "$g" ] && [ -n "$head" ]; then printf '%s' "$head"; return 0; fi
+    if [ "$head" = "$g" ]; then
+      case "$g" in */) printf '%s' "$g" ;; *) printf '%s/' "$g" ;; esac
+      return 0
+    fi
+  done
+  return 1
+}
+
+# ── --assert-scratch-name: the PREVENTION face (gap-ac271-dist-publish-scratch-branch-outlives-its-build) ─
+# WHY THIS LIVES HERE AND NOT IN THE PUBLISHER: the release model (`release.globs`) is what defines
+# the namespace AC-271 enumerates, and this file already owns it (`load_release_model`, below) and
+# the "is this name release-shaped?" predicate (property 1). A producer that re-derived the model
+# would be a second definition that can drift — or, worse, a hardcoded pair of globs (the exact
+# defect `gap-release-branch-model-hardcoded-not-configurable` closed). So the publisher asks THIS
+# file, and the answer is the same one a `--cut` or a janitor delegation would get.
+#
+# The one ADMITTED release-shaped form is the cut's own throwaway artifact branch,
+# `<declared-prefix>cut-preflight-artifact-<pid>` — `release-cut.mjs` creates exactly that name and
+# deletes it in its `finally`. Refusing it would break the release cut itself. Everything else that
+# matches a DECLARED release glob is refused: a throwaway producer must not write into the
+# namespace whose whole invariant is "no untagged branch lives here".
+if [ "$assert_scratch_set" -eq 1 ]; then
+  if [ -z "$assert_scratch_name" ]; then
+    echo "release-branch-finish: --assert-scratch-name needs a name" >&2
+    exit 2
+  fi
+  if ! load_release_model; then
+    echo "CAUSE=release-model-unreadable — a \`release:\` section exists for '$repo_root' but yields no usable release.globs / release.baseline, so whether '$assert_scratch_name' may enter the release namespace is UNKNOWN — refusing to fall back to a guess (硬规则 3b)" >&2
+    exit 2
+  fi
+  if release_model_matches "$assert_scratch_name"; then
+    scratch_prefix="$(release_model_prefix)" || scratch_prefix=""
+    scratch_suffix="${assert_scratch_name#"${scratch_prefix}"cut-preflight-artifact-}"
+    scratch_legal=0
+    if [ "$scratch_suffix" != "$assert_scratch_name" ] && [ -n "$scratch_suffix" ]; then
+      case "$scratch_suffix" in *[!0-9]*) : ;; *) scratch_legal=1 ;; esac
+    fi
+    if [ "$scratch_legal" -eq 0 ]; then
+      echo "CAUSE=publish-dist-branch-release-namespace-refused — '$assert_scratch_name' is release-shaped under the DECLARED release.globs [${release_globs[*]}], and it is not the one admitted scratch form '${scratch_prefix}cut-preflight-artifact-<pid>' that the release cut's own preflight uses. A dist/thumbnail/reading producer must build on a name OUTSIDE the release namespace: an orphan commit written there has no tag and no merge base, so NOTHING can license its removal and AC-271 stays red until a human notices (measured: release/hotfix-0301-reanchor-2463269, 1537 consecutive fail readings)" >&2
+      exit 2
+    fi
+  fi
+  exit 0
+fi
 
 # ── property 5: the record's LANDING ROOT (the checkout that OWNS the shared git dir) ─────────
 # A linked worktree and its main checkout share ONE `.git`; the record must live with its owner,
@@ -377,12 +470,7 @@ if ! load_release_model; then
   echo "CAUSE=release-model-unreadable — a \`release:\` section exists for '$repo_root' but yields no usable release.globs / release.baseline, so which names this command may finish is UNKNOWN — refusing to fall back to a guess (硬规则 3b)" >&2
   exit 2
 fi
-matched=0
-for g in "${release_globs[@]}"; do
-  # shellcheck disable=SC2254  # the pattern is DATA from the declared model, not a literal here
-  case "$branch" in $g) matched=1; break ;; esac
-done
-if [ "$matched" -eq 0 ]; then
+if ! release_model_matches "$branch"; then
   echo "CAUSE=not-a-release-branch — refusing to finish '$branch': it matches none of the DECLARED release.globs patterns [${release_globs[*]}] (this is not a general branch deleter)" >&2
   exit 2
 fi
@@ -473,8 +561,41 @@ if [ "$do_cut" -eq 1 ]; then
   cut_form="cut"
 fi
 
-# ── property 2: the SHARED compliance definition — merged into <base>, OR contained in a tag ──
-# ⛔ Fail-closed: neither ⇒ refuse. That is the only shape where deleting loses work.
+# ── property 2's THIRD licence: the orphan dist-publish artifact ──────────────────────────────
+# Prints ONE word: `eligible` | `no` | `instrument:<what>`.
+# ⛔ Four properties, ALL required (see the header). Each read reports its OWN failure instead of
+# collapsing into `no` — "could not look" must never be read as "not an artifact" (hard rule 3b),
+# and a wrong `no` is silent (the branch simply survives red forever), which is precisely the
+# 1537-reading failure this licence exists to end.
+publish_artifact_state() { # <ref> → eligible | no | instrument:<which>
+  local ref="$1" out rc
+  out="$(git -C "$repo_root" rev-list --parents -n 1 "$ref" 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] || { printf 'instrument:root-commit-read (rev-list exited %s: %s)' "$rc" "$(printf '%s' "$out" | head -1)"; return 0; }
+  set -- $out
+  [ "$#" -eq 1 ] || { printf 'no'; return 0; }
+  out="$(git -C "$repo_root" log -1 --format=%B "$ref" 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] || { printf 'instrument:publisher-provenance (log exited %s: %s)' "$rc" "$(printf '%s' "$out" | head -1)"; return 0; }
+  case "$out" in *"Built by plugin/scripts/publish-dist-branch.sh"*) : ;; *) printf 'no'; return 0 ;; esac
+  out="$(git -C "$repo_root" for-each-ref --contains="$tip_sha" --format='%(refname)' refs/remotes/ 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] || { printf 'instrument:remote-ref-table (for-each-ref exited %s: %s)' "$rc" "$(printf '%s' "$out" | head -1)"; return 0; }
+  [ -z "$out" ] || { printf 'no'; return 0; }
+  # -c core.quotepath=false: the listing is tested for a literal path and for a `^tasks/` prefix.
+  # git C-quotes non-ASCII pathnames by default ⇒ a branch whose tasks are non-ASCII names would
+  # read as having NO tasks and be judged deletion-eligible (the destructive direction).
+  out="$(git -C "$repo_root" -c core.quotepath=false ls-tree -r --name-only "$ref" 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] || { printf 'instrument:publisher-tree (ls-tree exited %s: %s)' "$rc" "$(printf '%s' "$out" | head -1)"; return 0; }
+  printf '%s\n' "$out" | grep -qxF '.claude-plugin/plugin.json' || { printf 'no'; return 0; }
+  printf '%s\n' "$out" | grep -q '^tasks/' && { printf 'no'; return 0; }
+  printf 'eligible'
+}
+
+# ── property 2: the SHARED compliance definition — merged into <base>, contained in a tag, OR ──
+#    (third producer) the orphan publish artifact of plugin/scripts/publish-dist-branch.sh
+# ⛔ Fail-closed: none ⇒ refuse. That is the only shape where deleting loses work.
 finish_form=""
 finish_tag=""
 if [ "$local_exists" -eq 1 ]; then
@@ -503,9 +624,18 @@ if [ "$local_exists" -eq 1 ]; then
       finish_form="tagged"
       echo "tag-license: '$finish_tag' contains '$branch' — its commits are held by the tag"
     else
-      echo "CAUSE=release-branch-not-merged — '$branch' carries $ahead commit(s) not in $base and its tip is contained in NO tag; deleting it would lose work. Merge it back first, or run the cut's landing (--cut --tag <vX.Y.Z>) so its version tag holds the tip (AC-271 accepts either form)" >&2
-      trace_append "refused-no-license" "none" "" "$tip_sha" "skipped" 3
-      exit 3
+      artifact_state="$(publish_artifact_state "refs/heads/$branch")"
+      case "$artifact_state" in
+        eligible) finish_form="orphan-artifact"; echo "artifact-license: '$branch' is the orphan publish artifact of plugin/scripts/publish-dist-branch.sh (root commit + its provenance line + not on any remote + the shipped artifact tree) — nothing outside that commit holds its content" ;;
+        instrument:*)
+          echo "CAUSE=release-branch-publish-artifact-unreadable — could not read the ${artifact_state#instrument:} for '$branch' in $repo_root; 'could not look' must not be read as 'not a publish artifact' (hard rule 3b)" >&2
+          trace_append "refused-publish-artifact-unreadable" "none" "" "$tip_sha" "skipped" 2
+          exit 2 ;;
+        *)
+          echo "CAUSE=release-branch-not-merged — '$branch' carries $ahead commit(s) not in $base, its tip is contained in NO tag, and it is NOT an orphan publish artifact of plugin/scripts/publish-dist-branch.sh; deleting it would lose work. Merge it back first, or run the cut's landing (--cut --tag <vX.Y.Z>) so its version tag holds the tip (AC-271 accepts either form)" >&2
+          trace_append "refused-no-license" "none" "" "$tip_sha" "skipped" 3
+          exit 3 ;;
+      esac
     fi
   fi
 fi

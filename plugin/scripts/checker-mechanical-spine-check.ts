@@ -34,7 +34,7 @@ import { buildNonCodeMask } from "./checker-lib.ts";
 // argValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { emitPass, emitFail, flagValue } from "./gate-script-base.ts";
+import { emitPass, emitFail, flagValue, isDirectEntry } from "./gate-script-base.ts";
 
 /** The exemption list's repo-root-relative location (a DATA file, not scattered code). */
 export const EXEMPTIONS_REL = "plugin/scripts/checker-mechanical-spine-exemptions.json";
@@ -149,15 +149,14 @@ export function claimsJson(source: string): boolean {
   return source.includes("--json");
 }
 
-/** Local binding names through which `source` imports gate-script-base.ts's shared JSON emitters
- * (`printJson` / `printJsonCompact` — both own `JSON.stringify`; see their definitions). Handles
- * `import { printJson as emitReport }` aliasing.
+/** Local binding names through which `source` imports one of gate-script-base.ts's JSON-owning
+ *  helpers — `wanted` names the exported originals; `import { x as y }` aliasing is resolved so the
+ *  accepted call is the one actually bound to the base.
  *
  * ⛔ Requires the IMPORT, not just a call of that name — unlike the `emit*` arm below. `printJson` is
  * a generic name that a checker may define LOCALLY, and a local `printJson` that prints human text is
- * precisely the shape C2 exists to catch ⇒ a bare name match would open the hole this check closes.
- * Aliasing is resolved so the accepted call is the one actually bound to the base's emitter. */
-export function baseJsonEmitterBindings(source: string): string[] {
+ * precisely the shape C2 exists to catch ⇒ a bare name match would open the hole this check closes. */
+function baseJsonHelperBindings(source: string, wanted: ReadonlySet<string>): string[] {
   const bindings: string[] = [];
   const importRe = /import\s*\{([^}]*)\}\s*from\s*["'](?:\.\/)?gate-script-base\.ts["']/g;
   for (const m of source.matchAll(importRe)) {
@@ -165,10 +164,24 @@ export function baseJsonEmitterBindings(source: string): string[] {
       const parts = spec.trim().split(/\s+as\s+/);
       const imported = parts[0].trim();
       const local = (parts[1] ?? parts[0]).trim();
-      if ((imported === "printJson" || imported === "printJsonCompact") && local) bindings.push(local);
+      if (wanted.has(imported) && local) bindings.push(local);
     }
   }
   return bindings;
+}
+
+/** Bindings for the shared JSON emitters (`printJson` / `printJsonCompact`). */
+export function baseJsonEmitterBindings(source: string): string[] {
+  return baseJsonHelperBindings(source, new Set(["printJson", "printJsonCompact"]));
+}
+
+/** Bindings for the shared CLI templates (`runCheckerCli` / `runReportCli`, finding
+ *  `literal-checker-main-pairs`). Both own the `--json` emit (`JSON.stringify`), so a checker that
+ *  hands its whole `main()` to one of them still emits JSON — the LAST literal primitive moved into
+ *  the base, exactly like the emitters above. Required to be imported for the same reason: a local
+ *  function of that name would be a different thing. */
+export function baseVerdictTemplateBindings(source: string): string[] {
+  return baseJsonHelperBindings(source, new Set(["runCheckerCli", "runReportCli"]));
 }
 
 /** Does a .ts checker actually emit JSON? `JSON.stringify` (the JSON-output primitive) appears
@@ -187,7 +200,10 @@ export function emitsJsonTs(source: string): boolean {
   // gap-routine-semantic-dedup-scan-print-json-three-behaviours) are the same kind of delegation:
   // they own JSON.stringify, so a checker whose LAST literal primitive moved into them still emits
   // JSON. Same alignment as the emitVerdict arm above; required to be imported (see helper).
-  return baseJsonEmitterBindings(source).some((n) => new RegExp(`\\b${n}\\s*\\(`).test(source));
+  if (baseJsonEmitterBindings(source).some((n) => new RegExp(`\\b${n}\\s*\\(`).test(source))) return true;
+  // ...and so is handing `main()` to the shared CLI template (runCheckerCli / runReportCli), which
+  // emits the `--json` body itself. Same one-hop reading, same import requirement.
+  return baseVerdictTemplateBindings(source).some((n) => new RegExp(`\\b${n}\\s*\\(`).test(source));
 }
 
 /** Does a .sh checker actually emit JSON? Direct (jq / python / `printf '{…}'` JSON literal) or
@@ -370,6 +386,6 @@ export function main(argv: string[]): number {
   return ok ? 0 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "checker-mechanical-spine-check")) {
   process.exitCode = main(process.argv);
 }

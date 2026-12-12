@@ -1,7 +1,7 @@
 ---
 id: AC-936
 title: goal request 队列：提交、消费、幂等
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-914
 criterion: node -e "const fs=require('fs');const
@@ -27,6 +27,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-11T15:40:02.575Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

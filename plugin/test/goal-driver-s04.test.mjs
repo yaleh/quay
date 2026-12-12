@@ -1,17 +1,17 @@
 // @test-group serial
-// goal-driver.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
+// goal-driver-s04.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
 //
 // 覆盖四件事：①I2 的纯推导（goalAchievedFromRecords）；②真实机械环端到端（跑真的 goal-store CLI，
 // 非 fixture 注入 seam——载体有 verdict、evidence 不回写、I2 flip、draft 不动、无 tasks 写）；
 // ③cli/driver.ts 的 KINDS 与 kernel DRIVER_KINDS 集合一致（AC6）；
 // ④CLI 冒烟（--help / 未知参数）。
 //
-// Run: node --test plugin/test/goal-driver.test.mjs
+// Run: node --test plugin/test/goal-driver-s04.test.mjs
 // FURTHER SPLIT (gap-suite-split-15-over-30s-test-files, AC3): the 立案前复核 ④（生产形态端到端） block
 // (~11.3s) and the AC2 轮记录复核读数 test (~6.0s) moved to goal-driver-s10.test.mjs. This file has no
 // module-level state and no hooks, so nothing else had to travel with them.
 
-// SPLIT from goal-driver.test.mjs by gap-suite-split-15-over-30s-test-files — shard 4/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
+// SPLIT from the former monolithic goal-driver test by gap-suite-split-15-over-30s-test-files — shard 4/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
 
 import { test } from "node:test";
 import { DELIVERED_VERSION, GOAL_ACCEPTANCE_ACTIVE_ENV, PRE_CHANGE_ENTRY, assert, buildGapWorkerPrompt, computeGoalGaps, fs, goalFlipDecision, hasPrefilingEvidence, isFilingGapState, mkTargetRoot, os, path, readFrozenFailing, readHostHealth, recheckFrozenFailing, recheckStandingFailing, repoRoot, runGoalRound, spawn, spawnTargetDriverFixture, sweepFrozenAcs, targetHealthFact, waitForProcessVisible, writeStandingGoalFile } from "./helpers/goal-driver-harness.mjs";

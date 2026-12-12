@@ -53,12 +53,21 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // AC5 (positional): the production-state classifier + outcome loader are REUSED, never re-implemented.
-import { classifyFinalState, loadOutcomes, median as sharedMedian, type OutcomeRecord } from "./rework-predictors.ts";
+import {
+  classifyFinalState,
+  loadOutcomes,
+  mean,
+  median as sharedMedian,
+  quantile,
+  type OutcomeRecord,
+} from "./rework-predictors.ts";
 // AC5 (positional): Touches parsing goes through the ONE parser (ADR-004 single-source).
 import { parseTouchEntries, extractTouchesSection } from "./touches-parser.ts";
 import { parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
 import { isDirectEntry, seededRng } from "./gate-script-base.ts";
 import { repoRoot, mainCheckoutRoot } from "./repo-root.ts";
+// The ONE size-accounting predicate lives in the throughput profile — imported, never re-derived.
+import { countsTowardChangedLines } from "./execution-throughput-profile.ts";
 
 // ── the file-class predicates (what is a "substantive source file") ──────────────────────────────
 //
@@ -91,13 +100,11 @@ export function isSubstantiveTouchesPath(p: unknown): boolean {
 /** True iff this changed file counts toward the task's SIZE (code + tests). Registry/baseline
  *  bookkeeping files are excluded when they are pure registries, but a baseline that a task
  *  legitimately re-anchors is bookkeeping too — the report's 口径 excludes `tasks/`, `.quay/`,
- *  `goals/` and lockfiles explicitly; everything else counts. */
-export function countsTowardSize(p: string): boolean {
-  if (p.startsWith("tasks/") || p.startsWith("goals/") || p.startsWith(".quay/")) return false;
-  const base = p.split("/").pop() || "";
-  if (/^(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(base)) return false;
-  return true;
-}
+ *  `goals/` and lockfiles explicitly; everything else counts.
+ *  ⛔ The rule is NOT restated here: this is an ALIAS over the throughput profile's
+ *  `countsTowardChangedLines`, so the changed-lines 口径 and the size 口径 cannot drift apart
+ *  (routine finding `dup-size-accounting-predicate-two-exported-names`). */
+export const countsTowardSize: (p: string) => boolean = countsTowardChangedLines;
 
 // ── rooted readers ───────────────────────────────────────────────────────────────────────────────
 
@@ -510,16 +517,10 @@ export function measureRoot(
   return out;
 }
 
-function mean(xs: number[]): number {
-  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN;
-}
-
-function percentile(xs: number[], q: number): number {
-  if (!xs.length) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
-  const idx = Math.min(s.length - 1, Math.max(0, Math.ceil(q * s.length) - 1));
-  return s[idx];
-}
+// `mean` is REUSED from rework-predictors.ts, and `quantile` from its ONE leaf
+// (`plugin/scripts/dist-stats.ts`, re-exported by rework-predictors) — this file used to carry a
+// private `mean`/`percentile` pair, a byte-identical duplicate the routine's `semantic-dedup-scan`
+// filed as `percentile-quantile-copy` / `percentile-two-index-conventions`. ⛔ Do not re-declare them.
 
 /** worker-hours per 1000 changed lines over a set of tasks (the throughput headline). */
 function workerHoursPer1000Lines(tasks: TaskMeasure[]): number | null {
@@ -568,7 +569,9 @@ function bootstrapInterval(
     if (v !== null && Number.isFinite(v)) vals.push(v);
   }
   if (vals.length < 10) return null;
-  return { lo: percentile(vals, 0.025), hi: percentile(vals, 0.975) };
+  // `quantile` is the shared leaf's statistic (empty ⇒ `null`); the length guard makes the decode
+  // unreachable, and it is written out rather than asserted so a future guard edit shows up as NaN.
+  return { lo: quantile(vals, 0.025) ?? Number.NaN, hi: quantile(vals, 0.975) ?? Number.NaN };
 }
 
 /** Simple OLS on (x, y) pairs; null when x has no variance. */
@@ -640,7 +643,7 @@ export function fitCostModel(tasks: TaskMeasure[], iterations: number, seed: num
   const ciFor = (key: "a" | "b" | "c" | "d" | "f0" | "f1"): Interval | null => {
     const vals = draws.map((d) => d[key]).filter((v) => Number.isFinite(v));
     if (vals.length < 10) return null;
-    return { lo: percentile(vals, 0.025), hi: percentile(vals, 0.975) };
+    return { lo: quantile(vals, 0.025) ?? Number.NaN, hi: quantile(vals, 0.975) ?? Number.NaN };
   };
   const param = (v: number | null | undefined, key: "a" | "b" | "c" | "d" | "f0" | "f1"): ModelParam => ({
     value: typeof v === "number" && Number.isFinite(v) ? v : null,

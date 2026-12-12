@@ -1,0 +1,2192 @@
+{
+  "probe": "codebuddy-phase0-measurement",
+  "generatedAt": "2026-12-10T04:27:50.536Z",
+  "purpose": "Phase 0 measurement for the CodeBuddy MCP-only Quay task-management host (goal AC-954). Written by the probe itself from real spawned-CLI readings in an isolated config/home; nothing here is hand-edited. Absolute paths are the ones of the run that produced this record (a task worktree) and are kept as evidence of THAT run — they are not installation instructions.",
+  "commands": [
+    "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types plugin/scripts/codebuddy-compat-probe.ts --json --assert-measured",
+    "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types plugin/scripts/codebuddy-mcp-path-probe.ts --json --assert-measured --evidence docs/evidence/codebuddy-phase0-measurement.json"
+  ],
+  "environment": {
+    "node": "v24.21.0",
+    "platform": "linux",
+    "arch": "x64",
+    "workspace": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe",
+    "codebuddyBin": "codebuddy"
+  },
+  "codebuddy": {
+    "found": true,
+    "version": "2.190.0",
+    "path": "codebuddy"
+  },
+  "currentUserConfig": {
+    "homeDir": "/home/yale",
+    "configDir": "/home/yale/.codebuddy",
+    "configDirPresent": true,
+    "files": [
+      {
+        "path": "/home/yale/.codebuddy/settings.json",
+        "present": true,
+        "readable": true,
+        "parseError": null,
+        "servers": [],
+        "bytes": 76
+      },
+      {
+        "path": "/home/yale/.codebuddy/.mcp.json",
+        "present": true,
+        "readable": true,
+        "parseError": null,
+        "servers": [
+          "chrome-devtools",
+          "playwright"
+        ],
+        "bytes": 470
+      },
+      {
+        "path": "/home/yale/.codebuddy/.codebuddy.json",
+        "present": false,
+        "readable": false,
+        "parseError": null,
+        "servers": null,
+        "bytes": null
+      },
+      {
+        "path": "/home/yale/.codebuddy.json",
+        "present": false,
+        "readable": false,
+        "parseError": null,
+        "servers": null,
+        "bytes": null
+      }
+    ],
+    "servers": [
+      "chrome-devtools",
+      "playwright"
+    ],
+    "state": "present-configured",
+    "reasons": []
+  },
+  "isolatedScope": {
+    "root": "/tmp/codebuddy-path-xenYFY",
+    "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+    "configDir": "/tmp/codebuddy-path-xenYFY/config",
+    "workspace": "/tmp/codebuddy-path-xenYFY/workspace",
+    "nestedCwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+    "envOverrides": {
+      "HOME": "/tmp/codebuddy-path-xenYFY/home",
+      "CODEBUDDY_CONFIG_DIR": "/tmp/codebuddy-path-xenYFY/config",
+      "CODEBUDDY_BASE_URL": "http://127.0.0.1:1"
+    },
+    "workspaceConfigCopied": true,
+    "workspaceConfigFoundFromNestedCwd": true,
+    "keptAfterRun": false
+  },
+  "quayMcpDeclaration": {
+    "source": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/.quay/config.yml",
+    "provider": "native",
+    "rawMcpEntry": [
+      "node",
+      "./bin/quay-native.ts",
+      "mcp"
+    ],
+    "rawEnv": {
+      "QUAY_NATIVE_TASKS_DIR": "./tasks",
+      "QUAY_NATIVE_ADR_DIR": "./adr"
+    },
+    "providerPath": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native",
+    "argv": [
+      "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+      "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts",
+      "mcp"
+    ],
+    "env": {
+      "QUAY_NATIVE_TASKS_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks",
+      "QUAY_NATIVE_ADR_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr"
+    },
+    "targetExists": true,
+    "coreSemantics": "Core connectResolvedProvider: provider.dir = path.resolve(workspaceRoot, provider.path); argv = mcp_entry as written, launched with cwd = provider.dir; env = provider.env with ./ ../ values resolved from workspaceRoot. A CodeBuddy spawn runs from the SESSION dir, so relative argv entries are absolutized here and `node` becomes the running interpreter.",
+    "reasons": []
+  },
+  "compatibility": {
+    "probe": "codebuddy-compat-probe",
+    "generatedAt": "2026-12-10T04:27:28.414Z",
+    "command": {
+      "node": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+      "script": "plugin/scripts/codebuddy-compat-probe.ts",
+      "args": [
+        "--json",
+        "--assert-measured"
+      ],
+      "line": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types plugin/scripts/codebuddy-compat-probe.ts --json --assert-measured"
+    },
+    "codebuddy": {
+      "found": true,
+      "path": "codebuddy",
+      "version": "2.190.0",
+      "rawVersion": "2.190.0",
+      "versionReadState": "read",
+      "bin": "codebuddy"
+    },
+    "currentUserConfig": {
+      "homeDir": "/home/yale",
+      "configDir": "/home/yale/.codebuddy",
+      "configDirPresent": true,
+      "files": [
+        {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "present": true,
+          "readable": true,
+          "parseError": null,
+          "servers": [],
+          "bytes": 76
+        },
+        {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "present": true,
+          "readable": true,
+          "parseError": null,
+          "servers": [
+            "chrome-devtools",
+            "playwright"
+          ],
+          "bytes": 470
+        },
+        {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "present": false,
+          "readable": false,
+          "parseError": null,
+          "servers": null,
+          "bytes": null
+        },
+        {
+          "path": "/home/yale/.codebuddy.json",
+          "present": false,
+          "readable": false,
+          "parseError": null,
+          "servers": null,
+          "bytes": null
+        }
+      ],
+      "servers": [
+        "chrome-devtools",
+        "playwright"
+      ],
+      "state": "present-configured",
+      "reasons": []
+    },
+    "isolated": {
+      "root": "/tmp/codebuddy-compat-3lWDeH",
+      "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+      "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+      "workspace": "/tmp/codebuddy-compat-3lWDeH/workspace",
+      "nestedCwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+      "envOverrides": {
+        "HOME": "/tmp/codebuddy-compat-3lWDeH/home",
+        "CODEBUDDY_CONFIG_DIR": "/tmp/codebuddy-compat-3lWDeH/config",
+        "CODEBUDDY_BASE_URL": "http://127.0.0.1:1"
+      },
+      "userScopeConfigPath": "/tmp/codebuddy-compat-3lWDeH/config/.mcp.json",
+      "keptAfterRun": false
+    },
+    "checks": {
+      "cli": {
+        "state": "passed",
+        "detail": "installed client answered --version with 2.190.0 (exit 0)",
+        "evidence": {
+          "bin": "codebuddy",
+          "rawVersion": "2.190.0",
+          "exit": 0
+        }
+      },
+      "configScope": {
+        "state": "passed",
+        "detail": "\"mcp add-json -s user\" wrote /tmp/codebuddy-compat-3lWDeH/config/.mcp.json; the config root followed CODEBUDDY_CONFIG_DIR (/tmp/codebuddy-compat-3lWDeH/config) instead of the user's /home/yale/.codebuddy",
+        "evidence": {
+          "exit": 0,
+          "configPath": "/tmp/codebuddy-compat-3lWDeH/config/.mcp.json",
+          "servers": [
+            "phase0-shim"
+          ],
+          "configSha256": "79a762e7d0f093e9087a14d7ce95471f25c39c2fc88604df5ee58e0bf239f6a0",
+          "realConfigDir": "/home/yale/.codebuddy"
+        }
+      },
+      "healthCheck": {
+        "state": "passed",
+        "detail": "the client completed a JSON-RPC handshake (initialize -> notifications/initialized -> tools/list) with the fixture server and reported ✓ Connected",
+        "evidence": {
+          "fixture": true,
+          "nestedCwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+          "listLine": "phase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected",
+          "methods": [
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "initializeParams": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {
+              "name": "phase0-shim",
+              "version": "1.0.0"
+            }
+          },
+          "spawnCwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+          "spawnArgv": [
+            "/tmp/codebuddy-compat-3lWDeH/recording-shim.mjs"
+          ],
+          "fixtureToolCount": 2,
+          "fixtureToolNames": [
+            "probe_tool_alpha",
+            "probe_tool_beta"
+          ],
+          "markerMissing": false
+        }
+      },
+      "userConfigUntouched": {
+        "state": "passed",
+        "detail": "4 real config paths are byte-identical before/after (sha256 + size + mtime), while every CLI spawn ran with HOME=/tmp/codebuddy-compat-3lWDeH/home and CODEBUDDY_CONFIG_DIR=/tmp/codebuddy-compat-3lWDeH/config",
+        "evidence": {
+          "paths": [
+            "/home/yale/.codebuddy/settings.json",
+            "/home/yale/.codebuddy/.mcp.json",
+            "/home/yale/.codebuddy/.codebuddy.json",
+            "/home/yale/.codebuddy.json"
+          ],
+          "before": {
+            "/home/yale/.codebuddy/settings.json": {
+              "path": "/home/yale/.codebuddy/settings.json",
+              "kind": "file",
+              "exists": true,
+              "size": 76,
+              "mtimeMs": 1796870310766,
+              "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+              "entryCount": null,
+              "maxMtimeMs": null,
+              "truncated": false,
+              "error": null
+            },
+            "/home/yale/.codebuddy/.mcp.json": {
+              "path": "/home/yale/.codebuddy/.mcp.json",
+              "kind": "file",
+              "exists": true,
+              "size": 470,
+              "mtimeMs": 1796875144723,
+              "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+              "entryCount": null,
+              "maxMtimeMs": null,
+              "truncated": false,
+              "error": null
+            },
+            "/home/yale/.codebuddy/.codebuddy.json": {
+              "path": "/home/yale/.codebuddy/.codebuddy.json",
+              "kind": null,
+              "exists": false,
+              "size": null,
+              "mtimeMs": null,
+              "sha256": null,
+              "entryCount": null,
+              "maxMtimeMs": null,
+              "truncated": false,
+              "error": null
+            },
+            "/home/yale/.codebuddy.json": {
+              "path": "/home/yale/.codebuddy.json",
+              "kind": null,
+              "exists": false,
+              "size": null,
+              "mtimeMs": null,
+              "sha256": null,
+              "entryCount": null,
+              "maxMtimeMs": null,
+              "truncated": false,
+              "error": null
+            }
+          },
+          "after": {
+            "identical": true
+          },
+          "realHome": "/home/yale"
+        }
+      },
+      "noModelCalls": {
+        "state": "passed",
+        "detail": "12 CLI invocations, 0 model-capable argv, every one redirected (HOME/CODEBUDDY_CONFIG_DIR) and pointed at a discard model endpoint",
+        "evidence": {
+          "argvSample": [
+            "--version",
+            "--version",
+            "mcp add-json -s user phase0-shim {\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-compat-3lWDeH/recording-shim.mjs\"],\"env\":{\"CODEBUDDY_PROBE_MARKER\":\"/tmp/codebuddy-compat-3lWDeH/shim-events.jsonl\",\"CODEBUDDY_PROBE_MODE\":\"ok\"}}",
+            "mcp list",
+            "mcp add phase0-local -- /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/local-shim.mjs",
+            "mcp list",
+            "mcp list",
+            "mcp add-json -s user phase0-nospawn {\"type\":\"stdio\",\"command\":\"/tmp/codebuddy-compat-3lWDeH/no-such-binary\",\"args\":[]}",
+            "mcp add-json -s user phase0-fail-init {\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-compat-3lWDeH/fail-init-shim.mjs\"],\"env\":{\"CODEBUDDY_PROBE_MARKER\":\"/tmp/codebuddy-compat-3lWDeH/fail-init-events.jsonl\",\"CODEBUDDY_PROBE_MODE\":\"fail-init\"}}",
+            "mcp list",
+            "mcp list",
+            "mcp list"
+          ],
+          "before": [
+            "/home/yale/.codebuddy/settings.json",
+            "/home/yale/.codebuddy/.mcp.json",
+            "/home/yale/.codebuddy/.codebuddy.json",
+            "/home/yale/.codebuddy.json"
+          ]
+        }
+      }
+    },
+    "arms": {
+      "missingCli": {
+        "state": "passed",
+        "detail": "a nonexistent client path yields ENOENT, a reading no success path can produce",
+        "failureDetected": true,
+        "diagnosticNamed": true,
+        "evidence": {
+          "bin": "/tmp/codebuddy-compat-3lWDeH/definitely-missing-codebuddy",
+          "error": "ENOENT",
+          "exit": null
+        }
+      },
+      "badConfig": {
+        "state": "passed",
+        "detail": "a corrupted config yields \"No MCP servers configured\" (exit 0) — distinct from the healthy arm, but the corruption itself is NOT named (the CLI silently treats an unreadable config as empty)",
+        "failureDetected": true,
+        "diagnosticNamed": false,
+        "evidence": {
+          "corruptListRaw": "No MCP servers configured. Use `codebuddy mcp add` to add a server.",
+          "corruptExit": 0,
+          "restoredStatus": "connected",
+          "recoveryObserved": true
+        }
+      },
+      "spawnFailure": {
+        "state": "passed",
+        "detail": "a server whose command does not exist is reported ✗ Failed to connect, distinct from the healthy ✓",
+        "failureDetected": true,
+        "diagnosticNamed": false,
+        "evidence": {
+          "addExit": 0,
+          "listLine": "phase0-nospawn: /tmp/codebuddy-compat-3lWDeH/no-such-binary - ✗ Failed to connect"
+        }
+      },
+      "initializeFailure": {
+        "state": "passed",
+        "detail": "a server that refuses initialize is reported ✗ Failed to connect; its own log records it received [initialize]",
+        "failureDetected": true,
+        "diagnosticNamed": false,
+        "evidence": {
+          "addExit": 0,
+          "listLine": "phase0-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/fail-init-shim.mjs - ✗ Failed to connect",
+          "fixtureMethods": [
+            "initialize"
+          ]
+        }
+      }
+    },
+    "configurationScopes": {
+      "user": {
+        "scope": "user",
+        "configPath": "/tmp/codebuddy-compat-3lWDeH/config/.mcp.json",
+        "written": true,
+        "writeMethod": "cli-add-json",
+        "serversInFile": [
+          "phase0-shim"
+        ],
+        "observedStatus": "connected",
+        "visibleFromNested": true,
+        "rawLine": "phase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected",
+        "notes": []
+      },
+      "local": {
+        "scope": "local",
+        "configPath": "/tmp/codebuddy-compat-3lWDeH/config/.codebuddy.json",
+        "written": true,
+        "writeMethod": "cli-add",
+        "serversInFile": [
+          "phase0-local"
+        ],
+        "observedStatus": "connected",
+        "visibleFromNested": false,
+        "rawLine": "phase0-local: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/local-shim.mjs - ✓ Connected",
+        "notes": [
+          "local scope is keyed to the exact project directory (per-project shape in /tmp/codebuddy-compat-3lWDeH/config/.codebuddy.json): listed from the project dir, absent from a nested cwd"
+        ]
+      },
+      "project": {
+        "scope": "project",
+        "configPath": "/tmp/codebuddy-compat-3lWDeH/workspace/.mcp.json",
+        "written": true,
+        "writeMethod": "file",
+        "serversInFile": [
+          "phase0-project"
+        ],
+        "observedStatus": "needs-approval",
+        "visibleFromNested": false,
+        "rawLine": "phase0-project: Needs approval",
+        "notes": [
+          "project scope is listed from the project directory only"
+        ]
+      }
+    },
+    "listRuns": [
+      {
+        "label": "nested-cwd-after-user-scope",
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "exit": 0,
+        "healthChecked": true,
+        "noneConfigured": false,
+        "stdout": "Checking MCP server health...\nphase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected",
+        "stderr": ""
+      },
+      {
+        "label": "project-dir-all-scopes",
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "exit": 0,
+        "healthChecked": true,
+        "noneConfigured": false,
+        "stdout": "Checking MCP server health...\nphase0-local: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/local-shim.mjs - ✓ Connected\nphase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected",
+        "stderr": "phase0-project: Needs approval"
+      },
+      {
+        "label": "nested-cwd-after-local-and-project-scopes",
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "exit": 0,
+        "healthChecked": true,
+        "noneConfigured": false,
+        "stdout": "Checking MCP server health...\nphase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected",
+        "stderr": ""
+      },
+      {
+        "label": "nested-cwd-negative-arms",
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "exit": 0,
+        "healthChecked": true,
+        "noneConfigured": false,
+        "stdout": "Checking MCP server health...\nphase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected\nphase0-nospawn: /tmp/codebuddy-compat-3lWDeH/no-such-binary - ✗ Failed to connect\nphase0-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/fail-init-shim.mjs - ✗ Failed to connect",
+        "stderr": ""
+      },
+      {
+        "label": "nested-cwd-corrupt-config",
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "exit": 0,
+        "healthChecked": false,
+        "noneConfigured": true,
+        "stdout": "No MCP servers configured. Use `codebuddy mcp add` to add a server.",
+        "stderr": ""
+      },
+      {
+        "label": "nested-cwd-restored-config",
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "exit": 0,
+        "healthChecked": true,
+        "noneConfigured": false,
+        "stdout": "Checking MCP server health...\nphase0-shim: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/recording-shim.mjs - ✓ Connected\nphase0-nospawn: /tmp/codebuddy-compat-3lWDeH/no-such-binary - ✗ Failed to connect\nphase0-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-compat-3lWDeH/fail-init-shim.mjs - ✗ Failed to connect",
+        "stderr": ""
+      }
+    ],
+    "isolationProof": {
+      "configPaths": [
+        "/home/yale/.codebuddy/settings.json",
+        "/home/yale/.codebuddy/.mcp.json",
+        "/home/yale/.codebuddy/.codebuddy.json",
+        "/home/yale/.codebuddy.json"
+      ],
+      "before": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "after": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "differences": [],
+      "realHomeDirActivity": {
+        "before": null,
+        "after": null,
+        "note": "recorded, not gated: a concurrent CodeBuddy session may touch runtime state under the real config dir; the GATED claim is the four config files above"
+      }
+    },
+    "modelServiceProof": {
+      "invocationCount": 12,
+      "modelCapableInvocations": 0,
+      "blockedBaseUrl": "http://127.0.0.1:1",
+      "allInvocationsRedirected": true,
+      "rule": "every spawned CLI ran with HOME + CODEBUDDY_CONFIG_DIR redirected to the isolated root and CODEBUDDY_BASE_URL pointed at a discard port; an argv that could start an agent session is counted as modelCapable"
+    },
+    "invocations": [
+      {
+        "seq": 1,
+        "at": "2026-12-10T04:27:28.445Z",
+        "argv": [
+          "--version"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 30,
+        "stdoutBytes": 8,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-10T04:27:28.448Z",
+        "argv": [
+          "--version"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": null,
+        "signal": null,
+        "error": "ENOENT",
+        "durationMs": 2,
+        "stdoutBytes": 0,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-10T04:27:30.687Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "phase0-shim",
+          "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-compat-3lWDeH/recording-shim.mjs\"],\"env\":{\"CODEBUDDY_PROBE_MARKER\":\"/tmp/codebuddy-compat-3lWDeH/shim-events.jsonl\",\"CODEBUDDY_PROBE_MODE\":\"ok\"}}"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2238,
+        "stdoutBytes": 50,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 4,
+        "at": "2026-12-10T04:27:32.888Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2201,
+        "stdoutBytes": 160,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 5,
+        "at": "2026-12-10T04:27:35.100Z",
+        "argv": [
+          "mcp",
+          "add",
+          "phase0-local",
+          "--",
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "/tmp/codebuddy-compat-3lWDeH/local-shim.mjs"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2211,
+        "stdoutBytes": 280,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 6,
+        "at": "2026-12-10T04:27:37.316Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2216,
+        "stdoutBytes": 287,
+        "stderrBytes": 31,
+        "modelCapable": false
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-10T04:27:39.437Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2121,
+        "stdoutBytes": 160,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-10T04:27:41.619Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "phase0-nospawn",
+          "{\"type\":\"stdio\",\"command\":\"/tmp/codebuddy-compat-3lWDeH/no-such-binary\",\"args\":[]}"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2182,
+        "stdoutBytes": 53,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 9,
+        "at": "2026-12-10T04:27:43.842Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "phase0-fail-init",
+          "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-compat-3lWDeH/fail-init-shim.mjs\"],\"env\":{\"CODEBUDDY_PROBE_MARKER\":\"/tmp/codebuddy-compat-3lWDeH/fail-init-events.jsonl\",\"CODEBUDDY_PROBE_MODE\":\"fail-init\"}}"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2223,
+        "stdoutBytes": 55,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 10,
+        "at": "2026-12-10T04:27:46.060Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2218,
+        "stdoutBytes": 387,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 11,
+        "at": "2026-12-10T04:27:48.266Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2205,
+        "stdoutBytes": 68,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 12,
+        "at": "2026-12-10T04:27:50.533Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-compat-3lWDeH/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-compat-3lWDeH/home",
+        "configDir": "/tmp/codebuddy-compat-3lWDeH/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2267,
+        "stdoutBytes": 387,
+        "stderrBytes": 0,
+        "modelCapable": false
+      }
+    ],
+    "observations": [
+      "current user config (present-configured): /home/yale/.codebuddy declares 2 MCP server(s) — chrome-devtools, playwright",
+      "scope readings — user: connected (nested-visible=true) · local: connected (nested-visible=false) · project: needs-approval (nested-visible=false)"
+    ],
+    "verdict": "passed",
+    "notEvaluatedReasons": [],
+    "measured": true
+  },
+  "mcpPath": {
+    "probe": "codebuddy-mcp-path-probe",
+    "generatedAt": "2026-12-10T04:27:10.941Z",
+    "command": {
+      "node": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+      "script": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "args": [
+        "--json",
+        "--assert-measured",
+        "--evidence",
+        "docs/evidence/codebuddy-phase0-measurement.json"
+      ],
+      "line": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types plugin/scripts/codebuddy-mcp-path-probe.ts --json --assert-measured --evidence docs/evidence/codebuddy-phase0-measurement.json"
+    },
+    "codebuddy": {
+      "found": true,
+      "path": "codebuddy",
+      "version": "2.190.0",
+      "bin": "codebuddy"
+    },
+    "workspace": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe",
+    "nestedCwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+    "declaration": {
+      "source": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/.quay/config.yml",
+      "provider": "native",
+      "rawMcpEntry": [
+        "node",
+        "./bin/quay-native.ts",
+        "mcp"
+      ],
+      "rawEnv": {
+        "QUAY_NATIVE_TASKS_DIR": "./tasks",
+        "QUAY_NATIVE_ADR_DIR": "./adr"
+      },
+      "providerPath": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native",
+      "argv": [
+        "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+        "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts",
+        "mcp"
+      ],
+      "env": {
+        "QUAY_NATIVE_TASKS_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks",
+        "QUAY_NATIVE_ADR_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr"
+      },
+      "targetExists": true,
+      "coreSemantics": "Core connectResolvedProvider: provider.dir = path.resolve(workspaceRoot, provider.path); argv = mcp_entry as written, launched with cwd = provider.dir; env = provider.env with ./ ../ values resolved from workspaceRoot. A CodeBuddy spawn runs from the SESSION dir, so relative argv entries are absolutized here and `node` becomes the running interpreter.",
+      "reasons": []
+    },
+    "currentUserConfig": {
+      "homeDir": "/home/yale",
+      "configDir": "/home/yale/.codebuddy",
+      "configDirPresent": true,
+      "files": [
+        {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "present": true,
+          "readable": true,
+          "parseError": null,
+          "servers": [],
+          "bytes": 76
+        },
+        {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "present": true,
+          "readable": true,
+          "parseError": null,
+          "servers": [
+            "chrome-devtools",
+            "playwright"
+          ],
+          "bytes": 470
+        },
+        {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "present": false,
+          "readable": false,
+          "parseError": null,
+          "servers": null,
+          "bytes": null
+        },
+        {
+          "path": "/home/yale/.codebuddy.json",
+          "present": false,
+          "readable": false,
+          "parseError": null,
+          "servers": null,
+          "bytes": null
+        }
+      ],
+      "servers": [
+        "chrome-devtools",
+        "playwright"
+      ],
+      "state": "present-configured",
+      "reasons": []
+    },
+    "isolated": {
+      "root": "/tmp/codebuddy-path-xenYFY",
+      "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+      "configDir": "/tmp/codebuddy-path-xenYFY/config",
+      "workspace": "/tmp/codebuddy-path-xenYFY/workspace",
+      "nestedCwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+      "envOverrides": {
+        "HOME": "/tmp/codebuddy-path-xenYFY/home",
+        "CODEBUDDY_CONFIG_DIR": "/tmp/codebuddy-path-xenYFY/config",
+        "CODEBUDDY_BASE_URL": "http://127.0.0.1:1"
+      },
+      "workspaceConfigCopied": true,
+      "workspaceConfigFoundFromNestedCwd": true,
+      "keptAfterRun": false
+    },
+    "checks": {
+      "declaration": {
+        "state": "passed",
+        "detail": "declaration read from /data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/.quay/config.yml (provider native); argv: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts mcp",
+        "evidence": {
+          "source": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/.quay/config.yml",
+          "provider": "native",
+          "rawMcpEntry": [
+            "node",
+            "./bin/quay-native.ts",
+            "mcp"
+          ],
+          "rawEnv": {
+            "QUAY_NATIVE_TASKS_DIR": "./tasks",
+            "QUAY_NATIVE_ADR_DIR": "./adr"
+          },
+          "providerPath": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native",
+          "argv": [
+            "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+            "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts",
+            "mcp"
+          ],
+          "env": {
+            "QUAY_NATIVE_TASKS_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks",
+            "QUAY_NATIVE_ADR_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr"
+          },
+          "coreSemantics": "Core connectResolvedProvider: provider.dir = path.resolve(workspaceRoot, provider.path); argv = mcp_entry as written, launched with cwd = provider.dir; env = provider.env with ./ ../ values resolved from workspaceRoot. A CodeBuddy spawn runs from the SESSION dir, so relative argv entries are absolutized here and `node` becomes the running interpreter."
+        }
+      },
+      "configScope": {
+        "state": "passed",
+        "detail": "the CLI own writer put \"quay\" into /tmp/codebuddy-path-xenYFY/config/.mcp.json under CODEBUDDY_CONFIG_DIR=/tmp/codebuddy-path-xenYFY/config (not the user's /home/yale/.codebuddy)",
+        "evidence": {
+          "exit": 0,
+          "configPath": "/tmp/codebuddy-path-xenYFY/config/.mcp.json",
+          "servers": [
+            "quay"
+          ],
+          "configSha256": "da5ce5508dc7df1aa0518e524d4dfed872e2d678293a6f10ff0dff7b9056faf4"
+        }
+      },
+      "codebuddyClient": {
+        "state": "passed",
+        "detail": "the CLI own MCP client reported ✓ Connected for the declared Quay server, from a nested temp-workspace cwd",
+        "evidence": {
+          "listLine": "quay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts mcp - ✓ Connected",
+          "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+          "exit": 0
+        }
+      },
+      "spawnCwd": {
+        "state": "passed",
+        "detail": "the server process was spawned with cwd=/tmp/codebuddy-path-xenYFY/workspace/nested/deeper (the nested cwd the CLI was launched from)",
+        "evidence": {
+          "measuredSpawnCwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+          "expectedCwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+          "proxyTarget": {
+            "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+            "args": [
+              "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts",
+              "mcp"
+            ],
+            "env": {
+              "QUAY_NATIVE_TASKS_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks",
+              "QUAY_NATIVE_ADR_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr"
+            }
+          }
+        }
+      },
+      "initialize": {
+        "state": "passed",
+        "detail": "the client completed initialize with the Quay MCP server; the server answered protocolVersion 2025-11-25",
+        "evidence": {
+          "clientRequest": {
+            "seen": true,
+            "method": "initialize",
+            "clientInfo": {
+              "name": "quay-proxied",
+              "version": "1.0.0"
+            },
+            "protocolVersion": "2025-11-25"
+          },
+          "serverResponse": {
+            "seen": true,
+            "ok": true,
+            "protocolVersion": "2025-11-25",
+            "serverInfo": {
+              "name": "quay-native",
+              "version": "0.0.1"
+            },
+            "error": null
+          },
+          "note": "both lines were read out of the transparent proxy log — the request is the CLIENT own, the result is the SERVER own"
+        }
+      },
+      "tools": {
+        "state": "passed",
+        "detail": "the client discovered 15 tool(s), including 6 of the 7 task-management tools checked",
+        "evidence": {
+          "count": 15,
+          "names": [
+            "task_list",
+            "task_get",
+            "task_write",
+            "task_delete",
+            "task_check",
+            "adr_list",
+            "adr_get",
+            "adr_write",
+            "goal_list",
+            "goal_get",
+            "goal_write",
+            "goal_gate",
+            "meta_list",
+            "meta_get",
+            "meta_write"
+          ],
+          "taskManagementToolsPresent": [
+            "task_list",
+            "task_get",
+            "task_write",
+            "task_delete",
+            "task_check",
+            "goal_list"
+          ],
+          "taskManagementToolsMissing": [
+            "gate_run"
+          ],
+          "source": "the client own tools/list response, relayed by the proxy"
+        }
+      },
+      "negativeControls": {
+        "state": "passed",
+        "detail": "both broken controls (initialize refused, tools/list failed) are distinguished by the same judge that passed the healthy target",
+        "evidence": {
+          "failInit": {
+            "listLine": "quay-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✗ Failed to connect",
+            "judgment": {
+              "eventsSeen": 6,
+              "initializeRequest": {
+                "seen": true,
+                "method": "initialize",
+                "clientInfo": {
+                  "name": "quay-fail-init",
+                  "version": "1.0.0"
+                },
+                "protocolVersion": "2025-11-25"
+              },
+              "initializeResponse": {
+                "seen": true,
+                "ok": false,
+                "protocolVersion": null,
+                "serverInfo": null,
+                "error": {
+                  "code": -32000,
+                  "message": "initialize refused by fixture"
+                }
+              },
+              "toolsRequest": {
+                "seen": false
+              },
+              "toolsResponse": {
+                "seen": false,
+                "ok": false,
+                "count": 0,
+                "names": [],
+                "error": null
+              },
+              "proxySpawn": {
+                "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+                "target": {
+                  "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+                  "args": [
+                    "/tmp/codebuddy-path-xenYFY/fail-init-shim.mjs"
+                  ],
+                  "env": {
+                    "CODEBUDDY_PROBE_MODE": "fail-init",
+                    "CODEBUDDY_PROBE_MARKER": "/tmp/codebuddy-path-xenYFY/fail-init-events.jsonl"
+                  }
+                }
+              }
+            }
+          },
+          "toolsError": {
+            "listLine": "quay-tools-error: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected",
+            "cliHealthCheckCoveredToolsStep": false,
+            "judgment": {
+              "eventsSeen": 6,
+              "initializeRequest": {
+                "seen": true,
+                "method": "initialize",
+                "clientInfo": {
+                  "name": "quay-tools-error",
+                  "version": "1.0.0"
+                },
+                "protocolVersion": "2025-11-25"
+              },
+              "initializeResponse": {
+                "seen": true,
+                "ok": true,
+                "protocolVersion": "2025-11-25",
+                "serverInfo": {
+                  "name": "codebuddy-phase0-shim",
+                  "version": "0.0.0"
+                },
+                "error": null
+              },
+              "toolsRequest": {
+                "seen": true
+              },
+              "toolsResponse": {
+                "seen": true,
+                "ok": false,
+                "count": 0,
+                "names": [],
+                "error": {
+                  "code": -32603,
+                  "message": "tools/list refused by fixture"
+                }
+              },
+              "proxySpawn": {
+                "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+                "target": {
+                  "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+                  "args": [
+                    "/tmp/codebuddy-path-xenYFY/tools-error-shim.mjs"
+                  ],
+                  "env": {
+                    "CODEBUDDY_PROBE_MODE": "tools-error",
+                    "CODEBUDDY_PROBE_MARKER": "/tmp/codebuddy-path-xenYFY/tools-error-events.jsonl"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "userConfigUntouched": {
+        "state": "passed",
+        "detail": "4 real config paths are byte-identical before/after (sha256 + size + mtime)",
+        "evidence": {
+          "paths": [
+            "/home/yale/.codebuddy/settings.json",
+            "/home/yale/.codebuddy/.mcp.json",
+            "/home/yale/.codebuddy/.codebuddy.json",
+            "/home/yale/.codebuddy.json"
+          ],
+          "homeDir": "/home/yale"
+        }
+      },
+      "noModelCalls": {
+        "state": "passed",
+        "detail": "8 CLI invocations, 0 model-capable argv, every one redirected and pointed at a discard model endpoint",
+        "evidence": {
+          "argv": [
+            "--version",
+            "mcp add-json -s user quay {\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts\",\"mcp\"],\"env\":{\"QUAY_NATIVE_TASKS_DIR\":\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks\",\"QUAY_NATIVE_ADR_DIR\":\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr\"}}",
+            "mcp list",
+            "mcp add-json -s user quay-proxied {\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-path-xenYFY/mcp-proxy.mjs\"],\"env\":{\"CODEBUDDY_PROXY_LOG\":\"/tmp/codebuddy-path-xenYFY/proxy-quay.jsonl\",\"CODEBUDDY_PROXY_TARGET\":\"{\\\"command\\\":\\\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\\\",\\\"args\\\":[\\\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts\\\",\\\"mcp\\\"],\\\"env\\\":{\\\"QUAY_NATIVE_TASKS_DIR\\\":\\\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks\\\",\\\"QUAY_NATIVE_ADR_DIR\\\":\\\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr\\\"}}\"}}",
+            "mcp list",
+            "mcp add-json -s user quay-fail-init {\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-path-xenYFY/mcp-proxy.mjs\"],\"env\":{\"CODEBUDDY_PROXY_LOG\":\"/tmp/codebuddy-path-xenYFY/proxy-fail-init.jsonl\",\"CODEBUDDY_PROXY_TARGET\":\"{\\\"command\\\":\\\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\\\",\\\"args\\\":[\\\"/tmp/codebuddy-path-xenYFY/fail-init-shim.mjs\\\"],\\\"env\\\":{\\\"CODEBUDDY_PROBE_MODE\\\":\\\"fail-init\\\",\\\"CODEBUDDY_PROBE_MARKER\\\":\\\"/tmp/codebuddy-path-xenYFY/fail-init-events.jsonl\\\"}}\"}}",
+            "mcp add-json -s user quay-tools-error {\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-path-xenYFY/mcp-proxy.mjs\"],\"env\":{\"CODEBUDDY_PROXY_LOG\":\"/tmp/codebuddy-path-xenYFY/proxy-tools-error.jsonl\",\"CODEBUDDY_PROXY_TARGET\":\"{\\\"command\\\":\\\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\\\",\\\"args\\\":[\\\"/tmp/codebuddy-path-xenYFY/tools-error-shim.mjs\\\"],\\\"env\\\":{\\\"CODEBUDDY_PROBE_MODE\\\":\\\"tools-error\\\",\\\"CODEBUDDY_PROBE_MARKER\\\":\\\"/tmp/codebuddy-path-xenYFY/tools-error-events.jsonl\\\"}}\"}}",
+            "mcp list"
+          ]
+        }
+      }
+    },
+    "quayPositiveControl": {
+      "eventsSeen": 6,
+      "initializeRequest": {
+        "seen": true,
+        "method": "initialize",
+        "clientInfo": {
+          "name": "quay-proxied",
+          "version": "1.0.0"
+        },
+        "protocolVersion": "2025-11-25"
+      },
+      "initializeResponse": {
+        "seen": true,
+        "ok": true,
+        "protocolVersion": "2025-11-25",
+        "serverInfo": {
+          "name": "quay-native",
+          "version": "0.0.1"
+        },
+        "error": null
+      },
+      "toolsRequest": {
+        "seen": true
+      },
+      "toolsResponse": {
+        "seen": true,
+        "ok": true,
+        "count": 15,
+        "names": [
+          "task_list",
+          "task_get",
+          "task_write",
+          "task_delete",
+          "task_check",
+          "adr_list",
+          "adr_get",
+          "adr_write",
+          "goal_list",
+          "goal_get",
+          "goal_write",
+          "goal_gate",
+          "meta_list",
+          "meta_get",
+          "meta_write"
+        ],
+        "error": null
+      },
+      "proxySpawn": {
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "target": {
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "args": [
+            "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts",
+            "mcp"
+          ],
+          "env": {
+            "QUAY_NATIVE_TASKS_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks",
+            "QUAY_NATIVE_ADR_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr"
+          }
+        }
+      }
+    },
+    "arms": {
+      "failInit": {
+        "state": "passed",
+        "detail": "a server that refuses initialize is reported failed-to-connect, distinct from the healthy target",
+        "failureDetected": true,
+        "diagnosticNamed": false,
+        "evidence": {
+          "listLine": "quay-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✗ Failed to connect",
+          "judgment": {
+            "eventsSeen": 6,
+            "initializeRequest": {
+              "seen": true,
+              "method": "initialize",
+              "clientInfo": {
+                "name": "quay-fail-init",
+                "version": "1.0.0"
+              },
+              "protocolVersion": "2025-11-25"
+            },
+            "initializeResponse": {
+              "seen": true,
+              "ok": false,
+              "protocolVersion": null,
+              "serverInfo": null,
+              "error": {
+                "code": -32000,
+                "message": "initialize refused by fixture"
+              }
+            },
+            "toolsRequest": {
+              "seen": false
+            },
+            "toolsResponse": {
+              "seen": false,
+              "ok": false,
+              "count": 0,
+              "names": [],
+              "error": null
+            },
+            "proxySpawn": {
+              "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+              "target": {
+                "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+                "args": [
+                  "/tmp/codebuddy-path-xenYFY/fail-init-shim.mjs"
+                ],
+                "env": {
+                  "CODEBUDDY_PROBE_MODE": "fail-init",
+                  "CODEBUDDY_PROBE_MARKER": "/tmp/codebuddy-path-xenYFY/fail-init-events.jsonl"
+                }
+              }
+            }
+          }
+        }
+      },
+      "toolsError": {
+        "state": "passed",
+        "detail": "the proxy judge reads initialize OK and tools/list FAILED for this control, so the probe's tools gate rejects it — while the CLI own health check still printed ✓ Connected (quay-tools-error: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected), which is why the tool COUNT is read from the tools/list response, not from the ✓",
+        "failureDetected": true,
+        "diagnosticNamed": false,
+        "evidence": {
+          "listLine": "quay-tools-error: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected",
+          "cliHealthCheckCoveredToolsStep": false,
+          "judgment": {
+            "eventsSeen": 6,
+            "initializeRequest": {
+              "seen": true,
+              "method": "initialize",
+              "clientInfo": {
+                "name": "quay-tools-error",
+                "version": "1.0.0"
+              },
+              "protocolVersion": "2025-11-25"
+            },
+            "initializeResponse": {
+              "seen": true,
+              "ok": true,
+              "protocolVersion": "2025-11-25",
+              "serverInfo": {
+                "name": "codebuddy-phase0-shim",
+                "version": "0.0.0"
+              },
+              "error": null
+            },
+            "toolsRequest": {
+              "seen": true
+            },
+            "toolsResponse": {
+              "seen": true,
+              "ok": false,
+              "count": 0,
+              "names": [],
+              "error": {
+                "code": -32603,
+                "message": "tools/list refused by fixture"
+              }
+            },
+            "proxySpawn": {
+              "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+              "target": {
+                "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+                "args": [
+                  "/tmp/codebuddy-path-xenYFY/tools-error-shim.mjs"
+                ],
+                "env": {
+                  "CODEBUDDY_PROBE_MODE": "tools-error",
+                  "CODEBUDDY_PROBE_MARKER": "/tmp/codebuddy-path-xenYFY/tools-error-events.jsonl"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "dimensions": {
+      "projectScopeInSession": {
+        "state": "not-evaluated",
+        "reason": "a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`; whether an APPROVED SESSION reads it requires a model round-trip, which Phase 0 does not perform"
+      },
+      "modelRoundTripToolDiscovery": {
+        "state": "not-evaluated",
+        "reason": "the tool count here is the CLI own MCP client recording (`mcp list` health check); tool discovery INSIDE a model session is a different path and was not exercised"
+      }
+    },
+    "listRuns": [
+      {
+        "label": "nested-cwd-direct-quay",
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "exit": 0,
+        "stdout": "Checking MCP server health...\nquay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts mcp - ✓ Connected",
+        "stderr": ""
+      },
+      {
+        "label": "nested-cwd-proxied-quay",
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "exit": 0,
+        "stdout": "Checking MCP server health...\nquay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts mcp - ✓ Connected\nquay-proxied: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected",
+        "stderr": ""
+      },
+      {
+        "label": "nested-cwd-negative-controls",
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "exit": 0,
+        "stdout": "Checking MCP server health...\nquay-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✗ Failed to connect\nquay-tools-error: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected\nquay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts mcp - ✓ Connected\nquay-proxied: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected",
+        "stderr": ""
+      }
+    ],
+    "isolationProof": {
+      "configPaths": [
+        "/home/yale/.codebuddy/settings.json",
+        "/home/yale/.codebuddy/.mcp.json",
+        "/home/yale/.codebuddy/.codebuddy.json",
+        "/home/yale/.codebuddy.json"
+      ],
+      "before": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "after": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "differences": []
+    },
+    "modelServiceProof": {
+      "invocationCount": 8,
+      "modelCapableInvocations": 0,
+      "blockedBaseUrl": "http://127.0.0.1:1",
+      "allInvocationsRedirected": true,
+      "rule": "every spawned CLI ran with HOME + CODEBUDDY_CONFIG_DIR redirected to the isolated root and CODEBUDDY_BASE_URL pointed at a discard port; an argv that could start an agent session is counted as modelCapable"
+    },
+    "invocations": [
+      {
+        "seq": 1,
+        "at": "2026-12-10T04:27:10.970Z",
+        "argv": [
+          "--version"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 27,
+        "stdoutBytes": 8,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-10T04:27:13.201Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "quay",
+          "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts\",\"mcp\"],\"env\":{\"QUAY_NATIVE_TASKS_DIR\":\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks\",\"QUAY_NATIVE_ADR_DIR\":\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr\"}}"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2231,
+        "stdoutBytes": 43,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-10T04:27:15.533Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2332,
+        "stdoutBytes": 216,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 4,
+        "at": "2026-12-10T04:27:17.816Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "quay-proxied",
+          "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-path-xenYFY/mcp-proxy.mjs\"],\"env\":{\"CODEBUDDY_PROXY_LOG\":\"/tmp/codebuddy-path-xenYFY/proxy-quay.jsonl\",\"CODEBUDDY_PROXY_TARGET\":\"{\\\"command\\\":\\\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\\\",\\\"args\\\":[\\\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts\\\",\\\"mcp\\\"],\\\"env\\\":{\\\"QUAY_NATIVE_TASKS_DIR\\\":\\\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks\\\",\\\"QUAY_NATIVE_ADR_DIR\\\":\\\"/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr\\\"}}\"}}"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2282,
+        "stdoutBytes": 51,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 5,
+        "at": "2026-12-10T04:27:20.877Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 3061,
+        "stdoutBytes": 340,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 6,
+        "at": "2026-12-10T04:27:23.358Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "quay-fail-init",
+          "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-path-xenYFY/mcp-proxy.mjs\"],\"env\":{\"CODEBUDDY_PROXY_LOG\":\"/tmp/codebuddy-path-xenYFY/proxy-fail-init.jsonl\",\"CODEBUDDY_PROXY_TARGET\":\"{\\\"command\\\":\\\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\\\",\\\"args\\\":[\\\"/tmp/codebuddy-path-xenYFY/fail-init-shim.mjs\\\"],\\\"env\\\":{\\\"CODEBUDDY_PROBE_MODE\\\":\\\"fail-init\\\",\\\"CODEBUDDY_PROBE_MARKER\\\":\\\"/tmp/codebuddy-path-xenYFY/fail-init-events.jsonl\\\"}}\"}}"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2480,
+        "stdoutBytes": 53,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-10T04:27:25.739Z",
+        "argv": [
+          "mcp",
+          "add-json",
+          "-s",
+          "user",
+          "quay-tools-error",
+          "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/tmp/codebuddy-path-xenYFY/mcp-proxy.mjs\"],\"env\":{\"CODEBUDDY_PROXY_LOG\":\"/tmp/codebuddy-path-xenYFY/proxy-tools-error.jsonl\",\"CODEBUDDY_PROXY_TARGET\":\"{\\\"command\\\":\\\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\\\",\\\"args\\\":[\\\"/tmp/codebuddy-path-xenYFY/tools-error-shim.mjs\\\"],\\\"env\\\":{\\\"CODEBUDDY_PROBE_MODE\\\":\\\"tools-error\\\",\\\"CODEBUDDY_PROBE_MARKER\\\":\\\"/tmp/codebuddy-path-xenYFY/tools-error-events.jsonl\\\"}}\"}}"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2381,
+        "stdoutBytes": 55,
+        "stderrBytes": 0,
+        "modelCapable": false
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-10T04:27:28.410Z",
+        "argv": [
+          "mcp",
+          "list"
+        ],
+        "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+        "homeDir": "/tmp/codebuddy-path-xenYFY/home",
+        "configDir": "/tmp/codebuddy-path-xenYFY/config",
+        "blockedModelBaseUrl": "http://127.0.0.1:1",
+        "exit": 0,
+        "signal": null,
+        "error": null,
+        "durationMs": 2671,
+        "stdoutBytes": 602,
+        "stderrBytes": 0,
+        "modelCapable": false
+      }
+    ],
+    "observations": [
+      "Quay MCP positive control: 15 tool(s) discovered by the client; initialize protocolVersion 2025-11-25; serverInfo {\"name\":\"quay-native\",\"version\":\"0.0.1\"}",
+      "the CLI reported the proxied Quay server as: quay-proxied: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected",
+      "measured: `mcp list` prints ✓ Connected even when tools/list fails — a ✓ is NOT evidence of tool discovery; the count comes from the tools/list response relayed by the proxy",
+      "the spawned server cwd chain carries a `.quay/config.yml` (copied into the temp workspace), so the workspace-config lookup is exercised from a nested cwd"
+    ],
+    "verdict": "passed",
+    "notEvaluatedReasons": [
+      "projectScopeInSession: a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`; whether an APPROVED SESSION reads it requires a model round-trip, which Phase 0 does not perform",
+      "modelRoundTripToolDiscovery: the tool count here is the CLI own MCP client recording (`mcp list` health check); tool discovery INSIDE a model session is a different path and was not exercised"
+    ],
+    "measured": true
+  },
+  "quayPositiveControl": {
+    "eventsSeen": 6,
+    "initializeRequest": {
+      "seen": true,
+      "method": "initialize",
+      "clientInfo": {
+        "name": "quay-proxied",
+        "version": "1.0.0"
+      },
+      "protocolVersion": "2025-11-25"
+    },
+    "initializeResponse": {
+      "seen": true,
+      "ok": true,
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {
+        "name": "quay-native",
+        "version": "0.0.1"
+      },
+      "error": null
+    },
+    "toolsRequest": {
+      "seen": true
+    },
+    "toolsResponse": {
+      "seen": true,
+      "ok": true,
+      "count": 15,
+      "names": [
+        "task_list",
+        "task_get",
+        "task_write",
+        "task_delete",
+        "task_check",
+        "adr_list",
+        "adr_get",
+        "adr_write",
+        "goal_list",
+        "goal_get",
+        "goal_write",
+        "goal_gate",
+        "meta_list",
+        "meta_get",
+        "meta_write"
+      ],
+      "error": null
+    },
+    "proxySpawn": {
+      "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+      "target": {
+        "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+        "args": [
+          "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/packages/quay-native/bin/quay-native.ts",
+          "mcp"
+        ],
+        "env": {
+          "QUAY_NATIVE_TASKS_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/tasks",
+          "QUAY_NATIVE_ADR_DIR": "/data/home/yale/work/quay-worktrees/gap-codebuddy-mcp-phase0-probe/adr"
+        }
+      }
+    }
+  },
+  "negativeControls": {
+    "failInit": {
+      "state": "passed",
+      "detail": "a server that refuses initialize is reported failed-to-connect, distinct from the healthy target",
+      "failureDetected": true,
+      "diagnosticNamed": false,
+      "evidence": {
+        "listLine": "quay-fail-init: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✗ Failed to connect",
+        "judgment": {
+          "eventsSeen": 6,
+          "initializeRequest": {
+            "seen": true,
+            "method": "initialize",
+            "clientInfo": {
+              "name": "quay-fail-init",
+              "version": "1.0.0"
+            },
+            "protocolVersion": "2025-11-25"
+          },
+          "initializeResponse": {
+            "seen": true,
+            "ok": false,
+            "protocolVersion": null,
+            "serverInfo": null,
+            "error": {
+              "code": -32000,
+              "message": "initialize refused by fixture"
+            }
+          },
+          "toolsRequest": {
+            "seen": false
+          },
+          "toolsResponse": {
+            "seen": false,
+            "ok": false,
+            "count": 0,
+            "names": [],
+            "error": null
+          },
+          "proxySpawn": {
+            "cwd": "/tmp/codebuddy-path-xenYFY/workspace",
+            "target": {
+              "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+              "args": [
+                "/tmp/codebuddy-path-xenYFY/fail-init-shim.mjs"
+              ],
+              "env": {
+                "CODEBUDDY_PROBE_MODE": "fail-init",
+                "CODEBUDDY_PROBE_MARKER": "/tmp/codebuddy-path-xenYFY/fail-init-events.jsonl"
+              }
+            }
+          }
+        }
+      }
+    },
+    "toolsError": {
+      "state": "passed",
+      "detail": "the proxy judge reads initialize OK and tools/list FAILED for this control, so the probe's tools gate rejects it — while the CLI own health check still printed ✓ Connected (quay-tools-error: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected), which is why the tool COUNT is read from the tools/list response, not from the ✓",
+      "failureDetected": true,
+      "diagnosticNamed": false,
+      "evidence": {
+        "listLine": "quay-tools-error: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /tmp/codebuddy-path-xenYFY/mcp-proxy.mjs - ✓ Connected",
+        "cliHealthCheckCoveredToolsStep": false,
+        "judgment": {
+          "eventsSeen": 6,
+          "initializeRequest": {
+            "seen": true,
+            "method": "initialize",
+            "clientInfo": {
+              "name": "quay-tools-error",
+              "version": "1.0.0"
+            },
+            "protocolVersion": "2025-11-25"
+          },
+          "initializeResponse": {
+            "seen": true,
+            "ok": true,
+            "protocolVersion": "2025-11-25",
+            "serverInfo": {
+              "name": "codebuddy-phase0-shim",
+              "version": "0.0.0"
+            },
+            "error": null
+          },
+          "toolsRequest": {
+            "seen": true
+          },
+          "toolsResponse": {
+            "seen": true,
+            "ok": false,
+            "count": 0,
+            "names": [],
+            "error": {
+              "code": -32603,
+              "message": "tools/list refused by fixture"
+            }
+          },
+          "proxySpawn": {
+            "cwd": "/tmp/codebuddy-path-xenYFY/workspace/nested/deeper",
+            "target": {
+              "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+              "args": [
+                "/tmp/codebuddy-path-xenYFY/tools-error-shim.mjs"
+              ],
+              "env": {
+                "CODEBUDDY_PROBE_MODE": "tools-error",
+                "CODEBUDDY_PROBE_MARKER": "/tmp/codebuddy-path-xenYFY/tools-error-events.jsonl"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "dimensionsNotAttempted": {
+    "projectScopeInSession": {
+      "state": "not-evaluated",
+      "reason": "a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`; whether an APPROVED SESSION reads it requires a model round-trip, which Phase 0 does not perform"
+    },
+    "modelRoundTripToolDiscovery": {
+      "state": "not-evaluated",
+      "reason": "the tool count here is the CLI own MCP client recording (`mcp list` health check); tool discovery INSIDE a model session is a different path and was not exercised"
+    }
+  },
+  "isolationProof": {
+    "compatibility": {
+      "configPaths": [
+        "/home/yale/.codebuddy/settings.json",
+        "/home/yale/.codebuddy/.mcp.json",
+        "/home/yale/.codebuddy/.codebuddy.json",
+        "/home/yale/.codebuddy.json"
+      ],
+      "before": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "after": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "differences": [],
+      "realHomeDirActivity": {
+        "before": null,
+        "after": null,
+        "note": "recorded, not gated: a concurrent CodeBuddy session may touch runtime state under the real config dir; the GATED claim is the four config files above"
+      }
+    },
+    "mcpPath": {
+      "configPaths": [
+        "/home/yale/.codebuddy/settings.json",
+        "/home/yale/.codebuddy/.mcp.json",
+        "/home/yale/.codebuddy/.codebuddy.json",
+        "/home/yale/.codebuddy.json"
+      ],
+      "before": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "after": {
+        "/home/yale/.codebuddy/settings.json": {
+          "path": "/home/yale/.codebuddy/settings.json",
+          "kind": "file",
+          "exists": true,
+          "size": 76,
+          "mtimeMs": 1796870310766,
+          "sha256": "cba0cc092e5fe87b45f2ccd9092456720c0a8e0dd94681269531389c0bbb396f",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.mcp.json": {
+          "path": "/home/yale/.codebuddy/.mcp.json",
+          "kind": "file",
+          "exists": true,
+          "size": 470,
+          "mtimeMs": 1796875144723,
+          "sha256": "07ba6afff33bee01033f973f3023c384def9cf9f2e75e36a3226334035b45e06",
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        },
+        "/home/yale/.codebuddy.json": {
+          "path": "/home/yale/.codebuddy.json",
+          "kind": null,
+          "exists": false,
+          "size": null,
+          "mtimeMs": null,
+          "sha256": null,
+          "entryCount": null,
+          "maxMtimeMs": null,
+          "truncated": false,
+          "error": null
+        }
+      },
+      "differences": []
+    }
+  },
+  "modelServiceProof": {
+    "compatibility": {
+      "invocationCount": 12,
+      "modelCapableInvocations": 0,
+      "blockedBaseUrl": "http://127.0.0.1:1",
+      "allInvocationsRedirected": true,
+      "rule": "every spawned CLI ran with HOME + CODEBUDDY_CONFIG_DIR redirected to the isolated root and CODEBUDDY_BASE_URL pointed at a discard port; an argv that could start an agent session is counted as modelCapable"
+    },
+    "mcpPath": {
+      "invocationCount": 8,
+      "modelCapableInvocations": 0,
+      "blockedBaseUrl": "http://127.0.0.1:1",
+      "allInvocationsRedirected": true,
+      "rule": "every spawned CLI ran with HOME + CODEBUDDY_CONFIG_DIR redirected to the isolated root and CODEBUDDY_BASE_URL pointed at a discard port; an argv that could start an agent session is counted as modelCapable"
+    }
+  },
+  "verdicts": {
+    "compatibility": "passed",
+    "mcpPath": "passed"
+  },
+  "notEvaluated": [
+    {
+      "dimension": "mcpPath.dimension.projectScopeInSession",
+      "reason": "a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`; whether an APPROVED SESSION reads it requires a model round-trip, which Phase 0 does not perform"
+    },
+    {
+      "dimension": "mcpPath.dimension.modelRoundTripToolDiscovery",
+      "reason": "the tool count here is the CLI own MCP client recording (`mcp list` health check); tool discovery INSIDE a model session is a different path and was not exercised"
+    }
+  ],
+  "assertMeasured": {
+    "ok": true,
+    "reason": "both probes took complete, passing measurements; the not-evaluated list below is the set of dimensions Phase 0 deliberately did not attempt, each with its reason"
+  }
+}

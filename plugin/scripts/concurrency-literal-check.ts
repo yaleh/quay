@@ -72,6 +72,9 @@ import { buildNonCodeMask, isRegexStart } from "./checker-lib.ts";
 // (.quay/routine-findings.jsonl finding `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
 import { helpExit, isDirectEntry, flagValue, resolveRoot } from "./gate-script-base.ts";
 import { scanRoots } from "./fs-walk.ts";
+// declarationBlockLines now lives once in source-text-lib.ts (semantic-dedup-scan
+// `declaration-block-lines-dup`); this file was one of its three carriers.
+import { declarationBlockLines } from "./source-text-lib.ts";
 
 /** Concurrency keywords carried by a value's identifier (P1) or key (P4) — the structural signal
  *  that a numeric literal is a CONCURRENCY value (并发数/槽数/lane 数), as opposed to a timeout,
@@ -277,19 +280,10 @@ export function carriesFallbackMarker(lineTexts: string[]): boolean {
   return lineTexts.some((l) => l.includes(FALLBACK_MARKER));
 }
 
-/** Collect the line texts to search for the marker: the hit line plus the contiguous comment block
- *  above it (skipping blank lines; a CODE line above the block ends the block). */
-export function declarationBlockLines(srcLines: string[], hitLineIdx: number): string[] {
-  const block: string[] = [];
-  block.push(srcLines[hitLineIdx]);
-  for (let i = hitLineIdx - 1; i >= 0; i--) {
-    const t = srcLines[i].trim();
-    if (t === "") continue; // blank — keep looking up (a blank separates block comments)
-    if (/^(\/\/|\*|#)/.test(t)) { block.push(srcLines[i]); continue; }
-    break; // a code line — the attached comment block ended
-  }
-  return block;
-}
+/** The hit line plus its attached declaration comment block. ⛔ The walk lives once in
+ *  source-text-lib.ts (semantic-dedup-scan `declaration-block-lines-dup`: it was byte-identical to
+ *  kernel-sibling-resolution-check.ts's private copy and to an inline copy in
+ *  suite-slot-ssot-check.ts#carriesExceptionMarker) — no local copy here. */
 
 /** A hit is a definition point iff its line or attached block actually READS the QUAY_MAX_* env var
  *  (the `process.env.QUAY_MAX_…` READ expression — a mere name mention in a comment that DECLARES the

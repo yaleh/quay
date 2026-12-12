@@ -17,8 +17,11 @@ import { execFileSync } from 'node:child_process';
 
 import {
   computeDivergences,
+  supersedeRelations,
+  DIVERGENCE_HANDLER_KIND,
   attachDivergenceHandlers,
   handlerStateFor,
+  collectGoalAcTasks,
   computeDivergenceRecurrence,
   extractJudgeRounds,
   readMetaCarrier,
@@ -34,6 +37,13 @@ import {
   buildProbePrompt,
   readingsDigest,
   META_DRIVER_READINGS_REL,
+  META_DRIVER_READINGS_MANIFEST_REL,
+  META_DRIVER_READINGS_PARTS_REL,
+  READ_TOOL_MAX_BYTES,
+  READINGS_PART_BUDGET_BYTES,
+  shardReadings,
+  packReadingsParts,
+  writeReadingsParts,
   collectSyncHealth,
   stripEvidenceTimestamp,
   settleEvidenceWrites,
@@ -74,6 +84,7 @@ import {
   absentStreak,
   deriveGoalCarrierSignals,
   goalRingValue,
+  goalRingRoundAborted,
   readRoundCarrier,
   GOAL_ROUND_CARRIER_REL,
   SPAWN_ZERO_OUTPUT_THRESHOLD,
@@ -83,15 +94,44 @@ import {
   extractActionFailureRecords,
   describeResultShape,
   readingsDigestPartsForActionFailures,
+  collectParkingReadings,
+  readingsDigestPartsForParking,
+  readingsDigestPartsForDraftGoals,
+  selectDraftGoals,
+  deriveDraftGoals,
+  readGoalFirstAddSecs,
+  goalFileMtimeMs,
+  readingsTopLevelKeys,
+  undeclaredReadingsKeys,
+  probeKeyBlock,
+  declarationDensity,
+  META_ROUND_READINGS_INTERFACE,
   parseDurationMs,
   readActionRecordConfig,
   readActionRecordScan,
   collectActionRecordFailures,
+  scanActionRecords,
   locateMetaCcMcp,
   ACTION_RECORD_SCAN_REL,
+  ACTION_RECORD_EXTRACTOR_ID,
   goalStoreArgv,
+  // 产出侧去重（gap-meta-actionrecordfailures-aggregates-embedded-every-round）：轮记录只写摘要投影，
+  // 全量清单由带名字的读取器取回——三者的名字都从被测模块 import，⛔ 不在测试里重拼路径/重写一份。
+  projectActionFailureReading,
+  actionFailureAggregateDigest,
+  readActionFailureAggregates,
+  appendRoundSafe,
+  ROUND_CARRIER_REL,
+  runMetaRound,
 } from '../scripts/meta-driver.ts';
+import { createHash } from 'node:crypto';
+import { computeRoundRecord } from '../scripts/quality-gate-driver.ts';
 import { createMetaStore } from '../../packages/quay/src/meta-store.ts';
+// 停放载体的路径单一真相源（⛔ 测试里不重拼字面量：重拼一份就等于允许生产方换路径而测试仍绿）。
+import { PARKING_READING_REL, readUnparkDeclaration } from '../scripts/needs-human-parking-recheck.ts';
+// 派发池自己的 PARKED 读者（gap-meta-renderhumancallbody）：判「裁定任务会不会进待派池」必须用
+// 那个唯一的排除半边本身，⛔ 不在测试里重写一份正则（重写的判据测的是抄写，不是行为）。
+import { isParked } from '../scripts/ready-pool-check.ts';
 // 全局天花板的单一真相源：载体相对路径（probe-routine.ts）与配置读取面（driver-config.ts）。
 import { ROUTINE_FINDINGS_REL } from '../scripts/probe-routine.ts';
 import { routineGlobalCeiling, routineWindowMs } from '../scripts/driver-config.ts';
@@ -230,6 +270,172 @@ test('computeDivergences: draft 记录一律不算偏离（提案 ≠ 未兑现�
     { id: 'AC-901', title: null, goal: 'GOAL-001', status: 'draft', criterion: '', verdict: 'fail', reason: 'no criterion' },
   ]);
   assert.equal(d.length, 0, 'draft 既不报 pass-but-unflipped 也不报 no-criterion');
+});
+
+// gap-meta-active-but-failing: an ACTIVE AC whose criterion FAILS is an unmet commitment, and it
+// used to fall through EVERY branch — the commitment filter let it in, the `pass` and `achieved`
+// branches each keyed on the other status, and `not-evaluated` did not apply ⇒ silent. Measured
+// 2026-11-08T10:45:02Z: AC-936 (the only unachieved AC of the only active goal) had held `fail`
+// for 290 consecutive `timeSeries` rounds (crossed:true) while `divergences` was `[]`.
+// ⛔ Its OWN kind: the record is consistent here (active + failing is not a lie) and the criterion
+// WAS measured — so neither `achieved-but-failing` nor `not-evaluated` (hard rule 3b).
+test('computeDivergences: active 但 criterion 失败 ⇒ 独立 kind "active-but-failing"（旧实现返回 []）', () => {
+  const d = computeDivergences([
+    { id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+  ]);
+  assert.equal(d.length, 1, 'active + fail ⇒ 必须产生一条偏离（否则「承诺未兑现」在 divergences 里隐形）');
+  assert.equal(d[0].kind, 'active-but-failing');
+  assert.equal(d[0].id, 'AC-T');
+  assert.equal(d[0].status, 'active');
+  assert.equal(d[0].verdict, 'fail');
+  assert.equal(d[0].reason, 'exit 1', 'reason 必须原样带出判据的执行结果');
+  // 负控（防放宽）：
+  // ① achieved + pass 一致 ⇒ 仍零条
+  assert.deepEqual(computeDivergences([
+    { id: 'AC-U', title: null, goal: 'GOAL-T', status: 'achieved', criterion: 'true', verdict: 'pass', reason: 'ok' },
+  ]), []);
+  // ② active + pass 仍是旧的 pass-but-unflipped（⛔ 不得被新分支抢走）
+  assert.equal(computeDivergences([
+    { id: 'AC-V', title: null, goal: 'GOAL-T', status: 'active', criterion: 'true', verdict: 'pass', reason: 'ok' },
+  ])[0]?.kind, 'pass-but-unflipped');
+  // ③ 非承诺态 + fail 仍不报——新 kind 不得成为 draft/retired/superseded 的入口
+  for (const status of ['draft', 'retired', 'superseded']) {
+    assert.deepEqual(computeDivergences([
+      { id: 'AC-W', title: null, goal: 'GOAL-T', status, criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+    ]), [], `${status} + fail 不是「承诺未兑现」`);
+  }
+});
+
+test('DIVERGENCE_HANDLER_KIND: 第六类映射 none（goal 只在 pass 时翻、worker 要已有 task——两者都不成立）', () => {
+  assert.equal(DIVERGENCE_HANDLER_KIND['active-but-failing'], 'none');
+  const routed = attachDivergenceHandlers(computeDivergences([
+    { id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+  ]), [{ kind: 'goal', running: true, carrierRecords: 1, staleSecs: 0, carrierUnreadable: [] }]);
+  // ⛔ 不得因为 goal-driver 在跑就报成 healthy：goal-driver 只在判据 pass 时翻 achieved，
+  //    对一个 fail 的判据它结构上什么也不做；报 healthy 会让 probe 按瞬时窗口压掉这条读数，
+  //    正是那 290 轮沉默的成因。
+  assert.deepEqual(routed[0].handler, { kind: 'none', state: 'absent' });
+});
+
+// ── computeDivergences: 第五类（跨 AC） ──────────────────────────────────────
+// tasks/gap-ac940-exit-condition-contradiction。既有四类逐条只看【单条】AC 的 status×verdict，
+// 结构上表达不了「AC-934 achieved ∧ AC-938（声明取代它）active」这种【跨 AC】矛盾——实测
+// 2026-11-06 判据 exit 1，而 readings.divergences 为空。本类只声明读数（谁声明取代谁、双方此刻
+// 各自状态），是否良性归语义半；确定性逃逸口 = 让替代者达成，或把旧 AC 退役。
+const mkCrit = (id, status, extra = {}) => ({
+  id, title: null, goal: 'GOAL-914', status, criterion: 'true', verdict: 'fail', reason: 'r',
+  supersedes: [], supersededBy: [], ...extra,
+});
+const supersederKind = (ds) => ds.filter((d) => d.kind === 'achieved-but-superseder-unmet');
+
+test('computeDivergences(a): 旧 AC achieved + 替代者 active ⇒ 恰一条新 kind（id=旧 AC，reason 点名替代者与状态）', () => {
+  const d = computeDivergences([
+    mkCrit('AC-934', 'achieved'),
+    mkCrit('AC-938', 'active', { supersedes: ['AC-934'] }),
+    mkCrit('AC-999', 'active'),
+  ]);
+  const got = supersederKind(d);
+  assert.equal(got.length, 1, 'achieved 旧 AC + 未达成的替代者 ⇒ 必须恰一条');
+  assert.equal(got[0].id, 'AC-934', '偏离挂在【被反证的旧 AC】上，不是替代者');
+  assert.equal(got[0].status, 'achieved');
+  assert.match(got[0].reason, /AC-938/, 'reason 必须点名替代者');
+  assert.match(got[0].reason, /status=active/, 'reason 必须给出替代者此刻的状态');
+});
+
+test('computeDivergences(b): 替代者已 achieved ⇒ 零条（矛盾消解，确定性逃逸口之一）', () => {
+  const d = computeDivergences([
+    mkCrit('AC-934', 'achieved'),
+    mkCrit('AC-938', 'achieved', { supersedes: ['AC-934'] }),
+  ]);
+  assert.deepEqual(supersederKind(d), []);
+});
+
+test('computeDivergences(c): 旧 AC 仍是 active ⇒ 零条（未被宣称兑现，就没有被反证的 achieved）', () => {
+  const d = computeDivergences([
+    mkCrit('AC-934', 'active'),
+    mkCrit('AC-938', 'active', { supersedes: ['AC-934'] }),
+  ]);
+  assert.deepEqual(supersederKind(d), []);
+});
+
+test('computeDivergences(d): 无 supersede 关系 ⇒ 零条（关系本身不是矛盾，但没有关系更没有矛盾）', () => {
+  const d = computeDivergences([mkCrit('AC-934', 'achieved'), mkCrit('AC-938', 'active')]);
+  assert.deepEqual(supersederKind(d), []);
+});
+
+test('computeDivergences(e): 单向 / 双向漂移各一例——两向并集都成立，direction 把漂移显式化', () => {
+  // 只写 supersedes 一侧（实测形态：AC-938.supersedes=[AC-934]，AC-934.supersededBy 为空）
+  const oneWay = supersederKind(computeDivergences([
+    mkCrit('AC-934', 'achieved'),
+    mkCrit('AC-938', 'active', { supersedes: ['AC-934'] }),
+  ]));
+  assert.equal(oneWay.length, 1, '单向声明也必须被看见（⛔ 不得静默当成「没有关系」）');
+  assert.match(oneWay[0].reason, /direction:one-way/);
+  // 只写 superseded-by 一侧：反方向的单边同样成立
+  const reverseOnly = supersederKind(computeDivergences([
+    mkCrit('AC-934', 'achieved', { supersededBy: ['AC-938'] }),
+    mkCrit('AC-938', 'active'),
+  ]));
+  assert.equal(reverseOnly.length, 1);
+  assert.match(reverseOnly[0].reason, /direction:one-way/);
+  // 两向都写 ⇒ 同一条关系，但漂移标记为 two-way
+  const twoWay = supersederKind(computeDivergences([
+    mkCrit('AC-934', 'achieved', { supersededBy: ['AC-938'] }),
+    mkCrit('AC-938', 'active', { supersedes: ['AC-934'] }),
+  ]));
+  assert.equal(twoWay.length, 1, '两向声明是【同一条】关系，⛔ 不重复计数');
+  assert.match(twoWay[0].reason, /direction:two-way/);
+});
+
+test('computeDivergences(e2): 关系记录在整批读数里是可见对象（supersedeRelations 可枚举、去重、按 id 稳定排序）', () => {
+  const rels = supersedeRelations([
+    mkCrit('AC-002', 'achieved', { supersededBy: ['AC-003'] }),
+    mkCrit('AC-003', 'active', { supersedes: ['AC-002', 'AC-001'] }),
+    mkCrit('AC-001', 'active'),
+  ]);
+  assert.deepEqual(rels, [
+    { oldId: 'AC-001', newId: 'AC-003', twoWay: false },
+    { oldId: 'AC-002', newId: 'AC-003', twoWay: true },
+  ]);
+});
+
+test('computeDivergences(f): 既有四类行为不变——同输入下只多出新增类，旧条目逐条逐字段相同', () => {
+  const readings = [
+    mkCrit('AC-201', 'active', { criterion: 'true', verdict: 'pass' }),
+    mkCrit('AC-202', 'achieved', { criterion: 'true', verdict: 'fail' }),
+    mkCrit('AC-203', 'active', { criterion: '' }),
+    mkCrit('AC-204', 'achieved', { verdict: 'not-evaluated', cause: 'timeout' }),
+    mkCrit('AC-205', 'active', { supersedes: ['AC-204'] }),
+  ];
+  const d = computeDivergences(readings);
+  const old = d.filter((x) => x.kind !== 'achieved-but-superseder-unmet' && x.kind !== 'active-but-failing');
+  assert.deepEqual(old, [
+    { id: 'AC-201', status: 'active', verdict: 'pass', reason: 'r', kind: 'pass-but-unflipped' },
+    { id: 'AC-202', status: 'achieved', verdict: 'fail', reason: 'r', kind: 'achieved-but-failing' },
+    { id: 'AC-203', status: 'active', verdict: 'fail', reason: 'r', kind: 'no-criterion' },
+    { id: 'AC-204', status: 'achieved', verdict: 'not-evaluated', reason: 'r', kind: 'not-evaluated' },
+  ]);
+  // 新增类只对 AC-204 触发（它 achieved 且被 AC-205 声明取代、AC-205 未达成）⇒ 追加在末尾
+  assert.equal(d.length, 6);
+  assert.equal(d[5].kind, 'achieved-but-superseder-unmet');
+  assert.equal(d[5].id, 'AC-204');
+  // 第六类只对 AC-205 触发（active 且判据 fail——本夹具用的是 mkCrit 的默认 verdict:fail），
+  // 且在第一遍里按输入顺序产出，故排在跨 AC 判定之前。
+  assert.equal(d[4].kind, 'active-but-failing');
+  assert.equal(d[4].id, 'AC-205');
+});
+
+test('DIVERGENCE_HANDLER_KIND: 第五类映射 none（落地替代者/人退役旧 AC 都不是 driver 一轮能做）', () => {
+  assert.equal(DIVERGENCE_HANDLER_KIND['achieved-but-superseder-unmet'], 'none');
+  const routed = attachDivergenceHandlers(
+    supersederKind(computeDivergences([
+      mkCrit('AC-934', 'achieved'),
+      mkCrit('AC-938', 'active', { supersedes: ['AC-934'] }),
+    ])),
+    [{ kind: 'goal', running: true, carrierRecords: 1, staleSecs: 0, carrierUnreadable: [] }],
+  );
+  // ⛔ 不得因为 goal-driver 在跑就把它报成 healthy（那会把这条读数当瞬时窗口压掉）
+  assert.deepEqual(routed[0].handler, { kind: 'none', state: 'absent' });
 });
 
 // ── dedup key 同源性 ─────────────────────────────────────────────────────────
@@ -572,13 +778,17 @@ const MK_AFR_NONE = {
 // （实测踩到：该前提断言当场报错，正是它存在的理由）。
 const mkReadings = (verdict, noise = 'n1') => ({
   goals: [{ id: 'GOAL-001', title: 't', status: 'active' }],
+  // 裁定等待读数（gap-meta-collectreadings）：夹具给「查过、本轮零条 draft」——⛔ 不给缺席，
+  // 缺席在摘要里是独立 token（`draft:not-evaluated`），会让「摘要不随噪声变」这类断言测到别的东西。
+  draftGoals: [],
   criteria: [{ id: 'AC-001', title: null, goal: 'GOAL-001', status: 'active', criterion: 'true', verdict, reason: `ran ${noise}` }],
   divergences: verdict === 'pass' ? [{ id: 'AC-001', kind: 'pass-but-unflipped', status: 'active', verdict, reason: noise }] : [],
   // 生态读数带上每轮都变的量（staleSecs/记录数），用来证明它们【不】进摘要。
   drivers: [{ kind: 'promotion', running: true, supervisorAlive: true, driverAlive: true, carrierRecords: noise.length, carrierLastTs: null, staleSecs: noise.length }],
-  syncHealth: { window: 200, ffSynced: 1, notFf: 2, ffError: 0, semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0, lastEvent: 'doc-develop-sync-not-ff', lastTs: null },
+  syncHealth: { window: 200, ffSynced: 1, notFf: 2, ffError: 0, semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0, lastDocToDevelop: 'ok', lastEvent: 'doc-develop-sync-not-ff', lastTs: null },
   metaRecords: [],
-  inertCheckers: [],
+  // gap-meta-extractnotevaluatedchecker — 三态读数（⛔ 不是 string[]）：这里给「测得、本轮零个」。
+  inertCheckers: { evaluated: true, names: [], cause: null },
   focus: null,
   timeSeries: [],
   actionRecordFailures: MK_AFR_NONE,
@@ -1455,6 +1665,167 @@ test('collectSyncHealth: take-develop-refused 必须单独计数（⛔ 不入桶
   }
 });
 
+// gap-meta-doc-develop-sync-semantic-take-develop-failed：终局解除「拒绝」外还有另一终止态——
+// `git reset --hard develop` 抛错（`…-take-develop-failed`）。写侧早就在落这条事件，但读侧无分支 ⇒
+// 它既不入桶、又会被其后的双向同步汇总事件盖掉 lastEvent ⇒ 与「无冲突、一切正常」同形（硬规则 3b）。
+// 生产实测 35 次 conflict 仅 1 次 resolved，其余结局里这一态此前完全不可见。
+test('collectSyncHealth: take-develop-failed 必须单独计数（⛔ 与「无冲突」同形）', () => {
+  const mk = (name, rows) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `meta-driver-tdf-${name}-`));
+    fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.quay', 'doc-develop-sync.jsonl'),
+      rows.map((x) => JSON.stringify(x)).join('\n') + '\n');
+    return dir;
+  };
+  const dirs = [];
+  try {
+    const dConflictOnly = mk('conflict-only', [
+      { ts: '2026-12-07T03:09:21Z', event: 'doc-develop-sync-semantic-conflict' },
+    ]);
+    const dFailed = mk('failed', [
+      { ts: '2026-12-07T03:09:21Z', event: 'doc-develop-sync-semantic-conflict' },
+      { ts: '2026-12-07T03:09:22Z', event: 'doc-develop-sync-semantic-take-develop-failed', phase: 'reset' },
+      // 汇总事件在其后 ⇒ lastEvent 读不到失败态（正是必须单独计数的原因）。
+      { ts: '2026-12-07T03:09:23Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'false' },
+    ]);
+    dirs.push(dConflictOnly, dFailed);
+    const without = collectSyncHealth(dConflictOnly);
+    const withFailed = collectSyncHealth(dFailed);
+    assert.equal(without.semanticTakeDevelopFailed, 0, '仅冲突、无硬重置失败 ⇒ 0（⛔ 恒 1 的计数器不是测量）');
+    assert.equal(withFailed.semanticTakeDevelopFailed, 1, '硬重置失败必须入桶');
+    assert.equal(withFailed.semanticConflict, 1, '冲突计数不受影响');
+    // 取假的前提：失败态的 lastEvent 会被汇总事件占据 ⇒ 单靠 lastEvent 观测不到它。
+    assert.equal(withFailed.lastEvent, 'doc-develop-sync-bidirectional');
+    // 两个载体在聚合面上必须可区分（失败被看见，而不是折叠成「只有冲突」）。
+    assert.notDeepEqual(withFailed, without, '带失败事件的载体必须与仅冲突的载体可区分');
+  } finally {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// gap-meta-synchealth-doc-to-develop-outcome-invisible — doc→develop 的【结局】必须三态可读：
+// 拒绝态藏在 bidirectional 事件的字段里，而 lastEvent 只取事件名 ⇒ 阻塞与健康同形 ⇒ 摘要不变 ⇒
+// 语义半永不被唤醒（2026-10-31 冻结 30+ 分钟全程静默）。⛔ 不用布尔：布尔的 false 会把
+// 「被拒」与「读不懂」压成同一个值（硬规则 3b/6）。
+test('collectSyncHealth: lastDocToDevelop 三态派生 —— ok / refused / unknown（三条同时断言）', () => {
+  const mk = (name, rows) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `meta-driver-d2d-${name}-`));
+    fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+    if (rows) {
+      fs.writeFileSync(path.join(dir, '.quay', 'doc-develop-sync.jsonl'),
+        rows.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') + '\n');
+    }
+    return dir;
+  };
+  const dirs = [];
+  try {
+    const dOk = mk('ok', [{ ts: '2026-11-06T05:52:20.312Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'true' }]);
+    const dRefused = mk('refused', [{ ts: '2026-10-31T09:41:12.337Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'false' }]);
+    // 第三个目录【有载体但没有该事件】（⛔ 不是「文件不存在」——那会顺带把 unknown 的来源混掉）。
+    const dNone = mk('none', [
+      { ts: '2026-11-06T05:52:20.000Z', event: 'doc-develop-sync-ff-synced' },
+      { ts: '2026-11-06T05:52:21.000Z', event: 'doc-develop-sync-not-ff', benign: true },
+    ]);
+    dirs.push(dOk, dRefused, dNone);
+    const hOk = collectSyncHealth(dOk);
+    const hRefused = collectSyncHealth(dRefused);
+    const hNone = collectSyncHealth(dNone);
+    assert.equal(hOk.lastDocToDevelop, 'ok', 'docToDevelop:"true" ⇒ ok');
+    assert.equal(hRefused.lastDocToDevelop, 'refused', 'docToDevelop:"false" ⇒ refused（阻塞中必须可从读数看出）');
+    assert.equal(hNone.lastDocToDevelop, 'unknown', '窗口内无该事件 ⇒ unknown（⛔ 不得与 ok 同形）');
+    // 前提：拒绝态的 lastEvent 与健康态的事件名同形——正是这个性质让本字段必须存在。
+    assert.equal(hRefused.lastEvent, 'doc-develop-sync-bidirectional');
+    // 原生布尔（旧/手工事件）两种形态都认。
+    const dBool = mk('bool', [{ ts: '2026-11-06T05:52:22.000Z', event: 'doc-develop-sync-bidirectional', docToDevelop: false }]);
+    dirs.push(dBool);
+    assert.equal(collectSyncHealth(dBool).lastDocToDevelop, 'refused', '原生布尔 false ⇒ refused');
+    // 值非布尔 ⇒ unknown（⛔ 不猜：缺键 / 数字 / 别的串都不是「健康」）。
+    for (const v of [undefined, 1, 'yes', null]) {
+      const dir = mk(`bad-${String(v)}`, [{ ts: '2026-11-06T05:52:23.000Z', event: 'doc-develop-sync-bidirectional', docToDevelop: v }]);
+      dirs.push(dir);
+      assert.equal(collectSyncHealth(dir).lastDocToDevelop, 'unknown', `docToDevelop=${JSON.stringify(v)} ⇒ unknown（⛔ 不得当成 ok/refused）`);
+    }
+    // 坏行【在】最后一条 bidirectional 之后 ⇒ unknown（那条坏行可能就是被吞掉的更新事件）。
+    const dBadAfter = mk('bad-after', [
+      { ts: '2026-11-06T05:52:24.000Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'true' },
+      'THIS IS NOT JSON',
+    ]);
+    // 坏行【在】之前 ⇒ 后面的好事件把判定覆盖回来（按位置判定，不按「有没有坏行」判定）。
+    const dBadBefore = mk('bad-before', [
+      'THIS IS NOT JSON',
+      { ts: '2026-11-06T05:52:25.000Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'true' },
+    ]);
+    dirs.push(dBadAfter, dBadBefore);
+    assert.equal(collectSyncHealth(dBadAfter).lastDocToDevelop, 'unknown', '坏行在其后 ⇒ 结局不可知 ⇒ unknown');
+    assert.equal(collectSyncHealth(dBadBefore).lastDocToDevelop, 'ok', '坏行在其前 ⇒ 后一条好事件决定结局');
+    // 载体整个不存在 ⇒ unknown（⛔ 不填 "ok"：缺值 = 未查，不是为假/为真）。
+    const dMissing = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-d2d-missing-'));
+    dirs.push(dMissing);
+    assert.equal(collectSyncHealth(dMissing).lastDocToDevelop, 'unknown', '载体缺失 ⇒ unknown');
+  } finally {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// 正臂：其余读数完全相同、只有 lastDocToDevelop 不同 ⇒ 摘要必须不同（否则阻塞发生/结束不会被判读）。
+test('readingsDigest 正臂: lastDocToDevelop ok vs refused ⇒ 摘要不同（阻塞开始/结束各判读一次）', () => {
+  const withD2D = (v) => {
+    const r = mkReadings('pass', 'same');
+    r.syncHealth = { ...r.syncHealth, lastDocToDevelop: v };
+    return r;
+  };
+  const ok = withD2D('ok');
+  const refused = withD2D('refused');
+  // 前提：除该字段外两轮读数逐字相同（否则「摘要不同」可能来自别的变化，正臂就什么也没证明）。
+  assert.deepEqual({ ...ok.syncHealth, lastDocToDevelop: null }, { ...refused.syncHealth, lastDocToDevelop: null },
+    '前提：只有 lastDocToDevelop 不同');
+  assert.notEqual(readingsDigest(ok), readingsDigest(refused),
+    'doc→develop 从 ok 变 refused（阻塞开始）必须改变摘要 ⇒ 语义半被唤醒');
+  // 反方向同样成立（阻塞结束也要各判读一次）。
+  assert.notEqual(readingsDigest(refused), readingsDigest(ok));
+  // 字段结构性缺失（旧构建/手工读数）⇒ 与 unknown 同 token，⛔ 不与 ok 同形（硬规则 3b）。
+  const missing = mkReadings('pass', 'same');
+  delete missing.syncHealth.lastDocToDevelop;
+  assert.equal(readingsDigest(missing), readingsDigest(withD2D('unknown')), '缺字段 ⇒ 与 unknown 同形，不与 ok 同形');
+  assert.notEqual(readingsDigest(missing), readingsDigest(ok), '缺字段 ⛔ 不得与 ok 同形');
+});
+
+// 负臂（消抖）：阻塞持续期间摘要不得变——否则每轮一条同因拒绝都会把语义半叫醒一次（成本事故）。
+test('readingsDigest 负臂（消抖）: 同一 refused 阻塞再采集一轮（只多一条同值事件）⇒ 摘要相同', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-d2d-digest-'));
+  try {
+    const carrier = path.join(dir, '.quay', 'doc-develop-sync.jsonl');
+    fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+    const refusal = (i) => JSON.stringify({
+      ts: `2026-10-31T09:${String(16 + i).padStart(2, '0')}:36.000Z`,
+      event: 'doc-develop-sync-bidirectional', phase: 'done', developToDoc: 'error', docToDevelop: 'false',
+    });
+    const write = (n) => fs.writeFileSync(carrier, Array.from({ length: n }, (_, i) => refusal(i)).join('\n') + '\n');
+    const readings = () => ({ ...mkReadings('pass', 'same'), syncHealth: collectSyncHealth(dir) });
+
+    write(3);
+    const r1 = readings();
+    write(4); // 下一轮：同因拒绝再落一条（窗口内只多一条同值 bidirectional 事件）
+    const r2 = readings();
+    const lineCount = fs.readFileSync(carrier, 'utf8').trim().split('\n').length;
+    assert.equal(lineCount, 4, '前提：载体确实多了一条记录（⛔ 不是同一份输入读两次）');
+    assert.equal(r1.syncHealth.lastDocToDevelop, 'refused');
+    assert.equal(r2.syncHealth.lastDocToDevelop, 'refused');
+    assert.equal(r1.syncHealth.lastEvent, r2.syncHealth.lastEvent, '前提：两轮 lastEvent 相同');
+    assert.equal(readingsDigest(r1), readingsDigest(r2), '阻塞持续期间摘要必须不变（否则每轮唤醒语义半一次）');
+
+    // 阻塞结束（下一条 bidirectional 的 docToDevelop 变为 true）⇒ 摘要必须变（正方向对照，证明负臂不是恒真）。
+    fs.appendFileSync(carrier, JSON.stringify({
+      ts: '2026-10-31T09:45:00.000Z', event: 'doc-develop-sync-bidirectional', phase: 'done', docToDevelop: 'true',
+    }) + '\n');
+    const r3 = readings();
+    assert.equal(r3.syncHealth.lastDocToDevelop, 'ok');
+    assert.notEqual(readingsDigest(r3), readingsDigest(r2), '阻塞结束 ⇒ 摘要必须变（语义半再判读一次）');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('collectDriverReadings: 覆盖全部注册 kind；读不出时刻 ⇒ staleSecs=null（⛔ 不填 0 冒充刚刚）', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-drv-'));
   try {
@@ -1493,7 +1864,7 @@ test('collectDriverReadings: 载体存在但读不出 ⇒ carrierUnreadable 单�
 
 test('readingsDigest: carrierUnreadable 进摘要（读失败出现/消失都必须改变结论）；null 与 [] 不同形', () => {
   const mkReading = (carrierUnreadable) => ({
-    goals: [], criteria: [], divergences: [], metaRecords: [], inertCheckers: [], focus: null,
+    goals: [], criteria: [], divergences: [], metaRecords: [], inertCheckers: { evaluated: true, names: [], cause: null }, focus: null,
     timeSeries: [],
     actionRecordFailures: MK_AFR_NONE,
     drivers: [{ kind: 'meta', running: true, supervisorAlive: true, driverAlive: true, carrierRecords: 0, carrierLastTs: null, staleSecs: null, carrierUnreadable }],
@@ -1506,14 +1877,23 @@ test('readingsDigest: carrierUnreadable 进摘要（读失败出现/消失都必
     'null（观测没跑成）⛔ 不与 []（全都读完了）同形（硬规则 3b）');
 });
 
-// gap-not-evaluated-checkers-never-persisted — 惰性守卫读数：从 full-suite-state.json 的
-// notEvaluatedCheckers 逐条枚举名字（⛔ 不是计数），读不到 ⇒ 空数组而非 undefined。
-test('collectInertCheckers: 逐条枚举 notEvaluatedCheckers 的名字；字段缺失/非数组 ⇒ 空数组（⛔ 非 undefined）', () => {
+// gap-not-evaluated-checkers-never-persisted + gap-meta-extractnotevaluatedchecker — 惰性守卫读数：
+// 从 full-suite-state.json 的 notEvaluatedCheckers 逐条枚举名字（⛔ 不是计数）。**三态**：载体读不到
+// ⇒ evaluated:false（cause=carrier-absent-or-unreadable）；载体在但**这一维没被记录**
+// ⇒ evaluated:false（cause 分两支，见下）；字段是数组 ⇒ evaluated:true（空数组 = 查过、本轮零个）。
+// ⛔ 「未测量」与「测得零」必须不同形——旧实现两者都返回 []，生产上镜像载体让读数恒为 []。
+//
+// gap-meta-inertcheckersreading — 「这一维没被记录」必须**再分两支**：full-suite-runner 起跑就写
+// `{state:"running"}` 且不带这一维（full-suite-runner.ts:3608），所以「suite 在飞」与「终态载体丢了
+// 这一维（镜像回归）」此前共用一个 `dimension-missing` ⇒ 本轮该维度暗时无法归因到瞬态还是回归。
+test('collectInertCheckers: 三态 {evaluated,names,cause}——未测量 ⛔ 不与「测得零」同形', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-inert-'));
   try {
     fs.mkdirSync(path.join(tmp, '.quay'), { recursive: true });
-    // 读不到 state ⇒ 空数组（⛔ 不是 undefined——「本轮没有未评估项」与「没记录这个维度」可区分）。
-    assert.deepEqual(collectInertCheckers(tmp), [], '无 state 文件 ⇒ 空数组，不是 undefined');
+    // 读不到 state ⇒ 未测量。
+    assert.deepEqual(collectInertCheckers(tmp),
+      { evaluated: false, names: [], cause: 'carrier-absent-or-unreadable' },
+      '无 state 文件 ⇒ evaluated:false（⛔ 不是 []）');
     // 喂一个含 notEvaluatedCheckers 的 state 文件，断言逐条出现。
     fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify({
       state: 'green',
@@ -1522,14 +1902,129 @@ test('collectInertCheckers: 逐条枚举 notEvaluatedCheckers 的名字；字段
         { name: 'threshold-scope-check', line: 'STATIC_CHECK_NOT_EVALUATED: threshold-scope-check' },
       ],
     }), 'utf8');
-    assert.deepEqual(collectInertCheckers(tmp), ['direct-to-develop-bypass-check', 'threshold-scope-check'],
+    assert.deepEqual(collectInertCheckers(tmp),
+      { evaluated: true, names: ['direct-to-develop-bypass-check', 'threshold-scope-check'], cause: null },
       '逐条枚举名字（不是计数），且保序');
-    // 字段存在但为空数组 ⇒ 空数组（「本轮没有未评估项」）。
+    // 字段存在但为空数组 ⇒ **测得零**（这是判定，⛔ 不是未测量）。
     fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify({ state: 'green', notEvaluatedCheckers: [] }), 'utf8');
-    assert.deepEqual(collectInertCheckers(tmp), [], '显式空数组 ⇒ 空数组');
-    // 字段不是数组（state 还在 running / 老字段）⇒ 空数组，⛔ 不抛、不当非空。
-    fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify({ state: 'running' }), 'utf8');
-    assert.deepEqual(collectInertCheckers(tmp), [], 'running state（无该字段）⇒ 空数组');
+    assert.deepEqual(collectInertCheckers(tmp), { evaluated: true, names: [], cause: null },
+      '显式空数组 ⇒ evaluated:true + names:[]（查过、一个都没有）');
+    // AC1 前半：**在飞**的载体（runner 起跑就落 state:running + finishedAt:null，维度尚未写）
+    // ⇒ 独立成因 "suite-in-flight"，⛔ 与回归同形，也 ⛔ 抛错/当成「零个惰性守卫」。
+    fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'),
+      JSON.stringify({ state: 'running', finishedAt: null, durationMs: null }), 'utf8');
+    const inFlight = collectInertCheckers(tmp);
+    assert.deepEqual(inFlight,
+      { evaluated: false, names: [], cause: 'suite-in-flight' },
+      'running state（无该字段）⇒ evaluated:false + cause=suite-in-flight');
+    // AC1 后半：**终态**载体缺这一维（镜像写丢了维度）⇒ 仍是 "dimension-missing"（该追因的那一个）。
+    // 红态也是终态——但只在 `finishedAt` 有值时（gap-meta-collectinertcheckers：红套件在飞的早红写是
+    // `state:"red"` + `finishedAt:null`，见下一个 test，那不是终态）。
+    for (const st of ['green', 'red']) {
+      fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'),
+        JSON.stringify({ state: st, finishedAt: '2026-11-07T00:00:00Z' }), 'utf8');
+      assert.deepEqual(collectInertCheckers(tmp),
+        { evaluated: false, names: [], cause: 'dimension-missing' },
+        `终态 ${st} 缺该维度 ⇒ cause=dimension-missing（⛔ 不是在飞）`);
+    }
+    // 负控制：两个未测量成因 **互不相同**——否则本任务要的归因能力等于没加。
+    const finished = collectInertCheckers(tmp);
+    assert.notEqual(inFlight.cause, finished.cause,
+      'suite-in-flight 与 dimension-missing 必须不同 token（否则瞬态与回归同形）');
+    // 载体没有 state 键（旧载体/手工载体）⇒ ⛔ 不猜成「在飞」：缺维度就读成回归，宁严不宽。
+    fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify({ finishedAt: '2026-11-07T00:00:00Z' }), 'utf8');
+    assert.equal(collectInertCheckers(tmp).cause, 'dimension-missing',
+      '无 state 键 ⇒ ⛔ 不推断为在飞（宁严不宽）');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// gap-meta-collectinertcheckers — 「非终态」的判别量 ⛔ 不能只有 `state`：full-suite-runner 的**早红写**
+// （full-suite-runner.ts:4585，SUITE-RED 要带文件归因）落的是
+// `{state:"red", reason:"failed", finishedAt:null, durationMs:null}`，红套件运行期的**整个窗口** `state`
+// 都不是 "running"（实测那一轮 durationMs=451212ms）⇒ 旧实现把「还没测到」读成「写者丢了这一维」，
+// 每轮抓人报一个不存在的镜像回归。
+// 判别量 = 载体自己的终态写者不变式：在飞写 `finishedAt:null`，终态写 `finishedAt`(epoch 秒)。
+test('collectInertCheckers: finishedAt 是终态判别量——在飞的红快照 ⛔ 不报 dimension-missing', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-inert-red-'));
+  const write = (o) => fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify(o), 'utf8');
+  try {
+    fs.mkdirSync(path.join(tmp, '.quay'), { recursive: true });
+    // ① 在飞的红快照（早红写）⇒ suite-in-flight（本任务要的那一格）。
+    write({ state: 'red', reason: 'failed', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: null, durationMs: null, failures: [] });
+    const earlyRed = collectInertCheckers(tmp);
+    assert.deepEqual(earlyRed, { evaluated: false, names: [], cause: 'suite-in-flight' },
+      '红套件在飞（state:"red" + finishedAt:null）⇒ suite-in-flight（⛔ 不是 dimension-missing）');
+    // ② 负控制：同一 state:"red"、`finishedAt` 有值 ⇒ 终态缺维度，仍必须报 dimension-missing。
+    //    （防止实现把「一切 red」都翻成在飞——那会把真正的镜像回归静音。）
+    write({ state: 'red', reason: 'failed', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: 1794129259, durationMs: 451212, failures: [] });
+    const terminalRed = collectInertCheckers(tmp);
+    assert.deepEqual(terminalRed, { evaluated: false, names: [], cause: 'dimension-missing' },
+      '终态红（finishedAt 有值）缺该维度 ⇒ dimension-missing');
+    assert.notEqual(earlyRed.cause, terminalRed.cause,
+      '同为 state:"red"，在飞与终态必须不同 token（否则本任务只是换了个同形）');
+    // ③ 在飞的红快照与在飞的 running 快照是**同一态**（都「还没跑完」）——⛔ 不新增第四个 token。
+    write({ state: 'running', finishedAt: null, durationMs: null });
+    assert.equal(collectInertCheckers(tmp).cause, earlyRed.cause,
+      'running 在飞与 early-red 在飞共享 suite-in-flight（同一件事：还没终态）');
+    // ④ 只带 `finishedAt:null`（无 state）⇒ 仍是在飞：终态写者不变式本身即充分信号。
+    write({ finishedAt: null });
+    assert.equal(collectInertCheckers(tmp).cause, 'suite-in-flight',
+      'finishedAt 显式 null ⇒ 在飞（不依赖 state）');
+    // ⑤ 旧载体只带 `state:"running"`（无 finishedAt 键）⇒ 保留在飞（gap-meta-inertcheckersreading 的判据）。
+    write({ state: 'running' });
+    assert.equal(collectInertCheckers(tmp).cause, 'suite-in-flight',
+      '只有 state:"running" 的旧载体 ⇒ 仍判在飞（两条信号取并集）');
+    // ⑥ 两个信号都没有（`{}` / 只有终态 state 但无 finishedAt 键）⇒ ⛔ 不猜成在飞，按终态缺维度（宁严不宽）。
+    write({});
+    assert.equal(collectInertCheckers(tmp).cause, 'dimension-missing',
+      '空载体 ⇒ 不推断为在飞（宁严不宽）');
+    write({ state: 'green' });
+    assert.equal(collectInertCheckers(tmp).cause, 'dimension-missing',
+      '无 finishedAt 键 ⇒ 不推断为在飞（宁严不宽）');
+    // ⑦ 维度在场时状态照常被读（字段优先于 state：数组分支在判别之前）。
+    write({ state: 'red', finishedAt: null, notEvaluatedCheckers: [{ name: 'x' }] });
+    assert.deepEqual(collectInertCheckers(tmp), { evaluated: true, names: ['x'], cause: null },
+      '字段在场 ⇒ evaluated:true（与在飞/终态无关）');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// gap-meta-abortdetected — an ABORTED terminal round is not a writer regression. full-suite-runner's
+// abort-class terminal writes (one-shot provisioning failure, signal kill) and its crashed-runner write
+// land `reason` + `finishedAt` but NO `notEvaluatedCheckers` — the suite never reached the static-check
+// phase, so the inert-guard dimension could not have been measured. Attributing that to
+// `dimension-missing` ("a writer dropped the dimension — mirror regression") sends every reader hunting
+// a writer that never dropped anything, and leaves the round's dark axis unattributed.
+test('collectInertCheckers: 中止/崩溃终态 ⇒ 独立成因 suite-aborted（⛔ 不是 dimension-missing）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-inert-abort-'));
+  const write = (o) => fs.writeFileSync(path.join(tmp, '.quay', 'full-suite-state.json'), JSON.stringify(o), 'utf8');
+  try {
+    fs.mkdirSync(path.join(tmp, '.quay'), { recursive: true });
+    // AC 原样：aborted 终态（finishedAt = epoch 秒 ⇒ 终态）且维度缺席。
+    write({ state: 'red', reason: 'aborted', finishedAt: 1796410855, durationMs: 1 });
+    assert.deepEqual(collectInertCheckers(tmp),
+      { evaluated: false, names: [], cause: 'suite-aborted' },
+      'aborted 终态缺该维度 ⇒ cause=suite-aborted（⛔ 不是 dimension-missing 的写者回归）');
+    // 兄弟实例（硬规则 5b）：runner 崩溃写同属「no correctness conclusion」（full-suite-runner-types.ts）。
+    write({ state: 'red', reason: 'crashed', finishedAt: 1796410855, durationMs: 1 });
+    assert.equal(collectInertCheckers(tmp).cause, 'suite-aborted',
+      'crashed 终态 ⇒ 同一成因（同属无正确性结论族）');
+    // 负控制 ①：**在飞**的 aborted 早红写（finishedAt:null）仍是在飞——它是暂态，runner 随后会写终态。
+    write({ state: 'red', reason: 'aborted', finishedAt: null, durationMs: null });
+    assert.equal(collectInertCheckers(tmp).cause, 'suite-in-flight',
+      '在飞 aborted 早红写 ⇒ suite-in-flight（⛔ 不是 suite-aborted）');
+    // 负控制 ②：真正的写者回归——终态 red 但 reason 不是无结论族（failed）⇒ 仍必须报 dimension-missing，
+    // 否则这一格被静音，真实的镜像回归再也追不到。
+    write({ state: 'red', reason: 'failed', finishedAt: 1796410855, durationMs: 1 });
+    assert.equal(collectInertCheckers(tmp).cause, 'dimension-missing',
+      'failed 终态缺该维度 ⇒ 仍是 dimension-missing（真回归 ⛔ 被 suite-aborted 吞掉）');
+    // 负控制 ③：维度在场时仍是 measured（数组分支优先于 reason）。
+    write({ state: 'red', reason: 'aborted', finishedAt: 1796410855, durationMs: 1, notEvaluatedCheckers: [] });
+    assert.deepEqual(collectInertCheckers(tmp), { evaluated: true, names: [], cause: null },
+      'aborted 终态若带这一维 ⇒ evaluated:true（测得零）');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1544,17 +2039,29 @@ test('readingsDigest: inertCheckers 名字进摘要——某个 guard 从在→�
     drivers: [],
     syncHealth: { window: 200, ffSynced: 0, notFf: 0, ffError: 0, semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0, lastEvent: null, lastTs: null },
   });
-  assert.equal(readingsDigest(mk([])), readingsDigest(mk([])), '空 = 空');
-  assert.notEqual(readingsDigest(mk([])), readingsDigest(mk(['direct-to-develop-bypass-check'])),
+  const measured = (names) => ({ evaluated: true, names, cause: null });
+  const unmeasured = { evaluated: false, names: [], cause: 'dimension-missing' };
+  assert.equal(readingsDigest(mk(measured([]))), readingsDigest(mk(measured([]))), '空 = 空');
+  assert.notEqual(readingsDigest(mk(measured([]))), readingsDigest(mk(measured(['direct-to-develop-bypass-check']))),
     '惰性守卫从无到有必须改变摘要');
-  assert.notEqual(readingsDigest(mk(['direct-to-develop-bypass-check'])), readingsDigest(mk(['threshold-scope-check'])),
+  assert.notEqual(readingsDigest(mk(measured(['direct-to-develop-bypass-check']))), readingsDigest(mk(measured(['threshold-scope-check']))),
     '不同的惰性守卫必须改变摘要（逐名进，⛔ 只进计数会让换 guard 不改变摘要）');
+  // gap-meta-extractnotevaluatedchecker — 「未测量」与「测得零」必须改变摘要：否则从「这一维没测到」
+  // 变成「查过、一个都没有」这种结论变更在摘要里不可见 ⇒ 语义半不会被唤醒去读它。
+  assert.notEqual(readingsDigest(mk(measured([]))), readingsDigest(mk(unmeasured)),
+    '未测量（evaluated:false）⛔ 不与「查过、零个」同形');
+  // gap-meta-inertcheckersreading — **两个未测量成因也必须改变摘要**：否则「suite 在飞」→「终态缺维度
+  // （镜像回归）」这次归因变更在摘要里不可见 ⇒ 语义半不被唤醒 ⇒ 本任务加的那一支等于到不了消费者。
+  const inFlight = { evaluated: false, names: [], cause: 'suite-in-flight' };
+  assert.notEqual(readingsDigest(mk(inFlight)), readingsDigest(mk(unmeasured)),
+    '「在飞」与「维度缺失（回归）」必须改变摘要');
+  assert.equal(readingsDigest(mk(inFlight)), readingsDigest(mk(inFlight)), '同一成因 = 同一摘要（⛔ 恒变）');
 });
 
 // 负控制：摘要必须对【每轮都变的量】免疫——staleSecs/记录数每轮都不同，若进摘要则闸失效。
 test('readingsDigest: 不随 staleSecs/carrierRecords 变（否则变化检测恒为真）', () => {
   const mk = (stale, records) => ({
-    goals: [], criteria: [], divergences: [], metaRecords: [], inertCheckers: [], focus: null,
+    goals: [], criteria: [], divergences: [], metaRecords: [], inertCheckers: { evaluated: true, names: [], cause: null }, focus: null,
     timeSeries: [],
     actionRecordFailures: MK_AFR_NONE,
     drivers: [{ kind: 'promotion', running: true, supervisorAlive: true, driverAlive: true, carrierRecords: records, carrierLastTs: null, staleSecs: stale }],
@@ -1629,7 +2136,7 @@ function largeReadings(n = 1500) {
       semanticFfFailed: 0, semanticTakeDevelopRefused: 0, lastEvent: null, lastTs: null,
     },
     metaRecords: [],
-    inertCheckers: [],
+    inertCheckers: { evaluated: true, names: [], cause: null },
     focus: null,
     timeSeries: [],
     actionRecordFailures: {
@@ -1637,6 +2144,44 @@ function largeReadings(n = 1500) {
       recordsScanned: null, thresholdSessions: null,
     },
   };
+}
+
+/** prompt 里被点名、且**真实存在**的读数文件——与 gap-meta-buildprobeprompt 的 AC 同一条提取谓词：
+ *  按空白切词、去掉行尾逗号/分号、只保留以 `/` 开头的真实文件（硬规则 2：复用一个谓词，不各写一份）。 */
+function namedReadingsFiles(prompt) {
+  return [...new Set(prompt.split(/\s+/).map((t) => t.replace(/[,;]+$/, '')).filter((t) => t.startsWith('/')))]
+    .filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+}
+
+/** 按 part 文件自带的 `note` 语义重建 readings：数组切片按 `range[0]` 落位（连续区间即拼接）、
+ *  字符串切片按 `range` 升序拼接、`range: null` 即完整值。用例用它证明「切片合起来仍是完整读数」。 */
+function rebuildFromParts(partFiles) {
+  const shards = partFiles.flatMap((f) => JSON.parse(fs.readFileSync(f, 'utf8')).shards);
+  const byPath = new Map();
+  for (const s of shards) {
+    if (s.range === null) { byPath.set(s.path, s.value); continue; }
+    const prev = byPath.get(s.path);
+    if (s.kind === 'array') {
+      const arr = prev ?? new Array(s.total).fill(undefined);
+      s.value.forEach((v, i) => { arr[s.range[0] + i] = v; });
+      byPath.set(s.path, arr);
+    } else {
+      byPath.set(s.path, (prev ?? '') + s.value);
+    }
+  }
+  const out = {};
+  const depth = (p) => p.split(/[.[]/).filter(Boolean).length;
+  // 由浅到深落位：数组切片先建容器，再填 `path[i].field` 这类个体切片。
+  for (const [p, value] of [...byPath.entries()].sort((a, b) => depth(a[0]) - depth(b[0]))) {
+    const segs = p.replace(/\[(\d+)\]/g, '.$1').split('.');
+    let cur = out;
+    for (let i = 0; i < segs.length - 1; i += 1) {
+      if (cur[segs[i]] === undefined) cur[segs[i]] = /^\d+$/.test(segs[i + 1]) ? [] : {};
+      cur = cur[segs[i]];
+    }
+    cur[segs[segs.length - 1]] = value;
+  }
+  return out;
 }
 
 test('buildProbePrompt: 大 readings 只落盘路径+摘要，prompt 不再内联全量 JSON（AC1/AC3/DoD）', () => {
@@ -1650,7 +2195,7 @@ test('buildProbePrompt: 大 readings 只落盘路径+摘要，prompt 不再内�
   assert.ok(!p.includes(readings.criteria[0].reason.slice(0, 40)), 'prompt 不得再内联长 reason 文本');
   assert.ok(!p.includes('"verdict"'), 'prompt 不得再内联 readings 的 JSON 结构');
   // AC3：prompt 只有路径 + 摘要。
-  assert.ok(p.includes('readings file:'), 'prompt 必须给出落盘路径');
+  assert.ok(p.includes('readings manifest:'), 'prompt 必须给出切片清单路径');
   assert.ok(p.includes('readings digest:'), 'prompt 必须给出机械摘要');
   // AC1：较基线（= 旧 prompt 的 readings JSON 部分）下降 ≥80%，且 <50KB（取更严者）。
   const reduction = 1 - p.length / fullJson.length;
@@ -1663,12 +2208,103 @@ test('buildProbePrompt: 大 readings 只落盘路径+摘要，prompt 不再内�
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+// gap-meta-buildprobeprompt —— 缺陷本体：单文件实测 753,799 B > Read 工具的 262,144 B 上限，
+// 于是 prompt 里那句「Read that file」在**需要数字的那一轮**机械不可读。修法不是内联、也不是少给
+// 读数，而是把它切成一组每片都读得到的文件，合起来仍是同一份 readings。
+test('gap-meta-buildprobeprompt AC: prompt 点名的读数文件都存在/都 < 256KB/合起来带全量读数', () => {
+  const criteria = Array.from({ length: 1200 }, (_, i) => ({
+    id: `AC-${i}`, title: 'SENTINEL-READINGS-MARKER', goal: 'GOAL-000', status: 'achieved',
+    criterion: 'true', verdict: 'pass', reason: 'x'.repeat(600), cause: null, supersedes: [], supersededBy: [],
+  }));
+  const readings = {
+    goals: [{ id: 'GOAL-000', title: 't', status: 'active' }], criteria, divergences: [], drivers: [],
+    syncHealth: { lastEvent: 'none', lastDocToDevelop: 'ok' }, metaRecords: [], inertCheckers: { evaluated: true, names: [], cause: null },
+    timeSeries: [], actionRecordFailures: { state: 'none', aggregates: [] }, parking: {}, focus: null,
+  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-'));
+  const prompt = buildProbePrompt('objective', readings, { root });
+  const named = namedReadingsFiles(prompt);
+  assert.ok(named.length >= 1, 'prompt 必须点名至少一个真实存在的读数文件');
+  assert.ok(named.map((f) => fs.readFileSync(f, 'utf8')).join('\n').includes('SENTINEL-READINGS-MARKER'),
+    '被点名的文件必须真的带读数内容（⛔ 不是点了个空壳）');
+  const over = named.filter((f) => fs.statSync(f).size >= 262144);
+  assert.deepEqual(over.map((f) => `${f} ${fs.statSync(f).size}`), [],
+    'prompt ⛔ 不得点名超过 Read 工具 256KB 上限的文件');
+  // 点名的文件**合起来仍是完整 readings**（⛔ 不是靠丢字段把文件变小）。
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, META_DRIVER_READINGS_MANIFEST_REL), 'utf8'));
+  assert.deepEqual(rebuildFromParts(manifest.parts.map((x) => x.file)), readings, '切片必须能重建完整读数');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+// 负控制（DoD「判据本身能取假」）：这个夹具下**单文件本身就超上限** ⇒ 若实现退回「点名单文件」，
+// 上面那条 AC 必须红。这里把该臂单独钉住，避免它变成一条永远为真的装饰。
+test('gap-meta-buildprobeprompt 负控制: 同一夹具的单文件超上限 ⇒ 退回点名单文件必被判红', () => {
+  const readings = largeReadings();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-neg-'));
+  try {
+    buildProbePrompt('objective', readings, { root });
+    const single = path.join(root, META_DRIVER_READINGS_REL);
+    assert.ok(fs.statSync(single).size >= READ_TOOL_MAX_BYTES,
+      `夹具必须真复现缺陷：单文件 ${fs.statSync(single).size} B 应 ≥ ${READ_TOOL_MAX_BYTES} B`);
+    // 把 prompt 指回单文件 ⇒ 同一条谓词的「超限」臂命中（这就是修复前每轮的形状）。
+    const regressed = namedReadingsFiles(`readings file: ${single}`);
+    assert.equal(regressed.filter((f) => fs.statSync(f).size >= READ_TOOL_MAX_BYTES).length, 1,
+      '谓词必须能把「点名超限文件」判红，否则 AC 只是装饰');
+    // 而真实 prompt 里那个路径**不得**出现（修复后的形状）。
+    const real = buildProbePrompt('objective', readings, { root });
+    assert.ok(!namedReadingsFiles(real).includes(single), '修复后 prompt ⛔ 不得再点名单文件');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('buildProbePrompt: 无 root 时不落盘、prompt 明示未持久化（⛔ 不内联兜底）', () => {
   const readings = largeReadings(3);
   const p = buildProbePrompt('OBJECTIVE TEXT', readings);
   assert.ok(p.startsWith('OBJECTIVE TEXT'));
   assert.ok(!p.includes('"AC-0000"'), '无 root 时也不得内联 readings JSON');
   assert.ok(p.includes('(not persisted this round)'), '未落盘必须明示，而不是伪装成落盘了');
+});
+
+// 切片本身的两条性质：①小读数不被无谓地切碎（这条让「切了」与「没必要切」可区分，硬规则 3b）；
+// ②单个超长字符串字段按字符切——否则一个 >预算 的字符串会让整个 part 超 Read 上限。
+test('shardReadings: 小读数 = 单条完整值切片（⛔ 不无谓切碎）；超长字符串按字符切片且逐字可还原', () => {
+  const small = shardReadings({ goals: [{ id: 'GOAL-1' }], focus: null });
+  assert.equal(small.length, 1);
+  assert.deepEqual(small[0], { path: '', kind: 'value', range: null, total: null, value: { goals: [{ id: 'GOAL-1' }], focus: null } });
+
+  const text = 'z'.repeat(300_000);
+  const shards = shardReadings({ focus: text });
+  const stringShards = shards.filter((s) => s.kind === 'string');
+  assert.ok(stringShards.length >= 2, '超长字符串必须被切成多片');
+  assert.equal(stringShards.map((s) => s.value).join(''), text, '按 range 升序拼接必须逐字还原');
+  for (const s of stringShards) {
+    assert.ok(Buffer.byteLength(JSON.stringify(s), 'utf8') < READINGS_PART_BUDGET_BYTES,
+      '单片（含 envelope）必须 < part 预算');
+  }
+  for (const group of packReadingsParts(shards)) {
+    assert.ok(Buffer.byteLength(JSON.stringify({ part: 999, of: 999, note: '', shards: group }, null, 2), 'utf8') < READINGS_PART_BUDGET_BYTES,
+      '打包后的每个 part 必须 < 预算（那是 Read 上限的一半）');
+  }
+});
+
+// 上一轮切出的 part 文件数与本轮不同 ⇒ 必须整目录重建：残留的 part-NNN 会让按 manifest 读的 probe
+// 读到过期切片（硬规则 3b：读到的必须是本轮读数，⛔ 不是上一轮的）。
+test('writeReadingsParts: 整目录重建，上一轮多出来的 part 不残留', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-parts-'));
+  try {
+    const big = writeReadingsParts(root, largeReadings());
+    assert.ok(big.partCount > 1, '大读数必须切出多片');
+    const dir = path.join(root, META_DRIVER_READINGS_PARTS_REL);
+    assert.ok(fs.readdirSync(dir).length > 2);
+    const small = writeReadingsParts(root, largeReadings(2));
+    const files = fs.readdirSync(dir).sort();
+    assert.deepEqual(files, [...small.parts.map((p) => path.basename(p.file)), 'manifest.json'].sort(),
+      '目录里只允许存在本轮 manifest 与它点名的 part');
+    for (const p of small.parts) assert.ok(p.bytes <= READINGS_PART_BUDGET_BYTES);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // AC2：parseProbeOutput 输出形状与改动前同构（parity 测试——probe 瘦身后解析面不受影响）。
@@ -1925,6 +2561,59 @@ test('renderHumanCallBody: 逐字冲突引用与不可逆性都进任务体（�
   assert.ok(body.includes('落败的一方已被就地更正或标注'), 'DoD 必须要求消解冲突源，⛔ 不留着再触发同一次');
 });
 
+// ── 裁定任务的机械停放（gap-meta-renderhumancallbody）──────────────────────────────────────────
+// 缺陷：renderHumanCallBody 产出的任务不带线首 PARKED 标记，而 isParked 是派发池**唯一**的排除
+// 半边 ⇒ 只能由人勾 AC 的裁定任务被推成 ready、派给 worker，每轮空烧一个会话（victim:
+// gap-meta-call-ac-936-goal-914-103，2026-11-07）。判据喂**真函数**、用派发池**自己的读者**
+// （isParked）判行为，⛔ 不判源码布局；并带取假臂（去掉标记 ⇒ 必须放行），否则它只是恒真装饰。
+const humanCallItem = () => ({
+  ...goodDecision, carrier: 'needs-human-task',
+  irreversible: '改写后另一条路径的历史依据被抹掉',
+  touches: 'plugin/scripts/meta-driver.ts',
+  conflict: [{ source: 'spec.md', quote: '语义判据允许留空' }, { source: 'ac.md', quote: '不存在无判据的活跃验收' }],
+});
+
+test('renderHumanCallBody: 产出的任务体被派发池自己的读者 isParked 判为已停放', () => {
+  const body = renderHumanCallBody(humanCallItem(), 41, '2026-09-06T00:00:00Z', 'gap-meta-call-probe');
+  assert.equal(isParked({ body }), true, '裁定任务必须被 isParked 挡出派发池（它只能由人勾 AC）');
+
+  // 取假臂：同一条判据换个输入必须换值。删掉线首标记行 ⇒ 读者放行 ⇒ 上面那条真的在测标记本身。
+  const withoutMarker = body.split('\n').filter((l) => !/^\*\*PARKED\b/.test(l)).join('\n');
+  assert.notEqual(withoutMarker, body, '前提：任务体里确实有一行线首 PARKED 标记');
+  assert.equal(isParked({ body: withoutMarker }), false, '没有标记时必须回到 false');
+});
+
+test('renderHumanCallBody: unpark 检查能被 ARM 2 的读取器读出、能跑、且两个方向都取值', (t) => {
+  const body = renderHumanCallBody(humanCallItem(), 41, '2026-09-06T00:00:00Z', 'gap-meta-call-probe');
+  const decl = readUnparkDeclaration(body);
+  assert.equal(decl.found, true, '停放必须带 unpark 声明（否则 ARM 2 只会报 no-unpark-check）');
+  assert.equal(decl.problem, null, `声明必须是可读的：${decl.problem}`);
+  assert.match(String(decl.command), /^[\w./~$-]/, '命令必须 command-shaped');
+  assert.ok(String(decl.command).includes('tasks/gap-meta-call-probe.md'), '检查必须指向本任务自己的文件');
+  assert.equal(decl.expectedOutput, 'ruled');
+
+  // 真跑：在临时根里按「人还没裁定 / 人已裁定」两态各跑一次 —— 一条恒红的检查不是读数。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-human-call-unpark-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'tasks'), { recursive: true });
+  const file = path.join(root, 'tasks', 'gap-meta-call-probe.md');
+  const run = () => {
+    try {
+      return { code: 0, out: String(execFileSync('bash', ['-c', decl.command], { cwd: root, encoding: 'utf8' })) };
+    } catch (e) {
+      return { code: e.status, out: String(e.stdout ?? '') };
+    }
+  };
+  fs.writeFileSync(file, '## Finding\n\nno ruling recorded\n', 'utf8');
+  const before = run();
+  assert.notEqual(before.code, 0, '人还没裁定 ⇒ 检查必须失败（否则它恒绿，等于没测）');
+
+  fs.writeFileSync(file, '## 人的裁定\n\n选定 (a)。\n', 'utf8');
+  const after = run();
+  assert.equal(after.code, 0, '裁定写入后检查必须通过');
+  assert.ok(after.out.includes('ruled'), `输出必须带声明里的 token：${after.out}`);
+});
+
 // ── 重复计数（divergences 是四条输出通道里唯一没有执行器的一条）────────────────────────
 // gap-meta-divergence-recommendation-recurrence-invisible：meta-driver 每轮全新上下文 ⇒ 结构上
 // 无法发现自己已把同一建议重复 N 轮。修法不是塞历史进 prompt（破坏 profiles.yml:77 的
@@ -1946,13 +2635,20 @@ function writeCarrier(root, lines) {
 }
 // 一条当前轮的机械 divergence（不含 repeatCount——由 computeDivergenceRecurrence 补上）。
 const recurDiv = (id, kind) => ({ id, kind, status: 'active', verdict: 'pass', reason: 'x' });
+// 读载体并**断言读全了**（readMetaCarrier 现返回三态结果：ok=false ⇔ 读不懂，⛔ 不与「没有历史」同形）。
+// 这里断言 ok 是刻意的：正常的夹具载体必须可读，读不懂就是红——⛔ 不让 `.records` 取到 undefined 后静默跑偏。
+function readMetaRecords(root) {
+  const r = readMetaCarrier(root);
+  assert.equal(r.ok, true, `fixture carrier must be readable (got code=${r.code})`);
+  return r.records;
+}
 
 test('重复计数: 同一 (id,kind) 连续 5 轮 ⇒ 计数 5，且 lastRecommendation 取最近一次', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-recur-'));
   try {
     const interp = (rec) => [{ id: 'AC-177', kind: 'pass-but-unflipped', interpretation: 'x', recommendation: rec }];
     writeCarrier(tmp, ['rec-1', 'rec-2', 'rec-3', 'rec-4', 'rec-5'].map((r) => mkJudgeRecord(interp(r))));
-    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaCarrier(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
+    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaRecords(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
     const got = recurrence.get(divergenceKey('AC-177', 'pass-but-unflipped'));
     assert.equal(got.repeatCount, 5, '连续 5 轮 ⇒ 计数 5');
     assert.equal(got.lastRecommendation, 'rec-5', 'lastRecommendation 必须是最近（最晚）一轮的原文');
@@ -1965,7 +2661,7 @@ test('重复计数: 空载体 ⇒ 计数 0、lastRecommendation null（能取假
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-recur-empty-'));
   try {
     writeCarrier(tmp, []);
-    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaCarrier(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
+    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaRecords(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
     const got = recurrence.get(divergenceKey('AC-177', 'pass-but-unflipped'));
     assert.equal(got.repeatCount, 0, '空载体 ⇒ 0，⛔ 不冒充「读失败」');
     assert.equal(got.lastRecommendation, null);
@@ -1986,7 +2682,7 @@ test('重复计数: 连续 = 直到遇到一个不含该 (id,kind) 的判读轮�
       mkJudgeRecord(a('AC-177')),
       mkJudgeRecord(a('AC-177')),
     ]);
-    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaCarrier(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
+    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaRecords(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
     const got = recurrence.get(divergenceKey('AC-177', 'pass-but-unflipped'));
     assert.equal(got.repeatCount, 3, '中间一轮判读未提 177 ⇒ 连续被打破，只数 3');
     assert.equal(got.lastRecommendation, 'r-AC-177');
@@ -2003,9 +2699,82 @@ test('重复计数: 空心跳（facts=[]）与 skipped 轮不打断连续（它�
     const judge = mkJudgeRecord([{ id: 'AC-177', kind: 'pass-but-unflipped', interpretation: 'x', recommendation: 'r-177' }]);
     // 旧→新：判读(177) / 心跳 / skipped / 判读(177)
     writeCarrier(tmp, [judge, heartbeat, skipped, judge]);
-    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaCarrier(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
+    const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaRecords(tmp)), [recurDiv('AC-177', 'pass-but-unflipped')]);
     const got = recurrence.get(divergenceKey('AC-177', 'pass-but-unflipped'));
     assert.equal(got.repeatCount, 2, '心跳/skipped 不产生建议 ⇒ 不打断连续，两轮判读都算');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ── 载体超过 V8 最大字符串长度（gap-meta-readmetacarrier）─────────────────────────────────────
+// 缺陷现场（2026-11-10）：`.quay/meta-driver-round.jsonl` 实测 2,236,702,877 B（39,320 行）——大于 V8 的
+// 最大字符串长度 0x1fffffe8 ⇒ 旧 `readRoundCarrier` 的整文件 `fs.readFileSync(rel,"utf8")` 抛
+// ERR_STRING_TOO_LONG，被 `catch { return [] }` 吞成「没有历史」⇒ `computeDivergenceRecurrence` 对每条
+// (id,kind) 恒报 repeatCount=0（= 「本轮首次」）⇒ 重复建议的自纠机制整条失效。**读不懂 ≠ 没有历史**。
+//
+// 夹具是**稀疏**的：`ftruncate` 造洞，st_size 超过 V8 上限而盘上只占几 KB（⛔ 不在测试进程里造 512 MB
+// 字符串）。布局：[判读记录]\n[洞（无换行符）][判读记录]\n —— 洞构成一条超预算行，正是「读不动」的形态。
+// ⛔ `fs.writeSync(fd, string, ...)` 的 5 参数重载不按 (offset,length,position) 解释：尾部必须传 Buffer。
+const V8_MAX_STRING_LENGTH = 0x1fffffe8;
+function makeSparseRoundCarrier(root, size = V8_MAX_STRING_LENGTH + 4096) {
+  const p = path.join(root, '.quay', 'meta-driver-round.jsonl');
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const head = Buffer.from(mkJudgeRecord([{ id: 'AC-177', kind: 'pass-but-unflipped', interpretation: 'x', recommendation: 'rec-1' }]) + '\n');
+  const tail = Buffer.from(mkJudgeRecord([{ id: 'AC-177', kind: 'pass-but-unflipped', interpretation: 'x', recommendation: 'rec-2' }]) + '\n');
+  const fd = fs.openSync(p, 'w');
+  fs.writeSync(fd, head);
+  fs.ftruncateSync(fd, size);
+  fs.writeSync(fd, tail, 0, tail.length, size - tail.length);
+  fs.closeSync(fd);
+  return p;
+}
+
+test('oversize carrier: readMetaCarrier streams (or reports a distinguishable not-evaluated), never a silent "no history"', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-oversize-'));
+  try {
+    const p = makeSparseRoundCarrier(tmp);
+    const size = fs.statSync(p).size;
+    assert.ok(size > V8_MAX_STRING_LENGTH, `fixture must exceed V8's max string length, got ${size}`);
+    assert.ok(fs.statSync(p).blocks * 512 < 1024 * 1024, 'fixture must be SPARSE (a few KB on disk, not 512 MB)');
+
+    // ── 负控制 = 被删掉的那一行本身 ────────────────────────────────────────────────────────────
+    // 旧的整文件读必须在这个夹具上真的抛；否则夹具什么也没证明（硬规则②：对已知为真的样本干跑）。
+    assert.throws(
+      () => fs.readFileSync(p, 'utf8'),
+      (e) => e.code === 'ERR_STRING_TOO_LONG',
+      'negative control: the removed whole-file read must fail on this fixture',
+    );
+
+    // ── 结构性判据：这条路径上一次都不许整文件读载体 ────────────────────────────────────────────
+    // 「把 readFileSync 包进 try/catch」不合格——那样它仍会读、仍会抛、只是被吞掉（正是旧缺陷）。
+    const realReadFileSync = fs.readFileSync;
+    const wholeFileReads = [];
+    fs.readFileSync = function (target, ...rest) {
+      if (String(target) === p) wholeFileReads.push(String(target));
+      return realReadFileSync.apply(this, [target, ...rest]);
+    };
+    let r;
+    try {
+      r = readMetaCarrier(tmp);
+    } finally {
+      fs.readFileSync = realReadFileSync;
+    }
+    assert.deepEqual(wholeFileReads, [], 'the whole-file read must be GONE from this path, not merely try/caught');
+
+    // ── AC 的析取：要么流式读出真实记录（非空），要么给出可区分的 unreadable/未评估信号 ──────────
+    const streamsRealRecords = r && r.ok === true && Array.isArray(r.records) && r.records.length > 0;
+    const distinguishableUnreadable = r && r.ok === false && typeof r.code === 'string' && r.code.length > 0;
+    assert.ok(
+      streamsRealRecords || distinguishableUnreadable,
+      `readMetaCarrier must not silently report "no history": got ${JSON.stringify(r)}`,
+    );
+    // 旧缺陷的形状（裸空数组 = 「没有历史」）必须不再出现——这就是本条要消灭的那个同形。
+    assert.ok(!Array.isArray(r), '⛔ must not return a bare [] (the silent "no history" shape)');
+
+    // 稀疏洞 > 单行读取预算（16 MiB）⇒ 这一行读不懂 ⇒ 明确记在 code 上，⛔ 不给偏小的记录集。
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'line-too-long');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -2082,6 +2851,175 @@ test('回放：goal-driver 缺席时 7 条 pass-but-unflipped 归为处理者停
   for (const d of attachDivergenceHandlers(divs, [drv(true)])) {
     assert.equal(d.handler.state, 'healthy', `${d.id} 在 goal 健康时归为 healthy`);
   }
+});
+
+// ── AC→任务链接（`goal_ac`）路由（gap-meta-attachdivergencehandlers）──────────────────────────────
+// 缺陷原样：`DIVERGENCE_HANDLER_KIND["active-but-failing"]="none"` 的**书面前提**是「readings 不带
+// AC→task 链接」——而顶层 `goal_ac:` 已经落地、meta-driver 却从不收集 ⇒ 一条 ready 且带
+// `goal_ac: AC-X` 的任务正在 worker 流水线里跑时，AC-X 的偏离仍报「没人管」，与真正无人认领的 AC
+// 同形（硬规则 3b）。两个方向都必须取得到假：在办链接必须翻转 kind+state，done/他 AC 必须不翻转。
+const liveLink = (ac, taskId, status) => ({ ac, taskId, status });
+
+test('attachDivergenceHandlers(goal_ac): 在办任务 ⇒ worker/healthy|stalled；done 或他 AC ⇒ 保持 none/absent', () => {
+  const activeFailing = () => computeDivergences([
+    { id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+  ]);
+  const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
+  const off = [{ kind: 'worker', running: false, staleSecs: 900 }];
+  // ① ready 链接 + worker 在跑 ⇒ 处理者确实是 worker 流水线，并点名那条在办任务。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-live', 'ready')])[0].handler,
+    { kind: 'worker', state: 'healthy', taskId: 't-live' },
+  );
+  // ② 同一链接、worker 停 ⇒ stalled（⛔ 不是 absent：处理者存在，只是没在跑）。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), off, [liveLink('AC-T', 't-live', 'ready')])[0].handler,
+    { kind: 'worker', state: 'stalled', taskId: 't-live' },
+  );
+  // ③ todo 同样是「在办」（已立案、待派发）。
+  assert.equal(attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-todo', 'todo')])[0].handler.kind, 'worker');
+  // ④ 链接任务已 done ⇒ 处理者不成立 ⇒ 保持 none/absent（AC-936 那一侧的语义必须不变）。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-done', 'done')])[0].handler,
+    { kind: 'none', state: 'absent' },
+  );
+  // ⑤ 只有【别的 AC】的任务在办 ⇒ 不得给本 AC 认领处理者。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-OTHER', 't-other', 'ready')])[0].handler,
+    { kind: 'none', state: 'absent' },
+  );
+  // ⑥ needs-human 是停放（处理者是人，不是在办）⇒ 不构成 worker 流水线的处理者。
+  assert.deepEqual(
+    attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-park', 'needs-human')])[0].handler,
+    { kind: 'none', state: 'absent' },
+  );
+  // ⑦ 链接读数读不懂（null）⇒ 独立取值 unreadable（⛔ 不与 absent =「确实没人管」同形）。
+  assert.deepEqual(attachDivergenceHandlers(activeFailing(), on, null)[0].handler, { kind: 'none', state: 'unreadable' });
+  // ⑧ 其余 kind 不受链接影响——静态映射照旧（⛔ 别把「有任务链接」误读成「所有 kind 都归 worker」）。
+  assert.equal(
+    attachDivergenceHandlers([hDiv('AC-T', 'pass-but-unflipped')], on, [liveLink('AC-T', 't-live', 'ready')])[0].handler.kind,
+    'goal',
+  );
+});
+
+test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值（⛔ 不与「没有链接」同形）', () => {
+  const mk = (files) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-goal-ac-'));
+    fs.mkdirSync(path.join(root, 'tasks'));
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+    return root;
+  };
+  const ready = mk({
+    't-ready.md': '---\nid: t-ready\nstatus: ready\ngoal_ac: AC-955\n---\n## body\n',
+    't-done.md': '---\nid: t-done\nstatus: done\ngoal_ac: AC-936\n---\n## body\n',
+    // 不声明 goal_ac 的任务不进链接集（缺值 ≠ 空字符串）。
+    't-nolink.md': '---\nid: t-nolink\nstatus: todo\n---\n## body\n',
+    // 正文/注释里提到 goal_ac 不算（按位置判定，硬规则 2）。
+    't-prose.md': '---\nid: t-prose\nstatus: ready\n---\ngoal_ac: AC-955\n',
+  });
+  try {
+    const r = collectGoalAcTasks(ready);
+    assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    assert.deepEqual(r.links, [
+      { ac: 'AC-936', taskId: 't-done', status: 'done', blockingDeps: [], parked: false },
+      { ac: 'AC-955', taskId: 't-ready', status: 'ready', blockingDeps: [], parked: false },
+    ], '只收 frontmatter 顶层 goal_ac；按 ac/taskId 稳定排序；parked 逐条是测过的布尔');
+  } finally { fs.rmSync(ready, { recursive: true, force: true }); }
+
+  // 取假的一侧 ①：任务目录不存在 ⇒ evaluated:false（「查过、零链接」与「没查成」必须不同取值）。
+  const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-goal-ac-missing-'));
+  try {
+    const r = collectGoalAcTasks(emptyRoot);
+    assert.equal(r.evaluated, false);
+    assert.equal(r.links, null);
+    assert.match(r.cause, /tasks-dir-unreadable/);
+  } finally { fs.rmSync(emptyRoot, { recursive: true, force: true }); }
+
+  // 取假的一侧 ②：有一个任务文件读不懂 ⇒ 整份读数 evaluated:false（部分缺席会把链接藏起来，
+  // 而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。
+  const broken = mk({ 't-bad.md': '---\nfoo: [unclosed\n---\n' });
+  try {
+    const r = collectGoalAcTasks(broken);
+    assert.equal(r.evaluated, false);
+    assert.equal(r.links, null);
+    assert.match(r.cause, /task-files-unreadable:1/);
+  } finally { fs.rmSync(broken, { recursive: true, force: true }); }
+});
+
+// gap-meta-goalactasks AC：每条链接带 blockingDeps = 它自己声明的 depends_on 里未 done/未 superseded 的 id。
+// 两臂同钉（blocked 非空 / unblocked 空）⇒ 该字段不可能是一个常量；第三条臂钉「读源是整库快照，
+// 不取决于文件顺序」（依赖按字母序排在载体之后的 done 任务，也必须读成不阻塞）。
+test('collectGoalAcTasks: blockingDeps 逐条给出——阻塞/未阻塞两臂 + 退役依赖不阻塞 + 与文件顺序无关', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-goal-ac-deps-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  // 载体：三档依赖并存——todo ⇒ 阻塞；done / superseded ⇒ 都不阻塞（superseded 走自己的集合，
+  // ⛔ 既不伪装成 done 也不伪装成 blocking，硬规则 3b）。
+  write('t-blocked.md', '---\nid: t-blocked\nstatus: todo\ngoal_ac: AC-901\ndepends_on:\n  - t-dep-open\n  - t-dep-done\n  - t-dep-retired\n---\n## body\n');
+  // 载体：依赖已 done ⇒ blockingDeps 必须是空数组（与上一条同形断言，取假的一侧）。
+  write('t-unblocked.md', '---\nid: t-unblocked\nstatus: ready\ngoal_ac: AC-902\ndepends_on:\n  - t-dep-done\n---\n## body\n');
+  // 顺序臂：载体 `a-…` 按字母序在依赖 `z-dep-done` 之前；依赖是 done ⇒ 仍须读成不阻塞
+  // （一遍内边读边判会让「依赖排在本任务之后」被误判成 blocking ⇒ 同一批盘上任务产出两种读数）。
+  write('a-order-carrier.md', '---\nid: a-order-carrier\nstatus: ready\ngoal_ac: AC-900\ndepends_on:\n  - z-dep-done\n---\n## body\n');
+  write('z-dep-done.md', '---\nid: z-dep-done\nstatus: done\n---\n## body\n');
+  write('t-dep-open.md', '---\nid: t-dep-open\nstatus: todo\n---\n## body\n');
+  write('t-dep-done.md', '---\nid: t-dep-done\nstatus: done\n---\n## body\n');
+  write('t-dep-retired.md', '---\nid: t-dep-retired\nstatus: superseded\n---\n## body\n');
+  try {
+    const r = collectGoalAcTasks(root);
+    assert.equal(r.evaluated, true);
+    const byId = new Map(r.links.map((l) => [l.taskId, l]));
+    // 臂一（blocked）：只有未满足的那条进集合；done 与 superseded 都不进。
+    assert.deepEqual(byId.get('t-blocked').blockingDeps, ['t-dep-open'],
+      'todo 依赖阻塞；done/superseded 依赖都不阻塞（superseded 不并入 done，也不并入 blocking）');
+    // 臂二（unblocked）：依赖全 done ⇒ 空数组（⛔ 与 missing 字段/undefined 不同形）。
+    assert.deepEqual(byId.get('t-unblocked').blockingDeps, []);
+    // 臂三（顺序无关）：依赖排在载体之后且已 done ⇒ 不阻塞。
+    assert.deepEqual(byId.get('a-order-carrier').blockingDeps, [],
+      '依赖状态必须取整库快照，⛔ 不得取决于文件的字母序');
+    // 该字段对每条链接都存在（⛔ 不是只有被阻塞的那些才带）。
+    for (const l of r.links) assert.ok(Array.isArray(l.blockingDeps), `${l.taskId} 的 blockingDeps 必须是数组`);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// gap-meta-handlerkindfor：**停放不改 frontmatter 的 `status`**——`ready-pool-check.isParked` 只把
+// 载体排除出派发池，于是「只读 status」的 handler 会把一条永不派发的载体读成 `worker/healthy`，
+// 而 probe 规格把 healthy 当瞬态窗口 ⇒ 该 AC 的真实偏离（没人会来落地）被静默掉。
+// 两臂同钉（⛔ 缺一臂就验不到）：停放臂必须掉出 worker；**普通臂必须仍是 worker/healthy 并点名 taskId**
+// （防「一律不认 goal_ac 链接」的过度修复）。第三臂钉「引用 ≠ 打上」：code span 里的标记不构成停放。
+test('collectGoalAcTasks/handler: body **PARKED** 的在办载体不再派生 worker/healthy；普通载体照旧（引用不算标记）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parked-handler-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  write('t-parked.md', '---\nid: t-parked\nstatus: todo\ngoal_ac: AC-PARKED\n---\n**PARKED** (fixture) waiting on a human ruling\n');
+  write('t-live.md', '---\nid: t-live\nstatus: todo\ngoal_ac: AC-LIVE\n---\nordinary body\n');
+  // 引用臂：行首标记写在 inline code span 里 ⇒ 是「引用标记」而非「打上标记」（与 isParked 同一判官）。
+  write('t-cite.md', '---\nid: t-cite\nstatus: todo\ngoal_ac: AC-CITE\n---\nrecord it as `**PARKED**` when stamping\n');
+  try {
+    const r = collectGoalAcTasks(root);
+    assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    const byId = new Map(r.links.map((l) => [l.taskId, l]));
+    assert.equal(byId.get('t-parked').parked, true, '行首 **PARKED** 的载体必须被读成 parked:true');
+    assert.equal(byId.get('t-live').parked, false, '无标记的载体必须读成 parked:false（⛔ 不是「缺值」）');
+    assert.equal(byId.get('t-cite').parked, false, 'code span 里的标记是引用，不构成停放（按位置判定）');
+    // 两臂：同一条「active 但 criterion 失败」的偏离，唯一差别是链接载体的 parked 位。
+    const drv = [{ kind: 'worker', running: true, staleSecs: 5 }];
+    const routed = attachDivergenceHandlers(
+      computeDivergences([
+        { id: 'AC-PARKED', title: null, goal: 'GOAL-P', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+        { id: 'AC-LIVE', title: null, goal: 'GOAL-L', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+        { id: 'AC-CITE', title: null, goal: 'GOAL-C', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+      ]),
+      drv,
+      r.links,
+    );
+    assert.deepEqual(routed[0].handler, { kind: 'none', state: 'absent' },
+      '停放载体不构成在办 worker：必须掉出 worker/healthy（否则真实偏离被当作瞬态窗口压掉）');
+    assert.deepEqual(routed[1].handler, { kind: 'worker', state: 'healthy', taskId: 't-live' },
+      '负控制：普通 todo 载体仍必须是 worker/healthy 且带具名 taskId（⛔ 不得一律不认链接）');
+    assert.deepEqual(routed[2].handler, { kind: 'worker', state: 'healthy', taskId: 't-cite' },
+      '引用标记的载体仍是正常在办任务（判据必须按位置，⛔ 不按子串）');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 // AC3（成本护栏）：handler 三态进摘要；仅 staleSecs 数值变化（三态不变）⇒ 摘要不变。
@@ -2228,6 +3166,118 @@ test('goalRingValue: 读不出 facts/name 不符 ⇒ null（⛔ 不抛）', () =
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-derivegoalcarriersignals —— 被停机打断的一轮不得把 streak 变成「无历史」
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+
+// 真生产记录（.quay/goal-round.jsonl，2026-11-06T16:17:09.146Z，round 3）：**逐字**取自生产文件的
+// goal-ring fact——`abandonedMidRoundFact`（quality-gate-driver.ts:3938）在停机宽限内没等到例程收尾时
+// 写下的形状。生产实测 20625 轮里 73 轮是它，且最近 40 轮里 7 轮是它（最后一条就是）。
+const REAL_ABANDONED_ROUND = {
+  round: 3,
+  ts: '2026-11-06T16:17:09.146Z',
+  stopped_mid_round: true,
+  skipped_routines: [],
+  facts: [{
+    name: 'goal-ring',
+    value: { stopped_mid_round: true, observed: false, grace_ms: 5000 },
+    state: 'not-evaluated',
+    reason: 'stopped-mid-round: the routine did not observe the stop within 5000ms — abandoned by the caller-side stop grace. ⛔ This is NOT a completed round: the routine\'s own Facts are not recorded, and any write it still performs after this point may land on disk.',
+  }],
+};
+// 一轮**跑完了**、只是 store 读失败的记录（真生产同窗口的 157 条之一，形状逐字取自 value/state/reason）。
+const REAL_LIST_FAILED_ROUND = {
+  round: 1,
+  ts: '2026-11-06T06:42:20.913Z',
+  stopped_mid_round: false,
+  skipped_routines: [],
+  facts: [{ name: 'goal-ring', value: { phase: 'list' }, state: 'failed', reason: 'list failed: goal-store list failed (exit null): ' }],
+};
+
+test('AC gap-meta-derivegoalcarriersignals: 尾轮是被停机打断的记录 ⇒ 信号仍由最近带 criteria 读数的轮派生', () => {
+  // 判据即任务 AC 里那条命令的逐字等价物（[ok, ok, 中止]）。
+  const v = deriveGoalCarrierSignals([mkGoalRound(1, '2026-09-09T00:00:00.000Z'), mkGoalRound(2, '2026-09-09T00:05:00.000Z'), REAL_ABANDONED_ROUND], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.evaluated, true, '中止轮在尾部不得把信号打成 evaluated:false（旧实现正是如此）');
+  assert.ok(v.count >= 2, `应由最近两轮带读数的轮派生（count≥2），实得 ${v.count}`);
+  assert.equal(v.value, 'fail', '被重复的取值必须来自【真正的读数】，⛔ 不是 null');
+  // 被跳过的轮**独立可见**：⛔ 不折进 count，也⛔ 不伪装成「没有历史」。
+  assert.equal(v.skippedAbortedRounds, 1, '被跳过的那一轮必须在信号上留下独立读数');
+});
+
+test('gap-meta-derivegoalcarriersignals 负控制①: 跳过 ≠ 把中止轮算成一轮重复（count 不被灌水）', () => {
+  // 两轮读数 + 一轮中止：streak 必须是 2，⛔ 不是 3（把中止轮数进去就是自证恒真，硬规则 4）。
+  const v = deriveGoalCarrierSignals([mkGoalRound(1, '2026-09-09T00:00:00.000Z'), REAL_ABANDONED_ROUND], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.count, 1, '「读数 + 中止」只有 1 轮读数 ⇒ count=1');
+  assert.equal(v.evaluated, true);
+  assert.equal(v.skippedAbortedRounds, 1);
+
+  // 方向二：跳过之后，真正改变取值的轮仍能打断 streak（⛔ 不是「跳过一切、什么都不断」）。
+  const changed = {
+    ...mkGoalRound(3, '2026-09-09T00:10:00.000Z'),
+    facts: [{ ...mkGoalRound(3, 'x').facts[0], value: { ...mkGoalRound(3, 'x').facts[0].value, criteria: [{ id: 'AC-214', goal: 'GOAL-009', status: 'active', verdict: 'pass' }] } }],
+  };
+  const v2 = deriveGoalCarrierSignals([mkGoalRound(1, 'a'), mkGoalRound(2, 'b'), REAL_ABANDONED_ROUND, changed], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v2.value, 'pass', '中止轮之后的真读数必须生效');
+  assert.equal(v2.count, 1, '取值 fail→pass ⇒ streak 被打断为 1');
+});
+
+test('gap-meta-derivegoalcarriersignals 负控制②: 「跑完了但没读到」≠「没跑完」（硬规则 3b）', () => {
+  // failed 轮（跑完了、store 读失败）**仍然**记 null 并打断连续——它带的信息是「这一轮查过、没查成」，
+  // 与「这一轮根本没跑完」不同形。⛔ 不顺手把整个 null 类都跳过（那会抹掉「查过没查成」这个区别）。
+  assert.equal(goalRingRoundAborted(REAL_LIST_FAILED_ROUND), false, 'failed 轮不是中止轮');
+  assert.equal(goalRingRoundAborted(REAL_ABANDONED_ROUND), true, '生产中止轮必须被判为中止轮');
+
+  const v = deriveGoalCarrierSignals([mkGoalRound(1, 'a'), mkGoalRound(2, 'b'), REAL_LIST_FAILED_ROUND], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.evaluated, false, '尾轮「查过没查成」⇒ evaluated:false（与中止轮不同形）');
+  assert.equal(v.skippedAbortedRounds, 0, 'failed 轮⛔ 不计入被跳过的中止轮数');
+});
+
+test('gap-meta-derivegoalcarriersignals 负控制③: 记录级 stopped_mid_round 单独不该丢掉真读数', () => {
+  // 记录级旗标只说明「本轮有**某条**例程被打断」；goal-ring 自己已跑完时它的读数必须照用。
+  const okRoundWithForeignStop = { ...mkGoalRound(9, '2026-09-09T00:20:00.000Z'), stopped_mid_round: true, skipped_routines: ['reflection'] };
+  assert.equal(goalRingRoundAborted(okRoundWithForeignStop), false, '带 criteria 读数 ⇒ 算观测到（数据优先于旗标）');
+  const v = deriveGoalCarrierSignals([mkGoalRound(1, 'a'), okRoundWithForeignStop], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.count, 2, '两轮都读到了 ⇒ streak=2');
+  assert.equal(v.skippedAbortedRounds, 0);
+});
+
+test('gap-meta-derivegoalcarriersignals: 全窗口都是中止轮 ⇒ evaluated:false 但「跳过 N 轮」独立可见', () => {
+  const v = deriveGoalCarrierSignals([REAL_ABANDONED_ROUND, REAL_ABANDONED_ROUND], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.evaluated, false, '一次读数都没有 ⇒ 不得冒充有成型的 streak');
+  assert.equal(v.skippedAbortedRounds, 2, '但「为什么没有」必须可区分于「载体本来就是空的」');
+  // 与「无历史」不同形：空窗口的 skippedAbortedRounds 是 0。
+  const empty = deriveGoalCarrierSignals([], ['AC-214']).find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(empty.skippedAbortedRounds, 0);
+  assert.notDeepEqual(
+    { e: empty.evaluated, s: empty.skippedAbortedRounds },
+    { e: v.evaluated, s: v.skippedAbortedRounds },
+    '「没历史」与「全是中止轮」必须不共用同一输出（硬规则 3b）',
+  );
+});
+
+test('gap-meta-derivegoalcarriersignals: spawn-zero-output 同样跳过中止轮（两类信号同一口径）', () => {
+  const s = deriveGoalCarrierSignals([...AC214_WINDOW.slice(0, 2), REAL_ABANDONED_ROUND], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:spawn-zero-output');
+  assert.equal(s.evaluated, true, '中止轮在尾部 ⇒ 零产出 streak 仍由最近 spawn 轮派生');
+  assert.equal(s.count, 2);
+  assert.equal(s.skippedAbortedRounds, 1);
+});
+
+test('gap-meta-derivegoalcarriersignals: 新字段不进 readingsDigest（否则每出现一个中止轮摘要就变）', () => {
+  const mk = (sig) => ({ ...mkReadings('pass', 'n1'), timeSeries: [{ key: 'k', mode: 'unchanged', count: 3, crossed: false, evaluated: true, threshold: 8, value: 'fail', ...sig }] });
+  assert.equal(
+    readingsDigest(mk({ skippedAbortedRounds: 0 })),
+    readingsDigest(mk({ skippedAbortedRounds: 7 })),
+    'skippedAbortedRounds 每轮都可能 +1 ⇒ 必须留在摘要之外（硬规则 4 推论一）',
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
 // 第七类读数：动作记录失败聚合（GOAL-014 选项① / 本任务 AC2–AC6）
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
@@ -2280,10 +3330,15 @@ test('AC3: 三态互不同形——crossed / none / not-evaluated 各一条实�
     { signature: 'beta failed', sessions: 1, count: 1, crossed: false, example: 'beta failed' }],
     '查到了、无越阈 ⇒ 清单非 null（即使是空清单也必须是清单）');
   assert.notEqual(unreadable.aggregates, none.aggregates);
-  // 空语料（查过、零错误）⇒ none + 空清单，⛔ 不是 not-evaluated。
+  // 空语料 ⇒ **not-evaluated**（gap-meta-collectactionrecordfailures-3）：零记录与「抽取器一条
+  // 都没认出」不可分（2026-11-06：只认 `is_error` 的那版对投影形态逐条静默跳过，产出 []），
+  // 所以它不能报成合格侧。⛔ 不是 none、也不是 []。
   const empty = corpus([], 2);
-  assert.equal(empty.state, 'none');
-  assert.deepEqual(empty.aggregates, [], '零错误 = 查过且无命中 ⇒ []（⛔ 不与「读不到」的 null 同形）');
+  assert.equal(empty.state, 'not-evaluated', '零记录 ⛔ 不与「查过、干净」同形（硬规则 3b）');
+  assert.equal(empty.aggregates, null, '未评估 ⇒ aggregates 为 null（⛔ 不是空清单）');
+  assert.match(empty.reason, /^empty-corpus:/, `未评估必须命名成因，实际: ${empty.reason}`);
+  assert.notEqual(empty.reason, unreadable.reason, '「零记录」与「读不懂」同 state 但成因必须可分');
+  assert.equal(empty.recordsScanned, 0, '零记录仍如实报出记录数（不藏量）');
   // 第四态 unthresholded（未定阈值——见 ActionFailureReading 注释）也必须在四态里唯一。
   const unthr = aggregateActionFailures(extractActionFailureRecords(mkMetaCcResult([mkErrRow('a', 'alpha failed'), mkErrRow('b', 'alpha failed')])), { minSessions: null });
   assert.equal(unthr.state, 'unthresholded');
@@ -2299,6 +3354,42 @@ test('extractActionFailureRecords: 读不懂 ⇒ null（⛔ 不与「读懂了�
   assert.equal(extractActionFailureRecords({ content: [{ type: 'text', text: 'not json at all' }] }), null);
   assert.equal(extractActionFailureRecords({}), null);
   assert.deepEqual(extractActionFailureRecords(mkMetaCcResult([])), [], '读懂了、零记录 ⇒ []');
+});
+
+// 真实交付形态回归（2026-11-06 对活语料实测）：meta-cc `query_session_signals type=errors` 返回的是
+// **投影记录** `{category, error_text, session_id, timestamp, tool_name}`——里面**没有**
+// `message.content[].is_error`。首版只认 `is_error` ⇒ 每条记录静默跳过 ⇒ 整类读数恒报 `none`，
+// 且与「查过、无跨会话重复」同形（硬规则 3b 的镜像：读到了语料、一个字段都没认出、报「检查通过」）。
+// ⛔ 这一条固定的是【生产载体上真实出现的形状】（上面 query_session_signals 的返回），不是为解析器
+// 量身定做的 fixture——`mkErrRow` 那一支是首版作者记录的「实测」，实际交付的却是投影形态。
+const mkProjectedErrRow = (sessionId, text, ts = '2026-11-06T18:41:43.380Z', category = 'bash_exit_code') => ({
+  category, error_text: text, session_id: sessionId, timestamp: ts, tool_name: 'Bash',
+});
+test('真实交付形态：投影记录（error_text / session_id）必须被抽取并聚合（⛔ 不是只看 is_error）', () => {
+  const payload = {
+    data: [
+      mkProjectedErrRow('s1', 'Exit code 1\nls: boom'),
+      mkProjectedErrRow('s2', 'Exit code 1\nls: boom'),
+      mkProjectedErrRow('s3', 'Exit code 127\nfoo: not found'),
+    ],
+    mode: 'inline',
+  };
+  const recs = extractActionFailureRecords(payload);
+  assert.ok(Array.isArray(recs), '投影形态必须被读懂（⛔ null——null 会让读数落 not-evaluated）');
+  assert.equal(recs.length, 3, `每条投影记录贡献一条（⛔ 静默跳过）；实得 ${JSON.stringify(recs)}`);
+  assert.deepEqual(recs.map((r) => r.sessionId), ['s1', 's2', 's3'], 'session_id → sessionId（跨会话维度的承载）');
+  assert.equal(recs[0].ts, '2026-11-06T18:41:43.380Z', 'timestamp → ts');
+  const agg = aggregateActionFailures(recs, { minSessions: 2 });
+  assert.equal(agg.recordsScanned, 3, 'recordsScanned 必须 > 0（缺陷的现场读数正是 0）');
+  assert.equal(agg.state, 'crossed');
+  assert.equal(agg.aggregates[0].sessions, 2);
+  assert.equal(agg.aggregates[0].count, 2);
+  assert.match(agg.aggregates[0].signature, /^Exit code 1 /, '退出码类别逐字保留（不归一化成 <n>）');
+  // 取假控制：同一份语料抬阈值到 3 ⇒ 结论翻（证明这条测试在测聚合，不是恒真）。
+  assert.equal(aggregateActionFailures(extractActionFailureRecords(payload), { minSessions: 3 }).state, 'none');
+  // 投影记录没有错误正文 ⇒ 不贡献记录（⛔ 造出一条签名 "" 的假记录）。
+  assert.deepEqual(extractActionFailureRecords({ data: [{ category: 'uncategorized', session_id: 's9' }] }), [],
+    '读懂了、但该条无错误文本 ⇒ []（⛔ null）');
 });
 
 // AC4：取假控制，**双向**。只跑一次「报出来了」不算——必须证明把量降到阈值以下结论会翻。
@@ -2345,6 +3436,205 @@ test('AC5: 同一语料两轮 digest 逐字节相同；计数变不变、新增�
     { minSessions: 2 });
   assert.equal(readingsDigest(mk(round1)), readingsDigest(mk(withSolo)),
     '未越阈的孤例不得改变摘要（否则摘要每轮都变、变化检测闸失效）');
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// 产出侧去重：轮记录只写 actionRecordFailures 摘要
+// （gap-meta-actionrecordfailures-aggregates-embedded-every-round）
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+//
+// 缺陷原样：`runMetaRoundInner` 把**整份**第七类读数塞进轮记录 ⇒ 同一份约 1.26 MB（生产实测单条
+// 1,258,751 B / 2,617 项）的 `aggregates` 每轮被重写一次，占 `.quay/meta-driver-round.jsonl`
+// 99.7% 的字节。修法 = 轮记录只写摘要（`projectActionFailureReading`），全量清单的单一真源是缓存
+// 载体 `.quay/action-record-scan.json`，经**唯一读取器** `readActionFailureAggregates()` 取回。
+// ⛔ 不是另起一份聚合实现：读取器委托既有的 `collectActionRecordFailures`。
+
+/** AC1 的字段预算。4 KB 是**行为预算**（摘要投影恒为十几条标量），不是对生产值 1,258,751 B 的
+ *  调参：旧产出（整份嵌入）在同一断言下必然变红——见 AC4 的负控制。 */
+const AFR_FIELD_BUDGET_BYTES = 4 * 1024;
+
+/** 造一个 `.quay/action-record-scan.json` 夹具：N 条互异签名、每条命中 1 个会话 ⇒ 聚合后恰好 N 项
+ *  （本项目生产读数的形状：2,617 项 / 1.26 MB）。
+ *  ⚠️ 夹具**不写 config.yml** ⇒ `scan_ttl` 未配置 ⇒ 轮内从不自动扫（否则测试会真去 spawn meta-cc，
+ *  且结果依赖本机安装；见 `collectActionRecordFailures` 的「显式运维选择」）。 */
+function mkActionRecordScanFixture(root, n) {
+  fs.mkdirSync(path.join(root, '.quay'), { recursive: true });
+  const records = Array.from({ length: n }, (_, i) => ({
+    sessionId: `s${i % 37}`,
+    signature: `sig-${String(i).padStart(4, '0')}-failure`,
+    example: `example text for signature ${i}`,
+    ts: '2026-12-01T00:00:00.000Z',
+  }));
+  fs.writeFileSync(path.join(root, ACTION_RECORD_SCAN_REL), JSON.stringify({
+    scannedAt: '2026-12-06T00:00:00.000Z', scanMs: 1234, since: null,
+    extractor: ACTION_RECORD_EXTRACTOR_ID, records,
+  }), 'utf8');
+  return records;
+}
+
+/** AC1 的**同一断言**（AC4 负控制复用它量旧产出）：字段的序列化字节必须 < 预算。 */
+function assertFieldUnderBudget(field, label) {
+  const bytes = Buffer.byteLength(JSON.stringify(field), 'utf8');
+  assert.ok(bytes < AFR_FIELD_BUDGET_BYTES, `${label}: must stay < ${AFR_FIELD_BUDGET_BYTES} B, got ${bytes} B`);
+  return bytes;
+}
+
+test('gap-meta-actionrecordfailures-...: 轮记录字段 < 4 KB（真装配+落盘路径），全量经命名读取器取回 ≥ 2,617 条', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-round-'));
+  try {
+    // `collectReadings` 经 goal-store 读 goals，而 goal-store 入口按 root 解析 ⇒ 夹具 root 需要一个
+    // 可解析的 `packages/` 布局。用符号链接指向本检出（⛔ 不复制源码、⛔ 不跳过真实装配路径）。
+    fs.symlinkSync(path.join(repoRoot, 'packages'), path.join(tmp, 'packages'));
+    mkActionRecordScanFixture(tmp, 2617);
+
+    // ① 真实轮装配：runMetaRound（机械半）→ 与 main/常驻循环同形的 computeRoundRecord + appendRoundSafe。
+    const { fact } = await runMetaRound({ root: tmp, focus: null, noLlm: true, k: 2, dryRun: true });
+    assert.equal(fact.state, 'verified', `round must complete mechanically: ${fact.reason}`);
+    const record = {
+      ...computeRoundRecord({ round: 0, runId: 'afr-projection-test', pid: process.pid, at: new Date().toISOString(), facts: [fact] }),
+      dryRun: true,
+    };
+    appendRoundSafe(tmp, record);
+
+    // ② 从**写出的记录**读回字段（⛔ 不是量内存里的对象：重嵌发生在 JSON.stringify 这一刻）。
+    const lines = fs.readFileSync(path.join(tmp, ROUND_CARRIER_REL), 'utf8').trim().split('\n');
+    const written = JSON.parse(lines[lines.length - 1]);
+    const field = written.facts[0].value.actionRecordFailures;
+    const fieldBytes = assertFieldUnderBudget(field, 'actionRecordFailures (round record)');
+    assert.equal(field.aggregateCount, 2617, '摘要必须如实报出清单条数（不藏量）');
+    assert.equal(field.aggregatesRef, ACTION_RECORD_SCAN_REL, '摘要必须点名全量真源');
+    assert.equal(field.state, 'unthresholded', '未配阈值 ⇒ 第四态原样保留在摘要里');
+
+    // ③ 另一臂：全量数组仍可经**命名读取器**取回（单一实现委托既有聚合路径）。
+    const full = await readActionFailureAggregates(tmp);
+    assert.ok(Array.isArray(full.aggregates), `named reader must return the list, got ${full.state}/${full.reason}`);
+    assert.ok(full.aggregates.length >= 2617, `named reader must still return ≥ 2617 aggregates, got ${full.aggregates.length}`);
+    assert.equal(field.aggregateDigest, actionFailureAggregateDigest(full.aggregates),
+      '摘要的 aggregateDigest 必须能核对全量真源确实是同一份清单');
+    assert.equal(full.state, 'unthresholded');
+
+    // ④ 负控制（AC4）：把产出侧改回「整份嵌入」时，字段就是这份完整读数。同一断言在它上面必须变红
+    //    ——证明预算在测量**行为**，不是对某个常量自证。修复前的生产读数是 1,258,751 B；本夹具
+    //    （短 example）作为下界仍远超 4 KB。
+    const preFixBytes = Buffer.byteLength(JSON.stringify(full), 'utf8');
+    assert.ok(preFixBytes >= AFR_FIELD_BUDGET_BYTES,
+      `negative-control precondition: the pre-fix embedded field must exceed the budget, got ${preFixBytes} B`);
+    assert.throws(() => assertFieldUnderBudget(full, 'actionRecordFailures (pre-fix, full embed)'),
+      /must stay < 4096 B/,
+      'negative control: the SAME < 4 KB assertion reds on the old producer’s output');
+    assert.ok(fieldBytes * 100 < preFixBytes, `post-fix field must be orders of magnitude smaller: ${fieldBytes} B vs ${preFixBytes} B`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gap-meta-actionrecordfailures-...: 投影三态不被压平（null ≠ 0，unthresholded ≠ none）', () => {
+  const base = { reason: null, scannedAt: null, scanMs: null, since: null, recordsScanned: null, thresholdSessions: null };
+  // not-evaluated（读不到）⇒ 计数与 digest 全 null，⛔ 不与「查过、零条」同形。
+  const unreadable = projectActionFailureReading({ ...base, state: 'not-evaluated', aggregates: null, reason: 'corpus-unreadable: no scan carrier present' });
+  assert.equal(unreadable.aggregateCount, null);
+  assert.equal(unreadable.crossedCount, null);
+  assert.equal(unreadable.aggregateDigest, null);
+  assert.equal(unreadable.aggregatesRef, ACTION_RECORD_SCAN_REL);
+  // none（查过、无越阈项）⇒ 0 是**可取假**的读数，必须报 0。
+  const none = projectActionFailureReading({ ...base, state: 'none', aggregates: [], thresholdSessions: 2 });
+  assert.equal(none.aggregateCount, 0);
+  assert.equal(none.crossedCount, 0);
+  assert.ok(typeof none.aggregateDigest === 'string' && none.aggregateDigest.length > 0, '空清单仍有内容哈希（≠ null=未评估）');
+  // unthresholded（未配阈值）⇒ 清单照出，但「越阈几条」不是一个判定 ⇒ crossedCount 为 null（⛔ 不是 0）。
+  const unthr = projectActionFailureReading({
+    ...base, state: 'unthresholded', thresholdSessions: null,
+    aggregates: [{ signature: 'a', sessions: 2, count: 2, crossed: null, example: 'a' }],
+  });
+  assert.equal(unthr.aggregateCount, 1);
+  assert.equal(unthr.crossedCount, null);
+  // 命名读取器在载体缺失时如实报 not-evaluated（⛔ 不是「没有越阈项」，⛔ 不触发 >15 分钟真扫）。
+  const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-no-carrier-'));
+  return readActionFailureAggregates(emptyRoot).then((r) => {
+    try {
+      assert.equal(r.state, 'not-evaluated');
+      assert.equal(r.aggregates, null);
+      assert.match(r.reason, /^corpus-unreadable:/);
+    } finally { fs.rmSync(emptyRoot, { recursive: true, force: true }); }
+  });
+});
+
+test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改越阈签名必变；只改计数/时刻必不变', () => {
+  // 夹具：两个跨会话签名（越阈）+ 一个孤例（未越阈）。
+  const corpus = [
+    ['s1', 'alpha failed'], ['s2', 'alpha failed'], ['s3', 'alpha failed'],
+    ['s1', 'beta exploded'], ['s2', 'beta exploded'],
+    ['s9', 'gamma one-off'],
+  ];
+  const mkRaw = (rows) => rows.map(([sessionId, signature]) => ({ sessionId, signature, example: signature, ts: null }));
+  const agg = (rows, scannedAt = '2026-12-06T00:00:00.000Z', scanMs = 10) =>
+    aggregateActionFailures(mkRaw(rows), { minSessions: 2, scannedAt, scanMs, since: null });
+  const withAfr = (afr) => ({ ...mkReadings('pass', 'n1'), actionRecordFailures: afr });
+
+  const reading = agg(corpus);
+  assert.equal(reading.state, 'crossed');
+  // `readingsDigestPartsForActionFailures` 的修复前 golden（只取越阈签名、排序确定性）。
+  assert.deepEqual(readingsDigestPartsForActionFailures(reading),
+    ['actfail-x:alpha failed', 'actfail-x:beta exploded']);
+  // `readingsDigest` 的修复前 golden —— 改码前从**同一夹具**采集。本次改动⛔ 不碰
+  // `readingsDigest`/`readingsDigestPartsForActionFailures`：digest 仍吃【完整读数】（内存里的
+  // `readings.actionRecordFailures`），不是轮记录的摘要投影 ⇒ 两者逐字相同是硬要求。
+  const golden = '613456da599bdcfe';
+  assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
+
+  // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。
+  const mutatedCrossed = corpus.map(([s, sig]) => [s, sig === 'beta exploded' ? 'beta exploded v2' : sig]);
+  assert.notEqual(readingsDigest(withAfr(agg(mutatedCrossed))), golden, '改越阈签名 ⇒ digest 必须变');
+
+  // 负臂：同一越阈签名集，只改计数（多命中一次同一会话）与扫描时刻/耗时 ⇒ digest 必不变
+  // （原始计数 ⛔ 不进摘要，否则变化检测闸恒为真、每轮烧 LLM）。
+  const moreCounts = [...corpus, ['s9', 'alpha failed']];
+  assert.equal(readingsDigest(withAfr(agg(moreCounts, '2026-12-07T00:00:00.000Z', 99))), golden,
+    '计数/扫描时刻变化不得改变 digest');
+  // 负臂 2：只改一条**未越阈**的孤例签名 ⇒ 清单变了，digest 仍不变。
+  const mutatedSolo = corpus.map(([s, sig]) => [s, sig === 'gamma one-off' ? 'gamma one-off v2' : sig]);
+  assert.equal(readingsDigest(withAfr(agg(mutatedSolo))), golden, '未越阈项变化不得改变 digest');
+});
+
+test('gap-meta-actionrecordfailures-...: 语义半切片不变——aggregates[0..99] 签名序列与修复前 golden 逐字相同', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-slice-'));
+  try {
+    // 130 个跨会话签名（都越阈），example 造得足够长 ⇒ aggregates 数组会被**真正切成多片**
+    // （否则整个 readings 会落成单个 value 切片，测不到切片重建，只测到一次普通的深拷贝）。
+    const long = (i) => `example ${i} ` + 'x'.repeat(380);
+    const raw = [];
+    for (let i = 0; i < 130; i += 1) {
+      const sig = `sig-${String(i).padStart(4, '0')}`;
+      raw.push({ sessionId: 'sa', signature: sig, example: long(i), ts: null });
+      raw.push({ sessionId: 'sb', signature: sig, example: long(i), ts: null });
+    }
+    const reading = aggregateActionFailures(raw, { minSessions: 2, scannedAt: '2026-12-06T00:00:00.000Z', scanMs: 5, since: null });
+    assert.equal(reading.state, 'crossed');
+    assert.equal(reading.aggregates.length, 130);
+
+    // 走**真实切片落盘路径**（语义半拿到的就是这个），再按 shard 契约重建 aggregates。
+    const manifest = writeReadingsParts(tmp, { ...mkReadings('pass', 'n1'), actionRecordFailures: reading });
+    const shards = [];
+    for (const p of manifest.parts) {
+      const part = JSON.parse(fs.readFileSync(p.file, 'utf8'));
+      for (const s of part.shards) if (s.path === 'actionRecordFailures.aggregates') shards.push(s);
+    }
+    assert.ok(shards.length > 1, `fixture must actually shard the aggregates (got ${shards.length} shard(s))`);
+    shards.sort((a, b) => a.range[0] - b.range[0]);
+    const rebuilt = shards.flatMap((s) => s.value);
+    assert.equal(rebuilt.length, 130, '重建后的清单必须完整（切片契约未变）');
+    const first100 = rebuilt.slice(0, 100).map((a) => a.signature);
+    assert.equal(first100.length, 100);
+    // 修复前 golden：`shardReadings`/`writeReadingsParts` 未被本次改动触碰，切片输入仍是【完整读数】
+    // （内存态），故这一段与修复前逐字相同。哈希在改码前由同一夹具采集。
+    assert.equal(createHash('sha256').update(JSON.stringify(first100)).digest('hex'),
+      '9a888034f711f7a8814e3eb7c89f1f290550297346dd0dfd6d98a3fbd46d9970',
+      'aggregates[0..99] 签名序列必须与修复前 golden 逐字相同');
+    assert.equal(first100[0], 'sig-0000');
+    assert.equal(first100[99], 'sig-0099');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // AC6：阈值不写死——配置读取在未配置时返回 null（⛔ 不落回任何数值默认）。
@@ -2452,7 +3742,7 @@ test('collectActionRecordFailures: 未定阈值 ⇒ unthresholded（清单照出
     assert.equal(r0.aggregates, null, '读不到 ⇒ null，⛔ 不是 []');
     // ② 未配置 min_sessions 但【有真实载体】⇒ unthresholded：清单照出、crossed 全为 null。
     fs.writeFileSync(path.join(tmp, ACTION_RECORD_SCAN_REL), JSON.stringify({
-      scannedAt: '2026-09-12T01:59:00Z', scanMs: 1234, since: null,
+      scannedAt: '2026-09-12T01:59:00Z', scanMs: 1234, since: null, extractor: ACTION_RECORD_EXTRACTOR_ID,
       records: [
         { sessionId: 's1', signature: 'Unknown skill: quay-file-task', example: 'x', ts: null },
         { sessionId: 's2', signature: 'Unknown skill: quay-file-task', example: 'x', ts: null },
@@ -2488,6 +3778,67 @@ test('collectActionRecordFailures: 未定阈值 ⇒ unthresholded（清单照出
     assert.ok(r4.reason.startsWith('scan-failed') || r4.reason.startsWith('corpus-unreadable'), r4.reason);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// gap-meta-collectactionrecordfailures-3 第二半：载体必须盖【产出它的抽取器身份】。
+// 只看 `scannedAt` 判新鲜时，一个**被取代的实现**写下的载体在 TTL 内与本次实现写的同形——
+// 2026-11-06 的现场：零记录载体出自 `error_text` 支路修好之前的实现，18.8 h 后被当成新鲜读数。
+test('载体抽取器身份：旧实现写的载体在 TTL 内 ⛔ 也不得被当新鲜读数', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-ext-'));
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-afr-bin-'));
+  try {
+    fs.mkdirSync(path.join(tmp, '.quay'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.quay', 'config.yml'), 'action_record_failures:\n  min_sessions: 2\n  scan_ttl: 1h\n', 'utf8');
+    const now = Date.parse('2026-11-06T20:00:00Z');
+    const rows = [
+      { category: 'bash_exit_code', error_text: 'Exit code 1\nboom', session_id: 's1', timestamp: '2026-11-06T19:00:00Z', tool_name: 'Bash' },
+      { category: 'bash_exit_code', error_text: 'Exit code 1\nboom', session_id: 's2', timestamp: '2026-11-06T19:10:00Z', tool_name: 'Bash' },
+    ];
+    // 一个会说 JSON-RPC 的假 meta-cc：只回 `id:2`（tools/call），载荷是投影形态的记录。
+    const fake = path.join(binDir, 'meta-cc-mcp');
+    fs.writeFileSync(fake, '#!/usr/bin/env node\n'
+      + `const payload = ${JSON.stringify(JSON.stringify({ data: rows }))};\n`
+      + "let acc = '';\n"
+      + "process.stdin.on('data', (d) => { acc += d; if (acc.includes('\"id\":2')) {"
+      + " process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: payload }] } }) + '\\n'); } });\n",
+      'utf8');
+    fs.chmodSync(fake, 0o755);
+
+    const sc = await scanActionRecords(tmp, readActionRecordConfig(tmp), { now, binary: fake });
+    assert.equal(sc.ok, true, `真扫应成功: ${sc.ok ? '' : sc.reason}`);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(tmp, ACTION_RECORD_SCAN_REL), 'utf8'));
+    assert.equal(onDisk.extractor, ACTION_RECORD_EXTRACTOR_ID, '写侧必须把产出它的抽取器身份落进载体');
+    assert.equal(readActionRecordScan(tmp).extractor, ACTION_RECORD_EXTRACTOR_ID, '读侧必须把它读回来');
+
+    // 正臂：同一 TTL 内、身份相符 ⇒ 采信载体（binary 指向不存在的路径也不会触发扫描 ⇒ 证明没重扫）。
+    const missing = path.join(binDir, 'does-not-exist');
+    const good = await collectActionRecordFailures(tmp, { now: now + 60_000, binary: missing });
+    assert.equal(good.state, 'crossed', '当前抽取器写的载体应被采信');
+    assert.equal(good.reason, null, '被采信的载体不该带失败 reason');
+
+    // 反臂①：把载体改标成一个【被取代的】抽取器 ⇒ TTL 内也不得采信（扫描失败 ⇒ 未评估）。
+    fs.writeFileSync(path.join(tmp, ACTION_RECORD_SCAN_REL), JSON.stringify({ ...onDisk, extractor: 'superseded000000' }), 'utf8');
+    const superseded = await collectActionRecordFailures(tmp, { now: now + 60_000, binary: missing });
+    assert.equal(superseded.state, 'not-evaluated', '旧实现写的载体 ⛔ 不得冒充当前读数');
+    assert.equal(superseded.aggregates, null);
+    assert.match(superseded.reason, /^superseded-extractor:/, `必须命名成因，实际: ${superseded.reason}`);
+    assert.match(superseded.reason, /superseded000000/, 'reason 要点出载体上的旧身份');
+
+    // 反臂②：早期载体【无】extractor 键 ⇒ 同样不采信（⛔ 缺值不当成「就是我写的」）。
+    const { extractor: _drop, ...unstampedCarrier } = onDisk;
+    fs.writeFileSync(path.join(tmp, ACTION_RECORD_SCAN_REL), JSON.stringify(unstampedCarrier), 'utf8');
+    const unstamped = await collectActionRecordFailures(tmp, { now: now + 60_000, binary: missing });
+    assert.equal(unstamped.state, 'not-evaluated');
+    assert.match(unstamped.reason, /<unstamped>/);
+
+    // 取假控制：把身份改回当前实现 ⇒ 立刻又采信（结论由身份驱动，不是别的因素）。
+    fs.writeFileSync(path.join(tmp, ACTION_RECORD_SCAN_REL), JSON.stringify(onDisk), 'utf8');
+    const restored = await collectActionRecordFailures(tmp, { now: now + 60_000, binary: missing });
+    assert.equal(restored.state, 'crossed', '只把身份改回当前值，结论必须翻回来');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
   }
 });
 
@@ -2609,4 +3960,519 @@ test('AC(c) — 提案 dedup 读 owner 状态：superseded/achieved 不拦；dra
     assert.doesNotMatch(r[0].reason, /NOT EVALUATED/, '它【已】被评估过 ⇒ 理由不得读作「未评估」');
     assert.doesNotMatch(r[0].reason, /bare Set/, '理由不得再自述为「裸 Set」');
   }
+});
+
+// ── 停放读数（gap-meta-scanparkingboard）─────────────────────────────────────
+// 被钉住的缺陷：promotion-driver 每轮把 body-PARKED 的 unpark 结果落进
+// `.quay/needs-human-parking-recheck.json`，而 meta-driver 的 collectReadings 从不读它 ⇒
+// 「解停条件已成立而任务仍 PARKED」到不了唯一能处置它的层（任务被派发池排除、依赖它的 todo 被饿死）。
+// 这些用例钉三件事：①读数**来自生产载体**（不是重跑一遍探测器冒充）；②载体不可用时才回退现扫，
+// 且回退是**可见的**；③未评估 ⛔ 不与「四态全 0」或「一条都没有」同形（硬规则 3b/6）。
+
+const PARKING_AT = '2026-11-06T00:00:00.000Z';
+
+const parkedEntry = (id, state = 'unpark-passed') => ({
+  id, status: 'ready', command: 'echo landed', expectedOutput: 'landed',
+  exitCode: state === 'unpark-passed' ? 0 : 1, output: state === 'unpark-passed' ? 'landed\n' : 'blocked\n',
+  state, note: 'fixture',
+});
+
+/** 生产载体的夹具（形状逐字对齐 `scanParkingBoard` 的落盘：两臂 + 四态 counts + entries/stale）。 */
+function carrierFixture(root, {
+  counts = { 'unpark-passed': 1, 'unpark-still-blocked': 0, 'no-unpark-check': 0, 'not-evaluated': 0 },
+  entries = null, tasks = null, stale = [], nhTasks = [],
+  parkedOverrides = {}, topOverrides = {},
+} = {}) {
+  const pEntries = entries ?? [parkedEntry('gap-fixture-parked-passed')];
+  const pTasks = tasks ?? [...pEntries];
+  const nh = {
+    at: PARKING_AT, root, evaluated: true, reason: null,
+    needs_human_total: nhTasks.length, reported_stale: stale.length,
+    counts: {
+      'parking-reason-stale': stale.length, 'still-blocked': 0, 'no-registered-judge': 0,
+      'not-evaluated': nhTasks.length - stale.length,
+    },
+    stale, tasks: nhTasks,
+  };
+  const parked = {
+    at: PARKING_AT, root, evaluated: true, reason: null,
+    parked_total: pTasks.length, reported_passed: pEntries.length, timeout_ms: 10000,
+    counts, entries: pEntries, tasks: pTasks, ...parkedOverrides,
+  };
+  return { ...nh, parked, ...topOverrides };
+}
+
+function writeParkingCarrier(root, obj) {
+  const file = path.join(root, PARKING_READING_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, typeof obj === 'string' ? obj : `${JSON.stringify(obj, null, 2)}\n`);
+  return file;
+}
+
+/** 一个 body-PARKED 的任务体（与 ready-pool-check.isParked / readUnparkDeclaration 的真实形状一致）。 */
+function writeParkedTask(root, id, command = 'echo landed') {
+  const body =
+    `---\nid: ${id}\ntitle: "fixture ${id}"\nstatus: ready\nlabels:\n  - gap\nparent: null\nchildren: []\nextra: {}\n---\n` +
+    `**PARKED**（fixture, 2026-11-06 — execution suspended pending the check below）\n\n` +
+    `## Proposal\n\nFixture task for the meta-driver parking reading (well over forty non-whitespace characters).\n\n` +
+    `## Unpark\n\n- **unpark 检查（只读、可直接跑）**：\`${command}\` —— 输出 \`landed\` 即解除 park。\n`;
+  fs.mkdirSync(path.join(root, 'tasks'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tasks', `${id}.md`), body);
+}
+
+test('parking 正臂: 读数取自生产载体（计数与载体逐字一致；⛔ 不重跑探测器冒充读数）', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parking-carrier-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 前提：这个根**没有 tasks/**。现扫必然 evaluated:false（no-tasks-dir）⇒ 若实现自作主张重扫，
+  // 下面的 evaluated:true 就不可能成立（负控制内建在夹具里，⛔ 不是另加一条断言就能伪装）。
+  assert.equal(fs.existsSync(path.join(root, 'tasks')), false, '前提：夹具根没有 tasks/');
+  const counts = { 'unpark-passed': 2, 'unpark-still-blocked': 5, 'no-unpark-check': 0, 'not-evaluated': 0 };
+  const entries = [parkedEntry('gap-a'), parkedEntry('gap-b')];
+  const tasks = [...entries, parkedEntry('gap-c', 'unpark-still-blocked'), parkedEntry('gap-d', 'unpark-still-blocked')];
+  writeParkingCarrier(root, carrierFixture(root, { counts, entries, tasks }));
+
+  const r = collectParkingReadings(root, { now: Date.parse(PARKING_AT) + 1000 });
+  assert.equal(r.parked.source, 'carrier');
+  assert.equal(r.parked.evaluated, true, `载体可读时必须出判定：${JSON.stringify(r.parked)}`);
+  assert.equal(r.parked.counts, undefined === r.parked.counts ? undefined : r.parked.counts);
+  assert.deepEqual(r.parked.counts, counts, '四态计数必须与载体逐字一致（AC 的等值判据）');
+  assert.deepEqual(r.parked.entries.map((e) => e.id), ['gap-a', 'gap-b']);
+  assert.equal(r.parked.ageMs, 1000, '年龄由载体 at 与 now 算出（载体新鲜度对读数是可见的）');
+  assert.equal(r.needsHuman.source, 'carrier');
+  // 与 AC 判据同一形态的等值比较（JSON 文本级）：读出来的就是盘上那四个数。
+  const onDisk = JSON.parse(fs.readFileSync(path.join(root, PARKING_READING_REL), 'utf8'));
+  assert.equal(JSON.stringify(onDisk.parked.counts), JSON.stringify(r.parked.counts));
+});
+
+test('parking 正臂: 载体缺失 ⇒ 现跑同一个探测器（live-scan），四态齐全且回退可见', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parking-scan-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeParkedTask(root, 'gap-fixture-live-passed', 'echo landed');
+  writeParkedTask(root, 'gap-fixture-live-blocked', 'false');
+  // 前提：没有载体（否则这条用例就退化成上一条）。
+  assert.equal(fs.existsSync(path.join(root, PARKING_READING_REL)), false, '前提：夹具里没有生产载体');
+
+  const r = collectParkingReadings(root);
+  assert.equal(r.parked.source, 'live-scan');
+  assert.equal(r.parked.evaluated, true, `任务目录可读 ⇒ 必须出判定：${JSON.stringify(r.parked)}`);
+  assert.match(String(r.parked.carrierProblem), /no carrier/, '回退必须留在读数里（⛔ 静默换源）');
+  for (const k of ['unpark-passed', 'unpark-still-blocked', 'no-unpark-check', 'not-evaluated']) {
+    assert.equal(typeof r.parked.counts[k], 'number', `四态之一缺失：${k} in ${JSON.stringify(r.parked.counts)}`);
+  }
+  assert.deepEqual(r.parked.entries.map((e) => e.id), ['gap-fixture-live-passed'], '只上报「检查已通过」的那条');
+  assert.equal(r.parked.counts['unpark-still-blocked'], 1);
+});
+
+test('parking 负臂: 两路都读不成 ⇒ evaluated:false + reason，counts 为 null（⛔ 不与四态全 0 同形）', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parking-none-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 没有载体、也没有 tasks/ ⇒ 现扫同样 evaluated:false。
+  const r = collectParkingReadings(root, { allowScan: false });
+  assert.equal(r.parked.evaluated, false);
+  assert.equal(r.parked.counts, null, '未评估时 counts 必须是 null——全 0 会被读成「查过了，一条都没有」');
+  assert.equal(r.parked.entries, null);
+  assert.ok(r.parked.reason && r.parked.reason.length > 0, '未评估必须带 reason');
+  assert.equal(r.needsHuman.evaluated, false);
+  assert.equal(r.needsHuman.counts, null);
+});
+
+test('parking 负臂: 载体本身 evaluated:false（生产方落的是全 0 计数）⇒ 消费侧翻成 null，带上它自己的 reason', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parking-uneval-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const zero = { 'unpark-passed': 0, 'unpark-still-blocked': 0, 'no-unpark-check': 0, 'not-evaluated': 0 };
+  writeParkingCarrier(root, carrierFixture(root, {
+    parkedOverrides: { evaluated: false, reason: 'no-tasks-dir', counts: zero, entries: [], tasks: [], reported_passed: 0 },
+  }));
+
+  const r = collectParkingReadings(root, { allowScan: false });
+  assert.equal(r.parked.source, 'carrier', '生产方自己没评估成，仍是一个有效读数（不是本层读不懂）');
+  assert.equal(r.parked.evaluated, false);
+  assert.equal(r.parked.reason, 'no-tasks-dir');
+  assert.equal(r.parked.counts, null, '载体里的全 0 计数 ⛔ 不得原样透传（那会把「没查成」读成「全部仍阻塞」）');
+});
+
+test('parking 负臂: 载体读不懂/自相矛盾/来自别的工作区 ⇒ 不采用；allowScan:false 时是未评估而非空清单', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parking-bad-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // (a) 不是 JSON
+  writeParkingCarrier(root, '{ this is not json');
+  const a = collectParkingReadings(root, { allowScan: false });
+  assert.equal(a.parked.evaluated, false);
+  assert.match(String(a.parked.carrierProblem), /unreadable/);
+  assert.equal(a.parked.counts, null);
+
+  // (b) 自相矛盾：reported_passed 与 entries 长度不一致 ⇒ 载体不是这一版写出来的，整臂不信
+  const bad = carrierFixture(root, { parkedOverrides: { reported_passed: 9 } });
+  writeParkingCarrier(root, bad);
+  const b = collectParkingReadings(root, { allowScan: false });
+  assert.equal(b.parked.evaluated, false);
+  assert.match(String(b.parked.carrierProblem), /self-inconsistent/);
+
+  // (c) 载体描述的是另一个工作区 ⇒ 不能把别处的板读成这一轮的这块板
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parking-other-'));
+  try {
+    writeParkingCarrier(root, carrierFixture(other));
+    const c = collectParkingReadings(root, { allowScan: false });
+    assert.equal(c.parked.evaluated, false);
+    assert.match(String(c.parked.carrierProblem), /different workspace/);
+  } finally {
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('parking digest: 点名清单进摘要；计数/年龄不进（⛔ 每轮抖动的量不得唤醒语义半）', () => {
+  const withParking = (p) => {
+    const r = mkReadings('fail', 'same');
+    r.parking = p;
+    return r;
+  };
+  const arm = (over = {}) => ({
+    at: PARKING_AT, evaluated: true, reason: null, source: 'carrier', carrierProblem: null, ageMs: 1000,
+    counts: { 'unpark-passed': 1, 'unpark-still-blocked': 0, 'no-unpark-check': 4, 'not-evaluated': 0 },
+    parkedTotal: 5, reportedPassed: 1, entries: [parkedEntry('gap-goal-driver-filing-ledger')],
+    ...over,
+  });
+  const nhArm = (over = {}) => ({
+    at: PARKING_AT, evaluated: true, reason: null, source: 'carrier', carrierProblem: null, ageMs: 1000,
+    counts: { 'parking-reason-stale': 0, 'still-blocked': 0, 'no-registered-judge': 0, 'not-evaluated': 0 },
+    needsHumanTotal: 0, reportedStale: 0, stale: [], ...over,
+  });
+  const reading = (parked, needsHuman = nhArm()) => withParking({ parked, needsHuman });
+
+  const base = reading(arm());
+  // ①「解停条件已成立」这件事必须改变摘要（否则语义半不被唤醒，读数仍然到不了能处置它的层）
+  assert.notEqual(readingsDigest(base), readingsDigest(reading(arm({ entries: [], counts: { ...arm().counts, 'unpark-passed': 0, 'no-unpark-check': 5 }, reportedPassed: 0 }))),
+    '点名清单从有到无必须改变摘要');
+  assert.notEqual(readingsDigest(base), readingsDigest(reading(arm({ entries: [parkedEntry('gap-other')] }))),
+    '被点名的 id 换了必须改变摘要');
+  // ②四态里的常态计数与年龄 ⛔ 不进摘要（它们每轮都可能变，进了会让变化检测恒为真）
+  assert.equal(readingsDigest(base), readingsDigest(reading(arm({ counts: { ...arm().counts, 'unpark-still-blocked': 3 }, ageMs: 999999, at: '2026-01-01T00:00:00.000Z' }))),
+    '计数/年龄变化不得改变摘要');
+  // ③未评估与「一条都没有」不同形（硬规则 3b）
+  const unevaluated = reading(arm({ evaluated: false, reason: 'no carrier', source: null, counts: null, entries: null }));
+  const none = reading(arm({ entries: [], reportedPassed: 0, counts: { ...arm().counts, 'unpark-passed': 0, 'no-unpark-check': 5 } }));
+  assert.notEqual(readingsDigest(unevaluated), readingsDigest(none));
+  assert.notEqual(readingsDigest(unevaluated), readingsDigest(base));
+  // ④读数整维缺失 ⛔ 不得与「查过、没有一条」同形（硬规则 3b 的合格侧伪装）
+  const missing = mkReadings('fail', 'same');
+  const allUnevaluated = reading(
+    arm({ evaluated: false, reason: 'no carrier', source: null, counts: null, entries: null }),
+    nhArm({ evaluated: false, reason: 'no carrier', source: null, counts: null, stale: null }),
+  );
+  assert.notEqual(readingsDigest(missing), readingsDigest(none), '缺这一维 ⛔ 不得落成 parked:none');
+  assert.equal(readingsDigest(missing), readingsDigest(allUnevaluated), '缺这一维与两臂皆未评估同 token');
+  // ⑤needs-human 臂同一条纪律（兄弟实例，硬规则 5b）
+  assert.notEqual(readingsDigest(base), readingsDigest(reading(arm(), nhArm({ stale: [{ id: 'gap-nh', state: 'parking-reason-stale', judge: 'unsatisfiableUnannotatedAc', recordedReason: 'x', currentHits: [], note: 'n' }], reportedStale: 1, counts: { 'parking-reason-stale': 1, 'still-blocked': 0, 'no-registered-judge': 0, 'not-evaluated': 0 } }))),
+    'needs-human 停放理由失效也必须改变摘要');
+  // ⑥纯函数：⛔ 不改输入、⛔ 不抛（缺字段的旧读数照样能算）
+  assert.deepEqual(readingsDigestPartsForParking(undefined).length, 2);
+});
+
+// ── 裁定等待读数（gap-meta-collectreadings）──────────────────────────────────────────────────────
+//
+// 缺陷原样：`collectReadings` 的 `goals` 只投影 `status === "active"`，而决策通道写下的**升级目标
+// 本身**是 draft GOAL ⇒ 机制自己写下一次升级后，下一轮完全看不见它（实测连续 22 轮逐字相同的建议），
+// 也分不清「升级已提出、在等人」与「从未升级过」。
+const DRAFT_RECORDS = [
+  { id: 'GOAL-002', title: 'b', status: 'draft' },
+  { id: 'GOAL-010', title: 'c', status: 'draft' },
+  { id: 'GOAL-001', title: 'a', status: 'active' },
+  { id: 'GOAL-003', title: 'd', status: 'achieved' },
+  { id: 'AC-009', title: 'not a goal', status: 'draft' },
+];
+
+test('selectDraftGoals 正臂: 只取 status:draft 的 GOAL 记录，按 id 排序（⛔ 不混入 active/achieved/AC）', () => {
+  assert.deepEqual(selectDraftGoals(DRAFT_RECORDS), [
+    { id: 'GOAL-002', title: 'b' },
+    { id: 'GOAL-010', title: 'c' },
+  ]);
+});
+
+test('selectDraftGoals 负臂: status 非字符串、id 非 GOAL- 前缀都不命中（⛔ 布尔化的存在性检查）', () => {
+  assert.deepEqual(selectDraftGoals([
+    { id: 'GOAL-004', status: 7 },
+    { id: 'GOAL-005' },
+    { id: 'goal-006', status: 'draft' },
+    { id: 'AC-010', status: 'draft' },
+  ]), []);
+});
+
+test('deriveDraftGoals 正臂: ageDays 量自【首次加入 git 的提交】（秒→毫秒），ageBasis 记来源', () => {
+  const nowMs = Date.UTC(2026, 11, 6, 0, 0, 0);
+  const tenDaysAgoSecs = Math.floor(nowMs / 1000) - 10 * 86400;
+  const rows = deriveDraftGoals(DRAFT_RECORDS, {
+    root: '/nonexistent-root', nowMs, firstAddSecs: new Map([['GOAL-002', tenDaysAgoSecs]]),
+    // git 答得出的那条⛔ 不得再去问 mtime（两条支路混了这里就红）。
+    mtimeMsOf: (id) => { if (id === 'GOAL-002') throw new Error('mtime must not be consulted when git answers'); return nowMs - 5 * 86400_000; },
+  });
+  assert.equal(rows.length, 2);
+  const g2 = rows.find((r) => r.id === 'GOAL-002');
+  assert.equal(g2.status, 'draft');
+  assert.equal(g2.ageBasis, 'git-first-add');
+  assert.equal(g2.ageDays, 10);
+  // git 答不出这一条 ⇒ 退到 mtime，且 basis 必须与 git 支路区分开（弱基准不得冒充强基准）
+  const g10 = rows.find((r) => r.id === 'GOAL-010');
+  assert.equal(g10.ageBasis, 'file-mtime');
+  assert.equal(g10.ageDays, 5);
+});
+
+test('deriveDraftGoals 负臂: 两路都量不到 ⇒ ageDays:null + ageBasis:"unmeasured"（⛔ 不报 0）', () => {
+  const nowMs = Date.UTC(2026, 11, 6);
+  const rows = deriveDraftGoals(DRAFT_RECORDS, {
+    root: '/nonexistent-root', nowMs, firstAddSecs: null, mtimeMsOf: () => null,
+  });
+  for (const r of rows) {
+    assert.equal(r.ageDays, null, '量不到就是 null——0 是「刚刚升级」的取值，与「没量成」不同形');
+    assert.equal(r.ageBasis, 'unmeasured');
+  }
+  // 反方向：mtime 取到时必须是数字，且 mtime 支路自带它的自证 token（证明这一维不是恒 null）
+  const ok = deriveDraftGoals([{ id: 'GOAL-002', status: 'draft' }], {
+    root: '/x', nowMs, firstAddSecs: null, mtimeMsOf: () => nowMs - 3 * 86400_000,
+  });
+  assert.equal(ok[0].ageBasis, 'file-mtime');
+  assert.equal(ok[0].ageDays, 3);
+});
+
+test('deriveDraftGoals: 提交时刻晚于本机 now（时钟回拨）⇒ 截断为 0，⛔ 不产出负年龄', () => {
+  const nowMs = Date.UTC(2026, 11, 6);
+  const futureSecs = Math.floor(nowMs / 1000) + 3600;
+  const rows = deriveDraftGoals([{ id: 'GOAL-002', status: 'draft' }], {
+    root: '/x', nowMs, firstAddSecs: new Map([['GOAL-002', futureSecs]]),
+  });
+  assert.equal(rows[0].ageDays, 0);
+});
+
+test('readGoalFirstAddSecs: 真 git 仓库里取到首次加入提交；⛔ 取最早那次（倒序输出被正确处理）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-draft-age-'));
+  // 两次提交的**日期必须不同**，否则「取首次加入」与「取最后一次改动」在本用例里同值 ⇒ 断言恒真。
+  const commit = (msg, iso, authorIso = iso) => {
+    execFileSync('git', ['-C', root, 'add', '-A'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', root, 'commit', '-q', '-m', msg], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid',
+        GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid',
+        GIT_AUTHOR_DATE: authorIso, GIT_COMMITTER_DATE: iso,
+      },
+    });
+  };
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+  git('init', '-q');
+  fs.mkdirSync(path.join(root, 'goals'));
+  // 非 ASCII slug（本仓库 goals/ 全是中文）——core.quotePath 若不关，前缀就取不出来。
+  const f = path.join(root, 'goals', 'GOAL-777-中文标题.md');
+  fs.writeFileSync(f, '---\nid: GOAL-777\nstatus: draft\n---\n');
+  commit('goals: GOAL-777 create', '2026-11-01T00:00:00+00:00');
+  const added = Number(git('log', '-1', '--format=%ct'));
+  // 后续一次修改（⛔ 不得被当成「首次加入」）
+  fs.writeFileSync(f, '---\nid: GOAL-777\nstatus: draft\ntitle: rewritten\n---\n');
+  commit('goals: GOAL-777 rewrite', '2026-12-01T00:00:00+00:00');
+  assert.notEqual(Number(git('log', '-1', '--format=%ct')), added, '前提：两次提交时刻不同');
+  const first = readGoalFirstAddSecs(root);
+  assert.ok(first instanceof Map, '能读出 ⇒ Map（⛔ 不返回 null）');
+  assert.equal(first.get('GOAL-777'), added, '取【首次加入】的那一刻，而不是最后一次改动');
+});
+
+test('readGoalFirstAddSecs 负控: 不是 git 仓库 ⇒ null（未评估，⛔ 不返回空表冒充「没有历史」）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-draft-age-nogit-'));
+  assert.equal(readGoalFirstAddSecs(root), null);
+});
+
+test('goalFileMtimeMs: 认 store 的两种命名（<id>.md / <id>-*.md），别的 id 不串味', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-draft-mtime-'));
+  fs.mkdirSync(path.join(root, 'goals'));
+  fs.writeFileSync(path.join(root, 'goals', 'GOAL-771-中文.md'), 'x');
+  fs.writeFileSync(path.join(root, 'goals', 'GOAL-7710-别的.md'), 'x');
+  const t = goalFileMtimeMs(root, 'GOAL-771');
+  assert.equal(typeof t, 'number');
+  assert.ok(t > 0);
+  assert.equal(goalFileMtimeMs(root, 'GOAL-999'), null);
+});
+
+test('readingsDigestPartsForDraftGoals: id 集进摘要，ageDays ⛔ 不进（否则闸恒不相等）', () => {
+  const row = (id, ageDays, ageBasis = 'git-first-add') => ({ id, title: null, status: 'draft', ageDays, ageBasis });
+  assert.deepEqual(readingsDigestPartsForDraftGoals([row('GOAL-002', 1)]), ['draft:GOAL-002']);
+  // age 变 ⇒ 摘要不变
+  assert.deepEqual(
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 1)]),
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 400)]),
+  );
+  // 人群变 ⇒ 摘要变（升级出现/消失是真正的结论变更）
+  assert.notDeepEqual(
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 1)]),
+    readingsDigestPartsForDraftGoals([row('GOAL-002', 1), row('GOAL-010', 2)]),
+  );
+  // 三态：缺席 ≠ 空 ⇒ 独立 token（硬规则 3b）
+  assert.deepEqual(readingsDigestPartsForDraftGoals(undefined), ['draft:not-evaluated']);
+  assert.deepEqual(readingsDigestPartsForDraftGoals(null), ['draft:not-evaluated']);
+  assert.deepEqual(readingsDigestPartsForDraftGoals([]), ['draft:none']);
+  assert.notDeepEqual(readingsDigestPartsForDraftGoals([]), readingsDigestPartsForDraftGoals(undefined));
+});
+
+test('readingsDigest: draft 人群变化唤醒语义半；只有 ageDays 变化时摘要不变', () => {
+  const base = mkReadings('pass', 'same');
+  const withDraft = (ageDays, id = 'GOAL-002') => ({
+    ...base, draftGoals: [{ id, title: null, status: 'draft', ageDays, ageBasis: 'git-first-add' }],
+  });
+  assert.notEqual(readingsDigest(base), readingsDigest(withDraft(1)), '一条新 draft == 新升级 ⇒ 摘要必须变');
+  assert.equal(readingsDigest(withDraft(1)), readingsDigest(withDraft(9)), '仅年龄变化 ⇒ 摘要不变（⛔ 每轮唤醒）');
+  assert.notEqual(readingsDigest(withDraft(1)), readingsDigest(withDraft(1, 'GOAL-003')), '人群换了 ⇒ 摘要变');
+});
+
+// ── gap-meta-readingsdigestpartsforparking：readings 的每一个顶层键都必须在 probe 规格里被声明 ──
+//
+// 缺陷原样：`plugin/probes/meta-driver.md` 只声明了 readings 的**一部分**顶层键（goals/criteria/
+// divergences/drivers/syncHealth/metaRecords/focus），而 `timeSeries` / `inertCheckers` /
+// `actionRecordFailures` / `parking` 四个键每轮随 readings 一并送到语义半，却既无释义也无处置口径
+// ⇒ 读到了、但没有任何动作由它触发（兄弟实例 gap-meta-addressedtasks-input-without-output-channel）。
+//
+// ⛔ 键清单【不写死在测试里】：从 `MetaRoundReadings` 的接口体按位置取。写死一份清单会在下一次给
+// readings 加键时静默过期，而「静默过期」正是本缺陷的形态（硬规则 5b）。
+const META_DRIVER_SRC_PATH = path.join(repoRoot, 'plugin', 'scripts', 'meta-driver.ts');
+const META_DRIVER_SPEC_PATH = path.join(repoRoot, 'plugin', 'probes', 'meta-driver.md');
+const META_DRIVER_SRC = fs.readFileSync(META_DRIVER_SRC_PATH, 'utf8');
+const META_DRIVER_SPEC = fs.readFileSync(META_DRIVER_SPEC_PATH, 'utf8');
+
+/** 反空转断言点名的键：`timeSeries` / `inertCheckers` / `actionRecordFailures` / `parking`（上一任务）
+ *  + `draftGoals`（gap-meta-collectreadings——加维度就必须同时加声明块，这里让它一并被密度/口径判）。 */
+const UNDECLARED_READINGS_KEYS = ['timeSeries', 'inertCheckers', 'actionRecordFailures', 'parking', 'draftGoals', 'goalAcTasks'];
+
+/** 处置口径必须落到的输出通道词表（parking 的处置面是「人/manager」，故 manager 也在内）。 */
+const DISPOSITION_CHANNELS = ['divergences', 'proposals', 'autoDrive', 'decisions', 'metaRecordOpinions', 'manager'];
+
+/** 负控材料：造一份「从未声明该键」的规格——删掉声明块，并抹掉残留提及。
+ *  ⛔ 只删块不抹提及是不够的：`includes` 会被散文里的同名提及满足（`Unparking` 就含 `parking`），
+ *  那样负控永远取不到假，等于没做负控。 */
+function specWithoutDeclaration(text, key) {
+  const block = probeKeyBlock(text, key);
+  assert.ok(block, `${key}: 先决条件——当前规格里必须有声明块，否则这个负控测的是别的东西`);
+  return text.replace(block, '').split(key).join('〔removed〕');
+}
+
+test('AC1: readings 的每一个顶层键都在 probe 规格里被具名（键清单取自接口声明，⛔ 非手写清单）', () => {
+  const keys = readingsTopLevelKeys(META_DRIVER_SRC);
+  assert.notEqual(keys, null, `接口 ${META_ROUND_READINGS_INTERFACE} 的键清单必须能读出（⛔ 读不出不得当成"没有缺声明"）`);
+  assert.ok(keys.length > 0, '键清单不能为空');
+  // 反空转：清单里必须真有本任务点名的四个键 + 两个原本就在的老键——否则「零缺声明」可能只是清单没取全
+  for (const k of [...UNDECLARED_READINGS_KEYS, 'goals', 'focus']) {
+    assert.ok(keys.includes(k), `从接口取出的键清单缺 ${k}：${keys.join(',')}`);
+  }
+  const missing = undeclaredReadingsKeys(keys, META_DRIVER_SPEC);
+  assert.notEqual(missing, null, '键清单与规格都可读 ⇒ 必须给出判定（⛔ 不得停在未评估）');
+  assert.deepEqual(missing, [], `probe 规格里缺这些 readings 键的声明：${(missing ?? []).join(',')}`);
+});
+
+test('AC1 负控: 少声明一个键 ⇒ 判红并点名它（四个键逐个取假，且原规格必须为绿）', () => {
+  const keys = readingsTopLevelKeys(META_DRIVER_SRC);
+  for (const key of UNDECLARED_READINGS_KEYS) {
+    const damaged = specWithoutDeclaration(META_DRIVER_SPEC, key);
+    assert.deepEqual(undeclaredReadingsKeys(keys, damaged), [key],
+      `删掉 ${key} 的声明后判据必须点名它（否则这一条与「恒绿」同形）`);
+    // 另一个方向：原规格必须判绿——两个方向都断，防「判据恒红」这种同样无信息的形态
+    assert.deepEqual(undeclaredReadingsKeys(keys, META_DRIVER_SPEC), []);
+  }
+});
+
+test('AC1 未评估态: 接口读不出 / 规格为空 ⇒ null（⛔ 不与 [] =「查过、全声明」同形，硬规则 3b）', () => {
+  assert.equal(readingsTopLevelKeys('export interface MetaRoundReadings { }'), null, '空接口体 ⇒ 未评估');
+  assert.equal(readingsTopLevelKeys('no such interface here'), null, '没有该接口 ⇒ 未评估');
+  assert.equal(readingsTopLevelKeys(''), null);
+  const keys = readingsTopLevelKeys(META_DRIVER_SRC);
+  assert.equal(undeclaredReadingsKeys(null, META_DRIVER_SPEC), null, '键清单读不出 ⇒ 未评估');
+  assert.equal(undeclaredReadingsKeys([], META_DRIVER_SPEC), null, '空键清单 ⇒ 未评估（空清单判什么都恒绿）');
+  assert.equal(undeclaredReadingsKeys(keys, ''), null, '规格为空 ⇒ 未评估');
+  assert.equal(undeclaredReadingsKeys(keys, '   \n'), null);
+});
+
+test('AC2: 每个被点名的键各自的声明块有释义与处置口径（⛔ 不是只出现一个词）', () => {
+  for (const key of UNDECLARED_READINGS_KEYS) {
+    const block = probeKeyBlock(META_DRIVER_SPEC, key);
+    assert.notEqual(block, null, `${key}: 必须有一个属于它自己的项目符号声明块（⛔ 不是散文里的提及）`);
+    assert.ok(block.startsWith(`- \`${key}\``), `${key}: 块首必须点出键名`);
+    // 释义：块必须有实质内容，⛔ 不是 `- \`parking\`: see readings`
+    assert.ok(declarationDensity(block) >= 200,
+      `${key}: 声明块太薄（非空白字符 ${declarationDensity(block)}）——释义与处置口径都要在块里`);
+    // 处置口径：块必须把读数落到一条输出通道（或「人/manager」这类人处置面）上
+    assert.ok(DISPOSITION_CHANNELS.some((c) => block.includes(c)),
+      `${key}: 处置口径缺失——块里没有任何输出通道（${DISPOSITION_CHANNELS.join(' / ')}）`);
+  }
+  // parking 的处置口径是任务点名的那个具体口径（两条都断，缺任一条即红）
+  const parking = probeKeyBlock(META_DRIVER_SPEC, 'parking');
+  assert.match(parking, /unpark-passed/, 'parking 必须点名「解停检查已通过」那一群');
+  assert.match(parking, /human\/manager|人\/manager|manager/, 'parking 的点名 id 必须路由到人/manager');
+  assert.match(parking, /⛔[\s\S]{0,400}PARKED|PARKED[\s\S]{0,400}⛔/,
+    '⛔ 机件不自行删标记——这条禁令必须写在 parking 的声明块里');
+});
+
+test('AC2 负控: 把声明块削成一句「见 readings」⇒ 释义与处置口径都判红（判据能取假）', () => {
+  const thin = META_DRIVER_SPEC.replace(probeKeyBlock(META_DRIVER_SPEC, 'timeSeries'), '- `timeSeries`: see readings.');
+  const block = probeKeyBlock(thin, 'timeSeries');
+  assert.notEqual(block, null);
+  assert.ok(declarationDensity(block) < 200, `负控样本必须低于密度下限，否则这一条测的不是密度：${declarationDensity(block)}`);
+  assert.ok(!DISPOSITION_CHANNELS.some((c) => block.includes(c)), '负控样本必须不带任何输出通道');
+  // 另一个方向：真规格在同两条断言上必须通过
+  const real = probeKeyBlock(META_DRIVER_SPEC, 'timeSeries');
+  assert.ok(declarationDensity(real) >= 200);
+  assert.ok(DISPOSITION_CHANNELS.some((c) => real.includes(c)));
+});
+
+// ── DivergenceKind ↔ probe 规格：每一个 kind 都必须在规格里被具名 ────────────────────────────────
+//
+// 缺陷形态（与上面的 readings 顶层键同形，只换了一维；tasks/gap-meta-active-but-failing）：
+// 给 `DivergenceKind` 加一个成员，而 `plugin/probes/meta-driver.md` 仍在教语义半「五类」「handler.kind
+// 只有这三种映射」——新 kind 就以【未声明的取值】抵达读者：读到了，但没有任何处置口径由它触发
+// （硬规则 3b 的反面：读者的词表里没有这个取值，它就无法区分「这是新读数」与「这是噪音」）。
+// `DIVERGENCE_HANDLER_KIND` 由 `Record<DivergenceKind, string>` 在类型层兜住；规格这一侧没有兜底，
+// 所以这里给一个。⛔ 成员清单【不写死】：从 `export type DivergenceKind` 的联合体按位置取
+// （写死清单会在下一次加 kind 时静默过期，而静默过期正是本缺陷的形态，硬规则 5b）。
+function divergenceKindMembers(src) {
+  const text = typeof src === 'string' ? src : '';
+  const at = text.indexOf('export type DivergenceKind');
+  if (at < 0) return null; // 读不出 ⇒ 未评估（⛔ 不与「没有缺声明」同形）
+  const kinds = [];
+  let closed = false;
+  for (const line of text.slice(at).split('\n').slice(1)) {
+    const m = line.match(/^\s*\|\s*"([a-z0-9-]+)"\s*(;?)\s*$/);
+    if (!m) continue;
+    kinds.push(m[1]);
+    if (m[2] === ';') { closed = true; break; }
+  }
+  // 没读到联合体结尾 / 一个成员都没读到 ⇒ 未评估，⛔ 不是「取全了」
+  return closed && kinds.length > 0 ? kinds : null;
+}
+
+test('DivergenceKind ↔ probe 规格: 每一个 kind 都在规格里被具名（清单取自类型联合，⛔ 非手写）', () => {
+  const kinds = divergenceKindMembers(META_DRIVER_SRC);
+  assert.notEqual(kinds, null, 'DivergenceKind 的成员清单必须能读出（⛔ 读不出不得当成「没有缺声明」）');
+  // 反空转：本任务新增的 kind 与五个既有 kind 都必须在清单里——否则「零缺声明」可能只是没取全
+  for (const k of ['active-but-failing', 'pass-but-unflipped', 'achieved-but-failing',
+    'no-criterion', 'not-evaluated', 'achieved-but-superseder-unmet']) {
+    assert.ok(kinds.includes(k), `从联合体取出的清单缺 ${k}：${kinds.join(',')}`);
+  }
+  const missing = kinds.filter((k) => !META_DRIVER_SPEC.includes(k));
+  assert.deepEqual(missing, [], `probe 规格里缺这些 divergence kind 的声明：${missing.join(',')}`);
+});
+
+test('DivergenceKind ↔ probe 规格 负控: 抹掉某个 kind 的全部提及 ⇒ 判据恰好点名它（判据能取假）', () => {
+  const kinds = divergenceKindMembers(META_DRIVER_SRC);
+  assert.notEqual(kinds, null);
+  for (const kind of kinds) {
+    // ⛔ 只删一处是不够的：同名的另一处提及（handler.kind 清单、输出 schema）会满足 `includes`，
+    //    那样负控永远取不到假，等于没做负控（同 specWithoutDeclaration 的道理）。
+    const damaged = META_DRIVER_SPEC.split(kind).join('〔removed〕');
+    assert.deepEqual(kinds.filter((k) => !damaged.includes(k)), [kind],
+      `抹掉 ${kind} 的全部提随后判据必须恰好点名它（否则这一条与「恒绿」同形）`);
+  }
+  // 另一个方向：原规格必须判绿——两个方向都断，防「判据恒红」这种同样无信息的形态
+  assert.deepEqual(kinds.filter((k) => !META_DRIVER_SPEC.includes(k)), []);
+});
+
+test('DivergenceKind ↔ probe 规格 未评估态: 联合体读不出 / 规格为空 ⇒ null（⛔ 不与「取全了」同形）', () => {
+  assert.equal(divergenceKindMembers('no such type here'), null);
+  assert.equal(divergenceKindMembers(''), null);
+  assert.equal(divergenceKindMembers(null), null);
+  // 有开头但没有结尾的 ';'（读了一半）⇒ 未评估，⛔ 不许把半份清单当成「取全了」
+  assert.equal(divergenceKindMembers('export type DivergenceKind =\n  | "a"\n  | "b"'), null);
 });

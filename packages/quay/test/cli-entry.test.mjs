@@ -21,6 +21,9 @@ import {
   resolveCliEntry,
   newestSourceMtime,
   fallbackWarning,
+  prebuiltDistError,
+  PrebuiltDistError,
+  SUITE_MODE_ENV,
   QUAY_CLI,
   QUAY_NATIVE_CLI,
 } from "./helpers/cli-entry.mjs";
@@ -143,4 +146,57 @@ test("QUAY_CLI and QUAY_NATIVE_CLI are resolved absolute paths", () => {
 test("newestSourceMtime returns 0 for a tree with no .ts files", () => {
   const root = makeFakePkg({ files: { "dist/quay.js": "bundle-only" } });
   assert.equal(newestSourceMtime(root), 0);
+});
+
+// ── suite mode is FAIL-CLOSED (gap-worktree-prebuild-dist-contract) ─────────────────────────────
+//
+// Inside the suite (scripts/test.sh exports QUAY_TEST_SUITE=1 at its exec-to-node boundary) a
+// missing/stale bundle must THROW a named PREBUILT_DIST_* error instead of resolving to
+// bin/quay.ts. The dev fallback (requirePrebuilt=false, the default) is covered by the tests
+// above — keeping both is the point: the fallback is explicit, not silent.
+
+test("suite mode: a missing bundle throws PREBUILT_DIST_MISSING (never bin/quay.ts)", () => {
+  const root = makeFakePkg({
+    files: { "src/index.ts": "export const x = 1;\n", "bin/quay.ts": "console.log('source');\n" },
+  });
+  assert.throws(
+    () => resolveCliEntry(root, { binName: "quay.ts", distName: "quay.js" }, { requirePrebuilt: true }),
+    (err) => {
+      assert.ok(err instanceof PrebuiltDistError, `PrebuiltDistError, got ${err?.constructor?.name}`);
+      assert.equal(err.code, "PREBUILT_DIST_MISSING");
+      assert.match(err.message, /MISSING/);
+      assert.match(err.message, /dist[/\\]quay\.js/);
+      return true;
+    },
+  );
+});
+
+test("suite mode: a stale bundle throws PREBUILT_DIST_STALE (never bin/quay.ts)", () => {
+  const root = makeFakePkg({
+    files: {
+      "src/index.ts": "export const x = 1;\n",
+      "bin/quay.ts": "console.log('source');\n",
+      "dist/quay.js": "console.log('bundle');\n",
+    },
+    mtimes: { "src/index.ts": 9000, "dist/quay.js": 3000 },
+  });
+  assert.throws(
+    () => resolveCliEntry(root, { binName: "quay.ts", distName: "quay.js" }, { requirePrebuilt: true }),
+    (err) => {
+      assert.equal(err.code, "PREBUILT_DIST_STALE");
+      assert.match(err.message, /STALE/);
+      return true;
+    },
+  );
+});
+
+test("prebuiltDistError is null for a fresh bundle and carries the preflight's tokens otherwise", () => {
+  const fresh = resolveCliEntry(
+    makeFakePkg({ files: { "src/index.ts": "x", "dist/quay.js": "y" }, mtimes: { "src/index.ts": 1000, "dist/quay.js": 2000 } }),
+    { binName: "quay.ts", distName: "quay.js" },
+  );
+  assert.equal(fresh.status, "bundle");
+  assert.equal(prebuiltDistError(fresh), null);
+  // Same token vocabulary as plugin/scripts/prebuilt-dist-preflight.sh (one grep reads both).
+  assert.equal(SUITE_MODE_ENV, "QUAY_TEST_SUITE");
 });

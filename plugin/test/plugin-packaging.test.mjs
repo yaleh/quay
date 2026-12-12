@@ -76,7 +76,7 @@ test('neither marketplace entry carries a `version` — the field is read by not
   }
 });
 
-test('plugin.json is valid JSON; skills auto-discover (no commands[]); the 14 bundled skill directories exist on disk', () => {
+test('plugin.json is valid JSON; skills auto-discover (no commands[]); the 15 bundled skill directories exist on disk', () => {
   const manifest = readJson(path.join(pluginDir, '.claude-plugin', 'plugin.json'));
   assert.equal(manifest.name, 'quay');
   // Cross-check against packages/quay's version rather than a hardcoded literal (which is
@@ -95,7 +95,7 @@ test('plugin.json is valid JSON; skills auto-discover (no commands[]); the 14 bu
   // default command scan loses nothing. This assertion keeps the field from silently returning.
   assert.equal('commands' in manifest, false,
     'plugin.json must NOT declare commands[] — skills/ is auto-scanned, and commands[] re-registers each SKILL.md as a duplicate flat command (quay:SKILL)');
-  // The 14 bundled skills still ship as auto-discovered directories. (The old invariant was
+  // The 15 bundled skills still ship as auto-discovered directories. (The old invariant was
   // `commands[]` equals the on-disk skill dirs; the source of truth moved from the manifest field
   // to the filesystem, since the manifest no longer declares them.)
   const diskSkills = fs.readdirSync(path.join(pluginDir, 'skills'))
@@ -112,12 +112,13 @@ test('plugin.json is valid JSON; skills auto-discover (no commands[]); the 14 bu
     'quay-directive',
     'quay-file-task',
     'quay-native-methodology',
+    'quay-recover-dispatch',
     'quay-task-operator',
     'quay-task-to-plan',
     'quay-webui-bootstrap-methodology',
     'routines',
   ];
-  assert.deepEqual(diskSkills, wanted, `plugin/skills/ must contain exactly the 14 bundled skill directories. Missing: ${wanted.filter((d) => !diskSkills.includes(d))}. Extra: ${diskSkills.filter((d) => !wanted.includes(d))}`);
+  assert.deepEqual(diskSkills, wanted, `plugin/skills/ must contain exactly the 15 bundled skill directories. Missing: ${wanted.filter((d) => !diskSkills.includes(d))}. Extra: ${diskSkills.filter((d) => !wanted.includes(d))}`);
 });
 
 test('M143: plugin.json declares agents[] with quay-task', () => {
@@ -742,12 +743,10 @@ test('M120: .mcp.json invokes the bundled vendor/quay/dist/quay.js, never a .ts 
 
 test('M172 (DIR-108): the vendored dist bundle is a gitignored local build artifact (not git-tracked), and carries the createRequire banner', () => {
   const distBundle = path.join(vendorDir, 'dist', 'quay.js');
-  // Regenerate via the same mechanism postinstall/CI use, in case this file is
-  // run standalone before any install step has produced the local artifact.
-  if (!existsSync(distBundle)) {
-    execFileSync('bash', [path.join(pluginDir, 'scripts', 'sync-vendor.sh')], { cwd: repoRoot, stdio: 'pipe' });
-  }
-  assert.ok(existsSync(distBundle), `vendored bundle missing and sync-vendor.sh did not produce it: ${distBundle}`);
+  // This is an artifact assertion, not an artifact producer. The default suite's
+  // setup owns sync-vendor; a missing bundle must fail here rather than starting a
+  // nested real build from a test callback (including checked-in-write preflight).
+  assert.ok(existsSync(distBundle), `vendored bundle missing; run the repository build setup before this artifact assertion: ${distBundle}`);
   // DIR-108: the bare `dist/` ignore pattern is no longer negated for this path —
   // `git check-ignore` must exit 0 (IGNORED). It threw NOT-ignored before the fix.
   let ignored = '';

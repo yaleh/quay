@@ -301,15 +301,15 @@ test("resolveCliInvocation — explicit .ts / explicit .js / source-tree / PATH 
   fs.writeFileSync(path.join(root, "packages", "quay", "bin", "quay.ts"), "");
   const src = resolveCliInvocation(root);
   assert.deepEqual(src.args, ["--experimental-strip-types", path.join(root, "packages", "quay", "bin", "quay.ts")]);
-  // PATH fallback when no source tree AND no vendor bundle.
+  // No source tree, no vendor bundle ⇒ NULL, never `quay` on PATH
+  // (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout removed that substitution).
   // `pluginRoot: null` is the explicit "there is no plugin root to probe" seam — the vendor branch
   // (`<plugin-root>/vendor/quay/dist/quay.js`, gap-start-drivers-cli-resolve-blind-to-vendor-layout-
-  // and-swallows-enoent) sits between the source tree and PATH, and would otherwise find THIS repo's
-  // real bundle here and never reach PATH.
+  // and-swallows-enoent) sits between the source tree and the install tiers, and would otherwise
+  // find THIS repo's real bundle here.
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), "sdr-cli2-"));
   const pathFallback = resolveCliInvocation(bare, undefined, { pluginRoot: null });
-  assert.equal(pathFallback.argv0, "quay");
-  assert.deepEqual(pathFallback.args, []);
+  assert.equal(pathFallback, null, "an unresolvable code root is not a PATH lookup");
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(bare, { recursive: true, force: true });
 });
@@ -368,39 +368,51 @@ test("probeServeStaleness: boolean stale is evaluated; every unreadable mode is 
   });
   await new Promise((resolve) => srv.listen(port, "127.0.0.1", resolve));
 
-  // (a) evaluated, both directions
-  assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000), { evaluated: true, stale: true, reason: null });
+  // (a) evaluated, both directions — and the server's OWN anchor is relayed verbatim
+  // (gap-serve-staleness-anchors-consumer-not-dist: a "fresh" verdict is only meaningful when the
+  // operator can see WHICH repo it was taken against).
+  body = JSON.stringify({ ok: true, stale: true, evaluated: true, anchorRepo: "/repo/quay" });
+  assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
+    { evaluated: true, stale: true, reason: null, anchorRepo: "/repo/quay" });
   body = JSON.stringify({ ok: true, stale: false, evaluated: true });
-  assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000), { evaluated: true, stale: false, reason: null });
+  assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
+    { evaluated: true, stale: false, reason: null, anchorRepo: null },
+    "an absent anchorRepo is relayed as null, never guessed");
 
-  // (b) the server's OWN not-evaluated value (stale:null) is NOT-EVALUATED here too — never "fresh"
+  // (b) the server's OWN not-evaluated value (stale:null) is NOT-EVALUATED here too — never "fresh".
+  // Its own named reason is appended (so `anchor-not-a-repo` is distinguishable from
+  // `no-quay-commit` without opening the server process), and the anchor it did resolve is relayed.
+  body = JSON.stringify({ ok: true, stale: null, evaluated: false, source: null, reason: "anchor-not-a-repo", anchorRepo: null });
+  assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
+    { evaluated: false, stale: null, reason: "health-says-not-evaluated:anchor-not-a-repo", anchorRepo: null });
+  // An older server that sends no reason keeps the bare token (backward compatible).
   body = JSON.stringify({ ok: true, stale: null, evaluated: false, source: null });
   assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
-    { evaluated: false, stale: null, reason: "health-says-not-evaluated" });
+    { evaluated: false, stale: null, reason: "health-says-not-evaluated", anchorRepo: null });
 
   // (c) missing field / wrong type / unparseable body — three distinct tokens, none "fresh"
   body = JSON.stringify({ ok: true });
   assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
-    { evaluated: false, stale: null, reason: "no-stale-field" });
+    { evaluated: false, stale: null, reason: "no-stale-field", anchorRepo: null });
   body = JSON.stringify({ stale: "yes" });
   assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
-    { evaluated: false, stale: null, reason: "stale-not-boolean" });
+    { evaluated: false, stale: null, reason: "stale-not-boolean", anchorRepo: null });
   body = "not-json-at-all";
   assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
-    { evaluated: false, stale: null, reason: "unparseable-body" });
+    { evaluated: false, stale: null, reason: "unparseable-body", anchorRepo: null });
 
   // (d) a non-200 is not a health answer
   status = 404;
   body = JSON.stringify({ stale: false });
   assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 1000),
-    { evaluated: false, stale: null, reason: "http-404" });
+    { evaluated: false, stale: null, reason: "http-404", anchorRepo: null });
   status = 200;
 
   await new Promise((resolve) => srv.close(resolve));
 
   // (e) nothing there at all
   assert.deepEqual(await probeServeStaleness("127.0.0.1", port, 500),
-    { evaluated: false, stale: null, reason: "unreachable" });
+    { evaluated: false, stale: null, reason: "unreachable", anchorRepo: null });
 });
 
 test("readServeHostPid — present / absent / unreadable are three distinguishable values, and the present one carries the WEB PORT", () => {

@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-001
 criterion: |
-  if ! node packages/quay/src/goal-store.ts get GOAL-001 >/dev/null 2>&1; then
+  if ! node packages/quay/src/core/goal-store.ts get GOAL-001 >/dev/null 2>&1; then
     echo "CAUSE=get-GOAL-001-failed — goal-store.ts get GOAL-001 非零退出（旧词表下 PHASE_ID_RE 不匹配 GOAL-001，记录被静默跳过）" >&2; exit 1
   fi
   exit 0
@@ -16,7 +16,7 @@ origin: |
   PHASE-/AC- 前缀文件 ⇒ 本 GOAL 自己的记录当前被静默跳过。
 ---
 
-**判据（能取假）**：`node packages/quay/src/goal-store.ts get GOAL-001` 退出码为 0。
+**判据（能取假）**：`node packages/quay/src/core/goal-store.ts get GOAL-001` 退出码为 0。
 
 **取假**：**今天必假**。`assertSafeId`（`goal-store.ts:116-123`）对 `GOAL-001` 抛
 `invalid goal id ... must match PHASE-NNN or AC-NNN`，退出码非 0。

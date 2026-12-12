@@ -43,7 +43,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
-import { resolveAcceptanceTimeoutMs, DEFAULT_ACCEPTANCE_TIMEOUT_MS } from "../src/kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeoutMs, DEFAULT_ACCEPTANCE_TIMEOUT_MS } from "../src/domain/gate-run-options.ts";
 import { runAcceptance } from "../src/gate/shared/acceptance-runner.ts";
 
 const GOAL_STORE = new URL("../src/core/goal-store.ts", import.meta.url).pathname;
@@ -137,17 +137,15 @@ function seedGoal(ws, goalId, acSpecs) {
 }
 
 /** Give an already-seeded AC record its OWN `timeoutMs` — the TOP rung of `resolveAcceptanceTimeout`.
- *  ⛔ The write CLI exposes no `--timeoutMs` flag, so the fixture sets the frontmatter key directly
- *  (the AC-6(c) case below is the ONLY one that needs the record rung). This is a SETUP write, never a
- *  reading: every assertion in this file is still taken through the production CLI. */
+ *  Written through the SUPPORTED write face (`goal write --timeout-ms`, tasks/gap-ac908-postmerge-
+ *  criterion-stale-carrier-and-deadline). It used to hand-prepend the frontmatter key here because
+ *  the write CLI exposed no such flag; that workaround bypassed the store's validation and auto-commit,
+ *  so a broken flag could not have failed this file. Now the fixture's own setup exercises the
+ *  production path, and the AC6(c) case below reads the result through `goal gate`'s deadline. */
 function setRecordTimeoutMs(ws, acId, ms) {
-  const goalsDir = path.join(ws, "goals");
-  const file = fs.readdirSync(goalsDir).find((f) => f.startsWith(`${acId}-`) && f.endsWith(".md"));
-  assert.ok(file, `fixture setup: ${acId} must have a record file`);
-  const p = path.join(goalsDir, file);
-  const text = fs.readFileSync(p, "utf8");
-  assert.ok(text.startsWith("---\n"), `fixture setup: ${file} must open with YAML frontmatter`);
-  fs.writeFileSync(p, `---\ntimeoutMs: ${ms}\n${text.slice("---\n".length)}`, "utf8");
+  write(ws, [acId, "--timeout-ms", String(ms)], `${acId} record-level timeoutMs=${ms}`);
+  const got = JSON.parse(goal(ws, ["get", acId]).stdout);
+  assert.equal(got.timeoutMs, ms, `fixture setup: ${acId} must actually carry timeoutMs=${ms} (got ${JSON.stringify(got.timeoutMs)})`);
 }
 
 // ── (a) `goal gate <id>` — goal-store.ts's own `gate` verb ────────────────────────────────────────
@@ -216,6 +214,28 @@ test("AC4 — --timeout 优先于 env；无 env 无 flag 时为唯一默认值 6
     if (saved === undefined) delete process.env.QUAY_ACCEPTANCE_TIMEOUT_MS;
     else process.env.QUAY_ACCEPTANCE_TIMEOUT_MS = saved;
   }
+});
+
+// ── the record rung, written through the SUPPORTED flag (gap-ac908 …) ─────────────────────────────
+// `resolveAcceptanceTimeout` puts the RECORD's own `timeoutMs` in front of the env/default chain, but
+// until `--timeout-ms` existed that value had no supported way onto a record — the field was only
+// reachable by hand-editing `goals/*.md`. This test therefore pins the WHOLE chain end to end:
+// flag → frontmatter → `goal gate`'s resolved deadline → the observed verdict. `sleep 2` is the probe
+// in BOTH directions: 3000ms lets it finish, and the env stays at 1000ms so a gate that read the env
+// alone (rather than the record first) would kill it — the verdict separates the two ladders.
+test("AC-908 AC1 — a record's `--timeout-ms` deadline governs `goal gate` (record > env)", () => {
+  const ws = makeWorkspace("record-flag");
+  seedGoal(ws, "GOAL-908", [["AC-908", { status: "draft", criterion: SLOW }]]);
+  // ⛔ `sleep 2` alone would ALSO pass under the 1000ms env if it were somehow not killed — so the
+  // discriminating readings are (i) the printed deadline is the RECORD's, and (ii) the verdict is a
+  // real `pass`, not a `not-evaluated` timeout.
+  setRecordTimeoutMs(ws, "AC-908", 3000);
+
+  const r = goal(ws, ["gate", "AC-908", "--dry-run", "--json"], { QUAY_ACCEPTANCE_TIMEOUT_MS: "1000" });
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.timeoutMs, 3000, `the RECORD's 3000ms must outrank the env's 1000ms:\n${r.stdout}${r.stderr}`);
+  assert.equal(o.verdict, "pass", `\`sleep 2\` must run to completion under the record's deadline:\n${r.stdout}${r.stderr}`);
+  assert.equal(r.status, 0, "a passing criterion exits 0");
 });
 
 test("AC5 — goal 判据的 cwd 仍是 git root：QUAY_ACCEPTANCE_CWD 不改它", () => {
@@ -373,18 +393,22 @@ test("AC2 — 60000 默认值只在一处定义，其余引用该导出常量", 
   // then sank the runner + the goal store into `core/`, so the walk covers that tree too — and
   // AC-911 deleted the src-root forwarding shims, so `core/goal-store.ts` is now the ONLY goal store
   // file and the walk reaches it (no explicit root-path push is needed or possible).
+  // 2026-12-09: the constant left `kernel/` for the sibling `domain/` package (task gap-routine-
+  // architecture-analysis-god-package-kernel-domain-vs-primitives-mix) — the walk adds that tree, so
+  // the "exactly one" reading still covers wherever the literal could reappear.
   walk(path.join(srcDir, "gate"));
   walk(path.join(srcDir, "kernel"));
+  walk(path.join(srcDir, "domain"));
   walk(path.join(srcDir, "core"));
 
   const DEFAULT_LITERAL = /=\s*60_?000\b|timeoutMs = 60000|: 60000\)/;
   const hits = files.filter((f) => DEFAULT_LITERAL.test(fs.readFileSync(f, "utf8")));
   assert.deepEqual(
     hits.map((f) => path.relative(srcDir, f)),
-    ["kernel/gate-run-options.ts"],
+    ["domain/gate-run-options.ts"],
     `exactly one definition of the default, and it is the exported constant:\n${hits.join("\n")}`,
   );
-  const utils = fs.readFileSync(path.join(srcDir, "kernel", "gate-run-options.ts"), "utf8");
+  const utils = fs.readFileSync(path.join(srcDir, "domain", "gate-run-options.ts"), "utf8");
   assert.match(utils, /export const DEFAULT_ACCEPTANCE_TIMEOUT_MS = 60000;/, "the one definition is EXPORTED (⛔ not a private literal by another name)");
   // The runner's two entry points must reference it rather than respell it — the other half of
   // "one definition": a constant nobody imports is just a comment.

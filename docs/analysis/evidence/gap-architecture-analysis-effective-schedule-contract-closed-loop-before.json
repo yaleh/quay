@@ -1,0 +1,2412 @@
+{
+  "kind": "discovery-closed-loop-report",
+  "window": {
+    "since": "2026-12-08T15:35:00Z",
+    "applies_to": "rounds only — the finding carriers are reported whole"
+  },
+  "routines": [
+    "semantic-dedup-scan",
+    "architecture-analysis"
+  ],
+  "effect_vocabulary": {
+    "kinds": [
+      "prediction-confirmed",
+      "prediction-refuted",
+      "no-prediction"
+    ],
+    "prediction_metrics": [
+      "concept_recurs_after_merge"
+    ],
+    "note": "`effect.kind` is the PREDICTION verdict (three independent values); `effect.recurrence.kind` is the mechanical recurrence sub-reading it is checked against. An effect that could not be judged is `not-evaluated:<reason>` — never one of the three."
+  },
+  "hosts": [
+    {
+      "name": "quay",
+      "root": "/data/home/yale/work/quay",
+      "shared_checkout": "/data/home/yale/work/quay",
+      "shared_checkout_reason": null,
+      "engine": {
+        "ok": true,
+        "reason": null
+      },
+      "carriers": [
+        {
+          "rel": ".quay/discovery-portfolio.jsonl",
+          "file": "/data/home/yale/work/quay/.quay/discovery-portfolio.jsonl",
+          "present": true,
+          "lines": 53,
+          "malformed_lines": 0,
+          "reason": null,
+          "kinds": {
+            "portfolio_finding": 35,
+            "portfolio_domain": 13,
+            "portfolio_correction": 5
+          }
+        },
+        {
+          "rel": ".quay/open-semantic-discovery-findings.jsonl",
+          "file": "/data/home/yale/work/quay/.quay/open-semantic-discovery-findings.jsonl",
+          "present": true,
+          "lines": 1785,
+          "malformed_lines": 0,
+          "reason": null,
+          "kinds": {
+            "scan-round": 136,
+            "cluster": 1436,
+            "ingestion": 106,
+            "evidence-store-write": 107
+          }
+        },
+        {
+          "rel": ".quay/arch-discovery-findings.jsonl",
+          "file": "/data/home/yale/work/quay/.quay/arch-discovery-findings.jsonl",
+          "present": true,
+          "lines": 352,
+          "malformed_lines": 0,
+          "reason": null,
+          "kinds": {
+            "finding": 235,
+            "scan-round": 117
+          }
+        },
+        {
+          "rel": ".quay/routine-findings.jsonl",
+          "file": "/data/home/yale/work/quay/.quay/routine-findings.jsonl",
+          "present": true,
+          "lines": 4420,
+          "malformed_lines": 0,
+          "reason": null,
+          "kinds": {
+            "scan-round": 743,
+            "finding": 2955,
+            "filing-round": 722
+          }
+        },
+        {
+          "rel": ".quay/cross-project-dogfood-findings.jsonl",
+          "file": "/data/home/yale/work/quay/.quay/cross-project-dogfood-findings.jsonl",
+          "present": true,
+          "lines": 443,
+          "malformed_lines": 0,
+          "reason": null,
+          "kinds": {
+            "dogfood-project": 235,
+            "dogfood-cluster": 156,
+            "dogfood-round": 52
+          }
+        },
+        {
+          "rel": ".quay/quality-round.jsonl",
+          "file": "/data/home/yale/work/quay/.quay/quality-round.jsonl",
+          "present": true,
+          "lines": 92493,
+          "malformed_lines": 0,
+          "reason": null,
+          "kinds": {
+            "(absent)": 92493
+          }
+        }
+      ],
+      "portfolio": {
+        "all_lines": {
+          "count": 53,
+          "origin": {
+            "autonomous-routine": 22,
+            "autonomous-experiment": 7,
+            "operator": 4,
+            "mechanical-instrument": 1,
+            "user": 1,
+            "(absent)": 18
+          },
+          "outcome": {
+            "supported": 34,
+            "refuted": 1,
+            "(absent)": 18
+          },
+          "with_fix_task": 11,
+          "with_fix_landed_commit": 11,
+          "with_recurred_field": 35,
+          "with_duplicate_of": 2
+        },
+        "findings_only": {
+          "count": 35,
+          "origin": {
+            "autonomous-routine": 22,
+            "autonomous-experiment": 7,
+            "operator": 4,
+            "mechanical-instrument": 1,
+            "user": 1
+          },
+          "outcome": {
+            "supported": 34,
+            "refuted": 1
+          },
+          "with_fix_task": 11,
+          "with_fix_landed_commit": 11,
+          "with_recurred_field": 35,
+          "with_duplicate_of": 2
+        },
+        "lines_by_kind": {
+          "portfolio_finding": 35,
+          "portfolio_domain": 13,
+          "portfolio_correction": 5
+        },
+        "finding_lines": 35,
+        "corrections": 5,
+        "overlay_lines": 18,
+        "read_reason": null,
+        "chain_population": 35,
+        "chain_population_note": "the chain is built over the CORRECTION-FOLDED rows; `findings` above is the raw line population the baseline measured"
+      },
+      "origins": {
+        "counts": {
+          "autonomous-routine": 22,
+          "autonomous-experiment": 7,
+          "operator": 4,
+          "user": 1,
+          "mechanical-instrument": 1,
+          "unknown": 0
+        },
+        "unknown": 0,
+        "known_total": 35,
+        "autonomous": 29,
+        "autonomous_share": 0.828571,
+        "autonomous_share_note": "autonomous / findings-with-a-KNOWN-origin. The unknown count is deliberately NOT in the denominator: an unrecorded origin is not evidence of autonomy (the Proposal's explicit rule).",
+        "over_carrier_lines": {
+          "counts": {
+            "autonomous-routine": 22,
+            "autonomous-experiment": 7,
+            "operator": 4,
+            "user": 1,
+            "mechanical-instrument": 1,
+            "unknown": 18
+          },
+          "unknown": 18,
+          "known_total": 35,
+          "autonomous": 29,
+          "note": "the same enumeration over ALL parseable Portfolio lines (the baseline's population). Its unknown count is the baseline's `origin: None 18`; its autonomous numerator/denominator are unchanged, because every one of those extra lines is `unknown`."
+        },
+        "vocabulary": [
+          "autonomous-routine",
+          "autonomous-experiment",
+          "operator",
+          "user",
+          "mechanical-instrument"
+        ],
+        "autonomous_vocabulary": [
+          "autonomous-routine",
+          "autonomous-experiment"
+        ],
+        "source": "the portfolio module's own ORIGINS / AUTONOMOUS_ORIGINS — reused, not re-spelled"
+      },
+      "findings": [
+        {
+          "finding_id": "F01",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 1,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-b21041fda95500d6"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/doc-check-cache.ts,plugin/scripts/worker-fan-in.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "semantic-dedup-scan-1791733865369#doc-check-cache-vs-scoped-gate-cache",
+          "origin_carrier": ".quay/routine-findings.jsonl",
+          "verifier": "real-duplication",
+          "refuter": "not-evaluated:routine-scan-has-no-refuter-stage",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/routine-findings.jsonl",
+            "line": 2319
+          },
+          "refuter_source": {
+            "rel": ".quay/routine-findings.jsonl",
+            "line": 2319
+          },
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-routine-semantic-dedup-scan-doc-check-cache-vs-scoped-gate-cache",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "e8453216d6410950090c19eb7318c368ba63f85d",
+            "committed_at": "2026-10-11T16:05:16.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-routine-semantic-dedup-scan-doc-check-cache-vs-scoped-gate-cache.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T16:05:16.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T16:05:16.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/doc-check-cache.ts,plugin/scripts/worker-fan-in.ts",
+                  "since": "2026-10-11T16:05:16.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/doc-check-cache.ts,plugin/scripts/worker-fan-in.ts",
+                "since": "2026-10-11T16:05:16.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-routine-semantic-dedup-scan-doc-check-cache-vs-scoped-gate-cache.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:refuter",
+            "furthest_link": "verifier",
+            "missing": [
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F02",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 2,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-78c0ab1af8d0e88c"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/config-wiring-check.ts,plugin/scripts/drivable-workspace-check.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "semantic-dedup-scan-1791733865369#isDirectInvocation-pair",
+          "origin_carrier": ".quay/routine-findings.jsonl",
+          "verifier": "real-duplication",
+          "refuter": "not-evaluated:routine-scan-has-no-refuter-stage",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/routine-findings.jsonl",
+            "line": 2321
+          },
+          "refuter_source": {
+            "rel": ".quay/routine-findings.jsonl",
+            "line": 2321
+          },
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-routine-semantic-dedup-scan-isdirectinvocation-pair",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "07d807c1f1e86fa51b3ed54232a10c42a340f6a2",
+            "committed_at": "2026-10-11T16:12:08.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-routine-semantic-dedup-scan-isdirectinvocation-pair.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T16:12:08.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T16:12:08.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/config-wiring-check.ts,plugin/scripts/drivable-workspace-check.ts",
+                  "since": "2026-10-11T16:12:08.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/config-wiring-check.ts,plugin/scripts/drivable-workspace-check.ts",
+                "since": "2026-10-11T16:12:08.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-routine-semantic-dedup-scan-isdirectinvocation-pair.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:refuter",
+            "furthest_link": "verifier",
+            "missing": [
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F03",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 3,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-0a65cc6a1cf431b1"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/driver-runtime.ts,plugin/scripts/quality-gate-driver.ts,plugin/scripts/suite-driver.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "semantic-dedup-scan-1791733865369#splitArgs-isNonNegInt-trio",
+          "origin_carrier": ".quay/routine-findings.jsonl",
+          "verifier": "real-duplication",
+          "refuter": "not-evaluated:routine-scan-has-no-refuter-stage",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/routine-findings.jsonl",
+            "line": 2329
+          },
+          "refuter_source": {
+            "rel": ".quay/routine-findings.jsonl",
+            "line": 2329
+          },
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-routine-semantic-dedup-scan-splitargs-isnonnegint-trio",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "ca3346c143f01f7e692dba70850c0993402c3063",
+            "committed_at": "2026-10-11T16:08:51.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-routine-semantic-dedup-scan-splitargs-isnonnegint-trio.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T16:08:51.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T16:08:51.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/driver-runtime.ts,plugin/scripts/quality-gate-driver.ts,plugin/scripts/suite-driver.ts",
+                  "since": "2026-10-11T16:08:51.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/driver-runtime.ts,plugin/scripts/quality-gate-driver.ts,plugin/scripts/suite-driver.ts",
+                "since": "2026-10-11T16:08:51.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-routine-semantic-dedup-scan-splitargs-isnonnegint-trio.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:refuter",
+            "furthest_link": "verifier",
+            "missing": [
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F04",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 4,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-91b98b1f3749b6d4"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/direct-to-develop-bypass-check.ts,plugin/scripts/fan-in-ff-protocol-check.ts,plugin/scripts/fan-in-queueing-model.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "E-DT-1-Hp cluster 11",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-fan-in-lock-hold-pairing-two-divergent-keys",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "af268d6d5585a9f8d52b94732f3a334b0737ae52",
+            "committed_at": "2026-10-11T19:21:01.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-fan-in-lock-hold-pairing-two-divergent-keys.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T19:21:01.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T19:21:01.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/direct-to-develop-bypass-check.ts,plugin/scripts/fan-in-ff-protocol-check.ts,plugin/scripts/fan-in-queueing-model.ts",
+                  "since": "2026-10-11T19:21:01.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/direct-to-develop-bypass-check.ts,plugin/scripts/fan-in-ff-protocol-check.ts,plugin/scripts/fan-in-queueing-model.ts",
+                "since": "2026-10-11T19:21:01.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-fan-in-lock-hold-pairing-two-divergent-keys.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F05",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 5,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-a57162d1057a8d7e"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/per-task-suite-record-check.ts,plugin/scripts/per-task-suite-record.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "E-HYPGEN-AB-1-B cluster 8",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-per-task-suite-record-required-fields-declared-twice",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "70654579464555f7ddda05fc711b7a55307f8cf5",
+            "committed_at": "2026-10-11T18:05:09.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-per-task-suite-record-required-fields-declared-twice.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T18:05:09.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T18:05:09.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/per-task-suite-record-check.ts,plugin/scripts/per-task-suite-record.ts",
+                  "since": "2026-10-11T18:05:09.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/per-task-suite-record-check.ts,plugin/scripts/per-task-suite-record.ts",
+                "since": "2026-10-11T18:05:09.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-per-task-suite-record-required-fields-declared-twice.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F06",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 6,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-1a6e49f23c964dbd"
+          },
+          "concept_key": "open-semantic-discovery|checker-io.ts,checker-mechanical-spine-check.ts,driver-result.ts,outer-anchor-check.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "E-HYPGEN-ACCEPT-1 cluster 5",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-ac69-malformed-record-exits-3-and-passes-the-static-gate",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "fb9ff39947be03d1695644d83031d54aadb3459f",
+            "committed_at": "2026-10-11T17:00:17.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-ac69-malformed-record-exits-3-and-passes-the-static-gate.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T17:00:17.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T17:00:17.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|checker-io.ts,checker-mechanical-spine-check.ts,driver-result.ts,outer-anchor-check.ts",
+                  "since": "2026-10-11T17:00:17.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|checker-io.ts,checker-mechanical-spine-check.ts,driver-result.ts,outer-anchor-check.ts",
+                "since": "2026-10-11T17:00:17.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-ac69-malformed-record-exits-3-and-passes-the-static-gate.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F07",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 7,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-62ff4ccd66d64e75"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/driver-config.ts,plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/test/driver-config.test.mjs,plugin/test/meta-driver.test.mjs,plugin/test/probe-routine.test.mjs,tasks/gap-routine-quota-window-ms-parsed-but-inert.md",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "operator",
+          "origin_class": "known-non-autonomous",
+          "origin_ref": "gap-routine-quota-window-ms-parsed-but-inert",
+          "origin_carrier": "tasks/gap-routine-quota-window-ms-parsed-but-inert.md",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:tasks/gap-routine-quota-window-ms-parsed-but-inert.md",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:tasks/gap-routine-quota-window-ms-parsed-but-inert.md",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-routine-quota-window-ms-parsed-but-inert",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "60597759e0fbb41fba78002d81e935e25389eb2c",
+            "committed_at": "2026-10-11T15:32:22.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-routine-quota-window-ms-parsed-but-inert.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T15:32:22.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T15:32:22.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/driver-config.ts,plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/test/driver-config.test.mjs,plugin/test/meta-driver.test.mjs,plugin/test/probe-routine.test.mjs,tasks/gap-routine-quota-window-ms-parsed-but-inert.md",
+                  "since": "2026-10-11T15:32:22.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/driver-config.ts,plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/test/driver-config.test.mjs,plugin/test/meta-driver.test.mjs,plugin/test/probe-routine.test.mjs,tasks/gap-routine-quota-window-ms-parsed-but-inert.md",
+                "since": "2026-10-11T15:32:22.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-routine-quota-window-ms-parsed-but-inert.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F08",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 8,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-395bbe11bccdd285"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/test/meta-driver.test.mjs,tasks/gap-errorsignature-merges-different-exit-codes.md",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "operator",
+          "origin_class": "known-non-autonomous",
+          "origin_ref": "gap-errorsignature-merges-different-exit-codes",
+          "origin_carrier": "tasks/gap-errorsignature-merges-different-exit-codes.md",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:tasks/gap-errorsignature-merges-different-exit-codes.md",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:tasks/gap-errorsignature-merges-different-exit-codes.md",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-errorsignature-merges-different-exit-codes",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "dcf7a58168f8a145dc051003e5ed93df038004fc",
+            "committed_at": "2026-10-11T15:46:39.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-errorsignature-merges-different-exit-codes.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T15:46:39.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T15:46:39.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/test/meta-driver.test.mjs,tasks/gap-errorsignature-merges-different-exit-codes.md",
+                  "since": "2026-10-11T15:46:39.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/test/meta-driver.test.mjs,tasks/gap-errorsignature-merges-different-exit-codes.md",
+                "since": "2026-10-11T15:46:39.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-errorsignature-merges-different-exit-codes.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F09",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 9,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-3d0c7bd97c144678"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/scripts/routine-file-gate.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "operator",
+          "origin_class": "known-non-autonomous",
+          "origin_ref": "EXP-99aa24ac34d53b6a",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-meta-driver-admission-gates-pass-when-they-cannot-know",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "28ede6e3f4d09761e05c9d4cd054c79a52f4621f",
+            "committed_at": "2026-10-11T15:17:21.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-meta-driver-admission-gates-pass-when-they-cannot-know.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T15:17:21.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T15:17:21.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/scripts/routine-file-gate.ts",
+                  "since": "2026-10-11T15:17:21.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/scripts/routine-file-gate.ts",
+                "since": "2026-10-11T15:17:21.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-meta-driver-admission-gates-pass-when-they-cannot-know.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F10",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 10,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-6e269513ab3de1cc"
+          },
+          "concept_key": "open-semantic-discovery|packages/quay-native/src/mcp-server.ts,packages/quay/src/mcp-handlers.ts,packages/quay/src/serve-goal.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "mechanical-instrument",
+          "origin_class": "known-non-autonomous",
+          "origin_ref": "enum-surface-parity-check.ts",
+          "origin_carrier": "plugin/scripts/capability-catalog-declarations.json",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:plugin/scripts/capability-catalog-declarations.json",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:plugin/scripts/capability-catalog-declarations.json",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-goal-needs-human-missing-from-three-goal-surfaces",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "c9b140609aa8b840914b7051049eaabb91408f38",
+            "committed_at": "2026-10-11T13:17:26.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-goal-needs-human-missing-from-three-goal-surfaces.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T13:17:26.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T13:17:26.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|packages/quay-native/src/mcp-server.ts,packages/quay/src/mcp-handlers.ts,packages/quay/src/serve-goal.ts",
+                  "since": "2026-10-11T13:17:26.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|packages/quay-native/src/mcp-server.ts,packages/quay/src/mcp-handlers.ts,packages/quay/src/serve-goal.ts",
+                "since": "2026-10-11T13:17:26.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-goal-needs-human-missing-from-three-goal-surfaces.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F11",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 11,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-869a32404dcbac9e"
+          },
+          "concept_key": "open-semantic-discovery|.quay/config.yml,tasks/gap-in-round-suite-rerun-never-executed-in-production.md",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "operator",
+          "origin_class": "known-non-autonomous",
+          "origin_ref": "gap-in-round-suite-rerun-never-executed-in-production",
+          "origin_carrier": "tasks/gap-in-round-suite-rerun-never-executed-in-production.md",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:tasks/gap-in-round-suite-rerun-never-executed-in-production.md",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:tasks/gap-in-round-suite-rerun-never-executed-in-production.md",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-in-round-suite-rerun-never-executed-in-production",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "be11203fa495a4629aa1408e09ec162d7b1f7724",
+            "committed_at": "2026-10-11T13:00:31.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-in-round-suite-rerun-never-executed-in-production.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-11T13:00:31.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-11T13:00:31.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|.quay/config.yml,tasks/gap-in-round-suite-rerun-never-executed-in-production.md",
+                  "since": "2026-10-11T13:00:31.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|.quay/config.yml,tasks/gap-in-round-suite-rerun-never-executed-in-production.md",
+                "since": "2026-10-11T13:00:31.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-in-round-suite-rerun-never-executed-in-production.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "F12",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 12,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-5b5f92cddfc5bf5d"
+          },
+          "concept_key": "open-semantic-discovery|plugin/scripts/meta-driver.ts,plugin/scripts/probe-routine.ts,plugin/scripts/routine-file-gate.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "user",
+          "origin_class": "known-non-autonomous",
+          "origin_ref": "EXP-99aa24ac34d53b6a",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter+task+merge+effect",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter",
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "N01",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 13,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-afbdb61777b4084a"
+          },
+          "concept_key": "open-semantic-discovery|fan-in-ts-typecheck-gate.ts,prepare-admission-check.ts,select-tests-for-touches.ts,touches-orthogonality-check.ts,touches-parser.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "E-HYPGEN-ACCEPT-1 cluster 7",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "refuted",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter+task+merge+effect",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter",
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "GAIN1-CTRL-c10",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 27,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-18e675aff86564f8"
+          },
+          "concept_key": "open-semantic-discovery|self-report-vocab-audit.ts,self-report-vocab-check.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "GAIN1-CTRL-c10",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "gap-self-report-vocab-audit-check-pattern-tables-diverge",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "9f00e3014a79622ea62ca03e317cfadc3e1b0e3c",
+            "committed_at": "2026-10-12T14:39:59.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-self-report-vocab-audit-check-pattern-tables-diverge.md"
+          },
+          "effect": {
+            "kind": "no-prediction",
+            "since": "2026-10-12T14:39:59.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-12T14:39:59.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "open-semantic-discovery|self-report-vocab-audit.ts,self-report-vocab-check.ts",
+                  "since": "2026-10-12T14:39:59.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "open-semantic-discovery|self-report-vocab-audit.ts,self-report-vocab-check.ts",
+                "since": "2026-10-12T14:39:59.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction_source": "tasks/gap-self-report-vocab-audit-check-pattern-tables-diverge.md#Effect Prediction",
+            "reason": "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION"
+          },
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter"
+            ]
+          }
+        },
+        {
+          "finding_id": "GAIN1-LEARN-c11",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 28,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-b0a19a72818c6dde"
+          },
+          "concept_key": "open-semantic-discovery|pane-state-classify.ts,self-report-vocab-audit.ts,self-report-vocab-check.ts,semantic-observer-judge.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "GAIN1-LEARN-c11",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter+task+merge+effect",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter",
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "GAIN1-LEARN-c13",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 29,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-21d4e4db293b2027"
+          },
+          "concept_key": "open-semantic-discovery|anti-drift-touches-check.ts,fan-in-ts-typecheck-gate.ts,touches-orthogonality-check.ts,touches-parser.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-the-portfolio-row-itself (no origin record resolved)",
+          "origin": "autonomous-experiment",
+          "origin_class": "autonomous",
+          "origin_ref": "GAIN1-LEARN-c13",
+          "origin_carrier": ".quay/discovery-experience-ledger.jsonl",
+          "verifier": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter": "not-evaluated:no-verdict-reader-for-origin_carrier:.quay/discovery-experience-ledger.jsonl",
+          "refuter_cause": null,
+          "verifier_source": null,
+          "refuter_source": null,
+          "confirmed": null,
+          "outcome": "refuted",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:verifier+refuter+task+merge+effect",
+            "furthest_link": "carrier",
+            "missing": [
+              "verifier",
+              "refuter",
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-13T00:25:46.754Z#1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 33,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-2a4b1b8f46313886"
+          },
+          "concept_key": "recurrence|cap-counts-subagents-check.ts,fast-mode-telemetry.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/open-semantic-discovery-findings.jsonl:44",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-13T00:25:46.754Z#1",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 44
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 44
+          },
+          "confirmed": true,
+          "outcome": "refuted",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-13T01:10:43.215Z#2",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 34,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-5b4ee52edf4de990"
+          },
+          "concept_key": "invariant|over90-task-gate.ts,supervisor-preempt-candidates.ts,task-status.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/open-semantic-discovery-findings.jsonl:105",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-13T01:10:43.215Z#2",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 105
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 105
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "gap-over90-task-gate-taskstatus-literal-unreachable-for-any-real-status-fix-or-retire",
+          "task_status": "done",
+          "merge_commit": {
+            "sha": "537e53dc534c8f279cda9fb3f572e06344e54ebd",
+            "committed_at": "2026-10-13T04:22:56.000Z",
+            "on_branch": true,
+            "branch": "develop",
+            "reason": "DONE_SUBJECT_ON_develop:tasks/gap-over90-task-gate-taskstatus-literal-unreachable-for-any-real-status-fix-or-retire.md"
+          },
+          "effect": {
+            "kind": "prediction-confirmed",
+            "since": "2026-10-13T04:22:56.000Z",
+            "recurrence": {
+              "kind": "no-recurrence-after-fix",
+              "since": "2026-10-13T04:22:56.000Z",
+              "readings": [
+                {
+                  "source": "open-semantic-discovery-carrier",
+                  "evaluated": true,
+                  "concept_key": "invariant|over90-task-gate.ts,supervisor-preempt-candidates.ts,task-status.ts",
+                  "since": "2026-10-13T04:22:56.000Z",
+                  "recurred": false,
+                  "later_occurrences": [],
+                  "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+                },
+                {
+                  "source": "architecture-evidence-store",
+                  "evaluated": true,
+                  "recurred": false,
+                  "evidence_outcome_ids": [],
+                  "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+                }
+              ],
+              "reason": "EVERY_READING_WAS_TAKEN_AND_NONE_FOUND_A_RECURRENCE"
+            },
+            "readings": [
+              {
+                "source": "open-semantic-discovery-carrier",
+                "evaluated": true,
+                "concept_key": "invariant|over90-task-gate.ts,supervisor-preempt-candidates.ts,task-status.ts",
+                "since": "2026-10-13T04:22:56.000Z",
+                "recurred": false,
+                "later_occurrences": [],
+                "reason": "NO_LATER_OCCURRENCE_OF_THIS_CONCEPT_KEY"
+              },
+              {
+                "source": "architecture-evidence-store",
+                "evaluated": true,
+                "recurred": false,
+                "evidence_outcome_ids": [],
+                "reason": "NO_LATER_OUTCOME_ON_SAME_COMPONENTS"
+              }
+            ],
+            "prediction": {
+              "metric": "concept_recurs_after_merge",
+              "expected": false,
+              "statement": "修复后 `invariant|over90-task-gate.ts,supervisor-preempt-candidates.ts,task-status.ts` 这一 concept_key 不应在 merge 之后再次出现（同 key 的后续 cluster 数应为 0）。",
+              "recorded_at": "2026-10-22T16:30:00.000Z",
+              "source": "tasks/gap-over90-task-gate-taskstatus-literal-unreachable-for-any-real-status-fix-or-retire.md#Effect Prediction",
+              "recorded_after_merge": true
+            },
+            "measured": {
+              "metric": "concept_recurs_after_merge",
+              "evaluated": true,
+              "value": false,
+              "from": "no-recurrence-after-fix"
+            },
+            "reason": "THE_MEASURED_VALUE_MATCHES_THE_PREDICTION"
+          },
+          "chain": {
+            "complete": true,
+            "closed": true,
+            "closed_reason": "EVERY_LINK_IS_A_VALUE_AND_THE_PREDICTION_MATCHED_THE_MEASUREMENT",
+            "furthest_link": "effect",
+            "missing": []
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-3283888-1791886325773-a7wnts::c1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 37,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-3677efc8a18965cc"
+          },
+          "concept_key": "judge-round-discarded-on-unparseable-output|plugin/scripts/quality-gate-driver.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:7",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-3283888-1791886325773-a7wnts::c1",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 7
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 7
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-943549-1791888744490-fuepz9::c3",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 38,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-4a9dfbc1449a552e"
+          },
+          "concept_key": "llm-reply-parsed-by-first-line-only|plugin/scripts/driver-runtime.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:23",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-943549-1791888744490-fuepz9::c3",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 23
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 23
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-14T00:21:50.819Z#2",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 39,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-2160839ba85148dc"
+          },
+          "concept_key": "recurrence|arch-discovery-routine.ts,cross-project-dogfood-routine.ts,discovery-method-routine.ts,open-semantic-discovery-routine.ts,probe-routine.ts,routine-scheduler.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/open-semantic-discovery-findings.jsonl:206",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-14T00:21:50.819Z#2",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 206
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 206
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-17T00:18:22.249Z#1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 40,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-95e21f387cdefb54"
+          },
+          "concept_key": "identity|anti-drift-touches-check.ts,fan-in-ts-typecheck-gate.ts,prepare-admission-check.ts,task-schema.ts,touches-orthogonality-check.ts,touches-parser.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-17T00:18:22.249Z#1",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 393
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 393
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-3268698-1792199271253-ccx5t6::c1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 41,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-54ad271dcc4df919"
+          },
+          "concept_key": "fan-in-retry-error-truncated-to-first-line|packages/quay/src/fan-in/ff-merge.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:70",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-3268698-1792199271253-ccx5t6::c1",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 70
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 70
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-17T03:27:26.763Z#1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 42,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-2775315e141bec0b"
+          },
+          "concept_key": "identity|canonical-test-files.ts,suite-bucket-select.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-17T03:27:26.763Z#1",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 399
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 399
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-18T23:40:02.925Z#3",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 43,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-23ac3944a478fbdd"
+          },
+          "concept_key": "invariant|fan-in-ac-completion-gate.ts,ready-pool-check.ts,slot-refill.ts,worker-driver.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-18T23:40:02.925Z#3",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 502
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 502
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-21T01:08:00.445Z#3",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 44,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-29f9ab3f582515f1"
+          },
+          "concept_key": "identity|direct-to-develop-bypass-check.ts,fan-in-ff-protocol-check.ts,per-task-suite-record-check.ts,per-task-suite-record.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-21T01:08:00.445Z#3",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 644
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 644
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-10-25T02:03:09.933Z#1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 45,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-994dfb158bc7e6af"
+          },
+          "concept_key": "invariant|full-suite-runner-types.ts,suite-state-trigger.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-10-25T02:03:09.933Z#1",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 856
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 856
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-771863-1793687392142-rk5czv::c1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 46,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-18ff756e071774a8"
+          },
+          "concept_key": "selector-fallback-masks-infra-failure|plugin/scripts/driver-runtime.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:284",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-771863-1793687392142-rk5czv::c1",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 284
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 284
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-771863-1793687392142-rk5czv::c2",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 47,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-80839910be3caa61"
+          },
+          "concept_key": "sync-rejection-no-debounce-escalation|plugin/scripts/driver-filters.ts,plugin/scripts/meta-driver.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:285",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-771863-1793687392142-rk5czv::c2",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 285
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 285
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-11-08T02:59:24.441Z#2",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 48,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-1e77eb13b5820c8f"
+          },
+          "concept_key": "identity|cap-counts-subagents-check.ts,fast-mode-telemetry.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-11-08T02:59:24.441Z#2",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 1439
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 1439
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-2651095-1796421270119-31wtmx::c1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 49,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-11aac3a27334c218"
+          },
+          "concept_key": "selector-infra-failure-fallback|plugin/scripts/driver-runtime.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:384",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-2651095-1796421270119-31wtmx::c1",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 384
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 384
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-3599515-1796652437065-fn2xur::c3",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 50,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-353dc327cda7f822"
+          },
+          "concept_key": "selector-fallback-charges-shuffled-candidate|plugin/scripts/driver-runtime.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:418",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-3599515-1796652437065-fn2xur::c3",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 418
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 418
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "cross-project-dogfood@cpd-3271830-1796676086612-naaczr::c1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 51,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-3a47502ac113d3ed"
+          },
+          "concept_key": "stale-hardcoded-adjudication-reason|plugin/scripts/instrument-decay-check.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "derived-from-origin-record:.quay/cross-project-dogfood-findings.jsonl:422",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "cross-project-dogfood@cpd-3271830-1796676086612-naaczr::c1",
+          "origin_carrier": ".quay/cross-project-dogfood-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 422
+          },
+          "refuter_source": {
+            "rel": ".quay/cross-project-dogfood-findings.jsonl",
+            "line": 422
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-12-08T12:21:04.650Z#1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 52,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-db72fa873b061f94"
+          },
+          "concept_key": "invariant|dashboard-kernel.ts,observation/records.ts,rework-predictors.ts,slot-refill.ts,worker-driver.ts,worker-pool.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-12-08T12:21:04.650Z#1",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 1737
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 1737
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        },
+        {
+          "finding_id": "open-semantic-discovery@2026-12-09T12:30:56.848Z#1",
+          "carrier": {
+            "rel": ".quay/discovery-portfolio.jsonl",
+            "line": 53,
+            "kind": "portfolio_finding",
+            "id": "portfolio_finding-2efa2cc95ab57203"
+          },
+          "concept_key": "invariant|relaxed-dispatch-ledger.ts,rework-predictors.ts,slot-refill.ts,worker-driver.ts,worker-pool.ts",
+          "concept_key_reason": null,
+          "concept_key_from": "the-row's-own-concept_key-field",
+          "origin": "autonomous-routine",
+          "origin_class": "autonomous",
+          "origin_ref": "open-semantic-discovery@2026-12-09T12:30:56.848Z#1",
+          "origin_carrier": ".quay/open-semantic-discovery-findings.jsonl",
+          "verifier": "supported",
+          "refuter": "supported",
+          "refuter_cause": null,
+          "verifier_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 1771
+          },
+          "refuter_source": {
+            "rel": ".quay/open-semantic-discovery-findings.jsonl",
+            "line": 1771
+          },
+          "confirmed": true,
+          "outcome": "supported",
+          "task_id": "not-evaluated:no-fix-task-on-the-row",
+          "task_status": "not-evaluated:no-fix-task-on-the-row",
+          "merge_commit": "not-evaluated:NO_FIX_TASK",
+          "effect": "not-evaluated:no-merge-commit-to-read-the-effect-after",
+          "chain": {
+            "complete": false,
+            "closed": false,
+            "closed_reason": "LINKS_NOT_VALUED:task+merge+effect",
+            "furthest_link": "refuter",
+            "missing": [
+              "task",
+              "merge",
+              "effect"
+            ]
+          }
+        }
+      ],
+      "rounds": {
+        "routine": "semantic-dedup-scan",
+        "classes": {
+          "unclassified(deep scan ran: 16 structured finding(s), 0 malfo)": 1
+        },
+        "class_table": [
+          {
+            "cls": "ran-with-clusters",
+            "count": 0
+          },
+          {
+            "cls": "ran-empty",
+            "count": 0
+          },
+          {
+            "cls": "not-due",
+            "count": 0
+          },
+          {
+            "cls": "budget-blocked(calls)",
+            "count": 0
+          },
+          {
+            "cls": "budget-blocked(usd)",
+            "count": 0
+          },
+          {
+            "cls": "call-failure(<class>)",
+            "count": 0
+          },
+          {
+            "cls": "stopped-mid-round",
+            "count": 0
+          },
+          {
+            "cls": "disabled",
+            "count": 0
+          },
+          {
+            "cls": "engine-failure",
+            "count": 0
+          },
+          {
+            "cls": "unclassified(deep scan ran: 16 structured finding(s), 0 malfo)",
+            "count": 1
+          }
+        ],
+        "rows": [
+          {
+            "ts": "2026-12-09T14:48:07.890Z",
+            "round": 3119,
+            "run_id": "qg-prod-anchor",
+            "cls": "unclassified(deep scan ran: 16 structured finding(s), 0 malfo)",
+            "reason": "deep scan ran: 16 structured finding(s), 0 malformed, 6 shard(s), 17 record(s) appended to .quay/routine-findings.jsonl, 3 filed as task(s) — remedy availability: not-declared (<no mapping> declares no execution_probe ⇒ remedy availability not applicable to this routine (⛔ NOT the same as 'executable'))",
+            "detail": null
+          }
+        ],
+        "records_examined": 1,
+        "not_evaluated": null
+      }
+    }
+  ],
+  "notes": [
+    "READ-ONLY: this report opens carriers O_RDONLY and writes nothing. No model call, no budget change.",
+    "DETERMINISTIC: no wall-clock 'now' enters the output; every cutoff comes from a value in a carrier.",
+    "Every link is a value or `not-evaluated:<reason>`. `closed` requires EVERY link to be a value — which includes a REFUTER reading — AND the fix task's own `## Effect Prediction` to be matched by the post-merge measurement.",
+    "The refuter link is read through the OSD refuter's own record reader for ALL THREE origins; an origin whose writer emits no `refutation_verdict` still reads `not-evaluated:<origin>-has-no-refuter-stage`, which is a statement about the MECHANISM, not about a refuter that ran and found nothing."
+  ]
+}

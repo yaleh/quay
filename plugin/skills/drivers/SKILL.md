@@ -1,10 +1,23 @@
 ---
 name: drivers
-description: "Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relaying (never swallowing) the halted / worktree-root failure paths. Use after `/quay:init` to bring a project's drivers and Web UI into the running state without hand-typing three CLI commands."
+description: "Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relaying (never swallowing) the halted / worktree-root failure paths. Use after `/quay:init` (Codex: `$drivers`; agy: `/drivers`) to bring a project's drivers and Web UI into the running state without hand-typing three CLI commands."
 allowed-tools: Bash, Read
 ---
 
 # drivers
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:drivers` (or `Skill(drivers)`) | `$drivers`, or read `SKILL.md` and follow it | `/drivers`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the start script is launched in this session) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | the quay CLI/scripts (no MCP tool required) | same CLI, via the plugin package root | same CLI, via the agy plugin dir or the stable dist `~/.local/share/quay/quay.js` |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
 Bring a quay project's **promotion driver**, **worker driver**, and **web server** into the running
 state with a single in-session call — no hand-typed `quay driver` / `quay serve` CLI commands, no
@@ -36,7 +49,10 @@ The script is **idempotent** — safe to call repeatedly:
 - **drivers**: `quay driver status --kind <kind> --json` reports `alive: 1` ⇒ skip; otherwise
   `quay driver start`. The driver kernel (`driver-runtime.ts startKind`) is itself idempotent
   (`already-running`), so a race between two invocations cannot double-spawn — the status pre-check
-  is a fast path, not the only guard.
+  is a fast path, not the only guard. Start/resume/restart share a fast Git safety check (primary
+  checkout; no tracked edits, merge in progress, or conflicts). It ignores untracked files; the
+  historical `restart-readiness-check.sh` is an optional extended exp5 audit, not a prerequisite here.
+  If start reports `halted`, inspect the halt and use `quay driver resume --kind <kind>` when appropriate.
 - **web server**: an HTTP probe on `<host>:<port>` answers ⇒ skip; otherwise the script backgrounds
   `quay serve` (detached, `setsid`-equivalent) and polls the probe until it answers. `quay serve`
   has no supervisor (unlike the drivers), so backgrounding is the script's job.
@@ -91,6 +107,15 @@ quay driver status --kind promotion --root <path>   # "alive":1
 quay driver status --kind worker    --root <path>   # "alive":1
 curl -sf http://<host>:<port>/health || curl -sf http://<host>:<port>/
 ```
+
+## Recovery dispatch does not need this skill
+
+Re-sending a task a human explicitly asked to resume (a task parked at `needs-human`) is
+`$quay-recover-dispatch`'s job: it re-reads the blocking reason and, when the conditions hold,
+flips the task back to `todo`/`ready` through the task ABI. **Starting the drivers is never a
+step of recovery.** A driver that is ALREADY running picks the task up from the board on its
+next pass; this skill is only for bringing the drivers up (or restarting them) when they are not
+running at all.
 
 ## Resource envelope (memory) — what the anchor group runs inside
 
@@ -150,7 +175,8 @@ reason with a generic one (硬规则 3b: "read-unable" must not look like succes
 
 | Symptom | Meaning | Fix |
 |---|---|---|
-| `… is halted (halted_by=…) — refusing to start; clear the halt first with: quay driver resume --kind <kind>` | the driver's control state is `halted=true` (e.g. after `quay driver drain`) | run `quay driver resume --kind <kind>`, then re-run this skill |
+| `… is halted (halted_by=…) — refusing to start; clear the halt first with: quay driver resume --kind <kind>` | the driver's control state is `halted=true` (e.g. after `quay driver drain`) | inspect why it was halted; run `quay driver resume --kind <kind>` when appropriate, then re-run this skill |
+| `shared fast safety check blocked activation` | tracked working-tree changes, an active merge/conflict, or a linked task worktree makes resident activation unsafe | resolve/commit or abort the tracked operation in the primary checkout, then retry; untracked evidence alone does not block |
 | `… refusing to run from a git worktree (…) … Run from the main checkout instead` | `quay driver start` is REJECTED from a worktree root (AC139-4 — the resident supervisor must be carried from the main checkout, not a short-lived worktree) | re-run this skill from the workspace main checkout, not a `quay-worktrees/…` path |
 | `… no .quay/config.yml found …` | the script is not running inside a quay workspace | `cd` into the workspace root, or pass `--root <path>` |
 | `serve: process exited before answering the probe … see .quay/serve.log` | the web server process died at startup (e.g. `EADDRINUSE` if the port is taken by a non-HTTP process) | read `.quay/serve.log` in the workspace root for the real error |

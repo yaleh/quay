@@ -1,0 +1,579 @@
+{
+  "task": "gap-selector-fastpath-deterministic-replay",
+  "generated_by": "replaySelectorFastPath() in plugin/scripts/driver-runtime.ts (one-off driver; see reproduce_command)",
+  "reproduce_command": "node --experimental-strip-types /tmp/gap-selector-fastpath-gen.mjs  # reads <main>/.quay/{worker-round,worker-outcome}.jsonl, writes this file",
+  "window": {
+    "start": "2026-12-08T00:25:35.662Z",
+    "end": "2026-12-11T00:25:35.662Z",
+    "utc": true
+  },
+  "window_requested_hours": 72,
+  "window_actual_hours": 72,
+  "carrier_coverage": {
+    "rounds": {
+      "first": "2026-12-09T06:04:51.216Z",
+      "last": "2026-12-11T00:25:35.662Z"
+    },
+    "outcomes": {
+      "first": "2026-08-23T07:54:29.704Z",
+      "last": "2026-12-11T00:19:53.588Z"
+    },
+    "round_carrier_hours_inside_window": 42.34567944444444,
+    "note": "worker-round.jsonl only holds the tail of the resident driver's history (rotation), so the requested 72h window is only PARTIALLY covered by the round carrier. The window bounds are recorded verbatim; coverage is reported rather than silently claiming 72h."
+  },
+  "input_fingerprints": {
+    "worker-round.jsonl": {
+      "sha256": "c08a920047bfe6971d550f29eabd16c9f780470c380017eeb6e16dcd41b86234",
+      "records": 2214
+    },
+    "worker-outcome.jsonl": {
+      "sha256": "5f44067b54f05a848203d64fe8cda8bbb4a6935b5c69f8b86ed408bba3def86a",
+      "records": 3917
+    }
+  },
+  "replay": {
+    "evaluated": true,
+    "reason": null,
+    "inputs": {
+      "rounds": 2214,
+      "outcomes": 3914,
+      "dispatchEvents": 52
+    },
+    "eligible_decisions": 11,
+    "not_evaluable_decisions": 41,
+    "agreements": 11,
+    "mismatches": 0,
+    "agreement_rate": 1,
+    "llm_calls_saved": 11,
+    "eligible_fraction": 0.21153846153846154
+  },
+  "decisions": [
+    {
+      "ts": "2026-12-09T13:37:28.108Z",
+      "fastPathTask": "gap-portable-skill-runtime-closure",
+      "oldSelectorTask": "gap-portable-skill-runtime-closure",
+      "oldSelectorReason": "唯一的结构上可派候选（无 Touches 冲突/依赖未满），closes a real release-boundary defect: Codex/agy packages never prove their portable skills' `scripts/dist/*.js` runtime closure ships.",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-09T13:58:31.620Z",
+      "fastPathTask": "gap-portable-skill-runtime-closure",
+      "oldSelectorTask": "gap-portable-skill-runtime-closure",
+      "oldSelectorReason": "— the sole ready candidate; gap-labelled, self-touching and dependency-free, and its prior dispatch exited-not-landed with the failure reason recorded, so a retry with that note in hand is the only productive next step.",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-09T14:09:41.655Z",
+      "fastPathTask": "gap-portable-skill-runtime-closure",
+      "oldSelectorTask": "gap-portable-skill-runtime-closure",
+      "oldSelectorReason": "sole candidate (no Touches conflict, status ready); AC/DoD are all ticked and the only failure is a mechanical non-fast-forward ff landing, so re-dispatch is the correct next action.",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-09T14:51:26.224Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-routine-semantic-dedup-scan-local-recursive-walkers",
+      "oldSelectorReason": "三个候选都无 delivery-critical 标签且 Touches 互斥；此项 surface 最窄（3 个文件）且已有正本 helper fs-walk.ts#walkFiles 可复用，落地与合并风险最低。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (3 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T14:51:26.224Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-routine-semantic-dedup-scan-store-listwithmalformed-four-copies",
+      "oldSelectorReason": "— focused 4-file extraction of a shared carrier-walk in packages/quay/src/core (small blast radius, no Touches overlap with the four in-flight dedup-scan tasks), while the git-wrapper candidate spans 15 load-bearing files across plugin/scripts and packages/quay/src.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (3 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T14:51:26.224Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts",
+      "oldSelectorReason": "唯一候选（覆盖段无命中的 delivery-critical 谓词项，无结构冲突），直接派发它",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (3 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T14:59:50.209Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix",
+      "oldSelectorReason": "only eligible candidate (no delivery-critical-labeled task in the pool), ready with no unmet deps or Touches conflict; architecture god-package split is a concrete, cycle-safe code change.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=4 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T15:56:32.178Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix",
+      "oldSelectorReason": "覆盖段无 delivery-critical 候选，两条同为 gap/routine-filed；选此条因其修复面自包含（6 个 kernel 域模块迁往兄弟包，带 AC-916 7/7 环守卫），而 dedup-scan 需改 15 个跨 plugin/packages 的 git wrapper、冲突面与套件红线风险更大；上次 suite 红是移动 .ts 后 goal criterion 仍钉旧路径，任务 Blocker 已给出「按导出定位、不重钉旧目录」的处置，重派可收敛。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=2 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T16:16:33.153Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-architecture-analysis-effective-schedule-contract",
+      "oldSelectorReason": "唯一候选且结构可派（ready、deps 空、Touches 无冲突、非 PARKED），核心是把 architecture-analysis 调度收敛为单一 effective owner/cadence 契约并带 disabled/not-due/failed/ran 四态与两个负控制，直接推进机制一致性。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=3 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T16:35:55.969Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts",
+      "oldSelectorReason": "— sole ready candidate (gap label, no delivery-critical competitor, Touches self-contained); its prior worker exited-not-landed on a suite red (`--selfcheck-transport-closure must exit 0`) with AC evidence already complete, so a re-dispatch is the shortest path to land or prove the red.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=2 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T16:44:39.314Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-architecture-analysis-effective-schedule-contract",
+      "oldSelectorReason": "唯一就绪候选（depends_on 空、无 Touches 在飞冲突），上轮 exited-not-landed 于 fan-in 非快进，需重派重跑 merge develop 后的 ff 落地",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=2 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T17:05:49.044Z",
+      "fastPathTask": "gap-discovery-report-typed-outcome-classification",
+      "oldSelectorTask": "gap-discovery-report-typed-outcome-classification",
+      "oldSelectorReason": "— sole candidate; its dependency gap-architecture-analysis-effective-schedule-contract just landed (done), and with no delivery-critical tasks in the pool the override predicate falls through to semantic choice.",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-09T17:12:07.128Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-workspace-driver-deployment-reconciliation",
+      "oldSelectorReason": "Sole ready-pool candidate, structurally eligible (no Touches conflict, deps met), so the delivery-critical predicate has nothing else to prefer.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=2 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-09T17:43:32.004Z",
+      "fastPathTask": "gap-routine-finding-task-effect-lineage",
+      "oldSelectorTask": "gap-routine-finding-task-effect-lineage",
+      "oldSelectorReason": "— only ready candidate (dep gap-workspace-driver-deployment-reconciliation now done), and it closes a report lineage gap with runnable ACs.",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-09T18:10:33.237Z",
+      "fastPathTask": "gap-provider-abi-offline-write-conformance",
+      "oldSelectorTask": "gap-provider-abi-offline-write-conformance",
+      "oldSelectorReason": "唯一候选，且为唯一 ready 池任务（无 Touches 冲突/未满依赖），直接派发。",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-09T22:35:27.058Z",
+      "fastPathTask": "gap-routine-driver-consistency",
+      "oldSelectorTask": "gap-routine-driver-consistency",
+      "oldSelectorReason": "唯一候选，dep gap-workspace-driver-deployment-reconciliation 已 done、Touches 无在飞冲突、label:gap 且文件均未存在，结构可派。",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-10T03:09:47.375Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-host-doctor-agy-version-parity",
+      "oldSelectorReason": "覆盖段无 delivery-critical 候选（四条皆 gap、无红窗），选它因读数已在本检出实测可得（agy 0.34.0 vs stable 0.34.0、`stableDistVersion` 复用点明确）、改动面仅 host-doctor 判定 + 测试，三态（passed/failed/not-evaluated）可局部验证，落地风险最低且补齐 agy 宿主判定与 Codex 分支的对称性。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:09:47.375Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-agy-skill-body-limit-remeasure-and-headroom",
+      "oldSelectorReason": "init/SKILL.md sits 1 B under the agy 24000 B limit at an unmeasured newer version ⇒ live silent-truncation risk, higher priority than the docs-only pointer; both touch host-parity-check.ts so they are mutually exclusive.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:23:26.805Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-mcp-stdout-pollution-drops-strict-client",
+      "oldSelectorReason": "— 池中唯一候选，且为 `label:gap` 缺陷任务（覆盖段的 delivery-critical 谓词无匹配对象，回落默认段 gap 优先）；AC/DoD 具体可验、P0-1 已在分支落地，剩余 stdout 纯净性工作边界清晰。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:23:26.805Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-host-doctor-scheduled-machine-readings",
+      "oldSelectorReason": "唯一候选且依赖 gap-host-doctor-agy-version-parity 已 done（d41986dd2），把机器侧 host-doctor 读数接入定时 routine 可留下真实 carrier。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:32:46.196Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-agy-skill-body-limit-remeasure-and-headroom",
+      "oldSelectorReason": "已有干净 worktree（3 commits ahead，全部 AC+证据就绪，仅一道具名 suite 红：init/SKILL.md 正文瘦身后丢了 AC4 钉住的 `loop.test_command` 内部 flag 字面），是最短的落地路径；且它与 host-docs 任务在 host-parity-check.ts/host-install.md 上互斥，先清它可解放这两处给下一个候选。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=6 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:42:59.380Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-serve-staleness-anchors-consumer-not-dist",
+      "oldSelectorReason": "唯一候选，且满足覆盖段（无 delivery-critical 竞争），Touches 面空、无未满依赖，直接派发。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=8 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:47:17.490Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-host-docs-supported-hosts-pointer",
+      "oldSelectorReason": "唯一候选且结构可派（ready、无 delivery-critical 标签、无未满依赖），补齐 README/plugin README/init 安装参考到 host-onboarding 指南的指针并在 host-parity-check 加三态检查，属当前 gap 优先方向。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T03:53:11.772Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-codebuddy-mcp-phase0-probe",
+      "oldSelectorReason": "这是唯一的候选任务，状态为 ready，也没有 Touches 冲突或未满依赖；Phase 0 探针可以在隔离配置下立即产出可供核验的证据",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T04:11:48.115Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-mcp-stdout-pollution-drops-strict-client",
+      "oldSelectorReason": "— 唯一候选、gap 缺陷类且无 Touches/依赖冲突；上轮 worker 在 suite 断言处未落地（已有 worktree 与 P0-1 修复待续），需续做而非换任务。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T04:21:19.473Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-serve-staleness-anchors-consumer-not-dist",
+      "oldSelectorReason": "唯一的 ready 未在飞候选，且上一次 exited-not-landed 的阻塞是可修的 goal-criterion 路径断言（需重锚 goals/AC-*.md 并把该文件加进 Touches），实现与活体读数均已就绪，优先把它落地",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T04:29:34.875Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-host-docs-supported-hosts-pointer",
+      "oldSelectorReason": "唯一候选；AC/DoD 已有实测证据但上一轮 exited-not-landed，需重跑验证并推进 fan-in 落地。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T04:49:05.040Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-mcp-stdout-pollution-drops-strict-client",
+      "oldSelectorReason": "P0 协议违规会让严格 MCP 客户端整体丢弃 server（写入落地而调用方永久不知，正是 3b 禁止形态），且 P0-1 已在其分支落过一半，剩余三处（lifecycle/action 的 `log` 通道、probe 吞错、缺失 `tools/call`）范围精确可续；另一候选仅是 /health 读数恒 NOT-EVALUATED，影响面小一个量级。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T04:49:05.040Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-serve-staleness-anchors-consumer-not-dist",
+      "oldSelectorReason": "— 唯一候选（无 delivery-critical 标签，覆盖段谓词不命中），而它是一类真实缺陷：`/health` 在消费方 workspace 恒为 stale:null、`/drivers` 永久 NOT-EVALUATED，属可观测面的 fail-silent，排在默认段的 gap 优先项。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T04:57:17.476Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-codebuddy-mcp-phase0-probe",
+      "oldSelectorReason": "唯一候选；AC/DoD 均已有实测证据，上一轮仅因未登记载体（docs/carrier-registry.json 缺 codebuddy 探针条目）在 suite 步骤 exited-not-landed，重派补齐登记并落地即可。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T05:03:53.877Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-host-docs-supported-hosts-pointer",
+      "oldSelectorReason": "唯一候选，docs-only 指针补全（README/plugin README/init 安装参考），无 Touches 冲突且非 delivery-critical，覆盖段谓词不适用",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=7 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T05:36:03.238Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-agy-dev-dogfood-mcp-channel",
+      "oldSelectorReason": "— 唯一候选且 ready/gap 标签无结构冲突，先测量 agy 双注册优先级再决定 dev 通道，符合「读不懂即 not-evaluated」的低风险测量优先路径",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=5 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T05:44:05.407Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-skill-cli-fallback-hardcodes-author-repo-layout",
+      "oldSelectorReason": "修复消费方 workspace 必然 Cannot find module 的 CLI 兜底硬编码缺陷，是真实产品故障，语义上优先于纯文档指针任务（后者刚因 FF 机械失败未落地，且两者 Touches 在 host-parity-check.ts 上冲突，只能选其一）",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=5 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T06:23:51.897Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-start-drivers-installed-layout-cli-unresolvable",
+      "oldSelectorReason": "shipped /quay:drivers deterministically ENOENTs in 2 of 3 installed layouts (resolvePluginRoot only resolves `<plugin>/scripts/`, packaging is `<plugin>/scripts/dist/`) — highest blast radius among the candidates; no candidate carries delivery-critical, all are gap, no unmet deps",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=5 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T06:42:53.924Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-start-drivers-installed-layout-cli-unresolvable",
+      "oldSelectorReason": "无候选带 delivery-critical（谓词不匹配，回落语义判断）；该缺陷让安装态下 /quay:drivers 必然 ENOENT，直接堵死每个消费方 workspace 的 cold start 入口，且上次未落地是 suite-runner 并发 flake 而非任务自身缺陷，重派可望落地。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=5 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:00:15.778Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-start-drivers-installed-layout-cli-unresolvable",
+      "oldSelectorReason": "当前红窗（`.quay/full-suite-state.json` 最近一轮 red 的 E13/E14 即「安装包解析自己的脚本」缺陷族）与该任务直接相关，且其为 gap+defect、依赖已满、无 PARKED，按默认段红窗优先派发。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=5 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:18:06.287Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-skill-cli-fallback-hardcodes-author-repo-layout",
+      "oldSelectorReason": "no candidate carries delivery-critical and this one is a real consumer-blocking defect (skills' CLI fallback hardcodes the author repo layout ⇒ guaranteed `Cannot find module` for every host using them), fixing the resolver seam that the other three host-onboarding tasks depend on.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=4 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:30:37.819Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist",
+      "oldSelectorReason": "红窗优先：`develop-red-set.json` 现处 `not-evaluated`（baseline 侧 `PREBUILT_DIST_MISSING` 拿不到失败签名），正是本任务要修的基线侧 dist 缺口，直接决定既存红能否被豁免",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:30:37.819Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-meta-touches-authorization",
+      "oldSelectorReason": "本次唯一候选；它也是具体且范围最小的修复，即向 `gap-codebuddy-mcp-only-host-onboarding.md` 的 `## Touches` 添加 `plugin/scripts/codebuddy-stage1-selfcheck.sh`，从而解除 AC-955 连续 7 轮被 anti-drift 拒绝的封锁。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:43:04.858Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-agy-dev-dogfood-mcp-channel",
+      "oldSelectorReason": "其上一轮留下自己造成的未收敛红（suite: AGENTS.md 133>120 非空行，由其新增测量节造成），每次重派都会同样复现；另一候选只是 fan-in 非快进的合并/落地问题。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:43:04.858Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-host-docs-supported-hosts-pointer",
+      "oldSelectorReason": "唯一候选；覆盖段 delivery-critical 谓词无其它候选可比，结构上可派（无 Touches 冲突/依赖未满）",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (2 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T07:56:01.068Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-fan-in-static-check-failure-names-not-propagated",
+      "oldSelectorReason": "唯一候选且为 ready 的 defect：静态门 fail-closed 时失败 checker 名在 trace/Blocker 丢失，正是当前 unlanded 误导的根因，先修它。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=4 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T08:28:36.019Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-codebuddy-mcp-only-host-onboarding",
+      "oldSelectorReason": "— 池中唯一候选，ready 且仅自触（Touches 无冲突），Phase 0 依赖已满足、可派发；本任务负责真实 MCP-only host onboarding 的落地与 runtime evidence。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=2 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T08:52:48.014Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-meta-attachdivergencehandlers",
+      "oldSelectorReason": "only ready candidate; no Touches conflict or unmet deps, so no override or fallback ordering applies.",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=3 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T09:57:12.793Z",
+      "fastPathTask": "gap-codebuddy-stage1-phase0-consumption",
+      "oldSelectorTask": "gap-codebuddy-stage1-phase0-consumption",
+      "oldSelectorReason": "— only ready candidate, and it turns a currently red goal criterion (AC-955 exits 2 \"unknown argument\") into a real consuming check; no delivery-critical candidate in the pool so the override predicate selects nothing.",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-10T10:59:49.107Z",
+      "fastPathTask": "gap-meta-criterion-subject-set",
+      "oldSelectorTask": "gap-meta-criterion-subject-set",
+      "oldSelectorReason": "是当前 ready 池中唯一的候选，且与覆盖段的优先级条件没有冲突，因此直接派发它，不需要再与其他候选比较相对顺序。",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-10T11:14:52.169Z",
+      "fastPathTask": "gap-verify-run-baseline-worktree-lacks-dist",
+      "oldSelectorTask": "gap-verify-run-baseline-worktree-lacks-dist",
+      "oldSelectorReason": "唯一的候选（ready、非 PARKED、Touches 无冲突），且是 gap 类缺陷任务，闭环补齐 `runVerifyBaseline` 缺失的 dist 前置。",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-10T11:30:13.799Z",
+      "fastPathTask": null,
+      "oldSelectorTask": "gap-task-write-done-branch-drops-body",
+      "oldSelectorReason": "唯一候选：ready、无未满依赖、Touches 无冲突，且是 gap 缺陷（静默丢弃 patch、与硬规则 3b 同形），命中默认段「gap 优先」与红窗优先语义。",
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "pool=2 at the decision round (candidate set size not provable from frozen records)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-10T23:45:26.842Z",
+      "fastPathTask": "gap-exec-profile-72h-critical-path",
+      "oldSelectorTask": "gap-exec-profile-72h-critical-path",
+      "oldSelectorReason": "唯一候选，且 Touches（3 个新文件）与在飞任务无冲突、无未满足依赖，直接派发以建立后续优化的共享 72h 基线。",
+      "eligibility": "provable-single-candidate",
+      "notEvaluableReason": null,
+      "agreement": "agree"
+    },
+    {
+      "ts": "2026-12-11T00:23:08.008Z",
+      "fastPathTask": null,
+      "oldSelectorTask": null,
+      "oldSelectorReason": null,
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (3 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-11T00:23:08.008Z",
+      "fastPathTask": null,
+      "oldSelectorTask": null,
+      "oldSelectorReason": null,
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (3 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    },
+    {
+      "ts": "2026-12-11T00:23:08.008Z",
+      "fastPathTask": null,
+      "oldSelectorTask": null,
+      "oldSelectorReason": null,
+      "eligibility": "not-evaluable",
+      "notEvaluableReason": "multi-dispatch-round (3 new dispatches in one round; per-decision candidate sets are not separable)",
+      "agreement": "not-applicable"
+    }
+  ],
+  "negative_controls": {
+    "multi_candidate_override_free": "selectorFastPathDecision(['a','b'], null) => ambiguous (the semantic selector still runs; see plugin/test/driver-runtime-s12.test.mjs).",
+    "latest_override_not_in_candidates": "selectorFastPathDecision(['a','b'], 'z') => ambiguous — an override that names a task outside the candidate set never picks.",
+    "wrong_root_fail_closed": "resolveSelectorRoot({root:'<non-workspace dir>'}) => {ok:false, reason:'not-a-workspace-root'}; runSelectorWorker() with the fast path on returns null with failure.cause='infra-failure' (no dispatch, no process.cwd() fallback).",
+    "agreement_is_falsifiable": "the replay pairs the OLD selector's pick by dispatched_at (time), not by task id — a stream whose outcome names a different task than the round's dispatch evidence yields agreement='mismatch' (pinned by a synthetic fixture in driver-runtime-s12.test.mjs)."
+  },
+  "throughput": {
+    "decision": "maintain",
+    "production_default_switched": false,
+    "fastpath_enabled_by_default": false,
+    "reason": "Uniform comparison (+10% accepted-landed-tasks/h with bootstrap 95% CI lower bound > 0, first-landing-rate drop <= 2pp, worker rounds P50/P95 +5%, regressions/manual-interventions <= +1pp) requires an ENABLED behavior change measured over matched-complexity windows. The fast path is implemented and replayed here but NOT enabled, so no tasks/h reading exists. The replay also bounds the upside: only the eligible fraction of real decisions saves a selector call at all.",
+    "matched_complexity": {
+      "changed_lines_buckets": [
+        "0-50",
+        "51-200",
+        ">200"
+      ],
+      "touches_buckets": [
+        "1-3",
+        "4-8",
+        ">8"
+      ],
+      "test_level": "source/test/static share matched per bucket — NOT COMPUTED (no enabled A/B arm)",
+      "state": "not-evaluated"
+    },
+    "guardrails": {
+      "first_landing_rate_drop_pp": {
+        "threshold": "<= 2",
+        "reading": null,
+        "state": "not-evaluated"
+      },
+      "worker_rounds_p50_p95_increase_pct": {
+        "threshold": "<= 5",
+        "reading": null,
+        "state": "not-evaluated"
+      },
+      "regressions_per_landed_task_delta_pp": {
+        "threshold": "<= 1",
+        "reading": null,
+        "state": "not-evaluated"
+      },
+      "manual_interventions_per_landed_task_delta_pp": {
+        "threshold": "<= 1",
+        "reading": null,
+        "state": "not-evaluated"
+      }
+    },
+    "tasks_per_hour": {
+      "baseline": null,
+      "with_fastpath": null,
+      "delta_pct": null,
+      "ci95_lower": null,
+      "state": "not-evaluated"
+    }
+  },
+  "adr_007_dark_axis": {
+    "L_D": "not evaluated in this round (the change adds no new module edge; driver-runtime.ts imports are unchanged — the fast path reuses readControlState/writeControlState/mainCheckoutRoot already imported)",
+    "L_G": "not evaluated in this round (single-file change inside the Layer 1a select section; no new package boundary)"
+  }
+}

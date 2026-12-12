@@ -34,7 +34,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 import {
@@ -68,10 +68,12 @@ import {
 // gate-script-base 是叶子（只 import node 内建）——⛔ 不成环。normalizeRel 供本文件的 suite 日志
 // 失败行解析（自 worker-driver.ts 迁入，见该簇的注释）。
 import { normalizeRel } from "./gate-script-base.ts";
+import { splitAttributableFailures, type GlobalSurfaceTestDeclaration } from "./runner-red-parse.ts";
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
 import { buildMirrorState, writeMirrorState, shouldSkipMirrorWrite, readCurrentState } from "./mirror-full-suite-state.ts";
-import { defaultLaneCount, readLoadAvg, passedFileSet } from "./full-suite-runner.ts";
+import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker } from "./full-suite-runner.ts";
+import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
 import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile } from "./task-ops.ts";
@@ -90,7 +92,7 @@ import * as fanInHooks from "./worker-fan-in-hooks.ts";
 // transition event. Before this task the fan-in wrote ZERO events — the largest measured coverage
 // hole (139 ready→done transitions in the reading window, 0 events). ⛔ The writer is imported, never
 // re-implemented here.
-import { appendTaskStatusEvent, edgeKindFor, gitBlobSha } from "../../packages/quay/src/kernel/task-transition.ts";
+import { appendTaskStatusEvent, edgeKindFor, gitBlobSha } from "../../packages/quay/src/domain/task-transition.ts";
 import { fetchTaskStatusAtRef } from "./task-schema.ts";
 // B2 (SPEC-goal-branch-2026-10-03 §5): the doc-face write path — main-checkout commit +
 // propagateDocBranchToDevelop (ff-only + semantic fallback). Importing it (⛔ not re-implementing
@@ -582,12 +584,31 @@ export interface MechanicalFanInResult {
   /** suite 日志点名的失败测试文件读数；`null` = suite 从未红（**不适用**，⛔ 不是「未评估」——
    *  未评估在 `evaluated:false` 上）。 */
   failedTestFiles: FailedTestFilesReading | null;
+  /** gap-fan-in-static-check-failure-names-not-propagated — 静态门 fail-closed 的【具名】读数：失败
+   *  checker 的名字与退出码（`STATIC_CHECK_FAILED: <name> exit=<rc>` 的投影）。**缺键** = 本轮的 suite
+   *  红不是静态门红（不适用，硬规则 6：⛔ 不用空数组冒充「查过、没有」）。它与 `failedTestFiles` 同层
+   *  ——两者是 suite 红的两条互斥来路（测试相位 / 静态相位）。 */
+  failedCheckers?: FailedStaticChecker[];
   /** 本轮内重跑读数；`null` = suite 从未红（不适用）。suite 红 ⇒ 恒非 null（三态必有其一）。 */
   rerun: RerunReading | null;
   /** 既存红等价 A/B 读数（gap-fanin-suite-gate-no-baseline-equivalent-exception）。`null` = 本轮没有
    *  进 A/B（suite 绿 / 重跑转绿 / 在 A/B 之前就返回了）——**不适用**，⛔ 不是「未评估」（未评估在
    *  `verdict.kind === "not-evaluated"` 上）。 */
   baselineEquivalence?: BaselineEquivalenceReading | null;
+}
+
+/** 基线树的预构建读数（`gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist` AC3）。
+ *  基线树也是 `scripts/test.sh` 的一条消费面：它同样只消费预构建 dist（`PREBUILT_DIST_MISSING` ⇒
+ *  exit 3），所以「这一轮基线树拿到 dist 了吗、代价多少」必须是一条**读数**，不是隐含行为。
+ *  ⛔ 两字段含义不同、⛔ 不合并：`prebuiltSource` 说【怎么拿到的】，`buildDistMs` 说【真构建的墙钟】。 */
+export interface BaselinePrebuildReading {
+  /** 真 build 的实测墙钟毫秒；`null` = 本次**没构建**（tree 缓存复用 / 该项目不适用），⛔ 不是 0。 */
+  buildDistMs: number | null;
+  /** 与任务侧 / `scripts/test.sh` preflight **同一套**词表（⛔ 不另造一个名字）。 */
+  prebuiltSource: PrebuiltDistSource;
+  /** 按 `HEAD^{tree}` 命中已有预构建（同一 tree 不重复构建）——`prebuiltSource === "tree-cache"` 的
+   *  布尔投影，给「同一 tree 不重复构建」这条 AC 一个可直接 grep 的读法。 */
+  treeKeyedReuse: boolean;
 }
 
 /** 既存红 A/B 的读数（落进 `mechanical_fan_in.baselineEquivalence`）。 */
@@ -598,11 +619,25 @@ export interface BaselineEquivalenceReading {
   baselineWorktree: string | null;
   /** 基线重跑输出落盘 basename（`.quay/` 下）；未跑 / 写失败 ⇒ null。 */
   log: string | null;
-  /** 本轮在 develop 基线树上得到的**红点观测**（`gap-develop-red-set-writer` 的输入；⛔ 本文件不落盘，
+  /** 本轮在 develop 基线树上得到的**读数**（`gap-develop-red-set-writer` 的输入；⛔ 本文件不落盘，
    *  由 driver 的 `--mechanical-fan-in` 入口消费）。
-   *  `null` = 这一轮没有可用观测（A/B 未评估 / 解析不出 develop SHA / 基线重跑被中止）——**未评估**，
-   *  ⛔ 与「develop 上没有红」不同形（后者是 `points: []` + `evaluatedFiles` 非空）。 */
-  developRedObservation?: DevelopRedObservation | null;
+   *  **三态**（`gap-develop-red-set-empty-conflates-clean-with-not-evaluated`）：
+   *    · `{state:"evaluated", …}` —— 一次**完整**的基线评估，`points` / `evaluatedFiles` 有效；
+   *    · `{state:"not-evaluated", reasonKind, reason}` —— 进了 A/B 但**没读成**（OOM / 不完整 /
+   *      watchdog / 声明缺失 …），成因闭集在 `reasonKind`；⛔ 它**没有** `points` 字段，所以在**类型上**
+   *      就不可能被读成「develop 上没有红」；
+   *    · `null` —— 这一轮**根本没进 A/B**（不适用）。⛔ 与 `not-evaluated` 不同形。
+   *  ⚠️ 旧实现把后两者都压成 `null` ⇒ 载体这一轮不动 ⇒ 旧的 `reds: []` 继续说「develop 干净」。 */
+  developRedObservation?: DevelopRedReading | null;
+  /** 基线树的预构建读数（AC3）。`null` = 这一轮**没走到**预构建（没起基线树 / 在预构建之前就返回），
+   *  ⛔ 与「构建过」不同形（硬规则 3b）。 */
+  prebuild?: BaselinePrebuildReading | null;
+  /** gap-ac8-production-surface-billed-per-task — 被归类为**全局生产面读数**（不是本任务可归因红）的失败签名。
+   *  `null` = 本任务 delta 读不出来 / 这一轮没走到 A/B（⛔ 与「评估过、零全局红」不同形：后者是 `[]`）。
+   *  它们**不参与** verdict（`signature` / `added` 只由 attributable 集合产生）。 */
+  globalSurface?: FailureSignature[] | null;
+  /** 与 `globalSurface` 同序的注册表声明（trace/诊断用，⛔ 不参与判定）。 */
+  globalSurfaceDeclarations?: GlobalSurfaceTestDeclaration[] | null;
 }
 
 /** runAsync 的结果收窄为「成/败 + 输出」，机械 fan-in 各步骤的共用判定（⛔ 不各写一遍 status!==0）。 */
@@ -752,6 +787,40 @@ export function extractSuiteNotRunLine(combined: string): string | null {
   return hit ?? null;
 }
 
+/** gap-meta-classifyrecoveryround — 上面那条标记行的**结构化**读数：`branch` 是生产者给的稳定机器名
+ *  （`resource-gate-wait` / `single-flight-refusal` / `crash` / …），判定方据此指名「被哪条闸拒的」。
+ *
+ *  三态（硬规则 3b/6）：**没有标记行** ⇒ `null`（⛔ 不伪造「跑过/没跑过」）；有行但字段读不出 ⇒ 该字段
+ *  `null`（⛔ 不猜、不把「读不出」压成某个具体分支名）。 */
+export interface SuiteNotRunReading {
+  /** 原始标记行（生产者已压平并截断到 300 字，可直接当证据串）。 */
+  line: string;
+  /** 稳定分支名；读不出 ⇒ null。 */
+  branch: string | null;
+  /** 生产者压平后的原因文本；读不出 ⇒ null。 */
+  reason: string | null;
+}
+
+export function extractSuiteNotRunMarker(combined: string): SuiteNotRunReading | null {
+  const line = extractSuiteNotRunLine(combined);
+  if (line === null) return null;
+  const branch = /(?:^|\s)branch=(\S+)/.exec(line)?.[1] ?? null;
+  // `reason=` 是 `JSON.stringify` 的产物（full-suite-runner.ts `recordSuiteNotRun`）：值里合法地含空格、
+  // 破折号与中文标点 ⇒ ⛔ 不能用 `(\S+)` 切（那会把原因截成第一个词）。按 JSON 字符串整体取，解析失败
+  // 时退回原始捕获（⛔ 不丢弃证据）。
+  const reasonRaw = /(?:^|\s)reason=("(?:[^"\\]|\\.)*")/.exec(line)?.[1] ?? null;
+  let reason: string | null = null;
+  if (reasonRaw !== null) {
+    try {
+      const v: unknown = JSON.parse(reasonRaw);
+      reason = typeof v === "string" ? v : String(v);
+    } catch {
+      reason = reasonRaw;
+    }
+  }
+  return { line, branch, reason };
+}
+
 /**
  * gap-suite-verdict-green-on-oom-killed-incomplete-run-lands-on-11-percent-of-files AC2/AC3/AC8 — 读
  * runner 写的**完整性 / OOM 标记行**（前缀与 full-suite-runner.ts 同源，⛔ 不各写一份前缀 = 漂移）。
@@ -768,6 +837,11 @@ export interface SuiteIncompleteReading {
   planned: number | null;
   terminal: number;
   missing: number;
+  /** The runner's LOCAL OOM-kill count (`memory.events.local` = the scope's OWN kills), ⛔ not the
+   *  hierarchical aggregate: gap-suite-oom-events-local-vs-hierarchical — a fixture's deliberate OOM
+   *  nested under the suite cgroup is recorded separately (`oomKillDescendants=` on the SUITE-PLAN
+   *  line) and `oom-killed` is emitted ONLY when this local count rose. `"unknown"` = telemetry 读不到，
+   *  ⛔ 不是 0. */
   oomKill: number | "unknown";
   files: string[];
 }
@@ -854,10 +928,18 @@ export function extractSuitePlanMarker(combined: string): SuitePlanReading | nul
 export type RecoveryRoundReading =
   | { kind: "certified"; run: SuiteRunResult; plan: SuitePlanReading | null; concurrency: number }
   | { kind: "incomplete"; run: SuiteRunResult; marker: SuiteIncompleteReading; plan: SuitePlanReading | null; concurrency: number }
+  /**
+   * gap-meta-classifyrecoveryround — 本档**根本没跑**（runner 的一条「未跑就返回」分支写了 SUITE-NOT-RUN）。
+   * ⛔ 不是红（没有失败签名可比，喂给 A/B 会把一次过载拒绝指成受害任务的代码缺陷），
+   * ⛔ 不是绿（一个测试也没执行），⛔ 也不是 `no-conclusion`（那说的是「跑起来了但读不出结论」——
+   * 把「明知没跑」混进「读不懂」正是硬规则 3b 要禁止的平均化）。**没有 `plan` 字段**：没跑的轮次
+   * 结构上不会写出 SUITE-PLAN（runner 在写它之前就返回了），给它一个恒 null 的字段只会造出假读数。
+   */
+  | { kind: "not-run"; run: SuiteRunResult; refusal: SuiteNotRunReading; concurrency: number }
   | { kind: "complete-red"; run: SuiteRunResult; plan: SuitePlanReading | null; failures: FailedTestFilesReading; concurrency: number }
   | { kind: "no-conclusion"; run: SuiteRunResult; reason: string; concurrency: number };
 
-/** 把一轮恢复的结果判成上面四分形态。判据只看两处：run 的进程级三态位，与日志里的**结构化标记**。
+/** 把一轮恢复的结果判成上面**五分**形态。判据只看两处：run 的进程级三态位，与日志里的**结构化标记**。
  *  ⚠️ 判「没结论」**不是** `outcome !== "done"`：非零退出码是一轮**有**结论的真红，把它当「没结论」会把
  *  每一次真红都退化成「再降一档」，永远走不到 AC12 的 A/B（硬规则 3b 的镜像）。 */
 export function classifyRecoveryRound(
@@ -872,6 +954,15 @@ export function classifyRecoveryRound(
       reason: run.hungByWatchdog ? "watchdog-killed" : run.spawnFailed === true ? "spawn-failed" : "log-unreadable",
     };
   }
+  // ── 先判「跑没跑」，再判「为什么红」（与主路径 `extractSuiteNotRunLine` 的那条顺序同源）─────────────
+  // 生产实测（2026-11-06，gap-goal-driver-filing-ledger 的 recovery-16）：333 字节日志整份只有一行
+  // `SUITE-NOT-RUN branch=resource-gate-wait`，进程 3.4 秒后以 1 退出。旧分类器只看 watchdog/spawnFailed/
+  // 空日志三态 ⇒ 落进 `complete-red` ⇒ 被喂进 A/B ⇒ 判词 `baseline-equivalence not evaluable — needs a
+  // code fix`，把一次**过载拒绝**指到受害任务自己的代码上。反向同样坏：任何以 0 退出的拒绝分支都会被
+  // 判成 `certified`（没跑当绿 —— 硬规则 3b 更坏的那一半）。
+  // ⛔ 本判据**不看退出码**：拒绝分支今天恒返回 1，但「跑没跑」由标记行给出，不由退出码推断。
+  const refusal = extractSuiteNotRunMarker(logText);
+  if (refusal !== null) return { kind: "not-run", run, refusal, concurrency };
   const plan = extractSuitePlanMarker(logText);
   const marker = extractSuiteIncompleteMarker(logText);
   if (marker !== null) return { kind: "incomplete", run, marker, plan, concurrency };
@@ -938,6 +1029,95 @@ function retargetLogFile(base: string[], logFile: string): string[] {
   return out;
 }
 
+// ── 静态门 fail-closed 的【具名】读数（gap-fan-in-static-check-failure-names-not-propagated）────────
+//
+// 病（2026-12-10 14:19–14:40 两个任务各中一次，逐字读数见任务体）：静态门 fail-closed 时，失败的
+// checker 名只存在于 suite 日志里（`STATIC_CHECK_FAILED: <checker> exit=<rc>`），**不进** fan-in 的
+// `suite-end` / `suite-incomplete` 步记录，也不进 `## Blocker`。后果可核：Blocker 与下一次派发 prompt
+// 把 unlanded 原因写成「incomplete suite … recovery exhausted at floor concurrency 16 … needs a
+// code/config fix, see plugin/scripts/full-suite-runner.ts」——把 worker 引向**并发调参**，而真因是
+// 三条确定性的静态检查（降并发结构上不可能改变它们）。
+//
+// ⛔ 单一来源（硬规则 5b 的镜像：修一个别漏一簇，但也不许再造第三份拷贝）：机器行的解析复用
+// `full-suite-runner.ts` 的 `extractFailClosedChecker`（`pre-verified-round-record.ts` 与
+// `worker-driver.ts` 的既有读法同源同形），本模块只做**透传**——把它算出的 `{name, exitCode}` 收成
+// 一个可供 trace / reason / Blocker 共用的读数。
+
+/** 一条 fail-closed 静态检查器的读数（机械行 `STATIC_CHECK_FAILED: <name> exit=<rc>` 的投影）。 */
+export interface FailedStaticChecker {
+  name: string;
+  exitCode: number;
+}
+
+/** 静态门 fail-closed 的具名读数。
+ *
+ *  三态（硬规则 3b/6，⛔ 不得压平）：
+ *    · `red=true`  ∧ `failedCheckers` 非空 —— 静态相位红，**有名有码**；
+ *    · `red=true`  ∧ `failedCheckers` 为空 —— 静态相位红了（收尾行 `# suite red static-check` 在），
+ *      但一个名字都读不出。**独立取值**：⛔ 不得与「不是静态门红」同形（那会把「读不懂」伪装成
+ *      「普通测试红」），也⛔ 不得伪造成一个空名字清单。
+ *    · `red=false` —— 不是静态门红（普通测试红 / 绿轮）。
+ */
+export interface StaticGateFailureReading {
+  red: boolean;
+  failedCheckers: FailedStaticChecker[];
+  /** 本轮执行的测试数（日志尾的 `# tests <N>`）。读不出 ⇒ `null`（⛔ 不是 0——缺值 = 未查）。 */
+  tests: number | null;
+}
+
+/** 静态相位红的 suite 收尾行（`scripts/test.sh` 打的字面量；与机器行互补——任一在 ⇒ 这是静态相位红）。 */
+const STATIC_GATE_RED_END_RE = /^#\s*suite red static-check\s*$/;
+/** 日志尾的测试计数行（`# tests <N>`；静态门中止 ⇒ 0）。 */
+const SUITE_TESTS_LINE_RE = /^#\s*tests\s+(\d+)\s*$/;
+
+/** suite 日志 → 静态门 fail-closed 的具名读数。 */
+export function readStaticGateFailure(combined: string): StaticGateFailureReading {
+  const failedCheckers: FailedStaticChecker[] = [];
+  let red = false;
+  let tests: number | null = null;
+  for (const raw of String(combined ?? "").split("\n")) {
+    const line = raw.replace(/\r$/, "").trim();
+    if (line === "") continue;
+    const checker = extractFailClosedChecker(line);
+    if (checker !== null) {
+      red = true;
+      if (!failedCheckers.some((c) => c.name === checker.name && c.exitCode === checker.exitCode)) {
+        failedCheckers.push({ name: checker.name, exitCode: checker.exitCode });
+      }
+      continue;
+    }
+    if (STATIC_GATE_RED_END_RE.test(line)) { red = true; continue; }
+    if (tests === null) {
+      const m = SUITE_TESTS_LINE_RE.exec(line);
+      if (m) tests = Number(m[1]);
+    }
+  }
+  return { red, failedCheckers, tests };
+}
+
+/** 静态门红的**判词**（`suite-end` / `suite-incomplete` / 恢复梯 / `## Blocker` 共用一份措辞——
+ *  ⛔ 不在四个写点各拼一份 = 漂移）。名字为空时**如实**说「读不出名字」，⛔ 不拼出一个空清单。
+ *  带 `static-check` token（AC3 的「专门 reason token」）与 `N tests executed`（AC3 的「0 tests
+ *  executed」独立取值）。 */
+export function staticGateReason(r: StaticGateFailureReading): string {
+  const names = r.failedCheckers.map((c) => `${c.name}(exit=${c.exitCode})`).join(", ");
+  const executed = r.tests === null ? "test count unreadable" : `${r.tests} tests executed`;
+  return names === ""
+    ? `static-check red — the static gate failed closed (${executed}) but the log names no checker`
+    : `static-check red — failed checkers: ${names} (${executed})`;
+}
+
+/** 静态门红时的「具名下一步」。⛔ 不得回落到「floor concurrency」那类并发调参误指（AC2/AC4）：
+ *  真因是**确定性**的静态检查器，降并发结构上不可能改变它；下一步只能是「修被点名的 checker」。 */
+export function staticGateNextStep(r: StaticGateFailureReading, suiteLogPath: string): string {
+  const names = r.failedCheckers.map((c) => `${c.name}(exit=${c.exitCode})`).join(", ");
+  return (
+    (names === "" ? "static gate failed closed and the log names no checker" : `static gate failed closed on ${names}`) +
+    ` — a deterministic static-check failure, so lowering the suite concurrency cannot change it; ` +
+    `fix the named checker(s), true-cause suite log: ${suiteLogPath}`
+  );
+}
+
 /**
  * AC10 — 恢复轮的 argv：**同一条 suite 命令** + 把本轮的并发旋钮调到更低，**并把本轮的结构化日志
  * 重定向到本档自己的 `--log-file`**。
@@ -962,7 +1142,14 @@ function retargetLogFile(base: string[], logFile: string): string[] {
  * （硬规则 3b：降不了档必须与降了档可区分）。
  */
 export function recoverySuiteCommand(base: string[], n: number, recLogFile: string): string[] | null {
-  const isRunner = base.some((a) => /(^|[\\/])full-suite-runner\.ts$/.test(a));
+  // 两种交付形态都认（gap-suite-recovery-lane-js-dist-detection）：源检出里 argv 是
+  // `plugin/scripts/full-suite-runner.ts`，而**出厂安装**里 `resolveKernelSibling` 把它解析成
+  // `scripts/dist/full-suite-runner.js`（`driver-runtime.ts:226-237`；源树不存在 ⇒ dist 回退）。
+  // 旧谓词只认 `.ts$` ⇒ 安装形态下恒 `null` ⇒ 每个 hang/incomplete/OOM 轮直接记
+  // `suite-recovery-unsupported`，一次恢复轮也不跑（claudecodeui 实测 3 轮，最近 2026-12-11T02:48Z）。
+  // ⛔ 不放松「非 runner ⇒ null」：`delegated` / `loop.test_command` 仍无已知并发旋钮，必须可区分地返回
+  // null（硬规则 3b）。⛔ 仍按 basename 锚定（`xfull-suite-runner.js` / `full-suite-runner.ts.bak` 不命中）。
+  const isRunner = base.some((a) => /(^|[\\/])full-suite-runner\.(ts|js)$/.test(a));
   if (!isRunner) return null;
   // 空路径 = 接线错误（会让本轮回到「runner 写一处、调用方读另一处」的原始缺陷）。抛，⛔ 不静默产出一条
   // 指向错文件的 argv（硬规则 3b：读不懂/不成立必须与「合格」可区分）。唯一调用点传的是 `path.join(...)`。
@@ -1782,13 +1969,123 @@ export interface DevelopRedEntry {
   lastSignature: string;
 }
 
-/** 载体的完整形状（fleet 侧按此反序列化；⛔ 新增必填字段 = breaking change）。 */
+/** 基线评估态（`gap-develop-red-set-empty-conflates-clean-with-not-evaluated`）。
+ *
+ *  病：旧载体只有 `{develop, evaluatedAt, reds}` ⇒ **`reds: []` 同时**表示「基线跑过且全绿」与
+ *  「基线压根没评估成 / 被 OOM 杀 / 被 watchdog 杀」。fleet 与转发层按 `reds: []` 分叉 ⇒ 一个没评估成
+ *  的窗口读成「develop 干净的」⇒ 硬规则 3b 的原型（两种不同的世界共用一个取值）。
+ *
+ *  ⇒ 三值显式落盘，**三者互不相等**：
+ *    · `clean`         —— 一次**完整**的基线评估跑过，develop 上零红；
+ *    · `reds`          —— 一次**完整**的基线评估跑过，develop 上有红（`reds` 非空）；
+ *    · `not-evaluated` —— 这次没拿到可用读数（OOM / 不完整 / watchdog / 声明缺失 …），成因在
+ *                        `reasonKind` + `reason` 里；`reds` 是**上一次已知**的红集，⛔ 不是「现在没有红」。
+ *  ⛔ 三者不得互相折叠：`not-evaluated` 既不是「本任务引入了红」，也不是「基线是干净的」。 */
+export type DevelopRedState = "clean" | "reds" | "not-evaluated";
+
+/** `not-evaluated` 的**成因 token**（闭集；AC3：三类主因必须可区分，⛔ 不是共用一个 null）。
+ *  `oom-killed` / `incomplete` / `watchdog-killed` 是 AC3 点名的三类；其余是同一族的其它未评估成因
+ *  （⛔ 不与「跑了且红」同形，也⛔ 不与「跑了且绿」同形）。 */
+export type DevelopRedReasonKind =
+  | "oom-killed"
+  | "incomplete"
+  | "watchdog-killed"
+  | "spawn-failed"
+  | "baseline-worktree-add-failed"
+  | "baseline-prebuild-failed"
+  | "no-baseline-rerun-command"
+  | "task-side-signatures-unevaluable"
+  | "baseline-side-signatures-unevaluable"
+  | "missing-develop-sha"
+  | "baseline-ab-error"
+  | "legacy-carrier-no-state";
+
+/** 载体的完整形状（fleet 侧按此反序列化）。
+ *  ⚠️ `state` / `reasonKind` / `reason` 是**新增**字段：旧读者忽略它们 ⇒ 仍会把 `not-evaluated`
+ *  读成 `reds: []`（本仓外的 fleet 消费面需要它自己的任务跟进，见本任务 Evidence）。 */
 export interface DevelopRedSet {
   /** 这份快照描述的 develop SHA（基线重跑实际跑的那棵树）。 */
   develop: string;
   /** 观测时刻（ISO）。 */
   evaluatedAt: string;
+  /** 基线评估态（见 `DevelopRedState`）。⛔ 缺这个字段的旧载体**不得**被读成 `clean`。 */
+  state: DevelopRedState;
+  /** 成因 token；⛔ 当且仅当 `state === "not-evaluated"` 时非 null（另外两态恒 `null`）。 */
+  reasonKind: DevelopRedReasonKind | null;
+  /** 成因的**逐字**说明（含计数/细节），落盘可读；⛔ 当且仅当 `state === "not-evaluated"` 时非空。 */
+  reason: string | null;
   reds: DevelopRedEntry[];
+  /** 派生读数（`gap-develop-red-set-no-priority-signal` AC1）：每次求值都落一份。
+   *  ⛔ `null` 只表示「这份载体没有读数」（旧载体 / 读数被刻意关掉的变异臂）——它与 `clean` 的
+   *  「读数 = 0」不是一回事（硬规则 3b / 6）。 */
+  reading: DevelopRedSetReading | null;
+  /** 阈值动作记录（AC2/AC3）：`crossed` 是读数驱动出的判定，`action` 是 driver **实际做了什么**。
+   *  ⛔ `crossed:false` 时 `action` 恒 `none`、`taskId` 恒 `null`（自洽，⛔ 不出现「没越线却立了案」）。 */
+  prioritySignal: DevelopRedPrioritySignalRecord | null;
+}
+
+/** develop 基线的**连续非 clean 读数**（AC1）。
+ *
+ *  病（本任务的 Finding）：载体有三态，但没有任何东西把「develop 自己连续多轮非 clean」变成可读的量
+ *  ⇒ 4 小时窗口里 17/18 轮 suite 红、14 次 baseline-red-exempt 照常落地，**没有优先修信号**。
+ *
+ *  ⛔ 三态下都可区分（AC1 的判据）：
+ *    · `clean`         ⇒ `consecutiveNonClean = 0` ∧ `nonCleanSince = null` ∧ `ageMinutes = null`；
+ *    · `reds`          ⇒ `consecutiveNonClean ≥ 1` ∧ `nonCleanSince ≠ null` ∧ `state = "reds"`；
+ *    · `not-evaluated` ⇒ `consecutiveNonClean ≥ 1` ∧ `nonCleanSince ≠ null` ∧ `state = "not-evaluated"`。
+ *  ⇒ 「连续非 clean」按字面计（`state !== "clean"`）：一次读不懂的评估**不把读数归零**（那正是前一个
+ *  任务消灭的折叠），但它与 `reds` 仍由 `state` 分开。
+ *
+ *  ⛔ 旧载体没有这份读数 ⇒ 连续计数**从 1 起算**，⛔ 不伪造「已经连续 N 轮」（硬规则 6：缺值 = 未查）。 */
+export interface DevelopRedSetReading {
+  /** `state !== "clean"` 的连续求值次数；一次 `clean` 归零。 */
+  consecutiveNonClean: number;
+  /** 当前非 clean 连续段的第一次求值时刻（ISO）；`consecutiveNonClean === 0` 时恒 `null`。 */
+  nonCleanSince: string | null;
+  /** `nonCleanSince` → 本次 `evaluatedAt` 的整分钟数；`clean` / 时间戳读不懂 ⇒ `null`（⛔ 不伪造 0）。 */
+  ageMinutes: number | null;
+  /** 本次求值的载体态（三值）——读数自身携带它，消费方不必回头读 `state` 才能区分三态。 */
+  state: DevelopRedState;
+}
+
+/** 阈值（AC2 的「声明阈值」）。⛔ 数值有理由，不是随手取的：
+ *  · `consecutiveNonClean = 3` —— 本轮窗口里同一段 red 连续被 ≥3 次完整 fan-in 观测到，就足以把
+ *    「这是基线自己的红」与「一次偶发」分开（baseline-red-exempt 本身是逐字相等判据，偶发红不会连续
+ *    三份基线重跑给出同一 key 集）；
+ *  · `ageMinutes = 60` —— 与 suite 轮次节奏同阶（实测单轮数十分钟）：红超过 1 小时仍未修，就已远超
+ *    一次「等下一轮自然转绿」的期待，但远小于本 Finding 里实际发生的 4 小时。 */
+export const DEVELOP_RED_PRIORITY_THRESHOLDS: DevelopRedPriorityThresholds = {
+  consecutiveNonClean: 3,
+  ageMinutes: 60,
+};
+
+export interface DevelopRedPriorityThresholds {
+  consecutiveNonClean: number;
+  ageMinutes: number;
+}
+
+/** 阈值动作的词表（闭集；⛔ 不用 `null`/`false` 兼表两件事 —— 硬规则 3b）。
+ *  · `none`         —— 读数没越线（或没有读数）⇒ 什么都不做（AC2 的下臂）；
+ *  · `filed`        —— 本轮真的经 Provider ABI 立了一条 `priority:p1` 基线修复任务；
+ *  · `already-filed`—— 本连续段已经立过（载体里 `taskId` 仍在），⛔ 不重复立案；
+ *  · `filing-failed`—— 尝试立案但失败，`reason` 是逐字失败原因（读不懂 ≠ 已处理）。 */
+export type DevelopRedPriorityAction = "none" | "filed" | "already-filed" | "filing-failed";
+
+/** 载体里的**具名动作记录**（AC2/AC3）：判定 + 动作 + 身份，一次求值一条，落在同一个载体里
+ *  （⛔ 不另造第二个红集载体 —— 本任务约束）。 */
+export interface DevelopRedPrioritySignalRecord {
+  threshold: DevelopRedPriorityThresholds;
+  crossed: boolean;
+  triggeredBy: Array<"consecutiveNonClean" | "ageMinutes">;
+  /** 作出该判定的求值时刻（ISO）。 */
+  at: string;
+  action: DevelopRedPriorityAction;
+  /** 立出的任务 id（`filed` / `already-filed` 时非空；其余恒 `null`）。 */
+  taskId: string | null;
+  /** `filing-failed` 的逐字原因；其余恒 `null`。 */
+  reason: string | null;
+  /** 动作尝试的时刻（ISO）；`action === "none"` 时恒 `null`。 */
+  actedAt: string | null;
 }
 
 /** 一条**观测到的**红点（`FailureSignature` 的投影）：身份三件套。 */
@@ -1798,8 +2095,11 @@ export interface DevelopRedPoint {
   signature: string;
 }
 
-/** 一轮观测（fan-in 的 baseline-red A/B 侧产出的**纯数据**；⛔ 本文件不落盘）。 */
+/** 一轮**评估成功**的观测（fan-in 的 baseline-red A/B 侧产出的**纯数据**；⛔ 本文件不落盘）。
+ *  ⛔ `state` 是判别键：`not-evaluated` 的观测是另一种形状（见 `DevelopRedNotEvaluated`），
+ *  它**没有** `points` / `evaluatedFiles` —— 「没评估成」在**类型上**就拿不到「零红」这个读数。 */
 export interface DevelopRedObservation {
+  state: "evaluated";
   /** 基线重跑所在的 develop SHA（⛔ 空串/缺字段 = 这一轮没有可用观测）。 */
   develop: string;
   evaluatedAt: string;
@@ -1811,6 +2111,26 @@ export interface DevelopRedObservation {
    *  ⛔ 移除判据只认这个集合：一个文件没跑过，它的 key 就**没有**被评估过（硬规则 3b）。 */
   evaluatedFiles: string[];
 }
+
+/** 一轮**没评估成**的观测（同一个 A/B 侧产出，形状**故意不同**）。
+ *  这是本任务的核心半边：认不出「没评估成」的调用方只能把它写成 `reds: []`。 */
+export interface DevelopRedNotEvaluated {
+  state: "not-evaluated";
+  /** 做这次观测的 fan-in 任务。 */
+  task: string;
+  /** 这次**尝试**的时刻（ISO）——⛔ 不是「上次成功评估的时刻」。 */
+  evaluatedAt: string;
+  /** 成因闭集 token（三类主因 `oom-killed` / `incomplete` / `watchdog-killed` 互不相等）。 */
+  reasonKind: DevelopRedReasonKind;
+  /** 成因的逐字说明（含计数/细节），非空。 */
+  reason: string;
+  /** 若这一轮其实知道基线树在哪个 SHA 上，就带上（不知道 ⇒ 省略；⛔ 不伪造）。 */
+  develop?: string;
+}
+
+/** A/B 侧回传给 driver 的两种「非 null」读数。`null`（调用方表达）= 这一轮**没进 A/B**（不适用），
+ *  ⛔ 与 `not-evaluated`（进了、但没读成）不同形。 */
+export type DevelopRedReading = DevelopRedObservation | DevelopRedNotEvaluated;
 
 /** 签名文本落盘的长度上限——载体是给人/机器读的参考面，⛔ 不让一条巨大的断言正文把文件撑爆。 */
 const DEVELOP_RED_SIGNATURE_MAX = 400;
@@ -1841,7 +2161,22 @@ export type DevelopRedSetRead =
   | { evaluated: true; set: DevelopRedSet }
   | { evaluated: false; reason: string };
 
+/** 成因 token 的闭集（读侧校验用）。⛔ 不在这里就「猜一个」：不认识 ⇒ 读不懂（硬规则 3b）。 */
+const DEVELOP_RED_REASON_KINDS: ReadonlySet<string> = new Set<DevelopRedReasonKind>([
+  "oom-killed", "incomplete", "watchdog-killed", "spawn-failed", "baseline-worktree-add-failed",
+  "baseline-prebuild-failed",
+  "no-baseline-rerun-command", "task-side-signatures-unevaluable", "baseline-side-signatures-unevaluable",
+  "missing-develop-sha", "baseline-ab-error", "legacy-carrier-no-state",
+]);
+
 /** 读载体（fleet 侧只读入口，本文件里**唯一**碰这个载体的读函数）。
+ *
+ *  ⚠️ 返回值里的 `evaluated` 描述的是**这个文件能否解析**（文件缺失 / 坏 JSON / 坏行），
+ *  ⛔ **不是**「基线评估成功与否」——后者是 `set.state`，两者是不同的量（本任务的 DoD 红线②）。
+ *
+ *  旧载体（没有 `state` 字段）⇒ `state: "not-evaluated"` + `reasonKind: "legacy-carrier-no-state"`：
+ *  一份说不出自己评估态的载体**不可能**被读成 `clean`（硬规则 6：缺值 = 未查）。
+ *
  *  ⛔ 纯读：不创建、不改写、不 touch 文件——「fleet 只读」这条不变式的可测半边就是这个函数的行为。 */
 export function readDevelopRedSet(root: string): DevelopRedSetRead {
   let text: string;
@@ -1862,6 +2197,39 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
   if (typeof obj.develop !== "string" || obj.develop.trim() === "") return { evaluated: false, reason: "missing-develop" };
   if (typeof obj.evaluatedAt !== "string" || obj.evaluatedAt.trim() === "") return { evaluated: false, reason: "missing-evaluatedAt" };
   if (!Array.isArray(obj.reds)) return { evaluated: false, reason: "missing-reds" };
+  // ── 评估态（本任务新增）──────────────────────────────────────────────────────────────────────
+  // ⛔ 缺 `state` 的旧载体**不得**默认成 `clean`（那正是本任务要消灭的折叠）；它落进 `not-evaluated`，
+  //    成因 token 自成一类 `legacy-carrier-no-state`，与三类主因互不相等。
+  let state: DevelopRedState;
+  let reasonKind: DevelopRedReasonKind | null;
+  let reason: string | null;
+  if (obj.state === undefined) {
+    state = "not-evaluated";
+    reasonKind = "legacy-carrier-no-state";
+    reason = "carrier has no `state` field: this snapshot cannot distinguish 'evaluated and clean' from 'not evaluated'";
+  } else {
+    if (obj.state !== "clean" && obj.state !== "reds" && obj.state !== "not-evaluated") {
+      return { evaluated: false, reason: `bad-state: ${JSON.stringify(obj.state)}` };
+    }
+    state = obj.state;
+    if (state === "not-evaluated") {
+      if (typeof obj.reasonKind !== "string" || !DEVELOP_RED_REASON_KINDS.has(obj.reasonKind)) {
+        return { evaluated: false, reason: "not-evaluated-without-reasonKind" };
+      }
+      if (typeof obj.reason !== "string" || obj.reason.trim() === "") {
+        return { evaluated: false, reason: "not-evaluated-without-reason" };
+      }
+      reasonKind = obj.reasonKind as DevelopRedReasonKind;
+      reason = obj.reason;
+    } else {
+      // 另两态的 `reason*` 必须是 null（⛔ 不允许「clean 但带着一个 reason」这种可两边读的形状）。
+      if (obj.reasonKind != null || obj.reason != null) {
+        return { evaluated: false, reason: `reason-on-${state}` };
+      }
+      reasonKind = null;
+      reason = null;
+    }
+  }
   const reds: DevelopRedEntry[] = [];
   for (let i = 0; i < obj.reds.length; i += 1) {
     const e = obj.reds[i] as Record<string, unknown> | null;
@@ -1877,7 +2245,393 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
       blockedTasks: [...e.blockedTasks], lastSignature: e.lastSignature,
     });
   }
-  return { evaluated: true, set: { develop: obj.develop, evaluatedAt: obj.evaluatedAt, reds } };
+  // `state` 与 `reds` 必须自洽：`clean` ⇔ 零红、`reds` ⇔ 非空。⛔ 不自洽 ⇒ 读不懂（否则「state 说 clean
+  // 但 reds 非空」这种载体在两个读者眼里会得到相反的结论）。
+  if (state === "clean" && reds.length !== 0) return { evaluated: false, reason: "state-clean-with-reds" };
+  if (state === "reds" && reds.length === 0) return { evaluated: false, reason: "state-reds-without-reds" };
+  // ── 派生读数 + 阈值动作记录（`gap-develop-red-set-no-priority-signal`）──────────────────────────
+  // 两者都是**可选**字段：旧载体（本任务落地之前写的）没有它们 ⇒ `null` ——
+  // 但 `null` 与「clean 的 reading=0」不是一回事（硬规则 3b/6）。带字段时逐字段校验；读不懂 ⇒
+  // `evaluated:false`（⛔ 不让半个读数冒充完整读数）。
+  let reading: DevelopRedSetReading | null = null;
+  if (obj.reading !== undefined && obj.reading !== null) {
+    const r = obj.reading as Record<string, unknown>;
+    if (typeof r !== "object" || Array.isArray(r)) return { evaluated: false, reason: "bad-reading" };
+    if (typeof r.consecutiveNonClean !== "number" || !Number.isFinite(r.consecutiveNonClean) || r.consecutiveNonClean < 0) {
+      return { evaluated: false, reason: "bad-reading:consecutiveNonClean" };
+    }
+    if (r.state !== "clean" && r.state !== "reds" && r.state !== "not-evaluated") {
+      return { evaluated: false, reason: `bad-reading:state ${JSON.stringify(r.state)}` };
+    }
+    if (r.state !== state) return { evaluated: false, reason: "reading-state-mismatch" };
+    const sinceOk = typeof r.nonCleanSince === "string" && r.nonCleanSince.trim() !== "";
+    const ageOk = typeof r.ageMinutes === "number" && Number.isFinite(r.ageMinutes);
+    if (r.state === "clean") {
+      // clean ⇔ 计数 0 ∧ 起点 null ∧ 年龄 null；⛔ 一个「clean 但带着连续段」的读数是可两边读的。
+      if (r.consecutiveNonClean !== 0 || r.nonCleanSince !== null || r.ageMinutes !== null) {
+        return { evaluated: false, reason: "bad-reading:clean-with-streak" };
+      }
+    } else if (r.consecutiveNonClean < 1 || !sinceOk) {
+      return { evaluated: false, reason: "bad-reading:non-clean-without-streak" };
+    }
+    if (r.state !== "clean" && r.ageMinutes !== null && !ageOk) return { evaluated: false, reason: "bad-reading:ageMinutes" };
+    reading = {
+      consecutiveNonClean: r.consecutiveNonClean,
+      nonCleanSince: (r.nonCleanSince as string | null) ?? null,
+      ageMinutes: (r.ageMinutes as number | null) ?? null,
+      state: r.state,
+    };
+  }
+  let prioritySignal: DevelopRedPrioritySignalRecord | null = null;
+  if (obj.prioritySignal !== undefined && obj.prioritySignal !== null) {
+    const p = obj.prioritySignal as Record<string, unknown>;
+    if (typeof p !== "object" || Array.isArray(p)) return { evaluated: false, reason: "bad-prioritySignal" };
+    const th = p.threshold as Record<string, unknown> | null;
+    if (th === null || typeof th !== "object" || Array.isArray(th)
+      || typeof th.consecutiveNonClean !== "number" || !Number.isFinite(th.consecutiveNonClean)
+      || typeof th.ageMinutes !== "number" || !Number.isFinite(th.ageMinutes)) {
+      return { evaluated: false, reason: "bad-prioritySignal:threshold" };
+    }
+    if (typeof p.crossed !== "boolean") return { evaluated: false, reason: "bad-prioritySignal:crossed" };
+    if (!Array.isArray(p.triggeredBy) || !p.triggeredBy.every((t) => t === "consecutiveNonClean" || t === "ageMinutes")) {
+      return { evaluated: false, reason: "bad-prioritySignal:triggeredBy" };
+    }
+    if (typeof p.at !== "string" || p.at.trim() === "") return { evaluated: false, reason: "bad-prioritySignal:at" };
+    const actions: ReadonlySet<string> = new Set(["none", "filed", "already-filed", "filing-failed"]);
+    if (typeof p.action !== "string" || !actions.has(p.action)) return { evaluated: false, reason: "bad-prioritySignal:action" };
+    if (p.taskId !== null && typeof p.taskId !== "string") return { evaluated: false, reason: "bad-prioritySignal:taskId" };
+    if (p.reason !== null && typeof p.reason !== "string") return { evaluated: false, reason: "bad-prioritySignal:reason" };
+    if (p.actedAt !== null && typeof p.actedAt !== "string") return { evaluated: false, reason: "bad-prioritySignal:actedAt" };
+    // 自洽：没越线的记录不得带动作/身份；立案类动作必须带 taskId；`filing-failed` 必须带 reason。
+    if (p.crossed === false && (p.action !== "none" || p.taskId !== null)) {
+      return { evaluated: false, reason: "bad-prioritySignal:action-on-not-crossed" };
+    }
+    if ((p.action === "filed" || p.action === "already-filed") && typeof p.taskId !== "string") {
+      return { evaluated: false, reason: "bad-prioritySignal:filed-without-taskId" };
+    }
+    if (p.action === "filing-failed" && (typeof p.reason !== "string" || p.reason.trim() === "")) {
+      return { evaluated: false, reason: "bad-prioritySignal:filing-failed-without-reason" };
+    }
+    prioritySignal = {
+      threshold: { consecutiveNonClean: th.consecutiveNonClean, ageMinutes: th.ageMinutes },
+      crossed: p.crossed,
+      triggeredBy: [...(p.triggeredBy as Array<"consecutiveNonClean" | "ageMinutes">)],
+      at: p.at,
+      action: p.action as DevelopRedPriorityAction,
+      taskId: (p.taskId as string | null) ?? null,
+      reason: (p.reason as string | null) ?? null,
+      actedAt: (p.actedAt as string | null) ?? null,
+    };
+  }
+  return {
+    evaluated: true,
+    set: { develop: obj.develop, evaluatedAt: obj.evaluatedAt, state, reasonKind, reason, reds, reading, prioritySignal },
+  };
+}
+
+/** 载体对**消费侧**的投影（AC2）：三个取值互不相等，消费方必须**分别**处理。
+ *
+ *  ⛔ 两个方向都必须被挡住（只挡一个是本任务要防的两次相反误判）：
+ *    ① `not-evaluated` **不得**被消费成「本任务引入了红」（不得凭它落到 task-introduced-red 一类判词）；
+ *    ② `not-evaluated` **不得**被消费成「基线是干净的、可以豁免」（不得因 `reds: []` 把任务侧红判成基线子集）。
+ *  也就是说：载体态**本身不构成任何 verdict 的输入**——verdict 只能由本轮在 develop 基线树上的**新读数**
+ *  决定；本投影唯一的用途是「要不要把已记录的红文件再问一遍」以及审计。 */
+export type DevelopRedSetView =
+  | { kind: "clean"; set: DevelopRedSet }
+  | { kind: "reds"; set: DevelopRedSet }
+  | { kind: "not-evaluated"; reason: string; reasonKind: DevelopRedReasonKind | null; set: DevelopRedSet | null }
+  /** 载体缺失 / 读不懂：同样是「没有可用读数」，⛔ 不与 `clean` 同形。 */
+  | { kind: "unreadable"; reason: string; set: null };
+
+export function developRedSetView(read: DevelopRedSetRead): DevelopRedSetView {
+  if (!read.evaluated) {
+    // 文件缺失是合法的首轮状态，但**仍不是**「clean」：没有读数就是没有读数。
+    return { kind: "unreadable", reason: read.reason, set: null };
+  }
+  const set = read.set;
+  if (set.state === "not-evaluated") {
+    return { kind: "not-evaluated", reason: set.reason ?? "unspecified", reasonKind: set.reasonKind, set };
+  }
+  return set.state === "reds" ? { kind: "reds", set } : { kind: "clean", set };
+}
+
+// ── 派生读数 + 阈值动作（`gap-develop-red-set-no-priority-signal`）───────────────────────────────
+//
+// 病（Finding）：机制本身是对的（baseline-red-exempt 逐字相等、新红仍硬红），但**没有任何读数**把
+// 「develop 自己连续几轮非 clean」变成可判的量 ⇒ 4 小时里 17/18 轮 suite 红、14 次照常落地，基线修复
+// 任务是在 ~3h50m 后由人立案的。本段给出：
+//   · `advanceDevelopRedReading` —— **每个**求值都产出一份派生读数（纯函数，时钟 = 观测自带的
+//     `evaluatedAt`，⛔ 不读墙钟 ⇒ 两个方向可用同一 fixture 时钟实测）；
+//   · `developRedPrioritySignal` —— 读数 vs 声明阈值的**判定**（纯函数）；
+//   · 立案 spec / filer —— driver 越过阈值时经 Provider ABI 立一条 `priority:p1` 基线修复任务。
+// ⛔ 不改 baseline-red-exempt 的豁免判据、不复活 `.halt`、不另造第二个红集载体（本任务约束）。
+
+/** 分钟差（`from` → `to`，整分钟向下取整）。任一不可解析 / 反向（时钟回卷）⇒ `null`
+ *  —— ⛔ 不把「读不懂」写成 0（硬规则 3b：0 是一个真实的年龄）。 */
+export function minutesBetween(from: string, to: string): number | null {
+  const a = Date.parse(from);
+  const b = Date.parse(to);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (b < a) return null;
+  return Math.floor((b - a) / 60_000);
+}
+
+/** 本次求值的派生读数（纯）。⛔ 三条不能取假的性质：
+ *  ① `clean` ⇒ 计数 0、起点 null、年龄 null（一次干净求值把连续段归零 —— AC4）；
+ *  ② 非 clean 且上一份读数也在非 clean 连续段里 ⇒ 计数 +1、**起点沿用**（⛔ 每轮重置会让「红了多久」
+ *     不可读）；
+ *  ③ 上一份**没有**读数（旧载体 / 读数被关掉）⇒ 从 1 起算、起点 = 本轮时刻 —— ⛔ 不伪造历史（硬规则 6）。 */
+export function advanceDevelopRedReading(
+  prev: DevelopRedSetReading | null | undefined,
+  evaluatedAt: string,
+  state: DevelopRedState,
+): DevelopRedSetReading {
+  if (state === "clean") {
+    return { consecutiveNonClean: 0, nonCleanSince: null, ageMinutes: null, state: "clean" };
+  }
+  const prevLive = prev !== null && prev !== undefined && Number.isFinite(prev.consecutiveNonClean) && prev.consecutiveNonClean > 0;
+  const consecutiveNonClean = (prevLive ? prev!.consecutiveNonClean : 0) + 1;
+  const nonCleanSince =
+    prevLive && typeof prev!.nonCleanSince === "string" && prev!.nonCleanSince.trim() !== ""
+      ? prev!.nonCleanSince
+      : evaluatedAt;
+  return { consecutiveNonClean, nonCleanSince, ageMinutes: minutesBetween(nonCleanSince, evaluatedAt), state };
+}
+
+/** 读数 → 阈值判定（纯）。⛔ 两个方向都从**同一份读数**算：`crossed` 只能由
+ *  `consecutiveNonClean >= N` 或 `ageMinutes >= T` 之一为真（AC2）；没有读数 ⇒ 恒 `false`
+ *  （没有读数不是越线，⛔ 也不是「安全」—— 后者由 `reading === null` 单独可辨）。 */
+export function developRedPrioritySignal(
+  reading: DevelopRedSetReading | null,
+  evaluatedAt: string,
+  thresholds: DevelopRedPriorityThresholds = DEVELOP_RED_PRIORITY_THRESHOLDS,
+): DevelopRedPrioritySignalRecord {
+  const threshold: DevelopRedPriorityThresholds = {
+    consecutiveNonClean: thresholds.consecutiveNonClean,
+    ageMinutes: thresholds.ageMinutes,
+  };
+  const triggeredBy: Array<"consecutiveNonClean" | "ageMinutes"> = [];
+  if (reading !== null) {
+    if (reading.consecutiveNonClean >= threshold.consecutiveNonClean) triggeredBy.push("consecutiveNonClean");
+    if (reading.ageMinutes !== null && reading.ageMinutes >= threshold.ageMinutes) triggeredBy.push("ageMinutes");
+  }
+  return {
+    threshold,
+    crossed: triggeredBy.length > 0,
+    triggeredBy,
+    at: evaluatedAt,
+    action: "none",
+    taskId: null,
+    reason: null,
+    actedAt: null,
+  };
+}
+
+/** 立案身份（**每个连续段一个 id**）。用连续段起点的 UTC 分钟作后缀：同一段内幂等（不重复立案），
+ *  下一段必然拿到新 id（⛔ 复用 id 会把缺席伪装成在场 —— 硬规则 8）。 */
+export function developRedPriorityTaskId(reading: DevelopRedSetReading): string {
+  const since = reading.nonCleanSince ?? "";
+  const m = since.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  // `20261211t0728z` — 分钟精度足够（两个连续段在同一分钟内开始是不可能的：一段结束需要一次 clean 求值）。
+  const stamp = m !== null ? `${m[1]}${m[2]}${m[3]}t${m[4]}${m[5]}z` : since.replace(/[^0-9A-Za-z]/g, "").slice(0, 13);
+  return `gap-develop-baseline-fix-${stamp === "" ? "unknown" : stamp}`;
+}
+
+export interface DevelopRedPriorityTaskSpec {
+  taskId: string;
+  title: string;
+  labels: string[];
+  extra: Record<string, unknown>;
+  body: string;
+}
+
+/** 立案体（finding shape：`## Finding` + `## AC（draft）` + `## DoD（draft）`，与
+ *  `renderGoalBranchUnmergedBody` 同形 —— 共用同一个 shape 判据）。 */
+export function renderDevelopRedPriorityBody(
+  set: DevelopRedSet,
+  reading: DevelopRedSetReading,
+  signal: DevelopRedPrioritySignalRecord,
+  taskId: string,
+): string {
+  const stateLine = reading.state === "not-evaluated"
+    ? `state=not-evaluated (${set.reasonKind ?? "unknown"}: ${set.reason ?? ""})`
+    : "state=reds";
+  const redLines = set.reds.length === 0
+    ? ["- (载体里没有已记录的红文件：本轮是 `not-evaluated`，基线评估本身没跑成)"]
+    : set.reds.map((e) => `- \`${e.key}\` (files: ${e.files.join(", ") || "—"}; firstSeen ${e.firstSeenAt})`);
+  return [
+    "## Finding",
+    `develop 基线已经连续 **${reading.consecutiveNonClean}** 次求值非 clean` +
+      `（起点 \`${reading.nonCleanSince}\`，年龄 ${reading.ageMinutes ?? "unreadable"} 分钟；${stateLine}）。`,
+    `阈值 \`consecutiveNonClean >= ${signal.threshold.consecutiveNonClean}\` 或 \`ageMinutes >= ${signal.threshold.ageMinutes}\` 已越线（命中：${signal.triggeredBy.join(", ") || "none"}）。`,
+    `这份记录由 \`worker-driver.ts --mechanical-fan-in\` 在写入 \`.quay/develop-red-set.json\` 时机械产生 —— ` +
+      "同一个机制此前会在 develop 自己红着的时候**照常**以 baseline-red-exempt 落地其它任务，而没有任何优先修信号" +
+      "（`gap-develop-red-set-no-priority-signal` 的 4 小时窗口）。",
+    "",
+    `当前记录的 develop 红文件（develop=${set.develop}，evaluatedAt=${set.evaluatedAt}）：`,
+    ...redLines,
+    "",
+    "## Requested action",
+    "修掉 develop 基线：要么让上面列出的红测试在 develop 上变绿（改代码 / 改成正确断言），要么修好基线评估本身" +
+      "（`not-evaluated` 的成因见上方）。修好之后的下一次真实求值会把 `.quay/develop-red-set.json` 写成" +
+      "`state: \"clean\"` 且 `consecutiveNonClean: 0`，本优先信号随之消失。",
+    "⛔ 不要为同一连续段再立第二条任务：载体在 `prioritySignal.taskId` 里记住这一条，重复的轮次只会写 `already-filed`。",
+    "",
+    "## Touches",
+    `- tasks/${taskId}.md`,
+    ...(set.reds.length > 0
+      ? [...new Set(set.reds.flatMap((e) => e.files))].sort().map((f) => `- ${f}`)
+      : []),
+    "",
+    "## AC（draft）",
+    `- [ ] \`node --test <上面列出的红文件>\` 在 develop 上全绿 \`（待本任务）\``,
+    `- [ ] \`.quay/develop-red-set.json\` 的下一次真实求值写出 \`state: "clean"\` 且 \`consecutiveNonClean: 0\` \`（待外部）\``,
+    "",
+    "## DoD（draft）",
+    "- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线 `（待外部）`",
+    "",
+  ].join("\n");
+}
+
+/** 读数 + 判定 → 立案 spec（纯）。⛔ `priority:p1` 是**已有机制读者**的标签（ready-pool-check 的
+ *  promotion sort 读 `priorityLevel`），不是新造的优先级通道。 */
+export function developRedPriorityTaskSpec(
+  set: DevelopRedSet,
+  reading: DevelopRedSetReading,
+  signal: DevelopRedPrioritySignalRecord,
+): DevelopRedPriorityTaskSpec {
+  const taskId = developRedPriorityTaskId(reading);
+  return {
+    taskId,
+    title: `develop 基线连续 ${reading.consecutiveNonClean} 次非 clean（${reading.ageMinutes ?? "?"} 分钟，${reading.state}）—— 修基线，别让 baseline-red-exempt 继续照常落地`,
+    labels: ["gap", "priority:p1"],
+    extra: {
+      kind: "develop-red-priority",
+      develop: set.develop,
+      nonCleanSince: reading.nonCleanSince,
+      consecutiveNonClean: reading.consecutiveNonClean,
+      ageMinutes: reading.ageMinutes,
+      state: reading.state,
+    },
+    body: renderDevelopRedPriorityBody(set, reading, signal, taskId),
+  };
+}
+
+/** 经 Provider ABI 立案（`quay-native task edit` 对未知 id 是 upsert —— 与 goal 立案同一手法）。
+ *  ⛔ 永不抛：spawn 失败返回 `{ ok:false, reason }`，由调用方落 `filing-failed`（读不懂 ≠ 已处理）。 */
+export function fileDevelopRedPriorityTask(
+  root: string,
+  spec: DevelopRedPriorityTaskSpec,
+  opts: { quayNativeCli?: string } = {},
+): { ok: boolean; taskId: string; reason: string } {
+  const cli = opts.quayNativeCli ?? path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
+  const argv = [
+    "node", "--no-warnings", "--experimental-strip-types", cli,
+    "task", "edit", spec.taskId,
+    "--title", spec.title,
+    "--labels", spec.labels.join(","),
+    "--extra", JSON.stringify(spec.extra),
+    "--body", spec.body,
+  ];
+  let r: ReturnType<typeof spawnSync>;
+  try {
+    r = spawnSync(argv[0], argv.slice(1), {
+      cwd: root,
+      env: { ...process.env, QUAY_NATIVE_TASKS_DIR: path.join(root, "tasks") },
+      encoding: "utf8",
+    });
+  } catch (e) {
+    return { ok: false, taskId: spec.taskId, reason: `spawn threw: ${(e as Error)?.message ?? String(e)}` };
+  }
+  if ((r.status ?? 1) !== 0) {
+    const detail = ((r.stderr ?? "").trim() || (r.stdout ?? "").trim()).slice(0, 400);
+    return { ok: false, taskId: spec.taskId, reason: `task edit exit ${r.status}: ${detail}` };
+  }
+  return { ok: true, taskId: spec.taskId, reason: `filed as ${spec.taskId}` };
+}
+
+/** 本连续段是否已经立过案（AC2 去重）：载体上一轮的 `taskId` 在**同一个连续段**里 ⇒ `already-filed`。
+ *  ⛔ 只在 `nonCleanSince` 相同的段内去重 —— 连续段变了就是另一件事，必须重新立案。 */
+export function existingDevelopRedPriorityFiling(
+  prev: DevelopRedSet | null,
+  reading: DevelopRedSetReading,
+): string | null {
+  const rec = prev?.prioritySignal ?? null;
+  if (rec === null || rec.taskId === null) return null;
+  if (rec.action !== "filed" && rec.action !== "already-filed") return null;
+  const prevSince = prev?.reading?.nonCleanSince ?? null;
+  if (prevSince === null || prevSince !== reading.nonCleanSince) return null;
+  // ⛔ 不直接读 `tasks/<id>.md`（task-file-bypass 红线）：载体自己的动作记录**就是**这一段的去重状态
+  // —— 连续段相同 ⇒ 同一件事，⛔ 不再立第二条案。若那条任务后来被人删了/关了，代价只是这一段不再重复
+  // 提醒（可见于载体的 `already-filed`），而不是绕过 ABI 去探测文件。
+  return rec.taskId;
+}
+
+// ── 可运行读数命令的投影（AC1「一条可运行命令从真实载体打印它」）──────────────────────────────────
+
+export interface DevelopRedReadingReport {
+  carrier: string;
+  /** 载体能否读出（⛔ 与「基线是否评估成」是两个轴 —— 与 `DevelopRedSetRead.evaluated` 同义）。 */
+  evaluated: boolean;
+  /** 载体读不懂的原因（`evaluated:false` 时非空）。 */
+  reason: string | null;
+  develop: string | null;
+  evaluatedAt: string | null;
+  state: DevelopRedState | "unreadable";
+  /** 载体里落下的读数（AC1）；旧载体没有 ⇒ `null`。 */
+  reading: DevelopRedSetReading | null;
+  /** 读数是否由旧载体的红 `firstSeenAt` **推导**而来（⛔ 不是新写者落下的；`consecutiveNonClean` 未知）。 */
+  derived: boolean;
+  /** 以**现在**为基准的年龄（分钟）；推导臂与落盘读数都算 —— 读不懂 ⇒ `null`。 */
+  liveAgeMinutes: number | null;
+  threshold: DevelopRedPriorityThresholds;
+  crossed: boolean;
+  triggeredBy: Array<"consecutiveNonClean" | "ageMinutes">;
+  /** 载体里记下的动作（最近一轮）；旧载体 ⇒ `null`。 */
+  action: DevelopRedPrioritySignalRecord | null;
+}
+
+/** 载体 → 可打印读数（纯）。⛔ 旧载体（没有 `reading`）时**从真实红集的 `firstSeenAt` 推导**一个
+ *  年龄并标 `derived:true`，但 `reading` 保持 `null`（连续轮数未知）—— 这是「读数可读」与「计数已知」
+ *  两个不同的量（硬规则 3b/6：⛔ 不把未知的连续计数伪造成 0 或 1）。 */
+export function developRedReadingReport(read: DevelopRedSetRead, now: Date): DevelopRedReadingReport {
+  if (!read.evaluated) {
+    return {
+      carrier: DEVELOP_RED_SET_REL, evaluated: false, reason: read.reason, develop: null, evaluatedAt: null,
+      state: "unreadable", reading: null, derived: false, liveAgeMinutes: null,
+      threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [], action: null,
+    };
+  }
+  const set = read.set;
+  let reading = set.reading;
+  let derived = false;
+  if (reading === null && set.reds.length > 0) {
+    // ⛔ 旧载体没有「连续几轮」这个量：只从真实红集的 `firstSeenAt` 推导**年龄**，并把 `derived` 标成
+    //    true；`reading` 保持 `null`（⛔ 不用 0 伪造「clean」、也不用 1 伪造「连续 1 轮」——硬规则 6）。
+    //    `not-evaluated` 沿用的上一份已知红集同样适用：那批红存在了多久**是**一个可推导的真实年龄，
+    //    而「连续几轮没评估成」仍由 `state` 与 `reading:null` 分开表达。
+    const firsts = set.reds.map((e) => e.firstSeenAt).filter((s) => Number.isFinite(Date.parse(s)));
+    const nonCleanSince = firsts.sort()[0] ?? null;
+    if (nonCleanSince !== null) {
+      return {
+        carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
+        state: set.state, reading: null, derived: true,
+        liveAgeMinutes: minutesBetween(nonCleanSince, now.toISOString()),
+        threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [],
+        action: set.prioritySignal,
+      };
+    }
+  }
+  const liveAgeMinutes = reading !== null && reading.nonCleanSince !== null
+    ? minutesBetween(reading.nonCleanSince, now.toISOString())
+    : null;
+  const decision = developRedPrioritySignal(reading, set.evaluatedAt);
+  return {
+    carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
+    state: set.state, reading, derived, liveAgeMinutes,
+    threshold: decision.threshold, crossed: decision.crossed, triggeredBy: decision.triggeredBy,
+    action: set.prioritySignal,
+  };
 }
 
 /** 观测 → 下一份快照（**纯函数**，⛔ 不碰磁盘——AC3/AC5 的判据都在这上面可判）。
@@ -1926,10 +2680,51 @@ export function maintainDevelopRedSet(
     const ranThisRound = entry.files.length > 0 && entry.files.every((f) => evaluated.has(f));
     if (ranThisRound && opts.developAdvanced) byKey.delete(key);
   }
+  const nextReds = [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const nextState: DevelopRedState = nextReds.length === 0 ? "clean" : "reds";
+  // 派生读数（AC1）：每次求值都算一份；时钟 = 观测自带的 `evaluatedAt`（⛔ 不读墙钟 ⇒ 可用 fixture 时钟）。
+  const derivedReading = advanceDevelopRedReading(prev?.reading ?? null, obs.evaluatedAt, nextState);
   return {
     develop: obs.develop,
     evaluatedAt: obs.evaluatedAt,
-    reds: [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+    // 一次**完整**的评估 ⇒ 评估态由红集本身决定，⛔ 不再借用 `reds: []` 表达两件事。
+    state: nextState,
+    reasonKind: null,
+    reason: null,
+    reds: nextReds,
+    reading: derivedReading,
+    // 判定在纯函数里就落（无动作）：`applyDevelopRedObservation` 只会在**越过阈值且 driver 启用动作**时
+    // 改写 `action` —— 于是「纯维护 + 无动作」与「driver 未启用动作」得到同一份记录（AC1 的逐字断言）。
+    prioritySignal: developRedPrioritySignal(derivedReading, obs.evaluatedAt),
+  };
+}
+
+/** 一次**没评估成**的基线评估 → 下一份快照（**纯函数**，⛔ 不碰磁盘）。
+ *
+ *  ⛔ 三条不变量（AC1 / DoD 红线）：
+ *    ① 写出的是 `state: "not-evaluated"` + 非空 `reason`——⛔ 不折成 `reds: []`（那是 `clean` 的形状）；
+ *    ② `reds` **原样沿用**上一份已知红集（⛔ 不 upsert、⛔ 不 remove）——「某个红消失了」这条机械信号
+ *       的输入不能被一次没评估成的轮次清空，也⛔ 不能凭空长出新红；
+ *    ③ 成因 `reasonKind` 是闭集 token，`reason` 是逐字说明（OOM / 不完整 / watchdog 三者互不相等）。
+ *  `prev` 为 null（首轮就没评估成）⇒ `reds: []` 但 `state` 仍是 `not-evaluated`
+ *  ——这正是本任务的存在理由：**同一份空数组，两种世界**。 */
+export function markDevelopRedNotEvaluated(
+  prev: DevelopRedSet | null,
+  reading: DevelopRedNotEvaluated,
+): DevelopRedSet {
+  const derivedReading = advanceDevelopRedReading(prev?.reading ?? null, reading.evaluatedAt, "not-evaluated");
+  return {
+    // ⛔ 不伪造 SHA：本轮确实知道基线树在哪 ⇒ 用它；否则沿用上一份（没有上一份 ⇒ 空串由调用方拒绝写）。
+    develop: reading.develop ?? prev?.develop ?? "",
+    evaluatedAt: reading.evaluatedAt,
+    state: "not-evaluated",
+    reasonKind: reading.reasonKind,
+    reason: reading.reason,
+    reds: (prev?.reds ?? []).map((e) => ({ ...e, files: [...e.files], blockedTasks: [...e.blockedTasks] })),
+    // 派生读数（AC1）：`not-evaluated` **不把连续段归零**（一次读不懂的评估不是一次 clean 求值），
+    // 但它与 `reds` 由读数自带的 `state` 分开 —— 三态在读数层仍可区分。
+    reading: derivedReading,
+    prioritySignal: developRedPrioritySignal(derivedReading, reading.evaluatedAt),
   };
 }
 
@@ -2801,6 +3596,217 @@ export function scopedGateVerdict(o:
  *  但给足余量：它不是正确性闸，长一点只花时间；⛔ 被中止 ⇒ `rerun-not-evaluated`（fail-closed，不放行）。 */
 export const RERUN_TIMEOUT_MS = 300_000;
 
+// ── prebuilt dist（gap-worktree-prebuild-dist-contract）───────────────────────────────────────────
+//
+// 病根：`8b1cb76f4` 把 build 移出 `scripts/test.sh` 后，**机械 fan-in 没有任何 build 步**，而
+// `packages/quay/test/helpers/cli-entry.mjs` 在 bundle 缺失/陈旧时**静默回退**到 `bin/quay.ts`
+// ⇒ fan-in/worktree suite 跑在 .ts 源入口上（`QUAY_CLI.endsWith(".js")` 红，三个 fan-in 被卡）。
+// 修法：fan-in 在 scoped 门与全量 suite **之前**，于**任务 worktree 内**跑一次真 build
+// （Core + Native + `sync-vendor --sync-dist`），或复用一棵**按 tree SHA 键控**的预构建缓存；
+// 两读数 `build_dist_ms` / `prebuiltSource` 落进 fan-in trace。
+//
+// `prebuiltSource` 的取值与 `scripts/test.sh` 的 preflight 词表**同一套**（硬规则 3b：不同事实
+// ⛔ 不共用取值）：
+//   fresh-build    本次 fan-in 真的跑了 build（build_dist_ms = 实测墙钟）
+//   tree-cache     命中 (tree SHA) 预构建缓存，只做了拷贝（build_dist_ms = null：没测就是不适用）
+//   not-applicable 第三方项目（无 quay build 入口）——⛔ 与「构建过」同形
+//   build-failed   构建命令失败（build_dist_ms = 失败前实测墙钟）
+//
+// 缓存键 = `git rev-parse HEAD^{tree}`（build 产物是树 + 工具链的纯函数；单机单工具链下 tree SHA
+// 是正确键）。命中前逐文件校验 size+sha256 ⇒ 半拷贝/被中断的缓存**读成 miss 并重建**，⛔ 不会
+// 把残缺产物当新鲜 bundle 拷进 worktree（硬规则 3b 的镜像半边）。
+const PREBUILT_DIST_DIRS = [
+  "packages/quay/dist",
+  "packages/quay-native/dist",
+  "plugin/vendor/quay/dist",
+  "plugin/vendor/quay-native/dist",
+] as const;
+
+/** 缓存保留的 tree 数（每棵 ~数 MB；只按 mtime 淘汰最旧的，⛔ 不设「无限制」字面值——见硬规则 4 推论二）。 */
+const PREBUILT_DIST_CACHE_KEEP = 8;
+
+/** `prebuiltSource` 的完整词表（导出给测试/读者的**唯一**取值来源）。 */
+export type PrebuiltDistSource = "fresh-build" | "tree-cache" | "not-applicable" | "build-failed";
+
+export interface PrebuiltDistReading {
+  ok: boolean;
+  source: PrebuiltDistSource;
+  /** 真 build 的实测墙钟；`null` = 本次没有 build（缓存命中/不适用），⛔ 不是 0。 */
+  buildDistMs: number | null;
+  reason: string | null;
+  /** 失败时的子进程结果（调用方据此走 `fail()` 的裸流摘要路径）。 */
+  last: MechShResult | null;
+}
+
+interface PrebuiltDistManifest {
+  treeSha: string;
+  builtAt: string;
+  files: Record<string, { size: number; sha256: string }>;
+}
+
+function sha256File(file: string): string {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** 列出 worktree 内四个 dist 目录下的全部文件（repo-relative），目录缺省 = 空。 */
+function listPrebuiltDistFiles(worktree: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    const abs = path.join(worktree, rel);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return; // 目录不存在 —— 没有产物
+    }
+    for (const e of entries) {
+      const childRel = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(childRel);
+      else if (e.isFile()) out.push(childRel);
+    }
+  };
+  for (const rel of PREBUILT_DIST_DIRS) walk(rel);
+  return out.sort();
+}
+
+/** 写缓存：manifest 最后落盘（内容 = 每个产物的 size+sha256），半拷贝的缓存因此读不成 hit。 */
+function writePrebuiltDistCache(cacheDir: string, worktree: string, treeSha: string): void {
+  fs.rmSync(cacheDir, { recursive: true, force: true });
+  const files: PrebuiltDistManifest["files"] = {};
+  for (const rel of listPrebuiltDistFiles(worktree)) {
+    fs.mkdirSync(path.dirname(path.join(cacheDir, rel)), { recursive: true });
+    fs.copyFileSync(path.join(worktree, rel), path.join(cacheDir, rel));
+    files[rel] = { size: fs.statSync(path.join(worktree, rel)).size, sha256: sha256File(path.join(worktree, rel)) };
+  }
+  const manifest: PrebuiltDistManifest = { treeSha, builtAt: new Date().toISOString(), files };
+  fs.writeFileSync(path.join(cacheDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+}
+
+/** 校验缓存：tree SHA 一致 ∧ 每个 manifest 文件都存在且 size+sha256 相符。任何读不懂 ⇒ false。 */
+export function verifyPrebuiltDistCache(cacheDir: string, treeSha: string): boolean {
+  let manifest: PrebuiltDistManifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(cacheDir, "manifest.json"), "utf8")) as PrebuiltDistManifest;
+  } catch {
+    return false;
+  }
+  if (!manifest || manifest.treeSha !== treeSha || !manifest.files || typeof manifest.files !== "object") return false;
+  const rels = Object.keys(manifest.files);
+  if (rels.length === 0) return false;
+  for (const rel of rels) {
+    const full = path.join(cacheDir, rel);
+    try {
+      if (fs.statSync(full).size !== manifest.files[rel].size) return false;
+      if (sha256File(full) !== manifest.files[rel].sha256) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 把缓存中的产物原样铺回 worktree（先清空目标 dist 目录 ⇒ 不残留上一棵树的文件）。 */
+function restorePrebuiltDistCache(cacheDir: string, worktree: string): void {
+  const manifest = JSON.parse(fs.readFileSync(path.join(cacheDir, "manifest.json"), "utf8")) as PrebuiltDistManifest;
+  for (const rel of PREBUILT_DIST_DIRS) {
+    fs.rmSync(path.join(worktree, rel), { recursive: true, force: true });
+  }
+  for (const rel of Object.keys(manifest.files)) {
+    const dest = path.join(worktree, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(cacheDir, rel), dest);
+  }
+}
+
+/** 只保留最近 PREBUILT_DIST_CACHE_KEEP 棵树的缓存（best-effort；清理失败不改变 build 结论）。 */
+function prunePrebuiltDistCache(cacheRoot: string, keep: string): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(cacheRoot, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const dirs = entries
+    .filter((e) => e.isDirectory())
+    .map((e) => ({ full: path.join(cacheRoot, e.name), mtimeMs: (() => { try { return fs.statSync(path.join(cacheRoot, e.name)).mtimeMs; } catch { return 0; } })() }))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const d of dirs.slice(PREBUILT_DIST_CACHE_KEEP)) {
+    if (d.full === keep) continue;
+    try { fs.rmSync(d.full, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
+}
+
+/**
+ * 保证 worktree 里有一份**新鲜的**预构建 dist（fan-in 的 scoped 门/全量 suite 之前唯一入口）。
+ * 第三方项目（无 quay build 入口）⇒ `not-applicable` + ok（⛔ 不假装构建过）。
+ *
+ * ⛔ EVERY path here is PHYSICAL (`fs.realpath`), never the caller's spelling. WHY (measured
+ * 2026-12-11): a build entry decides "was I RUN, or IMPORTED?" from `argv[1]`, and the entries that
+ * predate `packages/quay/scripts/build-entry-guard.mjs` compare it by URL equality —
+ * `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` — which is FALSE whenever a path
+ * component is a symlink, because the ESM loader realpaths `import.meta.url` (this host:
+ * `/home/yale` → `/data/home/yale`). Such an entry then exits **0 having built nothing**, and the
+ * failure surfaces two steps later as `sync-vendor.sh … requires a built Core bundle` (exit 2).
+ * The BASELINE tree is always a fresh checkout of develop, so it carries whatever guard develop has
+ * ⇒ spawning it by real path is what keeps the fan-in A/B working on a tree that does not yet have
+ * the guard fix. Same principle as `isDirectEntry` (plugin/scripts/gate-script-base.ts): a guard
+ * must not depend on how the caller spelled the path.
+ */
+export async function ensurePrebuiltDist(o: { worktree: string; root: string }): Promise<PrebuiltDistReading> {
+  let worktree = o.worktree;
+  try {
+    worktree = fs.realpathSync(o.worktree);
+  } catch { /* 算不出实路径 ⇒ 用原拼法（⛔ 不因此判失败：构建结果本身才是判据） */ }
+  const buildScript = path.join(worktree, "packages/quay/scripts/build-dist.mjs");
+  if (!fs.existsSync(buildScript)) {
+    return { ok: true, source: "not-applicable", buildDistMs: null, reason: "no quay build entry in this worktree", last: null };
+  }
+
+  let treeSha = "";
+  try {
+    const head = await mechSh(["git", "-C", worktree, "rev-parse", "HEAD^{tree}"], 30_000);
+    if (head.ok) treeSha = head.stdout.trim();
+  } catch { /* 读不出 tree ⇒ 不缓存（照常构建，fail-open 到「构建」而不是「跳过」） */ }
+  const cacheRoot = path.join(o.root, ".quay", "prebuilt-dist");
+  const cacheDir = treeSha ? path.join(cacheRoot, treeSha) : null;
+
+  if (cacheDir && verifyPrebuiltDistCache(cacheDir, treeSha)) {
+    try {
+      restorePrebuiltDistCache(cacheDir, worktree);
+      return { ok: true, source: "tree-cache", buildDistMs: null, reason: null, last: null };
+    } catch {
+      // 拷贝失败 ⇒ 落到真 build（⛔ 不能把「拷贝失败 + 旧 dist」当命中）
+    }
+  }
+
+  const buildT0 = Date.now();
+  const commands: string[][] = [
+    ["node", path.join(worktree, "packages/quay/scripts/build-dist.mjs")],
+    ["node", path.join(worktree, "packages/quay-native/scripts/build-dist.mjs")],
+    ["bash", path.join(worktree, "plugin/scripts/sync-vendor.sh"), "--sync-dist"],
+  ];
+  for (const argv of commands) {
+    const r = await mechSh(argv, 600_000);
+    if (!r.ok) {
+      return {
+        ok: false,
+        source: "build-failed",
+        buildDistMs: Date.now() - buildT0,
+        reason: `prebuilt-dist build failed: ${argv.slice(0, 2).join(" ")} (exit ${r.status ?? "null"})`,
+        last: r,
+      };
+    }
+  }
+  const buildDistMs = Date.now() - buildT0;
+  if (cacheDir) {
+    try {
+      writePrebuiltDistCache(cacheDir, worktree, treeSha);
+      prunePrebuiltDistCache(cacheRoot, cacheDir);
+    } catch { /* 缓存是加速器，不是正确性：写失败只记录 fresh-build */ }
+  }
+  return { ok: true, source: "fresh-build", buildDistMs, reason: null, last: null };
+}
+
 /**
  * driver 机械跑通一次无失败 fan-in 的 happy path（锁/merge/delta/typecheck/scoped门/suite/ff）。
  * ⛔ 语义失败点（merge 冲突 / anti-drift HARD FAIL / typecheck 红 / suite 红 / ff 失败）一律返回
@@ -2994,6 +4000,11 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   let developSha: string | null = null;
   let failedTestFiles: FailedTestFilesReading | null = null;
   let rerun: RerunReading | null = null;
+  // 静态门 fail-closed 的具名读数（gap-fan-in-static-check-failure-names-not-propagated）。`null` =
+  // 本轮的 suite 红**不是**静态门红（不适用；⛔ 与「红了但读不出名字」不同形——那在
+  // `failedCheckers: []` 上）。durable 载体是 `mechanical_fan_in.failedCheckers`，与 `failedTestFiles`
+  // 同一层（`## Blocker` 与续做 prompt 的读者据此不必解析人读措辞）。
+  let staticGateFailure: StaticGateFailureReading | null = null;
   // 既存红等价 A/B 读数（null = 本轮没进 A/B；见 BaselineEquivalenceReading 的注释——那是**不适用**）。
   let baselineEquivalence: BaselineEquivalenceReading | null = null;
 
@@ -3007,6 +4018,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       fanInLog: path.basename(fanInLog),
       mergeTreeSha, developSha, failedTestFiles, rerun,
       baselineEquivalence,
+      // gap-fan-in-static-check-failure-names-not-propagated AC1 — 静态门红的具名读数进 durable 载体
+      // （`mechanical_fan_in.failedCheckers`，与 `failedTestFiles` 同层）。缺键/ null = 不是静态门红
+      // （不适用），⛔ 不用空数组冒充「查过、没有」。
+      ...(staticGateFailure !== null ? { failedCheckers: staticGateFailure.failedCheckers } : {}),
     } as unknown as MechanicalFanInResult; // 锁字段在 finally release 后填（见 pendingRed）
     pendingRed = r;
     return r;
@@ -3065,27 +4080,68 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   const runBaselineEquivalence = async (
     taskLogText: string,
     failed: FailedTestFilesReading,
+    /** gap-ac8-production-surface-billed-per-task — 本任务的实际 delta（`git diff --name-only <merge-base> HEAD`）。
+     *  `null` = 读不出 ⇒ ⛔ 不做任何 global 归类（全部仍按任务可归因，fail-closed）。 */
+    taskDeltaPaths: readonly string[] | null,
   ): Promise<BaselineEquivalenceReading> => {
     const t0 = Date.now();
+    // `scripts/test.sh` 的 preflight 把 `QUAY_PREBUILT_DIST_SOURCE` 原样打印成 provenance（唯一消费者是
+    // `prebuilt-dist-preflight.sh:120` 的那行 echo）。step 5.7 曾为**任务树**设过它；基线树是另一棵树，
+    // 沿用会让基线日志写出一条指向任务树的出处（归因错位）。⇒ 基线重跑期间临时改成基线自己的 source，
+    // `finally` 里还原（⛔ 不留给 fan-in 后续步骤一个别棵树的出处）。
+    const prevPrebuiltSourceEnv = process.env.QUAY_PREBUILT_DIST_SOURCE;
+    // 基线树的预构建读数（AC3）。`null` = 还没走到那一步 / 这一轮没起基线树——⛔ 与「构建过」不同形。
+    // WHY 它必须在 `traceVerdict` 之外先声明：三条 verdict 路径（exempt / hard-red / not-evaluated）
+    // **每一条**都要带上这两读数，否则「构建代价可见」只在成功臂成立，而失败臂恰好是最需要读代价的那条。
+    let prebuildReading: BaselinePrebuildReading | null = null;
+    /** `baseline-red` trace 上恒带的三读数：`build_dist_ms` / `prebuiltSource`（AC3）+ 布尔投影
+     *  `treeKeyedReuse`（「同一 tree 不重复构建」的可 grep 读法）。没走到预构建 ⇒ 三个都是 `null`
+     *  （⛔ 不是 0 / false——缺值 = 未查，硬规则 6）。 */
+    const prebuildTrace = (): Record<string, unknown> => ({
+      build_dist_ms: prebuildReading === null ? null : prebuildReading.buildDistMs,
+      prebuiltSource: prebuildReading === null ? null : prebuildReading.prebuiltSource,
+      treeKeyedReuse: prebuildReading === null ? null : prebuildReading.treeKeyedReuse,
+    });
     const traceVerdict = (verdict: BaselineEquivalenceVerdict, extra: Record<string, unknown> = {}): void => {
       traceSuiteEvent("baseline-red", {
         exit: 0, wall_ms: Date.now() - t0, ok: verdict.kind === "exempt",
         verdict: verdict.kind,
+        ...prebuildTrace(),
         ...(verdict.kind === "hard-red" ? { hardReason: verdict.reason, added: verdict.added.length, changed: verdict.changed.length } : {}),
         ...(verdict.kind === "not-evaluated" ? { reason: verdict.reason } : {}),
         ...extra,
       });
     };
-    const notEvaluated = (reason: string): BaselineEquivalenceReading => {
+    // ⛔ **未评估 ⇒ 观测不是 null**（本任务的核心修正）：null 已被「这一轮根本没进 A/B（不适用）」
+    // 占用，把「进了但没读成」也压成 null ⇒ 载体这一轮**不动**、旧的 `reds: []` 继续说「develop 干净」
+    // —— 正是硬规则 3b 的那个折叠。现在每一次「没评估成」都带着成因 token 回传，由 driver 侧落盘。
+    const notEvaluated = (reasonKind: DevelopRedReasonKind, reason: string): BaselineEquivalenceReading => {
       const v: BaselineEquivalenceVerdict = { kind: "not-evaluated", reason };
-      traceVerdict(v);
-      // ⛔ 未评估 ⇒ 观测也是 null（硬规则 3b）：这一轮拿不到「develop 上现在红什么」的可判读数，
-      // 载体这一轮**不动**（既 no upsert 也不 remove）。
-      return { verdict: v, baselineWorktree: null, log: null, developRedObservation: null };
+      traceVerdict(v, { reasonKind });
+      return {
+        verdict: v, baselineWorktree: null, log: null,
+        developRedObservation: {
+          state: "not-evaluated", task, evaluatedAt: new Date().toISOString(), reasonKind, reason,
+        },
+        prebuild: prebuildReading,
+        // `null` = 没评估成 ⇒ 没做归类（⛔ 不与「评估过、零全局红 = []」同形，硬规则 3b）。
+        globalSurface: null, globalSurfaceDeclarations: null,
+      };
     };
-    if (!failed.evaluated) return notEvaluated(`no runnable failing-file set: ${failed.reason}`);
+    if (!failed.evaluated) {
+      return notEvaluated("task-side-signatures-unevaluable", `no runnable failing-file set: ${failed.reason}`);
+    }
     const taskParse = parseFailureSignatures(taskLogText, worktree);
-    if (!taskParse.evaluated) return notEvaluated(`task-side signatures unevaluable: ${taskParse.reason}`);
+    if (!taskParse.evaluated) {
+      return notEvaluated("task-side-signatures-unevaluable", `task-side signatures unevaluable: ${taskParse.reason}`);
+    }
+    // gap-ac8-production-surface-billed-per-task — 全局生产面读数（注册表在 runner-red-parse.ts，
+    // 唯一正本）在这里**先**从任务可归因红集里分离出去：本任务 delta 不触碰该读数的输入面（如 `goals/`）
+    // ⇒ 它是基线性质，不是本任务引入的。⛔ verdict 只由 attributable 集合产生 ⇒ `signature`（写进
+    // `.quay/baseline-red-rounds.jsonl` 的那份红集规范串）不再把该读数写成任务签名；`hard-red` 的
+    // `added`/`changed` 也不会点名它。AC2 的反面：delta 一旦触碰输入面（如新增一条会误拒的 goal
+    // criterion / 改判据实现），它仍留在 attributable 里 ⇒ 照常硬红。
+    const split = splitAttributableFailures(taskParse.signatures, taskDeltaPaths);
     const baseDir = opts.baselineWorktree
       ?? path.join(path.dirname(worktree), `.baseline-red-${task}-${runIdSafe}`);
     let baselineLog: string | null = null;
@@ -3093,7 +4149,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       // 陈旧残留（上一轮被中断）⇒ 先清；git worktree add 对已存在路径报错。
       try { fs.rmSync(baseDir, { recursive: true, force: true }); } catch { /* best-effort */ }
       const add = await mechSh(["git", "-C", worktree, "worktree", "add", "--detach", baseDir, mergeTarget], 120_000);
-      if (!add.ok) return notEvaluated(`baseline worktree add failed: ${(add.stderr || add.stdout || "").trim() || `exit ${add.status}`}`);
+      if (!add.ok) {
+        return notEvaluated("baseline-worktree-add-failed",
+          `baseline worktree add failed: ${(add.stderr || add.stdout || "").trim() || `exit ${add.status}`}`);
+      }
       // 基线树要能跑 [rerun_command]（本仓库是 `bash {worktree}/scripts/test.sh`）⇒ node_modules + config.yml。
       // best-effort：失败只记 trace，随后重跑若跑不起来会落 not-evaluated（⛔ 不把 provisioning 失败当成
       // 「等价」）。`null` = 夹具明确声明不需要 provisioning。
@@ -3110,6 +4169,40 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           }
         }
       }
+      // ── 基线树的预构建 dist（gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist）─────────────────
+      // 病：`dispatch-worktree-setup.sh` 头注释明写 **"No dist build"**（它只复制 `.quay/config.yml` 与
+      // 已存在的 `plugin/vendor/*/dist`），而任务侧在 step 5.7 有 `ensurePrebuiltDist` —— **基线侧没有
+      // 对应调用**。于是基线 `scripts/test.sh` 以 `PREBUILT_DIST_MISSING` + `# tests 0` + exit 3 结束：
+      // 一条失败签名行都没有，且 exit≠0 ⇒ 下面那条「exit 0 且无失败行 = 干净」不成立 ⇒
+      // `notEvaluated("baseline-side-signatures-unevaluable")`。**既存红因此永远无法被豁免**：
+      // 2026-12-10 12:27–14:18 的每一份 `fan-in-suite-*~baseline-*.log` 都这样结束（四个无关任务各被
+      // 挡一轮），`.quay/develop-red-set.json` 停在 `state:"not-evaluated"`。
+      // 修法：与任务侧**同一入口** `ensurePrebuiltDist`（同一套 build 命令 + 按 `HEAD^{tree}` 键控的
+      // 预构建复用）⇒ 基线树也有一份真 dist，且同一 tree 不重复构建。
+      // ⛔ 构建失败 = **fail-closed**：基线读不出来 ⇒ `not-evaluated` 且 reason 点名构建失败，
+      //    ⛔ 绝不退化成 `exempt` / 「基线干净」（硬规则 3b：读不懂的输入不得返回与「合格」同形的值）。
+      // ⛔ 放在重跑之前、provisioning 之后：build 需要 provisioning 建的 `node_modules`。
+      const prebuiltT0 = Date.now();
+      const prebuilt = await ensurePrebuiltDist({ worktree: baseDir, root });
+      const prebuiltWallMs = Date.now() - prebuiltT0;
+      prebuildReading = {
+        buildDistMs: prebuilt.buildDistMs,
+        prebuiltSource: prebuilt.source,
+        treeKeyedReuse: prebuilt.source === "tree-cache",
+      };
+      trace({
+        step: "baseline-prebuild", exit: prebuilt.ok ? 0 : 1, wall_ms: prebuiltWallMs, ok: prebuilt.ok,
+        ...prebuildTrace(),
+        ...(prebuilt.reason === null ? {} : { reason: prebuilt.reason }),
+      });
+      if (!prebuilt.ok) {
+        return notEvaluated(
+          "baseline-prebuild-failed",
+          `baseline prebuild failed: ${prebuilt.reason ?? `build exit ${prebuilt.last?.status ?? "unknown"}`}`,
+        );
+      }
+      // 基线重跑期间的出处 = 基线树自己的（见本节顶部 prevPrebuiltSourceEnv 的注释）。
+      if (prebuilt.source !== "not-applicable") process.env.QUAY_PREBUILT_DIST_SOURCE = prebuilt.source;
       // 基线重跑的目标文件 = 本轮 task 侧失败文件 ∪ 载体里**已记录的 develop 红文件**。
       // WHY 并上后者（`gap-develop-red-set-writer` AC3 的**可达性**）：A/B 原本只重跑「task 树失败的
       // 文件」⇒「某个 develop 红被修好了」永远不在重跑清单里 ⇒ 载体只能增不能减，「红消失」这条机械
@@ -3117,10 +4210,18 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       // 重新问一遍「这些红还在不在」——代价被已记录红集的大小界定，且这些文件本来就在红着。
       // ⛔ 只在**红轮**可达：全绿轮根本进不到 A/B（那时没有 develop 侧读数，载体不动，见
       // `BaselineEquivalenceReading.developRedObservation` 的三态说明）。
+      //
+      // 消费侧（AC2）——载体态经 `developRedSetView` 分叉，⛔ 三个方向都不许塌成两个：
+      //   · `clean`      ⇒ 没有已记录的红文件可并；
+      //   · `reds`       ⇒ 并上它点名的文件（「红消失」信号的可达性）；
+      //   · `not-evaluated` ⇒ **仍并上上一份已知红集**（它们可能还在红，⛔ 不能因为「这一轮没读成」
+      //                     就把它们从重跑清单里删掉），但⛔ **不据此得出任何 verdict**——本轮的判定
+      //                      只来自下面在 develop 树上**新跑**出来的签名（方向 ①② 都不给载体投票权）。
+      //   · `unreadable` ⇒ 同上：没有读数 ≠ 干净的基线，也 ≠ 有红。
+      const carrierView = developRedSetView(readDevelopRedSet(root));
       const recordedRedFiles = ((): string[] => {
-        const prevSet = readDevelopRedSet(root);
-        if (!prevSet.evaluated) return [];
-        const files = [...new Set(prevSet.set.reds.flatMap((e) => e.files))];
+        if (carrierView.set === null) return [];
+        const files = [...new Set(carrierView.set.reds.flatMap((e) => e.files))];
         // ⛔ 只并上**基线树上仍然存在**的文件：已删除的文件会让重跑命令本身报错 ⇒ 一份说不出所以然的
         // 非零日志 ⇒ A/B 变 not-evaluated ⇒ 一条陈旧记录把本来可豁免的任务变成硬红（假阻塞）。文件没了
         // 就不是「还在红」，本轮的移除判据也认它（`evaluatedFiles` 里没有它 ⇒ 保留，等下一轮）。
@@ -3134,7 +4235,9 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         : opts.rerunCommand !== undefined
           ? { kind: "run" as const, argv: opts.rerunCommand }
           : resolveRerunCommand(worktree, baseDir, rerunFiles);
-      if (resolved.kind !== "run") return notEvaluated(`no baseline rerun command: ${resolved.reason}`);
+      if (resolved.kind !== "run") {
+        return notEvaluated("no-baseline-rerun-command", `no baseline rerun command: ${resolved.reason}`);
+      }
       const logFile = path.join(root, ".quay", suiteLogFileName(task, runId, `baseline-${newSuiteLogAttemptSuffix()}`));
       const rr = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS);
       // 与 runInRoundRerun 同族命名（落地时被 pruneTaskSuiteLogs 一并轮转，⛔ 不新增孤儿日志族）。
@@ -3143,8 +4246,30 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         fs.writeFileSync(logFile, combinedOutput(rr.stdout, rr.stderr), "utf8");
         baselineLog = path.basename(logFile);
       } catch { /* 日志 best-effort */ }
-      // status===null ⇒ mechSh 墙钟到点组 kill ⇒ **未评估**（⛔ 被中止的基线重跑不得当成「基线无该红」）。
-      if (rr.status === null) return notEvaluated("baseline rerun aborted");
+      // status===null ⇒ mechSh 墙钟到点**组 kill**（或 spawn 失败）⇒ **未评估**（⛔ 被中止的基线重跑
+      // 不得当成「基线无该红」）。两类成因分开记：看门狗中止 ≠ 进程起不来（AC3 的第三类）。
+      if (rr.status === null) {
+        const watchdog = /spawn timeout/i.test(String(rr.error?.message ?? ""));
+        return notEvaluated(
+          watchdog ? "watchdog-killed" : "spawn-failed",
+          `${watchdog ? "watchdog-killed" : "spawn-failed"}: baseline rerun aborted (${rr.error?.message ?? "no exit status"})`,
+        );
+      }
+      const baseCombined = combinedOutput(rr.stdout, rr.stderr);
+      // ── 完整性 / OOM 标记（AC1 的 ①②，`gap-develop-red-set-empty-conflates-clean-with-not-evaluated`）──
+      // 病：基线重跑被 OOM 杀 / 只跑了一部分时，runner 仍可能 exit 0 且**没有任何失败签名行** ⇒ 下面那条
+      // 「exit 0 + 无失败行 = 评估过、零红」会把「没评估成」写成 `clean`。标记行是 runner 与 fan-in
+      // **同源**（`SUITE_LOG_INCOMPLETE_PREFIX`）的结构化事实，⛔ 不是从措辞里猜。
+      // 前缀与 full-suite-runner.ts 同源 ⇒ 第三方 `rerun_command` 走同一 runner 时同样生效。
+      const baseIncomplete = extractSuiteIncompleteMarker(baseCombined);
+      if (baseIncomplete !== null) {
+        return notEvaluated(
+          baseIncomplete.reason === "oom-killed" ? "oom-killed" : "incomplete",
+          baseIncomplete.reason === "oom-killed"
+            ? `oom-killed: baseline rerun lost ${baseIncomplete.missing} of ${baseIncomplete.planned ?? "unknown"} planned files (oomKill=${baseIncomplete.oomKill}, terminal=${baseIncomplete.terminal})`
+            : `incomplete: baseline rerun is missing ${baseIncomplete.missing} of ${baseIncomplete.planned ?? "unknown"} planned files (terminal=${baseIncomplete.terminal}, oomKill=${baseIncomplete.oomKill})`,
+        );
+      }
       // 三态基线读数：**exit 0 + 一条失败行都没有**是一份独立的绿读数。`parseFailureSignatures` 对
       // 这种日志返回 evaluated:false（`no-failure-signature-lines`）——那是为【红】suite 语境写的：
       // 红 suite 解析不出签名就是读不懂。基线重跑不是红 suite，exit 0 说明这批文件在 develop 上全绿
@@ -3152,48 +4277,66 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       // ⛔ 判据只看「**没有**失败行」：解析出签名 ⇒ 一律按签名走（⛔ 不让 exit code 推翻签名——
       // 第三方 `rerun_command` 完全可能是 `cat <log>` 这种退出码恒 0 的形态，那不代表 develop 绿）。
       // exit≠0 且没有任何可解析签名 ⇒ 照旧 not-evaluated（fail-closed，与改动前逐字一致）。
-      const rawBaseParse = parseFailureSignatures(combinedOutput(rr.stdout, rr.stderr), baseDir);
+      const rawBaseParse = parseFailureSignatures(baseCombined, baseDir);
       const baseParse: FailureSignatureParse = rawBaseParse.evaluated
         ? rawBaseParse
         : (rr.status === 0 && rawBaseParse.reason === "no-failure-signature-lines"
             ? { evaluated: true, signatures: [] }
             : rawBaseParse);
-      if (!baseParse.evaluated) return notEvaluated(`baseline-side signatures unevaluable: ${baseParse.reason}`);
-      const verdict = compareFailureSignatures(taskParse.signatures, baseParse.signatures);
-      traceVerdict(verdict, { baselineFiles: baseParse.signatures.length, taskFiles: taskParse.signatures.length });
+      if (!baseParse.evaluated) {
+        return notEvaluated("baseline-side-signatures-unevaluable", `baseline-side signatures unevaluable: ${baseParse.reason}`);
+      }
+      const verdict = compareFailureSignatures(split.attributable, baseParse.signatures);
+      traceVerdict(verdict, {
+        baselineFiles: baseParse.signatures.length,
+        taskFiles: split.attributable.length,
+        // gap-ac8-production-surface-billed-per-task — 归类的可核对读数（不是 prose）：多少条红点被
+        // 判为全局生产面、分别是哪条注册声明。`[]` = 评估过且零全局 ⇒ 与「delta 读不出 ⇒ 不归类」
+        // （`globalSurface: null`）不同形。
+        globalSurfaceRed: split.global.length,
+        globalSurfaceTests: split.globalDeclarations.map((d) => d.id),
+      });
       // develop 红签名集的**观测**（`gap-develop-red-set-writer`）：基线树此刻就检在 mergeTarget 上，
       // 所以它的 HEAD 就是「这次重跑实际跑的那个 develop」——⛔ 不拿 merge 之前的 developSha 近似
-      // （develop 可能在本轮中途前进）。取不到 SHA ⇒ 观测为 null（未评估，⛔ 不伪造一个 develop 值）。
+      // （develop 可能在本轮中途前进）。取不到 SHA ⇒ 观测是**未评估**（⛔ 不伪造一个 develop 值，
+      // ⛔ 也不能压成 null——那会让载体保持旧的 `clean`）。
       const baseHead = await mechSh(["git", "-C", baseDir, "rev-parse", "HEAD"], 30_000);
       const baseHeadSha = baseHead.status === 0 ? baseHead.stdout.trim() : "";
-      const developRedObservation: DevelopRedObservation | null = baseHeadSha === ""
-        ? null
-        : {
-            develop: baseHeadSha,
-            evaluatedAt: new Date().toISOString(),
-            task,
-            points: developRedPoints(baseParse.signatures),
-            // 本轮在基线树上真的跑过的文件 = 上面 `resolved.argv` 实际拿到的重跑目标清单
-            // （task 失败文件 ∪ 已记录 develop 红文件）——⛔ 不是整棵 develop 的套件（那是另一个量，
-            // 本机制没有它的读数），也⛔ 不是只用 failed.files（那会让载体里自己点名的文件永远不被
-            // 重新评估 ⇒ 只增不减）。
-            evaluatedFiles: rerunFiles,
-          };
-      if (developRedObservation !== null) {
-        traceSuiteEvent("develop-red-set", {
-          exit: 0, wall_ms: 0, ok: true,
-          develop: developRedObservation.develop.slice(0, 12),
-          reds: developRedObservation.points.length,
-          evaluatedFiles: developRedObservation.evaluatedFiles.length,
-        });
+      if (baseHeadSha === "") {
+        return notEvaluated("missing-develop-sha", `baseline worktree HEAD unreadable: ${(baseHead.stderr || "").trim() || `exit ${baseHead.status}`}`);
       }
-      return { verdict, baselineWorktree: baseDir, log: baselineLog, developRedObservation };
+      const developRedObservation: DevelopRedObservation = {
+        state: "evaluated",
+        develop: baseHeadSha,
+        evaluatedAt: new Date().toISOString(),
+        task,
+        points: developRedPoints(baseParse.signatures),
+        // 本轮在基线树上真的跑过的文件 = 上面 `resolved.argv` 实际拿到的重跑目标清单
+        // （task 失败文件 ∪ 已记录 develop 红文件）——⛔ 不是整棵 develop 的套件（那是另一个量，
+        // 本机制没有它的读数），也⛔ 不是只用 failed.files（那会让载体里自己点名的文件永远不被
+        // 重新评估 ⇒ 只增不减）。
+        evaluatedFiles: rerunFiles,
+      };
+      traceSuiteEvent("develop-red-set", {
+        exit: 0, wall_ms: 0, ok: true,
+        develop: developRedObservation.develop.slice(0, 12),
+        reds: developRedObservation.points.length,
+        evaluatedFiles: developRedObservation.evaluatedFiles.length,
+      });
+      return {
+        verdict, baselineWorktree: baseDir, log: baselineLog, developRedObservation, prebuild: prebuildReading,
+        globalSurface: split.global, globalSurfaceDeclarations: split.globalDeclarations,
+      };
     } catch (e) {
-      return notEvaluated(`baseline A/B error: ${(e as Error)?.message ?? String(e)}`);
+      return notEvaluated("baseline-ab-error", `baseline A/B error: ${(e as Error)?.message ?? String(e)}`);
     } finally {
       // 基线树是临时的：无论成败都清掉（best-effort）。
       try { fs.rmSync(baseDir, { recursive: true, force: true }); } catch { /* best-effort */ }
       await mechSh(["git", "-C", worktree, "worktree", "prune"], 60_000).catch(() => undefined);
+      // 还原 fan-in 层面的出处（step 5.7 为任务树设的那一个）——基线树已经清掉了，它的 source 不能留在
+      // 进程环境里给后续步骤冒名。
+      if (prevPrebuiltSourceEnv === undefined) delete process.env.QUAY_PREBUILT_DIST_SOURCE;
+      else process.env.QUAY_PREBUILT_DIST_SOURCE = prevPrebuiltSourceEnv;
     }
   };
 
@@ -3338,6 +4481,32 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     ]);
     if (!tc.ok) return fail("typecheck", tc);
     if (!dc.ok) return fail("doc-check", dc);
+
+    // 5.7 prebuilt dist（gap-worktree-prebuild-dist-contract）：scoped 门（= 本仓库的
+    //     `bash <worktree>/scripts/test.sh --for-task …`）与全量 suite 都消费 `dist/*.js`，而
+    //     `scripts/test.sh` **从不构建**（PREBUILT_DIST_MISSING/STALE ⇒ exit 3）。所以必须在二者之前，
+    //     在【任务 worktree 内】真构建一次，或复用按 tree SHA 键控的预构建缓存；两读数
+    //     `build_dist_ms` / `prebuiltSource` 落进 trace（共享载体 + per-run 过程日志各一条）。
+    //     ⛔ 放在 typecheck/doc-check 之后：那两步读的是源树，构建只影响它们之后的消费面。
+    const buildT0 = Date.now();
+    const prebuilt = await ensurePrebuiltDist({ worktree, root });
+    const buildStepMs = Date.now() - buildT0;
+    appendFanInStepTrace(root, task, runId, "build-dist", "end", {
+      ok: prebuilt.ok,
+      durationMs: buildStepMs,
+      build_dist_ms: prebuilt.buildDistMs,
+      prebuiltSource: prebuilt.source,
+      ...(prebuilt.reason === null ? {} : { reason: prebuilt.reason }),
+    });
+    trace({
+      step: "build-dist", exit: prebuilt.ok ? 0 : 1, wall_ms: buildStepMs, ok: prebuilt.ok,
+      build_dist_ms: prebuilt.buildDistMs, prebuiltSource: prebuilt.source,
+      ...(prebuilt.reason === null ? {} : { reason: prebuilt.reason }),
+    });
+    if (!prebuilt.ok) return fail("build-dist", prebuilt.last ?? { ok: false, status: null, stdout: "", stderr: "", error: new Error(prebuilt.reason ?? "prebuilt-dist build failed") });
+    // 同一套词表贯穿本次 fan-in 之后的一切子进程（scoped 门 / suite / 重跑）：test.sh 的 preflight
+    // 把接收到的 `QUAY_PREBUILT_DIST_SOURCE` 原样打印，CI 与 fan-in 日志因此可用同一条 grep 读。
+    if (prebuilt.source !== "not-applicable") process.env.QUAY_PREBUILT_DIST_SOURCE = prebuilt.source;
 
     // 5.5 archguard 结构闸【已从 fan-in gate 链移除】（gap-fan-in-remove-archguard-gate）：零发火、零指引、
     // 27s/次串行关键路径（周 1.33h），降级为【按需命令】（AC3/AC4）——需要结构信号时手动跑：
@@ -3494,20 +4663,50 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       // 「suite red」，二者与「真跑且真红」措辞不可分 —— 硬规则 3b）。⛔ 顺序不可颠倒：拒绝行对
       // isFailureSignalLine 是噪声（它不是一条测试失败），只有下面的拒绝分支能认出它。
       let suiteLogText = "";
+      // gap-meta-extractnotevaluatedchecker — 这份日志**无条件**读（绿轮也要）：惰性守卫
+      // `STATIC_CHECK_NOT_EVALUATED:` 只存在于日志里，而本文件第 7.5 步的镜像写会覆盖 runner 自己写的
+      // 终态 ⇒ 镜像必须自己测到这一维（否则载体被降级成缺维度，meta-driver 的读数恒为「未测量」）。
+      // 三态：读不出/0 字节 ⇒ 未测量（⛔ 不用 `""` 冒充「读了、一个惰性守卫都没有」）。
+      let suiteLogReadable = false;
+      try {
+        suiteLogText = fs.readFileSync(suiteLogFile, "utf8");
+        suiteLogReadable = suiteLogText.length > 0;
+      } catch { /* 日志缺失 ⇒ 未测量；下面 refusal/firstFailure 的既有回退逐字不变 */ }
+      // 认证的恢复轮是**被记录的那一轮**（AC11）⇒ 惰性守卫也必须取它自己的日志，⛔ 不取原轮的。
+      // `recordedSuiteLogText` 就是「被记录那一轮」的那份日志（镜像载体里这一维的唯一来源）：先取原轮的，
+      // 恢复轮被认证时（下面的 `reading.kind === "certified"` 分支）整体替换成它自己的。
+      // ⛔ 不用 `recoveredCertified` 在这里做判断——它声明在红分支内部，绿轮路径上不在作用域里
+      // （2026-11-07 实测：ReferenceError 被 step 的 catch 吞成 `step=exception`，3 个 worker-fan-in 用例红）。
+      let recordedSuiteLogText: string | null = suiteLogReadable ? suiteLogText : null;
       let refusalLine: string | null = null;
       if (sr.outcome !== "done") {
-        try {
-          suiteLogText = fs.readFileSync(suiteLogFile, "utf8");
-        } catch { /* 日志缺失 ⇒ fallback 通用文案 */ }
         refusalLine = extractSuiteNotRunLine(suiteLogText);
       }
+      // gap-fan-in-static-check-failure-names-not-propagated — 静态门 fail-closed 的【具名】读数。
+      // 它的三个消费面（`suite-end` / `suite-incomplete` / 恢复梯判词）必须写同一份措辞，⛔ 不各拼一份。
+      // ⛔ 只在「真跑过一轮 suite 且它是红的」时才算：拒绝轮（没跑）由上面那条分支先返回。
+      const staticGate = sr.outcome !== "done" && refusalLine === null
+        ? readStaticGateFailure(suiteLogText)
+        : { red: false, failedCheckers: [], tests: null } as StaticGateFailureReading;
+      // durable 载体（`mechanical_fan_in.failedCheckers`）在**任何** failSuite 之前定下来（failSuite 读它）。
+      staticGateFailure = staticGate.red ? staticGate : null;
       traceSuiteEvent("suite-end", {
         exit: sr.exitCode, wall_ms: sr.durationMs, ok: sr.outcome === "done",
         ...(sr.outcome === "done"
           ? {}
           : refusalLine !== null
             ? { reason: `suite not run (refused): ${refusalLine}`, refused: true }
-            : { reason: sr.error ?? `suite ${sr.outcome}` }),
+            // AC3 的两半：静态门中止是**独立取值**（`staticCheck:true` + 专门 reason token + 名字 +
+            // tests:0），⛔ 不与普通测试红同形——后者的 reason 逐字仍是 `suite red` 且**没有**
+            // `failedCheckers` 键（缺键 = 不适用，硬规则 6；⛔ 不用空数组冒充「查过、没有」）。
+            : staticGate.red
+              ? {
+                  reason: staticGateReason(staticGate),
+                  staticCheck: true,
+                  failedCheckers: staticGate.failedCheckers,
+                  tests: staticGate.tests ?? 0,
+                }
+              : { reason: sr.error ?? `suite ${sr.outcome}` }),
       });
       if (sr.outcome !== "done") {
         // 红 suite 记录由 full-suite-runner.ts --buckets 在 suite 退出时写入（gap-fan-in-red-bucket-run-
@@ -3547,10 +4746,22 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               ? `incomplete suite (${incompleteMarker.missing}/${incompleteMarker.planned ?? "?"} files)${oomNote}`
               : `oom-killed (${incompleteMarker.oomKill})`;
           traceSuiteEvent("suite-incomplete", {
-            exit: sr.exitCode, wall_ms: 0, ok: false, reason,
+            exit: sr.exitCode, wall_ms: 0, ok: false,
+            // AC1/AC4 — 静态门红时 reason 必须**点名**失败的 checker（⛔ 只报「incomplete suite」与并发），
+            // 且名字与退出码同时进结构化字段（读者不必解析措辞）。非静态门红的记录逐字不变。
+            ...(staticGate.red ? { reason: `${reason} — ${staticGateReason(staticGate)}` } : { reason }),
             planned: incompleteMarker.planned, terminal: incompleteMarker.terminal,
             missing: incompleteMarker.missing, oomKill: incompleteMarker.oomKill,
             files: incompleteMarker.files.slice(0, 40),
+            // AC3 — 「0 tests executed」的独立取值：0 个终态文件 + 名字 + 退出码同一条记录里。
+            ...(staticGate.red
+              ? {
+                  staticCheck: true,
+                  failedCheckers: staticGate.failedCheckers,
+                  tests: staticGate.tests ?? 0,
+                  terminalFiles: incompleteMarker.terminal,
+                }
+              : {}),
           });
 
           // ── AC10/AC11/AC12/AC13：完整的、更低并发的【恢复重跑】─────────────────────────────────
@@ -3571,13 +4782,19 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           if (steps.length === 0) {
             // AC13(a) — 梯子上没有低于**原轮并发**的档：已经到/低于地板 ⇒ 阻塞 + 具名下一步，
             // ⛔ 绝不用同一组参数重试（这正是 AC13 要禁止的无限循环）。
-            const next =
-              `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — the round's own concurrency ` +
-              `(${originalConcurrency ?? "unknown"}) leaves no lower declared rung; needs a code/config fix, ` +
-              `see plugin/scripts/full-suite-runner.ts`;
+            // AC2/AC4 — 真因是静态检查时，判词⛔ 不得只说「floor concurrency」（那会把 worker 引向并发
+            // 调参）；点名失败的 checker 就是下一步。
+            const next = staticGate.red
+              ? staticGateNextStep(staticGate, suiteLogFile)
+              : `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — the round's own concurrency ` +
+                `(${originalConcurrency ?? "unknown"}) leaves no lower declared rung; needs a code/config fix, ` +
+                `see plugin/scripts/full-suite-runner.ts`;
             traceSuiteEvent("suite-recovery-exhausted", {
               exit: 0, wall_ms: 0, ok: false, reason: next,
               originalConcurrency, ladder: [...SUITE_RECOVERY_CONCURRENCY_LADDER],
+              ...(staticGate.red
+                ? { staticCheck: true, failedCheckers: staticGate.failedCheckers, tests: staticGate.tests ?? 0 }
+                : {}),
             });
             return failSuite(`${reason} — ${next}`, sr.exitCode);
           }
@@ -3586,6 +4803,14 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           let certifiedPlan: SuitePlanReading | null = null;
           let exemptReading: BaselineEquivalenceReading | null = null;
           let blockedNextStep: string | null = null;
+          /** 被认证那一档**自己的**日志文本。⛔ 不能直接用循环体内的 `recLog`——它声明在
+           *  `for (const n of steps)` 块内，循环外引用会抛 ReferenceError（被 step 的 catch 吞成
+           *  `step=exception reason=recLog is not defined`）。认证点只有两处（干净轮 / baseline-equivalent +
+           *  Touches clean），都在循环体内、`recLog` 可见，所以在那里赋值、在这里声明。 */
+          let certifiedRecoveryLogText: string | null = null;
+          /** 最近一档**没跑**（被 runner 拒绝）的读数：整条梯子都没认证时，判词要指名「被哪条闸拒的」，
+           *  ⛔ 不能回落成 `needs a code fix`（那正是本任务要消灭的误指，见 classifyRecoveryRound 注释）。 */
+          let refusedSeen: { line: string; branch: string | null; concurrency: number } | null = null;
           for (const n of steps) {
             // 本档**自己的**日志路径：必须在本档 argv 之前定下来——它同时是 (a) runner argv 里
             // `--log-file` 的目标（结构化的 SUITE-PLAN/SUITE-INCOMPLETE/__PERFILE__ 落点）与 (b) 下面
@@ -3610,9 +4835,9 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
             let recLog = "";
             try { recLog = fs.readFileSync(recLogFile, "utf8"); } catch { /* 日志读不出 ⇒ 下面判「无结论」 */ }
             const recWall = Date.now() - recT0;
-            // AC12 的**形状**闸：四分形态里只有 `complete-red` 带 `failures`；一条 OOM / missing 记录落进
-            // `incomplete` 变体，**结构上就没有签名字段**（⛔ 不靠一句「约定」），所以下面那台比较器根本
-            // 拿不到它。
+            // AC12 的**形状**闸：五分形态里只有 `complete-red` 带 `failures`；一条 OOM / missing 记录落进
+            // `incomplete` 变体、一条「没跑」记录落进 `not-run` 变体，**结构上都没有签名字段**
+            //（⛔ 不靠一句「约定」），所以下面那台比较器根本拿不到它们。
             const reading = classifyRecoveryRound(rec, recLog, n, worktree);
 
             if (reading.kind === "no-conclusion") {
@@ -3624,13 +4849,37 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               });
               continue;
             }
+            if (reading.kind === "not-run") {
+              // gap-meta-classifyrecoveryround — 本档被 runner 的一条「未跑就返回」分支拒绝（实测：
+              // `resource-gate-wait`）⇒ **一个测试也没执行**。⛔ 不认证（没跑当绿）、⛔ 不进 A/B
+              //（没有失败签名可比 —— 拿它比对就是把 3b 违规上移一层）。与主路径
+              // `failSuite('suite NOT run (refused) …')` 同形：这是一个**重试即可**的阻塞，⛔ 不是代码缺陷。
+              // 记下来，供「整条梯子都没认证」时的判词指名被哪条闸拒的（⛔ 不回落成「needs a code fix」）。
+              refusedSeen = { line: reading.refusal.line, branch: reading.refusal.branch, concurrency: n };
+              traceSuiteEvent("suite-recovery", {
+                exit: reading.run.exitCode, wall_ms: recWall, ok: false, concurrency: n, outcome: reading.run.outcome,
+                refused: true, branch: reading.refusal.branch, refusal: reading.refusal.line,
+                reason:
+                  `recovery round NOT run (refused: ${reading.refusal.branch ?? "unknown-branch"}) — ` +
+                  `no test was executed by this round; stepping down`,
+              });
+              continue;
+            }
             if (reading.kind === "incomplete") {
               // 降档后**还是**没跑全 / 又被 OOM 杀 ⇒ 继续降到下一档（AC11：要么继续降、要么耗尽边界）。
+              // AC4 — 本轮**自己**的日志若也是静态门红，名字取它自己的；否则沿用原轮的读数（真因在原轮）。
+              // ⛔ 两轮都读不出名字时如实说「读不出」，⛔ 不拼空清单（硬规则 3b/6）。
               const m = reading.marker;
+              const recStatic = readStaticGateFailure(recLog);
+              const gate = recStatic.red ? recStatic : staticGate;
               traceSuiteEvent("suite-recovery", {
                 exit: reading.run.exitCode, wall_ms: recWall, ok: false, concurrency: n,
-                reason: m.reason, planned: m.planned, terminal: m.terminal,
+                reason: gate.red ? `${m.reason} — ${staticGateReason(gate)}` : m.reason,
+                planned: m.planned, terminal: m.terminal,
                 missing: m.missing, oomKill: m.oomKill, files: m.files.slice(0, 40),
+                ...(gate.red
+                  ? { staticCheck: true, failedCheckers: gate.failedCheckers, tests: gate.tests ?? 0 }
+                  : {}),
               });
               continue;
             }
@@ -3639,6 +4888,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               // **自己的** planned/terminal/oomKill 读数（⛔ 不是原轮的）。
               certifiedRun = reading.run;
               certifiedPlan = reading.plan;
+              certifiedRecoveryLogText = recLog.length > 0 ? recLog : null;
               traceSuiteEvent("suite-recovery-certified", {
                 exit: 0, wall_ms: recWall, ok: true, concurrency: n,
                 reason: `recovery round complete at concurrency ${n} (${steps.indexOf(n) + 1}/${steps.length}) — landing on ITS OWN verdict`,
@@ -3665,7 +4915,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               break;
             }
             // AC12 — 完整跑完的真红：**只在这一条路径上**走上既存 baseline-equivalence（⛔ 只喂真实签名）。
-            const be = await runBaselineEquivalence(recLog, recFailed);
+            const be = await runBaselineEquivalence(recLog, recFailed, deltaList);
             if (be !== null && be.verdict.kind === "exempt") {
               // AC12 — 「与 develop 基线等价」**本身不足以上床**：候选自己声明的 Touches 相关测试也必须
               // 干净。用**既存的** scoped 门命令再取一次真实读数（⛔ 不靠「本步之前已经跑过一次」这句
@@ -3690,6 +4940,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
                 certifiedRun = reading.run;
                 certifiedPlan = reading.plan;
                 exemptReading = be;
+                certifiedRecoveryLogText = recLog.length > 0 ? recLog : null;
               } else {
                 blockedNextStep = `recovery baseline-equivalent but the candidate's own Touches-relevant tests are not clean (${touchesDetail}) — needs a code fix`;
               }
@@ -3705,15 +4956,45 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
 
           if (certifiedRun === null) {
             const detail =
-              blockedNextStep ??
-              // ⛔ 措辞不得只说「仍然 incomplete/OOM」：走到这里的每一档可能是**没结论**（看门狗杀 / 没起来 /
-              //    日志读不出），那与「跑了且 incomplete」不是同一件事（硬规则 3b）。说**没产出完整判词**对
-              //    两种成因都成立，且仍指到地板与下一步。
-              `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — no declared rung produced a complete verdict ` +
-                `(${steps.join(",")}); needs a code/config fix, see plugin/scripts/full-suite-runner.ts`;
+              // AC2/AC4 — 静态门红是**确定性**真因：整条梯子都在同一个静态闸上中止，判词必须点名 checker，
+              // ⛔ 不得回落成「recovery exhausted at floor concurrency …」这类把 worker 引向**并发调参**的
+              // 误指（降并发结构上不可能改变一条确定性的静态检查）。名字优先于任何档位结论——那些结论
+              // 都建立在「恢复轮真的跑过测试」之上，而静态门中止时一个测试也没执行。
+              staticGate.red
+                ? staticGateNextStep(staticGate, suiteLogFile)
+                // ⚠️ 括号不可省：`a ?? b ? c : d` 解析成 `(a ?? b) ? c : d`（`??` 优先级高于 `?:`）——
+                //    省掉这对括号会让「有 blockedNextStep（真结论）」的每一轮都去求值 `refusedSeen`，
+                //    而它此时恒为 null ⇒ 整条 fan-in 抛 TypeError（2026-11-06 本任务当场撞到，4 个既有测试红）。
+                : (blockedNextStep ??
+                  // gap-meta-classifyrecoveryround — 整条梯子一档都没认证、而至少一档是**被拒绝（没跑）**：
+                  // 判词必须说「没跑」+ 被哪条闸拒的，⛔ 不得说 `needs a code fix`（实测代价：一次
+                  // `resource-gate-wait` 过载拒绝被写成「baseline-equivalence not evaluable — needs a code fix」，
+                  // 指向受害任务自己的代码）。⛔ 也不是 `no-conclusion`/`log-unreadable`：日志**读到了**，
+                  // 它明确写着「本轮没跑」（硬规则 3b：明知没跑 ≠ 读不懂）。
+                  (refusedSeen !== null
+                    ? `recovery round NOT run (refused at concurrency ${refusedSeen.concurrency}) — ${refusedSeen.line}; ` +
+                      `⛔ no test was executed by this round, so this is NOT evidence of a code defect ` +
+                      `(branch=${refusedSeen.branch ?? "unknown"}, re-tick when the runner accepts; ` +
+                      `see plugin/scripts/full-suite-runner.ts)`
+                    // ⛔ 措辞不得只说「仍然 incomplete/OOM」：走到这里的每一档可能是**没结论**（看门狗杀 / 没起来 /
+                    //    日志读不出），那与「跑了且 incomplete」不是同一件事（硬规则 3b）。说**没产出完整判词**对
+                    //    两种成因都成立，且仍指到地板与下一步。
+                    : `recovery exhausted at floor concurrency ${suiteRecoveryFloor()} — no declared rung produced a complete verdict ` +
+                      `(${steps.join(",")}); needs a code/config fix, see plugin/scripts/full-suite-runner.ts`));
             traceSuiteEvent("suite-recovery-blocked", {
               exit: 0, wall_ms: 0, ok: false, reason: detail,
               originalConcurrency, steps: [...steps],
+              refused: refusedSeen !== null,
+              refusal: refusedSeen?.line ?? null,
+              // AC3/AC4 — 静态门红的独立取值（名字 + 退出码 + 0 个终态文件），⛔ 与「并发耗尽」同形。
+              ...(staticGate.red
+                ? {
+                    staticCheck: true,
+                    failedCheckers: staticGate.failedCheckers,
+                    tests: staticGate.tests ?? 0,
+                    terminalFiles: incompleteMarker.terminal,
+                  }
+                : {}),
             });
             return failSuite(`${reason} — ${detail}`, sr.exitCode);
           }
@@ -3726,6 +5007,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           suitePid = certifiedRun.pid;
           if (exemptReading !== null) baselineEquivalence = exemptReading;
           recoveredCertified = true;
+          // gap-meta-extractnotevaluatedchecker — 被记录的轮次是恢复轮 ⇒ 它的日志才是本轮惰性守卫的
+          // 来源（原轮是 incomplete 的，它的 NOT-EVALUATED 行不代表最终给出的结论那把 suite）。
+          // 认证档的日志读不出 ⇒ null（未测量），⛔ 不回落成原轮的日志（那是另一轮的读数）。
+          recordedSuiteLogText = certifiedRecoveryLogText;
           traceSuiteEvent("suite-recovery-accepted", {
             exit: 0, wall_ms: 0, ok: true,
             concurrency: certifiedPlan?.laneCount ?? null,
@@ -3776,7 +5061,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         // （落到下面的绿块，继续 typecheck/ff），不等价/读不懂 ⇒ 维持硬红。
         // ⛔ 「本轮无结论」形态已在上面 return（看门狗 SIGKILL 整组 / suite 从未起来）——它们**不进 A/B**
         //    （日志不是一轮完整 suite 的失败集合，拿它当「签名集合」去比对是本机制自己的 3b 违规）。
-        baselineEquivalence = await runBaselineEquivalence(suiteLogText, failedTestFiles);
+        baselineEquivalence = await runBaselineEquivalence(suiteLogText, failedTestFiles, deltaList);
         if (baselineEquivalence !== null && baselineEquivalence.verdict.kind === "exempt") {
           traceSuiteEvent("baseline-red-exempt", {
             exit: 0, wall_ms: 0, ok: true,
@@ -3814,7 +5099,12 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         const baselineNote = baselineEquivalence !== null && baselineEquivalence.verdict.kind === "hard-red"
           ? ` [baseline A/B: HARD RED (${baselineEquivalence.verdict.reason}) — the task's red set is NOT a subset of the ${mergeTarget} baseline red set: added=${baselineEquivalence.verdict.added.map((a) => a.file).join(",") || "-"} changed=${baselineEquivalence.verdict.changed.map((c) => c.file).join(",") || "-"}]`
           : "";
-        return failSuite((firstFailure || `suite ${sr.outcome}${sr.error ? `: ${sr.error}` : ""}`) + baselineNote, sr.exitCode);
+        // gap-fan-in-static-check-failure-names-not-propagated AC1/AC2 — 静态门红时**每一条**红出口的判词
+        // 都要点名 checker（硬规则 5b：成簇的写点一起改，⛔ 只改 suite-end 那一个）。这条出口走到的
+        // 情形是「runner 没写 SUITE-INCOMPLETE 标记的静态门红」——firstFailure 只会是 `# fail 10`
+        // 这类计数行，名字不补就仍然丢失。⛔ 非静态门红时逐字不变（负控制：s10 的 `suite red`）。
+        const staticNote = staticGate.red ? ` [${staticGateReason(staticGate)}]` : "";
+        return failSuite((firstFailure || `suite ${sr.outcome}${sr.error ? `: ${sr.error}` : ""}`) + staticNote + baselineNote, sr.exitCode);
         }
         }
         } // if (!recoveredCertified)
@@ -3834,10 +5124,37 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       // bucket-run 与 full-run，⛔ 不伪造 full-green；finishedAt 与 mfi.suiteFinishedEpoch 同源 ⇒ 不陈旧）。
       // ⛔ runId 用 perSuiteRunId（非过程 runId）——runner 已用 perSuiteRunId 写 full-suite-state，镜像
       // 必须同键，否则 AC1「state/load/记录三者同键」被镜像最后一写破坏（gap-mechanical-fan-in-per-suite-runid-unified）。
-      mirrorMechanicalFanInSuiteState({
+      // gap-meta-extractnotevaluatedchecker — 镜像必须把**本任务**惰性守卫这一维一起写下去，否则
+      // meta-driver 的 `collectInertCheckers` 在镜像载体上恒为「未测量」（旧行为：字段缺失 → `[]`）。
+      // 来源 = 被记录那一轮的日志（认证的恢复轮已把它替换成自己的）；日志读不出 ⇒ 不传（未测量，⛔ 不写 `[]`）。
+      const mirrorReading = mirrorMechanicalFanInSuiteState({
         task, runId: perSuiteRunId, commit: suiteHead,
         startedAt: sr.startedAt, finishedAt: sr.finishedAt, durationMs: sr.durationMs,
         stateFile: suiteStateFile,
+        ...(recordedSuiteLogText === null ? {} : { notEvaluatedCheckers: parseNotEvaluatedCheckers(recordedSuiteLogText) }),
+      });
+      // gap-meta-parsenotevaluatedcheckers — 上面这次写是 `full-suite-state.json` 的**最后一写**
+      // （runner 先写自己的终态，镜像随后覆盖），所以「载体最后一维（notEvaluatedCheckers）在不在、
+      // 为什么不在」此前**在生产上没有任何读数**：mirror 是 `void` + 空 catch（best-effort，姿态本身是
+      // 对的），而唯一能看见它的地方是一个**事后**的字节比对。实测代价：一个缺维度的载体与「镜像按
+      // 设计拒绝了写入」在读者侧同形，meta-driver 只能报 `cause:"dimension-missing"`，追因要回放整轮
+      // （2026-11-07 那次实际是 fan-in 执行体加载的是主检出旧代码，载体因此缺维度——这一条从载体本身
+      // 结构上看不出来）。⇒ 把镜像的**决定**（而不是它的内容）作为一条单发决策事件落进 step-trace，
+      // 与 ac-precheck / suite-start / suite-end / suite-skip 同族（无 begin 的 end 事件，见本文件
+      // appendFanInStepTrace 的时长通道注释）。
+      // ⛔ 只加读数、不改写与不写的判定：best-effort 姿态、`shouldSkipMirrorWrite` 与「不覆盖更完整载体」
+      // 三条一条不动（把 fail-open 改成 fail-closed 会红掉真实绿的 suite，见 mirrorMechanicalFanInSuiteState
+      // 上方五点）。
+      // ⛔ `ok` 恒为 true：它表示「这一决策步跑完了」，⛔ 不表示「这一维测到了」——后者是 `dimension`
+      // 这个独立取值（硬规则 3b：两个问题不得共用一个布尔）。
+      traceSuiteEvent("suite-mirror", {
+        exit: 0, wall_ms: 0, ok: true,
+        ...(mirrorReading.written
+          ? { written: true, dimension: mirrorReading.dimension }
+          : { written: false, cause: mirrorReading.cause }),
+        // 载体是否带上这一维 = 「本轮是否有一次可读的 suite 日志 + 一次真正落盘的镜像写」的合取。
+        // 读者据此把 meta-driver 的 `dimension-missing` 直接归因到本轮（而不用回放整轮日志）。
+        dimensionOnCarrier: mirrorReading.written && mirrorReading.dimension === "measured",
       });
     } else {
       writeSuiteCapture(suiteCapture, { full_suite_ran: "false", skip_reason: reuseSkip ? "develop-advance-doc-only-reuse" : "doc-only-delta", suite_exit: "0", suite_head: suiteHead });
@@ -4033,6 +5350,37 @@ export async function spawnMechanicalFanIn(opts: MechanicalFanInOptions): Promis
   return red("parse-mechanical-fan-in", `unparseable fresh mechanical fan-in output: ${(r.stderr || r.stdout || "").trim() || `exit ${r.status}`}`, r.status);
 }
 
+/** gap-meta-parsenotevaluatedcheckers — {@link mirrorMechanicalFanInSuiteState} 的**决定**，三态
+ *  （硬规则 3b：输出词表里必须有独立取值，否则「写了」「按设计没写」「写挂了」同形）。
+ *
+ *  为什么把 `void` 改成返回值：本函数是 `full-suite-state.json` 的**最后一写**，而它的 fail-open 姿态
+ *  （不阻塞主执行，人 2026-08-30 裁定）让「载体最后一维在不在」在生产上**没有任何读数**——读者侧只能
+ *  看到 `cause:"dimension-missing"`，无法区分「本轮镜像按设计保留了更完整的载体」与「本轮镜像写了一个
+ *  缺维度的载体」与「本轮根本没走到镜像」。返回值只喂 trace，⛔ 不参与任何落盘判定：写与不写的条件表
+ *  在函数体里一字未改，best-effort 也不变（调用方忽略返回值仍然编译、仍然安全）。 */
+export type MirrorWriteReading =
+  /** 落盘了。`dimension`：这一维是否随本轮一起写下去（measured = 测得零或逐名；unmeasured = 日志读不出）。 */
+  | { written: true; dimension: "measured" | "unmeasured" }
+  /** 没落盘，且成因具名（⛔ 不是「没有」）。 */
+  | { written: false; cause: "build-error" | "in-flight" | "kept-richer-carrier" | "exception" };
+
+/** gap-meta-extractnotevaluatedchecker — 从**本轮** suite 日志里逐行解析惰性守卫
+ *  （`STATIC_CHECK_NOT_EVALUATED: <name>`，checker-cost-lib exit 3）。⛔ 不另造正则：复用
+ *  `full-suite-runner.ts` 的 `extractNotEvaluatedChecker`（它与 runner 终态写者同一个解析器 ⇒ 镜像
+ *  载体与 runner 载体对同一轮不会各说各话，硬规则 5b）。
+ *
+ *  三态由**调用方**表达：日志读得出 ⇒ 传返回值（空数组 = 本轮确实没有惰性守卫）；读不出 ⇒ ⛔ 不调用
+ *  （传 undefined），不要用 `[]` 冒充「测得零」。 */
+export function parseNotEvaluatedCheckers(logText: string): NotEvaluatedChecker[] {
+  const out: NotEvaluatedChecker[] = [];
+  if (typeof logText !== "string" || logText === "") return out;
+  for (const line of logText.split("\n")) {
+    const ne = extractNotEvaluatedChecker(line);
+    if (ne) out.push(ne);
+  }
+  return out;
+}
+
 /** D7：机械 fan-in 的 bucket suite 绿后，把本轮 suite 状态镜像到权威载体 full-suite-state.json。
  *  ⛔ 不伪造 full-green：scope=worktree + taskId + runner=inner 区分 bucket-run（本任务的 --buckets 子集）
  *  与 full-run（scope=main + runner=outer 无 taskId）——读面据此可分辨「退休已修 suite 绿」≠「全量 suite 绿」。
@@ -4073,18 +5421,37 @@ export function mirrorMechanicalFanInSuiteState(opts: {
   finishedAt: string;
   durationMs: number;
   stateFile: string;
-}): void {
+  /** 本轮 suite 日志里的惰性守卫（`STATIC_CHECK_NOT_EVALUATED:`，由 `parseNotEvaluatedCheckers`
+   *  从同一份日志解析）。**三态**（gap-meta-extractnotevaluatedchecker）：
+   *    `[]`          — 日志读到了、本轮一个惰性守卫都没有（**测得零**）；
+   *    `[{name,…}]`  — 逐名（测得非零）；
+   *    `undefined`   — 日志读不出 ⇒ **未测量**，载体里该字段缺席（⛔ 不写 `[]` 冒充「测得零」）。
+   *  ⛔ 缺省不是 `[]`：把「没测到」写成「测到零」正是本任务要消灭的同形。 */
+  notEvaluatedCheckers?: NotEvaluatedChecker[];
+}): MirrorWriteReading {
   try {
     const built = buildMirrorState({
       state: "green", startedAt: opts.startedAt, finishedAt: opts.finishedAt,
       durationMs: opts.durationMs, laneCount: defaultLaneCount(), commit: opts.commit,
       taskId: opts.task, runId: opts.runId, runner: "inner", scope: "worktree",
+      ...(opts.notEvaluatedCheckers === undefined ? {} : { notEvaluatedCheckers: opts.notEvaluatedCheckers }),
     });
-    if (built.error) return;
-    if (shouldSkipMirrorWrite(readCurrentState(opts.stateFile))) return;
+    if (built.error) return { written: false, cause: "build-error" };
+    const current = readCurrentState(opts.stateFile);
+    if (shouldSkipMirrorWrite(current)) return { written: false, cause: "in-flight" };
+    // gap-meta-extractnotevaluatedchecker — 本轮**读不出**本任务的惰性守卫（未测量）而盘上载体
+    // 已经带着这一维（runner 自己写的完整终态）⇒ 跳过这次覆盖。⛔ 不用一个缺维度的记录去顶掉
+    // 一个维度完整的记录——那正是缺陷的另一半（「镜像把 runner 已经测过的完整载体覆盖成缺维度载体」）。
+    if (opts.notEvaluatedCheckers === undefined &&
+        current && Array.isArray((current as { notEvaluatedCheckers?: unknown }).notEvaluatedCheckers)) {
+      return { written: false, cause: "kept-richer-carrier" };
+    }
     writeMirrorState(opts.stateFile, built.state);
+    return { written: true, dimension: opts.notEvaluatedCheckers === undefined ? "unmeasured" : "measured" };
   } catch {
-    // best-effort：镜像写失败 ≠ fan-in 失败（mfi 仍是权威）。
+    // best-effort：镜像写失败 ≠ fan-in 失败（mfi 仍是权威）。⛔ 但**不是沉默**：异常作为独立取值
+    // 返回给调用方（trace 落痕），与「写了」「按设计没写」三者互不同形（硬规则 3b）。
+    return { written: false, cause: "exception" };
   }
 }
 

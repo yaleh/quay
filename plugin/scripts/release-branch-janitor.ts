@@ -29,8 +29,15 @@
 //   finished-via-carrier red, and a licence to delete holds ⇒ ENDED THROUGH
 //                        `release-branch-finish.sh` (the SAME compliance definition and the SAME
 //                        trace carrier — ⛔ this file does NOT re-implement the delete and ⛔ never
-//                        calls `git branch -D` itself).
-//   left-alone-no-license red, and NEITHER licence holds ⇒ LEFT IN PLACE. This is precisely the
+//                        calls `git branch -D` itself). THREE licences: contained in a tag, merged
+//                        back into the baseline, or the ORPHAN PUBLISH ARTIFACT of
+//                        `plugin/scripts/publish-dist-branch.sh` (the third producer of
+//                        release-shaped refs — see `publishArtifactReading`).
+//   left-alone-in-flight red, and a producer still OWNS the branch (its trailing pid is alive, or
+//                        a worktree has it as HEAD) ⇒ LEFT ALONE *for now*: the producer is mid
+//                        assembly and this pass must not destroy it. Distinct from the next state
+//                        because a licence DOES exist — it is just not exercisable yet.
+//   left-alone-no-license red, and NO licence holds ⇒ LEFT IN PLACE. This is precisely the
 //                        "deleting would lose work" shape AC-271 must keep catching; a janitor that
 //                        "cleaned" it would turn a real defect into a green light.
 //
@@ -54,12 +61,15 @@
 // ── VOCABULARY (hard rule 8: a name is never reused) ────────────────────────────────────────────
 // This record's keys are {ts, scope, branch, sha, disposition, license, carrier_exit, exit}. Its
 // branch-line disposition values are {parked-compliant, finished-via-carrier, finish-failed,
-// left-alone-no-license}; its ONE pass-summary line uses a disjoint `pass-`-prefixed set
-// {pass-clean, pass-finished, pass-left-alone-no-license, pass-finish-failed}. Licence values are
-// {tag:<name>, merged-into:<base>, no-license, not-applicable}. It deliberately does NOT reuse
-// `form=` (owned by .quay/release-branch-finish.jsonl: none / merged / tagged / cut) nor `shape=`
-// (owned by .quay/release-reading-sandbox.jsonl: release-branch / non-release-branch) — not even as
-// a VALUE (`no-license` rather than `none`, which `form=` already owns). A shared word would make two
+// left-alone-no-license, left-alone-in-flight}; its ONE pass-summary line uses a disjoint
+// `pass-`-prefixed set {pass-clean, pass-finished, pass-left-alone-no-license,
+// pass-finish-failed, pass-left-alone-in-flight}. Licence values are
+// {tag:<name>, merged-into:<base>, publish-artifact, in-flight, no-license, not-applicable}. It
+// deliberately does NOT reuse `form=` (owned by .quay/release-branch-finish.jsonl: none / merged /
+// tagged / cut / orphan-artifact) nor `shape=` (owned by .quay/release-reading-sandbox.jsonl:
+// release-branch / non-release-branch) — not even as a VALUE (`no-license` rather than `none`, and
+// `publish-artifact` rather than the finish carrier's `orphan-artifact`, which name the SAME
+// producer from the judge's and the executor's side respectively). A shared word would make two
 // unrelated decisions read as one vocabulary. `plugin/test/release-branch-janitor.test.mjs` guards
 // this mechanically against the single source (see `--vocabulary-json`), so a future edit cannot
 // quietly collapse them.
@@ -92,8 +102,11 @@
 //   1  at least one branch was delegated to the carrier and the carrier FAILED (it is still there)
 //   2  INSTRUMENT failure — the enumeration or a tag scan could not be performed, so the branch set
 //      this pass judges does not exist. ⛔ Never reads as "no branches"
-//   3  at least one branch is red AND has no licence to delete ⇒ LEFT IN PLACE. This is a judgment,
-//      not a janitor failure: AC-271 must still fail on it. ⛔ Never folded into 0
+//   3  at least one branch is red AND no licence may be exercised ⇒ LEFT IN PLACE (either
+//      `left-alone-no-license` — the "deleting would lose work" shape — or `left-alone-in-flight`,
+//      held by a live producer). This is a judgment, not a janitor failure: AC-271 must still fail
+//      on it. ⛔ Never folded into 0. The two readings stay distinguishable in `verdict` and in the
+//      per-branch `disposition`/`license` fields — they share only the exit code.
 //   4  `--log` on a MISSING record file: the janitor has never recorded a pass here. Its own code —
 //      ⛔ not shared with "ran, and there was nothing to do" (hard rule 3b/9)
 //   5  `--log` on an UNREADABLE record file: "could not look" is not "nothing there"
@@ -101,7 +114,7 @@
 // Per-branch outcome codes (the `exit` field of a trace line; a DISJOINT tens band so the two code
 // spaces can never be confused):
 //   0  parked-compliant       10 finished-via-carrier
-//   11 finish-failed          13 left-alone-no-license
+//   11 finish-failed          13 left-alone-no-license · left-alone-in-flight
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -109,6 +122,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectEntry } from './gate-script-base.ts';
 import { enumerateReleaseRefs, git, nonEmptyLines, revParseSha } from './git-runner.ts';
+import { jsonEscape } from '../../packages/quay/src/kernel/json-escape.ts';
 import { readReleaseModel } from './release-model-check.ts';
 
 // ── the declared vocabulary (single source; `--vocabulary-json` and the test read THIS) ──────────
@@ -128,6 +142,10 @@ export const JANITOR_DISPOSITIONS = [
   'finished-via-carrier',
   'finish-failed',
   'left-alone-no-license',
+  // A producer still OWNS this branch (its pid is alive, or a worktree has it as HEAD). Distinct
+  // from `left-alone-no-license`: there IS a licence, it is simply not ours to exercise yet. ⛔ A
+  // second spelling of the no-license state would hide a stuck producer behind a legitimate red.
+  'left-alone-in-flight',
 ];
 /** Per-PASS dispositions (`scope=pass`) — a distinct set so a pass that ran with an EMPTY enumeration
  *  still leaves a readable line: "ran and there was nothing to handle" must not be indistinguishable
@@ -137,10 +155,21 @@ export const JANITOR_PASS_DISPOSITIONS = [
   'pass-finished',
   'pass-left-alone-no-license',
   'pass-finish-failed',
+  'pass-left-alone-in-flight',
 ];
-/** Licence kinds: `tag:<name>` / `merged-into:<base>` / `no-license` (branch lines);
- *  `not-applicable` (pass lines). ⛔ Deliberately NOT the neighbouring carriers' `form=none`. */
-export const JANITOR_LICENSE_KINDS = ['tag', 'merged-into', 'no-license', 'not-applicable'];
+/** Licence kinds: `tag:<name>` / `merged-into:<base>` / `publish-artifact` / `in-flight` /
+ *  `no-license` (branch lines); `not-applicable` (pass lines). ⛔ Deliberately NOT the neighbouring
+ *  carriers' `form=none` / `form=orphan-artifact` — the third producer's licence is spelled
+ *  `publish-artifact` HERE so a janitor decision and a finish `form=` can never be read as one
+ *  vocabulary (hard rule 8; guarded by plugin/test/release-branch-janitor.test.mjs). */
+export const JANITOR_LICENSE_KINDS = [
+  'tag',
+  'merged-into',
+  'publish-artifact',
+  'in-flight',
+  'no-license',
+  'not-applicable',
+];
 
 export const JANITOR_TRACE_REL = '.quay/release-branch-janitor.jsonl';
 export const JANITOR_CARRIER_REL = 'plugin/scripts/release-branch-finish.sh';
@@ -186,19 +215,115 @@ function resolveBase(root: string, explicit: string, baseline: string): string |
   return null;
 }
 
+// ── the THIRD producer's licence (gap-ac271-dist-publish-scratch-branch-outlives-its-build) ─────
+//
+// `plugin/scripts/publish-dist-branch.sh` is the third writer of release-shaped refs, and it is the
+// one the other two licences can never cover: it assembles an ORPHAN commit (root ⇒ never "merged
+// back") and force-updates a free-named branch (nothing ever tags it). Its `cleanup()` removes only
+// the throwaway worktree, so when a caller passes a release-shaped `--branch` the branch is
+// permanently red. Measured: `release/hotfix-0301-reanchor-2463269` (tip 27e4ca136, built
+// 2026-11-01T01:44:21Z) produced 1537 consecutive AC-271 fail readings while this janitor
+// correctly declined to delete it — EVERY path declined, which is the defect.
+//
+// The licence is NARROW on purpose: four independent properties, all required, and each read's
+// failure is its OWN value (`instrument-failure`), never "not an artifact" (hard rule 3b). A wrong
+// `no` is invisible — the branch simply stays red — so the failure has to be loud.
+export type ArtifactReading =
+  | { state: 'eligible' }
+  | { state: 'not-eligible' }
+  | { state: 'instrument-failure'; cause: string };
+
+/** The exact line `publish-dist-branch.sh` writes into its commit body. */
+export const PUBLISHER_PROVENANCE = 'Built by plugin/scripts/publish-dist-branch.sh';
+
+/**
+ * Is `branch` the orphan dist-publish artifact of `plugin/scripts/publish-dist-branch.sh`?
+ * ALL FOUR must hold:
+ *   1. the tip is a ROOT commit (no parent);
+ *   2. its message carries the publisher's provenance line;
+ *   3. no `refs/remotes/*` ref contains it (a published branch belongs to someone else);
+ *   4. its tree is the SHIPPED artifact root: `.claude-plugin/plugin.json` present, `tasks/` absent.
+ * ⛔ None of these is a proxy for another: each kills a different shape (a real branch that merely
+ * quotes the provenance line, a pushed artifact, a source-tree-shaped orphan).
+ */
+export function publishArtifactReading(root: string, branch: string, tip: string): ArtifactReading {
+  const unreadable = (which: string, detail: string): ArtifactReading => ({
+    state: 'instrument-failure',
+    cause:
+      `CAUSE=release-branch-janitor-publish-artifact-unreadable — could not read the ${which} of ` +
+      `'${branch}' in '${root}' (${detail}); 'could not look' must not be read as 'not a publish ` +
+      "artifact' (hard rule 3b)",
+  });
+
+  const parents = git(root, ['rev-list', '--parents', '-n', '1', `refs/heads/${branch}`]);
+  if (parents.status !== 0) return unreadable('root-commit', `rev-list exited ${parents.status}`);
+  if ((nonEmptyLines(parents.stdout)[0] ?? '').split(/\s+/).filter(Boolean).length !== 1) {
+    return { state: 'not-eligible' }; // has a parent ⇒ ordinary history, not the publisher's output
+  }
+
+  const message = git(root, ['log', '-1', '--format=%B', `refs/heads/${branch}`]);
+  if (message.status !== 0) return unreadable('publisher-provenance', `log exited ${message.status}`);
+  if (!message.stdout.includes(PUBLISHER_PROVENANCE)) return { state: 'not-eligible' };
+
+  const remotes = git(root, ['for-each-ref', `--contains=${tip}`, '--format=%(refname)', 'refs/remotes/']);
+  if (remotes.status !== 0) return unreadable('remote-ref-table', `for-each-ref exited ${remotes.status}`);
+  if (nonEmptyLines(remotes.stdout).length > 0) return { state: 'not-eligible' };
+
+  const tree = git(root, ['ls-tree', '-r', '--name-only', `refs/heads/${branch}`]);
+  if (tree.status !== 0) return unreadable('publisher-tree', `ls-tree exited ${tree.status}`);
+  const names = nonEmptyLines(tree.stdout);
+  if (!names.includes('.claude-plugin/plugin.json')) return { state: 'not-eligible' };
+  if (names.some((n) => n === 'tasks' || n.startsWith('tasks/'))) return { state: 'not-eligible' };
+
+  return { state: 'eligible' };
+}
+
+/**
+ * Is a producer still WORKING on `branch`? `true` = leave it alone; `false` = nobody owns it;
+ * `null` = the worktree list could not be read (⇒ instrument failure; deleting on an unreadable
+ * ownership check is exactly the "delete live work" hazard).
+ * Two independent signals: the branch is some worktree's HEAD, or the name's trailing pid is alive.
+ */
+export function inFlightReading(root: string, branch: string): boolean | null {
+  const worktrees = git(root, ['worktree', 'list', '--porcelain']);
+  if (worktrees.status !== 0) return null;
+  for (const line of worktrees.stdout.split('\n')) {
+    if (line.startsWith('branch refs/heads/') && line.slice('branch refs/heads/'.length).trim() === branch) {
+      return true;
+    }
+  }
+  // The producers' naming convention (`<prefix>cut-preflight-artifact-<pid>`,
+  // `<prefix>preflight-v<version>-<pid>`): the trailing number is the pid that built it.
+  const m = /-(\d+)$/.exec(branch);
+  if (m !== null) {
+    const pid = Number(m[1]);
+    if (Number.isFinite(pid) && pid > 1) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e: any) {
+        if (e?.code === 'EPERM') return true; // the process exists, owned by someone else
+        if (e?.code !== 'ESRCH') return null; // "could not tell" is never "nobody owns it"
+      }
+    }
+  }
+  return false;
+}
+
 // ── the pass ─────────────────────────────────────────────────────────────────────────────────────
 
 export type JanitorDisposition =
   | 'parked-compliant'
   | 'finished-via-carrier'
   | 'finish-failed'
-  | 'left-alone-no-license';
+  | 'left-alone-no-license'
+  | 'left-alone-in-flight';
 
 export interface JanitorBranchDecision {
   branch: string;
   sha: string;
   disposition: JanitorDisposition;
-  /** `tag:<name>` | `merged-into:<base>` | `none` */
+  /** `tag:<name>` | `merged-into:<base>` | `publish-artifact` | `in-flight` | `no-license` */
   license: string;
   /** the carrier's exit code when this branch was delegated; `null` when it was not */
   carrierExit: number | null;
@@ -213,6 +338,7 @@ export interface JanitorResult {
     | 'clean'
     | 'finished'
     | 'left-alone-no-license'
+    | 'left-alone-in-flight'
     | 'finish-failed'
     | 'instrument-failure';
   /** run-level exit code (see the header) */
@@ -337,16 +463,56 @@ export function runReleaseBranchJanitor(root: string, opts: JanitorOptions = {})
     }
 
     if (license === 'no-license') {
-      // ⛔ LEFT IN PLACE. This is the shape AC-271 must keep failing on.
-      decisions.push({
-        branch,
-        sha,
-        disposition: 'left-alone-no-license',
-        license: 'no-license',
-        carrierExit: null,
-        exit: OUTCOME_LEFT_ALONE,
-      });
-      continue;
+      // ── THIRD licence: the orphan publish artifact. Checked BEFORE "no licence" because the
+      //    two shapes it recognises are exactly the two AC-271's other licences cannot (no
+      //    parent ⇒ never merged; nothing tags an orphan). ─────────────────────────────────────
+      if (sha === '') {
+        return empty(
+          'instrument-failure',
+          2,
+          `CAUSE=release-branch-janitor-sha-unresolvable — could not resolve refs/heads/${branch} in ` +
+            `'${root}', so whether it is a publish artifact cannot be answered; refusing to classify ` +
+            "it as 'no licence' (hard rule 3b)",
+        );
+      }
+      // ── IN-FLIGHT first: a live producer owns this branch. Deleting it would destroy work that
+      //    is being assembled RIGHT NOW, so ownership is read before the licence is exercised. ──
+      const inFlight = inFlightReading(root, branch);
+      if (inFlight === null) {
+        return empty(
+          'instrument-failure',
+          2,
+          `CAUSE=release-branch-janitor-in-flight-unreadable — could not read the worktree list / the ` +
+            `pid of '${branch}' in '${root}', so whether a producer still owns it is UNKNOWN; ` +
+            "deleting on an unreadable ownership check is how live work is lost (hard rule 3b)",
+        );
+      }
+      if (inFlight) {
+        decisions.push({
+          branch,
+          sha,
+          disposition: 'left-alone-in-flight',
+          license: 'in-flight',
+          carrierExit: null,
+          exit: OUTCOME_LEFT_ALONE,
+        });
+        continue;
+      }
+      const artifact = publishArtifactReading(root, branch, sha);
+      if (artifact.state === 'instrument-failure') return empty('instrument-failure', 2, artifact.cause);
+      if (artifact.state === 'not-eligible') {
+        // ⛔ LEFT IN PLACE. This is the shape AC-271 must keep failing on.
+        decisions.push({
+          branch,
+          sha,
+          disposition: 'left-alone-no-license',
+          license: 'no-license',
+          carrierExit: null,
+          exit: OUTCOME_LEFT_ALONE,
+        });
+        continue;
+      }
+      license = 'publish-artifact';
     }
 
     if (dryRun) {
@@ -393,6 +559,7 @@ export function runReleaseBranchJanitor(root: string, opts: JanitorOptions = {})
   }
 
   const leftAlone = decisions.filter((d) => d.disposition === 'left-alone-no-license');
+  const leftInFlight = decisions.filter((d) => d.disposition === 'left-alone-in-flight');
   const finishFailed = decisions.filter((d) => d.disposition === 'finish-failed');
   const finished = decisions.filter((d) => d.disposition === 'finished-via-carrier');
 
@@ -403,6 +570,12 @@ export function runReleaseBranchJanitor(root: string, opts: JanitorOptions = {})
     exit = 1;
   } else if (leftAlone.length > 0) {
     verdict = 'left-alone-no-license';
+    exit = 3;
+  } else if (leftInFlight.length > 0) {
+    // A red branch still exists (AC-271 will still fail on it), but for a DIFFERENT reason than
+    // "nobody may delete this" — the producer owns it and is expected to finish. Same run exit
+    // family as left-alone (a red remains), distinct verdict so the two are never conflated.
+    verdict = 'left-alone-in-flight';
     exit = 3;
   } else if (finished.length > 0) {
     verdict = 'finished';
@@ -437,9 +610,11 @@ interface TraceLine {
   exit: number;
 }
 
-function jsonEscape(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
+// `jsonEscape` is the kernel leaf `packages/quay/src/kernel/json-escape.ts` — the ONE escape body
+// this carrier and `release-reading-sandbox.ts` used to declare privately, byte-identically
+// (`.quay/routine-findings.jsonl` finding `json-escape-pair`, routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1796740856889`). ⛔ A local copy here is what
+// `packages/quay/test/kernel-json-escape.test.mjs` reds on.
 
 export function traceAppend(file: string, line: TraceLine): { ok: boolean; error?: string } {
   try {
@@ -471,6 +646,8 @@ export function passDispositionOf(verdict: JanitorResult['verdict']): string {
       return 'pass-finished';
     case 'left-alone-no-license':
       return 'pass-left-alone-no-license';
+    case 'left-alone-in-flight':
+      return 'pass-left-alone-in-flight';
     case 'finish-failed':
       return 'pass-finish-failed';
     default:
@@ -663,6 +840,14 @@ function main(argv: string[]): number {
           `CAUSE=release-branch-janitor-left-alone-no-license — '${d.branch}' is red and holds NO ` +
             'licence to delete (its tip is in no tag, and it is not merged back): deleting it would ' +
             'lose work. LEFT IN PLACE — AC-271 must still fail on it\n',
+        );
+      } else if (d.disposition === 'left-alone-in-flight') {
+        process.stderr.write(
+          `CAUSE=release-branch-janitor-left-alone-in-flight — '${d.branch}' is red, but a producer ` +
+            'still OWNS it (its pid is alive, or a worktree has it as HEAD), so this pass did NOT ' +
+            'delete it: the producer is expected to finish. ⛔ Unlike left-alone-no-license there IS ' +
+            'a licence; if this reading persists, the producer DIED without cleaning up and the next ' +
+            'pass (pid gone) will exercise the licence\n',
         );
       } else if (d.disposition === 'finish-failed') {
         process.stderr.write(

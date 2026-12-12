@@ -37,9 +37,17 @@ import {
   parseFailureSignatures,
   developRedPoints,
   developRedKey,
+  developRedSetView,
   maintainDevelopRedSet,
+  markDevelopRedNotEvaluated,
   readDevelopRedSet,
+  writeDevelopRedSet,
   DEVELOP_RED_SET_REL,
+  DEVELOP_RED_PRIORITY_THRESHOLDS,
+  advanceDevelopRedReading,
+  developRedPrioritySignal,
+  developRedPriorityTaskSpec,
+  minutesBetween,
 } from "../scripts/worker-fan-in.ts";
 import { applyDevelopRedObservation } from "../scripts/worker-driver.ts";
 
@@ -68,7 +76,7 @@ function tmpRoot(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `devredset-${tag}-`));
 }
 function obs({ develop, evaluatedAt, task = "gap-fixture-task", points = [], evaluatedFiles = [] }) {
-  return { develop, evaluatedAt, task, points, evaluatedFiles };
+  return { state: "evaluated", develop, evaluatedAt, task, points, evaluatedFiles };
 }
 function pt(file, name, signature = name) {
   return { key: `${file}::${name}`, file, signature };
@@ -485,4 +493,656 @@ test("AC5 — a moved number in the assertion body keeps ONE key (no new key, fi
   assert.equal(s2.reds[0].firstSeenAt, "2026-10-27T00:00:00.000Z", "firstSeenAt must survive a signature change");
   assert.equal(s2.reds[0].lastSeenAt, "2026-10-27T01:00:00.000Z");
   assert.match(s2.reds[0].lastSignature, /1690/, "the raw signature is refreshed as the reference field");
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-red-set-empty-conflates-clean-with-not-evaluated
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// ── AC1 ─────────────────────────────────────────────────────────────────────────────────────────────
+// 三条**互不相等**的落盘形态：not-evaluated / clean（正控制）/ reds（正控制）。
+// ⛔ 变异负控（见 Evidence）：删掉 `applyDevelopRedObservation` 里 `obs.state === "not-evaluated"`
+//    那条分支后，① 会退化成 `clean`（旧实现的折叠）⇒ 本测试必须变红。
+const NOT_EVAL_INPUTS = [
+  { reasonKind: "oom-killed", reason: "oom-killed: baseline rerun lost 514 of 579 planned files (oomKill=2, terminal=65)" },
+  { reasonKind: "incomplete", reason: "incomplete: baseline rerun is missing 3 of 40 planned files (terminal=37, oomKill=0)" },
+  { reasonKind: "watchdog-killed", reason: "watchdog-killed: baseline rerun aborted (spawn timeout after 300000ms (SIGKILL process group): bash)" },
+];
+
+function notEvalObs(input, { develop = "a".repeat(40), task = "gap-fixture-task" } = {}) {
+  return { state: "not-evaluated", task, evaluatedAt: "2026-11-06T00:00:00.000Z", ...input, develop };
+}
+
+function readCarrierBytes(root) {
+  return fs.readFileSync(path.join(root, DEVELOP_RED_SET_REL), "utf8");
+}
+
+test("AC1 ① — an incomplete / OOM-killed / watchdog-killed baseline evaluation writes an EXPLICIT not-evaluated carrier", () => {
+  for (const input of NOT_EVAL_INPUTS) {
+    const root = tmpRoot(`noteval-${input.reasonKind}`);
+    const res = applyDevelopRedObservation({ root, observation: notEvalObs(input) });
+    assert.equal(res.written, true, `[${input.reasonKind}] write failed: ${res.reason}`);
+    assert.equal(res.state, "not-evaluated");
+    const raw = JSON.parse(readCarrierBytes(root));
+    assert.equal(raw.state, "not-evaluated", `[${input.reasonKind}] the carrier must SAY it was not evaluated`);
+    assert.equal(raw.reasonKind, input.reasonKind);
+    // AC3: the reason lands in the carrier **verbatim**.
+    assert.equal(raw.reason, input.reason, `[${input.reasonKind}] the reason must be byte-preserved on disk`);
+    assert.ok(typeof raw.reason === "string" && raw.reason.trim() !== "", "reason must be non-empty");
+    assert.deepEqual(raw.reds, [], "a first-round not-evaluated carrier carries no invented reds");
+    // …and the reader reports the SAME state (it is not silently re-read as clean).
+    const read = readDevelopRedSet(root);
+    assert.equal(read.evaluated, true, "parsable is NOT the same axis as 'the baseline was evaluated'");
+    assert.equal(read.set.state, "not-evaluated");
+    assert.equal(read.set.reasonKind, input.reasonKind);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  // The three causes are distinguishable **by value** — not three spellings of one string, and none is null.
+  assert.equal(new Set(NOT_EVAL_INPUTS.map((i) => i.reasonKind)).size, 3);
+  assert.equal(new Set(NOT_EVAL_INPUTS.map((i) => i.reason)).size, 3);
+});
+
+test("AC1 ②③ — clean (complete + all green) vs reds (complete + real red) vs not-evaluated are THREE DIFFERENT carriers", () => {
+  const D = "b".repeat(40);
+  const mk = (tag) => tmpRoot(`three-state-${tag}`);
+
+  // ① not-evaluated
+  const rootNE = mk("ne");
+  applyDevelopRedObservation({ root: rootNE, observation: notEvalObs(NOT_EVAL_INPUTS[0], { develop: D }) });
+
+  // ② positive control: a COMPLETE evaluation that found nothing (the real "clean" world).
+  const rootClean = mk("clean");
+  const cleanRes = applyDevelopRedObservation({ root: rootClean, observation: obs({
+    develop: D, evaluatedAt: "2026-11-06T01:00:00.000Z", points: [], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }) });
+  assert.equal(cleanRes.written, true, `clean write failed: ${cleanRes.reason}`);
+
+  // ③ positive control: a COMPLETE evaluation that found a red.
+  const rootReds = mk("reds");
+  const redsRes = applyDevelopRedObservation({ root: rootReds, observation: obs({
+    develop: D, evaluatedAt: "2026-11-06T02:00:00.000Z",
+    points: [pt("plugin/test/a.test.mjs", "AC1 — a")], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }) });
+  assert.equal(redsRes.written, true, `reds write failed: ${redsRes.reason}`);
+
+  const ne = JSON.parse(readCarrierBytes(rootNE));
+  const clean = JSON.parse(readCarrierBytes(rootClean));
+  const reds = JSON.parse(readCarrierBytes(rootReds));
+
+  assert.equal(ne.state, "not-evaluated");
+  assert.equal(clean.state, "clean");
+  assert.equal(reds.state, "reds");
+
+  // ⛔ THE WHOLE POINT: the not-evaluated carrier has `reds: []` EXACTLY like the clean one, and is still
+  // distinguishable. Before this task those two worlds were the same JSON.
+  assert.deepEqual(ne.reds, [], "both worlds carry an empty reds array…");
+  assert.deepEqual(clean.reds, [], "…which is precisely why the array alone cannot be the reading");
+  assert.notDeepEqual(ne, clean, "not-evaluated MUST NOT be equal to the clean carrier");
+  assert.notDeepEqual(ne, reds, "not-evaluated MUST NOT be equal to the reds carrier");
+  assert.notDeepEqual(clean, reds, "clean MUST NOT be equal to the reds carrier");
+  // The reds are still written (the "a red disappeared" signal keeps its input).
+  assert.equal(reds.reds.length, 1);
+  assert.equal(reds.reason, null);
+  assert.equal(reds.reasonKind, null);
+  assert.equal(clean.reason, null);
+  assert.equal(clean.reasonKind, null);
+
+  // The pure maintainer produces the same two evaluated states without touching disk.
+  const pureClean = maintainDevelopRedSet(null, obs({
+    develop: D, evaluatedAt: "2026-11-06T01:00:00.000Z", points: [], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  assert.equal(pureClean.state, "clean");
+  const pureReds = maintainDevelopRedSet(null, obs({
+    develop: D, evaluatedAt: "2026-11-06T02:00:00.000Z",
+    points: [pt("plugin/test/a.test.mjs", "AC1 — a")], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  assert.equal(pureReds.state, "reds");
+  const pureNE = markDevelopRedNotEvaluated(null, notEvalObs(NOT_EVAL_INPUTS[1], { develop: D }));
+  assert.equal(pureNE.state, "not-evaluated");
+  assert.notDeepEqual(pureNE, pureClean);
+
+  for (const r of [rootNE, rootClean, rootReds]) fs.rmSync(r, { recursive: true, force: true });
+});
+
+test("AC1 — a not-evaluated round KEEPS the last known reds (no upsert, no remove) and never invents one", () => {
+  const D1 = "1".repeat(40);
+  const D2 = "2".repeat(40);
+  const root = tmpRoot("noteval-keep");
+  applyDevelopRedObservation({ root, observation: obs({
+    develop: D1, evaluatedAt: "2026-11-06T00:00:00.000Z",
+    points: [pt("plugin/test/a.test.mjs", "AC1 — a")], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }) });
+  assert.equal(JSON.parse(readCarrierBytes(root)).state, "reds");
+
+  // A round that could not be evaluated must not wipe the red set (that would be the "clean" world).
+  const res = applyDevelopRedObservation({ root, observation: notEvalObs(NOT_EVAL_INPUTS[0], { develop: D2 }) });
+  assert.equal(res.written, true);
+  const raw = JSON.parse(readCarrierBytes(root));
+  assert.equal(raw.state, "not-evaluated");
+  assert.deepEqual(raw.reds.map((e) => e.key), ["plugin/test/a.test.mjs::AC1 — a"], "the known red must survive");
+  assert.equal(raw.reds[0].lastSeenAt, "2026-11-06T00:00:00.000Z", "not-evaluated must not refresh lastSeenAt (nothing was seen)");
+
+  // …and it must never manufacture a red it did not observe.
+  const root2 = tmpRoot("noteval-nogrow");
+  const res2 = applyDevelopRedObservation({ root: root2, observation: notEvalObs(NOT_EVAL_INPUTS[2], { develop: D1 }) });
+  assert.equal(res2.written, true);
+  assert.deepEqual(JSON.parse(readCarrierBytes(root2)).reds, [], "not-evaluated cannot produce a red out of nothing");
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(root2, { recursive: true, force: true });
+});
+
+test("AC1/AC3 — a legacy carrier with no `state` field is NEVER read as clean", () => {
+  const root = tmpRoot("legacy");
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(root, DEVELOP_RED_SET_REL), JSON.stringify({
+    develop: "c".repeat(40), evaluatedAt: "2026-11-06T12:40:40.902Z", reds: [],
+  }), "utf8");
+  const read = readDevelopRedSet(root);
+  assert.equal(read.evaluated, true, "the file parses…");
+  assert.equal(read.set.state, "not-evaluated", "…but it cannot say it was evaluated, so it must not claim clean");
+  assert.equal(read.set.reasonKind, "legacy-carrier-no-state");
+  assert.ok(String(read.set.reason).length > 0);
+  assert.equal(developRedSetView(read).kind, "not-evaluated");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+// ── AC3 ─────────────────────────────────────────────────────────────────────────────────────────────
+test("AC3 — the carrier still has exactly ONE production write call site, and it is worker-driver.ts", () => {
+  const callSites = [];
+  for (const name of fs.readdirSync(SCRIPTS).filter((f) => f.endsWith(".ts"))) {
+    const body = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
+    body.split("\n").forEach((line, i) => {
+      if (!line.includes("writeDevelopRedSet(")) return;
+      if (/^\s*(export\s+)?function\s+writeDevelopRedSet\s*\(/.test(line)) return; // the definition
+      callSites.push(`${name}:${i + 1}`);
+    });
+  }
+  assert.equal(callSites.length, 1, `expected exactly ONE write call site, got:\n${callSites.join("\n")}`);
+  assert.match(callSites[0], /^worker-driver\.ts:/, `the sole writer must be worker-driver.ts, got ${callSites[0]}`);
+});
+
+// ── AC2 ─────────────────────────────────────────────────────────────────────────────────────────────
+// (a) ENUMERATE the production consumers — never assume the list. A new consumer reds this test.
+test("AC2 — the carrier's in-repo consumers are enumerated (a new reader must be classified here first)", () => {
+  const readers = [];
+  for (const name of fs.readdirSync(SCRIPTS).filter((f) => f.endsWith(".ts"))) {
+    const body = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
+    body.split("\n").forEach((line, i) => {
+      if (!line.includes("readDevelopRedSet(")) return;
+      if (/^\s*export\s+function\s+readDevelopRedSet\s*\(/.test(line)) return; // the definition
+      readers.push(`${name}:${i + 1}`);
+    });
+  }
+  // Consumer 1 — worker-driver.ts, `applyDevelopRedObservation` (the write-side "read the previous carrier").
+  // Consumer 2 — worker-fan-in.ts, `runBaselineEquivalence`'s rerun-list builder.
+  // Consumer 3 — worker-driver.ts, `--develop-red-reading` (gap-develop-red-set-no-priority-signal AC1's
+  //              READ-ONLY printer: it must neither vote on the A/B verdict nor write; asserted below).
+  assert.deepEqual(readers.map((s) => s.split(":")[0]).sort(), ["worker-driver.ts", "worker-driver.ts", "worker-fan-in.ts"],
+    `the consumer list changed — classify the new reader against BOTH directions before landing:\n${readers.join("\n")}`);
+  assert.equal(readers.length, 3, `expected exactly 3 consumers, got:\n${readers.join("\n")}`);
+});
+
+// (b) Consumer 2 — BOTH directions on the real fan-in. The carrier's state must have NO vote:
+//     ① it must not turn "not evaluated" into "this task introduced the red";
+//     ② it must not turn "not evaluated" into "the baseline is clean ⇒ exempt".
+//     The strongest form of both assertions is EQUALITY: identical suite/rerun output + three different
+//     carrier states ⇒ byte-identical verdict. Anything that let the carrier vote would break the equality.
+async function fanInWithCarrier(tag, carrier, extra = {}) {
+  const task = `gap-devredset-carrier-${tag}`;
+  const fx = makeFixture(`carrier-${tag}`, task);
+  const MINE_FILE = "plugin/test/mine.test.mjs";
+  const suiteLog = redLog(MINE_FILE, "my new test fails");
+  fs.mkdirSync(path.join(fx.repo, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(fx.repo, DEVELOP_RED_SET_REL), JSON.stringify(carrier, null, 2), "utf8");
+  const r = await runMechanicalFanIn({
+    task,
+    worktree: fx.worktree,
+    root: fx.repo,
+    runId: `devredset-carrier-${tag}`,
+    mergeTarget: "develop",
+    forceSuite: true,
+    scriptsDir: path.join(REPO, "plugin", "scripts"),
+    slotBase: fx.slotBase,
+    slotLib: SLOT_LIB,
+    silenceMs: 500,
+    ffMergeModule: FF_MERGE_MODULE,
+    suiteCapture: fx.capture,
+    suiteLogFile: path.join(fx.base, "suite.log"),
+    suiteCommand: emit(suiteLog, 1),
+    // On develop the task's file is green ⇒ nothing is red on the baseline.
+    rerunCommand: emit(redLog(MINE_FILE, "my new test fails"), 1),
+    baselineRerunCommand: emit(`__PERFILE__ duration_ms=1 ${MINE_FILE} passed=true end_ms=1\n`, 0),
+    baselineProvisionCommand: null,
+    scopedGateCommand: ["true"],
+    docCheckCommand: ["true"],
+    ...extra,
+  });
+  const view = r.baselineEquivalence?.verdict;
+  const observation = r.baselineEquivalence?.developRedObservation;
+  fs.rmSync(fx.base, { recursive: true, force: true });
+  return { r, view, observation };
+}
+
+test("AC2 ①+② — the carrier state has NO vote on the A/B verdict (not-evaluated ≠ hard-red, ≠ exempt)", async () => {
+  const D = "d".repeat(40);
+  const clean = await fanInWithCarrier("clean", {
+    develop: D, evaluatedAt: "2026-11-06T00:00:00.000Z", state: "clean", reasonKind: null, reason: null, reds: [],
+  });
+  const notEval = await fanInWithCarrier("noteval", {
+    develop: D, evaluatedAt: "2026-11-06T00:00:00.000Z", state: "not-evaluated",
+    reasonKind: "oom-killed", reason: "oom-killed: baseline rerun lost 3 of 4 planned files", reds: [],
+  });
+  // ② The not-evaluated carrier must NOT be read as "the baseline is clean" ⇒ the verdict must not be exempt.
+  assert.equal(notEval.view?.kind, "hard-red",
+    `not-evaluated must not exempt the task's red (direction ②), got ${JSON.stringify(notEval.view)}`);
+  assert.equal(notEval.view?.reason, "task-introduced-red");
+  // ① …and it must not be a *different* verdict from the clean carrier either: the carrier gets no vote at
+  //    all, because the decision comes from the FRESH rerun on the develop tree (which is identical here).
+  assert.deepEqual(notEval.view, clean.view,
+    "the carrier's state must not change the verdict — the fresh baseline rerun decides, not the carrier");
+  // Both runs really did evaluate the baseline (this is not "both failed to evaluate").
+  assert.equal(notEval.observation?.state, "evaluated");
+  assert.equal(clean.observation?.state, "evaluated");
+  assert.deepEqual(notEval.observation?.points, []);
+});
+
+test("AC2 — a not-evaluated carrier's LAST-KNOWN reds are still re-asked on develop (empty ≠ 'nothing to re-ask')", async () => {
+  const task = "gap-devredset-carrier-stale";
+  const fx = makeFixture("carrier-stale", task);
+  try {
+    const OLD_FILE = "plugin/test/old.test.mjs";
+    // The stale red must exist on DEVELOP (the baseline worktree is checked out there).
+    git(fx.repo, ["checkout", "-q", "develop"]);
+    write(fx.repo, OLD_FILE, "// pre-existing red, recorded in the carrier\n");
+    git(fx.repo, ["add", "-A"]);
+    git(fx.repo, ["commit", "-q", "-m", "add the pre-existing red file"]);
+    git(fx.repo, ["checkout", "-q", "author"]);
+    git(fx.worktree, ["merge", "--no-edit", "develop"]);
+    const before = git(fx.repo, ["rev-parse", "develop"]).trim();
+    fs.mkdirSync(path.join(fx.repo, ".quay"), { recursive: true });
+    fs.writeFileSync(path.join(fx.repo, DEVELOP_RED_SET_REL), JSON.stringify({
+      develop: before, evaluatedAt: "2026-11-06T00:00:00.000Z",
+      state: "not-evaluated", reasonKind: "watchdog-killed", reason: "watchdog-killed: baseline rerun aborted",
+      reds: [{
+        key: `${OLD_FILE}::`, files: [OLD_FILE],
+        firstSeenAt: "2026-11-01T00:00:00.000Z", lastSeenAt: "2026-11-05T00:00:00.000Z",
+        blockedTasks: ["gap-some-earlier-task"], lastSignature: "still broken on develop",
+      }],
+    }, null, 2), "utf8");
+
+    const MINE_FILE = "plugin/test/mine.test.mjs";
+    const r = await runMechanicalFanIn({
+      task,
+      worktree: fx.worktree,
+      root: fx.repo,
+      runId: "devredset-carrier-stale",
+      mergeTarget: "develop",
+      forceSuite: true,
+      scriptsDir: path.join(REPO, "plugin", "scripts"),
+      slotBase: fx.slotBase,
+      slotLib: SLOT_LIB,
+      silenceMs: 500,
+      ffMergeModule: FF_MERGE_MODULE,
+      suiteCapture: fx.capture,
+      suiteLogFile: path.join(fx.base, "suite.log"),
+      suiteCommand: emit(redLog(MINE_FILE, "my new test fails"), 1),
+      rerunCommand: emit(redLog(MINE_FILE, "my new test fails"), 1),
+      baselineRerunCommand: emit(`__PERFILE__ duration_ms=1 ${MINE_FILE} passed=true end_ms=1\n`, 0),
+      baselineProvisionCommand: null,
+      scopedGateCommand: ["true"],
+      docCheckCommand: ["true"],
+    });
+    const observation = r.baselineEquivalence?.developRedObservation;
+    assert.equal(observation?.state, "evaluated");
+    // The stale (last-known) red file was still put back on the baseline rerun — a not-evaluated carrier
+    // is not "nothing is red", so its files must keep being re-asked (otherwise the removal signal dies).
+    assert.deepEqual([...observation.evaluatedFiles].sort(), [MINE_FILE, OLD_FILE].sort(),
+      `the last-known red file must be re-asked, got ${JSON.stringify(observation.evaluatedFiles)}`);
+  } finally {
+    fs.rmSync(fx.base, { recursive: true, force: true });
+  }
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-red-set-no-priority-signal — derived reading + threshold action
+//
+// THE DEFECT: develop itself was red for ~4h and NOTHING escalated it. The exemption mechanism stayed
+// correct (14 landings of literal-equality baseline-red-exempt) — there was simply no reading that made
+// "develop has been non-clean for N consecutive evaluations" visible, so no priority action existed.
+//
+// The reading is a pure function of (previous reading, this evaluatedAt, this carrier state) — the clock
+// is the observation's own `evaluatedAt`, never the wall clock. That is what lets BOTH arms (below and
+// above the declared threshold) run on the same fixture clock and still be falsifiable.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const WORKER_DRIVER = path.join(REPO, "plugin", "scripts", "worker-driver.ts");
+
+function applyRed(root, o, opts = {}) {
+  return applyDevelopRedObservation({ root, observation: o, ...opts });
+}
+
+/** A filer that behaves like the real one: it WRITES the task file it claims to have filed and records
+ *  the spec. (The streak dedup itself lives in the carrier's `prioritySignal`, not in a task-file
+ *  probe — the task-file-bypass ratchet forbids reading `tasks/<id>.md` outside the ABI.) */
+function makeFiler(root, filed, { ok = true } = {}) {
+  return (spec) => {
+    filed.push(spec);
+    if (!ok) return { ok: false, taskId: spec.taskId, reason: "task edit exit 1: fixture filing failure" };
+    const p = path.join(root, "tasks", `${spec.taskId}.md`);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, `---\nid: ${spec.taskId}\ntitle: fixture\nstatus: todo\nlabels: []\nextra: {}\n---\n${spec.body}`, "utf8");
+    return { ok: true, taskId: spec.taskId, reason: `filed as ${spec.taskId}` };
+  };
+}
+
+const RED_POINT = () => pt("plugin/test/a.test.mjs", "AC2 — a");
+
+// ── AC1 ─────────────────────────────────────────────────────────────────────────────────────────────
+test("AC1 — every evaluation lands a derived reading; clean / reds / not-evaluated are DISTINGUISHABLE", () => {
+  const D = "e".repeat(40);
+
+  // ① clean — a complete evaluation that found nothing.
+  const rootClean = tmpRoot("reading-clean");
+  applyRed(rootClean, obs({ develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", points: [], evaluatedFiles: ["plugin/test/a.test.mjs"] }));
+  const clean = readDevelopRedSet(rootClean).set;
+  assert.deepEqual(clean.reading, { consecutiveNonClean: 0, nonCleanSince: null, ageMinutes: null, state: "clean" },
+    "a clean evaluation must land a zeroed reading, not a missing one");
+
+  // ② reds — two consecutive non-clean evaluations: the count advances, the streak start is PRESERVED.
+  const rootReds = tmpRoot("reading-reds");
+  applyRed(rootReds, obs({ develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }));
+  assert.equal(readDevelopRedSet(rootReds).set.reading.consecutiveNonClean, 1);
+  applyRed(rootReds, obs({ develop: D, evaluatedAt: "2026-12-11T00:10:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }));
+  const reds = readDevelopRedSet(rootReds).set;
+  assert.deepEqual(reds.reading, {
+    consecutiveNonClean: 2, nonCleanSince: "2026-12-11T00:00:00.000Z", ageMinutes: 10, state: "reds",
+  }, "the streak start must be preserved across evaluations (else 'how long has develop been red' is unreadable)");
+
+  // ③ not-evaluated — an unreadable evaluation must NOT zero the streak, and must stay distinguishable.
+  applyRed(rootReds, {
+    state: "not-evaluated", task: "gap-fixture-task", evaluatedAt: "2026-12-11T00:20:00.000Z",
+    reasonKind: "incomplete", reason: "incomplete: baseline rerun is missing 1 of 2 planned files", develop: D,
+  });
+  const ne = readDevelopRedSet(rootReds).set;
+  assert.deepEqual(ne.reading, {
+    consecutiveNonClean: 3, nonCleanSince: "2026-12-11T00:00:00.000Z", ageMinutes: 20, state: "not-evaluated",
+  }, "a not-evaluated round is not a clean round: the streak continues and the state says so");
+
+  // The whole point of AC1: the THREE readings are pairwise unequal (硬规则 3b).
+  assert.notDeepEqual(clean.reading, reds.reading);
+  assert.notDeepEqual(clean.reading, ne.reading);
+  assert.notDeepEqual(reds.reading, ne.reading);
+
+  // …and every written carrier literally carries the field (not just the in-memory object).
+  for (const r of [rootClean, rootReds]) {
+    const raw = JSON.parse(fs.readFileSync(path.join(r, DEVELOP_RED_SET_REL), "utf8"));
+    assert.ok("reading" in raw, `the carrier at ${r} must land the reading`);
+  }
+  for (const r of [rootClean, rootReds]) fs.rmSync(r, { recursive: true, force: true });
+});
+
+test("AC1 (pure) — advanceDevelopRedReading: missing history starts at 1 (never faked), clean resets, unparsable age is null", () => {
+  // ⛔ 缺值 = 未查: a legacy carrier has no reading ⇒ the streak starts at 1, NOT at some invented N.
+  assert.deepEqual(advanceDevelopRedReading(null, "2026-12-11T00:00:00.000Z", "reds"),
+    { consecutiveNonClean: 1, nonCleanSince: "2026-12-11T00:00:00.000Z", ageMinutes: 0, state: "reds" });
+  // A clean previous round is not a streak base.
+  const prevClean = advanceDevelopRedReading(null, "2026-12-11T00:00:00.000Z", "clean");
+  assert.deepEqual(advanceDevelopRedReading(prevClean, "2026-12-11T01:00:00.000Z", "reds"),
+    { consecutiveNonClean: 1, nonCleanSince: "2026-12-11T01:00:00.000Z", ageMinutes: 0, state: "reds" });
+  // A live streak advances and keeps its origin.
+  const s1 = advanceDevelopRedReading(null, "2026-12-11T00:00:00.000Z", "reds");
+  const s2 = advanceDevelopRedReading(s1, "2026-12-11T02:05:00.000Z", "not-evaluated");
+  assert.equal(s2.consecutiveNonClean, 2);
+  assert.equal(s2.nonCleanSince, "2026-12-11T00:00:00.000Z");
+  assert.equal(s2.ageMinutes, 125);
+  assert.equal(s2.state, "not-evaluated");
+  // Unparsable timestamps ⇒ age is null (⛔ not 0 — 0 is a real age).
+  assert.equal(minutesBetween("not-a-date", "2026-12-11T00:00:00.000Z"), null);
+  assert.equal(minutesBetween("2026-12-11T01:00:00.000Z", "2026-12-11T00:00:00.000Z"), null, "a reversed clock is unreadable");
+});
+
+test("AC1 (runnable command) — `--develop-red-reading` prints the reading from the REAL carrier, read-only", () => {
+  const root = tmpRoot("reading-cli");
+  const D = "e".repeat(40);
+  applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }));
+  applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:10:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }));
+
+  const file = path.join(root, DEVELOP_RED_SET_REL);
+  const before = { bytes: fs.readFileSync(file, "utf8"), mtime: fs.statSync(file).mtimeMs };
+  const out = execFileSync("node", [
+    "--no-warnings", "--experimental-strip-types", WORKER_DRIVER, "--develop-red-reading", "--root", root,
+  ], { encoding: "utf8" });
+  const report = JSON.parse(out.trim());
+  assert.equal(report.carrier, DEVELOP_RED_SET_REL);
+  assert.equal(report.evaluated, true);
+  assert.equal(report.state, "reds");
+  assert.equal(report.derived, false);
+  assert.deepEqual(report.reading, {
+    consecutiveNonClean: 2, nonCleanSince: "2026-12-11T00:00:00.000Z", ageMinutes: 10, state: "reds",
+  });
+  assert.deepEqual(report.threshold, { consecutiveNonClean: 3, ageMinutes: 60 });
+  assert.equal(report.crossed, false, "2 rounds / 10 min is below both arms");
+  assert.ok(report.liveAgeMinutes >= 10, `live age must be measured from the streak start, got ${report.liveAgeMinutes}`);
+  // ⛔ read-only: printing the reading does not touch the carrier.
+  assert.equal(fs.readFileSync(file, "utf8"), before.bytes);
+  assert.equal(fs.statSync(file).mtimeMs, before.mtime);
+
+  // A LEGACY carrier (no reading field) is still printable: the age is DERIVED from the real red entries,
+  // but the streak count stays null — unknown is not 1, and is not 0 (硬规则 6).
+  const legacy = tmpRoot("reading-cli-legacy");
+  fs.mkdirSync(path.join(legacy, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(legacy, DEVELOP_RED_SET_REL), JSON.stringify({
+    develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", reds: [{
+      key: "plugin/test/a.test.mjs::", files: ["plugin/test/a.test.mjs"],
+      firstSeenAt: "2026-12-10T00:00:00.000Z", lastSeenAt: "2026-12-11T00:00:00.000Z",
+      blockedTasks: ["t"], lastSignature: "x",
+    }],
+  }, null, 2), "utf8");
+  const legacyReport = JSON.parse(execFileSync("node", [
+    "--no-warnings", "--experimental-strip-types", WORKER_DRIVER, "--develop-red-reading", "--root", legacy,
+  ], { encoding: "utf8" }).trim());
+  assert.equal(legacyReport.evaluated, true);
+  assert.equal(legacyReport.reading, null, "an old carrier has no streak count — ⛔ do not fabricate one");
+  assert.equal(legacyReport.derived, true);
+  assert.equal(legacyReport.crossed, false, "no reading ⇒ no threshold crossing (and that is distinguishable from clean)");
+  assert.ok(legacyReport.liveAgeMinutes >= 60, `the derived age must come from the real red firstSeenAt, got ${legacyReport.liveAgeMinutes}`);
+
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(legacy, { recursive: true, force: true });
+});
+
+// ── AC2 ─────────────────────────────────────────────────────────────────────────────────────────────
+test("AC2 (below) — under the declared threshold the driver does NOTHING (no event, no filing)", () => {
+  const root = tmpRoot("below-threshold");
+  const D = "f".repeat(40);
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed) };
+  // Same fixture clock for both arms: rounds at t0 and t0+10min ⇒ N=2 (<3), T=10 (<60).
+  const rounds = ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z"];
+  for (const at of rounds) {
+    const res = applyRed(root, obs({ develop: D, evaluatedAt: at, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+    assert.equal(res.written, true, res.reason ?? "");
+    assert.equal(res.prioritySignal.crossed, false, `round ${at} must not cross`);
+    assert.deepEqual(res.prioritySignal.triggeredBy, []);
+    assert.equal(res.prioritySignal.action, "none");
+    assert.equal(res.prioritySignal.taskId, null);
+  }
+  assert.equal(filed.length, 0, "below the threshold the driver must do NOTHING");
+  assert.equal(readDevelopRedSet(root).set.reading.consecutiveNonClean, 2);
+  // The carrier still carries the decision (crossed:false) — the absence of an action is READABLE.
+  const rec = JSON.parse(fs.readFileSync(path.join(root, DEVELOP_RED_SET_REL), "utf8")).prioritySignal;
+  assert.equal(rec.crossed, false);
+  assert.equal(rec.action, "none");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC2 (above, N arm) — crossing N consecutive non-clean files ONE priority:p1 baseline-fix task, then dedups", () => {
+  const root = tmpRoot("above-n");
+  const D = "f".repeat(40);
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed) };
+  const at = ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z", "2026-12-11T00:20:00.000Z"];
+  let res;
+  for (const t of at) {
+    res = applyRed(root, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  }
+  assert.equal(res.reading.consecutiveNonClean, DEVELOP_RED_PRIORITY_THRESHOLDS.consecutiveNonClean);
+  assert.equal(res.prioritySignal.crossed, true);
+  assert.deepEqual(res.prioritySignal.triggeredBy, ["consecutiveNonClean"], "10 minutes is below the T arm, so only N fired");
+  assert.equal(res.prioritySignal.action, "filed");
+  assert.equal(filed.length, 1, "exactly one task for the streak");
+
+  // The filed spec is a real priority filing: p1 label (an EXISTING mechanism reader), provider-ABI body.
+  const spec = filed[0];
+  assert.ok(spec.labels.includes("priority:p1"), `the filed task must carry the priority label, got ${JSON.stringify(spec.labels)}`);
+  assert.match(spec.taskId, /^gap-develop-baseline-fix-[0-9]{8}t[0-9]{4}z$/);
+  assert.equal(spec.extra.kind, "develop-red-priority");
+  assert.match(spec.body, /^## Finding/m);
+  assert.match(spec.body, /^## Touches/m);
+  assert.ok(spec.body.includes(`- tasks/${spec.taskId}.md`), "the filed task must self-touch (promotion gate)");
+  assert.ok(spec.body.includes("plugin/test/a.test.mjs"), "the red file must be declared in Touches");
+  assert.match(spec.body, /^## AC（draft）/m);
+  assert.match(spec.body, /^## DoD（draft）/m);
+
+  // Round 4: the SAME streak must not file a second task.
+  res = applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:30:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  assert.equal(res.prioritySignal.crossed, true);
+  assert.equal(res.prioritySignal.action, "already-filed");
+  assert.equal(res.prioritySignal.taskId, spec.taskId);
+  assert.equal(filed.length, 1, "同一连续段只立一次案");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC2 (above, T arm) — 2 rounds that span >= 60 minutes cross on ageMinutes alone", () => {
+  const root = tmpRoot("above-t");
+  const D = "f".repeat(40);
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed) };
+  applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  const res = applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T01:01:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  assert.equal(res.reading.consecutiveNonClean, 2, "the N arm is still below its threshold…");
+  assert.equal(res.reading.ageMinutes, 61);
+  assert.equal(res.prioritySignal.crossed, true, "…but the T arm fires");
+  assert.deepEqual(res.prioritySignal.triggeredBy, ["ageMinutes"]);
+  assert.equal(res.prioritySignal.action, "filed");
+  assert.equal(filed.length, 1);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC2 (failure arm) — a failed filing is recorded as filing-failed with the verbatim reason (not swallowed)", () => {
+  const root = tmpRoot("filing-failed");
+  const D = "f".repeat(40);
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed, { ok: false }) };
+  let res;
+  for (const t of ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z", "2026-12-11T00:20:00.000Z"]) {
+    res = applyRed(root, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  }
+  assert.equal(res.prioritySignal.action, "filing-failed");
+  assert.equal(res.prioritySignal.taskId, null);
+  assert.match(String(res.prioritySignal.reason), /fixture filing failure/);
+  assert.ok(res.prioritySignal.actedAt !== null);
+  // ⛔ 读不懂 ≠ 已处理: the failed filing is IN the carrier, so the next round retries instead of claiming done.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, DEVELOP_RED_SET_REL), "utf8")).prioritySignal.action, "filing-failed");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC2 — the pure spec builder: a not-evaluated streak with no known red files still yields a valid, self-touching task", () => {
+  const D = "f".repeat(40);
+  const set = markDevelopRedNotEvaluated(null, {
+    state: "not-evaluated", task: "t", evaluatedAt: "2026-12-11T00:00:00.000Z",
+    reasonKind: "oom-killed", reason: "oom-killed: baseline rerun lost 5 of 6 planned files", develop: D,
+  });
+  // Cross the T arm with three not-evaluated rounds spaced an hour apart.
+  const s2 = markDevelopRedNotEvaluated(set, {
+    state: "not-evaluated", task: "t", evaluatedAt: "2026-12-11T01:30:00.000Z",
+    reasonKind: "oom-killed", reason: "oom-killed: baseline rerun lost 5 of 6 planned files", develop: D,
+  });
+  assert.equal(s2.reading.consecutiveNonClean, 2);
+  assert.equal(s2.reading.ageMinutes, 90);
+  const signal = developRedPrioritySignal(s2.reading, s2.evaluatedAt);
+  assert.equal(signal.crossed, true);
+  const spec = developRedPriorityTaskSpec(s2, s2.reading, signal);
+  assert.deepEqual(spec.labels, ["gap", "priority:p1"]);
+  assert.ok(spec.body.includes(`- tasks/${spec.taskId}.md`));
+  assert.match(spec.body, /not-evaluated/);
+  // …and the clean state can NEVER produce a crossed signal (the ladder is one-directional).
+  const cleanReading = advanceDevelopRedReading(null, "2026-12-11T00:00:00.000Z", "clean");
+  assert.equal(developRedPrioritySignal(cleanReading, "2026-12-11T00:00:00.000Z").crossed, false);
+});
+
+// ── AC4 / DoD negative control ──────────────────────────────────────────────────────────────────────
+test("AC4 — a clean evaluation zeroes the reading, takes no action, and the tri-state semantics are unchanged", () => {
+  const root = tmpRoot("clean-resets");
+  const D = "f".repeat(40);
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed) };
+  applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:10:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  const res = applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:20:00.000Z", points: [], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  assert.equal(res.state, "clean");
+  assert.deepEqual(res.reading, { consecutiveNonClean: 0, nonCleanSince: null, ageMinutes: null, state: "clean" });
+  assert.equal(res.prioritySignal.crossed, false);
+  assert.equal(res.prioritySignal.action, "none");
+  assert.equal(filed.length, 0, "a clean evaluation must not file anything");
+
+  // The existing tri-state semantics are LITERALLY unchanged: the same inputs still produce the same
+  // state/reason/reds shape (the new fields are additive).
+  const literal = maintainDevelopRedSet(null, obs({
+    develop: D, evaluatedAt: "2026-12-11T00:00:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  assert.equal(literal.state, "reds");
+  assert.equal(literal.reasonKind, null);
+  assert.equal(literal.reason, null);
+  assert.equal(literal.reds.length, 1);
+  assert.equal(developRedSetView(readDevelopRedSet(root)).kind, "clean");
+  // ⛔ the projection ignores the reading: a clean carrier with a reading and one without are BOTH clean.
+  const withReading = readDevelopRedSet(root).set;
+  assert.deepEqual(developRedSetView({ evaluated: true, set: { ...withReading, reading: null, prioritySignal: null } }).kind, "clean");
+  // A new streak after the clean round starts at 1 — the previous streak is not resurrected.
+  const next = applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:30:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  assert.equal(next.reading.consecutiveNonClean, 1);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("DoD negative control — turning the derived reading OFF removes the action while the tri-state carrier is unchanged", () => {
+  const D = "9".repeat(40);
+  const at = ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z", "2026-12-11T00:20:00.000Z"];
+
+  // ARM A — reading ON (the production behavior): the threshold is crossed and the task is filed.
+  const rootOn = tmpRoot("dod-on");
+  const filedOn = [];
+  const priOn = { enabled: true, filer: makeFiler(rootOn, filedOn) };
+  let on;
+  for (const t of at) on = applyRed(rootOn, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: priOn });
+  assert.equal(on.prioritySignal.crossed, true);
+  assert.equal(on.prioritySignal.action, "filed");
+  assert.equal(filedOn.length, 1);
+
+  // ARM B — reading OFF (the mutation): the same fixture clock, the same observations, the same carrier
+  // state… and NO action.
+  const rootOff = tmpRoot("dod-off");
+  const filedOff = [];
+  const priOff = { enabled: true, deriveReading: false, filer: makeFiler(rootOff, filedOff) };
+  let off;
+  for (const t of at) off = applyRed(rootOff, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: priOff });
+  assert.equal(off.reading, null, "the derived reading was turned off");
+  assert.equal(off.prioritySignal.crossed, false, "no reading ⇒ no crossing");
+  assert.equal(off.prioritySignal.action, "none");
+  assert.equal(filedOff.length, 0, "the action is DRIVEN by the reading — not a bypass");
+
+  // …while the parts the exemption mechanism reads are byte-identical between the two arms.
+  const carrierOn = JSON.parse(fs.readFileSync(path.join(rootOn, DEVELOP_RED_SET_REL), "utf8"));
+  const carrierOff = JSON.parse(fs.readFileSync(path.join(rootOff, DEVELOP_RED_SET_REL), "utf8"));
+  assert.equal(carrierOn.state, carrierOff.state);
+  assert.equal(carrierOn.develop, carrierOff.develop);
+  assert.equal(carrierOn.reasonKind, carrierOff.reasonKind);
+  assert.equal(carrierOn.reason, carrierOff.reason);
+  assert.deepEqual(carrierOn.reds, carrierOff.reds, "the red set (the exemption input) is unchanged by the reading");
+  // The projection that feeds the baseline-red exemption is identical: BOTH are 'reds'.
+  assert.equal(developRedSetView({ evaluated: true, set: carrierOn }).kind, "reds");
+  assert.equal(developRedSetView({ evaluated: true, set: carrierOff }).kind, "reds");
+
+  fs.rmSync(rootOn, { recursive: true, force: true });
+  fs.rmSync(rootOff, { recursive: true, force: true });
 });

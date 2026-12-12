@@ -10,10 +10,10 @@ criterion: |-
   root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "NOT-EVALUATED: not inside a git repository" >&2; exit 3; }
   cd "$root"
   src=packages/quay/src
-  [ -f "$src/kernel/gate-run-options.ts" ] || { echo "NOT-EVALUATED: $src/kernel/gate-run-options.ts not landed on this tree yet" >&2; exit 3; }
+  [ -f "$src/domain/gate-run-options.ts" ] || { echo "NOT-EVALUATED: $src/domain/gate-run-options.ts not landed on this tree yet" >&2; exit 3; }
   [ ! -e "$src/gate/config/utils.ts" ] || { echo "CAUSE=shell-move-shim -- gate/config/utils.ts must be deleted, not left as a re-export shim" >&2; exit 1; }
-  grep -q 'kernel/gate-run-options.ts' "$src/gate/config/loader.ts" || { echo "CAUSE=consumer-not-converged -- gate/config/loader.ts does not import kernel/gate-run-options.ts" >&2; exit 1; }
-  grep -q 'kernel/gate-run-options.ts' "$src/gate/config/index.ts" || { echo "CAUSE=consumer-not-converged -- gate/config/index.ts barrel does not re-export from kernel/gate-run-options.ts" >&2; exit 1; }
+  grep -q 'domain/gate-run-options.ts' "$src/gate/config/loader.ts" || { echo "CAUSE=consumer-not-converged -- gate/config/loader.ts does not import domain/gate-run-options.ts" >&2; exit 1; }
+  grep -q 'domain/gate-run-options.ts' "$src/gate/config/index.ts" || { echo "CAUSE=consumer-not-converged -- gate/config/index.ts barrel does not re-export from domain/gate-run-options.ts" >&2; exit 1; }
   node -e '(()=>{const fs=require("fs"),path=require("path");const src=process.argv[1];
   const rd=(f)=>fs.readFileSync(f,"utf8");
   const live=(t)=>t.split("\n").filter(l=>{const s=l.trim();return !(s.startsWith("//")||s.startsWith("*")||s.startsWith("/*"))}).join("\n");
@@ -39,7 +39,7 @@ criterion: |-
   })()' "$src" || { echo "CAUSE=before-after-scan-red -- the scan above printed the specific CAUSE" >&2; exit 1; }
   echo "PASS: root->gate/config edge count 1 -> 0; gate/factories->gate/config line count 5 -> 0 (file deletion + 2 real redirects); negative control on a scratch regression correctly re-detects the old edge"
 expect: exit 0 = 边数读数归零且负对照能检测到回归；exit 1 = CAUSE= 指明哪一项；exit 3 =
-  kernel/gate-run-options.ts 尚未落地
+  domain/gate-run-options.ts 尚未落地
 origin: 重锚 AC-354 的负对照（gap-ac354-negctl-anchor-symbol-retired）：旧负对照把「重插那条被退休的
   import」的落点用一个正则锚在 goal-store.ts 的某一行上，而该行已被与 GOAL-034 无关的合法重构
   411bb34c7（goal-store 的 deadline 解析改为 record-aware）删除，于是 replace 匹配不到、scratch

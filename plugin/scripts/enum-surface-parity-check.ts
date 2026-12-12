@@ -143,8 +143,11 @@ export interface Registry {
 const AUTHORITIES: AuthoritySpec[] = [
   // ⛔ 真源判定（DoD「先定真源」）：driver kind 的权威**不是** cli/driver.ts 的 KINDS（那是消费者侧的
   // 白名单副本），而是 kernel 的那张数据表 —— respawn 循环、pid/控制态、carrier、per-kind 动词全部由
-  // `DRIVER_KINDS` 驱动，新增一个 kind 的第一处永远是它（driver-runtime.ts 的头注释逐字如此规定）。
-  { id: "driver-kind", file: "plugin/scripts/driver-runtime.ts", symbol: "DRIVER_KINDS", extract: "ts-object-keys" },
+  // `DRIVER_KINDS` 驱动，新增一个 kind 的第一处永远是它。
+  // 该数据表已随 god-module 拆分迁入零依赖叶模块 driver-kinds.ts
+  // （gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines）；driver-runtime.ts 只
+  // 再导出、不再持有声明 ⇒ 权威位置随数据表移动，⛔ 不是新增一个来源（与下面 driver-verb 同形）。
+  { id: "driver-kind", file: "plugin/scripts/driver-kinds.ts", symbol: "DRIVER_KINDS", extract: "ts-object-keys" },
   // CLI 的 verb 词表已移入零依赖叶模块 driver-vocab.ts（gap-driver-cli-help-hides-four-of-six-kinds）
   // —— help.ts 被 bin/quay.ts 静态 import，把词表留在 cli/driver.ts 会让每次 CLI 调用多付 0.4s
   // （该文件的传递闭包带 config.ts/plugin-root.ts）。权威位置随词表移动，⛔ 不是新增一个来源。

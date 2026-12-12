@@ -41,7 +41,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isDirectEntrySafe } from "./gate-script-base.ts";
+import { isDirectEntrySafe, runReportCli } from "./gate-script-base.ts";
 import { escapeRegExp } from "./regex-escape.ts";
 // The recursive walk over the scan roots lives in fs-walk.ts (was a byte-identical private copy here
 // and in serve-binding-literal-check.ts / worktree-namespace-literal-check.ts — finding
@@ -146,36 +146,32 @@ export function checkRegistryPathLiteral(root: string): RegistryLiteralReport {
   return { ok, pattern: patternSrc, hits, advisory, reason };
 }
 
+// The parse spec / root default / `--json` arm / `PASS|FAIL` line / exit code now live ONCE in
+// gate-script-base.ts#runReportCli (routine `semantic-dedup-scan`, finding
+// `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`) — this checker is the third
+// member of that report-shaped family besides the two the finding named (hard rule 5b: 修好一个 ≠
+// 只有一个). The advisory block is the only thing it renders itself.
 function main(argv: string[]): number {
-  let root = process.cwd();
-  let json = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") root = argv[++i] ?? root;
-    else if (a.startsWith("--root=")) root = a.slice("--root=".length);
-    else if (a === "--json") json = true;
-  }
-  const report = checkRegistryPathLiteral(root);
-  if (json) {
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
-  } else {
-    // The advisory set is a whole-repo sibling census (hard rule 5b), so it is long and mostly one
-    // DATA file (the capability-catalog declaration table). Print a bounded head, keep it complete in
-    // --json: a gate log flooded with 80 informational lines is a gate log nobody reads.
-    // ⛔ NOT `*_CAP*`: that name is this repo's structural signal for a CONCURRENCY value
-    // (concurrency-literal-check's CONCURRENCY_KEYWORD_RE), and this is a display bound, not one.
-    const ADVISORY_PRINT_LIMIT = 8;
-    const shown = report.advisory.slice(0, ADVISORY_PRINT_LIMIT);
-    const hidden = report.advisory.length - shown.length;
-    process.stdout.write(
-      `registry-path-literal-check: ${report.ok ? "PASS" : "FAIL"} — ${report.reason}\n` +
+  return runReportCli(argv, {
+    name: "registry-path-literal-check",
+    check: (root) => checkRegistryPathLiteral(root),
+    render: (report) => {
+      // The advisory set is a whole-repo sibling census (hard rule 5b), so it is long and mostly one
+      // DATA file (the capability-catalog declaration table). Print a bounded head, keep it complete in
+      // --json: a gate log flooded with 80 informational lines is a gate log nobody reads.
+      // ⛔ NOT `*_CAP*`: that name is this repo's structural signal for a CONCURRENCY value
+      // (concurrency-literal-check's CONCURRENCY_KEYWORD_RE), and this is a display bound, not one.
+      const ADVISORY_PRINT_LIMIT = 8;
+      const shown = report.advisory.slice(0, ADVISORY_PRINT_LIMIT);
+      const hidden = report.advisory.length - shown.length;
+      return (
         `  advisory (data/prose mentions, non-failing): ${report.advisory.length} occurrence(s)` +
         (shown.length > 0 ? "\n" + shown.map((h) => `    ${h.file}:${h.line}`).join("\n") : "") +
         (hidden > 0 ? `\n    … ${hidden} more (full list via --json)` : "") +
-        "\n",
-    );
-  }
-  return report.ok ? 0 : 1;
+        "\n"
+      );
+    },
+  });
 }
 
 if (isDirectEntrySafe("registry-path-literal-check")) process.exit(main(process.argv.slice(2)));

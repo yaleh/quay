@@ -5,11 +5,10 @@
 # version, and confirms `codex mcp list` includes an enabled project `quay` server —
 # WITHOUT the repository having gained any model, reasoning, sandbox, approval, hook,
 # automation, telemetry, or meta-cc configuration (those belong to later stages).
-# It ALSO runs codex-stage1-spawn-verify.sh from the repo root (the launch point the
-# tracked config requires — it deliberately declares no `cwd`; see .codex/config.toml),
-# so the check measures "the server actually spawns + initializes" and not merely "the
-# config parses" — `codex mcp get/list` alone cannot tell an enabled server from a
-# silent ENOENT.
+# It ALSO runs codex-stage1-spawn-verify.sh from the repo root (the launch point this tracked
+# config names via its relative `cwd = "."`; see .codex/config.toml), so the check measures "the
+# server actually spawns + initializes" and not merely "the config parses" — `codex mcp get/list`
+# alone cannot tell an enabled server from a silent ENOENT.
 #
 # Exit: 0 = config valid + server spawns/initializes + (codex present) project quay server enabled;
 #       1 = config invalid / forbidden key present / server did not spawn / (codex present) quay not enabled.
@@ -33,6 +32,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 CONFIG="$REPO_ROOT/.codex/config.toml"
+# The shared shell primitives — notably hosts_declared_portable_skills, the ONE reader of the
+# declared skill set this self-check asks for its names (see section 1c).
+. "$SCRIPT_DIR/gate-script-lib.sh"
 
 fail=0
 note() { printf '%s\n' "$*"; }
@@ -55,33 +57,37 @@ else
   bad "no [mcp_servers.quay] section"
 fi
 
-# The quay server must be the existing stdio command (same as .mcp.json), not a reinvention.
-if grep -Eq 'quay\.ts' "$CONFIG" && grep -Eq '"mcp"|^args.*mcp' "$CONFIG"; then
-  pass "quay server invokes the existing packages/quay/bin/quay.ts mcp stdio command"
+# The dev workspace dogfoods the VENDORED build (the same artifact the Claude dev channel runs),
+# not the TS source and not a Claude plugin cache (hosts.json `devWorkspace.mcpArgs`;
+# host-doctor.ts `codex.devWorkspaceMcpSource`).
+if grep -Fq 'plugin/vendor/quay/dist/quay.js' "$CONFIG" && grep -Eq '"mcp"' "$CONFIG"; then
+  pass "quay server invokes the vendored build plugin/vendor/quay/dist/quay.js mcp (dev dogfood)"
 else
-  bad "quay server does not invoke the expected quay.ts mcp stdio command"
+  bad "quay server does not invoke the expected vendored build (plugin/vendor/quay/dist/quay.js mcp)"
 fi
 
-# codex-cli 0.156.1 resolves a configured `cwd` as-is (absolute) or against the SESSION
-# working directory (relative), and has NO placeholder/`~` expansion (SPEC §3.2/§3.2b,
-# measured) — so a TRACKED config can only stay portable by declaring NO cwd at all and
-# documenting the launch point instead (see .codex/config.toml's header). What must stay
-# loud is the failure this field used to hide: an ABSOLUTE cwd pins one machine's checkout
-# path and silently breaks every other checkout — CI included (observed 2026-11-02, where
-# this exact pinned path made the whole develop CI red on a runner). The spawn-verify step
-# below proves the config really spawns + initializes.
-if grep -Eq '^[[:space:]]*cwd[[:space:]]*=[[:space:]]*"' "$CONFIG"; then
-  bad "unexpected cwd= for [mcp_servers.quay] — this TRACKED config must not pin a machine-specific checkout path (CI's checkout lives elsewhere)"
+# codex-cli resolves a configured `cwd` as-is (absolute) or against the SESSION working directory
+# (relative), with NO placeholder/`~` expansion (SPEC §3.2/§3.2b, measured). A TRACKED config can
+# therefore only stay portable with a RELATIVE cwd — an ABSOLUTE one pins one machine's checkout
+# path and silently breaks every other checkout (CI included; observed 2026-11-02, where an exact
+# pinned path made the whole develop CI red on a runner). What must stay loud is that absolute
+# failure; a relative `cwd = "."` (the repo-root launch anchor) is the accepted form.
+if grep -Eq '^[[:space:]]*cwd[[:space:]]*=[[:space:]]*"/' "$CONFIG"; then
+  bad "ABSOLUTE cwd= for [mcp_servers.quay] — this TRACKED config must not pin a machine-specific checkout path (CI's checkout lives elsewhere)"
+elif grep -Eq '^[[:space:]]*cwd[[:space:]]*=[[:space:]]*"' "$CONFIG"; then
+  pass "relative cwd= declared for [mcp_servers.quay] (resolved against the session cwd; launch from the repo root)"
 else
-  pass "no machine-specific cwd for [mcp_servers.quay] (server is launched against the repo root)"
+  pass "no cwd= for [mcp_servers.quay] (server is launched against the session cwd)"
 fi
 
 # Stage 1 scope guard: NONE of these may appear as an ACTUAL setting. These are the
 # surfaces a bounded human-authorized operator must NOT configure repo-wide (later
 # stages / Host Adapter). Comment lines (# ...) are prose and are stripped first, so a
 # comment documenting what is deliberately absent does not trip the guard.
+# `default_tools_approval_mode` is included: the 2026-12-07 decision is that this machine does
+# not use it, and host-doctor reports its presence as a red.
 CONFIG_BODY="$(grep -v '^[[:space:]]*#' "$CONFIG")"
-FORBIDDEN_REGEX='(^|[^_a-z])(model[[:space:]]*=|model_reasoning|reasoning[[:space:]]*=|\[sandbox|sandbox_|approval_policy|\[hooks|automation|telemetry|otel|model_providers|meta-cc|meta_cc)'
+FORBIDDEN_REGEX='(^|[^_a-z])(model[[:space:]]*=|model_reasoning|reasoning[[:space:]]*=|\[sandbox|sandbox_|approval_policy|default_tools_approval_mode|\[hooks|automation|telemetry|otel|model_providers|meta-cc|meta_cc)'
 if printf '%s\n' "$CONFIG_BODY" | grep -Eiq "$FORBIDDEN_REGEX"; then
   bad ".codex/config.toml sets a forbidden Stage-1 key (model/reasoning/sandbox/approval/hook/automation/telemetry/meta-cc):"
   printf '%s\n' "$CONFIG_BODY" | grep -Ein "$FORBIDDEN_REGEX" | sed 's/^/       /'
@@ -90,10 +96,10 @@ else
 fi
 
 # --- 1b. spawn-verify: the server must ACTUALLY spawn + initialize --------------------
-# Codex-independent (spawns the configured `node packages/quay/bin/quay.ts mcp` directly),
+# Codex-independent (spawns the configured `node plugin/vendor/quay/dist/quay.js mcp` directly),
 # so it also runs in codex-less environments and measures the thing `codex mcp get/list`
 # cannot: "enabled" vs "running". Runs from the REPO ROOT — the launch point the tracked
-# config requires (it declares no cwd; see .codex/config.toml). A spawn failure is LOUD here.
+# config's relative `cwd = "."` names (see .codex/config.toml). A spawn failure is LOUD here.
 SPAWN_OUT="$( (cd "$REPO_ROOT" && bash "$SCRIPT_DIR/codex-stage1-spawn-verify.sh") 2>&1 )"
 spawn_status=$?
 if [[ "$spawn_status" -eq 0 ]]; then
@@ -101,6 +107,49 @@ if [[ "$spawn_status" -eq 0 ]]; then
 else
   bad "spawn-verify FAILED: quay MCP server did NOT spawn + initialize from the repo root:"
   printf '%s\n' "$SPAWN_OUT" | sed 's/^/       /'
+fi
+
+# --- 1c. skill delivery: the declared include set is READ, never re-listed ------------------
+# The Codex package's include/exclude lists ARE plugin/hosts.json's portableSkills /
+# hostOnlySkills — codex-plugin-package.ts derives them from that ONE file (there is no
+# plugin/codex-skills.json; it was the second source and was deleted). This self-check therefore
+# carries NO skill list of its own: it asks the single READER for the names
+# (`host-parity-check.ts --print-portable`), so adding/renaming a skill never needs a second edit
+# here (gap-host-verification-parity AC4 — "两个 selfcheck 的技能清单来自 hosts.json").
+#
+# Why the description field: measured 2026-12-03, codex OMITS a skill with no frontmatter
+# `description:` from its prompt — the skill installs, lists, and is never offered. A missing
+# description is therefore a silent capability loss on THIS host and belongs in its self-check.
+# The frontmatter is parsed POSITIONALLY (awk stops at the closing `---`): a `description:` that
+# appears in the body, or in a fenced example, is not a declaration (硬规则 2).
+DECLARED_SKILLS="$(hosts_declared_portable_skills "$REPO_ROOT/plugin/hosts.json")"
+if [ -z "$DECLARED_SKILLS" ]; then
+  bad "the declared Codex include set could not be read (hosts_declared_portable_skills returned nothing) — NOT-EVALUATED is not a pass"
+else
+  SKILL_COUNT=0
+  SKILL_MISSING=()
+  SKILL_UNDESCRIBED=()
+  while IFS= read -r _skill; do
+    [ -n "$_skill" ] || continue
+    SKILL_COUNT=$((SKILL_COUNT + 1))
+    _md="$REPO_ROOT/plugin/skills/$_skill/SKILL.md"
+    if [ ! -f "$_md" ]; then
+      SKILL_MISSING+=("$_skill")
+      continue
+    fi
+    if ! awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit } fm && /^description:/ { found = 1 } END { exit(found ? 0 : 1) }' "$_md"; then
+      SKILL_UNDESCRIBED+=("$_skill")
+    fi
+  done <<< "$DECLARED_SKILLS"
+  if [ "${#SKILL_MISSING[@]}" -gt 0 ]; then
+    bad "declared portable skills with no canonical SKILL.md: ${SKILL_MISSING[*]}"
+  fi
+  if [ "${#SKILL_UNDESCRIBED[@]}" -gt 0 ]; then
+    bad "declared portable skills with no frontmatter description (codex would silently omit them): ${SKILL_UNDESCRIBED[*]}"
+  fi
+  if [ "${#SKILL_MISSING[@]}" -eq 0 ] && [ "${#SKILL_UNDESCRIBED[@]}" -eq 0 ]; then
+    pass "the Codex include set (${SKILL_COUNT} skills, taken from plugin/hosts.json) is present, each with a frontmatter description"
+  fi
 fi
 
 # --- 2. live validation with the implementing Codex version ----------------------

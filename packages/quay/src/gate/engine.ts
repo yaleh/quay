@@ -13,7 +13,7 @@ import { resolveGate } from "./registry.ts";
 import { verdictFromGateCheck } from "./shared/acceptance-runner.ts";
 // The `/proc/loadavg` field-0 reader — the ONE implementation shared by this cost row, the gate cost
 // ledger (`acceptance-runner.ts`) and the mechanism layer (`plugin/scripts/full-suite-runner.ts`).
-// Kernel-leaf direction, same as `gate/lifecycle.ts` → `../kernel/task-transition.ts`.
+// Kernel-leaf direction, same as `gate/lifecycle.ts` → `../domain/task-transition.ts`.
 import { readLoadAvg1 } from "../kernel/load-avg.ts";
 import type { GateVerdictKind } from "./shared/types.ts";
 import { appendGateEvent, type GateEvent } from "../core/gate-event-store.ts";

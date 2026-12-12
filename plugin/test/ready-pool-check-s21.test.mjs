@@ -302,6 +302,57 @@ test("body-freshness: AC2 negative controls — a HEALED propagate and the two b
 });
 
 
+// ── gap-meta-judgebodyfreshness: the ref's INCOMPLETENESS is not staleness ──────────────────────
+// A task filed on the write face (author) has a commit that CREATED `tasks/<id>.md`; until doc→
+// develop propagates it, that commit is in `develop..HEAD`. The ahead-measure therefore read >0 for
+// a task the ref has NEVER carried — i.e. for a body that was read from the DISK (the documented
+// ref-fallback), the write face's own latest version. Every brand-new task was judged
+// `stale-suspected` ⇒ `bodyEvaluated:false` ⇒ never promoted ⇒ never propagated: the sync repair
+// was frozen by the freeze. Both arms must hold from the SAME production call.
+
+test("body-freshness: a task the ref does NOT carry was read from the write face ⇒ fresh; one it DOES carry with the write face ahead stays stale-suspected", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `ready-pool-fresh-newtask-${Date.now()}-`));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, "code"), { recursive: true });
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", "develop", "-q", ".");
+  git("config", "user.email", "t@t");
+  git("config", "user.name", "t");
+  const tasksDir = path.join(root, "tasks");
+
+  // develop: one task, later revised on the write face.
+  writeTask(root, "gap-on-ref", { status: "todo", labels: ["gap"], body: fourArtifactBody() });
+  git("add", ".");
+  git("commit", "-q", "-m", "seed");
+  git("checkout", "-q", "-b", "author");
+  // The write face: a BRAND-NEW task (the ref does not carry it) + a revision of the one it does.
+  writeTask(root, "gap-only-on-write-face", { status: "todo", labels: ["gap"], body: fourArtifactBody() });
+  writeTask(root, "gap-on-ref", { status: "todo", labels: ["gap"], body: fourArtifactBody() + "\n\nrevision two\n" });
+  git("add", ".");
+  git("commit", "-q", "-m", "write face ahead");
+  for (const id of ["gap-only-on-write-face", "gap-on-ref"]) {
+    appendPropagationRecord(root, { ts: "2026-12-07T00:00:00.000Z", id, verb: "task_write", changeKind: "must-propagate", branchClass: "other", propagated: false });
+  }
+  // Negative control on the store read itself: the ref genuinely does not carry the new task.
+  assert.equal(readTaskFileAtRef(root, "develop", "gap-only-on-write-face"), null, "control: the ref does not carry the brand-new task");
+
+  const r = analyzeTasks({ tasksDir, root, cap: 3, floorMult: 1, taskReadRef: "develop" });
+  const diskOnly = r.candidates.find((c) => c.id === "gap-only-on-write-face");
+  const onRef = r.candidates.find((c) => c.id === "gap-on-ref");
+
+  assert.equal(diskOnly.bodyFreshness, "fresh", "a body read from the write face itself cannot be stale relative to it");
+  assert.equal(diskOnly.bodyFreshnessReason, "body-read-from-write-face", "…and the reason names the source, not a clean range");
+  assert.equal(diskOnly.bodyEvaluated, true, "the new task IS evaluated — the freeze has an escape");
+  assert.deepEqual(r.not_evaluated.map((n) => n.id), ["gap-on-ref"], "only the task the ref carries is withheld — the guard keeps its meaning");
+  assert.ok(!r.intercepted.some((i) => i.id === "gap-only-on-write-face" && /body-not-evaluated/.test(i.reason)), "the new task is not intercepted as body-not-evaluated");
+
+  assert.equal(onRef.bodyFreshness, "stale-suspected", "control: a task the ref DOES carry with the write face ahead is still stale-suspected");
+  assert.equal(onRef.bodyFreshnessReason, "write-face-ahead-of-ref");
+  assert.equal(onRef.bodyEvaluated, false, "…and its body is still not vouched for");
+});
+
+
 test("body-freshness: AC2 — an unmeasurable direction is `unknown`, its own value, never `fresh` (硬规则 3b)", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `ready-pool-fresh-unknown-${Date.now()}-`));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -319,7 +370,10 @@ test("body-freshness: AC2 — an unmeasurable direction is `unknown`, its own va
   const r = analyzeTasks({ tasksDir: path.join(root, "tasks"), root, cap: 3, floorMult: 1, taskReadRef: "develop" });
   const c = r.candidates.find((x) => x.id === "gap-unk");
   assert.equal(c.bodyFreshness, "unknown", "the trace exists but the direction is unmeasurable ⇒ `unknown`");
-  assert.equal(c.bodyFreshnessReason, "ahead-unmeasurable");
+  // gap-meta-judgebodyfreshness: with no `develop` ref the judge cannot tell WHICH source the body
+  // came from either (the disk fallback has no ref to be compared against), so the reason names the
+  // unmeasurable source — still `unknown` + bodyEvaluated:false, the value 硬规则 3b requires.
+  assert.equal(c.bodyFreshnessReason, "body-source-unmeasurable");
   assert.equal(c.bodyEvaluated, false, "unknown is NOT evaluated — it must never share a value with a clean measurement");
   assert.notEqual(c.bodyFreshness, "fresh", "⛔ never folded into `fresh`");
   assert.deepEqual(r.not_evaluated.map((n) => [n.id, n.freshness]), [["gap-unk", "unknown"]], "the word list distinguishes the two not-evaluated causes");
