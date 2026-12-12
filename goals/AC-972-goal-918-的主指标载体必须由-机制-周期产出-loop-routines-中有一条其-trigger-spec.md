@@ -2,7 +2,7 @@
 id: AC-972
 title: GOAL-918 的主指标载体必须由【机制】周期产出：`loop.routines` 中有一条其 trigger/spec 真正指向
   plugin/scripts/throughput-ab.ts，而不是靠人手动跑“按需”脚本
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -46,4 +46,15 @@ origin: "criteria: AC-971's criterion voids the main-metric reading when
   the PRODUCER, which is the half that is missing. Its natural implementation is
   also the missing `goal_ac: AC-971` carrier task, which is what AC-967's
   failing criterion is asking for."
+activatedAt: 2026-12-12T09:01:48.083Z
+statusLog:
+  - at: 2026-12-12T09:01:48.083Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-12T09:01:48.082Z
 ---
