@@ -110,3 +110,9 @@ Node ≥22.6），因此它**不能** import 这个 `.ts`。于是：
 
 
 2026-11-06 人工暂停（宿主降载期间）：本机 128 vCPU 被 quay 套件并发与 esbuild 子进程打满（loadavg 103→485，88 次 cgroup OOM）。本任务每次落地都要跑一整轮全量 suite（约 20 分钟、峰值 60+ 核），而它属于重复代码清理，**不是**当前的降载工作。恢复条件：gap-process-budget-in-use-undercounts-real-test-load 与 gap-anchor-polling-git-fork-storm 落地、宿主 loadavg 稳定低于核数后，把 status 改回 ready 重派。
+
+## Re-dispatch（2026-12-12，人裁定：重派；按顺序排第三个）
+
+- **人工暂停条件已满足**（本会话复验）：`gap-process-budget-in-use-undercounts-real-test-load` 与 `gap-anchor-polling-git-fork-storm` 均 `done`；宿主 `loadavg 23.46 / 128 核`（< 核数）；`process-budget.sh --json` 今天返回 `in_use:7` 且计数恒等式自洽。
+- 试合冲突（`git merge-tree`）：`plugin/test/release-cut.test.mjs` 在 develop **已被删除**（2026-12-06 `8b1cb76f4 refactor(test): remove build verification from automated test paths`），而本分支给该文件加了 40 行断言 ⇒ **不得复活该文件**；把断言迁进存活的 `plugin/test/release-model-check.test.mjs`（本分支已在该文件加 27 行）后再跑两条测试。
+- 两个源文件在 develop 侧只变动 5 / 15 行，修复本身可原样应用。
