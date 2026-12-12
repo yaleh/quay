@@ -659,6 +659,18 @@ export function isAbortLine(line: string): boolean {
  * are the deterministic test seams (RESOURCE_GATE_NPROC the same seam test.sh reads; the S/oversub
  * knobs are read via their production env so tests drive them directly; RESOURCE_GATE_TEST_NODE_PROCS
  * pins in_use for the budget-aware half).
+ *
+ * HOST-BUDGET CONSUMERS (gap-ci-self-hosted-runner-shares-fleet-host, 2026-11-06): this derivation
+ * is the FLEET side of the host budget — the declaration of who else draws from the same box lives
+ * in `docs/operations/host-budget.md`. The one consumer this function cannot bound is the GitHub
+ * Actions self-hosted runner (`gh-runner-quay.service`): it runs from its own checkout inside a
+ * container with its OWN PID namespace (the unit passes no `--pid=host`), so its `testProcessesInUse()`
+ * reads ~0 and its lanes derive from raw `nproc`, while THIS side (host PID namespace) does see its
+ * workers. The asymmetry is closed on the CI side, by literals, in `.github/workflows/ci.yml`
+ * (`--test-concurrency=16` + `QUAY_SERIAL_CONCURRENCY`/`QUAY_LOWCONC_CONCURRENCY`) — not here.
+ * ⛔ Do not "fix" that by subtracting container processes here: in_use is a one-directional downward
+ * adjustment read AFTER a run has started, and a budget that only reacts to a neighbour's existing
+ * load still lets both sides surge to the host's full width.
  */
 export function defaultLaneCount(): number {
   // A DECLARED host ceiling binds every workspace (AC5) — see host-share.ts declaredMainCeiling().
