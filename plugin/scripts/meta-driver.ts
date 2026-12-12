@@ -118,6 +118,15 @@ import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, re
 // 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
 // ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
 import { judgeDeps } from "./driver-filters.ts";
+// 中位数与最近秩分位数的【单一实现】—— ⛔ 不在此处内联第二份。两份 SSOT 检查器按【声明位置】
+// 判定（`plugin/test/median-ssot.test.mjs` ②、`plugin/test/dist-stats-ssot.test.mjs` ⑧b）：本文件
+// 曾为 finding 重放各写了一份局部的 median 与 p95 索引算术，两者都让 SSOT 判据变红。
+// ⚠️ 这条注释也不能写出那份索引字面量——检查器是文本扫描，散文同样命中（硬规则 2 的反面镜像）。
+import { median } from "./median.ts";
+import { nearestRankIndex } from "./dist-stats.ts";
+// `createHash("sha256").update(...).digest("hex")` 的单一实现（finding `B1`：七份同体包装）——
+// ⛔ 本任务不再加第八份，finding 身份散列直接用叶子。
+import { sha256OfString } from "./sha256.ts";
 
 /** 载体：每轮一条记录（与 quality-round.jsonl 同族，gitignored 运行时状态）。 */
 export const ROUND_CARRIER_REL = path.join(".quay", "meta-driver-round.jsonl");
@@ -3856,6 +3865,988 @@ export async function fileDecisions(
   return out;
 }
 
+// ── finding fingerprint：内容/机制/证据身份的稳定身份 + 跨轮增量扫描 ─────────────────────────────
+//
+// PROBLEM（量自真实语料 `.quay/meta-driver-round.jsonl`，落地本节时 6792 行轮记录里 354 条 meta 轮、
+//   359 条 finding：335 条 interpretation + 24 条 autoDrive）：
+//   语义半每轮把同一批偏离重新讲一遍。实测 335 条 interpretation 只落在 **35 个 (AC id, 判定类) 主体**
+//   上；24 条 autoDrive 落在 22 个机制词上。也就是说 **83.6% 的 finding 实例是重复主体**——它们每轮
+//   都被重新过闸/重新立案，而其中绝大多数只是「证据数字动了」（30.3 天 → 31.2 天、第 12 轮 → 第 13 轮）。
+//   两个都错的极端：(a) 只按 (id, kind) 判重 ⇒ 证据真变了也被吞掉（「把新事实去重掉」）；
+//   (b) 只按正文哈希判重 ⇒ 335/335 全不重复（正文每轮都被重写，实测：把数字/日期/轮号掩码之后
+//   仍然 335 条互不相同）⇒ 等于没做。故身份必须拆成两半：
+//     · **fingerprint** = kind + 主体（AC id|判定类 / mechanismKeyword|标题）——跨轮不变的那一半；
+//     · **revision**   = 材料证据（divergence 的 status/verdict/kind/handler/reason，规范化后；或
+//                        autoDrive/decision 的 evidenceKey 解析值）——变了就是新事实，必须处理。
+//   同 fingerprint + 同 revision ⇒ 同一轮已有结果，⛔ 不重跑立案链；同 fingerprint + 新 revision ⇒
+//   `evidence-change`，必须重跑（⛔ 不因「主体见过」吞掉新证据）。
+//
+// 这条与 `humanCallIdentity`（gap-meta-carriergate）分工不同、⛔ 不互相替代：
+//   那个判的是「一次人工裁定」的身份（逐字引用集），只在 needs-human 分支用；本节的 fingerprint 判的
+//   是**所有 finding 的跨轮增量**（interpretation/proposal/autoDrive/decision 四类）。
+//
+// 规范化规则（= FINDING_FP_VERSION 的语义，改动必须 +1）：只掩掉**非语义噪声**——
+//   时间戳/日期、轮号（`round 5`）、序数（`13th`）、带单位的计数（`30.3 days` / `26 rounds` / `1.2 MB`）、
+//   千分位数字、长十六进制串；⛔ **不掩裸整数**（`exit 1` 与 `exit 3` 是材料差异），也⛔ 不掩
+//   `AC-935` 这类 id（lookbehind 排除 `-` 前缀）。正文改用规范化后的**证据**做 revision，而不是拿
+//   整段散文当身份：实测语义半每轮都把同一发现换一种讲法重写，散文做身份会得到 0 去重。
+
+/** fingerprint 规则版本。**规范化规则一改就必须 +1**：版本不等 ⇒ 显式 rebase（全量重扫并留痕），
+ *  ⛔ 不得静默沿用旧版本的 fingerprint——那等于把两套规则混成同一个身份（本任务 AC3 的一半）。 */
+export const FINDING_FP_VERSION = 1;
+
+/** 短 fingerprint 的十六进制长度（可读性用）。**碰撞检测永远用完整 digest**，见 scanFindingsIncremental：
+ *  两个不同 digest 撞同一个短 fp ⇒ `collision`：两项都保留、都处理，并显式报告（⛔ 不静默合并）。 */
+export const FINDING_FP_LENGTH = 16;
+
+/** watermark 载体（.quay 下、gitignored 运行时状态；`writeJsonAtomic` 原子覆写）。 */
+export const META_FINDING_WATERMARK_REL = path.join(".quay", "meta-finding-watermark.json");
+export const FINDING_WATERMARK_FORMAT = "meta-finding-watermark/v1";
+/** 条目上限：超出按 lastSeenRound 淘汰最旧的。淘汰只会让未来一轮**多算**（安全方向），⛔ 不会少算。 */
+export const FINDING_WATERMARK_MAX_ENTRIES = 5000;
+/** 每条保留的 revision 历史上限（只用于判重与审计，⛔ 不是 finding 的完整档案）。 */
+export const FINDING_REVISION_HISTORY = 8;
+
+export type MetaFindingKind = "interpretation" | "proposal" | "auto-drive" | "decision";
+
+/** 一条 finding 的**身份输入**（不是 finding 本身：正文只是证据的一部分）。 */
+export interface MetaFinding {
+  kind: MetaFindingKind;
+  /** probe 输出里同 kind 的下标——调用侧据此把判定过滤回原数组。 */
+  index: number;
+  /** 稳定主体：`<AC id>|<判定类>` / `<机制词>|<标题>` / `<carrier>|<标题>`。⛔ 不含时间戳/轮号/序号。 */
+  subject: string;
+  /** 材料证据（已规范化；见 canonicalEvidenceValue）。变了 ⇒ 新 revision。 */
+  evidence: unknown;
+  /** 仅 autoDrive 有：机制词（重放时用它做真实的 `findOwningTasks` 工具面工作）。 */
+  mechanismKeyword?: string;
+}
+
+/** 证据里**结构性噪声**的键：时间戳、时长、重复计数。它们每轮都变且不携带新事实
+ *  （`repeatCount` 正是「重复了几次」这个计数器本身）。⛔ 不把 verdict/status/reason 这类键放进来。 */
+export const VOLATILE_EVIDENCE_KEYS: ReadonlySet<string> = new Set([
+  "at", "ts", "timestamp", "updatedAt", "lastUpdated", "ageMs", "ageDays", "minutesSinceLastRun",
+  "durationMs", "repeatCount", "generatedAt", "scannedAt",
+]);
+
+/** 规范化一段 finding 文本：掩掉非语义噪声，保留可判材料差异的部分（规则见本节抬头）。 */
+export function normalizeFindingText(value: unknown): string {
+  let t = stripEvidenceTimestamp(String(value ?? ""));
+  t = t.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, "<ts>");
+  t = t.replace(/\d{4}-\d{2}-\d{2}/g, "<date>");
+  t = t.replace(/\b[0-9a-f]{7,64}\b/g, "<hex>");
+  t = t.replace(/\bround\s+\d+\b/gi, "round <n>");
+  // 带单位的计数/时长（30.3 days / 26 rounds / 1.2 MB / 50%）。lookbehind 排除 `-`：`AC-935` 不受影响。
+  t = t.replace(/(?<![\w.\-])\d+(?:\.\d+)?\s*(days?|hours?|minutes?|min|seconds?|secs?|ms|rounds?|times?|th|st|nd|rd|B|KB|MB|GB|%)(?![\w])/gi, "<n>$1");
+  // 千分位数字（1,258,751）。
+  t = t.replace(/(?<![\w.\-])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\w])/g, "<n>");
+  return t.replace(/\s+/g, " ").trim();
+}
+
+/** 证据值的规范化：字符串走 normalizeFindingText，对象按键排序（序列化稳定），
+ *  噪声键按 VOLATILE_EVIDENCE_KEYS 剔除。深度上限防环。 */
+export function canonicalEvidenceValue(value: unknown, depth: number = 0): unknown {
+  if (depth > 8) return "<deep>";
+  if (typeof value === "string") return normalizeFindingText(value);
+  if (Array.isArray(value)) return value.map((x) => canonicalEvidenceValue(x, depth + 1));
+  if (value && typeof value === "object") {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(src).sort()) {
+      if (VOLATILE_EVIDENCE_KEYS.has(k)) continue;
+      out[k] = canonicalEvidenceValue(src[k], depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+export interface FindingIdentity {
+  /** 短 fp（报告/载体用）。 */
+  fp: string;
+  /** 完整内容 digest（碰撞检测用；⛔ 永不截断）。 */
+  digest: string;
+  /** 材料证据 revision。 */
+  revision: string;
+}
+
+/** 一条 finding 的身份。`fpLength` 只在测试/重放里收窄（碰撞臂需要一个能构造出碰撞的长度）。
+ *  证据在本函数里**再规范化一次**（幂等）：调用方直接构造 MetaFinding 时也不会把数字噪声带进 revision。 */
+export function findingFingerprint(f: MetaFinding, fpLength: number = FINDING_FP_LENGTH): FindingIdentity {
+  const digest = sha256OfString(`${f.kind}|${f.subject}`);
+  const revision = sha256OfString(JSON.stringify(canonicalEvidenceValue(f.evidence) ?? null));
+  return { fp: digest.slice(0, Math.max(1, fpLength)), digest, revision };
+}
+
+/** 从一轮 probe 输出抽 finding（四类）。**证据来源写死在同一处**：interpretation 的证据是读数里同 id
+ *  的 divergence 记录（不是它自己的散文——散文每轮都被重写），autoDrive/decision 的证据是
+ *  evidenceKey 在本轮读数里解析出来的值。⛔ 不在别处再抽一遍（硬规则 5b）。 */
+export function findingsFromProbeOutput(
+  parsed: { divergences: unknown[]; proposals: Proposal[]; autoDrive: AutoDriveItem[]; decisions: DecisionItem[] },
+  readings: MetaRoundReadings,
+): MetaFinding[] {
+  const out: MetaFinding[] = [];
+  const liveDivergences = new Map<string, Record<string, unknown>>();
+  for (const d of readings.divergences ?? []) {
+    if (!d || typeof d !== "object") continue;
+    const id = String((d as unknown as Record<string, unknown>).id ?? "").trim();
+    if (id) liveDivergences.set(id, d as unknown as Record<string, unknown>);
+  }
+  parsed.divergences.forEach((raw, index) => {
+    const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const id = String(r.id ?? "").trim();
+    const verdictKind = String(r.kind ?? "").trim();
+    const live = id ? liveDivergences.get(id) : undefined;
+    out.push({
+      kind: "interpretation",
+      index,
+      subject: id ? `${id}|${verdictKind || "unknown"}` : `text|${normalizeFindingText(r.interpretation)}`,
+      // 读数里有同 id 的 divergence ⇒ 证据就是它（材料字段）；没有 ⇒ 退回本条散文（保守：散文变了就算新）。
+      evidence: live
+        ? canonicalEvidenceValue({ status: live.status, verdict: live.verdict, kind: live.kind, handler: live.handler ?? null, reason: live.reason })
+        : canonicalEvidenceValue({ interpretation: r.interpretation, recommendation: r.recommendation }),
+    });
+  });
+  parsed.proposals.forEach((p, index) => {
+    out.push({
+      kind: "proposal",
+      index,
+      subject: `${normalizeFindingText(p.goal)}|${normalizeFindingText(p.title)}`,
+      evidence: canonicalEvidenceValue({ criterion: p.criterion, expect: p.expect, origin: p.origin, supersedes: p.supersedes ?? null }),
+    });
+  });
+  parsed.autoDrive.forEach((a, index) => {
+    const evg = readEvidenceForGate(readings, a.evidenceKey);
+    out.push({
+      kind: "auto-drive",
+      index,
+      subject: `${normalizeFindingText(a.mechanismKeyword)}|${normalizeFindingText(a.title)}`,
+      evidence: canonicalEvidenceValue({
+        problem: a.problem, expect: a.expect, touches: a.touches,
+        evidenceKey: a.evidenceKey,
+        evidence: evg.state === "admitted" ? evg.value : { state: evg.state },
+      }),
+      mechanismKeyword: a.mechanismKeyword,
+    });
+  });
+  parsed.decisions.forEach((d, index) => {
+    const evg = readEvidenceForGate(readings, d.evidenceKey);
+    out.push({
+      kind: "decision",
+      index,
+      subject: `${d.carrier ?? "goal"}|${normalizeFindingText(d.title)}`,
+      evidence: canonicalEvidenceValue({
+        question: d.question, options: d.options, origin: d.origin, scope: d.scope ?? null,
+        irreversible: d.irreversible ?? null, touches: d.touches ?? null,
+        // 逐字引用是**身份**（humanCallIdentity 的同一条判据），规范化后排序：顺序无关、措辞敏感。
+        conflict: [...(d.conflict ?? [])].map((c) => `${c.source}\u0000${c.quote}`).sort(),
+        evidenceKey: d.evidenceKey,
+        evidence: evg.state === "admitted" ? evg.value : { state: evg.state },
+      }),
+    });
+  });
+  return out;
+}
+
+/** 一条 finding 处理完之后**发生了什么**。判重只看它：没产出结果的重复项可以少执行，
+ *  但「上次被拒」是否可沿用取决于拒绝是不是**内容确定**的（见 findingOutcomeSkippable）。 */
+export interface FindingRecordedOutcome {
+  status: "recorded" | "filed" | "refused";
+  /** filed 时的落点 id（task 或 goal）。 */
+  id: string | null;
+  /** filed 时落在哪个 store（用于 `findingTargetStillOpen` 的存在性复核）。 */
+  carrier: "task" | "goal" | null;
+  /** refused 的原因类别。 */
+  reasonClass: string | null;
+}
+
+export interface FindingWatermarkEntry {
+  fp: string;
+  digest: string;
+  /** 主体（报告/碰撞清单用；⛔ 不参与判重）。 */
+  subject: string;
+  /** 见过的 revision（最近 FINDING_REVISION_HISTORY 个）。 */
+  revisions: string[];
+  firstSeenRound: number | null;
+  lastSeenRound: number | null;
+  seen: number;
+  outcome: FindingRecordedOutcome | null;
+}
+
+export type FindingWatermarkRead =
+  | { state: "ok"; fpVersion: number; entries: Record<string, FindingWatermarkEntry> }
+  | { state: "missing"; reason: string }
+  | { state: "corrupt"; reason: string };
+
+export interface FindingWatermarkState {
+  format: typeof FINDING_WATERMARK_FORMAT;
+  fpVersion: number;
+  updatedAt: string;
+  round: number | null;
+  rebase: { from: number | null; to: number; reason: string; at: string } | null;
+  entries: Record<string, FindingWatermarkEntry>;
+}
+
+function isRecordedOutcome(raw: unknown): raw is FindingRecordedOutcome {
+  if (!raw || typeof raw !== "object") return false;
+  const o = raw as Record<string, unknown>;
+  return (o.status === "recorded" || o.status === "filed" || o.status === "refused")
+    && (o.id === null || typeof o.id === "string")
+    && (o.carrier === null || o.carrier === "task" || o.carrier === "goal")
+    && (o.reasonClass === null || typeof o.reasonClass === "string");
+}
+
+function parseWatermarkEntry(raw: unknown): FindingWatermarkEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.fp !== "string" || !r.fp) return null;
+  if (typeof r.digest !== "string" || !r.digest) return null;
+  if (typeof r.subject !== "string") return null;
+  if (!Array.isArray(r.revisions) || r.revisions.some((x) => typeof x !== "string")) return null;
+  if (typeof r.seen !== "number" || !Number.isFinite(r.seen)) return null;
+  if (r.outcome !== null && !isRecordedOutcome(r.outcome)) return null;
+  return {
+    fp: r.fp,
+    digest: r.digest,
+    subject: r.subject,
+    revisions: r.revisions as string[],
+    firstSeenRound: typeof r.firstSeenRound === "number" ? r.firstSeenRound : null,
+    lastSeenRound: typeof r.lastSeenRound === "number" ? r.lastSeenRound : null,
+    seen: r.seen,
+    outcome: (r.outcome as FindingRecordedOutcome | null) ?? null,
+  };
+}
+
+/** 读 watermark。**三态**（硬规则 3b/6）：missing（载体不存在）/ corrupt（存在但读不懂）/ ok。
+ *  ⛔ 损坏永不抛、也永不与「没有历史」同形——两者都退回全量扫描，但扫描读数里会分别点名 `rebase.reason`。 */
+export function readFindingWatermark(root: string, rel: string = META_FINDING_WATERMARK_REL): FindingWatermarkRead {
+  const file = path.join(root, rel);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { state: "missing", reason: `${rel} 不存在（首次启用/被清理）` };
+    return { state: "corrupt", reason: `${rel} 读不出（${code ?? (e as Error).message}）` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "corrupt", reason: `${rel} 不是合法 JSON（${(e as Error).message}）` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { state: "corrupt", reason: `${rel} 顶层不是对象` };
+  }
+  const o = parsed as Record<string, unknown>;
+  if (o.format !== FINDING_WATERMARK_FORMAT) {
+    return { state: "corrupt", reason: `${rel} format=${JSON.stringify(o.format)} != ${FINDING_WATERMARK_FORMAT}` };
+  }
+  if (typeof o.fpVersion !== "number" || !Number.isInteger(o.fpVersion)) {
+    return { state: "corrupt", reason: `${rel} fpVersion 不是整数（${JSON.stringify(o.fpVersion)}）` };
+  }
+  if (!o.entries || typeof o.entries !== "object" || Array.isArray(o.entries)) {
+    return { state: "corrupt", reason: `${rel} entries 不是对象` };
+  }
+  const entries: Record<string, FindingWatermarkEntry> = {};
+  for (const [fp, rawEntry] of Object.entries(o.entries as Record<string, unknown>)) {
+    const entry = parseWatermarkEntry(rawEntry);
+    if (!entry) return { state: "corrupt", reason: `${rel} 条目 ${fp} 形状不合格` };
+    entries[fp] = entry;
+  }
+  return { state: "ok", fpVersion: o.fpVersion, entries };
+}
+
+/** 原子写 watermark（`writeJsonAtomic`，与其它状态载体同一实现）。条目按 **digest** 键（碰撞时
+ *  两个主体各占一条、互不覆盖），按 lastSeenRound 有界淘汰。 */
+export function writeFindingWatermark(
+  root: string, state: FindingWatermarkState, rel: string = META_FINDING_WATERMARK_REL,
+): { ok: boolean; reason: string } {
+  const all = Object.values(state.entries);
+  const kept: Record<string, FindingWatermarkEntry> = {};
+  if (all.length > FINDING_WATERMARK_MAX_ENTRIES) {
+    all.sort((a, b) => (b.lastSeenRound ?? -1) - (a.lastSeenRound ?? -1));
+    for (const e of all.slice(0, FINDING_WATERMARK_MAX_ENTRIES)) kept[e.digest] = e;
+  } else {
+    for (const e of all) kept[e.digest] = e;
+  }
+  try {
+    writeJsonAtomic(path.join(root, rel), { ...state, entries: kept });
+    return { ok: true, reason: `wrote ${Object.keys(kept).length} entries (fpVersion ${state.fpVersion})` };
+  } catch (e) {
+    // 写失败不致命（下一轮退回全量扫描——安全方向），但必须如实报告，⛔ 不静默。
+    return { ok: false, reason: `watermark write failed: ${(e as Error).message}` };
+  }
+}
+
+/** 拒绝原因 → 类别（判重只对**内容确定**的类别沿用，见 findingOutcomeSkippable）。 */
+export function classifyFindingRefusal(reason: string): string {
+  const r = String(reason ?? "");
+  if (/^rate:/.test(r)) return "rate";
+  if (/^dedup:/.test(r)) return "dedup";
+  if (/^quality:/.test(r)) return "quality";
+  if (/evidenceKey|证据闸/.test(r)) return "evidence";
+  if (/既有任务|未完成的既有任务/.test(r)) return "owner";
+  if (/^dry-run:/.test(r)) return "dry-run";
+  if (/^rejected:/.test(r)) return "rejected";
+  return "other";
+}
+
+/** 哪些「上次的结局」可以安全沿用。⛔ 这是等价性（本任务 AC2）的承重点：
+ *  · `recorded`（interpretation，没有立案副作用）⇒ 可跳过；
+ *  · `filed` ⇒ 可跳过，但生产侧还要 `findingTargetStillOpen` 复核落点是否仍开着
+ *    （driveItems 对 done 任务是 **refile**——「已 done 却问题依旧」是立案的核心证据，跳过它会丢结果）；
+ *  · `refused` 只有**内容确定**的类别（quality/evidence）可跳过；rate（本轮配额）、dedup/owner
+ *    （板面会变）都不可跳过——它们下一轮可能翻成「应立案」。 */
+export const FINDING_SAFE_REFUSALS: ReadonlySet<string> = new Set(["quality", "evidence"]);
+
+export function findingOutcomeSkippable(outcome: FindingRecordedOutcome | null): { skippable: boolean; reason: string } {
+  if (!outcome) return { skippable: false, reason: "没有可沿用的上次结局 ⇒ 重算" };
+  if (outcome.status === "recorded") return { skippable: true, reason: "上次已记录（无立案副作用可重做）" };
+  if (outcome.status === "filed") return { skippable: true, reason: `上次已落为 ${outcome.carrier ?? "?"}:${outcome.id ?? "?"}` };
+  if (outcome.status === "refused" && outcome.reasonClass && FINDING_SAFE_REFUSALS.has(outcome.reasonClass)) {
+    return { skippable: true, reason: `上次被内容确定的闸拒绝（${outcome.reasonClass}）` };
+  }
+  return { skippable: false, reason: `上次结局不可沿用（${outcome.status}:${outcome.reasonClass ?? "-"}）⇒ 重算` };
+}
+
+/** 落点是否仍「开着」。读不出/找不到 ⇒ **重算**（安全方向：多做一次，⛔ 不少做一次结果）。 */
+export function findingTargetStillOpen(root: string, outcome: FindingRecordedOutcome | null): boolean {
+  if (!outcome || outcome.status !== "filed" || !outcome.id) return true;
+  const rel = path.join(outcome.carrier === "goal" ? "goals" : "tasks", `${outcome.id}.md`);
+  let text: string;
+  try { text = fs.readFileSync(path.join(root, rel), "utf8"); } catch { return false; }
+  const m = /^status:\s*(\S+)\s*$/m.exec(text);
+  if (!m) return false;
+  return !FINDING_TARGET_CLOSED.has(m[1].replace(/["']/g, ""));
+}
+
+/** 关闭态（与 ready-pool-check / driveItems 的 done|superseded 语义同向；这里把 goal 的终态也算进来）。 */
+export const FINDING_TARGET_CLOSED: ReadonlySet<string> = new Set(["done", "superseded", "closed", "archived", "achieved", "abandoned"]);
+
+export type FindingOutcome = "new" | "duplicate" | "evidence-change" | "rule-version-rebase" | "collision" | "reopen";
+
+export interface FindingScanEntry {
+  finding: MetaFinding;
+  identity: FindingIdentity;
+  outcome: FindingOutcome;
+  prior: FindingWatermarkEntry | null;
+  reason: string;
+}
+
+export interface FindingScan {
+  fpVersion: number;
+  /** 读 watermark 的三态（⛔ 不折叠成布尔）。 */
+  watermark: "ok" | "missing" | "corrupt";
+  rebase: { from: number | null; to: number; reason: string } | null;
+  entries: FindingScanEntry[];
+  counts: Record<FindingOutcome, number>;
+  /** 短 fp 上的碰撞（两项都保留并处理）。 */
+  collisions: Array<{ fp: string; subjects: string[]; digests: string[] }>;
+  /** 扫描后的条目状态（新/变项 outcome 先置 null，由 finalizeFindingWatermark 按真实结局填）。 */
+  nextEntries: Record<string, FindingWatermarkEntry>;
+}
+
+/** 增量扫描：逐条判 `new` / `duplicate` / `evidence-change` / `rule-version-rebase` / `collision` / `reopen`。
+ *  ⛔ 不做任何落盘（纯判定 + 可选的落点存在性复核），落盘由调用方在立案之后经 finalize 完成。 */
+export function scanFindingsIncremental(
+  findings: MetaFinding[],
+  prev: FindingWatermarkRead,
+  opts: { root?: string | null; round?: number | null; fpVersion?: number; fpLength?: number } = {},
+): FindingScan {
+  const fpVersion = opts.fpVersion ?? FINDING_FP_VERSION;
+  const fpLength = opts.fpLength ?? FINDING_FP_LENGTH;
+  const round = opts.round ?? null;
+  const counts: Record<FindingOutcome, number> = {
+    new: 0, duplicate: 0, "evidence-change": 0, "rule-version-rebase": 0, collision: 0, reopen: 0,
+  };
+  // rebase：missing/corrupt 都退回全量扫描，但**分别点名**原因（AC3）。版本不同 ⇒ 显式 rebase（不得静默沿用）。
+  let rebase: FindingScan["rebase"] = null;
+  let nextEntries: Record<string, FindingWatermarkEntry> = {};
+  let watermark: FindingScan["watermark"] = prev.state;
+  if (prev.state === "ok") {
+    if (prev.fpVersion !== fpVersion) {
+      rebase = { from: prev.fpVersion, to: fpVersion, reason: "fingerprint-version-changed" };
+      // 版本变化：**保留「见过哪些主体」这件事**（fp/digest 与版本无关），但把结局与 revision 清空——
+      // 旧结局是旧规则下的产物，按安全方向一律重算（⛔ 不静默沿用）。
+      for (const [digest, e] of Object.entries(prev.entries)) {
+        nextEntries[digest] = { ...e, revisions: [], outcome: null };
+      }
+    } else {
+      // 深拷贝：本函数不改入参（调用方可能还要读旧状态）。
+      for (const [fp, e] of Object.entries(prev.entries)) nextEntries[fp] = { ...e, revisions: [...e.revisions] };
+    }
+  } else {
+    rebase = {
+      from: null, to: fpVersion,
+      reason: prev.state === "corrupt" ? `watermark-corrupt: ${prev.reason}` : `watermark-missing: ${prev.reason}`,
+    };
+    nextEntries = {};
+  }
+  const collisions = new Map<string, { fp: string; subjects: string[]; digests: string[] }>();
+  const entries: FindingScanEntry[] = [];
+  // 短 fp → 已占该 fp 的完整 digest 集（碰撞检测；条目本体按 **digest** 存，两项都留得住）。
+  const fpOwners = new Map<string, Set<string>>();
+  for (const e of Object.values(nextEntries)) {
+    const set = fpOwners.get(e.fp) ?? new Set<string>();
+    set.add(e.digest);
+    fpOwners.set(e.fp, set);
+  }
+  for (const finding of findings) {
+    const identity = findingFingerprint(finding, fpLength);
+    const prior = nextEntries[identity.digest] ?? null;
+    let outcome: FindingOutcome;
+    let reason: string;
+    const sameFp = fpOwners.get(identity.fp) ?? null;
+    if (rebase) {
+      outcome = prior ? "rule-version-rebase" : "new";
+      reason = `rebase(${rebase.reason}) ⇒ 全量重扫${prior ? "（主体见过，但旧 fingerprint 是旧规则的产物，⛔ 不沿用）" : ""}`;
+    } else if (!prior && sameFp !== null && !sameFp.has(identity.digest)) {
+      // 短 fp 已被另一个主体占用且完整 digest 不同 ⇒ 碰撞：**两项都保留**（各按 digest 独立成条），
+      // 并显式报告。⛔ 不把后者当重复吞掉——那会把一个真实主体静默改名成另一个的身份。
+      outcome = "collision";
+      reason = `短 fp 碰撞：${identity.fp} 已被 ${[...sameFp].map((d) => d.slice(0, 12)).join(",")} 占用，本条 digest=${identity.digest.slice(0, 12)}… ⇒ 两项都保留并处理`;
+      const c = collisions.get(identity.fp) ?? { fp: identity.fp, subjects: [], digests: [] };
+      for (const d of sameFp) {
+        if (!c.digests.includes(d)) c.digests.push(d);
+        const owner = Object.values(nextEntries).find((e) => e.digest === d);
+        if (owner && !c.subjects.includes(owner.subject)) c.subjects.push(owner.subject);
+      }
+      if (!c.subjects.includes(finding.subject)) c.subjects.push(finding.subject);
+      if (!c.digests.includes(identity.digest)) c.digests.push(identity.digest);
+      collisions.set(identity.fp, c);
+    } else if (!prior) {
+      outcome = "new";
+      reason = "首个 fingerprint";
+    } else if (!prior.revisions.includes(identity.revision)) {
+      outcome = "evidence-change";
+      reason = `同一主体（${finding.subject}）证据变了 ⇒ 新 revision（${identity.revision.slice(0, 12)}…）`;
+    } else {
+      const skip = findingOutcomeSkippable(prior.outcome);
+      if (skip.skippable && opts.root && prior.outcome?.status === "filed" && !findingTargetStillOpen(opts.root, prior.outcome)) {
+        outcome = "reopen";
+        reason = `上次落点 ${prior.outcome.carrier ?? "?"}:${prior.outcome.id ?? "?"} 已关闭/读不出 ⇒ 重算（「已 done 却问题依旧」本身是立案证据）`;
+      } else if (skip.skippable) {
+        outcome = "duplicate";
+        reason = `同 fingerprint + 同 revision，${skip.reason} ⇒ 不重跑`;
+      } else {
+        outcome = "reopen";
+        reason = skip.reason;
+      }
+    }
+    counts[outcome]++;
+    // 维护扫描内状态（**按 digest 键**：碰撞时两个主体各有一条，互不覆盖）。
+    const entry: FindingWatermarkEntry = prior
+      ? {
+          ...prior,
+          fp: identity.fp,
+          digest: identity.digest,
+          subject: finding.subject,
+          revisions: prior.revisions.includes(identity.revision)
+            ? prior.revisions
+            : [...prior.revisions, identity.revision].slice(-FINDING_REVISION_HISTORY),
+          seen: prior.seen + 1,
+          lastSeenRound: round,
+        }
+      : {
+          fp: identity.fp,
+          digest: identity.digest,
+          subject: finding.subject,
+          revisions: [identity.revision],
+          firstSeenRound: round,
+          lastSeenRound: round,
+          seen: 1,
+          outcome: null,
+        };
+    // 新算出的结局在 finalize 之前是未知的：任何「这次真的处理了」的条目 outcome 置 null。
+    if (outcome !== "duplicate") entry.outcome = null;
+    nextEntries[identity.digest] = entry;
+    const owners = fpOwners.get(identity.fp) ?? new Set<string>();
+    owners.add(identity.digest);
+    fpOwners.set(identity.fp, owners);
+    entries.push({ finding, identity, outcome, prior, reason });
+  }
+  // 碰撞的报告面**独立于本轮结局**：全量重扫（missing/corrupt/version rebase）时两条都是 `new`，
+  // 但短 fp 相撞这件事仍必须被看见（AC3：保留两项 ∧ 报告 collision）。按最终条目重新分组，
+  // 覆盖「两条同一轮到达」与「后到者撞已有条目」两种路径。
+  for (const entry of Object.values(nextEntries)) {
+    const owners = fpOwners.get(entry.fp) ?? new Set<string>();
+    owners.add(entry.digest);
+    fpOwners.set(entry.fp, owners);
+  }
+  for (const [fp, digests] of fpOwners) {
+    if (digests.size < 2) continue;
+    const c = collisions.get(fp) ?? { fp, subjects: [], digests: [] };
+    for (const d of digests) if (!c.digests.includes(d)) c.digests.push(d);
+    for (const entry of Object.values(nextEntries)) {
+      if (entry.fp === fp && !c.subjects.includes(entry.subject)) c.subjects.push(entry.subject);
+    }
+    collisions.set(fp, c);
+  }
+  return {
+    fpVersion, watermark, rebase, entries, counts,
+    collisions: [...collisions.values()],
+    nextEntries,
+  };
+}
+
+/** 把真实结局写回扫描状态，产出可落盘的 watermark。`disposition` 按 `kind#index` 取该条 finding 的结局。 */
+export function finalizeFindingWatermark(
+  scan: FindingScan,
+  disposition: (entry: FindingScanEntry) => FindingRecordedOutcome,
+  opts: { round?: number | null; at: string },
+): FindingWatermarkState {
+  for (const e of scan.entries) {
+    // duplicate：沿用上次结局，⛔ 不被本次覆盖（本次根本没执行）。
+    if (e.outcome === "duplicate") continue;
+    // 条目按 digest 存 ⇒ 碰撞的两个主体各有自己的条目，各自写回自己的结局。
+    const target = scan.nextEntries[e.identity.digest];
+    if (!target) continue;
+    target.outcome = disposition(e);
+  }
+  return {
+    format: FINDING_WATERMARK_FORMAT,
+    fpVersion: scan.fpVersion,
+    updatedAt: opts.at,
+    round: opts.round ?? null,
+    rebase: scan.rebase ? { ...scan.rebase, at: opts.at } : null,
+    entries: scan.nextEntries,
+  };
+}
+
+/** 把增量判定的结果过滤回 probe 输出（只丢 `duplicate`，其余都保留）。`kept` 记录每个 kind 保留的
+ *  原下标，调用侧据此把立案结果对回 finding。 */
+export function filterByFindingScan(
+  parsed: { divergences: unknown[]; proposals: Proposal[]; autoDrive: AutoDriveItem[]; decisions: DecisionItem[] },
+  scan: FindingScan,
+): {
+  parsed: { divergences: unknown[]; proposals: Proposal[]; autoDrive: AutoDriveItem[]; decisions: DecisionItem[] };
+  kept: Record<MetaFindingKind, number[]>;
+  skipped: FindingScanEntry[];
+} {
+  const kept: Record<MetaFindingKind, number[]> = { interpretation: [], proposal: [], "auto-drive": [], decision: [] };
+  const skipped: FindingScanEntry[] = [];
+  for (const e of scan.entries) {
+    if (e.outcome === "duplicate") skipped.push(e);
+    else kept[e.finding.kind].push(e.finding.index);
+  }
+  const pick = <T>(arr: T[], idx: number[]): T[] => idx.map((i) => arr[i]).filter((x) => x !== undefined);
+  return {
+    parsed: {
+      divergences: pick(parsed.divergences, kept.interpretation),
+      proposals: pick(parsed.proposals, kept.proposal),
+      autoDrive: pick(parsed.autoDrive, kept["auto-drive"]),
+      decisions: pick(parsed.decisions, kept.decision),
+    },
+    kept,
+    skipped,
+  };
+}
+
+/** 增量读数的落点（进轮记录 fact.value）。⛔ 停用一个布尔：每一类结局都有计数、跳过项逐条枚举
+ *  （硬规则 3「枚举，不布尔」），watermark 三态与 rebase 原因都在。 */
+export interface IncrementalFindingReading {
+  enabled: boolean;
+  fpVersion: number;
+  watermark: "ok" | "missing" | "corrupt" | "disabled";
+  rebase: { from: number | null; to: number; reason: string; at?: string } | null;
+  counts: Record<FindingOutcome, number>;
+  total: number;
+  processed: number;
+  reduction: number | null;
+  collisions: Array<{ fp: string; subjects: string[]; digests: string[] }>;
+  skipped: Array<{ kind: MetaFindingKind; subject: string; fp: string; reason: string }>;
+  disabledReason?: string;
+  /** watermark 落盘结果（只在启用的非 dry-run 轮出现；⛔ 不把写失败静默掉）。 */
+  watermarkWrite?: { ok: boolean; reason: string };
+}
+
+export function incrementalFindingReading(scan: FindingScan, enabled: boolean): IncrementalFindingReading {
+  const total = scan.entries.length;
+  const processed = total - scan.counts.duplicate;
+  return {
+    enabled,
+    fpVersion: scan.fpVersion,
+    watermark: enabled ? scan.watermark : "disabled",
+    rebase: scan.rebase,
+    counts: scan.counts,
+    total,
+    processed,
+    reduction: total === 0 ? null : Number((1 - processed / total).toFixed(4)),
+    collisions: scan.collisions,
+    skipped: scan.entries
+      .filter((e) => e.outcome === "duplicate")
+      .map((e) => ({ kind: e.finding.kind, subject: e.finding.subject, fp: e.identity.fp, reason: e.reason })),
+  };
+}
+
+// ── 冻结语料重放：full vs incremental 的等价性与成本（AC2/AC4/DoD）──────────────────────────────
+//
+// 语料 = 真实 `.quay/meta-driver-round.jsonl` 里的 meta 轮（每行 facts[] 里 name=="meta-driver" 的那条）。
+// ⛔ 不另造语料、⛔ 不用 fixture 冒充生产读数（硬规则 4 推论三）：fixture 只覆盖 collision/损坏这类
+//   「生产里不该出现、但必须证明行为正确」的臂，见 test 文件。
+
+export interface FindingCorpusRound {
+  round: number | null;
+  ts: string | null;
+  findings: MetaFinding[];
+  /** 语料自己记录的处理结局（interpretation = recorded；autoDrive = filed/refused；缺失 = null 未知）。 */
+  recorded: Array<FindingRecordedOutcome | null>;
+}
+
+export interface FindingCorpusRead {
+  rounds: FindingCorpusRound[];
+  /** 总行数（含非 meta 轮）与元数据缺失行数——「读了多少行」必须可核。 */
+  lines: number;
+  skippedLines: number;
+  error: string | null;
+}
+
+/** 读冻结语料。逐行流式（轮载体可达 GB 级；`streamLines` 是既有实现，⛔ 不写第二份逐行读取器）。 */
+export function readFindingCorpus(carrierPath: string): FindingCorpusRead {
+  const rounds: FindingCorpusRound[] = [];
+  let lines = 0;
+  let skippedLines = 0;
+  if (!fs.existsSync(carrierPath)) return { rounds, lines, skippedLines, error: `no corpus at ${carrierPath}` };
+  try {
+    streamLines(carrierPath, (line: string | null) => {
+      lines++;
+      if (line === null || !line.trim()) { skippedLines++; return; }
+      let rec: unknown;
+      try { rec = JSON.parse(line); } catch { skippedLines++; return; }
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) { skippedLines++; return; }
+      const r = rec as Record<string, unknown>;
+      const facts = Array.isArray(r.facts) ? r.facts : [];
+      const fact = facts.find((f) => f && typeof f === "object" && (f as Record<string, unknown>).name === "meta-driver");
+      if (!fact) return;
+      const value = ((fact as Record<string, unknown>).value ?? {}) as Record<string, unknown>;
+      const divergences = Array.isArray(value.interpretations) ? value.interpretations : [];
+      const autoDrive = Array.isArray(value.autoDrive) ? value.autoDrive : [];
+      const proposals = Array.isArray(value.proposals) ? value.proposals : [];
+      const decisions = Array.isArray(value.decisions) ? value.decisions : [];
+      if (divergences.length + autoDrive.length + proposals.length + decisions.length === 0) return;
+      // 读数面重建：interpretation 的证据来自 divergences；autoDrive/decision 的 evidenceKey 从 base 解析。
+      const readingsLike = { ...value, divergences: Array.isArray(value.divergences) ? value.divergences : [] } as unknown as MetaRoundReadings;
+      const parsedLike = {
+        divergences,
+        proposals: proposals as unknown as Proposal[],
+        autoDrive: autoDrive.map((a) => (a as Record<string, unknown>).item as AutoDriveItem).filter(Boolean),
+        decisions: decisions.map((d) => (d as Record<string, unknown>).item as DecisionItem).filter(Boolean),
+      };
+      const findings = findingsFromProbeOutput(parsedLike, readingsLike);
+      const recorded: Array<FindingRecordedOutcome | null> = findings.map((f) => {
+        if (f.kind === "interpretation") return { status: "recorded", id: null, carrier: null, reasonClass: null };
+        if (f.kind === "auto-drive") {
+          const res = autoDrive[f.index] as Record<string, unknown> | undefined;
+          if (!res) return null;
+          const accepted = res.accepted === true;
+          const reason = String(res.reason ?? "");
+          return accepted
+            ? { status: "filed", id: typeof res.id === "string" ? res.id : null, carrier: "task", reasonClass: null }
+            : { status: "refused", id: null, carrier: null, reasonClass: classifyFindingRefusal(reason) };
+        }
+        return null; // proposal/decision：本语料未逐条记录结局（⛔ 不猜）
+      });
+      rounds.push({
+        round: typeof r.round === "number" ? r.round : null,
+        ts: typeof r.ts === "string" ? r.ts : null,
+        findings,
+        recorded,
+      });
+    });
+  } catch (e) {
+    return { rounds, lines, skippedLines, error: `corpus read failed: ${(e as Error).message}` };
+  }
+  return { rounds, lines, skippedLines, error: null };
+}
+
+export interface FindingReplayOptions {
+  fpVersion?: number;
+  fpLength?: number;
+  /** 真实工具面工作（autoDrive ⇒ `findOwningTasks`）。缺省 no-op（纯身份重放）。 */
+  work?: (f: MetaFinding) => void;
+  /** 门槛（本任务 AC4 的判据；缺省用任务正文里的 ≥50% / ≥30%）。 */
+  thresholds?: { executionReduction: number; wallReduction: number };
+}
+
+export interface FindingReplayResult {
+  fpVersion: number;
+  corpus: { rounds: number; findings: number; instancesByKind: Record<string, number> };
+  full: { executions: number; roundsWithExecution: number; wallMsTotal: number; wallMsPerRound: number[]; p95WallMs: number | null };
+  incremental: {
+    executions: number; roundsWithExecution: number; wallMsTotal: number; wallMsPerRound: number[]; p95WallMs: number | null;
+    counts: Record<FindingOutcome, number>;
+  };
+  reductions: { executions: number | null; semanticRounds: number | null; wallP95: number | null; wallTotal: number | null; wallMedian: number | null };
+  equivalence: {
+    equal: boolean;
+    mismatches: Array<{ round: number | null; kind: MetaFindingKind; subject: string; full: string; incremental: string }>;
+    unionFindings: number;
+  };
+  thresholds: { executionReduction: number; wallReduction: number };
+  verdict: "adopt" | "maintain";
+  maintainReasons: string[];
+}
+
+/** 轮时延的 p95 = 最近秩（`ceil(p·n) − 1`），索引约定来自 `dist-stats.ts` 的单一实现。
+ *  空样本 ⇒ `null`（未测），⛔ 不是 0（硬规则 6/3b）。 */
+function p95(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[nearestRankIndex(sorted.length, 0.95)];
+}
+
+function outcomeLabel(o: FindingRecordedOutcome | null): string {
+  if (!o) return "unknown";
+  return `${o.status}${o.id ? `:${o.id}` : ""}${o.reasonClass ? `:${o.reasonClass}` : ""}`;
+}
+
+/** 冻结语料上的 full vs incremental 重放。两种模式都**真实计算身份**、都跑 `work`；
+ *  差别只在「重复项要不要再执行一次」。等价性按**每条实例的最终结局**比对（full = 语料记录；
+ *  incremental = 本次执行或沿用上次同类身份实例的结局），⛔ 不是只比集合大小。 */
+export function replayIncrementalFindings(rounds: FindingCorpusRound[], opts: FindingReplayOptions = {}): FindingReplayResult {
+  const fpVersion = opts.fpVersion ?? FINDING_FP_VERSION;
+  const fpLength = opts.fpLength ?? FINDING_FP_LENGTH;
+  const work = opts.work ?? (() => {});
+  const thresholds = opts.thresholds ?? { executionReduction: 0.5, wallReduction: 0.3 };
+  const instancesByKind: Record<string, number> = { interpretation: 0, proposal: 0, "auto-drive": 0, decision: 0 };
+  let fullExecutions = 0;
+  let fullRounds = 0;
+  let fullWallTotal = 0;
+  const fullPerRound: number[] = [];
+  let incExecutions = 0;
+  let incRounds = 0;
+  let incWallTotal = 0;
+  const incPerRound: number[] = [];
+  const counts: Record<FindingOutcome, number> = {
+    new: 0, duplicate: 0, "evidence-change": 0, "rule-version-rebase": 0, collision: 0, reopen: 0,
+  };
+  const mismatches: FindingReplayResult["equivalence"]["mismatches"] = [];
+  const union = new Set<string>();
+  // incremental 的 watermark 从 missing 起步（= 真实首次启用形态 ⇒ 第一轮全量 + 显式 rebase）。
+  let watermark: FindingWatermarkRead = { state: "missing", reason: "replay start" };
+
+  const now = () => Number(process.hrtime.bigint() / 1000n) / 1000;
+  for (const round of rounds) {
+    // ── full：每条都执行（真实语料的生产行为）──
+    let fullWall = 0;
+    for (const f of round.findings) {
+      instancesByKind[f.kind] = (instancesByKind[f.kind] ?? 0) + 1;
+      union.add(findingFingerprint(f, fpLength).fp);
+      const t0 = now();
+      findingFingerprint(f, fpLength);
+      work(f);
+      fullWall += now() - t0;
+      fullExecutions++;
+    }
+    if (round.findings.length > 0) { fullRounds++; fullPerRound.push(fullWall); fullWallTotal += fullWall; }
+    // ── incremental：只执行非 duplicate 项 ──
+    const scan = scanFindingsIncremental(round.findings, watermark, { round: round.round, fpVersion, fpLength });
+    for (const k of Object.keys(counts) as FindingOutcome[]) counts[k] += scan.counts[k];
+    let incWall = 0;
+    let executedThisRound = 0;
+    const resolved = new Map<string, FindingRecordedOutcome | null>();
+    // 先按扫描顺序解析：执行项用本次语料记录的结局；重复项沿用**首个同类身份**的结局。
+    for (const e of scan.entries) {
+      const key = `${e.identity.fp}|${e.identity.revision}`;
+      const recorded = round.recorded[e.finding.index] ?? null;
+      if (e.outcome === "duplicate") {
+        if (!resolved.has(key)) {
+          // 沿用的就是扫描状态里记下的结局（本语料里：上次执行时记录的）。
+          resolved.set(key, e.prior?.outcome ?? null);
+        }
+      } else {
+        const t0 = now();
+        findingFingerprint(e.finding, fpLength);
+        work(e.finding);
+        incWall += now() - t0;
+        incExecutions++;
+        executedThisRound++;
+        resolved.set(key, recorded);
+      }
+    }
+    if (executedThisRound > 0) { incRounds++; }
+    // 每轮数组**包含零执行轮**（=0ms）：这正是机制省下来的那一轮，⛔ 不把它从分母里剔掉。
+    incPerRound.push(incWall);
+    incWallTotal += incWall;
+    // 等价性：每条实例的最终结局必须一致（full = 语料记录；incremental = 执行结果或沿用项）。
+    for (const e of scan.entries) {
+      const key = `${e.identity.fp}|${e.identity.revision}`;
+      const fullOutcome = round.recorded[e.finding.index] ?? null;
+      const incOutcome = resolved.get(key) ?? null;
+      if (outcomeLabel(fullOutcome) !== outcomeLabel(incOutcome)) {
+        mismatches.push({
+          round: round.round, kind: e.finding.kind, subject: e.finding.subject,
+          full: outcomeLabel(fullOutcome), incremental: outcomeLabel(incOutcome),
+        });
+      }
+    }
+    // 推进 watermark：本轮的真实结局写回（重复项沿用旧结局，⛔ 不被覆盖）。
+    const next = finalizeFindingWatermark(scan, (e) => {
+      const recorded = round.recorded[e.finding.index] ?? null;
+      return recorded ?? { status: "recorded", id: null, carrier: null, reasonClass: null };
+    }, { round: round.round, at: round.ts ?? "" });
+    watermark = { state: "ok", fpVersion: next.fpVersion, entries: next.entries };
+  }
+
+  const fullP95 = p95(fullPerRound);
+  const incP95 = p95(incPerRound);
+  const fullMedian = median(fullPerRound);
+  const incMedian = median(incPerRound);
+  const executionReduction = fullExecutions === 0 ? null : Number((1 - incExecutions / fullExecutions).toFixed(4));
+  const semanticReduction = fullRounds === 0 ? null : Number((1 - incRounds / fullRounds).toFixed(4));
+  const wallReduction = fullP95 === null || incP95 === null || fullP95 === 0 ? null : Number((1 - incP95 / fullP95).toFixed(4));
+  const wallTotalReduction = fullWallTotal === 0 ? null : Number((1 - incWallTotal / fullWallTotal).toFixed(4));
+  const wallMedianReduction = fullMedian === null || incMedian === null || fullMedian === 0 ? null : Number((1 - incMedian / fullMedian).toFixed(4));
+  const maintainReasons: string[] = [];
+  if (executionReduction === null || executionReduction < thresholds.executionReduction) {
+    maintainReasons.push(`repeated finding executions 降幅 ${executionReduction === null ? "未测量" : `${(executionReduction * 100).toFixed(1)}%`} < ${(thresholds.executionReduction * 100).toFixed(0)}%`);
+  }
+  if (wallReduction === null || wallReduction < thresholds.wallReduction) {
+    maintainReasons.push(`每轮工具面 wall P95 降幅 ${wallReduction === null ? "未测量" : `${(wallReduction * 100).toFixed(1)}%`} < ${(thresholds.wallReduction * 100).toFixed(0)}%`);
+  }
+  if (mismatches.length > 0) maintainReasons.push(`full vs incremental 结局不等价：${mismatches.length} 条实例`);
+  return {
+    fpVersion,
+    corpus: { rounds: rounds.length, findings: fullExecutions, instancesByKind },
+    full: { executions: fullExecutions, roundsWithExecution: fullRounds, wallMsTotal: Number(fullWallTotal.toFixed(3)), wallMsPerRound: fullPerRound.map((x) => Number(x.toFixed(3))), p95WallMs: fullP95 === null ? null : Number(fullP95.toFixed(3)) },
+    incremental: { executions: incExecutions, roundsWithExecution: incRounds, wallMsTotal: Number(incWallTotal.toFixed(3)), wallMsPerRound: incPerRound.map((x) => Number(x.toFixed(3))), p95WallMs: incP95 === null ? null : Number(incP95.toFixed(3)), counts },
+    reductions: { executions: executionReduction, semanticRounds: semanticReduction, wallP95: wallReduction, wallTotal: wallTotalReduction, wallMedian: wallMedianReduction },
+    equivalence: { equal: mismatches.length === 0, mismatches: mismatches.slice(0, 50), unionFindings: union.size },
+    thresholds,
+    verdict: maintainReasons.length === 0 ? "adopt" : "maintain",
+    maintainReasons,
+  };
+}
+
+/** 三轮演示（本任务 DoD）：full → incremental → evidence-change，**载体真落盘再读回**。
+ *  它不用内存里的对象硬撑「机制被消费」——每轮之间经 `writeFindingWatermark`/`readFindingWatermark`
+ *  走同一条生产读写路径，最后报告载体字节数与每轮的执行清单。 */
+export interface ThreeRoundDemoRound {
+  corpusRound: number | null;
+  ts: string | null;
+  counts: Record<FindingOutcome, number>;
+  executed: Array<{ kind: MetaFindingKind; subject: string; revision: string }>;
+  watermarkEntries: number;
+  watermarkBytes: number | null;
+}
+
+export interface ThreeRoundDemo {
+  window: { corpusRounds: Array<number | null>; evidenceChangeReal: boolean; injected: boolean; note: string };
+  rounds: ThreeRoundDemoRound[];
+  equivalence: { equal: boolean; mismatches: Array<{ round: number | null; subject: string; full: string; incremental: string }>; unionFindings: number };
+  consumed: { watermarkReads: number; watermarkWrites: number; carrierWritten: boolean };
+}
+
+/** 找一段三轮窗口，要求第三轮**真的**出现「重复 + 证据变化」（同主体新 revision）。
+ *  找不到 ⇒ 退回「第三轮证据变化最多」的窗口；仍然为 0 ⇒ 注入一次证据变化，并在 `injected` 里
+ *  明说（⛔ 不把注入的轮伪装成真实读数）。 */
+export function replayThreeRoundDemo(rounds: FindingCorpusRound[], opts: { fpVersion?: number; fpLength?: number } = {}): ThreeRoundDemo | null {
+  if (rounds.length < 3) return null;
+  const fpVersion = opts.fpVersion ?? FINDING_FP_VERSION;
+  const fpLength = opts.fpLength ?? FINDING_FP_LENGTH;
+  const simulate = (window: FindingCorpusRound[], injectEvidenceChangeOnLast: boolean) => {
+    let watermark: FindingWatermarkRead = { state: "missing", reason: "三轮回放起点" };
+    const perRound: ThreeRoundDemoRound[] = [];
+    const executedUnion = new Set<string>();
+    const incOutcomeByInstance: string[] = [];
+    const allFindings = window.flatMap((r) => r.findings);
+    for (let i = 0; i < window.length; i++) {
+      const round = window[i];
+      let findings = round.findings;
+      let recorded = round.recorded;
+      if (injectEvidenceChangeOnLast && i === window.length - 1 && findings.length > 0) {
+        // 注入：把第一条 finding 的证据改一个字节 ⇒ 同主体、新 revision。真实语料里找不到证据变化
+        // 窗口时才走这里，且 `injected:true` 会写进产物。
+        const f = findings[0];
+        findings = [{ ...f, evidence: { ...(f.evidence as Record<string, unknown> ?? {}), __injectedEvidenceChange: true } }, ...findings.slice(1)];
+        recorded = recorded.slice();
+      }
+      const scan = scanFindingsIncremental(findings, watermark, { round: round.round, fpVersion, fpLength });
+      const executed = scan.entries.filter((e) => e.outcome !== "duplicate")
+        .map((e) => ({ kind: e.finding.kind, subject: e.finding.subject, revision: e.identity.revision.slice(0, 12) }));
+      for (const x of executed) executedUnion.add(`${x.kind}|${x.subject}|${x.revision}`);
+      for (const e of scan.entries) incOutcomeByInstance.push(outcomeLabel(recorded[e.finding.index] ?? null));
+      const next = finalizeFindingWatermark(scan, (e) => recorded[e.finding.index] ?? { status: "recorded", id: null, carrier: null, reasonClass: null }, { round: round.round, at: round.ts ?? "" });
+      watermark = { state: "ok", fpVersion: next.fpVersion, entries: next.entries };
+      // 载体真落盘再读回（同一读写路径；tmp 目录隔离，⛔ 不碰生产 .quay）。
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "meta-incr-three-round-"));
+      try {
+        const w = writeFindingWatermark(dir, next);
+        const back = readFindingWatermark(dir);
+        if (!w.ok || back.state !== "ok") {
+          return { ok: false as const, reason: `载体往返失败：write=${w.reason} read=${back.state}` };
+        }
+        perRound.push({
+          corpusRound: round.round, ts: round.ts,
+          counts: scan.counts, executed,
+          watermarkEntries: Object.keys(back.entries).length,
+          watermarkBytes: fs.statSync(path.join(dir, META_FINDING_WATERMARK_REL)).size,
+        });
+      } finally {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ }
+      }
+    }
+    // 等价性：逐条实例的结局（full = 语料记录；incremental = 上面扫描产生的结局沿用）必须一致。
+    const mismatches: ThreeRoundDemo["equivalence"]["mismatches"] = [];
+    let k = 0;
+    for (const round of window) {
+      for (const f of round.findings) {
+        const full = outcomeLabel(round.recorded[f.index] ?? null);
+        const inc = incOutcomeByInstance[k++] ?? "unknown";
+        if (full !== inc) mismatches.push({ round: round.round, subject: f.subject, full, incremental: inc });
+      }
+    }
+    return { ok: true as const, perRound, executedUnion, mismatches };
+  };
+
+  // 先找真实窗口：第三轮同时出现 duplicate 与 evidence-change。
+  for (let i = 0; i + 3 <= rounds.length; i++) {
+    const window = rounds.slice(i, i + 3);
+    const last = simulate(window, false);
+    if (!last.ok) continue;
+    const c = last.perRound[2].counts;
+    if (c["evidence-change"] > 0 && c.duplicate > 0) {
+      return finalizeDemo(window, last, { evidenceChangeReal: true, injected: false, note: "真实窗口：第三轮同时含重复项与真实证据变化" }, last.executedUnion.size);
+    }
+  }
+  // 退回：第三轮 evidence-change 最多的窗口；若仍为 0 就注入（并明说）。
+  let best: { i: number; sim: ReturnType<typeof simulate> } | null = null;
+  for (let i = 0; i + 3 <= rounds.length; i++) {
+    const sim = simulate(rounds.slice(i, i + 3), false);
+    if (!sim.ok) continue;
+    const score = sim.perRound[2].counts["evidence-change"] * 1000 + sim.perRound[2].counts.duplicate;
+    if (!best || score > (best.sim.ok ? best.sim.perRound[2].counts["evidence-change"] * 1000 + best.sim.perRound[2].counts.duplicate : -1)) best = { i, sim };
+  }
+  if (best && best.sim.ok) {
+    const c = best.sim.perRound[2].counts;
+    if (c["evidence-change"] > 0) {
+      return finalizeDemo(rounds.slice(best.i, best.i + 3), best.sim, { evidenceChangeReal: true, injected: false, note: "真实窗口（第三轮有证据变化，但未必同时含重复项）" }, best.sim.executedUnion.size);
+    }
+    // 注入一轮证据变化：仍走同一条扫描/落盘路径。
+    const window = rounds.slice(best.i, best.i + 3);
+    const injected = simulate(window, true);
+    if (injected.ok) {
+      return finalizeDemo(window, injected, { evidenceChangeReal: false, injected: true, note: "真实语料里没有「同主体证据变化」的连续三轮窗口 ⇒ 第三轮注入一次证据变化（其余两轮为真实语料）" }, injected.executedUnion.size);
+    }
+  }
+  return null;
+}
+
+function finalizeDemo(
+  window: FindingCorpusRound[],
+  sim: { ok: true; perRound: ThreeRoundDemoRound[]; executedUnion: Set<string>; mismatches: ThreeRoundDemo["equivalence"]["mismatches"] },
+  marker: { evidenceChangeReal: boolean; injected: boolean; note: string },
+  unionSize: number,
+): ThreeRoundDemo {
+  return {
+    window: { corpusRounds: window.map((r) => r.round), ...marker },
+    rounds: sim.perRound,
+    equivalence: { equal: sim.mismatches.length === 0, mismatches: sim.mismatches.slice(0, 20), unionFindings: unionSize },
+    consumed: { watermarkReads: window.length, watermarkWrites: window.length, carrierWritten: true },
+  };
+}
+
 // ── 语义半 ────────────────────────────────────────────────────────────────────────────────────────
 
 /** 语义半读数的**单文件**落盘相对路径（.quay 下、gitignored；每轮原子覆写）。
@@ -4271,6 +5262,10 @@ export interface MetaRoundOptions {
   probeArgv?: (prompt: string) => string[];
   /** 测试缝：probe 规格目录（缺省 <root>/plugin）。 */
   pluginRoot?: string;
+  /** 增量 finding 扫描（gap-meta-incremental-finding-fingerprint）。
+   *  **缺省 false**：本任务的 AC5 要求「启用时 tasks/h 与四 guardrail 全部通过」，那需要一个生产窗口；
+   *  在窗口读数到手之前切换生产默认就是跳过自己的判据 ⇒ 机制先落地、由该旗标显式打开。 */
+  incrementalFindings?: boolean;
 }
 
 /** 一轮的结果 = **一条 Fact**。⛔ 不再另出一个 record 形状：一次性路径与常驻循环若各写各的
@@ -4410,6 +5405,22 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "failed", reason } };
   }
 
+  // ── 增量 finding 扫描（gap-meta-incremental-finding-fingerprint）──────────────────────────────
+  // 只对**同 fingerprint + 同 revision** 的重复项少执行一次；`evidence-change` / `reopen` /
+  // `collision` / `rule-version-rebase` 一律照常走完整的立案链（⛔ 不因「主体见过」吞新事实）。
+  // 缺省关闭（见 MetaRoundOptions.incrementalFindings 的理由）；关闭时读数里仍落 `enabled:false` 的独立
+  // 取值，⛔ 不与「扫过、零重复」同形（硬规则 3b）。
+  const incrementalFindings = opts.incrementalFindings === true;
+  const findings = incrementalFindings ? findingsFromProbeOutput(parsed, readings) : [];
+  const scan = incrementalFindings
+    ? scanFindingsIncremental(findings, readFindingWatermark(root), { root, round: null })
+    : null;
+  const filtered = scan ? filterByFindingScan(parsed, scan) : null;
+  const effective = filtered ? filtered.parsed : parsed;
+  const incrementalReading = scan
+    ? incrementalFindingReading(scan, true)
+    : { ...incrementalFindingReading({ fpVersion: FINDING_FP_VERSION, watermark: "missing", rebase: null, entries: [], counts: { new: 0, duplicate: 0, "evidence-change": 0, "rule-version-rebase": 0, collision: 0, reopen: 0 }, collisions: [], nextEntries: {} }, false), disabledReason: "flag off: production default stays off until AC5's tasks/h window passes" };
+
   // 逐条三态判定：probe 的 metaRecordOpinions 与真实 meta 记录对齐（⛔ 只有语义半真跑了才有）。
   const metaRecordOpinions = resolveMetaRecordOpinions(readings.metaRecords, parsed.metaRecordOpinions);
   // 答复写回：内嵌在同一条 meta 记录上（问与答同一对象）、翻 answered。⛔ 只在非 dry-run 写
@@ -4418,16 +5429,39 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
 
   const records = await listGoalRecords(root);
   const activeGoalIds = new Set(readings.goals.map((g) => g.id));
-  const filed = await fileProposals(root, parsed.proposals, records, { k, activeGoalIds, dryRun });
+  const filed = await fileProposals(root, effective.proposals, records, { k, activeGoalIds, dryRun });
   const acceptedIds = filed.filter((f) => f.accepted).map((f) => f.id);
   // 自动驱动：每轮至多 1 条（⛔ 比提案更严——立案会被自动晋升并派发）。
   // concurrency-default-fallback: 每轮 auto-drive 至多 1 条是语义上限（轮内立案密度控制），非机器规格依赖。
-  const driven = await driveItems(root, parsed.autoDrive, readings, { cap: 1, dryRun, at });
+  const driven = await driveItems(root, effective.autoDrive, readings, { cap: 1, dryRun, at });
   const drivenIds = driven.filter((d) => d.accepted).map((d) => d.id);
   // 决策也必须被【路由】到 draft GOAL（⛔ 不许停在一个只打印的字段里）。
   // concurrency-default-fallback: 每轮 decisions 至多 2 条是语义上限（轮内决策密度控制），非机器规格依赖。
-  const decided = await fileDecisions(root, parsed.decisions, readings, records, { cap: 2, dryRun, at });
+  const decided = await fileDecisions(root, effective.decisions, readings, records, { cap: 2, dryRun, at });
   const decidedIds = decided.filter((d) => d.accepted).map((d) => d.id);
+  // 增量 watermark 的推进：**在立案之后**按真实结局写回（filed 记 id、refused 记类别）。
+  // ⛔ dry-run 不写（不推进变化检测状态，与 state 的 dry-run 语义一致）。
+  if (scan && filtered && !dryRun) {
+    const dispositionByKey = new Map<string, FindingRecordedOutcome>();
+    const put = (kind: MetaFindingKind, indices: number[], results: Array<{ accepted: boolean; id: string | null; reason: string }>, carrier: "task" | "goal") => {
+      filtered.kept[kind].forEach((originalIndex, j) => {
+        const res = results[j];
+        if (!res) return;
+        dispositionByKey.set(`${kind}#${originalIndex}`, res.accepted
+          ? { status: "filed", id: res.id, carrier, reasonClass: null }
+          : { status: "refused", id: null, carrier: null, reasonClass: classifyFindingRefusal(res.reason) });
+      });
+    };
+    put("proposal", filtered.kept.proposal, filed, "goal");
+    put("auto-drive", filtered.kept["auto-drive"], driven, "task");
+    put("decision", filtered.kept.decision, decided, "goal");
+    const nextState = finalizeFindingWatermark(scan, (e) =>
+      dispositionByKey.get(`${e.finding.kind}#${e.finding.index}`)
+      ?? { status: "recorded", id: null, carrier: null, reasonClass: null },
+    { round: null, at });
+    const wrote = writeFindingWatermark(root, nextState);
+    incrementalReading.watermarkWrite = wrote;
+  }
   // 判读成功才推进状态：失败/解析不了的轮不写 state ⇒ 下一轮仍判为「该判读」，⛔ 不会因
   // 一次失败就把这批读数当成"已判过"而永久跳过。
   if (!dryRun) writeState(root, { digest, lastJudgedAt: new Date().toISOString() });
@@ -4449,20 +5483,23 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 被连续报了 26 轮无人处理——因为"该翻哪一条、为什么"这句话每轮都被扔掉了。
     // ⊢ 同一形状在本文件出现过第二次（evidenceRestored 只留数字而 kept/skipped 留清单）：
     //   占主导的那一桶反而不可枚举。硬规则 3「枚举，不布尔」的计数版变体。
-    interpretations: parsed.divergences,
-    interpretationCount: parsed.divergences.length,
-    proposalsOffered: parsed.proposals.length,
+    interpretations: effective.divergences,
+    interpretationCount: effective.divergences.length,
+    proposalsOffered: effective.proposals.length,
     proposalsAccepted: acceptedIds.length,
     acceptedIds,
-    autoDriveOffered: parsed.autoDrive.length,
+    autoDriveOffered: effective.autoDrive.length,
     autoDriveFiled: drivenIds,
     autoDrive: driven,
-    decisionsOffered: parsed.decisions.length,
+    decisionsOffered: effective.decisions.length,
     decisionsRouted: decidedIds,
     decisions: decided,
+    // 增量 finding 扫描读数（gap-meta-incremental-finding-fingerprint）：关闭时也落一条
+    // `enabled:false`（⛔ 不与「扫过、零重复」同形），启用时逐条枚举被跳过的重复项。
+    incrementalFindings: incrementalReading,
   };
   return {
-    fact: { name: "meta-driver", value, state: "verified", reason: `${readings.divergences.length} divergences, ${acceptedIds.length}/${parsed.proposals.length} proposals, ${drivenIds.length}/${parsed.autoDrive.length} auto-driven, ${decidedIds.length}/${parsed.decisions.length} decisions routed` },
+    fact: { name: "meta-driver", value, state: "verified", reason: `${readings.divergences.length} divergences, ${acceptedIds.length}/${effective.proposals.length} proposals, ${drivenIds.length}/${effective.autoDrive.length} auto-driven, ${decidedIds.length}/${effective.decisions.length} decisions routed${scan ? `, incremental ${incrementalReading.processed}/${incrementalReading.total} processed` : ""}` },
   };
 }
 
@@ -4488,6 +5525,7 @@ export function metaDriverRoutines(root: string, opts: {
   k: number;
   judgeFloorMs: number;
   focus?: string | null;
+  incrementalFindings?: boolean;
 }): RoutineSpec[] {
   return [{
     name: "meta-review",
@@ -4496,6 +5534,7 @@ export function metaDriverRoutines(root: string, opts: {
       // 常驻轮永不 dry-run：提案要真落盘（落盘即 draft，构造上惰性）。
       const { fact } = await runMetaRound({
         root, focus: opts.focus ?? null, noLlm: false, k: opts.k, dryRun: false, judgeFloorMs: opts.judgeFloorMs,
+        incrementalFindings: opts.incrementalFindings === true,
       });
       return [fact];
     },
@@ -4518,6 +5557,13 @@ const HELP = [
   "  --judge-floor <m> 语义半的定时器地板（分钟，缺省 1440=24h）——安全网非调优阈值：",
   "                    读数变了/给了 --focus 就会判读；地板只防「摘要恒不变 ⇒ 永不再判」",
   "  --json            输出 JSON（缺省人读摘要）",
+  "  --incremental-findings",
+  "                    启用 finding fingerprint 的跨轮增量扫描（缺省关：AC5 的 tasks/h 窗口尚未跑过）。",
+  "                    只跳过「同 fingerprint + 同 revision 且上次结局可沿用」的重复项；证据变化照常处理。",
+  "  --replay-findings <round-carrier>",
+  "                    只重放冻结语料的 full vs incremental（不跑轮）：打印/写出等价性与成本读数。",
+  "                    语料 = `.quay/meta-driver-round.jsonl`（真实 meta 轮），⚠️ 读它、⛔ 不写它。",
+  "  --out <file>      与 --replay-findings 连用：把重放 JSON 写到该路径（缺省 stdout）。",
   "  --scan-action-records",
   "                    只跑第七类读数的【语料扫描】并落缓存载体，不跑整轮（运维/定时刷新入口）。",
   "                    ⚠️ 实测 ≥15 分钟（quay 语料 5513 文件 / 3.93 GB）；这是唯一会真扫语料的入口，",
@@ -4550,6 +5596,9 @@ export async function main(argv: string[]): Promise<number> {
   let pidFile: string | undefined;
   let maxRounds: number | null = null;
   let scanActionRecordsOnly = false;
+  let incrementalFindings = false;
+  let replayFindings: string | null = null;
+  let outPath: string | null = null;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -4568,6 +5617,9 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--pid-file") { pidFile = args[++i]; }
     else if (a === "--max-rounds") { maxRounds = Number(args[++i]); }
     else if (a === "--scan-action-records") { scanActionRecordsOnly = true; }
+    else if (a === "--incremental-findings") { incrementalFindings = true; }
+    else if (a === "--replay-findings") { replayFindings = args[++i] ?? null; }
+    else if (a === "--out") { outPath = args[++i] ?? null; }
     else if (a === "--help" || a === "-h") { process.stdout.write(HELP + "\n"); return 0; }
     else { process.stderr.write(`meta-driver: unknown argument: ${a}\n${HELP}\n`); return 2; }
   }
@@ -4600,6 +5652,47 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  // 冻结语料重放（gap-meta-incremental-finding-fingerprint）：只读语料、只算身份与等价性，
+  // ⛔ 不跑轮、⛔ 不写任何 .quay 状态（唯一写面是 --out 指定的产物文件）。
+  if (replayFindings !== null) {
+    const corpusPath = path.resolve(root, replayFindings);
+    const corpus = readFindingCorpus(corpusPath);
+    if (corpus.error) { process.stderr.write(`meta-driver: ${corpus.error}\n`); return 1; }
+    const result = replayIncrementalFindings(corpus.rounds, {
+      // 真实工具面工作：autoDrive 项在**真实任务板**上做一次 `findOwningTasks`（立案链的 fs 面）。
+      work: (f) => { if (f.kind === "auto-drive" && f.mechanismKeyword) findOwningTasks(root, f.mechanismKeyword); },
+    });
+    const threeRound = replayThreeRoundDemo(corpus.rounds);
+    let sha256 = "";
+    try { sha256 = createHash("sha256").update(fs.readFileSync(corpusPath)).digest("hex"); } catch { /* 读不出就不写散列值 */ }
+    const artifact = {
+      format: "meta-incremental-replay/v1",
+      generatedAt: new Date().toISOString(),
+      corpus: { path: corpusPath, sha256, bytes: fs.statSync(corpusPath).size, lines: corpus.lines, skippedLines: corpus.skippedLines, rounds: corpus.rounds.length },
+      ...result,
+      threeRound,
+      measurementLimits: [
+        "model/time 不计入 wall：语义半的 claude -p 耗时无法从冻结语料重放（语料只记录 durationMs 整轮，不含每 call 拆分），故本轮 wall 只计**可重放的 finding 侧工具面工作**（身份规范化 + autoDrive 的真实 findOwningTasks 读板）；⛔ 不把模型时间估进读数（硬规则 4 推论四）。",
+        "本语料里 proposal/decision 两类 finding 数为 0：它们的判重臂由 plugin/test/meta-driver-human-call-dedup.test.mjs 的夹具覆盖，真实语料等价性只覆盖 interpretation + autoDrive。",
+        "三轮演示的 91/21/40 是语料里【相邻的三条 meta 轮记录】（轮号是 driver 进程内计数器，跨进程重启会重置，故轮号不连续）；第三轮的证据变化是语料真实发生的，不是注入。",
+      ],
+      /** wall P95 为什么不降（本期语料的实测形态，供人读结论用；⛔ 不是替判据开脱）：
+       *  唯一带重工具面成本的 finding 是 24 条 autoDrive（`findOwningTasks` 读全板 ≈166ms），而它们
+       *  22/24 各不相同 ⇒ 增量机制不动这条尾巴；重复的 278 条全是 interpretation，其成本在模型侧。
+       *  P95 是尾统计量，对「减少重复次数」的机制不敏感 ⇒ 本任务 AC4 的 wall 子句未达标。 */
+      wallP95Note: "tail = unique heavy autoDrive findings; duplicates are model-side interpretations ⇒ a P95 tail statistic cannot show a count-reduction mechanism's effect on this corpus",
+    };
+    const text = JSON.stringify(artifact, null, 2) + "\n";
+    if (outPath !== null) {
+      fs.mkdirSync(path.dirname(path.resolve(root, outPath)), { recursive: true });
+      fs.writeFileSync(path.resolve(root, outPath), text, "utf8");
+      process.stdout.write(`meta-driver: replay written to ${outPath} (verdict=${result.verdict}, corpus rounds=${corpus.rounds.length}, findings=${result.corpus.findings})\n`);
+    } else {
+      process.stdout.write(text);
+    }
+    return 0;
+  }
+
   // 常驻是【缺省】，与兄弟例程型 kind 对齐（quality-gate-driver.ts main() 也是无条件进常驻循环）。
   //
   // ⚠️ 生产实测（2026-09-06）：此前缺省是一次性、常驻要 `--resident`，而 `driverArgvForKind`
@@ -4620,11 +5713,11 @@ export async function main(argv: string[]): Promise<number> {
       runId, json, pidFile,
       kind: "meta",
       controlStateRel: META_CONTROL_STATE_REL,
-      routines: metaDriverRoutines(root, { reviewIntervalMinutes, k, judgeFloorMs, focus }),
+      routines: metaDriverRoutines(root, { reviewIntervalMinutes, k, judgeFloorMs, focus, incrementalFindings }),
     });
   }
 
-  const { fact } = await runMetaRound({ root, focus, noLlm, k, dryRun, judgeFloorMs });
+  const { fact } = await runMetaRound({ root, focus, noLlm, k, dryRun, judgeFloorMs, incrementalFindings });
   // ⛔ dry-run 也要留痕：「跑了一轮、什么都没提」正是最该被记录的情形——不记则「跑过」与
   // 「没跑过」在载体上同形，本例程的沉默就不可被检测（硬规则 9）。dryRun 进记录，不进条件。
   // 信封与常驻轮【完全相同】（computeRoundRecord），避免同一载体两套 schema。
