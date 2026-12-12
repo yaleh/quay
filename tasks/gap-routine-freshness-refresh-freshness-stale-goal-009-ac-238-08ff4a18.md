@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-238-08ff4a18
 title: "freshness-refresh: upgrade-face evidence is 106.11h
   (2026-12-07T23:55:21Z) old with d=169 of K=200 (fresh re-read 10:17Z: d=172,
   margin 28) — 6.7h of the window is already inside o"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
