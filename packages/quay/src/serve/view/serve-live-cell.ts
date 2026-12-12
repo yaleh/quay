@@ -12,9 +12,9 @@
 
 import type { IncomingMessage } from "node:http";
 import type { LiveResult, WorkerOutcomeRecord } from "../../observation.ts";
-import { DEFAULT_LANG, type Lang, html, escapeHtml, pad2 } from "./serve-render.ts";
+import { DEFAULT_LANG, type Lang, html, escapeHtml } from "./serve-render.ts";
 import { dashboardLabelsFor, fillLabel } from "./serve-i18n.ts";
-import { awaitingLandMs, formatAwaitingDuration, suiteSuffix } from "./serve-live-format.ts";
+import { awaitingLandMs, formatAwaitingDuration, hhmm, suiteSuffix } from "./serve-live-format.ts";
 import { FIXED_GANTT_LANES, mergeLiveAndHistoryIntervals, packLanes, type LiveGanttInterval } from "../../dashboard-kernel.ts";
 
 // gap-webui-dashboard-tests-card-latest-round-no-live-signal: elapsed-time formatter for a suite
@@ -178,9 +178,10 @@ function livePhaseColorToken(phase: string | null): string {
   return phase === "landed" ? "--color-positive-700" : phase === "awaiting-land" ? "--color-accent-800" : phase === "fan-in" ? "--color-accent-700" : "--color-neutral-400";
 }
 
-// gap-routine-semantic-dedup-scan-pad2: `pad2` is imported above from ./serve-render.ts (the
-// serve-layer re-export of the core leaf) — this module redeclared a byte-equivalent copy. The
-// sparklineSvg inner copy at ~:609 stays: its source is serialized via Function#toString().
+// gap-routine-semantic-dedup-scan-pad2 / -hhmm-formatter-x3: `pad2` moved to the core leaf
+// `packages/quay/src/pad.ts`; `hhmm` now comes from ./serve-live-format.ts (the view leaf). This
+// module's three SVG renderers each used to redeclare the same two-line closure. The sparklineSvg
+// inner copy in serve-dashboard.ts stays: its source is serialized via Function#toString().
 
 /** A segmented absolute-wall-clock timeline bar (G and H share this ONE horizontal-axis conversion).
  *  Each segment is `[startMs, endMs]` on an axis spanning the past `windowHours` ending at
@@ -228,10 +229,6 @@ export function renderTimelineBarSvg(
     })
     .join("");
 
-  const hhmm = (t: number): string => {
-    const d = new Date(t);
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  };
   const axis = `<line x1="${pad}" y1="${axisY}" x2="${W - pad}" y2="${axisY}" stroke="var(--color-neutral-300)"></line>`;
   const leftLabel = `<text x="${pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${hhmm(windowStartMs)}</text>`;
   const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${hhmm(windowEndMs)}</text>`;
@@ -274,10 +271,6 @@ export function renderLiveSwimlaneSvg(
   const axisY = top + rows.length * laneH + 6;
   const H = axisY + 12;
   const X = (t: number): number => plotL + ((t - windowStartMs) / spanMs) * plotW;
-  const hhmm = (t: number): string => {
-    const d = new Date(t);
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  };
 
   const bars = rows
     .map((t, i) => {
@@ -383,10 +376,6 @@ export function renderLiveGanttSvg(
   const axisY = top + FIXED_GANTT_LANES * laneH + 6;
   const H = axisY + 12;
   const X = (t: number): number => plotL + ((t - windowStartMs) / spanMs) * plotW;
-  const hhmm = (t: number): string => {
-    const d = new Date(t);
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  };
 
   const laneLines: string[] = [];
   for (let i = 0; i < FIXED_GANTT_LANES; i++) {
