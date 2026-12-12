@@ -1,10 +1,10 @@
 {
   "schema": "quay.execution-throughput-profile",
   "version": 1,
-  "generatedAt": "2026-12-11T00:08:13.371Z",
+  "generatedAt": "2026-12-12T17:30:24.984Z",
   "window": {
-    "start": "2026-12-07T23:00:00.000Z",
-    "end": "2026-12-10T23:00:00.000Z",
+    "start": "2026-12-09T17:00:00.000Z",
+    "end": "2026-12-12T17:00:00.000Z",
     "hours": 72,
     "timezone": "UTC"
   },
@@ -124,2097 +124,26 @@
     "acceptedLandedDefinition": "distinct task ids with a done-flip commit on the target branch inside the window; the flip is fan-in's product after acceptance, not re-adjudicated here"
   },
   "inputs": {
-    "mode": "snapshot",
-    "snapshotPath": ".quay/execution-profile-snapshot-2026-12-10T23Z",
-    "frozen": true,
-    "manifestSha256": "0e81759618425b105ce61b21a3e4824cd94efb91206be86b581543eee53a8c69"
+    "mode": "live",
+    "snapshotPath": null,
+    "frozen": false,
+    "manifestSha256": "c235486f46e13dc62eeee6688b99abd1b996a29396b8156100e60f2b6fbce562"
   },
   "projects": [
-    {
-      "id": "claudecodeui",
-      "root": "/data/home/yale/work/claudecodeui",
-      "evaluated": true,
-      "reason": null,
-      "targetBranch": "develop",
-      "head": "8ae31391bc320d3f245f61913ad282ffe83f4bd8",
-      "sources": [
-        {
-          "type": "checker-cost",
-          "path": "/data/home/yale/work/claudecodeui/.quay/checker-cost.jsonl",
-          "sha256": "c612a513ca8f3eaf949b024f7fb35d9f921875c2f2382568c36acecd88133660",
-          "lineCount": 747034,
-          "windowRecordCount": 27057,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "fan-in-step-trace",
-          "path": "/data/home/yale/work/claudecodeui/.quay/fan-in-step-trace.jsonl",
-          "sha256": "e6559c82ec55ff609e29a851a775bde13789a88457029b96c928391c7de133d6",
-          "lineCount": 38974,
-          "windowRecordCount": 2483,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "per-task-suite-records",
-          "path": "/data/home/yale/work/claudecodeui/.quay/per-task-suite-records.jsonl",
-          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "lineCount": 3,
-          "windowRecordCount": 0,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "promotion-outcome",
-          "path": "/data/home/yale/work/claudecodeui/.quay/promotion-outcome.jsonl",
-          "sha256": "cd32b7ea171ba7d242f00dbb1986a151819cf5487e68b92d3470c50496da5fd3",
-          "lineCount": 137384,
-          "windowRecordCount": 3648,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "task-status-events",
-          "path": "/data/home/yale/work/claudecodeui/.quay/task-status-events.jsonl",
-          "sha256": "d7fca65d694b64bf94e0960c63891425a041efc1250c547bf4374fd42598a475",
-          "lineCount": 3566,
-          "windowRecordCount": 613,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "verification-round",
-          "path": "/data/home/yale/work/claudecodeui/.quay/verification-round.jsonl",
-          "sha256": "6f6ba2a3aaa94bb3d1d190fab333344ec3e7559fb3c5b21e9ae87a1fb9f88c6c",
-          "lineCount": 2280,
-          "windowRecordCount": 126,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "worker-outcome",
-          "path": "/data/home/yale/work/claudecodeui/.quay/worker-outcome.jsonl",
-          "sha256": "f0bf0a87422b54ffebffaea8de6cd50ae74945da5e3a2a0b58d0eb1c720eb284",
-          "lineCount": 2712,
-          "windowRecordCount": 134,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "worker-round",
-          "path": "/data/home/yale/work/claudecodeui/.quay/worker-round.jsonl",
-          "sha256": "7f4ea4c9fef8fb3fd5cbff8ba738dfa19fd6c8e789fb8f38fe859af4881a9513",
-          "lineCount": 123041,
-          "windowRecordCount": 3716,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        }
-      ],
-      "stages": [
-        {
-          "id": "queue",
-          "label": "queue (ready → worker start)",
-          "unit": "ms",
-          "carrier": "task-status-events.jsonl + promotion-outcome.jsonl → worker-outcome.started_at",
-          "definition": "latest ready transition at or before a worker round's started_at, subtracted from it",
-          "caveat": "one sample per worker round that has a ready anchor; a task re-entering ready yields a new anchor",
-          "evaluated": true,
-          "reason": null,
-          "n": 133,
-          "p50": 271675,
-          "p95": 8807638,
-          "min": 10431,
-          "max": 15112810
-        },
-        {
-          "id": "selector",
-          "label": "selector (LLM pick)",
-          "unit": "ms",
-          "carrier": "(none)",
-          "definition": "duration of the selector LLM call",
-          "caveat": "NOT-EVALUATED in every project: worker-round records the pick and worker-outcome a free-text reason, but neither records the call's duration. Refusing to synthesize it is the point.",
-          "evaluated": false,
-          "reason": "no-carrier: no raw carrier records the selector call's duration (worker-round records the pick; worker-outcome records a free-text reason); the instrument will not synthesize one",
-          "n": null,
-          "p50": null,
-          "p95": null,
-          "min": null,
-          "max": null
-        },
-        {
-          "id": "worker-llm",
-          "label": "worker session wall (LLM-driven loop)",
-          "unit": "ms",
-          "carrier": "worker-outcome: worker_exited_at − started_at (fallbacks lock_requested_at / suite_started_at)",
-          "definition": "one worker session, from spawn to the worker process exiting (fan-in EXCLUDED)",
-          "caveat": "wall_clock_ms is NOT used here: the carriers set ended_at = fanin_ended_at, so wall_clock_ms spans worker + fan-in. Raw carriers also do not split LLM turns from the tool/shell calls the session issues; this is the upper bound of the LLM-driven segment, not a pure token-latency reading. retry.workerEndSource records which field supplied the end for each sample; records with none are excluded and counted.",
-          "evaluated": true,
-          "reason": null,
-          "n": 134,
-          "p50": 692674,
-          "p95": 2125310,
-          "min": 118508,
-          "max": 3543266
-        },
-        {
-          "id": "tool",
-          "label": "tool (checker invocation)",
-          "unit": "ms",
-          "carrier": "checker-cost.jsonl ms",
-          "definition": "one mechanical checker/gate invocation",
-          "caveat": "checker-cost is written by the gate runner, so this is the check phase's tool cost, not the worker's in-session tool calls",
-          "evaluated": true,
-          "reason": null,
-          "n": 27057,
-          "p50": 2050,
-          "p95": 3648,
-          "min": 23,
-          "max": 27169
-        },
-        {
-          "id": "shell",
-          "label": "shell (fan-in subprocess steps)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step-end durationMs (merge-develop, anti-drift, typecheck, doc-check, anti-drift-land, ac-gate, read-develop, worktree-add, merge)",
-          "definition": "one non-suite, non-ff fan-in subprocess step",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 724,
-          "p50": 97,
-          "p95": 17083,
-          "min": 2,
-          "max": 20860
-        },
-        {
-          "id": "scoped-test",
-          "label": "scoped-test (task-scoped gate)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=scoped-gate; fallback per-task-suite-records.durationMs",
-          "definition": "the task-scoped test gate run inside fan-in",
-          "caveat": null,
-          "evaluated": false,
-          "reason": "no-executed-samples: 131 scoped-gate step-end records, 0 executed (cacheHit=0, skipped=131; reasons={\"no-scoped-command-declared\":131})",
-          "n": null,
-          "p50": null,
-          "p95": null,
-          "min": null,
-          "max": null
-        },
-        {
-          "id": "suite",
-          "label": "suite (full verification round)",
-          "unit": "ms",
-          "carrier": "verification-round.jsonl durationMs",
-          "definition": "one full verification-round suite run",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 126,
-          "p50": 241858,
-          "p95": 445626,
-          "min": 220359,
-          "max": 532396
-        },
-        {
-          "id": "fan-in",
-          "label": "fan-in (per task run span)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl first step-begin → last step-end per (task, runId)",
-          "definition": "the wall span of one task's fan-in run",
-          "caveat": "steps may overlap (typecheck and doc-check do); this is a span, not a sum",
-          "evaluated": true,
-          "reason": null,
-          "n": 94,
-          "p50": 280695,
-          "p95": 2766963,
-          "min": 413,
-          "max": 14911102
-        },
-        {
-          "id": "land",
-          "label": "land (ff to target branch)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=ff durationMs",
-          "definition": "the fast-forward/push step that lands the branch",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 99,
-          "p50": 100,
-          "p95": 364,
-          "min": 44,
-          "max": 511
-        },
-        {
-          "id": "merge-develop",
-          "label": "merge-develop (pre-fan-in merge)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=merge-develop durationMs",
-          "definition": "merging develop into the task worktree",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 133,
-          "p50": 6,
-          "p95": 49,
-          "min": 4,
-          "max": 99
-        },
-        {
-          "id": "typecheck",
-          "label": "typecheck",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=typecheck durationMs",
-          "definition": "the fan-in typecheck step",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 131,
-          "p50": 16702,
-          "p95": 18715,
-          "min": 44,
-          "max": 20860
-        },
-        {
-          "id": "suite-wait",
-          "label": "suite-wait (worker exit → suite/fan-in start)",
-          "unit": "ms",
-          "carrier": "worker-outcome: suite_started_at − worker_exited_at; fallback fan-in-trace first begin − worker exit",
-          "definition": "time between the worker process exiting and its verification suite / fan-in beginning",
-          "caveat": "the same-record pair is preferred; the cross-carrier fan-in fallback is used only when no record carries the pair",
-          "evaluated": true,
-          "reason": null,
-          "n": 125,
-          "p50": 17566,
-          "p95": 636807,
-          "min": 517,
-          "max": 1919727
-        }
-      ],
-      "notEvaluated": [
-        {
-          "id": "selector",
-          "reason": "no-carrier: no raw carrier records the selector call's duration (worker-round records the pick; worker-outcome records a free-text reason); the instrument will not synthesize one"
-        },
-        {
-          "id": "scoped-test",
-          "reason": "no-executed-samples: 131 scoped-gate step-end records, 0 executed (cacheHit=0, skipped=131; reasons={\"no-scoped-command-declared\":131})"
-        }
-      ],
-      "stepAccounting": [
-        {
-          "step": "ac-gate",
-          "records": 99,
-          "executed": 99,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "ac-precheck",
-          "records": 126,
-          "executed": 126,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "anti-drift",
-          "records": 131,
-          "executed": 131,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "anti-drift-land",
-          "records": 99,
-          "executed": 99,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "baseline-red",
-          "records": 36,
-          "executed": 36,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 31,
-          "reasons": {
-            "watchdog-killed: baseline rerun aborted (spawn timeout after 300000ms (SIGKILL process group): bash)": 3
-          }
-        },
-        {
-          "step": "baseline-red-exempt",
-          "records": 5,
-          "executed": 5,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {
-            "task red set is verbatim-equal to the develop baseline red set (2 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 5
-          }
-        },
-        {
-          "step": "build-dist",
-          "records": 57,
-          "executed": 57,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {
-            "no quay build entry in this worktree": 57
-          }
-        },
-        {
-          "step": "delta-shadow",
-          "records": 131,
-          "executed": 131,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "develop-red-set",
-          "records": 33,
-          "executed": 33,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "doc-check",
-          "records": 131,
-          "executed": 0,
-          "cacheHit": 0,
-          "skipped": 131,
-          "failedExecutions": 0,
-          "reasons": {
-            "no-doc-check-command-declared": 131
-          }
-        },
-        {
-          "step": "ff",
-          "records": 99,
-          "executed": 99,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 7,
-          "reasons": {}
-        },
-        {
-          "step": "merge-develop",
-          "records": 133,
-          "executed": 133,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 2,
-          "reasons": {}
-        },
-        {
-          "step": "rerun",
-          "records": 45,
-          "executed": 45,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 36,
-          "reasons": {
-            "rerun-aborted": 3
-          }
-        },
-        {
-          "step": "scoped-gate",
-          "records": 131,
-          "executed": 0,
-          "cacheHit": 0,
-          "skipped": 131,
-          "failedExecutions": 0,
-          "reasons": {
-            "no-scoped-command-declared": 131
-          }
-        },
-        {
-          "step": "slice-readings-post",
-          "records": 99,
-          "executed": 0,
-          "cacheHit": 0,
-          "skipped": 99,
-          "failedExecutions": 0,
-          "reasons": {
-            "no-baseline": 99
-          }
-        },
-        {
-          "step": "suite-end",
-          "records": 125,
-          "executed": 125,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 45,
-          "reasons": {
-            "suite red": 45
-          }
-        },
-        {
-          "step": "suite-mirror",
-          "records": 40,
-          "executed": 40,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "suite-rerun-green",
-          "records": 9,
-          "executed": 9,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {
-            "in-round rerun green on 1 named file(s) — landing as green": 9
-          }
-        },
-        {
-          "step": "suite-skip",
-          "records": 5,
-          "executed": 5,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {
-            "develop-advance-doc-only-reuse": 1,
-            "doc-only-delta": 4
-          }
-        },
-        {
-          "step": "suite-start",
-          "records": 126,
-          "executed": 126,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "typecheck",
-          "records": 131,
-          "executed": 131,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        }
-      ],
-      "landed": {
-        "acceptedTasks": 92,
-        "landedCommits": 97,
-        "windowHours": 72,
-        "tasksPerHour": 1.277778,
-        "denominator": "distinct done-flip task ids / 72h window (numerator=92, commits=97)"
-      },
-      "retry": {
-        "nTasks": 94,
-        "nRounds": 134,
-        "roundsPerTaskP50": 1,
-        "roundsPerTaskP95": 3,
-        "retriesPerTaskP50": 0,
-        "retriesPerTaskP95": 2,
-        "finalStateClasses": {
-          "success": 92,
-          "legacy-alias": 0,
-          "non-landed": 42,
-          "unrecognized": 0
-        },
-        "excludedReconstructed": 0,
-        "excludedNoWorkerEnd": 0,
-        "workerEndSource": {
-          "worker_exited_at": 134,
-          "lock_requested_at": 0,
-          "suite_started_at": 0,
-          "ended_at_no_fanin": 0,
-          "none": 0
-        },
-        "denominator": "tasks with ≥1 non-reconstructed worker-outcome record in the window (nTasks); retries = rounds−1"
-      },
-      "slot": {
-        "evaluated": true,
-        "reason": null,
-        "nRounds": 3716,
-        "busyRoundRatio": 0.108181,
-        "idleRoundRatio": 0.891819,
-        "busyTimeRatio": 0.413132,
-        "meanInFlight": 0.184607,
-        "maxInFlight": 5,
-        "interRoundGapWindowMs": 600000,
-        "denominator": "time-weighted over 3716 rounds; inter-round dt capped at 600000ms"
-      },
-      "complexity": {
-        "evaluated": true,
-        "reason": null,
-        "rows": [
-          {
-            "taskId": "agy-cancel-timeout-serialization",
-            "changedLines": 2340,
-            "touchesCount": 22,
-            "testTier": "unit",
-            "workerMs": 1440070,
-            "retries": 0
-          },
-          {
-            "taskId": "agy-command-provider-attribution",
-            "changedLines": 184,
-            "touchesCount": 8,
-            "testTier": "unit",
-            "workerMs": 602852,
-            "retries": 0
-          },
-          {
-            "taskId": "agy-historical-token-usage",
-            "changedLines": 1107,
-            "touchesCount": 21,
-            "testTier": "unit",
-            "workerMs": 967222,
-            "retries": 0
-          },
-          {
-            "taskId": "agy-interrupted-tool-row",
-            "changedLines": 963,
-            "touchesCount": 19,
-            "testTier": "unit",
-            "workerMs": 3330074,
-            "retries": 0
-          },
-          {
-            "taskId": "agy-permission-mode-effective",
-            "changedLines": 2048,
-            "touchesCount": 29,
-            "testTier": "e2e",
-            "workerMs": 1902580,
-            "retries": 0
-          },
-          {
-            "taskId": "agy-route-aware-model-fallback",
-            "changedLines": 1054,
-            "touchesCount": 17,
-            "testTier": "unit",
-            "workerMs": 1000236,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-commands-facet",
-            "changedLines": 462,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 1637413,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-image-prompt-blocks",
-            "changedLines": 629,
-            "touchesCount": 13,
-            "testTier": "unit",
-            "workerMs": 1138674,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-new-session-ui-scenario",
-            "changedLines": 505,
-            "touchesCount": 9,
-            "testTier": "unit",
-            "workerMs": 1248806,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-provider-m0-measured-contract",
-            "changedLines": 2390,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 917806,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-provider-m1-read-facets",
-            "changedLines": 1826,
-            "touchesCount": 25,
-            "testTier": "unit",
-            "workerMs": 1110166,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-provider-m2-resident-acp",
-            "changedLines": 2439,
-            "touchesCount": 12,
-            "testTier": "unit",
-            "workerMs": 1448656,
-            "retries": 1
-          },
-          {
-            "taskId": "codebuddy-provider-m3-permission-bridge",
-            "changedLines": 1386,
-            "touchesCount": 8,
-            "testTier": "unit",
-            "workerMs": 561398,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-provider-m4-frontend-capabilities",
-            "changedLines": 741,
-            "touchesCount": 49,
-            "testTier": "unit",
-            "workerMs": 1915642,
-            "retries": 1
-          },
-          {
-            "taskId": "codebuddy-provider-m5-real-app-acceptance",
-            "changedLines": 881,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 3121899,
-            "retries": 2
-          },
-          {
-            "taskId": "codebuddy-provider-m6-model-catalog",
-            "changedLines": 636,
-            "touchesCount": 8,
-            "testTier": "unit",
-            "workerMs": 1160432,
-            "retries": 1
-          },
-          {
-            "taskId": "codebuddy-reject-settles-tool-row",
-            "changedLines": 1362,
-            "touchesCount": 29,
-            "testTier": "unit",
-            "workerMs": 2893576,
-            "retries": 1
-          },
-          {
-            "taskId": "codebuddy-request-ceiling-and-busy",
-            "changedLines": 5325,
-            "touchesCount": 27,
-            "testTier": "unit",
-            "workerMs": 3543266,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-resident-apply-selection",
-            "changedLines": 878,
-            "touchesCount": 16,
-            "testTier": "unit",
-            "workerMs": 1169954,
-            "retries": 0
-          },
-          {
-            "taskId": "codebuddy-skills-plugin-roots-and-mcp-scopes",
-            "changedLines": 878,
-            "touchesCount": 13,
-            "testTier": "unit",
-            "workerMs": 1709372,
-            "retries": 3
-          },
-          {
-            "taskId": "dsh-provider-m0-measured-contract",
-            "changedLines": 2045,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 1146305,
-            "retries": 0
-          },
-          {
-            "taskId": "dsh-provider-m1-read-facets",
-            "changedLines": 2128,
-            "touchesCount": 24,
-            "testTier": "unit",
-            "workerMs": 1349940,
-            "retries": 1
-          },
-          {
-            "taskId": "dsh-provider-m2-resident-acp",
-            "changedLines": 2206,
-            "touchesCount": 16,
-            "testTier": "unit",
-            "workerMs": 1136211,
-            "retries": 0
-          },
-          {
-            "taskId": "dsh-provider-m2b-permission-bridge",
-            "changedLines": 1804,
-            "touchesCount": 13,
-            "testTier": "unit",
-            "workerMs": 690431,
-            "retries": 0
-          },
-          {
-            "taskId": "dsh-provider-m3-frontend-capabilities",
-            "changedLines": 644,
-            "touchesCount": 59,
-            "testTier": "unit",
-            "workerMs": 1780193,
-            "retries": 0
-          },
-          {
-            "taskId": "dsh-provider-m3-real-app-acceptance",
-            "changedLines": 1105,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 2543406,
-            "retries": 1
-          },
-          {
-            "taskId": "dsh-provider-m3-transcript-history",
-            "changedLines": 2502,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 1379840,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-ac027-model-catalog-hydration-clobbers-create",
-            "changedLines": 159,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 467514,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-ac199-foreground-row-deterministic-open-handshake",
-            "changedLines": 131,
-            "touchesCount": 5,
-            "testTier": "e2e",
-            "workerMs": 692674,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-ac199-vite-prebundle-confighash-rejects-seed",
-            "changedLines": 664,
-            "touchesCount": 5,
-            "testTier": "e2e",
-            "workerMs": 1625258,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-ac323-voice-upstream-bind-then-publish",
-            "changedLines": 371,
-            "touchesCount": 21,
-            "testTier": "e2e",
-            "workerMs": 2097452,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-ac345-voice-spec-import-splice-parse-failure",
-            "changedLines": 14,
-            "touchesCount": 8,
-            "testTier": "e2e",
-            "workerMs": 382386,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-ac486-resident-only-criterion-supersede",
-            "changedLines": 11,
-            "touchesCount": 3,
-            "testTier": "unit",
-            "workerMs": 380150,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agent-tool-call-prevalidation",
-            "changedLines": 937,
-            "touchesCount": 9,
-            "testTier": "unit",
-            "workerMs": 1561940,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-a-decision-resident-only",
-            "changedLines": 2948,
-            "touchesCount": 50,
-            "testTier": "e2e",
-            "workerMs": 1315029,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-acp-ceiling-bounds-wall-clock-not-progress",
-            "changedLines": 552,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 820893,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-acp-thought-rows-one-per-chunk",
-            "changedLines": 530,
-            "touchesCount": 9,
-            "testTier": "unit",
-            "workerMs": 2052097,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-acp-timeout-diagnostics",
-            "changedLines": 788,
-            "touchesCount": 9,
-            "testTier": "unit",
-            "workerMs": 1203584,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-acp-turn-row-granularity-mismatch",
-            "changedLines": 1028,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 2114477,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-acp-turn-step-budget",
-            "changedLines": 794,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 1944591,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-builtin-model-catalog-stale",
-            "changedLines": 559,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 1229052,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-capability-and-login-fixes",
-            "changedLines": 258,
-            "touchesCount": 8,
-            "testTier": "unit",
-            "workerMs": 173155,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-composer-provider-label",
-            "changedLines": 384,
-            "touchesCount": 4,
-            "testTier": "unit",
-            "workerMs": 443989,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-composer-service-profile-rebind",
-            "changedLines": 1308,
-            "touchesCount": 23,
-            "testTier": "unit",
-            "workerMs": 1245916,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-cross-profile-restore-evidence",
-            "changedLines": 2090,
-            "touchesCount": 6,
-            "testTier": "unit",
-            "workerMs": 1257461,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-gateway-acp-binding",
-            "changedLines": 1677,
-            "touchesCount": 12,
-            "testTier": "unit",
-            "workerMs": 2125310,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-gateway-auth-contract",
-            "changedLines": 556,
-            "touchesCount": 6,
-            "testTier": "unit",
-            "workerMs": 597449,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-history-turn-block-identity",
-            "changedLines": 522,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 1172545,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-inbound-message-history-origin",
-            "changedLines": 337,
-            "touchesCount": 6,
-            "testTier": "unit",
-            "workerMs": 1244382,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-live-token-budget-frame",
-            "changedLines": 256,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 478040,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-profile-bound-model-selection",
-            "changedLines": 1784,
-            "touchesCount": 18,
-            "testTier": "unit",
-            "workerMs": 1356043,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-profile-catalog-refresh",
-            "changedLines": 1113,
-            "touchesCount": 16,
-            "testTier": "unit",
-            "workerMs": 1024697,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-provider-official-logo",
-            "changedLines": 1007,
-            "touchesCount": 10,
-            "testTier": "unit",
-            "workerMs": 1468676,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-resident-address-copy",
-            "changedLines": 922,
-            "touchesCount": 19,
-            "testTier": "unit",
-            "workerMs": 1383970,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-service-profile-settings",
-            "changedLines": 2466,
-            "touchesCount": 15,
-            "testTier": "unit",
-            "workerMs": 715420,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-slash-commands-available-commands-not-surfaced",
-            "changedLines": 849,
-            "touchesCount": 21,
-            "testTier": "unit",
-            "workerMs": 1524897,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-stale-profile-model-repair",
-            "changedLines": 1066,
-            "touchesCount": 13,
-            "testTier": "unit",
-            "workerMs": 759817,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-tool-names-fall-to-default-config",
-            "changedLines": 174,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 855372,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-turn-model-authoritative-resolution",
-            "changedLines": 937,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 1199074,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-chat-closed-collapsible-body-readable-text",
-            "changedLines": 197,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 863469,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-chat-error-row-drops-machine-readable-failure",
-            "changedLines": 242,
-            "touchesCount": 8,
-            "testTier": "unit",
-            "workerMs": 1015105,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-chat-turn-range-assumes-user-row",
-            "changedLines": 551,
-            "touchesCount": 6,
-            "testTier": "unit",
-            "workerMs": 1359274,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-cloudpit-architecture-review-schedule-contract",
-            "changedLines": 232,
-            "touchesCount": 3,
-            "testTier": "unit",
-            "workerMs": 607155,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-cloudpit-service-identity-rename",
-            "changedLines": 466,
-            "touchesCount": 41,
-            "testTier": "unit",
-            "workerMs": 851802,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-cloudpit-service-identity-verification",
-            "changedLines": 519,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 308689,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-codex-model-catalog-drift",
-            "changedLines": 82,
-            "touchesCount": 10,
-            "testTier": "unit",
-            "workerMs": 310807,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-composer-model-selection-send-race-and-error-visibility",
-            "changedLines": 2077,
-            "touchesCount": 35,
-            "testTier": "unit",
-            "workerMs": 2474138,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-deploy-freshness-ignore-task-only-commits",
-            "changedLines": 426,
-            "touchesCount": 3,
-            "testTier": "unit",
-            "workerMs": 207258,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-input-outline-readiness-address-lifecycle",
-            "changedLines": 1130,
-            "touchesCount": 23,
-            "testTier": "unit",
-            "workerMs": 1285262,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-provider-skill-front-matter-silent-skip",
-            "changedLines": 90,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 454888,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-quay-task-depends-on-inert-in-read-model",
-            "changedLines": 0,
-            "touchesCount": 6,
-            "testTier": "none",
-            "workerMs": 901187,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-resident-restore-stale-project-path-fallback",
-            "changedLines": 302,
-            "touchesCount": 9,
-            "testTier": "unit",
-            "workerMs": 783726,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-routine-architecture-analysis-dup-agy-secret-file-readers",
-            "changedLines": 72,
-            "touchesCount": 4,
-            "testTier": "none",
-            "workerMs": 1112869,
-            "retries": 2
-          },
-          {
-            "taskId": "gap-routine-architecture-analysis-dup-host-live-resolution",
-            "changedLines": 85,
-            "touchesCount": 4,
-            "testTier": "none",
-            "workerMs": 1502929,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-routine-architecture-analysis-dup-process-group-control-helpers",
-            "changedLines": 337,
-            "touchesCount": 4,
-            "testTier": "none",
-            "workerMs": 1030291,
-            "retries": 2
-          },
-          {
-            "taskId": "gap-routine-architecture-analysis-god-package-server-providers-coupling-hub",
-            "changedLines": 103,
-            "touchesCount": 27,
-            "testTier": "unit",
-            "workerMs": 508167,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-routine-architecture-analysis-god-package-server-voice-realtime-connection",
-            "changedLines": 1162,
-            "touchesCount": 22,
-            "testTier": "unit",
-            "workerMs": 1163292,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-running-view-session-row-document-navigation",
-            "changedLines": 330,
-            "touchesCount": 6,
-            "testTier": "e2e",
-            "workerMs": 841052,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-server-watcher-db-open-failure-exits-1-kills-resident-turns",
-            "changedLines": 750,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 636305,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-shared-file-index-stale-refresh",
-            "changedLines": 882,
-            "touchesCount": 14,
-            "testTier": "unit",
-            "workerMs": 1817269,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-suite-phase-boundary-timing",
-            "changedLines": 186,
-            "touchesCount": 3,
-            "testTier": "unit",
-            "workerMs": 1034841,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-suite-phase-timing-regression-tests",
-            "changedLines": 144,
-            "touchesCount": 3,
-            "testTier": "unit",
-            "workerMs": 484071,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-transcript-closed-surface-unmount-invariant",
-            "changedLines": 949,
-            "touchesCount": 11,
-            "testTier": "unit",
-            "workerMs": 1617218,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-transcript-follow-subpixel-reattach-and-settle",
-            "changedLines": 522,
-            "touchesCount": 4,
-            "testTier": "unit",
-            "workerMs": 717416,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-transcript-scroll-intent-unification",
-            "changedLines": 1343,
-            "touchesCount": 14,
-            "testTier": "e2e",
-            "workerMs": 2158559,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-transcript-viewport-controller-single-owner",
-            "changedLines": 2219,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 765221,
-            "retries": 0
-          },
-          {
-            "taskId": "resident-restore-window-project-priority",
-            "changedLines": 399,
-            "touchesCount": 9,
-            "testTier": "unit",
-            "workerMs": 618602,
-            "retries": 0
-          }
-        ],
-        "buckets": [
-          {
-            "axis": "changedLines",
-            "bucket": "0-50",
-            "n": 3,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=3 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=3 (below the 5-sample floor)"
-          },
-          {
-            "axis": "changedLines",
-            "bucket": "51-200",
-            "n": 12,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 133.917,
-              "workerMsP50": 602852,
-              "workerMsP95": 1502929,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 2
-            },
-            "denominator": "landed tasks in this changed-lines bucket (n)"
-          },
-          {
-            "axis": "changedLines",
-            "bucket": ">200",
-            "n": 72,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 1136.458,
-              "workerMsP50": 1229052,
-              "workerMsP95": 2893576,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 1
-            },
-            "denominator": "landed tasks in this changed-lines bucket (n)"
-          },
-          {
-            "axis": "touches",
-            "bucket": "1-3",
-            "n": 5,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 199.8,
-              "workerMsP50": 484071,
-              "workerMsP95": 1034841,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 1
-            },
-            "denominator": "landed tasks whose task file declares Touches in this bucket (n)"
-          },
-          {
-            "axis": "touches",
-            "bucket": "4-8",
-            "n": 33,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 621.636,
-              "workerMsP50": 863469,
-              "workerMsP95": 1944591,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 2
-            },
-            "denominator": "landed tasks whose task file declares Touches in this bucket (n)"
-          },
-          {
-            "axis": "touches",
-            "bucket": ">8",
-            "n": 49,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 1264.163,
-              "workerMsP50": 1356043,
-              "workerMsP95": 2893576,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 1
-            },
-            "denominator": "landed tasks whose task file declares Touches in this bucket (n)"
-          },
-          {
-            "axis": "testTier",
-            "bucket": "none",
-            "n": 4,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=4 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=4 (below the 5-sample floor)"
-          },
-          {
-            "axis": "testTier",
-            "bucket": "unit",
-            "n": 75,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 1001.52,
-              "workerMsP50": 1160432,
-              "workerMsP95": 2893576,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 1
-            },
-            "denominator": "landed tasks whose landing diff has this test tier (n)"
-          },
-          {
-            "axis": "testTier",
-            "bucket": "e2e",
-            "n": 8,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 981.125,
-              "workerMsP50": 1315029,
-              "workerMsP95": 2158559,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 1
-            },
-            "denominator": "landed tasks whose landing diff has this test tier (n)"
-          }
-        ],
-        "nLanded": 92,
-        "nWithMerge": 87,
-        "nMissingMerge": 5,
-        "nMissingTouches": 0
-      },
-      "criticalPath": {
-        "evaluated": true,
-        "reason": null,
-        "n": 91,
-        "denominator": "share = component P95 / Σ(queue,worker,fan-in P95); each component is a marginal P95 over the SAME per-task sample set, so shares are an indicative decomposition and are not summed as an identity",
-        "totalP95Ms": 10114590,
-        "stage": "queue",
-        "stageP95Ms": 6585335,
-        "share": 0.553589,
-        "components": [
-          {
-            "stage": "queue",
-            "p50": 98388,
-            "p95": 6585335
-          },
-          {
-            "stage": "worker",
-            "p50": 1163292,
-            "p95": 2543406
-          },
-          {
-            "stage": "fan-in",
-            "p50": 280695,
-            "p95": 2766963
-          }
-        ],
-        "e2eP95Ms": 8302244,
-        "e2eN": 96
-      }
-    },
-    {
-      "id": "meta-cc",
-      "root": "/data/home/yale/work/meta-cc",
-      "evaluated": true,
-      "reason": null,
-      "targetBranch": "develop",
-      "head": "a1c03161dbf3d9a79e17f4a8908b554f1b990040",
-      "sources": [
-        {
-          "type": "checker-cost",
-          "path": "/data/home/yale/work/meta-cc/.quay/checker-cost.jsonl",
-          "sha256": "57cb447e90f841a949169ee756e5264085c49098599cd187dfec8aa75eea8e2f",
-          "lineCount": 171996,
-          "windowRecordCount": 36534,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "fan-in-step-trace",
-          "path": "/data/home/yale/work/meta-cc/.quay/fan-in-step-trace.jsonl",
-          "sha256": "f8cc39b2de060bb4a09b6ef9e2ecfb1ea3e3414c21f7218e797a9ca83b0737cd",
-          "lineCount": 2035,
-          "windowRecordCount": 115,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "per-task-suite-records",
-          "path": "/data/home/yale/work/meta-cc/.quay/per-task-suite-records.jsonl",
-          "sha256": null,
-          "lineCount": null,
-          "windowRecordCount": null,
-          "malformedLines": null,
-          "undatedLines": null,
-          "evaluated": false,
-          "reason": "snapshot-carrier-not-evaluated: absent at freeze time"
-        },
-        {
-          "type": "promotion-outcome",
-          "path": "/data/home/yale/work/meta-cc/.quay/promotion-outcome.jsonl",
-          "sha256": "e15c45264fed58753f8bc07ff0702c89a7528d6e80f4d8c944323e25410e1fa7",
-          "lineCount": 670,
-          "windowRecordCount": 140,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "task-status-events",
-          "path": "/data/home/yale/work/meta-cc/.quay/task-status-events.jsonl",
-          "sha256": "60b59ce2c796bbfc40112cbd976faf6837110eb4eb4e1ab4485eb4470c6cff2f",
-          "lineCount": 257,
-          "windowRecordCount": 17,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "verification-round",
-          "path": "/data/home/yale/work/meta-cc/.quay/verification-round.jsonl",
-          "sha256": "397dd05ab6f9c844672a1a3f251bc407a21b5e31579b321135f89cc68ad56576",
-          "lineCount": 101,
-          "windowRecordCount": 6,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "worker-outcome",
-          "path": "/data/home/yale/work/meta-cc/.quay/worker-outcome.jsonl",
-          "sha256": "7e957e8c2c0a8bedaa71a5fb322aab0dd659903ae87ff7297c356bdb19769e4d",
-          "lineCount": 115,
-          "windowRecordCount": 6,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        },
-        {
-          "type": "worker-round",
-          "path": "/data/home/yale/work/meta-cc/.quay/worker-round.jsonl",
-          "sha256": "842d62b1099bc53a2922b4c27fd35994ac340dc15b0d9d3c8dfced36d934c2ea",
-          "lineCount": 34427,
-          "windowRecordCount": 7080,
-          "malformedLines": 0,
-          "undatedLines": 0,
-          "evaluated": true,
-          "reason": null
-        }
-      ],
-      "stages": [
-        {
-          "id": "queue",
-          "label": "queue (ready → worker start)",
-          "unit": "ms",
-          "carrier": "task-status-events.jsonl + promotion-outcome.jsonl → worker-outcome.started_at",
-          "definition": "latest ready transition at or before a worker round's started_at, subtracted from it",
-          "caveat": "one sample per worker round that has a ready anchor; a task re-entering ready yields a new anchor",
-          "evaluated": true,
-          "reason": null,
-          "n": 6,
-          "p50": 26131,
-          "p95": 1123330,
-          "min": 10891,
-          "max": 1123330
-        },
-        {
-          "id": "selector",
-          "label": "selector (LLM pick)",
-          "unit": "ms",
-          "carrier": "(none)",
-          "definition": "duration of the selector LLM call",
-          "caveat": "NOT-EVALUATED in every project: worker-round records the pick and worker-outcome a free-text reason, but neither records the call's duration. Refusing to synthesize it is the point.",
-          "evaluated": false,
-          "reason": "no-carrier: no raw carrier records the selector call's duration (worker-round records the pick; worker-outcome records a free-text reason); the instrument will not synthesize one",
-          "n": null,
-          "p50": null,
-          "p95": null,
-          "min": null,
-          "max": null
-        },
-        {
-          "id": "worker-llm",
-          "label": "worker session wall (LLM-driven loop)",
-          "unit": "ms",
-          "carrier": "worker-outcome: worker_exited_at − started_at (fallbacks lock_requested_at / suite_started_at)",
-          "definition": "one worker session, from spawn to the worker process exiting (fan-in EXCLUDED)",
-          "caveat": "wall_clock_ms is NOT used here: the carriers set ended_at = fanin_ended_at, so wall_clock_ms spans worker + fan-in. Raw carriers also do not split LLM turns from the tool/shell calls the session issues; this is the upper bound of the LLM-driven segment, not a pure token-latency reading. retry.workerEndSource records which field supplied the end for each sample; records with none are excluded and counted.",
-          "evaluated": true,
-          "reason": null,
-          "n": 6,
-          "p50": 626210,
-          "p95": 1061219,
-          "min": 108578,
-          "max": 1061219
-        },
-        {
-          "id": "tool",
-          "label": "tool (checker invocation)",
-          "unit": "ms",
-          "carrier": "checker-cost.jsonl ms",
-          "definition": "one mechanical checker/gate invocation",
-          "caveat": "checker-cost is written by the gate runner, so this is the check phase's tool cost, not the worker's in-session tool calls",
-          "evaluated": true,
-          "reason": null,
-          "n": 36534,
-          "p50": 667,
-          "p95": 1841,
-          "min": 506,
-          "max": 14677
-        },
-        {
-          "id": "shell",
-          "label": "shell (fan-in subprocess steps)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step-end durationMs (merge-develop, anti-drift, typecheck, doc-check, anti-drift-land, ac-gate, read-develop, worktree-add, merge)",
-          "definition": "one non-suite, non-ff fan-in subprocess step",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 34,
-          "p50": 55,
-          "p95": 104,
-          "min": 4,
-          "max": 108
-        },
-        {
-          "id": "scoped-test",
-          "label": "scoped-test (task-scoped gate)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=scoped-gate; fallback per-task-suite-records.durationMs",
-          "definition": "the task-scoped test gate run inside fan-in",
-          "caveat": null,
-          "evaluated": false,
-          "reason": "no-executed-samples: 6 scoped-gate step-end records, 0 executed (cacheHit=0, skipped=6; reasons={\"no-scoped-command-declared\":6})",
-          "n": null,
-          "p50": null,
-          "p95": null,
-          "min": null,
-          "max": null
-        },
-        {
-          "id": "suite",
-          "label": "suite (full verification round)",
-          "unit": "ms",
-          "carrier": "verification-round.jsonl durationMs",
-          "definition": "one full verification-round suite run",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 6,
-          "p50": 5497,
-          "p95": 6317,
-          "min": 4867,
-          "max": 6317
-        },
-        {
-          "id": "fan-in",
-          "label": "fan-in (per task run span)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl first step-begin → last step-end per (task, runId)",
-          "definition": "the wall span of one task's fan-in run",
-          "caveat": "steps may overlap (typecheck and doc-check do); this is a span, not a sum",
-          "evaluated": true,
-          "reason": null,
-          "n": 5,
-          "p50": 10016,
-          "p95": 140959,
-          "min": 7040,
-          "max": 140959
-        },
-        {
-          "id": "land",
-          "label": "land (ff to target branch)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=ff durationMs",
-          "definition": "the fast-forward/push step that lands the branch",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 5,
-          "p50": 76,
-          "p95": 83,
-          "min": 66,
-          "max": 83
-        },
-        {
-          "id": "merge-develop",
-          "label": "merge-develop (pre-fan-in merge)",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=merge-develop durationMs",
-          "definition": "merging develop into the task worktree",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 6,
-          "p50": 5,
-          "p95": 6,
-          "min": 4,
-          "max": 6
-        },
-        {
-          "id": "typecheck",
-          "label": "typecheck",
-          "unit": "ms",
-          "carrier": "fan-in-step-trace.jsonl step=typecheck durationMs",
-          "definition": "the fan-in typecheck step",
-          "caveat": null,
-          "evaluated": true,
-          "reason": null,
-          "n": 6,
-          "p50": 41,
-          "p95": 45,
-          "min": 38,
-          "max": 45
-        },
-        {
-          "id": "suite-wait",
-          "label": "suite-wait (worker exit → suite/fan-in start)",
-          "unit": "ms",
-          "carrier": "worker-outcome: suite_started_at − worker_exited_at; fallback fan-in-trace first begin − worker exit",
-          "definition": "time between the worker process exiting and its verification suite / fan-in beginning",
-          "caveat": "the same-record pair is preferred; the cross-carrier fan-in fallback is used only when no record carries the pair",
-          "evaluated": true,
-          "reason": null,
-          "n": 6,
-          "p50": 525,
-          "p95": 544,
-          "min": 510,
-          "max": 544
-        }
-      ],
-      "notEvaluated": [
-        {
-          "id": "selector",
-          "reason": "no-carrier: no raw carrier records the selector call's duration (worker-round records the pick; worker-outcome records a free-text reason); the instrument will not synthesize one"
-        },
-        {
-          "id": "scoped-test",
-          "reason": "no-executed-samples: 6 scoped-gate step-end records, 0 executed (cacheHit=0, skipped=6; reasons={\"no-scoped-command-declared\":6})"
-        }
-      ],
-      "stepAccounting": [
-        {
-          "step": "ac-gate",
-          "records": 5,
-          "executed": 5,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "ac-precheck",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "anti-drift",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "anti-drift-land",
-          "records": 5,
-          "executed": 5,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "baseline-red",
-          "records": 1,
-          "executed": 1,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 1,
-          "reasons": {
-            "no runnable failing-file set: no-failing-lines-in-suite-log": 1
-          }
-        },
-        {
-          "step": "delta-shadow",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "doc-check",
-          "records": 6,
-          "executed": 0,
-          "cacheHit": 0,
-          "skipped": 6,
-          "failedExecutions": 0,
-          "reasons": {
-            "no-doc-check-command-declared": 6
-          }
-        },
-        {
-          "step": "ff",
-          "records": 5,
-          "executed": 5,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "merge-develop",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "rerun",
-          "records": 1,
-          "executed": 1,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 1,
-          "reasons": {
-            "rerun-not-evaluated: no-failing-lines-in-suite-log": 1
-          }
-        },
-        {
-          "step": "scoped-gate",
-          "records": 6,
-          "executed": 0,
-          "cacheHit": 0,
-          "skipped": 6,
-          "failedExecutions": 0,
-          "reasons": {
-            "no-scoped-command-declared": 6
-          }
-        },
-        {
-          "step": "slice-readings-post",
-          "records": 5,
-          "executed": 0,
-          "cacheHit": 0,
-          "skipped": 5,
-          "failedExecutions": 0,
-          "reasons": {
-            "no-baseline": 5
-          }
-        },
-        {
-          "step": "suite-end",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 1,
-          "reasons": {
-            "suite red": 1
-          }
-        },
-        {
-          "step": "suite-start",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "typecheck",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {}
-        },
-        {
-          "step": "verification-round-record",
-          "records": 6,
-          "executed": 6,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {
-            "test_output declared → pass=1426 fail=0 cancelled=4 tests=1430": 1,
-            "test_output declared → pass=1450 fail=0 cancelled=4 tests=1454": 1,
-            "test_output declared → pass=1450 fail=1 cancelled=4 tests=1455": 1,
-            "test_output declared → pass=1451 fail=0 cancelled=4 tests=1455": 1,
-            "test_output declared → pass=1465 fail=0 cancelled=4 tests=1469": 1,
-            "test_output declared → pass=1467 fail=0 cancelled=4 tests=1471": 1
-          }
-        }
-      ],
-      "landed": {
-        "acceptedTasks": 5,
-        "landedCommits": 5,
-        "windowHours": 72,
-        "tasksPerHour": 0.069444,
-        "denominator": "distinct done-flip task ids / 72h window (numerator=5, commits=5)"
-      },
-      "retry": {
-        "nTasks": 5,
-        "nRounds": 6,
-        "roundsPerTaskP50": 1,
-        "roundsPerTaskP95": 2,
-        "retriesPerTaskP50": 0,
-        "retriesPerTaskP95": 1,
-        "finalStateClasses": {
-          "success": 5,
-          "legacy-alias": 0,
-          "non-landed": 1,
-          "unrecognized": 0
-        },
-        "excludedReconstructed": 0,
-        "excludedNoWorkerEnd": 0,
-        "workerEndSource": {
-          "worker_exited_at": 6,
-          "lock_requested_at": 0,
-          "suite_started_at": 0,
-          "ended_at_no_fanin": 0,
-          "none": 0
-        },
-        "denominator": "tasks with ≥1 non-reconstructed worker-outcome record in the window (nTasks); retries = rounds−1"
-      },
-      "slot": {
-        "evaluated": true,
-        "reason": null,
-        "nRounds": 7080,
-        "busyRoundRatio": 0.001836,
-        "idleRoundRatio": 0.998164,
-        "busyTimeRatio": 0.011741,
-        "meanInFlight": 0.002542,
-        "maxInFlight": 2,
-        "interRoundGapWindowMs": 600000,
-        "denominator": "time-weighted over 7080 rounds; inter-round dt capped at 600000ms"
-      },
-      "complexity": {
-        "evaluated": true,
-        "reason": null,
-        "rows": [
-          {
-            "taskId": "gap-agy-end-to-end-support",
-            "changedLines": 999,
-            "touchesCount": 8,
-            "testTier": "e2e",
-            "workerMs": 729231,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-mcp-and-session-contract",
-            "changedLines": 1317,
-            "touchesCount": 6,
-            "testTier": "unit",
-            "workerMs": 935211,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-native-mcp-installation",
-            "changedLines": 1669,
-            "touchesCount": 14,
-            "testTier": "unit",
-            "workerMs": 1169797,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-agy-provider-fixtures-and-tests",
-            "changedLines": 1011,
-            "touchesCount": 7,
-            "testTier": "unit",
-            "workerMs": 387756,
-            "retries": 0
-          },
-          {
-            "taskId": "gap-agy-provider-locator-parser",
-            "changedLines": 2095,
-            "touchesCount": 21,
-            "testTier": "none",
-            "workerMs": 626210,
-            "retries": 0
-          }
-        ],
-        "buckets": [
-          {
-            "axis": "changedLines",
-            "bucket": "0-50",
-            "n": 0,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=0 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=0 (below the 5-sample floor)"
-          },
-          {
-            "axis": "changedLines",
-            "bucket": "51-200",
-            "n": 0,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=0 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=0 (below the 5-sample floor)"
-          },
-          {
-            "axis": "changedLines",
-            "bucket": ">200",
-            "n": 5,
-            "insufficientSample": false,
-            "reason": null,
-            "stats": {
-              "meanChangedLines": 1418.2,
-              "workerMsP50": 729231,
-              "workerMsP95": 1169797,
-              "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 1
-            },
-            "denominator": "landed tasks in this changed-lines bucket (n)"
-          },
-          {
-            "axis": "touches",
-            "bucket": "1-3",
-            "n": 0,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=0 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=0 (below the 5-sample floor)"
-          },
-          {
-            "axis": "touches",
-            "bucket": "4-8",
-            "n": 3,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=3 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=3 (below the 5-sample floor)"
-          },
-          {
-            "axis": "touches",
-            "bucket": ">8",
-            "n": 2,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=2 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=2 (below the 5-sample floor)"
-          },
-          {
-            "axis": "testTier",
-            "bucket": "none",
-            "n": 1,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=1 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=1 (below the 5-sample floor)"
-          },
-          {
-            "axis": "testTier",
-            "bucket": "unit",
-            "n": 3,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=3 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=3 (below the 5-sample floor)"
-          },
-          {
-            "axis": "testTier",
-            "bucket": "e2e",
-            "n": 1,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=1 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=1 (below the 5-sample floor)"
-          }
-        ],
-        "nLanded": 5,
-        "nWithMerge": 5,
-        "nMissingMerge": 0,
-        "nMissingTouches": 0
-      },
-      "criticalPath": {
-        "evaluated": true,
-        "reason": null,
-        "n": 5,
-        "denominator": "share = component P95 / Σ(queue,worker,fan-in P95); each component is a marginal P95 over the SAME per-task sample set, so shares are an indicative decomposition and are not summed as an identity",
-        "totalP95Ms": 1347199,
-        "stage": "worker-llm",
-        "stageP95Ms": 1169797,
-        "share": 0.763188,
-        "components": [
-          {
-            "stage": "queue",
-            "p50": 26131,
-            "p95": 222020
-          },
-          {
-            "stage": "worker",
-            "p50": 729231,
-            "p95": 1169797
-          },
-          {
-            "stage": "fan-in",
-            "p50": 10016,
-            "p95": 140959
-          }
-        ],
-        "e2eP95Ms": 1238057,
-        "e2eN": 5
-      }
-    },
     {
       "id": "quay",
       "root": "/data/home/yale/work/quay",
       "evaluated": true,
       "reason": null,
       "targetBranch": "develop",
-      "head": "ebcffe83661900430a511e57f2e834f548db475a",
+      "head": "1e6bd645df5d3b0acfd0d5bd22a88d5dbe2214d1",
       "sources": [
         {
           "type": "checker-cost",
           "path": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
-          "sha256": "d3c12024401ede75abd85df8419ce31fea3780c97154bf990849ff19c12f3a5b",
-          "lineCount": 553324,
-          "windowRecordCount": 25314,
+          "sha256": "31b8e1177f592d79ed801d31c267ab14e0a32a150f1fd8ec640e525d573da8e5",
+          "lineCount": 566180,
+          "windowRecordCount": 23276,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2223,9 +152,9 @@
         {
           "type": "fan-in-step-trace",
           "path": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
-          "sha256": "6c9b3413b96ea7af048f3833052fdf943dad8d142ccf447f0f9a3a579b484650",
-          "lineCount": 30646,
-          "windowRecordCount": 1226,
+          "sha256": "164c99d072c924966407f486a6b35648f17cfc94e1dbb193fd894a7042e8d7be",
+          "lineCount": 33756,
+          "windowRecordCount": 3895,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2245,9 +174,9 @@
         {
           "type": "promotion-outcome",
           "path": "/data/home/yale/work/quay/.quay/promotion-outcome.jsonl",
-          "sha256": "fe59a15b1703a458f952d0f26eeb94c4ee138a7773df9def15220a5570d975c9",
-          "lineCount": 79742,
-          "windowRecordCount": 407,
+          "sha256": "8a413b1cbf59c919bc2a96f319b1336ee8d0086fd1a53210777dcf6ba123bad3",
+          "lineCount": 82376,
+          "windowRecordCount": 3128,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2256,9 +185,9 @@
         {
           "type": "task-status-events",
           "path": "/data/home/yale/work/quay/.quay/task-status-events.jsonl",
-          "sha256": "dee8cfc1078abb31f0f66df5f414aa4d6354cfe30c47428c8b253eab5bac308c",
-          "lineCount": 2284,
-          "windowRecordCount": 118,
+          "sha256": "d052484b2b6ef783a7ff2b0b563d464fdde775f9674c79eb927426fb837161c5",
+          "lineCount": 2592,
+          "windowRecordCount": 387,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2267,9 +196,9 @@
         {
           "type": "verification-round",
           "path": "/data/home/yale/work/quay/.quay/verification-round.jsonl",
-          "sha256": "caf8e32944223ba378ed6205e01ac68d6ca7be5b7e31b5a1e8d815e17bcf2831",
-          "lineCount": 64,
-          "windowRecordCount": 57,
+          "sha256": "27a6cd2e36a52f7408a2facd87b54e14817d0e2862a55e07778c202543c34c48",
+          "lineCount": 60,
+          "windowRecordCount": 59,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2278,9 +207,9 @@
         {
           "type": "worker-outcome",
           "path": "/data/home/yale/work/quay/.quay/worker-outcome.jsonl",
-          "sha256": "9a16ca8e105f8a358eba700ccd14d3c29d5bd8c69882aa9520e8d5a80a8bcbf6",
-          "lineCount": 3916,
-          "windowRecordCount": 55,
+          "sha256": "d78be9dbe3f88ec1cca39d406ad9c452d2869518fbd617f1fe678bf578b1903e",
+          "lineCount": 4043,
+          "windowRecordCount": 162,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2289,9 +218,9 @@
         {
           "type": "worker-round",
           "path": "/data/home/yale/work/quay/.quay/worker-round.jsonl",
-          "sha256": "e4ae60f023675748f955eacf2fff40532c7587dc6f3e76f46b5c567798f9542b",
-          "lineCount": 2210,
-          "windowRecordCount": 2154,
+          "sha256": "cf011e1eb569a4a2a11712163e83c9363f75639e6eefa3d43160083d51315102",
+          "lineCount": 1536,
+          "windowRecordCount": 1529,
           "malformedLines": 0,
           "undatedLines": 0,
           "evaluated": true,
@@ -2308,11 +237,11 @@
           "caveat": "one sample per worker round that has a ready anchor; a task re-entering ready yields a new anchor",
           "evaluated": true,
           "reason": null,
-          "n": 55,
-          "p50": 323592,
-          "p95": 14225327,
-          "min": 1988,
-          "max": 16511448
+          "n": 159,
+          "p50": 930902,
+          "p95": 19323462,
+          "min": 16317,
+          "max": 30136928
         },
         {
           "id": "selector",
@@ -2338,11 +267,11 @@
           "caveat": "wall_clock_ms is NOT used here: the carriers set ended_at = fanin_ended_at, so wall_clock_ms spans worker + fan-in. Raw carriers also do not split LLM turns from the tool/shell calls the session issues; this is the upper bound of the LLM-driven segment, not a pure token-latency reading. retry.workerEndSource records which field supplied the end for each sample; records with none are excluded and counted.",
           "evaluated": true,
           "reason": null,
-          "n": 43,
-          "p50": 843681,
-          "p95": 2011063,
-          "min": 234189,
-          "max": 2246661
+          "n": 89,
+          "p50": 760750,
+          "p95": 1881167,
+          "min": 121475,
+          "max": 5057389
         },
         {
           "id": "tool",
@@ -2353,11 +282,11 @@
           "caveat": "checker-cost is written by the gate runner, so this is the check phase's tool cost, not the worker's in-session tool calls",
           "evaluated": true,
           "reason": null,
-          "n": 25312,
-          "p50": 48,
-          "p95": 4297,
+          "n": 23263,
+          "p50": 52,
+          "p95": 5001,
           "min": 1,
-          "max": 54780
+          "max": 162045
         },
         {
           "id": "shell",
@@ -2368,10 +297,10 @@
           "caveat": null,
           "evaluated": true,
           "reason": null,
-          "n": 397,
+          "n": 1235,
           "p50": 148,
-          "p95": 27037,
-          "min": 2,
+          "p95": 27873,
+          "min": 1,
           "max": 73317
         },
         {
@@ -2383,11 +312,11 @@
           "caveat": null,
           "evaluated": true,
           "reason": null,
-          "n": 29,
-          "p50": 60076,
-          "p95": 154183,
-          "min": 28038,
-          "max": 210247
+          "n": 118,
+          "p50": 46064,
+          "p95": 125178,
+          "min": 25038,
+          "max": 267746
         },
         {
           "id": "suite",
@@ -2398,11 +327,11 @@
           "caveat": null,
           "evaluated": true,
           "reason": null,
-          "n": 57,
-          "p50": 304694,
-          "p95": 415606,
-          "min": 36602,
-          "max": 473964
+          "n": 59,
+          "p50": 415421,
+          "p95": 758958,
+          "min": 26515,
+          "max": 829609
         },
         {
           "id": "fan-in",
@@ -2413,11 +342,11 @@
           "caveat": "steps may overlap (typecheck and doc-check do); this is a span, not a sum",
           "evaluated": true,
           "reason": null,
-          "n": 36,
-          "p50": 446332,
-          "p95": 7217158,
-          "min": 28990,
-          "max": 14703643
+          "n": 117,
+          "p50": 595488,
+          "p95": 13694558,
+          "min": 1733,
+          "max": 26496856
         },
         {
           "id": "land",
@@ -2428,11 +357,11 @@
           "caveat": null,
           "evaluated": true,
           "reason": null,
-          "n": 39,
-          "p50": 138,
-          "p95": 29615,
-          "min": 77,
-          "max": 31035
+          "n": 125,
+          "p50": 25517,
+          "p95": 30742,
+          "min": 56,
+          "max": 35375
         },
         {
           "id": "merge-develop",
@@ -2443,8 +372,8 @@
           "caveat": null,
           "evaluated": true,
           "reason": null,
-          "n": 57,
-          "p50": 36,
+          "n": 201,
+          "p50": 25308,
           "p95": 30302,
           "min": 4,
           "max": 66923
@@ -2458,11 +387,11 @@
           "caveat": null,
           "evaluated": true,
           "reason": null,
-          "n": 56,
-          "p50": 131,
-          "p95": 1899,
-          "min": 116,
-          "max": 2175
+          "n": 165,
+          "p50": 134,
+          "p95": 1892,
+          "min": 121,
+          "max": 3603
         },
         {
           "id": "suite-wait",
@@ -2473,11 +402,11 @@
           "caveat": "the same-record pair is preferred; the cross-carrier fan-in fallback is used only when no record carries the pair",
           "evaluated": true,
           "reason": null,
-          "n": 41,
-          "p50": 32320,
-          "p95": 826292,
+          "n": 71,
+          "p50": 97788,
+          "p95": 1038878,
           "min": 2163,
-          "max": 980986
+          "max": 1201401
         }
       ],
       "notEvaluated": [
@@ -2489,8 +418,8 @@
       "stepAccounting": [
         {
           "step": "ac-gate",
-          "records": 39,
-          "executed": 39,
+          "records": 127,
+          "executed": 127,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2498,8 +427,8 @@
         },
         {
           "step": "ac-precheck",
-          "records": 54,
-          "executed": 54,
+          "records": 146,
+          "executed": 146,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2507,8 +436,8 @@
         },
         {
           "step": "anti-drift",
-          "records": 56,
-          "executed": 56,
+          "records": 165,
+          "executed": 165,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2516,8 +445,8 @@
         },
         {
           "step": "anti-drift-land",
-          "records": 39,
-          "executed": 39,
+          "records": 127,
+          "executed": 127,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2525,19 +454,37 @@
         },
         {
           "step": "baseline-red",
-          "records": 14,
-          "executed": 14,
+          "records": 62,
+          "executed": 62,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 14,
+          "failedExecutions": 27,
           "reasons": {
-            "baseline-side signatures unevaluable: no-failure-signature-lines": 14
+            "baseline-side signatures unevaluable: no-failure-signature-lines": 11
+          }
+        },
+        {
+          "step": "baseline-red-exempt",
+          "records": 35,
+          "executed": 35,
+          "cacheHit": 0,
+          "skipped": 0,
+          "failedExecutions": 0,
+          "reasons": {
+            "task red set is verbatim-equal to the develop baseline red set (1 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 16,
+            "task red set is verbatim-equal to the develop baseline red set (2 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 3,
+            "task red set is verbatim-equal to the develop baseline red set (4 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 2,
+            "task red set is verbatim-equal to the develop baseline red set (11 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 7,
+            "task red set is verbatim-equal to the develop baseline red set (15 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 1,
+            "task red set is verbatim-equal to the develop baseline red set (14 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 1,
+            "task red set is verbatim-equal to the develop baseline red set (5 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 4,
+            "task red set is verbatim-equal to the develop baseline red set (3 red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)": 1
           }
         },
         {
           "step": "build-dist",
-          "records": 56,
-          "executed": 56,
+          "records": 165,
+          "executed": 165,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2545,17 +492,26 @@
         },
         {
           "step": "dark-axis",
-          "records": 39,
-          "executed": 39,
+          "records": 127,
+          "executed": 127,
+          "cacheHit": 0,
+          "skipped": 0,
+          "failedExecutions": 1,
+          "reasons": {}
+        },
+        {
+          "step": "delta-shadow",
+          "records": 165,
+          "executed": 165,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
           "reasons": {}
         },
         {
-          "step": "delta-shadow",
-          "records": 56,
-          "executed": 56,
+          "step": "develop-red-set",
+          "records": 51,
+          "executed": 51,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2563,8 +519,8 @@
         },
         {
           "step": "doc-check",
-          "records": 50,
-          "executed": 50,
+          "records": 138,
+          "executed": 138,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2572,80 +528,89 @@
         },
         {
           "step": "ff",
-          "records": 39,
-          "executed": 39,
+          "records": 125,
+          "executed": 125,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 3,
+          "failedExecutions": 8,
           "reasons": {}
         },
         {
           "step": "merge-develop",
-          "records": 57,
-          "executed": 57,
+          "records": 201,
+          "executed": 201,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 1,
+          "failedExecutions": 36,
           "reasons": {}
         },
         {
           "step": "rerun",
-          "records": 15,
-          "executed": 15,
+          "records": 64,
+          "executed": 64,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 14,
+          "failedExecutions": 62,
           "reasons": {}
         },
         {
           "step": "scoped-gate",
-          "records": 56,
-          "executed": 29,
-          "cacheHit": 27,
+          "records": 165,
+          "executed": 118,
+          "cacheHit": 47,
           "skipped": 0,
-          "failedExecutions": 0,
+          "failedExecutions": 1,
           "reasons": {
-            "cache-hit(worker-premerge)": 27
+            "cache-hit(worker-premerge)": 47
           }
         },
         {
           "step": "slice-readings-post",
-          "records": 39,
-          "executed": 5,
+          "records": 125,
+          "executed": 20,
           "cacheHit": 0,
-          "skipped": 34,
+          "skipped": 105,
           "failedExecutions": 0,
           "reasons": {
-            "no-baseline": 34
+            "no-baseline": 105
           }
         },
         {
           "step": "suite-end",
-          "records": 54,
-          "executed": 54,
+          "records": 147,
+          "executed": 147,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 18,
+          "failedExecutions": 75,
           "reasons": {
-            "suite red": 18
+            "suite red": 66,
+            "static-check red — failed checkers: kernel-sibling-resolution-check(exit=1) (0 tests executed)": 1,
+            "suite not run (refused): [full-suite-runner] SUITE-NOT-RUN branch=resource-gate-wait ts=2026-12-11T06:04:07.689Z reason=\"resource gate says WAIT — => WAIT: CPU 饥饿（some avg10 >= 60）。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s）\" — no test was executed by this round": 1,
+            "suite not run (refused): [full-suite-runner] SUITE-NOT-RUN branch=resource-gate-wait ts=2026-12-11T06:15:17.317Z reason=\"resource gate says WAIT — => WAIT: CPU 饥饿（some avg10 >= 60）。重型测试在此负载下会超时（实测 48.8s vs 隔离 2.0s）\" — no test was executed by this round": 1,
+            "static-check red — failed checkers: it0-split-or-commit-check(exit=1) (0 tests executed)": 5,
+            "static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed)": 1
           }
         },
         {
           "step": "suite-incomplete",
-          "records": 3,
-          "executed": 3,
+          "records": 9,
+          "executed": 9,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 3,
+          "failedExecutions": 9,
           "reasons": {
-            "incomplete suite (677/677 files)": 1,
-            "incomplete suite (682/682 files)": 2
+            "incomplete suite (682/682 files)": 2,
+            "incomplete suite (683/683 files) — static-check red — failed checkers: kernel-sibling-resolution-check(exit=1) (0 tests executed)": 1,
+            "incomplete suite (630/630 files) — static-check red — failed checkers: it0-split-or-commit-check(exit=1) (0 tests executed)": 2,
+            "incomplete suite (1129/1129 files) — static-check red — failed checkers: it0-split-or-commit-check(exit=1) (0 tests executed)": 2,
+            "incomplete suite (1128/1128 files) — static-check red — failed checkers: it0-split-or-commit-check(exit=1) (0 tests executed)": 1,
+            "incomplete suite (707/707 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed)": 1
           }
         },
         {
           "step": "suite-mirror",
-          "records": 37,
-          "executed": 37,
+          "records": 109,
+          "executed": 109,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2653,52 +618,63 @@
         },
         {
           "step": "suite-recovery",
-          "records": 3,
-          "executed": 3,
+          "records": 9,
+          "executed": 9,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 3,
+          "failedExecutions": 9,
           "reasons": {
-            "incomplete": 3
+            "incomplete": 2,
+            "incomplete — static-check red — failed checkers: kernel-sibling-resolution-check(exit=1) (0 tests executed)": 1,
+            "incomplete — static-check red — failed checkers: it0-split-or-commit-check(exit=1) (0 tests executed)": 5,
+            "incomplete — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed)": 1
           }
         },
         {
           "step": "suite-recovery-blocked",
-          "records": 3,
-          "executed": 3,
+          "records": 9,
+          "executed": 9,
           "cacheHit": 0,
           "skipped": 0,
-          "failedExecutions": 3,
+          "failedExecutions": 9,
           "reasons": {
-            "recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts": 3
+            "recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts": 2,
+            "static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-selector-fastpath-deterministic-replay~wk-prod-anchor~1796949505458-971e6c.log": 1,
+            "static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-goal918-carrier-retreat-prod-shaped-gate~wk-prod-anchor~1796979785329-8924ab.log": 1,
+            "static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-goal918-carrier-retreat-prod-shaped-gate~wk-prod-anchor~1796981480921-117bf6.log": 1,
+            "static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-resource-gate-test-surface-env-hermeticity~wk-prod-anchor~1796981143860-43e138.log": 1,
+            "static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-resource-gate-test-surface-env-hermeticity~wk-prod-anchor~1796981480866-9b1c86.log": 1,
+            "static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-develop-baseline-fix-20261211t0851z~wk-prod-anchor~1796981996156-86bcb1.log": 1,
+            "static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ready-pool-starvation-readings~wk-prod-anchor~1797090996807-9b7ee0.log": 1
           }
         },
         {
           "step": "suite-rerun-green",
-          "records": 1,
-          "executed": 1,
-          "cacheHit": 0,
-          "skipped": 0,
-          "failedExecutions": 0,
-          "reasons": {
-            "in-round rerun green on 1 named file(s) — landing as green": 1
-          }
-        },
-        {
-          "step": "suite-skip",
           "records": 2,
           "executed": 2,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
           "reasons": {
-            "doc-only-delta": 2
+            "in-round rerun green on 1 named file(s) — landing as green": 2
+          }
+        },
+        {
+          "step": "suite-skip",
+          "records": 18,
+          "executed": 18,
+          "cacheHit": 0,
+          "skipped": 0,
+          "failedExecutions": 0,
+          "reasons": {
+            "doc-only-delta": 16,
+            "develop-advance-doc-only-reuse": 2
           }
         },
         {
           "step": "suite-start",
-          "records": 54,
-          "executed": 54,
+          "records": 146,
+          "executed": 146,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2706,8 +682,8 @@
         },
         {
           "step": "typecheck",
-          "records": 56,
-          "executed": 56,
+          "records": 165,
+          "executed": 165,
           "cacheHit": 0,
           "skipped": 0,
           "failedExecutions": 0,
@@ -2715,52 +691,116 @@
         }
       ],
       "landed": {
-        "acceptedTasks": 36,
-        "landedCommits": 39,
+        "acceptedTasks": 116,
+        "landedCommits": 125,
         "windowHours": 72,
-        "tasksPerHour": 0.5,
-        "denominator": "distinct done-flip task ids / 72h window (numerator=36, commits=39)"
+        "tasksPerHour": 1.611111,
+        "denominator": "distinct done-flip task ids / 72h window (numerator=116, commits=125)"
       },
       "retry": {
-        "nTasks": 36,
-        "nRounds": 55,
+        "nTasks": 116,
+        "nRounds": 162,
         "roundsPerTaskP50": 1,
         "roundsPerTaskP95": 3,
         "retriesPerTaskP50": 0,
         "retriesPerTaskP95": 2,
         "finalStateClasses": {
-          "success": 36,
+          "success": 112,
           "legacy-alias": 0,
-          "non-landed": 19,
+          "non-landed": 50,
           "unrecognized": 0
         },
         "excludedReconstructed": 0,
-        "excludedNoWorkerEnd": 12,
+        "excludedNoWorkerEnd": 73,
         "workerEndSource": {
-          "worker_exited_at": 43,
+          "worker_exited_at": 89,
           "lock_requested_at": 0,
           "suite_started_at": 0,
           "ended_at_no_fanin": 0,
-          "none": 12
+          "none": 73
         },
         "denominator": "tasks with ≥1 non-reconstructed worker-outcome record in the window (nTasks); retries = rounds−1"
       },
       "slot": {
         "evaluated": true,
         "reason": null,
-        "nRounds": 2154,
-        "busyRoundRatio": 0.075209,
-        "idleRoundRatio": 0.924791,
-        "busyTimeRatio": 0.293745,
-        "meanInFlight": 0.148097,
-        "maxInFlight": 4,
+        "nRounds": 1529,
+        "busyRoundRatio": 0.238064,
+        "idleRoundRatio": 0.761936,
+        "busyTimeRatio": 0.605806,
+        "meanInFlight": 0.742315,
+        "maxInFlight": 5,
         "interRoundGapWindowMs": 600000,
-        "denominator": "time-weighted over 2154 rounds; inter-round dt capped at 600000ms"
+        "denominator": "time-weighted over 1529 rounds; inter-round dt capped at 600000ms"
       },
       "complexity": {
         "evaluated": true,
         "reason": null,
         "rows": [
+          {
+            "taskId": "gap-ac221-replay-reflog-retention-expiry",
+            "changedLines": 822,
+            "touchesCount": 2,
+            "testTier": "unit",
+            "workerMs": 1481532,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-ac305-sh-census-json-pipe-exit-truncation",
+            "changedLines": 484,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": 867332,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-ac306-arch-coverage-piped-stdout-truncated",
+            "changedLines": 13,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 631118,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-ac334-shipped-set-test-deleted-by-build-retirement-rebuild-build-free",
+            "changedLines": 231,
+            "touchesCount": 5,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-ac335-standing-reachability-test-deleted-by-build-purge",
+            "changedLines": 320,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-ac8-production-surface-billed-per-task",
+            "changedLines": 0,
+            "touchesCount": 9,
+            "testTier": "none",
+            "workerMs": 436141,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-ac972-throughput-routine-witness-anchor",
+            "changedLines": 275,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 701665,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-adoption-checker-named-spec-unevaluatable",
+            "changedLines": 277,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 800143,
+            "retries": 0
+          },
           {
             "taskId": "gap-agy-dev-dogfood-mcp-channel",
             "changedLines": 841,
@@ -2784,6 +824,30 @@
             "testTier": "unit",
             "workerMs": null,
             "retries": null
+          },
+          {
+            "taskId": "gap-capability-ac8-production-face-scans-draft-acs",
+            "changedLines": 112,
+            "touchesCount": 2,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-ci-runner-container-memory-cpu-swap-limits",
+            "changedLines": 108,
+            "touchesCount": 3,
+            "testTier": "none",
+            "workerMs": 870929,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-ci-self-hosted-runner-shares-fleet-host",
+            "changedLines": 602,
+            "touchesCount": 6,
+            "testTier": "unit",
+            "workerMs": 1459275,
+            "retries": 0
           },
           {
             "taskId": "gap-codebuddy-mcp-only-host-onboarding",
@@ -2810,12 +874,108 @@
             "retries": 0
           },
           {
+            "taskId": "gap-cross-project-dogfood-quay-self-usage-c1-0lg3ed",
+            "changedLines": 141,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-cross-project-dogfood-quay-self-usage-c1-5ibcgo",
+            "changedLines": 77,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 637768,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-cross-project-dogfood-quay-self-usage-c2-0lg3ed",
+            "changedLines": 58,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-develop-baseline-fix-20261211t0851z",
+            "changedLines": 23,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": 909679,
+            "retries": 1
+          },
+          {
+            "taskId": "gap-develop-baseline-fix-20261211t1307z",
+            "changedLines": 71,
+            "touchesCount": 6,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-develop-baseline-fix-20261212t1224z",
+            "changedLines": 11,
+            "touchesCount": 3,
+            "testTier": "none",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-develop-red-set-no-priority-signal",
+            "changedLines": 917,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 1444953,
+            "retries": 0
+          },
+          {
             "taskId": "gap-discovery-report-typed-outcome-classification",
             "changedLines": 5477,
             "touchesCount": 10,
             "testTier": "unit",
             "workerMs": null,
             "retries": null
+          },
+          {
+            "taskId": "gap-dispatch-gap-slot-to-dispatch",
+            "changedLines": 8607,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": 1432118,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-doc-develop-discard-patch-recovery-handle",
+            "changedLines": 260,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 769566,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-early-gate-ratchet-import-boundary",
+            "changedLines": 742,
+            "touchesCount": 9,
+            "testTier": "unit",
+            "workerMs": 1151108,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-event-dispatch-wakeup-fallback",
+            "changedLines": 1198,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": 446262,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-exec-profile-72h-critical-path",
+            "changedLines": 6321,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": 1588598,
+            "retries": 0
           },
           {
             "taskId": "gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist",
@@ -2826,9 +986,113 @@
             "retries": 0
           },
           {
+            "taskId": "gap-fan-in-s10-race-poll-host-independent-bound",
+            "changedLines": 29,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
             "taskId": "gap-fan-in-static-check-failure-names-not-propagated",
             "changedLines": 396,
             "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-fleet-concurrency-resource-scan",
+            "changedLines": 2320,
+            "touchesCount": 6,
+            "testTier": "unit",
+            "workerMs": 1660489,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal-driver-accarriergate-done-literal-canonicalization",
+            "changedLines": 17,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 426455,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-achieved-requires-done-carrier",
+            "changedLines": 350,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 864156,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-carrier-retreat-prod-shaped-gate",
+            "changedLines": 190,
+            "touchesCount": 5,
+            "testTier": "unit",
+            "workerMs": 847681,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-complexity-matched-main-metric",
+            "changedLines": 0,
+            "touchesCount": 1,
+            "testTier": "none",
+            "workerMs": 471261,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-exclusive-arm-window",
+            "changedLines": 214,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 671076,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-guardrails-not-read-by-any-ac",
+            "changedLines": 0,
+            "touchesCount": 1,
+            "testTier": "none",
+            "workerMs": 408683,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-maintain-disposition-not-read-by-any-ac",
+            "changedLines": 0,
+            "touchesCount": 1,
+            "testTier": "none",
+            "workerMs": 456376,
+            "retries": 1
+          },
+          {
+            "taskId": "gap-goal918-point-estimate-threshold-not-read-by-any-ac",
+            "changedLines": 0,
+            "touchesCount": 1,
+            "testTier": "none",
+            "workerMs": 449696,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-throughput-ab-carrier-freshness-refresh",
+            "changedLines": 1155,
+            "touchesCount": 6,
+            "testTier": "unit",
+            "workerMs": 1409420,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-goal918-throughput-ab-producer-binding",
+            "changedLines": 127,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-goal918-throughput-ab-production-carrier",
+            "changedLines": 1524,
+            "touchesCount": 5,
             "testTier": "unit",
             "workerMs": null,
             "retries": null
@@ -2858,12 +1122,44 @@
             "retries": 0
           },
           {
+            "taskId": "gap-instrument-decay-fan-in-step-trace-adjudications-expired",
+            "changedLines": 124,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 1308278,
+            "retries": 1
+          },
+          {
+            "taskId": "gap-instrument-decay-suite-incomplete-recovery-adjudications-expired",
+            "changedLines": 43,
+            "touchesCount": 3,
+            "testTier": "none",
+            "workerMs": null,
+            "retries": null
+          },
+          {
             "taskId": "gap-mcp-stdout-pollution-drops-strict-client",
             "changedLines": 669,
             "touchesCount": 10,
             "testTier": "unit",
             "workerMs": 1972124,
             "retries": 1
+          },
+          {
+            "taskId": "gap-meta-accarriergate",
+            "changedLines": 0,
+            "touchesCount": 4,
+            "testTier": "none",
+            "workerMs": 1734417,
+            "retries": 1
+          },
+          {
+            "taskId": "gap-meta-accarriergate-2",
+            "changedLines": 368,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 760750,
+            "retries": 0
           },
           {
             "taskId": "gap-meta-attachdivergencehandlers",
@@ -2874,6 +1170,54 @@
             "retries": 0
           },
           {
+            "taskId": "gap-meta-buildcandidatecomplexity",
+            "changedLines": 534,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 1985185,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-call-ac-936-goal-914",
+            "changedLines": 28,
+            "touchesCount": 5,
+            "testTier": "none",
+            "workerMs": 456663,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-capabilityrefusalreason",
+            "changedLines": 618,
+            "touchesCount": 13,
+            "testTier": "unit",
+            "workerMs": 1710545,
+            "retries": 1
+          },
+          {
+            "taskId": "gap-meta-computeworkerroundaction",
+            "changedLines": 0,
+            "touchesCount": 3,
+            "testTier": "none",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-meta-createautodrivetask",
+            "changedLines": 208,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": 612712,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-criterion-capability-2",
+            "changedLines": 427,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
             "taskId": "gap-meta-criterion-subject-set",
             "changedLines": 0,
             "touchesCount": 2,
@@ -2882,12 +1226,100 @@
             "retries": 0
           },
           {
-            "taskId": "gap-portable-skill-runtime-closure",
-            "changedLines": 921,
-            "touchesCount": 12,
+            "taskId": "gap-meta-earlystageverdict",
+            "changedLines": 67,
+            "touchesCount": 2,
             "testTier": "unit",
-            "workerMs": 1531896,
+            "workerMs": 606637,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-goalactasks",
+            "changedLines": 112,
+            "touchesCount": 6,
+            "testTier": "unit",
+            "workerMs": 857170,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-goalringroundaborted-2",
+            "changedLines": 107,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-meta-guardrailsblock",
+            "changedLines": 1010,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-meta-handlerkindfor",
+            "changedLines": 118,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-meta-host-psi-high-capacity-available",
+            "changedLines": 24,
+            "touchesCount": 2,
+            "testTier": "unit",
+            "workerMs": 725307,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-incremental-finding-fingerprint",
+            "changedLines": 1838,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-meta-recheckneedshumanparking",
+            "changedLines": 254,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 1018986,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-meta-throughput-ab",
+            "changedLines": 784,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-meta-watchedmax",
+            "changedLines": 269,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 674117,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-oom-fixture-unit-naming-and-classifier",
+            "changedLines": 834,
+            "touchesCount": 11,
+            "testTier": "unit",
+            "workerMs": 1851013,
             "retries": 2
+          },
+          {
+            "taskId": "gap-prompt-compact-driver-retry-packet",
+            "changedLines": 3155,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 2444067,
+            "retries": 0
           },
           {
             "taskId": "gap-provider-abi-offline-write-conformance",
@@ -2898,20 +1330,60 @@
             "retries": 0
           },
           {
-            "taskId": "gap-routine-architecture-analysis-dup-readjson-private-pair-host-doctor-host-parit",
-            "changedLines": 101,
-            "touchesCount": 6,
+            "taskId": "gap-ready-pool-starvation-readings",
+            "changedLines": 719,
+            "touchesCount": 4,
             "testTier": "unit",
-            "workerMs": 789107,
+            "workerMs": 353128,
             "retries": 0
           },
           {
-            "taskId": "gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix",
-            "changedLines": 677,
-            "touchesCount": 73,
+            "taskId": "gap-refresh-worktree-snapshot-copies-retention-archive",
+            "changedLines": 43,
+            "touchesCount": 3,
             "testTier": "unit",
-            "workerMs": 3139078,
-            "retries": 1
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-resource-gate-host-psi-starves-idle-workspace",
+            "changedLines": 351,
+            "touchesCount": 13,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-resource-gate-test-surface-env-hermeticity",
+            "changedLines": 309,
+            "touchesCount": 8,
+            "testTier": "unit",
+            "workerMs": 655734,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-routine-architecture-analysis-dup-seeded-rng-shell-exec-bench-fourth-copy-ungu",
+            "changedLines": 232,
+            "touchesCount": 5,
+            "testTier": "unit",
+            "workerMs": 622963,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-routine-architecture-analysis-dup-size-accounting-predicate-two-exported-names",
+            "changedLines": 64,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-architecture-analysis-dup-workspace-config-found-copied-into-two-host",
+            "changedLines": 186,
+            "touchesCount": 6,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
           },
           {
             "taskId": "gap-routine-driver-consistency",
@@ -2930,68 +1402,116 @@
             "retries": null
           },
           {
-            "taskId": "gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207",
-            "changedLines": 52,
-            "touchesCount": 3,
+            "taskId": "gap-routine-freshness-refresh-freshness-stale-goal-009-ac-201-6c7fd635",
+            "changedLines": 3,
+            "touchesCount": 2,
             "testTier": "none",
-            "workerMs": 2246661,
+            "workerMs": 5057389,
             "retries": 0
           },
           {
-            "taskId": "gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-139c5b66",
-            "changedLines": 101,
-            "touchesCount": 3,
+            "taskId": "gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-f050d5a5",
+            "changedLines": 3,
+            "touchesCount": 2,
             "testTier": "none",
-            "workerMs": 2163554,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts",
-            "changedLines": 577,
-            "touchesCount": 23,
-            "testTier": "unit",
-            "workerMs": 2814800,
-            "retries": 1
-          },
-          {
-            "taskId": "gap-routine-semantic-dedup-scan-json-escape-pair",
-            "changedLines": 288,
-            "touchesCount": 5,
-            "testTier": "unit",
-            "workerMs": 494051,
+            "workerMs": 341352,
             "retries": 0
           },
           {
-            "taskId": "gap-routine-semantic-dedup-scan-local-recursive-walkers",
-            "changedLines": 97,
+            "taskId": "gap-routine-freshness-refresh-freshness-stale-goal-009-ac-238-7391435f",
+            "changedLines": 4,
             "touchesCount": 4,
             "testTier": "none",
-            "workerMs": 536216,
-            "retries": 0
+            "workerMs": null,
+            "retries": null
           },
           {
-            "taskId": "gap-routine-semantic-dedup-scan-percentile-two-index-conventions",
-            "changedLines": 298,
-            "touchesCount": 11,
+            "taskId": "gap-routine-semantic-dedup-scan-declaration-block-lines-dup",
+            "changedLines": 181,
+            "touchesCount": 6,
             "testTier": "unit",
-            "workerMs": 1083795,
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-semantic-dedup-scan-discovery-config-reader-template",
+            "changedLines": 742,
+            "touchesCount": 15,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-semantic-dedup-scan-duplicate-readcheckercost",
+            "changedLines": 131,
+            "touchesCount": 4,
+            "testTier": "unit",
+            "workerMs": 1045149,
             "retries": 0
           },
           {
-            "taskId": "gap-routine-semantic-dedup-scan-store-listwithmalformed-four-copies",
-            "changedLines": 432,
+            "taskId": "gap-routine-semantic-dedup-scan-hhmm-formatter-x3",
+            "changedLines": 292,
             "touchesCount": 7,
             "testTier": "unit",
-            "workerMs": 551187,
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-semantic-dedup-scan-history-append-byte-identical",
+            "changedLines": 88,
+            "touchesCount": 4,
+            "testTier": "none",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-semantic-dedup-scan-main-entry-guard-divergence",
+            "changedLines": 483,
+            "touchesCount": 56,
+            "testTier": "unit",
+            "workerMs": 283272,
             "retries": 0
           },
           {
-            "taskId": "gap-routine-semantic-dedup-scan-strip-leading-frontmatter-pair",
-            "changedLines": 33,
-            "touchesCount": 3,
-            "testTier": "none",
-            "workerMs": 462253,
-            "retries": 0
+            "taskId": "gap-routine-semantic-dedup-scan-readtasks-duplicate",
+            "changedLines": 261,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-semantic-dedup-scan-release-branch-prefix",
+            "changedLines": 124,
+            "touchesCount": 5,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-routine-semantic-dedup-scan-string-flag-x4",
+            "changedLines": 266,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-scoped-gate-misses-directory-scan-ratchets",
+            "changedLines": 1036,
+            "touchesCount": 5,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-selector-fastpath-deterministic-replay",
+            "changedLines": 1297,
+            "touchesCount": 5,
+            "testTier": "unit",
+            "workerMs": 1450339,
+            "retries": 1
           },
           {
             "taskId": "gap-serve-staleness-anchors-consumer-not-dist",
@@ -3000,6 +1520,14 @@
             "testTier": "unit",
             "workerMs": 1741298,
             "retries": 1
+          },
+          {
+            "taskId": "gap-shell-bench-bash-dash-direct-exec",
+            "changedLines": 3826,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
           },
           {
             "taskId": "gap-skill-cli-fallback-hardcodes-author-repo-layout",
@@ -3016,6 +1544,46 @@
             "testTier": "unit",
             "workerMs": 1955141,
             "retries": 2
+          },
+          {
+            "taskId": "gap-suite-default-oversubscription-assumes-dedicated-host",
+            "changedLines": 750,
+            "touchesCount": 14,
+            "testTier": "unit",
+            "workerMs": 469186,
+            "retries": 0
+          },
+          {
+            "taskId": "gap-suite-oom-events-local-vs-hierarchical",
+            "changedLines": 522,
+            "touchesCount": 9,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-suite-parallel-shard-binding",
+            "changedLines": 2573,
+            "touchesCount": 7,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-suite-recovery-lane-js-dist-detection",
+            "changedLines": 135,
+            "touchesCount": 3,
+            "testTier": "unit",
+            "workerMs": null,
+            "retries": null
+          },
+          {
+            "taskId": "gap-task-check-self-touch-single-verdict-landing",
+            "changedLines": 772,
+            "touchesCount": 18,
+            "testTier": "e2e",
+            "workerMs": null,
+            "retries": null
           },
           {
             "taskId": "gap-task-write-done-branch-drops-body",
@@ -3046,21 +1614,27 @@
           {
             "axis": "changedLines",
             "bucket": "0-50",
-            "n": 2,
-            "insufficientSample": true,
-            "reason": "insufficient-sample: n=2 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
-            "stats": null,
-            "denominator": "n=2 (below the 5-sample floor)"
+            "n": 20,
+            "insufficientSample": false,
+            "reason": null,
+            "stats": {
+              "meanChangedLines": 12.05,
+              "workerMsP50": 456376,
+              "workerMsP95": 5057389,
+              "retriesPerTaskP50": 0,
+              "retriesPerTaskP95": 1
+            },
+            "denominator": "landed tasks in this changed-lines bucket (n)"
           },
           {
             "axis": "changedLines",
             "bucket": "51-200",
-            "n": 7,
+            "n": 23,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 101,
-              "workerMsP50": 1881167,
+              "meanChangedLines": 116.391,
+              "workerMsP50": 857170,
               "workerMsP95": 3939021,
               "retriesPerTaskP50": 0,
               "retriesPerTaskP95": 2
@@ -3070,28 +1644,28 @@
           {
             "axis": "changedLines",
             "bucket": ">200",
-            "n": 26,
+            "n": 66,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 1873.692,
-              "workerMsP50": 1060457,
-              "workerMsP95": 2814800,
+              "meanChangedLines": 1467.758,
+              "workerMsP50": 1026825,
+              "workerMsP95": 1985185,
               "retriesPerTaskP50": 0,
-              "retriesPerTaskP95": 2
+              "retriesPerTaskP95": 1
             },
             "denominator": "landed tasks in this changed-lines bucket (n)"
           },
           {
             "axis": "touches",
             "bucket": "1-3",
-            "n": 7,
+            "n": 38,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 126.714,
-              "workerMsP50": 462253,
-              "workerMsP95": 2246661,
+              "meanChangedLines": 178.868,
+              "workerMsP50": 631118,
+              "workerMsP95": 1985185,
               "retriesPerTaskP50": 0,
               "retriesPerTaskP95": 1
             },
@@ -3100,12 +1674,12 @@
           {
             "axis": "touches",
             "bucket": "4-8",
-            "n": 12,
+            "n": 49,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 1124.333,
-              "workerMsP50": 783057,
+              "meanChangedLines": 1113.776,
+              "workerMsP50": 867332,
               "workerMsP95": 1741298,
               "retriesPerTaskP50": 0,
               "retriesPerTaskP95": 1
@@ -3115,14 +1689,14 @@
           {
             "axis": "touches",
             "bucket": ">8",
-            "n": 16,
+            "n": 22,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 2192.313,
-              "workerMsP50": 1881167,
+              "meanChangedLines": 1746.273,
+              "workerMsP50": 1217470,
               "workerMsP95": 3939021,
-              "retriesPerTaskP50": 1,
+              "retriesPerTaskP50": 0,
               "retriesPerTaskP95": 2
             },
             "denominator": "landed tasks whose task file declares Touches in this bucket (n)"
@@ -3130,13 +1704,13 @@
           {
             "axis": "testTier",
             "bucket": "none",
-            "n": 6,
+            "n": 17,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 56.333,
-              "workerMsP50": 536216,
-              "workerMsP95": 2246661,
+              "meanChangedLines": 20.176,
+              "workerMsP50": 456376,
+              "workerMsP95": 5057389,
               "retriesPerTaskP50": 0,
               "retriesPerTaskP95": 1
             },
@@ -3145,13 +1719,13 @@
           {
             "axis": "testTier",
             "bucket": "unit",
-            "n": 29,
+            "n": 91,
             "insufficientSample": false,
             "reason": null,
             "stats": {
-              "meanChangedLines": 1693.724,
-              "workerMsP50": 1060457,
-              "workerMsP95": 3139078,
+              "meanChangedLines": 1084.341,
+              "workerMsP50": 909679,
+              "workerMsP95": 2444067,
               "retriesPerTaskP50": 0,
               "retriesPerTaskP95": 2
             },
@@ -3160,52 +1734,52 @@
           {
             "axis": "testTier",
             "bucket": "e2e",
-            "n": 0,
+            "n": 1,
             "insufficientSample": true,
-            "reason": "insufficient-sample: n=0 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
+            "reason": "insufficient-sample: n=1 < 5; no statistics are rendered and nothing is extrapolated from another bucket",
             "stats": null,
-            "denominator": "n=0 (below the 5-sample floor)"
+            "denominator": "n=1 (below the 5-sample floor)"
           }
         ],
-        "nLanded": 36,
-        "nWithMerge": 35,
-        "nMissingMerge": 1,
+        "nLanded": 116,
+        "nWithMerge": 109,
+        "nMissingMerge": 7,
         "nMissingTouches": 0
       },
       "criticalPath": {
         "evaluated": true,
         "reason": null,
-        "n": 30,
+        "n": 70,
         "denominator": "share = component P95 / Σ(queue,worker,fan-in P95); each component is a marginal P95 over the SAME per-task sample set, so shares are an indicative decomposition and are not summed as an identity",
-        "totalP95Ms": 18763621,
-        "stage": "queue",
-        "stageP95Ms": 8828970,
-        "share": 0.460197,
+        "totalP95Ms": 24968799,
+        "stage": "fan-in",
+        "stageP95Ms": 15515607,
+        "share": 0.485884,
         "components": [
           {
             "stage": "queue",
-            "p50": 127968,
-            "p95": 8828970
+            "p50": 209858,
+            "p95": 13973049
           },
           {
             "stage": "worker",
-            "p50": 1059196,
-            "p95": 3139078
+            "p50": 847681,
+            "p95": 2444067
           },
           {
             "stage": "fan-in",
-            "p50": 415397,
-            "p95": 7217158
+            "p50": 573838,
+            "p95": 15515607
           }
         ],
-        "e2eP95Ms": 17877808,
-        "e2eN": 39
+        "e2eP95Ms": 19011808,
+        "e2eN": 122
       }
     }
   ],
   "replay": {
     "generatedAtExcluded": true,
-    "canonicalSha256": "70f5d11e8e4593ab1719f28a676ad09ba3c1a728f618643eba7285031b299252",
-    "replayCommand": "node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --snapshot-in .quay/execution-profile-snapshot-2026-12-10T23Z --json"
+    "canonicalSha256": "a188ace3f5ef7e4e4008349223ad06b22c19041e27713f0e8daa7cfd962fc0f7",
+    "replayCommand": "node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --project quay=/data/home/yale/work/quay --end 2026-12-12T17:00:00.000Z --window-hours 72 --snapshot-out <dir> --out-json <file> --out-md <file>"
   }
 }

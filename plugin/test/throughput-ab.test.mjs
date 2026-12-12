@@ -48,16 +48,23 @@ import {
   GOAL_AC_RE,
   BASELINE_WINDOW,
   BASELINE_ARTIFACT_REL,
+  BASELINE_RATE_DECIMALS,
   MIN_CANDIDATE_LANDED,
   REASON,
+  quantizeArtifactRate,
 } from "../scripts/throughput-ab.ts";
 import { readGitExtract } from "../scripts/execution-throughput-profile.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const NOW_MS = Date.parse("2026-12-11T00:30:00Z");
-const ANCHOR_ISO = "2026-12-07T02:06:01Z";
 const BASELINE_START_MS = Date.parse(BASELINE_WINDOW.startIso);
 const BASELINE_END_MS = Date.parse(BASELINE_WINDOW.endIso);
+// ⛔ Every fixture time below is DERIVED from BASELINE_WINDOW, never a literal: a refrozen window
+// (GOAL-918 phase 2 moved it to 2026-12-09T17:00Z → 2026-12-12T17:00Z) must move the fixtures with
+// it, otherwise the control reads "not reproduced" for a reason that is the fixture's, not the
+// producer's.
+const NOW_MS = BASELINE_END_MS + 90 * 60 * 1000; // 90 min after the frozen window ends
+const ANCHOR_ISO = "2026-12-07T02:06:01Z"; // the change anchor stays BEFORE the frozen window
+const isoAt = (ms) => new Date(ms).toISOString();
 
 // ── fixture helpers ──────────────────────────────────────────────────────────────────────────────
 
@@ -96,9 +103,10 @@ const taskFile = (id, extraFrontmatter = "") =>
 
 const DONE_SUBJECT = (id) => `tasks: 翻 ${id} done（fixture fan-in）`;
 
-/** Build the healthy fixture: an anchor BEFORE the frozen window, exactly 36 distinct done-flips
- *  INSIDE the frozen window (so the control reproduces 36 / 72h = 0.5), then `extras` more after it
- *  (so the candidate arm clears the 10-sample floor with a rate above the baseline). */
+/** Build the healthy fixture: an anchor BEFORE the frozen window, exactly `baselineCount` distinct
+ *  done-flips INSIDE the frozen window (so the control reproduces `baselineCount / 72h`), then
+ *  `extras` more after it (so the candidate arm clears the 10-sample floor with a rate above the
+ *  baseline). */
 function buildHealthyFixture(t, { baselineCount = 36, extras = 40 } = {}) {
   const repo = mkRepo(t);
   commitFile(repo, "README.md", "fixture\n", {
@@ -110,16 +118,19 @@ function buildHealthyFixture(t, { baselineCount = 36, extras = 40 } = {}) {
     date: ANCHOR_ISO,
     subject: DONE_SUBJECT("anchor-task"),
   });
-  // 36 distinct landings inside the frozen window, spread 2h apart from 2026-12-08T00:00Z.
+  // `baselineCount` distinct landings spread EVENLY inside the frozen window (one slot of margin at
+  // each edge), so the count holds for any fixture size — a fixed 2h step would push a larger
+  // `baselineCount` past the window end and silently shrink the reproduced count.
+  const baseStepMs = Math.floor((BASELINE_END_MS - BASELINE_START_MS) / (baselineCount + 1));
   for (let i = 0; i < baselineCount; i++) {
-    const iso = new Date(Date.parse("2026-12-08T00:00:00Z") + i * 2 * 60 * 60 * 1000).toISOString();
+    const iso = isoAt(BASELINE_START_MS + (i + 1) * baseStepMs);
     commitFile(repo, `tasks/fixture-base-${i}.md`, taskFile(`fixture-base-${i}`), {
       date: iso,
       subject: DONE_SUBJECT(`fixture-base-${i}`),
     });
   }
   for (let i = 0; i < extras; i++) {
-    const iso = new Date(Date.parse("2026-12-10T23:05:00Z") + i * 60 * 1000).toISOString();
+    const iso = isoAt(BASELINE_END_MS + (i + 5) * 60 * 1000);
     commitFile(repo, `tasks/fixture-extra-${i}.md`, taskFile(`fixture-extra-${i}`), {
       date: iso,
       subject: DONE_SUBJECT(`fixture-extra-${i}`),
@@ -133,7 +144,10 @@ function buildHealthyFixture(t, { baselineCount = 36, extras = 40 } = {}) {
  *  a minimal artifact that omits it must make the guards answer `not-evaluated`, never pass. */
 function writeArtifact(t, {
   acceptedTasks = 36,
-  tasksPerHour = 0.5,
+  // The REAL producer quantizes every ratio to 1e-6 (`ratio()` in execution-throughput-profile.ts),
+  // so the fixture artifact does too — an unquantized `n/72` here would make the control compare a
+  // 6dp artifact reading against a full-precision recomputation.
+  tasksPerHour = quantizeArtifactRate(acceptedTasks / BASELINE_WINDOW.hours),
   raw = null,
   retry = { nTasks: 36, nRounds: 55, roundsPerTaskP50: 1, roundsPerTaskP95: 3 },
 } = {}) {
@@ -232,7 +246,7 @@ function statusEvent(tsIso, taskId, from, to, kind = "promote") {
 function writeGuardrailCarriers(repo, {
   workerOutcome = [],
   statusEvents = [],
-  firstTs = "2026-12-07T00:00:00.000Z",
+  firstTs = isoAt(BASELINE_START_MS - 24 * 60 * 60 * 1000),
 } = {}) {
   const dir = path.join(repo, ".quay");
   fs.mkdirSync(dir, { recursive: true });
@@ -251,23 +265,23 @@ function writeGuardrailCarriers(repo, {
  *  carriers and a frozen artifact whose `retry` block the baseline arm reproduces. Every piece can be
  *  overridden so a negative arm changes exactly ONE input. */
 const DEFAULT_BASELINE_STATUS = [
-  statusEvent("2026-12-09T00:00:00.000Z", "fixture-base-1", "ready", "done"),
-  statusEvent("2026-12-09T01:00:00.000Z", "fixture-base-2", "done", "ready", "retreat"),
-  statusEvent("2026-12-09T02:00:00.000Z", "fixture-base-3", "done", "ready", "retreat"),
-  statusEvent("2026-12-09T03:00:00.000Z", "fixture-base-4", "ready", "needs-human", "escalate"),
+  statusEvent(isoAt(BASELINE_START_MS + 1 * 60 * 60 * 1000), "fixture-base-1", "ready", "done"),
+  statusEvent(isoAt(BASELINE_START_MS + 2 * 60 * 60 * 1000), "fixture-base-2", "done", "ready", "retreat"),
+  statusEvent(isoAt(BASELINE_START_MS + 3 * 60 * 60 * 1000), "fixture-base-3", "done", "ready", "retreat"),
+  statusEvent(isoAt(BASELINE_START_MS + 4 * 60 * 60 * 1000), "fixture-base-4", "ready", "needs-human", "escalate"),
 ];
 const DEFAULT_CANDIDATE_STATUS = [
-  statusEvent("2026-12-11T00:10:00.000Z", "fixture-extra-1", "ready", "done"),
-  statusEvent("2026-12-11T00:11:00.000Z", "fixture-extra-2", "done", "ready", "retreat"),
-  statusEvent("2026-12-11T00:12:00.000Z", "fixture-extra-3", "ready", "needs-human", "escalate"),
+  statusEvent(isoAt(BASELINE_END_MS + 10 * 60 * 1000), "fixture-extra-1", "ready", "done"),
+  statusEvent(isoAt(BASELINE_END_MS + 11 * 60 * 1000), "fixture-extra-2", "done", "ready", "retreat"),
+  statusEvent(isoAt(BASELINE_END_MS + 12 * 60 * 1000), "fixture-extra-3", "ready", "needs-human", "escalate"),
 ];
 
 function buildGuardrailFixture(t, opts = {}) {
   const repo = buildHealthyFixture(t);
   const workerOutcome = opts.workerOutcome ?? [
-    ...workerOutcomeRecords(baselineLandedIds(), BASELINE_ROUND_COUNTS, "2026-12-08T00:00:00.000Z"),
+    ...workerOutcomeRecords(baselineLandedIds(), BASELINE_ROUND_COUNTS, isoAt(BASELINE_START_MS + 60 * 60 * 1000)),
     // 1s apart: all 40 candidate rounds must sit inside [baseline end, NOW_MS) = a 90-minute window.
-    ...workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), "2026-12-11T00:00:00.000Z", 1_000),
+    ...workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), isoAt(BASELINE_END_MS + 60 * 60 * 1000), 1_000),
   ];
   writeGuardrailCarriers(repo, {
     workerOutcome,
@@ -366,11 +380,44 @@ test("(c) baseline not reproduced ⇒ evaluated:false + baseline-not-reproduced 
   assert.equal(doc2.reason, REASON.baselineNotReproduced);
 });
 
+// ── (c2) the control compares LIKE WITH LIKE at the artifact's published precision ─────────────
+// The producer quantizes every ratio to `BASELINE_RATE_DECIMALS` (1e-6). A window whose rate is not
+// exactly representable at that precision (37/72 = 0.513888…) must still reproduce — otherwise the
+// control is a structurally-always-false check, i.e. it can only ever report `not-reproduced`.
+// The 36/72 = 0.5 window was exact, which is the only reason the bug never surfaced before the
+// phase-2 refreeze (116/72 = 1.611111…).
+
+test("(c2) a quantized artifact rate reproduces at its own precision (and still discriminates)", (t) => {
+  const repo = buildHealthyFixture(t, { baselineCount: 37, extras: 12 });
+  const artifact = writeArtifact(t, { acceptedTasks: 37 }); // tasksPerHour = quantize(37/72)
+  const doc = buildCarrier(buildOpts(repo, artifact));
+
+  assert.equal(doc.baseline.control.reproduced, true, `detail: ${doc.baseline.control.detail}`);
+  assert.equal(doc.baseline.control.recomputedAcceptedLandedTasks, 37);
+  assert.equal(doc.baseline.control.quantizedDecimals, BASELINE_RATE_DECIMALS);
+  // The full-precision recomputation is still recorded — the quantization is visible, not hidden.
+  assert.equal(doc.baseline.control.recomputedTasksPerHour, 37 / 72);
+  assert.equal(doc.baseline.control.recomputedTasksPerHourQuantized, quantizeArtifactRate(37 / 72));
+  assert.notEqual(
+    doc.baseline.control.recomputedTasksPerHour,
+    doc.baseline.control.recomputedTasksPerHourQuantized,
+    "this window must actually exercise the rounding, or the test proves nothing",
+  );
+
+  // FALSIFIABILITY: an artifact whose rate disagrees with the recomputation at ITS OWN precision
+  // still fails the control — the tolerance was not widened into a rubber stamp.
+  const wrong = writeArtifact(t, { acceptedTasks: 37, tasksPerHour: 37 / 72 }); // unquantized 0.5138888888888888
+  const doc2 = buildCarrier(buildOpts(repo, wrong));
+  assert.equal(doc2.baseline.control.reproduced, false);
+  assert.equal(doc2.baseline.reason, REASON.baselineNotReproduced);
+});
+
 // ── (d) candidate sample below the floor ────────────────────────────────────────────────────────
+
 
 test("(d) candidate n<10 ⇒ evaluated:false + candidate-sample-too-small with the REAL count", (t) => {
   const repo = buildHealthyFixture(t, { baselineCount: 6, extras: 2 }); // candidate = 2 (post-baseline)
-  const artifact = writeArtifact(t, { acceptedTasks: 6, tasksPerHour: 6 / 72 });
+  const artifact = writeArtifact(t, { acceptedTasks: 6 });
   const doc = buildCarrier(buildOpts(repo, artifact));
   assert.equal(doc.evaluated, false);
   assert.equal(doc.reason, REASON.candidateSampleTooSmall);
@@ -400,7 +447,7 @@ test("(e) corrupt baseline artifact ⇒ evaluated:false + baseline-artifact-corr
 // ── (f) the exclusive-arm clamp (AC-970) ──────────────────────────────────────────────────────
 
 test("(f) anchor precedes baseline end ⇒ candidate start clamped to baseline end, in-window landings excluded", (t) => {
-  const repo = buildHealthyFixture(t); // anchor 2026-12-07T02:06Z < baseline end 2026-12-10T23:00Z
+  const repo = buildHealthyFixture(t); // anchor 2026-12-07T02:06Z < baseline end (the derived end)
   const artifact = writeArtifact(t);
   const doc = buildCarrier(buildOpts(repo, artifact));
 
@@ -448,7 +495,7 @@ test("(f) anchor precedes baseline end ⇒ candidate start clamped to baseline e
 test("(g) read time before baseline end ⇒ evaluated:false + candidate-window-empty (real 0, null rate)", (t) => {
   const repo = buildHealthyFixture(t);
   const artifact = writeArtifact(t);
-  const doc = buildCarrier(buildOpts(repo, artifact, { nowMs: Date.parse("2026-12-10T00:00:00Z") }));
+  const doc = buildCarrier(buildOpts(repo, artifact, { nowMs: BASELINE_END_MS - 60 * 60 * 1000 }));
 
   assert.equal(doc.evaluated, false);
   assert.equal(doc.reason, REASON.candidateWindowEmpty);
@@ -540,7 +587,7 @@ test("(+) bootstrapRateDifference: seeded, deterministic, and above zero on a re
 
 test("change anchor: the first done-flip carrying goal_ac, read AT the flip commit", (t) => {
   const repo = buildHealthyFixture(t, { baselineCount: 10, extras: 3 });
-  const doc = buildCarrier(buildOpts(repo, writeArtifact(t, { acceptedTasks: 10, tasksPerHour: 10 / 72 })));
+  const doc = buildCarrier(buildOpts(repo, writeArtifact(t, { acceptedTasks: 10 })));
   assert.equal(doc.changeAnchor.taskId, "anchor-task");
   assert.equal(Date.parse(doc.changeAnchor.iso), Date.parse(ANCHOR_ISO));
 });
@@ -981,7 +1028,7 @@ test("(j) a guard that crosses its bound is MEASURED and unsatisfied — not 'no
   // 8 of the 40 candidate landings escalate to a human → 20% vs the baseline's 2.78% (+17.2pp > 1pp).
   const extra = candidateLandedIds()
     .slice(4, 11)
-    .map((id, i) => statusEvent(`2026-12-11T00:2${i}:00.000Z`, id, "ready", "needs-human", "escalate"));
+    .map((id, i) => statusEvent(isoAt(BASELINE_END_MS + (20 + i) * 60 * 1000), id, "ready", "needs-human", "escalate"));
   const { repo, artifact } = buildGuardrailFixture(t, { candidateStatus: [...DEFAULT_CANDIDATE_STATUS, ...extra] });
   const g = buildCarrier(buildOpts(repo, artifact)).guardrails;
 
@@ -1015,16 +1062,17 @@ test("(k) baseline control broken ⇒ evaluated:false + guardrail-baseline-not-r
 test("(l) a carrier truncated before the frozen window ⇒ guardrail-carrier-not-covering-window", (t) => {
   // The worker-outcome carrier starts INSIDE the candidate window: it cannot witness the frozen
   // baseline at all (exactly how verification-round.jsonl lost the frozen window).
+  const truncatedTs = isoAt(BASELINE_END_MS + 30 * 60 * 1000);
   const { repo, artifact } = buildGuardrailFixture(t, {
-    firstTs: "2026-12-11T00:00:00.000Z",
-    workerOutcome: workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), "2026-12-11T00:00:00.000Z", 1_000),
+    firstTs: truncatedTs,
+    workerOutcome: workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), truncatedTs, 1_000),
     baselineStatus: [],
   });
   const g = buildCarrier(buildOpts(repo, artifact)).guardrails;
 
   assert.equal(g.evaluated, false);
   assert.equal(g.reason, REASON.guardrailCarrierNotCoveringWindow, `got ${g.reason}: ${g.detail}`);
-  assert.equal(g.carriers.workerOutcome.fileFirstTs, "2026-12-11T00:00:00.000Z");
+  assert.equal(g.carriers.workerOutcome.fileFirstTs, truncatedTs);
   assert.equal(g.workerRoundsPerTask.baselineP50, null, "an uncovered window is not a measured 1 round/task");
   assert.equal(g.firstLandingRate.baseline, null);
   assert.ok(g.notEvaluated.some((n) => n.reason.includes(REASON.guardrailCarrierNotCoveringWindow)));
@@ -1251,7 +1299,7 @@ test("(e9) experiments: the TEN REAL artifacts in this repo all project to a dis
 
 // ── the frozen contract the real artifact must keep ────────────────────────────────────────────
 
-test("the real frozen artifact still declares the 36 / 72h = 0.5 quay baseline", () => {
+test("the real frozen artifact still declares the 116 / 72h = 1.611111 quay baseline", () => {
   const p = path.join(REPO_ROOT, BASELINE_ARTIFACT_REL);
   const doc = JSON.parse(fs.readFileSync(p, "utf8"));
   assert.equal(Date.parse(doc.window.start), BASELINE_START_MS);
@@ -1260,8 +1308,8 @@ test("the real frozen artifact still declares the 36 / 72h = 0.5 quay baseline",
   assert.equal(Date.parse(BASELINE_WINDOW.endIso), BASELINE_END_MS);
   assert.equal(BASELINE_WINDOW.hours, 72);
   const quay = doc.projects.find((x) => x.id === "quay");
-  assert.equal(quay.landed.acceptedTasks, 36);
-  assert.equal(quay.landed.tasksPerHour, 0.5);
+  assert.equal(quay.landed.acceptedTasks, 116);
+  assert.equal(quay.landed.tasksPerHour, quantizeArtifactRate(116 / 72));
 });
 
 

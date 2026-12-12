@@ -19,10 +19,10 @@
 //   (AC-957, the ONE definition) supplies `LandedCommit{sha,iso,subject,taskId}`.
 //   `acceptedLandedTasksPerHour = distinctIds / windowHours`; both numerator and denominator are
 //   written into the artifact.
-// * baseline arm = FROZEN. `docs/analysis/execution-throughput-profile-72h.json` (quay entry,
-//   36 accepted / 72h = 0.5 tasks/h over 2026-12-07T23:00:00Z → 2026-12-10T23:00:00Z). It is never
+// * baseline arm = FROZEN. `docs/analysis/execution-throughput-profile-72h.json` (quay entry, over the
+//   window recorded in BASELINE_WINDOW). It is never
 //   re-derived into the arm: it is read verbatim, and a CONTROL re-computes the same window from git
-//   and demands byte-for-byte agreement (36 ids, 0.5 tasks/h). A mismatch is
+//   and demands byte-for-byte agreement (same id count, same tasks/h). A mismatch is
 //   `evaluated:false` + `reason:"baseline-not-reproduced"` — the baseline is never silently swapped.
 // * candidate arm = [max(change anchor, baseline window end), read time). The anchor is MECHANICALLY
 //   derived, never hand-picked: the committer time of the first done-flip commit on the target
@@ -109,8 +109,8 @@ export const SCHEMA_VERSION = 1;
 /** The FROZEN baseline window — a property of the artifact, recorded here so a reader can check the
  *  control without opening git. ⛔ Never widened to make the candidate look better. */
 export const BASELINE_WINDOW = {
-  startIso: "2026-12-07T23:00:00.000Z",
-  endIso: "2026-12-10T23:00:00.000Z",
+  startIso: "2026-12-09T17:00:00.000Z",
+  endIso: "2026-12-12T17:00:00.000Z",
   hours: 72,
 } as const;
 export const BASELINE_ARTIFACT_REL = "docs/analysis/execution-throughput-profile-72h.json";
@@ -137,6 +137,20 @@ export const GOAL918_EXIT_THRESHOLD = 0.1;
 export const GOAL_AC_RE = /^goal_ac:\s*AC-9[5-6][0-9]\b/m;
 /** Numeric agreement tolerance for the frozen-baseline control (integers are compared exactly). */
 export const BASELINE_RATE_TOLERANCE = 1e-9;
+/** The ARTIFACT's published numeric precision: `ratio()` in execution-throughput-profile.ts rounds a
+ *  rate to 1e-6 before writing it. The control therefore compares LIKE WITH LIKE — the rate it
+ *  recomputes from git is quantized to the artifact's own precision before the tolerance is applied.
+ *  ⛔ Without this the control is a structurally-always-false check for every window whose rate is
+ *  not exactly representable at 6 dp (the previous 36/72 = 0.5 was, which is the only reason the
+ *  comparison ever passed), i.e. a control that can only ever say "not reproduced" — the mirror of a
+ *  check that always passes (hard rule 4c). The count itself is still compared EXACTLY. */
+export const BASELINE_RATE_DECIMALS = 6;
+
+/** Quantize a rate to the artifact's published precision. */
+export function quantizeArtifactRate(value: number): number {
+  const f = 10 ** BASELINE_RATE_DECIMALS;
+  return Math.round(value * f) / f;
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -240,8 +254,12 @@ export interface BaselineReading {
     evaluated: boolean;
     reproduced: boolean | null;
     tolerance: number;
+    /** The precision the artifact publishes (`BASELINE_RATE_DECIMALS`); the recomputed rate is
+     *  quantized to it before `tolerance` is applied, so the two sides are like-for-like. */
+    quantizedDecimals: number;
     recomputedAcceptedLandedTasks: number | null;
     recomputedTasksPerHour: number | null;
+    recomputedTasksPerHourQuantized: number | null;
     reason: ReasonToken | null;
     detail: string | null;
   } | null;
@@ -356,10 +374,16 @@ export function readBaselineArm(
   const recomputed = readArmWindow(fullHistory.landed, controlWindow.startMs, controlWindow.endMs);
   const controlEvaluated = fullHistory.evaluated;
   const countEqual = controlEvaluated && recomputed.landedTasks === accepted;
+  // Like with like: the artifact's rate is quantized to BASELINE_RATE_DECIMALS by its producer, so the
+  // recomputed rate is quantized to the same precision before the (exact-integer) tolerance applies.
+  const recomputedRateQuantized =
+    recomputed.acceptedLandedTasksPerHour === null
+      ? null
+      : quantizeArtifactRate(recomputed.acceptedLandedTasksPerHour);
   const rateEqual =
     controlEvaluated &&
-    recomputed.acceptedLandedTasksPerHour !== null &&
-    Math.abs(recomputed.acceptedLandedTasksPerHour - rate) <= BASELINE_RATE_TOLERANCE;
+    recomputedRateQuantized !== null &&
+    Math.abs(recomputedRateQuantized - rate) <= BASELINE_RATE_TOLERANCE;
   const reproduced = controlEvaluated ? countEqual && rateEqual : null;
   const controlReason: ReasonToken | null = !controlEvaluated
     ? REASON.gitExtractNotEvaluated
@@ -368,7 +392,8 @@ export function readBaselineArm(
       : REASON.baselineNotReproduced;
   const controlDetail = controlEvaluated
     ? `recomputed ${recomputed.landedTasks} distinct / ${recomputed.windowHours}h = ` +
-      `${recomputed.acceptedLandedTasksPerHour} tasks/h; artifact ${accepted} / ${artifactWindow!.hours}h = ${rate}`
+      `${recomputed.acceptedLandedTasksPerHour} tasks/h (${recomputedRateQuantized} at the artifact's ` +
+      `${BASELINE_RATE_DECIMALS}dp precision); artifact ${accepted} / ${artifactWindow!.hours}h = ${rate}`
     : `git extract not evaluated: ${fullHistory.reason}`;
 
   const ok = reproduced === true;
@@ -387,8 +412,10 @@ export function readBaselineArm(
       evaluated: controlEvaluated,
       reproduced,
       tolerance: BASELINE_RATE_TOLERANCE,
+      quantizedDecimals: BASELINE_RATE_DECIMALS,
       recomputedAcceptedLandedTasks: controlEvaluated ? recomputed.landedTasks : null,
       recomputedTasksPerHour: controlEvaluated ? recomputed.acceptedLandedTasksPerHour : null,
+      recomputedTasksPerHourQuantized: controlEvaluated ? recomputedRateQuantized : null,
       reason: controlReason,
       detail: controlDetail,
     },
@@ -2384,8 +2411,8 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   // ONE full-history git extract serves the anchor scan AND the candidate window; the profile's
   // readGitExtract is the only done-flip parser (nothing re-derived here).
   // The scan end is the LATER of the read time and the frozen baseline's end: the baseline CONTROL
-  // is a check of the artifact's fixed past window (it must reproduce 36 / 72h even under a
-  // time-traveled `--now`, otherwise a negative-control run reports `baseline-not-reproduced` and
+  // is a check of the artifact's fixed past window (it must reproduce the frozen reading even under
+  // a time-traveled `--now`, otherwise a negative-control run reports `baseline-not-reproduced` and
   // masks the candidate face it is meant to exercise). The candidate arm is unaffected — its own
   // window still ENDS at `nowMs` (`readArmWindow` filters on that edge), so no post-read-time
   // commit enters a rate.
