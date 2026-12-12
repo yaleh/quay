@@ -249,23 +249,32 @@ export const SUITE_INCOMPLETE_TRIGGER_CMD =
   `!V.some(v=>Math.abs(endMs(v)-Date.parse(last))<120000))process.exit(1);` +
   `process.exit(0)'`;
 
-/** suite-recovery-accepted 的触发输入读数：**有没有一条 incomplete 等不到阶梯定论**。
+/** suite-recovery-accepted 的触发输入读数：**下游写手不变式**（2026-12-12 人裁定方案 A）。
  *
- *  本组的触发是「恢复阶梯的某一档给出了完整判词 ⇒ certifiedRun !== null ⇒ 认证」。阶梯的**每一条**
- *  suite-incomplete 都必然以二者之一收尾（worker-fan-in.ts:3135 的 blocked / :3150 的 accepted），
- *  所以「一条 incomplete 之后既没有 accepted 也没有 blocked」= 阶梯卡住或认证写手腐烂 ⇒ 缺席无解释。
- *  ⛔ 不是「本组多久没写」：它读的是 incomplete 与阶梯终端的配对关系（就是 AC 里那句
- *  「是否有 incomplete 等不到认证」），配对上就立刻取假。 */
+ *  认证有且只有两条来路——`suite-recovery-certified`（恢复轮本身就是绿的，worker-fan-in.ts:3063）与
+ *  `suite-recovery-baseline-exempt`（恢复轮真红但红集与基线逐字等价，:3103）——且两者都在紧随其后的
+ *  `suite-recovery-accepted`（:3150）**之前**落盘。所以本组的不变式是：
+ *  「每一条 certified / baseline-exempt 记录，都必须被**同 task、时间不早于它**的
+ *  `suite-recovery-accepted` 跟随」。任一前置记录没有下游 accepted ⇒ 认证写手腐烂 ⇒ 缺席无解释。
+ *
+ *  ⛔ 旧条件（2026-11-22 起）读的是「每一条 suite-incomplete 都必须等到 accepted / blocked」。
+ *  它把「轮次被 OOM 杀、阶梯一次都没跑」误判成腐烂：2026-12-04T04:37Z 那条 `oom-killed (24)` 轮次
+ *  之后 10 小时内没有任何阶梯记录，条件恒 exit 1 ⇒ 续期在结构上无效（AC2 与 AC5① 互斥的根因）。
+ *  人 2026-12-12 裁定收窄为本条下游不变式（见任务体 `## Human Ruling`）。
+ *  ⏱ 比较用 `>=` 不用 `>`：真实载体里两条记录会落在**同一毫秒**（66 条前置记录里只有 28 条严格晚于
+ *  对应的 accepted），严格大于会把 38 条合法配对误判成缺失。
+ *  ⛔ 不是「本组多久没写」的二次包装：读的是前置记录与下游 accepted 的配对关系，配不上就立刻取假。
+ *  ⛔ 同时排除 kind=goal-merge。 */
 export const RECOVERY_ACCEPTED_TRIGGER_CMD =
   `node -e 'const fs=require("fs");const R=[];` +
   `for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\\n")){` +
   `if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
   `if(r.kind==="goal-merge")continue;R.push(r)}` +
-  `const inc=R.filter(r=>r.step==="suite-incomplete"&&r.ts);` +
-  `if(inc.length===0)process.exit(1);` +
+  `const pre=R.filter(r=>r.ts&&(r.step==="suite-recovery-certified"||r.step==="suite-recovery-baseline-exempt"));` +
+  `if(pre.length===0)process.exit(1);` +
+  `const acc=R.filter(r=>r.step==="suite-recovery-accepted"&&r.ts);` +
   `let bad=0;` +
-  `for(const r of inc)if(!R.some(c=>c.ts&&c.task===r.task&&c.ts>r.ts&&` +
-  `(c.step==="suite-recovery-accepted"||c.step==="suite-recovery-blocked")))bad++;` +
+  `for(const p of pre)if(!acc.some(a=>a.task===p.task&&a.ts>=p.ts))bad++;` +
   `process.exit(bad===0?0:1)'`;
 
 /** suite-recovery-baseline-exempt 的触发输入读数：**每一次认证走的是哪一条分支**。
@@ -531,10 +540,15 @@ export const MANIFEST: CarrierSpec[] = [
         group: "verification-round-record",
         kind: "rare-by-design",
         reason:
-          "recordDelegatedRound(force) 只在 hungByWatchdog || spawnFailed 时补写；watchdog-killed 全历史 7 轮、" +
-          "最后一轮 startedAt 2026-10-14T11:21:43Z（早于本组末次写入 2026-10-14T11:41:51Z），spawn-failed 全历史 0 轮" +
-          " ⇒ 触发事件没有发生，写手路径仍在。",
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+          "recordDelegatedRound(force) 只在 hungByWatchdog || spawnFailed 时补写。" +
+          "2026-12-12 复核实读（源 = .quay/verification-round.jsonl 的当前段 ∪ .quay/archive/verification-round.jsonl/*.gz，" +
+          "存档自 2026-08-12 起共 3620 轮）：watchdog-killed 全历史 10 轮，spawn-failed 0 轮。" +
+          "⚠️ 旧文写「全历史 7 轮、最后一轮 startedAt 2026-10-14T11:21:43Z（早于本组末次写入 2026-10-14T11:41:51Z）" +
+          " ⇒ 触发事件没有发生」——两句读数都已过期且结论方向反了：最后一次 watchdog kill 是 " +
+          "2026-12-06T17:35:53.080Z（task gap-ac56-single-mutator-carrier-stale-and-no-root-latch），" +
+          "而本组末次写入是 2026-12-06T17:53:44.231Z（紧随其后 18 分钟）——**触发确实发生了，写手也照写**。" +
+          "真正的 rare-by-design 依据是速率：4 个月 10 次、且每次都被记录 ⇒ 写手活着、路径低频，不是腐烂。",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "catch-up-develop",
@@ -641,17 +655,22 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-recovery-certified",
         kind: "rare-by-design",
         reason:
-          "「恢复轮干净跑完」的终端分支；2026-10-21T04:50:38Z 之后恢复流程仍发生 7 次，全部经另一终端分支 " +
-          "suite-recovery-baseline-exempt 落地并写 suite-recovery-accepted（7 条）⇒ 恢复机制在跑，只是 certified 触发未发生。",
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+          "「恢复轮干净跑完」的终端分支；2026-12-12 复核实读：本组末次写入 2026-11-10T03:18:09.876Z 之后，" +
+          "恢复阶梯仍发生 17 次（载体里 suite-recovery 17 条、suite-recovery-blocked 17 条，末次 " +
+          "2026-12-11T09:50:53.356Z），全部经另一终端分支（baseline-exempt / blocked）收尾并写 suite-recovery-accepted" +
+          "（旧文的「7 次 / 7 条」是 2026-10-21 立案时的读数，已随载体增长过期）⇒ 恢复机制在跑，只是 " +
+          "certified 触发未发生。",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "suite-recovery-new-regression",
         kind: "rare-by-design",
         reason:
           "只在「原并发下通过的文件在更低并发下变红」时写（suite-recovery 阶梯的 new-regression 分支），" +
-          "全历史 1 条 ⇒ 真回归信号，本身低频。",
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+          "2026-12-12 复核实读：全历史 8 条（2026-10-22T01:41:45.734Z → 2026-11-07T05:00:15.230Z），末次之后 " +
+          "恢复阶梯又跑了 17 轮而没有再出现一次「原轮通过 → 低并发红」的翻转 ⇒ 真回归信号，本身低频。" +
+          "（旧文写「全历史 1 条」，是立案时的读数。）",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "suite-skip",
@@ -740,11 +759,15 @@ export const MANIFEST: CarrierSpec[] = [
         reason:
           "写手 worker-fan-in.ts:3150，只在恢复阶梯的某一档给出**完整判词**（certifiedRun !== null ⇒ 认证）" +
           "时写；它与 :3103 的 baseline-exempt 同在 `if (incompleteMarker !== null)` 阶梯内部，没有 incomplete" +
-          " 就结构上不可达。条件读的是「**有没有一条 incomplete 等不到认证**」：阶梯的每一条 suite-incomplete" +
-          "都必然以同一 task 上的 suite-recovery-accepted（:3150）或 suite-recovery-blocked（:3135）收尾，" +
-          "任何一条 incomplete 之后二者皆无 ⇒ 阶梯卡住或认证写手腐烂 ⇒ 本裁定立即失效、回到 decayed[]。",
+          " 就结构上不可达。条件读的是**下游写手不变式**（2026-12-12 人裁定方案 A 取代旧读数）：认证只有两条" +
+          "来路——suite-recovery-certified（:3063）或 suite-recovery-baseline-exempt（:3103）——且都在紧随其后的" +
+          " suite-recovery-accepted（:3150）之前落盘 ⇒ 每一条前置记录都必须被**同 task、时间不早于它**的 accepted" +
+          "跟随；任一前置缺下游 ⇒ 认证写手腐烂 ⇒ 本裁定立即失效、回到 decayed[]。" +
+          "⏱ 用 `>=`：真实载体里两条记录会落在同一毫秒（66 条前置里只有 28 条严格晚于对应 accepted）。" +
+          "⛔ 旧条件（每条 suite-incomplete 都必须等到 accepted/blocked）已按该裁定退役——它把「轮次被 OOM 杀、" +
+          "阶梯一次都没跑」误判为腐烂（2026-12-04T04:37Z 那条 oom-killed 轮次之后 10 小时无阶梯记录，条件恒 exit 1）。",
         conditionCmd: RECOVERY_ACCEPTED_TRIGGER_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "suite-recovery-baseline-exempt",
@@ -757,7 +780,7 @@ export const MANIFEST: CarrierSpec[] = [
           "之前。任何一条 accepted 在其前置 incomplete 之后两条来路都找不到 ⇒ 认证发生在一个没有记录的出口上" +
           "⇒ 本组写手腐烂（那段 trace 被删/改路径）⇒ 本裁定立即失效、回到 decayed[]。",
         conditionCmd: RECOVERY_EXEMPT_TRIGGER_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "baseline-red-exempt",
@@ -811,11 +834,20 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-recovery-exhausted",
         kind: "rare-by-design",
         reason:
-          "写手 worker-fan-in.ts:3862，只在恢复阶梯**耗尽**时写——即原轮并发已降到地板 16" +
-          "（SUITE_RECOVERY_CONCURRENCY_LADDER=[64,48,32,16]，recoveryConcurrencySteps 返回空 ⇒ :3860 分支）。" +
-          "全历史 1 条（2026-11-06T13:27:15.265Z）⇒ 按设计罕见，写手路径仍在（阶梯每次降档/耗尽都由同一段" +
-          "代码写 suite-recovery / suite-recovery-blocked，2026-11-08T09:18Z 仍在写）。不是腐烂。",
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+          "写手 worker-fan-in.ts 的 `if (steps.length === 0)` 分支（当前 :4782，写 `suite-recovery-exhausted` 于 " +
+          ":4792）：原轮并发已在地板，`recoveryConcurrencySteps(originalConcurrency)` 返回空 ⇒ 梯子上没有更低" +
+          "的档可降。全历史 1 条（2026-11-06T13:27:15.265Z，originalConcurrency=16、" +
+          "ladder=[64,48,32,16]）⇒ 按设计罕见。" +
+          "⚠️ **两条都叫 \"exhausted\" 的终端分支不是同一条**，复核时必须分开读：" +
+          "① 本组（:4782，`steps.length === 0`）= 原轮并发**已经在地板**，无可降之档；" +
+          "② `suite-recovery-blocked`（:4984，`certifiedRun === null`）= 整条梯子**跑完了**但没有任何一档给出" +
+          "完整判词（判词逐字 \"no declared rung produced a complete verdict\"），它的 reason 里也会出现 " +
+          "\"recovery exhausted at floor concurrency\"。2026-12-12 复核实读：本组末次写入之后，载体里 reason 含" +
+          "该串的 12 条记录**全部**是 `suite-recovery-blocked`、`steps` 非空（都是 `[16]`）且 " +
+          "`originalConcurrency` ∈ {18,22,23,24} > 16 ⇒ 它们属于 ②，不是本组 ① 的触发。" +
+          "本组自身的触发因此没有再次发生（阶梯每次降档/耗尽都由同一段代码留痕，2026-12-11T09:50:53.356Z 仍在写）。" +
+          "不是腐烂。",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
     ],
     note:

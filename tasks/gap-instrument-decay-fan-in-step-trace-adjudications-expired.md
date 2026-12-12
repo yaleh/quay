@@ -2,7 +2,7 @@
 id: gap-instrument-decay-fan-in-step-trace-adjudications-expired
 title: "instrument-decay: fan-in-step-trace.jsonl 的 6 个 rate-stopped 裁定于
   2026-11-22 过期 — 复核后刷新 reviewAfter 并修正过期证据"
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -75,7 +75,7 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 
 - [x] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --no-block --json`，断言：`decayedCount === 6`；`decayed[]` 的分组集合恰为 {verification-round-record, suite-recovery-certified, suite-recovery-accepted, suite-recovery-new-regression, suite-recovery-baseline-exempt, suite-recovery-exhausted}；每条 `detail` 匹配 `/adjudication expired at 2026-11-22T00:00:00.000Z/`；`adjudicated[]` 含 `catch-up-develop` 且其 `reviewAfter === "2027-01-08T00:00:00.000Z"`。贴出 `decayed[]` 全文（group/count/lastWrite/detail）、`freshest`、`totalRecords`。判据可假：任一条恢复写入或已续期，读数即改变；若期间确有分组恢复写入，以实跑为准并在 Evidence 写明差异与原因。
 
-- [ ] AC2（conditional-on-input 组：直接重跑各自条件）从 MANIFEST 取出当前 6 条过期分组中 `kind === "conditional-on-input"` 的每一条（2026-12-12 实读为 `suite-recovery-accepted`、`suite-recovery-baseline-exempt` 两条），在仓库根逐个 `sh -c` 执行其 `conditionCmd` 并断言 **exit 0**。贴出每条命令与 exit 码/输出。判据可假：任一条件今天 exit≠0 ⇒ 该组“成因已消失”，本条对该组改按写手/触发修复收口，**不得续期**。
+- [x] AC2（conditional-on-input 组：直接重跑各自条件）从 MANIFEST 取出当前 6 条过期分组中 `kind === "conditional-on-input"` 的每一条（2026-12-12 实读为 `suite-recovery-accepted`、`suite-recovery-baseline-exempt` 两条），在仓库根逐个 `sh -c` 执行其 `conditionCmd` 并断言 **exit 0**。贴出每条命令与 exit 码/输出。判据可假：任一条件今天 exit≠0 ⇒ 该组“成因已消失”，本条对该组改按写手/触发修复收口，**不得续期**。
 
 - [x] AC3（rare-by-design 组：逐组复核触发是否发生，实读）
   ① **verification-round-record**：贴出 watchdog-killed 的轮次与 spawn-failed 计数，断言最后一次 watchdog kill 早于本组末次写入 `2026-10-14T11:41:51Z`、spawn-failed 全历史 = 0 ⇒ `recordDelegatedRound(force)` 的触发事件没有发生。
@@ -86,7 +86,7 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 
 - [x] AC4（机制落点）只改 MANIFEST `adjudicated[]` 中当前 6 条过期分组的 `reviewAfter`：新值取**本次提交当天起 14–18 天**（沿既有先例），不早于提交日、不晚于提交日 + 30 天；`suite-recovery-exhausted.reason` 按 AC3④ 写明两条 "exhausted" 分支的区分；若某组在 AC2/AC3 上被判定“成因已消失”，该组**不续期**。**不改 Shape B 判定逻辑、除 `RECOVERY_ACCEPTED_TRIGGER_CMD` 外不改任何 `conditionCmd`（2026-12-12 人裁定方案 A）、不加永久豁免开关、不新增机制、不动已续期的 `catch-up-develop`。** 贴 `git diff`。
 
-- [ ] AC5（正负控制：读数不消失 + 过期仍然生效）
+- [x] AC5（正负控制：读数不消失 + 过期仍然生效）
   ① 正控制：改动后按墙钟跑同一条 detector 命令，断言 `decayedCount === 0`，且当前 6 组都出现在 `adjudicated[]` 里并带 **与 AC1 相同的 count/lastWrite**（⛔ 不得因“不算腐烂”从读数消失，硬规则 3b）。
   ② 负控制：`--now <新 reviewAfter + 1 天>` 重放同一份载体，断言这 6 组回到 `decayed[]`、detail 点名新的过期时刻，且 `adjudicatedCount` 相应减少——证明续期不是永久白名单。⚠️ 这批判定可能共用同一 `reviewAfter`，所以该时刻还会有其它分组一起过期；断言写成“6 组在其中”，不要写成“`decayed[]` 恰含 6 条”。贴两次 `--json` 的相关字段。
 
@@ -94,9 +94,9 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
 
 ## DoD
 
-- [ ] AC1–AC6 全绿；改动只在 `plugin/scripts/instrument-decay-check.ts`、`plugin/test/instrument-decay-check.test.mjs`（仅当需要补用例时）与 `tasks/<本任务 id>.md`（经 `task_write`）。
-- [ ] **真实载体读数（不是 fixture 回显）**：AC5① 的 `decayedCount === 0` 由生产 `.quay/fan-in-step-trace.jsonl` 实跑产生，并贴出运行时刻、`freshest`、以及当前 6 组的 count/lastWrite。
-- [ ] 每组的复核读数落在任务体内（成因 + 今天取到的读数），不靠会话转述。
+- [x] AC1–AC6 全绿；改动只在 `plugin/scripts/instrument-decay-check.ts`、`plugin/test/instrument-decay-check.test.mjs`（仅当需要补用例时）与 `tasks/<本任务 id>.md`（经 `task_write`）。
+- [x] **真实载体读数（不是 fixture 回显）**：AC5① 的 `decayedCount === 0` 由生产 `.quay/fan-in-step-trace.jsonl` 实跑产生，并贴出运行时刻、`freshest`、以及当前 6 组的 count/lastWrite。
+- [x] 每组的复核读数落在任务体内（成因 + 今天取到的读数），不靠会话转述。
 
 
 ## Evidence
@@ -325,3 +325,118 @@ scoped 静态检查全部 PASS（`it0-split-or-commit-check-changed`、`test-fra
 - AC4 原文「不改任何 `conditionCmd`」按本裁定**收窄为**「除 `RECOVERY_ACCEPTED_TRIGGER_CMD` 外不改任何 `conditionCmd`」；其余禁令不变（不加永久豁免开关、不新增机制、不动 `catch-up-develop`）。
 - AC2 仍按原字面执行（修完后两条 conditional-on-input 条件都必须 exit 0）；AC5① 期望不变（`decayedCount === 0`），现在可达。
 - 分支 `task/gap-instrument-decay-fan-in-step-trace-adjudications-expired` 上的 5 条续期（到 `2026-12-27T00:00:00.000Z`）与 3 条 reason 改正保留，merge develop 后继续。
+
+### 2026-12-12 第 3 轮（人裁定方案 A 落地；worktree 合并 develop 后从 `50a38af23` 起）
+
+**裁定 → 实现**：`RECOVERY_ACCEPTED_TRIGGER_CMD` 由「每条 `suite-incomplete` 都必须等到 accepted/blocked」
+改为下游写手不变式「每一条 `suite-recovery-certified` / `suite-recovery-baseline-exempt` 记录，都必须被
+**同 task、时间不早于它**的 `suite-recovery-accepted` 跟随」；`pre.length === 0` ⇒ exit 1（fail-closed，
+⛔ 不是静默豁免）。⏱ 比较用 `>=` 不用 `>`：生产载体 66 条前置里只有 **28** 条严格晚于对应 accepted，
+其余 38 条同毫秒——严格大于会把 38 条合法配对误判成缺失（本地读数 `pre=66 acc=66 bad(>=)=0 matched(>)=28`）。
+
+#### AC2 — 两条 conditional-on-input 条件今天各重跑一次 ✅
+
+与 `evaluateAdjudication` 同一调用面（`spawnSync("sh", ["-c", cmd], { cwd: "/data/home/yale/work/quay" })`）：
+
+```
+suite-recovery-baseline-exempt  RECOVERY_EXEMPT_TRIGGER_CMD   => exit 0  stderr=""
+suite-recovery-accepted         RECOVERY_ACCEPTED_TRIGGER_CMD => exit 0  stderr=""
+```
+
+`RECOVERY_ACCEPTED_TRIGGER_CMD`（按裁定改写后的全文）：
+
+```
+node -e 'const fs=require("fs");const R=[];for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\n")){if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}if(r.kind==="goal-merge")continue;R.push(r)}const pre=R.filter(r=>r.ts&&(r.step==="suite-recovery-certified"||r.step==="suite-recovery-baseline-exempt"));if(pre.length===0)process.exit(1);const acc=R.filter(r=>r.step==="suite-recovery-accepted"&&r.ts);let bad=0;for(const p of pre)if(!acc.some(a=>a.task===p.task&&a.ts>=p.ts))bad++;process.exit(bad===0?0:1)'
+```
+
+`RECOVERY_EXEMPT_TRIGGER_CMD`（**未改**，本轮只重跑）：
+
+```
+node -e 'const fs=require("fs");const R=[];for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\n")){if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}if(r.kind==="goal-merge")continue;R.push(r)}const acc=R.filter(r=>r.step==="suite-recovery-accepted"&&r.ts);if(acc.length===0)process.exit(1);let bad=0;for(const a of acc){let prev=null;for(const r of R)if(r.step==="suite-incomplete"&&r.task===a.task&&r.ts&&r.ts<a.ts&&(!prev||r.ts>prev))prev=r.ts;if(prev===null){bad++;continue}if(!R.some(r=>r.task===a.task&&r.ts&&r.ts>=prev&&r.ts<=a.ts&&(r.step==="suite-recovery-certified"||r.step==="suite-recovery-baseline-exempt")))bad++}process.exit(bad===0?0:1)'
+```
+
+#### 新条件的负控制（人裁定「必带负控」）✅
+
+在生产载体的**副本**上跑四个臂（`/tmp/ac5-accepted-neg-*/.quay/fan-in-step-trace.jsonl`，cwd = 副本根）：
+
+```
+arm0 原样                                            => exit 0
+arm1 删掉一条 suite-recovery-accepted                => exit 1
+arm2 篡改一条 certified/exempt 的 task（下游找不到） => exit 1
+arm3 复原                                            => exit 0
+```
+
+⇒ 新条件不是恒真：去掉一条下游 accepted、或让一条前置认证配不上同 task 的 accepted，立即取假。
+
+#### AC5① — 正控制（墙钟，生产载体 `/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl`）✅
+
+运行时刻 `2026-12-12T09:36:43Z`（`--root /data/home/yale/work/quay`，无 `--now` ⇒ 墙钟）：
+
+```
+decayedCount=0  adjudicatedCount=7  healthyCount=1  freshest=2026-12-12T09:33:51.038Z  totalRecords=32078
+ADJ verification-round-record        reviewAfter=2026-12-27T00:00:00.000Z  count=10 last=2026-12-06T17:53:44.231Z
+ADJ catch-up-develop                 reviewAfter=2027-01-08T00:00:00.000Z  count=112 last=2026-10-29T23:56:43.503Z  condition.exitCode=0
+ADJ suite-recovery-certified         reviewAfter=2026-12-27T00:00:00.000Z  count=40 last=2026-11-10T03:18:09.876Z
+ADJ suite-recovery-accepted          reviewAfter=2026-12-27T00:00:00.000Z  count=66 last=2026-11-10T03:18:09.877Z  condition.exitCode=0
+ADJ suite-recovery-new-regression    reviewAfter=2026-12-27T00:00:00.000Z  count=8  last=2026-11-07T05:00:15.230Z
+ADJ suite-recovery-baseline-exempt   reviewAfter=2026-12-27T00:00:00.000Z  count=26 last=2026-11-08T09:15:37.061Z  condition.exitCode=0
+ADJ suite-recovery-exhausted         reviewAfter=2026-12-27T00:00:00.000Z  count=1  last=2026-11-06T13:27:15.265Z
+```
+
+6 组的 count/lastWrite 与 AC1 读数逐一相同（⛔ 未因「不算腐烂」从读数消失，硬规则 3b）；`decayedCount === 0` 达成。
+
+#### AC5② — 负控制（`--now 2026-12-28T00:00:00.000Z` 重放同一份生产载体）✅
+
+```
+decayedCount=6  adjudicatedCount=1        （adjudicated 只剩 catch-up-develop）
+DECAYED verification-round-record      | adjudication expired at 2026-12-27T00:00:00.000Z — re-review it (an adjudication is not a permanent exemption)
+DECAYED suite-recovery-certified       | adjudication expired at 2026-12-27T00:00:00.000Z — re-review it (…)
+DECAYED suite-recovery-accepted        | adjudication expired at 2026-12-27T00:00:00.000Z — re-review it (…)
+DECAYED suite-recovery-new-regression  | adjudication expired at 2026-12-27T00:00:00.000Z — re-review it (…)
+DECAYED suite-recovery-baseline-exempt | adjudication expired at 2026-12-27T00:00:00.000Z — re-review it (…)
+DECAYED suite-recovery-exhausted       | adjudication expired at 2026-12-27T00:00:00.000Z — re-review it (…)
+```
+
+6 组全部回到 `decayed[]`、detail 点名新过期时刻 `2026-12-27T00:00:00.000Z`，`adjudicatedCount` 7→1
+⇒ 续期不是永久白名单。
+
+#### AC4 — 机制落点（最终 `git diff`）✅
+
+`git diff develop...HEAD -- plugin/scripts/instrument-decay-check.ts`：
+
+- **6** 条 `reviewAfter`：`2026-11-22T00:00:00.000Z` → `2026-12-27T00:00:00.000Z`（2026-12-12 起 **15** 天，落在 14–18 天窗口）
+  —— `verification-round-record`、`suite-recovery-certified`、`suite-recovery-accepted`、
+  `suite-recovery-new-regression`、`suite-recovery-baseline-exempt`、`suite-recovery-exhausted`。
+- **1** 条 `conditionCmd`：`suite-recovery-accepted` 用的 `RECOVERY_ACCEPTED_TRIGGER_CMD`（`## Human Ruling` 明确授权，
+  且 AC4 原文已按该裁定收窄为「除它之外不改任何 `conditionCmd`」）；`suite-recovery-accepted.reason` 同步改写，
+  写明新不变式 + 旧条件为何退役。
+- **未动**：`catch-up-develop`（2027-01-08）、Shape B 判定逻辑、其余 3 条 `conditionCmd`、`ConditionKind`；
+  未加永久豁免开关、未新增机制。
+
+#### AC6 — 回归（新代码重跑）✅
+
+工作树内先 `build-dist`（quay + quay-native）+ `sync-vendor --sync-dist`（首次 scoped gate 报
+`PREBUILT_DIST_STALE`，重建后通过），然后
+`bash scripts/test.sh --for-task gap-instrument-decay-fan-in-step-trace-adjudications-expired --allow-thin` ⇒ **exit 0**：
+
+```
+ℹ tests 82  ℹ pass 82  ℹ fail 0  ℹ duration_ms 4531.236975
+```
+
+（较上轮 80 条 +2：新增负控制 ⑧ 与正控制 ⑨。）scoped 静态检查全部 PASS
+（`superseded-capability-check`、`mirror-pair-drift-check`、`serve-binding-literal-check`、
+`repo-root-derivation-check`、`test-framework-policy-check`、`test-group-downgrade-check`、
+`test-isolation-check`、`tmp-leak-pairing-check`、`test-impl-census-check`、`task-contract-check`、
+`malformed-task-check`、`touches-one-entry-one-path-check`、`concurrency-literal-check`、
+`target-identity-literal-check`、`worktree-namespace-literal-check`、`registry-path-literal-check`、
+`task-file-bypass-check`、`suite-slot-ssot-check`、`suite-bucket-reattr-ratchet-check` 等）。
+
+⚠️ `it0-split-or-commit-check --changed` 本轮报 **NOT-EVALUATED**（"no task file in this delta (base develop)"）
+——按硬规则 3b 这**不是 PASS**；全量档的整库注册仍由 full-suite gate 跑。
+
+#### 测试面的改动（如实记录）
+
+- 负控制 ④ 原本靠「incomplete 等不到终端」让 `suite-recovery-accepted` 取假；裁定收窄条件后这条路不再成立，
+  故给它注入 `exemptWithoutAccepted`（一条认证前置缺下游 accepted），使三组仍全部回到 `decayed[]`。
+- 新增负控制 ⑧（一条认证前置没有下游 accepted ⇒ 只有 `suite-recovery-accepted` 回到 `decayed[]`）。
+- 新增正控制 ⑨（同毫秒落盘的 exempt+accepted 必须算配对）——防有人把 `>=` 收紧成 `>` 之后 38/66 条合法配对变恒红。
