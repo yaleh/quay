@@ -2764,7 +2764,10 @@ export interface WriteGuardVerdict {
   detail: string;
   /** The incumbent's own `evaluated` reading; `null` when there was no readable incumbent. */
   incumbentEvaluated: boolean | null;
+  /** `--force` was passed. */
   forced: boolean;
+  /** `--force` actually OVERRODE a refusal this run — the only state worth announcing on stderr. */
+  overrode: boolean;
 }
 
 /** Judge ONE write of `doc` onto `outPath`. Pure except for reading the incumbent's bytes — never
@@ -2783,6 +2786,7 @@ export function judgeCarrierWrite(
       detail: `no incumbent carrier at ${outPath} — nothing is replaced`,
       incumbentEvaluated: null,
       forced,
+      overrode: false,
     };
   }
   let incumbent: unknown;
@@ -2791,13 +2795,21 @@ export function judgeCarrierWrite(
   } catch (e) {
     const msg = `the incumbent carrier at ${outPath} could not be parsed (${(e as Error).message})`;
     return forced
-      ? { allowed: true, reason: null, detail: `--force: replacing an UNREAD incumbent — ${msg}`, incumbentEvaluated: null, forced }
+      ? {
+          allowed: true,
+          reason: null,
+          detail: `--force: replacing an UNREAD incumbent — ${msg}`,
+          incumbentEvaluated: null,
+          forced,
+          overrode: true,
+        }
       : {
           allowed: false,
           reason: WRITE_REFUSAL.incumbentUnreadable,
           detail: `${msg}; refusing to overwrite bytes this run did not read (an evaluated carrier may be in there) — rerun with --force to override`,
           incumbentEvaluated: null,
           forced,
+          overrode: false,
         };
   }
   const rawEvaluated =
@@ -2810,6 +2822,7 @@ export function judgeCarrierWrite(
       detail: `the incumbent carrier is evaluated:${JSON.stringify(rawEvaluated ?? null)} — no evaluated measurement is lost`,
       incumbentEvaluated,
       forced,
+      overrode: false,
     };
   }
   const freshReason =
@@ -2821,6 +2834,7 @@ export function judgeCarrierWrite(
       detail: "the fresh measurement is evaluated:true — the incumbent is superseded, not downgraded",
       incumbentEvaluated: true,
       forced,
+      overrode: false,
     };
   }
   if (forced) {
@@ -2830,6 +2844,7 @@ export function judgeCarrierWrite(
       detail: `--force: an evaluated:true incumbent is REPLACED by a not-fully-evaluated measurement (${freshReason})`,
       incumbentEvaluated: true,
       forced,
+      overrode: true,
     };
   }
   return {
@@ -2841,6 +2856,7 @@ export function judgeCarrierWrite(
       `rerun with --force to override`,
     incumbentEvaluated: true,
     forced,
+    overrode: false,
   };
 }
 
@@ -2928,7 +2944,7 @@ export function main(argv = process.argv.slice(2)): number {
       console.error(`throughput-ab: ${guard.reason} — ${guard.detail}`);
       return 1;
     }
-    if (guard.forced) console.error(`throughput-ab: ${guard.detail}`);
+    if (guard.overrode) console.error(`throughput-ab: ${guard.detail}`);
     try {
       fs.mkdirSync(path.dirname(out), { recursive: true });
       fs.writeFileSync(out, `${JSON.stringify(doc, null, 2)}\n`);
