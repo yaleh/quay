@@ -2,7 +2,7 @@
 id: gap-meta-call-lift-or-explicitly-park-the-20h-delibera
 title: Lift — or explicitly park — the 20h deliberate worker-driver halt that is
   silently freezing every goal
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -46,3 +46,7 @@ The worker kind was drained and then stopped at a human's explicit request for a
 - 实测（本会话只读）：`quay driver status --kind worker --json` → `running=1 alive=1 halted=false`；`worker-round.jsonl` 在 2026-12-12T12:01:39Z / 12:07:11Z 仍在推进。⇒ 20h 停摆已结束。
 - 后续工作（AC2）：无需 lift/park；依赖派发的 AC 已回到可派发面。
 - 落败立场（DoD 2）：「worker 已停 20h、派发仍关闭」这一前提已被上述读数推翻。
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并勾选既有判据，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。

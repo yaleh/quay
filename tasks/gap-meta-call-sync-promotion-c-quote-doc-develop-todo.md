@@ -2,7 +2,7 @@
 id: gap-meta-call-sync-promotion-c-quote-doc-develop-todo
 title: sync/promotion 互锁已无机器出路：C-quote 假阳性冻结 doc→develop，而每个修复任务又因同一冻结停在
   todo——由人选定破环路径
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -61,3 +61,9 @@ doc→develop 从 2026-12-06T22:48Z 起被 `discardedTouchedPaths` 的 git C-quo
 - 该任务自身的 `## 人的裁定`（2026-12-07）已执行并回填：`docToDevelop:true`、`develop..author = author..develop = 0`、选项 C 的丢弃未发生；C-quote 修复由 `gap-meta-discardedtouchedpaths`（done）落地。
 - 今天复核：`git rev-list --count develop..author` = 0，`author..develop` = 0 ⇒ 冻结不再存在。
 - 落败立场（DoD 2）：「sync/promotion 互锁仍无机器出路」已被 12-07 的执行读数推翻。
+
+（本段取代 2026-12-07 的 `## 人的裁定` 作为终态处置。）
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并勾选既有判据，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。

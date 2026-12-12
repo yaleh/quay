@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-worker-12-ac-255
 title: Worker 执行器已停约 12 小时：恢复派发，还是书面裁定保持停止并改判 AC-255？
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -45,3 +45,7 @@ The worker kind was explicitly drained and stopped at 2026-12-04T19:04Z for a di
 - 实测（本会话只读）：`quay driver status --kind worker --json` → `running=1 alive=1 halted=false`；worker round 在推进。⇒ 12h 停摆已结束，本任务所问的「恢复还是保持停止」不再成立。
 - 后续工作（AC2）：无需恢复动作（已恢复）；AC-255 的心跳面由在跑的 kind 提供。
 - 落败立场（DoD 2）：「worker 已停约 12 小时、派发关闭」这一前提已被上述读数推翻。
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并勾选既有判据，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。
