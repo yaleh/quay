@@ -52,7 +52,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { helpExit, createSelftest } from "./gate-script-base.ts";
+import { helpExit, createSelftest, isDirectEntry } from "./gate-script-base.ts";
 
 import { verified, failed, driverResultToExit } from "./checker-io.ts";
 import type { DriverResult } from "./checker-io.ts";
@@ -442,7 +442,7 @@ export function main(argv: string[]): number {
   return driverResultToExit(result);
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) && path.basename(process.argv[1]).replace(/.(?:js|ts|mjs)$/, "") === "adr016-screen-use-check";
+const isDirect = isDirectEntry(import.meta, undefined, "adr016-screen-use-check");
 if (isDirect) {
   process.exit(main(process.argv));
 }

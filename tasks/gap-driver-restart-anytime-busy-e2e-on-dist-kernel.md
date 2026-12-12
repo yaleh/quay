@@ -98,7 +98,12 @@ On a scratch host (fresh `git init`, official `publish-dist-branch.sh` artifact,
   [AC5] outer loop started: 1 -> 1      anchor pid: 2253846 -> 2253846
   ```
   (The stop window is a `StopOptions` test seam, not a CLI flag, and the production value is 60000 ms — so the shipped kernel's own exported `restartKind` is called with it shrunk. No second mechanism was added.)
-- [x] AC6: `scripts/test.sh --for-task <this task>` green. The E2E is committed as a test runnable in the suite lane, not just a one-off script. — `bash scripts/test.sh --for-task gap-driver-restart-anytime-busy-e2e-on-dist-kernel --allow-thin` → **exit 0**, `ℹ tests 14 / ℹ pass 14 / ℹ fail 0`, every scoped static check PASS. The E2E is `plugin/test/driver-restart-busy-e2e.test.mjs` (`// @test-group lowconc`, 6 `node:test` cases, ~21 s), a normal suite-lane file — not a one-off script.
+- [x] AC6 (original 2026-10-14 evidence): `scripts/test.sh --for-task <this task>` green. At that time the E2E was committed as a test runnable in the suite lane, not just a one-off script. — `bash scripts/test.sh --for-task gap-driver-restart-anytime-busy-e2e-on-dist-kernel --allow-thin` → **exit 0**, `ℹ tests 14 / ℹ pass 14 / ℹ fail 0`, every scoped static check PASS. The E2E was `plugin/test/driver-restart-busy-e2e.test.mjs` (`// @test-group lowconc`, 6 `node:test` cases, ~21 s), a normal suite-lane file — not a one-off script.
+
+### AC6 current arrangement addendum — 2026-12-06
+The real-process shipped-layout acceptance is now `test/integration/driver-restart-busy-e2e.test.mjs`. It is deliberately excluded from `scripts/test.sh`'s default canonical glob and is run directly only by the manual `.github/workflows/driver-restart-integration.yml` (`workflow_dispatch`). The current mechanical AC6 contract is: the workflow's direct `node --test test/integration/driver-restart-busy-e2e.test.mjs` command must pass; the default suite file list must exclude `test/integration/driver-restart-busy-e2e.test.mjs`; and `plugin/test/driver-restart-integration-boundary.test.mjs` must remain selected by that default suite. The fast/fixture-level component AC coverage remains in `plugin/test/quality-gate-driver.test.mjs`, `plugin/test/driver-runtime-s10.test.mjs`, `plugin/test/driver-anchor-stop.test.mjs`, `plugin/test/driver-anchor-takeover.test.mjs`, and `plugin/test/worker-driver.test.mjs`. The coverage map is `test/integration/README.md`.
+
+This addendum records the current arrangement and acceptance contract; it does not claim that the manual workflow command or the newly specified suite-selection checks were run as part of this maintenance update. The AC1–AC5 evidence above is historical and unchanged.
 
 ## Definition of Done
 - [x] AC1-AC6 checked with pasted evidence from a dist-kernel scratch host.
@@ -147,5 +152,12 @@ QUAY_E2E_WORKER_KERNEL_DIR=<pre-fix r5 kernel> \
 
 ## Touches
 - tasks/gap-driver-restart-anytime-busy-e2e-on-dist-kernel.md
-- plugin/test/driver-restart-busy-e2e.test.mjs
+- test/integration/driver-restart-busy-e2e.test.mjs
+- .github/workflows/driver-restart-integration.yml
+- plugin/test/driver-restart-integration-boundary.test.mjs
+- plugin/test/quality-gate-driver.test.mjs
+- plugin/test/driver-runtime-s10.test.mjs
+- plugin/test/driver-anchor-stop.test.mjs
 - plugin/test/driver-anchor-takeover.test.mjs
+- plugin/test/worker-driver.test.mjs
+- test/integration/README.md

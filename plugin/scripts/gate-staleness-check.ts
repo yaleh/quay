@@ -29,7 +29,7 @@
 
 import fs from "node:fs";
 import { repoRoot } from "./repo-root.ts";
-import { parseArgs, type CliSpec } from "./gate-script-base.ts";
+import { parseArgs, type CliSpec, isDirectEntry } from "./gate-script-base.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -145,6 +145,6 @@ export function main(argv: string[]): number {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "gate-staleness-check")) {
   process.exitCode = main(process.argv);
 }

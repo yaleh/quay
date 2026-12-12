@@ -32,7 +32,7 @@ import {
   appendTaskStatusEvent,
   edgeKindFor,
   readTaskStatusEventCarrier,
-} from "../../packages/quay/src/kernel/task-transition.ts";
+} from "../../packages/quay/src/domain/task-transition.ts";
 
 const US = "\u001f"; // field separator inside the `git log --format`
 const SHA_RE = /^[0-9a-f]{40,64}$/i;

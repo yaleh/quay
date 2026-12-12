@@ -36,15 +36,15 @@ function makeFixture(configBody) {
   return root;
 }
 
-test('config pins NO machine-specific cwd for [mcp_servers.quay]', () => {
+test('config pins NO machine-specific (absolute) cwd for [mcp_servers.quay]', () => {
   const cfg = fs.readFileSync(config, 'utf8');
   assert.match(cfg, /^\[mcp_servers\.quay\]/m, 'must register [mcp_servers.quay]');
   // codex resolves a configured cwd as-is (absolute) or against the session cwd (relative),
-  // and expands no placeholder — so a TRACKED config can only stay portable by declaring
-  // none. An absolute cwd here is one machine's checkout path: it makes the server fail to
-  // spawn on every other checkout (observed on CI, 2026-11-02), silently.
-  assert.doesNotMatch(cfg, /^cwd\s*=\s*"/m,
-    '.codex/config.toml is TRACKED — it must not pin a machine-specific cwd');
+  // and expands no placeholder. An ABSOLUTE cwd here is one machine's checkout path: it makes
+  // the server fail to spawn on every other checkout (observed on CI, 2026-11-02), silently.
+  // A RELATIVE cwd (the repo-root launch anchor) is portable and is the accepted form.
+  assert.doesNotMatch(cfg, /^cwd\s*=\s*"\//m,
+    '.codex/config.toml is TRACKED — it must not pin a machine-specific absolute cwd');
 });
 
 test('spawn-verify exits 0 from the repo root (real spawn + initialize)', () => {

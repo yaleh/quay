@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-001
 criterion: |
-  GS=packages/quay/src/goal-store.ts
+  GS=packages/quay/src/core/goal-store.ts
   T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   if ! node --no-warnings --experimental-strip-types "$GS" write AC-900 --goal GOAL-900 \
         --title t --criterion 'exit 0' --expect e --origin o --expect-absent --root "$T" \

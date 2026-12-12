@@ -1,10 +1,23 @@
 ---
 name: quay-directive
-description: "Record a new directive for THIS workspace's quay task store as a TASK-CANONICAL quay task (label:directive) via task_write — the task IS the single source of truth (DIR-028/Plan A; NO directives/*.md file, NO projection, NO anti-drift check). Workspace-portable: works in any project with a .quay/config.yml, with or without an experiments/ dir. Every directive MUST carry runnable Acceptance Criteria + a real-landing Definition of Done (a file/fixture is necessary-not-sufficient — done = a real object actually operated through the mechanism, DIR-026 Reading A). Invoke after discussing the finding/action in the active conversation — host invocation is a thin adapter only: Claude Code uses /quay-directive, Codex uses $quay-directive (e.g. quay-directive manda dispatch confirmed genuine)."
+description: "Record a new directive for THIS workspace's quay task store as a TASK-CANONICAL quay task (label:directive) via task_write — the task IS the single source of truth (DIR-028/Plan A; NO directives/*.md file, NO projection, NO anti-drift check). Workspace-portable: works in any project with a .quay/config.yml, with or without an experiments/ dir. Every directive MUST carry runnable Acceptance Criteria + a real-landing Definition of Done (a file/fixture is necessary-not-sufficient — done = a real object actually operated through the mechanism, DIR-026 Reading A). Invoke after discussing the finding/action in the active conversation — host invocation is a thin adapter only: Claude Code uses /quay-directive, Codex uses $quay-directive, agy uses /quay-directive (e.g. quay-directive manda dispatch confirmed genuine)."
 allowed-tools: Bash, Read, Write, Edit
 ---
 
 # quay-directive
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay-directive` (or `Skill(quay-directive)`) | `$quay-directive`, or read `SKILL.md` and follow it | `/quay-directive`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the task ABI is written from this session) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__task_write` etc. (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
     detect  :: Workspace → TaskStorePrefix                                           -- THIS workspace's own store, not a fixed experiment layout
     author  :: ConversationContext × Brief? → {Finding, RequestedAction, AC, DoD}     -- AC runnable; DoD real-landing (DIR-026)

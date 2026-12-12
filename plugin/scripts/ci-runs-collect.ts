@@ -572,12 +572,18 @@ export class GhUnavailableError extends Error {
   }
 }
 
+/** 单次 `gh` 调用的 wall-clock 上界（毫秒）。⛔ 它不是一个「性能阈值」——它是**一次子进程调用**
+ *  的声明截止：拉一份 job 日志（最大的一份）本身有界，整段采集的每轮预算也由它派生
+ *  （见 `CollectForRoundOptions.logFetchBudgetMs`）。tasks/gap-goal-ring-round-never-completes-under-flat-watchdog
+ *  的派生看门狗把它当成「CI 这一段本轮最多能花多久」的那一项，故必须是导出的单一真相源。 */
+export const GH_CALL_TIMEOUT_MS = 120_000;
+
 /** 缺省 gh runner。⛔ 在**调用时**才解析二进制（模块加载时解析会把「当时的环境」冻进常量，
  *  测试缝/驱动环境改 PATH 后不生效）。解析不出 ⇒ 抛 GhUnavailableError（可区分，⛔ 不静默返回空串）。 */
 export const defaultGhRunner: GhRunner = (args) => {
   const res = resolveGhBin();
   if (res.bin === null) throw new GhUnavailableError(res);
-  return execFileSync(res.bin, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync(res.bin, args, { encoding: "utf8", timeout: GH_CALL_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
 };
 
 function ghJson<T>(run: GhRunner, args: string[]): T {
@@ -606,6 +612,16 @@ export interface CollectOptions {
   logFetch?: LogFetchMode;
   /** 单次调用为一个 run 拉日志的上界（缺省 DEFAULT_MAX_LOG_RUNS）。 */
   maxLogRuns?: number;
+  /** **本段采集**拉日志的 wall-clock 预算（毫秒；缺省 Infinity = 不设时间界，与从前逐字相同）。
+   *
+   *  WHY 需要一条**时间**界而不只有条数界（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）：
+   *  `maxLogRuns` 是条数上限，而每条是一次 `gh` 调用（上界 `GH_CALL_TIMEOUT_MS`）⇒ 一段采集的合法
+   *  工时是 `条数 × 单次上界`（25 × 120s = 50min），远超一个 goal 轮应有的工时。时间界把这一段压回
+   *  **一次声明调用的量级**，且不是新魔法数：`collectForRound` 用 `GH_CALL_TIMEOUT_MS` 作缺省。
+   *  增量回填（`knownTestFiles` / `knownPrereqRuns` / `knownSchedulerRuns`）本来就是为了跨轮补齐 ⇒
+   *  本轮没拉完的 run 下一段继续（⛔ 不是永久丢），故超出预算要留 `log-budget-deadline:` 警告
+   *  （⛔ 不静默少拉，硬规则 3b）。 */
+  logFetchBudgetMs?: number;
   /** 优先拉日志的 job 名谓词（缺省 DEFAULT_LOG_JOB_RE）；命中为零 ⇒ 退回全部 job。 */
   logJobRe?: RegExp;
   /** runId → **已经知道的** testFiles（通常由载体现有记录喂入）⇒ 跳过重复拉日志（增量回填）。 */
@@ -722,6 +738,14 @@ export function collect(opts: CollectOptions): CollectResult {
   // 日志拉取模式：旧 `fetchLogs:true` ⇒ all（向后兼容）；缺省 decisive（只对判据能记分的 run）。
   const logMode: LogFetchMode = opts.fetchLogs ? "all" : (opts.logFetch ?? "decisive");
   const maxLogRuns = opts.maxLogRuns ?? DEFAULT_MAX_LOG_RUNS;
+  // 时间界的缺省是 Infinity（直接调用 `collect` 的既有调用方逐字不变）；生产调用点
+  // `collectForRound` 显式传 GH_CALL_TIMEOUT_MS。
+  const logFetchBudgetMs = opts.logFetchBudgetMs ?? Infinity;
+  const logFetchStartedAt = Date.now();
+  let logDeadlineHit: string | null = null;
+  // 时间界之后被跳过拉日志的 run 数——只落**一条**汇总（⛔ 不逐 run 重复同一条警告：那会把轮记录
+  // 的 `ciRuns.warnings` 灌满 19 条同因记录，而「为什么少拉」已经由命中那一条说清了）。
+  let logDeferredRuns = 0;
   const logJobRe = opts.logJobRe ?? DEFAULT_LOG_JOB_RE;
   // 离线缝的承诺是「整条路径零 gh」——由「喂了 runs 又没给 runner」表达（见 CollectOptions.runs）。
   // ⛔ 不能只判 `!opts.runs`：那样测试缝（runs + 注入 runner）就永远测不到日志派生，而日志派生
@@ -804,6 +828,14 @@ export function collect(opts: CollectOptions): CollectResult {
         // ⛔ 预算耗尽要留痕：静默少拉会让「没派生出来」与「派生不出」同形（硬规则 3b）。
         // 它现在同时覆盖 testFiles / prereqProvision / schedulerMs 三条派生路径。
         warnings.push(`log-budget-exhausted:${runId}:maxLogRuns=${maxLogRuns}`);
+      } else if (logDeadlineHit !== null) {
+        // 时间界已到：本段不再拉任何日志。⛔ 不逐 run 重复同一条警告 —— 命中那一条已经落痕，
+        // 其余在循环后用**一条汇总**（`log-budget-deadline-deferred:<n>`）交代，仍不静默。
+        logDeferredRuns += 1;
+      } else if (Date.now() - logFetchStartedAt >= logFetchBudgetMs) {
+        // 到达本段的时间预算 ⇒ 停止拉日志（增量回填在下一段继续），⛔ 不静默少拉。
+        logDeadlineHit = runId;
+        warnings.push(`log-budget-deadline:${runId}:budgetMs=${logFetchBudgetMs}`);
       } else {
         logRunsUsed += 1;
         // 只拉可能含 `__GROUP__` 的 job（跑测试那个）；命中为零 ⇒ 退回全部 job（fail-soft，
@@ -842,6 +874,10 @@ export function collect(opts: CollectOptions): CollectResult {
     records.push(buildRecord(r, { jobs, timeouts, testFiles, prereqByJob, schedulerByJob, notStartedCause }));
   }
 
+  // 时间界的同一成因只留一条汇总（见 `logDeferredRuns` 的注释）。
+  if (logDeadlineHit !== null && logDeferredRuns > 0) {
+    warnings.push(`log-budget-deadline-deferred:${logDeferredRuns}`);
+  }
   return { records, warnings, logRunsFetched: logRunsUsed };
 }
 
@@ -1153,7 +1189,11 @@ export const DEFAULT_COLLECT_THROTTLE_MS = 600_000;
  * 的读数；其余三态它们是 0 **且** `reason` 带成因。
  */
 export interface CiRunsRoundReading {
-  status: "ok" | "throttled" | "gh-unavailable" | "error" | "disabled";
+  /** `stopped`（gap-meta-routinestopcooperation）只由**调用方**在「本轮在阶段边界收到了停机要求、
+   *  这一段根本没发起」时产出；采集函数自己永远不返回它。⛔ 它必须与 `disabled`（配置关）/
+   *  `throttled`（节流跳过）/ `gh-unavailable` / `error` 各自独立——五种「没有新数据」的原因，
+   *  救火动作完全不同。 */
+  status: "ok" | "throttled" | "gh-unavailable" | "error" | "disabled" | "stopped";
   ran: boolean;
   reason: string;
   carrier: string;
@@ -1191,6 +1231,10 @@ export interface CollectForRoundOptions {
   /** 载体路径；缺省 `<root>/.quay/ci-runs.jsonl`。 */
   carrier?: string;
   maxLogRuns?: number;
+  /** 本段采集拉日志的 wall-clock 预算（毫秒）。缺省 = `GH_CALL_TIMEOUT_MS`（**一次**声明调用的量级）：
+   *  生产调用点（goal 轮）每段最多花这么久在日志上，没拉完的 run 由下一段的增量回填继续。
+   *  `Infinity` ⇒ 显式不设时间界（测试缝/负控制）。 */
+  logFetchBudgetMs?: number;
   /** 注入的 gh runner（测试缝）。缺省 = defaultGhRunner（调用时解析 gh 二进制）。 */
   run?: GhRunner;
   /** 注入的「现在」（测试缝；缺省 Date.now()）。 */
@@ -1302,6 +1346,7 @@ export function collectForRound(root: string, opts: CollectForRoundOptions = {})
       ...(opts.branch ? { branch: opts.branch } : {}),
       logFetch: "decisive",
       maxLogRuns: opts.maxLogRuns ?? DEFAULT_MAX_LOG_RUNS,
+      logFetchBudgetMs: opts.logFetchBudgetMs ?? GH_CALL_TIMEOUT_MS,
       knownTestFiles: knownTestFilesFromCarrier(carrier),
       knownPrereqRuns: knownPrereqRunsFromCarrier(carrier),
       knownSchedulerRuns: knownSchedulerRunsFromCarrier(carrier),

@@ -144,7 +144,7 @@ function makeFixture(t, files) {
 const GOOD_FIXTURE = {
   "core/server-state.ts": "export const SERVER_STATE_REL = '.quay/server-state.json';\n",
   "core/types.ts": "export const TASK_STATUS = ['todo'];\n",
-  "kernel/touches-annotation.ts": "export const strip = 1;\n",
+  "domain/touches-annotation.ts": "export const strip = 1;\n",
   "observation/model.ts": 'import { TASK_STATUS } from "../core/types.ts";\nexport const m = TASK_STATUS;\n',
   "goal-preview.ts": "export const preview = 1;\n",
   "loaded-version.ts": "export const loaded = 1;\n",

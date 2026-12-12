@@ -95,8 +95,13 @@ function appendMockDeliveryRecord({ mockLogPath, channel, payloadObj }) {
  * explicit-opt-in precedence (the mock mode is for verification harnesses
  * that want a deterministic record, not a silent fallback), and it never
  * touches `mandaAvailable()`'s own detection logic.
+ *
+ * The degrade path's two human-facing lines go through `log` (default: stdout, the CLI's
+ * behaviour). ⛔ The MCP handler MUST pass a stderr sink: `process.stdout` is the JSON-RPC channel
+ * there, and one non-JSON line makes a strict client drop the whole server
+ * (gap-mcp-stdout-pollution-drops-strict-client).
  */
-export async function deliverTrigger({ root, channel, payloadObj, mockLogPath }) {
+export async function deliverTrigger({ root, channel, payloadObj, mockLogPath, log = (line: string): void => console.log(line) }) {
   if (mockLogPath) {
     const record = appendMockDeliveryRecord({ mockLogPath, channel, payloadObj });
     return { delivered: "mock", channel, mockLogPath, record };
@@ -121,7 +126,7 @@ export async function deliverTrigger({ root, channel, payloadObj, mockLogPath })
     return { delivered: "manda", channel, to: "worker" };
   }
   // Degrade: print the command for the user/agent to run manually.
-  console.log(`[quay action run] manda not available — degraded delivery.`);
-  console.log(`Run this to drive the task:\n  ${payloadObj.payload}`);
+  log(`[quay action run] manda not available — degraded delivery.`);
+  log(`Run this to drive the task:\n  ${payloadObj.payload}`);
   return { delivered: "print" };
 }

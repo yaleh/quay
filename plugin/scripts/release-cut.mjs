@@ -219,7 +219,10 @@ export function diagnosticTail(r, max = 800) {
   return `${head} … ${tail}`;
 }
 
-const git = (dir, ...args) => run("git", ["-C", dir, ...args]);
+// ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+// `diff --numstat` reading below compares a path cell against WORKFLOW_PATH, and git C-quotes
+// non-ASCII pathnames by default — a quoted cell never equals the path it is asked about.
+const git = (dir, ...args) => run("git", ["-C", dir, "-c", "core.quotepath=false", ...args]);
 
 /**
  * The MAIN checkout of a checkout: the parent of its shared git dir.

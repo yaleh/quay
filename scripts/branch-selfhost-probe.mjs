@@ -5,7 +5,7 @@
 //   A Quay driver launched BY FILE PATH from a GOAL BRANCH tree must load THAT TREE's code, not
 //   the main checkout's. The proof is a DIRECT reading, not a self-report: every status flip the
 //   branch's `ready-pool-check` performs writes a structured event carrying `writerModule` (the
-//   realpath of `packages/quay/src/kernel/task-transition.ts`) and `entry` (the realpath of the
+//   realpath of `packages/quay/src/domain/task-transition.ts`) and `entry` (the realpath of the
 //   process entry). If the flip was executed by main-checkout code those two paths fall OUTSIDE
 //   the tree under evaluation ⇒ `loaded-main-checkout-code`.
 //
@@ -131,7 +131,7 @@ function mainCheckoutOf(startDir) {
 // only the probe's self-check, never the authority.
 //
 // ── WHICH field path carries the provenance is CONTRACT-VERSIONED ────────────────────────────────
-// The status-event contract moved v0 → v1 (`packages/quay/src/kernel/task-transition.ts`: it "moves
+// The status-event contract moved v0 → v1 (`packages/quay/src/domain/task-transition.ts`: it "moves
 // the provenance triple under `producer`"). v0 kept `writerModule`/`entry` at the TOP LEVEL; v1
 // nests them. A reader that knows only one shape reads `undefined` on the other — and because
 // `inTree(undefined) === false`, a genuinely in-tree write gets reported as `loaded-main-checkout-code`.
@@ -495,7 +495,14 @@ function runProbe(opts) {
 
   // ── 3. negative control: the MAIN checkout's driver on an identical sandbox ───────────────────
   let negativeControl = { evaluated: false, events: null, mainHasModule: false, reason: "root == main" };
-  const mainHasModule = fs.existsSync(path.join(mainRoot, "packages", "quay", "src", "kernel", "task-transition.ts"));
+  // The status-event module's directory moved `kernel/` → `domain/` on 2026-12-09 (task
+  // gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix). EITHER location
+  // counts here: this reading answers "does the main checkout carry a driver that can write events
+  // at all", and a main checkout on the far side of that move is still a valid negative control.
+  const mainHasModule = [
+    "packages/quay/src/kernel/task-transition.ts",
+    "packages/quay/src/domain/task-transition.ts",
+  ].some((rel) => fs.existsSync(path.join(mainRoot, ...rel.split("/"))));
   negativeControl.mainHasModule = mainHasModule;
   if (selfRoot !== mainRoot) {
     try {
@@ -647,19 +654,19 @@ export function selftest() {
   const foreign = realpathOr(fs.mkdtempSync(path.join(os.tmpdir(), "bsp-selftest-foreign-")));
   try {
     const inside = (r, rel) => path.join(r, rel);
-    const KERNEL = ["packages", "quay", "src", "kernel", "task-transition.ts"];
+    const MODULE = ["packages", "quay", "src", "domain", "task-transition.ts"];
     const ENTRY = ["plugin", "scripts", "ready-pool-check.ts"];
 
     // ── v0 shape (writerModule / entry at the TOP LEVEL — the pre-v1 contract) ───────────────────
     const v0Event = (writerModule, entry) => ({ writerModule, entry, from: "todo", to: "ready", kind: "promote" });
 
     // (a) an event whose writerModule lives OUTSIDE `root` must be judged loaded-main-checkout-code.
-    const a = classifyEventIdentities([v0Event(inside(foreign, ...KERNEL), inside(foreign, ...ENTRY))], root);
+    const a = classifyEventIdentities([v0Event(inside(foreign, ...MODULE), inside(foreign, ...ENTRY))], root);
     arm("v0-foreign", a.ok === false && a.bad.length === 1, `out-of-tree v0 event was NOT flagged (ok=${a.ok}, bad=${a.bad.length})`);
 
     // (b) every event inside ROOT must pass.
     const b = classifyEventIdentities(
-      [v0Event(inside(root, ...KERNEL), inside(root, ...ENTRY)), { ...v0Event(inside(root, ...KERNEL), inside(root, ...ENTRY)), from: "ready", to: "todo", kind: "retreat" }],
+      [v0Event(inside(root, ...MODULE), inside(root, ...ENTRY)), { ...v0Event(inside(root, ...MODULE), inside(root, ...ENTRY)), from: "ready", to: "todo", kind: "retreat" }],
       root,
     );
     arm("v0-in-tree", b.ok === true, `in-tree v0 events were flagged: ${JSON.stringify(b.bad).slice(0, 200)}`);
@@ -680,10 +687,10 @@ export function selftest() {
       kind: "promote",
       producer: { writerModule, entry },
     });
-    const d = classifyEventIdentities([v1Event(inside(root, ...KERNEL), inside(root, ...ENTRY))], root);
+    const d = classifyEventIdentities([v1Event(inside(root, ...MODULE), inside(root, ...ENTRY))], root);
     arm("v1-in-tree", d.ok === true, `v1 (producer) in-tree event was flagged: ${JSON.stringify(d.bad).slice(0, 200)}`);
 
-    const eForeign = classifyEventIdentities([v1Event(inside(foreign, ...KERNEL), inside(foreign, ...ENTRY))], root);
+    const eForeign = classifyEventIdentities([v1Event(inside(foreign, ...MODULE), inside(foreign, ...ENTRY))], root);
     arm("v1-foreign", eForeign.ok === false && eForeign.bad.length === 1, `v1 (producer) out-of-tree event was NOT flagged (ok=${eForeign.ok}, bad=${eForeign.bad.length})`);
 
     // (e) 硬规则 3b for the v1 branch too: a v1 line whose provenance cannot be read (no `producer` at

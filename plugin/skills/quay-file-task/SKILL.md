@@ -1,10 +1,23 @@
 ---
 name: quay-file-task
-description: "Record a NEW quay task (any shape: contract/finding/plan/proposal — not just directives) in THIS workspace's task store via task_write, from content already discussed/decided in the active conversation or handed over as an already-drafted spec (a director/manager instruction relayed verbatim, a bug report with a proposed fix). This is the step BEFORE `author`: creating the todo-status task object itself, not advancing an existing one. Validates shape-aware four-artifact completeness (MIN_SECTION_CHARS=40, ready-pool-check.ts SHAPE_REGISTRY), Touches discipline (specific files not bare directories, self-touch, test files), and dedup-by-mechanism (not by symptom keyword) before writing. Prefer already-drafted content verbatim over re-authoring it. Not for label:directive tasks (use quay-directive) or for editing an existing task (use author / quay-task-operator). Also checks for open tasks sharing Touches files (merge candidates) and carries granularity guidance. Invoke with a short title hint; Claude Code: /quay-file-task."
+description: "Record a NEW quay task (any shape: contract/finding/plan/proposal — not just directives) in THIS workspace's task store via task_write, from content already discussed/decided in the active conversation or handed over as an already-drafted spec (a director/manager instruction relayed verbatim, a bug report with a proposed fix). This is the step BEFORE `author`: creating the todo-status task object itself, not advancing an existing one. Validates shape-aware four-artifact completeness (MIN_SECTION_CHARS=40, ready-pool-check.ts SHAPE_REGISTRY), Touches discipline (specific files not bare directories, self-touch, test files), and dedup-by-mechanism (not by symptom keyword) before writing. Prefer already-drafted content verbatim over re-authoring it. Not for label:directive tasks (use quay-directive) or for editing an existing task (use author / quay-task-operator). Also checks for open tasks sharing Touches files (merge candidates) and carries granularity guidance. Invoke with a short title hint; Claude Code: /quay-file-task, Codex: $quay-file-task, agy: /quay-file-task."
 allowed-tools: Bash, Read, Write, Edit
 ---
 
 # quay-file-task
+
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay-file-task` (or `Skill(quay-file-task)`) | `$quay-file-task`, or read `SKILL.md` and follow it | `/quay-file-task`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the task ABI is written from this session) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__task_write` etc. (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
     detect  :: Workspace → TaskStorePrefix                                        -- .quay/config.yml resolution, same as quay-directive
     dedup   :: MechanismKeyword × ExistingTasks → Duplicate?                       -- grep by MECHANISM, not symptom (dedup-tasks-by-mechanism-not-symptom)
@@ -163,9 +176,16 @@ ready-made body.
    `node plugin/scripts/task-schema-check.ts tasks/<id>.md` (or, when installed as a plugin,
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/task-schema-check.ts" ...`). A FAIL means fix the task
    body, not the script. Then independently confirm shape-aware completeness the same way the
-   promotion gate will — `node packages/quay/bin/quay.ts task check <id> --json` (the CLI-surfaced
-   equivalent of `artifactsComplete()`/`detectShape()` in `plugin/scripts/ready-pool-check.ts`) —
-   its `missing` must be `[]`. Do not commit on a non-empty `missing`.
+   promotion gate will — `"$QUAY_CLI" task check <id> --json` — the CLI-surfaced equivalent of
+   `artifactsComplete()`/`detectShape()` in `plugin/scripts/ready-pool-check.ts` — its `missing`
+   must be `[]`. Do not commit on a non-empty `missing`.
+
+   Resolve `QUAY_CLI` from the host table above, exactly as `quay-task-operator`'s
+   "MCP-first, CLI-fallback" section does: Claude Code → the plugin's
+   `scripts/resolve-quay-cli.ts --project "$PWD" --field cli`; agy/Codex → the stable dist
+   `~/.local/share/quay/quay.js`; neither ⇒ report `not-evaluated` and stop. ⛔ NEVER the author's
+   `packages/` checkout of the CLI — a consumer workspace has no `packages/` tree (it fails with
+   `Cannot find module`).
 
 8. **Land it — no worktree needed, on either kind of host; commit directly.** Every mutation
    this skill makes goes through `task_write` (MCP) — never a raw `Edit`/`Write` on the task
@@ -205,52 +225,17 @@ ready-made body.
 
 ## Granularity
 
-Optimize task size for throughput — worker time per unit of landed work. Per-task latency is not
-a reason to split: a few minutes per task is negligible. The store imposes no upper bound on task
-size, and nothing in this workflow asks for small tasks.
+Make a task as large as one coherent mechanism or deliverable (below ~300 changed lines, prefer
+merging into a related open task — step 2b); there is no size-based upper limit. Split only for a
+reason other than size: an AC that can only be satisfied after another part lands, or genuinely
+separate deliverables (different mechanisms, independent acceptance). Splitting to run parts in
+parallel adds total worker time and is not a throughput gain. Do not use the number of Touches
+entries, ACs, or AC types as a split trigger — none predicted rework.
 
-Why: every landed task pays a cost that barely depends on its size. **The numbers below are a
-dated reading, not a rule — 来源与复跑见 `docs/analysis/task-granularity-and-throughput-2026-10-07.md`**
-(that document holds the 口径/definitions, the full 10-bin table with intervals, and the exact
-`--report` command that regenerates every figure here). Fitted on tasks first
-dispatched on or after 2026-09-16 (≈950 measurable landed tasks, six projects; size = changed
-lines of code + tests in the landing diff). ⚠️ The counts and the low-order digits move every
-time a task lands — read them as magnitudes, and re-run before quoting a figure:
-
-- the landing round costs ~18 min + a small per-100-line term (the slope's interval in the
-  analysis doc is wide — do not quote a point value for it);
-- each task also needs ~0.94 failed rounds on average (suite red, ff race, …), each ~22 min.
-  That count is **U-shaped, not flat**: it is highest for the smallest tasks (fixed cost of a
-  new task) and rises again above ~1500 lines. It is not a reason to split — see below.
-
-So the same work costs far less worker time in larger tasks. Measured worker-hours per 1000
-changed lines, by task size (full table with 95% intervals in the analysis doc):
-
-    <100: ≈13   250–400: ≈1.6   600–1000: ≈0.8   1000–1500: ≈0.55
-    1500–2000: ≈0.50   2000–3000: ≈0.4   3000+: ≈0.16
-
-Rules that follow:
-- Make a task as large as one coherent mechanism or deliverable. Below ~300 changed lines,
-  prefer merging into a related task (step 2b) over filing separately.
-- No size-based upper limit. The gain flattens past ~1500 lines; even the 3000+ bin is the
-  cheapest per 1000 lines, so neither split nor merge on size alone there.
-- Larger tasks fail their FIRST landing attempt more often and (unlike the earlier reading) their
-  total failed rounds do rise above ~1500 lines — but the cost *per 1000 changed lines* keeps
-  falling, so this costs latency and a little worker time, not throughput. Not a split reason.
-
-Split only for reasons other than size: an AC that can only be satisfied after another part
-lands, or parts that are genuinely separate deliverables (different mechanisms, independent
-acceptance). Splitting so that parts run in parallel adds total worker time and is not a
-throughput gain.
-
-Caveats: observational, not causal; changed lines are a size proxy, not value; tasks that never
-landed (or landed without a `Merge branch 'develop' into task/<id>` commit) are not in the
-sample. Every figure above is regenerable — run the `--report` command printed at the top of
-`docs/analysis/task-granularity-and-throughput-2026-10-07.md` and update this block from it.
-
-Do not use the number of Touches entries, the number of ACs, or the AC type as a split trigger —
-none of them predicted rework once project and era were controlled for. The Touches entries
-this skill requires (self-touch, tests, registrations) are not a sign that the task is too big.
+**Read `references/granularity.md` when** you are deciding whether to split or merge a task — it
+carries the dated cost measurements (landing-round cost, failed-round rate, worker-hours per 1000
+changed lines by size bin), the caveats, and the `--report` command that regenerates every figure.
+The numbers there are a dated reading, not a rule.
 
 ## Notes
 

@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-001
 criterion: |
-  out="$(node packages/quay/src/goal-store.ts check --staleness)"
+  out="$(node packages/quay/bin/quay.js goal check --staleness)"
   if ! printf '%s' "$out" | grep -q '"fresh"'; then
     echo "CAUSE=staleness-bucket-fresh-missing — check --staleness 输出缺 \"fresh\" 桶" >&2; exit 1
   fi

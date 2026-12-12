@@ -237,6 +237,19 @@ unset FORCE_COLOR QUAY_GOAL_ACCEPTANCE_ACTIVE
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$repo_root"
 
+# ── gap-test-harness-tmp-dir-leak — the run's OWN temp root, removed on the EXIT path ────────────
+# Measured 2026-11-06 on this host: `find /tmp -maxdepth 1 -name 'quay-*' | wc -l` = 46218 (15,278 of
+# them older than 7 days), because EVERY run's fixtures were created straight into the shared tmp and
+# nothing owned the exit path. That is the 硬规则 3b shape — no reading ever reds because /tmp holds
+# tens of thousands of dirs, so the leak is indistinguishable from "everything is fine".
+# Sourcing this gives the run one PRIVATE temp root (mkdtemp, empty at start), re-points
+# TMPDIR/TMP/TEMP at it, and installs the EXIT trap that reaps it — covering SIGTERM as well as the
+# happy path (bash runs the EXIT trap on TERM). The full mechanism, the ownership rule (a runner-made
+# root is adopted, never reaped by the child) and the telemetry line are documented in the lib itself
+# and in plugin/scripts/temp-root-reaper.ts; ⛔ do not restate them here (comment lines are free, but
+# this file's code lines are a shrink-only sh-census ratchet — and a second copy is drift).
+source "${repo_root}/plugin/scripts/suite-temp-root.sh"
+
 # main_root derivation → plugin/scripts/runner-concurrency.ts deriveMainRoot() (SPEC P4 套件入口收进 TS).
 # QUAY_MAIN_CHECKOUT (empty-as-unset) → repo_root; then the git-derived FIRST worktree is ALWAYS
 # preferred when it differs from repo_root (full-suite-runner.ts launches with `--root <worktree>` and
@@ -637,11 +650,19 @@ run_scoped_static_checks_touches() { run_scoped_static_checks_sel --touches "$1"
 source "${repo_root}/plugin/scripts/suite-slot-lib.sh"
 
 # ── gap-suite-knobs-config-file-priority: config < env < CLI ──────────────────────────────────────
-# The suite: section in .quay/config.yml is the LOWEST-priority default for the 6 suite knobs. Read it
-# once and promote each present value into its env var via the `VAR="${VAR:-config}"` form — env wins
-# over config (an already-set env var is left untouched), and the existing CLI-flag logic stays above
-# env. A malformed suite: section makes the node helper exit non-zero ⇒ FAIL-CLOSED here (a broken
-# config must not silently degrade to env-only defaults — DIR-050 discipline, AC5).
+# The suite: section in .quay/config.yml is the LOWEST-priority default for the suite knobs. Read it
+# once and promote each present value into its env var via the `export VAR="${VAR:-config}"` form —
+# env wins over config (an already-set env var is left untouched), and the existing CLI-flag logic
+# stays above env. A malformed suite: section makes the node helper exit non-zero ⇒ FAIL-CLOSED here
+# (a broken config must not silently degrade to env-only defaults — DIR-050 discipline, AC5).
+#
+# ⛔ The `export` comes from suite-params.ts --shell, and it is LOAD-BEARING: this script runs with
+# `set -euo pipefail` and NO `set -a`, so a bare `VAR=…` would be a SHELL-LOCAL variable — the shell
+# below would see it while every node child spawned by the suite would read `undefined`
+# (gap-suite-config-knobs-not-exported-on-direct-test-sh-path: the config was read, printed and
+# silently invisible to the object under test, so the direct path still derived nproc lanes instead
+# of the configured ones). Don't "simplify" the emitter back to a bare assignment; the invariant is
+# pinned by plugin/test/suite-params.test.mjs.
 if ! suite_cfg="$(node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/suite-params.ts" --shell --root "${repo_root}" 2>&1)"; then
   echo "test.sh: FAIL-CLOSED reading suite: config — ${suite_cfg}" >&2
   exit 2
@@ -1007,76 +1028,21 @@ check_group_declarations() {
   if [ "$dg_rc" -eq 1 ]; then exit 1; fi
 }
 
-# build_dist_once — build dist/quay.js ONCE per invocation, before any test runs
-# (gap-tests-spawn-cli-from-ts-source, AC5). cli-entry.mjs
-# (packages/quay/test/helpers/cli-entry.mjs) routes CLI-spawning tests through the
-# prebuilt bundle when present AND fresh; a missing/stale bundle silently falling
-# back to the slow .ts path — or, worse, silently passing tests over old code — is
-# the failure mode AC5 exists to make impossible. Build failure is FATAL: never
-# run tests against a bundle whose freshness we cannot guarantee.
+# require_prebuilt_dist — the test entry NEVER builds. Tests consume bundles produced by a real
+# build step (CI runs it before this script; the mechanical fan-in runs it before the scoped gate
+# and the suite — plugin/scripts/worker-fan-in.ts `ensurePrebuiltDist`). Building inside this
+# script made the automated test process depend on esbuild/systemd/cgroup availability and nested
+# real builds inside tests (the reason the CI test job died before any test ran).
 #
-# NESTED-RUN ESCAPE HATCH (gap-ac11-spawns-the-runner-inside-the-runner): a test
-# that spawns scripts/test.sh INSIDE the suite (select-tests-for-touches AC10/AC11)
-# must not rebuild the dist bundle — a rebuild is pure redundant cost (2 esbuilds +
-# a vendor mirror) that makes the inner run's success depend on the outer's CPU load
-# (measured 2026-08-03: 3.7s isolated → 9-16s under an 8-way suite + sibling batches).
-# QUAY_TEST_SKIP_DIST_BUILD=1 is set ONLY by nested invocations whose tests never
-# consume the bundle (0-match or pure-selector runs); skipping can never test stale
-# code because those runs never read dist at all, and the freshness gate (cli-entry.mjs
-# mtime check / sync-vendor --check) still guards every real bundle consumer. A
-# standalone test.sh that sets this is explicitly vouching for bundle freshness, so it
-# skips the gate (never set it in CI or the outer loop). NOTE: runner-grouping.test.mjs
-# does not set it either, but its nested runs now inherit QUAY_TEST_NESTED from the outer
-# suite's mark_nested() and skip the rebuild automatically (gap-suite-speed-under-a-297-
-# second-sigma). The build is still exercised ONCE per real suite (the outer invocation),
-# so the freshness gate keeps its guard; the runner-grouping nested runs only ever run
-# --group subsets / fixtures and re-running 2 esbuilds + vendor mirror inside each was the
-# measured redundant cost this skip removes.
-build_dist_once() {
-  # QUAY_TEST_NESTED — see run_static_checks(): a nested invocation (a test spawning scripts/test.sh)
-  # inherits the marker and skips the rebuild the OUTER suite already did at its start
-  # (gap-suite-speed-under-a-297-second-sigma). Same-root guard keeps a different-worktree nested
-  # run building its own bundle.
-  if [ "${QUAY_TEST_NESTED:-}" = "1" ] && [ "${QUAY_TEST_NESTED_ROOT:-}" = "${repo_root}" ]; then
-    echo "scripts/test.sh: QUAY_TEST_NESTED=1 — skipping dist rebuild (nested invocation; outer suite built it)"
-    return 0
-  fi
-  if [ "${QUAY_TEST_SKIP_DIST_BUILD:-}" = "1" ]; then
-    echo "scripts/test.sh: QUAY_TEST_SKIP_DIST_BUILD=1 — skipping dist rebuild (outer runner built it)"
-    return 0
-  fi
-  # Core bundle first (the critical path — cli.test.mjs routes through QUAY_CLI).
-  echo "== build dist/quay.js (packages/quay/scripts/build-dist.mjs) =="
-  if ! node "${repo_root}/packages/quay/scripts/build-dist.mjs"; then
-    echo "scripts/test.sh: core dist build FAILED — refusing to run tests against a possibly-stale bundle" >&2
-    exit 1
-  fi
-  # Native provider bundle too: QUAY_NATIVE_CLI (cli-entry.mjs) resolves to it
-  # for the AC9 conversions (serve.test.mjs / mcp-server.test.mjs use the native
-  # CLI to seed fixtures). A missing native bundle would silently fall back to
-  # the slow .ts path with a MISSING warning on every test process.
-  echo "== build dist/quay-native.js (packages/quay-native/scripts/build-dist.mjs) =="
-  if ! node "${repo_root}/packages/quay-native/scripts/build-dist.mjs"; then
-    echo "scripts/test.sh: native dist build FAILED — refusing to run tests against a possibly-stale bundle" >&2
-    exit 1
-  fi
-  # gap-sync-vendor-drift-mislabelled-as-task-schema (M136): the vendored plugin
-  # dist (plugin/vendor/quay/dist/quay.js) is a gitignored GENERATED mirror
-  # consumed live by the plugin's MCP server (plugin/.mcp.json). Rebuilding the
-  # SOURCE dist above without re-mirroring it made sync-vendor.sh --check fail
-  # DETERMINISTICALLY on every suite (a newer source build vs an untouched
-  # vendored copy) while its DRIFT message mislabeled the compared file — the
-  # root cause of M136 being read as "flaky" for three rounds. The chosen sync
-  # timing (documented in plugin/scripts/sync-vendor.sh's header comment) is
-  # "auto-sync with tests": mirror the just-built source bundle to the vendored
-  # copy now (no rebuild) so --check sees a consistent mirror. Fails loudly —
-  # a broken mirror must never be silently papered over.
-  echo "== mirror vendored plugin dist (plugin/scripts/sync-vendor.sh --sync-dist) =="
-  if ! bash "${repo_root}/plugin/scripts/sync-vendor.sh" --sync-dist; then
-    echo "scripts/test.sh: vendored dist mirror FAILED — refusing to run tests against a possibly-stale plugin bundle" >&2
-    exit 1
-  fi
-}
+# The precondition is a named state, not a test failure — and "absent" and "out of date" are
+# DIFFERENT states (硬规则 3b), so they carry different tokens:
+#   PREBUILT_DIST_MISSING (exit 3) — a bundle does not exist.
+#   PREBUILT_DIST_STALE   (exit 3) — every bundle exists but one is older than its .ts source.
+# Never exit 1: that would read as "a test went red" (gap-worktree-prebuild-dist-contract).
+# The freshness predicate is cli-entry.mjs's own (`bundle mtime >= newest src/bin .ts mtime`) —
+# both live in plugin/scripts/prebuilt-dist-preflight.sh / packages/quay/test/helpers/cli-entry.mjs
+# and are pinned to agree by plugin/test/prebuilt-dist-preflight.test.mjs.
+source "${repo_root}/plugin/scripts/prebuilt-dist-preflight.sh"
 
 # mark_nested — mark THIS invocation as the outer runner so any scripts/test.sh that a TEST spawns
 # (a nested invocation) can detect it is nested and skip the redundant dist rebuild + whole-store
@@ -1084,12 +1050,29 @@ build_dist_once() {
 # The marker is set ONLY at the exec-to-node boundary (right before each `node --test` below), never
 # at the top of this script: the OUTER invocation must NOT skip its own setup. A nested invocation
 # inherits QUAY_TEST_NESTED/QUAY_TEST_NESTED_ROOT through its env, and the QUAY_TEST_NESTED check at
-# the top of build_dist_once()/run_static_checks() skips the redundant work. QUAY_TEST_NESTED_ROOT
+# the top of require_prebuilt_dist()/run_static_checks() skips the redundant work. QUAY_TEST_NESTED_ROOT
 # carries the OUTER's repo_root so a nested run in a DIFFERENT worktree (a genuinely different repo
 # state) does not skip the checks it needs.
 mark_nested() {
   export QUAY_TEST_NESTED=1
   export QUAY_TEST_NESTED_ROOT="$repo_root"
+  # Suite mode ⇒ the prebuilt bundle is REQUIRED, never silently bypassed
+  # (gap-worktree-prebuild-dist-contract). packages/quay/test/helpers/cli-entry.mjs reads this:
+  # inside the suite a missing/stale bundle throws a named PREBUILT_DIST_* error instead of
+  # falling back to bin/quay.ts. Outside the suite (a developer running `node --test` directly)
+  # the long-standing dev fallback + loud warning is kept. Set HERE, at the exec-to-node
+  # boundary, so every test-running path (default suite, --group, --for-task, --buckets)
+  # inherits it and nothing sets it for a non-test invocation.
+  # ⛔ PRODUCTION-KNOB HERMETICITY (gap-resource-gate-test-surface-env-hermeticity AC2), folded onto
+  # this line to keep the file's sh-census embeddedInterpreterLines at its shrink-only baseline
+  # (net-zero code lines — same convention as `local groups` in run_selected): the five gate
+  # THRESHOLD knobs are production dispatch decisions, and an ambient value in the driver's
+  # environment (2026-12-11: RESOURCE_GATE_CPU_LIMIT=85, a temporary anchor mitigation recorded in
+  # .quay/worker-dispatch.json as 「必须回退」) silently re-anchored the band every child test
+  # asserted — 14 baseline reds were nothing but that inheritance. Unset at the EXEC-TO-NODE boundary
+  # ONLY: the OUTER invocation's own resource_gate_check() (run_selected, which runs BEFORE this
+  # call) must still read the ambient value, or the escape hatch could never take effect.
+  export QUAY_TEST_SUITE=1; unset RESOURCE_GATE_CPU_LIMIT RESOURCE_GATE_MEM_LIMIT_MB RESOURCE_GATE_LOAD_OVER_FACTOR RESOURCE_GATE_WORKTREE_LOAD_MIN RESOURCE_GATE_WORKTREE_PRIORITY_CEILING
 }
 
 # lpt_order_files <name-ref> — THIN FORWARDER to plugin/scripts/suite-lpt-order.ts (the TS LPT engine,
@@ -1149,7 +1132,12 @@ run_selected() {
   oh_full=0
   # Fail-closed pre-flight (AC0b): an unknown @test-group declaration must abort, not silently
   # degrade to engine — a dropped group cancels the isolation guarantee without going red.
-  check_group_declarations
+  # `run_early_gate` (runner-static-gate.ts, gap-early-gate-ratchet-import-boundary) rides on this
+  # line — same fold-onto-an-existing-line convention as the members above (this file's code lines
+  # are a shrink-only sh-census axis): the ratchet/import-boundary verdict is a pure read of the
+  # checked-in tree, so it is settled HERE, before the single-flight lock queue / resource gate /
+  # 70-checker fan-out / test run. ⛔ Additions use free comment lines, never new code lines.
+  check_group_declarations; run_early_gate
   # The resource gate guards the FULL-SUITE default (product,engine). A non-default --group is a
   # subset run (e.g. --group serial) — scoped, skip it (QUAY_TEST_SKIP_RESOURCE_GATE=1 is
   # honored inside resource_gate_check for nested runners).
@@ -1169,7 +1157,7 @@ run_selected() {
     resource_gate_check
     oh_t2=$(_oh_mark)
   fi
-  build_dist_once
+  require_prebuilt_dist
   oh_t3=$(_oh_mark)
   run_static_checks
   # archguard 结构闸已从 fan-in gate 链移除（gap-fan-in-remove-archguard-gate），降级为【按需命令】
@@ -1597,7 +1585,7 @@ elif [ -n "${groups}" ]; then
     # "every test-running invocation" is the documented invariant (REFUTE round-1 MINOR).
     run_static_checks
     export QUAY_TEST_GROUPS="$groups"
-    build_dist_once
+    require_prebuilt_dist
     mark_nested
     # has_explicit_concurrency: explicit flag wins as the single concurrency source (AC2).
     if has_explicit_concurrency "$@"; then
@@ -1663,7 +1651,7 @@ elif [ "${1:-}" = "--for-task" ] || [ "${1:-}" = "--scoped" ]; then
     # touches and run them with the scoped static-check tier (the contract's `<单文件>` surface).
     shift 1
     run_scoped_static_checks_touches "$(IFS=,; echo "$*")"
-    build_dist_once
+    require_prebuilt_dist
     mark_nested
     # has_explicit_concurrency: explicit flag wins as the single concurrency source (AC2).
     if has_explicit_concurrency "$@"; then
@@ -1704,7 +1692,11 @@ elif [ "${1:-}" = "--for-task" ] || [ "${1:-}" = "--scoped" ]; then
     exit "${sel_code}"
   fi
   # Scoped static-check tier — the change-relevant subset (the full set is the full-suite gate's job).
-  run_scoped_static_checks "${task_id}"
+  # `run_early_gate` rides on the same line (gap-early-gate-ratchet-import-boundary): the
+  # ratchet/import-boundary checkers run BEFORE the scoped tier and the test run, so a red is settled
+  # in ~1s instead of after the selection + test stage. The full static gate re-runs the SHELL checkers
+  # unchanged (final authority); the suite re-runs their own test files, so the verdict is the same.
+  run_early_gate; run_scoped_static_checks "${task_id}"
   # A here-string always appends a newline, so `mapfile <<< ""` yields a 1-element [""] array — the
   # empty case MUST be guarded on the string itself, not on the array length.
   if [ -z "${sel_out}" ]; then
@@ -1723,7 +1715,7 @@ elif [ "${1:-}" = "--for-task" ] || [ "${1:-}" = "--scoped" ]; then
   mapfile -t files <<< "${sel_out}"
   # Run the selected set. A thin selector (sel_code != 0) still runs what was selected but the overall
   # exit is non-zero — fail-loud under-selection must never be masked by a green test run.
-  build_dist_once
+  require_prebuilt_dist
   mark_nested
   set +e
   # Pass-through flags (e.g. --test-name-pattern=X) must precede the file list: node --test only
@@ -1804,7 +1796,7 @@ elif [ "${1:-}" = "--buckets" ]; then
   full_suite_lock_acquire
   # FULL static checks (verification-grade — no 降频), then the bucket test subset.
   run_static_checks
-  build_dist_once
+  require_prebuilt_dist
   # Suite-tail leak scan on the bucket path (gap-bucket-subset-tmux-leak-scan-missing): the
   # tmux-leak-scan --snapshot/--check delta pair + run-namespace-sweep-kill is a PER-ROUND
   # checker, NOT 全量专属 — a bucket subset that skips it drops the checker from every-round to
@@ -1930,7 +1922,7 @@ elif all_flags "$@"; then
   # the derived default (default_test_concurrency, gap-no-resource-awareness-heavy-ops-run-blind AC5).
   run_selected "$(effective_groups)" "$@"
 else
-  build_dist_once
+  require_prebuilt_dist
   run_static_checks
   # Explicit file list (no --group): QUAY_TEST_GROUPS stays unset, so the named files run in
   # full (the bucket path uses exactly this explicit-file form).

@@ -370,7 +370,10 @@ export function enumerateTasks(root: string, glob = "gap-*.md"): { taskId: strin
  * —— 空表会让趋势图恒为零条（硬规则 3b）。
  */
 export function loadFilingTimes(root: string): Map<string, string> | null {
-  const r = spawnSync("git", ["-C", root, "log", "--diff-filter=A", "--format=%x01%aI", "--name-only", "--", "tasks/"], {
+  // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：git 默认把非
+  // ASCII 文件名 C-quoted 成 `"tasks/\346..."`，过不了下面的 `^tasks\/(.+)\.md$` 正则 ⇒ 该任务立案时刻
+  // 被当「没有」，而本函数的契约是「读不出来报未查」（硬规则 3b）——静默缺项会被当成空表。
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", "log", "--diff-filter=A", "--format=%x01%aI", "--name-only", "--", "tasks/"], {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });

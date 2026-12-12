@@ -213,9 +213,21 @@ export function snippetOf(src: string, idx: number, maxLen = Infinity): string {
 // Collapsing any of them would silently change WHICH positions a checker judges — the 硬规则 3b
 // failure shape, where a checker reading the wrong surface returns the "pass" shape.
 
-/** Mark every COMMENT position: `mask[i] === 1` ⇔ byte `i` of `src` is inside a `//` line comment, a
- *  slash-star block comment, or a bash `#` line comment. Length-preserving and indexed exactly like
- *  `src`, so callers can report the line/column of a hit against the ORIGINAL text.
+/** Mark every COMMENT position: `mask[i] === 1` ⇔ byte `i` of `src` is a comment CHARACTER of a `//`
+ *  line comment, a slash-star block comment, or a bash `#` line comment. Length-preserving and
+ *  indexed exactly like `src`, so callers can report the line/column of a hit against the ORIGINAL
+ *  text.
+ *
+ *  ⛔ LINE TERMINATORS ARE NEVER MASKED — not even inside a block comment. The mask marks the
+ *  characters a comment OWNS, and a `\n` is a position, not comment text: masking it would make
+ *  `codeOnlyText(src).split("\n").length` differ from `src.split("\n").length`, so a caller
+ *  reporting a hit's line number would report a SMALLER line (one per block-comment line) while the
+ *  character offsets stayed exact — a reading that is length-preserving and line-renumbering at once
+ *  (硬规则 4: a structurally impossible promise reads as a measurement). Measured on the revision
+ *  the filing cites — `plugin/scripts/oom-classify.ts`, 15580 bytes, 331 newlines: the old text kept
+ *  15580 bytes but only 318 newlines (13 blanked), and the file's real `:283` call was reported as
+ *  `:270` — exactly the 13-line shift. The `//` and `#` branches always stopped AT the newline; the
+ *  block branch was the odd one out. (gap-adoption-checker-named-spec-unevaluatable)
  *
  *  ⛔ String / template literals are SKIPPED, never masked: an import specifier
  *  (`from "./x.ts"`) or a quoted filename (`file: "x.sh"`) is a REAL call surface and must land in
@@ -250,7 +262,9 @@ export function maskComments(src: string): Uint8Array {
       mask[i + 1] = 1;
       i += 2;
       while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
-        mask[i] = 1;
+        // A line terminator is a POSITION, not comment text — masking it renumbers every later line
+        // (same rule the `//` / `#` branches above already follow by stopping AT the newline).
+        if (src[i] !== "\n") mask[i] = 1;
         i++;
       }
       if (i < n) {
@@ -295,7 +309,12 @@ export function maskComments(src: string): Uint8Array {
  *  plain `includes` / `RegExp.test` on the result is a code-position judgment (硬规则 2).
  *
  *  Exactly "blank the mask" — `codeOnlyText(s)` ≡ the mask applied to `s` position by position.
- *  ⛔ The space (not deletion) is load-bearing: deleting would shift every later offset. */
+ *  ⛔ The space (not deletion) is load-bearing: deleting would shift every later offset.
+ *  ⛔ LINE NUMBERS ARE PRESERVED TOO (`split("\n").length` is identical to `src`'s), because
+ *  `maskComments` never masks a line terminator — so this text is BOTH offset- and line-preserving
+ *  and a caller may read a hit's line from either surface. A caller that does its own pass over
+ *  `src` can equally use `lineOf(src, idx)`; the two agree by construction (pinned by
+ *  `plugin/test/source-text-lib.test.mjs`). */
 export function codeOnlyText(src: string): string {
   const mask = maskComments(src);
   const chars: string[] = [];
@@ -336,4 +355,50 @@ export function lastSuiteStartOffset(text: string): number {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) last = m.index;
   return last;
+}
+
+// ── 命中行 + 紧邻注释块（第五轮同族抽库）────────────────────────────────────────────────────────
+//
+// PROVENANCE: finding `declaration-block-lines-dup` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1796952100026`, kind `byte-identical-body`, verdict `real-duplication`)
+// reported the walk in TWO carriers with no shared edge —
+//   concurrency-literal-check.ts        `export function declarationBlockLines` (marker: concurrency-default-fallback)
+//   kernel-sibling-resolution-check.ts  `function declarationBlockLines`, PRIVATE  (marker: kernel-sibling-dev-tree-only)
+// — differing only in brace layout and comments; the `// *` `#` continuation predicate and the
+// "skip blanks, stop at the first CODE line" rule were identical.
+//
+// A 硬规则 5b sweep of the same carrier (`plugin/scripts/*.ts`, predicate
+// `const block: string[] = [srcLines[<idx>]`) found the SAME walk inlined a THIRD time, inside
+// suite-slot-ssot-check.ts#carriesExceptionMarker (marker: suite-slot-ssot-exception) — the routine
+// named two of the three. All three now reach this one function.
+//
+// ⛔ WHAT IS DELIBERATELY *NOT* UNIFIED (same discipline as the strippers above; each was read and
+// rejected as a family member, not overlooked): the MARKER PREDICATES stay per-carrier —
+// `carriesFallbackMarker` / `isDefinitionPoint` (concurrency-literal-check.ts) and
+// `carriesExceptionMarker` (suite-slot-ssot-check.ts). They agree on "walk up to the block" but
+// differ in the token they search for AND in what they do with other lines (isDefinitionPoint also
+// tests the block for a `process.env.QUAY_MAX_*` READ), so folding them would fuse three checks with
+// three different exemptions into one — the 硬规则 3b shape where a checker that reads the wrong
+// token returns the "pass" shape.
+//
+// ⛔ `srcLines[hitLineIdx] ?? ""` (the suite-slot/kernel spelling), NOT the bare index (the
+// concurrency spelling): they are identical for every in-range hit, and the bare index would hand
+// `undefined` to a `.includes`/`.test` call on an out-of-range one. Keeping the defensive form is
+// the only choice that does not ADD a crash to two of the three carriers. The walk-up applies the
+// same `?? ""` so the function is TOTAL over any index — no caller produces an out-of-range one, but
+// a helper that throws on one is a latent crash, not a measurement.
+
+/** 取命中行及其紧邻的注释块（命中行 + 向上连续注释行；跳过空行，遇第一条代码行终止）。
+ *
+ *  用于「豁免标记是否贴在【这一处】声明上」的判定：标记若贴在几行之外的**另一处**声明上，
+ *  不得授权本命中。`srcLines` 是 `src.split("\n")`，`hitLineIdx` 是 0-based 行下标。 */
+export function declarationBlockLines(srcLines: string[], hitLineIdx: number): string[] {
+  const block: string[] = [srcLines[hitLineIdx] ?? ""];
+  for (let i = hitLineIdx - 1; i >= 0; i--) {
+    const t = (srcLines[i] ?? "").trim();
+    if (t === "") continue; // blank — keep looking up (a blank separates block comments)
+    if (/^(\/\/|\*|#)/.test(t)) { block.push(srcLines[i]); continue; }
+    break; // a code line — the attached comment block ended
+  }
+  return block;
 }

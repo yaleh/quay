@@ -1087,6 +1087,14 @@ test("AC3 — 立案路径经 quay-file-task 的机制查重；节流不读任�
   const archPrompt = buildArchGapWorkerPrompt("/repo", []);
   for (const [name, p] of [["packaging", packagingPrompt], ["architecture-review", archPrompt]]) {
     assert.ok(p.includes("quay-file-task"), `${name} 的 prompt 要求走该技能`);
+    // gap-meta-buildgapworkerprompt：注册名含插件命名空间（`quay:quay-file-task`）；裸名让 Skill
+    // 调用返回 `Unknown skill: quay-file-task`，立案静默失败。⛔ 不许退回裸名。
+    assert.ok(p.includes("quay:quay-file-task"), `${name} 的 prompt 必须用含命名空间的技能名`);
+    assert.equal(
+      (p.match(/(?<!quay:)quay-file-task/g) || []).length,
+      0,
+      `${name} 的 prompt 出现裸 quay-file-task（Skill 调用必报 Unknown skill）`,
+    );
     assert.ok(/MECHANISM-BASED dedup/.test(p), `${name} 声明该技能自带机制查重（复用，不重造）`);
   }
   // 架构复核 prompt 还须把「⛔ 不许顺手修」写死（本任务 DoD：缺陷由立出来的任务去做）。
@@ -2179,7 +2187,9 @@ test("runArchCoverageRound — kill switch ⇒ not-evaluated:disabled and ZERO w
     config: { enabled: false, intervalMinutes: null }, configPresent: true, configError: null, historyPath: history,
   });
   assert.equal(fact.state, "not-evaluated");
-  assert.equal(fact.value, null);
+  // ⛔ the kill switch writes NO READING: the value is empty of reading fields and carries ONLY the
+  // typed outcome contract field (`driver-runtime` FACT_OUTCOMES) — "off" is a word, not an absent key.
+  assert.deepEqual(fact.value, { outcome: "disabled" });
   assert.match(fact.reason, /disabled/);
   assert.equal(fs.existsSync(history), false, "the kill switch must produce zero writes");
 });
@@ -2510,7 +2520,7 @@ test("runArchCycleRound — kill switch ⇒ not-evaluated:disabled and ZERO writ
     config: { enabled: false, intervalMinutes: null }, configPresent: true, configError: null, historyPath: history,
   });
   assert.equal(disabled.state, "not-evaluated");
-  assert.equal(disabled.value, null);
+  assert.deepEqual(disabled.value, { outcome: "disabled" }, "typing only — ⛔ no reading fields");
   assert.match(disabled.reason, /disabled/);
   assert.equal(fs.existsSync(history), false, "the kill switch must produce zero writes");
 
@@ -2777,7 +2787,8 @@ test("runDesignEvolutionRound — AC1: enabled:false records not-evaluated:disab
   assert.equal(fact.name, DESIGN_EVOLUTION_ROUTINE_NAME);
   assert.equal(fact.state, "not-evaluated");
   assert.match(fact.reason, /not-evaluated:disabled/);
-  assert.equal(fact.value, null, "the kill switch must not even produce a reading-shaped value");
+  // ⛔ no reading-shaped value: only the typed outcome contract field.
+  assert.deepEqual(fact.value, { outcome: "disabled" }, "the kill switch must not even produce a reading-shaped value");
   assert.equal(fs.existsSync(history), false, "AC1: disabled ⇒ ZERO writes (not a blank line, not a header)");
 });
 
@@ -3057,7 +3068,7 @@ test("runAdrEnforcementRound — enabled:false is an observable kill switch: zer
   const fact = await runAdrEnforcementRound(root, { config: { enabled: false, intervalMinutes: null }, configPresent: true });
   assert.equal(fact.state, "not-evaluated");
   assert.match(fact.reason, /not-evaluated:disabled/);
-  assert.equal(fact.value, null);
+  assert.deepEqual(fact.value, { outcome: "disabled" }, "typing only — ⛔ no gate readings");
   assert.equal(fs.existsSync(path.join(root, ".quay", "gate-events.jsonl")), false, "a kill switch must write NOTHING");
 });
 
@@ -3343,7 +3354,7 @@ test("runInstrumentDecayRound — enabled:false ⇒ not-evaluated:disabled, zero
   });
   assert.equal(fact.state, "not-evaluated");
   assert.match(fact.reason, /disabled/);
-  assert.equal(fact.value, null, "the kill switch writes NOTHING (not even a reading)");
+  assert.deepEqual(fact.value, { outcome: "disabled" }, "the kill switch writes NOTHING (not even a reading) — only the typed outcome");
   assert.equal(worker.calls().length, 0);
 });
 
@@ -3443,8 +3454,79 @@ test("runInstrumentDecayRound — 裁定过期 ⇒ 回到 instrument-dark 并重
 });
 
 
-test("runInstrumentDecayRound — clean carrier ⇒ verified, but uncovered carriers are NOT silently healthy", async (t) => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qg-decay-clean-"));
+// ── 形状 B 的第三态接进生产轮次（gap-instrument-decay-rate-stopped-blind-to-carrier-idle-window）──
+// 载体级静默（记录时间轴上 ≥staleSeconds 的间隔）让「某组停写」与「整个管线停摆」不可区分 ⇒ 该组
+// 进 idleWindowExplained[]：⛔ 不算腐烂、⛔ 也不算健康，但**计数必须进 reason 与 value**（否则
+// 「分不清」就从读数里消失了，硬规则 3b 的镜像）；静默结束按墙钟写满 staleSeconds 后自过期回腐烂。
+const IDLE_FROM = "2026-10-20T06:00:00.000Z";
+const IDLE_TO = "2026-10-21T07:00:00.000Z";
+const IDLE_NOW_MS = Date.parse("2026-10-21T08:00:00.000Z");
+const IDLE_EXPIRED_MS = Date.parse("2026-10-22T08:00:00.000Z");
+
+function idleManifest() {
+  return [{ file: "idle-trace.jsonl", groupBy: "step", expected: ["merge-develop"], shapeB: true, note: "fixture" }];
+}
+
+function writeIdleCarrier(dir) {
+  writeJsonl(dir, "idle-trace.jsonl", [
+    { event: "step-end", step: "stopped-group", ts: "2026-10-20T05:00:00.000Z" },
+    { event: "step-end", step: "merge-develop", ts: IDLE_FROM },
+    { event: "step-end", step: "merge-develop", ts: IDLE_TO },
+    { event: "step-end", step: "merge-develop", ts: "2026-10-21T07:30:00.000Z" },
+  ]);
+}
+
+test("runInstrumentDecayRound — 载体级静默 ⇒ verified，但 idleWindowExplainedCount 与 decayedCount 分开、且进 reason/value", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qg-decay-idle-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeIdleCarrier(tmp);
+  const worker = makeGapWorker(tmp);
+  const fact = await runInstrumentDecayRound(tmp, instDecayOpts({
+    manifest: idleManifest(),
+    nowMs: IDLE_NOW_MS,
+    gapWorkerCmd: worker.cmd,
+    priorFilings: [],
+    roundLogPath: path.join(tmp, "quality-round.jsonl"),
+  }));
+
+  assert.equal(fact.state, "verified", "an undecidable cause is NOT decay ⇒ no filing round");
+  assert.equal(fact.value.decayedCount, 0);
+  assert.equal(fact.value.idleWindowExplainedCount, 1);
+  assert.equal(fact.value.adjudicatedCount, 0, "the third state is not an adjudication — two counts, two meanings");
+  assert.equal(fact.value.healthyCount, 0, "undecidable is NOT healthy (⛔ 第三态有自己的取值)");
+  assert.equal(worker.calls().length, 0, "zero spawns while the cause is undecidable");
+  // ⛔ 不得从读数里消失：reason 点名条数与分组，value.carriers 带整条读数（含静默段本身）。
+  assert.match(fact.reason, /1 undecidable \(carrier-level idle window/);
+  assert.match(fact.reason, /stopped-group \(idle 2026-10-20T06:00:00.000Z → 2026-10-21T07:00:00.000Z\)/);
+  const carrier = fact.value.carriers.find((c) => c.file === "idle-trace.jsonl");
+  assert.equal(carrier.decayed.length, 0);
+  assert.deepEqual(carrier.idleWindowExplained.map((e) => e.group), ["stopped-group"]);
+  assert.equal(carrier.idleWindowExplained[0].count, 1, "the real reading travels with the third state");
+  assert.deepEqual(carrier.idleWindows.map((w) => w.ms), [25 * 3_600_000]);
+});
+
+test("runInstrumentDecayRound — 恢复期写满 staleSeconds ⇒ 第三态自过期，回到 instrument-dark 并立案（⛔ 不是永久豁免）", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qg-decay-idle-exp-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  writeIdleCarrier(tmp);
+  const worker = makeGapWorker(tmp);
+  const fact = await runInstrumentDecayRound(tmp, instDecayOpts({
+    manifest: idleManifest(),
+    nowMs: IDLE_EXPIRED_MS,
+    gapWorkerCmd: worker.cmd,
+    priorFilings: [],
+    roundLogPath: path.join(tmp, "quality-round.jsonl"),
+  }));
+
+  assert.equal(fact.state, "instrument-dark");
+  assert.equal(fact.value.idleWindowExplainedCount, 0, "the third state expires at staleSeconds of wall clock");
+  assert.equal(fact.value.decayedCount, 1);
+  assert.equal(fact.value.filings.length, 1);
+  assert.equal(fact.value.filings[0].key, "idle-trace.jsonl|rate-stopped");
+  assert.equal(worker.calls().length, 1);
+});
+
+test("runInstrumentDecayRound — clean carrier ⇒ verified, but uncovered carriers are NOT silently healthy", async (t) => {  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qg-decay-clean-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   writeJsonl(tmp, "arch-coverage-history.jsonl", [
     { ts: "2026-10-20T07:02:50.500Z", runner: "arch-coverage-report.ts", evaluated: true, languages: [] },
@@ -3488,6 +3570,9 @@ test("buildInstrumentDecayGapWorkerPrompt — names EVERY carrier+shape and carr
   assert.match(prompt, /artifact < commit/);
   assert.match(prompt, /OPEN claim/);
   assert.match(prompt, /done ≠ absent/);
+  // gap-meta-buildgapworkerprompt：技能名必须含命名空间（裸名 Skill 调用失败，见 AC3）。
+  assert.match(prompt, /quay:quay-file-task/);
+  assert.equal((prompt.match(/(?<!quay:)quay-file-task/g) || []).length, 0);
 });
 
 test("formatInstrumentDecayAssembly — malformed / disabled / running never look the same", () => {

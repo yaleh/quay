@@ -33,7 +33,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectMkdtempNoCleanup } from "./test-isolation-check.ts";
-import { helpExit, readFileSafe, createSelftest } from "./gate-script-base.ts";
+import { helpExit, readFileSafe, createSelftest, isDirectEntry } from "./gate-script-base.ts";
 import { canonicalTestFiles } from "./test-framework-policy-check.ts";
 
 /** Scan the given repo-relative test files for unpaired mkdtemp results. */
@@ -160,7 +160,7 @@ export function runSelftest(): boolean {
   return st.report();
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isDirect = isDirectEntry(import.meta, undefined, "tmp-leak-pairing-check");
 if (isDirect) {
   process.exit(main(process.argv));
 }

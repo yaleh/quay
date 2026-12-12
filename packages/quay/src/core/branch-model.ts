@@ -54,8 +54,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { ancestry } from "./ancestry.ts";
+import { git as runGit } from "./git-runner.ts";
 
 import {
   LANDING_BASELINE_ROLE,
@@ -78,18 +78,13 @@ export * from "./branch-model-types.ts";
 
 // ── git primitives ───────────────────────────────────────────────────────────────────────────────
 
+/** The INVOCATION is ./git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+ *  runId `semantic-dedup-scan-1796827307783`); what stays here is this module's `{ok,out}|{ok,err}`
+ *  fold — the `unreadable` state this file reports everywhere reads `err` as prose. */
 function git(root: string, args: string[]): { ok: true; out: string } | { ok: false; err: string } {
-  try {
-    const out = execFileSync("git", ["-C", root, ...args], {
-      encoding: "utf8",
-      timeout: 20_000,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return { ok: true, out };
-  } catch (e) {
-    const err = e instanceof Error ? e.message : String(e);
-    return { ok: false, err };
-  }
+  const r = runGit(root, args, { timeout: 20_000 });
+  if (r.status !== 0) return { ok: false, err: r.stderr.trim() || `git exited ${r.status}` };
+  return { ok: true, out: r.stdout };
 }
 
 /**

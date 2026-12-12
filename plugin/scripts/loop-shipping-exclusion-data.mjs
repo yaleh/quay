@@ -95,7 +95,10 @@ export function worktreeContainerPaths(repoRoot) {
   const containers = new Set([path.join(root, '.claude', 'worktrees')]);
   let porcelain = '';
   try {
-    porcelain = execFileSync('git', ['worktree', 'list', '--porcelain'], {
+    // ⚠️ `-c core.quotepath=false`: the `worktree <path>` line becomes a container path that is
+    // compared (and realpath'd) against the repo root and the suite's own scan roots; a C-quoted
+    // non-ASCII path would never match and the container would silently stop being excluded.
+    porcelain = execFileSync('git', ['-c', 'core.quotepath=false', 'worktree', 'list', '--porcelain'], {
       cwd: root,
       encoding: 'utf8',
       stdio: 'pipe',

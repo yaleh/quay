@@ -57,9 +57,14 @@ import { fileURLToPath } from "node:url";
 // (.quay/routine-findings.jsonl finding `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
+import { VERIFICATION_ROUND_REL } from "./quay-state-paths.ts";
 
-/** 默认 verification-round 相对路径（<root>/.quay/verification-round.jsonl）——外层每轮一行套件记录。 */
-export const DEFAULT_VERIFICATION_ROUND_REL = path.join(".quay", "verification-round.jsonl");
+/** 默认 verification-round 相对路径（<root>/.quay/verification-round.jsonl）——外层每轮一行套件记录。
+ *
+ *  An alias onto the single `.quay` state-path home (`quay-state-paths.ts`) — see
+ *  tasks/gap-routine-semantic-dedup-scan-quay-state-path-literals. ⛔ `export { … as … } from "…"`
+ *  is a re-export and would not bind the name for the call sites below. */
+export const DEFAULT_VERIFICATION_ROUND_REL = VERIFICATION_ROUND_REL;
 
 /** 默认 ε 匹配窗（ms，90 秒）：launch tool_use 时间戳须落在 [startedAt ± ε]。实测真 launch 与轮次差距 1–90s（命令前缀步骤）；轮间 ≥5min ⇒ 90s 无跨轮歧义，且排除 100s+ 的巧合命令。 */
 export const DEFAULT_EPSILON_MS = 90 * 1000;

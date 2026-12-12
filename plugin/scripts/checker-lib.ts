@@ -24,6 +24,7 @@
 // 单向边, source-text-lib.ts 不 import 任何模块, 故不引入 import 环。
 
 import { lineOf, colOf } from "./source-text-lib.ts";
+import { escapeRegExp } from "./regex-escape.ts";
 
 // ── Primitive 1: position-based matching (按位置不按关键词) ─────────────────────────────────────────
 
@@ -141,6 +142,41 @@ export function matchAtCommandPosition(text: string, re: RegExp, opts: MatchAtCo
 /** matchAtCommandPosition 的布尔便捷形态 — 有命中即 true。 */
 export function hasMatchAtCommandPosition(text: string, re: RegExp, opts: MatchAtCommandPositionOpts = {}): boolean {
   return matchAtCommandPosition(text, re, opts).length > 0;
+}
+
+/**
+ * hostNameBranchLines — `src` 里**真正分支到** `hostNames` 之一的行号（1-based, 去重升序）。
+ *
+ * 为什么存在（2026-12-07, gap-quay-init-host-surface-user-space）：`core.noAgyBranch`
+ * (host-parity-check) 与 agy-stage1-adapter 的 A4 都用一条裸 `\b(agy|antigravity)\b` 扫
+ * `codeOnlyText` 判「Quay Core 不分支到 agy」；而那个 helper **屏蔽注释、保留字符串字面量**
+ * （字符串是 import-specifier 扫描的真实调用面）。`quay init` 的**安装说明**是在用户可见字符串里
+ * 合法地写宿主名的，裸扫于是报出一个不存在的分支 —— 判据在错误的位置上判定（硬规则 2/3b）。
+ *
+ * 这里只判**确实是分支**的位置：
+ *   • 代码位置（注释/字符串/模板/正则字面量被屏蔽）— Core 里出现的 agy 标识符/导入名/函数/属性/类型；
+ *   • 以**字符串字面量**形态对宿主名做的比较/键查/导入 — `=== "agy"`、`["agy"]`、`from "./agy…"`、
+ *     `import("./agy…")` — 这些是屏蔽字符串后会漏掉的真分支。
+ * 一句提到宿主名的用户说明既不是前者也不是后者，不命中。
+ */
+export function hostNameBranchLines(src: string, hostNames: readonly string[]): number[] {
+  const alt = hostNames.map((n) => escapeRegExp(n)).join("|");
+  const arms: RegExp[] = [
+    // (a) identifier / property / type in code position
+    new RegExp(`\\b(?:${alt})\\b`, "i"),
+    // (b) comparison against the host name as a string literal
+    new RegExp(`(?:===|!==|==|!=)\\s*(["'\`])(?:${alt})\\1`, "i"),
+    // (c) host-keyed lookup: obj["agy"]
+    new RegExp(`\\[\\s*(["'\`])(?:${alt})\\1\\s*\\]`, "i"),
+    // (d) import of a host module: from "./agy-x.ts" / import("./agy-x.ts")
+    new RegExp(`\\b(?:from|import)\\b[^\\n]*?(["'\`])[^"'\`\\n]*\\b(?:${alt})\\b`, "i"),
+  ];
+  const lines = new Set<number>();
+  for (const re of arms) {
+    // maskNonCode:true ⇒ 命中的**起点**必须在代码位置；结构其余部分（如 import 说明符字符串）天然是字符串。
+    for (const hit of matchAtCommandPosition(src, re, { maskNonCode: true })) lines.add(hit.line);
+  }
+  return [...lines].sort((a, b) => a - b);
 }
 
 // ── Primitive 2: enumerative existence (枚举式存在性) ───────────────────────────────────────────────

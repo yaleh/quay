@@ -52,7 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { helpExit, createSelftest } from "./gate-script-base.ts";
+import { helpExit, createSelftest, isDirectEntry } from "./gate-script-base.ts";
 
 export type DeliveryState = "delivered" | "failed" | "unknown";
 
@@ -459,7 +459,7 @@ export function selfcheck(): boolean {
   return st.report();
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) && path.basename(process.argv[1]).replace(/.(?:js|ts|mjs)$/, "") === "transcript-delivery-check";
+const isDirect = isDirectEntry(import.meta, undefined, "transcript-delivery-check");
 if (isDirect) {
   if (process.argv.includes("--selfcheck")) process.exit(selfcheck() ? 0 : 1);
   process.exit(main(process.argv));

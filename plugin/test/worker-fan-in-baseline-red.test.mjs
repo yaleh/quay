@@ -44,12 +44,19 @@ import {
   baselineRedDeadlockReading,
   probeBlockedRedPoints,
   BASELINE_RED_ROUNDS_REL,
+  readStaticGateFailure,
+  staticGateReason,
+  staticGateNextStep,
 } from "../scripts/worker-fan-in.ts";
 import {
   judgeRetryExemption,
   decideExitedNotLandedAction,
   exitedNotLandedStopNote,
+  buildBlockerSection,
 } from "../scripts/worker-driver.ts";
+// gap-ac8-production-surface-billed-per-task — the registry + splitter live in the red-parsing leaf.
+import { splitAttributableFailures } from "../scripts/runner-red-parse.ts";
+import { formatExitedNotLandedReason } from "../scripts/driver-filters.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -359,7 +366,7 @@ function makeFixture(tag, task) {
   return { base, repo, worktree, task, slotBase: path.join(base, "full-suite.lock"), capture: path.join(base, "suite.env") };
 }
 
-function fanInOpts(fx, runId, { suiteLog, rerunLog }) {
+function fanInOpts(fx, runId, { suiteLog, rerunLog, baselineRerunCommand }) {
   return {
     task: fx.task,
     worktree: fx.worktree,
@@ -376,6 +383,11 @@ function fanInOpts(fx, runId, { suiteLog, rerunLog }) {
     suiteLogFile: path.join(fx.base, "suite.log"),
     suiteCommand: emit(suiteLog, 1),
     rerunCommand: emit(rerunLog, 1),
+    // gap-ac8-production-surface-billed-per-task — the BASELINE rerun can be a different command than
+    // the in-round rerun: the AC1 fixture needs the task-side red set to survive the in-round rerun
+    // while the develop baseline is clean, so the A/B is the gate that would (pre-fix) bill the global
+    // reading to the task.
+    ...(baselineRerunCommand === undefined ? {} : { baselineRerunCommand }),
     // hermetic: the baseline worktree inherits the fixture's own scripts/test.sh ⇒ no node_modules copy.
     baselineProvisionCommand: null,
     scopedGateCommand: ["true"],
@@ -487,6 +499,452 @@ test("fail-closed — an unevaluable A/B is not-evaluated and the suite stays re
   assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated");
   assert.ok(!traceSteps(fx, "baselinered-notcl").includes("baseline-red-exempt"));
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-fan-in-static-check-failure-names-not-propagated
+//
+// 缺陷（2026-12-10 14:19–14:40，两个任务各中一次）：静态门 fail-closed 时，失败的 checker 名只存在
+// 于 suite 日志里（`STATIC_CHECK_FAILED: <checker> exit=<rc>`），**不进** `suite-end` /
+// `suite-incomplete` 步记录，也不进 `## Blocker`。后果可核：Blocker 与下一次派发 prompt 把 unlanded
+// 原因写成「incomplete suite … recovery exhausted at floor concurrency 16 … needs a code/config fix」，
+// 把 worker 引向**并发调参**，而真因是三条确定性静态检查（降并发结构上不可能改变它们）。
+//
+// ⛔ 这些用例驱动**真** `runMechanicalFanIn`（worktree/merge/anti-drift/ac-gate/flip/ff 全真跑），
+// 只有 suite 命令是桩——它就是判据读取的那条缝合线。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const STATIC_CHECKER_A = "checker-mutation-check";
+const STATIC_CHECKER_B = "kernel-sibling-resolution-check";
+/** 生产日志（`.quay/fan-in-suite-*` 静态门中止轮）的逐字形态：机器行 + 违规明细 + 收尾行。 */
+const STATIC_GATE_LOG = [
+  `${STATIC_CHECKER_A} — 133 checker(s), 1 violation(s), 0 exempted`,
+  "FAIL: 1 unexempted violation(s):",
+  "  - checker-mutation-check.ts (json): --json claimed but no JSON primitive",
+  `STATIC_CHECK_FAILED: ${STATIC_CHECKER_A} exit=1`,
+  `STATIC_CHECK_FAILED: ${STATIC_CHECKER_B} exit=1`,
+  "# tests 0",
+  "# pass 0",
+  "# fail 10",
+  "# cancelled 0",
+  "# suite red static-check",
+  "",
+].join("\n");
+/** runner 的完整性标记行（静态门中止 ⇒ 0 个终态文件 / 全部计划文件缺结论）。 */
+const STATIC_GATE_INCOMPLETE_MARKER =
+  "[full-suite-runner] SUITE-INCOMPLETE reason=incomplete planned=682 terminal=0 missing=682 oomKill=unknown files=";
+/** runner 的并发档位读数（恢复梯的输入；⛔ 不写死一个「刚好地板」的值靠猜）。 */
+const runnerPlanLine = (laneCount) =>
+  `[full-suite-runner] SUITE-PLAN planned=682 terminal=0 missing=682 completeness=incomplete oomKill=unknown laneCount=${laneCount}`;
+
+const EXPECTED_CHECKERS = [
+  { name: STATIC_CHECKER_A, exitCode: 1 },
+  { name: STATIC_CHECKER_B, exitCode: 1 },
+];
+
+/** 共享载体 `.quay/fan-in-step-trace.jsonl`（跨任务/跨时间聚合的读者）。 */
+function sharedTrace(repo) {
+  return fs.readFileSync(path.join(repo, ".quay", "fan-in-step-trace.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+test("unit — readStaticGateFailure is three-valued: named fail-closed checkers / red-without-names / not-a-static-red", () => {
+  const named = readStaticGateFailure(STATIC_GATE_LOG);
+  assert.equal(named.red, true);
+  assert.deepEqual(named.failedCheckers, EXPECTED_CHECKERS, "name + exit code, in first-appearance order");
+  assert.equal(named.tests, 0, "the tail `# tests 0` reading (0 tests executed)");
+  // 去重：同一 checker 的重复机器行不得变成两条读数。
+  assert.deepEqual(readStaticGateFailure(`STATIC_CHECK_FAILED: a exit=1\nSTATIC_CHECK_FAILED: a exit=1\n`).failedCheckers, [{ name: "a", exitCode: 1 }]);
+  // 红但读不出名字：收尾行在、机器行不在 ⇒ 独立取值（⛔ 不是「不是静态门红」）。
+  const nameless = readStaticGateFailure("# tests 0\n# suite red static-check\n");
+  assert.equal(nameless.red, true);
+  assert.deepEqual(nameless.failedCheckers, []);
+  assert.match(staticGateReason(nameless), /names no checker/, "the verdict must SAY it could not read a name");
+  // 普通测试红 ⇒ red=false（负控制的一半；另一半是 e2e 断言记录里没有 failedCheckers 键）。
+  const plain = readStaticGateFailure(`__PERFILE__ duration_ms=1 plugin/test/a.test.mjs passed=false end_ms=1\n# tests 512\n# fail 1\n`);
+  assert.equal(plain.red, false);
+  assert.deepEqual(plain.failedCheckers, []);
+  // 判词必须点名名字 + 退出码，且⛔ 不提「floor concurrency」。
+  assert.match(staticGateReason(named), new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+  assert.equal(staticGateNextStep(named, "/tmp/x.log").includes("floor concurrency"), false);
+});
+
+test("AC1/AC2/AC3/AC4 — a static-gate abort names its failed checkers in suite-end, suite-incomplete, the recovery ladder AND the `## Blocker` text", async (t) => {
+  const fx = makeFixture("staticgate", "gap-staticgate-fixture");
+  t.after(() => cleanup(fx));
+  // 模板日志：runner 的 SUITE-INCOMPLETE 标记 + 静态门机器行 + 收尾行。
+  const suiteLog = `${STATIC_GATE_LOG}\n${STATIC_GATE_INCOMPLETE_MARKER}\n`;
+  const r = await runMechanicalFanIn(fanInOpts(fx, "staticgate", { suiteLog, rerunLog: "" }));
+  assert.equal(r.outcome, "red", `a static-gate abort must never land (step=${r.step})`);
+  assert.equal(r.step, "suite");
+
+  const trace = sharedTrace(fx.repo);
+
+  // ── AC1：suite-end 与 suite-incomplete 都带名字 + 退出码，且 reason 点名 ─────────────────────────
+  const end = trace.find((e) => e.step === "suite-end" && e.runId === "staticgate");
+  assert.ok(end, "the suite-end decision event is traced durably");
+  assert.equal(end.ok, false);
+  assert.deepEqual(end.failedCheckers, EXPECTED_CHECKERS, "suite-end carries the failed checkers (name + exit code)");
+  assert.equal(end.staticCheck, true, "the static phase is an INDEPENDENT value (⛔ not a plain test red)");
+  assert.equal(end.tests, 0, "0 tests executed is recorded as the reading");
+  assert.match(end.reason, /static-check red/);
+  assert.match(end.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`), "the reason NAMES the checker");
+  assert.match(end.reason, new RegExp(`${STATIC_CHECKER_B}\\(exit=1\\)`));
+
+  const inc = trace.find((e) => e.step === "suite-incomplete" && e.runId === "staticgate");
+  assert.ok(inc, "the incomplete marker is still handled (it is the OOM/incomplete channel)");
+  assert.deepEqual(inc.failedCheckers, EXPECTED_CHECKERS);
+  assert.equal(inc.tests, 0);
+  assert.equal(inc.terminalFiles, 0, "0 terminal files — the suite never reached the test phase");
+  assert.match(inc.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`), "suite-incomplete names the checker too");
+  assert.match(inc.reason, /static-check red/);
+
+  // ── AC4：恢复梯这一轮也携带名字（⛔ 只报并发）────────────────────────────────────────────────
+  const blocked = trace.find((e) => e.step === "suite-recovery-blocked" && e.runId === "staticgate");
+  assert.ok(blocked, "the ladder's terminal event is written (the instrument-decay contract pairs it with suite-incomplete)");
+  assert.deepEqual(blocked.failedCheckers, EXPECTED_CHECKERS);
+  assert.match(blocked.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+  assert.equal(blocked.reason.includes("floor concurrency"), false, "⛔ the misleading concurrency sentence is gone");
+
+  // ── durable 载体：mechanical_fan_in.failedCheckers ────────────────────────────────────────────
+  assert.deepEqual(r.failedCheckers, EXPECTED_CHECKERS, "the outcome carrier has the names (⛔ not only the reason string)");
+
+  // ── AC2：`## Blocker` 文本点名 checker，且不再出现「floor concurrency」──────────────────────────
+  const landReason = formatExitedNotLandedReason("worker exited 0 but task did not land", {
+    step: r.step, reason: r.reason, suiteLog: r.suiteLog, failedCheckers: r.failedCheckers,
+  });
+  assert.equal(typeof landReason, "string");
+  const blocker = buildBlockerSection(landReason, { ts: "2026-12-10T00:00:00.000Z", runId: "staticgate" });
+  assert.equal((blocker.match(/floor concurrency/g) ?? []).length, 0, `the Blocker must NOT misdirect to concurrency:\n${blocker}`);
+  assert.ok((blocker.match(new RegExp(STATIC_CHECKER_A, "g")) ?? []).length >= 1, `the Blocker names the failing checker:\n${blocker}`);
+  assert.ok((blocker.match(new RegExp(STATIC_CHECKER_B, "g")) ?? []).length >= 1);
+  console.log(`[AC2] ## Blocker text:\n${blocker}`);
+});
+
+test("AC3 (negative control) — a plain TEST red (tests>0) is still `suite red`, carries NO failedCheckers, and its Blocker names no static checker", async (t) => {
+  const fx = makeFixture("staticneg", "gap-staticgate-neg");
+  t.after(() => cleanup(fx));
+  const r = await runMechanicalFanIn(fanInOpts(fx, "staticneg", {
+    suiteLog: redLog("plugin/test/mine.test.mjs", "my new test fails") + "# tests 512\n# fail 1\n# cancelled 0\n",
+    rerunLog: "",
+  }));
+  assert.equal(r.outcome, "red");
+  const end = sharedTrace(fx.repo).find((e) => e.step === "suite-end" && e.runId === "staticneg");
+  assert.ok(end);
+  assert.equal(end.reason, "suite red", "a plain test red keeps its verbatim reason (⛔ no static token)");
+  assert.equal("failedCheckers" in end, false, "缺键 = 不是静态门红 (⛔ not an empty array pretending 「checked, none」)");
+  assert.equal("staticCheck" in end, false);
+  assert.equal(r.failedCheckers, undefined, "the outcome carrier has no failedCheckers key either");
+  const blocker = buildBlockerSection(
+    formatExitedNotLandedReason("worker exited 0 but task did not land", { step: r.step, reason: r.reason, suiteLog: r.suiteLog }),
+    { ts: "2026-12-10T00:00:00.000Z", runId: "staticneg" },
+  );
+  assert.equal(blocker.includes(STATIC_CHECKER_A), false, "a plain test red must not be dressed up as a static-gate red");
+  assert.equal(blocker.includes(STATIC_CHECKER_B), false);
+});
+
+test("AC4 — the recovery ladder's own rungs (suite-recovery) name the checkers, and the floor-exhausted verdict does not fall back to 「floor concurrency」", async (t) => {
+  const fx = makeFixture("staticladder", "gap-staticgate-ladder");
+  t.after(() => cleanup(fx));
+  // 一条**有已知并发旋钮**的 runner 形态命令（`full-suite-runner.ts` token + `--lane-count`），原轮档位
+  // 64 ⇒ 梯子是 [48,32,16]。每一档都重放同一份静态门日志 ⇒ 每档都判 incomplete 且带名字。
+  const suiteLog = `${STATIC_GATE_LOG}\n${STATIC_GATE_INCOMPLETE_MARKER}\n${runnerPlanLine(64)}\n`;
+  const argv = [...emit(suiteLog, 1), "full-suite-runner.ts", "--lane-count", "64"];
+  const r = await runMechanicalFanIn({
+    ...fanInOpts(fx, "staticladder", { suiteLog, rerunLog: "" }),
+    suiteCommand: argv,
+  });
+  assert.equal(r.outcome, "red");
+  const trace = sharedTrace(fx.repo);
+  const rungs = trace.filter((e) => e.step === "suite-recovery" && e.runId === "staticladder");
+  assert.ok(rungs.length >= 1, "at least one recovery rung actually ran (the ladder is live — otherwise this test measures nothing)");
+  for (const rung of rungs) {
+    assert.deepEqual(rung.failedCheckers, EXPECTED_CHECKERS, "each rung's record names the failed checkers");
+    assert.match(rung.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+    assert.equal(rung.reason.includes("floor concurrency"), false);
+  }
+  const blocked = trace.find((e) => e.step === "suite-recovery-blocked" && e.runId === "staticladder");
+  assert.ok(blocked, "the ladder terminates with a blocked verdict");
+  assert.match(blocked.reason, new RegExp(`${STATIC_CHECKER_A}\\(exit=1\\)`));
+  assert.equal(blocked.reason.includes("floor concurrency"), false, `the blocked verdict must name the real cause:\n${blocked.reason}`);
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-fan-in-baseline-ab-worktree-lacks-prebuilt-dist
+//
+// 缺陷：`dispatch-worktree-setup.sh` 的头注释明写 **"No dist build"**（只复制 `.quay/config.yml` 与
+// 已存在的 `plugin/vendor/*/dist`），任务侧在 step 5.7 有 `ensurePrebuiltDist`，**基线侧没有对应调用**。
+// 于是基线 `scripts/test.sh` 以 `PREBUILT_DIST_MISSING` + `# tests 0` + exit 3 结束：一条失败签名行
+// 都没有、exit≠0 ⇒ 「exit 0 且无失败行 = 干净」那条臂不成立 ⇒ `not-evaluated` ⇒ 既存红永远无法被豁免
+// （2026-12-10 12:27–14:18 的每一份 `fan-in-suite-*~baseline-*.log` 都这样结束）。
+//
+// 本节夹具**不是桩日志**：基线 `scripts/test.sh` 是真脚本，源的是**真**
+// `plugin/scripts/prebuilt-dist-preflight.sh`（四 bundle + stale 判据），三个 build 命令也是真的
+// `node`/`bash` 子进程；`git worktree add` / merge / anti-drift / ac-gate / flip / ff 全真跑。
+// ⛔ 基线侧重跑用 `emit()` 桩替代就正好绕开了本缺陷（桩不看 dist）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const R2 = "plugin/test/r2.test.mjs";
+const MINE = "plugin/test/mine.test.mjs";
+/** 一条红点的日志体（两侧同一条红点的断言文本必须逐字相同才判「同一个红点」）。 */
+const redFor = (f) => redLog(f, `${f} is broken`);
+
+/** 夹具的 `scripts/test.sh`：**真消费** prebuilt-dist 契约（四 bundle 齐全才开跑），随后按本棵树
+ *  `fixture-red.txt` 点名的文件吐 `__PERFILE__ … passed=false` + AssertionError（与生产 runner 同形）。
+ *  ⇒ dist 缺席时它 exit 3 且**没有任何失败签名行**，正是本缺陷的逐字形态。 */
+const FIXTURE_TEST_SH = [
+  "#!/usr/bin/env bash",
+  "set -uo pipefail",
+  'TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"',
+  'source "${TREE}/plugin/scripts/prebuilt-dist-preflight.sh"',
+  'PREBUILT_DIST_ROOT="${TREE}" require_prebuilt_dist',
+  'red="${TREE}/fixture-red.txt"',
+  '[ -f "${red}" ] || exit 0',
+  'while IFS= read -r f; do',
+  '  [ -n "${f}" ] || continue',
+  '  printf \'__PERFILE__ duration_ms=1 %s passed=false end_ms=1\\n  AssertionError [ERR_ASSERTION]: %s is broken\\n\' "${f}" "${f}"',
+  'done < "${red}"',
+  "exit 1",
+  "",
+].join("\n");
+
+/** 夹具的三个 build 命令（与生产**同序同名**）：core dist、native dist、`sync-vendor --sync-dist`。
+ *  `mode:"fail"` ⇒ 只对 `$FIXTURE_FAIL_BUILD_FOR` 点名的那棵树退出 1（⛔ 不是「所有树都失败」：任务侧
+ *  step 5.7 会先构建任务树并先失败，那样根本走不到基线侧，AC1 的 fail-closed 臂就没被测到）。
+ *  每跑一次往 `$FIXTURE_BUILD_LOG` 追加一行「本棵树的绝对路径」——「同一 tree 不重复构建」因此是**直接量**
+ *  （数一数基线路径的行数），⛔ 不是从 `prebuiltSource` 这个自报标签反推。 */
+function writeBuildEntry(repo, mode) {
+  const trace = (treeExpr) => `const log = process.env.FIXTURE_BUILD_LOG; if (log) fs.appendFileSync(log, ${treeExpr} + "\\n");`;
+  const fail = mode === "fail"
+    ? 'if (process.env.FIXTURE_FAIL_BUILD_FOR === TREE) { console.error("fixture build failed"); process.exit(1); }\n'
+    : "";
+  write(repo, "packages/quay/scripts/build-dist.mjs", [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'const TREE = path.resolve(import.meta.dirname, "..", "..", "..");',
+    trace("TREE"),
+    fail + 'const out = path.join(TREE, "packages/quay/dist");',
+    'fs.mkdirSync(out, { recursive: true });',
+    'fs.writeFileSync(path.join(out, "quay.js"), "export const value = 1;\\n");',
+    "",
+  ].join("\n"));
+  write(repo, "packages/quay-native/scripts/build-dist.mjs", [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'const TREE = path.resolve(import.meta.dirname, "..", "..", "..");',
+    'const out = path.join(TREE, "packages/quay-native/dist");',
+    'fs.mkdirSync(out, { recursive: true });',
+    'fs.writeFileSync(path.join(out, "quay-native.js"), "export const value = 1;\\n");',
+    "",
+  ].join("\n"));
+  write(repo, "plugin/scripts/sync-vendor.sh", [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    'TREE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"',
+    'for p in quay quay-native; do',
+    '  mkdir -p "${TREE}/plugin/vendor/${p}/dist"',
+    '  echo "export const value = 1;" > "${TREE}/plugin/vendor/${p}/dist/${p}.js"',
+    "done",
+    "",
+  ].join("\n"));
+}
+
+/** 真仓库 + 真 `scripts/test.sh`（消费 prebuilt-dist 契约）+ 可选的真 build 入口。
+ *  `build:"absent"` ⇒ `ensurePrebuiltDist` 读成 `not-applicable`（**不改动前行为**：一棵被 provisioning
+ *  过、但从不构建的基线树）——本缺陷的对照组。 */
+function makePrebuildFixture(tag, task, { build }) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), `baselinered-dist-${tag}-`));
+  const repo = path.join(base, "repo");
+  const worktree = path.join(base, "wt");
+  fs.mkdirSync(path.join(repo, "plugin/scripts"), { recursive: true });
+  git(repo, ["init", "-q"]);
+  git(repo, ["config", "user.name", "baseline-red-test"]);
+  git(repo, ["config", "user.email", "baseline-red@example.com"]);
+  git(repo, ["branch", "-M", "develop"]);
+  // 真 preflight：夹具的 test.sh 源的就是它（四 bundle 的词表与 stale 判据都来自生产）。
+  fs.copyFileSync(
+    path.join(REPO, "plugin", "scripts", "prebuilt-dist-preflight.sh"),
+    path.join(repo, "plugin", "scripts", "prebuilt-dist-preflight.sh"),
+  );
+  write(repo, "scripts/test.sh", FIXTURE_TEST_SH);
+  fs.chmodSync(path.join(repo, "scripts/test.sh"), 0o755);
+  write(repo, "plugin/scripts/runner-static-gate.ts", "// hermetic registry stub — empty registry\n");
+  write(repo, "fixture-red.txt", `${R2}\n`);
+  write(repo, `tasks/${task}.md`, taskBody(task));
+  if (build !== "absent") writeBuildEntry(repo, build);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", "base"]);
+  git(repo, ["checkout", "-q", "-b", "author"]);
+  git(repo, ["worktree", "add", "-q", worktree, "-b", `task/${task}`, "develop"]);
+  return { base, repo, worktree, task, slotBase: path.join(base, "full-suite.lock"), capture: path.join(base, "suite.env") };
+}
+
+/** 任务分支上的真实代码提交（`CODE_FILE` 在任务体 Touches 里）。 */
+function commitTaskChange(fx) {
+  write(fx.worktree, CODE_FILE, "export const feature = 1;\n");
+  git(fx.worktree, ["add", "-A"]);
+  git(fx.worktree, ["commit", "-q", "-m", "implement feature"]);
+}
+
+/** 基线侧重跑 = **真脚本**（⛔ 不用 `emit()` 桩替代）——它跑在真 `git worktree add` 出来的基线树上。 */
+function distFanInOpts(fx, runId, { suiteLog, rerunLog }) {
+  return {
+    ...fanInOpts(fx, runId, { suiteLog, rerunLog }),
+    baselineWorktree: path.join(fx.base, "baseline"),
+    baselineRerunCommand: ["bash", path.join(fx.base, "baseline", "scripts", "test.sh")],
+  };
+}
+
+/** 共享 step trace 里本任务的 `baseline-red` 事件（AC3 的读数面）。 */
+function baselineRedEvents(fx) {
+  const f = path.join(fx.repo, ".quay", "fan-in-step-trace.jsonl");
+  if (!fs.existsSync(f)) return [];
+  return fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean)
+    .map((l) => JSON.parse(l)).filter((r) => r.step === "baseline-red" && r.task === fx.task);
+}
+
+/** `.quay/` 下最新的基线重跑日志（`fan-in-suite-<task>~<runId>~baseline-*.log`）。
+ *  ⚠️ 只能用在不落地的轮上：落地会 `pruneTaskSuiteLogs` 把同族的日志轮转掉（落地轮的读法是 verdict /
+ *  共享 step trace，⛔ 不是日志文件）。 */
+function newestBaselineLog(fx) {
+  const dir = path.join(fx.repo, ".quay");
+  const files = fs.readdirSync(dir).filter((f) => f.includes("~baseline-") && f.endsWith(".log")).sort();
+  assert.ok(files.length > 0, "a baseline rerun log must have been written");
+  return fs.readFileSync(path.join(dir, files[files.length - 1]), "utf8");
+}
+
+// ── AC1 对照组：一棵被 provisioning 过、但从不构建的基线树 ⇒ PREBUILT_DIST_MISSING ⇒ 未评估 ──────────
+test("AC1 (pre-fix control) — a provisioned-but-never-built baseline worktree dies on PREBUILT_DIST_MISSING: the A/B is not-evaluated and the pre-existing red can never be exempted", async (t) => {
+  const fx = makePrebuildFixture("nobuild", "gap-baselinered-dist-nobuild", { build: "absent" });
+  t.after(() => cleanup(fx));
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-nobuild", {
+    suiteLog: redFor(R2), rerunLog: redFor(R2),
+  }));
+  assert.equal(r.outcome, "red", `the pre-fix state must block the task (got ${r.outcome}/${r.step})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated");
+  assert.match(String(r.baselineEquivalence.verdict.reason), /baseline-side signatures unevaluable/);
+  // 逐字形态：基线重跑日志以 PREBUILT_DIST_MISSING 结束（没有失败签名行 ⇒ 判不出等价）。
+  assert.match(newestBaselineLog(fx), /PREBUILT_DIST_MISSING/);
+  assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "not-applicable");
+  assert.ok(!traceSteps(fx, "dist-nobuild").includes("baseline-red-exempt"));
+  console.log(`[AC1 pre-fix control] verdict=${r.baselineEquivalence.verdict.kind} prebuiltSource=${r.baselineEquivalence.prebuild?.prebuiltSource} reason=${r.baselineEquivalence.verdict.reason}`);
+});
+
+// ── AC1 正臂 / AC2 正臂：基线树拿到 dist ⇒ 真重跑 ⇒ 既存红判 exempt 并落地 ─────────────────────────
+test("AC1+AC2 (positive arm) — the baseline worktree IS prebuilt before the rerun (fresh-build, real build commands) and the pre-existing red reads exempt: baseline log carries the preflight provenance line and NO PREBUILT_DIST_MISSING", async (t) => {
+  const fx = makePrebuildFixture("built", "gap-baselinered-dist-built", { build: "ok" });
+  const buildLog = path.join(fx.base, "builds.txt");
+  const prevEnv = process.env.FIXTURE_BUILD_LOG;
+  process.env.FIXTURE_BUILD_LOG = buildLog;
+  t.after(() => { if (prevEnv === undefined) delete process.env.FIXTURE_BUILD_LOG; else process.env.FIXTURE_BUILD_LOG = prevEnv; cleanup(fx); });
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-built", {
+    suiteLog: redFor(R2), rerunLog: redFor(R2),
+  }));
+  assert.equal(r.outcome, "landed", `the pre-existing red must be exempted (step=${r.step} reason=${r.reason})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "exempt");
+  // ⚠️ 落地会轮转掉套件日志族（`pruneTaskSuiteLogs`）⇒ 这一臂的读法只能是 verdict / 共享 step trace /
+  // build 计数。`exempt` 本身要求基线侧解析出**签名**，而签名行只可能出现在 `require_prebuilt_dist`
+  // 通过之后 ⇒ `PREBUILT_DIST_MISSING` 在这一轮结构上不可能与 `exempt` 共存（日志正文由下面那条不落地的
+  // 负控臂直接给出）。
+  // AC3 读数：真构建的墙钟 + 出处；不是从缓存复用。
+  assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "fresh-build");
+  assert.equal(typeof r.baselineEquivalence.prebuild?.buildDistMs, "number");
+  assert.equal(r.baselineEquivalence.prebuild?.treeKeyedReuse, false);
+  const ev = baselineRedEvents(fx).filter((e) => e.task === fx.task);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].prebuiltSource, "fresh-build");
+  assert.equal(typeof ev[0].build_dist_ms, "number");
+  assert.equal(ev[0].treeKeyedReuse, false);
+  // 基线树真的被构建过一次（build 脚本的自报行 = 基线路径）。
+  assert.equal(fs.readFileSync(buildLog, "utf8").split("\n").filter((l) => l === path.join(fx.base, "baseline")).length, 1);
+  console.log(`[AC1/AC2 positive] verdict=${r.baselineEquivalence.verdict.kind} build_dist_ms=${r.baselineEquivalence.prebuild.buildDistMs} prebuiltSource=${r.baselineEquivalence.prebuild.prebuiltSource}`);
+});
+
+// ── AC1 fail-closed：构建失败 ⇒ 仍 not-evaluated，且 reason **点名构建失败**（⛔ 不退化成 exempt/干净）──
+test("AC1 (fail-closed) — a FAILED baseline build stays not-evaluated with reasonKind baseline-prebuild-failed and a reason naming the build; it never degrades into exempt/clean", async (t) => {
+  const fx = makePrebuildFixture("buildfail", "gap-baselinered-dist-buildfail", { build: "fail" });
+  const baselineDir = path.join(fx.base, "baseline");
+  const prevFailFor = process.env.FIXTURE_FAIL_BUILD_FOR;
+  process.env.FIXTURE_FAIL_BUILD_FOR = baselineDir; // 只让**基线树**的构建失败（任务树照常构建）
+  t.after(() => {
+    if (prevFailFor === undefined) delete process.env.FIXTURE_FAIL_BUILD_FOR; else process.env.FIXTURE_FAIL_BUILD_FOR = prevFailFor;
+    cleanup(fx);
+  });
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-buildfail", {
+    suiteLog: redFor(R2), rerunLog: redFor(R2),
+  }));
+  assert.equal(r.outcome, "red");
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated", "a failed build is 'could not check', never an exemption");
+  const reason = String(r.baselineEquivalence.verdict.reason);
+  assert.match(reason, /baseline prebuild failed/);
+  assert.match(reason, /build-dist\.mjs/, "the reason must name the build command that failed");
+  const obs = r.baselineEquivalence.developRedObservation;
+  assert.equal(obs.state, "not-evaluated");
+  assert.equal(obs.reasonKind, "baseline-prebuild-failed");
+  assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "build-failed");
+  assert.equal(typeof r.baselineEquivalence.prebuild?.buildDistMs, "number", "the failed build still reports the wall clock it burned");
+  assert.ok(!traceSteps(fx, "dist-buildfail").includes("baseline-red-exempt"));
+  // 基线重跑**根本没跑**（构建先失败）⇒ 这一轮没有基线重跑日志（⛔ 不是「跑了但读不懂」）。
+  const baselineLogs = fs.readdirSync(path.join(fx.repo, ".quay")).filter((f) => f.includes("~baseline-") && f.endsWith(".log"));
+  assert.deepEqual(baselineLogs, [], "the rerun must not even start when the build failed");
+  console.log(`[AC1 fail-closed] verdict=${r.baselineEquivalence.verdict.kind} reasonKind=${obs.reasonKind} reason=${reason}`);
+});
+
+// ── AC2 负臂（真基线树 + 真 dist）：任务自己引入的红仍不豁免 ─────────────────────────────────────────
+test("AC2 (negative control, real baseline) — with a built baseline worktree, a red the task introduced is STILL hard-red (task-introduced-red)", async (t) => {
+  const fx = makePrebuildFixture("negdist", "gap-baselinered-dist-neg", { build: "ok" });
+  t.after(() => cleanup(fx));
+  commitTaskChange(fx);
+  const r = await runMechanicalFanIn(distFanInOpts(fx, "dist-neg", {
+    // 合并树上是既存红 R2 **和**任务自己引入的 mine；基线树上只有 R2。
+    suiteLog: redFor(R2) + redFor(MINE), rerunLog: redFor(R2) + redFor(MINE),
+  }));
+  assert.equal(r.outcome, "red", `a task-introduced red must stay red (got ${r.outcome}/${r.step})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "hard-red");
+  assert.equal(r.baselineEquivalence.verdict.reason, "task-introduced-red");
+  // 基线这一次**真的跑成了**（非 PREBUILT_DIST_MISSING）：判词来自真签名比较，不是「读不懂」的兜底。
+  const log = newestBaselineLog(fx);
+  assert.doesNotMatch(log, /PREBUILT_DIST_MISSING/);
+  // 基线日志的 provenance 行说出**基线自己**的 source（⛔ 不是沿用任务树那个）。
+  assert.match(log, /prebuilt-dist source=fresh-build fresh/);
+  assert.match(log, /plugin\/test\/r2\.test\.mjs/);
+  assert.ok(!log.includes(MINE), "the baseline tree must NOT produce the task-introduced red");
+  assert.ok(!traceSteps(fx, "dist-neg").includes("baseline-red-exempt"));
+  console.log(`[AC2 negative] verdict=${r.baselineEquivalence.verdict.kind}/${r.baselineEquivalence.verdict.reason} prebuiltSource=${r.baselineEquivalence.prebuild?.prebuiltSource}`);
+});
+
+// ── AC3：同一 tree 不重复构建（第二轮的基线预构建命中 tree 缓存）────────────────────────────────────
+test("AC3 — the SAME develop tree is not rebuilt: a second A/B on an unchanged baseline reads prebuiltSource=tree-cache with build_dist_ms=null, and the build log shows the baseline was built exactly once", async (t) => {
+  const fx = makePrebuildFixture("reuse", "gap-baselinered-dist-reuse", { build: "ok" });
+  const buildLog = path.join(fx.base, "builds.txt");
+  const prevEnv = process.env.FIXTURE_BUILD_LOG;
+  process.env.FIXTURE_BUILD_LOG = buildLog;
+  t.after(() => { if (prevEnv === undefined) delete process.env.FIXTURE_BUILD_LOG; else process.env.FIXTURE_BUILD_LOG = prevEnv; cleanup(fx); });
+  commitTaskChange(fx);
+  const suiteLog = redFor(R2) + redFor(MINE);
+  const rerunLog = redFor(R2) + redFor(MINE);
+  // 两轮都判 hard-red ⇒ develop **不动** ⇒ 第二轮的基线树是同一棵 tree。
+  const r1 = await runMechanicalFanIn(distFanInOpts(fx, "dist-reuse-1", { suiteLog, rerunLog }));
+  const r2 = await runMechanicalFanIn(distFanInOpts(fx, "dist-reuse-2", { suiteLog, rerunLog }));
+  assert.equal(r1.baselineEquivalence?.prebuild?.prebuiltSource, "fresh-build");
+  assert.equal(typeof r1.baselineEquivalence.prebuild.buildDistMs, "number");
+  assert.equal(r2.baselineEquivalence?.prebuild?.prebuiltSource, "tree-cache", "the second A/B must reuse the tree-keyed prebuild");
+  assert.equal(r2.baselineEquivalence.prebuild.buildDistMs, null, "no build ran ⇒ 0 would be a lie (缺值 = 未查)");
+  assert.equal(r2.baselineEquivalence.prebuild.treeKeyedReuse, true);
+  // 直接量：build 脚本自报的行里，基线路径只出现一次（⛔ 不靠 prebuiltSource 这个自报标签反推）。
+  const baselineRuns = fs.readFileSync(buildLog, "utf8").split("\n")
+    .filter((l) => l === path.join(fx.base, "baseline")).length;
+  assert.equal(baselineRuns, 1, "one tree ⇒ one build (the second round restored the prebuild instead)");
+  const ev = baselineRedEvents(fx).filter((e) => e.task === fx.task);
+  assert.equal(ev.length, 2);
+  assert.deepEqual(ev.map((e) => e.prebuiltSource), ["fresh-build", "tree-cache"]);
+  assert.equal(ev[1].build_dist_ms, null);
+  assert.equal(ev[1].treeKeyedReuse, true);
+  console.log(`[AC3] round1=${ev[0].prebuiltSource}/${ev[0].build_dist_ms}ms round2=${ev[1].prebuiltSource}/${ev[1].build_dist_ms} baselineBuilds=${baselineRuns}`);
+});
+
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
 // gap-fan-in-baseline-comparison-blind-to-spec-reporter-misparks-develop-wide-red
@@ -688,4 +1146,139 @@ test("AC4 — the needs-human/stop wording never says 「无法归因」 while t
   // AC4 要求「贴渲染文本」——入测试输出（证据取自真实运行，⛔ 不是手抄）。
   console.log(`AC4 arm A (failingTestFiles 非空): ${note}`);
   console.log(`AC4 arm B (failingTestFiles 为空): ${noteEmpty}`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-ac8-production-surface-billed-per-task — GLOBAL production-surface readings
+//
+// THE DEFECT (production, rounds 68/71/84/85): `packages/quay/test/goal-store.test.mjs`'s
+// "能力闸 AC8(生产面) — 本仓库真 goals 树零误报" reads this workspace's LIVE `goals/` tree — a BASELINE
+// property — yet its red was billed to every task's red set (and, with a second task-level red in the
+// same round, pushed the set to 4). Four rounds were baseline-A/B-exempted and landed, so no task was
+// closed wrongly, but the billing polluted every task's red set and the attribution named sibling
+// files.
+//
+// THE MECHANISM: an explicit registry (runner-red-parse.ts GLOBAL_SURFACE_TESTS) names the failure
+// point (`file` + exact spec-reporter test name) and the SURFACE whose change makes it attributable
+// (`goals/` + the judge implementation + the test file itself). A signature is split OUT of the
+// task-attributable red set only when (a) it matches the registry AND (b) the task's own committed
+// delta does not touch that surface. The verdict (and therefore `.quay/baseline-red-rounds.jsonl`'s
+// signature) is derived from the attributable set only.
+//
+// FALSIFIABILITY: AC1's e2e uses a clean develop baseline — without the split the AC8 point is
+// `task-introduced-red` and the task cannot land; with it the task lands. AC2's e2e is the same
+// fixture with a `goals/` change in the task's delta — it must stay hard-red and the durable red-set
+// signature must name it.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+const AC8_TEST_NAME = "能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝";
+const AC8_TEST_FILE = "packages/quay/test/goal-store.test.mjs";
+/** The verbatim round-68 spec-reporter block (assertion text abbreviated after the AssertionError line). */
+function ac8SpecRedLog() {
+  return [
+    "✖ failing tests:",
+    "",
+    `test at ${AC8_TEST_FILE}:2381:1`,
+    `✖ ${AC8_TEST_NAME} (83.239163ms)`,
+    "  AssertionError [ERR_ASSERTION]: 1 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据",
+    "ℹ fail 1",
+    "",
+  ].join("\n");
+}
+const CLEAN_BASELINE_LOG = ["ℹ tests 0", "ℹ pass 0", "ℹ fail 0", "ℹ cancelled 0", ""].join("\n");
+function ac8Signature() {
+  return { file: AC8_TEST_FILE, text: AC8_TEST_NAME, name: AC8_TEST_NAME };
+}
+function sharedStepTrace(root) {
+  const f = path.join(root, ".quay", "fan-in-step-trace.jsonl");
+  if (!fs.existsSync(f)) return [];
+  return fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+test("unit (gap-ac8) — splitAttributableFailures: a registered global reading is split out iff the task delta does NOT touch its surface", () => {
+  const sig = ac8Signature();
+  // (a) task delta unrelated to goals/ ⇒ GLOBAL (not attributable).
+  const unrelated = splitAttributableFailures([sig], [CODE_FILE]);
+  assert.deepEqual(unrelated.attributable, [], "an unrelated delta must not be billed for a global reading");
+  assert.deepEqual(unrelated.global, [sig]);
+  assert.deepEqual(unrelated.globalDeclarations.map((d) => d.id), ["goal-store-ac8-production-face"]);
+  // (b) the input surface itself changed ⇒ ATTRIBUTABLE (the gate is being broken, not observed).
+  for (const d of ["goals/AC-999-fixture.md", "packages/quay/src/core/criterion-capability.ts", "packages/quay/src/core/goal-store.ts", AC8_TEST_FILE]) {
+    const s = splitAttributableFailures([sig], [d]);
+    assert.deepEqual(s.attributable, [sig], `a delta touching ${d} must stay task-attributable`);
+    assert.deepEqual(s.global, []);
+  }
+  // (c) unknown delta ⇒ nothing split (fail-closed: "unknown" must not buy an exemption).
+  assert.deepEqual(splitAttributableFailures([sig], null).attributable, [sig]);
+  // (d) no test NAME (a file-level __PERFILE__ marker / TAP line) ⇒ not tied to the declared test.
+  const unnamed = { file: AC8_TEST_FILE, text: "some assertion text" };
+  assert.deepEqual(splitAttributableFailures([unnamed], [CODE_FILE]).attributable, [unnamed]);
+  // (e) the registry is keyed by (file AND exact name): another test in the SAME file stays attributable.
+  const siblingTest = { file: AC8_TEST_FILE, text: "能力闸 AC9 — another test", name: "能力闸 AC9 — another test" };
+  assert.deepEqual(splitAttributableFailures([siblingTest], [CODE_FILE]).attributable, [siblingTest]);
+  // (f) the same NAME in a DIFFERENT file stays attributable.
+  const otherFile = { file: "plugin/test/other.test.mjs", text: AC8_TEST_NAME, name: AC8_TEST_NAME };
+  assert.deepEqual(splitAttributableFailures([otherFile], [CODE_FILE]).attributable, [otherFile]);
+});
+
+test("AC1 e2e (gap-ac8) — a task that does not touch goals/ is NOT billed for the global AC8(生产面) reading: the real fan-in lands it on a CLEAN develop baseline", async (t) => {
+  const fx = makeFixture("ac8global", "gap-ac8-fixture-global");
+  t.after(() => cleanup(fx));
+  const r = await runMechanicalFanIn(fanInOpts(fx, "ac8-global", {
+    suiteLog: ac8SpecRedLog(),
+    rerunLog: ac8SpecRedLog(),
+    // develop is CLEAN on this reading ⇒ pre-fix the A/B reads the AC8 point as task-introduced.
+    baselineRerunCommand: emit(CLEAN_BASELINE_LOG, 0),
+  }));
+  assert.equal(r.outcome, "landed", `a task unrelated to goals/ must land despite the global red (step=${r.step} reason=${r.reason})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "exempt");
+  assert.equal(r.baselineEquivalence?.verdict?.unchanged, 0, "zero attributable red points reach the A/B (the global one was split out)");
+  assert.equal(r.baselineEquivalence?.verdict?.signature, "", "the red-set signature is derived from ATTRIBUTABLE reds only (empty here)");
+  assert.deepEqual((r.baselineEquivalence?.globalSurface ?? []).map((s) => s.file), [AC8_TEST_FILE]);
+  assert.deepEqual(r.baselineEquivalence?.globalSurfaceDeclarations?.map((d) => d.id), ["goal-store-ac8-production-face"]);
+  // Production carrier: the shared step trace records the classification (not prose).
+  const trace = sharedStepTrace(fx.repo).filter((e) => e.step === "baseline-red" && e.runId === "ac8-global");
+  assert.equal(trace.length, 1, `the baseline-red trace must be recorded once; got ${JSON.stringify(trace)}`);
+  assert.equal(trace[0].globalSurfaceRed, 1);
+  assert.deepEqual(trace[0].globalSurfaceTests, ["goal-store-ac8-production-face"]);
+  // …and the durable red-set carrier has NO row for a landed round.
+  assert.deepEqual(readBaselineRedRounds(fx.repo), []);
+});
+
+test("AC2 e2e (gap-ac8) — a task whose OWN delta changes the reading's input surface (goals/) stays task-attributable hard-red", async (t) => {
+  const fx = makeFixture("ac8attr", "gap-ac8-fixture-attributable");
+  t.after(() => cleanup(fx));
+  // The task itself adds a goal criterion (the "新增一条会误拒的 goal criterion" arm) and declares it.
+  write(fx.worktree, "goals/AC-999-fixture.md", "---\nid: AC-999\nkind: criterion\nstatus: achieved\ngoal: GOAL-999\ncriterion: exit 0\n---\n");
+  const taskFile = path.join(fx.worktree, "tasks", `${fx.task}.md`);
+  const bodyText = fs.readFileSync(taskFile, "utf8").replace(`- tasks/${fx.task}.md`, `- goals/AC-999-fixture.md\n- tasks/${fx.task}.md`);
+  fs.writeFileSync(taskFile, bodyText, "utf8");
+  git(fx.worktree, ["add", "-A"]);
+  git(fx.worktree, ["commit", "-q", "-m", "add a goal criterion (touches the reading's input surface)"]);
+  const r = await runMechanicalFanIn(fanInOpts(fx, "ac8-attr", {
+    suiteLog: ac8SpecRedLog(),
+    rerunLog: ac8SpecRedLog(),
+    baselineRerunCommand: emit(CLEAN_BASELINE_LOG, 0),
+  }));
+  assert.equal(r.outcome, "red", `a task that changed goals/ must stay red (got ${r.outcome})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "hard-red");
+  assert.equal(r.baselineEquivalence?.verdict?.reason, "task-introduced-red");
+  assert.deepEqual(r.baselineEquivalence?.verdict?.added.map((a) => a.file), [AC8_TEST_FILE]);
+  assert.deepEqual(r.baselineEquivalence?.globalSurface ?? [], [], "no global split when the delta touches the surface");
+  // The durable red-set carrier DOES name it here — classification is not a blanket pass.
+  const rounds = readBaselineRedRounds(fx.repo);
+  assert.equal(rounds.length, 1);
+  assert.deepEqual(rounds[0].blocked, [AC8_TEST_FILE]);
+  assert.match(rounds[0].signature, /能力闸 AC8\(生产面\)/);
+});
+
+test("AC4 guard — the AC8(生产面) test still runs in the real file with the same predicate, and the file's test count has not shrunk", () => {
+  const src = fs.readFileSync(path.join(REPO, AC8_TEST_FILE), "utf8");
+  // The declared test still exists, by its exact name…
+  assert.ok(src.includes(`test("${AC8_TEST_NAME}"`), "the registered test name must exist verbatim in the real file (⛔ registry drift)");
+  // …still reads the workspace's LIVE goals/ tree (the global input the registry names)…
+  assert.match(src, /const goalsDir = path\.resolve\([\s\S]*?"goals"\)/, "the production-face test must still read the live goals/ tree");
+  // …and the file still carries at least the tests it carried when this mechanism landed (ratchet: ⛔ no
+  // test may be deleted or skipped to make the global red disappear).
+  const count = (src.match(/^\s*test\(/gm) ?? []).length;
+  assert.ok(count >= 103, `goal-store.test.mjs must keep >= 103 tests (got ${count}) — ⛔ the gate is not weakened by removing tests`);
 });

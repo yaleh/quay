@@ -54,7 +54,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
-import { flagValue, isDirectEntry } from "./gate-script-base.ts";
+import { flagValue, isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
 import {
   baselineFileAbs,
   judge as judgeRatchet,
@@ -115,14 +115,6 @@ function firstLine(s: string): string {
   return line ?? "";
 }
 
-function readText(p: string): string | null {
-  try {
-    return fs.readFileSync(p, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 /** Resolve a path through symlinks, or null when it does not exist / cannot be resolved. */
 export function realpathOrNull(p: string): string | null {
   try {
@@ -173,17 +165,17 @@ function parsePluginJsonVersion(raw: string | null): { version: string | null; r
  *  built-vs-installed pre-check compares. Shares `parsePluginJsonVersion` with
  *  `readInstalledVersions`, so the installed tree is NEVER parsed by two rules. */
 export function readPluginJsonVersion(installedDir: string): string | null {
-  return parsePluginJsonVersion(readText(path.join(installedDir, ".claude-plugin", "plugin.json"))).version;
+  return parsePluginJsonVersion(readFileOrNull(path.join(installedDir, ".claude-plugin", "plugin.json"))).version;
 }
 
 /** The three version carriers, read directly. */
 export function readInstalledVersions(installedDir: string): InstalledVersions {
   const unreadable: string[] = [];
 
-  const versionFile = readText(path.join(installedDir, "VERSION"));
+  const versionFile = readFileOrNull(path.join(installedDir, "VERSION"));
   if (versionFile === null) unreadable.push("VERSION");
 
-  const pj = parsePluginJsonVersion(readText(path.join(installedDir, ".claude-plugin", "plugin.json")));
+  const pj = parsePluginJsonVersion(readFileOrNull(path.join(installedDir, ".claude-plugin", "plugin.json")));
   const pluginJson: string | null = pj.version;
   if (pluginJson === null) unreadable.push(`.claude-plugin/plugin.json (${pj.reason})`);
 
@@ -231,9 +223,9 @@ export interface BuiltArtifactReading {
  *  the build" (硬规则 3b), and the judge turns it into NOT-EVALUATED. */
 export function readBuiltArtifact(dir: string): BuiltArtifactReading {
   const unreadable: string[] = [];
-  const pj = parsePluginJsonVersion(readText(path.join(dir, ".claude-plugin", "plugin.json")));
+  const pj = parsePluginJsonVersion(readFileOrNull(path.join(dir, ".claude-plugin", "plugin.json")));
   if (pj.version === null) unreadable.push(`.claude-plugin/plugin.json at ${dir} (${pj.reason})`);
-  const versionFileRaw = readText(path.join(dir, "VERSION"));
+  const versionFileRaw = readFileOrNull(path.join(dir, "VERSION"));
   return {
     pluginJsonVersion: pj.version,
     versionFile: versionFileRaw === null ? null : versionFileRaw.trim(),
@@ -270,7 +262,7 @@ export function describeMarketplaceSource(source: unknown): string {
 /** The effect `judgeInstallMatchesBuiltArtifact` needs: the registered marketplace named `name`. */
 export function readMarketplaceReading(homeDir: string, name: string): MarketplaceReading {
   const registryPath = path.join(homeDir, ".claude", "plugins", "known_marketplaces.json");
-  const raw = readText(registryPath);
+  const raw = readFileOrNull(registryPath);
   if (raw === null) {
     return { name, evaluated: false, source: null, installLocation: null, reason: `no ${registryPath}` };
   }
@@ -725,7 +717,7 @@ export function readScopeInstallRecord(
   projectDir: string,
 ): unknown | null {
   const recordPath = path.join(homeDir, ".claude", "plugins", "installed_plugins.json");
-  const raw = readText(recordPath);
+  const raw = readFileOrNull(recordPath);
   if (raw === null) return null;
   let parsed: unknown;
   try {
@@ -857,7 +849,7 @@ export async function probeMcpConfigValidate(
 /** Read `/proc/<server.json pid>/cgroup` (or `<procRoot>/…`, the test seam). null when there is no
  *  live host. */
 export function readServeCgroup(projectDir: string, procRoot: string): string | null {
-  const raw = readText(path.join(projectDir, ".quay", "server.json"));
+  const raw = readFileOrNull(path.join(projectDir, ".quay", "server.json"));
   if (raw === null) return null;
   let pid: unknown;
   try {
@@ -866,7 +858,7 @@ export function readServeCgroup(projectDir: string, procRoot: string): string | 
     return null;
   }
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
-  const cgroup = readText(path.join(procRoot, String(pid), "cgroup"));
+  const cgroup = readFileOrNull(path.join(procRoot, String(pid), "cgroup"));
   return cgroup;
 }
 
@@ -1049,7 +1041,7 @@ function readSizeOrNull(p: string): number | null {
 
 /** Parse the project config and judge the native provider's frozen-path shape. */
 export function readAndJudgeNativeConfig(projectDir: string): AssertionResult {
-  const raw = readText(path.join(projectDir, ".quay", "config.yml"));
+  const raw = readFileOrNull(path.join(projectDir, ".quay", "config.yml"));
   if (raw === null) {
     return { id: "config-native-not-frozen", state: "NOT-EVALUATED", detail: "no `.quay/config.yml` in the project" };
   }

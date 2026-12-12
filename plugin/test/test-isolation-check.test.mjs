@@ -540,15 +540,15 @@ test("AC5 ratchet: current==data file passes; new/grown/stale/malformed entries 
   assert.ok(failures.some((f) => f.includes("malformed")), JSON.stringify(failures));
 });
 
-// ── AC3/AC4 real-repo rehearsal: the known instances appear, relation-sync is quiet ─────────────────
-test("AC3/AC4 rehearsal: real repo reports the three known instances + the 5 remaining process.exit(1)s", () => {
+// ── AC3/AC4 real-repo rehearsal: live instances appear, retired M136 is quiet ─────────────────────
+test("AC3/AC4 rehearsal: real repo reports live instances, retires M136, and lists 5 process.exit(1)s", () => {
   const res = spawnSync("node", ["--experimental-strip-types", CHECK_TS, "--list"], { encoding: "utf8", timeout: 60_000 });
   assert.equal(res.status, 0, res.stderr);
   const lines = res.stdout.trim().split("\n").filter(Boolean);
   const byRule = (rule) => lines.filter((l) => l.endsWith(`:${rule}`));
 
-  // AC3: M136-related (plugin-packaging, shared build artifact) must appear
-  assert.ok(lines.includes("plugin/test/plugin-packaging.test.mjs:shared-build-artifact-write"), `missing M136 instance:\n${res.stdout}`);
+  // M136 is retired after plugin-packaging stopped rebuilding the shared vendor artifact in its test callback.
+  assert.ok(!lines.includes("plugin/test/plugin-packaging.test.mjs:shared-build-artifact-write"), `retired M136 instance must stay absent:\n${res.stdout}`);
   // AC3: AC11-related (select-tests-for-touches, spawns the runner) must appear
   assert.ok(lines.includes("plugin/test/select-tests-for-touches.test.mjs:spawns-test-sh"), `missing AC11 instance:\n${res.stdout}`);
   // AC3: relation-sync was FIXED — it must NOT appear under any rule

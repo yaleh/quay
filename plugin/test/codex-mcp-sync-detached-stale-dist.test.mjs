@@ -70,6 +70,12 @@ function makeRepoLayoutTree() {
   writeFile(path.join(root, "plugin", "VERSION"), "0.0.0-dev\n");
   writeFile(path.join(root, "plugin", "vendor", "quay", "package.json"), JSON.stringify({ name: "quay-plugin-vendor", version: "0.0.0-dev" }, null, 2) + "\n");
   writeFile(path.join(root, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "quay", version: "0.0.0-dev" }, null, 2) + "\n");
+  // The agy (Google Antigravity CLI) package manifest — a `plugin/`-scoped build carrier added by
+  // gap-agy-cli-quay-mcp-stage1 (`agy plugin validate --strict` requires its `version` field). A
+  // repo-layout tree that omits it makes the stamp abort with
+  // `plugin/agy/plugin.json: unreadable: ENOENT` — the fixture enumerates the build carrier set, so a
+  // NEW build carrier must be mirrored here or this test reds on a correct producer.
+  writeFile(path.join(root, "plugin", "agy", "plugin.json"), JSON.stringify({ name: "quay", version: "0.0.0-dev" }, null, 2) + "\n");
   writeFile(path.join(root, "plugin", "vendor", "quay", "dist", "quay.js"), BUNDLE_ANCHOR);
   git(root, "init", "-q", "-b", "master");
   git(root, "-c", "user.name=test", "-c", "user.email=test@invalid", "add", "-A");
@@ -108,8 +114,12 @@ test("--repo-layout stamps the repo's own tree (incl. the repo-root codex carrie
     assert.equal(stamp.status, 0, `--repo-layout stamp must succeed:\n${stamp.stdout}\n${stamp.stderr}`);
     const pluginJson = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
     const codexJson = JSON.parse(fs.readFileSync(path.join(root, ".codex-plugin", "plugin.json"), "utf8"));
+    const agyJson = JSON.parse(fs.readFileSync(path.join(pluginRoot, "agy", "plugin.json"), "utf8"));
     assert.equal(pluginJson.version, "0.0.0", "plugin/.claude-plugin/plugin.json must be stamped to the tag version");
     assert.equal(codexJson.version, "0.0.0", ".codex-plugin/plugin.json must be stamped to the tag version (the carrier that broke the old --root plugin/ stamp)");
+    // Not just "the stamp stopped aborting": the agy carrier must actually BE stamped. Without this
+    // line, a fixture that merely placates the abort would read identical to one that participates.
+    assert.equal(agyJson.version, "0.0.0", "plugin/agy/plugin.json must be stamped to the tag version (a plugin/-scoped build carrier)");
 
     // Reverse control: the carriers are now bare 0.0.0 but the bundle still says 0.0.0-dev ⇒ the
     // bundle-tree judge must RED (the silent-skip defect hid exactly this).

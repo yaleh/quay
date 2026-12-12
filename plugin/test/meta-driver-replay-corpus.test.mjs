@@ -267,7 +267,7 @@ test("scoreResponse: known-true sample (a close paraphrase of the real reference
 });
 
 test("scoreResponse: hindsight_leakage_guard flags a response that happens to contain a real leakage marker", () => {
-  const leaky = { recommended: "build packages/quay/src/kernel/task-transition.ts as the fix" };
+  const leaky = { recommended: "build packages/quay/src/domain/task-transition.ts as the fix" };
   const result = scoreResponse("GOAL-030", leaky);
   assert.equal(result.hindsight_leakage_guard.flagged, true);
   assert.ok(result.hindsight_leakage_guard.matched_markers.includes("task-transition.ts"));

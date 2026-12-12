@@ -36,6 +36,10 @@ import { helpExit, isDirectEntry, flagValue } from "./gate-script-base.ts";
 // self-reported fields. analyzeSlotRefill is the pure machine decision; FIXED_DISPATCH_CAP is the
 // default cap the tick's dispatch decision uses (A10).
 import { analyzeSlotRefill, FIXED_DISPATCH_CAP } from "./slot-refill.ts";
+// The ONE {id} → {id, body} task-store reader (task gap-routine-semantic-dedup-scan-readtasks-
+// duplicate). ⛔ never re-declare this closure locally — ready-pool-check.ts calls the same import,
+// and two copies is exactly the drift the task removed.
+import { readTaskBodiesById } from "./task-body-by-id.ts";
 // readCheckerCost: the fail-open ledger reader for .quay/checker-cost.jsonl (pure-append
 // zero-judgment store where ready-pool-check self-records every run AND — once slot-refill is
 // wrapped the same way — the slot-refill call record lives). I1 read-product criterion consumes it.
@@ -553,21 +557,16 @@ export function judgeAssessmentSteps(nowSec, { heartbeat, readyPool, slotRefill 
 export function runMachineSlotRefill({ root, inFlightIds = [], running, cap = FIXED_DISPATCH_CAP }) {
   const rootDir = root || ".";
   const tasksDir = path.join(rootDir, "tasks");
-  const readTasks = (ids) => {
-    const out = [];
-    for (const id of ids) {
-      const file = path.join(tasksDir, `${id}.md`);
-      if (!fs.existsSync(file)) continue; // advisory — a vanished id is not a failure
-      out.push({ id, body: fs.readFileSync(file, "utf8") });
-    }
-    return out;
-  };
   try {
     const refill = analyzeSlotRefill({
       tasksDir,
       root: rootDir,
       cap,
-      inFlight: readTasks(inFlightIds),
+      // The in-flight id set → {id, body}[]. The reader's ONE definition lives at task-body-by-id.ts
+      // (task gap-routine-semantic-dedup-scan-readtasks-duplicate): this file and ready-pool-check.ts
+      // used to carry two closures of the same body, so the two slot-refill inputs the AC53 end-
+      // invariant gate compares could drift apart one read-order/vanished-id edit at a time.
+      inFlight: readTaskBodiesById(tasksDir, inFlightIds),
       // AC53-gate (tasks/gap-ac53-gate-not-wired-to-running-set, 判据1): the NARROW Consumer-B
       // denominator. `running !== undefined` ⇒ slot-refill's Consumer B counts the truly-running
       // subagent set (an EMPTY array is a MEASURED 0 — 判据3); `undefined` ⇒ Consumer B falls back to

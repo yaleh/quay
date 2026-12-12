@@ -34,15 +34,19 @@ import { writeJsonAtomic } from "./write-json-atomic.ts";
 import {
   ANCHOR_DESIRED_REL,
   DRIVER_KINDS,
+  KIND_SILENCE_MS_DEFAULT,
   KNOWN_KINDS,
   anchorPaths,
   appendLog,
   driverArgvForKind,
+  kindHeartbeat,
+  kindSilenceMs,
   pidArgFile,
   pidAlive,
   preferredAnchorKernel,
   kindDeclarationMap,
   readAnchorEnvelope,
+  readAnchorExitRecord,
   readAnchorPid,
   readAnchorStateDetailed,
   readDeclarationSnapshot,
@@ -50,6 +54,7 @@ import {
   readKindStops,
   rebuildKernelBundle,
   requestKindStop,
+  roundHeartbeatProbe,
   ANCHOR_KIND_STOPS_REL,
   resolveKernelSibling,
   sourceChangedSince,
@@ -58,12 +63,15 @@ import {
   statePaths,
   ts,
   undeclaredKinds,
+  writeAnchorExitRecord,
   writeDesired,
   type AnchorBundleReading,
   type AnchorDesiredEntry,
   type AnchorEnvelope,
+  type AnchorExitKind,
   type DeclarationSnapshot,
   type DriverKind,
+  type KindHeartbeatReading,
   type KernelBundleRebuildResult,
   type KernelBundleSyncState,
 } from "./driver-runtime.ts";
@@ -73,6 +81,121 @@ interface KindTask {
   stop: () => void;
   /** 循环任务结束（含 anchor 请求停机后的收尾）才会 resolve。 */
   done: Promise<void>;
+}
+
+/** 一次 `invoke(kind…)` 的**结局**。⛔ 不是用 try/catch 把「返回」与「抛错」塞进控制流：下面还要把
+ *  「静默」（第三种结局，见 `startSilenceWatch`）并列进来，三者必须同形、可判别（硬规则 3）。 */
+type KindInvocationOutcome =
+  | { state: "returned"; code: number }
+  | { state: "threw"; error: unknown };
+
+/** 静默看门狗的一次读数（**只有**静默这一种结局会 resolve；进程还在推进时它永不 resolve，被 cancel 掉）。 */
+interface KindSilenceOutcome {
+  state: "silent";
+  /** 距离「最后一次观察到载体推进」（从未推进 ⇒ 本次 invoke 的开始时刻）过了多久。 */
+  silentForMs: number;
+  /** 那次推进的时刻（ISO）；`progressed === false` 时它是**本次 invoke 的开始时刻**，⛔ 不是载体时间。 */
+  sinceIso: string;
+/** 本次 invoke 期间是否观察到过任何轮心跳推进（⛔ false 与 true 不得同形：前者是「一条 round 记录都没写」）。 */
+  progressed: boolean;
+  /** 最新 round 记录的 `ts`（ms epoch；0 = 一条都没有）。 */
+  newestMs: number;
+  /** 提供 `newestMs` 的载体名；一条都没有 ⇒ null。 */
+  newestCarrier: string | null;
+  /** 本 kind 在盘上**存在**的载体名（诊断用；空数组 = 一个都没有）。 */
+  present: string[];
+}
+
+/** 静默上限缺省（ms）—— **正本在 `driver-runtime.ts`**（`aliveness()` 的轮心跳读数与本文件的静默
+ *  看门狗共用同一个上限；两处各存一份会在下次调参时分叉）。本文件 re-export 它，保持既有 import 面。
+ *
+ *  ⚠️ 这是**liveness 安全界**，⛔ 不是给 kind 轮耗时设的指标（硬规则 4 推论：成本结构未知前不设数值
+ *  阈值）。它的取值只由一个约束决定：**必须超过两条 round 心跳之间合法的最长间隔**。
+ *  · 该间隔不是 interval（轮间隔是秒级的）：quality 的轮记录是**跑完本轮所有 due 例程之后**才写一条
+ *    （quality-gate-driver.ts `runResidentQualityGateLoop` 的 append 在 routines 循环之后），而单条例程的
+ *    caller 看门狗 `ROUTINE_WATCHDOG_MS_DEFAULT` 是 **30 min** ⇒ 一轮里若干条例程依次卡满时，合法间隔
+ *    是 30 min 的**倍数** ⇒ 30/60 min 的界会落在合法包络**里面**，即假重起。
+ *  · 2h 仍然比本任务要抓的那种停摆（实测 `quality-round.jsonl` 停在 **2,050,717s ≈ 23.7 天**前）小
+ *    约 285 倍 —— 检测延迟从「无限」降到 ≤2h，而误判面保持在合法包络之外。
+ *  ⛔ 不是「不设限」的替代表达（硬规则 4 推论二）：`QUAY_ANCHOR_KIND_SILENCE_MS` 可覆盖；`0` = 关闭看门狗
+ *  （只有当调用方**明确**要旧行为时才传，见 `AnchorOptions.kindSilenceMs` 的测试缝说明）。 */
+export { KIND_SILENCE_MS_DEFAULT, kindSilenceMs };
+
+/** 一个 kind 的**轮心跳**读数：末条 round 记录的 `ts`（ms epoch；0 = 一条都没有）。
+ *
+ *  WHY 读末条 `ts` 而不是 `carrierStats().lastTs`：本函数跑在**每 5s 一趟、六个 kind 各一份**的看门狗
+ *  里，而 `carrierStats` 会把整份载体（生产上 `quality-round.jsonl` 已 63k+ 行、`meta-driver-round.jsonl`
+ *  实测 2.2 GB）流式扫一遍。`roundHeartbeatProbe` 只读**尾部**（16 KiB，必要时扩到 256 KiB）。
+ *  ⛔ 也**不是**文件 mtime：`quality-round.jsonl` 还有 pool-quality-judge 这个第二写者，mtime 会被它推进
+ *  ⇒ 「循环停摆」与「循环健康」在 mtime 上同形（本轮生产实测：末条 round `ts` 12:05:53Z / mtime 19:56Z）。
+ *  ⚠️ 它测的是「该 kind 自己的循环在写 round」，⛔ 不是「本 anchor 在推进」（硬规则 4b）。
+ *  ⚠️ 实现是 `driver-runtime.ts` 的 `roundHeartbeatProbe`：`aliveness()` 的轮心跳读数
+ *  （gap-meta-anchorhosts）与这里的看门狗读的是**同一份**尾部读逻辑，⛔ 不各存一份。 */
+function carrierProgress(root: string, kind: DriverKind): {
+  newestMs: number;
+  newestCarrier: string | null;
+  present: string[];
+} {
+  const p = roundHeartbeatProbe(root, kind);
+  return { newestMs: p.lastTsMs ?? 0, newestCarrier: p.carrier, present: p.present };
+}
+
+/** 起一个 kind 的静默看门狗（见 `KIND_SILENCE_MS_DEFAULT` 的 WHY）。
+ *
+ *  判据逐条可核：
+ *    · 参考量 = 该 kind **轮心跳载体**里末条 round 记录的 `ts`（⛔ 文件 mtime —— 第二写者会推进它；
+ *      ⛔ 不是 `invoke()` 返回的 promise —— 健康的常驻循环**本来就永不 settle**，拿它当判据会把六个
+ *      kind 每 N 秒全部重起一遍）；
+ *    · 基线 = 本次 `invoke()` 开始的时刻（载体里更早的记录不算「这次在推进」）；
+ *    · 日志/告警只由调用方基于返回的 `{silent}` 结局产出 —— 本函数**不写盘、不重启**。
+ *  `cancel()` 必须在 invoke 结算时调用：清掉定时器（否则一个悬空 timeout 会把事件循环拖到 2h 后）。 */
+function startSilenceWatch(
+  root: string,
+  kind: DriverKind,
+  silenceMs: number,
+  pollMs: number,
+): { promise: Promise<KindSilenceOutcome>; cancel: () => void } {
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let resolveOutcome: (o: KindSilenceOutcome) => void = () => { /* replaced below */ };
+  const promise = new Promise<KindSilenceOutcome>((resolve) => { resolveOutcome = resolve; });
+
+  const startMs = Date.now();
+  let lastProgressMs = carrierProgress(root, kind).newestMs;
+  let lastProgressAt = startMs;
+  let progressed = false;
+
+  const tick = (): void => {
+    timer = null;
+    if (cancelled) return;
+    const now = Date.now();
+    const p = carrierProgress(root, kind);
+    if (p.newestMs > lastProgressMs) {
+      lastProgressMs = p.newestMs;
+      lastProgressAt = now;
+      progressed = true;
+    }
+    const silentForMs = now - lastProgressAt;
+    if (silentForMs >= silenceMs) {
+      resolveOutcome({
+        state: "silent",
+        silentForMs,
+        sinceIso: new Date(lastProgressAt).toISOString(),
+        progressed,
+        newestMs: lastProgressMs,
+        newestCarrier: p.newestCarrier,
+        present: p.present,
+      });
+      return;
+    }
+    timer = setTimeout(tick, Math.max(1, Math.min(pollMs, silenceMs - silentForMs)));
+  };
+  timer = setTimeout(tick, Math.max(1, Math.min(pollMs, silenceMs)));
+
+  return {
+    promise,
+    cancel: () => { cancelled = true; if (timer !== null) { clearTimeout(timer); timer = null; } },
+  };
 }
 
 export interface AnchorOptions {
@@ -90,8 +213,21 @@ export interface AnchorOptions {
   maxReconcilePasses?: number | null;
   /** 日志落点覆盖（测试缝）；缺省 `<root>/<ANCHOR_LOG_REL>`。 */
   logFile?: string;
+  /** 静默看门狗的上限（ms，见 `KIND_SILENCE_MS_DEFAULT`）。缺省 = `kindSilenceMs()`（env
+   *  `QUAY_ANCHOR_KIND_SILENCE_MS` > 2h）。`<= 0` = 关闭（**只有**测试的负控制与运维 kill switch 这么传；
+   *  ⛔ 生产不传 = 开着）。 */
+  kindSilenceMs?: number;
   /** 测试缝：注入「遇到某 kind 的循环实现」的方式。缺省 = 动态 import 该 kind 的 driver 模块并调 main()。 */
   invokeKind?: (kind: DriverKind, root: string, runId: string, entry: AnchorDesiredEntry) => Promise<number>;
+  /** 测试缝（与 `invokeKind`/`maxReconcilePasses` 同族）：替换 AC-184 自刷新的两个**副作用**——「本内核
+   *  是否陈旧」的判定与「起替换 anchor」的 spawn。生产不传 ⇒ 走 `sourceWatch`/bundle 的真实判定与
+   *  `spawnAnchor` 的真实 spawn（⛔ 不改产品行为，逐字）。
+   *  ⚠️ 存在的理由：真实 spawn 会起一个 **detached** anchor 子进程，测试里收不干净；而自刷新的退出
+   *  路径（`exitKind=self-refresh`）正是本任务要验的三条之一。 */
+  selfRefresh?: {
+    stale: () => boolean;
+    spawnReplacement: () => { pid: number | null; error: string | null };
+  };
 }
 
 /** 调用一个 kind 的**既有**常驻循环入口（同 argv 形态 ⇒ 同一条码路，⛔ 不复制判定逻辑）。
@@ -136,7 +272,16 @@ async function invokeKindDefault(kind: DriverKind, root: string, runId: string, 
  *    `一个外层 anchor` 只有本进程；⛔ 没有六个 supervisor
  *
  *  ⛔ 循环**正常结束**（`requestKindStop` 之后）不算「崩溃」，⛔ 不重启——否则 `stop --kind X` 会变成
- *  「停了又自己起来」，即 §6.9 不变式 1 的反面。 */
+ *  「停了又自己起来」，即 §6.9 不变式 1 的反面。
+ *
+ *  ⛔ **第三条重启判据（gap-meta-startkindtask）：静默。** 上面两条（返回 / 抛错）覆盖不了「循环 `await`
+ *  一个**永不 settle** 的 promise」——挂死的是 await 本身，不是它的结果，于是既不返回也不抛错，而进程
+ *  还活着：`ps` / pid 文件 / 本函数自己的 respawn 计数**全部与「一切正常」同形**（硬规则 4b/3b）。
+ *  实测（meta-driver 机械采集，2026-12-04T14:41:32Z）：`drivers.quality.running=true` 而
+ *  `.quay/quality-round.jsonl` 的最后一条记录停在 **2,050,717s（23.7 天）前**。
+ *  ⇒ 每次 invoke 配一个**静默看门狗**：判据是该 kind 的**轮心跳载体**有没有推进（见 `startSilenceWatch`），
+ *  ⛔ 不是「invoke 还没 settle」（健康常驻循环永不 settle）。超界 ⇒ 记一条具名 respawn 并重新 invoke，
+ *  接在下面**既有**的退避/期望态判据上（⛔ 不新造第二条重启路径）。 */
 function startKindTask(
   kind: DriverKind,
   opts: AnchorOptions,
@@ -148,6 +293,9 @@ function startKindTask(
   const restartDelayMs = Math.max(1, opts.restartDelaySecs ?? 5) * 1000;
   const runId = `${DRIVER_KINDS[kind].runPrefix}-anchor`;
   const invoke = opts.invokeKind ?? invokeKindDefault;
+  // 静默上限与轮询周期：轮询取 min(silenceMs/4, 5s)，下限 25ms（测试缝传小值时仍能在有限期限内察觉）。
+  const silenceMs = opts.kindSilenceMs ?? kindSilenceMs();
+  const silencePollMs = silenceMs > 0 ? Math.max(25, Math.min(Math.floor(silenceMs / 4), 5_000)) : 0;
 
   let stopRequested = false;
   // gap-per-kind-stop-is-in-memory-and-never-crosses-dist-bundles（Plan 步 2）：进程内停机登记的
@@ -195,13 +343,59 @@ function startKindTask(
     let restarts = 0;
     for (;;) {
       const startedAt = Date.now();
+      // 一次 invoke 的结局有三种：返回 / 抛错 / **静默**（见本函数头注释的第三条判据）。三者同形可比
+      // ⇒ 用值判别，⛔ 不用 try/catch 把「静默」挤进异常路径（静默不是异常，它是「什么都没发生」）。
+      let invoked: Promise<KindInvocationOutcome>;
       try {
-        const code = await invoke(kind, opts.root, runId, entry);
-        log(`${ts()} anchor: kind=${kind} loop returned code=${code} after ${Date.now() - startedAt}ms`);
-      } catch (e) {
-        // 独立错误边界：一个 kind 的循环抛错 ⛔ 不带倒其余 kind（这就是 §6.1 用事件循环层边界换来的
-        // 那部分隔离；⛔ 不声称它等于 OS 进程隔离——见 SPEC §6.1 的反面论证）。
-        log(`${ts()} anchor: kind=${kind} loop THREW after ${Date.now() - startedAt}ms: ${e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e)}`);
+        const pending = invoke(kind, opts.root, runId, entry);
+        invoked = Promise.resolve(pending).then(
+          (code) => ({ state: "returned" as const, code }),
+          // 独立错误边界：一个 kind 的循环抛错 ⛔ 不带倒其余 kind（这就是 §6.1 用事件循环层边界换来的
+          // 那部分隔离；⛔ 不声称它等于 OS 进程隔离——见 SPEC §6.1 的反面论证）。
+          (error: unknown) => ({ state: "threw" as const, error }),
+        );
+      } catch (error) {
+        // invoke **同步**抛（第一个 await 之前就抛）——保留旧行为的错误边界，⛔ 不让它逃出本任务。
+        invoked = Promise.resolve({ state: "threw" as const, error });
+      }
+      const watch = silenceMs > 0 ? startSilenceWatch(opts.root, kind, silenceMs, silencePollMs) : null;
+      const outcome: KindInvocationOutcome | KindSilenceOutcome = watch
+        ? await Promise.race([invoked, watch.promise])
+        : await invoked;
+      watch?.cancel();
+
+      if (outcome.state === "silent") {
+        // 载体在本次 invoke 期间从未推进（或推进过、随后停止）且已超界 ⇒ 与「循环返回/抛错」同样是
+        // **一次非预期结束**，走同一条既有 respawn 路径（同样的退避、同样的期望态判据、同样的计数）。
+        log(
+          `${ts()} anchor: kind=${kind} SILENT for ${outcome.silentForMs}ms ` +
+          `(no round-carrier progress since ${outcome.sinceIso}` +
+          `${outcome.progressed ? "" : " — NOT ONE carrier write during this invocation"}; ` +
+          `carriers=[${outcome.present.join(",") || "none"}]` +
+          `${outcome.newestCarrier ? `, newest=${outcome.newestCarrier} last_heartbeat_ts=${new Date(outcome.newestMs).toISOString()}` : ""}; ` +
+          `limit=${silenceMs}ms) — abandoning this invocation and respawning it ` +
+          `(event-loop respawn #${restarts + 1}, SPEC §6.1). ⚠️ the abandoned invocation cannot be cancelled ` +
+          `from inside this process; if it ever settles it is logged and ⛔ restarts nothing`,
+        );
+        // 被放弃的那次若**之后**才结算：如实记一行（硬规则 3b —— 「静默后被重起」与「它后来又回来了」
+        // 必须分开可见），⛔ 但它不触发任何重启（重启已由本趟接管）。
+        invoked.then((late) => {
+          if (late.state === "returned") {
+            log(
+              `${ts()} anchor: kind=${kind} the ABANDONED invocation (silent ${outcome.silentForMs}ms, respawned) ` +
+              `returned code=${late.code} late after ${Date.now() - startedAt}ms — ignored (the respawned loop is the live one)`,
+            );
+          } else {
+            log(
+              `${ts()} anchor: kind=${kind} the ABANDONED invocation (silent ${outcome.silentForMs}ms, respawned) ` +
+              `THREW late after ${Date.now() - startedAt}ms: ${late.error instanceof Error ? `${late.error.message}\n${late.error.stack ?? ""}` : String(late.error)}`,
+            );
+          }
+        });
+      } else if (outcome.state === "returned") {
+        log(`${ts()} anchor: kind=${kind} loop returned code=${outcome.code} after ${Date.now() - startedAt}ms`);
+      } else {
+        log(`${ts()} anchor: kind=${kind} loop THREW after ${Date.now() - startedAt}ms: ${outcome.error instanceof Error ? `${outcome.error.message}\n${outcome.error.stack ?? ""}` : String(outcome.error)}`);
       }
       // 期望态里已经不要它了（stop / drain 到终态）⇒ 正常收尾，⛔ 不重启。
       const wanted = readDesired(opts.root)?.kinds ?? [];
@@ -305,6 +499,66 @@ export interface TakeoverRecord {
 
 function takeoverRecordFile(root: string): string {
   return path.join(root, ANCHOR_TAKEOVER_REL);
+}
+
+// ── ATOMIC START CLAIM (tasks/gap-anchor-polling-git-fork-storm AC4) ─────────────────────────────
+// WHY: the "another anchor is live" guard reads `.quay/anchor.pid` and then WRITES it — a
+// read-then-write window. Two anchors starting within the same instant both read "no incumbent" and
+// both start; from then on they coexist silently (the finding measured exactly that on the live host:
+// two anchors on ONE root, with no reading that said so — 硬规则 3b's forbidden shape).
+// `O_EXCL` on a dedicated lockfile is the atomic half: the kernel makes exactly one creator win.
+// The loser REFUSES BY NAME (the holder's pid is logged) instead of quietly running alongside.
+//
+// ⛔ The lock is NOT the anchor's liveness proof — `anchor.pid` + `pidAlive` remain the authoritative
+// pair (and the guard above still runs). This closes ONLY the simultaneous-start race; a stale lock
+// left by a crashed starter is stolen once its holder is dead, so it can never wedge a restart.
+export const ANCHOR_START_LOCK_REL = ".quay/anchor-start.lock";
+
+export function anchorStartLockFile(root: string): string {
+  return path.join(root, ANCHOR_START_LOCK_REL);
+}
+
+/** Try to become THE starter for `root`. Returns `{ ok, holder, reason }` — `reason` is
+ *  `"held"` (a live holder), `"contended"` (stale lock stolen twice, still not ours), or
+ *  `"unwritable"` (the lock cannot be created at all, e.g. a read-only root). */
+export function claimAnchorStartLock(
+  root: string,
+  selfPid: number = process.pid,
+  isAlive: (pid: number) => boolean = pidAlive,
+): { ok: boolean; holder: number | null; reason?: "held" | "contended" | "unwritable" } {
+  const file = anchorStartLockFile(root);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(file, "wx"); // O_CREAT|O_EXCL — atomic
+      fs.writeSync(fd, `${selfPid}\n`);
+      fs.closeSync(fd);
+      return { ok: true, holder: selfPid };
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      if (code !== "EEXIST") return { ok: false, holder: null, reason: "unwritable" };
+      let holder: number | null = null;
+      try {
+        const raw = fs.readFileSync(file, "utf8").trim();
+        if (/^\d+$/.test(raw)) holder = Number(raw);
+      } catch { holder = null; }
+      if (holder !== null && holder !== selfPid && isAlive(holder)) return { ok: false, holder, reason: "held" };
+      // Stale (dead holder, or an unreadable/torn lock) ⇒ clear it and retry ONCE. Only once: a
+      // second failure means someone else is actively winning the race, and the answer then is
+      // "refuse", never an unbounded spin.
+      try { fs.rmSync(file, { force: true }); } catch { /* someone else may have removed it */ }
+    }
+  }
+  return { ok: false, holder: null, reason: "contended" };
+}
+
+/** Release the start claim — ONLY if we are the holder (a stale-claim steal by another process must
+ *  never be undone by us on the way out). */
+export function releaseAnchorStartLock(root: string, selfPid: number = process.pid): void {
+  const file = anchorStartLockFile(root);
+  try {
+    const raw = fs.readFileSync(file, "utf8").trim();
+    if (Number(raw) === selfPid) fs.rmSync(file, { force: true });
+  } catch { /* absent / unreadable ⇒ nothing of ours to release */ }
 }
 
 function writeTakeoverRecord(root: string, rec: TakeoverRecord): void {
@@ -501,14 +755,75 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   }
 
   const paths = anchorPaths(opts.root);
+  // ── ATOMIC START CLAIM (gap-anchor-polling-git-fork-storm AC4) ────────────────────────────────
+  // The `anchor.pid` guard above is a TOCTOU check: two anchors starting at the same instant both
+  // read "no incumbent" and both start (the finding measured two anchors on ONE root on the live
+  // host — silent coexistence, exactly the shape 硬规则 3b forbids). `anchor.pid` cannot close that
+  // window because it is a plain write, not an exclusive create. A separate lockfile taken with
+  // `O_EXCL` is the atomic half: exactly one starter wins, the loser REFUSES BY NAME (holder pid in
+  // the log) instead of silently coexisting.
+  const claim = claimAnchorStartLock(opts.root);
+  if (!claim.ok) {
+    log(
+      `${ts()} anchor: another anchor ${claim.reason === "held" ? `is live (pid=${claim.holder})` : "is racing for"} this root ` +
+      `(lock ${anchorStartLockFile(opts.root)}, me=${process.pid}) — REFUSING to start (double-dispatch guard)`,
+    );
+    return 1;
+  }
   try {
     fs.writeFileSync(paths.pidFile, `${process.pid}\n`, "utf8");
   } catch (e) {
+    releaseAnchorStartLock(opts.root);
     process.stderr.write(`driver-anchor: cannot write ${paths.pidFile}: ${e instanceof Error ? e.message : String(e)}\n`);
     return 2;
   }
   const hostStartedAt = Date.now();
   const active = new Map<DriverKind, KindTask>();
+
+  // ── 退出记录（gap-anchor-exit-without-trace-result-success；载体语义见 driver-runtime 的
+  //    `AnchorExitReading` 头注释）─────────────────────────────────────────────────────────────────
+  //
+  // ⚠️ **先读上一条、再写 alive**，顺序是承重的：反过来就把「上一个 anchor 无痕退出」这条唯一的证据
+  //    擦掉了（硬规则 7 的镜像：要求记录某动作，就不能把该动作排在抹掉它之后）。
+  // ⛔ 只有**真的成为 anchor** 的进程才写这份记录：上面那几条拒绝启动的路径（另一个 anchor 活着 /
+  //    pid 文件写不成 / 接管放弃）如果也写，就会把**在任** anchor 的 alive 记录覆盖成一条假「已退出」。
+  //    那几条路径的留痕是它们各自的日志行 + `.quay/anchor-takeover.json`，⛔ 不需要也不允许动本载体。
+  {
+    const prev = readAnchorExitRecord(opts.root);
+    const prevDetail =
+      prev.state === "exited" ? `exitKind=${prev.exitKind}${prev.reason ? ` reason=${prev.reason}` : ""} at ${prev.exitedAt ?? "unknown"}`
+      : prev.state === "unrecorded-exit" ? `NO exit record (pid is gone, exitKind was never written) — startedAt=${prev.startedAt ?? "unknown"}`
+      : prev.state === "alive" ? `still "alive" but its pid is not the anchor (start lock acquired)`
+      : `not evaluated (${prev.reason})`;
+    log(`${ts()} anchor: previous anchor record — state=${prev.state} pid=${"pid" in prev ? prev.pid : "none"} ${prevDetail}`);
+  }
+  // 测试缝：**只**关掉退出路径的写入（alive 记录照写），用来做 AC2 的负控制——「读者报 unrecorded-exit
+  // 是因为**没有**一份退出记录，而不是因为夹具把它写成了那样」。生产不带该变量 ⇒ 恒等。
+  //
+  // 三态返回（⛔ 不把「写失败」并进「被缝关掉」——两者都让读者看到 unrecorded-exit，但**原因不同**，
+  // 硬规则 3b：合并就把一次磁盘故障伪装成一次有意的测试缝）：
+  //   written  记录已落盘
+  //   seam     测试缝关掉了退出写入（只有 `QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1` 时）
+  //   failed   真去写了但写失败（磁盘/权限）——同样如实报出，⛔ 不静默
+  const exitRecordNoExitWrite = process.env.QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE === "1";
+  const writeExitRecord = (
+    state: "alive" | "exited",
+    exitKind: AnchorExitKind | null,
+    reason: string | null,
+  ): "written" | "seam" | "failed" => {
+    if (state === "exited" && exitRecordNoExitWrite) return "seam";
+    const ok = writeAnchorExitRecord(opts.root, {
+      state,
+      pid: process.pid,
+      startedAt: new Date(hostStartedAt).toISOString(),
+      exitKind,
+      reason,
+      exitedAt: state === "exited" ? new Date().toISOString() : null,
+      kinds: [...active.keys()],
+    });
+    return ok ? "written" : "failed";
+  };
+  writeExitRecord("alive", null, null);
 
   // **本进程加载的那份 kernel 文件的构建时刻**（gap-ac259-frozen-reading-stale-staging-kernel）：
   // `sourceWatch(kind).state === "mirror"`（本内核是一份构建产物）时，「本内核陈旧了吗」的直接量是
@@ -585,6 +900,17 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   // ⚠️ `snap` = 本趟判定用的读盘快照（`DeclarationSnapshot`）。**一趟 reconcile 只读一次期望态**，
   // 并把**同一个对象**同时用于 `wanted`、`silent`（`undeclaredKinds`）与这里的发布面
   // （`kindDeclarationMap`）—— 见下面 reconcile 循环里那条注释（M1 的修法）。
+  // gap-meta-anchorhosts：逐 kind 的**轮心跳**读数（三态见 `KindHeartbeatReading`）。只发布本进程
+  // **此刻正在托管**的 kind：未托管的 kind 载体陈旧是正常态（没人写它），把它报成 `stalled` 只是噪声；
+  // 它们的「不在跑」由上面的 `declaration` 回答。`hostStartedAt` 作观测窗起点 ⇒ 刚重启的 anchor 不会
+  // 把旧载体立刻判成停滞（⛔ 也不会把「还没观察够」伪装成 `advancing`）。
+  const heartbeatPublished = (): Partial<Record<DriverKind, KindHeartbeatReading>> => {
+    const out: Partial<Record<DriverKind, KindHeartbeatReading>> = {};
+    for (const kind of active.keys()) {
+      out[kind] = kindHeartbeat(opts.root, kind, { hostStartedAtMs: hostStartedAt });
+    }
+    return out;
+  };
   const writeState = (snap?: DeclarationSnapshot): void => {
     try {
       // ── M2：**原子替换**（tmp + rename），⛔ 不是裸 `fs.writeFileSync` ──────────────────────────────
@@ -619,6 +945,12 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         // `anchor.json` 是 manager/外层/`server status` 已经在读的回读面（与 `bundle`/`takeover` 同形）。
         // ⛔ 必须与本趟 `silent` 用**同一份快照**（不传 ⇒ 现读一次，那会让两处又变成两次独立读盘）。
         declaration: kindDeclarationMap(opts.root, snap),
+        // 逐 kind 的**轮心跳**读数（gap-meta-anchorhosts，每趟 reconcile 重写）：`advancing` /
+        // `stalled` / `not-evaluated`（+ 具名 reason）。⛔ 三态各自独立：收敛形态下六个 kind 共用一个
+        // anchor 进程，`kinds` 里有它 + 进程活着 ⛔ 不等于它的循环还在推进（实测停摆 23 天而 `running=true`）。
+        // `aliveness()` 自己也会现算这一份（`quay driver status` 不依赖本文件的时效性）；这里是给
+        // manager / 外层 / `server status` 那些**已经在读 `anchor.json`** 的消费者的同一份读数。
+        heartbeat: heartbeatPublished(),
       });
     } catch { /* 回读面写失败不致命（日志行仍在） */ }
   };
@@ -632,6 +964,10 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
 
   let stopping = false;
   let stopRequestedAt = 0;
+  // **停机请求的来源**（gap-anchor-exit-without-trace-result-success）：三条退出路径必须各自可辨——
+  // 缺这个读数时，`exitKind` 只能从「停机了」推，而「信号停机」「自刷新交棒」「自停机」在记录上同形。
+  // ⛔ 取第一个原因（`stopRequestedAt` 的语义也是「第一次请求」）；后来的请求不覆盖它。
+  let stopCause: "signal" | "self-refresh" | "max-passes" | null = null;
   // ⚠️ 宽限超时**单独留一个读数**（⛔ 不是让下面那段收尾等待自己再判一次）：这正是本任务修的缺口 ——
   //    「宽限超时」那条 break **已经**判定这些循环不会收尾，而收尾等待仍会为它们再等
   //    `min(60_000, shutdownGraceMs)`（见 `oldAnchorWorstExitMs` 的注释与本函数末尾收尾段）。
@@ -642,15 +978,18 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   // 收尾」在结构上可以是**无界**的：实测一次 SIGTERM 之后 anchor 卡在 stopping 态 10 分钟以上不退出。
   // 这里给停机一个**有界宽限**：超时后如实记一条并退出（在飞 worker 子进程是**独立 OS 进程**，⛔ 不会
   // 因 anchor 退出而被杀 —— 与旧 `quay driver stop` 的语义逐字相同：杀调度者，不是在跑的工作）。
-  const requestAnchorStop = (): void => {
+  const requestAnchorStop = (cause: "signal" | "self-refresh" | "max-passes" = "signal"): void => {
     if (stopping) return;
     stopping = true;
+    stopCause = cause;
     stopRequestedAt = Date.now();
     log(`${ts()} anchor: stop requested — stopping ${active.size} kind loop(s) (in-flight worker children NOT killed, SPEC §6.9 inv.3)`);
     for (const t of active.values()) t.stop();
   };
-  process.on("SIGINT", requestAnchorStop);
-  process.on("SIGTERM", requestAnchorStop);
+  // ⛔ 箭头包装是承重的：`process.on` 会把信号名当第一实参传进来，直接挂 `requestAnchorStop` 会让
+  //    `stopCause` 变成 `"SIGTERM"` 这种词表外取值（类型也拦不住运行时）。
+  process.on("SIGINT", () => requestAnchorStop("signal"));
+  process.on("SIGTERM", () => requestAnchorStop("signal"));
 
   // §6.1 的最后一段：一个外层 anchor 兜住**不可恢复**的故障。若某个 kind 的循环漏出一条例外
   // （uncaughtException / unhandledRejection），Node 缺省会**整进程退出** ⇒ 六个 kind 一起死。
@@ -659,6 +998,9 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   const crash = (what: string) => (e: unknown): void => {
     log(`${ts()} anchor: FATAL ${what}: ${e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e)}`);
     process.stderr.write(`driver-anchor: FATAL ${what}: ${e instanceof Error ? e.message : String(e)}\n`);
+    // 崩溃也是**一条能执行的退出路径** ⇒ 必须留 `exitKind=error`（⛔ 让一次崩溃退化成 unrecorded-exit：
+    // 那会把「有人接住了并知道原因」与「被 SIGKILL」混成一个读数，正是本任务要拆开的两件事）。
+    writeExitRecord("exited", "error", `${what}: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(70);
   };
   process.on("uncaughtException", crash("uncaughtException"));
@@ -767,7 +1109,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
     // bundle**（`preferredAnchorKernel` 已把这条编码进去，这里复核一次），否则换过去还是同一版 ⇒
     // 每 500ms reconcile 一次 = 风暴。换不动时**如实留痕**并留在原地 —— 这正是「陈旧且换不动」这一
     // 独立取值（硬规则 3b：⛔ 不静默、⛔ 不假装 fresh）。留痕只在 kinds 集合变化时打一次（⛔ 不刷屏）。
-    let canRefresh = stale.length > 0 || mainKernelStale;
+    let canRefresh = opts.selfRefresh ? opts.selfRefresh.stale() : stale.length > 0 || mainKernelStale;
     if (!canRefresh && bundleStale.length > 0) {
       try {
         const me = fileURLToPath(import.meta.url);
@@ -875,7 +1217,9 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         `${bundleStale.length > 0 ? `, stale bundle: kinds=[${bundleStale.join(",")}]` : ""}` +
         `${mainKernelStale ? `, main-checkout kernel advanced: ${mainKernelPath}` : ""})`,
       );
-      const r = spawnAnchor(opts.root, { logFile, takeoverPid: process.pid });
+      const r = opts.selfRefresh
+        ? opts.selfRefresh.spawnReplacement()
+        : spawnAnchor(opts.root, { logFile, takeoverPid: process.pid });
       if (r.error || r.pid === null) {
         log(`${ts()} anchor: self-refresh spawn FAILED (${r.error ?? "no pid"}) — staying up rather than dying`);
       } else {
@@ -884,7 +1228,8 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
           log(`${ts()} anchor: replacement pid=${r.pid} died within 1s — staying up rather than dying`);
         } else {
           log(`${ts()} anchor: replacement pid=${r.pid} alive — stopping this anchor`);
-          requestAnchorStop();
+          // 交棒退出：这是三条退出路径里的**自刷新**（`exitKind=self-refresh`），⛔ 与信号停机同形。
+          requestAnchorStop("self-refresh");
         }
       }
     }
@@ -905,7 +1250,9 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       if (passes % 60 === 0) log(`${ts()} anchor: stopping — ${active.size} loop(s) still draining: [${draining.join(",")}]`);
     }
     if (opts.maxReconcilePasses != null && passes >= opts.maxReconcilePasses) {
-      requestAnchorStop();
+      // 自停机（reconcile 预算用尽）⇒ 主循环自己结束、零循环在跑 ⇒ `exitKind=drain-complete`
+      // （⛔ 不是 `graceful-stop`：没有任何外部信号，也没有交棒）。
+      requestAnchorStop("max-passes");
       // 给循环一个收尾窗口；⛔ 不无限等（测试缝专用）。
       const deadline = Date.now() + 10_000;
       while (active.size > 0 && Date.now() < deadline) await new Promise<void>((r) => setTimeout(r, 100));
@@ -936,7 +1283,30 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   }
   try { fs.rmSync(paths.pidFile, { force: true }); } catch { /* ignore */ }
   try { fs.rmSync(paths.stateFile, { force: true }); } catch { /* ignore */ }
-  log(`${ts()} anchor: exited (remaining loops=${active.size})`);
+  releaseAnchorStartLock(opts.root);
+  // ── 退出记录（最后一步：清理**之后**——硬规则 7）────────────────────────────────────────────────
+  // 三条干净退出路径各自可辨（见 driver-runtime 的 `AnchorExitKind` 头注释）：
+  //   self-refresh  ⇒ 交棒退出；graceful-stop ⇒ 信号停机的退出；drain-complete ⇒ 自停机退出。
+  // ④ 兜底 `error`：主循环结束了却**没有任何请求来源**（结构上不该发生）——⛔ 不把它折成任何一条干净
+  //    退出（硬规则 3b：读不懂输入 ⇒ 不得返回与「合格」同形的值）。
+  const exitKind: AnchorExitKind =
+    stopCause === "self-refresh" ? "self-refresh"
+    : stopCause === "signal" ? "graceful-stop"
+    : stopCause === "max-passes" ? "drain-complete"
+    : "error";
+  const exitReason =
+    exitKind === "error" ? "loop-exited-without-stop-request"
+    : exitKind === "graceful-stop" && graceExceeded ? "shutdown-grace-exceeded"
+    : null;
+  const recorded = writeExitRecord("exited", exitKind, exitReason);
+  log(
+    `${ts()} anchor: exited (remaining loops=${active.size}) ` +
+    (recorded === "written"
+      ? `exitKind=${exitKind}${exitReason ? ` reason=${exitReason}` : ""}`
+      : recorded === "seam"
+        ? `exitKind=NOT-RECORDED (seam QUAY_ANCHOR_EXIT_RECORD_NO_EXIT_WRITE=1 — the reader will report unrecorded-exit)`
+        : `exitKind=NOT-RECORDED (the exit-record write FAILED — disk/permission; the reader will report unrecorded-exit)`),
+  );
   return 0;
 }
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCHEMA_VERSION, validateEvent, VALID_STAGES } from "./workflow-event-schema.mjs";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.join(__dirname, "..", "fixtures", "workflow-replay");
@@ -366,5 +367,4 @@ export async function main(): Promise<number> {
   return gx;
 }
 
-const __filename = fileURLToPath(import.meta.url);
-if (process.argv[1] && __filename === process.argv[1]) { main().then(c => process.exit(c)); }
+if (isDirectEntry(import.meta, undefined, "workflow-replay")) { main().then(c => process.exit(c)); }

@@ -12,7 +12,7 @@
 //
 // Run: scripts/test.sh plugin/test/suite-bucket-select.test.mjs
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -32,6 +32,25 @@ import {
 import { bucketSetOf } from "../scripts/suite-bucket-attribution.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+// selectBucketsForTouches persists a derived cache under <root>/.quay. Keep selector tests read-only
+// against the real checkout (checked-in-write-check imports changed tests during static preflight) by
+// redirecting only that cache write to a per-run temp file. The direct writer behavior is separately
+// exercised below against an explicit temp root.
+const effectiveCachePath = path.join(ROOT, ".quay", "suite-bucket-effective.jsonl");
+const effectiveCacheScratch = fs.mkdtempSync(path.join(os.tmpdir(), "quay-bucket-select-cache-"));
+const originalWriteFileSync = fs.writeFileSync;
+fs.writeFileSync = function (file, ...args) {
+  const target = typeof file === "string" || file instanceof URL ? path.resolve(String(file)) : file;
+  if (target === effectiveCachePath) {
+    return originalWriteFileSync.call(fs, path.join(effectiveCacheScratch, "suite-bucket-effective.jsonl"), ...args);
+  }
+  return originalWriteFileSync.call(fs, file, ...args);
+};
+after(() => {
+  fs.writeFileSync = originalWriteFileSync;
+  fs.rmSync(effectiveCacheScratch, { recursive: true, force: true });
+});
 
 // ── triggered-bucket classification (the change's source files → buckets) ──────────────────────────
 
@@ -65,7 +84,7 @@ test("effectiveBucketSet applies the AC121 reattribution override as a singleton
 
 test("effectiveBucketSet falls back to AC120 attribution for non-reattributed files", () => {
   const reattr = loadReattribution(ROOT);
-  const ptest = "packages/quay/test/npm-pack-e2e.test.mjs";
+  const ptest = "packages/quay/test/ff-merge.test.mjs";
   assert.ok(fs.existsSync(path.join(ROOT, ptest)), "fixture test must exist");
   const eff = effectiveBucketSet(ptest, reattr, ROOT);
   // a product test that references plugin/scripts — cross-bucket {P,M} by AC120
@@ -83,7 +102,7 @@ test("mirror fold: an experiments test importing ../scripts/X.ts attributes to M
 
 // ── the selection: P-only / M-only / hub / no-bucket ────────────────────────────────────────────────
 
-const CROSS_BUCKET_P = "packages/quay/test/npm-pack-e2e.test.mjs"; // {P,M} — AC123 both-sides sample
+const CROSS_BUCKET_P = "packages/quay/test/ff-merge.test.mjs"; // {P,M} — AC123 both-sides sample
 const PURE_M = "plugin/test/concurrent-batch-scheduler.test.mjs"; // reattributed M (test.sh-as-shell)
 
 function unresolvedFiles() {
@@ -193,7 +212,7 @@ test("listSuiteFiles matches test.sh's shallow glob universe (no nested fixtures
   assert.ok(files.length > 400, `expected >400 suite files, got ${files.length}`);
   // the nested runner-fixtures are NOT part of test.sh's shallow glob — they must be excluded
   assert.ok(!files.includes("plugin/test/runner-fixtures/nodecl.test.mjs"), "nested fixture must be excluded");
-  assert.ok(files.includes("packages/quay/test/npm-pack-e2e.test.mjs"));
+  assert.ok(files.includes("packages/quay/test/dashboard-kernel.test.mjs"));
 });
 
 // ── single truth source (gap-bucket-second-truth-source-page-recompute) ─────────────────────────────
@@ -203,7 +222,7 @@ test("effectiveBucketAttribution records which path won (reattr | static | mirro
   // The reattribution override (AC121) wins for a test.sh-as-shell re-attributed to M.
   assert.equal(effectiveBucketAttribution("plugin/test/dead-loop-check.test.mjs", reattr, ROOT).source, "reattr");
   // A non-reattributed product test wins via the static closure (AC120), not the override.
-  assert.equal(effectiveBucketAttribution("packages/quay/test/npm-pack-e2e.test.mjs", reattr, ROOT).source, "static");
+  assert.equal(effectiveBucketAttribution("packages/quay/test/ff-merge.test.mjs", reattr, ROOT).source, "static");
   // A mirror-importing experiments test wins via the mirror fold (AC120 alone cannot resolve it).
   assert.equal(effectiveBucketAttribution("experiments/quay-perpetual-stream/test/task-schema.test.mjs", reattr, ROOT).source, "mirror-fold");
 });

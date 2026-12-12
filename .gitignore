@@ -65,6 +65,15 @@ packages/quay/plugin/
 # existing quality-round fact). Declared in docs/carrier-registry.json (owner:
 # plugin/scripts/arch-discovery-routine.ts).
 **/.quay/arch-discovery-findings.jsonl
+# HOST-READINESS round carrier (.quay/host-doctor-round.jsonl) —
+# gap-host-doctor-scheduled-machine-readings. The quality driver's host-readiness routine appends ONE
+# line per due round: {ts, exit, hosts[], classification} from a real `host-doctor --json` run, so the
+# MACHINE-side host reading (Claude/Codex/agy user-space install drift) becomes a queryable history
+# instead of a value that exists only when someone runs the doctor by hand. Runtime state (it reads
+# $HOME and spawns host CLIs), never git-tracked — the same family as quality-round.jsonl /
+# arch-discovery-findings.jsonl. Declared in docs/carrier-registry.json (owner:
+# plugin/scripts/host-readiness-probe.ts).
+**/.quay/host-doctor-round.jsonl
 # arch-COVERAGE baseline carrier (.quay/arch-coverage-history.jsonl) —
 # gap-arch-coverage-report-report-only-not-run-in-production. The quality driver's arch-coverage-report
 # routine appends ONE compact line per round (per-language coverage rows + the uncovered-.ts-dir list),
@@ -140,6 +149,13 @@ packages/quay/plugin/
 # never git-tracked; same gitignored runtime-state family as worker-outcome.jsonl / gate-events.jsonl.
 # Per-carrier entry, deliberately: this repo has NO `.quay/` catch-all rule.
 **/.quay/relaxed-dispatch.jsonl
+# gap-goal-request-queue (GOAL-914 / AC-936, 2026-11-06): the goal-driver's REQUEST QUEUE
+# (.quay/goal-requests.jsonl) — one `submitted` row per `quay goal request` and one terminal row
+# (accepted / refused / not-evaluated, with consumedAt) per request the driver answered. Runtime state,
+# never git-tracked; same gitignored runtime-state family as goal-filing.jsonl / gate-events.jsonl.
+# ⚠️ It is ALSO the carrier AC-936's criterion reads, so it must live in the workspace the criterion
+# runs in — which is exactly why it is a runtime carrier and not a checked-in fixture.
+**/.quay/goal-requests.jsonl
 # gap-fan-in-workflow-lock-stale-runid-detached-holder (2026-08-28): the fan-in lock's
 # acquire/release event ledger (.quay/fan-in-lock-events.jsonl) + the fan-in lock's token
 # flag (.quay/fan-in-lock-token-*.json) + manager's fan-in failure classification
@@ -154,6 +170,13 @@ packages/quay/plugin/
 # Runtime state, never git-tracked; same family as worker-outcome.jsonl / fan-in-lock-events.jsonl.
 **/.quay/fan-in-semantic-fallback.jsonl
 **/.quay/fan-in-lock-token-*.json
+# gap-worktree-prebuild-dist-contract (2026-12-06): the mechanical fan-in's tree-keyed prebuilt
+# dist cache (`.quay/prebuilt-dist/<tree-sha>/`, written by worker-fan-in.ts ensurePrebuiltDist,
+# pruned to the 8 newest trees). Runtime state, never git-tracked — same family as the fan-in
+# logs above. ⛔ Deliberately NOT in plugin/scripts/quay-runtime-artifacts.txt: that manifest's
+# inclusion criterion excludes `<workspace>/.quay/` state (quay-init's static `.quay/*` rule
+# already covers it in a consumer project), so this is an unmarked per-carrier entry.
+**/.quay/prebuilt-dist/
 # gap-mech-fan-in-log-webui-visible-clickable (2026-08-28): the mechanical fan-in process log
 # (.quay/fan-in-<task>-<runId>.log) + its per-run suite log (.quay/fan-in-suite-<task>-<runId>.log) —
 # both runtime state, never git-tracked; a live file here dirtied the checkout and made
@@ -245,6 +268,12 @@ packages/quay/plugin/
 # prompt，改为落盘让 probe 惰性 Read（gap-meta-driver-probe-readings-inline-over-1mb）。运行态、
 # never git-tracked，与 state/round 同族；每轮原子覆写同一路径、不累积。
 **/.quay/meta-driver-readings.json
+# meta-driver 语义半的【切片读数载体】——上面那个单文件实测 753,799 B > Read 工具 256KB/文件上限，
+# 于是「Read that file」这条唯一取数路径在需要数字的轮次必然失败（gap-meta-buildprobeprompt）。
+# 改为一组按预算切片的 part 文件（manifest + part-NNN.json，合起来仍是同一份完整 readings），
+# prompt 只点名这些片。运行态、never git-tracked；每轮**整目录重建**、不累积。
+# ⚠️ 这一条不是可选项：未 ignore 的目录会以 `??` 出现在主检出，挡住 fan-in 的 clean-tree 检查。
+**/.quay/meta-driver-readings.parts/
 # meta-driver 第七类读数（动作记录失败聚合）的【扫描缓存】——一次全量语料扫描实测 ≥20 分钟
 # （5513 文件 / 3.93 GB，2026-09-12），故结果落盘、按 scan_ttl 复用。运行态、never git-tracked，
 # 与上面同族（gap-meta-driver-action-record-failure-aggregation-reading）。
@@ -713,3 +742,63 @@ meta/*.lock
 **/.quay/anchor-takeover.json
 **/.quay/anchor-desired.json
 **/.quay/anchor-kind-stops.json
+# anchor 退出记录 (gap-anchor-exit-without-trace-result-success): runtime state, one record per anchor
+# generation; the CAPTURED production artifact (.quay/anchor-exit-2026-12-04.json) is committed as a
+# fixture, the live carrier is not.
+**/.quay/anchor-exit-state.json
+# Runtime finding/diagnostic ledgers. These are workspace-local append-only outputs, not source fixtures;
+# the durable task record or curated docs/evidence artifact is the shareable surface. Keep each rule
+# explicit (no .quay catch-all); source-of-truth research ledgers such as discovery-portfolio.jsonl,
+# discovery-experience-ledger.jsonl, discovery-method-registry.jsonl and discovery-reflection-attempts.jsonl
+# remain visible until their retention/portability contract is decided.
+**/.quay/open-semantic-discovery-findings.jsonl
+**/.quay/open-semantic-discovery-model-budget.jsonl
+**/.quay/cross-project-dogfood-findings.jsonl
+**/.quay/cross-project-dogfood-model-budget.jsonl
+**/.quay/discovery-method-findings.jsonl
+**/.quay/fan-in-step-trace.jsonl
+**/.quay/fan-in-push-lag.jsonl
+# Bounded model-call captures can contain prompt/response excerpts; keep them local by default.
+**/.quay/open-semantic-discovery-call-captures/
+**/.quay/cross-project-dogfood-call-captures/
+**/.quay/architecture-review-call-captures/
+# Per-run test cost scratch: full-suite-runner owns `.quay/per-file-cpu-<shortRunId>/` and removes
+# that exact run directory only after measure-suite-reporter has consumed its .cpu/.mem readings.
+# Recovery policy: never sweep the glob while a suite may be active. A stale directory may be removed
+# only after confirming no active suite/runner and no live process has QUAY_PERFILE_CPU_DIR resolving
+# to that exact directory; if ownership is ambiguous, retain it. This scratch is not a durable carrier,
+# so it intentionally has no docs/carrier-registry.json entry.
+**/.quay/per-file-cpu-*/
+# gap-event-dispatch-wakeup-fallback (2026-12-11): the resident dispatch loop's wake carriers —
+# `.quay/dispatch-wake-events.jsonl` (append-only, one wake event per line, four classes) and
+# `.quay/dispatch-wake-cursor.json` (the consumer's consumed-line cursor). Runtime state, never
+# git-tracked; same gitignored runtime-state family as worker-outcome.jsonl / gate-events.jsonl — a
+# live file here dirties the checkout and makes fan-in-ff-merge's cleanTreeCheck refuse the ff.
+# The events carrier is declared in docs/carrier-registry.json (owner: plugin/scripts/driver-runtime.ts);
+# the cursor is `.json` (outside the registry's carrier-name predicate) and is covered here only.
+**/.quay/dispatch-wake-events.jsonl
+**/.quay/dispatch-wake-cursor.json
+# Shard-mode certificates (gap-suite-parallel-shard-binding): one `<run>/shard-<i>.json` per shard
+# plus `<run>/fan-in.json`, written under the TESTED checkout's .quay by suite-scheduler's shard
+# parent. They are per-run evidence, never tracked source; leaving them untracked would dirty the
+# tree and make fan-in's clean-tree ff refuse EVERY task. (No docs/carrier-registry.json entry:
+# registry names are *.jsonl / *-control.json / *-state.json, and these are plain per-run .json.)
+**/.quay/suite-shard-certs/
+# Raw A/B harness + per-round readings for the shard-mode experiment (gap-suite-parallel-shard-binding).
+# The TRACKED evidence is docs/analysis/suite-parallel-ab.json (aggregated readings); this directory is
+# the local raw log the aggregation is regenerated from, so it must never dirty the tree.
+**/.quay/shard-ab/
+# GOAL-918 / AC-968's throughput A/B carrier (.quay/throughput-ab.json) —
+# gap-goal918-throughput-ab-production-carrier. plugin/scripts/throughput-ab.ts writes ONE artifact
+# into the MAIN checkout's .quay/ (that is where AC-968's criterion reads it): the frozen baseline
+# arm, the candidate arm's window + accepted-landed rate, and the seeded bootstrap interval. Runtime
+# state, never git-tracked — the same family as goal-freshness-margin.json / worker-outcome.jsonl.
+# Per-carrier entry, deliberately: this repo has NO `.quay/` catch-all rule.
+**/.quay/throughput-ab.json
+# The refresh routine's STAGING artifact (tasks/gap-goal918-throughput-ab-carrier-freshness-refresh):
+# plugin/scripts/throughput-ab-refresh-routine.ts writes each fresh re-measure here, validates it, and
+# only then renames it onto the carrier above. It therefore exists on disk between "the producer
+# answered" and "the promotion succeeded" — and stays behind on a FAILED re-measure as the inspectable
+# record of what was measured. Runtime state of the very same family as the carrier: leaving it
+# untracked would dirty the main checkout and make fan-in's clean-tree ff refuse every task.
+**/.quay/throughput-ab.staging.json

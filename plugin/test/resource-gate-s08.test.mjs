@@ -89,9 +89,9 @@ test("AC99 — process-budget.sh --json emits ONE valid JSON document carrying t
 });
 
 
-test("AC99 — no --json ⇒ report text output is byte-identical (cap-from-gate back-compat)", () => {
+test("AC99 — no --json ⇒ text output keeps parser labels and distinguishes observation from veto", () => {
   const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "30", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" });
-  assert.match(r.stdout, /cpu_stall\(some avg10\)=30\.00  \[limit 60\]   ok/, "text cpu_stall line unchanged");
+  assert.match(r.stdout, /cpu_stall\(some avg10\)=30\.00  \[observation band < 60\]   ok/, "text PSI label and observation band must be printed");
   assert.match(r.stdout, /=> GO/, "text verdict line unchanged");
   assert.doesNotMatch(r.stdout, /^\s*\{/m, "text mode must not emit a JSON object on its own");
 });
@@ -196,7 +196,12 @@ test("AC1/AC3/AC4/AC6 — REAL host, ONE run: hung (0-CPU) test-shaped processes
     kids.push(busy);
     // Let every child exec and settle into its steady state before the snapshot (a not-yet-exec'd
     // child still carries its parent's cmdline and would otherwise race the classifier).
-    spawnSync("sleep", ["1.5"]);
+    // ⚠️ The settle must be COMFORTABLY longer than the default 1000 ms sampling window: since
+    // gap-process-budget-in-use-undercounts-real-test-load the liveness axis has a THIRD state
+    // ("starting" = 0 ticks but younger than the window), so a control that is only barely older than
+    // the window would be filed as `starting` instead of `hung`. 2.5 s is the age the hung verdict
+    // needs (AC3's "0 tick + 老年龄"), with 1.5 s of margin.
+    spawnSync("sleep", ["2.5"]);
 
     const r = spawnSync("bash", [PROCESS_BUDGET, "--json"], {
       cwd: REPO_ROOT,

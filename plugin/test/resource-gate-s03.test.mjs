@@ -25,7 +25,7 @@
 // SPLIT from resource-gate.test.mjs by gap-suite-split-15-over-30s-test-files — shard 3/8 (8 tests). Shared fixtures: ./helpers/resource-gate-harness.mjs (single source).
 
 import { test } from "node:test";
-import { REPO_ROOT, assert, concurrentSuiteSlots, currentDefaultConcurrency, defaultLaneCount, defaultTestConcurrency, derivedConcurrency, fs, hostParallelism, os, path, runGate, spawnSync, withSeams } from "./helpers/resource-gate-harness.mjs";
+import { HOST_SHARE_SINGLE, REPO_ROOT, assert, concurrentSuiteSlots, currentDefaultConcurrency, defaultLaneCount, defaultTestConcurrency, derivedConcurrency, fs, hostParallelism, os, path, runGate, spawnSync, withSeams } from "./helpers/resource-gate-harness.mjs";
 
 test("gate FAILS CLOSED when free -m is unreadable", () => {
   const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "10", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "unmeasurable" }, ["--for", "full-suite"]);
@@ -119,6 +119,14 @@ test("AC5 — formula derives max(1, floor(nproc × oversub / S)); the DEFAULT e
   // in_use, so pin it to 0 (idle baseline) to compare against derivedConcurrency(...,inUse=0).
   const prevInUse = process.env.RESOURCE_GATE_TEST_NODE_PROCS;
   process.env.RESOURCE_GATE_TEST_NODE_PROCS = "0";
+  // The host-share DEFAULT must ALSO be hermetic here (gap-suite-default-oversubscription-assumes-
+  // dedicated-host): this block deliberately deletes the oversub seam, so without a pinned
+  // declaration the derivation would divide by whatever this host declares (or the conservative
+  // fallback) and the comparison against the PRE-share formula would red. Patch to the `sharers: 1`
+  // fixture so this assertion keeps pinning the formula shape; the share itself is pinned by
+  // suite-default-host-share.test.mjs.
+  const prevShare = process.env.QUAY_HOST_SHARE_FILE;
+  process.env.QUAY_HOST_SHARE_FILE = HOST_SHARE_SINGLE;
   const pinTmp = fs.mkdtempSync(path.join(os.tmpdir(), "rg-pin5-"));
   const pinBase = path.join(pinTmp, "full-suite.lock");
   fs.writeFileSync(`${pinBase}.concurrency`, "2", "utf8");
@@ -146,6 +154,8 @@ test("AC5 — formula derives max(1, floor(nproc × oversub / S)); the DEFAULT e
     else process.env.RESOURCE_GATE_OVERSUBSCRIPTION = prevRGOver;
     if (prevInUse === undefined) delete process.env.RESOURCE_GATE_TEST_NODE_PROCS;
     else process.env.RESOURCE_GATE_TEST_NODE_PROCS = prevInUse;
+    if (prevShare === undefined) delete process.env.QUAY_HOST_SHARE_FILE;
+    else process.env.QUAY_HOST_SHARE_FILE = prevShare;
     fs.rmSync(pinTmp, { recursive: true, force: true });
   }
 });

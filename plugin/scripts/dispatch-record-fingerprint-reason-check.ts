@@ -46,6 +46,7 @@ import {
   reasonIsSubstantive,
   type DispatchRecord,
 } from "./dispatch-record.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 // 数据基线（2026-08-16，manager 裁定「writer 漏出 2 条，按 pre-existing 放行，不立案」）：字段 08-14
 // df9ce806 已落地 + writer fail-closed，但 08-15 仍有 2 条记录被写出缺 fingerprint——成因未查（发生率 2，
@@ -183,6 +184,6 @@ export function main(argv: string[]): number {
 }
 
 // Direct entry guard (gate-script-base convention): run main() only when this module is the entry point.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "dispatch-record-fingerprint-reason-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

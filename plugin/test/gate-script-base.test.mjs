@@ -26,17 +26,22 @@ import {
   verdictExitCode,
   VERDICT_EXIT_CODE,
   flagValue,
+  stringFlag,
   resolveRoot,
   parseJsonArg,
   createSelftest,
+  createAssertionAccumulator,
   readJsonLines,
   readJsonlLines,
   readJsonOrNull,
+  appendJsonlLineStrict,
   appendJsonlRecords,
   git,
   serializeSortedJson,
   toEpochSeconds,
+  sleep,
 } from "../scripts/gate-script-base.ts";
+import { codeOnlyText } from "../scripts/source-text-lib.ts";
 
 /** plugin/scripts — derived from THIS file's location so the source-scan control below cannot drift. */
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts");
@@ -893,9 +898,21 @@ function fileOf(text) {
 // mirror-full-suite-state.ts's `readCurrentState` and red-window-triage.ts's `readState`. Both now
 // read through the base. `readCurrentState` stays EXPORTED (worker-fan-in.ts / worker-driver.ts / the
 // mirror test import it by that name) but delegates; `readState` was private and is gone.
+//
+// architecture-analysis finding `dup-readjson-private-pair-host-doctor-host-parity` named two MORE
+// private copies (`readJson` in host-doctor.ts and host-parity-check.ts, identical body, differing
+// only in the parameter name); the same body was also still inlined in suite-state-trigger.ts. All
+// three now read through the base, and the guard below is the CLASS predicate — it is driven by the
+// carrier list, so a future copy is a one-line addition here, not a new test.
 
-/** The two modules that carried a byte-identical private copy of the parse-or-null reader. */
-const PARSE_OR_NULL_CARRIERS = ["mirror-full-suite-state.ts", "red-window-triage.ts"];
+/** Every module that carried a byte-identical private copy of the parse-or-null reader. */
+const PARSE_OR_NULL_CARRIERS = [
+  "mirror-full-suite-state.ts",
+  "red-window-triage.ts",
+  "host-doctor.ts",
+  "host-parity-check.ts",
+  "suite-state-trigger.ts",
+];
 
 test("readJsonOrNull: defined exactly ONCE under plugin/scripts (gate-script-base.ts)", () => {
   const defs = scriptTsFiles().filter((f) => /\bfunction readJsonOrNull\b/.test(sourceOf(f)));
@@ -906,7 +923,7 @@ test("readJsonOrNull: defined exactly ONCE under plugin/scripts (gate-script-bas
   );
 });
 
-test("readJsonOrNull: neither former carrier re-inlines the body, and each IMPORTS the shared one", () => {
+test("readJsonOrNull: no former carrier re-inlines the body, and each IMPORTS the shared one", () => {
   for (const f of PARSE_OR_NULL_CARRIERS) {
     const src = sourceOf(f);
     // The extracted BODY — not the symbol — is what must be gone: a carrier may keep its own name
@@ -916,9 +933,24 @@ test("readJsonOrNull: neither former carrier re-inlines the body, and each IMPOR
       /JSON\.parse\(fs\.readFileSync\(/,
       `${f} must not keep a private parse-or-null body (import readJsonOrNull instead)`,
     );
+    // ⛔ The predicate above is NOT the whole class: the host-doctor/host-parity copies parsed a
+    // `readText()` result, so `/JSON\.parse\(fs\.readFileSync\(/` never matched them even before they
+    // were merged (verified on the pre-fix sources — hard rule 2's "dry-run on a known-true sample").
+    // The named declaration is the other observable shape, and it is the one the finding named.
+    // ⚠️ Limit, stated so a green run is not over-read (hard rule 3b): this is a name+shape predicate,
+    // not a parser — a copy under some other name would pass both halves and must be caught by the
+    // instrument (archguard), not by this guard.
+    assert.doesNotMatch(
+      src,
+      /\bfunction\s+readJson\b/,
+      `${f} declares a private readJson; import readJsonOrNull from the base instead`,
+    );
+    // Quote style is not the subject: the three architecture-analysis carriers import with single
+    // quotes, the two semantic-dedup-scan ones with double. Pinning one style would have made this
+    // half of the guard pass for the wrong reason (hard rule 2 — judge the import, not its spelling).
     assert.match(
       src,
-      /import \{[^}]*\breadJsonOrNull\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      /import \{[^}]*\breadJsonOrNull\b[^}]*\} from ["']\.\/gate-script-base\.ts["']/,
       `${f} does not import readJsonOrNull from the base`,
     );
   }
@@ -1543,4 +1575,650 @@ test("toEpochSeconds: shared ISO→epoch-seconds conversion, no private copy lef
     assert.match(src, IMPORT_RE, `${rel} must import toEpochSeconds from gate-script-base.ts`);
   }
   assert.match(sourceOf("gate-script-base.ts"), /export function toEpochSeconds\s*\(/, "the shared definition lives here");
+});
+
+// ── sleep: the ONE async sleep for plugin/scripts ───────────────────────────────────────────────────
+//
+// semantic-dedup-scan finding `sleep-duplicates-existing-export` (`.quay/routine-findings.jsonl`,
+// routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1794036444725`, kind
+// `byte-identical-body`, verdict `real-duplication`, requested action `merge`). THREE carriers each
+// carried the same one-liner `new Promise(r => setTimeout(r, ms))` while `driver-runtime.ts` exported a
+// FOURTH copy of the same body — i.e. they duplicated an existing export, not an absent one.
+//
+// Disposition: the base is the single definition. All three carriers already imported
+// `gate-script-base`, and the base sits BELOW driver-runtime in the dependency graph (driver-runtime
+// imports the base; the reverse never happens) — so making the tiny `suite-load-sampler.ts` import the
+// 5k-line kernel would have inverted the layering. `driver-runtime.ts` now imports the base's function
+// and RE-EXPORTS it, because `sleep` is part of that kernel's public surface; a re-export is pinned
+// below to the SAME function object (a copy would be a different object).
+//
+// 硬规则 5b sweep — the same idiom grepped across `plugin/scripts/*.ts`: 8 hits (the 4 above + the base
+// + the 3 below), plus 1 outside the package. Recorded, NOT folded; each is a different
+// symbol/contract or outside the package boundary this task closes:
+//   • `start-drivers.ts:491` — one-liner with a different parameter name (`resolve`); the scanner did
+//     not group it into this byte-identical cluster.
+//   • `full-suite-runner.ts:2983` — `leakSweepDelay`, a distinct named bounded-wait contract.
+//   • `open-semantic-discovery-routine.ts:3922` — an inline `opts.sleepFn ??` fallback, no declaration.
+//   • `packages/quay/src/cli/server.ts:495` — a different package (Core cannot import plugin/scripts).
+// ⛔ If a later round rules those ARE the same concept, this list is where that sweep starts.
+
+/** The one-liner, whitespace-insensitive. Plain string compare beats a clever regex here: the copies
+ *  differed only by the parameter name and the optional `Promise<void>` type argument. */
+const SLEEP_ONELINERS = [
+  "newPromise((r)=>setTimeout(r,ms))",
+  "newPromise<void>((r)=>setTimeout(r,ms))",
+  "newPromise((resolve)=>setTimeout(resolve,ms))",
+  "newPromise<void>((resolve)=>setTimeout(resolve,ms))",
+];
+const SLEEP_NORMALIZE = (s) => s.replace(/\s+/g, "");
+const carriesSleepOneLiner = (code) => SLEEP_ONELINERS.some((one) => SLEEP_NORMALIZE(code).includes(one));
+
+/** `sleep` introduced as a binding (function/const/let/var). Position-based (硬规则 2): the argument is
+ *  already comment-blanked by `codeOnlyText`, so the doc comments naming `sleep` do not count. */
+const SLEEP_DECL_RE = /\b(?:function|const|let|var)\s+sleep\b/;
+
+/** Pre-extraction bodies, verbatim from `develop` at the commit before this finding was disposed.
+ *  Known-true samples: a predicate that stopped matching the real idiom must go RED here rather than
+ *  passing vacuously (硬规则 4c). */
+const SLEEP_PRE_EXTRACTION_SAMPLES = [
+  "const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));",
+  "const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));",
+  "  return new Promise((r) => setTimeout(r, ms));",
+  "const leakSweepDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));",
+];
+/** A neighbour with a DIFFERENT contract that must NOT match, or the ratchet would red on legitimate
+ *  code and get "fixed" by weakening it. */
+const NOT_A_SLEEP_SAMPLE = "const delay = setTimeout(() => resolve(), ms);";
+
+/** The four carriers the finding named. */
+const SLEEP_FORMER_CARRIERS = [
+  "discovery-method-routine.ts",
+  "psi-failure-correlation-check.ts",
+  "suite-load-sampler.ts",
+  "driver-runtime.ts",
+];
+
+test("sleep: the body predicate MATCHES every pre-extraction copy (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of SLEEP_PRE_EXTRACTION_SAMPLES.entries()) {
+    assert.ok(carriesSleepOneLiner(sample), `the scan would have MISSED pre-extraction sleep sample #${i + 1} — the ratchet is vacuous`);
+  }
+  assert.equal(carriesSleepOneLiner(NOT_A_SLEEP_SAMPLE), false, "a different delay idiom must not match");
+});
+
+test("sleep: resolves after the requested delay (Promise, never a throw)", async () => {
+  const p = sleep(20);
+  assert.equal(typeof p.then, "function");
+  const started = Date.now();
+  await p;
+  // Lower bound only — an upper bound would be a load-sensitive assertion (this repo has been burned
+  // by those: a green suite on an idle host is not evidence about a loaded one).
+  assert.ok(Date.now() - started >= 10, "sleep returned before its delay");
+});
+
+test("sleep: no former carrier declares it, and each IMPORTS it from the base (extracted ≠ deleted)", () => {
+  const IMPORT_RE = /import\s*\{[^}]*\bsleep\b[^}]*\}\s*from\s*"\.\/gate-script-base\.ts"/;
+  for (const rel of SLEEP_FORMER_CARRIERS) {
+    const code = codeOnlyText(sourceOf(rel));
+    assert.equal(carriesSleepOneLiner(code), false, `${rel} still carries a copy of the sleep one-liner`);
+    assert.doesNotMatch(code, SLEEP_DECL_RE, `${rel} still declares sleep`);
+    // Deleting the private copy without importing the shared one would still link-check, so this half
+    // is not redundant — it distinguishes "extracted" from "deleted".
+    assert.match(sourceOf(rel), IMPORT_RE, `${rel} must import sleep from gate-script-base.ts`);
+  }
+  assert.match(
+    codeOnlyText(sourceOf("gate-script-base.ts")),
+    /export function sleep\s*\(/,
+    "the shared definition lives in gate-script-base.ts",
+  );
+});
+
+test("sleep: driver-runtime re-exports the SAME function object (a re-export, not a fourth copy)", async () => {
+  const { sleep: kernelSleep } = await import("../scripts/driver-runtime.ts");
+  assert.equal(kernelSleep, sleep, "driver-runtime.ts must re-export gate-script-base.sleep, not define its own");
+});
+
+// ── appendJsonlLineStrict: the FAIL-LOUD single-record appender is a single source ─────────────────
+//
+// semantic-dedup-scan finding `doc-develop-sync-vs-push-lag-event` (`.quay/routine-findings.jsonl`,
+// routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1794036444725`, kind
+// `byte-identical-body`, verdict `real-duplication`, requested action `extract`) named
+// `driver-filters.writeDocDevelopSyncEvent` and `fan-in-push-lag-check.appendPushLagEvent` as
+// byte-identical bodies differing ONLY in their REL path constant. Both now delegate to
+// `appendJsonlLineStrict` and keep their historical exported names (their call sites and tests
+// import those names; `escalateToSemanticSync` additionally depends on the writer THROWING).
+//
+// ⚠️ SCOPE — deliberately the CLUSTER, not the whole tree. The same scan round filed (and the rate
+// gate rejected) `single-record-jsonl-appenders`, naming six MORE byte-identical appenders
+// (`dispatch-record`, `driver-runtime`, `pool-quality-judge`, `semantic-face-dispatch-record`,
+// `worker-driver`, `architecture-review-cluster`). Those are a DIFFERENT finding with their own
+// disposition; folding them in here would silently widen this task past its Touches. The ratchet
+// therefore pins the two carriers it actually extracted, exactly like the `toEpochSeconds` block.
+const STRICT_SINGLE_APPENDER_RE =
+  /fs\.mkdirSync\(path\.dirname\((\w+)\),\{recursive:true\}\);fs\.appendFileSync\(\1,JSON\.stringify\([^;]+?\)\+"\\n","utf8"\);return\1;/;
+const STRIP_ALL_WS = (s) => s.replace(/\s+/g, "");
+
+/** The two pre-extraction bodies, verbatim from `develop` at the commit before this finding was
+ *  disposed. Known-true samples for the predicate (硬规则 4c: a ratchet whose predicate stopped
+ *  matching the real idiom must go RED, not pass vacuously). */
+const STRICT_SINGLE_APPENDER_SAMPLES = [
+  `export function writeDocDevelopSyncEvent(root: string, record: Record<string, unknown>): string {
+  const file = path.join(root, DOC_DEVELOP_SYNC_EVENT_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\\n", "utf8");
+  return file;
+}`,
+  `export function appendPushLagEvent(root: string, record: Record<string, unknown>): string {
+  const file = path.join(root, PUSH_LAG_EVENT_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\\n", "utf8");
+  return file;
+}`,
+];
+
+/** Neighbours with DIFFERENT contracts that must NOT match, or the ratchet reds on legitimate code
+ *  and gets "fixed" by weakening it: the best-effort sibling (no `"utf8"`, swallows, returns void)
+ *  and the batch appender (map/join, count return). */
+const BEST_EFFORT_SINGLE_SAMPLE = `export function appendJsonlLine(file: string, entry: Record<string, unknown>): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(entry) + "\\n");
+  } catch {
+  }
+}`;
+const BATCH_SAMPLE_FOR_STRICT_PREDICATE = `  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, records.map((r) => JSON.stringify(r) + "\\n").join(""), "utf8");
+  return records.length;`;
+
+/** The two files the finding named (its "involved files"). */
+const STRICT_SINGLE_FORMER_CARRIERS = ["driver-filters.ts", "fan-in-push-lag-check.ts"];
+
+/** The public names each carrier must KEEP — sibling modules and tests import them by name. */
+const STRICT_SINGLE_KEPT_EXPORTS = {
+  "driver-filters.ts": "writeDocDevelopSyncEvent",
+  "fan-in-push-lag-check.ts": "appendPushLagEvent",
+};
+
+test("appendJsonlLineStrict: the predicate MATCHES both pre-extraction bodies (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of STRICT_SINGLE_APPENDER_SAMPLES.entries()) {
+    assert.match(
+      STRIP_ALL_WS(sample),
+      STRICT_SINGLE_APPENDER_RE,
+      `the scan would have MISSED pre-extraction carrier sample #${i + 1} — the ratchet is vacuous`,
+    );
+  }
+  assert.doesNotMatch(STRIP_ALL_WS(BEST_EFFORT_SINGLE_SAMPLE), STRICT_SINGLE_APPENDER_RE, "the best-effort sibling must not match");
+  assert.doesNotMatch(STRIP_ALL_WS(BATCH_SAMPLE_FOR_STRICT_PREDICATE), STRICT_SINGLE_APPENDER_RE, "the batch appender must not match");
+});
+
+test("appendJsonlLineStrict: no former carrier re-inlines the body, and each IMPORTS the shared one", () => {
+  for (const f of STRICT_SINGLE_FORMER_CARRIERS) {
+    const src = sourceOf(f);
+    assert.doesNotMatch(
+      STRIP_ALL_WS(src),
+      STRICT_SINGLE_APPENDER_RE,
+      `${f} must not re-inline the fail-loud appender body (import appendJsonlLineStrict instead)`,
+    );
+    // Deleting the private body without importing the shared one would still pass the line above, so
+    // this half is not redundant — it distinguishes "extracted" from "deleted".
+    assert.match(
+      src,
+      /import \{[^}]*\bappendJsonlLineStrict\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      `${f} does not import appendJsonlLineStrict from the base`,
+    );
+    assert.match(src, /\bappendJsonlLineStrict\(/, `${f} imports the shared appender but never calls it`);
+    assert.match(
+      src,
+      new RegExp(`export function ${STRICT_SINGLE_KEPT_EXPORTS[f]}\\b`),
+      `${f} dropped its exported name ${STRICT_SINGLE_KEPT_EXPORTS[f]}, which callers import`,
+    );
+  }
+  assert.match(sourceOf("gate-script-base.ts"), /export function appendJsonlLineStrict\s*\(/, "the shared definition lives here");
+});
+
+test("appendJsonlLineStrict: byte-identical to the pre-extraction body on a battery of records", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "append-jsonl-strict-"));
+  try {
+    /** The pre-extraction body, kept verbatim as the oracle. */
+    const oracle = (root, rel, record) => {
+      const file = path.join(root, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\n", "utf8");
+      return file;
+    };
+    const records = [
+      { event: "escalate" },
+      { event: "aligned", ahead: 0, behind: 3 },
+      { event: "x", ts: "2026-01-01T00:00:00.000Z" }, // a record-level ts still WINS over the stamp
+      {},
+    ];
+    for (const [i, record] of records.entries()) {
+      const dirA = path.join(tmp, `oracle-${i}`, "nested");
+      const dirB = path.join(tmp, `shared-${i}`, "nested");
+      const fileA = oracle(dirA, path.join("carrier.jsonl"), record);
+      const fileB = appendJsonlLineStrict(path.join(dirB, "carrier.jsonl"), { ts: new Date().toISOString(), ...record });
+      const strip = (l) => l.replace(/"ts":"[^"]+"/, '"ts":"<stamp>"');
+      assert.equal(strip(fs.readFileSync(fileB, "utf8")), strip(fs.readFileSync(fileA, "utf8")), `record #${i} must be byte-identical`);
+      assert.equal(fileB, path.join(dirB, "carrier.jsonl"), "returns the file it wrote to");
+    }
+    // One record = one appended line, and the parent directories were created.
+    const multi = path.join(tmp, "multi", "deep", "carrier.jsonl");
+    appendJsonlLineStrict(multi, { a: 1 });
+    appendJsonlLineStrict(multi, { a: 2 });
+    assert.equal(fs.readFileSync(multi, "utf8").trimEnd().split("\n").length, 2, "two calls ⇒ two JSONL lines");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("appendJsonlLineStrict: a write failure THROWS (⛔ unlike the best-effort sibling, which swallows)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "append-jsonl-strict-fail-"));
+  try {
+    // A regular FILE where the appender needs a parent DIRECTORY: mkdirSync throws ENOTDIR.
+    const blocker = path.join(tmp, "blocker");
+    fs.writeFileSync(blocker, "not a directory");
+    assert.throws(
+      () => appendJsonlLineStrict(path.join(blocker, "carrier.jsonl"), { event: "x" }),
+      /EEXIST|ENOTDIR|already exists|not a directory/i,
+      "the fail-loud contract is what escalateToSemanticSync turns into {ok:false, ledger:null}",
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ── createAssertionAccumulator: the non-fail-fast `ok(cond, msg)` printer is a single source ────────
+//
+// semantic-dedup-scan finding `ok-assertion-accumulator` (`.quay/routine-findings.jsonl`, routine
+// `semantic-dedup-scan`, runId `semantic-dedup-scan-1794222946369`, kind `byte-identical-body`,
+// verdict `real-duplication`, requested action `extract`) named two carriers that each declared a
+// module-level `let failures = 0` plus a byte-identical `ok(cond, msg)` PASS/FAIL printer:
+//   plugin/scripts/codex-stage1-live-proof-audit.ts:39
+//   plugin/scripts/codex-stage1-live-proof-check.ts:38
+// Both now delegate to `createAssertionAccumulator`. The finding's Effect Prediction is
+// `concept_recurs_after_merge: false`, so the ratchet below is FAMILY-WIDE: a third private copy
+// cannot reappear anywhere under plugin/scripts without reddening it.
+//
+// ⛔ The predicate is STRUCTURAL and POSITIONAL (硬规则 2): it matches the printer's BODY, not the
+// name `ok` — a name test would (a) miss a copy renamed `assertOk` and (b) red on the unrelated
+// `ok(payload)` MCP response helper. Comment/code-position is handled by codeOnlyText where a
+// declaration is what matters; the body predicate below runs on the raw source because the emitted
+// `PASS:`/`FAIL:` template literals ARE the idiom being detected.
+
+/** The printer's body, whitespace-insensitive: `if (cond) console.log(`PASS: ${msg}`); else
+ *  { failures++; console.error(`FAIL: ${msg}`); }`. */
+const OK_ASSERTION_PRINTER_RE =
+  /if\((\w+)\)console\.log\(`PASS:\$\{(\w+)\}`\);else\{(?:\w+\+\+|\w+\+=1);console\.error\(`FAIL:\$\{(\w+)\}`\);\}/;
+
+/** Pre-extraction bodies, verbatim from `develop` at the commit before this finding was disposed.
+ *  Known-true samples (硬规则 4c): a predicate that stopped matching the real idiom must go RED here
+ *  rather than passing vacuously. */
+const OK_ASSERTION_PRE_EXTRACTION_SAMPLES = [
+  `let failures = 0;
+function ok(cond: boolean, msg: string): void {
+  if (cond) console.log(\`PASS: \${msg}\`);
+  else {
+    failures++;
+    console.error(\`FAIL: \${msg}\`);
+  }
+}`,
+  // The same body with `failures += 1` — accepted so a future re-copy spelled that way is caught too.
+  `function ok(cond: boolean, msg: string): void {
+  if (cond) console.log(\`PASS: \${msg}\`);
+  else {
+    failures += 1;
+    console.error(\`FAIL: \${msg}\`);
+  }
+}`,
+];
+
+/** Neighbours with DIFFERENT contracts that must NOT match, or the ratchet reds on legitimate code
+ *  and gets "fixed" by weakening it. */
+const NOT_AN_OK_PRINTER_SAMPLES = [
+  // createSelftest's "counters" flavor: FAIL-only (a passing case prints nothing), no PASS arm.
+  `  if (condition) {
+      pass++;
+      return;
+    }
+    fail++;
+    console.error(\`FAIL: \${name}\${detail ? \` — \${detail}\` : ""}\`);`,
+  // makeCliFail: a usage/environment-error reporter, prefixes instead of PASS/FAIL, returns 2.
+  `    if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
+    else console.error(\`\${prefix}: \${msg}\`);
+    return 2;`,
+  // control-plane-http.ts:84 — an MCP RESPONSE helper (builds an object, prints nothing).
+  `  const ok = (payload: unknown) => ({
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+  });`,
+];
+
+/** The two files the finding named (its "involved files"). */
+const OK_ASSERTION_FORMER_CARRIERS = [
+  "codex-stage1-live-proof-audit.ts",
+  "codex-stage1-live-proof-check.ts",
+];
+
+const OK_STRIP_WS = (s) => s.replace(/\s+/g, "");
+
+test("createAssertionAccumulator: the predicate MATCHES both pre-extraction bodies (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of OK_ASSERTION_PRE_EXTRACTION_SAMPLES.entries()) {
+    assert.match(
+      OK_STRIP_WS(sample),
+      OK_ASSERTION_PRINTER_RE,
+      `the scan would have MISSED pre-extraction printer sample #${i + 1} — the ratchet is vacuous`,
+    );
+  }
+  for (const [i, sample] of NOT_AN_OK_PRINTER_SAMPLES.entries()) {
+    assert.doesNotMatch(
+      OK_STRIP_WS(sample),
+      OK_ASSERTION_PRINTER_RE,
+      `neighbour #${i + 1} has a DIFFERENT contract and must not match`,
+    );
+  }
+});
+
+test("createAssertionAccumulator: the ok(cond,msg) printer is declared NOWHERE under plugin/scripts", () => {
+  const defs = scriptTsFiles().filter((f) => OK_ASSERTION_PRINTER_RE.test(OK_STRIP_WS(sourceOf(f))));
+  assert.deepEqual(
+    defs,
+    [],
+    `no module-level ok(cond,msg) PASS/FAIL printer may be declared (use createAssertionAccumulator); found in: ${defs.join(", ") || "none"}`,
+  );
+});
+
+test("createAssertionAccumulator: no former carrier re-inlines the printer, and each IMPORTS and CALLS the shared one", () => {
+  for (const f of OK_ASSERTION_FORMER_CARRIERS) {
+    const src = sourceOf(f);
+    assert.doesNotMatch(src, OK_ASSERTION_PRINTER_RE, `${f} must not re-inline the printer body`);
+    assert.doesNotMatch(
+      codeOnlyText(src),
+      /^\s*let\s+failures\b/m,
+      `${f} must not keep its own module-level failure tally`,
+    );
+    // Deleting the private copy without importing the shared one would still link-check, so this half
+    // is not redundant — it distinguishes "extracted" from "deleted".
+    assert.match(
+      src,
+      /import \{[^}]*\bcreateAssertionAccumulator\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      `${f} does not import createAssertionAccumulator from the base`,
+    );
+    assert.match(src, /\bcreateAssertionAccumulator\(\)/, `${f} imports the accumulator but never constructs one`);
+    assert.match(
+      src,
+      /\bprocess\.exit\(report\(/,
+      `${f} must hand the accumulator's exit code to process.exit (report() does not exit on its own)`,
+    );
+  }
+  assert.match(
+    codeOnlyText(sourceOf("gate-script-base.ts")),
+    /export function createAssertionAccumulator\s*\(/,
+    "the shared definition lives in gate-script-base.ts",
+  );
+});
+
+test("createAssertionAccumulator: PASS lines go to stdout, FAIL lines to stderr, and report() returns the exit code", () => {
+  // All-pass arm.
+  const passing = createAssertionAccumulator();
+  const green = captureBoth(() => {
+    passing.ok(true, "alpha");
+    passing.ok(true, "beta");
+    return passing.report({ pass: "SUMMARY PASS", fail: (n) => `SUMMARY FAIL: ${n}` });
+  });
+  assert.equal(green.value, 0, "an all-passed run reports exit 0");
+  assert.equal(passing.failures, 0);
+  assert.equal(green.err(), "", "no assertion failed ⇒ nothing on stderr");
+  assert.equal(
+    green.out(),
+    "PASS: alpha\nPASS: beta\n\nSUMMARY PASS\n",
+    "PASS lines and the summary both go to stdout, separated by the blank line the carriers printed",
+  );
+
+  // Mixed arm — the tally, the stream split, and the count interpolated into the sentence.
+  const mixed = createAssertionAccumulator();
+  const red = captureBoth(() => {
+    mixed.ok(true, "alpha");
+    mixed.ok(false, "beta");
+    mixed.ok(false, "gamma");
+    return mixed.report({ pass: "SUMMARY PASS", fail: (n) => `SUMMARY FAIL: ${n} assertion(s)` });
+  });
+  assert.equal(red.value, 1, "any failure reports exit 1");
+  assert.equal(mixed.failures, 2);
+  assert.equal(red.out(), "PASS: alpha\n\n", "the pass line is stdout; the blank separator is stdout");
+  assert.equal(
+    red.err(),
+    "FAIL: beta\nFAIL: gamma\nSUMMARY FAIL: 2 assertion(s)\n",
+    "FAIL lines AND the fail summary go to stderr (failures must not pollute the pass stream)",
+  );
+});
+
+test("createAssertionAccumulator: ok() never exits or throws, so every assertion in a run is evaluated", () => {
+  const acc = createAssertionAccumulator();
+  captureBoth(() => {
+    // A fail-fast printer would stop the world here; this one must keep going and tally.
+    acc.ok(false, "first failure");
+    acc.ok(false, "second failure");
+    acc.ok(true, "still evaluated");
+  });
+  assert.equal(acc.failures, 2, "both failures were counted — the run did not stop at the first");
+});
+
+test("createAssertionAccumulator: byte-identical to the pre-extraction printer on a battery of runs", () => {
+  /** The pre-extraction implementation, kept verbatim as the oracle for BOTH streams and the exit
+   *  path (the two carriers' summary block: blank line, then pass|fail sentence, then exit 1|0). */
+  const oracle = (cases, summary) => {
+    let failures = 0;
+    const out = [];
+    const err = [];
+    const log = (...a) => out.push(a.join(" ") + "\n");
+    const errlog = (...a) => err.push(a.join(" ") + "\n");
+    for (const [cond, msg] of cases) {
+      if (cond) log(`PASS: ${msg}`);
+      else {
+        failures++;
+        errlog(`FAIL: ${msg}`);
+      }
+    }
+    log("");
+    if (failures > 0) {
+      errlog(summary.fail(failures));
+      return { code: 1, out: out.join(""), err: err.join("") };
+    }
+    log(summary.pass);
+    return { code: 0, out: out.join(""), err: err.join("") };
+  };
+  const batteries = [
+    [],
+    [[true, "only one"]],
+    [[false, "only a failure"]],
+    // The exact verdict shapes the two carriers print, plus a msg containing spaces and punctuation.
+    [[true, "label: task read back from the authoritative store (quay task view exit 0)"],
+     [false, "label: edit actually changed content (before != after)"],
+     [true, "casNegative: target content hash unchanged (before == after)"]],
+  ];
+  for (const [i, cases] of batteries.entries()) {
+    const summary = { pass: `RUN ${i} PASS`, fail: (n) => `RUN ${i} FAIL: ${n}` };
+    const want = oracle(cases, summary);
+    const acc = createAssertionAccumulator();
+    const got = captureBoth(() => {
+      for (const [cond, msg] of cases) acc.ok(cond, msg);
+      return acc.report(summary);
+    });
+    assert.equal(got.out(), want.out, `battery #${i}: stdout drifted from the pre-extraction printer`);
+    assert.equal(got.err(), want.err, `battery #${i}: stderr drifted from the pre-extraction printer`);
+    assert.equal(got.value, want.code, `battery #${i}: exit code drifted`);
+  }
+});
+
+test("createAssertionAccumulator: deleting the shared export makes a carrier import fail (the mechanism is real)", () => {
+  withTempDir("assertion-accumulator-negctl-", (dir) => {
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export const OTHER = 1;\n");
+    fs.writeFileSync(
+      path.join(dir, "consumer.ts"),
+      'import { createAssertionAccumulator } from "./gate-script-base.ts";\nconsole.log(createAssertionAccumulator);\n',
+    );
+    const missing = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.notEqual(missing.status, 0, "a consumer importing an absent export must fail to link");
+
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export function createAssertionAccumulator() { return {}; }\n");
+    const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.equal(present.status, 0, "the same consumer links once the export is present");
+  });
+});
+
+// ── stringFlag: the ONE flags-record narrow for plugin/scripts ──────────────────────────────────────
+//
+// semantic-dedup-scan finding `string-flag-x4` (`.quay/routine-findings.jsonl`, routine
+// `semantic-dedup-scan`, runId `semantic-dedup-scan-1797055050918`, concept_key
+// `semantic-dedup-scan|string-flag-x4`, kind `byte-identical-body`, verdict `real-duplication`,
+// requested action `export from gate-script-base.ts next to flagValue and call it from all four
+// probes`). FOUR probes each declared a private arity-1 closure over their OWN `parsed.flags`:
+//     const stringFlag = (name: string): string | undefined => {
+//       const value = parsed.flags[name];
+//       return typeof value === 'string' ? value : undefined;
+//     };
+// All four ALREADY imported `gate-script-base.ts`, so the shared home existed and the copies were
+// pure maintainability debt — the same disposition flagValue / resolveRoot / parseJsonArg got.
+//
+// `flags` is the FIRST parameter (not closed over) so the token source stays visible at the call site:
+// `stringFlag(parsed.flags, "timeout")` — flagValue's own stated contract, applied one stage later
+// (flagValue reads RAW argv; stringFlag reads parseArgs()'s typed result).
+//
+// 硬规则 5b sweep — the same two-line body grepped across the tree (code positions only, 硬规则 2),
+// AFTER the extraction:
+//   • the exact narrowing body ⇒ 1 hit, `gate-script-base.ts`. The four carriers are gone.
+//   • `parsed.flags[...]` under ANY narrower ⇒ 2 hits: the base, and `shell-exec-bench.ts:1129`'s
+//     `str(name)` = `typeof v === "string" && v.length > 0 ? v : undefined`. That one deliberately
+//     reads a passed-but-EMPTY `--root ""` as ABSENT so a later guard (line ~1151) turns it into a
+//     usage error — folding it into `stringFlag` (which answers `""`) would silently disable that
+//     guard. A DIFFERENT contract; recorded, NOT folded.
+//   • the generic `typeof x === 'string' ? x : undefined` narrow ⇒ 10 hits; the other eight narrow a
+//     value that did not come from a flags record.
+//   • `packages/quay/src/cli/task-log.ts:505` — `stringFlag(v: unknown): string | null`: arity-1,
+//     takes a VALUE not a flags record, answers `null`, and sits on the product side of the package
+//     boundary (Core must not import plugin/scripts). A DIFFERENT contract; recorded, NOT folded.
+// ⛔ If a later round rules any of those IS the same concept, this list is where that sweep starts.
+
+/** The narrowing body, whitespace-insensitive. Position-based (硬规则 2): callers pass
+ *  `codeOnlyText(...)`, so the doc comments naming `stringFlag` do not count. */
+const STRINGFLAG_BODY_RE =
+  /const\s+value\s*=\s*(?:[\w$]+\.)*flags\s*\[\s*name\s*\]\s*;?\s*return\s+typeof\s+value\s*===\s*['"]string['"]\s*\?\s*value\s*:\s*undefined/;
+
+/** Introduced as a binding (function/const/let/var). */
+const STRINGFLAG_DECL_RE = /\b(?:function|const|let|var)\s+stringFlag\b/;
+
+/** Pre-extraction bodies, verbatim from `develop` at the commit before this finding was disposed.
+ *  Known-true samples: a predicate that stopped matching the real idiom must go RED here rather than
+ *  passing vacuously (硬规则 4c). The last one is the same body under a different binding name — the
+ *  scanner's own `byte-identical-body` grouping, and a shape a future copy could reappear in. */
+const STRINGFLAG_PRE_EXTRACTION_SAMPLES = [
+  "const stringFlag = (name: string): string | undefined => {\n    const value = parsed.flags[name];\n    return typeof value === 'string' ? value : undefined;\n  };",
+  "  const stringFlag = (name: string): string | undefined => {\n    const value = parsed.flags[name];\n    return typeof value === 'string' ? value : undefined;\n  };",
+  "const narrow = (name) => {\n  const value = parsed.flags[name];\n  return typeof value === 'string' ? value : undefined;\n};",
+];
+/** Neighbours with DIFFERENT contracts that must NOT match, or the ratchet would red on legitimate
+ *  code and get "fixed" by weakening it. */
+const NOT_A_STRINGFLAG_SAMPLE = "function stringFlag(v: unknown): string | null {\n  return typeof v === 'string' ? v : null;\n}";
+
+/** The four carriers the finding named, and the shared home. */
+const STRINGFLAG_FORMER_CARRIERS = [
+  "agy-compat-probe.ts",
+  "agy-mcp-path-probe.ts",
+  "codebuddy-compat-probe.ts",
+  "codebuddy-mcp-path-probe.ts",
+];
+
+test("stringFlag: the body predicate MATCHES every pre-extraction copy (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of STRINGFLAG_PRE_EXTRACTION_SAMPLES.entries()) {
+    assert.ok(
+      STRINGFLAG_BODY_RE.test(codeOnlyText(sample)),
+      `the scan would have MISSED pre-extraction stringFlag sample #${i + 1} — the ratchet is vacuous`,
+    );
+  }
+  assert.equal(
+    STRINGFLAG_BODY_RE.test(codeOnlyText(NOT_A_STRINGFLAG_SAMPLE)),
+    false,
+    "the arity-1 `(v: unknown) => string | null` neighbour must not match",
+  );
+});
+
+test("stringFlag: narrows a string and answers undefined for absent / boolean flags (硬规则 3b)", () => {
+  assert.equal(stringFlag({ task: "GAP-1" }, "task"), "GAP-1");
+  assert.equal(stringFlag({}, "task"), undefined, "an ABSENT flag is undefined");
+  assert.equal(stringFlag({ json: true }, "json"), undefined, "a boolean `true` is NOT coerced to a string");
+  assert.equal(stringFlag({ json: false }, "json"), undefined, "a boolean `false` is NOT coerced either");
+  // CONTROL: a value the user DID pass must not read as absent. `""` stays `""` — the exact 3b hazard
+  // flagValue documents one layer down (its retired falsy form is what this must not re-introduce).
+  assert.equal(stringFlag({ task: "" }, "task"), "");
+  assert.notEqual(stringFlag({ task: "" }, "task"), undefined, "an explicitly-passed empty value is PRESENT");
+  // ... which is exactly why `shell-exec-bench.ts`'s `str` (empty ⇒ absent, for its own later usage
+  // guard) is NOT this function. Pin the divergence so a future "dedup" of the two cannot land green.
+  const benchesStr = (flags, name) => {
+    const v = flags[name];
+    return typeof v === "string" && v.length > 0 ? v : undefined;
+  };
+  assert.equal(benchesStr({ task: "" }, "task"), undefined, "the bench form reads empty as absent");
+  assert.notEqual(stringFlag({ task: "" }, "task"), benchesStr({ task: "" }, "task"));
+
+  // Byte-equivalence with the RETIRED private closure the four probes carried, spelled out here. The
+  // extraction is only a move if the two agree on everything the duplicated body could see: an absent
+  // key, a string, an empty string, both booleans, and a non-string non-boolean (a runtime shape the
+  // `Record<string, string | boolean>` type forbids but parseArgs never produces — so it must fall on
+  // the SAME side in both spellings, not "well, it's typed").
+  const retiredPrivateClosure = (flags, name) => {
+    const value = flags[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const battery = [{}, { task: "GAP-1" }, { task: "" }, { json: true }, { json: false }, { n: 0 }];
+  for (const flags of battery) {
+    for (const name of ["task", "json", "n", "missing"]) {
+      assert.equal(
+        stringFlag(flags, name),
+        retiredPrivateClosure(flags, name),
+        `divergence from the retired copy for ${JSON.stringify(flags)} / ${name}`,
+      );
+    }
+  }
+});
+
+test("stringFlag: defined exactly ONCE under plugin/scripts (gate-script-base.ts)", () => {
+  const defs = scriptTsFiles().filter((f) => STRINGFLAG_DECL_RE.test(codeOnlyText(sourceOf(f))));
+  assert.deepEqual(
+    defs,
+    ["gate-script-base.ts"],
+    `stringFlag must have a single definition; found: ${defs.length ? defs.join(", ") : "none"}`,
+  );
+});
+
+test("stringFlag: no former carrier declares it, and each IMPORTS it from the base (extracted ≠ deleted)", () => {
+  // BOTH quote styles: these four probes spell their base import with SINGLE quotes, unlike the
+  // double-quoted carriers the sibling ratchets above cover.
+  const IMPORT_RE = /import\s*\{[^}]*\bstringFlag\b[^}]*\}\s*from\s*['"]\.\/gate-script-base\.ts['"]/;
+  for (const rel of STRINGFLAG_FORMER_CARRIERS) {
+    const code = codeOnlyText(sourceOf(rel));
+    assert.doesNotMatch(code, STRINGFLAG_DECL_RE, `${rel} still declares stringFlag`);
+    assert.equal(STRINGFLAG_BODY_RE.test(code), false, `${rel} still carries a copy of the narrowing body`);
+    // Deleting the private copy without importing the shared one would still link-check, so this half
+    // is not redundant — it distinguishes "extracted" from "deleted".
+    assert.match(sourceOf(rel), IMPORT_RE, `${rel} must import stringFlag from gate-script-base.ts`);
+  }
+  assert.match(
+    codeOnlyText(sourceOf("gate-script-base.ts")),
+    /export function stringFlag\s*\(/,
+    "the shared definition lives in gate-script-base.ts",
+  );
+});
+
+test("stringFlag: deleting the shared export makes a carrier import fail (the mechanism is real)", () => {
+  withTempDir("stringflag-negctl-", (dir) => {
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export const OTHER = 1;\n");
+    fs.writeFileSync(
+      path.join(dir, "consumer.ts"),
+      'import { stringFlag } from "./gate-script-base.ts";\nconsole.log(stringFlag({}, "x"));\n',
+    );
+    const missing = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.notEqual(missing.status, 0, "a consumer importing an absent export must fail to link");
+
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export function stringFlag() { return undefined; }\n");
+    const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.equal(present.status, 0, "the same consumer links once the export is present");
+  });
 });

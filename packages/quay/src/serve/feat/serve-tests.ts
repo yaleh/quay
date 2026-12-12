@@ -14,7 +14,7 @@ import { canonicalBuckets, type Bucket } from "../../kernel/canonical-buckets.ts
 import { normalizePathRef } from "../../kernel/path-ref.ts";
 import type { ServePageCfg, ServeIdentity } from "../view/serve-render.ts";
 import {
-  html, escapeHtml, pageStyles, modernistStyles, renderSiteNav, renderMobileChrome, pad2, obsNote, DEFAULT_PAGE_SIZE, tableWrap, pageTitle,
+  html, escapeHtml, pageStyles, modernistStyles, renderSiteNav, renderMobileChrome, obsNote, DEFAULT_PAGE_SIZE, tableWrap, pageTitle,
   // AC-298 (gap-ac298-tests-page-zh-chrome-nav-current-and-own-title): the /tests LIST page consumes
   // the AC-288 mechanism (`htmlLangTag`) and the AC-289 dictionaries (`pageNameFor`) through this one
   // import — `serve-render.ts` re-exports both, so the page never re-parses `?lang=`/the cookie (a
@@ -23,6 +23,9 @@ import {
   htmlLangTag, pageNameFor, DEFAULT_LANG, type Lang,
 } from "../view/serve-render.ts";
 import { renderTimelineBarSvg, DEFAULT_TIMELINE_HOURS, parseTimelineHours, stateColorToken } from "../view/serve-dashboard.ts";
+// gap-routine-semantic-dedup-scan-hhmm-formatter-x3: the ONE HH:MM:SS formatter (three inline
+// re-spellings of the same three-component body used to live in this file).
+import { hhmmss } from "../view/serve-live-format.ts";
 // ROW 20 (gap-webui-tests-body-copy-en-zh): this page's body-copy dictionary. `testsLabelsFor` takes
 // the whole roster once per render (the `dashboardLabelsFor` idiom); `fillLabel` fills the `{name}`
 // holes. ⛔ The page never re-reads `?lang=`/the cookie — `lang` arrives as a parameter, exactly as
@@ -271,9 +274,7 @@ export function renderLoadCurveSvg(samples: SuiteLoadSample[], lang: Lang = DEFA
   ].join("");
   const polyline = `<polyline class="load-svg-line" points="${pts.map((s) => `${X(s.t).toFixed(1)},${Y(s.loadavg).toFixed(1)}`).join(" ")}" />`;
   const points = pts.map((s) => {
-    const d = new Date(s.t);
-    const hhmmss = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-    return `<circle class="git-svg-commit" cx="${X(s.t).toFixed(1)}" cy="${Y(s.loadavg).toFixed(1)}" r="2.5"><title>${hhmmss} · loadavg ${s.loadavg}</title></circle>`;
+    return `<circle class="git-svg-commit" cx="${X(s.t).toFixed(1)}" cy="${Y(s.loadavg).toFixed(1)}" r="2.5"><title>${hhmmss(s.t)} · loadavg ${s.loadavg}</title></circle>`;
   }).join("");
 
   return `<svg class="git-svg-surface" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Suite-run loadavg curve" style="max-width:100%;height:auto;border:1px solid var(--color-neutral-200);border-radius:6px;font-family:system-ui,-apple-system,sans-serif;">
@@ -581,11 +582,9 @@ export function renderPerFileTimelineSvg(
       // HUE = bucket, SHADE = pass/fail (the fail step reuses gantt-svg-bar-fail as a darker modifier
       // of the same bucket family — see pageStyles' .gantt-bucket-* rules).
       const cls = `gantt-bucket-${f.key}${f.passed ? "" : " gantt-svg-bar-fail"}`;
-      const end = new Date(f.endedAtMs);
-      const endHhmmss = `${pad2(end.getHours())}:${pad2(end.getMinutes())}:${pad2(end.getSeconds())}`;
       return `<g>
 <text class="git-svg-ink" x="${(M.left - 8).toFixed(1)}" y="${(y + rowH - 2).toFixed(1)}" font-size="10" text-anchor="end"><a href="/tests/file?path=${encodeURIComponent(f.file)}">${escapeHtml(truncateLabel(f.file, 52))}</a></text>
-<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${rowH}" rx="2"><title>${escapeHtml(fillLabel(L.ganttBarTitle, { file: f.file, ms: Math.round(f.durationMs), bucket: f.label, time: endHhmmss }))}</title></rect>
+<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${rowH}" rx="2"><title>${escapeHtml(fillLabel(L.ganttBarTitle, { file: f.file, ms: Math.round(f.durationMs), bucket: f.label, time: hhmmss(f.endedAtMs) }))}</title></rect>
 </g>`;
     })
     .join("\n");
@@ -620,9 +619,7 @@ export function renderPerFileTimelineSvg(
   const xTicks: string[] = [];
   for (let v = 0; v <= durSec; v += xStep) {
     const t = t0 + v * 1000;
-    const d = new Date(t);
-    const hhmmss = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-    xTicks.push(`<line class="git-svg-grid" x1="${X(t).toFixed(1)}" y1="${M.top}" x2="${X(t).toFixed(1)}" y2="${H - M.bottom}" stroke-width="1" /><text class="git-svg-muted" x="${X(t).toFixed(1)}" y="${H - M.bottom + 16}" font-size="10" text-anchor="middle">${hhmmss}</text>`);
+    xTicks.push(`<line class="git-svg-grid" x1="${X(t).toFixed(1)}" y1="${M.top}" x2="${X(t).toFixed(1)}" y2="${H - M.bottom}" stroke-width="1" /><text class="git-svg-muted" x="${X(t).toFixed(1)}" y="${H - M.bottom + 16}" font-size="10" text-anchor="middle">${hhmmss(t)}</text>`);
   }
 
   // gap-webui-tests-page-timeline-gantt-truncated AC5 — name the current page's row range ("第 X/Y 页 ·

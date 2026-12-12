@@ -77,7 +77,7 @@ criterion: >-
   # to verdict "not-evaluated" / cause "declared" (NOT_RUNNABLE_EXIT_CODES
   carries only 126/127, so 3 is not a
 
-  # runner-failure code), and which packages/quay/src/goal-store.ts states
+  # runner-failure code), and which packages/quay/src/core/goal-store-rotation.ts states
   verbatim as this repo's convention
 
   # ("NOT-EVALUATED: carrier absent"). Reporting those four branches with exit 1

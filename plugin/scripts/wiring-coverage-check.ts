@@ -42,10 +42,9 @@
 // backticks. This is an explicit, accepted limitation of a mechanical gate, not an oversight (same
 // posture as task-schema.ts's own documented NON-GOAL for semantic emptiness).
 
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { helpExit } from "./gate-script-base.ts";
+import { helpExit, isDirectEntrySafe } from "./gate-script-base.ts";
 // The ONE regex-literal escaper — the kernel leaf imports NOTHING, so it costs this module no new
 // dependency (unlike task-schema.ts, which is why the section reader above stays local). This file was
 // the last spelling site on the probe's surface and it was INVISIBLE to every grep-based enumeration:
@@ -593,29 +592,12 @@ function wiringFindingsFromUncovered(uncovered) {
   }));
 }
 
-const _runAsCli = (() => {
-  try {
-    // Symlink-tolerant (gap-shipped-ts-files-are-not-bundled-80-raw-typescript-in-the-artifact):
-    // the experiments mirror is a SYMLINK into plugin/scripts — node resolves import.meta.url to
-    // the REALPATH while process.argv[1] keeps the symlink path, so a raw URL equality silently
-    // fails (and `path` was not even imported). Resolve the realpath of argv[1] before comparing.
-    const entryReal = typeof process.argv[1] === "string" ? realpathSync(process.argv[1]) : "";
-    return (
-      typeof process !== "undefined" &&
-      Array.isArray(process.argv) &&
-      typeof process.argv[1] === "string" &&
-      // Bundler-friendly (gap-shipped-ts-files-are-not-bundled-80-raw-typescript-in-the-artifact):
-      // when wiring-coverage-check is BUNDLED into another tool (task-schema → many entries), the
-      // inlined module shares the bundle's import.meta.url, so URL equality would falsely fire its
-      // CLI block. Basename match distinguishes running wiring-coverage-check itself from being
-      // inlined into another entry.
-      import.meta.url === pathToFileURL(entryReal).href &&
-      path.basename(entryReal).replace(/\.(?:js|ts|mjs)$/, "") === "wiring-coverage-check"
-    );
-  } catch {
-    return false;
-  }
-})();
+// Entry guard (gap-routine-semantic-dedup-scan-main-entry-guard-divergence): delegates to the
+// repo's ONE guard. The URL+basename form this used to carry is the family gate-script-base's
+// header documents as broken — under bundling every inlined module shares one import.meta.url,
+// and through a symlinked directory the URL half silently makes the guard false. NAME identity
+// is what an entry guard actually means.
+const _runAsCli = isDirectEntrySafe("wiring-coverage-check");
 
 if (_runAsCli) {
   const argv = process.argv.slice(2);

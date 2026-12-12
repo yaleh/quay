@@ -73,7 +73,9 @@ if ! git -C "${repo_root}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 0
 fi
 
-mapfile -t new_files < <(git -C "${repo_root}" log --since "${since}" --diff-filter=A --name-only --pretty=format: -- 'tasks/*.md' 2>/dev/null | grep '\.md$' | sort -u)
+# ⚠️ -c core.quotepath=false: git C-quotes non-ASCII pathnames by default, and the `grep '\.md$'`
+# below then misses them — a non-ASCII task file would silently drop out of the prefriction count.
+mapfile -t new_files < <(git -C "${repo_root}" -c core.quotepath=false log --since "${since}" --diff-filter=A --name-only --pretty=format: -- 'tasks/*.md' 2>/dev/null | grep '\.md$' | sort -u)
 
 prefriction=0
 declare -a rows=()

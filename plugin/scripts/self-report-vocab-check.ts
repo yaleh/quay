@@ -136,6 +136,12 @@ export function isInnerSelfReport(subject) {
 // `--convergence-rounds` and `--window` are ALIASES for the same knob (the shared
 // `auditSelfReports` window); `--window` is accepted so a caller can use the single-source module's
 // own flag name at either entry point.
+//
+// `unknown: "reject"` is DECLARED, not left to the base's default (semantic-dedup-scan finding
+// `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`): the omitted key inherited
+// `"accept"`, so a typo'd `--stte <file>` was stored as a flag AND ate `<file>` — the run then READ
+// AND WROTE the default `<root>/.quay/self-report-vocab-state.json` instead of the file the caller
+// named, i.e. it moved the caller's convergence state, silently (硬规则 3b).
 function parseArgs(argv) {
   const { flags, help } = baseParseArgs(["node", "self-report-vocab-check.ts", ...argv], {
     minArgs: 0,
@@ -143,6 +149,7 @@ function parseArgs(argv) {
       "[--root <dir>] [--count <n>] [--convergence-rounds <n>|--window <n>] [--state <file>] " +
       "[--no-state] [--json] [--text <s>] [--stdin] [--help]",
     help: "return",
+    unknown: "reject",
     flags: {
       root: { type: "string" },
       count: { type: "string" },

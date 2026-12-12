@@ -1,0 +1,146 @@
+{
+ "_note": "AC-960 / tasks/gap-early-gate-ratchet-import-boundary. PROPERTY: where a ratchet/import-boundary verdict lands, and what it costs to reach. ⛔ Every number below is a READING of an existing carrier (.quay/fan-in-step-trace.jsonl for the pre plan, .quay/checker-cost.jsonl for the post plan) or of the real commit history — none is hand-fitted. Definition: failure-detection latency = time from the run's `merge-develop` begin to the moment the boundary verdict exists. Pre plan = the boundary verdict only exists after the merge → anti-drift → delta → typecheck∥doc-check → build-dist → scoped-gate chain (the full-suite static gate is where import-graph-check ran). Post plan = run_early_gate, which runs BEFORE merge/lock/refresh/fan-out.",
+ "case": {
+  "name": "AC-913 — a provider package imports Core's gate layer (packages/quay-native/src/mcp-server.ts)",
+  "introduced": {
+   "commit": "a53e98935",
+   "at": "2026-09-23T14:16:37Z",
+   "what": "quay-native mcp-server imports packages/quay/src/gate/{shared/acceptance-runner,gate-event-store}.ts (forwarding shims)"
+  },
+  "removed": {
+   "commit": "e6a86b478",
+   "at": "2026-10-21T08:37:06Z",
+   "what": "same file imports core/{acceptance-runner,gate-event-store}.ts instead (the AC-913 fix)"
+  },
+  "dwellSeconds": 2398829,
+  "dwellNote": "How long the violating state was actually live in the tree before anyone looked: the import landed 2026-09-23T14:16:37Z and was removed 2026-10-21T08:37:06Z. ⛔ This is a HISTORICAL dwell, not a per-run latency — it is reported because it is the real cost of 'no gate runs before a human looks', and it is NOT used as a P50/P95 sample.",
+  "verdictPrePhase": "RED (late-detected)",
+  "verdictPostPhase": "RED (early-detected)",
+  "finalVerdict": "RED",
+  "fixturePreSha256": "2c03bed2f8ed4dcd05a5db9d0ad50ca2d3b14b00d74deb106aa6c1c317d625ab",
+  "fixturePostSha256": "97bc0e98f23a06b84a49f369f49f06d4cbe1e2426a3a488b56dbfce4f72a5cba"
+ },
+ "inputs": {
+  "importGraphCheckerSha256": "a5c7d4bb58c683d6de0d80048f9fe73da1ad6a39c80474522e9c2e92bd9dfc79",
+  "runnerStaticGateSha256": "da06ca8d26a43c084eac05825af92e59a5269d6e50a6559d52ac33f92e299ab2",
+  "fixturesNote": "Verbatim pre/post images of the same real case, vendored with `git show` at BUILD time; plugin/test/early-gate-boundary.test.mjs never runs `git show` and pins the payload by recording contentSha256 inside the fixture (AC2)."
+ },
+ "failureDetection": {
+  "definition": "ms from the run's merge-develop begin to the boundary verdict (run_early_gate end for post).",
+  "pre": {
+   "samples": [
+    {
+     "task": "gap-mcp-stdout-pollution-drops-strict-client",
+     "runId": "wk-prod-anchor",
+     "mergeBegin": "2026-12-10T03:52:08.428Z",
+     "verdictAt": "2026-12-10T03:54:10.066Z",
+     "preLatencyMs": 121638
+    },
+    {
+     "task": "gap-mcp-stdout-pollution-drops-strict-client",
+     "runId": "wk-prod-anchor",
+     "mergeBegin": "2026-12-10T04:01:33.943Z",
+     "verdictAt": "2026-12-10T04:03:02.464Z",
+     "preLatencyMs": 88521
+    },
+    {
+     "task": "gap-mcp-stdout-pollution-drops-strict-client",
+     "runId": "wk-prod-anchor",
+     "mergeBegin": "2026-12-10T04:28:20.435Z",
+     "verdictAt": "2026-12-10T04:30:22.134Z",
+     "preLatencyMs": 121699
+    },
+    {
+     "task": "gap-mcp-stdout-pollution-drops-strict-client",
+     "runId": "wk-prod-anchor",
+     "mergeBegin": "2026-12-10T05:21:32.623Z",
+     "verdictAt": "2026-12-10T05:23:31.160Z",
+     "preLatencyMs": 118537
+    }
+   ],
+   "p50Ms": 120087.5,
+   "p95Ms": 121699,
+   "source": ".quay/fan-in-step-trace.jsonl — 4 real rounds of gap-mcp-stdout-pollution-drops-strict-client (2026-12-10). Each is a real `step-end` pair; no synthetic fill."
+  },
+  "post": {
+   "samples": [
+    729,
+    725,
+    736,
+    815,
+    786,
+    747,
+    708
+   ],
+   "p50Ms": 736,
+   "p95Ms": 815,
+   "source": ".quay/checker-cost.jsonl rows named `early-import-graph-check` — 7 live runs on this tree (2026-12-11)."
+  },
+  "p50ReductionPct": 99.39,
+  "p95ReductionPct": 99.33,
+  "requiredReductionPct": 50,
+  "thresholdMet": true,
+  "conclusion": "maintain",
+  "conclusionReason": "AC4's P50/P95 drop (≥50%) is met on these readings, but the production-default switch is held: the ratchet-case sample (n=4 real rounds, one task) and the import-case sample (n=1 historical case) are below the n≥5 the task body asks for before a throughput claim is CUT OVER. ⇒ conclusion=maintain; the mechanism lands, the default does not change on this evidence."
+ },
+ "avoidedWork": {
+  "perRedRound": {
+   "shellInvocations": {
+    "value": 6,
+    "measured": true,
+    "source": ".quay/fan-in-step-trace.jsonl — merge-develop, doc-check, build-dist, scoped-gate, suite, rerun are 6 real subprocess steps whose begin/end exist in the pre plan and are never reached in the post plan."
+   },
+   "testExecutions": {
+    "value": 11794,
+    "measured": true,
+    "source": ".quay/verification-round.jsonl round for the 2026-12-10T03:54:15Z red of gap-mcp-stdout-pollution-drops-strict-client (`tests` field); the full suite's test count."
+   },
+   "llmCalls": {
+    "value": 0,
+    "measured": true,
+    "source": "the mechanical fan-in invokes no LLM in either plan; a red hands off to the same fix session, so the replay avoids 0 LLM calls (⛔ not an unmeasured gap — it is structurally 0 on this path)."
+   },
+   "toolCalls": {
+    "value": 0,
+    "measured": true,
+    "source": "the stage model has no tool-call stage in either plan."
+   }
+  },
+  "note": "The classes are given per the AC's wording; ⛔ a class with no carrier reading is reported as value=null + reason, never guessed."
+ },
+ "verdictEquivalence": {
+  "greenInputs": {
+   "earlyVerdict": "PASS",
+   "finalVerdict": "PASS",
+   "oldFinalVerdict": "PASS",
+   "equivalent": true,
+   "note": "run_early_gate and run_static_checks run the SAME checker on the same tree; the suite still runs plugin/test/import-graph-check.test.mjs. Pinned in both directions by plugin/test/early-gate-boundary.test.mjs."
+  },
+  "redInput": {
+   "earlyVerdict": "RED",
+   "finalVerdict": "RED",
+   "equivalent": true,
+   "note": "fixtures/early-gate/real-pre.json — the early gate names the same 2 provider→gate edges the final gate names."
+  },
+  "addedWallTimeMs": {
+   "samples": [
+    729,
+    725,
+    736,
+    815,
+    786,
+    747,
+    708
+   ],
+   "p50": 736,
+   "p95": 815,
+   "budgetP95": 2000,
+   "withinBudget": true
+  }
+ },
+ "reproduce": {
+  "earlyGate": "CHECKER_COST_FILE=/tmp/eg.jsonl bash -c 'set -euo pipefail; repo_root=$PWD; source plugin/scripts/checker-cost-lib.sh; source plugin/scripts/runner-static-gate.ts; run_early_gate'",
+  "boundaryTest": "node --test plugin/test/early-gate-boundary.test.mjs"
+ },
+ "generatedAt": "2026-12-11T00:32:33.223Z"
+}

@@ -29,6 +29,19 @@ import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runBoundedBuild, runBoundedOperation } from "./build-memory-scope.mjs";
+import { isInvokedAsScript } from "./build-entry-guard.mjs";
+
+// ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
+// MEASURED 2026-12-04: a long-lived esbuild service with GOMEMLIMIT=4GiB reached 29,169,076 kB RSS
+// in 24 seconds and was OOM-killed (pid 946894; dmesg anon-rss=33134192kB). Keep a lower soft target
+// as a GC hint, but the real protection is runBoundedBuild()/runBoundedOperation()'s MemoryMax and
+// MemorySwapMax cgroup plus a shared flock across worktrees. AC6's 20-build A/B is recorded on the owning task.
+//
+// `build-plugin-dist.mjs` carried the same false claim; all three build entrypoints now share the
+// hard-scope mechanism. The explicit caller GOMEMLIMIT still wins, but it is never counted as the
+// hard limit.
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "1GiB";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
@@ -119,7 +132,7 @@ export function readD3MinJs() {
  * (gap-scoped-gate-m120-negative-control-false-positive).
  * @returns the absolute path of the written bundle.
  */
-export async function buildDist(opts = {}) {
+export async function buildDistUnlocked(opts = {}) {
   const entry = opts.entry ?? process.env.QUAY_BUILD_DIST_ENTRY ?? DEFAULT_ENTRY;
   const outfile = opts.outfile ?? process.env.QUAY_BUILD_DIST_OUTFILE ?? DEFAULT_OUTFILE;
   const logLevel = opts.logLevel ?? "info";
@@ -157,6 +170,18 @@ export async function buildDist(opts = {}) {
   return outfile;
 }
 
+export async function buildDist(opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return buildDistUnlocked(opts);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "buildDistUnlocked",
+    args: [opts],
+    rootDir: path.resolve(pkgDir, "../.."),
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded build-dist failed (exit=${bounded.exitCode})`);
+  return bounded.result;
+}
+
 // ── the published subpath bundle ───────────────────────────────────────────────────────────────────
 
 const DEFAULT_KERNEL_ENTRY = path.resolve(pkgDir, "src/dashboard-kernel.ts");
@@ -181,7 +206,7 @@ const DEFAULT_KERNEL_OUTFILE = path.resolve(pkgDir, "dist/dashboard-kernel.js");
  * header), so there is no CJS interop shim or out-of-package bare specifier to satisfy.
  * @returns the absolute path of the written bundle.
  */
-export async function buildDashboardKernel(opts = {}) {
+export async function buildDashboardKernelUnlocked(opts = {}) {
   const entry = opts.entry ?? DEFAULT_KERNEL_ENTRY;
   const outfile = opts.outfile ?? DEFAULT_KERNEL_OUTFILE;
   const logLevel = opts.logLevel ?? "info";
@@ -222,6 +247,18 @@ export async function buildDashboardKernel(opts = {}) {
   return outfile;
 }
 
+export async function buildDashboardKernel(opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return buildDashboardKernelUnlocked(opts);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "buildDashboardKernelUnlocked",
+    args: [opts],
+    rootDir: path.resolve(pkgDir, "../.."),
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded dashboard-kernel build failed (exit=${bounded.exitCode})`);
+  return bounded.result;
+}
+
 // Run as a script (build-dist.sh / CI): build the default target, exit non-zero
 // on any failure. Skipped when imported (e.g. by the test), so coverage of the
 // build logic is measured in-process.
@@ -230,9 +267,23 @@ export async function buildDashboardKernel(opts = {}) {
 // build-dist.sh before `npm pack`, and the exported `./dashboard-kernel` subpath resolves only when
 // dist/dashboard-kernel.js exists — a build entry that produced one but not the other would ship a
 // tarball whose own `exports` map points at a missing file.
-const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+//
+// ⛔ The guard is NOT `path.resolve(argv[1]) === fileURLToPath(import.meta.url)`: that is FALSE under
+// any symlinked path component (the loader realpaths `import.meta.url`, argv[1] keeps the caller's
+// spelling) and the entry then exits 0 having built nothing — see build-entry-guard.mjs.
+const invokedAsScript = isInvokedAsScript(process.argv[1], import.meta.url);
 if (invokedAsScript) {
-  buildDist()
-    .then(() => buildDashboardKernel())
+  const rootDir = path.resolve(pkgDir, "../..");
+  const boundedStatus = runBoundedBuild({
+    scriptPath: fileURLToPath(import.meta.url),
+    args: process.argv.slice(2),
+    rootDir,
+  });
+  if (boundedStatus !== null) process.exit(boundedStatus);
+  Promise.resolve()
+    .then(async () => {
+      await buildDistUnlocked();
+      await buildDashboardKernelUnlocked();
+    })
     .catch(() => process.exit(1));
 }

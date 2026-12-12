@@ -25,6 +25,9 @@ import { readGitHistory, readGitRemotes, type GitHistoryCommit, type GitHistoryR
 import type { ServePageCfg, ServeIdentity } from "../view/serve-render.ts";
 import { html, escapeHtml, pageStyles, modernistStyles, renderSiteNav, renderMobileChrome, pad2, pageTitle, pageNameFor, htmlLangTag, DEFAULT_LANG, type Lang } from "../view/serve-render.ts";
 import { gitHistoryLabelsFor, gitHistoryLabel, gitHistoryClientLabelsFor, type GitHistoryKey, type GitHistoryClientLabels } from "../view/serve-i18n.ts";
+// gap-routine-semantic-dedup-scan-hhmm-formatter-x3: the time half of the full timestamp is the ONE
+// HH:MM:SS formatter (this function used to re-spell the same three-component body inline).
+import { hhmmss } from "../view/serve-live-format.ts";
 import { writeJson } from "./serve-http-json.ts";
 
 // ── Graph-track geometry ────────────────────────────────────────────────────────────────────────────
@@ -409,7 +412,7 @@ export function coverageSpanSeconds(layout: GitGraphLayout): number | null {
 /** `unix seconds` → `YYYY-MM-DD HH:MM:SS` (local). Used by the task view's group summaries. */
 function isoTime(t: number): string {
   const d = new Date(t * 1000);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hhmmss(t * 1000)}`;
 }
 
 // ── D3 inlining (the third-party library the retired 「零客户端 JS」 invariant now permits) ──

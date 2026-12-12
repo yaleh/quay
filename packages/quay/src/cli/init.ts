@@ -60,6 +60,9 @@ const KNOWN_INIT_FLAGS: ReadonlySet<string> = new Set([
   "auto-commit-config",
   "auto-commit-confirm",
   "auto-commit-skip",
+  // The explicit DEV SWITCH for the `.agents/skills` workspace fallback (2026-12-07 user-space
+  // decision): OFF by default, ON writes symlinks into `<plugin-root>/skills/`.
+  "agents-skills",
 ]);
 
 // DIR-098: quay init — scaffold a new workspace (.quay/config.yml + tasks/ dir).
@@ -158,6 +161,11 @@ Flags:
                \"chore(quay-init): ...\". Without it a non-interactive run DECLINES (it never sweeps a
                working tree it did not create). --auto-commit-confirm / --auto-commit-skip are the
                shipped shell entry's spellings of the same decision.
+  --agents-skills
+               DEV SWITCH (off by default): populate the .agents/skills workspace fallback with
+               symlinks into <plugin-root>/skills/. A normal init lays the directory down EMPTY —
+               agy resolves the installed plugin's skills, and a per-project symlink farm is a
+               second skill-delivery path that can drift. Existing entries are never overwritten.
 
 Description:
   Creates .quay/config.yml (with all 3 sections: providers, gates, loop) and
@@ -329,6 +337,8 @@ Description:
       : initFlags["auto-commit-skip"] === true
         ? "no"
         : "prompt";
+  // The `.agents/skills` DEV SWITCH (2026-12-07): OFF unless explicitly passed. See InitOptions.
+  const agentsSkills = initFlags["agents-skills"] === true;
 
   // The post-init runtime-existence check (ported from the retired shell entry — see
   // `providerRuntimeExistenceReport`). Emitted on EVERY successful arm so the reading is never
@@ -368,6 +378,7 @@ Description:
       tmuxSession,
       worktreeRoot,
       autoCommitConfig,
+      agentsSkills,
       // The doc-branch NAME, when the caller gave one. Absent ⇒ `runInit` resolves the target's
       // `loop.doc_branch`, else the `author` convention (the retired shell entry's own precedence).
       docBranchName,

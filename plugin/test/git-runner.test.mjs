@@ -25,6 +25,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ancestry, headExists, showFile } from "../scripts/git-runner.ts";
+// The Core-layer mirror (`packages/quay/src/core/git-runner.ts`) — a DECLARED twin of the plugin
+// runner, for exactly the reason `core/ancestry.ts` is one (Core cannot import the plugin tree).
+import { git as coreGit } from "../../packages/quay/src/core/git-runner.ts";
 import { buildNonCodeMask } from "../scripts/checker-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -231,4 +234,157 @@ test("regression: the ONE home exports the pair, with `headExists` keeping its n
   const lib = fs.readFileSync(path.join(SCRIPTS_DIR, "git-runner.ts"), "utf8");
   assert.match(lib, /export function headExists\(root: string\): boolean \| null/);
   assert.match(lib, /export function showFile\(root: string, ref: string, rel: string\): string \| null/);
+});
+
+// ── regression: the `git-wrapper-eight-contracts` convergence (the runner itself, both layers) ──
+//
+// FOURTEEN modules each reached git through a private wrapper around the SAME invocation
+// (`spawnSync("git", ["-C", root, …])`) with their own fold, their own `quotepath` choice and their
+// own never-ran convention. The extraction folded the INVOCATION onto two declared mirrors —
+//   plugin/scripts/git-runner.ts           (the plugin tree; vendored/standalone)
+//   packages/quay/src/core/git-runner.ts   (the Core module graph; cannot import the plugin one)
+// — and left each caller's fold in place, because the conservative direction differs per caller.
+//
+// What this guard pins (硬规则 2 — by POSITION, over the non-code mask, so the comments the
+// extraction left behind can never satisfy OR defeat it):
+//   · no carrier invokes git itself any more;
+//   · every carrier reaches the shared runner;
+//   · the Core leaf really is a mirror of the plugin runner (quotepath off, never-ran = -1).
+
+const CORE_SRC = path.join(REPO_ROOT, "packages", "quay", "src");
+
+/** The ten plugin carriers the finding named (`plugin/scripts/<name>`). */
+const GIT_WRAPPER_CARRIERS = [
+  "conflict-resolution-rules.ts",
+  "defect-latency-pair.ts",
+  "dev-stats-collect.ts",
+  "direct-to-develop-bypass-check.ts",
+  "freshness-producer-coverage-check.ts",
+  "gate-script-base.ts",
+  "goal-driver.ts",
+  "integration-batch-merge.ts",
+  "phase-declare.ts",
+  "test-group-downgrade-check.ts",
+];
+
+/** The four Core carriers the finding named (repo-relative). */
+const CORE_GIT_WRAPPER_CARRIERS = [
+  "core/branch-model.ts",
+  "fan-in/ff-merge.ts",
+  "goal-merge.ts",
+  "init/delivery-surface.ts",
+];
+
+/** The ONE documented exception, counted rather than waved through: `readTaskBodies` feeds a
+ *  BINARY stdin batch protocol (`git cat-file --batch`) and consumes raw Buffers indexed by BYTE
+ *  size — a shape the text runner (`{status, stdout: string, stderr: string}`) cannot express.
+ *  A second occurrence ANYWHERE (including a second one here) reds the guard. */
+const DOCUMENTED_GIT_INVOCATIONS = new Map([["defect-latency-pair.ts", 1]]);
+
+/** Every spelling of "this module runs git itself". */
+const GIT_INVOCATION_RES = [
+  /spawnSync\(\s*["']git["']/g,
+  /execFileSync\(\s*["']git["']/g,
+  /execSync\(\s*[`"']git\s/g,
+  /spawn\(\s*["']git["']/g,
+];
+
+function codeOffences(src, res) {
+  const mask = buildNonCodeMask(src);
+  const out = [];
+  for (const re of res) {
+    for (const m of src.matchAll(re)) {
+      if (mask[m.index] === 0) out.push(src.slice(m.index, m.index + 48).split("\n")[0]);
+    }
+  }
+  return out;
+}
+
+test("regression: no plugin carrier runs git itself (the finding's named 10)", () => {
+  for (const name of GIT_WRAPPER_CARRIERS) {
+    const src = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
+    const offenders = codeOffences(src, GIT_INVOCATION_RES);
+    const allowed = DOCUMENTED_GIT_INVOCATIONS.get(name) ?? 0;
+    assert.equal(
+      offenders.length,
+      allowed,
+      `${name} still runs git itself (finding \`git-wrapper-eight-contracts\` is back): ${JSON.stringify(offenders)}. ` +
+        `Import \`git\` from ./git-runner.ts and keep only your fold; if the invocation genuinely cannot use ` +
+        `the shared runner (binary/stdin/streaming), record it in DOCUMENTED_GIT_INVOCATIONS with the reason.`,
+    );
+  }
+});
+
+test("regression: every plugin carrier reaches the shared runner", () => {
+  for (const name of GIT_WRAPPER_CARRIERS) {
+    const src = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
+    assert.match(
+      src,
+      /import \{[^}]*\bgit as runGit\b[^}]*\} from "\.\/git-runner\.ts"/,
+      `${name} must import \`git as runGit\` from ./git-runner.ts`,
+    );
+  }
+});
+
+test("regression: no Core carrier runs git itself (the finding's named 4)", () => {
+  for (const rel of CORE_GIT_WRAPPER_CARRIERS) {
+    const src = fs.readFileSync(path.join(CORE_SRC, rel), "utf8");
+    const offenders = codeOffences(src, GIT_INVOCATION_RES);
+    assert.deepEqual(
+      offenders,
+      [],
+      `packages/quay/src/${rel} still runs git itself (finding \`git-wrapper-eight-contracts\` is back). ` +
+        `Import \`git\` from the Core leaf (${rel.startsWith("core/") ? "./git-runner.ts" : "../core/git-runner.ts"}).`,
+    );
+  }
+});
+
+/** Where a Core file must reach the leaf FROM — same-directory for `core/`, and `./core/…` for a
+ *  `src/` root file, `../core/…` one level down. (The placement is load-bearing: `core/` keeps the
+ *  branch-model import edge-free, and the other two specifiers are edges that already exist.) */
+function coreLeafSpec(rel) {
+  if (rel.startsWith("core/")) return "./git-runner.ts";
+  return rel.includes("/") ? "../core/git-runner.ts" : "./core/git-runner.ts";
+}
+
+test("regression: every Core carrier reaches the Core leaf", () => {
+  for (const rel of CORE_GIT_WRAPPER_CARRIERS) {
+    const src = fs.readFileSync(path.join(CORE_SRC, rel), "utf8");
+    const spec = coreLeafSpec(rel);
+    assert.match(
+      src,
+      new RegExp(`import \\{ git as runGit \\} from "${spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+      `packages/quay/src/${rel} must import \`git as runGit\` from ${spec}`,
+    );
+  }
+});
+
+test("regression: the Core leaf is a declared MIRROR of the plugin runner (quotepath off, never-ran = -1)", () => {
+  const pluginLib = fs.readFileSync(path.join(SCRIPTS_DIR, "git-runner.ts"), "utf8");
+  const coreLib = fs.readFileSync(path.join(CORE_SRC, "core", "git-runner.ts"), "utf8");
+  for (const [label, lib] of [["plugin/scripts/git-runner.ts", pluginLib], ["packages/quay/src/core/git-runner.ts", coreLib]]) {
+    assert.match(lib, /["']core\.quotepath=false["']/, `${label} must disable C-quoting on its one git exit`);
+    assert.match(lib, /status: r\.status \?\? -1/, `${label} must keep the never-ran arm (-1), not fold it to an exit code`);
+    assert.match(lib, /export function git\(/, `${label} must export the one runner`);
+  }
+});
+
+test("Core git-runner: a real invocation returns status/stdout, and quotepath stays OFF", () => {
+  const { dir } = makeRepo();
+  // A non-ASCII path is returned RAW (the flag the two layers must agree on).
+  const name = "任务-ünïcode.txt";
+  fs.writeFileSync(path.join(dir, name), "x\n");
+  assert.equal(spawnSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", name]).status, 0);
+  assert.equal(spawnSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "u"]).status, 0);
+  const r = coreGit(dir, ["ls-tree", "-r", "--name-only", "HEAD"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split("\n"), ["a.txt", name], "the Core runner must not C-quote non-ASCII paths");
+});
+
+test("Core git-runner: a non-repository directory is a non-zero STATUS, never a throw or an empty success", () => {
+  const dir = mkTemp("core-git-runner-nonrepo-");
+  const r = coreGit(dir, ["rev-parse", "HEAD"]);
+  assert.notEqual(r.status, 0);
+  assert.equal(r.stdout, "");
+  assert.notEqual(r.stderr, "", "git's own explanation must survive the runner (the fold is the caller's)");
 });

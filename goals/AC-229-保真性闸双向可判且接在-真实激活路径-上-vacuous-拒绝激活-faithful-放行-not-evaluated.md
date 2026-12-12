@@ -8,7 +8,7 @@ goal: GOAL-013
 criterion: node --no-warnings --experimental-strip-types --test
   plugin/test/criterion-fidelity-gate.test.mjs
 expect: >-
-  四个断言缺一不可，且**全部经【真实生产路径】断言**——测试必须 spawn 真的 `packages/quay/src/goal-store.ts
+  四个断言缺一不可，且**全部经【真实生产路径】断言**——测试必须 spawn 真的 `packages/quay/src/core/goal-store.ts
   write <id> --status active`（对一个 hermetic 临时 goals 目录），⛔ 不是只 import 判定函数做单测（硬规则
   4 推论三：只能被 fixture 满足的判据只证明「能产出」，不证明「已产出」；生产载体就是激活路径本身）。
 

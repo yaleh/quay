@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-010
 criterion: |
-  n="$(node --no-warnings --experimental-strip-types packages/quay/src/goal-store.ts list | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(1 for r in d if str(r.get("id","")).startswith("GOAL-") and str(r.get("status")) not in ("superseded","retired") and len((r.get("body") or "").strip())<40))')"
+  n="$(node --no-warnings --experimental-strip-types packages/quay/src/core/goal-store.ts list | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(1 for r in d if str(r.get("id","")).startswith("GOAL-") and str(r.get("status")) not in ("superseded","retired") and len((r.get("body") or "").strip())<40))')"
   test "$n" -eq 0 || { echo "CAUSE=goal-without-readable-objective — 仍在流通（非 superseded/retired）却 body<40 非空白字符的 GOAL 数 n=$n ≠ 0" >&2; exit 1; }
   exit 0
 expect: 非 superseded/retired 的 GOAL 中 body<40 非空白字符的条数 == 0——每条仍在流通的 GOAL

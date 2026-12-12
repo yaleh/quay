@@ -92,6 +92,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { enumerateReleaseRefs, git, revParseSha } from './git-runner.ts';
+import { jsonEscape } from '../../packages/quay/src/kernel/json-escape.ts';
 import { makeBranchMatcher, readReleaseModel, releaseBranchPrefix } from './release-model-check.ts';
 
 // ── git helpers (the runner + sha resolver + release-ref enumeration arrive from git-runner.ts —
@@ -105,9 +106,11 @@ function shapeJudge(globs: readonly string[]): (branch: string) => 'release-bran
   return (branch: string) => (matches(branch) ? 'release-branch' : 'non-release-branch');
 }
 
-function jsonEscape(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
+// `jsonEscape` is the kernel leaf `packages/quay/src/kernel/json-escape.ts` — the ONE escape body
+// this carrier and `release-branch-janitor.ts` used to declare privately, byte-identically
+// (`.quay/routine-findings.jsonl` finding `json-escape-pair`, routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1796740856889`). ⛔ A local copy here is what
+// `packages/quay/test/kernel-json-escape.test.mjs` reds on.
 
 function utcStamp(d = new Date()): string {
   return d.toISOString().replace(/\.\d+Z$/, 'Z').replace(/[:]/g, '');

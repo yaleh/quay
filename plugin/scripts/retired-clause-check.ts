@@ -24,7 +24,7 @@
 //   node --no-warnings --experimental-strip-types plugin/scripts/retired-clause-check.ts --root <repo>
 //   scripts/test.sh --for-task gap-ac58-retired-clauses-delete-and-archive  (via run_static_checks)
 
-import { helpExit, readRootRel } from "./gate-script-base.ts";
+import { helpExit, readRootRel, isDirectEntry } from "./gate-script-base.ts";
 
 const ARCHIVE_REL = "orchestration/archive/AC58-retired-clauses.md";
 
@@ -244,6 +244,6 @@ function main() {
   process.exit(1);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectEntry(import.meta, undefined, "retired-clause-check")) {
   main();
 }

@@ -16,7 +16,7 @@
 import path from "node:path";
 import type { GateFn } from "../shared/types.ts";
 import { runAcceptance, verdictFromAcceptance } from "../../core/acceptance-runner.ts";
-import { resolveRunnerOptions } from "../../kernel/gate-run-options.ts";
+import { resolveRunnerOptions } from "../../domain/gate-run-options.ts";
 import { createGoalStore } from "../../core/goal-store.ts";
 import type { Task } from "../../core/types.ts";
 

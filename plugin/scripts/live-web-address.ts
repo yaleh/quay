@@ -52,6 +52,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 /** The carrier's path, relative to the workspace root. The writer is `packages/quay/src/serve/serve.ts`;
  *  the read contract (shape + the three-way read outcome) is `packages/quay/src/serve/server-state.ts`. */
@@ -158,20 +159,12 @@ export function runLiveWebAddressCli(argv: readonly string[]): number {
 }
 
 /** `isMain` guard: importing this module (the test does) must never exit the importing process.
- *  ⚠️ `fileURLToPath(import.meta.url)` is the REALPATH (Node resolves symlinks), so the argv side is
- *  `fs.realpathSync`d too — the house convention compares `path.resolve(argv[1])`, which is FALSE
- *  whenever the caller spells the script through a symlinked directory (`/home/…` → `/data/…` on
- *  this host) and would silently turn every CLI invocation into a no-op exit 0. The realpath
- *  comparison is the shape that cannot fail that way. */
+ *  Delegates to the repo's ONE entry-guard (gate-script-base `isDirectEntry`): NAME identity, with
+ *  `expectedBase` REQUIRED — the URL-equality form this used to carry (realpath-compared, for the
+ *  `/home` → `/data` symlinked-dir spelling) is FALSE-but-silent under bundling, where every inlined
+ *  module shares the bundle's `import.meta.url` and the first bare guard wins. */
 function isMain(): boolean {
-  const argv1 = process.argv[1];
-  if (!argv1) return false;
-  const self = fileURLToPath(import.meta.url);
-  try {
-    return fs.realpathSync(argv1) === self;
-  } catch {
-    return path.resolve(argv1) === self;
-  }
+  return isDirectEntry(import.meta, undefined, "live-web-address");
 }
 
 if (isMain()) {

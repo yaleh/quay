@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-010
 criterion: "node --no-warnings --experimental-strip-types
-  packages/quay/src/goal-store.ts list | python3 -c 'import json,sys;
+  packages/quay/src/core/goal-store.ts list | python3 -c 'import json,sys;
   d=json.load(sys.stdin); goals=[str(r[\"id\"]) for r in d if
   str(r.get(\"id\",\"\")).startswith(\"GOAL-\") and str(r.get(\"status\")) in
   (\"draft\",\"active\")]; covered={str(r.get(\"goal\")) for r in d if

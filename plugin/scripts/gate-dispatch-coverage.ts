@@ -30,6 +30,7 @@ import fs from "node:fs";
 import { repoRoot } from "./repo-root.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 // ── Workspace-root discovery ─────────────────────────────────────────────────────────────────────────
 
@@ -454,14 +455,7 @@ export function main(argv = process.argv.slice(2)) {
 }
 
 // Entry gate: only run main() when invoked directly (not when imported by tests).
-let _isMain = false;
-try {
-  _isMain =
-    !!process.argv[1] &&
-    fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
-} catch {
-  _isMain = false;
-}
+const _isMain = isDirectEntry(import.meta, undefined, "gate-dispatch-coverage");
 if (_isMain) {
   process.exitCode = main();
 }

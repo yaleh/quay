@@ -50,6 +50,22 @@ import {
   sharedHostEnvelopeFraction,
 } from "../scripts/driver-runtime.ts";
 
+// ── the deliberate-OOM negative control runs in a NAMED scope (gap-oom-fixture-unit-naming-and-classifier)
+// The anchor's own production scopes keep `quay-anchor-*` (that prefix is how the envelope is read back);
+// only THIS FILE's deliberate OOM control renames its unit to the classifier's `quay-negctl-oom-*`
+// prefix, because the kernel records the unit name in `oom_memcg=` and that is what lets
+// plugin/scripts/oom-classify.ts tell this control from a real anchor OOM in the shared kernel log.
+import { NEGCTL_OOM_UNIT_PREFIX } from "../scripts/oom-classify.ts";
+
+/** The deliberate OOMs this file performs (AC4's real-cgroup control). The closing test pins the count. */
+const EXPECTED_OOM_FIXTURE_MARKERS = 1;
+const OOM_FIXTURE_MARKERS = [];
+
+function emitOomFixtureMarker({ site, unit, limit, argv }) {
+  OOM_FIXTURE_MARKERS.push({ site, unit, limit, argv });
+  console.log(`[quay-oom-fixture] unit=${unit} limit=${limit} expect=oom_kill`);
+}
+
 const GIB = 1024 ** 3;
 
 /** 起一个超配 allocator 在 `argv` 描述的命令里跑，返回它读到的 scope 内 OOM 读数。
@@ -180,23 +196,32 @@ test("AC4 — real-cgroup negative control: the KERNEL OOM-kills the hog inside 
     return;
   }
   const res = resolveAnchorEnvelope({ root: "/w/negctl", systemdRun: true, limitsRaw: "MemoryMax=256M" });
+  // gap-oom-fixture-unit-naming-and-classifier — NAME the control's scope. `res` is plain data
+  // (`resolveAnchorEnvelope` is pure); overriding `unit` here keeps the production anchor prefix
+  // untouched while making THIS deliberate OOM distinguishable in `journalctl -k` (the kernel records
+  // the unit in `oom_memcg=`). Everything below asserts against `named.unit`, ⛔ not the auto name.
+  const controlUnit = `${NEGCTL_OOM_UNIT_PREFIX}anchor-${Date.now()}-${process.pid}.scope`;
+  assert.equal(controlUnit.startsWith(ANCHOR_UNIT_PREFIX), false, "the control must NOT pose as a production anchor scope (else a real anchor OOM and this control would share a name shape)");
+  const named = { ...res, unit: controlUnit };
   const inner = [process.execPath, "-e", oomControlScript()];
-  const argv = anchorLaunchArgv(inner, res);
+  const argv = anchorLaunchArgv(inner, named);
   // 让 OOM 确定发生：不许逃进 swap（否则内存在足够 swap 的宿主上可能「换出去而不是被杀」）。
   const full = [...argv.slice(0, argv.length - inner.length), "-p", "MemorySwapMax=0", ...inner];
+  emitOomFixtureMarker({ site: "AC4-256M-anchor", unit: controlUnit, limit: "256M", argv: full });
   const r = spawnSync(full[0], full.slice(1), { encoding: "utf8", timeout: 120_000 });
   assert.equal(r.error, undefined, `spawn failed: ${r.error?.message}; stderr=${r.stderr}`);
   const line = (r.stdout ?? "").trim().split("\n").filter((l) => l.startsWith("{")).pop();
   assert.ok(line, `no reading from the control — stdout=${JSON.stringify(r.stdout)} stderr=${JSON.stringify(r.stderr)} exit=${r.status}`);
   const reading = JSON.parse(line);
-  // ⛔ ①/④ 判据必须点名**本次负控制创建的那个单元**（`res.unit`），⛔ 不是「凡是 quay-anchor-*.scope」。
+  // ⛔ ①/④ 判据必须点名**本次负控制创建的那个单元**（`named.unit`），⛔ 不是「凡是 quay-anchor-*.scope」。
   //    `/quay-anchor-.*\.scope$/` 是一个**代理量**，而它代理的那件事不是本测试要证的事（硬规则 4b）：两层
   //    循环里套件**本来就**跑在生产 anchor 的 `quay-anchor-*` scope 内 ⇒ 这个正则恒假、判据恒红，而它红
   //    的原因与「内层进程在不在控制 scope 里」毫无关系。直接量是**单元名相等**：内层进程在**控制**的 scope
-  //    里、本测试进程**不**在控制的 scope 里——两句都点名 `res.unit`，与套件自己跑在哪个 scope 无关。
-  const controlScopeRe = new RegExp(`/${res.unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
-  assert.ok(res.unit, "the control must have created a named unit for the comparison to be about");
-  assert.match(reading.cgroup, controlScopeRe, `the inner process must be in the CONTROL's scope (${res.unit}): ${reading.cgroup}`);
+  //    里、本测试进程**不**在控制的 scope 里——两句都点名 `named.unit`，与套件自己跑在哪个 scope 无关。
+  const controlScopeRe = new RegExp(`/${named.unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  assert.ok(res.unit, "the production resolver must have produced a unit for the control to be about");
+  assert.equal(argv.includes(`--unit=${named.unit}`), true, `the launch argv carries the NAMED control unit (⛔ an auto name): ${JSON.stringify(argv)}`);
+  assert.match(reading.cgroup, controlScopeRe, `the inner process must be in the CONTROL's scope (${named.unit}): ${reading.cgroup}`);
   // ② allocator 被内核杀掉（SIGKILL / 非零），⛔ 不是自己退出的。
   assert.equal(reading.hogSignal, "SIGKILL", `hog must be SIGKILLed by the kernel, got code=${reading.hogCode} signal=${reading.hogSignal}`);
   // ③ 杀掉这件事有**内核直接量**：该 scope 自己的 memory.events 里 oom_kill ≥ 1（⛔ 不是我们的日志行）。
@@ -207,11 +232,11 @@ test("AC4 — real-cgroup negative control: the KERNEL OOM-kills the hog inside 
   assert.ok(process.memoryUsage().rss > 0);
   // ⑤ scope 被 --collect 回收（⛔ 不在 user manager 里堆积）。⚠️ 回收是**异步**的：命令退出后的一小段
   // 窗口里 `LoadState` 仍是 `loaded`（实测：全量 suite 负载下必然撞上）⇒ 有界轮询到终态，⛔ 不是查一次就判死。
-  if (res.unit) {
+  {
     const deadline = Date.now() + 10_000;
     let last = "";
     for (;;) {
-      const show = spawnSync("systemctl", ["--user", "show", res.unit, "-p", "LoadState"], { encoding: "utf8" });
+      const show = spawnSync("systemctl", ["--user", "show", named.unit, "-p", "LoadState"], { encoding: "utf8" });
       last = show.stdout ?? "";
       if (!/LoadState=loaded/.test(last) || Date.now() >= deadline) break;
       await new Promise((r) => setTimeout(r, 250));
@@ -586,6 +611,29 @@ test(
       assert.ok(Number(injected.memoryMax) < projectBlind, "4 live siblings ⇒ strictly tighter than the single-project ceiling");
     } finally {
       for (const unit of started) spawnSync("systemctl", ["--user", "stop", unit], { encoding: "utf8", timeout: 20_000 });
+    }
+  },
+);
+
+// ── the closing invariant: the deliberate OOM control in this file is named + marked ─────────────────
+// gap-oom-fixture-unit-naming-and-classifier — runs LAST (declaration order), so it sees every marker
+// the OOM cases above emitted. It reads the SPAWNED argv the emitter recorded, ⛔ not a re-typed
+// expectation, so a fixture edited back to an auto-named scope goes red here.
+test(
+  "OOM fixture markers — the deliberate OOM control spawned a `--unit=quay-negctl-oom-…` scope and printed its marker",
+  { skip: anchorSystemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope unavailable on this host — the control did not run, so there is nothing to count" },
+  () => {
+    assert.equal(
+      OOM_FIXTURE_MARKERS.length,
+      EXPECTED_OOM_FIXTURE_MARKERS,
+      `this file performs ${EXPECTED_OOM_FIXTURE_MARKERS} deliberate OOM(s); got ${JSON.stringify(OOM_FIXTURE_MARKERS.map((m) => m.site))}`,
+    );
+    for (const m of OOM_FIXTURE_MARKERS) {
+      assert.ok(m.unit.startsWith(NEGCTL_OOM_UNIT_PREFIX), `${m.site}: the unit must carry the classifier's prefix, got ${m.unit}`);
+      assert.equal(m.unit.startsWith(ANCHOR_UNIT_PREFIX), false, `${m.site}: ⛔ the control must not use the production anchor prefix (a real anchor OOM would share its shape)`);
+      assert.ok(m.argv.includes(`--unit=${m.unit}`), `${m.site}: the spawned argv really carries --unit=${m.unit}: ${JSON.stringify(m.argv)}`);
+      assert.ok(m.argv.includes(`MemoryMax=${m.limit}`), `${m.site}: the marker's limit is the argv's applied limit (${m.limit})`);
+      assert.ok(m.argv.includes("MemorySwapMax=0"), `${m.site}: the control must not escape into swap`);
     }
   },
 );

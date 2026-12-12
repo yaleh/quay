@@ -47,7 +47,7 @@ import { createStore } from "../src/store.ts";
 // The carrier READER is the kernel's single classifier (v1 / v0 / corrupt) — the same one every
 // consumer uses, so a test that read the JSONL by hand could agree with itself while disagreeing
 // with production (gap-task-status-events-contract-v1-all-driver-writers).
-import { readTaskStatusEventCarrier } from "../../quay/src/kernel/task-transition.ts";
+import { readTaskStatusEventCarrier } from "../../quay/src/domain/task-transition.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");

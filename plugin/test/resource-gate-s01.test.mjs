@@ -54,10 +54,10 @@ test("AC2b — gate parses AND prints `some avg300` (the adaptive-cap signal), s
 
 // ── AC2-AC4 (gap-resource-gate-psi-does-not-capture-load-flake-driver) ──────────────────────────────
 // Empirical flake correlation (round-230/231/232, suite-fix subagent 2026-08-10 + outer 复核):
-// loop-shipping passed=false at load 6.4 / 6.04 / 11.76 while PSI some avg10 stayed 8-10 < 60 and the
-// gate returned GO — the red rounds tracked LOAD (runnable+uninterruptible queue depth, incl. the
-// loop's own claude sessions), not PSI. AC3 adds the overload-window criterion (load >= nproc ×
-// LOAD_OVER_FACTOR ⇒ WAIT) WITHOUT weakening the PSI primary band; AC4 is the negative control.
+// loop-shipping passed=false at load 6.4 / 6.04 / 11.76 while PSI some avg10 stayed 8-10 < 60; the
+// reds tracked LOAD (runnable+uninterruptible queue depth, incl. the loop's own claude sessions).
+// Load >= nproc × LOAD_OVER_FACTOR remains the overload-window WAIT; host PSI is now observation-only
+// when load and available memory retain headroom.
 
 test("AC4 — overload-window negative control: load >= nproc×2 ⇒ WAIT even when PSI is low (round-232 reproduction)", () => {
   // round-232: load 11.76 / nproc=4 (~3× oversubscription), PSI 8.27 < 60. Old gate: GO. New gate:
@@ -84,13 +84,18 @@ test("AC4 — load below the threshold stays GO (normal machine state, PSI low)"
 });
 
 
-test("invariant psi_still_waits — PSI high ⇒ WAIT even when load is low (the supplementary load criterion does NOT weaken the primary)", () => {
+test("capacity admission — PSI high is observational when load and memory retain headroom", () => {
   const r = runGate(
-    { RESOURCE_GATE_TEST_CPU_AVG10: "84.77", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1", RESOURCE_GATE_TEST_NPROC: "4" },
-    ["--for", "full-suite"],
+    { RESOURCE_GATE_TEST_CPU_AVG10: "84.77", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1", RESOURCE_GATE_TEST_NPROC: "128" },
+    ["--for", "full-suite", "--json"],
   );
-  assert.equal(r.status, 1, `PSI high must still WAIT, got ${r.status}\n${r.stdout}`);
-  assert.match(r.stdout, /=> WAIT: CPU 饥饿/, "the PSI primary verdict must still name CPU starvation");
+  assert.equal(r.status, 0, `high PSI with CPU/memory headroom must GO, got ${r.status}\n${r.stdout}`);
+  const report = JSON.parse(r.stdout.trim());
+  assert.equal(report.cpu_wait, 1, "PSI remains visible above its observation band");
+  assert.equal(report.load_wait, 0);
+  assert.equal(report.mem_wait, 0);
+  assert.equal(report.verdict, "GO");
+  assert.equal(report.classification, "host-psi-high-capacity-available");
 });
 
 

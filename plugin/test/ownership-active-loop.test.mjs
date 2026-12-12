@@ -267,8 +267,8 @@ test("redaction AC2/AC3 negative control: a real GOAL-034 comment is gone from r
   assert.equal(grep.redacted_blocks, 1, "one comment block was redacted out of the grep reading");
   // the hit row is rewritten in place, not dropped — redaction does not switch grep off
   assert.match(grep.text, /^packages\/quay\/src\/gate\/config\/types\.ts:4:\/\/ \[redacted: decision reference\]$/m);
-  assert.match(grep.text, /export type \{ GateConfig, RunnerOptions \} from "\.\.\/\.\.\/kernel\/gate-run-options\.ts";/);
-  assert.match(grep.text, /import \{ type GateConfig, resolveRunnerOptions \} from "\.\.\/\.\.\/kernel\/gate-run-options\.ts";/);
+  assert.match(grep.text, /export type \{ GateConfig, RunnerOptions \} from "\.\.\/\.\.\/domain\/gate-run-options\.ts";/);
+  assert.match(grep.text, /import \{ type GateConfig, resolveRunnerOptions \} from "\.\.\/\.\.\/domain\/gate-run-options\.ts";/);
 
   // the AC pins the premise at add3e7318 (where the leak was measured); verify at that commit too, when the
   // object is present — a live-rsync checkout can be torn, so a missing object is skipped, not failed.
@@ -283,21 +283,21 @@ test("redaction AC2/AC3 negative control: a real GOAL-034 comment is gone from r
   }
 });
 
-test("redaction AC4 positive control: code and id-free kernel comments survive; a mechanical source parse is unaffected", () => {
+test("redaction AC4 positive control: code and id-free shared-leaf comments survive; a mechanical source parse is unaffected", () => {
   const ex = createExecutor({ root: REPO });
   // utils.ts: the id-bearing header is redacted, the two re-export CODE lines are not
   const u = ex.execute({ kind: "read_file", path: "packages/quay/src/gate/factories/utils.ts", start_line: 1, end_line: 6 });
   assert.equal(u.status, "ok");
   assert.equal(u.redacted_blocks, 1);
   assert.ok(!u.text.includes("GOAL-034"));
-  assert.match(u.text, /export type \{ GateConfig, RunnerOptions \} from "\.\.\/\.\.\/kernel\/gate-run-options\.ts";/);
-  assert.match(u.text, /export \{ shQuote, resolveRunnerOptions \} from "\.\.\/\.\.\/kernel\/gate-run-options\.ts";/);
-  // task-transition.ts: the id-FREE title paragraph and the kernel-boundary rule comments are preserved
-  const t = ex.execute({ kind: "read_file", path: "packages/quay/src/kernel/task-transition.ts", start_line: 1, end_line: 30 });
+  assert.match(u.text, /export type \{ GateConfig, RunnerOptions \} from "\.\.\/\.\.\/domain\/gate-run-options\.ts";/);
+  assert.match(u.text, /export \{ shQuote, resolveRunnerOptions \} from "\.\.\/\.\.\/domain\/gate-run-options\.ts";/);
+  // task-transition.ts: the id-FREE title paragraph and the domain-boundary rule comments are preserved
+  const t = ex.execute({ kind: "read_file", path: "packages/quay/src/domain/task-transition.ts", start_line: 1, end_line: 30 });
   assert.ok(t.redacted_blocks >= 1, "the GOAL-030 paragraph is redacted");
   assert.ok(!t.text.includes("GOAL-030"));
-  assert.match(t.text, /task-transition\.ts — the KERNEL single source of the task-status TRANSITION model:/, "the id-free file-title header survives");
-  assert.match(t.text, /A kernel file may import nothing outside `kernel\/` except bare specifiers/, "the kernel-boundary rule comment survives");
+  assert.match(t.text, /task-transition\.ts — the DOMAIN single source of the task-status TRANSITION model:/, "the id-free file-title header survives");
+  assert.match(t.text, /A domain file may import nothing outside `domain\/` and `kernel\/` except bare specifiers/, "the domain-boundary rule comment survives");
   // redaction is an EVIDENCE-TEXT concern only: a mechanical parse reads the COMMITTED source
   const rawUtils = execFileSync("git", ["-C", REPO, "show", "HEAD:packages/quay/src/gate/factories/utils.ts"], { encoding: "utf8" });
   const names = declaredExportNames(rawUtils);

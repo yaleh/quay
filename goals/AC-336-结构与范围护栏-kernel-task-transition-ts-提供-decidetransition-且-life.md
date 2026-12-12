@@ -11,13 +11,13 @@ criterion: |
   root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "NOT-EVALUATED: not inside a git repository" >&2; exit 3; }
   cd "$root"
   nc() { grep -vE '^[[:space:]]*(//|\*|/\*)' "$1" | grep -cE "$2"; }
-  k=packages/quay/src/kernel/task-transition.ts; rpc=plugin/scripts/ready-pool-check.ts
+  k=packages/quay/src/domain/task-transition.ts; rpc=plugin/scripts/ready-pool-check.ts
   [ -f "$k" ] || { echo "CAUSE=kernel-module-absent — $k does not exist in $root" >&2; exit 1; }
   [ "$(nc "$k" '^export (async )?function decideTransition\b')" -ge 1 ] || { echo "CAUSE=no-decideTransition — $k does not export function decideTransition" >&2; exit 1; }
   defs=$(grep -rlE '^export const LIFECYCLE_EDGES\b' packages/quay/src plugin/scripts --include='*.ts' 2>/dev/null | grep -v '\.test\.' | tr '\n' ' ')
-  case "$defs" in "packages/quay/src/kernel/"*" ") [ "$(echo $defs | wc -w)" -eq 1 ] || { echo "CAUSE=edge-table-not-single — LIFECYCLE_EDGES defined in: $defs" >&2; exit 1; } ;; *) echo "CAUSE=edge-table-not-in-kernel — LIFECYCLE_EDGES defined in: ${defs:-nowhere} (must be exactly one definition under packages/quay/src/kernel/, gate/lifecycle.ts re-exports it)" >&2; exit 1 ;; esac
+  case "$defs" in "packages/quay/src/domain/"*" ") [ "$(echo $defs | wc -w)" -eq 1 ] || { echo "CAUSE=edge-table-not-single — LIFECYCLE_EDGES defined in: $defs" >&2; exit 1; } ;; *) echo "CAUSE=edge-table-not-in-domain — LIFECYCLE_EDGES defined in: ${defs:-nowhere} (must be exactly one definition under packages/quay/src/domain/, gate/lifecycle.ts re-exports it)" >&2; exit 1 ;; esac
   r=$(nc "$rpc" 'patchStatusField\('); [ "$r" -eq 0 ] || { echo "CAUSE=direct-status-write-remains — $rpc still has $r non-comment patchStatusField( call(s)" >&2; exit 1; }
-  [ "$(grep -cE '^import [^;]*from "[^"]*kernel/task-transition\.ts"' "$rpc")" -ge 1 ] || { echo "CAUSE=not-wired — $rpc has no line-start import of kernel/task-transition.ts" >&2; exit 1; }
+  [ "$(grep -cE '^import [^;]*from "[^"]*domain/task-transition\.ts"' "$rpc")" -ge 1 ] || { echo "CAUSE=not-wired — $rpc has no line-start import of domain/task-transition.ts" >&2; exit 1; }
   df=$(nc plugin/scripts/driver-filters.ts 'patchStatusField\('); wf=$(nc plugin/scripts/worker-fan-in.ts 'patchStatusField\(')
   [ "$df" -eq 2 ] && [ "$wf" -eq 4 ] || { echo "CAUSE=scope-breach — needs-human/branch-sync (driver-filters.ts) or fan-in (worker-fan-in.ts) status writes changed: $df (expect 2), $wf (expect 4); this goal must not touch them" >&2; exit 1; }
   igc=$(node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json 2>/dev/null); rc=$?

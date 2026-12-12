@@ -39,10 +39,10 @@
 // used to pass a pre-sorted array and the other five sorted internally — both are now just callers.
 //
 // ── NOT this file's business ─────────────────────────────────────────────────────────────────────
-//   * `percentile` / `p90` / `quantile` — a DIFFERENT statistic with its own divergence (routine
-//     finding `percentile-conventions-diverged`, rejected by the routine's rate gate, so not fixed
-//     here). `pct`-style linear interpolation is not the even-average core and must not be folded
-//     into it.
+//   * `percentile` / `p90` / `quantile` — a DIFFERENT statistic, now with its OWN leaf
+//     (`plugin/scripts/dist-stats.ts`, routine finding `percentile-two-index-conventions`). It is
+//     still NOT folded into this file: `pct`-style linear interpolation is not the even-average
+//     core, and one leaf per statistic is the point.
 //   * `mean` — its own finding (`mean-empty-policy-diverged`), also rate-gated out.
 //   * DISPLAY ROUNDING. `crystallization-half-life.ts` rounds its median to 1 decimal; that is a
 //     presentation choice of that report, so it stays at that report's call site (where it is also

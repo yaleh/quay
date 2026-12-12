@@ -1,0 +1,158 @@
+{
+  "task": "gap-event-dispatch-wakeup-fallback",
+  "generatedAt": "2026-12-11T11:05:00Z",
+  "question": "事件唤醒派发是否值得切换生产默认？四类事件覆盖/唤醒时延/丢事件 fallback/重启 replay 是否端到端成立？",
+  "window": {
+    "start": "2026-12-08T00:30:00.000Z",
+    "end": "2026-12-11T00:30:00.000Z",
+    "hours": 72,
+    "timezone": "UTC",
+    "note": "A/B 读数窗口逐字取自 docs/analysis/dispatch-gap-72h.json（同一 72h UTC 窗口）；机制测量在同一台宿主上于 2026-12-11 本地执行，见 measured_at_local。"
+  },
+  "measured_at_local": "2026-12-11T10:5x+08:00",
+  "method": {
+    "mechanism": "plugin/scripts/driver-runtime.ts 的 dispatch wake 事件面（carrier + 单调 seq/行号游标 + DispatchWakeQueue 去抖/幂等 + DispatchWakeObserver 的 fs.watch 生产者）与 plugin/scripts/worker-driver.ts 的 event 模式等待（deadline 恒为 intervalMs ⇒ 轮询 fallback 结构上不可延长）。",
+    "measurement": "真实常驻驱动子进程（spawnResident）+ 真实 tasks/*.md 状态变化；读数取自 .quay/dispatch-wake-events.jsonl 与 .quay/worker-round.jsonl 的 dispatch_wake 字段。⛔ 不 mock 时钟、不塞假队列。",
+    "replayCommand": "node --no-warnings --experimental-strip-types --test plugin/test/worker-driver-resident-s08.test.mjs",
+    "abInstrumentCommand": "node --experimental-strip-types plugin/scripts/dispatch-gap-profile.ts --project quay=. --project claudecodeui=/data/home/yale/work/claudecodeui --project meta-cc=/data/home/yale/work/meta-cc --end 2026-12-11T00:30:00.000Z --window-hours 72 --out-json docs/analysis/dispatch-gap-72h.json --out-md docs/analysis/dispatch-gap-72h.md",
+    "costComplexityMatching": "changed-lines 0–50 / 51–200 / >200、Touches 数 1–3 / 4–8 / >8 与测试层级按任务 Proposal 的分层记录；本改动 = 2 个源码文件 + 1 个测试文件（51–200 行带，Touches 3 项），耗时比较只在同一复杂度带内进行。"
+  },
+  "coverage": {
+    "eventClasses": [
+      {
+        "class": "task-status",
+        "producer": "DispatchWakeObserver：fs.watch(<root>/tasks/) + 状态快照 diff（inotify，非又一个 poll）",
+        "covered": true,
+        "evidence": "e2e：真实 tasks/*.md ready 写入 ⇒ carrier 出现 {class:'task-status', detail:'absent->ready'}；dispatch_wake.classes_total.task-status=5"
+      },
+      {
+        "class": "slot-release",
+        "producer": "worker-driver.ts onWorkerFinished（worker 终态 = 槽释放）",
+        "covered": true,
+        "evidence": "e2e：3 次 worker 终态 ⇒ carrier 2 条 slot-release（第三次在测量截断前）；classes_total.slot-release=2"
+      },
+      {
+        "class": "dep-complete",
+        "producer": "DispatchWakeObserver：某 task 迁移到 done ⇒ 对其每个 depends_on 含它的任务发一条",
+        "covered": true,
+        "evidence": "pure test plugin/test/worker-driver-resident-s08.test.mjs『DispatchWakeObserver … task-status + dep-complete』：ready->done 迁移产出且仅产出一条 dep-complete（dependent 存在时）",
+        "carrierNote": "本条在 e2e trace 里未被驱动（该 trace 无依赖关系 ⇒ classes_total.dep-complete=0）。纯测试覆盖生产者语义，但不等于生产窗口中发生过。"
+      },
+      {
+        "class": "touches-release",
+        "producer": "worker-driver.ts onWorkerFinished（worker 终态 = 它的 Touches 阻塞释放）",
+        "covered": true,
+        "evidence": "e2e：carrier 出现 touches-release；classes_total.touches-release=2"
+      }
+    ],
+    "gaps": [
+      "store 侧生产者只 watch <root>/tasks/：发生在其它载体（.quay/config.yml、控制态、其它 writer 不触达 tasks/ 的状态）里的变化不被事件覆盖 ⇒ 只能靠 fallback。这是设计边界，不是遗漏；本任务的丢事件 AC 正是用这个真实形态验收的。",
+      "dep-complete 只在纯测试里被驱动验证（e2e trace 无依赖），未在 72h 生产窗口观测到。",
+      "event 模式至今没有任何生产窗口（生产默认仍是 polling）⇒ 本文件的时延/fallback 读数是受控测量，不是生产观测。"
+    ],
+    "eventCompleteClaim": false,
+    "eventCompleteReason": "覆盖缺口如上；缺口存在时不得宣称 event-complete。"
+  },
+  "wake_latency": {
+    "definition": "从真实状态变化写入（tasks/*.md mtime 前后）到 round 记录出现该任务的 dispatch 轮。",
+    "samples_ms": [207, 187, 197],
+    "n": 3,
+    "p50_ms": 197,
+    "p95_ms": 207,
+    "bar": {"p50_max_ms": 5000, "p95_max_ms": 15000},
+    "event_ts_to_spawn_ms": [167, 554, 554, 546, 153, 550, 550, 513, 159],
+    "event_ts_to_spawn_n": 9,
+    "event_ts_to_spawn_p50_ms": 546,
+    "event_ts_to_spawn_p95_ms": 554,
+    "pollingOnlyControl": {
+      "interval_ms": 60000,
+      "dispatches_within_3000ms": 0,
+      "dispatch_wake": null,
+      "meaning": "同样的真实状态变化在 polling 模式下 3s 内不派发，且 dispatch_wake 恒为 null（三态：polling ≠ event-零事件）⇒ 上面的 <5s 确实由事件唤醒驱动。"
+    },
+    "observer": {"state": "watching", "watchedDir": "<root>/tasks"},
+    "fallback_count_total": 0
+  },
+  "fallback": {
+    "definition": "状态变化发生在事件生产者看不见的通道（一个 enable 开关文件）⇒ 没有任何 wake 事件，唯一能派发的是有界轮询。",
+    "interval_ms": 4000,
+    "elapsed_to_dispatch_ms": 4108,
+    "dispatches": 1,
+    "fallback_count_total": 1,
+    "dropped_task_status_ready_events": 0,
+    "productionBound": {
+      "resident_interval_default_ms": 30000,
+      "bound_ms": 35000,
+      "bar_ms": 55000,
+      "meetsBar": true,
+      "note": "worker 的缺省 interval 是 driver-config.ts 的 DEFAULT_INTERVAL_MS=30000（本 workspace 无 .quay/drivers.yml 覆盖）；任务写的 50s 是更宽的上界 ⇒ ≤55s 仍成立。fallback 的 deadline 恒等于 intervalMs，事件只可能让它提前，⛔ 不可能延长。"
+    }
+  },
+  "replay_equivalence": {
+    "trace": "同一真实 trace：任务 a 一开始 ready；a 落地后先等两臂都出现 pool-empty 阻塞决策，再创建任务 b。",
+    "polling_only": {
+      "interval_ms": 1200,
+      "dispatched": ["gap-eq-a", "gap-eq-b"],
+      "decisionSequence": ["dispatch:gap-eq-a", "wait:pool-empty", "dispatch:gap-eq-b"],
+      "second_change_to_dispatch_ms": 1458
+    },
+    "event_mode": {
+      "interval_ms": 60000,
+      "dispatched": ["gap-eq-a", "gap-eq-b"],
+      "decisionSequence": ["dispatch:gap-eq-a", "wait:pool-empty", "dispatch:gap-eq-b"],
+      "second_change_to_dispatch_ms": 262
+    },
+    "dispatchedEqual": true,
+    "blockedDispatchSequenceEqual": true,
+    "onlyTimestampsEarlier": true,
+    "note": "决策（selected / blocked / dispatch）逐字等价；差异只有时间戳：同一次状态变化 → 派发 262ms（事件）vs 1458ms（轮询）。"
+  },
+  "restart_replay": {
+    "replayed_events": 1,
+    "woken": true,
+    "rounds_within_window": 2,
+    "cursor_consumed": 1,
+    "control": "cursor 已消费同一事件 ⇒ 60s interval 下 3s 内只有 1 轮（在睡），replayed_events=0、wake_count_total=0。",
+    "idempotency": "重复 eventId 只计一次（pure test）；游标按 carrier 行号推进且只推进到已 drain 的位置。"
+  },
+  "ab_tasks_h": {
+    "source": "docs/analysis/dispatch-gap-72h.json（canonicalSha256 见该文件；本文只引用其读数，⛔ 不重算）",
+    "window": {"start": "2026-12-08T00:30:00.000Z", "end": "2026-12-11T00:30:00.000Z", "hours": 72, "timezone": "UTC"},
+    "unit": "accepted landed tasks/h（只计通过完整验收并落到目标分支的任务）",
+    "projects": [
+      {"id": "quay", "observedDispatchesPerHour": 0.625, "pollZeroCeilingPerHour": 0.626, "upliftPoint": 0.002},
+      {"id": "claudecodeui", "observedDispatchesPerHour": 1.736, "pollZeroCeilingPerHour": 1.744, "upliftPoint": 0.005},
+      {"id": "meta-cc", "observedDispatchesPerHour": 0.014, "pollZeroCeilingPerHour": 0.014, "upliftPoint": 0, "insufficientSample": true}
+    ],
+    "threshold": {
+      "upliftPoint": 0.005,
+      "ci95LowAcrossProjects": 0.001,
+      "bar": "point estimate ≥10% AND bootstrap 95% CI lower bound > 0",
+      "proceedToEventDispatch": false,
+      "criterion": "enter EVENT-DISPATCH only if the poll-zero counterfactual lifts the dispatch rate by ≥10% (point estimate) AND the bootstrap 95% CI lower bound is >0"
+    },
+    "eventModeProductionWindow": {
+      "exists": false,
+      "reason": "从未以 event 模式跑过生产窗口；上表的 poll-zero counterfactual 是现有 72h 数据能给出的上界估计（0.5%，远低于 10% 门槛）。"
+    }
+  },
+  "guardrails": [
+    {"name": "first-landing-rate-drop", "bar": "≤2 percentage points", "evaluated": false, "value": null, "reason": "没有 event 模式生产窗口，无 landed-task 样本可比。"},
+    {"name": "worker-rounds-per-task-p50-p95", "bar": "increase ≤5%", "evaluated": false, "value": null, "reason": "同上：round 计数只在生产轮上有意义。"},
+    {"name": "regressions-per-landed-task", "bar": "increase ≤1 percentage point", "evaluated": false, "value": null, "reason": "同上。"},
+    {"name": "human-interventions-per-landed-task", "bar": "increase ≤1 percentage point", "evaluated": false, "value": null, "reason": "同上。"}
+  ],
+  "production_switch": {
+    "default": "polling",
+    "eventModeEnabled": false,
+    "cliFlag": "--dispatch-wake-mode event（opt-in）",
+    "verdict": "maintain",
+    "reason": "统一 tasks/h 的门槛（point estimate ≥10% 且 95% CI 下界 >0）未通过：实测 upliftPoint=0.5%、CI low=0.1%，且四项 guardrail 因无 event 模式生产窗口而 not-evaluated（⛔ 不得把 not-evaluated 当通过）。⇒ 生产默认保持 polling，事件机制保留但仅 opt-in；本 artifact 保留。",
+    "minimumEvidenceToSwitch": "一个 ≥72h 的 event 模式生产窗口，且 (a) 统一 accepted landed tasks/h 相对同复杂度基线 +≥10% 且 bootstrap 95% CI 下界 >0，(b) 四项 guardrail 全部 evaluated 且达标。"
+  },
+  "adr007": {
+    "darkAxis": "L_D import-graph-check: valueSccs=0 typeSccs=0 valueEdges=1799 files=671（2026-12-11，本 worktree）",
+    "reading": {"valueSccs": 0, "typeSccs": 0, "valueEdges": 1799, "files": 671, "verdict": "ok"},
+    "note": "本改动只在既有的 worker-driver → driver-runtime 值边内新增函数/类，不新增模块或 import 边；import-graph-check 的 valueSccs 仍为 0。"
+  }
+}

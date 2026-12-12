@@ -29,7 +29,7 @@
 //     nothing, because a criterion naming it by EXPLICIT path still executes it (that is how the
 //     storm was re-armed 13 minutes after the first "fix").
 //
-// So the three axes that survive are the ones that judge a MECHANISM:
+// So the four axes that survive are the ones that judge a MECHANISM:
 //   1. `declared-real-infra-artifact`  — the artifact the criterion EXECUTES declares, in its own
 //      bytes, that it reaches real infrastructure (`@real-infra`). Same dialect as the workspace
 //      static locks, so one declaration serves both readers.
@@ -42,14 +42,21 @@
 //      third state, NOT a guess (hard rule 3b). Respelling is irrelevant: `x/y.mjs`,
 //      `./x/y.mjs` and `a/../x/y.mjs` resolve identically, which is the whole point of not keying
 //      on the string.
+//   4. `status-dependent-task-check` — the criterion's exit code is produced by `quay task check
+//      <T>`, whose GATE IS SELECTED BY THE TARGET'S CURRENT STATUS (todo → author->ready, a SHAPE
+//      gate; ready → execute->done). On a well-formed `todo` task it exits 0, so it can certify a
+//      `active→achieved` flip BEFORE the deliverable lands (measured: AC-959, 2026-12-11). This is
+//      still a MECHANISM axis, not a spelling one: it recognises THIS CLI's own subcommand (a fact
+//      this module reads in its own tree) and then decides on a READING of the target's status.
 //
 // ── 三态 (hard rule 3b — a verdict machine must not return "looks fine" for "could not read the
 //    input") ───────────────────────────────────────────────────────────────────────────────────
 //   read-only      — nothing above fired; the criterion is re-runnable forever.
 //   side-effecting — a capability was DECLARED (axes 1/2) ⇒ refuse.
-//   not-evaluated  — the capability could not be established (axis 3) ⇒ refuse, with a DIFFERENT
-//                    stable code, because "declared dangerous" and "unreadable" are different
-//                    facts and a caller must be able to tell them apart.
+//   not-evaluated  — the capability could not be established (axes 3/4) ⇒ refuse, with a DIFFERENT
+//                    stable code per reason, because "declared dangerous", "unreadable artifact" and
+//                    "the gate it invokes reads the target's status" are different facts and a
+//                    caller must be able to tell them apart.
 // ⛔ Both refusals are fail-closed and carry a stable `code`; a caller branches on the code, never
 //   on the message text.
 //
@@ -70,14 +77,18 @@ export const CAPABILITY_FILE = "criterion-capabilities.json";
 export type CriterionCapability = "read-only" | "side-effecting" | "not-evaluated";
 
 /** The stable refusal codes. ⛔ Callers branch on THESE, never on a message. */
-export type CriterionCapabilityCode = "criterion-side-effect" | "criterion-capability-unevaluable";
+export type CriterionCapabilityCode =
+  | "criterion-side-effect"
+  | "criterion-capability-unevaluable"
+  | "criterion-status-dependent-gate";
 
 /** The mechanism that produced a reason — enumerated so a red can be argued with, not just obeyed. */
 export type CapabilityRule =
   | "declared-real-infra-artifact"
   | "declared-write-capable-command"
   | "declared-real-endpoint"
-  | "uncertifiable-executed-artifact";
+  | "uncertifiable-executed-artifact"
+  | "status-dependent-task-check";
 
 export interface CapabilityReason {
   rule: CapabilityRule;
@@ -393,6 +404,137 @@ export function executedArtifacts(criterion: string): ExecutedArtifact[] {
   return out;
 }
 
+// ── axis 4 — STATUS-DEPENDENT GATES (`quay task check <T>`) ─────────────────────────────────────
+//
+// `quay task check <T>` is the ONE quay verb whose EXIT CODE is a function of the target's CURRENT
+// status: `packages/quay-native/src/store.ts::check()` dispatches `todo → author->ready` (a SHAPE
+// gate — the task's plan/AC/DoD artifacts are present and long enough) and only `ready →
+// execute->done` reads the delivery evidence. So on a well-formed `todo` task the command exits 0,
+// and a goal criterion ENDING in it can be flipped `achieved` before the deliverable lands.
+// Measured 2026-12-11T00:31:46Z on AC-959 (`… quay.ts task check
+// gap-selector-fastpath-deterministic-replay --json --root /data/home/yale/work/quay`): judged
+// achieved while that task was `ready`, then red once it was promoted.
+//
+// ⛔ Recognising `quay task check` is NOT the forbidden spelling heuristic: it identifies THIS
+//   CLI's own subcommand (a fact this module can read beside itself — `core/` and
+//   `packages/quay-native/` ship together), and the VERDICT is then decided by a READING of the
+//   target's status file, never by how the command is spelled.
+// ⛔ A status that cannot be READ stays `not-evaluated` (hard rule 3b): a non-file provider
+//   (`--provider github`) has no `tasks/<id>.md`, and silence there must not become a pass.
+
+/** Quay's own CLI program names — `quay`, `quay-native`, or the source/built file of either. A
+ *  criterion running one of these runs THIS repository's CLI. */
+const QUAY_CLI_BASENAMES = new Set(["quay", "quay.js", "quay.ts", "quay-native", "quay-native.js", "quay-native.ts"]);
+
+/** Package-manager launchers that sit between the shell and the program without changing WHICH
+ *  program runs (`npx quay …` is `quay`). Their own flags are skipped; `--package`/`-p` take a
+ *  package NAME, which is never the CLI. */
+const LAUNCHERS = new Set(["npx", "pnpx", "bunx", "yarn", "pnpm"]);
+
+/** `quay task check` flags that take a VALUE — the value must never be read as the task id.
+ *  (`--format json` is a documented alias for `--json`; its value is `json`, not a task.) */
+const TASK_CHECK_VALUE_FLAGS = new Set(["--root", "--provider", "--format"]);
+
+/** A task id is a single path segment. Anything else is not a task id we can resolve a status for,
+ *  so the axis does not fire (⛔ never a path traversal out of the store). */
+const TASK_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** One `quay task check` the criterion runs, and the store it is told to read (`--root`). */
+export interface TaskCheckInvocation {
+  taskId: string;
+  /** the value of a literal `--root` on THIS command; `null` = the CLI's own cwd is the store. */
+  rootFlag: string | null;
+}
+
+/** The words after a shell command's program, when that program is quay's own CLI; else `null`. */
+function quayArgv(words: Word[]): string[] | null {
+  let i = 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i].text)) i++;
+  if (words[i]?.text === "env") {
+    i++;
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i].text)) i++;
+  }
+  while (i < words.length && LAUNCHERS.has(path.basename(words[i].text))) {
+    i++;
+    while (i < words.length && words[i].text.startsWith("-")) {
+      i += words[i].text === "--package" || words[i].text === "-p" ? 2 : 1;
+    }
+  }
+  if (i >= words.length) return null;
+  if (INTERPRETERS.has(path.basename(words[i].text))) {
+    // the interpreter's own program argument — the same position `executedArtifacts` reads
+    let k = i + 1;
+    let skipNext = false;
+    for (; k < words.length; k++) {
+      const w = words[k];
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      if (w.text === "-") return null; // stdin — the program is not a file we can name
+      if (w.text.startsWith("-")) {
+        if (INLINE_PROGRAM_FLAGS.has(w.text.split("=")[0]) && !w.text.includes("=")) skipNext = true;
+        continue;
+      }
+      break;
+    }
+    if (k >= words.length) return null;
+    if (!QUAY_CLI_BASENAMES.has(path.basename(words[k].text))) return null;
+    i = k;
+  }
+  if (!QUAY_CLI_BASENAMES.has(path.basename(words[i].text))) return null;
+  return words.slice(i + 1).map((w) => w.text);
+}
+
+/**
+ * The `quay task check <T>` invocations a criterion performs. ⛔ Narrow on purpose: only a command
+ * whose PROGRAM is quay's CLI, whose first two subcommand words are exactly `task check`, counts.
+ * A path mentioned inside an inline program (`node -e "… task check …"`) is not an execution —
+ * the same rule `executedArtifacts` follows, and the same reason: a string is not a verb.
+ */
+export function quayTaskCheckInvocations(criterion: string): TaskCheckInvocation[] {
+  const out: TaskCheckInvocation[] = [];
+  for (const cmd of splitShellCommands(String(criterion))) {
+    const argv = quayArgv(splitWords(cmd).filter((w) => w.text !== ""));
+    if (argv === null || argv[0] !== "task" || argv[1] !== "check") continue;
+    let taskId: string | null = null;
+    let rootFlag: string | null = null;
+    for (let k = 2; k < argv.length; k++) {
+      const a = argv[k];
+      if (a.startsWith("--")) {
+        const eq = a.indexOf("=");
+        const name = eq === -1 ? a : a.slice(0, eq);
+        if (!TASK_CHECK_VALUE_FLAGS.has(name)) continue;
+        let value: string | null = eq === -1 ? null : a.slice(eq + 1);
+        if (value === null && argv[k + 1] !== undefined && !argv[k + 1].startsWith("-")) {
+          value = argv[k + 1];
+          k++;
+        }
+        if (name === "--root" && value !== null) rootFlag = value;
+        continue;
+      }
+      if (taskId === null) taskId = a;
+    }
+    if (taskId === null || !TASK_ID_SHAPE.test(taskId)) continue;
+    out.push({ taskId, rootFlag });
+  }
+  return out;
+}
+
+/** The `status:` a task file declares. `null` = the file carries no readable status (⛔ never
+ *  "not done", never "done" — the caller must treat it as unreadable, hard rule 3b). */
+function taskFileStatus(text: string): string | null {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (fm === null) return null;
+  for (const line of fm[1].split(/\r?\n/)) {
+    const kv = /^status\s*:\s*(.*)$/.exec(line);
+    if (kv === null) continue;
+    const value = kv[1].trim().replace(/^["']|["']$/g, "");
+    return value === "" ? null : value;
+  }
+  return null;
+}
+
 /** Does the file carry the artifact's own capability declaration in its head? A read failure is
  *  NOT a claim either way (⛔ it is not "safe") — the `uncertifiable` axis handles the absence. */
 function artifactDeclaresRealInfra(abs: string): boolean {
@@ -455,10 +597,49 @@ export function judgeCriterionCapability(
     }
   }
 
+  // axis 4 — the criterion's verdict is produced by a gate that reads the TARGET'S STATUS.
+  const statusDependent: CapabilityReason[] = [];
+  for (const invocation of quayTaskCheckInvocations(source)) {
+    // The store the command itself will read: a literal `--root` wins, else the criterion's cwd.
+    const storeRoot = invocation.rootFlag === null
+      ? opts.root
+      : path.isAbsolute(invocation.rootFlag) ? invocation.rootFlag : path.join(opts.root, invocation.rootFlag);
+    const file = path.join(storeRoot, "tasks", `${invocation.taskId}.md`);
+    let raw: string;
+    try {
+      raw = fs.readFileSync(file, "utf8");
+    } catch {
+      statusDependent.push({
+        rule: "status-dependent-task-check",
+        detail: invocation.taskId,
+        proof: `no readable ${file}, so the status that selects the gate cannot be established (a non-file provider has no status file at all)`,
+      });
+      continue;
+    }
+    const status = taskFileStatus(raw);
+    if (status === "done") continue;
+    statusDependent.push({
+      rule: "status-dependent-task-check",
+      detail: invocation.taskId,
+      proof: `${file} declares status=${status === null ? "(unreadable)" : status}, and \`quay task check\` selects its gate from that status: a non-done task is judged by the author->ready SHAPE gate, which exits 0 without any delivery evidence`,
+    });
+  }
+
   // A DECLARED capability outranks an uncertifiable one: "this is known to write" is a stronger
   // and more actionable statement than "this could not be read", and both refuse anyway.
   if (sideEffecting.length > 0) return { capability: "side-effecting", code: "criterion-side-effect", reasons: sideEffecting };
-  if (uncertifiable.length > 0) return { capability: "not-evaluated", code: "criterion-capability-unevaluable", reasons: uncertifiable };
+  // Both remaining axes are `not-evaluated`, but they are DIFFERENT facts (hard rule 3b): a missing
+  // artifact vs. a gate that reads the target's status. The status axis is the more specific and
+  // more actionable one, so it names the code while the reasons still enumerate EVERY axis that
+  // fired (hard rule 3 — never collapse to a boolean).
+  const unevaluable = [...statusDependent, ...uncertifiable];
+  if (unevaluable.length > 0) {
+    return {
+      capability: "not-evaluated",
+      code: statusDependent.length > 0 ? "criterion-status-dependent-gate" : "criterion-capability-unevaluable",
+      reasons: unevaluable,
+    };
+  }
   return { capability: "read-only", code: null, reasons: [] };
 }
 

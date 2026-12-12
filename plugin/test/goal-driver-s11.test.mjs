@@ -1,12 +1,12 @@
 // @test-group serial
-// goal-driver.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
+// goal-driver-s11.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
 //
 // 覆盖四件事：①I2 的纯推导（goalAchievedFromRecords）；②真实机械环端到端（跑真的 goal-store CLI，
 // 非 fixture 注入 seam——载体有 verdict、evidence 不回写、I2 flip、draft 不动、无 tasks 写）；
 // ③cli/driver.ts 的 KINDS 与 kernel DRIVER_KINDS 集合一致（AC6）；
 // ④CLI 冒烟（--help / 未知参数）。
 //
-// Run: node --test plugin/test/goal-driver.test.mjs
+// Run: node --test plugin/test/goal-driver-s11.test.mjs
 
 // goal-driver-s11.test.mjs — shard 11, split out of goal-driver-s02 by
 // gap-suite-split-15-over-30s-test-files (AC3: every shard of the 15 split files must run <30s;
@@ -23,6 +23,10 @@ test('real ring: 载体有 verdict + evidence 不回写 + I2 flip + draft 不动
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-driver-'));
   try {
     fs.mkdirSync(path.join(tmp, 'goals'), { recursive: true });
+    // AC-967（GOAL-918）：`tasks/` 是 Φ 的**输入**（载体背书闸要能『查过且零条 link』）。缺目录会让
+    // readTaskFacts 返回 null（not-evaluated）⇒ 判据 pass 也不放行 achieved，那是**读不到输入**的形态，
+    // ⛔ 不是本条臂要钉的「无 tasks 写」。故先建一个空目录，再断言驱动器**没有往里写**任何文件。
+    fs.mkdirSync(path.join(tmp, 'tasks'), { recursive: true });
     // GOAL-001（active）两条 AC 全 pass ⇒ AC 与 GOAL 都该 flip achieved（I2）。
     writeGoalFile(tmp, { id: 'GOAL-001', status: 'active', kind: 'goal' });
     writeGoalFile(tmp, { id: 'AC-001', status: 'active', kind: 'criterion', goal: 'GOAL-001', criterion: 'true' });
@@ -40,7 +44,14 @@ test('real ring: 载体有 verdict + evidence 不回写 + I2 flip + draft 不动
       roundLogFile: roundLog,
       runId: 't',
       json: false,
-      routines: goalDriverRoutines(tmp, { scriptRoot: repoRoot }),
+      routines: goalDriverRoutines(tmp, {
+        scriptRoot: repoRoot,
+        // 缺口立案面用真子进程但零成本：本臂断言的是状态翻转，⛔ 不花一次真 LLM spawn
+        // （goals 里的 draft GOAL 名下有一条 active AC，缺 profiles.yml 时默认 argv 会抛）。
+        gapWorkerCmd: 'true',
+        resourceGateArgv: ['true'],
+        spawnCap: 0,
+      }),
     });
     assert.equal(code, 0, 'resident loop 一轮应正常退出');
 
@@ -64,8 +75,9 @@ test('real ring: 载体有 verdict + evidence 不回写 + I2 flip + draft 不动
     assert.match(g3, /^status: draft$/m, 'draft GOAL 不被自动激活（裁定 3）');
     assert.match(a3, /^status: active$/m, 'draft GOAL 的 AC 不被跑/不被翻');
 
-    // AC5 负控制：driver 一轮不产生 tasks/*.md 写入。
-    assert.equal(fs.existsSync(path.join(tmp, 'tasks')), false, 'driver 一轮内不产生 tasks/ 写入');
+    // AC5 负控制：driver 一轮**不往里写**任何 tasks/*.md（目录是夹具输入，内容才算写入）。
+    assert.equal(fs.existsSync(path.join(tmp, 'tasks')), true, 'tasks/ 是夹具输入（读得到 ⇒ 载体闸可评估）');
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'tasks')), [], 'driver 一轮内不产生任何 tasks/*.md');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -81,6 +93,8 @@ test('real ring: draft AC under active GOAL 无牵引 ⇒ 分诊 activate ⇒ �
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-driver-draftac-'));
   try {
     fs.mkdirSync(path.join(tmp, 'goals'), { recursive: true });
+    // AC-967（GOAL-918）：空的 tasks/ 是「查过且零条 link」的输入形态（缺目录 = not-evaluated，不放行）。
+    fs.mkdirSync(path.join(tmp, 'tasks'), { recursive: true });
     // GOAL-001（active）两条 AC：AC-001 active（pass ⇒ flip achieved）、AC-002 draft（无牵引 ⇒ 分诊 activate ⇒ 翻 active）。
     writeGoalFile(tmp, { id: 'GOAL-001', status: 'active', kind: 'goal' });
     writeGoalFile(tmp, { id: 'AC-001', status: 'active', kind: 'criterion', goal: 'GOAL-001', criterion: 'true' });
@@ -95,7 +109,14 @@ test('real ring: draft AC under active GOAL 无牵引 ⇒ 分诊 activate ⇒ �
       roundLogFile: roundLog,
       runId: 't',
       json: false,
-      routines: goalDriverRoutines(tmp, { scriptRoot: repoRoot }),
+      routines: goalDriverRoutines(tmp, {
+        scriptRoot: repoRoot,
+        // 缺口立案面用真子进程但零成本：本臂断言的是状态翻转，⛔ 不花一次真 LLM spawn
+        // （goals 里的 draft GOAL 名下有一条 active AC，缺 profiles.yml 时默认 argv 会抛）。
+        gapWorkerCmd: 'true',
+        resourceGateArgv: ['true'],
+        spawnCap: 0,
+      }),
     });
     assert.equal(code, 0, 'resident loop 一轮应正常退出');
 

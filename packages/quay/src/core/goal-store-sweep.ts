@@ -15,7 +15,7 @@ import {
   verdictFromAcceptance,
   FAILURE_REASON_MAX_CHARS,
 } from "./acceptance-runner.ts";
-import { resolveAcceptanceTimeout, timeoutKnobHint } from "../kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeout, timeoutKnobHint } from "../domain/gate-run-options.ts";
 import { capabilityRefusalAt, capabilityRefusalReason } from "./criterion-capability.ts";
 import { resolveGitRoot } from "./store-commit.ts";
 import {

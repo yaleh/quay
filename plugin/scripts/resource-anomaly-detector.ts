@@ -50,13 +50,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { parse as parseYaml } from "yaml";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 // 载体批量追加的函数体是共享的，不在此重写（semantic-dedup-scan finding `jsonl-batch-appenders`）。
 // 本处原为 join-style 近似变体 `.map(JSON.stringify).join("\n") + "\n"` —— 与共享实现的
 // `.map(JSON.stringify + "\n").join("")` 对非空批次输出**逐字节相同**，故合并是行为保持的。
 import { appendJsonlRecords } from "./gate-script-base.ts";
+import { VERIFICATION_ROUND_REL } from "./quay-state-paths.ts";
 import type { Fact, RoutineSpec, RoutineRunContext } from "./driver-runtime.ts";
 import { gateFinding, DEFAULT_RATE, ROUTINE_TASK_PREFIX } from "./routine-file-gate.ts";
 import { readSubmittedKeys, appendSubmission } from "./architecture-review-cluster.ts";
@@ -73,8 +76,12 @@ export const RESOURCE_DIAGNOSTIC_NAME = "resource-diagnostic";
 export const CARRIER_REL = path.posix.join(".quay", "resource-anomaly-findings.jsonl");
 /** This routine's OWN 24h model-call ledger (the OSD/discovery-method pattern, no ceiling raised). */
 export const BUDGET_LEDGER_REL = path.posix.join(".quay", "resource-diagnostic-model-budget.jsonl");
-/** The unified execution record this routine reads (the fan-in/suite runner's own carrier). */
-export const UNIFIED_RECORD_REL = path.posix.join(".quay", "verification-round.jsonl");
+/** The unified execution record this routine reads (the fan-in/suite runner's own carrier).
+ *
+ *  An alias onto the single `.quay` state-path home (`quay-state-paths.ts`) — see
+ *  tasks/gap-routine-semantic-dedup-scan-quay-state-path-literals. ⛔ `export { … as … } from "…"`
+ *  is a re-export and would not bind the name for the call sites below. */
+export const UNIFIED_RECORD_REL = VERIFICATION_ROUND_REL;
 export const ANALYSIS_DIR_REL = "docs/analysis";
 export const LEDGER_MODULE_FILE = "discovery-experience-ledger.mjs";
 export const HYPOTHESIS_MODULE_FILE = "arch-hypothesis-generation.mjs";
@@ -714,21 +721,9 @@ export function parseResourceDiagnosticSection(raw: unknown): { config: Resource
 }
 
 export function readResourceDiagnosticConfig(root: string): ResourceDiagnosticConfigRead {
-  const p = path.join(root, ".quay", "config.yml");
-  if (!fs.existsSync(p)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(fs.readFileSync(p, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).resource_diagnostic;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseResourceDiagnosticSection(raw);
-  return { present: true, config, error };
+  // `.quay/config.yml` envelope + three-state contract: `loop-section-config.ts` (semantic-dedup-scan
+  // finding `discovery-config-reader-template`) — this site keeps its loop key + its parser only.
+  return readLoopSectionConfig(root, "resource_diagnostic", parseResourceDiagnosticSection);
 }
 
 export interface ResourceDiagnosticRunOptions {

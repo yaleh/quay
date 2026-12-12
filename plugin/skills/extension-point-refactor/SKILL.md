@@ -6,6 +6,19 @@ allowed-tools: Bash, Read, mcp__plugin_quay_quay__task_get, mcp__plugin_quay_qua
 
 # quay:extension-point-refactor
 
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:extension-point-refactor <task-id>` (or `Skill(extension-point-refactor)`) | `$extension-point-refactor <task-id>`, or read `SKILL.md` and follow it | `/extension-point-refactor <task-id>`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (scaffold/fill/check/land run in this session) | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+
 ## Spec
 
 A refactor slice "split the file" is not the same as "built the extension point" (methodology §13 / DIR-133 裁定 2).

@@ -52,7 +52,7 @@ export { SCRIPTS_DIR_REL, listScriptBasenames };
 // parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+import { flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 // maskComments / codeOnlyText now live in source-text-lib.ts (byte-identical in two checkers and
 // semantically identical in a third — .quay/routine-findings.jsonl finding
@@ -309,6 +309,6 @@ usage: node --experimental-strip-types plugin/scripts/outer-retirement-precondit
   return res.ok ? 0 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "outer-retirement-precondition-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

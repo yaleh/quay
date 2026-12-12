@@ -1,394 +1,320 @@
 // @test-group product
-// shipped-shell-reachability.test.mjs — the two-way control for WHICH `.sh` the artifact may carry
-// (tasks/gap-shipped-shell-limited-to-runtime-reachable-set-and-delivery-verify-tools-leave-the-artifact,
-//  GOAL-029 「init 统一为单一 TS 引擎、终局无 .sh;并收窄发布集合」,人 2026-10-07 裁定).
+// shipped-shell-reachability.test.mjs — the STANDING, ZERO-BUILD criterion for AC-335.
 //
-// THE DEFECT THIS WATCHES: the sibling task (gap-shipped-plugin-tree-excludes-…) narrowed the artifact
-// by PATTERN (test trees, fixtures, mutation cases, dev manifests). That cannot express "dev-only by
-// REACHABILITY" — the 0.17.0 artifact still carried 90 non-test `.sh` / 28,642 lines, of which the
-// release/delivery tooling of a CANCELLED channel and the retired classic-pipeline gates were being
-// published as product.
+// (tasks/gap-ac335-standing-reachability-test-deleted-by-build-purge; reinstates the guarantee that
+//  tasks/gap-shipped-shell-limited-to-runtime-reachable-set-and-delivery-verify-tools-leave-the-
+//  artifact established, whose criterion was deleted by 8b1cb76f4 together with every automated
+//  build test.)
 //
-// TWO-WAY, ON A REAL ARTIFACT (never a fixture that re-implements the publish):
-//   · the artifact is assembled by the REAL plugin/scripts/publish-dist-branch.sh, in a THROWAWAY git
-//     repo under a tmp dir (no branch/worktree in the shared checkout, no push, no network — the same
-//     stub shape plugin/test/shipped-set.test.mjs uses, copied deliberately so each control is
-//     legible on its own).
-//   · the reachable set is derived by the REAL plugin/scripts/shipped-shell-reachability.ts from the
-//     source checkout's roots. The reading is a walk of the artifact itself (硬规则 4b) — never a
-//     number the artifact reports about itself.
-//   · the RED controls mutate the real artifact / the real root set: an `orphan-tool.sh` nothing
-//     references, a catalog-declared instrument dropped from the root set, and the restored
-//     `verify-deliver-coldstart.sh`. A checker that only ever says PASS is not a check, so every
-//     control asserts on the READING (which paths), never on a boolean.
+// THE DEFECT THIS WATCHES: the 2026-12-06 ruling "no complete build runs inside an automated test
+// process" (tasks/gap-default-suite-excludes-real-builds.md) deleted the old integration test that
+// assembled a real artifact and walked it. That deletion also removed the only standing measurement
+// of "the artifact carries only the `.sh` a runtime surface reaches"; the release gate still makes
+// the judgement, but only when a human/CI runs a publish. AC-335 then read
+// `CAUSE=shell-reachability-test-absent`, i.e. the guarantee had no per-round measurement at all.
 //
-// Run: scripts/test.sh plugin/test/shipped-shell-reachability.test.mjs  (and AC-335's own criterion:
-//      `timeout 55 node --experimental-strip-types --test plugin/test/shipped-shell-reachability.test.mjs`)
+// WHY THIS IS A MEASUREMENT AND NOT A WEAKER PROXY: the guarantee is an identity between three sets
+// whose definitions live in ONE place (`plugin/scripts/shipped-shell-reachability.ts` +
+// `plugin/scripts/shipped-set-rules.ts`):
+//
+//   candidates   = every `.sh` under plugin/ that the shipped-set RULES let through
+//   reachable    = candidates a runtime ROOT executes (directly or transitively)
+//   unreachable  = candidates no root executes
+//   excludes     = `--print-excludes`, consumed verbatim by the assembly step's prune loop
+//
+// The assembly step copies `candidates − rsync-excluded` and later prunes `excludes`. So the
+// artifact's `.sh` set is `candidates − excludes`, and "every `.sh` in the artifact is reachable"
+// holds EXACTLY WHEN `candidates − excludes === reachable`. This file asserts that identity on the
+// live checkout, plus the positional binding that makes `excludes` the assembly step's input. No
+// bundling, no esbuild, no publish — measured at ~0.3 s per derivation.
+//
+// TWO-WAY, ON THE REAL TREE: the red controls assert the READING (which paths moved), never a
+// boolean, and every mutation is verified to have actually changed the reading first (硬规则 4 推论
+// 三). The assembly-face pin is likewise two-way: the real script PASSes, and a temp copy with its
+// delete step removed FAILs and names the missing line.
+//
+// ⛔ This file's prose deliberately never spells the suite entry script's name: the reattribution
+//   ratchet statically reads a bare mention of it as an S subject signal, which would re-bucket a
+//   pure-M mechanism test. The scoped selection reaches this file through its `## Touches` entry.
+//
+// Run (AC-335's own criterion): timeout 55 node --experimental-strip-types --test <this file>
+// The real-artifact arm is three-valued: it judges a layout handed in via QUAY_E2E_KERNEL_DIR
+// (a CI driver-restart publish or a manual drill), and reports `not-evaluated` with a named reason
+// when none was supplied — never a PASS-shaped silence.
 
-import { test, before } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
-import { ensureSharedShippedArtifact } from "./helpers/real-install-shared-build.mjs";
 import {
   UNSHIPPED_BY_DECISION,
-  codeExecRefs,
+  candidateShells,
   deriveReachability,
   judgeShellReachability,
-  resolveRef,
-  shellExecRefs,
+  shippedShellExcludes,
 } from "../scripts/shipped-shell-reachability.ts";
+import { parseRules } from "../scripts/shipped-set-rules.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginDir = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(pluginDir, "..");
+const RULES_FILE = path.join(pluginDir, "shipped-set-rules.txt");
 const PUBLISH_SCRIPT = path.join(pluginDir, "scripts", "publish-dist-branch.sh");
-const CATALOG_ABS = path.join(pluginDir, "scripts", "capability-catalog-declarations.json");
-const NODE_MODULES = path.join(repoRoot, "node_modules");
+const CATALOG_FILE = path.join(pluginDir, "scripts", "capability-catalog-declarations.json");
 
-function git(cwd, ...args) {
-  return execFileSync("git", ["-C", cwd, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
-  }).trim();
-}
+/** The canonical paths the original task names as OUT (cancelled npm/tgz delivery channel). */
+const NAMED_OUT = ["scripts/verify-deliver-coldstart.sh", "scripts/develop-deliver-tgz.sh"];
 
-function writeFile(p, content) {
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, content);
-}
+// One live reading for the whole file. Every derivation is a pure filesystem walk; calling it once
+// keeps this file far inside AC-335's 55 s hard cap (and its <10 s target).
+const reading = deriveReachability(repoRoot);
+const rules = parseRules(fs.readFileSync(RULES_FILE, "utf8"));
+const candidates = candidateShells(repoRoot, rules);
+const reachableSet = new Set(reading.reachable);
+const unreachableSet = new Set(reading.unreachable);
 
-function cpRecursive(src, dest) {
-  fs.cpSync(src, dest, { recursive: true, dereference: false });
-}
+// ── the assembly-face contract, judged POSITIONALLY over the real publish script ─────────────────
+//
+// The `.sh` list is only load-bearing if the assembly step (a) DERIVES it from the reachability
+// module and (b) actually applies it. A prose mention is not a binding; both must sit at the
+// positions the publish logic executes:
+//   · a `SHELL_EXCLUDES=` assignment line that invokes `shipped-shell-reachability.ts
+//     --print-excludes`,
+//   · AFTER it, a prune line that removes each entry (`rm -f "${WORK}/${_ex}"`) and refuses
+//     fail-closed when the derived list and the assembled tree disagree.
+// `judgeAssemblyPruneContract` returns the problems BY NAME so a caller can assert which binding is
+// missing (a single always-true pin would be prose).
 
-/**
- * A throwaway git repo holding the REAL plugin tree plus the REAL build inputs — structurally the
- * same shape publish-dist-branch.sh is handed in production.
- *
- * ⛔ `plugin/`, `packages/quay/scripts`, `packages/quay/src` and `scripts/` are COPIES, never
- * symlinks: Node resolves an ESM entry to its REALPATH, so a symlinked `build-plugin-dist.mjs` fails
- * its own file-identity guard and bundles NOTHING — silently, producing an artifact with no
- * `dist/*.js` at all. `node_modules` may be a symlink: it is only a resolution root, never an entry.
- */
-function makePublishRepo(tag) {
-  const root = makeTmpDir(tag);
-  fs.symlinkSync(NODE_MODULES, path.join(root, "node_modules"), "dir");
-  fs.mkdirSync(path.join(root, "packages", "quay"), { recursive: true });
-  // `docs/analysis` is a REAL build input, not a dev tree: build-plugin-dist.mjs stages the discovery
-  // engine closure out of it into the artifact and REFUSES (fail-closed) to ship the three discovery
-  // routines without it, so a copy that mirrors only <root>/plugin makes the REAL publish script fail
-  // closed — the copy, not the script, is incomplete (task
-  // gap-discovery-toolchain-depends-on-unshipped-docs-analysis-and-ts-sources-never-works-off-quay-repo).
-  for (const rel of ["packages/quay/scripts", "packages/quay/src", "scripts", "docs/analysis"]) {
-    cpRecursive(path.join(repoRoot, rel), path.join(root, rel));
-  }
-  fs.copyFileSync(path.join(repoRoot, "packages", "quay", "package.json"), path.join(root, "packages", "quay", "package.json"));
-  fs.copyFileSync(path.join(repoRoot, "VERSION"), path.join(root, "VERSION"));
-  fs.mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, ".claude-plugin", "marketplace.json"), path.join(root, ".claude-plugin", "marketplace.json"));
-  // The Codex publish surface is a repo-ROOT sibling of .claude-plugin/ (not under plugin/); the
-  // publish script now fails closed without it, so the stub must carry it (same reason as the
-  // marketplace.json copy above). It is the codex-legal manifest (`.codex-plugin/plugin.json`) and
-  // the codex `.mcp.json` SOURCE inside `.codex-plugin/` declaring the stable path
-  // (gap-codex-plugin-mcp-json-nested-in-wrong-level re-pointed args at `~/.local/share/quay/quay.js`;
-  // gap-codex-mcp-json-source-collides-with-claude-project-config moved the source inside
-  // `.codex-plugin/` because the repo root `.mcp.json` is Claude Code's project config), so the stub
-  // copies both.
-  fs.mkdirSync(path.join(root, ".codex-plugin"), { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, ".codex-plugin", "plugin.json"), path.join(root, ".codex-plugin", "plugin.json"));
-  fs.copyFileSync(path.join(repoRoot, ".codex-plugin", ".mcp.json"), path.join(root, ".codex-plugin", ".mcp.json"));
-  cpRecursive(pluginDir, path.join(root, "plugin"));
-  git(root, "init", "-q", "-b", "master");
-  git(root, "add", "-A");
-  git(root, "-c", "user.name=shipped-shell", "-c", "user.email=shipped-shell@test.invalid", "commit", "-q", "-m", "stub");
-  return root;
-}
+const PRUNE_TOKEN = 'rm -f "${WORK}/${_ex}"';
+const DISAGREE_TOKEN = "the derived list and the tree disagree";
+const ASSIGN_RE = /^\s*SHELL_EXCLUDES=/;
 
-/** Run the REAL publish script in the stub. Returns { status, stdout, stderr }. */
-function runPublish(stubRoot, branch) {
-  return spawnSync("bash", [path.join(stubRoot, "plugin", "scripts", "publish-dist-branch.sh"), "--no-build", "--branch", branch], {
-    cwd: stubRoot,
-    encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
-  });
-}
+function judgeAssemblyPruneContract(scriptText) {
+  const lines = scriptText.split(/\r?\n/);
+  const problems = [];
+  const assignIdx = lines.findIndex((line) => ASSIGN_RE.test(line));
+  const pruneIdx = lines.findIndex((line) => line.includes(PRUNE_TOKEN));
 
-/** Materialise the orphan branch into a plain directory (what a consumer receives). */
-function extractArtifact(stubRoot, branch, tag) {
-  const dest = makeTmpDir(tag);
-  const archive = spawnSync("git", ["-C", stubRoot, "archive", branch], { encoding: "buffer", maxBuffer: 512 * 1024 * 1024 });
-  assert.equal(archive.status, 0, `git archive ${branch} failed: ${archive.stderr}`);
-  const untar = spawnSync("tar", ["-x", "-C", dest], { input: archive.stdout, maxBuffer: 512 * 1024 * 1024 });
-  assert.equal(untar.status, 0, `tar -x failed: ${untar.stderr}`);
-  return dest;
-}
-
-/** Every artifact-relative `.sh` in a materialised artifact. */
-function artifactShells(root) {
-  const out = [];
-  const visit = (dir, rel) => {
-    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-      const r = rel === "" ? d.name : `${rel}/${d.name}`;
-      if (d.isDirectory()) visit(path.join(dir, d.name), r);
-      else if (r.endsWith(".sh")) out.push(r);
+  if (assignIdx === -1) {
+    problems.push("the SHELL_EXCLUDES= assignment line is absent");
+  } else {
+    if (!lines[assignIdx].includes("shipped-shell-reachability.ts")) {
+      problems.push("the SHELL_EXCLUDES= line does not invoke shipped-shell-reachability.ts");
     }
-  };
-  visit(root, "");
-  return out.sort();
+    if (!lines[assignIdx].includes("--print-excludes")) {
+      problems.push("the SHELL_EXCLUDES= line does not pass --print-excludes");
+    }
+  }
+  if (pruneIdx === -1) {
+    problems.push(`the post-build prune line is absent (expected \`${PRUNE_TOKEN}\` with "${DISAGREE_TOKEN}")`);
+  } else {
+    if (!lines[pruneIdx].includes(DISAGREE_TOKEN)) {
+      problems.push(`the prune line is not fail-closed: missing "${DISAGREE_TOKEN}"`);
+    }
+    if (assignIdx !== -1 && pruneIdx < assignIdx) {
+      problems.push("the prune line precedes the SHELL_EXCLUDES= derivation");
+    }
+  }
+  return { ok: problems.length === 0, problems, assignLine: assignIdx + 1, pruneLine: pruneIdx + 1 };
 }
 
-// ── the one real artifact this file builds (shared by every assertion below) ─────────────────────
+// ── AC2: the zero-build source-side invariant ─────────────────────────────────────────────────────
 
-let stub = null;
-let artifact = null;
-let buildError = null;
-let envLimited = false;
-
-before(() => {
-  const vendor = path.join(pluginDir, "vendor", "quay", "dist", "quay.js");
-  if (!fs.existsSync(vendor) || fs.statSync(vendor).size === 0) {
-    // A missing bundle is an ENVIRONMENT limitation (the publish script refuses to assemble without
-    // it) — the same skip the sibling shipped-set test takes. It is NOT the same as a failed publish.
-    envLimited = true;
-    buildError = "plugin/vendor/quay/dist/quay.js is absent — the publish script refuses to assemble an artifact without it (run bash plugin/scripts/sync-vendor.sh)";
-    return;
-  }
-  try {
-    stub = makePublishRepo("shipped-shell-stub-");
-    // ── ONCE-PER-SUITE (gap-real-install-family-build-dedup-once-per-suite) ─────────────────────
-    // This file and plugin/test/shipped-set.test.mjs assemble the SAME stub content, so they publish
-    // the same tree; the shared helper builds that artifact once for the suite. Any helper failure is
-    // an `evaluated:false` value (never an empty directory), and the per-file build below is the
-    // unchanged fallback — a cache miss must not be able to turn this file green or red.
-    const shared = ensureSharedShippedArtifact({ repoRoot: stub, ref: "HEAD", form: "dev", syncVendor: false });
-    if (shared.evaluated) {
-      artifact = shared.dir;
-      console.log(`shipped-shell: artifact ${shared.cacheHit ? "reused from" : "built into"} the suite-shared cache (${shared.entry})`);
-      return;
-    }
-    console.log(`shipped-shell: suite-shared artifact unavailable (${shared.reason}) — building this file's own`);
-    const r = runPublish(stub, "probe-shell");
-    if (r.status !== 0) {
-      buildError = `the real publish script FAILED (exit ${r.status}):\n${r.stdout}\n${r.stderr}`;
-      return;
-    }
-    artifact = extractArtifact(stub, "probe-shell", "shipped-shell-art-");
-  } catch (err) {
-    buildError = `building the artifact threw: ${String(err && err.stack ? err.stack : err)}`;
-  }
-});
-
-function requireArtifact(t) {
-  if (buildError === null) return true;
-  // ⛔ A missing vendor bundle is an environment limit (skip). A publish that RAN and failed is a
-  // defect in the mechanism under test — skipping it would make this file green exactly when the
-  // exclusion stopped working (硬规则 4 推论三: the control must not be satisfiable by an abort).
-  if (envLimited) {
-    t.skip(buildError);
-    return false;
-  }
-  assert.fail(buildError);
-}
-
-// ── AC2: the artifact carries only the .sh a runtime surface reaches ─────────────────────────────
-
-test("AC2: every .sh in the artifact is runtime-reachable, and the cancelled-channel tools are absent", (t) => {
-  if (!requireArtifact(t)) return;
-  const reading = deriveReachability(repoRoot);
+test("AC2: artifact-side .sh set (candidates − excludes) is exactly the runtime-reachable set", () => {
   assert.equal(reading.evaluated, true, `the derivation must be evaluated: ${reading.reason ?? ""}`);
-  assert.ok(reading.reachable.length > 0, "the reachable set must not be empty");
+  assert.ok(reading.reachable.length > 0, "the reachable set must not be empty — an empty reading is not a pass");
+  assert.ok(candidates.length > 0, "the candidate set must not be empty");
 
-  const present = artifactShells(artifact);
-  assert.ok(present.length > 0, "the artifact must carry at least one .sh");
-  // The reading, not a boolean: WHICH paths are stray.
-  const reachable = new Set(reading.reachable);
-  const stray = present.filter((p) => !reachable.has(p));
-  assert.deepEqual(stray, [], `the artifact carries .sh no root reaches (${stray.length})`);
+  // The derivation resolves only against candidate names, so both halves must be candidates.
+  assert.deepEqual(reading.reachable.filter((rel) => !candidates.includes(rel)), [], "reachable ⊆ candidates");
+  assert.deepEqual(reading.unreachable.filter((rel) => !candidates.includes(rel)), [], "unreachable ⊆ candidates");
 
-  // …and the same judgement through the release-gate assertion (one predicate, two callers).
-  const verdict = judgeShellReachability(artifact, reading);
-  assert.equal(verdict.state, "PASS", verdict.detail);
+  // The candidate set is PARTITIONED: every candidate is reachable or unreachable, none both.
+  const residual = candidates.filter((rel) => !reachableSet.has(rel) && !unreachableSet.has(rel));
+  assert.deepEqual(residual, [], `candidates partition into reachable ⊎ unreachable (residual: ${residual.length})`);
+  assert.deepEqual(reading.reachable.filter((rel) => unreachableSet.has(rel)), [], "reachable ∩ unreachable = ∅");
 
-  // The two tools the task names as OUT, and the class they belong to.
-  for (const absent of ["scripts/verify-deliver-coldstart.sh", "scripts/develop-deliver-tgz.sh", "scripts/deliver-verify-usage.sh"]) {
-    assert.ok(!present.includes(absent), `${absent} must NOT be in the artifact`);
-    assert.ok(reading.unreachable.includes(absent), `${absent} must be reported unreachable`);
-    assert.match(reading.unreachableReasons[absent], /cancelled/, "the reason must name the cancelled channel");
-  }
-  // The "no reference" class: the dev asset-sync script. (The retired classic-pipeline gates that
-  // used to be reported here — gate-scripts/it0-dod-check.sh, gate-scripts/tree-hygiene-check.sh —
-  // are ARCHIVED as of 2026-10-28 (gap-routine-architecture-analysis-retired-gate-scripts-hand-
-  // synced-orphan), so they are no longer candidates at all: they are gone from the plugin tree
-  // rather than merely unreachable.)
-  for (const absent of ["sync.sh"]) {
-    assert.ok(!present.includes(absent), `${absent} must NOT be in the artifact`);
-    assert.equal(reading.unreachableReasons[absent], "no executing reference from any root (无引用)");
-  }
-  // ⛔ The two exclusion classes are REPORTED APART (硬规则 3): `develop-deliver-tgz.sh` IS reached —
-  // plugin/scripts/integration-batch-merge.ts launches it for its opt-in `--deliver` flag — and is out
-  // only because the channel it delivers over was cancelled. Reporting it in the "no reference" class
-  // would claim nothing calls it, which is false.
-  for (const t of ["scripts/verify-deliver-coldstart.sh", "scripts/develop-deliver-tgz.sh", "scripts/deliver-verify-usage.sh"]) {
-    assert.ok(reading.unshippedByDecision.includes(t), `${t} must be reported as reached-but-decided-out`);
-    assert.match(reading.unreachableReasons[t], /^REACHED by a root, but unshipped by decision:/);
-  }
-  assert.ok(!reading.unshippedByDecision.includes("sync.sh"), "the retired gates/sync.sh are UNREACHABLE, not decided out");
-  // Printed so the file's own log carries the real numbers (a green run is evidence, not a claim).
+  // The assembly step consumes exactly `--print-excludes`, so the actual artifact-side set is
+  // candidates minus that list. It must BE the reachable set — this is the zero-build equivalent of
+  // "every .sh in the assembled artifact is reachable".
+  const excludes = shippedShellExcludes(reading);
+  assert.deepEqual(excludes, reading.unreachable, "shippedShellExcludes(reading) must be the unreachable list");
+  const excludeSet = new Set(excludes);
+  const artifactSide = candidates.filter((rel) => !excludeSet.has(rel));
+  assert.deepEqual(
+    artifactSide,
+    reading.reachable,
+    "the artifact-side .sh set (candidates − excludes) must be exactly the reachable set",
+  );
+  // …and restated as the AC's own phrase: nothing in the artifact-side candidate set is outside
+  // reachable (so a present-but-unreachable file can only come from a broken assembly step).
+  assert.deepEqual(artifactSide.filter((rel) => !reachableSet.has(rel)), []);
+
   console.log(
-    `shipped-shell-reachability: artifact ${present.length} .sh (all reachable) · reachable ${reading.reachable.length} · unreachable ${reading.unreachable.length} · ${reading.rootFiles} root file(s) read`,
+    `source invariant: reachable=${reading.reachable.length} unreachable=${reading.unreachable.length} ` +
+      `rootFiles=${reading.rootFiles} rulesInForce=${reading.rulesInForce} (candidates=${candidates.length}, artifactSide=${artifactSide.length})`,
   );
 });
 
-test("AC5: the codex-stage1 dev-tree-only tools are absent from the artifact and reported as declared-unshipped, not as reached", (t) => {
-  if (!requireArtifact(t)) return;
-  const reading = deriveReachability(repoRoot);
-  const present = artifactShells(artifact);
-  for (const absent of ["scripts/codex-stage1-spawn-verify.sh", "scripts/codex-stage1-selfcheck.sh"]) {
-    assert.ok(!present.includes(absent), `${absent} must NOT be in the artifact`);
-    assert.ok(reading.unreachable.includes(absent), `${absent} must be reported unreachable`);
-    assert.ok(!reading.unshippedByDecision.includes(absent), `${absent} is declared-unshipped (no root reaches it), not reached-then-dropped`);
-    const reason = reading.unreachableReasons[absent];
-    assert.ok(reason !== undefined, `${absent} must carry a reason`);
-    assert.ok(!reason.startsWith("REACHED by a root"), `${absent} reason must not claim a root reached it: ${reason}`);
-    assert.match(reason, /dev-tree-only/, "the reason must name dev-tree-only");
-    assert.match(reason, /ships:false/, "the reason must cite the catalog ships:false judgement");
-    assert.match(reason, /GOAL-913/, "the reason must cite GOAL-913");
-  }
-  // The decision itself is recorded with the same three anchors (dev-tree-only + catalog ships:false + GOAL-913).
-  for (const key of ["scripts/codex-stage1-spawn-verify.sh", "scripts/codex-stage1-selfcheck.sh"]) {
-    assert.match(UNSHIPPED_BY_DECISION[key], /dev-tree-only/);
-    assert.match(UNSHIPPED_BY_DECISION[key], /ships:false/);
-    assert.match(UNSHIPPED_BY_DECISION[key], /GOAL-913/);
-  }
+// ── AC3: the assembly-face binding, two-way ──────────────────────────────────────────────────────
+
+test("AC3: the real publish script binds SHELL_EXCLUDES= to the derivation and prunes after it", () => {
+  assert.ok(fs.existsSync(PUBLISH_SCRIPT), `the assembly step must exist: ${PUBLISH_SCRIPT}`);
+  const verdict = judgeAssemblyPruneContract(fs.readFileSync(PUBLISH_SCRIPT, "utf8"));
+  assert.deepEqual(verdict.problems, [], `the real assembly step is unbound: ${verdict.problems.join("; ")}`);
+  console.log(
+    `assembly pin PASS: SHELL_EXCLUDES= at line ${verdict.assignLine} invokes shipped-shell-reachability.ts --print-excludes; prune at line ${verdict.pruneLine}`,
+  );
 });
 
-test("AC2 control: an `orphan-tool.sh` nothing references, dropped into the artifact, turns it RED", (t) => {
-  if (!requireArtifact(t)) return;
-  const reading = deriveReachability(repoRoot);
-  const dirty = makeTmpDir("shipped-shell-orphan-");
-  cpRecursive(artifact, dirty);
-  writeFile(path.join(dirty, "scripts", "orphan-tool.sh"), "#!/usr/bin/env bash\necho nobody-executes-me\n");
+test("AC3 control: removing the delete step from a COPY FAILs and names the missing line", () => {
+  const realText = fs.readFileSync(PUBLISH_SCRIPT, "utf8");
+  // Mutation: drop the line carrying the delete step. The check must report the absent prune line
+  // BY NAME — a pin that only ever says PASS is not a measurement.
+  const mutated = realText
+    .split(/\r?\n/)
+    .filter((line) => !line.includes(PRUNE_TOKEN))
+    .join("\n");
+  assert.notEqual(mutated, realText, `the mutation must actually remove the prune line (${PRUNE_TOKEN})`);
+  const tmp = makeTmpDir("shipped-shell-publish-mutant-");
+  const mutantPath = path.join(tmp, "publish-dist-branch.sh");
+  fs.writeFileSync(mutantPath, mutated);
 
-  const verdict = judgeShellReachability(dirty, reading);
-  assert.equal(verdict.state, "FAIL", `a stray .sh must be rejected: ${verdict.detail}`);
-  assert.match(verdict.detail, /scripts\/orphan-tool\.sh/, "the failure must NAME the stray path");
-  assert.match(verdict.detail, /1 \.sh file\(s\)/, "the failure must state how many");
-  // ⛔ …and the clean artifact is still PASS: the control must not be satisfiable by a checker that
-  // simply always fails.
-  assert.equal(judgeShellReachability(artifact, reading).state, "PASS");
+  const verdict = judgeAssemblyPruneContract(fs.readFileSync(mutantPath, "utf8"));
+  assert.equal(verdict.ok, false, "a copy without the delete step must FAIL");
+  assert.ok(
+    verdict.problems.some((p) => p.includes(PRUNE_TOKEN)),
+    `the failure must name the missing delete line (${PRUNE_TOKEN}): ${verdict.problems.join("; ")}`,
+  );
+  // …and the real file is still PASS, so the control is not satisfiable by a checker that refuses
+  // everything (硬规则 4 推论三).
+  assert.equal(judgeAssemblyPruneContract(realText).ok, true);
+  console.log(`assembly pin FAIL (delete line removed): ${verdict.problems.join("; ")}`);
 });
 
-test("AC2 control: dropping a catalog-declared instrument from the ROOT set turns it RED (the catalog root is load-bearing)", (t) => {
-  if (!requireArtifact(t)) return;
-  const reading = deriveReachability(repoRoot);
-  const parsed = JSON.parse(fs.readFileSync(CATALOG_ABS, "utf8"));
-  const question = parsed.QUESTION ?? {};
-  const present = new Set(artifactShells(artifact));
+// ── AC4: the two named tools are out, and the DECISION layer is what drops them ──────────────────
 
-  // Find a real, artifact-present instrument whose ONLY root is the catalog — a control whose
-  // mutation does not actually change the root set would be vacuous, so the removal is verified
-  // before it is judged (硬规则 4 推论三).
+test("AC4: the cancelled-channel tools are decision-excluded, and an empty decision table makes them reachable again", () => {
+  for (const rel of NAMED_OUT) {
+    assert.ok(rel in UNSHIPPED_BY_DECISION, `${rel} must be declared in UNSHIPPED_BY_DECISION`);
+    assert.ok(!reading.reachable.includes(rel), `${rel} must NOT be in reading.reachable`);
+    assert.ok(shippedShellExcludes(reading).includes(rel), `${rel} must be in shippedShellExcludes(reading)`);
+    assert.ok(reading.unreachable.includes(rel), `${rel} must be in reading.unreachable`);
+    assert.match(
+      reading.unreachableReasons[rel],
+      /^REACHED by a root, but unshipped by decision:/,
+      `${rel} must be reported as reached-then-dropped, never as "nothing calls it" (硬规则 3)`,
+    );
+    assert.ok(reading.unshippedByDecision.includes(rel), `${rel} must be in reading.unshippedByDecision`);
+  }
+
+  // Reverse control: the decision table is the layer that drops them. With no decisions, the same
+  // roots reach both — so their absence from the artifact is caused by the DECISION, not by an
+  // absence of references.
+  const noDecisions = deriveReachability(repoRoot, { unshippedByDecision: {} });
+  assert.equal(noDecisions.evaluated, true, `the reverse-control reading must be evaluated: ${noDecisions.reason ?? ""}`);
+  for (const rel of NAMED_OUT) {
+    assert.ok(noDecisions.reachable.includes(rel), `${rel} must become reachable when UNSHIPPED_BY_DECISION is emptied`);
+  }
+  console.log(
+    `decision control: empty table ⇒ reachable ${NAMED_OUT.map((rel) => `${rel}=${noDecisions.reachable.includes(rel)}`).join(" ")} ` +
+      `(reachable ${noDecisions.reachable.length})`,
+  );
+});
+
+// ── AC5: the catalog root is load-bearing ────────────────────────────────────────────────────────
+
+test("AC5: dropping a catalog-only instrument moves its EXACT path reachable → unreachable", () => {
+  const catalog = JSON.parse(fs.readFileSync(CATALOG_FILE, "utf8"));
+  const question = catalog.QUESTION ?? {};
+  const notShipped = new Set(Object.keys(catalog.NOT_SHIPPED ?? {}));
+
   let victim = null;
   for (const rel of reading.reachable) {
-    const basename = path.basename(rel);
-    if (!rel.startsWith("scripts/") || basename in UNSHIPPED_BY_DECISION || !(basename in question)) continue;
-    if (!present.has(rel)) continue;
-    const mutated = { basenames: new Set(Object.keys(question).filter((b) => b !== basename)), notShipped: new Set(Object.keys(parsed.NOT_SHIPPED ?? {})) };
+    const basename = path.posix.basename(rel);
+    if (!rel.startsWith("scripts/")) continue;
+    if (!(basename in question) || notShipped.has(basename)) continue;
+    if (basename in UNSHIPPED_BY_DECISION) continue;
+    // Removing the declaration from the override is the ROOT-side mutation; the derived set is then
+    // re-read in full (never patched), so the assertion is about the reading, not about the seam.
+    const mutated = {
+      basenames: new Set(Object.keys(question).filter((declared) => declared !== basename)),
+      notShipped,
+    };
     const after = deriveReachability(repoRoot, { catalog: mutated });
-    if (!after.reachable.includes(rel)) {
+    assert.equal(after.evaluated, true, `the mutated reading must be evaluated: ${after.reason ?? ""}`);
+    if (!after.reachable.includes(rel) && after.unreachable.includes(rel)) {
       victim = { rel, basename, after };
       break;
     }
   }
-  assert.notEqual(victim, null, "no catalog-only instrument found — the catalog root control could not be applied");
-  // The artifact still carries it, but the (mutated) root set no longer reaches it ⇒ RED.
-  const verdict = judgeShellReachability(artifact, victim.after);
-  assert.equal(verdict.state, "FAIL", `dropping ${victim.basename} from the root set must make the artifact's copy stray: ${verdict.detail}`);
-  assert.match(verdict.detail, new RegExp(victim.rel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the failure must name the now-unreachable instrument");
+
+  if (victim === null) {
+    const reason = `no .sh in the catalog QUESTION is reachable ONLY through the catalog root (searched ${reading.reachable.length} reachable path(s)) — the catalog root is no longer load-bearing, which is itself a defect`;
+    console.log(`catalog root control: NOT-EVALUATED — ${reason}`);
+    assert.fail(`catalog root control NOT-EVALUATED: ${reason}`);
+  }
+
+  // The EXACT path moved, not merely "the reading changed".
+  assert.ok(!victim.after.reachable.includes(victim.rel), `${victim.rel} must leave reachable`);
+  assert.ok(victim.after.unreachable.includes(victim.rel), `${victim.rel} must enter unreachable`);
+  console.log(
+    `catalog root control: removed ${victim.basename} from QUESTION ⇒ ${victim.rel} reachable→unreachable ` +
+      `(reason: ${victim.after.unreachableReasons[victim.rel]})`,
+  );
 });
 
-test("AC2 control: restoring `verify-deliver-coldstart.sh` into the artifact turns it RED", (t) => {
-  if (!requireArtifact(t)) return;
-  const reading = deriveReachability(repoRoot);
-  const restored = makeTmpDir("shipped-shell-restored-");
-  cpRecursive(artifact, restored);
+// ── AC6: the artifact reader's red controls assert the reading ───────────────────────────────────
+
+test("AC6: an orphan-tool.sh in an artifact is FAIL, and the detail names the path", () => {
+  const artifact = makeTmpDir("shipped-shell-orphan-");
+  fs.mkdirSync(path.join(artifact, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(artifact, "scripts", "orphan-tool.sh"), "#!/usr/bin/env bash\necho nobody-executes-me\n");
+
+  const verdict = judgeShellReachability(artifact, reading);
+  assert.equal(verdict.state, "FAIL", `a stray .sh must be rejected: ${verdict.detail}`);
+  assert.match(verdict.detail, /scripts\/orphan-tool\.sh/, "the failure must name the stray path");
+  assert.match(verdict.detail, /1 \.sh file\(s\)/, "the failure must state how many");
+  console.log(`orphan control detail: ${verdict.detail}`);
+});
+
+test("AC6: restoring the cancelled-channel tool into an artifact is FAIL, and the detail names it", () => {
+  const artifact = makeTmpDir("shipped-shell-restored-");
   const src = path.join(pluginDir, "scripts", "verify-deliver-coldstart.sh");
-  assert.ok(fs.existsSync(src), "the source checkout must still carry the unshipped tool (it stays in the repo for dev use)");
-  cpRecursive(src, path.join(restored, "scripts", "verify-deliver-coldstart.sh"));
+  assert.ok(fs.existsSync(src), "the source checkout must still carry the unshipped tool (it stays for dev use)");
+  fs.mkdirSync(path.join(artifact, "scripts"), { recursive: true });
+  fs.copyFileSync(src, path.join(artifact, "scripts", "verify-deliver-coldstart.sh"));
 
-  const verdict = judgeShellReachability(restored, reading);
+  const verdict = judgeShellReachability(artifact, reading);
   assert.equal(verdict.state, "FAIL", `a restored cancelled-channel tool must be rejected: ${verdict.detail}`);
-  assert.match(verdict.detail, /verify-deliver-coldstart\.sh/);
-  // The declared reason is what the completion record must carry, so assert it is a real sentence.
-  assert.match(UNSHIPPED_BY_DECISION["scripts/verify-deliver-coldstart.sh"], /2026-09-16/);
+  assert.match(verdict.detail, /scripts\/verify-deliver-coldstart\.sh/, "the failure must name the restored path");
+  // …and the same artifact with only reachable paths is PASS (not an always-fail reader).
+  const clean = makeTmpDir("shipped-shell-clean-");
+  fs.mkdirSync(path.join(clean, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(clean, reading.reachable[0]), "");
+  assert.equal(judgeShellReachability(clean, reading).state, "PASS");
+  console.log(`restored-tool control detail: ${verdict.detail}`);
 });
 
-// ── the derivation is by EXECUTION, not by textual mention (硬规则 2) ────────────────────────────
+// ── AC7: the real-artifact arm is three-valued ───────────────────────────────────────────────────
 
-test("shellExecRefs: a command position counts; prose inside a fence does not", () => {
-  const refs = shellExecRefs(
-    [
-      "bash plugin/scripts/slot-refill.sh --root .",
-      'bash "${PLUGIN_ROOT}/scripts/quay-init.sh" --root .',
-      '"$SCRIPT_DIR/cap-from-gate.sh" --json',
-      "# bash plugin/scripts/not-a-call-commented-out.sh",
-      "it0-ceiling-line-budget-check.sh verdict, already run by the orchestrator",
-      "见 `plugin/scripts/resource-gate.sh` 的用法说明",
-    ].join("\n"),
-  );
-  assert.ok(refs.some((r) => r.endsWith("slot-refill.sh")));
-  assert.ok(refs.some((r) => r.endsWith("quay-init.sh")));
-  assert.ok(refs.some((r) => r.endsWith("cap-from-gate.sh")));
-  assert.ok(!refs.some((r) => r.includes("not-a-call-commented-out")), "a commented-out line is not a call");
-  assert.ok(!refs.some((r) => r.includes("it0-ceiling-line-budget-check")), "prose starting with a script name is not a call");
-  assert.ok(!refs.some((r) => r.includes("resource-gate.sh")), "a backticked mention mid-sentence is not a call");
-});
-
-test("codeExecRefs: a resolver/spawn literal counts; a name inside an example string does not", () => {
-  const refs = codeExecRefs(
-    [
-      'export const RESOURCE_GATE_REL = path.join("scripts", "resource-gate.sh");',
-      'export const QUAY_INIT_REL = "plugin/scripts/quay-init.sh";',
-      'const launch = resolvePluginScript(path.join("scripts", "quay-launch.sh"));',
-      '  "  #     script: \\"./scripts/it0-dod-check.sh\\"",',
-      'commandIdentity: "node --experimental-strip-types experiments/x/scripts/it0-ceiling-check.sh --task T",',
-      "// a comment naming sync.sh is not a call",
-    ].join("\n"),
-  );
-  assert.ok(refs.some((r) => r.endsWith("resource-gate.sh")));
-  assert.ok(refs.some((r) => r.endsWith("quay-init.sh")));
-  assert.ok(refs.some((r) => r.endsWith("quay-launch.sh")));
-  assert.ok(!refs.some((r) => r.includes("it0-dod-check")), "a script path inside an example template string is not a call");
-  assert.ok(!refs.some((r) => r.includes("it0-ceiling-check")), "a commandIdentity fixture string is not a call");
-  assert.ok(!refs.some((r) => r.includes("sync.sh")), "a comment is not a call");
-});
-
-test("resolveRef: a literal directory that names no candidate is a NO; a variable directory falls back to the basename", () => {
-  const candidates = new Set(["scripts/it0-impl-row-check.sh", "gate-scripts/it0-impl-row-check.sh", "scripts/quay-launch.sh"]);
-  assert.equal(resolveRef("plugin/scripts/it0-impl-row-check.sh", candidates), "scripts/it0-impl-row-check.sh");
-  assert.equal(resolveRef("plugin/gate-scripts/it0-impl-row-check.sh", candidates), "gate-scripts/it0-impl-row-check.sh");
-  assert.equal(resolveRef("${PLUGIN_ROOT}/scripts/quay-launch.sh", candidates), "scripts/quay-launch.sh");
-  assert.equal(resolveRef("$SCRIPT_DIR/quay-launch.sh", candidates), "scripts/quay-launch.sh");
-  // A bare basename prefers scripts/ (the resolver's own root), never the retired gate-scripts copy.
-  assert.equal(resolveRef("it0-impl-row-check.sh", candidates), "scripts/it0-impl-row-check.sh");
-  // A literal directory is resolved by its own SUFFIX when that suffix names a candidate…
-  assert.equal(resolveRef("experiments/quay-perpetual-stream/scripts/it0-impl-row-check.sh", candidates), "scripts/it0-impl-row-check.sh");
-  // …but a literal directory whose suffix names NOTHING must not fall back to the basename: the
-  // measured false positive this rule exists for (plugin/scripts/workflow-baseline-metrics.ts names
-  // an experiments/ path whose basename happens to equal a plugin gate).
-  assert.equal(resolveRef("experiments/quay-perpetual-stream/scripts/it0-ceiling-check.sh", candidates), null);
-});
-
-test("the derivation is three-valued: an unreadable root surface is NOT-EVALUATED, never an empty pass", () => {
-  const absent = deriveReachability(path.join(makeTmpDir("shipped-shell-absent-"), "no-such-repo"));
-  assert.equal(absent.evaluated, false);
-  assert.match(absent.reason, /missing/);
-  const verdict = judgeShellReachability(artifact ?? makeTmpDir("shipped-shell-none-"), absent);
-  assert.equal(verdict.state, "NOT-EVALUATED");
+test("AC7: the real-artifact arm judges QUAY_E2E_KERNEL_DIR, and reports not-evaluated (not PASS) when absent", () => {
+  const layout = process.env.QUAY_E2E_KERNEL_DIR;
+  if (!layout) {
+    // 硬规则 3b: "no layout supplied" must have its OWN value, never share the PASS shape.
+    const reason =
+      "QUAY_E2E_KERNEL_DIR is unset — no published plugin layout was supplied, so the real-artifact arm is not exercised. " +
+      "Supply one (the release gate's shipped-shell-reachable assertion reads the same layout) to run it.";
+    console.log(`real-artifact arm: not-evaluated — ${reason}`);
+    assert.equal(layout, undefined, "the absent-env arm must be the not-evaluated arm");
+    return;
+  }
+  assert.ok(fs.existsSync(layout), `QUAY_E2E_KERNEL_DIR is set but does not exist: ${layout}`);
+  const verdict = judgeShellReachability(layout, reading);
+  console.log(`real-artifact arm: ${verdict.state} — ${verdict.detail}`);
+  assert.notEqual(verdict.state, "NOT-EVALUATED", `an existing layout must be judged, not reported unevaluated: ${verdict.detail}`);
+  assert.equal(verdict.state, "PASS", `a published layout must carry only reachable .sh: ${verdict.detail}`);
 });

@@ -21,7 +21,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { readFrontmatter } from "./gate-script-base.ts";
+import { appendJsonlLineStrict, readFrontmatter } from "./gate-script-base.ts";
 import { parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
 // gap-task-ops-consolidate-driver-frontmatter-writers：frontmatter parse/patch + commit 单一真相源
 // 上收到 task-ops.ts（⛔ 本文件不再各写一份 regex+writeFileSync+git 序列）。
@@ -30,7 +30,7 @@ import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile,
 // 转移表判 kind + git blob 摘要（`git hash-object` 的纯函数形）。⛔ 不在此重写「写事件」的第二份。
 // GOAL-037（AC-362）filtered-empty 归因：waitedMinutes 的载体读面 = kernel 单一转移视图读取器
 // （⛔ 不手搓 jsonl 解析，硬规则 1）。
-import { edgeKindFor, appendTaskStatusEvent, gitBlobSha, readTaskStatusTransitions } from "../../packages/quay/src/kernel/task-transition.ts";
+import { edgeKindFor, appendTaskStatusEvent, gitBlobSha, readTaskStatusTransitions } from "../../packages/quay/src/domain/task-transition.ts";
 import { parseTouches, checkTouchesPair, normalizePath, matchGlob, isOverbroadDeclaration } from "./touches-orthogonality-check.ts";
 import { expandDeclaredTouches } from "./concurrent-batch-scheduler.ts";
 // GOAL-037（AC-365）放宽谓词的【配置面】：只读，单一实现在 AC-364 的模块里（硬规则 1 / 5b——
@@ -756,12 +756,14 @@ assertStatusPriorityCoversVocabulary();
  *  「已消解出胜者」与「输入读不懂」。 */
 export const UNKNOWN_STATUS_PREFIX = "unknown:";
 
-/** 追加一条 doc↔develop 同步事件（create dir/file as needed）。纯 I/O。 */
+/** 追加一条 doc↔develop 同步事件（create dir/file as needed）。纯 I/O。
+ *  ⛔ FAIL-LOUD（不吞异常）：这是「同步失败落痕」的写入面——写不进去必须冒泡，⛔ 不得让
+ *  「ledger 里没有失败记录」与「ledger 根本写不进去」在盘上同形（硬规则 3b）。
+ *  实现归一到 `gate-script-base.appendJsonlLineStrict`（semantic-dedup-scan finding
+ *  `doc-develop-sync-vs-push-lag-event`，runId `semantic-dedup-scan-1794036444725`）；
+ *  本处保留历史导出名，因为调用点与测试按这个名字引用。 */
 export function writeDocDevelopSyncEvent(root: string, record: Record<string, unknown>): string {
-  const file = path.join(root, DOC_DEVELOP_SYNC_EVENT_REL);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\n", "utf8");
-  return file;
+  return appendJsonlLineStrict(path.join(root, DOC_DEVELOP_SYNC_EVENT_REL), { ts: new Date().toISOString(), ...record });
 }
 
 /** 确定性状态消解（AC2）：两状态分叉取优先级更高者（见 `STATUS_PRIORITY`）。纯函数，无 LLM、无 I/O。
@@ -834,11 +836,21 @@ function ffPushToDevelop(root: string, src: string): { ok: boolean; detail?: str
 // ⛔ 返回 false 不是「静默失败」：调用方（promotion-driver:687-690）明示该返回值【仅供观测、不阻断本轮】，
 // 且本条额外写一条可区分的 `…-take-develop-refused` 事件（硬规则 3b：拒绝与「已同步」不同形）。
 
+// ⚠️ `-c core.quotepath=false`（本文件的【每一个】输出路径的 git 调用都要带）：
+//    git 默认对含非 ASCII 的文件名输出 C-quoted 形态（前导 `"` + `\ooo` 八进制转义），例：
+//    `goals/AC-950-中文目标.md` → `"goals/AC-950-\346\226\207…md"`。本文件全部路径判据
+//    （DOC_SURFACES 匹配 / 树内路径比对 / `.md` 后缀过滤）都是逐字节比较 ⇒ C-quoted 形态会把
+//    【合法路径】判成【不认识的路径】，且两个方向都错（既漏判、也误判）。关闭 quotepath 让输出
+//    恢复原始 UTF-8 字节。同根因已在 anti-drift-touches-check.ts / dev-stats-collect.ts /
+//    direct-to-develop-bypass-check.ts 修过（gap-ff-merge-quotepath-breaks-inert-retry）；
+//    本文件是漏网的第 4 个（gap-meta-discardedtouchedpaths）。实测三处 git 子命令（log/ls-tree/
+//    status）都受它影响，故四处调用点同改（硬规则 5b：同一载体里成簇的兄弟实例一起修）。
+
 /** 读 `<ref>:<dir>/` 下的文件清单（`git ls-tree -r --name-only <ref> -- <dir>`）。读失败 ⇒ null
  *  （读不懂 ≠ 空，硬规则 6——「develop 没有任务板」与「读不出 develop」不得同形）。 */
 function lsTreeDir(root: string, ref: string, dir: string): string[] | null {
   try {
-    const out = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", ref, "--", dir], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", ref, "--", dir], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     return out.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -851,7 +863,7 @@ function lsTreeDir(root: string, ref: string, dir: string): string[] | null {
  *  develop..HEAD`）。读失败 ⇒ null（读不懂 ≠ 无路径）。 */
 function discardedTouchedPaths(root: string): string[] | null {
   try {
-    const out = execFileSync("git", ["-C", root, "log", "--pretty=format:", "--name-only", "develop..HEAD"], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "log", "--pretty=format:", "--name-only", "develop..HEAD"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     return [...new Set(out.split("\n").map((l) => l.trim()).filter(Boolean))];
@@ -860,12 +872,19 @@ function discardedTouchedPaths(root: string): string[] | null {
   }
 }
 
-/** 路径是否落在任务板/文档面（DOC_SURFACES 单一真相源）。`tasks/` 等条目自带尾斜杠 ⇒ 同时匹配
- *  目录本身与其内容（`tasks` / `tasks/x.md`）。未知路径 ⇒ false（fail-closed，硬规则 3b）。 */
-function isDiscardableSurfacePath(rel: string): boolean {
+/** 路径是否落在**给定的**面清单里（`tasks/` 等条目自带尾斜杠 ⇒ 同时匹配目录本身与其内容
+ *  （`tasks` / `tasks/x.md`））。⛔ 只有这一份匹配实现：可弃性判定（DOC_SURFACES）与
+ *  恢复归档判定（`RECOVERY_ARCHIVE_SURFACES`）共用它——硬规则 1/5b，不写第二份前缀匹配。
+ *  未知路径 ⇒ false（fail-closed，硬规则 3b）。 */
+function matchesSurfacePath(rel: string, surfaces: readonly string[]): boolean {
   const p = String(rel).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
   if (!p) return true;
-  return DOC_SURFACES.some((s) => (s.endsWith("/") ? p === s.slice(0, -1) || p.startsWith(s) : p === s));
+  return surfaces.some((s) => (s.endsWith("/") ? p === s.slice(0, -1) || p.startsWith(s) : p === s));
+}
+
+/** 路径是否落在任务板/文档面（DOC_SURFACES 单一真相源）。 */
+function isDiscardableSurfacePath(rel: string): boolean {
+  return matchesSurfacePath(rel, DOC_SURFACES);
 }
 
 /** 可弃性判定结果（三态可区分：可弃 / 不可弃【带成因】/ 读不懂——⛔ 后两者不同形，硬规则 3b）。 */
@@ -894,6 +913,110 @@ export function discardedCommitsAreDisposable(root: string): DiscardabilityVerdi
     return { disposable: false, reason: "develop-missing-task-board", offendingPaths: [] };
   }
   return { disposable: true, reason: "disposable", offendingPaths: [] };
+}
+
+// ── 终局解的【恢复把手】：reset 前把被丢弃的板面提交写成 patch ─────────────────────────────────
+//
+// 问题（gap-doc-develop-discard-patch-recovery-handle，人 2026-12-12 裁定 = 选项 A + 恢复把手）：
+// `git reset --hard develop` 之后，被丢弃的 doc 侧提交只剩 reflog（90 天）与事件里的 50 条 oneline
+// （`discarded`）——**没有任何可重建的内容**。生产读数：4 次 take-develop 中 2 次丢弃非空
+// （2026-09-07 丢 14 条 `goals:` 写盘、2026-09-15 丢 1 条 `tasks:` promotion），恢复只能靠 reflog
+// 或外部备份。
+//
+// 裁定：**保留**「取 develop 永远是有效解 ⇒ 语义同步必成功、永不卡死」的不变式（⛔ 不改成拒绝），
+// 只加一个**条件性**恢复产物——当丢弃集合含 `tasks/` 或 `goals/` 时，reset 前把这些提交在这些面上的
+// diff 写进 `.quay/doc-develop-sync-archive/<ts>.patch`，事件里用 `archivePatch` 引用它。
+// ⛔ 不含 `tasks/`/`goals/` 的丢弃**不生成**（常态路径零新增成本）——存档面刻意窄于 DOC_SURFACES：
+// `docs/`、`adr/` 等文档面可从 develop 侧重写，任务板/目标存储是**状态载体**，丢了就是丢状态。
+// ⛔ 写 patch 失败**不改判**（不变式优先）：只把成因写进事件的 `archivePatchError`——「没东西可归档」
+// （`archivePatch: null` 且无 error 字段）与「该归档却没归档成」（error 字段在场）由此不同形
+// （硬规则 3b）。
+
+/** 恢复归档的落点（runtime 产物，与 `.quay/doc-develop-sync.jsonl` 同族；人 2026-12-12 裁定具名）。 */
+export const DISCARD_ARCHIVE_DIR_REL = ".quay/doc-develop-sync-archive";
+
+/** 触发归档的**状态载体面**（裁定原文：`tasks/` 或 `goals/`）。⛔ 是 DOC_SURFACES 的**子集**，
+ *  不是第二份文档面清单——复用上面同一个 `matchesSurfacePath`。 */
+export const RECOVERY_ARCHIVE_SURFACES: readonly string[] = ["tasks/", "goals/"];
+
+/** `archiveDiscardedBoardCommits` 的三态读数（硬规则 3b）：
+ *   · needed:false                                  — 丢弃集合不含板面 ⇒ 不写文件（事件 `archivePatch: null`）。
+ *   · needed:true, path≠null, error:null            — 已写出 patch（事件带 `archivePatch` + 行数 + 路径清单）。
+ *   · needed:true, path:null,  error≠null           — 该归档但没归档成（读不懂 / diff 失败 / 写盘失败）。
+ *  ⛔ 后两者绝不共用形态：`error` 字段是那个「未评估/失败」的独立取值。 */
+export interface DiscardArchive {
+  needed: boolean;
+  /** 仓库相对路径（如 `.quay/doc-develop-sync-archive/2026-12-12T04-19-12-345Z.patch`）。 */
+  path: string | null;
+  /** patch 文本的行数（`git diff develop..HEAD -- tasks/ goals/` 的逐行输出；空 diff ⇒ 0）。 */
+  diffLines: number;
+  /** 被丢弃提交触碰的板面路径（截前 20 条，进事件用）。 */
+  paths: string[];
+  /** needed:true 却没写成时的成因；其余情形 ⇒ null。 */
+  error: string | null;
+}
+
+/** 写盘用的时间戳（`:``.` 换成 `-`：文件名不得含路径分隔符/冒号，且排序仍是字典序）。 */
+function archiveStamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+/** 在 `<root>/.quay/doc-develop-sync-archive/` 下占一个不冲突的文件名（同一毫秒内两次归档 ⇒ `-2`/`-3`）。
+ *  ⛔ 用 `wx` 原子占位：先 stat 再 write 会与另一个进程在同毫秒内撞名（静默覆盖前一次的补丁）。 */
+function reserveArchiveRel(root: string): { rel: string; fd: number } {
+  const dir = path.join(root, DISCARD_ARCHIVE_DIR_REL);
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = archiveStamp();
+  for (let n = 1; n <= 50; n++) {
+    const rel = path.posix.join(DISCARD_ARCHIVE_DIR_REL, n === 1 ? `${stamp}.patch` : `${stamp}-${n}.patch`);
+    try {
+      return { rel, fd: fs.openSync(path.join(root, rel), "wx") };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw e;
+    }
+  }
+  throw new Error(`could not reserve a unique archive name under ${DISCARD_ARCHIVE_DIR_REL}`);
+}
+
+/** 终局解前：把「即将被 reset 丢弃、且落在 `tasks/`/`goals/` 上」的 diff 写成恢复 patch。
+ *  ⛔ 纯读 git + 写一个**新** runtime 文件；**不改变任何 git 状态**（不 stage、不 commit、不 reset）。
+ *  必须在 `git reset --hard develop` **之前**调用（之后那些提交已被丢弃，patch 里的内容就取不到了）。 */
+export function archiveDiscardedBoardCommits(root: string): DiscardArchive {
+  const untouched: DiscardArchive = { needed: false, path: null, diffLines: 0, paths: [], error: null };
+  const touched = discardedTouchedPaths(root);
+  if (touched === null) {
+    // 读不出被丢弃的路径 ⇒ 无法判定「是否含板面」。⛔ 不因此拒绝终局解（不变式），
+    // ⛔ 也不得与「无需归档」同形 ⇒ needed:true + 独立成因。
+    return { needed: true, path: null, diffLines: 0, paths: [], error: "discard-paths-unreadable" };
+  }
+  const boardPaths = touched.filter((p) => matchesSurfacePath(p, RECOVERY_ARCHIVE_SURFACES));
+  if (boardPaths.length === 0) return untouched;
+  const reported = boardPaths.slice(0, 20);
+  let diffText: string;
+  try {
+    diffText = execFileSync("git", [
+      "-C", root, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "develop..HEAD", "--",
+      "tasks/", "goals/",
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) {
+    return { needed: true, path: null, diffLines: 0, paths: reported, error: `git-diff-failed: ${(e as Error).message}` };
+  }
+  const diffLines = diffText === "" ? 0 : diffText.replace(/\n$/, "").split("\n").length;
+  let reserved: { rel: string; fd: number };
+  try {
+    reserved = reserveArchiveRel(root);
+  } catch (e) {
+    return { needed: true, path: null, diffLines, paths: reported, error: `archive-open-failed: ${(e as Error).message}` };
+  }
+  try {
+    fs.writeFileSync(reserved.fd, diffText, "utf8");
+    fs.closeSync(reserved.fd);
+  } catch (e) {
+    try { fs.closeSync(reserved.fd); } catch { /* already closed */ }
+    return { needed: true, path: null, diffLines, paths: reported, error: `archive-write-failed: ${(e as Error).message}` };
+  }
+  return { needed: true, path: reserved.rel, diffLines, paths: reported, error: null };
 }
 
 // ── 终局解的【工作树】守卫（gap-develop-sync-take-develop-reset-hard-wipes-uncommitted-tracked-edits-
@@ -948,7 +1071,7 @@ export function parsePorcelain(raw: string): { trackedDirty: string[]; untracked
  *  失真（折叠后的目录名匹配不上树里的文件路径）。 */
 export function workingTreeDirtiness(root: string): WorkingTreeDirtiness {
   try {
-    const out = execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     const { trackedDirty, untracked } = parsePorcelain(out);
@@ -1083,6 +1206,13 @@ export function takeDevelopDiscardingDoc(root: string, cur: string): boolean {
     refuseTakeDevelop(root, cur, wtreeReason, paths.slice(0, 20), discarded, `refused-${wtreeReason}`);
     return false;
   }
+  // ⊕ 恢复把手（gap-doc-develop-discard-patch-recovery-handle，人 2026-12-12 裁定 = 选项 A + 恢复把手）：
+  // 上面两个守卫放行 ⇒ reset 会执行，被丢弃的板面提交**之后只存在于 reflog（90 天）**。故 reset 之前
+  // 先把「落在 tasks/ 或 goals/ 上的」那部分 diff 写进 `.quay/doc-develop-sync-archive/<ts>.patch`，
+  // 事件用 `archivePatch` 引用它。⛔ 位置必须在这里（判定之后、reset 之前）：判定之前写会让工作树守卫
+  // 读到我们自己刚造的文件，reset 之后写则提交已被丢弃、内容取不回来。
+  // ⛔ 失败不改判：不变式「取 develop 永远是有效解」优先，失败只留痕（archivePatchError）。
+  const archive = archiveDiscardedBoardCommits(root);
   try {
     execFileSync("git", ["-C", root, "reset", "--hard", "develop"], { stdio: "ignore" });
   } catch {
@@ -1094,6 +1224,13 @@ export function takeDevelopDiscardingDoc(root: string, cur: string): boolean {
   writeDocDevelopSyncEvent(root, {
     event: "doc-develop-sync-semantic-resolved", phase: "take-develop", branch: cur,
     resolution: "discarded-doc-commits", discardedCount: discarded.length, discarded,
+    // 恢复把手（三态可区分）：null ⇒ 丢弃集合不含板面（常态，零新增成本）；非 null ⇒ 该 patch 文件里
+    // 有被丢提交在 tasks//goals/ 上的 diff；`archivePatchError` 在场 ⇒ 该归档却没归档成（⛔ 不与前者同形）。
+    archivePatch: archive.needed ? archive.path : null,
+    ...(archive.needed
+      ? { archivePatchDiffLines: archive.diffLines, archivePatchPaths: archive.paths }
+      : {}),
+    ...(archive.error !== null ? { archivePatchError: archive.error } : {}),
     ...(dirt.untracked.length > 0 ? { workingTree: { trackedDirty: [], untracked: dirt.untracked } } : {}),
   });
   return true;
@@ -1193,7 +1330,7 @@ export function collectStatusAlignments(root: string, cur: string): StatusAlignm
  *  「更前进」的增强，非必须；读不到 ⇒ 不增强，⛔ 不伪装成已对齐）。 */
 function listTaskFiles(root: string, cur: string): string[] {
   try {
-    const out = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", cur, "--", "tasks/"], {
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", cur, "--", "tasks/"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
     });
     return out.split("\n").map((l) => l.trim()).filter((l) => l.endsWith(".md"));
@@ -1674,19 +1811,24 @@ export function markNeedsHuman(root: string, id: string, reason: string, kind: N
 }
 
 /** 「标记一个任务 needs-human」这【一个决策】的全部副作用的唯一拥有者：内存 latch（needsHuman 集合 +
- *  可选 counts 覆写）与磁盘落盘承诺（markNeedsHuman）在这一处配对。worker-driver 的三条路径
- *  （stop-terminal / retry-cap / quick-death）都必须经此函数——⛔ 调用方不得再直接动
- *  state.needsHuman/state.counts（GOAL-035 AC-356 按位置核验：worker-driver.ts 对
+ *  可选 counts 覆写）与磁盘落盘承诺（markNeedsHuman）在这一处配对。消费方是 `worker-pool.ts` 的
+ *  转移面（`applyTransition` / `applyNeedsHumanTransition` 方法）——三条路径（stop-terminal /
+ *  retry-cap / quick-death）都以声明式转移经此函数——⛔ 调用方不得再直接动
+ *  state.needsHuman/state.counts（GOAL-035 AC-356 按位置核验：消费方对
  *  `retryState.needsHuman.add(`/`retryState.counts.set(` 的直接调用各为 0）。
  *  语义：已标记的 id 不重复加（latch 幂等，与 advanceRetryCap 的去重一致），但【磁盘承诺照常执行并
  *  返回】——返回值永不丢弃（旧 quick-death 调用点丢弃返回值 ⇒ 该转移在 needsHumanResults/`needs-human`
  *  json 事件里结构上不可见，正是硬规则 9「可见性 ≠ 执行」的一个真实实例）。
  *  `countsOverride` 供 stop-terminal 路径把重试预算记满（counts.set(id, maxRetries)，与旧行为逐字一致）；
  *  仅在该 id 尚未标记时生效（幂等）。失败态（missing / no-frontmatter / not-todo·ready / repo-less
- *  uncommitted）如实返回 ok:false/committed:false，⛔ 不抛、⛔ 不吞。 */
+ *  uncommitted）如实返回 ok:false/committed:false，⛔ 不抛、⛔ 不吞。
+ *  **`root == null` = memory-only 分支**（AC-914 起 `WorkerPool` 可无盘构造）：latch + 可选 counts
+ *  覆写照常生效，但在 `markNeedsHuman(` 这一磁盘承诺【之前】早返回 `committed:false`。
+ *  这条分支必须住在本函数里——否则每个无 root 调用方都得自己重写一份 latch，那正是 AC-356
+ *  「单一 mutator」在内存路径上为假的形态。 */
 export function applyNeedsHumanTransition(
   state: RetryState,
-  root: string,
+  root: string | null,
   write: { id: string; reason: string; kind: NeedsHumanKind },
   opts: { countsOverride?: number } = {},
 ): { id: string; ok: boolean; reason: string; committed: boolean } {
@@ -1694,6 +1836,8 @@ export function applyNeedsHumanTransition(
     state.needsHuman.add(write.id);
     if (opts.countsOverride !== undefined) state.counts.set(write.id, opts.countsOverride);
   }
+  // memory-only：latch 已落，但无 root ⇒ 无磁盘承诺（⛔ 不碰盘、⛔ 不伪装成已提交）。
+  if (root == null) return { id: write.id, ok: true, reason: write.reason, committed: false };
   return markNeedsHuman(root, write.id, write.reason, write.kind);
 }
 

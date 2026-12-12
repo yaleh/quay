@@ -100,7 +100,6 @@
 experiments/quay-perpetual-stream/test/vmeta-lag-check.test.mjs:fixed-path-write
 packages/quay-native/test/adversarial-eval.test.mjs:fixed-path-write
 packages/quay-native/test/adversarial-eval.test.mjs:process-exit-1
-packages/quay-native/test/cas-write.test.mjs:fixed-path-write
 packages/quay-native/test/cas-write.test.mjs:process-exit-1
 packages/quay-native/test/compound-gate-recursive.test.mjs:fixed-path-write
 packages/quay-native/test/compound-gate.test.mjs:fixed-path-write
@@ -113,7 +112,6 @@ packages/quay-native/test/lock.test.mjs:fixed-path-write
 packages/quay-native/test/lock.test.mjs:process-exit-1
 packages/quay-native/test/yaml-frontmatter-colon.test.mjs:fixed-path-write
 packages/quay-native/test/yaml-frontmatter-colon.test.mjs:process-exit-1
-plugin/test/plugin-packaging.test.mjs:shared-build-artifact-write
 plugin/test/runner-grouping-flags-only.test.mjs:spawns-test-sh
 plugin/test/runner-grouping-serial-anti-stomp.test.mjs:spawns-test-sh
 plugin/test/select-tests-for-touches.test.mjs:spawns-test-sh

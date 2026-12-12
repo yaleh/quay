@@ -15,7 +15,7 @@
 //                 split is structural (locates the block), field VALUES are read by the YAML parser only.
 //   (b) patch   — patchStatusField (byte-preserving status-line edit, never a YAML round-trip that would
 //                 reformat the rest of the frontmatter; ⛔ DEFINED IN THE KERNEL
-//                 `packages/quay/src/kernel/task-transition.ts` since GOAL-030 and re-exported below —
+//                 `packages/quay/src/domain/task-transition.ts` since GOAL-030 and re-exported below —
 //                 one definition, shared with the product judge) + ensureLabel (generic "add one label,
 //                 keep the rest" safe-add primitive) + ensureDeliveryCriticalLabel (label add, moved
 //                 from ready-pool-check.ts; the delivery-critical specialization of ensureLabel; now also
@@ -59,7 +59,7 @@ export function statusFromFrontmatter(frontmatterRaw: string): string | null {
 // ── patch-one-field (byte-preserving text edits — never a YAML round-trip) ────────────────────────
 
 // `patchStatusField` LIVES IN THE KERNEL now, as the SINGLE definition
-// (`packages/quay/src/kernel/task-transition.ts`, GOAL-030). WHY: the promotion path is where this
+// (`packages/quay/src/domain/task-transition.ts`, GOAL-030). WHY: the promotion path is where this
 // driver layer meets the product judge that declares the lifecycle edges, and the kernel is the only
 // placement both reach without a `packages/**` → `plugin/**` reverse edge — the same argument as the
 // `regex-escape.ts` re-export above. It is re-exported here so the four existing callers
@@ -67,7 +67,7 @@ export function statusFromFrontmatter(frontmatterRaw: string): string | null {
 // zero changes. The plugin bundler (build-plugin-dist's `coreSrcAliasPlugin`) re-points the
 // `packages/quay/src/**` specifier and INLINES the implementation, exactly as it does for
 // `regex-escape.ts` — so this path can never diverge from the product bundle.
-export { patchStatusField } from "../../packages/quay/src/kernel/task-transition.ts";
+export { patchStatusField } from "../../packages/quay/src/domain/task-transition.ts";
 
 // `escapeRegExp` (imported above) escapes a literal string for use inside a RegExp, so the
 // label→has-label line match treats the label as a literal (never a regex pattern).

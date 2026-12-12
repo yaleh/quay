@@ -5,7 +5,7 @@ status: achieved
 kind: criterion
 goal: GOAL-001
 criterion: |
-  if ! node packages/quay/src/goal-store.ts check | grep -q '"withinCap": true'; then
+  if ! node packages/quay/bin/quay.js goal check | grep -q '"withinCap": true'; then
     echo "CAUSE=withinCap-not-true — goal-store.ts check 未报 \"withinCap\": true（active 数超硬上限 cap=3）" >&2; exit 1
   fi
   exit 0

@@ -50,6 +50,12 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { repoRoot } from "./repo-root.ts";
+// The checker-cost carrier has ONE reader (semantic-dedup-scan finding
+// `duplicate-readcheckercost`, runId `semantic-dedup-scan-1796952100026`): this module used to carry
+// a private copy of the skip-malformed loop differing only by `Number.isFinite(r.ms)`. That predicate
+// is now passed to the shared reader below instead of re-implementing the loop.
+import { readCheckerCost } from "./checker-cost.ts";
+import type { CheckerCostRecord } from "./checker-cost.ts";
 // The registry's location has ONE owner (select-static-checks-for-touches.ts's REGISTRY_REL_CANDIDATES,
 // derived from REGISTRY_BASENAME). Read it, ⛔ never re-spell the literal here (hard rule 5b).
 import { REGISTRY_REL_CANDIDATES } from "./select-static-checks-for-touches.ts";
@@ -96,14 +102,7 @@ export const DEDUP_DEFINITIONS: DedupDefinition[] = [
   },
 ];
 
-export interface CheckerCostRecord {
-  name: string;
-  ms: number;
-  n: number;
-  load: number;
-  at: string;
-  verdict?: string;
-}
+export type { CheckerCostRecord };
 
 export interface GateEvent {
   id?: string;
@@ -206,19 +205,14 @@ export function normalizeReason(reason: string | undefined | null): string {
 
 // ── 载体读入（每一层都能取假：坏行 fail-open 跳过并计数，不静默当 0）───────────────────────
 
-export function readCheckerCost(file: string): CheckerCostRecord[] {
-  if (!fs.existsSync(file)) return [];
-  const out: CheckerCostRecord[] = [];
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r.name === "string" && Number.isFinite(r.ms)) out.push(r);
-    } catch {
-      // 坏行跳过（pure-append 载体不得打断读者），数量由调用方按行数对比发现
-    }
-  }
-  return out;
+/**
+ * 成本载体读入 —— **不是本文件的私有实现**：共用 `checker-cost.ts` 的 `readCheckerCost`，
+ * 本模块只额外要求 `ms` 是有限数（`aggregateCost` 要拿它求和，非数值行会让成本被静默算成 NaN）。
+ * (semantic-dedup-scan finding `duplicate-readcheckercost`，runId
+ * `semantic-dedup-scan-1796952100026` —— 两处曾是同一个 skip-malformed 循环的两份拷贝。)
+ */
+export function readCostRows(file: string): CheckerCostRecord[] {
+  return readCheckerCost(file, (r) => Number.isFinite(r.ms));
 }
 
 export function readGateEvents(file: string): GateEvent[] {
@@ -853,7 +847,7 @@ export async function loadCarriers(root: string, over: Partial<Record<string, st
     meta,
     paths,
     input: {
-      cost: readCheckerCost(paths.cost),
+      cost: readCostRows(paths.cost),
       gates: readGateEvents(paths.gates),
       promotion: readPromotionOutcomes(paths.promotion),
       staticFlags: await readStaticCheckFlags(paths.rounds),

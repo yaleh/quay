@@ -11,9 +11,11 @@
 # (plugin/scripts/shipped-set-rules.ts):
 #   · plugin/scripts/publish-dist-branch.sh — `--print-rsync-excludes`, whose output becomes the
 #     rsync `--exclude` arguments of the assembled tree;
-#   · plugin/scripts/verify-plugin-channel-assertions.ts (`shipped-set-clean`) and
-#     plugin/test/shipped-set.test.mjs — the matcher, which asserts the BUILT artifact carries
-#     none of it.
+#   · plugin/scripts/verify-plugin-channel-assertions.ts (`shipped-set-clean`) — the release gate,
+#     which judges the BUILT artifact (that half needs a real build, so a human runs it).
+#   · plugin/test/shipped-set.test.mjs — the per-run matcher: it projects THIS plugin/ tree with the
+#     same exclusion list using real rsync (no build, no dist), then asserts the projection carries
+#     none of it, with two RED controls. The artifact's OWN totals stay with the release gate.
 # ⛔ A rule added here takes effect on both sides in one edit. A rule added to one side only is
 #    exactly the drift this file exists to prevent (硬规则 5b: fix the class, not the instance).
 #

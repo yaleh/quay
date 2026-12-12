@@ -27,7 +27,7 @@
 // the kernel leaf is the one placement both layers reach: the product side imports it in-package
 // (`../kernel/load-avg.ts`), and the mechanism side imports it across the tree (the same shape as
 // `full-suite-runner.ts` → `packages/quay/src/systemd-scope.ts` and `gate/lifecycle.ts` →
-// `../kernel/task-transition.ts`).
+// `../domain/task-transition.ts`).
 //
 // In the SHIPPED artifact the plugin bundler (packages/quay/scripts/build-plugin-dist.mjs,
 // `coreSrcAliasPlugin`) re-points every `packages/quay/src/**` specifier coming from a plugin source

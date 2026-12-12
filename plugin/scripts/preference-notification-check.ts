@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 // ── AC57 contract constants ──────────────────────────────────────────────────────────────────────────────
 
@@ -377,6 +378,6 @@ function emitVerdict(v: NotificationVerdict, json: boolean, what: string, where:
 }
 
 // Direct entry guard (gate-script-base convention): run main() only when this module is the entry point.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "preference-notification-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

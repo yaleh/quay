@@ -43,8 +43,9 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { git as runGit } from "./git-runner.ts";
 // Layer 0（driver-runtime 单一实现）：DRIVER_KINDS（controlFile/carriers 单源）、runAsync（非阻塞
 // spawn）、launchArgv（LLM 调用配置单一构造点）、splitArgs（测试缝覆盖命令切分）、Fact / RoutineSpec
 // （Layer 1b 例程契约）、parseBinaryVerdict（GOAL-032 判定器 stdout → 三态 verdict 的解析算法，
@@ -53,15 +54,13 @@ import { isDirectEntry } from "./gate-script-base.ts";
 // Core `criterion-capability.ts` 的单一实现，gap-meta-writegoalstatus）：⛔ 不从激活拒绝的散文里抠
 // 缺失载体——store 把它回传成**被截断到 200 字符**的 stderr，路径正好落在截断点之外（硬规则 4c：
 // 判据点名的量必须穿过所有中间层还取得到）；同一判定器在本进程重判得到的 `reasons[].detail` 才是。
-import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, type Fact, type RoutineSpec } from "./driver-runtime.ts";
-// The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body at
-// the heading-literal site (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
-import { escapeRegExp } from "./regex-escape.ts";
+import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, appendJsonlRow, type Fact, type RoutineSpec, type RoutineRunContext, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask } from "./driver-runtime.ts";
 // Layer 1b 常驻循环（quality-gate-driver 的通用例程型循环 + 统一轮记录信封，同 meta-driver 的接法）。
 import { runResidentQualityGateLoop } from "./quality-gate-driver.ts";
 // goal 动词的 argv 单一构造点 + 「quay CLI 解析得出吗」的判据（同 meta-driver，⛔ 本文件不另拼路径）。
-// `listGoalRecords` 同属 meta-driver 的单一实现（本模块 re-export，见下方 goal-store CLI 客户端一节）。
-import { goalStoreArgv, goalCliResolvable, listGoalRecords } from "./meta-driver.ts";
+// `listGoalRecords` / `gateCriterion` 同属 meta-driver 的单一实现（本模块 re-export，见下方
+// goal-store CLI 客户端一节）。
+import { goalStoreArgv, goalCliResolvable, listGoalRecords, gateCriterion } from "./meta-driver.ts";
 // AC155：轮询间隔的单一真相源（drivers.yml 经 driver-config 加载，⛔ 不各写一份字面量）。
 import { defaultDriverConfig, loadDriverConfig, DRIVERS_CONFIG_REL } from "./driver-config.ts";
 // G7（缺口计算）：task→AC 关联字段 goal_ac 的单一读取路径（parseFrontmatterCompletely +
@@ -87,14 +86,14 @@ import { parse as parseYaml } from "yaml";
 //
 // ⚠️ 从 driver-runtime（Layer 0）取这两个核心符号，⛔ 不在此处直接写 Core 源码树的 import 字面量：
 // 「Core 的源码树在哪」是布局知识，唯一落点是 Layer 0（driver-runtime 的 Core 导入面）。
-import { inAchievedReverifyScope, readsFrozenPopulation, GOAL_ACCEPTANCE_ACTIVE_ENV, goalCriterionWorktreeDir, goalBranchName, goalBranchRefExists, goalBranchTip, ensureGoalBranch, readGoalMergeResults, realpathOrSelf, snapshotQuayDirInto, stopPreviewServe, ensureWorktreeNodeModules, type GoalBranchAction, type QuaySnapshotReading, type PreviewStopReading, type WorktreeNodeModulesReading } from "./driver-runtime.ts";
+import { inAchievedReverifyScope, readsFrozenPopulation, GOAL_ACCEPTANCE_ACTIVE_ENV, goalCriterionWorktreeDir, goalBranchName, goalBranchRefExists, goalBranchTip, ensureGoalBranch, readGoalMergeResults, realpathOrSelf, snapshotQuayDirInto, stopPreviewServe, ensureWorktreeNodeModules, goalRequestLedgerPath, readGoalRequestLedger, openGoalRequests, terminalStateOfVerdict, settleGoalRequests, type GoalBranchAction, type QuaySnapshotReading, type PreviewStopReading, type WorktreeNodeModulesReading, type GoalRequestTerminalState, type GoalRequestSettlement } from "./driver-runtime.ts";
 
 // ⑨ CI run 载体的**生产调用点**（tasks/gap-develop-ci-first-decisive-green Requested action 2）。
 // ⛔ 本 driver 是 AC-265 的评估者，而 AC-265 读的是 `.quay/ci-runs.jsonl` 这个**本地载体**——
 // 没有生产者时判据只能报 `carrier-absent`/`collection-stalled`，与「CI 真红」在读法上同形。
 // 采集器自己声明了「每轮」的节奏（capability-catalog 的 CADENCE 行），这里就是兑现它的那处调用。
 // ⛔ 与 DIR-131 边界无关：读的是**外部 CI 系统**的状态（GitHub Actions），不是本仓 task 的落地率。
-import { collectForRound, DEFAULT_COLLECT_THROTTLE_MS, type CiRunsRoundReading } from "./ci-runs-collect.ts";
+import { collectForRound, DEFAULT_COLLECT_THROTTLE_MS, GH_CALL_TIMEOUT_MS, type CiRunsRoundReading } from "./ci-runs-collect.ts";
 
 // ── 常量（由 DRIVER_KINDS registry 派生，⛔ 不另写一份路径字面量）──────────────────────────
 const GOAL_SPEC = DRIVER_KINDS.goal;
@@ -123,7 +122,8 @@ export const CRITERION_TIMEOUT_MS = 120_000;
  *  （硬规则 4 推论：不设与机器规格相关的字面量）——它只防「git 挂住把整轮拖住」，取值与宿主无关。 */
 export const GIT_READ_TIMEOUT_MS = 10_000;
 
-/** gap-filing agent spawn 的 wall-clock 上限【缺省回退值】（毫秒，spawnSync timeout）。正源 = drivers.yml
+/** gap-filing agent spawn 的 wall-clock 上限【缺省回退值】（毫秒，detached 子进程的后台 SIGKILL 预算）。
+ *  正源 = drivers.yml
  *  goal.gap_worker_timeout_ms（goalGapWorkerTimeoutMs 就地读，⛔ 不写死字面量——硬规则 4 推论二）。
  *  值由实测导出（⛔ 硬规则 4 推论：成本结构未知前不设数值阈值；此处结构已知，必须引用测量）：
  *  gap-filing 角色单次墙钟实测 elapsed_s=602.9（本任务 gap-goal-gap-filing-spawn-budget-too-small-
@@ -278,59 +278,33 @@ export function sufficiencyStallWindowMs(
 }
 
 // ── goal-store CLI 客户端（单一 argv 构造点经 meta-driver 的 goalStoreArgv；读/写/check 在本文件）。
-//    `listGoalRecords` 的**单一实现**在 meta-driver（它接受可选的 dataRoot，缺省 = scriptRoot），
-//    本模块 import 并 re-export，保留既有 import 面（routine semantic-dedup-scan finding
-//    `list-goal-records-duplicated`）。⚠️ gateCriterion 仍在本文件：它把 scriptRoot 与 dataRoot
-//    合二为一，而本 driver 的【测试缝】要把两者分开（scriptRoot 定位 goal-store.ts，dataRoot 定位 goals/）。
+//    `listGoalRecords` 与 `gateCriterion` 的**单一实现**都在 meta-driver（它们接受可选的 dataRoot，
+//    缺省 = scriptRoot），本模块 import 并 re-export，保留既有 import 面（routine semantic-dedup-scan
+//    findings `list-goal-records-duplicated` / `gate-criterion-driver-twin`）。
 
-export { listGoalRecords };
-
-/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己把 GateEvent 追加进
- *  `.quay/gate-events.jsonl`（evidence 是账本派生的，⛔ 不回写进 goals/*.md——
- *  gap-goal-evidence-cache-should-not-enter-git）。这正是「自动档」允许的那类动作
- *  （观测性、可逆、不改变系统行为）。 */
-export async function gateCriterion(
-  scriptRoot: string | null,
-  id: string,
-  dataRoot: string,
-  opts: { recordTimeoutMs?: unknown } = {},
-): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
-  // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
-  // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
-  // ≥ that literal would be pre-empted by the driver's SIGKILL before `goal gate` could reach its own
-  // verdict (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks).
-  const r = await runAsync(goalStoreArgv(scriptRoot, ["gate", id], dataRoot), {
-    timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
-    collectStderr: true,
-    // SIGTERM first (the gate child holds no lock, but a graceful exit still avoids a hard kill).
-    killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
-  });
-  if (r.error) return { verdict: "not-evaluated", reason: `gate spawn error: ${r.error.message}`, cause: "spawn" };
-  // exit 0 = pass, 1 = fail（含空 criterion 的 fail-closed）, 2 = 用法/记录不存在 ⇒ 无法评估。
-  if (r.status === 2) return { verdict: "not-evaluated", reason: `gate usage error: ${(r.stderr || "").trim().slice(0, 200)}`, cause: "usage" };
-  try {
-    const out = JSON.parse(String(r.stdout ?? "").trim());
-    const v = out.verdict === "pass" ? "pass" : out.verdict === "fail" ? "fail" : "not-evaluated";
-    // `cause` travels beside the verdict (goal-store's own NotEvaluatedCause: "declared" = the
-    // criterion exited 3 — this repo's "I cannot evaluate this HERE" convention). It is what lets the
-    // round tell a criterion that declared carrier-absence from one that merely failed (硬规则 3b).
-    return { verdict: v, reason: String(out.reason ?? "").slice(0, 500), cause: typeof out.cause === "string" ? out.cause : null };
-  } catch {
-    // 读不懂输出 ≠ 合格（硬规则 3b）——给它一个独立取值，不与 pass/fail 共用。
-    return { verdict: "not-evaluated", reason: `unparseable gate output (exit ${r.status})`, cause: "unreadable" };
-  }
-}
+export { listGoalRecords, gateCriterion };
 
 /** 翻一条记录的状态（AC active→achieved / GOAL active→achieved）。经 `goal-store write`（provider
  *  写路径 + I1′/origin 校验，⛔ 不直改 goals/*.md 文件）。⛔ 不再回传 origin（gap-goal-store-write-
  *  surface-semantics P2：回传快照里的 origin 会在「人改了 origin 而快照是旧的」时静默覆盖新值——
  *  goal-store 的 write 本就是 patch 语义，省略 `--origin` 即保留存储值，竞态随回传一起消失）。
  *
- *  ⚠️ 【无反向翻转】（gap-goal-driver-draft-ac-invisible-yet-blocking AC4）：全仓本函数恰好 2 个
- *  调用点（:268 / :276，本驱动内），都写 `"achieved"`——没有任何路径把 achieved 翻回 active/draft。
- *  一旦翻成 achieved 即【永久锁定】。⇒ 后果：只有「达成后不再回退」的状态才配写成目标判据；
+ *  ⚠️ 【反向翻转只有一处受控例外】（gap-goal918-achieved-requires-done-carrier / AC-967）：调用点写
+ *  `"achieved"`（I2 达成 / GOAL 达成）或 `"active"`（⑧ 分诊激活 + I2 的载体清退）。**载体清退是唯一
+ *  把 achieved 写回 active 的路径**——依据是**载体证据的确定性判定**（该 AC 的 `goal_ac` 关联任务无一
+ *  done，或它的零 link 且出生在规则之后，见 `acCarrierGate` 的 `not-done` / `unlinked-postrule`），
+ *  ⛔ 不是「判据暂时红」的回退（后者仍归 I5 只报红、不翻状态，见
+ *  gap-goal-achieved-but-failing-no-handler）。除此之外没有任何路径把 achieved 翻回 active/draft；
+ *  一旦翻成 achieved 且载体证据成立即【锁定】。⇒ 只有「达成后不再回退」的状态才配写成目标判据；
  *  活性/监控类判据（如「某载体末次写入距今 < N 分钟」）会回退，翻 achieved 后该记录将永久声称
- *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。 */
+ *  一件已不成立的事。立 AC 的人不得把监控项写成 goal 判据（AC-181 即此类，已由立条人自陈）。
+ *
+ *  ⛔ 本函数只发 `--status/--actor/--reason`（+ 可选 fidelity seam），**从不回传 criterion/expect**
+ *  ⇒ 载体清退在 goal-store 侧恒为**纯状态清退**（`pureRetreat`），P6（能力/可评估性）不再拦它；清退
+ *  因此不需要 `--force`，那也正是 AC-967 能落地的前提（gap-meta-capabilityrefusalreason）。
+ *  ⚠️ 豁免的边界**只到 P6，不到 P6b**（develop 221b0de17 的裁定：整体豁免会连 P6b 与 `--force`
+ *  留痕一起关掉）。P6b 在清退上照旧执行——生产里没有接 `fidelityJudge` seam 时它只落一个
+ *  `not-evaluated / no judge configured` 值、不拒绝，所以清退这条路是通的；⛔ 别据此以为 P6b 被关掉了。 */
 export async function writeGoalStatus(
   scriptRoot: string | null,
   id: string,
@@ -494,8 +468,11 @@ export interface FrozenFailingReading {
   /** 三态：查过且无违反 / 查过且有违反 / 查不成。 */
   judgment: "clean" | "violated" | "not-evaluated";
   /** `judgment === "not-evaluated"` 的成因（枚举，⛔ 不布尔）；其余态恒 null。
-   *  `unreadable` 与另外两者**不同形**（前者是「台账/命令读不到」，后者是「读到了但读数不可用」）。 */
-  cause: "no-rotation" | "criterion-not-evaluated" | "unreadable" | null;
+   *  `unreadable` 与另外两者**不同形**（前者是「台账/命令读不到」，后者是「读到了但读数不可用」）。
+   *  `round-stopped`（gap-meta-routinestopcooperation）是第四种、也是唯一一种**与台账无关**的成因：
+   *  这一轮在阶段边界收到了停机要求，这条读数**根本没有发起**。⛔ 不复用 `unreadable`——那会把
+   *  「我们没跑」记成「台账坏了」（两种成因的救火动作完全不同）。 */
+  cause: "no-rotation" | "criterion-not-evaluated" | "unreadable" | "round-stopped" | null;
   /** 读数时的 population 规模（语境量；⛔ 不是枚举本身）。读不到 ⇒ -1（⛔ 不与 0 同形）。 */
   frozenScope: number;
 }
@@ -676,15 +653,14 @@ export interface RecheckRootFreshness {
  *  ⛔ 只在**复核对象非空**时被调用（`runPrefilingRecheck` 内）⇒ 每轮至多两次（两个 population
  *  互斥、各一次），成本 = 两条 git 只读命令。 */
 export function readRecheckRootFreshness(root: string): RecheckRootFreshness {
+  // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+  // runId `semantic-dedup-scan-1796827307783`); the fold — anything that is not a clean, non-empty
+  // answer is `null` ("could not read"), never `0`/`""` — stays here.
   const git = (args: string[]): string | null => {
-    try {
-      const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", timeout: GIT_READ_TIMEOUT_MS });
-      if (r.error || r.status !== 0) return null;
-      const out = String(r.stdout ?? "").trim();
-      return out === "" ? null : out;
-    } catch {
-      return null;
-    }
+    const r = runGit(root, args, { timeout: GIT_READ_TIMEOUT_MS });
+    if (r.status !== 0) return null;
+    const out = r.stdout.trim();
+    return out === "" ? null : out;
   };
   const headSha = git(["rev-parse", "HEAD"]);
   const behindRaw = git(["rev-list", "--count", "HEAD..develop"]);
@@ -867,12 +843,21 @@ export async function sweepFrozenAcs(
   }
 }
 
-/** 读 tasks/*.md → 每条 { id, status, goalAc }。⛔ 读不到 tasks 目录（不存在 / 读失败）⇒ null，
+/** 一条 task 的读数。`mtimeMs` = 该任务文件的最后修改时刻（null = 取不到）——**立案台账的核对口径**
+ *  要它（「任务在 spawn 之后才落盘吗」），而直接在这里取而不是在消费方另开一条 tasks/ 路径，
+ *  保持「谁读任务文件」只有这一处（task-file-bypass ratchet 的意图）。 */
+export interface TaskFact {
+  id: string;
+  status: string | null;
+  goalAc: string | null;
+  /** 文件 mtime（毫秒）；null = stat 失败（⛔ 不当 0 用：那会把「读不到」伪装成「很久以前」）。 */
+  mtimeMs: number | null;
+}
+
+/** 读 tasks/*.md → 每条 { id, status, goalAc, mtimeMs }。⛔ 读不到 tasks 目录（不存在 / 读失败）⇒ null，
  * 与「零任务」不同形（硬规则 3b：读不懂输入不得返回空数组冒充「没有任务」）。单文件读失败跳过该条
  *  （best-effort，不冒充「该任务无 goal_ac」，也不让一条坏文件拖垮整个缺口读数）。 */
-export async function readTaskFacts(
-  dataRoot: string,
-): Promise<Array<{ id: string; status: string | null; goalAc: string | null }> | null> {
+export async function readTaskFacts(dataRoot: string): Promise<TaskFact[] | null> {
   const dir = path.join(dataRoot, "tasks");
   let files: string[];
   try {
@@ -880,24 +865,120 @@ export async function readTaskFacts(
   } catch {
     return null;
   }
-  const out: Array<{ id: string; status: string | null; goalAc: string | null }> = [];
+  const out: TaskFact[] = [];
   for (const f of files) {
     const id = f.slice(0, -".md".length);
+    const file = path.join(dir, f);
     let raw: string;
+    let mtimeMs: number | null = null;
     try {
-      raw = fs.readFileSync(path.join(dir, f), "utf8");
+      raw = fs.readFileSync(file, "utf8");
+      mtimeMs = fs.statSync(file).mtimeMs;
     } catch {
       continue;
     }
     const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!m) continue;
     const fm = parseFrontmatterCompletely(m[1]);
-    out.push({ id, status: frontmatterStatus(fm), goalAc: frontmatterGoalAc(fm) });
+    out.push({ id, status: frontmatterStatus(fm), goalAc: frontmatterGoalAc(fm), mtimeMs });
   }
   return out;
 }
 
+/** tasks/ 下的 `.md` 文件数（null = 读不到）。立案台账用它判「spawn 之后**有没有新文件落盘**」——
+ *  ⛔ 不用「有没有文件被改过」当替代量：本仓的 promotion/worker driver 每几分钟就会改一条既有任务的
+ *  状态，那会让 `no-task` 在真实生产里恒不可达（每一次未立案都会被判成 `no-goal-ac`）。
+ *  ⚠️ 读法与 `readTaskFacts` 同形（`dir` 变量承载路径），故本函数不新增一处直接 tasks/ 路径操作。 */
+export function countTaskFiles(dataRoot: string): number | null {
+  const dir = path.join(dataRoot, "tasks");
+  try {
+    return fs.readdirSync(dir).filter((f) => f.endsWith(".md")).length;
+  } catch {
+    return null;
+  }
+}
+
 // ── 纯推导（可单测）────────────────────────────────────────────────────────────────────────
+
+/** AC-967 规则的诞生时刻 = AC-967 记录自身的 `activatedAt`（`goals/AC-967-*.md`）。
+ *
+ *  ⚠️ 这是**钉死的策略量**，⛔ 不是从 store 现读的读数（gap-meta-accarriergate-2）：现读有两个失败
+ *  方向——① 它可被 `goal write` 改写 ⇒ 每一次改写都会静默改变「哪些 AC 算历史记录」，从而批量放行或
+ *  批量清退；② 出厂/第三方工作区**根本没有 AC-967 这条记录** ⇒ 「规则何时生效」不可知，而把不可知
+ *  折成「谁都不受约束」正是本任务要修的洞。
+ *
+ *  ⇒ 它有一处防漂移守卫：`goal-ac-carrier-gate-postrule.test.mjs` 断言本常量 === 仓库里 AC-967 记录的
+ *  `activatedAt`（硬规则 5b：复制一份单源事实，就要有一条能取假的对照）。 */
+export const AC_CARRIER_RULE_EPOCH_MS = Date.parse("2026-12-11T01:35:38.439Z");
+
+/** AC-967（GOAL-918）——一条 AC 的「载体背书」五态。实验 AC 只有在其 `goal_ac` 关联任务**已 done**
+ *  之后才配 achieved；零 link 的 AC 只在**它出生早于本规则**（或出生时刻不可证）时才沿用历史逃生口
+ *  （实测 2026-12-12：全仓 27 条 achieved 记录零 `goal_ac` link，必须原样不动；而 51 条 achieved 记录
+ *  连 `activatedAt`/`statusLog` 两个出生源都没有 ⇒ 它们的出生时刻不可证）。
+ *
+ *  ⚠️ `unlinked-postrule`（gap-meta-accarriergate-2）：规则落地**之后**才出生的 AC 在零 link 时不再
+ *  享受逃生口。它与 `unlinked` 的**处置相反**（拦 vs 放行），故 ⛔ 不共用一个取值（硬规则 3b）。
+ *  ⚠️ `unlinked` 仍承载两种成因（出生早于规则 / 出生时刻不可证），因为两者的处置相同——都可放行：
+ *  对两种时间源都没有的历史记录，「它出生在规则之后」没有正面证据，而按不可证即清退会把 51 条历史
+ *  achieved 记录一次性打回 active（源头是 `goal-store write` 只在 active 转换时写 `activatedAt`，
+ *  早于该字段的记录永远补不上）。 */
+export type AcCarrierState = "backed" | "not-done" | "unlinked" | "unlinked-postrule" | "not-evaluated";
+
+/** 一条 AC 的载体读数（`acCarrierGate` 的输出）。`tasks` = `goal_ac` 关联的每条任务 `{id,status}`；
+ *  `unlinked` / `unlinked-postrule` / `not-evaluated` 时为 `[]`（那三种态下没有「关联任务」可枚举）。 */
+export interface AcCarrierReading {
+  ac: string;
+  state: AcCarrierState;
+  tasks: Array<{ id: string; status: string | null }>;
+}
+
+/** 一条 AC 的「出生时刻」读数（ms）。**唯一的派生点**（⛔ 各处自算，硬规则 5b）；返回 null = 不可证。
+ *
+ *  口径：`activatedAt` 与 `statusLog` 里**最早**的时间戳（首次激活 / 首次可归因的状态移动）。
+ *  取「最早」而不是「优先 `activatedAt`」：两者本应同刻，而历史记录可能只有其中一个源；且 `statusLog`
+ *  里后续的 achieved/清退条目必然更晚，早取不会把「最后一次状态移动」误当出生。
+ *  ⛔ **不用 `updatedAt`/mtime**：那是最后触碰时刻，每次 goal-store 重写都会前移，拿它判「出生」会把
+ *  每一条历史记录都变成「刚刚出生」（代理量与实际偏离，硬规则 4b）。 */
+export function acBirthMs(record: Record<string, unknown> | null | undefined): number | null {
+  if (record === null || record === undefined) return null;
+  const stamps: number[] = [];
+  const act = typeof record.activatedAt === "string" ? Date.parse(record.activatedAt) : Number.NaN;
+  if (Number.isFinite(act)) stamps.push(act);
+  const log = Array.isArray(record.statusLog) ? record.statusLog : [];
+  for (const e of log) {
+    if (e === null || typeof e !== "object") continue;
+    const at = Date.parse(String((e as { at?: unknown }).at ?? ""));
+    if (Number.isFinite(at)) stamps.push(at);
+  }
+  return stamps.length === 0 ? null : Math.min(...stamps);
+}
+
+/** AC-967（GOAL-918）的纯判定：出五态，⛔ 不折成布尔（硬规则 3b）。
+ *
+ *    · `backed`           — 至少一条关联任务 `status=done` ⇒ 可翻 achieved / 已 achieved 保持不变；
+ *    · `not-done`         — 有 link、但无一 done（`tasks` 枚举每条的 `{id,status}`）⇒ 不翻 / 已 achieved 退回；
+ *    · `unlinked`         — 零 link，且该 AC 出生**早于**规则（或出生时刻不可证）⇒ 沿用历史逃生口
+ *                           （历史 achieved 记录原样不动）；
+ *    · `unlinked-postrule`— 零 link，且该 AC 出生**不早于**规则 ⇒ ⛔ 不享受逃生口：不翻 achieved，
+ *                           已 achieved 的退回 active（gap-meta-accarriergate-2）；
+ *    · `not-evaluated`    — `taskFacts === null`（`tasks/` 读不到）⇒ 不放行，也 ⛔ 不回退：读不到输入
+ *                           不是「没有载体」的证据，与两种 `unlinked` 绝不共用取值。
+ *
+ *  `bornAtMs` 由调用方经 `acBirthMs(record)` 传入（纯函数，⛔ 不在本函数里读记录）；缺省 null 的语义
+ *  是「出生时刻不可证」⇒ 走历史逃生口（与加入本参数之前的全部调用点行为一致）。
+ *
+ *  链接口径只沿用 `TaskFact.goalAc`（`readTaskFacts` 的单一 tasks/ 读取路径），⛔ 不新开第二条。 */
+export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string, bornAtMs: number | null = null): AcCarrierReading {
+  if (taskFacts === null) return { ac: acId, state: "not-evaluated", tasks: [] };
+  const linked = taskFacts.filter((t) => t.goalAc === acId);
+  if (linked.length === 0) {
+    if (bornAtMs !== null && bornAtMs >= AC_CARRIER_RULE_EPOCH_MS) return { ac: acId, state: "unlinked-postrule", tasks: [] };
+    return { ac: acId, state: "unlinked", tasks: [] };
+  }
+  const tasks = linked.map((t) => ({ id: t.id, status: t.status }));
+  if (linked.some((t) => t.status === TASK_STATUS.DONE)) return { ac: acId, state: "backed", tasks };
+  return { ac: acId, state: "not-done", tasks };
+}
 
 /** 一条 GOAL 的【在域】AC 集合（status ∈ {active, achieved, needs-human}）。draft/superseded/retired
  *  不在域。goalAchievedFromRecords 与充分性判定共用此口径（⛔ 口径分叉会重演 draft 三头不占）。 */
@@ -1081,9 +1162,10 @@ export function goalCloseBlockFromRecords(
  *  exit ≥2「git 报错」是【两个方向】，折进 `ok` 布尔会把前者伪装成后者或反之，硬规则 3b）。
  *  返回 `null` = spawn 失败（git 不可用）；否则为进程退出码。 */
 function gitExit(cwd: string, args: string[]): number | null {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (r.error) return null;
-  return r.status;
+  // INVOCATION: git-runner.ts (finding `git-wrapper-eight-contracts`). `-1` = the process never ran,
+  // which is the `null` arm this probe promises — ⛔ not an exit code git produced.
+  const r = runGit(cwd, args);
+  return r.status === -1 ? null : r.status;
 }
 
 /** `goal/<id>` 分支的并入态读数（gap-goal-branch-goal-flips-achieved-before-its-branch-merges）。
@@ -1149,22 +1231,16 @@ interface BodySection {
   text: string;
 }
 
-/** 通用『取 body 里标题为 `heading` 的全部节』帮助函数（`退出条件` 与 `范围` 两处共用一份正则逻辑，
- *  ⛔ 不抄第二份——两份漂移是下一个「读不到」缺陷的源头）。
+/** 把 body 按 `## ` 标题切分成节（**唯一**一份切分正则；⛔ 不抄第二份——两份漂移是下一个「读不到」
+ *  缺陷的源头，同 `regex-escape.ts` 收拢十二条逐字重复体的理由）。
  *
- *  `heading` 逐字匹配（正则元字符转义）。`allowHeadingSuffix` 打开时标题按**前缀**匹配（`## 范围` 命中
- *  `## 范围（…）` / `## 范围与非目标`）——真实 GOAL 的节标题几乎都带后缀（quay-fleet 的
- *  `## 范围（docs/design/quay-fleet-design.md §2/§3.1/§7 阶段2）`、本仓的 `## 范围与非目标`），
- *  逐字正则在这种情况下**结构上读不到这一节**，正是本任务要修的缺陷原样重现（同
- *  `task-status-drift-check.ts` 的 `## Acceptance Criteria (runnable — …)` 那个实例）。
- *  ⛔ 退出条件**不开**该项：`hasExitConditions` 是机械可证层，其语义不得因本次改动而变。
+ *  `heading` = 标题行去掉前导 `##`/尾随水平空白后的文本；`text` = 标题后至下一 `## ` 标题（或结尾）的
+ *  节体，已 trim。**按哪种标题取节**由各调用方的谓词决定（逐字 / 前缀 / 段级），本函数不认识「退出条件」。
  *
- *  ⛔ 标题后只允许水平空白（或整行剩余文本），不用 `\s*`——`\s` 含 \n，会把「标题后紧跟的空行 + 下一节
- *  标题」吞进标题匹配，导致空节被误判为「有内容」（原 `exitConditionsText` 注释的同一理由）。 */
-function extractSections(body: string, heading: string, opts: { allowHeadingSuffix?: boolean } = {}): BodySection[] {
-  const esc = escapeRegExp(heading);
-  const suffix = opts.allowHeadingSuffix === true ? "[^\\r\\n]*" : "[ \\t]*";
-  const re = new RegExp(`##[ \\t]+(${esc}${suffix})\\r?\\n([\\s\\S]*?)(?=\\r?\\n##[ \\t]|$)`, "g");
+ *  ⛔ 标题后只允许水平空白，不用 `\s*`——`\s` 含 \n，会把「标题后紧跟的空行 + 下一节标题」吞进标题
+ *  匹配，导致空节被误判为「有内容」（原 `exitConditionsText` 注释的同一理由）。 */
+function splitSections(body: string): BodySection[] {
+  const re = /##[ \t]+([^\r\n]*?)[ \t]*\r?\n([\s\S]*?)(?=\r?\n##[ \t]|$)/g;
   const out: BodySection[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(body)) !== null) {
@@ -1175,10 +1251,52 @@ function extractSections(body: string, heading: string, opts: { allowHeadingSuff
   return out;
 }
 
+/** 取 body 里标题逐字等于 `heading`（`allowHeadingSuffix` 打开时改为**前缀**匹配）的全部节。
+ *
+ *  `allowHeadingSuffix` 用于 `范围`（真实标题几乎都带后缀：`## 范围（docs/…）` / `## 范围与非目标`），
+ *  逐字匹配在这种情况下**结构上读不到这一节**，正是本任务要修的缺陷原样重现（同
+ *  `task-status-drift-check.ts` 的 `## Acceptance Criteria (runnable — …)` 那个实例）。
+ *
+ *  ⚠️ 退出条件**不走本函数**：`## 统一指标与退出条件` 把限定语放在**前面**，前缀模式同样读不到，
+ *  故它走段级谓词 `isExitConditionsHeading`（见下）。 */
+function extractSections(body: string, heading: string, opts: { allowHeadingSuffix?: boolean } = {}): BodySection[] {
+  return splitSections(body).filter((s) =>
+    opts.allowHeadingSuffix === true ? s.heading.startsWith(heading) : s.heading === heading,
+  );
+}
+
+/** 合并标题里连接两个并列块的**段分隔符**（`## 统一指标与退出条件` 的 `与`、`## 退出条件、范围` 的 `、` …）。 */
+const HEADING_SEGMENT_SEP = /[与和及、,，/／]/;
+
+/** 一个 `## ` 标题是否**就是**（或**并列含有**）`segment` 这一节（本文件两处按名取节共用**一份**谓词：
+ *  `退出条件` 与 `业务目标`；⛔ 不抄第二份）。
+ *
+ *  接受（以 `退出条件` 为例）：`退出条件`、`退出条件（终态）`、`统一指标与退出条件`、`退出条件与元机制回读`。
+ *  ⛔ 拒绝：`教训回读（不是退出条件）`、`非退出条件`——含 token 但**不是**这一节，所以按「段」判：
+ *  以分隔符切开、剥掉段尾的括号限定语后，**某一段逐字等于** `segment`。直接用 `includes("退出条件")`
+ *  会把本仓 GOAL-909/910 的真实标题 `## 教训回读（不是退出条件）` 读成退出条件节。
+ *
+ *  WHY（2026-12-11 cross-project dogfood `c1-0lg3ed`，本仓 GOAL-918 实例）：旧实现要求标题逐字
+ *  等于 `退出条件`，`## 统一指标与退出条件` 结构上读不到 ⇒ `hasExitConditions` 返回 false ⇒
+ *  `goalSufficiencyVerdict` 在**读任何在域 AC 之前**就 `return "insufficient"`（硬规则 3b 的镜像
+ *  形态：不是把「读不懂」伪装成合格，而是把「写下了」读成「没写」，目标静默卡死）。
+ *  ⛔ 三态语义不变：本谓词只扩大「这一节在哪」的识别面；判不出仍取 insufficient，方向不变。 */
+function headingCarriesSegment(heading: string, segment: string): boolean {
+  return heading
+    .split(HEADING_SEGMENT_SEP)
+    .map((seg) => seg.trim().replace(/[（(][\s\S]*$/, ""))
+    .some((seg) => seg === segment);
+}
+
+/** `## 退出条件`（含合并/带限定语形态）的标题谓词，见 `headingCarriesSegment`。 */
+function isExitConditionsHeading(heading: string): boolean {
+  return headingCarriesSegment(heading, "退出条件");
+}
+
 /** 取 body 的 `## 退出条件` 节文本（标题后至下一 `## ` 标题或结尾；节体 trim）。无该节 / 节体空 ⇒ ""。
- *  ⛔ 逐字标题（`allowHeadingSuffix` 不开）——行为与本次改动前逐字节一致，机械层不受影响。 */
+ *  多个命中取**第一个**（与本次改动前 `all[0]` 的行为一致）。标题识别见 `isExitConditionsHeading`。 */
 function exitConditionsText(body: string): string {
-  const all = extractSections(body, "退出条件");
+  const all = splitSections(body).filter((s) => isExitConditionsHeading(s.heading));
   return all.length > 0 ? all[0].text : "";
 }
 
@@ -1682,10 +1800,11 @@ export function objectiveAssertionCommand(
 
 /** 业务目标的正文文本：body 的 `## 业务目标` 节；无该节 ⇒ ""（⛔ 不拿整篇 body 顶替——那是把「没写明」
  *  伪装成「写明了」，硬规则 6）。无该节时 prompt 明确告知判定器「未显式写下，从标题与退出条件推断」，
- *  使「目标未写明」本身成为一个可被判定器看见的事实，而不是一段空白。 */
+ *  使「目标未写明」本身成为一个可被判定器看见的事实，而不是一段空白。
+ *  标题识别走 `headingCarriesSegment`（与退出条件同一个谓词）：`## 业务目标（…）` 是写下了，不是没写。 */
 function businessObjectiveText(body: string): string {
-  const m = body.match(/##[ \t]+业务目标[ \t]*\r?\n([\s\S]*?)(?=\r?\n##[ \t]|$)/);
-  return m !== null ? m[1].trim() : "";
+  const all = splitSections(body).filter((s) => headingCarriesSegment(s.heading, "业务目标"));
+  return all.length > 0 ? all[0].text : "";
 }
 
 /** 业务目标层的 prompt：把**两层命题分别**摆明（第一层：AC 覆盖退出条件；第二层：退出条件在**实际
@@ -2030,58 +2149,14 @@ export async function objectiveSufficiencyVerdict(
 // ── 缺口态族（G7 + G9 stalled + done-unresolved 三分，硬规则 3b：读不懂输入不得返回与「合格」同形——
 //    「缺口」/「无牵引」/「未评估」分离；硬规则 3：枚举不布尔——每一种成因一个不同形的取值）──
 
-/** 单条 AC 的缺口态（十态并存，not-evaluated 保留——读不到 tasks 输入与「缺口/无牵引」不同形，硬规则 3b）：
- *  in-progress       有任务推进（todo/ready/needs-human 有牵引）
- *  gap               真缺口：零关联任务（无任何 goal_ac==ac 的任务）⇒ 该 spawn 立案
- *  workable          **有关联任务、但全部为非牵引态**（done/superseded 等）而 AC 判据仍未达成，**且判据的
- *                    真值是一个仓库内的工作产物**（代码/文件/测试——`classifyCriterionKind` 判它**不**读
- *                    生产载体）⇒ 还有一个 worker 能改变它 ⇒ 该 spawn 立案。补上 standing-violated /
- *                    frozen-violated 已有的那道守卫的另一半：曾经 done 的关联任务**不覆盖回归**（那正是
- *                    「回归后再无人立案」的成因），只有 todo/ready/needs-human 才算有人接手
- *                    （gap-done-unresolved-conflates-workable-with-world-gated）。⛔ 与 `gap` 不同形：
- *                    这边有关联任务（taskCount ≥ 1），那边零关联（taskCount 0）。
- *  world-gated       **有关联任务、但全部为非牵引态**而判据仍未达成，**且判据读生产载体**
- *                    （`.quay/<file>`——由生产写入、不在仓库工作产物内，见 `readsProductionCarrier`）：
- *                    它的真值是**立案之后的未来生产事件**（CI 跑了一次、切了一个 release tag），
- *                    **没有任何 worker 能产出它** ⇒ ⛔ 不 spawn worker（派了也产不出该事件，是浪费名额），
- *                    改由「每轮 gate 复读 + 轮记录留痕的路由」接住（见 `worldGatedRoutes`）。
- *                    ⛔ 与 `workable` **不同形**：把两者压成一态（旧的 `done-unresolved`）会让 world-gated
- *                    落成终点黑洞——任务做完了、判据仍红、机制按设计不立案 ⇒ 永久静默、无人立案
- *                    （硬规则 3b：一个判定的输出词表里没有「谁去复读生产事件」这一态，就无法区分
- *                    「工作没做够」与「等世界变化」）。
- *  unclassified      **判别器读不到 / 解析不出判据载体**（criterion 缺失或为空 ⇒ 无法机械判定它读不读生产
- *                    载体）⇒ 独立取值。⛔ 既不与 `workable` 也不与 `world-gated` 同形，且**不消耗 spawn
- *                    名额**（硬规则 3b：读不懂不得冒充任一实质态；也⛔ 不得静默——静默会与「无工作可立」
- *                    同形）。
- *  stalled           有任务但都无法自行前进（G9 结构判据）
- *  not-evaluated     读不到 tasks 输入（taskFacts==null），或 **AC-216 复验域**读不到 I5 读数（standings==null）
- *  standing-ok       **AC-216 复验域**专有：常设不变式（achieved ∧ long-term ∧ GOAL 非 active）此刻
- *                    **成立**（I5 没把它列进 achievedButFailing）⇒ 无工作可立，⛔ 不 spawn
- *  standing-violated **AC-216 复验域**专有：常设不变式**此刻违反**（I5 列出了它）且**没有任何在飞任务**在
- *                    处理它 ⇒ 该 spawn 立案。⛔ 与 `workable` 不同形：曾经 done 的关联任务**不覆盖回归**
- *                    （那正是「回归后再无人立案」的成因），只有 todo/ready/needs-human 才算有人接手
- *                    （gap-meta-computegoalgaps；硬规则 3 同族——同一容器两类 population，
- *                    用只覆盖一类的工具判空会把「无人处理」读成「已解决」）。
- *  frozen-violated   **冻结population 专有**：AC 已 `achieved`、**已经离开复验域**（GOAL 非 active 且未声明
- *                    `long-term`），而台账尾读数说它**此刻为假**，且**没有任何在飞任务**在处理它 ⇒ 该 spawn
- *                    立案。⛔ 与 standing-violated 是**两个** population（域内/域外），故取值必须不同形——
- *                    合并会把「离开域后就没人管」这条正好要修的形态重新藏起来（硬规则 3b）。
- *                    ⛔ 与 `workable` 不同形：曾经 done 的关联任务**不覆盖**「此刻仍为假」，
- *                    只有 todo/ready/needs-human 才算有人接手。
- *  derived-routed    **AC-216 复验域内【真值派生自 ③ 主体population】的判据专有**（本任务缺陷①）：该常设
- *                    判据此刻**违反**，但它的 criterion 读的就是 ③ 的输入面（`check --stale-pass`，
- *                    见 `readsFrozenPopulation`）⇒ 它的真值 =「冻结population 中存在此刻为假的 AC」
- *                    这一命题，而 **③ 才是那个命题的唯一判据、且已在本轮为那条为假的 AC 产出路由**
- *                    （`frozen-violated` / in-progress / stalled）。⇒ ② **不得**再为它独立立案。
- *                    ⛔ 不是 standing-ok：它**此刻确实为假**（说它成立即硬规则 3b 的假绿）。
- *                    ⛔ 不是 not-evaluated：读数在、违反也在，只是成因已由另一个判官接管。
- *                    ⇒ 独立取值。判据 AC-242 本身**不动**（它保持诚实：有此刻为假的冻结 AC 就红）；
- *                    本态只回答「这条红该由谁来消」——归 ③ 的主体 AC，不归这条元判据
- *                    （为它立案会造出 DoD 结构上只能由**别的 AC 的 owner** 关闭的任务，每轮一条）。
- *                    ⚠️ 退路（⛔ 闸不恒开）：若 ③ 本轮读不到 / 未评估 / 并未判 violated，则派生条件
- *                    不成立 ⇒ 回落 `standing-violated` 照旧立案（成因不明时仍要有人看）。
- */
-export type GapState = "in-progress" | "gap" | "workable" | "world-gated" | "unclassified" | "stalled" | "not-evaluated" | "standing-ok" | "standing-violated" | "frozen-violated" | "derived-routed";
+/** 单条 AC 的缺口态（十态并存，not-evaluated 保留——读不到 tasks 输入与「缺口/无牵引」不同形，硬规则 3b）。
+ *  ⛔ **类型定义已上收 Core**：Core 的 `goal-analysis.ts` 里的 `GapState`（逐值语义写在那边，
+ *  包含 in-progress / gap / workable / world-gated / unclassified / stalled / not-evaluated / standing-ok /
+ *  standing-violated / frozen-violated / derived-routed）。理由是**同一套词表有两个消费者**：本 driver 写
+ *  `goal-next` fact，Core CLI `quay goal next` 读它——两处各写一份就是硬规则 5b 的漂移。
+ *  这里 re-export 只为保持既有导入面（本文件的消费方与单测都按 `goal-driver.ts` 的导出取符号）。
+ *  ⛔ 新增/改名一个态只能改 Core 那处，本文件不得重写一份词表。 */
+export type { GapState } from "./driver-runtime.ts";
 
 /** 生产载体（production carrier）路径的机械判别——**判据文本里出现的一个 `.quay/<file>` 路径 token**。
  *
@@ -2136,13 +2211,11 @@ export function classifyCriterionKind(criterion: unknown): CriterionKind {
   return readsProductionCarrier(s) ? "world-gated" : "workable";
 }
 
-/** 一条 AC 的缺口读数。taskCount 只在 not-evaluated 时为 null（⛔ 与 0 不同形）。 */
-export interface GoalGap {
-  goal: string;
-  ac: string;
-  state: GapState;
-  taskCount: number | null;
-}
+/** 一条 AC 的缺口读数。taskCount 只在 not-evaluated 时为 null（⛔ 与 0 不同形）。
+ *  ⛔ **定义已上收 Core**（`core/goal-analysis.ts` 的 `GoalGap`，`taskCount: number | null` 的语义写在
+ *  那边）：Core CLI 的 `goal-next` 读面与 `goalNextProjection` 也消费这个形状 ⇒ 只留一处定义。
+ *  这里 re-export 保持既有导入面（同上面的 `GapState`，硬规则 5b）。 */
+export type { GoalGap } from "./driver-runtime.ts";
 
 /** ready-pool-check 派生出的「任务能否自行前进」判定（G9 stalled 第四态的结构量，⛔ 不用计时器）。
  *  eligibleTodoIds = todo 任务里 ready-pool-check 判合格（candidates[].eligible===true，可被 promotion
@@ -2152,16 +2225,71 @@ export interface ReadyPoolJudgment {
   excludedReadyIds: Set<string>;
 }
 
-/** 一条关联任务是否「无法自行前进」（G9 stalled 的结构判据）：
- *  todo ⇒ 不在 eligibleTodoIds（晋升门判不合格 / 不在候选，含 fixture/parked）；ready ⇒ 在
- *  excludedReadyIds（被 pool 排除）；needs-human ⇒ 已离开 todo/ready、需人处理（有处理者但
- *  不能自行前进，⛔ 与 judgment 无关）。其余状态（done/superseded）本就不在「推进中」集合
- *  （computeGoalGaps 只数 todo/ready/needs-human）。 */
+/** 一条关联任务「无法自行前进」的**成因**（枚举，⛔ 不布尔）——`isTaskStuck` 的枚举化半边，
+ *  **单一真相源**（`isTaskStuck` 就是它取非 null；⛔ 两处各写一份谓词即漂移，硬规则 5b）：
+ *  · `blocked-needs-human` 任务已离开 todo/ready、需人处理（⛔ 与 judgment 无关：needs-human 不需要
+ *    ready-pool 结构量就能判「不能自行前进」）。
+ *  · `blocked-promotion`   todo 但不在 eligibleTodoIds（晋升门判不合格 / 不在候选，含 fixture/parked）
+ *    ⇒ 缺的是四件套。
+ *  · `blocked-dispatch`    ready 但在 excludedReadyIds（被 pool 排除）⇒ 派不出去，查依赖与 worktree。
+ *  · `null`                可自行前进（todo 合格 / ready 可派发），或本就不在「推进中」集合
+ *    （done/superseded —— computeGoalGaps 只数 todo/ready/needs-human）。 */
+export function taskBlockCause(
+  task: { id: string; status: string | null },
+  judgment: ReadyPoolJudgment,
+): BlockedGapState | null {
+  if (task.status === TASK_STATUS.NEEDS_HUMAN) return "blocked-needs-human";
+  if (task.status === "todo") return judgment.eligibleTodoIds.has(task.id) ? null : "blocked-promotion";
+  if (task.status === "ready") return judgment.excludedReadyIds.has(task.id) ? "blocked-dispatch" : null;
+  return null;
+}
+
+/** 一条关联任务是否「无法自行前进」（G9 的结构判据）。⛔ 只是上面 `taskBlockCause` 的布尔投影 ——
+ *  保留旧名给既有调用方/单测，判定不另写一遍。 */
 export function isTaskStuck(task: { id: string; status: string | null }, judgment: ReadyPoolJudgment): boolean {
-  if (task.status === TASK_STATUS.NEEDS_HUMAN) return true;
-  if (task.status === "todo") return !judgment.eligibleTodoIds.has(task.id);
-  if (task.status === "ready") return judgment.excludedReadyIds.has(task.id);
-  return false;
+  return taskBlockCause(task, judgment) !== null;
+}
+
+/** 一组在飞任务的**阻断读数**：**全部**无法自行前进 ⇒ 一条 `blocked-*` 态 + 逐条成因；否则 null
+ *  （不是「卡住」）。`state` 取 `BLOCKED_GAP_STATES` 的**优先级序**里的第一个（needs-human >
+ *  promotion > dispatch：人的决定解开其余一切），而 `blocker.tasks` 逐条带出**每一条任务自己的**
+ *  成因（硬规则 3：⛔ 不把第二种成因压在第一种下面）。
+ *
+ *  `judgment === null`（读不到 ready-pool-check）⇒ 只有 needs-human 成因可判（它不需要结构量）；
+ *  任一任务读不懂成因 ⇒ 整组**不判** blocked（回落 in-progress）——⛔ 不把「读不懂」伪装成「卡住」，
+ *  今日语义逐字保留。 */
+export function blockedReadingOf(
+  tasks: Array<{ id: string; status: string | null }>,
+  judgment: ReadyPoolJudgment | null,
+): { state: BlockedGapState; blocker: GoalBlocker } | null {
+  if (tasks.length === 0) return null;
+  const perTask: GoalBlockerTask[] = [];
+  for (const t of tasks) {
+    const cause = judgment === null
+      ? (t.status === TASK_STATUS.NEEDS_HUMAN ? "blocked-needs-human" : null)
+      : taskBlockCause(t, judgment);
+    if (cause === null) return null; // 有可自行前进（或读不懂）的任务 ⇒ 整组不是 blocked
+    perTask.push({ id: t.id, cause });
+  }
+  perTask.sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+  const cause = BLOCKED_GAP_STATES.find((s) => perTask.some((t) => t.cause === s));
+  // `perTask` 非空且每条都有成因 ⇒ find 必命中；写成显式分支只为让类型可证（⛔ 不 assert）。
+  if (cause === undefined) return null;
+  return { state: cause, blocker: { cause, tasks: perTask } };
+}
+
+/** 一组在飞任务的缺口读数：全阻断 ⇒ 对应 `blocked-*` 态（带 blocker）；否则 `in-progress`。
+ *  ⛔ 五处曾各自写一遍「全 needs-human / 全 isTaskStuck / 否则 in-progress」的三段式 —— 收敛到这里，
+ *  新增一种成因只改 `taskBlockCause` 一处（硬规则 5b）。 */
+function inFlightOrBlocked(
+  goal: string,
+  ac: string,
+  inFlight: Array<{ id: string; status: string | null }>,
+  judgment: ReadyPoolJudgment | null,
+): GoalGap {
+  const blocked = blockedReadingOf(inFlight, judgment);
+  if (blocked === null) return { goal, ac, state: "in-progress", taskCount: inFlight.length };
+  return { goal, ac, state: blocked.state, taskCount: inFlight.length, blocker: blocked.blocker };
 }
 
 /** 「牵引」状态集合的单一真相源：一条关联任务处于「推进中」的状态（todo/ready/needs-human）。
@@ -2207,12 +2335,15 @@ export function standingReverifyAcs(
  *  互不同形，gap-done-unresolved-conflates-workable-with-world-gated）**：workable（判据只读仓库内工作
  *  产物 ⇒ 还有 worker 能改变它 ⇒ 立案）/ world-gated（判据读 `.quay/<file>` 生产载体 ⇒ 真值是立案之后
  *  的未来生产事件、无 worker 能产出 ⇒ ⛔ 不 spawn，走复读路由）/ unclassified（读不到/解析不出判据 ⇒
- *  独立取值、⛔ 不消耗名额）；另加 stalled（有牵引任务但全都无法自行前进——G9，judgment 提供结构量；
- *  ⚠️ needs-human 亦属 stalled：已离开 todo/ready、需人处理，有处理者但不能自行前进，且与 judgment 无关）
- *  / in-progress（有牵引且可前进）/ not-evaluated（taskFacts == null）。
- *  judgment===null（读不到 ready-pool-check）⇒ 不判 stalled（⛔ 不把「读不懂」伪装成「卡住」，
- *  也不伪装成「推进中」——stalled 只是对 in-progress 的细化，读不懂时回到 in-progress），
- *  ⛔ 例外：关联集合全为 needs-human 时无论 judgment 有无都判 stalled（needs-human 不需要
+ *  独立取值、⛔ 不消耗名额）；另加**三态阻断**（有牵引任务但全都无法自行前进——G9，按**成因**分派，
+ *  见 `blockedReadingOf` / `taskBlockCause`）：blocked-needs-human（全 parked needs-human ⇒ 人）/
+ *  blocked-promotion（全 todo 过不了晋升门 ⇒ 修四件套）/ blocked-dispatch（全 ready 被 pool 排除 ⇒
+ *  查依赖与 worktree）；外加 in-progress（有牵引且可前进）/ not-evaluated（taskFacts == null）。
+ *  ⚠️ 旧字面量 `stalled` 保留在 `GapState` 词表里做**迁移期兼容**（旧轮载体、fixture、历史导入面），
+ *  但本函数 **不再 emit 它**（2026-11-07 起，gap-goal-driver-blocked-taxonomy）。
+ *  judgment===null（读不到 ready-pool-check）⇒ 不判 promotion/dispatch（⛔ 不把「读不懂」伪装成
+ *  「卡住」，也不伪装成「推进中」——它们只是对 in-progress 的细化，读不懂时回到 in-progress），
+ *  ⛔ 例外：关联集合全为 needs-human 时无论 judgment 有无都判 blocked-needs-human（needs-human 不需要
  *  ready-pool 结构量即可判定「不能自行前进」）。
  *  ⛔ 本仓任务无独立 in-flight 态——派发中的任务 status 仍为 todo/ready，故「牵引」集合 =
  *  {todo, ready, needs-human}（单一真相源 = isTractionStatus）。done/superseded 等非牵引态
@@ -2411,12 +2542,10 @@ export function computeGoalGaps(
         out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
       } else if (inFlight.length === 0) {
         out.push({ goal, ac: id, state: "frozen-violated", taskCount: 0 });
-      } else if (inFlight.every((t) => t.status === TASK_STATUS.NEEDS_HUMAN)) {
-        out.push({ goal, ac: id, state: "stalled", taskCount: inFlight.length });
-      } else if (judgment !== null && inFlight.every((t) => isTaskStuck(t, judgment))) {
-        out.push({ goal, ac: id, state: "stalled", taskCount: inFlight.length });
       } else {
-        out.push({ goal, ac: id, state: "in-progress", taskCount: inFlight.length });
+        // 在飞但全都无法自行前进 ⇒ 按**成因**三态（blocked-needs-human / -promotion / -dispatch，
+        // 见 `blockedReadingOf`）；否则 in-progress。⛔ 不再压成同一个 `stalled`。
+        out.push(inFlightOrBlocked(goal, id, inFlight, judgment));
       }
       continue;
     }
@@ -2483,12 +2612,8 @@ export function computeGoalGaps(
       const inFlight = taskFacts.filter((t) => t.goalAc === id && isTractionStatus(t.status));
       if (inFlight.length === 0) {
         out.push({ goal, ac: id, state: "standing-violated", taskCount: 0 });
-      } else if (inFlight.every((t) => t.status === TASK_STATUS.NEEDS_HUMAN)) {
-        out.push({ goal, ac: id, state: "stalled", taskCount: inFlight.length });
-      } else if (judgment !== null && inFlight.every((t) => isTaskStuck(t, judgment))) {
-        out.push({ goal, ac: id, state: "stalled", taskCount: inFlight.length });
       } else {
-        out.push({ goal, ac: id, state: "in-progress", taskCount: inFlight.length });
+        out.push(inFlightOrBlocked(goal, id, inFlight, judgment));
       }
       continue;
     }
@@ -2543,15 +2668,18 @@ export function computeGoalGaps(
         state = classifyCriterionKind(r.criterion);
         taskCount = allAssociated.length; // 枚举关联数（⛔ 非布尔化，硬规则 3）
       }
-    } else if (traction.every((t) => t.status === TASK_STATUS.NEEDS_HUMAN)) {
-      state = "stalled";
-      taskCount = count;
-    } else if (judgment !== null && traction.every((t) => isTaskStuck(t, judgment))) {
-      state = "stalled";
-      taskCount = count;
     } else {
-      state = "in-progress";
-      taskCount = count;
+      // 有牵引但全都无法自行前进 ⇒ 按成因三态（见 `blockedReadingOf`）；否则 in-progress。
+      // ⛔ 三态互不同形（硬规则 3b）：needs-human 要人、promotion 要四件套、dispatch 要查依赖/worktree，
+      // 处置完全不同，压回一个 `stalled` 正是本任务修的缺陷（gap-goal-driver-blocked-taxonomy）。
+      const blocked = blockedReadingOf(traction, judgment);
+      if (blocked === null) {
+        state = "in-progress";
+        taskCount = count;
+      } else {
+        out.push({ goal, ac: id, state: blocked.state, taskCount: count, blocker: blocked.blocker });
+        continue;
+      }
     }
     out.push({ goal, ac: id, state, taskCount });
   }
@@ -2816,10 +2944,15 @@ export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: s
     // nearest-sounding `meta_get` instead, got `no such META: AC-326`, and fell back to grep.
     // The tool now exists (registerGoalHandlers in Core's aggregator) AND the name is pinned so
     // no nearest-name substitution is possible.
-    "Read the AC record via the `goal_get` MCP tool (`mcp__plugin_quay_quay__goal_get`) to understand the work it demands, then file ONE child task that closes this gap via the `quay-file-task` skill (Skill tool).",
+    // ⛔ Same rule for the SKILL, and it failed the same way (gap-meta-buildgapworkerprompt —
+    // the sibling of the goal_get fix above, in the very same prompt, hard rule 5b): the registry
+    // name is `quay:quay-file-task`, and the bare `quay-file-task` this line used to carry made the
+    // filing agent's Skill call return `Unknown skill: quay-file-task` — so the gap silently lost
+    // its only executor (the driver only saw "the agent filed nothing").
+    "Read the AC record via the `goal_get` MCP tool (`mcp__plugin_quay_quay__goal_get`) to understand the work it demands, then file ONE child task that closes this gap via the `quay:quay-file-task` skill (Skill tool).",
     ...(regressed
       ? [
-          "The quay-file-task skill performs MECHANISM-BASED dedup: if a task claiming this AC via a top-level `goal_ac:` field is still IN FLIGHT (todo/ready/needs-human), do NOT file a duplicate — report the existing task id instead.",
+          "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup: if a task claiming this AC via a top-level `goal_ac:` field is still IN FLIGHT (todo/ready/needs-human), do NOT file a duplicate — report the existing task id instead.",
           "⚠️ A `done`/`superseded` task claiming this AC is NOT a duplicate here — it is evidence the earlier fix did not hold. The criterion must be TRUE NOW, so file a NEW task that makes it true again (and say in the task body why the earlier fix did not hold).",
           // frozen-violated 的三条终态（DoD）：⛔ 声明 long-term 是【搬进复验域】而不是消解——它让
           // 「无主红」变成「每轮被重跑的红」，只在「这条保证今天仍必须为真」时才成立。
@@ -2830,7 +2963,7 @@ export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: s
             : []),
         ]
       : [
-          "The quay-file-task skill performs MECHANISM-BASED dedup: if a task already claims this AC via a top-level `goal_ac:` field (ANY status, including needs-human), do NOT file a duplicate — report the existing task id instead.",
+          "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup: if a task already claims this AC via a top-level `goal_ac:` field (ANY status, including needs-human), do NOT file a duplicate — report the existing task id instead.",
         ]),
     `The filed task MUST carry top-level frontmatter \`goal_ac: ${gap.ac}\` so the driver's next round can independently verify it (readTaskFacts counts goal_ac).`,
   ].join("\n");
@@ -2866,19 +2999,25 @@ export function buildSufficiencyFollowupPrompt(
 ): string {
   const gid = String(goal.id ?? "");
   const title = String(goal.title ?? "").replace(/\s+/g, " ").trim();
-  const exit = exitConditionsText(String(goal.body ?? "")).trim();
+  const body = String(goal.body ?? "");
+  const exit = exitConditionsText(body).trim();
   const acs = inScopeAcs.map(
     (ac) => `  - ${String(ac.id ?? "")}: ${String(ac.title ?? "").replace(/\s+/g, " ").trim()}\n    expect: ${String(ac.expect ?? "").replace(/\s+/g, " ").trim()}`,
   );
-  // card-facing 摘要的机械句（⛔ 零 LLM：句子按机械分支选定、不生成）。分支顺序与
-  // `goalSufficiencyVerdict` 一致——先判无退出条件、再判零在域 AC；语义 insufficient（有退出条件 +
-  // 有在域 AC）没有机械句，故为 null（其 card-facing 摘要仍由下方「quote VERBATIM」的既有指令承载）。
+  // card-facing 摘要的机械句（⛔ 零 LLM：句子按机械分支选定、不生成）。**句子由产生该裁决的同一个
+  // 函数选定**：先问 `goalSufficiencyVerdict`——它不是 `insufficient` ⇒ 没有机械句（语义裁决的卡片摘要
+  // 仍由下方「quote VERBATIM」的既有指令承载）；是 ⇒ 用裁决自己的谓词 `hasExitConditions` / 零在域 AC
+  // 区分两条机械句。⛔ 不在这里重推 `exit === ""` 那份平行判据：dogfood `c2-0lg3ed` 的形态就是「句子由
+  // 一个本地重写的谓词选定」——谓词与裁决一旦漂移，卡片就把作者支到错的修法（合并标题读成「缺节」）。
+  const verdict = goalSufficiencyVerdict(goal, inScopeAcs);
   const mechanicalReason =
-    exit === ""
-      ? `${gid} 充分性 insufficient：正文缺非空 ## 退出条件 节`
-      : acs.length === 0
-        ? `${gid} 充分性 insufficient：在域 AC 集合为空`
-        : null;
+    verdict !== "insufficient"
+      ? null
+      : !hasExitConditions(body)
+        ? `${gid} 充分性 insufficient：正文缺非空 ## 退出条件 节`
+        : acs.length === 0
+          ? `${gid} 充分性 insufficient：在域 AC 集合为空`
+          : null;
   return [
     "You are a goal-sufficiency follow-up agent in the quay repo. A goal's sufficiency judge has rendered a DETERMINATE verdict of `insufficient` for this goal, and that verdict has stayed unchanged well past one full judge+look cycle. The verdict means: the goal's in-scope AC set does NOT cover the goal's exit conditions.",
     "⛔ No other mechanism consumes this verdict. It has been repeating in the round log every round with nobody acting on it, so the goal will stay stuck at `active` forever unless someone changes either the AC set or the exit-conditions text. That is the job your task creates.",
@@ -2907,7 +3046,9 @@ export function buildSufficiencyFollowupPrompt(
           `  (b) as the FIRST line of the \`## Proposal\` section: \`${mechanicalReason}\`.`,
         ]),
     "⛔ Do NOT write the goal store. ⛔ Do NOT mark any GOAL or AC achieved / active / draft / retired. ⛔ Do NOT edit `goals/*.md`. Your product is a TASK, not a state change — a human decides the AC set.",
-    "File ONE task via the `quay-file-task` skill (Skill tool). ⛔ Not more than one. If an in-flight task already proposes an AC / exit-condition change for this goal, do NOT file a duplicate — report that task's id instead.",
+    // ⛔ NAMESPACED, for the same reason as buildGapWorkerPrompt above (gap-meta-buildgapworkerprompt
+    // covers both prompt builders): a bare `quay-file-task` is not a registered skill name.
+    "File ONE task via the `quay:quay-file-task` skill (Skill tool). ⛔ Not more than one. If an in-flight task already proposes an AC / exit-condition change for this goal, do NOT file a duplicate — report that task's id instead.",
     "Then move it to `status: needs-human` (task_write MCP) so a human reviews the proposal before it is dispatched as work.",
   ].join("\n");
 }
@@ -2932,63 +3073,575 @@ export function buildSufficiencyFollowupArgv(
   return launchArgv("fix-worker", prompt, root);
 }
 
-/** spawn 一个短命 gap-filing agent 的结果（诊断面：stdout/stderr/timedOut 落进可查载体，spawn 失败
- *  不再零诊断信息——同 promotion-driver 的 FixWorkerSpawnResult）。 */
+/** gap spawn 的诊断日志目录（相对 workspace root）。**子进程直写文件，父进程一个字节都不读**：
+ *  管道（`stdio: pipe`）是 ref 住父进程事件循环的句柄，把子进程的输出接回本进程就等于把「等它退出」
+ *  换了个名字——那正是本目录存在的原因。落在 `.quay/` 下 ⇒ 不进 `quay-runtime-artifacts.txt`（该清单只
+ *  收 `.quay/` 之外、quay-init 的 `.quay/*` 规则覆盖不到的运行时载体），见其 INCLUSION CRITERION。 */
+export const GAP_SPAWN_LOG_DIR_REL = path.join(".quay", "goal-gap-spawn-logs");
+
+/** 一次 gap spawn 的**发起**读数（⛔ 不含退出码：本轮不等它退出，见 `spawnGapWorker`）。 */
 export interface GapWorkerSpawnResult {
-  exitCode: number | null;
+  /** 枚举，⛔ 不是布尔（硬规则 3）：`launched` = 子进程已起（pid 拿到，posix_spawn 成功）；
+   *  `spawn-failed` = 起不来（空 argv / 日志打不开 / 可执行文件缺失）。两者**不共用**取值。 */
+  state: "launched" | "spawn-failed";
+  pid: number | null;
   error: string | null;
-  stdout: string | null;
-  stderr: string | null;
+  /** 该次 spawn 的完整 stdout/stderr 落盘路径 + 退出 footer（见 file 尾行）；spawn 前就打不开 ⇒ null。 */
+  logPath: string | null;
+}
+
+/** 子进程退出后回传给**后台**监督者的读数（⛔ 不进本轮轮记录：轮记录在它退出之前就已写出）。 */
+export interface GapWorkerExit {
+  exitCode: number | null;
+  signal: string | null;
   timedOut: boolean;
 }
 
-/** spawn 一个短命 gap-filing agent（claude -p，或 gapWorkerCmd 覆盖前缀），同步等待其退出。
- *  捕获 stdout/stderr + timeout（照 promotion-driver 的 spawnFixWorker）。spawn 即达成；⛔ 不验证
- *  立没立案（下一轮 readTaskFacts 独立复核），⛔ 不信 agent 自述。 */
-export function spawnGapWorker(argv: string[], root: string, timeoutMs: number = GAP_WORKER_TIMEOUT_MS_DEFAULT): GapWorkerSpawnResult {
-  if (!Array.isArray(argv) || argv.length === 0) {
-    return { exitCode: null, error: "empty gap-worker argv", stdout: null, stderr: null, timedOut: false };
-  }
+/** 日志文件名里的标签净化（只留 `[A-Za-z0-9._-]`；空 ⇒ `spawn`）。 */
+function spawnLogLabel(label: string): string {
+  return String(label).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "spawn";
+}
+
+/** 本进程内的 spawn 序号（同一毫秒内两次 spawn 不得撞文件名）。 */
+let gapSpawnSeq = 0;
+
+/** 一条 spawn 的日志路径（`<root>/.quay/goal-gap-spawn-logs/<ISO>-<pid>-<seq>-<label>.log`）。 */
+export function gapSpawnLogPath(root: string, label: string): string {
+  gapSpawnSeq += 1;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return path.join(root, GAP_SPAWN_LOG_DIR_REL, `${stamp}-${process.pid}-${gapSpawnSeq}-${spawnLogLabel(label)}.log`);
+}
+
+/** 向日志追加一行（失败 ⇒ 静默：日志是诊断面，⛔ 不得因为写不动它就影响 spawn）。 */
+function appendSpawnLog(logPath: string | null, line: string): void {
+  if (logPath === null) return;
   try {
-    const r = spawnSync(argv[0], argv.slice(1), {
-      cwd: root, encoding: "utf8", timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const stdout = String(r.stdout ?? "").trim() || null;
-    const stderr = String(r.stderr ?? "").trim() || null;
-    const timedOut = !!(r.error && (r.error as { code?: string }).code === "ETIMEDOUT");
-    if (r.error) return { exitCode: null, error: String(r.error.message || r.error), stdout, stderr, timedOut };
-    return { exitCode: r.status, error: null, stdout, stderr, timedOut };
-  } catch (e) {
-    const msg = e && typeof e === "object" && "message" in e ? String(e.message) : String(e);
-    return { exitCode: null, error: msg, stdout: null, stderr: null, timedOut: false };
+    fs.appendFileSync(logPath, `${line}\n`);
+  } catch { /* 诊断面写失败不致命 */ }
+}
+
+/** spawn 一个短命 gap-filing agent（`claude -p`，或 gapWorkerCmd 覆盖前缀）——**只起，不等待**。
+ *
+ *  ⛔ 为什么不再 spawnSync（gap-meta-goaldriverroutines 的缺陷）：spawnSync 把**共享 anchor 的整个事件
+ *  循环**按住，最长 `spawn_cap × gap_worker_timeout_ms`（生产值 900s/条）。按住期间：①本轮写不出轮记录
+ *  ⇒ 心跳 stale；②`runRoutineWithWatchdog` 的 `setTimeout` 看门狗**结构上无法 fire**（定时器只在事件
+ *  循环空闲时触发）；③anchor 里其他 kind 的心跳一起停（gap-meta-runroutinewithwatchdog 修的是 quality
+ *  路径的同一类缺陷，goal 路径漏了）。⇒ 本函数改成 **detached + 文件 stdio + unref**：父进程一拿到 pid
+ *  就返回，子进程的输出直写 `logPath`，退出后由一条 **unref 的后台监督链**补 footer 并回调 `onExit`。
+ *
+ *  ⛔ `spawn()` 失败**同步可判**：uv_spawn 失败（ENOENT/EACCES）时 Node 不填 `child.pid` ⇒ 不用等
+ *  `error` 事件就能区分「起了」与「起不来」（硬规则 3b：起不来不得与起了同形）。错误详情由 `error`
+ *  事件补进日志。
+ *
+ *  ⛔ 超时**不是**「本轮等 900s 再看」：`timeoutMs` 到期由后台监督链 SIGKILL 整个进程组（detached ⇒ 子
+ *  进程是组长；⛔ 不用 `child.kill` ——那只会杀 `sh -c '…'` 留下孙进程），footer 记 `timedOut=true`。
+ *  监督链与它的定时器全部 `unref()`：**它们不得成为「父进程为什么还活着」的答案**（硬规则 4b；进程
+ *  退出时子进程作为 detached 进程继续跑完——spawn 即达成）。
+ *
+ *  ⛔ `spawn` 即达成；⛔ 不验证立没立案（下一轮 `readTaskFacts` 独立复核），⛔ 不信 agent 自述。 */
+export function spawnGapWorker(
+  argv: string[],
+  root: string,
+  timeoutMs: number = GAP_WORKER_TIMEOUT_MS_DEFAULT,
+  opts: { label?: string; onExit?: (r: GapWorkerExit) => void } = {},
+): GapWorkerSpawnResult {
+  if (!Array.isArray(argv) || argv.length === 0) {
+    return { state: "spawn-failed", pid: null, error: "empty gap-worker argv", logPath: null };
   }
+  const logPath = gapSpawnLogPath(root, opts.label ?? argv[0] ?? "spawn");
+  let fd: number;
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fd = fs.openSync(logPath, "a");
+  } catch (e) {
+    return { state: "spawn-failed", pid: null, error: `cannot open spawn log ${logPath}: ${(e as Error).message}`, logPath: null };
+  }
+  let child: ReturnType<typeof spawn>;
+  try {
+    // ⛔ detached：子进程自成进程组（超时按组 SIGKILL 才杀得干净），且父进程先死时它继续跑完。
+    // ⛔ stdio 一律不接管道：文件 fd 与 /dev/null 都不 ref 父进程的事件循环。
+    child = spawn(argv[0], argv.slice(1), { cwd: root, detached: true, stdio: ["ignore", fd, fd] });
+  } catch (e) {
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+    return { state: "spawn-failed", pid: null, error: `spawn threw: ${(e as Error).message}`, logPath };
+  }
+  // 父进程自己的 fd 用不上了——子进程已 dup 一份。
+  try { fs.closeSync(fd); } catch { /* ignore */ }
+  appendSpawnLog(logPath, `[goal-driver] spawn argv0=${argv[0]} at=${new Date().toISOString()}`);
+
+  if (child.pid == null) {
+    child.on("error", (e) => appendSpawnLog(logPath, `[goal-driver] spawn-failed: ${e.message}`));
+    return { state: "spawn-failed", pid: null, error: `spawn returned no pid (binary missing/unexecutable? see ${logPath})`, logPath };
+  }
+  const pid = child.pid;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      }
+    }, timeoutMs);
+    // ⛔ 定时器不得锚住父进程（见函数头注释）。
+    if (typeof (timer as unknown as { unref?: () => void }).unref === "function") {
+      (timer as unknown as { unref: () => void }).unref();
+    }
+  }
+  child.on("error", (e) => appendSpawnLog(logPath, `[goal-driver] spawn error: ${e.message}`));
+  child.on("close", (code, signal) => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    appendSpawnLog(
+      logPath,
+      `[goal-driver] spawn exit: code=${code === null ? "null" : code} signal=${signal ?? "none"} ` +
+      `timedOut=${timedOut} at=${new Date().toISOString()}`,
+    );
+    try { opts.onExit?.({ exitCode: code, signal: signal ?? null, timedOut }); } catch { /* 回调失败不杀进程 */ }
+  });
+  // ⛔ 不锚住父进程：本轮不等待它（本函数存在的全部意义）。
+  child.unref();
+  return { state: "launched", pid, error: null, logPath };
 }
 
-/** gap-filing agent stdout 的落盘【尾部】上限（字符）。超时诊断要的是「进行到哪一步」——尾部是
- *  最后打印的内容，最有信息量（读 AC → 查重 → 撰件 → 落盘，卡在哪一步看最后一行）。4000 字符足以
- *  覆盖一步的关键输出，再长无增量诊断价值，且轮记录是 gitignored 运行时日志、无需完整回放。
- *  此上限是诊断面封顶，非预算/阈值——它不决定行为，只决定落盘体积（硬规则 4 推论二针对后者）。 */
-export const GAP_STDOUT_TAIL_CHARS = 4000;
-
-/** 截断 stdout 到【尾部】GAP_STDOUT_TAIL_CHARS 字符（超时/长输出诊断用；空 ⇒ null）。被截断时加
- *  「…[truncated N chars]…」标记，使「有输出但被截」与「零输出」不同形（硬规则 3b）。 */
-export function truncateStdoutTail(stdout: string | null): string | null {
-  if (stdout == null || stdout === "") return null;
-  if (stdout.length <= GAP_STDOUT_TAIL_CHARS) return stdout;
-  return `…[truncated ${stdout.length - GAP_STDOUT_TAIL_CHARS} chars]…\n${stdout.slice(-GAP_STDOUT_TAIL_CHARS)}`;
-}
-
-/** 一条 gap spawn 的逐条诊断（ac · goal · exitCode · stdout · stderr · timedOut）。stdout 保留尾部
- *  （超时/长输出时截断）——一个超时的 spawn 至少看得出它进行到哪一步（卡在启动/查重/还是差最后落盘），
- *  ⛔ 不再是零诊断信息。 */
+/** 一条 gap spawn 的逐条**发起**读数（ac · goal · state · pid · error · logPath）。
+ *
+ *  ⛔ 本结构**不再带 exitCode / stdout / stderr / timedOut**：本轮不等子进程退出（见 `spawnGapWorker`），
+ *  退出码与完整输出在 `logPath` 指向的文件里（末行 footer 带 code/signal/timedOut）。诊断面没有消失——
+ *  gap-fix-worker-spawn-zero-diagnostic-info 要的「卡在哪一步」由该文件回答，而且比原先的 4000 字符尾部
+ *  截断**更完整**。⛔ 不要为了「留个字段」把退出码塞回轮记录：那是**读不到的字段**（写轮记录时子进程还
+ *  在跑），恒 null 的字段与「没跑起来」同形（硬规则 3b/4）。 */
 export interface GapSpawnOutcome {
   ac: string;
   goal: string;
-  exitCode: number | null;
-  stdout: string | null;
-  stderr: string | null;
-  timedOut: boolean;
+  state: "launched" | "spawn-failed";
+  pid: number | null;
+  error: string | null;
+  logPath: string | null;
+}
+
+// ── 立案台账（.quay/goal-filing.jsonl）：spawn → filed/not-filed 的可核实生命周期 ────────────────
+//
+// 症状：`runGapSpawnPass` 此前只记 `gap_spawns[].exitCode`（今日已换成发起读数 `state`/`logPath`——
+// 见 spawnGapWorker——但结论不变），并明写「不验证立没立案，下一轮
+// readTaskFacts 独立复核」。下一轮复核能看出「该 AC 有没有带 goal_ac 的任务」，但**看不出三种完全不同
+// 的成因**：agent 根本没落盘 / 落了盘但没写 goal_ac / 落了盘但被 quay-file-task 的去重挡下。三者在下一
+// 轮都表现为同一个 `gap`，于是驱动再次 spawn（生产上 AC-109 一天内 5 次 spawn 混着这个成分）。
+//
+// 本台账把【spawn 意图】与【下一轮的核验结论】分成两类行落盘：
+//   {state:"spawned"}     spawn **之前**写（requestId / ac / goal / at / promptSha / round）
+//   {state:"filed"}       下一轮 readTaskFacts 之后，找到一个 `goal_ac == ac` 且 mtime 晚于 spawned.at
+//                          的任务 ⇒ 该次 spawn 真的立了案
+//   {state:"not-filed"}   ⛔ **独立取值**（不与 filed 同形，硬规则 3b），reason 是枚举：
+//                           no-task           tasks/ 里没有任何在 spawn 之后落盘的文件
+//                           no-goal-ac        有文件落盘，但没有一个带 `goal_ac == ac`
+//                           deduped-by-skill  零新文件，但**已存在**一条认领该 AC 的任务（quay-file-task
+//                                             的去重谓词：`gap` 态下任何状态的既有认领都算重复）
+//                           spawn-time-unreadable  spawned.at 读不懂 ⇒ 时钟不可比（⛔ 不与前三种同形）
+// `not-filed` **不直接重派**——节流归 gap-goal-driver-filing-throttle（本任务只落读数）。
+//
+// 行形态是**对外契约**：GOAL-914 的 AC-934 判据逐字读 `state` / `requestId`，⛔ 改名会让它恒红。
+
+/** 台账载体 basename（.quay/ 下，gitignored 运行时载体；已登记 docs/carrier-registry.json）。 */
+export const GOAL_FILING_BASENAME = "goal-filing.jsonl";
+/** 台账相对路径（相对 workspace root）。 */
+export const GOAL_FILING_REL = path.join(".quay", GOAL_FILING_BASENAME);
+
+/** `not-filed` 的成因（枚举，⛔ 布尔）。四态互不同形——尤其 `spawn-time-unreadable`：
+ *  「时钟读不懂」不得与「确实没立案」共用一个取值（硬规则 3b）。 */
+export type GoalFilingReason = "no-task" | "no-goal-ac" | "deduped-by-skill" | "spawn-time-unreadable";
+
+/** 一次 spawn 的意图行（spawn **之前**写）。 */
+export interface GoalFilingSpawnedRow {
+  state: "spawned";
+  requestId: string;
+  ac: string;
+  goal: string;
+  at: string;
+  /** spawn 的 prompt 的 sha256 前缀（把「spawn 了什么」也钉进载体，⛔ 不只一个时间戳）。 */
+  promptSha: string;
+  round: string;
+  /** spawn 那一刻 `tasks/*.md` 的文件数（null = 读不到）。核对时用它判「有没有**新文件**落盘」——
+   *  ⛔ 不用「有没有文件被改过」（那会把并发的状态翻转误读成立案）。 */
+  taskCount: number | null;
+}
+
+/** 一次 spawn 的核验终态行（下一轮写）。 */
+export interface GoalFilingTerminalRow {
+  state: "filed" | "not-filed";
+  requestId: string;
+  ac: string;
+  goal: string;
+  /** 核验时刻。 */
+  at: string;
+  /** 对应 spawned 行的 at（跨行可读，⛔ 不要求读者回原行拼装）。 */
+  spawnedAt: string;
+  taskId: string | null;
+  reason: GoalFilingReason | null;
+}
+
+export type GoalFilingRow = GoalFilingSpawnedRow | GoalFilingTerminalRow;
+
+/** 台账路径（单一构造点）。 */
+export function goalFilingLedgerPath(root: string): string {
+  return path.join(root, GOAL_FILING_REL);
+}
+
+/** requestId 的稳定派生：`<goal>|<ac>|<round>|<序号>`。同一轮重放同一条缺口 ⇒ 同一个 id（可去重）；
+ *  下一轮的同一缺口 ⇒ 不同 round ⇒ 新 id（**两次 spawn 是两件事**，⛔ 不折叠）。 */
+export function goalFilingRequestId(goal: string, ac: string, round: string, index: number): string {
+  return `${goal}|${ac}|${round}|${index}`;
+}
+
+/** prompt 指纹（sha256 前 16 hex）。 */
+export function goalFilingPromptSha(prompt: string): string {
+  return createHash("sha256").update(prompt).digest("hex").slice(0, 16);
+}
+
+export interface GoalFilingLedgerRead {
+  /** false = 台账存在但读不动（⛔ 与「台账还不存在」不同形）。 */
+  readable: boolean;
+  rows: GoalFilingRow[];
+  /** 解析不出的行数（跳过并计数，⛔ 不让一行坏数据拖垮整份台账）。 */
+  badLines: number;
+  cause: string | null;
+}
+
+/** 读台账。文件**不存在** ⇒ readable:true + 零行（「从未 spawn 过」是一个测量，不是读不动）。 */
+export function readGoalFilingLedger(ledgerPath: string): GoalFilingLedgerRead {
+  let text: string;
+  try {
+    text = fs.readFileSync(ledgerPath, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { readable: true, rows: [], badLines: 0, cause: null };
+    return { readable: false, rows: [], badLines: 0, cause: `ledger-unreadable: ${(e as Error).message}` };
+  }
+  const rows: GoalFilingRow[] = [];
+  let badLines = 0;
+  for (const line of text.split("\n")) {
+    const s = line.trim();
+    if (s === "") continue;
+    let o: unknown;
+    try {
+      o = JSON.parse(s);
+    } catch {
+      badLines++;
+      continue;
+    }
+    const rec = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
+    const state = String(rec.state ?? "");
+    const requestId = rec.requestId;
+    const isKnownState = state === "spawned" || state === "filed" || state === "not-filed";
+    if (!isKnownState || typeof requestId !== "string" || requestId === "") {
+      badLines++;
+      continue;
+    }
+    rows.push(rec as unknown as GoalFilingRow);
+  }
+  return { readable: true, rows, badLines, cause: null };
+}
+
+/** 追加一行（fsync-less append；⛔ 失败不杀整轮——调用方把 error 记进读数）。类型钉住的具名别名：
+ *  实现只有一份（Core `goal-request.ts` 的 `appendJsonlRow`，经 driver-runtime 面转出，⛔ 不在本文件
+ *  重写；semantic-dedup-scan finding `goal-ledger-row-appenders` 报的就是这里与请求队列的逐字副本）。 */
+export const appendGoalFilingRow: (
+  ledgerPath: string,
+  row: GoalFilingRow,
+) => { ok: boolean; error: string | null } = appendJsonlRow;
+
+/** 一条 open spawned 行的核验结论。 */
+export interface GoalFilingReconcileEntry {
+  requestId: string;
+  ac: string;
+  goal: string;
+  state: "filed" | "not-filed";
+  reason: GoalFilingReason | null;
+  taskId: string | null;
+}
+
+/** 台账核对读数（落进轮 fact 的 `value.filing`，供节流任务消费）。⛔ 三态可分（硬规则 3b）：
+ *  evaluated:false + cause = **没核对成**；evaluated:true + openAfter:0 = **查过且全部有终态**。 */
+export interface GoalFilingReading {
+  evaluated: boolean;
+  cause: string | null;
+  ledger: string;
+  /** 跳过并计数的坏行数。 */
+  badLines: number;
+  /** 本轮开始时仍 open 的 spawned 行数。 */
+  openBefore: number;
+  /** 本轮写终态之后仍 open 的 spawned 行数（恒 0，除非写终态失败——⛔ 不假装成功）。 */
+  openAfter: number;
+  /** 本轮写下的终态行数。 */
+  appended: number;
+  /** 逐条核验结论。 */
+  reconciled: GoalFilingReconcileEntry[];
+  /** 写终态失败的 requestId（⛔ 零诊断：失败必须留痕）。 */
+  errors: string[];
+}
+
+/** 下一轮（readTaskFacts **之后**）对每条仍 open 的 spawned 行核对并写终态。
+ *
+ *  `taskFacts === null`（tasks/ 读不到）⇒ 不写任何终态，落 `evaluated:false + cause:"tasks-unreadable"`：
+ *  读不到输入时写「没立案」就是把「不知道」写成结论（硬规则 3b/6）。
+ *
+ *  ⚠️ mtime 口径是 Plan 写定的「创建/更新时间晚于 spawned.at」。它的已知局限：与本 AC 无关的并发任务
+ *  文件更新也会落进 `newer`，使 `no-task` 被判成 `no-goal-ac`——两者都是 `not-filed`，只影响成因细分，
+ *  ⛔ 不影响「立没立案」这个二值结论。 */
+export function reconcileGoalFiling(
+  dataRoot: string,
+  taskFacts: TaskFact[] | null,
+  opts: { ledgerPath?: string; now?: () => Date } = {},
+): GoalFilingReading {
+  const ledgerPath = opts.ledgerPath ?? goalFilingLedgerPath(dataRoot);
+  const nowIso = (opts.now ?? (() => new Date()))().toISOString();
+  const base: GoalFilingReading = {
+    evaluated: false,
+    cause: null,
+    ledger: ledgerPath,
+    badLines: 0,
+    openBefore: 0,
+    openAfter: 0,
+    appended: 0,
+    reconciled: [],
+    errors: [],
+  };
+  if (taskFacts === null) return { ...base, cause: "tasks-unreadable" };
+  const read = readGoalFilingLedger(ledgerPath);
+  base.badLines = read.badLines;
+  if (!read.readable) return { ...base, cause: read.cause ?? "ledger-unreadable" };
+  const terminalIds = new Set(
+    read.rows.filter((r) => r.state === "filed" || r.state === "not-filed").map((r) => r.requestId),
+  );
+  const open = read.rows.filter((r): r is GoalFilingSpawnedRow => r.state === "spawned" && !terminalIds.has(r.requestId));
+  base.openBefore = open.length;
+  base.openAfter = open.length;
+  if (open.length === 0) return { ...base, evaluated: true };
+
+  // 「spawn 之后有没有**新文件**落盘」：文件数是主判据（见 countTaskFiles 的注释）；读不到计数时
+  // 回落到「有没有文件的 mtime 晚于 spawned.at」（较弱，但⛔ 不把「读不到」当成「没有」）。
+  const currentTaskCount = countTaskFiles(dataRoot);
+  const newerThan = (ms: number): TaskFact[] =>
+    taskFacts.filter((t) => typeof t.mtimeMs === "number" && t.mtimeMs > ms);
+  const claimsAc = (ac: string): TaskFact[] => taskFacts.filter((t) => t.goalAc === ac);
+
+  for (const row of open) {
+    const spawnedAtMs = Date.parse(row.at);
+    let state: "filed" | "not-filed";
+    let reason: GoalFilingReason | null = null;
+    let taskId: string | null = null;
+    if (!Number.isFinite(spawnedAtMs)) {
+      // 时钟不可比 ⇒ 独立取值（⛔ 不猜「没立案」，也⛔ 不猜「立了」）。
+      state = "not-filed";
+      reason = "spawn-time-unreadable";
+    } else {
+      const newer = newerThan(spawnedAtMs);
+      const recordedCount = typeof row.taskCount === "number" ? row.taskCount : null;
+      // 两侧计数都读得到 ⇒ 文件数是硬判据；任一读不到 ⇒ 回落到 mtime（⛔ 不把「读不到」当「没长」）。
+      const countsComparable = recordedCount !== null && currentTaskCount !== null;
+      const grew = countsComparable ? (currentTaskCount as number) > (recordedCount as number) : newer.length > 0;
+      // 没有增长 ⇒ 结构上不可能有新文件 ⇒ ⛔ 不判 filed（否则一条既有认领被并发状态翻转就会被误读成
+      // 「这次 spawn 立了案」）。计数读不到时 grew 已回落到 mtime，这里不需要第三个分支。
+      const filedTask = grew ? (newer.find((t) => t.goalAc === row.ac) ?? null) : null;
+      if (filedTask !== null) {
+        state = "filed";
+        taskId = filedTask.id;
+      } else if (grew) {
+        state = "not-filed";
+        reason = "no-goal-ac";
+      } else if (claimsAc(row.ac).length > 0) {
+        state = "not-filed";
+        reason = "deduped-by-skill";
+      } else {
+        state = "not-filed";
+        reason = "no-task";
+      }
+    }
+    const entry: GoalFilingReconcileEntry = { requestId: row.requestId, ac: row.ac, goal: row.goal, state, reason, taskId };
+    const w = appendGoalFilingRow(ledgerPath, {
+      state,
+      requestId: row.requestId,
+      ac: row.ac,
+      goal: row.goal,
+      at: nowIso,
+      spawnedAt: row.at,
+      taskId,
+      reason,
+    });
+    if (!w.ok) {
+      base.errors.push(`${row.requestId}: ${w.error}`);
+      continue; // ⛔ 不把写失败的行算作已核对：openAfter 仍把它计为 open。
+    }
+    base.appended++;
+    base.openAfter--;
+    base.reconciled.push(entry);
+  }
+  return { ...base, evaluated: true };
+}
+
+// ── 立案节流（gap-goal-driver-filing-throttle）：每 AC 冷却 + 每日上限 ─────────────────────────────
+//
+// 缺口（本任务 Proposal）：`runGapSpawnPass` 此前只有**每轮全局** `spawn_cap`——同一个 AC 只要仍处缺口
+// 态，下一轮就能再立案一次，没有任何 per-AC 维度。生产读数（`.quay/goal-round.jsonl` 的 `gap_spawns`，
+// 2026-09-07 → 2026-11-06）：373 次立案事件 / 172 个 AC / 74 个 AC 被重复立案；AC-214 34 次、最短间隔
+// 2.9 分钟（逐字读数见 docs/evidence/2026-11-06-goal-filing-throttle.md）。这不是「重复任务」，是同一
+// AC 的重复立案成本。
+//
+// 选区（本实现）：**先节流、后切名额**。⛔ 顺序不可反：先 `slice(0, cap)` 会让一条仍在冷却里的 AC
+// 占掉一个名额、把一条真正可立案的 AC 挤到下一轮——节流就变成了「用冷却换空转」。
+//
+// 台账 = `readGoalFilingLedger`（单一真相源，⛔ 不另读 `goal-round` 的 `gap_spawns` 重推一遍口径）：
+//   · `spawned` 行的 `at`          = 一次立案**意图**的时刻
+//   · `filed`/`not-filed` 行的 `spawnedAt` = 同一次意图（跨行可读）。两者按 `requestId` 去重 ⇒ 一次
+//     立案只计一次（⛔ 不因「意图 + 结论」两行而算成两次）。
+//   ⇒ `lastFiledAt` = 该 AC 最近一次立案意图的时刻；`filed`/`not-filed` **两种终态都算**（节流管的是
+//   成本，不是成功率：一次 not-filed 的 spawn 一样烧了 token）。
+
+/** 立案节流的「一日」窗口（毫秒）。⚠️ 语义常量（一天的宽度），⛔ 不是宿主相关的资源上限。 */
+export const GOAL_FILING_DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 一条候选 AC 被节流的成因（枚举，⛔ 布尔）。四态互不同形——尤其两个 `unreadable`：
+ *  「台账读不动」与「台账里的时间戳读不懂」是**两个不同的仪器故障**，⛔ 不得与「还在冷却」共用一个取值
+ *  （硬规则 3b）。三种被节流的取值方向一致（都不 spawn），但读者能据此知道该修哪里。 */
+export type GoalFilingThrottleReason = "cooldown" | "daily-cap" | "ledger-time-unreadable" | "ledger-unreadable";
+
+/** 一条被节流的候选 AC 的读数（**具名、不静默**：AC3 要求轮 fact 里逐条可读）。 */
+export interface GoalFilingThrottleEntry {
+  ac: string;
+  goal: string;
+  reason: GoalFilingThrottleReason;
+  /** 何时可以再立案（ISO）。⛔ 两个 `unreadable` 取值下为 null —— 「不知道」不与「已排定」同形。 */
+  nextEligibleAt: string | null;
+  /** 该 AC 最近一次立案意图的时刻（ISO）。无历史 ⇒ null（**合法的「从没立过案」**，是一个非常态）。 */
+  lastFiledAt: string | null;
+  /** 尾随 24h 窗口内该 AC 的立案次数（去重后）。台账读不动 ⇒ null（⛔ 不是 0）。 */
+  filingsInWindow: number | null;
+}
+
+/** 一次节流选取的读数。⛔ `evaluated:false` + `cause` = **没判成**（台账读不动），与
+ *  「判过、零条被节流」不同形（硬规则 3b）——后者是 `evaluated:true` + 空数组。 */
+export interface GoalFilingThrottleReading {
+  evaluated: boolean;
+  cause: string | null;
+  /** 送入节流的候选数（= `isFilingGapState` 为真的缺口数）。 */
+  candidates: number;
+  /** 节流后仍可立案的 AC 数。 */
+  eligible: number;
+  /** 逐条被节流的候选（`candidates - eligible` 条，⛔ 只报计数不报名单会让「谁被挡住」不可查）。 */
+  throttled: GoalFilingThrottleEntry[];
+}
+
+/** 该 AC 的全部立案**意图**时刻（毫秒），按 `requestId` 去重（一次立案 = 一行意图，⛔ 不是两行）。
+ *  `unparseable` = 有几行时间戳读不懂（⛔ 不丢弃它们：丢掉最晚的那行会让节流变松，见调用方）。 */
+function filingAttemptsOf(
+  rows: readonly GoalFilingRow[],
+  ac: string,
+): { times: number[]; unparseable: number } {
+  // 一次立案的**意图时刻**：`spawned.at`（意图行）或 `filed`/`not-filed.spawnedAt`（结论行回指的同一
+  // 时刻）。同一个 requestId 的两行因此指向同一个值 ⇒ 用 Map 按 requestId 去重，⛔ 不数成两次立案。
+  const byRequest = new Map<string, unknown>();
+  for (const r of rows) {
+    if (r.ac !== ac) continue;
+    const ts = r.state === "spawned" ? r.at : (r as GoalFilingTerminalRow).spawnedAt;
+    if (!byRequest.has(r.requestId)) byRequest.set(r.requestId, ts);
+  }
+  const times: number[] = [];
+  let unparseable = 0;
+  for (const ts of byRequest.values()) {
+    const ms = Date.parse(String(ts ?? ""));
+    if (Number.isFinite(ms)) times.push(ms);
+    else unparseable++;
+  }
+  return { times, unparseable };
+}
+
+/**
+ * 立案节流的**纯判定面**：给定候选 AC 集 + 台账读数 + 配置 + 时刻，返回仍可立案的 AC 与逐条被节流的
+ * 读数。⛔ 无 I/O、⛔ 不改入参（AC4 的负控钉的就是「节流不得改变 `goal-gaps` 的状态取值」）。
+ *
+ * 判定顺序（每一步都是**独立取值**，⛔ 不折叠）：
+ *   1. 台账读不动（`readable:false`）⇒ 全部候选 `ledger-unreadable`（fail-closed：读数不可用时不 spawn，
+ *      ⛔ 不把「不知道有没有立过案」当成「没立过」——那正是重复立案的方向）。
+ *   2. 该 AC 有读不懂的时间戳 ⇒ `ledger-time-unreadable`（fail-closed，同上：丢掉最晚一行会让节流变松）。
+ *   3. 距最近一次立案 < 冷却 ⇒ `cooldown`，`nextEligibleAt = 最近一次 + 冷却`。
+ *   4. 尾随 24h 内立案次数 ≥ 日上限 ⇒ `daily-cap`，`nextEligibleAt = 窗口内**最早**那次 + 24h`
+ *      （那一刻它离开窗口 ⇒ 最早可能重新可立案的时刻；⛔ 不等于「届时一定立」——第 3 步仍要过）。
+ *   5. 其余 ⇒ 可立案。
+ */
+export function goalFilingThrottle<T extends { ac: string; goal: string }>(
+  candidates: ReadonlyArray<T>,
+  ledger: Pick<GoalFilingLedgerRead, "readable" | "rows" | "cause">,
+  cfg: { perAcCooldownMs: number; perAcPerDay: number },
+  nowMs: number,
+): { reading: GoalFilingThrottleReading; eligible: T[] } {
+  const throttled: GoalFilingThrottleEntry[] = [];
+  const eligible: T[] = [];
+  const base = { candidates: candidates.length, eligible: 0, throttled };
+  if (!ledger.readable) {
+    for (const c of candidates) {
+      throttled.push({
+        ac: c.ac,
+        goal: c.goal,
+        reason: "ledger-unreadable",
+        nextEligibleAt: null,
+        lastFiledAt: null,
+        filingsInWindow: null,
+      });
+    }
+    return {
+      reading: { evaluated: false, cause: ledger.cause ?? "ledger-unreadable", ...base },
+      eligible,
+    };
+  }
+  for (const c of candidates) {
+    const { times, unparseable } = filingAttemptsOf(ledger.rows, c.ac);
+    if (unparseable > 0) {
+      throttled.push({
+        ac: c.ac, goal: c.goal, reason: "ledger-time-unreadable",
+        nextEligibleAt: null,
+        lastFiledAt: times.length > 0 ? new Date(Math.max(...times)).toISOString() : null,
+        filingsInWindow: null,
+      });
+      continue;
+    }
+    if (times.length === 0) {
+      // 「从没立过案」是一个**测量**（台账存在且该 AC 无行），⛔ 不是读不懂 ⇒ 直接可立案。
+      eligible.push(c);
+      continue;
+    }
+    const last = Math.max(...times);
+    const inWindow = times.filter((t) => nowMs - t < GOAL_FILING_DAY_MS);
+    const entry = (reason: GoalFilingThrottleReason, nextEligibleAt: string | null): void => {
+      throttled.push({
+        ac: c.ac, goal: c.goal, reason, nextEligibleAt,
+        lastFiledAt: new Date(last).toISOString(),
+        filingsInWindow: inWindow.length,
+      });
+    };
+    if (nowMs - last < cfg.perAcCooldownMs) {
+      entry("cooldown", new Date(last + cfg.perAcCooldownMs).toISOString());
+      continue;
+    }
+    if (inWindow.length >= cfg.perAcPerDay) {
+      entry("daily-cap", new Date(Math.min(...inWindow) + GOAL_FILING_DAY_MS).toISOString());
+      continue;
+    }
+    eligible.push(c);
+  }
+  return {
+    reading: { evaluated: true, cause: null, ...base, eligible: eligible.length },
+    eligible,
+  };
+}
+
+/** 逐态计数的**可读摘要**（按态名排序 ⇒ 同一份输入恒得同一串，便于人读与 diff）。 */
+export function throttleSummary(reading: GoalFilingThrottleReading): string {
+  const counts = new Map<GoalFilingThrottleReason, number>();
+  for (const t of reading.throttled) counts.set(t.reason, (counts.get(t.reason) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([r, n]) => `${r}=${n}`)
+    .join(" ");
 }
 
 /** G9 缺口语义环的 spawn pass 结果。 */
@@ -2996,6 +3649,17 @@ export interface GapSpawnPassResult {
   spawned: number;
   llmInvoked: boolean;
   outcomes: GapSpawnOutcome[];
+  /** 立案节流本轮的选取读数（每 AC 冷却 + 日上限，输入 = 立案台账）。⛔ 恒非 null：
+   *  `evaluated:false + cause` = 没判成（台账读不动），⛔ 不与「判过且零条被节流」同形（硬规则 3b）。 */
+  throttle: GoalFilingThrottleReading;
+  /** 立案台账本轮写下的 `spawned` 行（⛔ 与 spawn 结果分开：spawn 的 exitCode **不是**立案结论）。 */
+  filing: {
+    ledger: string;
+    appended: number;
+    rows: Array<{ requestId: string; ac: string; goal: string; at: string }>;
+    /** 写台账失败（⛔ 不静默：spawn 照常发生，但台账少一行的原因必须留下来）。 */
+    errors: string[];
+  };
 }
 
 /** spawn 选取面：哪些缺口态该立案（**单一真相源**——`runGapSpawnPass` 与判据都读它，⛔ 不各写一份谓词）。
@@ -3003,7 +3667,9 @@ export interface GapSpawnPassResult {
  *  判据只读**仓库内工作产物** ⇒ 还有 worker 能改变它）+ `standing-violated`（AC-216 复验域内常设不变式
  *  此刻违反且无在飞任务）+ `frozen-violated`（**冻结population**：已离开复验域、台账尾读数说此刻为假、
  *  且无在飞任务——⛔ 与 standing-violated 是两个 population（域外/域内），合并即把「离开域后没人管」
- *  这条正好要修的形态重新藏起来）。其余态⛔ 不消耗 spawn 名额：stalled/in-progress 已有人在处理，
+ *  这条正好要修的形态重新藏起来）。其余态⛔ 不消耗 spawn 名额：blocked-*（needs-human / promotion /
+ *  dispatch）/in-progress 已有人或已在处理（blocked-* 的下一步是**修那条任务**，⛔ 不是再立一条新任务），
+ *  `stalled` 是迁移期输入字面量（⛔ 本轮 fact 不再 emit，见 computeGoalGaps），
  *  `world-gated`（判据读生产载体 ⇒ 真值是未来生产事件、⛔ 无 worker 能产出它——见 `worldGatedRoutes` 的
  *  复读路由）、`unclassified` 是**读不到判据载体**（硬规则 3b），standing-ok 无工作要立，
  *  not-evaluated 是读不到 tasks/I5 而不是缺口，`derived-routed` 的红归 ③ 的主体 AC、⛔ 不归这条元判据
@@ -3057,10 +3723,16 @@ export function worldGatedRoutes(
  *  ⛔ `taskCount` 原样带出（`not-evaluated` 时是 `null`，⛔ 不与 `0` 同形，硬规则 3）。 */
 export function gapViewEntries(
   gaps: Array<GoalGap>,
-): Array<{ goal: string; ac: string; state: GapState; taskCount: number | null }> {
+): Array<{ goal: string; ac: string; state: GapState; taskCount: number | null; blocker?: GoalBlocker }> {
   return gaps
     .filter((g) => !GAP_VIEW_QUIET_STATES.includes(g.state))
-    .map((g) => ({ goal: g.goal, ac: g.ac, state: g.state, taskCount: g.taskCount }));
+    // ⚠️ `blocker` 只对被阻断的读数是第五键——非阻断条目仍是**恰好四键**（既有消费方的形状不变，
+    // ⛔ 也不给它们补一个空的 blocker：空对象会与「查过且无阻断」同形，硬规则 3b）。
+    .map((g) =>
+      g.blocker === undefined
+        ? { goal: g.goal, ac: g.ac, state: g.state, taskCount: g.taskCount }
+        : { goal: g.goal, ac: g.ac, state: g.state, taskCount: g.taskCount, blocker: g.blocker },
+    );
 }
 
 /** 组装 `goal-gaps` fact。⛔ 两个半边必须**可分**（硬规则 3b）：
@@ -3108,9 +3780,54 @@ export function gapViewFact(
   };
 }
 
+/** `goal-next` fact 的名字（tasks/gap-goal-next-projection, AC-935）——与 goal-ring / goal-gaps /
+ *  goal-sufficiency / goal-objective / goal-target-health 并列落进同一份轮记录。Core CLI
+ *  `quay goal next` 读的就是它（**唯一**投影载体，⛔ CLI 不自己再算一遍——那是第二处实现）。 */
+export const GOAL_NEXT_FACT_NAME = "goal-next";
+
+/** 组装 `goal-next` fact。⛔ 两个半边必须**可分**（硬规则 3b）：
+ *  · 算出过（`rows` 非 null）⇒ `value.rows` = 每 active GOAL 恰好一行；**空数组 = 查过且本轮零 active
+ *    GOAL**，是一个测量。
+ *  · 没算成（`rows === null`，成因在 `cause`）⇒ `value.rows` 恒为 `[]`，由 `evaluated:false` + `cause`
+ *    把它与「查过且零条」分开——⛔ 绝不让「算不出投影」长得像「没有下一步」。
+ *  ⛔ 本 fact **不参与任何判定**：它由 `gaps` 单向派生（`goalNextProjection` 是纯函数），spawn / flip
+ *  决策读的仍是原 gaps 数组——新增本 fact 前后那些判定逐字节相同。 */
+export function goalNextFact(
+  rows: Array<GoalNextRow> | null,
+  cause: string | null = null,
+  activeGoalCount: number | null = null,
+): Fact<Record<string, unknown>> {
+  if (rows === null) {
+    return {
+      name: GOAL_NEXT_FACT_NAME,
+      value: { rows: [], evaluated: false, cause: cause ?? "projection-not-computed" },
+      state: "not-evaluated",
+      reason: `未评估（cause=${cause ?? "projection-not-computed"}）——⛔ 不是「没有下一步」`,
+    };
+  }
+  const escalated = rows.filter((r) => r.escalated === true);
+  return {
+    name: GOAL_NEXT_FACT_NAME,
+    value: { rows, evaluated: true, cause: null },
+    state: "verified",
+    // 分母（本轮 active GOAL 数）一并带出 ⇒ 「每个 active GOAL 是否恰好一行」当场可核（⛔ 不是只落在
+    // value 里让人自己数）。成因分布同样落进 reason，便于人一眼看出这一轮卡在哪一态。
+    // 升级行数（tasks/gap-goal-next-unchanged-rounds-escalation）同样逐轮带出：`0` 是一个**测量**
+    // （查过且本轮没有长驻等待），⛔ 不是「没查」——查不成时走的是上面 `rows === null` 分支。
+    reason:
+      `active goal ${activeGoalCount ?? "?"} 个 ⇒ ${rows.length} 行` +
+      (rows.length > 0 ? `：${rows.map((r) => `${r.goal}/${r.ac}/${r.rank}/${r.owner}/${r.action.kind}`).join(" ")}` : "") +
+      `；升级 ${escalated.length} 行（连续 ≥${GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD} 轮未变的 wait ⇒ ask-human）`,
+  };
+}
+
 /** G9 缺口语义环的 spawn pass：可立案缺口（isFilingGapState）非空 ⇒ 过 halt + 资源门 + 每轮上限，
  *  逐条 spawn 短命 agent（一条 gap AC 一个 agent，经 quay-file-task 立案）。返回 spawned（实际 spawn 数）
- *  与 llmInvoked（派生自真实 argv，⛔ 不硬编码）。⛔ 不验证立没立案（下一轮 readTaskFacts 独立复核）。 */
+ *  与 llmInvoked（派生自真实 argv，⛔ 不硬编码）。
+ *
+ *  **本 pass 在每条 spawn 之前写一行 `spawned` 进 `.quay/goal-filing.jsonl`**（见上方的立案台账一节），
+ *  但⛔ 仍**不在本 pass 里**判立案结论——spawn 的 exitCode 是诊断量，不是立案结论；核验由
+ *  `reconcileGoalFiling` 在**下一轮** readTaskFacts 之后做（⛔ 不信 agent 自述）。 */
 export function runGapSpawnPass(
   gaps: Array<GoalGap>,
   records: Array<Record<string, unknown>>,
@@ -3122,20 +3839,39 @@ export function runGapSpawnPass(
     spawnCap?: number;
     resourceGateArgv?: string[] | null;
     halted?: boolean;
+    /** 本轮标识（requestId 的稳定派生项）。缺省 = 本 pass 开始时刻（同一轮内恒同一串）。 */
+    filingRound?: string;
+    /** 台账路径覆盖（测试缝）；缺省 `<root>/.quay/goal-filing.jsonl`。 */
+    filingLedgerPath?: string;
+    /** 立案节流配置覆盖（测试缝）；缺省 = `loadDriverConfig(root).goal.filing`（drivers.yml
+     *  `kinds.goal.filing`，见 driver-config.ts 的「goal 立案节流」一节）。 */
+    filingThrottle?: { perAcCooldownMs: number; perAcPerDay: number };
+    /** 时钟（测试缝）。 */
+    now?: () => Date;
   } = {},
 ): GapSpawnPassResult {
   const outcomes: GapSpawnOutcome[] = [];
+  const ledger = opts.filingLedgerPath ?? goalFilingLedgerPath(root);
+  const filing: GapSpawnPassResult["filing"] = { ledger, appended: 0, rows: [], errors: [] };
   const gapAcs = gaps.filter((g) => isFilingGapState(g.state));
-  if (gapAcs.length === 0 || opts.halted) return { spawned: 0, llmInvoked: false, outcomes };
+  // 立案节流（gap-goal-driver-filing-throttle）：**先节流、后切名额**（理由见上方「立案节流」一节）。
+  // ⚠️ 它在 halt / 资源门 / 名额之前算：①只读台账，零副作用；②使得「本轮没 spawn」的**成因**可区分
+  // （halt / 资源门 / 冷却 / 日上限 / 全局名额是五种不同的事，⛔ 不得都表现为一个 0）。
+  const throttleCfg = opts.filingThrottle ?? loadDriverConfig(root).goal.filing;
+  const throttleNowMs = (opts.now ?? (() => new Date()))().getTime();
+  const { reading: throttle, eligible } = goalFilingThrottle(gapAcs, readGoalFilingLedger(ledger), throttleCfg, throttleNowMs);
+  if (gapAcs.length === 0 || opts.halted) return { spawned: 0, llmInvoked: false, outcomes, filing, throttle };
   // 资源门（AC150-1 同族）：spawn LLM gap-filing agent 前判定，WAIT ⇒ 退避本轮（⛔ 机械 criterion/
   // 缺口读数不受约束，零 LLM）。
   const gate = resourceGateCheck(root, opts.resourceGateArgv ?? null);
-  if (!gate.go) return { spawned: 0, llmInvoked: false, outcomes };
+  if (!gate.go) return { spawned: 0, llmInvoked: false, outcomes, filing, throttle };
   // 每轮上限读配置（goalSpawnCap：CLI --spawn-cap → drivers.yml goal.spawn_cap → 缺省），⛔ 不写死。
   const cap = goalSpawnCap(root, opts.spawnCap);
   // 每 spawn 超时读配置（goalGapWorkerTimeoutMs：显式 → drivers.yml goal.gap_worker_timeout_ms → 缺省）。
   const timeoutMs = goalGapWorkerTimeoutMs(root, opts.gapWorkerTimeoutMs);
-  const targets = gapAcs.slice(0, cap);
+  // ⛔ 名额切在**节流之后**：还在冷却里的 AC 不得占掉一个名额再空转。
+  const targets = eligible.slice(0, cap);
+  const round = opts.filingRound ?? (opts.now ?? (() => new Date()))().toISOString();
   let llmInvoked = false;
   for (let i = 0; i < targets.length; i++) {
     const g = targets[i];
@@ -3149,14 +3885,153 @@ export function runGapSpawnPass(
     );
     // llm_invoked 派生自真实 argv（⛔ 不硬编码 true）；全部 targets 用同一命令前缀 ⇒ 取首条即可。
     if (i === 0) llmInvoked = isLlmInvocation(argv, opts.llmCommands ?? LLM_COMMAND_SET_DEFAULT);
-    const r = spawnGapWorker(argv, root, timeoutMs);
+    // 台账**先**于 spawn 落盘（Plan 步骤 2）：spawn 是同步的，写在线程里等于「先有结论再有问题」；
+    // 写失败 ⛔ 不阻断 spawn（fail-soft），但错误必须留痕——否则台账会静默少一行。
+    const at = (opts.now ?? (() => new Date()))().toISOString();
+    const prompt = argv.length > 0 ? String(argv[argv.length - 1]) : "";
+    const requestId = goalFilingRequestId(g.goal, g.ac, round, i);
+    const w = appendGoalFilingRow(ledger, {
+      state: "spawned",
+      requestId,
+      ac: g.ac,
+      goal: g.goal,
+      at,
+      promptSha: goalFilingPromptSha(prompt),
+      round,
+      taskCount: countTaskFiles(root),
+    });
+    if (w.ok) {
+      filing.appended++;
+      filing.rows.push({ requestId, ac: g.ac, goal: g.goal, at });
+    } else {
+      filing.errors.push(`${requestId}: ${w.error}`);
+    }
+    // ⛔ 只起不等待：`spawnGapWorker` 起完子进程就返回（detached），本轮记录的是**发起**读数；
+    // 退出码/完整输出在 logPath 指向的诊断文件里（末行 footer）。这样本轮写轮记录的时刻与 agent
+    // 跑多久**解耦**——正是 gap-meta-goaldriverroutines 要消除的「一轮按住 anchor 事件循环」。
+    const r = spawnGapWorker(argv, root, timeoutMs, { label: requestId });
     outcomes.push({
-      ac: g.ac, goal: g.goal, exitCode: r.exitCode,
-      stdout: truncateStdoutTail(r.stdout), stderr: r.stderr, timedOut: r.timedOut,
+      ac: g.ac, goal: g.goal, state: r.state, pid: r.pid, error: r.error, logPath: r.logPath,
     });
   }
-  return { spawned: outcomes.length, llmInvoked, outcomes };
+  // `spawned` = 本轮**发起**的 spawn 次数（含 spawn-failed——逐条 `state` 区分，⛔ 不是「成功数」；
+  // 与旧口径逐字一致：旧实现也把失败也记一条 outcome）。
+  return { spawned: outcomes.length, llmInvoked, outcomes, filing, throttle };
 }
+
+// ── 请求队列消费（tasks/gap-goal-request-queue / GOAL-914 AC-936）─────────────────────────────────
+//
+// 缺口：goal 层此前只能「验收」——上层（manager / quay-fleet / 人）想说「请重新评估这条 AC」时，
+// 唯一的路是读 driver 内部状态或直接写 goal store。`quay goal request <goal> <ac> --reason` 写
+// `.quay/goal-requests.jsonl` 的 `submitted` 行；本 pass 就是那个队列的**唯一消费者**：每轮取出仍
+// open 的提交，用**既有** `gateCriterion` 重跑该 AC 的判据，写一条终态行（accepted / refused /
+// not-evaluated，带 consumedAt）。
+//
+// ⛔ 边界（GOAL-914 非目标）：本 pass **不**翻任何状态、**不**改缺口分类、**不**立案、**不**通知。
+// 它只回答「这次重新评估的结果是什么」。AC 的 achieved 翻转仍归 pass 1 的 I2——下一轮照常发生。
+//
+// 三态，⛔ 不是布尔（硬规则 3b）：判据没跑成（AC 已不在 / 判据读不懂）记 `not-evaluated`，
+// 与「跑了且失败」(`refused`) 不同形。幂等归 `settleGoalRequests`（它自己再核一次重复终态）。
+
+/** 本 pass 的读数（落进轮 fact 的 `value.requests`）。⛔ 恒非 null 且每轮都写：
+ *  `evaluated:true` + `openBefore:0` = 「查过且本轮零条待办」（一个测量）；
+ *  `evaluated:false` + `cause` = 「台账读不动」（没查成）——两者不同形（硬规则 3b）。 */
+export interface GoalRequestPassReading {
+  evaluated: boolean;
+  cause: string | null;
+  ledger: string;
+  /** 跳过并计数的坏行数（⛔ 一行坏数据不得让整份队列消失）。 */
+  badLines: number;
+  /** 本轮开始时仍 open 的 `submitted` 行数。 */
+  openBefore: number;
+  /** 本轮写终态之后仍 open 的行数（写失败的行仍算 open——⛔ 不假装已答）。 */
+  openAfter: number;
+  /** 本轮真正追加的终态行数。 */
+  appended: number;
+  /** 逐条本轮落定的结论（⛔ 不是计数：谁的、什么结论、为什么，逐条可读）。 */
+  settled: Array<{ requestId: string; goal: string; ac: string; state: GoalRequestTerminalState; verdict: "pass" | "fail" | "not-evaluated" | null; detail: string }>;
+  /** 到达时**已有**终态、因而本轮不重复写的 requestId（幂等的可核形态）。 */
+  alreadySettled: string[];
+  /** 写失败（⛔ 零诊断：失败必须留痕，且这些行仍计入 openAfter）。 */
+  errors: string[];
+}
+
+/** 消费请求队列里仍 open 的 `submitted` 行。
+ *
+ *  `records` 是本轮的 goal 快照（与 pass 1 同一份）：它回答「这条 AC 还在不在、还属不属于这个
+ *  GOAL」。不在 ⇒ 终态 `not-evaluated` + `detail:ac-not-found-under-goal`，⛔ **不 spawn 一个
+ *  判据**（对一条已不存在的 AC 跑 `goal gate` 只会得到一个读不懂的 usage 错误，那是仪器故障，
+ *  不是「这次请求被拒绝」）。 */
+export async function runGoalRequestPass(
+  scriptRoot: string | null,
+  dataRoot: string,
+  records: Array<Record<string, unknown>>,
+  opts: { ledgerPath?: string; now?: () => Date } = {},
+): Promise<GoalRequestPassReading> {
+  const ledger = opts.ledgerPath ?? goalRequestLedgerPath(dataRoot);
+  const base: GoalRequestPassReading = {
+    evaluated: false,
+    cause: null,
+    ledger,
+    badLines: 0,
+    openBefore: 0,
+    openAfter: 0,
+    appended: 0,
+    settled: [],
+    alreadySettled: [],
+    errors: [],
+  };
+  const read = readGoalRequestLedger(ledger);
+  if (!read.readable) return { ...base, cause: read.cause ?? "ledger-unreadable" };
+  base.badLines = read.badLines;
+  const open = openGoalRequests(read.rows);
+  base.openBefore = open.length;
+  base.openAfter = open.length;
+  if (open.length === 0) return { ...base, evaluated: true };
+
+  const byId = new Map(records.map((r) => [String(r.id ?? ""), r]));
+  const settlements: GoalRequestSettlement[] = [];
+  for (const req of open) {
+    const rec = byId.get(req.ac);
+    if (rec === undefined || String(rec.goal ?? "") !== req.goal) {
+      settlements.push({
+        requestId: req.requestId,
+        goal: req.goal,
+        ac: req.ac,
+        reason: req.reason,
+        submittedAt: req.at,
+        state: "not-evaluated",
+        verdict: null,
+        detail: `ac-not-found-under-goal: ${req.ac} is not a ${req.goal} criterion in this round's snapshot`,
+      });
+      continue;
+    }
+    // 复用 pass 1 的同一个判据执行面（⛔ 不另写一份 spawn / verdict 解析）。
+    const { verdict, reason } = await gateCriterion(scriptRoot, req.ac, dataRoot, { recordTimeoutMs: rec.timeoutMs });
+    settlements.push({
+      requestId: req.requestId,
+      goal: req.goal,
+      ac: req.ac,
+      reason: req.reason,
+      submittedAt: req.at,
+      state: terminalStateOfVerdict(verdict),
+      verdict,
+      detail: reason.slice(0, 500),
+    });
+  }
+  const w = settleGoalRequests(ledger, settlements, { now: opts.now });
+  const skipped = new Set(w.alreadySettled);
+  base.settled = settlements
+    .filter((s) => !skipped.has(s.requestId))
+    .map((s) => ({ requestId: s.requestId, goal: s.goal, ac: s.ac, state: s.state, verdict: s.verdict, detail: s.detail }));
+  base.alreadySettled = w.alreadySettled;
+  base.appended = w.appended;
+  base.errors = w.errors;
+  // 只有**真的写进去**的才算已答；写失败的那条仍是 open（⛔ 不假装成功）。
+  base.openAfter = open.length - w.appended;
+  return { ...base, evaluated: true };
+}
+
 
 // ── 充分性卡死信号（AC1~AC3 / gap-goal-sufficiency-insufficient-has-no-followup-signal）────────
 //
@@ -3193,6 +4068,13 @@ export interface SufficiencyStallEntry {
  *  运行时载体，⛔ 不 commit）。 */
 const SUFFICIENCY_STALL_BASENAME = "goal-sufficiency-followup.json";
 
+/** 台账条目的解析（**单一实现**）：本 pass 的读与后台退订（`onExit` 失败回退 filedAt）共用它，
+ *  ⛔ 不各写一份（两份解析器漂移 = 下一个假命中源）。读不懂的单条 ⇒ null（⛔ 不冒充命中）。 */
+function keepSufficiencyStallEntry(v: Record<string, unknown>): SufficiencyStallEntry | null {
+  if (typeof v.key !== "string" || typeof v.since !== "string") return null;
+  return { key: v.key, since: v.since, filedAt: typeof v.filedAt === "string" ? v.filedAt : null };
+}
+
 /** 一条裁决实例的 stall 判定（**纯函数**：state 与时钟都从入参来 ⇒ 可被直接单测，无需起 driver）。
  *  四态互不同形（硬规则 3b）——⛔ 不折叠成一个布尔：
  *    not-insufficient  当前裁决不是 insufficient（covered / not-evaluated）⇒ 条目删除、不计时（AC3）；
@@ -3227,16 +4109,20 @@ export function sufficiencyStallReading(
   return { decision: "wait", next: entry, elapsedMs };
 }
 
-/** 一条 stall 信号的逐条诊断（同 GapSpawnOutcome 的形态：⛔ 零诊断信息的 spawn 不可接受——
- *  一个没跑起来的信号 agent 必须留下「卡在哪一步」，否则它自己就是下一个静默缺口）。 */
+/** 一条 stall 信号的逐条**发起**读数（同 GapSpawnOutcome 的形态：⛔ 零诊断信息的 spawn 不可接受——
+ *  一个没跑起来的信号 agent 必须留下「卡在哪一步」，否则它自己就是下一个静默缺口）。
+ *
+ *  ⛔ 与 GapSpawnOutcome 同理：本轮不等 agent 退出 ⇒ 这里没有 exitCode/stdout/timedOut；退出码与完整
+ *  输出在 `logPath` 指向的诊断文件里（footer 行）。`state` 是枚举（⛔ 布尔）：`spawn-failed` 含
+ *  「launchArgv 构造失败」（argv 都没拼出来，⛔ 那是另一件比 spawn 失败更早的事，但下游关心的读数
+ *  相同：这次没有 agent 被发起）。 */
 export interface SufficiencyStallOutcome {
   goal: string;
   key: string;
-  exitCode: number | null;
+  state: "launched" | "spawn-failed";
+  pid: number | null;
   error: string | null;
-  stdout: string | null;
-  stderr: string | null;
-  timedOut: boolean;
+  logPath: string | null;
 }
 
 /** 充分性卡死信号的 pass 读数。⛔ 五个计数互不同形（硬规则 3b）：本 pass **每轮都跑**，故
@@ -3249,7 +4135,9 @@ export interface SufficiencyStallPassResult {
   waiting: number;
   /** 本轮已 file 过、不再重复 file 的实例数。 */
   alreadyFiled: number;
-  /** 本轮实际 file 出的信号数（= spawn 且 agent 真的跑起来了的条数）。 */
+  /** 本轮**发出**的信号数（= spawn 成功发起，`state==="launched"`）。⛔ 不等待 agent 的退出码：
+   *  退出非 0 / 超时的实例由后台监督链把 `filedAt` 退回 null（下一轮仍在阈值内即可重试），
+   *  与旧实现「exitCode===0 才消耗机会」的**结论**一致，只是这个结论晚一轮到达。 */
   filed: number;
   /** 本轮到达阈值但被 halt / 资源门 / 每轮上限挡下的条数（⛔ 与 waiting 不同形）。 */
   deferred: number;
@@ -3257,6 +4145,10 @@ export interface SufficiencyStallPassResult {
   llmInvoked: boolean;
   /** 逐条 spawn 诊断。 */
   outcomes: SufficiencyStallOutcome[];
+  /** 本轮在阶段边界收到了停机要求 ⇒ 本 pass **没有发起**（gap-meta-routinestopcooperation）。
+   *  此时上面三个「实例计数」是 `-1`（= 没数，⛔ 不是「数出来零条」；硬规则 3b），`outcomes` 为空。
+   *  ⛔ 缺省 absent = 跑过 —— 既有消费者与既有轮记录的字段集逐字不变。 */
+  stopped?: boolean;
 }
 
 /** 充分性卡死信号的 pass：对每条【本轮裁决为 insufficient】的 active GOAL 过一遍台账——
@@ -3296,10 +4188,7 @@ export function runSufficiencyFollowupPass(
   });
   // 台账载体的读写复用通用实现（readCacheMap/writeCacheMap）——⛔ 不为这条抄一份同形代码
   // （两份解析器漂移是下一个假命中源，同 sufficiency cache 的接法）。
-  const ledger = readCacheMap<SufficiencyStallEntry>(dir, SUFFICIENCY_STALL_BASENAME, (v) => {
-    if (typeof v.key !== "string" || typeof v.since !== "string") return null;
-    return { key: v.key, since: v.since, filedAt: typeof v.filedAt === "string" ? v.filedAt : null };
-  });
+  const ledger = readCacheMap<SufficiencyStallEntry>(dir, SUFFICIENCY_STALL_BASENAME, keepSufficiencyStallEntry);
   const toFile: Array<{ goal: string; key: string }> = [];
   let insufficient = 0;
   let waiting = 0;
@@ -3356,28 +4245,45 @@ export function runSufficiencyFollowupPass(
     } catch (e) {
       // launchArgv 抛错（profiles.yml 缺失/非法）⇒ 记诊断，⛔ 不静默：这条 spawn 没发生。
       outcomes.push({
-        goal: t.goal, key: t.key, exitCode: null,
+        goal: t.goal, key: t.key, state: "spawn-failed", pid: null,
         error: `launchArgv failed: ${e && typeof e === "object" && "message" in e ? String((e as Error).message) : String(e)}`,
-        stdout: null, stderr: null, timedOut: false,
+        logPath: null,
       });
       continue;
     }
     // llm_invoked 派生自真实 argv（⛔ 不硬编码 true）；全部 targets 用同一命令前缀 ⇒ 取首条即可。
     if (i === 0) llmInvoked = isLlmInvocation(argv, opts.llmCommands ?? LLM_COMMAND_SET_DEFAULT);
-    const r = spawnGapWorker(argv, root, timeoutMs);
-    outcomes.push({ goal: t.goal, key: t.key, exitCode: r.exitCode, error: r.error, stdout: r.stdout, stderr: r.stderr, timedOut: r.timedOut });
-    // ⛔ 只在【agent 真的跑起来了（exit 0 且无 spawn error）】时记 filedAt：spawn 失败 / 超时 / 非零退出
-    // = 没有任何 agent 做过任何事 ⇒ **不消耗**该实例的唯一一次机会，下一轮仍在阈值内即重试。
+    // ⛔ 只起不等待（同 G9 缺口环，同一个 `spawnGapWorker`）：本轮不等 agent 退出。
+    // `filedAt` 的语义随之拆成两拍——
+    //   ① **发起即消耗**：launch 成功 ⇒ 立刻记 filedAt（否则下一轮会在 agent 还在跑时重复派发，
+    //      同一实例被 spawn 多次）；
+    //   ② **失败则退回**：后台 `onExit` 读到超时/非零退出 ⇒ 把 filedAt 清回 null（下一轮仍在阈值内
+    //      即可重试）。这与旧实现「exitCode===0 才记 filedAt」的**结论**一致，只是结论晚一轮到达；
+    //      退回是保守方向（漏退 = 不重试，⛔ 不会变成重复派发）。
     // ⛔ 不解析 agent 自述判「立没立案」（同 G9：⛔ 不信自述）——本 pass 的产物是「信号被发出」这件事，
     // 信号到没到由 agent 自己的 ABI 写路径保证。
-    if (r.exitCode === 0 && r.error === null && entry) entry.filedAt = new Date(nowMs).toISOString();
+    const r = spawnGapWorker(argv, root, timeoutMs, {
+      label: `sufficiency-${t.goal}`,
+      onExit: (x) => {
+        if (x.exitCode === 0 && !x.timedOut) return; // 成功 ⇒ 保持已消耗
+        // 失败 ⇒ 退回「没消耗」。重读一次再写：闭包里那份 map 是**本轮开头**的快照，直接用会覆盖掉
+        // 本轮之后写入的其它 goal 条目；只在该 goal 的裁决实例仍是同一个时才退（换了实例 = 旧结论已失效）。
+        const fresh = readCacheMap<SufficiencyStallEntry>(dir, SUFFICIENCY_STALL_BASENAME, keepSufficiencyStallEntry);
+        const cur = fresh.get(t.goal);
+        if (!cur || cur.key !== t.key || cur.filedAt === null) return;
+        fresh.set(t.goal, { ...cur, filedAt: null });
+        writeCacheMap(dir, SUFFICIENCY_STALL_BASENAME, fresh);
+      },
+    });
+    outcomes.push({ goal: t.goal, key: t.key, state: r.state, pid: r.pid, error: r.error, logPath: r.logPath });
+    if (r.state === "launched" && entry) entry.filedAt = new Date(nowMs).toISOString();
   }
   if (outcomes.length > 0) writeCacheMap(dir, SUFFICIENCY_STALL_BASENAME, ledger);
   return {
     insufficient,
     waiting,
     alreadyFiled,
-    filed: outcomes.filter((o) => o.exitCode === 0 && o.error === null).length,
+    filed: outcomes.filter((o) => o.state === "launched").length,
     deferred,
     llmInvoked,
     outcomes,
@@ -3427,9 +4333,10 @@ export interface CriterionWorktreeReading {
 
 /** git 的机械调用（同步、无 shell）。⛔ 失败不抛——调用方要看的是读数，不是异常。 */
 function gitIn(cwd: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (r.error) return { ok: false, stdout: "", stderr: r.error.message };
-  return { ok: r.status === 0, stdout: String(r.stdout ?? "").trim(), stderr: String(r.stderr ?? "").trim() };
+  // INVOCATION: git-runner.ts (finding `git-wrapper-eight-contracts`); the trimmed-streams fold stays.
+  const r = runGit(cwd, args);
+  if (r.status === -1) return { ok: false, stdout: "", stderr: "git could not be invoked" };
+  return { ok: r.status === 0, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 }
 
 /** 一个 goal 的判据 worktree 是否存在（`git worktree list --porcelain` 的登记面，⛔ 不是「目录在不在」：
@@ -3596,10 +4503,254 @@ export function syncGoalCriterionWorktrees(
 
 // ── 一轮（机械环）─────────────────────────────────────────────────────────────────────────
 
+/** 轮内一个阶段的实测工时（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog 步 1）。 */
+export interface GoalPhaseTiming {
+  /** 阶段名（见 `GOAL_PHASE_NAMES`；⛔ 不复用 / 不缩写——判据按名字读数）。 */
+  name: string;
+  /** 该阶段本轮累计实测毫秒（同一阶段被多次进入时相加）。⛔ 数值，⛔ 不是 "?" 之类的占位。 */
+  durationMs: number;
+}
+
+/** 读不到阶段工时时的**独立取值**（硬规则 3b）：`{evaluated:false, cause}` 与「一个空数组」不同形
+ *  —— 空数组会让「没测到」与「测到了，全是零」共用同一个输出。 */
+export interface GoalPhasesNotEvaluated {
+  evaluated: false;
+  cause: string;
+}
+
+export type GoalPhasesReading = GoalPhaseTiming[] | GoalPhasesNotEvaluated;
+
+/** 阶段名的单一真相源。⚠️ 这里只有**名字**；每个阶段在 `runGoalRound` 里各自被包一次计时。
+ *  前四段是判据必须覆盖的（pass-1 criteria / sufficiency / standingRecheck / ciRuns）；其余是实现
+ *  里真实存在的阶段，一并计时是为了让「哪一段吃掉了 20 分钟」对**所有**阶段可回答，而不只对四个。 */
+export const GOAL_PHASE_NAMES = [
+  "criteria",          // pass 1 + pass 1b：逐条 criterion 的 gateCriterion
+  "sufficiency",       // 充分性语义判定（LLM）
+  "objective",         // 业务目标层判定（LLM）
+  "standingRecheck",   // ②b 常设域内立案前直接量复核
+  "ciRuns",            // ⑨ CI run 载体采集
+  "storeList",         // pass 1 / pass 2 的 goal list
+  "taskFacts",         // tasks/*.md 读取
+  "filing",            // 立案台账核对
+  "criterionWorktrees",// 判据 worktree 建/刷/删
+  "flips",             // writeGoalStatus（I2 达成翻转 / ⑧ 激活）
+  "frozenSweep",       // pass 1c 冻结域轮转
+  "requests",          // pass 1d 请求队列消费
+  "staleness",         // I3/I4
+  "achievedFailing",   // I5
+  "frozenFailing",     // ③ 冻结域「此刻为假」纯读
+  "frozenRecheck",     // ③b 冻结域立案前复核
+  "readyPool",         // ⑤ stalled 的结构量
+  "gaps",              // ⑤ 缺口计算
+  "next",              // ⑤b 下一步投影
+  "triage",            // ⑦/⑧ draft AC 分诊与激活
+  "gapSpawn",          // ⑥ G9 spawn pass
+  "sufficiencyStall",  // ⑥b 卡死信号 pass
+  "targetHealth",      // 被驱动系统健康度探针（在 runGoalRound 之外、由例程包一层）
+] as const;
+
+/** 阶段计时器：一处 `add`，多处调用点。⛔ 不改判定——只累加毫秒。 */
+export interface GoalPhaseClock {
+  /** 已计时的阶段（数组身份稳定：调用方传来的 `phasesOut` 与 `value.phases` 是同一个数组）。 */
+  readonly phases: GoalPhaseTiming[];
+  add(name: string, durationMs: number): void;
+}
+
+/** 造一个计时器。`sink` 为空 ⇒ 自建数组；否则就地写入调用方的数组（`goalDriverRoutines` 用它把
+ *  `targetHealth` 这段**在 runGoalRound 之外**的工时也并进同一条读数）。 */
+export function makeGoalPhaseClock(sink?: GoalPhaseTiming[]): GoalPhaseClock {
+  const phases: GoalPhaseTiming[] = sink ?? [];
+  return {
+    phases,
+    add(name: string, durationMs: number): void {
+      if (!Number.isFinite(durationMs) || durationMs < 0) return;
+      const hit = phases.find((p) => p.name === name);
+      if (hit) hit.durationMs += Math.round(durationMs);
+      else phases.push({ name, durationMs: Math.round(durationMs) });
+    },
+  };
+}
+
+/** 「这一轮在下一个可中断边界被停机要求截断」的哨兵值（`stopAware` 的返回值）。
+ *
+ *  ⛔ 不用 `null` / `undefined` / 一个空对象当哨兵：本文件里 `null` 已经在多处表示「读不到输入」，
+ *  再来一个同形的 `null` 会让「停机截断」与「spawn 失败」在调用点上无法区分（硬规则 3b）。 */
+export const STOPPED = Symbol("goal-round-stopped");
+
+/** 停机感知的 await（gap-meta-routinestopcooperation）。
+ *
+ *  WHY（本轮要消灭的形态）：`runResidentQualityGateLoop` 的轮内停机协作会先 `abort()` 传进来的
+ *  `signal`、再给例程 `stopGraceMs`（缺省 5s）自己收尾，过时不候就**放弃整轮**（写下一条
+ *  `abandonedMidRound` 的 `not-evaluated` 事实，这一轮 routine 自己的 Facts 一条都不落）。goal 环
+ *  此前**从不看 signal**（`run` 声明上没有 `RoutineRunContext`）⇒ 每一次自刷新/停机的请求都落在轮
+ *  中途，于是每一条 goal 轮都是「被放弃的轮」，而不是一条完成的轮。
+ *
+ *  ⛔ 为什么是「停止等待」而不是「杀掉子进程」：在飞的那一段是 `runAsync` 派出去的子进程，本文件
+ *  没有它的句柄（`runAsync` 不带取消通道），而给它加取消通道要改全仓共享的 spawn 原语。被留在飞的那
+ *  条子进程是 `quay goal gate <AC>` / 一个判官 —— 前者只往台账追加一条**幂等**的 GateEvent、下一轮
+ *  照旧重判，后者只写自己的缓存；故「不再等它」的残留是一条可解释的证据，而不是一个未落痕的动作。
+ *  ⚠️ 反过来，**写**路径（`writeGoalStatus`，持有 `goals/<id>.lock`）⛔ 不走这条通道：停机之后我们
+ *  不再**发起**任何写（见 `runGoalRound` 里各 `stopRequested()` 闸），在飞的那一笔照旧 await 到它
+ *  自己收尾（它有派生自记录声明的上界），因此不会留下孤儿锁。
+ *
+ *  契约：`signal` 缺省 ⇒ 逐字等于 `await p`（手动单发 / `--once` / 所有既有调用方零行为变化）。 */
+export async function stopAware<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | typeof STOPPED> {
+  if (signal === undefined) return await p;
+  // 落选分支的 rejection 必须被消费掉：否则一条「我们已经不再等」的 spawn 失败会升级成进程级
+  // unhandledRejection（anchor 的 crash 兜底会把整个进程打掉 —— 那正是本机制要避免的形态）。
+  void p.catch(() => { /* see above */ });
+  if (signal.aborted) return STOPPED;
+  return await new Promise<T | typeof STOPPED>((resolve, reject) => {
+    const onAbort = (): void => resolve(STOPPED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
+/** 把一段（同步或异步）工作包进计时器：原样返回它的值、原样传播它的异常（⛔ 不改行为）。
+ *  失败路径同样记账——「这一段花了 8 分钟然后抛了」正是要能读到的形态。 */
+export async function withPhase<T>(clock: GoalPhaseClock, name: string, fn: () => T | Promise<T>): Promise<T> {
+  const t0 = Date.now();
+  try {
+    return await fn();
+  } finally {
+    clock.add(name, Date.now() - t0);
+  }
+}
+
+/** 本轮的**声明预算**（毫秒）——轮工时界从它派生，⛔ 不用任何扁平字面量（硬规则 4：依赖外生 N 的
+ *  量不能用扁平字面量当界）。
+ *
+ *  组成（每一项都是**已经存在的**某段代码自己的 deadline，⛔ 不引入新的魔法数）：
+ *   · 每条 criterion：`2 × (record.timeoutMs ?? CRITERION_TIMEOUT_MS)` —— 一条判据一轮里**最多被判两次**
+ *     ：一次在 pass 1 / pass 1b，另一次在**立案前直接量复核**（`recheckStandingFailing` /
+ *     `recheckFrozenFailing`；两个 population 互斥，故每条 AC 至多加一次）。⛔ 只算一次会低估 ——
+ *     实测那 4 条复核各 ~108s，而它们原本就已经在 pass 1 里被 gate 过一次；
+ *   · 每条 active GOAL：两个判官各一个 `SUFFICIENCY_TIMEOUT_MS`（充分性 / 业务目标层）；
+ *   · 一次 CI 采集：`GH_CALL_TIMEOUT_MS`（`collectForRound` 每轮拉日志的墙钟预算，与此同源）；
+ *   · 一次健康度探针：`HEALTH_PROBE_TIMEOUT_MS`；
+ *   · 5 个**每轮一次**的 store 读面（list×2 / staleness / achieved-failing / stale-pass / 冻结轮转），
+ *     每个的截止都是 `CRITERION_TIMEOUT_MS`。
+ *  这些阶段**串行**执行，所以「每段各自有界」之和就是整轮合法工时的上界——这正是看门狗应该取的值：
+ *  低于它 ⇒ 杀掉一个合法慢轮；高于它 ⇒ 只在子步骤真的越过自己的截止时才可能到达（而那时子进程会被
+ *  它自己的 deadline 杀掉）。⛔ 本函数**不是**「把缺省调大」：返回值随 criteria 集合逐轮变化。
+ *
+ *  `fixedStageMs` 是**测试缝**：只覆盖「固定阶段」那一半（criterion 那一半仍按声明预算派生）——
+ *  负控制要在毫秒级跑完一轮，不能等真实的 20 分钟固定预算。 */
+export function deriveGoalRoundWatchdogMs(input: {
+  criteria: ReadonlyArray<{ timeoutMs?: unknown; status?: unknown }>;
+  activeGoals: number;
+  fixedStageMs?: number;
+}): number {
+  const deadlineOf = (ac: { timeoutMs?: unknown }): number =>
+    typeof ac.timeoutMs === "number" && Number.isFinite(ac.timeoutMs) && ac.timeoutMs > 0
+      ? ac.timeoutMs
+      : CRITERION_TIMEOUT_MS;
+  const perCriterion = input.criteria.reduce<number>((sum, ac) => sum + deadlineOf(ac), 0);
+  const goals = Number.isFinite(input.activeGoals) && input.activeGoals > 0 ? Math.floor(input.activeGoals) : 0;
+  // 立案前复核那一次：只对 **achieved** 的 AC 可能发生（两个复核 population 都是 achieved 的子集）。
+  const recheck = input.criteria.reduce<number>(
+    (sum, ac) => (String(ac.status ?? "") === "achieved" ? sum + deadlineOf(ac) : sum),
+    0,
+  );
+  const fixed = input.fixedStageMs ?? (
+    5 * CRITERION_TIMEOUT_MS
+    + goals * 2 * SUFFICIENCY_TIMEOUT_MS
+    + GH_CALL_TIMEOUT_MS
+    + HEALTH_PROBE_TIMEOUT_MS
+  );
+  return Math.round(perCriterion + recheck + fixed);
+}
+
+/** 本轮 gate 集合（与 `runGoalRound` 的 pass 1 + pass 1b **同一个枚举口径**，供派生看门狗读）。
+ *  ⛔ 不在这里另造一套 population：pass 1 是「active GOAL 名下的**全部** AC」（`runGoalRound` 的筛选
+ *  条件逐字相同——⛔ 不是 `inScopeAcsOf`：那个还会把 draft/superseded/retired 排除掉，而 pass 1 照样会
+ *  gate 它们，用它会**低估**派生界），pass 1b 是 `standingReverifyAcs`（同一个函数），pre-merge 排除来自
+ *  `preMergePhaseExcludedAcIds`（pass 1 用的同一个）。 */
+export function goalRoundCriteriaOf(
+  root: string,
+  records: Array<Record<string, unknown>>,
+  branchExists: (goalId: string) => boolean = (gid) => goalBranchRefExists(root, gid),
+): Array<Record<string, unknown>> {
+  const activeGoalIds = activeGoalIdsOf(records);
+  const preMerge = preMergePhaseExcludedAcIds(records, branchExists);
+  const standingIds = new Set(standingReverifyAcs(records, activeGoalIds).map((r) => String(r.id ?? "")));
+  const out: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  for (const r of records) {
+    const id = String(r.id ?? "");
+    if (!id.startsWith("AC-")) continue;
+    // pass 1：active GOAL 名下的 AC（任何状态），减去本轮不评估的 post-merge AC。
+    const inPass1 = activeGoalIds.has(String(r.goal ?? "")) && !preMerge.has(id);
+    // pass 1b：常设复验域（`standingReverifyAcs` 已经保证「GOAL 非 active」，与本组不重叠）。
+    const inPass1b = standingIds.has(id);
+    if (!inPass1 && !inPass1b) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(r);
+  }
+  return out;
+}
+
+/** 生产派生函数：**每轮**读一次 goal 记录，按本轮声明预算导出看门狗界。
+ *
+ *  ⛔ 不用「上一轮记下的 criteria 集合」：那个集合在两次读之间会变（AC 增减 / GOAL 关闭），拿旧集合
+ *  当本轮的界会让界系统性偏小（正是本任务要消灭的那条形态，只是把 30min 换成另一个固定值）。
+ *  读不到 ⇒ 返回 `null`（交给循环回落安全缺省并落痕）；⛔ 不返回 0 / Infinity 冒充一个界。 */
+export async function goalRoundWatchdogMs(
+  root: string,
+  opts: GoalRoundOptions = {},
+): Promise<number | null> {
+  const scriptRoot = opts.scriptRoot ?? resolveQuayCodeRoot();
+  if (!goalCliResolvable(scriptRoot)) return null;
+  const listRecords = opts.listGoalRecordsFn ?? ((sr: string | null, dr: string, o: { noEvidence?: boolean }) => listGoalRecords(sr, dr, o));
+  let records: Array<Record<string, unknown>>;
+  try {
+    records = await listRecords(scriptRoot, root, { noEvidence: true });
+  } catch {
+    return null;
+  }
+  return deriveGoalRoundWatchdogMs({
+    criteria: goalRoundCriteriaOf(root, records),
+    activeGoals: activeGoalIdsOf(records).size,
+  });
+}
+
 /** 一轮的读数。 */
 export interface GoalRoundReadings {
   goalCount: number;
   criterionCount: number;
+  /** 本轮的**停机协作读数**（gap-meta-routinestopcooperation）——null = 本轮没有收到停机要求
+   *  （⛔ 与「收到了但一条都没截断」同形的问题在这里被排除：收到就一定有对象，`deferred` 可能为空）。
+   *
+   *  WHY 要有它：轮内停机让这一轮提前在**阶段边界**收尾，而提前收尾的一轮**不得**与跑满的一轮在
+   *  记录上同形（硬规则 3b）。⛔ 但它也**不是**一条「半轮」事实：那种形态（`not-evaluated` +
+   *  `STOPPED_MID_ROUND`）表示**调用方放弃了等待、例程自己的读数全丢**，与这里「例程自己按契约在
+   *  边界收尾并交出本轮的读数」是两件事 —— 后者仍是一条**完成的轮**（它的 fact 带着本轮真跑过的
+   *  那些阶段），故记录级的 `stopped_mid_round` 仍为 false，而截断面由本字段逐项点名。 */
+  stop: {
+    /** 观测到停机要求的时刻（ISO）。 */
+    at: string;
+    /** 观测到的那个阶段边界（`GoalPhaseTiming.name` 词表里的取值）。 */
+    phase: string;
+    /** 因此**没有跑**的后续阶段（`GoalPhaseTiming.name` 词表里的取值，按轮内顺序）。 */
+    deferred: string[];
+    /** 被截断的判据条数：已枚举到、但本轮没有 gate 的 AC 数（⛔ 0 = 恰好停在最后一条之后）。 */
+    criteriaDeferred: number;
+  } | null;
+  /** 本轮各阶段的**实测工时**（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog 步 1）。
+   *
+   *  WHY：轮总时长是**被测对象自己产生的量**（硬规则 4b）——用它去归因它自己，得到的是「轮很慢」，
+   *  不是「哪一段慢」。有了逐段 durationMs，「哪一段吃掉了 20 分钟」才是一条可读、可复跑的读数，
+   *  而不是靠猜一个阶段。⛔ 单向观测：不改任何判定（spawn / flip / 关闭 / 分派都不读它）。
+   *
+   *  形状（⛔ 两个取值互不同形，硬规则 3b）：**数组** = 本轮跑完了、每项 `{name, durationMs}` 都是实测；
+   *  `{evaluated:false, cause}` = 这一轮到不了计时点（list 读不到 / CLI 解析不出）——⛔ 绝不落成
+   *  空数组冒充「零耗时」。 */
+  phases: GoalPhasesReading;
   /** 判据 worktree（SPEC-goal-branch §5 B1，裁定⑩㉒）的本轮处置读数：branch:true 的每个 GOAL 一条。
    *  ⛔ 空数组 = 本轮没有 branch-mode goal（「查过且零条」），不是「没跑这条」——本 pass 无条件执行。
    *  state ∈ 枚举（created/refreshed/current/removed/no-branch/failed），⛔ 不折成布尔（硬规则 3）。 */
@@ -3610,6 +4761,11 @@ export interface GoalRoundReadings {
    *  ⛔ 空数组 = 本轮无补建（「查过且零条」），不是「没跑这条」——本 pass 无条件执行（硬规则 3b）。 */
   goalBranchBackfills: GoalBranchBackfillReading[];
   criteria: Array<{ id: string; goal: string; status: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string }>;
+  /** AC-967（GOAL-918）——本轮每条【判据 pass】的 AC 的载体背书态（`acCarrierGate` 的四态）。
+   *  `not-done` 带 `tasks`（`{id,status}` 列表），使「被闸挡住」/「零关联任务」/「tasks 读不到」三者在
+   *  `.quay/goal-round.jsonl` 上互相可区分（⛔ 布尔折叠，硬规则 3b）。空数组 = 本轮没有 pass 的 AC
+   *  （「查过且零条」），不是「没跑这条」——pass 1 无条件执行。 */
+  acCarriers: Array<{ id: string; goal: string; state: AcCarrierState; tasks: Array<{ id: string; status: string | null }> }>;
   /** SPEC-goal-branch §4.7 (裁定⑭⑮) — branch-mode goals whose ACs are split by phase.
    *  `excluded`: this round's post-merge ACs NOT evaluated before the merge (their `criteria` entry is
    *  `not-evaluated` / `pre-merge-phase`, and they are absent from `gaps`). `maybePostMerge`: a
@@ -3660,11 +4816,19 @@ export interface GoalRoundReadings {
   standingRecheck: PrefilingRecheckReading;
   /** ⑤ 缺口读数（G7 + G9 stalled）：每条 active AC 的四态；taskFacts==null ⇒ 逐条 not-evaluated。 */
   gaps: Array<GoalGap>;
+  /** ⑤b 下一步投影（tasks/gap-goal-next-projection, AC-935）：**每个 active GOAL 恰好一行**
+   *  `{goal, ac, gapState, rank, owner, action, evidenceRefs}`，按 `GOAL_NEXT_PRIORITY` 排序。
+   *  由 `goalNextProjection(records, gaps, taskFacts)` **纯派生**——⛔ 不改任何 spawn / flip 判定。
+   *  ⚠️ 它回答的是「下一步归谁做什么」，不是第二套缺口读数：`gapState` 逐字取自 `gaps`，`rank` 只在
+   *  AC 关联任务停在 `needs-human` 时把它提到最前（`owner: human` / `ask-human`）。 */
+  next: Array<GoalNextRow>;
   /** ⑥ G9 语义环：本轮实际 spawn 的 gap-filing agent 数（过 halt/资源门/上限后；0 = 未 spawn）。 */
   spawned: number;
   /** ⑥ G9 语义环：本轮 spawn 是否调用了 LLM（派生自真实 argv，⛔ 不硬编码）。 */
   llm_invoked: boolean;
-  /** ⑥ G9 语义环：逐条 spawn 诊断（ac · goal · exitCode · stderr · timedOut，⛔ 零诊断信息）。 */
+  /** ⑥ G9 语义环：逐条 spawn **发起**读数（ac · goal · state · pid · error · logPath，⛔ 零诊断信息）。
+   *  ⛔ 不含退出码/stdout：本轮不等 agent 退出（spawnGapWorker 改成 detached 只起不等），完整输出与
+   *  退出 footer 在同条 `logPath` 指向的文件里。 */
   gap_spawns: Array<GapSpawnOutcome>;
   /** ⑦ draft AC 分诊（GOAL-010 范围② / AC-210）：active GOAL 名下每条 draft AC 恰好一条
    *  {ac, decision, reason}（decision ∈ 四态；ac 唯一）。无 draft AC ⇒ 空数组——字段仍在，
@@ -3690,6 +4854,28 @@ export interface GoalRoundReadings {
    *  ⛔ 恒非 null：没跑这条读数时它是显式的 `disabled`，⛔ 不与「采集了零条」同形（硬规则 3b）。
    *  它是 AC-265 判据**本地载体**的活性证明，也是该判据「采集停了」与「CI 真红」的分界。 */
   ciRuns: CiRunsRoundReading;
+  /** 立案台账（`.quay/goal-filing.jsonl`）本轮核对读数（gap-goal-driver-filing-ledger）：
+   *  本轮写终态的条数 + 逐条 `{state, reason, taskId}` + 仍 open 的行数。
+   *  ⛔ 恒非 null（**每轮都核对**）：`evaluated:false` + `cause` = 没核对成（tasks/ 读不到），
+   *  ⛔ 不与「核对过且零条 open」同形（硬规则 3b）。下游节流任务（gap-goal-driver-filing-throttle）
+   *  消费的就是这个字段。 */
+  filing: GoalFilingReading;
+  /** 立案台账本轮写下的 `spawned` 行（**意图**，⛔ 不是立案结论）：`{ledger, appended, rows, errors}`。
+   *  ⛔ 与 `filing`（结论）分开：把两者折成一个字段会让「本轮 spawn 了」与「上一轮 spawn 立没立案」
+   *  共用同一个形状（硬规则 3b）。 */
+  filing_spawned: GapSpawnPassResult["filing"];
+  /** 立案节流（gap-goal-driver-filing-throttle）本轮选取读数：`{evaluated, cause, candidates, eligible,
+   *  throttled[]}`，每条被节流的候选带 `{ac, goal, reason, nextEligibleAt, lastFiledAt, filingsInWindow}`。
+   *  ⛔ 恒非 null 且**每轮都写**：`throttled: []` = 查过且本轮零条被节流（一个测量），
+   *  `evaluated:false + cause` = 没判成（台账读不动）——两者不同形（硬规则 3b）。
+   *  ⛔ 它是把「本轮为什么没立案」从五种成因（halt / 资源门 / 冷却 / 日上限 / 全局名额）里区分出来的
+   *  那一半：只报 `spawned: 0` 时五者同形。 */
+  filing_throttled: GoalFilingThrottleReading;
+  /** 请求队列（`.quay/goal-requests.jsonl`）本轮消费读数（tasks/gap-goal-request-queue，AC-936）：
+   *  本轮落定的逐条 `{state, verdict, detail}` + 仍 open 的行数 + 被幂等跳过的 requestId。
+   *  ⛔ 恒非 null（**每轮都消费**）：`evaluated:false` + `cause` = 台账读不动，
+   *  ⛔ 不与「查过且零条待办」同形（硬规则 3b）。 */
+  requests: GoalRequestPassReading;
 }
 
 /** ⑩ 不可达的 draft：draft GOAL 及其名下的 draft AC（gap-goal-driver-draft-ac-invisible-yet-blocking
@@ -3778,6 +4964,41 @@ export interface GoalRoundOptions {
   ciRunsThrottleMs?: number;
   /** ⑨ 采集函数注入（测试缝）。缺省 = ci-runs-collect 的 collectForRound（真跑 gh）。 */
   ciRunsCollectFn?: (root: string, opts: { throttleMs?: number }) => CiRunsRoundReading;
+  /** 本轮标识（立案台账 requestId 的稳定派生项；测试缝：同一输入 ⇒ 同一 requestId，可断言重放）。 */
+  roundTag?: string;
+  /** 立案台账路径覆盖（测试缝）。缺省 `<root>/.quay/goal-filing.jsonl`。 */
+  filingLedgerPath?: string;
+  /** 请求队列路径覆盖（测试缝）。缺省 `<root>/.quay/goal-requests.jsonl`。 */
+  requestLedgerPath?: string;
+  /** 轮载体路径覆盖（测试缝；tasks/gap-goal-next-unchanged-rounds-escalation）。
+   *  它同时是 `goal-next` 投影的 history 输入：缺省 `<root>/.quay/goal-round.jsonl`——与
+   *  `runResidentQualityGateLoop` 写轮记录的文件**同一份**（`--round-log` 覆盖时由 main 一并传进来，
+   *  ⛔ 否则读的与写的会是两个文件、持久度恒为「第一轮」）。 */
+  goalRoundCarrierPath?: string;
+  /** 阶段计时的输出数组（测试缝 / `goalDriverRoutines` 用）。不传 ⇒ `runGoalRound` 自建一个。
+   *  ⚠️ 传入的数组与 `fact.value.phases` 是**同一个数组**：调用方可以往里面再补一段
+   *  （`goalDriverRoutines` 用它把 `targetHealth` 这段在 `runGoalRound` 之外的工时并进同一条读数，
+   *  ⛔ 不让「例程总工时」少掉最后那一段）。 */
+  phasesOut?: GoalPhaseTiming[];
+  /** 常驻循环的**协作式取消信号**（`RoutineRunContext.signal`，见 `driver-runtime.ts` 的契约注释）。
+   *
+   *  gap-meta-routinestopcooperation：本环此前**从不接收**它 —— 于是停机只能由调用方在
+   *  `stopGraceMs` 之后放弃整轮（一次自刷新就丢一轮，实测自 round 9 起没有一条完成的轮）。
+   *  现在本函数在阶段边界观察它：观测到 ⇒ 在飞的那一段不再等（`stopAware`），后续阶段不再**发起**，
+   *  本轮按已有的三态纪律落一条**完成的**轮（`value.stop` 点名截断面），而不是被放弃。
+   *
+   *  ⛔ 缺省 `undefined` ⇒ 行为与从前逐字相同（手动单发 / `--once` / 测试的单次调用都不传它）。 */
+  signal?: AbortSignal;
+  /** 时钟（测试缝）。 */
+  now?: () => Date;
+  /** `goal list` 的调用注入（测试缝）。缺省 = meta-driver 的 listGoalRecords。
+   *  ⚠️ 接缝存在的理由：pass 1 必须 `noEvidence:true`、pass 2 必须带 evidence，这是**调用事实**，
+   *  ⛔ 不是一句注释——注入后两次调用的 opts 可被逐字断言（AC「grep 可核」的可执行形态）。 */
+  listGoalRecordsFn?: (
+    scriptRoot: string | null,
+    dataRoot: string,
+    opts: { noEvidence?: boolean },
+  ) => Promise<Array<Record<string, unknown>>>;
 }
 
 export interface GoalRoundResult {
@@ -3798,6 +5019,10 @@ export interface GoalRoundResult {
    *  零条时**不是空数组**——`value.evaluated:false` + `cause` 与「查过且零条」分开（硬规则 3b）。
    *  （gap-goal-driver-computed-gaps-never-surfaced-as-a-round-fact） */
   gapFacts: Array<Fact<Record<string, unknown>>>;
+  /** ⑤b 下一步投影的 fact（name="goal-next"，恰好 1 条）。`value.rows` = 每 active GOAL 一行；
+   *  ⛔ 与 `goal-gaps` 同一条三态纪律：`evaluated:false` + `cause` 与「查过且零行」不同形（硬规则 3b）。
+   *  Core CLI `quay goal next` 读的就是它——⛔ CLI 不得自己再算一遍（第二处实现即漂移，硬规则 5b）。 */
+  nextFacts: Array<Fact<Record<string, unknown>>>;
 }
 
 /** 跑一轮 goal 机械环：枚举 active GOAL → 逐 AC 跑 criterion → 写 GateEvent（gate 自带；evidence
@@ -3811,6 +5036,33 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const scriptRoot = opts.scriptRoot ?? resolveQuayCodeRoot();
   const dataRoot = root;
 
+  // ── 阶段计时（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog 步 1）──────────────
+  // ⛔ 纯观测：`clock.add` 只累加毫秒，不改任何判定。四个**判据必须覆盖**的阶段先落成 0 起点，
+  // 之后每次进入都累加——「这一轮确实测过它、本轮花了 0ms」与「没测到」因此不同形（硬规则 3b）。
+  const clock = makeGoalPhaseClock(opts.phasesOut);
+  for (const name of ["criteria", "sufficiency", "standingRecheck", "ciRuns"] as const) clock.add(name, 0);
+
+  // ── 轮内协作式停机（gap-meta-routinestopcooperation）────────────────────────────────────────────
+  // `signal` 只在**常驻循环**调用本函数时才有值（`goalDriverRoutines` 把 `RoutineRunContext.signal`
+  // 传进来）。语义（与 `driver-runtime.ts` 的 `RoutineRunContext.signal` 契约同一份口径）：
+  //   · 在**可中断边界**（阶段边界 / 逐 AC 的判据边界）观察它；
+  //   · 观测到之后 ⛔ 不再**发起**任何新工作（判据 / 判官 / 写 / spawn），在飞的那一段不再等；
+  //   · 本轮**照常落一条完成的轮**：跑过的阶段照写读数，没跑的按各字段自己的三态纪律记「没跑」，
+  //     `value.stop` 点名截断面与被推迟的阶段。
+  // ⛔ 为什么不是「半轮读数」：`STOPPED_MID_ROUND` 那条契约描述的是**调用方放弃等待、例程读数全丢**。
+  //   这里的例程**没有**被放弃——它按契约自己收尾并交出了本轮全部已有读数，故记录级
+  //   `stopped_mid_round` 保持 false（「被放弃的轮」与「跑完的轮」仍然不同形：前者由调用方写、只带
+  //   一条 observed:false 的存根；后者由本函数写、带 criteria/gaps/next 等真读数）。
+  const signal = opts.signal;
+  const stopRequested = (): boolean => signal?.aborted === true;
+  let stopReading: GoalRoundReadings["stop"] = null;
+  /** 观测到停机：**第一次**观测点（阶段名 + 时刻）为权威，其余调用只**并入**被推迟的阶段与判据条数
+   *  （⛔ 不覆盖：后来的边界不是「停在哪」的答案，只是同一个截断面的更多细节）。 */
+  const noteStop = (phase: string, deferred: string[] = []): void => {
+    if (stopReading === null) stopReading = { at: new Date().toISOString(), phase, deferred: [], criteriaDeferred: 0 };
+    for (const d of deferred) if (!stopReading.deferred.includes(d)) stopReading.deferred.push(d);
+  };
+
   if (!goalCliResolvable(scriptRoot)) {
     // fail-closed 且**可诊断**：报「quay CLI 解析不出」而不是让下游 spawn 一个不存在的路径
     // （后者会把「配置/安装布局不对」伪装成 `Cannot find module` 这种像代码缺陷的读数）。
@@ -3819,7 +5071,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     return {
       fact: {
         name: "goal-ring",
-        value: { phase: "list" },
+        // 阶段工时这一轮**到不了**计时点 ⇒ 独立取值（⛔ 不是空数组冒充「零耗时」）。
+        value: { phase: "list", phases: { evaluated: false, cause: "quay-cli-unresolvable" } },
         state: "failed",
         reason: "quay CLI unresolvable (neither <codeRoot>/packages/quay/bin/quay.ts nor <pluginRoot>/vendor/quay/dist/quay.js)",
       },
@@ -3827,20 +5080,48 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       objectiveFacts: [],
       // ⛔ gaps 从未算出 ⇒ 独立取值（evaluated:false + cause），绝不落成「零缺口」（硬规则 3b）。
       gapFacts: [gapViewFact(null, "quay-cli-unresolvable")],
+      // 投影从未算过 ⇒ 独立取值（evaluated:false + cause），⛔ 绝不落成「零下一步」（硬规则 3b）。
+      nextFacts: [goalNextFact(null, "quay-cli-unresolvable")],
     };
   }
 
+  // 本轮标识（立案台账的 requestId 稳定派生项；一次 runGoalRound 内恒同一串）。
+  const roundTag = opts.roundTag ?? new Date().toISOString();
+  // list 的两处调用点（pass 1 / pass 2）只差 `noEvidence`：pass 1 不消费 evidence（唯一消费者
+  // `ledgerTailVerdict` 在 pass 2），而 evidence 由 206MB 的 `.quay/gate-events.jsonl` 派生（实测 14.4s
+  // vs 1.4s）。测试缝可整体替换（`listGoalRecordsFn`），使「pass 1 要 no-evidence、pass 2 要 evidence」
+  // 成为**可观测的调用事实**，而不是一句注释。
+  const listRecords = opts.listGoalRecordsFn ?? ((sr: string | null, dr: string, o: { noEvidence?: boolean }) => listGoalRecords(sr, dr, o));
+
   let records: Array<Record<string, unknown>>;
   try {
-    records = await listGoalRecords(scriptRoot, dataRoot);
+    // pass 1：无台账投影（`--no-evidence`）。
+    const t0 = Date.now();
+    records = await listRecords(scriptRoot, dataRoot, { noEvidence: true });
+    clock.add("storeList", Date.now() - t0);
   } catch (e) {
     return {
-      fact: { name: "goal-ring", value: { phase: "list" }, state: "failed", reason: `list failed: ${(e as Error).message}` },
+      fact: {
+        name: "goal-ring",
+        value: { phase: "list", phases: { evaluated: false, cause: "goal-list-unreadable" } },
+        state: "failed",
+        reason: `list failed: ${(e as Error).message}`,
+      },
       sufficiencyFacts: [],
       objectiveFacts: [],
       gapFacts: [gapViewFact(null, "goal-list-unreadable")],
+      nextFacts: [goalNextFact(null, "goal-list-unreadable")],
     };
   }
+
+  // ⑤ 的输入（tasks/*.md 的 goal_ac）在这里就位，**先于 pass 1**：`reconcileGoalFiling` 要给上一轮留下的
+  // `spawned` 行写终态，而 AC-934 这类「台账有没有 open 行」的判据就在 pass 1 里跑。若照旧在 pass 1 之后
+  // 才读，每条 spawn 会让判据多红一整轮（真值正确、读法滞后）。tasks/ 不被 pass 1 修改（pass 1 只翻 goal
+  // 记录），故把这个只读快照提前不改变任何语义。
+  const taskFacts = await withPhase(clock, "taskFacts", () => readTaskFacts(dataRoot));
+  // 立案台账核对（Plan 步骤 3/4）：对仍 open 的 spawned 行写 filed / not-filed 终态。⛔ 不重派——
+  // 节流归 gap-goal-driver-filing-throttle；本处只把「立没立案、为何没立」写成可核的读数。
+  const filing = await withPhase(clock, "filing", async () => reconcileGoalFiling(dataRoot, taskFacts, { ledgerPath: opts.filingLedgerPath, now: opts.now }));
 
   const isGoal = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("GOAL-");
   const isAc = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("AC-");
@@ -3866,7 +5147,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 「分支已删」⇒ 判据回主检出、任务也静默落 develop（本任务要消灭的正是这一形态）。
   // ⛔ 只读 git 引用与 goal 侧账本事件；⛔ 不改任何 flip / 关闭判定。
   const goalBranchBackfills = backfillMissingGoalBranches(dataRoot, records);
-  const criterionWorktrees = syncGoalCriterionWorktrees(dataRoot, records);
+  const criterionWorktrees = await withPhase(clock, "criterionWorktrees", () => syncGoalCriterionWorktrees(dataRoot, records));
   // SPEC-goal-branch §4.7 (裁定⑭⑮) — the pre-merge/post-merge split. `preMergePhaseAcIds` are the
   // post-merge ACs of branch-mode goals whose branch still exists ⇒ they are NOT evaluated this round
   // (and ⛔ do not enter the gap reading). `branchModeGoalIds` is the same "branch-mode ∧ branch
@@ -3881,6 +5162,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const preMergePhaseAcIds = preMergePhaseExcludedAcIds(records, (gid) => branchModeGoalIds.has(gid));
   const phaseSplit: GoalRoundReadings["phaseSplit"] = { excluded: [...preMergePhaseAcIds], maybePostMerge: [] };
   const criteria: GoalRoundReadings["criteria"] = [];
+  const acCarriers: GoalRoundReadings["acCarriers"] = [];
   const flips: GoalRoundReadings["flips"] = [];
   const closeBlocks: GoalRoundReadings["closeBlocks"] = [];
   const sufficiencyFacts: Array<Fact<Record<string, unknown>>> = [];
@@ -3897,10 +5179,34 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const pendingCloses: Array<{ goal: Record<string, unknown>; gid: string; sufficiency: SufficiencyVerdict }> = [];
 
   // pass 1 — 对每个 active GOAL：① 跑其每条 AC 的 criterion；② I2 推导（AC pass→achieved，全达成→GOAL achieved）。
-  for (const goal of activeGoals) {
+  // 停机闸（gap-meta-routinestopcooperation）：每个 AC 之前观察一次 `signal` —— 判据是本轮最贵的一段
+  // （生产实测 58 条 / 1185s），停机请求绝大多数落在这里 ⇒ 这正是最要紧的那个边界。⛔ 已 gate 过的
+  // 那些**照旧**落进 `criteria`（它们是本轮真跑过的读数），只是后面不再发起新的。
+  /** 本轮 pass 1 **真的 gate 过**的 AC 条数（`criteriaDeferred` 由它与「应 gate 总数」相减派生，
+   *  ⛔ 不逐点自增计数：停机可能从三处（外层循环 / 内层循环 / 在飞 gate）离开这一段，逐点计数漏一处
+   *  就会让 `value.stop.criteriaDeferred` 恒报 0 —— 一个结构上取不到真值的字段（硬规则 4）。 */
+  let gatedCount = 0;
+  /** 本轮**应 gate** 的 AC 总数（= 各 active GOAL 名下非 pre-merge 的 AC）。pre-merge AC ⛔ 不计：
+   *  它们在**任何**一轮都不 gate（那一维由 `phaseSplit` 承载），把它算成「被停机截断」是假归因。 */
+  const totalGateable = activeGoals.reduce(
+    (n, g) => n + records.filter((r) => isAc(r) && String(r.goal ?? "") === String(g.id) && !preMergePhaseAcIds.has(String(r.id ?? ""))).length,
+    0,
+  );
+  /** 本轮**会被停机闸跳过**的工作单元，按轮内顺序（`requests` / `gaps` / `next` / `triage` 不在此列：
+   *  它们不受停机闸约束、照常跑——见各自的调用点）。`deferAfter(u)` = 「在 u 处停下时，还有哪些单元
+   *  没跑」⇒ ⛔ 不手写一份份「推迟清单」（手写的那份必然与代码实际跳过的东西漂移，硬规则 5b）。 */
+  const ROUND_UNITS = ["criteria", "sufficiency", "objective", "frozenSweep", "staleness", "achievedFailing", "standingRecheck", "frozenFailing", "frozenRecheck", "readyPool", "closeBlocks", "flips", "gapSpawn", "sufficiencyStall", "ciRuns"] as const;
+  const deferAfter = (unit: string): string[] => {
+    const i = ROUND_UNITS.indexOf(unit as (typeof ROUND_UNITS)[number]);
+    return i < 0 ? [unit] : ROUND_UNITS.slice(i);
+  };
+  for (let gi = 0; gi < activeGoals.length; gi++) {
+    const goal = activeGoals[gi];
+    if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
     const gid = String(goal.id);
     const acs = records.filter((r) => isAc(r) && String(r.goal ?? "") === gid);
     for (const ac of acs) {
+      if (stopRequested()) continue;
       const id = String(ac.id);
       // SPEC-goal-branch §4.7 (裁定⑭⑮) — pre-merge, a post-merge AC is NOT evaluated: its reading is
       // `not-evaluated` with the exact reason `pre-merge-phase`, and it is neither flipped nor gapped.
@@ -3909,7 +5215,14 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict: "not-evaluated", reason: "pre-merge-phase" });
         continue;
       }
-      const { verdict, reason, cause } = await gateCriterion(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs });
+      const gateT0 = Date.now();
+      // ⛔ 在飞的这一条判据由 `stopAware` 兜住：它是一条约 20s 的子进程，等它就会撞穿调用方的
+      //    `stopGraceMs`（缺省 5s）⇒ 整轮被放弃。不再等它的残留 = 一条幂等的 GateEvent（见 `stopAware`）。
+      const gated = await stopAware(gateCriterion(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs }), signal);
+      clock.add("criteria", Date.now() - gateT0);
+      if (gated === STOPPED) continue;
+      gatedCount += 1;
+      const { verdict, reason, cause } = gated;
       criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict, reason });
       // SPEC-goal-branch §4.7 裁定⑮ 辅助读数: a PRE-merge AC under a branch-mode goal that ended in
       // carrier-absence (exit 3 ⇒ cause `declared`) on the goal-branch tree is a HINT that it may
@@ -3918,18 +5231,60 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       if (branchModeGoalIds.has(gid) && ac.phase !== "post-merge" && verdict === "not-evaluated" && cause === "declared") {
         phaseSplit.maybePostMerge.push(id);
       }
+      // AC-967（GOAL-918）的载体闸：`taskFacts` 在本轮开头就已读出（立案台账核对需要它），故这里复用
+      // 同一份快照，⛔ 不新开第二条 tasks/ 读取路径。`taskFacts === null`（tasks/ 读不到）是独立的
+      // `not-evaluated` 取值，⛔ 不与「没有关联任务」（unlinked）同形（硬规则 3b）。
+      // 出生时刻经 `acBirthMs(ac)` 传入——零 link 的 AC 要不要走历史逃生口，取决于它**出生在规则之前**
+      // 还是之后（gap-meta-accarriergate-2：只看 link 数的旧口径把任何年龄的零 link AC 都放行了）。
+      const carrier = acCarrierGate(taskFacts, id, acBirthMs(ac));
       // I2（AC 层）：判据 pass 且 AC 为 active ⇒ 机械 flip active→achieved（裁定 5 的确定性推导，不算自动晋升）。
       // ⛔ 裁定 3：draft→active（激活）是人/manager 手动——本驱动不得把 draft（或 superseded/retired）AC 翻成 achieved。
+      // AC-967：只有 `backed`（有 done 载体）/ `unlinked`（历史无链接记录，出生早于规则或不可证）才放行；
+      // `not-done` / `unlinked-postrule` / `not-evaluated` 不翻——AF 自由率由下面的 `acCarriers` 读数
+      // 逐条点名，使「被闸挡住」与「判据没跑」在生产载体上互相可区分。
       if (verdict === "pass" && ac.status === "active") {
-        const w = await writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs });
-        flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
-        if (w.ok) ac.status = "achieved";
+        if (carrier.state === "backed" || carrier.state === "unlinked") {
+          const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs }));
+          flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
+          if (w.ok) ac.status = "achieved";
+        }
+      } else if (ac.status === "achieved" && (carrier.state === "not-done" || carrier.state === "unlinked-postrule")) {
+        // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但载体证据不成立——`not-done`
+        // （linked 任务无一 done）或 `unlinked-postrule`（零 link 且出生在规则之后，即 AC-971 那种
+        // 「新立的 AC 零载体就被翻 achieved」）⇒ 该 AC 从未由实验落地背书。⛔ 不是「判据暂时红」的回退
+        // ——判据在此不参与，载体证据才是确定性判定。
+        // 写回 active 是一【纯状态清退】：只带 `--status/--actor/--reason`，criterion 与 expect 原样不动
+        // ⇒ goal-store 的 `pureRetreat` 判定成立，P6（能力/可评估性）这道【准入】闸不再拦它（gap-meta-
+        // capabilityrefusalreason：此前它把「清退」当成「新准入」来判，凡是 criterion 里嵌
+        // `quay task check <非 done 任务>` 的 AC（GOAL-918 的 AC-961/962/964/965/966 全是）就永远退不回来，
+        // 而这些 AC 恰恰是被 AC-967 要求退的 ⇒ 死锁）。
+        // ⚠️ P6b（保真性）**仍在**：豁免只到 P6（develop 221b0de17 裁定）；生产未接 judge seam，
+        // 它只落 `not-evaluated / no judge configured`、不拒绝。写仍可能因其它原因被拒（如锁/竞态）：把失败
+        // 如实记进 flips，下一轮照旧重判（不丢信息），⛔ 不在此吞掉。
+        const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
+        const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
+          actor: "goal-driver",
+          // 两种证据各带各的可回溯理由：`not-done` 列出关联任务，`unlinked-postrule` 说明是零 link
+          // 且出生不早于规则（`acCarriers` 读数里有同一个取值，故理由与读数可互证）。
+          reason: carrier.state === "unlinked-postrule"
+            ? "AC-967: achieved AC born after the rule epoch has no goal_ac links"
+            : `AC-967: achieved without a done goal_ac carrier (${linked})`,
+          recordTimeoutMs: ac.timeoutMs,
+        }));
+        flips.push({ id, to: "active", ok: w.ok, reason: w.reason });
+        if (w.ok) ac.status = "active";
       }
+      // 载体读数：每条【判据 pass】的 AC 一条，五态互不同形（not-done 带任务列表）。
+      if (verdict === "pass") acCarriers.push({ id, goal: gid, state: carrier.state, tasks: carrier.tasks });
       // achieved-but-failing（status=achieved 而 criterion 现 fail）由 goal-store
       // `check --achieved-failing` 的 achievedButFailing 桶报出（见下方 ③④ achievedFailing 读数，
       // 随本轮 Fact 落地），本驱动不翻回——⛔ 反向翻转（achieved→active）会与裁定 3（激活归人）
-      // 打架，且判据可能只是暂时红。
+      // 打架，且判据可能只是暂时红。唯一例外是上面 AC-967 的载体清退（依据是 done 载体缺失这条
+      // 确定性证据，⛔ 不是判据红）。
     }
+    // 停机闸（第二处，见上）：判据之后、两条判官之前。判官是**外部 LLM spawn**（生产实测 150s / 轮），
+    // 停机之后 ⛔ 一条都不再发起——否则「一轮被截断」还会顺带把预算花在一件没人等它的重活上。
+    if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
     // 充分性闸（AC-212）：对每条 active GOAL 出三态充分性判定并落轮记录（⛔ 判不出也写 not-evaluated，
     // 不静默丢弃——否则 AC-212 判据 part 1 结构上永远无法满足）。读 body 的 `## 退出条件` vs 在域 AC 集合，
     // 机械可证的部分判 insufficient（无退出条件 / 零在域 AC），覆盖与否的语义判定归 AC-213 的 LLM。
@@ -3943,11 +5298,15 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     let sufficiency: SufficiencyVerdict;
     let sufficiencyCause: SufficiencyNotEvaluatedCause | null = null;
     if (mechanical === "not-evaluated") {
-      const detail = await semanticSufficiencyVerdictDetail(goal, inScope, root, {
+      const detailR = await stopAware(withPhase(clock, "sufficiency", () => semanticSufficiencyVerdictDetail(goal, inScope, root, {
         sufficiencyCmd: opts.sufficiencyCmd,
         sufficiencyTimeoutMs: opts.sufficiencyTimeoutMs,
         sufficiencyCacheDir: path.join(root, ".quay"),
-      });
+      })), signal);
+      // 停机落在判官（一次外部 LLM spawn）在飞时：⛔ 不伪造一条 not-evaluated 判词（那会把「没人判」
+      // 洗成「判官不可用」），而是不再等它、把这一条 GOAL 连同后面的一切计入 `value.stop.deferred`。
+      if (detailR === STOPPED) { noteStop("sufficiency", deferAfter("sufficiency")); break; }
+      const detail = detailR;
       sufficiency = detail.verdict;
       sufficiencyCause = detail.cause;
     } else {
@@ -3977,12 +5336,13 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       achievedIds,
       opts.objectiveEvidenceCarriers ?? OBJECTIVE_EVIDENCE_CARRIERS,
     );
-    const objective = await objectiveSufficiencyVerdictDetail(goal, inScope, evidence, root, {
+    const objective = await stopAware(withPhase(clock, "objective", () => objectiveSufficiencyVerdictDetail(goal, inScope, evidence, root, {
       objectiveCmd: opts.objectiveCmd,
       objectiveTimeoutMs: opts.objectiveTimeoutMs,
       objectiveCacheDir: path.join(root, ".quay"),
       evidenceCarriers: opts.objectiveEvidenceCarriers,
-    });
+    })), signal);
+    if (objective === STOPPED) { noteStop("objective", deferAfter("objective")); break; }
     objectiveFacts.push({
       name: "goal-objective",
       value: {
@@ -4021,8 +5381,13 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 「⛔ 不反向翻转 achieved→active，激活归人」——见 gap-goal-achieved-but-failing-no-handler）。
   // 集合与 computeGoalGaps 取自同一处枚举（standingReverifyAcs），⛔ 不各自重推一遍口径（硬规则 5b）。
   for (const ac of standingReverifyAcs(records, activeGoalIds)) {
+    if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
     const id = String(ac.id);
-    const { verdict, reason } = await gateCriterion(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs });
+    const gateT0 = Date.now();
+    const gated = await stopAware(gateCriterion(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs }), signal);
+    clock.add("criteria", Date.now() - gateT0);
+    if (gated === STOPPED) { noteStop("criteria", deferAfter("criteria")); break; }
+    const { verdict, reason } = gated;
     criteria.push({ id, goal: String(ac.goal ?? ""), status: String(ac.status ?? ""), verdict, reason });
   }
 
@@ -4037,7 +5402,22 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // ⛔ 轮转结果**不**推进 `criteria` 读数：`criteria` 的构造是「各 ACTIVE GOAL 名下全部 AC」
   // （读它的判据按这个口径断言），塞入 goal="" 的冻结 AC 会污染那个口径。轮转的**产物是台账**
   // ——判定与消费都从台账读，本轮的日志行只是可观测性。
-  const frozenSweep = await sweepFrozenAcs(scriptRoot, dataRoot);
+  const frozenSweep = stopRequested()
+    ? (noteStop("frozenSweep", deferAfter("frozenSweep")), null)
+    : await withPhase(clock, "frozenSweep", () => sweepFrozenAcs(scriptRoot, dataRoot));
+
+  // pass 1d — 请求队列消费（tasks/gap-goal-request-queue / AC-936）。
+  // 位置有理由：在 pass 1（本轮判据集）之后、pass 2（刷新台账尾 + 判关闭）之前 —— 请求触发的这次
+  // 重跑写下的 verdict 因此进入**本轮**关闭判定读到的尾事件，而不是晚一轮（同 pass 1c 的排布理由）。
+  // ⛔ 纯消费：不翻状态、不改缺口分类、不 spawn（见 `runGoalRequestPass` 的注释）。
+  // ⛔ 停机闸：本 pass **照跑**（gap-meta-routinestopcooperation 的刻意例外）。WHY：它是「纯消费、不
+  // spawn、不翻状态」的一段（见上），而**最近一条完成的轮**必须携带它的读数——AC-945 的判据正是从那
+  // 一条轮里读 `goal-ring.requests`；被截断的轮若漏掉这个维度，修好停机丢轮之后反而会让 AC-945 转红。
+  // 代价可核：生产实测这一阶段 durationMs=0（队列通常为空）。
+  const requests = await withPhase(clock, "requests", () => runGoalRequestPass(scriptRoot, dataRoot, records, {
+    ledgerPath: opts.requestLedgerPath,
+    now: opts.now,
+  }));
 
   // pass 2 — 刷新台账尾 verdict，再逐条判关闭。
   //
@@ -4049,9 +5429,15 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 探针（每轮一次，⛔ 不逐 GOAL 重探）只把「台账读不到」与「该 AC 零事件」拆开——后者在 records 上
   // 同形（都是 evidence===null），是硬规则 3b 禁止的形态。
   let ledger = probeLedger(dataRoot);
-  if (ledger.readable) {
+  // 停机闸（gap-meta-routinestopcooperation）：台账尾的**重读**是一次 `quay goal list` spawn（生产实测
+  // 1.4s 量级）。停机之后不再发起它 ⇒ `records[].evidence` 保持轮初快照，而下面的关闭循环本就不跑
+  // （`pendingCloses` 只在 pass 1 的判官之后才 push，停机后为空），故没有「拿旧尾读数放行关闭」的风险。
+  if (ledger.readable && !stopRequested()) {
     try {
-      const fresh = await listGoalRecords(scriptRoot, dataRoot);
+      // pass 2：**保留** evidence 刷新（`noEvidence:false`）——本 pass 判关闭时读的正是台账尾 verdict。
+      const t0 = Date.now();
+      const fresh = await listRecords(scriptRoot, dataRoot, { noEvidence: false });
+      clock.add("storeList", Date.now() - t0);
       const evidenceById = new Map(fresh.map((r) => [String(r.id ?? ""), r.evidence]));
       for (const r of records) {
         const id = String(r.id ?? "");
@@ -4061,6 +5447,10 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       ledger = { readable: false, cause: "ledger-unreadable" };
     }
   }
+  // pass 2 的关闭判定半边：停机之后 `pendingCloses` 为空（它只在 pass 1 的判官之后才 push）⇒ 本循环
+  // 自然空转；这里把该半边记进 `value.stop.deferred`，使「本轮没判关闭」在记录上显式可读（⛔ 不与
+  // 「判过且零条」同形）。
+  if (stopRequested()) noteStop("closeBlocks", deferAfter("closeBlocks"));
 
   // 分支【不存在】的 branch-mode goal：分野「从未创建 / 被误删」与「并入后已被 quay 自己删」要靠 goal 侧
   // 账本里有没有该 goal 的 landed 并入结果（`readGoalMergeResults`——与 backfillMissingGoalBranches 取同
@@ -4068,6 +5458,10 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   let landedMergeGoals: Set<string> | null = null;
 
   for (const { goal, gid, sufficiency } of pendingCloses) {
+    // 停机闸（gap-meta-routinestopcooperation）：关闭判定本身是纯函数，但它的**动作**半边（GOAL 级
+    // `writeGoalStatus`）是一次 goal-store 写（持 `goals/<id>.lock`）。停机之后 ⛔ 不再发起任何写——
+    // 半轮里翻状态会让「哪一轮让它关闭的」不可归因。⛔ 不翻不丢信息：下一轮照旧从头判一次。
+    if (stopRequested()) { noteStop("closeBlocks", deferAfter("closeBlocks")); break; }
     // I2（GOAL 层）：充分性闸——全部在域 AC achieved 且充分性 covered ⇒ 机械 flip GOAL（裁定 5）。
     // insufficient / not-evaluated ⇒ 不 flip（GOAL-010 退出条件②：判不出取「未评估」而非放行）。
     // ⛔ 追加前置（gap-goal-closure-freezes-failing-ac-outside-reverify-scope）：上述两项都满足也**不得**
@@ -4139,10 +5533,17 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     }
   }
 
+  // 停机闸（gap-meta-routinestopcooperation）：以下五段全是「对全部在域 AC 再跑一遍 / 再读一遍台账」
+  // 的**旁路读数**（生产实测 staleness 45s + achievedFailing 13s + frozenFailing 54s），停机之后
+  // 一律记为「本轮没跑」——各自的三态取值都有现成的「没跑」形状（见下），⛔ 不伪造 pass/clean。
+  const sideReadingsStopped = stopRequested();
+  if (sideReadingsStopped) noteStop("staleness", deferAfter("staleness"));
+
   // ③ I3 判陈旧 + ④ I4 查分歧：复用 goal-store 的单一真相源（读的是 gate 写回后的最新 evidence）。
-  const staleness = await checkStaleness(scriptRoot, dataRoot);
+  // 停机 ⇒ null（该字段本来的语义就是「读不到/没读」的显式取值，⛔ 与「零 stale」不同形）。
+  const staleness = sideReadingsStopped ? null : await withPhase(clock, "staleness", () => checkStaleness(scriptRoot, dataRoot));
   // I5 查 achieved-but-failing：复用 goal-store 的单一真相源（独立子命令，跑判据）。
-  const achievedFailing = await checkAchievedFailing(scriptRoot, dataRoot);
+  const achievedFailing = sideReadingsStopped ? null : await withPhase(clock, "achievedFailing", () => checkAchievedFailing(scriptRoot, dataRoot));
 
   // ②b 立案前【直接量复核】（gap-standing-violated-false-spawn-no-prefiling-recheck）：上一行那次读数
   // 是**本轮跑的**、没有时差，但它只有**一次**——宿主进入不健康态时（2026-09-16 实测 ENOSPC）它为
@@ -4153,12 +5554,16 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // （逐条三态 + `durationMs` + 复核那一刻的宿主健康量 ⇒ 环境类误读与真回归事后可分）。
   // ⛔ 成本：只对命中的（通常 0–1 条）跑，实测 avg 1.31s/criterion。⛔ 与 ③b 不重叠：两个 population
   // 互斥（域内 vs 域外），同一轮不会对同一条 AC 跑两遍。
-  const standingRecheck = await recheckStandingFailing(scriptRoot, dataRoot, achievedFailing, records);
+  const standingRecheck = sideReadingsStopped
+    ? { ran: false, attempted: 0, entries: [], guardRefused: false }
+    : await withPhase(clock, "standingRecheck", () => recheckStandingFailing(scriptRoot, dataRoot, achievedFailing, records));
 
   // ③ 冻结population 的「此刻为假」读数（**纯读**：`check --stale-pass` 不传 `--sweep` ⇒ 零 criterion
   // 执行，与 AC-242 判据同一条命令、同一成本类）。⛔ 它【不是】`sweepFrozenAcs` 的结果——那个是【动作】
   // 半边（重跑并落账），这个是【判定】输入面。两者分开：动作失败仍要能读到判定，反之亦然。
-  const frozenFailing = await readFrozenFailing(scriptRoot, dataRoot);
+  const frozenFailing: FrozenFailingReading = sideReadingsStopped
+    ? { failing: [], judgment: "not-evaluated", cause: "round-stopped", frozenScope: -1 }
+    : await withPhase(clock, "frozenFailing", () => readFrozenFailing(scriptRoot, dataRoot));
 
   // ③b 立案前【直接量复核】（gap-frozen-violated-files-on-stale-verdict）：上一行读出的是**台账**
   // 读数（轮转 verdict，新鲜度界 4h ≫ 轮转周期）——⛔ 不是「此刻」。对 `failing` 命中的每条 AC 真跑
@@ -4166,22 +5571,48 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 「此刻为假」里。产物落两处：`.quay/gate-events.jsonl`（actor=goal-cli 的这次复核）+ 本轮 fact
   // 的 `frozenRecheck`（逐条三态落痕）。
   // ⛔ 成本：只对 `failing` 命中的跑（通常 0–1 条），实测 avg 1.31s/criterion。
-  const frozenRecheck = await recheckFrozenFailing(scriptRoot, dataRoot, frozenFailing, records);
+  const frozenRecheck = sideReadingsStopped
+    ? { ran: false, attempted: 0, entries: [], guardRefused: false }
+    : await withPhase(clock, "frozenRecheck", () => recheckFrozenFailing(scriptRoot, dataRoot, frozenFailing, records));
 
   // ⑤ 算缺口（G7 + G9 stalled + AC-216 复验域 + 冻结population）：读 tasks/*.md 的 goal_ac → 对每条
   // active AC 给四态，对每条 AC-216 复验域 AC 给「此刻成立 / 违反 / 读不到」，对每条冻结population 的
   // AC 给「此刻为假 / 查不成 / 无读数（此刻为真）」。taskFacts==null ⇒ 逐条 not-evaluated。
   // stalled 的结构量来自 ready-pool-check（只在存在 goal_ac 关联任务时才跑，避免每轮无谓地起一次昂贵的
   // 全池判定）。`achievedFailing`（③④ 刚读的 I5 读数）直接传进去——复验域的态由它判，⛔ 不重跑一遍判据。
-  const taskFacts = await readTaskFacts(dataRoot);
+  // `taskFacts` 在函数开头就读了（见上：立案台账核对必须早于 pass 1），此处复用同一份快照。
   const hasGoalAcTasks = taskFacts !== null && taskFacts.some((t) => t.goalAc !== null);
-  const judgment = hasGoalAcTasks ? await readReadyPoolJudgment(root, opts.readyPoolCmd) : null;
+  // 停机闸（gap-meta-routinestopcooperation）：`readReadyPoolJudgment` 是一次全池 `ready-pool-check`
+  // spawn。停机之后不发起它 ⇒ `judgment:null`，而 `computeGoalGaps` 对 null 的既有语义正是「stalled
+  // 这一维读不到 ⇒ 不判 stalled，回到 in-progress」（⛔ 不伪造「零 stuck」）。下面两段（gaps/next）
+  // **照跑**：纯函数，且「最近一条完成的轮」必须带 evaluated 的 goal-next（AC-950）——被截断的轮漏掉它
+  // 会让修好停机丢轮之后 AC-950 反而转红。
+  let judgment: ReadyPoolJudgment | null = null;
+  if (hasGoalAcTasks) {
+    if (stopRequested()) noteStop("readyPool", deferAfter("readyPool"));
+    else judgment = await withPhase(clock, "readyPool", () => readReadyPoolJudgment(root, opts.readyPoolCmd));
+  }
   // ① 缺口分类读取**本轮判据读数**（gap-goal-active-ac-gap-classification-ignores-round-verdict）：pass 1
   // 刚跑出的 `criteria`（AC id → 本轮 verdict）投影成 map 传入 ⇒ 一条【自陈无法评估】的判据（exit 3）
   // 不再按文本误判成 `workable` 每轮空转 spawn（见 computeGoalGaps 的 `count === 0` 分支）。
   // ⛔ 单向输入：只读 pass 1 已算出的读数，⛔ 不重跑任何判据、⛔ 不改 spawn/flip 判定面。
   const verdictByAc = new Map<string, "pass" | "fail" | "not-evaluated">(criteria.map((c) => [c.id, c.verdict]));
-  const gaps = computeGoalGaps(records, taskFacts, judgment, achievedFailing, frozenFailing, frozenRecheck, standingRecheck, verdictByAc, preMergePhaseAcIds);
+  const gaps = await withPhase(clock, "gaps", () => computeGoalGaps(records, taskFacts, judgment, achievedFailing, frozenFailing, frozenRecheck, standingRecheck, verdictByAc, preMergePhaseAcIds));
+
+  // ⑤b 下一步投影（tasks/gap-goal-next-projection, AC-935）：把「每个 active GOAL 的下一步归谁做什么」
+  // 从同一轮的 records / gaps / taskFacts 纯派生出来。⛔ 它是**读面**，不是判定：下面的 spawn / flip /
+  // 分诊读的仍是 `gaps` 与 `records`，投影改变不了任何一个既有结论（单测的负控制钉的就是这条）。
+  // 实现住在 Core（`core/goal-analysis.ts`，经 driver-runtime 取符号）——同一份口径供 Core CLI
+  // `quay goal next` 复用，⛔ 不在 driver 侧另算一份（硬规则 5b）。
+  //
+  // 第 4 参 history（tasks/gap-goal-next-unchanged-rounds-escalation）：轮载体里**本轮之前**那些带可读
+  // `goal-next` 的轮（oldest→newest）。单轮快照上没有「持续多久」，只有跨轮载体有 ⇒ 投影的持久度维
+  // 只能从这里来。⛔ 读失败传 `null`，**绝不**传 `[]`：`[]` 的含义是「读到了，这是第一轮」，而读失败是
+  // 「没读到」——两者在行上是 `unchangedRoundsEvaluated` 的 true/false，传 `[]` 会让仪器故障伪装成
+  // 「一切正常且刚在等」（硬规则 3b）。⛔ 有界 tail 读（生产载体 368MB），⛔ 全量解析。
+  const goalNextCarrier = opts.goalRoundCarrierPath ?? path.join(dataRoot, GOAL_ROUND_REL);
+  const goalNextHistory = readGoalNextHistory(goalNextCarrier);
+  const next = await withPhase(clock, "next", () => goalNextProjection(records, gaps, taskFacts, goalNextHistory));
 
   // ⑦ draft AC 分诊（GOAL-010 范围② / AC-210）：对 active GOAL 名下每条 draft AC 出四态判决并逐条
   // 落痕。分诊循环只【产出判决】，⛔ 不 flip 任何 AC status——判决的消费在 ⑧（仅 activate 一态被
@@ -4190,6 +5621,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 读出后传入（AC-215：`measure-only` 名下 draft AC 不得判 activate——判决函数已按 posture 入参预留
   // seam）。对象集 = 轮开始时 active 的 GOAL 名下的 draft AC。
   const triage: TriageEntry[] = [];
+  const triageT0 = Date.now();
   for (const goal of activeGoals) {
     const gid = String(goal.id);
     const posture = typeof goal.posture === "string" ? goal.posture : null;
@@ -4198,6 +5630,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       triage.push(triageDraftAc(r, posture, taskFacts));
     }
   }
+  clock.add("triage", Date.now() - triageT0);
 
   // ⑧ 执行 activate 判决（GOAL-010 退出条件① / AC-223）：分诊只做了「产出判决」那一半，消费
   // 从未接线——此处补上消费。⛔ 只消费 `activate` 一态：对每条 decision==="activate" 的 triage
@@ -4217,16 +5650,20 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const recordById = new Map(records.map((r) => [String(r.id ?? ""), r]));
   for (const t of triage) {
     if (t.decision !== "activate") continue;
+    // 停机闸（gap-meta-routinestopcooperation）：激活是一次 goal-store 写（持 `goals/<id>.lock`，
+    // 且激活路径还会跑 P6b 保真性判定器 = 一次 LLM spawn）。停机之后 ⛔ 不发起 —— 判决本身已经落进
+    // `triage`（纯函数产出），下一轮照旧重判一次，⛔ 不丢判决。
+    if (stopRequested()) { noteStop("flips", deferAfter("flips")); break; }
     let fidelityJudgeArgv: string | undefined;
     try {
       fidelityJudgeArgv = fidelityJudgeArgvJson(root);
     } catch {
       fidelityJudgeArgv = undefined; // profiles.yml 缺失/非法 ⇒ 不传 seam，goal-store 记 "no judge configured"
     }
-    const w = await writeGoalStatus(scriptRoot, t.ac, "active", dataRoot, {
+    const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, t.ac, "active", dataRoot, {
       actor: "goal-driver", reason: "triage: activate", fidelityJudgeArgv,
       recordTimeoutMs: recordTimeoutById.get(t.ac),
-    });
+    }));
     flips.push({ id: t.ac, to: "active", ok: w.ok, reason: w.reason });
     // ⑧b 失败半边（gap-meta-writegoalstatus）：写失败**若**是能力闸造成的，落一条具名阻塞读数。
     // ⛔ 不是每次写失败都落——`classifyActivationRefusal` 返回 null 时（锁超时 / usage / 其它）
@@ -4251,20 +5688,41 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 立案。halt 与资源门在 spawn pass 内读（单一真相源 = isHalted / resourceGateCheck，与 worker/promotion
   // 同一实现）——机械 criterion/缺口读数不受 halt 约束（观测性，零 LLM），只有 spawn 被 halt 挡住。
   const halted = isHalted(root, process.env, GOAL_CONTROL_STATE_REL);
-  const spawnPass = runGapSpawnPass(gaps, records, root, {
-    gapWorkerCmd: opts.gapWorkerCmd,
-    gapWorkerTimeoutMs: opts.gapWorkerTimeoutMs,
-    llmCommands: opts.llmCommands,
-    spawnCap: opts.spawnCap,
-    resourceGateArgv: opts.resourceGateArgv,
-    halted,
-  });
+  // 停机闸（gap-meta-routinestopcooperation）：⑥/⑥b 是**外部 LLM spawn** 的两段，停机之后一条都不
+  // 发起。它们各自的返回形状里带有能表达「本轮没跑」的取值（见下），⛔ 不用一个「跑过且零条」的空壳
+  // 冒充它（硬规则 3b）——所以这里为「没跑」构造显式的 `stopped` 读数，而不是 `runGapSpawnPass(空输入)`。
+  const spawnStopped = stopRequested();
+  if (spawnStopped) noteStop("gapSpawn", deferAfter("gapSpawn"));
+  const spawnPass: GapSpawnPassResult = spawnStopped
+    ? {
+        spawned: 0,
+        llmInvoked: false,
+        outcomes: [],
+        // ⛔ `evaluated:false + cause`：与「判过且零条被节流」不同形（硬规则 3b）。`candidates:-1` /
+        // `eligible:-1` 同理（-1 = 没数，⛔ 不是「数出来零条」）。
+        throttle: { evaluated: false, cause: "round-stopped", candidates: -1, eligible: -1, throttled: [] },
+        filing: { ledger: opts.filingLedgerPath ?? path.join(root, ".quay", "goal-filing.jsonl"), appended: 0, rows: [], errors: [] },
+      }
+    : await withPhase(clock, "gapSpawn", () => runGapSpawnPass(gaps, records, root, {
+        gapWorkerCmd: opts.gapWorkerCmd,
+        gapWorkerTimeoutMs: opts.gapWorkerTimeoutMs,
+        llmCommands: opts.llmCommands,
+        spawnCap: opts.spawnCap,
+        resourceGateArgv: opts.resourceGateArgv,
+        halted,
+        // 立案台账：spawn 之前逐条写 `spawned` 行（下一轮由 reconcileGoalFiling 写终态）。
+        filingRound: roundTag,
+        filingLedgerPath: opts.filingLedgerPath,
+        now: opts.now,
+      }));
 
   // ⑥b 充分性卡死信号（AC1~AC3）：pass 1 收集的裁决集非空（或本轮为空——一样要过台账，把上一轮留下的
   // 条目按「当前裁决不是 insufficient」删掉，⛔ 不保留陈旧实例）⇒ 过 stall 台账；到达阈值且未 file 过的
   // 实例 spawn 一个短命语义 agent 提议新 AC / 退出条件修订并立案（⛔ 不写 goal-store）。
   // halt / 资源门 / 每轮上限与 ⑥ 同一份实现（pass 内读），⛔ 不在这里重推一遍。
-  const stallPass = runSufficiencyFollowupPass(stallReadings, records, root, {
+  const stallPass: SufficiencyStallPassResult = spawnStopped
+    ? { insufficient: -1, waiting: -1, alreadyFiled: -1, filed: 0, deferred: 0, llmInvoked: false, outcomes: [], stopped: true }
+    : await withPhase(clock, "sufficiencyStall", () => runSufficiencyFollowupPass(stallReadings, records, root, {
     followupCmd: opts.sufficiencyFollowupCmd,
     followupTimeoutMs: opts.sufficiencyFollowupTimeoutMs,
     llmCommands: opts.llmCommands,
@@ -4274,15 +5732,35 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     stallWindowMs: opts.sufficiencyStallWindowMs,
     roundIntervalMs: opts.roundIntervalMs,
     judgeWallclockMs: opts.sufficiencyTimeoutMs,
-  });
+  }));
 
   // ⑨ CI run 载体采集（生产调用点）。⛔ 与上面各 pass 的关键差别：它**只写载体、不判定**
   // （判据是 AC-265，由 ① 的 gateCriterion 独立跑）——所以它不需要过 halt / 资源门，也不参与
   // 「本轮能不能翻状态」。⛔ 但它必须**每轮**留下一条读数：停采与「CI 真红」在载体上同形，
   // 而这条读数就是分界（硬规则 3b）。
   const ciRunsEnabled = goalCiRunsCollect(root, opts.ciRunsCollect);
+  const ciT0 = Date.now();
   let ciRuns: CiRunsRoundReading;
-  if (!ciRunsEnabled) {
+  // ⚠️ 这里重新观察一次（⛔ 不用上面那个 `spawnStopped`）：⑨ 在 ⑥/⑥b 之后，停机可能在它们跑的时候才到。
+  const ciStopped = stopRequested();
+  if (ciStopped && !spawnStopped) noteStop("ciRuns", deferAfter("ciRuns"));
+  if (ciStopped) {
+    // 停机闸（gap-meta-routinestopcooperation）：⑨ 会 spawn `gh` + 走网络（生产实测 48s）。停机之后不
+    // 发起 ⇒ 独立取值 `stopped`（⛔ 不与 `disabled`「配置关」/ `throttled`「节流跳过」同形）。
+    ciRuns = {
+      status: "stopped",
+      ran: false,
+      reason: "round observed a stop request at a phase boundary before the CI-run collection phase — collection is deferred to the next round",
+      carrier: path.join(root, ".quay", "ci-runs.jsonl"),
+      appended: 0,
+      skipped: 0,
+      attributed: 0,
+      enriched: 0,
+      logsFetched: 0,
+      testFilesDerived: 0,
+      warnings: [],
+    };
+  } else if (!ciRunsEnabled) {
     ciRuns = {
       status: "disabled",
       ran: false,
@@ -4318,13 +5796,19 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       };
     }
   }
+  clock.add("ciRuns", Date.now() - ciT0);
 
   const value: GoalRoundReadings = {
     goalCount: activeGoals.length,
     criterionCount: criteria.length,
+    // 停机协作读数（gap-meta-routinestopcooperation）：null = 本轮没收到停机要求。
+    stop: stopReading,
+    // 阶段工时：数组身份与 `opts.phasesOut` 相同（调用方可以再补一段，见 `targetHealth`）。
+    phases: clock.phases,
     criterionWorktrees,
     goalBranchBackfills,
     criteria,
+    acCarriers,
     phaseSplit,
     flips,
     closeBlocks,
@@ -4334,6 +5818,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     frozenRecheck,
     standingRecheck,
     gaps,
+    // ⑤b 下一步投影（AC-935）：每 active GOAL 一行；`nextFacts` 是同一份数据的并列 fact。
+    next,
     triage,
     activationBlocked,
     unreachableDrafts,
@@ -4342,6 +5828,13 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     gap_spawns: spawnPass.outcomes,
     sufficiency_stall: stallPass,
     ciRuns,
+    // 立案台账：核对读数（上一轮 spawned 行的**结论**）与本轮写下的 spawned 行（**意图**）分开落。
+    filing,
+    filing_spawned: spawnPass.filing,
+    // 立案节流（gap-goal-driver-filing-throttle）：本轮 per-AC 冷却/日上限的逐条读数。
+    filing_throttled: spawnPass.throttle,
+    // 请求队列（gap-goal-request-queue）：本轮消费 `submitted` 行写下的终态读数。
+    requests,
   };
   // ⑥c 缺口可见性 fact（gap-goal-driver-computed-gaps-never-surfaced-as-a-round-fact）：`gaps` 在 ⑤ 算出后
   // 此前只喂 `runGapSpawnPass`，本 fact 把它（非安静态子集）落进轮记录 ⇒ 「哪条 AC 卡在 workable /
@@ -4349,6 +5842,34 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // 生产载体、去向是 round-gate-reread——本任务 AC 之一）。⛔ 单向派生、⛔ 不改任何 spawn/flip 判定
   // （spawn 读的仍是原 gaps）。
   const gapFacts = [gapViewFact(gaps, null, records)];
+  // ⑤b 的 fact：与 `value.next` 同一份数组（同一轮同一份来源，⛔ 不可能互相漂移）。分母 = 本轮 active GOAL
+  // 数（即投影的输入作用域），使「每个 active GOAL 恰好一行」当场可核。
+  const nextFacts = [goalNextFact(next, null, activeGoals.length)];
+  // ── 停机截断的轮（gap-meta-routinestopcooperation）──────────────────────────────────────────────
+  // ⛔ `state` 绝不取 `verified`：这一轮**没有跑满**，把它读成「检查过且合格」正是硬规则 3b 禁止的
+  // 同形。⛔ 也不取 `failed`：例程没有失败（AC-950 的判据把 `failed` 的轮判成红——那会让一次自刷新
+  // 把活性读数打红，恰恰是本任务要消灭的形态）。⇒ `not-evaluated` + 一条**不以下游取词开头**的 reason
+  // （`stopped-mid-round` 那条取词表示「调用方放弃等待、例程读数全丢」，与本条是两件事；见 `value.stop`）。
+  if (stopReading !== null) {
+    // 被截断的判据条数在这里**一次算出**（应 gate 总数 − 真 gate 过的条数），⛔ 不在三处离开点各自自增。
+    stopReading.criteriaDeferred = Math.max(0, totalGateable - gatedCount);
+    return {
+      fact: {
+        name: "goal-ring",
+        value,
+        state: "not-evaluated",
+        reason:
+          `round completed at a stop boundary: ${criteria.length} criteria gated, ${flips.length} flip(s); ` +
+          `stop observed at phase ${stopReading.phase} — deferred: [${stopReading.deferred.join(",")}]` +
+          (stopReading.criteriaDeferred > 0 ? `, criteria deferred: ${stopReading.criteriaDeferred}` : "") +
+          ` (gaps + goal-next still computed for this round; ⛔ not a verified round)`,
+      },
+      sufficiencyFacts,
+      objectiveFacts,
+      gapFacts,
+      nextFacts,
+    };
+  }
   if (staleness === null) {
     return {
       fact: {
@@ -4361,6 +5882,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       objectiveFacts,
       // ⚠️ 本路径上 gaps **已算出**（staleness 读不到不影响 ⑤）⇒ 照常落痕（⛔ 不因旁路读数坏掉而丢弃它）。
       gapFacts,
+      // 同理：投影只依赖 ⑤ 的输出，旁路读数坏掉不影响它 ⇒ 照常落痕。
+      nextFacts,
     };
   }
   return {
@@ -4384,6 +5907,14 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         // ⑧b 激活阻塞（gap-meta-writegoalstatus）：被能力闸拒绝的 draft AC 数。⛔ 加进这一行不是陪衬——
         // 拦截发生了却在轮记录的一行摘要里读不出来，正是 `closeUnmergedBranch` 那次 5b 遗漏的形态。
         `activationBlocked=${activationBlocked.length} ` +
+        // 立案台账（gap-goal-driver-filing-ledger）：`terminal/open` = 本轮写终态条数 / 仍 open 的行数；
+        // 没核对成 ⇒ `-`（⛔ 不折成 0——读不到与「核过且零 open」同形正是硬规则 3b 禁止的）。
+        `filing=${filing.evaluated ? `${filing.appended}/${filing.openAfter}` : "-"} ` +
+        `filingSpawned=${spawnPass.filing.appended} ` +
+        // 立案节流（gap-goal-driver-filing-throttle）：`/候选数` + 逐条成因（`cooldown=1 daily-cap=1`）。
+        // ⛔ 没判成 ⇒ `-`（不折成 0——「读不到台账」与「判过且零条被节流」同形正是硬规则 3b 禁止的）。
+        `filing-throttled=${spawnPass.throttle.evaluated ? `${spawnPass.throttle.throttled.length}/${spawnPass.throttle.candidates}` : "-"}` +
+        (spawnPass.throttle.throttled.length > 0 ? `(${throttleSummary(spawnPass.throttle)})` : "") + " " +
         // ⑨ CI run 采集：`ok(a+b+c)` = 追加 a / 补全 b / 归因 c；其余态逐字带出 status（⛔ 不折成一个布尔）。
         `ciRuns=${ciRuns.status}` +
         (ciRuns.status === "ok"
@@ -4393,6 +5924,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     sufficiencyFacts,
     objectiveFacts,
     gapFacts,
+    nextFacts,
   };
 }
 
@@ -5091,13 +6623,50 @@ export function targetHealthFact(root: string, opts: GoalRoundOptions = {}): Fac
  *
  *  ⚠️ `targetHealthFact` 在 `runGoalRound` **之外**调用（AC2 的结构保证）：goal 达成判定看不到它，
  *  ⛔ 不构成任何前置。它只**追加一条并列的 fact**（gap-goal-driver-blind-to-driven-system-health）。 */
+/** `main()` 交给通用常驻循环的 `routineWatchdogMs` —— **函数形态**
+ *  （tasks/gap-goal-ring-round-never-completes-under-flat-watchdog 的 AC「派生界的形状」）。
+ *
+ *  ⛔ 本文件因此**没有**任何扁平看门狗字面量（判据按符号名在本文件里计数为 0；连注释里也不写它，
+ *  否则「按位置判定」的计数会把这个词本身当成一次违规）：
+ *  界从**本轮声明预算**派生（`goalRoundWatchdogMs` → `deriveGoalRoundWatchdogMs`），随 criteria 集合
+ *  逐轮变化。派生不出（store 读不到 / CLI 解析不出）⇒ 返回 `null` ⇒ 循环回落它**自己的**安全缺省并在
+ *  轮记录的 `watchdogs[].source` 落 `default`（⛔ 不在此处另抄一个数字，也不返回 0/Infinity 冒充一个界）。 */
+export function goalLoopWatchdogOption(
+  root: string,
+  opts: GoalRoundOptions = {},
+): (routine: RoutineSpec) => Promise<number | null> {
+  // 参数 routine 本轮不用：goal driver 只有一条例程（`goalDriverRoutines` 的 `goal-ring`），而派生函数
+  // 读的是 store 里的**本轮 gate 集合**。保留形参是为了满足循环的 `(routine) => …` 契约（未来多例程时
+  // 派生可以按例程分流），⛔ 不把它当成「每条例程一个界」的假实现。
+  return async () => goalRoundWatchdogMs(root, opts);
+}
+
 export function goalDriverRoutines(root: string, opts: GoalRoundOptions = {}): RoutineSpec[] {
   return [{
     name: "goal-ring",
     schedule: EVERY_ROUND,
-    run: async () => {
-      const { fact, sufficiencyFacts, objectiveFacts, gapFacts } = await runGoalRound(root, opts);
-      return [fact, ...sufficiencyFacts, ...objectiveFacts, ...gapFacts, targetHealthFact(root, opts)];
+    // ⚠️ `ctx` **必须**收下并转交（gap-meta-routinestopcooperation）：此前这里声明为无参，于是
+    // `runResidentQualityGateLoop` 传进来的 `RoutineRunContext.signal` 根本到不了 `runGoalRound` ⇒
+    // 每一次自刷新/停机的请求都让整轮被调用方**放弃**（一次自刷新丢一轮；实测自 round 9 起没有一条
+    // 完成的轮）。转交之后轮在阶段边界自己收尾，落一条**完成的**轮（见 `GoalRoundReadings.stop`）。
+    run: async (ctx?: RoutineRunContext) => {
+      // 阶段计时数组由例程拥有：`runGoalRound` 往里写轮内各段，例程自己再补 `targetHealth` 这段
+      // ——它按设计跑在 `runGoalRound` **之外**，不并进同一条读数的话，轮的阶段工时之和会缺最后一段
+      // （⛔ 不是「测到零」，是「没测」）。
+      const phases: GoalPhaseTiming[] = [];
+      const { fact, sufficiencyFacts, objectiveFacts, gapFacts, nextFacts } = await runGoalRound(root, { ...opts, phasesOut: phases, signal: ctx?.signal });
+      const thT0 = Date.now();
+      // ⛔ 停机之后不再发起健康度探针：它是 `spawnSync`（最坏 HEALTH_PROBE_TIMEOUT_MS=20s，且会**冻住
+      // 事件循环**——正是这个常驻循环其余部分刻意避免的形态），而调用方的协作宽限只有 5s ⇒ 等它就等于
+      // 把这一条就要落盘的完成轮重新变成被放弃的轮。⇒ 这一轮不产出 `goal-target-health` fact（它本来就
+      // 是**并列的旁路读数**、不参与任何判定），下一轮照常产出。
+      if (ctx?.signal?.aborted === true) {
+        return [fact, ...sufficiencyFacts, ...objectiveFacts, ...gapFacts, ...nextFacts];
+      }
+      const health = targetHealthFact(root, opts);
+      const clock = makeGoalPhaseClock(phases);
+      clock.add("targetHealth", Date.now() - thT0);
+      return [fact, ...sufficiencyFacts, ...objectiveFacts, ...gapFacts, ...nextFacts, health];
     },
   }];
 }
@@ -5268,6 +6837,9 @@ export async function main(argv: string[]): Promise<number> {
     sufficiencyFollowupTimeoutMs: sufficiencyFollowupTimeoutMs ?? undefined,
     // ⑥b stall 窗口推导式的第二项：把【生效的】轮间隔传进去（--interval 覆盖也一并跟着走）。
     roundIntervalMs: intervalMs,
+    // 持久度的读面必须与轮记录的写面是**同一个文件**：`--round-log` 覆盖时两处一起走，
+    // ⛔ 否则 readGoalNextHistory 读的是缺省路径、每轮都读到空的「第一轮」。
+    goalRoundCarrierPath: roundLogFile,
   };
 
   // 常驻（例程型）：复用通用例程型循环，⛔ 不另写一份。缺省 = 常驻（once=false）；--once 跑一轮即退。
@@ -5283,6 +6855,8 @@ export async function main(argv: string[]): Promise<number> {
     kind: "goal",
     controlStateRel: GOAL_CONTROL_STATE_REL,
     routines: goalDriverRoutines(rootDir, roundOpts),
+    // 看门狗 = **函数**：每轮按本轮声明预算派生（⛔ 不传扁平字面量，见 `goalLoopWatchdogOption`）。
+    routineWatchdogMs: goalLoopWatchdogOption(rootDir, roundOpts),
   });
 }
 

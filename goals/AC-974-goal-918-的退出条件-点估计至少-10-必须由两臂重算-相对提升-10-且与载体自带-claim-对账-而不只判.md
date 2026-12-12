@@ -1,0 +1,67 @@
+---
+id: AC-974
+title: GOAL-918 的退出条件「点估计至少 +10%」必须由两臂重算：相对提升 ≥10% 且与载体自带 claim 对账，而不只判
+  bootstrap CI 下界 >0
+status: achieved
+kind: criterion
+goal: GOAL-918
+criterion: "node -e \"const fs=require('fs');const
+  p='.quay/throughput-ab.json';let
+  d;try{d=JSON.parse(fs.readFileSync(p,'utf8'))}catch(e){console.error('unreada\
+  ble throughput carrier: '+e.message);process.exit(1)}const num=v=>typeof
+  v==='number'&&Number.isFinite(v);const
+  b=d.baseline||{},c=d.candidate||{};const
+  bad=[];if(b.evaluated!==true)bad.push('baseline.evaluated='+JSON.stringify(b.\
+  evaluated)+' (a not-evaluated arm must not read as a
+  pass)');if(c.evaluated!==true)bad.push('candidate.evaluated='+JSON.stringify(\
+  c.evaluated)+' (a not-evaluated arm must not read as a
+  pass)');if(!num(b.acceptedLandedTasksPerHour)||!(b.acceptedLandedTasksPerHour\
+  >0))bad.push('baseline.acceptedLandedTasksPerHour='+JSON.stringify(b.accepted\
+  LandedTasksPerHour)+' cannot express a relative
+  improvement');if(!num(c.acceptedLandedTasksPerHour))bad.push('candidate.accep\
+  tedLandedTasksPerHour='+JSON.stringify(c.acceptedLandedTasksPerHour)+' (null
+  is not 0)');if(bad.length){console.error('point estimate not measurable:
+  '+bad.join(' | '));process.exit(1)}const
+  rel=(c.acceptedLandedTasksPerHour-b.acceptedLandedTasksPerHour)/b.acceptedLan\
+  dedTasksPerHour;if(!(rel>=0.1)){console.error('point estimate below the exit
+  condition: '+(rel*100).toFixed(2)+'% < +10% (bootstrap ciLow>0 alone is not
+  the exit condition)');process.exit(1)}const
+  claims=[['complexity.relativeImprovement',(d.complexity||{}).relativeImprovem\
+  ent,rel],['bootstrap.pointEstimate',(d.bootstrap||{}).pointEstimate,c.accepte\
+  dLandedTasksPerHour-b.acceptedLandedTasksPerHour]];for(const n of
+  claims){const
+  v=n[1];if(v===undefined)continue;if(!num(v)){console.error(n[0]+'='+JSON.stri\
+  ngify(v)+' is not numeric (a not-evaluated claim must not read as a
+  pass)');process.exit(1)}if(Math.abs(v-n[2])>1e-9*Math.max(1,Math.abs(n[2]))){\
+  console.error(n[0]+'='+v+' disagrees with the two arms (recomputed
+  '+n[2]+')');process.exit(1)}}console.log(JSON.stringify({baseline:b.acceptedL\
+  andedTasksPerHour,candidate:c.acceptedLandedTasksPerHour,relativeImprovement:\
+  +rel.toFixed(6),threshold:0.1}))\""
+expect: 生产载体 .quay/throughput-ab.json 的两臂（与 AC-968/AC-970/AC-971 同一对臂）重算出的相对提升
+  (candidate-baseline)/baseline ≥ +10%；任一臂 evaluated:false、baseline 速率 ≤0
+  或非数值（无法表达相对提升）、candidate 速率为 null、或载体自带的 relativeImprovement/pointEstimate
+  与重算值不一致 ⇒ 失败。⛔ 缺值不得读成 0；⛔ 不得用 fixture 满足（判据读生产载体）；⛔ 不以 producer 的
+  meetsGoal918ExitThreshold 布尔代替重算。
+origin: 用户 2026-12-12 在本会话批准提案（父任务
+  gap-goal918-point-estimate-threshold-not-read-by-any-ac）。读数：GOAL-918 的 15 条在域
+  AC 的 criterion/expect 对点估计门槛关键词零命中；AC-968 的硬门只判 bootstrap.ciLow>0（producer 自述见
+  plugin/scripts/throughput-ab.ts:1062）。本 criterion 在生产载体上首次实跑 exit 0，逐字打印
+  {"baseline":0.5,"candidate":1.8969742279045436,"relativeImprovement":2.793948,"threshold":0.1}（2026-12-12T11:1xZ，载体
+  generatedAt 2026-12-12T09:48:09.574Z）。
+activatedAt: 2026-12-12T12:08:19.834Z
+statusLog:
+  - at: 2026-12-12T12:08:19.834Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+  - at: 2026-12-12T12:15:52.082Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-12T12:08:19.834Z
+---

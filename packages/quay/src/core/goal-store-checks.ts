@@ -13,7 +13,7 @@
 
 import path from "node:path";
 import { runAcceptance, verdictFromAcceptance } from "./acceptance-runner.ts";
-import { resolveAcceptanceTimeout, timeoutKnobHint } from "../kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeout, timeoutKnobHint } from "../domain/gate-run-options.ts";
 import {
   capabilityRefusalAt,
   capabilityRefusalReason,

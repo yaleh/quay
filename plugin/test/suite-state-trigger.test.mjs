@@ -461,9 +461,15 @@ test("AC5 — both loop docs carry the failed vs aborted stop-dispatch ruling (r
 
 function runCli(script, args, env = {}) {
   return new Promise((resolve, reject) => {
+    // `...process.env` first, so a test's overrides win — and a key explicitly set to `undefined`
+    // is DROPPED rather than stringified to "undefined" (spawn would otherwise pass that literal
+    // through). That form is how a test CLEARS an ambient production knob
+    // (gap-resource-gate-test-surface-env-hermeticity); `null`/"" keep their normal meaning.
+    const merged = { ...process.env, ...env };
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete merged[k];
     const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", script, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...env },
+      env: merged,
     });
     let out = "";
     let err = "";
@@ -696,8 +702,30 @@ test("AC4 — the retrigger reuses the runner's resource gate: WAIT blocks the r
     const { code } = await runCli(RUNNER, args, {
       QUAY_TEST_SKIP_RESOURCE_GATE: "0", // force the REAL gate path, with seams (same as full-suite-runner AC3)
       QUAY_TEST_SKIP_SYSTEMD_RUN: "1",
-      RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // WAIT (cpu stalled)
-      RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+      // 2026-12-11 (032e9611c, gap-meta-host-psi-high-capacity-available): the WAIT is driven by the
+      // HARD LOAD gate — a high host cpu PSI with mem/load in band is an OBSERVATION ⇒ GO, so the old
+      // CPU_AVG10=84.77 recipe let the runner really start and this assertion went deterministically
+      // red. Same recipe as full-suite-runner-s02 AC3-WAIT / s12 AC1: load >= nproc × LOAD_OVER_FACTOR
+      // (8 >= 2×4), with caller_scope=worktree so the main-repo priority override cannot fire.
+      // A high CPU_AVG10 value stays in as the other half of the control (high PSI alone no longer
+      // refuses). The retired RESOURCE_GATE_OWN_IDLE kill-switch is dropped — own_idle is no longer a
+      // verdict input.
+      RESOURCE_GATE_TEST_CPU_AVG10: "84.77", // high host PSI = observation, not a refusal
+      RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", // 2048 threshold ⇒ mem_wait=0
+      RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
+      RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "0",
+      RESOURCE_GATE_TEST_NPROC: "4",
+      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "8", // WAIT (load >= 2*nproc)
+      // ── hermeticity (gap-resource-gate-test-surface-env-hermeticity) ────────────────────────────
+      // `runCli` merges `process.env`, so ambient PRODUCTION gate-threshold knobs would decide this
+      // verdict instead of the seams above — the 2026-12-11 anchor ran with
+      // RESOURCE_GATE_CPU_LIMIT=85, under which 84.77 < 85 is GO and the suite would spawn. Clear
+      // them (the gate PRINTS the effective thresholds, so a cleared knob is never silent).
+      RESOURCE_GATE_CPU_LIMIT: undefined,
+      RESOURCE_GATE_MEM_LIMIT_MB: undefined,
+      RESOURCE_GATE_LOAD_OVER_FACTOR: undefined,
+      RESOURCE_GATE_WORKTREE_LOAD_MIN: undefined,
+      RESOURCE_GATE_WORKTREE_PRIORITY_CEILING: undefined,
     });
     assert.notEqual(code, 0, "WAIT ⇒ the runner exits non-zero (did not start the suite)");
     const s = readSuiteState(root);

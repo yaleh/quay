@@ -1,0 +1,225 @@
+{
+  "_comment": [
+    "THE single source of truth for quay's per-host in-session capability contract.",
+    "",
+    "Why this file exists (P0 of the host-parity work): quay is used from four hosts —",
+    "Claude Code, Codex, Google Antigravity CLI (agy) and CodeBuddy — but the delivery of the same",
+    "capability (the provider-neutral quay MCP server + the portable quay skills) was",
+    "declared in three different places and drifted (15 / 12 / 1 skills on 2026-12-07).",
+    "This file declares the intended contract ONCE; the two readers are:",
+    "  · plugin/scripts/host-doctor.ts       — MACHINE state (what each host actually has)",
+    "  · plugin/scripts/host-parity-check.ts — REPO state (what each host package ships)",
+    "",
+    "portableSkills are the ONLY skills a non-Claude host is expected to receive. `name` is",
+    "the directory under plugin/skills/; `packageName` is the directory name inside a host",
+    "package when the host package renames it (the Codex package renames init -> quay-init).",
+    "",
+    "⛔ THESE TWO LISTS ARE ALSO THE CODEX PACKAGE'S include/exclude. The Codex builder",
+    "(plugin/scripts/codex-plugin-package.ts) derives its package-root skills/ from",
+    "portableSkills (as packageName) and its exclusion reasons from hostOnlySkills. There is NO",
+    "separate plugin/codex-skills.json — it was the second source and was deleted (task",
+    "gap-host-skills-single-source). hosts.codex.skills.packageRoot is the package-root",
+    "directory the builder writes, and hosts.codex.mcp.packageMcp is the Codex-form .mcp.json",
+    "source it copies.",
+    "",
+    "hostOnlySkills are Claude Code accelerators that depend on host primitives the other",
+    "hosts do not have; each carries its reason. They are NOT part of the parity claim and are",
+    "the Codex package's excluded set.",
+    "",
+    "delivery per host is one of:",
+    "  plugin   — the host's plugin manager carries skills (Claude Code)",
+    "  package  — the host's installable package carries skills (Codex, agy)",
+    "  none     — MCP-only: the host receives the quay MCP server and NO skill at all",
+    "             (`skills.set: \"none\"`). CodeBuddy is the MCP-only host of record: it is a",
+    "             task-management surface, never an execution host. ⛔ A `none` host must not",
+    "             silently become a skill-delivery host: host-parity-check asserts the absence",
+    "",
+    "⛔ `packageName` applies ONLY to the Codex package builder (it rewrites the copied skill's",
+    "frontmatter to match the renamed folder). The agy package uses the CANONICAL names: measured",
+    "2026-12-07 on agy 1.5.25, `agy plugin validate --strict` fails a skill folder whose name differs",
+    "from its SKILL.md `name:` (packaging init as quay-init ⇒ warning `name \"init\" doesn't match its",
+    "folder \"quay-init\"`, and --strict fails on warnings). Both readers follow this:",
+    "codex-plugin-package.ts uses packageName, host-parity-check.ts's agy arm uses `name`.",
+    "",
+    "mcp.kind per host:",
+    "  plugin       — the plugin's own .mcp.json declares the stdio server (Claude Code)",
+    "  user-plugin  — a user-level plugin package declares the server (Codex)",
+    "  user-level   — a user-level registration is the ONLY workspace-aware path (agy;",
+    "                 agy has no project-scoped MCP config — measured 2026-12-04 on 1.5.22)",
+    "",
+    "⛔ This file is a declaration, not a measurement. The doctor/parity checker are what",
+    "   make it falsifiable; do not treat an entry here as evidence.",
+    "",
+    "P0 scope: READ-ONLY. Nothing in this file authorizes an install or a write."
+  ],
+
+  "portableSkills": [
+    { "name": "init", "packageName": "quay-init" },
+    { "name": "quay-file-task" },
+    { "name": "quay-directive" },
+    { "name": "quay-task-operator" },
+    { "name": "execute" },
+    { "name": "loop-driver" },
+    { "name": "drivers" },
+    { "name": "quay-recover-dispatch" },
+    { "name": "extension-point-refactor" },
+    { "name": "quay-task-to-plan" },
+    { "name": "quay-native-methodology" },
+    { "name": "quay-webui-bootstrap-methodology" }
+  ],
+
+  "hostOnlySkills": {
+    "cold-start": "Depends on Claude Code host tools that do not exist on Codex/agy: CronCreate/CronList scheduling plus explicit inner-session driving via ListAgents/SendMessage.",
+    "manager": "The cross-project manager layer is started by the human / an OS anchor and drives OTHER Claude sessions via ListAgents/SendMessage — no Codex or agy equivalent.",
+    "routines": "Reads .quay/config.yml loop: routines and dispatches probes through Claude-host scheduling/session tools; not portable."
+  },
+
+  "skillRuntimeClosure": {
+    "_comment": [
+      "THE single declaration of the runtime references a portable skill body may carry",
+      "(task gap-portable-skill-runtime-closure). A portable skill's prose names plugin tools by",
+      "path; the publish rewrite turns `${CLAUDE_PLUGIN_ROOT}/scripts/X.ts` into",
+      "`${CLAUDE_PLUGIN_ROOT}/scripts/dist/X.js`, and the DELETES the raw .ts. A host package that",
+      "copies only the skill bodies therefore ships references to files it does not carry.",
+      "",
+      "These three patterns are the ONE text both package boundaries read:",
+      "  · plugin/scripts/codex-plugin-package.ts — build/verify the Codex package (JS RegExp);",
+      "  · plugin/scripts/agy-plugin-install.sh  — stage/verify the agy package (grep -E, via",
+      "    `grep -oEf`-style extraction of the same string);",
+      "  · plugin/scripts/host-parity-check.ts   — the repo-state source-closure arm.",
+      "⛔ They are POSIX ERE with NO backslashes (character classes instead) precisely so one string",
+      "   is readable by both engines; a second hand-written regex in the .sh would be the drift this",
+      "   declaration exists to prevent (硬规则 5b). No hand-maintained bundle-name list is used:",
+      "   the required set is DERIVED from the post-publish skill bodies themselves.",
+      "",
+      "publishedCode  — a bundled runtime entry the package must carry as-is;",
+      "publishedData  — a non-code runtime file (JSON/YAML/native/wasm) a referenced tool reads;",
+      "prePublish     — the source-tree form: it names a raw .ts, so it is NOT a package-carried",
+      "                 file. In a SOURCE package it must resolve against the sibling plugin root;",
+      "                 in an INSTALLED package it is a named failure (the install did not come from",
+      "                 an assembled artifact, so the package cannot resolve its own scripts)."
+    ],
+    "publishedCode": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/dist/[A-Za-z0-9_.-]+[.](js|mjs|cjs)",
+    "publishedData": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.](json|yml|yaml|node|wasm)",
+    "prePublish": "([$][{](CLAUDE_)?PLUGIN_ROOT[}]|plugin)/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.]ts"
+  },
+
+  "hosts": {
+    "claude": {
+      "role": "driver+interactive",
+      "invocation": "/",
+      "skills": { "set": "all", "delivery": "plugin" },
+      "mcp": {
+        "kind": "plugin",
+        "source": "plugin/.mcp.json",
+        "installedEntry": "vendor/quay/dist/quay.js"
+      },
+      "userInstall": {
+        "kind": "marketplace",
+        "pluginId": "quay@quay",
+        "recordsFile": "~/.claude/plugins/installed_plugins.json",
+        "settingsFile": "~/.claude/settings.json"
+      },
+      "devChannel": {
+        "pluginId": "quay@quay-dev",
+        "marketplace": "quay-dev",
+        "workspaceSettings": ".claude/settings.json",
+        "workspaceDisable": ".claude/settings.local.json"
+      },
+      "verify": {
+        "cmd": "node --experimental-strip-types plugin/scripts/host-doctor.ts --host claude --json",
+        "exit": "0=compatible / 1=incompatible / 3=not-evaluated"
+      },
+      "docs": ["CLAUDE.md", "plugin/README.md"]
+    },
+
+    "codex": {
+      "role": "interactive",
+      "invocation": "$",
+      "skills": { "set": "portable", "delivery": "package", "packageRoot": "skills" },
+      "mcp": {
+        "kind": "user-plugin",
+        "packageManifest": ".codex-plugin/plugin.json",
+        "packageMcp": ".codex-plugin/.mcp.json",
+        "projectConfig": ".codex/config.toml",
+        "projectAllowedKeys": ["cwd", "default_tools_approval_mode"]
+      },
+      "userInstall": {
+        "kind": "local-marketplace",
+        "marketplace": "quay-local",
+        "root": "~/.codex/quay-marketplace",
+        "config": "~/.codex/config.toml",
+        "pluginDir": "~/.codex/quay-marketplace/plugins/quay"
+      },
+      "devWorkspace": {
+        "mcpArgs": ["plugin/vendor/quay/dist/quay.js", "mcp"],
+        "why": "The quay repo dogfoods the vendored build (same artifact as the Claude dev channel), never the TS source and never the Claude plugin cache."
+      },
+      "verify": {
+        "cmd": "bash plugin/scripts/codex-stage1-selfcheck.sh",
+        "exit": "0=pass / 1=fail (SKIP for a missing codex CLI is not a proof)"
+      },
+      "docs": ["AGENTS.md", ".codex-plugin/plugin.json"]
+    },
+
+    "agy": {
+      "role": "interactive",
+      "invocation": "/",
+      "skills": { "set": "portable", "delivery": "package" },
+      "mcp": {
+        "kind": "user-level",
+        "config": "~/.gemini/config/mcp_config.json",
+        "packageMcp": "plugin/agy/mcp_config.json",
+        "projectConfig": false,
+        "projectConfigWhy": "agy ignores a project-scoped .agents/mcp_config.json / .mcp.json — measured 2026-12-04 on 1.5.22; writing one would be a dead config."
+      },
+      "userInstall": {
+        "kind": "plugin+user-mcp",
+        "pluginCommand": "agy plugin install",
+        "mcpCommand": "agy mcp add",
+        "pluginsDir": "~/.gemini/config/plugins"
+      },
+      "skillBodyLimitBytes": 24000,
+      "skillBodyLimitWhy": "agy 1.5.27 loads only the first 24000 bytes of a skill body — re-measured 2026-12-10 by `agy-compat-probe` running agy's own validator over controlled 200000/24000/24001-byte boundary fixtures (24000 accepted, 24001 warns; the 1.5.22 reading was the same value). This declaration is the repo-side baseline for host-parity-check/host-doctor; the probe re-measures the installed version per run and reports each skill's body bytes + headroomBytes, so a version bump cannot silently inherit this constant.",
+      "devWorkspace": {
+        "mcpArgs": ["plugin/vendor/quay/dist/quay.js", "mcp"],
+        "switch": "bash plugin/scripts/agy-mcp-sync.sh --status | --dev | --release",
+        "why": "agy honors NO project-scoped MCP config (measured 2026-12-04 on 1.5.22), so the dev workspace's spawn source can only be the USER-level registration — unlike Codex, there is no .codex/config.toml to pin in-repo. The dev dogfood channel is therefore a SWITCH, not a second registration: two ENABLED plugins carrying the same 12 skill names surface duplicate same-name slash commands (measured 2026-12-10 on 1.5.27; AGENTS.md), so exactly one quay server is CONFIGURED at a time (--dev removes the release row: a disabled row still spawns, measured). host-doctor reads the channel (release | dev | ambiguous | none | not-evaluated) in the dev workspace; a dev-workspace channel is a READING, never a consumer-machine red."
+      },
+      "verify": {
+        "cmd": "bash plugin/scripts/agy-stage1-selfcheck.sh",
+        "exit": "0=pass / 1=fail / 3=not-evaluated"
+      },
+      "docs": ["AGENTS.md"]
+    },
+
+    "codebuddy": {
+      "_why": "MCP-ONLY task-management host (task gap-codebuddy-mcp-only-host-onboarding). Every value below comes from the Phase 0 measurement (docs/evidence/codebuddy-phase0-measurement.json, CodeBuddy 2.190.0, 2026-12-10) — ⛔ not from another host's layout. CodeBuddy never executes a quay task and never starts a driver: `skills.set: \"none\"` is the contract, not an omission, and no package/skills tree exists for it.",
+      "role": "interactive",
+      "invocation": "/",
+      "skills": { "set": "none", "delivery": "none" },
+      "mcp": {
+        "kind": "user-level",
+        "config": "~/.codebuddy/.mcp.json",
+        "configDirEnv": "CODEBUDDY_CONFIG_DIR",
+        "packageMcp": "plugin/codebuddy/mcp_config.json",
+        "configShape": "mcpServers.<name> = {type, command, args, env?} (the shape `codebuddy mcp add-json -s user` writes)",
+        "projectConfig": false,
+        "projectConfigWhy": "measured 2026-12-10 on CodeBuddy 2.190.0 (codebuddy-mcp-path-probe): a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`, and whether an APPROVED SESSION then reads it requires a model round-trip, which Phase 0 did not perform — that dimension is recorded not-evaluated (mcpPath.dimensions.projectScopeInSession), NOT passed. The CLI's own writer (`mcp add-json -s user`, observed writing `<CODEBUDDY_CONFIG_DIR>/.mcp.json`) is user-scope, so a project-scoped file would be a dead config this repo cannot verify."
+      },
+      "userInstall": {
+        "kind": "user-level-mcp",
+        "installer": "bash plugin/scripts/codebuddy-mcp-install.sh",
+        "configFile": "~/.codebuddy/.mcp.json",
+        "merge": "verbatim — only the `quay` member is inserted/replaced; every other byte of the file (including entries this tool did not create) is left untouched, and a second run with the same entry writes NOTHING (byte-identical). ⛔ The CLI's own `mcp add-json` re-serializes the whole file (measured 2026-12-10: a foreign entry gained `\"type\": \"stdio\"` and the file gained `disabledMcpServers: []`), which is why the installer merges textually instead of delegating the write.",
+        "why": "MCP-only: there is no package and no skill to install. The tracked `plugin/codebuddy/mcp_config.json` is the portable declaration; the installer expands `~` into the per-machine $HOME at install time (node does not expand `~` in args — measured on agy, same direct-spawn shape)."
+      },
+      "verify": {
+        "cmd": "bash plugin/scripts/codebuddy-stage1-selfcheck.sh --json --require-phase0 docs/evidence/codebuddy-phase0-measurement.json",
+        "exit": "0=pass / 1=fail / 3=not-evaluated (CodeBuddy CLI absent, the isolated dist could not be installed, or the Phase 0 report is unreadable/unmeasured)",
+        "why": "ONE command, TWO consumers: this is the same invocation AC-955's runnable criterion executes (task gap-codebuddy-stage1-phase0-consumption), so the declared verification and the goal's judging command can no longer drift apart. --require-phase0 makes the Phase 0 report a REQUIRED INPUT — absent/unparsable/unmeasured ⇒ not-evaluated (exit 3, never a pass); usable ⇒ cross-judged against the live session reading, and a contradiction (the report's tool set not covered by the live tools/list, a differing protocolVersion, a cwd without a nested segment, or the not-evaluated dimensions silently claimed measured) ⇒ exit 1."
+      },
+      "docs": ["AGENTS.md"]
+    }
+  }
+}

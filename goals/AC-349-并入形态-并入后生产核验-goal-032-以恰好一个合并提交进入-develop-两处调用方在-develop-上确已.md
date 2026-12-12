@@ -18,34 +18,43 @@ criterion: |-
   [ "$(git rev-parse "$landed^2")" = "$(git rev-parse "$tip")" ] || { echo "CAUSE=wrong-second-parent — $landed^2 is not the goal tip $tip" >&2; exit 1; }
   leak=$(git rev-list "$landed^1..$tip" | grep -xF -f "$fpf" | head -1)
   [ -z "$leak" ] || { echo "CAUSE=branch-commit-on-first-parent — goal-branch commit $leak appears on develop's first-parent chain" >&2; exit 1; }
-  # ── RE-ANCHOR (AC-349, gap-ac349-criterion-reanchor-after-core-sink) ─────────────────────────────
-  # 下面这一段此前钉的是【路径】：`packages/quay/src/criterion-fidelity.ts` 必须含 `parseBinaryVerdict`。
-  # 提交 35dc5da93（"refactor(core): sink the gate substrate into src/core …"）把实现整体下沉到
-  # `packages/quay/src/core/criterion-fidelity.ts`，src 根同名文件改为纯转发 re-export
-  # （`export * from "./core/criterion-fidelity.ts";`）。代码没退化，判据却因路径钉转红。
-  # ⇒ 被测量的保证本身与【实现落在哪个文件】无关，所以判据改成位置无关：在 develop 的
-  #    `packages/quay/src` 里 `export function parseFidelityVerdict(` 的定义【恰好一处】，且那一处
-  #    委托给 kernel 的 `parseBinaryVerdict`。一条定义 = 没有半搬壳/重复实现（0 = 函数被删，
-  #    ≥2 = 复制）；委托 = 保证仍成立。
-  # ⛔ 不得靠往 src 根转发文件里塞 `parseBinaryVerdict` 字样来“修绿”：那会让转发文件看起来像实现，
-  #    而判据读的是【唯一一处定义】所在的文件，不是任意含有该字样的文件。
-  # ⛔ 不要改回具体路径：下一次合法的分层移动会再次让判据转红，而代码是对的。
+  # ── RE-ANCHOR #2 (AC-349, gap-ac349-forwarding-clause-survived-shim-deletion) ────────────────
+  # 第一次重锚把「定义落在哪个文件」改成位置无关，扛住了 35dc5da93 的 core 下沉；但最后一条
+  # 「公共导入面 = src 根转发 re-export」原样留在了一个中间态路径上。AC-911（fb1c1a240）合法
+  # 退役该中间态并删除 packages/quay/src/criterion-fidelity.ts，判据再次因路径钉转红，代码没有退化。
+  # ⇒ 保证与实现落在哪个文件无关，也与那个中间态转发面无关。重锚为位置无关的四条：
+  #    ① packages/quay/src 下 `export function parseFidelityVerdict(` 定义恰好一处；
+  #    ② 该处【调用】kernel 的 parseBinaryVerdict(（剥整行注释后按调用语法判，import/注释不算）；
+  #    ③ 存在生产消费者 import 该规范模块并在代码里调用 criterionFidelityVerdict(；
+  #    ④ 已退役的 src 根路径不复活（git cat-file -e develop:<retired> 必须失败）。
+  # ⛔ 不重建转发 shim：AC-911 的 retiredSrcRootShims 棘轮与 AC-347 的 criterion 文本都明确禁止。
+  # ⛔ 不靠「往某个文件里塞 parseBinaryVerdict 字样」变绿：② 要求的是调用语法。
   fid_defs=$(git grep -l -E '^export function parseFidelityVerdict\(' develop -- packages/quay/src)
   fid_count=$(printf '%s\n' "$fid_defs" | sed '/^$/d' | wc -l)
   [ "$fid_count" -eq 1 ] || { echo "CAUSE=fidelity-not-thin-wrapper-or-duplicated — expected exactly 1 'export function parseFidelityVerdict(' definition under packages/quay/src on develop, found $fid_count" >&2; exit 1; }
   fid_path=${fid_defs#develop:}
-  git show "develop:$fid_path" | grep -q 'parseBinaryVerdict' || { echo "CAUSE=production-not-delegated-fidelity — develop's $fid_path does not delegate to the kernel parser" >&2; exit 1; }
-  # sufficiency 调用方同样以 develop ref 读，不信工作树里的同名文件。
-  git show develop:plugin/scripts/goal-driver.ts | grep -q 'parseBinaryVerdict' || { echo "CAUSE=production-not-delegated-sufficiency — develop's goal-driver.ts does not delegate" >&2; exit 1; }
-  # 公共导入面：src 根路径仍是转发 re-export（外部消费者按该路径 import）。
-  git show develop:packages/quay/src/criterion-fidelity.ts | grep -q 'export \* from "./core/criterion-fidelity.ts"' || { echo "CAUSE=fidelity-public-import-surface-broken — develop's src-root criterion-fidelity.ts is no longer the forwarding re-export" >&2; exit 1; }
-  echo "PASS: GOAL-032 landed as exactly one merge commit (second parent = goal tip); develop's single parseFidelityVerdict definition and goal-driver both delegate to the kernel parser, and the src-root path is still the forwarding re-export"
-expect: exit 0 = 合并形态正确、develop 上 parseFidelityVerdict 定义唯一且委托 kernel 的
-  parseBinaryVerdict、goal-driver 亦委托、src 根路径仍为转发 re-export；exit 1 = CAUSE=
-  指明哪一项（merge-not-on-first-parent | not-a-merge-commit | wrong-second-parent |
-  branch-commit-on-first-parent | fidelity-not-thin-wrapper-or-duplicated |
-  production-not-delegated-fidelity | production-not-delegated-sufficiency |
-  fidelity-public-import-surface-broken）；exit 3 = 尚未并入（无 landed
+  fid_base=$(basename "$fid_path")
+  code_only() { grep -vE '^[[:space:]]*(//|/\*|\*)'; }
+  git show "develop:$fid_path" | code_only | grep -q 'parseBinaryVerdict(' || { echo "CAUSE=production-not-delegated-fidelity — develop's $fid_path does not CALL the kernel parser in code" >&2; exit 1; }
+  # sufficiency 调用方同样以 develop ref 读，不信工作树里的同名文件（同一判定手法）。
+  git show develop:plugin/scripts/goal-driver.ts | code_only | grep -q 'parseBinaryVerdict(' || { echo "CAUSE=production-not-delegated-sufficiency — develop's goal-driver.ts does not CALL the kernel parser in code" >&2; exit 1; }
+  # 生产消费者：某个 src 模块 import 规范模块，并在代码里调用 criterionFidelityVerdict(。
+  consumers=$(git grep -l -E "from ['\"][^'\"]*${fid_base}['\"]" develop -- packages/quay/src | sed 's/^develop://' | grep -v -x -F "$fid_path")
+  consumer_hit=
+  for c in $consumers; do
+    if git show "develop:$c" | code_only | grep -q 'criterionFidelityVerdict('; then consumer_hit=$c; break; fi
+  done
+  [ -n "$consumer_hit" ] || { echo "CAUSE=fidelity-consumer-detached — no module under packages/quay/src imports $fid_base and CALLS criterionFidelityVerdict(" >&2; exit 1; }
+  # 已退役的 src 根转发面不得复活（AC-911 / AC-347 的裁定）。
+  ! git cat-file -e develop:packages/quay/src/criterion-fidelity.ts 2>/dev/null || { echo "CAUSE=retired-src-root-fidelity-shim-resurrected — develop's packages/quay/src/criterion-fidelity.ts exists again (AC-911 retired it)" >&2; exit 1; }
+  echo "PASS: GOAL-032 landed as exactly one merge commit (second parent = goal tip); develop's single parseFidelityVerdict definition CALLS the kernel parser, goal-driver CALLS it too, a production consumer calls it, and the retired src-root forwarding shim stays absent"
+expect: exit 0 = 合并形态正确、develop 上 parseFidelityVerdict
+  定义唯一且【调用】kernel、goal-driver 亦【调用】kernel、存在生产消费者调用、已退役的 src 根转发面不复活；exit 1 =
+  CAUSE= 指明哪一项（merge-not-on-first-parent | not-a-merge-commit |
+  wrong-second-parent | branch-commit-on-first-parent |
+  fidelity-not-thin-wrapper-or-duplicated | production-not-delegated-fidelity |
+  production-not-delegated-sufficiency | fidelity-consumer-detached |
+  retired-src-root-fidelity-shim-resurrected）；exit 3 = 尚未并入（无 landed
   goal-merge-result）或不在 git 仓库
 origin: GOAL-032 并入验收，同构 AC-342/AC-345
 activatedAt: 2026-10-09T01:55:10.012Z

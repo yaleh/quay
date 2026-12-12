@@ -147,14 +147,14 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import YAML from "yaml";
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
 // ⛔ THE ENGINE-MODULE LOADER IS SHARED, NOT COPIED (routine `architecture-analysis` finding
 // `dup-discovery-module-loader`): the resolve-then-lazily-import arrow, its "not found at …" / "import
 // failed: …" wording and its by-resolved-path cache used to be byte-identical here and in
 // discovery-method-routine.ts. One implementation now serves both; this file keeps only its own engine
 // FILE LIST, its own cache map and its own refusal prefix (硬规则 5b).
-import { importEngineModuleAt, makeEngineModuleLoader, resolveEngineModuleIn } from "./routine-engine-module-loader.ts";
+import { importEngineModuleAt, makeEngineModuleLoader, resolveEngineModuleIn, requestedModelFromArgv } from "./routine-engine-module-loader.ts";
 import { launchArgv, readAnchorStart, STOPPED_MID_ROUND, StoppedMidRoundError, isStoppedMidRound, type AnchorStartReading, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
@@ -846,26 +846,13 @@ export function parseOpenSemanticDiscoverySection(raw: unknown): { config: OpenS
   };
 }
 
-/** Read `.quay/config.yml` `loop.open_semantic_discovery:`. No config file / no `loop:` / no section ⇒
- *  `present:false` (off by default). Malformed YAML or a bad section ⇒ `error` set (fail-closed). */
+/** Read `.quay/config.yml` `loop.open_semantic_discovery:`. No config file / no `loop:` / no section
+ *  ⇒ `present:false` (off by default). Malformed YAML or a bad section ⇒ `error` set (fail-closed).
+ *  The `.quay/config.yml` envelope + its three-state contract live once in `loop-section-config.ts`
+ *  (semantic-dedup-scan finding `discovery-config-reader-template`); this call site keeps ONLY what
+ *  is its own — the loop key and `parseOpenSemanticDiscoverySection`. */
 export function readOpenSemanticDiscoveryConfig(workspaceRoot: string): OpenSemanticDiscoveryConfigRead {
-  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (!fs.existsSync(configPath)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = YAML.parse(fs.readFileSync(configPath, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) {
-    return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  }
-  const raw = (loop as Record<string, unknown>).open_semantic_discovery;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseOpenSemanticDiscoverySection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "open_semantic_discovery", parseOpenSemanticDiscoverySection);
 }
 
 // ── the USD half of the 24h budget ───────────────────────────────────────────────────────────────────
@@ -4312,13 +4299,9 @@ export async function runOpenSemanticDiscovery(root: string, opts: OpenSemanticD
   // The model the LAUNCHER was asked for, read off a throwaway argv built the same way a real call's is —
   // `launchArgv` bakes the resolved `--model` in, so this is the requested identity rather than a guess
   // copied from the stream (which is the ACTUAL one and is read per call).
-  const requestedModel = (() => {
-    try {
-      const probe = buildArgv("", root, { tools: "", maxTurns: BLIND_INVESTIGATOR_MAX_TURNS, outputFormat: null, model: null });
-      const i = probe.indexOf("--model");
-      return i >= 0 && typeof probe[i + 1] === "string" ? probe[i + 1] : null;
-    } catch { return null; }
-  })();
+  // ⛔ The probe itself is SHARED, not copied (semantic-dedup-scan finding `requested-model-byte-identical`,
+  // 硬规则 5b): cross-project-dogfood carried it byte-identically.
+  const requestedModel = requestedModelFromArgv(buildArgv, root, BLIND_INVESTIGATOR_MAX_TURNS);
   let midRound: { kind: ModelStepKind; used: number; cap: number } | null = null;
   let investigatorBlock: Record<string, unknown> = { ran: false };
   let clusters: Array<Record<string, unknown>> = [];

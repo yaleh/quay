@@ -40,7 +40,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
 
 /** The committed measurement record (relative to repo root). */
 export const RECORD_REL = "docs/analysis/ac69-slot-release-vs-dispatch-gap.json";
@@ -170,7 +170,7 @@ function parseArgs(argv: string[]): { root: string; record: string; json: boolea
 }
 
 // Import.meta guard: only run the CLI when executed directly (not when imported by the test).
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "ac69-slot-queue-gap-check")) {
   const { root, record, json } = parseArgs(process.argv.slice(2));
   const result = checkRecord(record);
   if (json) {

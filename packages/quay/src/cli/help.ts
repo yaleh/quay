@@ -21,11 +21,16 @@ import { ALL_SERVICE_NAMES, KINDS, LIVE_STATE_PHASES, LIVE_STATE_STALE_MS, VERBS
 // re-typed — same rule as VERBS/KINDS above (⛔ this file must never become a second definition point
 // for a vocabulary). The kernel module is a LEAF (node builtins only), so importing it costs the
 // per-spawn floor nothing the way cli/shared.ts's provider machinery would.
-import { TASK_STATUS_EVENT_ACTOR_KINDS } from "../kernel/task-transition.ts";
+import { TASK_STATUS_EVENT_ACTOR_KINDS } from "../domain/task-transition.ts";
 // The web binding's ONE fallback (a leaf module, zero closure deps). Interpolated rather than
 // re-typed: the help text is a DERIVED surface, so the default it prints is the same value the
 // resolver uses — the two cannot drift (gap-serve-binding-defaults-three-copies-to-one-definition-point AC8).
 import { SERVE_BINDING_FALLBACK } from "../serve/view/serve-binding.ts";
+// The named `## Touches` rules (task gap-touches-parser-a-self-describing). The grammar section
+// below is RENDERED from these tables — ⛔ never re-typed here (a hand-written second copy of a
+// vocabulary is the drift shape this file's own header forbids for VERBS/KINDS/ACTOR_KINDS). The
+// kernel leaf has zero imports, so this costs the per-spawn floor nothing.
+import { TOUCHES_PROBLEM_CODES, TOUCHES_READING_CODES, TOUCHES_JUDGEMENT_CODES } from "../domain/touches-annotation.ts";
 
 // ── the product-layer single naming point for the shipped init upgrade entry ─────────────────────
 // (gap-quay-init-sh-no-single-naming-point; same shape as `RESOURCE_GATE_REL` + `scriptBasename` in
@@ -63,6 +68,41 @@ export const INIT_BRANCH_MODEL_ONLY_PROSE =
   `  upgrade entry calls this): it never rewrites config, so an existing project's\n` +
   `  gates: / loop: / routines: survive.`;
 
+/** The `Touches grammar` section of `quay task create --help`, DERIVED from the kernel's rule
+ *  tables (`packages/quay/src/domain/touches-annotation.ts`) — one line per code, `code [problem|
+ *  reading|judgement]  rule <id> — <meaning>`. `diagnoseTouches` (plugin/scripts/touches-parser.ts)
+ *  emits exactly the problem/reading codes, so an agent that sees a code in a diagnostic can look it
+ *  up here, and a code added to a table appears here without anyone editing this file (⛔ the list is
+ *  never copied: a second hand-written copy is what the header's VERBS/KINDS note forbids).
+ *
+ *  The JUDGEMENT table (task gap-touches-judgement-codes-author-surface) is the answer to the DSI
+ *  triage's Q2 ("what happens if I write `src/*` in Touches?"). Before it, `touches-overbroad` was
+ *  emitted only by `task-schema-check` / `prepare-admission-check` and `touches-multi-path-bullet`
+ *  only appeared as a promotion-rejection reason, so neither was nameable from any author-facing
+ *  surface. They are NOT parser diagnostics — the parser read the declaration fine and the
+ *  declaration is still BAD — hence their own `[judgement]` kind and their own kernel table. */
+export function touchesGrammarLines() {
+  const rows = [
+    ...TOUCHES_PROBLEM_CODES.map((r) => ({ ...r, kind: "problem" })),
+    ...TOUCHES_READING_CODES.map((r) => ({ ...r, kind: "reading" })),
+    ...TOUCHES_JUDGEMENT_CODES.map((r) => ({ ...r, kind: "judgement" })),
+  ];
+  const width = Math.max(...rows.map((r) => r.code.length));
+  return [
+    "Touches grammar — the `## Touches` declaration (a bullet list of path/glob entries):",
+    "  Each bullet is a path or glob. A trailing annotation is NOT part of the path: full-width",
+    "  （…） or half-width (…), each spelling stripped to a fixed point (rule s3-7). A trailing",
+    "  ASCII (new) / (delete) / (deleted) is instead a STRUCTURAL TAG — it exempts the entry from",
+    "  the exists-on-disk check (rule sa5b-4). Exactly ONE heading of the body is the declaration:",
+    "  an exact `Touches` first, else the highest-level heading starting with the word Touches,",
+    "  earliest among ties (rule sa5b-3). The rules are NAMED; these are the codes that report",
+    "  them, rendered from the kernel's rule tables (this help carries no second copy of the list).",
+    "  A [problem]/[reading] code is about the PARSER; a [judgement] code is about a declaration it",
+    "  read successfully and still rejects at the todo→ready promotion gate:",
+    ...rows.map((r) => `    ${r.code.padEnd(width)}  [${r.kind}]  rule ${r.rule} — ${r.meaning}`),
+  ].join("\n");
+}
+
 export function printHelp(sub) {
   if (!sub || sub === "task") {
     process.stdout.write(`quay — task management for AI-assisted development
@@ -85,7 +125,7 @@ Usage:
   quay goal list [--status <status>] [--kind <kind>] [--goal <goal-id>] [--no-evidence] [--no-body [--with-status-log]] [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
   quay goal log [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
   quay goal show <id> [--json] [--root <path>]
-  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--json] [--root <path>]
+  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--timeout-ms <ms>] [--json] [--root <path>]
   quay goal gate <id> [--dry-run] [--json] [--root <path>]
   quay goal check [--staleness|--achieved-failing|--stale-pass [--sweep]|--reverify-scope] [--json] [--root <path>]
   quay goal batch --json '<array>' [--root <path>]
@@ -154,6 +194,8 @@ Options for task create:
   --goal-ac <AC-NNN>   Owning goal AC id (top-level goal_ac)
   --extra <json>       Extra metadata as a JSON object string
   --json                Output the created task as JSON
+
+${touchesGrammarLines()}
 
 Options for task edit:
   --title <title>       New title (see note below: required and non-empty if <task-id> does not yet exist)
@@ -545,13 +587,15 @@ Environment contract — when the default 'acceptance' gate spawns a command:
 Usage:
   quay goal list [--status <status>] [--kind <kind>] [--goal <goal-id>] [--no-evidence] [--no-body [--with-status-log]] [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
   quay goal log [--since <ISO8601|epoch-ms>] [--json] [--root <path>]
+  quay goal next [--round-log <path>] [--json] [--root <path>]
   quay goal show <id> [--json] [--root <path>]
-  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--branch true|false] [--json] [--root <path>]
+  quay goal write <id> --origin <text> [--title <title>] [--status <status>] [--goal <goal-id>] [--criterion <cmd>] [--branch true|false] [--timeout-ms <ms>] [--json] [--root <path>]
   quay goal gate <id> [--timeout <ms>] [--dry-run] [--json] [--root <path>]
   quay goal check [--staleness|--achieved-failing|--stale-pass [--sweep]|--reverify-scope] [--json] [--root <path>]
   quay goal batch --json '<array-of-records>' [--root <path>]
   quay goal merge <GOAL-NNN> --reason '<why now>' [--override '<why the unmet ACs are acceptable>'] [--actor <who>] [--root <path>] [--json]
   quay goal preview <GOAL-NNN> start|stop|status [--port <n>] [--host <h>] [--root <path>] [--json]
+  quay goal request <GOAL-NNN> <AC-NNN> --reason '<why re-evaluate now>' [--root <path>] [--json]
 
   list / show / write   Read and write records through the Provider ABI (SPEC-goal-mechanism §5.2).
                         list --no-evidence  Skip the derived evidence projection (evidence /
@@ -583,6 +627,39 @@ Usage:
                         ⛔ never a flag. It is created lazily from the develop tip when the goal
                         becomes active, and discarded (tip SHA recorded in statusLog) when the goal
                         is retired/superseded. The field is LOCKED once the branch exists.
+  next                  The NEXT-STEP projection read (tasks/gap-goal-next-projection, AC-935):
+                        prints ONE row per ACTIVE goal answering "what happens next, and whose is
+                        it" — {goal, ac, gapState, rank, owner, action, evidenceRefs, blocker,
+                        streakKey, unchangedRounds, unchangedRoundsEvaluated, escalated},
+                        sorted by needs-human → stuck-wait → blocked-needs-human → blocked-promotion
+                        → blocked-dispatch → stalled → workable → gap → world-gated → not-evaluated
+                        (ties by AC id). owner ∈ {driver, worker, human, world}; action.kind ∈
+                        {file-task, resume-task, fix-artifacts, fix-dispatch, ask-human, wait}.
+                        A blocked-* row carries 'blocker': {cause, tasks:[{id, cause}]} — WHICH
+                        linked task cannot advance and how (needs-human ⇒ ask a human;
+                        promotion ⇒ fix the four artifacts; dispatch ⇒ fix dependencies/worktree).
+                        'stalled' survives only as an input literal for carriers written before
+                        the 2026-11-07 split; the driver no longer emits it.
+                        PERSISTENCE (tasks/gap-goal-next-unchanged-rounds-escalation): every row
+                        also says HOW LONG it has looked the same. 'unchangedRounds' counts the
+                        consecutive rounds (this one included) with the same pre-escalation
+                        signature 'streakKey'; a 'wait' row at ≥8 rounds is no longer presented as
+                        "wait for the world" — rank becomes 'stuck-wait', owner 'human', action
+                        'ask-human', while gapState keeps saying what is TRUE and 'escalated:true'
+                        marks it. ⛔ 'unchangedRoundsEvaluated:false' means the round HISTORY could
+                        not be read and 'unchangedRounds' is then 0-meaning-UNMEASURED (never
+                        conflate it with "this is the first round").
+                        It READS the newest 'goal-next' fact from the round carrier
+                        (<root>/.quay/goal-round.jsonl, or --round-log) and ⛔ never re-computes the
+                        projection — the driver and this surface share ONE implementation
+                        (core/goal-analysis.ts).
+                        ⛔ Three-state, never a false empty array: no round carries the fact ⇒
+                        {evaluated:false, reason} + exit 3 (NOT-EVALUATED); the fact exists but an
+                        ACTIVE goal has no row ⇒ {ok:false, cause:"missing-row", missing} + exit 1;
+                        full coverage ⇒ the rows array + exit 0 (an empty array there genuinely
+                        means "no active goals"). A row from a driver build that predates the
+                        persistence fields is ALSO exit 3 — ⛔ the reader never fills in 0/false to
+                        look like a measurement.
   log                   The CROSS-RECORD status-transition read: merges every record's own
                         append-only 'statusLog' into ONE stream, ascending by 'at', each row
                         {id, goal, kind, at, from, to, actor, reason}. 'goal' is the owning GOAL on
@@ -648,6 +725,17 @@ Usage:
                         are discarded on the next refresh. ⛔ No preview serve running ⇒ a live-probe
                         AC reads not-evaluated ⇒ 'quay goal merge' refuses (that IS the "the human
                         really tried it" precondition — there is no separate flag for it).
+  request <GOAL-NNN> <AC-NNN> --reason '<why>'
+                        Ask the goal-driver to RE-EVALUATE one AC: append ONE 'submitted' row to
+                        <root>/.quay/goal-requests.jsonl; the driver re-runs that AC's criterion on
+                        its next round and appends ONE terminal row (accepted / refused /
+                        not-evaluated) carrying consumedAt. requestId is derived from
+                        (goal, ac, reason) ⇒ an identical resubmission writes nothing, and one
+                        requestId never gets a second terminal row. ⛔ It does NOT flip a status,
+                        file a task, or change the gap classification — it only asks.
+                        Refusals (named, ZERO writes): missing goal/ac; --reason under 8
+                        non-whitespace chars; no such goal; no such AC under that goal; goals/
+                        unreadable; the ledger exists but is unreadable; the ledger is unwritable.
 
 Options:
   --store               Run the goal-store dialect instead of the Provider ABI for list/show/write.
@@ -702,8 +790,17 @@ Usage:
                not-evaluated  the path is there but cannot be read as a version relation (not a
                               symlink / dangling target / no plugin.json / unreadable Core version) —
                               ⛔ "cannot read" is NOT the same as "retired".
-  restart    stop then start. ⚠️ Inherits the worker caveat above: while ready work exists it
-             aborts WITHOUT starting (exit 1) rather than risk two loops on one kind.
+             \`--all\` (status only) aggregates EVERY kind + the serve carrier in ONE read-only
+             process: {kinds: [{kind, alive, pid, carrier, last_record_ts, control: {halted,
+             halted_by, halted_at}}], serve: {state, alive, pid, carrier, …}}. A kind with no
+             reading appears as alive:false / evaluated:false (⛔ never omitted). ⛔ Mutually
+             exclusive with --kind.
+  restart    runs the shared fast activation safety check BEFORE stopping the current loop, then stops + starts.
+             ⚠️ Inherits the worker caveat above: while ready work exists it aborts WITHOUT starting (exit 1)
+             rather than risk two loops on one kind.
+  Shared activation safety: start/resume/restart require the primary checkout and reject tracked edits,
+             active merges, or conflicts; untracked evidence is ignored. The historical
+             restart-readiness-check.sh remains an optional extended exp5 handoff audit, not a lifecycle prerequisite.
   log        READ-ONLY: print the driver's recorded per-attempt log (the RAW failure text of each
              attempt — never classified, never interpreted), through observation.readFanInAttempts
              (the same single reader the web /needs-human page uses). \`--task\`/\`--limit\`/\`--since\`
@@ -719,6 +816,8 @@ Usage:
   --kind <${KINDS.join("|")}>   Which driver the command targets. Required for the control verbs
              (start/stop/drain/resume/status/restart); optional for the read-only \`live\` (defaults to
              \`worker\`).
+  --all                       (status only) Read EVERY kind + the serve carrier in one process.
+                              ⛔ Mutually exclusive with --kind (exit 2); ⛔ takes no value (exit 2).
   --task <id>                 (log only) Restrict to one task's attempts.
   --limit <n>                 (log only) Keep the most recent n attempts (shipped in 0.22.0).
   --since <ISO8601>           (log only) Keep only attempts whose \`ts\` is at or after this instant

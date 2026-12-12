@@ -47,7 +47,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseArgs } from "./gate-script-base.ts";
+import { parseArgs, isDirectEntry } from "./gate-script-base.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -143,6 +143,6 @@ export function runCli(argv) {
   process.exit(violations.length === 0 ? 0 : 1);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isDirectEntry(import.meta, undefined, "tmux-test-isolation-check")) {
   runCli(process.argv);
 }

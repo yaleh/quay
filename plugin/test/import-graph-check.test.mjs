@@ -29,6 +29,7 @@ import {
   countsOf,
   decide,
   extractImports,
+  isExcludedPath,
   judge,
   readBaselineFile,
   readImportGraph,
@@ -209,6 +210,43 @@ test("a type-only closure is NOT a value cycle: valueSccs 0, typeSccs 1 (AC1's P
       assert.equal(judge(r, ZERO, ZERO, null).ok, false, "typeSccs is a ratcheted axis too — 1 > 0 is RED");
     },
   );
+});
+
+test("a .mjs module IS a node: the cycle it closes is reported", () => {
+  // routine finding `mjs-primitives-outside-both-dependency-graphs` (2026-11-08). Four RUNTIME
+  // primitives under packages/quay/src/primitives/ are `.mjs`; the node filter used to be
+  // `/\.(ts|mts|cts)$/` so every edge LEAVING one of them was invisible. This fixture is the
+  // red-before/green-after proof: with `.mjs` outside the node set `resolveSpecifier` finds no
+  // `src/b.mjs` node, the `a.ts → b.mjs` edge vanishes, and the reading is `valueSccs: 0` — green
+  // over a real value cycle.
+  withFixture(
+    {
+      "src/a.ts": 'import { b } from "./b.mjs";\nexport const a = b;\n',
+      "src/b.mjs": 'import { a } from "./a.ts";\nexport const b = a;\n',
+    },
+    {},
+    (root) => {
+      const r = readImportGraph(root);
+      assert.equal(r.evaluated, true);
+      assert.deepEqual(countsOf(r), { valueSccs: 1, typeSccs: 0, reverseEdges: 0 }, "a .mjs node was dropped from the graph");
+      assert.deepEqual(r.valueSccs[0].files, ["src/a.ts", "src/b.mjs"]);
+      assert.equal(judge(r, ZERO, ZERO, null).ok, false, "a cycle through a .mjs module must be OVER a 0 baseline");
+      // The honest-scope reading follows the widening: `.mjs` is no longer listed as un-analyzed.
+      assert.deepEqual(r.notAnalyzed, { js: 0 }, "`.mjs` is a node now — it must not also be reported as not-analyzed");
+    },
+  );
+});
+
+test("declaration files are NOT nodes, and .mjs is not excluded with them", () => {
+  // The exclusion regex used to cover `.d.ts` only, so `.d.mts`/`.d.cts` matched the node filter
+  // through their `mts`/`cts` tails. Enumerated per extension (硬规则 3), both directions.
+  assert.deepEqual(
+    [".d.ts", ".d.mts", ".d.cts"].filter((ext) => !isExcludedPath(`packages/quay/src/primitives/x${ext}`)),
+    [],
+    "a declaration file entered the node set",
+  );
+  assert.equal(isExcludedPath("packages/quay/src/primitives/x.mjs"), false, "a RUNTIME .mjs module must stay in the node set");
+  assert.equal(isExcludedPath("packages/quay/src/primitives/x.mts"), false);
 });
 
 test("a packages/ → plugin/ import is a reverse edge, and the comment-only twin is not", () => {
@@ -499,6 +537,61 @@ test("AC-911 (d) — a COMMENT that merely mentions a retired path is not a resu
     assert.equal(d.code, 0);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── the ELEVENTH ratchet entry: loaded-version.ts, the THIRD forwarding face ─────────────────────────
+//
+// (gap-ac911-loaded-version-third-src-root-shim). `d047b0156` sank the body into core/ eight days after
+// AC-911 read 2 and left a `FORWARDING re-export` header at the src root. These controls are pinned to
+// THIS path — the AC-911 (a)-(d) block above follows `RETIRED_SRC_ROOT_SHIMS[0]`, so it would keep
+// passing unchanged if the eleventh entry were dropped from the list (硬规则 5b: fix every instance).
+const LOADED_VERSION_REL = "packages/quay/src/loaded-version.ts";
+/** Assembled, never spelled: a literal `…/scripts/<name>` specifier in a test source is read by
+ *  test-impl-census-check as an import of a dead implementation (same reason as the AC-911 (b) case). */
+const LOADED_VERSION_SPEC = ["..", "..", "packages", "quay", "src", "loaded-version.ts"].join("/");
+
+test("AC-911 (e) — loaded-version.ts is IN the ratchet, and its re-creation is reported by path and exits 1", () => {
+  assert.ok(
+    RETIRED_SRC_ROOT_SHIMS.includes(LOADED_VERSION_REL),
+    `the ratchet must name the third forwarding face (${LOADED_VERSION_REL}), not only the original ten: ${JSON.stringify(RETIRED_SRC_ROOT_SHIMS)}`,
+  );
+  // The file back in `git ls-files` — the direction an "nothing imports it anymore" reading cannot see.
+  const root = ratchetFixture({ [LOADED_VERSION_REL]: `export * from "./core/loaded-version.ts";\n` });
+  try {
+    const d = decide(root);
+    assert.deepEqual(d.reading.retiredShimHits, [{ path: LOADED_VERSION_REL, kind: "file" }], `exactly the reappeared loaded-version shim, named; got ${JSON.stringify(d.reading.retiredShimHits)}`);
+    assert.equal(d.reading.retiredShimsChecked, true);
+    assert.equal(d.verdict.retiredShimsBlocked, true);
+    assert.equal(d.code, 1, "a resurrected loaded-version shim must fail the gate");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC-911 (f) — a live import of the DELETED loaded-version shim is named; a comment mention is not", () => {
+  const importer = ["plugin", SCRIPTS, "loaded-version-consumer.ts"].join("/");
+  const withImport = ratchetFixture({ [importer]: `import { x } from "${LOADED_VERSION_SPEC}";\nexport const c = x;\n` });
+  try {
+    const d = decide(withImport);
+    assert.deepEqual(
+      d.reading.retiredShimHits,
+      [{ path: LOADED_VERSION_REL, kind: "import", from: importer, line: 1 }],
+      `a live import of the deleted path must be named with its importer; got ${JSON.stringify(d.reading.retiredShimHits)}`,
+    );
+    assert.equal(d.code, 1, "an import of the deleted loaded-version shim must fail the gate");
+  } finally {
+    fs.rmSync(withImport, { recursive: true, force: true });
+  }
+
+  // Position, not keyword: the same path inside a comment is not an edge (硬规则 2).
+  const withComment = ratchetFixture({ [importer]: `// import { x } from "${LOADED_VERSION_SPEC}";\nexport const c = 1;\n` });
+  try {
+    const d = decide(withComment);
+    assert.deepEqual(d.reading.retiredShimHits, [], "a commented-out mention of loaded-version is not a resurrection");
+    assert.equal(d.code, 0);
+  } finally {
+    fs.rmSync(withComment, { recursive: true, force: true });
   }
 });
 

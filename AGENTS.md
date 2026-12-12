@@ -17,9 +17,12 @@ Transcript/session evidence is diagnostic context, NEVER authoritative state.
 
 ## Supported commands (MCP-first, CLI-fallback)
 
-Prefer the project Quay MCP server (registered in `.codex/config.toml`) — tools
-`task_list`, `task_get`, `task_check`, `task_write`. If Quay MCP is unavailable, degrade
-EXPLICITLY and use the CLI fallback for the read path:
+The quay MCP server is supplied by the USER-LEVEL host plugin (`codex mcp list` shows the
+`quay` row); a consumer project needs no project-scoped `.codex/config.toml`. This repo's own
+tracked `.codex/config.toml` is DOGFOOD: it pins the dev workspace to the vendored build
+(`plugin/vendor/quay/dist/quay.js`). Tools: `task_list`, `task_get`, `task_check`,
+`task_write`. If Quay MCP is unavailable, degrade EXPLICITLY and use the CLI fallback for the
+read path:
 
 ```
 node packages/quay/bin/quay.ts task list --label directive --json
@@ -39,6 +42,80 @@ Missing MCP is degraded-but-working, never a reason to skip authorization or che
 `.agents/skills/*` are symlinks into `plugin/skills/` — they carry NO copied lifecycle
 policy. Host invocation syntax (`$` vs `/`) is the only per-host difference.
 
+## Google Antigravity CLI (`agy`) — Stage 1 surface (measured, not assumed)
+
+`agy` reads the SAME shared skills, through the SAME `.agents/skills/` symlinks — invoke
+`/quay-task-operator` (slash, not `$`). Discovery is resolved from the WORKSPACE root (the
+enclosing git root), so a session launched in a nested directory still sees it.
+
+MCP is the one place where agy differs from Codex, and the difference was MEASURED on
+agy 1.5.22/1.5.23 rather than inferred:
+
+- agy honors NO project-scoped MCP config. `.agents/mcp_config.json` and `.mcp.json` are
+  ignored; only `~/.gemini/config/mcp_config.json` (user) and an enabled plugin's
+  `mcp_config.json` are read.
+- a PLUGIN-scoped server is spawned with the installed plugin directory as cwd, a USER-level
+  server with the session cwd. Quay's server finds its workspace from cwd, so the
+  workspace-aware registration is the USER-level one:
+  `agy mcp add quay node ~/.local/share/quay/quay.js mcp` (the stable dist is installed by
+  `bash plugin/scripts/codex-mcp-sync.sh --install-only`).
+- `plugin/agy/` is the installable package (manifest + MCP declaration + a symlink to the
+  canonical operator skill). Its own MCP declaration serves the bootstrap tools only; it is
+  how the skill ships, not the recommended runtime path.
+
+Verify with the two probes and the self-check — each is three-valued and fails closed:
+
+```
+node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json
+node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project . --cwd packages/quay/src --json
+bash plugin/scripts/agy-stage1-selfcheck.sh
+```
+
+## agy dev channel: the 2026-12-10 measurement (and the switch it justifies)
+
+Codex dogfoods the vendored build through a project-scoped `.codex/config.toml`; agy honors NO
+project-scoped MCP config, so its spawn source is always the USER-level registry. The measurement
+(**agy 1.5.27, 2026-12-10**, real binary, throwaway then real `HOME`) is in
+`tasks/gap-agy-dev-dogfood-mcp-channel.md` — summary:
+
+- two user-level SERVERS (`quay`, `quay-dev`): BOTH spawn, each caches all 29 tool schemas, and calls
+  go through ONE `call_mcp_tool {ServerName, …}` dispatcher ⇒ no shadowing. Safe, but pointless.
+- two PLUGIN packages carrying the same 12 skill names: `available_commands` carries **`drivers`
+  TWICE** — same-named skills DUPLICATE without a namespace ⇒ unsafe; no second package was landed.
+- `disabled: true` does NOT stop a server from being spawned: a DISABLED `quay` row still produced
+  `mcp/quay/` = 29 schemas after a session start (plugin also disabled — same result), and only
+  REMOVING the row gave 0. The row, not the flag, is the switch.
+- **quota**: every model turn returned 429 (`Individual quota reached`), so "the model called
+  quay-dev" stays **not-evaluated** — every reading above is session init / the tool cache.
+
+**Verdict: co-existing PLUGINS are unsafe; co-existing SERVERS are safe but pointless** ⇒ the dev
+channel is a **SINGLE SWITCH**, `plugin/scripts/agy-mcp-sync.sh`:
+
+```
+bash plugin/scripts/agy-mcp-sync.sh --status    # release | dev | both | none | unreadable
+bash plugin/scripts/agy-mcp-sync.sh --dev       # snapshot, upsert quay-dev, REMOVE the quay row
+bash plugin/scripts/agy-mcp-sync.sh --release   # restore the snapshot byte-for-byte (sha256)
+```
+
+Exactly one quay server is CONFIGURED at a time. `--dev` removes the release row (never hand-writes
+its command/args); `--release` restores the pre-dev file byte-for-byte, sha256-verified, then deletes
+the snapshot; a second `--dev` keeps the ORIGINAL restore point; a registry that lost this script's
+own `quay-dev` row is REFUSED rather than overwritten (an operator edit is not the tool's to discard);
+an absent dev build or unreadable CLI is `NOT-EVALUATED`. The vendored build is gitignored — build first.
+
+Real-host reading (2026-12-10): `agy mcp list` went `quay enabled` → `quay-dev enabled` (no `quay`
+row; `mcp/quay/`=0, `mcp/quay-dev/`=29) → `quay enabled`, `mcp_config.json` sha256 unchanged.
+`host-doctor --host agy` reads the channel (`agy.devWorkspaceMcpSource`):
+in the dev workspace release OR dev are both readings (neither red), only "both enabled at once" is
+red, and a consumer project still expects release. Skill delivery stays `agy-plugin-install.sh`'s job.
+
+## CodeBuddy — MCP-only host (measured, not assumed)
+
+CodeBuddy gets the quay MCP server and **no skill** (`hosts.codebuddy.skills.set: "none"`) — never an
+execution host or a driver; the contract is `plugin/hosts.json`, the measured procedure is the host
+onboarding guide. Install/verify/remove: `bash plugin/scripts/codebuddy-mcp-install.sh
+[--verify|--uninstall]`; real reading (0/1/3): `bash plugin/scripts/codebuddy-stage1-selfcheck.sh`.
+
 ## The write discipline (every mutation)
 
 read + capability check → EXPLICIT human authorization → before-snapshot + semantic diff
@@ -48,6 +125,12 @@ exit 0) → independent CLI readback → scoped Git diff + commit (ONLY the auth
 artifact). A CAS conflict or an unrelated dirty-file overlap with the intended commit
 path FAILS CLOSED. `expectedStatus` is NOT atomic same-status body CAS — do not claim it
 is; if that guarantee is needed, file a separate provider-neutral product task.
+
+## Build/test boundary
+
+A complete build runs only as a real build step that produces artifacts. Never run build
+verification inside fan-in, CI, or any automated test process (nested builds included);
+tests consume the prebuilt `dist` and fail closed when it is absent.
 
 ## Concurrent-work protection
 

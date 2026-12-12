@@ -21,6 +21,7 @@ import {
   hasMatchAtCommandPosition,
   buildNonCodeMask,
   enumerativeExistence,
+  hostNameBranchLines,
 } from "../scripts/checker-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,34 @@ test("enumerativeExistence — returns present/absent lists, absence is a fact n
   const allPresent = enumerativeExistence(items, () => true);
   assert.deepEqual(allPresent.absent, []);
   assert.equal(allPresent.absent.length, 0);
+});
+
+test("hostNameBranchLines — real host BRANCHES hit; user-facing install text naming the host does NOT", () => {
+  // The four branch shapes that ARE a branch...
+  const src = [
+    'const hosts = { claude: 1 };',
+    'if (host === "agy") return 1;',                 // 2 comparison against the literal
+    'const s = config["agy"];',                      // 3 host-keyed lookup
+    'import { probe } from "./agy-probe.ts";',       // 4 import of a host module
+    'const pick = hosts.AntiGravity;',               // 5 identifier in code position
+    // ...versus the user-facing text `quay init` prints, which is NOT a branch:
+    'const steps = [',
+    '  "── 3. agy (Google Antigravity CLI) ──",',
+    '  "  agy mcp list 2>/dev/null | grep -Eq \'^quay[[:space:]]\'",',
+    '];',
+    '// a comment mentioning agy and === "agy" must not hit either', // 11 comment
+  ].join("\n");
+  assert.deepEqual(hostNameBranchLines(src, ["agy", "antigravity"]), [2, 3, 4, 5]);
+});
+
+test("hostNameBranchLines — empty when Core only carries a non-branch mention (the false-red control)", () => {
+  const src = [
+    'export function installSteps() {',
+    '  return ["── 3. agy (Google Antigravity CLI) ──", "  agy mcp list"];',
+    '}',
+    '// agy resolves the installed plugin skills; branch on nothing.',
+  ].join("\n");
+  assert.deepEqual(hostNameBranchLines(src, ["agy", "antigravity"]), []);
 });
 
 test("④ refactor regression — drive-contract-check and test-framework-policy-check import checker-lib", () => {

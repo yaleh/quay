@@ -4,19 +4,8 @@ title: 三例的长期保证已上移为 goal 层【在域】AC，且各带非�
 status: achieved
 kind: criterion
 goal: GOAL-007
-criterion: |
-  node -e '
-  const {execFileSync}=require("node:child_process");
-  const root=execFileSync("git",["rev-parse","--show-toplevel"]).toString().trim();
-  const out=execFileSync("node",["--no-warnings","--experimental-strip-types",root+"/packages/quay/src/goal-store.ts","list","--root",root],{maxBuffer:64*1024*1024}).toString();
-  const recs=JSON.parse(out);
-  const SELF=new Set(["GOAL-007","AC-188","AC-189","AC-190","AC-191"]);
-  const need=["gap-fan-in-ff-retry-counter-scope","gap-suite-load-sampler-orphan-process","gap-direct-to-develop-bypasses-fan-in-gates"];
-  const inScope=recs.filter(r=>!SELF.has(r.id)&&r.kind==="criterion"&&["active","achieved"].includes(r.status)&&String(r.criterion||"").trim().length>=20);
-  const hit=need.filter(t=>inScope.some(r=>String(r.origin||"").includes(t)));
-  console.log("covered:",hit.length+"/"+need.length,JSON.stringify(hit));
-  process.exit(hit.length===need.length?0:(console.error("CAUSE=origin-not-migrated — no in-scope criterion origin covers "+need.filter(t=>!hit.includes(t)).join(" | ")),1));
-  '
+criterion: node --no-warnings --experimental-strip-types
+  plugin/scripts/long-term-guarantee-goal-store-coverage-check.ts --root .
 expect: exit 0
 origin: |-
   人 2026-09-07 就 GOAL-007 裁定方向【丁：不修，上移 goal 层】——承认 task 层判据是一次性的，

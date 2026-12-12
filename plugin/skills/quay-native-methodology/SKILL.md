@@ -6,6 +6,19 @@ allowed-tools: Read
 
 # quay-native-methodology
 
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:quay-native-methodology` (reference material — usually read, not run) | `$quay-native-methodology`, or read `SKILL.md` directly | `/quay-native-methodology`, or read `SKILL.md` directly |
+| subagent | not used (reference text; the G3 discipline it documents *requires* an independent auditor, which each caller's host must supply) | same | same |
+| cross-session | `ListAgents` → `SendMessage` | not available | not available |
+| MCP | none required to read this reference | none required | none required |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir |
+
 Portable reference material for quay's task-authoring/execution methodology: the `task check`
 gate contract, the directive out-of-band-steering lifecycle, the G3 independent-audit discipline,
 and the Layer-1/Layer-2 Skill structure precedent. This is the reusable operational subset only —

@@ -1,0 +1,56 @@
+name: Driver restart integration
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  # Share the main CI workflow's per-event/ref lock so the manual real-process gate cannot
+  # concurrently contend with its suite job on the same self-hosted machine.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  shipped-driver-restart:
+    runs-on: [self-hosted, tokyo-alpha]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      LC_ALL: C.UTF-8
+      LANG: C.UTF-8
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Point XDG_RUNTIME_DIR at the runner's user manager
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          if [ ! -d "/run/user/${uid}" ]; then
+            echo "FAIL: /run/user/${uid} is absent; systemd-run --user cannot work on this runner" >&2
+            exit 1
+          fi
+          echo "XDG_RUNTIME_DIR=/run/user/${uid}" >> "$GITHUB_ENV"
+      - name: Point TMPDIR at disk-backed runner temp
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_TEMP:-}" ]; then
+            echo "FAIL: RUNNER_TEMP is empty; refusing to put integration artifacts on /tmp" >&2
+            exit 1
+          fi
+          echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          echo "TMPDIR -> ${RUNNER_TEMP} (filesystem: $(stat -f -c %T "${RUNNER_TEMP}" 2>/dev/null || echo unreadable))"
+      - name: Install workspace dependencies
+        run: npm install
+      - name: Build the shipped layout (real build; the acceptance test only consumes it)
+        # BUILD-STAGE MEMORY CONTRACT (gap-build-stage-memory-scope-contract): same job-level 32 GiB
+        # ceiling as ci.yml's build step; each build inside it still gets its own
+        # `systemd-run --user --scope -p MemoryMax=…`, and a host with neither a scope nor an
+        # inherited hard cgroup REFUSES with a named reason rather than building unbounded.
+        run: node packages/quay/scripts/build-memory-scope.mjs --job-scope -- bash plugin/scripts/publish-dist-branch.sh --branch driver-restart-integration-verify
+      - name: Run shipped-layout driver restart acceptance (not the full suite)
+        run: env -u NODE_TEST_CONTEXT -u NODE_TEST_WORKER_ID QUAY_E2E_KERNEL_DIR="$PWD/plugin" node --experimental-strip-types --test --test-concurrency=1 test/integration/driver-restart-busy-e2e.integration.mjs

@@ -26,13 +26,18 @@
 // the test rather than skipping it — "could not evaluate" must never wear the same shape as
 // "evaluated and fine" (硬规则 3b).
 //
-// THE FOUR ARMS, and what each one would catch:
+// THE ARMS, and what each one would catch:
 //
 //   A (production carrier)  The shipped AC-912 criterion, run in THIS tree, is exit 0 with its
 //                           `OK: 10 internal shims deleted` echo, AND each of the 10 paths is
 //                           absent from disk. The green reading comes from the real tree, not from
 //                           a fixture (硬规则 4 推论三: a criterion only a fixture can satisfy
-//                           proves "can produce", not "has produced").
+//                           proves "can produce", not "has produced"). PLUS (since
+//                           `gap-ac911-loaded-version-third-src-root-shim`) an ENUMERATED reading of
+//                           the REAL tree: the `packages/quay/src/*.ts` files carrying AC-911's
+//                           `FORWARDING re-export` header must be exactly `["abi.ts","config.ts"]`,
+//                           so the next `refactor: split …` that leaves a new shim reds in CI instead
+//                           of surviving until someone re-runs AC-911 by hand.
 //   B (discriminating negative control — the core of this file)
 //                           A scratch root carrying the 10 forwarding files WITHOUT the header
 //                           comment, plus the two surviving public-ABI files copied from this tree
@@ -47,6 +52,9 @@
 //                           (naming `adr-store`) while the mutated text is GREEN. If the
 //                           extraction/execution path ever stopped reaching the criterion, the
 //                           mutation would stop flipping the outcome and this arm would red.
+//   D (allowlist takeable-false)  The arm-A src-root allowlist must THROW when a third header-bearing
+//                           file is present, and must still throw when a header SWAP keeps the count
+//                           at 2 — otherwise arm A's guard would be an always-green constant.
 //
 // ⛔ This file does NOT re-implement either predicate, does NOT write the expected outcomes as
 // boolean constants, and does NOT read AC-911 from a constant copied into the test: every reading
@@ -144,6 +152,48 @@ function headerBearingCount(root) {
     .readdirSync(src)
     .filter((n) => n.endsWith(".ts"))
     .filter((n) => fs.readFileSync(path.join(src, n), "utf8").includes("FORWARDING re-export")).length;
+}
+
+/**
+ * The COMPLETE allowlist of files that may sit directly under `packages/quay/src` and carry AC-911's
+ * `FORWARDING re-export` header — the two permanent public-ABI files, spelled out. This is the
+ * suite-level guard `gap-ac911-loaded-version-third-src-root-shim` adds: `d047b0156` left a THIRD
+ * forwarding face (`loaded-version.ts`) at the src root on 2026-10-29 and nothing in CI noticed,
+ * because AC-911 had left the re-verification domain after GOAL-907 was marked achieved. A count of 2
+ * cannot tell you WHICH two (硬规则 3 / 4b), so a rename-and-recreate pair would read the same.
+ */
+const SRC_ROOT_HEADER_ALLOWLIST = ["abi.ts", "config.ts"];
+
+/**
+ * The NAMES (sorted) of the `*.ts` files directly under `<root>/packages/quay/src` — ⛔ not its
+ * subdirectories — whose body carries the `FORWARDING re-export` header. An enumeration, so callers
+ * can compare against a literal allowlist instead of a bare count.
+ */
+function headerBearingFiles(root) {
+  const src = path.join(root, "packages", "quay", "src");
+  if (!fs.existsSync(src)) return [];
+  return fs
+    .readdirSync(src, { withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(".ts"))
+    .map((e) => e.name)
+    .filter((n) => fs.readFileSync(path.join(src, n), "utf8").includes("FORWARDING re-export"))
+    .sort();
+}
+
+/**
+ * Assert the tree's src-root header-bearing file set is EXACTLY `SRC_ROOT_HEADER_ALLOWLIST`.
+ * Prints the actual list on every run, so a red names what appeared rather than reporting "3 !== 2".
+ * ⛔ The `label` is part of the message: the same assertion is expected to PASS on the real tree
+ * (arm A) and to THROW on the fixture carrying a third header-bearing file (arm D).
+ */
+function assertHeaderAllowlist(root, label) {
+  const actual = headerBearingFiles(root);
+  console.log(`[${label}] FORWARDING-bearing src-root files = ${JSON.stringify(actual)}`);
+  assert.deepEqual(
+    actual,
+    SRC_ROOT_HEADER_ALLOWLIST,
+    `${label}: packages/quay/src/*.ts may carry the FORWARDING header on exactly ${JSON.stringify(SRC_ROOT_HEADER_ALLOWLIST)}, found ${JSON.stringify(actual)}`,
+  );
 }
 
 /**
@@ -247,6 +297,62 @@ test("arm A — the shipped AC-912 criterion is TRUE on this tree and the 10 fil
   for (const keep of PUBLIC_SURFACE) {
     const p = path.join(REPO, "packages", "quay", "src", keep);
     assert.ok(fs.existsSync(p), `packages/quay/src/${keep} is the permanent public surface — it must still exist`);
+  }
+
+  // …and AC-911's header predicate must read EXACTLY the two public files on the REAL tree. This is
+  // the suite-level guard for the gap the third forwarding face (`loaded-version.ts`, created by
+  // `d047b0156`) fell through: AC-911 counting header-bearing files was true at the time and then
+  // stopped being re-evaluated, so a new face survived five+ weeks. Enumeration (names) — not a
+  // count — is what makes a NEW header-bearing root file, or a rename, red HERE next time.
+  assertHeaderAllowlist(REPO, "arm A");
+});
+
+// ── arm D: the src-root header allowlist is takeable-false (it is not an always-green constant) ────
+
+test("arm D — a THIRD header-bearing src-root file flips the allowlist assertion RED (machine-checked, not a boolean)", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ac912-allowlist-"));
+  try {
+    const src = path.join(root, "packages", "quay", "src");
+    fs.mkdirSync(src, { recursive: true });
+    for (const keep of SRC_ROOT_HEADER_ALLOWLIST) {
+      fs.copyFileSync(path.join(REPO, "packages", "quay", "src", keep), path.join(src, keep));
+    }
+
+    // Control 1 — the two-file tree passes: the assertion is not "always throws".
+    assert.deepEqual(headerBearingFiles(root), SRC_ROOT_HEADER_ALLOWLIST, "the two-file fixture must read the allowlist");
+    assert.equal(headerBearingCount(root), 2, "the fixture must carry exactly 2 header-bearing files");
+    assert.doesNotThrow(() => assertHeaderAllowlist(root, "arm D clean"), "the two-file tree must PASS the allowlist");
+
+    // Control 2 — ONE more header-bearing file, the exact shape `d047b0156` left behind. The SAME
+    // assertion must now throw: the guard is takeable-false on the defect it exists to catch.
+    fs.writeFileSync(
+      path.join(src, "loaded-version.ts"),
+      `// loaded-version.ts — FORWARDING re-export (reproduced third face)\nexport * from "./core/loaded-version.ts";\n`,
+      "utf8",
+    );
+    assert.deepEqual(
+      headerBearingFiles(root),
+      ["abi.ts", "config.ts", "loaded-version.ts"],
+      "the third face must be visible to the enumeration",
+    );
+    assert.equal(headerBearingCount(root), 3, "the count route must also see the third face");
+    assert.throws(
+      () => assertHeaderAllowlist(root, "arm D third"),
+      /may carry the FORWARDING header on exactly/,
+      "a third header-bearing src-root file must RED the allowlist (otherwise this arm is an idle spin)",
+    );
+
+    // Control 3 — the discrimination the COUNT cannot make: drop `abi.ts` and keep the third face ⇒
+    // header count is back to 2 (AC-911's `wc -l` form would read GREEN) while the allowlist still reds.
+    fs.rmSync(path.join(src, "abi.ts"));
+    assert.equal(headerBearingCount(root), 2, "a rename-and-recreate tree reads 2 by count — exactly why a count is not the guard");
+    assert.throws(
+      () => assertHeaderAllowlist(root, "arm D swap"),
+      /may carry the FORWARDING header on exactly/,
+      "a header swap that preserves the count must still RED the allowlist (it compares names, not a number)",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

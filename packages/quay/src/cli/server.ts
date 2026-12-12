@@ -69,7 +69,7 @@ import { resolveServeEnvelope, scopeLaunchArgv, serveScopeUnavailableReport } fr
 // `loaded-version.ts`，`plugin/scripts/driver-runtime.ts` 从同一处 import）。⛔ 这里不再手搓一份
 // 「读 /proc/<pid>/cmdline 取版本」的判据（两份 = 漂移，且内核那份在 linked worktree 里会被重定位到
 // 主检出，读数会反映主检出的代码而不是被测代码）。
-import { serveHostLoadedVersionReading } from "../loaded-version.ts";
+import { serveHostLoadedVersionReading } from "../core/loaded-version.ts";
 import type { CliCtx } from "./context.ts";
 
 // The serve host's in-memory ceiling is SINGLE-SOURCED in the Core leaf `../serve/serve-heap-cap.ts`
@@ -954,11 +954,18 @@ async function lifecycleCommand(verb: "start" | "add" | "stop" | "restart", { fl
       continue;
     }
     if (verb === "stop") {
-      if (!st.running) {
+      // ⛔ 判据是「有没有承载进程」(`driver_alive`)，⛔ **不是** `running`：自 gap-meta-anchorhosts 起
+      // `running` 还要求「该 kind 的循环在推进」，而一个**停摆**的 kind（running=false / driver_alive=true）
+      // 恰恰是操作员最想 stop 的那一个 —— 只看 `running` 会把它读成 `already-stopped` 并**什么都不做**
+      // （硬规则 4b 的镜像：一个代理量在停摆时恰好看不出停摆，于是「该停的东西」被当成「已经停了」）。
+      if (!st.running && !st.driverAlive) {
         results.push({ name, outcome: "already-stopped", pid: null, detail: "driver was not running" });
         continue;
       }
       const r = runDriver("stop", kind, ["--kind", kind], workspaceRoot);
+      // ⚠️ 残留（如实登记，⛔ 不静默）：`!running` 这条二次确认对一个**已经停摆**的 kind 是空转的
+      // （它停之前就是 false）。停机是否生效的**权威**判据是内核的退出码 —— `stopKindViaAnchor` 等该
+      // kind 的循环收尾并在收不到尾时 `return 1`（`stop-failed`）。故这里 `r.ok &&` 是承重的那一半。
       const ok = r.ok && (await waitUntil(async () => !driverRunning(workspaceRoot, kind).running, DRIVER_TRANSITION_TIMEOUT_MS));
       results.push(
         ok

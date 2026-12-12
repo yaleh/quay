@@ -81,9 +81,12 @@ jobs:
     # server-restart* / verification-marginal-return 等），10 分钟这个字面量已经不够。⛔ 不是回归，
     # 是套件规模增长追上了预算；把预算调宽，⛔ 不要把并发再往上堆（4 核 runner，堆并发只加剧争用，
     # 参见下面「Run tests」步骤自己的注释）。
-    # 上面这段全部是 ubuntu-latest 4 核时代的记录，保留是因为回退时（见上）这个 25 分钟预算和
+    # 上面这段全部是 ubuntu-latest 4 核时代的记录，保留是因为回退时（见上）这个预算和
     # --test-concurrency=8 要一起恢复；tokyo-alpha 是 128 核，budget 留宽松值即可，不必收紧。
-    timeout-minutes: 25
+    # 2026-11-06: 25 → 40。runner 容器加了 --cpus=32 --memory=64g（见 gh-runner-quay.service），
+    # 同一套件在 32 核配额下会比原来（无上限、~nproc 车道）慢；25 分钟会把它砍在中途。
+    # ⛔ 恢复 25 的前提是 CI 移到独立宿主，或 process-budget 读数修好后车道数自然收敛。
+    timeout-minutes: 40
     # 2026-09-16 (gap-tokyo-alpha-runner-env-lacks-pyyaml-suite-red): the job DECLARES the locale it
     # runs the suite under instead of inheriting whatever the runner host happens to be. Two
     # order-sensitive assertions — plugin/test/test-file-snapshot.test.mjs and
@@ -181,8 +184,8 @@ jobs:
           # (cli.test.mjs et al.), which only Node >=23 runs natively. Bumped
           # 20 -> 24 (one version inside the unflagged strip-types range, with
           # headroom). This is the CI RUNNER version only — `engines` stays
-          # >=20.0.0, and the distributed tarball's Node-20 floor is proven
-          # separately by the dist-verify-node-floor job below.
+          # >=20.0.0, and the distributed tarball's Node-20 floor is a release/build concern
+          # (verified by the real release pipeline or a human audit), not an automated test job.
           node-version: '24'
       - name: Install suite runtime prerequisites
         # This suite is NOT self-contained — the PRODUCT's own shell scripts shell out to
@@ -314,8 +317,59 @@ jobs:
         # into place fixes this for CI AND matches what README's "Option B — from source" already
         # promises a human contributor (git clone + npm install, nothing about .quay/config.yml).
         run: cp .quay/config.yml.example .quay/config.yml
+      - name: Build the dist bundles (real build; the test entry only consumes them)
+        # The build is a real build step, not a test: scripts/test.sh no longer builds. Keeping it
+        # outside the test process removes esbuild/systemd/cgroup availability from the test path.
+        #
+        # BUILD-STAGE MEMORY CONTRACT (gap-build-stage-memory-scope-contract): the step runs inside
+        # ONE job-level 32 GiB ceiling (`--job-scope`), and each build inside it still creates its own
+        # per-build `systemd-run --user --scope` with MemoryMax=4G. `--job-scope` is what makes the
+        # accepted CI degradation real rather than asserted: if a user scope is unavailable (the
+        # runner container runs a user manager with no `/run/user/0/bus`, where `--unit` failed but
+        # `--scope` works) it establishes the ceiling at system level, and if neither exists it
+        # REFUSES with a named reason instead of running an unbounded esbuild. Every mode is recorded
+        # as a `[quay-build-memory]` JSON record with scopeMode / requestedLimit / measured
+        # memory.max / memory.peak / oom_kill.
+        run: |
+          node packages/quay/scripts/build-memory-scope.mjs --job-scope -- bash -c '
+            set -euo pipefail
+            node packages/quay/scripts/build-dist.mjs
+            node packages/quay-native/scripts/build-dist.mjs
+            bash plugin/scripts/sync-vendor.sh --sync-dist
+          '
       - name: Run tests
         # ADR-019/DIR-109 (M173): canonical entrypoint — scripts/test.sh owns the test-file glob.
+        #
+        # ── 2026-11-06: the cap is BACK, now as a HOST BUDGET (gap-ci-self-hosted-runner-shares-
+        #    fleet-host) ─────────────────────────────────────────────────────────────────────────
+        # The 2026-09-16 removal below is NOT contradicted: it was justified by "this cap hides
+        # real test defects", the three defects it named were root-caused and are still fixed, and
+        # nobody is re-capping them. What changed is the OTHER premise — that this runner is CI's
+        # alone. Measured 2026-11-06: `gh-runner-quay.service` (this ephemeral runner, container
+        # `/system.slice/docker-<id>.scope`) and the local quay driver fleet run on the SAME 128
+        # vCPU / 246 GB host, and the per-repo suite lock (plugin/scripts/suite-lock-slots.ts) is
+        # structurally blind to it — different checkout, different cgroup, same machine. Left
+        # host-derived, this job's knobs read `nproc`: it bootstraps `.quay/config.yml` from the
+        # example (`suite: max_oversubscription: 1`) ⇒ main `floor(128 × 1 / 1)` = 123 lanes, plus
+        # 64 serial + 64 lowconc — a FOURTH concurrency source that no fleet budget covers.
+        # The value is a LITERAL on purpose: a host-derived one IS the defect on this box (硬规则 4
+        # 推论二 — "equivalent to no limit" describes the host, not the intent).
+        # Derivation (docs/analysis/suite-perfile-duration-baseline.json: 949 files, Σ 10,658 s,
+        # LPT makespan): c=16 ⇒ 666 s, c=24 ⇒ 444 s, c=123 ⇒ 283 s, and 283 s is the FLOOR set by
+        # the longest single file (ready-pool-check, 283 s) — past ~24 lanes the suite buys
+        # nothing. 16 (main) + 4 (serial) + 4 (lowconc) = 24 concurrent test workers, the same
+        # share the human's 2026-11-06 ruling assigns quay's own fleet (`.quay/config.yml`
+        # `max_oversubscription: 0.1875` ⇒ ≈24 lanes on this box). 24 + 24 is the host's design
+        # point for this project, not two budgets silently stacked.
+        # ⛔ The three numbers are the workflow's, and `docs/operations/host-budget.md` must agree
+        # with them: `plugin/test/ci-bounded-concurrency.test.mjs` fails if that doc stops naming
+        # this job (or its budget) as a host consumer.
+        # ⛔ The scope wrapper is not decoration: `systemd-run --unit=quay-ci-suite-<run>-<attempt>`
+        # is what makes this job's cgroup READABLE and DISTINGUISHABLE from the fleet's next to it
+        # on the same host. The suite fails outright if the scope was not actually established
+        # (硬规则 3b: an unestablished scope must not look like a green run).
+        #
+        # ── 2026-09-16 history (unchanged) ──────────────────────────────────────────────────────
         # 2026-09-16 (gap-suite-not-robust-at-high-derived-concurrency): the `--test-concurrency=16`
         # cap is REMOVED — back to `default_test_concurrency()`'s host reading. The cap was a literal
         # that happened to equal the dev machines' core count (硬规则 4 推论二: a number that is
@@ -343,72 +397,42 @@ jobs:
         # gap-split-or-commit-not-continuously-checked: scripts/test.sh itself now also runs the
         # whole-task-store split-or-commit scan (DIR-026) on every invocation — this job inherits
         # that via this same `bash scripts/test.sh` call; no separate CI job was added for it.
-        run: bash scripts/test.sh
         env:
           GH_TOKEN: ${{ github.token }}
-
-  # M120 (DIR-060): floor-verification. The distributed npm-pack tarball's `bin`
-  # is dist/quay.js and MUST run on the DECLARED floor (Node 20) — native `.ts`
-  # needs Node >=23, which is exactly the regression the real v0.3.5 release hit.
-  # This mirrors release.yml's dist-verify-node-floor, but self-builds the
-  # tarball (no GitHub Release exists on a push/PR). A hard, runnable check.
-  #
-  # DIR-111/ADR-019 decision #5: this job IS this repo's "packaging e2e" category — it builds the
-  # real distributable artifact, installs it, and runs it on the declared Node floor. It is
-  # explicitly NOT a `node --test *.test.mjs` suite and is NOT covered by `scripts/test.sh`/the
-  # `test` job above; a green `test` job run says nothing about whether packaging itself works.
-  dist-verify-node-floor:
-    # The nightly `schedule` tick exists for the channel gate ONLY (see the `on:` block).
-    if: github.event_name != 'schedule'
-    # self-hosted (gap-metered-hosted-runner-jobs-to-self-hosted, AC-319): the metered
-    # ubuntu-latest gate refused to START this job on 2026-09-24 (annotation: "recent account
-    # payments have failed"). The Node 20 FLOOR this job exists to prove is unaffected — it is
-    # supplied by the actions/setup-node step below, NOT by the runner image (tokyo-alpha ships a
-    # node v10 with no npm; every node/npm/npx invocation here is downstream of setup-node).
-    runs-on: [self-hosted, tokyo-alpha]
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # list-files=0 CI 根因 (2026-08-28): 默认浅克隆 (depth 1) 缺
-          # test-group-downgrade-check 的 enforcement baseline 8ea050c7 → NOT-EVALUATED exit 2 →
-          # scripts/test.sh --list-files 空输出 → test-coverage-check --selftest AC5 fail。
-          # fetch-depth: 0 = 全量历史, baseline 存在, 守卫可评估。
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Confirm the runner is really on the declared floor (Node 20)
-        run: node --version | grep -E '^v20\.'
-      - name: Build the npm-pack tarball (build-dist.sh runs fine under Node 20)
-        run: |
-          npm install
-          bash packages/quay/scripts/package.sh
-      - name: Install the tarball on Node 20 and run its packaged bin
+          # The two PHASE lanes. `--test-concurrency` bounds only the main phase: without these,
+          # serial and lowconc fall back to `sanitized host reading` = 64 each on this box, i.e. a
+          # "bounded" suite would still open 128 extra workers (see the header above).
+          QUAY_SERIAL_CONCURRENCY: "4"
+          QUAY_LOWCONC_CONCURRENCY: "4"
+          # Prebuilt-dist provenance (gap-worktree-prebuild-dist-contract): CI builds in the step
+          # above, the mechanical fan-in builds (or reuses a tree-keyed cache) before its scoped
+          # gate. scripts/test.sh's preflight echoes this token, and the fan-in trace records the
+          # same vocabulary in `prebuiltSource` — ONE contract, two runners, one grep.
+          QUAY_PREBUILT_DIST_SOURCE: ci-build-step
         run: |
           set -euo pipefail
-          TGZ="$(ls -1t packages/quay/quay-*.tgz | head -1)"
-          echo "Installing ${TGZ} on $(node --version)"
-          npm install -g "${TGZ}"
-          # gap-ac86 (2026-08-16): the npm-installed `quay` bin is a SYMLINK to dist/quay.js, and
-          # the bundle's main-entry guard (packages/quay/bin/quay.ts:230) compares process.argv[1]
-          # to import.meta.url — a symlink path never equals the realpath URL, so the CLI `run()`
-          # is never reached via the symlink and `quay --version` prints nothing (exit 0). That
-          # symlink/main-entry mismatch is a KNOWN latent defect (separate task; touches the CLI
-          # source, outside this job). To make THIS floor check non-vacuous we resolve the realpath
-          # and assert the bundled CLI ACTUALLY produces the version on the declared floor: a broken
-          # tarball, a Node-20-unrunnable bundle, or a regression where --version emits nothing all
-          # fail here (AC86 判据 能取假 — not just exit code, but real output).
-          QUAY_BIN="$(command -v quay)"
-          QUAY_REAL="$(node -p "require('fs').realpathSync(process.argv[1])" "${QUAY_BIN}")"
-          echo "installed bin: ${QUAY_BIN} -> ${QUAY_REAL}"
-          VERSION_OUT="$(node "${QUAY_REAL}" --version)"
-          echo "quay --version on $(node --version): ${VERSION_OUT}"
-          test -n "${VERSION_OUT}"
-          node "${QUAY_REAL}" --help >/dev/null
-          echo "dist-verify-node-floor OK: packaged bin runs and emits version on $(node --version)"
+          # `systemd-run --user` needs the user manager's runtime dir. The runner image injects it
+          # through `/actions-runner/.env` (see .github/runner/Dockerfile trap #3); the fallback is
+          # derived from the uid, never a hardcoded user — and if the manager is not there, the
+          # scope below fails LOUDLY instead of the suite running unenveloped.
+          : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+          export XDG_RUNTIME_DIR
+          QUAY_CI_SCOPE_UNIT="quay-ci-suite-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          export QUAY_CI_SCOPE_UNIT
+          echo "Run tests inside the named cgroup scope: ${QUAY_CI_SCOPE_UNIT}.scope"
+          systemd-run --user --scope --collect --quiet \
+            --unit="${QUAY_CI_SCOPE_UNIT}" \
+            -p MemoryAccounting=yes -p OOMPolicy=continue \
+            bash -c '
+              set -euo pipefail
+              cg="$(cat /proc/self/cgroup)"
+              echo "CI_SCOPE_CGROUP: ${cg}"
+              case "${cg}" in
+                *"/${QUAY_CI_SCOPE_UNIT}.scope"*) ;;
+                *) echo "FAIL: the suite is NOT inside the declared scope ${QUAY_CI_SCOPE_UNIT}.scope — refusing to report a run whose cgroup claim is unestablished" >&2; exit 1 ;;
+              esac
+              exec bash scripts/test.sh --test-concurrency=16
+            '
 
   # M132 (exp5-M-VERSION-CHECK-CI): fail-closed version consistency gate.
   # Runs version-consistency-check.ts on every push; fails the build if any

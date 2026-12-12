@@ -20,9 +20,10 @@
 //
 //   ① SINGLE DEFINITION — each name has exactly ONE `function`/`const … = function` declaration on
 //      the three trees the AC scans (`packages/quay/src`, `plugin/scripts`, `scripts`), and it is
-//      under `packages/quay/src/kernel/`.
+//      under its shared-leaf home: `packages/quay/src/kernel/` (generic primitives) or its sibling
+//      `packages/quay/src/domain/` (the Touches pipeline, moved there from kernel/ on 2026-12-09).
 //   ② IDENTITY — the product entry (task-parsing.ts), the mechanism entry (task-schema.ts) and the
-//      kernel leaf expose the SAME function object. A re-introduced local copy breaks this even if
+//      shared leaf expose the SAME function object. A re-introduced local copy breaks this even if
 //      its body is byte-identical.
 //   ③ BEHAVIOR — `null` fail-closed shape (countAcCheckboxes), nested full-width paren stripping
 //      (stripTrailingFullWidthAnnotation), whole-segment wildcard expansion (expandGlob). These are
@@ -47,7 +48,7 @@ import {
   stripTouchQuotes as kernelStripTouchQuotes,
   normalizeTouchEntry as kernelNormalizeTouchEntry,
   parseTouchBulletPaths as kernelParseTouchBulletPaths,
-} from "../src/kernel/touches-annotation.ts";
+} from "../src/domain/touches-annotation.ts";
 import { expandGlob } from "../src/kernel/glob-expand.ts";
 import { extractSection } from "../src/kernel/extract-section.ts";
 import { findShapeSection } from "../src/kernel/task-shape-artifacts.ts";
@@ -59,10 +60,26 @@ import { parseTouchPaths as coreParseTouchPaths } from "../src/observation/block
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
 
-// ── ① ONE definition, and it lives in kernel/ ────────────────────────────────────────────────────
+// ── ① ONE definition, and it lives in the shared leaf layer ──────────────────────────────────────
 // Same surfaces the task's AC1/AC2 scan (by position — declaration lines, never prose mentions).
+//
+// TWO homes, one layer. The Touches-entry judges moved with their module out of `kernel/` into the
+// sibling `domain/` package (task gap-routine-architecture-analysis-god-package-kernel-domain-vs-
+// primitives-mix: `kernel/` is a primitives-only sink; the Touches pipeline is task-domain logic).
+// Both directories are BELOW every consumer and import only their own layer + node builtins, so the
+// single-definition property is unchanged — what moved is the expected DIRECTORY, per judge.
 const SCAN_TREES = ["packages/quay/src", "plugin/scripts", "scripts"];
-const JUDGES = ["countAcCheckboxes", "stripTrailingFullWidthAnnotation", "stripTouchAnnotation", "stripTouchQuotes", "normalizeTouchEntry", "parseTouchBulletPaths", "expandGlob", "extractSection"];
+const JUDGE_HOME = {
+  countAcCheckboxes: "packages/quay/src/kernel/",
+  stripTrailingFullWidthAnnotation: "packages/quay/src/domain/",
+  stripTouchAnnotation: "packages/quay/src/domain/",
+  stripTouchQuotes: "packages/quay/src/domain/",
+  normalizeTouchEntry: "packages/quay/src/domain/",
+  parseTouchBulletPaths: "packages/quay/src/domain/",
+  expandGlob: "packages/quay/src/kernel/",
+  extractSection: "packages/quay/src/kernel/",
+};
+const JUDGES = Object.keys(JUDGE_HOME);
 
 function walkTs(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -77,7 +94,7 @@ function walkTs(dir, out = []) {
   return out;
 }
 
-test("① each pure judge is DECLARED exactly once, under packages/quay/src/kernel/", () => {
+test("① each pure judge is DECLARED exactly once, under its shared-leaf home (kernel/ or domain/)", () => {
   const files = SCAN_TREES.flatMap((rel) => walkTs(path.join(REPO_ROOT, rel)));
   assert.ok(files.length > 100, `scan surface must be real, found ${files.length} .ts files`);
 
@@ -91,8 +108,8 @@ test("① each pure judge is DECLARED exactly once, under packages/quay/src/kern
       .map(({ abs }) => abs);
     assert.equal(hits.length, 1, `${name} must have exactly 1 definition, found ${hits.length}: ${hits.join(", ")}`);
     assert.ok(
-      hits[0].startsWith("packages/quay/src/kernel/"),
-      `${name} definition must live under packages/quay/src/kernel/, got ${hits[0]}`,
+      hits[0].startsWith(JUDGE_HOME[name]),
+      `${name} definition must live under ${JUDGE_HOME[name]}, got ${hits[0]}`,
     );
   }
 });

@@ -15,6 +15,7 @@ import {
   withFileLock,
   slugify,
   makeAssertSafeId,
+  walkCarrierStore,
 } from "../src/core/frontmatter-store-base.ts";
 
 // Every tmp dir is removed once at the end of this file (the carrier-array + after() pattern) — a
@@ -155,4 +156,107 @@ test("makeAssertSafeId keeps each store's kind word distinct in the message (no 
   const goal = makeAssertSafeId("goal", [/^GOAL-\d{3,}$/, /^AC-\d{3,}$/], "GOAL-NNN or AC-NNN (>=3 digits)");
   assert.throws(() => adr("nope"), /^Error: invalid ADR id "nope": must match ADR-NNN \(>=3 digits\)$/);
   assert.throws(() => goal("nope"), /^Error: invalid goal id "nope": must match GOAL-NNN or AC-NNN \(>=3 digits\)$/);
+});
+
+// gap-routine-semantic-dedup-scan-store-listwithmalformed-four-copies: the four
+// Core stores (adr/document/goal/meta) each carried a byte-identical tolerant
+// walk. It now lives once in `walkCarrierStore`; these tests pin the MECHANICS
+// all four depend on, so a store cannot quietly re-inline its own copy again.
+
+function seedCarrier(dir, name, raw) {
+  fs.writeFileSync(path.join(dir, name), raw);
+}
+
+test("walkCarrierStore returns parseable items + one {file,error} per unparseable carrier", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-001-a.md", "---\nid: X-001\ntitle: one\n---\nbody\n");
+  seedCarrier(dir, "X-002-b.md", "---\nid: X-002\ntitle: two\n---\nbody\n");
+  seedCarrier(dir, "X-003-bad.md", "no frontmatter here\n");
+  const { items, malformed } = walkCarrierStore({
+    dir,
+    filePredicate: (f) => f.startsWith("X-"),
+    parse: parseFrontmatter,
+    toViewModel: (frontmatter, body, updatedAt) => ({ id: frontmatter.id, title: frontmatter.title, body, updatedAt }),
+  });
+  assert.deepEqual(items.map((i) => i.id), ["X-001", "X-002"], "both parseable carriers are returned");
+  assert.deepEqual(malformed, [{ file: "X-003-bad.md", error: "malformed file: missing YAML frontmatter block" }]);
+  assert.equal(typeof items[0].updatedAt, "number", "stat mtime rides along");
+});
+
+test("walkCarrierStore ignores files outside the name predicate (no .md / other prefix)", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-001-a.md", "---\nid: X-001\n---\nbody\n");
+  seedCarrier(dir, "Y-001-other.md", "---\nid: Y-001\n---\nbody\n");
+  seedCarrier(dir, "X-002-notes.txt", "not a carrier\n");
+  const { items, malformed } = walkCarrierStore({
+    dir,
+    filePredicate: (f) => f.startsWith("X-"),
+    parse: parseFrontmatter,
+    toViewModel: (frontmatter) => ({ id: frontmatter.id }),
+  });
+  assert.deepEqual(items.map((i) => i.id), ["X-001"]);
+  assert.deepEqual(malformed, [], "non-carrier files are not even read");
+});
+
+test("walkCarrierStore keeps a missing carrier DIRECTORY loud (readdirSync is not caught)", () => {
+  const missing = path.join(os.tmpdir(), `frontmatter-store-base-missing-${process.pid}-${Date.now()}`);
+  assert.throws(
+    () =>
+      walkCarrierStore({
+        dir: missing,
+        filePredicate: () => true,
+        parse: parseFrontmatter,
+        toViewModel: () => ({}),
+      }),
+    /ENOENT/,
+  );
+});
+
+test("walkCarrierStore keeps an unreadable FILE loud (readFileSync is not caught)", () => {
+  const dir = tmpDir();
+  // A DIRECTORY whose name matches the predicate: readdirSync lists it, readFileSync throws EISDIR.
+  fs.mkdirSync(path.join(dir, "X-001-dir.md"));
+  assert.throws(
+    () =>
+      walkCarrierStore({
+        dir,
+        filePredicate: (f) => f.startsWith("X-"),
+        parse: parseFrontmatter,
+        toViewModel: () => ({}),
+      }),
+    /EISDIR|EACCES/,
+  );
+});
+
+test("walkCarrierStore applies postProcess over the FULL list, then filters, then id-sorts", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-002-b.md", "---\nid: X-002\nstatus: done\n---\nbody\n");
+  seedCarrier(dir, "X-001-a.md", "---\nid: X-001\nstatus: todo\n---\nbody\n");
+  let seenByPostProcess = [];
+  const { items } = walkCarrierStore({
+    dir,
+    filePredicate: (f) => f.startsWith("X-"),
+    parse: parseFrontmatter,
+    toViewModel: (frontmatter) => ({ id: frontmatter.id, status: frontmatter.status }),
+    filters: [(item) => item.status === "todo"],
+    postProcess: (all) => {
+      seenByPostProcess = all.map((i) => i.id).sort();
+    },
+  });
+  assert.deepEqual(seenByPostProcess, ["X-001", "X-002"], "postProcess sees the full pre-filter list");
+  assert.deepEqual(items.map((i) => i.id), ["X-001"], "filters apply AFTER postProcess");
+});
+
+test("walkCarrierStore sorts by id (not readdir order)", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-010-j.md", "---\nid: X-010\n---\nbody\n");
+  seedCarrier(dir, "X-002-b.md", "---\nid: X-002\n---\nbody\n");
+  seedCarrier(dir, "X-001-a.md", "---\nid: X-001\n---\nbody\n");
+  const { items } = walkCarrierStore({
+    dir,
+    filePredicate: (f) => f.startsWith("X-"),
+    parse: parseFrontmatter,
+    toViewModel: (frontmatter) => ({ id: frontmatter.id }),
+  });
+  assert.deepEqual(items.map((i) => i.id), ["X-001", "X-002", "X-010"]);
 });

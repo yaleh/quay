@@ -48,13 +48,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // getArgValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { helpExit, readFileSafe, createSelftest, flagValue } from "./gate-script-base.ts";
+import { helpExit, readFileSafe, createSelftest, flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { canonicalTestFiles } from "./canonical-test-files.ts";
+import { git as runGit } from "./git-runner.ts";
 export { canonicalTestFiles };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -86,13 +86,23 @@ export function groupOfSource(src: string): string {
   return m ? m[1] : "engine";
 }
 
+/** The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`, runId
+ *  `semantic-dedup-scan-1796827307783`); what stays here is this file's fold — `allowFail` decides
+ *  whether a failed read is thrown or returned as the status the callers branch on.
+ *
+ *  ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
+ *  the file's ONE git exit. `ls-tree -r --name-only` feeds a PRESENCE SET compared against the
+ *  caller's input paths, and `git grep -n <rev>` output is parsed as `<rev>:<path>:<line>:<text>` —
+ *  a C-quoted non-ASCII test path would silently read as missing / unparseable. (The shared runner
+ *  adds the flag for every call.) */
 function git(root: string, args: string[], allowFail = false): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
-  const status = r.status ?? 1;
-  if (!allowFail && status !== 0) {
-    throw new Error(`git ${args[0]} failed (exit ${status}): ${(r.stderr || r.stdout || "").trim().slice(0, 500)}`);
+  const r = runGit(root, args);
+  // `-1` = the process never ran; keep it distinguishable from a measured exit 1 (hard rule 3b).
+  const status = r.status === -1 ? 1 : r.status;
+  if (!allowFail && r.status !== 0) {
+    throw new Error(`git ${args[0]} failed (exit ${r.status}): ${(r.stderr || r.stdout || (r.status === -1 ? "git could not be invoked" : "")).trim().slice(0, 500)}`);
   }
-  return { status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  return { status, stdout: r.stdout, stderr: r.stderr };
 }
 
 // ── git set helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -480,7 +490,7 @@ export function runSelftest(): boolean {
   return st.report();
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isDirect = isDirectEntry(import.meta, undefined, "test-group-downgrade-check");
 if (isDirect) {
   process.exit(main(process.argv));
 }

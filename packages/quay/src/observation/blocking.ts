@@ -15,7 +15,7 @@ import { parseFrontmatter } from "../core/frontmatter-store-base.ts";
 // gap-routine-semantic-dedup-scan-strip-touch-annotation for the composite entry strip, and
 // gap-routine-semantic-dedup-scan-parse-touch-paths for the whole bullet→path pipeline). The kernel
 // is the one location both layers reach without a `packages/**` → `plugin/**` reverse edge.
-import { parseTouchBulletPaths } from "../kernel/touches-annotation.ts";
+import { parseTouchBulletPaths } from "../domain/touches-annotation.ts";
 import type { InFlightTask } from "./model.ts";
 
 // ── Cross-task blocking visibility (gap-webui-cross-task-blocking-visibility) ───────────────────
@@ -30,7 +30,7 @@ import type { InFlightTask } from "./model.ts";
 // PARSE-SOURCE NOTE (hard rule: single source of truth): the AUTHORITATIVE Touches parser is
 // plugin/scripts/touches-parser.ts (parseTouchEntries / extractTouchesSection). Core cannot import
 // plugin/ (packages/quay/src has zero plugin/ imports — readBoardLanding shells out instead), so the
-// ENTRY pipeline is the kernel leaf `packages/quay/src/kernel/touches-annotation.ts`'s
+// ENTRY pipeline is the kernel leaf `packages/quay/src/domain/touches-annotation.ts`'s
 // `parseTouchBulletPaths` — the same function object the plugin parser re-exports as
 // `parseTouchEntries` (reachable from both layers without a `packages/**` → `plugin/**` reverse edge;
 // it ships self-contained through build-plugin-dist's `coreSrcAliasPlugin`). Task
@@ -80,7 +80,7 @@ export function extractTouchesSection(body: string): { hasSection: boolean; sect
   return { hasSection, section: out.join("\n") };
 }
 
-// Touches-entry pipeline: ONE definition in the kernel leaf (`./kernel/touches-annotation.ts`),
+// Touches-entry pipeline: ONE definition in the kernel leaf (`./domain/touches-annotation.ts`),
 // shared with plugin/scripts/touches-parser.ts. This module used to carry a hand-maintained mirror of
 // both halves — the composite annotation strip (removed by
 // gap-routine-semantic-dedup-scan-strip-touch-annotation) and the eight-step bullet→path pipeline

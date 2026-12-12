@@ -157,7 +157,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import YAML from "yaml";
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
 // ⛔ THE ENGINE-MODULE LOADER IS SHARED, NOT COPIED (routine `architecture-analysis` finding
 // `dup-discovery-module-loader`): the resolve-then-lazily-import arrow, its "not found at …" / "import
@@ -176,7 +176,9 @@ export { pidAlive };
 // ⛔ `writeLastRun` is deliberately NOT imported: the resident advance must land the stamp in the SAME
 // write as the timestamp, so this routine uses its own `writeLastRunStamped` (see that function).
 import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+// `sleep` rides the same base import (semantic-dedup-scan finding `sleep-duplicates-existing-export`,
+// 2026-11-07): the budget lock's wait window used a private byte-identical copy of `gate-script-base.sleep`.
+import { isDirectEntry, sleep } from "./gate-script-base.ts";
 // The batch-appender body is shared, not copied (semantic-dedup-scan finding `jsonl-batch-appenders`,
 // 硬规则 5b): this file had TWO copies (carrier + ledger) of the same ensure-dir / stringify+newline /
 // single-append / return-count body. Both exported names below stay — sibling routines
@@ -486,25 +488,12 @@ export function parseDiscoveryMethodSection(raw: unknown): { config: DiscoveryMe
 }
 
 /** Read `.quay/config.yml` `loop.discovery_method:`. No config file / no `loop:` / no section ⇒
- *  `present:false` (off by default). Malformed YAML or a bad section ⇒ `error` set (fail-closed). */
+ *  `present:false` (off by default). Malformed YAML or a bad section ⇒ `error` set (fail-closed).
+ *  The `.quay/config.yml` envelope + its three-state contract live once in `loop-section-config.ts`
+ *  (semantic-dedup-scan finding `discovery-config-reader-template`); this call site keeps ONLY what
+ *  is its own — the loop key and `parseDiscoveryMethodSection`. */
 export function readDiscoveryMethodConfig(workspaceRoot: string): DiscoveryMethodConfigRead {
-  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (!fs.existsSync(configPath)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = YAML.parse(fs.readFileSync(configPath, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) {
-    return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  }
-  const raw = (loop as Record<string, unknown>).discovery_method;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseDiscoveryMethodSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "discovery_method", parseDiscoveryMethodSection);
 }
 
 /** THE one strict JSONL-object reader — the carrier and the ledger are both append-only JSONL, and
@@ -672,8 +661,6 @@ export interface BudgetLockHandle {
  *  are out of budget" must not be the same outcome (硬规则 3b). */
 export interface BudgetLockFailure { ok: false; code: "BUDGET_LOCK_TIMEOUT"; reason: string; waitedMs: number }
 export interface BudgetLock { acquire(lockPath: string): Promise<BudgetLockHandle | BudgetLockFailure> }
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Take the cross-process lock, with STALE-HOLDER RECOVERY. Two recoverable states:
  *    • the holder pid is DEAD (`pidAlive === false`) — recovered immediately;

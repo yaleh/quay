@@ -26,6 +26,7 @@ import {
   UNSATISFIABLE_AC_DECLARATION_PHRASES,
   UNSATISFIABLE_AC_AFTER_LANDING_PHRASES,
   UNSATISFIABLE_AC_HUMAN_GATE_PHRASES,
+  TEMPORAL_BOUND_OPERATORS,
 } from "../scripts/ready-pool-check.ts";
 
 test("store cache is CONTENT-KEYED: a task whose blob changed is re-read on the very next call", (t) => {
@@ -473,6 +474,46 @@ test("unsatisfiable-AC judge: 落地后 inside an EVIDENCE INSTRUCTION or a HYPO
   assert.equal(mixed.status, "hit");
   assert.equal(mixed.hits.length, META_UNSAT_REAL_DECLARATIONS.length, `only the ${META_UNSAT_REAL_DECLARATIONS.length} real declarations are named, got ${JSON.stringify(mixed.hits)}`);
   assert.equal(mixed.hits.includes(META_UNSAT_EVIDENCE_CLAUSE), false, "the evidence-instruction item is not named");
+});
+
+// ── gap-cross-project-dogfood-quay-self-usage-c1-5ibcgo ─────────────────────────────────────────────
+// A TEMPORAL BOUND is not a declaration: `续期到新日期（晚于落地时刻、不晚于落地后 30 天）` asks the
+// executor to pick a date INSIDE a window. It does not say the item is only satisfiable after landing,
+// yet the unannotated item was judged `hit` and the task was parked needs-human on 3 consecutive
+// rounds (the recorded reason in `.quay/needs-human-parking-recheck.json`). Verbatim production text.
+const DEADLINE_BOUND_SAMPLE =
+  "AC4（机制落点）只改 MANIFEST `adjudicated[]`：把 7 条 `reviewAfter` 续期到新日期（晚于落地时刻、不晚于落地后 30 天）；`catch-up-develop.reason` 的证据句换成 AC3① 的 goal-ref 读数；`suite-recovery-exhausted.reason` 写明 `steps.length === 0`（:3859）与 `certifiedRun === null`（blocked 的 \"no declared rung produced a complete verdict\"）是两条不同分支。**不改 Shape B 判定逻辑、不改四个 `conditionCmd`、不加永久豁免开关、不新增机制。** 贴 `git diff`。";
+
+test("unsatisfiable-AC judge: 落地后 as the OPERAND of a temporal bound (deadline) is NOT a declaration (gap-cross-project-dogfood-quay-self-usage-c1-5ibcgo)", () => {
+  // The closed enum is exported from ONE place and carries the comparison operators.
+  assert.ok(Array.isArray(TEMPORAL_BOUND_OPERATORS) && TEMPORAL_BOUND_OPERATORS.includes("不晚于"), "the bound-operator enum is exported (single source)");
+
+  // ① the verbatim production sample ⇒ CLEAN (it was `hit` before the fix).
+  const deadline = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-deadline-bound", [DEADLINE_BOUND_SAMPLE]));
+  assert.equal(deadline.evaluated, true, "the body IS evaluated (a distinct value from not-evaluated)");
+  assert.equal(deadline.status, "clean", `a deadline-bound item must NOT block promotion, got ${JSON.stringify(deadline.hits)}`);
+  assert.deepEqual(deadline.hits, []);
+
+  // ② ADJACENCY negative control on the SAME operator: an unrelated `晚于` earlier in the clause does
+  //    NOT clear a real post-landing declaration (the operator must GOVERN the phrase).
+  const META_UNSAT_UNRELATED_BOUND =
+    "AC6 基线 commit 晚于本任务起始提交，落地后实测复查：sqlite3 里 agent 档不再增长";
+  const unrelated = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-deadline-ctrl", [META_UNSAT_UNRELATED_BOUND]));
+  assert.equal(unrelated.status, "hit", `an unrelated 晚于 must not clear a real declaration, got ${JSON.stringify(unrelated.hits)}`);
+  assert.deepEqual(unrelated.hits, [META_UNSAT_UNRELATED_BOUND], "the real declaration is named verbatim");
+
+  // ③ the corpus real declarations stay HIT — the fix must not become a blanket "clean".
+  const real = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-deadline-real", META_UNSAT_REAL_DECLARATIONS));
+  assert.equal(real.status, "hit", `real declarations must stay hit, got ${JSON.stringify(real)}`);
+  assert.equal(real.hits.length, META_UNSAT_REAL_DECLARATIONS.length, "every real declaration is still named");
+
+  // ④ mixed body: the deadline item does not mask the real declarations (enumerate, never boolean).
+  const mixed = judgeUnsatisfiableUnannotatedAc(
+    unsatAcBody("gap-deadline-mixed", [DEADLINE_BOUND_SAMPLE, ...META_UNSAT_REAL_DECLARATIONS]),
+  );
+  assert.equal(mixed.status, "hit");
+  assert.equal(mixed.hits.length, META_UNSAT_REAL_DECLARATIONS.length, `only the ${META_UNSAT_REAL_DECLARATIONS.length} real declarations are named, got ${JSON.stringify(mixed.hits)}`);
+  assert.equal(mixed.hits.includes(DEADLINE_BOUND_SAMPLE), false, "the deadline-bound item is not named");
 });
 
 test("unsatisfiable-AC third state: a body with no recognizable AC/DoD section is NOT-EVALUATED, never 'clean' (AC4)", () => {

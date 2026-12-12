@@ -29,7 +29,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDirectEntrySafe } from "./gate-script-base.ts";
+import { isDirectEntrySafe, runReportCli } from "./gate-script-base.ts";
 // The recursive walk over SCAN_ROOTS lives in fs-walk.ts (was a byte-identical private copy here and
 // in registry-path-literal-check.ts / serve-binding-literal-check.ts — finding
 // `walkFiles-scan-surface-family`, routine `semantic-dedup-scan`, runId
@@ -118,29 +118,19 @@ export function checkWorktreeNamespaceLiteral(root: string): LiteralCheckReport 
   return { ok, pattern: quoted, hits, advisory, reason };
 }
 
+// The parse spec / root default / `--json` arm / `PASS|FAIL` line / exit code now live ONCE in
+// gate-script-base.ts#runReportCli (routine `semantic-dedup-scan`, finding
+// `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`); the advisory block is the
+// only thing this checker renders itself.
 function main(argv: string[]): number {
-  let root = process.cwd();
-  let json = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") root = argv[++i] ?? root;
-    else if (a.startsWith("--root=")) root = a.slice("--root=".length);
-    else if (a === "--json") json = true;
-  }
-  const report = checkWorktreeNamespaceLiteral(root);
-  if (json) {
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
-  } else {
-    process.stdout.write(
-      `worktree-namespace-literal-check: ${report.ok ? "PASS" : "FAIL"} — ${report.reason}\n` +
-        `  advisory (unquoted, non-failing): ${report.advisory.length} occurrence(s)` +
-        (report.advisory.length > 0
-          ? "\n" + report.advisory.map((h) => `    ${h.file}:${h.line}`).join("\n")
-          : "") +
-        "\n",
-    );
-  }
-  return report.ok ? 0 : 1;
+  return runReportCli(argv, {
+    name: "worktree-namespace-literal-check",
+    check: (root) => checkWorktreeNamespaceLiteral(root),
+    render: (report) =>
+      `  advisory (unquoted, non-failing): ${report.advisory.length} occurrence(s)` +
+      (report.advisory.length > 0 ? "\n" + report.advisory.map((h) => `    ${h.file}:${h.line}`).join("\n") : "") +
+      "\n",
+  });
 }
 
 if (isDirectEntrySafe("worktree-namespace-literal-check")) process.exit(main(process.argv.slice(2)));

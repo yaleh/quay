@@ -158,28 +158,52 @@ function pinnedConcurrency(runStep) {
   return (/--test-concurrency(=\s*\d+|\s+\d+)?/.exec(runStep) ?? [])[0] ?? null;
 }
 
-test("AC: the suite concurrency is HOST-DERIVED — the workflow must not pin a lane count", () => {
-  // REVERSED 2026-09-16 (gap-suite-not-robust-at-high-derived-concurrency). The previous task capped
-  // this at 16 to dodge three load-shaped failures at concurrency=128. That cap was a literal that
-  // only "equalled no limit" on a 16-core dev box (硬规则 4 推论二), and it hid three real DEFECTS IN
-  // THE TESTS rather than fixing them: probe-then-bind ephemeral ports (EADDRINUSE), a wall-clock
-  // literal waiting for a detached suite's exit marker, and a walk→read race in the dead-code
-  // checker's strict-zero scan. All three are now root-caused and fixed at the mechanism (see
-  // tasks/gap-suite-not-robust-at-high-derived-concurrency), so the invariant inverts: the launch
-  // must NOT state a lane count, and `default_test_concurrency()` reads the host.
+/** A lane-count pin is only a HOST BUDGET when the same step makes the job's share READABLE:
+ *  a named `systemd-run` scope plus the in-band `/proc/self/cgroup` membership read. A pin without
+ *  both is a silent cap — the shape the 2026-09-16 reversal existed to stop. */
+function isDeclaredHostBudget(runStep) {
+  if (pinnedConcurrency(runStep) === null) return true; // host-derived launch: unchanged
+  return /systemd-run\s[\s\S]*--unit=/.test(runStep) && /\/proc\/self\/cgroup/.test(runStep);
+}
+
+test("AC: a lane-count pin is legal only as a DECLARED per-run host budget", () => {
+  // SUPERSEDED 2026-11-06 (gap-ci-self-hosted-runner-shares-fleet-host).
+  //
+  // The 2026-09-16 reversal below assumed this job had the box to itself, so "host-derived" was
+  // the safe invariant. That premise is false on tokyo-alpha: `gh-runner-quay.service` and the
+  // quay driver fleet share one 128 vCPU host, and the per-repo suite lock cannot see the CI
+  // container (different checkout, different cgroup, same machine). Left host-derived, this job's
+  // knobs read `nproc` ⇒ 123 main + 64 serial + 64 lowconc — a FOURTH concurrency source next to
+  // the fleet's declared share, and the one the old assertion was silently enforcing.
+  //
+  // The invariant is therefore narrower, not abandoned: a pin must be a DECLARED host budget. The
+  // same step has to open a NAMED cgroup scope and read `/proc/self/cgroup` back (refusing to run
+  // when it is not inside), and `plugin/test/ci-bounded-concurrency.test.mjs` holds the literal +
+  // the `docs/operations/host-budget.md` row. A bare `--test-concurrency=N` still fails HERE.
   const job = loadJob(readFileSync(CI_YML, "utf8"));
   const runStep = (job.steps ?? []).map((s) => s.run ?? "").find((t) => /scripts\/test\.sh/.test(t));
   assert.ok(runStep, "the `test` job must still invoke scripts/test.sh");
-  assert.equal(
-    pinnedConcurrency(runStep), null,
-    `the suite launch must NOT pin a lane count (host-derived is the invariant); got: ${JSON.stringify(runStep)}`,
+  assert.ok(
+    isDeclaredHostBudget(runStep),
+    "the suite launch may pin a lane count only as a declared host budget (named cgroup scope + " +
+      `/proc/self/cgroup membership read); got: ${JSON.stringify(runStep)}`,
   );
 
-  // 能取假 — the SAME predicate must fire on a re-introduced pin, in both spellings. Without this the
-  // assertion above would pass on a parser that returns null for everything.
+  // 能取假 — the SAME predicate must reject a BARE pin, in both spellings, and accept only the
+  // scoped form. Without this the assertion above would pass on a parser that never fires.
   assert.equal(pinnedConcurrency("bash scripts/test.sh --test-concurrency=16"), "--test-concurrency=16");
   assert.equal(pinnedConcurrency("bash scripts/test.sh --test-concurrency 4"), "--test-concurrency 4");
   assert.equal(pinnedConcurrency("bash scripts/test.sh --groups main"), null);
+  assert.equal(isDeclaredHostBudget("bash scripts/test.sh --test-concurrency=16"), false);
+  assert.equal(isDeclaredHostBudget("bash scripts/test.sh"), true);
+  const scoped =
+    "systemd-run --user --scope --unit=x bash -c 'cg=$(cat /proc/self/cgroup); exec bash scripts/test.sh --test-concurrency=16'";
+  assert.equal(isDeclaredHostBudget(scoped), true);
+  // A scope with NO membership read is still a silent cap: the number cannot be attributed.
+  assert.equal(
+    isDeclaredHostBudget("systemd-run --user --scope --unit=x bash -c 'bash scripts/test.sh --test-concurrency=16'"),
+    false,
+  );
 });
 
 test("AC: the prerequisites are DECLARED, not inherited — mutation control (the predicate can take false)", () => {

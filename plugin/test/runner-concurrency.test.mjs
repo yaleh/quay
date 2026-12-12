@@ -28,7 +28,13 @@ import {
 } from "../scripts/runner-concurrency.ts";
 
 /** Run a function with env seams set (save/restore; unset-on-absent) — the same convention
- *  resource-gate.test.mjs uses. */
+ *  resource-gate.test.mjs uses.
+ *  gap-suite-default-oversubscription-assumes-dedicated-host: the derivation now divides by the
+ *  HOST-LEVEL share declaration. This file pins the PRE-share arithmetic shape (nproc × oversub / S),
+ *  so its default seam points at a `sharers: 1` fixture (HOST_SHARE_SINGLE) — a hermetic declaration
+ *  with no bound. The share itself is pinned by suite-default-host-share.test.mjs. */
+const HOST_SHARE_ENV = "QUAY_HOST_SHARE_FILE";
+const HOST_SHARE_SINGLE = new URL("./fixtures/host-share-single.yml", import.meta.url).pathname;
 const CONCURRENCY_ENV = [
   "RESOURCE_GATE_NPROC",
   "RESOURCE_GATE_CONCURRENT_SUITES",
@@ -36,6 +42,7 @@ const CONCURRENCY_ENV = [
   "QUAY_MAX_OVERSUBSCRIPTION",
   "QUAY_MAX_CONCURRENT_SUITES",
   "QUAY_PHASE_OVERLAP",
+  HOST_SHARE_ENV,
   // gap-process-budget-in-use-structurally-zero-never-throttles: the MAIN derivation is now
   // BUDGET-AWARE (subtracts in_use = testProcessesInUse()). in_use is hermetic-pinned to 0 unless a
   // test drives RESOURCE_GATE_TEST_NODE_PROCS explicitly — otherwise defaultTestConcurrency would
@@ -46,7 +53,7 @@ const CONCURRENCY_ENV = [
 function withSeams(seams, fn) {
   const saved = {};
   const touched = [];
-  const effective = { RESOURCE_GATE_TEST_NODE_PROCS: "0", ...seams };
+  const effective = { RESOURCE_GATE_TEST_NODE_PROCS: "0", [HOST_SHARE_ENV]: HOST_SHARE_SINGLE, ...seams };
   for (const k of Object.keys(effective)) {
     saved[k] = process.env[k];
     process.env[k] = effective[k];

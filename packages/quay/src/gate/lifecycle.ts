@@ -15,7 +15,7 @@
 // compare-and-swap (store.js ConflictError, QN-015) rather than last-writer-wins.
 //
 // `TRANSITIONS` below is the promote/retreat adjacency these verbs walk — DERIVED from
-// `LIFECYCLE_EDGES`, the full declared 5×5 edge table in `../kernel/task-transition.ts`. One
+// `LIFECYCLE_EDGES`, the full declared 5×5 edge table in `../domain/task-transition.ts`. One
 // source of truth: a declared `current` promote edge IS the forward step, a declared `current`
 // retreat edge IS the back step (gap-transitions-table-not-derived-from-lifecycle-edges).
 
@@ -28,7 +28,7 @@ import { TASK_STATUS, TASK_STATUSES, type Task, type TaskStatus } from "../core/
 // The DECLARED lifecycle edge table and its types now live in the kernel (see the pointer further
 // down, where the table used to sit); imported here for `lifecycleEdge()`'s lookup and re-exported
 // so every existing `from "../gate/lifecycle.ts"` specifier keeps resolving.
-import { LIFECYCLE_EDGES, type LifecycleEdge, type LifecycleEdgeKind, type LifecycleActor } from "../kernel/task-transition.ts";
+import { LIFECYCLE_EDGES, type LifecycleEdge, type LifecycleEdgeKind, type LifecycleActor } from "../domain/task-transition.ts";
 
 interface ProviderClient {
   taskGet: (id: string) => Promise<Task | null>;
@@ -137,7 +137,7 @@ export function assertTransition(status: string, dir: "forward" | "back"): void 
 //    (gap-transitions-table-lacks-needs-human-and-superseded-edges) ──────────────────────────────
 //
 // `LIFECYCLE_EDGES` and its types (`LifecycleEdge` / `LifecycleEdgeKind` / `LifecycleActor`) are
-// defined ONCE in `../kernel/task-transition.ts` and re-exported here so every existing
+// defined ONCE in `../domain/task-transition.ts` and re-exported here so every existing
 // `from "../gate/lifecycle.ts"` specifier keeps resolving. WHY THE KERNEL: the promotion path is
 // exactly where the product judge (this module) and the driver layer (`plugin/scripts/task-ops.ts`,
 // which owns `patchStatusField`) meet, and `kernel/` is the only placement both reach without a
@@ -231,7 +231,20 @@ export interface LifecycleArgs {
    *  record says `unknown` / carries no correlation id; neither is guessed. */
   actorKind?: string;
   correlationId?: string;
+  /** Human-facing progress sink. Defaults to `stdoutLog` (the CLI's behaviour — `quay complete`
+   *  prints `PASS — status=done` on the terminal).
+   *
+   *  ⛔ The MCP server MUST pass a stderr sink: this process's `process.stdout` IS the JSON-RPC
+   *  channel (`StdioServerTransport` writes its frames there), so one progress line on stdout makes
+   *  a STRICT client (agy's Go `mcp_manager.go:2233`) drop the whole server and fail every later
+   *  tool call in that session. Same defect class, same fix shape as `runInit`'s own `log` argument
+   *  (gap-mcp-stdout-pollution-drops-strict-client). */
+  log?: (line: string) => void;
 }
+
+/** The default progress sink: stdout, i.e. what the CLI has always printed. Kept as a named
+ *  constant so every verb defaults identically and a reader can see the ONE place stdout is chosen. */
+const stdoutLog = (line: string): void => console.log(line);
 
 export interface RetreatArgs extends LifecycleArgs {
   reason: string;
@@ -273,11 +286,11 @@ export function workspaceEnforcesDarkAxis(workspaceRoot?: string): boolean {
  * declare ADR-007 (or the gate passed — a pass still appends its own GateEvent via runGate, so the
  * "was this task judged on the dark axes?" question has a ledger answer, not just a status).
  */
-async function enforceDarkAxis({ client, id, logPath, actor, workspaceRoot }: LifecycleArgs): Promise<LifecycleResult | null> {
+async function enforceDarkAxis({ client, id, logPath, actor, workspaceRoot, log = stdoutLog }: LifecycleArgs): Promise<LifecycleResult | null> {
   if (!workspaceEnforcesDarkAxis(workspaceRoot)) return null;
   const { ok, reason } = await runGate({ client, id, gate: "dark-axis", logPath, actor, workspaceRoot });
   if (ok) return null;
-  console.log(`FAIL — ${reason}`);
+  log(`FAIL — ${reason}`);
   // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
   // read the returned exitCode field and reset process.exitCode after the call.
   process.exitCode = 1;
@@ -310,12 +323,12 @@ export interface RetreatResult {
  * status UNCHANGED. Not-`ready` → exit 1, no gate, no write (store.write does not
  * enforce edges and acceptance is status-independent — the guard is load-bearing).
  */
-export async function runComplete({ client, id, logPath, actor = "quay-cli", workspaceRoot, actorKind, correlationId }: LifecycleArgs): Promise<LifecycleResult> {
+export async function runComplete({ client, id, logPath, actor = "quay-cli", workspaceRoot, actorKind, correlationId, log = stdoutLog }: LifecycleArgs): Promise<LifecycleResult> {
   const task = await client.taskGet(id);
   if (!task) throw new Error(`no such task: ${id}`);
   if (task.status !== TASK_STATUS.READY) {
     const reason = `illegal transition: ${task.status} cannot complete (must be ready)`;
-    console.log(reason);
+    log(reason);
     // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
     // read the returned exitCode field and reset process.exitCode after the call.
     process.exitCode = 1;
@@ -326,12 +339,12 @@ export async function runComplete({ client, id, logPath, actor = "quay-cli", wor
   // before the acceptance meter: a task that has not consulted the dark axes must not reach the
   // point of being judged on L_T alone (the ADR's own forbidden outcome). No-op unless the
   // workspace declares ADR-007 — see workspaceEnforcesDarkAxis.
-  const darkAxisFail = await enforceDarkAxis({ client, id, logPath, actor, workspaceRoot });
+  const darkAxisFail = await enforceDarkAxis({ client, id, logPath, actor, workspaceRoot, log });
   if (darkAxisFail) return darkAxisFail;
 
   const { ok, reason } = await runGate({ client, id, gate: "acceptance", logPath, actor, workspaceRoot });
   if (!ok) {
-    console.log(`FAIL — ${reason}`);
+    log(`FAIL — ${reason}`);
     // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
     // read the returned exitCode field and reset process.exitCode after the call.
     process.exitCode = 1;
@@ -342,7 +355,7 @@ export async function runComplete({ client, id, logPath, actor = "quay-cli", wor
     logPath,
     mkLifecycleEvent({ id, gate: "complete", actor, verdict: "pass", payload: { from: TASK_STATUS.READY, to: TASK_STATUS.DONE } })
   );
-  console.log("PASS — status=done");
+  log("PASS — status=done");
   return { ok: true, reason, exitCode: 0 };
 }
 
@@ -371,12 +384,12 @@ export interface LoopCompleteArgs extends LifecycleArgs {
  * On pass: write status=done (CAS `expectedStatus:"ready"`) + append a `complete`
  * pass event to `logPath` (`.quay/gate-events.jsonl`), readable via gate-log.
  */
-export async function runCompleteLoop({ client, id, logPath, actor = "quay-loop", workspaceRoot, verifiedBy, actorKind, correlationId }: LoopCompleteArgs): Promise<LifecycleResult> {
+export async function runCompleteLoop({ client, id, logPath, actor = "quay-loop", workspaceRoot, verifiedBy, actorKind, correlationId, log = stdoutLog }: LoopCompleteArgs): Promise<LifecycleResult> {
   const task = await client.taskGet(id);
   if (!task) throw new Error(`no such task: ${id}`);
   if (task.status !== TASK_STATUS.READY) {
     const reason = `illegal transition: ${task.status} cannot complete (must be ready)`;
-    console.log(reason);
+    log(reason);
     // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
     // read the returned exitCode field and reset process.exitCode after the call.
     process.exitCode = 1;
@@ -387,7 +400,7 @@ export async function runCompleteLoop({ client, id, logPath, actor = "quay-loop"
   // must not be a way AROUND the dark-axis requirement (it exists so the loop's ready→done flip
   // records a GateEvent instead of writing status directly; a flip that skipped this check would be
   // exactly the L_T-only judgment ADR-007 forbids). No-op unless the workspace declares ADR-007.
-  const darkAxisFail = await enforceDarkAxis({ client, id, logPath, actor, workspaceRoot });
+  const darkAxisFail = await enforceDarkAxis({ client, id, logPath, actor, workspaceRoot, log });
   if (darkAxisFail) return darkAxisFail;
 
   const meter = (task.extra as Record<string, unknown>)?.acceptance;
@@ -397,7 +410,7 @@ export async function runCompleteLoop({ client, id, logPath, actor = "quay-loop"
     const gate = await runGate({ client, id, gate: "acceptance", logPath, actor, workspaceRoot });
     acceptanceReason = gate.reason;
     if (!gate.ok) {
-      console.log(`FAIL — ${gate.reason}`);
+      log(`FAIL — ${gate.reason}`);
       // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
       // read the returned exitCode field and reset process.exitCode after the call.
       process.exitCode = 1;
@@ -416,7 +429,7 @@ export async function runCompleteLoop({ client, id, logPath, actor = "quay-loop"
       payload: { from: TASK_STATUS.READY, to: TASK_STATUS.DONE, ...(verifiedBy ? { verifiedBy } : {}) },
     })
   );
-  console.log("PASS — status=done (loop)");
+  log("PASS — status=done (loop)");
   return { ok: true, reason: acceptanceReason, exitCode: 0 };
 }
 
@@ -465,11 +478,11 @@ export interface OutOfBandCompleteArgs extends LifecycleArgs {
  * It still honours the ADR-007 dark-axis precondition that both sibling completion paths enforce —
  * "forced" must not mean "a way around the dark axes".
  */
-export async function runCompleteOutOfBand({ client, id, logPath, actor = "quay-cli", workspaceRoot, reason, expectedStatus, actorKind, correlationId }: OutOfBandCompleteArgs): Promise<LifecycleResult> {
+export async function runCompleteOutOfBand({ client, id, logPath, actor = "quay-cli", workspaceRoot, reason, expectedStatus, actorKind, correlationId, log = stdoutLog }: OutOfBandCompleteArgs): Promise<LifecycleResult> {
   const reasonChars = typeof reason === "string" ? reason.replace(/\s+/g, "").length : 0;
   if (reasonChars < MIN_COMPLETE_REASON_CHARS) {
     const r = `out-of-band completion refused: reason must carry ≥${MIN_COMPLETE_REASON_CHARS} non-whitespace chars (got ${reasonChars}) — a forced completion must record WHY it bypassed the gate`;
-    console.log(r);
+    log(r);
     // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
     // read the returned exitCode field and reset process.exitCode after the call.
     process.exitCode = 1;
@@ -480,7 +493,7 @@ export async function runCompleteOutOfBand({ client, id, logPath, actor = "quay-
 
   // Same ADR-007 precondition as runComplete / runCompleteLoop: forcing done is not a way AROUND the
   // dark-axis requirement. No-op unless the workspace declares ADR-007.
-  const darkAxisFail = await enforceDarkAxis({ client, id, logPath, actor, workspaceRoot });
+  const darkAxisFail = await enforceDarkAxis({ client, id, logPath, actor, workspaceRoot, log });
   if (darkAxisFail) return darkAxisFail;
 
   const from = task.status;
@@ -495,7 +508,7 @@ export async function runCompleteOutOfBand({ client, id, logPath, actor = "quay-
       payload: { from, to: TASK_STATUS.DONE, verifiedBy: reason, via: "out-of-band" },
     })
   );
-  console.log(`PASS — status=done (out-of-band, ${from} → done)`);
+  log(`PASS — status=done (out-of-band, ${from} → done)`);
   return { ok: true, reason, exitCode: 0 };
 }
 
@@ -505,7 +518,7 @@ export async function runCompleteOutOfBand({ client, id, logPath, actor = "quay-
  * WITHOUT delegating verdict authority to it. Never writes status; exit 0 always
  * (proposal §"record-only in v0").
  */
-export async function runAdjudicate({ client, id, logPath, actor = "quay-cli" }: LifecycleArgs): Promise<LifecycleResult> {
+export async function runAdjudicate({ client, id, logPath, actor = "quay-cli", log = stdoutLog }: LifecycleArgs): Promise<LifecycleResult> {
   const task = await client.taskGet(id);
   if (!task) throw new Error(`no such task: ${id}`);
   const r = await client.taskCheck(id);
@@ -525,7 +538,7 @@ export async function runAdjudicate({ client, id, logPath, actor = "quay-cli" }:
       payload: { reason: r.reason, observed_status: task.status },
     })
   );
-  console.log(`AUDIT ${auditVerdict} — ${r.reason}`);
+  log(`AUDIT ${auditVerdict} — ${r.reason}`);
   return { ok: r.ok, reason: r.reason, exitCode: 0 };
 }
 
@@ -534,21 +547,23 @@ export async function runAdjudicate({ client, id, logPath, actor = "quay-cli" }:
  * delegates to runComplete (the single gate-guarded path to done); `todo→ready`
  * runs the `dod` author gate then writes. Illegal forward edge → throws.
  */
-export async function runPromote({ client, id, logPath, actor = "quay-cli", workspaceRoot, actorKind, correlationId }: LifecycleArgs): Promise<PromoteResult> {
+export async function runPromote({ client, id, logPath, actor = "quay-cli", workspaceRoot, actorKind, correlationId, log = stdoutLog }: LifecycleArgs): Promise<PromoteResult> {
   const task = await client.taskGet(id);
   if (!task) throw new Error(`no such task: ${id}`);
   assertTransition(task.status, "forward");
   const next = legalForward(task.status);
 
   if (task.status === TASK_STATUS.READY) {
-    const r = await runComplete({ client, id, logPath, actor, workspaceRoot, actorKind, correlationId });
+    // `log` is forwarded: without it the delegated completion would print its PASS/FAIL line to
+    // stdout, i.e. exactly the MCP channel this sink exists to leave alone.
+    const r = await runComplete({ client, id, logPath, actor, workspaceRoot, actorKind, correlationId, log });
     return { ...r, to: r.ok ? TASK_STATUS.DONE : null };
   }
 
   // todo→ready: the author gate.
   const { ok, reason } = await runGate({ client, id, gate: "dod", logPath, actor, workspaceRoot });
   if (!ok) {
-    console.log(`FAIL — ${reason}`);
+    log(`FAIL — ${reason}`);
     // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
     // read the returned exitCode field and reset process.exitCode after the call.
     process.exitCode = 1;
@@ -559,7 +574,7 @@ export async function runPromote({ client, id, logPath, actor = "quay-cli", work
     logPath,
     mkLifecycleEvent({ id, gate: "promote", actor, verdict: "pass", payload: { from: task.status, to: next } })
   );
-  console.log(`PROMOTE ${task.status} → ${next}`);
+  log(`PROMOTE ${task.status} → ${next}`);
   return { ok: true, reason, to: next, exitCode: 0 };
 }
 
@@ -644,7 +659,7 @@ function uncheckAcBoxes(body: string): string {
  * ACs; ready→todo / needs-human→todo roll back before completion, so their
  * (normally unchecked) ACs are left alone.
  */
-export async function runRetreat({ client, id, reason, logPath, actor = "quay-cli", actorKind, correlationId }: RetreatArgs): Promise<RetreatResult> {
+export async function runRetreat({ client, id, reason, logPath, actor = "quay-cli", actorKind, correlationId, log = stdoutLog }: RetreatArgs): Promise<RetreatResult> {
   if (typeof reason !== "string" || reason.trim() === "") {
     console.error("quay retreat: --reason <r> is required (the reason is the deliverable of a retreat)");
     // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
@@ -680,6 +695,6 @@ export async function runRetreat({ client, id, reason, logPath, actor = "quay-cl
     logPath,
     mkLifecycleEvent({ id, gate: "retreat", actor, verdict: "pass", payload: { from: task.status, to: prev, reason } })
   );
-  console.log(`RETREAT ${task.status} → ${prev} (${reason})`);
+  log(`RETREAT ${task.status} → ${prev} (${reason})`);
   return { ok: true, to: prev, exitCode: 0 };
 }

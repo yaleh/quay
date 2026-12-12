@@ -6,7 +6,7 @@
 // WHY THIS FILE EXISTS (and why the pinning tests matter): before this task, `applyPromotions`
 // (todo→ready) and `applyRevaluations` (ready→todo) patched a task file's `status:` line directly and
 // wrote NOTHING that said "this flip happened, executed by this code". The kernel module
-// (packages/quay/src/kernel/task-transition.ts, GOAL-030 ①) introduced `decideTransition` (three-state:
+// (packages/quay/src/domain/task-transition.ts, GOAL-030 ①) introduced `decideTransition` (three-state:
 // allow / refuse / not-evaluated), the `patchStatusField` primitive, and `appendTaskStatusEvent`. This
 // file pins the WIRING:
 //
@@ -41,7 +41,7 @@ import {
 // contract v1 (gap-task-status-events-contract-v1-all-driver-writers): the writer-side failure
 // counter lives in the kernel, and this file reads it from the SAME module instance `setTaskStatus`
 // imports (an in-process call, not the CLI child — a child's counter would be a different one).
-import { statusEventAppendFailureCount } from "../../packages/quay/src/kernel/task-transition.ts";
+import { statusEventAppendFailureCount } from "../../packages/quay/src/domain/task-transition.ts";
 
 const SCRIPT = path.resolve(__dirname, "..", "scripts", "ready-pool-check.ts");
 /** This checkout's own runtime carrier — the file a NON-workspace-scoped write would have hit. */
@@ -123,7 +123,7 @@ test("promote edge: --apply flips todo→ready and appends exactly one promote e
   assert.equal(ev.kind, "promote", "AC1: the promote edge's kind comes from LIFECYCLE_EDGES");
   assert.equal(ev.schema, "task-status-event/v1", "contract v1 (gap-task-status-events-contract-v1)");
   assert.deepEqual(ev.actor, { kind: "promotion-driver", id: "ready-pool-check --apply" }, "the actor names the writer CLASS and the producing entry point");
-  assert.ok(ev.producer.writerModule.endsWith("packages/quay/src/kernel/task-status-events.ts"), `producer.writerModule is the module that defines the writer, got ${ev.producer.writerModule}`);
+  assert.ok(ev.producer.writerModule.endsWith("packages/quay/src/domain/task-status-events.ts"), `producer.writerModule is the module that defines the writer, got ${ev.producer.writerModule}`);
   assert.equal(typeof ev.producer.pid, "number");
   assert.equal(ev.producer.entry, fs.realpathSync(SCRIPT), "producer.entry is the process entry (this run's realpath)");
   assert.equal(typeof ev.seq, "number");

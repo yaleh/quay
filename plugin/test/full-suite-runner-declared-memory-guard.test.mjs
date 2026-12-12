@@ -35,6 +35,7 @@ import {
   suiteMemoryMax,
   resolveSuiteMemoryMax,
   readEffectiveTotalMemBytes,
+  parseSystemdBytesToBytes,
   SUITE_MEMORY_MAX_DEFAULT,
 } from "../scripts/full-suite-runner.ts";
 
@@ -148,7 +149,11 @@ test("AC2 (production wiring, negative control) — an UNDECLARED ceiling still 
     const nAfter = listSharedHostScopes().count;
     assert.equal(resolved.declaredSource, "default", "no declaration ⇒ the default is in play");
     assert.equal(resolved.declared, SUITE_MEMORY_MAX_DEFAULT);
-    assert.equal(resolved.memoryMax, String(16 * GIB), "the default 16G is what applies, unchanged");
+    const declaredBytes = parseSystemdBytesToBytes(resolved.declared);
+    assert.notEqual(declaredBytes, null, "the default declaration must parse before applying a host guard");
+    const expectedMemoryMax = Math.min(declaredBytes, resolved.hostGuardBytes);
+    assert.equal(resolved.memoryMax, String(expectedMemoryMax), "the default applies unless this host's guardrail is tighter");
+    assert.equal(resolved.bound, declaredBytes <= resolved.hostGuardBytes ? "declared" : "host-guard");
     assert.ok(
       resolved.hostGuardBytes <= Number(defaultScopeMemoryMax(total, SCOPE_ENVELOPE_HOST_FRACTION)),
       "a non-declared ceiling is never guarded more loosely than the project-blind fraction",

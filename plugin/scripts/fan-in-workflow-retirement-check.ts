@@ -42,7 +42,7 @@ import { listExecutableFiles } from "./fs-walk.ts";
 // parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+import { flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 // maskComments / codeOnlyText now live in source-text-lib.ts (maskComments was byte-identical in
 // three checkers, codeOnlyText in two of them — .quay/routine-findings.jsonl finding
@@ -309,6 +309,6 @@ usage: node --no-warnings --experimental-strip-types plugin/scripts/fan-in-workf
   return res.ok ? 0 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "fan-in-workflow-retirement-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

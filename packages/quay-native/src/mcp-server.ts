@@ -26,7 +26,7 @@ import { createMetaStore } from "./meta-store.ts";
 import { runAcceptance, verdictFromAcceptance } from "../../quay/src/core/acceptance-runner.ts";
 // The record-aware deadline resolver family lives in Core's kernel leaf (gap-ac353-goal-store-deadline-
 // resolver-not-kernel) — the single home of the whole "acceptance timeout resolution" family.
-import { resolveAcceptanceTimeout, timeoutKnobHint } from "../../quay/src/kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeout, timeoutKnobHint } from "../../quay/src/domain/gate-run-options.ts";
 // …and records the verdict in the SAME ledger `quay goal gate` appends to, so the two entry points
 // for one criterion leave the same durable evidence (gap-goal-gate-verdict-single-mapping-not-evaluated).
 import { appendGateEvent } from "../../quay/src/core/gate-event-store.ts";
@@ -208,12 +208,38 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
 
   // task_write — data.write (optional capability; implemented for v0 since
   // time permitted, per the task prompt's "if time permits").
+  //
+  // gap-provider-abi-offline-write-conformance (observed mismatch, not speculative): the MCP SDK
+  // validates `arguments` against this raw input shape and SILENTLY STRIPS every key the shape does
+  // not declare, BEFORE the handler runs. Native therefore used to report SUCCESS for
+  // `task_write { id, assignee: "x" }` while writing nothing — a success-shaped answer to an input it
+  // could not interpret (硬规则 3b). The GitHub Provider already fixed exactly this class
+  // (PR-ABI-001: a real zod object + `.catchall(z.unknown())` disables the stripping so the handler
+  // can SEE and explicitly reject the extra key). This is the same fix on Native, so both Providers
+  // return an explicit `unsupported field(s) [...]` error and leave the task untouched — verified
+  // side-by-side by packages/quay/test/provider-abi-conformance.test.mjs's offline differential suite.
+  const TASK_WRITE_SUPPORTED_FIELDS = new Set([
+    "id",
+    "title",
+    "status",
+    "labels",
+    "parent",
+    "children",
+    "depends_on",
+    "goal_ac",
+    "body",
+    "extra",
+    "expectedStatus",
+    "actorKind",
+    "correlationId",
+  ]);
   server.registerTool(
     "task_write",
     {
       description: "Write/patch one task's frontmatter and/or body in the native Provider's task store.",
-      inputSchema: {
-        id: z.string(),
+      inputSchema: z
+        .object({
+          id: z.string(),
         title: z.string().optional(),
         status: z.string().optional(),
         labels: z.array(z.string()).optional(),
@@ -262,9 +288,31 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
         // thread by hand.
         actorKind: z.string().optional(),
         correlationId: z.string().optional(),
-      },
+        })
+        // PR-ABI-001's stripping fix (see this block's header): an ACTUAL zod object with a
+        // catchall is used AS GIVEN by the SDK, so undeclared keys survive into the handler where
+        // they are rejected below instead of vanishing silently.
+        .catchall(z.unknown()),
     },
-    async ({ id, ...patch }) => {
+    async (rawArgs) => {
+      const unsupported = Object.keys(rawArgs as Record<string, unknown>).filter(
+        (k) => !TASK_WRITE_SUPPORTED_FIELDS.has(k)
+      );
+      if (unsupported.length > 0) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `task_write: unsupported field(s) [${unsupported.join(", ")}] — this Provider ` +
+                `does not implement writing ${unsupported.join("/")}. Supported fields: ` +
+                `${[...TASK_WRITE_SUPPORTED_FIELDS].join(", ")}.`,
+            },
+          ],
+        };
+      }
+      const { id, ...patch } = rawArgs;
       try {
         const task = store.write(id, patch);
         return {
@@ -457,6 +505,11 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
         superseded_by: z.array(z.string()).optional(),
         body: z.string().optional(),
         disposeOld: z.object({ id: z.string(), to: z.enum(["achieved", "superseded"]) }).optional(),
+        // The record's OWN acceptance deadline (ms) — the top rung of the goal gate's deadline ladder.
+        // Declared on BOTH MCP faces (this one and Core's aggregator) because zod STRIPS unknown keys:
+        // a field declared on only one of them disappears on the other route, silently
+        // (tasks/gap-ac908-postmerge-criterion-stale-carrier-and-deadline AC1(d)).
+        timeoutMs: z.number().int().positive().optional(),
       },
     },
     async ({ id, superseded_by, disposeOld, ...rest }) => {

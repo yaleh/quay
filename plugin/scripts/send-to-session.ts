@@ -149,13 +149,7 @@ export function targetInboundPolicy(
   pid: string | number,
   opts: { cwd?: string; home?: string; readFile?: (p: string) => string | null } = {},
 ): InboundPolicy {
-  const readFile = opts.readFile ?? ((p: string) => {
-    try {
-      return fs.readFileSync(p, "utf8");
-    } catch {
-      return null;
-    }
-  });
+  const readFile = opts.readFile ?? readFileOrNull;
   const home = opts.home ?? os.homedir();
   const cwd = opts.cwd ?? "";
   // 路径构造 + 读 + NUL 切分全在 kernel leaf（本文件原有第二份手搓副本 —
@@ -204,7 +198,7 @@ import path from "node:path";
 // one (below) is now a one-line arity adapter over the shared `flagValue`; its algorithm was one of
 // the ~73 hand-written copies of the indexOf+next-arg idiom in plugin/scripts
 // (.quay/routine-findings.jsonl finding `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+import { flagValue, readFileOrNull } from "./gate-script-base.ts";
 import { readProcCmdline } from "../../packages/quay/src/kernel/proc-identity.ts";
 
 // 共享 socket 协议（packages/quay/src/serve/serve-send.ts 的 sendSessionFrames）。动态 import 用相对路径

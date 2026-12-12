@@ -151,14 +151,17 @@ test("AC4c — the vendor bundle beats PATH (the branch this task added)", () =>
   }
 });
 
-test("AC4d — PATH is the last resort, only when there is also no vendor bundle", () => {
+test("AC4d — nothing resolves ⇒ null (⛔ the PATH substitution is GONE, not merely outranked)", () => {
   const tmp = tmpdir("sdr-res-d-");
   try {
     const root = makeThirdPartyRoot(tmp);
     const { pluginRoot } = makeFakePluginRoot(tmp, { withVendor: false });
 
     const inv = resolveCliInvocation(root, undefined, { pluginRoot });
-    assert.deepEqual(inv, { argv0: "quay", args: [] });
+    // tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout: the old last rung was
+    // `{ argv0: "quay", args: [] }` — a substitution of whatever build happens to be on PATH for
+    // the pin the project recorded. "Could not resolve" must be its own value (硬规则 3b).
+    assert.equal(inv, null, "a rung that runs an arbitrary quay is not a resolution");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -208,11 +211,17 @@ test("AC3 — classifyCliFailure separates success / ran-and-failed / never-star
 
 // ── AC1 — the end-to-end negative control ────────────────────────────────────────────────────
 
-test("AC1 — no source tree + no vendor bundle + no `quay` on PATH ⇒ non-empty diagnostic naming the attempted argv0 and ENOENT", () => {
+test("AC1 — no source tree + no vendor bundle + no install record + no stable dist ⇒ non-zero, and the diagnostic NAMES every rung it tried", () => {
   const tmp = tmpdir("sdr-res-ac1-");
   try {
     const root = makeThirdPartyRoot(tmp);
     const { pluginRoot } = makeFakePluginRoot(tmp, { withVendor: false });
+    // ⛔ `HOME` must be sandboxed: the install tiers (`~/.claude/plugins/installed_plugins.json`,
+    // `~/.local/share/quay/quay.js`) are REAL on a developer machine, so a negative control that
+    // inherits $HOME resolves them and proves nothing (硬规则 4b — a reading the fixture did not
+    // control is not a reading).
+    const home = path.join(tmp, "home");
+    fs.mkdirSync(home, { recursive: true });
 
     const r = spawnSync(
       process.execPath,
@@ -220,8 +229,9 @@ test("AC1 — no source tree + no vendor bundle + no `quay` on PATH ⇒ non-empt
       {
         encoding: "utf8",
         timeout: 30000,
-        // Empty PATH ⇒ no `quay` to find; a vendor-less CLAUDE_PLUGIN_ROOT ⇒ no bundled bundle either.
-        env: { ...process.env, PATH: "", CLAUDE_PLUGIN_ROOT: pluginRoot },
+        // Empty PATH ⇒ nothing to find on PATH either; a vendor-less CLAUDE_PLUGIN_ROOT ⇒ no
+        // bundled bundle.
+        env: { ...process.env, PATH: "", HOME: home, CLAUDE_PLUGIN_ROOT: pluginRoot },
       },
     );
 
@@ -230,8 +240,14 @@ test("AC1 — no source tree + no vendor bundle + no `quay` on PATH ⇒ non-empt
     const diag = stripNodeNoise(`${r.stdout}\n${r.stderr}`);
     assert.ok(diag.length > 0,
       "改后必须非零字节 — the whole defect was 'exit 1 with zero diagnostic bytes' (硬规则 3b: read-unable must not look like this)");
-    assert.match(diag, /ENOENT/, "the errno is stated, not swallowed");
-    assert.match(diag, /quay/, "the attempted argv0 is stated");
+    assert.match(diag, /NOT-EVALUATED/, "the refusal is its own state, not a failure of some other kind");
+    // Every rung is enumerated, so the operator can see WHICH layout was expected. ⛔ A bare
+    // "not found" would leave the next reader guessing (硬规则 3).
+    assert.match(diag, /packages[/\\]quay[/\\]bin[/\\]quay\.ts/, "the source-tree rung is named");
+    assert.match(diag, /vendor[/\\]quay[/\\]dist[/\\]quay\.js/, "the plugin-vendor rung is named");
+    assert.match(diag, /installed_plugins|install record/, "the install-record rung is named");
+    assert.match(diag, /\.local[/\\]share[/\\]quay[/\\]quay\.js/, "the stable-dist rung is named");
+    assert.match(diag, /Not falling back to `quay` on PATH/, "the refusal to substitute PATH is explicit");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -241,16 +257,25 @@ test("AC1 — the resolved CLI is self-reported on stderr, so the third-party si
   const tmp = tmpdir("sdr-res-report-");
   try {
     const root = makeThirdPartyRoot(tmp);
-    const { pluginRoot } = makeFakePluginRoot(tmp, { withVendor: false });
+    // WITH the vendor bundle, so a rung DOES resolve and the self-report is exercised (its
+    // sibling above is the refusal case — one test per side of the branch).
+    const { pluginRoot, vendor } = makeFakePluginRoot(tmp, { withVendor: true });
+    const home = path.join(tmp, "home");
+    fs.mkdirSync(home, { recursive: true });
 
     const r = spawnSync(
       process.execPath,
-      ["--experimental-strip-types", SCRIPT, "--root", root, "--host", "127.0.0.1", "--port", "1", "--serve-timeout", "1000"],
-      { encoding: "utf8", timeout: 30000, env: { ...process.env, PATH: "", CLAUDE_PLUGIN_ROOT: pluginRoot } },
+      ["--experimental-strip-types", SCRIPT, "--root", root, "--print-cli", "--json"],
+      { encoding: "utf8", timeout: 30000, env: { ...process.env, PATH: "", HOME: home, CLAUDE_PLUGIN_ROOT: pluginRoot } },
     );
 
-    const stderr = stripNodeNoise(r.stderr);
-    assert.match(stderr, /start-drivers: quay CLI = /, "the selected invocation is reported before any spawn attempt");
+    assert.equal(r.status, 0, `--print-cli must exit 0 on a resolved rung (stderr: ${r.stderr})`);
+    const readout = JSON.parse(r.stdout);
+    assert.equal(readout.source, "plugin-vendor");
+    assert.equal(readout.entry, vendor);
+    assert.equal(readout.entryExists, true);
+    assert.equal(r.stderr.includes("start-drivers: quay CLI = "), true,
+      "the selected invocation is reported on stderr, keeping --json stdout machine-readable");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

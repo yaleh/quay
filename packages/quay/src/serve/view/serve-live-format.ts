@@ -10,6 +10,29 @@
 // acyclic again. Behaviour and exports are byte-for-byte unchanged; only the carrier moved.
 
 import type { SuiteStateView } from "../../observation.ts";
+import { pad2 } from "../../pad.ts";
+
+// gap-routine-semantic-dedup-scan-hhmm-formatter-x3: the ONE HH:MM (and HH:MM:SS) wall-clock
+// formatter for the serve layer. Three sibling render functions in `serve-live-cell.ts` each carried
+// a byte-identical `hhmm` closure (`pad2(d.getHours()) + ":" + pad2(d.getMinutes())`), and
+// `serve-tests.ts` / `serve-git.ts` re-spelled the same three-component body inline. They now import
+// these. `pad2` itself is the core leaf `../../pad.ts`, so this module still imports nothing from
+// the other serve subpackages (the acyclicity reason this module exists — see the header above).
+//
+// ⛔ The `sparklineSvg` copy in `serve-dashboard.ts` is deliberately NOT folded in: that function's
+// source is serialized via `Function.prototype.toString()` into the browser, so it must stay
+// self-contained (no closure over module-level helpers) — `../../pad.ts:10-13`.
+export function hhmm(t: number): string {
+  const d = new Date(t);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** HH:MM:SS — the second-resolution sibling of `hhmm`, used by the tests-page tooltips/axis ticks
+ *  and the git page's full timestamp. Same one-implementation rule. */
+export function hhmmss(t: number): string {
+  const d = new Date(t);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
 
 // gap-webui-live-implcomplete-state-render: the impl-complete boundary (implCompletedAtMs) splits an
 // in-flight run into implementing (null) vs awaiting-land (non-null). The awaiting-land duration is

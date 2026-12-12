@@ -453,7 +453,10 @@ export function clearTaskStatusRefCache(): void {
  *  refspec form walks the tree once per file). Returns [{ id, sha }]. Empty array on any git failure. */
 function listTaskFilesAtRef(root: string, ref: string): Array<{ id: string; sha: string }> {
   try {
-    const out = execFileSync("git", ["-C", root, "ls-tree", "-r", ref, "--", "tasks/"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // path column below becomes a task ID (`!rel.endsWith(".md")` + basename strip). A C-quoted
+    // non-ASCII task path fails the suffix test and that task silently vanishes from the serve view.
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", ref, "--", "tasks/"], {
       encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"],
     });
     const files: Array<{ id: string; sha: string }> = [];
@@ -613,7 +616,7 @@ export function readTaskCommitTimesAtRef(
   const fullBuild = (): Map<string, number> => {
     developRefFullWalkCount++;
     try {
-      const out = execFileSync("git", ["-C", root, "log", "--format=%cI", "--name-only", ref, "--", "tasks/"], {
+      const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "log", "--format=%cI", "--name-only", ref, "--", "tasks/"], {
         encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"],
       });
       return parseCommitTimesLog(out);
@@ -634,7 +637,7 @@ export function readTaskCommitTimesAtRef(
     map = new Map(hit.map);
     developRefBoundedWalkCount++;
     try {
-      const out = execFileSync("git", ["-C", root, "log", "--format=%cI", "--name-only", `${hit.head}..${head}`, "--", "tasks/"], {
+      const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "log", "--format=%cI", "--name-only", `${hit.head}..${head}`, "--", "tasks/"], {
         encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"],
       });
       for (const [id, t] of parseCommitTimesLog(out)) map.set(id, t);

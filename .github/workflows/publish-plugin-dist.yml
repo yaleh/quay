@@ -65,4 +65,10 @@ jobs:
         run: npm install
 
       - name: Build + publish plugin/ subtree to the dist-plugin orphan branch
+        # ⛔ NO --install-codex HERE (task gap-codex-skills-pack-parity-and-install-loop, human
+        # 2026-12-03): that flag assembles the Codex plugin package and installs it into the local
+        # Codex home. A runner must never carry a Codex plugin in its $HOME, and a publish job's
+        # subject is the published branch — the Codex install is an explicit local step
+        # (`bash plugin/scripts/publish-dist-branch.sh --push --install-codex`). Adding the flag here
+        # would install into a throwaway runner and verify nothing that outlives the job.
         run: bash plugin/scripts/publish-dist-branch.sh --push --branch dist-plugin --remote origin

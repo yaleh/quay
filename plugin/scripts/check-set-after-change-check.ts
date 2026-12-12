@@ -277,7 +277,10 @@ function main(argv: string[]): { code: number; json?: unknown } {
   if (diffBase) {
     let out: string;
     try {
-      out = execFileSync("git", ["diff", "--name-only", diffBase], {
+      // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): a
+      // C-quoted non-ASCII changed path never matches its declared glob, so the change silently
+      // selects FEWER tests than it should — the "which checks must run" set under-counts.
+      out = execFileSync("git", ["-c", "core.quotepath=false", "diff", "--name-only", diffBase], {
         cwd: root,
         encoding: "utf8",
         timeout: 15_000,

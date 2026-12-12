@@ -10,7 +10,7 @@ criterion: |-
   root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "NOT-EVALUATED: not inside a git repository" >&2; exit 3; }
   cd "$root"
   src=packages/quay/src
-  kf="$src/kernel/gate-run-options.ts"
+  kf="$src/domain/gate-run-options.ts"
   [ -f "$kf" ] || { echo "NOT-EVALUATED: $kf not landed on this tree yet" >&2; exit 3; }
   [ ! -e "$src/gate/factories/loader.ts" ] || { echo "CAUSE=dead-shim-still-present -- $src/gate/factories/loader.ts must be deleted" >&2; exit 1; }
   [ ! -e "$src/gate/config/utils.ts" ] || { echo "CAUSE=shell-move-shim -- $src/gate/config/utils.ts must be deleted, not left as a re-export shim (methodology section 2)" >&2; exit 1; }
@@ -20,20 +20,20 @@ criterion: |-
   const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(d,e.name)):e.name.endsWith(".ts")?[path.join(d,e.name)]:[]);
   const all=walk(src);
   const defOnly=(re,want,label)=>{const d=all.filter(f=>re.test(live(rd(f))));if(d.length!==1||d[0]!==path.join(src,want)){console.error("CAUSE=not-single-definition -- "+label+" defined in ["+d.join(",")+"], expected only "+want);process.exit(1)}};
-  defOnly(/^export function shQuote\(/m,"kernel/gate-run-options.ts","shQuote");
-  defOnly(/^export const DEFAULT_ACCEPTANCE_TIMEOUT_MS\s*=/m,"kernel/gate-run-options.ts","DEFAULT_ACCEPTANCE_TIMEOUT_MS");
-  defOnly(/^export function resolveAcceptanceTimeoutMs\(/m,"kernel/gate-run-options.ts","resolveAcceptanceTimeoutMs");
-  defOnly(/^export function resolveRunnerOptions\(/m,"kernel/gate-run-options.ts","resolveRunnerOptions");
-  const kt=rd(path.join(src,"kernel/gate-run-options.ts"));
-  if(!/export (interface|type) GateConfig\b/.test(live(kt))){console.error("CAUSE=type-not-moved -- GateConfig must be declared in kernel/gate-run-options.ts");process.exit(1)}
-  if(!/export (interface|type) RunnerOptions\b/.test(live(kt))){console.error("CAUSE=type-not-moved -- RunnerOptions must be declared in kernel/gate-run-options.ts");process.exit(1)}
+  defOnly(/^export function shQuote\(/m,"domain/gate-run-options.ts","shQuote");
+  defOnly(/^export const DEFAULT_ACCEPTANCE_TIMEOUT_MS\s*=/m,"domain/gate-run-options.ts","DEFAULT_ACCEPTANCE_TIMEOUT_MS");
+  defOnly(/^export function resolveAcceptanceTimeoutMs\(/m,"domain/gate-run-options.ts","resolveAcceptanceTimeoutMs");
+  defOnly(/^export function resolveRunnerOptions\(/m,"domain/gate-run-options.ts","resolveRunnerOptions");
+  const kt=rd(path.join(src,"domain/gate-run-options.ts"));
+  if(!/export (interface|type) GateConfig\b/.test(live(kt))){console.error("CAUSE=type-not-moved -- GateConfig must be declared in domain/gate-run-options.ts");process.exit(1)}
+  if(!/export (interface|type) RunnerOptions\b/.test(live(kt))){console.error("CAUSE=type-not-moved -- RunnerOptions must be declared in domain/gate-run-options.ts");process.exit(1)}
   const typesText=live(rd(path.join(src,"gate/config/types.ts")));
   if(/export (interface|type) GateConfig\b/.test(typesText)||/export (interface|type) RunnerOptions\b/.test(typesText)){console.error("CAUSE=type-duplicated -- GateConfig/RunnerOptions must be removed from gate/config/types.ts, not duplicated");process.exit(1)}
-  const kernel=path.normalize(path.join(src,"kernel/gate-run-options.ts"));
+  const kernel=path.normalize(path.join(src,"domain/gate-run-options.ts"));
   const importsKernel=(file)=>{const dir=path.dirname(file);for(const m of live(rd(file)).matchAll(/from\s*["\x27]([^"\x27]+)["\x27]/g)){if(path.normalize(path.join(dir,m[1]))===kernel)return true}return false};
   const roles=[["VALID_GOAL_STATUSES",/^export const VALID_GOAL_STATUSES\b/m],["handleGate",/^export (async )?function handleGate\(/m],["runAcceptance",/^export function runAcceptance\(/m],["registerGoalGate",/^export function registerGoalGate\(/m],["discoverWorkspaceRoot",/^export function discoverWorkspaceRoot\(/m],["makeGoalGate",/^export function makeGoalGate\(/m]];
-  for(const role of roles){const label=role[0],re=role[1];const carriers=all.filter(f=>re.test(live(rd(f))));if(carriers.length!==1){console.error("CAUSE=role-carrier-not-unique -- "+label+" is exported by ["+carriers.join(",")+"], expected exactly one module");process.exit(1)}if(!importsKernel(carriers[0])){console.error("CAUSE=consumer-not-converged -- the module carrying "+label+" ("+carriers[0]+") does not import kernel/gate-run-options.ts");process.exit(1)}}
-  for(const b of ["gate/config/index.ts","gate/factories/utils.ts"]){if(!importsKernel(path.join(src,b))){console.error("CAUSE=consumer-not-converged -- barrel "+b+" does not import kernel/gate-run-options.ts");process.exit(1)}}
+  for(const role of roles){const label=role[0],re=role[1];const carriers=all.filter(f=>re.test(live(rd(f))));if(carriers.length!==1){console.error("CAUSE=role-carrier-not-unique -- "+label+" is exported by ["+carriers.join(",")+"], expected exactly one module");process.exit(1)}if(!importsKernel(carriers[0])){console.error("CAUSE=consumer-not-converged -- the module carrying "+label+" ("+carriers[0]+") does not import domain/gate-run-options.ts");process.exit(1)}}
+  for(const b of ["gate/config/index.ts","gate/factories/utils.ts"]){if(!importsKernel(path.join(src,b))){console.error("CAUSE=consumer-not-converged -- barrel "+b+" does not import domain/gate-run-options.ts");process.exit(1)}}
   const loaderText=live(rd(path.join(src,"gate/config/loader.ts")));
   const nongoal=["discoverWorkspaceRoot","loadWorkspaceGates","loadWorkspaceGateMetadata"];
   for(const name of nongoal){const fnRe=new RegExp("export (async )?function "+name+"\\(","m");const constRe=new RegExp("export const "+name+"\\b");if(!fnRe.test(loaderText)&&!constRe.test(loaderText)){console.error("CAUSE=nongoal-moved -- "+name+" must stay defined in gate/config/loader.ts");process.exit(1)}}
@@ -47,9 +47,9 @@ criterion: |-
   })()' "$src" || { echo "CAUSE=structural-scan-red -- the scan above printed the specific CAUSE" >&2; exit 1; }
   oos=$(git diff --name-only develop...HEAD -- packages/quay/src/gate/engine.ts packages/quay/src/gate/lifecycle.ts packages/quay/src/gate/driver.ts packages/quay/src/gate/types.ts packages/quay/src/abi.ts packages/quay/src/fan-in 2>/dev/null)
   [ -z "$oos" ] || { echo "CAUSE=out-of-scope-edit -- this goal must not touch: $(echo $oos | tr '\n' ' ')" >&2; exit 1; }
-  echo "PASS: kernel/gate-run-options.ts holds the single definitions of the 4 functions + 2 types; gate/config/utils.ts and gate/factories/loader.ts are both gone (no shell-move shim); seven real consumers converged; non-goal files (loader.ts config-loading functions, the config-to-factories wiring import) are untouched and the abi.ts surface still forwards the single Task carrier"
+  echo "PASS: domain/gate-run-options.ts holds the single definitions of the 4 functions + 2 types; gate/config/utils.ts and gate/factories/loader.ts are both gone (no shell-move shim); seven real consumers converged; non-goal files (loader.ts config-loading functions, the config-to-factories wiring import) are untouched and the abi.ts surface still forwards the single Task carrier"
 expect: exit 0 = 单一定义 + 两个死文件/shim 均删除 + 七个消费点改口 + 非目标未动；exit 1 = CAUSE=
-  指明哪一项；exit 3 = kernel/gate-run-options.ts 尚未落地
+  指明哪一项；exit 3 = domain/gate-run-options.ts 尚未落地
 origin: 继 GOAL-030~033 后第五个 goal branch 试点
 activatedAt: 2026-10-10T06:03:56.415Z
 statusLog:

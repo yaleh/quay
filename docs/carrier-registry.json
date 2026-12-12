@@ -14,6 +14,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "anchor-exit-state.json",
+      "kind": "state-json",
+      "owner": "unowned-yet",
+      "readers": "unaudited"
+    },
+    {
       "name": "anchor-takeover.json",
       "kind": "state-json",
       "owner": "unowned-yet",
@@ -62,6 +68,21 @@
       "readers": "unaudited"
     },
     {
+      "name": "host-doctor-round.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/host-readiness-probe.ts",
+      "readers": "unaudited"
+    },
+    {
+      "name": "baseline-red-rounds.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/worker-fan-in.ts",
+      "readers": [
+        "plugin/scripts/worker-fan-in.ts",
+        "plugin/scripts/worker-driver.ts"
+      ]
+    },
+    {
       "name": "blocked-escalations.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
@@ -107,49 +128,76 @@
       "name": "discovery-method-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/discovery-method-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/discovery-method-routine.ts",
+        "plugin/scripts/cross-project-dogfood-routine.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts"
+      ]
     },
     {
       "name": "open-semantic-discovery-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/open-semantic-discovery-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/open-semantic-discovery-routine.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts",
+        "docs/analysis/discovery-portfolio.mjs"
+      ]
     },
     {
       "name": "discovery-portfolio.jsonl",
       "kind": "jsonl-log",
       "owner": "docs/analysis/discovery-portfolio.mjs",
-      "readers": "unaudited"
+      "readers": [
+        "docs/analysis/discovery-portfolio.mjs",
+        "plugin/scripts/discovery-closed-loop-report.ts"
+      ]
     },
     {
       "name": "cross-project-dogfood-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/cross-project-dogfood-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/cross-project-dogfood-routine.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts",
+        "docs/analysis/discovery-portfolio.mjs"
+      ]
     },
     {
       "name": "cross-project-dogfood-model-budget.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/cross-project-dogfood-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/cross-project-dogfood-routine.ts"
+      ]
     },
     {
       "name": "open-semantic-discovery-model-budget.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/open-semantic-discovery-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/open-semantic-discovery-routine.ts"
+      ]
     },
     {
       "name": "discovery-method-model-budget.jsonl",
       "kind": "jsonl-log",
       "owner": "plugin/scripts/discovery-method-routine.ts",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/discovery-method-routine.ts"
+      ]
     },
     {
       "name": "dispatch-record.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
       "readers": "unaudited"
+    },
+    {
+      "name": "dispatch-wake-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/driver-runtime.ts",
+      "readers": ["plugin/scripts/driver-runtime.ts", "plugin/scripts/worker-driver.ts"]
     },
     {
       "name": "doc-develop-sync.jsonl",
@@ -162,6 +210,15 @@
       "kind": "jsonl-log",
       "owner": "unowned-yet",
       "readers": "unaudited"
+    },
+    {
+      "name": "fail-init-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-compat-probe.ts"
+      ],
+      "note": "probe scratch log written by the fail-init shim under an isolated mkdtemp root (the path probe's fail-init arm writes the same name in its own root); not a .quay/ persistent carrier"
     },
     {
       "name": "fan-in-ff-escalations.jsonl",
@@ -184,7 +241,7 @@
     {
       "name": "fan-in-push-lag.jsonl",
       "kind": "jsonl-log",
-      "owner": "unowned-yet",
+      "owner": "plugin/scripts/fan-in-push-lag-check.ts",
       "readers": "unaudited"
     },
     {
@@ -196,8 +253,11 @@
     {
       "name": "fan-in-step-trace.jsonl",
       "kind": "jsonl-log",
-      "owner": "unowned-yet",
-      "readers": "unaudited"
+      "owner": "plugin/scripts/worker-fan-in.ts",
+      "readers": [
+        "plugin/scripts/goal-driver.ts",
+        "plugin/scripts/instrument-decay-check.ts"
+      ]
     },
     {
       "name": "full-suite-state.json",
@@ -222,6 +282,22 @@
       "kind": "control-json",
       "owner": "plugin/scripts/goal-driver.ts",
       "readers": "unaudited"
+    },
+    {
+      "name": "goal-filing.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/goal-driver.ts",
+      "readers": "unaudited"
+    },
+    {
+      "name": "goal-requests.jsonl",
+      "kind": "jsonl-log",
+      "owner": "packages/quay/src/core/goal-request.ts",
+      "readers": [
+        "packages/quay/src/core/goal-request.ts",
+        "packages/quay/src/cli/goal.ts",
+        "plugin/scripts/goal-driver.ts"
+      ]
     },
     {
       "name": "goal-round.jsonl",
@@ -286,6 +362,13 @@
         "packages/quay/src/observation.ts",
         "packages/quay/src/cli/live-state.ts"
       ]
+    },
+    {
+      "name": "local-shim-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": "unaudited",
+      "note": "probe scratch log written by the recording shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
     },
     {
       "name": "malformed.jsonl",
@@ -378,6 +461,13 @@
       "readers": "unaudited"
     },
     {
+      "name": "project-shim-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": "unaudited",
+      "note": "probe scratch log written by the recording shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
       "name": "promotion-control.json",
       "kind": "control-json",
       "owner": "plugin/scripts/promotion-driver.ts",
@@ -394,6 +484,33 @@
       "kind": "jsonl-log",
       "owner": "plugin/scripts/promotion-driver.ts",
       "readers": "unaudited"
+    },
+    {
+      "name": "proxy-fail-init.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-mcp-path-probe.ts"
+      ],
+      "note": "probe scratch log written by the embedded MCP proxy under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
+      "name": "proxy-quay.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-mcp-path-probe.ts"
+      ],
+      "note": "probe scratch log written by the embedded MCP proxy under an isolated mkdtemp root; not a .quay/ persistent carrier"
+    },
+    {
+      "name": "proxy-tools-error.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-mcp-path-probe.ts"
+      ],
+      "note": "probe scratch log written by the embedded MCP proxy under an isolated mkdtemp root; not a .quay/ persistent carrier"
     },
     {
       "name": "pty-keys-audit.jsonl",
@@ -465,7 +582,13 @@
       "name": "routine-findings.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
-      "readers": "unaudited"
+      "readers": [
+        "plugin/scripts/open-semantic-discovery-routine.ts",
+        "plugin/scripts/cross-project-dogfood-routine.ts",
+        "plugin/scripts/meta-driver.ts",
+        "plugin/scripts/discovery-closed-loop-report.ts",
+        "docs/analysis/discovery-portfolio.mjs"
+      ]
     },
     {
       "name": "self-report-vocab-state.json",
@@ -490,6 +613,15 @@
       "kind": "jsonl-log",
       "owner": "unowned-yet",
       "readers": "unaudited"
+    },
+    {
+      "name": "shim-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-compat-probe.ts",
+      "readers": [
+        "plugin/scripts/codebuddy-compat-probe.ts"
+      ],
+      "note": "probe scratch log written by the recording shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
     },
     {
       "name": "stage-journal.jsonl",
@@ -548,13 +680,13 @@
     {
       "name": "task-status-events.jsonl",
       "kind": "jsonl-log",
-      "owner": "packages/quay/src/kernel/task-status-events.ts",
+      "owner": "packages/quay/src/domain/task-status-events.ts",
       "readers": "unaudited"
     },
     {
       "name": "task-status-events-state.json",
       "kind": "state-json",
-      "owner": "packages/quay/src/kernel/task-status-events.ts",
+      "owner": "packages/quay/src/domain/task-status-events.ts",
       "readers": "unaudited"
     },
     {
@@ -562,6 +694,13 @@
       "kind": "jsonl-log",
       "owner": "unowned-yet",
       "readers": "unaudited"
+    },
+    {
+      "name": "tools-error-events.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/codebuddy-mcp-path-probe.ts",
+      "readers": "unaudited",
+      "note": "probe scratch log written by the tools-error shim under an isolated mkdtemp root; not a .quay/ persistent carrier"
     },
     {
       "name": "two-phase-state.json",

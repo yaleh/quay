@@ -11,9 +11,9 @@
 // stable location, overwriting a newer install with 0.25.0-dev.
 //
 // The two arms here are a DETECTION, not a rebuild: this file IS the "version bump without
-// rebuild ⇒ red" guard. (The rebuild itself is done by scripts/test.sh's build_dist_once +
-// sync-vendor --sync-dist before tests run; a hand-run `node --test` on this file bypasses that,
-// so it also reds on a genuinely stale checkout — the exact situation the gap names.)
+// rebuild ⇒ red" guard. (The rebuild itself is a real build step before tests run — build-dist +
+// sync-vendor --sync-dist; the test entry never builds, so a hand-run `node --test` on a stale
+// checkout reds — the exact situation the gap names.)
 //
 //   - AC1/positive arm: `node plugin/vendor/quay/dist/quay.js --version` == `plugin/VERSION`.
 //   - AC2/negative arm (能取假): patch a COPY of the bundle's inlined version token to an OLD
@@ -75,7 +75,7 @@ test("AC1: the vendored Core bundle --version equals plugin/VERSION (a stale dis
     r.exitCode,
     0,
     `vendored dist --version (${r.distVersion}) must equal plugin/VERSION (${r.expectedVersion}) ` +
-      `— the bundle is stale; rebuild via scripts/test.sh (build_dist_once + sync-vendor --sync-dist)`
+      `— the bundle is stale; rebuild via the real build step (node packages/quay/scripts/build-dist.mjs + bash plugin/scripts/sync-vendor.sh --sync-dist)`
   );
 });
 

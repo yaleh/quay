@@ -120,7 +120,10 @@ test("AC1 (gap-worker-driver-async-selector-readypool) — loop body's worker-ar
   for (const name of ["worktreePresentForTaskAsync", "worktreePathsForTaskAsync", "countBranchCommitsAsync", "branchHeadSubjectAsync", "continueStateForTaskAsync", "workerPromptForTaskAsync", "workerArgvForTaskAsync", "workerArgvForTaskWithSourceAsync"]) {
     assert.match(src, new RegExp(`export async function ${name}`), `${name} is defined`);
   }
-  assert.match(src, /const r = await runAsync\(\["git", "-C", root, "worktree", "list", "--porcelain"\]/, "worktree async variants route through runAsync (spawn), not spawnSync");
+  // 实参可带任意 `-c <key>=<value>` 配置对（如 `-c core.quotepath=false`——硬规则 5b 的兄弟修复
+  // `gap-c-quote-sibling-path-emitters-unswept` 给这条与另外三条 worktree 读取统一补的），钉的是
+  // 「这条路走 runAsync(spawn)」这一性质，⛔ 不是某一次的实参拼写。
+  assert.match(src, /const r = await runAsync\(\["git", "-C", root(?:, "-c", "core\.quotepath=false")?, "worktree", "list", "--porcelain"\]/, "worktree async variants route through runAsync (spawn), not spawnSync");
   assert.match(src, /await continueStateForTaskAsync\(/, "continueStateForTaskAsync gathers state via async git reads (awaited)");
 });
 

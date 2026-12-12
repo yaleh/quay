@@ -9,13 +9,14 @@
 // runId `semantic-dedup-scan-1793780123988`; earlier recurrences `dist-stat-byte-identical` and
 // `E1` had been rate-gated out). One statistic, two hand-maintained copies.
 //
-// SCOPE (why this is NOT "exactly one `dist` declaration in the whole repo"): `defect-latency-pair.ts`
-// legitimately carries a DIFFERENT statistic with the SAME shape but a DIFFERENT empty policy
-// (`null` instead of the string `NOT-EVALUATED`). That divergence is the separate rate-gated finding
-// `percentile-duplicate` / `percentile-conventions-diverged` and is deliberately NOT folded in here.
-// The load-bearing assertions are therefore scoped to the TWO consumers this finding names: each
-// must IMPORT the leaf and must not DECLARE the cluster — those go red the moment a local copy is
-// pasted back into either file, which is the exact mutation that produced this finding.
+// SCOPE: this file now pins the WHOLE nearest-rank statistic, not just the `dist` summary — the ONE
+// index convention (`ceil(p·n) − 1`, `nearestRankIndex`) and the ONE empty policy (`null`), with the
+// string cluster's `NOT-EVALUATED` as an explicit display encoding of that same `null`. The residue
+// this closes: `defect-latency-pair.ts` / `dist-stats.ts` used `floor((n−1)·p)` and answered `null`,
+// `crystallization-half-life.ts` / `rework-predictors.ts` used `ceil(p·n)−1` and answered `null` /
+// `NaN` — so p90 of n=5 picked index 3 vs 4 (routine `semantic-dedup-scan`, finding
+// `percentile-two-index-conventions`, runId `semantic-dedup-scan-1796740856889`). ⑧/⑨ below are the
+// regression pins: a pasted-back index body or a re-declared helper goes red by POSITION.
 //
 // ⛔ WHY A PURE `consumer.dist === leaf.dist` IDENTITY CHECK WOULD BE A TAUTOLOGY (硬规则 4): once
 // the consumers re-export the leaf, that equality is true by construction for any state of the
@@ -140,12 +141,14 @@ test("④ the re-exporting consumers resolve to the SAME values as the leaf", as
   }
 });
 
-/** ⑤ Behavioral oracle — the empty policy, stated independently and asserted through the leaf. */
+/** ⑤ Behavioral oracle — the empty policy, stated independently and asserted through the leaf.
+ *  p90 follows THE one index convention (`ceil(p·n) − 1`, `nearestRankIndex`), so an n=3 sample's
+ *  p90 IS its maximum (ceil(0.9·3)=3) — the pre-merge `floor((n−1)·p)` answered the 2nd of 3. */
 const ORACLE = [
   ["empty ⇒ n=0, every statistic NOT-EVALUATED", [], { n: 0, min: "NOT-EVALUATED", median: "NOT-EVALUATED", p90: "NOT-EVALUATED", max: "NOT-EVALUATED", mean: "NOT-EVALUATED" }],
   ["single ⇒ min=median=p90=max=mean", [7], { n: 1, min: 7, median: 7, p90: 7, max: 7, mean: 7 }],
-  ["odd count", [1, 2, 3], { n: 3, min: 1, median: 2, p90: 2, max: 3, mean: 2 }],
-  ["unsorted input is sorted internally", [3, 1, 2], { n: 3, min: 1, median: 2, p90: 2, max: 3, mean: 2 }],
+  ["odd count ⇒ p90 is the max (nearest rank)", [1, 2, 3], { n: 3, min: 1, median: 2, p90: 3, max: 3, mean: 2 }],
+  ["unsorted input is sorted internally", [3, 1, 2], { n: 3, min: 1, median: 2, p90: 3, max: 3, mean: 2 }],
   ["even count, p90 = nearest-rank upper", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], { n: 10, min: 1, median: 5, p90: 9, max: 10, mean: 5.5 }],
 ];
 
@@ -186,5 +189,92 @@ test("⑥ no consumer carries the leaf's byte-identical dist body lines", () => 
         `${rel} must not re-introduce the dist body line "${needle}" — it was moved to ${LEAF_REL}`,
       );
     }
+  }
+});
+
+/** ⑦ The `null`-policy half of the finding: the three files that answered `null`/`NaN` must now
+ *  re-export the leaf's statistic instead of carrying their own. Declaration-site predicate, the
+ *  same shape as ③ — a re-pasted `function percentile`/`function quantile` goes red. */
+const NULL_POLICY_CONSUMERS = [
+  "plugin/scripts/defect-latency-pair.ts",
+  "plugin/scripts/crystallization-half-life.ts",
+  "plugin/scripts/rework-predictors.ts",
+];
+
+test("⑦ the null-policy consumers re-export the leaf's statistic, never re-declare it", () => {
+  const leafSrc = read(LEAF_REL);
+  for (const name of ["nearestRankIndex", "percentileOrNull", "quantile"]) {
+    assert.equal(functionRe(name).test(leafSrc), true, `${LEAF_REL} must DECLARE ${name}`);
+  }
+  for (const rel of NULL_POLICY_CONSUMERS) {
+    const src = read(rel);
+    for (const name of ["percentile", "quantile"]) {
+      assert.equal(
+        functionRe(name).test(src),
+        false,
+        `${rel} must not DECLARE ${name} — import it from ${LEAF_REL}`,
+      );
+    }
+    assert.match(src, /from "\.\/dist-stats\.ts"/, `${rel} must import the shared statistic from "./dist-stats.ts"`);
+  }
+});
+
+/** ⑧ THE index convention is declared ONCE, positionally (硬规则 2: by position, not by mention).
+ *  The door this closes is the exact mutation that produced the finding: re-deriving the index at a
+ *  call site — under any variable names — silently reintroduces the second convention. */
+const CEIL_INDEX_RE = /Math\.ceil\([^)]*\*[^)]*\)\s*-\s*1/;
+const FLOOR_INDEX_RE = /Math\.floor\(\([^)]*\.length\s*-\s*1\)\s*\*[^)]*\)/;
+
+test("⑧a the index predicates fire on the pre-merge bodies and not on non-index math", () => {
+  // Known-TRUE samples: the four bodies the finding named (two per convention).
+  for (const body of [
+    "const i = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));",
+    "const idx = Math.max(0, Math.min(sortedAsc.length - 1, Math.ceil(p * sortedAsc.length) - 1));",
+    "const idx = Math.min(s.length - 1, Math.max(0, Math.ceil(q * s.length) - 1));",
+    "const idx = Math.min(samples.length - 1, Math.max(0, Math.ceil(percentile * samples.length) - 1));",
+  ]) {
+    assert.ok(CEIL_INDEX_RE.test(body) || FLOOR_INDEX_RE.test(body), `sanity: a predicate must fire on "${body}"`);
+  }
+  // Known-FALSE samples: other rounding, an index-free percentile MENTION, a re-export.
+  for (const body of [
+    "const mid = Math.floor(s.length / 2);",
+    "const x = Math.ceil(a);",
+    'export { percentileOrNull as percentile } from "./dist-stats.ts";',
+    "// the nearest-rank index lives in dist-stats.ts",
+  ]) {
+    assert.equal(CEIL_INDEX_RE.test(body), false, `false positive on "${body}"`);
+    assert.equal(FLOOR_INDEX_RE.test(body), false, `false positive on "${body}"`);
+  }
+});
+
+test("⑧b the index math survives in the leaf and nowhere else in plugin/scripts", () => {
+  const files = fs.readdirSync(path.join(REPO_ROOT, "plugin", "scripts"))
+    .filter((f) => /\.(ts|mjs|js)$/.test(f));
+  assert.ok(files.length > 100, `sanity: the scan must see the real script set (saw ${files.length})`);
+  const ceilHits = [];
+  const floorHits = [];
+  for (const f of files) {
+    const rel = path.posix.join("plugin/scripts", f);
+    const src = read(rel);
+    if (CEIL_INDEX_RE.test(src)) ceilHits.push(rel);
+    if (FLOOR_INDEX_RE.test(src)) floorHits.push(rel);
+  }
+  assert.deepEqual(ceilHits, [LEAF_REL], `only ${LEAF_REL} may carry the nearest-rank index; found ${JSON.stringify(ceilHits)}`);
+  assert.deepEqual(floorHits, [], `the retired floor((n−1)·p) convention must be GONE; found ${JSON.stringify(floorHits)}`);
+});
+
+/** ⑨ The empty policy is ONE value at the leaf: `null`. The string cluster encodes it explicitly. */
+test("⑨ the leaf answers null for an empty sample and the string cluster encodes it in one place", async () => {
+  const leaf = await import(path.join(REPO_ROOT, LEAF_REL));
+  assert.equal(leaf.percentileOrNull([], 0.5), null);
+  assert.equal(leaf.quantile([], 0.9), null);
+  assert.equal(leaf.percentile([], 0.5), "NOT-EVALUATED");
+  assert.equal(leaf.percentile([0, 0, 0], 0.5), 0, "a MEASURED zero stays a number");
+  // Every consumer that says "null" answers the SAME value as the leaf — no third sentinel (NaN).
+  for (const rel of NULL_POLICY_CONSUMERS) {
+    const mod = await import(path.join(REPO_ROOT, rel));
+    const fn = mod.percentile ?? mod.quantile;
+    assert.equal(typeof fn, "function", `${rel} must re-export the statistic`);
+    assert.equal(fn([], 0.5), null, `${rel}'s empty sample must be the leaf's null`);
   }
 });

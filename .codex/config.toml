@@ -1,32 +1,32 @@
 # Project-scoped Codex configuration for the quay repository (DIR-121, Codex
 # adoption Stage 1 — interactive Quay task operator).
 #
-# Deliberately MINIMAL. Stage 1 registers ONLY the existing provider-neutral
-# Quay stdio MCP server that this stage needs. Per DIR-121 this file must NOT
-# set repository model, reasoning, sandbox, approval, hook, automation, or
-# telemetry defaults — those belong to later stages (and a Host Adapter), not
-# to a bounded human-authorized task operator.
+# ⛔ DOGFOOD ONLY. Consumer projects get NO project-scoped [mcp_servers.quay]
+# table: the quay MCP server is supplied ONCE at user scope by the installed
+# host plugin (2026-12-07 decision), and `quay init` writes none. This repo
+# keeps one only to pin the dev workspace to the VENDORED build — the same
+# artifact the Claude dev channel runs — instead of whatever user-level plugin
+# happens to be installed.
 #
-# Syntax validated against codex-cli 0.146.0 (`codex mcp list` reports the
-# project `quay` server as enabled). See plugin/scripts/codex-stage1-selfcheck.sh.
+# Stage 1 scope guard: this file must NOT set repository model, reasoning,
+# sandbox, approval, hook, automation, or telemetry defaults. In particular
+# `default_tools_approval_mode` is deliberately ABSENT: this machine does not
+# use it (2026-12-07 decision), and host-doctor reports its presence as a red.
 #
-# `args[0]` is a repo-root-relative path, so the server must be spawned with the
-# REPO ROOT as its cwd. codex-cli 0.156.1 spawns MCP servers with the SESSION
-# working directory (SPEC-codex-long-term-support-2026-10-29 §3.2, measured), so
-# launch codex from the repo root, or pass `codex -C <repo-root>`.
+# `args[0]` is repo-root-relative, and `cwd = "."` names the anchor codex-cli
+# resolves it against. codex spawns MCP servers with the SESSION working
+# directory, so launch codex from the repo root (or `codex -C <repo-root>`).
 #
-# ⛔ Deliberately NO `cwd =` field below. This file is TRACKED, and codex has no
-# `${...}`/`~` expansion for that field (§3.2b, measured):
-#   - an ABSOLUTE cwd pins ONE machine's checkout path — it broke CI on every
-#     runner whose checkout lives elsewhere (2026-11-02), and is wrong for every
-#     other developer too;
-#   - a RELATIVE cwd is resolved against the session cwd, i.e. it is a no-op for
-#     exactly the subdirectory launch it would be meant to fix.
-# So "spawnable from any working root" cannot be expressed in a tracked file at
-# all; the launch-point requirement above is the honest form. The check stays
-# loud: plugin/scripts/codex-stage1-spawn-verify.sh spawns the configured server
-# and completes an MCP initialize handshake, exiting non-zero when it cannot.
+# ⛔ NO ABSOLUTE `cwd`: this file is TRACKED, and an absolute path pins one
+# machine's checkout — it made every CI runner red on 2026-11-02. A relative "."
+# is the only portable way to say "the session cwd, i.e. the repo root this
+# config is launched from"; it is a no-op for a subdirectory launch, which is
+# why the launch-point requirement above stays explicit.
+#
+# Validated by plugin/scripts/codex-stage1-selfcheck.sh (including a real spawn +
+# MCP initialize handshake) and plugin/scripts/codex-stage1-spawn-verify.sh.
 
 [mcp_servers.quay]
 command = "node"
-args = ["packages/quay/bin/quay.ts", "mcp"]
+args = ["plugin/vendor/quay/dist/quay.js", "mcp"]
+cwd = "."

@@ -34,7 +34,7 @@ import { spawnSync } from "node:child_process";
 // plugin/scripts (.quay/routine-findings.jsonl finding `arg-parsing-helper-family`, routine
 // `semantic-dedup-scan`). The adapter is named `flagArg`, not `flagValue`, so it cannot shadow the
 // import.
-import { createSelftest, flagValue } from "./gate-script-base.ts";
+import { createSelftest, flagValue, isDirectEntry } from "./gate-script-base.ts";
 
 const ENUMERATED_STATES = ["waiting-input", "permission-prompt", "busy", "error-banner", "unknown"];
 
@@ -1163,14 +1163,7 @@ export function selfcheck(): boolean {
   return st.report();
 }
 
-const isDirect =
-  process.argv[1] &&
-  fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) &&
-  // Bundler-friendly (gap-shipped-ts-files-are-not-bundled-80-raw-typescript-in-the-artifact):
-  // when pane-state-classify is BUNDLED into another tool (inner-blocked-signal), the inlined
-  // module shares the bundle's import.meta.url, so URL equality would falsely fire. Basename match
-  // distinguishes running pane-state-classify itself from being inlined into another entry.
-  path.basename(process.argv[1]).replace(/\.(?:js|ts|mjs)$/, "") === "pane-state-classify";
+const isDirect = isDirectEntry(import.meta, undefined, "pane-state-classify");
 if (isDirect) {
   const args = process.argv.slice(2);
   // THREE-WAY exclusive entry (ad-arm1 gate #1: the old fall-through ran selfcheck()+exit() after

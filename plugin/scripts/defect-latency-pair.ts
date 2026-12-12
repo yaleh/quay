@@ -62,6 +62,8 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { seededRng, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { git as runGit } from "./git-runner.ts";
+import { percentileOrNull as percentile } from "./dist-stats.ts";
 
 // ── 取值词表：三态，⛔ 「读不出来」不得与「高置信」共用取值（硬规则 3b）──────────
 export type Confidence = "high" | "low" | "unresolvable";
@@ -139,9 +141,21 @@ export interface GitResult {
 }
 
 export function git(root: string, args: string[]): GitResult {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
-  if (r.error) throw r.error;
-  return { code: r.status ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+  // runId `semantic-dedup-scan-1796827307783`); this shell keeps only the fold this file's callers
+  // read — `{code, …}` and "the process never ran ⇒ throw".
+  //
+  // ⚠️ `-c core.quotepath=false`（gap-c-quote-sibling-path-emitters-unswept，硬规则 5b）：本文件**每一个**
+  // 读路径的调用都经过这个壳——`ls-tree`/`log --name-only`/`show --name-only` 默认把非 ASCII 路径输出成
+  // C-quoted 文本。不关闭它，`listGapTaskIds` 漏掉非 ASCII gap id、`buildFilingIndex`/`readTaskBodies`
+  // 跳过带引号任务路径，而 `findFixCommits` 的 `!f.startsWith("tasks/")` 会把一条纯任务 bookkeeping
+  // 提交误判成修复提交（假阳性）。⚠️ 口径按【文件】统一：这里是唯一出口，调用方不再各自补。
+  // （该 flag 现在由共享 runner 统一加 —— 本文件的每个调用仍经过它。）
+  const r = runGit(root, args, { maxBuffer: 512 * 1024 * 1024 });
+  // `status: -1` = the process never ran (git absent / output overflow) — the old shell threw the
+  // spawn error here; ⛔ keep that distinction, do NOT let it read as `code: 0`.
+  if (r.status === -1) throw new Error(`git ${args.join(" ")} could not be invoked`);
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 /** 单次 git 调用，非零退出抛错（调用点据此把该任务记为 unresolvable，⛔ 不静默取空）。 */
@@ -284,11 +298,11 @@ export function classifyDefectType(body: string): { type: DefectType; counts: Re
 }
 
 // ── 统计 ──────────────────────────────────────────────────────────────────────
-export function percentile(sorted: number[], p: number): number | null {
-  if (sorted.length === 0) return null;
-  const i = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
-  return sorted[i];
-}
+// `percentile` is the SHARED leaf's statistic (`plugin/scripts/dist-stats.ts`, routine finding
+// `percentile-two-index-conventions`): ONE index convention (`ceil(p·n) − 1`) and ONE empty policy
+// (`null`). This file used to carry its own `floor((n−1)·p)` copy — for n=5, p=0.9 it answered the
+// 4th of 5 while the other three files answered the 5th. ⛔ Do not re-declare it here.
+export { percentile };
 
 export function dist(xs: number[]): Distribution {
   if (xs.length === 0) return { n: 0, min: null, median: null, p90: null, max: null, mean: null };

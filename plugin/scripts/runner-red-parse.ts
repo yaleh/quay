@@ -102,3 +102,125 @@ export function buildStaticCheckFailures(
 export function isFailureLine(line: string): boolean {
   return FAILURE_PATTERNS.some((re) => re.test(line));
 }
+
+// ── node spec-reporter STRUCTURED identity helpers (gap-ac8-production-surface-billed-per-task) ──────
+// The spec reporter states a failure point's file in the line IMMEDIATELY BEFORE its `✖ <name> (<ms>)`:
+//     test at <file>:<line>:<col>
+//     ✖ <test name> (<duration>ms)
+// `isFailureLine` matches the second line only, and the old attribution then scanned FORWARD for a path
+// token. With the dual reporter (spec→stdout, measure-suite-reporter→stderr) the two pipes interleave
+// arbitrarily, so the next 15 lines can belong to a DIFFERENT file (round 68: the goal-store AC8 point
+// was attributed to plugin/test/dispatch-gap-profile.test.mjs). These two helpers read the identity the
+// reporter actually emitted, in the direction it emitted it.
+const SPEC_TEST_AT_RE = /^test at\s+(\S+?):(\d+):(\d+)\s*$/;
+const SPEC_FAIL_NAME_RE = /^✖\s+(.+?)\s+\([0-9]+(?:\.[0-9]+)?ms\)\s*$/u;
+
+/** The file named by a `test at <file>:<line>:<col>` line, or null when the line is not one. */
+export function specTestAtFile(line: string): string | null {
+  const m = SPEC_TEST_AT_RE.exec(String(line ?? "").trim());
+  return m === null ? null : m[1];
+}
+
+/** The test name of a spec-reporter per-test failure line `✖ <name> (<duration>ms)`, or null.
+ *  ⛔ `✖ failing tests:` (block header) has no duration ⇒ null — it is not a failure point. */
+export function specFailureTestName(line: string): string | null {
+  const m = SPEC_FAIL_NAME_RE.exec(String(line ?? "").trim());
+  if (m === null) return null;
+  const name = m[1].trim();
+  return name === "" ? null : name;
+}
+
+// ── GLOBAL production-surface tests: readings whose input is the workspace, not the task delta ───────
+// A test may read a GLOBAL input that no task delta owns (this repo's `goals/` tree is the canonical
+// case: a criterion the capability gate refuses is a property of the BASELINE, not of whichever task's
+// round happens to observe it). Such a failure is still a real red — the gate must keep running and
+// keep failing on broken input (AC4) — but it must not be counted into the task's ATTRIBUTABLE red set:
+// it is not task-introduced, and billing it to the task pollutes every task's red set.
+//
+// The declaration is explicit DATA (not a filename heuristic): `file` + the exact spec-reporter
+// `testName` identify the failure point; `surface` enumerates the paths whose change makes the reading
+// the task's OWN (its inputs and the implementation it judges). ⛔ A signature whose test name could
+// not be read does NOT match (fail-closed: it stays attributable).
+export interface GlobalSurfaceTestDeclaration {
+  id: string;
+  /** repo-relative test file that carries the test */
+  file: string;
+  /** exact spec-reporter test name (duration stripped) */
+  testName: string;
+  /** repo-relative paths (a `dir/` prefix or an exact file) whose change makes the red attributable */
+  surface: readonly string[];
+  /** why this reading is global, one line */
+  reason: string;
+}
+
+export const GLOBAL_SURFACE_TESTS: readonly GlobalSurfaceTestDeclaration[] = [
+  {
+    id: "goal-store-ac8-production-face",
+    file: "packages/quay/test/goal-store.test.mjs",
+    testName: "能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝",
+    surface: [
+      "goals/",
+      "packages/quay/src/core/goal-store.ts",
+      "packages/quay/src/core/criterion-capability.ts",
+      "packages/quay/test/goal-store.test.mjs",
+    ],
+    reason: "reads this workspace's LIVE goals/ tree (a baseline production reading) — the same red appears on develop without any task touching it",
+  },
+];
+
+function normalizeDeclPath(p: string): string {
+  return String(p ?? "").replace(/\\/g, "/").replace(/^\.\//, "").trim();
+}
+
+/** Does a changed path touch the declaration's surface (a `dir/` prefix or an exact file)? */
+function touchesSurface(declaration: GlobalSurfaceTestDeclaration, deltaPaths: readonly string[]): boolean {
+  const deltas = deltaPaths.map(normalizeDeclPath).filter(Boolean);
+  return declaration.surface.some((raw) => {
+    const s = normalizeDeclPath(raw);
+    return s.endsWith("/") ? deltas.some((d) => d.startsWith(s)) : deltas.includes(s);
+  });
+}
+
+/** One classified failure point: is it billable to the task, or is it a global-surface reading? */
+export interface SplitFailureClassification<T> {
+  /** task-attributable signatures (⛔ the only set a hard-red verdict may be derived from) */
+  attributable: T[];
+  /** registered global-surface readings whose surface the task's delta does NOT touch */
+  global: T[];
+  /** the registry declarations that produced each `global` entry (same order, for the trace) */
+  globalDeclarations: GlobalSurfaceTestDeclaration[];
+}
+
+/**
+ * Split failure signatures into task-attributable vs global-surface readings.
+ *
+ * Three-valued on purpose (硬规则 3b): `deltaPaths === null` means the delta is UNKNOWN (the caller
+ * could not read it) ⇒ nothing is reclassified (all signatures stay attributable). ⛔ "unknown delta"
+ * must not buy an exemption; the two callers pass `null` only when their git read failed.
+ *
+ * ⛔ A signature with no `name` (the `__PERFILE__` file-level marker / a TAP `not ok`) cannot be tied to
+ * a declared test ⇒ stays attributable (fail-closed).
+ */
+export function splitAttributableFailures<T extends { file: string; name?: string }>(
+  signatures: readonly T[],
+  deltaPaths: readonly string[] | null,
+): SplitFailureClassification<T> {
+  const attributable: T[] = [];
+  const global: T[] = [];
+  const globalDeclarations: GlobalSurfaceTestDeclaration[] = [];
+  if (deltaPaths === null) return { attributable: [...signatures], global, globalDeclarations };
+  for (const sig of signatures) {
+    const file = normalizeDeclPath(sig.file);
+    const name = typeof sig.name === "string" ? sig.name : null;
+    const declaration = name === null
+      ? undefined
+      : GLOBAL_SURFACE_TESTS.find((d) => d.file === file && d.testName === name);
+    if (declaration === undefined || touchesSurface(declaration, deltaPaths)) {
+      attributable.push(sig);
+      continue;
+    }
+    global.push(sig);
+    globalDeclarations.push(declaration);
+  }
+  return { attributable, global, globalDeclarations };
+}

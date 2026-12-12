@@ -292,6 +292,31 @@ function enPage() {
 }
 const ZH_PAGE = `<!doctype html><html lang="zh"><head><title>quay 中文基线</title></head><body><nav><a href="#">首页</a></nav></body></html>`;
 
+/** Copy the shipped helper AND its transitive relative imports into `<root>/plugin/scripts/`.
+ *
+ *  WHY THIS IS NOT A WEAKENED FIXTURE: the helper used to be import-free; it now delegates its entry
+ *  guard to the shared `isDirectEntry` (gap-routine-semantic-dedup-scan-main-entry-guard-divergence),
+ *  so a fixture carrying ONLY `live-web-address.ts` models a workspace that cannot exist — the real
+ *  `$root/plugin/scripts/` always holds its sibling modules (and the project laydown sets
+ *  `gate-script-base.ts` explicitly, so a laid-down workspace has it too). Copying the REAL closure
+ *  keeps the fixture honest as the helper's imports evolve, instead of re-breaking on the next one.
+ *  Measured 2026-12-12: the closure is 3 files (this one + gate-script-base.ts + git-runner.ts). */
+function copyHelperClosure(root) {
+  const seen = new Set();
+  const queue = [SCRIPT];
+  while (queue.length) {
+    const src = queue.pop();
+    if (seen.has(src)) continue;
+    seen.add(src);
+    fs.copyFileSync(src, path.join(root, "plugin", "scripts", path.basename(src)));
+    const text = fs.readFileSync(src, "utf8");
+    for (const m of text.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
+      const p = path.resolve(path.dirname(src), m[1]);
+      if (fs.existsSync(p)) queue.push(p);
+    }
+  }
+}
+
 /** One fixture root for one mode, shared by all 17 criteria (they all need the same shape). */
 async function makeHarness(mode) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `lwa-ac5-${mode}-`));
@@ -300,7 +325,7 @@ async function makeHarness(mode) {
   execFileSync("git", ["init", "-q"], { cwd: root });
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
-  if (mode === "real") fs.copyFileSync(SCRIPT, path.join(root, "plugin", "scripts", "live-web-address.ts"));
+  if (mode === "real") copyHelperClosure(root);
   if (mode === "mutant") fs.writeFileSync(path.join(root, "plugin", "scripts", "live-web-address.ts"), MUTANT_HELPER);
 
   const server = http.createServer((req, res) => {

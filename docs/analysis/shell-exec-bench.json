@@ -1,0 +1,2234 @@
+{
+  "schema": "quay.shell-exec-bench",
+  "version": 1,
+  "generatedAt": "2026-12-11T01:59:13.624Z",
+  "host": {
+    "capturedAt": "2026-12-11T01:59:13.625Z",
+    "platform": "linux",
+    "arch": "x64",
+    "kernel": "6.8.0-124-generic",
+    "nodeVersion": "v24.21.0",
+    "nodeExecPath": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+    "nproc": 128,
+    "cpuModel": "AMD EPYC 9K65 192-Core Processor",
+    "memTotalKb": 258967524,
+    "cpuGovernor": null,
+    "cpuGovernorSource": "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+    "cpuGovernorNote": "NOT-EVALUATED: the scaling_governor file does not exist on this host (no cpufreq driver exposed); no governor reading was taken",
+    "bashVersion": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)",
+    "dashVersion": "dash",
+    "binSh": "/usr/bin/dash",
+    "loadavg1": 71.81,
+    "loadavg5": 63.32,
+    "loadavg15": 53.83,
+    "psi": {
+      "cpu10": "3.90",
+      "io10": "19.80",
+      "memory10": "0.00"
+    },
+    "loadBefore": {
+      "load1": 43.44,
+      "load5": 47.05,
+      "load15": 44.49
+    }
+  },
+  "window": {
+    "start": "2026-12-07T23:00:00.000Z",
+    "end": "2026-12-10T23:00:00.000Z",
+    "hours": 72,
+    "timezone": "UTC"
+  },
+  "method": {
+    "forms": {
+      "bash": "spawn(\"bash\", [\"-c\", quoted-argv])",
+      "dash": "spawn(\"dash\", [\"-c\", quoted-argv])",
+      "direct": "spawn(argv[0], argv[1..])"
+    },
+    "warmup": 10,
+    "measure": 100,
+    "order": "interleaved round-robin, order rotated each cycle",
+    "resourceMethod": "GNU time -f '%U %S %M', separate pass, 5 iterations, median",
+    "semanticKey": "sha256(JSON[exit, signal, stdout, stderr])",
+    "decisionRule": "candidate ⇔ baseline P95 improvement ≥ 15% ∧ paired bootstrap 95% CI lower > 0 (seed 20261211, 2000 resamples) ∧ production-weighted improvement ≥ 15%",
+    "workloadBounding": "Fixtures whose real child is unbounded are bounded (--help / deterministic exit path). A bounded fixture isolates the SHELL LAYER, whose cost does not depend on the child's runtime; the production-weighted gate above prevents a bounded fixture from manufacturing a candidate. Top-ranked sites whose 100× sampling is impossible are recorded under selection.excluded with a semantic probe.",
+    "selection": "ranked by cumulative wall time of the EXEC-PROFILE's per-invocation carrier records inside its frozen window (fan-in-step-trace step-end durationMs + checker-cost ms); in-process steps excluded",
+    "behaviorChange": "this instrument MEASURES and decides; it never edits a production call site. A `candidate` is a proposal, and adopting one requires the unified tasks/h + guardrail comparison stated in the task (same-complexity baseline +10% point estimate, bootstrap 95% CI lower > 0, first-landing rate −2pp max, worker rounds P50/P95 +5% max, regression/human-intervention +1pp max per landed task). `implementedCallSiteChanges` is therefore 0 unless a separate change lands and records its own guardrail evidence."
+  },
+  "selection": {
+    "profilePath": "docs/analysis/execution-throughput-profile-72h.json",
+    "window": {
+      "start": "2026-12-07T23:00:00.000Z",
+      "end": "2026-12-10T23:00:00.000Z",
+      "hours": 72,
+      "timezone": "UTC"
+    },
+    "ranked": [
+      {
+        "id": "ready-pool-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 25177,
+        "cumulativeMs": 22320573,
+        "meanMs": 886.546,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "scoped-gate",
+        "carrier": "fan-in-step-trace",
+        "stage": "scoped-test",
+        "n": 56,
+        "cumulativeMs": 1894780,
+        "meanMs": 33835.357,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "unbounded-workload: the real argv is `bash <worktree>/scripts/test.sh --for-task <task> --allow-thin`; mean 33.8s ⇒ 3 forms × 110 invocations ≈ 3 hours"
+      },
+      {
+        "id": "doc-check",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 50,
+        "cumulativeMs": 1346216,
+        "meanMs": 26924.32,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "unbounded-workload: `bash <worktree>/scripts/test.sh --static-checks-doc`; mean 26.9s ⇒ 3 forms × 110 invocations ≈ 2.5 hours"
+      },
+      {
+        "id": "merge-develop",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 57,
+        "cumulativeMs": 806838,
+        "meanMs": 14155.053,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "slice-readings-post",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 39,
+        "cumulativeMs": 49354,
+        "meanMs": 1265.487,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "build-dist",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 56,
+        "cumulativeMs": 37058,
+        "meanMs": 661.75,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "unbounded-workload: build-dist.mjs imports esbuild at module load and serializes on the shared esbuild flock, so every invocation (even --help) waits on a concurrent build — 110× per form would measure lock contention, not the shell layer"
+      },
+      {
+        "id": "typecheck",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 56,
+        "cumulativeMs": 30277,
+        "meanMs": 540.661,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "ac-precheck",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 54,
+        "cumulativeMs": 18460,
+        "meanMs": 341.852,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "ac-gate",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 39,
+        "cumulativeMs": 13250,
+        "meanMs": 339.744,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "anti-drift",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 56,
+        "cumulativeMs": 8893,
+        "meanMs": 158.804,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "delta-shadow",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 56,
+        "cumulativeMs": 8024,
+        "meanMs": 143.286,
+        "inProcess": true,
+        "registry": false,
+        "timable": false,
+        "reason": "in-process: writes a step record but spawns no subprocess"
+      },
+      {
+        "id": "anti-drift-land",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 39,
+        "cumulativeMs": 6034,
+        "meanMs": 154.718,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "instrument-failure-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 4609,
+        "meanMs": 329.214,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "threshold-scope-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 1698,
+        "meanMs": 121.286,
+        "inProcess": false,
+        "registry": true,
+        "timable": true,
+        "reason": null
+      },
+      {
+        "id": "strategic-doc-staleness-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 1529,
+        "meanMs": 109.214,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "no registry entry (call site not frozen as a fixture)"
+      },
+      {
+        "id": "tick-core-static-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 1287,
+        "meanMs": 91.929,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "no registry entry (call site not frozen as a fixture)"
+      },
+      {
+        "id": "drive-contract-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 568,
+        "meanMs": 40.571,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "no registry entry (call site not frozen as a fixture)"
+      },
+      {
+        "id": "red-on-omission-audit",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 541,
+        "meanMs": 38.643,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "no registry entry (call site not frozen as a fixture)"
+      },
+      {
+        "id": "tick-core-drift-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 513,
+        "meanMs": 36.643,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "no registry entry (call site not frozen as a fixture)"
+      },
+      {
+        "id": "state-worded-clause-check",
+        "carrier": "checker-cost",
+        "stage": "tool",
+        "n": 14,
+        "cumulativeMs": 443,
+        "meanMs": 31.643,
+        "inProcess": false,
+        "registry": false,
+        "timable": false,
+        "reason": "no registry entry (call site not frozen as a fixture)"
+      },
+      {
+        "id": "dark-axis",
+        "carrier": "fan-in-step-trace",
+        "stage": "shell",
+        "n": 39,
+        "cumulativeMs": 90,
+        "meanMs": 2.308,
+        "inProcess": true,
+        "registry": false,
+        "timable": false,
+        "reason": "in-process: writes a step record but spawns no subprocess"
+      }
+    ],
+    "measured": [
+      "ready-pool-check",
+      "merge-develop",
+      "slice-readings-post",
+      "typecheck",
+      "ac-precheck",
+      "ac-gate",
+      "anti-drift",
+      "anti-drift-land",
+      "instrument-failure-check",
+      "threshold-scope-check"
+    ],
+    "excluded": [
+      {
+        "id": "scoped-gate",
+        "reason": "unbounded-workload: the real argv is `bash <worktree>/scripts/test.sh --for-task <task> --allow-thin`; mean 33.8s ⇒ 3 forms × 110 invocations ≈ 3 hours",
+        "semanticProbe": {
+          "script": "scripts/test.sh",
+          "dashParse": {
+            "exit": 2,
+            "signal": null,
+            "stderrHead": "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/scripts/test.sh: 576: Syntax error: redirection unexpected\n"
+          },
+          "bashParse": {
+            "exit": 0,
+            "signal": null
+          },
+          "verdict": "dash-ineligible: the script is bash-specific, so the interpreter cannot change",
+          "note": "`-n` is the shell's own syntax check (no execution): it answers the interpreter question without running the 27-34s workload."
+        }
+      },
+      {
+        "id": "doc-check",
+        "reason": "unbounded-workload: `bash <worktree>/scripts/test.sh --static-checks-doc`; mean 26.9s ⇒ 3 forms × 110 invocations ≈ 2.5 hours",
+        "semanticProbe": {
+          "script": "scripts/test.sh",
+          "dashParse": {
+            "exit": 2,
+            "signal": null,
+            "stderrHead": "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/scripts/test.sh: 576: Syntax error: redirection unexpected\n"
+          },
+          "bashParse": {
+            "exit": 0,
+            "signal": null
+          },
+          "verdict": "dash-ineligible: the script is bash-specific, so the interpreter cannot change",
+          "note": "`-n` is the shell's own syntax check (no execution): it answers the interpreter question without running the 27-34s workload."
+        }
+      },
+      {
+        "id": "build-dist",
+        "reason": "unbounded-workload: build-dist.mjs imports esbuild at module load and serializes on the shared esbuild flock, so every invocation (even --help) waits on a concurrent build — 110× per form would measure lock contention, not the shell layer",
+        "semanticProbe": {
+          "method": "read the module's static imports, and watch one invocation's children",
+          "moduleLoad": "packages/quay/scripts/build-dist.mjs:27 `import * as esbuild from \"esbuild\"` — the dependency is resolved at MODULE LOAD, before argv is examined",
+          "observedChild": "a `flock -n -x /run/user/<uid>/quay-esbuild-<hash>.<n>.lock <node> …` child on every invocation, including `--help`",
+          "verdict": "not-timable: the wall time is dominated by the shared esbuild lock, not by the shell layer; a 110× sample would report the concurrent loop's build schedule"
+        }
+      }
+    ]
+  },
+  "sites": [
+    {
+      "id": "ready-pool-check",
+      "rank": 1,
+      "carrier": "checker-cost",
+      "stage": "tool",
+      "production": {
+        "source": "packages/quay/src/core/acceptance-runner.ts:294 (shell:true ⇒ /bin/sh = dash); argv produced by plugin/scripts/promotion-driver.ts:191",
+        "currentForm": "dash",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/ready-pool-check.ts",
+          "--help"
+        ],
+        "n": 25177,
+        "cumulativeMs": 22320573,
+        "meanMs": 886.546
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/ready-pool-check.ts",
+          "--help"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "bounded:entry-only (--help)",
+        "note": "Module-load-bound child (~0.3s); the production invocation adds pool analysis (~886ms mean). Real argv shape --root/--json dropped so the sample is bounded — the shell-layer delta is independent of the child's own runtime.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 345.278695,
+            "p95": 395.420378,
+            "min": 305.214265,
+            "max": 729.200739,
+            "mean": 352.31593073
+          },
+          "resources": {
+            "userMs": 430,
+            "sysMs": 50,
+            "maxRssKb": 129076,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "bc0bfb1f2a111b5fffcf47744aeb6176f9e024ed69b67e4a089acdd02f449845"
+            ],
+            "stable": true,
+            "hash": "bc0bfb1f2a111b5fffcf47744aeb6176f9e024ed69b67e4a089acdd02f449845",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/ready-pool-check.ts --help"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 345.634275,
+            "p95": 393.472293,
+            "min": 309.779071,
+            "max": 681.223841,
+            "mean": 352.65947669
+          },
+          "resources": {
+            "userMs": 440,
+            "sysMs": 50,
+            "maxRssKb": 129552,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "bc0bfb1f2a111b5fffcf47744aeb6176f9e024ed69b67e4a089acdd02f449845"
+            ],
+            "stable": true,
+            "hash": "bc0bfb1f2a111b5fffcf47744aeb6176f9e024ed69b67e4a089acdd02f449845",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/ready-pool-check.ts --help"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 342.522698,
+            "p95": 384.404788,
+            "min": 307.542771,
+            "max": 439.193968,
+            "mean": 345.9749285399999
+          },
+          "resources": {
+            "userMs": 420,
+            "sysMs": 50,
+            "maxRssKb": 130408,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "bc0bfb1f2a111b5fffcf47744aeb6176f9e024ed69b67e4a089acdd02f449845"
+            ],
+            "stable": true,
+            "hash": "bc0bfb1f2a111b5fffcf47744aeb6176f9e024ed69b67e4a089acdd02f449845",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/ready-pool-check.ts --help"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "dash",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.004951009345911045,
+            "bootstrap": {
+              "observedDiffMs": -1.9480850000000487,
+              "ciLowerMs": -13.468496000000016,
+              "ciUpperMs": 45.817391999999984,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.0021973873888101107
+          },
+          {
+            "form": "direct",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": 0.02304483736546091,
+            "bootstrap": {
+              "observedDiffMs": 9.067504999999983,
+              "ciLowerMs": -33.76895000000002,
+              "ciUpperMs": 58.005915000000016,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": 0.010227901315893346
+          }
+        ],
+        "productionMeanMs": 886.546,
+        "reason": "best P95 improvement 2.3% < 15%; bootstrap 95% CI lower -33.769ms ≤ 0; production-weighted improvement 1.02% < 15%"
+      }
+    },
+    {
+      "id": "merge-develop",
+      "rank": 4,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-fan-in.ts:3848",
+        "currentForm": "direct",
+        "argvShape": [
+          "git",
+          "-C",
+          "<repo>",
+          "merge",
+          "--no-edit",
+          "develop"
+        ],
+        "n": 57,
+        "cumulativeMs": 806838,
+        "meanMs": 14155.053
+      },
+      "fixture": {
+        "argv": [
+          "git",
+          "-C",
+          "/tmp/shell-exec-bench-x7Wp12/repo",
+          "merge",
+          "--no-edit",
+          "develop"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full (fixture repo: already-up-to-date after the first merge)",
+        "note": "Real git merge on a real fixture repository; after warmup the branch is already up to date, so the measured work is git's startup + ref walk.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 4.942568,
+            "p95": 5.672222,
+            "min": 2.831696,
+            "max": 5.994494,
+            "mean": 4.78107492
+          },
+          "resources": {
+            "userMs": 0,
+            "sysMs": 0,
+            "maxRssKb": 4096,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "7408db793e0e01afe5fdfce1a21ff1f5fe247638885959e24f75ab2fba49bcd8"
+            ],
+            "stable": true,
+            "hash": "7408db793e0e01afe5fdfce1a21ff1f5fe247638885959e24f75ab2fba49bcd8",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "git -C /tmp/shell-exec-bench-x7Wp12/repo merge --no-edit develop"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 4.722674,
+            "p95": 5.396988,
+            "min": 2.675059,
+            "max": 5.864258,
+            "mean": 4.611945109999999
+          },
+          "resources": {
+            "userMs": 0,
+            "sysMs": 0,
+            "maxRssKb": 4096,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "7408db793e0e01afe5fdfce1a21ff1f5fe247638885959e24f75ab2fba49bcd8"
+            ],
+            "stable": true,
+            "hash": "7408db793e0e01afe5fdfce1a21ff1f5fe247638885959e24f75ab2fba49bcd8",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "git -C /tmp/shell-exec-bench-x7Wp12/repo merge --no-edit develop"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 4.185165,
+            "p95": 4.919888,
+            "min": 2.381926,
+            "max": 5.175683,
+            "mean": 4.078557270000001
+          },
+          "resources": {
+            "userMs": 0,
+            "sysMs": 0,
+            "maxRssKb": 4096,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "7408db793e0e01afe5fdfce1a21ff1f5fe247638885959e24f75ab2fba49bcd8"
+            ],
+            "stable": true,
+            "hash": "7408db793e0e01afe5fdfce1a21ff1f5fe247638885959e24f75ab2fba49bcd8",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "git -C /tmp/shell-exec-bench-x7Wp12/repo merge --no-edit develop"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.15291689566916958,
+            "bootstrap": {
+              "observedDiffMs": -0.7523339999999994,
+              "ciLowerMs": -0.9590379999999996,
+              "ciUpperMs": -0.5880659999999995,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.00005314950074718896
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.09697375224801867,
+            "bootstrap": {
+              "observedDiffMs": -0.4771000000000001,
+              "ciLowerMs": -0.9050700000000003,
+              "ciUpperMs": -0.2887139999999997,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.00003370527824939971
+          }
+        ],
+        "productionMeanMs": 14155.053,
+        "reason": "best P95 improvement -9.7% < 15%; bootstrap 95% CI lower -0.905ms ≤ 0; production-weighted improvement -0.00% < 15%"
+      }
+    },
+    {
+      "id": "slice-readings-post",
+      "rank": 5,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-driver.ts:5512 (kernelSiblingArgv('slice-readings.ts', …)); post phase shares the argv",
+        "currentForm": "direct",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/slice-readings.ts",
+          "--post",
+          "--task-id",
+          "bench-fixture",
+          "--root",
+          "<repo>",
+          "--head",
+          "<sha>"
+        ],
+        "n": 39,
+        "cumulativeMs": 49354,
+        "meanMs": 1265.487
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/slice-readings.ts",
+          "--post",
+          "--task-id",
+          "bench-fixture",
+          "--root",
+          "/tmp/shell-exec-bench-x7Wp12/repo",
+          "--head",
+          "32d19ddedd42b364de5228b2ab08e9aa5a30a5fe"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (exits 3 = no recorded baseline, deterministic)",
+        "note": "No baseline file exists for the fixture task, so the tool takes its documented exit-3 path; output and exit code are deterministic.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 118.198155,
+            "p95": 139.992513,
+            "min": 107.852139,
+            "max": 253.953744,
+            "mean": 122.17001698
+          },
+          "resources": {
+            "userMs": 180,
+            "sysMs": 30,
+            "maxRssKb": 90004,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "c174c8e615029b94c12fbfa8425d9b385a1fee9e7a163022a7abac81a231dbf4"
+            ],
+            "stable": true,
+            "hash": "c174c8e615029b94c12fbfa8425d9b385a1fee9e7a163022a7abac81a231dbf4",
+            "exit": 2,
+            "signal": null
+          },
+          "observedExit": 2,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/slice-readings.ts --post --task-id bench-fixture --root /tmp/shell-exec-bench-x7Wp12/repo --head 32d19ddedd42b364de5228b2ab08e9aa5a30a5fe"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 117.320695,
+            "p95": 133.974879,
+            "min": 107.644994,
+            "max": 261.608711,
+            "mean": 121.02821033999997
+          },
+          "resources": {
+            "userMs": 190,
+            "sysMs": 20,
+            "maxRssKb": 92032,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "c174c8e615029b94c12fbfa8425d9b385a1fee9e7a163022a7abac81a231dbf4"
+            ],
+            "stable": true,
+            "hash": "c174c8e615029b94c12fbfa8425d9b385a1fee9e7a163022a7abac81a231dbf4",
+            "exit": 2,
+            "signal": null
+          },
+          "observedExit": 2,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/slice-readings.ts --post --task-id bench-fixture --root /tmp/shell-exec-bench-x7Wp12/repo --head 32d19ddedd42b364de5228b2ab08e9aa5a30a5fe"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 116.382926,
+            "p95": 130.961726,
+            "min": 108.024655,
+            "max": 200.741278,
+            "mean": 118.89337116999994
+          },
+          "resources": {
+            "userMs": 180,
+            "sysMs": 20,
+            "maxRssKb": 93060,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "c174c8e615029b94c12fbfa8425d9b385a1fee9e7a163022a7abac81a231dbf4"
+            ],
+            "stable": true,
+            "hash": "c174c8e615029b94c12fbfa8425d9b385a1fee9e7a163022a7abac81a231dbf4",
+            "exit": 2,
+            "signal": null
+          },
+          "observedExit": 2,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/slice-readings.ts --post --task-id bench-fixture --root /tmp/shell-exec-bench-x7Wp12/repo --head 32d19ddedd42b364de5228b2ab08e9aa5a30a5fe"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.06895745250028244,
+            "bootstrap": {
+              "observedDiffMs": -9.030787000000004,
+              "ciLowerMs": -14.907114000000007,
+              "ciUpperMs": 3.583377999999996,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.007136214753687713
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.02300789010676286,
+            "bootstrap": {
+              "observedDiffMs": -3.0131529999999884,
+              "ciLowerMs": -22.21537699999999,
+              "ciUpperMs": 5.888376999999991,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.0023810224838342773
+          }
+        ],
+        "productionMeanMs": 1265.487,
+        "reason": "best P95 improvement -2.3% < 15%; bootstrap 95% CI lower -22.215ms ≤ 0; production-weighted improvement -0.24% < 15%"
+      }
+    },
+    {
+      "id": "typecheck",
+      "rank": 7,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-fan-in.ts:3982",
+        "currentForm": "direct",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/fan-in-ts-typecheck-gate.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "<repo>",
+          "--merge-target",
+          "develop"
+        ],
+        "n": 56,
+        "cumulativeMs": 30277,
+        "meanMs": 540.661
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ts-typecheck-gate.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "/tmp/shell-exec-bench-x7Wp12/repo",
+          "--merge-target",
+          "develop"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (fails closed: task not found)",
+        "note": "Deterministic not-evaluable path; the fixture repo has no task by this id, so the gate names that and exits 2.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 91.025209,
+            "p95": 102.950358,
+            "min": 82.332937,
+            "max": 130.379446,
+            "mean": 92.53879753999999
+          },
+          "resources": {
+            "userMs": 130,
+            "sysMs": 30,
+            "maxRssKb": 82848,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "58821d94fcf4f052c05857576d1aa86d2e6c32e21d7f0de1934ac646384acc49"
+            ],
+            "stable": true,
+            "hash": "58821d94fcf4f052c05857576d1aa86d2e6c32e21d7f0de1934ac646384acc49",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ts-typecheck-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 90.456433,
+            "p95": 100.160012,
+            "min": 83.095172,
+            "max": 141.025317,
+            "mean": 91.95118475
+          },
+          "resources": {
+            "userMs": 120,
+            "sysMs": 30,
+            "maxRssKb": 85876,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "58821d94fcf4f052c05857576d1aa86d2e6c32e21d7f0de1934ac646384acc49"
+            ],
+            "stable": true,
+            "hash": "58821d94fcf4f052c05857576d1aa86d2e6c32e21d7f0de1934ac646384acc49",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ts-typecheck-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 89.70941,
+            "p95": 101.149659,
+            "min": 81.791889,
+            "max": 127.721552,
+            "mean": 91.11649230000003
+          },
+          "resources": {
+            "userMs": 130,
+            "sysMs": 30,
+            "maxRssKb": 84784,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "58821d94fcf4f052c05857576d1aa86d2e6c32e21d7f0de1934ac646384acc49"
+            ],
+            "stable": true,
+            "hash": "58821d94fcf4f052c05857576d1aa86d2e6c32e21d7f0de1934ac646384acc49",
+            "exit": 0,
+            "signal": null
+          },
+          "observedExit": 0,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ts-typecheck-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.017802323980152957,
+            "bootstrap": {
+              "observedDiffMs": -1.8006989999999945,
+              "ciLowerMs": -12.049314999999993,
+              "ciUpperMs": 4.111247000000006,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.0033305509367237414
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": 0.009783987507066189,
+            "bootstrap": {
+              "observedDiffMs": 0.989647000000005,
+              "ciLowerMs": -4.086176999999992,
+              "ciUpperMs": 3.6805090000000007,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": 0.0018304390366606898
+          }
+        ],
+        "productionMeanMs": 540.661,
+        "reason": "best P95 improvement 1.0% < 15%; bootstrap 95% CI lower -4.086ms ≤ 0; production-weighted improvement 0.18% < 15%"
+      }
+    },
+    {
+      "id": "ac-precheck",
+      "rank": 8,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-fan-in.ts:4130 (ac-gate argv + --task/--worktree/--json)",
+        "currentForm": "direct",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/fan-in-ac-completion-gate.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "<repo>",
+          "--json"
+        ],
+        "n": 54,
+        "cumulativeMs": 18460,
+        "meanMs": 341.852
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "/tmp/shell-exec-bench-x7Wp12/repo",
+          "--json"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (fails closed: task not found)",
+        "note": "Pre-suite AC count with structured verdict; same script as ac-gate, JSON mode.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 357.72763,
+            "p95": 419.902661,
+            "min": 315.333744,
+            "max": 762.443977,
+            "mean": 365.2362635500001
+          },
+          "resources": {
+            "userMs": 540,
+            "sysMs": 70,
+            "maxRssKb": 122992,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "9ad4fc402323a5cbc25d930ebc2a64301af56a31ca4f0b431f8fce1f05a55bdb"
+            ],
+            "stable": true,
+            "hash": "9ad4fc402323a5cbc25d930ebc2a64301af56a31ca4f0b431f8fce1f05a55bdb",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --json"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 353.925012,
+            "p95": 443.888307,
+            "min": 307.082373,
+            "max": 653.093995,
+            "mean": 365.31554260000013
+          },
+          "resources": {
+            "userMs": 550,
+            "sysMs": 50,
+            "maxRssKb": 121744,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "9ad4fc402323a5cbc25d930ebc2a64301af56a31ca4f0b431f8fce1f05a55bdb"
+            ],
+            "stable": true,
+            "hash": "9ad4fc402323a5cbc25d930ebc2a64301af56a31ca4f0b431f8fce1f05a55bdb",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --json"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 354.61989,
+            "p95": 404.951959,
+            "min": 306.455947,
+            "max": 468.812097,
+            "mean": 360.21049021999994
+          },
+          "resources": {
+            "userMs": 550,
+            "sysMs": 60,
+            "maxRssKb": 118704,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "9ad4fc402323a5cbc25d930ebc2a64301af56a31ca4f0b431f8fce1f05a55bdb"
+            ],
+            "stable": true,
+            "hash": "9ad4fc402323a5cbc25d930ebc2a64301af56a31ca4f0b431f8fce1f05a55bdb",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --json"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.03691969298511292,
+            "bootstrap": {
+              "observedDiffMs": -14.950702000000035,
+              "ciLowerMs": -74.31158799999997,
+              "ciUpperMs": 20.81054899999998,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.04373442893415875
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.09615053621706275,
+            "bootstrap": {
+              "observedDiffMs": -38.93634800000001,
+              "ciLowerMs": -67.91291999999999,
+              "ciUpperMs": -0.36268199999994977,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.11389826006575948
+          }
+        ],
+        "productionMeanMs": 341.852,
+        "reason": "best P95 improvement -3.7% < 15%; bootstrap 95% CI lower -74.312ms ≤ 0; production-weighted improvement -4.37% < 15%"
+      }
+    },
+    {
+      "id": "ac-gate",
+      "rank": 9,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-fan-in.ts:4670",
+        "currentForm": "direct",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/fan-in-ac-completion-gate.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "<repo>"
+        ],
+        "n": 39,
+        "cumulativeMs": 13250,
+        "meanMs": 339.744
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "/tmp/shell-exec-bench-x7Wp12/repo"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (fails closed: task not found)",
+        "note": "Flip gate; same script/argv shape as ac-precheck without --json.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 370.651801,
+            "p95": 472.205591,
+            "min": 319.877609,
+            "max": 518.945148,
+            "mean": 379.41846252999994
+          },
+          "resources": {
+            "userMs": 450,
+            "sysMs": 50,
+            "maxRssKb": 122988,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "a4ced8042b06d481dac3cf5bdc5cac4574faab4dd232d5a92affa1651c48eab8"
+            ],
+            "stable": true,
+            "hash": "a4ced8042b06d481dac3cf5bdc5cac4574faab4dd232d5a92affa1651c48eab8",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 368.621246,
+            "p95": 488.705886,
+            "min": 319.109097,
+            "max": 670.168721,
+            "mean": 386.06030953999993
+          },
+          "resources": {
+            "userMs": 460,
+            "sysMs": 50,
+            "maxRssKb": 121404,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "a4ced8042b06d481dac3cf5bdc5cac4574faab4dd232d5a92affa1651c48eab8"
+            ],
+            "stable": true,
+            "hash": "a4ced8042b06d481dac3cf5bdc5cac4574faab4dd232d5a92affa1651c48eab8",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 369.84611,
+            "p95": 464.313451,
+            "min": 317.093173,
+            "max": 646.061106,
+            "mean": 383.23576545000026
+          },
+          "resources": {
+            "userMs": 470,
+            "sysMs": 40,
+            "maxRssKb": 122456,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "a4ced8042b06d481dac3cf5bdc5cac4574faab4dd232d5a92affa1651c48eab8"
+            ],
+            "stable": true,
+            "hash": "a4ced8042b06d481dac3cf5bdc5cac4574faab4dd232d5a92affa1651c48eab8",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/fan-in-ac-completion-gate.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.01699743994709307,
+            "bootstrap": {
+              "observedDiffMs": -7.89214000000004,
+              "ciLowerMs": -34.12010299999997,
+              "ciUpperMs": 30.85625799999997,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.023229667043421047
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.05253441386947895,
+            "bootstrap": {
+              "observedDiffMs": -24.392435000000035,
+              "ciLowerMs": -40.189414,
+              "ciUpperMs": 23.304245999999978,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.07179651443439776
+          }
+        ],
+        "productionMeanMs": 339.744,
+        "reason": "best P95 improvement -1.7% < 15%; bootstrap 95% CI lower -34.120ms ≤ 0; production-weighted improvement -2.32% < 15%"
+      }
+    },
+    {
+      "id": "anti-drift",
+      "rank": 10,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-fan-in.ts:3866",
+        "currentForm": "direct",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/anti-drift-touches-check.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "<repo>",
+          "--merge-target",
+          "develop"
+        ],
+        "n": 56,
+        "cumulativeMs": 8893,
+        "meanMs": 158.804
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "/tmp/shell-exec-bench-x7Wp12/repo",
+          "--merge-target",
+          "develop"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (fails closed: task not found)",
+        "note": "Pre-merge Touches check.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 123.329009,
+            "p95": 135.962241,
+            "min": 113.247879,
+            "max": 152.921654,
+            "mean": 124.37463259999996
+          },
+          "resources": {
+            "userMs": 170,
+            "sysMs": 40,
+            "maxRssKb": 89936,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648"
+            ],
+            "stable": true,
+            "hash": "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 123.598443,
+            "p95": 139.434292,
+            "min": 113.058763,
+            "max": 147.582766,
+            "mean": 124.84054007999993
+          },
+          "resources": {
+            "userMs": 170,
+            "sysMs": 30,
+            "maxRssKb": 93076,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648"
+            ],
+            "stable": true,
+            "hash": "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 121.611599,
+            "p95": 133.675083,
+            "min": 113.969622,
+            "max": 151.750901,
+            "mean": 122.96249652000007
+          },
+          "resources": {
+            "userMs": 170,
+            "sysMs": 40,
+            "maxRssKb": 89088,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648"
+            ],
+            "stable": true,
+            "hash": "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.017109830408708292,
+            "bootstrap": {
+              "observedDiffMs": -2.287158000000005,
+              "ciLowerMs": -10.23283699999999,
+              "ciUpperMs": 6.116190999999986,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.01440239540565732
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.04308363885586664,
+            "bootstrap": {
+              "observedDiffMs": -5.7592089999999985,
+              "ciLowerMs": -10.550119999999993,
+              "ciUpperMs": 1.099344000000002,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.036266145689025454
+          }
+        ],
+        "productionMeanMs": 158.804,
+        "reason": "best P95 improvement -1.7% < 15%; bootstrap 95% CI lower -10.233ms ≤ 0; production-weighted improvement -1.44% < 15%"
+      }
+    },
+    {
+      "id": "anti-drift-land",
+      "rank": 12,
+      "carrier": "fan-in-step-trace",
+      "stage": "shell",
+      "production": {
+        "source": "plugin/scripts/worker-fan-in.ts:4668",
+        "currentForm": "direct",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/anti-drift-touches-check.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "<repo>",
+          "--merge-target",
+          "develop"
+        ],
+        "n": 39,
+        "cumulativeMs": 6034,
+        "meanMs": 154.718
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts",
+          "--task",
+          "bench-fixture",
+          "--worktree",
+          "/tmp/shell-exec-bench-x7Wp12/repo",
+          "--merge-target",
+          "develop"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (fails closed: task not found)",
+        "note": "Post-merge re-run of the same gate (idempotent second pass).",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 129.787823,
+            "p95": 141.661333,
+            "min": 118.404641,
+            "max": 237.171495,
+            "mean": 131.88168650000003
+          },
+          "resources": {
+            "userMs": 180,
+            "sysMs": 40,
+            "maxRssKb": 88632,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648"
+            ],
+            "stable": true,
+            "hash": "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 132.428573,
+            "p95": 149.597563,
+            "min": 116.440206,
+            "max": 280.804974,
+            "mean": 135.05947134000002
+          },
+          "resources": {
+            "userMs": 180,
+            "sysMs": 40,
+            "maxRssKb": 89016,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648"
+            ],
+            "stable": true,
+            "hash": "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 130.727421,
+            "p95": 145.617333,
+            "min": 114.555089,
+            "max": 441.941615,
+            "mean": 134.64670274999995
+          },
+          "resources": {
+            "userMs": 170,
+            "sysMs": 40,
+            "maxRssKb": 89028,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648"
+            ],
+            "stable": true,
+            "hash": "e8aef089f0e106d331fa85b731f4c7c9c0472a3fcf0fabefb1abf2f76f743648",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/anti-drift-touches-check.ts --task bench-fixture --worktree /tmp/shell-exec-bench-x7Wp12/repo --merge-target develop"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "direct",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": 0.027167095554483125,
+            "bootstrap": {
+              "observedDiffMs": 3.955999999999989,
+              "ciLowerMs": 1.0818650000000218,
+              "ciUpperMs": 18.51875899999999,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": 0.025569099910805394
+          },
+          {
+            "form": "dash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.02733349058109728,
+            "bootstrap": {
+              "observedDiffMs": -3.980230000000006,
+              "ciLowerMs": -17.112671000000006,
+              "ciUpperMs": 23.454176999999987,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.025725707416073152
+          }
+        ],
+        "productionMeanMs": 154.718,
+        "reason": "best P95 improvement 2.7% < 15%; production-weighted improvement 2.56% < 15%"
+      }
+    },
+    {
+      "id": "instrument-failure-check",
+      "rank": 13,
+      "carrier": "checker-cost",
+      "stage": "tool",
+      "production": {
+        "source": "orchestration/manager-loop-tick.md:1075 (run through a gate command ⇒ shell:true ⇒ /bin/sh = dash)",
+        "currentForm": "dash",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/instrument-failure-check.ts",
+          "--gate"
+        ],
+        "n": 14,
+        "cumulativeMs": 4609,
+        "meanMs": 329.214
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/instrument-failure-check.ts",
+          "--gate"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full (read-only scan of the real tree)",
+        "note": "Manager-layer instrument; read-only, deterministic at a fixed tree.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 88.562399,
+            "p95": 99.596358,
+            "min": 76.932757,
+            "max": 107.037139,
+            "mean": 89.04694100000005
+          },
+          "resources": {
+            "userMs": 110,
+            "sysMs": 20,
+            "maxRssKb": 81704,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "40bdab52ff36750eb8c3b4c0e4e26ca47f2a97677967076e7349dc11e9b01f9c"
+            ],
+            "stable": true,
+            "hash": "40bdab52ff36750eb8c3b4c0e4e26ca47f2a97677967076e7349dc11e9b01f9c",
+            "exit": 2,
+            "signal": null
+          },
+          "observedExit": 2,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/instrument-failure-check.ts --gate"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 87.755287,
+            "p95": 100.138876,
+            "min": 78.559706,
+            "max": 108.002488,
+            "mean": 88.78275703999999
+          },
+          "resources": {
+            "userMs": 120,
+            "sysMs": 20,
+            "maxRssKb": 81560,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "40bdab52ff36750eb8c3b4c0e4e26ca47f2a97677967076e7349dc11e9b01f9c"
+            ],
+            "stable": true,
+            "hash": "40bdab52ff36750eb8c3b4c0e4e26ca47f2a97677967076e7349dc11e9b01f9c",
+            "exit": 2,
+            "signal": null
+          },
+          "observedExit": 2,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/instrument-failure-check.ts --gate"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 86.519735,
+            "p95": 102.264788,
+            "min": 78.787945,
+            "max": 119.622124,
+            "mean": 89.21793280999998
+          },
+          "resources": {
+            "userMs": 120,
+            "sysMs": 20,
+            "maxRssKb": 80660,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "40bdab52ff36750eb8c3b4c0e4e26ca47f2a97677967076e7349dc11e9b01f9c"
+            ],
+            "stable": true,
+            "hash": "40bdab52ff36750eb8c3b4c0e4e26ca47f2a97677967076e7349dc11e9b01f9c",
+            "exit": 2,
+            "signal": null
+          },
+          "observedExit": 2,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/instrument-failure-check.ts --gate"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "dash",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": 0.005417656175809295,
+            "bootstrap": {
+              "observedDiffMs": 0.5425180000000012,
+              "ciLowerMs": -5.009196000000003,
+              "ciUpperMs": 3.948720999999992,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": 0.0016479189827893139
+          },
+          {
+            "form": "direct",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": -0.02122963712914053,
+            "bootstrap": {
+              "observedDiffMs": -2.1259119999999996,
+              "ciLowerMs": -9.613871000000003,
+              "ciUpperMs": 1.1929039999999986,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": -0.006457538257789765
+          }
+        ],
+        "productionMeanMs": 329.214,
+        "reason": "best P95 improvement 0.5% < 15%; bootstrap 95% CI lower -5.009ms ≤ 0; production-weighted improvement 0.16% < 15%"
+      }
+    },
+    {
+      "id": "threshold-scope-check",
+      "rank": 14,
+      "carrier": "checker-cost",
+      "stage": "tool",
+      "production": {
+        "source": "scripts/test.sh static-check family (run as a gate command ⇒ shell:true ⇒ /bin/sh = dash)",
+        "currentForm": "dash",
+        "argvShape": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "<scripts>/threshold-scope-check.ts",
+          "--root",
+          "<repo>"
+        ],
+        "n": 14,
+        "cumulativeMs": 1698,
+        "meanMs": 121.286
+      },
+      "fixture": {
+        "argv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "--experimental-strip-types",
+          "/data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/threshold-scope-check.ts",
+          "--root",
+          "/tmp/shell-exec-bench-x7Wp12/repo"
+        ],
+        "cwd": "/tmp/shell-exec-bench-x7Wp12/repo",
+        "workload": "full on fixture repo (read-only scan)",
+        "note": "Documented invocation (`--root <dir>`); read-only and deterministic on a fixed tree.",
+        "directEligible": true
+      },
+      "forms": {
+        "bash": {
+          "form": "bash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 91.969576,
+            "p95": 103.005764,
+            "min": 81.694299,
+            "max": 157.711918,
+            "mean": 94.44037586000005
+          },
+          "resources": {
+            "userMs": 140,
+            "sysMs": 20,
+            "maxRssKb": 84892,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "1d6f0c2a0c9afba3bb875b83858b79727fef0e401886b5f396afe1b9af4a0dbc"
+            ],
+            "stable": true,
+            "hash": "1d6f0c2a0c9afba3bb875b83858b79727fef0e401886b5f396afe1b9af4a0dbc",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/threshold-scope-check.ts --root /tmp/shell-exec-bench-x7Wp12/repo"
+        },
+        "dash": {
+          "form": "dash",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 91.849488,
+            "p95": 113.449196,
+            "min": 84.086564,
+            "max": 152.900448,
+            "mean": 94.24474620999996
+          },
+          "resources": {
+            "userMs": 150,
+            "sysMs": 20,
+            "maxRssKb": 85604,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "1d6f0c2a0c9afba3bb875b83858b79727fef0e401886b5f396afe1b9af4a0dbc"
+            ],
+            "stable": true,
+            "hash": "1d6f0c2a0c9afba3bb875b83858b79727fef0e401886b5f396afe1b9af4a0dbc",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/threshold-scope-check.ts --root /tmp/shell-exec-bench-x7Wp12/repo"
+        },
+        "direct": {
+          "form": "direct",
+          "evaluated": true,
+          "notEvaluatedReason": null,
+          "samples": {
+            "n": 100
+          },
+          "wall": {
+            "n": 100,
+            "p50": 90.87989,
+            "p95": 103.471733,
+            "min": 84.161823,
+            "max": 141.766011,
+            "mean": 92.98708809000001
+          },
+          "resources": {
+            "userMs": 150,
+            "sysMs": 20,
+            "maxRssKb": 83860,
+            "n": 5,
+            "source": "gnu-time"
+          },
+          "semantics": {
+            "hashes": [
+              "1d6f0c2a0c9afba3bb875b83858b79727fef0e401886b5f396afe1b9af4a0dbc"
+            ],
+            "stable": true,
+            "hash": "1d6f0c2a0c9afba3bb875b83858b79727fef0e401886b5f396afe1b9af4a0dbc",
+            "exit": 1,
+            "signal": null
+          },
+          "observedExit": 1,
+          "observedSignal": null,
+          "command": "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay-worktrees/gap-shell-bench-bash-dash-direct-exec/plugin/scripts/threshold-scope-check.ts --root /tmp/shell-exec-bench-x7Wp12/repo"
+        }
+      },
+      "decision": {
+        "state": "maintain",
+        "scope": "call-site",
+        "baselineForm": "dash",
+        "bestForm": null,
+        "alternatives": [
+          {
+            "form": "bash",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": 0.09205382116590761,
+            "bootstrap": {
+              "observedDiffMs": 10.443432000000001,
+              "ciLowerMs": -9.880995000000013,
+              "ciUpperMs": 19.912766000000005,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": 0.08610583249509425
+          },
+          {
+            "form": "direct",
+            "eligible": true,
+            "ineligibleReason": null,
+            "improvementP95": 0.08794652894675428,
+            "bootstrap": {
+              "observedDiffMs": 9.977463,
+              "ciLowerMs": -9.692549,
+              "ciUpperMs": 20.102573000000007,
+              "iterations": 2000,
+              "seed": 20261211,
+              "confidence": 0.95
+            },
+            "productionWeightedImprovement": 0.08226392988473526
+          }
+        ],
+        "productionMeanMs": 121.286,
+        "reason": "best P95 improvement 9.2% < 15%; bootstrap 95% CI lower -9.881ms ≤ 0; production-weighted improvement 8.61% < 15%"
+      }
+    }
+  ],
+  "globalReplacementCount": 0,
+  "implementedCallSiteChanges": 0,
+  "summary": {
+    "measured": 10,
+    "candidates": 0,
+    "maintain": 10,
+    "ineligible": 0,
+    "notEvaluated": 0,
+    "globalReplacementCount": 0
+  }
+}

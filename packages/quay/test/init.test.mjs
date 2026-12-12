@@ -20,7 +20,6 @@ import {
   mcpEntryForProvider,
   generateProfilesContent,
   generateLaunchSettingsContent,
-  generateCodexConfigToml,
   generateAgentsMd,
   CLOSED_SET_ITEMS,
   classifyConfig,
@@ -35,7 +34,7 @@ import {
 import { SERVE_BINDING_FALLBACK } from "../src/serve/view/serve-binding.ts";
 // The project-scope version cross-check reader (gap-init-plugin-version-crosscheck-project-scope-shadow):
 // the ONE module that reads the install record, unit-tested here for its three states.
-import { projectScopedVersionReading } from "../src/loaded-version.ts";
+import { projectScopedVersionReading } from "../src/core/loaded-version.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const quayBin = QUAY_CLI;
@@ -686,89 +685,64 @@ test("profiles carrier: the inline template IS the shipped carrier byte-for-byte
   );
 });
 
-// ── gap-quay-init-codex-host-trio-laydown (AC-932) ───────────────────────────────────────────────────
-// `quay init` lays down the Codex host trio — `.codex/config.toml` (MCP registration, cwd = target
-// root, args = installed dist), the `.agents/skills` host directory, and a brief `AGENTS.md` — and
-// folds all three into the closed set (CLOSED_SET_ITEMS / auto-commit). The trio must never name the
-// dev-tree source `packages/quay/bin/quay.ts` (AC-931 publish surface) nor bake in a hardcoded host
-// path; the AGENTS.md template is single-sourced (byte-identical to plugin/.codex/AGENTS.md).
+// ── the USER-SPACE host surface (2026-12-07 decision) ───────────────────────────────────────────────
+// The quay MCP server is supplied ONCE at USER scope by the installed host plugin. `quay init` writes
+// NO project-scoped `.codex/config.toml` — that table is a second, drifting server definition that
+// create-if-absent can never converge — and no `default_tools_approval_mode`. What init DOES lay is
+// `.agents/skills/` (the agy workspace FALLBACK, empty unless `--agents-skills`) and `AGENTS.md` (the
+// resident guide, single-sourced: byte-identical to `plugin/.codex/AGENTS.md`).
 
-test("codex trio: CLOSED_SET_ITEMS carries the Codex trio (AC-932 positive arm)", () => {
-  for (const item of [".codex/config.toml", ".agents/skills", "AGENTS.md"]) {
+test("host surface: CLOSED_SET_ITEMS carries AGENTS.md + .agents/skills, NOT .codex/config.toml", () => {
+  for (const item of [".agents/skills", "AGENTS.md"]) {
     assert.ok(CLOSED_SET_ITEMS.includes(item), `CLOSED_SET_ITEMS must include ${item}`);
   }
+  assert.ok(
+    !CLOSED_SET_ITEMS.includes(".codex/config.toml"),
+    "a project-scoped Codex config is not an init laydown (2026-12-07 user-space decision)"
+  );
 });
 
-test("codex trio: quay init lays down .codex/config.toml + .agents/skills/ + AGENTS.md", () => {
-  const dir = tmpDir("codex-trio");
+test("host surface: quay init lays .agents/skills/ + AGENTS.md and NO .codex/config.toml", () => {
+  const dir = tmpDir("host-surface");
   runQuay(["init"], dir);
 
   const cfg = path.join(dir, ".codex", "config.toml");
-  assert.ok(fs.existsSync(cfg) && fs.statSync(cfg).isFile(), ".codex/config.toml must be a file");
+  assert.ok(!fs.existsSync(cfg), "quay init must not write a project-scoped .codex/config.toml");
   const skills = path.join(dir, ".agents", "skills");
   assert.ok(fs.existsSync(skills) && fs.statSync(skills).isDirectory(), ".agents/skills must be a directory");
+  assert.deepEqual(fs.readdirSync(skills), [], ".agents/skills must be EMPTY by default (agy workspace fallback)");
   const agents = path.join(dir, "AGENTS.md");
   assert.ok(fs.existsSync(agents) && fs.statSync(agents).isFile(), "AGENTS.md must be a file");
 
-  const toml = fs.readFileSync(cfg, "utf8");
-  assert.match(toml, /^\[mcp_servers\.quay\]$/m, "config.toml must register [mcp_servers.quay]");
-  assert.match(toml, /"mcp"/, "config.toml args must carry mcp");
-  assert.ok(
-    toml.includes(`cwd = ${JSON.stringify(path.resolve(dir))}`),
-    "config.toml cwd must be the init target root (computed, not a hardcoded host path)"
-  );
-  assert.ok(!toml.includes("/data/home/yale/work/quay"), "config.toml must not carry a hardcoded host path");
-  assert.ok(!toml.includes("packages/quay/bin/quay.ts"), "config.toml args must not be the dev-tree source (AC-931)");
+  const text = fs.readFileSync(agents, "utf8");
+  assert.match(text, /supplied ONCE at user scope/, "AGENTS.md must say the MCP server is user-scoped");
+  assert.match(text, /\/quay-task-operator/, "AGENTS.md must carry agy's slash invocation syntax");
+  assert.match(text, /default_tools_approval_mode/, "AGENTS.md must say the approval key is deliberately absent");
 });
 
-test("codex trio: generateCodexConfigToml names the installed dist bundle, never the dev-tree source", () => {
-  const abs = generateCodexConfigToml("/some/project", "/opt/quay-plugin");
-  assert.ok(
-    abs.includes('args = ["/opt/quay-plugin/vendor/quay/dist/quay.js", "mcp"]'),
-    "with a plugin root the args must be the absolute installed dist bundle"
+test("host surface: --agents-skills writes symlinks; the default writes none", () => {
+  const plain = tmpDir("agents-skills-off");
+  runQuay(["init"], plain);
+  assert.deepEqual(
+    fs.readdirSync(path.join(plain, ".agents", "skills")),
+    [],
+    "default init must write no skills symlinks"
   );
-  assert.ok(!abs.includes("packages/quay/bin/quay.ts"), "args must not name the dev-tree source");
 
-  const rel = generateCodexConfigToml("/some/project", null);
-  assert.ok(
-    rel.includes('args = ["vendor/quay/dist/quay.js", "mcp"]'),
-    "without a plugin root the relative artifact name is laid down (never an invented path)"
-  );
-  assert.ok(!rel.includes("/data/home/yale/work/quay"), "no hardcoded host path may appear");
+  const flagged = tmpDir("agents-skills-on");
+  runQuay(["init", "--agents-skills", "--plugin-root", path.resolve(__dirname, "..", "..", "..", "plugin")], flagged);
+  const linked = fs.readdirSync(path.join(flagged, ".agents", "skills")).sort();
+  assert.ok(linked.length > 0, "--agents-skills must create symlinks");
+  assert.ok(linked.includes("quay-task-operator"), "the portable operator skill must be linked");
+  for (const name of linked) {
+    const p = path.join(flagged, ".agents", "skills", name);
+    assert.ok(fs.lstatSync(p).isSymbolicLink(), `${name} must be a symlink, not a copy`);
+    assert.ok(fs.existsSync(p), `${name} must resolve to a real skill directory`);
+  }
 });
 
-// ── gap-codex-host-config-approval-policy-blocks-mcp ──────────────────────────────────────────────────
-// codex-cli's session approval policy defaults to `never`, under which every quay MCP tool call is
-// refused before the server is spawned. The MCP-server-scoped key that unblocks those calls is
-// `default_tools_approval_mode` (NOT the top-level profile key `approval_policy`, which codex warns is
-// "ignored" under `[mcp_servers.quay]`). The generated config must pin `approve` (positive arm), and
-// removing the line or flipping it to `prompt` must break the positive check (reverse arms). All arms
-// judge the [mcp_servers.quay] SECTION (comment lines stripped), so a comment that merely mentions the
-// key cannot satisfy the check (硬规则 2: 按位置判定).
-test("codex approval: generated config pins default_tools_approval_mode = approve, and removal/other-value breaks it", () => {
-  // The non-comment body of the [mcp_servers.quay] section — the position the key must live in.
-  const sectionBody = (toml) => {
-    const section = toml.match(/\[mcp_servers\.quay\]([\s\S]*?)(?=\n\[|\n*$)/);
-    return (section?.[1] ?? "").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
-  };
-
-  const toml = generateCodexConfigToml("/some/project", "/opt/quay-plugin");
-
-  // Positive: the exact key=value is present INSIDE the [mcp_servers.quay] section (not merely a comment).
-  assert.match(sectionBody(toml), /default_tools_approval_mode\s*=\s*"approve"/, 'generated config must pin default_tools_approval_mode = "approve" inside [mcp_servers.quay]');
-
-  // Reverse arm 1: delete the config line → the section no longer matches.
-  const removed = toml.replace(/^default_tools_approval_mode\s*=\s*"approve"\s*$/m, "");
-  assert.doesNotMatch(sectionBody(removed), /default_tools_approval_mode\s*=\s*"approve"/, "removing the line must break the positive check");
-
-  // Reverse arm 2: flip to `prompt` (a valid enum value that does NOT auto-approve) → the positive
-  // check no longer matches, so the test is not vacuously keyed on any one value.
-  const prompt = toml.replace(/^default_tools_approval_mode\s*=\s*"approve"\s*$/m, 'default_tools_approval_mode = "prompt"');
-  assert.doesNotMatch(sectionBody(prompt), /default_tools_approval_mode\s*=\s*"approve"/, "flipping to prompt must break the positive check");
-});
-
-test("codex trio: --auto-commit-confirm commits the Codex trio (staged set derived from CLOSED_SET_ITEMS)", () => {
-  const dir = tmpDir("codex-autocommit");
+test("host surface: --auto-commit-confirm commits the closed set (AGENTS.md; no .codex/config.toml)", () => {
+  const dir = tmpDir("host-autocommit");
   const g = (args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
   g(["init", "-q", "-b", "main"]);
   g(["config", "user.name", "init-test"]);
@@ -776,9 +750,8 @@ test("codex trio: --auto-commit-confirm commits the Codex trio (staged set deriv
   const out = runQuayAllowFail(["init", "--root", dir, "--auto-commit-confirm"], dir);
   assert.equal(out.exitCode, 0, out.stderr ?? out.stdout);
   const tracked = g(["ls-files"]).split("\n");
-  for (const p of [".codex/config.toml", "AGENTS.md"]) {
-    assert.ok(tracked.includes(p), `auto-commit must track ${p}`);
-  }
+  assert.ok(tracked.includes("AGENTS.md"), "auto-commit must track AGENTS.md");
+  assert.ok(!tracked.includes(".codex/config.toml"), "the closed set no longer stages a project-scoped Codex config");
 });
 
 test("codex AGENTS.md carrier: the inline template IS the shipped template byte-for-byte (single source + invariant)", () => {

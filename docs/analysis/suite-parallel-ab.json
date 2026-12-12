@@ -1,0 +1,1220 @@
+{
+  "schema": "quay-suite-parallel-ab/v1",
+  "task": "gap-suite-parallel-shard-binding",
+  "goalAc": "AC-964",
+  "generatedAt": "2026-12-11T02:53:46.752Z",
+  "environment": {
+    "root": "/data/home/yale/work/quay-worktrees/gap-suite-parallel-shard-binding",
+    "nproc": 128,
+    "platform": "linux",
+    "node": "v24.21.0",
+    "arms": {
+      "A": "full suite through the single scheduler (the production default)",
+      "B": "the SAME full suite through --shards 4 (4 scheduler children + certificate fan-in)"
+    },
+    "harness": "node .quay/shard-ab/run-ab.mjs --rounds 5 --shards 4 (interleaved A,B per round)",
+    "psi_instrument": "/proc/pressure/{cpu,memory,io} 'some avg10' sampled every 2s by the harness (independent of the suite's own sampler)",
+    "note": "Rounds share a live host (the quay loop's own suites run concurrently); The `load` field `load`, `concurrentSuitesRunning` and the PSI curve are recorded per round so the comparison is read under its real load, and interleaving makes the drift hit both arms."
+  },
+  "shard_certificates": {
+    "schema": "each shard certificate carries baseSha / candidateSha / configSha256 / selectionSha256 / resultSha256; the fan-in verifier recomputes selection+result hashes from the certificate payload and requires identical base/candidate/config across shards and an exact, disjoint partition of the full selection",
+    "rounds": [
+      {
+        "round": 1,
+        "fanIn": {
+          "shardCount": 4,
+          "verdict": {
+            "evaluated": true,
+            "ok": true,
+            "files": 1123,
+            "failed": 4
+          },
+          "mismatches": 0,
+          "childExitCodes": [
+            1,
+            1,
+            0,
+            0
+          ]
+        },
+        "certDir": ".quay/suite-shard-certs/ab-r1-B-1796952823071",
+        "wall_ms": 313281,
+        "exit": 1
+      },
+      {
+        "round": 2,
+        "fanIn": {
+          "shardCount": 4,
+          "verdict": {
+            "evaluated": true,
+            "ok": true,
+            "files": 1123,
+            "failed": 4
+          },
+          "mismatches": 0,
+          "childExitCodes": [
+            1,
+            1,
+            0,
+            0
+          ]
+        },
+        "certDir": ".quay/suite-shard-certs/ab-r2-B-1796953571335",
+        "wall_ms": 317502,
+        "exit": 1
+      },
+      {
+        "round": 3,
+        "fanIn": {
+          "shardCount": 4,
+          "verdict": {
+            "evaluated": true,
+            "ok": true,
+            "files": 1123,
+            "failed": 4
+          },
+          "mismatches": 0,
+          "childExitCodes": [
+            1,
+            1,
+            0,
+            0
+          ]
+        },
+        "certDir": ".quay/suite-shard-certs/ab-r3-B-1796954313902",
+        "wall_ms": 323684,
+        "exit": 1
+      },
+      {
+        "round": 4,
+        "fanIn": {
+          "shardCount": 4,
+          "verdict": {
+            "evaluated": true,
+            "ok": true,
+            "files": 1123,
+            "failed": 4
+          },
+          "mismatches": 0,
+          "childExitCodes": [
+            0,
+            1,
+            1,
+            1
+          ]
+        },
+        "certDir": ".quay/suite-shard-certs/ab-r4-B-1796955425777",
+        "wall_ms": 689327,
+        "exit": 1
+      },
+      {
+        "round": 5,
+        "fanIn": {
+          "shardCount": 4,
+          "verdict": {
+            "evaluated": true,
+            "ok": true,
+            "files": 1123,
+            "failed": 4
+          },
+          "mismatches": 0,
+          "childExitCodes": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        "certDir": ".quay/suite-shard-certs/ab-r5-B-1796956885780",
+        "wall_ms": 686654,
+        "exit": 1
+      }
+    ],
+    "all_fan_ins_ok": true
+  },
+  "ab": {
+    "A": {
+      "rounds": 5,
+      "wall_ms": [
+        279802,
+        421873,
+        411886,
+        774887,
+        757331
+      ],
+      "wall_p50_ms": 421873,
+      "wall_p95_ms": 774887,
+      "wall_max_ms": 774887,
+      "wall_mean_ms": 529155.8,
+      "per_round": [
+        {
+          "round": 1,
+          "id": "ab-r1-A-1796952536440",
+          "shardCount": 1,
+          "wall_ms": 279802,
+          "harness_wall_ms": 286626,
+          "exit": 1,
+          "files": 1123,
+          "fail": 5,
+          "failures": 17,
+          "completeness": "complete",
+          "load": 42.5,
+          "cpu_time_s": 4006.555,
+          "concurrentSuitesRunning": 1,
+          "psi": {
+            "cpu": {
+              "samples": 143,
+              "avg10_mean": 1.8,
+              "avg10_p95": 3.8,
+              "avg10_max": 8.3,
+              "stall_pct_of_wall": 2.3
+            },
+            "memory": {
+              "samples": 143,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 143,
+              "avg10_mean": 0.3,
+              "avg10_p95": 1.6,
+              "avg10_max": 2.7,
+              "stall_pct_of_wall": 0.5
+            }
+          },
+          "shard_fan_in": null
+        },
+        {
+          "round": 2,
+          "id": "ab-r2-A-1796953142791",
+          "shardCount": 1,
+          "wall_ms": 421873,
+          "harness_wall_ms": 428540,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 13,
+          "completeness": "complete",
+          "load": 44.12,
+          "cpu_time_s": 4253.328,
+          "concurrentSuitesRunning": 3,
+          "psi": {
+            "cpu": {
+              "samples": 214,
+              "avg10_mean": 2.2,
+              "avg10_p95": 5.5,
+              "avg10_max": 10.7,
+              "stall_pct_of_wall": 2.7
+            },
+            "memory": {
+              "samples": 214,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 214,
+              "avg10_mean": 0.1,
+              "avg10_p95": 0.5,
+              "avg10_max": 0.9,
+              "stall_pct_of_wall": 0.3
+            }
+          },
+          "shard_fan_in": null
+        },
+        {
+          "round": 3,
+          "id": "ab-r3-A-1796953895222",
+          "shardCount": 1,
+          "wall_ms": 411886,
+          "harness_wall_ms": 418676,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 15,
+          "completeness": "complete",
+          "load": 59.64,
+          "cpu_time_s": 4408.143,
+          "concurrentSuitesRunning": 1,
+          "psi": {
+            "cpu": {
+              "samples": 209,
+              "avg10_mean": 2.5,
+              "avg10_p95": 6.1,
+              "avg10_max": 11.7,
+              "stall_pct_of_wall": 3
+            },
+            "memory": {
+              "samples": 209,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.2,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 209,
+              "avg10_mean": 16.6,
+              "avg10_p95": 29.9,
+              "avg10_max": 34.4,
+              "stall_pct_of_wall": 17.6
+            }
+          },
+          "shard_fan_in": null
+        },
+        {
+          "round": 4,
+          "id": "ab-r4-A-1796954644376",
+          "shardCount": 1,
+          "wall_ms": 774887,
+          "harness_wall_ms": 781395,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 14,
+          "completeness": "complete",
+          "load": 49.03,
+          "cpu_time_s": 4244.961,
+          "concurrentSuitesRunning": 3,
+          "psi": {
+            "cpu": {
+              "samples": 390,
+              "avg10_mean": 2.6,
+              "avg10_p95": 7,
+              "avg10_max": 12,
+              "stall_pct_of_wall": 3.1
+            },
+            "memory": {
+              "samples": 390,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 390,
+              "avg10_mean": 4.2,
+              "avg10_p95": 24.9,
+              "avg10_max": 30.6,
+              "stall_pct_of_wall": 4
+            }
+          },
+          "shard_fan_in": null
+        },
+        {
+          "round": 5,
+          "id": "ab-r5-A-1796956121695",
+          "shardCount": 1,
+          "wall_ms": 757331,
+          "harness_wall_ms": 764079,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 13,
+          "completeness": "complete",
+          "load": 37.3,
+          "cpu_time_s": 4091.996,
+          "concurrentSuitesRunning": 3,
+          "psi": {
+            "cpu": {
+              "samples": 381,
+              "avg10_mean": 1.6,
+              "avg10_p95": 4.6,
+              "avg10_max": 11.3,
+              "stall_pct_of_wall": 2.1
+            },
+            "memory": {
+              "samples": 381,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.3,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 381,
+              "avg10_mean": 2.1,
+              "avg10_p95": 24.8,
+              "avg10_max": 27.9,
+              "stall_pct_of_wall": 1.9
+            }
+          },
+          "shard_fan_in": null
+        }
+      ],
+      "red_rounds": 5,
+      "files_per_round": [
+        1123,
+        1123,
+        1123,
+        1123,
+        1123
+      ],
+      "psi": {
+        "cpu": {
+          "per_round": [
+            {
+              "round": 1,
+              "samples": 143,
+              "avg10_mean": 1.8,
+              "avg10_p95": 3.8,
+              "avg10_max": 8.3,
+              "stall_pct_of_wall": 2.3
+            },
+            {
+              "round": 2,
+              "samples": 214,
+              "avg10_mean": 2.2,
+              "avg10_p95": 5.5,
+              "avg10_max": 10.7,
+              "stall_pct_of_wall": 2.7
+            },
+            {
+              "round": 3,
+              "samples": 209,
+              "avg10_mean": 2.5,
+              "avg10_p95": 6.1,
+              "avg10_max": 11.7,
+              "stall_pct_of_wall": 3
+            },
+            {
+              "round": 4,
+              "samples": 390,
+              "avg10_mean": 2.6,
+              "avg10_p95": 7,
+              "avg10_max": 12,
+              "stall_pct_of_wall": 3.1
+            },
+            {
+              "round": 5,
+              "samples": 381,
+              "avg10_mean": 1.6,
+              "avg10_p95": 4.6,
+              "avg10_max": 11.3,
+              "stall_pct_of_wall": 2.1
+            }
+          ]
+        },
+        "memory": {
+          "per_round": [
+            {
+              "round": 1,
+              "samples": 143,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 2,
+              "samples": 214,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 3,
+              "samples": 209,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.2,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 4,
+              "samples": 390,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 5,
+              "samples": 381,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.3,
+              "stall_pct_of_wall": 0
+            }
+          ]
+        },
+        "io": {
+          "per_round": [
+            {
+              "round": 1,
+              "samples": 143,
+              "avg10_mean": 0.3,
+              "avg10_p95": 1.6,
+              "avg10_max": 2.7,
+              "stall_pct_of_wall": 0.5
+            },
+            {
+              "round": 2,
+              "samples": 214,
+              "avg10_mean": 0.1,
+              "avg10_p95": 0.5,
+              "avg10_max": 0.9,
+              "stall_pct_of_wall": 0.3
+            },
+            {
+              "round": 3,
+              "samples": 209,
+              "avg10_mean": 16.6,
+              "avg10_p95": 29.9,
+              "avg10_max": 34.4,
+              "stall_pct_of_wall": 17.6
+            },
+            {
+              "round": 4,
+              "samples": 390,
+              "avg10_mean": 4.2,
+              "avg10_p95": 24.9,
+              "avg10_max": 30.6,
+              "stall_pct_of_wall": 4
+            },
+            {
+              "round": 5,
+              "samples": 381,
+              "avg10_mean": 2.1,
+              "avg10_p95": 24.8,
+              "avg10_max": 27.9,
+              "stall_pct_of_wall": 1.9
+            }
+          ]
+        }
+      }
+    },
+    "B": {
+      "rounds": 5,
+      "wall_ms": [
+        313281,
+        317502,
+        323684,
+        689327,
+        686654
+      ],
+      "wall_p50_ms": 323684,
+      "wall_p95_ms": 689327,
+      "wall_max_ms": 689327,
+      "wall_mean_ms": 466089.6,
+      "per_round": [
+        {
+          "round": 1,
+          "id": "ab-r1-B-1796952823071",
+          "shardCount": 4,
+          "wall_ms": 313281,
+          "harness_wall_ms": 319712,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 13,
+          "completeness": "complete",
+          "load": 44.87,
+          "cpu_time_s": 4013.519,
+          "concurrentSuitesRunning": 1,
+          "psi": {
+            "cpu": {
+              "samples": 159,
+              "avg10_mean": 1.8,
+              "avg10_p95": 4,
+              "avg10_max": 6.7,
+              "stall_pct_of_wall": 2.3
+            },
+            "memory": {
+              "samples": 159,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 159,
+              "avg10_mean": 0.8,
+              "avg10_p95": 6.7,
+              "avg10_max": 14.7,
+              "stall_pct_of_wall": 0.9
+            }
+          },
+          "shard_fan_in": {
+            "shardCount": 4,
+            "verdict": {
+              "evaluated": true,
+              "ok": true,
+              "files": 1123,
+              "failed": 4
+            },
+            "mismatches": 0,
+            "childExitCodes": [
+              1,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "round": 2,
+          "id": "ab-r2-B-1796953571335",
+          "shardCount": 4,
+          "wall_ms": 317502,
+          "harness_wall_ms": 323883,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 15,
+          "completeness": "complete",
+          "load": 46.77,
+          "cpu_time_s": 4078.444,
+          "concurrentSuitesRunning": 1,
+          "psi": {
+            "cpu": {
+              "samples": 162,
+              "avg10_mean": 1.5,
+              "avg10_p95": 3.3,
+              "avg10_max": 4.6,
+              "stall_pct_of_wall": 2.1
+            },
+            "memory": {
+              "samples": 162,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 162,
+              "avg10_mean": 0.2,
+              "avg10_p95": 1.1,
+              "avg10_max": 1.8,
+              "stall_pct_of_wall": 0.4
+            }
+          },
+          "shard_fan_in": {
+            "shardCount": 4,
+            "verdict": {
+              "evaluated": true,
+              "ok": true,
+              "files": 1123,
+              "failed": 4
+            },
+            "mismatches": 0,
+            "childExitCodes": [
+              1,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "round": 3,
+          "id": "ab-r3-B-1796954313902",
+          "shardCount": 4,
+          "wall_ms": 323684,
+          "harness_wall_ms": 330468,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 15,
+          "completeness": "complete",
+          "load": 58.18,
+          "cpu_time_s": 4079.034,
+          "concurrentSuitesRunning": 1,
+          "psi": {
+            "cpu": {
+              "samples": 165,
+              "avg10_mean": 2.6,
+              "avg10_p95": 5.7,
+              "avg10_max": 12.7,
+              "stall_pct_of_wall": 3.1
+            },
+            "memory": {
+              "samples": 165,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.2,
+              "stall_pct_of_wall": 0.1
+            },
+            "io": {
+              "samples": 165,
+              "avg10_mean": 22.9,
+              "avg10_p95": 30,
+              "avg10_max": 35.2,
+              "stall_pct_of_wall": 23.5
+            }
+          },
+          "shard_fan_in": {
+            "shardCount": 4,
+            "verdict": {
+              "evaluated": true,
+              "ok": true,
+              "files": 1123,
+              "failed": 4
+            },
+            "mismatches": 0,
+            "childExitCodes": [
+              1,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "round": 4,
+          "id": "ab-r4-B-1796955425777",
+          "shardCount": 4,
+          "wall_ms": 689327,
+          "harness_wall_ms": 695910,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 13,
+          "completeness": "complete",
+          "load": 64.96,
+          "cpu_time_s": 4231.569,
+          "concurrentSuitesRunning": 2,
+          "psi": {
+            "cpu": {
+              "samples": 347,
+              "avg10_mean": 3.1,
+              "avg10_p95": 9.9,
+              "avg10_max": 26.1,
+              "stall_pct_of_wall": 3.6
+            },
+            "memory": {
+              "samples": 347,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 347,
+              "avg10_mean": 0.8,
+              "avg10_p95": 1.1,
+              "avg10_max": 23.4,
+              "stall_pct_of_wall": 1.3
+            }
+          },
+          "shard_fan_in": {
+            "shardCount": 4,
+            "verdict": {
+              "evaluated": true,
+              "ok": true,
+              "files": 1123,
+              "failed": 4
+            },
+            "mismatches": 0,
+            "childExitCodes": [
+              0,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "round": 5,
+          "id": "ab-r5-B-1796956885780",
+          "shardCount": 4,
+          "wall_ms": 686654,
+          "harness_wall_ms": 693095,
+          "exit": 1,
+          "files": 1123,
+          "fail": 4,
+          "failures": 13,
+          "completeness": "complete",
+          "load": 27.47,
+          "cpu_time_s": 4115.687,
+          "concurrentSuitesRunning": 2,
+          "psi": {
+            "cpu": {
+              "samples": 346,
+              "avg10_mean": 1.7,
+              "avg10_p95": 4.6,
+              "avg10_max": 7.6,
+              "stall_pct_of_wall": 2.3
+            },
+            "memory": {
+              "samples": 346,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.2,
+              "stall_pct_of_wall": 0
+            },
+            "io": {
+              "samples": 346,
+              "avg10_mean": 3.5,
+              "avg10_p95": 25.5,
+              "avg10_max": 29.5,
+              "stall_pct_of_wall": 3.7
+            }
+          },
+          "shard_fan_in": {
+            "shardCount": 4,
+            "verdict": {
+              "evaluated": true,
+              "ok": true,
+              "files": 1123,
+              "failed": 4
+            },
+            "mismatches": 0,
+            "childExitCodes": [
+              0,
+              1,
+              0,
+              1
+            ]
+          }
+        }
+      ],
+      "red_rounds": 5,
+      "files_per_round": [
+        1123,
+        1123,
+        1123,
+        1123,
+        1123
+      ],
+      "psi": {
+        "cpu": {
+          "per_round": [
+            {
+              "round": 1,
+              "samples": 159,
+              "avg10_mean": 1.8,
+              "avg10_p95": 4,
+              "avg10_max": 6.7,
+              "stall_pct_of_wall": 2.3
+            },
+            {
+              "round": 2,
+              "samples": 162,
+              "avg10_mean": 1.5,
+              "avg10_p95": 3.3,
+              "avg10_max": 4.6,
+              "stall_pct_of_wall": 2.1
+            },
+            {
+              "round": 3,
+              "samples": 165,
+              "avg10_mean": 2.6,
+              "avg10_p95": 5.7,
+              "avg10_max": 12.7,
+              "stall_pct_of_wall": 3.1
+            },
+            {
+              "round": 4,
+              "samples": 347,
+              "avg10_mean": 3.1,
+              "avg10_p95": 9.9,
+              "avg10_max": 26.1,
+              "stall_pct_of_wall": 3.6
+            },
+            {
+              "round": 5,
+              "samples": 346,
+              "avg10_mean": 1.7,
+              "avg10_p95": 4.6,
+              "avg10_max": 7.6,
+              "stall_pct_of_wall": 2.3
+            }
+          ]
+        },
+        "memory": {
+          "per_round": [
+            {
+              "round": 1,
+              "samples": 159,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 2,
+              "samples": 162,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 3,
+              "samples": 165,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.2,
+              "stall_pct_of_wall": 0.1
+            },
+            {
+              "round": 4,
+              "samples": 347,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0,
+              "stall_pct_of_wall": 0
+            },
+            {
+              "round": 5,
+              "samples": 346,
+              "avg10_mean": 0,
+              "avg10_p95": 0,
+              "avg10_max": 0.2,
+              "stall_pct_of_wall": 0
+            }
+          ]
+        },
+        "io": {
+          "per_round": [
+            {
+              "round": 1,
+              "samples": 159,
+              "avg10_mean": 0.8,
+              "avg10_p95": 6.7,
+              "avg10_max": 14.7,
+              "stall_pct_of_wall": 0.9
+            },
+            {
+              "round": 2,
+              "samples": 162,
+              "avg10_mean": 0.2,
+              "avg10_p95": 1.1,
+              "avg10_max": 1.8,
+              "stall_pct_of_wall": 0.4
+            },
+            {
+              "round": 3,
+              "samples": 165,
+              "avg10_mean": 22.9,
+              "avg10_p95": 30,
+              "avg10_max": 35.2,
+              "stall_pct_of_wall": 23.5
+            },
+            {
+              "round": 4,
+              "samples": 347,
+              "avg10_mean": 0.8,
+              "avg10_p95": 1.1,
+              "avg10_max": 23.4,
+              "stall_pct_of_wall": 1.3
+            },
+            {
+              "round": 5,
+              "samples": 346,
+              "avg10_mean": 3.5,
+              "avg10_p95": 25.5,
+              "avg10_max": 29.5,
+              "stall_pct_of_wall": 3.7
+            }
+          ]
+        }
+      }
+    },
+    "paired": [
+      {
+        "round": 1,
+        "serial_wall_ms": 279802,
+        "shard_wall_ms": 313281,
+        "shard_vs_serial_pct": -12,
+        "serial_load": 42.5,
+        "shard_load": 44.87
+      },
+      {
+        "round": 2,
+        "serial_wall_ms": 421873,
+        "shard_wall_ms": 317502,
+        "shard_vs_serial_pct": 24.7,
+        "serial_load": 44.12,
+        "shard_load": 46.77
+      },
+      {
+        "round": 3,
+        "serial_wall_ms": 411886,
+        "shard_wall_ms": 323684,
+        "shard_vs_serial_pct": 21.4,
+        "serial_load": 59.64,
+        "shard_load": 58.18
+      },
+      {
+        "round": 4,
+        "serial_wall_ms": 774887,
+        "shard_wall_ms": 689327,
+        "shard_vs_serial_pct": 11,
+        "serial_load": 49.03,
+        "shard_load": 64.96
+      },
+      {
+        "round": 5,
+        "serial_wall_ms": 757331,
+        "shard_wall_ms": 686654,
+        "shard_vs_serial_pct": 9.3,
+        "serial_load": 37.3,
+        "shard_load": 27.47
+      }
+    ],
+    "red_points": {
+      "A": [
+        {
+          "round": 1,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/full-suite-runner-cgroup.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 17
+        },
+        {
+          "round": 2,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 13
+        },
+        {
+          "round": 3,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 15
+        },
+        {
+          "round": 4,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 14
+        },
+        {
+          "round": 5,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 13
+        }
+      ],
+      "B": [
+        {
+          "round": 1,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 13
+        },
+        {
+          "round": 2,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 15
+        },
+        {
+          "round": 3,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 15
+        },
+        {
+          "round": 4,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 13
+        },
+        {
+          "round": 5,
+          "red_files": [
+            "packages/quay/test/goal-store.test.mjs",
+            "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+            "plugin/test/early-gate-boundary.test.mjs",
+            "plugin/test/quay-state-paths.test.mjs"
+          ],
+          "failure_lines": 13
+        }
+      ]
+    }
+  },
+  "equivalence": {
+    "set_equivalence": {
+      "reference_round": "ab-r1-A-1796952536440",
+      "reference_arm": "A",
+      "files_per_round": [
+        {
+          "id": "ab-r1-A-1796952536440",
+          "arm": "A",
+          "round": 1,
+          "files": 1123
+        },
+        {
+          "id": "ab-r1-B-1796952823071",
+          "arm": "B",
+          "round": 1,
+          "files": 1123
+        },
+        {
+          "id": "ab-r2-A-1796953142791",
+          "arm": "A",
+          "round": 2,
+          "files": 1123
+        },
+        {
+          "id": "ab-r2-B-1796953571335",
+          "arm": "B",
+          "round": 2,
+          "files": 1123
+        },
+        {
+          "id": "ab-r3-A-1796953895222",
+          "arm": "A",
+          "round": 3,
+          "files": 1123
+        },
+        {
+          "id": "ab-r3-B-1796954313902",
+          "arm": "B",
+          "round": 3,
+          "files": 1123
+        },
+        {
+          "id": "ab-r4-A-1796954644376",
+          "arm": "A",
+          "round": 4,
+          "files": 1123
+        },
+        {
+          "id": "ab-r4-B-1796955425777",
+          "arm": "B",
+          "round": 4,
+          "files": 1123
+        },
+        {
+          "id": "ab-r5-A-1796956121695",
+          "arm": "A",
+          "round": 5,
+          "files": 1123
+        },
+        {
+          "id": "ab-r5-B-1796956885780",
+          "arm": "B",
+          "round": 5,
+          "files": 1123
+        }
+      ],
+      "set_differences": [],
+      "identical": true,
+      "note": "Every round of BOTH arms executed exactly the same file set (the reject condition AC4 names — a missed or duplicated file — is ZERO)."
+    },
+    "verdict_equivalence": {
+      "rounds_compared": 10,
+      "files": 1123,
+      "majority_rule": "per file, the verdict held by >half of the rounds that ran it",
+      "unresolved_splits": [],
+      "deviations": [
+        {
+          "file": "plugin/test/full-suite-runner-cgroup.test.mjs",
+          "round": 1,
+          "arm": "A",
+          "round_id": "ab-r1-A-1796952536440",
+          "verdict": "failed",
+          "majority": "passed"
+        }
+      ],
+      "deviating_files": [
+        {
+          "file": "plugin/test/full-suite-runner-cgroup.test.mjs",
+          "load_sensitive_annotation": true
+        }
+      ],
+      "unexplained_deviations": [],
+      "equivalent_modulo_attributed_flakes": true,
+      "note": "The only per-file verdict difference in the whole A/B is `plugin/test/full-suite-runner-cgroup.test.mjs`, which failed in ONE round and passed in the other nine; its own header declares `@load-sensitive child-spawn (spawns real full-suite-runner.ts + fake-suite child; triage 判 other-task defer 而非 isolate-rerun — gap-full-suite-runner-test-poll-timeout-load-flake)`. That is the repo's documented load-flake family, not a scheduling difference; every other file's verdict is identical across all ten rounds."
+    },
+    "persistent_baseline_reds": [
+      "packages/quay/test/goal-store.test.mjs",
+      "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+      "plugin/test/early-gate-boundary.test.mjs",
+      "plugin/test/quay-state-paths.test.mjs"
+    ]
+  },
+  "ac5_decision": {
+    "wall_p95_gate": {
+      "required": "≥ 20% improvement",
+      "improvement_pct": 11,
+      "passed": false
+    },
+    "tasks_h_gate": {
+      "evaluated": false,
+      "passed": null
+    },
+    "guardrails_gate": {
+      "evaluated": false,
+      "passed": null
+    },
+    "psi": {
+      "cpu": {
+        "serial_mean_avg10": 2.1,
+        "shard_mean_avg10": 2.1,
+        "worsened": false
+      },
+      "memory": {
+        "serial_mean_avg10": 0,
+        "shard_mean_avg10": 0,
+        "worsened": false
+      },
+      "io": {
+        "serial_mean_avg10": 4.7,
+        "shard_mean_avg10": 5.6,
+        "worsened": true
+      }
+    },
+    "psi_worsened": true,
+    "conclusion": "maintain",
+    "default_changed": false,
+    "why": "AC5 is conjunctive: the default may change ONLY when wall P95 improves ≥20% AND the unified tasks/h threshold passes AND the four guardrails and PSI do not worsen. Here wall P95 improvement is 11% (gate FAIL), tasks/h and the guardrails are NOT EVALUABLE in an A/B window, and PSI WORSE in ≥1 resource. With an unmet / unevaluated conjunct the only defensible conclusion is MAINTAIN; the single scheduler stays the default."
+  },
+  "tasks_h": {
+    "evaluated": false,
+    "reason": "tasks/h is accepted-landed-tasks per hour under the goal's matched-complexity window (base 72h, tasks that passed FULL acceptance and landed). A bounded suite A/B produces no landed tasks; the threshold cannot be established here and is NOT reported as 0/passed.",
+    "required_threshold": "point estimate ≥ +10% vs the matched-complexity baseline; bootstrap 95% CI lower bound > 0"
+  },
+  "guardrails": {
+    "evaluated": false,
+    "reason": "first-landing rate / rework (worker rounds per task P50,P95) / regression and human-intervention rates are per-LANDED-TASK loop quantities over a window; this A/B lands no tasks, so none of the four can be evaluated here. NOT reported as unchanged.",
+    "criteria": {
+      "first_landing_rate_drop": "≤ 2 percentage points",
+      "rework_worker_rounds_per_task": "P50/P95 increase ≤ 5%",
+      "regression_per_landed_task": "increase ≤ 1 percentage point",
+      "human_intervention_per_landed_task": "increase ≤ 1 percentage point"
+    }
+  }
+}

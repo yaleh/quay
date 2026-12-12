@@ -29,6 +29,7 @@ import {
   SUFFICIENCY_TIMEOUT_MS,
   buildSufficiencyFollowupArgv,
   buildSufficiencyFollowupPrompt,
+  goalSufficiencyVerdict,
   resetSufficiencyCacheForTest,
   runGoalRound,
   runSufficiencyFollowupPass,
@@ -83,6 +84,20 @@ function makeAgentScript(tmp, markerRel = '.quay/agent-calls.jsonl') {
 function readMarker(file) {
   if (!fs.existsSync(file)) return [];
   return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
+/** 轮询等待一个条件成立。
+ *
+ *  WHY（gap-meta-goaldriverroutines）：信号 agent 现在是 **detached 只起不等**（本轮不再阻塞事件循环），
+ *  它的副作用（marker 行 / tasks/ 落盘）必然**晚于** `runSufficiencyFollowupPass` 返回 ⇒ 断言必须等它，
+ *  ⛔ 不能用一个固定 sleep 赌时序，也⛔ 不能把「还没跑完」读成「没跑」。 */
+async function waitFor(pred, label, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (pred()) return;
+    if (Date.now() > deadline) throw new Error(`waitFor timed out (${label})`);
+    await new Promise((res) => setTimeout(res, 50));
+  }
 }
 
 function ledgerOf(tmp) {
@@ -166,7 +181,7 @@ const GOAL_RECORDS = [
   { id: 'AC-001', title: 'a', status: 'active', kind: 'criterion', goal: 'GOAL-001', expect: 'e' },
 ];
 
-test('AC1/AC2: 到阈值 ⇒ file 一次；同一个裁决实例⛔不再 file（不是每轮都触发）', () => {
+test('AC1/AC2: 到阈值 ⇒ file 一次；同一个裁决实例⛔不再 file（不是每轮都触发）', async () => {
   const tmp = mkRoot('once');
   try {
     const { marker, script, cmd } = makeAgentScript(tmp);
@@ -180,8 +195,11 @@ test('AC1/AC2: 到阈值 ⇒ file 一次；同一个裁决实例⛔不再 file�
     assert.equal(r1.deferred, 0);
     assert.equal(r1.outcomes.length, 1);
     assert.equal(r1.outcomes[0].goal, 'GOAL-001');
-    assert.equal(r1.outcomes[0].exitCode, 0);
-    assert.equal(readMarker(marker).length, 1, '信号 agent 真的被 spawn 了（⛔ 不是只数数）');
+    // ⛔ 不再有 exitCode：本轮只记「发起」态；退出码/输出在 logPath 的诊断文件里。
+    assert.equal(r1.outcomes[0].state, 'launched');
+    assert.ok(r1.outcomes[0].pid > 0, 'pid 落进轮记录');
+    // agent 是 detached 的 ⇒ 等它把副作用落完（⛔ 不等得到「没跑」的错觉）。
+    await waitFor(() => readMarker(marker).length === 1, 'agent 真的被 spawn 了（⛔ 不是只数数）');
     // DoD：产出一条人可见的记录（agent 落盘进 tasks/）——⛔ 不是只写一行没人订阅的日志。
     assert.ok(fs.existsSync(path.join(tmp, 'tasks', 'filed-signal.md')), 'DoD: 信号真的落成了 tasks/ 里的一条记录');
     assert.equal(typeof ledgerOf(tmp)['GOAL-001'].filedAt, 'string', '台账记下 file 时刻');
@@ -195,7 +213,7 @@ test('AC1/AC2: 到阈值 ⇒ file 一次；同一个裁决实例⛔不再 file�
     // AC2：裁决变化（新 key）⇒ 重新计时 ⇒ 窗口 0 下再 file 一次。
     const r3 = runSufficiencyFollowupPass([{ goal: 'GOAL-001', verdict: 'insufficient', key: 'k2' }], GOAL_RECORDS, tmp, opts);
     assert.equal(r3.filed, 1, 'AC2: 裁决变化才重新计时（新实例 ⇒ 重新 file）');
-    assert.equal(readMarker(marker).length, 2);
+    await waitFor(() => readMarker(marker).length === 2, '第二个 agent 也真的跑起来');
     assert.equal(ledgerOf(tmp)['GOAL-001'].key, 'k2');
     assert.ok(script && fs.existsSync(script));
   } finally {
@@ -271,25 +289,32 @@ test('AC3 负控制: 裁决在阈值内变化 ⇒ 不触发（重新计时），
   }
 });
 
-test('AC1/AC2: spawn 失败不消耗唯一一次机会（下一轮重试），且 deferred/deferred 成因可区分', () => {
+test('AC1/AC2: spawn 失败不消耗唯一一次机会（下一轮重试），且 deferred/deferred 成因可区分', async () => {
   const tmp = mkRoot('retry');
   try {
     const { marker, cmd } = makeAgentScript(tmp);
     const readings = [{ goal: 'GOAL-001', verdict: 'insufficient', key: 'k1' }];
-    // 失败的 agent（非零退出）⇒ 不记 filedAt ⇒ 下一轮仍在阈值内，重试。
+    // 失败的 agent（非零退出）⇒ 发起时**先**消耗机会（同一实例不会被并发重复派发），后台 onExit 读到
+    // 非零退出后把 filedAt **退回** null ⇒ 下一轮仍在阈值内即重试。⛔ 结论与旧实现一致，只是晚一拍到达。
     const bad = runSufficiencyFollowupPass(readings, GOAL_RECORDS, tmp, { followupCmd: 'false', stallWindowMs: 0, resourceGateArgv: ['true'] });
-    assert.equal(bad.filed, 0, '⛔ spawn 没跑成功不算 file');
-    assert.equal(bad.outcomes[0].exitCode, 1, '诊断面留下真实退出码（⛔ 不静默）');
-    assert.equal(ledgerOf(tmp)['GOAL-001'].filedAt, null, '⛔ 不消耗该实例的唯一一次机会');
+    assert.equal(bad.filed, 1, '**发出**了（`filed` 记的是发起数；它是否真的做成由下面的退回判定）');
+    assert.equal(bad.outcomes[0].state, 'launched', '进程起来了（它自己立刻 exit 1）');
+    await waitFor(() => ledgerOf(tmp)['GOAL-001'].filedAt === null, '失败退出后退回 filedAt');
+    // 诊断面：退出码落在 logPath 的 footer 里（⛔ 不静默）。
+    await waitFor(
+      () => fs.existsSync(bad.outcomes[0].logPath) && /spawn exit: code=1 /.test(fs.readFileSync(bad.outcomes[0].logPath, 'utf8')),
+      '失败退出码留痕',
+    );
     // 下一轮换一个能跑的 agent ⇒ 真的 file。
     const good = runSufficiencyFollowupPass(readings, GOAL_RECORDS, tmp, { followupCmd: cmd, stallWindowMs: 0, resourceGateArgv: ['true'] });
     assert.equal(good.filed, 1, 'spawn 恢复后仍会 file（静默丢失的正是本任务要堵的形态）');
-    assert.equal(readMarker(marker).length, 1);
+    await waitFor(() => readMarker(marker).length === 1, '恢复后的 agent 跑起来');
     // launchArgv 抛错（profiles.yml 缺失）⇒ 记诊断，⛔ 不静默、⛔ 不消耗机会。
     const tmp2 = mkRoot('retry2');
     try {
       const threw = runSufficiencyFollowupPass(readings, GOAL_RECORDS, tmp2, { followupCmd: null, stallWindowMs: 0, resourceGateArgv: ['true'] });
       assert.equal(threw.filed, 0);
+      assert.equal(threw.outcomes[0].state, 'spawn-failed');
       assert.ok(threw.outcomes[0].error, 'launchArgv 失败留下成因');
       assert.equal(ledgerOf(tmp2)['GOAL-001'].filedAt, null);
     } finally {
@@ -300,7 +325,7 @@ test('AC1/AC2: spawn 失败不消耗唯一一次机会（下一轮重试），�
   }
 });
 
-test('AC1: halt / 资源门只挡 spawn ⛔ 不挡计时，被挡的条数单独计数（⛔ 与 waiting 不同形）', () => {
+test('AC1: halt / 资源门只挡 spawn ⛔ 不挡计时，被挡的条数单独计数（⛔ 与 waiting 不同形）', async () => {
   const tmp = mkRoot('gates');
   try {
     const { marker, cmd } = makeAgentScript(tmp);
@@ -319,13 +344,13 @@ test('AC1: halt / 资源门只挡 spawn ⛔ 不挡计时，被挡的条数单独
     // 门恢复 ⇒ 同一个实例（计时未断）立即被 file。
     const open = runSufficiencyFollowupPass(readings, GOAL_RECORDS, tmp, { followupCmd: cmd, stallWindowMs: 0, resourceGateArgv: ['true'] });
     assert.equal(open.filed, 1, '门一开，等待中的实例就被发出（计时没被重置）');
-    assert.equal(readMarker(marker).length, 1);
+    await waitFor(() => readMarker(marker).length === 1, '门开后 agent 跑起来');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('AC1: 每轮上限按 spawnCap 截断，超出部分记 deferred（⛔ 不静默丢弃）', () => {
+test('AC1: 每轮上限按 spawnCap 截断，超出部分记 deferred（⛔ 不静默丢弃）', async () => {
   const tmp = mkRoot('cap');
   try {
     const { marker, cmd } = makeAgentScript(tmp);
@@ -340,7 +365,8 @@ test('AC1: 每轮上限按 spawnCap 截断，超出部分记 deferred（⛔ 不�
     const r = runSufficiencyFollowupPass(readings, records, tmp, { followupCmd: cmd, stallWindowMs: 0, resourceGateArgv: ['true'], spawnCap: 1 });
     assert.equal(r.filed, 1, '上限 1 ⇒ 只 file 一条');
     assert.equal(r.deferred, 1, '另一条记 deferred（下一轮重试）');
-    assert.equal(readMarker(marker).length, 1);
+    await waitFor(() => readMarker(marker).length === 1, '唯一被放行的 agent 跑起来');
+    assert.equal(readMarker(marker).length, 1, '⛔ 没有第二条被 spawn');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -399,6 +425,39 @@ test('AC1/AC2: prompt 内嵌 card-facing 摘要——机械两分支各含对应
   assert.ok(!pSemantic.includes('在域 AC 集合为空'), '语义 insufficient ⛔ 不得误带机械句');
 });
 
+// dogfood `c2-0lg3ed`：card-facing 机械句必须由**产生裁决的同一个函数**选定。合并标题
+// （`## 统一指标与退出条件`，GOAL-918 的真实标题）在 `c1-0lg3ed` 修好 `exitConditionsText` 之后
+// 已可读 ⇒ 该 goal ⛔ 不得再被报成「正文缺非空 ## 退出条件 节」（那会把作者支到「补写新要求」，
+// 而实质早已写下）；且退出条件原文必须进 prompt（否则信号 agent 没有输入）。
+// ⛔ 负控制同轮在场：真的没有退出条件时同一句必须出现——证明谓词能取真也能取假（硬规则 2 的两半）。
+test('c2: 合并标题不再被报成「缺 ## 退出条件 节」；机械句与 goalSufficiencyVerdict 同源', () => {
+  const combined = '## 统一指标与退出条件\n\n1. 合并标题下的退出条件原文。\n';
+  const ac = [{ id: 'AC-061', title: 'a', expect: 'e' }];
+  const pCombined = buildSufficiencyFollowupPrompt({ id: 'GOAL-918', title: 't', body: combined }, ac, '/tmp/r', 1);
+  assert.ok(!pCombined.includes('正文缺非空 ## 退出条件 节'), '合并标题 ⛔ 不得被报成缺节');
+  assert.ok(!pCombined.includes('(NONE'), '退出条件原文本进 prompt，⛔ 不是 NONE 哨兵');
+  assert.ok(pCombined.includes('1. 合并标题下的退出条件原文。'), '合并标题下的节体原文进 prompt（不只是布尔可读）');
+  // 负控制：真的没有退出条件 ⇒ 同一句必须出现。
+  const pMissing = buildSufficiencyFollowupPrompt({ id: 'GOAL-918', title: 't', body: '## body\nx' }, ac, '/tmp/r', 1);
+  assert.ok(pMissing.includes('GOAL-918 充分性 insufficient：正文缺非空 ## 退出条件 节'), '真缺节时机械句仍在（谓词能取假也能取真）');
+  // 机械句 ⟺ 裁决是 insufficient：四组输入把两条机械分支与非机械两态都覆盖。
+  const cases = [
+    [combined, ac],
+    ['## 退出条件\n\n1. x\n', ac],
+    ['## body\nx', []],
+    ['## 退出条件\n\n1. x\n', []],
+  ];
+  for (const [body, acs] of cases) {
+    const goal = { id: 'GOAL-918', title: 't', body };
+    const p = buildSufficiencyFollowupPrompt(goal, acs, '/tmp/r', 1);
+    assert.equal(
+      p.includes('GOAL-918 充分性 insufficient：'),
+      goalSufficiencyVerdict(goal, acs) === 'insufficient',
+      `机械句必须与裁决同源（body=${JSON.stringify(body)} acs=${acs.length}）`,
+    );
+  }
+});
+
 // ── ⑤ runGoalRound 集成（轮记录 + 端到端落一条记录）──────────────────────────────────────
 
 const judgeCmd = (verdict) => ['node', '-e', `process.stdout.write(JSON.stringify({verdict:${JSON.stringify(verdict)}}))`];
@@ -430,7 +489,9 @@ test('AC1/AC2: runGoalRound 端到端——语义判 insufficient 且过阈值 �
     assert.equal(s.waiting, 0);
     assert.equal(s.alreadyFiled, 0);
     assert.equal(s.outcomes.length, 1);
-    assert.equal(readMarker(marker).length, 1, '信号 agent 收到 prompt');
+    // agent 是 detached 的（本轮不等它退出）⇒ 等它的副作用落完再断言。
+    await waitFor(() => readMarker(marker).length === 1, '信号 agent 收到 prompt');
+    await waitFor(() => fs.existsSync(path.join(tmp, 'tasks', 'filed-signal.md')), 'DoD: 产出一条人可见的记录');
     const prompt = readMarker(marker)[0].prompt;
     assert.ok(prompt.includes('退出条件一'), 'prompt 带着该 GOAL 的退出条件原文');
     assert.ok(prompt.includes('AC-001'), 'prompt 带着在域 AC');
@@ -473,6 +534,7 @@ test('AC1: 机械层 insufficient（body 缺 `## 退出条件`，⛔ 从未调�
     });
     assert.equal(sufficiencyFacts[0].value.sufficiency.verdict, 'insufficient', '机械层判 insufficient');
     assert.equal(fact.value.sufficiency_stall.filed, 1, 'GOAL-018 形态（本任务实例①）也 file');
+    await waitFor(() => readMarker(marker).length === 1, '机械 insufficient 的 agent 真的收到 prompt');
     assert.ok(readMarker(marker)[0].prompt.includes('NONE'), 'prompt 如实说「没有退出条件」——请人补的正是它');
     assert.ok(readMarker(marker)[0].prompt.includes('GOAL-018 充分性 insufficient：正文缺非空 ## 退出条件 节'), 'E2E: 机械 insufficient 的真实 filed prompt 也含 card-facing 句子');
   } finally {

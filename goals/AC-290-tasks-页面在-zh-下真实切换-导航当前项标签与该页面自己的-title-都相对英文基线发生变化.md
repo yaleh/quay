@@ -21,7 +21,7 @@ criterion: >-
   (hard rule 3b) --
 
   # and this repo already fixed the value for that state:
-  packages/quay/src/goal-store.ts:311-318
+  packages/quay/src/core/goal-store-rotation.ts:155-158
 
   # names it verbatim ("exit 3 -- this repo's convention, e.g. NOT-EVALUATED:
   carrier absent") and

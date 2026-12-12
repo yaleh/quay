@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 // parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the copies of the
 // indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { helpExit, emitPass, emitFail, emitNotEvaluated, readFrontmatter, flagValue } from "./gate-script-base.ts";
+import { helpExit, emitPass, emitFail, emitNotEvaluated, readFrontmatter, flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 
 // The default checked surface = the quay repo root (this script lives at <repo>/plugin/scripts/).
@@ -186,6 +186,6 @@ export function main(argv: string[]): number {
   );
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "allowed-tools-plugin-prefix-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

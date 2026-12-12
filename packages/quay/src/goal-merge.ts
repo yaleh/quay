@@ -20,8 +20,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { ancestry } from "./core/ancestry.ts";
+import { git as runGit } from "./core/git-runner.ts";
 import { appendGateEvent, queryGateEvents } from "./core/gate-event-store.ts";
 import { parseFrontmatter } from "./core/frontmatter-store-base.ts";
 import { goalBranchName, goalBranchRefExists } from "./core/branch-model.ts";
@@ -70,9 +70,12 @@ export interface GoalMergeRequestOutcome {
 
 // ── git helpers ──────────────────────────────────────────────────────────────────────────────────
 
+/** The INVOCATION is ./core/git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+ *  runId `semantic-dedup-scan-1796827307783`); the trimmed-streams fold and the never-ran convention
+ *  stay here. */
 function git(root: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
-  return { status: r.status ?? 1, stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
+  const r = runGit(root, args);
+  return { status: r.status === -1 ? 1 : r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 }
 
 /** Is `branch` already an ancestor of `develop`? The PREDICATE is `./core/ancestry.ts`

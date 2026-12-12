@@ -34,7 +34,10 @@ import {
   loadCarriers,
   readStaticCheckRegistry,
   readMutationCases,
+  readCostRows,
 } from "../scripts/verification-marginal-return.ts";
+// 共享读取者（semantic-dedup-scan finding `duplicate-readcheckercost` 的单一来源一侧）。
+import { readCheckerCost as readCheckerCostShared } from "../scripts/checker-cost.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(__dirname, "..", "scripts", "verification-marginal-return.ts");
@@ -545,4 +548,70 @@ test("坏行 fail-open：解析不了的行被跳过，不影响其余行（载�
 test("DoD：本机件只报数不删检查器 —— 源码里没有任何删除/写载体的动作", () => {
   const src = fs.readFileSync(SCRIPT, "utf8");
   assert.doesNotMatch(src, /fs\.unlinkSync|fs\.rmSync|writeFileSync/, "读数机件不得改写任何载体");
+});
+
+// ── 单一读取者 ratchet（semantic-dedup-scan finding `duplicate-readcheckercost`）────────────────
+// 同一载体的 skip-malformed 循环曾在 checker-cost.ts 与 verification-marginal-return.ts 各有一份，
+// 两者只差一个 `Number.isFinite(ms)` 谓词 —— 两份拷贝会在真正要紧的轴上漂移（行拆分、非对象守卫），
+// 于是同一个载体对不同调用方给出不同的行集。现在共享读取者只有一个定义，谓词由调用方传入。
+// 与 gate-script-base.test.mjs 的 `readJsonLines` 守卫同形：单一来源 ratchet + 负控制 + 语义对照。
+
+const SCRIPTS_DIR = path.resolve(__dirname, "..", "scripts");
+const tsScriptFiles = () => fs.readdirSync(SCRIPTS_DIR).filter((f) => f.endsWith(".ts"));
+const srcOfScript = (f) => fs.readFileSync(path.join(SCRIPTS_DIR, f), "utf8");
+
+test("duplicate-readcheckercost: readCheckerCost 在 plugin/scripts 下只有一个定义（checker-cost.ts）", () => {
+  const defs = tsScriptFiles().filter((f) => /(?:export\s+)?function\s+readCheckerCost\b/.test(srcOfScript(f)));
+  assert.deepEqual(
+    defs,
+    ["checker-cost.ts"],
+    `readCheckerCost 必须只有一个定义，实际: ${defs.length ? defs.join(", ") : "none"}`,
+  );
+});
+
+test("duplicate-readcheckercost: verification-marginal-return 不再自定义该循环，改为 import 共享读取者并传谓词", () => {
+  const src = srcOfScript("verification-marginal-return.ts");
+  assert.doesNotMatch(
+    src,
+    /(?:export\s+)?function\s+readCheckerCost\b/,
+    "verification-marginal-return 不得再定义 readCheckerCost",
+  );
+  // 删掉私有拷贝却不 import 共享的那个仍会过上一行 —— 这一半才是「提取了」与「只是删了」的判别。
+  assert.match(
+    src,
+    /import\s*\{[^}]*\breadCheckerCost\b[^}]*\}\s*from\s*"\.\/checker-cost\.ts"/,
+    "verification-marginal-return 必须从 checker-cost.ts import 共享读取者",
+  );
+  assert.match(
+    src,
+    /readCheckerCost\([\s\S]*?Number\.isFinite\(r\.ms\)/,
+    "vmr 的成本口径（ms 必须是有限数）必须以谓词形式传给共享读取者",
+  );
+});
+
+test("duplicate-readcheckercost: 谓词是真谓词（负控制——非数值 ms 的行被排除，好行仍在）", () => {
+  const dir = tmpRoot("costpred");
+  try {
+    const p = path.join(dir, "cost.jsonl");
+    fs.writeFileSync(
+      p,
+      [
+        JSON.stringify({ name: "good", ms: 100, n: 1, load: 1, at: "2026-01-01T00:00:00Z" }),
+        JSON.stringify({ name: "no-ms", n: 1, load: 1 }), // 缺 ms
+        JSON.stringify({ name: "string-ms", ms: "abc", n: 1 }), // ms 非数值
+        JSON.stringify({ n: 1, ms: 5 }), // 无 name —— 两个读取者都丢
+        "{torn", // 坏行 —— fail-open 跳过
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    // 共享读取者的默认：保留每一行「有 name」的记录（对其余字段 fail-open）
+    assert.deepEqual(
+      readCheckerCostShared(p).map((r) => r.name),
+      ["good", "no-ms", "string-ms"],
+    );
+    // vmr 的成本口径：只保留 ms 可求和的记录（aggregateCost 拿它相加）
+    assert.deepEqual(readCostRows(p).map((r) => r.name), ["good"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

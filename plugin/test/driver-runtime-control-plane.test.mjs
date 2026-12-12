@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 import {
   DRIVER_KINDS,
@@ -33,7 +33,7 @@ import {
   serveKindControlPlane,
   statePaths,
 } from "../scripts/driver-runtime.ts";
-import { defaultControlState, writeControlState, readControlState } from "../scripts/driver-shared.ts";
+import { checkFastActivationSafety, defaultControlState, writeControlState, readControlState } from "../../packages/quay/src/domain/control-state.ts";
 import {
   makeRoot,
   readRoundLines,
@@ -178,6 +178,37 @@ test("AC2 — unknown kind fails closed (⛔ no silent fallback to the worker de
     /unknown driver kind/,
     "未知 kind ⇒ 抛（硬规则 3b：读不懂输入不得返回与合格同形的值）",
   );
+});
+
+test("control-plane halt=false shares the resume safety gate and preserves halt on refusal", async (t) => {
+  const root = makeRoot("ac252-resume-safety");
+  const urlState = path.join(root, ".quay", "worker-control.json");
+  const config = path.join(root, ".quay", "config.yml");
+  fs.writeFileSync(config, "providers: {}\\n", "utf8");
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  git("init", "-q");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  git("add", ".quay/config.yml");
+  git("commit", "-qm", "initial config");
+  const handle = await serveKindControlPlane("worker", root, { port: 0 });
+  t.after(async () => { await handle.close(); rmSafe(root); });
+  writeControlState(root, { ...defaultControlState(), halted: true, halted_by: "operator", halted_at: "2026-01-01T00:00:00Z" }, kindRel("worker"));
+
+  fs.writeFileSync(config, "providers: { changed: true }\\n", "utf8");
+  const blocked = await callTool(handle.url, "halt", { halted: false, caller: "manager" });
+  assert.equal(blocked.isError, true, "control-plane unhalt must use the same tracked-tree gate");
+  assert.match(blocked.content[0].text, /shared fast safety check blocked activation/);
+  assert.equal(readControlState(root, {}, kindRel("worker")).state.halted, true,
+    "a refused control-plane unhalt leaves the halt intact");
+
+  fs.writeFileSync(config, "providers: {}\\n", "utf8");
+  fs.writeFileSync(path.join(root, "untracked-evidence.txt"), "not activation input\\n", "utf8");
+  const allowed = await callTool(handle.url, "halt", { halted: false, caller: "manager" });
+  assert.equal(allowed.isError, undefined, "untracked evidence alone does not block activation");
+  assert.equal(readControlState(root, {}, kindRel("worker")).state.halted, false);
 });
 
 // ── AC3 · 逐 kind 负控制（halt 只停该 kind）──────────────────────────────────────────────────────

@@ -42,6 +42,9 @@ import { spawnSync } from "node:child_process";
 import { helpExit, isDirectEntry, flagValue, resolveRoot } from "./gate-script-base.ts";
 import { suiteLockSlotCount, suiteLockBase } from "./suite-lock-slots.ts";
 import { scanRoots } from "./fs-walk.ts";
+// The hit-line + attached-comment-block walk lives once in source-text-lib.ts (semantic-dedup-scan
+// `declaration-block-lines-dup`) — this file's copy was inlined inside carriesExceptionMarker.
+import { declarationBlockLines } from "./source-text-lib.ts";
 
 /** I2 — the slot-path literal shapes in CODE positions (直接对着表现形式 — the 槽文件名模式). The
  *  canonical generation loops emit `${base}.${i}` (a variable digit) and the variable is never named
@@ -131,15 +134,11 @@ export const EXCEPTION_MARKER = "suite-slot-ssot-exception";
 
 /** The marker token appears in the hit line or in the attached comment block (the contiguous comment
  *  lines immediately above the hit — a marker glued to a DIFFERENT declaration several lines up must
- *  not authorize this hit). */
+ *  not authorize this hit). ⛔ The block walk itself lives once in source-text-lib.ts
+ *  (semantic-dedup-scan `declaration-block-lines-dup`: the routine named two carriers, the 硬规则 5b
+ *  sweep found this inline copy — the third); only the TOKEN is this file's. */
 export function carriesExceptionMarker(srcLines: string[], hitLineIdx: number): boolean {
-  const block: string[] = [srcLines[hitLineIdx] ?? ""];
-  for (let i = hitLineIdx - 1; i >= 0; i--) {
-    const t = srcLines[i].trim();
-    if (t === "") continue;
-    if (/^(\/\/|\*|#)/.test(t)) { block.push(srcLines[i]); continue; }
-    break;
-  }
+  const block = declarationBlockLines(srcLines, hitLineIdx);
   return block.some((l) => l.includes(EXCEPTION_MARKER));
 }
 

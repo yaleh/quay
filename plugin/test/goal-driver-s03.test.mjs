@@ -1,14 +1,14 @@
 // @test-group serial
-// goal-driver.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
+// goal-driver-s03.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
 //
 // 覆盖四件事：①I2 的纯推导（goalAchievedFromRecords）；②真实机械环端到端（跑真的 goal-store CLI，
 // 非 fixture 注入 seam——载体有 verdict、evidence 不回写、I2 flip、draft 不动、无 tasks 写）；
 // ③cli/driver.ts 的 KINDS 与 kernel DRIVER_KINDS 集合一致（AC6）；
 // ④CLI 冒烟（--help / 未知参数）。
 //
-// Run: node --test plugin/test/goal-driver.test.mjs
+// Run: node --test plugin/test/goal-driver-s03.test.mjs
 
-// SPLIT from goal-driver.test.mjs by gap-suite-split-15-over-30s-test-files — shard 3/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
+// SPLIT from the former monolithic goal-driver test by gap-suite-split-15-over-30s-test-files — shard 3/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
 // FURTHER SPLIT by gap-suite-split-15-over-30s-test-files — the two "real ring: closeBlocks" tests moved to goal-driver-s07.test.mjs (shard 7); then the AC-216 复验域 group (4 tests) moved to goal-driver-s12.test.mjs and the three real-goal-store tests (sweepFrozenAcs / readFrozenFailing / 端到端, from the AC-242 successor + ③ 冻结population sections) moved to goal-driver-s13.test.mjs, each with their section comments; the remaining 7 tests stay here.
 
 import { test } from "node:test";

@@ -88,7 +88,7 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extractCanonical, LAYERS } from "./outer-anchor-check.ts";
-import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
 
 export const EXIT_OK = 0;
 export const EXIT_VIOLATED = 1;
@@ -727,7 +727,7 @@ export function formatShow(registry: Registry | null, layer?: string): string {
   return lines.join("\n");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "outer-cron-registry")) {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     process.stdout.write(USAGE + "\n");

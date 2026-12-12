@@ -213,7 +213,7 @@ function makeTempWorkspace() {
 
 test('AC1/AC2: plugin/bin/quay exists, is executable, and dispatches to the vendored bundle', () => {
   assert.ok(VENDOR_ENTRY_PRESENT, `${VENDOR_ENTRY_REL} is missing — the shim has nothing to exec. ` +
-    'It is a generated mirror: run scripts/test.sh (build_dist_once) or `bash plugin/scripts/sync-vendor.sh`.');
+    'It is a generated mirror: run the real build step (node packages/quay/scripts/build-dist.mjs + `bash plugin/scripts/sync-vendor.sh`).');
   const st = fs.statSync(SHIM); // absent => this throws, which IS the AC1 reading
   assert.ok(st.isFile(), `${SHIM} must be a regular file`);
   assert.ok((st.mode & 0o111) !== 0, `${SHIM} must be executable (mode ${fileMode(SHIM).toString(8)})`);

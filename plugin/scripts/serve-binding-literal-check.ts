@@ -36,7 +36,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isDirectEntrySafe } from "./gate-script-base.ts";
+import { isDirectEntrySafe, runReportCli } from "./gate-script-base.ts";
 // The recursive walk over SCAN_ROOTS lives in fs-walk.ts (was a byte-identical private copy here and
 // in registry-path-literal-check.ts / worktree-namespace-literal-check.ts — finding
 // `walkFiles-scan-surface-family`, routine `semantic-dedup-scan`, runId
@@ -44,7 +44,7 @@ import { isDirectEntrySafe } from "./gate-script-base.ts";
 // checker's own.
 import { listFilesInRoots } from "./fs-walk.ts";
 import { SERVE_BINDING_FALLBACK } from "../../packages/quay/src/serve/view/serve-binding.ts";
-import { CONTROL_PLANE_DEFAULT_HOST } from "../../packages/quay/src/kernel/control-plane-http.ts";
+import { CONTROL_PLANE_DEFAULT_HOST } from "../../packages/quay/src/domain/control-plane-http.ts";
 
 /** The scan roots — the AC's own two arguments. */
 export const SCAN_ROOTS = ["packages/quay/src", "plugin/scripts"];
@@ -70,7 +70,7 @@ export const ADVISORY_ALLOWLIST: ReadonlyArray<{ rel: string; reason: string }> 
     reason: "normalises a wildcard bind host to a PROBEABLE address (the port-probe helper); it compares/derives, it does not define a bind default",
   },
   {
-    rel: "packages/quay/src/kernel/control-plane-http.ts",
+    rel: "packages/quay/src/domain/control-plane-http.ts",
     reason: "CONTROL_PLANE_DEFAULT_HOST — the control plane's own loopback default, a DIFFERENT quantity from the web binding (loopback by design; exported so serve.ts can publish the same value)",
   },
   {
@@ -204,29 +204,19 @@ export function checkServeBindingLiteral(root: string): ServeBindingLiteralRepor
   return { ok, patterns: quoted, hits, advisory, unquotedCount, docSurface, reason };
 }
 
+// The parse spec / root default / `--json` arm / `PASS|FAIL` line / exit code now live ONCE in
+// gate-script-base.ts#runReportCli (routine `semantic-dedup-scan`, finding
+// `literal-checker-main-pairs`, runId `semantic-dedup-scan-1796485979137`); the advisory block is the
+// only thing this checker renders itself.
 function main(argv: string[]): number {
-  let root = process.cwd();
-  let json = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") root = argv[++i] ?? root;
-    else if (a.startsWith("--root=")) root = a.slice("--root=".length);
-    else if (a === "--json") json = true;
-  }
-  const report = checkServeBindingLiteral(root);
-  if (json) {
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
-  } else {
-    process.stdout.write(
-      `serve-binding-literal-check: ${report.ok ? "PASS" : "FAIL"} — ${report.reason}\n` +
-        `  advisory (allowlisted, non-failing): ${report.advisory.length} occurrence(s)` +
-        (report.advisory.length > 0
-          ? "\n" + report.advisory.map((h) => `    ${h.file}:${h.line}`).join("\n")
-          : "") +
-        `\n  advisory (unquoted, non-failing): ${report.unquotedCount} occurrence(s)\n`,
-    );
-  }
-  return report.ok ? 0 : 1;
+  return runReportCli(argv, {
+    name: "serve-binding-literal-check",
+    check: (root) => checkServeBindingLiteral(root),
+    render: (report) =>
+      `  advisory (allowlisted, non-failing): ${report.advisory.length} occurrence(s)` +
+      (report.advisory.length > 0 ? "\n" + report.advisory.map((h) => `    ${h.file}:${h.line}`).join("\n") : "") +
+      `\n  advisory (unquoted, non-failing): ${report.unquotedCount} occurrence(s)\n`,
+  });
 }
 
 if (isDirectEntrySafe("serve-binding-literal-check")) process.exit(main(process.argv.slice(2)));

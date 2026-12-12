@@ -47,10 +47,10 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
+import { format } from "node:util";
 import { spawn } from "node:child_process";
-import { loadConfig, activeProvider, findConfig, providerMcpEntry } from "./config.ts";
-import { connectProvider } from "./provider-client.ts";
-import { resolveProviderEnv } from "./provider-env.ts";
+import { loadConfig, findConfig } from "./config.ts";
+import { connectResolvedProvider } from "./provider-connect.ts";
 import { type ConnectedProvider, registerAllHandlers, registerConfigHandlers } from "./mcp-handlers.ts";
 import { resolvePluginScriptExec } from "./core/plugin-root.ts";
 import { runInit, buildInitReport } from "./init.ts";
@@ -63,22 +63,19 @@ import { readFanInAttempts } from "./observation.ts";
 // (Extracted to ./version.ts so the SEA build can alias it to a
 // build-time-embedded shim — see scripts/version-sea-shim.js.)
 
-// resolveProviderEnv is now imported from ./provider-env.ts (QN-045): this
-// file, bin/quay.js, and serve.ts all share the single implementation there
-// — the "duplicated here rather than imported" note this comment previously
-// carried is resolved; see provider-env.ts's own header for why (DESIGN.md
-// §4.4's asymmetry).
+// resolveProviderEnv (the provider's declared `env` map resolution, QN-045)
+// now reaches this file through `connectResolvedProvider`: the CLI legs, this
+// file, and serve.ts share ONE implementation of both the env resolution
+// (provider-env.ts) and the resolve-config→connect-provider sequence around
+// it (provider-connect.ts). The "duplicated here rather than imported" note
+// this comment previously carried is resolved; see those modules' own headers
+// for why (DESIGN.md §4.4's asymmetry).
+//
+// Only the ABI-facing return shape below (`ConnectedProvider` = `{ id, client }`)
+// is local to the MCP server.
 
 async function connectToProvider(cfg: ReturnType<typeof loadConfig>, providerId: string | undefined): Promise<ConnectedProvider> {
-  const provider = activeProvider(cfg, providerId);
-  const providerDir = path.resolve(cfg.workspaceRoot, provider.path ?? ".");
-  const [command, ...args] = providerMcpEntry(provider);
-  const client = await connectProvider({
-    command,
-    args,
-    cwd: providerDir,
-    env: resolveProviderEnv(cfg, provider),
-  });
+  const { client, provider } = await connectResolvedProvider(cfg, providerId);
   return { id: provider.id, client };
 }
 
@@ -305,7 +302,24 @@ function registerBootstrapHandlers(server: McpServer): void {
     },
     async ({ root, project, dryRun }) => {
       try {
-        const result = runInit({ root, dryRun: dryRun === true, project });
+        // ⛔ `log` MUST be supplied. `runInit`'s human-facing progress lines default to
+        // `console.log`, which is THIS process's `process.stdout` — i.e. the MCP JSON-RPC channel
+        // (`StdioServerTransport` writes its frames there). A single stray line makes a STRICT
+        // client (agy's Go `mcp_manager.go`) treat the stream as malformed and drop the whole
+        // server, so every later tool call in that session fails with
+        // `server name quay failed to load` — measured 2026-12-10 in agy session
+        // 8ecd061d-196b-4f50-a6f7-7c1ee22c424e, whose first poisoned call was this very tool
+        // (`init`). The CLI already does exactly this (`cli/init.ts` builds a stderr `say` and
+        // passes it as `log`); this is the same wiring, not a new mechanism. A client that is
+        // LENIENT about stdout pollution (the official SDK client, and this repo's own
+        // `mcp-*.test.mjs` suites) cannot detect the regression — see
+        // tasks/gap-mcp-stdout-pollution-drops-strict-client.
+        const result = runInit({
+          root,
+          dryRun: dryRun === true,
+          project,
+          log: (line) => process.stderr.write(line + "\n"),
+        });
         // ⛔ THE SAME DOCUMENT `quay init --json` prints — one builder (`buildInitReport`), so the two
         // surfaces cannot drift apart field by field.
         const report = buildInitReport(result, { dryRun: dryRun === true });
@@ -335,6 +349,22 @@ function registerBootstrapHandlers(server: McpServer): void {
 }
 
 export async function startMcpServer(): Promise<void> {
+  // ── PROCESS-LEVEL GUARD: stdout belongs to the JSON-RPC channel ─────────────────────────────────
+  // `StdioServerTransport` writes its frames to `process.stdout`, so ANY bare `console.log` in this
+  // process — ours, a dependency's, or one a future edit adds — corrupts the stream. A LENIENT client
+  // (the official SDK) only fires `onerror` and keeps going; a STRICT one (agy's Go
+  // `mcp_manager.go:2233`) drops the whole server on the FIRST non-JSON line, and every later tool
+  // call in that session fails with `server name quay failed to load` (measured 2026-12-10, session
+  // 8ecd061d-196b-4f50-a6f7-7c1ee22c424e). The named sinks (`runInit`'s `log`, `LifecycleArgs.log`,
+  // `deliverTrigger`'s `log`) are the fix for the sites we know about; this guard is the one that
+  // keeps the NEXT site from shipping a regression, and it loses nothing — the line is still
+  // visible, on stderr, next to every other diagnostic.
+  // Installed BEFORE any registration or `connect()` so no code path can print first.
+  // (`util.format` keeps `%s`/`%o` substitution and object inspection identical to `console.log`.)
+  console.log = (...args: unknown[]): void => {
+    process.stderr.write(`${format(...args)}\n`);
+  };
+
   const server = new McpServer({
     name: "quay-core",
     version: "0.0.1",

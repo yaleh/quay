@@ -9,7 +9,7 @@ criterion: |
   const {execFileSync}=require("node:child_process");
   const fs=require("node:fs");
   const root=execFileSync("git",["rev-parse","--show-toplevel"]).toString().trim();
-  const out=execFileSync("node",["--no-warnings","--experimental-strip-types",root+"/packages/quay/src/goal-store.ts","list","--root",root],{maxBuffer:64*1024*1024}).toString();
+  const out=execFileSync("node",["--no-warnings","--experimental-strip-types",root+"/packages/quay/src/core/goal-store.ts","list","--root",root],{maxBuffer:64*1024*1024}).toString();
   const recs=JSON.parse(out);
   const SELF=new Set(["GOAL-007","AC-188","AC-189","AC-190","AC-191"]);
   const need=["gap-fan-in-ff-retry-counter-scope","gap-suite-load-sampler-orphan-process","gap-direct-to-develop-bypasses-fan-in-gates"];

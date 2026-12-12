@@ -2,11 +2,12 @@
 // Import the functions/classes you need from this module.
 //
 // Usage:
-//   import { parseArgs, flagValue, readFrontmatter, emitPass, emitFail, emitNotEvaluated, emitVerdict, requireArg, isDirectEntry, git, gitLastCommitForPath } from "./gate-script-base.ts";
+//   import { parseArgs, flagValue, stringFlag, readFrontmatter, emitPass, emitFail, emitNotEvaluated, emitVerdict, requireArg, isDirectEntry, git, gitLastCommitForPath } from "./gate-script-base.ts";
 
-import { execSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { git as runGit } from "./git-runner.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -53,6 +54,12 @@ export interface CliSpec {
    *                unknown flag's own value, because the token after it belongs to the real
    *                consumer. `"accept"` cannot express this: measured, it reads
    *                `["--bogus","--json"]` as `{bogus: "--json"}` and silently LOSES `--json`.
+   *
+   * ⛔ IN-TREE SPECS MUST DECLARE THIS KEY (or `strict`) EXPLICITLY. Leaving it out is not a neutral
+   * omission: it opts into `"accept"`, whose value-eating is indistinguishable from a correct run
+   * (finding `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`). The default is
+   * kept only for out-of-tree callers; `plugin/test/gate-script-base-adoption.test.mjs` reds a spec
+   * under plugin/scripts that omits it.
    */
   unknown?: "accept" | "skip" | "reject";
   /**
@@ -172,6 +179,18 @@ export function helpExit(usage: string): never {
 // `plugin/test/gate-script-base-adoption.test.mjs` holds the family-wide ratchet (a NEW bypassing
 // parser reds it without anyone updating a list), so this comment's number is re-derivable, not
 // asserted.
+//
+// THE `unknown` KEY IS NOW DECLARED BY EVERY IN-TREE SPEC (finding `parse-args-default-accept`, runId
+// `semantic-dedup-scan-1796348300198`, verdict `divergent-implementation`). Six adapters omitted it
+// (perfile-failure-rate / psi-window-join / self-report-vocab-check / psi-failure-correlation-check /
+// workflow-invariant-ownership / workflow-metadata-conformance) and therefore inherited `"accept"`,
+// the mode in which a typo'd `--flag VALUE` is stored as an undeclared flag AND VALUE is consumed as
+// its value — the run then substituted a default the user never supplied (硬规则 3b). They now declare
+// `unknown: "reject"`. Measured before/after on this tree: 29 `baseParseArgs(...)` call sites under
+// plugin/scripts, 6 omitting the key before, 0 after (28 explicit `unknown:` + 1 `strict: true`).
+// The `"accept"` DEFAULT is kept for backward compatibility (this parser is exported and out-of-tree
+// callers exist), which is why the explicitness has to be pinned by a ratchet rather than by flipping
+// the default: the same test file's family-wide scan reds a NEW spec that omits the key.
 export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
   const result: ParsedArgs = { args: [], flags: {} };
   const raw = argv.slice(2);
@@ -275,6 +294,56 @@ export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
 export function flagValue(argv: readonly string[], name: string): string | undefined {
   const idx = argv.indexOf(name);
   return idx === -1 ? undefined : argv[idx + 1];
+}
+
+// ── stringFlag ──────────────────────────────────────────────────────────────────────────────────────
+// Narrow ONE entry of an ALREADY-PARSED `ParsedArgs.flags` record to a string, or `undefined` when the
+// flag was absent or was declared `type: "boolean"`. The companion to flagValue: flagValue reads a
+// token out of RAW argv, stringFlag reads a value out of parseArgs()'s typed result — the two halves of
+// the same "give me this flag's string, or nothing" question, at the two different stages a caller can
+// be at.
+//
+// WHY THIS EXPORT EXISTS — it is an extraction, not a new idea. A `semantic-dedup-scan` pass
+// (.quay/routine-findings.jsonl, routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1797055050918`,
+// finding `string-flag-x4`, concept_key `semantic-dedup-scan|string-flag-x4`, verdict `real-duplication`)
+// found this body byte-identical in FOUR probes — agy-compat-probe / agy-mcp-path-probe /
+// codebuddy-compat-probe / codebuddy-mcp-path-probe — each declaring a private `const stringFlag =
+// (name) => …` closure over its own `parsed.flags`. All four ALREADY imported this module, so the shared
+// home existed and the copies were pure maintainability debt. The closure's arity-1 shape existed only
+// to close over `parsed`; making `flags` the FIRST parameter keeps the token source visible at the call
+// site (`stringFlag(parsed.flags, "timeout")`) — the same contract flagValue states for `process.argv`.
+//
+// ⛔ What this helper deliberately does NOT do:
+//   • It does NOT coerce a boolean `true` to a string, and it does NOT fall back to `""`. `typeof value
+//     === "string"` is the whole rule: an absent flag and a boolean flag BOTH read as `undefined`, and
+//     it is the caller's job to say what that means (a `?? default`, a usage error, …). 硬规则 3b —
+//     "读不懂" 不得伪装成 "没给", and nothing here may invent a value the user did not pass.
+//   • It is NOT `packages/quay/src/cli/task-log.ts`'s `stringFlag(v: unknown): string | null`. That one
+//     is arity-1, takes a VALUE rather than a flags record, and answers `null`; it also sits on the
+//     product side of the package boundary, which must not import plugin/scripts.
+//   • It is NOT `shell-exec-bench.ts`'s `str(name)` — the one other `parsed.flags[...]` narrower left
+//     under plugin/scripts (硬规则 5b sweep below). That one reads
+//     `typeof v === "string" && v.length > 0 ? v : undefined`, i.e. it treats a passed-but-EMPTY
+//     `--root ""` as ABSENT so a later guard can turn it into a usage error. Folding it in here would
+//     silently retarget that guard (`stringFlag` answers `""`, which is truthy enough to pass the
+//     emptiness check) — a different contract, deliberately left alone.
+//
+// 硬规则 5b sweep — the same idiom grepped across `plugin/scripts/*.ts` (comment-blanked via
+// `codeOnlyText`, 硬规则 2), after this extraction:
+//   • `const value = <x>.flags[name]; return typeof value === 'string' ? value : undefined` ⇒ 1 hit,
+//     this file. The four former carriers are gone.
+//   • `parsed.flags[...]` (any narrower over the same parseArgs output) ⇒ 2 hits: this file and
+//     `shell-exec-bench.ts:1129` (the `str` above — different contract, NOT folded).
+//   • `typeof <x> === 'string' ? <x> : undefined` (the generic narrow, any source value) ⇒ 10 hits.
+//     The other eight narrow a value that did not come from a flags record, so they are a different
+//     concept; recorded, NOT folded.
+// ⛔ If a later round rules any of those IS the same concept, this list is where that sweep starts.
+export function stringFlag(
+  flags: Readonly<Record<string, string | boolean | undefined>>,
+  name: string,
+): string | undefined {
+  const value = flags[name];
+  return typeof value === 'string' ? value : undefined;
 }
 
 // ── resolveRoot ─────────────────────────────────────────────────────────────────────────────────────
@@ -396,6 +465,31 @@ export function readFileSafe(p: string): string {
     return fs.readFileSync(p, "utf8");
   } catch {
     return "";
+  }
+}
+
+// ── readFileOrNull ──────────────────────────────────────────────────────────────────────────────────
+// Read a file as UTF-8, returning `null` on any error — the NULL-contract twin of `readFileSafe`.
+//
+// WHY IT EXISTS: `semantic-dedup-scan` (runId `semantic-dedup-scan-1796348300198`, findingId
+// `read-file-null-fallback-five`, kind `byte-identical-body`, verdict `real-duplication`) found this
+// exact body FIVE times under four different names (`readText` ×2, `readProc`, `defaultReader`, and an
+// inline `readFile` default). Four of the five carriers already import this module, so the copies were
+// pure maintainability debt — the shared home simply had no `null` arm, and `readFileSafe`'s `""` is NOT
+// a substitute for it: `""` and "absent" are the same value there, which is the conflation 硬规则 3b
+// forbids. `send-to-session.ts`'s `readFile` seam, `procState`/`readProcCmdline` in the server verifier,
+// and `parsePluginJsonVersion`'s callers all branch on `null` vs a string, so they must keep the null.
+//
+// The FIFTH carrier, `packages/quay/src/kernel/proc-identity.ts`'s `defaultReader`, is NOT routed here
+// and is not debt: that file is a KERNEL leaf and the kernel boundary rule (`import-graph-check.ts`)
+// allows no import outside `kernel/` but bare `node:*` specifiers. Its own header already records why
+// the mechanism layer cannot be dragged down to satisfy it. One documented, structurally-forced copy
+// remains by design; the other four now share this one.
+export function readFileOrNull(p: string): string | null {
+  try {
+    return fs.readFileSync(p, "utf8");
+  } catch {
+    return null;
   }
 }
 
@@ -570,6 +664,31 @@ export function appendJsonlLine(file: string, entry: Record<string, unknown>): v
   }
 }
 
+// ── appendJsonlLineStrict ───────────────────────────────────────────────────────────────────────────
+// The FAIL-LOUD single-record sibling of `appendJsonlLine`: same carrier shape (create the parent
+// directory, one `JSON.stringify(entry) + "\n"`, `utf8`), but a write failure PROPAGATES and the
+// caller gets back the file it wrote to. Extracted — byte-identical from two private copies that
+// differed only in their REL path constant — by semantic-dedup-scan finding
+// `doc-develop-sync-vs-push-lag-event` (`.quay/routine-findings.jsonl`, routine
+// `semantic-dedup-scan`, runId `semantic-dedup-scan-1794036444725`, kind `byte-identical-body`,
+// verdict `real-duplication`, requested action `extract`), which named its two carriers:
+//   plugin/scripts/driver-filters.ts (`writeDocDevelopSyncEvent`)
+//   plugin/scripts/fan-in-push-lag-check.ts (`appendPushLagEvent`)
+//
+// WHY IT MUST THROW (⛔ 不要给它加 catch): both carriers record SYNC FAILURES. A swallowed write
+// error would make "the ledger says nothing went wrong" and "the ledger could not be written" the
+// same bytes on disk — the 硬规则 3b shape this repo forbids. fan-in-push-lag-check's
+// `escalateToSemanticSync` turns a throw from the writer into `{ ok:false, ledger:null }`; a
+// swallowing catch here would silently report a successful escalation that left no trace.
+//
+// `ts` is stamped by the CALLERS (their records are timestamped event records), not here — this
+// stays the plain "append exactly this object" primitive, symmetrical with `appendJsonlLine`.
+export function appendJsonlLineStrict(file: string, entry: Record<string, unknown>): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(entry) + "\n", "utf8");
+  return file;
+}
+
 // ── appendJsonlRecords ──────────────────────────────────────────────────────────────────────────────
 // The BATCH sibling of `appendJsonlLine`: N records → ONE `appendFileSync`, parent dir auto-created,
 // returning how many records were written. Extracted here — byte-identical apart from the parameter
@@ -632,6 +751,99 @@ export function normalizeRel(p: string): string {
   return out.join("/");
 }
 
+// ── compileGlobPattern (the ONE wildcard-glob compiler) ─────────────────────────────────────────────
+// `.quay/routine-findings.jsonl` finding `glob-to-regexp-family` (routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1794222946369`, verdict `divergent-implementation`, suggestedAction
+// `extract`) reported FOUR `globToRegExp` bodies under one symbol name. They are not four bugs —
+// they are four DIALECTS, and each was doing its job correctly. The defect was that the dialect was
+// implicit: nothing at a call site said which grammar it meant, so the four could drift apart (and
+// two of them already had — see the `**` and `?` rows below) with no shared authority to notice.
+//
+// The four dialects, named so a caller DECLARES which grammar it means:
+//
+//                        `*` crosses `/`   `**` behaviour              `?`
+//   path  (design-ev.)        no          `.*` (needs its trailing   one non-`/`
+//                                          `/`, so NOT zero dirs)     char
+//   branch (release-mo.)     YES          no globstar (two `*`      any char (may
+//                                          ≡ one)                     be `/`)
+//   rsync (shipped-set)       no          no globstar                one non-`/`
+//                                          (rules say `**` unused)    char
+//   touches (Touches)         no          `.*` + eats one following  LITERAL `?`
+//                                          `/` ⇒ matches zero dirs
+//
+// ⛔ These differences are LOAD-BEARING, not sloppiness: a branch name's `/` is part of the name
+// (`rel/*` must match `rel/1.0`), while a PATH's `/` is a separator `*` must not cross. Folding them
+// into one grammar would silently break one side. That is why the fix is a parameterised builder,
+// not one body with one grammar.
+//
+// ONE definition, drift is the defect (same disposition as `normalizeRel` / `reasonIsSubstantive`
+// above): the four carriers already import this module, so the shared body belongs here rather than
+// in a new file, and each carrier re-exports `globToRegExp(glob)` under its historical signature so
+// its own callers/tests are unchanged.
+
+/** How `?` compiles: one non-`/` char, ANY char (branch names may contain `/`), or a literal `?`. */
+export type GlobQuestionMark = "non-slash" | "any" | "literal";
+
+/** How `**` compiles: not at all (`none` — two `*` behave like one), as `.*` (`cross`), or as `.*`
+ *  that also eats ONE following `/` (`cross-and-slash` ⇒ the globstar may match zero directories). */
+export type GlobGlobstar = "none" | "cross" | "cross-and-slash";
+
+export interface GlobDialect {
+  /** `*` matches `/` too (branch/tag NAME patterns) instead of stopping at it (path patterns). */
+  starCrossesSlash: boolean;
+  globstar: GlobGlobstar;
+  questionMark: GlobQuestionMark;
+}
+
+/** The four dialects this repo has actually used. Pick one; ⛔ do not invent a fifth silently. */
+export const GLOB_DIALECTS = {
+  /** Repo-relative PATH patterns with a real globstar (design-evolution module patterns). */
+  path: { starCrossesSlash: false, globstar: "cross", questionMark: "non-slash" },
+  /** Ref/branch NAMES: `*` and `?` may both cross `/`; no globstar distinction. */
+  branch: { starCrossesSlash: true, globstar: "none", questionMark: "any" },
+  /** rsync's own grammar (plugin/shipped-set-rules.txt): neither `*` nor `?` crosses `/`. */
+  rsync: { starCrossesSlash: false, globstar: "none", questionMark: "non-slash" },
+  /** Milestone `## Touches` globs: `**` crosses AND eats one following `/`; `?` is a LITERAL char. */
+  touches: { starCrossesSlash: false, globstar: "cross-and-slash", questionMark: "literal" },
+} as const satisfies Record<string, GlobDialect>;
+
+/** Regex metacharacters the glob grammar treats as LITERALS (the wildcard chars are handled above;
+ *  `-` and `/` need no escape outside a character class). */
+const GLOB_LITERAL_METACHARS = "\\^$.|+()[]{}";
+
+/** Compile ONE glob to an ANCHORED RegExp in the given dialect. Deliberately small and
+ *  dependency-free — ⛔ not minimatch; the grammar is stated by the dialect, not inferred.
+ *
+ *  ⛔ The name is `compileGlobPattern`, NOT `globToRegExp`, deliberately: the four carriers keep
+ *  their historical 1-arg `globToRegExp(glob)` export as a THIN DELEGATION to this function with
+ *  their own dialect. A distinct name makes "who owns the body" mechanically greppable — the
+ *  single-definition ratchet can assert `compileGlobPattern` appears exactly once, while a
+ *  carrier's `globToRegExp` is required to be a one-line call. Sharing the name would make the
+ *  five occurrences indistinguishable. */
+export function compileGlobPattern(glob: string, dialect: GlobDialect): RegExp {
+  const g = String(glob);
+  let out = "^";
+  for (let i = 0; i < g.length; i++) {
+    const ch = g[i];
+    if (ch === "*") {
+      if (dialect.globstar !== "none" && g[i + 1] === "*") {
+        i++;
+        if (dialect.globstar === "cross-and-slash" && g[i + 1] === "/") i++;
+        out += ".*";
+      } else {
+        out += dialect.starCrossesSlash ? ".*" : "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += dialect.questionMark === "any" ? "." : dialect.questionMark === "literal" ? "\\?" : "[^/]";
+    } else if (GLOB_LITERAL_METACHARS.includes(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  return new RegExp(`${out}$`);
+}
+
 // ── reasonIsSubstantive (the ONE dispatch-reason threshold) ──────────────────────────────────────────
 // A dispatch reason is PRESENT only when it has ≥ MIN_REASON_CHARS non-whitespace chars. The
 // empty-vs-absent conflation guard: without it a placeholder ("随便"/"无"/"x") slips through a
@@ -667,6 +879,12 @@ export function reasonIsSubstantive(reason: unknown): boolean {
 // discovery-path-classify.ts); .quay/routine-findings.jsonl finding
 // `seeded-prng-three-copies-two-names-reproducibility-primitive`, routine `semantic-dedup-scan`.
 // Those three sites now re-export from here under their historical names (ADR-004 single source).
+// A FOURTH copy (shell-exec-bench.ts, plus a private test-side one in
+// plugin/test/capability-catalog.test.mjs) survived that consolidation and was found later
+// (finding `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`, routine `architecture-analysis`);
+// both now re-export/import this function and
+// plugin/test/seeded-rng-single-source.test.mjs pins the CLASS — zero code-position increments
+// outside this file, and every historical name `===` seededRng.
 //
 // WHY THIS MATTERS BEYOND TIDINESS: a seed is the reproducibility primitive cross-report seed
 // comparability depends on — a seed recorded in a doc must reproduce the same draw for every reader,
@@ -764,6 +982,77 @@ export function emitFail(message: string, detail?: unknown, opts?: EmitOptions):
 
 export function emitNotEvaluated(message: string, detail?: unknown, opts?: EmitOptions): number {
   return emitVerdict({ status: "not-evaluated", message, detail }, opts);
+}
+
+// ── createAssertionAccumulator (the NON-fail-fast `ok(cond, msg)` printer) ───────────────────────────
+// The ONE implementation of the "assert on every line, tally the failures, report once at the end"
+// printer that SHAPE/TALLY checkers need — as opposed to a gate, which stops at the first violation.
+// Extracted — byte-identical apart from the two summary sentences — by semantic-dedup-scan finding
+// `ok-assertion-accumulator` (`.quay/routine-findings.jsonl`, routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1794222946369`, kind `byte-identical-body`, verdict `real-duplication`,
+// requested action `extract`), which named its two carriers:
+//   plugin/scripts/codex-stage1-live-proof-audit.ts:39 (module-level `let failures` + `ok`)
+//   plugin/scripts/codex-stage1-live-proof-check.ts:38 (the same body)
+// The `ok()` at packages/quay/src/domain/control-plane-http.ts:84 is NOT a copy — it builds an MCP
+// response object and prints nothing.
+//
+// ⛔ BUILT ON emitPass/emitFail, NOT REPLACED BY THEM. `emitFail` RETURNS exit code 1 per call, and a
+// checker that must report ALL violations cannot use that to announce each one: the exit code belongs
+// to the END of the run. So the per-assertion LINES go through the shared verdict emitter (the
+// `PASS: `/`FAIL: ` spelling and the stdout/stderr split stay single-sourced) while the TALLY and the
+// final exit code live here.
+//
+// ⛔ THREE-STATE (硬规则 3b): a NOT-EVALUATED reading must NOT be routed through `ok(false, …)` — that
+// renders it identically to a PROVEN failure. A caller with a third state emits it via
+// `emitNotEvaluated` (exit code 3 in `VERDICT_EXIT_CODE`) and does not put it through this accumulator.
+//
+// The caller keeps its own summary sentences (they are load-bearing: `AUDIT PASS:` / `SHAPE-ONLY
+// PASS:` say different things), so `report` prints them verbatim and takes only the exit code from the
+// shared mapping. Output is preserved EXACTLY, including the blank separator line on stdout.
+
+export interface AssertionSummary {
+  /** Printed on stdout when every assertion passed. */
+  pass: string;
+  /** Printed on stderr when at least one assertion failed. Receives the failure count, so the
+   *  sentence and the tally can never disagree. */
+  fail: (failures: number) => string;
+}
+
+export interface AssertionAccumulator {
+  /** Assert one condition. `true` prints `PASS: <msg>` on stdout; `false` prints `FAIL: <msg>` on
+   *  stderr and bumps the tally. Never exits and never throws. */
+  ok(cond: boolean, msg: string): void;
+  /** How many assertions have failed so far (final once every `ok()` call has run). */
+  readonly failures: number;
+  /** Print the blank separator line, then the pass/fail summary; return the exit code (0 | 1) from
+   *  `VERDICT_EXIT_CODE`. Does NOT call `process.exit` — the caller owns that. */
+  report(summary: AssertionSummary): number;
+}
+
+export function createAssertionAccumulator(): AssertionAccumulator {
+  let failures = 0;
+  const ok = (cond: boolean, msg: string): void => {
+    if (cond) {
+      emitPass(msg);
+      return;
+    }
+    failures++;
+    emitFail(msg, undefined, { stream: "stderr" });
+  };
+  const report = (summary: AssertionSummary): number => {
+    console.log("");
+    if (failures > 0) {
+      console.error(summary.fail(failures));
+      return VERDICT_EXIT_CODE.fail;
+    }
+    console.log(summary.pass);
+    return VERDICT_EXIT_CODE.pass;
+  };
+  return {
+    ok,
+    get failures() { return failures; },
+    report,
+  };
 }
 
 // ── requireArg ──────────────────────────────────────────────────────────────────────────────────────
@@ -867,14 +1156,25 @@ export interface GitResult {
 }
 
 /** Run `git <args...>` in `cwd`. Returns trimmed stdout on success; a failed invocation is a RESULT
- *  (`ok:false`, `error` = the exec error message), not an exception. */
+ *  (`ok:false`, `error` = git's own stderr, or a note that the process never ran), not an exception.
+ *
+ *  The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+ *  runId `semantic-dedup-scan-1796827307783`). This wrapper used to build a SHELL string
+ *  (`git … ${args.join(" ")}`), so an argument containing a space was silently re-split; the shared
+ *  runner passes argv verbatim.
+ *
+ *  ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
+ *  the shared git exit for every consumer of this module. git C-quotes non-ASCII pathnames by
+ *  default, and its path-emitting callers (`diff --numstat` in build-evidence-collector /
+ *  build-evidence-gate, `log --diff-filter=A --name-only`) classify or key on that path — a
+ *  `"goals/\346..."` cell would be counted as a code file / never match its key. (The runner adds
+ *  the flag for every call; the success/failure fold stays here.) */
 export function git(args: string[], cwd: string): GitResult {
-  try {
-    const stdout = execSync(`git ${args.join(" ")}`, { cwd, encoding: "utf8", timeout: 10_000 }).trim();
-    return { ok: true, stdout };
-  } catch (e) {
-    return { ok: false, stdout: "", error: (e as Error).message };
+  const r = runGit(cwd ?? process.cwd(), args, { timeout: 10_000 });
+  if (r.status !== 0) {
+    return { ok: false, stdout: "", error: r.stderr.trim() || (r.status === -1 ? "git could not be invoked" : `git exited ${r.status}`) };
   }
+  return { ok: true, stdout: r.stdout.trim() };
 }
 
 /** The last commit that touched `relPath` (repo-relative) in `cwd`, or "" when git cannot answer.
@@ -1123,7 +1423,10 @@ export function runCli(cli: string, args: string[], cwd: string, timeoutMs = 180
   return { argv, exit: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
-/** Promise sleep, for the verifiers' polling windows. */
+/** Promise sleep, for the verifiers' polling windows. THE single definition for plugin/scripts:
+ *  `driver-runtime.ts` re-exports it and every former private copy imports it (semantic-dedup-scan
+ *  finding `sleep-duplicates-existing-export`, runId `semantic-dedup-scan-1794036444725`, 2026-11-07 —
+ *  three carriers carried this byte-identical body while `driver-runtime.ts` exported a fourth copy). */
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -1198,4 +1501,122 @@ export function readServerCarrier(root: string): ServerCarrier | null {
   } catch {
     return null;
   }
+}
+
+// ── checker CLIs: the ONE main template ──────────────────────────────────────────────────────────────
+// Extracted from the four literal/static checkers whose `main()` bodies were identical glue differing
+// only in NAME, help text and the per-violation render, plus the third member of the report-shaped
+// sibling they share it with (routine `semantic-dedup-scan`, finding `literal-checker-main-pairs`,
+// runId `semantic-dedup-scan-1796485979137`, verdict `real-duplication`, suggestedAction `extract`):
+//
+//   runCheckerCli — kernel-sibling-resolution-check / target-identity-literal-check
+//                   (`--root` / `--json` / `--no-block`; three-state verdict, exit 0/1/3)
+//   runReportCli  — worktree-namespace-literal-check / serve-binding-literal-check /
+//                   registry-path-literal-check (`--root` / `--json`; `{ok, reason}` report, exit 0/1)
+//
+// Each caller now supplies only what is genuinely ITS OWN: the checker name, its help text, the check
+// function and — for the report family — how its advisory block renders. The flag spec, the root
+// resolution, the `--json` arm, the verdict prefix, the stream choice and the exit-code mapping live
+// ONCE here, so a sixth literal checker cannot re-grow a private copy of them without reddening
+// `plugin/test/literal-checker-main-template.test.mjs`.
+//
+// ⛔ TWO templates, not one, on purpose: their output CONTRACTS differ (a three-state verdict with a
+// distinct exit 3 and a REPORT-ONLY downgrade vs a two-state report). Folding them into one
+// spec-blob would move each caller's real divergence into a config object and leave nothing shared to
+// read; two named templates keep the shared part shared and the differing part visible.
+
+export type CheckerCliStatus = "pass" | "fail" | "not-evaluated";
+
+export interface CheckerCliVerdict {
+  status: CheckerCliStatus;
+  /** The non-JSON body, WITHOUT a trailing newline (`noBlock` is only meaningful for `fail`). */
+  text: (ctx: { status: CheckerCliStatus; noBlock: boolean }) => string;
+  /** The `--json` body. */
+  json: unknown;
+}
+
+export interface CheckerCliSpec {
+  /** Checker basename — the message prefix AND the program name `parseArgs` prints in a usage error. */
+  name: string;
+  /** Full `--help` text (a trailing newline is appended when absent). */
+  helpText: string;
+  /** Root used when `--root` is absent — each checker's OWN default (⛔ not always cwd). */
+  defaultRoot: string;
+  /** Accept `--no-block` and let it downgrade FAIL to a 0 exit (REPORT-ONLY)? */
+  allowNoBlock?: boolean;
+  /** Write a non-pass verdict to stderr (the default) or stdout. */
+  failStream?: "stderr" | "stdout";
+  run: (root: string) => CheckerCliVerdict;
+}
+
+export interface ReportCliSpec<R extends { ok: boolean; reason: string }> {
+  /** Checker basename — the `PASS|FAIL` line prefix AND the program name in a usage error. */
+  name: string;
+  /** Root used when `--root` is absent (default: cwd — the report family's own convention). */
+  defaultRoot?: string;
+  check: (root: string) => R;
+  /** Advisory/tail block printed after the first line; "" when there is none. Include its OWN
+   *  trailing newline — the template appends none, so a checker that prints no tail adds none. */
+  render?: (report: R) => string;
+}
+
+/** Exit code for one verdict. NOT-EVALUATED keeps its own code 3 and is NEVER downgraded by
+ *  `--no-block` (an unreadable input is not a pass — hard rule 3b); `--no-block` turns FAIL into 0. */
+export function checkerVerdictExitCode(status: CheckerCliStatus, noBlock: boolean): number {
+  if (status === "not-evaluated") return 3;
+  if (noBlock) return 0;
+  return status === "pass" ? 0 : 1;
+}
+
+/** The shared `<--root>` / `<--json>` [`<--no-block>`] input language — declared ONCE. Passing the
+ *  checker name as the program name keeps parseArgs' usage/`--help` line naming THIS checker rather
+ *  than this module. `unknown: "skip"` is the retired private loops' behavior (drop the token, consume
+ *  NOTHING after it) — see the `unknown` key's contract above. */
+function parseRootJson(argv: string[], name: string, allowNoBlock: boolean): ParsedArgs {
+  return parseArgs(["node", name, ...argv], {
+    minArgs: 0,
+    usage: allowNoBlock ? "[--root <dir>] [--json] [--no-block]" : "[--root <dir>] [--json]",
+    unknown: "skip",
+    flags: {
+      root: { type: "string" },
+      json: { type: "boolean" },
+      ...(allowNoBlock ? { "no-block": { type: "boolean" } } : {}),
+    },
+  });
+}
+
+/** Run a three-state checker's CLI. `--help` is answered BEFORE parsing (usage first, exit 0, no
+ *  business side effect — the shared help contract). Returns the process exit code. */
+export function runCheckerCli(argv: string[], spec: CheckerCliSpec): number {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(spec.helpText.endsWith("\n") ? spec.helpText : `${spec.helpText}\n`);
+    return 0;
+  }
+  const parsed = parseRootJson(argv, spec.name, spec.allowNoBlock === true);
+  const root = path.resolve(typeof parsed.flags.root === "string" ? parsed.flags.root : spec.defaultRoot);
+  const noBlock = spec.allowNoBlock === true && parsed.flags["no-block"] === true;
+  const verdict = spec.run(root);
+  if (parsed.flags.json === true) {
+    process.stdout.write(`${JSON.stringify(verdict.json)}\n`);
+  } else {
+    // PASS (and a downgraded REPORT-ONLY) is an answer; RED and NOT-EVALUATED are not.
+    const toStderr = verdict.status !== "pass" && (spec.failStream ?? "stderr") === "stderr";
+    (toStderr ? process.stderr : process.stdout).write(`${verdict.text({ status: verdict.status, noBlock })}\n`);
+  }
+  return checkerVerdictExitCode(verdict.status, noBlock);
+}
+
+/** Run a report-shaped checker's CLI (`{ok, reason}` verdict). Returns the process exit code. */
+export function runReportCli<R extends { ok: boolean; reason: string }>(argv: string[], spec: ReportCliSpec<R>): number {
+  const parsed = parseRootJson(argv, spec.name, false);
+  const root = typeof parsed.flags.root === "string" ? parsed.flags.root : spec.defaultRoot ?? process.cwd();
+  const report = spec.check(root);
+  if (parsed.flags.json === true) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(
+      `${spec.name}: ${report.ok ? "PASS" : "FAIL"} — ${report.reason}\n${spec.render ? spec.render(report) : ""}`,
+    );
+  }
+  return report.ok ? 0 : 1;
 }

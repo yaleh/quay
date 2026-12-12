@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSelftest } from "./gate-script-base.ts";
+import { createSelftest, isDirectEntry } from "./gate-script-base.ts";
 // The median — the ONE definition and its empty policy (routine `semantic-dedup-scan`, finding
 // `median-empty-policy-diverged`). This file's local copy answered `0` for an empty sample; the
 // shared leaf answers `null` and each call site below states its own choice visibly.
@@ -1410,8 +1410,6 @@ Other occurrences:
 }
 
 // Only run main() when this file is the entry point, not when imported as a module
-const _scriptPath = path.resolve(process.argv[1] || "");
-const _thisFile = fileURLToPath(import.meta.url);
-if (_scriptPath === _thisFile || _scriptPath.endsWith("/workflow-baseline-metrics.ts")) {
+if (isDirectEntry(import.meta, undefined, "workflow-baseline-metrics")) {
   main();
 }

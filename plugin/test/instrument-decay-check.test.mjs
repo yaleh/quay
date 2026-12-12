@@ -34,6 +34,7 @@ import {
   landingStepConditionCmd,
   RERUN_UNREACHABLE_CONDITION_CMD,
   SUITE_RERUN_GREEN_CONDITION_CMD,
+  CATCH_UP_DEVELOP_CONDITION_CMD,
 } from "../scripts/instrument-decay-check.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -43,6 +44,10 @@ const _tmpDirs = [];
 function tmpDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   _tmpDirs.push(dir);
+  // 生产描述符的条件命令以 cwd = --root 运行，其中一条（catch-up-develop）读【活的 git ref 存在性】。
+  // 每个 fixture 都是一个合法 workspace-root 形状的目录：初始化成空仓库，使 `git branch --list 'goal/*'`
+  // 真的能执行并返回「0 个 goal 分支」，而不是把「不是仓库」误读成裁定失效（硬规则 3b：读不懂 ≠ 合格）。
+  spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
   return dir;
 }
 after(() => {
@@ -184,7 +189,30 @@ test("analyzeAll — 汇总 anyDecayed / anyEvaluated / decayedCount", () => {
 
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────────
 
+// 夹具里的时间戳是固定的（OLD / MID / RECENT …），而检查器的**裁定过期**与**第三态恢复窗**读的是
+// `nowMs`（墙钟，默认 `Date.now()`）⇒ 不钉死判定时刻，同一份夹具会随宿主时钟从绿变红
+// （本任务的实证：宿主机走过生产 MANIFEST 的 reviewAfter 后，`idc-adj-json-` 用例 exit 1）。
+// 钉的值 = `NOW_MS`（下面直接调 `analyzeCarrier` 的那些用例用的同一个判定时刻），⛔ 不是 `RECENT`：
+// 用 RECENT 会落在闭区间静默 [OLD → MID] 结束后 24h 内，把 8 条裁定翻成**分不清成因**的第三态
+// （`idleWindowExplained[]` 而非 `adjudicated[]`），那是另一个读数，不是本夹具要表达的「静默期已过」。
+// ⛔ 钉的是**夹具的判定时刻**，不是生产的过期：CLI 不给 `--now` 时照旧读墙钟（负控制见下方 AC2 用例）。
+// （函数形态而非模块级常量：`NOW_MS` 声明在本文件后段的裁定小节里，模块求值时取它会踩 TDZ。）
+function cliFixtureNow() {
+  return new Date(NOW_MS).toISOString(); // = NOW_MS，同一判定时刻的字符串形态
+}
+
 function runChecker(dir, extra = []) {
+  // 调用方显式给 `--now`（受控重放用例）时不覆盖它。
+  const hasNow = extra.some((a) => a === "--now" || String(a).startsWith("--now="));
+  const pinned = hasNow ? [] : ["--now", cliFixtureNow()];
+  return spawnSync("node", ["--experimental-strip-types", CHECKER, "--root", dir, ...pinned, ...extra], { encoding: "utf8" });
+}
+
+/** ⛔ 只有「证明墙钟过期仍然生效」的负控制可以用它：不注入 `--now`，判定时刻 = 真实墙钟。 */
+function runCheckerUnpinned(dir, extra = []) {
+  for (const a of extra) {
+    if (a === "--now" || String(a).startsWith("--now=")) throw new Error(`runCheckerUnpinned must not pin the clock (got ${a})`);
+  }
   return spawnSync("node", ["--experimental-strip-types", CHECKER, "--root", dir, ...extra], { encoding: "utf8" });
 }
 
@@ -640,11 +668,14 @@ test("裁定 — conditional-on-input：条件命令 exit 0 ⇒ explained-absent
 // 「声明的可执行条件读数」真的能跑、且方向正确——不是把散文抄进 reason 就算数。
 
 const RARE_BY_DESIGN_GROUPS = [
-  "verification-round-record", "catch-up-develop",
+  "verification-round-record",
   "suite-recovery-certified", "suite-recovery-new-regression",
 ];
 const EXPLAINED_ABSENT_GROUPS = [
   "suite-rerun-green", "suite-skip", "suite-recovery", "suite-recovery-blocked",
+  // catch-up-develop 自 gap-cross-project-dogfood-quay-self-usage-c1-naaczr 起不再用 rare-by-design
+  // 的散文裁定：它的输入（goal/<GOAL> ref 存在性）有活的直接量可读 ⇒ 条件式。
+  "catch-up-develop",
 ];
 const ADJUDICATED_GROUPS = [...RARE_BY_DESIGN_GROUPS, ...EXPLAINED_ABSENT_GROUPS];
 // ⛔ 不是「那一个基线红文件」：suite-rerun-green 的条件是**触发式**的，点名哪个文件与裁定无关。
@@ -691,7 +722,7 @@ function manifestSpecWithGroupOverride(group, patch) {
   };
 }
 
-test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（4 rare-by-design + 4 explained-absent），0 腐烂", () => {
+test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（3 rare-by-design + 5 explained-absent），0 腐烂", () => {
   const dir = tmpDir("idc-manifest-adj-");
   writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
   const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
@@ -712,6 +743,67 @@ test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（4 rare-by-d
   //    生产的条件命令不得含任何具体文件名——把实例钉进条件，会让裁定随「当前哪个文件红」翻转（硬规则 3b）。
   assert.doesNotMatch(res.adjudicated.find((a) => a.group === "suite-rerun-green").condition.cmd, /\.test\.mjs/);
   assert.doesNotMatch(res.adjudicated.find((a) => a.group === "suite-rerun-green").condition.cmd, /task-granularity-advice\.test\.mjs/);
+});
+
+// ── catch-up-develop 裁定改为条件式（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）─────────────
+// 旧裁定是 rare-by-design + 一句冻结读数（「最后一次 goal 落地 … 之后 goal-merge 执行 0 次」）。该读数
+// 有两处坏：① 量的选择错——`kind:"goal-merge"` 是 goal→develop 并入，**不是**本步（任务落回 goal 分支）
+// 的输入；② 冻结的文字随载体增长变成假证据（同一载体已有 845 条 goal-merge、末条 2026-10-30，而 reason
+// 仍说 0 次）。现在缺席由【活的 goal/* ref 存在性】证明。下面四条钉住修法，而不只是钉住这次的数据：
+//   ① reason 不再携带冻结计数（生产者的话里不得出现那类读数）；
+//   ② 正控制：无 goal 分支 + 窗口内仍在落地 ⇒ 条件 exit 0 ⇒ explained-absent；
+//   ③ 负控制：出现任一 goal/* ref ⇒ 条件 exit 1（输入可能出现，缺席不再有解释）；
+//   ④ 负控制：窗口内零次落地尝试（loop 死）⇒ exit 1（空转真值不是测量，硬规则 4）。
+
+test("catch-up-develop — reason 不再携带冻结计数（claim 的回归口径）", () => {
+  const decl = MANIFEST[0].adjudicated.find((a) => a.group === "catch-up-develop");
+  assert.ok(decl, "the group must stay adjudicated (its absence is genuinely by design while no goal branch exists)");
+  assert.equal(decl.kind, "conditional-on-input", "a frozen prose reading must be replaced by an executable condition");
+  assert.doesNotMatch(decl.reason, /goal-merge 执行 0 次|执行 0 次/, "the frozen 'executed 0 times' reading is the defect itself");
+  assert.doesNotMatch(decl.reason, /845|goal-merge 记录/, "numbers belong to the task's Evidence, not to the standing detector");
+  // 条件读的是【本步自己的输入】而不是 goal-merge 条数：ref 存在性 + 窗口内仍在落地。
+  assert.match(decl.conditionCmd, /goal\/\*/, "the condition must read the live goal/* ref set");
+  assert.match(decl.conditionCmd, /merge-develop/, "the condition must require the loop to still be landing (no air-spinning truth)");
+  assert.equal(decl.conditionCmd, CATCH_UP_DEVELOP_CONDITION_CMD);
+});
+
+test("catch-up-develop — 条件正控制：零个 goal/* ref 且窗口内仍在落地 ⇒ exit 0", () => {
+  const dir = tmpDir("idc-catchup-hold-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  assert.deepEqual(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir), { status: 0, stderr: "" });
+
+  // 同一条条件在描述符层面真的把它送进 adjudicated[]（不是只跑通过一条 shell 命令）。
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const a = res.adjudicated.find((x) => x.group === "catch-up-develop");
+  assert.ok(a, "catch-up-develop must be adjudicated while the input is structurally unreachable");
+  assert.equal(a.state, "explained-absent");
+  assert.equal(a.condition.exitCode, 0);
+});
+
+test("catch-up-develop — 条件负控制：出现任一 goal/* ref ⇒ exit 1，分组回到 decayed[]", () => {
+  const dir = tmpDir("idc-catchup-goalbranch-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  // 造一条活的 goal/<GOAL> ref（空提交即可：分支存在性正是 resolveTaskMergeTargetDetail 的最后一环）。
+  const c = spawnSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "seed"], { cwd: dir, encoding: "utf8" });
+  assert.equal(c.status, 0, `seed commit must succeed: ${c.stderr}`);
+  const b = spawnSync("git", ["branch", "goal/GOAL-999"], { cwd: dir, encoding: "utf8" });
+  assert.equal(b.status, 0, `branch creation must succeed: ${b.stderr}`);
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status, 1, "a live goal branch means the input can exist ⇒ no exemption");
+
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const stopped = res.decayed.filter((d) => d.kind === "rate-stopped").map((d) => d.group);
+  assert.deepEqual(stopped, ["catch-up-develop"], "the absence is no longer explained once a goal branch exists");
+  assert.match(res.decayed.find((d) => d.group === "catch-up-develop").detail, /condition command did not hold \(exit 1\)/);
+});
+
+test("catch-up-develop — 条件负控制：窗口内零次落地尝试（loop 死）⇒ exit 1", () => {
+  const dir = tmpDir("idc-catchup-deadloop-");
+  // 载体在本组末次写入之后只剩一个伴生步骤（没有 merge-develop）⇒ 窗口里没有任何落地尝试。
+  writeCarrier(dir, "fan-in-step-trace.jsonl", [
+    stepRec("catch-up-develop", OLD),
+    stepRec("typecheck", RECENT),
+  ]);
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status, 1, "an air-spinning window is not a measurement");
 });
 
 test("生产 MANIFEST 负控制 ① — 把 suite-skip 的 reviewAfter 改到过去 ⇒ 它回到 decayed[]，detail 点名过期", () => {
@@ -780,6 +872,7 @@ function suiteChainFixture({
   extraLedger = [],
   extraIncompleteTask = null, // 追加一条 incomplete（无终端）⇒ 负控制 ④
   certWithoutBranch = false, // 追加一次「没有来路的认证」⇒ 负控制 ⑤
+  exemptWithoutAccepted = false, // 追加一条【没有下游 accepted 的认证前置】⇒ 负控制 ④/⑧（2026-12-12 新不变式）
   recoveryOomRound = false, // 追加一条【恢复轮】OOM ⇒ 正控制 ⑥（必须仍被排除）
 } = {}) {
   const dir = tmpDir("idc-suite-chain-");
@@ -807,6 +900,12 @@ function suiteChainFixture({
     const t2 = new Date(Date.parse(SUITE_OLD) + 31 * 60000).toISOString();
     addRecordedIncomplete("gap-x2", t1);
     rows.push({ ...stepRec("suite-recovery-accepted", t2), task: "gap-x2" });
+  }
+  if (exemptWithoutAccepted) {
+    // 一条认证前置（exempt）配不到同 task 的下游 accepted ⇒ 2026-12-12 的下游写手不变式取假。
+    // ⚠️ 用 SUITE_OLD2（本组自己的末次写入时刻）：只加计数、不改任何分组的 lastWrite，
+    //    因而不会顺手把 suite-recovery-certified/baseline-exempt 的分组陈旧度读数搅动。
+    rows.push({ ...stepRec("suite-recovery-baseline-exempt", SUITE_OLD2), task: "gap-x-orphan" });
   }
   for (const r of extraRows) rows.push(r);
   writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
@@ -853,10 +952,13 @@ test("生产 MANIFEST 第 9–11 条 — 3 个下游终端全部 explained-absen
   assert.equal(res.adjudicated.find((x) => x.group === "suite-recovery-accepted").lastWriteMs, Date.parse(SUITE_OLD2));
 });
 
-test("生产 MANIFEST 负控制 ④（AC3 的负控制）— incomplete 等不到认证（及无来路认证、无记录 OOM 轮）⇒ 三组全部回到 decayed[]", () => {
+test("生产 MANIFEST 负控制 ④（AC3 的负控制）— 无终端 incomplete / 无来路认证 / 无记录 OOM 轮 / 前置认证缺下游 accepted ⇒ 三组全部回到 decayed[]", () => {
   const dir = suiteChainFixture({
     extraIncompleteTask: "gap-unresolved",
     certWithoutBranch: true,
+    // 2026-12-12 的方案 A 收窄了 suite-recovery-accepted 的条件：它不再读「incomplete 等不到终端」，
+    // 改读下游写手不变式 ⇒ 本用例必须另外注入一条【前置认证缺下游 accepted】，三组才都会取假。
+    exemptWithoutAccepted: true,
     // 账本里另有一条没人记账的原轮 OOM（C1 的负控制）
     extraLedger: [ledgerRound({
       runId: "mfi-negative-control-1", taskId: "gap-negative-control",
@@ -865,7 +967,7 @@ test("生产 MANIFEST 负控制 ④（AC3 的负控制）— incomplete 等不�
   });
   const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
   assert.deepEqual(rateStoppedGroups(res), [...SUITE_CHAIN_GROUPS].sort(),
-    "an incomplete that never gets a terminal, and an OOM round with no suite-incomplete, re-expose ALL three");
+    "a terminal-less incomplete, a branchless certification, and a precondition without a downstream accepted re-expose ALL three");
   for (const g of SUITE_CHAIN_GROUPS) {
     const d = res.decayed.find((x) => x.group === g);
     assert.match(d.detail, /condition command did not hold \(exit 1\)/, `${g}: the false condition must be named`);
@@ -880,6 +982,26 @@ test("生产 MANIFEST 负控制 ⑤ — 一次认证找不到来路（无 certif
     "the exempt reading is per-certification branch attribution, not a copy of the accepted reading");
   assert.match(res.decayed.find((d) => d.group === "suite-recovery-baseline-exempt").detail, /condition command did not hold \(exit 1\)/);
   assert.equal(res.adjudicated.length, 2, "the other two still hold");
+});
+
+test("生产 MANIFEST 负控制 ⑧（2026-12-12 人裁定方案 A 的必带负控）— 一条认证前置没有下游 accepted ⇒ 只有 suite-recovery-accepted 回到 decayed[]", () => {
+  const dir = suiteChainFixture({ exemptWithoutAccepted: true });
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), ["suite-recovery-accepted"],
+    "a certified/baseline-exempt record with no same-task accepted downstream is exactly the writer rot this declares away");
+  assert.match(res.decayed.find((d) => d.group === "suite-recovery-accepted").detail,
+    /condition command did not hold \(exit 1\)/, "the false condition must be named");
+  assert.equal(res.adjudicated.length, 2, "the other two still hold");
+});
+
+test("生产 MANIFEST 正控制 ⑨ — 同毫秒落盘的 baseline-exempt + accepted 必须算配对（`>=` 而非 `>`）", () => {
+  // 生产载体里 66 条前置认证中只有 28 条**严格**晚于对应 accepted（其余 38 条同毫秒）。
+  // 若把条件收紧成 `>`，这 38 条合法配对会被误判成「缺下游」，裁定立刻恒红——与它要消灭的误报同形。
+  const dir = suiteChainFixture(); // 本夹具的 baseline-exempt 与 accepted 同为 SUITE_OLD2 ⇒ 同毫秒
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const a = res.adjudicated.find((x) => x.group === "suite-recovery-accepted");
+  assert.ok(a, "suite-recovery-accepted must stay adjudicated");
+  assert.equal(a.condition.exitCode, 0, "same-millisecond pairing is a real pairing, not a missing downstream");
 });
 
 test("生产 MANIFEST 负控制 ⑥ — 恢复轮自己也 OOM（同一 runId 的第二条）⇒ suite-incomplete 的裁定仍然成立", () => {
@@ -1152,6 +1274,59 @@ test("CLI --json — 裁定在机器面上：decayedCount 不含它们，adjudic
   assert.match(human.stdout, /8 adjudicated \(not decay\)/);
 });
 
+// ── 钉死夹具时刻 ≠ 让生产过期变哑（gap-instrument-decay-cli-fixture-clock-pinned AC2）──────────────
+// 上面的 CLI 用例给 `--now`（= NOW_MS），那是**夹具判定时刻**的钉死；检查器本身在缺省时仍读墙钟。
+// 本用例是它的负臂：**同一份夹具、同一个 CLI、不给 `--now`** ⇒ 生产的 `reviewAfter` 一旦被墙钟
+// 走过，裁定按设计回到 `decayed[]`、exit 1。⛔ 若谁把 `--now` 灌进检查器内部（或给裁定加永久豁免），
+// 本用例会红——这正是「钉夹具」与「关掉过期」的分界。
+//
+// 关于「永久过去的 reviewAfter」：CLI 的表层只有 --root/--stale-seconds/--carrier/--now/--no-block/--json，
+// 没有描述符注入入口，而生产 MANIFEST 的 reviewAfter 是插件常量 ⇒ 夹具只能用生产声明的那些日期。
+// 裁定会被**重新审查**（例如 catch-up-develop 在 gap-cross-project-dogfood-quay-self-usage-c1-naaczr 里
+// 换成了未来的日期），所以本用例不硬编码任何一条日期，而是从生产声明里**算出**「判定时刻已过的组」，
+// 并显式要求两个臂都非空：过期臂证明过期真的生效，未过期臂证明检测器不是「一律判腐烂」。
+test("CLI 负控制 — 不给 --now：墙钟走过 reviewAfter ⇒ 裁定回到 decayed[]、exit 1（夹具钉死不等于关掉过期）", () => {
+  const dir = tmpDir("idc-cli-wallclock-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+
+  // 前提（直接量，不是硬编码）：过期/未过期两组都从生产描述符自己的 reviewAfter 算出来。
+  // 只取本夹具真的置成 Shape B 的那批分组（manifestFixtureRows 只把 ADJUDICATED_GROUPS 写在 OLD；
+  // 其余裁定组在这个夹具里要么没有记录、要么按设计是新鲜的，不该混进这条断言）。
+  const fixtureDecls = MANIFEST[0].adjudicated.filter((a) => ADJUDICATED_GROUPS.includes(a.group));
+  assert.equal(fixtureDecls.length, ADJUDICATED_GROUPS.length, "every fixture group must have a production adjudication");
+  const expiredGroups = fixtureDecls
+    .filter((a) => Date.parse(a.reviewAfter) <= Date.now())
+    .map((a) => a.group)
+    .sort();
+  const liveGroups = fixtureDecls
+    .filter((a) => Date.parse(a.reviewAfter) > Date.now())
+    .map((a) => a.group)
+    .sort();
+  assert.ok(
+    expiredGroups.length > 0,
+    `wall-clock control needs ≥1 production reviewAfter in the past; on a clock before all of them this control cannot show expiry — fix the fixture, do not skip`,
+  );
+  assert.ok(
+    liveGroups.length > 0,
+    "the control needs ≥1 still-valid adjudication so the two arms differ by the clock alone, not by 'everything decays'",
+  );
+
+  const r = runCheckerUnpinned(dir, ["--json"]);
+  assert.equal(r.status, 1, `an expired adjudication must exit 1 without --now: ${r.stdout} ${r.stderr}`);
+  const out = JSON.parse(r.stdout);
+  assert.ok(out.decayedCount > 0, "expired adjudications must surface as decay, not vanish");
+  assert.equal(out.adjudicatedCount, liveGroups.length, "only still-valid adjudications stay in adjudicated[]");
+  const ft = out.carriers.find((c) => c.file === "fan-in-step-trace.jsonl");
+  const expired = ft.decayed.filter((d) => d.kind === "rate-stopped");
+  assert.deepEqual(expired.map((d) => d.group).sort(), expiredGroups, "every expired adjudication returns to decayed[]");
+  for (const d of expired) assert.match(d.detail ?? "", /expired at .* — re-review it/, `${d.group} must name the expiry, not a generic stop`);
+
+  // 对照臂：同一份夹具钉死判定时刻（未过 reviewAfter）⇒ 0 腐烂。两者之差只能来自判定时刻。
+  const pinned = runChecker(dir, ["--json"]);
+  assert.equal(pinned.status, 0, `the pinned twin must stay green: ${pinned.stdout} ${pinned.stderr}`);
+  assert.equal(JSON.parse(pinned.stdout).decayedCount, 0);
+});
+
 
 // ── 未覆盖 ≠ 健康（AC3）─────────────────────────────────────────────────────────────────────────────
 
@@ -1360,5 +1535,287 @@ test("第 12 条 MANIFEST 声明 — 与 suite-recovery-baseline-exempt 是**两
   assert.equal(bre.kind, "conditional-on-input");
   assert.notEqual(bre.reviewAfter, undefined);
   assert.ok(bre.reason.includes("⊆"), "the reason states the set-inclusion criterion (exempt ⇔ task red ⊆ baseline red)");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// 形状 B 的第三态：载体级静默期（gap-instrument-decay-rate-stopped-blind-to-carrier-idle-window）
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// 缺陷（受控重放，真实载体）：Shape B 的参照量 `freshest` 由同一个载体的写手产生 ⇒ 整个管线停摆时
+// 它跟着一起停。恢复轮写下第一条记录时 `freshest` 一次跳过 24h+，静默前**仍然新鲜**的分组同时越线
+// ⇒ 前一次落地的一批收尾步被读成「五个写手同时腐烂」。修法不是把它们豁免掉，而是给第三态：
+//   静默开始时该组还新鲜（from − lastWrite ≤ staleSeconds）
+//   且 静默结束 → 判定时刻的**墙钟**时间 < staleSeconds
+//   ⇒ 成因与「整个管线停摆」不可区分 ⇒ idleWindowExplained[]（不计 decayed，也不计 healthy）。
+// ⛔ 自过期：恢复期按墙钟写满 staleSeconds ⇒ 自动回到 decayed[]（不是永久豁免）。
+// ⛔ 负控制：某组停写而载体时间轴上没有 ≥staleSeconds 的间隔 ⇒ 照旧 rate-stopped（不得弄瞎）。
+
+// 载体级静默：10-20T06:00 → 10-21T07:00（25h ≥ 24h）。stopped 组的末次写入在其前 1h（仍然新鲜）。
+const IDLE_SILENCE_FROM = "2026-10-20T06:00:00.000Z";
+const IDLE_SILENCE_TO = "2026-10-21T07:00:00.000Z";
+const IDLE_GROUP_LAST = "2026-10-20T05:00:00.000Z";
+const IDLE_NOW = "2026-10-21T08:00:00.000Z"; // 恢复期 1h（< 24h）
+const IDLE_NOW_ALMOST_EXPIRED = "2026-10-22T06:59:59.000Z"; // 恢复期 24h − 1s
+const IDLE_NOW_EXPIRED = "2026-10-22T07:00:00.000Z"; // 恢复期 24h（= staleSeconds ⇒ 自过期）
+
+/** 恢复轮：静默结束后载体继续写（使 freshest 越过 stopped 组 24h 以上）。
+ *  ⚠️ 静默前后写入 MANIFEST 的**全部 expected 分组**：否则 Shape A 会给缺席的分组报 never-wrote，
+ *  把 `decayed[]` 弄脏成一个与本用例无关的读数（判据就不能取假成「第三态生效」了）。 */
+function idleWindowRows() {
+  const rows = [stepRec("stopped-group", IDLE_GROUP_LAST)];
+  const expected = [...COMPANION_STEPS, ...SUITE_STEPS];
+  for (const ts of [IDLE_SILENCE_FROM, IDLE_SILENCE_TO, "2026-10-21T07:30:00.000Z"]) {
+    for (const g of expected) rows.push(stepRec(g, ts));
+  }
+  return rows;
+}
+
+function idleWindowFixture() {
+  const dir = tmpDir("idc-idle-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", idleWindowRows());
+  return dir;
+}
+
+/** 第三态的判定只需要一个 Shape B 载体；expected 留空 ⇒ 读数里只剩 rate-stopped 这一族。 */
+function idleSpec(adjudicated) {
+  return {
+    file: "fan-in-step-trace.jsonl", groupBy: "step", expected: [], shapeB: true, note: "",
+    ...(adjudicated !== undefined ? { adjudicated } : {}),
+  };
+}
+
+test("AC2/第三态 — 静默开始时仍新鲜的分组 ⇒ idleWindowExplained[]（不计 decayed，也不计 healthy）", () => {
+  const dir = idleWindowFixture();
+  const spec = idleSpec();
+  const res = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW));
+  // ⛔ 先证它**确实**命中 Shape B（否则这个用例什么都没测到）。
+  const gapH = (Date.parse(IDLE_SILENCE_TO) - Date.parse(IDLE_GROUP_LAST)) / 3_600_000;
+  assert.ok(gapH > 24, `fixture precondition: the group is ${gapH}h behind freshest (> 24h)`);
+  assert.deepEqual(res.decayed, [], "the stop must NOT be reported as decay while the idle window is open");
+  assert.deepEqual(res.idleWindowExplained.map((e) => e.group), ["stopped-group"]);
+  const e = res.idleWindowExplained[0];
+  // 成因读数必须可读：哪段静默、多长、恢复期多长（⛔ 不是一句散文）。
+  assert.equal(e.idleWindow.from, IDLE_SILENCE_FROM);
+  assert.equal(e.idleWindow.to, IDLE_SILENCE_TO);
+  assert.equal(e.idleWindow.ms, 25 * 3_600_000);
+  assert.equal(e.recoveryMs, 3_600_000, "the recovery window elapsed is measured on the WALL CLOCK, not on the carrier's own freshest");
+  assert.equal(e.count, 1, "the real reading travels with the third state");
+  assert.equal(e.lastWriteMs, Date.parse(IDLE_GROUP_LAST));
+  assert.match(e.reason, /cannot be distinguished from a whole-pipeline stall/);
+  assert.match(e.reason, /NOT decay, and NOT healthy/);
+  // 载体级静默段本身也是读数（未解释任何分组时同样可见）。
+  assert.deepEqual(res.idleWindows.map((w) => w.ms), [25 * 3_600_000]);
+
+  const out = analyzeAll(dir, { staleSeconds: DEFAULT_STALE_SECONDS, nowMs: Date.parse(IDLE_NOW) }, [spec]);
+  assert.equal(out.decayedCount, 0);
+  assert.equal(out.idleWindowExplainedCount, 1);
+  assert.equal(out.healthyCount, 0, "undecidable is NOT healthy (硬规则 3b: the third state has its own value)");
+});
+
+test("AC3/负控制 — 一个分组停写、载体时间轴上没有 ≥staleSeconds 的间隔 ⇒ 仍然报 rate-stopped（不得弄瞎）", () => {
+  // 同样的「停止」形状，唯一差别：伴生分组**一路在写**，时间轴上最大间隔只有 4h。
+  const rows = [];
+  for (let h = 0; h <= 28; h += 4) {
+    const ts = new Date(Date.parse(IDLE_GROUP_LAST) + h * 3_600_000).toISOString();
+    for (const g of [...COMPANION_STEPS, ...SUITE_STEPS]) rows.push(stepRec(g, ts));
+  }
+  rows.push(stepRec("stopped-group", IDLE_GROUP_LAST));
+  const dir = tmpDir("idc-idle-neg-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
+  const nowMs = Date.parse("2026-10-21T09:00:00.000Z");
+  const res = analyzeCarrier(dir, idleSpec(), DEFAULT_STALE_SECONDS, nowMs);
+  assert.deepEqual(rateStoppedGroups(res), ["stopped-group"],
+    "with no carrier-level silence the group's stop is REAL rot — the new criterion must not blind the detector");
+  assert.deepEqual(res.idleWindowExplained, []);
+  assert.deepEqual(res.idleWindows, [], "no ≥24h gap on the timeline ⇒ no idle window exists");
+  assert.equal(res.decayed.find((d) => d.group === "stopped-group").detail, null, "no adjudication is declared for it ⇒ plain decay");
+
+  // 边界：间隔恰好比阈值少 1 秒 ⇒ 不算静默（阈值是真读数，不是恒真/恒假）。
+  const from = "2026-10-20T05:00:01.000Z";
+  const rows2 = [
+    // 该组 04:00 停写 ⇒ 与 freshest 相差 25h（> 阈值），但载体时间轴上没有 ≥24h 的间隔。
+    stepRec("stopped-group", "2026-10-20T04:00:00.000Z"),
+    stepRec("merge-develop", from),
+    stepRec("merge-develop", new Date(Date.parse(from) + DEFAULT_STALE_SECONDS * 1000 - 1000).toISOString()),
+  ];
+  const dir2 = tmpDir("idc-idle-edge-");
+  writeCarrier(dir2, "fan-in-step-trace.jsonl", rows2);
+  const res2 = analyzeCarrier(dir2, idleSpec(), DEFAULT_STALE_SECONDS, Date.parse("2026-10-21T04:00:00.000Z"));
+  assert.deepEqual(res2.idleWindows, [], "a 23h59m59s gap is not a >=24h silence");
+  assert.deepEqual(rateStoppedGroups(res2), ["stopped-group"]);
+});
+
+test("AC3/负控制（另一半）— 静默开始时该组**已经**陈旧 ⇒ 静默解释不了它，照旧报腐烂", () => {
+  // 同一段 25h 静默，但 stopped 组的末次写入在静默开始前 40h ⇒ 它在我停之前就停了。
+  const rows = idleWindowRows();
+  rows[0] = stepRec("stopped-group", new Date(Date.parse(IDLE_SILENCE_FROM) - 40 * 3_600_000).toISOString());
+  const dir = tmpDir("idc-idle-stale-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
+  const res = analyzeCarrier(dir, idleSpec(), DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW));
+  assert.deepEqual(res.idleWindowExplained, [],
+    "a group already stale 40h when the silence began was NOT explained by the silence");
+  assert.deepEqual(rateStoppedGroups(res), ["stopped-group"]);
+  assert.ok(res.idleWindows.length > 0, "the carrier silence itself is still reported (it just doesn't explain THIS group)");
+});
+
+test("AC4/自过期 — 恢复期写满 staleSeconds 而该组仍未写 ⇒ 从 idleWindowExplained[] 回到 decayed[]", () => {
+  const dir = idleWindowFixture();
+  const spec = idleSpec();
+  // 阈值两侧各取一次：差 1 秒仍解释，到点即失效（⛔ 不是永久豁免，也不是「恒解释」）。
+  const almost = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW_ALMOST_EXPIRED));
+  assert.deepEqual(almost.idleWindowExplained.map((e) => e.group), ["stopped-group"],
+    "1 second short of the threshold the cause is STILL undecidable");
+  assert.equal(almost.decayed.length, 0);
+
+  const expired = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW_EXPIRED));
+  assert.deepEqual(expired.idleWindowExplained, [], "the third state self-expires at exactly staleSeconds");
+  assert.deepEqual(rateStoppedGroups(expired), ["stopped-group"]);
+
+  // 自相矛盾的重放（判定时刻早于载体最新记录）不产生「恢复期 0」的豁免 ⇒ fail-closed 报腐烂。
+  const before = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse("2026-10-21T06:00:00.000Z"));
+  assert.deepEqual(before.idleWindowExplained, [], "a judgement instant older than the carrier's newest record cannot explain anything");
+  assert.deepEqual(rateStoppedGroups(before), ["stopped-group"]);
+  // 同一份载体、同一个分组、同一条判定：唯一变化量是判定时刻 ⇒ 自过期读的是墙钟（⛔ 不是载体自报的量）。
+  assert.equal(fs.readFileSync(path.join(dir, ".quay", "fan-in-step-trace.jsonl"), "utf8"),
+    idleWindowRows().map((r) => JSON.stringify(r)).join("\n") + "\n");
+});
+
+test("第三态与裁定的先后 — 静默期内先说「分不清」，静默期过后裁定才生效（互不冒充）", () => {
+  const dir = idleWindowFixture();
+  const spec = idleSpec([
+    { group: "stopped-group", kind: "rare-by-design", reason: "only written on a rare exceptional path", reviewAfter: FUTURE },
+  ]);
+  const during = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW));
+  assert.deepEqual(during.idleWindowExplained.map((e) => e.group), ["stopped-group"]);
+  assert.deepEqual(during.adjudicated, [], "while the silence is undecidable the detector must not assert a specific cause");
+
+  const after = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW_EXPIRED));
+  assert.deepEqual(after.idleWindowExplained, []);
+  assert.deepEqual(after.adjudicated.map((a) => a.group), ["stopped-group"], "past the window the declaration takes over");
+  assert.equal(after.decayed.length, 0);
+});
+
+// ── 第 13 条：baseline-red / develop-red-set 的 conditional-on-input（AC5）─────────────────────────
+// 写手都在 runBaselineEquivalence 内，带 SUITE-INCOMPLETE 标记的红轮在恢复阶梯分支就走掉了、
+// 根本调用不到它（A/B 的调用点在 worker-fan-in.ts:4108）⇒ 条件读的是【窗口内红轮的形态】。
+const RED_LAST = "2026-10-20T00:00:00.000Z";
+
+/** 红轮时间线：每条 suite-end ok:false 是否都等到同 task 的 suite-incomplete。 */
+function suiteRedRows({ redWithoutIncomplete = false } = {}) {
+  const rows = [stepRec("baseline-red", RED_LAST), stepRec("develop-red-set", RED_LAST)];
+  // 伴生写入（⛔ 每 <24h 一笔：避免造出一段本用例无意测试的载体级静默）。
+  for (let h = 2; h <= 30; h += 6) {
+    rows.push(stepRec("merge-develop", new Date(Date.parse(RED_LAST) + h * 3_600_000).toISOString()));
+  }
+  rows.push({ ...stepRec("suite-end", "2026-10-20T02:00:00.000Z"), task: "task-a", ok: false });
+  rows.push({ ...stepRec("suite-incomplete", "2026-10-20T02:10:00.000Z"), task: "task-a" });
+  rows.push({ ...stepRec("suite-end", "2026-10-20T08:00:00.000Z"), task: redWithoutIncomplete ? "task-b-unnamed" : "task-b", ok: false });
+  if (!redWithoutIncomplete) {
+    rows.push({ ...stepRec("suite-incomplete", "2026-10-20T08:10:00.000Z"), task: "task-b" });
+  }
+  return rows;
+}
+
+/** 带**生产**那两条裁定的最小描述符（expected 留空：本用例只测裁定，不测 Shape A）。 */
+function redSpec() {
+  return {
+    file: "fan-in-step-trace.jsonl", groupBy: "step", expected: [], shapeB: true, note: "",
+    adjudicated: MANIFEST[0].adjudicated.filter((a) => a.group === "baseline-red" || a.group === "develop-red-set"),
+  };
+}
+
+test("AC5 — baseline-red / develop-red-set 的条件命令：红轮全进恢复阶梯 ⇒ exit 0 ⇒ explained-absent", () => {
+  const dir = tmpDir("idc-suite-red-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", suiteRedRows());
+  const nowMs = Date.parse("2026-10-21T08:00:00.000Z");
+  for (const group of ["baseline-red", "develop-red-set"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === group);
+    assert.ok(decl, `${group} must be declared in the production descriptor`);
+    assert.equal(decl.kind, "conditional-on-input");
+    assert.equal(runCondition(decl.conditionCmd, dir).status, 0, `${group}: every red in the window went to the recovery ladder`);
+  }
+  const res = analyzeCarrier(dir, redSpec(), DEFAULT_STALE_SECONDS, nowMs);
+  assert.deepEqual(res.decayed.filter((d) => d.kind === "rate-stopped"), []);
+  const adj = res.adjudicated.filter((a) => a.group === "baseline-red" || a.group === "develop-red-set");
+  assert.equal(adj.length, 2);
+  for (const a of adj) {
+    assert.equal(a.state, "explained-absent");
+    assert.equal(a.condition.exitCode, 0);
+    assert.equal(a.count, 1, "the real reading travels with the adjudication");
+    assert.equal(a.lastWriteMs, Date.parse(RED_LAST));
+  }
+});
+
+test("AC5/负控制 — 窗口内一条红没有任何 incomplete（本该走到 A/B）⇒ exit 1 ⇒ 该组仍报 rate-stopped", () => {
+  const dir = tmpDir("idc-suite-red-neg-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", suiteRedRows({ redWithoutIncomplete: true }));
+  const nowMs = Date.parse("2026-10-21T08:00:00.000Z");
+  for (const group of ["baseline-red", "develop-red-set"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === group);
+    assert.equal(runCondition(decl.conditionCmd, dir).status, 1,
+      `${group}: a plain red with no suite-incomplete means the A/B path WAS reachable ⇒ the declared cause is gone`);
+  }
+  const res = analyzeCarrier(dir, redSpec(), DEFAULT_STALE_SECONDS, nowMs);
+  const stopped = res.decayed.filter((d) => d.kind === "rate-stopped").map((d) => d.group).sort();
+  assert.deepEqual(stopped, ["baseline-red", "develop-red-set"]);
+  for (const d of res.decayed) assert.match(d.detail, /condition command did not hold \(exit 1\)/);
+});
+
+test("AC5/边界 — 本组从未写过 / 它之后载体一笔都没有 ⇒ exit 1（空转真值不是测量）", () => {
+  const noHistory = tmpDir("idc-suite-red-nohist-");
+  writeCarrier(noHistory, "fan-in-step-trace.jsonl", [stepRec("merge-develop", "2026-10-20T00:00:00.000Z")]);
+  for (const group of ["baseline-red", "develop-red-set"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === group);
+    assert.equal(runCondition(decl.conditionCmd, noHistory).status, 1, `${group}: no window anchor ⇒ cannot explain`);
+  }
+});
+
+test("AC5 — suite-recovery-exhausted 的 rare-by-design 声明带 reviewAfter（ladder-at-floor 是罕见例外，不是腐烂）", () => {
+  const decl = MANIFEST[0].adjudicated.find((a) => a.group === "suite-recovery-exhausted");
+  assert.ok(decl, "the exhaustion branch must be declared");
+  assert.equal(decl.kind, "rare-by-design");
+  assert.equal(decl.conditionCmd, undefined, "rare-by-design carries no condition command");
+  assert.ok(Number.isFinite(Date.parse(decl.reviewAfter)), "an adjudication must be expirable");
+  assert.ok(Date.parse(decl.reviewAfter) > Date.parse("2026-11-08T00:00:00.000Z"), "reviewAfter must be in the future when filed");
+  assert.match(decl.reason, /全历史 1 条|梯|阶梯/);
+});
+
+test("第三态 — Shape B 关掉的载体（shapeB:false）不产生静默读数（「不适用」不得伪装成「没有静默」）", () => {
+  const dir = idleWindowFixture();
+  const spec = { file: "fan-in-step-trace.jsonl", groupBy: "step", shapeB: false, note: "lock-event shaped" };
+  const res = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, Date.parse(IDLE_NOW));
+  assert.deepEqual(res.idleWindows, []);
+  assert.deepEqual(res.idleWindowExplained, []);
+  assert.deepEqual(res.decayed, [], "shapeB:false ⇒ shape B is not applied at all");
+});
+
+test("CLI --json / --now — 第三态在机器面上：idleWindowExplainedCount 与 decayedCount 分开，且重放可复现", () => {
+  const dir = idleWindowFixture();
+  const run = (extra) => spawnSync(process.execPath, [
+    "--no-warnings", "--experimental-strip-types", CHECKER,
+    "--root", dir, "--carrier", "fan-in-step-trace.jsonl", "--json", "--no-block", ...extra,
+  ], { encoding: "utf8" });
+
+  const open = run(["--now", IDLE_NOW]);
+  assert.equal(open.status, 0);
+  const openJson = JSON.parse(open.stdout);
+  assert.equal(openJson.decayedCount, 0);
+  assert.equal(openJson.idleWindowExplainedCount, 1);
+  assert.equal(openJson.healthyCount, 0);
+  const carrier = openJson.carriers[0];
+  assert.deepEqual(carrier.idleWindowExplained.map((e) => e.group), ["stopped-group"]);
+  assert.deepEqual(carrier.idleWindowExplained[0].idleWindow, { from: IDLE_SILENCE_FROM, to: IDLE_SILENCE_TO, ms: 25 * 3_600_000 });
+  assert.equal(carrier.idleWindows.length, 1);
+
+  // 同一个载体、同一条命令，只把判定时刻推到静默结束后 24h ⇒ 第三态自过期成腐烂（重放可复现）。
+  const expired = run(["--now", IDLE_NOW_EXPIRED]);
+  const expiredJson = JSON.parse(expired.stdout);
+  assert.equal(expiredJson.idleWindowExplainedCount, 0);
+  assert.equal(expiredJson.decayedCount, 1);
+  assert.deepEqual(expiredJson.carriers[0].decayed.map((d) => d.group), ["stopped-group"]);
+
+  // ⛔ --now 读不懂 ⇒ usage error（⛔ 不是悄悄退回墙钟）。
+  const bad = run(["--now", "not-a-date"]);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--now must be an ISO timestamp/);
 });
 

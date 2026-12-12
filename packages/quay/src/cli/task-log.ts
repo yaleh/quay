@@ -74,7 +74,7 @@ import {
   type TaskStatusEventCarrier,
   type TaskStatusEventWriterClass,
   type TaskStatusTransitionView,
-} from "../kernel/task-transition.ts";
+} from "../domain/task-transition.ts";
 import { resolveRoot } from "../driver-control.ts";
 import { printJson, withProvider } from "./shared.ts";
 import type { CliCtx } from "./context.ts";
