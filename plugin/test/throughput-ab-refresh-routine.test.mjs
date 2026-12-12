@@ -17,6 +17,13 @@
 //   (e) carrier missing          ⇒ `not-evaluated:no-carrier`, ZERO spawn;
 //   (f) carrier unreadable / foreign schema ⇒ `not-evaluated:carrier-unreadable` /
 //                                  `not-evaluated:foreign-schema`, ZERO spawn.
+//   (g) producer IDENTITY (AC-977): a carrier whose `producerBinding.producerSha` is absent or names
+//       a different blob than `<root>/plugin/scripts/throughput-ab.ts` FORCES one re-measure even
+//       when the age is under the threshold, and the promoted carrier binds the current producer;
+//       a matching binding spawns nothing; an unreadable identity is `unavailable` (never `match`,
+//       never a forced re-measure); a fresh measurement that would still bind a stale/absent
+//       producer is REFUSED before the rename (carrier byte-identical). The pre-existing arms above
+//       keep their verdicts — re-asserted inside the same named test.
 //
 // And the two structural properties the ACs pin:
 //   • the threshold is a FUNCTION: DEFAULT_MAX_AGE_HOURS + DEFAULT_INTERVAL_MINUTES/60 +
@@ -33,6 +40,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,14 +49,19 @@ import {
   CARRIER_SCHEMA,
   DEFAULT_INTERVAL_MINUTES,
   DEFAULT_MAX_AGE_HOURS,
+  PRODUCER_REL,
   PRODUCER_SIBLING,
   PRODUCER_WALLCLOCK_HOURS,
   ROUTINE_NAME,
   STAGING_REL,
   THRESHOLD_BUDGET_HOURS,
   buildThroughputAbRefreshRoutine,
+  classifyProducerIdentity,
   formatThroughputAbRefreshAssembly,
   parseThroughputAbRefreshSection,
+  producerIdentityForcesRemeasure,
+  readProducerBindingBlock,
+  readProducerIdentity,
   readThroughputAbCarrier,
   readThroughputAbRefreshConfig,
   refreshBudgetHours,
@@ -302,6 +315,156 @@ test("AC(f) — foreign schema: `not-evaluated:foreign-schema`, ZERO spawn, carr
   assert.match(fact.reason, /not-evaluated:foreign-schema/);
   assert.equal(spawnLog(logFile).length, 0);
   assert.equal(fs.readFileSync(carrierPath(root), "utf8"), before);
+});
+
+// ── (g) producer identity change forces a re-measure (AC-977) ───────────────────────────────────
+
+test("producer identity change forces a re-measure even under the age threshold (AC-977)", async () => {
+  // A root that holds the producer source whose blob id is the carrier's identity binding. A plain
+  // temp dir is enough: `git hash-object <explicit path>` needs no repository.
+  const identityRoot = (prefix) => {
+    const root = tmp(prefix);
+    const producerFile = path.join(root, PRODUCER_REL);
+    fs.mkdirSync(path.dirname(producerFile), { recursive: true });
+    fs.writeFileSync(producerFile, "// fixture producer source — its git blob id IS the identity\n");
+    const sha = execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], { encoding: "utf8" }).trim();
+    assert.match(sha, /^[0-9a-f]{40}$/, "fixture identity is a real blob id, not a constant");
+    const logFile = path.join(root, "spawn.log");
+    const producer = (opts) => ({ script: fakeProducer(root, `fake-producer-${Math.random().toString(36).slice(2)}.cjs`, { logFile, ...opts }), logFile });
+    return { root, sha, producer, logFile };
+  };
+  const binding = (sha) => ({ producerPath: PRODUCER_REL, producerSha: sha, reason: sha === null ? "producer-identity-unavailable" : null, rule: "fixture" });
+  const freshDoc = (sha) => carrierDoc(iso(0), { producerBinding: binding(sha) });
+
+  // (g1) binding ABSENT on an age-fresh carrier ⇒ exactly ONE spawn, promoted carrier binds current.
+  const absent = identityRoot("ab-refresh-identity-absent-");
+  writeCarrier(absent.root, carrierDoc(iso(1 * HOUR_MS))); // 1h < the 6h age threshold
+  const beforeAbsent = fs.readFileSync(carrierPath(absent.root), "utf8");
+  const fact1 = await runRound(absent.root, absent.producer({ doc: freshDoc(absent.sha) }));
+
+  assert.equal(spawnLog(absent.logFile).length, 1, "⛔ 绑定缺失 ⇒ 即使年龄在阈值内也必须重测，且恰好一次");
+  assert.equal(fact1.state, "verified");
+  assert.equal(fact1.value.action, "refreshed");
+  assert.equal(fact1.value.trigger, "producer-identity", "触发原因是生产者身份，而不是墙钟年龄");
+  assert.equal(fact1.value.producerIdentity, "carrier-unbound");
+  assert.equal(fact1.value.producerSha, absent.sha);
+  assert.equal(fact1.value.carrierProducerSha, null);
+  assert.equal(fact1.value.afterProducerSha, absent.sha);
+  assert.match(fact1.reason, /producerBinding/);
+  assert.notEqual(fs.readFileSync(carrierPath(absent.root), "utf8"), beforeAbsent);
+  assert.equal(
+    JSON.parse(fs.readFileSync(carrierPath(absent.root), "utf8")).producerBinding.producerSha,
+    absent.sha,
+    "提升后的生产载体确实绑定当前生产者 blob（不是「打算绑定」）",
+  );
+
+  // (g2) binding names a DIFFERENT 40-hex blob ⇒ same forced re-measure.
+  const mismatch = identityRoot("ab-refresh-identity-mismatch-");
+  const otherSha = "0".repeat(40);
+  writeCarrier(mismatch.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding(otherSha) }));
+  const fact2 = await runRound(mismatch.root, mismatch.producer({ doc: freshDoc(mismatch.sha) }));
+
+  assert.equal(spawnLog(mismatch.logFile).length, 1);
+  assert.equal(fact2.value.action, "refreshed");
+  assert.equal(fact2.value.trigger, "producer-identity");
+  assert.equal(fact2.value.producerIdentity, "mismatch");
+  assert.equal(fact2.value.carrierProducerSha, otherSha);
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(mismatch.root), "utf8")).producerBinding.producerSha, mismatch.sha);
+
+  // (g3) binding still MATCHES ⇒ zero spawn (the age gate alone decides).
+  const matching = identityRoot("ab-refresh-identity-match-");
+  writeCarrier(matching.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding(matching.sha) }));
+  const beforeMatch = fs.readFileSync(carrierPath(matching.root), "utf8");
+  const fact3 = await runRound(matching.root, matching.producer({ doc: freshDoc(matching.sha) }));
+
+  assert.equal(spawnLog(matching.logFile).length, 0, "⛔ 绑定仍匹配 ⇒ 零 spawn");
+  assert.equal(fact3.state, "verified");
+  assert.equal(fact3.value.action, "current");
+  assert.equal(fact3.value.producerIdentity, "match");
+  assert.equal(fact3.value.trigger, null, "载体是当前 ⇒ 不报触发原因");
+  assert.equal(fs.readFileSync(carrierPath(matching.root), "utf8"), beforeMatch);
+
+  // (g4) a fresh measurement that would STILL bind a stale producer is refused BEFORE the rename.
+  const refusal = identityRoot("ab-refresh-identity-refusal-");
+  writeCarrier(refusal.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding("0".repeat(40)) }));
+  const beforeRefusal = fs.readFileSync(carrierPath(refusal.root), "utf8");
+  const fact4 = await runRound(refusal.root, refusal.producer({ doc: freshDoc("1".repeat(40)) }));
+
+  assert.equal(spawnLog(refusal.logFile).length, 1);
+  assert.equal(fact4.state, "failed");
+  assert.equal(fact4.value.action, "failed");
+  assert.equal(fact4.value.producerReason, "producer-binding-stale");
+  assert.equal(fs.readFileSync(carrierPath(refusal.root), "utf8"), beforeRefusal, "⛔ 拒绝提升 ⇒ 载体字节不变");
+
+  // …and a fresh measurement carrying NO binding is refused for the same reason (the producer
+  // cannot launder the very state AC-977 rejects into `refreshed`).
+  const noBinding = identityRoot("ab-refresh-identity-nobinding-");
+  writeCarrier(noBinding.root, carrierDoc(iso(1 * HOUR_MS)));
+  const beforeNoBinding = fs.readFileSync(carrierPath(noBinding.root), "utf8");
+  const fact5 = await runRound(noBinding.root, noBinding.producer({ doc: carrierDoc(iso(0)) }));
+
+  assert.equal(fact5.value.action, "failed");
+  assert.equal(fact5.value.producerReason, "producer-binding-missing");
+  assert.equal(fs.readFileSync(carrierPath(noBinding.root), "utf8"), beforeNoBinding);
+
+  // (g5) an UNREADABLE identity is `unavailable` — never `match`, and it does NOT force a spawn.
+  const unknown = workspace("ab-refresh-identity-unknown-");
+  writeCarrier(unknown.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding("0".repeat(40)) }));
+  const factUnknown = await runRound(unknown.root, unknown.producer({ doc: carrierDoc(iso(0)) }));
+  assert.equal(factUnknown.value.action, "current", "身份读不出的 temp 根回落到年龄闸，不伪造「需要重测」");
+  assert.equal(factUnknown.value.producerIdentity, "unavailable");
+  assert.equal(factUnknown.value.trigger, null);
+  assert.equal(spawnLog(unknown.logFile).length, 0);
+  const unreadable = readProducerIdentity(unknown.root);
+  assert.equal(unreadable.state, "unreadable");
+  assert.equal(classifyProducerIdentity(readProducerBindingBlock(carrierDoc(iso(0))), unreadable), "unavailable");
+  assert.equal(producerIdentityForcesRemeasure("unavailable"), false);
+  assert.equal(producerIdentityForcesRemeasure("match"), false);
+  assert.equal(producerIdentityForcesRemeasure("mismatch"), true);
+  assert.equal(producerIdentityForcesRemeasure("carrier-unbound"), true);
+  assert.equal(producerIdentityForcesRemeasure("carrier-binding-malformed"), true);
+
+  // (g6) the pre-existing arms keep their verdicts with the identity gate in place.
+  //   • age > T with a CURRENT binding still re-measures — trigger `age`;
+  const ageDue = identityRoot("ab-refresh-identity-agedue-");
+  writeCarrier(ageDue.root, carrierDoc(iso(10 * HOUR_MS), { producerBinding: binding(ageDue.sha) }));
+  const factAge = await runRound(ageDue.root, ageDue.producer({ doc: freshDoc(ageDue.sha) }));
+  assert.equal(spawnLog(ageDue.logFile).length, 1);
+  assert.equal(factAge.value.action, "refreshed");
+  assert.equal(factAge.value.trigger, "age");
+
+  //   • halt STILL suppresses the spawn when the identity alone makes the round due;
+  const halted = identityRoot("ab-refresh-identity-halted-");
+  writeCarrier(halted.root, carrierDoc(iso(1 * HOUR_MS)));
+  const factHalt = await runRound(halted.root, halted.producer({ doc: freshDoc(halted.sha) }), { halted: true });
+  assert.equal(factHalt.state, "not-evaluated");
+  assert.equal(factHalt.value.action, "halted");
+  assert.equal(factHalt.value.trigger, "producer-identity", "halted 读数仍点名为何本应重测");
+  assert.equal(spawnLog(halted.logFile).length, 0);
+
+  //   • the durable window still rate-limits a PERSISTENTLY stale identity;
+  const windowed = identityRoot("ab-refresh-identity-window-");
+  writeCarrier(windowed.root, carrierDoc(iso(1 * HOUR_MS)));
+  const notEvaluated = { ...carrierDoc(iso(0)), evaluated: false, reason: "candidate-sample-too-small" };
+  const first = await runRound(windowed.root, windowed.producer({ doc: notEvaluated }));
+  assert.equal(first.value.action, "failed");
+  assert.equal(spawnLog(windowed.logFile).length, 1);
+  const second = await runRound(windowed.root, windowed.producer({ doc: freshDoc(windowed.sha) }));
+  assert.equal(second.value.action, "not-due");
+  assert.equal(second.value.trigger, "producer-identity");
+  assert.equal(spawnLog(windowed.logFile).length, 1, "⛔ 身份变化也不得绕过频控（一次尝试只 spawn 一次）");
+
+  //   • missing carrier / foreign schema keep their ZERO-spawn verdicts (identity IS readable here);
+  const missing = identityRoot("ab-refresh-identity-missing-");
+  const factMissing = await runRound(missing.root, missing.producer({ doc: freshDoc(missing.sha) }));
+  assert.equal(factMissing.value.action, "no-carrier");
+  assert.equal(spawnLog(missing.logFile).length, 0);
+
+  const foreign = identityRoot("ab-refresh-identity-foreign-");
+  writeCarrier(foreign.root, { schema: "someone.else-artifact", evaluated: true, candidate: { windowEnd: iso(1 * HOUR_MS) } });
+  const factForeign = await runRound(foreign.root, foreign.producer({ doc: freshDoc(foreign.sha) }));
+  assert.equal(factForeign.value.action, "foreign-schema");
+  assert.equal(spawnLog(foreign.logFile).length, 0);
 });
 
 // ── the threshold inequality (AC2) ──────────────────────────────────────────────────────────────
