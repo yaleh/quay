@@ -81,3 +81,9 @@ resume n/a: 只读聚合，不改 driver 生命周期或轮次续跑状态
 ## Dark Axis
 
 该轴仍暗,理由:新增一个只读聚合叶子与其测试，不改变调度或状态写入路径，不新增并发行为，无 L_D / L_G 读数可采。
+
+## Dispatch review
+
+reviewer: none
+at: 2026-12-13
+changed: plugin/scripts/fan-in-critical-path.ts (new) / plugin/test/fan-in-critical-path.test.mjs (new) / plugin/scripts/capability-catalog-declarations.json (六字段声明) —— 无调度面改动，无 reviewer 网关
