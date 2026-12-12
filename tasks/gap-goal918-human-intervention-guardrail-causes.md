@@ -2,7 +2,7 @@
 id: gap-goal918-human-intervention-guardrail-causes
 title: GOAL-918 的 humanIntervention 护栏 0/36→7/91 (+7.69pp>1pp)：7 次 landed 干预多为补齐
   AC 覆盖的提案/人工裁决，需裁定「新阶段基线」还是「按原因拆分护栏」
-status: needs-human
+status: done
 labels:
   - gap
   - goal-sufficiency
