@@ -66,10 +66,3 @@ resume n/a: 只读统计，不改 driver 生命周期或轮次续跑状态
 ## Dark Axis
 
 该轴仍暗,理由:新增一个只读统计叶子与其测试，不改变调度或状态写入路径，不新增并发行为，无 L_D / L_G 读数可采。
-
-## Blocker
-
-**2026-12-12T15:56:36.343Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: incomplete suite (707/707 files) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ready-pool-starvation-readings~wk-prod-anchor~1797090996807-9b7ee0.log
-- run_id：wk-prod-anchor
