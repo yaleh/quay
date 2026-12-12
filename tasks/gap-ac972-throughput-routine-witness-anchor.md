@@ -2,7 +2,7 @@
 id: gap-ac972-throughput-routine-witness-anchor
 title: AC-972 的见证面只剩 gitignored .quay/config.yml：裁定后把 throughput producer
   的例程声明落到判据读得到、且 routine track 真会驱动的锚点（现零 goal_ac 载体；every(N) 声明能让判据变绿而零产出）
-status: ready
+status: done
 labels:
   - gap
   - mechanism
