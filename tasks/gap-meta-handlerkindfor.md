@@ -2,7 +2,7 @@
 id: gap-meta-handlerkindfor
 title: meta-driver 的 handler 派生把【body 上带 PARKED 标记的 todo/ready 任务】读成在办的
   worker，使该 AC 的真实偏离被当作瞬态窗口压掉
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
