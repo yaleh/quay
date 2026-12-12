@@ -86,7 +86,7 @@ Node ≥22.6），因此它**不能** import 这个 `.ts`。于是：
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `release-branch-prefix`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1793943196283`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
-- [ ] AC3（2026-12-12 重发）：develop 已删除 `plugin/test/release-cut.test.mjs`（commit `8b1cb76f4 refactor(test): remove build verification from automated test paths`）⇒ ⛔ 不得复活该文件；把该文件上的断言迁进存活的 `plugin/test/release-model-check.test.mjs` 并跑绿；贴出两文件在 develop 的存在性（`git cat-file -e`）与测试结果。
+- [x] AC3（2026-12-12 重发）：develop 已删除 `plugin/test/release-cut.test.mjs`（commit `8b1cb76f4 refactor(test): remove build verification from automated test paths`）⇒ ⛔ 不得复活该文件；把该文件上的断言迁进存活的 `plugin/test/release-model-check.test.mjs` 并跑绿；贴出两文件在 develop 的存在性（`git cat-file -e`）与测试结果。
 
 ## DoD
 - [x] 上面的判据实跑通过
@@ -94,7 +94,7 @@ Node ≥22.6），因此它**不能** import 这个 `.ts`。于是：
 
 ## Test-Files
 - `plugin/test/release-model-check.test.mjs`
-- `plugin/test/release-cut.test.mjs`
+  （`plugin/test/release-cut.test.mjs` 已随 develop `8b1cb76f4` 删除，⛔ 不复活；其断言已迁入上者 —— 见 `## Evidence`）
 
 ## Touches
 - `plugin/scripts/release-cut.mjs`
