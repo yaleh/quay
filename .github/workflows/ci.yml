@@ -339,6 +339,37 @@ jobs:
           '
       - name: Run tests
         # ADR-019/DIR-109 (M173): canonical entrypoint — scripts/test.sh owns the test-file glob.
+        #
+        # ── 2026-11-06: the cap is BACK, now as a HOST BUDGET (gap-ci-self-hosted-runner-shares-
+        #    fleet-host) ─────────────────────────────────────────────────────────────────────────
+        # The 2026-09-16 removal below is NOT contradicted: it was justified by "this cap hides
+        # real test defects", the three defects it named were root-caused and are still fixed, and
+        # nobody is re-capping them. What changed is the OTHER premise — that this runner is CI's
+        # alone. Measured 2026-11-06: `gh-runner-quay.service` (this ephemeral runner, container
+        # `/system.slice/docker-<id>.scope`) and the local quay driver fleet run on the SAME 128
+        # vCPU / 246 GB host, and the per-repo suite lock (plugin/scripts/suite-lock-slots.ts) is
+        # structurally blind to it — different checkout, different cgroup, same machine. Left
+        # host-derived, this job's knobs read `nproc`: it bootstraps `.quay/config.yml` from the
+        # example (`suite: max_oversubscription: 1`) ⇒ main `floor(128 × 1 / 1)` = 123 lanes, plus
+        # 64 serial + 64 lowconc — a FOURTH concurrency source that no fleet budget covers.
+        # The value is a LITERAL on purpose: a host-derived one IS the defect on this box (硬规则 4
+        # 推论二 — "equivalent to no limit" describes the host, not the intent).
+        # Derivation (docs/analysis/suite-perfile-duration-baseline.json: 949 files, Σ 10,658 s,
+        # LPT makespan): c=16 ⇒ 666 s, c=24 ⇒ 444 s, c=123 ⇒ 283 s, and 283 s is the FLOOR set by
+        # the longest single file (ready-pool-check, 283 s) — past ~24 lanes the suite buys
+        # nothing. 16 (main) + 4 (serial) + 4 (lowconc) = 24 concurrent test workers, the same
+        # share the human's 2026-11-06 ruling assigns quay's own fleet (`.quay/config.yml`
+        # `max_oversubscription: 0.1875` ⇒ ≈24 lanes on this box). 24 + 24 is the host's design
+        # point for this project, not two budgets silently stacked.
+        # ⛔ The three numbers are the workflow's, and `docs/operations/host-budget.md` must agree
+        # with them: `plugin/test/ci-bounded-concurrency.test.mjs` fails if that doc stops naming
+        # this job (or its budget) as a host consumer.
+        # ⛔ The scope wrapper is not decoration: `systemd-run --unit=quay-ci-suite-<run>-<attempt>`
+        # is what makes this job's cgroup READABLE and DISTINGUISHABLE from the fleet's next to it
+        # on the same host. The suite fails outright if the scope was not actually established
+        # (硬规则 3b: an unestablished scope must not look like a green run).
+        #
+        # ── 2026-09-16 history (unchanged) ──────────────────────────────────────────────────────
         # 2026-09-16 (gap-suite-not-robust-at-high-derived-concurrency): the `--test-concurrency=16`
         # cap is REMOVED — back to `default_test_concurrency()`'s host reading. The cap was a literal
         # that happened to equal the dev machines' core count (硬规则 4 推论二: a number that is
@@ -366,14 +397,42 @@ jobs:
         # gap-split-or-commit-not-continuously-checked: scripts/test.sh itself now also runs the
         # whole-task-store split-or-commit scan (DIR-026) on every invocation — this job inherits
         # that via this same `bash scripts/test.sh` call; no separate CI job was added for it.
-        run: bash scripts/test.sh
         env:
           GH_TOKEN: ${{ github.token }}
+          # The two PHASE lanes. `--test-concurrency` bounds only the main phase: without these,
+          # serial and lowconc fall back to `sanitized host reading` = 64 each on this box, i.e. a
+          # "bounded" suite would still open 128 extra workers (see the header above).
+          QUAY_SERIAL_CONCURRENCY: "4"
+          QUAY_LOWCONC_CONCURRENCY: "4"
           # Prebuilt-dist provenance (gap-worktree-prebuild-dist-contract): CI builds in the step
           # above, the mechanical fan-in builds (or reuses a tree-keyed cache) before its scoped
           # gate. scripts/test.sh's preflight echoes this token, and the fan-in trace records the
           # same vocabulary in `prebuiltSource` — ONE contract, two runners, one grep.
           QUAY_PREBUILT_DIST_SOURCE: ci-build-step
+        run: |
+          set -euo pipefail
+          # `systemd-run --user` needs the user manager's runtime dir. The runner image injects it
+          # through `/actions-runner/.env` (see .github/runner/Dockerfile trap #3); the fallback is
+          # derived from the uid, never a hardcoded user — and if the manager is not there, the
+          # scope below fails LOUDLY instead of the suite running unenveloped.
+          : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+          export XDG_RUNTIME_DIR
+          QUAY_CI_SCOPE_UNIT="quay-ci-suite-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          export QUAY_CI_SCOPE_UNIT
+          echo "Run tests inside the named cgroup scope: ${QUAY_CI_SCOPE_UNIT}.scope"
+          systemd-run --user --scope --collect --quiet \
+            --unit="${QUAY_CI_SCOPE_UNIT}" \
+            -p MemoryAccounting=yes -p OOMPolicy=continue \
+            bash -c '
+              set -euo pipefail
+              cg="$(cat /proc/self/cgroup)"
+              echo "CI_SCOPE_CGROUP: ${cg}"
+              case "${cg}" in
+                *"/${QUAY_CI_SCOPE_UNIT}.scope"*) ;;
+                *) echo "FAIL: the suite is NOT inside the declared scope ${QUAY_CI_SCOPE_UNIT}.scope — refusing to report a run whose cgroup claim is unestablished" >&2; exit 1 ;;
+              esac
+              exec bash scripts/test.sh --test-concurrency=16
+            '
 
   # M132 (exp5-M-VERSION-CHECK-CI): fail-closed version consistency gate.
   # Runs version-consistency-check.ts on every push; fails the build if any
