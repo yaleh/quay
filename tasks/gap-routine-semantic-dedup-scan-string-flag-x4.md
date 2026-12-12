@@ -95,3 +95,14 @@ typed 结果，是同一问题在两个阶段的半边）。四个文件本来�
 - `plugin/scripts/gate-script-base.ts`
 - `plugin/test/gate-script-base.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-string-flag-x4.md`
+
+## Blocker
+
+**2026-12-12T06:41:23.220Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:485916) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+- run_id：wk-prod-anchor
