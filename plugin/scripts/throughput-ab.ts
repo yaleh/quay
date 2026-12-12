@@ -177,6 +177,7 @@ export const REASON = {
   guardrailNoWorkerRounds: "guardrail-no-worker-rounds",
   guardrailBaselineControlUnavailable: "guardrail-baseline-control-unavailable",
   guardrailBaselineNotReproduced: "guardrail-baseline-not-reproduced",
+  guardrailCandidateSampleTooSmall: "guardrail-candidate-sample-too-small",
   // ── experiment dispositions (AC-976): "no evidence" never shares a shape with "evaluated" ──
   experimentsTaskStoreUnreadable: "experiment-task-store-unreadable",
   experimentsSpecSetMismatch: "experiment-spec-set-mismatch",
@@ -1083,6 +1084,13 @@ export function buildComplexityMatched(input: {
 //   arm-comparable guardrail.
 // * humanInterventionPerLandedTask = of the arm's landed tasks, the share with a `→ needs-human`
 //   event in the window.
+// * sample floor = the CANDIDATE arm's own `MIN_CANDIDATE_LANDED` floor, the same one
+//   `candidate.evaluated` uses. A proportion over fewer accepted landings than that floor is
+//   arithmetic, not a measurement: with 2 landings a single rollback is a "41pp regression". Below
+//   the floor the block answers `evaluated:false` + `guardrail-candidate-sample-too-small`, every
+//   CANDIDATE reading is `null` and every verdict is `not-evaluated` (⛔ never `fail` — a violated
+//   bound is what a 2-landing sample must NOT be able to claim), while the well-sampled baseline
+//   and the raw counts stay disclosed. At or above the floor the guards are judged as before.
 // ⛔ The three proportions are compared in PERCENTAGE POINTS and the rounds reading in PERCENT, both
 // bounds taken verbatim from GOAL-918's body. `evaluated` answers "was the guardrail MEASURED";
 // `satisfied` answers "did it stay inside its bound". A measured violation is `evaluated:true,
@@ -1548,6 +1556,11 @@ export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
       "of the arm's accepted landed tasks, the share rolled back after landing (a done→non-done task-status event inside the window); the fan-in's task-introduced-red classification is disclosed in arms[*].taskIntroducedRed but is NOT arm-comparable, so it is never the guardrail input",
     humanInterventionPerLandedTask:
       "of the arm's accepted landed tasks, the share with a → needs-human task-status event inside the window",
+    candidateSampleFloor:
+      `a guardrail is MEASURED only when the candidate arm holds >= ${MIN_CANDIDATE_LANDED} accepted landed ` +
+      "tasks (the headline metric's own floor); below it the block is evaluated:false + " +
+      "guardrail-candidate-sample-too-small and every candidate reading is null — a below-floor " +
+      "proportion is never a violated bound",
     comparison:
       "firstLandingRate / regressionPerLandedTask / humanInterventionPerLandedTask are proportions compared in PERCENTAGE POINTS; workerRoundsPerTask is compared in PERCENT. evaluated = measured; satisfied = inside every bound (a measured violation is evaluated:true, satisfied:false)",
   } satisfies Record<string, string>;
@@ -1621,6 +1634,20 @@ export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
     }
   }
 
+  // ── the headline sample floor: the SAME floor that makes `candidate.evaluated:false` ──
+  // Below it a proportion is arithmetic, not a measurement (a 1-of-2 rollback would otherwise be
+  // reported as a 41pp "regression"). The block must say NOT MEASURED — ⛔ not a violated bound.
+  const candidateSampleTooSmall = opts.candidateLandedIds.length < MIN_CANDIDATE_LANDED;
+  if (candidateSampleTooSmall) {
+    reasonsSeen.push(REASON.guardrailCandidateSampleTooSmall);
+    fail(
+      "candidate-sample",
+      `${REASON.guardrailCandidateSampleTooSmall}: candidate arm landed ${opts.candidateLandedIds.length} ` +
+        `accepted tasks < floor ${MIN_CANDIDATE_LANDED}; the candidate readings are null and every verdict ` +
+        `is not-evaluated (a below-floor proportion is NOT a violated bound)`,
+    );
+  }
+
   // ── the baseline control: the re-derived baseline rounds must reproduce the frozen artifact ──
   const artifact = readArtifactRetry(opts.baselineArtifactPath);
   const recomputed = {
@@ -1654,12 +1681,22 @@ export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
 
   // ── readings + verdicts ──
   const num = (v: number | null): boolean => typeof v === "number" && Number.isFinite(v);
+  // A below-floor candidate arm carries NO candidate reading: null (not a number, not 0), so every
+  // comparison and verdict derived from it is "not measured" instead of a pass/fail over 1–9
+  // landings. The well-sampled BASELINE arm and the raw COUNTS stay visible — the floor refuses to
+  // judge proportions, it does not hide what was seen.
+  const cand = (v: number | null): number | null => (candidateSampleTooSmall ? null : v);
+  const candFl = cand(candidateArm.firstLandingRate);
+  const candP50 = cand(candidateArm.roundsPerTaskP50);
+  const candP95 = cand(candidateArm.roundsPerTaskP95);
+  const candRg = cand(candidateArm.regressionPerLandedTask);
+  const candHi = cand(candidateArm.humanInterventionPerLandedTask);
   const fl = {
     baseline: baselineArm.firstLandingRate,
-    candidate: candidateArm.firstLandingRate,
+    candidate: candFl,
     dropPp:
-      num(baselineArm.firstLandingRate) && num(candidateArm.firstLandingRate)
-        ? Math.round(((baselineArm.firstLandingRate! - candidateArm.firstLandingRate!) * 100) * 1e4) / 1e4
+      num(baselineArm.firstLandingRate) && num(candFl)
+        ? Math.round(((baselineArm.firstLandingRate! - candFl!) * 100) * 1e4) / 1e4
         : null,
     baselineLandedWithWorkerRounds: baselineArm.landedWithWorkerRounds,
     candidateLandedWithWorkerRounds: candidateArm.landedWithWorkerRounds,
@@ -1670,23 +1707,23 @@ export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
     num(b) && num(c) ? Math.round(((c! - b!) * 100) * 1e4) / 1e4 : null;
   const wr = {
     baselineP50: baselineArm.roundsPerTaskP50,
-    candidateP50: candidateArm.roundsPerTaskP50,
+    candidateP50: candP50,
     baselineP95: baselineArm.roundsPerTaskP95,
-    candidateP95: candidateArm.roundsPerTaskP95,
-    increasePctP50: increasePct(baselineArm.roundsPerTaskP50, candidateArm.roundsPerTaskP50),
-    increasePctP95: increasePct(baselineArm.roundsPerTaskP95, candidateArm.roundsPerTaskP95),
+    candidateP95: candP95,
+    increasePctP50: increasePct(baselineArm.roundsPerTaskP50, candP50),
+    increasePctP95: increasePct(baselineArm.roundsPerTaskP95, candP95),
   };
   const rg = {
     baseline: baselineArm.regressionPerLandedTask,
-    candidate: candidateArm.regressionPerLandedTask,
-    increasePp: increasePp(baselineArm.regressionPerLandedTask, candidateArm.regressionPerLandedTask),
+    candidate: candRg,
+    increasePp: increasePp(baselineArm.regressionPerLandedTask, candRg),
     baselineRegressedLanded: baselineArm.regressedLandedTasks,
     candidateRegressedLanded: candidateArm.regressedLandedTasks,
   };
   const hi = {
     baseline: baselineArm.humanInterventionPerLandedTask,
-    candidate: candidateArm.humanInterventionPerLandedTask,
-    increasePp: increasePp(baselineArm.humanInterventionPerLandedTask, candidateArm.humanInterventionPerLandedTask),
+    candidate: candHi,
+    increasePp: increasePp(baselineArm.humanInterventionPerLandedTask, candHi),
     baselineIntervenedLanded: baselineArm.humanInterventionLandedTasks,
     candidateIntervenedLanded: candidateArm.humanInterventionLandedTasks,
   };

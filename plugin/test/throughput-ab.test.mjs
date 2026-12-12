@@ -277,11 +277,12 @@ const DEFAULT_CANDIDATE_STATUS = [
 ];
 
 function buildGuardrailFixture(t, opts = {}) {
-  const repo = buildHealthyFixture(t);
+  const extras = opts.extras ?? 40;
+  const repo = buildHealthyFixture(t, { extras });
   const workerOutcome = opts.workerOutcome ?? [
     ...workerOutcomeRecords(baselineLandedIds(), BASELINE_ROUND_COUNTS, isoAt(BASELINE_START_MS + 60 * 60 * 1000)),
-    // 1s apart: all 40 candidate rounds must sit inside [baseline end, NOW_MS) = a 90-minute window.
-    ...workerOutcomeRecords(candidateLandedIds(), CANDIDATE_ROUND_COUNTS(), isoAt(BASELINE_END_MS + 60 * 60 * 1000), 1_000),
+    // 1s apart: every candidate round must sit inside [baseline end, NOW_MS) = a 90-minute window.
+    ...workerOutcomeRecords(candidateLandedIds(extras), CANDIDATE_ROUND_COUNTS(extras), isoAt(BASELINE_END_MS + 60 * 60 * 1000), 1_000),
   ];
   writeGuardrailCarriers(repo, {
     workerOutcome,
@@ -940,6 +941,10 @@ test("(n7) matched: boundary/bucket drift is a named refusal, never a silent pas
 //                                  rotated carrier is not a measured 0)
 // (m) 3b positive control: a window with ZERO interventions is a MEASURED 0.0, whereas a missing
 //     carrier is null — the two must be distinguishable on the produced block.
+// (n) candidate BELOW the headline's sample floor ⇒ evaluated:false + guardrail-candidate-sample-
+//     too-small, every candidate reading null and every verdict not-evaluated — a 2-landing sample
+//     can never be reported as a violated bound; AT the floor the same violation shape stays a
+//     MEASURED violation (the boundary control for the floor itself).
 
 const GUARDRAIL_READING_KEYS = ["firstLandingRate", "regressionPerLandedTask", "humanInterventionPerLandedTask"];
 
@@ -1091,6 +1096,92 @@ test("(m) 3b control: zero interventions is a MEASURED 0.0; a missing carrier is
   const none = buildCarrier(buildOpts(buildHealthyFixture(t), writeArtifact(t))).guardrails;
   assert.equal(none.humanInterventionPerLandedTask.baseline, null);
   assert.notEqual(none.evaluated, gz.evaluated);
+});
+
+test("(n) candidate below the headline sample floor ⇒ not measured, never a violated bound", (t) => {
+  // The production reading that opened gap-meta-buildguardrails: 2 candidate landings, one of them
+  // rolled back and one escalated. That block used to answer evaluated:true with
+  // "firstLandingRate: dropped 20.43pp > 2pp | regressionPerLandedTask: +41.38pp > 1pp" — a
+  // substantive regression claimed from a two-landing sample.
+  const extras = 2;
+  const { repo, artifact } = buildGuardrailFixture(t, {
+    extras,
+    candidateStatus: [
+      statusEvent(isoAt(BASELINE_END_MS + 10 * 60 * 1000), "fixture-extra-1", "ready", "done"),
+      statusEvent(isoAt(BASELINE_END_MS + 11 * 60 * 1000), "fixture-extra-1", "done", "ready", "retreat"),
+      statusEvent(isoAt(BASELINE_END_MS + 12 * 60 * 1000), "fixture-extra-0", "ready", "needs-human", "escalate"),
+    ],
+  });
+  const doc = buildCarrier(buildOpts(repo, artifact));
+  const g = doc.guardrails;
+
+  // ONE floor, one judgement: the headline arm and the guardrail block agree on the same sample.
+  assert.equal(doc.candidate.evaluated, false);
+  assert.equal(doc.candidate.reason, REASON.candidateSampleTooSmall);
+  assert.equal(doc.candidate.landedTasks, extras);
+  assert.ok(doc.candidate.landedTasks < MIN_CANDIDATE_LANDED);
+
+  assert.equal(g.evaluated, false, `a below-floor sample must not read as a measured verdict: ${JSON.stringify(g.verdicts)}`);
+  assert.equal(g.reason, REASON.guardrailCandidateSampleTooSmall, `got ${g.reason}: ${g.detail}`);
+  assert.equal(g.satisfied, null, "not measured ⇒ satisfied is null, never false-as-if-violated");
+  assert.deepEqual(g.verdicts, {
+    firstLandingRate: "not-evaluated",
+    workerRoundsPerTaskP50: "not-evaluated",
+    workerRoundsPerTaskP95: "not-evaluated",
+    regressionPerLandedTask: "not-evaluated",
+    humanInterventionPerLandedTask: "not-evaluated",
+  });
+  // The numbers that used to be asserted (20.43pp drop / 41.38pp regression) are NULL — not 0 and
+  // not a verdict.
+  for (const k of GUARDRAIL_READING_KEYS) {
+    assert.equal(g[k].candidate, null, `${k}.candidate must be null below the floor`);
+  }
+  assert.equal(g.firstLandingRate.dropPp, null);
+  assert.equal(g.regressionPerLandedTask.increasePp, null);
+  assert.equal(g.humanInterventionPerLandedTask.increasePp, null);
+  assert.equal(g.workerRoundsPerTask.candidateP50, null);
+  assert.equal(g.workerRoundsPerTask.candidateP95, null);
+  // The well-sampled BASELINE and the raw COUNTS stay disclosed: the floor refuses to judge the
+  // proportions, it does not hide what the carrier saw.
+  assert.equal(g.firstLandingRate.baseline, Math.round((23 / 36) * 1e6) / 1e6);
+  assert.equal(g.firstLandingRate.candidateLandedWithWorkerRounds, extras);
+  assert.equal(g.regressionPerLandedTask.candidateRegressedLanded, 1);
+  assert.ok(g.notEvaluated.some((n) => n.reason.startsWith(REASON.guardrailCandidateSampleTooSmall)));
+  assert.ok(
+    doc.reasons.some((r) => r.stage === "guardrails" && r.reason === REASON.guardrailCandidateSampleTooSmall),
+  );
+});
+
+test("(n2) boundary control: floor-1 is refused, the floor itself stays a MEASURED violation", (t) => {
+  // Just below the floor ⇒ refused by the SAME named reason (no pass/fail over 9 landings).
+  const below = buildGuardrailFixture(t, { extras: MIN_CANDIDATE_LANDED - 1 });
+  const gb = buildCarrier(buildOpts(below.repo, below.artifact)).guardrails;
+  assert.equal(gb.evaluated, false);
+  assert.equal(gb.reason, REASON.guardrailCandidateSampleTooSmall, `${gb.reason}: ${gb.detail}`);
+  assert.equal(gb.satisfied, null);
+  assert.deepEqual(
+    Object.values(gb.verdicts).filter((v) => v !== "not-evaluated"),
+    [],
+    "below the floor no verdict may read pass OR fail",
+  );
+
+  // EXACTLY at the floor, with a violation that is real at any sample size (7 of 10 escalations):
+  // evaluated:true + satisfied:false must survive — a measured violation is not "not measured".
+  const escalations = candidateLandedIds(MIN_CANDIDATE_LANDED)
+    .slice(4)
+    .map((id, i) => statusEvent(isoAt(BASELINE_END_MS + (30 + i) * 60 * 1000), id, "ready", "needs-human", "escalate"));
+  const at = buildGuardrailFixture(t, {
+    extras: MIN_CANDIDATE_LANDED,
+    candidateStatus: [...DEFAULT_CANDIDATE_STATUS, ...escalations],
+  });
+  const doc = buildCarrier(buildOpts(at.repo, at.artifact));
+  const ga = doc.guardrails;
+  assert.equal(doc.candidate.evaluated, true, `reasons: ${JSON.stringify(doc.reasons)}`);
+  assert.equal(ga.evaluated, true, `at-floor must stay MEASURED: ${ga.reason}: ${ga.detail}`);
+  assert.equal(ga.satisfied, false, "a bound must still be able to fail at the floor");
+  assert.equal(ga.verdicts.humanInterventionPerLandedTask, "fail");
+  assert.equal(ga.verdicts.firstLandingRate, "pass");
+  assert.ok(ga.humanInterventionPerLandedTask.increasePp > 1, `increasePp=${ga.humanInterventionPerLandedTask.increasePp}`);
 });
 
 
