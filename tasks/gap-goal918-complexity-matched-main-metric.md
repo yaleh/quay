@@ -2,7 +2,7 @@
 id: gap-goal918-complexity-matched-main-metric
 title: GOAL-918 退出条件的「主指标…按 changed-lines、Touches 数和 test tier
   匹配复杂度」没有任何判据读：提案（选项 a）新增一条 AC，把 A/B 改进判成每个可评估复杂度分层内成立且未分层落地数显式披露
-status: ready
+status: done
 labels:
   - gap
   - goal-sufficiency
@@ -97,11 +97,11 @@ node -e "const fs=require('fs'); const p='.quay/throughput-ab.json'; let d;try{d
 
 ## AC
 
-- [ ] AC1 逐字子句在 goal 正文与本任务里都能机械命中：`grep -qF '主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度' goals/GOAL-918-*.md && grep -qF '主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度' tasks/gap-goal918-complexity-matched-main-metric.md` 退出 0。
-- [ ] AC2 复跑第二节的逐条解析并**贴出原始读数**：15 条在域 AC 的 criterion 命中为 0，expect 命中为那 10 条委派句；若任何一条 criterion 开始读复杂度轴（`critHits` 非空），本提案即失效，须把该读数写进 Resolution。
-- [ ] AC3 第三节的 criterion 可执行且能取假：在生产载体**只读复制**上退出 1 并打印 `carrier has no complexity.matched block`；正控制（只补 coverage）退出 0 并打印三轴 `matchedRatio`；负控 ②（某可评估分层比 <1）退出 1 并打印 `ratio … < 1`；负控 ③（臂未评估）退出 1 并打印 `a not-evaluated arm must not read as a complexity-matched pass`。⛔ 不改写生产 `.quay/throughput-ab.json`。
-- [ ] AC4 不重复性有读数：贴出 `grep -rl 'complexity.matched' tasks/*.md`（在飞=0）、`grep -rln '匹配复杂度' tasks/*.md`（在飞=1，且该命中是 guardrails 提案对 goal 正文的逐字引用）与本任务立案时四个相关任务的状态（`gap-goal918-guardrails-not-read-by-any-ac` / `gap-goal918-point-estimate-threshold-not-read-by-any-ac` / `gap-goal918-throughput-ab-carrier-freshness-refresh` / `gap-meta-call-ac-972-gitignored-quay-config-yml`）。
-- [ ] AC5 未写 goal store：`git status --porcelain goals/` 为空；本任务的落地提交只含 `tasks/gap-goal918-complexity-matched-main-metric.md`。
+- [x] AC1 逐字子句在 goal 正文与本任务里都能机械命中：`grep -qF '主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度' goals/GOAL-918-*.md && grep -qF '主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度' tasks/gap-goal918-complexity-matched-main-metric.md` 退出 0。
+- [x] AC2 复跑第二节的逐条解析并**贴出原始读数**：15 条在域 AC 的 criterion 命中为 0，expect 命中为那 10 条委派句；若任何一条 criterion 开始读复杂度轴（`critHits` 非空），本提案即失效，须把该读数写进 Resolution。
+- [x] AC3 第三节的 criterion 可执行且能取假：在生产载体**只读复制**上退出 1 并打印 `carrier has no complexity.matched block`；正控制（只补 coverage）退出 0 并打印三轴 `matchedRatio`；负控 ②（某可评估分层比 <1）退出 1 并打印 `ratio … < 1`；负控 ③（臂未评估）退出 1 并打印 `a not-evaluated arm must not read as a complexity-matched pass`。⛔ 不改写生产 `.quay/throughput-ab.json`。
+- [x] AC4 不重复性有读数：贴出 `grep -rl 'complexity.matched' tasks/*.md`（在飞=0）、`grep -rln '匹配复杂度' tasks/*.md`（在飞=1，且该命中是 guardrails 提案对 goal 正文的逐字引用）与本任务立案时四个相关任务的状态（`gap-goal918-guardrails-not-read-by-any-ac` / `gap-goal918-point-estimate-threshold-not-read-by-any-ac` / `gap-goal918-throughput-ab-carrier-freshness-refresh` / `gap-meta-call-ac-972-gitignored-quay-config-yml`）。
+- [x] AC5 未写 goal store：`git status --porcelain goals/` 为空；本任务的落地提交只含 `tasks/gap-goal918-complexity-matched-main-metric.md`。
 
 ## DoD
 
@@ -160,3 +160,71 @@ $ grep -rln '匹配复杂度' tasks/*.md  →  tasks/gap-goal918-guardrails-not-
 - criterion 首次实跑（干跑，逐字）：`exit 1` — `complexity matching not established: carrier has no complexity.matched block — …`。这是提案 DoD 允许的初始态（尚未实现，而非判据写错）。
 - **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-975`；producer 侧另由 goal-driver 机械立案（同 AC-972/973 的 `gap-meta-*` 模式），其任务也会声明 `goal_ac: AC-975`。
 - 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
+
+## 执行轮复核（worker，2026-12-12）
+
+> 批准后执行轮逐条复核的读数。`goals/` 未被本任务改动（AC5）；所有干跑载体都是
+> `/data/home/yale/work/quay/.quay/throughput-ab.json` 的**只读复制**，构造在 `/tmp/goal918-cm-exec/arms/`；
+> 生产载体运行前后不变（`sha256=a5e4538e335f57625b4bcbe1bccbd7d03b20fe4a6ef7bf4008cefe6e897385dd`，
+> `mtime=2026-12-12 17:48:10 +0800`，`generatedAt=2026-12-12T09:48:09.574Z`）。
+
+**AC1** — 逐字执行（worktree 内），退出码与命中次数：
+```
+$ grep -qF '主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度' goals/GOAL-918-*.md \
+  && grep -qF '主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度' tasks/gap-goal918-complexity-matched-main-metric.md
+$ echo $?
+0
+# 命中次数：goals/GOAL-918-*.md = 1；tasks/gap-goal918-…-metric.md = 3
+```
+
+**AC2** — 同口径重跑（`quay goal list --goal GOAL-918 --json`，取 AC-957..AC-972 且 `status != draft`；
+关键词 `changedLines|changed-lines|touchesCount|testTier|test tier|complexity|匹配复杂度`）：
+```json
+{"scanned":15,"ids":["AC-957","AC-958","AC-959","AC-960","AC-961","AC-962","AC-963","AC-964","AC-965","AC-966","AC-967","AC-968","AC-970","AC-971","AC-972"],"critHits":[],"expHits":["AC-957","AC-958","AC-959","AC-960","AC-961","AC-962","AC-963","AC-964","AC-965","AC-966"]}
+```
+⇒ `critHits` 仍为空、`expHits` 仍恰为那 10 条委派句 ⇒ 没有既有 criterion 开始读复杂度轴，AC2 的反面条件未触发。
+
+**AC3** — 从 goal store 读出的 AC-975 criterion（`quay goal show AC-975 --json`，5830 字符）逐字执行；每臂一个只读合成载体：
+
+| 臂 | 构造 | exit | 逐字读数（截取） |
+|---|---|---|---|
+| prod-copy | 生产载体原样 | 1 | `complexity matching not established: carrier has no complexity.matched block — the headline accepted-landed-tasks/h is an UNMATCHED aggregate, …` |
+| pos-literal | 生产载体 + 只补 `complexity.matched.coverage` | **1** | `matched touches/>8: candidate 0.2012 landed/h vs baseline 0.2222 landed/h => ratio 0.905 < 1 (the headline improvement does not hold inside this complexity stratum)` |
+| pos-compliant | candidate 桶 n = 2×baseline 桶 n（`windowHours=72`；70 bucketed + 1 unbucketed = 71 landed，三轴同） | 0 | `{"matched":true,"axes":{"changedLines":{"matchedRatio":2,…},"touches":{"matchedRatio":2,…},"testTier":{"matchedRatio":2,…}}}` |
+| neg1 覆盖不对账 | `coverage.touches.candidate.unbucketed=0` | 1 | `complexity.matched.coverage.touches.candidate does not reconcile with landedTasks: 70 bucketed + 0 unbucketed != 71` |
+| neg2 分层内倒退 | candidate `changedLines >200` n=6（该轴桶和保持 70） | 1 | `matched changedLines/>200: candidate 0.0833 landed/h vs baseline 0.3611 landed/h => ratio 0.231 < 1` |
+| neg3 臂未评估 | `candidate.evaluated=false` | 1 | `candidate.evaluated=false (a not-evaluated arm must not read as a complexity-matched pass)` |
+| neg4 事后调桶 | candidate touches `>8` 改名 `9-99` | 1 | `candidate touches omits declared bucket >8 \| candidate touches carries undeclared bucket 9-99` |
+| neg5 块未评估 | `complexity.matched.evaluated=false` | 1 | `complexity.matched.evaluated=false (not-evaluated must not read as a pass)` |
+| neg6 载体缺失 | 空 `.quay/` | 1 | `unreadable throughput carrier: ENOENT: no such file or directory, open '.quay/throughput-ab.json'` |
+
+⚠️ **与立案时（candidate landed=51、该层比 1.297）不同，`pos-literal` 现在 exit 1**：这不是判据缺陷，而是
+Resolution 已披露的同一实质发现——candidate 增长到 landed=66 后 `touches >8` 层比 0.905<1。因此本轮
+「合规形态 exit 0」由 **pos-compliant** 臂承担（判据能取真并打印三轴 `matchedRatio`），而「不随聚合提升变绿」
+由 pos-literal 与 neg2 共同证明；六个负控各有互不相同的失败文本（硬规则 3b：未评估/未对账/分层倒退不同形）。
+⛔ 未改阈值、未删分层、未改口径；`touches >8` 的红是生产载体的真实读数，留给 producer 任务/人处理。
+
+**AC4** — 在立案树 `3a61eaf96`（2026-12-12 17:37:52）上复现（`git grep`）：
+```
+$ git grep -l 'complexity\.matched' 3a61eaf96 -- 'tasks/*.md'
+3a61eaf96:tasks/gap-goal918-complexity-matched-main-metric.md      <- 只有本任务自身；排除自身后 in-flight = 0
+$ git grep -l '匹配复杂度' 3a61eaf96 -- 'tasks/*.md'               <- 13 个文件命中；其中 in-flight 只有：
+  tasks/gap-goal918-complexity-matched-main-metric.md [needs-human] <- 本任务自身
+  tasks/gap-goal918-guardrails-not-read-by-any-ac.md  [ready]       <- 第 23 行是它对 goal 正文整段的逐字引用
+```
+⇒ 排除自身后「在飞=1，且该命中是 guardrails 对 goal 正文的逐字引用」，与立案读数一致。
+
+立案时四个相关任务的状态（读 `git show 3a61eaf96:tasks/<id>.md` 的 `status:` 行）与当前状态：
+
+| 任务 | 立案时 | 现在（develop） |
+|---|---|---|
+| `gap-goal918-guardrails-not-read-by-any-ac` | `ready` | `done`（17:43 driver 机械 fan-in） |
+| `gap-goal918-point-estimate-threshold-not-read-by-any-ac` | `needs-human` | `ready` |
+| `gap-goal918-throughput-ab-carrier-freshness-refresh` | `ready` | `done`（17:41 driver 机械 fan-in） |
+| `gap-meta-call-ac-972-gitignored-quay-config-yml` | `needs-human` | `needs-human` |
+
+⇒ 立案时的「在飞=1」今天变成「排除自身后 0」，成因是两个 `ready` 兄弟在立案后落地，不是重复立案消失。
+当前 `grep -rl 'complexity.matched' tasks/*.md` 的唯一命中仍是本任务自身。
+
+**AC5** — `git status --porcelain goals/` 在主检出与 worktree 均为空；本任务落地内容只有
+`tasks/gap-goal918-complexity-matched-main-metric.md`（AC1–AC5 勾选 + 本节），无源码/测试/`goals/` 改动。
