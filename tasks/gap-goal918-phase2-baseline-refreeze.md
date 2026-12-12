@@ -88,3 +88,11 @@ resume n/a: 本任务不改 driver 生命周期或轮次续跑状态
 ## Dark Axis
 
 该轴仍暗,理由:本次只改冻结基线窗口常量与其 artifact，不改护栏/指标的判定语义，不新增依赖边或并发行为，无独立 L_D / L_G 读数可采。
+
+## Post-landing re-measure（manager，2026-12-12T17:47Z，主检出）
+
+- 生产者写 `.quay/throughput-ab.json`（前值 sha `10ba33e0…`）：`generatedAt 2026-12-12T17:47:56.264Z`，`before sha` 之后的 carrier 已由新窗口生成。
+- 两臂：baseline `2026-12-09T17:00:00Z → 2026-12-12T17:00:00Z`（72h，landed **116**，rate **1.611/h**）；candidate `2026-12-12T17:00:00Z → 2026-12-12T17:47:22Z`（**0.7896h**，landed **2**，rate **2.533/h**，**evaluated:false / candidate-sample-too-small**）。
+- AC-970 不重叠：`candidate.windowStart (17:00) >= baseline.windowEnd (17:00)` ⇒ **true**。
+- 同轮 gate 真实判词：**968 fail**（candidate sample too small: 2）、**970 fail**（candidate sample below floor: 2）、**971 pass**、**973 fail**（2 样本上 firstLandingRate −20.43pp / regressionPerLandedTask +41.38pp，噪声读数）、**975 fail**（candidate.evaluated=false；无可评估分层）、**976 pass**、**977 pass**。
+- 判读：phase-2 候选臂从 0 起，需累计 **≥10** landed 才能评估 AC-968/970；AC-975 需各层 n≥5。⛔ 上述 fail/not-evaluable 是分阶段设计的**预期态**，不据此宣称 goal achieved，也不放宽任何判据。
