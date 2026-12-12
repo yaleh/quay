@@ -745,7 +745,7 @@ export const MANIFEST: CarrierSpec[] = [
           "`extractSuiteIncompleteMarker(suiteLogText)` 非 null（判定函数本体 :849）——即本轮 suite 日志里带了" +
           " runner 印的 SUITE-INCOMPLETE 标记（`oom-killed (n)` / `incomplete (missing/planned files)`）。" +
           "同一谓词由 runner 独立落进 .quay/verification-round.jsonl 的" +
-          "`notEvaluated` 字段（full-suite-runner.ts:5119-5126，`incomplete || oomKilled` 同源）" +
+          "`notEvaluated` 字段（full-suite-runner.ts:5131-5138 的 `notEvaluated` 表达式，`incomplete || oomKilled` 同源）" +
           "⇒ 条件读的是**轮次账本**：只要出现一条【原轮】（同 runId 的第一条——恢复轮与它共用 runId）" +
           "`notEvaluated` 以 `incomplete `/`oom-killed ` 开头、而载体里 120s 内没有对应的 suite-incomplete，" +
           "就说明「一轮真的没得出完整结论」却没有被记录 ⇒ 本裁定立即失效、回到 decayed[]。" +
