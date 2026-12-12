@@ -54,7 +54,7 @@ resume n/a: 只读统计，不改 driver 生命周期或轮次续跑状态
 - 实现（任务分支 `task/gap-ready-pool-starvation-readings`，worktree `/data/home/yale/work/quay-worktrees/gap-ready-pool-starvation-readings`）：提交 `1043f440f` = `plugin/scripts/ready-pool-starvation.ts`（新，只读分因读数 + top-N）、`plugin/test/ready-pool-starvation.test.mjs`（新，9 用例）、`plugin/scripts/capability-catalog-declarations.json`（六字段声明）。
 - 只读自证：脚本不含任何写动作（不写 `tasks/**`、不写 `.quay/` 载体、不调 lifecycle/gate 动词）；每个判定谓词都 `import` 单源（`isParked`/`isCompoundTask`/`depsReadinessFor`/`countCompletionCheckboxes` ← ready-pool-check.ts；`checkTaskTouchesResolve`/`NON_DISPATCHABLE_LABELS` ← touches-orthogonality-check.ts；`TASK_STATUS(ES)` ← task-status.ts），⛔ 没有第二份判定实现。
 - 构建前置：`node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、`bash plugin/scripts/sync-vendor.sh --sync-dist` 三条 exit 0（scoped 门首次运行报 `PREBUILT_DIST_MISSING`，按既有流程在 worktree 内补齐产物后重跑）。
-- scoped-gate cache：`--write-scoped-gate-cache --task gap-ready-pool-starvation-readings --develop-sha <develop tip>`。
+- scoped-gate cache：`--write-scoped-gate-cache --task gap-ready-pool-starvation-readings --develop-sha 988b88ee20abf253d37d030e14ab249b214ecd8f（= 本次 merge 的 develop tip；cache 文件 /data/home/yale/work/quay/.quay/scoped-gate-cache.json 已写入该 sha）`。
 
 ## Touches
 
