@@ -66,6 +66,8 @@ import { parseTouchEntries, extractTouchesSection } from "./touches-parser.ts";
 import { parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
 import { isDirectEntry, seededRng } from "./gate-script-base.ts";
 import { repoRoot, mainCheckoutRoot } from "./repo-root.ts";
+// The ONE size-accounting predicate lives in the throughput profile — imported, never re-derived.
+import { countsTowardChangedLines } from "./execution-throughput-profile.ts";
 
 // ── the file-class predicates (what is a "substantive source file") ──────────────────────────────
 //
@@ -98,13 +100,11 @@ export function isSubstantiveTouchesPath(p: unknown): boolean {
 /** True iff this changed file counts toward the task's SIZE (code + tests). Registry/baseline
  *  bookkeeping files are excluded when they are pure registries, but a baseline that a task
  *  legitimately re-anchors is bookkeeping too — the report's 口径 excludes `tasks/`, `.quay/`,
- *  `goals/` and lockfiles explicitly; everything else counts. */
-export function countsTowardSize(p: string): boolean {
-  if (p.startsWith("tasks/") || p.startsWith("goals/") || p.startsWith(".quay/")) return false;
-  const base = p.split("/").pop() || "";
-  if (/^(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(base)) return false;
-  return true;
-}
+ *  `goals/` and lockfiles explicitly; everything else counts.
+ *  ⛔ The rule is NOT restated here: this is an ALIAS over the throughput profile's
+ *  `countsTowardChangedLines`, so the changed-lines 口径 and the size 口径 cannot drift apart
+ *  (routine finding `dup-size-accounting-predicate-two-exported-names`). */
+export const countsTowardSize: (p: string) => boolean = countsTowardChangedLines;
 
 // ── rooted readers ───────────────────────────────────────────────────────────────────────────────
 
