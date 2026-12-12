@@ -117,11 +117,14 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       PASSES, so on a failing criterion it structurally does nothing — reporting it `goal/healthy`
       would let you suppress a divergence that is NOT a transient window (that suppression is the
       290-round silence this kind exists to remove). It is `worker` **only when the `goalAcTasks`
-      reading proves it**: a task carrying `goal_ac: <this AC>` is in a live status (`todo`/`ready`),
-      i.e. the task→worker pipeline really is on it — `handler.taskId` then names that task. With no
-      such live task (none declares this AC, or the linked one is `done`/`superseded`/`needs-human`),
-      it stays `none` — the real escapes are landing the work that makes the criterion pass, or a
-      PERSON re-scoping / retiring the AC. ⛔
+      reading proves it**: a task carrying `goal_ac: <this AC>` is in a live status (`todo`/`ready`)
+      **and is not body-PARKED** (`parked:false` — a line-start `**PARKED**` marker excludes it from
+      the dispatch pool while leaving its frontmatter `status` untouched, so a status-only reader
+      would call a carrier that will never be dispatched a live worker), i.e. the task→worker
+      pipeline really is on it — `handler.taskId` then names that task. With no
+      such live task (none declares this AC, or the linked one is `done`/`superseded`/`needs-human`,
+      or it is body-PARKED), it stays `none` — the real escapes are landing the work that makes the
+      criterion pass, or a PERSON re-scoping / retiring the AC (for a PARKED carrier: unparking it). ⛔
       `achieved-but-superseder-unmet` is `none` for the same
       kind of reason: re-gating the superseder does not LAND it — the goal-driver cannot do that.
       Two real handlers only: the worker/fan-in pipeline landing the superseder's own task, or a
@@ -135,7 +138,9 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       task with `goal_ac: <this AC>` in `todo`/`ready`). It names the task the worker pipeline is
       executing, so a `stalled` conclusion can name it instead of concluding "nobody owns this AC".
 - `goalAcTasks` — the AC→task links read from `tasks/*.md`'s top-level `goal_ac`: each row is
-  `{ac, taskId, status, blockingDeps}` (`status` is the task's own flow state, not the AC's;
+  `{ac, taskId, status, blockingDeps, parked}` (`status` is the task's own flow state, not the AC's;
+  `parked` is the same body-marker judgment the dispatch pool excludes carriers by — a line-start
+  `**PARKED**`, with code spans/fences masked so quoting the marker is not stamping it;
   `blockingDeps` is the subset of THAT task's own declared `depends_on` that is neither `done` nor
   `superseded` — read from the same three-valued judge the admission gate uses, canonical develop ref
   first). It has THREE states,
@@ -143,13 +148,16 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   may legitimately be empty (= "checked, no task declares any AC"); `evaluated:false` + `cause` means
   the task store could NOT be read — in that case no conclusion about ownership may be drawn from a
   *missing* row, because absence of a reading is not evidence of absence. This reading is what makes
-  `active-but-failing`'s `handler.kind` decidable: a linked task in `todo`/`ready` ⇒ `worker`; a
-  linked task in `done`/`superseded`/`needs-human`, or no link at all ⇒ `none`; an unreadable link
+  `active-but-failing`'s `handler.kind` decidable: a linked task in `todo`/`ready` with
+  `parked:false` ⇒ `worker`; a linked task in `done`/`superseded`/`needs-human`, or `parked:true`
+  (a parking marker does NOT change `status`, but it does keep the carrier out of the dispatch pool,
+  so it will not land work), or no link at all ⇒ `none`; an unreadable link
   store ⇒ `handler.state: unreadable` (⛔ never `absent`). `blockingDeps` is the answer to "why is a
   goal-linked carrier still sitting in `todo`/`ready`?" — a non-empty list NAMES the unmet
   prerequisite(s), so never write "cannot determine why it was not selected" when this list is
   non-empty; an EMPTY list on a stuck carrier means dependencies are NOT the reason and the cause lies
-  elsewhere in the driver readings. Disposition: read it only to interpret a
+  elsewhere in the driver readings (a `parked:true` carrier in `todo`/`ready` is the other mechanical
+  answer: a person parked it). Disposition: read it only to interpret a
   `divergences` entry's handler and to explain a non-advancing carrier — ⛔ do not turn an empty list
   into "nobody owns this AC" (empty is a measurement, unreadable is not) and ⛔ do not file anything
   from this reading alone.

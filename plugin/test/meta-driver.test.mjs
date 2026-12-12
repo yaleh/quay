@@ -2921,9 +2921,9 @@ test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值�
     const r = collectGoalAcTasks(ready);
     assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
     assert.deepEqual(r.links, [
-      { ac: 'AC-936', taskId: 't-done', status: 'done', blockingDeps: [] },
-      { ac: 'AC-955', taskId: 't-ready', status: 'ready', blockingDeps: [] },
-    ], '只收 frontmatter 顶层 goal_ac；按 ac/taskId 稳定排序');
+      { ac: 'AC-936', taskId: 't-done', status: 'done', blockingDeps: [], parked: false },
+      { ac: 'AC-955', taskId: 't-ready', status: 'ready', blockingDeps: [], parked: false },
+    ], '只收 frontmatter 顶层 goal_ac；按 ac/taskId 稳定排序；parked 逐条是测过的布尔');
   } finally { fs.rmSync(ready, { recursive: true, force: true }); }
 
   // 取假的一侧 ①：任务目录不存在 ⇒ evaluated:false（「查过、零链接」与「没查成」必须不同取值）。
@@ -2979,6 +2979,46 @@ test('collectGoalAcTasks: blockingDeps 逐条给出——阻塞/未阻塞两臂 
       '依赖状态必须取整库快照，⛔ 不得取决于文件的字母序');
     // 该字段对每条链接都存在（⛔ 不是只有被阻塞的那些才带）。
     for (const l of r.links) assert.ok(Array.isArray(l.blockingDeps), `${l.taskId} 的 blockingDeps 必须是数组`);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// gap-meta-handlerkindfor：**停放不改 frontmatter 的 `status`**——`ready-pool-check.isParked` 只把
+// 载体排除出派发池，于是「只读 status」的 handler 会把一条永不派发的载体读成 `worker/healthy`，
+// 而 probe 规格把 healthy 当瞬态窗口 ⇒ 该 AC 的真实偏离（没人会来落地）被静默掉。
+// 两臂同钉（⛔ 缺一臂就验不到）：停放臂必须掉出 worker；**普通臂必须仍是 worker/healthy 并点名 taskId**
+// （防「一律不认 goal_ac 链接」的过度修复）。第三臂钉「引用 ≠ 打上」：code span 里的标记不构成停放。
+test('collectGoalAcTasks/handler: body **PARKED** 的在办载体不再派生 worker/healthy；普通载体照旧（引用不算标记）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-parked-handler-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  write('t-parked.md', '---\nid: t-parked\nstatus: todo\ngoal_ac: AC-PARKED\n---\n**PARKED** (fixture) waiting on a human ruling\n');
+  write('t-live.md', '---\nid: t-live\nstatus: todo\ngoal_ac: AC-LIVE\n---\nordinary body\n');
+  // 引用臂：行首标记写在 inline code span 里 ⇒ 是「引用标记」而非「打上标记」（与 isParked 同一判官）。
+  write('t-cite.md', '---\nid: t-cite\nstatus: todo\ngoal_ac: AC-CITE\n---\nrecord it as `**PARKED**` when stamping\n');
+  try {
+    const r = collectGoalAcTasks(root);
+    assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    const byId = new Map(r.links.map((l) => [l.taskId, l]));
+    assert.equal(byId.get('t-parked').parked, true, '行首 **PARKED** 的载体必须被读成 parked:true');
+    assert.equal(byId.get('t-live').parked, false, '无标记的载体必须读成 parked:false（⛔ 不是「缺值」）');
+    assert.equal(byId.get('t-cite').parked, false, 'code span 里的标记是引用，不构成停放（按位置判定）');
+    // 两臂：同一条「active 但 criterion 失败」的偏离，唯一差别是链接载体的 parked 位。
+    const drv = [{ kind: 'worker', running: true, staleSecs: 5 }];
+    const routed = attachDivergenceHandlers(
+      computeDivergences([
+        { id: 'AC-PARKED', title: null, goal: 'GOAL-P', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+        { id: 'AC-LIVE', title: null, goal: 'GOAL-L', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+        { id: 'AC-CITE', title: null, goal: 'GOAL-C', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+      ]),
+      drv,
+      r.links,
+    );
+    assert.deepEqual(routed[0].handler, { kind: 'none', state: 'absent' },
+      '停放载体不构成在办 worker：必须掉出 worker/healthy（否则真实偏离被当作瞬态窗口压掉）');
+    assert.deepEqual(routed[1].handler, { kind: 'worker', state: 'healthy', taskId: 't-live' },
+      '负控制：普通 todo 载体仍必须是 worker/healthy 且带具名 taskId（⛔ 不得一律不认链接）');
+    assert.deepEqual(routed[2].handler, { kind: 'worker', state: 'healthy', taskId: 't-cite' },
+      '引用标记的载体仍是正常在办任务（判据必须按位置，⛔ 不按子串）');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
