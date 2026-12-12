@@ -50,7 +50,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { parseArgs as baseParseArgs, isDirectEntrySafe } from './gate-script-base.ts';
+import { parseArgs as baseParseArgs, isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
 import { probe as compatProbe, type CompatReport } from './codebuddy-compat-probe.ts';
 import {
   BLOCKED_MODEL_BASE_URL,
@@ -212,20 +212,16 @@ export function parseArgs(argv: string[]): Args {
     process.stdout.write(usageText());
     process.exit(2);
   }
-  const stringFlag = (name: string): string | undefined => {
-    const value = parsed.flags[name];
-    return typeof value === 'string' ? value : undefined;
-  };
-  const timeout = stringFlag('timeout');
+  const timeout = stringFlag(parsed.flags, 'timeout');
   const timeoutSec = timeout === undefined ? 120 : Number(timeout);
   if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
     process.stderr.write(`${PROBE}: --timeout must be a positive number of seconds\n`);
     process.exit(2);
   }
-  const workspace = stringFlag('workspace');
-  const provider = stringFlag('provider');
-  const bin = stringFlag('codebuddy');
-  const evidence = stringFlag('evidence');
+  const workspace = stringFlag(parsed.flags, 'workspace');
+  const provider = stringFlag(parsed.flags, 'provider');
+  const bin = stringFlag(parsed.flags, 'codebuddy');
+  const evidence = stringFlag(parsed.flags, 'evidence');
   return {
     json: parsed.flags.json === true,
     workspace: workspace === undefined ? repoRoot : path.resolve(workspace),

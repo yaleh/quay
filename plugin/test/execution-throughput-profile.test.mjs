@@ -37,6 +37,8 @@ import {
   readGitExtract,
   workerSessionOf,
 } from "../scripts/execution-throughput-profile.ts";
+// The OTHER exported name of the same predicate (routine finding …-dup-size-accounting-predicate…).
+import { countsTowardSize } from "../scripts/task-granularity-advice.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "..", "scripts", "execution-throughput-profile.ts");
@@ -494,6 +496,49 @@ test("AC4: the tier/changed-line classifiers are positional, not keyword-matched
   assert.equal(countsTowardChangedLines("src/a.ts"), true);
   assert.equal(countsTowardChangedLines("tasks/t.md"), false);
   assert.equal(countsTowardChangedLines("package-lock.json"), false);
+});
+
+// Routine finding `dup-size-accounting-predicate-two-exported-names`: the changed-lines 口径
+// (`countsTowardChangedLines`, here) and the size 口径 (`countsTowardSize`, in
+// task-granularity-advice.ts) were two byte-identical copies of one exclusion rule. The rule is now
+// ONE predicate; this table is the SHARED reading of it, driven through BOTH exported names so a
+// one-sided edit (or a re-copy) is RED rather than a silent split.
+test("AC6: size accounting is ONE predicate — countsTowardSize aliases countsTowardChangedLines", () => {
+  // Excluded: repo bookkeeping (task store, goals, runtime state) and lockfiles, by PREFIX/BASENAME.
+  const EXCLUDED = [
+    "tasks/gap-x.md",
+    "tasks/",
+    "goals/AC-1.md",
+    ".quay/gate-events.jsonl",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "packages/quay/package-lock.json",
+  ];
+  // Counted: real work — including near-miss prefixes that a substring/keyword match would wrongly eat.
+  const COUNTED = [
+    "src/a.ts",
+    "plugin/scripts/execution-throughput-profile.ts",
+    "docs/a.md",
+    "docs/analysis/execution-throughput-profile-72h.json",
+    "tasksy/x.ts",
+    "goalsy/AC-1.md",
+    ".quayx/state.json",
+    "lockfile.yaml",
+  ];
+  for (const p of EXCLUDED) {
+    assert.equal(countsTowardChangedLines(p), false, `excluded by the changed-lines 口径: ${p}`);
+    assert.equal(countsTowardSize(p), false, `excluded by the size 口径: ${p}`);
+    assert.equal(countsTowardSize(p), countsTowardChangedLines(p), `the two 口径 disagree on ${p}`);
+  }
+  for (const p of COUNTED) {
+    assert.equal(countsTowardChangedLines(p), true, `counted by the changed-lines 口径: ${p}`);
+    assert.equal(countsTowardSize(p), true, `counted by the size 口径: ${p}`);
+  }
+  assert.equal(countsTowardSize, countsTowardChangedLines, "countsTowardSize must BE the one predicate, not a copy of it");
 });
 
 // ── AC5: determinism + freeze/replay ─────────────────────────────────────────────────────────────

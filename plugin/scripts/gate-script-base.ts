@@ -2,7 +2,7 @@
 // Import the functions/classes you need from this module.
 //
 // Usage:
-//   import { parseArgs, flagValue, readFrontmatter, emitPass, emitFail, emitNotEvaluated, emitVerdict, requireArg, isDirectEntry, git, gitLastCommitForPath } from "./gate-script-base.ts";
+//   import { parseArgs, flagValue, stringFlag, readFrontmatter, emitPass, emitFail, emitNotEvaluated, emitVerdict, requireArg, isDirectEntry, git, gitLastCommitForPath } from "./gate-script-base.ts";
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -294,6 +294,56 @@ export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
 export function flagValue(argv: readonly string[], name: string): string | undefined {
   const idx = argv.indexOf(name);
   return idx === -1 ? undefined : argv[idx + 1];
+}
+
+// ── stringFlag ──────────────────────────────────────────────────────────────────────────────────────
+// Narrow ONE entry of an ALREADY-PARSED `ParsedArgs.flags` record to a string, or `undefined` when the
+// flag was absent or was declared `type: "boolean"`. The companion to flagValue: flagValue reads a
+// token out of RAW argv, stringFlag reads a value out of parseArgs()'s typed result — the two halves of
+// the same "give me this flag's string, or nothing" question, at the two different stages a caller can
+// be at.
+//
+// WHY THIS EXPORT EXISTS — it is an extraction, not a new idea. A `semantic-dedup-scan` pass
+// (.quay/routine-findings.jsonl, routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1797055050918`,
+// finding `string-flag-x4`, concept_key `semantic-dedup-scan|string-flag-x4`, verdict `real-duplication`)
+// found this body byte-identical in FOUR probes — agy-compat-probe / agy-mcp-path-probe /
+// codebuddy-compat-probe / codebuddy-mcp-path-probe — each declaring a private `const stringFlag =
+// (name) => …` closure over its own `parsed.flags`. All four ALREADY imported this module, so the shared
+// home existed and the copies were pure maintainability debt. The closure's arity-1 shape existed only
+// to close over `parsed`; making `flags` the FIRST parameter keeps the token source visible at the call
+// site (`stringFlag(parsed.flags, "timeout")`) — the same contract flagValue states for `process.argv`.
+//
+// ⛔ What this helper deliberately does NOT do:
+//   • It does NOT coerce a boolean `true` to a string, and it does NOT fall back to `""`. `typeof value
+//     === "string"` is the whole rule: an absent flag and a boolean flag BOTH read as `undefined`, and
+//     it is the caller's job to say what that means (a `?? default`, a usage error, …). 硬规则 3b —
+//     "读不懂" 不得伪装成 "没给", and nothing here may invent a value the user did not pass.
+//   • It is NOT `packages/quay/src/cli/task-log.ts`'s `stringFlag(v: unknown): string | null`. That one
+//     is arity-1, takes a VALUE rather than a flags record, and answers `null`; it also sits on the
+//     product side of the package boundary, which must not import plugin/scripts.
+//   • It is NOT `shell-exec-bench.ts`'s `str(name)` — the one other `parsed.flags[...]` narrower left
+//     under plugin/scripts (硬规则 5b sweep below). That one reads
+//     `typeof v === "string" && v.length > 0 ? v : undefined`, i.e. it treats a passed-but-EMPTY
+//     `--root ""` as ABSENT so a later guard can turn it into a usage error. Folding it in here would
+//     silently retarget that guard (`stringFlag` answers `""`, which is truthy enough to pass the
+//     emptiness check) — a different contract, deliberately left alone.
+//
+// 硬规则 5b sweep — the same idiom grepped across `plugin/scripts/*.ts` (comment-blanked via
+// `codeOnlyText`, 硬规则 2), after this extraction:
+//   • `const value = <x>.flags[name]; return typeof value === 'string' ? value : undefined` ⇒ 1 hit,
+//     this file. The four former carriers are gone.
+//   • `parsed.flags[...]` (any narrower over the same parseArgs output) ⇒ 2 hits: this file and
+//     `shell-exec-bench.ts:1129` (the `str` above — different contract, NOT folded).
+//   • `typeof <x> === 'string' ? <x> : undefined` (the generic narrow, any source value) ⇒ 10 hits.
+//     The other eight narrow a value that did not come from a flags record, so they are a different
+//     concept; recorded, NOT folded.
+// ⛔ If a later round rules any of those IS the same concept, this list is where that sweep starts.
+export function stringFlag(
+  flags: Readonly<Record<string, string | boolean | undefined>>,
+  name: string,
+): string | undefined {
+  const value = flags[name];
+  return typeof value === 'string' ? value : undefined;
 }
 
 // ── resolveRoot ─────────────────────────────────────────────────────────────────────────────────────
@@ -829,6 +879,12 @@ export function reasonIsSubstantive(reason: unknown): boolean {
 // discovery-path-classify.ts); .quay/routine-findings.jsonl finding
 // `seeded-prng-three-copies-two-names-reproducibility-primitive`, routine `semantic-dedup-scan`.
 // Those three sites now re-export from here under their historical names (ADR-004 single source).
+// A FOURTH copy (shell-exec-bench.ts, plus a private test-side one in
+// plugin/test/capability-catalog.test.mjs) survived that consolidation and was found later
+// (finding `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`, routine `architecture-analysis`);
+// both now re-export/import this function and
+// plugin/test/seeded-rng-single-source.test.mjs pins the CLASS — zero code-position increments
+// outside this file, and every historical name `===` seededRng.
 //
 // WHY THIS MATTERS BEYOND TIDINESS: a seed is the reproducibility primitive cross-report seed
 // comparability depends on — a seed recorded in a doc must reproduce the same draw for every reader,
