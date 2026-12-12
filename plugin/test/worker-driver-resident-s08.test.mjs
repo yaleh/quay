@@ -5,7 +5,7 @@
 //   重启 replay / polling 等价）。追加测试见文件末尾的「dispatch wake」段。
 
 import { test } from "node:test";
-import { DRIVER, WORKER_OUTCOME_REL, WORKER_ROUND_REL, __dirname, after, assert, branchHeadSubject, buildContinueWorkerPrompt, exitedNotLandedAttempts, fs, lastExitedNotLandedReason, makeRoot, markNeedsHuman, path, readOutcomeLines, readRoundLines, rmSafe, spawnResident, waitFor } from "./helpers/worker-driver-resident-harness.mjs";
+import { DRIVER, WORKER_OUTCOME_REL, WORKER_PROCESS_NAME, WORKER_ROUND_REL, __dirname, after, assert, branchHeadSubject, buildContinueWorkerPrompt, computeWorkerRoundRecord, exitedNotLandedAttempts, fs, lastExitedNotLandedReason, makeGitRoot, makeRoot, markNeedsHuman, path, readOutcomeLines, readRoundLines, rmSafe, runGit, spawn, spawnResident, waitFor, writeTaskFile } from "./helpers/worker-driver-resident-harness.mjs";
 import {
   DISPATCH_WAKE_EVENTS_REL,
   DISPATCH_WAKE_CURSOR_REL,
@@ -17,7 +17,7 @@ import {
   replayDispatchWakeEvents,
   writeDispatchWakeCursor,
 } from "../scripts/driver-runtime.ts";
-import { RESIDENT_INTERVAL_MS_DEFAULT, parseDispatchWakeMode } from "../scripts/worker-driver.ts";
+import { RESIDENT_INTERVAL_MS_DEFAULT, computeInFlightTaskDispositions, parseDispatchWakeMode } from "../scripts/worker-driver.ts";
 
 test("B (能取假) — lastExitedNotLandedReason reads mechanical_fan_in (step + reason) ⛔ not generic failure_reason", () => {
   const root = makeRoot("mech-reason");
@@ -495,4 +495,108 @@ test("AC4 (e2e) — 同一条 trace 上 event 模式与 polling-only 的 selecte
   assert.equal(parseDispatchWakeMode("event"), "event");
   assert.equal(parseDispatchWakeMode(undefined), "polling", "缺省必须是 polling（生产默认）");
   assert.equal(parseDispatchWakeMode("bogus"), "polling", "非法取值也回落 polling（⛔ 不因拼写切生产默认）");
+});
+
+// ── gap-meta-computeworkerroundaction：在飞任务的【归宿】读数 ────────────────────────────────────
+// 缺陷：`in_flight` 是在 `ready-pool-check` **之前**减掉的，所以一条 store 里 ready、无阻塞依赖的任务
+// 只要被在飞集占住就永远不会被重新选中，而 round 载体没有任何字段说明「为什么它这一轮没被派」——
+// 「被占着不派」与「池里没活」在载体上同形（硬规则 3b / C29：枚举了，未处置）。本组把三件事钉住：
+//   ① 纯判定的三态互不同形（读不出 ≠ 可派 ≠ 不可派）；
+//   ② 载体字段的 null（没跑该步）≠ []（跑过且无在飞）；
+//   ③ 真实常驻环（真 git worktree + 真存活进程）把「占着不派」写成一条可读事实。
+
+test("gap-meta-computeworkerroundaction (pure) — 在飞归宿三态互不同形（读不出 ⛔ 不冒充「可派」）", () => {
+  const facts = {
+    "gap-disp-ready": { status: "ready", blockingDeps: [] },
+    "gap-disp-done": { status: "done", blockingDeps: [] },
+    "gap-disp-blocked": { status: "ready", blockingDeps: ["gap-disp-done"] },
+  };
+  const got = computeInFlightTaskDispositions(
+    ["gap-disp-ready", "gap-disp-done", "gap-disp-blocked", "gap-disp-unreadable"],
+    (id) => facts[id] ?? null,
+  );
+  const by = Object.fromEntries(got.map((d) => [d.task, d]));
+  assert.equal(by["gap-disp-ready"].disposition, "held-in-flight-dispatchable", "ready + 无阻塞依赖 ⇒ 被占住的是【本来可派】的工作");
+  assert.match(by["gap-disp-ready"].reason, /ready/, "理由自解释：点名 store status");
+  assert.match(by["gap-disp-ready"].reason, /in-flight set|subtracted/, "理由点名【在飞集把它减掉了】这一个成因");
+  assert.equal(by["gap-disp-done"].disposition, "held-in-flight-not-dispatchable", "status≠ready ⇒ 释放也不可派（⛔ 与上面同形）");
+  assert.equal(by["gap-disp-blocked"].disposition, "held-in-flight-not-dispatchable", "ready 但仍有阻塞依赖 ⇒ 不可派");
+  assert.match(by["gap-disp-blocked"].reason, /blocking depends_on/, "阻塞成因在理由里可见");
+  assert.equal(by["gap-disp-unreadable"].disposition, "not-evaluated", "读不出 ⇒ 未评估（硬规则 3b：⛔ 不冒充 dispatchable）");
+  assert.notEqual(by["gap-disp-unreadable"].reason, by["gap-disp-ready"].reason, "未评估的理由与可派的理由不同形");
+  for (const d of got) assert.ok(d.reason.trim().length >= 8, `每条理由都非空且自解释：${JSON.stringify(d)}`);
+
+  // 同一 task 在 in_flight_tasks 里重复出现（running + coldInflight 各一次）⇒ 只记一条归宿。
+  const dup = computeInFlightTaskDispositions(["gap-disp-ready", "gap-disp-ready"], () => facts["gap-disp-ready"]);
+  assert.equal(dup.length, 1, "归宿是「这个任务此刻被占住的性质」，不是「被占住几次」");
+
+  // 取假对照组：注入方抛错也必须落到 not-evaluated（⛔ 不许被 try 之外的默认值吞成 dispatchable）。
+  const threw = computeInFlightTaskDispositions(["gap-disp-boom"], () => { throw new Error("store unreadable"); });
+  assert.equal(threw[0].disposition, "not-evaluated", "读抛错 = 没查成（硬规则 3b）");
+});
+
+test("gap-meta-computeworkerroundaction (pure) — 载体字段 null（没跑该步）≠ []（跑过且无在飞）", () => {
+  const base = {
+    round: 1, runId: "wk-prod-x", pid: 42, at: "2026-12-12T00:00:00.000Z",
+    action: "wait", inFlight: 0, pool: 0, stopReason: "pool-empty (no dispatchable candidate in the ready pool)",
+    coldStartInflight: [],
+  };
+  const ranEmpty = computeWorkerRoundRecord({ ...base, inFlightTaskDispositions: [] });
+  assert.deepEqual(ranEmpty.in_flight_task_dispositions, [], "跑过且本轮无在飞 ⇒ []");
+  const notRun = computeWorkerRoundRecord(base);
+  assert.equal(notRun.in_flight_task_dispositions, null, "没跑该步 ⇒ null（⛔ 不得与 [] 同形）");
+  const one = computeWorkerRoundRecord({
+    ...base,
+    inFlightTaskDispositions: [{ task: "gap-x", disposition: "held-in-flight-dispatchable", reason: "store status=ready with no blocking depends_on" }],
+  });
+  assert.equal(one.in_flight_task_dispositions.length, 1);
+  assert.equal(one.in_flight_task_dispositions[0].task, "gap-x", "逐任务条目原样进载体（⛔ 被压成计数）");
+});
+
+test("gap-meta-computeworkerroundaction (e2e) — 一条 store-ready、被在飞集占住的任务在 round 载体上留下归宿（⛔ 与「池里没活」同形）", async (t) => {
+  const root = makeGitRoot("inflight-disposition");
+  const taskId = "gap-held-ready";
+  // 真任务文件：status=ready 且无 depends_on ⇒ 若没被占住，它本来会被派。
+  writeTaskFile(root, taskId, "ready");
+  runGit(root, ["branch", "develop"]); // readTaskStatus 读 develop ref；develop 指到含该任务文件的 commit
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}`);
+  // ⚠️ 顺序承重（同 s04 的两条注释）：先 drv.stop 再删目录，否则驱动与 rmSync 赛跑 ⇒ after 链被跳过 ⇒ 驱动泄漏。
+  let drv = null;
+  t.after(async () => { if (drv) await drv.stop(); });
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    rmSafe(root);
+    rmSafe(wtPath);
+  });
+  runGit(root, ["worktree", "add", "-q", "-b", `task/${taskId}`, wtPath]);
+  // 存活 worker（cmdline 含 worker 名 + task id）⇒ enumerateColdStartInflight 把它算作冷启动在飞。
+  const fake = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)", WORKER_PROCESS_NAME, taskId], { stdio: "ignore" });
+  t.after(() => { try { fake.kill("SIGKILL"); } catch { /* gone */ } });
+  await new Promise((r) => setTimeout(r, 100)); // 让 /proc/<pid>/cmdline 可读
+
+  drv = spawnResident(root, [
+    "--ready-pool-cmd", "node -e console.log(JSON.stringify({ready:[],pool:0}))",
+    "--selector-cmd", "node -e console.log('gap-a\\x20pick')",
+    "--resource-gate-cmd", "node -e process.exit(0)",
+    "--worker-cmd-exact", "node -e process.exit(0)",
+    "--interval", "20",
+  ]);
+
+  await waitFor(
+    () => readRoundLines(root).some((r) => Array.isArray(r.in_flight_task_dispositions) && r.in_flight_task_dispositions.some((d) => d && d.task === taskId)),
+    30000,
+  );
+  const rounds = readRoundLines(root);
+  const row = rounds.find((r) => Array.isArray(r.in_flight_task_dispositions) && r.in_flight_task_dispositions.some((d) => d && d.task === taskId));
+  assert.ok(row, `round 载体带上在飞任务的归宿（⛔ 只有 in_flight_tasks 的 id 清单还不够）`);
+  const entry = row.in_flight_task_dispositions.find((d) => d.task === taskId);
+  assert.equal(entry.disposition, "held-in-flight-dispatchable", "真实环里这条 ready 任务被占住时留下的是【本来可派】的归宿");
+  assert.ok(typeof entry.reason === "string" && entry.reason.trim().length >= 8, "reason 非空（载体消费者无需回放整轮）");
+  assert.ok(Array.isArray(row.in_flight_tasks) && row.in_flight_tasks.includes(taskId), "id 清单与归宿字段并列（两者回答不同问题）");
+  // 取假对照组：本轮同时报 pool-empty —— 这正是修前唯一可读到的那句话。现在「被占住」与「池里没活」
+  // 在同一行记录里【不同形】，缺的只是 dispositions（旧载体没有该键）。
+  assert.match(String(row.stop_reason), /pool-empty/, "本轮 stop_reason 仍是 pool-empty（对照组）");
+  const preFixShape = { ...row };
+  delete preFixShape.in_flight_task_dispositions;
+  assert.equal(preFixShape.in_flight_task_dispositions, undefined, "修前的载体形态：只有 pool-empty + id 清单，没有任何归宿信息");
 });
