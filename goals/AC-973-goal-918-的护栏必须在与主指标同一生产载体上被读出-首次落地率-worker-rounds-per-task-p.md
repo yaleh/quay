@@ -2,7 +2,7 @@
 id: AC-973
 title: GOAL-918 的护栏必须在与主指标同一生产载体上被读出：首次落地率 / worker rounds per task P50,P95 /
   回归与人工干预每 landed task
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -50,4 +50,15 @@ origin: "用户 2026-12-12 在本会话批准提案（父任务
   only the benefit side of the exit condition is
   carried'），candidate.statsNotRead 自述 workerMs/retries 未读。本 criterion
   与主指标读同一载体同一候选臂窗口（两臂排他已由 AC-970 判），把退出条件里三条护栏变成可判定终态；缺值/未评估与越线分开报（硬规则 3b）。"
+activatedAt: 2026-12-12T10:23:39.929Z
+statusLog:
+  - at: 2026-12-12T10:23:39.929Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-12T10:23:39.929Z
 ---
