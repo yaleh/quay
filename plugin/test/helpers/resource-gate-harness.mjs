@@ -227,6 +227,11 @@ const CONCURRENCY_ENV = [
   "QUAY_MAX_OVERSUBSCRIPTION",
   "QUAY_MAX_CONCURRENT_SUITES",
   "QUAY_PHASE_OVERLAP",
+  // gap-suite-default-oversubscription-assumes-dedicated-host: the derivation now divides by the
+  // HOST-LEVEL share declaration (host-share.ts). These shards pin the PRE-share arithmetic shape, so
+  // withSeams defaults this seam to a `sharers: 1` fixture (no bound) — the share behaviour is pinned
+  // by suite-default-host-share.test.mjs.
+  "QUAY_HOST_SHARE_FILE",
   // gap-process-budget-in-use-structurally-zero-never-throttles: the MAIN derivation is now
   // BUDGET-AWARE (subtracts in_use = testProcessesInUse()). in_use is hermetic-pinned to 0 unless a
   // test drives RESOURCE_GATE_TEST_NODE_PROCS explicitly — otherwise defaultTestConcurrency /
@@ -234,10 +239,14 @@ const CONCURRENCY_ENV = [
   "RESOURCE_GATE_TEST_NODE_PROCS",
 ];
 
+/** The `sharers: 1` host-share fixture (resolved from THIS file so a worktree/symlink cwd cannot
+ *  change what it points at). */
+const HOST_SHARE_SINGLE = new URL("../fixtures/host-share-single.yml", import.meta.url).pathname;
+
 function withSeams(seams, fn) {
   const saved = {};
   const touched = [];
-  const effective = { RESOURCE_GATE_TEST_NODE_PROCS: "0", ...seams };
+  const effective = { RESOURCE_GATE_TEST_NODE_PROCS: "0", QUAY_HOST_SHARE_FILE: HOST_SHARE_SINGLE, ...seams };
   for (const k of Object.keys(effective)) {
     saved[k] = process.env[k];
     process.env[k] = effective[k];
@@ -320,4 +329,4 @@ function runnerLaneCount(seams) {
 
 const PROCESS_BUDGET = path.join(REPO_ROOT, "plugin", "scripts", "process-budget.sh");
 
-export { CONCURRENCY_ENV, GATE, PRODUCTION_GATE_KNOBS, PROCESS_BUDGET, REPO_ROOT, SUITE_SLOT_LIB, TEST_SH, WAIT_THRESHOLD, __dirname, _findRepoRoot, assert, bashSlotCount, concurrentPhaseCount, concurrentSuiteSlots, currentDefaultConcurrency, defaultCpuLimit, defaultLaneCount, defaultLowconcConcurrency, defaultPhaseConcurrencyDirect, defaultTestConcurrency, derivedConcurrency, derivedConcurrencyNoSeam, execSync, fileURLToPath, fs, hostParallelism, os, ownCgroupFixture, path, phaseConcurrencyDefault, phaseConcurrencyDefaultNoSeam, runGate, runnerLaneCount, spawn, spawnSync, test, withSeams };
+export { CONCURRENCY_ENV, GATE, HOST_SHARE_SINGLE, PRODUCTION_GATE_KNOBS, PROCESS_BUDGET, REPO_ROOT, SUITE_SLOT_LIB, TEST_SH, WAIT_THRESHOLD, __dirname, _findRepoRoot, assert, bashSlotCount, concurrentPhaseCount, concurrentSuiteSlots, currentDefaultConcurrency, defaultCpuLimit, defaultLaneCount, defaultLowconcConcurrency, defaultPhaseConcurrencyDirect, defaultTestConcurrency, derivedConcurrency, derivedConcurrencyNoSeam, execSync, fileURLToPath, fs, hostParallelism, os, ownCgroupFixture, path, phaseConcurrencyDefault, phaseConcurrencyDefaultNoSeam, runGate, runnerLaneCount, spawn, spawnSync, test, withSeams };
