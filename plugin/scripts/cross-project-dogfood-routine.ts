@@ -54,7 +54,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import YAML from "yaml";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site. The `yaml`
+// import moved with it: this file no longer parses YAML itself.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
@@ -342,20 +345,16 @@ export function parseCrossProjectDogfoodSection(raw: unknown): { config: CrossPr
 
 /** Read `.quay/config.yml` → `loop.cross_project_dogfood`. Absent file / absent section ⇒
  *  `present:false` (off by default); a malformed section ⇒ `error` set and `config:null` (fail-closed,
- *  zero spawns). Never throws. */
+ *  zero spawns). Never throws.
+ *
+ *  The envelope lives once in `loop-section-config.ts` (semantic-dedup-scan finding
+ *  `discovery-config-reader-template`); this call site keeps only its loop key and its parser. Two
+ *  readings CHANGED with the move, both toward the family's dominant contract: a config file that
+ *  exists but cannot be READ used to be `present:false` (i.e. "nobody declared the section") and is
+ *  now `present:true` + `error`, and a `loop:` that is not a mapping used to be `present:false` and
+ *  is now `present:true` + `error` (硬规则 3b: "I could not read it" ≠ "it said no"). */
 export function readCrossProjectDogfoodConfig(workspaceRoot: string): CrossProjectDogfoodConfigRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try { text = fs.readFileSync(file, "utf8"); }
-  catch { return { present: false, config: null, error: null }; }
-  let parsed: unknown;
-  try { parsed = YAML.parse(text); }
-  catch (e) { return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` }; }
-  if (!isPlainObject(parsed) || !isPlainObject(parsed.loop) || parsed.loop.cross_project_dogfood === undefined) {
-    return { present: false, config: null, error: null };
-  }
-  const { config, error } = parseCrossProjectDogfoodSection(parsed.loop.cross_project_dogfood);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "cross_project_dogfood", parseCrossProjectDogfoodSection);
 }
 
 // ── the read-only guard (isolation invariant, enforcement half) ──────────────────────────────────────

@@ -50,7 +50,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { parse as parseYaml } from "yaml";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 // 载体批量追加的函数体是共享的，不在此重写（semantic-dedup-scan finding `jsonl-batch-appenders`）。
@@ -719,21 +721,9 @@ export function parseResourceDiagnosticSection(raw: unknown): { config: Resource
 }
 
 export function readResourceDiagnosticConfig(root: string): ResourceDiagnosticConfigRead {
-  const p = path.join(root, ".quay", "config.yml");
-  if (!fs.existsSync(p)) return { present: false, config: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(fs.readFileSync(p, "utf8"));
-  } catch (e) {
-    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).resource_diagnostic;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseResourceDiagnosticSection(raw);
-  return { present: true, config, error };
+  // `.quay/config.yml` envelope + three-state contract: `loop-section-config.ts` (semantic-dedup-scan
+  // finding `discovery-config-reader-template`) — this site keeps its loop key + its parser only.
+  return readLoopSectionConfig(root, "resource_diagnostic", parseResourceDiagnosticSection);
 }
 
 export interface ResourceDiagnosticRunOptions {

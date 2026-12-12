@@ -30,7 +30,10 @@
 //
 // THE SHAPE IS NOT NEW: this mirrors the existing `loop.<section>` convention — the reader/parser
 // pair of `arch-discovery-routine.ts` (`readArchDiscoveryConfig` / `parseArchDiscoverySection`) and
-// the default-DISABLED posture of `carrier-retention.ts`'s `readRetentionConfig`. Core's
+// the default-DISABLED posture of `carrier-retention.ts`'s `readRetentionConfig`. The READ ENVELOPE
+// itself (open `.quay/config.yml` → `loop:` → section → fail-closed) is no longer mirrored here at
+// all: it lives once in `loop-section-config.ts` (semantic-dedup-scan finding
+// `discovery-config-reader-template`). Core's
 // `packages/quay/src/config-validate.ts` deliberately does NOT cover `loop.<plugin-section>` blocks,
 // so the plugin layer owns them; ⛔ this file therefore does NOT touch config-validate.ts.
 //
@@ -40,9 +43,10 @@
 //   exit 1 = not qualified (named issues and/or a fail-closed read error)
 //   exit 2 = usage error
 
-import fs from "node:fs";
 import path from "node:path";
-import YAML from "yaml";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site.
+import { readLoopSectionRaw } from "./loop-section-config.ts";
 // 入口判定用 gate-script-base 的【bundler-safe】isDirectEntry（名字形，⛔ 非 URL 形）——理由见文件尾。
 import { isDirectEntry } from "./gate-script-base.ts";
 
@@ -146,24 +150,14 @@ function absentConfig(): TouchesRelaxConfig {
 /** Read `.quay/config.yml` `loop.touches_relax:`. No config file / no `loop:` / no section ⇒
  *  `present:false` (off by default). Malformed YAML, or a `loop:` that is not a mapping ⇒ `error` set
  *  (fail-closed — never folded into "off"). Does NO validation of the section's contents; that is
- *  `parseTouchesRelaxSection`'s job, so the two can be tested apart. */
+ *  `parseTouchesRelaxSection`'s job, so the two can be tested apart.
+ *
+ *  The envelope lives once in `loop-section-config.ts` (semantic-dedup-scan finding
+ *  `discovery-config-reader-template`); this file keeps its loop key and its parser. One reading
+ *  CHANGED with the move, in the fail-closed direction: a config file that exists but cannot be READ
+ *  used to escape this function as a thrown errno and is now `present:true` + `error` (硬规则 3b). */
 export function readTouchesRelaxConfig(workspaceRoot: string): TouchesRelaxConfigRead {
-  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (!fs.existsSync(configPath)) return { present: false, section: null, error: null };
-  let parsed: unknown;
-  try {
-    parsed = YAML.parse(fs.readFileSync(configPath, "utf8"));
-  } catch (e) {
-    return { present: true, section: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === undefined || loop === null) return { present: false, section: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) {
-    return { present: true, section: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  }
-  const raw = (loop as Record<string, unknown>)[TOUCHES_RELAX_SECTION];
-  if (raw === undefined || raw === null) return { present: false, section: null, error: null };
-  return { present: true, section: raw, error: null };
+  return readLoopSectionRaw(workspaceRoot, TOUCHES_RELAX_SECTION);
 }
 
 /** Read one list field: an array of NON-EMPTY strings (a path or a glob). Absent ⇒ `[]` (a legal
