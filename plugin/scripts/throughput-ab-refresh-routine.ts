@@ -598,7 +598,7 @@ export interface ThroughputAbRefreshAssemblyRead {
 export function throughputAbRefreshRoutineFromConfig(
   root: string,
   opts: ThroughputAbRefreshRoutineOptions = {},
-): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; carrierPresent: boolean } {
+): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; carrierPresent: boolean; maxAgeHours: number } {
   const read = readThroughputAbRefreshConfig(root);
   const carrierPresent = fs.existsSync(path.join(path.resolve(root), CARRIER_REL));
   const assemble = read.present || carrierPresent;
@@ -608,6 +608,9 @@ export function throughputAbRefreshRoutineFromConfig(
     present: read.present,
     enabled: assemble && read.config?.enabled !== false,
     carrierPresent,
+    // The threshold the process actually assembled (a declared `max_age_hours` wins over the
+    // default) — the startup line must name it, not restate the default (硬规则 3b/9).
+    maxAgeHours: read.config?.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS,
   };
 }
 

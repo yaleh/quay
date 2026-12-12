@@ -279,7 +279,6 @@ import {
 // 才 rename 覆盖载体；⛔ 它不是判据——AC-968/970/971 仍由 goal-driver 读载体裁决。
 // ⛔ 不进 runner-static-gate / test.sh / fan-in：它 spawn 一个 ~35s 的 git 读取者，结构上非 hermetic。
 import {
-  DEFAULT_MAX_AGE_HOURS as DEFAULT_THROUGHPUT_AB_MAX_AGE_HOURS,
   DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
   formatThroughputAbRefreshAssembly,
   throughputAbRefreshRoutineFromConfig,
@@ -4803,7 +4802,7 @@ export async function main(argv: string[]): Promise<number> {
     enabled: throughputAbRefresh.enabled,
     intervalMinutes:
       (throughputAbRefresh.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
-    maxAgeHours: DEFAULT_THROUGHPUT_AB_MAX_AGE_HOURS,
+    maxAgeHours: throughputAbRefresh.maxAgeHours,
   })}`);
 
   const routines = qualityGateRoutines(rootDir, {
