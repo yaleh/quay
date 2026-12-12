@@ -31,7 +31,7 @@ import fs from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { makeTmpDir } from "../../../plugin/test/helpers/tmp-workspace.mjs";
-import { readTaskStatusEventCarrier } from "../src/kernel/task-transition.ts";
+import { readTaskStatusEventCarrier } from "../src/domain/task-transition.ts";
 import { QUAY_CLI, QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

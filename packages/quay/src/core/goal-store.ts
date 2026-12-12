@@ -80,14 +80,14 @@ import {
 // — the single home of the whole "acceptance timeout resolution" family (gap-ac353-goal-store-deadline-
 // resolver-not-kernel; it was briefly split into the acceptance runner (now `core/acceptance-runner.ts`), which broke the structural
 // guard that this file consumes the kernel). ⛔ Not re-exported through the runner.
-import { resolveAcceptanceTimeout, timeoutKnobHint } from "../kernel/gate-run-options.ts";
+import { resolveAcceptanceTimeout, timeoutKnobHint } from "../domain/gate-run-options.ts";
 // gap-goal-criterion-timeout-hardcoded-60s-ignores-acceptance-timeout: EVERY criterion this file
 // runs takes its kill deadline from the SAME resolved chain — ⛔ not a private literal, and ⛔ not
 // `resolveRunnerOptions` (the latter also resolves a cwd, preferring `QUAY_ACCEPTANCE_CWD`; a goal
 // criterion's cwd is the git root by design, so taking the whole options object would silently
 // relocate every criterion the moment that variable was set).
 //
-// ⛔ `resolveAcceptanceTimeout` (imported above from `./kernel/gate-run-options.ts`, its single home)
+// ⛔ `resolveAcceptanceTimeout` (imported above from `./domain/gate-run-options.ts`, its single home)
 // is the RECORD-aware resolver EVERY goal criterion path now uses (goal gate, the P6 activation gate,
 // the I5 sweep, the frozen rotation): `resolveAcceptanceTimeoutMs`'s
 // env/default chain with the record's own `timeoutMs` in front of it, honoured WITHOUT a second
@@ -341,6 +341,24 @@ function parseStaleMs(value: unknown): number | null {
   return null;
 }
 
+// `timeoutMs` — a record's OWN acceptance deadline, the TOP rung of `resolveAcceptanceTimeout`.
+// Strict finite POSITIVE INTEGER, refused rather than coerced: `spawnSync` reads a `NaN`/`0`
+// `timeout` as "no deadline", so a typo'd value must not silently TURN THE GUARD OFF (hard rule 3b
+// — an unreadable value must not project as a working one). ⛔ No truthy/`Number()` coercion:
+// `1e3` / `1.5` / `0` / `-1` / `"abc"` are all refused — by this function AND by the CLI flag.
+// `undefined` ⇒ patch semantics (keep the stored value). Lives OUTSIDE `createGoalStore` because
+// that factory's span is ratcheted at 900 lines
+// (gap-routine-architecture-analysis-god-function-creategoalstore), and a per-field validator is
+// not part of the store's composition surface.
+function assertValidTimeoutMs(id: string, timeoutMs: unknown): void {
+  if (timeoutMs === undefined) return;
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || !Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(
+      `${id}: timeoutMs must be a positive integer number of milliseconds (got ${JSON.stringify(timeoutMs)}) — a non-integer/zero/NaN deadline is treated by the runner as "no deadline" and would silently disable the guard`
+    );
+  }
+}
+
 // Read `.quay/config.yml`'s `goals:` section from the workspace root. cap/stale are OPTIONAL
 // overrides of the defaults above; an absent/unparseable config or `goals:` section yields the
 // defaults (never a crash — the store must work in a bare checkout with no config.yml).
@@ -481,6 +499,40 @@ export function parseAdjudicationTable(text: string): {
     else unrecognized.push({ id: cells[0], ruling: cells[1] });
   }
   return { standing, oneTime, unrecognized };
+}
+
+/**
+ * AC-967 (gap-goal918-carrier-retreat-prod-shaped-gate): is this write a PURE RETREAT — the
+ * goal-driver's `achieved → active` carrier retreat that changes NEITHER `criterion` NOR `expect`?
+ *
+ * `achieved → active` is what the driver writes when an AC was flipped to `achieved` while its
+ * `goal_ac` carrier task is NOT done. When the write leaves both fields byte-identical to what is
+ * stored (and the criterion is non-blank) there is no NEW criterion to judge — and the stored one is
+ * exactly the criterion that produced the false `achieved`: typically a status-dependent
+ * `quay task check <carrier>`, which the P6 capability arm refuses BY CONSTRUCTION while the carrier
+ * is not done. Running P6 on the retreat therefore guarantees the AC can never be un-achieved — the
+ * fix and the gate select the same record forever (2026-12-11: AC-965/AC-966 stayed achieved with
+ * needs-human/todo carriers; `.quay/goal-round.jsonl` round 1 recorded `flips` to active with
+ * `ok:false`, reason `write exit 2: … criterion-status-dependent-gate`).
+ *
+ * ⛔ It exempts ONLY the P6 capability/evaluability block (which would otherwise RE-EXECUTE — and
+ * refuse — a criterion already in force). P6b (fidelity) and the `--force` verdict recording still
+ * run for every transition INTO active, including this one; and every reopen that REWRITES criterion
+ * or expect (draft/needs-human/superseded/retired → active) still runs the full ladder (hard rule 5b:
+ * the principle is "no UNCHECKED criterion may enter active", not "achieved→active is exempt").
+ */
+function isPureCriterionRetreat(
+  prevStatus: string | undefined,
+  stored: { criterion?: string; expect?: string },
+  next: { criterion?: string; expect?: string },
+): boolean {
+  return (
+    prevStatus === "achieved" &&
+    typeof stored.criterion === "string" &&
+    stored.criterion.trim() !== "" &&
+    next.criterion === stored.criterion &&
+    next.expect === stored.expect
+  );
 }
 
 /**
@@ -628,7 +680,7 @@ export function createGoalStore(
 
   function write(id: string, {
     title, status, goal, criterion, expect, origin,
-    supersedes, supersededBy, body, disposeOld, longTerm, branch, phase,
+    supersedes, supersededBy, body, disposeOld, longTerm, branch, phase, timeoutMs,
     force = false,
     actor,
     reason,
@@ -663,6 +715,10 @@ export function createGoalStore(
      *  semantics (keep the stored value; absent projects as `pre-merge`). Any other string is
      *  REFUSED — the phase is a declared fact, ⛔ not inferred from the criterion's text. */
     phase?: string;
+    /** The record's OWN acceptance deadline (ms) — the TOP rung of `resolveAcceptanceTimeout` (it
+     *  governs `goal gate` BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the 60000ms default). Validated by
+     *  `assertValidTimeoutMs`; `undefined` ⇒ patch semantics (keep the stored value). */
+    timeoutMs?: number;
     /** P6b: a per-call fidelity judge overriding the store-level seam (the CLI's
      *  `--fidelity-judge-argv` path). `undefined` ⇒ fall back to the store-level `fidelityJudge`. */
     fidelityJudge?: FidelityInvokeJudge;
@@ -710,6 +766,8 @@ export function createGoalStore(
         `${id} is a GOAL record and cannot carry a \`phase\` field — phase is an AC property (a goal is judged by the conjunction of its ACs, each with its own phase)`
       );
     }
+    // Validated BEFORE the lock and before any mutation, so an invalid value writes NOTHING.
+    assertValidTimeoutMs(id, timeoutMs);
     return withFileLock(goalDir, id, () => {
       const existingFile = fileNameForId(goalDir, id);
       let frontmatter: GoalFrontmatter = {};
@@ -742,8 +800,11 @@ export function createGoalStore(
       // (statusLog, P3) and the draft→active activation gate (P6).
       const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
       // The criterion AS STORED, captured BEFORE this write's `criterion` param overwrites it — the
-      // basis for the write-side attribution gate's shrink-only comparison (see below).
+      // basis for the write-side attribution gate's shrink-only comparison (see below) AND for the
+      // pure-retreat test below (AC-967: was the criterion left byte-identical?).
       const priorCriterion = frontmatter.criterion;
+      // The `expect` AS STORED — same question, second field: a pure retreat changes NEITHER.
+      const priorExpect = frontmatter.expect;
       // ── goal-branch lifecycle pre-computation (SPEC-goal-branch §4.1/§4.2) ──────────────────────
       // All of it is read-only and happens before any mutation, so a refused write leaves nothing.
       // `root` is the git root of the goals dir (⛔ not `path.dirname` — hard rule 4 corollary 2);
@@ -790,6 +851,9 @@ export function createGoalStore(
       // `phase` (SPEC-goal-branch §4.7): patch semantics like `long-term`/`branch` — omitted keeps the
       // stored value (which projects as `pre-merge` when absent). Validated above, before the lock.
       if (phase !== undefined) frontmatter.phase = phase;
+      // `timeoutMs` — patch semantics like `phase` (omitted keeps the stored value; note `0` is
+      // REFUSED above, so this field can only ever be a real positive deadline or absent).
+      if (timeoutMs !== undefined) frontmatter.timeoutMs = timeoutMs;
       const statusChanged = prevStatus !== undefined && nextStatus !== prevStatus;
       // ⛔ "activation" here is ANY transition INTO active (SPEC §6 裁定 3: activation is manual; the
       // goal-driver never flips INTO active). Reopen paths — achieved→active, needs-human→active,
@@ -805,6 +869,14 @@ export function createGoalStore(
       // ruling, precisely when criterion/expect were most likely just rewritten.
       // ⛔ The `prevStatus !== undefined` half is justified ONLY for those two CRITERION gates; it is
       // NOT a statement that the create path is gate-free (gap-goal-create-as-active-skips-zero-ac-gate).
+      // AC-967: `activating` is deliberately UNCHANGED — a pure retreat still runs P6b (fidelity) and
+      // the `--force` verdict recording. The retreat exemption is applied at the P6 block only; see
+      // `isPureCriterionRetreat` for why re-running P6 there would make the retreat a no-op forever.
+      const pureRetreat = isPureCriterionRetreat(
+        prevStatus,
+        { criterion: priorCriterion, expect: priorExpect },
+        { criterion: frontmatter.criterion, expect: frontmatter.expect },
+      );
       const activating = nextStatus === "active" && prevStatus !== undefined && prevStatus !== "active";
       // P6-goal's OWN predicate — deliberately wider than `activating` by exactly the create half
       // (`prevStatus === undefined`), because P6-goal asks a DIFFERENT quantity (see the gate body):
@@ -990,7 +1062,10 @@ export function createGoalStore(
       // ⇒ REJECT with the reason surfaced on stderr. `--force` overrides for a deliberate
       // "I know it's not evaluable". Running the criterion is also the ONLY honest proof that it
       // survived the YAML round-trip — proven by running, not by remembering to check.
-      if (activating && !isGoalRecord && !force) {
+      // ⛔ AC-967: `!pureRetreat` — a retreat that leaves criterion/expect byte-identical must NOT
+      // re-execute (and be refused by) the criterion already in force. This is the ONLY gate the
+      // exemption touches; P6b below still runs for the same write.
+      if (activating && !pureRetreat && !isGoalRecord && !force) {
         const criterionCmd = typeof frontmatter.criterion === "string" ? frontmatter.criterion : "";
         if (criterionCmd.trim() === "") {
           throw new Error(`cannot activate ${id}: criterion not-evaluated (no criterion defined) — pass --force to override`);
@@ -1277,6 +1352,7 @@ export function createGoalStore(
           if (supersedes !== undefined) touched.push("supersedes");
           if (supersededBy !== undefined) touched.push("superseded-by");
           if (longTerm !== undefined) touched.push("long-term");
+          if (timeoutMs !== undefined) touched.push("timeoutMs"); // else a deadline-only write commits as `update`
           if (body !== undefined) touched.push("body");
           action = touched.length > 0 ? `field:${touched.join(",")}` : "update";
         }
@@ -1326,6 +1402,8 @@ export function createGoalStore(
     body?: string;
     /** SPEC-goal-branch §4.7 (裁定⑭⑮) — an AC's declared evaluation phase (validated by `write`). */
     phase?: string;
+    /** The record's own acceptance deadline (ms) — validated by `write`; ⛔ never silently dropped. */
+    timeoutMs?: number;
     force?: boolean;
     actor?: string;
     reason?: string;
@@ -1345,6 +1423,7 @@ export function createGoalStore(
         expect: r.expect, origin: r.origin, supersedes: r.supersedes,
         supersededBy: r.supersededBy, body: r.body, force: r.force,
         phase: r.phase,
+        timeoutMs: r.timeoutMs,
         actor: r.actor, reason: r.reason, commit: false, dryRun,
       });
       results.push(vm);
@@ -1696,6 +1775,24 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           i++;
           continue;
         }
+        if (key === "timeout-ms") {
+          // `--timeout-ms <ms>` — the record's OWN acceptance deadline (the top rung of
+          // `resolveAcceptanceTimeout`). Strict POSITIVE INTEGER, refused (exit 2) rather than
+          // coerced/ignored: `spawnSync` reads NaN/0 as "no deadline", so a typo here would disable
+          // the deadline instead of tightening or widening it (hard rule 3b). `Number("1e3")` is
+          // rejected by the `^\d+$` test on purpose — the flag speaks one notation only.
+          const raw = v;
+          const n = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+          if (!Number.isSafeInteger(n) || n <= 0) {
+            console.error(
+              `goal-store: --timeout-ms requires a positive integer number of milliseconds (got ${JSON.stringify(raw)})`,
+            );
+            return 2;
+          }
+          opts["timeout-ms"] = n;
+          i++;
+          continue;
+        }
         if (key === "title" || key === "status" || key === "goal" || key === "criterion" ||
             key === "expect" || key === "origin" || key === "body" || key === "superseded-by" ||
             key === "supersedes" ||
@@ -1756,6 +1853,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           // `--phase pre-merge|post-merge` (SPEC-goal-branch §4.7). `undefined` (omitted) preserves
           // patch semantics; the value was validated against the enum above, before the call.
           phase: opts["phase"] as string | undefined,
+          // `--timeout-ms <ms>` — the record's own deadline. Already validated (positive integer) at
+          // the flag; `write()` re-validates under the lock. `undefined` (omitted) keeps patch
+          // semantics, exactly like `phase`.
+          timeoutMs: opts["timeout-ms"] as number | undefined,
           force,
           actor: opts.actor as string | undefined,
           reason: opts.reason as string | undefined,
@@ -1810,6 +1911,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
             // SPEC-goal-branch §4.7 — batch records carry the AC phase the same way `write` does;
             // `write` validates the enum, so a bad token is refused rather than stored.
             phase: typeof o.phase === "string" ? o.phase : undefined,
+            // The record's own deadline, carried through UNCOERCED: a non-number reaches `write()`
+            // and is REFUSED there (batch exits non-zero) instead of being dropped on the floor —
+            // "exit 0 and the field silently vanished" is the exact failure shape this AC forbids.
+            timeoutMs: o.timeoutMs as number | undefined,
             force: o.force === true,
             actor: o.actor as string | undefined,
             reason: o.reason as string | undefined,

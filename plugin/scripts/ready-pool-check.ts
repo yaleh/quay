@@ -182,6 +182,7 @@ export { SHAPE_SECTIONS };
 import { artifactsComplete, detectShape, MIN_SECTION_CHARS } from "../../packages/quay/src/kernel/task-shape-artifacts.ts";
 export { artifactsComplete, detectShape, MIN_SECTION_CHARS };
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { parseTask, extractSection, readDependsOn, readTaskStatusAtRef, readFrontField } from "./task-schema.ts";
 // The ONE {id} → {id, body} task-store reader (task gap-routine-semantic-dedup-scan-readtasks-
@@ -211,7 +212,7 @@ export { ensureDeliveryCriticalLabel } from "./task-ops.ts";
 // of this file is exactly what GOAL-030's AC-336 criterion measures
 // (`grep -cE 'patchStatusField\(' plugin/scripts/ready-pool-check.ts` must be 0) — a future edit that
 // reintroduces a bare, decision-free write turns that criterion red instead of passing silently.
-import { decideTransition, patchStatusField as applyKernelStatusPatch, appendTaskStatusEvent, gitBlobSha } from "../../packages/quay/src/kernel/task-transition.ts";
+import { decideTransition, patchStatusField as applyKernelStatusPatch, appendTaskStatusEvent, gitBlobSha } from "../../packages/quay/src/domain/task-transition.ts";
 // AC152：依赖判定的核复用 driver-filters.ts（depsSatisfied 谓词同一份实现，⛔ 不各写一遍
 // 「逐个查 status !== done」的循环）。gap-superseded-dependency-blocks-dispatch-forever：复用点从
 // 布尔投影 allDepsDone 上移到【三值】judgeDeps —— 本文件必须能区分「依赖全 done」与「依赖已退役」，
@@ -237,21 +238,27 @@ import {
   // a candidate lacking its self-touch is rejected at the gate, not deferred after entering the pool.
   // Reused from slot-refill's step-4 (single source, no parallel copy).
   selfTouchCheck,
+  // OVERBROAD GLOB JUDGE (task gap-touches-judgement-codes-author-surface): the SAME semantic
+  // predicate the orthogonality pre-flight and `task-schema-check` use — ⛔ not a second
+  // implementation. See the promotion-boundary guard next to the multi-path one in applyPromotions.
+  isOverbroadDeclaration,
 } from "./touches-orthogonality-check.ts";
 // The dispatch gate's OWN declared-path expander (single-source — ready-pool-check must not carry a
 // parallel copy of "which files does a Touches declaration intend to touch?").
 // MERGE-SURFACE LIVENESS (gap-merge-worktree-surface-lacks-liveness-overbroad AC2) shares the SAME
 // single source as the task-worktree arm (gap-routine-semantic-dedup-scan-worktree-liveness-
-// predicate-private): `isDeadInFlightWorktree` (the dead predicate) + `lastCommitMsOfWorktree` (the
-// direct quantity it reads) + `INFLIGHT_WORKTREE_STALE_MS` (the threshold) all live in
-// concurrent-batch-scheduler.ts. This file used to carry byte-identical private copies of the first
-// two (`isDeadMergeWorktree` / `lastCommitMsOfWorktree`) — 硬规则 5b: a divergence between the two
-// paths silently flips dead to alive on one of them, so the copy is deleted, not maintained.
+// predicate-private): `isDeadInFlightWorktree` (the dead predicate) + `INFLIGHT_WORKTREE_STALE_MS`
+// (the threshold) live in concurrent-batch-scheduler.ts. This file used to carry byte-identical
+// private copies of the dead predicate — 硬规则 5b: a divergence between the two paths silently flips
+// dead to alive on one of them, so the copy is deleted, not maintained.
+// ⛔ The per-worktree `lastCommitMsOfWorktree` import was RETIRED here (gap-anchor-polling-git-fork-
+// storm): it is one git fork PER WORKTREE, and this file reads the same quantity for ALL worktrees in
+// two forks via `worktreeLastCommitMsMap` below. The predicate (`isDeadInFlightWorktree`) is still the
+// shared one — only the measurement of its `lastCommitMs` input changed shape.
 import {
   expandDeclaredTouches,
   INFLIGHT_WORKTREE_STALE_MS,
   isDeadInFlightWorktree,
-  lastCommitMsOfWorktree,
 } from "./concurrent-batch-scheduler.ts";
 // MERGE-WORKTREE LIVENESS (gap-merge-worktree-surface-lacks-liveness-overbroad AC2): the same
 // worktree-process-reaper /proc enumerator the in-flight-worktree liveness uses (concurrent-batch-
@@ -315,11 +322,39 @@ import {
 // record). Single source: checkTaskOneEntryOnePath — the SAME judge precommit-guard.ts uses (no
 // second Touches parser).
 import { checkTaskOneEntryOnePath, readOneEntryBaseline } from "./touches-one-entry-one-path-check.ts";
+// TOUCHES JUDGEMENT CODES — the ONE naming point (kernel JUDGEMENT table, rendered by `quay task
+// create --help`). The promotion guard below references these constants instead of re-typing the
+// literals, so the code an author sees in a block reason is byte-identical to the code the help
+// documents (task gap-touches-judgement-codes-author-surface).
+import {
+  TOUCHES_JUDGEMENT_CODE_OVERBROAD,
+  TOUCHES_JUDGEMENT_CODE_MULTI_PATH,
+} from "../../packages/quay/src/domain/touches-annotation.ts";
+// The ONE Touches bullet parser — the overbroad guard reads the SAME entries `task-schema-check`
+// reads (no `**`-append shaping here: the judgement must agree with the checker that already
+// emits this code, not with the different `dir/` → `dir/**` reading the overlap expander uses).
+import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
 // TOUCH-ABSENT-FROM-REF VETO (gap-nyf-doneflipready-arm-bypasses-leftover-worktree-exemption): parse
 // the task's ## Touches with STRUCTURAL TAGS (`(new)`/`(delete)`) — the tag-aware read from the
 // touches-parser single source, so a `(delete)`-tagged touch (whose absence from the landing ref is
 // the DESIRED end state) is excluded from the veto below.
 import { parseTouchEntriesWithTags } from "./touches-parser.ts";
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+// GIT SUBPROCESS ACCOUNTING (tasks/gap-anchor-polling-git-fork-storm)
+//
+// EVERY git spawn in this file goes through `gitExec()` from checker-cost.ts (the module that already
+// owns "what did this criterion cost"): it counts the spawn and — when `QUAY_GIT_EXEC_LOG` names a
+// file — appends ONE JSON line per spawn `{tag, argv}`. That log is the COUNTING FIXTURE's
+// instrument (`plugin/test/ready-pool-check-git-exec-count.test.mjs` spawns the real CLI over a
+// synthetic N-task workspace and counts REAL leaf spawns by line count) — never a wall-clock
+// inference, never a monkey-patched `child_process`.
+//
+// The implementation lives in checker-cost.ts, not here, because `task-status-drift-check.ts` needs
+// the SAME instrument and is pinned to zero filesystem-write primitives (its AC6) — one module, one
+// copy, and the append stays out of the detector.
+import { gitExec, gitExecCount, gitExecTags, resetGitExecCount, gitExecLogEnabled } from "./checker-cost.ts";
+export { gitExecCount, gitExecTags, resetGitExecCount, gitExecLogEnabled };
 
 /** Default concurrency cap (max in-flight subagents) — derived from driver-config's
  *  defaultDriverConfig().worker.cap (the DISPATCH single source, AC155), NOT a parallel literal.
@@ -485,7 +520,7 @@ export function computeLandingBlocked({ developBehindMaster, integrationStalenes
  *  root isn't a git repo (a missing ref / non-git test workspace is NOT landing-blocked). */
 export function readGitRevCount(root, range) {
   try {
-    const out = execFileSync("git", ["-C", root, "rev-list", "--count", range], {
+    const out = gitExec("rev-count", ["-C", root, "rev-list", "--count", range], {
       encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"],
     });
     const n = Number.parseInt(out.trim(), 10);
@@ -500,7 +535,7 @@ export function readGitRevCount(root, range) {
  *  single-line downstream without an integration ref never reports landing-blocked). */
 export function readLastCommitMs(root, ref) {
   try {
-    const out = execFileSync("git", ["-C", root, "log", "-1", "--format=%ct", ref], {
+    const out = gitExec("last-commit", ["-C", root, "log", "-1", "--format=%ct", ref], {
       encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"],
     });
     const sec = Number.parseInt(out.trim(), 10);
@@ -543,7 +578,7 @@ export function detectLandingBlocked(root, { develop = "develop", integration = 
  *  them). This is the AC3 negative-control shape. Fail-soft: any git failure ⇒ false. */
 export function hasUnmergedEntries(wtPath) {
   try {
-    const out = execFileSync("git", ["-C", wtPath, "ls-files", "-u"], {
+    const out = gitExec("unmerged-entries", ["-C", wtPath, "ls-files", "-u"], {
       encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"],
     });
     return out.trim().length > 0;
@@ -552,24 +587,45 @@ export function hasUnmergedEntries(wtPath) {
   }
 }
 
+/** The git dir of a worktree WITHOUT spawning git: a linked worktree's `<path>/.git` is a FILE
+ *  containing `gitdir: <abs path>`; the main checkout's is a directory. Returns null when unreadable
+ *  (caller falls back to the previous behaviour rather than fabricating an answer). */
+export function worktreeGitDir(wtPath) {
+  try {
+    const dotGit = path.join(wtPath, ".git");
+    if (fs.statSync(dotGit).isDirectory()) return dotGit;
+    const text = fs.readFileSync(dotGit, "utf8").trim();
+    const m = /^gitdir:\s*(.+)$/m.exec(text);
+    return m ? path.resolve(wtPath, m[1].trim()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** True when a git MERGE is in progress in `wtPath` — the MERGE_HEAD file exists (`git merge` writes
  *  it from the start of the merge, before any conflict resolution). A worktree mid-merge is exactly
- *  the "merge 中的 worktree" whose uncommitted surface is a conflict surface for new dispatches. */
+ *  the "merge 中的 worktree" whose uncommitted surface is a conflict surface for new dispatches.
+ *
+ *  ⛔ ZERO GIT PROCESSES (gap-anchor-polling-git-fork-storm): this used to be
+ *  `git -C <wt> rev-parse --git-path MERGE_HEAD` — ONE git fork PER WORKTREE, and the merge-surface
+ *  scan calls it for EVERY open worktree on the host (measured 2026-11-06: 77 worktrees ⇒ 77
+ *  `git rev-parse` forks per ready-pool-check call, 77 more for `ls-files -u`). `rev-parse
+ *  --git-path` only RESOLVES the path; the path is derivable from `<wt>/.git` by the documented
+ *  linked-worktree layout, so the resolution itself was pure fork cost. */
 export function mergeHeadPresent(wtPath) {
-  try {
-    const p = execFileSync("git", ["-C", wtPath, "rev-parse", "--git-path", "MERGE_HEAD"], {
-      encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return p.length > 0 && fs.existsSync(p);
-  } catch {
-    return false;
-  }
+  const gitDir = worktreeGitDir(wtPath);
+  if (gitDir === null) return false; // unreadable worktree ⇐ not a merge (the pre-fix fail-soft answer)
+  return fs.existsSync(path.join(gitDir, "MERGE_HEAD"));
 }
 
 /** True when a git MERGE is in flight in `wtPath` — MERGE_HEAD present OR unmerged (`UU`) entries.
  *  The union is deliberate: MERGE_HEAD catches an in-progress merge before conflicts are detected;
  *  unmerged entries catch a conflicted merge even if MERGE_HEAD has been removed (the negative-control
- *  shape). A task worktree without a merge in progress carries neither ⇒ never flagged. */
+ *  shape). A task worktree without a merge in progress carries neither ⇒ never flagged.
+ *
+ *  ⛔ The `ls-files -u` fork is the EXPENSIVE half and is now reached only when MERGE_HEAD is absent
+ *  AND the worktree is not known-dead (see `resolveMergeWorktreeSurfaces`'s liveness-first order):
+ *  a dead worktree never contributes a surface, so probing its index was pure fork cost. */
 export function isMergeWorktree(wtPath) {
   return mergeHeadPresent(wtPath) || hasUnmergedEntries(wtPath);
 }
@@ -583,7 +639,7 @@ export function isMergeWorktree(wtPath) {
  *  (never a fabricated surface). */
 export function unmergedConflictPaths(wtPath) {
   try {
-    const out = execFileSync("git", ["-C", wtPath, "ls-files", "-u"], {
+    const out = gitExec("conflict-paths", ["-C", wtPath, "ls-files", "-u"], {
       encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"],
     });
     const files = new Set();
@@ -629,15 +685,73 @@ export function resolveMergeWorktreeSurfaces(worktrees, {
   for (const wt of worktrees || []) {
     if (!wt || !wt.path) continue;
     if (mainRoot !== null && path.resolve(wt.path) === mainRoot) continue; // main checkout, not a merge worktree
-    if (!isMerge(wt.path)) continue;
-    // LIVENESS (AC2): a DEAD mid-merge worktree (zero live processes + stale HEAD commit — the
-    // exited-not-landed merge-develop half-failure shape) must not present a conflict surface,
-    // else a dead 3-file conflict locks out the whole dispatch pool.
+    // LIVENESS (AC2) — evaluated BEFORE the merge probe (gap-anchor-polling-git-fork-storm): a DEAD
+    // mid-merge worktree (zero live processes + stale HEAD commit — the exited-not-landed
+    // merge-develop half-failure shape) must not present a conflict surface, else a dead 3-file
+    // conflict locks out the whole dispatch pool. Since a dead worktree contributes NOTHING, probing
+    // its index first was pure fork cost: `isMerge` runs `git ls-files -u` (a spawn) for every
+    // worktree that is not MERGE_HEAD, i.e. for every dead one. Ordering the cheap /proc fact first
+    // is observationally identical (the surface set is the same) and bounds the forked half to the
+    // worktrees that can actually contribute.
     const lv = liveness ? liveness(wt) : null;
     if (isDeadInFlightWorktree(lv, nowMs, staleMs)) continue;
+    if (!isMerge(wt.path)) continue;
     const files = conflictFiles(wt.path);
     if (files.length === 0) continue; // a merge with no conflict surface blocks nothing
     out.push({ name: path.basename(wt.path), path: wt.path, files });
+  }
+  return out;
+}
+
+/** `{ path -> lastCommitMs }` for every open worktree, from ONE `for-each-ref` (+ at most ONE
+ *  `git log --no-walk` for detached HEADs). ⛔ Replaces the per-worktree
+ *  `lastCommitMsOfWorktree()` (one git fork EACH — 77 forks per ready-pool-check call on the
+ *  2026-11-06 host). The worktree's HEAD is read off DISK (`<gitdir>/HEAD`, an fs read), the branch
+ *  tip times come from the single ref listing, and only the OIDs that are not branch tips (detached
+ *  worktrees) need the second call. Unreadable ⇒ an empty map ⇒ `lastCommitMs` unknown ⇒ the
+ *  conservative "alive" the old null produced. */
+export function worktreeLastCommitMsMap(root, worktrees) {
+  const out = new Map(); // worktree path -> ms (or absent = unknown)
+  const byBranch = new Map(); // refs/heads/x -> ms
+  try {
+    const r = gitExec("ref-committer-dates", ["-C", root, "for-each-ref", "--format=%(refname)%00%(committerdate:unix)"], {
+      encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "ignore"],
+    });
+    for (const line of r.split("\n")) {
+      const [ref, secs] = line.split("\0");
+      const n = Number(secs);
+      if (ref && Number.isFinite(n)) byBranch.set(ref, n * 1000);
+    }
+  } catch { /* unreadable refs ⇒ unknown */ }
+  const detachedOids = new Map(); // oid -> [worktree path]
+  for (const wt of worktrees || []) {
+    if (!wt || !wt.path) continue;
+    const gitDir = worktreeGitDir(wt.path);
+    let head = null;
+    try { head = gitDir ? fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim() : null; } catch { head = null; }
+    if (!head) continue;
+    const ref = /^ref:\s*(.+)$/.exec(head);
+    if (ref) {
+      const ms = byBranch.get(ref[1].trim());
+      if (ms !== undefined) out.set(wt.path, ms);
+    } else if (/^[0-9a-f]{40,64}$/.test(head)) {
+      const list = detachedOids.get(head) || [];
+      list.push(wt.path);
+      detachedOids.set(head, list);
+    }
+  }
+  if (detachedOids.size > 0) {
+    try {
+      const r = gitExec("detached-committer-dates", ["-C", root, "log", "--no-walk=unsorted", "--format=%H %ct", ...[...detachedOids.keys()]], {
+        encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "ignore"],
+      });
+      for (const line of r.split("\n")) {
+        const [oid, secs] = line.trim().split(/\s+/);
+        const n = Number(secs);
+        if (!oid || !Number.isFinite(n)) continue;
+        for (const p of detachedOids.get(oid) || []) out.set(p, n * 1000);
+      }
+    } catch { /* unknown */ }
   }
   return out;
 }
@@ -649,17 +763,28 @@ export function resolveMergeWorktreeSurfaces(worktrees, {
  *  names), `path` its absolute path, `files` the unmerged-conflict surface (non-empty). A DEAD
  *  mid-merge worktree (zero live processes + stale commit) contributes nothing (liveness, AC2).
  *  Fail-soft: non-git root / unreadable worktree list / empty surface ⇒ [] — never a fabricated
- *  block. */
+ *  block.
+ *
+ *  ⛔ FORK BUDGET (gap-anchor-polling-git-fork-storm): this scan used to fork 2 git processes per
+ *  OPEN WORKTREE on the host (`rev-parse --git-path MERGE_HEAD` + `ls-files -u`), plus one
+ *  `git log -1` per dead worktree for liveness — O(worktrees), not O(tasks), and the host's
+ *  worktree count grows without bound (measured 2026-11-06: 77 worktrees ⇒ 168 git forks per
+ *  `ready-pool-check` call, 92% of its total). Now: MERGE_HEAD is an fs read, liveness times come
+ *  from `worktreeLastCommitMsMap` (2 forks total), and `ls-files -u` is reached only for the
+ *  LIVE worktrees that lack MERGE_HEAD. */
 export function computeMergeWorktreeSurfaces(root) {
   const worktrees = listWorktrees(root);
   // Enumerate live processes ONCE (shared across every worktree) — the /proc scan is the cost, and
   // it must not be re-done per worktree (same as concurrent-batch-scheduler's computeInFlightWorktreeTouches).
   const procs = enumerateProcs();
+  const lastCommitMs = worktreeLastCommitMsMap(root, worktrees);
   return resolveMergeWorktreeSurfaces(worktrees, {
     root,
     liveness: (wt) => ({
       hasLiveProcess: procs.some((p) => p.state !== "Z" && cwdUnder(p.cwd, wt.path)),
-      lastCommitMs: lastCommitMsOfWorktree(wt.path),
+      // ABSENT (not null) for a worktree whose HEAD time could not be resolved; `isDeadInFlightWorktree`
+      // treats unknown as alive, which is the conservative direction it already documented.
+      lastCommitMs: lastCommitMs.has(wt.path) ? lastCommitMs.get(wt.path) : null,
     }),
   });
 }
@@ -792,7 +917,7 @@ export function kindOrder(kind) {
  *  unavailable source). Called ONCE per analyzeTasks (the pool scan), never per task. */
 export function buildCommitTraceIndex(repoRoot) {
   try {
-    const out = execFileSync("git", ["log", "--all", "--format=%s"], {
+    const out = gitExec("commit-trace", ["log", "--all", "--format=%s"], {
       cwd: repoRoot, encoding: "utf8", timeout: 15_000, maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -908,8 +1033,19 @@ export function countCompletionCheckboxes(body) {
 //     or unannotated item ⇒ stays ready (dispatchable).
 //  5. The >50% ratio branch is DELETED — its function is taken over by the annotation (a declared
 //     signal, never a guessed ratio).
+//
+// SENTENCE TERMINATOR AFTER THE ANNOTATION (gap-meta-isexternalverificationitem, 2026-12-07): the
+// annotation is often written as the tail of a full SENTENCE — `… verdict=pass（待外部）。` — and the
+// old `/（待外部）\s*$/` read the closing `。` as CONTINUATION TEXT, i.e. "unannotated". Production
+// reading: `tasks/gap-ac349-forwarding-clause-survived-shim-deletion.md` AC(g) carries exactly that
+// shape ⇒ judged 待本任务 ⇒ `judgeUnsatisfiableUnannotatedAc` hit ⇒ todo→ready refused ⇒ the task sat
+// outside the pool for 3 days while promotion flipped it todo→needs-human 11 times. The fix is a
+// CLOSED ENUM of sentence terminators only (`。` CJK / `.` EN): punctuation at the item END is the
+// sentence's terminator, not words. ⛔ Any WORD after the annotation (`（待外部）以便复核`) still fails
+// the position judgment — the fail-closed direction is unchanged.
+const EXTERNAL_ANNOTATION_SENTENCE_END = /（待外部）\s*[。.]*\s*$/;
 export function isExternalVerificationItem(text) {
-  return /（待外部）\s*$/.test(text);
+  return EXTERNAL_ANNOTATION_SENTENCE_END.test(text);
 }
 
 /** True when the unchecked item is NOT declared `（待外部）` — i.e. it is `（待本任务）` OR unannotated
@@ -948,11 +1084,18 @@ export function isPendingImplementationItem(text) {
 //   · AFTER-LANDING family (`合入 develop` / `落地后`): counts as a DECLARATION only when its owning
 //     clause is declarative — i.e. the phrase is NOT preceded, within the same strong clause, by
 //     (a) an evidence-demand verb (`贴出` / `提供` / `输出` / `记录` / …) or (b) a conditional marker
-//     (`若` / `如果` / `一旦` / …). Clause = text between `。` / `；` / `;` / newline — NOT `，`, because
+//     (`若` / `如果` / `一旦` / …), and the phrase is NOT the OPERAND of a temporal bound (see (c)).
+//     Clause = text between `。` / `；` / `;` / newline — NOT `，`, because
 //     in the evidence sample the phrase is separated from `贴出` only by a comma/parenthesis. This
 //     keeps the real declarations HIT (`落地后实测复查：…`, `真实落地（合入 develop …）：…`, the
 //     `实现落地后，…读数` corpus form, and `落地后时间窗内…（贴路径…）` where the phrase PRECEDES the
 //     evidence verb) while the evidence-instruction and hypothetical-fallback families go CLEAN.
+//     (c) TEMPORAL BOUND (gap-cross-project-dogfood-quay-self-usage-c1-5ibcgo): `不晚于落地后 30 天`
+//     is a DEADLINE — a reference point for a time window, inside which the executor picks a date —
+//     not a statement that the item is only satisfiable after landing. The bound operator must
+//     GOVERN the phrase (immediately before it); an unrelated `晚于` elsewhere in the clause does
+//     not clear a real declaration. Verbatim production sample: `续期到新日期（晚于落地时刻、
+//     不晚于落地后 30 天）` was judged `hit` and the task was parked needs-human 3 rounds.
 //
 // Why the annotation is not "guessed": the existing ruling (gap-ready-pool-remaining-external-vs-
 // implementation, 人 2026-08-12) is 判据只读注解、不猜. This check does not ADD a new judgment about
@@ -996,6 +1139,16 @@ export const CONDITIONAL_CLAUSE_MARKERS = Object.freeze([
   "若", "如果", "假若", "倘若", "如若", "一旦", "除非", "要是",
 ]);
 
+/** Temporal-bound operators: `不晚于落地后 30 天` / `晚于合入 develop 的提交` names a DEADLINE — a
+ *  reference point for a time window — NOT a declaration that the executor cannot satisfy the item.
+ *  The executor picks a date/commit INSIDE the bound, so the item is dispatchable. Closed enum, one
+ *  place. (Verbatim production sample — tasks/gap-instrument-decay-fan-in-step-trace-adjudications-
+ *  expired.md AC4 `续期到新日期（晚于落地时刻、不晚于落地后 30 天）` — was judged `hit` ⇒ the task
+ *  was parked needs-human on 3 consecutive rounds while it was satisfiable.) */
+export const TEMPORAL_BOUND_OPERATORS = Object.freeze([
+  "不晚于", "不早于", "不迟于", "晚于", "早于", "迟于", "截止",
+]);
+
 /** Index just past the last STRONG clause boundary before `at` (0 when there is none). Commas are
  *  deliberately NOT boundaries: in the evidence sample (`贴出…（exit 2，CAUSE=…）与落地后红灯…`) the
  *  evidence verb and the phrase are separated only by a comma/parenthesis, so splitting on `，` would
@@ -1009,11 +1162,22 @@ function clauseStartBefore(text, at) {
   return start;
 }
 
-/** Is the occurrence at `at` in a DECLARATIVE position? (inside an evidence instruction or a
- *  hypothetical clause ⇒ no). Position-based judgment: only the clause prefix before the phrase is
- *  read, never the phrase's own wording. */
+/** Is the phrase the OPERAND of a temporal bound? i.e. does the text immediately before it (spaces
+ *  and an opening bracket allowed) END with a bound operator (`…不晚于|落地后`). ADJACENCY is the
+ *  judgment: an unrelated `晚于` earlier in the same clause must NOT clear a real post-landing
+ *  declaration (`…commit 晚于基线，落地后实测复查…` stays HIT) — only the operator that GOVERNS the
+ *  phrase turns it into a deadline. */
+function inTemporalBoundPosition(prefix) {
+  const tail = prefix.replace(/[\s（(【\[]+$/, "");
+  return TEMPORAL_BOUND_OPERATORS.some((op) => tail.endsWith(op));
+}
+
+/** Is the occurrence at `at` in a DECLARATIVE position? (inside an evidence instruction, a
+ *  hypothetical clause, or a temporal bound ⇒ no). Position-based judgment: only the clause prefix
+ *  before the phrase is read, never the phrase's own wording. */
 function inDeclarativePosition(text, at) {
   const prefix = text.slice(clauseStartBefore(text, at), at);
+  if (inTemporalBoundPosition(prefix)) return false;
   if (EVIDENCE_DEMAND_VERBS.some((v) => prefix.includes(v))) return false;
   if (CONDITIONAL_CLAUSE_MARKERS.some((m) => prefix.includes(m))) return false;
   return true;
@@ -1074,42 +1238,48 @@ export function judgeUnsatisfiableUnannotatedAc(body) {
 
 /** Does the landing ref resolve in this repo? Non-git roots (the makeWorkspace test fixture) have no
  *  ref — there is no tree to check against, so the veto must stay OFF (fail-soft, original behavior). */
-function gitRefExists(repoRoot, ref) {
+// ── REF-TREE SET (gap-anchor-polling-git-fork-storm) ────────────────────────────────────────────
+// `hasTouchAbsentFromRef` used to answer "is this path in the landing ref's tree?" with ONE
+// `git cat-file -e <ref>:<path>` PER DECLARED TOUCH (plus one `rev-parse` per ready task for the ref
+// itself) — O(ready tasks × touches) forks per tick, i.e. exactly the "per-task git derivation with
+// no cache" the finding describes. The ref's tree is CONTENT-ADDRESSED, so ONE
+// `git ls-tree -r --name-only <ref>` names every path and every later question is a Set lookup.
+//
+// ⛔ The set is NOT memoized at module scope, and NOT keyed by the ref NAME: a ref name's content
+// moves between two calls in the same process (a promotion commits; a fixture commits), and a
+// name-keyed memo answers with the tree the ref had at the FIRST call. It is computed ONCE per
+// `analyzeTasks` pass and injected (`opts.refTree`) — the window in which the ref is provably
+// immutable — and every other caller pays one `ls-tree` for its own answer.
+// Fail-soft: an unreadable tree (non-git root / missing ref) is null, which the caller reads as
+// "no veto" — the exact pre-fix behaviour when the ref did not resolve.
+
+/** Every path in `ref`'s tree (repo-relative), or null when the tree could not be read. */
+export function refTreePaths(repoRoot, ref) {
   try {
-    const out = execFileSync("git", ["-C", repoRoot, "rev-parse", "--verify", "-q", ref], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    const out = gitExec("ref-tree", ["-C", repoRoot, "ls-tree", "-r", "--name-only", ref], {
+      encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
     });
-    return out.trim().length > 0;
+    return new Set(out.split("\n").filter(Boolean));
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** Is `path` present in the landing ref's tree? `git cat-file -e <ref>:<path>` exit 0 ⇒ present. */
-function gitFileExistsAtRef(repoRoot, ref, pathName) {
-  try {
-    execFileSync("git", ["-C", repoRoot, "cat-file", "-e", `${ref}:${pathName}`], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** True when a declared CODE-ROOT Touches file (specific, non-glob, non-`(delete)`) is ABSENT from the
- *  landing ref's tree — the veto that suppresses the landed arms. A `(delete)`-tagged touch is excluded
- *  (its absence from the ref is the DESIRED end state); bookkeeping paths (tasks/** etc.) are excluded
- *  (not implementation evidence); globs are excluded (can't `cat-file` a pattern). */
 function hasTouchAbsentFromRef(taskBody, repoRoot, opts) {
   const touchesSection = extractSection(taskBody, "Touches");
   if (!touchesSection) return false;
   const ref = landingRef(repoRoot, opts);
-  if (!gitRefExists(repoRoot, ref)) return false; // fail-soft: no ref ⇒ no veto
+  // Injected per-analysis set (see the block comment): the ref cannot move inside one `analyzeTasks`
+  // pass, so the whole scan shares ONE `ls-tree`. Absent ⇒ this caller pays its own.
+  const injected = opts && typeof opts === "object" && !Array.isArray(opts) ? opts.refTree : undefined;
+  const tree = injected !== undefined ? injected : refTreePaths(repoRoot, ref);
+  if (tree === null) return false; // fail-soft: no ref / unreadable tree ⇒ no veto
   return parseTouchEntriesWithTags(touchesSection)
     .filter((e) => e.tag !== "delete")
     .map((e) => e.path)
     .filter((p) => p && !p.includes("*") && !p.includes("?"))
     .filter((p) => isCodeTouchEntry(p))
-    .some((p) => !gitFileExistsAtRef(repoRoot, ref, p));
+    .some((p) => !tree.has(p));
 }
 
 /** True when the task is in the "this batch done, not yet flipped to done" state — the declared
@@ -1172,6 +1342,10 @@ export function notYetFlipped(task, repoRoot, gitIndex, opts = null) {
   // Same presence rule as `worktrees`: an EMPTY set means "nothing to ground against" (exact equality
   // only), which is different from "not supplied" (read the store here).
   if (opts && !Array.isArray(opts) && opts.taskIds) o.taskIds = opts.taskIds;
+  // The once-per-scan landing-ref tree (see refTreePaths). Copied by PRESENCE like the two above:
+  // `undefined` means "not supplied, compute your own"; a `null` tree is a MEANINGFUL input
+  // ("the ref's tree could not be read") and must survive the copy, so the check is `!== undefined`.
+  if (opts && !Array.isArray(opts) && opts.refTree !== undefined) o.refTree = opts.refTree;
   // LEFTOVER-WORKTREE EXEMPTION — HOISTED ABOVE EVERY ARM
   // (gap-nyf-doneflipready-arm-bypasses-leftover-worktree-exemption): an OPEN `task/<id>` worktree is
   // the DIRECT "fan-in not yet complete" quantity (ff-merge success is what deletes it) — while it
@@ -2458,6 +2632,16 @@ function buildCandidate(id, task, root, allTasks, poolParsed, inFlightParsed, ex
     touchesResolve,
     touchesNarrow: touchesNarrow.narrow,
     wideTouches: touchesNarrow.wideGlobs,
+    // TOUCHES JUDGEMENT CODES (task gap-touches-judgement-codes-author-surface AC2): the NAMED
+    // judgement rows for this candidate's `## Touches` — `[{code, what}]`, empty when no judgement
+    // fires. Before this field, a `src/*` declaration produced a bare `eligible:false` plus a
+    // positional `wideTouches` array: an author could see that SOMETHING was wrong but had no code
+    // to look up in `quay task create --help` and no sentence saying what to write instead.
+    // ⛔ NOT derived from `wideTouches`: that list ALSO carries `packages/quay/**` and `dir/`
+    // shapes (checkTouchesNarrow's own, stricter width rule), and reporting those as
+    // `touches-overbroad` would contradict the documented judgement (a ≥2-segment-anchored glob is
+    // NOT overbroad). The rows come from the ONE predicate, `isOverbroadDeclaration`.
+    touchesJudgement: checkTouchesNotOverbroad(task.body),
     depsReady,
     // gap-superseded-dependency-blocks-dispatch-forever (AC4, 硬规则 3b): the DEPENDENCY BREAKDOWN —
     // three disjoint sets so a reader (and the promotion ledger) can tell
@@ -2668,6 +2852,9 @@ export function buildTargetedPromotion(id, task, root, allTasks, develop = "deve
     touchesResolve,
     touchesNarrow: touchesNarrow.narrow,
     wideTouches: touchesNarrow.wideGlobs,
+    // Same NAMED judgement rows as the bulk candidate (AC2) — the targeted path is the other way a
+    // task enters ready, so the code must be nameable there too.
+    touchesJudgement: checkTouchesNotOverbroad(task.body),
     prosePrereqGap: prosePrereqGapIds,
     // EXECUTOR-UNSATISFIABLE AC, UNANNOTATED: the three-valued reading on the targeted path too —
     // `hits` names the offending item(s) verbatim.
@@ -2725,7 +2912,7 @@ export function readTaskFilesAtRefBatch(root, ref, ids) {
   const input = ids.map((id) => `${ref}:tasks/${id}.md`).join("\n") + "\n";
   let buf;
   try {
-    buf = execFileSync("git", ["-C", root, "cat-file", "--batch"], {
+    buf = gitExec("read-tasks-batch", ["-C", root, "cat-file", "--batch"], {
       input,
       maxBuffer: 64 * 1024 * 1024,
       timeout: 30_000,
@@ -2850,27 +3037,82 @@ export function isWriteFacePropagationFailure(rec) {
 /** Commits that touch `tasks/<id>.md` and exist on HEAD (the write face) but NOT on `ref` — the
  *  DIRECT量 for "which side is behind". `> 0` ⇒ the write face carries a version of this task file
  *  the ref does not. Returns null when the reading could not be taken (no ref / git failure) —
- *  never a positive from an unavailable source (硬规则 5/6). */
-export function commitsAheadOfRefForTask(root, ref, id) {
-  if (!ref) return null;
+ *  never a positive from an unavailable source (硬规则 5/6).
+ *
+ *  ⛔ BATCHED (gap-anchor-polling-git-fork-storm): this used to be ONE `git rev-list --count
+ *  ref..HEAD -- tasks/<id>.md` per SUSPECT task — O(tasks) forks for a quantity that ONE
+ *  `git log --format= --name-only ref..HEAD -- tasks/` answers for every task at once. The range is
+ *  per (root, ref) and the result is memoized for the life of the process. A task absent from the
+ *  batch is 0 (the batch enumerated every path the range touches). */
+const _commitsAheadCache = new Map(); // `${root}\0${ref}\0${headOid}` -> Map<path, count> | null
+// ⛔ HEAD is NOT memoized at module scope: the write face moves between two calls in the same process
+// (a promotion commits; a fixture commits), and a root-keyed HEAD memo answered the SECOND call with
+// the FIRST call's HEAD — the ahead-measure then said 0 for a write face that was one commit ahead
+// (body-freshness AC2 fixture). Callers that ask many times in one pass resolve HEAD once and pass it
+// in (`headOid`); every other caller pays one `rev-parse`.
+function _headOidOf(root) {
   try {
-    const out = execFileSync(
-      "git",
-      ["-C", root, "rev-list", "--count", `${ref}..HEAD`, "--", `tasks/${id}.md`],
-      { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
-    ).trim();
-    const n = Number(out);
-    return Number.isFinite(n) ? n : null;
-  } catch {
-    return null;
-  }
+    return gitExec("head-oid", ["-C", root, "rev-parse", "HEAD"], {
+      encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || null;
+  } catch { return null; }
+}
+
+function _commitsAheadMap(root, ref, headOid) {
+  const key = `${root}\0${ref}\0${headOid}`;
+  if (_commitsAheadCache.has(key)) return _commitsAheadCache.get(key);
+  let map = null;
+  try {
+    const out = gitExec(
+      "commits-ahead-batch",
+      ["-C", root, "log", "--format=", "--name-only", `${ref}..HEAD`, "--", "tasks/"],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    map = new Map();
+    for (const line of out.split("\n")) {
+      const p = line.trim();
+      if (!p) continue;
+      map.set(p, (map.get(p) || 0) + 1);
+    }
+  } catch { map = null; }
+  _commitsAheadCache.set(key, map);
+  return map;
+}
+
+export function commitsAheadOfRefForTask(root, ref, id, headOid = undefined) {
+  if (!ref) return null;
+  const map = _commitsAheadMap(root, ref, headOid === undefined ? _headOidOf(root) : headOid);
+  if (map === null) return null; // unreadable range ⇒ "not measured", never a fabricated 0
+  return map.get(`tasks/${id}.md`) || 0;
+}
+
+/** Which source did the body the analysis is holding come from? `"ref"` (the task store read the
+ *  blob at `taskReadRef`) or `"disk"` (the ref did not carry the id, so the working-tree file —
+ *  the WRITE FACE — was read). "unknown" when this cannot be measured (硬规则 3b: never folded
+ *  into either value). */
+export function bodySourceAtRef(root, ref, id) {
+  try {
+    const out = gitExec("body-source", ["-C", root, "ls-tree", "--name-only", ref, "--", `tasks/${id}.md`], {
+      encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out ? "ref" : "disk";
+  } catch { return "unknown"; }
 }
 
 /** The body-freshness judgment: `{ status, reason, evidence }` with status ∈
  *  "fresh" | "stale-suspected" | "unknown". `ref` is the ref the store was actually READ from
  *  (`taskReadRef`); null ⇒ the analysis read the disk, and the disk IS the write face, so nothing
- *  can be stale relative to it. */
-export function judgeBodyFreshness({ root, id, ref, lastRecords }) {
+ *  can be stale relative to it.
+ *
+ *  ⛔ THE SOURCE OF THE BODY, NOT ONLY THE REF, DECIDES (gap-meta-judgebodyfreshness). The ahead-
+ *  measure below answers "does the write face carry a version of `tasks/<id>.md` the ref does not".
+ *  For a task the ref has NEVER carried, one of those versions is the COMMIT THAT CREATED THE
+ *  FILE — so the measure reads >0 even though the body in hand was read from the DISK (the
+ *  documented ref-fallback), i.e. it IS the write face's own latest version. Judging that stale is
+ *  a closed loop: a brand-new task can never be evaluated ⇒ never promoted ⇒ doc→develop never
+ *  syncs it ⇒ the ref never carries it. `bodySource` is the caller's DIRECT fact from the store
+ *  read; a caller that does not pass it measures it (one `ls-tree`). */
+export function judgeBodyFreshness({ root, id, ref, lastRecords, headOid = undefined, bodySource = undefined }) {
   const rec = lastRecords ? lastRecords.get(id) : null;
   if (!rec) return { status: "fresh", reason: "no-propagation-record", evidence: null };
   const evidence = {
@@ -2884,7 +3126,18 @@ export function judgeBodyFreshness({ root, id, ref, lastRecords }) {
     return { status: "fresh", reason: "last-write-not-a-failed-propagate", evidence };
   }
   if (!ref) return { status: "fresh", reason: "no-ref-read", evidence };
-  const ahead = commitsAheadOfRefForTask(root, ref, id);
+  const source = bodySource ?? bodySourceAtRef(root, ref, id);
+  if (source === "unknown") {
+    // The trace says a write failed; WHICH version of the body is in hand could not be measured ⇒
+    // not the same value as a clean measurement (硬规则 3b) and not fresh.
+    return { status: "unknown", reason: "body-source-unmeasurable", evidence };
+  }
+  if (source === "disk") {
+    // The body was read from the write face itself — the freshest version that exists, so there is
+    // no older version of it to be stale. (The ref simply does not carry this id yet.)
+    return { status: "fresh", reason: "body-read-from-write-face", evidence };
+  }
+  const ahead = commitsAheadOfRefForTask(root, ref, id, headOid);
   if (ahead === null) {
     // The trace says a write failed; the direction could not be measured ⇒ NOT the same value as a
     // measurement that came back clean (硬规则 3b).
@@ -2941,6 +3194,7 @@ export function judgeBodyFreshness({ root, id, ref, lastRecords }) {
 const RPC_CACHE_VERSION = 1;
 const RPC_STORE_CACHE_FILE = "ready-pool-store-cache.json";
 const RPC_HISTORY_CACHE_FILE = "ready-pool-history-cache.json";
+const RPC_BACKOFF_FILE = "ready-pool-backoff.json";
 // Size cap for the store cache (the history cache is O(history), not O(churn), and needs no cap).
 // Sized to hold several times the current store (19 MB for 2,141 tasks) so a normal poll — which
 // re-keeps everything it reads — never trips it, while unbounded churn still cannot accumulate.
@@ -2971,7 +3225,7 @@ function rpcCacheDir(root) {
   if (_gitCacheDirs.has(root)) return _gitCacheDirs.get(root);
   let dir = null;
   try {
-    const out = execFileSync("git", ["-C", root, "rev-parse", "--git-common-dir"], {
+    const out = gitExec("common-dir", ["-C", root, "rev-parse", "--git-common-dir"], {
       encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
     }).trim();
     if (out) {
@@ -3026,6 +3280,183 @@ function writeCacheJsonSerialized(file, text) {
   } catch { /* fail-soft: the uncached path is always available */ }
 }
 
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+// TICK BACKOFF (tasks/gap-anchor-polling-git-fork-storm, AC5)
+//
+// THE COST THIS TARGETS: the anchor runs this checker on a fixed cadence whether or not anything
+// changed. Every tick re-derives the same pool from the same git content — the caches above make each
+// individual derivation cheap, but the tick itself still forks the (now bounded) probe set, walks the
+// store, re-runs every candidate judgment, and re-walks the tree for Touches expansion.
+//
+// THE MECHANISM: a COMPLETE input fingerprint (the change key) is recorded with each full run. When a
+// tick's key is byte-identical to the previous tick's for K consecutive ticks, the tick REPLAYS the
+// previous report instead of recomputing it, and says so — `backoff.mode = "quiescent"`, with the age
+// of the replayed report and the list of fields re-derived anyway.
+//
+// ⛔ WHAT MAKES THE REPLAY SOUND, and what does not:
+//   - The change key covers EVERY input `analyzeTasks` reads: the landing ref's OID, HEAD, every
+//     branch tip, the task store's on-disk signature (name/size/mtime), the propagation + suite
+//     ledgers, and the worktree set. A change in ANY of them breaks the key ⇒ full recompute.
+//   - Fields that depend on the WALL CLOCK rather than on that state (`landing_blocked`, which is a
+//     staleness window) are RECOMPUTED on the replaying tick and patched into the report — replaying
+//     a time-derived verdict is exactly the "cached proxy for a direct quantity" failure (硬规则 4b).
+//   - The replay is for the PURE DETECTOR path only: `--apply` / `--revaluate-apply` always
+//     recompute (a write must never be decided by a replayed report).
+//   - The ANALYSIS OPTIONS are part of the key (`--targeted`, `--top`, `--in-flight`, `--cap`, …):
+//     two different questions over the same inputs must not share an answer.
+//   - `QUAY_READY_POOL_BACKOFF=0` disables it (the negative control); `..._BACKOFF_K` sets K.
+// ⛔ KNOWN RESIDUAL (deliberately not recomputed): the merge-worktree conflict surfaces carry a
+//     liveness judgment whose input (`INFLIGHT_WORKTREE_STALE_MS` vs the worktree's last commit time)
+//     drifts with the clock while no file changes. A replayed report can therefore keep naming a
+//     merge worktree that has since gone quiet. It is the SAFE direction (an extra `deferred` reason,
+//     never an over-dispatch), it self-heals on the first real change, and `replayed_report_age_ms`
+//     makes the staleness visible instead of silent (硬规则 3b).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** K = the number of consecutive unchanged ticks after which a ticking report is labelled `quiescent`
+ *  (default 3). ⛔ It does NOT gate the replay: the replay begins at the FIRST unchanged tick, because
+ *  the report is a pure function of a COMPLETE input fingerprint — a hit is already a proof of "no
+ *  input changed", and re-deriving a proven-unchanged answer for two more ticks is exactly the cost
+ *  this task exists to remove. K only separates "same state as one tick ago" (labelled `cache-hit`)
+ *  from "N stable ticks in a row" (labelled `quiescent`), which is what a reader wants to know about
+ *  a report they are about to trust. */
+export function backoffThresholdK() {
+  const n = Number(process.env.QUAY_READY_POOL_BACKOFF_K);
+  return Number.isFinite(n) && n >= 1 ? n : 3;
+}
+
+/** Backoff kill-switch (test/experiment seam). */
+export function backoffEnabled() {
+  return process.env.QUAY_READY_POOL_BACKOFF !== "0";
+}
+
+/** `size:mtimeMs` signature of every `.md` in `dir` (sorted), or `-` when the dir is unreadable.
+ *  FS ONLY — this is the cheap half of the change key: a task file edited on disk is a write-face
+ *  change the analysis DOES read, so it must break the key even when no git ref moved. */
+function dirSignature(dir, filter = () => true) {
+  try {
+    const names = fs.readdirSync(dir).filter(filter).sort();
+    const parts = [];
+    for (const n of names) {
+      try {
+        const st = fs.statSync(path.join(dir, n));
+        if (st.isFile()) parts.push(`${n}:${st.size}:${Math.trunc(st.mtimeMs)}`);
+      } catch { parts.push(`${n}:?`); }
+    }
+    return parts.join("|");
+  } catch {
+    return "-";
+  }
+}
+
+/** `size:mtimeMs` of ONE file, or `-`. */
+function fileSignature(file) {
+  try {
+    const st = fs.statSync(file);
+    return `${st.size}:${Math.trunc(st.mtimeMs)}`;
+  } catch {
+    return "-";
+  }
+}
+
+/** The worktree SET, fs-only: the HEAD file of each `<common-dir>/worktrees/<name>/` entry (git
+ *  writes one dir per linked worktree, and its HEAD file is what a branch switch rewrites). */
+function worktreeSignature(root) {
+  const dir = rpcCacheDir(root);
+  if (!dir) return "-";
+  const common = path.dirname(dir);
+  try {
+    const names = fs.readdirSync(path.join(common, "worktrees")).sort();
+    const parts = [];
+    for (const n of names) {
+      let head = "?";
+      try { head = fs.readFileSync(path.join(common, "worktrees", n, "HEAD"), "utf8").trim(); } catch { /* unknown */ }
+      parts.push(`${n}=${head}`);
+    }
+    return parts.join("|");
+  } catch {
+    return "-";
+  }
+}
+
+/** One git probe, recorded so the report can ENUMERATE the probes a tick paid for (AC2's "O(1)
+ *  HEAD/mtime probes, listed one by one"). */
+function _probe(root, tag, argv) {
+  try {
+    return gitExec(tag, ["-C", root, ...argv], {
+      encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null; // unreadable ⇒ null ⇒ the key records "unknown" (never a fabricated value)
+  }
+}
+
+/**
+ * The COMPLETE input fingerprint for `analyzeTasks`, plus the enumerated probe list it cost.
+ * @returns {{ key: string, probes: Array<{tag:string, argv:string[], value:(string|null)}> }}
+ */
+export function computeChangeKey(root, { develop = "develop", integration = "integration", master = "master", landRef = null, options = null } = {}) {
+  const probes = [];
+  const add = (tag, argv) => {
+    const value = _probe(root, tag, argv);
+    probes.push({ tag, argv: ["git", ...argv], value });
+    return value;
+  };
+  // The two HEAD probes + the ref listing: O(1) in the task count, and all three are needed — the
+  // landing ref's OID and HEAD name the committed state, the family covers `git log --all` (the
+  // commit-trace index reads --all, so a new branch/commit anywhere changes the report).
+  const landing = landRef || landingRef(root, { candidates: [integration, develop, master] });
+  const landOid = add("probe-land-ref", ["rev-parse", "--verify", "-q", landing]);
+  const headOid = add("probe-head", ["rev-parse", "HEAD"]);
+  const refs = add("probe-refs", ["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/heads"]);
+  const storeSig = dirSignature(path.join(root, "tasks"), (n) => n.endsWith(".md"));
+  const ledgerSig = [
+    fileSignature(path.join(root, PROPAGATION_LEDGER_REL)),
+    fileSignature(path.join(root, ".quay", "per-task-suite-records.jsonl")),
+    fileSignature(path.join(root, ".quay", "verification-round.jsonl")),
+    fileSignature(path.join(root, ".quay", "worker-control.json")),
+    fileSignature(path.join(root, ".quay", "promotion-control.json")),
+  ].join(",");
+  const wtSig = worktreeSignature(root);
+  // ⛔ The ANALYSIS OPTIONS are part of the key: `--targeted <id>`, `--top N`, `--in-flight <ids>`,
+  // `--cap`, … all change the report while the INPUTS are identical. Omitting them would let a
+  // `--targeted` answer be replayed to a plain detector tick (and vice versa) — a cache that returns
+  // a value for a question nobody asked. Callers that pass options MUST include them here.
+  const payload = JSON.stringify({ v: 1, landing, landOid, headOid, refs, storeSig, ledgerSig, wtSig, options });
+  let key;
+  try {
+    key = createHash("sha256").update(payload).digest("hex");
+  } catch {
+    key = `len:${payload.length}:${keySetSignature([payload])}`; // fail-soft: still a stable key
+  }
+  return { key, probes };
+}
+
+/** Read the persisted backoff state (absent/corrupt ⇒ null — 缺值 = 未查). */
+export function readBackoffState(root) {
+  const file = rpcCacheFile(root, RPC_BACKOFF_FILE);
+  if (!file) return null;
+  const o = readCacheJson(file);
+  if (!o || typeof o.key !== "string" || typeof o.streak !== "number") return null;
+  return o;
+}
+
+/** Persist the backoff state (report included only on a full run). */
+export function writeBackoffState(root, state) {
+  const file = rpcCacheFile(root, RPC_BACKOFF_FILE);
+  if (!file) return;
+  writeCacheJson(file, { v: RPC_CACHE_VERSION, ...state });
+}
+
+/** Re-derive the WALL-CLOCK-dependent fields of a replayed report (see the block comment above). */
+export function refreshClockFields(report, root, { develop = "develop", integration = "integration", master = "master", now = Date.now() } = {}) {
+  if (!report || typeof report !== "object") return report;
+  const lb = detectLandingBlocked(root, { develop, integration, master, now });
+  report.landing_blocked = lb.landing_blocked;
+  report.landing_blocked_reason = lb.reason;
+  return report;
+}
+
 /** A cheap signature of a key SET (not its values) — used to skip rewriting a multi-MB cache file
  *  whose entry set did not change. Order-independent (keys are sorted) so a readdir ordering change
  *  is not mistaken for a content change. */
@@ -3043,7 +3474,7 @@ function keySetSignature(keys) {
  *  git failure (caller falls back to the uncached batched read). */
 export function listRefTaskBlobs(root, ref) {
   try {
-    const out = execFileSync("git", ["-C", root, "ls-tree", "-r", ref, "tasks/"], {
+    const out = gitExec("ls-tree-tasks", ["-C", root, "ls-tree", "-r", ref, "tasks/"], {
       encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
     });
     const map = new Map();
@@ -3066,7 +3497,7 @@ export function listRefTaskBlobs(root, ref) {
 /** `git rev-parse --verify <ref>^{commit}` → OID, or null. */
 function resolveCommitOid(root, ref) {
   try {
-    const out = execFileSync("git", ["-C", root, "rev-parse", "--verify", "-q", `${ref}^{commit}`], {
+    const out = gitExec("resolve-oid", ["-C", root, "rev-parse", "--verify", "-q", `${ref}^{commit}`], {
       encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
     }).trim();
     return out || null;
@@ -3080,7 +3511,7 @@ function resolveCommitOid(root, ref) {
  *  / rebased / unrelated tip answers false ⇒ full rebuild (fail-soft toward correctness). */
 function isAncestorCommit(root, a, b) {
   try {
-    execFileSync("git", ["-C", root, "merge-base", "--is-ancestor", a, b], { timeout: 30_000, stdio: "ignore" });
+    gitExec("is-ancestor", ["-C", root, "merge-base", "--is-ancestor", a, b], { timeout: 30_000, stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -3310,9 +3741,19 @@ export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, fl
   // which IS the write face, so nothing can be stale relative to it.
   const lastPropagationRecords = readLastPropagationRecords(root);
   const bodyFreshnessMemo = new Map();
+  // HEAD is resolved AT MOST ONCE for the whole analysis (the write face cannot move under one pass),
+  // so N stale-bodied tasks cost ONE `rev-parse HEAD` + ONE batched `git log`, not N of each.
+  let headOidForFreshness;
   const bodyFreshnessOf = (id) => {
     if (!bodyFreshnessMemo.has(id)) {
-      bodyFreshnessMemo.set(id, judgeBodyFreshness({ root, id, ref: taskReadRef, lastRecords: lastPropagationRecords }));
+      if (headOidForFreshness === undefined) headOidForFreshness = _headOidOf(root);
+      // An id the ref CARRIES was read from the ref; any other id fell back to the working tree
+      // (the write face). Only the "ref" half is known for free here — the disk half must still
+      // distinguish "the ref resolves and does not carry this id" from "the ref is unreadable"
+      // (硬规则 3b), so it is measured lazily inside the judge, and only for tasks the ledger
+      // flags (gap-meta-judgebodyfreshness).
+      const bodySource = refTasks && refTasks.has(id) ? "ref" : undefined;
+      bodyFreshnessMemo.set(id, judgeBodyFreshness({ root, id, ref: taskReadRef, lastRecords: lastPropagationRecords, headOid: headOidForFreshness, bodySource }));
     }
     return bodyFreshnessMemo.get(id);
   };
@@ -3346,6 +3787,10 @@ export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, fl
   // misjudges everything landed after it as unlanded. "Config source" = these CLI flags, which the
   // outer loop drives from .quay/config.yml's branch model (gap-quay-init-never-writes-branch-model-config).
   const landRef = landingRef(root, { candidates: [integration, develop, master] });
+  // ONE `ls-tree -r` for the whole scan: the touch-absent-from-ref veto asks "is this path in the
+  // landing ref's tree?" per ready task and per declared touch (see refTreePaths) — the ref cannot
+  // move inside one pass, so the answer is shared instead of re-forked.
+  const refTreeForVeto = readyCount > 0 ? refTreePaths(root, landRef) : undefined;
   // Cached + incremental (gap-ready-pool-check-is-o-pool-size-…): a full-history dump over 21,309
   // commits cost 9.1 s of EVERY call. Keyed by the landing ref's commit OID; a forward move pays a
   // `A..B` delta through the same builder, a rewrite falls back to a full rebuild.
@@ -3382,7 +3827,7 @@ export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, fl
     if (isAcRecord(t)) reasons.push("ac-record");
     let acOpen = -1; // sentinel: not a not-yet-flipped exclusion (no ac_open field on the entry)
     let pendingVerification = false;
-    const nyf = notYetFlipped(t, root, gitIndex, { ref: landRef, commitTraceSubjects, worktrees, taskIds: taskIdSet });
+    const nyf = notYetFlipped(t, root, gitIndex, { ref: landRef, commitTraceSubjects, worktrees, taskIds: taskIdSet, refTree: refTreeForVeto });
     if (nyf) {
       reasons.push("not-yet-flipped");
       // gap-ready-pool-nyf-split-backlog-vs-contradiction (A9 population split): a not-yet-flipped
@@ -3927,6 +4372,35 @@ function commitTaskStatus(root, id, from, to) {
   return committed;
 }
 
+/**
+ * The `touches-overbroad` judgement for ONE task body (task gap-touches-judgement-codes-author-surface,
+ * Plan §1/§3). Returns `[]` when the task has no `## Touches` (NOT-EVALUATED — 硬规则 3b: "no
+ * declaration" never shares a shape with "judged clean"), and `[{code, what}]` when at least one
+ * declared entry is too broad to constrain writes.
+ *
+ * ⛔ NOT a second implementation: the predicate is `isOverbroadDeclaration` (the ONE semantic judge —
+ * wildcard reachable with fewer than two CONCRETE leading path segments), and the entry list is
+ * `parseTouchEntries` from the ONE Touches parser, fed from `extractTouchesSection` — exactly the
+ * pipeline `task-schema-check` already uses to emit this same code. ⛔ The `dir/` → `dir/**`
+ * shaping `parseTouches` applies is deliberately NOT used here: that reading belongs to the
+ * overlap expander, and borrowing it would make the promotion gate reject declarations the
+ * schema checker calls well-formed (two surfaces disagreeing about one task).
+ */
+export function checkTouchesNotOverbroad(body) {
+  const { hasSection, section } = extractTouchesSection(body);
+  if (!hasSection) return [];
+  const overbroad = parseTouchEntries(section).filter((g) => isOverbroadDeclaration(g));
+  if (overbroad.length === 0) return [];
+  return [{
+    code: TOUCHES_JUDGEMENT_CODE_OVERBROAD,
+    what:
+      `## Touches 含过宽 glob 声明（判据 x3-1，${TOUCHES_JUDGEMENT_CODE_OVERBROAD}）：` +
+      `${overbroad.map((g) => `\`${g}\``).join(" · ")} — 通配符前需 ≥2 段具体路径，或写精确路径` +
+      `（例：\`src/*\` ⇒ 枚举具体文件，或锚定到 ≥2 段深：\`packages/quay/**\`）；` +
+      `过宽声明在在飞期间对任何 stray write 都不构成约束`,
+  }];
+}
+
 /** HEARTBEAT MODE entry: run the same analysis as `analyzeTasks` (all options pass through) and —
  *  when promotions non-empty — land the recommended promotions on disk. Returns the full analyzeTasks
  *  result plus `should_apply` (the AC1 condition) and `applied_promotions` (the per-candidate
@@ -3959,6 +4433,15 @@ export function applyPromotions(opts) {
     // fires here (production: e7be44a0 landed a `serve-handlers.ts + serve.ts` multi-path bullet).
     // Re-run the SAME judgment BEFORE writing anything — a multi-path candidate is NOT promoted
     // (stays todo, tree stays clean, block reason surfaces on the applied record).
+    //
+    // OVERBROAD TOUCHES GUARD (task gap-touches-judgement-codes-author-surface, Plan §3): the SAME
+    // shape judgement, applied to the OTHER named judgement code. `touches-overbroad` used to live
+    // only in `task-schema-check` / `prepare-admission-check`, neither of which runs on the
+    // promotion write boundary — a `src/*` declaration could therefore enter the ready pool and be
+    // dispatched with a Touches that constrains nothing. The predicate is REUSED
+    // (`isOverbroadDeclaration`), never re-implemented; the entry list is the SAME bullet parse
+    // `task-schema-check` uses (`parseTouchEntries`, no `**`-append) so the two surfaces cannot
+    // disagree about the same task.
     const { baseline } = readOneEntryBaseline(opts.root);
     for (const p of result.promotions) {
       const cand = candidateById.get(p.id);
@@ -3966,11 +4449,20 @@ export function applyPromotions(opts) {
       const rel = path.join("tasks", `${p.id}.md`);
       const file = path.join(opts.root, rel);
       const body = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+      const overbroadBlock = checkTouchesNotOverbroad(body);
+      if (overbroadBlock.length > 0) {
+        applied.push({
+          id: p.id, ok: false, from: TASK_STATUS.TODO, to: null, deliveryCritical, committed: false,
+          reason: TOUCHES_JUDGEMENT_CODE_OVERBROAD,
+          detail: overbroadBlock.map((v) => v.what).join(" · "),
+        });
+        continue;
+      }
       const touchesBlock = checkTaskOneEntryOnePath(body, rel, baseline);
       if (touchesBlock.length > 0) {
         applied.push({
           id: p.id, ok: false, from: TASK_STATUS.TODO, to: null, deliveryCritical, committed: false,
-          reason: "touches-multi-path-bullet",
+          reason: TOUCHES_JUDGEMENT_CODE_MULTI_PATH,
           detail: touchesBlock.map((v) => v.what).join(" · "),
         });
         continue;
@@ -4155,8 +4647,69 @@ function main(argv) {
   // so a disk-read here would re-promote the same task every tick (duplicate same-content commits).
   // Same taskReadRef as the dispatch-read arm below: develop is the single source of truth.
   let result;
-  if (revaluateApply) result = applyRevaluations(base);
-  else result = apply ? applyPromotions({ ...base, taskReadRef: develop }) : analyzeTasks({ ...base, taskReadRef: develop });
+  if (revaluateApply) {
+    result = applyRevaluations(base);
+  } else if (apply) {
+    result = applyPromotions({ ...base, taskReadRef: develop });
+  } else if (backoffEnabled()) {
+    // ── TICK BACKOFF (AC5) — pure detector path only ──────────────────────────────────────────────
+    // The change key is computed BEFORE the analysis: it is what decides whether there is anything
+    // to analyse. Every input `analyzeTasks` reads is in it (see computeChangeKey), so "same key"
+    // means "same report" — except for the WALL-CLOCK-derived fields, which are recomputed on the
+    // replayed tick and patched in (`refreshClockFields`).
+    const { key, probes } = computeChangeKey(rootDir, {
+      develop, integration, master,
+      // Every input the analysis takes from argv — see computeChangeKey's note.
+      options: {
+        cap, floorMult, floorCap: floorCap ?? null, topN, targetedId, inFlightIds, closedButLiveIds,
+        develop, integration, master, redWindowMin, landingStalenessMs, landingBehindThreshold, taskReadRef: develop,
+      },
+    });
+    const K = backoffThresholdK();
+    const prev = readBackoffState(rootDir);
+    const streak = prev && prev.key === key ? prev.streak + 1 : 0;
+    if (prev && prev.key === key && prev.report) {
+      const replayed = refreshClockFields(JSON.parse(JSON.stringify(prev.report)), rootDir, { develop, integration, master });
+      replayed.backoff = {
+        mode: streak >= K ? "quiescent" : "cache-hit",
+        unchanged_streak: streak,
+        threshold_k: K,
+        change_key: key,
+        replayed_report_from: prev.at ?? null,
+        replayed_report_age_ms: prev.at ? Date.now() - Date.parse(prev.at) : null,
+        probes: probes.map((p) => ({ tag: p.tag, argv: p.argv })),
+        recomputed: ["landing_blocked", "landing_blocked_reason"],
+        note:
+          "no derivation re-ran: every input in the change key is byte-identical to the last full tick " +
+          "(the report is a pure function of that key); wall-clock-derived fields were recomputed. " +
+          `mode quiescent from streak ${K}; set QUAY_READY_POOL_BACKOFF=0 to disable.`,
+      };
+      writeBackoffState(rootDir, { key, streak, at: prev.at ?? null, report: prev.report });
+      if (process.env.CHECKER_COST_SKIP !== "1") {
+        recordCheckerCost({ root: rootDir, name: "ready-pool-check", ms: Date.now() - t0, n: replayed.pool, load: getLoad1() });
+      }
+      process.stdout.write(`${JSON.stringify(replayed, null, 2)}\n`);
+      return 0;
+    }
+    result = analyzeTasks({ ...base, taskReadRef: develop });
+    result.backoff = {
+      mode: "full",
+      unchanged_streak: streak,
+      threshold_k: K,
+      change_key: key,
+      probes: probes.map((p) => ({ tag: p.tag, argv: p.argv })),
+      note: "inputs changed (no replayable report for this key) ⇒ full derivation",
+    };
+    writeBackoffState(rootDir, {
+      key,
+      streak,
+      at: new Date().toISOString(),
+      report: JSON.stringify(result).length <= 8 * 1024 * 1024 ? JSON.parse(JSON.stringify(result)) : null,
+    });
+  } else {
+    result = analyzeTasks({ ...base, taskReadRef: develop });
+  }
+
   if (process.env.CHECKER_COST_SKIP !== "1") {
     recordCheckerCost({ root: rootDir, name: "ready-pool-check", ms: Date.now() - t0, n: result.pool, load: getLoad1() });
   }

@@ -24,6 +24,22 @@
 // carried a "mirrors test-framework-policy-check.ts" comment. They now live here as `headExists` /
 // `showFile`.
 //
+// A FOURTH pass (.quay/routine-findings.jsonl, finding `git-wrapper-eight-contracts` — symbol `git`,
+// kind `same-symbol-multi-file`, runId `semantic-dedup-scan-1796827307783`) found FOURTEEN module-level
+// `git` wrappers outside the release-*/test-* callers this module already served. Every one of them
+// re-implemented the SAME `spawnSync("git", …)` invocation with its own fold (`127` / `1` / `-1` /
+// throw), its own `quotepath` choice, and its own error convention. Those wrappers now all reach the
+// runner below; each keeps its OWN fold (that is the module's rule — see the closing paragraph), so
+// what converged is the INVOCATION, not the callers' failure semantics:
+//   plugin/scripts/  conflict-resolution-rules.ts · defect-latency-pair.ts · dev-stats-collect.ts ·
+//                    direct-to-develop-bypass-check.ts · freshness-producer-coverage-check.ts ·
+//                    gate-script-base.ts · goal-driver.ts · integration-batch-merge.ts ·
+//                    phase-declare.ts · test-group-downgrade-check.ts
+//   packages/quay/   core/branch-model.ts · fan-in/ff-merge.ts · goal-merge.ts · init/delivery-surface.ts
+// The Core four CANNOT import this file (same reason `ancestry` has a Core twin — this module is
+// vendored/run standalone and never imports the `packages/quay` graph), so they converge on the
+// Core-layer leaf `packages/quay/src/core/git-runner.ts`, a documented mirror of this runner.
+//
 // ⛔ What this module deliberately does NOT do: fold "could not look" into a value. Every helper
 // whose outcome can be NOT-DETERMINABLE returns `null` — never an empty string / empty array
 // standing in for "none there" (hard rule 3b). Callers keep that null distinct from a real value.
@@ -40,10 +56,36 @@ export interface Ran {
   stderr: string;
 }
 
+/** Per-invocation knobs. Both are the CALLER's local policy (how much output this read can produce,
+ *  how long this read may take), forwarded verbatim — neither changes what the runner means. */
+export interface GitRunOptions {
+  /** Bytes of captured output before the read is abandoned (`status` becomes -1). A caller that
+   *  already read `git blame` / a multi-hundred-commit `log --name-only` over the whole tree raised
+   *  this before converging; the number stays that caller's own. */
+  maxBuffer?: number;
+  /** Kill the invocation after this many ms. A killed process is `status: -1` — NOT-ASKED, never a
+   *  value (hard rule 3b). */
+  timeout?: number;
+}
+
 /** Run `git -C <cwd> <args...>` and capture the outcome without throwing — the caller decides what a
- *  non-zero status MEANS (a value, or an instrument failure). */
-export function git(cwd: string, args: string[]): Ran {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+ *  non-zero status MEANS (a value, or an instrument failure).
+ *
+ *  ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): git
+ *  C-quotes non-ASCII pathnames by default (`"tasks/\346..."`), and this is the ONE git exit for
+ *  every consumer of this module — `ls-tree --name-only` / `diff --name-only` path readings
+ *  (release-branch-janitor's publisher tree, release-model-check, release-reading-sandbox) must
+ *  receive the raw UTF-8 path or the path predicate silently misses it.
+ *
+ *  ⚠️ `status: -1` means the process never ran (git absent, ENOBUFS, or the caller's `timeout`
+ *  fired). It is NOT an exit code git produced — callers that need "could not ask" keep it distinct
+ *  from a measured non-zero exit. */
+export function git(cwd: string, args: string[], opts: GitRunOptions = {}): Ran {
+  const r = spawnSync('git', ['-C', cwd, '-c', 'core.quotepath=false', ...args], {
+    encoding: 'utf8',
+    ...(opts.maxBuffer === undefined ? {} : { maxBuffer: opts.maxBuffer }),
+    ...(opts.timeout === undefined ? {} : { timeout: opts.timeout }),
+  });
   return { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 

@@ -17,7 +17,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { emitPass, emitFail, readRootRel, norm } from "./gate-script-base.ts";
+import { emitPass, emitFail, readRootRel, norm, isDirectEntry } from "./gate-script-base.ts";
 
 interface Responsibility {
   name: string;             // the responsibility that must have a single executor
@@ -95,6 +95,6 @@ function main(): number {
   return emitFail(`dual-source-check: ${issues.length} issue(s) — two executors for one responsibility`, { issues });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectEntry(import.meta, undefined, "dual-source-check")) {
   process.exit(main());
 }

@@ -12,10 +12,11 @@
 import http, { type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { loadConfig, activeProvider, providerMcpEntry } from "../config.ts";
-import { connectProvider, type ProviderClient } from "../provider-client.ts";
-import { resolveProviderEnv } from "../provider-env.ts";
+import { loadConfig } from "../config.ts";
+import { type ProviderClient } from "../provider-client.ts";
+import { connectResolvedProvider } from "../provider-connect.ts";
 import { handleAllRoutes, serveIdentity, type ServePageCfg } from "./serve-handlers.ts";
 import { readBranchModel, startDevelopRefBackgroundRefresh } from "../observation.ts";
 // gap-ac179-criterion-cold-miss-30s-ttl-always-expired: the dashboard's build moves OFF the request
@@ -31,11 +32,11 @@ import { startBoardSnapshotRefresh } from "./pages/serve-board.ts";
 // hosted by THIS process. `serveControlPlane` is imported, never reimplemented here — the control
 // plane has exactly ONE implementation (AC150-3), and stage A2 is a MERGE of two existing
 // implementations into one process, not a second copy.
-// It now lives in the kernel (`../kernel/control-plane-http.ts`, tasks/gap-arch-reverse-edges-zero):
+// It now lives in the kernel (`../domain/control-plane-http.ts`, tasks/gap-arch-reverse-edges-zero):
 // the product HOSTS the control plane, so its implementation must be reachable from the product
 // without the product reverse-importing `plugin/**`. This import used to point at
 // plugin/scripts/driver-shared.ts; the kernel home makes it an in-package one.
-import { serveControlPlane, CONTROL_PLANE_DEFAULT_HOST, type ControlPlaneHandle } from "../kernel/control-plane-http.ts";
+import { serveControlPlane, CONTROL_PLANE_DEFAULT_HOST, type ControlPlaneHandle } from "../domain/control-plane-http.ts";
 import { resolveServeBinding } from "./view/serve-binding.ts";
 import { writeServerState, removeServerState, pidAlive, CONTROL_PLANE_NAME } from "../core/server-state.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
@@ -196,14 +197,40 @@ export interface StartServerOptions {
 // serve-related commit instant and reports `stale: true` when the code on disk
 // is newer than the code in memory.
 //
-// Hard rule 3b shape: `evaluated` is a SEPARATE field from `stale`. When the
-// workspace root is not a git repo (or git is unavailable / no commit touches
+// Hard rule 3b shape: `evaluated` is a SEPARATE field from `stale`. When no
+// quay SOURCE repo can be reached (or git is unavailable / no commit touches
 // the serve paths), `evaluated` is false and `stale` is null — never silently
-// "not stale". `stale: null` means "could not determine", `stale: false` means
-// "checked, and the running code is current".
+// "not stale" — and `reason` names WHICH of those happened. `stale: null` means
+// "could not determine", `stale: false` means "checked, and the running code is
+// current".
+//
+// ⚠️ THE ANCHOR IS THE RUNNING CODE'S OWN REPO, NOT THE WORKSPACE
+// (gap-serve-staleness-anchors-consumer-not-dist). The question `/health`
+// answers is "is the code this process loaded older than the code on disk", so
+// the git log must be taken in the repo the running bundle came from. Anchoring
+// it at `workspaceRoot` (the previous behaviour) meant that in EVERY consumer
+// project — where `packages/quay/src` does not exist — git exited 0 with empty
+// output, `parseInt("")` was NaN, and `/health` returned `evaluated:false`
+// forever. Measured 2026-12-10 in `/data/home/yale/work/meta-cc`: a 13-day-old
+// 0.31.1 server under a 0.34.0 workspace reported `stale:null`, so the consumer
+// in `plugin/scripts/start-drivers.ts` never reloaded it. The anchor is resolved
+// from the RUNNING BUNDLE (argv[1] / this module's own URL / the plugin root),
+// never from the workspace.
+
+export type StaleReason =
+  /** The explicitly named anchor path does not exist. */
+  | "anchor-not-found"
+  /** No git repository at (or, for a derived anchor, above) the candidate directory. */
+  | "anchor-not-a-repo"
+  /** A git repo was found, but it is not a quay checkout (no quay code paths). */
+  | "anchor-not-a-quay-repo"
+  /** The quay code paths exist in the repo but no commit touches them. */
+  | "no-quay-commit"
+  /** `git log` itself failed. */
+  | "git-failed";
 
 export interface StaleStatus {
-  /** false = the check did not run (not a git repo / git unavailable / no serve-path commit). */
+  /** false = the check did not run (no quay source repo / git unavailable / no serve-path commit). */
   evaluated: boolean;
   /** true = code on disk is newer than the running process. null = could not determine. */
   stale: boolean | null;
@@ -213,10 +240,91 @@ export interface StaleStatus {
   latestCodeCommitAtMs: number | null;
   /** Which source produced the signal ("git" when evaluated, null otherwise). */
   source: "git" | null;
+  /** Absolute path of the repository this reading MEASURES (null when none was resolvable).
+   *  Explicit so "which repo was measured" is verifiable from the reading itself, not inferred. */
+  anchorRepo: string | null;
+  /** The quay code paths (repo-relative) actually passed to `git log`; [] when none. */
+  codePaths: string[];
+  /** Named reason when `evaluated` is false; null when a reading was taken. */
+  reason: StaleReason | null;
 }
 
-/** The serve-relevant source paths — anything whose change invalidates a running server. */
+/** The dev-checkout code paths — anything whose change invalidates a running server. */
 const SERVE_CODE_PATHS = ["packages/quay/src", "packages/quay/bin"];
+
+/** The npm-package shape (`<package-root>/src` beside `dist/quay.js`). Accepted ONLY when the
+ *  anchor repo's `package.json` names the package `quay` — otherwise a consumer's own `src/`
+ *  would be measured, which is the exact defect this block exists to remove. */
+const PACKAGE_SRC_PATH = "src";
+const PACKAGE_NAME = "quay";
+
+/** Upward `.git` search budget (a deep `node_modules` path is the motivating case). */
+const MAX_ANCHOR_WALK = 16;
+
+/** Env override naming the quay SOURCE repo when the running bundle does not live inside one
+ *  (an installed plugin-cache / npm-global bundle). Explicit ⇒ used AS-IS: a wrong path is
+ *  REPORTED (`anchor-not-found` / `anchor-not-a-repo`), never silently replaced by some ancestor
+ *  repo — an explicit answer that is unreadable must not degrade into a different, guessed one. */
+export const QUAY_SOURCE_REPO_ENV = "QUAY_SOURCE_REPO";
+
+/** One place to start looking for the running code's repo. */
+export interface ServeAnchorCandidate {
+  /** A file's directory (derived) or a directory (explicit / plugin root). */
+  path: string;
+  /** true = `path` must itself be the repo root; false = walk upward from it. */
+  exact: boolean;
+  /** Where this candidate came from — reported so a wrong anchor is diagnosable. */
+  origin: "env" | "entry" | "module" | "plugin-root";
+}
+
+/**
+ * Candidate anchors for the RUNNING code, in precedence order.
+ *
+ *   env `QUAY_SOURCE_REPO` (explicit; used alone) > `process.argv[1]` (the entry script) >
+ *   this module's own URL (the bundle in `dist/` mode) > `CLAUDE_PLUGIN_ROOT` (the installed
+ *   plugin root).
+ *
+ * ⛔ `workspaceRoot` is deliberately NOT a candidate; it is a different question (see the block
+ * comment above). `env`, `entryPath` and `moduleUrl` are parameters so a test can pin them
+ * without mutating the process.
+ */
+export function serveAnchorCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+  entryPath: string | null = process.argv[1] ?? null,
+  moduleUrl: string | null = import.meta.url,
+): ServeAnchorCandidate[] {
+  const explicit = env[QUAY_SOURCE_REPO_ENV];
+  if (typeof explicit === "string" && explicit.trim() !== "") {
+    return [{ path: path.resolve(explicit.trim()), exact: true, origin: "env" }];
+  }
+  const out: ServeAnchorCandidate[] = [];
+  const seen = new Set<string>();
+  const addDir = (dir: string, origin: ServeAnchorCandidate["origin"]): void => {
+    const resolved = path.resolve(dir);
+    if (seen.has(resolved)) return;
+    seen.add(resolved);
+    out.push({ path: resolved, exact: false, origin });
+  };
+  const addFile = (file: string | null, origin: ServeAnchorCandidate["origin"]): void => {
+    if (typeof file !== "string" || file.trim() === "") return;
+    try {
+      addDir(path.dirname(path.resolve(file)), origin);
+    } catch {
+      /* an unparseable URL is simply not a candidate */
+    }
+  };
+  addFile(entryPath, "entry");
+  if (typeof moduleUrl === "string" && moduleUrl.trim() !== "") {
+    try {
+      addFile(moduleUrl.startsWith("file:") ? fileURLToPath(moduleUrl) : moduleUrl, "module");
+    } catch {
+      /* a URL we cannot convert is not a candidate */
+    }
+  }
+  const pluginRoot = env.CLAUDE_PLUGIN_ROOT;
+  if (typeof pluginRoot === "string" && pluginRoot.trim() !== "") addDir(pluginRoot.trim(), "plugin-root");
+  return out;
+}
 
 /** Pure comparator: null propagates (unknown in → unknown out). */
 export function isStale(processStartedAtMs: number, latestCodeCommitAtMs: number | null): boolean | null {
@@ -229,41 +337,128 @@ export function processStartMs(): number {
   return Date.now() - Math.round(process.uptime() * 1000);
 }
 
-/** Latest commit instant (epoch ms) touching the serve code paths, or null if undeterminable. */
-export function latestServeCommitMs(workspaceRoot: string): number | null {
+/** The nearest ancestor of `startDir` that holds `.git` (directory OR worktree file), or null. */
+function findEnclosingGitRoot(startDir: string): string | null {
+  let dir = path.resolve(startDir);
+  for (let i = 0; i < MAX_ANCHOR_WALK; i++) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+/** The quay code paths that actually exist in `repoRoot` ([] ⇒ this is not a quay checkout). */
+function quayCodePaths(repoRoot: string): string[] {
+  const devPaths = SERVE_CODE_PATHS.filter((p) => fs.existsSync(path.join(repoRoot, p)));
+  if (devPaths.length > 0) return devPaths;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { name?: unknown };
+    if (pkg?.name === PACKAGE_NAME && fs.existsSync(path.join(repoRoot, PACKAGE_SRC_PATH))) return [PACKAGE_SRC_PATH];
+  } catch {
+    /* no/invalid package.json ⇒ not the npm-package shape */
+  }
+  return [];
+}
+
+/** Latest commit instant (epoch ms) touching `codePaths` in `repoRoot`. Distinguishes "git failed"
+ *  from "the paths have no commit" — both are null instants but different named reasons. */
+function latestQuayCommitMs(repoRoot: string, codePaths: string[]): { ms: number | null; failed: boolean } {
   try {
     const out = execFileSync(
       "git",
-      ["-C", workspaceRoot, "log", "-1", "--format=%ct", "--", ...SERVE_CODE_PATHS],
+      ["-C", repoRoot, "log", "-1", "--format=%ct", "--", ...codePaths],
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 },
     );
     const sec = parseInt(out.trim(), 10);
-    if (!Number.isFinite(sec)) return null; // no commit touches the serve paths
-    return sec * 1000;
+    return { ms: Number.isFinite(sec) ? sec * 1000 : null, failed: false };
   } catch {
-    return null; // not a git repo / git unavailable
+    return { ms: null, failed: true };
   }
 }
 
-export function computeStaleStatus(workspaceRoot: string, startedAtMs: number = processStartMs()): StaleStatus {
-  const latestCodeCommitAtMs = latestServeCommitMs(workspaceRoot);
-  const evaluated = latestCodeCommitAtMs !== null;
+/** The not-evaluated reading for one named failure — one place, so every reason has the SAME
+ *  three-valued shape and the only difference between them is the named `reason`. */
+function notEvaluatedStatus(
+  startedAtMs: number,
+  reason: StaleReason,
+  anchorRepo: string | null,
+  codePaths: string[] = [],
+): StaleStatus {
   return {
-    evaluated,
-    stale: isStale(startedAtMs, latestCodeCommitAtMs),
+    evaluated: false,
+    stale: null,
     processStartedAtMs: startedAtMs,
-    latestCodeCommitAtMs,
-    source: evaluated ? "git" : null,
+    latestCodeCommitAtMs: null,
+    source: null,
+    anchorRepo,
+    codePaths,
+    reason,
   };
 }
 
+/** Read ONE candidate. Never throws: every failure is a named `reason` (hard rule 3b). */
+function readAnchorCandidate(candidate: ServeAnchorCandidate, startedAtMs: number): StaleStatus {
+  if (!fs.existsSync(candidate.path)) return notEvaluatedStatus(startedAtMs, "anchor-not-found", null);
+  const repoRoot = candidate.exact
+    ? (fs.existsSync(path.join(candidate.path, ".git")) ? candidate.path : null)
+    : findEnclosingGitRoot(candidate.path);
+  if (repoRoot == null) return notEvaluatedStatus(startedAtMs, "anchor-not-a-repo", null);
+  const codePaths = quayCodePaths(repoRoot);
+  if (codePaths.length === 0) return notEvaluatedStatus(startedAtMs, "anchor-not-a-quay-repo", repoRoot);
+  const { ms, failed } = latestQuayCommitMs(repoRoot, codePaths);
+  if (failed) return notEvaluatedStatus(startedAtMs, "git-failed", repoRoot, codePaths);
+  if (ms == null) return notEvaluatedStatus(startedAtMs, "no-quay-commit", repoRoot, codePaths);
+  return {
+    evaluated: true,
+    stale: isStale(startedAtMs, ms),
+    processStartedAtMs: startedAtMs,
+    latestCodeCommitAtMs: ms,
+    source: "git",
+    anchorRepo: repoRoot,
+    codePaths,
+    reason: null,
+  };
+}
+
+/**
+ * The freshness reading for the RUNNING code.
+ *
+ * Accepts a plain path (a repo root or any directory searched upward — the historical
+ * `computeStaleStatus(repoRoot)` call shape), one candidate, or a candidate list. With a list the
+ * FIRST candidate that yields a reading wins; when none does, the FIRST candidate's named failure
+ * is reported (the most specific one — an explicit env anchor is the only candidate by construction).
+ */
+export function computeStaleStatus(
+  anchor: string | ServeAnchorCandidate | ServeAnchorCandidate[],
+  startedAtMs: number = processStartMs(),
+): StaleStatus {
+  const candidates: ServeAnchorCandidate[] =
+    typeof anchor === "string"
+      ? [{ path: anchor, exact: false, origin: "entry" }]
+      : Array.isArray(anchor) ? anchor : [anchor];
+  if (candidates.length === 0) return notEvaluatedStatus(startedAtMs, "anchor-not-a-repo", null);
+  let first: StaleStatus | null = null;
+  for (const candidate of candidates) {
+    const status = readAnchorCandidate(candidate, startedAtMs);
+    if (status.evaluated) return status;
+    if (first == null) first = status;
+  }
+  return first as StaleStatus;
+}
+
 /** GET /health — machine-readable liveness + code-freshness signal. */
-async function handleHealth(res: http.ServerResponse, workspaceRoot: string): Promise<void> {
-  const status = computeStaleStatus(workspaceRoot);
+async function handleHealth(res: http.ServerResponse, _workspaceRoot: string): Promise<void> {
+  // ⛔ `_workspaceRoot` is intentionally unused: the anchor is the RUNNING CODE's repo, not the
+  // workspace (gap-serve-staleness-anchors-consumer-not-dist). Kept in the signature so the caller
+  // and the route contract are unchanged.
+  const status = computeStaleStatus(serveAnchorCandidates());
   if (status.stale === true) {
     console.warn(
       `[quay serve] STALE CODE: 进程 ${new Date(status.processStartedAtMs).toISOString()} 启动，` +
-      `最新 serve 相关提交 ${status.latestCodeCommitAtMs != null ? new Date(status.latestCodeCommitAtMs).toISOString() : "?"} 晚于启动 — ` +
+      `锚点仓库 ${status.anchorRepo ?? "?"} 的最新 serve 相关提交 ` +
+      `${status.latestCodeCommitAtMs != null ? new Date(status.latestCodeCommitAtMs).toISOString() : "?"} 晚于启动 — ` +
       `运行中的代码已过期，请重启 server。`,
     );
   }
@@ -275,6 +470,11 @@ async function handleHealth(res: http.ServerResponse, workspaceRoot: string): Pr
     processStartedAt: new Date(status.processStartedAtMs).toISOString(),
     latestCodeCommitAt: status.latestCodeCommitAtMs != null ? new Date(status.latestCodeCommitAtMs).toISOString() : null,
     source: status.source,
+    // WHICH repo was measured + WHY no reading was taken — the two fields that make the reading
+    // verifiable instead of implicit (gap-serve-staleness-anchors-consumer-not-dist).
+    anchorRepo: status.anchorRepo,
+    codePaths: status.codePaths,
+    reason: status.reason,
   }));
 }
 
@@ -615,23 +815,13 @@ async function startServerUnderLock(cfg: ReturnType<typeof loadConfig>, { port, 
   // before the first request, so appendFileSync never fails on a missing dir.
   const resolvedAccessLogPath = accessLogPath ?? path.join(cfg.workspaceRoot, ".quay", ACCESS_LOG_FILENAME);
   fs.mkdirSync(path.dirname(resolvedAccessLogPath), { recursive: true });
-  const provider = activeProvider(cfg, undefined);
-  const providerDir = path.resolve(cfg.workspaceRoot, provider.path ?? ".");
-  const [command, ...args] = providerMcpEntry(provider);
-
-  const client = await connectProvider({
-    command,
-    args,
-    cwd: providerDir,
-    // QN-045 (closes DESIGN.md §4.4's asymmetry): previously this built a
-    // single-key env object from `provider.tasks_dir` directly, ignoring
-    // `provider.env` entirely — the CLI/MCP legs resolved env the other way
-    // (via resolveProviderEnv(cfg, provider), reading only `provider.env`).
-    // A workspace config setting `tasks_dir` and `env` to different values
-    // would silently serve a different task store to the Web UI than to the
-    // CLI/MCP legs. Now all three bindings share the one resolution path.
-    env: resolveProviderEnv(cfg, provider),
-  });
+  // QN-045 (closes DESIGN.md §4.4's asymmetry): the env comes from
+  // resolveProviderEnv(cfg, provider) — never a single-key object built from
+  // `provider.tasks_dir` — so the Web UI serves the SAME task store as the
+  // CLI/MCP legs even when a config sets `tasks_dir` and `env` to different
+  // values. The whole resolve→connect sequence is the shared
+  // `connectResolvedProvider` (provider-connect.ts), not a fourth copy.
+  const { client } = await connectResolvedProvider(cfg, undefined);
 
   // The client owns a live child process from here on: any failure below must close it
   // (see closeSetupFailure) rather than reject past it.
@@ -670,7 +860,7 @@ async function startServerUnderLock(cfg: ReturnType<typeof loadConfig>, { port, 
   // Port: `0` by default (the kernel picks an ephemeral port, read back from the handle) because a
   // fixed control port would be a second hardcoded surface colliding across worktrees; the env
   // override exists for a deployment that must pin it. The control plane stays loopback-bound by
-  // default (its only gate is the caller-identity check, kernel/control-state.ts CONTROL_HEADER) — the
+  // default (its only gate is the caller-identity check, domain/control-state.ts CONTROL_HEADER) — the
   // web leg keeps binding 0.0.0.0 as before, so NO existing route's reachability changes.
   //
   // ⛔ This is deliberately NOT a new `quay serve` flag: SPEC §8 criterion 9 forbids stage A from

@@ -427,6 +427,7 @@ transport_flat_files() {
     "${SCRIPT_DIR}/pane-state-classify.ts" \
     "${SCRIPT_DIR}/quay-init-closure-assertion.ts" \
     "${SCRIPT_DIR}/gate-script-base.ts" \
+    "${SCRIPT_DIR}/git-runner.ts" \
     "${SCRIPT_DIR}/repo-root.ts" \
     "${SCRIPT_DIR}/runner-state-write.ts" \
     "${SCRIPT_DIR}/../../packages/quay/src/kernel/write-json-atomic.ts" \
@@ -447,11 +448,22 @@ transport_node_modules_deps() {
 # `export type` statements are erased by --experimental-strip-types, so they are not remote
 # dependencies (runner-state-write.ts's type-only `./full-suite-runner.ts` is the live example —
 # flagging it would be a false positive, and a guard that cries wolf gets switched off).
+#
+# ⚠️ BOTH quote styles. The specifier is `"…"` in most of the tree but `'…'` in some files
+# (git-runner.ts is the live example), and the scanner is the ONLY thing that sees a shipped file's
+# imports. A double-quote-only pattern returned nothing for such a file — and under `pipefail` the
+# empty `grep` also made the whole selfcheck ABORT, i.e. "could not read this file" wore the shape of
+# a failure only if someone noticed the missing line (硬规则 3b). `|| true` keeps the zero-match case
+# a legitimate EMPTY import face; the MISSING-LOCAL leg separately fails a listed-but-absent file.
+#
+# ⚠️ `LC_ALL=C` on the sort: the printed import face is ASSERTED in order, and en_US.UTF-8 collation
+# ignores punctuation (`.`) — under it `./a` sorts AFTER `node:fs`, so an unpinned sort would make the
+# reading depend on the caller's LANG. C / C.UTF-8 are codepoint order, which is what the assertions pin.
 transport_imports_of() {
   grep -vE '^[[:space:]]*(//|#|\*|/\*)' "$1" 2>/dev/null \
     | grep -vE '^[[:space:]]*(import|export)[[:space:]]+type[[:space:]]' \
-    | grep -oE '(from|import)[[:space:]]*"[^"]+"' \
-    | sed -E 's/^[a-z]+[[:space:]]*"//; s/"$//' | sort -u
+    | grep -oE "(from|import)[[:space:]]*[\"'][^\"']+[\"']" \
+    | sed -E "s/^[a-z]+[[:space:]]*[\"']//; s/[\"']\$//" | LC_ALL=C sort -u || true
 }
 
 # transport_closure_violations <list-file> — print one line per closure violation; return the count.

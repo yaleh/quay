@@ -709,11 +709,18 @@ export function checkAll(filePaths) {
 // collected as positionals — byte-for-byte the previous input language (`prog --files a b c` and
 // `prog a b c` remain equivalent). `main` takes the SLICED argv tail, so the two leading slots the
 // shared parser skips are re-attached here.
+//
+// `unknown: "reject"` is DECLARED, not left to the base's default (semantic-dedup-scan finding
+// `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`): the omitted key inherited
+// `"accept"`, so a typo'd `--jsn` was stored as an undeclared flag and the run printed a human
+// report where the caller (it0-dod-check clause 14) needed JSON — exit 2 is that caller's documented
+// usage-error arm, so the failure is classified rather than silently mis-shaped (硬规则 3b).
 export function parseArgs(argv) {
   const { args, flags, help } = baseParseArgs(["node", "workflow-metadata-conformance.mjs", ...argv], {
     minArgs: 0,
     usage: "[--json] [--workspace-root <dir>] [<file...>] [--help]",
     help: "return",
+    unknown: "reject",
     flags: {
       json: { type: "boolean" },
       files: { type: "boolean" },

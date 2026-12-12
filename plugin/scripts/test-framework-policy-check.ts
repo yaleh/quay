@@ -36,6 +36,14 @@
 //             against git HEAD, so C3 is enforced at the point of introduction (the loop's
 //             Audit-before-commit window), not retroactively on master — consistent with
 //             存量缺省 engine (REFUTE round-1).
+//   C4 (AC7, tasks/gap-suite-goal-driver-monolith-recreated)  A SPLIT FAMILY must not resurrect
+//             its monolithic base: wherever the canonical glob carries `<dir>/<stem>-s<NN>.test.mjs`,
+//             `<dir>/<stem>.test.mjs` must be ABSENT from the same glob. The invariant is DERIVED
+//             from the glob set itself, ⛔ never from a hand-copied offender list (a second source
+//             would drift — ADR-004). Why it exists: the 15 measured >30s monoliths were split on
+//             2026-09-17, yet one was rebuilt by a later task because a LOCAL task AC named the old
+//             path literally; AC-279's criterion only runs on goal rounds, so for weeks nothing
+//             could catch it. This rule is that missing commit-time gate.
 //
 // The exemption list is a DATA FILE (AC2) — there is no per-file condition in code. The ratchet
 // baseline is the list's own committed form at git HEAD; the check compares the working tree
@@ -63,7 +71,7 @@ import { buildNonCodeMask, enumerativeExistence } from "./checker-lib.ts";
 // getArgValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { helpExit, readFileSafe, createSelftest, flagValue } from "./gate-script-base.ts";
+import { helpExit, readFileSafe, createSelftest, flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { canonicalTestFiles } from "./canonical-test-files.ts";
 export { canonicalTestFiles };
 // The `# baseline-count:` ceiling parser AND the entry-line grammar live in ratchet-baseline.ts —
@@ -83,6 +91,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // The exemption list's repo-root-relative location (AC2 — a data file, not scattered code).
 export const DATA_FILE_REL = "plugin/test-framework-policy-exemptions.txt";
+
+/** A SPLIT-FAMILY shard path: `<dir>/<stem>-s<NN>.test.mjs`. Its monolithic base is
+ * `<dir>/<stem>.test.mjs` — the path C4 forbids from coexisting with the shard. */
+const SPLIT_SHARD_RE = /^(.*)-s\d+\.test\.mjs$/;
 
 // ── helpers ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -284,6 +296,25 @@ export function runPolicyChecks(i: PolicyCheckInput): string[] {
     }
   }
 
+  // C4 (AC7): a SPLIT FAMILY must not resurrect its monolithic base. The set of split families is
+  // derived from the canonical glob itself (`i.files`) — ⛔ NOT from a hand-written offender list
+  // (that would be a second, drifting source; ADR-004). Wherever a `<dir>/<stem>-s<NN>.test.mjs`
+  // exists in the glob, `<dir>/<stem>.test.mjs` must be ABSENT from it: keeping both would run the
+  // same cases twice and re-merge the shards into one >30s wall-clock file.
+  const resurrectedBases = new Set<string>();
+  for (const rel of globSet) {
+    const m = SPLIT_SHARD_RE.exec(rel);
+    if (!m) continue;
+    const base = `${m[1]}.test.mjs`;
+    if (globSet.has(base)) resurrectedBases.add(base);
+  }
+  for (const base of [...resurrectedBases].sort()) {
+    failures.push(
+      `AC7: ${base} is the monolithic base of a split test family — a "-sNN" shard of it is in the canonical glob. ` +
+        `Split families must not resurrect their monolithic path (it re-merges the shards into one slow file and re-runs the same cases twice). Delete/rename it; a task AC that names the old path literally does NOT authorise re-creating it — rewrite that AC to name the shard.`
+    );
+  }
+
   // C3 (AC5): a NEW file (not legacy-exempt, not already present in the baseline) must declare a
   // valid @test-group. Existing files (in the list, or already at HEAD) default to `engine` and
   // need no declaration (存量缺省 engine — group_of() in scripts/test.sh already does this).
@@ -311,7 +342,10 @@ function gitTestFilesAtRef(root: string, ref: string): Set<string> {
   const out = new Set<string>();
   let listing = "";
   try {
-    listing = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", ref], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // listing is filtered with `.endsWith(".test.mjs")` and becomes a path SET — a C-quoted non-ASCII
+    // test path fails the suffix test and silently drops out of the policy judgment.
+    listing = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", ref], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -506,6 +540,33 @@ export function runSelftest(): boolean {
   failures = pc({ files: c3gFiles, exemptionList, baselineExemptionList: baselineExemption, baselineTestFiles: baselineFiles });
   check("C3 GREEN: new file with valid @test-group passes", failures.length === 0, JSON.stringify(failures));
 
+  // ── C4 (AC7): a split family must not resurrect its monolithic base ─────────────────────────────
+  // GREEN: only shards — the base is absent. (Both shards are in baselineFiles so C3 stays quiet.)
+  const splitShards: TestFileInfo[] = [
+    { rel: "plugin/test/goal-driver-s15.test.mjs", source: nodeTestSource },
+    { rel: "plugin/test/goal-driver-s16.test.mjs", source: nodeTestSource },
+  ];
+  failures = pc({ files: splitShards, exemptionList: [], baselineExemptionList: [], baselineTestFiles: new Set(splitShards.map((f) => f.rel)) });
+  check("C4 GREEN: a split family without its base passes", failures.length === 0, JSON.stringify(failures));
+
+  // RED: the same tree PLUS the monolithic base — the resurrected path must be NAMED.
+  const splitRed: TestFileInfo[] = [...splitShards, { rel: "plugin/test/goal-driver.test.mjs", source: nodeTestSource }];
+  failures = pc({ files: splitRed, exemptionList: [], baselineExemptionList: [], baselineTestFiles: new Set(splitRed.map((f) => f.rel)) });
+  check(
+    "C4 RED: resurrecting the monolithic base fails and names it",
+    failures.some((f) => f.includes("AC7") && f.includes("plugin/test/goal-driver.test.mjs")),
+    JSON.stringify(failures),
+  );
+
+  // RED: a different split family is caught too — the rule is derived from the glob, not from a
+  // hardcoded goal-driver special case (this is the "not a hand-copied list" invariant).
+  const otherSplitRed: TestFileInfo[] = [
+    { rel: "packages/quay/test/other-s01.test.mjs", source: nodeTestSource },
+    { rel: "packages/quay/test/other.test.mjs", source: nodeTestSource },
+  ];
+  failures = pc({ files: otherSplitRed, exemptionList: [], baselineExemptionList: [], baselineTestFiles: new Set(otherSplitRed.map((f) => f.rel)) });
+  check("C4 RED: the rule is generic over any split family", failures.some((f) => f.includes("AC7") && f.includes("packages/quay/test/other.test.mjs")), JSON.stringify(failures));
+
   // bootstrap: empty baseline exemption → ratchet not enforceable (C2a silent), nothing is "new".
   failures = pc({ files: c1Files, exemptionList: grownList, baselineExemptionList: [], baselineTestFiles: new Set(c1Files.map((f) => f.rel)) });
   check("bootstrap: empty baseline passes (no C2a, no new-file requirement)", failures.length === 0, JSON.stringify(failures));
@@ -579,7 +640,7 @@ export function runSelftest(): boolean {
   return st.report();
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isDirect = isDirectEntry(import.meta, undefined, "test-framework-policy-check");
 if (isDirect) {
   process.exit(main(process.argv));
 }

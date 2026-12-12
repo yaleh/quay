@@ -42,7 +42,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { helpExit, printJson } from "./gate-script-base.ts";
+import { helpExit, printJson, isDirectEntry } from "./gate-script-base.ts";
 import { readProcCmdline } from "../../packages/quay/src/kernel/proc-identity.ts";
 // Shared session-liveness primitive — ONE copy, byte-identical to the pinned quay-fleet blob
 // (packages/quay/src/primitives/PROVENANCE.md). The `/proc/<pid>/stat` field-22 read below used to
@@ -304,7 +304,7 @@ export async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+const isDirect = isDirectEntry(import.meta, undefined, "orphan-session-check");
 if (isDirect) {
   main(process.argv.slice(2)).then(
     (code) => {

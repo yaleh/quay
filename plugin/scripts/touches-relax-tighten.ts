@@ -69,7 +69,7 @@ import { loadTouchesRelaxConfig, type TouchesRelaxAutoTighten, type TouchesRelax
 // The EXISTING control-state carrier + its read/write/idempotent-op trio. Imported straight from the
 // kernel (the sanctioned `plugin/` → `packages/` forward edge; `driver-shared.ts` re-exports the very
 // same bindings) so this module's import closure stays {control-state, write-json-atomic, node:*}.
-import { CONTROL_STATE_REL, applyRelaxHalt, readControlState, writeControlState, type ControlState } from "../../packages/quay/src/kernel/control-state.ts";
+import { CONTROL_STATE_REL, applyRelaxHalt, readControlState, writeControlState, type ControlState } from "../../packages/quay/src/domain/control-state.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 
 /** The verdict vocabulary — THE single source (⛔ do not re-spell these three at a call site). */

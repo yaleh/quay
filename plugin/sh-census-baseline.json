@@ -498,8 +498,235 @@
         "embeddedInterpreterLines": "+113 = plugin/scripts/codex-stage1-spawn-verify.sh codeLines 0 (not embedded before) -> 113 (embedded [node] after adding the two command-position `node … quay.ts init` / `node … quay.ts task create` calls). Residual = 0 BY CONSTRUCTION: this task's only tracked *.sh delta vs develop is this one file, and its census membership is what moved (embedded [] -> [node]).",
         "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
       }
+    },
+    {
+      "when": "2026-11-06 (gap-test-harness-tmp-dir-leak)",
+      "from": {
+        "embeddedInterpreterLines": 6575,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6578,
+        "duplicateCopies": 0
+      },
+      "why": "The suite's temp-root exit path needs a shell entry that can invoke the reaper. Three code lines, each named: +1 scripts/test.sh (ONE `source` line at the top — the library is sourced once and initialises itself), +2 plugin/scripts/temp-root-reaper.sh (the `*-check.sh wraps *-check.ts` thin wrapper). plugin/scripts/suite-temp-root.sh (57 code lines, the actual logic) carries NO embedded interpreter, so it is not counted — that split is the whole point of the wrapper: the logic goes in an uncounted library, the single `node` call into a 2-line counted shim, instead of +57 on the ratchet. Numbers are the checker's OWN reading on this tree (scratch: totals.embeddedInterpreterLines), never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+3 = +1 scripts/test.sh (source line) + +2 plugin/scripts/temp-root-reaper.sh (new, node). suite-temp-root.sh: embedded=[] ⇒ 0. Residual = 0.",
+        "duplicateCopies": "0 (no experiments/** mirror of the new files)"
+      },
+      "structuralNote": "Same weakness the 2026-09-19 entry names: a task that must add ANY node/python3/jq-bearing .sh can only land via a committed re-anchor. Here the cost was deliberately minimised (57 lines of logic uncounted, 2 lines counted) rather than avoided — moving the `node` call into suite-temp-root.sh would have cost +59 instead of +3."
+    },
+    {
+      "when": "2026-12-06 (remove build verification from automated test paths)",
+      "from": {
+        "embeddedInterpreterLines": 6578,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6571,
+        "duplicateCopies": 0
+      },
+      "why": "scripts/test.sh no longer contains a build (the build_dist_once shell block was removed) and the build-verification integration files/workflow were retired; the checker's own live reading on this tree is 6571/0. Downward re-anchor, committed with the change."
+    },
+    {
+      "when": "2026-12-06 (gap-worktree-prebuild-dist-contract — extract the prebuilt-dist preflight)",
+      "from": {
+        "embeddedInterpreterLines": 6571,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6555,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-16) — the freshness preflight moved OUT of scripts/test.sh into plugin/scripts/prebuilt-dist-preflight.sh, so the inline `require_prebuilt_dist` function (17 code lines, on the node-bearing axis because it lives inside scripts/test.sh) left the axis and a single `source` line replaced it. The new leaf shell library contains NO command-position interpreter (the two `node` mentions are inside echo strings), so it contributes 0. ⛔ AC6 of plugin/test/sh-census-check.test.mjs requires the committed baseline to EQUAL the live reading, not merely bound it; a downward move needs its own re-anchor exactly like an upward one. Measured with the checker's OWN reading on this tree after merging develop: --json → totals.embeddedInterpreterLines 6555 — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "-16 = -17 scripts/test.sh (the removed require_prebuilt_dist() body: function line, 2 locals, the for-list with 4 bundle paths, do/done, the -f test, if/then, 3 echos, exit 3, fi, closing brace) + +1 scripts/test.sh (the `source …/prebuilt-dist-preflight.sh` line). plugin/scripts/prebuilt-dist-preflight.sh: codeLines=65, embedded=[] ⇒ 0. Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` is exactly A prebuilt-dist-preflight.sh + M scripts/test.sh.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
+      }
+    },
+    {
+      "when": "2026-12-07 (gap-codex-skills-pack-parity-and-install-loop — the task's own delta, re-anchored on top of develop's 2026-12-06 chain)",
+      "from": {
+        "embeddedInterpreterLines": 6555,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6566,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+11) — the deliberate, named cost of building an INSTALLABLE Codex package: the publish flow has to (a) offer a flag-gated post-publish install step and (b) carry an entry form for it. ⛔ The rejected alternative — folding the install logic into the publish script itself — would put the JSON/CLI-reading bash (about 90 code lines) on the embedded-interpreter axis, so the logic lives in plugin/scripts/codex-plugin-package.ts (a TypeScript module, NOT on this axis) and only the thin shims are counted. Comment lines, which carry the WHY, are free under this axis. This entry replaces the branch-local 2026-12-04 6578→6589 entry: develop's two 2026-12-06 re-anchors (6578→6571→6555) landed after this branch was cut, so the same +11 is re-anchored on develop's chain instead. Measured with the checker's OWN reading on this merged tree: --json → totals.embeddedInterpreterLines 6566 — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+11 = +8 plugin/scripts/publish-dist-branch.sh (94 -> 102 code lines: the --install-codex block — the `if $INSTALL_CODEX; then` guard, `_codex_pkg=…`, the echo, the `node … build && bash … install` chain, and the `rm -rf`) + +3 plugin/scripts/codex-plugin-install.sh (new file, embedded [node]: `set -euo pipefail`, `SCRIPT_DIR=…`, `exec node … --experimental-strip-types … codex-plugin-package.ts install`). plugin/scripts/codex-plugin-package.ts carries the logic and is NOT on this axis. Residual = 0 (per-file diff against develop: only these two *.sh files differ; the checker's own files[] reading on the merged tree is publish-dist-branch.sh=102, codex-plugin-install.sh=3).",
+        "duplicateCopies": "0 (no experiments/** mirror of the new files)"
+      },
+      "structural": "plugin/scripts/publish-dist-branch.sh 94 -> 102 code lines (embedded [node]); plugin/scripts/codex-plugin-install.sh 0 -> 3 (new, embedded [node]). Per-file attribution taken from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-07 (gap-execute-skill-24kb-compression — the task's own delta, re-anchored on top of develop's 2026-12-07 chain)",
+      "from": {
+        "embeddedInterpreterLines": 6566,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6565,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-1) — the task widened sync-vendor.sh's execute-skill mirror from SKILL.md-only to the whole skills/execute directory (SKILL.md + references/). That rewrite of the two branches removed 6 code lines (`echo` + `for name in execute; do` + `cmp_or_report` with its 3 continuation lines + `done`) in the --check branch and 3 in the mirror branch, added 3 (`echo` + `diff -r … || { … DRIFT=1; }`) and 3 (`echo` + `rm -rf && mkdir -p` + `cp -r`), plus 2 new `EXECUTE_SKILL_SRC/DST` assignments: -6+3+2 = -1. ⛔ AC6 of plugin/test/sh-census-check.test.mjs requires the committed baseline to EQUAL the live reading, not merely bound it; a downward move needs its own re-anchor exactly like an upward one (otherwise the static layer reds on a change that is the intended direction). Measured with the checker's OWN reading on this tree after merging develop: --json → totals.embeddedInterpreterLines 6565 — never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "-1 = plugin/scripts/sync-vendor.sh 331 -> 330 code lines (embedded [node], so ALL of its code lines are on this axis). Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/sync-vendor.sh, and no other .sh on the tree differs from develop.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No experiments/** mirror added and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/sync-vendor.sh 331 -> 330 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-07 (gap-agy-package-portable-skills-and-install — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6565,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6567,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+2) — a deliberate, one-off cost this task pays: plugin/scripts/publish-dist-branch.sh gained the `--install-agy` surface (its `case` arm and the one-line install block). Kept to the MINIMUM the feature needs — `INSTALL_AGY=false` is chained onto the existing INSTALL_CODEX assignment and the block's echo + bash call live on the `if` line, so the executable footprint is 2 lines; comment lines, which carry the WHY, are free under this axis. The new plugin/scripts/agy-plugin-install.sh is pure bash (no embedded node/python3/jq at a command position), so it is NOT on this axis — it is absent from the checker's files[] list by that rule, not by omission. Re-anchored to the checker's OWN reading on this tree (6567), never hand-fitted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+2 = plugin/scripts/publish-dist-branch.sh 102 -> 104 code lines (embedded [node], so ALL of its code lines are on this axis). Residual = 0: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/publish-dist-branch.sh plus the new (non-embedded) plugin/scripts/agy-plugin-install.sh.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). The new .sh has no experiments/** mirror."
+      },
+      "structural": "plugin/scripts/publish-dist-branch.sh 102 -> 104 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-07 (gap-host-verification-parity — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6567,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6579,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+12) — a deliberate, one-off cost this task pays, and it is TWICE its footprint for a structural reason worth naming: the function lives in plugin/scripts/gate-script-lib.sh, a file that is ALREADY on this axis (its gate_read_yaml_field runs an embedded python3), so every one of its code lines is charged; and experiments/quay-perpetual-stream/scripts/gate-script-lib.sh is a RELATIVE SYMLINK to it that the census lists as its own member, so each added line is charged twice. The alternative — a new plugin/scripts/*lib.sh solely to escape the charge — buys nothing on this axis (a file with no interpreter is free anyway) and costs a seventh copy of 「which declaration names the portable set」. What was added: hosts_declared_portable_skills(), the ONE shell reader of plugin/hosts.json's portableSkills that BOTH host self-checks now call (agy-stage1-selfcheck.sh previously carried its own sed slice; codex-stage1-selfcheck.sh carries no skill list at all), which is what makes the DoD's 「selfcheck 与 probe 无第二份清单」 checkable instead of asserted.",
+      "attribution": {
+        "embeddedInterpreterLines": "+12 = 2 x +6 plugin/scripts/gate-script-lib.sh 95 -> 101 code lines. Measured with the checker's OWN primitives (countCodeLines) on `git show develop:plugin/scripts/gate-script-lib.sh` (95, embedded [python3]) vs the worktree copy (101, embedded [python3]); the second copy is the experiments/quay-perpetual-stream/scripts/gate-script-lib.sh symlink, which the census's `files[]` lists with the same 101. Residual = 0 BY CONSTRUCTION: every other .sh this task touches is NON-embedded (plugin/scripts/agy-stage1-selfcheck.sh, plugin/scripts/codex-stage1-selfcheck.sh and the new plugin/scripts/checker-mutation-cases/host-parity-check.sh all read embedded=[] in --json, and the mutation-cases/ directory is excluded from the census as a fixture corpus).",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/gate-script-lib.sh 95 -> 101 code lines (embedded [python3]), counted twice via its experiments/quay-perpetual-stream/scripts/ symlink; per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-10 (gap-routine-semantic-dedup-scan-git-wrapper-eight-contracts — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6579,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6580,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+1) — a deliberate, one-off cost of the shared-git-runner convergence, and the minimum this task needs. plugin/scripts/gate-script-base.ts is on the transport's shipped set and now reaches the shared runner (`import { git as runGit } from \"./git-runner.ts\"`), so plugin/scripts/git-runner.ts must travel with it — ONE new entry in develop-deliver-tgz.sh's transport_flat_files(). That file is ALREADY on this axis (embedded [node]), so the added entry's code line is charged; the explanatory comment lines added alongside it are free under this axis. ⛔ Not folded in silently: the task's whole `.sh` delta is exactly this file, and the +1 is the shipping entry, not a restructure.",
+      "attribution": {
+        "embeddedInterpreterLines": "+1 = plugin/scripts/develop-deliver-tgz.sh 2114 -> 2115 code lines (embedded [node], so ALL of its code lines are on this axis). Measured with the checker's OWN primitives (countCodeLines + extractEmbeddedInterpreters) on `git show develop:plugin/scripts/develop-deliver-tgz.sh` (2114, embedded [node]) vs this tree (2115, embedded [node]); live `sh-census-check.ts --json` totals = 6580 before this re-anchor. Residual = 0 BY CONSTRUCTION: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/develop-deliver-tgz.sh — the other branch files are .ts/.mjs, outside a `*.sh` census.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/develop-deliver-tgz.sh 2114 -> 2115 code lines (embedded [node]); per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-10 (gap-mcp-stdout-pollution-drops-strict-client — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6580,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6870,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+290) — a deliberate, one-off cost, and the SMALLEST of the three shapes this task could have taken. plugin/scripts/agy-stage1-selfcheck.sh was a pure shell harness (embedded=[]); AC6 moves its Stage-4 evidence from agy's `tools/list` records to a REAL `tools/call`, and that reading is produced by the ONE existing implementation — plugin/scripts/agy-mcp-path-probe.ts (硬规则 5b: a second handshake inside the .sh would be exactly the drift this repo deleted once). The self-check therefore invokes it (one `node --experimental-strip-types …/agy-mcp-path-probe.ts … --call-status` command substitution), which is a command-position `node … .ts` ⇒ the census charges ALL of the file's code lines, not just the added ones. That is why +290 > the +23 lines actually added (git diff --numstat develop...HEAD: 23 added / 0 deleted). The two rejected alternatives each cost MORE on the axis this census measures: (a) `node -e '<inline JSON parser>'` — measured first, it charged 302 (12 MORE than the final `--call-status` shape) AND added an embedded program on top; (b) copy the handshake logic into bash — a second implementation, invisible to every checker. The final on-branch shape is the `--call-status` one (commit b0138e83e moved the parser into the probe), so the recorded value is that shape's 290; the 302 intermediate was never landed. Raising the ratchet is the honest response here: the gain this task buys is on L_T (a strict client stops dropping the server), not on this axis. ⛔ Not folded in silently: the task's whole `.sh` delta is exactly this file.",
+      "attribution": {
+        "embeddedInterpreterLines": "+290 = plugin/scripts/agy-stage1-selfcheck.sh 282 -> 290 code lines, embedded [] -> [node]: its ENTIRE code-line count moves onto the axis (0 charged before, 290 charged now). Measured with the checker's OWN primitives (countCodeLines + extractEmbeddedInterpreters) on `git show develop:plugin/scripts/agy-stage1-selfcheck.sh` (282 code lines, embedded []) vs this tree (290, embedded [node]); live `sh-census-check.ts --json` totals = 6870 and its `files[]` entry for this path reads {codeLines:290, embedded:[\"node\"]}. Residual = 0 BY CONSTRUCTION: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/agy-stage1-selfcheck.sh — every other touched file is .ts/.mjs/.json, outside a `*.sh` census.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/agy-stage1-selfcheck.sh 282 -> 290 code lines, embedded [] -> [node]; per-file attribution from the checker's own --json `files` array on the develop tree vs this tree."
+    },
+    {
+      "when": "2026-12-10 (gap-codebuddy-mcp-only-host-onboarding — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6870,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6878,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+8) —— 两个 MCP-only host 的入口：plugin/scripts/codebuddy-mcp-install.sh 与 codebuddy-stage1-selfcheck.sh。它们各自只有 3 条 code line（set/srcdir/exec node --experimental-strip-types …ts \"$@\"），是薄转发器（census 自报 tsTwin:true），可执行体在 .ts 侧、不受本轴计入。按本轴的计法，命令位置出现 node + .ts 即整文件计费，故 +6；另 +2 来自 plugin/scripts/publish-dist-branch.sh 的 artifact 断言链与 --install-codebuddy 分支（该文件本就整份计费）。⛔ 未把逻辑塞回 .sh：bash 侧手写 JSON 合并会是第二实现，且它正是本任务要避开的「把非本工具创建的 entry 重排」缺陷。更低成本的替代（省略两个 .sh 而只留 .ts）被否决 —— plugin/hosts.json 的 verify.cmd 与 host 惯例都指向 .sh 入口。"
+    },
+    {
+      "when": "2026-12-11 (gap-resource-gate-host-psi-starves-idle-workspace — the task's own delta)",
+      "from": {
+        "embeddedInterpreterLines": 6878,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6927,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+49) — the deliberate cost of the own-cgroup DIRECT reading in plugin/scripts/resource-gate.sh. The gate is a zero-slack embedded-interpreter file (it carries a python3 JSON emitter), so every code line added to it is charged on this axis; the measured delta is +49 code lines (348 -> 397) and it is exactly this one file. The change is what this task buys on L_T: the shared-host aggregate `/proc/pressure/cpu` can no longer starve an idle workspace's dispatch (2026-12-11 measured host some avg10 79-84 vs own cgroup 0.00 for >10 min). ⛔ Not folded in silently: `git diff --name-status develop HEAD -- '*.sh'` names exactly M plugin/scripts/resource-gate.sh.",
+      "attribution": {
+        "embeddedInterpreterLines": "+49 = plugin/scripts/resource-gate.sh 348 -> 397 code lines, embedded [python3] on both sides (the file was already IN the axis). Measured with the checker's OWN primitives (countCodeLines + extractEmbeddedInterpreters) on `git show develop:plugin/scripts/resource-gate.sh` vs this tree; live `sh-census-check.ts --json` totals = 6927 and its `files[]` entry for this path reads {codeLines:397, embedded:[\"python3\"]}. Residual = 0 BY CONSTRUCTION: the branch diffs no other `*.sh`.",
+        "duplicateCopies": "0 — untouched (0 is the assertion, not an omission). No new experiments/** mirror and no byte-identical pair created."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 348 -> 397 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (resource-gate-call-cgroup-observation-fields)",
+      "from": {
+        "embeddedInterpreterLines": 6927,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6950,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+23) — add gate timestamp/PID, raw caller-cgroup cpu.max, and nr_throttled before/after/delta observations without changing verdict thresholds or branches. The source is one already-counted embedded-Python shell file; the new evidence makes each measurement attributable to the exact gate invocation and cgroup.",
+      "attribution": {
+        "embeddedInterpreterLines": "+23 = plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides. Measured by the checker's own countCodeLines + extractEmbeddedInterpreters primitives; the live files[] reading is 420. `git diff --name-status -- '*.sh'` names exactly M plugin/scripts/resource-gate.sh, so residual = 0.",
+        "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 397 -> 420 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (capacity-based-resource-gate-admission)",
+      "from": {
+        "embeddedInterpreterLines": 6950,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6943,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-7) — replace the caller-cgroup-idle veto with a capacity-based admission decision: host PSI is observational, while unreadable PSI, low available memory, and the load-overload window remain named hard stops. All changed shell census lines are in plugin/scripts/resource-gate.sh.",
+      "attribution": {
+        "embeddedInterpreterLines": "-7 = plugin/scripts/resource-gate.sh 420 -> 413 code lines, still embedded [python3]. The live sh-census-check --json files[] reports codeLines=413; total embeddedInterpreterLines=6943, duplicateCopies=0. Residual = 0 by construction: only this .sh changed.",
+        "duplicateCopies": "0 — untouched; no shell mirrors or identical copies were added."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 420 -> 413 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-11 (suite-gate-classification-and-scope-attribution)",
+      "from": {
+        "embeddedInterpreterLines": 6943,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6947,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+4) — add explicit admission classifications/reasons and mark the direct cgroup as gate-caller telemetry, never the not-yet-created suite scope. Capacity guard behavior is independently tested on memory/load arms.",
+      "attribution": {
+        "embeddedInterpreterLines": "+4 = plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides. The checker --json files[] reports codeLines=417 and total embeddedInterpreterLines=6947. `git diff --name-status -- '*.sh'` identifies only this file, residual=0.",
+        "duplicateCopies": "0 — unchanged."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides."
     }
   ],
-  "embeddedInterpreterLines": 6575,
+  "embeddedInterpreterLines": 6947,
   "duplicateCopies": 0
 }

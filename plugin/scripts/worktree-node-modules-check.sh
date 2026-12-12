@@ -60,7 +60,9 @@ done
 
 # Enumerate registered worktrees. A task worktree's .git is a FILE pointing at the shared gitdir;
 # `git worktree list` from the main checkout lists them all. Not a git repo → usage/env error (2).
-if ! wt_list="$(git -C "${ROOT}" worktree list --porcelain 2>/dev/null)"; then
+# -c core.quotepath=false: each `worktree <path>` line is used AS A FILESYSTEM PATH (`-d
+# <path>/node_modules`); a C-quoted non-ASCII path would be judged "missing node_modules".
+if ! wt_list="$(git -C "${ROOT}" -c core.quotepath=false worktree list --porcelain 2>/dev/null)"; then
   echo "worktree-node-modules-check: not a git worktree: ${ROOT}" >&2; exit 2
 fi
 

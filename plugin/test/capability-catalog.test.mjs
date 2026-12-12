@@ -140,17 +140,12 @@ function catalogRows() {
   return JSON.parse(r.stdout);
 }
 
-// mulberry32 — a tiny seeded PRNG so the AC5 "random" sample is reproducible across runs.
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// The seeded PRNG is NOT defined here: it is gate-script-base.ts's `seededRng`, the ONE implementation
+// in the plugin tree (硬规则 5b — this file carried a private fifth copy under the `mulberry32` name;
+// .quay/routine-findings.jsonl finding `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`).
+// The AC5 "random" sample stays reproducible across runs because the canonical draws the same
+// sequence as the private copy this replaces.
+import { seededRng } from "../scripts/gate-script-base.ts";
 
 // ── AC1a/AC1b: the catalog is machine-readable and one command lists installed + answers ──
 test("AC1a/AC1b — --json emits a top-level array; every row is {file, question, ships}", () => {
@@ -467,7 +462,7 @@ const QUESTION_MARK = /[?？]/;
 
 test("AC5 — a random sample of 5 delivered checks each answers a specific question", () => {
   const rows = catalogRows();
-  const seeded = mulberry32(20260804); // reproducible "random"
+  const seeded = seededRng(20260804); // reproducible "random"
   const sample = [...rows].sort(() => seeded() - 0.5).slice(0, 5);
   assert.equal(sample.length, 5, "exactly 5 sampled");
   const vague = /(^|\W)(checks?|validates?|verifies?)\s+(the\s+)?(correct(ness)?|validity|soundness)\b/i;

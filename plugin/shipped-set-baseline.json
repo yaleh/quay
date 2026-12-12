@@ -432,6 +432,198 @@
         "shLines": 7489
       },
       "why": "re-anchor develop to the REAL 0.31.0 artifact after the skills/ full-restore regression fix: release-shaped publish-dist-branch.sh build measures files 287->310, bytes 70752234->71419783, shLines 7489 (unchanged). ⛔ NOT 315 — the 0.30.1 hotfix re-anchor (315) was measured from a DETACHED head carrying no version tag, which skips the .sh prune; release.yml's shipped-set-clean builds from the tag (release-form) and prunes, so its reading is 310. This is the reading release-cut.sh 0.31.0 --dry-run reproduces."
+    },
+    {
+      "when": "2026-12-07T00:00:00.000Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 310,
+          "bytes": 71419783,
+          "shLines": 7489
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 311,
+        "bytes": 71435341,
+        "shLines": 7489
+      },
+      "why": "AC-188 修判据：新增 plugin/scripts/long-term-guarantee-goal-store-coverage-check.ts（上层长期保证的 goal 层载体在复验域的检测器）。source-side increment: files 310->311, bytes 71419783->71435341 (+15558 = 该脚本在源树中的字节数；release-form 产物若把它并入既有 bundle，下一次 0.31.x release-form 测量会按真实 artifact 回调)。forbidden 三轴保持 0/0/0——本次没有把任何 dev-only 内容带进 artifact。"
+    },
+    {
+      "when": "2026-12-07T08:06:43.962Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 311,
+          "bytes": 71435341,
+          "shLines": 7489
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 323,
+        "bytes": 80902520,
+        "shLines": 8177
+      },
+      "why": "v0.32.0 cut preflight (tasks/gap-develop-shipped-set-ceiling-stale-2026-12-07): artifact built from develop 1571bfcbf406871ca9f446c6401d730497eeab52 by the canonical publisher (plugin/scripts/publish-dist-branch.sh run in a release-shaped worktree at that commit) and extracted with git archive. BEFORE -> AFTER: files 311 -> 323 (+12), shLines 7489 -> 8177 (+688), bytes 71435341 -> 80902520 (bytes reported, not gated — SIZE_GATED_AXES = files, shLines). The growth accumulated between the 2026-11-01 anchor and this reading across landed tasks; the three dev-only ratchet axes stay 0/0/0 (the added content is shipped content, not rule-excluded content). Recorded from the artifact's OWN reading, never hand-fitted."
+    },
+    {
+      "when": "2026-12-07T15:04:47.293Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 323,
+          "bytes": 80902520,
+          "shLines": 8177
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 341,
+        "bytes": 80703552,
+        "shLines": 8505
+      },
+      "why": "0.32.0 three-host parity delivery: plugin/hosts.json is the single capability declaration; host-doctor + host-parity-check are new shipped instruments; plugin/agy now carries the 12 portable skills plus the install entry; plugin/skills/{init,execute}/references carry the content moved out of the 24KB bodies; runner-static-gate wires host-parity-check. Every added file is a shipped product surface, so the artifact's own totals grow deliberately (files 323->341, shLines 8177->8505)."
+    },
+    {
+      "when": "2026-12-09T15:02:32.750Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 341,
+          "bytes": 80703552,
+          "shLines": 8505
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 341,
+        "bytes": 81101588,
+        "shLines": 8562
+      },
+      "why": "v0.34.0 release preflight: canonical release-form artifact built from develop fcf56db1b by publish-dist-branch.sh. The derived portable-skill runtime closure increases the real artifact shell reading from files 341 / shLines 8505 to files 341 / shLines 8562 (+57); forbidden-content axes remain 0/0/0. Re-anchor from the artifact own measured totals; bytes are reported but not a gated axis."
+    },
+    {
+      "when": "2026-12-10T03:34:31.000Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 341,
+          "bytes": 81101588,
+          "shLines": 8562
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 342,
+        "bytes": 81133910,
+        "shLines": 8562
+      },
+      "why": "gap-host-doctor-scheduled-machine-readings: 新增 plugin/scripts/host-readiness-probe.ts（host-doctor 的定时机器侧读数探针 + 三值分类 + 同族声明式例程）。source-side increment: files 341->342, bytes 81101588->81133910 (+32322 = 该脚本在源树中的字节数；release-form 产物若把它并入既有 bundle，下一次 release-form 测量会按真实 artifact 回调）。forbidden 三轴保持 0/0/0——本次没有把任何 dev-only 内容带进 artifact。"
+    },
+    {
+      "when": "2026-12-10T04:20:00.000Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 342,
+          "bytes": 81133910,
+          "shLines": 8562
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 345,
+        "bytes": 81257789,
+        "shLines": 8562
+      },
+      "why": "gap-codebuddy-mcp-phase0-probe: 新增三个 shipped 脚本 —— plugin/scripts/codebuddy-compat-probe.ts、plugin/scripts/codebuddy-mcp-path-probe.ts（两个 Phase 0 探针）与 plugin/scripts/codebuddy-probe-lib.ts（两者的共享测量原语）。source-side increment: files 342->345, bytes 81133910->81257789 (+123879 = 这三个文件在源树中的字节数之和：41466 + 54849 + 27564；release-form 产物如把它们并入既有 bundle，下一次 release-form 测量按真实 artifact 回调）。forbidden 三轴保持 0/0/0 —— 本次没有把任何 dev-only 内容带进 artifact（新增的 plugin/test/codebuddy-stage1-adapter.test.mjs 是测试，发布产物本就不含）。"
+    },
+    {
+      "when": "2026-12-10T09:20:00.000Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 345,
+          "bytes": 81257789,
+          "shLines": 8562
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 350,
+        "bytes": 81313826,
+        "shLines": 8568
+      },
+      "why": "gap-codebuddy-mcp-only-host-onboarding: 新增五个 shipped 文件 —— plugin/codebuddy/mcp_config.json（受管的严格 JSON MCP 声明，147 B）、plugin/scripts/codebuddy-mcp-install.ts（28699 B）与其 .sh 薄转发器（1166 B）、plugin/scripts/codebuddy-stage1-selfcheck.ts（25028 B）与其 .sh 薄转发器（997 B）。source-side increment: files 345->350, bytes 81257789->81313826 (+56037 = 这五个文件在源树中的字节数之和), shLines 8562->8568 (+6 = 两个 .sh 转发器的 code lines，各自 3)。两个 .sh 都经 capability-catalog 声明，故属 shipped（shipped-shell-reachability 的 root）。forbidden 三轴保持 0/0/0 —— 本次没有把任何 dev-only 内容带进 artifact（新增的测试 plugin/test/*.test.mjs 发布产物本就不含）。"
+    },
+    {
+      "when": "2026-12-11T14:31:52.188Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 350,
+          "bytes": 81313826,
+          "shLines": 8568
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 362,
+        "bytes": 102854809,
+        "shLines": 8947
+      },
+      "why": "Intentional release-size re-anchor for Quay 0.35.0: the canonical publish-dist-branch.sh built the artifact from develop source a041429be7a3d0373c1823ef83910a1f0ea7d05c on a release-shaped branch; shipped-set-rules --check measured 362 files, 102854809 bytes, 8947 .sh lines, 0 forbidden paths, 21 rules. The prior ceiling 350 files / 8568 .sh lines was exceeded by 12 files / 379 shell lines; record the actual artifact emitted by the release publisher rather than bypass the release gate."
     }
   ],
   "_axes": {
@@ -445,8 +637,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 310,
-    "bytes": 71419783,
-    "shLines": 7489
+    "files": 362,
+    "bytes": 102854809,
+    "shLines": 8947
   }
 }

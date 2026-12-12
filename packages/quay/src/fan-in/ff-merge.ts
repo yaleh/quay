@@ -28,6 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { resolvePluginRoot } from "../core/plugin-root.ts";
+import { git as runGit } from "../core/git-runner.ts";
 import { loadConfig, activeProvider } from "../config.ts";
 import {
   classifyRuntimeArtifactDirty,
@@ -116,8 +117,12 @@ function sh(argv: string[], cwd?: string): ShResult {
   return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
+/** The INVOCATION is ../core/git-runner.ts's (semantic-dedup-scan finding
+ *  `git-wrapper-eight-contracts`, runId `semantic-dedup-scan-1796827307783`). ⛔ `sh()` stays: it is
+ *  also the spawn path for NON-git commands (the classifier, the reaper). Every call site here only
+ *  compares `status` against 0, so the runner's never-ran `-1` needs no re-folding. */
 function git(root: string, ...args: string[]): ShResult {
-  return sh(["git", "-C", root, ...args]);
+  return runGit(root, args);
 }
 
 function iso(now: Date): string {

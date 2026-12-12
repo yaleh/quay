@@ -34,6 +34,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+// The five PRODUCTION gate-threshold knobs live ONCE in the resource-gate harness
+// (gap-resource-gate-test-surface-env-hermeticity): the two DIRECT gate spawns below build their
+// env from `process.env`, so without clearing them an ambient production value re-anchors the band
+// these assertions pin.
+import { PRODUCTION_GATE_KNOBS } from "./helpers/resource-gate-harness.mjs";
 
 import {
   computeDesiredBand,
@@ -80,6 +85,18 @@ function tmpState(prefix) {
 after(() => {
   for (const d of _createdDirs) fs.rmSync(d, { recursive: true, force: true });
 });
+
+/** Env for a DIRECT `resource-gate.sh` spawn: `process.env` plus the test's own seams, with the
+ *  five PRODUCTION gate-threshold knobs CLEARED unless the caller names one
+ *  (gap-resource-gate-test-surface-env-hermeticity). Production may run the anchor with an ambient
+ *  override — 2026-12-11 it was restarted with `RESOURCE_GATE_CPU_LIMIT=85`, the temporary
+ *  mitigation recorded in `.quay/worker-dispatch.json` as 「必须回退」 — and an inherited value
+ *  silently re-anchors the `[limit 60]` band these cross-gate assertions compare against. */
+function gateSpawnEnv(overrides) {
+  const env = { ...process.env, ...overrides };
+  for (const knob of PRODUCTION_GATE_KNOBS) if (!(knob in overrides)) delete env[knob];
+  return env;
+}
 
 // ── CROSS-LAYER TOTAL BUDGET (gap-fixed-cap-5-dynamic-cap-retired) ────────────────────────────────
 // The B face (dispatch slot cap) USED to read the same total process budget as test.sh's worker
@@ -210,27 +227,24 @@ test("resource-gate.sh reports BOTH avg10 and avg300 lines (single source for th
   const src = fs.readFileSync(GATE, "utf8");
   assert.match(src, /avg10=/, "resource-gate must parse the some avg10 field");
   assert.match(src, /avg300=/, "resource-gate must parse the some avg300 field");
-  const env = { ...process.env, RESOURCE_GATE_TEST_CPU_AVG10: "12.34", RESOURCE_GATE_TEST_CPU_AVG300: "54.5" };
+  const env = gateSpawnEnv({ RESOURCE_GATE_TEST_CPU_AVG10: "12.34", RESOURCE_GATE_TEST_CPU_AVG300: "54.5" });
   const r = spawnSync("bash", [GATE], { cwd: REPO_ROOT, encoding: "utf8", env });
   assert.match(r.stdout, /cpu_stall\(some avg10\)=12\.34/, "report mode must print the avg10 line (cap-from-gate reads this)");
   assert.match(r.stdout, /cpu_stall\(some avg300\)=54\.50/, "report mode must print the avg300 line (kept for the record)");
 });
 
-// ── gap-resource-gate-two-thresholds-test-sh-vs-cap-from-gate: AC4 cross-gate alignment ────────────
-test("AC4 — the suite gate and the dispatch cap AGREE in the old 40-60 dead-zone (avg10=49.56 ⇒ both GO)", () => {
-  // The manager's observed load-peak imbalance (2026-08-08 21:1xZ): at avg10=49.56 the full-suite
-  // gate WAITed (limit 40 — suite refused) while the dispatch cap stayed GO (< 60 — dispatch
-  // continued). After the threshold unification the suite gate's limit IS the cap's GO/WAIT
-  // boundary, so this exact sample must be GO on BOTH layers — no "suite refuses + dispatch
-  // continues" imbalance.
+// ── gap-resource-gate-two-thresholds-test-sh-vs-cap-from-gate: band reporting remains aligned ─────
+test("AC4 — avg10=49.56 remains below the dispatch band and does not block suite capacity", () => {
+  // The CPU threshold remains the shared observation-band boundary. Suite admission is now governed
+  // by memory/load capacity, so this low-PSI sample is GO on both the dispatch band and suite gate.
   // LOAD_OVERRIDE=1: the overload-window load seam (gap-resource-gate-psi-does-not-capture-load-
   // flake-driver) must be LOW so the real /proc/loadavg (8.86 right now on this box, above the
   // nproc×2=8 threshold) cannot nondeterministically flip this cross-gate GO alignment to WAIT.
-  const env = { ...process.env, RESOURCE_GATE_TEST_CPU_AVG10: "49.56", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", RESOURCE_GATE_TEST_NODE_PROCS: "2", RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1" };
+  const env = gateSpawnEnv({ RESOURCE_GATE_TEST_CPU_AVG10: "49.56", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", RESOURCE_GATE_TEST_NODE_PROCS: "2", RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1" });
   // Dispatch side: cap-from-gate's desired band is GO (below WAIT_THRESHOLD=60).
   assert.equal(computeDesiredBand(49.56), "GO", "avg10=49.56 must be in the dispatch GO band");
   // Suite side: the full-suite gate must report GO too (exit 0) at the same sample.
   const suite = spawnSync("bash", [GATE, "--for", "full-suite"], { cwd: REPO_ROOT, encoding: "utf8", env });
   assert.equal(suite.status, 0, `avg10=49.56 must be GO (exit 0), got ${suite.status}\n${suite.stdout}\n${suite.stderr}`);
-  assert.match(suite.stdout, /\[limit 60\]   ok/, "the full-suite gate reports GO under the unified limit");
+  assert.match(suite.stdout, /\[observation band < 60\]   ok/, "the full-suite gate reports the low PSI observation band");
 });

@@ -1,6 +1,6 @@
 // @test-group product
 // gap-quay-init-rerun-skips-delivery-surface-convergence — a VALID config's re-run used to stop after
-// the config reconcile and never reach the create-if-absent delivery surface, so the Codex trio and
+// the config reconcile and never reach the create-if-absent delivery surface, so the host guide and
 // the `.gitignore` orphan-lock rules added by a later version never reached an existing project.
 //
 // Run: node --test packages/quay/test/init-rerun-convergence.test.mjs
@@ -18,7 +18,7 @@ import { CLOSED_SET_ITEMS } from "../src/init.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const quayBin = QUAY_CLI;
 // The plugin root of THIS checkout (main checkout or task worktree) — passed explicitly so the
-// runtime-artifact manifest is found and the Codex trio names the vendored dist bundle.
+// runtime-artifact manifest is found and the host guide names the user-space MCP channel.
 const pluginRoot = path.resolve(__dirname, "..", "..", "..", "plugin");
 const skillPath = path.resolve(__dirname, "..", "..", "..", "plugin", "skills", "init", "SKILL.md");
 
@@ -47,26 +47,30 @@ function runInitJson(dir, extra = []) {
   return JSON.parse(stdout);
 }
 
-const TRIO = [".codex/config.toml", ".agents/skills", "AGENTS.md"];
+const HOST_SURFACE = [".agents/skills", "AGENTS.md"];
 const LOCK_RULES = ["goals/*.lock", "adr/*.lock", "docs-managed/*.lock", "meta/*.lock"];
 
-// ── AC1: a valid config + a missing Codex trio is restored on re-run ────────────────────────────────
-test("rerun: valid config + missing Codex trio restores all three (AC1)", () => {
+// ── AC1: a valid config + a missing host surface is restored on re-run ──────────────────────────────
+test("rerun: valid config + missing host surface restores both (AC1)", () => {
   const dir = tmpDir("ac1");
   runInit(dir);
 
-  // Simulate "an older project that predates the Codex trio laydown": remove all three.
-  fs.rmSync(path.join(dir, ".codex", "config.toml"), { force: true });
+  // Simulate an older project that predates the host guide laydown: remove both items.
   fs.rmSync(path.join(dir, ".agents", "skills"), { recursive: true, force: true });
   fs.rmSync(path.join(dir, "AGENTS.md"), { force: true });
+  // An older init may also have left a project-scoped Codex config; convergence must NOT recreate it.
+  fs.rmSync(path.join(dir, ".codex"), { recursive: true, force: true });
 
   const report = runInitJson(dir);
   assert.ok(["unchanged", "reconciled"].includes(report.outcome), `unexpected outcome ${report.outcome}`);
-  assert.deepEqual([...report.deliverySurfaceAdded].sort(), [...TRIO].sort());
+  assert.deepEqual([...report.deliverySurfaceAdded].sort(), [...HOST_SURFACE].sort());
 
-  assert.ok(fs.statSync(path.join(dir, ".codex", "config.toml")).isFile(), ".codex/config.toml must be a file");
   assert.ok(fs.statSync(path.join(dir, ".agents", "skills")).isDirectory(), ".agents/skills must be a directory");
   assert.ok(fs.statSync(path.join(dir, "AGENTS.md")).isFile(), "AGENTS.md must be a file");
+  assert.ok(
+    !fs.existsSync(path.join(dir, ".codex", "config.toml")),
+    "re-run must not lay a project-scoped .codex/config.toml (user-space decision, 2026-12-07)"
+  );
 });
 
 // ── AC2: a valid config + a `.gitignore` missing the orphan-lock entries gains each exactly once ────
@@ -123,6 +127,7 @@ test("no-overwrite: pre-existing custom AGENTS.md and .codex/config.toml stay by
   const customAgents = "# AGENTS.md\n\ncustom consumer content\n";
   const customCodex = "# consumer-owned config.toml\n[custom]\nkey = \"value\"\n";
   fs.writeFileSync(agents, customAgents, "utf8");
+  fs.mkdirSync(path.dirname(codex), { recursive: true });
   fs.writeFileSync(codex, customCodex, "utf8");
 
   runInit(dir);

@@ -96,11 +96,14 @@ extract
 
 ## Blocker
 
-**2026-11-06T08:18:46.392Z — worker 未落地（exited-not-landed）**
+**2026-11-06T09:28:50.802Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: oom-killed (2) — recovery red set is NOT a subset of the develop baseline red set: added=plugin/test/archive-exclusion-wiring.test.mjs changed=- — needs a code fix
+- 未落地原因：step=suite: incomplete suite (897/994 files) oomKill=1 — recovery baseline-equivalence not evaluable at concurrency 16 — needs a code fix
 - run_id：wk-prod-anchor
-- session_id：773208ce-65bb-4efb-83c0-f407058089c0
+- session_id：5b584620-f65e-41c0-b911-2ff71782169a
 
+## Re-dispatch（2026-12-12，人裁定：重派；按顺序排第二个，等 readtasks 落地后再改 status）
 
-2026-11-06 人工暂停（宿主降载期间）：本任务上一轮已实现但在 merge-develop 步骤反复失败（worktree 内有未提交改动阻止 merge），本次运行中已被人工终止（suite 峰值 32.8 GB / ~60 核 esbuild）。恢复条件：先清干净该 worktree 的未提交改动，宿主 loadavg 回落后改回 ready 重派。
+- develop 侧复核：`'loop:' must be a mapping` 信封今天在 **9 个文件 / 13 处**，其中 `plugin/scripts/host-readiness-probe.ts`（2026-12-10 新增，晚于本分支）带了一份**新拷贝** ⇒ 按硬规则 5b 必须一并纳入 `loop-section-config.ts` 的委派与位置判据，并把该文件加入 Touches。
+- `git merge-tree` 试合冲突：`capability-catalog-declarations.json`、`design-evolution-readings.ts`、本任务体。
+- 落地前必须：merge develop → 覆盖新拷贝 → 更新位置判据的期望集合 → 跑 `plugin/test/loop-section-config.test.mjs` 与 scoped 门 → 机械 fan-in 全量 suite。

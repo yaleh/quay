@@ -52,6 +52,18 @@ export function parseTrigger(s) {
   throw new Error(`routine-scheduler: invalid trigger "${s}" — must be "every(N)", "interval:<N>m", or "on(<event>)"`);
 }
 
+// ── intervalMinutesOf ───────────────────────────────────────────────────────────────────────────
+// The cadence a trigger expresses, in MINUTES, or `null` when it is not a time quantity at all
+// (`every(N)` / `on(<event>)`). ONE implementation of "how often does this say", so a consumer that
+// wants to COMPARE two declarations (the schedule-conformance check) does not re-implement the
+// grammar — and so `interval: 1440 m` (spacing variance the grammar accepts) compares equal to
+// `interval:1440m` instead of failing a string comparison. `null` is its own value, never 0 and
+// never a default: a non-interval trigger has no minutes, which is a different fact from 0 minutes.
+export function intervalMinutesOf(trigger: any): number | null {
+  const t = typeof trigger === "string" ? parseTrigger(trigger) : trigger;
+  return t && t.kind === "interval" && Number.isInteger(t.minutes) ? t.minutes : null;
+}
+
 // ── isDue ────────────────────────────────────────────────────────────────────────────────────────
 // state: { iteration?: number, event?: string, now?: number, lastRun?: number }.
 //   every(N)     — fires when iteration > 0 and iteration % N === 0 (LEGACY iteration-based).

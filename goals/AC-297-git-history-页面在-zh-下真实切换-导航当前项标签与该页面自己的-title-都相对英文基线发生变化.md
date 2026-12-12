@@ -97,7 +97,7 @@ criterion: >-
   is the shared exit of EXACTLY TWO branches -- no-running-serve-instance and
   no-derivable-address -- and both of them say "I cannot evaluate this HERE",
   not "this is false". This repo already fixed that convention everywhere else:
-  packages/quay/src/goal-store.ts reserves exit-code 3 for NOT-EVALUATED (its
+  packages/quay/src/core/goal-store-rotation.ts reserves exit-code 3 for NOT-EVALUATED (its
   own words: "I cannot evaluate this HERE" must not share an output shape with
   "this is false"), acceptance-runner.ts's verdictFromAcceptance maps code 3 to
   verdict "not-evaluated" (NOT_RUNNABLE_EXIT_CODES holds only 126/127, NOT 3),

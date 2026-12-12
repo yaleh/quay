@@ -1553,6 +1553,133 @@ test("AC6 (判定函数本身可区分三态) — 可弃 / 不可弃【带成因
   assert.equal(discardedCommitsAreDisposable(nongit).reason, "unreadable", "读不懂是与「不可弃」可区分的独立取值");
 });
 
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// git C-quote 击穿路径判据（gap-meta-discardedtouchedpaths）
+//
+// 生产读数（2026-12-06T22:48:17Z，meta-driver 机械采集）：`syncHealth.lastDocToDevelop = "refused"`，
+// 成因 `reason=non-doc-paths, offendingPaths=["goals/AC-950-\346…md"]` —— develop..HEAD 里唯一一条
+// 提交只碰 `goals/AC-950-<中文>.md`，但 `git log --name-only` 默认把非 ASCII 文件名输出成 C-quoted
+// 形态（前导 `"` + 八进制转义），`isDiscardableSurfacePath` 的逐字节匹配遂判它**不是** doc 路径
+// ⇒ take-develop 每 tick 拒绝、同步永久冻结（冻结期间不算「成功」，阻塞靠该读数升级）。
+//
+// 修法 = 四处输出路径的 git 调用都带 `-c core.quotepath=false`（硬规则 5b：同载体内成簇的兄弟实例
+// 一起修——`git log --name-only` / `git ls-tree --name-only` / `git status --porcelain` 三件事在
+// 实测里都 C-quote：见本文件顶部注释）。下面的用例各自对应一处调用点，且都【从生产入口读】，
+// ⛔ 不 mock：改坏任一处 ⇒ 对应臂变红（DoD「判据能取假」）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** 可弃性夹具：base 提交 → 分叉 author 上一条只碰 `rel` 的提交 → develop 上一条独立提交。
+ *  （与任务 AC 里的 `fixture()` 同形；`rel` 的目录由本函数创建。） */
+function makeDiscardFixture(tag, rel) {
+  const root = makeGitRoot(tag);
+  fs.writeFileSync(path.join(root, "tasks", "base.md"), "---\nid: base\nstatus: ready\n---\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "branch", "develop");
+  git(root, "checkout", "-q", "-b", "author");
+  const f = path.join(root, rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, "x\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "author-only");
+  git(root, "checkout", "-q", "develop");
+  fs.writeFileSync(path.join(root, "tasks", "dev.md"), "---\nid: dev\nstatus: ready\n---\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "dev");
+  git(root, "checkout", "-q", "author");
+  return root;
+}
+
+test("quotepath AC1 (正臂) — 非 ASCII 文件名的 goals/ 提交被判可弃（disposable:true）", (t) => {
+  const cases = ["goals/AC-950-中文目标.md", "goals/AC-951-中文.md", "docs/references/维度边界.md"];
+  for (const rel of cases) {
+    const root = makeDiscardFixture(`qp-doc-${Buffer.from(rel).toString("hex").slice(0, 8)}`, rel);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    // 前置：git 默认确实会 C-quote 这条路径（否则本用例空转 —— 硬规则 4 的「判据能取假」）。
+    const quoted = execFileSync("git", ["-C", root, "log", "--pretty=format:", "--name-only", "develop..HEAD"],
+      { encoding: "utf8" }).split("\n").filter(Boolean);
+    assert.equal(quoted.length, 1, "前置：恰一条被丢弃的提交");
+    assert.match(quoted[0], /^".*"$/, "前置：非 ASCII 路径默认被引号包住");
+    assert.match(quoted[0], /\\[0-7]{3}/, "前置：引号内是八进制转义形态（与生产读数同形）");
+    const v = discardedCommitsAreDisposable(root);
+    assert.deepEqual(v, { disposable: true, reason: "disposable", offendingPaths: [] },
+      `${rel} 只碰 DOC_SURFACES ⇒ 必须可弃（C-quote 不得再把合法 doc 路径判成越界）`);
+  }
+});
+
+test("quotepath AC1 (负臂) — packages/ 代码提交仍判 non-doc-paths（守卫不被放宽）", (t) => {
+  const root = makeDiscardFixture("qp-code", "packages/quay/src/x.ts");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(discardedCommitsAreDisposable(root),
+    { disposable: false, reason: "non-doc-paths", offendingPaths: ["packages/quay/src/x.ts"] },
+    "代码路径仍必须阻断 take-develop —— quotepath=false 不得把守卫放宽成「什么都可弃」");
+});
+
+test("quotepath sibling① — lsTreeDir 的 tasks/*.md 计数认得非 ASCII 文件名（develop 无板 ⇒ 仍拒绝）", (t) => {
+  // HEAD 的任务板只有【非 ASCII 文件名】的任务（⛔ 不掺任何 ASCII .md，否则 pre-fix 也会数出 1）；
+  // develop 侧删掉整个 tasks/、且再无别的 .md ⇒ boardOnHead 必须是 1（pre-fix 被 `.endsWith(".md")`
+  // 过滤掉成 0 ⇒ 条件② 不触发 ⇒ 允许 reset 抹掉任务板）。
+  const root = makeGitRoot("qp-board");
+  fs.writeFileSync(path.join(root, "tasks", "任务-中文.md"), "---\nid: 任务-中文\nstatus: ready\n---\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "board with a non-ASCII task file");
+  git(root, "branch", "develop");
+  git(root, "checkout", "-q", "-b", "author");
+  git(root, "checkout", "-q", "develop");
+  git(root, "rm", "-q", "-r", "tasks");
+  git(root, "commit", "-q", "-m", "develop-side: legacy tree without a task board");
+  git(root, "checkout", "-q", "author");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const v = discardedCommitsAreDisposable(root);
+  assert.equal(v.disposable, false, "⛔ 允许 reset 会把 HEAD 的任务板清零");
+  assert.equal(v.reason, "develop-missing-task-board", "重命名/删除路径须被数出来 ⇒ 成因落在 ②");
+});
+
+test("quotepath sibling② — workingTreeDirtiness 的路径是原始 UTF-8（⛔ 不是 C-quoted 文本）", (t) => {
+  const root = makeGitRoot("qp-status");
+  fs.writeFileSync(path.join(root, ".gitignore"), ".quay/*.jsonl\n");
+  git(root, "add", "-A"); git(root, "commit", "-q", "-m", "baseline");
+  const rel = "goals/AC-950-中文目标.md";
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), "x\n");
+  const relDirty = "goals/AC-952-中文.md";
+  fs.mkdirSync(path.dirname(path.join(root, relDirty)), { recursive: true });
+  fs.writeFileSync(path.join(root, relDirty), "x\n");
+  git(root, "add", relDirty); git(root, "commit", "-q", "-m", "tracked");
+  fs.writeFileSync(path.join(root, relDirty), "y\n"); // 已跟踪未提交改动
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const dirt = workingTreeDirtiness(root);
+  assert.equal(dirt.readable, true);
+  // 前置：默认 porcelain 确实 C-quote（本用例不空转）。
+  assert.match(git(root, "status", "--porcelain", "--untracked-files=all"), /^ M "/m, "前置：默认输出被引号包住");
+  assert.deepEqual(dirt.untracked, [rel], `未跟踪读数须是原始路径，实得 ${JSON.stringify(dirt.untracked)}`);
+  assert.deepEqual(dirt.trackedDirty, [relDirty], `已跟踪脏读数须是原始路径，实得 ${JSON.stringify(dirt.trackedDirty)}`);
+  assert.ok([...dirt.untracked, ...dirt.trackedDirty].every((p) => !p.includes('"') && !p.includes("\\")),
+    "路径里不得残留引号/八进制转义（它们会被原样写进拒绝事件，使读数不可与真实路径比对）");
+});
+
+test("quotepath sibling③ — listTaskFiles 认得非 ASCII 任务文件名 ⇒ 状态对齐不再静默跳过它", (t) => {
+  // doc 侧 done vs develop 侧 ready：优先级胜者是 doc 侧（done）⇒ 必须进 alignments 回写。
+  // pre-fix：ls-tree 输出 C-quoted ⇒ `.endsWith(".md")` 不命中 ⇒ 该任务【从未被扫描】，
+  // merge -X theirs 后它的状态被 develop 的 ready 静默盖掉（任务板状态损失，且无任何落痕）。
+  const root = makeGitRoot("qp-aligns");
+  const rel = "tasks/任务-中文.md";
+  fs.writeFileSync(path.join(root, rel), "---\nid: 任务-中文\nstatus: ready\n---\n");
+  git(root, "add", "-A"); git(root, "commit", "-q", "-m", "baseline");
+  git(root, "branch", "develop");
+  git(root, "checkout", "-q", "-b", "author");
+  fs.writeFileSync(path.join(root, rel), "---\nid: 任务-中文\nstatus: done\n---\n");
+  git(root, "add", "-A"); git(root, "commit", "-q", "-m", "tasks: done");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const scan = collectStatusAlignments(root, "author");
+  assert.equal(scan.alignments.get(rel), "done",
+    `doc 侧更前进的任务须被对齐，实得 ${JSON.stringify([...scan.alignments])}`);
+  assert.deepEqual(scan.notEvaluated, [], "非 ASCII 文件名 ⇒ 已评估，⛔ 不得落进「读不懂」");
+});
+
 test("AC4 (端到端负控制) — meta-cc 副本形态上跑一次【真实任务提交】路径：tasks/*.md 计数与提交数不减少", (t) => {
   // 走生产入口 markNeedsHuman（它 commitTaskFile 后调 syncDocDevelopBidirectional，与 promotion/worker
   // 驱动翻转同一条链），⛔ 不是直接调被测函数。

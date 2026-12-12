@@ -28,7 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { helpExit } from "./gate-script-base.ts";
+import { helpExit, isDirectEntry } from "./gate-script-base.ts";
 
 /** `--help` prints usage FIRST and exits 0, side-effect-free — the `-check.ts` contract pinned by
  *  plugin/test/help-contract-incompatible-behaviors.test.mjs. ⛔ Not optional: a `-check.ts` that
@@ -131,6 +131,6 @@ function main(argv: readonly string[]): number {
   return 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isDirectEntry(import.meta, undefined, "criterion-carrier-inline-check")) {
   process.exit(main(process.argv.slice(2)));
 }

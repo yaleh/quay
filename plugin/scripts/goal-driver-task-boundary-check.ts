@@ -41,7 +41,7 @@ import { fileURLToPath } from "node:url";
 // parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+import { flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 // lineOf / snippetOf now live once in source-text-lib.ts (semantic-dedup-scan `lineof-lineat`).
 import { lineOf, snippetOf } from "./source-text-lib.ts";
@@ -306,6 +306,6 @@ usage: node --no-warnings --experimental-strip-types plugin/scripts/goal-driver-
 
 // ⛔ argv1 必须留 undefined（让它读 process.argv[1]）：传本模块自身路径会使 basename 恒等于
 // expectedBase ⇒ 恒为真 ⇒ 被 import 时就跑一整轮（goal-driver.ts 同款注释）。
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "goal-driver-task-boundary-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

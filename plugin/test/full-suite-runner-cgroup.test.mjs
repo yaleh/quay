@@ -27,7 +27,7 @@ import { pidAlive, processGroupAlive, spawnKernelProcess } from "./helpers/spawn
 import { sharedHostCeilingBytes, listSharedHostScopes, SHARED_HOST_MIN_CEILING_BYTES, SHARED_HOST_OBSERVED_PEAK_BYTES } from "../scripts/driver-runtime.ts";
 // The ONE lane-scaled derivation lives in Core's systemd-scope.ts leaf (imported by both the plugin
 // side and the serve host) — the AC3 host-shape tests drive THAT function, ⛔ not a copy of it here.
-import { laneScaledScopeMemoryMax, SCOPE_ENVELOPE_LANE_HEADROOM, SCOPE_ENVELOPE_HOST_FRACTION } from "../../packages/quay/src/systemd-scope.ts";
+import { defaultScopeMemoryMax, laneScaledScopeMemoryMax, SCOPE_ENVELOPE_LANE_HEADROOM, SCOPE_ENVELOPE_HOST_FRACTION } from "../../packages/quay/src/systemd-scope.ts";
 
 import {
   isFailureLine,
@@ -121,6 +121,28 @@ import {
   poll,
   GREEN_SUITE,
 } from "./helpers/full-suite-runner-harness.mjs";
+
+// ── deliberate-OOM fixtures: a NAMED scope + a machine-readable marker (gap-oom-fixture-unit-naming-and-classifier)
+// Before this, a deliberate OOM control ran in an auto-named `run-uXXXX.scope`, INDISTINGUISHABLE in
+// `journalctl -k` from a real runaway (the 2026-12-11 reading: ~390 OOM kills/day, one real). Both halves
+// are needed and neither substitutes for the other: the UNIT NAME is what the kernel records in
+// `oom_memcg=` (plugin/scripts/oom-classify.ts reads it), and the MARKER is what the test's own stdout
+// carries — two independent carriers, so 「fixture ran」 is not self-certified (硬规则 4b).
+// The prefix is imported, ⛔ never re-typed here: one definition, in the classifier.
+import { NEGCTL_OOM_UNIT_PREFIX } from "../scripts/oom-classify.ts";
+
+/** Every deliberate OOM this file performs. The final test below pins the count to this constant, so
+ *  a new OOM fixture that forgets its marker/unit name is caught in the same file. */
+const EXPECTED_OOM_FIXTURE_MARKERS = 1;
+const OOM_FIXTURE_MARKERS = [];
+
+/** Print the machine-readable marker AND record the argv that was actually spawned, so the closing
+ *  test asserts the SPAWNED argv really carried the named unit (⛔ not merely that a marker was
+ *  printed). Called immediately before the spawn, after the argv is built. */
+function emitOomFixtureMarker({ site, unit, limit, argv }) {
+  OOM_FIXTURE_MARKERS.push({ site, unit, limit, argv });
+  console.log(`[quay-oom-fixture] unit=${unit} limit=${limit} expect=oom_kill`);
+}
 
 test("unit — the cgroup counter parsers handle the REAL cgroup v2 shapes", () => {
   assert.equal(parseCpuStatUsageUsec("usage_usec 963001371675\nuser_usec 419965954062\nsystem_usec 305143213852\n"), 963001371675);
@@ -1085,8 +1107,13 @@ test(
       // DECLARED value, still clamped by the host guard. Asserted by RE-RESOLVING it here rather than
       // by a literal — and the round's own evidence records the whole policy.
       const policy = resolveSuiteMemoryMax(root);
+      const declaredBytes = parseSystemdBytesToBytes(policy.declared);
+      assert.notEqual(declaredBytes, null, "the default declaration is a parseable size");
+      const expectedMemoryMax = String(Math.min(declaredBytes, policy.hostGuardBytes));
+      const expectedBound = declaredBytes > policy.hostGuardBytes ? "host-guard" : "declared";
       assert.equal(s.systemdRun.memoryMax, policy.memoryMax);
-      assert.equal(policy.declared, "16G");
+      assert.equal(policy.memoryMax, expectedMemoryMax, "the default applies unless this scope's host guard is tighter");
+      assert.equal(policy.declared, SUITE_MEMORY_MAX_DEFAULT);
       assert.equal(policy.declaredSource, "default");
       assert.equal(policy.actualConcurrency, null, "缺值 ≠ 0 — no usable history ⇒ null, never a fabricated 0");
       assert.equal(policy.perFileHighWaterBytes, null);
@@ -1099,7 +1126,7 @@ test(
       assert.equal(memEvidence.memoryMaxBytes, Number(policy.memoryMax), "the sampled ceiling is the declared one");
       assert.equal(memEvidence.memoryMaxPolicy.declared, "16G");
       assert.equal(memEvidence.memoryMaxPolicy.declaredSource, "default");
-      assert.equal(memEvidence.memoryMaxPolicy.bound, "declared");
+      assert.equal(memEvidence.memoryMaxPolicy.bound, expectedBound);
       assert.equal(memEvidence.memoryMaxPolicy.actualConcurrency, null, "the measurement rides the evidence as an explicit null");
       assert.ok(memEvidence.memoryMaxPolicy.hostGuardBytes > 0, "the host guardrail that bounded it is recorded");
       assert.equal(memEvidence.memoryMaxPolicy.laneScaledExceedsHostGuard, null, "un-computable ⇒ null, ⛔ not false");
@@ -1187,10 +1214,18 @@ for i in range(4000):
     bufs.append(bytearray(1024 * 1024))
 print('SURVIVED all allocations', flush=True)
 `;
-    const { code, out, err } = await spawnCmd([
-      "systemd-run", "--user", "--scope", "--quiet",
+    // gap-oom-fixture-unit-naming-and-classifier — the deliberate OOM's scope is NAMED. The kernel
+    // records this name in `oom_memcg=`, which is what lets oom-classify.ts tell this control from a
+    // real runaway instead of reverse-engineering the cgroup path and limit after the fact.
+    const unit = `${NEGCTL_OOM_UNIT_PREFIX}cgroup-${Date.now()}-${process.pid}.scope`;
+    // The literal `--unit=quay-negctl-oom-…` this fixture spawns (`${NEGCTL_OOM_UNIT_PREFIX}` above is
+    // the canonical constant; this comment is prose, the assertion in the closing test is the witness).
+    const argv = [
+      "systemd-run", "--user", "--scope", "--quiet", `--unit=${unit}`,
       "-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "python3", "-c", py,
-    ]);
+    ];
+    emitOomFixtureMarker({ site: "AC3-64M", unit, limit: "64M", argv });
+    const { code, out, err } = await spawnCmd(argv);
     const freeAfter = memAvailMb();
     assert.ok(!out.includes("SURVIVED"), `the memory hog was killed before completing (got: ${out}${err})`);
     assert.notEqual(code, 0, `the scoped hog exited non-zero (killed by the cgroup), got ${code}`);
@@ -1674,13 +1709,14 @@ test("AC2 — the effective MemoryMax comes from the DECLARED value, and the dec
   try {
     await withUndeclared(() => {
       const resolved = resolveSuiteMemoryMax(dir);
-      assert.equal(resolved.declared, "16G", "the human-ruled baseline is the declared default");
+      assert.equal(resolved.declared, SUITE_MEMORY_MAX_DEFAULT, "the human-ruled baseline is the declared default");
       assert.equal(resolved.declaredSource, "default", "…and it is the DEFAULT, not an env/config value");
-      assert.equal(resolved.bound, "declared", "the declared value is what applied (⛔ not raised to the host fraction)");
-      assert.equal(resolved.memoryMax, String(16 * GIB), "16 GiB, in bytes");
-      // The declared value is clamped only by the host bound (this host's is far above 16 GiB).
+      const declaredBytes = parseSystemdBytesToBytes(resolved.declared);
+      assert.notEqual(declaredBytes, null, "the default declaration is a parseable size");
+      const expectedMemoryMax = Math.min(declaredBytes, resolved.hostGuardBytes);
+      assert.equal(Number(resolved.memoryMax), expectedMemoryMax, "the declared default applies unless the host guard is tighter");
+      assert.equal(resolved.bound, declaredBytes > resolved.hostGuardBytes ? "host-guard" : "declared");
       assert.ok(Number(resolved.memoryMax) <= resolved.hostGuardBytes, "never above the host guardrail");
-      assert.equal(Number(resolved.memoryMax), Math.min(16 * GIB, resolved.hostGuardBytes));
       // The state-dir-free default resolution uses the host's CAPACITY only — ⛔ not the live
       // same-kind scope count (that is per-run input, resolved by `resolveSuiteMemoryMax`).
       assert.equal(defaultSuiteMemoryMax(), String(Math.min(16 * GIB, sharedHostCeilingBytes(readEffectiveTotalMemBytes(), null))));
@@ -1824,8 +1860,12 @@ test("AC3/DoD — the diagnostic can NEVER raise the effective MemoryMax above t
     // supply a declaration either, or the assertion would just re-read the ambient value).
     const wild = await withUndeclared(() => resolveSuiteMemoryMax(dir));
     assert.equal(wild.laneScaledEstimateBytes > 16 * GIB, true, `the diagnostic DOES react to the measurement (${(wild.laneScaledEstimateBytes / GIB).toFixed(1)} GiB)`);
-    assert.equal(wild.memoryMax, String(16 * GIB), "⛔ but the effective MemoryMax is STILL the declared 16 GiB");
-    assert.equal(wild.bound, "declared");
+    const declaredBytes = parseSystemdBytesToBytes(SUITE_MEMORY_MAX_DEFAULT);
+    assert.notEqual(declaredBytes, null, "the default declaration is a parseable size");
+    const baselineMemoryMax = String(Math.min(declaredBytes, wild.hostGuardBytes));
+    const baselineBound = declaredBytes > wild.hostGuardBytes ? "host-guard" : "declared";
+    assert.equal(wild.memoryMax, baselineMemoryMax, "the diagnostic does not raise the host-guarded default ceiling");
+    assert.equal(wild.bound, baselineBound);
 
     // A wide measured concurrency alone must not move it either.
     fs.writeFileSync(
@@ -1834,7 +1874,8 @@ test("AC3/DoD — the diagnostic can NEVER raise the effective MemoryMax above t
     );
     const wide = await withUndeclared(() => resolveSuiteMemoryMax(dir));
     assert.equal(wide.actualConcurrency, 128, "the reader reports the wide concurrency it measured");
-    assert.equal(wide.memoryMax, String(16 * GIB), "…and the ceiling is untouched by it");
+    assert.equal(wide.memoryMax, baselineMemoryMax, "…and the effective ceiling is untouched by measured concurrency");
+    assert.equal(wide.bound, baselineBound);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1944,7 +1985,7 @@ test(
     // A REAL cgroup construction (systemd-run --scope), ⛔ not a mock. The unit name deliberately does
     // NOT match quay's own envelope prefixes ⇒ it stands in for an EXTERNAL cap (container / VM / slice).
     const unit = `quay-suite-memtest-${Date.now()}-${process.pid}.scope`;
-    const probe = `import(${JSON.stringify(RUNNER)}).then(m=>console.log(JSON.stringify({effective:m.readEffectiveTotalMemBytes(),memoryMax:m.DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax,hostDefault:m.defaultSuiteMemoryMax(),totalmem:require("os").totalmem()}))).catch(e=>{console.error(e);process.exit(1)})`;
+    const probe = `import(${JSON.stringify(RUNNER)}).then(m=>console.log(JSON.stringify({effective:m.readEffectiveTotalMemBytes(),memoryMax:m.DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax,hostDefault:m.defaultSuiteMemoryMax(),declared:m.declaredSuiteMemoryMax(),totalmem:require("os").totalmem()}))).catch(e=>{console.error(e);process.exit(1)})`;
     const { code, out, err } = await spawnCmd([
       "systemd-run", "--user", "--scope", "--quiet", "--unit", unit,
       "-p", "MemoryMax=4G", "-p", "MemorySwapMax=0",
@@ -1976,7 +2017,7 @@ test(
     // that 1G cap (0.5 × 1G = 512M) — the 2026-08-era bug in a new dress. A scope named
     // `quay-anchor-*` with a 1G cap must be IGNORED.
     const unit = `quay-anchor-fsr-probe-${Date.now()}-${process.pid}.scope`;
-    const probe = `import(${JSON.stringify(RUNNER)}).then(m=>console.log(JSON.stringify({effective:m.readEffectiveTotalMemBytes(),memoryMax:m.DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax,hostDefault:m.defaultSuiteMemoryMax(),totalmem:require("os").totalmem()}))).catch(e=>{console.error(e);process.exit(1)})`;
+    const probe = `import(${JSON.stringify(RUNNER)}).then(m=>console.log(JSON.stringify({effective:m.readEffectiveTotalMemBytes(),memoryMax:m.DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax,hostDefault:m.defaultSuiteMemoryMax(),declared:m.declaredSuiteMemoryMax(),totalmem:require("os").totalmem()}))).catch(e=>{console.error(e);process.exit(1)})`;
     const { code, out, err } = await spawnCmd([
       "systemd-run", "--user", "--scope", "--quiet", "--unit", unit,
       "-p", "MemoryMax=1G", "-p", "MemorySwapMax=0",
@@ -1994,11 +2035,16 @@ test(
       `a quay-anchor-* scope is our own guardrail ⇒ the reading falls through to the host total (MB-truncated), NOT the 1G we set; effective=${reading.effective} totalmem=${reading.totalmem}`,
     );
     assert.notEqual(reading.effective, 1024 * GIB, `effective (${reading.effective}) is the host total, ⛔ not the 1G we set on our own anchor-named scope`);
-    // The failing assertion this task fixes: the module-load template and the in-process convention
-    // must agree ACROSS PROCESSES. The template is the declared bytes; the guarded default is a pure
-    // function of this host's capacity (⛔ no live scope count) ⇒ both processes see the same value.
+    // The module-load template is declaration-only and must agree across processes. The guarded
+    // default, however, is derived from each process's effective cgroup capacity; systemd-run may
+    // place this probe outside the test runner's own cgroup, so compare against the probe's reading
+    // rather than assuming the parent and child see the same capacity.
     assert.equal(reading.memoryMax, DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax, "the module-load template agrees across processes (⛔ no scope-count contamination)");
-    assert.equal(reading.hostDefault, defaultSuiteMemoryMax(), "the HOST-GUARDED default agrees across processes too");
+    const remoteDeclaredBytes = parseSystemdBytesToBytes(reading.declared.value);
+    assert.notEqual(remoteDeclaredBytes, null, "the remote process must report its declaration");
+    const remoteHostGuardBytes = Number(defaultScopeMemoryMax(reading.effective, SCOPE_ENVELOPE_HOST_FRACTION));
+    const expectedRemoteDefault = remoteDeclaredBytes > remoteHostGuardBytes ? remoteHostGuardBytes : remoteDeclaredBytes;
+    assert.equal(reading.hostDefault, String(expectedRemoteDefault), "the guarded default follows the probe's own effective capacity and declaration");
   },
 );
 
@@ -2011,7 +2057,7 @@ test(
     // `memory.max=4G`. ⚠️ The two layers are chosen so the test DISCRIMINATES: the layer that must be
     // EXCLUDED (the anchor, 1G) is TIGHTER than the layer that must be CONSUMED (the child, 4G).
     const unit = `quay-anchor-fsr-nested-${Date.now()}-${process.pid}.scope`;
-    const probe = `import(${JSON.stringify(RUNNER)}).then(m=>console.log(JSON.stringify({effective:m.readEffectiveTotalMemBytes(),memoryMax:m.DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax,hostDefault:m.defaultSuiteMemoryMax(),totalmem:require("os").totalmem()}))).catch(e=>{console.error(e);process.exit(1)})`;
+    const probe = `import(${JSON.stringify(RUNNER)}).then(m=>console.log(JSON.stringify({effective:m.readEffectiveTotalMemBytes(),memoryMax:m.DEFAULT_SYSTEMD_RUN_LIMITS.memoryMax,hostDefault:m.defaultSuiteMemoryMax(),declared:m.declaredSuiteMemoryMax(),totalmem:require("os").totalmem()}))).catch(e=>{console.error(e);process.exit(1)})`;
     const inner = [
       "set -e",
       'P=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)',
@@ -2410,3 +2456,29 @@ test("AC1 negative control — a BARE spawn (no helper) leaks: the driver SURVIV
   });
   await sleep(50);
 });
+
+// ── the closing invariant: every deliberate OOM in THIS file is named and marked ─────────────────────
+// gap-oom-fixture-unit-naming-and-classifier — this test runs LAST (top-level tests run in declaration
+// order), so it sees every marker the OOM fixtures above emitted. It asserts the SPAWNED argv (recorded
+// by the emitter), ⛔ not a re-typed expectation: a fixture that changes its argv without changing this
+// file's contract goes red here instead of silently reverting to an auto-named scope.
+test(
+  "OOM fixture markers — every deliberate OOM in this file spawned a `--unit=quay-negctl-oom-…` scope and printed its marker",
+  { skip: systemdRunAvailable() ? false : "not-evaluated: systemd-run --user --scope unavailable on this host — no OOM fixture ran, so there is nothing to count" },
+  () => {
+    assert.equal(
+      OOM_FIXTURE_MARKERS.length,
+      EXPECTED_OOM_FIXTURE_MARKERS,
+      `this file performs ${EXPECTED_OOM_FIXTURE_MARKERS} deliberate OOM(s); got ${JSON.stringify(OOM_FIXTURE_MARKERS.map((m) => m.site))}`,
+    );
+    for (const m of OOM_FIXTURE_MARKERS) {
+      assert.ok(
+        m.unit.startsWith(NEGCTL_OOM_UNIT_PREFIX),
+        `${m.site}: the unit name must carry the classifier's prefix (${NEGCTL_OOM_UNIT_PREFIX}), got ${m.unit}`,
+      );
+      assert.ok(m.argv.includes(`--unit=${m.unit}`), `${m.site}: the spawned argv really carries --unit=${m.unit}: ${JSON.stringify(m.argv)}`);
+      assert.ok(m.argv.includes(`MemoryMax=${m.limit}`), `${m.site}: the marker's declared limit is the one the argv applies (${m.limit})`);
+      assert.ok(m.argv.includes("MemorySwapMax=0"), `${m.site}: the control must not escape into swap (else the limit is not what kills it)`);
+    }
+  },
+);

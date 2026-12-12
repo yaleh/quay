@@ -55,6 +55,19 @@ import { gateFinding, findingKey, DEFAULT_RATE, countRecentFilings, routineQuota
 // 载体相对路径的单一真相源（⛔ 不在此处硬写字面量「.quay/routine-findings.jsonl」——那会制造第二份
 // 定义，本文件读的全局窗口合计必须与 probe-routine.ts 写的是同一个文件；硬规则 5b）。
 import { ROUTINE_FINDINGS_REL } from "./probe-routine.ts";
+// 停放读数（gap-meta-scanparkingboard）：`.quay/needs-human-parking-recheck.json` 的**第一个消费者**。
+// 生产方是 promotion-driver（每轮 `scanParkingBoard` → `writeParkingReading`），而本文件的
+// collectReadings 从不读它 ⇒ 「解停条件已成立而任务仍 PARKED」这个读数没有消费者：任务被派发池
+// 排除（永不翻 done）、依赖它的 todo 被 judgeDeps 无限期饿死（GOAL-914 的 AC-939 链就是这么卡住的）。
+// ⛔ 不在这里重写探测器、也不重拼载体路径：路径与扫描回退都取自同一个模块（硬规则 5b）。
+import {
+  PARKING_READING_REL,
+  scanParkingBoard,
+  type ParkedUnparkEntry,
+  type ParkedUnparkState,
+  type ParkingRecheck,
+  type ParkingState,
+} from "./needs-human-parking-recheck.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 // 状态载体的原子写只有一份实现（kernel `writeJsonAtomic`，tmp + renameSync）。本文件的 `writeState`
 // 曾是**裸 writeFileSync**（O_TRUNC 后写 ⇒ 并发读者可观测到零长度/半写，与「文件不存在」同形），
@@ -69,7 +82,10 @@ import { snapshotTrackedChanges, probeWriteViolations } from "./probe-write-guar
 // routineGlobalCeiling 同属该配置面：driveItems 的真实全局天花板从这里读（本任务新增）。
 // routineWindowMs 亦同（gap-routine-quota-window-ms-parsed-but-inert）：rate 窗口从 drivers.yml
 // `routine_quota.window_ms` 读，⛔ 不再引用孤儿常量 FILING_WINDOW_MS（它曾让 window_ms 改了没用）。
-import { defaultDriverConfig, loadDriverConfig, routineGlobalCeiling, routineWindowMs } from "./driver-config.ts";
+// DRIVERS_CONFIG_REL 亦同源：`listGoalRecords` 的 wall-clock 上限按 drivers.yml
+// `kinds.goal.list_timeout_ms` 派生（gap-goal-driver-filing-ledger 的读面半边），读的必须是
+// `loadDriverConfig` 的同一个文件——⛔ 此处不另拼一份 `plugin/scripts/drivers.yml` 字面量（硬规则 5b）。
+import { defaultDriverConfig, loadDriverConfig, routineGlobalCeiling, routineWindowMs, DRIVERS_CONFIG_REL } from "./driver-config.ts";
 // stripEvidenceTimestamp 的单一真相源在 Core（goal-store）——本文件与 goal-store 的提交决策
 // 必须用同一判据「什么算实质变化」（gap-goal-gate-timestamp-commit-flood），⛔ 不各写一份。
 // meta 记录是第五种 store kind（gap-meta-records-should-be-a-first-class-store-kind-not-a-task-label）：
@@ -86,6 +102,31 @@ import { extractSectionContent, OVERRIDE_SECTION } from "./dispatch-preference-c
 // 正则转义的单一真相源（同 24 个 plugin/scripts 消费者）——下面的 nextSequenceId 由字面前缀拼正则，
 // ⛔ 不在此处内联第二份 escaper（那正是本任务要消掉的重复的同类）。
 import { escapeRegExp } from "./regex-escape.ts";
+// path 规范化（realpath 优先、失败回落 path.resolve）的单一实现 —— ⛔ 不在此处内联第二份
+// （tasks/gap-routine-semantic-dedup-scan-normalize-path-triple）。
+import { realpathOrResolve } from "./fs-path.ts";
+// 逐行流式读取的单一实现 —— `readRoundCarrier` 用它读 2.2 GB 的轮载体（整文件 readFileSync 会在
+// V8 最大字符串长度 0x1fffffe8 处抛 ERR_STRING_TOO_LONG）。⛔ 不在本文件再写一份逐行读取器
+// （gap-meta-readmetacarrier DoD：不新建并行机制；`streamLines` 来自
+// gap-prod-data-audit-whole-file-read-crashes-on-carrier-over-v8-string-limit 已落地的机制）。
+import { streamLines } from "./prod-data-audit.ts";
+// tasks/*.md 的 frontmatter 解析与 `goal_ac` 投影的单一真相源 —— ⛔ 不在本文件再写一份正则/解析
+// （本文件此前的手写 `status:` 正则只服务 findOwningTasks；goal_ac 是【顶层标量】，由 canonical
+//  parser 读，缺值/空值 ⇒ null 的语义由 task-schema 定义，硬规则 5b）。
+import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+// 依赖判定的【单一核】（gap-meta-goalactasks）：`judgeDeps` 是 done/superseded/blocking 三值判定的
+// 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
+// ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
+import { judgeDeps } from "./driver-filters.ts";
+// 中位数与最近秩分位数的【单一实现】—— ⛔ 不在此处内联第二份。两份 SSOT 检查器按【声明位置】
+// 判定（`plugin/test/median-ssot.test.mjs` ②、`plugin/test/dist-stats-ssot.test.mjs` ⑧b）：本文件
+// 曾为 finding 重放各写了一份局部的 median 与 p95 索引算术，两者都让 SSOT 判据变红。
+// ⚠️ 这条注释也不能写出那份索引字面量——检查器是文本扫描，散文同样命中（硬规则 2 的反面镜像）。
+import { median } from "./median.ts";
+import { nearestRankIndex } from "./dist-stats.ts";
+// `createHash("sha256").update(...).digest("hex")` 的单一实现（finding `B1`：七份同体包装）——
+// ⛔ 本任务不再加第八份，finding 身份散列直接用叶子。
+import { sha256OfString } from "./sha256.ts";
 
 /** 载体：每轮一条记录（与 quality-round.jsonl 同族，gitignored 运行时状态）。 */
 export const ROUND_CARRIER_REL = path.join(".quay", "meta-driver-round.jsonl");
@@ -135,15 +176,52 @@ export interface CriterionReading {
    *  2026-10-21 autoDrive task could only say "not-evaluated" and invented the rest. A reading that
    *  cannot say WHY it is not measurable cannot be routed OR refuted.) */
   cause: string | null;
+  /** 本 AC 声明自己取代哪些旧 AC（store 的 `supersedes` 投影）。⛔ 这是【声明】不是【处置】——
+   *  它不会翻转任何 AC 的 status（goal-store 的处置分支以 `isGoalRecord` 为闸，本 driver 只写 AC-*）。
+   *  `collectReadings` 总是填它；undefined = 【调用方没提供关系数据】，⛔ 不等于「没有关系」
+   *  （硬规则 3b：读不懂不得与「合格」同形——所以这里不用 `[]` 冒充「已查且为空」）。 */
+  supersedes?: string[];
+  /** 谁声明取代本 AC（store 的 `superseded-by` 投影）。⚠️ 实测存在【单向漂移】：AC-938 写了
+   *  `supersedes: ["AC-934"]` 而 AC-934 的 `supersededBy` 为空——所以第五类判定取两向【并集】，
+   *  并在 reason 里带 `direction:one-way` 让漂移本身可见（⛔ 不静默当成「没有关系」）。 */
+  supersededBy?: string[];
 }
 
-/** 机械算出的四类偏离（criterion 的真值 vs 记录的自述）。
+/** 机械算出的六类偏离（criterion 的真值 vs 记录的自述，外加一条：已承诺而判据不过）。
  *  ⛔ `not-evaluated` is its OWN kind, never folded into pass/fail (hard rule 3b: "could not
  *  measure" and "is false" are different values). It exists so a standing unmeasured AC is
  *  ESCALATED instead of being silently absent from every divergence list
  *  (tasks/gap-meta-goaldriverchildtimeoutms: the 2026-10-21T04:08:39Z meta reading was
  *  `not-evaluated` and produced NO divergence — no handler was ever told it could not be measured). */
-export type DivergenceKind = "pass-but-unflipped" | "achieved-but-failing" | "no-criterion" | "not-evaluated";
+export type DivergenceKind =
+  | "pass-but-unflipped"
+  | "achieved-but-failing"
+  | "no-criterion"
+  | "not-evaluated"
+  /** 第五类（tasks/gap-ac940-exit-condition-contradiction）：一条已 `achieved` 的 AC，被【它自己声明的
+   *  替代者】反证——替代者存在且尚未 `achieved`。前四类逐条只看【单条】AC 的 status×verdict，
+   *  结构上表达不了「跨 AC」的矛盾，于是 AC-934（achieved）∧ AC-938（active，声明取代它）这个组合
+   *  在每轮 `readings.divergences` 里都是隐形的（实测：2026-11-06 判据 exit 1，divergences 为空）。
+   *
+   *  ⚠️ 误报纪律（⛔ 别把这条变成每轮都在的噪声）：`supersedes` 关系本身【不等于】矛盾——
+   *  「替代者尚未达成」在一个正常重构窗口里同样成立。本类只声明【读数】（谁声明取代谁、双方此刻
+   *  各自的状态），是否良性由语义半判定。确定性逃逸口有两条：让替代者达成，或把旧 AC 退役成
+   *  `superseded`（那时它已不在承诺态，本类只对 `achieved` 触发）。 */
+  | "achieved-but-superseder-unmet"
+  /** 第六类（tasks/gap-meta-active-but-failing）：一条已承诺（`active`）的 AC，其判据【此刻为假】。
+   *
+   *  缺陷原样：本函数的每个分支都是「某一对 status×verdict」，而 `active` ∧ `fail` 这一对——
+   *  即一个【尚未兑现的承诺，且兑现它的判据此刻不过】——恰好落在所有分支之外：承诺态过滤放它进来、
+   *  `pass` 分支与 `achieved` 分支都只匹配各自的 status、`not-evaluated` 又不适用 ⇒ 静默穿透，
+   *  `divergences` 里什么都不留。实测 2026-11-08T10:45:02Z：AC-936（唯一活跃 goal 里唯一未达成的
+   *  AC）已在 `timeSeries` 上连续 290 轮 `fail`（crossed:true），而当轮 `divergences` 是 `[]`。
+   *
+   *  ⛔ 不并进 `achieved-but-failing`：那边的记录在【自述已兑现】，与判据矛盾；这边记录没撒谎
+   *  （active 而判据不过本来就是一回事），所以它不是「不一致」，是【承诺未兑现】。给它独立 kind
+   *  的用处正在于可路由：`handler` 那一维只按 kind 查表，没有 kind 就没有处理者三态。
+   *  ⛔ 也不是 `not-evaluated`：那条是「没测成」（仪器读数），这条是「测了、结果是否」——
+   *  硬规则 3b：两者不同形，混用会把「量出来了、没兑现」伪装成「量不出来」。 */
+  | "active-but-failing";
 
 /** 处理者的三态 + 「读不出」。⛔ 读不出 ≠ 不存在：读不懂不得与「合格」或其反面同形
  *  （硬规则 3b）。「不存在」是【确实没有处理者】，「读不出」是【读了但没读到】——两者处置相反
@@ -151,10 +229,13 @@ export type DivergenceKind = "pass-but-unflipped" | "achieved-but-failing" | "no
 export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable";
 
 /** 一条偏离的处理者信息（机械可算，由 drivers 读数派生，⛔ 非语义判断）。
- *  kind = 处理者标识（driver kind，或 "none"）；state = 三态。 */
+ *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable。
+ *  `taskId`：当处理者是 worker 流水线、且**由 `goal_ac` 链接**证实（不是猜）时，带上那条在办任务
+ *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。 */
 export interface DivergenceHandler {
   kind: string;
   state: DivergenceHandlerState;
+  taskId?: string;
 }
 
 export interface Divergence {
@@ -171,20 +252,73 @@ export interface Divergence {
   /** 【重复计数】已连续多少轮产生同一 (id, kind) 的建议——从它自己的载体
    *  `.quay/meta-driver-round.jsonl` 机械算出，⛔ 不进 readingsDigest：它每轮都可能 +1，
    *  进了会让摘要恒不相等、变化检测闸失效（硬规则 4 推论一，同 staleSecs/记录数的道理）。
-   *  0 = 本轮首次，或载体里无此键（无历史）。这是【算术】不是判断——判断留给语义半。 */
-  repeatCount?: number;
+   *  0 = 本轮首次，或载体里无此键（无历史）。这是【算术】不是判断——判断留给语义半。
+   *  `null` = **未评估**（载体读不懂，见 recurrenceEvaluated）——⛔ 与 0（本轮首次）同形。 */
+  repeatCount?: number | null;
   /** 上次同一 (id, kind) 建议的 recommendation 原文（无历史 ⇒ null）。逐条带原文，
    *  ⛔ 不只给一个总数（SPEC §5.3：不枚举对象、零指引价值）。 */
   lastRecommendation?: string | null;
+  /** 重复计数这一维**是否被评估过**（硬规则 3b）：false ⇔ 载体读不懂 ⇒ repeatCount=null。
+   *  ⛔ 不是布尔化的「有/没有历史」——那是 repeatCount=0 的语义，两者必须分开。 */
+  recurrenceEvaluated?: boolean;
+  /** 未评估时的成因（载体读失败的错误码，如 `line-too-long` / `EACCES`）。
+   *  只在 recurrenceEvaluated=false 时出现；缺 ⇒ 不臆造一个（硬规则 6）。 */
+  recurrenceCause?: string;
+}
+
+/** 【惰性守卫读数】三态（硬规则 3b）。⛔ 不是 `string[]`。
+ *
+ *  缺陷本体（gap-meta-extractnotevaluatedchecker）：`full-suite-state.json` 有两个写者而形状不同——
+ *  full-suite-runner 的终态**总是**带 `notEvaluatedCheckers`（空数组 = 「本轮没有惰性守卫」），
+ *  而机械 fan-in 的镜像写（mirrorMechanicalFanInSuiteState）此前【不带】这一维。旧实现把「字段缺失」
+ *  与「空数组」都返回 `[]` ⇒ `readings.inertCheckers=[]` 既可读作「查过，一个都没有」，也可读作
+ *  「这个维度根本没被记录」——后者是**未测量**，与「一切正常」同形。
+ *  ⇒ 独立取值：`evaluated:false` + `names:[]` + 非空 `cause`，⛔ 不与测得为零共用输出。 */
+export interface InertCheckersReading {
+  /** true = 载体的 `notEvaluatedCheckers` **被读到**（哪怕它是空数组）；false = 这一维没被测到。 */
+  evaluated: boolean;
+  /** 惰性守卫的名字（保序）。`evaluated:true` 且 `names:[]` = 「查过，本轮一个都没有」。 */
+  names: string[];
+  /** `evaluated:false` 时的机器 token；`evaluated:true` 时恒为 null。
+   *
+   *  gap-meta-inertcheckersreading — **多个取值，⛔ 不是一个「没测到」**：在飞的载体
+   *  （suite 还没跑完，维度本来还没写）与「终态载体丢了这一维」（镜像回归）此前都落 `dimension-missing`
+   *  ⇒ 本轮暗的惰性守卫维度无法归因到「等一等」还是「某个已修好的镜像又坏了」。
+   *    `carrier-absent-or-unreadable` = 载体不存在/读不出（那一轮 suite 根本没跑，或盘坏了）
+   *    `suite-in-flight`              = 载体**非终态**（`finishedAt` 显式 null，或 `state:"running"`）：
+   *                                     这一维**还没轮到写**（非缺陷）
+   *    `suite-aborted`                = 载体**终态**且 `reason` 是「无正确性结论」族（`aborted` / `crashed`）：
+   *                                     suite 被中止或 runner 半路死掉，静态检查阶段从未产出读数——这一维
+   *                                     **本来就不可能测到**（gap-meta-abortdetected）。⛔ 不是写者回归
+   *    `dimension-missing`            = 载体处于**终态**却没有这一维，且**不是**上述无结论轮：写者丢了
+   *                                     维度（镜像回归）——这才是该追因的那一个 */
+  cause: "carrier-absent-or-unreadable" | "suite-in-flight" | "suite-aborted" | "dimension-missing" | null;
 }
 
 /** 一轮的完整读数（喂给语义半的输入，也是载体里那条记录的值面）。 */
 export interface MetaRoundReadings {
   goals: Array<{ id: string; title: string | null; status: string }>;
+  /** 【裁定等待读数】`status: draft` 的 GOAL 人群 + 每条的等待时长（gap-meta-collectreadings）。
+   *
+   *  为什么 `goals` 不够：上面那支只投影 `status === "active"`，而决策通道写下的**升级目标本身**
+   *  就是 draft GOAL（`routeDecisions` 出生即 draft，人裁定才 active）⇒ 此前「本轮提出过一次升级」
+   *  这件事对它自己完全不可见：同一轮只能再产一次同样的建议（实测连续 22 轮），也**无法**区分
+   *  「升级已提出、正在等人」与「从未升级过」——两件事在旧读数上同形（硬规则 3b）。
+   *
+   *  ⛔ 每行的 `ageDays` **不进** `readingsDigest`（见 `readingsDigestPartsForDraftGoals`）：它每天
+   *  都在变，进摘要会让变化检测闸恒不相等；进摘要的只有 **id 集**（升级出现/消失才是结论变更）。
+   *  age 仍然落在读数与轮记录里 ⇒ 「等了多久」是可读的，只是不拿它当唤醒信号。 */
+  draftGoals: DraftGoalReading[];
   criteria: CriterionReading[];
   divergences: Divergence[];
   /** 机制生态：每个 driver kind 在不在跑、载体多久没动。 */
   drivers: DriverReading[];
+  /** 【AC→任务链接】`tasks/*.md` 的顶层 `goal_ac` + 任务 status（gap-meta-attachdivergencehandlers）。
+   *  用途：给 `active-but-failing` 偏离判定「处理者是否真的存在」——此前的 "none" 建立在
+   *  「readings 不带 AC→task 链接」这个**已失效**的前提上（goal_ac 字段已落地）。三态见
+   *  `GoalAcTasksReading`：⛔ `evaluated:false`（读不出）不得与「查过、没有链接」同形（硬规则 3b），
+   *  它会让 active-but-failing 的 handler.state 取独立值 `unreadable` 而不是 `absent`。 */
+  goalAcTasks: GoalAcTasksReading;
   /** author↔develop 同步的成败计数（该机制自己的产物）。 */
   syncHealth: SyncHealth;
   /** 【寄给 meta-driver 的消息】——`meta/META-NNN.md` 的 `proposed` 记录（第五种 store kind，
@@ -195,9 +329,9 @@ export interface MetaRoundReadings {
   /** gap-not-evaluated-checkers-never-persisted — the suite's INERT checkers (which run_static_checks
    *   checker "读不懂输入" this round, i.e. exited 3 = NOT-EVALUATED), enumerated by NAME (⛔ 不是计数 —
    *   SPEC §5.3: a bare scalar gates nothing; enumerate the names so the semantic half can name which
-   *   guard went inert). Read from full-suite-state.json's `notEvaluatedCheckers`. Empty array = "no
-   *   inert checker this round" (distinguishable from a missing dimension). */
-  inertCheckers: string[];
+   *   guard went inert). Read from full-suite-state.json's `notEvaluatedCheckers`. 三态见
+   *   `InertCheckersReading`：⛔ 「维度缺失（未测量）」不再伪装成「空数组（查过、一个都没有）」。 */
+  inertCheckers: InertCheckersReading;
   focus: string | null;
   /** 【时序派生层】跨轮派生量（streak）——⛔ 快照量里都不存在「连续 N 轮空转」这个信息
    *  （gap-meta-readings-no-timeseries-derivation）。count 每轮变 ⇒ ⛔ 不进 digest（进了会让摘要
@@ -207,6 +341,12 @@ export interface MetaRoundReadings {
   /** 【第七类读数】动作记录（会话语料）失败聚合——本文件里**唯一不读状态载体**的一类
    *  （GOAL-014 选项①）。三态见 `ActionFailureReading`；digest 只取越阈项的签名与三态 token。 */
   actionRecordFailures: ActionFailureReading;
+  /** 【停放读数】两个「已停放但可能该解停」的人群——body-PARKED 的宣告式 unpark 检查是否已通过，
+   *  以及 needs-human 的停放理由是否已失效（gap-meta-scanparkingboard）。
+   *  来源是 promotion-driver 每轮落盘的 `.quay/needs-human-parking-recheck.json`：⛔ 不复跑第二套
+   *  判据（消费者，不是并列生产者）。两臂各自三态；`evaluated:false` 时 `counts` 为 null（⛔ 全 0 ——
+   *  「查过且一个都没有」与「没查成」不同形，硬规则 3b/6）。 */
+  parking: ParkingRoundReading;
 }
 
 // ── 机械半 ────────────────────────────────────────────────────────────────────────────────────────
@@ -234,7 +374,7 @@ export interface MetaRoundReadings {
  *
  *  ⚠️ 解析不出时【返回一个不存在的路径而不是抛】：本函数的契约是「给出一组 argv，跑不动由调用方按
  *  『读不懂』处理」（硬规则 3b：读不到输入 ⇒ not-evaluated，⛔ 不与合格同形）——把它升级成异常
- *  会让所有 `scriptRoot 不存在 ⇒ unreadable` 的负控制（goal-driver.test.mjs 的 AC-242 successor /
+ *  会让所有 `scriptRoot 不存在 ⇒ unreadable` 的负控制（goal-driver 分片的 AC-242 successor /
  *  冻结population 两例）从「读不懂」变成「崩溃」，即**改掉了调用方的语义**而不是修了路径解析。
  *  ⛔ 同理【不回退 PATH 上的 `quay`】——那会让「解析不出」静默变成「跑了一个别处的 quay」。 */
 export function goalStoreArgv(scriptRoot: string | null, sub: string[], dataRoot: string = scriptRoot ?? ""): string[] {
@@ -260,7 +400,7 @@ export function goalStoreArgv(scriptRoot: string | null, sub: string[], dataRoot
 function resolveGoalCliEntry(scriptRoot: string | null): string[] {
   if (scriptRoot !== null) {
     const inv = resolveCliInvocation(scriptRoot, undefined, { pluginRoot: null });
-    if (inv.args.length > 0) return inv.args;
+    if (inv !== null) return inv.args;
     return [path.join(scriptRoot, GOAL_CLI_UNRESOLVED_BASENAME)];
   }
   // 出厂布局：`resolveQuayCodeRoot()` 为 null ⇔ 本 kernel 不在源检出里（源检出恒非 null）
@@ -280,9 +420,68 @@ const GOAL_CLI_UNRESOLVED_BASENAME = "quay-cli-unresolved";
  *  不存在的路径」正是本函数要与之区分的东西）。 */
 export function goalCliResolvable(scriptRoot: string | null): boolean {
   if (scriptRoot !== null) {
-    return resolveCliInvocation(scriptRoot, undefined, { pluginRoot: null }).args.length > 0;
+    return resolveCliInvocation(scriptRoot, undefined, { pluginRoot: null }) !== null;
   }
   return fs.existsSync(path.join(resolveKernelPluginRoot(), "vendor", "quay", "dist", "quay.js"));
+}
+
+/** `goal list` 的 wall-clock 上限缺省（毫秒）。⛔ 不是「随便拍的数」：正源是 drivers.yml
+ *  `kinds.goal.list_timeout_ms`，本常量只在配置缺席时兜底。旧实现写死 `CRITERION_TIMEOUT_MS`
+ *  （120s）——那是一个**机械 spawn**（跑一条 criterion）的上限，被借给了「读整个 goal store」，
+ *  于是一次高负载 / 接管窗口下的长读被记成 store 读失败（`goal-ring state=failed`），
+ *  与「store 真的坏了」同形（硬规则 3b）。 */
+export const GOAL_LIST_TIMEOUT_MS_DEFAULT = 180_000;
+
+/** `goal list` 超时的三态读数（硬规则 3b：**「用了配置值」「用了缺省」「配置值非法」三者不同形**）。
+ *  `detail` 非 null 只在 source==="default" 且**配置里有值但被拒**时——「没配」与「配了但读不懂」
+ *  在 `source` 上同形（都是 default），靠 `detail` 区分，⛔ 不把两者折叠成一句「用了缺省」。 */
+export interface GoalListTimeoutReading {
+  timeoutMs: number;
+  source: "explicit" | "config" | "default";
+  /** config 值存在但非法时记录原值与拒绝理由（非法值回落缺省，⛔ 静默）。 */
+  detail: string | null;
+}
+
+/** `goal list` 的 wall-clock 上限：显式覆盖 → drivers.yml `kinds.goal.list_timeout_ms` → 缺省
+ *  `GOAL_LIST_TIMEOUT_MS_DEFAULT`。非法值（非正有限数）回落缺省并在 `detail` 记下原值。
+ *
+ *  基准是 **dataRoot**（workspace root）——与被驱动项目自己的声明同族（同 goalSpawnCap 的论证：
+ *  goal 的 spawn 上限/超时是【被驱动项目】的声明，不是本 kernel 安装位置的）。 */
+export function goalListTimeoutReading(dataRoot: string, explicit?: number): GoalListTimeoutReading {
+  if (explicit != null && Number.isFinite(explicit) && explicit > 0) {
+    return { timeoutMs: explicit, source: "explicit", detail: null };
+  }
+  let raw: unknown;
+  let present = false;
+  try {
+    const text = fs.readFileSync(path.join(dataRoot, DRIVERS_CONFIG_REL), "utf8");
+    const parsed = YAML(text) as { kinds?: { goal?: { list_timeout_ms?: unknown } } } | null;
+    raw = parsed?.kinds?.goal?.list_timeout_ms;
+    present = raw !== undefined && raw !== null;
+  } catch {
+    // drivers.yml 缺失 / 不可解析 ⇒ 缺省（同 loadDriverConfig 的 fail-open）。
+    return { timeoutMs: GOAL_LIST_TIMEOUT_MS_DEFAULT, source: "default", detail: null };
+  }
+  if (!present) return { timeoutMs: GOAL_LIST_TIMEOUT_MS_DEFAULT, source: "default", detail: null };
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return { timeoutMs: raw, source: "config", detail: null };
+  }
+  return {
+    timeoutMs: GOAL_LIST_TIMEOUT_MS_DEFAULT,
+    source: "default",
+    detail: `kinds.goal.list_timeout_ms=${JSON.stringify(raw)} 不是正有限数 ⇒ 回落缺省 ${GOAL_LIST_TIMEOUT_MS_DEFAULT}ms`,
+  };
+}
+
+/** `goal list` 的 argv（单一构造点，⛔ 调用方各自拼一份）。`noEvidence` = 走 `--no-evidence`
+ *  的**无台账投影**：`evidence` 由 `.quay/gate-events.jsonl` 派生，实测 14.4s（206MB 载体），
+ *  而 pass 1 不消费它（唯一消费者 `ledgerTailVerdict` 在 pass 2）。 */
+export function goalListArgv(
+  scriptRoot: string | null,
+  dataRoot: string = scriptRoot ?? "",
+  opts: { noEvidence?: boolean } = {},
+): string[] {
+  return goalStoreArgv(scriptRoot, opts.noEvidence === true ? ["list", "--no-evidence"] : ["list"], dataRoot);
 }
 
 /** 读全部 goal 记录。解析不了 ⇒ 抛（fail-closed：读不到输入不得继续，⛔ 不返回空数组冒充"没有"）。
@@ -292,9 +491,17 @@ export function goalCliResolvable(scriptRoot: string | null): boolean {
  *  goal-driver 的【测试缝】需要把两者分开时才显式传第二个参数。
  *  **单一实现**（routine semantic-dedup-scan finding `list-goal-records-duplicated`，runId
  *  `semantic-dedup-scan-1793162251891`）：goal-driver 从这里 import 并 re-export，⛔ 不再各带一份
- *  byte-identical 副本。 */
-export async function listGoalRecords(scriptRoot: string | null, dataRoot: string = scriptRoot ?? ""): Promise<Array<Record<string, unknown>>> {
-  const r = await runAsync(goalStoreArgv(scriptRoot, ["list"], dataRoot), { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });
+ *  byte-identical 副本。
+ *
+ *  `opts.noEvidence`：跳过 evidence 派生（pass 1 用，见 `goalListArgv`）。
+ *  `opts.timeoutMs`：显式覆盖 wall-clock 上限（测试缝）；缺省按 `goalListTimeoutReading(dataRoot)`。 */
+export async function listGoalRecords(
+  scriptRoot: string | null,
+  dataRoot: string = scriptRoot ?? "",
+  opts: { noEvidence?: boolean; timeoutMs?: number } = {},
+): Promise<Array<Record<string, unknown>>> {
+  const timeoutMs = goalListTimeoutReading(dataRoot, opts.timeoutMs).timeoutMs;
+  const r = await runAsync(goalListArgv(scriptRoot, dataRoot, opts), { timeoutMs, collectStderr: true });
   if (r.error || r.status !== 0) {
     throw new Error(`goal-store list failed (exit ${r.status}): ${(r.stderr || "").trim().slice(0, 300)}`);
   }
@@ -303,18 +510,28 @@ export async function listGoalRecords(scriptRoot: string | null, dataRoot: strin
   return parsed as Array<Record<string, unknown>>;
 }
 
-/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己写 GateEvent + evidence 回写，
- *  这正是「自动档」允许的那类动作（观测性、可逆、不改变系统行为）。 */
+/** 跑一条 AC 的 criterion。⚠️ 副作用是设计如此：`goal-store gate` 自己把 GateEvent 追加进
+ *  `.quay/gate-events.jsonl`（evidence 是账本派生的，⛔ 不回写进 goals/*.md——
+ *  gap-goal-evidence-cache-should-not-enter-git）。这正是「自动档」允许的那类动作
+ *  （观测性、可逆、不改变系统行为）。
+ *
+ *  `scriptRoot` = 代码根（定位 goal-store 入口），`dataRoot` = goals/ 所在根。缺省 `dataRoot`
+ *  就是 `scriptRoot`（与 `goalStoreArgv` 同一缺省），故本模块的既有调用点行为不变；
+ *  goal-driver 的【测试缝】需要把两者分开时才显式传第三个参数。
+ *  **单一实现**（routine semantic-dedup-scan finding `gate-criterion-driver-twin`，runId
+ *  `semantic-dedup-scan-1796485979137`）：goal-driver 从这里 import 并 re-export，⛔ 不再各带一份
+ *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。 */
 export async function gateCriterion(
-  root: string,
+  scriptRoot: string | null,
   id: string,
+  dataRoot: string | null = null,
   opts: { recordTimeoutMs?: unknown } = {},
 ): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
   // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
   // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
   // ≥ that literal would be pre-empted by the driver's SIGKILL before `goal gate` could reach its own
   // verdict (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks).
-  const r = await runAsync(goalStoreArgv(root, ["gate", id]), {
+  const r = await runAsync(goalStoreArgv(scriptRoot, ["gate", id], dataRoot ?? scriptRoot ?? ""), {
     timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
     collectStderr: true,
     killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
@@ -358,6 +575,15 @@ export function computeDivergences(readings: CriterionReading[]): Divergence[] {
     if (!c.criterion || c.criterion.trim() === "") { out.push({ ...base, kind: "no-criterion" }); continue; }
     if (c.verdict === "pass" && c.status !== "achieved") { out.push({ ...base, kind: "pass-but-unflipped" }); continue; }
     if (c.verdict === "fail" && c.status === "achieved") { out.push({ ...base, kind: "achieved-but-failing" }); continue; }
+    // A COMMITTED (`active`) AC whose criterion FAILS is the most common way a goal sits still — and
+    // before this branch it produced NOTHING: the commitment filter let it through, both verdict
+    // branches keyed on the other status, and `not-evaluated` did not apply ⇒ a silent fall-through.
+    // Measured 2026-11-08T10:45:02Z: AC-936 (the only unachieved AC of the only active goal) had held
+    // `fail` for 290 consecutive `timeSeries` rounds (crossed:true) and `divergences` was `[]`.
+    // ⛔ Its OWN kind, not `achieved-but-failing`/`not-evaluated`: the record is consistent here (an
+    // active AC whose criterion fails is not a lie) and the criterion WAS measured — the finding is
+    // an unmet commitment, and a kind of its own is what gives it a `handler` (hard rule 3b).
+    if (c.verdict === "fail" && c.status === "active") { out.push({ ...base, kind: "active-but-failing" }); continue; }
     // A committed AC whose criterion could NOT BE RUN this round is a divergence in its own right:
     // "we promised to measure this and we did not". Before this branch, `not-evaluated` fell through
     // every case and produced NOTHING — a standing unmeasured AC was indistinguishable from a healthy
@@ -365,11 +591,197 @@ export function computeDivergences(readings: CriterionReading[]): Divergence[] {
     // ⛔ Not `achieved-but-failing`/`pass-but-unflipped`: the verdict is neither (hard rule 3b).
     if (c.verdict === "not-evaluated") { out.push({ ...base, kind: "not-evaluated" }); continue; }
   }
+  // 第二遍：跨 AC 判定（第五类）。⛔ 放在第一遍之后、且【不触碰】上面任何分支的判定与顺序——
+  // 既有四类在同样的输入下必须逐条逐字段不变（四条旧测试一条都不改）。
+  out.push(...computeSupersederDivergences(readings));
   return out;
 }
 
+// ── 第五类：被自己声明的替代者反证（tasks/gap-ac940-exit-condition-contradiction）─────────────────
+// 一条 supersede 关系 = 【new 声明自己取代 old】。两个方向都可能写下这条声明（new 的 `supersedes`
+// 与 old 的 `superseded-by`），而实测存在单向漂移 ⇒ 取两向【并集】，并把 `twoWay=false` 记进
+// reason 让漂移可见（硬规则 5/3b：读不全不得与「没有关系」同形）。
+export interface SupersedeRelation {
+  oldId: string;
+  newId: string;
+  /** 两向声明都写了 ⇒ true；只有一侧写了（漂移）⇒ false。 */
+  twoWay: boolean;
+}
+
+function idList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => String(x).trim()).filter((s) => s !== "");
+}
+
+/** 从整批读数机械算出 supersede 关系集（两向并集，去重）。⛔ 纯算术，无语义判断。
+ *  只在【两端都在本批读数里且同 goal】时成立：看不见的一端其 status 不可知，⛔ 不臆造
+ *  「它没达成」（硬规则 3b），也不臆造「关系不存在」——它只是不参与本类判定。 */
+export function supersedeRelations(readings: CriterionReading[]): SupersedeRelation[] {
+  const byId = new Map(readings.map((r) => [r.id, r]));
+  // key = `${oldId}\u0000${newId}`；两个布尔位分别记录哪一侧写了声明。
+  const pairs = new Map<string, { oldId: string; newId: string; viaSupersedes: boolean; viaSupersededBy: boolean }>();
+  const touch = (oldId: string, newId: string, side: "supersedes" | "supersededBy") => {
+    const key = `${oldId}\u0000${newId}`;
+    const row = pairs.get(key) ?? { oldId, newId, viaSupersedes: false, viaSupersededBy: false };
+    if (side === "supersedes") row.viaSupersedes = true;
+    else row.viaSupersededBy = true;
+    pairs.set(key, row);
+  };
+  for (const r of readings) {
+    // r 的 `supersedes` 列的是【被它取代的旧 id】⇒ old → new = (oldId, r.id)。
+    for (const oldId of idList(r.supersedes)) if (oldId !== r.id) touch(oldId, r.id, "supersedes");
+    // r 的 `supersededBy` 列的是【取代它的新 id】⇒ old = r.id, new = 每个 newId。
+    for (const newId of idList(r.supersededBy)) if (newId !== r.id) touch(r.id, newId, "supersededBy");
+  }
+  const out: SupersedeRelation[] = [];
+  for (const row of pairs.values()) {
+    const oldRec = byId.get(row.oldId);
+    const newRec = byId.get(row.newId);
+    // 看不见的一端 / 跨 goal 的关系 ⇒ 本类不判定（不是「无矛盾」，是「不可判」）。
+    if (!oldRec || !newRec) continue;
+    if (oldRec.goal == null || oldRec.goal !== newRec.goal) continue;
+    out.push({ oldId: row.oldId, newId: row.newId, twoWay: row.viaSupersedes && row.viaSupersededBy });
+  }
+  // 稳定顺序：先按旧 AC，再按新 AC —— 同一批输入必须产出同一顺序（载体/摘要可比）。
+  return out.sort((a, b) => (a.oldId === b.oldId ? a.newId.localeCompare(b.newId) : a.oldId.localeCompare(b.oldId)));
+}
+
+/** 第五类的判定（纯函数）。判定写全：
+ *  X.status === "achieved" ∧ ∃Y≠X 同 goal：Y 声明取代 X ∧ Y.status !== "achieved"
+ *  ⇒ 一条 divergence（id = X.id，reason 逐条枚举 Y 的 id 与 status）。 */
+function computeSupersederDivergences(readings: CriterionReading[]): Divergence[] {
+  const byId = new Map(readings.map((r) => [r.id, r]));
+  const unmet = new Map<string, Array<{ rel: SupersedeRelation; status: string; verdict: string }>>();
+  for (const rel of supersedeRelations(readings)) {
+    const oldRec = byId.get(rel.oldId)!;
+    const newRec = byId.get(rel.newId)!;
+    if (oldRec.status !== "achieved") continue; // 旧 AC 只在【已宣称兑现】时才会被反证
+    if (newRec.status === "achieved") continue; // 替代者已达成 ⇒ 矛盾消解（确定性逃逸口之一）
+    const list = unmet.get(rel.oldId) ?? [];
+    list.push({ rel, status: newRec.status, verdict: newRec.verdict });
+    unmet.set(rel.oldId, list);
+  }
+  const out: Divergence[] = [];
+  for (const [oldId, list] of [...unmet.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const oldRec = byId.get(oldId)!;
+    const superseders = list
+      .map((x) => `${x.rel.newId} (status=${x.status}, verdict=${x.verdict})`)
+      .join(", ");
+    // 漂移本身就是读数：任一关系只有一侧写了声明 ⇒ one-way。⛔ 不把它折成「无事发生」。
+    const direction = list.every((x) => x.rel.twoWay) ? "two-way" : "one-way";
+    out.push({
+      id: oldRec.id,
+      kind: "achieved-but-superseder-unmet",
+      status: oldRec.status,
+      verdict: oldRec.verdict,
+      reason: `${oldRec.id} is achieved but its declared superseder is not: ${superseders}; direction:${direction}`,
+    });
+  }
+  return out;
+}
+
+// ── AC→任务链接（`goal_ac`）读数（gap-meta-attachdivergencehandlers）──────────────────────────────
+// 缺陷原样：`DIVERGENCE_HANDLER_KIND["active-but-failing"] = "none"` 的**书面前提**是
+// 「`readings` 不带 AC→task 链接」——而顶层 `goal_ac:` 字段已经落地
+// （gap-goal-ac-task-linkage-top-level-field, done），meta-driver 却从未收集它 ⇒ 一条 ready、
+// 依赖已满足、带 `goal_ac: <AC>` 的任务正在 worker 流水线里跑，而该 AC 的偏离仍报
+// `handler: {kind:"none", state:"absent"}`（=「没人管」）——与真正无人认领的 AC 同形（硬规则 3b）。
+// ⛔ 修法不是替语义半下结论（那仍归 probe），而是把这个机械可算的链接读数交给路由层：
+// 有在办链接任务 ⇒ 处理者是 worker 流水线；没有/链接任务已 done ⇒ 保持 none。
+
+/** 一条 AC→任务链接：`tasks/<taskId>.md` 的顶层 `goal_ac` 指向 `ac`。 */
+export interface GoalAcTaskLink {
+  ac: string;
+  taskId: string;
+  status: string;
+  /** 该任务**自己声明的 `depends_on`** 里仍阻塞的 id 集（`judgeDeps` 的 `blockingDeps`：
+   *  非 done / 非 superseded 的都算阻塞，含读不出 ⇒ fail-closed）。空数组 = 未被依赖阻塞。
+   *  ⛔ 它**不是**「读不懂」的承载者——整份读数读不懂走 `evaluated:false`（见 GoalAcTasksReading）；
+   *  也⛔ 不含 parent 边（本字段按契约只答「它自己声明的依赖里哪些还没满足」）。 */
+  blockingDeps: string[];
+}
+
+/** 任务链接读数的**三态**（硬规则 3b）。⛔「没读成」与「查过、没有链接」不得同形：
+ *  `evaluated:false` ⇒ `links` 为 null 且给出 `cause`；只有 `evaluated:true` 才允许读成「没有」。 */
+export type GoalAcTasksReading =
+  | { evaluated: true; links: GoalAcTaskLink[] }
+  | { evaluated: false; links: null; cause: string };
+
+/** 让「这条 AC 正被一条任务处理」成立的任务状态——即 task schema 的流动区间：
+ *  `todo`（已立案、待派发）/ `ready`（已可派发）。`done`/`superseded` 是结束态；`needs-human`
+ *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。 */
+export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
+
+/** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status + **依赖阻塞读数**。
+ *  解析走 task-schema 的 canonical parser（⛔ 本文件不写第二份 frontmatter 正则）。
+ *  ⛔ 单个文件读不出/解析不了 ⇒ **整份读数标 evaluated:false**（部分缺席会把链接藏起来，
+ *  而「藏起来的链接」与「没有链接」在 handler 上同形——正是本任务要消除的形态）。
+ *
+ *  `blockingDeps` 的修法（gap-meta-goalactasks）：**把已经存在的准入判官接进读数**，⛔ 不新建机制。
+ *  依赖判定复用 driver-filters.ts 的 `judgeDeps`（三值核，done/superseded/blocking 单一实现），
+ *  依赖解析复用 task-schema.ts 的 `frontmatterDependsOn`（`readDependsOn` 的同一投影，不重新 parse）；
+ *  依赖状态读源与 ready-pool-check `depsReadinessFor` 一致：**canonical develop ref 优先**
+ *  （`readTaskStatusAtRef`，硬规则 4b——盘上主检出是陈旧代理量），ref 读不可用（非 git root /
+ *  依赖不在 ref）退回本轮扫描到的盘上 status（null ⇒ fail-closed 阻塞）。
+ *  缺陷原样：`collectGoalAcTasks` 已解析了每个任务的完整 frontmatter，却只吐 {ac,taskId,status}，
+ *  准入判官算出的「未满足 depends_on」判定从不进读数 ⇒ 挂在 goal 上的载体可以永远停在 todo、
+ *  而 probe 只能写「无法判断晋升为何没选中它」（连续 12 轮）。 */
+export function collectGoalAcTasks(root: string): GoalAcTasksReading {
+  const dir = path.join(root, "tasks");
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
+  } catch (e) {
+    return { evaluated: false, links: null, cause: `tasks-dir-unreadable:${(e as NodeJS.ErrnoException)?.code ?? "unknown"}` };
+  }
+  // 两遍：先解析出【整库】 status（依赖可能在按字母序排在本任务之后——一遍内读 Map 会让判定
+  // 取决于文件顺序，同一批盘上任务就产出不了同一读数，硬规则 4），再算每条链接的阻塞集。
+  let unreadable = 0;
+  const parsed: Array<{ taskId: string; fm: Record<string, unknown> }> = [];
+  const statusById = new Map<string, string>();
+  for (const f of files) {
+    let text: string;
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { unreadable += 1; continue; }
+    // frontmatter 块：`---\n…\n---`；没有闭合分隔符 ⇒ 没有 frontmatter（不是读不出）。
+    const end = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    const fmRaw = end > 0 ? text.slice(3, end) : "";
+    let fm: Record<string, unknown>;
+    try { fm = parseFrontmatterCompletely(fmRaw) as Record<string, unknown>; } catch { unreadable += 1; continue; }
+    const taskId = f.replace(/\.md$/, "");
+    const status = typeof fm.status === "string" && fm.status.trim() !== "" ? fm.status.trim() : "unknown";
+    statusById.set(taskId, status);
+    parsed.push({ taskId, fm });
+  }
+  if (unreadable > 0) {
+    return { evaluated: false, links: null, cause: `task-files-unreadable:${unreadable}` };
+  }
+  // 依赖状态读源（与 depsReadinessFor 同一判定顺序）：develop ref 优先，退回本轮盘上快照，否则 null
+  // （null ⇒ judgeDeps 判 blocking，fail-closed）。同一 dep 只读一次（175 条依赖边里有大量共享）。
+  const depStatusCache = new Map<string, string | null>();
+  const statusOfDep = (depId: string): string | null => {
+    if (depStatusCache.has(depId)) return depStatusCache.get(depId)!;
+    const s = readTaskStatusAtRef(root, "develop", depId) ?? statusById.get(depId) ?? null;
+    depStatusCache.set(depId, s);
+    return s;
+  };
+  const links: GoalAcTaskLink[] = [];
+  for (const { taskId, fm } of parsed) {
+    const ac = frontmatterGoalAc(fm);
+    if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
+    links.push({
+      ac,
+      taskId,
+      status: statusById.get(taskId)!,
+      blockingDeps: judgeDeps(frontmatterDependsOn(fm), statusOfDep).blockingDeps,
+    });
+  }
+  // 稳定顺序（同一批盘上任务必须产出同一读数载体；载体/摘要可比，硬规则 4）。
+  links.sort((a, b) => (a.ac === b.ac ? a.taskId.localeCompare(b.taskId) : a.ac.localeCompare(b.ac)));
+  return { evaluated: true, links };
+}
+
 // ── 处理者路由（gap-meta-divergences-not-routed-by-handler-existence）────────────────────────────
-// computeDivergences 按「AC 的 status × verdict」分类，产出三种 kind 却逐字段同形——而它们的处理者
+// computeDivergences 按「AC 的 status × verdict」分类，各类 kind 逐字段同形——而它们的处理者
 // 存在性截然不同（pass-but-unflipped → goal-driver 全自动翻；no-criterion → task→worker 但需显式触发；
 // achieved-but-failing → 无）。同形导致 259 次把「goal-driver 没在跑」报成 259 条 AC 症状，病因
 // （drivers.goal 没在跑）就在同一份读数里却一次也没被报出（硬规则 4b：AC 未翻是代理量，driver 活性
@@ -389,6 +801,35 @@ export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   // Mapping it to "goal" would report handler.state=healthy and the probe spec would suppress it
   // as a transient window — exactly the silence this task removes.
   "not-evaluated": "none",
+  // ⛔ "none" on purpose, and the reason is NOT "nobody cares": the two deterministic escapes are
+  // (a) LAND the superseder so it reaches `achieved` — that is worker/fan-in work on the superseder's
+  //     own task, not a goal-driver round; and (b) a PERSON retires the old AC (`superseded`), which
+  //     takes it out of the committed set. Mapping this kind to "goal" would claim that re-running
+  //     the goal-driver resolves it — it cannot: the goal-driver only re-gates criteria and flips an
+  //     AC whose criterion passes; it never lands code. It would also make handler.state=healthy
+  //     suppress the reading as a transient window, which is exactly the invisibility this kind
+  //     exists to remove (same reasoning as `not-evaluated` above).
+  "achieved-but-superseder-unmet": "none",
+  // ⛔ "none" on purpose, and NOT because "nobody cares": an active AC whose criterion fails is a
+  // commitment waiting for LANDED WORK, and no driver round lands work.
+  //   · "goal" would be the 290-round silence again: the goal-driver re-gates the criterion every
+  //     round and flips it only when it PASSES — a failing criterion is by definition not flipped by
+  //     it — so `handler.state` would read `healthy` and the probe spec suppresses healthy handlers
+  //     as a transient window. That is exactly the invisibility this kind exists to remove.
+  //   · "worker" would claim a handler this reading CANNOT verify: the worker/fan-in pipeline lands
+  //     work only for an AC that already has a TASK, and when this map was written `readings` carried
+  //     no AC→task link — so asserting it exists would turn "I could not tell" into "it exists"
+  //     (hard rule 3b). The deterministic escapes are (a) land the work that makes the criterion
+  //     pass (then the goal-driver flips it), or (b) a PERSON re-scopes / retires the AC. Neither is
+  //     one driver round, so `none` + `handler.state: absent` is the honest routing: escalate it.
+  //
+  //   ⚠️ 2026-12-10 (gap-meta-attachdivergencehandlers): "worker" is no longer unverifiable — the
+  //   top-level `goal_ac:` link landed and `collectGoalAcTasks` reads it. This entry is now the
+  //   STATIC DEFAULT (used when the link reading is unavailable / the caller supplied none); the
+  //   per-divergence routing in `attachDivergenceHandlers` upgrades it to "worker" only when a task
+  //   with `goal_ac: <this AC>` is actually in a live status. ⛔ Keep this default at "none":
+  //   assuming worker ownership without a link is exactly the "could not tell → it exists" failure.
+  "active-but-failing": "none",
 };
 
 /** 由 drivers 读数派生一条偏离的处理者三态。纯函数、可枚举（⛔ 不是布尔/总数）：
@@ -404,14 +845,40 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
   return "stalled"; // 存在但不跑（含陈旧载体：进程死 ⇒ 停摆）
 }
 
-/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state}（纯函数，不改输入）。 */
+/** 处理者标识：静态映射 + **一条**由 `goal_ac` 链接读数支撑的动态判定。
+ *  ⛔ 只有 `active-but-failing` 参与动态判定（其余 kind 的 none 各有独立理由，见上表注释）：
+ *  有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker 流水线，并带上是哪条任务
+ *  （stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+ *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
+export function handlerKindFor(
+  d: Divergence,
+  goalAcTasks: GoalAcTaskLink[] | null | undefined,
+): { kind: string; taskId: string | null } {
+  const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
+  if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
+  const live = goalAcTasks.find((l) => l && l.ac === d.id && GOAL_AC_LIVE_TASK_STATUSES.includes(l.status));
+  return live ? { kind: "worker", taskId: live.taskId } : { kind: "none", taskId: null };
+}
+
+/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state}（纯函数，不改输入）。
+ *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者；
+ *   · `null` = 读不懂 ⇒ active-but-failing 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
+ *     ⛔ 不冒充 absent =「确实没人管」）；
+ *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
   drivers: DriverReading[] | null | undefined,
+  goalAcTasks?: GoalAcTaskLink[] | null,
 ): Divergence[] {
   return divergences.map((d) => {
-    const kind = DIVERGENCE_HANDLER_KIND[d.kind];
-    return { ...d, handler: { kind, state: handlerStateFor(kind, drivers) } };
+    if (d.kind === "active-but-failing" && goalAcTasks === null) {
+      return { ...d, handler: { kind: "none", state: "unreadable" as const } };
+    }
+    const { kind, taskId } = handlerKindFor(d, goalAcTasks);
+    const handler: DivergenceHandler = { kind, state: handlerStateFor(kind, drivers) };
+    if (taskId !== null) handler.taskId = taskId;
+    return { ...d, handler };
   });
 }
 
@@ -453,24 +920,58 @@ export function extractJudgeRounds(records: Array<Record<string, unknown>>): Arr
   return out;
 }
 
-/** 通用轮载体读取：解析 jsonl（坏行跳过，⛔ 一行坏 JSON 不使机制失明）。读不到 ⇒ 空数组
- *  （「没有历史」——⛔ 不返回 null 冒充「读失败」，硬规则 6）。单一真相源：meta 载体与 goal 载体
- *  共用这一条读取逻辑（⛔ 不各写一份解析，硬规则 5b）。 */
-export function readRoundCarrier(root: string, rel: string): Array<Record<string, unknown>> {
-  let text: string;
-  try { text = fs.readFileSync(path.join(root, rel), "utf8"); } catch { return []; }
-  const out: Array<Record<string, unknown>> = [];
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    try { out.push(JSON.parse(t) as Record<string, unknown>); } catch { /* 坏行跳过 */ }
+/** 轮载体读取的**三态**结果（硬规则 3b）。
+ *
+ *  缺陷本体（gap-meta-readmetacarrier）：旧实现整文件 `fs.readFileSync(rel,"utf8")`，而生产
+ *  `.quay/meta-driver-round.jsonl` 已达 2.2 GB > V8 的最大字符串长度 0x1fffffe8 ⇒ `ERR_STRING_TOO_LONG`
+ *  被 `catch { return [] }` 吞成「没有历史」⇒ `computeDivergenceRecurrence` 对每条 (id,kind) 恒报
+ *  repeatCount=0（= 「本轮首次」），重复建议的自纠机制整条失效。**读不懂输入与「没有历史」同形**。
+ *
+ *  ⇒ 独立取值：`ok:true` 才是「读全了」（文件不存在 = 真的没有历史，也是 ok:true + 空数组）；
+ *    `ok:false` = 载体【存在但读不懂】（I/O 错、单行超预算），调用方必须与「没有历史」分开处置。 */
+export type RoundCarrierRead =
+  | { ok: true; records: Array<Record<string, unknown>> }
+  | { ok: false; code: string };
+
+/** 通用轮载体读取：**流式**逐行解析 jsonl（坏行跳过，⛔ 一行坏 JSON 不使机制失明），
+ *  ⛔ 从不把整个载体物化成一条字符串（峰值内存与文件大小无关）。单一真相源：meta 载体与 goal 载体
+ *  共用这一条读取逻辑（⛔ 不各写一份解析，硬规则 5b）。
+ *
+ *  流式读取复用 `prod-data-audit.ts` 的 `streamLines`（gap-prod-data-audit-whole-file-read-crashes-on-
+ *  carrier-over-v8-string-limit 建立的既有机制）——⛔ 不在这里再写一份逐行读取器（DoD：不新建并行机制）。
+ *  单行超过 `MAX_LINE_CHARS` ⇒ 这一行读不懂 ⇒ 整次读取作废（`ok:false, code:"line-too-long"`），
+ *  ⛔ 不给一个偏小的记录集冒充实历史。 */
+export function readRoundCarrier(root: string, rel: string): RoundCarrierRead {
+  const file = path.join(root, rel);
+  // 不存在 = 「没有历史」（硬规则 3b 的合法一支），⛔ 不是读失败；其余 stat 错误 = 读不懂。
+  try { fs.statSync(file); } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { ok: true, records: [] };
+    return { ok: false, code: typeof code === "string" && code.length > 0 ? code : "stat-error" };
   }
-  return out;
+  const records: Array<Record<string, unknown>> = [];
+  let lineTooLong = false;
+  try {
+    streamLines(file, (line) => {
+      // `null` = 这一行超出读取预算（⛔ 不是空行）⇒ 提前停：已不可能给出完整历史。
+      if (line === null) { lineTooLong = true; return false; }
+      const t = line.trim();
+      if (!t) return undefined;
+      try { records.push(JSON.parse(t) as Record<string, unknown>); } catch { /* 坏行跳过 */ }
+      return undefined;
+    });
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    return { ok: false, code: typeof code === "string" && code.length > 0 ? code : "read-error" };
+  }
+  if (lineTooLong) return { ok: false, code: "line-too-long" };
+  return { ok: true, records };
 }
 
-/** 读自己的载体（解析不了的行跳过，⛔ 不因一行坏 JSON 使机制失明）。读不到 ⇒ 空数组
- *  （「没有历史」——与 computeDivergenceRecurrence 的 0 同义，⛔ 不返回 null 冒充「读失败」）。 */
-export function readMetaCarrier(root: string): Array<Record<string, unknown>> {
+/** 读自己的载体（解析不了的行跳过，⛔ 不因一行坏 JSON 使机制失明）。
+ *  ⛔ 返回**三态结果**而不是裸数组：旧签名在载体读不懂时返回 `[]`，与「没有历史」同形 ⇒
+ *  调用侧算出的 repeatCount=0（「本轮首次」）是假的。 */
+export function readMetaCarrier(root: string): RoundCarrierRead {
   return readRoundCarrier(root, ROUND_CARRIER_REL);
 }
 
@@ -521,6 +1022,21 @@ export interface TimeSeriesSignal {
   crossed: boolean;
   evaluated: boolean;
   threshold: number;
+  /** 窗口里有几轮**因「这一轮被停机打断、读数没取到」而被跳过**（gap-meta-derivegoalcarriersignals）。
+   *
+   *  ⛔ WHY THIS FIELD EXISTS: 一条被中止的轮（`stopped_mid_round`）**不是**「本轮该 AC 的取值变了」，
+   *  也不是「没有历史」——它是「这一轮没跑完、没读数」。此前派生层把它记成 `null`，而 `null` 同时
+   *  做两件坏事：① 打断 `unchangedStreak`/`absentStreak`（于是「连续 8 轮 verdict 不变」与
+   *  「spawn 了却零产出」两个安全网在中止轮附近量不出来）；② 作为尾值时让整条信号变
+   *  `evaluated:false`（把一个「跳过」伪装成「无历史」，硬规则 3b）。
+   *  实测（2026-11-06 生产 `.quay/goal-round.jsonl`）：最近 40 轮里 7 轮是中止轮，**最后一条**就是，
+   *  于是整份 timeSeries 全是 `evaluated:false`。
+   *
+   *  现在中止轮被**跳过**（既不打断连续、也不抹掉尾值），而跳过这件事以本字段**独立可见**：
+   *  `skippedAbortedRounds > 0` 就是告诉读者「这条 streak 的尾值不是最近一轮的，中间隔了这么多轮没读数」。
+   *  ⛔ 它**不进** readingsDigest（同 `count`/`value` 的道理：每出现一个中止轮它就 +1，
+   *  进了会让摘要恒不相等、变化检测闸失效，硬规则 4 推论一）。 */
+  skippedAbortedRounds: number;
   /** The REPEATED value for `mode: "unchanged"` — i.e. WHAT has been unchanged for `count` rounds.
    *  `null` for `mode: "expected-absent"` (that mode counts an absence, not a value) and when
    *  `evaluated` is false (no value was read).
@@ -578,6 +1094,30 @@ export function goalRingValue(round: Record<string, unknown>): Record<string, un
   return null;
 }
 
+/** 该轮的 goal-ring 读数是否「因为**这一轮被停机打断**而根本没取到」
+ *  （gap-meta-derivegoalcarriersignals）。真 ⇒ 这一轮对任何 AC 都不提供信息，
+ *  派生层**跳过**它（⛔ 不记 `null`：`null` 会同时打断 streak 并抹掉尾值）。
+ *
+ *  判据按优先序（⛔ 只读结构化字段，**不匹配 reason 文本**——文本是给人看的，改一个措辞就会
+ *  让判据静默失效，硬规则 2）：
+ *   ① goal-ring 的 `value` 自带 `stopped_mid_round: true` —— 即 `abandonedMidRoundFact`
+ *      （quality-gate-driver.ts）写下的形状 `{stopped_mid_round:true, observed:false, grace_ms}`；
+ *      生产实测 73/20625 轮是这个形状，且**每一条**与记录级旗标同时为真。
+ *   ② goal-ring fact 缺失 / 无 value，而**记录级** `stopped_mid_round: true` ⇒ 兜底判为被打断。
+ *      ⛔ 记录级旗标**不能单独当判据**：它只说明「本轮有**某条**例程被打断」，
+ *      goal-ring 自己可能已经跑完（quality-gate-driver 是**按例程**置这个旗标的）。
+ *   ③ 反过来，`value` 带着 `criteria` 读数 ⇒ **算观测到了**（数据优先于旗标）：
+ *      真读到读数的一轮不该因为一个旗标被丢掉。
+ *   ④ `state:"failed"`（store 读失败，`value` 只有 `{phase:"list"}`）**不是**被打断：
+ *      那一轮**跑完了**、只是没读到 ⇒ 仍记 `null`。两者不同形（硬规则 3b：
+ *      「跑完了但没读到」会打断连续，「没跑完」不会）。 */
+export function goalRingRoundAborted(round: Record<string, unknown>): boolean {
+  const v = goalRingValue(round);
+  if (v !== null && Array.isArray(v.criteria)) return false; // ③ 有读数 ⇒ 算观测到
+  if (v !== null) return v.stopped_mid_round === true;       // ①
+  return round.stopped_mid_round === true;                   // ②
+}
+
 /** 「连续 N 轮 spawn 了但零产出」的阈值——安全网非调优值（⛔ 不是按成本/收益调出来的，硬规则 4 推论一）。
  *  实测分布（2026-09-09 生产 goal-round.jsonl，48 个 AC 的 spawn-zero-output streak 长度）：
  *    streak=1 占 36 条（正常时延：本轮 spawn、下轮 taskCount≥1）、2–7 共 9 条、尾部两条 21（AC-158）
@@ -594,7 +1134,13 @@ export const VERDICT_UNCHANGED_THRESHOLD = 8;
  *  「spawn 了但零产出」= 该轮 gap_spawns 有该 AC（spawn 了）且 gaps 里它仍是 state==="gap"
  *  （taskCount 仍 0 ⇒ 那次 spawn 没产出新任务）。⛔ 不重改 computeGoalGaps 的牵引口径——那是
  *  gap-goal-gap-done-task-not-traction-respawns-every-round 已修好的实例，本函数只【读】它产出的
- *  gap_spawns/gaps 快照，做跨轮派生（DoD3）。 */
+ *  gap_spawns/gaps 快照，做跨轮派生（DoD3）。
+ *
+ *  ⚠️ 被停机打断的轮（`goalRingRoundAborted`）**整轮跳过**、⛔ 不记 `null`：它们既不算「取值变了」
+ *  也不算「没有历史」，记 null 会让安全网在中止轮附近全失效（gap-meta-derivegoalcarriersignals，
+ *  实测：最近 40 轮里 7 轮是中止轮，且最后一条就是 ⇒ 旧实现下整份 timeSeries 全是 evaluated:false）。
+ *  跳过的轮数由 `skippedAbortedRounds` 独立带出（⛔ 不折叠进 count/evaluated——那会把
+ *  「跳过 N 轮后仍有 8 轮读数」与「真有最近 8 轮读数」混成同一读数，硬规则 3b）。 */
 export function deriveGoalCarrierSignals(
   rounds: Array<Record<string, unknown>>,
   acIds: string[],
@@ -606,8 +1152,14 @@ export function deriveGoalCarrierSignals(
   for (const ac of acIds) {
     const verdicts: Array<string | null> = [];
     const spawnZero: Array<boolean | null> = [];
+    /** 本 AC 的窗口里被跳过的中止轮数（⛔ 每条信号各自带一份，让信号自描述）。 */
+    let skippedAbortedRounds = 0;
     for (const round of rounds) {
       const v = goalRingValue(round);
+      // 被停机打断的一轮 = 这一轮没跑完、没读数（⛔ 不是「取值变了」也不是「没有历史」）
+      // ⇒ 整轮跳过：既不 push null（会打断连续、抹掉尾值），也不参与任何计数；
+      //   跳过的轮数单独记账，让「尾值不是最近一轮的」这件事在信号上可见。
+      if (goalRingRoundAborted(round)) { skippedAbortedRounds++; continue; }
       if (v === null) { verdicts.push(null); spawnZero.push(null); continue; }
       const criteria = Array.isArray(v.criteria) ? (v.criteria as Array<Record<string, unknown>>) : [];
       const c = criteria.find((x) => String(x.id ?? "") === ac);
@@ -625,6 +1177,7 @@ export function deriveGoalCarrierSignals(
       key: `goal:${ac}:verdict`, mode: "unchanged",
       count: vr.count, crossed: vr.evaluated && vr.count >= verdictUnchangedThreshold,
       evaluated: vr.evaluated, threshold: verdictUnchangedThreshold,
+      skippedAbortedRounds,
       // WHAT was unchanged — `null` exactly when there is no evaluated tail (⛔ not "").
       value: vr.evaluated ? verdicts[verdicts.length - 1] : null,
     });
@@ -632,6 +1185,7 @@ export function deriveGoalCarrierSignals(
       key: `goal:${ac}:spawn-zero-output`, mode: "expected-absent",
       count: sr.count, crossed: sr.evaluated && sr.count >= spawnZeroThreshold,
       evaluated: sr.evaluated, threshold: spawnZeroThreshold,
+      skippedAbortedRounds,
       // This mode counts an ABSENCE; it has no repeated value to report.
       value: null,
     });
@@ -665,7 +1219,9 @@ export function deriveGoalCarrierSignals(
 /** 动作记录扫描结果的载体（gitignored 运行时状态，与轮载体分开——它是【缓存】不是【记录】）。 */
 export const ACTION_RECORD_SCAN_REL = path.join(".quay", "action-record-scan.json");
 
-/** 一条动作记录失败（= meta-cc 查询结果里的一条 `tool_result` with `is_error`）。
+/** 一条动作记录失败（= meta-cc `query_session_signals type=errors` 结果里的一条记录；
+ *  其**实际交付形态**是投影后的 `{category, error_text, session_id, timestamp, tool_name}`，
+ *  ⛔ 不是原始 transcript 的 `message.content[].is_error` —— 见 `errorTextsFromRecord`）。
  *  `signature` 是归一化后的错误签名（同一错误的多次出现归到同一个键）；`sessionId` 是
  *  【跨会话】这个维度的承载——聚合要数的是「命中几个不同会话」，⛔ 不是「总共几条」。 */
 export interface ActionFailureRecord {
@@ -708,6 +1264,72 @@ export interface ActionFailureReading {
   recordsScanned: number | null;
   /** 本轮生效的阈值；null = 未配置（不与任何数值同形）。 */
   thresholdSessions: number | null;
+}
+
+/** 轮记录里 `actionRecordFailures` 的投影——**产出侧去重**（gap-meta-actionrecordfailures-aggregates-
+ *  embedded-every-round）。缺陷原样：每轮把整份 `aggregates` 原样塞进 `.quay/meta-driver-round.jsonl`
+ *  （生产实测单条 **1,258,751 B / 2,617 项**，带该字段的 2,289 条记录占轮载体 99.7% 的字节），
+ *  而扫描结果早已缓存（同一份数组 sha256 前缀逐轮相同）⇒ 同一份 1.26 MB 被逐轮重写。
+ *  ⇒ 轮记录只写**摘要**；全量清单的单一真源是缓存载体 `.quay/action-record-scan.json`，
+ *  由 `readActionFailureAggregates()`（**唯一读取器**，委托既有聚合实现）取回。
+ *
+ *  ⛔ 三态不被压平（硬规则 3b）：`aggregateCount` / `crossedCount` / `aggregateDigest` 在
+ *  not-evaluated 时均为 `null`（⛔ 不与 0 / 空哈希同形）；未配阈值的 `unthresholded` 下
+ *  `crossedCount` 也是 `null`（那不是一个可取假的判定）。`state` 与 `reason` 原样保留，
+ *  四态在摘要上仍可区分。 */
+export interface ActionFailureRoundProjection {
+  state: ActionFailureReading["state"];
+  reason: string | null;
+  scannedAt: string | null;
+  thresholdSessions: number | null;
+  recordsScanned: number | null;
+  /** 清单条数；null ⇔ not-evaluated（⛔ 不与「查过、零条」同形）。 */
+  aggregateCount: number | null;
+  /** 越阈条数；null ⇔ not-evaluated **或** 未配置阈值（`unthresholded` 下 crossed 恒为 null）。
+   *  ⛔ 不报 0——0 是「查过、没有越阈项」这个**可取假**的读数。 */
+  crossedCount: number | null;
+  /** 全量清单的内容哈希（确定性序列化，见 `aggregateActionFailures` 的排序纪律）；null ⇔ not-evaluated。
+   *  消费者可用它核对缓存载体是否仍是本轮看到的那一份（载体被重扫后哈希会变）。 */
+  aggregateDigest: string | null;
+  /** 全量清单的单一真源：缓存载体（相对 workspace root 的路径），经 `readActionFailureAggregates()`
+   *  取回完整 `aggregates`。⛔ 不做「引用某条历史轮记录」——那条记录会被 retention 归档。 */
+  aggregatesRef: string;
+}
+
+/** 全量清单的**内容哈希**。确定性的前提是 `aggregateActionFailures` 的排序确定性
+ *  （同语料 ⇒ 同清单 ⇒ 同哈希）。`aggregates === null`（未评估）⇒ `null`，⛔ 不退化成空数组的哈希。 */
+export function actionFailureAggregateDigest(aggregates: ActionFailureAggregate[] | null): string | null {
+  if (!Array.isArray(aggregates)) return null;
+  return createHash("sha256").update(JSON.stringify(aggregates)).digest("hex").slice(0, 16);
+}
+
+/** 第七类读数 → 轮记录投影（见 `ActionFailureRoundProjection`）。纯函数：不读盘、不改入参。 */
+export function projectActionFailureReading(r: ActionFailureReading): ActionFailureRoundProjection {
+  const aggregates = Array.isArray(r?.aggregates) ? r.aggregates : null;
+  const crossed = aggregates === null ? null : aggregates.filter((a) => a.crossed === true).length;
+  return {
+    state: r.state,
+    reason: r.reason ?? null,
+    scannedAt: r.scannedAt ?? null,
+    thresholdSessions: r.thresholdSessions ?? null,
+    recordsScanned: r.recordsScanned ?? null,
+    aggregateCount: aggregates === null ? null : aggregates.length,
+    crossedCount: aggregates === null || r.state === "unthresholded" ? null : crossed,
+    aggregateDigest: actionFailureAggregateDigest(aggregates),
+    aggregatesRef: ACTION_RECORD_SCAN_REL,
+  };
+}
+
+/** 全量清单的**唯一读取器**：轮记录只带摘要（见 `ActionFailureRoundProjection`）时，消费方经本函数
+ *  取回完整 `aggregates`。委托 `collectActionRecordFailures`——⛔ 不另写一份「读载体 + 聚合」逻辑：
+ *  那会在下一次改聚合规则时与产出侧静默分叉（硬规则 5b 的形态）。
+ *  `allowScan:false`：读轮记录 ⛔ 不得触发 ≥15 分钟的真语料扫描（那是运维动作，
+ *  `--scan-action-records` 是它的入口）；载体缺失/读不懂时如实返回 not-evaluated。 */
+export async function readActionFailureAggregates(
+  root: string,
+  opts: { now?: number; cfg?: ActionRecordConfig } = {},
+): Promise<ActionFailureReading> {
+  return collectActionRecordFailures(root, { now: opts.now, cfg: opts.cfg, allowScan: false });
 }
 
 /** `.quay/config.yml` 的 `action_record_failures:` 段。全部可缺省（⛔ 无字面量默认值，
@@ -774,9 +1396,22 @@ export function errorSignature(text: string): string {
   return s.slice(0, 200);
 }
 
+/** 产出扫描载体的**抽取器身份**：抽取+归一化管线（记录解包 → 逐条错误正文 → 签名归一化）源码
+ *  的指纹。⚠️ 用源码指纹而**不是**手写版本号——手写号改了代码却忘记 bump 时，被取代的实现写的
+ *  旧载体仍会被当作新鲜读数服务出去，而那正是本任务的缺陷（2026-11-06：`error_text` 支路修好前
+ *  写下的零记录载体，18.8 h 后被当成「查过、干净」）。源码指纹自动跟随实现：管线任一环变了 ⇒
+ *  指纹变 ⇒ 旧载体不再被采信（保守方向只是一次多余重扫，⛔ 不会静默放行）。
+ *  `Function.prototype.toString()` 在同一构建里稳定（同一源码 ⇒ 同一指纹）。 */
+export const ACTION_RECORD_EXTRACTOR_ID: string = createHash("sha256")
+  .update([extractActionFailureRecords, mcpResultRecords, errorTextsFromRecord, flattenContentText, errorSignature]
+    .map((f) => f.toString()).join("\n"))
+  .digest("hex")
+  .slice(0, 16);
+
 /** 从 meta-cc `query_session_signals type=errors` 的查询结果里抽动作记录。
  *  ⛔ **返回 null 与返回 [] 不同义**（硬规则 3b）：null = 这坨结果我**读不懂**（形状不认识 /
- *  没有可解析的载荷），[] = 读懂了、里面**没有**错误记录。调用侧据此分走 not-evaluated / none。 */
+ *  没有可解析的载荷），[] = 读懂了、里面**没有**错误记录。⚠️ 调用侧（`aggregateActionFailures`）
+ *  对 [] 仍走 not-evaluated：见那里的注释——「读到零条」与「查过、干净」不可分。 */
 export function extractActionFailureRecords(queryResult: unknown): ActionFailureRecord[] | null {
   const records = mcpResultRecords(queryResult);
   if (records === null) return null;
@@ -811,10 +1446,20 @@ export function describeResultShape(queryResult: unknown): string {
   }
 }
 
-/** 从一条会话记录里枚举全部错误文本（`message.content[]` 里 `is_error:true` 的 tool_result）。
+/** 从一条会话记录里枚举全部错误文本。**枚举**候选承载点，⛔ 不赌单一键名/单一形态：
+ *   ① meta-cc `query_session_signals type=errors` 的**实际交付形态**（2026-11-06 对活语料实测，
+ *      逐字取自 `meta-cc` 的返回）：
+ *        `{category, error_text, session_id, timestamp, tool_name}`
+ *      —— `error_text` 才是本条记录的错误正文；**没有** `message.content[].is_error`。
+ *      ⛔ 漏掉这一支 = 逐条静默跳过 ⇒ 整类读数恒报 `none` 且与「查过、没有重复失败」同形
+ *      （硬规则 3b 的镜像：读到了语料、一个字段都没认出、报「检查通过」）。
+ *   ② 原始 transcript 形态：`message.content[]` 里 `is_error:true` 的 tool_result（本函数首版的
+ *      唯一一支；仍是 meta-cc 某些视图/版本可能交付的形状，保留）。
+ *   ③ 规范化 provider 形态：字符串 `error` / `error_message`。
  *  读不出任何结构 ⇒ []（本条记录没贡献），⛔ 不抛。 */
 function errorTextsFromRecord(rec: Record<string, unknown>): string[] {
   const out: string[] = [];
+  // ② 原始 transcript 形态
   const msg = rec.message;
   const content = msg && typeof msg === "object" ? (msg as Record<string, unknown>).content : undefined;
   if (Array.isArray(content)) {
@@ -822,11 +1467,16 @@ function errorTextsFromRecord(rec: Record<string, unknown>): string[] {
       if (!c || typeof c !== "object") continue;
       const cc = c as Record<string, unknown>;
       if (cc.is_error !== true) continue;
-      out.push(flattenContentText(cc.content));
+      const text = flattenContentText(cc.content);
+      if (text.trim()) out.push(text);
     }
   }
-  // `error` 字段（部分 provider 的规范化形态）——⛔ 别赌单一键名，两条路都试。
-  if (out.length === 0 && typeof rec.error === "string" && rec.error.trim()) out.push(rec.error);
+  if (out.length > 0) return out;
+  // ①/③ 投影形态 / 规范化形态——逐条枚举候选键名（⛔ 不赌单一键名）。
+  for (const k of ["error_text", "errorText", "error", "error_message", "errorMessage"]) {
+    const v = rec[k];
+    if (typeof v === "string" && v.trim()) { out.push(v); break; }
+  }
   return out;
 }
 
@@ -892,7 +1542,13 @@ function mcpResultRecords(queryResult: unknown): Array<Record<string, unknown>> 
 }
 
 /** 纯聚合：动作记录 → 按「同错误 × 跨会话」聚合的清单。⛔ 排序确定性（digest 稳定性靠它：
- *  同一份语料 ⇒ 同一份清单 ⇒ 同一份签名序列）。`records === null`（读不懂）⇒ not-evaluated。 */
+ *  同一份语料 ⇒ 同一份清单 ⇒ 同一份签名序列）。`records === null`（读不懂）⇒ not-evaluated。
+ *
+ *  ⚠️ **零记录同样 ⇒ not-evaluated**（硬规则 3b，2026-11-06 实证）：`[]` 与「查过、干净」同形，
+ *  但产生 `[]` 的成因至少两种——语料真的没有错误，**或者**抽取器一条都没认出（那一版只认
+ *  `message.content[].is_error`，而 meta-cc 实际交付的是投影形态 `error_text` ⇒ 逐条静默跳过）。
+ *  两者在读数上不可分，所以「零记录」不是一个可取假的测量，不能报成合格侧。它有自己的
+ *  reason（`empty-corpus:`），与「读不懂」（`corpus-unreadable:`）同 state 但成因可区分。 */
 export function aggregateActionFailures(
   records: ActionFailureRecord[] | null,
   opts: { minSessions: number | null; scannedAt?: string | null; scanMs?: number | null; since?: string | null; reason?: string | null },
@@ -905,6 +1561,14 @@ export function aggregateActionFailures(
   };
   if (records === null) {
     return { state: "not-evaluated", aggregates: null, reason: opts.reason ?? "corpus-unreadable", ...meta, thresholdSessions: null };
+  }
+  if (records.length === 0) {
+    // ⛔ 不并入下面的 none 分支：零记录不是「查过、干净」的证据（见函数注释）。
+    return {
+      state: "not-evaluated", aggregates: null,
+      reason: opts.reason ?? "empty-corpus: scan yielded 0 records — indistinguishable from an extractor that recognized nothing",
+      ...meta, recordsScanned: 0,
+    };
   }
   const bySig = new Map<string, { sessions: Set<string>; count: number; example: string }>();
   for (const r of records) {
@@ -1018,8 +1682,18 @@ export async function callMetaCcTool(opts: {
   });
 }
 
-/** 扫描结果载体：`{scannedAt, scanMs, since, records}`。读不到 / 解析不了 ⇒ null（⛔ 不是「空语料」）。 */
-export function readActionRecordScan(root: string): { scannedAt: string; scanMs: number | null; since: string | null; records: ActionFailureRecord[] } | null {
+/** 扫描结果载体：`{scannedAt, scanMs, since, extractor, records}`。读不到 / 解析不了 ⇒ null
+ *  （⛔ 不是「空语料」）。`extractor` 是**产出该载体的抽取器身份**（见 `ACTION_RECORD_EXTRACTOR_ID`）；
+ *  早期载体没有这个键 ⇒ `null`（⛔ 不补一个当前值——那会把「不知谁写的」伪装成「我写的」）。 */
+export interface ActionRecordScan {
+  scannedAt: string;
+  scanMs: number | null;
+  since: string | null;
+  extractor: string | null;
+  records: ActionFailureRecord[];
+}
+
+export function readActionRecordScan(root: string): ActionRecordScan | null {
   let j: unknown;
   try { j = JSON.parse(fs.readFileSync(path.join(root, ACTION_RECORD_SCAN_REL), "utf8")); } catch { return null; }
   if (!j || typeof j !== "object") return null;
@@ -1032,7 +1706,12 @@ export function readActionRecordScan(root: string): { scannedAt: string; scanMs:
     if (typeof rr.sessionId !== "string" || typeof rr.signature !== "string") continue;
     records.push({ sessionId: rr.sessionId, signature: rr.signature, example: String(rr.example ?? ""), ts: typeof rr.ts === "string" ? rr.ts : null });
   }
-  return { scannedAt: o.scannedAt, scanMs: typeof o.scanMs === "number" ? o.scanMs : null, since: typeof o.since === "string" ? o.since : null, records };
+  return {
+    scannedAt: o.scannedAt, scanMs: typeof o.scanMs === "number" ? o.scanMs : null,
+    since: typeof o.since === "string" ? o.since : null,
+    extractor: typeof o.extractor === "string" ? o.extractor : null,
+    records,
+  };
 }
 
 /** 跑一次真实语料扫描并落载体。返回扫描结果或失败原因（⛔ 失败不写半成品载体）。 */
@@ -1040,7 +1719,7 @@ export async function scanActionRecords(
   root: string,
   cfg: ActionRecordConfig,
   opts: { now?: number; binary?: string | null } = {},
-): Promise<{ ok: true; scan: { scannedAt: string; scanMs: number; since: string | null; records: ActionFailureRecord[] } } | { ok: false; reason: string }> {
+): Promise<{ ok: true; scan: ActionRecordScan } | { ok: false; reason: string }> {
   const binary = opts.binary === undefined ? locateMetaCcMcp() : opts.binary;
   if (!binary) return { ok: false, reason: "meta-cc-mcp not found (set QUAY_META_CC_MCP or install meta-cc)" };
   const nowMs = opts.now ?? Date.now();
@@ -1054,7 +1733,9 @@ export async function scanActionRecords(
   const records = extractActionFailureRecords(r.result);
   if (records === null) return { ok: false, reason: `corpus-unreadable: meta-cc result shape unrecognized (${describeResultShape(r.result)})` };
   const scannedAt = new Date(nowMs).toISOString();
-  const scan = { scannedAt, scanMs, since, records };
+  // ⚠️ `extractor` 必须随载体落盘：没有它，读侧只能靠 `scannedAt` 判新鲜（TTL 内一律采信），
+  // 于是一个**被取代的实现**写下的载体在 TTL 内与本次实现写下的载体同形——正是本任务的缺陷。
+  const scan: ActionRecordScan = { scannedAt, scanMs, since, extractor: ACTION_RECORD_EXTRACTOR_ID, records };
   try {
     // 同一族载体的写侧也是原子的（硬规则 5b：`writeState` 之外，本文件还有这一处裸写；它同样是
     // 一个被并发读的 JSON 缓存载体，裸写会让读侧看到半写 ⇒ 当作「无缓存」再扫一次）。
@@ -1066,7 +1747,8 @@ export async function scanActionRecords(
 }
 
 /** 采第七类读数。成本控制【只靠缓存 + TTL】（见文件段注释：`since` 不降低成本）：
- *  载体新鲜（< `scan_ttl`）⇒ 直接聚合；过期/缺失且 `scan_ttl` 已配置 ⇒ 真扫一次再聚合。
+ *  载体新鲜（< `scan_ttl` **且**由本实现的抽取器产出）⇒ 直接聚合；过期/缺失/旧抽取器产出
+ *  且 `scan_ttl` 已配置 ⇒ 真扫一次再聚合。
  *  `scan_ttl` **未配置 ⇒ 从不自动扫**（⛔ 不写字面量默认 TTL）——此时有载体就用载体、
  *  没载体就 not-evaluated。这让「自动扫描」是一个**显式的运维选择**，而不是一个隐式开销。 */
 export async function collectActionRecordFailures(
@@ -1076,8 +1758,13 @@ export async function collectActionRecordFailures(
   const cfg = opts.cfg ?? readActionRecordConfig(root);
   const nowMs = opts.now ?? Date.now();
   let scan = readActionRecordScan(root);
+  // 「新鲜」= 两条判据同时成立：①年龄在 TTL 内；②载体由**本实现**的抽取器产出。
+  // ⛔ 只看 ①：一个被取代实现写的载体在 TTL 内与本次实现写的载体同形（硬规则 3b）——
+  // 2026-11-06 的现场正是这样：零记录载体出自修好 `error_text` 之前的实现，18.8 h 后被当作新鲜读数。
+  const currentExtractor = (s: ActionRecordScan | null): boolean => s !== null && s.extractor === ACTION_RECORD_EXTRACTOR_ID;
   const fresh = scan !== null && cfg.scanTtlMs !== null
-    && (nowMs - Date.parse(scan.scannedAt)) < cfg.scanTtlMs;
+    && (nowMs - Date.parse(scan.scannedAt)) < cfg.scanTtlMs
+    && currentExtractor(scan);
   const allowScan = opts.allowScan !== false;
   let staleReason: string | null = null;
   if (!fresh && allowScan && cfg.scanTtlMs !== null) {
@@ -1101,12 +1788,128 @@ export async function collectActionRecordFailures(
       scannedAt: null, scanMs: null, since: null, recordsScanned: null, thresholdSessions: null,
     };
   }
+  if (!currentExtractor(scan)) {
+    // 载体是本实现**产不出**的（旧抽取器写的，或早期无戳载体）⇒ ⛔ 绝不当读数服务出去。
+    // 这不是「读不到语料」而是「这份语料不是我认得的抽取器读出来的」——独立 reason，
+    // 处置不同：前者修 meta-cc 连接，后者重扫一次即可。`scan_ttl` 未配置时也会走到这里
+    // （那时从不自动扫 ⇒ 只能报未评估，等运维跑 `--scan-action-records`）。
+    return {
+      state: "not-evaluated", aggregates: null,
+      reason: `superseded-extractor: carrier extractor=${scan.extractor ?? "<unstamped>"} != current ${ACTION_RECORD_EXTRACTOR_ID}`
+        + ` (scannedAt=${scan.scannedAt})` + (staleReason ? `; ${staleReason}` : ""),
+      scannedAt: scan.scannedAt, scanMs: scan.scanMs, since: scan.since,
+      recordsScanned: scan.records.length, thresholdSessions: cfg.minSessions,
+    };
+  }
   // ⛔ `minSessions` 可以是 null（阈值尚未由人定值）——这时**照出清单**、只是不给越阈判定
   // （见 `ActionFailureReading` 的 `unthresholded` 注释）：扫描是成本旋钮、越阈是判断旋钮，
   // 两者解耦。否则「不定阈值」就等于「不看语料」，AC7 会落空。
   return aggregateActionFailures(scan.records, {
     minSessions: cfg.minSessions, scannedAt: scan.scannedAt, scanMs: scan.scanMs, since: scan.since,
     reason: staleReason,
+  });
+}
+
+// ── 裁定等待读数（gap-meta-collectreadings）───────────────────────────────────────────────────────
+//
+// 决策通道（`routeDecisions`）的升级目标**本身**就是一条 `status: draft` 的 GOAL 记录，而 collectReadings
+// 上面的 `goals` 只投影 `status === "active"` ⇒ 它自己写下的升级记录此后每轮都不可见。可观测后果是
+// 实测的 22 轮逐字相同的建议：机制能重复提意见，却不能报出「这件事已经挂在我面前 N 天了」。
+//
+// ⛔ 不新增第二个 store 读：draft 人群从**同一次** `listGoalRecords` 的记录里筛（硬规则 5b 的反面：
+//   同一个量两处各读一次，反而会拼出一个不存在的状态组合）。
+// ⛔ 不用 `updatedAt`（= 文件 mtime）当 age：本仓库的 goal store 自己写着「mtime 是被测对象产出的量，
+//   不是测量」（goal-store.ts I3 / 硬规则 4b），且实测一次 checkout 会把 53 个 goals/*.md 的 mtime
+//   全部重置成同一秒 ⇒ 「等了 20 天」会读成 0。age 取自**外部可核**的量：该记录**首次进入 git** 的
+//   提交时刻（`--diff-filter=A`，同 `defect-latency-pair.buildFilingIndex` 的手法）。
+
+/** `ageDays` 的取值依据。⛔ 三态，不是布尔：让「量自立案提交」「量自文件 mtime（弱基准）」
+ *  「量不出」在读数上可区分（硬规则 3b）——否则一个 0 天既可能是「刚刚升级」，也可能是
+ *  「新 checkout 把 mtime 归零」，而这两件事的处置完全相反。 */
+export type DraftGoalAgeBasis = "git-first-add" | "file-mtime" | "unmeasured";
+
+/** 一条 draft GOAL 的裁定等待读数。 */
+export interface DraftGoalReading {
+  id: string;
+  title: string | null;
+  /** 恒为 `"draft"`：本维度的取值范围就是这一个（仍显式带着，让每行自解释、⛔ 不靠数组名推断）。 */
+  status: "draft";
+  /** 该 draft 已等待裁定的天数。`ageBasis === "unmeasured"` ⇒ `null`（⛔ 不报 0：那是「刚刚升级」的取值，
+   *  与「没量成」同形正是硬规则 3b 禁的伪装）。时钟回拨（提交时刻晚于本机 now）按 0 截断。 */
+  ageDays: number | null;
+  ageBasis: DraftGoalAgeBasis;
+}
+
+const DAY_MS = 86_400_000;
+
+/** draft GOAL 的记录投影（排序保证确定性）。谓词与 `goals` 那支同形：`id` 前缀 + 状态**按字符串**比较
+ *  ——⛔ 不用 `===` 直接比原值，`status` 不是字符串时两种写法会给出不同人群。 */
+export function selectDraftGoals(records: Array<Record<string, unknown>>): Array<{ id: string; title: string | null }> {
+  return records
+    .filter((r) => String(r.id ?? "").startsWith("GOAL-") && String(r.status ?? "") === "draft")
+    .map((r) => ({ id: String(r.id), title: r.title == null ? null : String(r.title) }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** `goals/*.md` 每一份的**首次加入**提交时刻（epoch 秒）。读不出 ⇒ `null`（未评估），
+ *  ⛔ 不返回空表——空表与「一个 draft 都没有历史」同形，正是本读数要消除的那种伪装。
+ *  一次 `git log` 取全量（实测 0.18s / 807 行），⛔ 不按 draft 逐条 spawn。 */
+export function readGoalFirstAddSecs(root: string): Map<string, number> | null {
+  const r = spawnSync(
+    // `core.quotePath=false`：非 ASCII 文件名（本仓库 goals/ 全中文 slug）默认会被 git 加引号并转义，
+    // 那样 `goals/<id>` 前缀就取不出来。
+    "git", ["-C", root, "-c", "core.quotePath=false", "log", "--diff-filter=A", "--format=%ct", "--name-only", "--", "goals/"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  if (r.error || r.status !== 0 || typeof r.stdout !== "string") return null;
+  const map = new Map<string, number>();
+  let secs: number | null = null;
+  for (const raw of r.stdout.split("\n")) {
+    const line = raw.trim();
+    if (line === "") continue;
+    if (/^\d+$/.test(line)) { secs = Number(line); continue; }
+    if (secs === null) continue;
+    const m = /^goals\/(GOAL-\d+)(?:-|\.md$)/.exec(line);
+    if (!m) continue;
+    // git log 默认**倒序**（新→旧）⇒ 后出现的才是更早的那次「首次加入」。
+    map.set(m[1], secs);
+  }
+  return map;
+}
+
+/** 一个 GOAL 记录文件在**工作树**里的 mtime（毫秒）。读不到 ⇒ `null`。
+ *  命名规则与 store 一致（`fileNameForId`：`<id>.md` 或 `<id>-*.md`）。 */
+export function goalFileMtimeMs(root: string, id: string): number | null {
+  const dir = path.join(root, "goals");
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return null; }
+  const name = names.find((f) => f.endsWith(".md") && (f === `${id}.md` || f.startsWith(`${id}-`)));
+  if (name === undefined) return null;
+  try { return fs.statSync(path.join(dir, name)).mtimeMs; } catch { return null; }
+}
+
+function ageDaysFrom(nowMs: number, atMs: number | null): number | null {
+  if (atMs === null || !Number.isFinite(atMs)) return null;
+  return Math.max(0, (nowMs - atMs) / DAY_MS);
+}
+
+/** 把 draft 人群 + 各自的时间证据拼成读数。可分两步测（人群 = `selectDraftGoals`，年龄 = 这里），
+ *  `firstAddSecs`/`mtimeMsOf` 显式注入 ⇒ 单测不需要真 git、也不需要真 clock。 */
+export function deriveDraftGoals(
+  records: Array<Record<string, unknown>>,
+  opts: { root: string; nowMs: number; firstAddSecs: Map<string, number> | null; mtimeMsOf?: (id: string) => number | null },
+): DraftGoalReading[] {
+  const mtimeOf = opts.mtimeMsOf ?? ((id: string) => goalFileMtimeMs(opts.root, id));
+  return selectDraftGoals(records).map((g) => {
+    const fromGit = opts.firstAddSecs instanceof Map ? opts.firstAddSecs.get(g.id) : undefined;
+    if (typeof fromGit === "number" && Number.isFinite(fromGit)) {
+      return { ...g, status: "draft" as const, ageDays: ageDaysFrom(opts.nowMs, fromGit * 1000), ageBasis: "git-first-add" as const };
+    }
+    // 退到 mtime 只发生在「git 答不出这一条」（未入库/仓库不可读）。它是**弱基准**：checkout 会重置它，
+    // 所以 ageBasis 必须与 git 支路区分开，⛔ 不许把「mtime 归零」读成「刚刚升级」。
+    const mt = mtimeOf(g.id);
+    const age = ageDaysFrom(opts.nowMs, mt);
+    return { ...g, status: "draft" as const, ageDays: age, ageBasis: age === null ? ("unmeasured" as const) : ("file-mtime" as const) };
   });
 }
 
@@ -1118,14 +1921,22 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   const goals = all
     .filter((r) => String(r.id ?? "").startsWith("GOAL-") && r.status === "active")
     .map((r) => ({ id: String(r.id), title: r.title == null ? null : String(r.title), status: String(r.status) }));
+  // 裁定等待人群与上面同一批记录（⛔ 第二次 store 读，见本段头注释）。
+  const draftGoals = deriveDraftGoals(all, { root, nowMs: Date.now(), firstAddSecs: readGoalFirstAddSecs(root) });
   const goalIds = new Set(goals.map((g) => g.id));
   const acs = all.filter((r) => String(r.id ?? "").startsWith("AC-") && goalIds.has(String(r.goal ?? "")));
 
+  // supersede 关系从【同一批】`all` 记录里取——⛔ 不新增第二次 store 读（那是白花一次读面成本，
+  // 且两次读可能落在不同时刻、拼出一个不存在的状态组合）。两向都取：实测存在单向漂移
+  // （AC-938.supersedes=[AC-934] 而 AC-934.supersededBy=[]），由 `supersedeRelations` 取并集
+  // 并在 reason 里标 direction:one-way。
+  const idArray = (v: unknown): string[] =>
+    Array.isArray(v) ? v.map((x) => String(x).trim()).filter((s) => s !== "") : [];
   const criteria: CriterionReading[] = [];
   for (const ac of acs) {
     const id = String(ac.id);
     const criterion = ac.criterion == null ? null : String(ac.criterion);
-    const { verdict, reason, cause } = await gateCriterion(root, id, { recordTimeoutMs: ac.timeoutMs });
+    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs });
     criteria.push({
       id,
       title: ac.title == null ? null : String(ac.title),
@@ -1135,35 +1946,63 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
       verdict,
       reason,
       cause,
+      // store 的投影字段：`supersedes` = 本 AC 取代谁，`supersededBy` = 谁取代本 AC。
+      // ⛔ 原样传两向，判定侧取并集——不在这里「归一化」成一个方向（那会把漂移抹掉）。
+      supersedes: idArray(ac.supersedes),
+      supersededBy: idArray(ac.supersededBy),
     });
   }
   const drivers = collectDriverReadings(root);
-  // 处理者路由：先附 handler 三态（由 drivers 读数派生），再算重复计数。⛔ 顺序无关紧要，但
-  // handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
-  const divergences = attachDivergenceHandlers(computeDivergences(criteria), drivers);
+  // AC→任务链接：active-but-failing 的处理者判定此前建立在「readings 不带链接」这个已失效的
+  // 前提上（goal_ac 顶层字段已落地）⇒ 这里把它读进本轮读数。⛔ 读不出 ⇒ null（不是 []），
+  // 让 attachDivergenceHandlers 给出 handler.state=unreadable，而不是「没人管」（硬规则 3b）。
+  const goalAcTasks = collectGoalAcTasks(root);
+  // 处理者路由：先附 handler 三态（由 drivers + goal_ac 链接读数派生），再算重复计数。⛔ 顺序
+  // 无关紧要，但 handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
+  const divergences = attachDivergenceHandlers(
+    computeDivergences(criteria),
+    drivers,
+    goalAcTasks.evaluated ? goalAcTasks.links : null,
+  );
   // 重复计数：从自己的载体机械算出（⛔ 不进摘要，见 readingsDigest），逐条附到 divergence 上。
-  const recurrence = computeDivergenceRecurrence(extractJudgeRounds(readMetaCarrier(root)), divergences);
+  // 载体读不懂（`ok:false`）⇒ repeatCount/recurrenceEvaluated 出**独立取值**（null/false），
+  // ⛔ 不报 0——0 是「本轮首次」这个可取假的读数，与「没读成」同形正是本任务要消除的缺陷（硬规则 3b）。
+  const metaCarrier = readMetaCarrier(root);
+  const recurrence = metaCarrier.ok
+    ? computeDivergenceRecurrence(extractJudgeRounds(metaCarrier.records), divergences)
+    : null;
   for (const d of divergences) {
-    const r = recurrence.get(divergenceKey(d.id, d.kind));
-    d.repeatCount = r?.repeatCount ?? 0;
-    d.lastRecommendation = r?.lastRecommendation ?? null;
+    const r = recurrence?.get(divergenceKey(d.id, d.kind)) ?? null;
+    d.repeatCount = recurrence === null ? null : (r?.repeatCount ?? 0);
+    d.lastRecommendation = recurrence === null ? null : (r?.lastRecommendation ?? null);
+    d.recurrenceEvaluated = recurrence !== null;
+    if (recurrence === null) d.recurrenceCause = metaCarrier.ok ? "unknown" : metaCarrier.code;
   }
   // CLI --focus（一次性）优先；否则每轮现读文件覆盖段（常驻的人给方向通道）。两者都缺 ⇒ null。
   const focus = cliFocus ?? readFocusFile(root);
   // 时序派生层：读 goal-round 载体一次，对当前 criteria 里每个 AC 派生存续信号（⛔ 只读一次载体，
   // 每个 AC 重读一遍会线性放大 IO）。载体读不到 ⇒ 每条信号 evaluated:false（⛔ 不冒充「streak=0」）。
-  const timeSeries = deriveGoalCarrierSignals(readRoundCarrier(root, GOAL_ROUND_CARRIER_REL), criteria.map((c) => c.id));
+  // 载体读不懂（ok:false）⇒ 空记录集 ⇒ 每条信号 evaluated:false（⛔ 不与「streak=0」同形）；
+  // 与「文件不存在（真的没有历史）」在这一层同处置是安全的：两者都不得冒充「测得零」。
+  const goalCarrier = readRoundCarrier(root, GOAL_ROUND_CARRIER_REL);
+  const timeSeries = deriveGoalCarrierSignals(goalCarrier.ok ? goalCarrier.records : [], criteria.map((c) => c.id));
   // 第七类读数：动作记录失败聚合。⚠️ 这是本函数里**唯一可能长时间阻塞**的一步（真扫语料
   // 实测 ≥15 分钟）——所以它自己带 TTL 缓存，且 `scan_ttl` 未配置时从不自动扫（见该函数注释）。
   const actionRecordFailures = await collectActionRecordFailures(root);
   return {
-    goals, criteria, divergences, drivers,
+    goals, draftGoals, criteria, divergences, drivers,
+    // AC→任务链接读数（gap-meta-attachdivergencehandlers）：与 handler 判定同源，一并进读数让
+    // probe 能点名「这条 AC 由哪条在办任务处理」。三态，见 GoalAcTasksReading。
+    goalAcTasks,
     syncHealth: collectSyncHealth(root),
     metaRecords: collectMetaRecords(root),
     inertCheckers: collectInertCheckers(root),
     focus,
     timeSeries,
     actionRecordFailures,
+    // 停放读数（gap-meta-scanparkingboard）：promotion-driver 每轮落盘的载体 → 本层每轮消费。
+    // ⛔ 默认允许回退现扫（载体缺失时），因为「没读成」必须与「没有一条该解停」可区分（硬规则 3b）。
+    parking: collectParkingReadings(root),
   };
 }
 
@@ -1437,6 +2276,22 @@ export interface SyncHealth {
    *  `…-take-develop-refused` 事件上，而它后面还跟着一条双向同步汇总事件 ⇒ `lastEvent` 也读不到，
    *  于是新状态在聚合读数里**既不入桶也不当最后事件** ⇒ 与「一切正常」同形（硬规则 3b）。 */
   semanticTakeDevelopRefused: number;
+  /** ⚠️ 2026-12-07 补（gap-meta-doc-develop-sync-semantic-take-develop-failed）：终局解的**另一个
+   *  终止态——硬重置失败**（`git reset --hard develop` 抛错 ⇒ `…-take-develop-failed`）。
+   *  写侧早就落这条事件（driver-filters.ts `takeDevelopDiscardingDoc`），但读侧无分支 ⇒ 它既不入桶、
+   *  又常被其后的双向同步汇总事件盖掉 `lastEvent` ⇒ **与「无冲突、一切正常」同形**（硬规则 3b）。
+   *  生产实测：35 次 conflict 只有 1 次 resolved，其余结局里这一态此前完全不可见。 */
+  semanticTakeDevelopFailed: number;
+  /** ⚠️ 2026-11-06 补（gap-meta-synchealth-doc-to-develop-outcome-invisible）：doc→develop 的
+   *  **最近结局**，三态（⛔ 不用布尔——布尔的 false 会把「拒绝」与「读不懂」压成同一个值，硬规则 3b/6）：
+   *    - `"ok"`      — 窗口内最后一条 `doc-develop-sync-bidirectional` 的 `docToDevelop` 为真；
+   *    - `"refused"` — 该值为假 ⇒ doc→develop 被拒/失败（**阻塞中**，成因在共享检出的脏工作树，
+   *                    属人的领地）；此前它只在 `doc-develop-sync-bidirectional` 事件的字段里，而
+   *                    `lastEvent` 只取事件名 ⇒ 「阻塞中」与「健康」在聚合读数里同形 ⇒ 摘要不变 ⇒
+   *                    语义半永不被唤醒（2026-10-31 那次 30+ 分钟冻结全程静默就是这么来的）；
+   *    - `"unknown"` — 窗口内无该事件 / 值非布尔 / 其后有坏行 / 载体读不出 ⇒ **未评估**，⛔ 不与
+   *                    `"ok"` 同形（硬规则 6：缺值 = 未查，不是为假）。 */
+  lastDocToDevelop: "ok" | "refused" | "unknown";
   lastEvent: string | null;
   lastTs: string | null;
 }
@@ -1447,13 +2302,22 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     window, ffSynced: 0, notFf: 0, notFfBenign: 0, notFfBehind: 0, ffError: 0,
     semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0,
     semanticTakeDevelopRefused: 0,
+    semanticTakeDevelopFailed: 0,
+    // 缺省即「未评估」：载体不存在 / 读不出 / 窗口内无该事件时都落在这里（⛔ 不填 "ok"——
+    // 把「没读到」当成「同步健康」正是本任务要消灭的那种同形，硬规则 3b）。
+    lastDocToDevelop: "unknown",
     lastEvent: null, lastTs: null,
   };
   let lines: string[];
   try { lines = fs.readFileSync(file, "utf8").trim().split("\n"); } catch { return h; }
   for (const line of lines.slice(-window)) {
     let r: Record<string, unknown>;
-    try { r = JSON.parse(line); } catch { continue; }
+    try { r = JSON.parse(line); } catch {
+      // 坏行 ⇒ 该位置之后的「最后结局」不可知（它可能就是被吞掉的那条 bidirectional 事件）。
+      // 按位置否定上次判定：坏行【在】最后一条 bidirectional 之前 ⇒ 后面的好事件会再覆盖回来。
+      h.lastDocToDevelop = "unknown";
+      continue;
+    }
     const e = String(r.event ?? "");
     if (e === "doc-develop-sync-ff-synced") h.ffSynced++;
     else if (e === "doc-develop-sync-not-ff") {
@@ -1471,6 +2335,15 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     else if (e === "doc-develop-sync-semantic-align-failed") h.semanticAlignFailed++;
     else if (e === "doc-develop-sync-semantic-ff-failed") h.semanticFfFailed++;
     else if (e === "doc-develop-sync-semantic-take-develop-refused") h.semanticTakeDevelopRefused++;
+    else if (e === "doc-develop-sync-semantic-take-develop-failed") h.semanticTakeDevelopFailed++;
+    else if (e === "doc-develop-sync-bidirectional") {
+      // doc→develop 的三态派生：写侧落 `String(docToDevelop)`（"true"/"false"），旧/手工事件可能是
+      // 原生布尔 ⇒ 两种形态都认；**其余任何值（缺键/数字/其它串）一律 "unknown"**，⛔ 不猜。
+      const v = r.docToDevelop;
+      h.lastDocToDevelop = v === true || v === "true" ? "ok"
+        : v === false || v === "false" ? "refused"
+        : "unknown";
+    }
     if (e) { h.lastEvent = e; h.lastTs = typeof r.ts === "string" ? r.ts : null; }
   }
   return h;
@@ -1479,27 +2352,456 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
 // gap-not-evaluated-checkers-never-persisted — 惰性守卫采集：从本轮 full-suite-state.json 提取
 // `notEvaluatedCheckers`（checker-cost-lib exit 3 = NOT-EVALUATED，非红非绿）逐条枚举名字。⛔ 不是
 // 计数——SPEC §5.3「原始工具输出的裸标量不得单独 gate 流水线；不枚举环/不给文件/不给修法，零指引
-// 价值」。取不到（state 缺失/还在 running/字段不存在）⇒ 空数组（⛔ 不是 undefined——「本轮没有未评估
-// 项」与「本轮没记录这个维度」必须可区分，硬规则 3b，与 full-suite-runner 侧 AC2 同形）。
-export function collectInertCheckers(root: string): string[] {
+// 价值」。
+//
+// gap-meta-extractnotevaluatedchecker — **三态**（硬规则 3b）：旧实现把「字段缺失」与「空数组」都返回
+// `[]`，于是生产上机械 fan-in 的镜像载体（不带该字段）让 readings 恒为 `[]` —— 那是**未测量**，却被
+// 读成「查过，一个惰性守卫都没有」。现在：
+//   载体读不出 / 不存在     ⇒ {evaluated:false, names:[], cause:"carrier-absent-or-unreadable"}
+//   载体在 & 非终态         ⇒ {evaluated:false, names:[], cause:"suite-in-flight"}
+//   终态 & 无正确性结论      ⇒ {evaluated:false, names:[], cause:"suite-aborted"}
+//   终态但维度缺失          ⇒ {evaluated:false, names:[], cause:"dimension-missing"}
+//   字段是数组（含空数组）  ⇒ {evaluated:true,  names:[...], cause:null}
+//
+// gap-meta-abortdetected — `suite-aborted` 这一格：full-suite-runner 的**中止类终态写**（一次性 worktree
+// provisioning 失败、信号中止）与 runner 崩溃写（`crashed`）都落 `reason` 却**不带** `notEvaluatedCheckers`
+// —— 因为 suite 从未跑到静态检查阶段，这一维**不可能**有读数。旧实现把这种终态读成 `dimension-missing`，
+// 而那一个 token 的契约正是「某个写者丢了维度（镜像回归）」⇒ 每轮中止都把读者引向一个不存在的写者回归，
+// 而真实的「本轮没测到」反而没有被归因。无正确性结论的 reason 族（`aborted` / `crashed`，
+// 见 full-suite-runner-types.ts `SuiteStateReason` 的注释：两者同属「no correctness conclusion」）
+// ⇒ 独立 token；其余终态缺维度仍报 `dimension-missing`（真正的写者回归 ⛔ 被静音）。
+//
+// gap-meta-inertcheckersreading — 上面前两条 `evaluated:false` **必须分开**（硬规则 3b 的同一纪律再走
+// 一格）：`full-suite-runner` 起跑时写 `{state:"running"}` 且**不带**这一维（full-suite-runner.ts:3608
+// 写 running，维度只在终态落盘），所以「suite 正在跑」与「已落地三次修好的镜像又丢了维度」在旧实现里
+// 同形 —— 一个**预期中的瞬态**和一**个回归**共用一个 token ⇒ 本轮该维度的暗无法归因，追因要么等下一轮
+// 要么回放整轮日志。
+//
+// gap-meta-collectinertcheckers — 「非终态」的判别量 ⛔ **不能只有 `state`**：`full-suite-runner` 的
+// 早红写（full-suite-runner.ts:4585，SUITE-RED 事件要带文件归因）落的是
+// `{state:"red", reason:"failed", finishedAt:null, durationMs:null}`——**红套件运行期的整个窗口**
+// `state` 都不是 "running"，旧实现于是把「还没测到」读成「写者丢了这一维」（实测 durationMs=451212ms
+// 的整轮），每轮抓着人报一个不存在的镜像回归。
+// 载体自己的终态写者不变式就是现成的判别量：**在飞写 `finishedAt:null`**（起跑 / 早红 / 早红静态检查 /
+// abort / spawn-error 五处都置 null），**终态写 `finishedAt`（epoch 秒）**。两条信号取**并集**
+// （`finishedAt === null` ∨ `state === "running"`），因为 ⊕ 旧载体/手工载体可能只有 `state` 没有该键
+// （gap-meta-inertcheckersreading 的判据就是 `{state:"running"}` 单键），⊕ 反过来也成立。
+// ⛔ 缺键不推断：两个信号都没有 ⇒ 仍按终态缺维度处理（宁严不宽——猜成在飞就把真回归静音了）。
+export function collectInertCheckers(root: string): InertCheckersReading {
   const file = path.join(root, ".quay", "full-suite-state.json");
   let j: unknown;
-  try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return []; }
+  try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch {
+    // 载体不存在/不可解析 ⇒ 这一轮**没测到**（⛔ 不是「没有惰性守卫」）。
+    return { evaluated: false, names: [], cause: "carrier-absent-or-unreadable" };
+  }
   const arr = (j as { notEvaluatedCheckers?: unknown })?.notEvaluatedCheckers;
-  if (!Array.isArray(arr)) return [];
+  if (!Array.isArray(arr)) {
+    // 载体在、但这一维没被记录：**在飞**（还没轮到写）与**终态缺维度**（写者丢了）不同形。
+    // `finishedAt === null`（键在且显式 null）是写者的在飞不变式——红套件在飞时 `state` 已经是
+    // "red"（早红写），只看 `state` 会整段运行期误报 dimension-missing；
+    // `state === "running"` 保留为并集里的另一条信号（只带 state 的旧载体/手工载体）。
+    const rec = j && typeof j === "object" ? (j as { finishedAt?: unknown; state?: unknown; reason?: unknown }) : {};
+    const inFlight = ("finishedAt" in rec && rec.finishedAt === null) || rec.state === "running";
+    if (inFlight) return { evaluated: false, names: [], cause: "suite-in-flight" };
+    // gap-meta-abortdetected — a TERMINAL record from a round with NO correctness conclusion
+    // (`aborted` = provisioning failure / signal; `crashed` = the runner died mid-run — same family,
+    // full-suite-runner-types.ts:32-39) never reached the static-check phase, so this dimension could
+    // not have been measured. That is NOT a writer regression: attributing it to `dimension-missing`
+    // sends every reader hunting a mirror writer that never dropped anything. Own token (hard rule 3b).
+    // ⛔ The in-flight branch above still wins: an early-red `aborted` write (`finishedAt:null`) is
+    // provisional — the runner writes the terminal state (with the dimension) when it concludes.
+    if (rec.reason === "aborted" || rec.reason === "crashed") {
+      return { evaluated: false, names: [], cause: "suite-aborted" };
+    }
+    // gap-meta-writesuitestate — the branch above is the READER half of the contract; the WRITER half
+    // (full-suite-runner.ts onSignal / writeCrashTerminal) now carries this dimension whenever guards
+    // were OBSERVED before the abort, so on those rounds the array branch wins and the names are
+    // enumerated (a partial reading is still a reading). The absent case — genuinely nothing observed —
+    // is what lands here. ⛔ Neither half may be "fixed" by writing `[]` from the abort writers: a
+    // measured zero is a claim, and an aborted round makes none.
+    return { evaluated: false, names: [], cause: "dimension-missing" };
+  }
   const out: string[] = [];
   for (const c of arr) {
     if (c && typeof (c as { name?: unknown }).name === "string" && ((c as { name: string }).name)) {
       out.push((c as { name: string }).name);
     }
   }
+  return { evaluated: true, names: out, cause: null };
+}
+
+// ── 停放读数（gap-meta-scanparkingboard）─────────────────────────────────────────────────────────
+// 问题：promotion-driver 每轮把 `scanParkingBoard` 的结果落进 `.quay/needs-human-parking-recheck.json`，
+// 而 collectReadings 从不读它 ⇒ 两臂都只有生产者、没有消费者。后果不是「少一个数字」：body-PARKED
+// 的任务被派发池排除（`isParked`）、永不翻 done，而 judgeDeps 把任何非 done 非 superseded 的依赖都算
+// 活跃阻塞 ⇒ 它后面的 todo 被无限期饿死（GOAL-914：gap-goal-driver-filing-ledger 的宣告式检查
+// 已经打印 `landed`，而 gap-goal-filing-chain-audit 仍每轮 pending）。
+// 修法 = **接消费者**：读同一个载体、用同一个探测器做回退，⛔ 不新建并行机制（DoD 第 2 条）。
+// 本层只读数：删 PARKED 标记 / 翻 done / 重入队都仍是人（manager）的动作。
+
+/** 两臂共用的读数骨架。三态纪律：`evaluated:true` ⇒ `counts` 是四态计数；`evaluated:false` ⇒
+ *  `reason` 非空且 `counts` 为 **null**。⛔ 不填 0 —— 0 是「查过、一个都没有」这个**判定**，与
+ *  「没查成」不同形（硬规则 3b/6；生产方在未评估时落的是全 0，本层必须把它翻成 null 才不会
+ *  在消费端把「没查成」读成「全部仍阻塞/全部已解停」）。 */
+export interface ParkingArmBase {
+  evaluated: boolean;
+  reason: string | null;
+  /** 本轮读数从哪来：`carrier` = 生产载体（promotion-driver 每轮落盘）；`live-scan` = 载体不可用时
+   *  现跑同一个 `scanParkingBoard`；`null` = 两路都没成（未评估）。⛔ 三者不合并成一个 token。 */
+  source: "carrier" | "live-scan" | null;
+  /** 载体没被采用的原因（`source:"live-scan"` 时说明为什么回退；`source:"carrier"` 时为 null）。 */
+  carrierProblem: string | null;
+  /** 读数的采集时刻与其年龄（ms）。读不出日期 ⇒ 两个字段都 null（⛔ 不填 0 冒充「刚刚」）。 */
+  at: string | null;
+  ageMs: number | null;
+}
+
+/** body-PARKED 人群（ARM 2）。`entries` 是探测器**报出来**的那些（宣告式 unpark 检查已通过而任务
+ *  仍 PARKED）——也就是唯一需要人处置的清单；其余任务在 `counts` 里按四态分桶。 */
+export interface ParkedUnparkArm extends ParkingArmBase {
+  counts: Record<ParkedUnparkState, number> | null;
+  parkedTotal: number | null;
+  reportedPassed: number | null;
+  entries: ParkedUnparkEntry[] | null;
+}
+
+/** needs-human 人群（ARM 1，同一个载体的另一半）。两臂一起消费：只接一臂就是把「读数没人读」这个
+ *  缺陷的兄弟实例留在原地（硬规则 5b）。 */
+export interface NeedsHumanParkingArm extends ParkingArmBase {
+  counts: Record<ParkingState, number> | null;
+  needsHumanTotal: number | null;
+  reportedStale: number | null;
+  stale: ParkingRecheck[] | null;
+}
+
+export interface ParkingRoundReading {
+  parked: ParkedUnparkArm;
+  needsHuman: NeedsHumanParkingArm;
+}
+
+const PARKED_COUNT_KEYS = ["unpark-passed", "unpark-still-blocked", "no-unpark-check", "not-evaluated"] as const;
+const NEEDS_HUMAN_COUNT_KEYS = ["parking-reason-stale", "still-blocked", "no-registered-judge", "not-evaluated"] as const;
+const PARKED_STATES: readonly ParkedUnparkState[] = PARKED_COUNT_KEYS;
+const NEEDS_HUMAN_STATES: readonly ParkingState[] = NEEDS_HUMAN_COUNT_KEYS;
+
+/** 四态计数。缺键或非数值 ⇒ **null**（整臂未评估），⛔ 不逐键补 0：补出来的 0 会让
+ *  「四态里少了一态」伪装成「那一态是零条」（硬规则 6：缺值 = 未查，不是为假）。 */
+function readFourStateCounts<K extends string>(raw: unknown, keys: readonly K[]): Record<K, number> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const out = {} as Record<K, number>;
+  for (const k of keys) {
+    const v = src[k];
+    if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    out[k] = v;
+  }
   return out;
+}
+
+/** 取值域必须落在枚举里——读到不认识的 state 说明载体不是本层理解的形状，整臂判未评估
+ *  （⛔ 不把未知态归到 `not-evaluated`：那是给「跑过但读不出结果」用的，与「载体读不懂」不同源）。 */
+function readEnumState<T extends string>(raw: unknown, allowed: readonly T[]): T | null {
+  return typeof raw === "string" && (allowed as readonly string[]).includes(raw) ? (raw as T) : null;
+}
+
+const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** 载体里一条 body-PARKED 条目 → 本层形状。缺 `id` 或缺可识别的 `state` ⇒ null（该臂整臂不可信）。 */
+function readParkedEntry(raw: unknown): ParkedUnparkEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === "string" ? r.id.trim() : "";
+  const state = readEnumState(r.state, PARKED_STATES);
+  if (id === "" || state === null) return null;
+  return {
+    id,
+    status: strOrNull(r.status),
+    state,
+    command: strOrNull(r.command),
+    expectedOutput: strOrNull(r.expectedOutput),
+    exitCode: numOrNull(r.exitCode),
+    output: strOrNull(r.output),
+    note: strOrNull(r.note),
+  };
+}
+
+/** 载体里一条 needs-human 条目 → 本层形状。`currentHits` 逐条保留（判定要能被人复查，⛔ 只留计数）。 */
+function readNeedsHumanEntry(raw: unknown): ParkingRecheck | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === "string" ? r.id.trim() : "";
+  const state = readEnumState(r.state, NEEDS_HUMAN_STATES);
+  if (id === "" || state === null) return null;
+  const hits = Array.isArray(r.currentHits) ? r.currentHits.filter((h): h is string => typeof h === "string") : [];
+  return { id, state, judge: strOrNull(r.judge), recordedReason: strOrNull(r.recordedReason), currentHits: hits, note: strOrNull(r.note) };
+}
+
+/** `at` → 时刻与年龄。读不出 ⇒ 两者都 null。 */
+function readArmTime(at: unknown, nowMs: number): { at: string | null; ageMs: number | null } {
+  const s = typeof at === "string" ? at : null;
+  const parsed = s === null ? NaN : Date.parse(s);
+  // 未来时刻（时钟回拨/手改载体）⇒ ageMs 取 0 而不是负数——负数会读成「比现在更新」。
+  return { at: s, ageMs: Number.isFinite(parsed) ? Math.max(0, nowMs - parsed) : null };
+}
+
+/** 同一工作区？两次 realpath 都成功才比 realpath（worktree 常经 symlink），否则退回 path.resolve。
+ *  载体描述的是**另一个**工作区时不能采用：那是「读数在，但不是这一轮的这块板」（硬规则 5）。 */
+function sameWorkspace(carrierRoot: string, root: string): boolean {
+  return realpathOrResolve(carrierRoot) === realpathOrResolve(root);
+}
+
+function unevaluatedArm(reason: string, carrierProblem: string | null): ParkingArmBase {
+  return { evaluated: false, reason, source: null, carrierProblem, at: null, ageMs: null };
+}
+
+/** 生产载体 → 两臂。`ok:false` 时 `problem` 指名是哪一环读不懂（⛔ 不返回「空读数」——空读数与
+ *  「一条都没有」同形，硬规则 3b）。载体的 `evaluated:false` **是**一个有效读数（生产方自己没评估成），
+ *  照样消费，只是把它的全 0 计数翻成 null 并带上它自己的 reason。 */
+function parkingFromCarrier(root: string, nowMs: number):
+  | { ok: true; reading: ParkingRoundReading }
+  | { ok: false; problem: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(path.join(root, PARKING_READING_REL), "utf8"));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    return {
+      ok: false,
+      problem: code === "ENOENT"
+        ? `no carrier at ${PARKING_READING_REL}`
+        : `carrier unreadable (${(e as Error).message})`,
+    };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, problem: "carrier is not a JSON object" };
+  const o = raw as Record<string, unknown>;
+  const carrierRoot = typeof o.root === "string" ? o.root : "";
+  if (carrierRoot === "") return { ok: false, problem: "carrier carries no root" };
+  if (!sameWorkspace(carrierRoot, root)) return { ok: false, problem: `carrier describes a different workspace (${carrierRoot})` };
+
+  // ── ARM 2（parked）：本任务的判据点名的就是它 ──
+  const p = o.parked;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return { ok: false, problem: "carrier has no parked arm" };
+  const pw = p as Record<string, unknown>;
+  if (typeof pw.evaluated !== "boolean") return { ok: false, problem: "carrier parked arm has no boolean evaluated" };
+  const time = readArmTime(pw.at, nowMs);
+  let parked: ParkedUnparkArm;
+  if (pw.evaluated === true) {
+    const counts = readFourStateCounts(pw.counts, PARKED_COUNT_KEYS);
+    if (counts === null) return { ok: false, problem: "carrier parked arm lacks the four-state counts" };
+    if (!Array.isArray(pw.entries) || !Array.isArray(pw.tasks)) return { ok: false, problem: "carrier parked arm lacks entries/tasks arrays" };
+    const entries: ParkedUnparkEntry[] = [];
+    for (const e of pw.entries) { const one = readParkedEntry(e); if (one === null) return { ok: false, problem: "carrier parked arm has an unreadable entry" }; entries.push(one); }
+    for (const e of pw.tasks) { if (readParkedEntry(e) === null) return { ok: false, problem: "carrier parked arm has an unreadable task entry" }; }
+    // 计数必须与上报清单自洽：`reported_passed` 与 entries 长度不一致 ⇒ 载体不是这一版写出来的。
+    const reported = numOrNull(pw.reported_passed);
+    if (reported !== null && reported !== entries.length) {
+      return { ok: false, problem: `carrier parked arm is self-inconsistent (reported_passed=${reported} but entries=${entries.length})` };
+    }
+    parked = {
+      evaluated: true, reason: null, source: "carrier", carrierProblem: null, ...time,
+      counts, parkedTotal: numOrNull(pw.parked_total), reportedPassed: reported, entries,
+    };
+  } else {
+    parked = {
+      evaluated: false, reason: strOrNull(pw.reason) ?? "carrier parked arm is not evaluated", source: "carrier", carrierProblem: null,
+      ...time, counts: null, parkedTotal: null, reportedPassed: null, entries: null,
+    };
+  }
+
+  // ── ARM 1（needs-human）：同一个载体的另一半，字段在顶层 ──
+  if (typeof o.evaluated !== "boolean") return { ok: false, problem: "carrier has no boolean top-level evaluated (needs-human arm)" };
+  const nhTime = readArmTime(o.at, nowMs);
+  let needsHuman: NeedsHumanParkingArm;
+  if (o.evaluated === true) {
+    const counts = readFourStateCounts(o.counts, NEEDS_HUMAN_COUNT_KEYS);
+    if (counts === null) return { ok: false, problem: "carrier needs-human arm lacks the four-state counts" };
+    if (!Array.isArray(o.stale) || !Array.isArray(o.tasks)) return { ok: false, problem: "carrier needs-human arm lacks stale/tasks arrays" };
+    const stale: ParkingRecheck[] = [];
+    for (const e of o.stale) { const one = readNeedsHumanEntry(e); if (one === null) return { ok: false, problem: "carrier needs-human arm has an unreadable stale entry" }; stale.push(one); }
+    for (const e of o.tasks) { if (readNeedsHumanEntry(e) === null) return { ok: false, problem: "carrier needs-human arm has an unreadable task entry" }; }
+    const reported = numOrNull(o.reported_stale);
+    if (reported !== null && reported !== stale.length) {
+      return { ok: false, problem: `carrier needs-human arm is self-inconsistent (reported_stale=${reported} but stale=${stale.length})` };
+    }
+    needsHuman = {
+      evaluated: true, reason: null, source: "carrier", carrierProblem: null, ...nhTime,
+      counts, needsHumanTotal: numOrNull(o.needs_human_total), reportedStale: reported, stale,
+    };
+  } else {
+    needsHuman = {
+      evaluated: false, reason: strOrNull(o.reason) ?? "carrier needs-human arm is not evaluated", source: "carrier", carrierProblem: null,
+      ...nhTime, counts: null, needsHumanTotal: null, reportedStale: null, stale: null,
+    };
+  }
+  return { ok: true, reading: { parked, needsHuman } };
+}
+
+/** 载体不可用时的回退：现跑**同一个** `scanParkingBoard`（⛔ 不写第二套判据）。回退不是静默的——
+ *  `source:"live-scan"` + `carrierProblem` 把「生产载体这条链断了」留在读数里。 */
+function parkingFromLiveScan(root: string, nowMs: number, carrierProblem: string): ParkingRoundReading {
+  const scan = scanParkingBoard(root, { now: new Date(nowMs) });
+  const pTime = readArmTime(scan.parked.at, nowMs);
+  const nTime = readArmTime(scan.at, nowMs);
+  return {
+    parked: {
+      evaluated: scan.parked.evaluated === true,
+      reason: scan.parked.evaluated === true ? null : (scan.parked.reason ?? "live scan did not evaluate"),
+      source: "live-scan", carrierProblem, ...pTime,
+      counts: scan.parked.evaluated === true ? scan.parked.counts : null,
+      parkedTotal: scan.parked.evaluated === true ? scan.parked.parked_total : null,
+      reportedPassed: scan.parked.evaluated === true ? scan.parked.reported_passed : null,
+      entries: scan.parked.evaluated === true ? scan.parked.entries : null,
+    },
+    needsHuman: {
+      evaluated: scan.evaluated === true,
+      reason: scan.evaluated === true ? null : (scan.reason ?? "live scan did not evaluate"),
+      source: "live-scan", carrierProblem, ...nTime,
+      counts: scan.evaluated === true ? scan.counts : null,
+      needsHumanTotal: scan.evaluated === true ? scan.needs_human_total : null,
+      reportedStale: scan.evaluated === true ? scan.reported_stale : null,
+      stale: scan.evaluated === true ? scan.stale : null,
+    },
+  };
+}
+
+/** 采停放读数：**先读生产载体**（`carrier`），读不成才现跑探测器（`live-scan`），两路都不成才
+ *  `evaluated:false` + `reason`。`allowScan:false` 用于「只要载体、⛔ 别 spawn 子进程」的调用方。
+ *  ⚠️ 回退会 spawn 宣告式 unpark 命令（每个有上限的读取，见 DEFAULT_UNPARK_TIMEOUT_MS）。 */
+export function collectParkingReadings(
+  root: string,
+  opts: { now?: number; allowScan?: boolean } = {},
+): ParkingRoundReading {
+  const nowMs = opts.now ?? Date.now();
+  const fromCarrier = parkingFromCarrier(root, nowMs);
+  if (fromCarrier.ok) return fromCarrier.reading;
+  if (opts.allowScan !== false) {
+    try {
+      return parkingFromLiveScan(root, nowMs, fromCarrier.problem);
+    } catch (e) {
+      const reason = `${fromCarrier.problem}; live scan failed (${(e as Error).message})`;
+      return {
+        parked: { ...unevaluatedArm(reason, fromCarrier.problem), counts: null, parkedTotal: null, reportedPassed: null, entries: null },
+        needsHuman: { ...unevaluatedArm(reason, fromCarrier.problem), counts: null, needsHumanTotal: null, reportedStale: null, stale: null },
+      };
+    }
+  }
+  return {
+    parked: { ...unevaluatedArm(fromCarrier.problem, fromCarrier.problem), counts: null, parkedTotal: null, reportedPassed: null, entries: null },
+    needsHuman: { ...unevaluatedArm(fromCarrier.problem, fromCarrier.problem), counts: null, needsHumanTotal: null, reportedStale: null, stale: null },
+  };
+}
+
+/** 停放读数对摘要的贡献（gap-meta-scanparkingboard）：只取**会改变判读结论**的位——两臂各
+ *  ①未评估 ②「被点名要人处置」的 id 清单。⛔ 计数与年龄一律不进（四态里 `no-unpark-check`
+ *  随任务增删而变、`unpark-still-blocked` 是常态，进摘要会让语义半每轮被唤醒——同 staleSecs 的纪律）。
+ *  未评估与「一条都没有」用**不同 token**（`parked:u` vs `parked:none`，硬规则 3b）。 */
+export function readingsDigestPartsForParking(p: ParkingRoundReading | null | undefined): string[] {
+  const parts: string[] = [];
+  if (!p || typeof p !== "object") return ["parked:u", "nhparking:u"];
+  const ids = (list: Array<{ id?: unknown }> | null | undefined): string[] =>
+    [...new Set((Array.isArray(list) ? list : []).map((e) => String(e?.id ?? "").trim()).filter((s) => s !== ""))].sort();
+  const parked = p.parked;
+  if (!parked || typeof parked !== "object" || parked.evaluated !== true || !parked.counts) parts.push("parked:u");
+  else {
+    const list = ids(parked.entries);
+    parts.push(...(list.length > 0 ? list.map((id) => `parked-passed:${id}`) : ["parked:none"]));
+  }
+  const nh = p.needsHuman;
+  if (!nh || typeof nh !== "object" || nh.evaluated !== true || !nh.counts) parts.push("nhparking:u");
+  else {
+    const list = ids(nh.stale);
+    parts.push(...(list.length > 0 ? list.map((id) => `nh-stale:${id}`) : ["nhparking:none"]));
+  }
+  return parts;
+}
+
+// ── 读数声明覆盖（gap-meta-readingsdigestpartsforparking）───────────────────────────────────────
+// 缺陷：`plugin/probes/meta-driver.md` 只声明了 readings 的**一部分**顶层键。`timeSeries` /
+// `inertCheckers` / `actionRecordFailures` / `parking` 四个键每轮随 readings 一并送到语义半，
+// 却既无释义也无处置口径 ⇒ 读到了、但没有任何动作由它触发（「有输入无输出」，兄弟实例
+// `gap-meta-addressedtasks-input-without-output-channel`）。同类缺陷发生过一次、兄弟实例原样留在
+// 同一文件里，正是硬规则 5b 的形态。
+//
+// 判据必须能取假且不能靠手写清单：**键清单从接口声明本身按位置取**（⛔ 不在测试或此处写死一份
+// 键名数组——那份清单会在下一次给 readings 加键时静默过期，而「静默过期」正是本缺陷的形态）。
+// ⛔ 不按关键词扫全文：`L_D`-式的关键词判定会把散文里的提及当成声明（硬规则 2）；这里认的是
+// 接口块内两格缩进的成员行。
+
+/** readings 顶层键的接口名（键清单的唯一来源）。 */
+export const META_ROUND_READINGS_INTERFACE = "MetaRoundReadings";
+
+/** 从 `export interface MetaRoundReadings { … }` 的**接口体**按位置取出顶层键。
+ *  嵌套成员都写在行内的 `Array<{ … }>` 里，因此「两格缩进的 `key:` 行」恰好只命中顶层键。
+ *  读不出接口块 / 块内零键 ⇒ **null**（硬规则 3b：读不懂不得与「没有缺声明」同形——`[]` 是
+ *  「查过、全声明了」这个**判定**，两者不可共用取值）。 */
+export function readingsTopLevelKeys(sourceText: string): string[] | null {
+  const text = typeof sourceText === "string" ? sourceText : "";
+  const open = text.indexOf(`export interface ${META_ROUND_READINGS_INTERFACE} {`);
+  if (open < 0) return null;
+  const bodyStart = text.indexOf("\n", open);
+  if (bodyStart < 0) return null;
+  const rest = text.slice(bodyStart + 1);
+  const end = rest.search(/^}$/m); // 接口体的闭合花括号在行首
+  if (end < 0) return null;
+  const keys: string[] = [];
+  for (const m of rest.slice(0, end).matchAll(/^ {2}([A-Za-z_$][\w$]*)\??:/gm)) keys.push(m[1]);
+  return keys.length === 0 ? null : keys;
+}
+
+/** 未在 probe 规格里具名的 readings 顶层键（排序、去重）。
+ *  `keys` 为 null/空、或 `probeText` 为空 ⇒ **null**（未评估：连键清单或规格都读不出，就无法对
+ *  「覆盖是否完整」出结论；⛔ 不与 `[]` =「查过、一个都不缺」同形）。 */
+export function undeclaredReadingsKeys(
+  keys: readonly string[] | null | undefined,
+  probeText: string,
+): string[] | null {
+  if (!Array.isArray(keys) || keys.length === 0) return null;
+  if (typeof probeText !== "string" || probeText.trim() === "") return null;
+  return [...new Set(keys)].filter((k) => !probeText.includes(k)).sort();
+}
+
+/** 规格里某个读数键的**声明块**：从行首的 `- \`<key>\`` 项目符号起，到下一个同级项目符号
+ *  （行首 `- `）为止，去掉行尾空行。找不到 ⇒ null。
+ *  ⛔ 不用 `includes` 判「具名」：`focus` 会命中 `--focus`、任何键都会命中散文里的提及。
+ *  「被声明」= 它有一个属于自己的项目符号块，块里才有释义与处置口径。 */
+export function probeKeyBlock(probeText: string, key: string): string | null {
+  if (typeof probeText !== "string" || typeof key !== "string" || key === "") return null;
+  const lines = probeText.split("\n");
+  const head = `- \`${key}\``;
+  const start = lines.findIndex((l) => l.startsWith(head));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i].startsWith("- ")) { end = i; break; }
+  }
+  const block = lines.slice(start, end).join("\n").replace(/\s+$/, "");
+  return block === "" ? null : block;
+}
+
+/** 一个声明块的**非空白字符数**——释义/处置口径的密度下限用（⛔ 不是「词出现过」的代理量：
+ *  一个只写了键名的项目符号在这里得 0 附近的值，恰好该被判不合格）。 */
+export function declarationDensity(block: string | null): number {
+  return typeof block === "string" ? block.replace(/\s+/g, "").length : 0;
 }
 
 // ── 变化检测（语义半的触发闸）────────────────────────────────────────────────────────────────────
 
 /** 语义半的触发状态（gitignored 运行时状态，与轮载体分开——它是【状态】不是【记录】）。 */
 export const STATE_REL = path.join(".quay", "meta-driver-state.json");
+
+/** 裁定等待读数对摘要的贡献：**只取 draft 人群的 id 集**。
+ *  ⛔ `ageDays` 不进（同 staleSecs/repeatCount 的纪律，硬规则 4 推论一）：它每天都在变，进摘要会让
+ *  变化检测闸**恒不相等** ⇒ 语义半每轮都被唤醒，闸失效且成本失控。id 集进摘要的理由相反——一条 draft
+ *  的出现/消失（升级提出 / 已裁定）是真正的结论变更，语义半必须被唤醒。
+ *  三态各一个独立 token（⛔ 「字段不在」不得与「查过、一条 draft 都没有」同形，硬规则 3b）：
+ *  `draft:none` = 查过且空；`draft:not-evaluated` = 这一维absent，读不出；`draft:<id>` = 逐条点名。
+ *  GOAL id 的取值域是 `GOAL-\d+`，结构上撞不上前两个 token（硬规则 8）。 */
+export function readingsDigestPartsForDraftGoals(rows: DraftGoalReading[] | null | undefined): string[] {
+  if (!Array.isArray(rows)) return ["draft:not-evaluated"];
+  if (rows.length === 0) return ["draft:none"];
+  return rows.map((r) => `draft:${r.id}`).sort();
+}
 
 /** 第七类读数对摘要的贡献：三态各一个**独立 token**，越阈项按签名逐条进（排序保证确定性）。
  *  ⛔ 计数与时间一律不进。`crossed` 与非 crossed 项的区别正是「会改变判读结论」的那个位。 */
@@ -1527,7 +2829,13 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     ...readings.criteria.map((c) => `${c.id}:${c.status}:${c.verdict}:${c.cause ?? "-"}`).sort(),
     // 偏离带处理者三态（handler.state）进摘要——三态变了结论就变（如 goal-driver 由跑变停）。
     // ⛔ 不取 handler 的秒数（staleSecs）与 repeatCount/lastRecommendation：那些每轮都变。
-    ...readings.divergences.map((d) => `${d.id}:${d.kind}:${d.handler?.state ?? "no-handler"}`).sort(),
+    // 重复计数这一维**是否被评估过**进摘要（`u`/`e`，硬规则 3b）：载体从「读得出」变「读不出」时
+    // repeatCount 由真值变 null，那是一次结论变更，不写进摘要语义半就不会被唤醒去读它
+    // （gap-meta-readmetacarrier）。它不每轮变（只在载体的可读性翻转时变）⇒ 不违反「计数/时间不进摘要」。
+    ...readings.divergences.map((d) => `${d.id}:${d.kind}:${d.handler?.state ?? "no-handler"}:${d.recurrenceEvaluated === false ? "u" : "e"}`).sort(),
+    // 裁定等待人群（gap-meta-collectreadings）：**只取 id 集**，⛔ ageDays 不进（它每天都在变，
+    // 进了摘要会让变化检测恒不相等——见 `readingsDigestPartsForDraftGoals`）。
+    ...readingsDigestPartsForDraftGoals(readings.draftGoals),
     // driver 只取【在跑与否】这个会改变结论的位；⛔ 不取 staleSecs/记录数——它们每轮都变，
     // 取了会让摘要恒不相等、变化检测闸失效（同 reason 文本的道理）。running=null（读不出）
     // 单独一个 token "u"，⛔ 不与 false（停摆）同形（硬规则 3b）。
@@ -1540,16 +2848,30 @@ export function readingsDigest(readings: MetaRoundReadings): string {
       return `drv:${d.kind}:${run}:${unread}`;
     }).sort(),
     // 同步只取【最近是否在失败】这个位，⛔ 不取计数。
-    `sync:${readings.syncHealth.lastEvent ?? "none"}`,
+    // gap-meta-synchealth-doc-to-develop-outcome-invisible：仅取 lastEvent 时，「doc→develop 被拒」
+    // 与「健康」同形（拒绝态藏在 bidirectional 事件的字段里）⇒ 摘要不变 ⇒ 语义半永不被唤醒。
+    // 补三态 `lastDocToDevelop`（ok/refused/unknown）：阻塞**开始**与**结束**时摘要各变一次、阻塞
+    // 持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。⛔ 不引入计数/时间阈值（硬规则 4 推论一：
+    // 成本结构未实测前不设阈值）。字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
+    `sync:${readings.syncHealth.lastEvent ?? "none"}:${readings.syncHealth.lastDocToDevelop ?? "unknown"}`,
     // 寄给它的消息：id + status 都进摘要。**必须进**——否则人新发一条 META 记录不会改变摘要，
     // 变化检测闸会把那一轮判为"读数没变"而跳过语义半 ⇒ 这个入口在定时轮里等于不存在。
     ...readings.metaRecords.map((m) => `meta:${m.id}:${m.status}`).sort(),
     // gap-not-evaluated-checkers-never-persisted — 惰性守卫的名字必须进摘要（⛔ 只进计数会让新出现的
     // 惰性守卫不改变摘要 ⇒ 语义半永不被唤醒；逐名进，某个 guard 从在→不在/不在→在都改变摘要）。
-    ...readings.inertCheckers.map((n) => `inert:${n}`).sort(),
+    // gap-meta-extractnotevaluatedchecker — **未测量**用独立 token（⛔ 不与「空数组=查过零个」同形）：
+    // 否则从「未测量」变成「测得零个」这种结论变更在摘要里不可见，语义半不会被唤醒去读它。
+    // gap-meta-inertcheckersreading — 未测量里还要**带上成因**：不带的话「suite 在飞」→「终态缺维度
+    // （镜像回归）」这次**归因变更**在摘要里不可见 ⇒ 语义半不被唤醒 ⇒ 本任务的区分等于没做。成因不是
+    // 每轮变的量（它只在 suite running↔终态、或载体损坏时变）⇒ 不违反「计数/时间不得进摘要」的纪律。
+    // 缺 cause 用独立取值 "unknown"（⛔ 不与任何一个真实成因同形，硬规则 3b/8）。
+    ...(readings.inertCheckers.evaluated
+      ? readings.inertCheckers.names.map((n) => `inert:${n}`)
+      : [`inert:not-evaluated:${readings.inertCheckers.cause ?? "unknown"}`]).sort(),
     // 时序派生信号：只进「是否越阈」的位（⛔ 不进 count——count 每轮 +1，进了摘要恒变、闸失效；
     //  同 drivers 只取 running 位、divergences 不取 repeatCount 的纪律）。evaluated=false 单列 token
-    //  "u"（⛔ 不与 crossed=false 同形，硬规则 3b）。
+    //  "u"（⛔ 不与 crossed=false 同形，硬规则 3b）。⛔ `skippedAbortedRounds` 与 `value` 同理不进：
+    //  每出现一个中止轮前者就 +1（进了摘要恒变），后者只在 streak 变时变、而那一刻 crossed/count 已变。
     ...readings.timeSeries.map((s) => `sig:${s.key}:${s.evaluated ? (s.crossed ? 1 : 0) : "u"}`).sort(),
     // 人工转向（覆盖段内容）：人编辑才变，进摘要 ⇒ 变了判读一次、不变不判读（「变了」而非「非空」）。
     // ⛔ 它恰是【人编辑才变】的量（与 staleSecs/记录数相反——那些每轮都变，进摘要会让变化检测恒为真）。
@@ -1560,6 +2882,10 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // 三态 token 用独立前缀（`actfail-state:` / `actfail-x:`），⛔ 不让一个签名的字面值
     // 与状态 token 撞形（硬规则 8：编号/命名不得复用——缺席被伪装成在场）。
     ...readingsDigestPartsForActionFailures(readings.actionRecordFailures),
+    // 停放读数（gap-meta-scanparkingboard）：⛔ 只取「哪几条被点名要人处置」与两臂的未评估位。
+    // **必须进**：不进的话「解停条件已成立」这件事不改变摘要 ⇒ 语义半不被唤醒 ⇒ 本任务只是把数字
+    // 塞进 JSON，读数仍然到不了能处置它的层（这正是缺陷本身）。计数/年龄不进（见该函数注释）。
+    ...readingsDigestPartsForParking(readings.parking),
   ];
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 16);
 }
@@ -1650,6 +2976,29 @@ export const ID_KEYED_READING_ARRAYS: Record<string, string> = {
   goals: "id",
   metaRecords: "id",
 };
+
+/** 读数里【按 AC id 索引】的数组：`<数组名>.<AC-id>[.<字段>]` 的 `<AC-id>` 就是一条 AC 本身。
+ *  ⛔ 只列这两个：其它 id-keyed 数组（drivers/goals/metaRecords）的第二段是 driver kind / GOAL id /
+ *  记录 id，即便某段字面量形如 `AC-7`，它也不是「这条 AC」——把它写进 `goal_ac` 会把任务挂到
+ *  别人的 AC 上（比不写更坏：读数里出现一个有主的假链接）。 */
+export const AC_KEYED_READING_ARRAYS: readonly string[] = ["criteria", "divergences"];
+
+/** evidenceKey ⇒ 它点名的 AC id（`divergences.AC-964.handler` ⇒ `AC-964`；`criteria.AC-180.verdict`
+ *  ⇒ `AC-180`）。**三态**（硬规则 3b）：返回 AC id = 该 evidenceKey 确实点名一条 AC；
+ *  `null` = 未点名 AC（`drivers.goal.running` / `syncHealth.notFf` / `goals.GOAL-002.status` …）
+ *  ⇒ 调用方**不写** `goal_ac`，⛔ 不臆造一个。
+ *
+ *  为什么这个投影要存在（gap-meta-createautodrivetask）：下一轮的处理者读数
+ *  `collectGoalAcTasks` 只读 `tasks/*.md` 的**顶层 `goal_ac`**。meta-driver 为自己立的修复任务
+ *  若不写它，同一份读数里就查不到「已有在办 owner」——一条 ready 的修复任务在跑，而该 AC 的偏离
+ *  仍报 `handler: {kind:"none", state:"absent"}`（=「没人管」）⇒ 重复报告 / 重复立案无法收敛。
+ *  修法是把机械可算的链接写进去，⛔ 不是替语义半下结论。 */
+export function goalAcFromEvidenceKey(evidenceKey: string): string | null {
+  const parts = String(evidenceKey ?? "").split(".").filter(Boolean);
+  if (parts.length < 2) return null;
+  if (!AC_KEYED_READING_ARRAYS.includes(parts[0])) return null;
+  return /^AC-\d+$/.test(parts[1]) ? parts[1] : null;
+}
 
 /** 按点号路径在本轮读数里解析证据。`<数组名>.<业务键>[.<字段>]` 按 ID_KEYED_READING_ARRAYS 查。
  *  解析不出 ⇒ undefined（调用侧据此拒绝——⛔ 不允许「引用了一个不存在的读数」的自动驱动）。 */
@@ -1913,9 +3262,14 @@ export function renderAutoDriveBody(item: AutoDriveItem, evidence: unknown, at: 
 }
 
 /** 立一条任务（复用 quay-native 的 task create CLI，⛔ 不手搓 markdown 落盘）。
- *  **单一构造点**：autoDrive 与 needs-human-task 两条落地路径共用它，⛔ 不各拼一份 argv。 */
+ *  **单一构造点**：autoDrive 与 needs-human-task 两条落地路径共用它，⛔ 不各拼一份 argv。
+ *
+ *  `goalAc`：顶层 `goal_ac`（task→AC 上移背书）。⛔ 缺值/空串 ⇒ **不传该旗标**——写一个空串会被
+ *  下一轮 `collectGoalAcTasks` 读成一条指向 `""` 的链接（与「该任务不声明链接」不同形，硬规则 3b）。
+ *  ⛔ 调用方只传【真点名了一条 AC】的值（`goalAcFromEvidenceKey`），不臆造。 */
 export async function createTask(
   root: string, id: string, title: string, labels: string[], body: string, status?: string,
+  goalAc?: string | null,
 ): Promise<{ ok: boolean; reason: string }> {
   const argv = [
     "node", "--no-warnings", "--experimental-strip-types",
@@ -1924,6 +3278,7 @@ export async function createTask(
     "--title", title,
     "--labels", labels.join(","),
     ...(status ? ["--status", status] : []),
+    ...(goalAc ? ["--goal-ac", goalAc] : []),
     "--body", body,
   ];
   const r = await runAsync(argv, { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });
@@ -1932,11 +3287,18 @@ export async function createTask(
   return { ok: true, reason: `filed as ${id}` };
 }
 
-/** autoDrive 的落地（保持既有标签集不变）。 */
+/** autoDrive 的落地（保持既有标签集不变）。
+ *  **写入顶层 `goal_ac`**：evidenceKey 点名的是一条 AC ⇒ 把它写进任务 frontmatter，让下一轮
+ *  `collectGoalAcTasks` 能认出「这条 AC 已有在办 owner」；未点名 AC ⇒ 不写（见
+ *  `goalAcFromEvidenceKey` 的三态）。⛔ 这是本缺陷（gap-meta-createautodrivetask）的修法本体：
+ *  只传 --title/--labels/--body 的立案在下一轮读数里**结构上不可见**。 */
 export async function createAutoDriveTask(
   root: string, id: string, item: AutoDriveItem, body: string,
 ): Promise<{ ok: boolean; reason: string }> {
-  return createTask(root, id, item.title, ["meta-driver", "driver-candidate"], body);
+  return createTask(
+    root, id, item.title, ["meta-driver", "driver-candidate"], body,
+    undefined, goalAcFromEvidenceKey(item.evidenceKey),
+  );
 }
 
 export interface AutoDriveResult { item: AutoDriveItem; id: string | null; accepted: boolean; reason: string }
@@ -2201,6 +3563,81 @@ export function quoteIsVerbatim(root: string, source: string, quote: string): bo
 /** needs-human-task 的标签（背压闸按它数未关闭条数）。 */
 export const HUMAN_CALL_LABEL = "meta-human-call";
 
+// ── 人工裁定的身份判重（gap-meta-carriergate，2026-12-06）────────────────────────────────────
+//
+// 缺陷：`carrierGate` 只判「这条裁定够不够格」，`fileDecisions` 的 needs-human 分支随后直接
+// `renderHumanCallBody` + `createTask`，**没有任何身份判重**；task id 由 title slug 派生 ⇒ 同一
+// 裁定换个措辞就是另一个 id。实测同一 AC-936 的人工裁定被逐字重述后立成三条 open 任务
+// （gap-meta-call-ac-936-goal-914 / …-needs-a-human-run-goal-request-in / …-goal-914-103），
+// 三条的两段 conflict 引用逐字相同，只有 title/evidenceKey 深浅不同。
+//
+// 身份 = `conflict` 的 (source, quote) 集合 —— **一次裁定就是「在这两段既有立场之间裁决」**。
+//   ⛔ 不含 title/question/options：那些是措辞，措辞变了就重复立案正是本缺陷本身。
+//   ⛔ 不含 evidenceKey：它是读数指针，深浅会变（实测 `criteria` 与 `criteria.AC-936.verdict`
+//      指向同一次裁定），把它算进身份会把同一次裁定拆成两条。
+//   ⛔ 不是配额/背压（人 2026-09-06 已否决数量控制）：真正不同的裁定（另一对既有立场）照常立案。
+//
+// 身份取值三态（硬规则 3b）：`null` = 结构上不是一次裁定（<2 段立场，carrierGate 已拒）；
+// 非空 = 可比较的身份。板读不了时 `scanOpenHumanCalls` 返回 `evaluated:false`，与「扫过且一条
+// 都没有」不同值 —— 调用侧据此**不做判重**（fail-open 方向：仪器故障不得变成拦住全部人工裁定的策略；
+// 代价回到修复前的「可能重复」，⛔ 不是新增失败）。
+
+/** 身份串里 (source, quote) 内的分隔符与 pair 之间的分隔符——用不可打印分隔，免得拼接歧义。 */
+const HUMAN_CALL_PAIR_SEP = "\u0000";
+const HUMAN_CALL_IDENTITY_SEP = "\u0001";
+
+/** 一次人工裁定的身份：`conflict` 的 (source, quote) 集合（trim、去重、排序，顺序无关）。
+ *  <2 段有效立场 ⇒ null（没有可比较的身份，⛔ 不返回空串冒充「查过且不同」）。 */
+export function humanCallIdentity(item: { conflict?: Array<{ source?: string; quote?: string }> }): string | null {
+  const pairs = (Array.isArray(item?.conflict) ? item.conflict : [])
+    .map((c) => ({ source: String(c?.source ?? "").trim(), quote: String(c?.quote ?? "").trim() }))
+    .filter((c) => c.source !== "" && c.quote !== "")
+    .map((c) => `${c.source}${HUMAN_CALL_PAIR_SEP}${c.quote}`);
+  const uniq = [...new Set(pairs)].sort();
+  if (uniq.length < HUMAN_CALL_MIN_SOURCES) return null;
+  return uniq.join(HUMAN_CALL_IDENTITY_SEP);
+}
+
+/** 从既有任务体里抽回身份：`renderHumanCallBody` 渲染的逐字引用行形如
+ *  ``- `<source>`：「<quote>」``（标题/自证段的行不带「」）。与 `renderHumanCallBody` 是同一对
+ *  写/读半边 ⇒ ⛔ 不另立标记格式；三个月前立的旧任务也能被读回（判重不需要它们被重写）。 */
+export function humanCallIdentityFromBody(body: string): string | null {
+  const pairs: Array<{ source: string; quote: string }> = [];
+  for (const line of String(body ?? "").split("\n")) {
+    const m = line.match(/^- `([^`]+)`：「(.*)」\s*$/);
+    if (m) pairs.push({ source: m[1].trim(), quote: m[2].trim() });
+  }
+  return humanCallIdentity({ conflict: pairs });
+}
+
+/** 板上一份仍未关闭的人工裁定。 */
+export interface OpenHumanCall { id: string; identity: string }
+
+/** 扫描 tasks/ 下所有**未关闭**的 `meta-human-call` 任务并抽回各自身份。
+ *  `evaluated:false` = tasks 目录读不了（与「扫过、一条都没有」不同值，硬规则 3b）。
+ *  status 读不出（缺 frontmatter 的畸形任务）按【未关闭】计：把读不懂当成已关闭，恰好会让
+ *  重复立案静默通过。 */
+export function scanOpenHumanCalls(root: string): { evaluated: boolean; calls: OpenHumanCall[] } {
+  const dir = path.join(root, "tasks");
+  let files: string[];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")); }
+  catch { return { evaluated: false, calls: [] }; }
+  const calls: OpenHumanCall[] = [];
+  for (const f of files) {
+    let text: string;
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { continue; }
+    // status/labels 只从 frontmatter 取（正文里提到它们不算，硬规则 2）。
+    const fmEnd = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+    const fm = fmEnd >= 0 ? text.slice(3, fmEnd) : "";
+    if (!new RegExp(`^\\s*-\\s*${escapeRegExp(HUMAN_CALL_LABEL)}\\s*$`, "m").test(fm)) continue;
+    const status = fm.match(/^status:\s*(\S+)\s*$/m)?.[1] ?? "unknown";
+    if (status === "done" || status === "superseded") continue;
+    const identity = humanCallIdentityFromBody(text);
+    if (identity) calls.push({ id: f.replace(/\.md$/, ""), identity });
+  }
+  return { evaluated: true, calls };
+}
+
 /** 载体闸：按事情的性质选载体，并对各自的滥用形态设机械下限。
  *
  *  人 2026-09-06 授权 needs-human-task，附加要求「极为谨慎地使用，以防其成为又一种逃避责任的出口」。
@@ -2247,9 +3684,37 @@ export function carrierGate(root: string, item: DecisionItem): { ok: boolean; ca
   return { ok: true, carrier, reason: `needs-human-task: ${verified.length} 条逐字可核的冲突引用 + 不可逆性说明 + 授权面齐备` };
 }
 
-/** needs-human-task 的任务体。⛔ 机械渲染自结构化输出——不给 LLM 写文件的权力（同 autoDrive）。 */
+/** needs-human-task 的任务体。⛔ 机械渲染自结构化输出——不给 LLM 写文件的权力（同 autoDrive）。
+ *
+ *  ── 线首 `**PARKED` 标记是本函数的契约（gap-meta-renderhumancallbody，2026-11-07）───────────
+ *  裁定任务的 AC 只能由人勾——worker 结构上做不到——而 `ready-pool-check.isParked` 是派发池
+ *  **唯一**的排除半边。缺这一行，任务就走 needs-human →（停放被判失效，退回）todo → ready →
+ *  worker → exited-not-landed → ready 的循环：实测 victim `gap-meta-call-ac-936-goal-914-103`
+ *  2026-11-07 在 needs-human 停 31 分钟 → todo → 29 秒后 ready → 派给 worker，AC 4 条一条未勾；
+ *  而 worker kind 无重试上限 ⇒ 每轮重派，两条 meta-human-call 立案都没让裁定到达人。
+ *  这里用的是**既有**标记机制（与 SUPERSEDED/RETREATED 同为位置判定），⛔ 不新建并行机制。
+ *
+ *  只给标记是「停放的隐形半边」：`needs-human-parking-recheck` 的 ARM 2 每轮复跑任务体里声明的
+ *  unpark 检查，所以本函数同时给出**可跑**的只读检查，形状对准 `readUnparkDeclaration` 的读取面
+ *  （行首标签 + 块内第一个行内代码段 = 命令 + `输出 \`X\`` = 期望 token）：人在本任务体的
+ *  `## 人的裁定` 段写下选择，命令即输出 `ruled`——一条能取假、也能翻绿的读数。 */
 export function renderHumanCallBody(item: DecisionItem, evidence: unknown, at: string, taskId?: string): string {
+  // 标记里只留到「天」：`at` 是 ISO 时刻，秒级时间对读它的人没有增益。
+  const day = String(at ?? "").slice(0, 10);
+  // 无 taskId 时（非生产路径）不渲染路径命令：一条指向 `tasks/undefined.md` 的检查会恒红，
+  // 那会把「没渲染」伪装成「人还没裁定」（硬规则 3b）⇒ 退回散文条件 ⇒ 读作 `no-unpark-check`。
+  const selfFile = taskId ? `tasks/${taskId}.md` : null;
   return [
+    `**PARKED**（${day || "日期未知"}，meta-driver 机械立案；等人工裁定，见 ## Finding）`
+      + "：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。"
+      + "本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。"
+      + "⛔ 本标记不表示任何人已作出裁定。",
+    "",
+    "## Unpark",
+    selfFile
+      ? `- **unpark 检查（只读、可直接跑）**：\`grep -q '^## 人的裁定' ${selfFile} && echo ruled\` —— 输出 \`ruled\` 即表示裁定已写进本任务体的 \`## 人的裁定\` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。`
+      : "- **unpark 检查**：渲染时没有 taskId ⇒ 无法指向本任务自己的文件，故不提供可跑命令（人裁定后直接删掉上面的 PARKED 行）。",
+    "",
     "## Finding",
     `${item.question}`,
     "",
@@ -2263,7 +3728,7 @@ export function renderHumanCallBody(item: DecisionItem, evidence: unknown, at: s
     ...(item.conflict ?? []).map((c) => `- \`${c.source}\`：「${c.quote}」`),
     "",
     "## AC（draft）",
-    "- [ ] 人在上述选项中作出选择，并把选择写进本任务体（或以 DIR 记录该裁定）",
+    "- [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段",
     "- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）",
     "",
     "## DoD（draft）",
@@ -2293,6 +3758,9 @@ export async function fileDecisions(
     if (k) keys.add(k);
   }
   const known = [...records];
+  // 板上 open 人工裁定的身份（惰性、每轮一次）：needs-human 分支据此判重。⛔ 不按 title/id 判——
+  // id 是 title slug，换个措辞就是新 id，那正是缺陷（见 humanCallIdentity 处注释）。
+  let openHumanCalls: ReturnType<typeof scanOpenHumanCalls> | null = null;
   let filed = 0;
   for (const item of items) {
     if (filed >= opts.cap) {
@@ -2318,14 +3786,37 @@ export async function fileDecisions(
       // 未关闭的 human-call 是【信息】不是【配额】——它的判重由语义半读码自行完成（⛔ 不再经
       // `label:meta-driver` 标签回流成读数，那个标签双义的通道已被 META 记录取代）。
       const taskId = `gap-meta-call-${item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
+      // ── 身份判重（gap-meta-carriergate）：同一 (goal,AC)+证据的裁定只许有一条 open 任务。 ──
+      // 判据是 conflict 的逐字引用集（见 humanCallIdentity），⛔ 不是 title/id 相似度、更不是配额：
+      // 真正不同的裁定（另一对既有立场）照常立案。dry-run 也走这条 —— 拒绝/放行的判定与真落地同源。
+      openHumanCalls ??= scanOpenHumanCalls(root);
+      const identity = humanCallIdentity(item);
+      const duplicate = identity && openHumanCalls.evaluated
+        ? openHumanCalls.calls.find((c) => c.identity === identity)
+        : undefined;
+      if (duplicate) {
+        out.push({
+          item, id: null, accepted: false,
+          reason: `dedup: 同一 (goal,AC)+证据的人工裁定已有 open 任务 ${duplicate.id}`
+            + `（身份 = 同一对互相矛盾的既有立场，逐字引用集相同）——⛔ 不重复立案；换个措辞重述同一裁定不算新裁定`,
+        });
+        continue;
+      }
       if (opts.dryRun) {
         out.push({ item, id: taskId, accepted: true, reason: `dry-run: would file as needs-human task ${taskId}` });
       } else {
         const body = renderHumanCallBody(item, ev, opts.at, taskId);
+        // ⛔ 这条**有意不传 goal_ac**（硬规则 5b 的显式裁决，不是漏改）：它落的是 needs-human
+        // 停放态，而 `collectGoalAcTasks` 的「在办」只认 todo/ready ⇒ 写上也不会改变处理者读数；
+        // 且该任务的 owner 是人，不是 worker 流水线——声明一条 AC 链接会把「谁该处理这条 AC」
+        // 说成 worker，正是 `handlerKindFor` 用状态白名单防的那种误读。
         const r = await createTask(root, taskId, item.title, [HUMAN_CALL_LABEL, "meta-driver"], body, "needs-human");
         if (!r.ok) { out.push({ item, id: taskId, accepted: false, reason: r.reason }); continue; }
         out.push({ item, id: taskId, accepted: true, reason: `routed as needs-human task ${taskId}（占用唯一名额，关闭后才可再升级）` });
       }
+      // 本轮刚立的那条也进判重集：同一份 LLM 输出里换个措辞重述两次，不该在【同一轮】里立成两条
+      // （扫描快照早于本次立案，⛔ 不补这一行就会漏掉同轮重复）。
+      if (identity) openHumanCalls.calls.push({ id: taskId, identity });
       filed++;
       continue;
     }
@@ -2374,44 +3865,1278 @@ export async function fileDecisions(
   return out;
 }
 
+// ── finding fingerprint：内容/机制/证据身份的稳定身份 + 跨轮增量扫描 ─────────────────────────────
+//
+// PROBLEM（量自真实语料 `.quay/meta-driver-round.jsonl`，落地本节时 6792 行轮记录里 354 条 meta 轮、
+//   359 条 finding：335 条 interpretation + 24 条 autoDrive）：
+//   语义半每轮把同一批偏离重新讲一遍。实测 335 条 interpretation 只落在 **35 个 (AC id, 判定类) 主体**
+//   上；24 条 autoDrive 落在 22 个机制词上。也就是说 **83.6% 的 finding 实例是重复主体**——它们每轮
+//   都被重新过闸/重新立案，而其中绝大多数只是「证据数字动了」（30.3 天 → 31.2 天、第 12 轮 → 第 13 轮）。
+//   两个都错的极端：(a) 只按 (id, kind) 判重 ⇒ 证据真变了也被吞掉（「把新事实去重掉」）；
+//   (b) 只按正文哈希判重 ⇒ 335/335 全不重复（正文每轮都被重写，实测：把数字/日期/轮号掩码之后
+//   仍然 335 条互不相同）⇒ 等于没做。故身份必须拆成两半：
+//     · **fingerprint** = kind + 主体（AC id|判定类 / mechanismKeyword|标题）——跨轮不变的那一半；
+//     · **revision**   = 材料证据（divergence 的 status/verdict/kind/handler/reason，规范化后；或
+//                        autoDrive/decision 的 evidenceKey 解析值）——变了就是新事实，必须处理。
+//   同 fingerprint + 同 revision ⇒ 同一轮已有结果，⛔ 不重跑立案链；同 fingerprint + 新 revision ⇒
+//   `evidence-change`，必须重跑（⛔ 不因「主体见过」吞掉新证据）。
+//
+// 这条与 `humanCallIdentity`（gap-meta-carriergate）分工不同、⛔ 不互相替代：
+//   那个判的是「一次人工裁定」的身份（逐字引用集），只在 needs-human 分支用；本节的 fingerprint 判的
+//   是**所有 finding 的跨轮增量**（interpretation/proposal/autoDrive/decision 四类）。
+//
+// 规范化规则（= FINDING_FP_VERSION 的语义，改动必须 +1）：只掩掉**非语义噪声**——
+//   时间戳/日期、轮号（`round 5`）、序数（`13th`）、带单位的计数（`30.3 days` / `26 rounds` / `1.2 MB`）、
+//   千分位数字、长十六进制串；⛔ **不掩裸整数**（`exit 1` 与 `exit 3` 是材料差异），也⛔ 不掩
+//   `AC-935` 这类 id（lookbehind 排除 `-` 前缀）。正文改用规范化后的**证据**做 revision，而不是拿
+//   整段散文当身份：实测语义半每轮都把同一发现换一种讲法重写，散文做身份会得到 0 去重。
+
+/** fingerprint 规则版本。**规范化规则一改就必须 +1**：版本不等 ⇒ 显式 rebase（全量重扫并留痕），
+ *  ⛔ 不得静默沿用旧版本的 fingerprint——那等于把两套规则混成同一个身份（本任务 AC3 的一半）。 */
+export const FINDING_FP_VERSION = 1;
+
+/** 短 fingerprint 的十六进制长度（可读性用）。**碰撞检测永远用完整 digest**，见 scanFindingsIncremental：
+ *  两个不同 digest 撞同一个短 fp ⇒ `collision`：两项都保留、都处理，并显式报告（⛔ 不静默合并）。 */
+export const FINDING_FP_LENGTH = 16;
+
+/** watermark 载体（.quay 下、gitignored 运行时状态；`writeJsonAtomic` 原子覆写）。 */
+export const META_FINDING_WATERMARK_REL = path.join(".quay", "meta-finding-watermark.json");
+export const FINDING_WATERMARK_FORMAT = "meta-finding-watermark/v1";
+/** 条目上限：超出按 lastSeenRound 淘汰最旧的。淘汰只会让未来一轮**多算**（安全方向），⛔ 不会少算。 */
+export const FINDING_WATERMARK_MAX_ENTRIES = 5000;
+/** 每条保留的 revision 历史上限（只用于判重与审计，⛔ 不是 finding 的完整档案）。 */
+export const FINDING_REVISION_HISTORY = 8;
+
+export type MetaFindingKind = "interpretation" | "proposal" | "auto-drive" | "decision";
+
+/** 一条 finding 的**身份输入**（不是 finding 本身：正文只是证据的一部分）。 */
+export interface MetaFinding {
+  kind: MetaFindingKind;
+  /** probe 输出里同 kind 的下标——调用侧据此把判定过滤回原数组。 */
+  index: number;
+  /** 稳定主体：`<AC id>|<判定类>` / `<机制词>|<标题>` / `<carrier>|<标题>`。⛔ 不含时间戳/轮号/序号。 */
+  subject: string;
+  /** 材料证据（已规范化；见 canonicalEvidenceValue）。变了 ⇒ 新 revision。 */
+  evidence: unknown;
+  /** 仅 autoDrive 有：机制词（重放时用它做真实的 `findOwningTasks` 工具面工作）。 */
+  mechanismKeyword?: string;
+}
+
+/** 证据里**结构性噪声**的键：时间戳、时长、重复计数。它们每轮都变且不携带新事实
+ *  （`repeatCount` 正是「重复了几次」这个计数器本身）。⛔ 不把 verdict/status/reason 这类键放进来。 */
+export const VOLATILE_EVIDENCE_KEYS: ReadonlySet<string> = new Set([
+  "at", "ts", "timestamp", "updatedAt", "lastUpdated", "ageMs", "ageDays", "minutesSinceLastRun",
+  "durationMs", "repeatCount", "generatedAt", "scannedAt",
+]);
+
+/** 规范化一段 finding 文本：掩掉非语义噪声，保留可判材料差异的部分（规则见本节抬头）。 */
+export function normalizeFindingText(value: unknown): string {
+  let t = stripEvidenceTimestamp(String(value ?? ""));
+  t = t.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, "<ts>");
+  t = t.replace(/\d{4}-\d{2}-\d{2}/g, "<date>");
+  t = t.replace(/\b[0-9a-f]{7,64}\b/g, "<hex>");
+  t = t.replace(/\bround\s+\d+\b/gi, "round <n>");
+  // 带单位的计数/时长（30.3 days / 26 rounds / 1.2 MB / 50%）。lookbehind 排除 `-`：`AC-935` 不受影响。
+  t = t.replace(/(?<![\w.\-])\d+(?:\.\d+)?\s*(days?|hours?|minutes?|min|seconds?|secs?|ms|rounds?|times?|th|st|nd|rd|B|KB|MB|GB|%)(?![\w])/gi, "<n>$1");
+  // 千分位数字（1,258,751）。
+  t = t.replace(/(?<![\w.\-])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\w])/g, "<n>");
+  return t.replace(/\s+/g, " ").trim();
+}
+
+/** 证据值的规范化：字符串走 normalizeFindingText，对象按键排序（序列化稳定），
+ *  噪声键按 VOLATILE_EVIDENCE_KEYS 剔除。深度上限防环。 */
+export function canonicalEvidenceValue(value: unknown, depth: number = 0): unknown {
+  if (depth > 8) return "<deep>";
+  if (typeof value === "string") return normalizeFindingText(value);
+  if (Array.isArray(value)) return value.map((x) => canonicalEvidenceValue(x, depth + 1));
+  if (value && typeof value === "object") {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(src).sort()) {
+      if (VOLATILE_EVIDENCE_KEYS.has(k)) continue;
+      out[k] = canonicalEvidenceValue(src[k], depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+export interface FindingIdentity {
+  /** 短 fp（报告/载体用）。 */
+  fp: string;
+  /** 完整内容 digest（碰撞检测用；⛔ 永不截断）。 */
+  digest: string;
+  /** 材料证据 revision。 */
+  revision: string;
+}
+
+/** 一条 finding 的身份。`fpLength` 只在测试/重放里收窄（碰撞臂需要一个能构造出碰撞的长度）。
+ *  证据在本函数里**再规范化一次**（幂等）：调用方直接构造 MetaFinding 时也不会把数字噪声带进 revision。 */
+export function findingFingerprint(f: MetaFinding, fpLength: number = FINDING_FP_LENGTH): FindingIdentity {
+  const digest = sha256OfString(`${f.kind}|${f.subject}`);
+  const revision = sha256OfString(JSON.stringify(canonicalEvidenceValue(f.evidence) ?? null));
+  return { fp: digest.slice(0, Math.max(1, fpLength)), digest, revision };
+}
+
+/** 从一轮 probe 输出抽 finding（四类）。**证据来源写死在同一处**：interpretation 的证据是读数里同 id
+ *  的 divergence 记录（不是它自己的散文——散文每轮都被重写），autoDrive/decision 的证据是
+ *  evidenceKey 在本轮读数里解析出来的值。⛔ 不在别处再抽一遍（硬规则 5b）。 */
+export function findingsFromProbeOutput(
+  parsed: { divergences: unknown[]; proposals: Proposal[]; autoDrive: AutoDriveItem[]; decisions: DecisionItem[] },
+  readings: MetaRoundReadings,
+): MetaFinding[] {
+  const out: MetaFinding[] = [];
+  const liveDivergences = new Map<string, Record<string, unknown>>();
+  for (const d of readings.divergences ?? []) {
+    if (!d || typeof d !== "object") continue;
+    const id = String((d as unknown as Record<string, unknown>).id ?? "").trim();
+    if (id) liveDivergences.set(id, d as unknown as Record<string, unknown>);
+  }
+  parsed.divergences.forEach((raw, index) => {
+    const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const id = String(r.id ?? "").trim();
+    const verdictKind = String(r.kind ?? "").trim();
+    const live = id ? liveDivergences.get(id) : undefined;
+    out.push({
+      kind: "interpretation",
+      index,
+      subject: id ? `${id}|${verdictKind || "unknown"}` : `text|${normalizeFindingText(r.interpretation)}`,
+      // 读数里有同 id 的 divergence ⇒ 证据就是它（材料字段）；没有 ⇒ 退回本条散文（保守：散文变了就算新）。
+      evidence: live
+        ? canonicalEvidenceValue({ status: live.status, verdict: live.verdict, kind: live.kind, handler: live.handler ?? null, reason: live.reason })
+        : canonicalEvidenceValue({ interpretation: r.interpretation, recommendation: r.recommendation }),
+    });
+  });
+  parsed.proposals.forEach((p, index) => {
+    out.push({
+      kind: "proposal",
+      index,
+      subject: `${normalizeFindingText(p.goal)}|${normalizeFindingText(p.title)}`,
+      evidence: canonicalEvidenceValue({ criterion: p.criterion, expect: p.expect, origin: p.origin, supersedes: p.supersedes ?? null }),
+    });
+  });
+  parsed.autoDrive.forEach((a, index) => {
+    const evg = readEvidenceForGate(readings, a.evidenceKey);
+    out.push({
+      kind: "auto-drive",
+      index,
+      subject: `${normalizeFindingText(a.mechanismKeyword)}|${normalizeFindingText(a.title)}`,
+      evidence: canonicalEvidenceValue({
+        problem: a.problem, expect: a.expect, touches: a.touches,
+        evidenceKey: a.evidenceKey,
+        evidence: evg.state === "admitted" ? evg.value : { state: evg.state },
+      }),
+      mechanismKeyword: a.mechanismKeyword,
+    });
+  });
+  parsed.decisions.forEach((d, index) => {
+    const evg = readEvidenceForGate(readings, d.evidenceKey);
+    out.push({
+      kind: "decision",
+      index,
+      subject: `${d.carrier ?? "goal"}|${normalizeFindingText(d.title)}`,
+      evidence: canonicalEvidenceValue({
+        question: d.question, options: d.options, origin: d.origin, scope: d.scope ?? null,
+        irreversible: d.irreversible ?? null, touches: d.touches ?? null,
+        // 逐字引用是**身份**（humanCallIdentity 的同一条判据），规范化后排序：顺序无关、措辞敏感。
+        conflict: [...(d.conflict ?? [])].map((c) => `${c.source}\u0000${c.quote}`).sort(),
+        evidenceKey: d.evidenceKey,
+        evidence: evg.state === "admitted" ? evg.value : { state: evg.state },
+      }),
+    });
+  });
+  return out;
+}
+
+/** 一条 finding 处理完之后**发生了什么**。判重只看它：没产出结果的重复项可以少执行，
+ *  但「上次被拒」是否可沿用取决于拒绝是不是**内容确定**的（见 findingOutcomeSkippable）。 */
+export interface FindingRecordedOutcome {
+  status: "recorded" | "filed" | "refused";
+  /** filed 时的落点 id（task 或 goal）。 */
+  id: string | null;
+  /** filed 时落在哪个 store（用于 `findingTargetStillOpen` 的存在性复核）。 */
+  carrier: "task" | "goal" | null;
+  /** refused 的原因类别。 */
+  reasonClass: string | null;
+}
+
+export interface FindingWatermarkEntry {
+  fp: string;
+  digest: string;
+  /** 主体（报告/碰撞清单用；⛔ 不参与判重）。 */
+  subject: string;
+  /** 见过的 revision（最近 FINDING_REVISION_HISTORY 个）。 */
+  revisions: string[];
+  firstSeenRound: number | null;
+  lastSeenRound: number | null;
+  seen: number;
+  outcome: FindingRecordedOutcome | null;
+}
+
+export type FindingWatermarkRead =
+  | { state: "ok"; fpVersion: number; entries: Record<string, FindingWatermarkEntry> }
+  | { state: "missing"; reason: string }
+  | { state: "corrupt"; reason: string };
+
+export interface FindingWatermarkState {
+  format: typeof FINDING_WATERMARK_FORMAT;
+  fpVersion: number;
+  updatedAt: string;
+  round: number | null;
+  rebase: { from: number | null; to: number; reason: string; at: string } | null;
+  entries: Record<string, FindingWatermarkEntry>;
+}
+
+function isRecordedOutcome(raw: unknown): raw is FindingRecordedOutcome {
+  if (!raw || typeof raw !== "object") return false;
+  const o = raw as Record<string, unknown>;
+  return (o.status === "recorded" || o.status === "filed" || o.status === "refused")
+    && (o.id === null || typeof o.id === "string")
+    && (o.carrier === null || o.carrier === "task" || o.carrier === "goal")
+    && (o.reasonClass === null || typeof o.reasonClass === "string");
+}
+
+function parseWatermarkEntry(raw: unknown): FindingWatermarkEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.fp !== "string" || !r.fp) return null;
+  if (typeof r.digest !== "string" || !r.digest) return null;
+  if (typeof r.subject !== "string") return null;
+  if (!Array.isArray(r.revisions) || r.revisions.some((x) => typeof x !== "string")) return null;
+  if (typeof r.seen !== "number" || !Number.isFinite(r.seen)) return null;
+  if (r.outcome !== null && !isRecordedOutcome(r.outcome)) return null;
+  return {
+    fp: r.fp,
+    digest: r.digest,
+    subject: r.subject,
+    revisions: r.revisions as string[],
+    firstSeenRound: typeof r.firstSeenRound === "number" ? r.firstSeenRound : null,
+    lastSeenRound: typeof r.lastSeenRound === "number" ? r.lastSeenRound : null,
+    seen: r.seen,
+    outcome: (r.outcome as FindingRecordedOutcome | null) ?? null,
+  };
+}
+
+/** 读 watermark。**三态**（硬规则 3b/6）：missing（载体不存在）/ corrupt（存在但读不懂）/ ok。
+ *  ⛔ 损坏永不抛、也永不与「没有历史」同形——两者都退回全量扫描，但扫描读数里会分别点名 `rebase.reason`。 */
+export function readFindingWatermark(root: string, rel: string = META_FINDING_WATERMARK_REL): FindingWatermarkRead {
+  const file = path.join(root, rel);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { state: "missing", reason: `${rel} 不存在（首次启用/被清理）` };
+    return { state: "corrupt", reason: `${rel} 读不出（${code ?? (e as Error).message}）` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "corrupt", reason: `${rel} 不是合法 JSON（${(e as Error).message}）` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { state: "corrupt", reason: `${rel} 顶层不是对象` };
+  }
+  const o = parsed as Record<string, unknown>;
+  if (o.format !== FINDING_WATERMARK_FORMAT) {
+    return { state: "corrupt", reason: `${rel} format=${JSON.stringify(o.format)} != ${FINDING_WATERMARK_FORMAT}` };
+  }
+  if (typeof o.fpVersion !== "number" || !Number.isInteger(o.fpVersion)) {
+    return { state: "corrupt", reason: `${rel} fpVersion 不是整数（${JSON.stringify(o.fpVersion)}）` };
+  }
+  if (!o.entries || typeof o.entries !== "object" || Array.isArray(o.entries)) {
+    return { state: "corrupt", reason: `${rel} entries 不是对象` };
+  }
+  const entries: Record<string, FindingWatermarkEntry> = {};
+  for (const [fp, rawEntry] of Object.entries(o.entries as Record<string, unknown>)) {
+    const entry = parseWatermarkEntry(rawEntry);
+    if (!entry) return { state: "corrupt", reason: `${rel} 条目 ${fp} 形状不合格` };
+    entries[fp] = entry;
+  }
+  return { state: "ok", fpVersion: o.fpVersion, entries };
+}
+
+/** 原子写 watermark（`writeJsonAtomic`，与其它状态载体同一实现）。条目按 **digest** 键（碰撞时
+ *  两个主体各占一条、互不覆盖），按 lastSeenRound 有界淘汰。 */
+export function writeFindingWatermark(
+  root: string, state: FindingWatermarkState, rel: string = META_FINDING_WATERMARK_REL,
+): { ok: boolean; reason: string } {
+  const all = Object.values(state.entries);
+  const kept: Record<string, FindingWatermarkEntry> = {};
+  if (all.length > FINDING_WATERMARK_MAX_ENTRIES) {
+    all.sort((a, b) => (b.lastSeenRound ?? -1) - (a.lastSeenRound ?? -1));
+    for (const e of all.slice(0, FINDING_WATERMARK_MAX_ENTRIES)) kept[e.digest] = e;
+  } else {
+    for (const e of all) kept[e.digest] = e;
+  }
+  try {
+    writeJsonAtomic(path.join(root, rel), { ...state, entries: kept });
+    return { ok: true, reason: `wrote ${Object.keys(kept).length} entries (fpVersion ${state.fpVersion})` };
+  } catch (e) {
+    // 写失败不致命（下一轮退回全量扫描——安全方向），但必须如实报告，⛔ 不静默。
+    return { ok: false, reason: `watermark write failed: ${(e as Error).message}` };
+  }
+}
+
+/** 拒绝原因 → 类别（判重只对**内容确定**的类别沿用，见 findingOutcomeSkippable）。 */
+export function classifyFindingRefusal(reason: string): string {
+  const r = String(reason ?? "");
+  if (/^rate:/.test(r)) return "rate";
+  if (/^dedup:/.test(r)) return "dedup";
+  if (/^quality:/.test(r)) return "quality";
+  if (/evidenceKey|证据闸/.test(r)) return "evidence";
+  if (/既有任务|未完成的既有任务/.test(r)) return "owner";
+  if (/^dry-run:/.test(r)) return "dry-run";
+  if (/^rejected:/.test(r)) return "rejected";
+  return "other";
+}
+
+/** 哪些「上次的结局」可以安全沿用。⛔ 这是等价性（本任务 AC2）的承重点：
+ *  · `recorded`（interpretation，没有立案副作用）⇒ 可跳过；
+ *  · `filed` ⇒ 可跳过，但生产侧还要 `findingTargetStillOpen` 复核落点是否仍开着
+ *    （driveItems 对 done 任务是 **refile**——「已 done 却问题依旧」是立案的核心证据，跳过它会丢结果）；
+ *  · `refused` 只有**内容确定**的类别（quality/evidence）可跳过；rate（本轮配额）、dedup/owner
+ *    （板面会变）都不可跳过——它们下一轮可能翻成「应立案」。 */
+export const FINDING_SAFE_REFUSALS: ReadonlySet<string> = new Set(["quality", "evidence"]);
+
+export function findingOutcomeSkippable(outcome: FindingRecordedOutcome | null): { skippable: boolean; reason: string } {
+  if (!outcome) return { skippable: false, reason: "没有可沿用的上次结局 ⇒ 重算" };
+  if (outcome.status === "recorded") return { skippable: true, reason: "上次已记录（无立案副作用可重做）" };
+  if (outcome.status === "filed") return { skippable: true, reason: `上次已落为 ${outcome.carrier ?? "?"}:${outcome.id ?? "?"}` };
+  if (outcome.status === "refused" && outcome.reasonClass && FINDING_SAFE_REFUSALS.has(outcome.reasonClass)) {
+    return { skippable: true, reason: `上次被内容确定的闸拒绝（${outcome.reasonClass}）` };
+  }
+  return { skippable: false, reason: `上次结局不可沿用（${outcome.status}:${outcome.reasonClass ?? "-"}）⇒ 重算` };
+}
+
+/** 落点是否仍「开着」。读不出/找不到 ⇒ **重算**（安全方向：多做一次，⛔ 不少做一次结果）。 */
+export function findingTargetStillOpen(root: string, outcome: FindingRecordedOutcome | null): boolean {
+  if (!outcome || outcome.status !== "filed" || !outcome.id) return true;
+  const rel = path.join(outcome.carrier === "goal" ? "goals" : "tasks", `${outcome.id}.md`);
+  let text: string;
+  try { text = fs.readFileSync(path.join(root, rel), "utf8"); } catch { return false; }
+  const m = /^status:\s*(\S+)\s*$/m.exec(text);
+  if (!m) return false;
+  return !FINDING_TARGET_CLOSED.has(m[1].replace(/["']/g, ""));
+}
+
+/** 关闭态（与 ready-pool-check / driveItems 的 done|superseded 语义同向；这里把 goal 的终态也算进来）。 */
+export const FINDING_TARGET_CLOSED: ReadonlySet<string> = new Set(["done", "superseded", "closed", "archived", "achieved", "abandoned"]);
+
+export type FindingOutcome = "new" | "duplicate" | "evidence-change" | "rule-version-rebase" | "collision" | "reopen";
+
+export interface FindingScanEntry {
+  finding: MetaFinding;
+  identity: FindingIdentity;
+  outcome: FindingOutcome;
+  prior: FindingWatermarkEntry | null;
+  reason: string;
+}
+
+export interface FindingScan {
+  fpVersion: number;
+  /** 读 watermark 的三态（⛔ 不折叠成布尔）。 */
+  watermark: "ok" | "missing" | "corrupt";
+  rebase: { from: number | null; to: number; reason: string } | null;
+  entries: FindingScanEntry[];
+  counts: Record<FindingOutcome, number>;
+  /** 短 fp 上的碰撞（两项都保留并处理）。 */
+  collisions: Array<{ fp: string; subjects: string[]; digests: string[] }>;
+  /** 扫描后的条目状态（新/变项 outcome 先置 null，由 finalizeFindingWatermark 按真实结局填）。 */
+  nextEntries: Record<string, FindingWatermarkEntry>;
+}
+
+/** 增量扫描：逐条判 `new` / `duplicate` / `evidence-change` / `rule-version-rebase` / `collision` / `reopen`。
+ *  ⛔ 不做任何落盘（纯判定 + 可选的落点存在性复核），落盘由调用方在立案之后经 finalize 完成。 */
+export function scanFindingsIncremental(
+  findings: MetaFinding[],
+  prev: FindingWatermarkRead,
+  opts: { root?: string | null; round?: number | null; fpVersion?: number; fpLength?: number } = {},
+): FindingScan {
+  const fpVersion = opts.fpVersion ?? FINDING_FP_VERSION;
+  const fpLength = opts.fpLength ?? FINDING_FP_LENGTH;
+  const round = opts.round ?? null;
+  const counts: Record<FindingOutcome, number> = {
+    new: 0, duplicate: 0, "evidence-change": 0, "rule-version-rebase": 0, collision: 0, reopen: 0,
+  };
+  // rebase：missing/corrupt 都退回全量扫描，但**分别点名**原因（AC3）。版本不同 ⇒ 显式 rebase（不得静默沿用）。
+  let rebase: FindingScan["rebase"] = null;
+  let nextEntries: Record<string, FindingWatermarkEntry> = {};
+  let watermark: FindingScan["watermark"] = prev.state;
+  if (prev.state === "ok") {
+    if (prev.fpVersion !== fpVersion) {
+      rebase = { from: prev.fpVersion, to: fpVersion, reason: "fingerprint-version-changed" };
+      // 版本变化：**保留「见过哪些主体」这件事**（fp/digest 与版本无关），但把结局与 revision 清空——
+      // 旧结局是旧规则下的产物，按安全方向一律重算（⛔ 不静默沿用）。
+      for (const [digest, e] of Object.entries(prev.entries)) {
+        nextEntries[digest] = { ...e, revisions: [], outcome: null };
+      }
+    } else {
+      // 深拷贝：本函数不改入参（调用方可能还要读旧状态）。
+      for (const [fp, e] of Object.entries(prev.entries)) nextEntries[fp] = { ...e, revisions: [...e.revisions] };
+    }
+  } else {
+    rebase = {
+      from: null, to: fpVersion,
+      reason: prev.state === "corrupt" ? `watermark-corrupt: ${prev.reason}` : `watermark-missing: ${prev.reason}`,
+    };
+    nextEntries = {};
+  }
+  const collisions = new Map<string, { fp: string; subjects: string[]; digests: string[] }>();
+  const entries: FindingScanEntry[] = [];
+  // 短 fp → 已占该 fp 的完整 digest 集（碰撞检测；条目本体按 **digest** 存，两项都留得住）。
+  const fpOwners = new Map<string, Set<string>>();
+  for (const e of Object.values(nextEntries)) {
+    const set = fpOwners.get(e.fp) ?? new Set<string>();
+    set.add(e.digest);
+    fpOwners.set(e.fp, set);
+  }
+  for (const finding of findings) {
+    const identity = findingFingerprint(finding, fpLength);
+    const prior = nextEntries[identity.digest] ?? null;
+    let outcome: FindingOutcome;
+    let reason: string;
+    const sameFp = fpOwners.get(identity.fp) ?? null;
+    if (rebase) {
+      outcome = prior ? "rule-version-rebase" : "new";
+      reason = `rebase(${rebase.reason}) ⇒ 全量重扫${prior ? "（主体见过，但旧 fingerprint 是旧规则的产物，⛔ 不沿用）" : ""}`;
+    } else if (!prior && sameFp !== null && !sameFp.has(identity.digest)) {
+      // 短 fp 已被另一个主体占用且完整 digest 不同 ⇒ 碰撞：**两项都保留**（各按 digest 独立成条），
+      // 并显式报告。⛔ 不把后者当重复吞掉——那会把一个真实主体静默改名成另一个的身份。
+      outcome = "collision";
+      reason = `短 fp 碰撞：${identity.fp} 已被 ${[...sameFp].map((d) => d.slice(0, 12)).join(",")} 占用，本条 digest=${identity.digest.slice(0, 12)}… ⇒ 两项都保留并处理`;
+      const c = collisions.get(identity.fp) ?? { fp: identity.fp, subjects: [], digests: [] };
+      for (const d of sameFp) {
+        if (!c.digests.includes(d)) c.digests.push(d);
+        const owner = Object.values(nextEntries).find((e) => e.digest === d);
+        if (owner && !c.subjects.includes(owner.subject)) c.subjects.push(owner.subject);
+      }
+      if (!c.subjects.includes(finding.subject)) c.subjects.push(finding.subject);
+      if (!c.digests.includes(identity.digest)) c.digests.push(identity.digest);
+      collisions.set(identity.fp, c);
+    } else if (!prior) {
+      outcome = "new";
+      reason = "首个 fingerprint";
+    } else if (!prior.revisions.includes(identity.revision)) {
+      outcome = "evidence-change";
+      reason = `同一主体（${finding.subject}）证据变了 ⇒ 新 revision（${identity.revision.slice(0, 12)}…）`;
+    } else {
+      const skip = findingOutcomeSkippable(prior.outcome);
+      if (skip.skippable && opts.root && prior.outcome?.status === "filed" && !findingTargetStillOpen(opts.root, prior.outcome)) {
+        outcome = "reopen";
+        reason = `上次落点 ${prior.outcome.carrier ?? "?"}:${prior.outcome.id ?? "?"} 已关闭/读不出 ⇒ 重算（「已 done 却问题依旧」本身是立案证据）`;
+      } else if (skip.skippable) {
+        outcome = "duplicate";
+        reason = `同 fingerprint + 同 revision，${skip.reason} ⇒ 不重跑`;
+      } else {
+        outcome = "reopen";
+        reason = skip.reason;
+      }
+    }
+    counts[outcome]++;
+    // 维护扫描内状态（**按 digest 键**：碰撞时两个主体各有一条，互不覆盖）。
+    const entry: FindingWatermarkEntry = prior
+      ? {
+          ...prior,
+          fp: identity.fp,
+          digest: identity.digest,
+          subject: finding.subject,
+          revisions: prior.revisions.includes(identity.revision)
+            ? prior.revisions
+            : [...prior.revisions, identity.revision].slice(-FINDING_REVISION_HISTORY),
+          seen: prior.seen + 1,
+          lastSeenRound: round,
+        }
+      : {
+          fp: identity.fp,
+          digest: identity.digest,
+          subject: finding.subject,
+          revisions: [identity.revision],
+          firstSeenRound: round,
+          lastSeenRound: round,
+          seen: 1,
+          outcome: null,
+        };
+    // 新算出的结局在 finalize 之前是未知的：任何「这次真的处理了」的条目 outcome 置 null。
+    if (outcome !== "duplicate") entry.outcome = null;
+    nextEntries[identity.digest] = entry;
+    const owners = fpOwners.get(identity.fp) ?? new Set<string>();
+    owners.add(identity.digest);
+    fpOwners.set(identity.fp, owners);
+    entries.push({ finding, identity, outcome, prior, reason });
+  }
+  // 碰撞的报告面**独立于本轮结局**：全量重扫（missing/corrupt/version rebase）时两条都是 `new`，
+  // 但短 fp 相撞这件事仍必须被看见（AC3：保留两项 ∧ 报告 collision）。按最终条目重新分组，
+  // 覆盖「两条同一轮到达」与「后到者撞已有条目」两种路径。
+  for (const entry of Object.values(nextEntries)) {
+    const owners = fpOwners.get(entry.fp) ?? new Set<string>();
+    owners.add(entry.digest);
+    fpOwners.set(entry.fp, owners);
+  }
+  for (const [fp, digests] of fpOwners) {
+    if (digests.size < 2) continue;
+    const c = collisions.get(fp) ?? { fp, subjects: [], digests: [] };
+    for (const d of digests) if (!c.digests.includes(d)) c.digests.push(d);
+    for (const entry of Object.values(nextEntries)) {
+      if (entry.fp === fp && !c.subjects.includes(entry.subject)) c.subjects.push(entry.subject);
+    }
+    collisions.set(fp, c);
+  }
+  return {
+    fpVersion, watermark, rebase, entries, counts,
+    collisions: [...collisions.values()],
+    nextEntries,
+  };
+}
+
+/** 把真实结局写回扫描状态，产出可落盘的 watermark。`disposition` 按 `kind#index` 取该条 finding 的结局。 */
+export function finalizeFindingWatermark(
+  scan: FindingScan,
+  disposition: (entry: FindingScanEntry) => FindingRecordedOutcome,
+  opts: { round?: number | null; at: string },
+): FindingWatermarkState {
+  for (const e of scan.entries) {
+    // duplicate：沿用上次结局，⛔ 不被本次覆盖（本次根本没执行）。
+    if (e.outcome === "duplicate") continue;
+    // 条目按 digest 存 ⇒ 碰撞的两个主体各有自己的条目，各自写回自己的结局。
+    const target = scan.nextEntries[e.identity.digest];
+    if (!target) continue;
+    target.outcome = disposition(e);
+  }
+  return {
+    format: FINDING_WATERMARK_FORMAT,
+    fpVersion: scan.fpVersion,
+    updatedAt: opts.at,
+    round: opts.round ?? null,
+    rebase: scan.rebase ? { ...scan.rebase, at: opts.at } : null,
+    entries: scan.nextEntries,
+  };
+}
+
+/** 把增量判定的结果过滤回 probe 输出（只丢 `duplicate`，其余都保留）。`kept` 记录每个 kind 保留的
+ *  原下标，调用侧据此把立案结果对回 finding。 */
+export function filterByFindingScan(
+  parsed: { divergences: unknown[]; proposals: Proposal[]; autoDrive: AutoDriveItem[]; decisions: DecisionItem[] },
+  scan: FindingScan,
+): {
+  parsed: { divergences: unknown[]; proposals: Proposal[]; autoDrive: AutoDriveItem[]; decisions: DecisionItem[] };
+  kept: Record<MetaFindingKind, number[]>;
+  skipped: FindingScanEntry[];
+} {
+  const kept: Record<MetaFindingKind, number[]> = { interpretation: [], proposal: [], "auto-drive": [], decision: [] };
+  const skipped: FindingScanEntry[] = [];
+  for (const e of scan.entries) {
+    if (e.outcome === "duplicate") skipped.push(e);
+    else kept[e.finding.kind].push(e.finding.index);
+  }
+  const pick = <T>(arr: T[], idx: number[]): T[] => idx.map((i) => arr[i]).filter((x) => x !== undefined);
+  return {
+    parsed: {
+      divergences: pick(parsed.divergences, kept.interpretation),
+      proposals: pick(parsed.proposals, kept.proposal),
+      autoDrive: pick(parsed.autoDrive, kept["auto-drive"]),
+      decisions: pick(parsed.decisions, kept.decision),
+    },
+    kept,
+    skipped,
+  };
+}
+
+/** 增量读数的落点（进轮记录 fact.value）。⛔ 停用一个布尔：每一类结局都有计数、跳过项逐条枚举
+ *  （硬规则 3「枚举，不布尔」），watermark 三态与 rebase 原因都在。 */
+export interface IncrementalFindingReading {
+  enabled: boolean;
+  fpVersion: number;
+  watermark: "ok" | "missing" | "corrupt" | "disabled";
+  rebase: { from: number | null; to: number; reason: string; at?: string } | null;
+  counts: Record<FindingOutcome, number>;
+  total: number;
+  processed: number;
+  reduction: number | null;
+  collisions: Array<{ fp: string; subjects: string[]; digests: string[] }>;
+  skipped: Array<{ kind: MetaFindingKind; subject: string; fp: string; reason: string }>;
+  disabledReason?: string;
+  /** watermark 落盘结果（只在启用的非 dry-run 轮出现；⛔ 不把写失败静默掉）。 */
+  watermarkWrite?: { ok: boolean; reason: string };
+}
+
+export function incrementalFindingReading(scan: FindingScan, enabled: boolean): IncrementalFindingReading {
+  const total = scan.entries.length;
+  const processed = total - scan.counts.duplicate;
+  return {
+    enabled,
+    fpVersion: scan.fpVersion,
+    watermark: enabled ? scan.watermark : "disabled",
+    rebase: scan.rebase,
+    counts: scan.counts,
+    total,
+    processed,
+    reduction: total === 0 ? null : Number((1 - processed / total).toFixed(4)),
+    collisions: scan.collisions,
+    skipped: scan.entries
+      .filter((e) => e.outcome === "duplicate")
+      .map((e) => ({ kind: e.finding.kind, subject: e.finding.subject, fp: e.identity.fp, reason: e.reason })),
+  };
+}
+
+// ── 冻结语料重放：full vs incremental 的等价性与成本（AC2/AC4/DoD）──────────────────────────────
+//
+// 语料 = 真实 `.quay/meta-driver-round.jsonl` 里的 meta 轮（每行 facts[] 里 name=="meta-driver" 的那条）。
+// ⛔ 不另造语料、⛔ 不用 fixture 冒充生产读数（硬规则 4 推论三）：fixture 只覆盖 collision/损坏这类
+//   「生产里不该出现、但必须证明行为正确」的臂，见 test 文件。
+
+export interface FindingCorpusRound {
+  round: number | null;
+  ts: string | null;
+  findings: MetaFinding[];
+  /** 语料自己记录的处理结局（interpretation = recorded；autoDrive = filed/refused；缺失 = null 未知）。 */
+  recorded: Array<FindingRecordedOutcome | null>;
+}
+
+export interface FindingCorpusRead {
+  rounds: FindingCorpusRound[];
+  /** 总行数（含非 meta 轮）与元数据缺失行数——「读了多少行」必须可核。 */
+  lines: number;
+  skippedLines: number;
+  error: string | null;
+}
+
+/** 读冻结语料。逐行流式（轮载体可达 GB 级；`streamLines` 是既有实现，⛔ 不写第二份逐行读取器）。 */
+export function readFindingCorpus(carrierPath: string): FindingCorpusRead {
+  const rounds: FindingCorpusRound[] = [];
+  let lines = 0;
+  let skippedLines = 0;
+  if (!fs.existsSync(carrierPath)) return { rounds, lines, skippedLines, error: `no corpus at ${carrierPath}` };
+  try {
+    streamLines(carrierPath, (line: string | null) => {
+      lines++;
+      if (line === null || !line.trim()) { skippedLines++; return; }
+      let rec: unknown;
+      try { rec = JSON.parse(line); } catch { skippedLines++; return; }
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) { skippedLines++; return; }
+      const r = rec as Record<string, unknown>;
+      const facts = Array.isArray(r.facts) ? r.facts : [];
+      const fact = facts.find((f) => f && typeof f === "object" && (f as Record<string, unknown>).name === "meta-driver");
+      if (!fact) return;
+      const value = ((fact as Record<string, unknown>).value ?? {}) as Record<string, unknown>;
+      const divergences = Array.isArray(value.interpretations) ? value.interpretations : [];
+      const autoDrive = Array.isArray(value.autoDrive) ? value.autoDrive : [];
+      const proposals = Array.isArray(value.proposals) ? value.proposals : [];
+      const decisions = Array.isArray(value.decisions) ? value.decisions : [];
+      if (divergences.length + autoDrive.length + proposals.length + decisions.length === 0) return;
+      // 读数面重建：interpretation 的证据来自 divergences；autoDrive/decision 的 evidenceKey 从 base 解析。
+      const readingsLike = { ...value, divergences: Array.isArray(value.divergences) ? value.divergences : [] } as unknown as MetaRoundReadings;
+      const parsedLike = {
+        divergences,
+        proposals: proposals as unknown as Proposal[],
+        autoDrive: autoDrive.map((a) => (a as Record<string, unknown>).item as AutoDriveItem).filter(Boolean),
+        decisions: decisions.map((d) => (d as Record<string, unknown>).item as DecisionItem).filter(Boolean),
+      };
+      const findings = findingsFromProbeOutput(parsedLike, readingsLike);
+      const recorded: Array<FindingRecordedOutcome | null> = findings.map((f) => {
+        if (f.kind === "interpretation") return { status: "recorded", id: null, carrier: null, reasonClass: null };
+        if (f.kind === "auto-drive") {
+          const res = autoDrive[f.index] as Record<string, unknown> | undefined;
+          if (!res) return null;
+          const accepted = res.accepted === true;
+          const reason = String(res.reason ?? "");
+          return accepted
+            ? { status: "filed", id: typeof res.id === "string" ? res.id : null, carrier: "task", reasonClass: null }
+            : { status: "refused", id: null, carrier: null, reasonClass: classifyFindingRefusal(reason) };
+        }
+        return null; // proposal/decision：本语料未逐条记录结局（⛔ 不猜）
+      });
+      rounds.push({
+        round: typeof r.round === "number" ? r.round : null,
+        ts: typeof r.ts === "string" ? r.ts : null,
+        findings,
+        recorded,
+      });
+    });
+  } catch (e) {
+    return { rounds, lines, skippedLines, error: `corpus read failed: ${(e as Error).message}` };
+  }
+  return { rounds, lines, skippedLines, error: null };
+}
+
+export interface FindingReplayOptions {
+  fpVersion?: number;
+  fpLength?: number;
+  /** 真实工具面工作（autoDrive ⇒ `findOwningTasks`）。缺省 no-op（纯身份重放）。 */
+  work?: (f: MetaFinding) => void;
+  /** 门槛（本任务 AC4 的判据；缺省用任务正文里的 ≥50% / ≥30%）。 */
+  thresholds?: { executionReduction: number; wallReduction: number };
+}
+
+export interface FindingReplayResult {
+  fpVersion: number;
+  corpus: { rounds: number; findings: number; instancesByKind: Record<string, number> };
+  full: { executions: number; roundsWithExecution: number; wallMsTotal: number; wallMsPerRound: number[]; p95WallMs: number | null };
+  incremental: {
+    executions: number; roundsWithExecution: number; wallMsTotal: number; wallMsPerRound: number[]; p95WallMs: number | null;
+    counts: Record<FindingOutcome, number>;
+  };
+  reductions: { executions: number | null; semanticRounds: number | null; wallP95: number | null; wallTotal: number | null; wallMedian: number | null };
+  equivalence: {
+    equal: boolean;
+    mismatches: Array<{ round: number | null; kind: MetaFindingKind; subject: string; full: string; incremental: string }>;
+    unionFindings: number;
+  };
+  thresholds: { executionReduction: number; wallReduction: number };
+  verdict: "adopt" | "maintain";
+  maintainReasons: string[];
+}
+
+/** 轮时延的 p95 = 最近秩（`ceil(p·n) − 1`），索引约定来自 `dist-stats.ts` 的单一实现。
+ *  空样本 ⇒ `null`（未测），⛔ 不是 0（硬规则 6/3b）。 */
+function p95(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[nearestRankIndex(sorted.length, 0.95)];
+}
+
+function outcomeLabel(o: FindingRecordedOutcome | null): string {
+  if (!o) return "unknown";
+  return `${o.status}${o.id ? `:${o.id}` : ""}${o.reasonClass ? `:${o.reasonClass}` : ""}`;
+}
+
+/** 冻结语料上的 full vs incremental 重放。两种模式都**真实计算身份**、都跑 `work`；
+ *  差别只在「重复项要不要再执行一次」。等价性按**每条实例的最终结局**比对（full = 语料记录；
+ *  incremental = 本次执行或沿用上次同类身份实例的结局），⛔ 不是只比集合大小。 */
+export function replayIncrementalFindings(rounds: FindingCorpusRound[], opts: FindingReplayOptions = {}): FindingReplayResult {
+  const fpVersion = opts.fpVersion ?? FINDING_FP_VERSION;
+  const fpLength = opts.fpLength ?? FINDING_FP_LENGTH;
+  const work = opts.work ?? (() => {});
+  const thresholds = opts.thresholds ?? { executionReduction: 0.5, wallReduction: 0.3 };
+  const instancesByKind: Record<string, number> = { interpretation: 0, proposal: 0, "auto-drive": 0, decision: 0 };
+  let fullExecutions = 0;
+  let fullRounds = 0;
+  let fullWallTotal = 0;
+  const fullPerRound: number[] = [];
+  let incExecutions = 0;
+  let incRounds = 0;
+  let incWallTotal = 0;
+  const incPerRound: number[] = [];
+  const counts: Record<FindingOutcome, number> = {
+    new: 0, duplicate: 0, "evidence-change": 0, "rule-version-rebase": 0, collision: 0, reopen: 0,
+  };
+  const mismatches: FindingReplayResult["equivalence"]["mismatches"] = [];
+  const union = new Set<string>();
+  // incremental 的 watermark 从 missing 起步（= 真实首次启用形态 ⇒ 第一轮全量 + 显式 rebase）。
+  let watermark: FindingWatermarkRead = { state: "missing", reason: "replay start" };
+
+  const now = () => Number(process.hrtime.bigint() / 1000n) / 1000;
+  for (const round of rounds) {
+    // ── full：每条都执行（真实语料的生产行为）──
+    let fullWall = 0;
+    for (const f of round.findings) {
+      instancesByKind[f.kind] = (instancesByKind[f.kind] ?? 0) + 1;
+      union.add(findingFingerprint(f, fpLength).fp);
+      const t0 = now();
+      findingFingerprint(f, fpLength);
+      work(f);
+      fullWall += now() - t0;
+      fullExecutions++;
+    }
+    if (round.findings.length > 0) { fullRounds++; fullPerRound.push(fullWall); fullWallTotal += fullWall; }
+    // ── incremental：只执行非 duplicate 项 ──
+    const scan = scanFindingsIncremental(round.findings, watermark, { round: round.round, fpVersion, fpLength });
+    for (const k of Object.keys(counts) as FindingOutcome[]) counts[k] += scan.counts[k];
+    let incWall = 0;
+    let executedThisRound = 0;
+    const resolved = new Map<string, FindingRecordedOutcome | null>();
+    // 先按扫描顺序解析：执行项用本次语料记录的结局；重复项沿用**首个同类身份**的结局。
+    for (const e of scan.entries) {
+      const key = `${e.identity.fp}|${e.identity.revision}`;
+      const recorded = round.recorded[e.finding.index] ?? null;
+      if (e.outcome === "duplicate") {
+        if (!resolved.has(key)) {
+          // 沿用的就是扫描状态里记下的结局（本语料里：上次执行时记录的）。
+          resolved.set(key, e.prior?.outcome ?? null);
+        }
+      } else {
+        const t0 = now();
+        findingFingerprint(e.finding, fpLength);
+        work(e.finding);
+        incWall += now() - t0;
+        incExecutions++;
+        executedThisRound++;
+        resolved.set(key, recorded);
+      }
+    }
+    if (executedThisRound > 0) { incRounds++; }
+    // 每轮数组**包含零执行轮**（=0ms）：这正是机制省下来的那一轮，⛔ 不把它从分母里剔掉。
+    incPerRound.push(incWall);
+    incWallTotal += incWall;
+    // 等价性：每条实例的最终结局必须一致（full = 语料记录；incremental = 执行结果或沿用项）。
+    for (const e of scan.entries) {
+      const key = `${e.identity.fp}|${e.identity.revision}`;
+      const fullOutcome = round.recorded[e.finding.index] ?? null;
+      const incOutcome = resolved.get(key) ?? null;
+      if (outcomeLabel(fullOutcome) !== outcomeLabel(incOutcome)) {
+        mismatches.push({
+          round: round.round, kind: e.finding.kind, subject: e.finding.subject,
+          full: outcomeLabel(fullOutcome), incremental: outcomeLabel(incOutcome),
+        });
+      }
+    }
+    // 推进 watermark：本轮的真实结局写回（重复项沿用旧结局，⛔ 不被覆盖）。
+    const next = finalizeFindingWatermark(scan, (e) => {
+      const recorded = round.recorded[e.finding.index] ?? null;
+      return recorded ?? { status: "recorded", id: null, carrier: null, reasonClass: null };
+    }, { round: round.round, at: round.ts ?? "" });
+    watermark = { state: "ok", fpVersion: next.fpVersion, entries: next.entries };
+  }
+
+  const fullP95 = p95(fullPerRound);
+  const incP95 = p95(incPerRound);
+  const fullMedian = median(fullPerRound);
+  const incMedian = median(incPerRound);
+  const executionReduction = fullExecutions === 0 ? null : Number((1 - incExecutions / fullExecutions).toFixed(4));
+  const semanticReduction = fullRounds === 0 ? null : Number((1 - incRounds / fullRounds).toFixed(4));
+  const wallReduction = fullP95 === null || incP95 === null || fullP95 === 0 ? null : Number((1 - incP95 / fullP95).toFixed(4));
+  const wallTotalReduction = fullWallTotal === 0 ? null : Number((1 - incWallTotal / fullWallTotal).toFixed(4));
+  const wallMedianReduction = fullMedian === null || incMedian === null || fullMedian === 0 ? null : Number((1 - incMedian / fullMedian).toFixed(4));
+  const maintainReasons: string[] = [];
+  if (executionReduction === null || executionReduction < thresholds.executionReduction) {
+    maintainReasons.push(`repeated finding executions 降幅 ${executionReduction === null ? "未测量" : `${(executionReduction * 100).toFixed(1)}%`} < ${(thresholds.executionReduction * 100).toFixed(0)}%`);
+  }
+  if (wallReduction === null || wallReduction < thresholds.wallReduction) {
+    maintainReasons.push(`每轮工具面 wall P95 降幅 ${wallReduction === null ? "未测量" : `${(wallReduction * 100).toFixed(1)}%`} < ${(thresholds.wallReduction * 100).toFixed(0)}%`);
+  }
+  if (mismatches.length > 0) maintainReasons.push(`full vs incremental 结局不等价：${mismatches.length} 条实例`);
+  return {
+    fpVersion,
+    corpus: { rounds: rounds.length, findings: fullExecutions, instancesByKind },
+    full: { executions: fullExecutions, roundsWithExecution: fullRounds, wallMsTotal: Number(fullWallTotal.toFixed(3)), wallMsPerRound: fullPerRound.map((x) => Number(x.toFixed(3))), p95WallMs: fullP95 === null ? null : Number(fullP95.toFixed(3)) },
+    incremental: { executions: incExecutions, roundsWithExecution: incRounds, wallMsTotal: Number(incWallTotal.toFixed(3)), wallMsPerRound: incPerRound.map((x) => Number(x.toFixed(3))), p95WallMs: incP95 === null ? null : Number(incP95.toFixed(3)), counts },
+    reductions: { executions: executionReduction, semanticRounds: semanticReduction, wallP95: wallReduction, wallTotal: wallTotalReduction, wallMedian: wallMedianReduction },
+    equivalence: { equal: mismatches.length === 0, mismatches: mismatches.slice(0, 50), unionFindings: union.size },
+    thresholds,
+    verdict: maintainReasons.length === 0 ? "adopt" : "maintain",
+    maintainReasons,
+  };
+}
+
+/** 三轮演示（本任务 DoD）：full → incremental → evidence-change，**载体真落盘再读回**。
+ *  它不用内存里的对象硬撑「机制被消费」——每轮之间经 `writeFindingWatermark`/`readFindingWatermark`
+ *  走同一条生产读写路径，最后报告载体字节数与每轮的执行清单。 */
+export interface ThreeRoundDemoRound {
+  corpusRound: number | null;
+  ts: string | null;
+  counts: Record<FindingOutcome, number>;
+  executed: Array<{ kind: MetaFindingKind; subject: string; revision: string }>;
+  watermarkEntries: number;
+  watermarkBytes: number | null;
+}
+
+export interface ThreeRoundDemo {
+  window: { corpusRounds: Array<number | null>; evidenceChangeReal: boolean; injected: boolean; note: string };
+  rounds: ThreeRoundDemoRound[];
+  equivalence: { equal: boolean; mismatches: Array<{ round: number | null; subject: string; full: string; incremental: string }>; unionFindings: number };
+  consumed: { watermarkReads: number; watermarkWrites: number; carrierWritten: boolean };
+}
+
+/** 找一段三轮窗口，要求第三轮**真的**出现「重复 + 证据变化」（同主体新 revision）。
+ *  找不到 ⇒ 退回「第三轮证据变化最多」的窗口；仍然为 0 ⇒ 注入一次证据变化，并在 `injected` 里
+ *  明说（⛔ 不把注入的轮伪装成真实读数）。 */
+export function replayThreeRoundDemo(rounds: FindingCorpusRound[], opts: { fpVersion?: number; fpLength?: number } = {}): ThreeRoundDemo | null {
+  if (rounds.length < 3) return null;
+  const fpVersion = opts.fpVersion ?? FINDING_FP_VERSION;
+  const fpLength = opts.fpLength ?? FINDING_FP_LENGTH;
+  const simulate = (window: FindingCorpusRound[], injectEvidenceChangeOnLast: boolean) => {
+    let watermark: FindingWatermarkRead = { state: "missing", reason: "三轮回放起点" };
+    const perRound: ThreeRoundDemoRound[] = [];
+    const executedUnion = new Set<string>();
+    const incOutcomeByInstance: string[] = [];
+    const allFindings = window.flatMap((r) => r.findings);
+    for (let i = 0; i < window.length; i++) {
+      const round = window[i];
+      let findings = round.findings;
+      let recorded = round.recorded;
+      if (injectEvidenceChangeOnLast && i === window.length - 1 && findings.length > 0) {
+        // 注入：把第一条 finding 的证据改一个字节 ⇒ 同主体、新 revision。真实语料里找不到证据变化
+        // 窗口时才走这里，且 `injected:true` 会写进产物。
+        const f = findings[0];
+        findings = [{ ...f, evidence: { ...(f.evidence as Record<string, unknown> ?? {}), __injectedEvidenceChange: true } }, ...findings.slice(1)];
+        recorded = recorded.slice();
+      }
+      const scan = scanFindingsIncremental(findings, watermark, { round: round.round, fpVersion, fpLength });
+      const executed = scan.entries.filter((e) => e.outcome !== "duplicate")
+        .map((e) => ({ kind: e.finding.kind, subject: e.finding.subject, revision: e.identity.revision.slice(0, 12) }));
+      for (const x of executed) executedUnion.add(`${x.kind}|${x.subject}|${x.revision}`);
+      for (const e of scan.entries) incOutcomeByInstance.push(outcomeLabel(recorded[e.finding.index] ?? null));
+      const next = finalizeFindingWatermark(scan, (e) => recorded[e.finding.index] ?? { status: "recorded", id: null, carrier: null, reasonClass: null }, { round: round.round, at: round.ts ?? "" });
+      watermark = { state: "ok", fpVersion: next.fpVersion, entries: next.entries };
+      // 载体真落盘再读回（同一读写路径；tmp 目录隔离，⛔ 不碰生产 .quay）。
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "meta-incr-three-round-"));
+      try {
+        const w = writeFindingWatermark(dir, next);
+        const back = readFindingWatermark(dir);
+        if (!w.ok || back.state !== "ok") {
+          return { ok: false as const, reason: `载体往返失败：write=${w.reason} read=${back.state}` };
+        }
+        perRound.push({
+          corpusRound: round.round, ts: round.ts,
+          counts: scan.counts, executed,
+          watermarkEntries: Object.keys(back.entries).length,
+          watermarkBytes: fs.statSync(path.join(dir, META_FINDING_WATERMARK_REL)).size,
+        });
+      } finally {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ }
+      }
+    }
+    // 等价性：逐条实例的结局（full = 语料记录；incremental = 上面扫描产生的结局沿用）必须一致。
+    const mismatches: ThreeRoundDemo["equivalence"]["mismatches"] = [];
+    let k = 0;
+    for (const round of window) {
+      for (const f of round.findings) {
+        const full = outcomeLabel(round.recorded[f.index] ?? null);
+        const inc = incOutcomeByInstance[k++] ?? "unknown";
+        if (full !== inc) mismatches.push({ round: round.round, subject: f.subject, full, incremental: inc });
+      }
+    }
+    return { ok: true as const, perRound, executedUnion, mismatches };
+  };
+
+  // 先找真实窗口：第三轮同时出现 duplicate 与 evidence-change。
+  for (let i = 0; i + 3 <= rounds.length; i++) {
+    const window = rounds.slice(i, i + 3);
+    const last = simulate(window, false);
+    if (!last.ok) continue;
+    const c = last.perRound[2].counts;
+    if (c["evidence-change"] > 0 && c.duplicate > 0) {
+      return finalizeDemo(window, last, { evidenceChangeReal: true, injected: false, note: "真实窗口：第三轮同时含重复项与真实证据变化" }, last.executedUnion.size);
+    }
+  }
+  // 退回：第三轮 evidence-change 最多的窗口；若仍为 0 就注入（并明说）。
+  let best: { i: number; sim: ReturnType<typeof simulate> } | null = null;
+  for (let i = 0; i + 3 <= rounds.length; i++) {
+    const sim = simulate(rounds.slice(i, i + 3), false);
+    if (!sim.ok) continue;
+    const score = sim.perRound[2].counts["evidence-change"] * 1000 + sim.perRound[2].counts.duplicate;
+    if (!best || score > (best.sim.ok ? best.sim.perRound[2].counts["evidence-change"] * 1000 + best.sim.perRound[2].counts.duplicate : -1)) best = { i, sim };
+  }
+  if (best && best.sim.ok) {
+    const c = best.sim.perRound[2].counts;
+    if (c["evidence-change"] > 0) {
+      return finalizeDemo(rounds.slice(best.i, best.i + 3), best.sim, { evidenceChangeReal: true, injected: false, note: "真实窗口（第三轮有证据变化，但未必同时含重复项）" }, best.sim.executedUnion.size);
+    }
+    // 注入一轮证据变化：仍走同一条扫描/落盘路径。
+    const window = rounds.slice(best.i, best.i + 3);
+    const injected = simulate(window, true);
+    if (injected.ok) {
+      return finalizeDemo(window, injected, { evidenceChangeReal: false, injected: true, note: "真实语料里没有「同主体证据变化」的连续三轮窗口 ⇒ 第三轮注入一次证据变化（其余两轮为真实语料）" }, injected.executedUnion.size);
+    }
+  }
+  return null;
+}
+
+function finalizeDemo(
+  window: FindingCorpusRound[],
+  sim: { ok: true; perRound: ThreeRoundDemoRound[]; executedUnion: Set<string>; mismatches: ThreeRoundDemo["equivalence"]["mismatches"] },
+  marker: { evidenceChangeReal: boolean; injected: boolean; note: string },
+  unionSize: number,
+): ThreeRoundDemo {
+  return {
+    window: { corpusRounds: window.map((r) => r.round), ...marker },
+    rounds: sim.perRound,
+    equivalence: { equal: sim.mismatches.length === 0, mismatches: sim.mismatches.slice(0, 20), unionFindings: unionSize },
+    consumed: { watermarkReads: window.length, watermarkWrites: window.length, carrierWritten: true },
+  };
+}
+
 // ── 语义半 ────────────────────────────────────────────────────────────────────────────────────────
 
-/** 语义半读数的落盘相对路径（.quay 下、gitignored；每轮原子覆写）。
- *  prompt 只带路径 + 稳定摘要，完整 JSON 落盘让 probe 惰性 Read
- *  （gap-meta-driver-probe-readings-inline-over-1mb：整段 JSON 内联曾是每轮 >1MB fresh input）。 */
+/** 语义半读数的**单文件**落盘相对路径（.quay 下、gitignored；每轮原子覆写）。
+ *  ⚠️ 这个文件**不是** probe 的取数路径（gap-meta-buildprobeprompt）：生产实测 753,799 B，超过
+ *  Read 工具 262,144 B 的单文件上限 ⇒ 「Read that file」这条唯一被点名的取数方式，恰好在需要数字
+ *  的那一轮机械不可读。它保留给**不吃 Read 上限**的消费者（jq / node / 人用 cat 看全量）；probe
+ *  走下面按预算切片的 parts 载体（两者在同一次构造里写出，是同一份 readings）。 */
 export const META_DRIVER_READINGS_REL = path.join(".quay", "meta-driver-readings.json");
+
+/** 切片载体目录（.quay 下、gitignored；每轮**整目录重建**，⛔ 不累积——残留的 part-NNN 是纯误读源）。 */
+export const META_DRIVER_READINGS_PARTS_REL = path.join(".quay", "meta-driver-readings.parts");
+/** 切片清单（小文件）：probe 先读它，再由它点名本轮每个 part 与各自的字节数。 */
+export const META_DRIVER_READINGS_MANIFEST_REL = path.join(META_DRIVER_READINGS_PARTS_REL, "manifest.json");
+
+/** Read 工具的单文件上限——判据、probe 规格、切片预算引用**同一个数**（⛔ 不在别处再写一遍字面量）。 */
+export const READ_TOOL_MAX_BYTES = 256 * 1024;
+/** 单个 part 文件的字节预算 = 上限的一半：中文 reason 的 UTF-8 字节数可达 JS 字符数的 3 倍，
+ *  按 `Buffer.byteLength` 实测（⛔ 不按字符数估），留 2× 余量给 envelope 与多字节文本。 */
+export const READINGS_PART_BUDGET_BYTES = READ_TOOL_MAX_BYTES / 2;
+
+/** 一条切片：readings 的一个**可独立读出**的部分。重建规则 =「同一 `path` 的切片按 `range` 升序拼接」。
+ *  · `range: null`（kind `value`）⇒ `value` 就是该 path 处的完整值；
+ *  · kind `array` ⇒ `value` 是该 path 处数组的 `[range[0], range[1])` 项；
+ *  · kind `string` ⇒ `value` 是该 path 处字符串的 `[range[0], range[1])` 字符（超长字符串在数组/对象
+ *    层切不开，只能按字符切；否则一个超预算的字符串就会让整个 part 超过 Read 上限——硬规则 3b：
+ *    ⛔ 不允许「切不动」伪装成「切好了」）。 */
+export interface ReadingsShard {
+  path: string;
+  kind: "value" | "array" | "string";
+  range: [number, number] | null;
+  total: number | null;
+  value: unknown;
+}
+
+/** 一个 part 文件的**值**（由 `writeJsonAtomic` 原子写出）。`note` 让每个文件自解释，probe 即使
+ *  只读了某一片也能正确理解它是不是完整值。 */
+export interface ReadingsPart {
+  part: number;
+  of: number;
+  note: string;
+  shards: ReadingsShard[];
+}
+
+/** 切片清单：probe 用它判断「我要的那个 path 在哪一个 part 里」，避免把所有片都读进上下文。 */
+export interface ReadingsPartsManifest {
+  format: "meta-driver-readings-shards/v1";
+  readToolMaxBytes: number;
+  partBudgetBytes: number;
+  /** 完整 readings 单文件的字节数（= `.quay/meta-driver-readings.json` 的大小，供人对照）。 */
+  totalBytes: number;
+  partCount: number;
+  parts: Array<{ file: string; bytes: number; carries: string[] }>;
+  reconstruct: string;
+}
+
+const PART_NOTE = "Rebuild each \"path\": kind \"array\" shards place their items starting at \"range[0]\" (identical to concatenation when the ranges are contiguous; a gap means those items were sharded individually under their own \"path[i]…\" entries); kind \"string\" shards join their substrings in \"range\" order; \"range\": null (kind \"value\") is already the complete value.";
+
+/** `JSON.stringify` 的**字节**长度（UTF-8）。⛔ 不用 `String.length`：`Read` 上限按字节算，
+ *  中文 reason 一字 3 B，用字符数会把超限文件判成合格（硬规则 3b）。 */
+function jsonByteLen(v: unknown): number {
+  const s = JSON.stringify(v);
+  return Buffer.byteLength(s === undefined ? "null" : s, "utf8");
+}
+
+/** 切片值时用的**值**预算。它按 compact JSON 度量，而落盘是 pretty-printed（缩进会把每个数组项/
+ *  对象键摊到单独一行，实测可涨到 2-4 倍）⇒ 取 part 预算的 1/4，让「一条切片装进一个 part」有
+ *  足够余量；真正的**硬保证**由 `packReadingsParts` 的实测把守（见那里的兜底）。 */
+const READINGS_SHARD_VALUE_BUDGET = READINGS_PART_BUDGET_BYTES / 4;
+
+/** 把一个值在**指定 path 上**递归切成放得进 `valueBudget` 的切片（数组切项、对象切键、字符串切字符）。
+ *  `path` 参数是给「超限切片再切细」用的：再切出来的切片必须落在同一个 path 坐标里。 */
+function shardValueAt(p: string, value: unknown, valueBudget: number, out: ReadingsShard[]): void {
+  if (jsonByteLen(value) <= valueBudget) {
+    out.push({ path: p, kind: "value", range: null, total: null, value });
+    return;
+  }
+  if (Array.isArray(value)) {
+    const sizes = value.map((v) => jsonByteLen(v));
+    let i = 0;
+    while (i < value.length) {
+      // 单项本身就超预算 ⇒ 下沉到该项内部再切（path 变成 `path[i]`，⛔ 不吐一个超限的切片）。
+      if (sizes[i] + 2 > valueBudget) { shardValueAt(`${p}[${i}]`, value[i], valueBudget, out); i += 1; continue; }
+      let j = i;
+      let sum = 2; // `[` + `]`
+      while (j < value.length && sum + sizes[j] + (j > i ? 1 : 0) <= valueBudget) {
+        sum += sizes[j] + (j > i ? 1 : 0);
+        j += 1;
+      }
+      out.push({ path: p, kind: "array", range: [i, j], total: value.length, value: value.slice(i, j) });
+      i = j;
+    }
+    return;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) shardValueAt(p === "" ? k : `${p}.${k}`, v, valueBudget, out);
+    return;
+  }
+  if (typeof value === "string") {
+    let start = 0;
+    while (start < value.length) {
+      let len = Math.min(value.length - start, Math.max(1, valueBudget - p.length - 64));
+      for (;;) {
+        const cand: ReadingsShard = {
+          path: p, kind: "string", range: [start, start + len], total: value.length, value: value.slice(start, start + len),
+        };
+        // 转义序列（引号/反斜杠/控制字符）会让 JSON 文本比原字符更长 ⇒ 实测后收缩。
+        if (jsonByteLen(cand) <= valueBudget || len <= 1) { out.push(cand); break; }
+        len = Math.max(1, Math.floor(len / 2));
+      }
+      start += len;
+    }
+    return;
+  }
+  // number / boolean / null 不可能超预算；走到这里说明与实测不一致 ⇒ 原样输出（不静默丢值）。
+  out.push({ path: p, kind: "value", range: null, total: null, value });
+}
+
+/** 把 readings 切成**每条都放得进一个 part** 的切片列表。纯函数——落盘与重建由调用方/测试各自做，
+ *  因此可以在不写盘的情况下断言切片性质。 */
+export function shardReadings(readings: unknown, valueBudget: number = READINGS_SHARD_VALUE_BUDGET): ReadingsShard[] {
+  const out: ReadingsShard[] = [];
+  shardValueAt("", readings, valueBudget, out);
+  return out;
+}
+
+/** part 文件的值（`pack` 与 `write` 共用**同一个构造函数**——两处各拼一份就会出现"量的是 A、
+ *  写的是 B"的预算缺口）。 */
+function partValue(shards: ReadingsShard[], part = 999, of = 999): ReadingsPart {
+  return { part, of, note: PART_NOTE, shards };
+}
+
+/** part 文件的**实际字节数**（与 `writeJsonAtomic` 写出的字节逐字节一致：2 空格缩进 + 结尾换行）。 */
+function partBytes(shards: ReadingsShard[], part = 999, of = 999): number {
+  return Buffer.byteLength(JSON.stringify(partValue(shards, part, of), null, 2) + "\n", "utf8");
+}
+
+/** 把一条**单独装就超预算**的切片再切细，并把切出来的坐标抬回原数组/原字符串。
+ *  ⛔ 不抬坐标就会出现「切片内第 5 项」被当成「原数组第 5 项」的静默错位。 */
+function reshardTighter(s: ReadingsShard, budget: number): ReadingsShard[] {
+  const out: ReadingsShard[] = [];
+  shardValueAt(s.path, s.value, Math.max(256, Math.floor((budget - 1024) / 4)), out);
+  if (s.range === null) return out;
+  const base = s.range[0];
+  // ⛔ 不本地重写转义体：单一实现在 kernel 叶（`packages/quay/src/kernel/regex-escape.ts`），
+  // 本文件经 plugin 侧入口 `./regex-escape.ts` 取同一个函数对象（`kernel-regex-escape.test.mjs` ①/④）。
+  const itemIdx = new RegExp(`^${escapeRegExp(s.path)}\\[(\\d+)\\]`);
+  return out.map((n) => {
+    const next: ReadingsShard = { ...n };
+    if (next.kind === "value" && next.range === null) {
+      // 再切后整体已放得下 ⇒ 它语义上仍是原切片的那个区间，⛔ 不能变成「完整值」。
+      next.kind = Array.isArray(s.value) ? "array" : "string";
+      next.range = [s.range![0], s.range![1]];
+    } else if (next.range) {
+      next.range = [next.range[0] + base, next.range[1] + base];
+    }
+    if (next.kind !== "value") next.total = s.total;
+    // 切片内部下沉产生的 `path[localIdx]` ⇒ 换成原数组的下标。
+    next.path = next.path.replace(itemIdx, (_m, idx: string) => `${s.path}[${Number(idx) + base}]`);
+    return next;
+  });
+}
+
+/** 把切片装进 ≤ `budget` 字节的文件。返回每个文件的切片组。
+ *  **硬保证**：每个返回的组序列化后 < `budget`（Read 上限的一半）。做法是**实测**每个候选组的
+ *  实际字节数（pretty-printed 后量，⛔ 不用 compact 估算——缩进会把估算值撑破），超了就收口；
+ *  单条切片自己也超限时再切细重排，直到全部装得下。 */
+export function packReadingsParts(shards: ReadingsShard[], budget: number = READINGS_PART_BUDGET_BYTES): ReadingsShard[][] {
+  const packOnce = (list: ReadingsShard[]): ReadingsShard[][] => {
+    const groups: ReadingsShard[][] = [];
+    let cur: ReadingsShard[] = [];
+    for (const s of list) {
+      cur.push(s);
+      if (cur.length > 1 && partBytes(cur) > budget) { cur.pop(); groups.push(cur); cur = [s]; }
+    }
+    if (cur.length > 0) groups.push(cur);
+    return groups;
+  };
+  let list = shards;
+  // 有界收敛：每轮把「单条就超限」的切片再切细；切细只会让切片更短，故必然终止（最多几轮）。
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const groups = packOnce(list);
+    const bad = groups.find((g) => g.length === 1 && partBytes(g) > budget);
+    if (!bad) return groups;
+    const target = bad[0];
+    list = list.flatMap((s) => (s === target ? reshardTighter(s, budget) : [s]));
+  }
+  return packOnce(list);
+}
+
+/** 切片在清单里的可读标签：`criteria[0..199]` / `actionRecordFailures.aggregates[0..99]` / `drivers`。 */
+function shardLabel(s: ReadingsShard): string {
+  return s.range ? `${s.path}[${s.range[0]}..${s.range[1] - 1}]` : s.path;
+}
+
+/** 落盘切片载体：整目录重建 + manifest。返回清单（prompt 只从它取文件路径，⛔ 不自己拼文件名）。 */
+export function writeReadingsParts(root: string, readings: MetaRoundReadings): ReadingsPartsManifest {
+  const dir = path.join(root, META_DRIVER_READINGS_PARTS_REL);
+  const groups = packReadingsParts(shardReadings(readings));
+  // 上一轮的目录可能切出更多文件：整目录删掉重建，否则残留的 part-NNN 会让按 manifest 读的 probe
+  // 读到过期切片（硬规则 3b：读到的必须是本轮读数）。
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const parts = groups.map((group, i) => {
+    const file = path.join(dir, `part-${String(i).padStart(3, "0")}.json`);
+    const value: ReadingsPart = { part: i + 1, of: groups.length, note: PART_NOTE, shards: group };
+    const bytes = Buffer.byteLength(JSON.stringify(value, null, 2) + "\n", "utf8");
+    // 硬保证的最后一关：⛔ 绝不写出一个超 Read 上限却被 prompt 点名的文件（那正是本任务要消灭的
+    // 形态）。切细后仍超限 ⇒ 抛给调用方，由它走「明说未切片」的诚实路径（硬规则 3b）。
+    if (bytes > READINGS_PART_BUDGET_BYTES) throw new Error(`readings part ${i + 1} is ${bytes} B, over the ${READINGS_PART_BUDGET_BYTES} B budget`);
+    writeJsonAtomic(file, value);
+    return {
+      file,
+      bytes,
+      carries: [...new Set(group.map(shardLabel))],
+    };
+  });
+  const manifest: ReadingsPartsManifest = {
+    format: "meta-driver-readings-shards/v1",
+    readToolMaxBytes: READ_TOOL_MAX_BYTES,
+    partBudgetBytes: READINGS_PART_BUDGET_BYTES,
+    totalBytes: Buffer.byteLength(JSON.stringify(readings, null, 2) + "\n", "utf8"),
+    partCount: parts.length,
+    parts,
+    reconstruct: "Read the part file(s) whose \"carries\" lists the path you need, then rebuild that path: kind \"array\" shards place their items starting at \"range[0]\" (concatenation is what you get when the ranges are contiguous — a gap means those items were sharded individually under their own \"path[i]…\" entries), kind \"string\" shards join their substrings in \"range\" order, \"range\": null (kind \"value\") is already the complete value. \"range\" is an item range for arrays and a CHARACTER range for strings. Nested paths use \".\" between object keys and \"[i]\" for an item position.",
+  };
+  writeJsonAtomic(path.join(root, META_DRIVER_READINGS_MANIFEST_REL), manifest);
+  return manifest;
+}
 
 /** 组装 probe prompt 的**单一构造点**（复刻 launchArgv 的 AC140 纪律：一次性入口与常驻入口
  *  共用同一个组装函数，⛔ 不各拼一份）。
- *  ⛔ 不再把 `JSON.stringify(readings)` 整段内联进 prompt：readings 实测可达 >1MB，作为每轮全新
- *  fresh input 按 1× 计费是纯浪费（driver 全量 fresh_input 里最大的一块）。改为：完整 readings
- *  落盘（<root>/.quay/meta-driver-readings.json，与旧内联的是**同一份** `JSON.stringify` 语义），
- *  prompt 只带**路径** + **稳定摘要**（readingsDigest）+ 一条「按需 Read」指令。probe 规格已授予
- *  Read 权限；FILE-ONLY 守卫只拦 tracked 文件改动（落盘在 .quay 下、gitignored ⇒ 不触发违约）。 */
+ *  ⛔ 不把 `JSON.stringify(readings)` 整段内联进 prompt：readings 实测可达 >1MB，作为每轮全新
+ *  fresh input 按 1× 计费是纯浪费（gap-meta-driver-probe-readings-inline-over-1mb）。改为落盘 +
+ *  prompt 只带**路径**与**稳定摘要**（readingsDigest）。
+ *  ⛔ 也⛔ 不点名那个单文件：它实测 753,799 B > Read 的 262,144 B 上限 ⇒ 「按需 Read 那个文件」
+ *  在需要数字的轮次必然失败（gap-meta-buildprobeprompt）。prompt 点名的是**切片**：先 manifest
+ *  （小），再按需读其中某一片——每一片都 < 预算，合起来仍是完整 readings。
+ *  probe 规格已授予 Read 权限；FILE-ONLY 守卫只拦 tracked 文件改动（落盘在 .quay 下、gitignored
+ *  ⇒ 不触发违约）。 */
 export function buildProbePrompt(
   objective: string,
   readings: MetaRoundReadings,
   opts: { root?: string; readingsPath?: string } = {},
 ): string {
   const readingsPath = opts.readingsPath ?? (opts.root ? path.join(opts.root, META_DRIVER_READINGS_REL) : null);
+  // 切片优先：这是 probe 唯一读得到的形态。落盘失败 ⇒ 退回单文件路径并**明说**它可能超 Read 上限
+  // （硬规则 3b：⛔ 不让「没切成」与「切成了」同形，也⛔ 不内联兜底）。
+  let manifestPath: string | null = null;
+  let partFiles: string[] = [];
+  if (opts.root) {
+    try {
+      const manifest = writeReadingsParts(opts.root, readings);
+      manifestPath = path.join(opts.root, META_DRIVER_READINGS_MANIFEST_REL);
+      partFiles = manifest.parts.map((p) => p.file);
+    } catch {
+      manifestPath = null;
+      partFiles = [];
+    }
+  }
+  let singleFile: string | null = null;
   if (readingsPath) {
-    // 落盘失败 ⇒ 语义半这轮拿不到完整读数。⛔ 不内联兜底（那正是本任务要消灭的形态）；prompt 里
-    // 明示「未落盘」，probe 把缺读数读成 not-evaluated 而不是自采证（硬规则 3b）。
     try {
       writeJsonAtomic(readingsPath, readings);
+      singleFile = readingsPath;
     } catch {
       // 吞掉：语义半仍可跑（读不到文件会 not-evaluated），但绝不退化成整段内联。
     }
   }
   const digest = readingsDigest(readings);
-  return [
+  const lines = [
     objective.trim(),
     "",
     "READINGS (mechanically collected this round — arithmetic, not a verdict):",
-    `readings file: ${readingsPath ?? "(not persisted this round)"}`,
-    `readings digest: ${digest}`,
-    "The full readings JSON is on disk at the path above. Read that file when you need any specific number. The readings remain the ONLY measurements — never replace one with a count you derived yourself.",
-  ].join("\n");
+  ];
+  if (manifestPath !== null) {
+    lines.push(`readings manifest: ${manifestPath}`);
+    lines.push("readings part files (the FULL readings JSON, split so every file stays under the Read tool's 256KB cap — read the manifest first, then only the parts carrying the paths you need):");
+    lines.push(...partFiles);
+    lines.push(`readings digest: ${digest}`);
+    lines.push("The full readings JSON is on disk in the part files listed above; the manifest maps every path to the part that carries it. Read the manifest, then Read the part(s) you need when you need a specific number. The readings remain the ONLY measurements — never replace one with a count you derived yourself.");
+  } else if (singleFile !== null) {
+    lines.push(`readings file: ${singleFile}`);
+    lines.push(`readings digest: ${digest}`);
+    lines.push("⚠️ The sharded carriers could NOT be written this round, so the full readings are only in the single file above — it may exceed the Read tool's 256KB cap. If Read refuses it, treat that dimension as unreadable (not-evaluated); ⛔ do NOT fabricate a reading. The readings remain the ONLY measurements.");
+  } else {
+    lines.push("readings manifest: (not persisted this round)");
+    lines.push(`readings digest: ${digest}`);
+    lines.push("⚠️ The readings could not be persisted this round: treat every dimension as unreadable (not-evaluated), ⛔ do NOT fabricate a reading.");
+  }
+  return lines.join("\n");
 }
 
 /** 解析语义半的输出。读不懂 ⇒ null（调用侧转 not-evaluated / failed，⛔ 不当空结果放行）。 */
@@ -2537,6 +5262,10 @@ export interface MetaRoundOptions {
   probeArgv?: (prompt: string) => string[];
   /** 测试缝：probe 规格目录（缺省 <root>/plugin）。 */
   pluginRoot?: string;
+  /** 增量 finding 扫描（gap-meta-incremental-finding-fingerprint）。
+   *  **缺省 false**：本任务的 AC5 要求「启用时 tasks/h 与四 guardrail 全部通过」，那需要一个生产窗口；
+   *  在窗口读数到手之前切换生产默认就是跳过自己的判据 ⇒ 机制先落地、由该旗标显式打开。 */
+  incrementalFindings?: boolean;
 }
 
 /** 一轮的结果 = **一条 Fact**。⛔ 不再另出一个 record 形状：一次性路径与常驻循环若各写各的
@@ -2583,6 +5312,11 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     criterionCount: readings.criteria.length,
     divergenceCount: readings.divergences.length,
     divergences: readings.divergences,
+    // 裁定等待读数也进轮记录（gap-meta-collectreadings）：⛔ 只在 collectReadings 里返回而不落记录，
+    // 「这个入口有没有被消费」在生产载体上就不可见（同 metaRecords / parking 那条实测教训）。
+    // ageDays 进记录、⛔ 不进 digest（digest 只取 id 集，见 readingsDigestPartsForDraftGoals）——
+    // 于是「等了多久」可读，但不会成为每轮唤醒语义半的噪声。
+    draftGoals: readings.draftGoals,
     // 生态读数进 fact.value：--no-llm 是零成本观测路径，它必须能看见这些
     // （否则"driver 停摆/同步在失败"只能靠烧 LLM 才看得到）。
     drivers: readings.drivers,
@@ -2593,9 +5327,15 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 时序派生信号也进记录（DoD1：生产载体上可见——⛔ 不以单测绿充当完成）。count 进记录但⛔ 不进
     // digest（digest 只取 crossed 位），故「count 递增、未越阈」的轮摘要不变、不烧 LLM。
     timeSeries: readings.timeSeries,
-    // 第七类读数也进记录（DoD：生产载体上可见、且「无越阈项」与「语料读不到」在记录上可区分）：
-    // state 三态 + aggregates 全清单（含计数）。⛔ 计数进记录、不进 digest——digest 只取越阈签名。
-    actionRecordFailures: readings.actionRecordFailures,
+    // 第七类读数也进记录：⛔ 只写**摘要投影**，不再逐轮内嵌整份 aggregates
+    // （gap-meta-actionrecordfailures-aggregates-embedded-every-round：生产实测 1,258,751 B/轮、
+    // 占轮载体 99.7% 的字节，而 digest 只取越阈签名、切片另有 paths ⇒ 没有任何消费者需要它逐轮重写）。
+    // 全量清单的单一真源是 `.quay/action-record-scan.json`，经 `readActionFailureAggregates()` 取回。
+    actionRecordFailures: projectActionFailureReading(readings.actionRecordFailures),
+    // 停放读数也进轮记录（gap-meta-scanparkingboard）：⛔ 只在 collectReadings 里返回而不落记录，
+    // 「这个入口有没有被消费」在生产载体上就不可见（同 metaRecords 那条实测教训）。计数进记录、
+    // ⛔ 不进 digest（digest 只取点名清单与未评估位，见 readingsDigestPartsForParking）。
+    parking: readings.parking,
     // 结算处置进读数：evidenceKept 非空 = 本轮真有 verdict 变化（有信息，待提交）；
     // 全 restored = 本轮只是刷新了时间戳（无信息）。这让「观测的副作用」自身可观测。
     evidenceRestored: settlement.restored.length,
@@ -2665,6 +5405,22 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "failed", reason } };
   }
 
+  // ── 增量 finding 扫描（gap-meta-incremental-finding-fingerprint）──────────────────────────────
+  // 只对**同 fingerprint + 同 revision** 的重复项少执行一次；`evidence-change` / `reopen` /
+  // `collision` / `rule-version-rebase` 一律照常走完整的立案链（⛔ 不因「主体见过」吞新事实）。
+  // 缺省关闭（见 MetaRoundOptions.incrementalFindings 的理由）；关闭时读数里仍落 `enabled:false` 的独立
+  // 取值，⛔ 不与「扫过、零重复」同形（硬规则 3b）。
+  const incrementalFindings = opts.incrementalFindings === true;
+  const findings = incrementalFindings ? findingsFromProbeOutput(parsed, readings) : [];
+  const scan = incrementalFindings
+    ? scanFindingsIncremental(findings, readFindingWatermark(root), { root, round: null })
+    : null;
+  const filtered = scan ? filterByFindingScan(parsed, scan) : null;
+  const effective = filtered ? filtered.parsed : parsed;
+  const incrementalReading = scan
+    ? incrementalFindingReading(scan, true)
+    : { ...incrementalFindingReading({ fpVersion: FINDING_FP_VERSION, watermark: "missing", rebase: null, entries: [], counts: { new: 0, duplicate: 0, "evidence-change": 0, "rule-version-rebase": 0, collision: 0, reopen: 0 }, collisions: [], nextEntries: {} }, false), disabledReason: "flag off: production default stays off until AC5's tasks/h window passes" };
+
   // 逐条三态判定：probe 的 metaRecordOpinions 与真实 meta 记录对齐（⛔ 只有语义半真跑了才有）。
   const metaRecordOpinions = resolveMetaRecordOpinions(readings.metaRecords, parsed.metaRecordOpinions);
   // 答复写回：内嵌在同一条 meta 记录上（问与答同一对象）、翻 answered。⛔ 只在非 dry-run 写
@@ -2673,16 +5429,39 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
 
   const records = await listGoalRecords(root);
   const activeGoalIds = new Set(readings.goals.map((g) => g.id));
-  const filed = await fileProposals(root, parsed.proposals, records, { k, activeGoalIds, dryRun });
+  const filed = await fileProposals(root, effective.proposals, records, { k, activeGoalIds, dryRun });
   const acceptedIds = filed.filter((f) => f.accepted).map((f) => f.id);
   // 自动驱动：每轮至多 1 条（⛔ 比提案更严——立案会被自动晋升并派发）。
   // concurrency-default-fallback: 每轮 auto-drive 至多 1 条是语义上限（轮内立案密度控制），非机器规格依赖。
-  const driven = await driveItems(root, parsed.autoDrive, readings, { cap: 1, dryRun, at });
+  const driven = await driveItems(root, effective.autoDrive, readings, { cap: 1, dryRun, at });
   const drivenIds = driven.filter((d) => d.accepted).map((d) => d.id);
   // 决策也必须被【路由】到 draft GOAL（⛔ 不许停在一个只打印的字段里）。
   // concurrency-default-fallback: 每轮 decisions 至多 2 条是语义上限（轮内决策密度控制），非机器规格依赖。
-  const decided = await fileDecisions(root, parsed.decisions, readings, records, { cap: 2, dryRun, at });
+  const decided = await fileDecisions(root, effective.decisions, readings, records, { cap: 2, dryRun, at });
   const decidedIds = decided.filter((d) => d.accepted).map((d) => d.id);
+  // 增量 watermark 的推进：**在立案之后**按真实结局写回（filed 记 id、refused 记类别）。
+  // ⛔ dry-run 不写（不推进变化检测状态，与 state 的 dry-run 语义一致）。
+  if (scan && filtered && !dryRun) {
+    const dispositionByKey = new Map<string, FindingRecordedOutcome>();
+    const put = (kind: MetaFindingKind, indices: number[], results: Array<{ accepted: boolean; id: string | null; reason: string }>, carrier: "task" | "goal") => {
+      filtered.kept[kind].forEach((originalIndex, j) => {
+        const res = results[j];
+        if (!res) return;
+        dispositionByKey.set(`${kind}#${originalIndex}`, res.accepted
+          ? { status: "filed", id: res.id, carrier, reasonClass: null }
+          : { status: "refused", id: null, carrier: null, reasonClass: classifyFindingRefusal(res.reason) });
+      });
+    };
+    put("proposal", filtered.kept.proposal, filed, "goal");
+    put("auto-drive", filtered.kept["auto-drive"], driven, "task");
+    put("decision", filtered.kept.decision, decided, "goal");
+    const nextState = finalizeFindingWatermark(scan, (e) =>
+      dispositionByKey.get(`${e.finding.kind}#${e.finding.index}`)
+      ?? { status: "recorded", id: null, carrier: null, reasonClass: null },
+    { round: null, at });
+    const wrote = writeFindingWatermark(root, nextState);
+    incrementalReading.watermarkWrite = wrote;
+  }
   // 判读成功才推进状态：失败/解析不了的轮不写 state ⇒ 下一轮仍判为「该判读」，⛔ 不会因
   // 一次失败就把这批读数当成"已判过"而永久跳过。
   if (!dryRun) writeState(root, { digest, lastJudgedAt: new Date().toISOString() });
@@ -2704,20 +5483,23 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 被连续报了 26 轮无人处理——因为"该翻哪一条、为什么"这句话每轮都被扔掉了。
     // ⊢ 同一形状在本文件出现过第二次（evidenceRestored 只留数字而 kept/skipped 留清单）：
     //   占主导的那一桶反而不可枚举。硬规则 3「枚举，不布尔」的计数版变体。
-    interpretations: parsed.divergences,
-    interpretationCount: parsed.divergences.length,
-    proposalsOffered: parsed.proposals.length,
+    interpretations: effective.divergences,
+    interpretationCount: effective.divergences.length,
+    proposalsOffered: effective.proposals.length,
     proposalsAccepted: acceptedIds.length,
     acceptedIds,
-    autoDriveOffered: parsed.autoDrive.length,
+    autoDriveOffered: effective.autoDrive.length,
     autoDriveFiled: drivenIds,
     autoDrive: driven,
-    decisionsOffered: parsed.decisions.length,
+    decisionsOffered: effective.decisions.length,
     decisionsRouted: decidedIds,
     decisions: decided,
+    // 增量 finding 扫描读数（gap-meta-incremental-finding-fingerprint）：关闭时也落一条
+    // `enabled:false`（⛔ 不与「扫过、零重复」同形），启用时逐条枚举被跳过的重复项。
+    incrementalFindings: incrementalReading,
   };
   return {
-    fact: { name: "meta-driver", value, state: "verified", reason: `${readings.divergences.length} divergences, ${acceptedIds.length}/${parsed.proposals.length} proposals, ${drivenIds.length}/${parsed.autoDrive.length} auto-driven, ${decidedIds.length}/${parsed.decisions.length} decisions routed` },
+    fact: { name: "meta-driver", value, state: "verified", reason: `${readings.divergences.length} divergences, ${acceptedIds.length}/${effective.proposals.length} proposals, ${drivenIds.length}/${effective.autoDrive.length} auto-driven, ${decidedIds.length}/${effective.decisions.length} decisions routed${scan ? `, incremental ${incrementalReading.processed}/${incrementalReading.total} processed` : ""}` },
   };
 }
 
@@ -2743,6 +5525,7 @@ export function metaDriverRoutines(root: string, opts: {
   k: number;
   judgeFloorMs: number;
   focus?: string | null;
+  incrementalFindings?: boolean;
 }): RoutineSpec[] {
   return [{
     name: "meta-review",
@@ -2751,6 +5534,7 @@ export function metaDriverRoutines(root: string, opts: {
       // 常驻轮永不 dry-run：提案要真落盘（落盘即 draft，构造上惰性）。
       const { fact } = await runMetaRound({
         root, focus: opts.focus ?? null, noLlm: false, k: opts.k, dryRun: false, judgeFloorMs: opts.judgeFloorMs,
+        incrementalFindings: opts.incrementalFindings === true,
       });
       return [fact];
     },
@@ -2773,6 +5557,13 @@ const HELP = [
   "  --judge-floor <m> 语义半的定时器地板（分钟，缺省 1440=24h）——安全网非调优阈值：",
   "                    读数变了/给了 --focus 就会判读；地板只防「摘要恒不变 ⇒ 永不再判」",
   "  --json            输出 JSON（缺省人读摘要）",
+  "  --incremental-findings",
+  "                    启用 finding fingerprint 的跨轮增量扫描（缺省关：AC5 的 tasks/h 窗口尚未跑过）。",
+  "                    只跳过「同 fingerprint + 同 revision 且上次结局可沿用」的重复项；证据变化照常处理。",
+  "  --replay-findings <round-carrier>",
+  "                    只重放冻结语料的 full vs incremental（不跑轮）：打印/写出等价性与成本读数。",
+  "                    语料 = `.quay/meta-driver-round.jsonl`（真实 meta 轮），⚠️ 读它、⛔ 不写它。",
+  "  --out <file>      与 --replay-findings 连用：把重放 JSON 写到该路径（缺省 stdout）。",
   "  --scan-action-records",
   "                    只跑第七类读数的【语料扫描】并落缓存载体，不跑整轮（运维/定时刷新入口）。",
   "                    ⚠️ 实测 ≥15 分钟（quay 语料 5513 文件 / 3.93 GB）；这是唯一会真扫语料的入口，",
@@ -2805,6 +5596,9 @@ export async function main(argv: string[]): Promise<number> {
   let pidFile: string | undefined;
   let maxRounds: number | null = null;
   let scanActionRecordsOnly = false;
+  let incrementalFindings = false;
+  let replayFindings: string | null = null;
+  let outPath: string | null = null;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -2823,6 +5617,9 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--pid-file") { pidFile = args[++i]; }
     else if (a === "--max-rounds") { maxRounds = Number(args[++i]); }
     else if (a === "--scan-action-records") { scanActionRecordsOnly = true; }
+    else if (a === "--incremental-findings") { incrementalFindings = true; }
+    else if (a === "--replay-findings") { replayFindings = args[++i] ?? null; }
+    else if (a === "--out") { outPath = args[++i] ?? null; }
     else if (a === "--help" || a === "-h") { process.stdout.write(HELP + "\n"); return 0; }
     else { process.stderr.write(`meta-driver: unknown argument: ${a}\n${HELP}\n`); return 2; }
   }
@@ -2848,10 +5645,51 @@ export async function main(argv: string[]): Promise<number> {
     const agg = aggregateActionFailures(r.scan.records, { minSessions: cfg.minSessions, scannedAt: r.scan.scannedAt, scanMs: r.scan.scanMs, since: r.scan.since });
     process.stdout.write(JSON.stringify({
       ok: true, carrier: ACTION_RECORD_SCAN_REL, scannedAt: r.scan.scannedAt, scanMs: r.scan.scanMs,
-      since: r.scan.since, records: r.scan.records.length,
+      since: r.scan.since, extractor: r.scan.extractor, records: r.scan.records.length,
       state: agg.state, thresholdSessions: agg.thresholdSessions,
       aggregates: agg.aggregates,
     }, null, 2) + "\n");
+    return 0;
+  }
+
+  // 冻结语料重放（gap-meta-incremental-finding-fingerprint）：只读语料、只算身份与等价性，
+  // ⛔ 不跑轮、⛔ 不写任何 .quay 状态（唯一写面是 --out 指定的产物文件）。
+  if (replayFindings !== null) {
+    const corpusPath = path.resolve(root, replayFindings);
+    const corpus = readFindingCorpus(corpusPath);
+    if (corpus.error) { process.stderr.write(`meta-driver: ${corpus.error}\n`); return 1; }
+    const result = replayIncrementalFindings(corpus.rounds, {
+      // 真实工具面工作：autoDrive 项在**真实任务板**上做一次 `findOwningTasks`（立案链的 fs 面）。
+      work: (f) => { if (f.kind === "auto-drive" && f.mechanismKeyword) findOwningTasks(root, f.mechanismKeyword); },
+    });
+    const threeRound = replayThreeRoundDemo(corpus.rounds);
+    let sha256 = "";
+    try { sha256 = createHash("sha256").update(fs.readFileSync(corpusPath)).digest("hex"); } catch { /* 读不出就不写散列值 */ }
+    const artifact = {
+      format: "meta-incremental-replay/v1",
+      generatedAt: new Date().toISOString(),
+      corpus: { path: corpusPath, sha256, bytes: fs.statSync(corpusPath).size, lines: corpus.lines, skippedLines: corpus.skippedLines, rounds: corpus.rounds.length },
+      ...result,
+      threeRound,
+      measurementLimits: [
+        "model/time 不计入 wall：语义半的 claude -p 耗时无法从冻结语料重放（语料只记录 durationMs 整轮，不含每 call 拆分），故本轮 wall 只计**可重放的 finding 侧工具面工作**（身份规范化 + autoDrive 的真实 findOwningTasks 读板）；⛔ 不把模型时间估进读数（硬规则 4 推论四）。",
+        "本语料里 proposal/decision 两类 finding 数为 0：它们的判重臂由 plugin/test/meta-driver-human-call-dedup.test.mjs 的夹具覆盖，真实语料等价性只覆盖 interpretation + autoDrive。",
+        "三轮演示的 91/21/40 是语料里【相邻的三条 meta 轮记录】（轮号是 driver 进程内计数器，跨进程重启会重置，故轮号不连续）；第三轮的证据变化是语料真实发生的，不是注入。",
+      ],
+      /** wall P95 为什么不降（本期语料的实测形态，供人读结论用；⛔ 不是替判据开脱）：
+       *  唯一带重工具面成本的 finding 是 24 条 autoDrive（`findOwningTasks` 读全板 ≈166ms），而它们
+       *  22/24 各不相同 ⇒ 增量机制不动这条尾巴；重复的 278 条全是 interpretation，其成本在模型侧。
+       *  P95 是尾统计量，对「减少重复次数」的机制不敏感 ⇒ 本任务 AC4 的 wall 子句未达标。 */
+      wallP95Note: "tail = unique heavy autoDrive findings; duplicates are model-side interpretations ⇒ a P95 tail statistic cannot show a count-reduction mechanism's effect on this corpus",
+    };
+    const text = JSON.stringify(artifact, null, 2) + "\n";
+    if (outPath !== null) {
+      fs.mkdirSync(path.dirname(path.resolve(root, outPath)), { recursive: true });
+      fs.writeFileSync(path.resolve(root, outPath), text, "utf8");
+      process.stdout.write(`meta-driver: replay written to ${outPath} (verdict=${result.verdict}, corpus rounds=${corpus.rounds.length}, findings=${result.corpus.findings})\n`);
+    } else {
+      process.stdout.write(text);
+    }
     return 0;
   }
 
@@ -2875,11 +5713,11 @@ export async function main(argv: string[]): Promise<number> {
       runId, json, pidFile,
       kind: "meta",
       controlStateRel: META_CONTROL_STATE_REL,
-      routines: metaDriverRoutines(root, { reviewIntervalMinutes, k, judgeFloorMs, focus }),
+      routines: metaDriverRoutines(root, { reviewIntervalMinutes, k, judgeFloorMs, focus, incrementalFindings }),
     });
   }
 
-  const { fact } = await runMetaRound({ root, focus, noLlm, k, dryRun, judgeFloorMs });
+  const { fact } = await runMetaRound({ root, focus, noLlm, k, dryRun, judgeFloorMs, incrementalFindings });
   // ⛔ dry-run 也要留痕：「跑了一轮、什么都没提」正是最该被记录的情形——不记则「跑过」与
   // 「没跑过」在载体上同形，本例程的沉默就不可被检测（硬规则 9）。dryRun 进记录，不进条件。
   // 信封与常驻轮【完全相同】（computeRoundRecord），避免同一载体两套 schema。

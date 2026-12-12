@@ -1,0 +1,15 @@
+# 2026-12-04 anchor exit artifact (captured 2026-12-04T11:44:07+08:00, BEFORE any driver restart)
+## .quay/anchor.json: pid=3462492 bundle.at=2026-12-04T02:08:59.248Z
+## systemd:
+Result=success
+Id=quay-anchor-quay-1796347919272.scope
+ActiveState=inactive
+SubState=dead
+## lifecycle log lines AFTER this anchor's own start line (positional, 硬规则 2):
+  current-anchor window = 164 lines (starts at 164 )
+  'stop requested' -> 0 hits
+  'restarting anchor' -> 0 hits
+  'anchor: exited' -> 0 hits
+## worker-round last record:
+{"ts":"2026-12-04T02:08:47.961Z","round":5,"run_id":"wk-prod-anchor","pid":3462492,"action":"idle","in_flight":5,"pool":null,"stop_reason":null,"terminal":false
+## live-state writtenAt: 2026-12-04T02:08:47.974Z

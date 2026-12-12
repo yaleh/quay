@@ -55,6 +55,35 @@ test("AC — never-resolving routine 不再冻结循环心跳（per-routine watc
   assert.ok(fact, "心跳含该例程的 fact（⛔ 缺 ⇒ 例程被静默丢弃）");
   assert.equal(fact.state, "failed", "超界 ⇒ failed（⛔ 与 verified/not-evaluated 同形，硬规则 3b）");
   assert.match(fact.reason, /timed out/i, "reason 载明 timeout（可区分，⛔ 静默）");
+  // gap-meta-routinewatchdogms：被看门狗放弃的一轮**不是**跑完的一轮——轮记录必须置 stopped_mid_round。
+  // ⛔ 缺了这一位，下面这条 Fact 的 state/reason 与「例程跑完但失败」同形，轮记录也与正常轮逐字同形。
+  assert.equal(rec.stopped_mid_round, true, "看门狗放弃 ⇒ 轮记录 stopped_mid_round:true（⛔ 不许写成完成的一轮）");
+});
+
+test("AC gap-meta-routinewatchdogms — 看门狗放弃的轮 stopped_mid_round:true，正常跑完的轮仍为 false", async (t) => {
+  const runRound = async (routine, tag) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `qg-watchdog-flag-${tag}-`));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const roundLog = path.join(tmp, "quality-round.jsonl");
+    await runResidentQualityGateLoop({
+      root: tmp, intervalMs: 1, once: true, maxRounds: null, roundLogFile: roundLog,
+      runId: `watchdog-flag-${tag}`, json: false, routines: [routine],
+      controlStateRel: QUALITY_CONTROL_STATE_REL, routineWatchdogMs: 100, stopGraceMs: 0,
+    });
+    return JSON.parse(fs.readFileSync(roundLog, "utf8").split("\n").filter((l) => l.trim())[0]);
+  };
+
+  // 正臂：挂死的例程被看门狗放弃 ⇒ 这一轮没跑完。
+  const abandoned = await runRound(neverResolvingRoutine, "abandoned");
+  assert.equal(abandoned.stopped_mid_round, true, "被放弃的一轮必须记 stopped_mid_round:true");
+
+  // 负控制：同一条例程正常交出读数 ⇒ 这一轮跑完了，旗标必须仍为 false（⛔ 否则判据恒真）。
+  const completed = await runRound({
+    name: "never-resolving",
+    schedule: { kind: "interval", minutes: 0 },
+    run: async () => [{ name: "never-resolving", value: { criteria: [] }, state: "verified" }],
+  }, "completed");
+  assert.equal(completed.stopped_mid_round, false, "跑完的一轮不得被误标为被打断（判据能取假）");
 });
 
 test("负控制 — 看门狗关闭（Infinity）⇒ 同一 never-resolving routine 冻结心跳（判据能取假）", async (t) => {

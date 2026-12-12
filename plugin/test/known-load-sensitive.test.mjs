@@ -139,10 +139,10 @@ test("AC1 — kindForFile resolves the root causes distinctly (no conflation)", 
   // archive/2026-09-08-quay-init-copy-machinery-retirement/ (no longer in the canonical glob), so
   // they are no longer family members and kindForFile returns undefined for them. The nested-spawn
   // and real-install root causes stay covered by the LIVE members below (runner-grouping-list-groups
-  // for nested-spawn; quay-init.test.mjs / npm-pack-e2e for real-install).
+  // for nested-spawn; quay-init.test.mjs remains the live real-install member).
   // AC2/AC3 (gap-suite-tiering-kind-heavy-not-a-mechanism): heavy split into real-install + child-spawn.
   assert.equal(kindForFile(family, "plugin/test/quay-init.test.mjs"), "real-install");
-  assert.equal(kindForFile(family, "packages/quay/test/npm-pack-e2e.test.mjs"), "real-install");
+  assert.equal(kindForFile(family, "test/integration/driver-restart-busy-e2e.integration.mjs"), undefined, "manual integration gates are outside the default suite load-sensitive lanes");
   assert.equal(kindForFile(family, "experiments/quay-perpetual-stream/test/proposal-convergence.test.mjs"), "child-spawn");
   assert.equal(kindForFile(family, "packages/quay-github/test/create.test.mjs"), "child-spawn");
   assert.equal(kindForFile(family, "plugin/test/definitely-not-a-test.test.mjs"), undefined);
@@ -457,9 +457,9 @@ test("AC3 — the real repo: 27 evidenced files moved out of serial/lowconc to t
     assert.ok(lowconcFiles.includes(rel), `${rel} must still be in the lowconc lane (AC3)`);
     assert.ok(!serialFiles.includes(rel), `${rel} must no longer be in the serial lane (AC3)`);
   }
-  // The full-real-install members moved OUT of serial to the default group (product) — in the 27 set.
+  // The remaining suite install/quay-init test moved OUT of serial to default; npm-pack's real install
+  // acceptance is a manual integration gate and no longer belongs to any default-suite lane.
   const movedOutOfSerial = [
-    "packages/quay/test/npm-pack-e2e.test.mjs",
     "packages/quay/test/install-config-driven-e2e.test.mjs",
   ];
   for (const rel of movedOutOfSerial) {

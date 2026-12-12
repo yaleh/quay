@@ -204,6 +204,16 @@ export const VERSION_CARRIERS: VersionCarrier[] = [
   jsonVersionField('packages/quay-backlog', 'packages/quay-backlog/package.json'),
   jsonVersionField('plugin/.claude-plugin/plugin.json', 'plugin/.claude-plugin/plugin.json'),
   {
+    // The agy (Google Antigravity CLI) package manifest. `agy plugin validate --strict` treats a
+    // missing `version` as a WARNING, and --strict fails on warnings — so this literal is REQUIRED
+    // by the validator, which is exactly why it must be a carrier rather than a hand-edited value
+    // (gap-agy-cli-quay-mcp-stage1; the same class of defect as
+    // gap-codex-plugin-json-version-not-a-carrier, where a hardcoded literal was stamped by nothing
+    // and judged by nothing). It lives under `plugin/`, so its artifact path is the derived
+    // prefix-stripped one — NO explicit `buildPath` (that is only for carriers outside `plugin/`).
+    ...jsonVersionField('plugin/agy/plugin.json', 'plugin/agy/plugin.json'),
+  },
+  {
     // The Codex publish surface (AC-931) lives at REPO ROOT, not under plugin/ — publish-dist-branch.sh
     // copies `.codex-plugin/` verbatim into the artifact root, so unlike `packages/*/package.json` and
     // `delivery-manifest.json` it DOES ship in the plugin artifact. It is therefore BOTH a tracked

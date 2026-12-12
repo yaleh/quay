@@ -30,6 +30,7 @@ import {
   slugify,
   makeAssertSafeStatus,
   makeAssertSafeId,
+  walkCarrierStore,
 } from "./frontmatter-store-base.ts";
 import { commitKindFile } from "./store-commit.ts";
 
@@ -156,50 +157,32 @@ export function createAdrStore(adrDir: string) {
   }
 
   // gap-store-list-all-or-nothing-unparseable-file-kills-whole-listing: the
-  // TOLERANT walk. A carrier file whose NAME matches the collection predicate
-  // but whose CONTENT carries no frontmatter block poisons exactly its own
-  // entry — never the whole listing. The identical shape lives in the three
-  // sibling stores (goal / meta / document), and the failure list is the SAME
-  // `{ file, error }` shape the task board already returns from
+  // TOLERANT walk — one unparseable carrier file poisons exactly its own entry,
+  // never the whole listing. The MECHANICS (readdir → prefix → parse-in-try/
+  // catch → {file,error} → stat mtime → projection → filter → id-sort) now live
+  // ONCE in frontmatter-store-base.walkCarrierStore, shared with the document /
+  // goal / meta siblings; only this kind's prefix, parser, projection and
+  // filter predicates stay here (routine finding
+  // store-listwithmalformed-four-copies, semantic-dedup-scan). The failure list
+  // is the SAME `{ file, error }` shape the task board returns from
   // `listWithMalformed()` (gap-one-unparseable-task-takes-down-the-whole-board)
   // — so ONE predicate reads all kinds (DoD2/DoD3).
-  //
-  // The line between "collect" and "throw" is by TYPE of failure, not
-  // convenience (AC4):
-  //   - `readdirSync` is NOT caught — a missing/unreadable carrier DIRECTORY
-  //     still throws. A loud failure must never degrade into an empty listing.
-  //   - `readFileSync` is NOT caught — an unreadable FILE (EACCES/ENOENT) is a
-  //     real read failure and still throws. It is not a parse failure.
-  //   - ONLY the frontmatter parse is caught → collected as a malformed entry.
   function listWithMalformed(filter: AdrFilter = {}): {
     items: AdrViewModel[];
     malformed: Array<{ file: string; error: string }>;
   } {
-    const malformed: Array<{ file: string; error: string }> = [];
-    const items: AdrViewModel[] = [];
-    for (const f of fs.readdirSync(adrDir)) {
-      if (!(f.endsWith(".md") && f.startsWith("ADR-"))) continue;
-      const p = path.join(adrDir, f);
-      const raw = fs.readFileSync(p, "utf8");
-      let parsed: { frontmatter: AdrFrontmatter; body: string } | null = null;
-      try {
-        parsed = parse(raw) as { frontmatter: AdrFrontmatter; body: string };
-      } catch (err) {
-        malformed.push({ file: f, error: (err as Error).message });
-      }
-      if (!parsed) continue;
-      let updatedAt: number | undefined;
-      try { updatedAt = fs.statSync(p).mtimeMs; } catch { /* optional mtime, same as get() */ }
-      items.push(toViewModel(parsed.frontmatter, parsed.body, updatedAt));
-    }
-    return {
-      items: items
-        .filter((a) => (filter.status ? a.status === filter.status : true))
-        .filter((a) => (filter.tag ? (a.tags || []).includes(filter.tag) : true))
-        .filter((a) => (filter.appliesTo ? appliesToMatches(a.appliesTo, filter.appliesTo) : true))
-        .sort((a, b) => String(a.id).localeCompare(String(b.id))),
-      malformed,
-    };
+    return walkCarrierStore<AdrViewModel>({
+      dir: adrDir,
+      filePredicate: (f) => f.startsWith("ADR-"),
+      parse,
+      toViewModel: (frontmatter, body, updatedAt) =>
+        toViewModel(frontmatter as AdrFrontmatter, body, updatedAt),
+      filters: [
+        (a) => (filter.status ? a.status === filter.status : true),
+        (a) => (filter.tag ? (a.tags || []).includes(filter.tag) : true),
+        (a) => (filter.appliesTo ? appliesToMatches(a.appliesTo, filter.appliesTo) : true),
+      ],
+    });
   }
 
   // The plain ARRAY view of the SAME walk: one unparseable carrier file must

@@ -1618,13 +1618,28 @@ loop:
 test("AC3 (structural): every provider-launch path routes mcp_entry through providerMcpEntry", () => {
   // By POSITION (硬规则 2): the three launch paths must read the argv through the shared helper —
   // a direct `… = provider.mcp_entry` destructure is the bare-TypeError path this AC closes.
+  //
+  // RE-ANCHORED (task gap-routine-semantic-dedup-scan-provider-connect-quad): the resolution
+  // sequence those three paths each carried was extracted into
+  // `provider-connect.ts`'s `connectResolvedProvider()`, so the argv step no longer appears IN
+  // them — asserting it there would red a correct implementation. The invariant is unchanged and
+  // still judged by position: each launch path reaches the argv step through
+  // `connectResolvedProvider()`, and never destructures `provider.mcp_entry` itself. The COUNT
+  // ("exactly one code-position occurrence, in provider-connect.ts") is enforced where it belongs,
+  // by the positional guard in test/provider-connect.test.mjs (takeable-false + non-code-mask arms).
   const srcDir = path.join(__dirname, "..", "src");
   const targets = ["mcp-server.ts", path.join("serve", "serve.ts"), path.join("cli", "shared.ts")];
   for (const rel of targets) {
     const src = fs.readFileSync(path.join(srcDir, rel), "utf8");
-    assert.match(src, /providerMcpEntry\(provider\)/, `${rel} must resolve argv via providerMcpEntry(provider)`);
+    assert.match(src, /connectResolvedProvider\(/, `${rel} must route through connectResolvedProvider()`);
     assert.doesNotMatch(src, /=\s*provider\.mcp_entry\b/, `${rel} must not destructure provider.mcp_entry directly`);
   }
+  const shared = fs.readFileSync(path.join(srcDir, "provider-connect.ts"), "utf8");
+  assert.match(
+    shared,
+    /providerMcpEntry\(provider\)/,
+    "provider-connect.ts must resolve argv via providerMcpEntry(provider)",
+  );
 });
 
 test("M8: quay config --help prints validate subcommand", () => {

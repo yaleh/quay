@@ -124,20 +124,90 @@ const TEST_SH = path.join(REPO_ROOT, "scripts", "test.sh");
 // subshells below must source it too.
 const SUITE_SLOT_LIB = path.join(REPO_ROOT, "plugin", "scripts", "suite-slot-lib.sh");
 
+/** The five PRODUCTION gate-threshold knobs (resource-gate.sh reads each as
+ *  `NAME="${NAME:-<default>}"`). A test is hermetic against every one of them: `runGate` clears
+ *  each unless the test names it explicitly. Exported so the shard's own direct-spawn sites and the
+ *  `scripts/test.sh` boundary test (plugin/test/resource-gate-hermeticity.test.mjs) read the SAME
+ *  list instead of re-declaring a second copy that can drift. */
+const PRODUCTION_GATE_KNOBS = Object.freeze([
+  "RESOURCE_GATE_CPU_LIMIT",
+  "RESOURCE_GATE_MEM_LIMIT_MB",
+  "RESOURCE_GATE_LOAD_OVER_FACTOR",
+  "RESOURCE_GATE_WORKTREE_LOAD_MIN",
+  "RESOURCE_GATE_WORKTREE_PRIORITY_CEILING",
+]);
+
 function runGate(envOverrides = {}, args = []) {
   const env = { ...process.env, ...envOverrides };
   // Determinism for the OVERLOAD-WINDOW load seam (gap-resource-gate-psi-does-not-capture-load-
   // flake-driver): the real /proc/loadavg on a busy host (this box: 6.9-7.1 right now, close to the
   // nproc×2=8 threshold) would nondeterministically flip the new load_wait verdict and break the
   // verdict-asserting tests. Default the load seam LOW unless a test explicitly drives it — the
-  // load-specific tests (AC4 negative control, psi_still_waits) set RESOURCE_GATE_TEST_LOAD_OVERRIDE
+  // load-specific tests (AC4 negative control, capacity-admission controls) set RESOURCE_GATE_TEST_LOAD_OVERRIDE
   // themselves. Same convention the CPU/MEM seams already use (explicit in every verdict test).
   if (!("RESOURCE_GATE_TEST_LOAD_OVERRIDE" in envOverrides)) {
     env.RESOURCE_GATE_TEST_LOAD_OVERRIDE = "1";
   }
+  // ── production-knob hermeticity (gap-resource-gate-test-surface-env-hermeticity, AC1) ───────────
+  // The five PRODUCTION dispatch knobs (the gate's thresholds) must never decide what a test
+  // measures. The suite runs inside the DRIVER's environment, which may carry a temporary mitigation
+  // (2026-12-11: the anchor was restarted with RESOURCE_GATE_CPU_LIMIT=85 to survive host PSI 79-80
+  // vs limit 60, recorded in .quay/worker-dispatch.json as 「必须回退」). Any of the five can be
+  // exported just as easily, and an ambient value silently re-anchors the band a verdict test
+  // asserts — 14 baseline reds on 2026-12-11 were nothing but this leak.
+  // ⛔ Enumerate, don't boolean (硬规则 3): each name is CLEARED unless the test names it
+  // explicitly in `envOverrides` (which keeps `in` true and skips the delete — that is how a test
+  // that DOES want a non-default band drives it).
+  for (const knob of PRODUCTION_GATE_KNOBS) {
+    if (!(knob in envOverrides)) delete env[knob];
+  }
+  // Determinism for the caller-cgroup telemetry (gap-resource-gate-host-psi-starves-idle-workspace):
+  // legacy own_idle observations remain available, but do not decide suite admission because this
+  // pre-suite caller cgroup is not the future suite scope. Default to a BUSY fixture so those
+  // observation fields stay independent of the host; tests that inspect their true cgroup pass null.
+  if (!("RESOURCE_GATE_TEST_CGROUP_DIR" in envOverrides)) {
+    env.RESOURCE_GATE_TEST_CGROUP_DIR = OWN_CGROUP_BUSY_DIR;
+  } else if (envOverrides.RESOURCE_GATE_TEST_CGROUP_DIR === null) {
+    delete env.RESOURCE_GATE_TEST_CGROUP_DIR;
+  }
   const res = spawnSync("bash", [GATE, ...args], { cwd: REPO_ROOT, encoding: "utf8", env });
   return { status: res.status, stdout: `${res.stdout}\n${res.stderr}` };
 }
+
+// ── own-cgroup fixtures (gap-resource-gate-host-psi-starves-idle-workspace) ─────────────────────────
+// A fixture is a directory laid out like one cgroup directory: cpu.pressure / cpu.max / cpu.stat.
+// One shared BUSY dir backs the runGate default above; ownCgroupFixture() makes a per-test one.
+const _FIXTURE_DIRS = [];
+const OWN_CGROUP_BUSY_DIR = _ownCgroupDirFrom(
+  "some avg10=50.00 avg60=50.00 avg300=50.00 total=1\n",
+  "max 100000\n",
+  "nr_periods 10\nnr_throttled 0\nthrottled_usec 0\n",
+);
+
+function _ownCgroupDirFrom(pressure, cpuMax, cpuStat) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rg-own-cgroup-"));
+  fs.writeFileSync(path.join(dir, "cpu.pressure"), pressure);
+  fs.writeFileSync(path.join(dir, "cpu.max"), cpuMax);
+  fs.writeFileSync(path.join(dir, "cpu.stat"), cpuStat);
+  _FIXTURE_DIRS.push(dir);
+  return dir;
+}
+
+/** Build an own-cgroup fixture dir. `psi` is the `some avg10` value written to cpu.pressure (a
+ *  string, so "0.00" stays byte-exact); `cpuMax`/`cpuStat` default to an unthrottleable cgroup. */
+function ownCgroupFixture({ psi = "50.00", cpuMax = "max 100000", cpuStat = "nr_periods 10\nnr_throttled 0\nthrottled_usec 0\n" } = {}) {
+  return _ownCgroupDirFrom(`some avg10=${psi} avg60=${psi} avg300=${psi} total=1\nfull avg10=${psi} avg60=${psi} avg300=${psi} total=1\n`, cpuMax, cpuStat);
+}
+
+process.on("exit", () => {
+  for (const dir of _FIXTURE_DIRS) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* best effort — a leftover tmp dir is not a test failure */
+    }
+  }
+});
 
 function defaultCpuLimit() {
   const src = fs.readFileSync(GATE, "utf8");
@@ -250,4 +320,4 @@ function runnerLaneCount(seams) {
 
 const PROCESS_BUDGET = path.join(REPO_ROOT, "plugin", "scripts", "process-budget.sh");
 
-export { CONCURRENCY_ENV, GATE, PROCESS_BUDGET, REPO_ROOT, SUITE_SLOT_LIB, TEST_SH, WAIT_THRESHOLD, __dirname, _findRepoRoot, assert, bashSlotCount, concurrentPhaseCount, concurrentSuiteSlots, currentDefaultConcurrency, defaultCpuLimit, defaultLaneCount, defaultLowconcConcurrency, defaultPhaseConcurrencyDirect, defaultTestConcurrency, derivedConcurrency, derivedConcurrencyNoSeam, execSync, fileURLToPath, fs, hostParallelism, os, path, phaseConcurrencyDefault, phaseConcurrencyDefaultNoSeam, runGate, runnerLaneCount, spawn, spawnSync, test, withSeams };
+export { CONCURRENCY_ENV, GATE, PRODUCTION_GATE_KNOBS, PROCESS_BUDGET, REPO_ROOT, SUITE_SLOT_LIB, TEST_SH, WAIT_THRESHOLD, __dirname, _findRepoRoot, assert, bashSlotCount, concurrentPhaseCount, concurrentSuiteSlots, currentDefaultConcurrency, defaultCpuLimit, defaultLaneCount, defaultLowconcConcurrency, defaultPhaseConcurrencyDirect, defaultTestConcurrency, derivedConcurrency, derivedConcurrencyNoSeam, execSync, fileURLToPath, fs, hostParallelism, os, ownCgroupFixture, path, phaseConcurrencyDefault, phaseConcurrencyDefaultNoSeam, runGate, runnerLaneCount, spawn, spawnSync, test, withSeams };

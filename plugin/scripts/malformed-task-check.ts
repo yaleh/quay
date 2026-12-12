@@ -46,7 +46,7 @@ import { repoRoot } from "./repo-root.ts";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { helpExit } from "./gate-script-base.ts";
+import { helpExit, isDirectEntry } from "./gate-script-base.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -199,7 +199,7 @@ export async function main(argv) {
 // ── entry ─────────────────────────────────────────────────────────────────────────────────────────
 // Only run as the entry module (not when imported by a test). Mirrors the other plugin
 // scripts' `main()` gate so the module is importable for unit tests.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectEntry(import.meta, undefined, "malformed-task-check")) {
   main(process.argv).then(
     (code) => { process.exitCode = code; },
     (err) => {

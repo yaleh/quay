@@ -52,16 +52,16 @@ test("AC1 — auto-detection: the gate reports caller_scope=worktree when invoke
 });
 
 
-test("AC2 — main-repo priority: --main-repo-priority lets the main-repo full suite proceed over worktree scoped load (WAIT->GO at cpu=70)", () => {
-  // LOAD_OVERRIDE=12 ALSO above the nproc×2=8 overload-window threshold: the override must clear the
-  // load_wait too (worktree-sourced load is deferrable — it is exactly what pushes load average high).
+test("AC2 — main-repo priority: the main-repo suite may proceed over deferrable worktree load", () => {
+  // Load=300 exceeds the host-derived 2*nproc threshold; the main-repo priority override may clear
+  // that WAIT when the observed worktree tests are deferrable and memory is sufficient.
   const r = runGate(
     {
       RESOURCE_GATE_TEST_CPU_AVG10: "70",
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
       RESOURCE_GATE_TEST_CALLER_SCOPE: "main",
       RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
-      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "12",
+      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300",
     },
     ["--for", "full-suite", "--main-repo-priority"],
   );
@@ -72,20 +72,19 @@ test("AC2 — main-repo priority: --main-repo-priority lets the main-repo full s
 
 
 test("AC2 negative — the SAME load WITHOUT --main-repo-priority stays WAIT (the override is opt-in)", () => {
-  // cpu=70 AND load=12 (both WAIT signals); no override ⇒ WAIT. CPU is primary so the verdict names
-  // CPU starvation.
+  // load=12 / nproc=4 is the capacity hard-stop; without the deferrable-worktree priority override it waits.
   const r = runGate(
     {
       RESOURCE_GATE_TEST_CPU_AVG10: "70",
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
       RESOURCE_GATE_TEST_CALLER_SCOPE: "main",
       RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
-      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "12",
+      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300",
     },
     ["--for", "full-suite"],
   );
   assert.equal(r.status, 1, `without the priority flag the gate must WAIT; got ${r.status}\n${r.stdout}`);
-  assert.match(r.stdout, /=> WAIT: CPU 饥饿/);
+  assert.match(r.stdout, /=> WAIT: 过载窗口/);
 });
 
 
@@ -96,7 +95,7 @@ test("AC2 negative — a WORKTREE caller passing --main-repo-priority stays WAIT
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
       RESOURCE_GATE_TEST_CALLER_SCOPE: "worktree",
       RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
-      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "12",
+      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300",
     },
     ["--for", "full-suite", "--main-repo-priority"],
   );
@@ -104,18 +103,22 @@ test("AC2 negative — a WORKTREE caller passing --main-repo-priority stays WAIT
 });
 
 
-test("AC2 negative — CPU above the priority ceiling (>=85) stays WAIT even with worktree load + priority (machine too loaded for ANY heavy op)", () => {
+test("AC2 — very high PSI remains observational when the main suite can defer worktree load", () => {
   const r = runGate(
     {
       RESOURCE_GATE_TEST_CPU_AVG10: "90",
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
       RESOURCE_GATE_TEST_CALLER_SCOPE: "main",
       RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "6",
-      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "12",
+      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300",
     },
-    ["--for", "full-suite", "--main-repo-priority"],
+    ["--for", "full-suite", "--main-repo-priority", "--json"],
   );
-  assert.equal(r.status, 1, `cpu=90 above the ceiling must stay WAIT; got ${r.status}\n${r.stdout}`);
+  assert.equal(r.status, 0, `high PSI alone must not defeat the capacity/priority path; got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.cpu_wait, 1);
+  assert.equal(j.priority_override, 1);
 });
 
 
@@ -126,7 +129,7 @@ test("AC2 negative — worktree load below the min threshold (4) does NOT trigge
       RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
       RESOURCE_GATE_TEST_CALLER_SCOPE: "main",
       RESOURCE_GATE_TEST_WORKTREE_NODE_TESTS: "2",
-      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "12",
+      RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300",
     },
     ["--for", "full-suite", "--main-repo-priority"],
   );

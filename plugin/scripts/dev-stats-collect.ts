@@ -66,8 +66,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { repoRoot } from "./repo-root.ts";
+import { git as runGit } from "./git-runner.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 
 /** README 里标记块的起止行（判据逐字匹配这两行）。 */
@@ -112,20 +112,19 @@ interface GitOpts {
 }
 
 function git(root: string, args: string[], opts: GitOpts = {}): string {
-  try {
-    // `core.quotepath=false`：ls-tree 对**非 ASCII 路径**（本仓 goals/ 下大量中文名）默认输出带
-    // 八进制转义的引号形态（`"AC-…\346…"`）⇒ 一个 `.endsWith(".md")` 的过滤会**静默漏掉**它们
-    // （实测：goals 的 157 个 .md 被数成 70 —— 87 个中文名被判成「不以 .md 结尾」）。
-    return execFileSync("git", ["-C", root, "-c", "core.quotepath=false", ...args], {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (e: any) {
-    if (opts.allowEmpty && typeof e?.status === "number" && e.status === 1) return "";
-    const stderr = typeof e?.stderr === "string" ? e.stderr.trim() : String(e?.message ?? e);
-    throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
-  }
+  // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`,
+  // runId `semantic-dedup-scan-1796827307783`); what stays here is this file's fold: exit 1 is
+  // "0 hits" when the caller allowed it, anything else throws.
+  //
+  // `core.quotepath=false`：ls-tree 对**非 ASCII 路径**（本仓 goals/ 下大量中文名）默认输出带
+  // 八进制转义的引号形态（`"AC-…\346…"`）⇒ 一个 `.endsWith(".md")` 的过滤会**静默漏掉**它们
+  // （实测：goals 的 157 个 .md 被数成 70 —— 87 个中文名被判成「不以 .md 结尾」）。该 flag 现在
+  // 由共享 runner 统一加，本文件的每个读取仍只经过这一个出口。
+  const r = runGit(root, args, { maxBuffer: 64 * 1024 * 1024 });
+  if (r.status === 0) return r.stdout;
+  if (opts.allowEmpty && r.status === 1) return "";
+  const stderr = r.stderr.trim() || (r.status === -1 ? "git could not be invoked" : "");
+  throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
 }
 
 function lines(s: string): string[] {

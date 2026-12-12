@@ -1,0 +1,139 @@
+{
+  "_comment": [
+    "scan-scope declarations — the DATA half of rule 6 in select-tests-for-touches.ts",
+    "(gap-scoped-gate-misses-directory-scan-ratchets).",
+    "",
+    "WHY THIS FILE EXISTS: the scoped gate maps a Touch to a test by path / basename / import. A",
+    "directory-scan ratchet enumerates a source directory (readdirSync) and asserts a family-wide",
+    "property over its inventory, so ADDING a file to that directory reddens it — and no basename",
+    "pair ever selects it. Measured 2026-12-11: --for-task gap-oom-fixture-unit-naming-and-classifier",
+    "(adds plugin/scripts/oom-classify.ts) selected 5 tests and NOT gate-script-base-adoption.test.mjs,",
+    "which went red at fan-in. The worker's pre-merge scoped gate read GREEN — a false 'verified'.",
+    "",
+    "THE RULE: a touch ADDS a path — it is ABSENT from the merge baseline (develop, else HEAD) AND",
+    "present at <root>/<path> — and that path falls inside a declared `scope` prefix ⇒ that",
+    "declaration's `tests` enter the scoped selection. A touch that merely EDITS an existing file, or",
+    "names a since-deleted path, adds no inventory member and fires nothing, so a task adding no file",
+    "keeps its selection byte-identical (AC4 of the task: 3371 real tasks, 0 changed).",
+    "",
+    "THE COMPLETENESS HALF (AC3, 硬规则 5b): `select-tests-for-touches.ts --scan-scope-audit` derives",
+    "the family from the source — every *.test.mjs that directly calls readdirSync with an argument",
+    "resolving to an existing repo directory — and asserts declared + exempt = detected. Every detected",
+    "test must appear in a declaration's `tests` OR in `exemptions` (with a reason): 'neither' is a",
+    "hard failure, not a silent skip. Entries under `exemptions` are tests that scan a repo directory",
+    "WITHOUT ratcheting live inventory (fixture copies / frozen fixture data / archived snapshots).",
+    "",
+    "Entries in a declaration's `tests` that the audit does NOT detect are reported as an",
+    "informational count: they are delegated scans the detector cannot see (e.g. listScriptBasenames",
+    "from fs-walk.ts), declared here because a new script CAN still red them."
+  ],
+  "declarations": [
+    {
+      "scope": "plugin/scripts/",
+      "reason": "plugin/scripts is the repo's largest declared family: every script is catalogued, entry-guarded, parse-args-adopted, path-scope-checked and archive-classified. A NEW script reds these ratchets at fan-in while basename pairing selects none of them. Measured cost of the whole set in scoped mode: ~15s (well inside the 300s fan-in scoped-gate timeout).",
+      "tests": [
+        "plugin/test/archive-exclusion-wiring.test.mjs",
+        "plugin/test/capability-catalog.test.mjs",
+        "plugin/test/checker-mutation-check.test.mjs",
+        "plugin/test/entry-guard-adoption.test.mjs",
+        "plugin/test/gap-b3-readfilesafe-normalizerel-unification.test.mjs",
+        "plugin/test/gap-routine-semantic-dedup-scan-read-file-join-root-pair.test.mjs",
+        "plugin/test/gap-routine-semantic-dedup-scan-requested-model-byte-identical.test.mjs",
+        "plugin/test/gate-script-base-adoption.test.mjs",
+        "plugin/test/help-contract-incompatible-behaviors.test.mjs",
+        "plugin/test/list-script-basenames-single-source.test.mjs",
+        "plugin/test/path-scope-single-source.test.mjs",
+        "plugin/test/perfile-failure-rate.test.mjs",
+        "plugin/test/repo-root-unification.test.mjs",
+        "plugin/test/source-text-lib.test.mjs",
+        "plugin/test/transcript-set-single-implementation.test.mjs",
+        "plugin/test/verification-marginal-return.test.mjs"
+      ]
+    },
+    {
+      "scope": "experiments/quay-perpetual-stream/scripts/",
+      "reason": "The experiment scripts dir is a symlink mirror of plugin/scripts; a NEW mirror entry must keep every plugin/scripts counterpart resolvable as a symlink, which symlink-mirror-invocation ratchets family-wide.",
+      "tests": [
+        "experiments/quay-perpetual-stream/test/symlink-mirror-invocation.test.mjs"
+      ]
+    },
+    {
+      "scope": "goals/",
+      "reason": "Goal criteria are read from the LIVE goals/ store (never re-typed): freshness, criterion-address derivation, four-state vocabulary, and the per-goal pinned criteria ratchets iterate every AC-*.md. A NEW goal file can red them, and no basename pair maps goals/AC-*.md to a test.",
+      "tests": [
+        "packages/quay/test/ac179-criterion-address-derivation.test.mjs",
+        "plugin/test/ac214-freshness-subject-set.test.mjs",
+        "plugin/test/ac247-takeover-record.test.mjs",
+        "plugin/test/ac248-adr-check-flip-record.test.mjs",
+        "plugin/test/ac249-complete-change-record.test.mjs",
+        "plugin/test/ac250-web-observe-progress-record.test.mjs",
+        "plugin/test/ac926-semantic-admission-criterion.test.mjs",
+        "plugin/test/branch-selfhost-probe.test.mjs",
+        "plugin/test/driver-anchor-stop.test.mjs",
+        "plugin/test/driver-anchor.test.mjs",
+        "plugin/test/errexit-abort-silent-exits-zero.test.mjs",
+        "plugin/test/freshness-distance-counting.test.mjs",
+        "plugin/test/live-web-address.test.mjs",
+        "plugin/test/readme-positioning-criterion.test.mjs",
+        "plugin/test/server-partial-stop-verify.test.mjs"
+      ]
+    },
+    {
+      "scope": "tasks/",
+      "reason": "Task-file parsing is ratcheted against the LIVE store (parity across the repo's section parsers, frontmatter tolerance). A NEW task file is a new input to those parsers, so it can red them; declaring the scope adds no bloat for ordinary task-file edits (those files already exist in the baseline, so the newness gate does not fire).",
+      "tests": [
+        "packages/quay-native/test/goal-ac-write-face.test.mjs",
+        "packages/quay/test/gap-webui-task-detail-flat-body-needs-structure.test.mjs",
+        "packages/quay/test/unparseable-frontmatter.test.mjs",
+        "plugin/test/task-parsing-parity.test.mjs"
+      ]
+    },
+    {
+      "scope": "plugin/skills/",
+      "reason": "Bundled skills are auto-discovered from the filesystem; the packaging ratchets assert the on-disk skill set and each skill's frontmatter. A NEW skill directory reds them.",
+      "tests": [
+        "plugin/test/codex-plugin-package.test.mjs",
+        "plugin/test/plugin-packaging.test.mjs"
+      ]
+    },
+    {
+      "scope": "plugin/agy/",
+      "reason": "The agy adapter ships an auto-discovered skills tree; its packaging ratchet enumerates the on-disk entries, so a NEW shipped file is a new family member.",
+      "tests": [
+        "plugin/test/agy-stage1-adapter.test.mjs"
+      ]
+    },
+    {
+      "scope": "plugin/probes/",
+      "reason": "Every probe spec must be wired into the probe registry; probe-spec-wiring enumerates plugin/probes, so a NEW probe file reds it.",
+      "tests": [
+        "plugin/test/probe-spec-wiring.test.mjs"
+      ]
+    },
+    {
+      "scope": "orchestration/",
+      "reason": "manager-layer-shipping asserts the manager SKILL indexes EVERY on-disk orchestration/SPEC-*.md; a NEW SPEC file reds it.",
+      "tests": [
+        "plugin/test/manager-layer-shipping.test.mjs"
+      ]
+    }
+  ],
+  "exemptions": [
+    {
+      "test": "packages/quay-github/test/task-check-passthrough.test.mjs",
+      "reason": "FIXTURE COPY, not a ratchet: it readdirSyncs packages/quay-github/src only to copy the sources into a temp package before spawning the CLI. Adding a src file changes nothing it asserts (it copies whatever is there), so selecting it for every src touch would be pure cost."
+    },
+    {
+      "test": "plugin/test/init-upgrade-matrix.test.mjs",
+      "reason": "FROZEN FIXTURE DATA: it enumerates plugin/test/fixtures/init-matrix, a committed fixture matrix, not live source. Adding a file to live plugin/ cannot red it; a new fixture cell is a change to the matrix itself, made by whoever owns that fixture."
+    },
+    {
+      "test": "plugin/test/plugin-bin-shim-npm-free-cli.test.mjs",
+      "reason": "FIXTURE COPY: it mirrors plugin/ into a temp dir to build a node-free shim environment. It asserts the shim's behavior, not the plugin inventory, so a new plugin file cannot red it."
+    },
+    {
+      "test": "plugin/test/quay-init-stable-plugin-link.test.mjs",
+      "reason": "FIXTURE COPY: it copies plugin/ into a temp plugin root to exercise quay-init's stable link. Inventory size is incidental; a new plugin file cannot red it."
+    }
+  ]
+}

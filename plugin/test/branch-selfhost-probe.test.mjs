@@ -70,7 +70,7 @@ function event(writerModule, entry) {
 
 /** The CONTRACT v1 shape: the SAME provenance triple, nested under `producer`. v0 kept `writerModule`/
  *  `entry` at the top level; v1 ("moves the provenance triple under `producer`",
- *  `packages/quay/src/kernel/task-transition.ts`) is what every production carrier line holds today.
+ *  `packages/quay/src/domain/task-transition.ts`) is what every production carrier line holds today.
  *  A comparator pinned only on the v0 shape answers `undefined` here and misreads real in-tree writes
  *  as loaded-main-checkout-code, so the v1 arms below are regression locks, not decoration. */
 function v1Event(writerModule, entry) {

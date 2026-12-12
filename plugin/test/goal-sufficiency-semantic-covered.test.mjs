@@ -30,7 +30,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** 把一个 GOAL/AC 记录写成 goals/ 下的真实 frontmatter 文件（⛔ 不注入 seam，跑真 goal-store CLI，
- *  复用 goal-driver.test.mjs 的 temp-root 缝）。body 缺省无 `## 退出条件`（充分性判 insufficient）。 */
+ *  复用 goal-driver 分片的 temp-root 缝）。body 缺省无 `## 退出条件`（充分性判 insufficient）。 */
 function writeGoalFile(tmp, { id, status, kind, goal, criterion, body = '## body\nx' }) {
   const lines = ['---', `id: ${id}`, 'title: t', `status: ${status}`, `kind: ${kind}`];
   if (goal) lines.push(`goal: ${goal}`);
