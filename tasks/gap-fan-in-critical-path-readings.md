@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-critical-path-readings
 title: fan-in 慢只有单点 P95：新增只读关键路径聚合（per-step P50/P95 + lock wait/hold join + top 3 成本）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
