@@ -40,3 +40,13 @@ AC-972（GOAL-918，active）要求 `.quay/config.yml` 的 `loop.routines` 出�
 - `plugin/probes/throughput-ab.md`
 - `goals/AC-972-goal-918-的主指标载体必须由-机制-周期产出-loop-routines-中有一条其-trigger-spec.md`
 - `tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md`
+
+## 人的裁定
+
+**2026-12-12 — 人（本会话）裁定：选项 ①（把 AC-972 重锚到 tracked 代码/probe 面），并重发后续落地任务。**
+
+- AC-972 已重锚并经生产载体实测佐证：新 criterion 读 `plugin/probes/throughput-ab.md`（`readProbeSpec('throughput-ab','./plugin')` 成功且正文指名 `plugin/scripts/throughput-ab.ts`）并跑 `plugin/test/throughput-ab-probe-routine.test.mjs`；不再解析 gitignored 的 `.quay/config.yml`。
+- 选择 ① 的证据：代码侧 `throughput-ab-refresh` 例程已在跑——`.quay/quality-round.jsonl` `2026-12-12T09:48:10.959Z` `action:"refreshed"`，`beforeWindowEnd 2026-12-11T19:49:17.509Z → afterWindowEnd 2026-12-12T09:47:32.097Z`，`producerExit 0`；随后 `10:18/10:29/10:58 action:"current"`（age 0.51/0.69/1.19h）。缺的不是产出者，是判据的锚。
+- 不选 ②：再往 gitignored 配置加声明会与已在跑的代码例程形成第二个周期 spawn 路径（违反 witness task 红线 4：同一生产者只许一条周期路径）。
+- 不选 ③：机制确实在跑，退役只丢 goal 级归因；检测仍由 AC-971 承担（今天 exit 0）。
+- 后续工作已立案并解停：`gap-ac972-throughput-routine-witness-anchor`（`goal_ac: AC-972`）将落 probe spec + 单测；落成后 AC-972 的 criterion 才可执行（今天 capability 检查为 `not-evaluated`，因为测试文件尚不存在——这是诚实的未评估，不是通过）。
