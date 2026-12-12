@@ -52,10 +52,10 @@ extra: {}
 
 ```
 node -e "…fs.readFileSync('.quay/worker-round.jsonl')…"
-→ {"records":1}   exit 0
+→ {"records":2}   exit 0
 ```
 
-命中的那条 round（`.quay/worker-round.jsonl`，修后新代码写入的第一条）：
+命中的 round（`.quay/worker-round.jsonl`，修后新代码进程写入的连续两轮 `06:44:48Z` / `06:49:43Z`；下面这条是第一条）：
 
 ```
 ts=2026-12-12T06:44:48.570Z  run_id=wk-prod-anchor  pid=514570  action=idle  in_flight=5
@@ -90,6 +90,7 @@ in_flight_task_dispositions[gap-meta-incremental-finding-fingerprint] =
 
 本任务的 scoped 门：`scripts/test.sh --for-task gap-meta-computeworkerroundaction --allow-thin`
 ⇒ **169 tests / 168 pass / 0 fail / 1 skipped（skip 为既有 shipped-bundle 用例）**，exit 0。
+最后一次运行是在 `merge develop`（develop=`444e8ea`，含 sibling 任务的 serve-live-format 落地）+ `build-dist` 之后的工作树上跑的。
 
 ### L_D 读数（ADR-007）
 
