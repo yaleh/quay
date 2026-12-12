@@ -3245,6 +3245,81 @@ test('gap-meta-derivegoalcarriersignals 负控制③: 记录级 stopped_mid_roun
   assert.equal(v.skippedAbortedRounds, 0);
 });
 
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-goalringroundaborted-2 —— 判据阶段被停机推迟的轮不是「读到零条」
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// 真生产记录（.quay/goal-round.jsonl，2026-12-12T14:01:54.876Z）：value 只有 `criteria: []`，
+// 没跑的阶段记在 `value.stop` 里 ⇒ 旧实现 ③ 的 `Array.isArray` 在空数组上放行，对**每个 AC**
+// 记 `null`，于是生产里 21 个 AC × 2 类信号的 evaluated 全是 false，而 skippedAbortedRounds 只认了
+// 另外 4 条真中止轮——推迟轮既没被跳过，也没被当成读数。
+const REAL_CRITERIA_DEFERRED_ROUND = {
+  round: 7,
+  ts: '2026-12-12T14:01:54.876Z',
+  stopped_mid_round: false,
+  skipped_routines: [],
+  facts: [{
+    name: 'goal-ring',
+    value: {
+      goalCount: 21,
+      criterionCount: 0,
+      criteria: [],
+      stop: {
+        at: '2026-12-12T14:01:54.852Z',
+        phase: 'criteria',
+        deferred: ['criteria', 'sufficiency', 'objective', 'frozenSweep', 'staleness', 'achievedFailing',
+          'standingRecheck', 'frozenFailing', 'frozenRecheck', 'readyPool', 'closeBlocks', 'flips',
+          'gapSpawn', 'sufficiencyStall', 'ciRuns'],
+        criteriaDeferred: 20,
+      },
+    },
+    state: 'not-evaluated',
+    reason: 'round completed at a stop boundary: 0 criteria gated, 0 flip(s); stop observed at phase criteria — deferred: [criteria,...], criteria deferred: 20 (gaps + goal-next still computed for this round; ⛔ not a verified round)',
+  }],
+};
+
+test('AC gap-meta-goalringroundaborted-2: 判据阶段被推迟的轮按「没读到」跳过，不把整份 timeSeries 打暗', () => {
+  assert.equal(goalRingRoundAborted(REAL_CRITERIA_DEFERRED_ROUND), true,
+    '推迟轮没读到 criteria ⇒ 必须判为「没读到」（旧实现在空数组上放行 ⇒ 每 AC 记 null）');
+  const v = deriveGoalCarrierSignals([mkGoalRound(1, '2026-12-12T13:42:15.000Z'), REAL_CRITERIA_DEFERRED_ROUND], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.evaluated, true, '推迟轮在尾部不得把信号打成 evaluated:false（生产形态正是整份变暗）');
+  assert.equal(v.count, 1, '推迟轮不被算成一轮读数（⛔ 不灌水）');
+  assert.equal(v.value, 'fail', '尾值必须来自真正的读数，⛔ 不是 null');
+  assert.equal(v.skippedAbortedRounds, 1, '推迟轮必须独立记账为被跳过');
+});
+
+test('AC gap-meta-goalringroundaborted-2 负控制①: 空 criteria 但没有推迟声明 ≠ 被推迟（硬规则 3b）', () => {
+  // 「读到零条」（跑完了、确实没判据）与「没读到」（判据阶段被推迟）不同形：前者仍记 null、打断连续。
+  const emptyGatedRound = {
+    round: 2, ts: '2026-12-12T14:10:00.000Z', stopped_mid_round: false, skipped_routines: [],
+    facts: [{ name: 'goal-ring', value: { criteria: [], gaps: [], gap_spawns: [] }, state: 'verified' }],
+  };
+  assert.equal(goalRingRoundAborted(emptyGatedRound), false, '没有推迟声明 ⇒ 不是被推迟');
+  const v = deriveGoalCarrierSignals([mkGoalRound(1, 'a'), emptyGatedRound], ['AC-214'])
+    .find((x) => x.key === 'goal:AC-214:verdict');
+  assert.equal(v.evaluated, false, '真读到零条 ⇒ 记为 null、打断连续');
+  assert.equal(v.skippedAbortedRounds, 0, '⛔ 不计入被跳过的轮数');
+});
+
+test('AC gap-meta-goalringroundaborted-2 负控制②: 停机发生在 criteria 之后的轮仍算观测到', () => {
+  // 判据已全部读完、只是后续阶段被推迟 ⇒ criteria 非空，数据优先于 stop 旗标（③ 先于 ③b）。
+  const base = mkGoalRound(2, '2026-12-12T14:10:00.000Z');
+  const laterStop = {
+    ...base,
+    facts: [{
+      ...base.facts[0],
+      value: {
+        ...base.facts[0].value,
+        stop: { at: '2026-12-12T14:10:01.000Z', phase: 'flips', deferred: ['flips'], criteriaDeferred: 0 },
+      },
+      state: 'not-evaluated',
+    }],
+  };
+  assert.equal(goalRingRoundAborted(laterStop), false, '带 criteria 读数 ⇒ 算观测到');
+  assert.equal(goalRingRoundAborted({ ...laterStop, facts: [{ ...laterStop.facts[0], value: { ...laterStop.facts[0].value, criteria: [] } }] }),
+    false, 'stop 没推迟 criteria（deferred 不含 criteria、criteriaDeferred=0）⇒ 空数组仍是「读到零条」，⛔ 不整轮跳过');
+});
+
 test('gap-meta-derivegoalcarriersignals: 全窗口都是中止轮 ⇒ evaluated:false 但「跳过 N 轮」独立可见', () => {
   const v = deriveGoalCarrierSignals([REAL_ABANDONED_ROUND, REAL_ABANDONED_ROUND], ['AC-214'])
     .find((x) => x.key === 'goal:AC-214:verdict');
