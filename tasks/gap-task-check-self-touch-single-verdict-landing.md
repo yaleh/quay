@@ -38,7 +38,7 @@ resume n/a: 本任务不改 driver 生命周期或轮次续跑状态；失败按
 - [x] AC4（正/负控制）同一份 body：缺 self-touch ⇒ `task_check` 红 + `ready-pool-check` 红；含 `tasks/<id>.md` ⇒ 两者绿。贴命令与读数。
   - 证据（2026-12-12 本轮，临时 workspace `/tmp/ac4-self-touch-ws-M2R2LN`，同一份 body 三臂）：**负臂**（body 无 `## Touches`）`quay-native task check AC4-MISSING --json` → `ok:false`, `reason:"self-touch-missing-c8: ## Touches section is missing; declare tasks/AC4-MISSING.md"`, exit 1；`ready-pool-check --root <ws> --targeted AC4-MISSING --json` → `selfTouchOk:false`, `eligible:false`, reason `self-touch: AC4-MISSING lacks its own tasks/AC4-MISSING.md in ## Touches (C8) — not promotable`。**正臂**（body 追加 `## Touches\n- tasks/AC4-OK.md`）`task check AC4-OK --json` → `ok:true`, reason `all required artifacts present; eligible to move to ready`, exit 0；`--targeted AC4-OK` → `selfTouchOk:true`, `eligible:true`。**恢复臂**（同一份 AC4-MISSING body 追加 `## Touches\n- tasks/AC4-MISSING.md`）→ `task check` `ok:true` exit 0；`--targeted AC4-MISSING` → `selfTouchOk:true`, `eligible:true`。⇒ 两处判决在三个臂上逐臂一致（缺 ⇒ 双红，含 ⇒ 双绿）。
 - [x] AC5（门）`bash scripts/test.sh --for-task gap-task-check-self-touch-single-verdict-landing --allow-thin` exit 0；全量 suite 由机械 fan-in 验证。
-  - 证据：见下方本轮 scoped gate 读数。
+  - 证据（2026-12-12 本轮，本 worktree 真实运行）：`bash scripts/test.sh --for-task gap-task-check-self-touch-single-verdict-landing --allow-thin` → exit 0，`ℹ tests 266 / pass 266 / fail 0`（`early-import-graph-check` PASS + 全部 scoped static checks 通过）；scoped-gate-cache 已写入（developSha `d996773905e3cda721ab28ca1f125a23535cc979`）。四个被补 fixture 的兄弟文件单独复跑亦全绿：`packages/quay/test/gate.test.mjs` 25/25、`acceptance.test.mjs` 36/36、`task-check.test.mjs` 1/1、`install-config-driven-e2e.test.mjs` 7/7。
 
 ## DoD
 
