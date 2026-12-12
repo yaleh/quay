@@ -2,7 +2,7 @@
 id: gap-ac972-throughput-routine-witness-anchor
 title: AC-972 的见证面只剩 gitignored .quay/config.yml：裁定后把 throughput producer
   的例程声明落到判据读得到、且 routine track 真会驱动的锚点（现零 goal_ac 载体；every(N) 声明能让判据变绿而零产出）
-status: todo
+status: ready
 labels:
   - gap
   - mechanism
@@ -12,7 +12,7 @@ extra:
   schema: execution
 goal_ac: AC-972
 ---
-**PARKED**（2026-12-12，gap-filing 机械立案；等 AC-972 锚点裁定）：行首标记是机械停放信号——`ready-pool-check.isParked` 据此把本任务排除出待派池与晋升候选。在 `tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md` 写出 `## 人的裁定` 之前派 worker 只会空烧一轮。⛔ 本标记不表示任何人已作出裁定。
+**UNPARKED**（2026-12-12）：裁定 ① 已写入 `tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md` 的 `## 人的裁定`；本任务按 Plan 第 1 支落地（tracked probe spec + 装配单测）。
 
 **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md && echo ruled` —— 输出 `ruled` 即解除停放；`needs-human-parking-recheck.ts` 的 ARM 2 每轮都会重跑这一条并在其通过时报 `unpark-passed`。
 
@@ -77,6 +77,7 @@ goal_ac: AC-972
 
 ## Evidence（立案轮读数，2026-12-12）
 
+- 裁定引文（2026-12-12，人）：选项 ①（重锚到 tracked 代码/probe）——见 tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md 的 ## 人的裁定。
 - AC-972 goal 读数：`{"at":"2026-12-12T09:11:47.215Z","verdict":"fail","reading":"acceptance failed (exit 1) — no throughput producer routine declared under loop.routines"}`
 - `.quay/config.yml` gitignored：`git check-ignore -v .quay/config.yml` → `.gitignore:634:/.quay/config.yml`
 - `loop.routines` 六条名：self-validation / architecture-analysis / history-mining / browser-explorer / semantic-dedup-scan / freshness-refresh
