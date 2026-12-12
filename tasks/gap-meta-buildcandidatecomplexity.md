@@ -2,7 +2,7 @@
 id: gap-meta-buildcandidatecomplexity
 title: throughput-ab 生产者必须产出 AC-975 读的 complexity.matched 块（coverage 对账 +
   ratioByAxis），否则主指标的复杂度匹配永久无载体
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
