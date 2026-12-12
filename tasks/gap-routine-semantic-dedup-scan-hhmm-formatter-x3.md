@@ -98,3 +98,14 @@ Add one hhmm (and hhmmss) to serve-live-format.ts and import it in the three ren
 ### ADR-007 暗轴
 - L_D identity-replication-check: byteIdentical.count=0 pairs=[] pathConstants=0
 - L_G archguard-runner: cycles=0 directoryCycleCount=0 evaluated=true (six scopes, exit=0)
+
+## Blocker
+
+**2026-12-12T06:41:23.317Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:486034) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+- run_id：wk-prod-anchor

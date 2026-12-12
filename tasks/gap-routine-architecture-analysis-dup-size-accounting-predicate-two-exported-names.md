@@ -50,21 +50,33 @@ Keep one exported predicate and re-export the other name as an alias over it, wi
 
 - `node --no-warnings --experimental-strip-types --test plugin/test/execution-throughput-profile.test.mjs` → `tests 16 / pass 16 / fail 0`（含 AC6 用例）。
 - `node --no-warnings --experimental-strip-types --test plugin/test/task-granularity-advice.test.mjs` → `tests 17 / pass 17 / fail 0`（`countsTowardSize` 别名行为与旧实现逐项一致）。
+- `bash scripts/test.sh --for-task gap-routine-architecture-analysis-dup-size-accounting-predicate-two-exported-names --allow-thin` → `tests 33 / pass 33 / fail 0`，exit 0。
 
 ## Dark axis (ADR-007)
 - L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 valueEdges=1828 edges=1997 files=675 verdict=ok
 - L_G：该轴仍暗,理由:本任务收敛的是插件脚本内部的单一谓词（新增一条 task-granularity-advice → execution-throughput-profile 的 import 边、删除一份重复规则），不产出 goal-closure 读数；L_G 由 goal_driver 的 goal-sufficiency 读数承载，本任务未触达该面
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `dup-size-accounting-predicate-two-exported-names`（routine `architecture-analysis`，runId `architecture-analysis-1797055551496`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `dup-size-accounting-predicate-two-exported-names`（routine `architecture-analysis`，runId `architecture-analysis-1797055551496`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/execution-throughput-profile.ts`
 - `plugin/scripts/task-granularity-advice.ts`
 - `plugin/test/execution-throughput-profile.test.mjs`
 - `tasks/gap-routine-architecture-analysis-dup-size-accounting-predicate-two-exported-names.md`
+
+## Blocker
+
+**2026-12-12T06:41:23.272Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:485990) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+- run_id：wk-prod-anchor

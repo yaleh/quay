@@ -69,7 +69,7 @@ import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
 // 单一解析器（硬规则 5b）：⛔ 不在这里手写 token 循环 —— 家族级棘轮
 // （plugin/test/gate-script-base-adoption.test.mjs）会红。
-import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { parseArgs as baseParseArgs, seededRng } from "./gate-script-base.ts";
 import { quantile, percentileOrNull, NOT_EVALUATED, type MaybeNum } from "./dist-stats.ts";
 
 export { NOT_EVALUATED, type MaybeNum };
@@ -224,18 +224,15 @@ export function summarizeWall(samples: readonly number[]): WallSummary {
   return { n: samples.length, p50: quantile(samples, 0.5), p95: quantile(samples, 0.95), min, max, mean };
 }
 
-/** Deterministic PRNG (mulberry32): the bootstrap must be REPRODUCIBLE from the artifact's seed,
- *  otherwise a reader cannot re-derive the CI and the criterion is unfalsifiable. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6D2B79F5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** `mulberry32` — 本文件历史上的名字，指向**唯一实现**（gate-script-base.ts 的 `seededRng`）。
+ *  This was the FOURTH byte-identical copy (increment literal included) of the canonical PRNG; the
+ *  three-copy consolidation missed it because the copy sat right beside the `gate-script-base.ts`
+ *  import it could have used. .quay/routine-findings.jsonl finding
+ *  `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`, routine `architecture-analysis`.
+ *  The name is KEPT (not renamed) so a seed recorded in an artifact keeps reproducing the same
+ *  draws for every reader — the reproducibility primitive's whole point. The identity is asserted,
+ *  not assumed: plugin/test/seeded-rng-single-source.test.mjs checks `mulberry32 === seededRng`. */
+export { seededRng as mulberry32 };
 
 export interface BootstrapResult {
   /** observed P95(baseline) − P95(candidate), in ms; > 0 means the candidate is faster */
@@ -260,7 +257,7 @@ export function pairedBootstrapP95Diff(
   const n = Math.min(baseline.length, candidate.length);
   const b = baseline.slice(0, n), c = candidate.slice(0, n);
   const observedDiffMs = (quantile(b, 0.95) as number) - (quantile(c, 0.95) as number);
-  const rnd = mulberry32(seed);
+  const rnd = seededRng(seed);
   const diffs: number[] = [];
   const rb: number[] = new Array(n);
   const rc: number[] = new Array(n);
