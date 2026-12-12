@@ -718,6 +718,11 @@ export const TOUCHES_BUCKETS = [
 export const TEST_TIERS = ["none", "unit", "e2e"] as const;
 export type TestTier = (typeof TEST_TIERS)[number];
 
+/** The ONE size-accounting predicate: `tasks/`, `goals/`, `.quay/` and lockfiles are bookkeeping,
+ *  not work; everything else counts. `task-granularity-advice.ts` re-exports this as
+ *  `countsTowardSize` — ⛔ do not re-derive the rule there, or a one-sided edit splits the
+ *  throughput profile's changed-lines 口径 from the granularity advice's size 口径 again
+ *  (routine finding `dup-size-accounting-predicate-two-exported-names`). */
 export function countsTowardChangedLines(p: string): boolean {
   if (p.startsWith("tasks/") || p.startsWith("goals/") || p.startsWith(".quay/")) return false;
   const base = p.split("/").pop() || "";
