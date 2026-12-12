@@ -271,6 +271,20 @@ import {
   hostReadinessRoutineFromConfig,
 } from "./host-readiness-probe.ts";
 
+// THROUGHPUT-A/B-REFRESH 轨道（tasks/gap-goal918-throughput-ab-carrier-freshness-refresh，GOAL-918 /
+// AC-971）：GOAL-918 的主指标载体 `.quay/throughput-ab.json` 此前【零调用者】——生产者任务都已 done，
+// 于是 AC-968 / AC-970 只读字段、永远为真，而 AC-971（窗口终点 >24h ⇒ 作废）会在无人重测时机械翻红。
+// 本轨把「按墙钟重测主指标」接成声明式例程（`loop.throughput_ab_refresh:`，更常见的是**段缺席**：
+// 载体存在即 DEFAULT-ON 装配）。**report-only 且只在 due 轮**：超阈值才 spawn 生产者一次，校验通过
+// 才 rename 覆盖载体；⛔ 它不是判据——AC-968/970/971 仍由 goal-driver 读载体裁决。
+// ⛔ 不进 runner-static-gate / test.sh / fan-in：它 spawn 一个 ~35s 的 git 读取者，结构上非 hermetic。
+import {
+  DEFAULT_MAX_AGE_HOURS as DEFAULT_THROUGHPUT_AB_MAX_AGE_HOURS,
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
+  formatThroughputAbRefreshAssembly,
+  throughputAbRefreshRoutineFromConfig,
+} from "./throughput-ab-refresh-routine.ts";
+
 // ── 常量（由 DRIVER_KINDS registry 派生，⛔ 不另写一份路径字面量）──────────────────────────
 const QUALITY_SPEC = DRIVER_KINDS.quality;
 /** 轮记录载体（.quay/quality-round.jsonl，gitignored 运行时日志——heartbeat，与 round 记录同族）。 */
@@ -3695,6 +3709,15 @@ export interface QualityGateOptions {
    *  `{ts, exit, hosts[], classification}` 追加进 `.quay/host-doctor-round.jsonl`；三值分类，exit 3
    *  = not-evaluated（⛔ 不写成 finding、⛔ 不写成健康）。⛔ 不立案、不进 fan-in/scoped-gate。 */
   hostReadinessRoutine?: RoutineSpec | null;
+  /** throughput-ab-refresh 例程（tasks/gap-goal918-throughput-ab-carrier-freshness-refresh，GOAL-918 /
+   *  AC-971）：同族的声明式注入纪律（main() 从 `.quay/config.yml` `loop.throughput_ab_refresh:`
+   *  装配后注入，⛔ 本函数不自己读配置）。**与上面各条的区别是 DEFAULT-ON 的判据**：段缺席但
+   *  `.quay/throughput-ab.json` 存在 ⇒ 仍装配（「载体存在」本身就是本工作区主指标依赖它的声明）。
+   *  缺省 null = 未装配 ⇒ 未声明且无载体的工作区例程表逐条不变（AC144 的「恰好四条」仍成立）。
+   *  **report-only**：每 due 轮按墙钟判龄（`now − candidate.windowEnd`），超阈值才 spawn 生产者一次；
+   *  校验 `evaluated:true` + 窗口终点可解析 + 严格晚于现任值三者同时成立才 rename 覆盖载体，否则
+   *  旧载体字节不变 + `failed`。⛔ 它只写载体、不当判据（AC-968/970/971 仍由 goal-driver 裁决）。 */
+  throughputAbRefreshRoutine?: RoutineSpec | null;
 }
 
 /** 四条例程（B15 pool-quality-judge + B17 judgment-consumer-check + 架构复核 + packaging-hygiene）。
@@ -3810,6 +3833,12 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // finding 是一条 Fact/记录，立案是下游的动作。⛔ 不在 fan-in 热路径上（读 $HOME、spawn 宿主 CLI，
     // 结构上非 hermetic）。
     ...(opts.hostReadinessRoutine ? [opts.hostReadinessRoutine] : []),
+    // 第十七类：THROUGHPUT-A/B-REFRESH 例程（同一「声明式 + 可观测」族：间隔与开关来自
+    // `.quay/config.yml` `loop.throughput_ab_refresh:`）。缺席 ⇒ 不加入（老行为，内建四条不变）；
+    // 加入而段缺席/写坏 ⇒ 仍装配并记 not-evaluated:disabled / failed（kill switch 与坏配置的可观测面）。
+    // **它回答的问题**：「AC-971 读的那个主指标载体，最后一次测量是不是还在 24h 内」——按墙钟的
+    // 重测（超阈值才 spawn 生产者一次），report-only，⛔ 不 ratchet、⛔ 不在 fan-in 热路径上。
+    ...(opts.throughputAbRefreshRoutine ? [opts.throughputAbRefreshRoutine] : []),
   ];
 }
 
@@ -4762,6 +4791,21 @@ export async function main(argv: string[]): Promise<number> {
       (hostReadiness.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_HOST_READINESS_INTERVAL_MIN,
   })}`);
 
+  // throughput-ab-refresh 轨道：读 `.quay/config.yml` `loop.throughput_ab_refresh:`（同一注入纪律）。
+  // **DEFAULT-ON 的判据是「载体存在」**（AC-971 读的 `.quay/throughput-ab.json` 存在 ⇒ 本工作区的
+  // 主指标依赖它，无需第二个声明）；段只用于调参或 kill switch。未声明且无载体 ⇒ 不装配（例程表
+  // 逐条不变）；声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed 必须可观测，硬规则 3b）。
+  const throughputAbRefresh = throughputAbRefreshRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatThroughputAbRefreshAssembly({
+    present: throughputAbRefresh.present,
+    carrierPresent: throughputAbRefresh.carrierPresent,
+    error: throughputAbRefresh.error,
+    enabled: throughputAbRefresh.enabled,
+    intervalMinutes:
+      (throughputAbRefresh.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
+    maxAgeHours: DEFAULT_THROUGHPUT_AB_MAX_AGE_HOURS,
+  })}`);
+
   const routines = qualityGateRoutines(rootDir, {
     planCmd: planCmd ? splitArgs(planCmd) : null,
     judgeArgv: judgeCmd ? splitArgs(judgeCmd) : null,
@@ -4793,6 +4837,7 @@ export async function main(argv: string[]): Promise<number> {
     adrEnforcementRoutine: adrEnforcement.routine,
     instrumentDecayRoutine: instrumentDecay.routine,
     hostReadinessRoutine: hostReadiness.routine,
+    throughputAbRefreshRoutine: throughputAbRefresh.routine,
   });
 
   return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });
