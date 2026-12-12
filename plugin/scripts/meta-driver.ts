@@ -122,7 +122,8 @@ import { judgeDeps } from "./driver-filters.ts";
 // （`ready-pool-check.ts`，含 code-span/fence 掩码：引用标记 ≠ 打上标记）。
 // ⛔ 本文件不再写第二份 `**PARKED**` 正则：`collectGoalAcTasks` 报出的「还有人在办吗」必须与
 // 派发池的回答同源，否则同一个载体在两处会得到相反结论（gap-meta-handlerkindfor）。
-// 该模块已在本文件的 transitive import 图里（`needs-human-parking-recheck.ts` 转发它）⇒ 无新环。
+// 该模块已在本文件的 transitive import 图里（本文件 import 的 `needs-human-parking-recheck.ts`
+// 自己 import 它）⇒ 不引入新的模块边、也没有新环。
 import { isParked } from "./ready-pool-check.ts";
 // 中位数与最近秩分位数的【单一实现】—— ⛔ 不在此处内联第二份。两份 SSOT 检查器按【声明位置】
 // 判定（`plugin/test/median-ssot.test.mjs` ②、`plugin/test/dist-stats-ssot.test.mjs` ⑧b）：本文件
