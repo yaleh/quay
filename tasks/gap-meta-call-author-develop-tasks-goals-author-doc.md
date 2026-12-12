@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-author-develop-tasks-goals-author-doc
 title: author↔develop 的终局解是否可以把 tasks/ 与 goals/ 的 author 独有提交当「doc 投影」整批丢弃
-status: todo
+status: done
 labels:
   - meta-human-call
   - meta-driver
