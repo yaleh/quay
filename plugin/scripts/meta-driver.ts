@@ -118,6 +118,12 @@ import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, re
 // 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
 // ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
 import { judgeDeps } from "./driver-filters.ts";
+// 停放判定（`**PARKED**` 行首标记）的【单一实现】——`isParked` 就是派发池排除用的那一个判官
+// （`ready-pool-check.ts`，含 code-span/fence 掩码：引用标记 ≠ 打上标记）。
+// ⛔ 本文件不再写第二份 `**PARKED**` 正则：`collectGoalAcTasks` 报出的「还有人在办吗」必须与
+// 派发池的回答同源，否则同一个载体在两处会得到相反结论（gap-meta-handlerkindfor）。
+// 该模块已在本文件的 transitive import 图里（`needs-human-parking-recheck.ts` 转发它）⇒ 无新环。
+import { isParked } from "./ready-pool-check.ts";
 // 中位数与最近秩分位数的【单一实现】—— ⛔ 不在此处内联第二份。两份 SSOT 检查器按【声明位置】
 // 判定（`plugin/test/median-ssot.test.mjs` ②、`plugin/test/dist-stats-ssot.test.mjs` ⑧b）：本文件
 // 曾为 finding 重放各写了一份局部的 median 与 p95 索引算术，两者都让 SSOT 判据变红。
@@ -699,6 +705,16 @@ export interface GoalAcTaskLink {
    *  ⛔ 它**不是**「读不懂」的承载者——整份读数读不懂走 `evaluated:false`（见 GoalAcTasksReading）；
    *  也⛔ 不含 parent 边（本字段按契约只答「它自己声明的依赖里哪些还没满足」）。 */
   blockingDeps: string[];
+  /** 任务体是否带**行首 `**PARKED**` 标记**（由 `ready-pool-check.isParked` 判定：行锚定 +
+   *  code-span/fence 掩码 ⇒ 正文里「引用」该标记不算「打上」它）。
+   *  为什么不看 `status` 就够：停放不改 frontmatter 的 `status`（仍是 `todo`/`ready`），它只把载体
+   *  排除出派发池 ⇒ 只读 status 的读者会把一条永不派发的载体读成「在办的 worker」
+   *  （gap-meta-handlerkindfor：AC-972 的真实偏离被当作瞬态窗口压掉）。
+   *  ⚠️ 必填：本字段由 `collectGoalAcTasks` 在同一遍读文件时算出（任务体与 frontmatter 同源读取）；
+   *  读不出任务体时整份读数已是 `evaluated:false`（见上），故 `evaluated:true` 里它一定被测量过。
+   *  手工构造链接的旧调用方省略它 ⇒ 按「未标记」处理（`handlerKindFor` 用 `=== true` 判定），
+   *  与加入本字段前的行为一致。 */
+  parked: boolean;
 }
 
 /** 任务链接读数的**三态**（硬规则 3b）。⛔「没读成」与「查过、没有链接」不得同形：
@@ -709,7 +725,10 @@ export type GoalAcTasksReading =
 
 /** 让「这条 AC 正被一条任务处理」成立的任务状态——即 task schema 的流动区间：
  *  `todo`（已立案、待派发）/ `ready`（已可派发）。`done`/`superseded` 是结束态；`needs-human`
- *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。 */
+ *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。
+ *  ⚠️ status 只是**必要条件**，不是充分条件：body 带 `**PARKED**` 的载体仍是 `todo`/`ready`
+ *  （停放不改 frontmatter），却已被派发池排除 ⇒ 是否「在办」由 `handlerKindFor` 同时读
+ *  `GoalAcTaskLink.parked` 判定（gap-meta-handlerkindfor）。 */
 export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
 
 /** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status + **依赖阻塞读数**。
@@ -725,7 +744,12 @@ export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
  *  依赖不在 ref）退回本轮扫描到的盘上 status（null ⇒ fail-closed 阻塞）。
  *  缺陷原样：`collectGoalAcTasks` 已解析了每个任务的完整 frontmatter，却只吐 {ac,taskId,status}，
  *  准入判官算出的「未满足 depends_on」判定从不进读数 ⇒ 挂在 goal 上的载体可以永远停在 todo、
- *  而 probe 只能写「无法判断晋升为何没选中它」（连续 12 轮）。 */
+ *  而 probe 只能写「无法判断晋升为何没选中它」（连续 12 轮）。
+ *
+ *  `parked` 的修法（gap-meta-handlerkindfor）：**把派发池的停放判官接进读数**，⛔ 不新建机制。
+ *  读任务的**正文**（与 frontmatter 同一遍读文件，⛔ 不另开一次 IO、不写第二份 `**PARKED**` 正则），
+ *  交给 `ready-pool-check.isParked`——也正是把该载体排除出待派池的那个判定 ⇒ 两处对同一载体的
+ *  回答同源（停车不改 `status`，只读 status 的读者会把它读成在办的 worker）。 */
 export function collectGoalAcTasks(root: string): GoalAcTasksReading {
   const dir = path.join(root, "tasks");
   let files: string[];
@@ -737,7 +761,7 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
   // 两遍：先解析出【整库】 status（依赖可能在按字母序排在本任务之后——一遍内读 Map 会让判定
   // 取决于文件顺序，同一批盘上任务就产出不了同一读数，硬规则 4），再算每条链接的阻塞集。
   let unreadable = 0;
-  const parsed: Array<{ taskId: string; fm: Record<string, unknown> }> = [];
+  const parsed: Array<{ taskId: string; fm: Record<string, unknown>; parked: boolean }> = [];
   const statusById = new Map<string, string>();
   for (const f of files) {
     let text: string;
@@ -745,12 +769,16 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
     // frontmatter 块：`---\n…\n---`；没有闭合分隔符 ⇒ 没有 frontmatter（不是读不出）。
     const end = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
     const fmRaw = end > 0 ? text.slice(3, end) : "";
+    // 任务体（frontmatter 之后）= 停放判官的输入，与 `parseTask` 的 body 同一投影。
+    // 停放标记只活在正文里，而 frontmatter 的 status 不变 ⇒ 必须读体，⛔ 不能只读 status。
+    const body = end > 0 ? text.slice(end + 4) : text;
     let fm: Record<string, unknown>;
     try { fm = parseFrontmatterCompletely(fmRaw) as Record<string, unknown>; } catch { unreadable += 1; continue; }
     const taskId = f.replace(/\.md$/, "");
     const status = typeof fm.status === "string" && fm.status.trim() !== "" ? fm.status.trim() : "unknown";
     statusById.set(taskId, status);
-    parsed.push({ taskId, fm });
+    // 复用派发池的判官（`isParked`）：同一个载体在「能不能派」与「还有没有人在办」两处必须同源。
+    parsed.push({ taskId, fm, parked: isParked({ body }) });
   }
   if (unreadable > 0) {
     return { evaluated: false, links: null, cause: `task-files-unreadable:${unreadable}` };
@@ -765,7 +793,7 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
     return s;
   };
   const links: GoalAcTaskLink[] = [];
-  for (const { taskId, fm } of parsed) {
+  for (const { taskId, fm, parked } of parsed) {
     const ac = frontmatterGoalAc(fm);
     if (ac === null) continue; // 该任务不声明 AC 链接 —— 缺值（⛔ 不是空字符串）
     links.push({
@@ -773,6 +801,7 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
       taskId,
       status: statusById.get(taskId)!,
       blockingDeps: judgeDeps(frontmatterDependsOn(fm), statusOfDep).blockingDeps,
+      parked,
     });
   }
   // 稳定顺序（同一批盘上任务必须产出同一读数载体；载体/摘要可比，硬规则 4）。
@@ -849,6 +878,9 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  ⛔ 只有 `active-but-failing` 参与动态判定（其余 kind 的 none 各有独立理由，见上表注释）：
  *  有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker 流水线，并带上是哪条任务
  *  （stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+ *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记**（gap-meta-handlerkindfor）：
+ *  停放不改 frontmatter 的 status，但该载体已被派发池排除（`ready-pool-check.isParked`），
+ *  它不是一条会落地的在办任务 ⇒ 报 `worker/healthy` 会把「没人会来落地」伪装成瞬态窗口。
  *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
 export function handlerKindFor(
   d: Divergence,
@@ -856,7 +888,8 @@ export function handlerKindFor(
 ): { kind: string; taskId: string | null } {
   const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
   if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
-  const live = goalAcTasks.find((l) => l && l.ac === d.id && GOAL_AC_LIVE_TASK_STATUSES.includes(l.status));
+  const live = goalAcTasks.find((l) =>
+    l && l.ac === d.id && GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
   return live ? { kind: "worker", taskId: live.taskId } : { kind: "none", taskId: null };
 }
 
