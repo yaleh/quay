@@ -45,7 +45,36 @@ Re-export the canonical seededRng from ./gate-script-base.ts in shell-exec-bench
 - [ ] 上面的判据实跑通过
 - [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
+## 复核（两半各自独立复算，⛔ 不转抄 finding 的结论）
+- 命中范围：`grep -rn '0x6d2b79f5'`（大小写不敏感）收敛前 3 处 —— `gate-script-base.ts:844`（canonical）、
+  `shell-exec-bench.ts:232`（本 finding 的第四份）、`plugin/test/capability-catalog.test.mjs:148`（第五份，
+  finding 未覆盖的测试侧私有副本，见硬规则 5b）；收敛后余 1 处，即 canonical。
+- 逐字相同：本 finding 的那份与 canonical 除函数名/注释外逐字相同，增量字面量 `0x6D2B79F5` 亦相同（被测符号标定到此）。
+
+## 处置（修掉，不是「已注意到」）
+- `plugin/scripts/shell-exec-bench.ts`：删除本地 `mulberry32` 本体，改为 `export { seededRng as mulberry32 }`
+  （历史名保留 ⇒ 已记录的 seed 仍给同一序列）；内部调用点改调 canonical 名 `seededRng(seed)`，
+  使再导出名不再是可再次分叉出第二本体的引用点。
+- `plugin/scripts/gate-script-base.ts`：canonical 注释补记第四/第五份的来源与新的类级守卫（原文只写「三份」）。
+- `plugin/test/capability-catalog.test.mjs`：私有 `mulberry32`（`a |= 0` / `(t + …) ^ t` 变体）改 import canonical
+  —— 硬规则 5b：只修被报出来的那一个就是半修。
+- 新增 `plugin/test/seeded-rng-single-source.test.mjs`：把判据从「这一个文件」升级为**类**——
+  ①`plugin/scripts` 与 `plugin/test` 的 CODE 位置（`source-text-lib.codeOnlyText`，按位置不按关键词，硬规则 2）
+  零增量字面量；②`seededRng` 单一定义、历史名不得再定义；③四个历史名 `=== seededRng`（身份，不是「等价实现」）；
+  ④seed 序列钉死到具体数值。
+- 负控制：同一谓词对**逐字退役本体**读 true、对扰动增量读 false、对只是注释提及读 false，
+  且对 canonical 自身读 true（证明针是真的，别处的零不是盲针 —— 硬规则 2/3b）。
+
+## 实跑
+- `node --experimental-strip-types --test plugin/test/seeded-rng-single-source.test.mjs`
+  → tests 8 / pass 8 / fail 0（含两条控制 + 正半 + 两条目录扫描 + 定义唯一性 + 身份 + 序列钉死）。
+- `plugin/test/shell-exec-bench.test.mjs` 17 / pass 17；`plugin/test/capability-catalog.test.mjs` 18 / pass 18
+  —— 迁移后既有断言（含 AC5 的 seeded 抽样）仍绿，序列未变。
+- scoped gate 与 anti-drift 读数见下方「L_G」块与本轮 fan-in 记录。
+
 ## Touches
 - `plugin/scripts/shell-exec-bench.ts`
 - `plugin/scripts/gate-script-base.ts`
+- `plugin/test/capability-catalog.test.mjs`
+- `plugin/test/seeded-rng-single-source.test.mjs`
 - `tasks/gap-routine-architecture-analysis-dup-seeded-rng-shell-exec-bench-fourth-copy-ungu.md`
