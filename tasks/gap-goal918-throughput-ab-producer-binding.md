@@ -46,11 +46,11 @@ AC-977 的判据此刻 exit 1，stderr 逐字为：`carrier does not bind the pr
 
 ## DoD
 
-- [ ] 主检出的 `.quay/throughput-ab.json` 由改后的生产者真跑一次写出，`producerBinding.producerSha` 等于主检出 `git hash-object plugin/scripts/throughput-ab.ts`，AC-977 判据在 `/data/home/yale/work/quay` exit 0 打印 `bound:true`（即 AC6；触发方是 AC-971 例程的下一轮 due，执行者不得替它提前声称）(待外部)
+- [ ] 主检出的 `.quay/throughput-ab.json` 由改后的生产者真跑一次写出，`producerBinding.producerSha` 等于主检出 `git hash-object plugin/scripts/throughput-ab.ts`，AC-977 判据在 `/data/home/yale/work/quay` exit 0 打印 `bound:true`（即 AC6；触发方是 AC-971 例程的下一轮 due，执行者不得替它提前声称）（待外部）
 - [ ] 载体的两种态可区分且都有落点：绑定（40 hex == 盘上生产者）/ `producerSha:null + reason:"producer-identity-unavailable"`；⛔ 没有第三种「块省略」
 - [ ] ⛔ 没有改 AC-977 判据文本、没有把 sha 写成常量、没有在身份不可读时补假 sha 或省略块
 - [ ] 刷新路径仍然只有 AC-971 那一条（`quality-gate-driver.ts` 的 throughput-ab-refresh），本任务没有新立第二条生产者或刷新器
-- [ ] 落地后若主检出仍落后于 develop（生产跑旧代码），记录当场读数与 unpark 命令（AC6 那条），不勾 AC6、不声称已生效
+- [ ] 落地后若主检出仍落后于 develop（生产跑旧代码），记录当场读数与 unpark 命令（AC6 那条），不勾 AC6、不声称已生效（待外部）
 
 ## Touches
 
