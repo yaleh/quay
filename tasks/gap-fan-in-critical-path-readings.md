@@ -10,6 +10,7 @@ extra:
   schema: execution
 depends_on:
   - gap-task-check-self-touch-single-verdict-landing
+  - gap-ready-pool-starvation-readings
 ---
 ## Proposal
 
@@ -19,7 +20,7 @@ depends_on:
 
 ## Contract
 
-measure fan-in-critical-path = `node --experimental-strip-types plugin/scripts/fan-in-critical-path.ts --root . --json` 的 `steps[]` 与 `locks{}`
+measure fan-in-critical-path = `node --experimental-strip-types plugin/scripts/fan-in-critical-path.ts --root . --json` 输出里的字段 steps 与 locks
 band fan-in-critical-path = fixture 已知 step/lock 读数 ⇒ 精确百分位；生产 run 输出 top 3 与 lock wait P50/P95
 invariant critical-path-sums = 每个 step 的 n 与 trace 中同 step 记录数相等；percentiles 与排序后的样本逐位一致
 invoke `node --test plugin/test/fan-in-critical-path.test.mjs`
