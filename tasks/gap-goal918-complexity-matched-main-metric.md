@@ -2,7 +2,7 @@
 id: gap-goal918-complexity-matched-main-metric
 title: GOAL-918 退出条件的「主指标…按 changed-lines、Touches 数和 test tier
   匹配复杂度」没有任何判据读：提案（选项 a）新增一条 AC，把 A/B 改进判成每个可评估复杂度分层内成立且未分层落地数显式披露
-status: needs-human
+status: ready
 labels:
   - gap
   - goal-sufficiency
@@ -11,6 +11,7 @@ parent: null
 children: []
 extra:
   schema: execution
+goal_ac: AC-975
 ---
 ## Proposal
 
@@ -145,3 +146,17 @@ $ ls -la .quay/throughput-ab.json
 $ grep -rl 'complexity.matched' tasks/*.md | xargs grep -lE '^status: (todo|ready|needs-human)$'   # 无输出
 $ grep -rln '匹配复杂度' tasks/*.md  →  tasks/gap-goal918-guardrails-not-read-by-any-ac.md:23（引用 goal 正文）
 ```
+
+## Resolution
+
+**2026-12-12 — 人（本会话）裁定：批准（选项 a），并要求批准前重取分层读数。**
+
+- 新 criterion 已写进 goal store：**AC-975**（status `draft`，由 goal-driver triage 激活；`goals/AC-975-…md`）。
+- **重取的分层读数**（本会话只读；载体 `.quay/throughput-ab.json`，generatedAt `2026-12-12T09:48:09.574Z`）：
+  - baseline：landed=36、windowHours=72、rate=0.5；buckets changedLines {0-50:2, 51-200:7, >200:26}、touches {1-3:7, 4-8:12, >8:16}、testTier {none:6, unit:29, e2e:0}。
+  - candidate：landed=66、windowHours=34.792249166666664、rate=1.8969742279045436、rows=63（unbucketed=3 ⇒ 63+3=66 对账）；分布 changedLines {>200:35, 0-50:13, 51-200:15}、touches {1-3:20, 4-8:36, >8:7}、testTier {unit:53, none:10}。
+  - baseline 加权分层比：**changedLines 3.135**（51-200 4.434；>200 2.786；0-50 n=2<floor=5 不可评估）、**touches 3.725**（1-3 5.913；4-8 6.208；**>8 0.905**）、**testTier 3.725**（none 3.449；unit 3.782；e2e n=0 不可评估）。
+- ⚠️ **实质发现（批准时即披露）**：`touches >8` 分层候选速率 `7/34.79h = 0.2012/h` 低于基线 `16/72h = 0.2222/h`，分层比 **0.905 < 1** ⇒ 一旦 producer 补上 `complexity.matched` 块，AC-975 会在该轴如实翻红。立案时该层比为 1.297（candidate landed=51），是候选臂增长后翻转的；这是对 GOAL-918 退出条件的真实读数，⛔ 不得为换绿改阈值、删分层或改口径。
+- criterion 首次实跑（干跑，逐字）：`exit 1` — `complexity matching not established: carrier has no complexity.matched block — …`。这是提案 DoD 允许的初始态（尚未实现，而非判据写错）。
+- **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-975`；producer 侧另由 goal-driver 机械立案（同 AC-972/973 的 `gap-meta-*` 模式），其任务也会声明 `goal_ac: AC-975`。
+- 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
