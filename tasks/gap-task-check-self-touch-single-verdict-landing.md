@@ -58,10 +58,3 @@ resume n/a: 本任务不改 driver 生命周期或轮次续跑状态；失败按
 ## Dark Axis
 
 该轴仍暗,理由:本次只重放既有提交（谓词收敛到 domain 叶子），不新增反向依赖边，无独立 L_G 读数可采。
-
-## Blocker
-
-**2026-12-12T14:46:38.143Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: expected dod PASS exit 0; got 1, stdout=FAIL — self-touch-missing-c8: ## Touches section is missing; declare tasks/COMPLIANT.md [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/acceptance.test.mjs,packages/quay/test/gate.test.mjs,packages/quay/test/gate.test.mjs,packages/quay/test/gate.test.mjs,packages/quay/test/gate.test.mjs,packages/quay/test/task-check.test.mjs,packages/quay/test/install-config-driven-e2e.test.mjs changed=-]
-- run_id：wk-prod-anchor
