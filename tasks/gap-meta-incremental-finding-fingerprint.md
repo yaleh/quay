@@ -73,3 +73,10 @@ goal_ac: AC-966
 - plugin/test/meta-driver-human-call-dedup.test.mjs
 - docs/analysis/meta-incremental-replay.json (new)
 - tasks/gap-meta-incremental-finding-fingerprint.md
+
+## Blocker
+
+**2026-12-12T06:13:46.000Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: git worktree list changed [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-help.test.mjs,plugin/test/dist-stats-ssot.test.mjs,plugin/test/median-ssot.test.mjs changed=-]
+- run_id：wk-prod-anchor
