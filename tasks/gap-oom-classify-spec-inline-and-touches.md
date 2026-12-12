@@ -71,8 +71,6 @@ worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touche
 
 ## Parked
 
-**PARKED**（2026-12-11T06:43Z — 本任务不能独立落地：`plugin/scripts/oom-classify.ts` 只存在于未落地的承载任务 `gap-oom-fixture-unit-naming-and-classifier` 的分支上；本任务 worktree 基于 develop，worker 复制该文件后实测 `plugin/test/capability-catalog.test.mjs` 红（1 unclassified），fan-in 全量 suite 会硬红。停损：退回 todo 并 park，承载任务保持 ready。）
-
 ## Unpark
 
 - **unpark 检查（只读、可直接跑）**：`git cat-file -e develop:plugin/scripts/oom-classify.ts && echo unparked` —— 输出 `unparked`（承载任务的脚本已到 develop）表示本任务重新可执行，或已被承载任务的落地覆盖；届时删掉上面的 `**PARKED` 行，按 AC1/AC2/AC3 复核。
@@ -84,3 +82,11 @@ worktree `/home/yale/work/quay-worktrees/gap-oom-classify-spec-inline-and-touche
 - 未落地原因：step=flip-done: expected status 'ready' or 'done', got "todo"
 - run_id：wk-prod-anchor
 - session_id：a87e9509-73c5-4934-926a-6507272a7d4b
+
+## 人的裁定
+
+**2026-12-12 — 人（本会话）裁定：工作已由承载任务落地覆盖，按 covered 关闭（⛔ 不 unpack 重派）。**
+
+- 实测（本会话只读）：`git show develop:plugin/scripts/oom-classify.ts` 的 `main()` 已是内联对象字面量（`baseParseArgs(argv, { …, unknown: "reject" })`）；`node --no-warnings --experimental-strip-types --test plugin/test/gate-script-base-adoption.test.mjs` = **29/29 pass**；承载任务 `gap-oom-fixture-unit-naming-and-classifier` status=done；本任务 AC1–AC3 与两条 DoD 已全勾。
+- 2026-12-11 的 park 原因是承载脚本只在未落地分支上；`git cat-file -e develop:plugin/scripts/oom-classify.ts` 今天 exit 0 ⇒ 条件消失。
+- 落败立场（DoD 2）：「本任务不能独立落地、需在承载任务分支补提交」这一前提已被承载任务落地覆盖。
