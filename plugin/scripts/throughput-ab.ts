@@ -53,6 +53,12 @@
 //   drift silently); AC-975 recomputes them from `complexity.<arm>.buckets` + each arm's
 //   `windowHours`. `ratioByAxis` IS emitted, but only as a value the criterion reconciles against its
 //   own recomputation — a drifted claim reds the criterion instead of passing quietly.
+// * producerBinding = AC-977's source identity, READ at every build from `<root>/plugin/scripts/
+//   throughput-ab.ts` by `git hash-object` (never a constant). `producerSha` is a 40-hex blob id when
+//   bound; when the identity cannot be read the block STILL EXISTS with `producerSha:null` +
+//   `reason:"producer-identity-unavailable"`. ⛔ No omitted block and no fabricated sha: omission is
+//   indistinguishable from a carrier written by an older producer, which is the state AC-977 rejects.
+//   Orthogonal to `evaluated` — an unknown author does not invalidate the two arms' readings.
 //
 // ── 读不懂的输入 (硬规则 3b) ──────────────────────────────────────────────────────────────────────
 // A missing artifact, a corrupt artifact, an artifact whose declared window is not the frozen one,
@@ -109,6 +115,10 @@ export const BASELINE_WINDOW = {
 } as const;
 export const BASELINE_ARTIFACT_REL = "docs/analysis/execution-throughput-profile-72h.json";
 export const BASELINE_PROJECT_ID = "quay";
+/** AC-977: the ONE source path whose blob identity a carrier binds. It is BOTH the path this script
+ *  is launched from (`producer` above, `producerCommand` below) and the path AC-977's criterion runs
+ *  `git hash-object` against in the carrier's own `root`, so the binding and its check name one file. */
+export const PRODUCER_REL = "plugin/scripts/throughput-ab.ts";
 /** AC-968's sample floor: below this the arm is reported, not filled. */
 export const MIN_CANDIDATE_LANDED = 10;
 /** The ONE declaration of the complexity boundaries: `method.complexity.boundaries` (what AC-975
@@ -157,6 +167,8 @@ export const REASON = {
   experimentsTaskStoreUnreadable: "experiment-task-store-unreadable",
   experimentsSpecSetMismatch: "experiment-spec-set-mismatch",
   experimentsNotEvaluated: "experiment-dispositions-not-evaluated",
+  // ── producer identity (AC-977): "this carrier's producer is unknown" is its OWN named state ──
+  producerIdentityUnavailable: "producer-identity-unavailable",
 } as const;
 export type ReasonToken = (typeof REASON)[keyof typeof REASON];
 
@@ -2270,6 +2282,54 @@ export interface CarrierOptions {
   iterations?: number;
 }
 
+/**
+ * AC-977: WHICH source blob wrote this carrier. `producerSha` is READ at every build
+ * (`git -C <root> hash-object <PRODUCER_REL>`) — ⛔ never a constant, never a placeholder.
+ * Two distinguishable states, and only two:
+ *   bound      ⇒ `producerSha` is a 40-hex blob id equal to the on-disk producer in `root`
+ *   unbound    ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`
+ * ⛔ There is no third state: the block is NEVER omitted (omission is indistinguishable from a
+ * carrier written by an older producer — exactly the unreadable state AC-977 exists to name), and
+ * `null` never becomes 40 zeros or any fabricated sha. The binding is ORTHOGONAL to `evaluated`:
+ * an unreadable identity does not invalidate the two arms' readings, it only makes "who wrote this"
+ * unanswerable — which is what AC-977's 40-hex gate then rejects, correctly.
+ */
+export interface ProducerBinding {
+  producerPath: string;
+  producerSha: string | null;
+  /** `null` when bound; the named token when the identity could not be read. */
+  reason: ReasonToken | null;
+  rule: string;
+}
+
+/** Read this run's producer identity from the carrier's own `root`. Never throws: an absent file, an
+ *  unusable git, or a non-blob answer all become `null` + the named reason, with the block intact. */
+function buildProducerBinding(root: string): ProducerBinding {
+  let producerSha: string | null = null;
+  let reason: ReasonToken | null = null;
+  try {
+    const out = execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], {
+      encoding: "utf8",
+      // git's fatal message for a missing path is noise here: the unreadable state is carried by
+      // `producerSha:null + reason`, not by a stderr line a caller may not be reading.
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (/^[0-9a-f]{40}$/.test(out)) producerSha = out;
+    else reason = REASON.producerIdentityUnavailable;
+  } catch {
+    reason = REASON.producerIdentityUnavailable;
+  }
+  return {
+    producerPath: PRODUCER_REL,
+    producerSha,
+    reason,
+    rule:
+      "producerSha is read from <root>/" + PRODUCER_REL + " by `git hash-object` at each build; " +
+      "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
+      "whose producer changed since it was written must not read as current",
+  };
+}
+
 export interface CarrierDoc {
   schema: string;
   version: number;
@@ -2283,6 +2343,8 @@ export interface CarrierDoc {
   goalAc: string;
   producer: string;
   producerCommand: string;
+  /** AC-977: the source identity that wrote THIS carrier (read per build — see `ProducerBinding`). */
+  producerBinding: ProducerBinding;
   root: string;
   method: Record<string, unknown>;
   inputs: Record<string, unknown>;
@@ -2481,10 +2543,14 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     reasons,
     goal: "GOAL-918",
     goalAc: "AC-968",
-    producer: "plugin/scripts/throughput-ab.ts",
+    producer: PRODUCER_REL,
     producerCommand:
-      `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root ${root} ` +
+      `node --experimental-strip-types ${PRODUCER_REL} --root ${root} ` +
       `--out ${path.join(root, ".quay", "throughput-ab.json")}`,
+    // AC-977: read in THIS run, from the same `root` the command above names — the criterion's
+    // `git hash-object` in that root hits the same blob. ⛔ not pushed into `reasons`: the binding is
+    // orthogonal to `evaluated`, an unreadable identity does not make the two arms unreadable.
+    producerBinding: buildProducerBinding(root),
     root,
     method: {
       acceptedLanded:
