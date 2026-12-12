@@ -1,7 +1,7 @@
 ---
 id: AC-978
 title: 主指标载体必须由【生产轮次】证明被周期产出：refresh 例程在其自有预算内确有产出回合，而不只是探针规格指向生产者
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: node -e "const fs=require('fs'),rl=require('readline');const
@@ -33,6 +33,17 @@ origin: "readings: criteria[AC-971].verdict=pass (the carrier is judged fresh on
   it. divergences[AC-977].repeatCount=7 and
   timeSeries[goal:AC-977:verdict].count=16 show the whole window carried no
   reading of the production round itself."
+activatedAt: 2026-12-12T23:45:44.648Z
+statusLog:
+  - at: 2026-12-12T23:45:44.648Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-972
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-12T23:45:44.648Z
 ---
