@@ -1,7 +1,7 @@
 ---
 id: gap-meta-verdictfromacceptance
 title: GOAL-918 的载体型判据：载体自报 evaluated:false 时必须 exit 3（declared），不得 exit 1（fail）
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
