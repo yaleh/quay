@@ -2,7 +2,7 @@
 id: gap-meta-computeworkerroundaction
 title: "worker-driver: a store-`ready` task held in the in-flight set is never
   re-selected and leaves no reason"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
