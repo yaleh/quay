@@ -478,6 +478,7 @@
     "codebuddy-stage1-selfcheck.sh": "Thin forwarder to codebuddy-stage1-selfcheck.ts — the CodeBuddy Stage-1 self-check entry point declared as hosts.codebuddy.verify.cmd (same three-valued exit 0/1/3).",
     "execution-throughput-profile.ts": "Across the three real projects (quay / claudecodeui / meta-cc), over ONE frozen 72h UTC window: what are the P50/P95 of every execution stage (queue / selector / worker-LLM / tool / shell / scoped-test / suite / fan-in / land / merge-develop / typecheck / suite-wait), the accepted landed tasks per hour, the retry distribution, slot busy/idle, and — stratified by changed-lines / Touches / test tier — which stage carries the largest P95 critical-path share?",
     "throughput-ab.ts": "GOAL-918 的主指标（通过完整验收后落到目标分支的 tasks/h）今天有没有一个可复核的两臂读数 —— 冻结基线臂（docs/analysis/execution-throughput-profile-72h.json 的 quay 项，36 accepted / 72h = 0.5 tasks/h）是否在同一 2026-12-07T23:00Z→2026-12-10T23:00Z 窗口从 git 重算后逐字复现（不等 ⇒ evaluated:false + baseline-not-reproduced，⛔ 不静默换基线），候选臂（变更锚点 = 目标分支上第一条其 tasks/<id>.md FRONTMATTER 携带 goal_ac: AC-9[5-6][0-9] 的 done-flip 提交时刻，机械派生、⛔ 不手挑；终点 = 读数时刻；半开区间）的 distinct accepted landed 数、窗口小时数、10 样本下限与每小时速率，以及两臂速率差的确定性 seeded bootstrap 区间（ciLow/ciHigh/pointEstimate，同输入同 seed 必须重放同一 ciLow），并写成 AC-968 判据读的 .quay/throughput-ab.json（缺失/损坏/窗口不符/基线不复现/候选样本过小一律 evaluated:false + 具名 reason，⛔ 不写成 0 或缺字段的成功形）？",
+    "throughput-ab-refresh-routine.ts": "GOAL-918 的主指标载体 .quay/throughput-ab.json 今天有没有一个按墙钟自发的重测者——每 due 轮算 age = now − candidate.windowEnd：age ≤ T 记 current 且零 spawn；age > T 才 spawn 生产者一次（只读 --no-write --json 形态），校验 evaluated:true + 窗口终点可解析 + 严格晚于现任值，三者同时成立才把 staging 产物原子 rename 覆盖载体并记 refreshed；生产者非零退出/超时/evaluated:false/窗口未前进一律 failed:<具名 reason> 且旧载体字节不变（⛔ 绝不把重测失败写成「载体又新了」）；载体缺失/不可读/schema 不符记 not-evaluated:no-carrier|carrier-unreadable|foreign-schema 且零 spawn？",
     "dispatch-gap-profile.ts": "Across quay / claudecodeui / meta-cc over ONE frozen 72h UTC window: from the instant a worker slot is released to the instant the next dispatch is written, how long is the gap, and how much of it is the worker loop's ~50s polling versus candidate supply (nothing ready / depends_on / Touches overlap / pool eligibility) versus the dispatch spine itself (selector failure / wrong workspace root)?",
     "shell-exec-bench.ts": "高频 shell 调用点各自应该跑在 bash、dash 还是 direct exec 上 —— 对 EXEC-PROFILE 冻结窗口内按【累计 wall time】排名靠前的真实调用点，每形态 warmup≥10、measure≥100、交错执行，逐点报 wall P50/P95、user/sys CPU、max RSS 与 {exit,signal,stdout,stderr} 的 sha256；任一形态语义 hash 不同即 ineligible；只有 P95 改善≥15% 且 bootstrap 95% CI 下界>0 且该差值≥该点【真实生产均值】15% 的调用点才成为 candidate，其余逐点 maintain，且 artifact schema 让「全局替换」不可表达（globalReplacementCount 必须为 0，任何 scope=global 都被 validateArtifact 拒绝）？",
     "host-share.ts": "What share of a SHARED host may one workspace's test suite use — the host-level share declaration (sharers / optional max_test_concurrency) that the suite lane derivations divide by, with a CONSERVATIVE fallback (declared:false + fallback_reason) when the declaration is absent, unreadable, malformed or carries an unknown key. gap-suite-default-oversubscription-assumes-dedicated-host (人 2026-12-12 裁定候选 1)."
@@ -945,6 +946,7 @@
     "codebuddy-stage1-selfcheck.sh": "按需",
     "execution-throughput-profile.ts": "按需",
     "throughput-ab.ts": "按需",
+    "throughput-ab-refresh-routine.ts": "按需",
     "dispatch-gap-profile.ts": "按需",
     "shell-exec-bench.ts": "按需",
     "host-share.ts": "每轮"
@@ -1402,6 +1404,7 @@
     "codebuddy-stage1-selfcheck.sh": "失效前提：一条 exec 转发（exec node --no-warnings --experimental-strip-types codebuddy-stage1-selfcheck.ts \"$@\"）—— 若包装不再转发到该 .ts 或不再透传退出码，则本条与 .ts 条目失效",
     "execution-throughput-profile.ts": "失效前提：三项目的 driver 载体仍写在 .quay/ 的 worker-round / worker-outcome / fan-in-step-trace / verification-round / checker-cost / task-status-events / promotion-outcome / per-task-suite-records 里，且 ts / task / in_flight / wall_clock_ms / durationMs / started_at / ended_at 仍由各自 driver 写；落地仍以目标分支上的 done-flip 提交（tasks: 翻 <id> done）为可观测落点；任务体量仍取自 Merge branch 'develop' into task/<id> 的 develop 一侧 numstat，复杂度仍由 changed-lines / Touches / test tier 分桶；若载体改名或改 schema、落地不再产生该提交、或复杂度不再按这三轴匹配，本条无对象，退休",
     "throughput-ab.ts": "失效前提：落地仍以目标分支上的 done-flip 提交（tasks: 翻 <id> done）为可观测落点，且由 execution-throughput-profile.ts 的 readGitExtract 解析（本工具不复制 done-flip 解析）；冻结基线仍是 docs/analysis/execution-throughput-profile-72h.json 的 quay 项（36 accepted / 72h = 0.5 tasks/h，窗口 2026-12-07T23:00:00Z→2026-12-10T23:00:00Z）；变更锚点仍机械派生自 tasks/<id>.md frontmatter 的 goal_ac: AC-9[5-6][0-9]；AC-968 仍读 .quay/throughput-ab.json 的 baseline / candidate / bootstrap 三块；若落地提交格式改变、基线 artifact 改 schema 或改窗口、或 goal_ac 家族改名，本条无对象，退休",
+    "throughput-ab-refresh-routine.ts": "失效前提：① 载体仍由 plugin/scripts/throughput-ab.ts 生产、schema 仍是 quay.goal918-throughput-ab、candidate.windowEnd 仍是窗口终点的唯一读法；② AC-971 仍以「窗口终点 >24h ⇒ 作废」为判据（本轨的 24h 预算与 T+I/60+W ≤ 18h 不等式从此导出，阈值不是魔数）；③ 生产者仍是 ~35s 的 git 读取者（PRODUCER_WALLCLOCK_HOURS = 0.0096h 是 2026-12-12 实测值；生产者变慢时该不等式与 300s spawn 上限必须同步重核）；④ quality driver 仍是该工作区里跑例程轨的常驻 kind（没有它，例程装配了也没有轮子）。任一改变 ⇒ 本条目需同步重核，否则「重测过」会与「没重测」同形",
     "dispatch-gap-profile.ts": "失效前提：三项目的 .quay/worker-outcome.jsonl 仍写 dispatched_at / fanin_ended_at / worker_exited_at，.quay/worker-round.jsonl 仍写 ts / in_flight / pool / filter_trace / in_flight_tasks，.quay/task-status-events.jsonl 仍写 to:ready，任务文件的 depends_on 与 ## Touches 仍是依赖边与 Touches 的单一正本；若任一载体改名或改 schema、或这些相位不再由 driver 写，本条无对象，退休",
     "shell-exec-bench.ts": "失效前提：① EXEC-PROFILE（docs/analysis/execution-throughput-profile-72h.json）仍带 window.start/end 与 projects[id=quay].sources 里的 fan-in-step-trace / checker-cost 路径，且两条载体仍写 step-end.durationMs 与 checker-cost.ms；② 调用点的生产形态仍可从代码读出（fan-in 的 mechSh(argv) 是 direct；runAcceptance 的 shell:true 是 /bin/sh ⇒ 本机 dash）；③ 三种形态仍可这样构造（bash -c / dash -c + 直接 exec），且 /usr/bin/time 的 -f '%U %S %M' 仍给出 user/sys/峰值 RSS。若载体改名、生产形态改写（例如全部换成自定义 spawn 封装），或 shell 语义发生变化，本条需重写 —— 否则它会把「读不懂的调用点」判成「measured 且 maintain」",
     "host-share.ts": "失效前提：suite 的 DEFAULT lane 数仍由 host-share.ts 的 /sharers（及可选 max_test_concurrency）派生，且「无声明 ⇒ 保守份额」仍是缺省方向；若默认值改回「整台宿主」（nproc×oversub/S 无份额项）、或宿主级声明被迁出代码面（纯外部配置 / 取消该模块），本条退休"
@@ -1859,6 +1862,7 @@
     "codebuddy-stage1-selfcheck.sh": "2026-12-10",
     "execution-throughput-profile.ts": "2026-12-11",
     "throughput-ab.ts": "2026-12-11",
+    "throughput-ab-refresh-routine.ts": "2026-12-12",
     "dispatch-gap-profile.ts": "2026-12-11",
     "shell-exec-bench.ts": "2026-12-11",
     "host-share.ts": "2026-12-12"
@@ -2316,6 +2320,7 @@
     "codebuddy-stage1-selfcheck.sh": "keyword",
     "execution-throughput-profile.ts": "position",
     "throughput-ab.ts": "position",
+    "throughput-ab-refresh-routine.ts": "position",
     "dispatch-gap-profile.ts": "position",
     "shell-exec-bench.ts": "position",
     "host-share.ts": "n/a"
@@ -2571,6 +2576,7 @@
     "codebuddy-stage1-selfcheck.sh": "谁按：plugin/hosts.json hosts.codebuddy.verify.cmd；人/会话按需运行 bash plugin/scripts/codebuddy-stage1-selfcheck.sh 复核 CodeBuddy 的 MCP-only onboarding 是否仍然成立",
     "execution-throughput-profile.ts": "谁按：执行吞吐优化的基线与前后对照（后续任何 dispatch / worker / suite / fan-in 行为变更在宣称提速前，先按其 changed-lines / Touches / test-tier 同复杂度 bucket 对照本工具产出的 artifact）；条件=要复核 docs/analysis/execution-throughput-profile-72h.json 的输入指纹与分阶段 P50/P95、或要在同一 72h UTC 窗口上重跑基线时，跑 node --experimental-strip-types plugin/scripts/execution-throughput-profile.ts --project <id>=<root> ... --snapshot-out <dir> --out-json <file>，并用 --snapshot-in <dir> 重放",
     "throughput-ab.ts": "谁按：GOAL-918 的主指标与 AC-968 的收口门，以及任何「吞吐是否提升」的前后对照（宣称提速前先看同一 artifact 的 baseline / candidate / bootstrap.ciLow）；条件=要在主检出重算两臂读数时跑 node --experimental-strip-types plugin/scripts/throughput-ab.ts --root <主检出> --out <主检出>/.quay/throughput-ab.json（--out 必须显式——默认 cwd 会把载体写进 worktree 副本，goal-driver 读不到），再跑 AC-968 的 node -e 判据命令；候选样本 < 10 时以 evaluated:false + reason 结束，等落地累积后按同一命令重跑（unpark）",
+    "throughput-ab-refresh-routine.ts": "谁按：AC-971 的新鲜度判据（goal-driver 读载体）、AC-968 / AC-970 的读数有效性（窗口终点决定它们回答的是「现在」还是「快照」），以及任何宣称吞吐提升的前后对照；条件=quality driver 每 due 轮自动跑（interval 缺省 120m、max_age 缺省 6h、T+I/60+W ≈ 8.01h ≤ 18h 预算），无需人敲命令——这正是本轨要消灭的「靠人记得重跑」形态",
     "dispatch-gap-profile.ts": "谁按：dispatch / worker 调度拓扑的任何行为变更（事件化唤醒、cap 调整、filter 顺序）在宣称提速前，先按其 slot-release→dispatch 的 supply/spine 归因对照本工具产出的 artifact；条件=要复核 docs/analysis/dispatch-gap-72h.json 的输入指纹与分解、或在同一 72h UTC 窗口重跑时，跑 node --experimental-strip-types plugin/scripts/dispatch-gap-profile.ts --project <id>=<root> ... --out-json <file> --out-md <file>",
     "shell-exec-bench.ts": "谁按：任何要动「某个调用点用哪个 shell / 要不要 shell」的人或层 —— 先跑 --select 看该点在 EXEC-PROFILE 窗口里的排名与累计 wall time，再跑 --run 重生成 docs/analysis/shell-exec-bench.json，并用 --check 核 artifact 形状（10 个已测点、warmup≥10/measure≥100、每点语义 hash 齐全、globalReplacementCount=0、无 scope=global）；条件=要把某个具体调用点从 bash/dash 换成 direct exec（或反向），或要复核既有 artifact 的读数是否仍成立。⛔ 它不是「全局替换」的依据：artifact 的 schema 让全局替换不可表达，逐点 candidate 也只是【提案】，落地前仍须按任务的统一对照（同复杂度基线 tasks/h +10%、首次落地率、worker rounds P50/P95、回归/人工干预护栏）复核"
   },
