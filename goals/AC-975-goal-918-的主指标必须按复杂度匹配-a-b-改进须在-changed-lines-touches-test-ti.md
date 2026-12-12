@@ -2,7 +2,7 @@
 id: AC-975
 title: GOAL-918 的主指标必须按复杂度匹配：A/B 改进须在 changed-lines / Touches / test-tier
   的每个可评估分层内成立，两臂未分层的落地数必须显式披露
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'); const
@@ -123,6 +123,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-12T17:13:22.964Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
