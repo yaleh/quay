@@ -1263,3 +1263,60 @@ test("the real frozen artifact still declares the 36 / 72h = 0.5 quay baseline",
   assert.equal(quay.landed.acceptedTasks, 36);
   assert.equal(quay.landed.tasksPerHour, 0.5);
 });
+
+
+// ── producer identity binding (AC-977) ────────────────────────────────────────────────────────
+//
+// The carrier must bind the SOURCE that wrote it, per build. The two arms below are the two states
+// the block is allowed to have and they must not share a shape (硬规则 3b):
+//   positive (a producer copy inside <root>) ⇒ producerSha == that copy's `git hash-object`
+//   negative (no producer inside <root>)     ⇒ producerSha null + the NAMED reason, block still present
+// The literal path is spelled here (not imported) so the test does not borrow the implementation's
+// own constant to decide what the binding is supposed to name.
+
+const PRODUCER_PATH = "plugin/scripts/throughput-ab.ts";
+
+test("binding follows the producer source file it was built from", (t) => {
+  const repo = mkRepo(t);
+  commitFile(repo, "README.md", "fixture\n", {
+    date: "2026-12-06T00:00:00Z",
+    subject: "init fixture",
+  });
+  // A producer copy whose CONTENT differs from the real file. Any hardcoded sha, or a read of the
+  // real checkout instead of `root`, fails the two assertions below.
+  const copyAbs = path.join(repo, PRODUCER_PATH);
+  fs.mkdirSync(path.dirname(copyAbs), { recursive: true });
+  fs.writeFileSync(copyAbs, "// fixture copy of the producer — deliberately not the real source\n");
+  const copySha = git(repo, ["hash-object", PRODUCER_PATH]).trim();
+  const realSha = git(REPO_ROOT, ["hash-object", PRODUCER_PATH]).trim();
+  assert.notEqual(copySha, realSha, "the fixture copy must be a DIFFERENT blob than the real producer");
+
+  const b = buildCarrier({ root: repo }).producerBinding;
+  assert.equal(b.producerPath, PRODUCER_PATH);
+  assert.equal(b.producerSha, copySha, `binding must follow <root>'s source file; got ${b.producerSha}`);
+  assert.notEqual(b.producerSha, realSha, "the real checkout's sha here would be a constant, not a reading");
+  assert.equal(b.reason, null, "a bound identity carries no reason token");
+});
+
+test("unreadable producer identity is null with a named reason", (t) => {
+  const repo = mkRepo(t);
+  commitFile(repo, "README.md", "fixture\n", {
+    date: "2026-12-06T00:00:00Z",
+    subject: "init fixture",
+  });
+  assert.equal(
+    fs.existsSync(path.join(repo, PRODUCER_PATH)),
+    false,
+    "the fixture root must NOT hold a producer copy",
+  );
+
+  const b = buildCarrier({ root: repo }).producerBinding;
+  // ⛔ An OMITTED block is indistinguishable from a carrier written by an older producer — the very
+  // state AC-977 rejects — so the block's presence is asserted before its value.
+  assert.ok(b && typeof b === "object", "producerBinding must exist even when the identity is unreadable");
+  assert.equal(b.producerPath, PRODUCER_PATH);
+  assert.equal(b.producerSha, null);
+  assert.equal(b.reason, "producer-identity-unavailable");
+  assert.equal(/^[0-9a-f]{40}$/.test(b.producerSha), false, "null must not pass AC-977's 40-hex gate");
+  assert.ok(typeof b.rule === "string" && b.rule.trim().length > 0);
+});
