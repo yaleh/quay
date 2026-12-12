@@ -132,6 +132,11 @@ goal_ac: AC-972
 - `bash scripts/test.sh --for-task gap-ac972-throughput-routine-witness-anchor --allow-thin` → **exit 0**（静态检查 + scoped 用例全绿；本文件 4 条用例在日志中逐条 `✔`）。
 - `anti-drift-touches-check.ts --task gap-ac972-throughput-routine-witness-anchor --worktree <wt> --merge-target develop` → `ANTI-DRIFT OK: … 2 actual file(s), all within declared Touches (3 glob(s))`，exit 0。
 
+**8. Dark axis（ADR-007，2026-12-12 实测；本任务 delta = 1 探针规格 + 1 装配单测，未动 packages/ 依赖结构）**
+
+- L_D phase-declare: docLines=74 codeLines=201 ratio=0.37 verdict=PASS flagged=false（`git diff --numstat 44044f11a..HEAD -- plugin/probes/throughput-ab.md plugin/test/throughput-ab-probe-routine.test.mjs`）
+- L_G archguard-runner: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount=0 verdict=PASS（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .` exit 0）
+
 ### 立案轮读数（2026-12-12）
 
 - 裁定引文（2026-12-12，人）：选项 ①（重锚到 tracked 代码/probe）——见 tasks/gap-meta-call-ac-972-gitignored-quay-config-yml.md 的 ## 人的裁定。
