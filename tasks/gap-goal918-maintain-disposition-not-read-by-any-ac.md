@@ -2,7 +2,7 @@
 id: gap-goal918-maintain-disposition-not-read-by-any-ac
 title: GOAL-918 退出条件的「没有证据支持的实验以 maintain 结束」没有任何判据读：提案（选项 a）新增一条 AC，让生产载体为实验
   AC-957..AC-966 逐个记录一个证据派生的 adopted/maintain 处置
-status: done
+status: ready
 labels:
   - gap
   - goal-sufficiency
