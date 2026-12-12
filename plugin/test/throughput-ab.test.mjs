@@ -941,7 +941,7 @@ test("(n7) matched: boundary/bucket drift is a named refusal, never a silent pas
 //                                  rotated carrier is not a measured 0)
 // (m) 3b positive control: a window with ZERO interventions is a MEASURED 0.0, whereas a missing
 //     carrier is null — the two must be distinguishable on the produced block.
-// (n) candidate BELOW the headline's sample floor ⇒ evaluated:false + guardrail-candidate-sample-
+// (o) candidate BELOW the headline's sample floor ⇒ evaluated:false + guardrail-candidate-sample-
 //     too-small, every candidate reading null and every verdict not-evaluated — a 2-landing sample
 //     can never be reported as a violated bound; AT the floor the same violation shape stays a
 //     MEASURED violation (the boundary control for the floor itself).
@@ -1098,7 +1098,7 @@ test("(m) 3b control: zero interventions is a MEASURED 0.0; a missing carrier is
   assert.notEqual(none.evaluated, gz.evaluated);
 });
 
-test("(n) candidate below the headline sample floor ⇒ not measured, never a violated bound", (t) => {
+test("(o) candidate below the headline sample floor ⇒ not measured, never a violated bound", (t) => {
   // The production reading that opened gap-meta-buildguardrails: 2 candidate landings, one of them
   // rolled back and one escalated. That block used to answer evaluated:true with
   // "firstLandingRate: dropped 20.43pp > 2pp | regressionPerLandedTask: +41.38pp > 1pp" — a
@@ -1152,7 +1152,7 @@ test("(n) candidate below the headline sample floor ⇒ not measured, never a vi
   );
 });
 
-test("(n2) boundary control: floor-1 is refused, the floor itself stays a MEASURED violation", (t) => {
+test("(o2) boundary control: floor-1 is refused, the floor itself stays a MEASURED violation", (t) => {
   // Just below the floor ⇒ refused by the SAME named reason (no pass/fail over 9 landings).
   const below = buildGuardrailFixture(t, { extras: MIN_CANDIDATE_LANDED - 1 });
   const gb = buildCarrier(buildOpts(below.repo, below.artifact)).guardrails;
