@@ -2,7 +2,7 @@
 id: gap-oom-classify-spec-inline-and-touches
 title: oom-classify.ts 的 spec 是具名变量 ⇒ family-wide adoption 闸读不出 unknown
   模式；且该闸不在承载任务的 scoped gate 里
-status: todo
+status: ready
 labels:
   - gap
   - defect
