@@ -118,6 +118,15 @@ import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, re
 // 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
 // ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
 import { judgeDeps } from "./driver-filters.ts";
+// 中位数与最近秩分位数的【单一实现】—— ⛔ 不在此处内联第二份。两份 SSOT 检查器按【声明位置】
+// 判定（`plugin/test/median-ssot.test.mjs` ②、`plugin/test/dist-stats-ssot.test.mjs` ⑧b）：本文件
+// 曾为 finding 重放各写了一份局部的 median 与 p95 索引算术，两者都让 SSOT 判据变红。
+// ⚠️ 这条注释也不能写出那份索引字面量——检查器是文本扫描，散文同样命中（硬规则 2 的反面镜像）。
+import { median } from "./median.ts";
+import { nearestRankIndex } from "./dist-stats.ts";
+// `createHash("sha256").update(...).digest("hex")` 的单一实现（finding `B1`：七份同体包装）——
+// ⛔ 本任务不再加第八份，finding 身份散列直接用叶子。
+import { sha256OfString } from "./sha256.ts";
 
 /** 载体：每轮一条记录（与 quality-round.jsonl 同族，gitignored 运行时状态）。 */
 export const ROUND_CARRIER_REL = path.join(".quay", "meta-driver-round.jsonl");
@@ -3961,15 +3970,11 @@ export interface FindingIdentity {
   revision: string;
 }
 
-function findingSha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
 /** 一条 finding 的身份。`fpLength` 只在测试/重放里收窄（碰撞臂需要一个能构造出碰撞的长度）。
  *  证据在本函数里**再规范化一次**（幂等）：调用方直接构造 MetaFinding 时也不会把数字噪声带进 revision。 */
 export function findingFingerprint(f: MetaFinding, fpLength: number = FINDING_FP_LENGTH): FindingIdentity {
-  const digest = findingSha256(`${f.kind}|${f.subject}`);
-  const revision = findingSha256(JSON.stringify(canonicalEvidenceValue(f.evidence) ?? null));
+  const digest = sha256OfString(`${f.kind}|${f.subject}`);
+  const revision = sha256OfString(JSON.stringify(canonicalEvidenceValue(f.evidence) ?? null));
   return { fp: digest.slice(0, Math.max(1, fpLength)), digest, revision };
 }
 
@@ -4583,17 +4588,12 @@ export interface FindingReplayResult {
   maintainReasons: string[];
 }
 
+/** 轮时延的 p95 = 最近秩（`ceil(p·n) − 1`），索引约定来自 `dist-stats.ts` 的单一实现。
+ *  空样本 ⇒ `null`（未测），⛔ 不是 0（硬规则 6/3b）。 */
 function p95(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
-}
-
-function median(values: number[]): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+  return sorted[nearestRankIndex(sorted.length, 0.95)];
 }
 
 function outcomeLabel(o: FindingRecordedOutcome | null): string {
