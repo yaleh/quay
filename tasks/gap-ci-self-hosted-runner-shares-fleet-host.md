@@ -139,28 +139,3 @@ $ gh run list --limit 3
 - tasks/gap-ci-self-hosted-runner-shares-fleet-host.md
 
 > `plugin/test/ci-bounded-concurrency.test.mjs` 是对 workflow YAML 的静态断言（⛔ 不是新增 `plugin/scripts/*.ts`，故不触发 capability-catalog / outline / laydown 三道登记闸）；`full-suite-runner.ts` 是 fleet 侧宿主预算的声明点（本次按实情只加「CI 消费者不在此处收敛」的注释指针，指向 `docs/operations/host-budget.md`）。`plugin/test/ci-runner-env-prereqs.test.mjs` 是本任务的 **co-land collateral**：它原有的「workflow 不得钉 lane 数」不变量与本任务的落地形态直接相撞，已在同一分支内收窄（见 `### 本轮核验`），⛔ 不是无关改动。
-
-## Blocker
-
-**2026-12-12T13:13:56.387Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/send-keys-reliable.test.mjs,plugin/test/tmux-isolated.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：6d7d79ca-8d57-473d-ae05-da006a28bf9f
-
-### 第 3 轮复核（2026-12-12T13:13Z 之后续做的这一轮）——两条 tmux 红点在最终树上不可复现
-
-**本轮对最终树做了什么**（不改实现，只复核 + 取证）：`git merge --no-edit develop` ⇒ `a4002f87b`（快进 7 个提交，无冲突，AC 6/6 勾选保留）；`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`（合并后 `PREBUILT_DIST_STALE` ⇒ 按契约在 worktree 内重建）；`bash scripts/test.sh --for-task gap-ci-self-hosted-runner-shares-fleet-host --allow-thin` ⇒ `EXIT=0`，`ℹ tests 15 / pass 15 / fail 0`；`anti-drift-touches-check` ⇒ `OK: 5 actual file(s), all within declared Touches`。
-
-**AC1–AC5 本轮在最终树上逐条复跑（⛔ 不是引用旧读数）**：`ci.yml:434 exec bash scripts/test.sh --test-concurrency=16`；`ci.yml:405-406 QUAY_SERIAL_CONCURRENCY: "4"` / `QUAY_LOWCONC_CONCURRENCY: "4"`；执行步骤正文（400–440 行）`nproc` 命中 **0**；`docs/operations/host-budget.md:51` 的 CI 消费者行逐字仍在；`node --test plugin/test/ci-bounded-concurrency.test.mjs plugin/test/ci-runner-env-prereqs.test.mjs` ⇒ 15/15 绿（含 5 个 mutation 负控）。
-
-**上一轮的两条红点（`plugin/test/send-keys-reliable.test.mjs`、`plugin/test/tmux-isolated.test.mjs`）的归因读数是「不可复现」，逐条如下**：
-
-- **本分支 delta 与这两个文件零交集**：`git diff --stat $(git merge-base HEAD develop)..HEAD`（排除 tasks/goals）只有 5 个文件：`.github/workflows/ci.yml`、`docs/operations/host-budget.md`、`plugin/scripts/full-suite-runner.ts`（+12 行**纯注释**）、`plugin/test/ci-bounded-concurrency.test.mjs`（新）、`plugin/test/ci-runner-env-prereqs.test.mjs`。两个红点文件不在 diff 内，其直接 import 与 delta 无交集。
-- **同一棵树上 62 秒后的 rerun 就绿了**：`.quay/fan-in-suite-gap-ci-…~rerun-1797081096931-f8d12e.log` 只有 `select-tests-for-touches` 一条红（该条 develop 基线也红，见 develop-red-set `reds:1`）；紧接着的 baseline 重跑同样只红这一条。两个 tmux 文件在 rerun 与 baseline 中都是 ✔。
-- **隔离与并发都复现不了**：worktree 内单跑 ⇒ `tmux-isolated` 5/5 绿、`send-keys-reliable` 34/34 绿；两者各 8 份并发（共 16 个 node 进程，私有 `TMPDIR`）⇒ 16/16 exit 0。
-- **153 份历史 fan-in suite 日志里，这两条测试从未红过**：`grep -lE '✖ AC2 negative control: helper kill-server kills ONLY' .quay/fan-in-suite-*.log` 与 `'✖ AC1 e2e: fresh welcome-screen ghost text'` 各只命中本轮那 1 份。
-- **同一宿主窗口内确有第二个套件在跑**：journal `20:58:26 … run-u132950.scope - bash scripts/test.sh --buckets codebuddy-models-json-ui --test-concurrency=21`（claudecodeui 工作区的 bucket 套件，`/data/home/yale/work/claudecodeui/tasks/codebuddy-models-json-ui.md`），与本套件 20:52–21:11 重叠；同窗口 journal 还有 `tmux-spawn-*` scope 失败（`Couldn't move process … No such process`）与两次负控 oom-kill scope。
-- **歧义点如实标注**：上面这条**不能证明**是那个外部套件杀掉了本套件的 tmux server（两者 `TMPDIR` 与 server registry 各自独立，registry 杀进程按 runId 过滤）；它只证明「失败窗口内宿主上确有第二个套件 + scope 抖动」。**确切击杀者未定位**（宿主级、无逐进程见证），因此这一条按「不可复现 + 与本 delta 零交集」判定，而不是按「已找到根因」判定。
-
-⇒ **结论**：这是宿主级并发/scope 抖动的表现（正是本任务 Finding 描述的第 4 类并发源形态），⛔ 不是本分支引入。**没有改这两条测试**——它们不在 `## Touches`，改它们才是无关改动。本轮不做任何实现变更，把整棵树交回 driver 的机械 fan-in 复跑。
