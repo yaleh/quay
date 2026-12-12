@@ -43,6 +43,8 @@ import {
   COMPLEXITY_BOUNDARIES,
   EXPERIMENT_ACS,
   frontmatterOf,
+  judgeCarrierWrite,
+  main,
   readObjectsAt,
   readArmWindow,
   GOAL_AC_RE,
@@ -51,6 +53,7 @@ import {
   BASELINE_RATE_DECIMALS,
   MIN_CANDIDATE_LANDED,
   REASON,
+  WRITE_REFUSAL,
   quantizeArtifactRate,
 } from "../scripts/throughput-ab.ts";
 import { readGitExtract } from "../scripts/execution-throughput-profile.ts";
@@ -1458,4 +1461,136 @@ test("unreadable producer identity is null with a named reason", (t) => {
   assert.equal(b.reason, "producer-identity-unavailable");
   assert.equal(/^[0-9a-f]{40}$/.test(b.producerSha), false, "null must not pass AC-977's 40-hex gate");
   assert.ok(typeof b.rule === "string" && b.rule.trim().length > 0);
+});
+
+// ── write guard (task gap-meta-throughput-ab-refresh) ────────────────────────────────────────────
+//
+// The refresh routine refuses to promote an `evaluated:false` measurement onto the carrier, but the
+// producer's own write mode used to replace it unconditionally. The arm below drives the REAL entry
+// point (`main`) against a real fixture repo, so it asserts the behaviour of the documented command
+// rather than a helper's contract. The states must not share a shape:
+//   negative  evaluated:true incumbent + below-floor measurement ⇒ exit 1, BYTE-IDENTICAL carrier, reason named
+//   positive  fully-evaluated measurement                        ⇒ exit 0, carrier really replaced
+//   control   --no-write never writes; --force performs the downgrade AND announces it
+// ⛔ The negative arm's OWN premise is asserted first (`evaluated === false` + the producer's reason
+// token), otherwise a fixture that accidentally became evaluated would make the refusal pass for the
+// wrong reason (硬规则 2: dry-run the predicate against a known-true sample).
+
+function mkOutDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-throughput-ab-out-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** Drive the real CLI entry point in-process, capturing both streams (main() prints, it does not
+ *  return the document it built). */
+function runMain(argv) {
+  const stdout = [];
+  const stderr = [];
+  const log = console.log;
+  const error = console.error;
+  console.log = (...a) => stdout.push(a.map(String).join(" "));
+  console.error = (...a) => stderr.push(a.map(String).join(" "));
+  try {
+    return { code: main(argv), stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+}
+
+const mainArgs = (out, repo, artifact, extra = []) => [
+  "--out",
+  out,
+  "--root",
+  repo,
+  "--baseline-artifact",
+  artifact,
+  "--now",
+  isoAt(NOW_MS),
+  "--seed",
+  "424242",
+  "--iterations",
+  "400",
+  ...extra,
+];
+
+test("write mode must not replace an evaluated carrier with a not-evaluated measurement", (t) => {
+  // The evaluated producer state: the healthy fixture reproduces the frozen control and clears the floor.
+  const healthyRepo = buildHealthyFixture(t);
+  const artifact = writeArtifact(t);
+  const out = path.join(mkOutDir(t), "throughput-ab.json");
+
+  const first = runMain(mainArgs(out, healthyRepo, artifact));
+  assert.equal(first.code, 0, `a fresh (no incumbent) evaluated write must succeed; stderr=${first.stderr}`);
+  const evaluatedBytes = fs.readFileSync(out);
+  assert.equal(
+    JSON.parse(evaluatedBytes.toString("utf8")).evaluated,
+    true,
+    "premise: the first write must be an evaluated carrier",
+  );
+
+  // The below-floor measurement: 3 candidate landings < MIN_CANDIDATE_LANDED.
+  const belowRepo = buildHealthyFixture(t, { extras: 3 });
+  const belowDoc = buildCarrier({
+    root: belowRepo,
+    baselineArtifact: artifact,
+    nowMs: NOW_MS,
+    seed: 424242,
+    iterations: 400,
+  });
+  assert.equal(belowDoc.evaluated, false, "premise: the below-floor measurement must be evaluated:false");
+  assert.equal(belowDoc.reason, REASON.candidateSampleTooSmall);
+
+  // ── negative arm: the refusal ──
+  const refused = runMain(mainArgs(out, belowRepo, artifact));
+  assert.equal(refused.code, 1, `a downgrade must exit 1 (cannot write); stderr=${refused.stderr}`);
+  assert.match(refused.stderr, new RegExp(WRITE_REFUSAL.wouldDowngradeEvaluated), "the refusal names its reason");
+  assert.match(
+    refused.stderr,
+    new RegExp(REASON.candidateSampleTooSmall),
+    "the refusal names WHICH face was not evaluated",
+  );
+  assert.deepEqual(
+    fs.readFileSync(out),
+    evaluatedBytes,
+    "the evaluated carrier's bytes must be BYTE-IDENTICAL after a refusal",
+  );
+
+  // ── control: --no-write keeps its old behaviour even where the guard would refuse ──
+  const readOnly = runMain(mainArgs(out, belowRepo, artifact, ["--no-write"]));
+  assert.equal(readOnly.code, 0, "no-write is not a write failure");
+  assert.deepEqual(fs.readFileSync(out), evaluatedBytes, "--no-write must never touch the carrier");
+
+  // ── positive arm: a fully-evaluated measurement still writes ──
+  const written = runMain(mainArgs(out, healthyRepo, artifact));
+  assert.equal(written.code, 0, `an evaluated write must still succeed; stderr=${written.stderr}`);
+  const afterBytes = fs.readFileSync(out);
+  assert.notDeepEqual(afterBytes, evaluatedBytes, "the evaluated measurement must actually replace the carrier");
+  assert.equal(JSON.parse(afterBytes.toString("utf8")).evaluated, true);
+
+  // ── the explicit override: --force performs the downgrade and says so ──
+  const forced = runMain(mainArgs(out, belowRepo, artifact, ["--force"]));
+  assert.equal(forced.code, 0, `--force must write; stderr=${forced.stderr}`);
+  assert.match(forced.stderr, /--force/, "the override is announced, not silent");
+  assert.equal(JSON.parse(fs.readFileSync(out, "utf8")).evaluated, false, "--force really replaced the carrier");
+});
+
+test("write mode refuses to overwrite an incumbent it could not parse (never a silent destroy)", (t) => {
+  const repo = buildHealthyFixture(t);
+  const artifact = writeArtifact(t);
+  const out = path.join(mkOutDir(t), "throughput-ab.json");
+  const garbage = Buffer.from("{ not json — an incumbent this run cannot read\n");
+  fs.writeFileSync(out, garbage);
+
+  const refused = runMain(mainArgs(out, repo, artifact));
+  assert.equal(refused.code, 1, "an unreadable incumbent is a refusal, not a write");
+  assert.match(refused.stderr, new RegExp(WRITE_REFUSAL.incumbentUnreadable));
+  assert.deepEqual(fs.readFileSync(out), garbage, "bytes that were not read are not destroyed");
+
+  assert.equal(
+    judgeCarrierWrite(out, { evaluated: true }, { force: true }).allowed,
+    true,
+    "--force is the explicit override for the unreadable arm too",
+  );
 });

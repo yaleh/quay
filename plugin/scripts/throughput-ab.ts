@@ -75,9 +75,16 @@
 // Flags: --out <file> (REQUIRED) · --root <dir> (default cwd) · --baseline-artifact <file> (default
 //        <root>/docs/analysis/execution-throughput-profile-72h.json) · --now <ISO> (default: the
 //        read time) · --seed <number> · --iterations <number> (default 10000) · --json ·
-//        --no-write · --help
+//        --no-write · --force · --help
+// ⛔ WRITE GUARD (task gap-meta-throughput-ab-refresh): write mode NEVER replaces an EXISTING
+// carrier that is `evaluated:true` with a document that is not, and never overwrites bytes it could
+// not parse — the refusal is named and the carrier's bytes stay byte-identical. `--force` is the
+// explicit human override. This is the SAME judgement the refresh routine applies before its atomic
+// rename (`throughput-ab-refresh-routine.ts:637`), so the documented entry point can no longer do
+// what the routine refuses. `--no-write` and fully-evaluated writes are unchanged.
 // Exit: 0 when an artifact is produced (not-evaluated faces live IN the artifact — the same contract
-// as the profile), 1 when the artifact cannot be written, 2 on a usage error.
+// as the profile), 1 when the artifact cannot be written OR the write guard refuses, 2 on a usage
+// error.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -189,7 +196,7 @@ export type ReasonToken = (typeof REASON)[keyof typeof REASON];
 
 const USAGE =
   "usage: throughput-ab.ts --out <file> [--root <dir>] [--baseline-artifact <file>] [--now <ISO>] " +
-  "[--seed <number>] [--iterations <number>] [--json] [--no-write] [--help]";
+  "[--seed <number>] [--iterations <number>] [--json] [--no-write] [--force] [--help]";
 
 // ── arm readings ─────────────────────────────────────────────────────────────────────────────────
 
@@ -2724,10 +2731,123 @@ function readArtifactComplexityBuckets(artifactPath: string): unknown[] {
   }
 }
 
+// ── write guard ─────────────────────────────────────────────────────────────────────────────────
+//
+// The refresh routine (throughput-ab-refresh-routine.ts) NEVER lets a not-fully-evaluated document
+// reach the carrier: it runs this script read-only, validates `evaluated === true`, and only then
+// renames the staging artifact over the carrier. The script's OWN documented entry point writes the
+// carrier unconditionally, so the same downgrade the routine refuses was one hand-run (or one agent
+// following ENTRY POINT) away — and a below-floor measurement could replace an evaluated carrier,
+// which is exactly the state AC-968/970/973/974/975 read as `not-evaluated`.
+//
+// This guard closes that gap with the SAME predicate the routine uses (`evaluated === true`), so the
+// two cannot disagree about what "fully evaluated" means — one 口径, not a parallel mechanism.
+// Invariants:
+//   * no incumbent (nothing to lose)            ⇒ write
+//   * incumbent `evaluated !== true`            ⇒ write (nothing evaluatable is destroyed)
+//   * incumbent `evaluated:true` + fresh `evaluated:true` ⇒ write (superseded, not downgraded)
+//   * incumbent `evaluated:true` + fresh NOT    ⇒ REFUSE, bytes untouched, reason named
+//   * incumbent unreadable                      ⇒ REFUSE (硬规则 3b: destroying bytes we did not read
+//                                                 must not share a shape with "safe to replace")
+//   * `--force`                                 ⇒ the operator's explicit override; the write happens
+//                                                 and says so on stderr.
+
+export const WRITE_REFUSAL = {
+  wouldDowngradeEvaluated: "write-refused-would-downgrade-evaluated-carrier",
+  incumbentUnreadable: "write-refused-incumbent-carrier-unreadable",
+} as const;
+export type WriteRefusalToken = (typeof WRITE_REFUSAL)[keyof typeof WRITE_REFUSAL];
+
+export interface WriteGuardVerdict {
+  allowed: boolean;
+  reason: WriteRefusalToken | null;
+  detail: string;
+  /** The incumbent's own `evaluated` reading; `null` when there was no readable incumbent. */
+  incumbentEvaluated: boolean | null;
+  forced: boolean;
+}
+
+/** Judge ONE write of `doc` onto `outPath`. Pure except for reading the incumbent's bytes — never
+ *  writes, so a refusal leaves the carrier byte-identical by construction (the criterion asserts
+ *  this byte-for-byte). */
+export function judgeCarrierWrite(
+  outPath: string,
+  doc: { evaluated?: unknown; reason?: unknown },
+  opts: { force?: boolean } = {},
+): WriteGuardVerdict {
+  const forced = opts.force === true;
+  if (!fs.existsSync(outPath)) {
+    return {
+      allowed: true,
+      reason: null,
+      detail: `no incumbent carrier at ${outPath} — nothing is replaced`,
+      incumbentEvaluated: null,
+      forced,
+    };
+  }
+  let incumbent: unknown;
+  try {
+    incumbent = JSON.parse(fs.readFileSync(outPath, "utf8"));
+  } catch (e) {
+    const msg = `the incumbent carrier at ${outPath} could not be parsed (${(e as Error).message})`;
+    return forced
+      ? { allowed: true, reason: null, detail: `--force: replacing an UNREAD incumbent — ${msg}`, incumbentEvaluated: null, forced }
+      : {
+          allowed: false,
+          reason: WRITE_REFUSAL.incumbentUnreadable,
+          detail: `${msg}; refusing to overwrite bytes this run did not read (an evaluated carrier may be in there) — rerun with --force to override`,
+          incumbentEvaluated: null,
+          forced,
+        };
+  }
+  const rawEvaluated =
+    incumbent && typeof incumbent === "object" ? (incumbent as { evaluated?: unknown }).evaluated : undefined;
+  const incumbentEvaluated = typeof rawEvaluated === "boolean" ? rawEvaluated : null;
+  if (rawEvaluated !== true) {
+    return {
+      allowed: true,
+      reason: null,
+      detail: `the incumbent carrier is evaluated:${JSON.stringify(rawEvaluated ?? null)} — no evaluated measurement is lost`,
+      incumbentEvaluated,
+      forced,
+    };
+  }
+  const freshReason =
+    typeof doc?.reason === "string" && doc.reason.trim() !== "" ? doc.reason.trim() : "producer-not-evaluated";
+  if (doc?.evaluated === true) {
+    return {
+      allowed: true,
+      reason: null,
+      detail: "the fresh measurement is evaluated:true — the incumbent is superseded, not downgraded",
+      incumbentEvaluated: true,
+      forced,
+    };
+  }
+  if (forced) {
+    return {
+      allowed: true,
+      reason: null,
+      detail: `--force: an evaluated:true incumbent is REPLACED by a not-fully-evaluated measurement (${freshReason})`,
+      incumbentEvaluated: true,
+      forced,
+    };
+  }
+  return {
+    allowed: false,
+    reason: WRITE_REFUSAL.wouldDowngradeEvaluated,
+    detail:
+      `the incumbent carrier at ${outPath} is evaluated:true and the fresh measurement is not (${freshReason}); ` +
+      `refusing to replace an evaluated measurement with a not-evaluated one — the carrier's bytes are unchanged; ` +
+      `rerun with --force to override`,
+    incumbentEvaluated: true,
+    forced,
+  };
+}
+
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────
 
 const CLI_SPEC: CliSpec = {
-  usage: "--out <file> [--root <dir>] [--baseline-artifact <file>] [--now <ISO>] [--seed <number>] [--iterations <number>] [--json] [--no-write]",
+  usage: "--out <file> [--root <dir>] [--baseline-artifact <file>] [--now <ISO>] [--seed <number>] [--iterations <number>] [--json] [--no-write] [--force]",
   minArgs: 0,
   flags: {
     out: { type: "string", description: "artifact path (REQUIRED; use the MAIN checkout's .quay/)" },
@@ -2738,6 +2858,10 @@ const CLI_SPEC: CliSpec = {
     iterations: { type: "string", description: "bootstrap iterations (default: 10000)" },
     json: { type: "boolean", description: "print the carrier to stdout" },
     "no-write": { type: "boolean", description: "build + print only, write nothing" },
+    force: {
+      type: "boolean",
+      description: "override the write guard (replace an evaluated carrier with a not-evaluated measurement)",
+    },
   },
   unknown: "reject",
   errors: "return",
@@ -2797,6 +2921,14 @@ export function main(argv = process.argv.slice(2)): number {
   if (parsed.flags["no-write"]) {
     console.error(`--no-write: would have written ${out}`);
   } else {
+    // The write guard runs BEFORE any handle is opened on `out`: a refusal cannot leave the carrier
+    // half-written, and `--no-write` never even reads it.
+    const guard = judgeCarrierWrite(out, doc, { force: parsed.flags.force === true });
+    if (!guard.allowed) {
+      console.error(`throughput-ab: ${guard.reason} — ${guard.detail}`);
+      return 1;
+    }
+    if (guard.forced) console.error(`throughput-ab: ${guard.detail}`);
     try {
       fs.mkdirSync(path.dirname(out), { recursive: true });
       fs.writeFileSync(out, `${JSON.stringify(doc, null, 2)}\n`);
