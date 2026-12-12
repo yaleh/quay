@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-e9e3ca60
 title: "freshness-refresh: AC-239 shares the 2026-12-07T23:55:21Z upgrade-face
   record (d=169, margin 31); its only refresh path is the same run, and a
   PARTIAL run refreshes AC-238 while le"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
