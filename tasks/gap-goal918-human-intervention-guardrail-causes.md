@@ -32,6 +32,12 @@ extra: {}
 
 **稀释算术**：护栏阈值 = 每 landed task 的人工干预增幅 ≤1pp。当前候选臂 landed=91、干预 7 ⇒ 7/91 = 7.69%。要让比率 ≤1%，需 landed ≥ ceil(7/0.01) = 700，而窗口起点固定在 `2026-12-10T23:00`（基线臂终点）⇒ **在本窗口内该判据结构上不可能转绿**，除非改窗口或改护栏口径。
 
+**机械复跑（2026-12-12T17:1xZ，AC1 口径：`.quay/task-status-events.jsonl` × `tasks/<id>.md` 的 `labels`）**：窗口内 9 条 `to:needs-human` 事件归为 **goal-sufficiency 5 / meta-human-call 1 / worker-failure-or-other 3**。三类计数与逐条归类：
+- goal-sufficiency：`gap-goal918-exit-conditions-combined-heading-unreadable`、`gap-goal918-guardrails-not-read-by-any-ac`、`gap-goal918-point-estimate-threshold-not-read-by-any-ac`、`gap-goal918-complexity-matched-main-metric`、`gap-goal918-maintain-disposition-not-read-by-any-ac`；
+- meta-human-call：`gap-meta-call-ac-972-gitignored-quay-config-yml`；
+- worker-failure-or-other：`gap-fleet-concurrency-resource-scan`（labels: optimization,throughput）、`gap-resource-gate-host-psi-starves-idle-workspace`（defect）、`gap-instrument-decay-fan-in-step-trace-adjudications-expired`（defect,meta）。
+- **对选项 B 的影响（可核）**：若 B 只排除 goal-sufficiency + meta-human-call，窗口内仍有 3 条 other（landed 计入约 2–3 条）⇒ `2/91≈2.2%` 或 `3/91≈3.3%`，仍 > 1% ⇒ **B 单独不能关闭**，除非把「裁决型/不可满足型人工干预」也一并排除（更宽的收窄）。⇒ 选项 A（新阶段基线）是唯一不改护栏语义即可关闭的路径；上面的计数不替人做选择。
+
 ## AC
 
 - [ ] AC1（可复跑的分类）从 `.quay/task-status-events.jsonl` 枚举窗口内全部 `to:needs-human` 事件，按 `labels` 归类为 `goal-sufficiency` / `meta-human-call` / `worker-failure-or-other`，贴三类计数；判据可假：任一事件改类 ⇒ 计数变化。
