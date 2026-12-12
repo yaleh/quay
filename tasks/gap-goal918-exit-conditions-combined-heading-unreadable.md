@@ -2,7 +2,7 @@
 id: gap-goal918-exit-conditions-combined-heading-unreadable
 title: "GOAL-918 充分性 insufficient 跨整轮未变：退出条件实质已写下但挂在合并标题「## 统一指标与退出条件」下、机械层逐字读不到
   ⇒ 提案（选项 b）拆成逐字 ## 退出条件 + ## 统一指标"
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
@@ -133,3 +133,16 @@ $ node --experimental-strip-types plugin/scripts/task-granularity-advice.ts \
     --touches "tasks/gap-goal918-exit-conditions-combined-heading-unreadable.md" --json
 peers: []   mentions: []   substantiveInputs: []
 ```
+
+
+## Resolution（2026-12-12，人授权复核后放弃）
+
+**判定：superseded —— 机械层已经修好，本提案的事实前提过期；未执行任何 goal store 写。**
+
+- **合并标题现在能被机械层读到**：`plugin/scripts/goal-driver.ts` 已有 `headingCarriesSegment` / `isExitConditionsHeading`（commit `5b6d4b3a7`，2026-12-11 10:58:52 +0800）。
+- **实测（body 仍是原来的合并标题）**：`goalSufficiencyVerdict(GOAL-918, 10 ACs) = not-evaluated`；负控制 `goalSufficiencyVerdict(GOAL-918, []) = insufficient`；body 的二级标题逐字仍为 `## 命题 | ## 范围 | ## 非目标 | ## 统一指标与退出条件`。
+- **AC1 的前置读数已不可能产出**：它要求 apply 前同一命令读到 `verdict=insufficient`；今天 apply 前已经是 `not-evaluated`（上一条读数）。
+- **剩下的 insufficient 不在这一层**：GOAL-918 今天的 `insufficient` 来自语义判官（`.quay/goal-round.jsonl` round 36，2026-12-12T05:09:33.654Z，`{"goal":"GOAL-918","verdict":"insufficient"}`），缺的是 AC 覆盖，而不是“缺 `## 退出条件` 节”。该缺口由 `gap-goal918-guardrails-not-read-by-any-ac` 承接。
+- **未改动**：`goals/` 零改动（复核 `git status --porcelain goals/` 为空）。
+
+⇒ 本任务唯一剩余的工作只是改标题形态（cosmetic），不会改变判官的 insufficient，反而可能在 goal 正文变更时制造漂移；标 superseded。
