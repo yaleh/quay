@@ -28,7 +28,12 @@
 //   ④ carrier unreadable (unreadable / not JSON / no parseable
 //      `candidate.windowEnd`)                                  ⇒ `not-evaluated:carrier-unreadable`, zero spawn
 //   ⑤ foreign `schema`                                         ⇒ `not-evaluated:foreign-schema`, zero spawn
-//   ⑥ `age <= T`                                               ⇒ verified, `action:"current"`, zero spawn
+//   ⑤b producer identity (`AC-977`) — the carrier's `producerBinding.producerSha` vs the blob id of
+//      `<PRODUCER_REL>` (under `<root>`, the same reading the producer binds) READ THIS ROUND via
+//      `git hash-object`. `mismatch` / absent / malformed ⇒ the round is DUE even when the age is
+//      under the threshold; `unavailable` (the identity cannot be read at all) is its OWN state and
+//      never counts as a match — it falls back to the age gate alone.
+//   ⑥ `age <= T` AND the binding matches (or is unavailable)  ⇒ verified, `action:"current"`, zero spawn
 //   ⑦ halted                                                   ⇒ `not-evaluated`, zero spawn (halt gates the SPAWN)
 //   ⑧ within the durable attempt window                        ⇒ `not-evaluated`, `action:"not-due"`, zero spawn
 //   ⑨ otherwise: spawn the producer EXACTLY ONCE and:
@@ -37,6 +42,22 @@
 //        · `candidate.windowEnd` unparseable                  ⇒ `failed:window-end-unparseable`, carrier untouched
 //        · window end NOT strictly later than the incumbent    ⇒ `failed:stale-window`, carrier untouched
 //        · all three hold ⇒ atomic rename staging → carrier    ⇒ verified, `action:"refreshed"`
+//
+// ── WHY THE PRODUCER *IDENTITY* IS A SECOND DUE CLOCK (AC-977) ─────────────────────────────────
+// The age gate can only see TIME. A producer source change (the fix that landed 64 min after the
+// carrier was written — see goals/AC-977's origin) leaves the carrier's numbers superseded while
+// its `candidate.windowEnd` is still minutes old, so the age gate answers `current` and the stale
+// numbers keep being read as a live measurement. AC-977 makes the carrier carry
+// `producerBinding.producerSha`; this module is the only mechanism that can RE-MEASURE, so it must
+// read the same identity and treat a carrier that does not bind the producer ON DISK NOW as NOT
+// current — regardless of age. The comparison is five-valued (see `classifyProducerIdentity`):
+// `unavailable` (identity unreadable) is NOT `match`; it falls back to the age gate and the Fact
+// says so, because "could not judge" must not share a shape with "judged current" (hard rule 3b).
+// The durable interval window still rate-limits the spawn (a failed re-measure must not become a
+// duty cycle), so a source change becomes visible within one interval — not within the age bound.
+// The fresh measurement is validated to BIND the on-disk producer BEFORE the rename: promoting a
+// carrier that would still read as superseded is refused (`failed:producer-binding-*`), which is
+// what keeps "the fix landed but was never run" from hiding behind a successful spawn.
 //
 // ── WHY THE PRODUCER IS INVOKED READ-ONLY, AND THE ROUTINE WRITES THE STAGING ARTIFACT ─────────
 // AC(b) pins the invocation as bearing `--root <root>` and `--out <root>/.quay/throughput-ab.json`;
@@ -79,6 +100,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
 import { kernelSiblingArgv, runAsync, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
@@ -103,6 +125,14 @@ export const CARRIER_SCHEMA = "quay.goal918-throughput-ab";
 /** The producer this routine runs — resolved through the kernel's own script dir, never as a path
  *  under the workspace root (that path exists only in quay's own checkout). */
 export const PRODUCER_SIBLING = "throughput-ab.ts";
+
+/** The producer's path INSIDE the workspace root — the literal AC-977's criterion hashes and the
+ *  producer itself binds (`producerBinding.producerPath`). ⛔ Not a spawn path: the spawn is
+ *  `PRODUCER_SIBLING` through the kernel. This one exists only to READ the source identity. */
+export const PRODUCER_REL = "plugin/scripts/throughput-ab.ts";
+
+/** A git BLOB id (sha1) — the only shape a producer identity is allowed to have. */
+export const PRODUCER_SHA_RE = /^[0-9a-f]{40}$/;
 
 /** The carrier's maximum age before a re-measure is due. 6h (see the header's inequality). */
 export const DEFAULT_MAX_AGE_HOURS = 6;
@@ -283,6 +313,73 @@ export function readThroughputAbCarrier(root: string): CarrierRead {
   return { state: "ok", reason: null, detail: null, carrier, windowEnd: String(windowEndRaw), windowEndMs, raw };
 }
 
+// ── the producer identity the carrier binds, vs the producer ON DISK NOW (AC-977) ────────────────
+/** The `producerBinding` block read off a carrier (or a fresh producer document). Three states, and
+ *  they do not share a shape (hard rule 3b): `absent` (no block, or `producerSha: null` — the
+ *  producer's own "unbound" answer) vs `malformed` (a non-null claim that is not 40-hex) vs
+ *  `bound`. ⛔ `absent` never silently becomes "matches an older producer". */
+export interface ProducerBindingRead {
+  /** The 40-hex blob id the document binds; null unless `state === "bound"`. */
+  sha: string | null;
+  state: "bound" | "absent" | "malformed";
+  detail: string | null;
+}
+
+/** Read the `producerBinding` block from a parsed carrier / fresh-production document. Pure. */
+export function readProducerBindingBlock(doc: Record<string, unknown> | null | undefined): ProducerBindingRead {
+  const raw = doc?.producerBinding;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { sha: null, state: "absent", detail: doc ? "carries no producerBinding block" : "no carrier document" };
+  }
+  const sha = (raw as Record<string, unknown>).producerSha;
+  if (typeof sha === "string" && PRODUCER_SHA_RE.test(sha)) return { sha, state: "bound", detail: null };
+  if (sha === null || sha === undefined) return { sha: null, state: "absent", detail: "producerBinding.producerSha is null/absent" };
+  return { sha: null, state: "malformed", detail: `producerBinding.producerSha is ${JSON.stringify(sha)} — not a 40-hex blob id` };
+}
+
+/** The on-disk producer's identity. `unreadable` is its OWN state — an unusable git, a missing
+ *  producer file, or a non-blob answer must not read as `bound` (hard rule 3b). */
+export interface ProducerIdentityRead {
+  sha: string | null;
+  state: "bound" | "unreadable";
+  detail: string | null;
+}
+
+/** Read `<PRODUCER_REL>` (under `<root>`)'s git blob id EXACTLY the way the producer binds it
+ *  (`git -C <root> hash-object <PRODUCER_REL>`). Never throws. */
+export function readProducerIdentity(root: string): ProducerIdentityRead {
+  const abs = path.resolve(root);
+  try {
+    const out = execFileSync("git", ["-C", abs, "hash-object", PRODUCER_REL], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (PRODUCER_SHA_RE.test(out)) return { sha: out, state: "bound", detail: null };
+    return { sha: null, state: "unreadable", detail: `git hash-object answered ${JSON.stringify(out.slice(0, 80))} — not a 40-hex blob id` };
+  } catch (e) {
+    const first = String((e as Error).message ?? e).split("\n")[0];
+    return { sha: null, state: "unreadable", detail: `cannot hash ${PRODUCER_REL} in ${abs} — ${first}` };
+  }
+}
+
+/** Five-valued comparison: `unavailable` (the on-disk identity could not be read) is a DISTINCT
+ *  answer from `match`, and only it falls back to the age gate. */
+export type ProducerIdentityState = "match" | "mismatch" | "carrier-unbound" | "carrier-binding-malformed" | "unavailable";
+
+export function classifyProducerIdentity(binding: ProducerBindingRead, producer: ProducerIdentityRead): ProducerIdentityState {
+  if (producer.state !== "bound") return "unavailable";
+  if (binding.state === "absent") return "carrier-unbound";
+  if (binding.state === "malformed") return "carrier-binding-malformed";
+  return binding.sha === producer.sha ? "match" : "mismatch";
+}
+
+/** Does this identity reading force a re-measure even when `age <= maxAgeHours`? ⛔ `unavailable`
+ *  does NOT (we cannot judge it), and it must never be counted as a match either — the Fact keeps
+ *  the distinction. */
+export function producerIdentityForcesRemeasure(state: ProducerIdentityState): boolean {
+  return state === "mismatch" || state === "carrier-unbound" || state === "carrier-binding-malformed";
+}
+
 // ── producer resolution ──────────────────────────────────────────────────────────────────────────
 /** Resolve the producer to a spawnable argv. Order: an explicit argv (tests/embedders) → an
  *  explicit path → the kernel's own sibling (source tree `.ts`, installed artifact `dist/*.js`).
@@ -319,6 +416,19 @@ export interface ThroughputAbRefreshFactValue {
   afterWindowEnd: string | null;
   /** `now − beforeWindowEnd` in hours (null when unreadable). */
   ageHours: number | null;
+  /** AC-977: the on-disk producer's blob id READ THIS ROUND (`git hash-object`, the same reading
+   *  the producer binds). null ⇔ `producerIdentity === "unavailable"`. */
+  producerSha: string | null;
+  /** AC-977: the blob id the CARRIER bound BEFORE this round (null when absent/malformed). */
+  carrierProducerSha: string | null;
+  /** AC-977: five-valued comparison of the carrier's binding against `producerSha`. `unavailable`
+   *  is its own state — "could not judge" never shares a shape with "judged current" (3b). */
+  producerIdentity: ProducerIdentityState;
+  /** WHY the carrier was judged NOT current this round (`null` ⇔ the carrier WAS current, i.e.
+   *  action `current`). A stale producer identity alone forces a re-measure under the age bound. */
+  trigger: "age" | "producer-identity" | "age+producer-identity" | null;
+  /** AC-977: the blob id ON DISK after a successful promotion (null on every non-refreshed action). */
+  afterProducerSha: string | null;
   /** The producer's own named reason token (e.g. `candidate-sample-too-small`) on failure. */
   producerReason: string | null;
   /** The producer's exit code (null when it never produced one — timeout / unresolvable). */
@@ -366,6 +476,11 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     beforeWindowEnd: null,
     afterWindowEnd: null,
     ageHours: null,
+    producerSha: null,
+    carrierProducerSha: null,
+    producerIdentity: "unavailable",
+    trigger: null,
+    afterProducerSha: null,
     producerReason: null,
     producerExit: null,
     producerMs: null,
@@ -394,21 +509,53 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   const withCarrier: ThroughputAbRefreshFactValue = { ...base, beforeWindowEnd: carrier.windowEnd };
   const ageHours = (started - carrier.windowEndMs!) / 3_600_000;
 
-  // ⑥ fresh enough — ZERO spawn, and the Fact says so explicitly.
-  if (ageHours <= config.maxAgeHours) {
+  // ⑤b AC-977: the carrier must bind the producer that is ON DISK NOW. The age gate is blind to a
+  //     source change — a carrier written 64 min before the fix landed is minutes "young" and its
+  //     numbers are still superseded. The identity is read ONCE here (the same `git hash-object`
+  //     the producer binds with) and reused for the pre-promotion validation below.
+  const binding = readProducerBindingBlock(carrier.carrier);
+  const producer = readProducerIdentity(root);
+  const identity = classifyProducerIdentity(binding, producer);
+  const identityForces = producerIdentityForcesRemeasure(identity);
+  const withIdentity: ThroughputAbRefreshFactValue = {
+    ...withCarrier,
+    producerSha: producer.sha,
+    carrierProducerSha: binding.sha,
+    producerIdentity: identity,
+  };
+  /** The identity half of the due judgment, as one clause every reason can name. */
+  const identityClause =
+    identity === "match"
+      ? `producerBinding matches the on-disk producer ${String(producer.sha).slice(0, 12)}`
+      : identity === "unavailable"
+        ? `producer identity unreadable (${producer.detail}) — judged by age alone`
+        : `producerBinding is ${identity}${binding.detail ? ` (${binding.detail})` : ""}, on-disk producer ${String(producer.sha).slice(0, 12)}`;
+
+  // ⑥ fresh enough AND bound to the producer on disk — ZERO spawn, and the Fact says so explicitly.
+  if (ageHours <= config.maxAgeHours && !identityForces) {
     return stampFactOutcome(
       fact(
         "verified",
-        { ...withCarrier, action: "current", ageHours: round(ageHours) },
-        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold) — nothing spawned`,
+        { ...withIdentity, action: "current", ageHours: round(ageHours) },
+        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold) and ${identityClause} — nothing spawned`,
       ),
       "ran-empty",
     );
   }
 
+  // Why the carrier is NOT current — enumerated, never a bare boolean.
+  const trigger: ThroughputAbRefreshFactValue["trigger"] =
+    ageHours > config.maxAgeHours
+      ? (identityForces ? "age+producer-identity" : "age")
+      : "producer-identity";
+
   // ⑦ halt gates the SPAWN (observation itself keeps running).
   if (opts.halted) {
-    return fact("not-evaluated", { ...withCarrier, action: "halted", ageHours: round(ageHours) }, "halted: producer spawn suppressed (halt gates the spawn, not the routine track) — nothing spawned");
+    return fact(
+      "not-evaluated",
+      { ...withIdentity, action: "halted", ageHours: round(ageHours), trigger },
+      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; halt gates the spawn, not the routine track) — nothing spawned`,
+    );
   }
 
   // ⑧ durable attempt window: the loop's own lastRun map is in-memory, so a driver restart would
@@ -424,8 +571,8 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "not-evaluated",
-        { ...withCarrier, action: "not-due", ageHours: round(ageHours) },
-        `not due: last attempt ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
+        { ...withIdentity, action: "not-due", ageHours: round(ageHours), trigger },
+        `not due: due by ${trigger} (${identityClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
       ),
       "not-due",
     );
@@ -435,7 +582,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   const producerArgv = resolveProducerArgv({ producerArgv: opts.producerArgv, producerPath: opts.producerPath });
   if (!producerArgv) {
     return stampFactOutcome(
-      fact("failed", { ...withCarrier, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable" }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
+      fact("failed", { ...withIdentity, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable", trigger }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
       "failed",
     );
   }
@@ -455,7 +602,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   }
   const failed = (reasonToken: string, detail: string): Fact<ThroughputAbRefreshFactValue> =>
     stampFactOutcome(
-      fact("failed", { ...withCarrier, action: "failed", ageHours: round(ageHours), producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
+      fact("failed", { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
       "failed",
     );
 
@@ -505,6 +652,27 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return failed("stale-window", `the fresh measurement's windowEnd ${String(afterRaw)} is not later than the incumbent ${carrier.windowEnd}`);
   }
 
+  // AC-977: the fresh measurement must BIND the producer on disk — validated on the STAGING
+  // document BEFORE the rename, so a carrier that would still read as superseded never replaces the
+  // incumbent (and a refusal leaves the carrier byte-identical, like every other failed predicate).
+  // When the identity itself is unreadable we cannot judge the binding: promote as before and let
+  // the Fact carry `producerIdentity:"unavailable"` (⛔ never a silent "it matched").
+  const freshBinding = readProducerBindingBlock(docRec);
+  if (producer.state === "bound") {
+    if (freshBinding.state === "absent") {
+      return failed(
+        "producer-binding-missing",
+        `the fresh measurement carries no producerBinding.producerSha (${freshBinding.detail}) while the on-disk producer is ${producer.sha} — refusing to promote a carrier AC-977 would still reject`,
+      );
+    }
+    if (freshBinding.state === "malformed" || freshBinding.sha !== producer.sha) {
+      return failed(
+        "producer-binding-stale",
+        `the fresh measurement binds producer ${String(freshBinding.sha).slice(0, 12)}${freshBinding.state === "malformed" ? ` (${freshBinding.detail})` : ""} but the on-disk producer is ${producer.sha.slice(0, 12)} — refusing to promote a carrier that would still read as superseded`,
+      );
+    }
+  }
+
   // Promote: ONE same-directory rename. Then read the carrier back — the fact reports what is on
   // disk, not what we intended to write (hard rule 4c).
   try {
@@ -513,28 +681,43 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return failed("promotion-failed", `cannot rename ${STAGING_REL} onto ${CARRIER_REL} — ${(e as Error).message}`);
   }
   const readBack = readThroughputAbCarrier(root);
+  const readBackBinding = readProducerBindingBlock(readBack.carrier);
   if (readBack.state !== "ok" || readBack.windowEndMs !== afterMs) {
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withCarrier, action: "failed", ageHours: round(ageHours), producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd },
+        { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-mismatch — the carrier reads back as ${readBack.state} with windowEnd ${JSON.stringify(readBack.windowEnd)} after the promotion (expected ${String(afterRaw)})`,
       ),
       "failed",
     );
   }
+  if (producer.state === "bound" && readBackBinding.sha !== producer.sha) {
+    return stampFactOutcome(
+      fact(
+        "failed",
+        { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-binding-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        `failed:post-write-binding-mismatch — the carrier on disk binds producer ${String(readBackBinding.sha).slice(0, 12)} after the promotion (expected ${producer.sha.slice(0, 12)})`,
+      ),
+      "failed",
+    );
+  }
+  const beforeBindingLabel = binding.sha === null ? binding.state : binding.sha.slice(0, 12);
+  const afterBindingLabel = readBackBinding.sha === null ? `${readBackBinding.state} (identity unavailable)` : readBackBinding.sha.slice(0, 12);
   return stampFactOutcome(
     fact(
       "verified",
       {
-        ...withCarrier,
+        ...withIdentity,
         action: "refreshed",
         ageHours: round(ageHours),
+        trigger,
         afterWindowEnd: readBack.windowEnd,
+        afterProducerSha: readBackBinding.sha,
         producerExit: run.status,
         producerMs,
       },
-      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} (was ${round(ageHours)}h old; producer ${producerMs}ms)`,
+      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} and producerBinding ${beforeBindingLabel} -> ${afterBindingLabel} (due by ${trigger}; was ${round(ageHours)}h old; producer ${producerMs}ms)`,
     ),
     "ran-empty",
   );
