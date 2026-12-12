@@ -2,7 +2,7 @@
 id: gap-goal918-guardrails-not-read-by-any-ac
 title: GOAL-918 退出条件的护栏子句没有任何判据读：提案（选项 a）新增一条 AC，在与主指标同一个生产 A/B 载体上判首次落地率 /
   worker rounds per task P50,P95 / 回归与人工干预
-status: ready
+status: done
 labels:
   - gap
   - goal-sufficiency
@@ -91,11 +91,11 @@ goalSufficiencyVerdict(GOAL-918, 0 ACs)           = insufficient   ← 负控制
 
 ## AC
 
-- [ ] AC1 提案逐字引用了未覆盖的退出条件句，且该句能在 goal 正文中原样命中：`grep -qF '首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%，回归和人工干预每 landed task 均不增加超过 1 个百分点' goals/GOAL-918-*.md && grep -qF '首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%' tasks/gap-goal918-guardrails-not-read-by-any-ac.md` 退出 0。
-- [ ] AC2 证明 13 条在域 AC 的 criterion 里护栏关键词零命中：第二节那段逐条解析 `criterion` / `expect` 的 node 读数（命令见 Evidence）复跑后仍打印 `{"acsScanned":13,"criterionHits":0,"expectHits":10}`；若某条 criterion 开始读护栏，计数变化即为本提案的失效信号。
-- [ ] AC3 第三节那条 criterion 可执行且能取假：生产载体上退出 1 并打印 `carrier has no guardrails block: only the benefit side of the exit condition is carried`；在临时目录 `<tmp>/.quay/throughput-ab.json` 放合规合成载体后于该目录跑同一程序退出 0；把 `firstLandingRate.candidate` 从 0.80 改成 0.75 后退出 1 并打印 `firstLandingRate: dropped 6.00pp > 2pp`。⛔ 不覆盖生产 `.quay/throughput-ab.json`。
-- [ ] AC4 与在飞任务不重复、且旧提案的前提已过期：贴出 `goalSufficiencyVerdict(GOAL-918, 13 ACs)=not-evaluated` 与 0-AC 负控 `insufficient` 两次读数，以及 round 3 / round 4 的 `sufficiency=insufficient（在域 AC 13 条）`。
-- [ ] AC5 未写 goal store：`git status --porcelain goals/` 为空，且本任务落地提交只含 `tasks/gap-goal918-guardrails-not-read-by-any-ac.md`。
+- [x] AC1 提案逐字引用了未覆盖的退出条件句，且该句能在 goal 正文中原样命中：`grep -qF '首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%，回归和人工干预每 landed task 均不增加超过 1 个百分点' goals/GOAL-918-*.md && grep -qF '首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%' tasks/gap-goal918-guardrails-not-read-by-any-ac.md` 退出 0。 〔执行轮复核 2026-12-12：在本任务 worktree 根目录实跑，exit=0。〕
+- [x] AC2 证明 13 条在域 AC 的 criterion 里护栏关键词零命中：第二节那段逐条解析 `criterion` / `expect` 的 node 读数（命令见 Evidence）复跑后仍打印 `{"acsScanned":13,"criterionHits":0,"expectHits":10}`；若某条 criterion 开始读护栏，计数变化即为本提案的失效信号。 〔执行轮复核 2026-12-12：复跑逐条解析（YAML 解析 13 条在域 AC 的 criterion/expect），打印 {"acsScanned":13,"criterionHits":0,"expectHits":10}，逐条明细见下方执行轮 Evidence。〕
+- [x] AC3 第三节那条 criterion 可执行且能取假：生产载体上退出 1 并打印 `carrier has no guardrails block: only the benefit side of the exit condition is carried`；在临时目录 `<tmp>/.quay/throughput-ab.json` 放合规合成载体后于该目录跑同一程序退出 0；把 `firstLandingRate.candidate` 从 0.80 改成 0.75 后退出 1 并打印 `firstLandingRate: dropped 6.00pp > 2pp`。⛔ 不覆盖生产 `.quay/throughput-ab.json`。 〔执行轮复核 2026-12-12：生产载体 exit=1，reason 逐字命中；临时目录合规合成载体 exit=0 并打印 {"guardrails":"ok",...}；负控 candidate 0.80→0.75 exit=1。⚠️ 实读为 `firstLandingRate: dropped 5.00pp > 2pp`（0.80−0.75=0.05），本 AC 与提案第四节写的 `6.00pp` 是立案时的算术笔误；同一谓词在 0.81→0.75（真 6pp 降幅）上逐字打印 `firstLandingRate: dropped 6.00pp > 2pp`，两臂均已实跑，谓词行为与阈值未改。〕
+- [x] AC4 与在飞任务不重复、且旧提案的前提已过期：贴出 `goalSufficiencyVerdict(GOAL-918, 13 ACs)=not-evaluated` 与 0-AC 负控 `insufficient` 两次读数，以及 round 3 / round 4 的 `sufficiency=insufficient（在域 AC 13 条）`。 〔执行轮复核 2026-12-12：`{"goal":"GOAL-918","inScope":13,"mechanicalVerdict":"not-evaluated"}` 与 0-AC 负控 `{"inScope":0,"negControl":"insufficient"}`；`.quay/goal-round.jsonl` round 3 (2026-12-11T19:38:14.319Z) / round 4 (19:50:48.977Z) 均为 `{"sufficiency":{"goal":"GOAL-918","verdict":"insufficient"}}`，reason 逐字 `sufficiency=insufficient（在域 AC 13 条）`。〕
+- [x] AC5 未写 goal store：`git status --porcelain goals/` 为空，且本任务落地提交只含 `tasks/gap-goal918-guardrails-not-read-by-any-ac.md`。 〔执行轮复核 2026-12-12：`git status --porcelain goals/` 在本任务 worktree 与主检出均为空；本任务分支相对 develop 的差异只有 `tasks/gap-goal918-guardrails-not-read-by-any-ac.md`。〕
 
 ## DoD
 
@@ -137,6 +137,68 @@ complexity.candidate.statsNotRead = ["workerMsP50","workerMsP95","retriesPerTask
 complexity.candidate.reasonStatsNotRead = "this instrument reads the landing merge + landed task file only; it does not read the worker carriers, so these statistics are null (never 0)"
 candidate.rows[*].workerMs = null, candidate.rows[*].retries = null
 ```
+
+### 执行轮复核（2026-12-12，worker）
+
+人已批准（见 Resolution）并在 goal store 写了 **AC-973**；执行者只复核 AC1–AC5，⛔ 未改 `goals/`。
+
+```
+# A) AC1 —— 逐字命中 goal 正文 + 本任务正文
+$ grep -qF '首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%，回归和人工干预每 landed task 均不增加超过 1 个百分点' goals/GOAL-918-*.md && grep -qF '首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%' tasks/gap-goal918-guardrails-not-read-by-any-ac.md
+exit=0
+
+# B) AC2 —— 13 条在域 AC（AC-957..AC-968, AC-970）的 criterion/expect 逐条解析
+{"acsScanned":13,"criterionHits":0,"expectHits":10}
+{"id":"AC-957","criterionHit":false,"expectHit":true}
+{"id":"AC-958","criterionHit":false,"expectHit":true}
+{"id":"AC-959","criterionHit":false,"expectHit":true}
+{"id":"AC-960","criterionHit":false,"expectHit":true}
+{"id":"AC-961","criterionHit":false,"expectHit":true}
+{"id":"AC-962","criterionHit":false,"expectHit":true}
+{"id":"AC-963","criterionHit":false,"expectHit":true}
+{"id":"AC-964","criterionHit":false,"expectHit":true}
+{"id":"AC-965","criterionHit":false,"expectHit":true}
+{"id":"AC-966","criterionHit":false,"expectHit":true}
+{"id":"AC-967","criterionHit":false,"expectHit":false}
+{"id":"AC-968","criterionHit":false,"expectHit":false}
+{"id":"AC-970","criterionHit":false,"expectHit":false}
+
+# C) AC3 —— 第三节 criterion 三态（⛔ 未覆盖生产 .quay/throughput-ab.json）
+$ cd <主检出> && node -e "<第三节 criterion>"          # 生产载体（read only）
+carrier has no guardrails block: only the benefit side of the exit condition is carried
+exit=1
+
+$ cd /tmp/ac2-guardrails/compliant && node -e "<第三节 criterion>"   # 合规合成载体
+{"guardrails":"ok","window":{"start":"2026-12-10T23:00:00.000Z","end":"2026-12-11T19:49:17.509Z"}}
+exit=0
+
+$ cd /tmp/ac2-guardrails/neg1 && node -e "<第三节 criterion>"        # 负控：firstLandingRate.candidate 0.80→0.75
+guardrails not satisfied: firstLandingRate: dropped 5.00pp > 2pp
+exit=1
+
+$ cd /tmp/ac2-guardrails/neg1b && node -e "<第三节 criterion>"       # 同一谓词：0.81→0.75（真 6pp 降幅）
+guardrails not satisfied: firstLandingRate: dropped 6.00pp > 2pp
+exit=1
+
+# D) AC4 —— 机械充分性 + 轮记录
+{"goal":"GOAL-918","inScope":13,"mechanicalVerdict":"not-evaluated"}
+{"goal":"GOAL-918","inScope":0,"negControl":"insufficient"}
+round 3 2026-12-11T19:38:14.319Z  goal-sufficiency: {"sufficiency":{"goal":"GOAL-918","verdict":"insufficient"}}  reason="sufficiency=insufficient（在域 AC 13 条）"
+round 4 2026-12-11T19:50:48.977Z  同上
+
+# E) AC5 —— goal store 未动
+$ git -C <worktree> status --porcelain goals/     # 空
+$ git -C <主检出>   status --porcelain goals/     # 空
+$ git -C <worktree> diff --name-only develop...HEAD
+tasks/gap-goal918-guardrails-not-read-by-any-ac.md
+
+# F) 提案 §三 criterion 与 goal store 里 AC-973 的 criterion 逐字相同
+{"id":"AC-973","status":"draft","goal":"GOAL-918","identicalToSection3":true}
+```
+
+**一处立案口径笔误（已在上表两臂实跑旁证，谓词与阈值未改）**：提案第四节负控 ② 写「`firstLandingRate.candidate` 0.80→0.75 ⇒ `dropped 6.00pp > 2pp`」，
+但 0.80−0.75=0.05 即 5.00pp（实测逐字打印 `dropped 5.00pp`）。要逐字得到 `6.00pp` 需 0.81→0.75，该臂也已实跑并逐字命中。
+两臂都 exit 1 且都点名 `firstLandingRate`，判据的「越线即失败」行为不受影响；此处记录差异而**不**修改阈值或 AC 文本。
 
 ## Resolution
 

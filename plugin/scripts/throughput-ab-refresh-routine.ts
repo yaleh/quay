@@ -1,0 +1,630 @@
+#!/usr/bin/env node --experimental-strip-types
+// throughput-ab-refresh-routine.ts — GOAL-918 / AC-971: the main-metric carrier needs a WALL-CLOCK
+// producer on a standing wheel.
+//
+// THE DEFECT (measured 2026-12-12T09:03Z, main checkout): AC-971's criterion reads
+// `.quay/throughput-ab.json`'s `candidate.windowEnd` and goes red once that window ended more than
+// 24h ago — but NOTHING in the repo re-measures the carrier. `grep -rn throughput-ab plugin/
+// packages/ scripts/` hits only the producer, its unit test and the capability-catalog declaration
+// (zero callers); `grep -n throughput plugin/freshness-producers.json` = 0 (that table is the
+// FILE-ONLY commit-margin model and deliberately never executes a producer). Both producer tasks
+// (`gap-goal918-throughput-ab-production-carrier` / `gap-goal918-exclusive-arm-window`) are already
+// `done` ⇒ no future dispatch re-runs it either. AC-968 / AC-970 read only the artifact's FIELDS,
+// so once written they stay true forever while the number they report freezes at the moment the
+// optimization was first demonstrated. AC-971 is the only criterion that goes red on the wall
+// clock, and it goes red BECAUSE nothing refreshes the carrier.
+//
+// THIS MODULE is that standing producer: a Layer-1b routine of the quality driver — the same
+// declarative track as `arch_coverage_report` / `arch_cycle_report` / `design_evolution_readings` /
+// `instrument_decay` / `adr-enforcement-report` (assembled in quality-gate-driver.ts, one Fact per
+// round into `.quay/quality-round.jsonl`). Every DUE round it judges the carrier's age
+// (`now − candidate.windowEnd`); when the age exceeds the declared threshold it runs
+// `throughput-ab.ts` ONCE, validates the fresh measurement, and only then replaces the carrier.
+//
+// ── THE ROUND, IN ORDER (every early return names WHICH gate stopped it) ────────────────────────
+//   ① a malformed `loop.throughput_ab_refresh:` section        ⇒ `failed` (fail-closed), zero spawn
+//   ② `enabled:false` (kill switch)                            ⇒ `not-evaluated:disabled`, zero spawn
+//   ③ carrier absent                                           ⇒ `not-evaluated:no-carrier`, zero spawn
+//   ④ carrier unreadable (unreadable / not JSON / no parseable
+//      `candidate.windowEnd`)                                  ⇒ `not-evaluated:carrier-unreadable`, zero spawn
+//   ⑤ foreign `schema`                                         ⇒ `not-evaluated:foreign-schema`, zero spawn
+//   ⑥ `age <= T`                                               ⇒ verified, `action:"current"`, zero spawn
+//   ⑦ halted                                                   ⇒ `not-evaluated`, zero spawn (halt gates the SPAWN)
+//   ⑧ within the durable attempt window                        ⇒ `not-evaluated`, `action:"not-due"`, zero spawn
+//   ⑨ otherwise: spawn the producer EXACTLY ONCE and:
+//        · producer unresolvable / non-zero exit / timeout     ⇒ `failed:<named reason>`, carrier untouched
+//        · stdout not JSON / `evaluated:false`                 ⇒ `failed:<producer reason>`, carrier untouched
+//        · `candidate.windowEnd` unparseable                  ⇒ `failed:window-end-unparseable`, carrier untouched
+//        · window end NOT strictly later than the incumbent    ⇒ `failed:stale-window`, carrier untouched
+//        · all three hold ⇒ atomic rename staging → carrier    ⇒ verified, `action:"refreshed"`
+//
+// ── WHY THE PRODUCER IS INVOKED READ-ONLY, AND THE ROUTINE WRITES THE STAGING ARTIFACT ─────────
+// AC(b) pins the invocation as bearing `--root <root>` and `--out <root>/.quay/throughput-ab.json`;
+// AC(c)/(d) pin the harder property that a FAILED re-measure must leave the production carrier's
+// BYTES UNCHANGED. Those two are only jointly satisfiable if the producer never holds a write handle
+// on the carrier: this routine therefore invokes it in its documented read-only mode
+// (`--no-write --json`, the same form AC5 exercises by hand), writes the returned document to
+// `<root>/.quay/throughput-ab.staging.json`, validates it, and only then `rename(2)`s it onto the
+// carrier. So a producer that exits non-zero, times out, or answers `evaluated:false` can never
+// overwrite the carrier — the failure lives in the round Fact (and, when the producer did produce a
+// document, in the staging artifact for inspection), never in a "carrier is fresh again" reading.
+// ⛔ The one thing this module must never do is write `action:"refreshed"` because a re-measure
+// failed: that would wash AC-971 green and turn GOAL-918's headline number into a snapshot.
+//
+// ── THE THRESHOLD IS A FUNCTION, NOT A MAGIC NUMBER ────────────────────────────────────────────
+// `T + I + W <= 18h`, where T = the carrier's max age, I = this routine's interval, and W = the
+// producer's MEASURED wall clock (34.7s = 0.0096h, measured 2026-12-12 on the main checkout; see
+// PRODUCER_WALLCLOCK_HOURS). 18h leaves >= 6h of margin under AC-971's 24h. Defaults
+// T = 6h, I = 120m give 6 + 2 + 0.0096 = 8.01h — even if the driver is down for ~15h between two
+// refreshes the carrier cannot reach 24h. Cost is ~35s / 2h ≈ 7 min/day. A config that would break
+// the inequality is REFUSED with a named error (the bound is load-bearing in production, not only in
+// the unit test).
+//
+// ── DEFAULT-ON, CONDITIONED ON THE CARRIER EXISTING ────────────────────────────────────────────
+// The routine is assembled when `.quay/throughput-ab.json` exists OR `loop.throughput_ab_refresh:`
+// is declared. The carrier's existence IS the declaration that this workspace's main metric depends
+// on it (the `adr-enforcement-report` precedent: an already-declared thing must not need a second
+// declaration to be enforced). The optional section only tunes `interval` / `max_age_hours` or is
+// the kill switch. ⛔ `.quay/config.yml` is NOT the switch, because it is gitignored workspace state:
+// a fix that only works where someone edited an untracked file lands in "code supports it,
+// production never switched it on" — exactly the shape this task exists to remove.
+//
+// ── NOT A JUDGE ────────────────────────────────────────────────────────────────────────────────
+// This routine only WRITES the carrier. AC-968 / AC-970 / AC-971 are still adjudicated by the
+// goal-driver reading it — producer and judge stay separate (hard rule 4: the thing that produces
+// the reading never certifies it).
+//
+// ⛔ Not on the fan-in / scoped-gate / CI hot path: it spawns a 35s git-reading producer and is
+// only reachable from the quality driver's routine table.
+
+import fs from "node:fs";
+import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import { isDue, parseTrigger } from "./routine-scheduler.ts";
+import { kernelSiblingArgv, runAsync, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
+
+/** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
+export const ROUTINE_NAME = "throughput-ab-refresh";
+
+/** The carrier AC-971 reads (gitignored; `.gitignore` carries the per-carrier rule). */
+export const CARRIER_REL = path.posix.join(".quay", "throughput-ab.json");
+
+/** Where a fresh measurement lands before validation. Same directory as the carrier so the
+ *  promotion is a single-filesystem `rename(2)` (no EXDEV, no partially-written carrier). */
+export const STAGING_REL = path.posix.join(".quay", "throughput-ab.staging.json");
+
+/** The producer's declared `schema` (plugin/scripts/throughput-ab.ts). A carrier carrying anything
+ *  else is not this routine's artifact — reported as `foreign-schema`, never overwritten. */
+export const CARRIER_SCHEMA = "quay.goal918-throughput-ab";
+
+/** The producer this routine runs — resolved through the kernel's own script dir, never as a path
+ *  under the workspace root (that path exists only in quay's own checkout). */
+export const PRODUCER_SIBLING = "throughput-ab.ts";
+
+/** The carrier's maximum age before a re-measure is due. 6h (see the header's inequality). */
+export const DEFAULT_MAX_AGE_HOURS = 6;
+
+/** Default cadence: every 2h. Rounding up costs ~7 min/day of producer wall clock. */
+export const DEFAULT_INTERVAL_MINUTES = 120;
+export const INTERVAL_FLOOR_MINUTES = 60;
+
+/** The producer's MEASURED wall clock: 34.7s = 0.0096h (2026-12-12, main checkout, warm page
+ *  cache; the `--no-write` read-only form AC5 exercises). ⛔ Not a guess — the threshold inequality
+ *  `T + I + W <= 18h` is only meaningful with a measured W. */
+export const PRODUCER_WALLCLOCK_HOURS = 34.7 / 3600;
+
+/** The margin the inequality must stay under (AC-971's 24h minus >= 6h of slack). */
+export const THRESHOLD_BUDGET_HOURS = 18;
+
+/** Spawn bound: 300s ≈ 8.6x the measured 34.7s. A producer that exceeds it is `failed:timeout`
+ *  (never "slow but healthy"). */
+export const PRODUCER_TIMEOUT_MS = 300_000;
+
+/** `T + I/60 + W` — the worst-case carrier age at the moment the NEXT refresh lands, in hours.
+ *  Exported so the unit test can prove the inequality is falsifiable (a mutated T/I/W goes red)
+ *  instead of restating a constant. */
+export function refreshBudgetHours(args: {
+  maxAgeHours: number;
+  intervalMinutes: number;
+  producerWallclockHours: number;
+}): number {
+  return args.maxAgeHours + args.intervalMinutes / 60 + args.producerWallclockHours;
+}
+
+/** Does this (T, I, W) triple keep the carrier inside AC-971's 24h with the declared margin? */
+export function withinThresholdBudget(args: {
+  maxAgeHours: number;
+  intervalMinutes: number;
+  producerWallclockHours: number;
+}): boolean {
+  return refreshBudgetHours(args) <= THRESHOLD_BUDGET_HOURS;
+}
+
+// ── config: `.quay/config.yml` `loop.throughput_ab_refresh:` ──────────────────────────────────────
+export interface ThroughputAbRefreshConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+  maxAgeHours: number;
+}
+export interface ThroughputAbRefreshConfigRead {
+  present: boolean;
+  config: ThroughputAbRefreshConfig | null;
+  error: string | null;
+}
+
+const configBad = (why: string): string => `FAIL-CLOSED: loop.throughput_ab_refresh ${why}`;
+
+/** Parse ONE `loop.throughput_ab_refresh:` section. `enabled` is REQUIRED and boolean (sibling
+ *  grammar: a section that cannot say whether it is on is a bad declaration, not a default);
+ *  `interval` is `interval:<N>m` with N >= the floor; `max_age_hours` is a positive finite number
+ *  whose resulting `T + I/60 + W` must stay inside the budget — a threshold that cannot keep the
+ *  carrier fresh is REFUSED, never silently clamped. */
+export function parseThroughputAbRefreshSection(raw: unknown): { config: ThroughputAbRefreshConfig | null; error: string | null } {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { config: null, error: configBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.enabled !== "boolean") {
+    return { config: null, error: configBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
+  }
+  if (rec.enabled === false) {
+    return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES, maxAgeHours: DEFAULT_MAX_AGE_HOURS }, error: null };
+  }
+  let intervalMinutes = DEFAULT_INTERVAL_MINUTES;
+  if (rec.interval !== undefined && rec.interval !== null) {
+    if (typeof rec.interval !== "string") {
+      return { config: null, error: configBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
+    }
+    let trigger: { kind: string; minutes?: number };
+    try {
+      trigger = parseTrigger(rec.interval);
+    } catch (e) {
+      return { config: null, error: configBad(`invalid 'interval' — ${(e as Error).message}`) };
+    }
+    if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
+      return { config: null, error: configBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
+    }
+    if (trigger.minutes < INTERVAL_FLOOR_MINUTES) {
+      return { config: null, error: configBad(`interval ${trigger.minutes}m is below the ${INTERVAL_FLOOR_MINUTES}m floor — refused, not silently rounded`) };
+    }
+    intervalMinutes = trigger.minutes;
+  }
+  let maxAgeHours = DEFAULT_MAX_AGE_HOURS;
+  if (rec.max_age_hours !== undefined && rec.max_age_hours !== null) {
+    if (typeof rec.max_age_hours !== "number" || !Number.isFinite(rec.max_age_hours) || rec.max_age_hours <= 0) {
+      return { config: null, error: configBad(`'max_age_hours' must be a positive finite number (got ${JSON.stringify(rec.max_age_hours)})`) };
+    }
+    maxAgeHours = rec.max_age_hours;
+  }
+  const budget = refreshBudgetHours({ maxAgeHours, intervalMinutes, producerWallclockHours: PRODUCER_WALLCLOCK_HOURS });
+  if (!withinThresholdBudget({ maxAgeHours, intervalMinutes, producerWallclockHours: PRODUCER_WALLCLOCK_HOURS })) {
+    return {
+      config: null,
+      error: configBad(
+        `T + I/60 + W = ${maxAgeHours} + ${intervalMinutes}/60 + ${PRODUCER_WALLCLOCK_HOURS.toFixed(4)} = ${budget.toFixed(4)}h exceeds the ${THRESHOLD_BUDGET_HOURS}h budget ` +
+          `(AC-971's 24h needs >= ${(24 - THRESHOLD_BUDGET_HOURS).toFixed(0)}h of slack) — refused`,
+      ),
+    };
+  }
+  return { config: { enabled: true, intervalMinutes, maxAgeHours }, error: null };
+}
+
+/** Read `.quay/config.yml` `loop.throughput_ab_refresh:`. No config / no `loop:` / no section ⇒
+ *  `present:false` (the routine is still assembled when the carrier exists — see the header).
+ *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE). */
+export function readThroughputAbRefreshConfig(workspaceRoot: string): ThroughputAbRefreshConfigRead {
+  const configPath = path.join(workspaceRoot, ".quay", "config.yml");
+  if (!fs.existsSync(configPath)) return { present: false, config: null, error: null };
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(fs.readFileSync(configPath, "utf8"));
+  } catch (e) {
+    return { present: true, config: null, error: `FAIL-CLOSED: .quay/config.yml is malformed YAML — ${(e as Error).message}` };
+  }
+  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
+  if (loop === undefined || loop === null) return { present: false, config: null, error: null };
+  if (typeof loop !== "object" || Array.isArray(loop)) {
+    return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
+  }
+  const raw = (loop as Record<string, unknown>).throughput_ab_refresh;
+  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
+  const { config, error } = parseThroughputAbRefreshSection(raw);
+  return { present: true, config, error };
+}
+
+// ── the carrier read (five-valued: ok / missing / unreadable / foreign-schema) ───────────────────
+export interface CarrierRead {
+  /** Enumerated, never boolean (hard rule 3): "could not read it" must not share a shape with
+   *  "read it and it's fine". */
+  state: "ok" | "missing" | "unreadable" | "foreign-schema";
+  /** The AC-971 reason token that names this state (`no-carrier` / `carrier-unreadable` /
+   *  `foreign-schema`); null when `state === "ok"`. */
+  reason: string | null;
+  detail: string | null;
+  carrier: Record<string, unknown> | null;
+  windowEnd: string | null;
+  windowEndMs: number | null;
+  /** The carrier's bytes as read — the unit test uses this to prove a failed re-measure left them
+   *  byte-identical. */
+  raw: string | null;
+}
+
+/** Read + validate the carrier. Reads ONLY (never writes): the caller decides the round's fate. */
+export function readThroughputAbCarrier(root: string): CarrierRead {
+  const carrierPath = path.join(path.resolve(root), CARRIER_REL);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(carrierPath, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT") {
+      return { state: "missing", reason: "no-carrier", detail: `${CARRIER_REL} does not exist`, carrier: null, windowEnd: null, windowEndMs: null, raw: null };
+    }
+    return { state: "unreadable", reason: "carrier-unreadable", detail: `cannot read ${CARRIER_REL} — ${(e as Error).message}`, carrier: null, windowEnd: null, windowEndMs: null, raw: null };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "unreadable", reason: "carrier-unreadable", detail: `${CARRIER_REL} is not JSON — ${(e as Error).message}`, carrier: null, windowEnd: null, windowEndMs: null, raw };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { state: "unreadable", reason: "carrier-unreadable", detail: `${CARRIER_REL} is not a JSON object`, carrier: null, windowEnd: null, windowEndMs: null, raw };
+  }
+  const carrier = parsed as Record<string, unknown>;
+  if (carrier.schema !== CARRIER_SCHEMA) {
+    return {
+      state: "foreign-schema",
+      reason: "foreign-schema",
+      detail: `${CARRIER_REL} declares schema ${JSON.stringify(carrier.schema ?? null)}, not ${JSON.stringify(CARRIER_SCHEMA)} — not this routine's artifact`,
+      carrier, windowEnd: null, windowEndMs: null, raw,
+    };
+  }
+  const candidate = carrier.candidate && typeof carrier.candidate === "object" && !Array.isArray(carrier.candidate)
+    ? (carrier.candidate as Record<string, unknown>)
+    : null;
+  const windowEndRaw = candidate?.windowEnd;
+  const windowEndMs = typeof windowEndRaw === "string" ? Date.parse(windowEndRaw) : NaN;
+  if (!Number.isFinite(windowEndMs)) {
+    return {
+      state: "unreadable",
+      reason: "carrier-unreadable",
+      detail: `${CARRIER_REL} carries no parseable candidate.windowEnd (got ${JSON.stringify(windowEndRaw ?? null)}) — its age cannot be judged`,
+      carrier, windowEnd: null, windowEndMs: null, raw,
+    };
+  }
+  return { state: "ok", reason: null, detail: null, carrier, windowEnd: String(windowEndRaw), windowEndMs, raw };
+}
+
+// ── producer resolution ──────────────────────────────────────────────────────────────────────────
+/** Resolve the producer to a spawnable argv. Order: an explicit argv (tests/embedders) → an
+ *  explicit path → the kernel's own sibling (source tree `.ts`, installed artifact `dist/*.js`).
+ *  Resolvable nowhere ⇒ null, and the round records a named `failed:producer-unresolvable`
+ *  (⛔ never a silent "ran, nothing to do"). `node` in argv[0] is replaced with `process.execPath`
+ *  so a round is not defeated by a PATH with no `node` on it (the negative-control stimulus). */
+export function resolveProducerArgv(opts: { producerArgv?: string[] | null; producerPath?: string | null } = {}): string[] | null {
+  const normalize = (argv: string[]): string[] => argv.map((a, i) => (i === 0 && a === "node" ? process.execPath : a));
+  if (Array.isArray(opts.producerArgv) && opts.producerArgv.length > 0) return normalize(opts.producerArgv);
+  if (opts.producerPath) {
+    const abs = path.resolve(opts.producerPath);
+    const strip = /\.(?:ts|mts)$/.test(abs);
+    return [process.execPath, "--no-warnings", ...(strip ? ["--experimental-strip-types"] : []), abs];
+  }
+  const sibling = kernelSiblingArgv("throughput-ab.ts", []);
+  if (!sibling) return null;
+  return normalize(sibling);
+}
+
+// ── the round ────────────────────────────────────────────────────────────────────────────────────
+export interface ThroughputAbRefreshFactValue {
+  mode: "throughput-ab-refresh-round";
+  /** What this round DID — enumerated (a bare state string cannot say "refreshed" vs "still current"
+   *  vs "the re-measure failed"). AC(b)/(c) read this field. */
+  action: "current" | "refreshed" | "failed" | "disabled" | "not-due" | "halted" | "no-carrier" | "carrier-unreadable" | "foreign-schema";
+  carrierPath: string;
+  stagingPath: string;
+  schema: string;
+  maxAgeHours: number;
+  intervalMinutes: number;
+  /** The carrier's window end BEFORE this round (null when there was no readable carrier). */
+  beforeWindowEnd: string | null;
+  /** The carrier's window end AFTER a successful promotion (null on every non-refreshed action). */
+  afterWindowEnd: string | null;
+  /** `now − beforeWindowEnd` in hours (null when unreadable). */
+  ageHours: number | null;
+  /** The producer's own named reason token (e.g. `candidate-sample-too-small`) on failure. */
+  producerReason: string | null;
+  /** The producer's exit code (null when it never produced one — timeout / unresolvable). */
+  producerExit: number | null;
+  producerMs: number | null;
+}
+
+export interface RunThroughputAbRefreshOptions {
+  /** Workspace root: the carrier, the staging artifact and the durable window all live under it
+   *  (⛔ never the driver process's cwd — a driver started elsewhere would read/write ANOTHER
+   *  workspace's carrier). */
+  root: string;
+  config?: ThroughputAbRefreshConfig | null;
+  configError?: string | null;
+  /** Round context: `halted` gates the SPAWN, not the routine track (observation continues). */
+  halted?: boolean;
+  /** Test seams: the producer argv, the clock, the durable window, the spawn bound. */
+  producerArgv?: string[] | null;
+  producerPath?: string | null;
+  now?: () => number;
+  lastRunPath?: string;
+  timeoutMs?: number;
+}
+
+const round = (n: number): number => Math.round(n * 100) / 100;
+
+/** ONE due round. See the header for the ordered gate list; every early return names WHICH gate
+ *  stopped it, so "disabled", "not due", "halted", "no carrier", "current" and "refreshed" never
+ *  share a shape (hard rules 3b/9). */
+export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOptions): Promise<Fact<ThroughputAbRefreshFactValue | null>> {
+  const name = ROUTINE_NAME;
+  const now = opts.now ?? Date.now;
+  const started = now();
+  const root = path.resolve(opts.root);
+  const config = opts.config ?? { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES, maxAgeHours: DEFAULT_MAX_AGE_HOURS };
+
+  const base: ThroughputAbRefreshFactValue = {
+    mode: "throughput-ab-refresh-round",
+    action: "current",
+    carrierPath: path.join(root, CARRIER_REL),
+    stagingPath: path.join(root, STAGING_REL),
+    schema: CARRIER_SCHEMA,
+    maxAgeHours: config.maxAgeHours,
+    intervalMinutes: config.intervalMinutes,
+    beforeWindowEnd: null,
+    afterWindowEnd: null,
+    ageHours: null,
+    producerReason: null,
+    producerExit: null,
+    producerMs: null,
+  };
+  const fact = (state: Fact["state"], value: ThroughputAbRefreshFactValue, reason: string | null): Fact<ThroughputAbRefreshFactValue> => ({ name, value, state, reason });
+
+  // ① a bad declaration is `failed` (fail-closed), never a silent default.
+  if (opts.configError) return fact("failed", { ...base, action: "failed" }, `config invalid — ${opts.configError} (nothing spawned)`);
+  // ② the kill switch is OBSERVABLE (the section was declared, so the routine is assembled).
+  if (config.enabled === false) {
+    return stampFactOutcome(fact("not-evaluated", { ...base, action: "disabled" }, "disabled: loop.throughput_ab_refresh.enabled=false — nothing spawned"), "disabled");
+  }
+
+  // ③④⑤ the carrier must be readable AND ours — "could not read it" is never "fresh".
+  const carrier = readThroughputAbCarrier(root);
+  if (carrier.state === "missing") {
+    return fact("not-evaluated", { ...base, action: "no-carrier" }, `not-evaluated:no-carrier — ${carrier.detail}; nothing spawned`);
+  }
+  if (carrier.state === "unreadable") {
+    return fact("not-evaluated", { ...base, action: "carrier-unreadable" }, `not-evaluated:carrier-unreadable — ${carrier.detail}; nothing spawned`);
+  }
+  if (carrier.state === "foreign-schema") {
+    return fact("not-evaluated", { ...base, action: "foreign-schema" }, `not-evaluated:foreign-schema — ${carrier.detail}; nothing spawned`);
+  }
+
+  const withCarrier: ThroughputAbRefreshFactValue = { ...base, beforeWindowEnd: carrier.windowEnd };
+  const ageHours = (started - carrier.windowEndMs!) / 3_600_000;
+
+  // ⑥ fresh enough — ZERO spawn, and the Fact says so explicitly.
+  if (ageHours <= config.maxAgeHours) {
+    return stampFactOutcome(
+      fact(
+        "verified",
+        { ...withCarrier, action: "current", ageHours: round(ageHours) },
+        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold) — nothing spawned`,
+      ),
+      "ran-empty",
+    );
+  }
+
+  // ⑦ halt gates the SPAWN (observation itself keeps running).
+  if (opts.halted) {
+    return fact("not-evaluated", { ...withCarrier, action: "halted", ageHours: round(ageHours) }, "halted: producer spawn suppressed (halt gates the spawn, not the routine track) — nothing spawned");
+  }
+
+  // ⑧ durable attempt window: the loop's own lastRun map is in-memory, so a driver restart would
+  //    re-fire every round; the durable window lives in `.quay/routine-last-run.json` (the SAME map
+  //    the probe track and the sibling routines use). The window is advanced on EVERY attempt
+  //    (success or failure) — otherwise a persistently `evaluated:false` producer would spawn every
+  //    driver round (its 35s wall clock would become the duty cycle). The Fact's `action` keeps
+  //    "attempted and failed" distinguishable from "did not attempt".
+  const lastRunPath = opts.lastRunPath ?? path.join(root, ROUTINE_LAST_RUN_REL);
+  const last = Number(readLastRunMap(lastRunPath)[ROUTINE_NAME]);
+  if (!isDue({ kind: "interval" as const, minutes: config.intervalMinutes }, { now: started, lastRun: last })) {
+    const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / 60_000) : null;
+    return stampFactOutcome(
+      fact(
+        "not-evaluated",
+        { ...withCarrier, action: "not-due", ageHours: round(ageHours) },
+        `not due: last attempt ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
+      ),
+      "not-due",
+    );
+  }
+
+  // ⑨ the re-measure.
+  const producerArgv = resolveProducerArgv({ producerArgv: opts.producerArgv, producerPath: opts.producerPath });
+  if (!producerArgv) {
+    return stampFactOutcome(
+      fact("failed", { ...withCarrier, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable" }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
+      "failed",
+    );
+  }
+  // The producer is aimed at the carrier path in its READ-ONLY form (see the header): it prints the
+  // document, this routine writes the staging artifact and promotes it only after validation.
+  const argv = [...producerArgv, "--root", root, "--out", path.join(root, CARRIER_REL), "--no-write", "--json"];
+  const t0 = now();
+  const run = await runAsync(argv, { timeoutMs: opts.timeoutMs ?? PRODUCER_TIMEOUT_MS, collectStderr: true });
+  const producerMs = now() - t0;
+  // Advance the attempt window BEFORE judging the outcome: the attempt happened either way, and a
+  // failed attempt that did not consume the interval would spawn-storm.
+  try {
+    writeLastRun(lastRunPath, ROUTINE_NAME, started);
+  } catch {
+    /* a window we cannot persist degrades to "every round is due" — reported by the next attempt's
+       Fact, but it must not make THIS attempt's reading disappear. */
+  }
+  const failed = (reasonToken: string, detail: string): Fact<ThroughputAbRefreshFactValue> =>
+    stampFactOutcome(
+      fact("failed", { ...withCarrier, action: "failed", ageHours: round(ageHours), producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
+      "failed",
+    );
+
+  if (run.error) {
+    const timedOut = /spawn timeout/i.test(run.error.message);
+    return failed(timedOut ? "timeout" : "spawn-error", timedOut ? `producer exceeded ${opts.timeoutMs ?? PRODUCER_TIMEOUT_MS}ms` : run.error.message);
+  }
+  if (run.status !== 0) {
+    const stderr = String(run.stderr ?? "").trim().slice(0, 300);
+    return failed(`producer-exit-${run.status}`, `producer exited ${run.status}${stderr ? ` — ${stderr}` : ""}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(String(run.stdout ?? "").trim());
+  } catch (e) {
+    return failed("producer-output-unparseable", `stdout is not JSON — ${(e as Error).message}`);
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    return failed("producer-output-unparseable", "stdout is not a JSON object");
+  }
+  const docRec = doc as Record<string, unknown>;
+
+  // Persist the measurement to the staging artifact (inspectable whatever it says). A staging write
+  // failure is itself a failed round — and the carrier is still untouched.
+  try {
+    fs.mkdirSync(path.dirname(base.stagingPath), { recursive: true });
+    fs.writeFileSync(base.stagingPath, `${JSON.stringify(docRec, null, 2)}\n`, "utf8");
+  } catch (e) {
+    return failed("staging-unwritable", `cannot write ${STAGING_REL} — ${(e as Error).message}`);
+  }
+
+  if (docRec.evaluated !== true) {
+    const producerReason = typeof docRec.reason === "string" && docRec.reason.trim() !== "" ? docRec.reason.trim() : "producer-not-evaluated";
+    return failed(producerReason, `the fresh measurement is evaluated:${JSON.stringify(docRec.evaluated ?? null)} (staging artifact kept at ${STAGING_REL}, carrier untouched)`);
+  }
+  const candidate = docRec.candidate && typeof docRec.candidate === "object" && !Array.isArray(docRec.candidate)
+    ? (docRec.candidate as Record<string, unknown>)
+    : null;
+  const afterRaw = candidate?.windowEnd;
+  const afterMs = typeof afterRaw === "string" ? Date.parse(afterRaw) : NaN;
+  if (!Number.isFinite(afterMs)) {
+    return failed("window-end-unparseable", `the fresh measurement carries no parseable candidate.windowEnd (got ${JSON.stringify(afterRaw ?? null)})`);
+  }
+  // "strictly later" — a re-measure that re-derives the SAME window is not a refresh (it would
+  // otherwise report success while the carrier's freshness never advanced).
+  if (afterMs <= carrier.windowEndMs!) {
+    return failed("stale-window", `the fresh measurement's windowEnd ${String(afterRaw)} is not later than the incumbent ${carrier.windowEnd}`);
+  }
+
+  // Promote: ONE same-directory rename. Then read the carrier back — the fact reports what is on
+  // disk, not what we intended to write (hard rule 4c).
+  try {
+    fs.renameSync(base.stagingPath, base.carrierPath);
+  } catch (e) {
+    return failed("promotion-failed", `cannot rename ${STAGING_REL} onto ${CARRIER_REL} — ${(e as Error).message}`);
+  }
+  const readBack = readThroughputAbCarrier(root);
+  if (readBack.state !== "ok" || readBack.windowEndMs !== afterMs) {
+    return stampFactOutcome(
+      fact(
+        "failed",
+        { ...withCarrier, action: "failed", ageHours: round(ageHours), producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd },
+        `failed:post-write-mismatch — the carrier reads back as ${readBack.state} with windowEnd ${JSON.stringify(readBack.windowEnd)} after the promotion (expected ${String(afterRaw)})`,
+      ),
+      "failed",
+    );
+  }
+  return stampFactOutcome(
+    fact(
+      "verified",
+      {
+        ...withCarrier,
+        action: "refreshed",
+        ageHours: round(ageHours),
+        afterWindowEnd: readBack.windowEnd,
+        producerExit: run.status,
+        producerMs,
+      },
+      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} (was ${round(ageHours)}h old; producer ${producerMs}ms)`,
+    ),
+    "ran-empty",
+  );
+}
+
+// ── the routine ─────────────────────────────────────────────────────────────────────────────────
+export interface ThroughputAbRefreshRoutineOptions extends Omit<RunThroughputAbRefreshOptions, "root" | "config" | "configError"> {}
+
+/** Build the Layer-1b routine from an ALREADY-PARSED config read (the injection discipline: the
+ *  driver's routine table must not read workspace state itself). */
+export function buildThroughputAbRefreshRoutine(
+  root: string,
+  read: ThroughputAbRefreshConfigRead,
+  opts: ThroughputAbRefreshRoutineOptions = {},
+): RoutineSpec {
+  const minutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  return {
+    name: ROUTINE_NAME,
+    schedule: { kind: "interval", minutes },
+    run: async (ctx) => [
+      await runThroughputAbRefreshRound({
+        ...opts,
+        root,
+        config: read.config,
+        configError: read.error,
+        halted: ctx?.halted === true,
+      }),
+    ],
+  };
+}
+
+export interface ThroughputAbRefreshAssemblyRead {
+  present: boolean;
+  carrierPresent: boolean;
+  error: string | null;
+  enabled: boolean;
+}
+
+/** Production entry: read `.quay/config.yml` and build the routine. NEVER throws (an optional
+ *  routine track must not take down the driver's startup) — an unreadable config is reported through
+ *  `error` for the caller to surface VISIBLY (hard rules 3b/9).
+ *
+ *  `routine` is null ONLY when neither the section nor the carrier exists: an undeclared workspace
+ *  with no main-metric carrier keeps the EXACT routine set it had before. A declared section (even
+ *  `enabled:false`, even malformed) always yields a routine, and so does an existing carrier
+ *  (DEFAULT-ON — see the header for why the carrier's presence is itself the declaration). */
+export function throughputAbRefreshRoutineFromConfig(
+  root: string,
+  opts: ThroughputAbRefreshRoutineOptions = {},
+): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; carrierPresent: boolean; maxAgeHours: number } {
+  const read = readThroughputAbRefreshConfig(root);
+  const carrierPresent = fs.existsSync(path.join(path.resolve(root), CARRIER_REL));
+  const assemble = read.present || carrierPresent;
+  return {
+    routine: assemble ? buildThroughputAbRefreshRoutine(root, read, opts) : null,
+    error: read.error,
+    present: read.present,
+    enabled: assemble && read.config?.enabled !== false,
+    carrierPresent,
+    // The threshold the process actually assembled (a declared `max_age_hours` wins over the
+    // default) — the startup line must name it, not restate the default (硬规则 3b/9).
+    maxAgeHours: read.config?.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS,
+  };
+}
+
+/** The assembly line for the driver's startup log, as ONE string (hard rule 3b/9: absent /
+ *  disabled / malformed / running must not look the same in the startup log, and the cadence +
+ *  threshold + budget the process actually assembled must be readable from the reload line). */
+export function formatThroughputAbRefreshAssembly(a: ThroughputAbRefreshAssemblyRead & { intervalMinutes: number; maxAgeHours?: number }): string {
+  if (a.error !== null) return `throughput-ab-refresh 例程已装配（${a.error} — 每轮记 failed、零 spawn）`;
+  if (!a.present && !a.carrierPresent) {
+    return `未声明 loop.throughput_ab_refresh 且 ${CARRIER_REL} 不存在 — throughput-ab-refresh 例程未装配（例程表与未接此轨时逐条一致）`;
+  }
+  if (!a.enabled) return "throughput-ab-refresh 例程已装配（enabled:false — 每轮记 not-evaluated:disabled，零 spawn）";
+  const maxAge = a.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
+  const budget = refreshBudgetHours({ maxAgeHours: maxAge, intervalMinutes: a.intervalMinutes, producerWallclockHours: PRODUCER_WALLCLOCK_HOURS });
+  const declared = a.present ? "声明的节奏" : `未声明 loop.throughput_ab_refresh ⇒ 缺省节奏（default-on：${CARRIER_REL} 存在即装配）`;
+  return `throughput-ab-refresh 例程已装配（enabled, interval=${a.intervalMinutes}m, max_age=${maxAge}h, T+I/60+W=${budget.toFixed(2)}h <= ${THRESHOLD_BUDGET_HOURS}h，${declared}；report-only：每 due 轮按墙钟判龄，超阈值才 spawn 生产者一次，校验通过才 rename 覆盖载体）`;
+}

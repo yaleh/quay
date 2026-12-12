@@ -795,3 +795,10 @@ meta/*.lock
 # state, never git-tracked — the same family as goal-freshness-margin.json / worker-outcome.jsonl.
 # Per-carrier entry, deliberately: this repo has NO `.quay/` catch-all rule.
 **/.quay/throughput-ab.json
+# The refresh routine's STAGING artifact (tasks/gap-goal918-throughput-ab-carrier-freshness-refresh):
+# plugin/scripts/throughput-ab-refresh-routine.ts writes each fresh re-measure here, validates it, and
+# only then renames it onto the carrier above. It therefore exists on disk between "the producer
+# answered" and "the promotion succeeded" — and stays behind on a FAILED re-measure as the inspectable
+# record of what was measured. Runtime state of the very same family as the carrier: leaving it
+# untracked would dirty the main checkout and make fan-in's clean-tree ff refuse every task.
+**/.quay/throughput-ab.staging.json
