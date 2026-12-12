@@ -1,7 +1,7 @@
 ---
 id: gap-meta-resolveevidence
 title: meta-driver 证据闸必须接受它自己允许的数组寻址：数字下标不得让正确的 autoDrive 静默消失
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
