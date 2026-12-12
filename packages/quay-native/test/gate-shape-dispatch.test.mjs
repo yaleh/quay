@@ -68,6 +68,11 @@ const contractBody = () =>
   `## Acceptance Criteria\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
   `## Definition of Done\n${substantive("Definition of Done")}\n`;
 
+/** probe 2 (2026-12-12): author->ready now reads the SAME self-touch declaration ready-pool-check
+ *  reads. These shape tests are about shape dispatch, so every compliant body gets its own
+ *  `tasks/<id>.md` grant; the missing-Touches arm lives in gate-self-touch.test.mjs. */
+const withTouches = (body, id) => body + `## Touches\n- tasks/${id}.md\n`;
+
 test("AC1: SHAPE_REGISTRY is importable and registers contract/finding/plan with their section maps", () => {
   assert.ok(SHAPE_REGISTRY.contract);
   assert.ok(SHAPE_REGISTRY.finding);
@@ -176,7 +181,7 @@ test("detectShape classifies contract / finding / plan / proposal / unknown", ()
 test("AC2: a compliant Contract-shape task passes author->ready", () => {
   const { store, dir } = freshStore();
   try {
-    store.write("AC2-C", { title: "contract-compliant", status: "todo", body: contractBody() });
+    store.write("AC2-C", { title: "contract-compliant", status: "todo", body: withTouches(contractBody(), "AC2-C") });
     const r = store.check("AC2-C");
     assert.equal(r.shape, "contract");
     assert.equal(r.ok, true, `contract task should pass; got ${JSON.stringify(r)}`);
@@ -196,7 +201,7 @@ test("AC3: a compliant classic Plan-shape task still passes author->ready", () =
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
       `## DoD\n${substantive("DoD")}\n`;
-    store.write("AC3-P", { title: "plan-compliant", status: "todo", body });
+    store.write("AC3-P", { title: "plan-compliant", status: "todo", body: withTouches(body, "AC3-P") });
     const r = store.check("AC3-P");
     assert.equal(r.shape, "plan");
     assert.equal(r.ok, true, `plan task should pass; got ${JSON.stringify(r)}`);
@@ -213,7 +218,7 @@ test("AC6: a DIR-template (Finding) task passes author->ready — Finding satisf
       `## Plan\n${substantive("Plan")}\n` +
       `## Acceptance Criteria\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
       `## Definition of Done\n${substantive("Definition of Done")}\n`;
-    store.write("AC6-F", { title: "finding-dir-template", status: "todo", body });
+    store.write("AC6-F", { title: "finding-dir-template", status: "todo", body: withTouches(body, "AC6-F") });
     const r = store.check("AC6-F");
     assert.equal(r.shape, "finding");
     // The exact meta-cc blocking criterion: task_check(DIR-082) proposal:true.
@@ -251,7 +256,7 @@ test("CJK proposal-slot alias (gap-cjk-proposal-slot-word-boundary): `## 人的�
       "```\n" +
       `## AC\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
       `## DoD\n${substantive("DoD")}\n`;
-    store.write("CJK-PROP", { title: "cjk-proposal-slot", status: "todo", body });
+    store.write("CJK-PROP", { title: "cjk-proposal-slot", status: "todo", body: withTouches(body, "CJK-PROP") });
     const r = store.check("CJK-PROP");
     assert.equal(r.shape, "contract");
     assert.equal(
@@ -284,7 +289,7 @@ test("AC (gap-the-finding-shape-still-requires-a-plan-section): a ## Finding tas
       `## Finding\n${substantive("Finding")}\n` +
       `## Acceptance Criteria\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
       `## Definition of Done\n${substantive("Definition of Done")}\n`;
-    store.write("F-NOPLAN", { title: "finding-no-plan", status: "todo", body });
+    store.write("F-NOPLAN", { title: "finding-no-plan", status: "todo", body: withTouches(body, "F-NOPLAN") });
     const r = store.check("F-NOPLAN");
     assert.equal(r.shape, "finding");
     assert.equal(
@@ -358,18 +363,20 @@ test("AC3-per-shape: a compliant task with UNCHECKED AC boxes passes author->rea
       "```\n" +
       `## Acceptance Criteria\n- [ ] a real, checkable criterion, not checked yet\n- [ ] another real, checkable criterion, not checked yet\n` +
       `## Definition of Done\n${substantive("Definition of Done")}\n`;
-    store.write("AC3-UNK-C", { title: "contract-unchecked-ac", status: "todo", body: contractBodyUnchecked });
+    store.write("AC3-UNK-C", { title: "contract-unchecked-ac", status: "todo", body: withTouches(contractBodyUnchecked, "AC3-UNK-C") });
     const c = store.check("AC3-UNK-C");
     assert.equal(c.shape, "contract");
     assert.equal(c.ok, true, `contract shape with unchecked AC passes; got ${JSON.stringify(c)}`);
 
     store.write("AC3-UNK-P", {
       title: "plan-unchecked-ac", status: "todo",
-      body:
+      body: withTouches(
         `## Proposal\n${substantive("Proposal")}\n` +
         `## Plan\n${substantive("Plan")}\n` +
         uncheckedAc("AC") +
         `## DoD\n${substantive("DoD")}\n`,
+        "AC3-UNK-P"
+      ),
     });
     const p = store.check("AC3-UNK-P");
     assert.equal(p.shape, "plan");
@@ -377,11 +384,13 @@ test("AC3-per-shape: a compliant task with UNCHECKED AC boxes passes author->rea
 
     store.write("AC3-UNK-F", {
       title: "finding-unchecked-ac", status: "todo",
-      body:
+      body: withTouches(
         `## Finding\n${substantive("Finding")}\n` +
         `## Plan\n${substantive("Plan")}\n` +
         uncheckedAc("Acceptance Criteria") +
         `## Definition of Done\n${substantive("Definition of Done")}\n`,
+        "AC3-UNK-F"
+      ),
     });
     const f = store.check("AC3-UNK-F");
     assert.equal(f.shape, "finding");
@@ -417,7 +426,7 @@ test("AC5: unknown shape fails closed — never falls into a lenient branch", ()
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Acceptance Criteria\n- [x] a real, checkable acceptance criterion with enough words to clear the forty-character minimum content threshold comfortably\n` +
       `## Definition of Done\n${substantive("Definition of Done")}\n`;
-    store.write("AC5-PROP", { title: "proposal-shape", status: "todo", body: proposalBody });
+    store.write("AC5-PROP", { title: "proposal-shape", status: "todo", body: withTouches(proposalBody, "AC5-PROP") });
     const r = store.check("AC5-PROP");
     assert.equal(r.shape, "proposal");
     assert.equal(r.ok, true);

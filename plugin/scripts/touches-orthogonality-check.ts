@@ -33,7 +33,19 @@ const { isRuntimeArtifactPath, loadRuntimeArtifactPatterns } = await acquireCore
   "runtime-artifacts.ts",
 );
 // SINGLE-SOURCE (gap-task-body-has-n-parsers-and-no-authority): the ONE Touches bullet parser.
-import { parseTouchEntries, parseTouchEntriesWithTags, extractTouchesSection } from "./touches-parser.ts";
+import {
+  parseTouchEntries,
+  parseTouchEntriesWithTags,
+  extractTouchesSection,
+  selfTouchEntry,
+  selfTouchCheck,
+  isFixtureTask,
+  NON_DISPATCHABLE_LABELS,
+} from "./touches-parser.ts";
+// The self-touch / non-dispatchable-label judges are the ONE shared definitions in
+// packages/quay/src/domain/task-self-touch.ts. Re-export them here because ready-pool-check.ts and
+// the tests import them from THIS module's historical surface — a re-export, never a second body.
+export { selfTouchEntry, selfTouchCheck, isFixtureTask, NON_DISPATCHABLE_LABELS };
 
 // Kept for reference / callers; the authoritative test is isOverbroadDeclaration (semantic, below).
 export const OVERBROAD = new Set(["**", "*", "**/*", "./**", "**/**"]);
@@ -391,72 +403,10 @@ export function checkTouchesNarrow(taskBody) {
   return { narrow: wideGlobs.length === 0, wideGlobs };
 }
 
-/** Frontmatter `role` field (raw value, null when absent) — the compound self-touch exemption's
- *  single read of the full task text (which INCLUDES the frontmatter). `role: compound` is the
- *  explicit aggregation marker (see ready-pool-check.ts's isCompoundTask for the same judgment). */
-function frontmatterRole(taskBody) {
-  const m = String(taskBody || "").match(/^role:\s*["']?([^\s"']+)/m);
-  return m ? m[1] : null;
-}
-
-// ── self-touch check (gap-closure-could-not-run-in-task-grant-self-touches-for-ac-and-invoke-evidence) ──
-// (c) block of the three-block batch elimination: every task's `## Touches` MUST include its own
-// task file `tasks/<id>.md` — WITHOUT the `(new)` annotation. The self-file grants the executing
-// agent permission to edit its own task file at completion (tick AC checkboxes + paste its invoke
-// real-run evidence) — the AC/evidence delegation that shrinks outer closure to one DoD line per
-// task. The `(new)` ban is load-bearing: `hasAnyLandedNewTouch` fires on a `(new)`-marked entry
-// whose file exists, so a `(new)` self-file would misjudge every task as "work already landed",
-// emptying the ready pool (gap-ready-pool-check-taskworklanded-overshoot-excludes-existing-file-tasks).
-// checkTouchesPair is UNAFFECTED: the self-file is unique per task (tasks/A.md ≠ tasks/B.md), so two
-// tasks touching only their own files stay disjoint (filesDisjoint: overlaps.length === 0).
-// COMPOUND AGGREGATION (gap-compound-depsreadyfor-structural-deadlock AC3): a `role: compound`
-// parent's ## Touches delegates to its children by convention ("(compound task — see each child's own
-// ## Touches)"), so it structurally never carries a self-file. That is NOT a self-touch violation
-// (a compound is never dispatched to an executor as leaf work — 派发只认叶子) — `compound:true`
-// distinguishes "aggregate, no self-file needed" from a primitive missing its grant, so the scan /
-// slot-refill never report a compound as a false self-touch negative (invariant
-// no_self_touch_false_negative).
-export function selfTouchEntry(taskBody, taskId) {
-  const { hasSection, section } = extractTouchesSection(taskBody);
-  if (!hasSection) return null;
-  const expected = `tasks/${taskId}.md`;
-  return parseTouchEntriesWithTags(section).find((e) => e.path === expected) ?? null;
-}
-
-/** { ok, expected, entry, compound } — ok: true iff the task's Touches contains `tasks/<id>.md` and
- *  that entry carries no `(new)` tag (a `(delete)` self-file is likewise not a grant). A task whose
- *  frontmatter declares `role: compound` returns `ok:false` + `compound:true` — an aggregate that by
- *  convention carries no self-file (consumers must NOT count it as a missing self-touch). */
-export function selfTouchCheck(taskBody, taskId) {
-  const expected = `tasks/${taskId}.md`;
-  const entry = selfTouchEntry(taskBody, taskId);
-  const ok = entry !== null && entry.tag !== "new";
-  const compound = frontmatterRole(taskBody) === "compound";
-  return { ok, expected, entry, compound };
-}
-
-// True when the task frontmatter declares the `fixture` label (block list `labels:\n  - fixture` or
-// flow list `labels: [..., fixture]`). Fixtures are gate demo tasks — never real work, never
-// dispatchable — so the ready-pool scan skips them (matching ready-pool-check.ts's isFixture).
-// `ac`-labelled AC-record tasks are also non-dispatchable by kind (matching isAcRecord) — tracked
-// for gate/ledger, excluded from the pool.
-const NON_DISPATCHABLE_LABELS = ["fixture", "ac"];
-export function isFixtureTask(raw) {
-  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!fm) return false;
-  const flow = fm[1].match(/^labels:\s*\[([^\]]*)\]\s*$/m);
-  if (flow) return flow[1].split(",").some((v) => NON_DISPATCHABLE_LABELS.includes(v.trim().replace(/^["']|["']$/g, "")));
-  const lines = fm[1].split(/\r?\n/);
-  const idx = lines.findIndex((l) => /^labels:\s*$/.test(l));
-  if (idx < 0) return false;
-  for (let i = idx + 1; i < lines.length; i++) {
-    const m = lines[i].match(/^\s+-\s+(.+?)\s*$/);
-    if (m) {
-      if (NON_DISPATCHABLE_LABELS.includes(m[1].replace(/^["']|["']$/g, ""))) return true;
-    } else if (/^\S/.test(lines[i])) break; // next top-level key ends the list
-  }
-  return false;
-}
+// `frontmatterRole` / `selfTouchEntry` / `selfTouchCheck` / `isFixtureTask` /
+// `NON_DISPATCHABLE_LABELS` are imported from the shared domain leaf above. The self-touch judge's
+// body (including the `(new)` ban and the `role: compound` exemption) lives once there so
+// `task_check` and `ready-pool-check` cannot disagree on the SAME body.
 
 // Scan a tasks directory for `status: ready` tasks and return each one's self-touch status. This is
 // the AC1 static check over the READY pool: a ready task whose Touches lacks its own file is not

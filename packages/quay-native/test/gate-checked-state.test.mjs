@@ -79,7 +79,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [ ] first criterion, described with enough real prose to pass the minimum-content bar\n- [ ] second criterion, also described with enough real prose\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/CS-B.md\n`,
   });
   {
     const r = store.check("CS-B");
@@ -102,7 +103,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] first criterion, described with enough real prose to pass the minimum-content bar\n- [ ] second criterion, also described with enough real prose\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/CS-C.md\n`,
   });
   {
     const r = store.check("CS-C");
@@ -121,7 +123,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] first criterion, described with enough real prose to pass the minimum-content bar\n- [x] second criterion, also described with enough real prose\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/CS-D.md\n`,
   });
   {
     const r = store.check("CS-D");

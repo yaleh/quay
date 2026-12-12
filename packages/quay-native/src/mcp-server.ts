@@ -315,9 +315,26 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
       const { id, ...patch } = rawArgs;
       try {
         const task = store.write(id, patch);
+        // probe 2 (2026-12-12): `task_write` used to accept a body with no `## Touches` silently.
+        // It still commits the draft (staged authoring is legal), but a write that the author->ready
+        // gate now rejects carries the SAME reason as `task_check`/`ready-pool-check` in `warnings`.
+        // The task object and the success path are unchanged; this is an additive reading.
+        const gate = task ? store.check(id) : null;
+        const warnings: string[] = [];
+        if (
+          gate &&
+          gate.gate === "author->ready" &&
+          gate.ok === false &&
+          typeof gate.reason === "string" &&
+          gate.reason.startsWith("self-touch-missing-c8")
+        ) {
+          warnings.push(gate.reason);
+        }
+        const structuredContent = warnings.length > 0 ? { task, warnings } : { task };
+        const textPayload = warnings.length > 0 ? { task, warnings } : task;
         return {
-          content: [{ type: "text", text: JSON.stringify(task, null, 2) }],
-          structuredContent: { task },
+          content: [{ type: "text", text: JSON.stringify(textPayload, null, 2) }],
+          structuredContent,
         };
       } catch (err) {
         if (err && err.name === "ConflictError") {

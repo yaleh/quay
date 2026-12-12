@@ -93,6 +93,15 @@ import {
   sectionAfterHeading,
   type TaskShape,
 } from "../../quay/src/kernel/task-shape-artifacts.ts";
+// probe 2 (2026-12-12): the self-touch judge is the SAME shared domain leaf `ready-pool-check.ts`
+// uses. Before this import the product `task_check` returned `ok:true` for a body the promotion gate
+// intercepted with `self-touch-missing-c8` — the two judges read different code. The leaf is a
+// domain module both layers may import (domain-layer.test.mjs P2); no packages/ → plugin/ edge.
+import {
+  isNonDispatchableLabels,
+  selfTouchCheck,
+  selfTouchFailure,
+} from "../../quay/src/domain/task-self-touch.ts";
 
 export const VALID_STATUSES: readonly string[] = TASK_STATUSES;
 
@@ -2195,6 +2204,43 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       }
       const contractKeysOk =
         !contractKeys || Object.values(contractKeys).every(Boolean);
+      // probe 2 (2026-12-12): the author->ready gate now reads the SAME self-touch declaration the
+      // promotion gate reads. Precedence is deliberate: only a task that would otherwise PASS the
+      // artifact/AC/contract checks reaches this block, so existing failure reasons keep their
+      // meaning; a task that would pass is blocked with the promotion gate's own
+      // `self-touch-missing-c8` code instead of a green verdict the pool immediately rejects.
+      // Compound aggregates (`role: compound` frontmatter) and non-dispatchable labels
+      // (`fixture`/`ac`) are exempt exactly as in ready-pool-check.
+      let selfTouchBlock: Record<string, unknown> | null = null;
+      if (allArtifactsPresent && acHasCheckbox && contractKeysOk) {
+        const rawForRole = readRaw(id);
+        const frontmatterRole = rawForRole
+          ? (parse(rawForRole).frontmatter.role as string | undefined)
+          : undefined;
+        const nonDispatchable = isNonDispatchableLabels(
+          Array.isArray(t.labels) ? t.labels : []
+        );
+        if (!nonDispatchable) {
+          const selfTouch = selfTouchCheck(t.body, id, frontmatterRole ?? null);
+          if (!selfTouch.compound && !selfTouch.ok) {
+            selfTouchBlock = {
+              id,
+              gate,
+              ok: false,
+              shape,
+              artifacts,
+              acTotal: acCheckboxes.length,
+              acChecked: acChecked.length,
+              ...(contractKeys ? { contractKeys } : {}),
+              selfTouch,
+              reason:
+                selfTouchFailure(t.body, id, frontmatterRole ?? null) ??
+                "self-touch-missing-c8",
+            };
+          }
+        }
+      }
+      if (selfTouchBlock) return selfTouchBlock;
       const ok = allArtifactsPresent && acHasCheckbox && contractKeysOk;
       return {
         id,

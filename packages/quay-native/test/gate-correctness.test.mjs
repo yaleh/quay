@@ -89,7 +89,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/GC-C.md\n`,
   });
   {
     const r = store.check("GC-C");
@@ -202,7 +203,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [ ] first acceptance criterion, written but not yet worked\n- [ ] second acceptance criterion, written but not yet worked\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/GC-H.md\n`,
   });
   {
     const r = store.check("GC-H");

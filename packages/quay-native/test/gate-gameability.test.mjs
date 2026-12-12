@@ -75,7 +75,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] 2 + 2 === 5 (a provably false claim, checked anyway)\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/GAME-A.md\n`,
   });
   {
     const r = store.check("GAME-A");
