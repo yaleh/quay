@@ -24,17 +24,12 @@ extra:
 **修法**：把 `archive/**` 加进 `REFRESH_SNAPSHOT_EXCLUDE`（非 `!` 类 ⇒ 不复制 + 把老 worktree 里的旧副本 prune 掉），并在 `plugin/test/refresh-worktree-quay.test.mjs` 补两条断言臂。⛔ 不抬 `REFRESH_SNAPSHOT_MAX_BYTES`（这个上限刚正确地报警），⛔ 不删除 archive 里的历史段（retention 契约是“搬移、从不删除”），⛔ 不动无关文件。
 
 ## Contract
-
-改动的**唯一**代码落点：
-
-1. `plugin/scripts/refresh-worktree-quay.sh`：在 `REFRESH_SNAPSHOT_EXCLUDE` 声明内（`>>> REFRESH_SNAPSHOT_POLICY` 标记块）新增一项 `"archive/**"`，位置放在 `"!deliver-worktree-*"` 之后，并附注释说明：它是 retention 的 write history、快照只要 current state、今天无运行时读取者（`materializeAllRecords` 无调用者）、2026-12-07 人已裁定接受 live 窗口读数、以及本条实测占比（530/758 MiB）。glob 形式与 `"!node-compile-cache/**"` 同族；非 `!` 前缀 ⇒ 同时启用 prune 语义。
-2. `plugin/test/refresh-worktree-quay.test.mjs`：
-   - `makeRepo()` 的主检出 fixture 增加 `<main>/.quay/archive/verification-round.jsonl/x.jsonl.gz`（任意内容，例如 `"archived-history"`）；
-   - 新增一条测试臂（测试名含 `archive`）：刷新后 `<wt>/.quay/archive/verification-round.jsonl/x.jsonl.gz` **不存在**；
-   - 同一测试臂的 prune 半边：刷新前在 `<wt>/.quay/archive/stale/old.jsonl.gz` 预置旧副本 ⇒ 刷新后该路径 **不存在**。
-   测试臂编号用未占用的新号（例如 `AC5 —`），⛔ 不复用既有 `AC1p..AC5p` / `AC1..AC4` 编号。
-
-不变式：除声明里的一项与测试臂外，不改脚本的复制/度量逻辑；不改 bound；不改其它排除项；不改任何生产代码。
+measure snapshot-size = `bash plugin/scripts/refresh-worktree-quay.sh <worktree> --root /data/home/yale/work/quay` 的 stderr 行 `snapshot-size N bytes (bound 536870912)` 中取字段 N
+band snapshot-size = N < 536870912 字节（512 MiB 上限），且相对改动前 795825786 字节必须下降
+invariant archive-in-snapshot = `.quay/archive/**` 不进复制集；且非 `!` 类声明使 worktree 里的旧 `.quay/archive` 副本在下次 refresh 时被 prune
+invoke `node --test plugin/test/refresh-worktree-quay.test.mjs`
+control 把 `"archive/**"` 临时从 `REFRESH_SNAPSHOT_EXCLUDE` 移除 ⇒ fixture 臂转红（archive 被复制、旧副本未被 prune）；还原后转绿
+resume n/a: 本任务不改变任何 driver/轮次续跑状态；失败按 fan-in 常规路径重派
 
 ## AC
 
