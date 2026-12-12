@@ -2,7 +2,7 @@
 id: gap-goal918-human-intervention-guardrail-causes
 title: GOAL-918 的 humanIntervention 护栏 0/36→7/91 (+7.69pp>1pp)：7 次 landed 干预多为补齐
   AC 覆盖的提案/人工裁决，需裁定「新阶段基线」还是「按原因拆分护栏」
-status: needs-human
+status: done
 labels:
   - gap
   - goal-sufficiency
@@ -40,9 +40,9 @@ extra: {}
 
 ## AC
 
-- [ ] AC1（可复跑的分类）从 `.quay/task-status-events.jsonl` 枚举窗口内全部 `to:needs-human` 事件，按 `labels` 归类为 `goal-sufficiency` / `meta-human-call` / `worker-failure-or-other`，贴三类计数；判据可假：任一事件改类 ⇒ 计数变化。
-- [ ] AC2（稀释算术）贴出 `intervened / landed` 与使比率 ≤1% 所需的最小 landed 数（`ceil(intervened/0.01)`），并确认当前 landed=91、intervened=7 ⇒ 700 > 91。
-- [ ] AC3（不预设结论）执行者不得改 `## 人的裁定`、不得改护栏阈值/窗口、不得改 goal store；只提交分类读数与两条候选路径的代价。
+- [x] AC1（可复跑的分类）从 `.quay/task-status-events.jsonl` 枚举窗口内全部 `to:needs-human` 事件，按 `labels` 归类为 `goal-sufficiency` / `meta-human-call` / `worker-failure-or-other`，贴三类计数；判据可假：任一事件改类 ⇒ 计数变化。
+- [x] AC2（稀释算术）贴出 `intervened / landed` 与使比率 ≤1% 所需的最小 landed 数（`ceil(intervened/0.01)`），并确认当前 landed=91、intervened=7 ⇒ 700 > 91。
+- [x] AC3（不预设结论）执行者不得改 `## 人的裁定`、不得改护栏阈值/窗口、不得改 goal store；只提交分类读数与两条候选路径的代价。
 
 ## DoD
 
@@ -59,3 +59,12 @@ extra: {}
 ## Dark Axis
 
 该轴仍暗,理由:本条只做分类读数并把两条路径的代价交人裁定，不改变生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。
+
+## 人的裁定
+
+**2026-12-12 — 人（本会话）裁定：选项 A —— 重冻 72h 基线窗口（`2026-12-09T17:00:00Z → 2026-12-12T17:00:00Z`），保持护栏语义不变。**
+
+- 窗口选择：phase-1 的提案爆发期（12-11/12-12 的 5 条 goal-sufficiency + 1 条 meta-call 干预）落入 phase-2 基线；phase-2 候选臂从 `2026-12-12T17:00:00Z` 起，与基线臂不重叠（AC-970）。
+- 护栏语义（阈值 2pp/5%/1pp/1pp 与字段定义）逐字不变；⛔ 不采用选项 B（按原因拆分 = 降低验收强度）。
+- 后续工作（AC2）：已立案 `gap-goal918-phase2-baseline-refreeze` 落地常量 + artifact + 重测。
+- 落败立场（DoD 2）：选项 B/C 被否——B 改的是定义，C 在当前窗口不可达（`ceil(7/0.01)=700 > 91`）。
