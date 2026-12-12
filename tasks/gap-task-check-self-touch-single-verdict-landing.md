@@ -60,6 +60,7 @@ resume n/a: 本任务不改 driver 生命周期或轮次续跑状态；失败按
 - packages/quay-native/test/live-a-longform-headings.test.mjs
 - packages/quay/test/mcp-server.test.mjs
 - plugin/test-isolation-violations.txt
+- tasks/gap-task-check-self-touch-single-verdict-landing.md
 
 ## Dark Axis
 
