@@ -69,7 +69,7 @@ import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
 // 单一解析器（硬规则 5b）：⛔ 不在这里手写 token 循环 —— 家族级棘轮
 // （plugin/test/gate-script-base-adoption.test.mjs）会红。
-import { parseArgs as baseParseArgs, seededRng } from "./gate-script-base.ts";
+import { parseArgs as baseParseArgs, seededRng, isDirectEntry } from "./gate-script-base.ts";
 import { quantile, percentileOrNull, NOT_EVALUATED, type MaybeNum } from "./dist-stats.ts";
 
 export { NOT_EVALUATED, type MaybeNum };
@@ -1209,6 +1209,6 @@ export function main(argv: string[]): number {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isDirectEntry(import.meta, undefined, "shell-exec-bench")) {
   process.exit(main(process.argv.slice(2)));
 }

@@ -34,7 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { emitPass, emitFail, emitNotEvaluated, helpExit } from "./gate-script-base.ts";
+import { emitPass, emitFail, emitNotEvaluated, helpExit, isDirectEntry } from "./gate-script-base.ts";
 import { readProfilesConfig, resolveRole, type ProfilesConfig } from "./profile-policy.ts";
 import { repoRoot } from "./repo-root.ts";
 import { walkFiles } from "./fs-walk.ts";
@@ -414,6 +414,6 @@ function main(argv: string[]): number {
   );
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "profiles-role-coverage-check")) {
   process.exit(main(process.argv));
 }

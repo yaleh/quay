@@ -55,7 +55,7 @@ import { pathToFileURL } from "node:url";
 import { validateDischargeVerdict, deriveObligationId, DISCHARGE_VERDICT_SCHEMA } from "./obligation-discharge-agent.ts";
 // readJsonLines — semantic-dedup-scan finding `readjsonlines-seven-defs-three-behaviors`: this module
 // carried its own private copy; the ledger reader now lives in gate-script-base.ts, once.
-import { readJsonLines, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { readJsonLines, parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
 
 // ── generator registry — the SINGLE SOURCE the obligation set is DERIVED from (三层共用) ─────────────
 // The `condition` describes WHEN the obligation is live (needs handling). `semantic:true` means the
@@ -467,7 +467,7 @@ function main(argv: string[]): void {
 }
 
 // Run the CLI only when executed directly — importing this module (tests) must not trigger main().
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isMain = isDirectEntry(import.meta, undefined, "obligation-ledger");
 if (isMain) {
   // The WHOLE argv — the shared parser does the `slice(2)` (the convention every base caller keeps).
   main(process.argv);

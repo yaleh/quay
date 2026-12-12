@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-main-entry-guard-divergence
 title: "semantic-dedup-scan: 245 files define main but only 194 reference
   isDirectEntry; 33 files still compare import.meta.url or
   fileURLToPath(import.meta.url) against process.argv[1] wi"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

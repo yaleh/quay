@@ -48,7 +48,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { helpExit, createSelftest } from "./gate-script-base.ts";
+import { helpExit, createSelftest, isDirectEntry } from "./gate-script-base.ts";
 
 /**
  * A "verified"-class ASSERTION: an assertion of a PASS state with a subject. Positional —
@@ -241,7 +241,7 @@ export function main(argv: string[]): number {
   return ok ? 0 : 1;
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+const isDirect = isDirectEntry(import.meta, undefined, "commit-message-verified-check");
 if (isDirect) {
   process.exit(main(process.argv));
 }

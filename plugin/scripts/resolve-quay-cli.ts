@@ -63,6 +63,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathOrResolve } from "./fs-path.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 /** One normalised `quay@<marketplace>` install record entry. Unknown/missing fields are `null` —
  *  ⛔ not `""` and not `false`: "the field was not there" is not a value of that field. */
@@ -592,8 +593,5 @@ function main(argv: string[]): number {
 // Direct-invocation guard (the `capability-catalog.ts` idiom): importing this module must not run
 // the CLI or set an exit code. A guard that misfires cannot pass silently — it would print nothing
 // and exit 0, which every caller reads as "resolved".
-const isDirectInvocation =
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) &&
-  path.basename(process.argv[1]).replace(/\.(js|ts|mjs)$/, "") === "resolve-quay-cli";
+const isDirectInvocation = isDirectEntry(import.meta, undefined, "resolve-quay-cli");
 if (isDirectInvocation) process.exitCode = main(process.argv.slice(2));

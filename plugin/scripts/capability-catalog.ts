@@ -77,6 +77,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
 import { walkFiles } from "./fs-walk.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DECLARATIONS_BASENAME = "capability-catalog-declarations.json";
@@ -509,7 +510,5 @@ function main(argv: string[]): number {
 // must not run — and must not set the process exit code — merely because the module was loaded.
 // A misfiring guard cannot pass silently: the catalog would then print nothing and exit 0, which the
 // suite's own --json/--summary assertions (and the AC1c negative control) fail on immediately.
-const isDirectInvocation = process.argv[1] !== undefined
-  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-  && path.basename(process.argv[1]).replace(/\.(js|ts|mjs)$/, "") === "capability-catalog";
+const isDirectInvocation = isDirectEntry(import.meta, undefined, "capability-catalog");
 if (isDirectInvocation) process.exitCode = main(process.argv.slice(2));
