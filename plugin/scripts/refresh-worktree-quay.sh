@@ -83,6 +83,16 @@ REFRESH_SNAPSHOT_EXCLUDE=(
   # the copy loop can only ever fail on them (`cp: -r not specified`). Cache class, not prune class —
   # a real build worktree must never be deleted by a refresh.
   "!deliver-worktree-*"
+  # `archive/**` is the WRITE HISTORY `carrier-retention.ts` moves carriers into (retention moves,
+  # never deletes). A snapshot needs current state, not history — the same reason the `*-round.jsonl`
+  # live ledgers above are excluded. Measured on this host 2026-12-12: main `.quay/` snapshot口径
+  # 795,825,786 B (758 MiB, over the 512 MiB bound), of which `.quay/archive` = 555,735,697 B (530 MiB,
+  # dominated by the 2026-12-07 retention-switch segments). Excluding it needs no reader change today:
+  # no runtime reads `.quay/archive` by position (`plugin/scripts` hits are `carrier-retention.ts`
+  # itself), the only full-history entry point `materializeAllRecords` has NO caller, and 2026-12-07
+  # ruled that live-window readings are accepted (`.quay/config.yml:556-564`). NOT `!`-prefixed ⇒ it is
+  # also PRUNED from worktree snapshots made before this policy (second semantics below).
+  "archive/**"
   "manager-inbox/**"
   "outer-inbox/**"
   "*-round.jsonl"

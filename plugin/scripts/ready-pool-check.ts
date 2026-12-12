@@ -185,6 +185,10 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { parseTask, extractSection, readDependsOn, readTaskStatusAtRef, readFrontField } from "./task-schema.ts";
+// The ONE {id} → {id, body} task-store reader (task gap-routine-semantic-dedup-scan-readtasks-
+// duplicate). ⛔ never re-declare this closure locally — inner-wakeup-heartbeat-check.ts calls the
+// same import, and two copies is exactly the drift the task removed.
+import { readTaskBodiesById } from "./task-body-by-id.ts";
 // ADR-007 per-milestone predicate (tasks/gap-adr007-per-milestone-dark-axis-enforcement-gate) — the
 // pool report answers "would this ready task survive the ready→done dark-axis gate?" BEFORE it is
 // dispatched. The classification is Core's (packages/quay/src/gate/dark-axis-record.ts), reached
@@ -4620,19 +4624,14 @@ function main(argv) {
     }
   }
   const rootDir = root ? path.resolve(root) : repoRoot(process.cwd());
-  const readTasks = (ids) => {
-    const out = [];
-    for (const id of ids) {
-      const file = path.join(rootDir, "tasks", `${id}.md`);
-      if (!fs.existsSync(file)) continue; // advisory — a vanished id is not a failure
-      out.push({ id, body: fs.readFileSync(file, "utf8") });
-    }
-    return out;
-  };
-  const inFlight = readTasks(inFlightIds);
-  const closedButLive = readTasks(closedButLiveIds);
+  const tasksDir = path.join(rootDir, "tasks");
+  // The in-flight / closed-but-live id sets → {id, body}[]. The reader's ONE definition lives at
+  // task-body-by-id.ts (task gap-routine-semantic-dedup-scan-readtasks-duplicate): this file and
+  // inner-wakeup-heartbeat-check.ts used to carry two closures of the same body.
+  const inFlight = readTaskBodiesById(tasksDir, inFlightIds);
+  const closedButLive = readTaskBodiesById(tasksDir, closedButLiveIds);
   const t0 = Date.now();
-  const base = { tasksDir: path.join(rootDir, "tasks"), root: rootDir, cap, floorMult, floorCap, inFlight, closedButLive, topN, targetedId, develop, integration, master, landingStalenessMs, landingBehindThreshold, redWindowMin };
+  const base = { tasksDir, root: rootDir, cap, floorMult, floorCap, inFlight, closedButLive, topN, targetedId, develop, integration, master, landingStalenessMs, landingBehindThreshold, redWindowMin };
   // HEARTBEAT MODE (gap-ready-pool-promotion-same-class-as-slot-refill): with `--apply`, pool < floor
   // && promotions non-empty ⇒ the recommended promotions are written to disk (status todo → ready) as
   // a side effect of the unconditional tick-heartbeat run. Without it, this stays a pure detector.
