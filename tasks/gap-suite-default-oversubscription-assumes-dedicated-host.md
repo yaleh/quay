@@ -105,10 +105,3 @@ extra:
 
 - `plugin/test/*` 里三处「分享前公式形状」的 fixture（`runner-concurrency.test.mjs` 的 `withSeams`、`helpers/resource-gate-harness.mjs` 的 `withSeams`、`full-suite-runner-cgroup.test.mjs` 的一处 `runRunner` env）现在把 `QUAY_HOST_SHARE_FILE` 钉到 `plugin/test/fixtures/host-share-single.yml`（`sharers: 1`），因此它们继续断言原公式；宿主份额本身由 `plugin/test/suite-default-host-share.test.mjs` 断言。
 - 本任务刻意**不**让测试 spawn `scripts/test.sh`（test-isolation-check R3），AC5 的端到端证据因此记在上一节（人工 exec-trace 读数），单测里用「派生值 + exec 行的代码位置 pin」两半覆盖。
-
-## Blocker
-
-**2026-12-12T10:27:12.738Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
