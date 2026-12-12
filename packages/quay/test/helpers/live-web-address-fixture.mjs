@@ -41,11 +41,33 @@ export const LIVE_WEB_ADDRESS_SCRIPT = path.join(REPO_ROOT, "plugin", "scripts",
 
 /** Put the real derivation helper where a criterion run with `cwd = root` will find it:
  *  `<root>/plugin/scripts/live-web-address.ts`. A byte copy of the shipped file — the criterion's
- *  behaviour under test is then the SHIPPED one, ⛔ never a fixture re-statement of it. */
+ *  behaviour under test is then the SHIPPED one, ⛔ never a fixture re-statement of it.
+ *
+ *  ⚠️ COPY THE HELPER'S TRANSITIVE RELATIVE IMPORTS TOO, not just the file. The helper used to be
+ *  import-free; it now delegates its entry guard to the shared `isDirectEntry`
+ *  (gap-routine-semantic-dedup-scan-main-entry-guard-divergence), so a root carrying ONLY
+ *  `live-web-address.ts` models a workspace that cannot exist: the real `$root/plugin/scripts/`
+ *  always holds its sibling modules. Measured 2026-12-12: copying the file alone makes every
+ *  criterion resolve `ERR_MODULE_NOT_FOUND gate-script-base.ts` and the helper exit 1
+ *  (`carrier-helper-unavailable`), which is a fixture defect, ⛔ not a derivation failure.
+ *  The closure is walked from the real file (currently 3 files: this one + gate-script-base.ts +
+ *  git-runner.ts) so it stays honest as the helper's imports evolve. */
 export function installLiveWebAddressHelper(root) {
   const dir = path.join(root, "plugin", "scripts");
   fs.mkdirSync(dir, { recursive: true });
-  fs.copyFileSync(LIVE_WEB_ADDRESS_SCRIPT, path.join(dir, "live-web-address.ts"));
+  const seen = new Set();
+  const queue = [LIVE_WEB_ADDRESS_SCRIPT];
+  while (queue.length) {
+    const src = queue.pop();
+    if (seen.has(src)) continue;
+    seen.add(src);
+    fs.copyFileSync(src, path.join(dir, path.basename(src)));
+    const text = fs.readFileSync(src, "utf8");
+    for (const m of text.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
+      const p = path.resolve(path.dirname(src), m[1]);
+      if (fs.existsSync(p)) queue.push(p);
+    }
+  }
 }
 
 /** A git-initialised temp root (the criteria resolve `$root` with `git rev-parse --show-toplevel`),

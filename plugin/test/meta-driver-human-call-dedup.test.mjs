@@ -37,6 +37,19 @@ import {
   humanCallIdentityFromBody,
   scanOpenHumanCalls,
   HUMAN_CALL_LABEL,
+  // ── gap-meta-incremental-finding-fingerprint：finding fingerprint/增量扫描 ──
+  FINDING_FP_VERSION,
+  FINDING_WATERMARK_FORMAT,
+  META_FINDING_WATERMARK_REL,
+  normalizeFindingText,
+  findingFingerprint,
+  scanFindingsIncremental,
+  finalizeFindingWatermark,
+  readFindingWatermark,
+  writeFindingWatermark,
+  findingsFromProbeOutput,
+  replayIncrementalFindings,
+  replayThreeRoundDemo,
 } from '../scripts/meta-driver.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -226,4 +239,307 @@ test('fileDecisions(真落地): 重述的裁定不产生第二个任务文件，
     if (prev === undefined) delete process.env.QUAY_NATIVE_TASKS_DIR;
     else process.env.QUAY_NATIVE_TASKS_DIR = prev;
   }
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-incremental-finding-fingerprint — finding fingerprint / watermark / 增量扫描
+//
+// THE DEFECT THIS PINS: meta-driver 每轮把同一批 finding 重新过闸/重新立案。真实语料实测（本文件落地时
+// `.quay/meta-driver-round.jsonl` 的 354 条 meta 轮）：335 条 interpretation 只落在 35 个 (AC id, 判定类)
+// 主体上，24 条 autoDrive 落在 22 个机制词上。两个极端都必须被挡住：
+//   (a) 只按 (id,kind) 判重 ⇒ 证据真变了（verdict/status/reason 变）也被吞掉；
+//   (b) 只按散文哈希判重 ⇒ 每轮换一种讲法就是「新 finding」，实测 335/335 全不重复 ⇒ 等于没做。
+// 故身份拆成 fingerprint（主体）+ revision（材料证据）：同 fp 同 revision 才是重复；同 fp 新 revision
+// 必须当新事实处理（evidence-change）。再加两条生产上必须可判的臂：规则版本变化要**显式 rebase**
+// （⛔ 不静默沿用旧 fingerprint），watermark 损坏/丢失要退回全量扫描并点名原因（⛔ 不与「没有历史」同形）。
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** A finding whose subject/evidence we control. */
+const mkFinding = (subject, evidence, kind = 'interpretation', index = 0) => ({ kind, index, subject, evidence });
+
+/** Empty watermark (first enable). */
+const WM_MISSING = { state: 'missing', reason: 'test: first enable' };
+
+/** Temp root holding a real watermark carrier. */
+function wmRoot(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-incremental-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function seedWatermark(root, entries, fpVersion = FINDING_FP_VERSION) {
+  const w = writeFindingWatermark(root, {
+    format: FINDING_WATERMARK_FORMAT,
+    fpVersion,
+    updatedAt: '2026-12-12T00:00:00Z',
+    round: 1,
+    rebase: null,
+    entries,
+  });
+  assert.equal(w.ok, true, w.reason);
+}
+
+/** Entry as the scanner would have written it (fpLength must match the scan's, or the short-fp
+ *  collision check would compare two different display lengths). */
+function entryFor(finding, outcome, revision = findingFingerprint(finding).revision, fpLength) {
+  const id = findingFingerprint(finding, fpLength);
+  return {
+    fp: id.fp, digest: id.digest, subject: finding.subject, revisions: [revision],
+    firstSeenRound: 1, lastSeenRound: 1, seen: 1, outcome,
+  };
+}
+
+// ── 规范化：噪声被掩掉、材料差异保留（这条判据必须能取假，见下两臂）────────────────────────────
+test('normalizeFindingText: 掩时间戳/轮号/带单位计数，⛔ 不掩 exit code 与 AC id（材料差异必须留）', () => {
+  const a = normalizeFindingText('AC-935 waited 30.3 days; round 12; 2026-12-06T01:02:03Z; exit 3');
+  const b = normalizeFindingText('AC-935 waited 31.2 days; round 13; 2026-12-07T09:00:00Z; exit 3');
+  assert.equal(a, b, '只变噪声（天数/轮号/时间戳）⇒ 规范化后相同');
+  // 取假臂：材料差异必须留下痕迹。
+  assert.notEqual(
+    normalizeFindingText('acceptance failed (exit 1) — no ledger'),
+    normalizeFindingText('acceptance failed (exit 3) — goal next NOT-EVALUATED'),
+    'exit code / cause 变了 ⇒ 规范化后必须不同（否则「去重」会吞掉真实的新事实）',
+  );
+  // AC id 里的数字不是噪声（lookbehind 排除 `-` 前缀）。
+  assert.notEqual(normalizeFindingText('blocked by AC-935'), normalizeFindingText('blocked by AC-936'));
+});
+
+// ── fingerprint 与 revision 是两半 ────────────────────────────────────────────────────────────────
+test('findingFingerprint: 同主体同证据 ⇒ 同 fp 同 revision；同主体新证据 ⇒ 同 fp 新 revision', () => {
+  const a = mkFinding('AC-935|not-evaluated', { status: 'achieved', verdict: 'not-evaluated', reason: 'x 30.3 days' });
+  const restated = mkFinding('AC-935|not-evaluated', { status: 'achieved', verdict: 'not-evaluated', reason: 'x 31.2 days' });
+  const changed = mkFinding('AC-935|not-evaluated', { status: 'active', verdict: 'fail', reason: 'x 31.2 days' });
+  const ia = findingFingerprint(a);
+  const ir = findingFingerprint(restated);
+  const ic = findingFingerprint(changed);
+  assert.equal(ir.fp, ia.fp, '主体不变 ⇒ fingerprint 不变（数字噪声不制造新身份）');
+  assert.equal(ir.revision, ia.revision, '只有噪声变化 ⇒ revision 不变');
+  assert.equal(ic.fp, ia.fp, '同一主体的证据变化仍是同一 finding');
+  assert.notEqual(ic.revision, ia.revision, 'verdict 变了 ⇒ 必须生成新 revision（⛔ 不把新事实去重掉）');
+  // 不同主体 ⇒ 不同 fp（否则判重退化成拦一切）。
+  assert.notEqual(findingFingerprint(mkFinding('AC-936|not-evaluated', { status: 'x' })).fp, ia.fp);
+});
+
+// ── AC1-arm: duplicate ───────────────────────────────────────────────────────────────────────────
+test('scanFindingsIncremental(duplicate): 同 fp + 同 revision 且上次结局可沿用 ⇒ duplicate，不重跑', () => {
+  const root = wmRoot(null ?? { after: () => {} });
+  const f = mkFinding('AC-935|not-evaluated', { status: 'achieved', verdict: 'not-evaluated', reason: 'waited 30.3 days' });
+  seedWatermark(root, { [findingFingerprint(f).digest]: entryFor(f, { status: 'recorded', id: null, carrier: null, reasonClass: null }) });
+  const scan = scanFindingsIncremental([f], readFindingWatermark(root), { root, round: 2 });
+  assert.equal(scan.watermark, 'ok');
+  assert.equal(scan.rebase, null, '版本一致 + 载体可读 ⇒ 不 rebase');
+  assert.equal(scan.entries[0].outcome, 'duplicate');
+  assert.equal(scan.counts.duplicate, 1);
+  assert.match(scan.entries[0].reason, /不重跑/);
+});
+
+// ── AC1-arm: evidence-change ─────────────────────────────────────────────────────────────────────
+test('scanFindingsIncremental(evidence-change): 同 fp 新 revision ⇒ 必须重跑（⛔ 不因主体见过而吞）', () => {
+  const root = wmRoot(null ?? { after: () => {} });
+  const before = mkFinding('AC-935|not-evaluated', { status: 'achieved', verdict: 'not-evaluated', reason: 'waited 30.3 days' });
+  const after = mkFinding('AC-935|not-evaluated', { status: 'active', verdict: 'fail', reason: 'waited 31.2 days' });
+  seedWatermark(root, { [findingFingerprint(before).digest]: entryFor(before, { status: 'recorded', id: null, carrier: null, reasonClass: null }) });
+  const scan = scanFindingsIncremental([after], readFindingWatermark(root), { root, round: 2 });
+  assert.equal(scan.entries[0].outcome, 'evidence-change');
+  assert.equal(scan.counts.duplicate, 0, '新证据不得被当成重复');
+  const next = finalizeFindingWatermark(scan, () => ({ status: 'recorded', id: null, carrier: null, reasonClass: null }), { round: 2, at: '2026-12-12T01:00:00Z' });
+  assert.equal(next.entries[findingFingerprint(after).digest].revisions.length, 2, 'revision 历史必须留下两版（可审计）');
+});
+
+// ── AC1-arm: rule-version ────────────────────────────────────────────────────────────────────────
+test('scanFindingsIncremental(rule-version): 载体版本 ≠ 当前版本 ⇒ 显式 rebase，条目一律重扫', () => {
+  const root = wmRoot(null ?? { after: () => {} });
+  const f = mkFinding('AC-935|not-evaluated', { status: 'achieved' });
+  seedWatermark(root, { [findingFingerprint(f).digest]: entryFor(f, { status: 'recorded', id: null, carrier: null, reasonClass: null }) }, FINDING_FP_VERSION + 1);
+  const scan = scanFindingsIncremental([f], readFindingWatermark(root), { root, round: 2 });
+  assert.equal(scan.watermark, 'ok');
+  assert.deepEqual(scan.rebase && { from: scan.rebase.from, to: scan.rebase.to, reason: scan.rebase.reason },
+    { from: FINDING_FP_VERSION + 1, to: FINDING_FP_VERSION, reason: 'fingerprint-version-changed' },
+    '版本变化必须显式 rebase（⛔ 静默沿用旧规则的 fingerprint）');
+  assert.equal(scan.entries[0].outcome, 'rule-version-rebase', '见过的条目也必须重扫，独立于 new/duplicate 之外的取值');
+  assert.equal(scan.counts.duplicate, 0);
+});
+
+// ── AC1-arm + AC3: corrupt / missing watermark ───────────────────────────────────────────────────
+test('scanFindingsIncremental(corrupt-watermark): 损坏 ⇒ 全量扫描 + 明示 rebase（⛔ 不与「没有历史」同形）', (t) => {
+  const root = wmRoot(t);
+  const f = mkFinding('AC-935|not-evaluated', { status: 'achieved' });
+  // 载体存在但读不懂：三态里必须是 corrupt，不是 missing。
+  fs.mkdirSync(path.join(root, '.quay'), { recursive: true });
+  fs.writeFileSync(path.join(root, META_FINDING_WATERMARK_REL), '{ not json', 'utf8');
+  const read = readFindingWatermark(root);
+  assert.equal(read.state, 'corrupt');
+  const scan = scanFindingsIncremental([f], read, { root, round: 2 });
+  assert.equal(scan.watermark, 'corrupt');
+  assert.match(scan.rebase.reason, /^watermark-corrupt: /);
+  assert.equal(scan.entries[0].outcome, 'new', '损坏 ⇒ 退回全量扫描（宁可多算，⛔ 不少算）');
+  // missing 是另一个取值、另一个 rebase 原因（两件事不得同形）。
+  const missing = scanFindingsIncremental([f], { state: 'missing', reason: 'absent' }, { root, round: 3 });
+  assert.equal(missing.watermark, 'missing');
+  assert.match(missing.rebase.reason, /^watermark-missing: /);
+  assert.notEqual(missing.rebase.reason, scan.rebase.reason);
+  // 损坏层的下一层：entries 形状不对也算 corrupt（⛔ 不把它当空表）。
+  fs.writeFileSync(path.join(root, META_FINDING_WATERMARK_REL), JSON.stringify({ format: FINDING_WATERMARK_FORMAT, fpVersion: 1, entries: [] }), 'utf8');
+  assert.equal(readFindingWatermark(root).state, 'corrupt');
+});
+
+// ── AC1-arm + AC3: collision ────────────────────────────────────────────────────────────────────
+test('scanFindingsIncremental(collision): 短 fp 撞两个不同 digest ⇒ 两项都保留、都处理，并显式报告', (t) => {
+  const root = wmRoot(t);
+  // 找一个真实碰撞对（fpLength=1 ⇒ 16 个桶，几十次内必撞）——⛔ 不 mock 判定，走真实哈希。
+  const fps = new Map();
+  let pair = null;
+  for (let i = 0; i < 5000 && !pair; i++) {
+    const f = mkFinding(`AC-${i}|not-evaluated`, { status: 'achieved', verdict: `v${i}` });
+    const id = findingFingerprint(f, 1);
+    const hit = fps.get(id.fp);
+    if (hit && hit.digest !== id.digest) pair = [hit.finding, f];
+    fps.set(id.fp, { digest: id.digest, finding: f });
+  }
+  assert.ok(pair, '必须能构造出短 fp 相同的两个不同主体（否则本臂没有测到碰撞）');
+  const [first, second] = pair;
+  assert.notEqual(findingFingerprint(first).digest, findingFingerprint(second).digest);
+  // 路径 A（后到者撞已有条目）：先记下 first，再扫 second ⇒ 第二条必须判 collision。
+  seedWatermark(root, { [findingFingerprint(first).digest]: entryFor(first, { status: 'recorded', id: null, carrier: null, reasonClass: null }, undefined, 1) });
+  const hit = scanFindingsIncremental([second], readFindingWatermark(root), { root, round: 2, fpLength: 1 });
+  assert.equal(hit.counts.collision, 1, '第二条必须判 collision，⛔ 不判 duplicate');
+  assert.equal(hit.counts.duplicate, 0);
+  assert.equal(hit.collisions.length, 1);
+  assert.equal(hit.collisions[0].digests.length, 2, '碰撞报告必须点名两个 digest');
+  assert.equal(hit.collisions[0].subjects.length, 2, '碰撞报告必须点名两个主体');
+  // 路径 B（同一轮到达、且本轮是全量重扫）：两条都判 new，但碰撞仍必须被报告，且两条都留下。
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-incremental-coll-'));
+  t.after(() => fs.rmSync(fresh, { recursive: true, force: true }));
+  const scan = scanFindingsIncremental([first, second], WM_MISSING, { root: fresh, round: 1, fpLength: 1 });
+  assert.equal(scan.counts.new, 2);
+  assert.equal(scan.collisions.length, 1, '全量重扫下短 fp 相撞同样要报告');
+  assert.equal(scan.collisions[0].digests.length, 2);
+  // 两项都保留：watermark 里两条独立条目（按完整 digest 键），⛔ 后者覆盖前者。
+  const next = finalizeFindingWatermark(scan, () => ({ status: 'recorded', id: null, carrier: null, reasonClass: null }), { round: 1, at: '2026-12-12T00:00:00Z' });
+  assert.equal(Object.keys(next.entries).length, 2, '碰撞的两项都必须留下来');
+  // 下一轮两条都还在 ⇒ 各自 duplicate（身份没有互相污染）。
+  seedWatermark(fresh, next.entries);
+  const again = scanFindingsIncremental([first, second], readFindingWatermark(fresh), { root: fresh, round: 2, fpLength: 1 });
+  assert.equal(again.counts.duplicate, 2);
+  assert.equal(again.counts.collision, 0);
+});
+
+// ── 判重的等价性承重点：不可沿用的上次结局必须重算 ──────────────────────────────────────────────
+test('scanFindingsIncremental(结局不可沿用): rate/owner 拒绝与已关闭的落点 ⇒ reopen，⛔ 不跳过', (t) => {
+  const root = wmRoot(t);
+  fs.mkdirSync(path.join(root, 'tasks'), { recursive: true });
+  const rateRefused = mkFinding('AC-1|active-but-failing', { verdict: 'fail' });
+  const ownerRefused = mkFinding('AC-2|active-but-failing', { verdict: 'fail' });
+  const filed = mkFinding('AC-3|active-but-failing', { verdict: 'fail' });
+  const filedClosed = mkFinding('AC-4|active-but-failing', { verdict: 'fail' });
+  seedWatermark(root, {
+    [findingFingerprint(rateRefused).digest]: entryFor(rateRefused, { status: 'refused', id: null, carrier: null, reasonClass: 'rate' }),
+    [findingFingerprint(ownerRefused).digest]: entryFor(ownerRefused, { status: 'refused', id: null, carrier: null, reasonClass: 'owner' }),
+    [findingFingerprint(filed).digest]: entryFor(filed, { status: 'filed', id: 'gap-meta-open', carrier: 'task', reasonClass: null }),
+    [findingFingerprint(filedClosed).digest]: entryFor(filedClosed, { status: 'filed', id: 'gap-meta-closed', carrier: 'task', reasonClass: null }),
+  });
+  fs.writeFileSync(path.join(root, 'tasks', 'gap-meta-open.md'), '---\nid: gap-meta-open\nstatus: ready\n---\n', 'utf8');
+  fs.writeFileSync(path.join(root, 'tasks', 'gap-meta-closed.md'), '---\nid: gap-meta-closed\nstatus: done\n---\n', 'utf8');
+  const scan = scanFindingsIncremental([rateRefused, ownerRefused, filed, filedClosed], readFindingWatermark(root), { root, round: 2 });
+  const bySubject = new Map(scan.entries.map((e) => [e.finding.subject, e.outcome]));
+  assert.equal(bySubject.get('AC-1|active-but-failing'), 'reopen', 'rate 拒绝是本轮配额，下一轮可能翻案 ⇒ ⛔ 不跳过');
+  assert.equal(bySubject.get('AC-2|active-but-failing'), 'reopen', 'owner 拒绝取决于板面 ⇒ ⛔ 不跳过');
+  assert.equal(bySubject.get('AC-3|active-but-failing'), 'duplicate', '落点仍开着 ⇒ 可跳过');
+  assert.equal(bySubject.get('AC-4|active-but-failing'), 'reopen', '落点已 done ⇒ 重算（「已 done 却问题依旧」是立案证据）');
+});
+
+// ── 载体往返 + 三态（硬规则 3b）──────────────────────────────────────────────────────────────────
+test('writeFindingWatermark → readFindingWatermark: 往返一致；坏 format / 坏条目 ⇒ corrupt（⛔ 不当空表）', (t) => {
+  const root = wmRoot(t);
+  const f = mkFinding('AC-939|active-but-failing', { verdict: 'fail', reason: 'x' });
+  const entry = entryFor(f, { status: 'filed', id: 'gap-x', carrier: 'task', reasonClass: null });
+  assert.equal(writeFindingWatermark(root, {
+    format: FINDING_WATERMARK_FORMAT, fpVersion: FINDING_FP_VERSION, updatedAt: '2026-12-12T00:00:00Z', round: 7, rebase: null,
+    entries: { [entry.digest]: entry },
+  }).ok, true);
+  const back = readFindingWatermark(root);
+  assert.equal(back.state, 'ok');
+  assert.equal(back.fpVersion, FINDING_FP_VERSION);
+  assert.deepEqual(back.entries[entry.digest], entry);
+  // 坏 format ⇒ corrupt（版本化载体：看不懂的格式 ⛔ 不冒充「没有历史」）。
+  fs.writeFileSync(path.join(root, META_FINDING_WATERMARK_REL), JSON.stringify({ format: 'other/v9', fpVersion: 1, entries: {} }), 'utf8');
+  assert.equal(readFindingWatermark(root).state, 'corrupt');
+  // 条目形状不对 ⇒ corrupt。
+  fs.writeFileSync(path.join(root, META_FINDING_WATERMARK_REL), JSON.stringify({
+    format: FINDING_WATERMARK_FORMAT, fpVersion: 1, entries: { x: { fp: 'x' } },
+  }), 'utf8');
+  assert.equal(readFindingWatermark(root).state, 'corrupt');
+  // 文件不存在 ⇒ missing（独立取值）。
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-incremental-bare-'));
+  t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
+  assert.equal(readFindingWatermark(bare).state, 'missing');
+});
+
+// ── 证据抽取：interpretation 的证据是读数里的 divergence，⛔ 不是它自己的散文 ─────────────────────
+test('findingsFromProbeOutput: 散文每轮重写不制造新身份；divergence 的 verdict 变化制造新 revision', () => {
+  const readings = (verdict) => ({
+    divergences: [{ id: 'AC-935', status: 'achieved', verdict, kind: 'not-evaluated', reason: 'waited 30.3 days', repeatCount: 12 }],
+  });
+  const parsed = (prose) => ({
+    divergences: [{ id: 'AC-935', kind: 'not-evaluated', interpretation: prose, recommendation: 'r' }],
+    proposals: [], autoDrive: [], decisions: [],
+  });
+  const a = findingsFromProbeOutput(parsed('第一轮的说法'), readings('not-evaluated'));
+  const b = findingsFromProbeOutput(parsed('换一种完全不同的讲法，仍然是同一件事'), readings('not-evaluated'));
+  const c = findingsFromProbeOutput(parsed('换一种完全不同的讲法'), readings('fail'));
+  assert.equal(findingFingerprint(a[0]).fp, findingFingerprint(b[0]).fp);
+  assert.equal(findingFingerprint(a[0]).revision, findingFingerprint(b[0]).revision,
+    '散文被重写但证据没变 ⇒ 同一 finding 同一 revision（否则 335/335 全不重复，机制等于没做）');
+  assert.notEqual(findingFingerprint(a[0]).revision, findingFingerprint(c[0]).revision,
+    'verdict 变了 ⇒ 新 revision');
+  // repeatCount 是计数器噪声：它每轮都变，⛔ 不进证据。
+  const d = findingsFromProbeOutput(parsed('x'), {
+    divergences: [{ ...readings('not-evaluated').divergences[0], repeatCount: 99 }],
+  });
+  assert.equal(findingFingerprint(d[0]).revision, findingFingerprint(a[0]).revision, 'repeatCount 变化不算证据变化');
+});
+
+// ── AC2: 冻结语料 full vs incremental 等价（新增结果集合相等，重复项只少执行）────────────────────
+test('replayIncrementalFindings: 重复项少执行但新增结果集合 100% 等价（AC2）', () => {
+  const f1 = mkFinding('AC-935|not-evaluated', { verdict: 'not-evaluated', reason: 'waited 30.3 days' });
+  const f2 = mkFinding('AC-936|active-but-failing', { verdict: 'fail', reason: 'no ledger' });
+  const f1b = mkFinding('AC-935|not-evaluated', { verdict: 'not-evaluated', reason: 'waited 31.2 days' }); // 同 fp 同 revision（噪声）
+  const f1c = mkFinding('AC-935|not-evaluated', { verdict: 'fail', reason: 'waited 31.2 days' }); // 同 fp 新 revision
+  const rec = { status: 'recorded', id: null, carrier: null, reasonClass: null };
+  const rounds = [
+    { round: 1, ts: '2026-12-10T00:00:00Z', findings: [f1, f2], recorded: [rec, rec] },
+    { round: 2, ts: '2026-12-10T01:00:00Z', findings: [f1b, f2], recorded: [rec, rec] },
+    { round: 3, ts: '2026-12-10T02:00:00Z', findings: [f1c], recorded: [rec] },
+  ];
+  const r = replayIncrementalFindings(rounds);
+  assert.equal(r.corpus.findings, 5);
+  assert.equal(r.incremental.executions, 3, '第 2 轮的 2 条重复项不执行；新 revision 必须执行');
+  assert.equal(r.incremental.counts.duplicate, 2);
+  assert.equal(r.incremental.counts["evidence-change"], 1);
+  assert.equal(r.equivalence.equal, true, `full 与 incremental 的结局集合必须完全一致：${JSON.stringify(r.equivalence.mismatches)}`);
+  // 这段夹具是 5 条实例、3 条执行：降幅 = 1 - 3/5（真实语料上的数字见 docs/analysis/meta-incremental-replay.json）。
+  assert.equal(r.reductions.executions, 0.4, '重复项只少执行、结果集合不少（AC2）');
+});
+
+// ── DoD: 三轮（full → incremental → evidence-change）只重算变化项且与 full 等价 ─────────────────
+test('replayThreeRoundDemo: full → incremental → evidence-change 三轮，第三轮只重算变化项（DoD）', () => {
+  const mk = (subject, verdict, i) => mkFinding(subject, { verdict, reason: 'x 30.3 days' }, 'interpretation', i);
+  const rec = { status: 'recorded', id: null, carrier: null, reasonClass: null };
+  const rounds = [
+    { round: 1, ts: '2026-12-10T00:00:00Z', findings: [mk('AC-1|active-but-failing', 'fail', 0), mk('AC-2|not-evaluated', 'not-evaluated', 1)], recorded: [rec, rec] },
+    { round: 2, ts: '2026-12-10T01:00:00Z', findings: [mk('AC-1|active-but-failing', 'fail', 0), mk('AC-2|not-evaluated', 'not-evaluated', 1)], recorded: [rec, rec] },
+    // 第三轮：AC-2 的 verdict 变了（同主体、新 revision），AC-1 原样。
+    { round: 3, ts: '2026-12-10T02:00:00Z', findings: [mk('AC-1|active-but-failing', 'fail', 0), mk('AC-2|not-evaluated', 'fail', 1)], recorded: [rec, rec] },
+  ];
+  const demo = replayThreeRoundDemo(rounds);
+  assert.ok(demo, '三轮演示必须能跑出来');
+  assert.equal(demo.window.injected, false, '这段夹具里第三轮有真实证据变化 ⇒ ⛔ 不注入');
+  assert.deepEqual(demo.rounds[0].counts.new, 2, '第一轮 full：全量');
+  assert.equal(demo.rounds[1].counts.duplicate, 2, '第二轮 incremental：全重复，零执行');
+  assert.equal(demo.rounds[1].executed.length, 0, '第二轮只重算变化项 ⇒ 无变化项就一条都不执行');
+  assert.equal(demo.rounds[2].counts["evidence-change"], 1, '第三轮只把变化的那一条重算');
+  assert.equal(demo.rounds[2].executed.length, 1, '第三轮执行条数 = 变化项条数');
+  assert.equal(demo.equivalence.equal, true, '三轮输出与 full scan 等价');
+  assert.equal(demo.consumed.carrierWritten, true, '每轮都经载体读写（机制被真正消费，⛔ 只在内存里生成 fingerprint）');
+  assert.equal(demo.consumed.watermarkWrites, 3);
 });

@@ -292,7 +292,8 @@ export { listGoalRecords, gateCriterion };
  *  ⚠️ 【反向翻转只有一处受控例外】（gap-goal918-achieved-requires-done-carrier / AC-967）：调用点写
  *  `"achieved"`（I2 达成 / GOAL 达成）或 `"active"`（⑧ 分诊激活 + I2 的载体清退）。**载体清退是唯一
  *  把 achieved 写回 active 的路径**——依据是**载体证据的确定性判定**（该 AC 的 `goal_ac` 关联任务无一
- *  done），⛔ 不是「判据暂时红」的回退（后者仍归 I5 只报红、不翻状态，见
+ *  done，或它的零 link 且出生在规则之后，见 `acCarrierGate` 的 `not-done` / `unlinked-postrule`），
+ *  ⛔ 不是「判据暂时红」的回退（后者仍归 I5 只报红、不翻状态，见
  *  gap-goal-achieved-but-failing-no-handler）。除此之外没有任何路径把 achieved 翻回 active/draft；
  *  一旦翻成 achieved 且载体证据成立即【锁定】。⇒ 只有「达成后不再回退」的状态才配写成目标判据；
  *  活性/监控类判据（如「某载体末次写入距今 < N 分钟」）会回退，翻 achieved 后该记录将永久声称
@@ -899,32 +900,81 @@ export function countTaskFiles(dataRoot: string): number | null {
 
 // ── 纯推导（可单测）────────────────────────────────────────────────────────────────────────
 
-/** AC-967（GOAL-918）——一条 AC 的「载体背书」四态。实验 AC 只有在其 `goal_ac` 关联任务**已 done**
- *  之后才配 achieved；`unlinked` 是历史记录的逃生口（全仓 27 条 achieved 记录从不写 `goal_ac`，
- *  必须原样不动——只有「至少有一条关联任务」的 AC 才受本闸约束）。 */
-export type AcCarrierState = "backed" | "not-done" | "unlinked" | "not-evaluated";
+/** AC-967 规则的诞生时刻 = AC-967 记录自身的 `activatedAt`（`goals/AC-967-*.md`）。
+ *
+ *  ⚠️ 这是**钉死的策略量**，⛔ 不是从 store 现读的读数（gap-meta-accarriergate-2）：现读有两个失败
+ *  方向——① 它可被 `goal write` 改写 ⇒ 每一次改写都会静默改变「哪些 AC 算历史记录」，从而批量放行或
+ *  批量清退；② 出厂/第三方工作区**根本没有 AC-967 这条记录** ⇒ 「规则何时生效」不可知，而把不可知
+ *  折成「谁都不受约束」正是本任务要修的洞。
+ *
+ *  ⇒ 它有一处防漂移守卫：`goal-ac-carrier-gate-postrule.test.mjs` 断言本常量 === 仓库里 AC-967 记录的
+ *  `activatedAt`（硬规则 5b：复制一份单源事实，就要有一条能取假的对照）。 */
+export const AC_CARRIER_RULE_EPOCH_MS = Date.parse("2026-12-11T01:35:38.439Z");
+
+/** AC-967（GOAL-918）——一条 AC 的「载体背书」五态。实验 AC 只有在其 `goal_ac` 关联任务**已 done**
+ *  之后才配 achieved；零 link 的 AC 只在**它出生早于本规则**（或出生时刻不可证）时才沿用历史逃生口
+ *  （实测 2026-12-12：全仓 27 条 achieved 记录零 `goal_ac` link，必须原样不动；而 51 条 achieved 记录
+ *  连 `activatedAt`/`statusLog` 两个出生源都没有 ⇒ 它们的出生时刻不可证）。
+ *
+ *  ⚠️ `unlinked-postrule`（gap-meta-accarriergate-2）：规则落地**之后**才出生的 AC 在零 link 时不再
+ *  享受逃生口。它与 `unlinked` 的**处置相反**（拦 vs 放行），故 ⛔ 不共用一个取值（硬规则 3b）。
+ *  ⚠️ `unlinked` 仍承载两种成因（出生早于规则 / 出生时刻不可证），因为两者的处置相同——都可放行：
+ *  对两种时间源都没有的历史记录，「它出生在规则之后」没有正面证据，而按不可证即清退会把 51 条历史
+ *  achieved 记录一次性打回 active（源头是 `goal-store write` 只在 active 转换时写 `activatedAt`，
+ *  早于该字段的记录永远补不上）。 */
+export type AcCarrierState = "backed" | "not-done" | "unlinked" | "unlinked-postrule" | "not-evaluated";
 
 /** 一条 AC 的载体读数（`acCarrierGate` 的输出）。`tasks` = `goal_ac` 关联的每条任务 `{id,status}`；
- *  `unlinked` / `not-evaluated` 时为 `[]`（那两种态下没有「未 done 的关联任务」可枚举）。 */
+ *  `unlinked` / `unlinked-postrule` / `not-evaluated` 时为 `[]`（那三种态下没有「关联任务」可枚举）。 */
 export interface AcCarrierReading {
   ac: string;
   state: AcCarrierState;
   tasks: Array<{ id: string; status: string | null }>;
 }
 
-/** AC-967（GOAL-918）的纯判定：出四态，⛔ 不折成布尔（硬规则 3b）。
+/** 一条 AC 的「出生时刻」读数（ms）。**唯一的派生点**（⛔ 各处自算，硬规则 5b）；返回 null = 不可证。
  *
- *    · `backed`        — 至少一条关联任务 `status=done` ⇒ 可翻 achieved / 已 achieved 保持不变；
- *    · `not-done`      — 有 link、但无一 done（`tasks` 枚举每条的 `{id,status}`）⇒ 不翻 / 已 achieved 退回；
- *    · `unlinked`      — 零 link ⇒ 不受本闸约束（沿用既有行为，历史 achieved 记录原样不动）；
- *    · `not-evaluated` — `taskFacts === null`（`tasks/` 读不到）⇒ 不放行，也 ⛔ 不回退：读不到输入
- *      不是「没有载体」的证据，与 `unlinked` 绝不共用取值。
+ *  口径：`activatedAt` 与 `statusLog` 里**最早**的时间戳（首次激活 / 首次可归因的状态移动）。
+ *  取「最早」而不是「优先 `activatedAt`」：两者本应同刻，而历史记录可能只有其中一个源；且 `statusLog`
+ *  里后续的 achieved/清退条目必然更晚，早取不会把「最后一次状态移动」误当出生。
+ *  ⛔ **不用 `updatedAt`/mtime**：那是最后触碰时刻，每次 goal-store 重写都会前移，拿它判「出生」会把
+ *  每一条历史记录都变成「刚刚出生」（代理量与实际偏离，硬规则 4b）。 */
+export function acBirthMs(record: Record<string, unknown> | null | undefined): number | null {
+  if (record === null || record === undefined) return null;
+  const stamps: number[] = [];
+  const act = typeof record.activatedAt === "string" ? Date.parse(record.activatedAt) : Number.NaN;
+  if (Number.isFinite(act)) stamps.push(act);
+  const log = Array.isArray(record.statusLog) ? record.statusLog : [];
+  for (const e of log) {
+    if (e === null || typeof e !== "object") continue;
+    const at = Date.parse(String((e as { at?: unknown }).at ?? ""));
+    if (Number.isFinite(at)) stamps.push(at);
+  }
+  return stamps.length === 0 ? null : Math.min(...stamps);
+}
+
+/** AC-967（GOAL-918）的纯判定：出五态，⛔ 不折成布尔（硬规则 3b）。
+ *
+ *    · `backed`           — 至少一条关联任务 `status=done` ⇒ 可翻 achieved / 已 achieved 保持不变；
+ *    · `not-done`         — 有 link、但无一 done（`tasks` 枚举每条的 `{id,status}`）⇒ 不翻 / 已 achieved 退回；
+ *    · `unlinked`         — 零 link，且该 AC 出生**早于**规则（或出生时刻不可证）⇒ 沿用历史逃生口
+ *                           （历史 achieved 记录原样不动）；
+ *    · `unlinked-postrule`— 零 link，且该 AC 出生**不早于**规则 ⇒ ⛔ 不享受逃生口：不翻 achieved，
+ *                           已 achieved 的退回 active（gap-meta-accarriergate-2）；
+ *    · `not-evaluated`    — `taskFacts === null`（`tasks/` 读不到）⇒ 不放行，也 ⛔ 不回退：读不到输入
+ *                           不是「没有载体」的证据，与两种 `unlinked` 绝不共用取值。
+ *
+ *  `bornAtMs` 由调用方经 `acBirthMs(record)` 传入（纯函数，⛔ 不在本函数里读记录）；缺省 null 的语义
+ *  是「出生时刻不可证」⇒ 走历史逃生口（与加入本参数之前的全部调用点行为一致）。
  *
  *  链接口径只沿用 `TaskFact.goalAc`（`readTaskFacts` 的单一 tasks/ 读取路径），⛔ 不新开第二条。 */
-export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string): AcCarrierReading {
+export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string, bornAtMs: number | null = null): AcCarrierReading {
   if (taskFacts === null) return { ac: acId, state: "not-evaluated", tasks: [] };
   const linked = taskFacts.filter((t) => t.goalAc === acId);
-  if (linked.length === 0) return { ac: acId, state: "unlinked", tasks: [] };
+  if (linked.length === 0) {
+    if (bornAtMs !== null && bornAtMs >= AC_CARRIER_RULE_EPOCH_MS) return { ac: acId, state: "unlinked-postrule", tasks: [] };
+    return { ac: acId, state: "unlinked", tasks: [] };
+  }
   const tasks = linked.map((t) => ({ id: t.id, status: t.status }));
   if (linked.some((t) => t.status === TASK_STATUS.DONE)) return { ac: acId, state: "backed", tasks };
   return { ac: acId, state: "not-done", tasks };
@@ -5184,21 +5234,25 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       // AC-967（GOAL-918）的载体闸：`taskFacts` 在本轮开头就已读出（立案台账核对需要它），故这里复用
       // 同一份快照，⛔ 不新开第二条 tasks/ 读取路径。`taskFacts === null`（tasks/ 读不到）是独立的
       // `not-evaluated` 取值，⛔ 不与「没有关联任务」（unlinked）同形（硬规则 3b）。
-      const carrier = acCarrierGate(taskFacts, id);
+      // 出生时刻经 `acBirthMs(ac)` 传入——零 link 的 AC 要不要走历史逃生口，取决于它**出生在规则之前**
+      // 还是之后（gap-meta-accarriergate-2：只看 link 数的旧口径把任何年龄的零 link AC 都放行了）。
+      const carrier = acCarrierGate(taskFacts, id, acBirthMs(ac));
       // I2（AC 层）：判据 pass 且 AC 为 active ⇒ 机械 flip active→achieved（裁定 5 的确定性推导，不算自动晋升）。
       // ⛔ 裁定 3：draft→active（激活）是人/manager 手动——本驱动不得把 draft（或 superseded/retired）AC 翻成 achieved。
-      // AC-967：只有 `backed`（有 done 载体）/ `unlinked`（历史无链接记录，不受本闸约束）才放行；
-      // `not-done` / `not-evaluated` 不翻——AF 自由率由下面的 `acCarriers` 读数逐条点名，使「被闸挡住」
-      // 与「判据没跑」在生产载体上互相可区分。
+      // AC-967：只有 `backed`（有 done 载体）/ `unlinked`（历史无链接记录，出生早于规则或不可证）才放行；
+      // `not-done` / `unlinked-postrule` / `not-evaluated` 不翻——AF 自由率由下面的 `acCarriers` 读数
+      // 逐条点名，使「被闸挡住」与「判据没跑」在生产载体上互相可区分。
       if (verdict === "pass" && ac.status === "active") {
         if (carrier.state === "backed" || carrier.state === "unlinked") {
           const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "achieved", dataRoot, { actor: "goal-driver", reason: "I2: criterion pass", recordTimeoutMs: ac.timeoutMs }));
           flips.push({ id, to: "achieved", ok: w.ok, reason: w.reason });
           if (w.ok) ac.status = "achieved";
         }
-      } else if (ac.status === "achieved" && carrier.state === "not-done") {
-        // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但没有 done 载体 = 该 AC 从未
-        // 由实验落地背书。⛔ 不是「判据暂时红」的回退——判据在此不参与，载体证据才是确定性判定。
+      } else if (ac.status === "achieved" && (carrier.state === "not-done" || carrier.state === "unlinked-postrule")) {
+        // 唯一受控的反向翻转（见 `writeGoalStatus` 上方的注释）：achieved 但载体证据不成立——`not-done`
+        // （linked 任务无一 done）或 `unlinked-postrule`（零 link 且出生在规则之后，即 AC-971 那种
+        // 「新立的 AC 零载体就被翻 achieved」）⇒ 该 AC 从未由实验落地背书。⛔ 不是「判据暂时红」的回退
+        // ——判据在此不参与，载体证据才是确定性判定。
         // 写回 active 是一【纯状态清退】：只带 `--status/--actor/--reason`，criterion 与 expect 原样不动
         // ⇒ goal-store 的 `pureRetreat` 判定成立，P6（能力/可评估性）这道【准入】闸不再拦它（gap-meta-
         // capabilityrefusalreason：此前它把「清退」当成「新准入」来判，凡是 criterion 里嵌
@@ -5210,13 +5264,17 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         const linked = carrier.tasks.map((t) => `${t.id}:${t.status}`).join(",");
         const w = await withPhase(clock, "flips", () => writeGoalStatus(scriptRoot, id, "active", dataRoot, {
           actor: "goal-driver",
-          reason: `AC-967: achieved without a done goal_ac carrier (${linked})`,
+          // 两种证据各带各的可回溯理由：`not-done` 列出关联任务，`unlinked-postrule` 说明是零 link
+          // 且出生不早于规则（`acCarriers` 读数里有同一个取值，故理由与读数可互证）。
+          reason: carrier.state === "unlinked-postrule"
+            ? "AC-967: achieved AC born after the rule epoch has no goal_ac links"
+            : `AC-967: achieved without a done goal_ac carrier (${linked})`,
           recordTimeoutMs: ac.timeoutMs,
         }));
         flips.push({ id, to: "active", ok: w.ok, reason: w.reason });
         if (w.ok) ac.status = "active";
       }
-      // 载体读数：每条【判据 pass】的 AC 一条，四态互不同形（not-done 带任务列表）。
+      // 载体读数：每条【判据 pass】的 AC 一条，五态互不同形（not-done 带任务列表）。
       if (verdict === "pass") acCarriers.push({ id, goal: gid, state: carrier.state, tasks: carrier.tasks });
       // achieved-but-failing（status=achieved 而 criterion 现 fail）由 goal-store
       // `check --achieved-failing` 的 achievedButFailing 桶报出（见下方 ③④ achievedFailing 读数，

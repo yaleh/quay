@@ -34,7 +34,7 @@ import { buildNonCodeMask } from "./checker-lib.ts";
 // argValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { emitPass, emitFail, flagValue } from "./gate-script-base.ts";
+import { emitPass, emitFail, flagValue, isDirectEntry } from "./gate-script-base.ts";
 
 /** The exemption list's repo-root-relative location (a DATA file, not scattered code). */
 export const EXEMPTIONS_REL = "plugin/scripts/checker-mechanical-spine-exemptions.json";
@@ -386,6 +386,6 @@ export function main(argv: string[]): number {
   return ok ? 0 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "checker-mechanical-spine-check")) {
   process.exitCode = main(process.argv);
 }

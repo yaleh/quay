@@ -66,6 +66,7 @@ import { fileURLToPath } from "node:url";
 import { median } from "./median.ts";
 import { percentileOrNull as percentile } from "./dist-stats.ts";
 import { walkFiles } from "./fs-walk.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 // ── vocabulary ────────────────────────────────────────────────────────────────────────────────
 /** Per-ADR status. "无法判定" is an INDEPENDENT value (硬规则 3b), never a synonym of the others. */
@@ -1035,8 +1036,7 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+const invokedDirectly = isDirectEntry(import.meta, undefined, "crystallization-half-life");
 if (invokedDirectly) {
   void main();
 }

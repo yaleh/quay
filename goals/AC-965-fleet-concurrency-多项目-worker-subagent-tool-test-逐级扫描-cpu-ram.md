@@ -2,7 +2,7 @@
 id: AC-965
 title: FLEET-CONCURRENCY：多项目/worker/subagent/tool/test 逐级扫描 CPU/RAM/IO PSI 与
   provider 限制
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: node --test plugin/test/effective-capacity-probe.test.mjs && node
@@ -30,4 +30,9 @@ statusLog:
     actor: gap-goal918-carrier-retreat-prod-shaped-gate
     reason: "AC-967: achieved without a done goal_ac carrier
       (gap-fleet-concurrency-resource-scan:needs-human)"
+  - at: 2026-12-12T05:58:24.558Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

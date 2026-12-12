@@ -47,7 +47,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseArgs as baseParseArgs, isDirectEntrySafe } from './gate-script-base.ts';
+import { parseArgs as baseParseArgs, isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
 import {
   BLOCKED_MODEL_BASE_URL,
   type ArmResult,
@@ -213,12 +213,8 @@ export function parseArgs(argv: string[]): Args {
     process.stdout.write(usageText());
     process.exit(2);
   }
-  const stringFlag = (name: string): string | undefined => {
-    const value = parsed.flags[name];
-    return typeof value === 'string' ? value : undefined;
-  };
-  const bin = stringFlag('codebuddy');
-  const timeout = stringFlag('timeout');
+  const bin = stringFlag(parsed.flags, 'codebuddy');
+  const timeout = stringFlag(parsed.flags, 'timeout');
   const timeoutSec = timeout === undefined ? 120 : Number(timeout);
   if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
     process.stderr.write(`${PROBE}: --timeout must be a positive number of seconds\n`);

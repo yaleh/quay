@@ -52,7 +52,7 @@ import { fileURLToPath } from "node:url";
 // getArgValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { helpExit, readFileSafe, createSelftest, flagValue } from "./gate-script-base.ts";
+import { helpExit, readFileSafe, createSelftest, flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { canonicalTestFiles } from "./canonical-test-files.ts";
 import { git as runGit } from "./git-runner.ts";
 export { canonicalTestFiles };
@@ -490,7 +490,7 @@ export function runSelftest(): boolean {
   return st.report();
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isDirect = isDirectEntry(import.meta, undefined, "test-group-downgrade-check");
 if (isDirect) {
   process.exit(main(process.argv));
 }

@@ -49,8 +49,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { parseArgs as baseParseArgs } from './gate-script-base.ts';
+import { parseArgs as baseParseArgs, stringFlag } from './gate-script-base.ts';
 import { escapeRegExp } from './regex-escape.ts';
+// The `.quay/config.yml` ancestor walk is shared with the codebuddy probe — ONE implementation
+// (routine finding dup-workspace-config-found-copied-into-two-host-probes).
+import { workspaceConfigFound } from './probe-primitives.ts';
 
 type Verdict = 'compatible' | 'incompatible' | 'not-evaluated';
 
@@ -158,15 +161,11 @@ function parseArgs(argv: string[]): Args {
     process.stderr.write(`agy-mcp-path-probe: ${usageError}\n`);
     process.exit(2);
   }
-  const stringFlag = (name: string): string | undefined => {
-    const value = parsed.flags[name];
-    return typeof value === 'string' ? value : undefined;
-  };
-  const project = stringFlag('project');
-  const requestedCwd = stringFlag('cwd');
-  const agyPath = stringFlag('agy');
-  const server = stringFlag('server');
-  const timeout = stringFlag('timeout');
+  const project = stringFlag(parsed.flags, 'project');
+  const requestedCwd = stringFlag(parsed.flags, 'cwd');
+  const agyPath = stringFlag(parsed.flags, 'agy');
+  const server = stringFlag(parsed.flags, 'server');
+  const timeout = stringFlag(parsed.flags, 'timeout');
   return {
     project: project === undefined ? cwd : path.resolve(project),
     cwd: requestedCwd === undefined ? cwd : path.resolve(requestedCwd),
@@ -278,17 +277,6 @@ function readServerToolDirs(): Record<string, number> {
     out[name] = count;
   }
   return out;
-}
-
-/** Does a `.quay/config.yml` exist at `dir` or any ancestor? (the Quay server's workspace rule) */
-function workspaceConfigFound(dir: string): boolean {
-  let cur = path.resolve(dir);
-  for (;;) {
-    if (fs.existsSync(path.join(cur, '.quay', 'config.yml'))) return true;
-    const parent = path.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
-  }
 }
 
 interface HandshakeResult {

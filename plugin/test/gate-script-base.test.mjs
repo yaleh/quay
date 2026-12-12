@@ -26,6 +26,7 @@ import {
   verdictExitCode,
   VERDICT_EXIT_CODE,
   flagValue,
+  stringFlag,
   resolveRoot,
   parseJsonArg,
   createSelftest,
@@ -2058,6 +2059,165 @@ test("createAssertionAccumulator: deleting the shared export makes a carrier imp
     assert.notEqual(missing.status, 0, "a consumer importing an absent export must fail to link");
 
     fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export function createAssertionAccumulator() { return {}; }\n");
+    const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.equal(present.status, 0, "the same consumer links once the export is present");
+  });
+});
+
+// ── stringFlag: the ONE flags-record narrow for plugin/scripts ──────────────────────────────────────
+//
+// semantic-dedup-scan finding `string-flag-x4` (`.quay/routine-findings.jsonl`, routine
+// `semantic-dedup-scan`, runId `semantic-dedup-scan-1797055050918`, concept_key
+// `semantic-dedup-scan|string-flag-x4`, kind `byte-identical-body`, verdict `real-duplication`,
+// requested action `export from gate-script-base.ts next to flagValue and call it from all four
+// probes`). FOUR probes each declared a private arity-1 closure over their OWN `parsed.flags`:
+//     const stringFlag = (name: string): string | undefined => {
+//       const value = parsed.flags[name];
+//       return typeof value === 'string' ? value : undefined;
+//     };
+// All four ALREADY imported `gate-script-base.ts`, so the shared home existed and the copies were
+// pure maintainability debt — the same disposition flagValue / resolveRoot / parseJsonArg got.
+//
+// `flags` is the FIRST parameter (not closed over) so the token source stays visible at the call site:
+// `stringFlag(parsed.flags, "timeout")` — flagValue's own stated contract, applied one stage later
+// (flagValue reads RAW argv; stringFlag reads parseArgs()'s typed result).
+//
+// 硬规则 5b sweep — the same two-line body grepped across the tree (code positions only, 硬规则 2),
+// AFTER the extraction:
+//   • the exact narrowing body ⇒ 1 hit, `gate-script-base.ts`. The four carriers are gone.
+//   • `parsed.flags[...]` under ANY narrower ⇒ 2 hits: the base, and `shell-exec-bench.ts:1129`'s
+//     `str(name)` = `typeof v === "string" && v.length > 0 ? v : undefined`. That one deliberately
+//     reads a passed-but-EMPTY `--root ""` as ABSENT so a later guard (line ~1151) turns it into a
+//     usage error — folding it into `stringFlag` (which answers `""`) would silently disable that
+//     guard. A DIFFERENT contract; recorded, NOT folded.
+//   • the generic `typeof x === 'string' ? x : undefined` narrow ⇒ 10 hits; the other eight narrow a
+//     value that did not come from a flags record.
+//   • `packages/quay/src/cli/task-log.ts:505` — `stringFlag(v: unknown): string | null`: arity-1,
+//     takes a VALUE not a flags record, answers `null`, and sits on the product side of the package
+//     boundary (Core must not import plugin/scripts). A DIFFERENT contract; recorded, NOT folded.
+// ⛔ If a later round rules any of those IS the same concept, this list is where that sweep starts.
+
+/** The narrowing body, whitespace-insensitive. Position-based (硬规则 2): callers pass
+ *  `codeOnlyText(...)`, so the doc comments naming `stringFlag` do not count. */
+const STRINGFLAG_BODY_RE =
+  /const\s+value\s*=\s*(?:[\w$]+\.)*flags\s*\[\s*name\s*\]\s*;?\s*return\s+typeof\s+value\s*===\s*['"]string['"]\s*\?\s*value\s*:\s*undefined/;
+
+/** Introduced as a binding (function/const/let/var). */
+const STRINGFLAG_DECL_RE = /\b(?:function|const|let|var)\s+stringFlag\b/;
+
+/** Pre-extraction bodies, verbatim from `develop` at the commit before this finding was disposed.
+ *  Known-true samples: a predicate that stopped matching the real idiom must go RED here rather than
+ *  passing vacuously (硬规则 4c). The last one is the same body under a different binding name — the
+ *  scanner's own `byte-identical-body` grouping, and a shape a future copy could reappear in. */
+const STRINGFLAG_PRE_EXTRACTION_SAMPLES = [
+  "const stringFlag = (name: string): string | undefined => {\n    const value = parsed.flags[name];\n    return typeof value === 'string' ? value : undefined;\n  };",
+  "  const stringFlag = (name: string): string | undefined => {\n    const value = parsed.flags[name];\n    return typeof value === 'string' ? value : undefined;\n  };",
+  "const narrow = (name) => {\n  const value = parsed.flags[name];\n  return typeof value === 'string' ? value : undefined;\n};",
+];
+/** Neighbours with DIFFERENT contracts that must NOT match, or the ratchet would red on legitimate
+ *  code and get "fixed" by weakening it. */
+const NOT_A_STRINGFLAG_SAMPLE = "function stringFlag(v: unknown): string | null {\n  return typeof v === 'string' ? v : null;\n}";
+
+/** The four carriers the finding named, and the shared home. */
+const STRINGFLAG_FORMER_CARRIERS = [
+  "agy-compat-probe.ts",
+  "agy-mcp-path-probe.ts",
+  "codebuddy-compat-probe.ts",
+  "codebuddy-mcp-path-probe.ts",
+];
+
+test("stringFlag: the body predicate MATCHES every pre-extraction copy (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of STRINGFLAG_PRE_EXTRACTION_SAMPLES.entries()) {
+    assert.ok(
+      STRINGFLAG_BODY_RE.test(codeOnlyText(sample)),
+      `the scan would have MISSED pre-extraction stringFlag sample #${i + 1} — the ratchet is vacuous`,
+    );
+  }
+  assert.equal(
+    STRINGFLAG_BODY_RE.test(codeOnlyText(NOT_A_STRINGFLAG_SAMPLE)),
+    false,
+    "the arity-1 `(v: unknown) => string | null` neighbour must not match",
+  );
+});
+
+test("stringFlag: narrows a string and answers undefined for absent / boolean flags (硬规则 3b)", () => {
+  assert.equal(stringFlag({ task: "GAP-1" }, "task"), "GAP-1");
+  assert.equal(stringFlag({}, "task"), undefined, "an ABSENT flag is undefined");
+  assert.equal(stringFlag({ json: true }, "json"), undefined, "a boolean `true` is NOT coerced to a string");
+  assert.equal(stringFlag({ json: false }, "json"), undefined, "a boolean `false` is NOT coerced either");
+  // CONTROL: a value the user DID pass must not read as absent. `""` stays `""` — the exact 3b hazard
+  // flagValue documents one layer down (its retired falsy form is what this must not re-introduce).
+  assert.equal(stringFlag({ task: "" }, "task"), "");
+  assert.notEqual(stringFlag({ task: "" }, "task"), undefined, "an explicitly-passed empty value is PRESENT");
+  // ... which is exactly why `shell-exec-bench.ts`'s `str` (empty ⇒ absent, for its own later usage
+  // guard) is NOT this function. Pin the divergence so a future "dedup" of the two cannot land green.
+  const benchesStr = (flags, name) => {
+    const v = flags[name];
+    return typeof v === "string" && v.length > 0 ? v : undefined;
+  };
+  assert.equal(benchesStr({ task: "" }, "task"), undefined, "the bench form reads empty as absent");
+  assert.notEqual(stringFlag({ task: "" }, "task"), benchesStr({ task: "" }, "task"));
+
+  // Byte-equivalence with the RETIRED private closure the four probes carried, spelled out here. The
+  // extraction is only a move if the two agree on everything the duplicated body could see: an absent
+  // key, a string, an empty string, both booleans, and a non-string non-boolean (a runtime shape the
+  // `Record<string, string | boolean>` type forbids but parseArgs never produces — so it must fall on
+  // the SAME side in both spellings, not "well, it's typed").
+  const retiredPrivateClosure = (flags, name) => {
+    const value = flags[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const battery = [{}, { task: "GAP-1" }, { task: "" }, { json: true }, { json: false }, { n: 0 }];
+  for (const flags of battery) {
+    for (const name of ["task", "json", "n", "missing"]) {
+      assert.equal(
+        stringFlag(flags, name),
+        retiredPrivateClosure(flags, name),
+        `divergence from the retired copy for ${JSON.stringify(flags)} / ${name}`,
+      );
+    }
+  }
+});
+
+test("stringFlag: defined exactly ONCE under plugin/scripts (gate-script-base.ts)", () => {
+  const defs = scriptTsFiles().filter((f) => STRINGFLAG_DECL_RE.test(codeOnlyText(sourceOf(f))));
+  assert.deepEqual(
+    defs,
+    ["gate-script-base.ts"],
+    `stringFlag must have a single definition; found: ${defs.length ? defs.join(", ") : "none"}`,
+  );
+});
+
+test("stringFlag: no former carrier declares it, and each IMPORTS it from the base (extracted ≠ deleted)", () => {
+  // BOTH quote styles: these four probes spell their base import with SINGLE quotes, unlike the
+  // double-quoted carriers the sibling ratchets above cover.
+  const IMPORT_RE = /import\s*\{[^}]*\bstringFlag\b[^}]*\}\s*from\s*['"]\.\/gate-script-base\.ts['"]/;
+  for (const rel of STRINGFLAG_FORMER_CARRIERS) {
+    const code = codeOnlyText(sourceOf(rel));
+    assert.doesNotMatch(code, STRINGFLAG_DECL_RE, `${rel} still declares stringFlag`);
+    assert.equal(STRINGFLAG_BODY_RE.test(code), false, `${rel} still carries a copy of the narrowing body`);
+    // Deleting the private copy without importing the shared one would still link-check, so this half
+    // is not redundant — it distinguishes "extracted" from "deleted".
+    assert.match(sourceOf(rel), IMPORT_RE, `${rel} must import stringFlag from gate-script-base.ts`);
+  }
+  assert.match(
+    codeOnlyText(sourceOf("gate-script-base.ts")),
+    /export function stringFlag\s*\(/,
+    "the shared definition lives in gate-script-base.ts",
+  );
+});
+
+test("stringFlag: deleting the shared export makes a carrier import fail (the mechanism is real)", () => {
+  withTempDir("stringflag-negctl-", (dir) => {
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export const OTHER = 1;\n");
+    fs.writeFileSync(
+      path.join(dir, "consumer.ts"),
+      'import { stringFlag } from "./gate-script-base.ts";\nconsole.log(stringFlag({}, "x"));\n',
+    );
+    const missing = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.notEqual(missing.status, 0, "a consumer importing an absent export must fail to link");
+
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export function stringFlag() { return undefined; }\n");
     const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
     assert.equal(present.status, 0, "the same consumer links once the export is present");
   });

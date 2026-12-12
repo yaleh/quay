@@ -57,7 +57,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { parseArgs as baseParseArgs } from './gate-script-base.ts';
+import { parseArgs as baseParseArgs, stringFlag } from './gate-script-base.ts';
 
 const SKILL_NAME = 'quay-task-operator';
 const CONTROL_SKILL_NAME = 'agy-compat-control';
@@ -178,13 +178,9 @@ function parseArgs(argv: string[]): Args {
     printUsage();
     process.exit(2);
   }
-  const stringFlag = (name: string): string | undefined => {
-    const value = parsed.flags[name];
-    return typeof value === 'string' ? value : undefined;
-  };
-  const workspace = stringFlag('workspace');
-  const agyPath = stringFlag('agy');
-  const timeout = stringFlag('timeout');
+  const workspace = stringFlag(parsed.flags, 'workspace');
+  const agyPath = stringFlag(parsed.flags, 'agy');
+  const timeout = stringFlag(parsed.flags, 'timeout');
   return {
     json: parsed.flags.json === true,
     workspace: workspace === undefined ? repoRoot : path.resolve(workspace),

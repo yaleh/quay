@@ -52,7 +52,7 @@ import { fileURLToPath } from "node:url";
 // The registry's location has ONE owner (select-static-checks-for-touches.ts's REGISTRY_REL_CANDIDATES,
 // derived from REGISTRY_BASENAME). Read it, ⛔ never re-spell the literal here (hard rule 5b).
 import { REGISTRY_REL_CANDIDATES } from "./select-static-checks-for-touches.ts";
-import { readFileSafe } from "./gate-script-base.ts";
+import { readFileSafe, isDirectEntry } from "./gate-script-base.ts";
 
 export const AXES = ["time", "scope", "layer", "instance", "cost"];
 
@@ -421,6 +421,6 @@ function main(argv) {
   process.exit(2);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) && path.basename(process.argv[1]).replace(/.(?:js|ts|mjs)$/, "") === "axis-generator") {
+if (isDirectEntry(import.meta, undefined, "axis-generator")) {
   main(process.argv.slice(2));
 }

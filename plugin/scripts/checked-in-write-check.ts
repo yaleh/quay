@@ -73,7 +73,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { emitPass, emitFail, emitNotEvaluated, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { emitPass, emitFail, emitNotEvaluated, parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 
 /** Default judged root = the repo this script is checked into (this file is <repo>/plugin/scripts/). */
@@ -517,6 +517,6 @@ function render(
   );
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "checked-in-write-check")) {
   process.exitCode = main(process.argv);
 }

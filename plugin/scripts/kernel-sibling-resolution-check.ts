@@ -78,7 +78,7 @@ import { fileURLToPath } from "node:url";
 import { scanKernelSurface as scanSurface } from "./fs-walk.ts";
 // The `--root` / `--json` / `--no-block` CLI (parse, render, exit code) is the shared template
 // `runCheckerCli` — this file no longer carries a copy of it (finding `literal-checker-main-pairs`).
-import { runCheckerCli } from "./gate-script-base.ts";
+import { runCheckerCli, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 // lineOf / snippetOf now live once in source-text-lib.ts (semantic-dedup-scan `lineof-lineat`);
 // declarationBlockLines joins them here (semantic-dedup-scan `declaration-block-lines-dup`).
@@ -557,6 +557,6 @@ usage: node --no-warnings --experimental-strip-types plugin/scripts/kernel-sibli
 
 // ⛔ argv1 必须留 undefined（让它读 process.argv[1]）：传本模块自身路径会使 basename 恒等于
 // 入口判定 ⇒ 被 import 时就跑一整轮（goal-driver-task-boundary-check.ts 同款注释）。
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "kernel-sibling-resolution-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

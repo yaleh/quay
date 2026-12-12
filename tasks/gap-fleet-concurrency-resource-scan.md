@@ -2,7 +2,7 @@
 id: gap-fleet-concurrency-resource-scan
 title: P1 FLEET-CONCURRENCY：多项目/worker/subagent/tool/test 逐级扫描 CPU/RAM/IO PSI 与
   provider 限制
-status: ready
+status: done
 labels:
   - gap
   - optimization
@@ -105,12 +105,3 @@ node -e "const a=require('./docs/analysis/fleet-concurrency-scan.json');const L=
 - docs/analysis/fleet-concurrency-scan.json (new)
 - docs/analysis/fleet-concurrency-scan.md (new)
 - tasks/gap-fleet-concurrency-resource-scan.md
-
-## Blocker
-
-**2026-12-11T02:43:04.244Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-
-**2026-12-12 — 停车理由已失效（重发）。** 上面的 AC 已 5/5 全勾（本任务体由主检出同步进 worktree）；`checked 0/5` 是当时 worktree 任务体未同步造成的旧读数。`needs-human-parking-recheck` 判 `parking-reason-stale`（`acNotAllChecked` 在当前 body 上 clean）。本次重发只做验证与落地，不重做扫描。

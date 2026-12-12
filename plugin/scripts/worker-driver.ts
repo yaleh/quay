@@ -130,7 +130,7 @@ import { TASK_STATUS } from "./task-status.ts";
 // P50/P95 走【唯一分位叶子】（dist-stats.ts）：nearest-rank 索引数学只在那里声明，
 // ⛔ 不在本文件再推导 `ceil(p·n)−1`（dist-stats-ssot.test.mjs ⑧b 按位置钉死这一点）。
 import { quantile } from "./dist-stats.ts";
-import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc } from "./task-schema.ts";
+import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn } from "./task-schema.ts";
 // PROMPT-COMPACT packet 的 `## Touches` 读数走【唯一解析器】（touches-parser.ts，ADR-004 单一真相源）；
 // ⛔ 不在本文件再写一份 bullet 解析（两份解析器对同一行的判断会分叉）。
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
@@ -226,7 +226,7 @@ export {
 // AC152：派发前过滤的【可组合谓词列表】单一实现（driver-filters.ts）。worker 的派发环消费
 // applyTaskFilters（函数级复用，⛔ 不各写一遍）。readTaskStatus 亦上收到 driver-filters.ts，
 // 本文件 re-export 保持旧 import 面（worker-driver.test.mjs / computeLandingState 等）。
-import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, WORKER_OUTCOME_REL, relaxedDispatchEntry, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
+import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
 export { readTaskStatus, lastExitedNotLandedReason, exitedNotLandedAttempts, WORKER_OUTCOME_REL } from "./driver-filters.ts";
 // GOAL-037（AC-366）：放宽账本的【写入器】与【读取器】（AC-363）。⛔ 路径字面量只经它的
 // `RELAXED_DISPATCH_REL`；⛔ 本文件不复写第二份 jsonl 解析（名额 / 「不连锁」的读数源 = 它的
@@ -2374,6 +2374,106 @@ export function computeWorkerRoundAction(opts: {
   return "idle";
 }
 
+// ── 在飞任务的【归宿】读数（gap-meta-computeworkerroundaction）──────────────────────────────────
+//
+// 缺陷：派发判定先读 driver 自己的在飞集（`running` / `cold_start_inflight` / worktree 枚举）再从池里
+// 挑，而 `in_flight` 是在 `ready-pool-check` **之前**就减掉的（`readyPoolCheck(..., exclusion.inFlight, …)`）
+// ⇒ 一条 store 里 `ready`、无阻塞依赖的任务，只要被在飞集占住，就**永远不会被重新选中**，且 round 载体
+// 里没有任何字段说明「为什么它这一轮没被派」——「被占着不派」与「池里没活」在载体上**同形**（硬规则 3b
+// / C29：枚举了，未处置）。`filter_trace`（AC-362）盖不到它：那条任务在 filter 步**之前**就被减掉了，
+// 根本不会成为一个候选。
+//
+// 修法 = 把「在飞集会占住什么」写成一条**逐任务的处置读数**，进同一个 round 载体（⛔ 不新建并行机制）。
+// 三态互不同形，⛔ 不让「读不出」与任一「判出来了」共用输出：
+//   - "held-in-flight-dispatchable"     — store status=ready ∧ 无阻塞依赖 ⇒ 若没被占住，它**本来会被派**。
+//                                          这条记录把「占着不派」变成可读事实（正是 finding 要的那条）。
+//   - "held-in-flight-not-dispatchable" — store status≠ready，或仍有阻塞依赖 ⇒ 即使释放也不可派，
+//                                          不存在「被静静地占住」这件事。
+//   - "not-evaluated"                   — status / depends_on 读不出 ⇒ 没查成（硬规则 3b），⛔ 不冒充上两者。
+export type InFlightDisposition =
+  | "held-in-flight-dispatchable"
+  | "held-in-flight-not-dispatchable"
+  | "not-evaluated";
+
+/** 一条在飞任务的归宿读数。`reason` 非空且自解释（载体消费者无需回放整轮即可判读）。 */
+export interface InFlightTaskDisposition {
+  task: string;
+  disposition: InFlightDisposition;
+  reason: string;
+}
+
+/** 判「释放后是否可派」所需的存储层事实（注入，纯函数不做 I/O）。
+ *  `status` 是 frontmatter 原值；`blockingDeps` 是 `judgeDeps` 那套判官给出的**活阻塞集**
+ *  （done / superseded 都不算阻塞）。读不出 ⇒ 注入方返回 `null`，⛔ 不用 `{status:null, blockingDeps:[]}`
+ *  冒充「读了、没事」。 */
+export interface InFlightStoreFacts {
+  status: string;
+  blockingDeps: string[];
+}
+
+/** 在飞集 → 逐任务归宿。纯函数：判定口径可被单测直接钉住，⛔ 不在循环体里重写一份。
+ *  同一 task 重复出现（`in_flight_tasks` 会把 `running` 与 `coldInflight` 各列一次）⇒ 只记一条：
+ *  归宿是「这个任务此刻被占住的性质」，不是「被占住几次」。 */
+export function computeInFlightTaskDispositions(
+  taskIds: string[],
+  factsOf: (taskId: string) => InFlightStoreFacts | null,
+): InFlightTaskDisposition[] {
+  const out: InFlightTaskDisposition[] = [];
+  const seen = new Set<string>();
+  for (const task of taskIds) {
+    if (seen.has(task)) continue;
+    seen.add(task);
+    let facts: InFlightStoreFacts | null;
+    try {
+      facts = factsOf(task);
+    } catch {
+      facts = null; // 读抛错也是「没查成」（⛔ 不许落到 dispatchable 分支）
+    }
+    if (facts === null) {
+      out.push({
+        task,
+        disposition: "not-evaluated",
+        reason:
+          "could not read this task's status/depends_on from the store — whether the in-flight hold hides dispatchable work is unverified",
+      });
+      continue;
+    }
+    if (facts.status === TASK_STATUS.READY && facts.blockingDeps.length === 0) {
+      out.push({
+        task,
+        disposition: "held-in-flight-dispatchable",
+        reason:
+          "store status=ready with no blocking depends_on — it is subtracted from the ready pool by the in-flight set, so it is never re-selected while the hold lasts (held, not idle)",
+      });
+      continue;
+    }
+    const why =
+      facts.status === TASK_STATUS.READY
+        ? `store status=ready but ${facts.blockingDeps.length} blocking depends_on (${facts.blockingDeps.join(", ")}), so it is not dispatchable even if the hold is released`
+        : `store status=${facts.status} — not dispatchable even if the hold is released`;
+    out.push({ task, disposition: "held-in-flight-not-dispatchable", reason: why });
+  }
+  return out;
+}
+
+/** `computeInFlightTaskDispositions` 的生产注入：读 `<root>/tasks/<id>.md` 的 status 与 depends_on。
+ *  status 走 `readTaskStatus`（develop ref 的规范读法，⛔ 不读陈旧主检出快照）；依赖活性走 `judgeDeps`
+ *  （与派发谓词 `depsSatisfied` **同一个**判官，⛔ 不另写一份 `=== "done"`）。
+ *  任一读不出 ⇒ `null`（未评估）。⚠️ 任务体读不出时 ⛔ 不得默认「无依赖」——那会把一条读不懂的任务
+ *  报成 dispatchable，正是本条要消灭的那种静默。 */
+export function readInFlightStoreFacts(root: string, taskId: string): InFlightStoreFacts | null {
+  const status = readTaskStatus(root, taskId);
+  if (status === null) return null;
+  let frontmatterRaw: string;
+  try {
+    frontmatterRaw = parseTask(fs.readFileSync(path.join(root, "tasks", `${taskId}.md`), "utf8")).frontmatterRaw;
+  } catch {
+    return null;
+  }
+  const readiness = judgeDeps(readDependsOn(frontmatterRaw), (depId) => readTaskStatus(root, depId));
+  return { status, blockingDeps: readiness.blockingDeps };
+}
+
 /**
  * 一条 worker round 记录（AC138-3 无条件心跳）：⛔ 与 outcome 分工——outcome 只在任务真完成（或
  * 终态）时写，池空时 outcome 停更会被 supervisor status 的 last_record_ts（读全载体 max）误读为
@@ -2426,6 +2526,13 @@ export function computeWorkerRoundRecord(opts: {
    *  elapsed 恒 0。冷启动在飞 task 无内存起点（从 worktree 枚举，非本驱动派发）⇒ 不入此图，readLive
    *  对缺起点 task 仍回退 nowMs（诚实「刚起步」，⛔ 不伪造长时长）。 */
   inFlightTaskStarts?: Record<string, string>;
+  /** 在飞集里**每一个**任务的归宿读数（gap-meta-computeworkerroundaction）：`{task, disposition, reason}`。
+   *  三态（硬规则 3b，见 computeInFlightTaskDispositions）：
+   *    []    — 跑过该步、本轮在飞集为空（⛔ 与「没跑」可区分）；
+   *    非空   — 逐任务处置（`held-in-flight-dispatchable` 正是「占着不派」那条可读事实）；
+   *    null/缺省 — 本轮**没跑**该步（在 cold-start 观测之前就抛错的 error 轮）。
+   *  ⛔ null ≠ []——把「被占住」与「池里没活」压成同一个形态正是本字段存在的理由。 */
+  inFlightTaskDispositions?: InFlightTaskDisposition[] | null;
   /** 本轮 markNeedsHuman 翻转的结果（含 committed——gap-mark-needs-human-commit-after-write：翻转写盘
    *  即提交，committed=false 表示 repo-less no-op / 提交失败，可观测非静默）。缺省 = 本轮无翻转。 */
   needsHuman?: Array<{ id: string; ok: boolean; committed: boolean; reason: string }>;
@@ -2517,6 +2624,9 @@ export function computeWorkerRoundRecord(opts: {
     cold_start_inflight: opts.coldStartInflight,
     in_flight_tasks: opts.inFlightTasks ?? [],
     in_flight_task_starts: opts.inFlightTaskStarts ?? {},
+    // gap-meta-computeworkerroundaction：在飞集里每个任务的**归宿**（对象 = 跑过该步；null = 没跑该步）。
+    // ⛔ 与 in_flight_tasks 并列而不是合并：后者是 id 清单（含重复），前者是「它为什么这一轮没被派」。
+    in_flight_task_dispositions: opts.inFlightTaskDispositions ?? null,
     needs_human: (opts.needsHuman ?? []).map((n) => n.id),
     needs_human_committed: (opts.needsHuman ?? []).map((n) => ({ id: n.id, committed: n.committed })),
     reconciled_needs_human: opts.reconciledNeedsHuman ?? [],
@@ -7211,7 +7321,17 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   // ⛔ 缺省 null = 没跑该步 ≠ {} / []（跑过且为空）——硬规则 3b。
   let goalBranchTargets: Record<string, string> | null = null;
   let goalBranchOverlaps: GoalBranchUntaggedOverlap[] | null = null;
+  // 本轮「在飞集里每个任务的归宿」（gap-meta-computeworkerroundaction）。声明位置与上面几条同族
+  // （while 之外 + 每轮开头复位）⇒ writeRound / writeErrorRound 从闭包读，两处签名逐字不变。
+  // 三态（⛔ 缺省 null = 没跑该步 ≠ [] = 跑过且在飞集为空——硬规则 3b）。
+  let inFlightDispositions: InFlightTaskDisposition[] | null = null;
   const inFlightTasks = (): string[] => running.map((r) => r.task).concat([...coldInflight]);
+  // 现读在飞集的归宿（在飞任务少 ⇒ 每轮现读代价小）。这条读数回答的正是「池里有货 + 有任务被占住，
+  // 为什么它这一轮没被派」——此前该问题在 round 载体上**没有任何字段**可答（filter_trace 盖不到：
+  // 在飞集是在 ready-pool 之前减掉的，被占住的任务根本不会成为候选）。
+  const computeInFlightDispositionReading = (): void => {
+    inFlightDispositions = computeInFlightTaskDispositions(inFlightTasks(), (id) => readInFlightStoreFacts(rootDir, id));
+  };
   // 装配本轮的 goal 分支读数（在飞任务少 ⇒ 每轮现读代价小）。读不懂的下游一律按「未查」处理
   // （resolveTaskMergeTarget 内部 fail-safe 落 develop；Touches 读不到即跳过，⛔ 不报成「无重叠」）。
   const computeGoalBranchReading = (): void => {
@@ -7307,6 +7427,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   };
   const writeRound = (round: number, inFlight: number, pool: number | null, reason: string | null, terminal: boolean, spawned: number, liveness: LivenessResult | null, reconciled: string[], supersededReclaim: ReclaimSupersededResult | null, detached: { detached: string[]; undetachable: string[] } = { detached: [], undetachable: [] }): void => {
     computeGoalBranchReading(); // SPEC-goal-branch §4.3/§4.9：写记录前现读本轮在飞任务的落地目标与未标注重叠
+    // gap-meta-computeworkerroundaction：写记录前现读在飞任务的归宿（⛔ 不省略——「被占住不派」与
+    // 「池里没活」必须在载体上不同形）。
+    computeInFlightDispositionReading();
     const record = computeWorkerRoundRecord({
       round,
       runId: runId ?? runPrefix,
@@ -7325,6 +7448,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // gap-live-fan-in-window-elapsed-zero：round 同带每任务派发时刻（真起点），readLive 据此算
       // elapsed 而非恒回退 nowMs。
       inFlightTaskStarts: inFlightTaskStarts(),
+      // gap-meta-computeworkerroundaction（闭包读，见 inFlightDispositions 的声明注释）：本轮在飞集里
+      // 每个任务的归宿。「跑过且无在飞」= []，⛔ 与「没跑该步」（null）不同形。
+      inFlightTaskDispositions: inFlightDispositions,
       needsHuman: needsHumanResults.splice(0),
       // gap-retrystate-needshuman-no-reconcile-with-disk-ready：本轮内存 needsHuman 与磁盘 status
       // 对账清除的 id（人翻回 ready ⇒ 下一轮重新可派），进 round 记录作生产可观测载体。
@@ -7386,6 +7512,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       coldStartInflight: [...coldInflight].sort(),
       inFlightTasks: inFlightTasks(),
       inFlightTaskStarts: inFlightTaskStarts(),
+      // gap-meta-computeworkerroundaction：同款——已跑过该步（闭包非 null）则带上；在 cold-start
+      // 观测之前就抛错 ⇒ 闭包仍为 null（本轮真没跑该步，⛔ 不抹成 []）。
+      inFlightTaskDispositions: inFlightDispositions,
       needsHuman: [],
       reconciledNeedsHuman: [],
       retryExemptions: [],
@@ -7937,6 +8066,7 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
     goalBranchOverlaps = null;
     filterTrace = null; // 每轮复位（同上：⛔ 上一轮的归因条目不漏进本轮——「没跑该步 ⇒ null」据此成立）
     autoTightenReading = null; // 每轮复位（同上：⛔ 上一轮的收紧读数不漏进本轮——「没跑该步 ⇒ null」据此成立）
+    inFlightDispositions = null; // 每轮复位（同上：⛔ 上一轮的归宿不漏进本轮——「没跑该步 ⇒ null」据此成立）
     let poolSeen: number | null = null;
     let waitReason: string | null = null;
     let spawnedThisRound = 0; // gap-worker-round-action-field-conflates-dispatch-and-wait：本轮实际 spawn 计数
