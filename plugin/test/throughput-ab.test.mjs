@@ -36,10 +36,12 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import {
   buildCarrier,
+  buildExperiments,
   bootstrapRateDifference,
   buildCandidateComplexity,
   buildComplexityMatched,
   COMPLEXITY_BOUNDARIES,
+  EXPERIMENT_ACS,
   frontmatterOf,
   readObjectsAt,
   readArmWindow,
@@ -1041,6 +1043,209 @@ test("(m) 3b control: zero interventions is a MEASURED 0.0; a missing carrier is
   const none = buildCarrier(buildOpts(buildHealthyFixture(t), writeArtifact(t))).guardrails;
   assert.equal(none.humanInterventionPerLandedTask.baseline, null);
   assert.notEqual(none.evaluated, gz.evaluated);
+});
+
+
+// ── experiment dispositions (AC-976) ────────────────────────────────────────────────────────────
+//
+// AC-976 reads ONE evidence-derived disposition per GOAL-918 experiment (AC-957..AC-966) off this
+// carrier. The block is a READING of each experiment's own artifact + its `goal_ac` carrier task, so
+// every arm below is a real three-state control, not a fixture-only shape:
+//   positive (all ten artifacts record maintain)      ⇒ evaluated:true, 10 × maintain, reasons ≥8 non-ws
+//   positive (a clearing A/B reading + done carrier)  ⇒ adopted WITH evidence (the adoption arm is reachable)
+//   missing artifact / corrupt artifact               ⇒ evaluated:false + NAMED reason; entry artifactRead:false
+//   unreadable task store                             ⇒ evaluated:false + "experiment-task-store-unreadable"
+//   maintain contradicts a clearing reading           ⇒ evaluated:false (⛔ never silently folded to maintain)
+//   adopted without a clearing reading                ⇒ evaluated:false (⛔ adoption is not licensed by a claim)
+//   clearing reading without a done carrier task      ⇒ evaluated:false (the reading is not anchored)
+//
+// 硬规则 4 推论三: the last test runs the SAME predicate over the TEN REAL artifacts in this repo —
+// a fixture that only ever sees synthetic docs would prove the predicate CAN produce a disposition,
+// not that it DOES on the production evidence.
+
+const EXPERIMENT_ARTIFACTS = {
+  "AC-957": "docs/analysis/execution-throughput-profile-72h.json",
+  "AC-958": "docs/analysis/dispatch-gap-72h.json",
+  "AC-959": "docs/analysis/selector-fastpath-replay.json",
+  "AC-960": "docs/analysis/early-gate-replay.json",
+  "AC-961": "docs/analysis/prompt-compact-replay.json",
+  "AC-962": "docs/analysis/event-dispatch-replay.json",
+  "AC-963": "docs/analysis/shell-exec-bench.json",
+  "AC-964": "docs/analysis/suite-parallel-ab.json",
+  "AC-965": "docs/analysis/fleet-concurrency-scan.json",
+  "AC-966": "docs/analysis/meta-incremental-replay.json",
+};
+
+/** A throwaway workspace: `tasks/` with one carrier task per experiment + `docs/analysis/` artifacts. */
+function mkExperimentRoot(t, { artifacts = EXPERIMENT_ARTIFACTS, carrierStatus = {}, omitArtifacts = [], rawArtifacts = {} } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-throughput-ab-exp-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "tasks"), { recursive: true });
+  for (const ac of EXPERIMENT_ACS) {
+    const id = `carrier-${ac.toLowerCase()}`;
+    fs.writeFileSync(
+      path.join(dir, "tasks", `${id}.md`),
+      `---\nid: ${id}\nstatus: ${carrierStatus[ac] ?? "done"}\ngoal_ac: ${ac}\n---\n## Proposal\nfixture carrier\n`,
+    );
+  }
+  for (const [ac, rel] of Object.entries(artifacts)) {
+    if (omitArtifacts.includes(ac)) continue;
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    if (Object.hasOwn(rawArtifacts, ac)) {
+      fs.writeFileSync(path.join(dir, rel), rawArtifacts[ac]);
+      continue;
+    }
+    fs.writeFileSync(
+      path.join(dir, rel),
+      JSON.stringify({ generatedAt: "2026-12-11T00:00:00.000Z", ...artifactDocFor(ac) }),
+    );
+  }
+  return dir;
+}
+
+/** The minimal document each experiment's reader projects. Every value below is a REAL field of the
+ *  real artifact (see docs/analysis/*.json) — the fixture mirrors the production shape, it does not
+ *  invent a second one. */
+function artifactDocFor(ac) {
+  switch (ac) {
+    case "AC-957":
+      return { window: { hours: 72 }, projects: [{}, {}, {}] };
+    case "AC-958":
+      return { threshold: { upliftPoint: 0.005, ci95LowAcrossProjects: 0.001, proceedToEventDispatch: false }, counterfactual: { pollZero: { evaluatedProjects: 3 } } };
+    case "AC-959":
+      return { throughput: { decision: "maintain", production_default_switched: false, reason: "no tasks/h reading exists" } };
+    case "AC-960":
+      return { verdictEquivalence: { addedWallTimeMs: { p95: 815, budgetP95: 2000 } }, avoidedWork: { perRedRound: { shellInvocations: { value: 6 }, testExecutions: { value: 11 } } } };
+    case "AC-961":
+      return { summary: { decision: "maintain", tokens: { p50ReductionPct: 26.13, p95ReductionPct: 27.25 }, samples: { total: 80 }, reasons: ["tokens are not tasks/h"] } };
+    case "AC-962":
+      return { production_switch: { default: "polling", verdict: "maintain", reason: "CI low 0.1%" }, ab_tasks_h: { threshold: { upliftPoint: 0.005, ci95LowAcrossProjects: 0.001 } } };
+    case "AC-963":
+      return { summary: { measured: 10, candidates: 0, maintain: 10, notEvaluated: 0 }, implementedCallSiteChanges: [] };
+    case "AC-964":
+      return { ac5_decision: { conclusion: "maintain", wall_p95_gate: { improvement_pct: 11, required: "≥ 20% improvement" }, psi_worsened: true }, tasks_h: { reason: "a bounded suite A/B produces no landed tasks" } };
+    case "AC-965":
+      return { recommendation: { action: "maintain", reasons: ["no level has a complete, safe steady window"] }, notEvaluated: ["layer project"] };
+    case "AC-966":
+      return { verdict: "maintain", maintainReasons: ["每轮工具面 wall P95 降幅 -0.5% < 30%"] };
+    default:
+      throw new Error(`no fixture for ${ac}`);
+  }
+}
+
+const nonWhitespace = (s) => (typeof s === "string" ? s.split("").filter((c) => c.trim() !== "").length : 0);
+
+test("(e1) experiments: the ten real artifacts ⇒ evaluated:true, one disposition each, substantive maintain reasons", (t) => {
+  const root = mkExperimentRoot(t);
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, true, `evaluated must be true, got reason=${block.reason} detail=${block.detail}`);
+  assert.equal(block.reason, null);
+  assert.deepEqual(block.entries.map((e) => e.ac), [...EXPERIMENT_ACS]);
+  assert.equal(block.summary.experiments, 10);
+  assert.equal(block.summary.adopted, 0);
+  assert.equal(block.summary.maintain, 10);
+  for (const e of block.entries) {
+    assert.equal(e.disposition, "maintain", `${e.ac} must end as maintain: no artifact records a clearing A/B reading`);
+    assert.ok(nonWhitespace(e.reason) >= 8, `${e.ac} maintain needs a substantive reason (AC-976 ④)`);
+    assert.equal(e.artifactRead, true);
+    assert.equal(e.carrierStatus, "done");
+    assert.equal(e.evidence, undefined, "a maintain entry must NOT carry adoption evidence (AC-976 ④)");
+  }
+});
+
+test("(e2) experiments: a clearing A/B reading + a done carrier task ⇒ adopted WITH evidence (the arm is reachable)", (t) => {
+  const root = mkExperimentRoot(t, {
+    artifacts: EXPERIMENT_ARTIFACTS,
+    rawArtifacts: {
+      "AC-958": JSON.stringify({
+        generatedAt: "2026-12-11T00:00:00.000Z",
+        threshold: { upliftPoint: 0.42, ci95LowAcrossProjects: 0.03, proceedToEventDispatch: true },
+        counterfactual: { pollZero: { evaluatedProjects: 3 } },
+      }),
+    },
+  });
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, true);
+  const adopted = block.entries.find((e) => e.ac === "AC-958");
+  assert.equal(adopted.disposition, "adopted");
+  assert.deepEqual(adopted.evidence, { taskId: "carrier-ac-958", pointEstimate: 0.42, ciLow: 0.03 });
+  assert.equal(block.summary.adopted, 1);
+});
+
+test("(e3) experiments: a missing artifact ⇒ evaluated:false + NAMED reason, and the entry says artifactRead:false (⛔ not maintain-shaped)", (t) => {
+  const root = mkExperimentRoot(t, { omitArtifacts: ["AC-963"] });
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, false);
+  assert.equal(block.reason, REASON.experimentsNotEvaluated);
+  assert.match(block.detail, /AC-963/);
+  assert.equal(block.notEvaluated.length, 1);
+  assert.match(block.notEvaluated[0].reason, /experiment-artifact-missing/);
+  const entry = block.entries.find((e) => e.ac === "AC-963");
+  assert.equal(entry.artifactRead, false, "unreadable evidence must be distinguishable from read-and-maintained");
+  assert.match(entry.reason, /cannot be read/);
+});
+
+test("(e4) experiments: a corrupt artifact ⇒ evaluated:false + experiment-artifact-corrupt", (t) => {
+  const root = mkExperimentRoot(t, { rawArtifacts: { "AC-964": "{ not json" } });
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, false);
+  assert.match(block.detail, /experiment-artifact-corrupt/);
+});
+
+test("(e5) experiments: an unreadable task store ⇒ evaluated:false + experiment-task-store-unreadable, NO entries (⛔ zero is not 'no task')", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-throughput-ab-notasks-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const block = buildExperiments({ root: dir });
+  assert.equal(block.evaluated, false);
+  assert.equal(block.reason, REASON.experimentsTaskStoreUnreadable);
+  assert.deepEqual(block.entries, []);
+  assert.equal(block.notEvaluated.length, 10);
+});
+
+test("(e6) experiments: an artifact recording maintain while its own reading clears the bar ⇒ evaluated:false (self-contradiction)", (t) => {
+  const root = mkExperimentRoot(t, {
+    rawArtifacts: {
+      "AC-962": JSON.stringify({
+        production_switch: { default: "polling", verdict: "maintain", reason: "fixture" },
+        ab_tasks_h: { threshold: { upliftPoint: 0.5, ci95LowAcrossProjects: 0.1 } },
+      }),
+    },
+  });
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, false);
+  assert.match(block.detail, /AC-962.*records maintain while its own reading/);
+});
+
+test("(e7) experiments: an artifact recording adopted WITHOUT a clearing reading ⇒ evaluated:false (adoption is not licensed by a claim)", (t) => {
+  const root = mkExperimentRoot(t, { rawArtifacts: { "AC-958": JSON.stringify({ threshold: { upliftPoint: 0.06, ci95LowAcrossProjects: 0.004, proceedToEventDispatch: true } }) } });
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, false);
+  assert.match(block.detail, /AC-958.*records adopted but its reading/);
+  assert.equal(block.entries.find((e) => e.ac === "AC-958").disposition, "maintain");
+});
+
+test("(e8) experiments: a clearing reading on a carrier task that is NOT done ⇒ evaluated:false (the reading is not anchored)", (t) => {
+  const root = mkExperimentRoot(t, {
+    carrierStatus: { "AC-958": "ready" },
+    rawArtifacts: {
+      "AC-958": JSON.stringify({ threshold: { upliftPoint: 0.42, ci95LowAcrossProjects: 0.03, proceedToEventDispatch: true } }),
+    },
+  });
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, false);
+  assert.match(block.detail, /AC-958.*is not done/);
+  assert.equal(block.entries.find((e) => e.ac === "AC-958").carrierStatus, "ready");
+});
+
+test("(e9) experiments: the TEN REAL artifacts in this repo all project to a disposition (硬规则 4 推论三 — not a fixture-only predicate)", () => {
+  const block = buildExperiments({ root: REPO_ROOT });
+  assert.equal(block.evaluated, true, `real artifacts must all be readable: ${block.detail}`);
+  assert.deepEqual(block.entries.map((e) => e.ac), [...EXPERIMENT_ACS]);
+  for (const e of block.entries) {
+    assert.equal(e.artifactRead, true, `${e.ac}: ${e.artifact} must exist in the repo`);
+    assert.ok(nonWhitespace(e.reason) >= 8, `${e.ac} maintain needs a substantive reason`);
+    assert.equal(e.carrierStatus, "done", `${e.ac}: its goal_ac carrier task must be done for AC-967`);
+  }
 });
 
 

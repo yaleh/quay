@@ -1,7 +1,7 @@
 ---
 id: gap-meta-throughput-ab
 title: throughput-ab 生产者输出 experiments 逐实验处置块（AC-976 的载体块当前无人产出）
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
