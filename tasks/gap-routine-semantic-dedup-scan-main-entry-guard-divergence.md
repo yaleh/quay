@@ -90,6 +90,10 @@ Convert the 33 URL-compare tails to isDirectEntry; do not extract a monolithic r
     （第一版检查只验「有某个 base 导入」而放过 37 个缺名的文件 —— 是 `--help` 冒烟里的 `ReferenceError` 抓到的）。
 - 既有行为回归：`experiments/quay-perpetual-stream/test/symlink-mirror-invocation.test.mjs` → 55/55 pass
   （其中 3 个被转换的文件 `gate-dispatch-coverage` / `workflow-baseline-metrics` / `workflow-replay` 正是它的 symlink↔real 两侧字节等价对照对象）。
+- **scoped 门抓到一处真实回归（已修）**：`plugin/test/live-web-address.test.mjs` 的 AC5 real 臂把 helper **单独**拷进夹具，
+  而 helper 新增了 `./gate-script-base.ts` 导入 ⇒ 夹具里解析不到 ⇒ 判据 NOT-EVALUATED ⇒ RED。
+  修法不是放宽判据：把夹具改成拷**真实传递闭包**（实测 3 个文件），mutant / missing 两臂不变（仍然是「判据真的在调 helper」的控制）。
+  证据：`plugin/test/live-web-address.test.mjs` 17/17 pass；改前 16/17（该臂 RED）。
 
 ## ADR-007 dark-axis record
 - L_G archguard-runner: entitySccCount=0, directoryCycleCount=0 (six scopes, exit 0)
@@ -148,4 +152,5 @@ Convert the 33 URL-compare tails to isDirectEntry; do not extract a monolithic r
 - `plugin/scripts/workflow-baseline-metrics.ts`
 - `plugin/scripts/workflow-replay.ts`
 - `plugin/test/entry-guard-adoption.test.mjs`
+- `plugin/test/live-web-address.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-main-entry-guard-divergence.md`
