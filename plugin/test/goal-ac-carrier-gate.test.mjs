@@ -12,7 +12,9 @@
 //   ④ tasks/ 不可读 ⇒ not-evaluated，既不翻（active）也不退（achieved）；
 //   ⑤ 已 achieved + 载体 todo ⇒ driver 自己退回 active（flips to=active），且判据是【生产形状】
 //      （`quay task check <非 done 载体>` —— 它 exit 0 正是 AC-967 要禁的「任务体写好即达标」）；
-//   ⑥ 历史负控：achieved + 零 link ⇒ 保持 achieved；
+//   ⑥ 历史负控：achieved + 零 link ⇒ 保持 achieved（历史记录原样不动；本夹具没有出生时刻 ⇒ 属
+//      「出生不可证」那一支。⛔ 别据此以为零 link 一律放行：第五态 `unlinked-postrule` 见
+//      goal-ac-carrier-gate-postrule.test.mjs，gap-meta-accarriergate-2）；
 //   ⑦ 对照：同一 fixture 只把载体 status 从 ready 改成 done，翻转才发生；
 //   ⑧ 负控（AC-967 的纯清退豁免只放行 no-op 再入）：draft→active、achieved→active 但改写
 //      criterion、achieved→active 但改写 expect —— 三条都仍被 capability 闸拒绝。
@@ -253,6 +255,9 @@ test("⑥ 历史负控：achieved + 零 goal_ac link ⇒ 保持 achieved（历�
   try {
     seed(tmp, { acStatus: "achieved" });
     // 任务存在，但没有任何 goal_ac（历史 achieved 记录的形态：27 条这样）。
+    // ⚠️ 本臂的 AC 记录没有 `activatedAt`/`statusLog` ⇒ 出生时刻**不可证**（硬规则 3b 的诚实分支），
+    //    所以它走的是「出生不可证」这条放行支。**出生在规则之后**的零 link AC 由第五态拦截 ——
+    //    见 goal-ac-carrier-gate-postrule.test.mjs ①②（gap-meta-accarriergate-2）。
     writeTask(tmp, { id: "unlinked-task", status: "todo", goalAc: null });
     const v = await runRound(tmp);
     assert.equal(statusOf(tmp, "AC-002"), "achieved", "零 link ⇒ ⛔ 不回退（不是「没有 done 任务即清退」）");
@@ -332,6 +337,9 @@ test("⑧ 负控：draft→active 同判据被拒；achieved→active 但改写 
 });
 
 // ── 纯判定面（四态互不同形，⛔ 布尔折叠） ─────────────────────────────────────────────────────
+//
+// 这里的四次调用都不传 `bornAtMs` ⇒ 走「出生时刻不可证」支（第五态 `unlinked-postrule` 需要出生证据，
+// 在本文件的夹具里不存在）。五态互不同形 + 纪元边界由 goal-ac-carrier-gate-postrule.test.mjs ⑦b 钉。
 
 test("acCarrierGate 四态互不同形：null/零 link/非 done link/done link", () => {
   const facts = [
