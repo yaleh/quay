@@ -2,7 +2,7 @@
 id: gap-goal918-maintain-disposition-not-read-by-any-ac
 title: GOAL-918 退出条件的「没有证据支持的实验以 maintain 结束」没有任何判据读：提案（选项 a）新增一条 AC，让生产载体为实验
   AC-957..AC-966 逐个记录一个证据派生的 adopted/maintain 处置
-status: needs-human
+status: ready
 labels:
   - gap
   - goal-sufficiency
@@ -11,6 +11,7 @@ parent: null
 children: []
 extra:
   schema: execution
+goal_ac: AC-976
 ---
 ## Proposal
 
@@ -164,3 +165,13 @@ GOAL-918 AC-change proposals in flight: gap-goal918-complexity-matched-main-metr
 {"evaluated":true,"peersEvaluated":true,"substantiveInputs":[],"peers":[],"mentions":[]}
 ⇒ 无 Touches 重叠的在飞任务，独立立案。
 ```
+
+## Resolution
+
+**2026-12-12 — 人（本会话）裁定：批准（选项 a），并同时裁定 `maintain` 的语义。**
+
+- 新 criterion 已写进 goal store：**AC-976**（status `draft`，由 goal-driver triage 激活；`goals/AC-976-…md`）。
+- **语义裁定（逐字）：`maintain` 读作「该实验的结论是维持原状（不声称该实验自己的收益）」，不是代码回滚。** criterion 只判处置记录，不回滚任何代码。
+- 生产载体首次实跑（本会话干跑，逐字）：`exit 1` — `experiment dispositions not established: carrier has no experiments block, so an experiment that produced no supporting evidence has no recorded maintain outcome, while GOAL-918 requires it to end as maintain`。这是提案 DoD 允许的初始态（尚未实现，而非判据写错）；补 `experiments` 块是批准之后另一条执行任务。
+- **AC-967 载体义务**：本任务自身携带 `goal_ac: AC-976`；执行者复核 AC1–AC5 并翻 done 后即满足 AC-967 的「至少一条声明 goal_ac 的任务 done」。producer 侧另由 goal-driver 机械立案（同 AC-972/973 的 `gap-meta-*` 模式）。
+- 执行者只需复核 AC1–AC5 并勾选；⛔ 不得再改 `goals/`（AC5 仍然有效）。
