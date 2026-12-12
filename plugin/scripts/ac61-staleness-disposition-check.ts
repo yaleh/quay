@@ -33,7 +33,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { norm } from "./gate-script-base.ts";
+import { norm, isDirectEntry } from "./gate-script-base.ts";
 
 export const TASK_FILE_REL = "tasks/gap-ac61-staleness-list-item-disposition.md";
 export const LIST_ITEMS = ["A-1", "A-2", "A-3", "A-4", "A-5", "A-6", "A-7", "B-1", "B-2", "B-3", "B-4"];
@@ -313,6 +313,6 @@ export function main(argv: string[]): number {
   return res.ok ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectEntry(import.meta, undefined, "ac61-staleness-disposition-check")) {
   process.exitCode = main(process.argv.slice(2));
 }

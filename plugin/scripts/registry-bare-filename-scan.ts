@@ -50,7 +50,7 @@ export { maskComments };
 // parseArg now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+import { flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 // SCRIPTS_DIR_REL / listScriptBasenames now live in fs-walk.ts (`.quay/routine-findings.jsonl`
 // finding `list-script-basenames-diverged-under-one-name`, routine `semantic-dedup-scan`, runId
@@ -1094,6 +1094,6 @@ export function main(argv: string[]): number {
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "registry-bare-filename-scan")) {
   process.exitCode = main(process.argv.slice(2));
 }

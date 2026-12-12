@@ -41,6 +41,7 @@ import fs from "node:fs";
 import { repoRoot } from "./repo-root.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 // ── Six-category manifest (executable default; the SPEC doc carries the same manifest) ──────────────
 
@@ -586,7 +587,7 @@ export function main(argv: string[]): number {
   return ok ? 0 : 1;
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) && path.basename(process.argv[1]).replace(/.(?:js|ts|mjs)$/, "") === "verify-delivery-surface";
+const isDirect = isDirectEntry(import.meta, undefined, "verify-delivery-surface");
 if (isDirect) {
   process.exitCode = main(process.argv);
 }

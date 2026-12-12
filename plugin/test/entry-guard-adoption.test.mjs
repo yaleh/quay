@@ -8,14 +8,27 @@
 // try/catch. The shared replacement already existed in `gate-script-base.ts` as `isDirectEntry`
 // (NAME identity, `expectedBase` REQUIRED — bundler-safe); the two carriers simply had not adopted it.
 //
-// SCOPE — WHAT THIS FILE DOES *NOT* COVER. `plugin/scripts` still carries ~38 OTHER private entry
-// guards in a one-liner spelling (`const isDirect = process.argv[1] && fileURLToPath(…)
-// === path.resolve(process.argv[1])`). Those are NOT the byte-identical arrow this finding named and
-// are NOT converged here; they are a separate, still-open family. This file pins the IIFE shape only,
-// on purpose — a green run here must not be read as "no private entry guards remain" (硬规则 3b).
+// SCOPE — the one-liner family this file used to declare OUT OF SCOPE is now CLOSED here too.
+// `plugin/scripts` carried ~38 OTHER private entry guards in a one-liner spelling
+// (`const isDirect = process.argv[1] && fileURLToPath(…) === path.resolve(process.argv[1])`). Those
+// were a separate, still-open family when this file was written; on 2026-12-12
+// gap-routine-semantic-dedup-scan-main-entry-guard-divergence (routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1797055050918`, finding `main-entry-guard-divergence`) converted every
+// remaining carrier — MEASURED at a code position: 52 files, not the finding's estimated 33 — and
+// the `URL_COMPARE_*` predicate below is the half that keeps them converted. Without a mechanical
+// pin the next semantic scan re-finds the family and re-files the same task, so the fix and the
+// test land together.
+//
+// WHAT THIS FILE STILL DOES *NOT* COVER (硬规则 3b — a green run here is not "every CLI is guarded"):
+// a file that defines `main()` and carries NO guard at all is not read as an offender, by design —
+// many of those are libraries whose `main` is an ordinary function. The defect class judged here is
+// the URL-IDENTITY guard, whose failure mode is silent (it either never fires, or fires for every
+// inlined module in a bundle).
 //
 // WHAT THIS FILE PINS, in BOTH directions (硬规则 2 / 3b):
 //   • no file in `plugin/scripts` re-declares the URL-based `const isDirect = (() => …)()` arrow;
+//   • no file in `plugin/scripts` carries a URL-compare entry guard any more (any of the spellings
+//     the family used: one-liner, multi-line, realpath pair, template `file://${argv[1]}`);
 //   • each carrier IMPORTS `isDirectEntry` from the base and CALLS it with its OWN basename (the
 //     "extracted, not deleted" half — a file that drops its copy without wiring the shared guard
 //     would leave `main()` dead and no link error would say so);
@@ -33,10 +46,127 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// The repo's ONE 按位置不按关键词 primitive — a guard MENTIONED in a comment must not be judged.
+import { buildNonCodeMask } from "../scripts/checker-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS_DIR = path.resolve(__dirname, "..", "scripts");
 const NODE_FLAGS = ["--no-warnings", "--experimental-strip-types"];
+
+// ── The URL-compare guard family (closed 2026-12-12) ─────────────────────────────────────────────
+// POSITIONAL, NOT KEYWORD (硬规则 2). The retired spelling appears VERBATIM in header comments that
+// teach AGAINST it (gate-script-base.ts quotes it; dispatch-preference-check.ts forbids it in prose).
+// Judged on raw text, those comments would keep this test red forever and the "count" it reported
+// would be a comment census — so the source is masked with checker-lib's buildNonCodeMask first,
+// the SAME masked judgment symlink-mirror-invocation.test.mjs uses to discover guarded CLIs.
+//
+// The two orders are separate on purpose: a guard can put either side first, and the operator must
+// sit STRUCTURALLY between the two operands — only call-openings / closings / `.href` may intervene.
+//
+// ⛔ WHY NOT "same statement + operator nearby": that looser predicate was measured and REJECTED on
+// a real file (wiring-coverage-check.ts) — `typeof process.argv[1] === "string" && … import.meta.url`
+// put `===` between the two tokens while comparing something else entirely. A type-check plus a URL
+// use is ordinary code; a predicate that reds on it is a broken instrument (硬规则 3b).
+//
+// ONE LEVEL OF VARIABLE DERIVATION IS FOLLOWED (added after measuring the pre-fix tree: a purely
+// adjacent predicate missed 5 of the 52 real carriers). Five files reached the comparison through a
+// local: `const argv1 = process.argv[1]; … fs.realpathSync(argv1) === self` (live-web-address.ts),
+// `const entryReal = realpathSync(process.argv[1])` + `pathToFileURL(entryReal)` (wiring-coverage-
+// check.ts), `_scriptPath`/`_thisFile` (workflow-baseline-metrics.ts), `__filename` (workflow-
+// replay.ts), and `SELF` (cross-machine-verify.ts). `derivedVars` follows exactly one assignment
+// hop; a var-of-a-var is NOT followed — that is this file's remaining honest boundary, and it is
+// stated rather than implied.
+//
+// HONEST BOUNDARY: container-mediated compares (`[…argv[1]].includes(import.meta.url)`) and two-hop
+// derivations are not matched. Measured 2026-12-12: 0 such carriers in plugin/scripts.
+const CALL_PREFIX = String.raw`(?:[A-Za-z_$][\w$.]*\(|\`[^\`]*\$\{)*`;
+const CALL_SUFFIX = String.raw`(?:\)|\.href|\.pathname)*`;
+const CMP = String.raw`(?:===|!==|==|!=)`;
+
+/** Identifiers assigned (once) an expression CONTAINING `needle`, on the flattened masked text — ONE
+ *  hop, so a later `argvVar === urlVar` is judged the same as the adjacent form it replaces.
+ *  ⛔ The RHS is cut at the next nested `const/let/var`, not only at `;`: measured on the pre-fix
+ *  tree, `const _runAsCli = (() => { … const entryReal = typeof process.argv[1] === …` let a
+ *  `[^;]*` RHS swallow the INNER declaration, so `entryReal` was never classified and
+ *  wiring-coverage-check.ts went undetected (off by exactly that one file, 51 vs 52). */
+function derivedVars(flat, needle) {
+  const out = new Set();
+  const decl = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g;
+  let m;
+  while ((m = decl.exec(flat)) !== null) {
+    let rhs = flat.slice(decl.lastIndex, decl.lastIndex + 300);
+    const semi = rhs.indexOf(";");
+    if (semi >= 0) rhs = rhs.slice(0, semi);
+    const nested = rhs.search(/\b(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=/);
+    if (nested >= 0) rhs = rhs.slice(0, nested);
+    if (rhs.includes(needle)) out.add(m[1]);
+  }
+  return out;
+}
+
+// The mask erases a template literal ENTIRELY, `${…}` included — so the one shape that compares
+// against a template URL (`import.meta.url === `file://${process.argv[1]}``, carried by
+// dual-source-check.ts and retired-clause-check.ts before the conversion) is INVISIBLE to the masked
+// pass above. It is judged on RAW text instead: the literal is unmistakable, so a prose mention could
+// only exist as an equally unmistakable false red — measured 2026-12-12: 0 raw occurrences anywhere
+// under plugin/scripts once those two carriers were converted. (Deliberately NOT a second masked
+// pass: that would re-open the comment-census hole this file's header closes.)
+const URL_COMPARE_TEMPLATE =
+  /import\.meta\.url\s*(?:===|!==|==|!=)\s*`file:\/\/\$\{\s*process\.argv\[1\]\s*\}/;
+
+/** Every URL-compare entry guard in `src`, judged at CODE positions. Returns the matched spans (so
+ *  a failure NAMES the shape it found instead of only counting it). */
+function findUrlCompareGuards(src) {
+  const mask = buildNonCodeMask(src);
+  let maskedText = "";
+  for (let i = 0; i < src.length; i++) maskedText += mask[i] ? " " : src[i];
+  const flat = maskedText.replace(/\s+/g, " ");
+  const argvVars = derivedVars(flat, "process.argv[1]");
+  const urlVars = derivedVars(flat, "import.meta.url");
+  const operand = (body) => `${CALL_PREFIX}(?:${body})${CALL_SUFFIX}`;
+  const urls = [`import\\.meta\\.url`, ...[...urlVars].map((v) => v.replace(/[$]/g, "\\$&"))];
+  const argvs = [`process\\.argv\\[1\\]`, ...[...argvVars].map((v) => v.replace(/[$]/g, "\\$&"))];
+  const found = new Set();
+  for (const u of urls) {
+    for (const a of argvs) {
+      const U = operand(u);
+      const A = operand(a);
+      for (const re of [new RegExp(`${U}\\s*${CMP}\\s*${A}`), new RegExp(`${A}\\s*${CMP}\\s*${U}`)]) {
+        const m = flat.match(re);
+        if (m) found.add(m[0].trim());
+      }
+    }
+  }
+  const out = [...found];
+  const t = src.match(URL_COMPARE_TEMPLATE);
+  if (t) out.push(t[0].trim());
+  return out;
+}
+
+
+/** The shapes the family was actually spelled in — every one measured in a real plugin/scripts file
+ *  before the conversion (2026-12-12). */
+const FIXTURE_URL_COMPARE_SHAPES = {
+  "one-liner, argv first": `const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];`,
+  "one-liner, URL first": `if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {`,
+  "multi-line, URL first": `if (\n  process.argv[1] &&\n  import.meta.url === pathToFileURL(process.argv[1]).href &&\n  path.basename(process.argv[1]).replace(/\\.(?:js|ts|mjs)$/, "") === "checker-cost"\n) {`,
+  "realpath pair": `const isDirect = process.argv[1] &&\n  fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]));`,
+  "template file URL": "if (import.meta.url === `file://${process.argv[1]}`) {",
+  // The four VARIABLE-MEDIATED spellings measured in the pre-fix tree (one derivation hop).
+  "via argv local (live-web-address)": `function isMain(): boolean {\n  const argv1 = process.argv[1];\n  if (!argv1) return false;\n  const self = fileURLToPath(import.meta.url);\n  try { return fs.realpathSync(argv1) === self; } catch { return path.resolve(argv1) === self; }\n}`,
+  "via url local, argv raw (workflow-replay)": `const __filename = fileURLToPath(import.meta.url);\nif (process.argv[1] && __filename === process.argv[1]) { main(); }`,
+  "both via locals (workflow-baseline-metrics)": `const _scriptPath = path.resolve(process.argv[1] || "");\nconst _thisFile = fileURLToPath(import.meta.url);\nif (_scriptPath === _thisFile) { main(); }`,
+  "url raw, argv local (wiring-coverage-check)": `const entryReal = typeof process.argv[1] === "string" ? realpathSync(process.argv[1]) : "";\nconst ok = import.meta.url === pathToFileURL(entryReal).href;`,
+};
+
+/** The negative arm: the adopted form, the safe wrapper, a COMMENT quoting the retired shape, and
+ *  two independent (non-comparison) uses of the same tokens. */
+const FIXTURE_NOT_URL_COMPARE = {
+  "adopted isDirectEntry": `if (isDirectEntry(import.meta, process.argv[1], "some-carrier")) main();`,
+  "adopted isDirectEntrySafe": `if (isDirectEntrySafe("some-carrier")) main();`,
+  "comment quoting the retired shape": `// ⛔ 不手搓 process.argv[1] === fileURLToPath(import.meta.url) —— 用 isDirectEntry\n`,
+  "independent uses": `const entryPath = process.argv[1] ?? null;\nconst self = import.meta.url;`,
+};
 
 /** The duplicated arrow, recognized STRUCTURALLY: a module-level `isDirect` IIFE whose body derives
  *  identity from `import.meta.url`. Matching the shape (not the variable's spelling alone, and not
@@ -81,6 +211,25 @@ test("no plugin/scripts file re-declares the URL-based isDirect arrow", () => {
     .filter((f) => PRIVATE_URL_IIFE.test(fs.readFileSync(path.join(SCRIPTS_DIR, f), "utf8")));
   // Named, not merely counted — an empty count alone would not say WHICH file regressed.
   assert.deepEqual(offenders, [], `private entry-guard arrows re-declared in: ${offenders.join(", ")}`);
+});
+
+test("the URL-compare predicate takes BOTH values on fixtures (not a green-only reading)", () => {
+  for (const [name, src] of Object.entries(FIXTURE_URL_COMPARE_SHAPES)) {
+    assert.ok(findUrlCompareGuards(src).length > 0, `fixture "${name}" must read as a URL-compare guard`);
+  }
+  for (const [name, src] of Object.entries(FIXTURE_NOT_URL_COMPARE)) {
+    assert.deepEqual(findUrlCompareGuards(src), [], `fixture "${name}" must NOT read as a URL-compare guard`);
+  }
+});
+
+test("no plugin/scripts file carries a URL-compare entry guard", () => {
+  const offenders = [];
+  for (const f of fs.readdirSync(SCRIPTS_DIR).filter((n) => /\.(?:ts|mjs|js)$/.test(n))) {
+    const found = findUrlCompareGuards(fs.readFileSync(path.join(SCRIPTS_DIR, f), "utf8"));
+    if (found.length) offenders.push(`${f}: ${found[0]}`);
+  }
+  // Named, not merely counted (硬规则 3): an empty count alone would not say WHICH file regressed.
+  assert.deepEqual(offenders, [], `URL-compare entry guard(s) re-introduced in:\n${offenders.join("\n")}`);
 });
 
 for (const [carrier, base] of [

@@ -40,6 +40,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 export const CHECKER_COST_FILENAME = "checker-cost.jsonl";
 
@@ -220,10 +221,6 @@ export function gitExecLogEnabled() {
 // artifact): when checker-cost is BUNDLED into another tool (e.g. ready-pool-check), the inlined
 // module shares the bundle's import.meta.url, so URL equality would falsely fire. Basename match
 // distinguishes running checker-cost itself from being inlined into another entry.
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href &&
-  path.basename(process.argv[1]).replace(/\.(?:js|ts|mjs)$/, "") === "checker-cost"
-) {
+if (isDirectEntry(import.meta, undefined, "checker-cost")) {
   process.exitCode = main(process.argv.slice(2));
 }
