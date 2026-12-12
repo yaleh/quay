@@ -2,7 +2,7 @@
 id: gap-goal918-throughput-ab-carrier-freshness-refresh
 title: GOAL-918 主指标载体无新鲜度产出者：quality driver 新增墙钟例程，候选窗终点超阈值即重跑
   throughput-ab.ts（重测失败不覆盖旧载体）
-status: ready
+status: done
 labels:
   - gap
   - optimization
