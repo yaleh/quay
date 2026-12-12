@@ -51,6 +51,9 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { parseArgs as baseParseArgs, stringFlag } from './gate-script-base.ts';
 import { escapeRegExp } from './regex-escape.ts';
+// The `.quay/config.yml` ancestor walk is shared with the codebuddy probe — ONE implementation
+// (routine finding dup-workspace-config-found-copied-into-two-host-probes).
+import { workspaceConfigFound } from './probe-primitives.ts';
 
 type Verdict = 'compatible' | 'incompatible' | 'not-evaluated';
 
@@ -274,17 +277,6 @@ function readServerToolDirs(): Record<string, number> {
     out[name] = count;
   }
   return out;
-}
-
-/** Does a `.quay/config.yml` exist at `dir` or any ancestor? (the Quay server's workspace rule) */
-function workspaceConfigFound(dir: string): boolean {
-  let cur = path.resolve(dir);
-  for (;;) {
-    if (fs.existsSync(path.join(cur, '.quay', 'config.yml'))) return true;
-    const parent = path.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
-  }
 }
 
 interface HandshakeResult {
