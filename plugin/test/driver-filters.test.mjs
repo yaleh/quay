@@ -38,6 +38,11 @@ import {
   docBranchForkedFromDevelop,
   syncDocDevelopBidirectional,
   discardedCommitsAreDisposable,
+  // gap-doc-develop-discard-patch-recovery-handle（人 2026-12-12 裁定 = 选项 A + 恢复把手）：
+  // 终局解丢弃 tasks//goals/ 提交前写 `.quay/doc-develop-sync-archive/<ts>.patch`，事件用 archivePatch 引用。
+  takeDevelopDiscardingDoc,
+  archiveDiscardedBoardCommits,
+  DISCARD_ARCHIVE_DIR_REL,
   // gap-develop-sync-take-develop-reset-hard-wipes-uncommitted-tracked-edits-in-shared-checkout:
   // 终局解的【工作树】守卫（reset --hard 除丢提交外还静默丢工作树状态）。
   workingTreeDirtiness,
@@ -2213,4 +2218,126 @@ test("AC(d) alignment negative control: a run with NOTHING to align writes no ev
 
   assert.equal(semanticSyncDocToDevelop(root, DOC_BRANCH), true);
   assert.equal(readTransitionEvents(root).length, 0, "no aligned status change ⇒ no event (the no-op path)");
+});
+
+// ── 终局解的恢复把手（gap-doc-develop-discard-patch-recovery-handle，人 2026-12-12 裁定 = 选项 A + 把手）──
+// 缺陷：`git reset --hard develop` 之后，被丢弃的 doc 侧提交只剩 reflog（90 天）+ 事件里 50 条 oneline，
+// **没有任何可重建的内容**（生产读数：4 次 take-develop 中 2 次非空，2026-09-07 丢 14 条 goals: 写盘、
+// 2026-09-15 丢 1 条 tasks: promotion）。裁定 = 保留「取 develop 永远有效」（⛔ 不改成拒绝），只加一个
+// **条件性**恢复产物：丢弃集合含 `tasks/`/`goals/` ⇒ reset 前写 `.quay/doc-develop-sync-archive/<ts>.patch`
+// 并在事件里用 `archivePatch` 引用；不含 ⇒ 不生成（常态路径零新增成本）。
+
+/** 归档目录下的 patch 文件清单（不存在 ⇒ 空表）。直接量：读盘，⛔ 不读事件。 */
+function archiveFiles(root) {
+  const dir = path.join(root, DISCARD_ARCHIVE_DIR_REL);
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".patch")).sort() : [];
+}
+
+test("AC1 (正控) — 丢弃含 tasks/ 的 author 独有提交 ⇒ reset 前写出 patch，事件 archivePatch 指向它且含 diff", (t) => {
+  const root = makeGitRoot("ac-patch-pos");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeTask(root, "gap-a", "---\nid: gap-a\nstatus: ready\n---");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "baseline");
+  git(root, "branch", "develop");
+  git(root, "checkout", "-q", "-b", DOC_BRANCH);
+  writeTask(root, "gap-a", "---\nid: gap-a\nstatus: done\n---");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "tasks: gap-a ready→done（promotion-driver 机械晋升）");
+
+  assert.equal(takeDevelopDiscardingDoc(root, DOC_BRANCH), true, "丢弃板面提交仍执行（⛔ 把终局解改成拒绝 ⇒ 假）");
+
+  const resolved = syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-resolved");
+  assert.ok(resolved, "终局解事件存在");
+  // ① 事件字段：archivePatch 指向一个 .patch 文件
+  const rel = resolved.archivePatch;
+  assert.equal(typeof rel, "string", `事件必须引用 patch 文件，got archivePatch=${JSON.stringify(rel)} / ${JSON.stringify(resolved)}`);
+  assert.ok(rel.startsWith(`${DISCARD_ARCHIVE_DIR_REL}/`), `archivePatch 落在裁定具名目录：${rel}`);
+  assert.ok(rel.endsWith(".patch"), `archivePatch 是 patch 文件：${rel}`);
+  assert.equal(resolved.archivePatchError, undefined, "成功归档不得带失败成因字段");
+  // ② 文件真的存在，且含被丢提交对该文件的 diff（⛔ 只有文件名 ⇒ 假）
+  const abs = path.join(root, rel);
+  assert.ok(fs.existsSync(abs), `patch 文件存在：${rel}`);
+  const patch = fs.readFileSync(abs, "utf8");
+  assert.match(patch, /^diff --git a\/tasks\/gap-a\.md b\/tasks\/gap-a\.md$/m, "patch 含 tasks/gap-a.md 的 diff 头");
+  assert.match(patch, /^\+\+\+ b\/tasks\/gap-a\.md$/m, "patch 含目标侧路径");
+  assert.match(patch, /^\+status: done$/m, "patch 必须含可重建的【内容】（⛔ 只有路径 ⇒ 假）");
+  assert.equal(resolved.archivePatchDiffLines, patch.replace(/\n$/, "").split("\n").length,
+    "事件里的行数与盘上的 patch 逐行一致（读数不是自证：对着文件数）");
+  assert.ok(resolved.archivePatchDiffLines > 0, "diff 行数 > 0");
+  assert.deepEqual(resolved.archivePatchPaths, ["tasks/gap-a.md"], "事件点名被丢的板面路径");
+  // ③ 既有不变式仍在：discardedCount / discarded 照写，reset 照执行
+  assert.equal(resolved.discardedCount, 1);
+  assert.ok(resolved.discarded.some((l) => l.includes("ready→done")), "oneline 清单未被替换掉");
+  assert.equal(git(root, "rev-parse", "HEAD").trim(), git(root, "rev-parse", "develop").trim(), "reset 仍执行");
+});
+
+test("AC2 (负控：成本是条件性的) — 丢弃只碰非板 doc（docs/x.md）⇒ archivePatch === null 且不新增任何文件", (t) => {
+  const root = makeGitRoot("ac-patch-neg");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeTask(root, "gap-a", "---\nid: gap-a\nstatus: ready\n---");
+  fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(root, "docs", "x.md"), "orig\n", "utf8");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "baseline");
+  git(root, "branch", "develop");
+  git(root, "checkout", "-q", "-b", DOC_BRANCH);
+  fs.writeFileSync(path.join(root, "docs", "x.md"), "changed on author\n", "utf8");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "docs: author-only prose");
+
+  assert.equal(takeDevelopDiscardingDoc(root, DOC_BRANCH), true, "非板 doc 丢弃仍执行（可弃性不变）");
+  const resolved = syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-resolved");
+  assert.ok(resolved, "终局解事件存在");
+  assert.equal(resolved.archivePatch, null, "不含 tasks/goals ⇒ archivePatch 显式为 null（⛔ 缺字段/编造路径）");
+  assert.equal(resolved.archivePatchDiffLines, undefined, "未归档 ⇒ 无行数读数");
+  assert.equal(resolved.archivePatchError, undefined, "「无需归档」不得带失败成因（与「归档失败」不同形）");
+  assert.deepEqual(archiveFiles(root), [], "archive 目录里不新增文件（常态路径零成本）");
+});
+
+test("AC2 (硬规则 3b) — 读不出被丢弃的路径 ⇒ needed:true + 独立成因（⛔ 与「无需归档」同形 ⇒ 假）", (t) => {
+  const root = makeRoot("ac-patch-unreadable"); // 非 git 仓库：`git log develop..HEAD` 必然失败
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const r = archiveDiscardedBoardCommits(root);
+  assert.equal(r.needed, true, "读不懂 ≠ 无需归档");
+  assert.equal(r.path, null);
+  assert.equal(r.error, "discard-paths-unreadable", "未评估态有独立取值，⛔ 不伪装成 null-without-error");
+  assert.deepEqual(archiveFiles(root), [], "读不懂时不写半个文件");
+});
+
+test("AC3 (回归：非 doc 路径仍拒绝) — 丢弃含 plugin/scripts/x.ts ⇒ false + refused/reason=non-doc-paths，且不归档", (t) => {
+  const root = makeGitRoot("ac-patch-refuse");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeTask(root, "gap-a", "---\nid: gap-a\nstatus: ready\n---");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "baseline");
+  git(root, "branch", "develop");
+  git(root, "checkout", "-q", "-b", DOC_BRANCH);
+  fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(root, "plugin", "scripts", "x.ts"), "export const x = 1;\n", "utf8");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "feat: product code");
+
+  assert.equal(takeDevelopDiscardingDoc(root, DOC_BRANCH), false, "含产品代码的丢弃仍被拒绝（现有行为不变）");
+  const refused = syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-take-develop-refused");
+  assert.ok(refused, "拒绝事件存在");
+  assert.equal(refused.reason, "non-doc-paths");
+  assert.ok(refused.offendingPaths.includes("plugin/scripts/x.ts"), `越界路径被点名：${JSON.stringify(refused.offendingPaths)}`);
+  assert.deepEqual(archiveFiles(root), [], "拒绝路径下 reset 未执行 ⇒ 没有东西被丢 ⇒ 不产生归档");
+  assert.notEqual(git(root, "rev-parse", "HEAD").trim(), git(root, "rev-parse", "develop").trim(), "工作树原样不动");
+});
+
+test("AC1 (按位置判定) — 归档写入必须【先于】reset --hard，且排在两个守卫【之后】", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../scripts/driver-filters.ts"), "utf8");
+  const fn = src.match(/export function takeDevelopDiscardingDoc[\s\S]*?\n}/)?.[0] ?? "";
+  assert.ok(fn, "takeDevelopDiscardingDoc 存在");
+  const verdictAt = fn.indexOf("discardedCommitsAreDisposable(");
+  const archiveAt = fn.indexOf("archiveDiscardedBoardCommits(");
+  const resetAt = fn.indexOf('"reset", "--hard", "develop"');
+  assert.ok(archiveAt >= 0, "终局解必须调用归档写入（⛔ 只在注释里写一句 ⇒ 假）");
+  assert.ok(verdictAt >= 0 && archiveAt > verdictAt, "归档排在可弃性判定【之后】（判定之前写会污染工作树守卫的读数）");
+  assert.ok(resetAt >= 0, "⛔ 不是把 reset 删掉——reset 仍在");
+  assert.ok(archiveAt < resetAt, "归档必须【先于】reset（之后那些提交已被丢弃，patch 内容取不回来）");
+  assert.match(fn, /archivePatch:\s*archive\.needed\s*\?\s*archive\.path\s*:\s*null/,
+    "事件字段 archivePatch 由归档结果派生（三态：未归档 null / 已归档路径 / 失败成因另记）");
 });
