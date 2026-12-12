@@ -545,6 +545,12 @@ test("A4 — a ## Finding task WITHOUT ## Plan passes the author→ready gate; a
   const dir = makeWorkspace();
   const store = createStore(dir);
 
+  // gap-task-check-self-touch-single-verdict-landing (2026-12-12): author->ready now reads the SAME
+  // self-touch declaration ready-pool-check reads, so every fixture that must be judgeable declares
+  // its own `tasks/<id>.md`. This test's subject is shape dispatch, not the self-touch predicate
+  // (the missing-Touches arm lives in packages/quay-native/test/gate-self-touch.test.mjs).
+  const withSelfTouch = (body, id) => body + `## Touches\n- tasks/${id}.md\n`;
+
   // Direction 1 (the meta-cc / quay Finding-template direction): `## Finding`
   // fills the proposal-slot, and the task has NO `## Plan` — it must pass
   // author→ready.
@@ -552,7 +558,7 @@ test("A4 — a ## Finding task WITHOUT ## Plan passes the author→ready gate; a
     `## Finding\n${substantive("Finding")}\n` +
     `## Acceptance Criteria\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
     `## Definition of Done\n${substantive("Definition of Done")}\n`;
-  store.write("A4-FINDING", { title: "finding-no-plan", status: "todo", body: findingBody });
+  store.write("A4-FINDING", { title: "finding-no-plan", status: "todo", body: withSelfTouch(findingBody, "A4-FINDING") });
   const rf = store.check("A4-FINDING");
   assert.equal(rf.ok, true,
     `A4: a ## Finding task WITHOUT ## Plan must pass author->ready; shape=${rf.shape} ok=${rf.ok} artifacts=${JSON.stringify(rf.artifacts)} reason=${JSON.stringify(rf.reason)}`);
@@ -565,7 +571,7 @@ test("A4 — a ## Finding task WITHOUT ## Plan passes the author→ready gate; a
     `## Plan\n${substantive("Plan")}\n` +
     `## AC\n- [x] a real, checkable acceptance criterion\n- [x] another one\n` +
     `## DoD\n${substantive("DoD")}\n`;
-  store.write("A4-PLAN", { title: "plan-compliant", status: "todo", body: planBody });
+  store.write("A4-PLAN", { title: "plan-compliant", status: "todo", body: withSelfTouch(planBody, "A4-PLAN") });
   const rp = store.check("A4-PLAN");
   assert.equal(rp.ok, true,
     `A4: a compliant ## Plan task must still pass the strict contract; shape=${rp.shape} ok=${rp.ok} reason=${JSON.stringify(rp.reason)}`);
@@ -574,7 +580,7 @@ test("A4 — a ## Finding task WITHOUT ## Plan passes the author→ready gate; a
     `## Proposal\n${substantive("Proposal")}\n` +
     `## Plan\n${substantive("Plan")}\n` +
     `## DoD\n${substantive("DoD")}\n`; // no AC / Acceptance Criteria section
-  store.write("A4-PLAN-MISSING-AC", { title: "plan-missing-ac", status: "todo", body: brokenPlan });
+  store.write("A4-PLAN-MISSING-AC", { title: "plan-missing-ac", status: "todo", body: withSelfTouch(brokenPlan, "A4-PLAN-MISSING-AC") });
   const rm = store.check("A4-PLAN-MISSING-AC");
   assert.equal(rm.ok, false,
     `A4: a ## Plan task missing a required section must FAIL (strict contract not waived); shape=${rm.shape} ok=${rm.ok} reason=${JSON.stringify(rm.reason)}`);

@@ -95,6 +95,12 @@ const acNoCheckbox =
   "## AC\nThis acceptance criteria section is written in prose only, with no machine-checkable checkbox lines at all, comfortably past forty non-whitespace characters.\n" +
   "## DoD\n- [x] a sufficiently long definition-of-done line for the minimum-content check\n";
 
+// gap-task-check-self-touch-single-verdict-landing (2026-12-12): author->ready now reads the SAME
+// self-touch declaration ready-pool-check reads, so a fixture that must PASS the dod gate has to
+// declare its own `tasks/<id>.md`. This file's subject is gate routing/event logging, not the
+// self-touch predicate — the missing-Touches arm lives in packages/quay-native/test/gate-self-touch.test.mjs.
+const withSelfTouch = (body, id) => body + `## Touches\n- tasks/${id}.md\n`;
+
 // ===========================================================================
 // Phase A / Stage A1 — gate-event-store
 // ===========================================================================
@@ -263,9 +269,9 @@ test("C1 [AC2]: `quay gate <compliant> --gate dod` exits 0; `<violating>` exits 
   const { workspaceRoot, tasksDir } = makeWorkspace("ac2");
   const logFile = path.join(workspaceRoot, "g.jsonl");
   runNative(["task", "create", "COMPLIANT", "--title", "Compliant fixture",
-    "--status", "todo", "--body", validSections + acDodChecked], tasksDir);
+    "--status", "todo", "--body", withSelfTouch(validSections + acDodChecked, "COMPLIANT")], tasksDir);
   runNative(["task", "create", "VIOLATING", "--title", "Violating fixture",
-    "--status", "todo", "--body", validSections + acNoCheckbox], tasksDir);
+    "--status", "todo", "--body", withSelfTouch(validSections + acNoCheckbox, "VIOLATING")], tasksDir);
 
   const pass = runQuay(["gate", "COMPLIANT", "--gate", "dod", "--file", logFile], workspaceRoot);
   assert.equal(pass.status, 0, `expected compliant PASS (exit 0); got ${pass.status}, stdout=${pass.stdout}, stderr=${pass.stderr}`);
@@ -280,7 +286,7 @@ test("C1 [AC3]: each gate run appends a GateEvent; `gate-log --json` lists them,
   const { workspaceRoot, tasksDir } = makeWorkspace("ac3");
   const logFile = path.join(workspaceRoot, "g.jsonl");
   runNative(["task", "create", "COMPLIANT", "--title", "Compliant fixture",
-    "--status", "todo", "--body", validSections + acDodChecked], tasksDir);
+    "--status", "todo", "--body", withSelfTouch(validSections + acDodChecked, "COMPLIANT")], tasksDir);
 
   runQuay(["gate", "COMPLIANT", "--gate", "dod", "--file", logFile], workspaceRoot);
 
@@ -297,7 +303,7 @@ test("C1: gate-log without --json prints one human line per event (read-only, no
   const { workspaceRoot, tasksDir } = makeWorkspace("ac3-human");
   const logFile = path.join(workspaceRoot, "g.jsonl");
   runNative(["task", "create", "COMPLIANT", "--title", "Compliant fixture",
-    "--status", "todo", "--body", validSections + acDodChecked], tasksDir);
+    "--status", "todo", "--body", withSelfTouch(validSections + acDodChecked, "COMPLIANT")], tasksDir);
   runQuay(["gate", "COMPLIANT", "--gate", "dod", "--file", logFile], workspaceRoot);
   const log = runQuay(["gate-log", "COMPLIANT", "--file", logFile], workspaceRoot);
   assert.equal(log.status, 0);
@@ -316,7 +322,7 @@ test("C1: `quay gate <task>` defaults to the acceptance gate when --gate is omit
   const { workspaceRoot, tasksDir } = makeWorkspace("ac2-default");
   const logFile = path.join(workspaceRoot, "g.jsonl");
   runNative(["task", "create", "COMPLIANT", "--title", "Compliant fixture",
-    "--status", "todo", "--body", validSections + acDodChecked], tasksDir);
+    "--status", "todo", "--body", withSelfTouch(validSections + acDodChecked, "COMPLIANT")], tasksDir);
   // No acceptance meter set => the default acceptance gate fails closed (exit 1).
   const r = runQuay(["gate", "COMPLIANT", "--file", logFile], workspaceRoot);
   assert.equal(r.status, 1, `expected acceptance default fail-closed (exit 1); got ${r.status}, stdout=${r.stdout}, stderr=${r.stderr}`);
@@ -333,7 +339,7 @@ const STACK_FRAME_PATTERN = /\bat (Object\.|async |\S+\s\()/;
 test("C [ERROR-UX]: `quay gate <id> --gate bogus` → clean `unknown gate: bogus` message, no stack trace", () => {
   const { workspaceRoot, tasksDir } = makeWorkspace("erruex-unknown-gate");
   runNative(["task", "create", "EU-1", "--title", "err ux fixture", "--status", "todo",
-    "--body", validSections + acDodChecked], tasksDir);
+    "--body", withSelfTouch(validSections + acDodChecked, "EU-1")], tasksDir);
   const r = runQuay(["gate", "EU-1", "--gate", "bogus"], workspaceRoot);
   assert.notEqual(r.status, 0, `expected nonzero exit; got ${r.status}`);
   assert.match(r.stderr, /^unknown gate: bogus\s*$/m, `expected exact clean message line; got stderr=${JSON.stringify(r.stderr)}`);
@@ -357,7 +363,7 @@ test("C [ARG-ORDER]: `quay gate --gate dod <id>` (flag before id) == id-first or
   const { workspaceRoot, tasksDir } = makeWorkspace("argorder-gate");
   const logFile = path.join(workspaceRoot, "g.jsonl");
   runNative(["task", "create", "COMPLIANT", "--title", "Compliant fixture",
-    "--status", "todo", "--body", validSections + acDodChecked], tasksDir);
+    "--status", "todo", "--body", withSelfTouch(validSections + acDodChecked, "COMPLIANT")], tasksDir);
   // flag BEFORE the id — must behave identically to the documented id-first order,
   // and --gate dod must actually route to the dod gate (not be silently lost).
   const r = runQuay(["gate", "--gate", "dod", "COMPLIANT", "--file", logFile], workspaceRoot);

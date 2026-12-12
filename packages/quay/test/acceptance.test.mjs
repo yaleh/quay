@@ -286,7 +286,11 @@ test("C1 [regression]: `--gate dod` still routes to QENG-1's dod gate", () => {
     "## Plan\nThis is a sufficiently long plan section so the gate's minimum-content check passes cleanly.\n";
   const acDodChecked =
     "## AC\n- [x] a sufficiently long acceptance criterion line for the minimum-content check\n" +
-    "## DoD\n- [x] a sufficiently long definition-of-done line for the minimum-content check\n";
+    "## DoD\n- [x] a sufficiently long definition-of-done line for the minimum-content check\n" +
+    // gap-task-check-self-touch-single-verdict-landing (2026-12-12): author->ready now reads the
+    // SAME self-touch declaration ready-pool-check reads, so a fixture that must PASS the dod gate
+    // has to declare its own `tasks/<id>.md` (the missing-Touches arm lives in gate-self-touch.test.mjs).
+    "## Touches\n- tasks/COMPLIANT.md\n";
   runNative(["task", "create", "COMPLIANT", "--title", "Compliant fixture",
     "--status", "todo", "--body", validSections + acDodChecked], tasksDir);
 
