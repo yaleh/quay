@@ -40,6 +40,9 @@
 //         the script, so the assertion is about the DECLARATION, not about a frozen behaviour).
 //   AC4 — a snapshot size bound exists and can fail: within ⇒ pass line; artificially lowered bound
 //         ⇒ exit 3 + loud line; unmeasurable (du fails) ⇒ `NOT-EVALUATED`, distinct from "pass".
+//   AC5 — `archive/**` (the retention WRITE HISTORY `carrier-retention.ts` moves carriers into) is
+//         neither copied into a snapshot nor counted toward the bound, AND a stale worktree copy is
+//         pruned (non-`!` second semantics). Negative control: current state still lands.
 //
 // Run:
 //   scripts/test.sh plugin/test/refresh-worktree-quay.test.mjs
@@ -89,6 +92,10 @@ function makeRepo() {
   fs.mkdirSync(path.join(main, ".quay", "node-compile-cache", "deep"), { recursive: true });
   fs.writeFileSync(path.join(main, ".quay", "node-compile-cache", "deep", "c.js"), "x", "utf8");
   fs.writeFileSync(path.join(main, ".quay", "full-suite-2026-08-15T00-00-00-000Z.log"), "historical", "utf8");
+  // retention WRITE HISTORY (must NOT be copied, and PRUNED from a pre-policy worktree snapshot):
+  // `.quay/archive/` is where `carrier-retention.ts` moves aged carrier segments — history, not state.
+  fs.mkdirSync(path.join(main, ".quay", "archive", "verification-round.jsonl"), { recursive: true });
+  fs.writeFileSync(path.join(main, ".quay", "archive", "verification-round.jsonl", "x.jsonl.gz"), "archived-history", "utf8");
   const wt = path.join(main, "wt");
   git("worktree", "add", "-q", "-b", "task/fixture", wt, "HEAD");
   return { main, wt, git };
@@ -451,6 +458,32 @@ test("AC4 — snapshot size bound: within ⇒ pass line, artificially lowered �
     rmrf(shimDir);
   } finally {
     rmrf(tight.dir);
+    rmrf(main);
+  }
+});
+
+test("AC5 — archive/** (retention write history) is not copied into the snapshot, and a stale worktree copy is pruned", () => {
+  const { main, wt } = makeRepo();
+  try {
+    // A worktree holding a snapshot made BEFORE this policy — its own stale archive copy. It is
+    // gitignored (fixture .gitignore is `/.quay/`), so the prune pass must see and delete it.
+    const stale = path.join(wt, ".quay", "archive", "stale", "old.jsonl.gz");
+    fs.mkdirSync(path.dirname(stale), { recursive: true });
+    fs.writeFileSync(stale, "stale-archived-history\n", "utf8");
+
+    const r = bash([SCRIPT, wt, "--root", main]);
+    assert.equal(r.status, 0, `script exited ${r.status}: ${r.stdout} ${r.stderr}`);
+
+    // (a) copy side — main's archive is retention write history, never part of a snapshot.
+    const archived = path.join(wt, ".quay", "archive", "verification-round.jsonl", "x.jsonl.gz");
+    assert.ok(!fs.existsSync(archived), "main's `.quay/archive/` (retention write history) must NOT be copied into the snapshot");
+    // (b) prune side — a non-`!` policy entry's second semantics: delete the stale worktree copy.
+    assert.ok(!fs.existsSync(stale), "a stale `.quay/archive/` copy in the worktree must be PRUNED on refresh");
+    // NEGATIVE CONTROL: the exclusion is scoped to archive/, not "skip .quay/" — current state still lands.
+    assert.ok(fs.existsSync(path.join(wt, ".quay", "worker-control.json")), "current state must still be copied alongside the archive exclusion");
+    assert.match(r.stderr, /1 stale pruned/, "the stale archive copy must be counted as pruned");
+    console.log(`# AC5 two-state: main-archive-present=${fs.existsSync(archived)} · stale-worktree-copy-present=${fs.existsSync(stale)} · current-state-present=true`);
+  } finally {
     rmrf(main);
   }
 });
