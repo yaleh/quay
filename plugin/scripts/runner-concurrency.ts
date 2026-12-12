@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { hostShareForDefault, applyHostShare, divideByHostShare } from "./host-share.ts";
 import { suiteLockSlotCount } from "./suite-lock-slots.ts";
 import { mainCheckoutRoot } from "./repo-root.ts";
 import { resolveKernelPluginRoot } from "./driver-runtime.ts";
@@ -114,17 +115,22 @@ function envValOr(name: string, fallback: string): string {
 
 /**
  * defaultTestConcurrency — the DIRECT-path (scripts/test.sh) MAIN-phase concurrency:
- * max(1, floor((nproc − in_use) × oversub / S)). nproc read-host via hostParallelism; in_use =
- * testProcessesInUse() (the cross-layer throttle-able test-process count — gap-process-budget-in-use-
- * structurally-zero-never-throttles: the pre-fix in_use was structurally 0 ⇒ the subtraction never
- * subtracted, so a busy host still derived nproc lanes); oversub 旋钮③; S 旋钮②. The
+ * max(1, floor((nproc − in_use) × oversub / (S × sharers))). nproc read-host via hostParallelism;
+ * in_use = testProcessesInUse() (the cross-layer throttle-able test-process count —
+ * gap-process-budget-in-use-structurally-zero-never-throttles: the pre-fix in_use was structurally 0
+ * ⇒ the subtraction never subtracted, so a busy host still derived nproc lanes); oversub 旋钮③; S
+ * 旋钮②; sharers = the HOST-LEVEL share declaration (plugin/scripts/host-share.ts,
+ * gap-suite-default-oversubscription-assumes-dedicated-host, 人 2026-12-12 裁定) — the term that makes
+ * the default mean "one workspace's share of a shared host" instead of "the whole host". A declared
+ * `max_test_concurrency` ceiling is authoritative (nproc-independent). The
  * RESOURCE_GATE_OVERSUBSCRIPTION seam is honored (unlike full-suite-runner.ts's defaultLaneCount,
  * which reads QUAY_MAX_OVERSUBSCRIPTION directly), and the yielded-slot term is ABSENT (that is a
  * runner-path-only 漏口② fix). Value validation matches bash exactly — a non-`[0-9]+(.[0-9]+)?`
  * or non-positive oversub falls to 1. The in_use subtraction is a ONE-DIRECTIONAL downward
  * adjustment within the S-divisor structural bound (Σ lane ≤ nproc×oversub): it can only reduce
  * lanes, so it cannot reintroduce the cross-suite oversubscription gap-suite-budget-oversubscribe
- * eliminated.
+ * eliminated. The /sharers divisor is the same one-directional direction (hard rule 4 推论二: the
+ * default must not be a machine-spec literal that means "the host is mine" on a shared machine).
  */
 export function defaultTestConcurrency(): number {
   const ncpu = hostParallelism();
@@ -133,7 +139,8 @@ export function defaultTestConcurrency(): number {
   const oversubStr = envValOr("RESOURCE_GATE_OVERSUBSCRIPTION", envValOr("QUAY_MAX_OVERSUBSCRIPTION", "1"));
   const oversubNum = Number(oversubStr);
   const oversub = /^[0-9]+(\.[0-9]+)?$/.test(oversubStr) && Number.isFinite(oversubNum) && oversubNum > 0 ? oversubNum : 1;
-  return Math.max(1, Math.floor(((ncpu - inUse) * oversub) / slots));
+  const share = hostShareForDefault();
+  return applyHostShare((ncpu - inUse) * oversub, slots, share);
 }
 
 /**
@@ -151,14 +158,17 @@ export function defaultTestConcurrency(): number {
  * path's forwarder has a self-contained import (runner-concurrency.ts cannot import full-suite-runner.ts
  * — that direction would be a cycle). resource-gate.test.mjs 判据4 cross-checks the two stay equal.
  * gap-lowconc-concurrency-restore-host-derived: SERIAL and LOWCONC now SHARE this host-derived default —
- * defaultLowconcConcurrency returns the SAME max(1, floor(nproc/(S×P))), so serial_lowconc_host_default
+ * defaultLowconcConcurrency returns the SAME max(1, floor(nproc/(S×P×sharers))), so serial_lowconc_host_default
  * binds both phases again (the lowconc=3 fixed-value split was wrong — see defaultLowconcConcurrency).
+ * The /sharers term is the host-level share declaration (host-share.ts) — the phase budgets are part of
+ * the same "this host is shared" default; without it each phase would still open nproc/(S×P) lanes.
  */
 export function defaultPhaseConcurrencyDirect(): number {
   const ncpu = hostParallelism();
   const slots = concurrentSuiteSlots();
   const phases = envValOr("QUAY_PHASE_OVERLAP", "1") === "0" ? 1 : 2;
-  return Math.max(1, Math.floor(ncpu / (slots * phases)));
+  const share = hostShareForDefault();
+  return divideByHostShare(ncpu, slots * phases, share);
 }
 
 /** defaultLowconcConcurrency — the lowconc-phase concurrency default: HOST-DERIVED

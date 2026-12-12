@@ -190,6 +190,7 @@ import { readSuiteParams, suiteParamsToEnv } from "./suite-params.ts";
 // stays module-private to this boundary, same as before the split).
 import { gateScanCause, isFailureLine, buildStaticCheckFailures, specTestAtFile, specFailureTestName } from "./runner-red-parse.ts";
 import { concurrentSuiteSlots, hostParallelism, spliceConcurrency, defaultLowconcConcurrency, testProcessesInUse } from "./runner-concurrency.ts";
+import { hostShareForDefault, applyHostShare, divideByHostShare } from "./host-share.ts";
 import { readVerifiedCommit, readTreeState, contentHash, snapshotAssertionSurface } from "./runner-tree-state.ts";
 import type { AssertionSurfaceSnapshot } from "./runner-tree-state.ts";
 import { writeState, appendVerificationRound } from "./runner-state-write.ts";
@@ -674,7 +675,8 @@ export function defaultLaneCount(): number {
   const inUse = testProcessesInUse();
   const oversubRaw = Number(process.env.QUAY_MAX_OVERSUBSCRIPTION ?? "1");
   const oversub = Number.isFinite(oversubRaw) && oversubRaw > 0 ? oversubRaw : 1;
-  return Math.max(1, Math.floor(((Number.isFinite(ncpu) && ncpu >= 1 ? ncpu : 1) - inUse) * oversub / (slots + yielded)));
+  const share = hostShareForDefault();
+  return applyHostShare(((Number.isFinite(ncpu) && ncpu >= 1 ? ncpu : 1) - inUse) * oversub, slots + yielded, share);
 }
 
 /**
@@ -832,7 +834,8 @@ export function concurrentPhaseCount(): number {
 // gap-lowconc-concurrency-restore-host-derived: SERIAL and LOWCONC now share this host-derived default —
 // defaultLowconcConcurrency() (imported from runner-concurrency.ts) returns the SAME max(1, floor(nproc/(S×P))).
 export function defaultPhaseConcurrency(): number {
-  return Math.max(1, Math.floor(hostParallelism() / (concurrentSuiteSlots() * concurrentPhaseCount())));
+  const share = hostShareForDefault();
+  return divideByHostShare(hostParallelism(), concurrentSuiteSlots() * concurrentPhaseCount(), share);
 }
 
 /** Read a positive-integer env var the way the runner's own knob reads do: an EMPTY string counts as
