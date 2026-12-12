@@ -62,7 +62,7 @@ Convert the 33 URL-compare tails to isDirectEntry; do not extract a monolithic r
 两半：**改掉** + **把「这一族不该再出现」变成机械判据**（否则下一轮 semantic-dedup-scan 会把剩下的再报一次，concept 复发）。
 
 1. **枚举口径**（硬规则 2 —— 按位置不按关键词）：注释里出现 `process.argv[1] === fileURLToPath(import.meta.url)` 不算载体
-   （`gate-script-base.ts` 的头注释逐字引用已退役写法，`dispatch-preference-check.ts` 在注释里禁止它）。
+   （`gate-script-base.ts` 的头注释逐字引用已退役写法、`dispatch-preference-check.ts` 在注释里禁止它）。
    判定：掩掉非代码位置 + 折叠空白后，要求**比较算子结构性地位于两个操作数之间**（只允许调用包装/闭合括号/`.href` 干预）。
    迭代过程中的两次仪器纠错，均留下痕迹：
    - 固定字符窗口版**少算**：`wiring-coverage-check.ts` 的 `import.meta.url` 距它自己的 `process.argv[1]` 有 641 字符
@@ -102,3 +102,72 @@ Convert the 33 URL-compare tails to isDirectEntry; do not extract a monolithic r
   修法同上：`installLiveWebAddressHelper` 改为沿真实相对导入遍历传递闭包（实测 3 个文件：本文件 + `gate-script-base.ts` + `git-runner.ts`）。
   证据（修后）：17 个夹具消费者 + `goal-preview.test.mjs` 共 `tests 236 / pass 236 / fail 0`（其中 ac302 单独 `19/19 pass`）。
   **5b 核查**：全仓 grep 只有两处把该 helper 落进临时根——`plugin/test/live-web-address.test.mjs` 与本夹具，两处都已改为拷闭包。
+
+## ADR-007 dark-axis record
+- L_G archguard-runner: entitySccCount=0, directoryCycleCount=0 (six scopes, exit 0)
+
+## Touches
+- `packages/quay/test/helpers/live-web-address-fixture.mjs`
+- `plugin/scripts/ac61-staleness-disposition-check.ts`
+- `plugin/scripts/ac69-slot-queue-gap-check.ts`
+- `plugin/scripts/adr016-screen-use-check.ts`
+- `plugin/scripts/allowed-tools-plugin-prefix-check.ts`
+- `plugin/scripts/axis-generator.ts`
+- `plugin/scripts/capability-catalog.ts`
+- `plugin/scripts/capability-manifest-check.ts`
+- `plugin/scripts/checked-in-write-check.ts`
+- `plugin/scripts/checker-cost.ts`
+- `plugin/scripts/checker-mechanical-spine-check.ts`
+- `plugin/scripts/commit-message-verified-check.ts`
+- `plugin/scripts/criterion-carrier-inline-check.ts`
+- `plugin/scripts/cross-machine-verify.ts`
+- `plugin/scripts/crystallization-half-life.ts`
+- `plugin/scripts/dead-code-after-return-check.ts`
+- `plugin/scripts/deletion-closure-check.ts`
+- `plugin/scripts/dispatch-record-fingerprint-reason-check.ts`
+- `plugin/scripts/dual-source-check.ts`
+- `plugin/scripts/fan-in-workflow-retirement-check.ts`
+- `plugin/scripts/gate-dispatch-coverage.ts`
+- `plugin/scripts/gate-staleness-check.ts`
+- `plugin/scripts/goal-driver-task-boundary-check.ts`
+- `plugin/scripts/guard-lineage-check.ts`
+- `plugin/scripts/inner-forensics.mjs`
+- `plugin/scripts/inner-idle-log.ts`
+- `plugin/scripts/kernel-sibling-resolution-check.ts`
+- `plugin/scripts/l1-delivery-surface-check.ts`
+- `plugin/scripts/live-web-address.ts`
+- `plugin/scripts/loop-complete-task.ts`
+- `plugin/scripts/malformed-task-check.ts`
+- `plugin/scripts/obligation-ledger.ts`
+- `plugin/scripts/orphan-session-check.ts`
+- `plugin/scripts/outer-cron-registry.ts`
+- `plugin/scripts/outer-retirement-precondition-check.ts`
+- `plugin/scripts/pane-state-classify.ts`
+- `plugin/scripts/preference-notification-check.ts`
+- `plugin/scripts/profiles-role-coverage-check.ts`
+- `plugin/scripts/registry-bare-filename-scan.ts`
+- `plugin/scripts/resolve-quay-cli.ts`
+- `plugin/scripts/retired-clause-check.ts`
+- `plugin/scripts/shell-exec-bench.ts`
+- `plugin/scripts/spec-declaration-point-check.ts`
+- `plugin/scripts/test-framework-policy-check.ts`
+- `plugin/scripts/test-group-downgrade-check.ts`
+- `plugin/scripts/test-isolation-check.ts`
+- `plugin/scripts/tmp-leak-pairing-check.ts`
+- `plugin/scripts/tmux-test-isolation-check.ts`
+- `plugin/scripts/transcript-delivery-check.ts`
+- `plugin/scripts/verify-delivery-surface.ts`
+- `plugin/scripts/wiring-coverage-check.ts`
+- `plugin/scripts/workflow-baseline-metrics.ts`
+- `plugin/scripts/workflow-replay.ts`
+- `plugin/test/entry-guard-adoption.test.mjs`
+- `plugin/test/live-web-address.test.mjs`
+- `tasks/gap-routine-semantic-dedup-scan-main-entry-guard-divergence.md`
+
+## Blocker
+
+**2026-12-12T07:29:57.367Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: derivation must succeed: AC-302 candidate readings (cwd=/tmp/quay-suite-mfigapro-p2YCEu/lwa-crit-qHmXAS, nserve=1, ncand=2, nderived=0):; pid=2847976 addr=- cause=argv-port-kernel-assigned,carrier-helper-unavailable(exit=1); pid=2847997 addr=- cause=argv-no-serve-subcommand,carrier-helper-unavailable(exit=1) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/ac302-criterion-address-derivation.test.mjs,packages/quay/test/ac291-criterion-address-derivation.test.mjs,packages/quay/test/ac289-criterion-address-derivation.test.mjs]
+- 处置：根因是共享夹具只拷 helper 单文件（见 `## Evidence` 最后一条），已在本轮修复并对全量夹具消费者实跑 236/236 pass。
+- run_id：wk-prod-anchor
