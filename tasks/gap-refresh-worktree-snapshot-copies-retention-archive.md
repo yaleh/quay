@@ -2,7 +2,7 @@
 id: gap-refresh-worktree-snapshot-copies-retention-archive
 title: refresh-worktree 快照把 retention 的 .quay/archive 也复制进去：758 MiB 超 512 MiB 上限
   ⇒ 声明 archive/** 为 write history（不复制 + prune）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
