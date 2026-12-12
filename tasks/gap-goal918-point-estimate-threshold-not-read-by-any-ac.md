@@ -235,4 +235,4 @@ $ git -C /data/home/yale/work/quay status --porcelain goals/   # 主检出
 (空)
 ```
 
-本任务分支上的落地提交只含 `tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md`（`git show --stat` 单文件）；`goals/` 与本任务分支的 diff 为空。AC-974 是**人**在批准时写入 goal store 的（`goals: AC-974 create by cli:2500694`），不是本执行者写的。
+本任务分支相对 develop 的改动只有 `tasks/gap-goal918-point-estimate-threshold-not-read-by-any-ac.md`（`git diff --stat develop...HEAD` 单文件，+102/−6；`anti-drift-touches-check --merge-target develop` → `ANTI-DRIFT OK … 1 actual file(s)`）；分支上的 task_write 提交各自也只含该文件，`933b6e19e` 是 `git merge develop` 的合并提交（把 develop 的新提交带进来，本身不引入新改动）。`goals/` 与本任务分支的 diff 为空。AC-974 是**人**在批准时写入 goal store 的（`goals: AC-974 create by cli:2500694`），不是本执行者写的。
