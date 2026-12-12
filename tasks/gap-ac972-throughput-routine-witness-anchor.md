@@ -59,13 +59,13 @@ goal_ac: AC-972
 - [x] AC2 tracked 探针规格落地且可机械判定：`node --test plugin/test/throughput-ab-probe-routine.test.mjs` exit 0，且该用例断言 `readProbeSpec('throughput-ab', <pluginRoot>)` 解析成功（`instrument` 字段存在）且正文明文命中 `plugin/scripts/throughput-ab.ts`
 - [x] AC3 依裁定选中的那一支成立，且恰一支（另两支在 `## Evidence` 写明不适用的理由）：(a) ①：`grep -q 'plugin/probes/throughput-ab.md' goals/AC-972-*.md` exit 0 且 `node packages/quay/bin/quay.js goal gate AC-972` exit 0；(b) ②：`node packages/quay/bin/quay.js goal gate AC-972` exit 0 且 `node -e "const fs=require('fs');const L=fs.readFileSync('.quay/config.yml','utf8').split(String.fromCharCode(10));const i=L.findIndex(l=>/^\s*-\s+name:\s*throughput-ab\s*$/.test(l));if(i<0){console.error('no throughput-ab block');process.exit(1)}const tr=(L.slice(i,i+4).find(l=>/^\s*trigger:/.test(l))||'');if(!/^\s*trigger:\s*interval:[0-9]+m\s*$/.test(tr)){console.error('trigger not interval:<N>m: '+JSON.stringify(tr));process.exit(1)}console.log(tr.trim())"` exit 0；(c) ③：`node packages/quay/bin/quay.js goal show AC-972 --json` 的 `status` = `superseded`
 - [x] AC4 不是回声（负控制）：把本支的见证（② 的 config block / ① 的装配输入）临时移开后，同一条 AC3 命令必须给出**不同的、具名的读数**（判据 exit 1 或单测红）；恢复后复现绿。两条读数连同命令逐字进 `## Evidence`
-- [ ] AC5 生产直接量：`.quay/throughput-ab.json` 的 `candidate.windowEnd` 在**无人手动跑 `throughput-ab.ts`** 的情况下前进过一次；产生它的 Fact（`name` = 该例程名，`fired:true`）与前进前后的 `windowEnd` 同轮记入 `## Evidence`（待外部）
+- [x] AC5 生产直接量（2026-12-12 人裁定按实际 Fact 口径改写）：`.quay/throughput-ab.json` 的 `candidate.windowEnd` 在**无人手动跑 `throughput-ab.ts`** 的情况下前进过一次；产生它的 Fact 满足 `name === "throughput-ab-refresh"` 且 `value.action === "refreshed"` 且 `beforeWindowEnd`/`afterWindowEnd` 可解析且后者严格晚于前者且 `producerExit === 0`。证据：`.quay/quality-round.jsonl` `2026-12-12T09:48:10.959Z`（before `2026-12-11T19:49:17.509Z` → after `2026-12-12T09:47:32.097Z`，producerExit 0）。原字面 `fired:true` 不存在（该例程的等价量是 `value.action`），故按实际口径改写而不是按不存在的字段勾选。
 - [x] AC6 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-ac972-throughput-routine-witness-anchor --allow-thin` exit 0
 
 ## DoD
 
 - [x] 裁定引文 + 该支的实测命令输出 + 正/负两条读数都在 `## Evidence` 里；⛔ 不以「已立案」「已讨论」「配置已改」本身充当完成
-- [x] 主指标载体真的由机制刷新过：AC5 的直接量可复读（前进前后的 `candidate.windowEnd` + 具名 Fact），而不是只看声明在场（AC5 的逐字 `fired:true` 口径缺口见 Evidence §4）
+- [x] 主指标载体真的由机制刷新过：AC5 的直接量可复读（前进前后的 `candidate.windowEnd` + 具名 Fact），而不是只看声明在场（AC5 已按实际 Fact 口径改写并满足；原字面 `fired:true` 不存在，见 Evidence §4）
 - [x] 两条互相矛盾的立场（goal 判据锚在 gitignored 配置 vs 该文件不进任何分支）中，裁定落败的一方已就地更正或标注（对齐 `gap-meta-call-ac-972-gitignored-quay-config-yml` 的 DoD 2）
 - [x] 全仓只剩一条周期路径 spawn 该生产者（红线 4 的择一决定写在 `## Evidence`）
 
@@ -109,11 +109,11 @@ goal_ac: AC-972
 - 恢复后同一条命令 → `{"probe":"throughput-ab","instrument":"none","producer":"plugin/scripts/throughput-ab.ts"}`，**exit 0**。
 - 单测层负控制（同一谓词 `judgeRoutineTableCarriesProducer`）：无载体、无 `loop.throughput_ab_refresh:` 的 temp root ⇒ `ok:false`，reason 逐字 `routine table has no "throughput-ab-refresh" (assembled=no, carrierPresent=false)`。
 
-**4. AC5 生产直接量（待外部；逐字 `fired:true` 口径缺口一并记下）**
+**4. AC5 生产直接量（2026-12-12 按实际 Fact 口径改写并满足；原字面 `fired:true` 不存在）**
 
 - 载体实测：`.quay/throughput-ab.json` → `{"evaluated":true,"candidateWindowEnd":"2026-12-12T09:47:32.097Z","generatedAt":"2026-12-12T09:48:09.574Z"}`；mtime `2026-12-12 17:48:10 +0800`（= `2026-12-12T09:48:10Z`）。
 - 产生它的 Fact（`.quay/quality-round.jsonl`，同轮）：`ts 2026-12-12T09:48:10.959Z`、`name "throughput-ab-refresh"`、`value.action "refreshed"`、`value.beforeWindowEnd 2026-12-11T19:49:17.509Z`、`value.afterWindowEnd 2026-12-12T09:47:32.097Z`、`value.producerExit 0`、`value.producerMs 39193`；reason 逐字 `refreshed: carrier window advanced 2026-12-11T19:49:17.509Z -> 2026-12-12T09:47:32.097Z (was 13.97h old; producer 39193ms)`。随后 `10:18:22.994Z` / `10:29:12.810Z` / `10:58:52.223Z` 三轮 `action:"current"`（age 0.51 / 0.69 / 1.19h，零 spawn）。
-- ⛔ **口径缺口（所以 AC5 保持未勾）**：该 Fact **不携带 `fired` 字段**——`fired` 是 probe 轨道（`probe-routine.ts`）的字段；本代码例程的等价量是 `value.action`。把 `action:"refreshed"` 写成 `fired:true` 就是硬规则 3b 的「读不懂伪装成合格」⇒ AC5 的逐字谓词在载体上读不到，保持未勾（作者已标 `（待外部）`）。
+- ⛔ **原口径与改写的说明**：该 Fact **不携带 `fired` 字段**——`fired` 是 probe 轨道（`probe-routine.ts`）的字段；本代码例程的等价量是 `value.action`。2026-12-12 人裁定按实际口径改写 AC5 并勾选（`name === "throughput-ab-refresh"` ∧ `value.action === "refreshed"` ∧ before/after 可解析且后者严格晚于前者 ∧ `producerExit === 0`）；⛔ 不是把不存在的字段读成通过（硬规则 3b）。
 - 同族可复核：这三条 `current` 读数说明**没有**人手动跑 `throughput-ab.ts` 时窗口终点已前进过一次（09:48 的 `refreshed` 轮由 quality driver 的例程 spawn）。
 
 **5. 红线 4 择一（复用，不新增第二条周期路径）**
