@@ -20,7 +20,7 @@ depends_on:
 
 ## Contract
 
-measure starvation-counts = `node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root . --json` 的 `reasons{}` 与 `topBlocked[]`
+measure starvation-counts = `node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root . --json` 输出里的字段 reasons 与 topBlocked
 band starvation-counts = fixture 五类原因逐项计数相等；生产 run 输出 `total` 与 top 10
 invariant starvation-partition = 每个被排除的 todo/ready 任务恰好落一个原因（或显式 unknown），`sum(reasons) === excludedTotal`
 invoke `node --test plugin/test/ready-pool-starvation.test.mjs`
