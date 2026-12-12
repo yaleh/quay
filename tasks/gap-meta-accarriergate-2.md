@@ -2,7 +2,7 @@
 id: gap-meta-accarriergate-2
 title: The goal-driver's carrier gate grandfathers zero-link ACs of any age, so
   a newly filed AC is auto-achieved and instantly reddens AC-967
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
