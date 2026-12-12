@@ -20,6 +20,9 @@ import path from "node:path";
 // gap-test-spawned-resident-drivers-outlive-their-suite-no-process-group-reaping): spawns a resident
 // kernel process in its own process group and reaps the whole group on every terminal path.
 import { pidAlive, processGroupAlive, spawnKernelProcess } from "./helpers/spawn-kernel-process.mjs";
+/** The `sharers: 1` host-share fixture — pins the host-level share DEFAULT to "no bound" for the
+ *  fixtures in this file that assert the PRE-share phase formula. */
+const HOST_SHARE_SINGLE = new URL("./fixtures/host-share-single.yml", import.meta.url).pathname;
 
 // The shared-host envelope's ONE implementation lives in driver-runtime.ts (see the long comment
 // there: `probe → runner-concurrency → driver-runtime` is an existing value-import chain, so adding
@@ -1351,7 +1354,11 @@ test("AC1/AC3 — the default run passes HOST-READ SERIAL + HOST-READ LOWCONC ph
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-phaseenv-default-"));
     const { envLog } = fakeTestShRecordingPhaseEnv(root);
     try {
-      const child = runRunner({ root, laneCount: 4, env: { RESOURCE_GATE_NPROC: "7", QUAY_MAX_CONCURRENT_SUITES: slots, QUAY_PHASE_OVERLAP: overlap } });
+      // QUAY_HOST_SHARE_FILE pins the host-share DEFAULT to a `sharers: 1` fixture so this row set keeps
+      // pinning the PRE-share phase formula (gap-suite-default-oversubscription-assumes-dedicated-host:
+      // without it the derivation divides by this host's declaration / conservative fallback). The share
+      // itself is pinned by suite-default-host-share.test.mjs.
+      const child = runRunner({ root, laneCount: 4, env: { RESOURCE_GATE_NPROC: "7", QUAY_MAX_CONCURRENT_SUITES: slots, QUAY_PHASE_OVERLAP: overlap, QUAY_HOST_SHARE_FILE: HOST_SHARE_SINGLE } });
       const { code } = await waitExit(child);
       assert.equal(code, 0, `runner exits 0 on green (slots=${slots}, overlap=${overlap}), got ${code}`);
       await poll(() => fs.existsSync(envLog));
