@@ -10,8 +10,6 @@ parent: null
 children: []
 extra: {}
 ---
-**PARKED**（2026-12-05，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
-
 ## Unpark
 - **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-lift-or-explicitly-park-the-20h-delibera.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
 
@@ -29,14 +27,22 @@ The worker kind was drained and then stopped at a human's explicit request for a
 - `tasks/gap-ac255-worker-kind-explicit-stop-never-resumed.md`：「请停止本项目当前活跃的 worker-driver，并停止 `gap-ac350` suite 的 runner 及其子进程组」
 
 ## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+- [x] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
 
 ## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
 
 ## Touches
 - `plugin/scripts/driver-runtime.ts`
 - `plugin/scripts/start-drivers.ts`
 - `tasks/gap-meta-call-lift-or-explicitly-park-the-20h-delibera.md`
+
+## 人的裁定
+
+**2026-12-12 — 人（本会话）裁定：条件已消失，按「不需要」关闭（不执行原文的 lift/park 决定）。**
+
+- 实测（本会话只读）：`quay driver status --kind worker --json` → `running=1 alive=1 halted=false`；`worker-round.jsonl` 在 2026-12-12T12:01:39Z / 12:07:11Z 仍在推进。⇒ 20h 停摆已结束。
+- 后续工作（AC2）：无需 lift/park；依赖派发的 AC 已回到可派发面。
+- 落败立场（DoD 2）：「worker 已停 20h、派发仍关闭」这一前提已被上述读数推翻。
