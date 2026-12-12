@@ -29,11 +29,16 @@ resume n/a: 本任务不改 driver 生命周期或轮次续跑状态；失败按
 
 ## AC
 
-- [ ] AC1（构建前置）在任务 worktree 依次跑 `node packages/quay/scripts/build-dist.mjs`、`bash packages/quay-native/scripts/build-dist.sh`、`bash plugin/scripts/sync-vendor.sh --sync-dist`；四个产物逐个 `test -e` 通过并贴路径。
-- [ ] AC2（重放实现）任务分支从 develop 建出后 `cherry-pick 0cf5aebc4`（或等价重放），再 `git merge develop`；解决冲突后贴 `git rev-list --count develop..HEAD` 与 `HEAD..develop`（后者应为 0）。⛔ 不复用对方的 manual worktree。
-- [ ] AC3（独立复跑）贴出 quay-native / plugin / domain-kernel-arch 三组测试的 tests/pass/fail；`tsc -p packages/quay-native` 与 `-p packages/quay` 的 exit；`import-graph-check` 的 verdict.ok。
-- [ ] AC4（正/负控制）同一份 body：缺 self-touch ⇒ `task_check` 红 + `ready-pool-check` 红；含 `tasks/<id>.md` ⇒ 两者绿。贴命令与读数。
-- [ ] AC5（门）`bash scripts/test.sh --for-task gap-task-check-self-touch-single-verdict-landing --allow-thin` exit 0；全量 suite 由机械 fan-in 验证。
+- [x] AC1（构建前置）在任务 worktree 依次跑 `node packages/quay/scripts/build-dist.mjs`、`bash packages/quay-native/scripts/build-dist.sh`、`bash plugin/scripts/sync-vendor.sh --sync-dist`；四个产物逐个 `test -e` 通过并贴路径。
+  - 证据：三条命令 exit 0；`test -e` 全 PASS：`packages/quay/dist/quay.js`(2954696B)、`packages/quay-native/dist/quay-native.js`(1659942B)、`plugin/vendor/quay/dist/quay.js`(2954696B)、`plugin/vendor/quay-native/dist/quay-native.js`(1659942B)。
+- [x] AC2（重放实现）任务分支从 develop 建出后 `cherry-pick 0cf5aebc4`（或等价重放），再 `git merge develop`；解决冲突后贴 `git rev-list --count develop..HEAD` 与 `HEAD..develop`（后者应为 0）。⛔ 不复用对方的 manual worktree。
+  - 证据：新建 worktree `/data/home/yale/work/quay-worktrees/gap-task-check-self-touch-single-verdict-landing`（branch `task/gap-task-check-self-touch-single-verdict-landing`，从 develop 建出）；`git cherry-pick 0cf5aebc4` → `32411db89`（11 文件，521 insertions/166 deletions，无冲突）；`git rev-list --count develop..HEAD=1`，`HEAD..develop=0`。
+- [x] AC3（独立复跑）贴出 quay-native / plugin / domain-kernel-arch 三组测试的 tests/pass/fail；`tsc -p packages/quay-native` 与 `-p packages/quay` 的 exit；`import-graph-check` 的 verdict.ok。
+  - 证据：`node --test packages/quay-native/test/*.test.mjs` → tests 136 / pass 136 / fail 0；`plugin/test/touches-*.test.mjs` + `anti-drift-touches-check` + `bare-dir-touches-check` + `self-touch-convention` → tests 230 / pass 230 / fail 0；`packages/quay/test/{domain-layer,kernel-*,architecture-boundaries}.test.mjs` → tests 66 / pass 66 / fail 0。`tsc -p packages/quay-native --noEmit` exit 0；`tsc -p packages/quay --noEmit` exit 0。`import-graph-check` → `PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0`，exit 0（verdict.ok=true）。
+- [x] AC4（正/负控制）同一份 body：缺 self-touch ⇒ `task_check` 红 + `ready-pool-check` 红；含 `tasks/<id>.md` ⇒ 两者绿。贴命令与读数。
+  - 证据（临时 workspace `/tmp/ac4-self-touch-ws-0SEqZf`）：负臂 `quay-native task check AC4-MISSING --json` → `ok:false`, `reason:"self-touch-missing-c8: ## Touches section is missing; declare tasks/AC4-MISSING.md"`, exit 1；`ready-pool-check --root <ws> --targeted AC4-MISSING` → `eligible:false`, `checks.selfTouchOk:false`, reason `self-touch: AC4-MISSING lacks its own tasks/AC4-MISSING.md in ## Touches (C8)`。正臂 `task check AC4-OK --json` → `ok:true`, reason `all required artifacts present; eligible to move to ready`, exit 0；`--targeted AC4-OK` → `eligible:true`, `checks.selfTouchOk:true`。
+- [x] AC5（门）`bash scripts/test.sh --for-task gap-task-check-self-touch-single-verdict-landing --allow-thin` exit 0；全量 suite 由机械 fan-in 验证。
+  - 证据：exit 0，`ℹ tests 197 / pass 197 / fail 0`。⊢ 过程中修掉两处重放未覆盖的遗留：（a）`packages/quay-native/test/{gate-checked-state,gate-correctness,gate-gameability}.test.mjs` 的 fixture 从 `__dirname/.tmp-*` 改为 `fs.mkdtempSync(os.tmpdir())`（checked-in-write-check 红：测试在已签入路径下建/删条目，并把状态事件写进本工作区 `.quay/task-status-events.jsonl`）；（b）`plugin/test-isolation-violations.txt` 同步删除 3 条已失效的 ratchet 基线；（c）`packages/quay/test/mcp-server.test.mjs` 的 `status: todo` fixture（GATE-TODO / ENV-LP）补 `## Touches`（否则 `lifecycle_promote` 被新闸以 self-touch-missing-c8 拒绝）。
 
 ## DoD
 
@@ -53,7 +58,8 @@ resume n/a: 本任务不改 driver 生命周期或轮次续跑状态；失败按
 - packages/quay-native/test/gate-gameability.test.mjs
 - packages/quay-native/test/gate-shape-dispatch.test.mjs
 - packages/quay-native/test/live-a-longform-headings.test.mjs
-- tasks/gap-task-check-self-touch-single-verdict-landing.md
+- packages/quay/test/mcp-server.test.mjs
+- plugin/test-isolation-violations.txt
 
 ## Dark Axis
 
