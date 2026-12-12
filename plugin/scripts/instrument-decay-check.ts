@@ -249,23 +249,32 @@ export const SUITE_INCOMPLETE_TRIGGER_CMD =
   `!V.some(v=>Math.abs(endMs(v)-Date.parse(last))<120000))process.exit(1);` +
   `process.exit(0)'`;
 
-/** suite-recovery-accepted 的触发输入读数：**有没有一条 incomplete 等不到阶梯定论**。
+/** suite-recovery-accepted 的触发输入读数：**下游写手不变式**（2026-12-12 人裁定方案 A）。
  *
- *  本组的触发是「恢复阶梯的某一档给出了完整判词 ⇒ certifiedRun !== null ⇒ 认证」。阶梯的**每一条**
- *  suite-incomplete 都必然以二者之一收尾（worker-fan-in.ts:3135 的 blocked / :3150 的 accepted），
- *  所以「一条 incomplete 之后既没有 accepted 也没有 blocked」= 阶梯卡住或认证写手腐烂 ⇒ 缺席无解释。
- *  ⛔ 不是「本组多久没写」：它读的是 incomplete 与阶梯终端的配对关系（就是 AC 里那句
- *  「是否有 incomplete 等不到认证」），配对上就立刻取假。 */
+ *  认证有且只有两条来路——`suite-recovery-certified`（恢复轮本身就是绿的，worker-fan-in.ts:3063）与
+ *  `suite-recovery-baseline-exempt`（恢复轮真红但红集与基线逐字等价，:3103）——且两者都在紧随其后的
+ *  `suite-recovery-accepted`（:3150）**之前**落盘。所以本组的不变式是：
+ *  「每一条 certified / baseline-exempt 记录，都必须被**同 task、时间不早于它**的
+ *  `suite-recovery-accepted` 跟随」。任一前置记录没有下游 accepted ⇒ 认证写手腐烂 ⇒ 缺席无解释。
+ *
+ *  ⛔ 旧条件（2026-11-22 起）读的是「每一条 suite-incomplete 都必须等到 accepted / blocked」。
+ *  它把「轮次被 OOM 杀、阶梯一次都没跑」误判成腐烂：2026-12-04T04:37Z 那条 `oom-killed (24)` 轮次
+ *  之后 10 小时内没有任何阶梯记录，条件恒 exit 1 ⇒ 续期在结构上无效（AC2 与 AC5① 互斥的根因）。
+ *  人 2026-12-12 裁定收窄为本条下游不变式（见任务体 `## Human Ruling`）。
+ *  ⏱ 比较用 `>=` 不用 `>`：真实载体里两条记录会落在**同一毫秒**（66 条前置记录里只有 28 条严格晚于
+ *  对应的 accepted），严格大于会把 38 条合法配对误判成缺失。
+ *  ⛔ 不是「本组多久没写」的二次包装：读的是前置记录与下游 accepted 的配对关系，配不上就立刻取假。
+ *  ⛔ 同时排除 kind=goal-merge。 */
 export const RECOVERY_ACCEPTED_TRIGGER_CMD =
   `node -e 'const fs=require("fs");const R=[];` +
   `for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\\n")){` +
   `if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
   `if(r.kind==="goal-merge")continue;R.push(r)}` +
-  `const inc=R.filter(r=>r.step==="suite-incomplete"&&r.ts);` +
-  `if(inc.length===0)process.exit(1);` +
+  `const pre=R.filter(r=>r.ts&&(r.step==="suite-recovery-certified"||r.step==="suite-recovery-baseline-exempt"));` +
+  `if(pre.length===0)process.exit(1);` +
+  `const acc=R.filter(r=>r.step==="suite-recovery-accepted"&&r.ts);` +
   `let bad=0;` +
-  `for(const r of inc)if(!R.some(c=>c.ts&&c.task===r.task&&c.ts>r.ts&&` +
-  `(c.step==="suite-recovery-accepted"||c.step==="suite-recovery-blocked")))bad++;` +
+  `for(const p of pre)if(!acc.some(a=>a.task===p.task&&a.ts>=p.ts))bad++;` +
   `process.exit(bad===0?0:1)'`;
 
 /** suite-recovery-baseline-exempt 的触发输入读数：**每一次认证走的是哪一条分支**。
@@ -750,11 +759,15 @@ export const MANIFEST: CarrierSpec[] = [
         reason:
           "写手 worker-fan-in.ts:3150，只在恢复阶梯的某一档给出**完整判词**（certifiedRun !== null ⇒ 认证）" +
           "时写；它与 :3103 的 baseline-exempt 同在 `if (incompleteMarker !== null)` 阶梯内部，没有 incomplete" +
-          " 就结构上不可达。条件读的是「**有没有一条 incomplete 等不到认证**」：阶梯的每一条 suite-incomplete" +
-          "都必然以同一 task 上的 suite-recovery-accepted（:3150）或 suite-recovery-blocked（:3135）收尾，" +
-          "任何一条 incomplete 之后二者皆无 ⇒ 阶梯卡住或认证写手腐烂 ⇒ 本裁定立即失效、回到 decayed[]。",
+          " 就结构上不可达。条件读的是**下游写手不变式**（2026-12-12 人裁定方案 A 取代旧读数）：认证只有两条" +
+          "来路——suite-recovery-certified（:3063）或 suite-recovery-baseline-exempt（:3103）——且都在紧随其后的" +
+          " suite-recovery-accepted（:3150）之前落盘 ⇒ 每一条前置记录都必须被**同 task、时间不早于它**的 accepted" +
+          "跟随；任一前置缺下游 ⇒ 认证写手腐烂 ⇒ 本裁定立即失效、回到 decayed[]。" +
+          "⏱ 用 `>=`：真实载体里两条记录会落在同一毫秒（66 条前置里只有 28 条严格晚于对应 accepted）。" +
+          "⛔ 旧条件（每条 suite-incomplete 都必须等到 accepted/blocked）已按该裁定退役——它把「轮次被 OOM 杀、" +
+          "阶梯一次都没跑」误判为腐烂（2026-12-04T04:37Z 那条 oom-killed 轮次之后 10 小时无阶梯记录，条件恒 exit 1）。",
         conditionCmd: RECOVERY_ACCEPTED_TRIGGER_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "suite-recovery-baseline-exempt",
