@@ -93,6 +93,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
+// `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
+// `discovery-config-reader-template`) — shared, never re-implemented at a call site.
+import { readLoopSectionConfig } from "./loop-section-config.ts";
 import { isDirectEntry, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
 import { repoRoot as findRepoRoot } from "./repo-root.ts";
 // The ADR-008 phase declaration's OWN staleness (tasks/gap-adr008-phase-declaration-staleness-reading).
@@ -2195,28 +2198,15 @@ export function parseDesignEvolutionSection(raw: unknown): { config: SectionRead
 }
 
 /** Read the section from `<root>/.quay/config.yml` (absent file / absent `loop:` / absent section ⇒
- *  `present:false`; unparseable YAML ⇒ `error`, fail-closed). */
+ *  `present:false`; unparseable YAML ⇒ `error`, fail-closed).
+ *
+ *  The envelope lives once in `loop-section-config.ts` (semantic-dedup-scan finding
+ *  `discovery-config-reader-template`); this call site keeps only its loop key and its parser. One
+ *  reading CHANGED with the move, in the fail-closed direction: a config file that exists but cannot
+ *  be READ (EACCES/EISDIR/…) used to be reported as `present:false` — i.e. "nobody declared the
+ *  section" — and is now `present:true` + `error` (硬规则 3b). ENOENT is still `present:false`. */
 export function readDesignEvolutionConfig(workspaceRoot: string): SectionRead {
-  const file = path.join(workspaceRoot, ".quay", "config.yml");
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return { present: false, config: null, error: null };
-  }
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch (e) {
-    return { present: true, config: null, error: `.quay/config.yml is not valid YAML — ${(e as Error).message}` };
-  }
-  const loop = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).loop : undefined;
-  if (loop === null || loop === undefined) return { present: false, config: null, error: null };
-  if (typeof loop !== "object" || Array.isArray(loop)) return { present: true, config: null, error: "FAIL-CLOSED: .quay/config.yml 'loop:' must be a mapping" };
-  const raw = (loop as Record<string, unknown>).design_evolution_readings;
-  if (raw === undefined || raw === null) return { present: false, config: null, error: null };
-  const { config, error } = parseDesignEvolutionSection(raw);
-  return { present: true, config, error };
+  return readLoopSectionConfig(workspaceRoot, "design_evolution_readings", parseDesignEvolutionSection);
 }
 
 /** Read a STANDALONE section body (the `--config` seam). Same parser, same error vocabulary. */
