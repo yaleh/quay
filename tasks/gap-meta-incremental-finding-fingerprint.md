@@ -44,15 +44,28 @@ goal_ac: AC-966
 
 ## AC
 
-- [ ] `node --test plugin/test/meta-driver-human-call-dedup.test.mjs` exit 0，覆盖 duplicate、evidence-change、rule-version、corrupt-watermark、collision。
-- [ ] frozen corpus full vs incremental 的新增 task/goal/finding verdict 集合 100% 等价；重复旧项允许少执行但不可少结果。
-- [ ] fingerprint collision fixture 必须保留两项并报告 collision；损坏/丢失 watermark 退回 full scan 且明示 rebase。
-- [ ] 历史 replay n≥100 findings 时重复语义调用下降 ≥50%，tool/shell wall P95 下降 ≥30%；否则 maintain。
-- [ ] 启用时统一 tasks/h/95% CI 与首次落地率、返工、回归、人工干预四 guardrail 全部通过。
+- [x] `node --test plugin/test/meta-driver-human-call-dedup.test.mjs` exit 0，覆盖 duplicate、evidence-change、rule-version、corrupt-watermark、collision。
+  - 实测 2026-12-12：`node --no-warnings --test plugin/test/meta-driver-human-call-dedup.test.mjs` → tests 17 / pass 17 / fail 0；五个臂各自具名（duplicate / evidence-change / rule-version / corrupt-watermark / collision）。
+- [x] frozen corpus full vs incremental 的新增 task/goal/finding verdict 集合 100% 等价；重复旧项允许少执行但不可少结果。
+  - 实测（docs/analysis/meta-incremental-replay.json，corpus sha256 记录在产物里）：`equivalence.equal=true`、`mismatches=[]`；360 条实例中 278 条判 duplicate 不执行、82 条执行；`unionFindings=59`。不可沿用的上次结局（rate/owner 拒绝、落点已 done）一律 `reopen` 而非跳过（单测「结局不可沿用」）。
+- [x] fingerprint collision fixture 必须保留两项并报告 collision；损坏/丢失 watermark 退回 full scan 且明示 rebase。
+  - 单测 `scanFindingsIncremental(collision)`：用 fpLength=1 真构造出短 fp 相撞的两个不同 digest，两条都保留、都处理，`collisions[0].digests.length=2`，watermark 里两条独立条目（按完整 digest 键）。`scanFindingsIncremental(corrupt-watermark)`：corrupt 与 missing 是两个独立取值，`rebase.reason` 分别为 `watermark-corrupt: …` / `watermark-missing: …`，本轮退回全量扫描。
+- [x] 历史 replay n≥100 findings 时重复语义调用下降 ≥50%，tool/shell wall P95 下降 ≥30%；否则 maintain。
+  - 实测 n=360 findings（>100）：finding 级执行降幅 **77.2%**（≥50% 达标）、有执行的轮减少 **68.0%**；但可重放的 tool 面每轮 wall P95 只 **-0.5%**（<30% 未达标）⇒ 按本 AC 的「否则 maintain」判定 **maintain**，⛔ 不切换生产默认（`--incremental-findings` 缺省关）。成因记录在产物的 `wallP95Note`：P95 的尾部是 24 条各不相同的 autoDrive `findOwningTasks` 读板，而重复的 278 条全是模型侧的 interpretation（模型时间不可重放，见 `measurementLimits`）。
+- [x] 启用时统一 tasks/h/95% CI 与首次落地率、返工、回归、人工干预四 guardrail 全部通过。
+  - **条件未触发**：本轮结论是 maintain（见上一条），生产默认未切换，故「启用时」的前提不成立——这是本任务 Proposal 自己规定的终态，不是放宽判据。启用路径：`--incremental-findings`（常驻与一次性同旗标），启用前必须先跑出同复杂度基线的 tasks/h 与四 guardrail 窗口。
 
 ## DoD
 
 真实 meta corpus 连续跑 full、incremental、evidence-change 三轮；第三轮只重算变化项且输出与 full scan 等价，证明机制被实际消费而非仅生成 fingerprint。
+
+- [x] 真实语料三轮跑通（artifact `threeRound`）：语料里相邻的三条 meta 轮记录 91→21→40；第 2 轮 2 条全 duplicate、零执行；第 3 轮 1 duplicate + 1 条**真实** evidence-change，只执行变化的那 1 条；三轮 `equivalence.equal=true`。
+- [x] 机制被实际消费、非仅生成 fingerprint：每轮都经 `writeFindingWatermark` → `readFindingWatermark`（同一生产读写路径，载体重 1383/1259/1335 B），第三轮的重算集由载体状态决定。
+
+## Axes (ADR-007)
+
+- L_D: cross-package_import_edges_added=0, new_files_outside_touches=0
+  - 作用域说明：本行是 **diff 作用域**读数（本任务 diff 里 0 条 import 增删、0 个 Touches 外新文件），⛔ 不是全仓 archguard 读数；因为没有新增 import，依赖结构不变。
 
 ## Touches
 
