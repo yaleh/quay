@@ -2,7 +2,7 @@
 id: gap-goal918-throughput-ab-producer-binding
 title: GOAL-918 主指标载体绑定生产者源码身份：producerBinding.producerSha 每次运行算出（读不到写
   null+具名原因），旧版生产者写出的载体不得读成当前
-status: todo
+status: ready
 labels:
   - gap
   - optimization
