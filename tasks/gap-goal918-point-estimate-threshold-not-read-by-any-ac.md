@@ -1,7 +1,7 @@
 ---
 id: gap-goal918-point-estimate-threshold-not-read-by-any-ac
 title: GOAL-918 退出条件的「点估计至少 +10%」没有任何判据读：提案（选项 a）新增一条 AC，从两臂重算相对提升并与载体自带 claim 对账
-status: todo
+status: ready
 labels:
   - gap
   - goal-sufficiency
