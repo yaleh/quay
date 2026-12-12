@@ -235,6 +235,13 @@ test("AC5 — a declared `max_test_concurrency` V is the derived value and does 
       defaultPhaseConcurrencyDirect(),
     );
     assert.equal(phase, 4, "phase budget = 64 ÷ (S=1 × P=2 × sharers=8) = 4 — the named ceiling does not govern it");
+    // A CEILING is a host-level CAP, not a default: it binds even a workspace that declared its own
+    // share (an explicit oversubscription), where the sharer DIVISION stands down.
+    const capped = withEnv(
+      { RESOURCE_GATE_NPROC: "128", RESOURCE_GATE_TEST_NODE_PROCS: "0", QUAY_MAX_OVERSUBSCRIPTION: "0.5", [HOST_SHARE_ENV_SEAM]: decl },
+      () => defaultTestConcurrency(),
+    );
+    assert.equal(capped, 6, "an explicit per-workspace share does not escape a declared host ceiling");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

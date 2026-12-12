@@ -190,7 +190,7 @@ import { readSuiteParams, suiteParamsToEnv } from "./suite-params.ts";
 // stays module-private to this boundary, same as before the split).
 import { gateScanCause, isFailureLine, buildStaticCheckFailures, specTestAtFile, specFailureTestName } from "./runner-red-parse.ts";
 import { concurrentSuiteSlots, hostParallelism, spliceConcurrency, defaultLowconcConcurrency, testProcessesInUse } from "./runner-concurrency.ts";
-import { hostShareForDefault, applyHostShare, divideByHostShare } from "./host-share.ts";
+import { hostShareForDefault, applyHostShare, divideByHostShare, declaredMainCeiling } from "./host-share.ts";
 import { readVerifiedCommit, readTreeState, contentHash, snapshotAssertionSurface } from "./runner-tree-state.ts";
 import type { AssertionSurfaceSnapshot } from "./runner-tree-state.ts";
 import { writeState, appendVerificationRound } from "./runner-state-write.ts";
@@ -661,6 +661,9 @@ export function isAbortLine(line: string): boolean {
  * pins in_use for the budget-aware half).
  */
 export function defaultLaneCount(): number {
+  // A DECLARED host ceiling binds every workspace (AC5) — see host-share.ts declaredMainCeiling().
+  const ceiling = declaredMainCeiling();
+  if (ceiling !== undefined) return ceiling;
   const ncpuRaw = process.env.RESOURCE_GATE_NPROC ?? String(
     typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length,
   );

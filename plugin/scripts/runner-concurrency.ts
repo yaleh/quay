@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
-import { hostShareForDefault, applyHostShare, divideByHostShare } from "./host-share.ts";
+import { hostShareForDefault, applyHostShare, divideByHostShare, declaredMainCeiling } from "./host-share.ts";
 import { suiteLockSlotCount } from "./suite-lock-slots.ts";
 import { mainCheckoutRoot } from "./repo-root.ts";
 import { resolveKernelPluginRoot } from "./driver-runtime.ts";
@@ -133,6 +133,10 @@ function envValOr(name: string, fallback: string): string {
  * default must not be a machine-spec literal that means "the host is mine" on a shared machine).
  */
 export function defaultTestConcurrency(): number {
+  // A DECLARED host ceiling is authoritative for every workspace (AC5) — resolved before the
+  // default's stand-down below, because a ceiling is a host-level CAP, not a default.
+  const ceiling = declaredMainCeiling();
+  if (ceiling !== undefined) return ceiling;
   const ncpu = hostParallelism();
   const slots = concurrentSuiteSlots();
   const inUse = testProcessesInUse();

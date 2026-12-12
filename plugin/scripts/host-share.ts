@@ -192,14 +192,24 @@ export function hostShareForDefault(): HostShare | null {
 }
 
 /** Apply the host share to the MAIN-phase derivation. `numerator / denominator` is the pre-share
- *  lane expression ((nproc − in_use) × oversub over S); the explicit `max_test_concurrency`
- *  ceiling, when declared, is AUTHORITATIVE and does not vary with the host reading (AC5).
- *  `share === null` ⇒ the host-level default stood down (an explicit share was already declared):
- *  the pre-share expression is returned unchanged. */
+ *  lane expression ((nproc − in_use) × oversub over S). `share === null` ⇒ the host-level DEFAULT
+ *  stood down (an explicit per-workspace share was already declared): the pre-share expression is
+ *  returned unchanged. The declared `max_test_concurrency` CEILING is resolved separately by
+ *  `declaredMainCeiling()` — it is a host-level CAP that binds every workspace, so it must not be
+ *  skipped by the default's stand-down (see that function). */
 export function applyHostShare(numerator: number, denominator: number, share: HostShare | null): number {
   if (share === null) return Math.max(1, Math.floor(numerator / (denominator > 0 ? denominator : 1)));
-  if (share.maxTestConcurrency !== undefined) return share.maxTestConcurrency;
   return laneBudget(numerator, denominator, share);
+}
+
+/** The declared MAIN-phase ceiling (`max_test_concurrency`), or undefined when the declaration does
+ *  not carry one (or cannot be trusted). AUTHORITATIVE and nproc-independent (AC5): a host-level
+ *  ceiling is the operator's statement about THIS host, so it must not move when the core count is
+ *  re-read — and, unlike the sharer DIVISION (a default for workspaces that declared nothing), a
+ *  CEILING binds every workspace, so it is resolved BEFORE `hostShareForDefault()` can stand the
+ *  default down. */
+export function declaredMainCeiling(): number | undefined {
+  return readHostShare().maxTestConcurrency;
 }
 
 /** Apply the host share to a non-MAIN derivation (the serial/lowconc phase budgets): divide by the
