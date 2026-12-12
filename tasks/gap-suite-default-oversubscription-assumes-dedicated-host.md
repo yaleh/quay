@@ -1,7 +1,7 @@
 ---
 id: gap-suite-default-oversubscription-assumes-dedicated-host
 title: suite 默认 max_oversubscription=1 假设独占宿主：每个新项目默认按 nproc 开满车道
-status: needs-human
+status: ready
 labels:
   - gap
 parent: null
@@ -64,3 +64,12 @@ extra:
 
 
 2026-11-06 人工暂停（等待人的裁定）：本任务的修复形状未定 —— 宿主级「份额」默认值 / quay init 模板里带 suite: 段 / 新增显式 test_concurrency 键，三者取舍需要人决定（本任务 AC 已带（待外部）标注）。裁定后改回 ready 即可重派。
+
+## Human Ruling（2026-12-12）
+
+**裁定：采用候选 1 —— 宿主份额声明文件（host-level share declaration）。**
+
+- 形态：所有 workspace 从**同一份宿主级声明**读取份额/项目数（声明缺失或不可读时按 fail-closed 方向的保守份额），派生值 = f(hostParallelism, 份额, S, P)；⛔ 不把机器规格字面量写进源码；改动声明读数必须改变派生值。
+- 老 workspace 与 `quay init` 新 workspace 读同一份声明 ⇒ 同时满足 AC2/AC3/AC4。
+- 2026-11-06 立案时的急性根因（`process-budget.sh in_use` 假阴性）已由 `gap-process-budget-in-use-undercounts-real-test-load`（done）修掉；今天读数为 `{"total_budget":128,"in_use":7,"available":121,"verdict":"GO"}` 且计数恒等式自洽。本条仍要解决的是**默认语义**（空闲宿主上默认仍等于 nproc；suite 锁 per-repo、无宿主级预约）。
+- Touches 追加：宿主级声明的读取模块与其新测试的真实路径（执行者按实情补并把真实路径写进 Touches）。
