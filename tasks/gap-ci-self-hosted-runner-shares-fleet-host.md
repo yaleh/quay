@@ -49,7 +49,7 @@ depends_on:
 - [x] CI job 的 cgroup/slice 与 fleet **可区分**：workflow 里能读到具名 scope/slice（`systemd-run --slice=` 或等价），或在文档里记录它跑在独立的容器 scope 内并给出可核的读法（贴逐字配置 + 一次 `cat /proc/<pid>/cgroup` 的真实输出）。**Evidence（立案轮，`5c192989d`）:** 取第一条（具名 scope）。verbatim `ci.yml:392-403`：`QUAY_CI_SCOPE_UNIT="quay-ci-suite-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"` → `systemd-run --user --scope --collect --quiet --unit="${QUAY_CI_SCOPE_UNIT}" -p MemoryAccounting=yes -p OOMPolicy=continue bash -c '… cg="$(cat /proc/self/cgroup)"; case "${cg}" in *"/${QUAY_CI_SCOPE_UNIT}.scope"*) ;; *) exit 1 ;; esac; exec bash scripts/test.sh --test-concurrency=16'` —— 没进 scope 就 **exit 1**（⛔ 不是「跑完再说」）。真实 `/proc/self/cgroup` 读数（本机 user manager，systemd 255 = 容器同版本，2026-11-06）：`0::/user.slice/user-1004.slice/user@1004.service/app.slice/quay-ci-suite-probe-1.scope`；同一谓词在不套 scope 的进程上 exit 1（`…/quay-anchor-quay-1793946889475.scope` ⇒ 不匹配 ⇒ FAIL）。⚠️ 该 probe 在**宿主** user manager 上跑（`user-1004`），不是容器的 `user@0`；容器的实证留给 DoD 的真实 run。 **Evidence（本轮复核，2026-12-12）：** 合并 develop 后该块位于 `ci.yml:420-436`，逐字未变（`QUAY_CI_SCOPE_UNIT` → `systemd-run --user --scope … --unit="${QUAY_CI_SCOPE_UNIT}"` → `cg="$(cat /proc/self/cgroup)"` → 不匹配即 `exit 1` → `exec bash scripts/test.sh --test-concurrency=16`）；`plugin/test/ci-bounded-concurrency.test.mjs` 的 `AC2` case 仍绿。容器内实例化仍由 DoD 的真实 run 承载。
 - [x] 宿主预算文档把 CI 列为消费者：`docs/operations/host-budget.md` 里有一行点名该 runner（service 名或 job 名）以及它被授予的预算（贴逐字行）。**Evidence:** `docs/operations/host-budget.md:51`：`| CI (`gh-runner-quay.service`, runner `tokyo-alpha-1`, job `test`) | `.github/workflows/ci.yml` job `test` → step `Run tests` → `quay-ci-suite-<run-id>-<attempt>.scope` | **16** main + **4** serial + **4** lowconc = **24** concurrent `node --test` workers | literals in `.github/workflows/ci.yml`, guarded by `plugin/test/ci-bounded-concurrency.test.mjs` |`。该文档同时记录放置决定（任务三选项中的**第 2 条**）、四条并发源、以及为何第 1/3 条不可用。**本轮复核（2026-12-12）：** 合并 develop 后该行仍在 `docs/operations/host-budget.md:51`，逐字未变；`AC3` case 绿。
 - [x] 位置判据能取假（mutation 负控）：把 CI 的并发去掉（改回默认）⇒ 上条静态判据必须**变红**；恢复后变绿。红/绿两次读数都贴出来 —— 否则那条判据只是回声（硬规则 4 推论三）。**Evidence（立案轮）:** 判据 = `plugin/test/ci-bounded-concurrency.test.mjs`（9 个 case，其中 5 个是 mutation 负控）。**红**：把 `exec bash scripts/test.sh --test-concurrency=16` 改回 `exec bash scripts/test.sh` ⇒ `ℹ pass 4 / ℹ fail 5`，首条 `main-concurrency-missing: no --test-concurrency in the executed shell`（连带 AC3 的 doc 判据也红：`host-budget-doc: the workflow it certifies is not bounded`）。**绿**：恢复后 `ℹ pass 9 / ℹ fail 0`。恢复前后 `sha256sum .github/workflows/ci.yml` 同为 `0d4d3fd45fc267a7d567739f9d6c1c1a6db981edc44925e2cd616a0b11074290`（证明「恢复」是真的恢复，不是改成了别的形态）。另有四条 mutation：把字面量换成 `$(nproc)`、把 flag 挪进注释行（位置判据，⛔ 文本命中不算）、删掉 phase 车道、删掉 `--unit=` —— 各自在对应判据上变红。 **Evidence（本轮复核，2026-12-12）：** 合并 develop（ci.yml 含 develop 侧新内容）后复跑 `node --test plugin/test/ci-bounded-concurrency.test.mjs` ⇒ `ℹ tests 9 / pass 9 / fail 0`，5 个 mutation case 全绿——每个 mutation 先断言 mutant 与原载体**确有差异**（否则负控空转），再断言对应谓词变红；`⛔ No fixture seam` 的设计未变（谓词只读仓库自己的 `ci.yml` 与预算文档）。
-- [x] `bash scripts/test.sh --for-task gap-ci-self-hosted-runner-shares-fleet-host --allow-thin` exit 0。**Evidence（立案轮，`5c192989d`）:** 在 worktree（HEAD `5c192989d`）跑，`EXIT=0`；输出含 `PASS: no new task-file bypass`、`PASS — every suite-slot SSoT invariant holds (0 RED)`、`PASS — every concurrency literal is at a QUAY_MAX_* definition point or a declared fallback (0 violations)`、`PASS: all 21 violation(s) are baselined in plugin/test-isolation-violations.txt`，并以本任务自己的 9/9 绿收尾；`worker-driver --verify-run` 复跑同一条命令为 `exitCode=0 / classification=green / mustFix=[]`（wallMs 109585）。scoped-gate cache 已写（`developSha=3bfecfdf3d166b29f0bf748621550d830f779538`）。 **Evidence（本轮，2026-12-12，worktree HEAD `f69e0203`、develop `1dd1ddb4`）：** `bash scripts/test.sh --for-task gap-ci-self-hosted-runner-shares-fleet-host --allow-thin` ⇒ `EXIT=0`；任务自身两个测试文件合计 `ℹ tests 15 / ℹ pass 15 / ℹ fail 0`（`ci-bounded-concurrency.test.mjs` 9 + `ci-runner-env-prereqs.test.mjs` 6）；静态检查全绿，含 `PASS: no new task-file bypass — 44 hit(s), all within the allowlist`、`PASS — every suite-slot SSoT invariant holds (0 RED)`、`PASS — every concurrency literal is at a QUAY_MAX_* definition point or a declared fallback (0 violations)`、`PASS: all 19 violation(s) are baselined in plugin/test-isolation-violations.txt`、`PASS — every declared landing target == forward branch 'develop' (0 violations)`。首跑曾以 `PREBUILT_DIST_STALE`（exit 3）拒绝，按契约在 worktree 内重建 dist 后取得上述读数。scoped-gate cache 以 `--develop-sha 1dd1ddb492858308773fbc4b1be2875a0b7e63d6` 写入。
+- [x] `bash scripts/test.sh --for-task gap-ci-self-hosted-runner-shares-fleet-host --allow-thin` exit 0。**Evidence（立案轮，`5c192989d`）:** 在 worktree（HEAD `5c192989d`）跑，`EXIT=0`；输出含 `PASS: no new task-file bypass`、`PASS — every suite-slot SSoT invariant holds (0 RED)`、`PASS — every concurrency literal is at a QUAY_MAX_* definition point or a declared fallback (0 violations)`、`PASS: all 21 violation(s) are baselined in plugin/test-isolation-violations.txt`，并以本任务自己的 9/9 绿收尾；`worker-driver --verify-run` 复跑同一条命令为 `exitCode=0 / classification=green / mustFix=[]`（wallMs 109585）。scoped-gate cache 已写（`developSha=3bfecfdf3d166b29f0bf748621550d830f779538`）。 **Evidence（本轮，2026-12-12）：** `bash scripts/test.sh --for-task gap-ci-self-hosted-runner-shares-fleet-host --allow-thin` ⇒ `EXIT=0`；任务自身两个测试文件合计 `ℹ tests 15 / ℹ pass 15 / ℹ fail 0`（`ci-bounded-concurrency.test.mjs` 9 + `ci-runner-env-prereqs.test.mjs` 6）；静态检查全绿，含 `PASS: no new task-file bypass — 44 hit(s), all within the allowlist`、`PASS — every suite-slot SSoT invariant holds (0 RED)`、`PASS — every concurrency literal is at a QUAY_MAX_* definition point or a declared fallback (0 violations)`、`PASS: all 19 violation(s) are baselined in plugin/test-isolation-violations.txt`、`PASS — every declared landing target == forward branch 'develop' (0 violations)`。首跑曾以 `PREBUILT_DIST_STALE`（exit 3）拒绝，按契约在 worktree 内重建 dist 后取得上述读数。scoped-gate cache 以当轮 `git rev-parse develop` 写入。
 - [x] 全量 `bash scripts/test.sh` 绿（由 driver 机械 fan-in 验证）（待外部）
   **Evidence:** 本 worker 不跑全量套件（SPEC-worker-driven-inner §5 阶段 2 分工）—— 由 fan-in 机械验证；红则由它拒绝 done 翻转。
 
@@ -68,7 +68,7 @@ depends_on:
 
 ### 本轮核验（2026-12-12）
 
-**分支状态**：`task/gap-ci-self-hosted-runner-shares-fleet-host` 上次同步停在 2026-11-06（merge-base `b45ef7ee8`），落后 develop **3427 个提交**。本轮三次 `git merge --no-edit develop`（`65bddfd7f`、`809fcaf56`，以及把 `task_write` 带到分支上的一次），唯一冲突在 `.github/workflows/ci.yml` 的 `Run tests` 步骤，按语义解析：
+**分支状态**：`task/gap-ci-self-hosted-runner-shares-fleet-host` 上次同步停在 2026-11-06（merge-base `b45ef7ee8`），落后 develop **3427 个提交**。本轮三次 `git merge --no-edit develop`，唯一冲突在 `.github/workflows/ci.yml` 的 `Run tests` 步骤，按语义解析：
 
 - **保留**本分支的有界执行块（`QUAY_SERIAL_CONCURRENCY`/`QUAY_LOWCONC_CONCURRENCY` + `systemd-run` 具名 scope + `/proc/self/cgroup` 自证 + `--test-concurrency=16`）；
 - **保留** develop 侧在此期间恢复的 `QUAY_PREBUILT_DIST_SOURCE: ci-build-step`（develop 重新加了 build-dist 步骤，该 provenance 变量属于它）；
@@ -84,6 +84,12 @@ depends_on:
 **prebuilt dist**：合并 3427 个提交后 `scripts/test.sh --for-task` 以 `PREBUILT_DIST_STALE`（exit 3）拒绝，按契约在 worktree 内重建：`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ `EXIT=0`。
 
 **scoped gate（最终树）**：`bash scripts/test.sh --for-task gap-ci-self-hosted-runner-shares-fleet-host --allow-thin` ⇒ `EXIT=0`（日志 400 行，`ℹ tests 15 / pass 15 / fail 0`）。
+
+### 改动清单（commits on `task/gap-ci-self-hosted-runner-shares-fleet-host`）
+
+- `1d3fa0a22` ci: bound the suite's concurrency and give it a named cgroup scope（`ci.yml` + `docs/operations/host-budget.md` + `plugin/test/ci-bounded-concurrency.test.mjs` + `full-suite-runner.ts` 注释指针）
+- `5c192989d` / `65bddfd7f` / `809fcaf56` Merge branch 'develop'（pre-merge 步）
+- `05dd75ab6` test(ci): a lane-count pin is legal only as a declared host budget（`plugin/test/ci-runner-env-prereqs.test.mjs`，收窄旧不变量以消除本轮真实红）
 
 ### DoD 未达成的确切原因（可核，不是推诿）
 
@@ -123,13 +129,7 @@ $ gh run list --limit 3
 - 本轮新增的改动同样不移动依赖边：`plugin/test/ci-runner-env-prereqs.test.mjs` 的编辑只在既有 `node:test` 文件内改一个断言与其控制臂，不新增 import、不新增文件。
 - 本轮复核：`node --experimental-strip-types plugin/scripts/dark-axis-record-check.ts gap-ci-self-hosted-runner-shares-fleet-host --root .` ⇒ `state: RECORDED`，`reading: L_D (line 85) = [0, 1, 6177]`。
 
-### 改动清单（commits on `task/gap-ci-self-hosted-runner-shares-fleet-host`）
-
-- `1d3fa0a22` ci: bound the suite's concurrency and give it a named cgroup scope（`ci.yml` + `docs/operations/host-budget.md` + `plugin/test/ci-bounded-concurrency.test.mjs` + `full-suite-runner.ts` 注释指针）
-- `5c192989d` / `65bddfd7f` / `809fcaf56` Merge branch 'develop'（pre-merge 步）
-- `05dd75ab6` test(ci): a lane-count pin is legal only as a declared host budget（`plugin/test/ci-runner-env-prereqs.test.mjs`，收窄旧不变量以消除本轮真实红）
-
-### Touches
+## Touches
 
 - .github/workflows/ci.yml
 - plugin/scripts/full-suite-runner.ts
