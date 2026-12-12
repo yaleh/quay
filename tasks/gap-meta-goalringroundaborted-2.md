@@ -1,7 +1,7 @@
 ---
 id: gap-meta-goalringroundaborted-2
 title: criteria 阶段被推迟的 goal 轮必须按「没读到」跳过，否则整份 timeSeries 变暗
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
