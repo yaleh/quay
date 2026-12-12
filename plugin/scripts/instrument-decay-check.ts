@@ -706,30 +706,31 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-recovery",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:3042/:3051 只在某个恢复档返回 no-conclusion 或 incomplete（**降档**）时写。" +
-          "末次写入 2026-10-23T23:15:27.308Z（OOM 风暴末轮）之后 suite-incomplete 发生 2 次" +
-          "（2026-10-24T00:01:07.835Z、2026-10-24T15:43:31.916Z，均 oom-killed），两次恢复轮都在第一档" +
-          "（concurrency 64）就产出自己的完整判词并写 suite-recovery-accepted + suite-recovery-baseline-exempt" +
-          "（00:15:35.319Z、16:01:38.392Z），降档 0 次 ⇒ 本组自己的触发没有发生；读数的下降是 OOM 修复的结果，" +
+          "写手 worker-fan-in.ts:4846/:4859/:4875（2026-12-12 HEAD 实读）只在某个恢复档返回 no-conclusion 或 " +
+          "not-run（refused）（**降档**）时写。2026-12-12 复核实读：末次写入 2026-12-11T09:50:53.356Z" +
+          "（距今 27.8h），全历史 161 条、最大写入间隔 616.9h（2026-11-15T16:57:53.801Z → " +
+          "2026-12-11T09:50:53.356Z）⇒ 静默远未超出自身节奏。RECOVERY_LADDER_CONDITION_CMD 本轮直接重跑 " +
+          "exit 0：最近一次降档/耗尽之后没有一条 suite-incomplete 缺后续认证 ⇒ 本组自己的触发没有发生，" +
           "不是写手停摆。条件读的是【最近一次降档/耗尽之后的每一条 suite-incomplete】：任何一条在同一 task 上" +
           "等不到 suite-recovery-accepted / suite-recovery-baseline-exempt ⇒ 本裁定立即失效、回到 decayed[]。",
         // ⚠️ 窗口起点 = 本组最近一次写入与 blocked 最近一次写入的**较大者**（两者由同一段阶梯代码写，
         //    任一发生都意味着阶梯确实动了 ⇒ 之前的 incomplete 已被那次动作解释）。窗口内只要有一条
         //    incomplete 没等到认证，就说明恢复轮没能自己定论——那正是腐烂该露头的形状。
         conditionCmd: RECOVERY_LADDER_CONDITION_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "suite-recovery-blocked",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:3135 只在 certifiedRun === null（阶梯耗尽、没有任何一档给出完整判词）时写。" +
-          "末次写入 2026-10-23T23:15:27.308Z 之后 suite-incomplete 2 次、两次都在第一档被认证" +
-          "（certifiedRun !== null）⇒ 触发没有发生；本组 44 条自 2026-10-14 起、最近 20 个间隔中位数 0.6h、" +
-          "全历史最大 1.8h，当前约 24h 远超自身节奏——这是「罕见的条件性缺席」，不是写手腐烂。条件与 " +
-          "suite-recovery 同一条：最近一次降档/耗尽之后每条 suite-incomplete 都必须等到后续认证。",
+          "写手 worker-fan-in.ts:4984（2026-12-12 HEAD 实读）只在 certifiedRun === null（阶梯耗尽、没有任何" +
+          "一档给出完整判词）时写。2026-12-12 复核实读：末次写入 2026-12-11T09:50:53.356Z（距今 27.8h），" +
+          "全历史 85 条、最大写入间隔 616.1h（2026-11-15T17:43:28.873Z → 2026-12-11T09:50:53.356Z）⇒ 未超出" +
+          "自身节奏；RECOVERY_LADDER_CONDITION_CMD 直接重跑 exit 0 ⇒ 最近一次降档/耗尽之后每条 " +
+          "suite-incomplete 都等到了后续认证（没有一条阶梯耗尽而写不出本组）⇒ 触发没有发生。条件与 " +
+          "suite-recovery 同一条。",
         conditionCmd: RECOVERY_LADDER_CONDITION_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       // ── 后 3 条：OOM→incomplete→恢复阶梯那条因果链的**下游**（gap-instrument-decay-suite-recovery-
       //    groups-unadjudicated）。上游 4 组（suite-skip / suite-recovery / suite-recovery-blocked /
@@ -740,18 +741,22 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-incomplete",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:2970，进入条件是 :2960 `extractSuiteIncompleteMarker(suiteLogText)` 非 null" +
-          "（:2961）——即本轮 suite 日志里带了 runner 印的 SUITE-INCOMPLETE 标记（`oom-killed (n)` /" +
-          "`incomplete (missing/planned files)`）。同一谓词由 runner 独立落进 .quay/verification-round.jsonl 的" +
-          "`notEvaluated` 字段（full-suite-runner.ts:4873-4878，印标记行的 :5125 是同一个 `incomplete || oomKilled`）" +
+          "写手 worker-fan-in.ts:4748（2026-12-12 HEAD 实读），进入条件是 :4738 " +
+          "`extractSuiteIncompleteMarker(suiteLogText)` 非 null（判定函数本体 :849）——即本轮 suite 日志里带了" +
+          " runner 印的 SUITE-INCOMPLETE 标记（`oom-killed (n)` / `incomplete (missing/planned files)`）。" +
+          "同一谓词由 runner 独立落进 .quay/verification-round.jsonl 的" +
+          "`notEvaluated` 字段（full-suite-runner.ts:5119-5126，`incomplete || oomKilled` 同源）" +
           "⇒ 条件读的是**轮次账本**：只要出现一条【原轮】（同 runId 的第一条——恢复轮与它共用 runId）" +
           "`notEvaluated` 以 `incomplete `/`oom-killed ` 开头、而载体里 120s 内没有对应的 suite-incomplete，" +
           "就说明「一轮真的没得出完整结论」却没有被记录 ⇒ 本裁定立即失效、回到 decayed[]。" +
-          "反之窗口内没有这样的原轮 = 触发确实没发生（本组 63→65 条的历史成因是 OOM 风暴，已由" +
-          "gap-fan-in-recovery-ladder-inert-bucket-full-drops-test-concurrency / -lane-scaled-ladder-floor-32 修）。",
+          "2026-12-12 复核实读：SUITE_INCOMPLETE_TRIGGER_CMD 直接重跑 exit 0（窗口内没有这样的原轮）；" +
+          "本组全历史 153 条、末次写入 2026-12-11T09:48:52.378Z（距今 27.8h）、最大写入间隔 575.0h" +
+          "（2026-11-17T10:49:54.401Z → 2026-12-11T09:48:52.378Z）⇒ 触发确实没发生、静默未超自身节奏。" +
+          "本组历史成因是 OOM 风暴，已由" +
+          "gap-fan-in-recovery-ladder-inert-bucket-full-drops-test-concurrency / -lane-scaled-ladder-floor-32 修。",
         // ⚠️ 只读、亚秒级、可证伪；⛔ 恢复轮必须排除（它们自己也 OOM 时不写本组，留着会让条件在风暴后恒红）。
         conditionCmd: SUITE_INCOMPLETE_TRIGGER_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2026-12-27T00:00:00.000Z",
       },
       {
         group: "suite-recovery-accepted",
