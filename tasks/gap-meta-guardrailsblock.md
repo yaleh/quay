@@ -28,7 +28,7 @@ plugin/scripts/throughput-ab.ts writes .quay/throughput-ab.json with baseline/ca
 
 运行环境：任务 worktree `/home/yale/work/quay-worktrees/gap-meta-guardrailsblock`（分支 `task/gap-meta-guardrailsblock`，已 merge develop）。
 载体由**新实现的生产者**按**主检出数据**生成（读生产载体、非 fixture）：
-`node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/yale/work/quay --out <worktree>/.quay/throughput-ab.json`
+`node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out <worktree>/.quay/throughput-ab.json`
 （`--root` 用主检出是因为 worktree 里没有 `.quay/*.jsonl` 生产载体；`--out` 显式指向 worktree，⛔ 未向主检出写任何文件）
 
 ### 1) 载体里的 guardrails 块（逐字读数）
@@ -52,7 +52,7 @@ control.baselineWorkerRoundsReproduced = true
   artifact.retry         = {roundsPerTaskP50:1, roundsPerTaskP95:3}   ← 冻结 baseline 未被静默换掉
 ```
 
-口径（写进载体 `guardrails.definitions`，⛔ 非本任务凭空发明字段名）：
+口径（写进载体 `guardrails.definitions`）：
 - worker rounds/task = 窗口内每条 task 的非 reconstructed `worker-outcome` 记录数（与 `execution-throughput-profile.ts` 的 `retry.roundsPerTask*` 同口径），P50/P95 为点百分位；基线臂**重算后再与冻结 artifact 的 `retry` 对照**，不复现即 `guardrail-baseline-not-reproduced`。
 - firstLandingRate = 该臂 accepted landed 中「恰好一轮 worker round 即落地」的占比，分母 = landed∩dispatched（无载体记录的 landed 任务被**排除并计数**，⛔ 不算作首次落地失败）。
 - regressionPerLandedTask = 该臂 landed 中被**落地后回滚**（窗口内 `done→非done` 状态事件）的占比。
@@ -103,11 +103,11 @@ ANTI-DRIFT OK: task gap-meta-guardrailsblock — 2 actual file(s), all within de
 $ tsc --noEmit -p tsconfig.json                                            exit=0
 ```
 
-（首次 scoped 门 exit=3 = `PREBUILT_DIST_MISSING`；在本 worktree 跑完 `build-dist` ×2 + `sync-vendor --sync-dist --sync-dist` 后重跑 exit=0。）
+（首次 scoped 门 exit=3 = `PREBUILT_DIST_MISSING`；在本 worktree 跑完 `node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、`bash plugin/scripts/sync-vendor.sh --sync-dist` 三条后重跑 exit=0。）
 
 ### 6) 生产面（待外部，不在本任务可观测范围内）
 
-goal-driver 读的是**主检出**的 `.quay/throughput-ab.json`；本任务的写入面是 worktree（⛔ 未向主检出写文件）。主检出侧由 AC-971 的 `throughput-ab-refresh` 例程（quality driver，default-on，max_age 6h / interval 120m）在代码合入后自动重测并覆盖载体——那一刻同样的 `guardrails` 块才会出现在主检出里。可复跑的 unpark 检查（期望 `evaluated:true` 且窗口终点晚于 `2026-12-12T09:47:32.097Z`）：
+goal-driver 读的是**主检出**的 `.quay/throughput-ab.json`；本任务的写入面是 worktree（⛔ 未向主检出写文件）。主检出侧由 AC-971 的 `throughput-ab-refresh` 例程（quality driver，default-on，max_age 6h / interval 120m）在代码合入后自动重测并覆盖载体——那一刻同样的 `guardrails` 块才会出现在主检出里。可复跑的 unpark 检查（期望 `hasBlock:true,evaluated:true` 且窗口终点晚于 `2026-12-12T09:47:32.097Z`）：
 
 ```bash
 cd /data/home/yale/work/quay && node -e "const d=JSON.parse(require('fs').readFileSync('.quay/throughput-ab.json','utf8'));const g=d.guardrails;console.log(JSON.stringify({hasBlock:!!g,evaluated:g&&g.evaluated,windowEnd:d.candidate&&d.candidate.windowEnd}))"
