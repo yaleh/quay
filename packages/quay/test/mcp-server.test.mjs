@@ -151,6 +151,10 @@ const VALID_SECTIONS =
 const AC_DOD_CHECKED =
   "## AC\n- [x] a sufficiently long acceptance criterion line for the minimum-content check\n" +
   "## DoD\n- [x] a sufficiently long definition-of-done line for the minimum-content check\n";
+/** probe 2 (2026-12-12): the author->ready gate now reads the SAME self-touch declaration
+ *  ready-pool-check reads, so a `status: todo` fixture must declare its own task file or
+ *  `lifecycle_promote` (todo->ready) is refused with `self-touch-missing-c8`. */
+const todoSections = (id) => AC_DOD_CHECKED + `## Touches\n- tasks/${id}.md\n`;
 
 async function connectStdio(command, args, cwd, env) {
   const transport = new StdioClientTransport({
@@ -1650,7 +1654,7 @@ async function main() {
     // store write instead of the CLI's create+edit pair) → store write.
     seedTask(gateTasksDir, "GATE-PASS", { title: "Gate MCP tool demo (pass)", status: "ready", body: VALID_SECTIONS + AC_DOD_CHECKED, extra: { acceptance: "true" } });
     seedTask(gateTasksDir, "GATE-FAIL", { title: "Gate MCP tool demo (fail)", status: "ready", body: VALID_SECTIONS + AC_DOD_CHECKED, extra: { acceptance: "false" } });
-    seedTask(gateTasksDir, "GATE-TODO", { title: "Gate MCP tool demo (todo)", status: "todo", body: VALID_SECTIONS + AC_DOD_CHECKED });
+    seedTask(gateTasksDir, "GATE-TODO", { title: "Gate MCP tool demo (todo)", status: "todo", body: VALID_SECTIONS + todoSections("GATE-TODO") });
 
     const { client: coreGate, transport: coreGateTransport } = await connectStdio(
       "node", [coreBin, "mcp"], gateWorkspaceRoot
@@ -1875,7 +1879,7 @@ async function main() {
       // ENV-CWD: ready, acceptance checks that pwd == presetCwdDir.
       // Pure-data fixtures (acceptance command lives in `extra`) → store write.
       seedTask(envPresetTasksDir, "ENV-LC", { title: "Env LC test (DIR-084)", status: "ready", body: VALID_SECTIONS + AC_DOD_CHECKED, extra: { acceptance: "true" } });
-      seedTask(envPresetTasksDir, "ENV-LP", { title: "Env LP test (DIR-084)", status: "todo", body: VALID_SECTIONS + AC_DOD_CHECKED });
+      seedTask(envPresetTasksDir, "ENV-LP", { title: "Env LP test (DIR-084)", status: "todo", body: VALID_SECTIONS + todoSections("ENV-LP") });
       seedTask(envPresetTasksDir, "ENV-CWD", { title: "Env CWD check (DIR-084)", status: "ready", body: VALID_SECTIONS + AC_DOD_CHECKED, extra: { acceptance: `test "$(pwd)" = "${presetCwdDir}"` } });
 
       // Start quay mcp with QUAY_ACCEPTANCE_CWD pre-set to presetCwdDir.

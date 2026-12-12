@@ -105,9 +105,6 @@ packages/quay-native/test/compound-gate-recursive.test.mjs:fixed-path-write
 packages/quay-native/test/compound-gate.test.mjs:fixed-path-write
 packages/quay-native/test/edit-validation.test.mjs:fixed-path-write
 packages/quay-native/test/edit-validation.test.mjs:process-exit-1
-packages/quay-native/test/gate-checked-state.test.mjs:fixed-path-write
-packages/quay-native/test/gate-correctness.test.mjs:fixed-path-write
-packages/quay-native/test/gate-gameability.test.mjs:fixed-path-write
 packages/quay-native/test/lock.test.mjs:fixed-path-write
 packages/quay-native/test/lock.test.mjs:process-exit-1
 packages/quay-native/test/yaml-frontmatter-colon.test.mjs:fixed-path-write

@@ -18,12 +18,15 @@
 //
 // Run: node test/gate-checked-state.test.mjs
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createStore } from "../src/store.ts";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const tasksDir = path.join(__dirname, ".tmp-gate-checked-state-test");
+// checked-in-write-check (invariant: no test creates or deletes entries under a CHECKED-IN path):
+// this fixture MUST live in a process-private temp dir. `__dirname/.tmp-*` put the store's tasks
+// dir inside the git work tree, so `store.write`'s status-event writer resolved a git root and
+// appended to the workspace's own `.quay/task-status-events.jsonl` — a shared production carrier.
+const tasksDir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-gate-checked-state-test-"));
 
 let failures = 0;
 function assert(cond, msg) {
@@ -79,7 +82,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [ ] first criterion, described with enough real prose to pass the minimum-content bar\n- [ ] second criterion, also described with enough real prose\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/CS-B.md\n`,
   });
   {
     const r = store.check("CS-B");
@@ -102,7 +106,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] first criterion, described with enough real prose to pass the minimum-content bar\n- [ ] second criterion, also described with enough real prose\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/CS-C.md\n`,
   });
   {
     const r = store.check("CS-C");
@@ -121,7 +126,8 @@ function main() {
       `## Proposal\n${substantive("Proposal")}\n` +
       `## Plan\n${substantive("Plan")}\n` +
       `## AC\n- [x] first criterion, described with enough real prose to pass the minimum-content bar\n- [x] second criterion, also described with enough real prose\n` +
-      `## DoD\n${substantive("DoD")}\n`,
+      `## DoD\n${substantive("DoD")}\n` +
+      `## Touches\n- tasks/CS-D.md\n`,
   });
   {
     const r = store.check("CS-D");

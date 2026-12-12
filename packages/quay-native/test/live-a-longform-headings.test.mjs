@@ -55,7 +55,8 @@ test("check() author->ready recognizes the long-form '## Acceptance Criteria' an
         `## Proposal\n${substantive("Proposal")}\n\n` +
         `## Plan\n${substantive("Plan")}\n\n` +
         `## Acceptance Criteria\n- [x] a real, checkable acceptance criterion\n- [x] another checked one\n\n` +
-        `## Definition of Done\n${substantive("Definition of Done")}\n`,
+        `## Definition of Done\n${substantive("Definition of Done")}\n\n` +
+        `## Touches\n- tasks/LF-1.md\n`,
     });
 
     const r = store.check("LF-1");
@@ -105,7 +106,8 @@ test("check() still counts AC checkboxes correctly when AC uses the long-form '#
         `## Proposal\n${substantive("Proposal")}\n\n` +
         `## Plan\n${substantive("Plan")}\n\n` +
         `## Acceptance Criteria\n- [x] the first acceptance criterion, which is genuinely checked off\n- [ ] the second acceptance criterion, which is deliberately left NOT checked\n\n` +
-        `## Definition of Done\n${substantive("Definition of Done")}\n`,
+        `## Definition of Done\n${substantive("Definition of Done")}\n\n` +
+        `## Touches\n- tasks/LF-2.md\n`,
     });
 
     const r = store.check("LF-2");

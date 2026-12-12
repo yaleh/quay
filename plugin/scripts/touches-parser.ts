@@ -7,7 +7,28 @@ import { isDirectEntry } from "./gate-script-base.ts";
 // re-exports them for its own consumers (e.g. task-status-drift-check.ts). Task
 // gap-routine-semantic-dedup-scan-strip-touch-annotation removed the annotation-strip copy that used
 // to live here; gap-routine-semantic-dedup-scan-parse-touch-paths removed the pipeline copy.
-import { stripTouchAnnotation, parseTouchBulletPaths, normalizeTouchEntry, stripTouchQuotes } from "../../packages/quay/src/domain/touches-annotation.ts";
+import { stripTouchAnnotation, parseTouchBulletPaths, stripTouchQuotes } from "../../packages/quay/src/domain/touches-annotation.ts";
+// The `## Touches` section reader, tag reader, self-touch judge and non-dispatchable-label judge are
+// the ONE definitions in the shared domain leaf (probe 2, 2026-12-12: task_check and ready-pool-check
+// must read the SAME declaration). This module RE-EXPORTS them and keeps no second body.
+import {
+  touchTagOf,
+  parseTouchEntriesWithTags,
+  extractTouchesSection,
+  selfTouchEntry,
+  selfTouchCheck,
+  isFixtureTask,
+  NON_DISPATCHABLE_LABELS,
+} from "../../packages/quay/src/domain/task-self-touch.ts";
+export {
+  touchTagOf,
+  parseTouchEntriesWithTags,
+  extractTouchesSection,
+  selfTouchEntry,
+  selfTouchCheck,
+  isFixtureTask,
+  NON_DISPATCHABLE_LABELS,
+};
 // The NAMED rules (task gap-touches-parser-a-self-describing): two pure-data tables in the kernel.
 // This module reports them via `diagnoseTouches` below; cli/help.ts RENDERS them. ⛔ Neither layer
 // re-types a code — the kernel table is the one naming point.
@@ -87,54 +108,10 @@ export { parseTouchBulletPaths as parseTouchEntries };
 // (gap-ready-queue-still-lists-eight-tasks-targeting-retired-pipeline-files): a `(new)` touch must
 // never be judged "missing from the tree", and the parity test asserts
 // parseTouchEntriesWithTags(s).map(e => e.path) === parseTouchEntries(s) for the fixture set.
-/** Structural-tag reader: `(new)` / `(delete)` / `(deleted)` → the tag; anything else → null. */
-function tagFromAnnotation(text) {
-  const a = String(text ?? "").trim().toLowerCase();
-  if (a === "new") return "new";
-  if (a === "delete" || a === "deleted") return "delete";
-  return null;
-}
-
-/** Read the structural tag off ONE Touches entry (bullet marker already removed) — the ONE tag
- *  capture, used by `parseTouchEntriesWithTags` and by `diagnoseTouches`'s counterfactual reading.
- *  FIRST the common end-anchored form `path (new)`; then, when the line terminates with a full-width
- *  annotation (）， not )）, the ASCII (…) sits BEFORE it — `` path/x.ts (new)（描述） `` — the
- *  end-anchored match can't see it, so a pre-existing quirk silently dropped the tag (every
- *  (new)（…） task was judged "must-exist-missing" → promotion reject). Match the last ASCII (…)
- *  that precedes a （ to recover it. The PATH is unaffected (the annotation strip removes both);
- *  only the tag is recovered. ⛔ sa5b-4 — this is the rule's whole surface: only the ASCII spelling,
- *  only these three words. `touches-label-fullwidth` / `touches-label-unrecognized` name its two
- *  silent-failure edges. */
-export function touchTagOf(entry) {
-  const e = stripTouchQuotes(String(entry ?? ""));
-  const tag = tagFromAnnotation(e.match(/\s*\(([^)]*)\)\s*$/)?.[1]);
-  if (tag) return tag;
-  return tagFromAnnotation(e.match(/\s*\(([^)]*)\)\s*[（]/)?.[1]);
-}
-
-export function parseTouchEntriesWithTags(touchesSection) {
-  if (!touchesSection) return [];
-  const out = [];
-  for (const raw of String(touchesSection).split(/\r?\n/)) {
-    const line = raw.trim();
-    const m = line.match(/^[-*]\s+(.+)$/);
-    if (!m) continue;
-    let entry = m[1].trim();
-    entry = stripTouchQuotes(entry); // surrounding quotes/backticks first — so a `path (new)` tag is visible
-    // The tag capture is `touchTagOf` BELOW — one definition. `diagnoseTouches` (this file, the rules
-    // block at the bottom) reads the SAME function, so a counterfactual reading (sa5b-4 switched off)
-    // and the shipped reading can never disagree about what a tag spelling is.
-    const tag = touchTagOf(entry);
-    // The post-marker half (annotation strip → masked-backtick strip → leading "./") is the kernel's
-    // ONE `normalizeTouchEntry` — the SAME five steps parseTouchEntries runs, so the "path extraction
-    // is byte-identical" claim above is structural, not prose (gap-routine-semantic-dedup-scan-
-    // parse-touch-paths, 硬规则 5b: the copy inside this very file is a sibling of the reported one).
-    const path = normalizeTouchEntry(entry);
-    if (!path) continue;
-    out.push({ path, tag });
-  }
-  return out;
-}
+// `touchTagOf` / `parseTouchEntriesWithTags` are imported from the shared domain leaf above. The
+// tag-capture rule (sa5b-4: ASCII spelling, only `new`/`delete`/`deleted`) lives there with the
+// self-touch judge that consumes it, so `diagnoseTouches`'s counterfactual reading and the shipped
+// reader cannot disagree.
 
 // ── Bare-directory + uncertain-annotation detection ───────────────────────────────────────────────────
 // (tasks/gap-touches-bare-dir-uncertain-declaration-drags-the-pool) — a Touches entry must NOT declare
@@ -246,37 +223,9 @@ export function flagBareDirUncertainTouches(touchesSection, root) {
 // match the declaration's intent — and it is the dangerous direction (a spurious glob makes a
 // genuinely out-of-declared write PASS anti-drift). The SELECTION rule alone fixes the latch
 // (measured: exactly ONE body in the store changes, the intended 0 -> 5).
-export function extractTouchesSection(fullText) {
-  const lines = String(fullText).split(/\r?\n/);
-  const candidates = [];
-  for (let i = 0; i < lines.length; i++) {
-    const heading = lines[i].trimEnd().match(/^(#{1,6})\s+(.*)$/);
-    if (!heading) continue;
-    const text = heading[2].trim();
-    if (/^touches\b/i.test(text)) candidates.push({ line: i, level: heading[1].length, text });
-  }
-  if (candidates.length === 0) {
-    return { hasSection: false, section: "", heading: null, startLine: null, level: null };
-  }
-  // Priority 1 — an exact `Touches` heading (the canonical spelling), earliest first.
-  const exact = candidates.filter((c) => c.text.toLowerCase() === "touches");
-  const chosen = exact.length
-    ? exact[0]
-    : candidates.slice().sort((a, b) => a.level - b.level || a.line - b.line)[0];
-  const out = [];
-  for (let i = chosen.line + 1; i < lines.length; i++) {
-    const line = lines[i].trimEnd();
-    if (/^#{1,6}\s+/.test(line)) break; // the next heading of ANY depth ends the section
-    out.push(line);
-  }
-  return {
-    hasSection: true,
-    section: out.join("\n"),
-    heading: chosen.text,
-    startLine: chosen.line + 1,
-    level: chosen.level,
-  };
-}
+// `extractTouchesSection` is imported from the shared domain leaf above. Its selection rule
+// (exact `Touches` wins; otherwise highest level; next heading of ANY depth ends the section) is the
+// measured rule, moved not rewritten — `plugin/test/touches-parser-parity.test.mjs` stays the golden.
 
 // Direct invocation is NOT a CLI operation — this is a shared library. The experiments/
 // quay-perpetual-stream/scripts/touches-parser.ts entry is a SYMLINK to this file (so the

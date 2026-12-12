@@ -73,12 +73,17 @@ async function main() {
   const acNoCheckbox =
     "## AC\nThis acceptance criteria section is written in prose only, with no machine-checkable checkbox lines at all, comfortably past forty non-whitespace characters.\n" +
     "## DoD\n- [x] a sufficiently long definition-of-done line for the minimum-content check\n";
+  // gap-task-check-self-touch-single-verdict-landing (2026-12-12): author->ready now reads the
+  // SAME self-touch declaration ready-pool-check reads. Each fixture therefore declares its own
+  // `tasks/<id>.md` — PASS-1 so its ok:true is about the AC/DoD artifacts, FAIL-1 so its failure
+  // stays attributable to the missing checkbox rather than to a missing Touches section.
+  const withSelfTouch = (body, id) => body + `## Touches\n- tasks/${id}.md\n`;
   execFileSync("node", [nativeBin, "task", "create", "PASS-1", "--title", "Passing task",
-    "--body", validSections + acDodChecked], {
+    "--body", withSelfTouch(validSections + acDodChecked, "PASS-1")], {
     env: { ...process.env, QUAY_NATIVE_TASKS_DIR: tasksDir },
   });
   execFileSync("node", [nativeBin, "task", "create", "FAIL-1", "--title", "Failing task",
-    "--body", validSections + acNoCheckbox], {
+    "--body", withSelfTouch(validSections + acNoCheckbox, "FAIL-1")], {
     env: { ...process.env, QUAY_NATIVE_TASKS_DIR: tasksDir },
   });
 
