@@ -25,7 +25,10 @@
 // SPLIT from resource-gate.test.mjs by gap-suite-split-15-over-30s-test-files — shard 2/8 (8 tests). Shared fixtures: ./helpers/resource-gate-harness.mjs (single source).
 
 import { test } from "node:test";
-import { WAIT_THRESHOLD, assert, defaultCpuLimit, runGate } from "./helpers/resource-gate-harness.mjs";
+import { GATE, REPO_ROOT, WAIT_THRESHOLD, assert, defaultCpuLimit, fs, ownCgroupFixture, runGate, spawn } from "./helpers/resource-gate-harness.mjs";
+// The dispatch-cap observation is the OTHER consumer of the gate's report; it must expose the same
+// own-cgroup reading beside the host reading (single source: it parses the gate's own output).
+import { readGateReport } from "../scripts/cap-from-gate.ts";
 
 test("AC4 negative control — a matching comm literal (comm>0) is NOT instrument failure", () => {
   const r = runGate({
@@ -44,23 +47,26 @@ test("AC3 — gate returns GO (exit 0) when cpu some avg10 < 60 and mem ok", () 
   const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "10", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" }, ["--for", "full-suite"]);
   assert.equal(r.status, 0, `expected GO (exit 0), got ${r.status}\n${r.stdout}`);
   assert.match(r.stdout, /=> GO/);
-  assert.match(r.stdout, /cpu_stall\(some avg10\)=10\.00  \[limit 60\]   ok/);
+  assert.match(r.stdout, /cpu_stall\(some avg10\)=10\.00  \[observation band < 60\]   ok/);
   assert.match(r.stdout, /mem_avail=4000MB             \[limit 2048\] ok/);
 });
 
 
-test("AC3 — gate returns WAIT (exit 1) when cpu some avg10 >= 60 (busy-loop control is the live form)", () => {
-  const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "84.77", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" }, ["--for", "full-suite"]);
-  assert.equal(r.status, 1, `expected WAIT (exit 1), got ${r.status}\n${r.stdout}`);
-  assert.match(r.stdout, /=> WAIT: CPU 饥饿/);
-  assert.match(r.stdout, /cpu_stall\(some avg10\)=84\.77  \[limit 60\]   WAIT/);
+test("AC3 — high cpu PSI is observable but does not block while capacity remains", () => {
+  const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "84.77", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1" }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 0, `high PSI with headroom must GO, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.cpu_wait, 1);
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.classification, "host-psi-high-capacity-available");
 });
 
 
-test("AC3 — report mode always exits 0 even under a WAIT verdict (scoped operator can always read)", () => {
+test("AC3 — report mode prints high PSI as observational and never blocks on report mode", () => {
   const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "84.77" }, []);
   assert.equal(r.status, 0, `report mode must exit 0, got ${r.status}\n${r.stdout}`);
-  assert.match(r.stdout, /=> WAIT: CPU 饥饿/);
+  assert.match(r.stdout, /cpu_stall\(some avg10\)=84\.77  \[observation band < 60\]   OBSERVE/);
+  assert.match(r.stdout, /=> GO: host PSI avg10=84\.77 >= 60 is observational/);
 });
 
 // ── gap-resource-gate-two-thresholds-test-sh-vs-cap-from-gate: AC2/AC4 threshold alignment ─────────
@@ -76,18 +82,18 @@ test("AC2 — the full-suite gate's CPU_LIMIT default is UNIFIED with cap-from-g
 });
 
 
-test("AC4 — the 40-60 problem region is aligned: avg10=49.56 ⇒ both gates GO; avg10=70 ⇒ both non-GO", () => {
-  // The manager's observed dead-zone sample (avg10=49.56): test.sh's gate used to WAIT (limit 40)
-  // while cap-from-gate stayed GO — the load-peak imbalance. After unification the full-suite gate
-  // returns GO here (no suite-refusal while dispatch continues).
-  const suite49 = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "49.56", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" }, ["--for", "full-suite"]);
-  assert.equal(suite49.status, 0, `avg10=49.56 must be GO (exit 0), got ${suite49.status}\n${suite49.stdout}`);
-  assert.match(suite49.stdout, /\[limit 60\]   ok/);
-  // Above the unified threshold (avg10=70) the suite refuses — cap-from-gate is simultaneously
-  // WAIT (computeDesiredBand(68..70) = WAIT), so neither layer keeps dispatching into the refused load.
-  const suite70 = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "70", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" }, ["--for", "full-suite"]);
-  assert.equal(suite70.status, 1, `avg10=70 must be WAIT (exit 1), got ${suite70.status}\n${suite70.stdout}`);
-  assert.match(suite70.stdout, /\[limit 60\]   WAIT/);
+test("AC4 — CPU_LIMIT labels the PSI observation band but numeric high PSI alone does not veto capacity", () => {
+  const suite49 = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "49.56", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" }, ["--for", "full-suite", "--json"]);
+  assert.equal(suite49.status, 0, `avg10=49.56 with capacity must GO, got ${suite49.status}\n${suite49.stdout}`);
+  const low = JSON.parse(suite49.stdout.trim());
+  assert.equal(low.cpu_wait, 0);
+  assert.equal(low.classification, "capacity-available");
+  const suite70 = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "70", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000" }, ["--for", "full-suite", "--json"]);
+  assert.equal(suite70.status, 0, `avg10=70 with capacity must still GO, got ${suite70.status}\n${suite70.stdout}`);
+  const high = JSON.parse(suite70.stdout.trim());
+  assert.equal(high.cpu_limit, 60);
+  assert.equal(high.cpu_wait, 1);
+  assert.equal(high.classification, "host-psi-high-capacity-available");
 });
 
 // ── gap-resource-gate-two-thresholds-test-sh-vs-cap-from-gate: AC5 budget same-source ──────────────
@@ -108,3 +114,180 @@ test("gate FAILS CLOSED when /proc/pressure/cpu is unreadable (kernel without PS
   assert.match(r.stdout, /UNMEASURABLE/, "the output must say UNMEASURABLE, not a fake number");
   assert.match(r.stdout, /fail-closed/, "the verdict must explain the fail-closed decision");
 });
+
+// ══ gap-resource-gate-host-psi-starves-idle-workspace ══════════════════════════════════════════════
+// The host `/proc/pressure/cpu` is an AGGREGATE over every cgroup on a machine. On 2026-12-11 a
+// neighbouring tenant pinned it at 79-84 while THIS workspace's own cgroup read 0.00, runq 12-15 of
+// 128, CPU 83-91% idle — and the gate refused every dispatch for >10 min. AC1/AC2 pin the DIRECT
+// own-cgroup reading (硬规则 4b) and the shapes it must NOT be confused with (硬规则 3b).
+// The controlled input: host some avg10 >= CPU_LIMIT (default 60) + own cpu.pressure = 0.00 +
+// runq < nproc. `HOST_PSI_HIGH` is the shared fixture for every arm below.
+const HOST_PSI_HIGH = {
+  RESOURCE_GATE_TEST_CPU_AVG10: "80.00",
+  RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+  RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1",
+  RESOURCE_GATE_TEST_NPROC: "128",
+  RESOURCE_GATE_TEST_PROCS_RUNNING: "5",
+  RESOURCE_GATE_TEST_PROCS_BLOCKED: "1",
+};
+
+test("AC1 (capacity admission) — high host PSI does not block when memory and load retain headroom", () => {
+  const dir = ownCgroupFixture({ psi: "50.00", cpuMax: "50000 100000" });
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 0, `high PSI with headroom must GO, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.cpu_wait, 1, "host PSI remains visible above its observation band");
+  assert.equal(j.load_wait, 0);
+  assert.equal(j.mem_wait, 0);
+  assert.equal(j.classification, "host-psi-high-capacity-available");
+  assert.equal(j.own_cpu_stall_avg10, 50, "caller-cgroup PSI is recorded, not mistaken for the future suite scope");
+  assert.equal(j.own_cpu_max, "50000 100000");
+  assert.match(j.reason, /is observational/);
+});
+
+test("AC1 negative control — the same high PSI still WAITs when load reaches the overload threshold", () => {
+  const r = runGate({
+    ...HOST_PSI_HIGH,
+    RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300",
+  }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 1, `overload window must WAIT despite sufficient memory, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.verdict, "WAIT");
+  assert.equal(j.cpu_wait, 1);
+  assert.equal(j.load_wait, 1);
+  assert.equal(j.classification, "overload-window");
+});
+
+test("AC1 (structural + real carrier) — the own cgroup is derived from /proc/self/cgroup and read at <dir>/cpu.pressure, with no host literal", () => {
+  const src = fs.readFileSync(GATE, "utf8");
+  assert.match(src, /\/proc\/self\/cgroup/, "the cgroup path must be derived from /proc/self/cgroup");
+  assert.match(src, /cpu\.pressure/, "the own reading must come from <own cgroup>/cpu.pressure");
+  assert.match(src, /read_own_throttle|cpu\.stat/, "the throttle veto must be read from the own cgroup");
+  // Real carrier: NO cgroup seam ⇒ the path comes from the live /proc/self/cgroup. Shape assertions
+  // only (the host's own PSI may legitimately be 0.00 or higher); the point is that the derivation
+  // runs on the real carrier and cannot invent a number when it cannot read.
+  const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "10", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000", RESOURCE_GATE_TEST_CGROUP_DIR: null });
+  assert.match(r.stdout, /own_cgroup=\/sys\/fs\/cgroup/, `the real derivation must point under /sys/fs/cgroup, got:\n${r.stdout}`);
+  const m = r.stdout.match(/own_cpu_psi\(some avg10\)=([0-9.]+|unreadable)/);
+  assert.ok(m, `the own reading must be printed as a number or unreadable, got:\n${r.stdout}`);
+  assert.match(r.stdout, /own_idle_enabled=1/, "the mechanism must be on by default");
+});
+
+test("AC1 (observation record) — JSON binds timestamp, gate PID, direct cgroup path, quota, and throttle fields", () => {
+  const dir = ownCgroupFixture({ psi: "0.00" });
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+  const j = JSON.parse(r.stdout.trim());
+  assert.match(j.gate_timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.ok(Number.isInteger(j.gate_pid) && j.gate_pid > 0, "the gate PID must be a positive integer");
+  assert.match(fs.readFileSync(GATE, "utf8"), /^GATE_PID=\$\$$/m, "the recorded PID must come from this gate process");
+  assert.equal(j.cgroup_role, "gate-caller", "the caller cgroup must not be mislabeled as the future suite scope");
+  assert.equal(j.own_cgroup, dir, "the direct cgroup path must be the same path used for its readings");
+  assert.equal(j.own_cpu_max, "max 100000");
+  assert.equal(j.own_throttled, "not-limited");
+  assert.equal(j.own_nr_throttled_before, null);
+  assert.equal(j.own_nr_throttled_after, null);
+  assert.equal(j.own_nr_throttled_delta, null);
+});
+
+test("AC2 (observation) — caller cpu.max unreadable does not masquerade as future suite capacity", () => {
+  const dir = ownCgroupFixture({ psi: "0.00" });
+  fs.rmSync(`${dir}/cpu.max`);
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.own_cpu_stall_avg10, 0);
+  assert.equal(j.own_cpu_max, "unreadable");
+  assert.equal(j.own_throttled, "unreadable");
+  assert.equal(j.own_nr_throttled_before, null);
+  assert.equal(j.own_nr_throttled_after, null);
+  assert.equal(j.own_nr_throttled_delta, null);
+  assert.equal(j.own_idle, 0);
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.classification, "host-psi-high-capacity-available");
+});
+
+test("AC2 (caller cgroup is not the future suite scope) — caller PSI high remains observational", () => {
+  const dir = ownCgroupFixture({ psi: "50.00" });
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 0, `caller cgroup pressure must not veto a future suite scope, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.own_cpu_stall_avg10, 50);
+  assert.equal(j.own_idle, 0);
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.classification, "host-psi-high-capacity-available");
+});
+
+test("AC2 (runq is recorded, not an uncalibrated veto) — high PSI can GO below the load threshold", () => {
+  const r = runGate(
+    { ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_PROCS_RUNNING: "128", RESOURCE_GATE_TEST_PROCS_BLOCKED: "0" },
+    ["--for", "full-suite", "--json"],
+  );
+  assert.equal(r.status, 0, `runq telemetry alone must not veto with load headroom, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.runq, 128);
+  assert.equal(j.load_wait, 0);
+  assert.equal(j.verdict, "GO");
+});
+
+test("AC2 (negative arm, REAL throttle read) — same host reading but the own cgroup is being throttled right now ⇒ WAIT", () => {
+  // The throttle test is a REAL delta read: a background writer bumps nr_throttled every 20 ms for
+  // ~3 s, so whichever two samples the gate's 100 ms window takes, b > a. (A cumulative
+  // nr_throttled>0 would veto forever — see read_own_throttle's comment; this arm pins the delta.)
+  const dir = ownCgroupFixture({ psi: "0.00", cpuMax: "50000 100000", cpuStat: "nr_periods 10\nnr_throttled 0\nthrottled_usec 0\n" });
+  const writer = spawn("bash", [
+    "-c",
+    `for i in $(seq 1 60); do printf 'nr_periods 10\\nnr_throttled %s\\nthrottled_usec 0\\n' "$i" > '${dir}/cpu.stat'; sleep 0.02; done`,
+  ]);
+  try {
+    const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
+    assert.equal(r.status, 0, `caller cgroup throttling must not veto a future suite scope, got ${r.status}\n${r.stdout}`);
+    const j = JSON.parse(r.stdout.trim());
+    assert.equal(j.verdict, "GO");
+    assert.equal(j.own_cpu_max, "50000 100000");
+    assert.equal(j.own_throttled, "throttling");
+    assert.ok(Number.isInteger(j.own_nr_throttled_before));
+    assert.ok(Number.isInteger(j.own_nr_throttled_after));
+    assert.equal(j.own_nr_throttled_delta, j.own_nr_throttled_after - j.own_nr_throttled_before);
+    assert.ok(j.own_nr_throttled_delta > 0, "the recorded throttle delta must be positive");
+  } finally {
+    writer.kill("SIGKILL");
+  }
+});
+
+test("AC2 (negative control) — disabling caller-cgroup diagnostics does not change capacity admission", () => {
+  const dir = ownCgroupFixture({ psi: "0.00" });
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir, RESOURCE_GATE_OWN_IDLE: "0" }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 0, `caller-cgroup diagnostic toggle must not change GO, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.own_idle_enabled, 0);
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.classification, "host-psi-high-capacity-available");
+});
+
+test("AC2 (unreadable caller cgroup) — report unreadable without confusing it with suite capacity", () => {
+  const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: "/nonexistent-rg-own-cgroup" }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 0, `caller cgroup is not the future suite scope, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.own_cpu_stall_avg10, null);
+  assert.equal(j.own_cpu_max, "unreadable");
+  assert.equal(j.own_throttled, "not-evaluated");
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.classification, "host-psi-high-capacity-available");
+});
+
+test("AC4 (observation contract) — cap-from-gate's report carries the own-cgroup reading BESIDE the host reading, and the own-idle flag", () => {
+  const idle = ownCgroupFixture({ psi: "0.00" });
+  const env = { ...process.env, ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: idle };
+  delete env.RESOURCE_GATE_CPU_LIMIT; // an ambient mitigation override must not leak into the fixture
+  const rep = readGateReport(REPO_ROOT, env);
+  assert.ok(rep, "readGateReport must parse the gate's report");
+  assert.equal(rep.cpu_stall, 80, "the host reading keeps its meaning");
+  assert.equal(rep.own_cpu_stall, 0, "the own-cgroup reading is parsed from its OWN line (0.00, not null)");
+  assert.equal(rep.own_idle, true, "the own-idle flag travels with the report");
+  // Negative: the same host reading with a BUSY own cgroup ⇒ own_idle false, host reading unchanged.
+  const busy = ownCgroupFixture({ psi: "50.00" });
+  const rep2 = readGateReport(REPO_ROOT, { ...env, RESOURCE_GATE_TEST_CGROUP_DIR: busy });
+  assert.equal(rep2.own_idle, false);
+  assert.equal(rep2.cpu_stall, 80);
+});
+

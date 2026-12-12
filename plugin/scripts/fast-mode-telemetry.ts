@@ -597,7 +597,11 @@ export function parseWorktreePorcelain(text) {
  */
 export function listWorktrees(root) {
   try {
-    const out = execFileSync("git", ["-C", root, "worktree", "list", "--porcelain"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // `worktree <path>` line is split into a PATH that downstream consumers match against task ids
+    // and container paths (worktreeMatchesTask, slot-refill, ready-pool-check, concurrent-batch-
+    // scheduler, the leak detector). git C-quotes non-ASCII pathnames by default.
+    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], {
       encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"],
     });
     return parseWorktreePorcelain(out);

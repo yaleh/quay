@@ -192,7 +192,7 @@ test('runPackagingHygiene drift + resource-gate WAIT ⇒ failed but gap-filing d
     checkCmd: ['node', check],
     gapWorkerCmd: `node ${capture}`,
     gapWorkerTimeoutMs: 10_000,
-    resourceGateArgv: ['bash', '-c', 'exit 1'],   // WAIT（非 0 退出）——同 goal-driver.test.mjs 的负控制
+    resourceGateArgv: ['bash', '-c', 'exit 1'],   // WAIT（非 0 退出）——同 goal-driver 分片的负控制
   });
   assert.equal(fact.state, 'failed', 'WAIT defers the spawn, ⛔ 不把 drift 吞掉（三态不得压平）');
   assert.equal(fact.value.gapFiled, false, 'resource-gate WAIT must defer the gap-filing spawn');
@@ -217,7 +217,7 @@ test('runPackagingHygiene halted ⇒ drift reported but gap-filing deferred (hal
   assert.ok(!fs.existsSync(marker), 'no gap-filing spawn ⇒ no captured prompt');
 });
 
-// 同族 goal-driver.test.mjs 的资源门负控制（`resourceGateArgv: ['bash','-c','exit 1']`）：drift 仍然
+// 同族 goal-driver 分片的资源门负控制（`resourceGateArgv: ['bash','-c','exit 1']`）：drift 仍然
 // 报 failed（⛔ 不被资源门吞掉），但 gap-filing 延后 —— 资源门是 fail-closed 的【推迟】不是静默 no-op。
 test('runPackagingHygiene drift + resource-gate WAIT ⇒ failed reported, gap-filing deferred', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pkg-hyg-gate-wait-'));

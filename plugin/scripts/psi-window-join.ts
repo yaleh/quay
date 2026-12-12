@@ -153,11 +153,17 @@ export function joinFilePsiWindow(root: string, runId: string, file: string): Jo
 // `process.exit()`ed on `--help` — `main` prints this command's own usage.
 //
 // The missing-required-arg case stays in `main` (NOT `minArgs`), so its message is unchanged.
+//
+// `unknown: "reject"` is DECLARED, not left to the base's default (semantic-dedup-scan finding
+// `parse-args-default-accept`, runId `semantic-dedup-scan-1796348300198`): the omitted key inherited
+// `"accept"`, so a typo'd `--rum-id x` was stored as a flag AND ate `x` — `main` then reported the
+// required `--run-id` as missing while the user's value had already been consumed (硬规则 3b).
 function parseArgs(argv: string[]) {
   const { flags, help } = baseParseArgs(argv, {
     minArgs: 0,
     usage: "--run-id <runId> --file <repo-relpath> [--root <repo-root>] [--json] [--help]",
     help: "return",
+    unknown: "reject",
     flags: {
       "run-id": { type: "string" },
       file: { type: "string" },

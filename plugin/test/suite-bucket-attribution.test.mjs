@@ -55,11 +55,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 
 // (a) 8 `packages/quay/test/*` files that touch `plugin/scripts` → cross-bucket P+M.
 const GROUP_A = [
-  "build-plugin-dist.test.mjs",
+  "ff-merge.test.mjs",
   "gap-dashboard-parallelize.test.mjs",
   "install-config-driven-e2e.test.mjs",
   "mcp-server.test.mjs",
-  "npm-pack-e2e.test.mjs",
+  "gap-dashboard-parallelize.test.mjs",
   "serve-ac95-views.test.mjs",
   "serve-board.test.mjs",
   "serve.test.mjs",

@@ -1,0 +1,82 @@
+[Unit]
+Description=Ephemeral GitHub Actions self-hosted runner (yaleh/quay)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+# ⛔ The token must NOT enter this unit's environment nor the docker argv. It used to be
+# `EnvironmentFile=` + `-e ACCESS_TOKEN=${ACCESS_TOKEN}`, and systemd expands that into the LITERAL
+# argv ⇒ any local user could read the token from `ps aux` (measured 2026-10-10; it had also leaked
+# into several session transcripts). It is now handed to the docker CLI via `--env-file` below, so
+# the argv carries only the PATH.
+ExecStartPre=-/usr/bin/docker rm -f gh-runner-quay
+# ⛔ PID 1 must be systemd, not the runner entrypoint: `quay server start` wraps the host in
+# `systemd-run --user --scope`, which needs a USER manager — a container whose PID 1 is the runner
+# entrypoint has none, so the release gate's serve-own-scope assertion can never pass there.
+# The runner therefore runs as gh-runner.service INSIDE the container.
+# `--cgroupns=host` + the cgroup mount + SYS_ADMIN are what let systemd (and its user manager) own
+# cgroups; measured that these caps suffice and `--privileged` is NOT required.
+#
+# ── WHY THIS FILE IS IN THE REPO (2026-12-11, tasks/gap-ci-runner-container-memory-cpu-swap-limits) ─
+# This file IS the source of truth for the host unit `/home/yale/.config/systemd/user/
+# gh-runner-quay.service` — the host copy is a verbatim `cp` of this one, so the runner's resource
+# envelope is reviewable in git instead of living only on one host (a flag changed there is
+# invisible to every reviewer). Deploy + verify:
+#   cp .github/runner/gh-runner-quay.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user restart gh-runner-quay
+#   diff <(sed -n '/^ExecStart=/,/quay-ci-runner:sysd$/p' .github/runner/gh-runner-quay.service) \
+#        <(systemctl --user cat gh-runner-quay.service | sed -n '/^ExecStart=/,/quay-ci-runner:sysd$/p')
+# ⛔ A change here that is not copied to the host changes NOTHING about what CI runs on.
+# The image pairing is `.github/runner/Dockerfile` (resource flags here, image prerequisites there).
+#
+# ── RESOURCE ENVELOPE (2026-11-06 cpus/memory, 2026-12-11 swap/pids/cpuset) ─────────────────────
+# WHY: this runner is on the SAME 128-core box as the quay driver fleet. Measured 2026-11-06: one
+# CI `test` job (bash scripts/test.sh, clean checkout ⇒ .quay/config.yml bootstrapped from the
+# template's `max_oversubscription: 1` ⇒ ~nproc lanes) drove ~90 cores and ~8,000 git execs/s for
+# minutes, starving every other user's tests on the host. The container previously had NO cpu or
+# memory cap. 32 cores = one quarter of the box; the cgroup limit applies to the whole tree
+# (the systemd scopes created inside the container nest under the container's cgroup).
+# ⚠️ ci.yml's timeout-minutes was raised 25 → 40 in the same change, because a capped runner takes
+# longer to finish the suite. ⛔ Do not remove these without moving CI to its own host.
+#
+# Four flags, each closing a "the two layers disagree" gap (readings: the task's Proposal):
+#  · --memory=64g --memory-swap=64g — `--memory` alone leaves docker's swap limit at 2× memory
+#    (measured: MemorySwap=137438953472 ⇒ the container could escape another 64 GiB of swap while
+#    the HOST's 31/31 GiB swap was already full). swap == memory ⇒ `memory.swap.max=0`: 64 GiB is
+#    the OOM line, not a speed bump that drags the host into thrash.
+#  · --pids-limit=4096 — the container-level backstop for fork bombs (was `PidsLimit=null`). This
+#    is a ceiling, not a target (measured peak ~650 pids during a real `test` job); `pids.events`'s
+#    `max` counter is the direct reading for "did it ever bind".
+#    ⛔ 4096 also feeds systemd's `DefaultTasksMax` (15% × 4096 = 614) INSIDE the container, which
+#    capped the runner service below the suite's peak and killed jobs with `fork: EAGAIN`. That half
+#    is fixed in the image (`.github/runner/Dockerfile` → `gh-runner.service` `[Service]`
+#    `TasksMax=infinity`) — not by raising this number.
+#  · --cpuset-cpus=0-31 — `--cpus=32` only writes `cpu.max`; it does NOT enter the affinity mask,
+#    so `nproc` and `os.availableParallelism()` inside the container still report 128 (the image's
+#    default node v18 reads sched_getaffinity) — every tool that does not go through setup-node
+#    (shell, make, other node) fans out 4×. cpuset makes ALL of them see 32. Chosen over "rebuild
+#    the image on node v24" because that fixes only node (shell/make stay at 128) and rebuilds the
+#    image the release gate depends on.
+#  · --cpus=32 — kept as the quota half: cpuset bounds which cores, cpu.max bounds how much of
+#    them. If the cpuset is ever dropped the quota still holds.
+ExecStart=/usr/bin/docker run --rm --name gh-runner-quay \
+  --cpus=32 --cpuset-cpus=0-31 --memory=64g --memory-swap=64g --pids-limit=4096 \
+  --cap-add SYS_ADMIN --cap-add SYS_CHROOT --cap-add MKNOD \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /tmp \
+  -e REPO_URL=https://github.com/yaleh/quay \
+  --env-file %h/.config/gh-runner-quay/env \
+  -e RUNNER_NAME=tokyo-alpha-1 \
+  -e RUNNER_WORKDIR=/_work \
+  -e LABELS=self-hosted,linux,x64,tokyo-alpha \
+  -e EPHEMERAL=true \
+  -e DISABLE_AUTO_UPDATE=true \
+  -v /data/scratch/yale/actions-runner-quay/_work:/_work \
+  quay-ci-runner:sysd
+ExecStop=/usr/bin/docker stop -t 30 gh-runner-quay
+Restart=always
+RestartSec=5
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

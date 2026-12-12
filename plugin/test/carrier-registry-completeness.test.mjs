@@ -57,7 +57,7 @@ const KNOWN_TRUE_SAMPLE = "worker-outcome.jsonl";
  *
  *  The registry schema is `owner: <declared writer module repo-relative path> | "unowned-yet"`, so a
  *  module OUTSIDE the six DRIVER_KINDS drivers is a legitimate owner — e.g. the kernel primitive
- *  `packages/quay/src/kernel/task-transition.ts` writes `.quay/task-status-events.jsonl`
+ *  `packages/quay/src/domain/task-transition.ts` writes `.quay/task-status-events.jsonl`
  *  (GOAL-030). The original rule (owner MUST be a DRIVER_KINDS driver) predates non-driver owned
  *  carriers; this keeps its intent — owning a carrier is a DECLARED act, so a fabricated or typo'd
  *  path is still rejected — without confining ownership to drivers. */

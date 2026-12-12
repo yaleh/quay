@@ -126,7 +126,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { helpExit, isDirectEntry } from "./gate-script-base.ts";
+import { helpExit, isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
 // The registry's location has ONE owner (select-static-checks-for-touches.ts's REGISTRY_REL_CANDIDATES,
 // derived from REGISTRY_BASENAME). Read it, ⛔ never re-spell the literal here (hard rule 5b).
 import { REGISTRY_REL_CANDIDATES } from "./select-static-checks-for-touches.ts";
@@ -191,14 +191,6 @@ export function functionBody(src: string, fnName: string): string {
   return out.join("\n");
 }
 
-function readText(p: string): string | null {
-  try {
-    return fs.readFileSync(p, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 /** Byte-order sort, deduped — the `sort -u` of the bash pipeline (verified against the live tree:
  *  the environment's `sort` order equals byte order for this name set). */
 function sortUnique(names: Iterable<string>): string[] {
@@ -212,12 +204,12 @@ function sortUnique(names: Iterable<string>): string[] {
  *  cases MUST stay in this manifest (the L_S instrument is not weakened by either split). */
 export function listRunStaticChecksCheckers(ctx: Ctx): string[] {
   const parts: string[] = [];
-  const gate = readText(ctx.staticGate);
+  const gate = readFileOrNull(ctx.staticGate);
   if (gate !== null) {
     parts.push(functionBody(gate, "run_static_checks"));
     parts.push(functionBody(gate, "run_operational_checks"));
   }
-  const testSh = readText(ctx.testSh);
+  const testSh = readFileOrNull(ctx.testSh);
   if (testSh !== null) parts.push(functionBody(testSh, "run_doc_checks"));
 
   const names: string[] = [];
@@ -239,7 +231,7 @@ export function listCiCheckers(ctx: Ctx): string[] {
   }
   const names: string[] = [];
   for (const f of entries.sort()) {
-    const text = readText(path.join(ctx.workflowsDir, f));
+    const text = readFileOrNull(path.join(ctx.workflowsDir, f));
     if (text === null) continue;
     const re = /node (?:--[a-z-]+ )*scripts\/([A-Za-z0-9_.-]+)\.ts/g;
     let m: RegExpExecArray | null;
@@ -826,7 +818,7 @@ export function usageText(): string {
   const lines: string[] = [
     `用法: bash ${path.basename(self).replace(/\.ts$/, ".sh")} [参数…] — 详见下方脚本头部用法注释（--help|-h 仅打印用法，无副作用，退出 0）`,
   ];
-  const src = readText(self);
+  const src = readFileOrNull(self);
   if (src !== null) {
     // The tool_help shape (the leading comment block IS the usage contract), with the `.ts` header
     // convention (`//`) accepted alongside the `.sh` one (`#`). The shebang is dropped exactly as

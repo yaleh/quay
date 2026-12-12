@@ -105,6 +105,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { repoRoot } from "./repo-root.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 import { ancestry } from "./git-runner.ts";
 
 const MERGE_REF = "quay-cmv-merge";
@@ -829,6 +830,6 @@ export function main(argv: string[], defaultRoot: string, out = process.stdout, 
 }
 
 // ── entry guard: run only when executed, never when imported by a test ────────────────────────────
-if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+if (isDirectEntry(import.meta, undefined, "cross-machine-verify")) {
   process.exit(main(process.argv.slice(2), repoRoot()));
 }

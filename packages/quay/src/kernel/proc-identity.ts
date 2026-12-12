@@ -48,6 +48,12 @@ import path from "node:path";
  *  never changes WHAT is read — only WHO performs the bytes-on-disk read. */
 export type ProcCmdlineReader = (procPath: string) => string | null;
 
+/** The null-contract "read or null" body now ALSO lives in `plugin/scripts/gate-script-base.ts`
+ *  (`readFileOrNull`) — the shared home for the mechanism layer's four former copies (finding
+ *  `read-file-null-fallback-five`, routine `semantic-dedup-scan`). This one is ⛔ NOT routed there:
+ *  the kernel boundary rule (`import-graph-check.ts`) forbids any import outside `kernel/` but bare
+ *  `node:*` specifiers, so the kernel cannot reach the mechanism layer. One structurally-forced copy,
+ *  by design — not a missing extraction. */
 const defaultReader: ProcCmdlineReader = (p) => {
   try {
     return fs.readFileSync(p, "utf8");

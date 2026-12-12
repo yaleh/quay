@@ -14,6 +14,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// The five PRODUCTION gate-threshold knobs live ONCE in the resource-gate harness (the gate's own
+// test surface); this harness only reads the SAME list so a second copy cannot drift
+// (gap-resource-gate-test-surface-env-hermeticity).
+import { PRODUCTION_GATE_KNOBS } from "./resource-gate-harness.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -111,6 +115,23 @@ export function runRunner({ root, command, laneCount, stateDir, runner, buckets,
   // AC3 seam — hermetic tests skip the REAL resource gate by default; the AC3 tests override it
   // (QUAY_TEST_SKIP_RESOURCE_GATE != "1") and force GO/WAIT via the gate's RESOURCE_GATE_TEST_* seams.
   if (!("QUAY_TEST_SKIP_RESOURCE_GATE" in mergedEnv)) mergedEnv.QUAY_TEST_SKIP_RESOURCE_GATE = "1";
+  // ── production-knob hermeticity (gap-resource-gate-test-surface-env-hermeticity, AC1/AC4) ───────
+  // The tests below that FORCE the real gate path (QUAY_TEST_SKIP_RESOURCE_GATE="0") drive its
+  // verdict through the RESOURCE_GATE_TEST_* seams, but the five THRESHOLD knobs are PRODUCTION
+  // dispatch decisions that the driver's environment may be carrying (2026-12-11:
+  // RESOURCE_GATE_CPU_LIMIT=85, the anchor's temporary mitigation recorded in
+  // .quay/worker-dispatch.json as 「必须回退」). An ambient value silently re-anchors the band —
+  // 84.77 < 85 turned the WAIT assertions into GO — so clear each unless the test names it in its
+  // per-call `env` (which is how a test that wants a non-default band drives it). Same convention
+  // as QUAY_TEST_SKIP_RESOURCE_GATE above; the list comes from its single source.
+  for (const knob of PRODUCTION_GATE_KNOBS) {
+    if (!(knob in env)) delete mergedEnv[knob];
+  }
+  // ── caller-cgroup telemetry hermeticity ─────────────────────────────────────────────────────────
+  // The caller cgroup is not the future suite scope and no longer decides admission. Pin its
+  // diagnostic own-idle branch off by default so runner assertions do not depend on this test
+  // process's live cgroup; tests that inspect it opt in explicitly.
+  if (!("RESOURCE_GATE_OWN_IDLE" in env)) mergedEnv.RESOURCE_GATE_OWN_IDLE = "0";
   // gap-systemd-run-limits-for-suite-and-heavy-ops seam — hermetic tests skip the REAL systemd-run
   // cgroup-scope wrapper by default (a temp-root fake suite needs no user systemd session); the
   // AC1-AC6 tests below opt in via QUAY_TEST_SYSTEMD_RUN_AVAILABLE=1 / QUAY_TEST_SKIP_SYSTEMD_RUN=0.
@@ -121,6 +142,13 @@ export function runRunner({ root, command, laneCount, stateDir, runner, buckets,
   // 200% the runner uses when the override is absent. Unless a test explicitly provides its own
   // limits, drop the inherited override so the child uses the runner's DEFAULT_SYSTEMD_RUN_LIMITS.
   if (!("QUAY_TEST_SYSTEMD_RUN_LIMITS" in env)) delete mergedEnv.QUAY_TEST_SYSTEMD_RUN_LIMITS;
+  // HERMETICITY (gap-develop-baseline-fix-20261211t0851z): the anchor may run under the 2026-12-11
+  // temporary mitigation that sets RESOURCE_GATE_CPU_LIMIT=85 in the ambient environment. Without
+  // clearing it, a child runner's gate reads 85 instead of the unified default 60, so the CPU-WAIT
+  // tests (cpu=70/84.77, chosen just above 60) observe GO and their "WAIT ⇒ the runner does not
+  // start" assertion fails. Same leak class as the QUAY_TEST_SYSTEMD_RUN_LIMITS deletion above; the
+  // resource-gate harness already drops it. Tests that drive the limit explicitly pass it in `env`.
+  if (!("RESOURCE_GATE_CPU_LIMIT" in env)) delete mergedEnv.RESOURCE_GATE_CPU_LIMIT;
   // gap-suite-knobs-config-file-priority: hermetic phase-concurrency knobs. The real suite launch
   // (full-suite-runner → test.sh) passes QUAY_SERIAL_CONCURRENCY / QUAY_LOWCONC_CONCURRENCY into the
   // test-file process env; those leak into the nested runner child via `...process.env` and mask the

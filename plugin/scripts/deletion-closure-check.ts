@@ -55,7 +55,7 @@ import { escapeRegExp as escapeRegex } from "./regex-escape.ts";
 // argValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
-import { flagValue } from "./gate-script-base.ts";
+import { flagValue, isDirectEntry } from "./gate-script-base.ts";
 import { lineOf } from "./source-text-lib.ts";
 // The ONE path-ref normalizer (kernel leaf) — the local body here was the byte-identical predicate
 // minus trim (routine `semantic-dedup-scan` finding `normalize-touched`, task
@@ -529,6 +529,6 @@ export function main(argv: string[]): number {
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "deletion-closure-check")) {
   process.exitCode = main(process.argv);
 }

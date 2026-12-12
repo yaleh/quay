@@ -63,6 +63,42 @@ function main() {
     assert(otherPreserved, "non-status label ('other') is left untouched");
   }
 
+  // --- Case 6: a status OUTSIDE the ABI's closed vocabulary is refused BEFORE any write ---
+  // gap-provider-abi-offline-write-conformance: the offline differential suite observed that
+  // `status:"bogus"` used to fall through to Case 2's generic branch — deleting the existing
+  // status:* label and adding `status:bogus` (a real mutation) — while Native refuses it outright.
+  // computeStatusWrite is the ONE decision function setStatus calls before issuing any gh call, so
+  // the refusal is asserted here at the pure-function boundary (the MCP-level before/after state
+  // proof lives in packages/quay/test/provider-abi-conformance.test.mjs).
+  {
+    let threw = false;
+    try {
+      computeStatusWrite({ currentLabelNames: ["status:todo", "lane:execution"], status: "bogus" });
+    } catch (err) {
+      threw = true;
+      assert(
+        /invalid status "bogus"/.test(String(err && err.message)),
+        `invalid status: error names the offending value (got ${JSON.stringify(err && err.message)})`
+      );
+    }
+    assert(threw, "invalid status: computeStatusWrite fails closed instead of planning a label rewrite");
+  }
+
+  // --- Case 6 control: every status in the ABI vocabulary IS accepted ---
+  // Pins the ported literal (github-client.ts VALID_STATUSES) against the closed vocabulary; a
+  // drift in either direction reds here even without a live/differential run.
+  {
+    for (const status of ["todo", "ready", "done", "needs-human", "superseded"]) {
+      let threw = false;
+      try {
+        computeStatusWrite({ currentLabelNames: ["status:todo"], status });
+      } catch {
+        threw = true;
+      }
+      assert(!threw, `valid status "${status}" is accepted by computeStatusWrite`);
+    }
+  }
+
   if (failures > 0) {
     console.error(`\n${failures} QN-024 write test failure(s).`);
     process.exitCode = 1;

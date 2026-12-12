@@ -45,4 +45,5 @@ origin: >-
   机件（full-suite-runner|suite-load-sampler）的进程即孤儿（exit 1）。
 
   限定 suite 机件避免把 tmux 服务器等非 suite 常驻进程的已删 worktree cwd 误报为孤儿。非 fixture 注入。
+long-term: true
 ---

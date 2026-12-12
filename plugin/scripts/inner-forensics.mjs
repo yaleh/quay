@@ -37,6 +37,7 @@ import { fileURLToPath } from "node:url";
 // manager-observation-runtime-check.ts (was a byte-identical copy until finding
 // `transcript-set-copy`, routine semantic-dedup-scan, runId semantic-dedup-scan-1793251416079).
 import { transcriptSet } from "./transcript-set.mjs";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 // 可注入：测试把 PROJ 指到临时目录（INNER_FORENSICS_PROJ 或 _setProj）。
 // 默认会话目录自定位（gap-loop-mechanism-lives-outside-the-package-and-cannot-ship）：本文件已迁入
@@ -336,8 +337,7 @@ function verify(file, sinceMs, pattern) {
 // 用 realpath 比较两侧（gap-loop-mechanism-lives-outside-the-package-and-cannot-ship）：Node 下
 // import.meta.url 解析到真实文件，而 process.argv[1] 保持命令行传入的路径（若经符号链接调用则
 // 是链接路径）。不用 realpath 会在「node <symlink> verify …」下误判 isDirect=false，静默不跑 CLI。
-const isDirect = process.argv[1] &&
-  fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]));
+const isDirect = isDirectEntry(import.meta, undefined, "inner-forensics");
 if (isDirect) {
   const argv = process.argv.slice(2);
   const cmd = argv[0];

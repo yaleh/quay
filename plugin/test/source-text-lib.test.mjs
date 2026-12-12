@@ -64,6 +64,7 @@ import {
   maskComments,
   codeOnlyText,
   lastSuiteStartOffset,
+  declarationBlockLines,
 } from "../scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -230,6 +231,25 @@ test("codeOnlyText: blanks exactly the masked positions — length and offsets p
   // `codeOnlyText` is not a second judgment: it IS the mask, applied position by position.
   const mask = maskComments(src);
   for (let i = 0; i < src.length; i++) assert.equal(code[i], mask[i] === 1 ? " " : src[i], `offset ${i}`);
+});
+
+test("codeOnlyText: LINE NUMBERS are preserved too — a block comment never renumbers the source", () => {
+  // gap-adoption-checker-named-spec-unevaluatable: a multi-line block comment used to have its
+  // newlines blanked, so the text was length-preserving but LINE-RENUMBERING (measured on
+  // plugin/scripts/oom-classify.ts: 15580 chars preserved, 330 → 317 newlines, the real `:283`
+  // call reported as `:270`). A `\n` is a POSITION, not comment text.
+  const src = "a();\n/* first\nsecond\nthird */\nb();\n";
+  const code = codeOnlyText(src);
+  assert.equal(code.split("\n").length, src.split("\n").length, "same LINE count, not merely the same byte count");
+  assert.equal(code.indexOf("b();"), src.indexOf("b();"), "the offset is still exact");
+  // The newline INSIDE the block comment is not a comment character…
+  const insideNl = src.indexOf("\n", src.indexOf("first"));
+  assert.equal(maskComments(src)[insideNl], 0, "the newline inside a block comment is not masked");
+  assert.equal(maskComments(src)[src.indexOf("second")], 1, "…while the comment's own text still is");
+  // …so reading a hit's line from either surface agrees, offset for offset.
+  for (let i = 0; i <= src.length; i++) {
+    assert.equal(lineOf(src, i), code.slice(0, i).split("\n").length, `line disagreement at offset ${i}`);
+  }
 });
 
 // ── the cross-primitive control for maskComments (same reason as the strippers above) ──────────
@@ -533,5 +553,82 @@ test("regression: the fan-in workflow's FIX_SCOPE_GATE imports the shared helper
   );
   assert.ok(wf.includes("const _roundMk = lastSuiteStartOffset(logText);"), "it must CALL the helper");
   assert.ok(!wf.includes("_roundMkRe"), "the inlined marker regex must be gone from the workflow");
+});
+
+// ── declarationBlockLines（命中行 + 紧邻注释块）──────────────────────────────────────────────────
+
+test("declarationBlockLines: hit line + contiguous comment block, blanks skipped, first CODE line stops", () => {
+  const src = [
+    "// far-away marker: not attached (a code line intervenes)",
+    "const unrelated = 1;",
+    "",
+    "// attached line 1",
+    "* attached line 2",
+    "# attached line 3",
+    "",
+    "export const CAP = 5;",
+  ].join("\n");
+  const lines = src.split("\n");
+  // The hit is the CAP line (index 7). Blank lines are skipped, the three comment forms continue,
+  // and the walk stops at the first CODE line (`const unrelated = 1;`, index 1) — so the far-away
+  // marker on index 0 is NOT part of the block.
+  assert.deepEqual(declarationBlockLines(lines, 7), [
+    "export const CAP = 5;",
+    "# attached line 3",
+    "* attached line 2",
+    "// attached line 1",
+  ]);
+  // The `const unrelated = 1;` line is itself a hit line, and the comment above it IS attached.
+  assert.deepEqual(declarationBlockLines(lines, 1), [
+    "const unrelated = 1;",
+    "// far-away marker: not attached (a code line intervenes)",
+  ]);
+  // A hit on the first line has nothing above it.
+  assert.deepEqual(declarationBlockLines(lines, 0), ["// far-away marker: not attached (a code line intervenes)"]);
+  // Out-of-range index: the hit-line slot is the empty string, not `undefined` (the defensive form
+  // all three former carriers needed — see the module header).
+  assert.deepEqual(declarationBlockLines([], 3), [""]);
+});
+
+/** The three carriers that each held the walk before the extraction. The routine named TWO of them;
+ *  the 硬规则 5b sweep of `plugin/scripts/*.ts` found the third (inlined inside
+ *  suite-slot-ssot-check.ts#carriesExceptionMarker). Every one must now reach the shared module. */
+const DECLARATION_BLOCK_CARRIERS = [
+  "concurrency-literal-check.ts",
+  "kernel-sibling-resolution-check.ts",
+  "suite-slot-ssot-check.ts",
+];
+
+test("regression: no other plugin/scripts file declares its own copy of the declaration-block walk", () => {
+  // 硬规则 2 — by POSITION, not keyword: the predicate runs over the non-code mask, so the doc
+  // comments the extraction left behind (which do spell the name) can never satisfy it.
+  const scriptsDir = path.join(REPO_ROOT, "plugin", "scripts");
+  const decl = /function\s+declarationBlockLines\s*\(/g;
+  const offenders = [];
+  for (const name of fs.readdirSync(scriptsDir)) {
+    if (!/\.(ts|mjs|js)$/.test(name)) continue;
+    if (name === "source-text-lib.ts") continue; // the one declared home
+    const src = fs.readFileSync(path.join(scriptsDir, name), "utf8");
+    const mask = buildNonCodeMask(src);
+    for (const m of src.matchAll(decl)) {
+      if (mask[m.index] === 0) offenders.push(`${name}:${src.slice(0, m.index).split("\n").length}`);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `a private copy of the declaration-block walk reappeared (finding \`declaration-block-lines-dup\` is back) — got ${offenders.length}: ${JSON.stringify(offenders)}`,
+  );
+});
+
+test("regression: every carrier imports declarationBlockLines from source-text-lib", () => {
+  for (const name of DECLARATION_BLOCK_CARRIERS) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", name), "utf8");
+    assert.match(
+      src,
+      /import\s*\{[^}]*\bdeclarationBlockLines\b[^}]*\}\s*from\s*"\.\/source-text-lib\.ts"/,
+      `${name} must import declarationBlockLines from source-text-lib.ts`,
+    );
+  }
 });
 

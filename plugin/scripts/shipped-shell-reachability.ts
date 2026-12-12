@@ -53,6 +53,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 import { parseRules, isExcluded, type ShippedSetRule } from "./shipped-set-rules.ts";
+import { walkFiles } from "./fs-walk.ts";
 
 // ── the declared exceptions (the ONLY hand-written exclusion; every entry says WHY) ──────────────
 //
@@ -186,24 +187,22 @@ function readText(abs: string): string {
   }
 }
 
-/** Every file under `dir`, repo-relative POSIX paths. `skipDirs` is matched on the BASENAME. */
-function walkFiles(absDir: string, skipDirs: ReadonlySet<string>, out: string[] = [], relPrefix = ""): string[] {
-  let dirents: fs.Dirent[];
-  try {
-    dirents = fs.readdirSync(absDir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const d of dirents) {
-    const rel = relPrefix === "" ? d.name : `${relPrefix}/${d.name}`;
-    if (d.isDirectory()) {
-      if (skipDirs.has(d.name)) continue;
-      walkFiles(path.join(absDir, d.name), skipDirs, out, rel);
-    } else {
-      out.push(rel);
-    }
-  }
-  return out;
+/** Every file under `dir`, `dir`-relative POSIX paths, UNSORTED. `skipDirs` is matched on the
+ *  BASENAME of DIRECTORIES only.
+ *
+ *  The traversal is fs-walk.ts#walkFiles (`.quay/routine-findings.jsonl` finding
+ *  `local-recursive-walkers`, runId `semantic-dedup-scan-1796827307783`). The axes that stay THIS
+ *  caller's own are the ones fs-walk's header requires to remain explicit per caller:
+ *   • `entryKind` stays the default `"dirent"` — the original used `withFileTypes` — so a SYMLINK to
+ *     a directory is listed as an entry and neither descended nor pruned by `skipDirs`.
+ *   • prune is DIRECTORIES ONLY (`isDir && skipDirs.has(name)`), tested on the basename, so a *file*
+ *     named like a skip-dir (`.git`) is still listed.
+ *   • `sort: false` keeps the original depth-first/readdir order: the reachable map is
+ *     FIRST-WRITE-WINS (`reachableReasons` records WHICH root selected a path), so re-ordering could
+ *     relabel a file two roots reach — a reading change, not a cosmetic one (硬规则 3b).
+ */
+function listFilesUnder(dir: string, skipDirs: ReadonlySet<string>): string[] {
+  return walkFiles(dir, { sort: false, prune: (name, isDir) => isDir && skipDirs.has(name) });
 }
 
 /** Shell comment lines are dropped before matching (a `.sh` named in a comment is prose, not a call).
@@ -291,7 +290,7 @@ function readCatalogDeclaredScripts(catalogAbs: string): { ok: boolean; basename
 export function candidateShells(repoRoot: string, rules: readonly ShippedSetRule[]): string[] {
   const pluginRoot = path.join(repoRoot, "plugin");
   const out: string[] = [];
-  for (const rel of walkFiles(pluginRoot, SKIP_DIR_NAMES)) {
+  for (const rel of listFilesUnder(pluginRoot, SKIP_DIR_NAMES)) {
     if (!rel.endsWith(".sh")) continue;
     if (isExcluded(rel, false, rules)) continue;
     out.push(rel);
@@ -371,7 +370,7 @@ export function deriveReachability(repoRoot: string, overrides: DeriveOverrides 
   }
 
   const scanDocRoots = (relDir: string, label: string): void => {
-    for (const rel of walkFiles(path.join(repoRoot, relDir), SKIP_DIR_NAMES)) {
+    for (const rel of listFilesUnder(path.join(repoRoot, relDir), SKIP_DIR_NAMES)) {
       if (!rel.endsWith(".md")) continue;
       rootFiles++;
       scanShell(fencedBodies(readText(path.join(repoRoot, relDir, rel))), `${label}:${rel}`);
@@ -382,7 +381,7 @@ export function deriveReachability(repoRoot: string, overrides: DeriveOverrides 
   for (const d of CODE_ROOT_DIRS) {
     const abs = path.join(repoRoot, d);
     if (!fs.existsSync(abs)) continue;
-    for (const rel of walkFiles(abs, SKIP_DIR_NAMES)) {
+    for (const rel of listFilesUnder(abs, SKIP_DIR_NAMES)) {
       if (!/\.(js|mjs|ts)$/.test(rel)) continue;
       rootFiles++;
       scanCode(readText(path.join(abs, rel)), `${d}:${rel}`);
@@ -392,7 +391,7 @@ export function deriveReachability(repoRoot: string, overrides: DeriveOverrides 
   for (const d of DIST_DIRS) {
     const abs = path.join(repoRoot, d);
     if (!fs.existsSync(abs)) continue; // built form — absent in a fresh checkout, equivalent when present
-    for (const rel of walkFiles(abs, SKIP_DIR_NAMES)) {
+    for (const rel of listFilesUnder(abs, SKIP_DIR_NAMES)) {
       if (!rel.endsWith(".js")) continue;
       rootFiles++;
       scanCode(readText(path.join(abs, rel)), `${d}:${rel}`);
@@ -402,7 +401,7 @@ export function deriveReachability(repoRoot: string, overrides: DeriveOverrides 
   for (const d of CORE_SRC_DIRS) {
     const abs = path.join(repoRoot, d);
     if (!fs.existsSync(abs)) continue;
-    for (const rel of walkFiles(abs, SKIP_DIR_NAMES)) {
+    for (const rel of listFilesUnder(abs, SKIP_DIR_NAMES)) {
       if (!/\.(ts|mjs|js)$/.test(rel)) continue;
       rootFiles++;
       scanCode(readText(path.join(abs, rel)), `core:${d}/${rel}`);
@@ -423,7 +422,7 @@ export function deriveReachability(repoRoot: string, overrides: DeriveOverrides 
   for (const d of CORE_SRC_DIRS) {
     const abs = path.join(repoRoot, d);
     if (!fs.existsSync(abs)) continue;
-    for (const rel of walkFiles(abs, SKIP_DIR_NAMES)) if (/\.(ts|mjs|js)$/.test(rel)) coreFiles.push(path.join(abs, rel));
+    for (const rel of listFilesUnder(abs, SKIP_DIR_NAMES)) if (/\.(ts|mjs|js)$/.test(rel)) coreFiles.push(path.join(abs, rel));
   }
   const declaredTs: string[] = [];
   for (const b of catalog.basenames) {
@@ -504,7 +503,7 @@ export function judgeShellReachability(artifactRoot: string, reading: Reachabili
   }
   const reachable = new Set(reading.reachable);
   const present: string[] = [];
-  for (const rel of walkFiles(artifactRoot, new Set([".git"]))) {
+  for (const rel of listFilesUnder(artifactRoot, new Set([".git"]))) {
     if (rel.endsWith(".sh")) present.push(rel);
   }
   const stray = present.filter((r) => !reachable.has(r)).sort();

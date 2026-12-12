@@ -73,7 +73,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { emitPass, emitFail, emitNotEvaluated, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { emitPass, emitFail, emitNotEvaluated, parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
 
 /** Default judged root = the repo this script is checked into (this file is <repo>/plugin/scripts/). */
@@ -197,7 +197,11 @@ function listInputs(dir: string): string[] {
 
 /** Run one git command in `root`. Returns stdout (trimmed) and whether it succeeded. */
 function runGit(root: string, args: string[]): { ok: boolean; out: string } {
-  const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the three
+  // delta reads below (`diff --name-only` ×2, `ls-files --others`) C-quote non-ASCII pathnames by
+  // default, so a non-ASCII test file fails the `.test.mjs`/`.test.ts` suffix test and drops out of
+  // the `--changed` input set — i.e. a real test is silently never run.
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", ...args], { encoding: "utf8" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
 }
 
@@ -293,7 +297,7 @@ export function checkCheckedInWrites(opts: {
           // `scripts/test.sh` would otherwise re-enter run_static_checks, which is where THIS
           // checker is wired, and loop (checker → test.sh → checker → …); (2) SEMANTICS — inside a
           // real suite a nested invocation skips the whole-store work the OUTER pass already ran
-          // (run_static_checks / build_dist_once), and this checker IS an outer whole-store pass,
+          // (run_static_checks), and this checker IS an outer whole-store pass,
           // so the nested run must skip exactly the same work. QUAY_TEST_NESTED_ROOT = this judged
           // root keeps test.sh's own same-root guard intact: a child that spawns test.sh in a
           // DIFFERENT tree still pays that tree's checks.
@@ -513,6 +517,6 @@ function render(
   );
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isDirectEntry(import.meta, undefined, "checked-in-write-check")) {
   process.exitCode = main(process.argv);
 }

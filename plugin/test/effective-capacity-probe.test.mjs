@@ -48,6 +48,27 @@ import {
   parseCpuMax,
   probeEffectiveCapacity,
   selfCgroupRelPath,
+  // ── fleet concurrency scan (gap-fleet-concurrency-resource-scan / AC-965) ──
+  FLEET_LAYERS,
+  MIN_STEADY_MS,
+  MIN_LEVELS_PER_LAYER,
+  SAFE_POINT_LIMITS,
+  buildScanReport,
+  collectFleetSample,
+  adjudicateLevel,
+  aggregateLevel,
+  formatScanMarkdown,
+  parseCgroupMemoryEvents,
+  parseMemAvailableMb,
+  parseOomKillVmstat,
+  parsePressure,
+  parseProcStatCpu,
+  parseProcStatProcesses,
+  ratePerSecond,
+  cpuUtilPct,
+  readPsiBundle,
+  summarizeProvider,
+  validateLadder,
 } from "../scripts/effective-capacity-probe.ts";
 import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
 
@@ -535,4 +556,293 @@ test("collectReadings(ignoreEnvSeams) — the production capacity reading is NEV
   assert.equal(clean.nproc, hostParallelism(), "⛔ the nproc seam must not redirect a production reading");
   assert.equal(clean.memFallbackMb, hostTotalMemMb(), "⛔ the fallback seam must not redirect a production reading");
   assert.equal(clean.cgroupV2, true, "a real fixture cgroup still reads as present");
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+// FLEET CONCURRENCY SCAN (gap-fleet-concurrency-resource-scan, AC1)
+//
+// AC1 names five arms explicitly: PSI unavailable, provider limit, OOM, partial sample, and the
+// dimension-mix rejection. Each arm is pinned here with the value that distinguishes it from the
+// shape a healthy reading would have (硬规则 3b) — a not-evaluated input must NEVER render as zero
+// and a truncated window must NEVER render as a steady one.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+
+const DIMS = { project: 3, worker: 5, subagent: 2, tool: 4, test: 8 };
+
+function makeProcFixture({ pressure = "present", meminfo = "MemAvailable:  153600000 kB\n", loadavg = "30.5 30.2 29.8 4/1000 123\n", stat = "cpu  100 0 100 800 0 0 0 0 0 0\nprocesses 5000\n", vmstat = "oom_kill 0\n" } = {}) {
+  const root = makeTmpDir("fleet-probe-");
+  if (pressure !== null) {
+    fs.mkdirSync(path.join(root, "pressure"), { recursive: true });
+    for (const name of ["cpu", "memory", "io"]) {
+      if (pressure === "partial" && name === "io") continue;
+      fs.writeFileSync(
+        path.join(root, "pressure", name),
+        "some avg10=1.00 avg60=0.50 avg300=0.25 total=100\nfull avg10=0.10 avg60=0.05 avg300=0.01 total=10\n",
+      );
+    }
+  }
+  fs.writeFileSync(path.join(root, "meminfo"), meminfo);
+  fs.writeFileSync(path.join(root, "loadavg"), loadavg);
+  fs.writeFileSync(path.join(root, "stat"), stat);
+  fs.writeFileSync(path.join(root, "vmstat"), vmstat);
+  return root;
+}
+
+/** A FleetSample with every field evaluated and healthy, overridable per arm. */
+function mkSample(tsMs, over = {}) {
+  const psi = {
+    available: true,
+    reason: null,
+    missing: [],
+    cpu: { some: { avg10: 1, avg60: 0.5, avg300: 0.2 }, full: { avg10: 0.1, avg60: 0.1, avg300: 0.1 } },
+    memory: { some: { avg10: 0, avg60: 0, avg300: 0 }, full: { avg10: 0, avg60: 0, avg300: 0 } },
+    io: { some: { avg10: 0, avg60: 0, avg300: 0 }, full: { avg10: 0, avg60: 0, avg300: 0 } },
+  };
+  return {
+    tsMs,
+    iso: new Date(tsMs).toISOString(),
+    levelIndex: 1,
+    declaredDims: DIMS,
+    observed: Object.fromEntries(FLEET_LAYERS.map((l) => [l, { value: DIMS[l], reason: null, source: "fixture" }])),
+    loadavg1: 30,
+    cpuUtilPct: 50,
+    cpuUtilReason: null,
+    memAvailableMb: 150000,
+    memAvailableReason: null,
+    rssMb: 5000,
+    rssReason: null,
+    psi,
+    oomKill: 0,
+    oomReason: null,
+    oomKillCgroup: 0,
+    oomKillCgroupReason: null,
+    forkRatePerSec: 10,
+    forkReason: null,
+    ...over,
+  };
+}
+
+const ACCEPTED_OK = { evaluated: true, reason: null, acceptedTasks: 2, hours: 1, perHour: 2 };
+
+function mkLevel(over = {}) {
+  return { index: 1, raisedLayer: null, dims: DIMS, warmupMs: 0, steadyMs: MIN_STEADY_MS, ...over };
+}
+
+// ── AC1 arm 1: PSI unavailable ───────────────────────────────────────────────────────────────────
+
+test("FLEET — PSI unavailable is its own state: no pressure files ⇒ available=false + reason, ⛔ never 0% pressure", () => {
+  const root = makeProcFixture({ pressure: null });
+  const { sample } = collectFleetSample({ procRoot: root, nowMs: 1_000_000 });
+  assert.equal(sample.psi.available, false);
+  assert.match(sample.psi.reason, /no PSI files/);
+  assert.deepEqual(sample.psi.missing.sort(), ["cpu", "io", "memory"]);
+  assert.equal(sample.psi.cpu, null, "⛔ an unreadable PSI file is null, never a zero-filled window");
+  assert.equal(sample.psi.memory, null);
+  assert.equal(sample.psi.io, null);
+
+  // …and a LEVEL built only from such samples cannot be called safe (the third state, AC4).
+  const samples = [mkSample(0, { psi: sample.psi }), mkSample(10 * 60 * 1000, { psi: sample.psi })];
+  // pad the steady span so only the PSI arm is under test
+  const long = [mkSample(0, { psi: sample.psi }), mkSample(20 * 60 * 1000, { psi: sample.psi })];
+  const report = aggregateLevel(mkLevel(), long.length > 0 ? long : samples, ACCEPTED_OK);
+  assert.equal(report.evaluated, true, "the steady window itself is complete");
+  assert.equal(report.safety.verdict, "not-evaluated", "⛔ PSI unavailable must NOT read as safe");
+  assert.ok(report.safety.reasons.some((r) => /PSI unavailable/.test(r)), report.safety.reasons.join(" | "));
+});
+
+// ── AC1 arm 2: provider limit ────────────────────────────────────────────────────────────────────
+
+test("FLEET — provider 429 ratio: ≥1% is a breach, <1% is not, and a missing source is NOT-EVALUATED (⛔ never 0)", () => {
+  const window = { startMs: 0, endMs: 1_000_000 };
+  const at = (i) => ({ tsMs: i, status: 200, kind: "ok", queueDepth: 0 });
+  // 200 requests, 2 × 429 ⇒ exactly 1.0% ⇒ breach (limit is <1%).
+  const one = summarizeProvider([...Array.from({ length: 198 }, (_, i) => at(i)), { tsMs: 10, status: 429, kind: "rate_limit" }, { tsMs: 11, status: 429 }], window);
+  assert.equal(one.evaluated, true);
+  assert.equal(one.requests, 200);
+  assert.equal(one.rateLimited, 2);
+  assert.equal(one.rateLimitedPct, 1);
+  assert.ok(one.rateLimitedPct >= SAFE_POINT_LIMITS.providerRateLimitedPct, "1.0% is at the limit ⇒ not safe");
+
+  // 1 / 200 = 0.5% ⇒ under the limit.
+  const under = summarizeProvider([...Array.from({ length: 199 }, (_, i) => at(i)), { tsMs: 5, status: 429 }], window);
+  assert.equal(under.rateLimitedPct, 0.5);
+  assert.ok(under.rateLimitedPct < SAFE_POINT_LIMITS.providerRateLimitedPct);
+
+  // Missing source ⇒ evaluated:false with a reason — NOT "0 rate-limited".
+  const absent = summarizeProvider(null, window);
+  assert.equal(absent.evaluated, false);
+  assert.match(absent.reason, /absent/);
+  assert.equal(absent.rateLimitedPct, null, "⛔ a missing source has no percentage, not 0%");
+
+  // A level whose provider source is missing must not adjudicate safe.
+  const report = aggregateLevel(mkLevel(), [mkSample(0), mkSample(20 * 60 * 1000)], ACCEPTED_OK);
+  report.provider = absent;
+  report.safety = adjudicateLevel(report);
+  assert.equal(report.safety.verdict, "not-evaluated");
+  assert.ok(report.safety.reasons.some((r) => /provider counters not evaluated/.test(r)));
+
+  // …and a 429-breach level with every other input evaluated is UNSAFE (not merely not-evaluated).
+  report.provider = one;
+  report.safety = adjudicateLevel(report);
+  assert.equal(report.safety.verdict, "unsafe");
+  assert.ok(report.safety.reasons.some((r) => /rate-limited/.test(r)));
+});
+
+// ── AC1 arm 3: OOM ──────────────────────────────────────────────────────────────────────────────
+
+test("FLEET — OOM: a positive oom_kill delta is UNSAFE; an unreadable counter is NOT-EVALUATED; parsers never fabricate 0", () => {
+  assert.equal(parseOomKillVmstat("oom_kill 3\n"), 3);
+  assert.equal(parseOomKillVmstat("nr_free_pages 1\n"), null, "⛔ an absent key is null, never 0");
+  assert.equal(parseCgroupMemoryEvents("low 0\nhigh 0\nmax 0\noom 1\noom_kill 2\n"), 2);
+
+  // 3 kills between the first and last steady sample ⇒ unsafe.
+  const oomSamples = [mkSample(0, { oomKill: 10 }), mkSample(20 * 60 * 1000, { oomKill: 13 })];
+  const level = aggregateLevel(mkLevel(), oomSamples, ACCEPTED_OK);
+  level.provider = summarizeProvider([{ tsMs: 1, status: 200 }], { startMs: 0, endMs: 1 });
+  level.safety = adjudicateLevel(level);
+  assert.equal(level.resources.oomKillDelta, 3);
+  assert.equal(level.safety.verdict, "unsafe");
+  assert.ok(level.safety.reasons.some((r) => /OOM kills=3/.test(r)));
+
+  // The cgroup reading rides beside the host reading and its delta is computed independently.
+  assert.equal(level.resources.oomKillCgroupDelta, 0, "fixture cgroup counter is constant");
+
+  // Unreadable counter ⇒ not-evaluated (never "0 OOM ⇒ safe").
+  const unreadable = aggregateLevel(mkLevel(), [mkSample(0, { oomKill: null }), mkSample(20 * 60 * 1000, { oomKill: null })], ACCEPTED_OK);
+  unreadable.provider = summarizeProvider([{ tsMs: 1, status: 200 }], { startMs: 0, endMs: 1 });
+  unreadable.safety = adjudicateLevel(unreadable);
+  assert.equal(unreadable.resources.oomKillDelta, null);
+  assert.equal(unreadable.safety.verdict, "not-evaluated");
+  assert.ok(unreadable.safety.reasons.some((r) => /OOM counter not evaluated/.test(r)));
+});
+
+// ── AC1 arm 4: partial sample ───────────────────────────────────────────────────────────────────
+
+test("FLEET — partial sample: a steady span shorter than the declared window is partial + not-evaluated (⛔ never averaged into a level)", () => {
+  // Two samples 60s apart against a declared 20-minute steady window.
+  const short = aggregateLevel(mkLevel(), [mkSample(0), mkSample(60_000)], ACCEPTED_OK);
+  assert.equal(short.partial, true);
+  assert.equal(short.evaluated, false);
+  assert.match(short.reason, /partial-sample: steady coverage 120s < declared 1200s/);
+  assert.equal(short.safety.verdict, "not-evaluated");
+
+  // A single sample after warmup is partial even if the clock says the window elapsed.
+  const single = aggregateLevel(mkLevel(), [mkSample(0)], ACCEPTED_OK);
+  assert.equal(single.partial, true);
+  assert.equal(single.sampleCount, 1, "one steady sample");
+  assert.match(single.reason, /partial-sample/);
+
+  // The warmup is EXCLUDED: samples inside it must not count toward the steady span.
+  const warm = aggregateLevel(mkLevel({ warmupMs: 600_000 }), [
+    mkSample(0),
+    mkSample(500_000),
+    mkSample(650_000),
+    mkSample(700_000),
+  ], ACCEPTED_OK);
+  assert.equal(warm.partial, true, "only 50s of post-warmup coverage");
+  assert.match(warm.reason, /partial-sample/);
+
+  // A complete window is evaluated (the positive control that makes the partial arms meaningful).
+  const full = aggregateLevel(mkLevel(), [mkSample(0), mkSample(20 * 60 * 1000)], ACCEPTED_OK);
+  assert.equal(full.partial, false);
+  assert.equal(full.evaluated, true);
+
+  // ⚠️ The span between the FIRST and LAST sample is one interval shorter than the held window. A
+  // 20-minute hold sampled every 5s must NOT be marked partial (the coverage adds the median gap).
+  const dense = Array.from({ length: 240 }, (_, i) => mkSample(i * 5000));
+  const denseAgg = aggregateLevel(mkLevel(), dense, ACCEPTED_OK);
+  assert.equal(denseAgg.steadySpanMs, 239 * 5000, "bare span is one interval short");
+  assert.equal(denseAgg.steadyCoverageMs, 240 * 5000, "coverage restores the final interval");
+  assert.equal(denseAgg.partial, false, "a correctly held 20-minute window is complete");
+});
+
+// ── AC1 arm 5: dimension-mix rejection ─────────────────────────────────────────────────────────
+
+test("FLEET — dimension-mix rejection: a rung that moves TWO dimensions at once is refused, naming both", () => {
+  const baseline = mkLevel({ index: 1, dims: { ...DIMS } });
+  const mixed = mkLevel({ index: 2, raisedLayer: "project", dims: { ...DIMS, project: 4, worker: 6 } });
+  const verdict = validateLadder([baseline, mixed]);
+  assert.equal(verdict.ok, false);
+  const mix = verdict.violations.find((v) => v.kind === "dimension-mix");
+  assert.ok(mix, JSON.stringify(verdict.violations));
+  assert.deepEqual(mix.differing.sort(), ["project", "worker"], "the violation names BOTH changing dimensions");
+  assert.equal(mix.index, 2);
+
+  // A one-dimension step is accepted…
+  const one = mkLevel({ index: 2, raisedLayer: "project", dims: { ...DIMS, project: 4 } });
+  assert.equal(validateLadder([baseline, one]).ok, true);
+
+  // …and a step that changes one dimension but DECLARES another raised layer is caught too.
+  const misdeclared = mkLevel({ index: 2, raisedLayer: "worker", dims: { ...DIMS, project: 4 } });
+  const v2 = validateLadder([baseline, misdeclared]);
+  assert.equal(v2.ok, false);
+  assert.ok(v2.violations.some((v) => v.kind === "raised-layer-mismatch" && v.differing[0] === "project"));
+});
+
+// ── the ladder as a whole: AC2's per-layer bar + the 20-minute steady floor ─────────────────────
+
+test("FLEET — AC2 ladder bar: <20min steady windows and <3 distinct values per layer are BOTH reported, not silently accepted", () => {
+  const short = validateLadder([mkLevel({ index: 1, steadyMs: 60_000 })]);
+  assert.ok(short.violations.some((v) => v.kind === "short-steady-window"), "a 60s level is not a steady window");
+
+  const complete = validateLadder([
+    mkLevel({ index: 1, dims: { ...DIMS, test: 8 } }),
+    mkLevel({ index: 2, raisedLayer: "test", dims: { ...DIMS, test: 16 } }),
+    mkLevel({ index: 3, raisedLayer: "test", dims: { ...DIMS, test: 32 } }),
+  ]);
+  assert.equal(complete.ok, true);
+  assert.deepEqual(complete.layerValues.test, [8, 16, 32]);
+  assert.ok(complete.layersBelowMinLevels.includes("project"), "project saw one value ⇒ below the bar");
+  assert.ok(!complete.layersBelowMinLevels.includes("test"), "test saw three values ⇒ at the bar");
+  assert.equal(MIN_LEVELS_PER_LAYER, 3);
+});
+
+// ── the raw readers (delta semantics pinned, because a proxy that never moves is not a reading) ──
+
+test("FLEET — CPU/fork deltas: cumulative counters produce a rate only across a real window (⛔ first sample is null)", () => {
+  const a = parseProcStatCpu("cpu  100 0 100 800 0 0 0 0 0 0\n");
+  const b = parseProcStatCpu("cpu  200 0 200 900 0 0 0 0 0 0\n");
+  assert.equal(a.total, 1000);
+  assert.equal(b.total, 1300);
+  // 300 jiffies elapsed, 200 busy ⇒ 66.67% busy.
+  assert.equal(cpuUtilPct(a, b), 66.67);
+  assert.equal(cpuUtilPct(null, b), null, "no previous counter ⇒ null, never 0");
+  assert.equal(parseProcStatCpu("nonsense"), null);
+  assert.equal(parseProcStatProcesses("processes 5000\n"), 5000);
+  assert.equal(ratePerSecond(5000, 5600, 60_000), 10);
+  assert.equal(ratePerSecond(null, 5600, 60_000), null);
+  assert.equal(parseMemAvailableMb("MemAvailable:  153600000 kB\n"), 150000);
+  assert.equal(parseMemAvailableMb("MemFree: 1 kB\n"), null, "⛔ an absent key is null, never 0 MB");
+  assert.equal(parsePressure("some avg10=1.00 avg60=0.50 avg300=0.25 total=1\nfull avg10=0.10 avg60=0.05 avg300=0.01 total=2\n").full.avg60, 0.05);
+  assert.equal(parsePressure("garbage"), null);
+});
+
+// ── end-to-end: the report refuses to recommend a level whose inputs are unevaluated ────────────
+
+test("FLEET — buildScanReport: a complete safe level is recommended; an unevaluated one never is (AC4/AC5)", () => {
+  const plan = {
+    schema: "quay.fleet-concurrency-scan-plan",
+    scanId: "unit-fixture",
+    sampleIntervalMs: 0,
+    levels: [
+      mkLevel({ index: 1, dims: { ...DIMS, test: 8 } }),
+      mkLevel({ index: 2, raisedLayer: "test", dims: { ...DIMS, test: 16 } }),
+    ],
+  };
+  const samples = [
+    mkSample(0, { levelIndex: 1 }),
+    mkSample(20 * 60 * 1000, { levelIndex: 1 }),
+    mkSample(21 * 60 * 1000, { levelIndex: 2 }),
+    mkSample(41 * 60 * 1000, { levelIndex: 2 }),
+  ];
+  const records = [{ tsMs: 1, status: 200 }];
+  const report = buildScanReport(plan, samples, { providerRecords: records, nowMs: 42 * 60 * 1000 });
+  assert.equal(report.levels.length, 2);
+  assert.equal(report.levels[0].safety.verdict, "not-evaluated", "accepted tasks/h has no roots in this unit fixture");
+  assert.equal(report.recommendation.recommendedMaxLevel, null);
+  assert.ok(report.notEvaluated.some((n) => /accepted tasks\/h not evaluated/.test(n)));
+  const md = formatScanMarkdown(report);
+  assert.match(md, /## Safe point/);
+  assert.match(md, /gap-suite-default-oversubscription-assumes-dedicated-host/);
+  assert.match(md, /gap-ci-self-hosted-runner-shares-fleet-host/);
 });

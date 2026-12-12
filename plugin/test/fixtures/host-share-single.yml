@@ -1,0 +1,6 @@
+# Test fixture — a host-share declaration that does NOT bound anything (`sharers: 1` = "this host is
+# not shared"). The concurrency fixtures that pin the PRE-share formula shape (nproc × oversub / S at
+# sharers=1) point $QUAY_HOST_SHARE_FILE here so their arithmetic is exact; the host-share behaviour
+# itself is pinned by plugin/test/suite-default-host-share.test.mjs, which writes its own temp
+# declarations (including the absent/unreadable/malformed arms).
+sharers: 1

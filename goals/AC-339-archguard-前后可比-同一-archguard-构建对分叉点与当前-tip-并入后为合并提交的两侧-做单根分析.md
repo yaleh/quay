@@ -10,7 +10,7 @@ criterion: |
   set -u
   root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "NOT-EVALUATED: not inside a git repository" >&2; exit 3; }
   cd "$root"
-  [ -f packages/quay/src/kernel/task-transition.ts ] || { echo "NOT-EVALUATED: slice not landed in this tree (packages/quay/src/kernel/task-transition.ts absent)" >&2; exit 3; }
+  [ -f packages/quay/src/domain/task-transition.ts ] || { echo "NOT-EVALUATED: slice not landed in this tree (packages/quay/src/domain/task-transition.ts absent)" >&2; exit 3; }
   cli=""; d=$(dirname "$(readlink -f "$HOME/.claude/plugins/cache/archguard/archguard")"); while [ "$d" != "/" ]; do c="$d/npm-cache/node_modules/@yalehwang/archguard/dist/cli/index.js"; [ -f "$c" ] && { cli=$c; break; }; d=$(dirname "$d"); done
   [ -n "$cli" ] || { echo "NOT-EVALUATED: archguard CLI not resolvable from the installed plugin npm-cache" >&2; exit 3; }
   if ! git merge-base --is-ancestor HEAD develop 2>/dev/null; then before=$(git merge-base HEAD develop); after=$(git rev-parse HEAD); mode=pre-merge

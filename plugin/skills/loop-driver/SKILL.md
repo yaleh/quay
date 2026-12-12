@@ -6,6 +6,25 @@ allowed-tools: Bash, Read, mcp__plugin_quay_quay__task_list, mcp__plugin_quay_qu
 
 # loop-driver
 
+## Host mapping
+
+This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+below is host-neutral; only the harness spellings differ:
+
+| Capability | Claude Code | Codex | agy |
+|---|---|---|---|
+| invoke | `/quay:loop-driver` (or `Skill(loop-driver)`) | `$loop-driver`, or read `SKILL.md` and follow it | `/loop-driver`, or read `SKILL.md` and follow it |
+| subagent | `Agent` (fresh-context dispatch — the DEFAULT build/audit path) | `codex exec "<prompt>"` (a separate process), **or run the steps serially in this session** | no subagent dispatch — **run the steps serially in this session** |
+| cross-session | `ListAgents` → `SendMessage` | not available — no cross-session driving; do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+
+**No-subagent hosts must run the `build`/`audit` stages serially** (build, then a same-session
+adversarial re-read). **Fail-closed conditions**: if a stage that the Method marks as REQUIRED
+(a real gate run, a real-object evidence record) cannot be executed on the host at all, stop at
+`needs-human` with the missing stage named — ⛔ never report `NO-REFUTATION` or `PASS` from a stage
+that did not run (a serial build is allowed; a fabricated audit verdict is not).
+
 ```
 iterate :: Board × Kit × Gates → Milestone        -- once ; or iterate* until Stop
   select  :: Board ⇀ Task        -- ready·top-ranked ; ⊨ exclude label:human-steered

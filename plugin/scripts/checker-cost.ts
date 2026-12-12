@@ -38,7 +38,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 export const CHECKER_COST_FILENAME = "checker-cost.jsonl";
 
@@ -97,15 +99,33 @@ export function recordCheckerCost(opts: { root: string; name: string; ms: number
   return file;
 }
 
-/** Read every parsed record from a checker-cost.jsonl file (skips malformed lines fail-open). */
-export function readCheckerCost(file: string): CheckerCostRecord[] {
+/**
+ * Read every parsed record from a checker-cost.jsonl file (skips malformed lines fail-open).
+ *
+ * ONE reader for every consumer of this carrier. `accept` is an OPTIONAL record predicate applied on
+ * TOP of the always-on `{r && typeof r.name === "string"}` shape guard — a caller whose dataset needs
+ * a stricter record (e.g. "only rows whose `ms` is a finite number") passes a predicate HERE instead
+ * of carrying a private copy of this loop. That parameterization replaced the second copy in
+ * `verification-marginal-return.ts`, which differed only by an added `Number.isFinite(r.ms)`
+ * (semantic-dedup-scan finding `duplicate-readcheckercost`, runId
+ * `semantic-dedup-scan-1796952100026`, verdict `real-duplication`).
+ *
+ * ⛔ Do NOT give that predicate its own loop again: two copies of a fail-open skip-malformed loop
+ * drift on the axes that matter (line splitting, the non-object guard) and the same carrier then
+ * yields different row sets per caller (the `readJsonLines` finding, runId
+ * `semantic-dedup-scan-1790118332027`, is the same lesson one carrier over).
+ */
+export function readCheckerCost(
+  file: string,
+  accept: (r: CheckerCostRecord) => boolean = () => true,
+): CheckerCostRecord[] {
   if (!fs.existsSync(file)) return [];
   const out: CheckerCostRecord[] = [];
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r && typeof r.name === "string") out.push(r);
+      if (r && typeof r.name === "string" && accept(r)) out.push(r);
     } catch {
       // malformed line — skip fail-open (pure-append store must never break readers)
     }
@@ -142,14 +162,65 @@ function main(argv: string[]): number {
   return 0;
 }
 
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+// GIT SUBPROCESS ACCOUNTING (tasks/gap-anchor-polling-git-fork-storm)
+//
+// WHY IT LIVES HERE: this module already owns "how much did a criterion COST" — `recordCheckerCost`
+// appends one row per run so a slope is visible instead of inferred. The git FORK COUNT is the same
+// kind of reading one level down (`ready-pool-check` was 168 git processes per call and nothing
+// recorded it). Keeping it in ONE module rather than copy-pasted into each checker also keeps a
+// checkable invariant intact: `task-status-drift-check.ts` is pinned to ZERO filesystem-write
+// primitives (its AC6), so the append cannot live in that file.
+//
+// THE INSTRUMENT: `gitExec(tag, argv, opts)` is the ONLY sanctioned way these checkers spawn git.
+// It counts the spawn (`gitExecCount()`) and — when `QUAY_GIT_EXEC_LOG` names a file — appends ONE
+// JSON line per spawn `{tag, argv}`. Tests count REAL leaf spawns from that log; never a wall-clock
+// inference (a slow host would move that on its own), never a monkey-patched `child_process`.
+//
+// ⛔ Unset `QUAY_GIT_EXEC_LOG` ⇒ one string compare per spawn, no I/O, no behaviour change.
+// ⛔ The log target is named by the CALLER's environment, never derived from the workspace — this is
+//    a measurement seam, not a carrier.
+let _gitExecCount = 0;
+const _gitExecTags = new Map();
+
+/** Run one git subprocess through the accounting instrument (the only sanctioned git spawn). */
+export function gitExec(tag, args, opts = undefined) {
+  _gitExecCount++;
+  _gitExecTags.set(tag, (_gitExecTags.get(tag) || 0) + 1);
+  const logFile = process.env.QUAY_GIT_EXEC_LOG;
+  if (logFile) {
+    try {
+      fs.appendFileSync(logFile, `${JSON.stringify({ tag, argv: args })}\n`);
+    } catch { /* the log is an instrument; a failed write must not change the run */ }
+  }
+  return execFileSync("git", args, opts);
+}
+
+/** How many git processes this process spawned through `gitExec`. */
+export function gitExecCount() {
+  return _gitExecCount;
+}
+
+/** Per-tag breakdown of `gitExecCount()` — `{ tag: count }`. */
+export function gitExecTags() {
+  return Object.fromEntries(_gitExecTags);
+}
+
+/** Reset the in-process counters (tests; a CLI process starts at zero anyway). */
+export function resetGitExecCount() {
+  _gitExecCount = 0;
+  _gitExecTags.clear();
+}
+
+/** True when `QUAY_GIT_EXEC_LOG` is set (the counting fixture's mode). */
+export function gitExecLogEnabled() {
+  return !!process.env.QUAY_GIT_EXEC_LOG;
+}
+
 // Bundler-friendly direct-entry guard (gap-shipped-ts-files-are-not-bundled-80-raw-typescript-in-the-
 // artifact): when checker-cost is BUNDLED into another tool (e.g. ready-pool-check), the inlined
 // module shares the bundle's import.meta.url, so URL equality would falsely fire. Basename match
 // distinguishes running checker-cost itself from being inlined into another entry.
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href &&
-  path.basename(process.argv[1]).replace(/\.(?:js|ts|mjs)$/, "") === "checker-cost"
-) {
+if (isDirectEntry(import.meta, undefined, "checker-cost")) {
   process.exitCode = main(process.argv.slice(2));
 }

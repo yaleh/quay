@@ -5,7 +5,7 @@
 // WHAT IT CHECKS: run ONE REAL `quay-init --all --loop --manager` laydown (not a fixture — hard rule 4
 // 推论三: the production carrier) into a fresh temp target, enumerate every laid-down relative path, and
 // assert:
-//   (a) every path ∈ the SEVEN-item closed set (∪ descendants of `tasks/` and `goals/`), and
+//   (a) every path ∈ the closed set (∪ descendants of `tasks/` and `goals/`), and
 //   (b) the laydown contains ZERO forbidden-copy surface: `.claude/skills` / `.claude/workflows` /
 //       `.claude/agents` / `.claude/commands` / `.claude/hooks` / `plugin/scripts` copies, and no
 //       `.mcp.json` (the retired extension-file copy surface — quay-init writes ENABLE only, never the
@@ -47,15 +47,15 @@ import { repoRoot } from "./repo-root.ts";
 export const QUAY_INIT_REL = "plugin/scripts/quay-init.sh";
 
 // The closed set (SPEC §6 QUAY-INIT-CLOSED-SET). Files are exact-match members; the `tasks/`,
-// `goals/` and `.agents/skills` directories admit their descendants. The Codex trio
-// (`.codex/config.toml` / `.agents/skills` / `AGENTS.md`) is part of the set (AC-932).
+// `goals/` and `.agents/skills` directories admit their descendants. `.codex/config.toml` is NOT a
+// member: the MCP server is supplied at USER scope by the host plugin and `quay init` writes no
+// project-scoped registration (2026-12-07 decision).
 export const CLOSED_SET_FILES: ReadonlySet<string> = new Set([
   ".quay/config.yml",
   ".quay/profiles.yml",
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
-  ".codex/config.toml",
   "AGENTS.md",
 ]);
 export const CLOSED_SET_DIRS: readonly string[] = ["tasks", "goals", ".agents/skills"];
@@ -73,7 +73,7 @@ export const FORBIDDEN_PREFIXES: readonly string[] = [
   ".mcp.json",
 ];
 
-/** A path (repo-relative, forward slashes) is a closed-set member iff it is one of the five files OR a
+/** A path (repo-relative, forward slashes) is a closed-set member iff it is one of the file members OR a
  *  descendant of `tasks/` or `goals/`. */
 export function isInClosedSet(rel: string): boolean {
   if (CLOSED_SET_FILES.has(rel)) return true;
@@ -163,7 +163,8 @@ export function runLaydownPaths(root: string): string[] | null {
 
 /** The closed set (SPEC §6 QUAY-INIT-CLOSED-SET), `tasks/`, `goals/` and `.agents/skills` directory
  *  members included — the exact paths whose per-item state a failing quay-init must mechanically
- *  report (AC3). */
+ *  report (AC3). `.codex/config.toml` is deliberately absent: `quay init` writes no project-scoped
+ *  MCP registration (2026-12-07 user-space decision). */
 export const CLOSED_SET_ALL: readonly string[] = [
   ".quay/config.yml",
   ".quay/profiles.yml",
@@ -172,7 +173,6 @@ export const CLOSED_SET_ALL: readonly string[] = [
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
-  ".codex/config.toml",
   ".agents/skills",
   "AGENTS.md",
 ];
@@ -300,7 +300,7 @@ function main(argv: string[]): number {
 
   // AC5 failure path (gap-quay-init-hard-requires-tmux-session-and-leaves-partial-write): the checker
   // must cover the FAILURE path too, not just the happy-path membership. A failing quay-init must
-  // mechanically report the seven-item state (AC3) — assert every closed-set item appears in the
+  // mechanically report every closed-set item's state (AC3) — assert every closed-set item appears in the
   // report, in ANY of the four states (written / pre-existing / unwritten / unreadable), so a report
   // that silently omits an item is a FAIL.
   const failReport = runFailureStateReport(root);

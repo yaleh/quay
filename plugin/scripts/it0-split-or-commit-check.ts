@@ -271,7 +271,10 @@ export function gitDeltaTaskIds(
 ): { ids: string[]; base: string | null; notEvaluated: string | null } {
   const rel = tasksDirRelative.replace(/\/+$/, "");
   const run = (argv: string[]): { ok: boolean; out: string } => {
-    const r = spawnSync("git", ["-C", root, ...argv], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // delta set below (`diff --name-only` ×2, `ls-files --others`) is filtered by
+    // `.endsWith(".md")` / turned into task ids — a C-quoted non-ASCII task path fails both.
+    const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", ...argv], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
     return { ok: r.status === 0, out: r.stdout || "" };
   };
   const resolves = (ref: string): boolean => run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).ok;

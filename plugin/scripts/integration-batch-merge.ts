@@ -224,6 +224,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { repoRoot as moduleRepoRoot } from "./repo-root.ts";
+import { git as runGit } from "./git-runner.ts";
 
 // ── output helpers ──────────────────────────────────────────────────────────────────────────────
 // `echo "x"` / `echo "x" >&2`: one line, plus a newline. Kept as named helpers so the stdout/stderr
@@ -286,8 +287,17 @@ function git(...args: string[]): Res {
 }
 
 function gitAt(cwd: string, ...args: string[]): Res {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
-  return { status: r.status === null ? 127 : r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`, runId
+  // `semantic-dedup-scan-1796827307783`); the variadic → argv fold and the "never ran ⇒ 127" convention
+  // (which the bash mirror's `$?` handling reads) stay here.
+  //
+  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): this is
+  // the file's ONE git exit. Its path readings judge the change — the object gate filters
+  // `diff --name-only` for code files (`/\.(ts|js|mjs|sh)$/`, fail-OPEN if a quoted path slips past),
+  // the doc-only exemption tests `/\.(md|jsonl)$/`, and `merge-tree --name-only` lists conflicts.
+  // (The shared runner adds the flag for every call.)
+  const r = runGit(cwd, args);
+  return { status: r.status === -1 ? 127 : r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 /** A command's STDOUT only, `$( )`-stripped, or "" when the command failed (`… 2>/dev/null || true`). */

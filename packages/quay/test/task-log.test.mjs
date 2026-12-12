@@ -58,7 +58,7 @@ import {
   readCarrierEpoch,
   taskStatusEventsEpochPath,
   taskStatusEventsPath,
-} from "../src/kernel/task-transition.ts";
+} from "../src/domain/task-transition.ts";
 import { readTaskLog, readTaskTrace, TRACE_NOT_FOUND_EXIT } from "../src/cli/task-log.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -471,10 +471,10 @@ test("(h) the declared writer-class registry is IN SYNC with every real appendTa
   // keeps it honest: a fifth writer added to the tree without a registry entry turns this RED, and a
   // `wired: true` entry whose call site stopped calling turns it RED the other way.
   // The module that DEFINES the symbol — excluded from the caller walk (a definition is not a call
-  // site). It is `kernel/task-status-events.ts` since the seam split (task
+  // site). It is `domain/task-status-events.ts` since the seam split (task
   // gap-routine-architecture-analysis-god-module-task-transition-mixed-concerns); `task-transition.ts`
   // only re-exports it now.
-  const DEFINITION = path.join(repoRoot, "packages", "quay", "src", "kernel", "task-status-events.ts");
+  const DEFINITION = path.join(repoRoot, "packages", "quay", "src", "domain", "task-status-events.ts");
   const files = [];
   const walk = (dir) => {
     let entries;

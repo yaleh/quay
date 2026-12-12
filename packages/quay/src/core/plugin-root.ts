@@ -90,7 +90,10 @@ function kernelAnchorExists(root: string): boolean {
  */
 export function mainCheckoutRoot(dir: string): string | null {
   try {
-    const out = execFileSync("git", ["-C", dir, "worktree", "list", "--porcelain"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // porcelain path column is resolved and prefix-compared against `dir`; a C-quoted non-ASCII
+    // worktree path would never match and the resolver would fall back to the worktree's own plugin/.
+    const out = execFileSync("git", ["-C", dir, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });

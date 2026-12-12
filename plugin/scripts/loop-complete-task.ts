@@ -50,6 +50,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // packages/ tree), so the esbuild plugin bundle resolves it fine.
 import { countCompletionCheckboxes } from "./ready-pool-check.ts";
 import { repoRoot as moduleRepoRoot } from "./repo-root.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 const repoRoot = moduleRepoRoot();
 
@@ -158,7 +159,7 @@ export async function main(argv: string[]): Promise<number> {
 // ── entry ─────────────────────────────────────────────────────────────────────────
 // Only run as the entry module (not when imported by a test). Mirrors the other
 // plugin scripts' `main()` gate so the module is importable for unit tests.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectEntry(import.meta, undefined, "loop-complete-task")) {
   main(process.argv).then(
     (code) => { process.exitCode = code; },
     (err) => {

@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { WorkerPool } from "../scripts/worker-pool.ts";
+import { applyNeedsHumanTransition } from "../scripts/driver-filters.ts";
 import { makeGitRoot, rmSafe, writeTaskFile } from "./helpers/worker-driver-harness.mjs";
 
 /** 夹具退避配置：显式给出四个量，⛔ 不依赖宿主/默认值的当前取值（否则断言会随默认值漂移）。 */
@@ -104,4 +105,55 @@ test("⑤ dispatchExclusion — inFlight 合并 running+coldInflight，needs-hum
   } finally {
     rmSafe(root);
   }
+});
+
+test("⑥ memory-only 契约 — applyNeedsHumanTransition(state, null, …) 与无 root 的 dispatchOutcome 走同一 mutator", () => {
+  // WHY（AC-356）：`WorkerPool` 可无盘构造 ⇒ 存在「要 latch 但没有 root」的调用方。若那条路径自己写
+  // needsHuman/counts，`applyNeedsHumanTransition` 就不再是唯一 mutator（判据在内存路径上为假）。
+  // 所以这条测试同时钉住两件事：mutator 自己拥有 memory-only 分支；调用方【经它】而不是复制它。
+
+  // (a) mutator 的 memory-only 分支：latch + countsOverride 照常生效，committed 必须为 false。
+  const state = { counts: new Map(), needsHuman: new Set() };
+  const res = applyNeedsHumanTransition(
+    state,
+    null,
+    { id: "gap-mem", reason: "worker-pool.test: memory-only 分支", kind: "stop-terminal" },
+    { countsOverride: 3 },
+  );
+  assert.deepEqual(
+    res,
+    { id: "gap-mem", ok: true, reason: "worker-pool.test: memory-only 分支", committed: false },
+    "无 root ⇒ committed:false（⛔ 不伪装成已提交），且返回值形状与有 root 时一致",
+  );
+  assert.equal(state.needsHuman.has("gap-mem"), true, "memory-only 也要落 latch（无 root ≠ 不生效）");
+  assert.equal(state.counts.get("gap-mem"), 3, "countsOverride 在 memory-only 分支照常生效");
+
+  // (b) 调用方一侧：不给 root 的 dispatchOutcome 必须把 mutator 的返回值记进 needsHumanResults
+  //     （⛔ 手搓同形对象——那正是 AC-356 要收口的第二份实现）。
+  const pool = new WorkerPool();
+  const reports = pool.dispatchOutcome({
+    taskId: "gap-mem-qd",
+    finalState: "failed",
+    exitedNotLanded: null,
+    quickDeath: {
+      quickDeath: true,
+      backedOff: true,
+      newlyNeedsHuman: true,
+      cause: "unclassifiable",
+      backoffUntil: null,
+      signature: "sig-mem",
+      evidence: null,
+    },
+    maxRetries: 3,
+    quickDeathMs: 60_000,
+  });
+  const nh = reports.flatMap((r) => r.needsHumanResults);
+  assert.equal(nh.length, 1, "恰一条 needs-human 转移结果（只命中 needs-human-terminal 一个单元）");
+  assert.deepEqual(
+    { id: nh[0].id, ok: nh[0].ok, committed: nh[0].committed },
+    { id: "gap-mem-qd", ok: true, committed: false },
+    "无 root 的调用方得到与 mutator memory-only 分支同形的结果",
+  );
+  assert.match(nh[0].reason, /快速死亡/, "reason 由 mutator 的声明回传（不是调用方手搓的字面量）");
+  assert.equal(pool.needsHuman("gap-mem-qd"), true, "latch 生效（无 root 不等于不生效）");
 });

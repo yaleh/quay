@@ -278,14 +278,11 @@ export function parseManifestText(text: string): ManifestParse {
  * ⛔ NOT fixed by deleting `.archguard/` and regenerating: the analyzer would write the symlink
  * spelling again (that is the path it is invoked through), so the defect would only move later.
  */
-export function canonicalPath(p: string): string {
-  const resolved = path.resolve(p);
-  try {
-    return fs.realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
+import { realpathOrResolve as canonicalPath } from "./fs-path.ts";
+// 谓词与 `plugin/scripts/fs-path.ts` 的 `realpathOrResolve` 相同（realpath 优先，失败回落
+// `path.resolve`）—— 本名保留给本文件的历史调用点，实现只有一份（硬规则 5b；旧版在这里内联了第三份
+// try/realpathSync/catch/path.resolve，tasks/gap-routine-semantic-dedup-scan-normalize-path-triple）。
+export { canonicalPath };
 
 /**
  * Turn an absolute manifest source into a repo-relative `/`-separated path.
@@ -1255,5 +1252,10 @@ function main(): number {
 }
 
 if (isDirectEntry(import.meta, process.argv[1], "arch-coverage-report")) {
-  process.exit(main());
+  // ⛔ Same defect class as sh-census-check (gap-ac305-…-pipe-exit-truncation, 硬规则 5b): a piped
+  // stdout is written asynchronously, so `process.exit(main())` drops everything past the first
+  // completed write chunk (measured 2026-12-11: 11,064 B to a file vs 8,192 B through a pipe on the
+  // real repo; 159,940 B vs 8,192 B on a 500-scope manifest fixture). `process.exitCode` lets the
+  // event loop drain, and keeps the report's own codes verbatim (0 / 2 / 4 — see the header contract).
+  process.exitCode = main();
 }

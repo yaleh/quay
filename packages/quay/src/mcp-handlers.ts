@@ -26,6 +26,22 @@ export interface ConnectedProvider {
   client: ProviderClient;
 }
 
+/**
+ * The MCP-side progress sink: STDERR.
+ *
+ * ⛔ Never `console.log` here. `process.stdout` is the JSON-RPC channel — `StdioServerTransport`
+ * writes its frames there — so one human-readable line makes a STRICT client (agy's Go
+ * `mcp_manager.go:2233`) treat the stream as malformed and drop the whole server; every later tool
+ * call in that session then fails with `server name quay failed to load`. A LENIENT client (the
+ * official SDK) only fires `onerror` and carries on, which is why the repo's own suites stayed green
+ * over this defect (measured 2026-12-10, agy session 8ecd061d-196b-4f50-a6f7-7c1ee22c424e).
+ * The line still reaches the operator — on stderr, next to the server's other diagnostics.
+ * (gap-mcp-stdout-pollution-drops-strict-client)
+ */
+const mcpProgress = (line: string): void => {
+  process.stderr.write(`${line}\n`);
+};
+
 // stripHeadings (the heading-stripped search index) is the ONE shared
 // product-layer leaf — see ./search-index.ts for the semantics and the drift
 // history (QX-041/QX-044 chased the same inFence fix into two separate inline
@@ -265,6 +281,21 @@ export function registerTaskHandlers(
   // that writes the status AND the `complete` event together. The guard lives HERE, in Core, and
   // not in a Provider: "reaching done is gated" is task-lifecycle semantics, and pushing it into
   // each backend would leak gate meaning into every Provider (the ABI stays provider-agnostic).
+  //
+  // FIELD-PATCH + COMPLETION IN ONE CALL (gap-task-write-done-branch-drops-body, 2026-12-10):
+  // that arm used to forward ONLY `expectedStatus` into `runCompleteOutOfBand` — the rest of the
+  // patch (body, title, labels, parent, children, depends_on, goal_ac, extra) was dropped on the
+  // floor, while the response still said `ok`, `updatedAt` advanced, and a `complete` event was
+  // appended for a revision that never landed. That is hard rule 3b's exact shape: "accepted"
+  // and "applied" looked identical to a caller reading the response. The arm now performs TWO
+  // legs under ONE CAS base:
+  //   1. the Provider-field patch, written WITHOUT `status` (status stays put);
+  //   2. `runCompleteOutOfBand` (the lifecycle write + its `complete` event).
+  // Order matters: content FIRST, lifecycle SECOND. A failed content leg ⇒ the completion is
+  // never attempted, so no `complete` event can describe an unlanded revision (the harm in the
+  // 2026-12-10 finding). A failed completion leg after landed content is reported by NAME — the
+  // response is `isError:true` and says which leg landed and which failed; "accepted but dropped"
+  // has no arm left to hide in.
   server.registerTool(
     "task_write",
     {
@@ -275,6 +306,7 @@ export function registerTaskHandlers(
         "`labels` is an array of strings (replaces the full label set). " +
         "`status:'done'` is REFUSED unless `completeReason` is supplied: reaching done must carry a `complete` GateEvent, and a bare status write produces none. " +
         "`completeReason` (required with status=done, ≥8 non-whitespace chars) is the explicit out-of-band completion channel — it writes status=done AND appends the `complete` pass event in one step, recording your reason as its evidence. Use it for a task the normal gate cannot judge (e.g. `needs-human`, or no acceptance meter); use `lifecycle_complete` for a `ready` task with a meter. " +
+        "With status='done', any OTHER fields supplied in the same call (body, title, labels, parent, children, depends_on, goal_ac, extra) are applied too — the field patch lands first, then the completion; a failure names which leg failed and never returns success for a dropped field. " +
         "Returns the updated task object on success, or isError:true on CAS conflict, refusal, or other failure. " +
         "Proxies the Provider's own task_write tool (except for the status=done arm, which Core gates).",
       inputSchema: {
@@ -326,20 +358,97 @@ export function registerTaskHandlers(
               ],
             };
           }
+          // Split the lifecycle instruction (`status`) from the Provider-field patch. Everything
+          // in `fieldPatch` — body included — must LAND, not be accepted and dropped (hard rule
+          // 3b: `ok:true` + advanced `updatedAt` + a `complete` event must not describe a
+          // revision that never reached the file).
+          const { status: _statusInstruction, expectedStatus, ...fieldPatch } = patch;
+          const fieldNames = Object.keys(fieldPatch);
+          const hasFieldPatch = fieldNames.length > 0;
+          // ONE CAS base for BOTH legs: the caller's `expectedStatus` when supplied, else the
+          // status read immediately before the field write. Pinning it here means the two legs
+          // compare against the same expected state, so a concurrent status change between them
+          // fails closed instead of re-basing the lifecycle write on a state the caller never saw.
+          let casBase: string | undefined = expectedStatus;
+          if (hasFieldPatch) {
+            const current = await client.taskGet(id);
+            if (!current) throw new Error(`no such task: ${id}`);
+            casBase = expectedStatus ?? current.status;
+            // LEG 1 — content. Deliberately does NOT carry `status`: the status flip belongs to
+            // leg 2, where it is inseparable from its `complete` GateEvent. If this leg fails, the
+            // completion is never attempted, so no `complete` event can describe unlanded content.
+            try {
+              await client.taskWrite({ id, ...fieldPatch, expectedStatus: casBase, ...provenance });
+            } catch (err) {
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text" as const,
+                    text:
+                      `task_write failed on the FIELD-PATCH leg (${fieldNames.join(", ")}) for ${id}: ` +
+                      `${(err as Error)?.message ?? String(err)}\n` +
+                      `The COMPLETION leg was NOT attempted: status is unchanged and no \`complete\` GateEvent was appended.`,
+                  },
+                ],
+              };
+            }
+          }
           const cfg = loadConfig();
           const logPath = resolveGateLogPath(cfg.workspaceRoot, {});
-          const result = await runCompleteOutOfBand({
-            client: client as unknown as Parameters<typeof runCompleteOutOfBand>[0]["client"],
-            id,
-            logPath,
-            workspaceRoot: cfg.workspaceRoot,
-            reason: completeReason,
-            expectedStatus: (patch as { expectedStatus?: string }).expectedStatus,
-            ...provenance,
-          });
+          let result: Awaited<ReturnType<typeof runCompleteOutOfBand>>;
+          try {
+            // LEG 2 — the lifecycle write + its `complete` event, still on the same CAS base.
+            result = await runCompleteOutOfBand({
+              client: client as unknown as Parameters<typeof runCompleteOutOfBand>[0]["client"],
+              id,
+              logPath,
+              workspaceRoot: cfg.workspaceRoot,
+              reason: completeReason,
+              expectedStatus: casBase,
+              ...provenance,
+              log: mcpProgress,
+            });
+          } catch (err) {
+            process.exitCode = 0; // MCP is long-running: never leak the lifecycle helper's exitCode
+            // The status write may have landed before the throw (e.g. the event append failing
+            // after it), so REPORT the observed status instead of asserting which way it went —
+            // 硬规则 3b: "unreadable" must not be shaped like either verdict.
+            let observed = "unreadable (the re-read also failed)";
+            try {
+              observed = (await client.taskGet(id))?.status ?? "unreadable (no task status)";
+            } catch { /* keep the unreadable marker */ }
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text" as const,
+                  text:
+                    `task_write failed on the COMPLETION leg for ${id}: ${(err as Error)?.message ?? String(err)}\n` +
+                    (hasFieldPatch
+                      ? `The FIELD-PATCH leg (${fieldNames.join(", ")}) ALREADY LANDED. `
+                      : "") +
+                    `Status observed after the failure: "${observed}". ` +
+                    `A \`complete\` GateEvent may or may not have been appended — read ${logPath} before retrying.`,
+                },
+              ],
+            };
+          }
           process.exitCode = 0; // MCP is long-running: never leak the lifecycle helper's exitCode
           if (!result.ok) {
-            return { isError: true, content: [{ type: "text" as const, text: result.reason }] };
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text" as const,
+                  text:
+                    (result.reason as string) +
+                    (hasFieldPatch
+                      ? `\n[task_write legs: the FIELD-PATCH leg (${fieldNames.join(", ")}) LANDED; the COMPLETION leg FAILED ⇒ status is NOT done and no \`complete\` GateEvent was appended.]`
+                      : ""),
+                },
+              ],
+            };
           }
           // Same response shape as every other task_write arm (`structuredContent.task`) — the
           // completion channel is a route for one field, not a differently-shaped verb.
@@ -689,7 +798,7 @@ export function registerLifecycleHandlers(
         process.env.QUAY_ACCEPTANCE_CWD = cfg.workspaceRoot;
         // actorKind:"mcp" — same reason as task_write's own stamp: this handler IS the MCP surface
         // (gap-task-status-events-abi-writes-and-creation).
-        const result = await runComplete({ client: client as unknown as Parameters<typeof runComplete>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp" });
+        const result = await runComplete({ client: client as unknown as Parameters<typeof runComplete>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp", log: mcpProgress });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -722,7 +831,7 @@ export function registerLifecycleHandlers(
       try {
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
-        const result = await runAdjudicate({ client: client as unknown as Parameters<typeof runAdjudicate>[0]['client'], id, logPath });
+        const result = await runAdjudicate({ client: client as unknown as Parameters<typeof runAdjudicate>[0]['client'], id, logPath, log: mcpProgress });
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
           structuredContent: result as unknown as Record<string, unknown>,
@@ -756,7 +865,7 @@ export function registerLifecycleHandlers(
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
         process.env.QUAY_ACCEPTANCE_CWD = cfg.workspaceRoot;
-        const result = await runPromote({ client: client as unknown as Parameters<typeof runPromote>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp" });
+        const result = await runPromote({ client: client as unknown as Parameters<typeof runPromote>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp", log: mcpProgress });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -793,7 +902,7 @@ export function registerLifecycleHandlers(
       try {
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
-        const result = await runRetreat({ client: client as unknown as Parameters<typeof runRetreat>[0]['client'], id, reason, logPath, actorKind: "mcp" });
+        const result = await runRetreat({ client: client as unknown as Parameters<typeof runRetreat>[0]['client'], id, reason, logPath, actorKind: "mcp", log: mcpProgress });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -940,6 +1049,10 @@ export function registerGoalHandlers(
         superseded_by: z.array(z.string()).optional(),
         body: z.string().optional(),
         disposeOld: z.object({ id: z.string(), to: z.enum(["achieved", "superseded"]) }).optional(),
+        // The record's OWN acceptance deadline (ms) — the top rung of `resolveAcceptanceTimeout`.
+        // Declared here because zod STRIPS unknown keys: without it the field would be dropped on the
+        // aggregator and never reach the provider, silently (tasks/gap-ac908-…).
+        timeoutMs: z.number().int().positive().optional(),
       },
     },
     async ({ provider, id, ...patch }) => {
@@ -1191,6 +1304,7 @@ export function registerActionHandlers(
         channel,
         payloadObj,
         mockLogPath: envMockLogPath,
+        log: mcpProgress,
       });
       const combined = { ...payloadObj, channel, ...result };
       return {

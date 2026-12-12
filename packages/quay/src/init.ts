@@ -47,7 +47,7 @@ import {
   userScopedInstallReading,
   type ProjectScopedVersionReading,
   type UserScopedInstallReading,
-} from "./loaded-version.ts";
+} from "./core/loaded-version.ts";
 // The fresh-install provider EXTENSION POINT (gap-init-ts-4214-line-slice-with-extension-point-
 // first): every provider-specific line of the `providers:` section is rendered by a descriptor
 // registered in init-provider-registry.ts. ⛔ This file must never name a concrete provider here —
@@ -857,9 +857,10 @@ export interface InitResult {
   /** The explicit install-steps text a fresh install prints (`printInstallSteps`). */
   installSteps?: string;
   /**
-   * The delivery-surface paths this run ADDED on a valid-config rerun (the Codex trio and/or
-   * `.gitignore`) — `gap-quay-init-rerun-skips-delivery-surface-convergence`. Empty when nothing was
-   * missing (a second run reports nothing) and absent on outcome paths that never converge.
+   * The delivery-surface paths this run ADDED on a valid-config rerun (the host guide /
+   * `.agents/skills` and/or `.gitignore`) — `gap-quay-init-rerun-skips-delivery-surface-convergence`.
+   * Empty when nothing was missing (a second run reports nothing) and absent on outcome paths that
+   * never converge.
    */
   deliverySurfaceAdded?: string[];
   /** `.gitignore` convergence warnings (e.g. the runtime-artifact manifest could not be read). */
@@ -997,6 +998,14 @@ export interface InitOptions {
    *                        a NON-interactive one DECLINES (never sweeps a user's uncommitted work).
    */
   autoCommitConfig?: "yes" | "no" | "prompt";
+  /**
+   * `--agents-skills`: the explicit DEV SWITCH that populates the `.agents/skills` workspace
+   * fallback with symlinks into `<pluginRoot>/skills/`. OFF by default — a normal init lays the
+   * directory down EMPTY because agy normally resolves the installed plugin's skills, and a
+   * per-project symlink farm is a second skill-delivery path that can drift from the plugin's
+   * (2026-12-07 decision). Existing entries are never overwritten.
+   */
+  agentsSkills?: boolean;
 }
 
 /**
@@ -1590,69 +1599,17 @@ export function generateLaunchSettingsContent(): string {
 }
 
 /**
- * Generate the `.codex/config.toml` content laid down by `quay init` (AC-932): register the quay MCP
- * server over stdio, with `cwd` pinned to the init TARGET root and `args` naming the INSTALLED dist
- * bundle — never the dev-tree source `packages/quay/bin/quay.ts` (the AC-931 publish surface).
- *
- * `cwd` is the load-bearing half (SPEC-codex-long-term-support-2026-10-29 §3.2): codex-cli resolves
- * relative `args` against the SESSION working directory, so a consumer project that omits `cwd` gets a
- * server that ENOENTs silently from any subdirectory. The value is computed at runtime from `root`,
- * never baked in — a hardcoded host path is exactly what AC-932's reverse arm forbids.
- *
- * When `pluginRoot` is known (the real install path: `/quay:init` runs from the installed plugin and
- * carries `CLAUDE_PLUGIN_ROOT`), `args[0]` is the absolute `<pluginRoot>/vendor/quay/dist/quay.js`
- * (the same bundle `plugin/.mcp.json` names for Claude Code). Without a plugin root there is no
- * spawnable absolute path to compute, so the RELATIVE artifact name is laid down with the comment
- * saying to re-run with `--plugin-root` — never an invented path (硬规则 3b).
- *
- * `default_tools_approval_mode = "approve"` is the other load-bearing half
- * (gap-codex-host-config-approval-policy-blocks-mcp): codex-cli's session approval policy defaults to
- * `never`, under which every quay MCP tool call is refused before the server is even spawned. The
- * MCP-server-scoped key that unblocks those calls is `default_tools_approval_mode` (enum
- * `auto`/`prompt`/`writes`/`approve`) — NOT the top-level profile key `approval_policy`, which codex
- * 0.165.0 warns is "ignored" under `[mcp_servers.quay]` (verified: `approval_policy = "on-request"`
- * leaves `task_list` refused; `default_tools_approval_mode = "approve"` lets `task_list` complete).
- * `approve` auto-approves the quay MCP tools, which is the only value that actually fixes the silent
- * skip under `approval: never`; the value is emitted verbatim so the reverse arm can flip it.
- */
-export function generateCodexConfigToml(root: string, pluginRoot?: string | null): string {
-  const cwd = path.resolve(root);
-  const runtime = pluginRoot
-    ? path.join(pluginRoot, "vendor", "quay", "dist", "quay.js")
-    : "vendor/quay/dist/quay.js";
-  return [
-    "# Project-scoped Codex configuration laid down by `quay init` (AC-932).",
-    "#",
-    "# Registers the quay MCP server over stdio. `cwd` pins the server's working directory to THIS",
-    "# project root — codex-cli resolves relative `args` against the session working directory, so",
-    "# without an explicit `cwd` the server ENOENTs silently from a subdirectory",
-    "# (SPEC-codex-long-term-support-2026-10-29 §3.2).",
-    "#",
-    "# `default_tools_approval_mode = \"approve\"` is REQUIRED: codex-cli's session approval policy",
-    "# defaults to `never`, which refuses every quay MCP tool call before the server is spawned",
-    "# (gap-codex-host-config-approval-policy-blocks-mcp). `approve` auto-approves the quay MCP tools",
-    "# so `task_list`/`task_get`/`task_write` complete under `approval: never`.",
-    "#",
-    "# `args[0]` names the INSTALLED dist bundle (vendor/quay/dist/quay.js) — the AC-931 publish",
-    "# surface — never the dev-tree source. Re-run `quay init --plugin-root <root>` if the plugin",
-    "# root could not be resolved and the relative path below is not spawnable.",
-    "",
-    "[mcp_servers.quay]",
-    'command = "node"',
-    `args = [${JSON.stringify(runtime)}, "mcp"]`,
-    `cwd = ${JSON.stringify(cwd)}`,
-    'default_tools_approval_mode = "approve"',
-    "",
-  ].join("\n");
-}
-
-/**
- * The SHIPPED `AGENTS.md` template for CONSUMER projects (AC-932) — the ONE authored copy of the
- * Codex-facing resident guide, byte-identical to the checked-in `plugin/.codex/AGENTS.md` (the same
+ * The SHIPPED `AGENTS.md` template for CONSUMER projects — the ONE authored copy of the
+ * host-facing resident guide, byte-identical to the checked-in `plugin/.codex/AGENTS.md` (the same
  * executable invariant as its launch.settings.json / profiles.yml siblings; the duplication is
  * packaging, not preference — see `generateProfilesContent`). Concise by design: the repeatable
  * workflows and the operator/directive lifecycle policy stay in `plugin/skills/`; this file only
- * POINTS at them, so it carries no drift-prone policy text to copy (the AC-932 single-source guard).
+ * POINTS at them, so it carries no drift-prone policy text to copy.
+ *
+ * ⛔ Since the 2026-12-07 user-space decision this template says the MCP server is supplied by the
+ * USER-LEVEL host plugin. It deliberately does NOT tell an agent to read a project-scoped
+ * `.codex/config.toml` — `quay init` writes no such file any more (a second project-scoped server
+ * definition pins a path that drifts and create-if-absent never converges).
  */
 export function generateAgentsMd(): string {
   return AGENTS_MD_TEMPLATE;
@@ -1661,7 +1618,7 @@ export function generateAgentsMd(): string {
 const AGENTS_MD_TEMPLATE = [
   "# AGENTS.md",
   "",
-  "Durable guidance for an AI agent (e.g. Codex) operating in THIS project. Laid down by",
+  "Durable guidance for an AI agent (e.g. Codex, agy) operating in THIS project. Laid down by",
   "`quay init`. Concise by design — the repeatable workflows live in the quay Skills, not here.",
   "",
   "## What this project uses",
@@ -1670,68 +1627,118 @@ const AGENTS_MD_TEMPLATE = [
   "authoritative through the Provider ABI (`.quay/config.yml`); transcripts and session notes",
   "are diagnostic context, never authoritative state.",
   "",
-  "## The quay MCP server",
+  "## The quay MCP server (supplied at USER scope)",
   "",
-  "Prefer the quay MCP server registered in `.codex/config.toml`: tools `task_list`,",
-  "`task_get`, `task_check`, `task_write`. If it is unavailable, degrade explicitly to the quay",
-  "CLI read path — never skip an authorization or a check because the MCP server is down.",
+  "The quay MCP server is supplied ONCE at user scope by the installed quay host plugin — NOT by",
+  "a project-scoped `.codex/config.toml`. `quay init` deliberately writes no project-level",
+  "`[mcp_servers.quay]` table and no `default_tools_approval_mode`: a second project-scoped",
+  "definition pins a server path that drifts from the user-level install, and create-if-absent",
+  "never converges (2026-12-07 decision).",
+  "",
+  "Tools: `task_list`, `task_get`, `task_check`, `task_write`. If the server is unavailable,",
+  "degrade explicitly to the quay CLI read path — never skip an authorization or a check because",
+  "the MCP server is down.",
+  "",
+  "CodeBuddy reaches the SAME server MCP-ONLY: it receives the quay task-management tools and NO",
+  "skill (it is never an execution host), so register it once at user scope with",
+  "`bash plugin/scripts/codebuddy-mcp-install.sh` (idempotent; other MCP entries are untouched) and",
+  "judge it with `bash plugin/scripts/codebuddy-stage1-selfcheck.sh` (exit 3 = not evaluated).",
   "",
   "## quay Skills (invoke explicitly)",
   "",
-  "- `$quay-task-operator` — bounded, human-authorized task read/check/create/edit transaction.",
-  "- `$quay-directive` — record a directive as a task-canonical `label:directive` task.",
+  "- `$quay-task-operator` (Claude/Codex) or `/quay-task-operator` (agy) — bounded,",
+  "  human-authorized task read/check/create/edit transaction.",
+  "- `$quay-directive` (Claude/Codex) or `/quay-directive` (agy) — record a directive as a",
+  "  task-canonical `label:directive` task.",
   "",
-  "The skills are single-sourced in the quay plugin (`plugin/skills/`); `.agents/skills/` is the",
-  "Codex host surface and carries no copied policy.",
+  "The skills are single-sourced in the quay plugin (`plugin/skills/`). `.agents/skills/` is the",
+  "agy workspace FALLBACK and is normally empty (agy resolves the installed plugin's skills);",
+  "`quay init --agents-skills` populates it with symlinks for a source-tree dev session. It",
+  "carries no copied policy.",
 ].join("\n") + "\n";
 
 /**
- * `writeCodexTrioIfAbsent` — create-if-absent laydown of the Codex host trio (`.codex/config.toml`,
- * the `.agents/skills` host directory, and `AGENTS.md`). Returns the relative paths ACTUALLY created
- * this run (empty when all three pre-existed) so a caller can report them. Never overwrites: an
- * existing file is the consumer's own and is left byte-identical (the same discipline as
- * `.claude/launch.settings.json`).
+ * `writeHostGuideIfAbsent` — create-if-absent laydown of the host-facing surface:
+ *   · `.agents/skills/` — the agy WORKSPACE FALLBACK directory. It is kept (agy resolves it when
+ *     the installed plugin's skills are not reachable), but by DEFAULT it is laid down EMPTY: agy
+ *     normally resolves the installed plugin's skills, and a symlink farm in every project would be
+ *     a second skill-delivery path that can disagree with the plugin's (2026-12-07 decision).
+ *   · `AGENTS.md` — the resident guide (see `generateAgentsMd`).
+ *
+ * ⛔ It writes NO `.codex/config.toml`: the MCP server is supplied by the USER-LEVEL host plugin,
+ * and a project-scoped `[mcp_servers.quay]` table is a second, drifting server definition that
+ * create-if-absent can never converge (2026-12-07 decision).
+ *
+ * `agentsSkills` is the explicit DEV SWITCH (`quay init --agents-skills`): when true, every skill
+ * directory under `<pluginRoot>/skills/` is symlinked into `.agents/skills/`. It is OFF by default,
+ * so a normal init writes no symlinks. Existing entries are never overwritten (the same
+ * create-if-absent discipline as every other item).
+ *
+ * Returns the relative paths ACTUALLY created this run (empty when everything pre-existed) so a
+ * caller can report them.
  */
-function writeCodexTrioIfAbsent(root: string, pluginRoot?: string | null): string[] {
+function writeHostGuideIfAbsent(
+  root: string,
+  opts: { pluginRoot?: string | null; agentsSkills?: boolean } = {},
+): { added: string[]; warnings: string[] } {
   const added: string[] = [];
-  const codexConfigPath = path.join(root, ".codex", "config.toml");
-  if (!fs.existsSync(codexConfigPath)) {
-    fs.mkdirSync(path.dirname(codexConfigPath), { recursive: true });
-    fs.writeFileSync(codexConfigPath, generateCodexConfigToml(root, pluginRoot), "utf8");
-    added.push(".codex/config.toml");
-  }
+  const warnings: string[] = [];
   const agentsSkillsDir = path.join(root, ".agents", "skills");
   if (!fs.existsSync(agentsSkillsDir)) {
     fs.mkdirSync(agentsSkillsDir, { recursive: true });
     added.push(".agents/skills");
+  }
+  if (opts.agentsSkills) {
+    const skillsRoot = opts.pluginRoot ? path.join(opts.pluginRoot, "skills") : null;
+    if (!skillsRoot || !fs.existsSync(skillsRoot)) {
+      // "could not look" must not read as "nothing to link" (硬规则 3b).
+      warnings.push(
+        `--agents-skills requested but the plugin skills directory could not be resolved (${skillsRoot ?? "no plugin root"}) — no symlinks written`,
+      );
+    } else {
+      let linked = 0;
+      for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const linkPath = path.join(agentsSkillsDir, entry.name);
+        if (fs.existsSync(linkPath) || fs.lstatSync(linkPath, { throwIfNoEntry: false })) continue;
+        fs.symlinkSync(path.relative(agentsSkillsDir, path.join(skillsRoot, entry.name)), linkPath, "dir");
+        linked += 1;
+      }
+      if (linked > 0 && !added.includes(".agents/skills")) added.push(".agents/skills");
+    }
   }
   const agentsMdPath = path.join(root, "AGENTS.md");
   if (!fs.existsSync(agentsMdPath)) {
     fs.writeFileSync(agentsMdPath, generateAgentsMd(), "utf8");
     added.push("AGENTS.md");
   }
-  return added;
+  return { added, warnings };
 }
 
 /**
  * `convergeDeliverySurface` — the RERUN half of the delivery-surface laydown
  * (gap-quay-init-rerun-skips-delivery-surface-convergence). An existing project with a VALID config
  * used to reach only the config reconcile and never the create-if-absent delivery surface, so the
- * Codex trio and the `.gitignore` runtime rules added by a later version never reached it. This runs
+ * host guide and the `.gitignore` runtime rules added by a later version never reached it. This runs
  * the same create-if-absent writes the fresh path runs — WITHOUT overwriting any pre-existing file —
  * and reports what it added. `.gitignore` is reported as added whenever `ensureGitignore` appended
  * its blocks (idempotent: a second run reports nothing).
+ *
+ * ⛔ It never writes a project-scoped `.codex/config.toml` and never deletes one: an existing file is
+ * the consumer's own (the user-space decision, 2026-12-07 — init writes no MCP registration at all).
  */
 function convergeDeliverySurface(
   root: string,
-  opts: { pluginRoot?: string | null; runtimeArtifactsManifest?: string | null; log?: (l: string) => void } = {},
+  opts: { pluginRoot?: string | null; agentsSkills?: boolean; runtimeArtifactsManifest?: string | null; log?: (l: string) => void } = {},
 ): { added: string[]; warnings: string[] } {
   const say = opts.log ?? ((l: string) => console.log(l));
-  const added = writeCodexTrioIfAbsent(root, opts.pluginRoot);
+  const host = writeHostGuideIfAbsent(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills });
+  const added = host.added;
   for (const p of added) say(`  added: ${p}`);
+  for (const w of host.warnings) say(`  WARNING: ${w}`);
   const gi = ensureGitignore(root, { runtimeArtifactsManifest: opts.runtimeArtifactsManifest, log: say });
   if (gi.wrote) added.push(".gitignore");
-  return { added, warnings: gi.warnings };
+  return { added, warnings: [...host.warnings, ...gi.warnings] };
 }
 
 /** Build the `<project>-<role>` session-name prefix. Mirrored (same rule, same output) by
@@ -2244,7 +2251,7 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     });
     // ── Delivery-surface convergence on RERUN (gap-quay-init-rerun-skips-delivery-surface-convergence) ──
     // A valid config used to stop here and never reach the create-if-absent laydown the fresh path
-    // runs, so the Codex trio and the `.gitignore` runtime rules added by a later version never
+    // runs, so the host guide and the `.gitignore` runtime rules added by a later version never
     // reached an already-initialized project. Run the same create-if-absent writes now — WITHOUT
     // overwriting anything — and report what was added so the fix is observable, never silent.
     // ⛔ `--dry-run` writes nothing, so it records no added paths (its job is the plan, not the disk).
@@ -2252,7 +2259,7 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     let deliverySurfaceWarnings: string[] = [];
     if (!opts.dryRun) {
       const manifest = opts.pluginRoot ? path.join(opts.pluginRoot, "scripts", "quay-runtime-artifacts.txt") : null;
-      const converged = convergeDeliverySurface(root, { pluginRoot: opts.pluginRoot, runtimeArtifactsManifest: manifest, log: say });
+      const converged = convergeDeliverySurface(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills, runtimeArtifactsManifest: manifest, log: say });
       deliverySurfaceAdded = converged.added;
       deliverySurfaceWarnings = converged.warnings;
     }
@@ -2419,12 +2426,15 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
     writeClaudeSettings(settingsPath, readPluginName(opts.pluginRoot));
 
-    // ── The Codex host trio (AC-932) ──────────────────────────────────────────────────────────────
-    // `.codex/config.toml` (MCP registration, cwd = THIS target root) + the `.agents/skills` host
-    // directory + `AGENTS.md`. All three are CREATE-IF-ABSENT, like launch.settings.json: an existing
-    // file is the consumer's own and is left alone (a config.toml already present must not be clobbered).
-    // The write is the SAME single helper the valid-config rerun path uses (硬规则 5b — one writer).
-    writeCodexTrioIfAbsent(root, opts.pluginRoot);
+    // ── The host-facing surface (user-space model, 2026-12-07) ────────────────────────────────────
+    // `.agents/skills/` (the agy workspace fallback, EMPTY by default) + `AGENTS.md` (the resident
+    // guide). ⛔ NO `.codex/config.toml`: the MCP server is supplied by the USER-LEVEL host plugin, and
+    // a project-scoped `[mcp_servers.quay]` table would be a second, drifting server definition.
+    // Both writes are CREATE-IF-ABSENT, like launch.settings.json: an existing file is the consumer's
+    // own and is left alone. The write is the SAME single helper the valid-config rerun path uses
+    // (硬规则 5b — one writer). `--agents-skills` is the explicit dev switch that also writes symlinks.
+    const hostSurface = writeHostGuideIfAbsent(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills });
+    for (const w of hostSurface.warnings) say(`  WARNING: ${w}`);
 
     // The `.quay/plugin` RETIREMENT (human ruling 2026-10-25): init no longer creates the guidance
     // link. A symlink left by an older init is deleted here; anything else at that name is the user's
@@ -2620,9 +2630,9 @@ export interface InitReport {
   /** Unrecognized top-level keys, PRESERVED and reported. */
   unknownKeys: string[];
   /**
-   * Delivery-surface paths added this run on a valid-config rerun (the Codex trio and/or
-   * `.gitignore`) — `gap-quay-init-rerun-skips-delivery-surface-convergence`. Empty when nothing was
-   * missing, so a second run reports no additions (AC3 idempotence).
+   * Delivery-surface paths added this run on a valid-config rerun (the host guide /
+   * `.agents/skills` and/or `.gitignore`) — `gap-quay-init-rerun-skips-delivery-surface-convergence`.
+   * Empty when nothing was missing, so a second run reports no additions (AC3 idempotence).
    */
   deliverySurfaceAdded: string[];
   /** The `.quay/plugin` retirement step's outcome (three required + auxiliary states, see `PluginLinkOutcome`). */

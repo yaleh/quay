@@ -35,7 +35,7 @@ import { repoRoot } from "./repo-root.ts";
 // `flagValue` is the shared one. ⚠️ one reading changes with it: `--root ""` used to fall back to
 // REPO_ROOT (the retired falsy form); it now resolves to cwd, exactly as `--root ""` already did at
 // every other `--root` caller — flagValue's documented contract.
-import { flagValue, resolveRoot } from "./gate-script-base.ts";
+import { flagValue, resolveRoot, isDirectEntry } from "./gate-script-base.ts";
 
 const REPO_ROOT = repoRoot();
 
@@ -144,7 +144,7 @@ function main(argv: string[]): number {
   return 1;
 }
 
-const isDirect = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isDirect = isDirectEntry(import.meta, undefined, "inner-idle-log");
 if (isDirect) {
   process.exit(main(process.argv.slice(2)));
 }

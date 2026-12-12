@@ -1,17 +1,17 @@
 // @test-group serial
-// goal-driver.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
+// goal-driver-s02.test.mjs — G6 (tasks/gap-goal-driver-mechanical-ring): goal 机械环的判定面单测。
 //
 // 覆盖四件事：①I2 的纯推导（goalAchievedFromRecords）；②真实机械环端到端（跑真的 goal-store CLI，
 // 非 fixture 注入 seam——载体有 verdict、evidence 不回写、I2 flip、draft 不动、无 tasks 写）；
 // ③cli/driver.ts 的 KINDS 与 kernel DRIVER_KINDS 集合一致（AC6）；
 // ④CLI 冒烟（--help / 未知参数）。
 //
-// Run: node --test plugin/test/goal-driver.test.mjs
+// Run: node --test plugin/test/goal-driver-s02.test.mjs
 // FURTHER SPLIT (gap-suite-split-15-over-30s-test-files, AC3): the two 'real ring' end-to-end tests
 // ('载体有 verdict…) and ('draft AC under active GOAL…') moved to goal-driver-s11.test.mjs together with
 // their section comments. This file has no module-level state and no hooks.
 
-// SPLIT from goal-driver.test.mjs by gap-suite-split-15-over-30s-test-files — shard 2/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
+// SPLIT from the former monolithic goal-driver test by gap-suite-split-15-over-30s-test-files — shard 2/6 (16 tests). Shared fixtures: ./helpers/goal-driver-harness.mjs (single source).
 
 import { test } from "node:test";
 import { DRIVER_KINDS, GOAL_ACCEPTANCE_ACTIVE_ENV, GOAL_ROUND_REL, KINDS, KNOWN_KINDS, assert, checkAchievedFailing, checkStaleness, fs, goalAchievedFromRecords, goalDriverRoutines, goalStoreAbs, os, path, readReadyPoolJudgment, repoRoot, runGapSpawnPass, runGoalRound, runResidentQualityGateLoop, spawn, spawnSync, writeGoalFile } from "./helpers/goal-driver-harness.mjs";
@@ -74,7 +74,7 @@ test('runGapSpawnPass: halt ⇒ 0；资源门 WAIT ⇒ 0；cap 读配置；llm_i
 });
 
 
-test('runGapSpawnPass: 超时 spawn 的 outcome 含 stdout 尾部（诊断面，⛔ 恒 null 即假）', () => {
+test('runGapSpawnPass: 超时 spawn 的输出与 timedOut footer 落在 logPath（诊断面，⛔ 恒空即假）', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-driver-timeout-'));
   try {
     const records = [
@@ -82,23 +82,37 @@ test('runGapSpawnPass: 超时 spawn 的 outcome 含 stdout 尾部（诊断面，
       { id: 'AC-001', goal: 'GOAL-001', title: 'a1', expect: 'e1', status: 'active' },
     ];
     const gaps = [{ goal: 'GOAL-001', ac: 'AC-001', state: 'gap', taskCount: 0 }];
-    // 假 worker：先打唯一 marker 到 stdout，再睡 5s ⇒ 在 200ms 预算下必然超时（ETIMEDOUT），
-    // 且 spawnSync 超时仍返回已缓冲的 stdout（实测：dt≈200ms、timedOut=true、stdout=marker）。
+    // 假 worker：先打唯一 marker 到 stdout，再睡 5s ⇒ 在 200ms 预算下必然被后台监督链 SIGKILL。
+    // 诊断面从轮记录的 outcome 字段搬到了 `logPath` 文件（spawn 改为 detached 只起不等，
+    // gap-meta-goaldriverroutines）：marker 与退出 footer 都必须在那份文件里。
     const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'goal-driver-tbin-'));
     const fake = path.join(binDir, 'fake-gap-worker');
     fs.writeFileSync(fake, '#!/bin/sh\necho "FAKE-GAP-WORKER-STDOUT-MARKER"\nsleep 5\n', { mode: 0o755 });
+    const t0 = Date.now();
     const r = runGapSpawnPass(gaps, records, tmp, {
       gapWorkerCmd: fake,
       resourceGateArgv: ['true'],
       spawnCap: 1,
       gapWorkerTimeoutMs: 200,  // 200ms << 5s ⇒ 必然超时（显式参数注入小预算作测试缝）
     });
+    const dt = Date.now() - t0;
     assert.equal(r.spawned, 1);
     assert.equal(r.outcomes.length, 1);
     const o = r.outcomes[0];
-    assert.equal(o.timedOut, true, '假 worker 睡 5s 而预算 200ms ⇒ timedOut=true');
-    assert.ok(o.stdout != null, '超时 outcome 必须带 stdout（⛔ 恒 null 即假，硬规则 3b）');
-    assert.ok(o.stdout.includes('FAKE-GAP-WORKER-STDOUT-MARKER'), 'stdout 含假 worker 的输出（可归因到哪一步）');
+    assert.equal(o.state, 'launched', '起得来 ⇒ launched（pid 同步拿到了）');
+    assert.ok(o.pid > 0, 'pid 要落进轮记录（下一次核对/清理的唯一抓手）');
+    assert.ok(dt < 4_000, `本轮不等它退出（实测 dt=${dt}ms，子进程要睡 5s）`);
+    assert.ok(o.logPath, 'logPath 是诊断文件的唯一入口（⛔ 恒 null 即假）');
+    // 200ms 预算到 ⇒ 后台监督链 SIGKILL 整个进程组并写 footer；轮询到 footer 出现。
+    const deadline = Date.now() + 10_000;
+    let text = '';
+    while (Date.now() < deadline) {
+      text = fs.existsSync(o.logPath) ? fs.readFileSync(o.logPath, 'utf8') : '';
+      if (text.includes('spawn exit:')) break;
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    assert.ok(text.includes('FAKE-GAP-WORKER-STDOUT-MARKER'), '日志含假 worker 的输出（可归因到哪一步）');
+    assert.match(text, /spawn exit: code=\S+ signal=SIGKILL timedOut=true/, '超时 footer 落盘（⛔ 静默超时）');
     fs.rmSync(binDir, { recursive: true, force: true });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

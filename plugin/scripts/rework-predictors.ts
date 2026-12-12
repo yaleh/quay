@@ -77,6 +77,7 @@ import { repoRoot, mainCheckoutRoot } from "./repo-root.ts";
 // `NaN` where their declared field type is a plain `number` and they do so VISIBLY (`?? Number.NaN`),
 // which is this report's established sentinel for a quantity it could not read (`mean`, `max`).
 import { median } from "./median.ts";
+import { quantile } from "./dist-stats.ts";
 export { median };
 
 // ── The four-state `final_state` judgement (the dead-value trap lives here) ──────────────────────────
@@ -278,13 +279,12 @@ export function mean(xs: number[]): number {
   return xs.reduce((a, b) => a + b, 0) / xs.length;
 }
 
-/** Nearest-rank quantile (q in [0,1]) on the sorted sample — deterministic, no interpolation. */
-export function quantile(xs: number[], q: number): number {
-  if (xs.length === 0) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
-  const idx = Math.min(s.length - 1, Math.max(0, Math.ceil(q * s.length) - 1));
-  return s[idx];
-}
+// `quantile` is the SHARED leaf's statistic (`plugin/scripts/dist-stats.ts`, routine finding
+// `percentile-two-index-conventions`): ONE index convention (`ceil(p·n) − 1`) and ONE empty policy
+// (`null` — this file's copy used to answer `NaN`, the third sentinel). Its call sites below decode
+// explicitly where their field is a `number`, exactly as `median(...) ?? Number.NaN` does for the
+// median. ⛔ Do not re-declare it here.
+export { quantile };
 
 /** Average ranks, ties sharing the mean rank (the standard tie correction). */
 export function rank(xs: number[]): number[] {
@@ -373,9 +373,12 @@ export function permutationTest(x: number[], y: number[], permutations: number, 
     observed,
     permutations,
     seed,
-    nullP50: quantile(finite, 0.5),
-    nullP95: quantile(finite, 0.95),
-    nullP99: quantile(finite, 0.99),
+    // The statistic's empty policy is the leaf's `null`; these fields are `number`, so the decode
+    // is EXPLICIT here (the `median(...) ?? Number.NaN` convention) — a constant vector's `null*`
+    // shape is reported as NaN, as this function's contract states.
+    nullP50: quantile(finite, 0.5) ?? Number.NaN,
+    nullP95: quantile(finite, 0.95) ?? Number.NaN,
+    nullP99: quantile(finite, 0.99) ?? Number.NaN,
     nullMax: finite.length ? Math.max(...finite) : NaN,
     pValue: (ge + 1) / (finite.length + 1),
   };
@@ -502,7 +505,10 @@ export function readFilers(root: string): Map<string, { author: string; date: st
   const out = new Map<string, { author: string; date: string }>();
   let text = "";
   try {
-    text = execFileSync("git", ["log", "--diff-filter=A", "--format=@COMMIT@%H|%an|%aI", "--name-only", "--", "tasks/"], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): a
+    // C-quoted non-ASCII path fails the `startsWith("tasks/")` / `.md` tests below, so the filer +
+    // filing date silently drop out and the factor reports as unobservable for that task.
+    text = execFileSync("git", ["-c", "core.quotepath=false", "log", "--diff-filter=A", "--format=@COMMIT@%H|%an|%aI", "--name-only", "--", "tasks/"], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 1 << 28,
@@ -637,7 +643,7 @@ export function buildDataset(opts: BuildOptions): Dataset {
     summary: {
       tasks: rows.length,
       median: median(executions) ?? Number.NaN,
-      p90: quantile(executions, 0.9),
+      p90: quantile(executions, 0.9) ?? Number.NaN,
       mean: mean(executions),
       max: executions.length ? Math.max(...executions) : NaN,
       maxTaskId,

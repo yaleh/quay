@@ -32,8 +32,11 @@ import {
   ROUND_CLASSES,
   UNCLASSIFIED_PREFIX,
   LINK_ORDER,
+  ROUTINE_LINK_ORDER,
+  ROUTINE_SOURCE_PATH,
   EFFECT_KINDS,
   EFFECT_PREDICTION_METRICS,
+  FACT_OUTCOME_CLASS,
   classifyRoundFact,
   classifyRounds,
   readCarrier,
@@ -42,8 +45,10 @@ import {
   parseHostSpec,
   sharedCheckoutOf,
   isOnBranch,
+  linkValued,
   notEvaluated,
 } from "../scripts/discovery-closed-loop-report.ts";
+import { FACT_OUTCOMES, isFactOutcome } from "../scripts/driver-runtime.ts";
 import { renderRoutineTaskBody } from "../scripts/routine-file-gate.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -403,7 +408,13 @@ test("AC4: the ROUTINE FILING TEMPLATE writes the prediction, and the report's o
   assert.equal(read.prediction.metric, "concept_recurs_after_merge");
   assert.equal(read.prediction.expected, false);
   assert.equal(read.prediction.recorded_at, "2026-10-22T00:00:00.000Z", "recorded_at is the FILING round's ts — before any merge");
-  assert.match(String(read.prediction.statement), /walk-family/);
+  // ⛔ The STATEMENT names the concept's STABLE key (`<routine>|<findingId>`), not the free-text
+  // `subject` and never the literal `<none>`: the key is the value the report's post-merge recurrence
+  // reading counts on, so the prediction and the measurement name the same thing (task
+  // gap-routine-finding-task-effect-lineage, AC2).
+  assert.match(String(read.prediction.statement), /semantic-dedup-scan\|twin-symbols/);
+  assert.doesNotMatch(String(read.prediction.statement), /<none>/, "no identity field may name `<none>`");
+  assert.match(body, /^- concept_key：`semantic-dedup-scan\|twin-symbols`$/m, "the body carries the key the report reads");
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -478,6 +489,178 @@ test("every class in the declared vocabulary is producible, and each is its OWN 
   // …and the two budget classes are TWO keys: a calls refusal never lands in the usd bucket.
   assert.equal(seen["budget-blocked(calls)"], 2);
   assert.equal(seen["budget-blocked(usd)"], 2);
+});
+
+// ── ②b THE TYPED OUTCOME CONTRACT (gap-discovery-report-typed-outcome-classification) ──────────────
+//
+// The producer stamps the outcome as a STRUCTURED field (`fact.value.outcome`, vocabulary declared once
+// in `driver-runtime.ts` FACT_OUTCOMES); the report READS that word. These fixtures pin the READ half.
+// The WRITE half is pinned against the REAL producer in `probe-routine.test.mjs`, and the AC3
+// before/after captures pin both halves against the REAL carrier.
+//
+// What must be takeable-false: the typed word must DECIDE (⛔ prose), a token outside the vocabulary must
+// not borrow a class name, and «empty success» must never be readable as «did not run» (or the reverse).
+
+const typed = (outcome, over = {}) => fact({ value: { outcome }, ...over });
+
+test("AC1: the five required outcomes are five DIFFERENT classes read off the typed field", () => {
+  // The contract itself: exactly the five the task names, plus `unknown` (the explicit unreadable state).
+  assert.deepEqual([...FACT_OUTCOMES].sort(), ["disabled", "failed", "not-due", "ran-empty", "ran-with-clusters", "unknown"].sort());
+  for (const o of FACT_OUTCOMES) assert.ok(isFactOutcome(o), `${o} must be a member of the shared vocabulary`);
+
+  // Each token maps to its OWN class…
+  const classes = FACT_OUTCOMES.map((o) => classifyRoundFact(typed(o), rec(), "r"));
+  assert.equal(new Set(classes.map((c) => c.cls)).size, FACT_OUTCOMES.length, "no two outcomes may share a class");
+  // …and the class is read from the FIELD, so every one of them is labelled `typed-outcome`.
+  assert.deepEqual(classes.map((c) => c.source), FACT_OUTCOMES.map(() => "typed-outcome"));
+
+  assert.equal(classifyRoundFact(typed("ran-with-clusters"), rec(), "r").cls, "ran-with-clusters");
+  assert.equal(classifyRoundFact(typed("ran-empty"), rec(), "r").cls, "ran-empty");
+  assert.equal(classifyRoundFact(typed("not-due"), rec(), "r").cls, "not-due");
+  assert.equal(classifyRoundFact(typed("disabled"), rec(), "r").cls, "disabled");
+  assert.equal(classifyRoundFact(typed("failed"), rec(), "r").cls, "failed");
+  // `unknown` is its OWN class — ⛔ never one of the success/failure buckets (硬规则 3b).
+  assert.equal(classifyRoundFact(typed("unknown"), rec(), "r").cls, notEvaluated("fact-outcome-unknown"));
+  assert.ok(!ROUND_CLASSES.includes(notEvaluated("fact-outcome-unknown")));
+  // …and none of them wears the escape-hatch name.
+  for (const c of classes) assert.ok(!c.cls.startsWith(UNCLASSIFIED_PREFIX), `${c.cls} must be a named class`);
+});
+
+test("AC1 collapse control: the typed word DECIDES — prose in either direction is not consulted", () => {
+  // (a) an EMPTY SUCCESS whose reason reads like every refusal we know ⇒ still ran-empty.
+  const emptyWithRefusalProse = [
+    "disabled: loop.routines section absent or enabled:false — nothing spawned",
+    "not due: ran 30m ago within the 60m interval — nothing spawned",
+    "not-evaluated:budget-24h: 120 model call(s) in the trailing 24h",
+    "engine modules unresolved — OPEN_DISCOVERY_MODULES_UNRESOLVED: x",
+  ];
+  for (const reason of emptyWithRefusalProse) {
+    const c = classifyRoundFact(fact({ value: { outcome: "ran-empty" }, state: "verified", reason }), rec(), "r");
+    assert.equal(c.cls, "ran-empty", `an empty SUCCESS must not be re-read as a refusal from its prose: ${reason}`);
+    assert.equal(c.source, "typed-outcome");
+  }
+
+  // (b) the REVERSE: a refusal/failure whose reason reads like a successful scan ⇒ its own word.
+  const successProse = "deep scan ran: 3 structured finding(s), 0 malformed, 2 shard(s), 4 record(s) appended";
+  assert.equal(classifyRoundFact(fact({ value: { outcome: "disabled" }, state: "not-evaluated", reason: successProse }), rec(), "r").cls, "disabled");
+  assert.equal(classifyRoundFact(fact({ value: { outcome: "not-due" }, state: "not-evaluated", reason: successProse }), rec(), "r").cls, "not-due");
+  const failedWithSuccessProse = classifyRoundFact(fact({ value: { outcome: "failed" }, state: "failed", reason: "deep scan ran: 0 structured finding(s)" }), rec(), "r");
+  assert.equal(failedWithSuccessProse.cls, "failed", "a FAILED round must never be readable as an empty success");
+  assert.equal(failedWithSuccessProse.source, "typed-outcome");
+
+  // (c) a SUCCESS whose reason merely QUOTES a refusal phrase is still a success (硬规则 2 按位置判定).
+  assert.equal(
+    classifyRoundFact(fact({ value: { outcome: "ran-with-clusters" }, state: "verified", reason: "engine modules unresolved in the scanned file — 1 finding" }), rec(), "r").cls,
+    "ran-with-clusters",
+  );
+});
+
+test("AC1: a token OUTSIDE the vocabulary is unclassified — ⛔ a success bucket, ⛔ a prose fallback", () => {
+  // `ran-emptied` would match the prose shape of a success; the invalid token must NOT reach that path.
+  const typo = classifyRoundFact(fact({ value: { outcome: "ran-emptied" }, state: "verified", reason: "deep scan ran: 0 structured finding(s), 0 malformed" }), rec(), "r");
+  assert.equal(typo.cls, `${UNCLASSIFIED_PREFIX}outcome:"ran-emptied")`);
+  assert.equal(typo.source, "invalid-outcome");
+  assert.ok(!ROUND_CLASSES.includes(typo.cls), "a shape the contract cannot read must not wear a declared class");
+
+  // A non-string token is the same "present but unreadable" shape.
+  const nonString = classifyRoundFact(fact({ value: { outcome: 0 }, state: "verified", reason: "ran" }), rec(), "r");
+  assert.equal(nonString.source, "invalid-outcome");
+  assert.ok(!["ran-with-clusters", "ran-empty"].includes(nonString.cls));
+});
+
+test("a record that PREDATES the contract is labelled legacy prose, never silently promoted", () => {
+  const legacy = classifyRoundFact(fact({ state: "not-evaluated", reason: "not due: ran 30m ago within the 60m interval" }), rec(), "r");
+  assert.equal(legacy.cls, "not-due");
+  assert.equal(legacy.source, "legacy-prose", "the lane that decided is a field, not a footnote");
+  // The pre-contract producer's own typed shape (`kind:"scan-round"` + cluster count) is still typed.
+  const preContractTyped = classifyRoundFact(fact({ value: { kind: "scan-round", clusters: { total: 0 } }, state: "verified", reason: "ran" }), rec(), "r");
+  assert.equal(preContractTyped.cls, "ran-empty");
+  assert.equal(preContractTyped.source, "typed-kind");
+});
+
+test("a PRE-CONTRACT probe Fact is classified from its structured `triggerState`, not from its prose", () => {
+  // The probe track carried these fields long before `value.outcome` existed — MEASURED on the real
+  // carrier, its not-due rows read «within durable last-run window … — not re-fired», which NO prose
+  // rule matches. The structured read is what makes the historical carrier classifiable at all.
+  const notDue = classifyRoundFact(
+    fact({ value: { fired: false, triggerState: "not-due" }, state: "not-evaluated", reason: "within durable last-run window (ran 114m ago, interval 1440m) — not re-fired" }),
+    rec(), "r",
+  );
+  assert.equal(notDue.cls, "not-due");
+  assert.equal(notDue.source, "typed-kind");
+
+  const ran = classifyRoundFact(
+    fact({ value: { fired: true, triggerState: "fired", findings: 16, exit: 0 }, state: "verified", reason: "deep scan ran: 16 structured finding(s)" }),
+    rec(), "r",
+  );
+  assert.equal(ran.cls, "ran-with-clusters");
+  assert.equal(ran.detail.findings, 16);
+  assert.equal(ran.source, "typed-kind");
+
+  const empty = classifyRoundFact(
+    fact({ value: { fired: true, triggerState: "fired", findings: 0, exit: 0 }, state: "verified", reason: "deep scan ran: 0 structured finding(s)" }),
+    rec(), "r",
+  );
+  assert.equal(empty.cls, "ran-empty", "an empty success is `ran-empty`, ⛔ not a blocked/not-due state");
+
+  const failedRun = classifyRoundFact(
+    fact({ value: { fired: true, triggerState: "fired", exit: 0 }, state: "failed", reason: "unparseable probe output (exit 0)" }),
+    rec(), "r",
+  );
+  assert.equal(failedRun.cls, "failed");
+
+  // fired:false + blocked (halted / instrument absent / spec unreadable) is NOT a zero-finding success.
+  const blocked = classifyRoundFact(
+    fact({ value: { fired: false, triggerState: "blocked" }, state: "not-evaluated", reason: "halted: probe spawn suppressed" }),
+    rec(), "r",
+  );
+  assert.equal(blocked.cls, notEvaluated("fact-outcome-unknown"));
+  assert.equal(blocked.source, "typed-kind");
+
+  // Records older than `triggerState` carry only `fired`. A fired run is still classifiable…
+  const legacyFired = classifyRoundFact(
+    fact({ value: { fired: true, findings: 16 }, state: "verified", reason: "deep scan ran: 16 structured finding(s)" }),
+    rec(), "r",
+  );
+  assert.equal(legacyFired.cls, "ran-with-clusters");
+  assert.equal(legacyFired.source, "typed-kind");
+  // …but `fired:false` alone does NOT say WHY it did not fire (window vs halt vs absent instrument) ⇒
+  // `unknown`, ⛔ never `not-due` (硬规则 3b: an unreadable cause is not a passing-looking value).
+  const legacyNotFired = classifyRoundFact(
+    fact({ value: { fired: false }, state: "not-evaluated", reason: "within durable last-run window (ran 114m ago) — not re-fired" }),
+    rec(), "r",
+  );
+  assert.equal(legacyNotFired.cls, notEvaluated("fact-outcome-unknown"));
+});
+
+test("classifyRounds counts WHICH reading produced the classes (typed and prose are not one number)", () => {
+  const carrier = {
+    rel: "r", file: "r", present: true, lines: 2, malformed_lines: 0, reason: null,
+    records: [
+      { rec: { ts: "2026-10-12T00:00:00Z", facts: [{ name: "x", state: "verified", value: { outcome: "ran-empty" }, reason: "ran" }] }, line: 1 },
+      { rec: { ts: "2026-10-13T00:00:00Z", facts: [{ name: "x", state: "not-evaluated", value: {}, reason: "not due: x" }] }, line: 2 },
+    ],
+  };
+  const out = classifyRounds(carrier, "x", null);
+  assert.deepEqual(out.classes, { "ran-empty": 1, "not-due": 1 });
+  assert.deepEqual(out.sources, { "typed-outcome": 1, "legacy-prose": 1 });
+  assert.deepEqual(out.rows.map((r) => r.source), ["typed-outcome", "legacy-prose"]);
+});
+
+test("the report's --json exposes the class sources for the routine it classified", () => {
+  const root = tmpdir("typed-rounds");
+  git(root, ["init", "-q", "-b", "develop"]);
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  writeJsonl(root, ".quay/quality-round.jsonl", [
+    { ts: "2026-10-12T00:00:00Z", round: 1, facts: [{ name: "open-semantic-discovery", state: "verified", value: { outcome: "ran-with-clusters" }, reason: "ran: 2 findings" }] },
+    { ts: "2026-10-13T00:00:00Z", round: 2, facts: [{ name: "open-semantic-discovery", state: "not-evaluated", value: {}, reason: "not due: within window" }] },
+  ]);
+  const report = runReport(root);
+  const rounds = report.hosts[0].rounds;
+  assert.deepEqual(rounds.classes, { "ran-with-clusters": 1, "not-due": 1 });
+  assert.deepEqual(rounds.sources, { "typed-outcome": 1, "legacy-prose": 1 });
+  assert.equal(rounds.rows[0].source, "typed-outcome");
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("an unrecognised Fact keeps its own reason in the class name rather than joining a named bucket", () => {
@@ -742,8 +925,10 @@ test("a record with NO subject is never keyed: an empty component list must not 
     },
   ]);
   const f = findingBy(runReport(root).hosts[0], "F-nosubject");
-  assert.equal(f.concept_key, null, "an empty subject must yield NO key, not a key that matches everything");
-  assert.match(String(f.concept_key_reason), /non-empty-subject/);
+  // ⛔ `not-evaluated:<reason>`, never `null` and never `<none>`: an identity that could not be derived
+  // is a NAMED absence, so a consumer cannot read it as "a real key that happens to be empty" (AC2).
+  assert.match(String(f.concept_key), /^not-evaluated:/, "an empty subject must yield an explicit not-evaluated key, never a key that matches everything");
+  assert.match(String(f.concept_key), /non-empty-subject/);
   assert.equal(f.concept_key_from, null);
   // The verdict link still resolves — the record WAS found; it is only the SUBJECT that is absent.
   assert.equal(f.verifier, "real-duplication");
@@ -825,4 +1010,337 @@ test("a usage error exits 2 rather than printing an empty report", () => {
 
 test("LINK_ORDER is the AC3 chain, in the order the task states it", () => {
   assert.deepEqual([...LINK_ORDER], ["carrier", "verifier", "refuter", "task", "merge", "effect"]);
+});
+
+// ── ② THE TWO REPORT NEGATIVE CONTROLS (Plan: a mutated report input must never read as closed/pass) ──
+//
+// These were the Plan's SHARED-fixture requirement: (a) deleting `kind` from a report input, and
+// (b) breaking the finding→task join. Each must surface an explicit `not-evaluated` (or a failure) —
+// ⛔ neither may leave the report looking clean. Both controls run the REAL CLI over a REAL git repo
+// (the same fixture the AC5 cases use), and each carries its own positive control so the property is
+// takeable-false: the unmutated fixture MUST close, otherwise "the mutation did not close" proves
+// nothing (硬规则 2's zero-count half).
+
+test("report negative control (a): deleting `kind` from a portfolio line is `not-evaluated`, never a silent drop", () => {
+  const { root } = fixtureFinding({ laterTs: "2026-09-30T12:00:00.000Z" });
+
+  // POSITIVE CONTROL — the unmutated fixture: the chain closes and the carrier has no label-less line.
+  const clean = runReport(root);
+  const cleanHost = clean.hosts[0];
+  assert.equal(cleanHost.portfolio.kindless_lines, 0);
+  assert.equal(cleanHost.portfolio.not_evaluated, null, "an unmutated portfolio must carry no not-evaluated reading");
+  const cleanFinding = findingBy(cleanHost, "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.ok(cleanFinding, "premise: the fixture finding is in the chain");
+  assert.equal(cleanFinding.chain.closed, true, "premise: the unmutated fixture DOES close — otherwise the mutation proves nothing");
+
+  // MUTATION — delete `kind` from the (single) portfolio finding line.
+  const rel = path.join(root, ".quay", "discovery-portfolio.jsonl");
+  const rows = fs.readFileSync(rel, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  const mutated = rows.map((r) => { const { kind, ...rest } = r; return rest; });
+  fs.writeFileSync(rel, mutated.map((r) => `${JSON.stringify(r)}\n`).join(""));
+
+  const report = runReport(root);
+  const host = report.hosts[0];
+  const carrier = host.carriers.find((c) => c.rel === ".quay/discovery-portfolio.jsonl");
+  assert.equal(carrier.kindless_lines, 1, "the label-less line must be COUNTED on the carrier");
+  assert.equal(host.portfolio.kindless_lines, 1);
+  // ⛔ the label-less line is NOT an overlay line (the old `records − findings` arithmetic laundered it
+  // into the same bucket as a domain assignment)…
+  assert.equal(host.portfolio.overlay_lines, 0, "a label-less finding must not be counted as an overlay");
+  // …and the report says, in words, that it could not be read whole.
+  assert.match(String(host.portfolio.not_evaluated), /^not-evaluated:portfolio-lines-without-kind:1$/);
+  // ⛔ NOTHING may read as closed out of a population it could not classify.
+  assert.equal(host.portfolio.chain_population, 0, "a role-less line is not a finding the chain can judge");
+  assert.equal(host.findings.filter((f) => f.chain.closed).length, 0);
+});
+
+test("report negative control (b): a fix_task that does not resolve BREAKS the chain (no closed:true on a broken join)", () => {
+  const { root } = fixtureFinding({ laterTs: "2026-09-30T12:00:00.000Z" });
+
+  // POSITIVE CONTROL — the task file exists ⇒ the join is valued and the chain closes.
+  const clean = runReport(root);
+  const cleanFinding = findingBy(clean.hosts[0], "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.equal(cleanFinding.task_status, "done");
+  assert.equal(cleanFinding.chain.closed, true);
+
+  // MUTATION — the named fix task no longer resolves (renamed / never landed). Removing the working-tree
+  // file is enough: the report reads the store, not the commit.
+  fs.rmSync(path.join(root, "tasks", "gap-fixture-fix-landed.md"));
+
+  const report = runReport(root);
+  const f = findingBy(report.hosts[0], "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.ok(f, "the finding itself is still in the chain");
+  // The JOIN is a reading, not the row's id string: an id that resolves to nothing is not-evaluated…
+  assert.match(String(f.task_status), /^not-evaluated:no-task-file:/);
+  assert.match(String(f.task_id), /^not-evaluated:/, "the task LINK must carry the broken-join reason, not the bare id");
+  assert.equal(f.chain.complete, false);
+  assert.ok(f.chain.missing.includes("task"), `the broken join must be named in missing[] (got ${JSON.stringify(f.chain.missing)})`);
+  // ⛔ and the finding therefore cannot be closed/passed.
+  assert.equal(f.chain.closed, false);
+  assert.match(String(f.chain.closed_reason), /LINKS_NOT_VALUED/);
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// THE ROUTINE-FINDING LINEAGE
+// (task gap-routine-finding-task-effect-lineage)
+//
+// Six links, each its own state: finding → filing/task → task lifecycle → worker/fan-in/gate → merge →
+// post-merge effect. The positive case below proves the chain CAN close (so «the mutation did not
+// close» means something — 硬规则 2's zero-count half); each case after it removes EXACTLY ONE link and
+// asserts that link is `not-evaluated` while the others keep their values and the chain never closes.
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+const ROUTINE = "semantic-dedup-scan";
+const R_TASK = "gap-routine-semantic-dedup-scan-fixture-twin";
+const R_FINDING = "fixture-twin";
+const R_KEY = `${ROUTINE}|${R_FINDING}`;
+
+/** A REAL git repo + REAL carriers for one routine concept with EVERY link present. The only knobs are
+ *  the later scan (the observation window the effect reading depends on) and whether that scan carries
+ *  the same concept again. Every other link is built from the carrier shapes the producers actually
+ *  write (measured on this host 2026-12-10) — ⛔ not from a shape convenient for the reader. */
+function routineFixture({ laterScanTs = "2026-10-05T00:00:00.000Z", laterCarriesConcept = false } = {}) {
+  const taskId = R_TASK;
+  const { root, sha } = repoWithLandedFix(taskId, { date: "2026-10-01T00:00:00Z", prediction: PREDICT_NO_RECURRENCE });
+  const findingRecord = (extra = {}) => ({
+    ts: "2026-09-30T00:00:00.000Z",
+    kind: "finding",
+    routine: ROUTINE,
+    probe: ROUTINE,
+    runId: "semantic-dedup-scan-1",
+    findingId: R_FINDING,
+    concept_key: R_KEY,
+    dupKind: "same-symbol-multi-file",
+    symbols: ["walk"],
+    files: ["plugin/scripts/a.ts:1"],
+    verdict: "real-duplication",
+    rationale: "fixture: two files define the same walk",
+    suggestedAction: "extract",
+    ...extra,
+  });
+  const records = [
+    { ts: "2026-09-30T00:00:00.000Z", kind: "scan-round", routine: ROUTINE, probe: ROUTINE, runId: "semantic-dedup-scan-1", findings: 1 },
+    findingRecord(),
+    {
+      ts: "2026-09-30T00:00:00.000Z", kind: "filing-round", routine: ROUTINE, probe: ROUTINE, runId: "semantic-dedup-scan-1",
+      evaluated: true, candidates: 1, filed: [taskId], rejected: [],
+      dedup_state: [{ findingId: R_FINDING, taskId, accepted: true, state: "novel", matchedKey: "symbols:walk", reason: "accepted: actionable, novel, within rate" }],
+    },
+  ];
+  if (laterScanTs !== null) {
+    records.push({ ts: laterScanTs, kind: "scan-round", routine: ROUTINE, probe: ROUTINE, runId: "semantic-dedup-scan-2", findings: laterCarriesConcept ? 1 : 0 });
+    if (laterCarriesConcept) records.push(findingRecord({ ts: laterScanTs, runId: "semantic-dedup-scan-2" }));
+  }
+  writeJsonl(root, ".quay/routine-findings.jsonl", records);
+  writeJsonl(root, ".quay/task-status-events.jsonl", [
+    { schema: "task-status-event/v1", seq: 1, taskId, from: null, to: "todo", kind: "create", at: "2026-09-30T00:10:00.000Z", actor: { kind: "cli" } },
+    { schema: "task-status-event/v1", seq: 2, taskId, from: "todo", to: "ready", kind: "promote", at: "2026-09-30T00:20:00.000Z", actor: { kind: "promotion-driver" } },
+    { schema: "task-status-event/v1", seq: 3, taskId, from: "ready", to: "done", kind: "complete", at: "2026-10-01T00:00:00.000Z", actor: { kind: "quay-driver" } },
+  ]);
+  writeJsonl(root, ".quay/worker-outcome.jsonl", [
+    { ts: "2026-09-30T23:00:00.000Z", task: taskId, final_state: "completed", exit_code: 0, timed_out: false, started_at: "2026-09-30T22:00:00.000Z", ended_at: "2026-09-30T23:00:00.000Z", run_id: "wk-fixture" },
+  ]);
+  writeJsonl(root, ".quay/fan-in-step-trace.jsonl", [
+    { event: "step-end", step: "merge-develop", task: taskId, runId: "wk-fixture", ts: "2026-09-30T23:05:00.000Z", ok: true, mergeTarget: "develop" },
+    { event: "step-end", step: "ff", task: taskId, runId: "wk-fixture", ts: "2026-09-30T23:10:00.000Z", ok: true, mergeTarget: "develop" },
+  ]);
+  writeJsonl(root, ".quay/gate-events.jsonl", [
+    { id: "g1", item_id: taskId, pipeline_id: taskId, gate: "ac-gate", actor: "quay-driver", verdict: "pass", timestamp: "2026-09-30T23:09:00.000Z", payload: {} },
+    { id: "g2", item_id: taskId, pipeline_id: taskId, gate: "complete", actor: "quay-driver", verdict: "pass", timestamp: "2026-09-30T23:10:00.000Z", payload: { from: "ready", to: "done" } },
+  ]);
+  return { root, sha, taskId };
+}
+
+/** Drop the record(s) of one kind from a JSONL carrier in a fixture. */
+function dropRecords(root, rel, predicate) {
+  const file = path.join(root, rel);
+  const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  fs.writeFileSync(file, rows.filter((r) => !predicate(r)).map((r) => `${JSON.stringify(r)}\n`).join(""));
+}
+
+const conceptByKey = (host, key) => host.routine_lineage.concepts.find((c) => c.concept_key === key);
+
+test("ROUTINE_LINK_ORDER is the six-link chain the task states, in order", () => {
+  assert.deepEqual([...ROUTINE_LINK_ORDER], ["finding", "filing", "task_lifecycle", "worker_fan_in_gate", "merge", "post_merge_effect"]);
+  assert.equal(ROUTINE_SOURCE_PATH, "routine-carriers-direct");
+});
+
+test("routine lineage positive control: all six links are values ⇒ the chain is complete, and closed ONLY because the prediction matched", () => {
+  const { root } = routineFixture();
+  const host = runReport(root).hosts[0];
+  const rl = host.routine_lineage;
+  // THE DECLARED SOURCE PATH (AC1) is printed at the read boundary, with the Portfolio explicitly NOT used.
+  assert.equal(rl.source_path, "routine-carriers-direct");
+  assert.equal(rl.source_declaration.choice, "routine-carriers-direct");
+  assert.equal(rl.source_declaration.portfolio_projection_used, false);
+  assert.match(String(rl.source_declaration.not_a_duplicate_source), /never reads the Portfolio/);
+  assert.equal(rl.not_evaluated, null);
+
+  const c = conceptByKey(host, R_KEY);
+  assert.ok(c, `the fixture concept must be in the lineage (got ${rl.concepts.map((x) => x.concept_key).join(", ")})`);
+  assert.deepEqual(c.chain.missing, []);
+  assert.equal(c.finding.evaluated, true);
+  assert.equal(c.filing.join, "dedup_state");
+  assert.equal(c.filing.task_id, R_TASK);
+  // the four sub-readings of the execution link are SEPARATE fields, not one boolean (AC1).
+  assert.equal(c.worker_fan_in_gate.worker.final_state, "completed");
+  assert.deepEqual(c.worker_fan_in_gate.fan_in.steps_completed, ["merge-develop", "ff"]);
+  assert.equal(c.worker_fan_in_gate.gate.failed.length, 0);
+  assert.equal(c.task_lifecycle.status, "done");
+  assert.deepEqual(c.task_lifecycle.transitions.map((t) => t.to), ["todo", "ready", "done"]);
+  assert.equal(c.merge.on_branch, true);
+  assert.equal(c.post_merge_effect.recurrence.kind, "no-recurrence-after-fix");
+  assert.equal(c.post_merge_effect.recurrence.scans_after_merge, 1);
+  assert.equal(c.post_merge_effect.kind, "prediction-confirmed");
+  assert.equal(c.chain.complete, true);
+  assert.equal(c.chain.closed, true);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("routine lineage: the effect is measured against the scans AFTER the merge — the same concept recurring makes it `prediction-refuted`, not closed", () => {
+  // The POSITIVE fixture's second arm: everything is identical except that the later scan CARRIES the
+  // concept again. A reader that ignored recurrence would close both fixtures identically.
+  const { root } = routineFixture({ laterCarriesConcept: true });
+  const c = conceptByKey(runReport(root).hosts[0], R_KEY);
+  assert.equal(c.post_merge_effect.recurrence.kind, "recurred-after-fix");
+  assert.equal(c.post_merge_effect.kind, "prediction-refuted");
+  assert.equal(c.chain.complete, true);
+  assert.equal(c.chain.closed, false, "a concept that came back after the fix is NOT a closed loop");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("routine lineage: the same concept across TWO scans carries the SAME non-empty concept_key, run after run", () => {
+  const { root } = routineFixture({ laterCarriesConcept: true });
+  const first = conceptByKey(runReport(root).hosts[0], R_KEY);
+  const second = conceptByKey(runReport(root).hosts[0], R_KEY);
+  assert.equal(first.concept_key, R_KEY);
+  assert.notEqual(first.concept_key, "");
+  assert.equal(first.finding.scan_count, 2, "the concept was scanned twice and grouped as ONE concept");
+  assert.equal(first.finding.scans.length, 2);
+  // determinism: a second run of the SAME carriers gives the SAME identity (no wall clock, no ordering).
+  assert.equal(second.concept_key, first.concept_key);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("routine lineage: an underivable identity is an explicit not-evaluated, never `<none>`", () => {
+  const { root } = routineFixture();
+  // Strip BOTH halves of the identity from the finding record: no findingId, no written concept_key.
+  const file = path.join(root, ".quay/routine-findings.jsonl");
+  const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  fs.writeFileSync(file, rows.map((r) => (r.kind === "finding" ? { ...r, findingId: null, concept_key: null } : r)).map((r) => `${JSON.stringify(r)}\n`).join(""));
+  const host = runReport(root).hosts[0];
+  const c = host.routine_lineage.concepts.find((x) => x.finding_id === null);
+  assert.ok(c, "the record must still be reported (dropping it would be the silent loss this link exists to catch)");
+  assert.match(String(c.concept_key), /^not-evaluated:/, "an underivable identity is named, not empty");
+  assert.equal(c.chain.closed, false);
+  // ⛔ NO identity field anywhere may carry the literal `<none>` (the old renderer's placeholder).
+  const identityBlob = JSON.stringify(host.routine_lineage.concepts.map((x) => [x.concept_key, x.finding.finding_id, x.task_id, x.finding.finding_id]));
+  assert.doesNotMatch(identityBlob, /<none>/);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+// ── EACH LINK MISSING → THAT LINK IS not-evaluated, THE OTHERS KEEP THEIR VALUES, NEVER CLOSED (AC1) ──
+//
+// One fixture per link. Each mutation removes exactly one piece of evidence, and the assertion is
+// two-sided: the named link must be `not-evaluated` (so «missing» is a named state) AND the chain must
+// not close (so missing evidence cannot read as a pass). The links BEFORE the mutation must stay valued,
+// which is what makes «exposes each link state separately» takeable-false.
+
+const MISSING_LINK_CASES = [
+  {
+    link: "finding",
+    why: "the carrier holds the filing round but its `finding` record is gone",
+    mutate: ({ root }) => dropRecords(root, ".quay/routine-findings.jsonl", (r) => r.kind === "finding"),
+    stillValued: ["filing"],
+  },
+  {
+    link: "filing",
+    why: "the scan emitted a finding but no filing round ever recorded a disposition for it",
+    mutate: ({ root }) => dropRecords(root, ".quay/routine-findings.jsonl", (r) => r.kind === "filing-round"),
+    stillValued: ["finding"],
+  },
+  {
+    link: "task_lifecycle",
+    why: "the filing names a task whose file does not resolve (broken finding→task join)",
+    mutate: ({ root }) => fs.rmSync(path.join(root, "tasks", `${R_TASK}.md`)),
+    stillValued: ["finding", "filing"],
+  },
+  {
+    link: "worker_fan_in_gate",
+    why: "no worker-outcome record exists for the task",
+    mutate: ({ root }) => writeJsonl(root, ".quay/worker-outcome.jsonl", []),
+    stillValued: ["finding", "filing", "task_lifecycle"],
+  },
+  {
+    link: "merge",
+    why: "the task file has no `done` landing commit on develop",
+    mutate: ({ root }) => git(root, ["commit", "-q", "--amend", "-m", "chore: fixture task, never landed"]),
+    stillValued: ["finding", "filing", "task_lifecycle", "worker_fan_in_gate"],
+  },
+  {
+    link: "post_merge_effect",
+    why: "no scan of the routine ran after the merge (an EMPTY observation window, ⛔ not 'no recurrence')",
+    mutate: ({ root }) => {
+      dropRecords(root, ".quay/routine-findings.jsonl", (r) => r.runId === "semantic-dedup-scan-2");
+    },
+    stillValued: ["finding", "filing", "task_lifecycle", "worker_fan_in_gate", "merge"],
+  },
+];
+
+for (const { link, why, mutate, stillValued } of MISSING_LINK_CASES) {
+  test(`routine lineage: the \`${link}\` link missing (${why}) ⇒ not-evaluated, and the chain does NOT close`, () => {
+    const fx = routineFixture();
+    mutate(fx);
+    const host = runReport(fx.root).hosts[0];
+    const c = conceptByKey(host, R_KEY);
+    assert.ok(c, "the concept must still be reported when one of its links is missing");
+    assert.equal(linkValued(c[link]), false, `the ${link} link must be an explicit not-evaluated`);
+    assert.ok(c.chain.missing.includes(link), `missing[] must name ${link} (got ${JSON.stringify(c.chain.missing)})`);
+    for (const other of stillValued) {
+      assert.equal(linkValued(c[other]), true, `the links BEFORE the missing one keep their values — ${other} must stay valued`);
+    }
+    assert.equal(c.chain.complete, false);
+    assert.equal(c.chain.closed, false, "missing evidence must never read as closed/pass");
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  });
+}
+
+test("routine lineage negative control (a): deleting `kind` from the routine carrier is not-evaluated, and NOTHING closes", () => {
+  const fx = routineFixture();
+  const healthy = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+  assert.equal(healthy.chain.closed, true, "premise: the unmutated fixture DOES close — otherwise the mutation proves nothing");
+
+  dropRecords(fx.root, ".quay/routine-findings.jsonl", (r) => r.kind === "finding" || r.kind === "filing-round");
+  // Put the records back WITHOUT their `kind` label: they parse, so only the role is lost.
+  const file = path.join(fx.root, ".quay/routine-findings.jsonl");
+  const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  fs.writeFileSync(file, [
+    ...rows,
+    { ts: "2026-09-30T00:00:00.000Z", routine: ROUTINE, runId: "semantic-dedup-scan-1", findingId: R_FINDING, verdict: "real-duplication" },
+    { ts: "2026-09-30T00:00:00.000Z", routine: ROUTINE, runId: "semantic-dedup-scan-1", filed: [R_TASK] },
+  ].map((r) => `${JSON.stringify(r)}\n`).join(""));
+
+  const host = runReport(fx.root).hosts[0];
+  assert.match(String(host.routine_lineage.not_evaluated), /^not-evaluated:routine-carrier-lines-without-kind:2$/);
+  assert.equal(host.routine_lineage.concepts.filter((c) => c.chain.closed).length, 0, "no chain may close over a population it could not classify");
+  assert.equal(host.routine_lineage.counts.closed, 0);
+  fs.rmSync(fx.root, { recursive: true, force: true });
+});
+
+test("routine lineage negative control (b): a broken finding→task join is an explicit not-evaluated, never a closed chain", () => {
+  const fx = routineFixture();
+  // The filing round names a task that does not exist. Nothing else changes.
+  const file = path.join(fx.root, ".quay/routine-findings.jsonl");
+  const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  fs.writeFileSync(file, rows.map((r) => {
+    if (r.kind !== "filing-round") return r;
+    return { ...r, filed: ["gap-routine-semantic-dedup-scan-never-filed"], dedup_state: [{ findingId: R_FINDING, taskId: "gap-routine-semantic-dedup-scan-never-filed", accepted: true, state: "novel", matchedKey: "symbols:walk" }] };
+  }).map((r) => `${JSON.stringify(r)}\n`).join(""));
+
+  const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+  assert.equal(c.filing.task_id, "gap-routine-semantic-dedup-scan-never-filed", "the JOIN is readable — it is the task it names that is gone");
+  assert.match(String(c.task_lifecycle), /^not-evaluated:no-task-file:/);
+  assert.equal(c.chain.closed, false);
+  assert.ok(c.chain.missing.includes("task_lifecycle"));
+  fs.rmSync(fx.root, { recursive: true, force: true });
 });

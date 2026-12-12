@@ -42,6 +42,11 @@ import path from "node:path";
 // import moved with it: this file no longer parses YAML itself.
 import { readLoopSectionConfig } from "./loop-section-config.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
+// 唯一一份 JSONL append 实现（semantic-dedup-scan finding `history-append-byte-identical`：本文件的
+// `appendArchCycleHistory` 与 design-evolution-readings.ts 的 `appendHistoryRecord` 除载体常量外逐字节
+// 相同）。静态字面量＝shipped-bundle 的 aliasing 规则（build-plugin-dist.mjs `coreSrcAliasPlugin`
+// 内联该说明符）；⛔ 不用计算式 specifier。
+import { appendJsonlRow, type JsonlAppendResult } from "../../packages/quay/src/core/goal-request.ts";
 // 同族例程的 trigger 解析器（`interval:<N>m` 的单一实现——⛔ 不再写第二个正则，
 // arch_discovery / cross_project_dogfood / probe 轨道都经它解析各自的 interval 声明）。
 import { parseTrigger } from "./routine-scheduler.ts";
@@ -64,6 +69,7 @@ import {
   resolveKernelPluginRoot,
   splitArgs,
   isNonNegInt,
+  stampFactOutcome,
   type DriverKind,
   type Fact,
   type RoutineRunContext,
@@ -255,6 +261,32 @@ import {
   type CarrierSpec as InstrumentDecayCarrierSpec,
 } from "./instrument-decay-check.ts";
 
+// HOST-READINESS 轨道（gap-host-doctor-scheduled-machine-readings）：`plugin/scripts/host-doctor.ts`
+// 是**机器侧**宿主读数（Claude Code / Codex / agy 的用户态安装漂移），此前只有人手动跑——实测
+// 2026-12-10 在 runner-static-gate / test.sh / .github 里 0 命中。本轨把它接成声明式只读例程
+// （`loop.host_readiness:`）：每 due 轮跑一次 `host-doctor --json` 并把 `{ts, exit, hosts[],
+// classification}` 追加进 `.quay/host-doctor-round.jsonl`，三值 = healthy / finding / not-evaluated
+// （exit 3 = 读数没取到，既不是 finding 也不是健康）。**零模型调用、⛔ 不立案**。
+// ⛔ 不进 runner-static-gate / test.sh / fan-in：它读 $HOME、spawn 宿主 CLI，结构上非 hermetic。
+import {
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_HOST_READINESS_INTERVAL_MIN,
+  formatHostReadinessAssembly,
+  hostReadinessRoutineFromConfig,
+} from "./host-readiness-probe.ts";
+
+// THROUGHPUT-A/B-REFRESH 轨道（tasks/gap-goal918-throughput-ab-carrier-freshness-refresh，GOAL-918 /
+// AC-971）：GOAL-918 的主指标载体 `.quay/throughput-ab.json` 此前【零调用者】——生产者任务都已 done，
+// 于是 AC-968 / AC-970 只读字段、永远为真，而 AC-971（窗口终点 >24h ⇒ 作废）会在无人重测时机械翻红。
+// 本轨把「按墙钟重测主指标」接成声明式例程（`loop.throughput_ab_refresh:`，更常见的是**段缺席**：
+// 载体存在即 DEFAULT-ON 装配）。**report-only 且只在 due 轮**：超阈值才 spawn 生产者一次，校验通过
+// 才 rename 覆盖载体；⛔ 它不是判据——AC-968/970/971 仍由 goal-driver 读载体裁决。
+// ⛔ 不进 runner-static-gate / test.sh / fan-in：它 spawn 一个 ~35s 的 git 读取者，结构上非 hermetic。
+import {
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
+  formatThroughputAbRefreshAssembly,
+  throughputAbRefreshRoutineFromConfig,
+} from "./throughput-ab-refresh-routine.ts";
+
 // ── 常量（由 DRIVER_KINDS registry 派生，⛔ 不另写一份路径字面量）──────────────────────────
 const QUALITY_SPEC = DRIVER_KINDS.quality;
 /** 轮记录载体（.quay/quality-round.jsonl，gitignored 运行时日志——heartbeat，与 round 记录同族）。 */
@@ -342,8 +374,10 @@ export const PACKAGING_GAP_WORKER_TIMEOUT_MS_DEFAULT = 900_000;
  *
  *  `interval:1440m`（每日一次）与 semantic-dedup-scan 同节奏：它要 spawn 一个 fresh-context agent
  *  跑一遍全树，⛔ 不是每任务热路径（gap-fan-in-remove-archguard-gate 的教训）。 */
+export const ARCHITECTURE_ANALYSIS_ROUTINE = "architecture-analysis";
+
 export const DEFAULT_PROBE_ROUTINE_DECLS: readonly RoutineDecl[] = [
-  { name: "architecture-analysis", trigger: "interval:1440m", probe: "architecture-analysis", dispatch: null },
+  { name: ARCHITECTURE_ANALYSIS_ROUTINE, trigger: "interval:1440m", probe: "architecture-analysis", dispatch: null },
 ];
 
 /** workspace 级 Claude 设置里是否登记了 archguard（MCP server 或插件）。
@@ -418,6 +452,11 @@ export function buildDefaultProbeRoutines(
     pluginRoot: opts.pluginRoot,
     kernelPluginRoot,
     probeTimeoutMs: opts.probeTimeoutMs,
+    // 这条声明**不是工作区写的**——是 driver 默认装配接管的（配置里没有可驱动的同名声明，或它的
+    // 同名声明被 selectProbeRoutines 拒了）。落进 Fact 的 `value.declarationSource`，于是运行记录
+    // 能说出「这一轮真正在生效的是哪一条声明」，⛔ 不再要靠读 stderr 或反推机制
+    // （gap-architecture-analysis-effective-schedule-contract）。
+    declarationSource: "default-assembly",
     ...(opts.stateDir ? { stateDir: opts.stateDir } : {}),
     ...(opts.probeArgv ? { probeArgv: opts.probeArgv } : {}),
     instrumentPreflight: archguardInstrumentPreflight(root),
@@ -582,8 +621,11 @@ export function buildPackagingGapWorkerPrompt(root: string, drift: string[]): st
     `Repo root: ${root}.`,
     "Drift items:",
     ...drift.map((d) => `  - ${d}`),
-    "Read the named check (plugin/scripts/config-key-consumer-check.ts and/or plugin/test/shipped-entry-runnable.test.mjs) to understand the exact defect, then file ONE gap task that closes this drift via the `quay-file-task` skill (Skill tool).",
-    "The quay-file-task skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
+    // ⛔ NAMESPACED: the registered name is `quay:quay-file-task`; a bare `quay-file-task` makes the
+    // Skill call return `Unknown skill: quay-file-task` and the filing silently never happens
+    // (gap-meta-buildgapworkerprompt — same defect cluster across all gap-filing prompts).
+    "Read the named check (plugin/scripts/config-key-consumer-check.ts and/or plugin/test/shipped-entry-runnable.test.mjs) to understand the exact defect, then file ONE gap task that closes this drift via the `quay:quay-file-task` skill (Skill tool).",
+    "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same drift ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same drift is NOT proof the drift is gone (a task can be closed while the drift is still visible in the current source; done ≠ absent, hard rule 5b). Verify against the CURRENT SOURCE before deciding: re-read the named check / file:line you named above. STILL visible ⇒ FILE the task, and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. GONE from the current source ⇒ do NOT file; report 'the old task already fixed it' together with the evidence you checked.",
   ].join("\n");
@@ -1033,8 +1075,8 @@ export function buildArchGapWorkerPrompt(root: string, conclusions: ArchReviewCl
       `      judge suggested action: ${c.suggestedAction}`,
     ]),
     "File exactly ONE gap task PER actionable conclusion above — do NOT merge two conclusions into one task, and do NOT file a task for anything not listed here.",
-    "Use the `quay-file-task` skill (Skill tool) to file each one; the task must carry runnable Acceptance Criteria and declare ## Touches.",
-    "The quay-file-task skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
+    "Use the `quay:quay-file-task` skill (Skill tool) to file each one; the task must carry runnable Acceptance Criteria and declare ## Touches.",
+    "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same mechanism ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same mechanism is NOT proof the defect is gone (a task can be closed while the defect is still visible in the current source; done ≠ absent, hard rule 5b). Verify against the CURRENT SOURCE before deciding: grep/read the file:line you named above. STILL visible ⇒ FILE the task, and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. GONE from the current source ⇒ do NOT file; report 'the old task already fixed it' together with the file:line / grep hit you checked.",
     "⛔ Do NOT fix the defect here, and ⛔ do NOT touch the detector sources — filing the task is the whole deliverable.",
@@ -1653,9 +1695,14 @@ export type ArchReviewGate =
   | { state: "not-evaluated"; reason: string }
   | { state: "failed"; reason: string };
 
-/** 把门态压成一条 Fact（disabled ⇒ not-evaluated + 零 spawn；段写坏 ⇒ failed + 零 spawn）。 */
+/** 把门态压成一条 Fact（disabled ⇒ not-evaluated + 零 spawn；段写坏 ⇒ failed + 零 spawn）。
+ *  结局取自**门态的枚举值**（`gate.state`），⛔ 不是嗅 reason 文本——「段被关掉」与「段写坏了」
+ *  在读侧必须是两个不同的词（driver-runtime 的 FACT_OUTCOMES）。 */
 export function archReviewGateFact(gate: Exclude<ArchReviewGate, { state: "enabled" }>): Fact<null> {
-  return { name: "architecture-review", value: null, state: gate.state, reason: gate.reason };
+  return stampFactOutcome(
+    { name: "architecture-review", value: null, state: gate.state, reason: gate.reason },
+    gate.state === "failed" ? "failed" : "disabled",
+  );
 }
 
 /** The architecture-review ASSEMBLY LINE, as ONE string（同族 formatDiscoveryMethodAssembly 的手法）。
@@ -1792,7 +1839,7 @@ export function runArchCoverageRound(root: string, opts: ArchCoverageRoundOption
     return { name, value: null, state: "failed", reason: cfgCoverageBad("present but could not be parsed") };
   }
   if (opts.config && !opts.config.enabled) {
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_coverage_report.enabled=false（kill switch：零报告、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_coverage_report.enabled=false（kill switch：零报告、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -2150,21 +2197,20 @@ export interface ArchCycleRoundOptions {
   refresh?: boolean;
 }
 
-/** Append one line to the carrier. Returns the fail-closed `{ok, error}` shape (never throws): a write
- *  failure must surface as `failed`, not as a silently verified round. */
+/** Append one line to the carrier. Returns the fail-closed `{path, ok, error}` shape (never throws): a
+ *  write failure must surface as `failed`, not as a silently verified round.
+ *
+ *  ⛔ The append itself is NOT implemented here: Core's `appendJsonlRow` is the one implementation
+ *  (semantic-dedup-scan finding `history-append-byte-identical` — this body and
+ *  `design-evolution-readings.ts`'s `appendHistoryRecord` were byte-identical except for the carrier
+ *  constant). What stays here is this carrier's own default-path derivation and test seam. */
 export function appendArchCycleHistory(
   root: string,
   record: ArchCycleHistoryRecord,
   opts: { historyPath?: string } = {},
-): { path: string; ok: boolean; error: string | null } {
+): JsonlAppendResult {
   const file = opts.historyPath ? path.resolve(opts.historyPath) : path.join(path.resolve(root), ARCH_CYCLE_HISTORY_REL);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(record) + "\n");
-    return { path: file, ok: true, error: null };
-  } catch (e) {
-    return { path: file, ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  return appendJsonlRow(file, record);
 }
 
 /** Run ONE arch-cycle round: refresh at most one behind scope, read the directory cycles the last
@@ -2193,7 +2239,7 @@ export function runArchCycleRound(root: string, opts: ArchCycleRoundOptions = {}
     return { name, value: null, state: "failed", reason: cfgCycleBad("present but could not be parsed") };
   }
   if (opts.config && !opts.config.enabled) {
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_cycle_report.enabled=false（kill switch：零报告、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.arch_cycle_report.enabled=false（kill switch：零报告、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -2711,12 +2757,13 @@ export async function runAdrEnforcementRound(
     ? opts.config
     : opts.config ?? { enabled: true, intervalMinutes: ADR_ENFORCEMENT_INTERVAL_MIN_DEFAULT };
   if (config.enabled === false) {
-    return {
+    // 结局是**枚举值**（kill switch），⛔ 不从 reason 的措辞推断——读侧按 `value.outcome` 分类。
+    return stampFactOutcome({
       name,
       value: null,
       state: "not-evaluated",
       reason: "not-evaluated:disabled — .quay/config.yml loop.adr_enforcement_report.enabled=false（kill switch：零 gate 调用、零写入）",
-    };
+    }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -2935,7 +2982,7 @@ export function runDesignEvolutionRound(root: string, opts: DesignEvolutionRound
   if (!opts.config.enabled) {
     // AC1: the kill switch is OBSERVABLE and WRITES NOTHING (not a single carrier line, not a Fact
     // with a reading value). `not-evaluated:disabled` is a distinct value, ⛔ not "failed".
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.design_evolution_readings.enabled=false（kill switch：零读数、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.design_evolution_readings.enabled=false（kill switch：零读数、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -3147,6 +3194,10 @@ export interface InstrumentDecayFactValue {
   /** 生效中的裁定数（描述符声明且未过期、条件成立）。⛔ 不计入 decayedCount，但**必须**出现在
    *  reason 与 value 里——「已裁定例外」不得因为「不算腐烂」就从读数里消失。 */
   adjudicatedCount: number;
+  /** 第三态：成因与**载体级静默**不可区分（静默开始时该组还新鲜、且恢复期仍 < staleSeconds）。
+   *  ⛔ 与 decayedCount / healthyCount 都分开计数：它既没被证明腐烂，也没被证明健康（硬规则 3b）。
+   *  静默结束按墙钟走过 staleSeconds 后自动回到 decayed[]（不是永久豁免）。 */
+  idleWindowExplainedCount: number;
   healthyCount: number;
   uncoveredCount: number;
   uncovered: InstrumentDecayOutcome["uncovered"];
@@ -3157,6 +3208,9 @@ export interface InstrumentDecayFactValue {
     staleEvaluated: InstrumentDecayOutcome["carriers"][number]["staleEvaluated"];
     decayed: InstrumentDecayFinding[];
     adjudicated: InstrumentDecayAdjudicatedFinding[];
+    /** 载体记录时间轴上的静默段（≥staleSeconds）——第三态的成因读数。 */
+    idleWindows: InstrumentDecayOutcome["carriers"][number]["idleWindows"];
+    idleWindowExplained: InstrumentDecayOutcome["carriers"][number]["idleWindowExplained"];
   }>;
   filings: InstrumentDecayFiling[];
   reportOnly: true;
@@ -3184,7 +3238,7 @@ export function buildInstrumentDecayGapWorkerPrompt(
     }
   });
   lines.push(
-    "The quay-file-task skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
+    "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same rot ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same rot is NOT proof the rot is gone (a task can be closed while the carrier still reads dark; done ≠ absent, hard rule 5b). Verify against the CURRENT CARRIER before deciding: re-read the carrier named above (and the writer path) at the current HEAD. STILL dark ⇒ FILE the task and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. NO LONGER dark ⇒ do NOT file; report 'the old task already fixed it' together with the evidence you checked.",
     "A finding that is rare-BY-DESIGN (a step only reachable on an exceptional path) is still worth a task ONLY if the writer path is gone or the trigger has not occurred in far longer than its own cadence; otherwise report the adjudication instead of filing. Name which of the two you concluded.",
@@ -3289,7 +3343,7 @@ export async function runInstrumentDecayRound(
     return { name, value: null, state: "failed", reason: cfgInstrumentDecayBad("present but could not be parsed") };
   }
   if (opts.config && !opts.config.enabled) {
-    return { name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.instrument_decay.enabled=false（kill switch：零读数、零写入）" };
+    return stampFactOutcome({ name, value: null, state: "not-evaluated", reason: "not-evaluated:disabled — .quay/config.yml loop.instrument_decay.enabled=false（kill switch：零读数、零写入）" }, "disabled");
   }
 
   const resolvedRoot = path.resolve(root);
@@ -3345,6 +3399,7 @@ export async function runInstrumentDecayRound(
     evaluated: outcome.anyEvaluated,
     decayedCount: outcome.decayedCount,
     adjudicatedCount: outcome.adjudicatedCount,
+    idleWindowExplainedCount: outcome.idleWindowExplainedCount,
     healthyCount: outcome.healthyCount,
     uncoveredCount: outcome.uncoveredCount,
     uncovered: outcome.uncovered,
@@ -3355,6 +3410,8 @@ export async function runInstrumentDecayRound(
       staleEvaluated: c.staleEvaluated,
       decayed: c.decayed,
       adjudicated: c.adjudicated,
+      idleWindows: c.idleWindows,
+      idleWindowExplained: c.idleWindowExplained,
     })),
     filings,
     reportOnly: true,
@@ -3374,16 +3431,26 @@ export async function runInstrumentDecayRound(
       .join(", ");
     return `${outcome.adjudicatedCount} adjudicated (not decay; reviewAfter-bounded) — ${named}`;
   };
+  // 第三态读数：载体级静默让这些组的缺席与「整个管线停摆」不可区分。
+  // ⛔ 同样不得从 reason 消失，且⛔ 不得与 adjudicated 合并成一个计数（成因不同、失效条件不同）。
+  const idleWindowNote = (): string => {
+    if (outcome.idleWindowExplainedCount === 0) return "";
+    const named = outcome.carriers
+      .flatMap((c) => c.idleWindowExplained.map((e) => `${c.file}: ${e.group} (idle ${e.idleWindow.from} → ${e.idleWindow.to})`))
+      .join(", ");
+    return `${outcome.idleWindowExplainedCount} undecidable (carrier-level idle window; not decay, not healthy, self-expires) — ${named}`;
+  };
   if (outcome.decayedCount === 0) {
     const adj = adjudicatedNote();
-    const parts = [adj, coverage].filter((p) => p !== "");
+    const idle = idleWindowNote();
+    const parts = [adj, idle, coverage].filter((p) => p !== "");
     return { name, value, state: "verified", reason: parts.length > 0 ? `no instrument decay; ${parts.join("; ")}` : null };
   }
   const filed = filings.filter((f) => f.filing === "filed").length;
   const already = filings.filter((f) => f.filing === "already-filed").length;
   const deferred = filings.filter((f) => f.filing === "deferred").length;
   const named = [...pairMap.values()].map((p) => `${p.file}: ${p.kind} (${p.findings.length})`).join("; ");
-  const adj = adjudicatedNote();
+  const adj = [adjudicatedNote(), idleWindowNote()].filter((s) => s !== "").join("; ");
   return {
     name,
     value,
@@ -3544,6 +3611,21 @@ export interface QualityGateOptions {
    *  **report-only**：读数写成 `state: "instrument-dark"` 的 Fact（⛔ 不 ratchet），有新腐烂才 spawn
    *  gap-filing；已立案的 (载体, 形态) 不重复立案。 */
   instrumentDecayRoutine?: RoutineSpec | null;
+  /** host-readiness 例程（gap-host-doctor-scheduled-machine-readings）：同族的声明式注入纪律
+   *  （main() 从 `.quay/config.yml` `loop.host_readiness:` 装配后注入）。缺省 null = 未装配 ⇒
+   *  未声明的工作区例程表逐条不变。**report-only**：每 due 轮跑一次 `host-doctor --json`，把
+   *  `{ts, exit, hosts[], classification}` 追加进 `.quay/host-doctor-round.jsonl`；三值分类，exit 3
+   *  = not-evaluated（⛔ 不写成 finding、⛔ 不写成健康）。⛔ 不立案、不进 fan-in/scoped-gate。 */
+  hostReadinessRoutine?: RoutineSpec | null;
+  /** throughput-ab-refresh 例程（tasks/gap-goal918-throughput-ab-carrier-freshness-refresh，GOAL-918 /
+   *  AC-971）：同族的声明式注入纪律（main() 从 `.quay/config.yml` `loop.throughput_ab_refresh:`
+   *  装配后注入，⛔ 本函数不自己读配置）。**与上面各条的区别是 DEFAULT-ON 的判据**：段缺席但
+   *  `.quay/throughput-ab.json` 存在 ⇒ 仍装配（「载体存在」本身就是本工作区主指标依赖它的声明）。
+   *  缺省 null = 未装配 ⇒ 未声明且无载体的工作区例程表逐条不变（AC144 的「恰好四条」仍成立）。
+   *  **report-only**：每 due 轮按墙钟判龄（`now − candidate.windowEnd`），超阈值才 spawn 生产者一次；
+   *  校验 `evaluated:true` + 窗口终点可解析 + 严格晚于现任值三者同时成立才 rename 覆盖载体，否则
+   *  旧载体字节不变 + `failed`。⛔ 它只写载体、不当判据（AC-968/970/971 仍由 goal-driver 裁决）。 */
+  throughputAbRefreshRoutine?: RoutineSpec | null;
 }
 
 /** 四条例程（B15 pool-quality-judge + B17 judgment-consumer-check + 架构复核 + packaging-hygiene）。
@@ -3651,17 +3733,33 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // **它回答的问题**：「我们用来观测系统的仪器本身还在读数吗」——A/B 写手停写、C 内容全暗、
     // D 过期的已评估、uncovered 未覆盖。⛔ 不是 fan-in 热路径上的检查。
     ...(opts.instrumentDecayRoutine ? [opts.instrumentDecayRoutine] : []),
+    // 第十六类：HOST-READINESS 例程（同一「声明式 + 可观测」族：间隔与开关来自 `.quay/config.yml`
+    // `loop.host_readiness:`）。缺席 ⇒ 不加入（老行为，内建四条不变）；加入而段缺席/写坏 ⇒ 仍装配并记
+    // not-evaluated:disabled / failed（kill switch 与坏配置的可观测面）。
+    // **它回答的问题**：「这台机器的三宿主用户态安装现在是否还 parity」——机器侧读数，此前只有人手动
+    // 跑（repo 侧的 host-parity-check 每轮 static gate 在跑，缺的正是这一半）。report-only，⛔ 不立案：
+    // finding 是一条 Fact/记录，立案是下游的动作。⛔ 不在 fan-in 热路径上（读 $HOME、spawn 宿主 CLI，
+    // 结构上非 hermetic）。
+    ...(opts.hostReadinessRoutine ? [opts.hostReadinessRoutine] : []),
+    // 第十七类：THROUGHPUT-A/B-REFRESH 例程（同一「声明式 + 可观测」族：间隔与开关来自
+    // `.quay/config.yml` `loop.throughput_ab_refresh:`）。缺席 ⇒ 不加入（老行为，内建四条不变）；
+    // 加入而段缺席/写坏 ⇒ 仍装配并记 not-evaluated:disabled / failed（kill switch 与坏配置的可观测面）。
+    // **它回答的问题**：「AC-971 读的那个主指标载体，最后一次测量是不是还在 24h 内」——按墙钟的
+    // 重测（超阈值才 spawn 生产者一次），report-only，⛔ 不 ratchet、⛔ 不在 fan-in 热路径上。
+    ...(opts.throughputAbRefreshRoutine ? [opts.throughputAbRefreshRoutine] : []),
   ];
 }
 
 /** The discovery-method ASSEMBLY LINE, as ONE string.
  *
  *  ⛔ WHY THIS IS A FUNCTION AND NOT AN INLINE `console.error` (gap-discovery-method-24h-budget-hard-
- *  reservation, Plan item 7 — DEPLOYMENT): the anchor's self-refresh watches only the kind's driver file
- *  plus the shared kernel files (`driver-runtime.ts` `watchedSourceFiles`), NOT routine modules. A delta
- *  confined to `discovery-method-routine.ts` would therefore land INERT and production would keep running
- *  the old soft budget indefinitely. Touching THIS file is what makes the anchor reload — and the reload
- *  is observable exactly here, because this line is what startup prints.
+ *  reservation, Plan item 7 — DEPLOYMENT): the anchor's self-refresh compares the newest mtime in the
+ *  kind's **loaded module graph** (`driver-runtime.ts` `watchedSourceFiles(kind, scriptsDir)`: the kind
+ *  driver + shared kernel seeds + their transitive relative imports) against the host start time. An
+ *  mtime advance reloads the driver, but the reload does not say **what** it assembled — that is only
+ *  knowable here, and a module outside that graph still lands INERT with production running the old
+ *  soft budget indefinitely. Touching THIS file reloads the anchor (the kind driver is a watch seed) —
+ *  and the reload is observable exactly here, because this line is what startup prints.
  *
  *  It names every constraint the assembly actually CARRIED:
  *   • `interval` — and whether a temporary `interval_until` window is still in force (a 60m cadence that
@@ -3710,20 +3808,19 @@ export function formatDiscoveryMethodAssembly(dm: {
 
 /** The OPEN-SEMANTIC-DISCOVERY ASSEMBLY LINE, as ONE string (task gap-open-semantic-discovery-routine-track).
  *
- * ⛔ WHY IT IS A FUNCTION PRINTED FROM `main()`. The anchor's self-refresh watches only the kind's driver
- * file plus the shared kernel files (`driver-runtime.ts` `watchedSourceFiles`) — a routine MODULE is not
- * watched, so a delta confined to `open-semantic-discovery-routine.ts` would land INERT, with production
- * running the old assembly indefinitely. Touching this file is what makes the anchor reload it, and this
- * line is the reload's own evidence.
+ * ⛔ WHY IT IS A FUNCTION PRINTED FROM `main()`. The anchor's self-refresh compares the newest mtime in
+ * the kind's **loaded module graph** (`driver-runtime.ts` `watchedSourceFiles(kind, scriptsDir)`), so a
+ * routine module the driver statically imports IS watched (on the old hand-list scope a routine delta
+ * landed INERT — gap-meta-watchedmax). But a reload says nothing about WHAT it assembled: that is the
+ * line startup prints, and it is the reload's own evidence.
  * ⛔ WHAT IT MUST NAME: the cadence that was actually assembled (a declared `interval_until` can already
  * have expired ⇒ the round reverts to the permanent default), BOTH 24h ceilings (they are per-routine and
  * are not shared with discovery-method's 240), and the per-step turn bounds — because "which bounds are
  * production actually running under" is answerable at startup ONLY from this line (硬规则 3b/9: an
  * assembly that cannot say what it assembled is indistinguishable from one that assembled nothing).
  * It ALSO names the METHOD-GUIDANCE policy the loaded module carries (task
- * gap-open-discovery-method-guidance-active-shadow): a routine module is not a watched source file, so
- * the only visible evidence that the resident driver reloaded a routine whose PROMPT policy changed is a
- * line in this file. */
+ * gap-open-discovery-method-guidance-active-shadow): an mtime advance reloads the driver, but the only
+ * visible evidence of WHICH prompt policy the reloaded process runs is a line in this file. */
 export function formatOpenSemanticDiscoveryAssembly(od: {
   enabled: boolean;
   intervalMinutes: number | null;
@@ -3740,8 +3837,9 @@ export function formatOpenSemanticDiscoveryAssembly(od: {
 }): string {
   // The policy the loaded routine module implements, stated as what it IS rather than as config:
   // `active` ⇒ production guidance, `draft`/`trial` ⇒ an isolated shadow arm, retired/quarantined/
-  // contaminated ⇒ never, none ⇒ baseline. A routine module is NOT in `watchedSourceFiles`, so this
-  // clause is the reload's evidence for a prompt-policy change.
+  // contaminated ⇒ never, none ⇒ baseline. A routine module reached through the driver's import graph is
+  // watched (gap-meta-watchedmax), but the watch cannot say WHICH policy was loaded — so this clause is
+  // the reload's evidence for a prompt-policy change.
   const methods = ", methods: active ⇒ 生产轮 guidance / draft|trial ⇒ shadow 臂（shadow:true，不入 Portfolio）/ retired|quarantined|contaminated ⇒ 永不选取 / 无 ⇒ baseline（不抑制轮次）";
   if (!od.enabled) return "open-semantic-discovery 例程已装配（enabled:false — 每轮记 not-evaluated:disabled，零 spawn）";
   const until = od.intervalUntil === null ? "" : `, interval_until=${new Date(od.intervalUntil).toISOString()}`;
@@ -3780,8 +3878,15 @@ export interface QualityGateLoopOptions {
   routines: RoutineSpec[];
   /** 例程看门狗（毫秒）：单条例程 wall-clock 上限（caller 侧兜底，防挂死的 judge spawn 冻结循环）。
    *  缺省 = ROUTINE_WATCHDOG_MS_DEFAULT（30min liveness 安全界）。Infinity / ≤0 = 显式不设限
-   *  （⛔ 生产不传，测试负控制用它复现「无看门狗 ⇒ 冻结」）。 */
-  routineWatchdogMs?: number;
+   *  （⛔ 生产不传，测试负控制用它复现「无看门狗 ⇒ 冻结」）。
+   *
+   *  **也可以是函数**（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）：一个例程的
+   *  合法工时是**外生的**——由它本轮要跑的那些子步骤各自的声明截止相加而来，随轮次变化。一个扁平
+   *  字面量（如 30min）会在「合法慢轮」与「真挂死」之间切一刀，而那一刀的位置与真实工作量无关
+   *  （硬规则 4：依赖外生 N 的量不能用扁平字面量当界）。传函数 ⇒ **每轮、每条例程**重新求值一次。
+   *  返回 `null`/`undefined` ⇒ 回落 `ROUTINE_WATCHDOG_MS_DEFAULT`（「派生不出」与「派生出一个界」不同形：
+   *  前者退回安全缺省并落痕，⛔ 不伪装成 0）。返回 Infinity / ≤0 ⇒ 逐字沿用「显式不设限」语义。 */
+  routineWatchdogMs?: number | ((routine: RoutineSpec) => number | null | undefined | Promise<number | null | undefined>);
   /** 控制态文件（相对 root）。缺省 = quality 自己的。**参数化的理由**：本循环体除这一处外
    *  已经是【通用的例程型常驻循环】（收 RoutineSpec[]、评估 due、汇 Facts、写轮记录），
    *  复用它比让下一个例程型 driver 再抄 95 行样板正确（SPEC §4 正是要消灭那种重复）。
@@ -3810,6 +3915,26 @@ export interface QualityGateLoopOptions {
  *  落一条 carrier 行」留的量级，同时把上界压到 60000ms 窗口的 ~1/10。 */
 export const STOP_GRACE_MS_DEFAULT = 5_000;
 
+/** 一条例程【本轮实际生效】的看门狗读数（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）。
+ *
+ *  WHY 落进轮记录：看门狗的值从扁平字面量改成【按本轮声明预算派生】之后，「这次的界到底是多少」
+ *  只有记录里可查，判据才能区分「界被重新派生过」与「界恒是一个历史字面量」。⛔ 三个字段互不同形
+ *  （硬规则 3b）：`bounded:false` + `watchdogMs:null` = 显式不设限；`source` 说清这个界是派生的还是
+ *  回落的缺省。 */
+export interface RoutineWatchdogReading {
+  routine: string;
+  /** 实际交给 `runRoutineWithWatchdog` 的毫秒值（可能是 Infinity / ≤0 = 显式不设限）。
+   *  ⛔ 不落进轮记录——JSON 会把 Infinity 序列化成 null，那会与「没有界」同形；记录里由 `watchdogMs`
+   *  （有限正值或 null）+ `bounded` 承载。 */
+  ms: number;
+  /** 那一条例程这一次实际生效的界（ms）。null = 不设限（Infinity / ≤0）。 */
+  watchdogMs: number | null;
+  /** 有限的、正数的界 ⇒ true。⛔ Infinity / 0 / NaN 在这里都是 false。 */
+  bounded: boolean;
+  /** `derived` = 调用方按本轮声明预算算出；`option` = 调用方给的扁平数字；`default` = 回落缺省。 */
+  source: "derived" | "option" | "default";
+}
+
 /** 组装一条 round 记录（heartbeat carrier 的一行）。facts 是轮内跑出的全部例程读数。 */
 export function computeRoundRecord(args: {
   round: number;
@@ -3822,14 +3947,23 @@ export function computeRoundRecord(args: {
   skippedRoutines?: readonly string[];
   /** 本轮至少有**一条**例程交出 `not-evaluated: stopped-mid-round`。 */
   stoppedMidRound?: boolean;
+  /** 本轮跑过的每条例程实际生效的看门狗读数（见 `RoutineWatchdogReading`）。 */
+  watchdogs?: readonly RoutineWatchdogReading[];
 }): Record<string, unknown> {
-  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false } = args;
+  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false, watchdogs = [] } = args;
+  // 轮级界 = 本轮各例程界里的**最大**有限值；没有任何有限界（未跑 / 全部不设限）⇒ null。
+  // ⛔ 不折成 0 或 Infinity：那两种取值会与「设了一个界」同形（硬规则 3b）。
+  const finite = watchdogs.map((w) => w.watchdogMs).filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
   return {
     round, run_id: runId, pid, ts: at, halted, facts,
     // ⛔ 两条**只描述「本轮没跑完」**的键：有了它们，「停机打断的一轮」与「正常跑完的一轮」不再同形
     //   （硬规则 3b）。⛔ 不含任何「半轮当成完成」的字段——`facts` 里那条 not-evaluated 才是读数。
     stopped_mid_round: stoppedMidRound,
     skipped_routines: [...skippedRoutines],
+    // 看门狗读数（逐例程 + 轮级最大值）：`watchdogMs` 让「这次的界是多少」当场可查。
+    // ⛔ 丢掉内部的 `ms`（可能 Infinity ⇒ JSON 变 null，与「没有界」同形）。
+    watchdogs: watchdogs.map((w) => ({ routine: w.routine, watchdogMs: w.watchdogMs, bounded: w.bounded, source: w.source })),
+    watchdogMs: finite.length > 0 ? Math.max(...finite) : null,
   };
 }
 
@@ -3858,7 +3992,7 @@ function abandonedMidRoundFact(name: string, graceMs: number): Fact<unknown> {
 
 /** 放弃等待之后，例程**迟到**收尾时的具名落痕（⛔ 不静默：迟到的 Facts **不**进这一轮，但「它到底有没有
  *  收尾」是运维区分「例程只是慢」与「例程挂了」的唯一读数）。 */
-function noteLateSettlement(routineName: string, runP: Promise<Fact<unknown>[]>): void {
+function noteLateSettlement(routineName: string, runP: Promise<unknown>): void {
   void runP.then(
     () => process.stderr.write(
       `quality-gate-driver: routine '${routineName}' settled AFTER the stop grace had abandoned it — its Facts ` +
@@ -3868,6 +4002,20 @@ function noteLateSettlement(routineName: string, runP: Promise<Fact<unknown>[]>)
       `quality-gate-driver: routine '${routineName}' rejected AFTER the stop grace had abandoned it — ${(e as Error)?.message ?? String(e)}\n`,
     ),
   );
+}
+
+/** `runRoutineWithWatchdog` 的产出：交出的 Facts + 本轮是否**被调用方放弃**。
+ *
+ *  ⛔ `abandonedMidRound` 是**结构化字段**，⛔ 不从 reason 文本里嗅（硬规则 2：改一个措辞就会让判据
+ *  静默失效）。「调用方放弃了等待」正是调用方**本来就知道**的事实（看门狗 wall-clock 超界 / 停机宽限
+ *  到期），让它绕一圈变成字符串再解析，只是多一条会漂移的判定路径。
+ *
+ *  消费点：轮循环据此置 `computeRoundRecord` 的 `stopped_mid_round`——「有一条例程被放弃的一轮」与
+ *  「跑完的一轮」必须不同形（硬规则 3b）。⛔ 缺了这条，被看门狗放弃的轮会写成 `stopped_mid_round:false`，
+ *  与一条正常跑完的轮**逐字同形**（gap-meta-routinewatchdogms）。 */
+interface RoutineRunOutcome {
+  facts: Fact<unknown>[];
+  abandonedMidRound: boolean;
 }
 
 /** 单条例程的 caller 侧看门狗：race `r.run(ctx)` 对 `watchdogMs`。例程 wall-clock 超界 ⇒ 返回一条
@@ -3892,10 +4040,14 @@ async function runRoutineWithWatchdog(
   ctx: { halted: boolean },
   watchdogMs: number,
   stop?: RoutineStopCooperation,
-): Promise<Fact<unknown>[]> {
+): Promise<RoutineRunOutcome> {
   const ac = new AbortController();
   const runCtx: RoutineRunContext = stop ? { ...ctx, signal: ac.signal } : ctx;
-  const runP = Promise.resolve().then(() => r.run(runCtx));
+  // 例程自己的 Facts ⇒ 调用方**没有**放弃等待（abandonedMidRound:false）。放弃的两条调用方通道
+  // （看门狗超界 / 停机宽限到期）在下面各自交 `abandonedMidRound:true` 的 outcome。
+  const runP: Promise<RoutineRunOutcome> = Promise.resolve()
+    .then(() => r.run(runCtx))
+    .then((facts) => ({ facts, abandonedMidRound: false }));
   if (!Number.isFinite(watchdogMs) || watchdogMs <= 0) {
     // ⛔ 无看门狗那一支仍接停机：看门狗与停机是两条独立的通道（负控制测的是**看门狗缺席**）。
     if (!stop) return await runP;
@@ -3905,25 +4057,30 @@ async function runRoutineWithWatchdog(
   let stopGrace: ReturnType<typeof setTimeout> | null = null;
   let stopSettled = false;
   try {
-    const racers: Promise<Fact<unknown>[]>[] = [];
+    const racers: Promise<RoutineRunOutcome>[] = [];
     if (Number.isFinite(watchdogMs) && watchdogMs > 0) {
-      racers.push(new Promise<Fact<unknown>[]>((resolve) => {
-        timer = setTimeout(() => resolve([
-          { name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` },
-        ]), watchdogMs);
+      racers.push(new Promise<RoutineRunOutcome>((resolve) => {
+        timer = setTimeout(() => resolve({
+          facts: [
+            stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` }, "failed"),
+          ],
+          // 看门狗**放弃了**这一条例程：它自己的 Facts 永远不会进这一轮，而它可能还在跑 ⇒ 这一轮没跑完。
+          // ⛔ 不置这一位，被放弃的轮与正常跑完的轮在轮记录里逐字同形（硬规则 3b）。
+          abandonedMidRound: true,
+        }), watchdogMs);
       }));
     }
     if (stop) {
       const coop = stop;
       // ⛔ `resolve` 必须由**本函数这一次调用**捕获（闭包局部），⛔ 不放到模块作用域：两个并发调用会
       //    互相覆盖对方的 resolve（那是把一次判定的结果投递给另一个判定）。
-      let resolveStop: ((facts: Fact<unknown>[]) => void) | null = null;
-      const settleStop = (facts: Fact<unknown>[]): void => {
+      let resolveStop: ((outcome: RoutineRunOutcome) => void) | null = null;
+      const settleStop = (outcome: RoutineRunOutcome): void => {
         if (stopSettled) return;
         stopSettled = true;
         if (stopPoll) { clearTimeout(stopPoll); stopPoll = null; }
         if (stopGrace) { clearTimeout(stopGrace); stopGrace = null; }
-        resolveStop?.(facts);
+        resolveStop?.(outcome);
       };
       /** 重新排定下一次停机探针。
        *
@@ -3956,13 +4113,14 @@ async function runRoutineWithWatchdog(
         if (!coop.isStopRequested()) { armStopPoll(); return; }
         ac.abort();
         // 例程若在宽限内自己收尾 ⇒ 交出**它自己的** Facts（应是 not-evaluated: stopped-mid-round）。
-        void runP.then((facts) => settleStop(facts), () => { /* reject 由 race 的 runP 支上抛 */ });
+        void runP.then((outcome) => settleStop(outcome), () => { /* reject 由 race 的 runP 支上抛 */ });
         stopGrace = setTimeout(() => {
-          settleStop([abandonedMidRoundFact(r.name, coop.graceMs)]);
+          // 宽限到期 = 调用方放弃等待 ⇒ abandonedMidRound:true（与看门狗同形，⛔ 不靠 reason 文本区分）。
+          settleStop({ facts: [abandonedMidRoundFact(r.name, coop.graceMs)], abandonedMidRound: true });
           noteLateSettlement(r.name, runP);
         }, Math.max(0, coop.graceMs));
       };
-      racers.push(new Promise<Fact<unknown>[]>((resolve) => {
+      racers.push(new Promise<RoutineRunOutcome>((resolve) => {
         resolveStop = resolve;
         armStopPoll();
       }));
@@ -3986,7 +4144,49 @@ async function runRoutineWithWatchdog(
 export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): Promise<number> {
   const { root, intervalMs, once, maxRounds, roundLogFile, runId, json, pidFile, routines } = opts;
   const controlStateRel = opts.controlStateRel ?? QUALITY_CONTROL_STATE_REL;
-  const routineWatchdogMs = opts.routineWatchdogMs ?? ROUTINE_WATCHDOG_MS_DEFAULT;
+  /** 取**这一次**调用该例程的看门狗界（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）。
+   *
+   *  ⛔ 每轮、每条例程重新求值——**不**在循环外算一次：调用方的派生函数读的是「本轮要跑的子步骤」，
+   *  那个集合每轮都会变（criteria 增减、goal 开关），启动时算一次会在第二胎就过期。
+   *  数字形态逐字保持旧行为（同一件事只有一种形状，⛔ 不为函数形态另造一套语义）。
+   *
+   *  派生不出（返回 null/undefined）⇒ 回落缺省并**落痕**在轮记录里（`source:"default"`）——
+   *  「派生不出所以退回安全缺省」与「派生出一个界」不是同一件事，⛔ 不许同形（硬规则 3b）。
+   *  返回 Infinity / ≤0 ⇒ 原样交给 `runRoutineWithWatchdog`（显式不设限，测试负控制用）。 */
+  const resolveRoutineWatchdog = async (r: RoutineSpec): Promise<RoutineWatchdogReading> => {
+    const raw = opts.routineWatchdogMs;
+    if (typeof raw !== "function") {
+      const v = raw ?? ROUTINE_WATCHDOG_MS_DEFAULT;
+      return {
+        routine: r.name, ms: v,
+        watchdogMs: Number.isFinite(v) ? v : null,
+        bounded: Number.isFinite(v) && v > 0,
+        source: raw === undefined ? "default" : "option",
+      };
+    }
+    let derived: number | null | undefined;
+    try {
+      derived = await raw(r);
+    } catch (e) {
+      // 派生抛错 ⇒ 退回安全缺省并落 stderr；⛔ 不让「派生坏掉」变成「循环停摆」或「看门狗消失」。
+      process.stderr.write(`quality-gate-driver: watchdog derivation threw for routine '${r.name}' — ${(e as Error)?.message ?? String(e)}\n`);
+      derived = null;
+    }
+    if (typeof derived !== "number" || Number.isNaN(derived)) {
+      return {
+        routine: r.name, ms: ROUTINE_WATCHDOG_MS_DEFAULT,
+        watchdogMs: Number.isFinite(ROUTINE_WATCHDOG_MS_DEFAULT) ? ROUTINE_WATCHDOG_MS_DEFAULT : null,
+        bounded: Number.isFinite(ROUTINE_WATCHDOG_MS_DEFAULT) && ROUTINE_WATCHDOG_MS_DEFAULT > 0,
+        source: "default",
+      };
+    }
+    return {
+      routine: r.name, ms: derived,
+      watchdogMs: Number.isFinite(derived) ? derived : null,
+      bounded: Number.isFinite(derived) && derived > 0,
+      source: "derived",
+    };
+  };
   const stopGraceMs = opts.stopGraceMs ?? STOP_GRACE_MS_DEFAULT;
   const stopPollMs = opts.stopPollMs ?? DISK_STOP_POLL_MS_DEFAULT;
   if (pidFile) {
@@ -4031,6 +4231,9 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
     //    例程一进来就退出。
     const skipped: string[] = [];
     let stoppedMidRound = false;
+    // 本轮**跑过的**每条例程实际生效的看门狗读数（见 `RoutineWatchdogReading`）——进轮记录，
+    // 让「这次的界是多少、它是派生的还是缺省」当场可查。
+    const watchdogs: RoutineWatchdogReading[] = [];
     for (const r of routines) {
       const state = { now: Date.now(), lastRun: lastRun[r.name] };
       if (!scheduleIsDue(r.schedule, state)) continue;
@@ -4038,27 +4241,37 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
       //    ——它没跑（硬规则 3b：没跑与跑过不得同形），名字进 `skipped_routines` 落进轮记录。
       if (stopCtl.isStopRequested()) { skipped.push(r.name); continue; }
       lastRun[r.name] = state.now;
+      // 看门狗界在**这一刻**求值（每轮重新派生；派生读数同时落进 watchdogs）。
+      const watchdog = await resolveRoutineWatchdog(r);
+      watchdogs.push(watchdog);
       try {
         // caller 侧看门狗（gap-meta-quality-gate-driver）：judge spawn runAsync(Infinity) 挂死时，
         // 看门狗在例程 wall-clock 超界后返回 failed Fact 继续写心跳，⛔ 不 await 已挂的 promise。
-        const rf = await runRoutineWithWatchdog(r, { halted }, routineWatchdogMs, {
+        const outcome = await runRoutineWithWatchdog(r, { halted }, watchdog.ms, {
           isStopRequested: () => stopCtl.isStopRequested(),
           pollMs: stopPollMs,
           graceMs: stopGraceMs,
         });
-        // ② 例程自己交出的「半轮被打断」读数（`not-evaluated: stopped-mid-round`）与调用方放弃那一支
-        //    共用同一个取词（`STOPPED_MID_ROUND`），轮记录据此把这一轮标成「没跑完」。
-        if (rf.some((f) => f.state === "not-evaluated" && typeof f.reason === "string" && f.reason.startsWith(STOPPED_MID_ROUND))) {
+        // ② 这一轮「没跑完」有两条来源，⛔ 都不许与「跑完」同形（硬规则 3b）：
+        //    ① **调用方放弃**（看门狗 wall-clock 超界 / 停机宽限到期）——由 `runRoutineWithWatchdog` 的
+        //       结构化字段 `abandonedMidRound` 承载（⛔ 不嗅 reason 文本，硬规则 2）；
+        //    ② **例程自己**交出的半轮读数（`not-evaluated: stopped-mid-round`）——它唯一的信号就是
+        //       共享取词 `STOPPED_MID_ROUND`（例程侧契约，见 driver-runtime 的 `RoutineRunContext.signal`）。
+        //    任一条成立 ⇒ 轮记录置 `stopped_mid_round`，这一轮不再读作「正常跑完」。
+        if (outcome.abandonedMidRound || outcome.facts.some((f) => f.state === "not-evaluated" && typeof f.reason === "string" && f.reason.startsWith(STOPPED_MID_ROUND))) {
           stoppedMidRound = true;
         }
-        facts.push(...rf);
+        // 结局戳：`state` 是**枚举值**（⛔ 不是 reason 文本），`failed` 因此可以由它机械推出；例程自己
+        // 已经盖过的戳一律保留（`stampFactOutcome` 只补空缺）。其余 state 不可反推（`not-evaluated`
+        // 同时容纳 not-due / disabled / blocked），⛔ 不由这里猜——由各自的产出侧盖戳。
+        facts.push(...outcome.facts.map((f) => (f.state === "failed" ? stampFactOutcome(f, "failed") : f)));
       } catch (e) {
-        facts.push({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` });
+        facts.push(stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` }, "failed"));
       }
     }
     const rec = computeRoundRecord({
       round, runId, pid: process.pid, at: new Date().toISOString(), facts, halted,
-      skippedRoutines: skipped, stoppedMidRound,
+      skippedRoutines: skipped, stoppedMidRound, watchdogs,
     });
     try {
       fs.mkdirSync(path.dirname(roundLogFile), { recursive: true });
@@ -4471,6 +4684,36 @@ export async function main(argv: string[]): Promise<number> {
     })}`);
   }
 
+  // host-readiness 轨道：读 `.quay/config.yml` `loop.host_readiness:`（同一注入纪律）。
+  // 未声明 ⇒ 不装配（例程表逐条不变）；声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed
+  // 必须可观测，硬规则 3b）。**report-only**：每 due 轮跑一次 `host-doctor --json` 并把
+  // `{ts, exit, hosts[], classification}` 追加进 `.quay/host-doctor-round.jsonl`；exit 3 = 读数
+  // 没取到 ⇒ not-evaluated（⛔ 不是 finding、⛔ 不是健康）。⛔ 不进 runner-static-gate / test.sh /
+  // fan-in：它读 $HOME、spawn 宿主 CLI，结构上非 hermetic。
+  const hostReadiness = hostReadinessRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatHostReadinessAssembly({
+    present: hostReadiness.present,
+    error: hostReadiness.error,
+    enabled: hostReadiness.enabled,
+    intervalMinutes:
+      (hostReadiness.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_HOST_READINESS_INTERVAL_MIN,
+  })}`);
+
+  // throughput-ab-refresh 轨道：读 `.quay/config.yml` `loop.throughput_ab_refresh:`（同一注入纪律）。
+  // **DEFAULT-ON 的判据是「载体存在」**（AC-971 读的 `.quay/throughput-ab.json` 存在 ⇒ 本工作区的
+  // 主指标依赖它，无需第二个声明）；段只用于调参或 kill switch。未声明且无载体 ⇒ 不装配（例程表
+  // 逐条不变）；声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed 必须可观测，硬规则 3b）。
+  const throughputAbRefresh = throughputAbRefreshRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatThroughputAbRefreshAssembly({
+    present: throughputAbRefresh.present,
+    carrierPresent: throughputAbRefresh.carrierPresent,
+    error: throughputAbRefresh.error,
+    enabled: throughputAbRefresh.enabled,
+    intervalMinutes:
+      (throughputAbRefresh.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
+    maxAgeHours: throughputAbRefresh.maxAgeHours,
+  })}`);
+
   const routines = qualityGateRoutines(rootDir, {
     planCmd: planCmd ? splitArgs(planCmd) : null,
     judgeArgv: judgeCmd ? splitArgs(judgeCmd) : null,
@@ -4501,6 +4744,8 @@ export async function main(argv: string[]): Promise<number> {
     designEvolutionRoutine: designEvolution.routine,
     adrEnforcementRoutine: adrEnforcement.routine,
     instrumentDecayRoutine: instrumentDecay.routine,
+    hostReadinessRoutine: hostReadiness.routine,
+    throughputAbRefreshRoutine: throughputAbRefresh.routine,
   });
 
   return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });

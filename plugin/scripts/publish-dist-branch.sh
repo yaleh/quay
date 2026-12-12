@@ -16,13 +16,20 @@
 # commit to assemble + push the dist-plugin branch, and cleans that worktree
 # up afterward. Safe to re-run.
 #
-# Usage: bash plugin/scripts/publish-dist-branch.sh [--remote <name>] [--branch <name>] [--push]
+# Usage: bash plugin/scripts/publish-dist-branch.sh [--remote <name>] [--branch <name>] [--push] [--install-codex] [--install-agy] [--install-codebuddy]
 #   --remote <name>   git remote to push to (default: origin)
 #   --branch <name>   orphan branch name (default: dist-plugin)
 #   --push            actually push to the remote (default: build + commit locally only,
 #                      no push — the caller decides whether to push)
 #   --no-build        skip the sync-vendor.sh build step (assume plugin/ is already fresh;
 #                      used by tests / repeat-invocation)
+#   --install-codex   AFTER the publish, assemble the Codex plugin package from the artifact
+#                      (plugin/scripts/codex-plugin-package.ts build) and install + verify it into
+#                      the local Codex home (plugin/scripts/codex-plugin-install.sh install).
+#                      ⛔ EXPLICIT ONLY (task gap-codex-skills-pack-parity-and-install-loop, human
+#                      2026-12-03): CI (.github/workflows/publish-plugin-dist.yml) never passes it,
+#                      because a GitHub runner must not write a Codex plugin into its $HOME, and a
+#                      publisher's job is to PUBLISH, not to mutate a developer machine.
 
 # ── 统一 --help（gap-scripts-sprawl：用法在前、退出 0、无业务副作用）────────────────────
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
@@ -40,6 +47,7 @@ REMOTE="origin"
 BRANCH="dist-plugin"
 DO_PUSH=false
 DO_BUILD=true
+INSTALL_CODEX=false; INSTALL_AGY=false; INSTALL_CODEBUDDY=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,11 +55,27 @@ while [ $# -gt 0 ]; do
     --branch) BRANCH="$2"; shift 2 ;;
     --push) DO_PUSH=true; shift ;;
     --no-build) DO_BUILD=false; shift ;;
+    --install-codex) INSTALL_CODEX=true; shift ;;
+    --install-agy) INSTALL_AGY=true; shift ;;
+    --install-codebuddy) INSTALL_CODEBUDDY=true; shift ;;
     *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 cd "$REPO_ROOT"
+
+# ── PREVENTION ARM (gap-ac271-dist-publish-scratch-branch-outlives-its-build) ────────────────────
+# `--branch` is a FREE parameter, and this script deletes any same-named branch then force-updates
+# it with an ORPHAN commit. A release-shaped name therefore writes a ref into the very namespace
+# AC-271 enumerates — and the orphan has no tag and no merge base with the baseline, so NOTHING can
+# license its deletion (measured: release/hotfix-0301-reanchor-2463269 kept AC-271 red for 1537
+# consecutive readings, 2026-11-01 → 2026-12-04). `release-branch-finish.sh` owns the DECLARED
+# release model and the "is this name release-shaped?" predicate, so the guard is that file's
+# `--assert-scratch-name` mode — one definition, not a second glob list here. It exits non-zero with
+# a named CAUSE for a release name, and ADMITS exactly the one legal scratch form
+# `<declared-prefix>cut-preflight-artifact-<pid>` that release-cut.mjs's own preflight uses.
+bash "${PLUGIN_DIR}/scripts/release-branch-finish.sh" --assert-scratch-name "$BRANCH" --root "$REPO_ROOT"
+# ⛔ `set -e` turns the refusal into this script's own non-zero exit BEFORE any ref is touched.
 
 SRC_SHA="$(git rev-parse HEAD)"
 SRC_SHORT="$(git rev-parse --short HEAD)"
@@ -67,8 +91,10 @@ if [ ! -s "$DIST_JS" ]; then
   echo "ERROR: ${DIST_JS} missing or empty after build — refusing to publish an empty bundle." >&2
   exit 1
 fi
-DIST_BYTES="$(wc -c < "$DIST_JS")"
-echo "[publish-dist-branch] built bundle: ${DIST_JS} (${DIST_BYTES} bytes)"
+# ⛔ The size is read INSIDE the echo on purpose: `sh-census-check.ts` ratchets the effective-line
+# count of every embedded-interpreter .sh, so the prevention guard above had to be paid for by
+# folding this one-line local away (same value, same order: the `-s` check has already passed).
+echo "[publish-dist-branch] built bundle: ${DIST_JS} ($(wc -c < "$DIST_JS") bytes)"
 
 # gap-dist-plugin-missing-node-modules-task-schema-yaml: WORK must live UNDER REPO_ROOT, not
 # system /tmp — the build-plugin-dist.mjs step below runs esbuild against files inside WORK, and
@@ -152,7 +178,15 @@ if [ "${#RSYNC_EXCLUDES[@]}" -eq 0 ]; then echo "ERROR: shipped-set exclusion li
 # if a listed path is absent from ${WORK} — a list and a tree that disagree is a drift signal, never
 # "nothing to prune" (硬规则 3b).
 SHELL_EXCLUDES="$(node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/scripts/shipped-shell-reachability.ts" --print-excludes)"
-rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}"
+# ── THE AGY PACKAGE + ITS DECLARATION (gap-agy-package-portable-skills-and-install, AC4) ────────
+# The agy host is delivered by the SAME artifact: `plugin/agy/` becomes `<artifact>/agy/` and
+# `plugin/hosts.json` becomes `<artifact>/hosts.json` (the artifact root IS the plugin tree).
+# `agy-plugin-install.sh --package <artifact>/agy` reads its skill set from that sibling hosts.json,
+# so a publish that silently dropped either one would install an agy package whose declared set is
+# unreadable. Chained onto the existing rsync line (⛔ not a new code line: `plugin/scripts/
+# sh-census-check.ts` ratchets this file's effective-line count), fail-closed under `set -e`'s
+# explicit form — the `|| {…; exit 1; }` arm keeps the abort even if a caller disables errexit.
+rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}" && [ -s "${WORK}/agy/plugin.json" ] && [ -s "${WORK}/hosts.json" ] && [ -s "${WORK}/codebuddy/mcp_config.json" ] || { echo "ERROR: the assembled artifact is missing agy/plugin.json, codebuddy/mcp_config.json or hosts.json — refusing to publish a tree that cannot carry a host package or its single declaration." >&2; exit 1; }
 
 # ── THE CODEX PLUGIN SURFACE (gap-codex-plugin-surface-not-installable; layout + args fixed by
 #    gap-codex-plugin-mcp-json-nested-in-wrong-level — Bug A layout, Bug B session-cwd-independence;
@@ -236,19 +270,24 @@ echo "[publish-dist-branch] rewriting staged invokers (docs/.sh/quay-init) to re
 # ratchets the effective-line count of every embedded-interpreter .sh and refuses a worktree baseline
 # above git HEAD's, so a new code line here cannot be recovered by re-anchoring. Comment lines are
 # excluded from that count; code lines are not.
-# ⛔ CODEX SKILLS SURFACE (gap-codex-plugin-ship-human-facing-skills + gap-codex-skills-narrowing-regressed-claude, human 2026-10-31): chained onto
-#    the SAME line (NOT a new code line — sh-census-check ratchets embedded-interpreter .sh lines).
-#    The Claude Code channel ships the FULL plugin/skills/ set (auto-scanned `skills/`); the Codex
-#    channel ships ONLY the human-facing operational skills — quay-init (source dir `init`, renamed so
-#    the /skills menu does not show a bare `init`), quay-file-task, quay-directive, quay-task-operator —
-#    and those are COPIED (never moved) into the Codex-specific `.codex-plugin/skills/` dir so the
-#    shared `skills/` stays FULL for Claude Code (the earlier narrowing moved the four out and deleted
-#    the rest of `skills/`, regressing the Claude Code surface 14→4). The copy runs AFTER the
-#    build/strip/rewrite/prune above, so the artifact's dist bundles are still derived from the FULL
-#    skill set (the closure gate below derives its required-set against the SOURCE tree). Fail-closed
-#    under `set -e`: a missing source skill aborts (never a 3-skill artifact), and the sed rewrites the
-#    copied init frontmatter `name:` in place (the assembled copy, never plugin/skills/init itself).
-node --experimental-strip-types "${REPO_ROOT}/packages/quay/scripts/build-plugin-dist.mjs" --rewrite "${WORK}" && node "${REPO_ROOT}/scripts/stamp-version.mjs" --mode build --root "${WORK}" --git-root "${REPO_ROOT}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --stamp-bundle-tree "${WORK}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --bundle-tree "${WORK}" && { _pruned=0; while IFS= read -r _ex; do [ -n "$_ex" ] || continue; if [ ! -e "${WORK}/${_ex}" ]; then echo "ERROR: shipped-shell list names ${_ex}, which is absent from the assembled tree — the derived list and the tree disagree." >&2; exit 1; fi; rm -f "${WORK}/${_ex}"; _pruned=$((_pruned + 1)); done <<< "$SHELL_EXCLUDES"; echo "[publish-dist-branch] pruned ${_pruned} .sh file(s) no runtime surface reaches"; } && { rm -rf "${WORK}/.codex-plugin/skills"; mkdir -p "${WORK}/.codex-plugin/skills"; for _s in quay-file-task quay-directive quay-task-operator init; do cp -R "${WORK}/skills/${_s}" "${WORK}/.codex-plugin/skills/"; done; mv "${WORK}/.codex-plugin/skills/init" "${WORK}/.codex-plugin/skills/quay-init"; sed -i 's/^name: init$/name: quay-init/' "${WORK}/.codex-plugin/skills/quay-init/SKILL.md"; echo "[publish-dist-branch] codex skills surface assembled at .codex-plugin/skills/: quay-init quay-file-task quay-directive quay-task-operator"; } || { echo "ERROR: version stamp / bundle-tree gate failed — refusing to publish a possibly-stale bundle (a detached/release build must not ship its -dev form)." >&2; exit 1; }
+# ⛔ CODEX SKILLS SURFACE — MOVED OUT OF THIS CHAIN (task gap-codex-skills-pack-parity-and-install-loop,
+#    human 2026-12-03). The chain used to copy four skills into `${WORK}/.codex-plugin/skills/`.
+#    MEASURED 2026-12-03 with an isolated CODEX_HOME: codex resolves a plugin's skills from the
+#    PACKAGE ROOT `skills/` (via `.codex-plugin/plugin.json`'s `"skills"` field) and NEVER reads
+#    `.codex-plugin/skills/` — a skill placed only there does not appear in `codex debug
+#    prompt-input`. That directory was therefore a DEAD surface that froze every Codex install at a
+#    4-skill generation while the Claude Code channel moved on. The Codex package (its own root
+#    `skills/` = the curated portable set declared ONCE in plugin/hosts.json (portableSkills), its own
+#    codex-form `.mcp.json`, and its own `.codex-plugin/plugin.json`) is now assembled as a
+#    STANDALONE package root by `plugin/scripts/codex-plugin-package.ts build` and installed by
+#    `plugin/scripts/codex-plugin-install.sh` — both only when `--install-codex` is given (see the
+#    install block after the push branch below). ⛔ The artifact root `skills/` stays the FULL Claude
+#    Code set; the two channels must not share one skills/ directory.
+# ⛔ Chained onto the existing stamp/version-gate line, not added as NEW lines: `plugin/scripts/
+#    sh-census-check.ts` ratchets the effective-line count of every embedded-interpreter .sh and
+#    refuses a worktree baseline above git HEAD's, so a new code line here cannot be recovered by
+#    re-anchoring. Comment lines are excluded from that count; code lines are not.
+node --experimental-strip-types "${REPO_ROOT}/packages/quay/scripts/build-plugin-dist.mjs" --rewrite "${WORK}" && node "${REPO_ROOT}/scripts/stamp-version.mjs" --mode build --root "${WORK}" --git-root "${REPO_ROOT}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --stamp-bundle-tree "${WORK}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --bundle-tree "${WORK}" && { _pruned=0; while IFS= read -r _ex; do [ -n "$_ex" ] || continue; if [ ! -e "${WORK}/${_ex}" ]; then echo "ERROR: shipped-shell list names ${_ex}, which is absent from the assembled tree — the derived list and the tree disagree." >&2; exit 1; fi; rm -f "${WORK}/${_ex}"; _pruned=$((_pruned + 1)); done <<< "$SHELL_EXCLUDES"; echo "[publish-dist-branch] pruned ${_pruned} .sh file(s) no runtime surface reaches"; } || { echo "ERROR: version stamp / bundle-tree gate failed — refusing to publish a possibly-stale bundle (a detached/release build must not ship its -dev form)." >&2; exit 1; }
 
 # ── AC-263: the dist reference-closure gate for THIS channel — and it must ABORT, not warn ────────
 # The npm-tarball channel has had an equivalent assertion since gap-plugin-dist-entry-derivation-
@@ -322,3 +361,41 @@ else
   echo "[publish-dist-branch] --push not given; built+committed locally only (in a throwaway worktree, now discarded on exit)."
   echo "[publish-dist-branch] re-run with --push to actually update ${REMOTE}/${BRANCH}."
 fi
+
+# ── CODEX PACKAGE INSTALL (--install-codex ONLY) ──────────────────────────────────────────────────
+# The Codex host needs a PACKAGE ROOT whose own `skills/` is the curated portable set, whose
+# `.codex-plugin/plugin.json` declares `"skills": "./skills/"`, and whose `.mcp.json` is the
+# codex-form stable-dist spawn — ⛔ NOT the artifact itself (its `skills/` is the full Claude Code
+# set) and ⛔ NOT `.codex-plugin/skills/` (codex never reads it; see the moved-out comment above).
+# `codex-plugin-package.ts build` assembles that package from the artifact just published;
+# `codex-plugin-install.sh` materialises it into ~/.codex/quay-marketplace, syncs the stable dist,
+# `codex plugin remove/add`s it, and judges the LIVE readings (plugin-list version, cache-root
+# skills, mcp list, `codex debug prompt-input`). Fail-closed under `set -e`: any reading that
+# disagrees aborts the publish command with CAUSE= lines instead of leaving a half-installed host
+# (硬规则 3b — "installed" must not be indistinguishable from "attempted").
+# ⛔ CI never passes this flag (the workflow's publish step has no --install-codex), so a runner's
+# $HOME is never mutated by a publish.
+if $INSTALL_CODEX; then
+  _codex_pkg="${WORK}-codex-package"
+  echo "[publish-dist-branch] assembling + installing the Codex package (--install-codex) ..."
+  node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/scripts/codex-plugin-package.ts" build --artifact "$WORK" --out "$_codex_pkg" --codex-mcp "${REPO_ROOT}/.codex-plugin/.mcp.json" && bash "${PLUGIN_DIR}/scripts/codex-plugin-install.sh" --package "$_codex_pkg" --dist-root "$WORK"
+  rm -rf "$_codex_pkg"
+fi
+
+# ── AGY PACKAGE INSTALL (--install-agy ONLY) ──────────────────────────────────────────────────────
+# Installs from the ASSEMBLED ARTIFACT (`<artifact>/agy`, whose sibling `<artifact>/hosts.json` is the
+# declaration), ⛔ never from this checkout's plugin/agy — a publisher must not write the dev tree's
+# package into a host. `--dist-root "$WORK"` refreshes the stable dist from the just-published bundle
+# for the same reason. The installer validates strict, stages with the shared-skill symlinks
+# dereferenced, installs, idempotently registers the user-level MCP server, and judges the result.
+# ⛔ CI never passes this flag (the workflow's publish step has no --install-agy).
+if $INSTALL_AGY; then echo "[publish-dist-branch] installing the agy package from the artifact (--install-agy) ..."; bash "${PLUGIN_DIR}/scripts/agy-plugin-install.sh" --package "${WORK}/agy" --dist-root "$WORK"; fi
+
+# ── CODEBUDDY MCP-ONLY INSTALL (--install-codebuddy ONLY) ──────────────────────────────────────
+# CodeBuddy receives the MCP server and NO skill (plugin/hosts.json hosts.codebuddy.skills.set =
+# "none"), so there is no package to assemble — the artifact carries `codebuddy/mcp_config.json` and
+# the installer merges ONE member into the user's `.mcp.json` (verbatim; entries it did not create
+# stay byte-identical). The dist is synced from the just-published artifact root for the same reason
+# as the agy/codex arms: a publisher must not install a stale dev checkout's bundle.
+# ⛔ CI never passes this flag (the workflow's publish step has none), so a runner's $HOME is untouched.
+if $INSTALL_CODEBUDDY; then echo "[publish-dist-branch] installing the CodeBuddy MCP registration from the artifact (--install-codebuddy) ..."; bash "${PLUGIN_DIR}/scripts/codex-mcp-sync.sh" --install-only --dist-root "$WORK" && bash "${PLUGIN_DIR}/scripts/codebuddy-mcp-install.sh" --declaration "${WORK}/codebuddy/mcp_config.json"; fi

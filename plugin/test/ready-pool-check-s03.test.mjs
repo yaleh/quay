@@ -19,6 +19,9 @@
 
 import { test } from "node:test";
 import { analyzeTasks, assert, execFileSync, fourArtifactBody, fs, gitCommit, isExternalVerificationItem, isPendingImplementationItem, makeRealGitRepo, makeWorkspace, notYetFlipped, os, path, taskWorkLanded, writeTask } from "./helpers/ready-pool-check-harness.mjs";
+// gap-meta-isexternalverificationitem: the annotate-then-period shape is judged end-to-end through the
+// SAME consumer that blocked AC-349 (todo→ready), imported here rather than widening the shared harness.
+import { judgeUnsatisfiableUnannotatedAc } from "../scripts/ready-pool-check.ts";
 
 test("AC2 — open worktree suppresses the commit-trace done-flip arm (commitTraceReady stays dispatchable)", (t) => {
   const root = makeRealGitRepo("nyf-trace-worktree");
@@ -253,6 +256,27 @@ test("isExternalVerificationItem / isPendingImplementationItem: the author DECLA
   assert.equal(isExternalVerificationItem("AC1–AC5 全部勾上"), false, "unannotated ⇒ not external (fail-closed)");
   // An item annotated with the OLD non-enum marker （外部） is NOT the declared （待外部） ⇒ fail-closed.
   assert.equal(isExternalVerificationItem("全量套件绿（外层 verification-round 验证）（外部）"), false, "（外部） is NOT in the closed enum ⇒ fail-closed 待本任务");
+});
+
+test("isExternalVerificationItem: a SENTENCE TERMINATOR after the annotation is punctuation, not words (gap-meta-isexternalverificationitem)", () => {
+  // Regression (production reading 2026-12-07, 3 days / 11 needs-human cycles): the author wrote the
+  // annotation at the tail of a full SENTENCE. `。` after `（待外部）` is the sentence's terminator;
+  // the old `/（待外部）\s*$/` read it as continuation text ⇒ "unannotated" ⇒ AC-349 never promotable.
+  assert.equal(isExternalVerificationItem("外层 verification-round 验证（待外部）。"), true, "（待外部）。 ⇒ still the declared annotation (CJK sentence period)");
+  assert.equal(isExternalVerificationItem("full suite green（待外部）."), true, "（待外部）. ⇒ still the declared annotation (EN sentence period)");
+  assert.equal(isExternalVerificationItem("等外层 verification-round（待外部） 。 "), true, "annotation + spaces + period ⇒ still external");
+  // The fail-closed direction is UNCHANGED: a terminator does NOT license words after it.
+  assert.equal(isExternalVerificationItem("等外层 verification-round（待外部）以便复核"), false, "（待外部） followed by real text ⇒ still unannotated (fail-closed)");
+  assert.equal(isExternalVerificationItem("等外层 verification-round（待外部）。以便复核"), false, "（待外部）。 followed by real text ⇒ still unannotated (fail-closed)");
+  // End-to-end through the SAME consumer that blocked AC-349: the real AC(g) line, verbatim.
+  const bodied = (ac) => `## Proposal\n\n提案正文足够长以让形状识别把它当作 proposal 段并按 AC/DoD 读取。\n\n## AC\n\n${ac}\n\n## DoD\n\n- [ ] 把读数逐条核对并粘贴输出，长度足够长以免被判空段。\n`;
+  const realAc349Line = "- [ ] (g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（`.quay/gate-events.jsonl` 中该 AC 最新 `goal` 事件 verdict=pass）（待外部）。";
+  const real = judgeUnsatisfiableUnannotatedAc(bodied(realAc349Line));
+  assert.equal(real.evaluated, true, "the real AC-349 body IS evaluated (a distinct value from clean)");
+  assert.deepEqual(real.hits, [], "real AC-349 AC(g) with （待外部）。 ⇒ ZERO unsatisfiable-unannotated hits");
+  // Negative control on the SAME consumer: annotation + real text still blocks (the criterion can take false).
+  const control = judgeUnsatisfiableUnannotatedAc(bodied("- [ ] (g) 落地后 goal-driver 下一轮把 AC-349 记为 pass（待外部）以便复核。"));
+  assert.deepEqual(control.hits.length, 1, "annotation followed by real text ⇒ still one hit (the check is not vacuously green)");
 });
 
 

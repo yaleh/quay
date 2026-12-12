@@ -96,7 +96,7 @@ import { parse as parseYaml } from "yaml";
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site.
 import { readLoopSectionConfig } from "./loop-section-config.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
 import { repoRoot as findRepoRoot } from "./repo-root.ts";
 // The ADR-008 phase declaration's OWN staleness (tasks/gap-adr008-phase-declaration-staleness-reading).
 // Attached to this round because this routine is already a read-only git reading that lands a
@@ -104,6 +104,11 @@ import { repoRoot as findRepoRoot } from "./repo-root.ts";
 // phase-declare.ts is direct-entry guarded, so importing it never runs its CLI.
 import { readPhaseStaleness } from "./phase-declare.ts";
 import type { PhaseStalenessReading } from "./phase-declare.ts";
+// The append itself is Core's ONE implementation (semantic-dedup-scan finding
+// `history-append-byte-identical`: this module's appender and quality-gate-driver's were
+// byte-identical except for the carrier constant). Static literal = the shipped-bundle aliasing rule
+// (build-plugin-dist.mjs `coreSrcAliasPlugin` inlines these specifiers — ⛔ never a computed one).
+import { appendJsonlRow, type JsonlAppendResult } from "../../packages/quay/src/core/goal-request.ts";
 
 /** The append-only carrier (gitignored; registered in `docs/carrier-registry.json`). */
 export const DESIGN_EVOLUTION_HISTORY_REL = path.posix.join(".quay", "design-evolution-history.jsonl");
@@ -171,7 +176,11 @@ interface GitRead {
  *  silently-empty stdout — hard rule 3b: 「读不懂」 must not share a shape with 「读到空」. */
 function gitRead(root: string, args: string[]): GitRead {
   try {
-    const stdout = execFileSync("git", ["-C", root, ...args], {
+    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
+    // `diff --numstat` cells are keyed against `centralPaths` / classified by module glob, and the
+    // `ls-tree -r --name-only` listing is a path SET — a C-quoted non-ASCII path (goals/*.md are
+    // mostly Chinese here) would silently leave the set / change side. (`-z` callers are unaffected.)
+    const stdout = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", ...args], {
       encoding: "utf8",
       timeout: 30_000,
       maxBuffer: 256 * 1024 * 1024,
@@ -204,28 +213,11 @@ export function resolveCommit(root: string, rev: string): { sha: string | null; 
 }
 
 /** One glob per module pattern: `**` crosses directories, `*` does not, `?` is one non-slash char.
- *  ⛔ Not minimatch — deliberately small and dependency-free, and its semantics are stated here so a
- *  reader can re-derive a reading from the declaration. */
+ *  ⛔ Not minimatch — this is the `path` dialect of the ONE compiler in ./gate-script-base.ts
+ *  (`globToRegExp`, finding `glob-to-regexp-family`); the alias keeps the historical 1-arg
+ *  signature so callers and tests import it from here unchanged. */
 export function globToRegExp(glob: string): RegExp {
-  let out = "^";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    if (ch === "*") {
-      if (glob[i + 1] === "*") {
-        out += ".*";
-        i++;
-      } else {
-        out += "[^/]*";
-      }
-    } else if (ch === "?") {
-      out += "[^/]";
-    } else if ("\\^$+.|()[]{}".includes(ch)) {
-      out += `\\${ch}`;
-    } else {
-      out += ch;
-    }
-  }
-  return new RegExp(out + "$");
+  return compileGlobPattern(glob, GLOB_DIALECTS.path);
 }
 
 /** All tracked paths at `rev`, or null when the tree cannot be listed (⛔ not `[]`). */
@@ -1227,21 +1219,21 @@ export function buildReadings(root: string, opts: ReadingsOptions): DesignEvolut
   };
 }
 
-/** Append one line to the carrier. Fail-closed `{ok,error}` (never throws): a write failure must
- *  surface as `failed`, not as a silently verified round. */
+/** Append one line to the carrier. Fail-closed `{path,ok,error}` (never throws): a write failure must
+ *  surface as `failed`, not as a silently verified round.
+ *
+ *  ⛔ The append itself is NOT implemented here: Core's `appendJsonlRow` is the one implementation
+ *  (semantic-dedup-scan finding `history-append-byte-identical` — this body and
+ *  `quality-gate-driver.ts`'s `appendArchCycleHistory` were byte-identical except for the carrier
+ *  constant). What stays in this module is what is genuinely this carrier's own: the default-path
+ *  derivation and the test seam. */
 export function appendHistoryRecord(
   root: string,
   record: DesignEvolutionReadingsRecord,
   opts: { historyPath?: string } = {},
-): { path: string; ok: boolean; error: string | null } {
+): JsonlAppendResult {
   const file = opts.historyPath ? path.resolve(opts.historyPath) : path.join(path.resolve(root), DESIGN_EVOLUTION_HISTORY_REL);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(record) + "\n");
-    return { path: file, ok: true, error: null };
-  } catch (e) {
-    return { path: file, ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  return appendJsonlRow(file, record);
 }
 
 /** The previous round's watermark, read from the LAST line of the carrier.

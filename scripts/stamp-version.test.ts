@@ -220,6 +220,10 @@ test('buildCarriers projects the table onto a plugin-rooted artifact tree', () =
     '.codex-plugin/plugin.json',
     'README.md',
     'VERSION',
+    // `plugin/agy/plugin.json` (gap-agy-cli-quay-mcp-stage1) — a plugin/-scoped carrier with no
+    // `buildPath`, so the projection derives `agy/plugin.json` by prefix-stripping. It is a carrier
+    // because `agy plugin validate --strict` rejects a manifest with no `version` field.
+    'agy/plugin.json',
     'vendor/quay/package.json',
   ]);
   // The projection is DERIVED: a carrier added under plugin/ (or given an explicit buildPath) appears

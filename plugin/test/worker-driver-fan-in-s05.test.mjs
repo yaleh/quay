@@ -3,7 +3,7 @@
 // SPLIT from worker-driver-fan-in.test.mjs by gap-suite-split-15-over-30s-test-files — shard 5/10 (10 tests). Shared fixtures: ./helpers/worker-driver-fan-in-harness.mjs (single source).
 
 import { test } from "node:test";
-import { CONTROL_STATE_REL, ENVIRONMENT_FATAL_HALTED_BY, ENVIRONMENT_FATAL_SIGNATURES, ENV_FATAL_FANOUT_WINDOW_MS, ORDINARY_REASON, QUICK_DEATH_BACKOFF_DEFAULT, RATE_LIMIT_NO_RESET_REASON, RATE_LIMIT_REASON, WORKER_OUTCOME_REL, after, appendOutcomeToFile, assert, classifyQuickDeathCause, classifyQuickDeathEvidence, computeOutcome, dispatchStoreFile, environmentFatalHaltReason, fs, haltForEnvironmentFatal, isBackedOff, isQuickDeath, makeGitRoot, makeRoot, newQuickDeathBackoffState, parseBackoffBaseMs, parseBackoffMaxMs, parseBackoffThreshold, parseQuickDeathMs, parseRateLimitResetAtMs, path, quickDeathSignature, readControlState, readDispatchStore, readOutcomeLines, readTaskStatus, recordQuickDeathBackoff, resolveWorkerProcessName, rmSafe, runEnvironmentSmoke, runGit, spawn, spawnResident, splitArgs, upsertDispatchRecord, waitFor, writeProfileCarrier, writeTaskFile } from "./helpers/worker-driver-fan-in-harness.mjs";
+import { CONTROL_STATE_REL, ENVIRONMENT_FATAL_HALTED_BY, ENVIRONMENT_FATAL_SIGNATURES, ENV_FATAL_FANOUT_WINDOW_MS, ORDINARY_REASON, QUICK_DEATH_BACKOFF_DEFAULT, RATE_LIMIT_NO_RESET_REASON, RATE_LIMIT_REASON, WORKER_OUTCOME_REL, after, appendOutcomeToFile, assert, classifyQuickDeathCause, classifyQuickDeathEvidence, computeOutcome, counterNodeE, dispatchStoreFile, environmentFatalHaltReason, fs, haltForEnvironmentFatal, isBackedOff, isQuickDeath, makeGitRoot, makeRoot, newQuickDeathBackoffState, parseBackoffBaseMs, parseBackoffMaxMs, parseBackoffThreshold, parseQuickDeathMs, parseRateLimitResetAtMs, path, quickDeathSignature, readControlState, readDispatchStore, readOutcomeLines, readTaskStatus, recordQuickDeathBackoff, resolveWorkerProcessName, rmSafe, runEnvironmentSmoke, runGit, spawn, spawnResident, splitArgs, upsertDispatchRecord, waitFor, writeProfileCarrier, writeTaskFile } from "./helpers/worker-driver-fan-in-harness.mjs";
 
 test("AC1+AC3 pure — recordQuickDeathBackoff: 退避按 task、间隔随次数增长、到上限转 needsHuman、非快速死亡复位", () => {
   const state = newQuickDeathBackoffState();
@@ -549,11 +549,14 @@ test("AC1② (真驱动, 两个不同任务) — 同一【未知】签名快速�
   t.after(() => rmSafe(root));
   writeTaskFile(root, "gap-env-a", "ready");
   writeTaskFile(root, "gap-env-b", "ready");
+  // 选择器必须**每次给出一个当前可行**的候选：`cross-project dogfood cpd-3599515-…-fn2xur c3` 之后
+  // exit-0 无有效择选不再回退 candidates[0]——旧本臂正是靠那个回退（固定选 gap-env-a，它在飞被
+  // notInFlight 滤掉 ⇒ 回退派 gap-env-b）才让两个任务都跑起来。改写为计数式：第 1 次选 gap-env-a，
+  // 之后一律选 gap-env-b ⇒ 两个任务各被派发一次（--concurrency 2），正是本臂要的形态。
+  const selFile = path.join(root, "sel.cnt");
   const drv = spawnResident(root, [
     "--ready-pool-cmd", "node -e console.log(JSON.stringify({ready:['gap-env-a','gap-env-b'],pool:2}))",
-    // ⛔ 固定选择 gap-env-a：它在飞时过滤器（notInFlight）把它滤掉 ⇒ parseSelectorOutput 回退到剩下的
-    //    那个候选（gap-env-b）——两个任务都会被派发（--concurrency 2），这正是本臂要的形态。
-    "--selector-cmd", "node -e console.log('gap-env-a\\x20cross\\x20pick')",
+    "--selector-cmd", counterNodeE(selFile, "n===0?'gap-env-a\\x20cross\\x20pick':'gap-env-b\\x20cross\\x20pick'"),
     "--resource-gate-cmd", "node -e process.exit(0)",
     "--worker-cmd-exact", workerCmdWritingStderr(UNKNOWN_SIGNATURE_STDERR),
     "--concurrency", "2", "--max-retries", "5", "--backoff-base-ms", "5000", "--backoff-max-ms", "5000", "--interval", "20",

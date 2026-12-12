@@ -31,6 +31,7 @@ criterion: >-
   const fs = require("fs");
 
   const live = (f) => fs.readFileSync(f, "utf8").split("\n").filter((l) => {
+
   const s = l.trim(); return !(s.startsWith("//") || s.startsWith("*") ||
   s.startsWith("/*")); }).join("\n");
 
@@ -44,13 +45,16 @@ criterion: >-
   console.error("CAUSE=nongoal-moved -- the ready-pool/apply-filters dispatch
   step markers are gone or reordered on develop"); process.exit(1); }
 
-  const window = wf.slice(stepIdx, applyIdx + 400);
+  const window = wf.slice(stepIdx, applyIdx + 1200);
 
-  const excl = (window.match(/computeDispatchExclusion\(/g) || []).length;
+  const producer =
+  (window.match(/(?:workerPool\.dispatchExclusion|computeDispatchExclusion)\(/g)
+  || []).length;
 
-  if (excl !== 1) { console.error("CAUSE=not-converged -- expected exactly 1
-  computeDispatchExclusion call in the ready-pool..apply-filters window on
-  develop, found " + excl); process.exit(1); }
+  if (producer !== 1) { console.error("CAUSE=not-converged -- expected exactly 1
+  dispatch-exclusion computation (workerPool.dispatchExclusion( or
+  computeDispatchExclusion() in the ready-pool..apply-filters window on develop,
+  found " + producer); process.exit(1); }
 
   const legacy = (window.match(/inFlightTasks\(\)/g) || []).length;
 
@@ -62,24 +66,20 @@ criterion: >-
   CAUSE" >&2; exit 1; }
 
   node --no-warnings --experimental-strip-types --test
-  plugin/test/driver-filters.test.mjs > /tmp/goal036-ac361fix-df.txt 2>&1 || {
-  echo "CAUSE=post-merge-test-regression -- driver-filters.test.mjs red on
-  develop, see /tmp/goal036-ac361fix-df.txt" >&2; exit 1; }
-
-  node --no-warnings --experimental-strip-types --test
-  plugin/test/worker-driver.test.mjs > /tmp/goal036-ac361fix-wd.txt 2>&1 || {
-  echo "CAUSE=post-merge-test-regression -- worker-driver.test.mjs red on
-  develop, see /tmp/goal036-ac361fix-wd.txt (large file; re-gate with a bigger
-  --timeout if this was a timeout, not a real failure)" >&2; exit 1; }
+  plugin/test/driver-filters.test.mjs plugin/test/worker-driver.test.mjs >
+  /tmp/ac908-df-wd.txt 2>&1 || { echo "CAUSE=post-merge-test-regression --
+  driver-filters.test.mjs + worker-driver.test.mjs red on develop, see
+  /tmp/ac908-df-wd.txt" >&2; exit 1; }
 
   echo "PASS: develop tip carries GOAL-036's slice -- the dispatch window reads
-  exactly one computeDispatchExclusion result and calls the legacy
-  inFlightTasks() closure zero times (measured on comment-stripped source, so a
-  JSDoc line mentioning the literal cannot make this red), and both affected
-  test files pass"
-expect: develop 尖端重跑 AC-359 的结构检查通过（dispatch 窗口内恰 1 次 computeDispatchExclusion、0
-  次旧 inFlightTasks()，按位置判定而非全文件字面量计数），且 driver-filters.test.mjs 与
-  worker-driver.test.mjs 全绿；一行提到 inFlightTasks() 的 JSDoc 注释不会使它变红。
+  exactly one dispatch-exclusion result (workerPool.dispatchExclusion or
+  computeDispatchExclusion) and calls the legacy inFlightTasks() closure zero
+  times (comment-stripped source, so a JSDoc mention cannot make this red), and
+  both affected test files pass"
+expect: exit 0 = develop 尖端窗口内恰 1 次 dispatch-exclusion
+  计算（workerPool.dispatchExclusion( 或 computeDispatchExclusion(）、0 次旧
+  inFlightTasks()，按位置且注释剥离 + 两个受影响测试文件全绿；exit 1 = CAUSE= 指明哪一项；exit 3 = 求值树不是
+  develop 尖端或其子孙 / 记录无法求值
 origin: 人裁定 2026-10-11：采纳接管 AC-361
 activatedAt: 2026-10-10T19:43:53.625Z
 statusLog:
@@ -99,5 +99,6 @@ fidelity:
   verdict: not-evaluated
   reason: no judge configured
   at: 2026-10-10T19:43:53.625Z
+timeoutMs: 180000
 phase: post-merge
 ---

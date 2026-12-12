@@ -130,10 +130,7 @@ test("the ONE dist/-backed export is the external-only kernel subpath — and NO
   assert.deepEqual(pkg.exports["./dashboard-kernel"], { types: "./src/dashboard-kernel.ts", default: "./dist/dashboard-kernel.js" });
   assert.equal(pkg.exports["./dashboard-kernel/vectors"], "./src/dashboard-kernel-vectors.json");
 
-  const resolvers = filesResolvingBareSpecifier("quay/dashboard-kernel")
-    // dashboard-kernel.test.mjs is the PUBLISH-SURFACE test: its occurrence is the external
-    // consumer's probe script (a string it writes into a temp dir), not an in-repo resolution.
-    .filter((rel) => rel !== "packages/quay/test/dashboard-kernel.test.mjs");
+  const resolvers = filesResolvingBareSpecifier("quay/dashboard-kernel");
   assert.deepEqual(resolvers, [],
     `a dist/-backed subpath must have no in-repo resolver (those run before dist/ exists) — found: ${resolvers.join(", ")}`);
 });

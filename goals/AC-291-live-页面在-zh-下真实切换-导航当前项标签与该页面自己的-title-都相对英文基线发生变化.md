@@ -169,7 +169,7 @@ criterion: >-
   # former as "false". exit 3 is THIS REPO OWN CONVENTION for "I cannot evaluate
   this HERE" --
 
-  # packages/quay/src/goal-store.ts:305-318 states it verbatim (the criterion
+  # packages/quay/src/core/goal-store-rotation.ts:155-158 states it verbatim (the criterion
   itself declared it: exit 3,
 
   # this repo convention, e.g. NOT-EVALUATED: carrier absent ... NOT a failure),

@@ -15,6 +15,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  buildObjectivePrompt,
+  buildSufficiencyPrompt,
   goalFlipDecision,
   goalAchievedFromRecords,
   goalSufficiencyVerdict,
@@ -25,7 +27,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** 把一个 GOAL/AC 记录写成 goals/ 下的真实 frontmatter 文件（⛔ 不注入 seam，跑真 goal-store CLI，
- *  复用 goal-driver.test.mjs 的 temp-root 缝）。body 缺省无 `## 退出条件`（充分性判 insufficient）。 */
+ *  复用 goal-driver 分片的 temp-root 缝）。body 缺省无 `## 退出条件`（充分性判 insufficient）。 */
 function writeGoalFile(tmp, { id, status, kind, goal, criterion, body = '## body\nx' }) {
   const lines = ['---', `id: ${id}`, 'title: t', `status: ${status}`, `kind: ${kind}`];
   if (goal) lines.push(`goal: ${goal}`);
@@ -82,6 +84,67 @@ test('goalSufficiencyVerdict: 无退出条件 / 零在域 AC ⇒ insufficient；
   );
   // 只有标题、节体为空 ⇒ 仍算「没写下」⇒ insufficient。
   assert.equal(goalSufficiencyVerdict({ id: 'GOAL-001', body: '## 退出条件\n\n## 风险\n' }, [{ id: 'AC-001' }]), 'insufficient');
+});
+
+// ── ②b 退出条件节的**标题形态**（cross-project dogfood `c1-0lg3ed`：GOAL-918 的
+//       `## 统一指标与退出条件` 被逐字匹配读成「没写下」，判断在任何 AC 被读之前就 insufficient）──
+
+test('退出条件标题: 合并/带限定语的标题可读；含 token 但不是这一节仍读不到', () => {
+  const acs = [{ id: 'AC-001', title: 't', expect: 'e' }];
+  // 正控制：修前下列 body 全部 insufficient（标题逐字不等于 `退出条件` ⇒ 机械层短路，一条 AC 都没读）。
+  const readable = [
+    ['## 退出条件\n\n1. 条件一\n', '逐字形态（回归：行为不变）'],
+    ['## 退出条件（终态）\n\n1. 条件一\n', '段尾限定语'],
+    ['## 统一指标与退出条件\n\n主指标：完整验收后 landed tasks/h\n1. 条件一\n', '合并标题，退出条件在后（GOAL-918 形态）'],
+    ['## 退出条件与元机制回读\n\n1. 条件一\n', '合并标题，退出条件在前（GOAL-909 形态）'],
+  ];
+  for (const [body, why] of readable) {
+    assert.equal(goalSufficiencyVerdict({ id: 'GOAL-001', body }, acs), 'not-evaluated', why);
+  }
+  // 负控制（谓词能取假）：含「退出条件」三字但**不是**这一节 ⇒ 仍 insufficient。
+  // `## 教训回读（不是退出条件）` 是本仓 GOAL-909/910 的真实标题；朴素 includes 会把它读成退出条件节。
+  assert.equal(
+    goalSufficiencyVerdict({ id: 'GOAL-001', body: '## 教训回读（不是退出条件）\n\n1. 无关\n' }, acs),
+    'insufficient',
+    '`（不是退出条件）` 不是退出条件节',
+  );
+  // 负控制：合并标题但节体为空 ⇒ 仍算「没写下」（标题识别放宽不改变「写下了」的判据）。
+  assert.equal(
+    goalSufficiencyVerdict({ id: 'GOAL-001', body: '## 统一指标与退出条件\n\n## 风险\nx\n' }, acs),
+    'insufficient',
+    '空节不算写下了',
+  );
+  // 负控制：正文散文提到「退出条件」不是节（按位置判定，标题才算）。
+  assert.equal(
+    goalSufficiencyVerdict({ id: 'GOAL-001', body: '## 背景\n退出条件见下节。\n' }, acs),
+    'insufficient',
+    '散文提及不是节',
+  );
+});
+
+test('合并标题的退出条件**文本**进判官输入（不只是布尔可读）', () => {
+  const body = '## 统一指标与退出条件\n\n主指标只计完整验收后 landed task/h。\n';
+  const prompt = buildSufficiencyPrompt({ id: 'GOAL-918', title: 'T', body }, [{ id: 'AC-957' }], '/repo');
+  assert.ok(
+    prompt.includes('## 退出条件 (exit conditions):\n主指标只计完整验收后 landed task/h。'),
+    '合并标题下的节体必须逐字进判官 prompt（否则修好的只是布尔，判官仍无输入）',
+  );
+});
+
+test('业务目标节按同一段级谓词识别（`## 业务目标（…）` 是写下了，不是没写）', () => {
+  const written = buildObjectivePrompt(
+    { id: 'GOAL-918', title: 'T', body: '## 业务目标（drifted sentence）\n\n把 landed tasks/h 提上去。\n' },
+    [{ id: 'AC-957' }],
+    [],
+    '/repo',
+  );
+  assert.ok(
+    written.includes('## 业务目标 (business objective, verbatim from the goal body):\n把 landed tasks/h 提上去。'),
+    '带限定语的业务目标节必须逐字进判官 prompt',
+  );
+  // 负控制：真没写该节时 prompt 显式说「未写下」，⛔ 不拿整篇 body 顶替（硬规则 6）。
+  const absent = buildObjectivePrompt({ id: 'GOAL-001', title: 'T', body: '## 背景\nx\n' }, [], [], '/repo');
+  assert.ok(absent.includes('(NOT WRITTEN DOWN in the goal body'));
 });
 
 // ── ③ runGoalRound 把充分性判定落成独立 Fact（value.sufficiency）───────────────────

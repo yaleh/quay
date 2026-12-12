@@ -46,6 +46,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectEntry, flagValue, readJsonOrNull } from "./gate-script-base.ts";
 import { scanFamily, kindForFile, isFamilyMember } from "./known-load-sensitive.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
+import { fullSuiteStatePath } from "./quay-state-paths.ts";
 
 const REPO_ROOT = repoRoot();
 
@@ -153,10 +154,6 @@ export function recordVerdict(failures, index, verdict) {
 
 // ── I/O helpers ──────────────────────────────────────────────────────────────────────────────────────
 
-function defaultStateFile(root) {
-  return path.join(root, ".quay", "full-suite-state.json");
-}
-
 function writeState(file, state) {
   writeJsonAtomic(file, state);
 }
@@ -177,7 +174,7 @@ export function main(argv) {
   const bandMode = args.includes("--band");
   const recordMode = args.includes("--record-verdict");
   const root = path.resolve(flagValue(args, "--root") ?? REPO_ROOT);
-  const stateFile = path.resolve(flagValue(args, "--state") ?? defaultStateFile(root));
+  const stateFile = path.resolve(flagValue(args, "--state") ?? fullSuiteStatePath(root));
   const family = scanFamily(root);
 
   if (partitionMode) {

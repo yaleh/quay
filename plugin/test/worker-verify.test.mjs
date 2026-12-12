@@ -18,7 +18,7 @@ import {
   runVerifyRerun,
   workerDriverSelfInvocation,
 } from "../scripts/worker-driver.ts";
-import { makeRoot } from "./helpers/worker-driver-harness.mjs";
+import { makeRoot, makeGitRoot, runGit, rmSafe } from "./helpers/worker-driver-harness.mjs";
 
 // 一份最小 loop 契约（本仓库形态：scoped_command + rerun_command）。
 function writeLoopConfig(root, { rerun = true } = {}) {
@@ -169,4 +169,220 @@ test("AC3 — rerun_command 未声明 ⇒ not-evaluated 并退回完整 scoped �
 
 test("AC4 前置 — worker 验证入口与 scoped-gate-cache 写入共用同一 worker-driver 入口（单一真相源）", () => {
   assert.match(workerDriverSelfInvocation(), /worker-driver\.(ts|js)$/, "workerDriverSelfInvocation 指向 worker-driver");
+});
+
+// ── gap-verify-run-baseline-worktree-lacks-dist：verify 侧基线 A/B 的 dist 前置 ─────────────────────
+// 夹具 = 一棵**真 git 仓库**（有 `develop` 分支，于是 `git worktree add --detach <base> develop` 走真
+// git worktree）+ 真 `ensurePrebuiltDist` 入口（`packages/quay/scripts/build-dist.mjs` 桩产出
+// `packages/quay/dist/quay.js`）+ 真 rerun 入口（`scripts/test.sh` 桩）。被测路径——git worktree、
+// `dispatch-worktree-setup.sh` provisioning、`ensurePrebuiltDist` / tree 缓存、`runVerifyBaseline`、
+// `runVerify`、`verify-state`——**全部是生产实现**；桩只替代「被构建的产物本身」与「测试运行器」，
+// 与 AC2 证据要求的真实 build / 真实 test.sh 之差别见任务 Evidence（真实仓读数另跑，贴命令原文）。
+
+// 桩 test.sh：两条臂由【dist 是否存在】区分——
+//   无 dist ⇒ 与真实 `scripts/test.sh` 同形地 `PREBUILT_DIST_MISSING` + `# tests 0` + exit 3
+//            （旧行为：基线侧读不懂 ⇒ not-evaluated）；
+//   有 dist ⇒ 按 `baseline-red.txt`（committed on develop）报告失败签名行，可被 parseFailureSignatures 读。
+const FIXTURE_TEST_SH = `#!/usr/bin/env bash
+set -u
+ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+cd "\${ROOT}"
+if [ "\${1:-}" = "--for-task" ]; then
+  if [ -f "./.fixture-scoped-red" ]; then
+    f="$(cat ./.fixture-scoped-red)"
+    printf "test at %s:12:5\\n✖ boom (3.5ms)\\ncode: 'ERR_ASSERTION'\\n" "$f"
+    exit 1
+  fi
+  exit 0
+fi
+if [ ! -f "packages/quay/dist/quay.js" ]; then
+  printf "scripts/test.sh: PREBUILT_DIST_MISSING (fixture)\\n# tests 0\\n" >&2
+  exit 3
+fi
+rc=0
+for f in "$@"; do
+  if grep -qxF "$f" "./baseline-red.txt" 2>/dev/null; then
+    printf "test at %s:12:5\\n✖ boom (3.5ms)\\ncode: 'ERR_ASSERTION'\\n" "$f"
+    rc=1
+  fi
+done
+if [ "\${rc}" -eq 0 ]; then
+  printf "# tests 0\\n"   # 真实运行器总有一行汇总；⛔ 空日志 = empty-suite-log（读不懂 ≠ 基线干净）
+fi
+exit "\${rc}"
+`;
+
+// 桩 build-dist：写一个 PREBUILT_DIST_DIRS 内的产物（真 ensurePrebuiltDist 的缓存会把它收进
+// `<root>/.quay/prebuilt-dist/<treeSha>`）；每次真被调用都往 VERIFY_FIXTURE_BUILD_LOG 追加一行，
+// 供 AC3 的「第二次 A/B 不重复构建」直接取数。
+function fixtureBuildStub({ ok = true } = {}) {
+  return `
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const log = process.env.VERIFY_FIXTURE_BUILD_LOG;
+if (log) fs.appendFileSync(log, "build\\n");
+if (!${ok}) {
+  console.error("fixture build failed (intentional)");
+  process.exit(1);
+}
+fs.mkdirSync(path.join(repo, "packages/quay/dist"), { recursive: true });
+fs.writeFileSync(path.join(repo, "packages/quay/dist/quay.js"), "// fixture build\\n");
+`;
+}
+
+function makeVerifyBaselineRepo(tag, { buildOk = true } = {}) {
+  const root = makeGitRoot(tag);
+  const write = (rel, text) => {
+    const p = path.join(root, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text, "utf8");
+  };
+  // 空 node_modules ⇒ dispatch-worktree-setup.sh 的 deps 步走 symlink 臂（⛔ 不在夹具里跑 npm install）。
+  fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
+  write("scripts/test.sh", FIXTURE_TEST_SH);
+  // develop 上已存在的红：只有列在这里的文件在基线 rerun 里报红（与 .fixture-scoped-red 配合出两臂）。
+  write("baseline-red.txt", "packages/quay/test/pre-existing.test.mjs\n");
+  write("packages/quay/test/pre-existing.test.mjs", "// pre-existing red on develop\n");
+  write("packages/quay/scripts/build-dist.mjs", fixtureBuildStub({ ok: buildOk }));
+  write("packages/quay-native/scripts/build-dist.mjs", "console.log(\"fixture native build\");\n");
+  write("plugin/scripts/sync-vendor.sh", "#!/usr/bin/env bash\nexit 0\n");
+  runGit(root, ["add", "-A"]);
+  runGit(root, ["commit", "-q", "-m", "verify-baseline fixture"]);
+  runGit(root, ["branch", "develop"]); // runVerifyBaseline 从 develop 起基线 worktree
+  writeLoopConfig(root);
+  return root;
+}
+
+function scopedRedFile(root, file) {
+  fs.writeFileSync(path.join(root, ".fixture-scoped-red"), `${file}\n`, "utf8");
+}
+
+test("AC1/AC2 — 基线树在重跑前拿到 dist：develop 上的既存红 = baseline-red（⛔ 不是 not-evaluated）", async (t) => {
+  const root = makeVerifyBaselineRepo("verify-baseline-red");
+  t.after(() => rmSafe(root));
+  // 任务树的 scoped 门红在「develop 上同样红」的文件 ⇒ 基线重跑应逐字命中同一签名。
+  scopedRedFile(root, "packages/quay/test/pre-existing.test.mjs");
+
+  const reading = await runVerify({ task: "gap-x", worktree: root, root });
+
+  // 基线 rerun 只有在【真的拿到 dist】时才会吐失败签名行（夹具 test.sh 的 dist 前置）⇒ 本断言
+  // 同时证明「基线 worktree 在重跑前有 dist」与「既存红被正确判为 baseline-red」。
+  assert.equal(reading.exitCode, 1);
+  assert.equal(reading.classification, "baseline-red");
+  assert.equal(reading.baselineAvailable, true);
+  assert.deepEqual(reading.baselineRed, ["packages/quay/test/pre-existing.test.mjs"]);
+  assert.deepEqual(reading.mustFix, []);
+  // AC3：读数带出与 fan-in 侧同一套词表。
+  assert.equal(reading.prebuiltSource, "fresh-build");
+  assert.equal(typeof reading.build_dist_ms, "number");
+  const state = JSON.parse(fs.readFileSync(path.join(root, ".quay", "verify-state-gap-x.json"), "utf8"));
+  assert.equal(state.classification, "baseline-red");
+  assert.equal(state.prebuiltSource, "fresh-build");
+  assert.equal(typeof state.build_dist_ms, "number");
+});
+
+test("AC2 负控 — 只在任务分支引入的红仍为 must-fix（基线树对同一文件全绿，⛔ 不因有了 dist 就豁免）", async (t) => {
+  const root = makeVerifyBaselineRepo("verify-baseline-mustfix");
+  t.after(() => rmSafe(root));
+  // 该文件不在 develop 的基线红集里（也不在基线树里）⇒ 基线 rerun 零失败行 = 评估过、零红。
+  const introduced = "packages/quay/test/introduced-by-task.test.mjs";
+  fs.writeFileSync(path.join(root, introduced), "// introduced by the task branch\n", "utf8");
+  scopedRedFile(root, introduced);
+
+  const reading = await runVerify({ task: "gap-x", worktree: root, root });
+
+  assert.equal(reading.classification, "must-fix");
+  assert.equal(reading.baselineAvailable, true);
+  assert.deepEqual(reading.mustFix, [introduced]);
+  assert.deepEqual(reading.baselineRed, []);
+});
+
+test("AC1 — 基线树构建失败 = fail-closed：not-evaluated 且 reason 点名构建失败（⛔ 不得读成基线干净）", async (t) => {
+  const root = makeVerifyBaselineRepo("verify-baseline-buildfail", { buildOk: false });
+  t.after(() => rmSafe(root));
+  scopedRedFile(root, "packages/quay/test/pre-existing.test.mjs");
+
+  const reading = await runVerify({ task: "gap-x", worktree: root, root });
+
+  assert.equal(reading.classification, "not-evaluated");
+  assert.equal(reading.baselineAvailable, false);
+  assert.equal(reading.prebuiltSource, "build-failed");
+  assert.match(reading.reason ?? "", /baseline-prebuild-failed/, "reason 必须点名构建失败");
+  // 保守：失败文件不会被当成 baseline-red（既存红豁免）而放行。
+  assert.deepEqual(reading.baselineRed, []);
+  assert.deepEqual(reading.mustFix, ["packages/quay/test/pre-existing.test.mjs"]);
+  const state = JSON.parse(fs.readFileSync(path.join(root, ".quay", "verify-state-gap-x.json"), "utf8"));
+  assert.equal(state.prebuiltSource, "build-failed");
+});
+
+test("AC3 — 同一 develop tree 的第二次 A/B 命中 tree-cache（build_dist_ms:null，⛔ 不重复构建）", async (t) => {
+  const root = makeVerifyBaselineRepo("verify-baseline-cache");
+  const buildLog = path.join(root, "build-invocations.log");
+  const prevLog = process.env.VERIFY_FIXTURE_BUILD_LOG;
+  process.env.VERIFY_FIXTURE_BUILD_LOG = buildLog;
+  t.after(() => {
+    if (prevLog === undefined) delete process.env.VERIFY_FIXTURE_BUILD_LOG;
+    else process.env.VERIFY_FIXTURE_BUILD_LOG = prevLog;
+    rmSafe(root);
+  });
+  scopedRedFile(root, "packages/quay/test/pre-existing.test.mjs");
+
+  const first = await runVerify({ task: "gap-x", worktree: root, root });
+  assert.equal(first.prebuiltSource, "fresh-build");
+  assert.equal(typeof first.build_dist_ms, "number");
+  assert.equal(fs.readFileSync(buildLog, "utf8").trim().split("\n").length, 1, "第一次 A/B 真构建一次");
+
+  const second = await runVerify({ task: "gap-x", worktree: root, root });
+  assert.equal(second.classification, "baseline-red", "缓存命中不改变分类（基线树仍有 dist）");
+  assert.equal(second.prebuiltSource, "tree-cache");
+  assert.equal(second.build_dist_ms, null, "缓存命中 = 没测 build（null，⛔ 不是 0）");
+  assert.equal(fs.readFileSync(buildLog, "utf8").trim().split("\n").length, 1, "第二次 A/B 不得重复构建");
+  const state = JSON.parse(fs.readFileSync(path.join(root, ".quay", "verify-state-gap-x.json"), "utf8"));
+  assert.equal(state.prebuiltSource, "tree-cache");
+  assert.equal(state.build_dist_ms, null);
+});
+
+// ── gap-ac8-production-surface-billed-per-task — global production-surface readings in --verify-run ──
+// The goal-store AC8(生产面) test reads the LIVE goals/ tree; its red is a baseline property unless the
+// task's own delta touches that surface. `runVerify` now reads the task's committed delta and passes it
+// to `classifyVerifyFailures`, so such a red is NOT reported as must-fix. ⛔ delta unreadable ⇒ no split
+// (fail-closed: behavior identical to before this mechanism).
+const AC8_VERIFY_NAME = "能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸不是无差别拒绝";
+const AC8_VERIFY_FILE = "packages/quay/test/goal-store.test.mjs";
+const AC8_VERIFY_LOG = specFail(AC8_VERIFY_FILE, AC8_VERIFY_NAME);
+
+test("gap-ac8 AC1 — a registered global reading is split out of must-fix when the task delta does NOT touch its surface", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, parseFailureSignatures(AC8_VERIFY_LOG), { evaluated: true, signatures: [] }, ["src/feature.js"]);
+  assert.equal(c.classification, "global-surface", `a clean baseline + unrelated delta must read global-surface, got ${JSON.stringify(c)}`);
+  assert.deepEqual(c.mustFix, [], "the global reading is not the task's to fix");
+  assert.deepEqual(c.globalSurface, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.baselineRed, []);
+});
+
+test("gap-ac8 AC1 (baseline also red) — the global reading is carried in globalSurface, not baselineRed, when the delta is unrelated", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const sigs = parseFailureSignatures(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, sigs, sigs, ["src/feature.js"]);
+  assert.deepEqual(c.mustFix, []);
+  assert.deepEqual(c.globalSurface, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.baselineRed, [], "a global reading is not merely 'baseline-red' — it has its own bucket");
+});
+
+test("gap-ac8 AC2 (negative control) — the same reading STAYS must-fix when the delta touches goals/ (the gate can still catch a real break)", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, parseFailureSignatures(AC8_VERIFY_LOG), { evaluated: true, signatures: [] }, ["goals/AC-999-fixture.md"]);
+  assert.equal(c.classification, "must-fix");
+  assert.deepEqual(c.mustFix, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.globalSurface, []);
+});
+
+test("gap-ac8 fail-closed — an unreadable delta (null) buys NO exemption: the reading stays must-fix", () => {
+  const failed = readFailedTestFiles(AC8_VERIFY_LOG);
+  const c = classifyVerifyFailures(failed, parseFailureSignatures(AC8_VERIFY_LOG), { evaluated: true, signatures: [] }, null);
+  assert.equal(c.classification, "must-fix");
+  assert.deepEqual(c.mustFix, [AC8_VERIFY_FILE]);
+  assert.deepEqual(c.globalSurface, []);
 });

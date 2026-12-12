@@ -128,10 +128,13 @@ classify_path() {
 # committed range since base (post-commit / full-suite / CI). NO --diff-filter here: classify_path
 # is status-aware (plugin/scripts A/D ⇒ structural; outline touch via ANY status ⇒ satisfied), so an
 # outline that was MODIFIED (not just added/deleted) in the same range must count as touched.
+# ⚠️ -c core.quotepath=false on both readers: the path cell is handed to classify_path, which matches
+# the `.claude/workflows/` + `plugin/workflows/` surfaces — git C-quotes non-ASCII pathnames by
+# default, and a quoted path would be classified as neither (silently "touched nothing").
 while IFS=$'\t' read -r st p; do
   [ -n "${p:-}" ] || continue
   classify_path "${st}" "${p}"
-done < <(git diff --name-status "${base}..HEAD" 2>/dev/null || true)
+done < <(git -c core.quotepath=false diff --name-status "${base}..HEAD" 2>/dev/null || true)
 
 # working tree (pre-commit / scoped): staged + unstaged + untracked
 while IFS= read -r line; do
@@ -139,7 +142,7 @@ while IFS= read -r line; do
   st="${line:0:2}"
   p="${line:3}"
   classify_path "${st}" "${p}"
-done < <(git status --porcelain 2>/dev/null || true)
+done < <(git -c core.quotepath=false status --porcelain 2>/dev/null || true)
 
 if [ "${list_changes}" = "1" ]; then
   echo "delivery-inventory-drift-gate: root=${root} base=${base} workflows_structural=${workflows_structural} workflows_mirror_touched=${workflows_mirror_touched}"

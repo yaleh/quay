@@ -75,6 +75,7 @@ extract
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `discovery-config-reader-template`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1793943196283`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [ ] AC3（5b 扩展，2026-12-12 重发）：develop 上 2026-12-10 新增的 `plugin/scripts/host-readiness-probe.ts` 携带同一 `'loop:' must be a mapping` 信封 ⇒ 它必须改为委派 `loop-section-config.ts`，且位置判据的期望文件集合包含它（多一份拷贝仍会红）。贴出全族信封计数：修复前 develop 实测 **9 个文件 / 13 处**；修复后应为 **1 个文件**（`loop-section-config.ts`）＋已登记的抛错变体。
 
 ## DoD
 - [x] 上面的判据实跑通过
@@ -90,6 +91,7 @@ extract
 - `plugin/scripts/touches-relax-config.ts`
 - `plugin/scripts/cross-project-dogfood-routine.ts`
 - `plugin/scripts/quality-gate-driver.ts`
+- `plugin/scripts/host-readiness-probe.ts`
 - `plugin/scripts/loop-section-config.ts`
 - `plugin/test/loop-section-config.test.mjs`
 - `packages/quay/src/init/provider-maintenance.ts`
@@ -110,9 +112,9 @@ extract
 
 ## Blocker
 
-**2026-11-06T08:18:46.392Z — worker 未落地（exited-not-landed）**
+**2026-11-06T09:28:50.802Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: oom-killed (2) — recovery red set is NOT a subset of the develop baseline red set: added=plugin/test/archive-exclusion-wiring.test.mjs changed=- — needs a code fix
+- 未落地原因：step=suite: incomplete suite (897/994 files) oomKill=1 — recovery baseline-equivalence not evaluable at concurrency 16 — needs a code fix
 - run_id：wk-prod-anchor
 - session_id：773208ce-65bb-4efb-83c0-f407058089c0
 
@@ -122,3 +124,11 @@ extract
   goals/AC-934-立案生命周期-spawn-filed-not-filed-的可核实终态.md goals/AC-935-下一步投影-每个-active-goal-一行-owner-action-并有-goal-next-读面.md goals/AC-936-goal-request-队列-提交-消费-幂等.md goals/AC-937-端到端-driver-自己立案的任务落地并使本-ac-机械翻-achieved.md goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md packages/quay/src/cli/help.ts packages/quay/src/core/goal-store-checks.ts packages/quay/src/core/goal-store.ts packages/quay/test/goal-criterion-timeout-resolution.test.mjs packages/quay/test/goal-store.test.mjs plugin/scripts/goal-driver.ts plugin/test/goal-driver-s03.test.mjs tasks/gap-goal-achieved-failing-folds-not-evaluated-into-red.md tasks/gap-goal-driver-blocked-taxonomy.md tasks/gap-goal-driver-filing-ledger.md tasks/gap-goal-driver-filing-throttle.md tasks/gap-goal-next-projection.md tasks/gap-goal-request-queue.md tasks/gap-primitives-decouple-from-quay-fleet.md
 Merge with strategy ort failed.
 - run_id：wk-prod-anchor
+- session_id：5b584620-f65e-41c0-b911-2ff71782169a
+
+## Re-dispatch（2026-12-12，人裁定：重派；按顺序排第二个，等 readtasks 落地后再改 status）
+
+- develop 侧复核：`'loop:' must be a mapping` 信封今天在 **9 个文件 / 13 处**，其中 `plugin/scripts/host-readiness-probe.ts`（2026-12-10 新增，晚于本分支）带了一份**新拷贝** ⇒ 按硬规则 5b 必须一并纳入 `loop-section-config.ts` 的委派与位置判据，并把该文件加入 Touches。
+- `git merge-tree` 试合冲突：`capability-catalog-declarations.json`、`design-evolution-readings.ts`、本任务体。
+- 落地前必须：merge develop → 覆盖新拷贝 → 更新位置判据的期望集合 → 跑 `plugin/test/loop-section-config.test.mjs` 与 scoped 门 → 机械 fan-in 全量 suite。
+- **2026-12-12 解停重发**：第一棒 `readtasks-duplicate` 已 `done`；本次按 5b 把 `host-readiness-probe.ts`（2026-12-10 新增，晚于本分支）纳入委派与位置判据；merge develop 时预期冲突：`capability-catalog-declarations.json`、`design-evolution-readings.ts`、本任务体。

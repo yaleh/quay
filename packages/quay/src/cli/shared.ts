@@ -10,15 +10,16 @@
 // equivalence is verified per migrated command in packages/quay/test/cli.test.mjs).
 
 import path from "node:path";
-import { loadConfig, activeProvider, providerMcpEntry } from "../config.ts";
+import { loadConfig } from "../config.ts";
 // gap-task-list-root-does-not-scope-config-lookup: the fail-closed `--root`
 // workspace-root resolver — the same findConfig mechanism loadConfig uses
 // everywhere (config-validate, serve, mcp-server), so `--root <path>` on any
 // workspace-scoped command resolves config the same way (AC4: no second
 // semantics) and never silently falls back to process.cwd() (AC2).
 import { resolveWorkspaceRootOrThrow } from "../gate/config/loader.ts";
-import { connectProvider } from "../provider-client.ts";
-import { resolveProviderEnv } from "../provider-env.ts";
+// The resolve-config→connect-provider sequence itself is shared with the Core
+// MCP server and the Web UI — provider-connect.ts, not a fourth copy here.
+import { connectResolvedProvider } from "../provider-connect.ts";
 
 // gap-reduce-sync-spawn-floor-suite-slowdown: the LIGHT pure helpers (flag
 // parsing, pure string/body helpers — node builtins only) moved to ./flags.ts
@@ -192,15 +193,7 @@ export async function withProvider(fn, { providerId, root }: { providerId?: stri
     }
     throw err;
   }
-  const provider = activeProvider(cfg, providerId);
-  const providerDir = path.resolve(cfg.workspaceRoot, provider.path ?? ".");
-  const [command, ...args] = providerMcpEntry(provider);
-  const client = await connectProvider({
-    command,
-    args,
-    cwd: providerDir,
-    env: resolveProviderEnv(cfg, provider),
-  });
+  const { client, provider } = await connectResolvedProvider(cfg, providerId);
   try {
     return await fn(client, cfg, provider);
   } finally {
@@ -208,20 +201,12 @@ export async function withProvider(fn, { providerId, root }: { providerId?: stri
   }
 }
 
-// DIR-039 (A): connect to a single named provider, same resolution logic
-// withProvider() uses, but returning the live client (not running a
-// callback then closing it) — needed by `migrate`, which must hold TWO
-// provider connections (source + target) open simultaneously, unlike every
-// other command here (exactly one active provider at a time).
+// DIR-039 (A): connect to a single named provider, same resolution as
+// withProvider(), but returning the live client (not running a callback then
+// closing it) — needed by `migrate`, which must hold TWO provider connections
+// (source + target) open simultaneously, unlike every other command here
+// (exactly one active provider at a time). The resolution itself is the shared
+// `connectResolvedProvider` (provider-connect.ts), not a second copy of it.
 export async function connectNamedProvider(cfg, providerId) {
-  const provider = activeProvider(cfg, providerId);
-  const providerDir = path.resolve(cfg.workspaceRoot, provider.path ?? ".");
-  const [command, ...args] = providerMcpEntry(provider);
-  const client = await connectProvider({
-    command,
-    args,
-    cwd: providerDir,
-    env: resolveProviderEnv(cfg, provider),
-  });
-  return { client, provider };
+  return await connectResolvedProvider(cfg, providerId);
 }

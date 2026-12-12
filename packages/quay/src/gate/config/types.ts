@@ -3,7 +3,7 @@
 //
 // ⛔ `GateConfig` / `RunnerOptions` moved OUT of this file (GOAL-034): they are not config-loading
 // types but the shared acceptance-runner primitives, and now live in
-// `packages/quay/src/kernel/gate-run-options.ts` together with the four functions that use them.
+// `packages/quay/src/domain/gate-run-options.ts` together with the four functions that use them.
 
 /** Source provenance: which file and line a gate entry was defined at. */
 export interface GateSource {

@@ -29,17 +29,30 @@
 //                    different facts, and only the second one means the plugin is not installed.
 // Exit codes mirror the state 1:1 so a shell caller never parses prose: 0 / 2 / 3.
 //
-// WHY THIS FILE HAS NO DEPENDENCIES BEYOND NODE BUILTINS: a consumer runs it from a plugin cache
-// directory (`~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`) that carries no
-// `packages/` tree and no `node_modules`. It therefore imports nothing outside `node:*`, and it
-// reads no state of its own except the filesystem. (It is also bundled to
-// `scripts/dist/resolve-quay-cli.js` — the shipped artifact deletes raw `.ts` — so an installed
-// consumer runs the bundle, and a source checkout runs this file under
-// `node --experimental-strip-types`.)
+// ⛔ THE STABLE DIST IS A **TWO-TIER** CONTRACT, NOT A SILENT SUBSTITUTION
+// (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout). The install record is one tier; the
+// second is the stable version-independent dist `~/.local/share/quay/quay.js` — the answer every
+// `plugin/skills/*/SKILL.md` host table already declares for **agy / Codex**, which write no Claude
+// Code install record and whose plugin packages carry no `vendor/`. Without it, "no record" read as
+// "there is no quay anywhere" on exactly the hosts that DO have one (硬规则 3b: a source that is
+// blind to half the installed world must not report that half as absent). The two tiers are
+// ENUMERATED in `tier` (`project` / `user` / `stable-dist`) so a caller can always tell WHICH
+// quay it got — and ⛔ PATH is still nowhere in the ladder.
+//
+// WHY THIS FILE HAS NO DEPENDENCIES BEYOND `node:*` AND ITS OWN PLUGIN TREE: a consumer runs it from
+// a plugin cache directory (`~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`) that carries
+// no `packages/` tree and no `node_modules`. Its ONE non-`node:*` import is the sibling
+// `./fs-path.ts` (`realpathOrResolve`), which ships in the SAME plugin tree and is inlined into
+// `scripts/dist/resolve-quay-cli.js` by `build-plugin-dist.mjs` — the shipped artifact deletes raw
+// `.ts`, so an installed consumer runs that self-contained bundle, and a source checkout runs this
+// file under `node --experimental-strip-types` with the sibling present. ⛔ It still imports nothing
+// from `packages/**`: paths reaching outside `plugin/` do not survive install scopes (the row above
+// added a copy instead — tasks/gap-routine-semantic-dedup-scan-normalize-path-triple).
+// It reads no state of its own except the filesystem.
 //
 // THE TIER RULE (the session layer's, copied from the record that established it — NOT invented
 // here): a `project`/`local` record whose `projectPath` resolves to this project WINS; otherwise the
-// `user` record. Same rule as `packages/quay/src/loaded-version.ts`'s `projectScopedVersionReading`
+// `user` record. Same rule as `packages/quay/src/core/loaded-version.ts`'s `projectScopedVersionReading`
 // and as `packages/quay/src/init.ts`'s plugin-link header ("the registry tier rule
 // (`projectPath`-matching local/project entry wins, else the `user` entry)", measured 2026-10-06).
 // ⛔ Two live consumers of one rule is already one too many; if the tier rule ever changes it must
@@ -49,6 +62,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { realpathOrResolve } from "./fs-path.ts";
+import { isDirectEntry } from "./gate-script-base.ts";
 
 /** One normalised `quay@<marketplace>` install record entry. Unknown/missing fields are `null` —
  *  ⛔ not `""` and not `false`: "the field was not there" is not a value of that field. */
@@ -77,12 +92,17 @@ export interface RecordRead {
 /** The three-valued answer. See the SHAPE note above. */
 export type ResolveState = "resolved" | "absent" | "not-evaluated";
 
+/** Which tier of the ladder produced the answer. `stable-dist` is the second tier (see the header)
+ *  — enumerated rather than folded into `resolved`, so "you got the dist you installed" and "you
+ *  got the version this project pinned" are distinguishable in a log line. */
+export type ResolutionTier = "project" | "user" | "stable-dist";
+
 export interface Resolution {
   state: ResolveState;
   /** Non-null unless state === "resolved" — a refusal always says why. */
   reason: string | null;
-  /** Which tier of the session layer's rule won. `null` when no entry won. */
-  tier: "project" | "user" | null;
+  /** Which tier won. `null` when no tier won. */
+  tier: ResolutionTier | null;
   /** The winning entry's raw `scope` (`project` / `local` / `user`) — the tier collapses
    *  project|local, so the raw word is what a human needs to see. */
   scope: string | null;
@@ -103,6 +123,12 @@ export interface Resolution {
   /** `<installPath>/vendor/quay/dist/quay.js` when it exists (the bundle the shim execs, and the
    *  fallback entry a consumer can invoke with its own Node). */
   bundle: string | null;
+  /** The stable version-independent dist (`<homeDir>/.local/share/quay/quay.js`) when it exists —
+   *  the second tier. `null` when it is not installed. A path, not a boolean: 硬规则 3 ("enum,
+   *  don't boolean") — the caller needs to SAY which file it is about to run. */
+  stableDist: string | null;
+  /** True when `stableDist` exists AND is executable. `null` when there is no stable dist. */
+  stableDistExecutable: boolean | null;
   /** Milliseconds from `<installPath>/.orphaned_at`, when that marker exists: Claude Code has
    *  marked this version directory for deletion (see the doc's `.orphaned_at` section). A consumer
    *  that resolves into such a directory must be prepared for it to disappear. */
@@ -189,15 +215,11 @@ export function readInstallRecord(homeDir: string): RecordRead {
   return { state: "ok", entries, recordPath, reason: null };
 }
 
-/** realpath when it exists, else resolve — a `projectPath` written by Claude Code and a `--project`
- *  given by a caller need not be spelled identically (symlinks, trailing slashes, `/home` aliases). */
-function normalisePath(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
+// `normalisePath` DELETED (tasks/gap-routine-semantic-dedup-scan-normalize-path-triple): it was one
+// of the byte-identical "realpath, else path.resolve" copies. It now calls the kernel's single
+// implementation, `realpathOrResolve` from `./fs-path.ts` — a SIBLING in the plugin tree, never
+// `packages/**` (see the file header). A `projectPath` written by Claude Code and a `--project` given
+// by a caller need not be spelled identically (symlinks, trailing slashes, `/home` aliases).
 
 /** `1.2.10` > `1.2.9`; unorderable ⇒ a deterministic lexical fallback (never "first one wins"). */
 function compareVersions(a: string, b: string): number {
@@ -239,9 +261,9 @@ export function selectTier(
   entries: readonly InstallRecordEntry[],
   projectDir: string,
 ): { tier: "project" | "user" | null; entries: InstallRecordEntry[]; reason: string | null } {
-  const projectNorm = normalisePath(projectDir);
+  const projectNorm = realpathOrResolve(projectDir);
   const projectMatches = entries.filter(
-    (e) => e.scope !== null && PROJECT_SCOPES.has(e.scope) && e.projectPath !== null && normalisePath(e.projectPath) === projectNorm,
+    (e) => e.scope !== null && PROJECT_SCOPES.has(e.scope) && e.projectPath !== null && realpathOrResolve(e.projectPath) === projectNorm,
   );
   if (projectMatches.length > 0) {
     const top = highestVersion(projectMatches);
@@ -315,6 +337,32 @@ function isExecutable(p: string): boolean {
 }
 
 /**
+ * The stable version-independent dist: `<homeDir>/.local/share/quay/quay.js`.
+ *
+ * This is the SECOND tier of the two-tier contract (see the file header) and the answer the host
+ * table in every `plugin/skills/<skill>/SKILL.md` already publishes for **agy / Codex** — hosts that
+ * write no Claude Code install record and whose plugin packages ship no `vendor/` tree, so the
+ * record tier is structurally blind to them. It is written by quay's own installer
+ * (`plugin/scripts/codex-mcp-sync.sh --install-only`, `plugin/scripts/agy-plugin-install.sh
+ * --dist-root`), so it is a quay-provided build — ⛔ never an arbitrary binary from PATH.
+ *
+ * `homeDir` is a parameter for the same reason as in `resolveQuayCli`: a test must be able to
+ * point the tier at an empty home instead of reading the machine's real one (硬规则 4b).
+ */
+export function resolveStableDist(homeDir: string = os.homedir()): {
+  /** The absolute path the tier looks for — present whether or not the file exists (a diagnostic
+   *  that names the path it wanted is not the same fact as "there is no such path to name"). */
+  path: string;
+  exists: boolean;
+  /** `null` when the file does not exist: "not executable" is not a reading of a missing file. */
+  executable: boolean | null;
+} {
+  const p = path.join(path.resolve(homeDir), ".local", "share", "quay", "quay.js");
+  const there = exists(p);
+  return { path: p, exists: there, executable: there ? isExecutable(p) : null };
+}
+
+/**
  * Resolve the CLI for one project. Pure with respect to the filesystem except for reads — it takes
  * `homeDir`/`projectDir` explicitly so a caller (and a test) never has to inherit the process's own
  * `$HOME`/cwd (硬规则 4b: a reading produced by the object under test is not a reading).
@@ -324,6 +372,7 @@ function isExecutable(p: string): boolean {
 export function resolveQuayCli(opts: { homeDir?: string; projectDir?: string } = {}): Resolution {
   const homeDir = path.resolve(opts.homeDir ?? os.homedir());
   const projectDir = path.resolve(opts.projectDir ?? process.cwd());
+  const stable = resolveStableDist(homeDir);
   const base: Omit<Resolution, "state" | "reason"> = {
     tier: null,
     scope: null,
@@ -334,6 +383,8 @@ export function resolveQuayCli(opts: { homeDir?: string; projectDir?: string } =
     cli: null,
     cliExecutable: null,
     bundle: null,
+    stableDist: stable.exists ? stable.path : null,
+    stableDistExecutable: stable.executable,
     orphanedAtMs: null,
     homeDir,
     projectDir,
@@ -341,14 +392,47 @@ export function resolveQuayCli(opts: { homeDir?: string; projectDir?: string } =
     consultedIds: [...CONSULTED_PLUGIN_IDS],
   };
 
+  /** Tier ②: the stable dist, consulted ONLY when tier ① (the install record) did not resolve.
+   *  The record's own verdict is passed through unchanged when the dist is not installed, so the
+   *  `absent` / `not-evaluated` distinction survives the fallback — a missing dist does not
+   *  launder "the record could not be read" into "the record says nothing for you". */
+  const stableTierOr = (
+    recordState: ResolveState,
+    recordReason: string | null,
+    extra: Omit<Resolution, "state" | "reason">,
+  ): Resolution => {
+    if (!stable.exists) {
+      return {
+        ...extra,
+        state: recordState,
+        reason:
+          `${String(recordReason)} — and no stable dist at ${stable.path} ` +
+          `(agy/Codex tier; install it with \`bash plugin/scripts/codex-mcp-sync.sh --install-only\`). ` +
+          `⛔ Not falling back to \`quay\` on PATH.`,
+      };
+    }
+    return {
+      ...base,
+      state: "resolved",
+      reason: null,
+      tier: "stable-dist",
+      // The stable dist IS a directly-executable JS entry (shebang + +x), so `cli` and `bundle`
+      // name the same file: a caller may `"$QUAY_CLI" …` or `node "$QUAY_BUNDLE" …`.
+      installPath: path.dirname(stable.path),
+      cli: stable.executable ? stable.path : null,
+      cliExecutable: stable.executable,
+      bundle: stable.path,
+    };
+  };
+
   const record = readInstallRecord(homeDir);
   if (record.state !== "ok") {
-    return { ...base, state: "not-evaluated", reason: record.reason };
+    return stableTierOr("not-evaluated", record.reason, base);
   }
 
   const selected = selectTier(record.entries, projectDir);
   if (selected.tier === null || selected.reason !== null) {
-    return { ...base, state: "absent", reason: selected.reason };
+    return stableTierOr("absent", selected.reason, base);
   }
 
   const winner = selected.entries[0];
@@ -362,25 +446,24 @@ export function resolveQuayCli(opts: { homeDir?: string; projectDir?: string } =
   };
 
   if (winner.installPath === null) {
-    return {
-      ...withEntry,
-      state: "absent",
-      reason: `the winning ${winner.id} entry (scope ${String(winner.scope)}) carries no \`installPath\` — there is no directory to resolve`,
-    };
+    return stableTierOr(
+      "absent",
+      `the winning ${winner.id} entry (scope ${String(winner.scope)}) carries no \`installPath\` — there is no directory to resolve`,
+      withEntry,
+    );
   }
 
-  const installPath = normalisePath(winner.installPath);
+  const installPath = realpathOrResolve(winner.installPath);
   const resolvedEntry = { ...withEntry, installPath, rootVersion: readJsonVersion(installPath), orphanedAtMs: readOrphanedAt(installPath) };
 
   if (!exists(installPath)) {
-    return {
-      ...resolvedEntry,
-      state: "absent",
-      reason:
-        `the winning ${winner.id} entry (scope ${String(winner.scope)}, version ${String(winner.version)}) names ` +
+    return stableTierOr(
+      "absent",
+      `the winning ${winner.id} entry (scope ${String(winner.scope)}, version ${String(winner.version)}) names ` +
         `${installPath}, but that directory does not exist — the record is stale (Claude Code deletes old version ` +
         `directories; see the doc's .orphaned_at section). ⛔ Not falling back to \`quay\` on PATH.`,
-    };
+      resolvedEntry,
+    );
   }
 
   const cliPath = path.join(installPath, "bin", "quay");
@@ -395,13 +478,12 @@ export function resolveQuayCli(opts: { homeDir?: string; projectDir?: string } =
   };
 
   if (!hasCli && !hasBundle) {
-    return {
-      ...withPaths,
-      state: "absent",
-      reason:
-        `${installPath} exists but carries no CLI: neither bin/quay nor vendor/quay/dist/quay.js is present. ` +
+    return stableTierOr(
+      "absent",
+      `${installPath} exists but carries no CLI: neither bin/quay nor vendor/quay/dist/quay.js is present. ` +
         `That is not a quay plugin tree (or an unpublished/broken build) — ⛔ not falling back to \`quay\` on PATH.`,
-    };
+      withPaths,
+    );
   }
 
   return { ...withPaths, state: "resolved", reason: null };
@@ -487,6 +569,12 @@ function main(argv: string[]): number {
         `cli:      ${String(r.cli)}${r.cliExecutable === false ? "  ⚠ present but NOT executable" : ""}`,
         `bundle:   ${String(r.bundle)}`,
       );
+      if (r.tier === "stable-dist") {
+        lines.push(
+          `stable:   ${String(r.stableDist)} (tier ② — no Claude Code install record applied; this is the ` +
+            `agy/Codex answer from the skills' host table)`,
+        );
+      }
       if (r.orphanedAtMs !== null) {
         lines.push(
           `⚠ .orphaned_at ${r.orphanedAtMs} (${new Date(r.orphanedAtMs).toISOString()}) — Claude Code marked this ` +
@@ -505,8 +593,5 @@ function main(argv: string[]): number {
 // Direct-invocation guard (the `capability-catalog.ts` idiom): importing this module must not run
 // the CLI or set an exit code. A guard that misfires cannot pass silently — it would print nothing
 // and exit 0, which every caller reads as "resolved".
-const isDirectInvocation =
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) &&
-  path.basename(process.argv[1]).replace(/\.(js|ts|mjs)$/, "") === "resolve-quay-cli";
+const isDirectInvocation = isDirectEntry(import.meta, undefined, "resolve-quay-cli");
 if (isDirectInvocation) process.exitCode = main(process.argv.slice(2));

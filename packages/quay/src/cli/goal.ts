@@ -17,6 +17,18 @@ import type { CliCtx } from "./context.ts";
 import type { CliFlags } from "./flags.ts";
 import type { GoalRecord } from "../abi.ts";
 import { runGoalStoreCli } from "../core/goal-store.ts";
+// The goal-next projection's VOCABULARY (AC-935). ⛔ Imported, never re-declared here: the goal-driver
+// writes the same rows through this module (via its Core import surface) — two copies of the state /
+// owner / action word-lists would be a second source that drifts (hard rule 5b).
+import { GAP_STATES, BLOCKED_GAP_STATES, GOAL_NEXT_OWNERS, GOAL_NEXT_ACTION_KINDS, dispatchReadingOf, withDispatchReading } from "../core/goal-analysis.ts";
+// The worker control plane's ONE read implementation (AC-948). ⛔ Not a re-read of the JSON here: the
+// halt judgement belongs to `domain/control-state.ts` (fail-closed on read/parse failure), and a
+// second implementation would let `goal next` and the drivers disagree about "is dispatch halted".
+import { readControlState, CONTROL_STATE_REL } from "../domain/control-state.ts";
+// The bounded round-log tail reader. ⛔ ONE implementation (hard rule 5b): the goal-driver reads the
+// same file to build the projection's `history` input, so a second copy here would let the two
+// disagree about half-lines / caps while both "look right".
+import { readRoundLogTail, goalNextNotEvaluatedProvenance, type GoalNextNotEvaluatedProvenance } from "../core/goal-round-carrier.ts";
 import { loadConfig } from "../config.ts";
 import { resolveWorkspaceRootOrThrow } from "../gate/config/loader.ts";
 
@@ -263,6 +275,230 @@ function emitGoalReadNotEvaluated(reason: string, wantsJson: boolean): void {
   process.exitCode = 3;
 }
 
+// ── `goal next` — the next-step projection read surface (tasks/gap-goal-next-projection, AC-935) ───
+//
+// WHAT THIS ANSWERS: "for each active GOAL, what happens next and whose is it". The goal-driver
+// computes that projection every round and writes it as the `goal-next` fact (see
+// `packages/quay/src/core/goal-analysis.ts` — the ONE pure implementation, re-exported to the driver
+// through `plugin/scripts/driver-runtime.ts`). This surface only READS it.
+//
+// ⛔ IT MUST NOT RE-COMPUTE THE PROJECTION. A second implementation here would drift from the driver
+// the moment a state or an owner is added (hard rule 5b) — and the two answers would then disagree
+// about the same round, which is exactly what a "single source of truth" repo cannot have.
+//
+// ⛔ AND AN EMPTY ANSWER IS NEVER INVENTED (hard rule 3b). Three outcomes, three shapes:
+//   · no round carries a `goal-next` fact  ⇒ exit 3 NOT-EVALUATED (`{evaluated:false, reason}`)
+//   · the fact exists but an ACTIVE goal has no row ⇒ exit 1 (`{ok:false, cause:"missing-row"}`)
+//   · the fact exists and covers every active goal   ⇒ exit 0 (a JSON ARRAY of rows)
+// A reader that only looks at stdout can tell all three apart — "could not read a projection" never
+// wears the same shape as "there is nothing to do".
+
+/** The round carrier, relative to the workspace root (`GOAL_ROUND_REL` in the driver registry). */
+const GOAL_ROUND_LOG_REL = path.join(".quay", "goal-round.jsonl");
+
+/** How far back to read the round log. It is an append-only runtime log that grows unbounded (the
+ *  production carrier measured 367MB on 2026-11-07), so the read is a TAIL read, never a full parse.
+ *  The newest `goal-next` fact is at most a few rounds old once the mechanism has run at all, and one
+ *  round record measured ~0.2MB ⇒ 16MiB is ~80 rounds of headroom. A cap is honest: if the fact is
+ *  not in the tail we report NOT-EVALUATED (⛔ never "no next steps"), because we did not see it. */
+const GOAL_NEXT_TAIL_BYTES = 16 * 1024 * 1024;
+
+/** The provenance fields a NOT-EVALUATED carrier carries (task
+ *  gap-goal-next-not-evaluated-self-describing). `null` when NO record served the reading (no
+ *  carrier / unreadable / no `goal-next` fact in the tail): "not measured" is its own value, ⛔ never
+ *  a 0/now that would forge a reading (hard rule 3b). */
+type GoalNextNotEvaluatedProvenanceFields = {
+  servedFrom: GoalNextNotEvaluatedProvenance["servedFrom"] | null;
+  consecutiveNotEvaluated: number | null;
+};
+
+type GoalNextCarrier =
+  | { state: "present"; rows: Record<string, unknown>[]; round: unknown; ts: unknown; runId: unknown }
+  | ({
+      state: "not-evaluated";
+      reason: string;
+    } & GoalNextNotEvaluatedProvenanceFields);
+
+/** Read the tail of the round log as complete lines — MOVED to `core/goal-round-carrier.ts` (the
+ *  goal-driver reads the same carrier for the projection's history input). ⛔ Not a local copy. */
+
+/** Is this row one of the shape the fact promises? ⛔ A row we cannot validate makes the CARRIER
+ *  unreadable (NOT-EVALUATED), never a row we quietly drop — dropping it would let "this goal's row
+ *  is malformed" read as "this goal has nothing to do". */
+function goalNextRowProblem(row: unknown): string | null {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) return "row is not an object";
+  const r = row as Record<string, unknown>;
+  if (typeof r.goal !== "string" || r.goal === "") return "row.goal is not a non-empty string";
+  if (typeof r.ac !== "string" || r.ac === "") return `row ${r.goal}: ac is not a non-empty string`;
+  if (!GAP_STATES.includes(r.gapState as never)) return `row ${r.goal}/${r.ac}: gapState ${JSON.stringify(r.gapState)} is not a GapState`;
+  if (!GOAL_NEXT_OWNERS.includes(r.owner as never)) return `row ${r.goal}/${r.ac}: owner ${JSON.stringify(r.owner)} is not an owner`;
+  const action = r.action as Record<string, unknown> | undefined;
+  if (!action || typeof action !== "object" || !GOAL_NEXT_ACTION_KINDS.includes(action.kind as never)) {
+    return `row ${r.goal}/${r.ac}: action.kind ${JSON.stringify(action?.kind)} is not an action`;
+  }
+  // The PERSISTENCE dimension (tasks/gap-goal-next-unchanged-rounds-escalation). A row written by an
+  // OLDER driver carries none of these fields: it is a real reading of that round, but it does not
+  // answer the question this surface asks ("how long has this looked the same?"). ⛔ Substituting
+  // `0` / `false` would manufacture "measured, nothing to see" out of "not measured" (hard rule 3b) —
+  // so the carrier is reported NOT-EVALUATED and the caller must get a new driver round instead.
+  if (typeof r.streakKey !== "string" || r.streakKey === "") {
+    return `row ${r.goal}/${r.ac}: streakKey is not a non-empty string (row predates the persistence dimension — run the current goal-driver for one round)`;
+  }
+  if (typeof r.unchangedRounds !== "number" || !Number.isFinite(r.unchangedRounds) || r.unchangedRounds < 0) {
+    return `row ${r.goal}/${r.ac}: unchangedRounds ${JSON.stringify(r.unchangedRounds)} is not a finite non-negative number`;
+  }
+  if (typeof r.unchangedRoundsEvaluated !== "boolean") {
+    return `row ${r.goal}/${r.ac}: unchangedRoundsEvaluated ${JSON.stringify(r.unchangedRoundsEvaluated)} is not a boolean`;
+  }
+  if (typeof r.escalated !== "boolean") {
+    return `row ${r.goal}/${r.ac}: escalated ${JSON.stringify(r.escalated)} is not a boolean`;
+  }
+  // A `blocked-*` row MUST carry its blocker (gap-goal-driver-blocked-taxonomy): the whole point of
+  // splitting `stalled` was that "which task blocks this, and why" is readable. ⛔ Absent blocker on a
+  // non-blocked row is legal — those rows are not blocked readings at all, and rows written by an
+  // OLDER driver cannot carry the field either.
+  if (BLOCKED_GAP_STATES.includes(r.gapState as never)) {
+    const b = r.blocker as Record<string, unknown> | undefined;
+    if (!b || typeof b !== "object") return `row ${r.goal}/${r.ac}: blocked row has no blocker`;
+    if (b.cause !== r.gapState) return `row ${r.goal}/${r.ac}: blocker.cause ${JSON.stringify(b.cause)} ≠ gapState ${JSON.stringify(r.gapState)}`;
+    const tasks = b.tasks;
+    if (!Array.isArray(tasks) || tasks.length === 0) return `row ${r.goal}/${r.ac}: blocker.tasks is not a non-empty array`;
+    for (const t of tasks) {
+      const e = t as Record<string, unknown> | null;
+      if (!e || typeof e.id !== "string" || e.id === "") return `row ${r.goal}/${r.ac}: blocker task id is not a non-empty string`;
+      if (!BLOCKED_GAP_STATES.includes(e.cause as never)) return `row ${r.goal}/${r.ac}: blocker task ${e.id} cause ${JSON.stringify(e.cause)} is not a blocked cause`;
+    }
+  }
+  return null;
+}
+
+/** The SAME round's `goal-ring` fact, when that fact itself records a failure — the underlying
+ *  cause a `goal-next` NOT-EVALUATED is otherwise hiding (task gap-meta-readgoalnextcarrier).
+ *
+ *  ⛔ WHY THIS IS A CARRIER QUESTION, NOT A NEW MECHANISM: when the goal store's `list` fails,
+ *  `goal-driver.ts` writes TWO facts out of the SAME catch into the SAME record — `goal-ring` with
+ *  `state:"failed"` and the real message (`list failed: …`, `quay CLI unresolvable …`), and
+ *  `goal-next` with only the coarse cause code (`goal-list-unreadable`). The projection surface read
+ *  only the second, so a reader could see *that* the projection was missing but not *why*, and had to
+ *  dig `.quay/goal-round.jsonl` out by hand to recover the reason that was one fact away. That is a
+ *  gap in what the carrier CARRIES, so the fix belongs in the reader that projects it.
+ *
+ *  ⛔ STRUCTURED FIELDS ONLY (`state` + `reason`), never a match on reason TEXT (hard rule 2: a
+ *  re-worded message would silently defeat the check). ⛔ And only when the ring itself produced NO
+ *  reading: a `verified` ring explains nothing about the projection's failure, so appending it would
+ *  be noise on every not-evaluated round. */
+function sameRoundRingFailure(facts: Array<Record<string, unknown>>): string | null {
+  const ring = facts.find((f) => f && f.name === "goal-ring");
+  if (!ring) return null;
+  const state = typeof ring.state === "string" ? ring.state : "unknown";
+  // `not-evaluated` (e.g. the round was stopped mid-way) is included: it too is "the ring gave no
+  // reading", and its reason says which of the two causes it was.
+  if (state !== "failed" && state !== "not-evaluated") return null;
+  const value = (ring.value ?? {}) as Record<string, unknown>;
+  const detail = [ring.reason, value.reason, value.error, value.cause].find(
+    (x): x is string => typeof x === "string" && x.trim() !== "",
+  );
+  return `same round's goal-ring is ${state}${detail === undefined ? " (no reason recorded)" : `: ${detail}`}`;
+}
+
+/** The newest round record that CARRIES a `goal-next` fact, plus its provenance.
+ *
+ *  ⛔ WHY "the newest one that carries it" and not "the last line": a round can be TRUNCATED by a
+ *  stop request (`stopped_mid_round: true`) — such a record legitimately has no facts from the
+ *  routines that never finished. Treating that as "no projection exists" would make the read surface
+ *  flap with the driver's stop window. A round that DID produce the projection is still a real
+ *  reading of a real round; the provenance (round / ts) travels on stderr so an operator can see how
+ *  old it is, while stdout stays exactly the rows array (the contract AC-935 checks). */
+function readGoalNextCarrier(root: string, roundLogOverride: string | null): GoalNextCarrier {
+  const file = roundLogOverride ?? path.join(root, GOAL_ROUND_LOG_REL);
+  let tail: { lines: string[]; bytes: number };
+  try {
+    tail = readRoundLogTail(file, GOAL_NEXT_TAIL_BYTES);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code ?? "UNKNOWN";
+    return {
+      state: "not-evaluated",
+      reason: code === "ENOENT"
+        ? `no round carrier at ${file} — the goal-driver has not run here`
+        : `round carrier is unreadable (${code}): ${file}`,
+      // ⛔ No record served this reading ⇒ the provenance is NULL, not a zero/now: there is nothing
+      // to be old, and printing "0h old" would claim a measurement that never happened (hard rule 3b).
+      servedFrom: null,
+      consecutiveNotEvaluated: null,
+    };
+  }
+  for (let i = tail.lines.length - 1; i >= 0; i--) {
+    const line = tail.lines[i];
+    if (line.trim() === "") continue;
+    let rec: Record<string, unknown>;
+    try {
+      rec = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue; // an unparseable line is not a reading; keep looking further back
+    }
+    const facts = Array.isArray(rec.facts) ? (rec.facts as Array<Record<string, unknown>>) : [];
+    const fact = facts.find((f) => f && f.name === "goal-next");
+    if (!fact) continue;
+    const value = fact.value as Record<string, unknown> | undefined;
+    if (!value || value.evaluated !== true || !Array.isArray(value.rows)) {
+      // The round DID emit the fact, but as a NOT-EVALUATED reading — treat it as a real answer:
+      // "this round could not compute the projection" is not "look further back and pretend".
+      // The coarse cause code alone does not say WHY (gap-meta-readgoalnextcarrier), so the same
+      // round's `goal-ring` failure reason — written by the same catch that produced this code —
+      // rides along. ⛔ Never instead of the code: the code is the stable, structured reading.
+      const ringFailure = sameRoundRingFailure(facts);
+      const carried = String(fact.reason ?? value?.cause ?? "no cause recorded");
+      // WHICH record answered, and for how long this has been the answer. ⛔ Same tail read, no second
+      // walker: the geometry already exists at `i`, it was just never carried to the read surface.
+      const provenance = goalNextNotEvaluatedProvenance(tail.lines, i);
+      return {
+        state: "not-evaluated",
+        reason: `round ${String(rec.round ?? "?")} carries goal-next as not-evaluated: ${carried}${ringFailure === null ? "" : ` — ${ringFailure}`}`,
+        servedFrom: provenance?.servedFrom ?? null,
+        consecutiveNotEvaluated: provenance?.consecutiveNotEvaluated ?? null,
+      };
+    }
+    const rows = value.rows as unknown[];
+    for (const row of rows) {
+      const problem = goalNextRowProblem(row);
+      if (problem !== null) {
+        // The served record DID claim to carry a projection; its provenance is still real (when this
+        // round ran), and the streak stops at it because it is not a MISSING projection — it is a
+        // malformed one. That distinction is the count's job to state, not to hide.
+        const provenance = goalNextNotEvaluatedProvenance(tail.lines, i);
+        return {
+          state: "not-evaluated",
+          reason: `round ${String(rec.round ?? "?")}: malformed goal-next row — ${problem}`,
+          servedFrom: provenance?.servedFrom ?? null,
+          consecutiveNotEvaluated: provenance?.consecutiveNotEvaluated ?? null,
+        };
+      }
+    }
+    return { state: "present", rows: rows as Record<string, unknown>[], round: rec.round, ts: rec.ts, runId: rec.run_id };
+  }
+  return {
+    state: "not-evaluated",
+    reason: `no goal-next fact in the last ${Math.min(tail.bytes, GOAL_NEXT_TAIL_BYTES)} bytes of ${file} — no round has produced the projection yet`,
+    servedFrom: null,
+    consecutiveNotEvaluated: null,
+  };
+}
+
+/** The human-readable provenance suffix for a NOT-EVALUATED `goal next` (stderr). The age is stated
+ *  ONLY when the served record actually carried a parseable `ts` — otherwise the line says "unknown",
+ *  rather than printing a fabricated `0.0h old` (hard rule 3b). */
+function notEvaluatedProvenanceSuffix(
+  servedFrom: GoalNextNotEvaluatedProvenance["servedFrom"] | null,
+  consecutiveNotEvaluated: number | null,
+): string {
+  if (servedFrom === null) return "";
+  const round = String(servedFrom.round ?? "?");
+  const when = servedFrom.ts === null || servedFrom.ageMs === null
+    ? "at unknown time, age unknown"
+    : `at ${servedFrom.ts}, ${(servedFrom.ageMs / 3_600_000).toFixed(1)}h old`;
+  return ` (served from round ${round} ${when} — consecutive not-evaluated rounds: ${consecutiveNotEvaluated === null ? "unknown" : String(consecutiveNotEvaluated)})`;
+}
+
 // ── store-level verbs: gate / check / batch (+ the store-only flags of `write`) ────────────────────
 //
 // WHY THESE DELEGATE (gap-ac262-goal-meta-driver-spawn-core-src-absent-from-plugin-cache):
@@ -308,6 +544,12 @@ const STORE_ONLY_WRITE_FLAGS = [
   // ABI `goal_write` view-model has no `phase` field, so the ABI route would silently drop a
   // `--phase post-merge` and the AC would be evaluated as the default `pre-merge`.
   "phase",
+  // The record's OWN acceptance deadline (`timeoutMs`, the top rung of `resolveAcceptanceTimeout`).
+  // Store-only for the same structural reason: the ABI `goal_write` view-model carries no such field,
+  // so the ABI route would silently DROP `--timeout-ms` and the record would keep evaluating at the
+  // env/default bound while the caller believes it declared one (hard rule 3b — a silently dropped
+  // declaration is indistinguishable from a kept one going out, and only shows up as a timeout).
+  "timeout-ms",
 ] as const;
 
 /** The goal store's CLI verbs — store-level BY NATURE: they have no Provider ABI counterpart at all
@@ -366,10 +608,84 @@ export async function handleGoal({ sub, positional, flags, wantsJson, rest }: Cl
   const storeOnlyWrite = (sub === "write" || sub === "new") &&
     STORE_ONLY_WRITE_FLAGS.some((f) => flags[f] !== undefined);
   const storeDialect = flags[STORE_DIALECT_FLAG] === true;
-  if (sub !== undefined && (STORE_VERBS.has(sub) || storeDialect || storeOnlyWrite)) {
+  // ⛔ `request` is a CORE-side verb with no goal-store counterpart (the queue lives in
+  // `.quay/goal-requests.jsonl`, not in `goals/`), so `--store` must not route it into the store's
+  // own dispatch — that would answer `unknown subcommand "request"` and read like a missing feature.
+  if (sub !== undefined && sub !== "request" && (STORE_VERBS.has(sub) || storeDialect || storeOnlyWrite)) {
     const argv = storeDelegationArgv(sub, rest ?? [], flags);
     if (argv === null) { process.exitCode = 1; return; }
     process.exitCode = await runGoalStoreCli(argv);
+    return;
+  }
+  if (sub === "request") {
+    // tasks/gap-goal-request-queue / GOAL-914 AC-936 — the REQUEST queue's submit face.
+    // 「重新评估这条 AC」 used to have no entry point at all: the layers above the driver had to read
+    // driver-internal state or write the goal store. This verb appends ONE `submitted` row to
+    // `<root>/.quay/goal-requests.jsonl`; goal-driver consumes it next round (see the driver's
+    // `runGoalRequestPass`). ⛔ It does NOT re-evaluate anything itself, does not flip a status and
+    // does not change the gap classification — the request only asks, the round answers.
+    //
+    // THE REFUSAL LADDER IS NOT RESTATED HERE: `submitGoalRequest` owns it (AC4's negative controls
+    // are asserted against that one function). This handler contributes only the two things the core
+    // module must not know — how to reach the workspace root, and how to read `goals/` (via
+    // goal-merge.ts's existing readers, ⛔ not a second frontmatter parser).
+    const [goalArg, acArg] = positional;
+    if (flags.root !== undefined && typeof flags.root !== "string") {
+      console.error("Error: --root requires a value (e.g., --root /path/to/workspace)");
+      process.exitCode = 1;
+      return;
+    }
+    const root = (flags.root as string | undefined) ?? (storeWorkspaceRoot() as string);
+    const { readGoalRecord, readGoalAcs } = await import("../goal-merge.ts");
+    const { submitGoalRequest } = await import("../core/goal-request.ts");
+    // THREE-STATE, ⛔ not a boolean: a `goals/` we cannot read must not turn into "no such AC"
+    // (硬规则 3b) — that would report an instrument failure as a substantive refusal.
+    const probe = (goalId: string, acId?: string): "exists" | "absent" | "unreadable" => {
+      let files: string[];
+      try {
+        files = fs.readdirSync(path.join(root, "goals"));
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable";
+      }
+      if (readGoalRecord(root, goalId) === null) {
+        // A file for this id that exists but does not parse is UNREADABLE, ⛔ not "no such goal".
+        const file = files.find((f) => f.startsWith(`${goalId}-`) && f.endsWith(".md"));
+        return file === undefined ? "absent" : "unreadable";
+      }
+      if (acId === undefined) return "exists";
+      return readGoalAcs(root, goalId).some((a) => a.id === acId) ? "exists" : "absent";
+    };
+    const r = submitGoalRequest({
+      root,
+      goal: goalArg,
+      ac: acArg,
+      reason: typeof flags.reason === "string" ? flags.reason : undefined,
+      probe,
+    });
+    if (wantsJson) {
+      printJson({
+        ok: r.ok,
+        state: r.state,
+        requestId: r.requestId,
+        goal: goalArg ?? null,
+        ac: acArg ?? null,
+        ledger: r.ledger,
+        settledAs: r.settledAs,
+        refusal: r.refusal,
+      });
+    } else if (r.ok) {
+      if (r.state === "submitted") {
+        console.log(`request submitted: ${r.requestId}`);
+        console.log(`  the goal-driver consumes it on its next round (${r.ledger})`);
+      } else if (r.state === "already-queued") {
+        console.log(`request already queued: ${r.requestId} (identical goal/ac/reason — nothing written)`);
+      } else {
+        console.log(`request already settled: ${r.requestId} → ${r.settledAs} (identical goal/ac/reason — nothing written)`);
+      }
+    } else {
+      console.error(`request refused (${r.refusal?.code}): ${r.refusal?.message}`);
+    }
+    process.exitCode = r.ok ? 0 : 1;
     return;
   }
   if (sub === "merge") {
@@ -470,6 +786,84 @@ export async function handleGoal({ sub, positional, flags, wantsJson, rest }: Cl
     else if (r.state === "running") console.log(`running: ${id} preview pid ${r.pid} on http://${r.host ?? hostFallback}:${r.port} (${previewRoot})`);
     else console.log(`preview ${r.state}: ${id} (${r.detail})`);
     if (r.state === "not-evaluated") process.exitCode = 3;
+    return;
+  }
+  if (sub === "next") {
+    // The projection read surface (AC-935). See the block comment above `readGoalNextCarrier` for the
+    // three outcomes and why the CLI never re-computes the projection itself.
+    const root = (flags.root as string | undefined) ?? (storeWorkspaceRoot() as string);
+    const [rows, activeGoalIds] = await (async () => {
+      const carrier = readGoalNextCarrier(
+        root,
+        typeof flags["round-log"] === "string" ? path.resolve(flags["round-log"]) : null,
+      );
+      if (carrier.state === "not-evaluated") {
+        // SELF-DESCRIBING (task gap-goal-next-not-evaluated-self-describing): WHICH record answered
+        // and HOW LONG this has been the answer. ⛔ `evaluated`/`cause`/`reason` keep their exact
+        // semantics and values; `servedFrom`/`consecutiveNotEvaluated` are ADDED, and exit stays 3.
+        if (wantsJson) {
+          printJson({
+            evaluated: false,
+            cause: "no-projection",
+            reason: carrier.reason,
+            servedFrom: carrier.servedFrom,
+            consecutiveNotEvaluated: carrier.consecutiveNotEvaluated,
+          });
+        }
+        console.error(
+          `goal next NOT-EVALUATED: ${carrier.reason}${notEvaluatedProvenanceSuffix(carrier.servedFrom, carrier.consecutiveNotEvaluated)}`,
+        );
+        process.exitCode = 3;
+        return [null, null] as const;
+      }
+      // Provenance on stderr ONLY: stdout must stay the rows array (AC-935's criterion parses it).
+      console.error(`goal next: projection from round ${String(carrier.round ?? "?")} at ${String(carrier.ts ?? "?")} (run ${String(carrier.runId ?? "?")})`);
+      // Coverage is checked against the CURRENT active-GOAL set, not against whatever the fact says:
+      // a GOAL activated after that round is a REAL mismatch and must not read as a clean empty
+      // success (hard rule 3b). `null` = the provider read failed (withProvider already reported it
+      // and set the exit code) — ⛔ never conflated with "zero active goals".
+      let active: string[] | null = null;
+      await withProvider(async (client) => {
+        const records = (await client.goalList({ includeEvidence: false })) as GoalRecord[];
+        active = records
+          .filter((g) => String(g.id).startsWith("GOAL-") && g.status === "active")
+          .map((g) => String(g.id));
+      }, { providerId: flags.provider, root: flags.root });
+      return [carrier.rows, active] as const;
+    })();
+    if (rows === null || activeGoalIds === null) return; // already reported with its own exit code
+    const covered = new Set(rows.map((r) => String(r.goal)));
+    const missing = activeGoalIds.filter((id) => !covered.has(id));
+    if (missing.length > 0) {
+      if (wantsJson) printJson({ ok: false, cause: "missing-row", missing, reason: `no goal-next row for active goal(s): ${missing.join(", ")}` });
+      console.error(`goal next: the round's projection has no row for active goal(s): ${missing.join(", ")} — re-run the goal-driver, or read the round facts directly`);
+      process.exitCode = 1;
+      return;
+    }
+    // AC-948 — the dispatch-plane reading, taken from the CONTROL PLANE at this moment. ⛔ Never from
+    // the round fact: that is a round snapshot (a proxy), so a `running` value written before a drain
+    // would keep claiming `running` after it — exactly the defect this reading closes (hard rule 4b:
+    // prefer the direct quantity). `present` only separates the two `running` CAUSES in `reason`;
+    // both are the same reading of the dispatch plane.
+    const control = readControlState(root);
+    const dispatchReading = dispatchReadingOf(
+      control.parseError === null
+        ? { halted: control.state.halted, present: fs.existsSync(path.join(root, CONTROL_STATE_REL)) }
+        : null,
+      control.parseError,
+    );
+    if (wantsJson) printJson(withDispatchReading(rows, dispatchReading));
+    else if (rows.length === 0) console.log("(no active goals)");
+    else for (const r of withDispatchReading(rows, dispatchReading)) {
+      // The persistence dimension rides at the END of the line: a row whose history could not be read
+      // prints NOT-EVALUATED, ⛔ never `rounds=0` (which would read as "measured, just started").
+      const rounds = r.unchangedRoundsEvaluated === true ? String(r.unchangedRounds) : "NOT-EVALUATED";
+      // The dispatch dimension (AC-948) rides after it, from the control plane read at THIS moment —
+      // ⛔ never from the round fact. `NOT-EVALUATED` is spelled out so text mode and `--json` cannot
+      // disagree about which state a row is in.
+      const dispatch = r.dispatch.state === "not-evaluated" ? "NOT-EVALUATED" : r.dispatch.state;
+      console.log(`${String(r.goal)}\t${String(r.ac)}\t${String(r.rank)}\t${String(r.owner)}\t${String((r.action as Record<string, unknown>)?.kind)}\t${String((r.action as Record<string, unknown>)?.reason)}\trounds=${rounds}\tdispatch=${dispatch}${r.escalated === true ? "\t⬆escalated" : ""}`);
+    }
     return;
   }
   if (sub === "list") {
@@ -587,7 +981,7 @@ export async function handleGoal({ sub, positional, flags, wantsJson, rest }: Cl
     }, { providerId: flags.provider, root: flags.root });
     return;
   }
-  console.error(`unknown goal subcommand: ${sub} (try: list, log, show, write, gate, check, batch, merge, preview)`);
+  console.error(`unknown goal subcommand: ${sub} (try: list, log, show, write, gate, check, batch, merge, preview, next, request)`);
   process.exitCode = 1;
   return;
 }

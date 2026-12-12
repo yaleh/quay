@@ -138,6 +138,25 @@
 //   ⛔ 不是 message 匹配（人手可写任意 message——`99efed2c` 的 subject 不可作判据）。⚠️ 残余风险如实标注：merge 可
 //   携带手写冲突解（本地内容变更）⇒ 该类**必须可见可审计**（独立计数 + 带入窗内的 commit 清单），⛔ 不得静默豁免。
 //
+// 括注覆盖用**全 DAG**（tasks/gap-meta-direct-to-develop-bypass-check，本判据第七次变假）：
+//   生产读数（2026-12-07T10:50:22Z）inertCheckers.names = ["direct-to-develop-bypass-check"]——本检测器在自己的
+//   输入上 exit 3，**判据整轮未评估**。根因不是 action 词汇表（那是第三/四/五次），而是**括注的引入集算法**：
+//   生产上一批 task-store 提交（`708e1e77` / `1ec4c24d` / `cff6ea8b` / `1927ec02`，均为 `tasks/*.md` 设计内面）
+//   是 `author` 分支上的 commit，经 `3511e03c5`（`Merge branch 'author' into develop`，reflog action = `push`）
+//   的**第二父线**进入 develop；此后 `d19a64daf`（`Merge branch 'develop' into author`，first parent 是 author
+//   线）又把 spine 重新根到 author 线上 ⇒ 这 4 条**在窗内 first-parent spine 上**，却不在任何括注的
+//   `rev-list --first-parent P..T` 里（该命令只走 merge tip 的**首父链**，被并入的第二父线结构上看不见）
+//   ⇒ 无家可归 ⇒ unclassifiable ⇒ NOT-EVALUATED（硬规则 3b 的 fail-closed 位置错了：它在这里不是「读不懂」，
+//   而是**读法漏了一整类**）。
+//   ⇒ 修法 = 括注引入集改用 `git rev-list P..T`（**全 DAG**，仍只把 `spineSet` 成员记入 `refMoveCovered`）。
+//     ⛔ 不是放宽判定：对**非 merge** tip，两种读法逐字节等价（单亲 tip 的祖先集就是它的首父链，而 `A..B` 的
+//     排除侧本来就是全可达性），所以本改动**只**影响 merge tip——正是首父走法结构上漏掉的那一类。真直投不会
+//     被洗白：`classifySpineLandingMode` 里 `directSet` 先于 `refMoveCovered`（测试与 mutation case 钉住）。
+//     无括注仍 unclassifiable（reflog 被 gc 剪的用例不变）。成本实测（develop~100，104 条准入括注）：
+//     首父读法 206 条 commit vs 全 DAG 210 条（差集恰为上述 4 条），208 次子进程 0.46s。
+//   可见性随之对齐：`refMoveIntroduced.introduced` 现在是**该次落地真正带入的 commit 清单**（全 DAG），
+//   ⛔ 不再是「首父子集」——被覆盖的提交与被展示的提交是同一集合，不新增静默豁免面。
+//
 // Run:
 //   node --experimental-strip-types direct-to-develop-bypass-check.ts --root <dir>
 //       [--develop <ref>] [--baseline <ref>] [--lock-events <file>] [--release-ledger <file>]
@@ -145,7 +164,6 @@
 
 // (no `node:fs` import: the only fs call was inside the now-extracted `readJsonlLines`)
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // getArgValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
@@ -159,7 +177,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectEntry, flagValue, readJsonlLines } from "./gate-script-base.ts";
 import { buildLockHoldIntervals } from "./fan-in-ff-protocol-check.ts";
 import { mainCheckoutRoot } from "./repo-root.ts";
-import { ancestry } from "./git-runner.ts";
+import { ancestry, git as runGit } from "./git-runner.ts";
 
 // ── releaseBump 的结构分类：版本载体集（单源派生，⛔ 不手抄文件名清单）───────────────────────────────
 // The set of paths a release-cut next-version bump may touch is DERIVED from the single table
@@ -597,8 +615,8 @@ export function extractFanInLandedShas(events) {
 //   "sanctionedRefMove"= **本仓自己的落地通道**用保留前缀 `quay-ref-landing: …` 声明的 ref-level CAS 落地
 //   "unknown"          = 读不懂的 action 形 ⇒ NOT-EVALUATED（reason 点名该形，见 unclassifiedActionForms）
 //
-// ⚠️ refMove ≠ 「已放行」：它可见而非静默豁免——独立计数 + 带入窗内的 first-parent commit 清单
-//    （`rev-list --first-parent P..T`）及各自 code-surface 标记，⛔ 不得并入 fan-in 计数（那会把
+// ⚠️ refMove ≠ 「已放行」：它可见而非静默豁免——独立计数 + 带入窗内的 commit 清单
+//    （`rev-list P..T`，全 DAG；见头注释「第七次变假」）及各自 code-surface 标记，⛔ 不得并入 fan-in 计数（那会把
 //    「不知道」伪装成「合格」，硬规则④）。rewind（P 非 T 祖先）引入集为空且单独可见
 //    （classification.nonForwardRefMoves）。
 //
@@ -722,7 +740,8 @@ export function buildReflogIndex(reflogLines) {
  *     ⛔ 与 `refMoveTips` 分开，使 sanctioned 落地在读数与计数上**独立可见**（第五次变假，见上）；
  *   · `brackets` = 时间序（newest first）的 `{T, P}` 对——T = 本次落地 tip（**refMove 与 sanctioned 都收**，
  *     两者都是 ref-level 落地、都要参与覆盖判定），P = 前一条 reflog 条目（更旧）的 sha；
- *     `rev-list --first-parent P..T` 即本次落地带入的 first-parent 提交（中间 commit 无独立 reflog 条目，
+ *     `rev-list P..T`（全 DAG——⛔ 不是 `--first-parent`，见头注释「第七次变假」）即本次落地真正带入的提交
+ *     （中间 commit 无独立 reflog 条目，
  *     gap-ac194 括注分类）。
  *   ⛔ 最老一条 reflog 条目（无前一条）不产生括注——其「之前」超出 reflog 保留、不可分类（硬规则③b，不伪装
  *     成合格）。
@@ -893,12 +912,13 @@ export function checkDirectCommits(commits, lockHoldIntervals, releaseBumpCtx) {
 
 // ── git / fs 边界（impure——测试可对纯判定直接注入，或对 CLI 用真实 temp repo）──────────────
 
+/** The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-wrapper-eight-contracts`, runId
+ *  `semantic-dedup-scan-1796827307783`); what stays here is this file's fold — every call site wraps
+ *  this in `try { … } catch { … }`, so a non-zero exit (or a process that never ran) must THROW. */
 function git(root, args, opts = {}) {
-  return execFileSync("git", ["-C", root, ...args], {
-    encoding: "utf8",
-    timeout: opts.timeout ?? 15_000,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const r = runGit(root, args, { timeout: opts.timeout ?? 15_000 });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed (exit ${r.status}): ${r.stderr.trim()}`);
+  return r.stdout;
 }
 
 /** 一条 commit 的相对改动文件（vs 第一父）。父不存在（root commit）返回 null。
@@ -1184,7 +1204,7 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
   //   **196 条是 develop 的祖先但不在当前 first-parent spine 上**。旧判据把它们的括注全部跳过 ⇒ 其带入的
   //   窗内 spine 提交无家可归 ⇒ unclassifiable（NOT-EVALUATED，exit 3）。
   // 新判据是**必要条件**（⛔ 不是充分条件）：T 是窗底 baseline 的祖先 ⇒ T 的祖先**全是** baseline 的祖先，
-  //   而窗内 spine commit 按定义**不是** baseline 的祖先 ⇒ `rev-list --first-parent P..T` 结构上不可能含
+  //   而窗内 spine commit 按定义**不是** baseline 的祖先 ⇒ `rev-list P..T` 结构上不可能含
   //   窗内 spine commit（做不了任何事，只是白跑一条 subprocess）。
   //   （用【窗底祖先集】而不是【窗内可达集】当排除集：后者要求 T 落在 develop 可达集内，会把「曾是 develop
   //    tip、后被 force-move 出可达集」的 T 一并跳过——那类 T 的括注同样可能带出窗内 spine 提交。窗底祖先集
@@ -1195,10 +1215,13 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
   // 成本（实测，本仓 3891 条 reflog / 3456 条括注）：旧判据准入 27 条；新判据准入 648 条（+621 条 subprocess，
   // 判据墙钟 2.0s → 7.0s，仍在 goal-gate 60s criterion 预算内）。
   //
-  // 同时产出 refMove 的【可见性读数】（AC5）——admission 与静默豁免的分界就在这里：带入窗内的 first-parent
-  // commit 清单 + 各自 code-surface 标记，⛔ 不并入 fan-in 计数（硬规则④：不得把「不知道」洗成「合格」）。
-  // ⚠️ **可见性读数（`refMoveIntroduced` / `nonForwardRefMoves`）仍按窄口径**（`T ∈ spineSet`）：完整候选集
+  // 同时产出 refMove 的【可见性读数】（AC5）——admission 与静默豁免的分界就在这里：**该次落地真正带入的
+  // commit 清单（全 DAG）** + 各自 code-surface 标记，⛔ 不并入 fan-in 计数（硬规则④：不得把「不知道」洗成「合格」）。
+  // ⚠️ **可见性读数（`refMoveIntroduced` / `nonForwardRefMoves`）按窄口径**（`T ∈ spineSet`）：完整候选集
   // 会把 --json 撑到 376KB（实测），而覆盖集 `refMoveCovered` 才是判定输入 ⇒ 只有它用完整候选集。
+  // 引入集用**全 DAG**（第七次变假，见头注释）：`rev-list --first-parent` 对 merge tip 只走首父链，
+  // 把经第二父线并入的提交整类漏掉 ⇒ 它们成了「无括注可落」的 unclassifiable。全 DAG 与首父读法对
+  // 非 merge tip 逐字节等价，故本改动只扩展 merge tip 这一类——且只把 `spineSet` 成员记入覆盖集。
   let windowAncestors = null; // 窗底（baseline）的祖先集——命中它 ⇒ 该括注结构上带入不了窗内 spine commit
   if (baseline) {
     try {
@@ -1220,7 +1243,9 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
       // 准入（见上注——⛔ 不是「T 在当前 first-parent spine 上」）：只排除结构上确证带入不了窗内提交的括注。
       if (windowAncestors?.has(T)) continue;
       try {
-        const intro = git(root, ["rev-list", "--first-parent", `${P}..${T}`]).split("\n").filter(Boolean);
+        // ⚠️ 全 DAG（⛔ 不是 `--first-parent`）——见上注「第七次变假」：首父读法对 merge tip 只走首父链，
+        // 经第二父线并入的提交整类漏掉 ⇒ 它们在 spine 上却无括注可落 ⇒ 判据恒 NOT-EVALUATED。
+        const intro = git(root, ["rev-list", `${P}..${T}`]).split("\n").filter(Boolean);
         for (const s of intro) if (spineSet.has(s)) refMoveCovered.add(s);
         // 可见性读数按**窄口径**（T 在当前 first-parent spine 上）——见上注（--json 体量）。
         if (!spineSet.has(T)) continue;

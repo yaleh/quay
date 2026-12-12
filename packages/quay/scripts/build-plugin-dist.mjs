@@ -37,28 +37,20 @@ import os from "node:os";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { buildConcurrency, runBoundedBuild, runBoundedOperation } from "./build-memory-scope.mjs";
+import { isInvokedAsScript } from "./build-entry-guard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
 const DEFAULT_PLUGIN_ROOT = path.resolve(pkgDir, "..", "..", "plugin");
 
-// ── Bound the esbuild SERVICE's Go heap (gap-suite-oom-lane-scaled-ladder-floor-32-no-lower-rung) ──
-// `bundleEntries` runs every `build()` through ONE long-lived esbuild child process (the JS API's
-// service binary). Go's GC has no ceiling by default (it targets ~2x live heap), so a service that
-// stays alive across 115+ builds can balloon far past what any single build needs.
-//
-// MEASURED 2026-10-24 by the suite's per-second cgroup sampler (`.quay/hogwatch.log`): a single
-// esbuild service reached `rss=16221928KB` (16.2 GB), parented by a test's
-// `node … build-plugin-dist.mjs /tmp/shipped-set-stub-…`; a second concurrent invocation carried
-// another 10.6 GB. Two of them at once filled the suite cgroup's declared 32 GiB MemoryMax and the
-// kernel OOM-killed descendants — the reason a 15-lane round still `oomKill=1` while a 126-lane
-// round peaked at only 26 GB (what dies is a child-process accident, not the lane count).
-//
-// `GOMEMLIMIT` is a SOFT limit: past it the Go GC collects harder, it never aborts the build. The
-// value is 35x a healthy build's measured peak RSS (~113 MB, see entryBundleWidth), so it does not
-// bind a normal build — it only stops a runaway service from taking the whole suite down. An
-// explicit caller value wins (env is the override; this is the default).
-if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "4GiB";
+// ── GOMEMLIMIT is a GC target, NOT a memory ceiling ──
+// MEASURED 2026-12-04: a service carrying GOMEMLIMIT=4GiB reached 29,169,076 kB RSS in 24 seconds
+// and was OOM-killed (pid 946894; dmesg anon-rss=33134192kB). AC6's clean 136-entry A/B measured a
+// 3.52GiB RSS peak under the 4GiB hint; the 1GiB hint reduced that workload's peak to 1.48GiB, but
+// neither value is a hard limit. All direct builds now use MemoryMax/MemorySwapMax and all imported
+// build APIs share a host lock; this prevents concurrent esbuild services multiplying their peaks.
+if (!process.env.GOMEMLIMIT) process.env.GOMEMLIMIT = "1GiB";
 
 // Load-bearing banner (identical rationale to Core's build-dist.mjs): yaml's CJS-interop shim
 // performs a dynamic require() that an ESM esbuild bundle cannot satisfy without a real `require`
@@ -480,9 +472,17 @@ export function scanCoreReferences() {
  * mechanical; this closes the last blind spot by scanning the plugin source itself, NOT Core. The
  * caller intersects the result with existing plugin `.ts` (so a table field naming a dev-only or
  * nonexistent script is ignored). Scanned from the plugin root (raw `.ts` present — the staged copy
- * has them deleted only AFTER the build runs). ⛔ Scoped to driver-runtime.ts on purpose — the
- * broad `"plugin", "scripts", "X.ts"` literal matches non-spawn readFile reads elsewhere (see the
- * constant comment), and the AC-202 criterion enumerates driver-runtime.ts only.
+ * has them deleted only AFTER the build runs). ⛔ The two PATH forms are scoped to driver-runtime.ts
+ * on purpose — the broad `"plugin", "scripts", "X.ts"` literal matches non-spawn readFile reads
+ * elsewhere (see the constant comment), and the AC-202 criterion enumerates driver-runtime.ts only.
+ *
+ * ⚠️ The DRIVER_KINDS `driver: "X.ts"` field is NOT path-shaped: it is a data-table field, so it is
+ * scanned over EVERY plugin `.ts` rather than one hard-coded file. Measured 2026-12-07: the only
+ * matches of `driver:\s*"X.ts"` in the whole plugin tree are the six rows of that table. The table
+ * moved to `plugin/scripts/driver-kinds.ts` when driver-runtime.ts was decomposed
+ * (gap-routine-architecture-analysis-god-module-driver-runtime-5262-lines) — had this scan stayed
+ * pinned to driver-runtime.ts, the six driver bundles would have silently dropped out of the
+ * shipped artifact (they are entry points, not inlined imports).
  * @param {string} pluginRoot
  * @returns {Set<string>} `.ts` basenames (e.g. "promotion-driver.ts", "send-to-session.ts")
  */
@@ -491,9 +491,14 @@ export function scanPluginSelfReferences(pluginRoot) {
   const driverRuntime = path.join(pluginRoot, "scripts", "driver-runtime.ts");
   if (!fs.existsSync(driverRuntime)) return basenames;
   const text = fs.readFileSync(driverRuntime, "utf8");
-  for (const m of text.matchAll(PLUGIN_DRIVER_FIELD_RE)) if (m[1]) basenames.add(m[1]);
   for (const m of text.matchAll(PLUGIN_PATH_JOIN_TS_RE)) if (m[1]) basenames.add(m[1]);
   for (const m of text.matchAll(PLUGIN_SIBLING_RESOLVER_RE)) if (m[1]) basenames.add(m[1]);
+  for (const f of walk(path.join(pluginRoot, "scripts"))) {
+    if (!f.endsWith(".ts")) continue;
+    if (f.split(path.sep).includes("dist")) continue;
+    const src = fs.readFileSync(f, "utf8");
+    for (const m of src.matchAll(PLUGIN_DRIVER_FIELD_RE)) if (m[1]) basenames.add(m[1]);
+  }
   return basenames;
 }
 
@@ -713,9 +718,11 @@ function coreSrcAliasPlugin() {
  *   in /tmp (ext4, /dev/vda2, ~180k entries in the tmp root)   116 ms each
  *   in /data (xfs, /dev/vdb)                                    14 ms each
  * The published artifact's own assembly happens in a throwaway tree under the RESOLVED tmp root, so
- * every real publish paid the slow side of that: 115 × ~127 ms ≈ 15 s PER PUBLISH, and
- * `plugin/test/shipped-set.test.mjs` assembles three times ⇒ ~44 s of its 55 s AC-334 budget was
- * the same unmodified source being re-bundled through this loop.
+ * every real publish paid the slow side of that: 115 × ~127 ms ≈ 15 s PER PUBLISH. HISTORICAL, not
+ * present tense: `plugin/test/shipped-set.test.mjs` USED to assemble three times through this loop
+ * ⇒ ~44 s of its 55 s AC-334 budget was the same unmodified source re-bundled here; that in-test
+ * build path was retired on 2026-12-06 (automated test paths stopped running builds) and the present
+ * criterion never calls this loop.
  *
  * ⛔ A host-read, never a literal (CLAUDE.md 硬规则 4 推论二): a hardcoded width is a host-dependent
  * constant that silently becomes a real, wrong limit on a different machine. The pool is
@@ -739,13 +746,13 @@ function entryBundleWidth(entryCount) {
  *
  * @param {string} pluginRoot
  * @param {string[]} entries relative paths under pluginRoot (e.g. "scripts/foo.ts")
- * @param {{concurrency?: number}} [opts] `concurrency` pins the pool width (default: host-derived,
- *   see entryBundleWidth); it exists so a test can exercise the pool deterministically on a host
- *   whose parallelism it does not control.
+ * @param {{concurrency?: number, nodePaths?: string[]}} [opts] `concurrency` pins the pool width
+ *   (default: host-derived, see entryBundleWidth); `nodePaths` adds package roots for staged trees
+ *   whose importers are outside the repository.
  * @returns {Promise<string[]>} the written outfiles, in `entries` order, entries whose source is
  *   absent omitted (the pre-existing contract).
  */
-export async function bundleEntries(pluginRoot, entries, opts = {}) {
+export async function bundleEntriesUnlocked(pluginRoot, entries, opts = {}) {
   const jobs = [];
   for (const rel of entries) {
     const entryAbs = path.resolve(pluginRoot, rel);
@@ -757,33 +764,55 @@ export async function bundleEntries(pluginRoot, entries, opts = {}) {
     jobs.push({ entryAbs, outfile });
   }
   const outfiles = new Array(jobs.length);
-  const requested = opts.concurrency ?? entryBundleWidth(jobs.length);
+  // One esbuild service retained across 152 heterogeneous entries accumulated >20GiB RSS in the
+  // packaged-closure test. The 4GiB cgroup is the hard ceiling; recycle after bounded batches, with
+  // parallelism derived from the hard budget (2 GiB per simultaneous entry). Tests may pin both
+  // concurrency and recycleEvery for deterministic arms.
+  const recycleEvery = opts.recycleService ? 1 : (opts.recycleEvery ?? (opts.concurrency === undefined ? 16 : 0));
+  const requested = opts.concurrency ?? (recycleEvery > 0 ? buildConcurrency() : entryBundleWidth(jobs.length));
   const width = Math.max(1, Math.min(requested, jobs.length));
-  let cursor = 0;
-  await Promise.all(
-    Array.from({ length: width }, async () => {
-      // The claim is a synchronous read-and-increment on a single-threaded runtime, so two workers
-      // can never take the same index; `await` only ever happens with the index already owned.
-      while (true) {
-        const i = cursor++;
-        if (i >= jobs.length) return;
-        const { entryAbs, outfile } = jobs[i];
-        await esbuild.build({
-          entryPoints: [entryAbs],
-          bundle: true,
-          platform: "node",
-          format: "esm",
-          outfile,
-          loader: { ".json": "json" },
-          banner: { js: REQUIRE_BANNER },
-          plugins: [coreSrcAliasPlugin()],
-          logLevel: "silent",
-        });
-        outfiles[i] = outfile;
-      }
-    }),
-  );
+  const batchSize = recycleEvery > 0 ? recycleEvery : Math.max(1, jobs.length);
+  for (let batchStart = 0; batchStart < jobs.length; batchStart += batchSize) {
+    const batchEnd = Math.min(jobs.length, batchStart + batchSize);
+    let cursor = batchStart;
+    await Promise.all(
+      Array.from({ length: Math.min(width, batchEnd - batchStart) }, async () => {
+        while (true) {
+          const i = cursor++;
+          if (i >= batchEnd) return;
+          const { entryAbs, outfile } = jobs[i];
+          await esbuild.build({
+            entryPoints: [entryAbs],
+            bundle: true,
+            platform: "node",
+            format: "esm",
+            outfile,
+            loader: { ".json": "json" },
+            banner: { js: REQUIRE_BANNER },
+            nodePaths: opts.nodePaths,
+            plugins: [coreSrcAliasPlugin()],
+            logLevel: "silent",
+          });
+          outfiles[i] = outfile;
+        }
+      }),
+    );
+    if (recycleEvery > 0) esbuild.stop();
+  }
   return outfiles;
+}
+
+export async function bundleEntries(pluginRoot, entries, opts = {}) {
+  if (process.env.QUAY_BUILD_SCOPE_CHILD === "1") return bundleEntriesUnlocked(pluginRoot, entries, opts);
+  const rootDir = path.resolve(pkgDir, "../.."), absolutePluginRoot = path.resolve(pluginRoot);
+  const bounded = runBoundedOperation({
+    modulePath: fileURLToPath(import.meta.url),
+    exportName: "bundleEntriesUnlocked",
+    args: [absolutePluginRoot, entries, opts],
+    rootDir,
+  });
+  if (bounded.exitCode !== 0) throw new Error(`hard-bounded plugin bundle failed (exit=${bounded.exitCode})`);
+  return bounded.result;
 }
 
 /**
@@ -1535,8 +1564,9 @@ export async function buildPluginDist(pluginRoot = DEFAULT_PLUGIN_ROOT) {
   return built.length;
 }
 
-// Run as a script.
-const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// Run as a script. ⛔ Not `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` — that is FALSE
+// under any symlinked path component and the entry then exits 0 having done nothing (build-entry-guard.mjs).
+const invokedAsScript = isInvokedAsScript(process.argv[1], import.meta.url);
 if (invokedAsScript) {
   const args = process.argv.slice(2);
   const rewrite = args.includes("--rewrite");
@@ -1544,6 +1574,10 @@ if (invokedAsScript) {
   const verifyClosureDir = args.includes("--verify-closure-dir");
   const positional = args.filter((a) => !a.startsWith("--"));
   const pluginRoot = positional[0] ? path.resolve(positional[0]) : DEFAULT_PLUGIN_ROOT;
+  if (!rewrite && !verifyClosure && !verifyClosureDir) {
+    const boundedStatus = runBoundedBuild({ scriptPath: fileURLToPath(import.meta.url), args, rootDir: path.resolve(pkgDir, "../..") });
+    if (boundedStatus !== null) process.exit(boundedStatus);
+  }
   (async () => {
     if (rewrite) {
       await rewriteInvokers(pluginRoot);
