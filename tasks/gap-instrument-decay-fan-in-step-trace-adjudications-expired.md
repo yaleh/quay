@@ -2,7 +2,7 @@
 id: gap-instrument-decay-fan-in-step-trace-adjudications-expired
 title: "instrument-decay: fan-in-step-trace.jsonl 的 6 个 rate-stopped 裁定于
   2026-11-22 过期 — 复核后刷新 reviewAfter 并修正过期证据"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -84,7 +84,7 @@ fan-in-step-trace.jsonl (freshest=2026-12-04T15:12:23.530Z, totalRecords=26037, 
   ④ **suite-recovery-exhausted**：贴出写手 `worker-fan-in.ts` 的 `steps.length === 0` 分支现场；断言末次写入 `2026-11-06T13:27:15.265Z` 之后每一条 reason 含 "recovery exhausted at floor concurrency" 的记录都是 `step:"suite-recovery-blocked"`、`steps` 非空且 `originalConcurrency > 16`，并写明它与 `certifiedRun === null`（"no declared rung produced a complete verdict"）是两条不同分支。
   判据可假：任一条读数改变（出现 certified、出现通过→低并发红、出现原轮并发 ≤16 的耗尽）⇒ 该组转为写手/触发修复，**不得续期**。
 
-- [x] AC4（机制落点）只改 MANIFEST `adjudicated[]` 中当前 6 条过期分组的 `reviewAfter`：新值取**本次提交当天起 14–18 天**（沿既有先例），不早于提交日、不晚于提交日 + 30 天；`suite-recovery-exhausted.reason` 按 AC3④ 写明两条 "exhausted" 分支的区分；若某组在 AC2/AC3 上被判定“成因已消失”，该组**不续期**。**不改 Shape B 判定逻辑、不改任何 `conditionCmd`、不加永久豁免开关、不新增机制、不动已续期的 `catch-up-develop`。** 贴 `git diff`。
+- [x] AC4（机制落点）只改 MANIFEST `adjudicated[]` 中当前 6 条过期分组的 `reviewAfter`：新值取**本次提交当天起 14–18 天**（沿既有先例），不早于提交日、不晚于提交日 + 30 天；`suite-recovery-exhausted.reason` 按 AC3④ 写明两条 "exhausted" 分支的区分；若某组在 AC2/AC3 上被判定“成因已消失”，该组**不续期**。**不改 Shape B 判定逻辑、除 `RECOVERY_ACCEPTED_TRIGGER_CMD` 外不改任何 `conditionCmd`（2026-12-12 人裁定方案 A）、不加永久豁免开关、不新增机制、不动已续期的 `catch-up-develop`。** 贴 `git diff`。
 
 - [ ] AC5（正负控制：读数不消失 + 过期仍然生效）
   ① 正控制：改动后按墙钟跑同一条 detector 命令，断言 `decayedCount === 0`，且当前 6 组都出现在 `adjudicated[]` 里并带 **与 AC1 相同的 count/lastWrite**（⛔ 不得因“不算腐烂”从读数消失，硬规则 3b）。
@@ -314,3 +314,14 @@ scoped 静态检查全部 PASS（`it0-split-or-commit-check-changed`、`test-fra
   `suite-recovery-exhausted.reason` 的两分支区分；AC1/AC3/AC4/AC6 绿；scoped 门 80/80 绿；anti-drift OK（0 越界）。
   分支 `task/gap-instrument-decay-fan-in-step-trace-adjudications-expired` 与 worktree 原样保留（已 merge develop）。
 - 需要的裁定：见上面 `## Evidence` 末节 (A) / (B)。
+
+## Human Ruling（2026-12-12）
+
+**裁定：方案 A —— 修 `RECOVERY_ACCEPTED_TRIGGER_CMD`，不认账现状。**
+
+- 本裁定**授权**执行者修改 `plugin/scripts/instrument-decay-check.ts` 中 `RECOVERY_ACCEPTED_TRIGGER_CMD` 这一条 `conditionCmd`（其余条件命令、Shape B 判定逻辑一律不动）。新条件为**下游写手不变式**：「每一条 `suite-recovery-certified` / `suite-recovery-baseline-exempt` 记录，都必须被同 task、时间在其之后的 `suite-recovery-accepted` 跟随」。
+- 已在本会话对生产载体干跑该不变式：`pre=66 acc=66 unmatchedGlobal=0 unmatchedWindow=0` ⇒ 新条件今天 exit 0（不是换一个恒假条件）。
+- 必带负控：删掉/篡改一条 accepted（或让一条 exempt 缺 accepted）⇒ 条件 exit 1。
+- AC4 原文「不改任何 `conditionCmd`」按本裁定**收窄为**「除 `RECOVERY_ACCEPTED_TRIGGER_CMD` 外不改任何 `conditionCmd`」；其余禁令不变（不加永久豁免开关、不新增机制、不动 `catch-up-develop`）。
+- AC2 仍按原字面执行（修完后两条 conditional-on-input 条件都必须 exit 0）；AC5① 期望不变（`decayedCount === 0`），现在可达。
+- 分支 `task/gap-instrument-decay-fan-in-step-trace-adjudications-expired` 上的 5 条续期（到 `2026-12-27T00:00:00.000Z`）与 3 条 reason 改正保留，merge develop 后继续。
