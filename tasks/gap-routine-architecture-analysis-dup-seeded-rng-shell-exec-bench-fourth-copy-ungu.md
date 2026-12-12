@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-seeded-rng-shell-exec-bench-fourth-cop
 title: "architecture-analysis: archguard detect_duplicates group
   d9b8495ee7523471 (153 tokens / 7 statements) shows shell-exec-bench.ts:229
   mulberry32 byte-identical to the canonical seede"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
