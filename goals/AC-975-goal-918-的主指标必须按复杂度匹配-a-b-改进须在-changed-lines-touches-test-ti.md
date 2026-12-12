@@ -5,96 +5,101 @@ title: GOAL-918 的主指标必须按复杂度匹配：A/B 改进须在 changed-
 status: achieved
 kind: criterion
 goal: GOAL-918
-criterion: "node -e \"const fs=require('fs'); const
-  p='.quay/throughput-ab.json'; let
-  d;try{d=JSON.parse(fs.readFileSync(p,'utf8'))}catch(e){console.error('unreada\
-  ble throughput carrier: '+e.message);process.exit(1)} const num=v=>typeof
-  v==='number'&&Number.isFinite(v); const bad=[]; const
-  cx=d.complexity||{},method=((d.method||{}).complexity)||{}; const
-  bnd=method.boundaries||{}; const floor=num(method.floor)?method.floor:null;
-  if(floor===null)bad.push('method.complexity.floor missing => nothing declares
-  which strata are evaluable'); const
-  axes=['changedLines','touches','testTier']; const
-  b=d.baseline||{},c=d.candidate||{};
-  if(b.evaluated!==true)bad.push('baseline.evaluated='+JSON.stringify(b.evaluat\
-  ed)+' (a not-evaluated arm must not read as a complexity-matched pass)');
-  if(c.evaluated!==true)bad.push('candidate.evaluated='+JSON.stringify(c.evalua\
-  ted)+' (a not-evaluated arm must not read as a complexity-matched pass)');
-  const bH=b.windowHours,cH=c.windowHours;
-  if(!num(bH)||!(bH>0))bad.push('baseline.windowHours='+JSON.stringify(bH)+' =>
-  per-stratum rates are not computable (null is not 0)');
-  if(!num(cH)||!(cH>0))bad.push('candidate.windowHours='+JSON.stringify(cH)+' =>
-  per-stratum rates are not computable');
-  if(!Number.isInteger(b.landedTasks))bad.push('baseline.landedTasks is not an
-  integer => coverage cannot be reconciled');
-  if(!Number.isInteger(c.landedTasks))bad.push('candidate.landedTasks is not an
-  integer => coverage cannot be reconciled'); const m=cx.matched; if(!m||typeof
-  m!=='object'){console.error('complexity matching not established: carrier has
-  no complexity.matched block — the headline accepted-landed-tasks/h is an
-  UNMATCHED aggregate, while GOAL-918 requires the main metric to be
-  complexity-matched on changed-lines / Touches / test tier');process.exit(1)}
-  if(m.evaluated!==true)bad.push('complexity.matched.evaluated='+JSON.stringify\
-  (m.evaluated)+' (not-evaluated must not read as a pass)'); const
-  cov=m.coverage||{}; const rowsOf=arm=>{const s=(cx[arm]||{}).buckets;return
-  Array.isArray(s)?s.filter(r=>r&&typeof r.axis==='string'&&typeof
-  r.bucket==='string'):[]}; const
+criterion: "node -e \"const fs=require('fs');const
+  p='.quay/throughput-ab.json';let
+  d;try{d=JSON.parse(fs.readFileSync(p,'utf8'))}catch(e){console.error('carrier
+  not evaluated — unreadable carrier: '+e.message);process.exit(3)}const
+  num=v=>typeof v==='number'&&Number.isFinite(v);const ne=[];const bad=[];const
+  cx=d.complexity||{},method=((d.method||{}).complexity)||{};const
+  bnd=method.boundaries||{};const
+  floor=num(method.floor)?method.floor:null;if(floor===null)ne.push('method.com\
+  plexity.floor missing => nothing declares which strata are evaluable');const
+  axes=['changedLines','touches','testTier'];const
+  b=d.baseline||{},c=d.candidate||{};if(b.evaluated!==true)ne.push('baseline.ev\
+  aluated='+JSON.stringify(b.evaluated)+' (a not-evaluated arm must not read as
+  a complexity-matched
+  pass)');if(c.evaluated!==true)ne.push('candidate.evaluated='+JSON.stringify(c\
+  .evaluated)+' (a not-evaluated arm must not read as a complexity-matched
+  pass)');const
+  bH=b.windowHours,cH=c.windowHours;if(!num(bH)||!(bH>0))ne.push('baseline.wind\
+  owHours='+JSON.stringify(bH)+' => per-stratum rates are not computable (null
+  is not
+  0)');if(!num(cH)||!(cH>0))ne.push('candidate.windowHours='+JSON.stringify(cH)\
+  +' => per-stratum rates are not
+  computable');if(!Number.isInteger(b.landedTasks))ne.push('baseline.landedTasks
+  is not an integer => coverage cannot be
+  reconciled');if(!Number.isInteger(c.landedTasks))ne.push('candidate.landedTas\
+  ks is not an integer => coverage cannot be reconciled');const
+  m=cx.matched;if(!m||typeof m!=='object')ne.push('complexity matching not
+  established: carrier has no complexity.matched block — the headline
+  accepted-landed-tasks/h is an UNMATCHED aggregate, while GOAL-918 requires the
+  main metric to be complexity-matched on changed-lines / Touches / test
+  tier');const mm=(m&&typeof
+  m==='object')?m:{};if(mm.evaluated!==true)ne.push('complexity.matched.evaluat\
+  ed='+JSON.stringify(mm.evaluated)+' (not-evaluated must not read as a
+  pass)');const cov=mm.coverage||{};const rowsOf=arm=>{const
+  s=(cx[arm]||{}).buckets;return Array.isArray(s)?s.filter(r=>r&&typeof
+  r.axis==='string'&&typeof r.bucket==='string'):[]};const
   arms={baseline:{rows:rowsOf('baseline'),landed:b.landedTasks,hours:bH},candid\
-  ate:{rows:rowsOf('candidate'),landed:c.landedTasks,hours:cH}}; const
-  report={}; for(const axis of axes){ const declared=bnd[axis];
-  if(!Array.isArray(declared)||declared.length===0){bad.push('method.complexity\
-  .boundaries.'+axis+' missing => matched strata have no declared buckets to be
-  computed on');continue} for(const name of ['baseline','candidate']){ const
-  arm=arms[name]; if(!arm.rows.length)continue; const
-  got=arm.rows.filter(r=>r.axis===axis).map(r=>r.bucket); for(const x of
+  ate:{rows:rowsOf('candidate'),landed:c.landedTasks,hours:cH}};const
+  report={};for(const axis of axes){const
+  declared=bnd[axis];if(!Array.isArray(declared)||declared.length===0){ne.push(\
+  'method.complexity.boundaries.'+axis+' missing => matched strata have no
+  declared buckets to be computed on');continue}for(const name of
+  ['baseline','candidate']){const
+  arm=arms[name];if(!arm.rows.length)continue;const
+  got=arm.rows.filter(r=>r.axis===axis).map(r=>r.bucket);for(const x of
   declared)if(!got.includes(x))bad.push(name+' '+axis+' omits declared bucket
-  '+x); for(const g of got)if(!declared.includes(g))bad.push(name+' '+axis+'
-  carries undeclared bucket '+g+' (post-hoc buckets could be tuned to pass)'); }
-  const counts=name=>{const rows=arms[name].rows.filter(r=>r.axis===axis);const
-  n={};for(const r of rows)n[r.bucket]=Number.isInteger(r.n)?r.n:null;return n};
-  const bN=counts('baseline'),cN=counts('candidate'); const
-  sum=n=>Object.values(n).reduce((a,v)=>a+(Number.isInteger(v)?v:0),0); const
-  sB=sum(bN),sC=sum(cN); const cvg=cov[axis]||{}; for(const side of
+  '+x);for(const g of got)if(!declared.includes(g))bad.push(name+' '+axis+'
+  carries undeclared bucket '+g+' (post-hoc buckets could be tuned to
+  pass)')}const counts=name=>{const
+  rows=arms[name].rows.filter(r=>r.axis===axis);const n={};for(const r of
+  rows)n[r.bucket]=Number.isInteger(r.n)?r.n:null;return n};const
+  bN=counts('baseline'),cN=counts('candidate');const
+  sum=n=>Object.values(n).reduce((a,v)=>a+(Number.isInteger(v)?v:0),0);const
+  sB=sum(bN),sC=sum(cN);const cvg=cov[axis]||{};for(const side of
   [['baseline',sB,arms.baseline.landed],['candidate',sC,arms.candidate.landed]]\
-  ){ const e=cvg[side[0]]||{};
-  if(!Number.isInteger(e.bucketed)||!Number.isInteger(e.unbucketed)){bad.push('\
-  complexity.matched.coverage.'+axis+'.'+side[0]+' must declare integer
-  bucketed/unbucketed => a landing that could not be bucketed must be reported,
-  never silently dropped');continue}
-  if(e.bucketed!==side[1])bad.push('complexity.matched.coverage.'+axis+'.'+side\
-  [0]+'.bucketed='+e.bucketed+' disagrees with the carrier buckets own n sum
-  '+side[1]);
-  if(side[1]+e.unbucketed!==side[2])bad.push('complexity.matched.coverage.'+axi\
-  s+'.'+side[0]+' does not reconcile with landedTasks: '+side[1]+' bucketed +
-  '+e.unbucketed+' unbucketed != '+side[2]); }
-  if(floor===null||!num(bH)||!(bH>0)||!num(cH)||!(cH>0))continue; const
-  strata=declared.map(bk=>{const xb=bN[bk],xc=cN[bk];const
+  ){const
+  e=cvg[side[0]]||{};if(!Number.isInteger(e.bucketed)||!Number.isInteger(e.unbu\
+  cketed)){ne.push('complexity.matched.coverage.'+axis+'.'+side[0]+' must
+  declare integer bucketed/unbucketed => a landing that could not be bucketed
+  must be reported, never silently
+  dropped');continue}if(e.bucketed!==side[1])bad.push('complexity.matched.cover\
+  age.'+axis+'.'+side[0]+'.bucketed='+e.bucketed+' disagrees with the carrier
+  buckets own n sum
+  '+side[1]);if(side[1]+e.unbucketed!==side[2])bad.push('complexity.matched.cov\
+  erage.'+axis+'.'+side[0]+' does not reconcile with landedTasks: '+side[1]+'
+  bucketed + '+e.unbucketed+' unbucketed !=
+  '+side[2])}if(floor===null||!num(bH)||!(bH>0)||!num(cH)||!(cH>0))continue;con\
+  st strata=declared.map(bk=>{const xb=bN[bk],xc=cN[bk];const
   ok=Number.isInteger(xb)&&Number.isInteger(xc);const
   ev=ok&&xb>=floor&&xc>=floor;return
   {bucket:bk,baselineN:ok?xb:null,candidateN:ok?xc:null,evaluated:ev,baselineRa\
-  te:ev?xb/bH:null,candidateRate:ev?xc/cH:null,ratio:ev?(xc/cH)/(xb/bH):null}});
-  const ev=strata.filter(s=>s.evaluated); if(ev.length===0){bad.push('matched
+  te:ev?xb/bH:null,candidateRate:ev?xc/cH:null,ratio:ev?(xc/cH)/(xb/bH):null}})\
+  ;const ev=strata.filter(s=>s.evaluated);if(ev.length===0){ne.push('matched
   '+axis+': no stratum has n>='+floor+' in BOTH arms => the improvement cannot
-  be checked inside any complexity stratum on this axis');continue} for(const s
+  be checked inside any complexity stratum on this axis');continue}for(const s
   of ev)if(!(s.ratio>=1))bad.push('matched '+axis+'/'+s.bucket+': candidate
   '+s.candidateRate.toFixed(4)+' landed/h vs baseline
   '+s.baselineRate.toFixed(4)+' landed/h => ratio '+s.ratio.toFixed(3)+' < 1
-  (the headline improvement does not hold inside this complexity stratum)');
-  const w=ev.reduce((a,s)=>a+s.baselineN,0); const
-  mRatio=ev.reduce((a,s)=>a+(s.baselineN/w)*s.ratio,0);
-  if(!(mRatio>1))bad.push('matched '+axis+': baseline-weighted stratum ratio
-  '+mRatio.toFixed(3)+' is not > 1 => the improvement does not survive
-  complexity matching on this axis'); const claim=(m.ratioByAxis||{})[axis];
-  if(claim!==undefined&&claim!==null){
-  if(!num(claim)||Math.abs(claim-mRatio)>1e-6*Math.max(1,Math.abs(mRatio)))bad.\
-  push('complexity.matched.ratioByAxis.'+axis+'='+JSON.stringify(claim)+'
-  disagrees with the recomputed baseline-weighted stratum ratio
-  '+mRatio.toFixed(6)); }
-  report[axis]={matchedRatio:+mRatio.toFixed(3),strata:strata.map(s=>({bucket:s\
-  .bucket,baselineN:s.baselineN,candidateN:s.candidateN,ratio:s.ratio===null?nu\
-  ll:+s.ratio.toFixed(3),evaluated:s.evaluated})),coverage:cvg}; }
-  if(bad.length){console.error('complexity matching not established:
-  '+bad.join(' | '));process.exit(1)}
-  console.log(JSON.stringify({matched:true,axes:report}));\""
+  (the headline improvement does not hold inside this complexity
+  stratum)');const w=ev.reduce((a,s)=>a+s.baselineN,0);const
+  mRatio=ev.reduce((a,s)=>a+(s.baselineN/w)*s.ratio,0);if(!(mRatio>1))bad.push(\
+  'matched '+axis+': baseline-weighted stratum ratio '+mRatio.toFixed(3)+' is
+  not > 1 => the improvement does not survive complexity matching on this
+  axis');const
+  claim=(mm.ratioByAxis||{})[axis];if(claim!==undefined&&claim!==null){if(!num(\
+  claim)||Math.abs(claim-mRatio)>1e-6*Math.max(1,Math.abs(mRatio)))bad.push('co\
+  mplexity.matched.ratioByAxis.'+axis+'='+JSON.stringify(claim)+' disagrees with
+  the recomputed baseline-weighted stratum ratio
+  '+mRatio.toFixed(6))}report[axis]={matchedRatio:+mRatio.toFixed(3),strata:str\
+  ata.map(s=>({bucket:s.bucket,baselineN:s.baselineN,candidateN:s.candidateN,ra\
+  tio:s.ratio===null?null:+s.ratio.toFixed(3),evaluated:s.evaluated})),coverage\
+  :cvg}}if(ne.length){console.error('carrier not evaluated — complexity matching
+  not established: '+ne.join(' |
+  '));process.exit(3)}if(bad.length){console.error('complexity matching not
+  established: '+bad.join(' |
+  '));process.exit(1)}console.log(JSON.stringify({matched:true,axes:report}))\""
 expect: 生产载体 .quay/throughput-ab.json 必须让主指标的 A/B 比较按
   method.complexity.boundaries 的三条轴分层成立：① 两臂每个轴的分桶 id
   与声明边界逐字一致（不允许多桶、漏桶或事后调过的桶）；② 每个轴至少有一个在两臂都达到 method.complexity.floor

@@ -81,6 +81,7 @@
         "plugin/test/driver-anchor.test.mjs",
         "plugin/test/errexit-abort-silent-exits-zero.test.mjs",
         "plugin/test/freshness-distance-counting.test.mjs",
+        "plugin/test/goal918-carrier-criteria-three-state.test.mjs",
         "plugin/test/live-web-address.test.mjs",
         "plugin/test/readme-positioning-criterion.test.mjs",
         "plugin/test/server-partial-stop-verify.test.mjs"

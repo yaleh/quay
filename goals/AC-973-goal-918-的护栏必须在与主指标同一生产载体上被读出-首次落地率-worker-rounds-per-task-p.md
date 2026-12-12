@@ -7,35 +7,40 @@ kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
   d;try{d=JSON.parse(fs.readFileSync('.quay/throughput-ab.json','utf8'))}catch(\
-  e){console.error('unreadable carrier: '+e.message);process.exit(1)}const
-  g=d.guardrails;if(!g||typeof g!=='object'){console.error('carrier has no
-  guardrails block: only the benefit side of the exit condition is
-  carried');process.exit(1)}const num=v=>typeof
-  v==='number'&&Number.isFinite(v);const
-  bad=[];if(g.evaluated!==true)bad.push('guardrails.evaluated='+JSON.stringify(\
-  g.evaluated)+' (a not-evaluated guardrail must not read as a pass)');const
-  cw=(d.candidate||{}).windowStart,ce=(d.candidate||{}).windowEnd,gw=g.window||\
-  {};if(gw.start!==cw||gw.end!==ce)bad.push('guardrails.window='+JSON.stringify\
-  (gw)+' is not the candidate arm window
-  '+JSON.stringify({start:cw,end:ce}));const pair=(n,o)=>{if(!o||typeof
-  o!=='object'){bad.push(n+': missing');return
-  null}if(!num(o.baseline)||!num(o.candidate)){bad.push(n+': needs numeric
+  e){console.error('carrier not evaluated — unreadable carrier:
+  '+e.message);process.exit(3)}const g=d.guardrails,c=d.candidate||{};const
+  gg=(g&&typeof g==='object')?g:{};const ne=[],bad=[];if(!g||typeof
+  g!=='object')ne.push('carrier has no guardrails block: only the benefit side
+  of the exit condition is carried');const num=v=>typeof
+  v==='number'&&Number.isFinite(v);if(g&&g.evaluated!==true)ne.push('guardrails\
+  .evaluated='+JSON.stringify(g.evaluated)+' (a not-evaluated guardrail must not
+  read as a
+  pass)');if(c.evaluated!==true)ne.push('candidate.evaluated='+JSON.stringify(c\
+  .evaluated)+' (guardrails are read on the candidate arm window, and a
+  not-evaluated arm must not read as a guardrail pass)');const
+  cw=c.windowStart,ce=c.windowEnd,gw=gg.window||{};if(g&&(gw.start!==cw||gw.end\
+  !==ce))bad.push('guardrails.window='+JSON.stringify(gw)+' is not the candidate
+  arm window '+JSON.stringify({start:cw,end:ce}));const
+  pair=(n,o)=>{if(!o||typeof o!=='object'){ne.push(n+': missing');return
+  null}if(!num(o.baseline)||!num(o.candidate)){ne.push(n+': needs numeric
   baseline/candidate (null is not 0)');return null}return o};const
-  fl=pair('firstLandingRate',g.firstLandingRate);if(fl){const
+  fl=pair('firstLandingRate',gg.firstLandingRate);if(fl){const
   dropPp=(fl.baseline-fl.candidate)*100;if(dropPp>2)bad.push('firstLandingRate:
   dropped '+dropPp.toFixed(2)+'pp > 2pp')}const
-  wr=g.workerRoundsPerTask||{};for(const k of ['P50','P95']){const
-  b=wr['baseline'+k],c=wr['candidate'+k];if(!num(b)||!num(c)){bad.push('workerR\
-  oundsPerTask.'+k+': needs numeric baseline/candidate (null is not
-  0)');continue}if(!(b>0)){bad.push('workerRoundsPerTask.'+k+': baseline='+b+'
+  wr=gg.workerRoundsPerTask||{};for(const k of ['P50','P95']){const
+  bv=wr['baseline'+k],cv=wr['candidate'+k];if(!num(bv)||!num(cv)){ne.push('work\
+  erRoundsPerTask.'+k+': needs numeric baseline/candidate (null is not
+  0)');continue}if(!(bv>0)){ne.push('workerRoundsPerTask.'+k+': baseline='+bv+'
   cannot express a 5% bound');continue}const
-  inc=(c-b)/b;if(inc>0.05)bad.push('workerRoundsPerTask.'+k+':
+  inc=(cv-bv)/bv;if(inc>0.05)bad.push('workerRoundsPerTask.'+k+':
   +'+(inc*100).toFixed(2)+'% > 5%')}for(const n of
   ['regressionPerLandedTask','humanInterventionPerLandedTask']){const
-  o=pair(n,g[n]);if(o){const
+  o=pair(n,gg[n]);if(o){const
   incPp=(o.candidate-o.baseline)*100;if(incPp>1)bad.push(n+':
-  +'+incPp.toFixed(2)+'pp > 1pp')}}if(bad.length){console.error('guardrails not
-  satisfied: '+bad.join(' |
+  +'+incPp.toFixed(2)+'pp > 1pp')}}if(ne.length){console.error('carrier not
+  evaluated — '+ne.join(' |
+  '));process.exit(3)}if(bad.length){console.error('guardrails not satisfied:
+  '+bad.join(' |
   '));process.exit(1)}console.log(JSON.stringify({guardrails:'ok',window:gw}))\
   \""
 expect: 同一生产载体 .quay/throughput-ab.json 必须在候选臂同一窗口上带一份 guardrails 读数：首次落地率降幅 ≤2
