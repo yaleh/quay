@@ -2,7 +2,7 @@
 id: gap-doc-develop-discard-patch-recovery-handle
 title: take-develop 丢弃含 tasks/ 或 goals/ 的 author 独有提交时无恢复产物：reset 前写 patch 到
   .quay/doc-develop-sync-archive/<ts>.patch 并在事件中引用（不含板写入的丢弃不生成）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
