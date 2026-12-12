@@ -2,7 +2,7 @@
 id: gap-meta-call-unpark-gap-ci-self-hosted-runner-shares-
 title: Unpark gap-ci-self-hosted-runner-shares-fleet-host — or tighten its
   unpark check, which now passes on runner liveness alone
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
