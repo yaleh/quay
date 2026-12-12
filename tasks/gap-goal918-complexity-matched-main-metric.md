@@ -2,7 +2,7 @@
 id: gap-goal918-complexity-matched-main-metric
 title: GOAL-918 退出条件的「主指标…按 changed-lines、Touches 数和 test tier
   匹配复杂度」没有任何判据读：提案（选项 a）新增一条 AC，把 A/B 改进判成每个可评估复杂度分层内成立且未分层落地数显式披露
-status: ready
+status: done
 labels:
   - gap
   - goal-sufficiency
