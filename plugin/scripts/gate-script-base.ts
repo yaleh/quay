@@ -879,6 +879,12 @@ export function reasonIsSubstantive(reason: unknown): boolean {
 // discovery-path-classify.ts); .quay/routine-findings.jsonl finding
 // `seeded-prng-three-copies-two-names-reproducibility-primitive`, routine `semantic-dedup-scan`.
 // Those three sites now re-export from here under their historical names (ADR-004 single source).
+// A FOURTH copy (shell-exec-bench.ts, plus a private test-side one in
+// plugin/test/capability-catalog.test.mjs) survived that consolidation and was found later
+// (finding `dup-seeded-rng-shell-exec-bench-fourth-copy-unguarded`, routine `architecture-analysis`);
+// both now re-export/import this function and
+// plugin/test/seeded-rng-single-source.test.mjs pins the CLASS — zero code-position increments
+// outside this file, and every historical name `===` seededRng.
 //
 // WHY THIS MATTERS BEYOND TIDINESS: a seed is the reproducibility primitive cross-report seed
 // comparability depends on — a seed recorded in a doc must reproduce the same draw for every reader,
