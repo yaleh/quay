@@ -2,7 +2,7 @@
 id: gap-meta-call-lift-or-explicitly-park-the-20h-delibera
 title: Lift — or explicitly park — the 20h deliberate worker-driver halt that is
   silently freezing every goal
-status: ready
+status: done
 labels:
   - meta-human-call
   - meta-driver
