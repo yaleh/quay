@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-readtasks-duplicate
 title: "semantic-dedup-scan: the first two carry the same tasks/<id>.md to
   {id,body} reader (vanished-id skip) while a canonical single-task parser
   already exists in task-schema.ts; the th"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -73,6 +73,24 @@ extract
 - 残留计数（按位置，非关键词）：`grep -c 'readTasks' plugin/scripts/inner-wakeup-heartbeat-check.ts` = 0、
   `... ready-pool-check.ts` = 0；标记串在两面上的命中文件数 = 1（本模块）。
 
+### 第 2 轮续做（2026-11-06，上一轮 exited-not-landed 之后）
+
+上一轮的失败**不是实现问题**：`step=merge-develop` 报 "Your local changes to the following files would be
+overwritten by merge"，列出的 19 个文件本 worker 一个都没改过。根因是该 worktree 的索引/工作树里残留着
+**一次被中断的 merge 的半份结果**——`git merge` 在 read-tree 阶段被打断，文件已写进索引但 `MERGE_HEAD`
+未写（故 `git status` 显示为 staged add/modify 而非 unmerged：没有 UU，也没有可 `--abort` 的 merge 状态），
+此后每一次 `git merge develop` 都被这批「本地改动」挡回。处置：核验这 19 个 blob **全部**可从历史
+（`git log --all --find-object=<blob>` 命中 2-3 个提交）取回、无独有内容后 `git reset --hard HEAD`，
+再 `git merge develop` —— 干净合入（0 冲突），develop 成为 HEAD 的祖先。
+
+本轮在合入后的同一 tip 复跑全部判据：`node --test plugin/test/task-body-by-id.test.mjs` ⇒ tests 5 / pass 5；
+`inner-wakeup-heartbeat-check` + `-ac53-cli` + `slot-refill-s07` ⇒ tests 77 / pass 77；
+`bash plugin/scripts/capability-catalog.sh --summary` ⇒ `414 scripts | 414 declared | 0 unclassified`；
+`worker-driver --verify-run` ⇒ exitCode 0 / classification green / mustFix=[]；
+`anti-drift-touches-check --merge-target develop` ⇒ OK（5 actual files，全在 7 条 Touches glob 内）；
+`quay-native task check` ⇒ acTotal=2 acChecked=2 dodTotal=2 dodChecked=2 ok=true；
+`dark-axis-record-check` ⇒ RECORDED（L_D line）。
+
 ## Dark-axis record (ADR-007)
 - L_D: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts` 实跑，2026-11-06，本 worktree；files=559 edges=1725 value=1566 type=159，新增的本模块无回边）
 
@@ -95,9 +113,12 @@ extract
 
 ## Blocker
 
-**2026-11-06T09:32:59.978Z — worker 未落地（exited-not-landed）**
+**2026-11-06 — worker 未落地（exited-not-landed，两次尝试）**
 
-- 未落地原因：step=suite: incomplete suite (637/637 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- 未落地原因（第一次，merge-develop）：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
+  goals/AC-934-立案生命周期-spawn-filed-not-filed-的可核实终态.md goals/AC-935-下一步投影-每个-active-goal-一行-owner-action-并有-goal-next-读面.md goals/AC-936-goal-request-队列-提交-消费-幂等.md goals/AC-937-端到端-driver-自己立案的任务落地并使本-ac-机械翻-achieved.md goals/GOAL-914-goal-driver-自驱闭环-立案生命周期-下一步投影与请求消费-quay-native.md packages/quay/src/cli/help.ts packages/quay/src/core/goal-store-checks.ts packages/quay/src/core/goal-store.ts packages/quay/test/goal-criterion-timeout-resolution.test.mjs packages/quay/test/goal-store.test.mjs plugin/scripts/goal-driver.ts plugin/test/goal-driver-s03.test.mjs tasks/gap-goal-achieved-failing-folds-not-evaluated-into-red.md tasks/gap-goal-driver-blocked-taxonomy.md tasks/gap-goal-driver-filing-ledger.md tasks/gap-goal-driver-filing-throttle.md tasks/gap-goal-next-projection.md tasks/gap-goal-request-queue.md tasks/gap-primitives-decouple-from-quay-fleet.md tasks/gap-routine-semantic-dedup-scan-discovery-config-reader-template.md
+Merge with strategy ort failed.
+- 未落地原因（第二次，suite）：step=suite: incomplete suite (637/637 files) — recovery exhausted at floor concurrency 16 — no declared rung produced a complete verdict (16); needs a code/config fix, see plugin/scripts/full-suite-runner.ts
 - run_id：wk-prod-anchor
 - session_id：bb873060-7039-4624-8ee0-c1ace4c2fb26
 
