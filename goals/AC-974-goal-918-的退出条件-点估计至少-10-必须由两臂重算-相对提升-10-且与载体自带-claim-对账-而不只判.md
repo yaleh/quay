@@ -2,7 +2,7 @@
 id: AC-974
 title: GOAL-918 的退出条件「点估计至少 +10%」必须由两臂重算：相对提升 ≥10% 且与载体自带 claim 对账，而不只判
   bootstrap CI 下界 >0
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -55,6 +55,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-12T12:15:52.082Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
