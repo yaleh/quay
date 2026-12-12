@@ -71,8 +71,8 @@ goal_ac: AC-972
 
 ## Touches
 
-- plugin/probes/throughput-ab.md
-- plugin/test/throughput-ab-probe-routine.test.mjs
+- plugin/probes/throughput-ab.md (new)
+- plugin/test/throughput-ab-probe-routine.test.mjs (new)
 - tasks/gap-ac972-throughput-routine-witness-anchor.md
 
 ## Evidence（立案轮读数，2026-12-12）
