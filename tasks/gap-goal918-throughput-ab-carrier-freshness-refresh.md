@@ -51,7 +51,7 @@ AC-971 的判据此刻 exit 0：`{"ageHours":13.27,"windowEnd":"2026-12-11T19:49
 - [x] 生产者解析走 kernel sibling：`grep -c 'kernelSiblingArgv("throughput-ab.ts"' plugin/scripts/throughput-ab-refresh-routine.ts` = 1，且 `grep -c '<root>/plugin/scripts/throughput-ab' plugin/scripts/throughput-ab-refresh-routine.ts` = 0。
 - [x] 生产者在本机的调用形态可跑通（只读，不碰生产载体）：`node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /tmp/ac971-staging.json --no-write --json` exit 0，输出 `evaluated:true` 且 `candidate.windowEnd` 可解析。
 - [x] 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-goal918-throughput-ab-carrier-freshness-refresh --allow-thin` exit 0。
-- [ ] 生产观察：`.quay/quality-round.jsonl` 里存在 ≥1 条 `name:"throughput-ab-refresh"` 且 `value.action:"refreshed"` 的 Fact，其 `value.afterWindowEnd` 严格晚于 `2026-12-11T19:49:17.509Z`，且同一时刻 `.quay/throughput-ab.json` 的 `candidate.windowEnd` 等于该值、age < 24h、AC-971 判据命令 exit 0（待外部：需 develop 合并 + quality driver 加载新模块后由轮子自发重测；worker 无驱动生命周期权限）
+- [ ] 生产观察：`.quay/quality-round.jsonl` 里存在 ≥1 条 `name:"throughput-ab-refresh"` 且 `value.action:"refreshed"` 的 Fact，其 `value.afterWindowEnd` 严格晚于 `2026-12-11T19:49:17.509Z`，且同一时刻 `.quay/throughput-ab.json` 的 `candidate.windowEnd` 等于该值、age < 24h、AC-971 判据命令 exit 0。说明：需 develop 合并 + quality driver 加载新模块后由轮子自发重测，worker 无驱动生命周期权限（待外部）
 
 ## DoD
 
