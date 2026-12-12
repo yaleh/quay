@@ -9,8 +9,6 @@ parent: null
 children: []
 extra: {}
 ---
-**PARKED**（2026-12-07，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
-
 ## Unpark
 - **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-author-develop-tasks-goals-author-doc.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
 
@@ -28,13 +26,26 @@ extra: {}
 - `CLAUDE.md`：「状态翻转（立案/todo→ready/needs-human 等）继续落在主检出，develop 靠同步收敛；⛔ 不做 inert 面 ref-level 直落 develop——主检出是自然写面，直落会让主检出读到的状态与 develop 分叉。」
 
 ## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+- [x] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
 
 ## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
 
 ## Touches
 - `plugin/scripts/driver-filters.ts`
 - `tasks/gap-meta-call-author-develop-tasks-goals-author-doc.md`
+
+## 人的裁定
+
+**2026-12-12 — 人（本会话）裁定：选项 A（允许丢弃）作为基线，并附加「恢复把手」——⛔ 不改成选项 B（出现即拒绝）。**
+
+- 选 A 的理由：保留 CLAUDE.md 的不变式「允许损失 doc 侧变更 ⇒ 取 develop 永远是有效解 ⇒ 语义同步必成功、永不卡死」。历史读数（`.quay/doc-develop-sync.jsonl`）：4 次 take-develop 中 2 次非空（2026-09-07 丢 14 条 `goals:` 写盘、2026-09-15 丢 1 条 `tasks:` promotion）；41 次 `take-develop-refused` 多为 `dirty-working-tree` / `non-doc-paths`（代码路径），说明「拒绝」会推迟同步而非阻止损失。
+- 恢复把手：当丢弃集合含 `tasks/` 或 `goals/` 提交时，reset 前把 patch 写入 `.quay/doc-develop-sync-archive/<ts>.patch` 并在 `doc-develop-sync-semantic-resolved` 事件里引用；不含板写入的丢弃不生成 patch（常态路径零成本）。
+- 后续工作（AC2）：已立案 `gap-doc-develop-discard-patch-recovery-handle`（status todo；Touches：`plugin/scripts/driver-filters.ts`、`plugin/test/driver-filters.test.mjs`）。
+- 落败立场（DoD 2）：选项 B（出现 tasks/goals 即拒绝）被本裁定否决——它在生产（板写入是常态）会重新制造 2026-12-06 的冻结，除非同时引入拒绝后的重放机制。
+
+## Dark Axis
+
+该轴仍暗,理由:本任务只记录人的裁定并把后续落地任务收口，不改变任何生产代码、依赖边或并发行为，无 L_D / L_G 读数可采。
