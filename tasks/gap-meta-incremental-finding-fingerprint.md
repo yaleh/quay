@@ -76,7 +76,11 @@ goal_ac: AC-966
 
 ## Blocker
 
-**2026-12-12T06:13:46.000Z — worker 未落地（exited-not-landed）**
+**2026-12-12T06:41:23.362Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: git worktree list changed [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-help.test.mjs,plugin/test/dist-stats-ssot.test.mjs,plugin/test/median-ssot.test.mjs changed=-]
+- 未落地原因：step=spawn-mechanical-fan-in: fresh mechanical fan-in process failed: (node:486067) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-meta-computeworkerroundaction/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
 - run_id：wk-prod-anchor
