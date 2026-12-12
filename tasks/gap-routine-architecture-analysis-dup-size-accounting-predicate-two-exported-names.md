@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-size-accounting-predicate-two-exported
 title: "architecture-analysis: archguard detect_duplicates group
   0c7c6ff704df3bba (82 tokens / 6 statements) shows the same exclusion rule
   (tasks/, goals/, .quay/, lockfiles) byte-identica"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
