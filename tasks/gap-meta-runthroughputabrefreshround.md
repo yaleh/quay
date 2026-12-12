@@ -38,3 +38,13 @@ goal_ac: AC-977
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
 - `plugin/test/throughput-ab-refresh-routine.test.mjs`
 - `tasks/gap-meta-runthroughputabrefreshround.md`
+
+## Blocker
+
+**2026-12-12T17:15:03.312Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-meta-runthroughputabrefreshround.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-meta-runthroughputabrefreshround -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor
+- session_id：a72fd62b-6d21-4c3d-a17c-a90b0eee5e8c
