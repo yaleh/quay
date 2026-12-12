@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-discovery-config-reader-template
 title: "semantic-dedup-scan: the three readers are one 1154-char template
   differing only in the loop key and parse callee, and each of the three
   routines carries about six more near-identi"
-status: needs-human
+status: ready
 labels:
   - gap
   - routine-filed
@@ -75,6 +75,7 @@ extract
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `discovery-config-reader-template`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1793943196283`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [ ] AC3（5b 扩展，2026-12-12 重发）：develop 上 2026-12-10 新增的 `plugin/scripts/host-readiness-probe.ts` 携带同一 `'loop:' must be a mapping` 信封 ⇒ 它必须改为委派 `loop-section-config.ts`，且位置判据的期望文件集合包含它（多一份拷贝仍会红）。贴出全族信封计数：修复前 develop 实测 **9 个文件 / 13 处**；修复后应为 **1 个文件**（`loop-section-config.ts`）＋已登记的抛错变体。
 
 ## DoD
 - [x] 上面的判据实跑通过
@@ -89,6 +90,7 @@ extract
 - `plugin/scripts/touches-relax-config.ts`
 - `plugin/scripts/cross-project-dogfood-routine.ts`
 - `plugin/scripts/quality-gate-driver.ts`
+- `plugin/scripts/host-readiness-probe.ts`
 - `plugin/scripts/loop-section-config.ts`
 - `plugin/test/loop-section-config.test.mjs`
 - `packages/quay/src/init/provider-maintenance.ts`
@@ -107,3 +109,4 @@ extract
 - develop 侧复核：`'loop:' must be a mapping` 信封今天在 **9 个文件 / 13 处**，其中 `plugin/scripts/host-readiness-probe.ts`（2026-12-10 新增，晚于本分支）带了一份**新拷贝** ⇒ 按硬规则 5b 必须一并纳入 `loop-section-config.ts` 的委派与位置判据，并把该文件加入 Touches。
 - `git merge-tree` 试合冲突：`capability-catalog-declarations.json`、`design-evolution-readings.ts`、本任务体。
 - 落地前必须：merge develop → 覆盖新拷贝 → 更新位置判据的期望集合 → 跑 `plugin/test/loop-section-config.test.mjs` 与 scoped 门 → 机械 fan-in 全量 suite。
+- **2026-12-12 解停重发**：第一棒 `readtasks-duplicate` 已 `done`；本次按 5b 把 `host-readiness-probe.ts`（2026-12-10 新增，晚于本分支）纳入委派与位置判据；merge develop 时预期冲突：`capability-catalog-declarations.json`、`design-evolution-readings.ts`、本任务体。
