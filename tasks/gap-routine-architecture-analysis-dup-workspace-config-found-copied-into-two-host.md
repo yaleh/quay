@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-workspace-config-found-copied-into-two
 title: "architecture-analysis: archguard detect_duplicates group
   75e83603dc376330 (79 tokens / 9 statements / 9 savable lines): the 9-line
   .quay/config.yml ancestor walk that both files la"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
