@@ -43,7 +43,7 @@ extra: {}
 
 - 选 A 的理由：保留 CLAUDE.md 的不变式「允许损失 doc 侧变更 ⇒ 取 develop 永远是有效解 ⇒ 语义同步必成功、永不卡死」。历史读数（`.quay/doc-develop-sync.jsonl`）：4 次 take-develop 中 2 次非空（2026-09-07 丢 14 条 `goals:` 写盘、2026-09-15 丢 1 条 `tasks:` promotion）；41 次 `take-develop-refused` 多为 `dirty-working-tree` / `non-doc-paths`（代码路径），说明「拒绝」会推迟同步而非阻止损失。
 - 恢复把手：当丢弃集合含 `tasks/` 或 `goals/` 提交时，reset 前把 patch 写入 `.quay/doc-develop-sync-archive/<ts>.patch` 并在 `doc-develop-sync-semantic-resolved` 事件里引用；不含板写入的丢弃不生成 patch（常态路径零成本）。
-- 后续工作（AC2）：已立案 `gap-doc-develop-discard-patch-recovery-handle`（status todo；Touches：`plugin/scripts/driver-filters.ts`、`plugin/test/driver-filters.test.mjs`）。
+- 后续工作（AC2）：已立案 `gap-doc-develop-discard-patch-recovery-handle`（status ready；Touches：`plugin/scripts/driver-filters.ts`、`plugin/test/driver-filters.test.mjs`）。
 - 落败立场（DoD 2）：选项 B（出现 tasks/goals 即拒绝）被本裁定否决——它在生产（板写入是常态）会重新制造 2026-12-06 的冻结，除非同时引入拒绝后的重放机制。
 
 ## Dark Axis
