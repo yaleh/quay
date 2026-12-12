@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-hhmm-formatter-x3
 title: "semantic-dedup-scan: Three byte-identical hhmm closures in three sibling
   render functions of one file plus inline hhmmss copies; no canonical HH:MM
   formatter exists, and only the s"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
