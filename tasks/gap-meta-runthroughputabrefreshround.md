@@ -2,7 +2,7 @@
 id: gap-meta-runthroughputabrefreshround
 title: "throughput-ab refresh: a producer source change must force a re-measure
   instead of waiting for the wall-clock age bound"
-status: done
+status: ready
 labels:
   - meta-driver
   - driver-candidate
