@@ -2,7 +2,7 @@
 id: AC-974
 title: GOAL-918 的退出条件「点估计至少 +10%」必须由两臂重算：相对提升 ≥10% 且与载体自带 claim 对账，而不只判
   bootstrap CI 下界 >0
-status: achieved
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -63,8 +63,15 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-13T01:57:24.569Z
+    from: achieved
+    to: active
+    actor: goal-cli
+    reason: phase-2 baseline refreeze (2026-12-09T17:00Z→2026-12-12T17:00Z) starts a
+      fresh candidate arm (currently 2 landings, candidate.evaluated=false); the
+      phase-1 achieved reading is not a phase-2 verdict.
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
-  at: 2026-12-12T12:08:19.834Z
+  at: 2026-12-13T01:57:24.569Z
 ---
