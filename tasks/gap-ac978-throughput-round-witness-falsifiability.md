@@ -2,7 +2,7 @@
 id: gap-ac978-throughput-round-witness-falsifiability
 title: AC-978 的生产轮次见证自身从未被测过：承重字面量 throughput-ab-refresh-round 两侧无绑定、2×interval
   口径无取假臂、「周期产出」只读最后一条回合 —— 补可证假的判据夹具与回合间隔连续性读数
-status: ready
+status: done
 labels:
   - gap
   - mechanism
