@@ -37,6 +37,7 @@ import {
   appendJsonlLineStrict,
   appendJsonlRecords,
   git,
+  deriveBaseCommit,
   serializeSortedJson,
   toEpochSeconds,
   sleep,
@@ -1103,6 +1104,85 @@ test("git: both throwing-form former carriers now IMPORT the shared fail-closed 
       `${f} does not import git from the base`,
     );
   }
+});
+
+// ── deriveBaseCommit: the `rev-parse HEAD` answerer is a single source ──────────────────────────────
+//
+// run-identity.ts / stage-receipt.ts each carried a byte-identical EIGHT-LINE private
+// `deriveBaseCommit(cwd)` — the same `git(["rev-parse","HEAD"], cwd)` call, the same
+// `ok:false ⇒ throw` fold, the same `base-commit-unresolved` code — differing ONLY in the error
+// constructor (`identityError` / `receiptError`) and the message noun (routine `semantic-dedup-scan`,
+// finding `derivebasecommit-pair`, runId `semantic-dedup-scan-1797167444623`, verdict
+// real-duplication, suggestedAction extract). The dedup seam is `makeError(code, message)`: the body
+// lives once here, the caller keeps its OWN error type (identical shape to `parseJsonArg` above).
+//
+// The pin keys on the EXTRACTED signature — `function deriveBaseCommit(cwd: string): string` (the
+// old private form) and `function deriveBaseCommit(cwd: string, makeError…` (a re-copied shared
+// form) are both caught, so this cannot go vacuous by re-introducing either shape.
+const DERIVE_BASE_COMMIT_RE = /function deriveBaseCommit\(cwd: string(?:, makeError: BaseCommitErrorFactory)?\): string \{/;
+const DERIVE_BASE_COMMIT_FORMER_CARRIERS = ["run-identity.ts", "stage-receipt.ts"];
+
+test("deriveBaseCommit: defined exactly ONCE under plugin/scripts (the shared factory seam)", () => {
+  const defs = scriptTsFiles().filter((f) => DERIVE_BASE_COMMIT_RE.test(sourceOf(f)));
+  assert.deepEqual(
+    defs,
+    ["gate-script-base.ts"],
+    `deriveBaseCommit must have a single definition; found: ${defs.length ? defs.join(", ") : "none"}`,
+  );
+  // The predicate is not vacuous: it MATCHES the pre-extraction private body (hard rule 2 — a ratchet
+  // whose predicate cannot match the defect it retires is a green light that measures nothing).
+  assert.match("function deriveBaseCommit(cwd: string): string {\n  return \"\";\n}", DERIVE_BASE_COMMIT_RE);
+});
+
+test("deriveBaseCommit: neither former carrier re-defines it, and each IMPORTS the shared one", () => {
+  for (const f of DERIVE_BASE_COMMIT_FORMER_CARRIERS) {
+    assert.doesNotMatch(sourceOf(f), DERIVE_BASE_COMMIT_RE, `${f} must not redefine deriveBaseCommit`);
+    // Distinguishes "extracted" from "deleted": the private body is gone AND a call site survives
+    // bound to the shared import.
+    assert.match(
+      sourceOf(f),
+      /import \{[^}]*\bderiveBaseCommit\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      `${f} does not import deriveBaseCommit from the base`,
+    );
+  }
+});
+
+test("deriveBaseCommit: resolves a real repo's HEAD — the trimmed 40-hex sha, same as git()", () => {
+  const head = deriveBaseCommit(SCRIPTS_DIR, (code, message) => Object.assign(new Error(message), { code }));
+  assert.match(head, /^[0-9a-f]{40}$/);
+  assert.equal(head, git(["rev-parse", "HEAD"], SCRIPTS_DIR).stdout);
+});
+
+test("deriveBaseCommit: an unbindable cwd THROWS through the CALLER's factory, never returns \"\"", () => {
+  // Hard rule 3b: "git could not answer" must not be shaped like a commit value. The factory identity
+  // is what proves the seam is caller-owned — a base-internal `new Error` would fail the instanceof.
+  class IdentityStyleError extends Error {}
+  const makeError = (code, message) => Object.assign(new IdentityStyleError(message), { code });
+  assert.throws(
+    () => deriveBaseCommit(path.join(os.tmpdir(), "definitely-not-a-repo-derivebasecommit-xyz"), makeError),
+    (err) => {
+      assert.ok(err instanceof IdentityStyleError, "the thrown error must be the CALLER's type");
+      assert.equal(err.code, "base-commit-unresolved");
+      assert.match(err.message, /git rev-parse HEAD failed in /);
+      return true;
+    },
+  );
+});
+
+test("deriveBaseCommit: deleting the shared export makes a consumer import fail (the mechanism is real)", () => {
+  withTempDir("derivebasecommit-negctl-", (dir) => {
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export const OTHER = 1;\n");
+    fs.writeFileSync(
+      path.join(dir, "consumer.ts"),
+      'import { deriveBaseCommit } from "./gate-script-base.ts";\nconsole.log(deriveBaseCommit);\n',
+    );
+    const missing = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.notEqual(missing.status, 0, "a consumer importing an absent export must fail to link");
+
+    fs.writeFileSync(path.join(dir, "gate-script-base.ts"), "export function deriveBaseCommit() { return \"\"; }\n");
+    const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
+    assert.equal(present.status, 0, "the same consumer links once the export is present");
+  });
 });
 
 // ── serializeSortedJson: the canonical-JSON serializer is a single source ───────────────────────────

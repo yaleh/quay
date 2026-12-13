@@ -1189,6 +1189,38 @@ export function gitLastCommitForPath(cwd: string, relPath: string): string {
   return result.ok ? result.stdout : "";
 }
 
+/** The factory shape every `deriveBaseCommit` caller supplies: `makeError(code, message)` returns the
+ *  module's OWN structured error (run-identity's `identityError`, stage-receipt's `receiptError`), so
+ *  the extracted body can throw a typed error without knowing which module is calling. Same seam as
+ *  `JsonArgErrorFactory` above. */
+export type BaseCommitErrorFactory = (code: string, message: string) => Error;
+
+/** Resolve `cwd`'s HEAD commit, FAIL-CLOSED: a git invocation that cannot run is never an empty
+ *  string — it throws through the caller's factory with code `base-commit-unresolved` (hard rule 3b:
+ *  "git could not answer" must stay distinguishable from a commit value).
+ *
+ *  Extracted (routine `semantic-dedup-scan`, finding `semantic-dedup-scan|derivebasecommit-pair`,
+ *  runId `semantic-dedup-scan-1797167444623`, verdict real-duplication, suggestedAction extract) from
+ *  run-identity.ts / stage-receipt.ts, which each carried a byte-identical eight-line private copy
+ *  differing ONLY in the error constructor and the message noun. Both already imported this module, so
+ *  the shared home existed and the copies were pure maintainability debt.
+ *
+ *  THE CALLER OWNS HOW THE FAILURE SURFACES (makeError), exactly as with `parseJsonArg`. The message
+ *  noun was the ONLY other divergence ("an unbindable identity" vs "an unbindable receipt"), so it is
+ *  unified here to the noun-neutral "an unbindable base commit" — the thing actually unbindable at
+ *  this seam. No caller's `code` changes (`base-commit-unresolved` is preserved verbatim, and it is
+ *  the field the CLIs branch on); no test pins the noun. */
+export function deriveBaseCommit(cwd: string, makeError: BaseCommitErrorFactory): string {
+  const result = git(["rev-parse", "HEAD"], cwd);
+  if (!result.ok) {
+    throw makeError(
+      "base-commit-unresolved",
+      `git rev-parse HEAD failed in ${cwd} — an unbindable base commit is a validation failure`,
+    );
+  }
+  return result.stdout;
+}
+
 // ── Deterministic canonical JSON serialization ───────────────────────────────────────────────────────
 // The ONE implementation of "single-line JSON whose key ORDER cannot leak into the bytes": top-level
 // keys sorted, and each nested plain object's keys sorted too, so two structurally-equal values

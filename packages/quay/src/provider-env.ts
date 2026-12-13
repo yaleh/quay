@@ -16,6 +16,13 @@
 // serve a different task store to the Web UI than to the CLI/MCP legs (named,
 // not fixed, in DESIGN.md §4.4 at iteration 33). This module is the single
 // shared implementation all three Core bindings now call, closing that gap.
+//
+// The SAME "resolve a provider's declared path-ish config against the workspace
+// root" concern applies to the per-provider `acceptance_env` key (DIR-103-C):
+// `resolveAcceptanceEnvFile` lives here too, so the four CLI call sites
+// (gate/complete/promote/run, via cli/shared.ts's re-export) and the MCP
+// `gate_run` surface delegate to ONE implementation instead of two
+// byte-identical copies (routine-filed semantic-dedup-scan finding).
 
 import path from "node:path";
 
@@ -29,4 +36,18 @@ export function resolveProviderEnv(cfg, provider) {
     }
   }
   return env;
+}
+
+// DIR-103-C — resolve the enabled provider's `acceptance_env` key to an
+// absolute file path (relative paths resolve against `cfg.workspaceRoot`).
+// Returns undefined when the provider has no `acceptance_env` key, so the
+// caller only pins `QUAY_ACCEPTANCE_ENV` when an env file is configured.
+// The CRITICAL part of the contract is the undefined-vs-empty-string
+// distinction: an unset key must stay `undefined` so callers never export an
+// invented `QUAY_ACCEPTANCE_ENV`.
+export function resolveAcceptanceEnvFile(cfg, provider) {
+  if (typeof provider.acceptance_env !== "string" || provider.acceptance_env.trim() === "") {
+    return undefined;
+  }
+  return path.resolve(cfg.workspaceRoot, provider.acceptance_env);
 }
