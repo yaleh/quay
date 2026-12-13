@@ -2,7 +2,7 @@
 id: gap-goal918-goal-outcome-block
 title: throughput-ab 生产者必须在主指标完整评估后输出 goal 级处置块 goalOutcome（verdict + notMet
   点名每个仍 active 的 GOAL-918 AC）
-status: todo
+status: ready
 labels:
   - gap
   - goal-sufficiency
