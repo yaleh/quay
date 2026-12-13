@@ -38,7 +38,7 @@ extra: {}
 
 ### 验证读数
 
-- 用本轮三条真实任务（`gap-fan-in-lock-recheck-worktree-absent-already-landed`、`gap-worker-premerge-dead-set-check`、`gap-task-create-dedup-preflight`）跑 `task_get`，逐条贴出 `depends_on` 精确数组（与磁盘 `readDependsOn` 读数一致）。
+<!-- dedup-ref:inline -->- 用本轮三条真实任务（`gap-fan-in-lock-recheck-worktree-absent-already-landed`、`gap-worker-premerge-dead-set-check`、`gap-task-create-dedup-preflight`）跑 `task_get`，逐条贴出 `depends_on` 精确数组（与磁盘 `readDependsOn` 读数一致）。
 - 一条无边的任务（如 `gap-orphan-already-landed-third-state-and-outcome-timestamps`）返回缺值（贴）。
 - `node --test packages/quay-native/test/store.test.mjs packages/quay/test/provider-abi-conformance.test.mjs` 贴 `# tests / # pass / # fail`。
 
