@@ -30,19 +30,47 @@ depends_on: []
 
 ## AC
 
-- [ ] AC1 字面量归零（能取假）：`grep -nE "v4\.1flash|v4pro|deepseek|claude-fjdac" plugin/scripts/consumer-quay-deliverable-verify.sh` ⇒ 0 行（贴命令与输出）。
-- [ ] AC2 缺省路径（能取假）：不传 `--model`、不设 `QUAY_VERIFY_MODEL` 时，实际 spawn 的 argv 不含 `--model`。用 stub launcher（把 `"$@"` 写入文件）实跑一次，贴 stub 收到的 argv。
-- [ ] AC3 显式路径（能取假）：`--model X` 与 `QUAY_VERIFY_MODEL=X` 两种入口都让 stub 收到 `--model X`（贴两条 argv，证明不是「恒不传」）。
-- [ ] AC4 负控制：`--help` 输出不含任何模型名/`claude-fjdac`；`bash -n plugin/scripts/consumer-quay-deliverable-verify.sh` exit 0。
-- [ ] AC5 `bash plugin/scripts/capability-catalog.sh` 仍 exit 0（本任务不新增脚本，summary 计数不变）。
+- [x] AC1 字面量归零（能取假）：`grep -nE "v4\.1flash|v4pro|deepseek|claude-fjdac" plugin/scripts/consumer-quay-deliverable-verify.sh` ⇒ 0 行（贴命令与输出）。
+- [x] AC2 缺省路径（能取假）：不传 `--model`、不设 `QUAY_VERIFY_MODEL` 时，实际 spawn 的 argv 不含 `--model`。用 stub launcher（把 `"$@"` 写入文件）实跑一次，贴 stub 收到的 argv。
+- [x] AC3 显式路径（能取假）：`--model X` 与 `QUAY_VERIFY_MODEL=X` 两种入口都让 stub 收到 `--model X`（贴两条 argv，证明不是「恒不传」）。
+- [x] AC4 负控制：`--help` 输出不含任何模型名/`claude-fjdac`；`bash -n plugin/scripts/consumer-quay-deliverable-verify.sh` exit 0。
+- [x] AC5 `bash plugin/scripts/capability-catalog.sh` 仍 exit 0（本任务不新增脚本，summary 计数不变）。
 
 ## DoD
 
 REAL LANDING：用 stub launcher 在临时 consumer workspace 里实跑两条路径（缺省无 `--model` / 显式 `--model X`），argv 读数贴进 Evidence；脚本内模型名与 `claude-fjdac` 字面量 0 命中；改动经 task worktree 落到 develop。
 
-- [ ] AC1-AC5 通过并贴读数
-- [ ] 未引入新的 launcher/model 字面量
-- [ ] landed develop（`git show develop:plugin/scripts/consumer-quay-deliverable-verify.sh` 可见改后内容）
+- [x] AC1-AC5 通过并贴读数
+- [x] 未引入新的 launcher/model 字面量
+- [ ] landed develop（`git show develop:plugin/scripts/consumer-quay-deliverable-verify.sh` 可见改后内容）（待外部）
+
+## Evidence
+
+执行面：task worktree `/home/yale/work/quay-worktrees/gap-consumer-quay-deliverable-verify-model-literal`，分支 `task/gap-consumer-quay-deliverable-verify-model-literal`。
+
+- AC1：`grep -nE "v4\.1flash|v4pro|deepseek|claude-fjdac" plugin/scripts/consumer-quay-deliverable-verify.sh` ⇒ 0 行（exit 1，无输出）。正控制：同一谓词对改前版本 `git show develop:plugin/scripts/consumer-quay-deliverable-verify.sh | grep -nE "v4\.1flash|v4pro|deepseek|claude-fjdac"` ⇒ 6 行（:6 / :10 / :14 / :22 / :23 / :30），证明谓词能命中真样本。
+- AC2：stub launcher（把 `"$@"` 逐行写进 `$ARGV_FILE`）+ 临时 consumer workspace（`.quay/config.yml`）实跑，缺省（不传 `--model`、`env -u QUAY_VERIFY_MODEL`）时 stub 收到的 argv（两处调用点各一次）：
+  ```
+  INVOKE
+  <-p>
+  <--permission-mode>
+  <bypassPermissions>
+  <使用 quay MCP 的 task_list 工具（不带参数）列出任务，只报告任务总数和前 2 条 id。不要修改任何文件。>
+  INVOKE
+  <-p>
+  <--permission-mode>
+  <bypassPermissions>
+  </quay-task-operator 读取当前项目任务，不要做任何修改>
+  ```
+  两处调用点均无 `--model`；drill 读数 `RESULT: pass=5 fail=0`。
+- AC3：显式入口两条。①`--model X` ②`QUAY_VERIFY_MODEL=X`，stub 各收到：
+  ```
+  <-p> <--permission-mode> <bypassPermissions> <--model> <X> <prompt…>   （① 与 ② 两处调用点均如此，两条路径逐字相同）
+  ```
+  两条 drill 均 `RESULT: pass=5 fail=0` ⇒ 不是「恒不传」。
+- AC4：`bash plugin/scripts/consumer-quay-deliverable-verify.sh --help` exit 0，输出 `用法: bash … --root <project> [--launcher <cmd>] [--model <id>]（缺省 launcher=claude，model 为空 ⇒ 不传 --model）`，不含任何模型名 / 宿主 launcher 字面量；`bash -n plugin/scripts/consumer-quay-deliverable-verify.sh` exit 0（SYNTAX_OK）。
+- AC5：`bash plugin/scripts/capability-catalog.sh` exit 0；`summary: 462 scripts | 462 declared | 0 unclassified | 455 ship`，与改前（develop 检出同命令）逐字一致。
+- 该轴仍暗,理由:本任务只改一支 dev-tree 验证 drill 的 launcher/model argv 拼装（bash 数组 + 两处共用），不新增模块、不新增 import 边，L_D/L_G 无可测增量。
 
 ## Touches
 

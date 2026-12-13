@@ -44,19 +44,19 @@ extra: {}
 
 ## AC
 
-- [ ] AC1 `Task` 类型 + `toViewModel()` 投影 `depends_on`；block 与 flow 两种 YAML 写法都读出相同数组。
-- [ ] AC2 `task_get` 与 `task_list` 都返回该字段（贴两条真实读数）。
-- [ ] AC3 负控制：无字段 ⇒ 约定缺值（不得伪造）；legacy `extra.depends_on` ⇒ 与顶层同值；写路径逐字不变。
-- [ ] AC4 验证读数：本轮三条真实任务的 `depends_on` 与磁盘 `readDependsOn` 逐条一致（贴）。
-- [ ] AC5 `scripts/test.sh --for-task gap-abi-task-view-model-omits-depends-on` exit 0。
+- [x] AC1 `Task` 类型 + `toViewModel()` 投影 `depends_on`；block 与 flow 两种 YAML 写法都读出相同数组。
+- [x] AC2 `task_get` 与 `task_list` 都返回该字段（贴两条真实读数）。
+- [x] AC3 负控制：无字段 ⇒ 约定缺值（不得伪造）；legacy `extra.depends_on` ⇒ 与顶层同值；写路径逐字不变。
+- [x] AC4 验证读数：本轮三条真实任务的 `depends_on` 与磁盘 `readDependsOn` 逐条一致（贴）。
+- [x] AC5 `scripts/test.sh --for-task gap-abi-task-view-model-omits-depends-on` exit 0。
 
 ## DoD
 
 REAL LANDING：在一个真实 workspace 里通过 ABI 读回本轮写入的依赖边（`task_get` 的数组 === 磁盘 `readDependsOn` 的数组），而不是只在 fixture 里。
 
-- [ ] AC1–AC5 通过并贴读数。
-- [ ] 不改 `task_write` 的写路径与 CAS 语义。
-- [ ] 文档的写面/读面口径一致。
+- [x] AC1–AC5 通过并贴读数。
+- [x] 不改 `task_write` 的写路径与 CAS 语义。
+- [x] 文档的写面/读面口径一致。
 
 ## Touches
 
@@ -73,3 +73,84 @@ REAL LANDING：在一个真实 workspace 里通过 ABI 读回本轮写入的依�
 ## Dark Axis
 
 该轴仍暗，理由：本改动只在既有 view-model 投影上增加一个只读字段，复用既有 parser，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。
+
+## Evidence
+
+### 实现（一条规则，两个结果形）
+
+- `packages/quay/src/kernel/frontmatter.ts`：新增 `frontmatterDependsOnOrNull(fm)`（顶层 `depends_on` 优先，legacy `extra.depends_on` 兜底；**缺字段 ⇒ `null`**，显式 `[]` ⇒ `[]`，非数组标量不编成边）与 `frontmatterDependsOn(fm)`（= `?? []` 的数组形，既有 mechanism 消费者的契约）。
+- `packages/quay-native/src/store.ts`：`toViewModel()` 投影 `depends_on: frontmatterDependsOnOrNull(frontmatter)`；每次调用 map 出新数组，沿用 labels/children 的「不污染 parsedCache」不变量。`write()` / CAS 路径**零行改动**（`git diff <merge-base> HEAD -- packages/quay-native/src/store.ts` 只有 import 行 + toViewModel 一个字段）。
+- **与「改法 2」的一处偏差（如实记录）**：store 不能 import `plugin/scripts/task-schema.ts`——`packages/** → plugin/**` 是 `plugin/scripts/import-graph-check.ts` 棘轮在 0 的反向边。故把**规则本身**上移到两层都能 import 的 kernel 叶，由 `packages/quay/src/task-parsing.ts` 与 `plugin/scripts/task-schema.ts` 各自 import + re-export（同一 function object，无第二份实现）。「既有单一 parser、⛔ 不手写第二份」的要求因此更强地成立：单源从 mechanism 层挪到了 kernel。
+- 四处同形：`task_get`、`task_list`、`quay-native task get|list --json`、Core provider 透传都只读这一个 view-model。
+
+### AC1 — block 与 flow 同值（`packages/quay-native/test/store.test.mjs`）
+
+```
+✔ AC1: toViewModel projects depends_on — block and flow frontmatter read the SAME array
+```
+断言：`depends_on: ["DEP-A", "DEP-B"]`（flow）与 `depends_on:\n  - DEP-A\n  - DEP-B`（block）经 `store.get()` 都得 `["DEP-A","DEP-B"]`，且等于 `frontmatterDependsOn(YAML.parse(frontmatter))`（同一 function object，非第二份实现）。类型面 `depends_on?: string[] | null` 由 `npx tsc --noEmit` 覆盖（exit 0）。
+
+### AC2 / AC4 — 真实 workspace 的 ABI 读数（非 fixture）
+
+`.quay/ac-abi-depends-on/probe.mjs`（只读挂载主检出的 `tasks/`，走 MCP stdio `task_get` / `task_list`）：
+
+```
+--- gap-fan-in-lock-recheck-worktree-absent-already-landed
+  task_get .depends_on    = ["gap-orphan-already-landed-third-state-and-outcome-timestamps"]
+  task_list .depends_on   = ["gap-orphan-already-landed-third-state-and-outcome-timestamps"]
+  disk readDependsOn()    = ["gap-orphan-already-landed-third-state-and-outcome-timestamps"]  (raw depends_on key present: true)
+  AGREE(abi===list===disk)= true
+--- gap-worker-premerge-dead-set-check
+  task_get .depends_on    = ["gap-fan-in-lock-recheck-worktree-absent-already-landed"]
+  task_list .depends_on   = ["gap-fan-in-lock-recheck-worktree-absent-already-landed"]
+  disk readDependsOn()    = ["gap-fan-in-lock-recheck-worktree-absent-already-landed"]  (raw depends_on key present: true)
+  AGREE(abi===list===disk)= true
+--- gap-task-create-dedup-preflight
+  task_get .depends_on    = ["gap-registry-bare-filename-scan-check-delta-tier-change"]
+  task_list .depends_on   = ["gap-registry-bare-filename-scan-check-delta-tier-change"]
+  disk readDependsOn()    = ["gap-registry-bare-filename-scan-check-delta-tier-change"]  (raw depends_on key present: true)
+  AGREE(abi===list===disk)= true
+--- gap-orphan-already-landed-third-state-and-outcome-timestamps
+  task_get .depends_on    = null
+  task_list .depends_on   = null
+  disk readDependsOn()    = []  (raw depends_on key present: false)
+  AGREE(abi===list===disk)= true
+
+mismatches=0
+```
+
+无边的任务 `null` 与 `readDependsOn` 的 `[]` 不是矛盾：数组形 reader 把「缺席」折叠成空列表，view-model 保留 `null`（缺值 ≠ 空，硬规则 6）；一致性的可证伪判据是「raw frontmatter 里根本没有 `depends_on:` 键」——上表末行 `false` 即该判据的读数。
+
+CLI 面同形（`QUAY_NATIVE_TASKS_DIR=<真实 tasks>`，`quay-native task get|list --json`）：
+
+```
+"depends_on": [
+    "gap-registry-bare-filename-scan-check-delta-tier-change"
+  ],
+gap-orphan-already-landed-third-state-and-outcome-timestamps -> None
+gap-task-create-dedup-preflight -> ['gap-registry-bare-filename-scan-check-delta-tier-change']
+```
+
+### AC3 — 负控制（`store.test.mjs`，全部通过）
+
+- 无字段 ⇒ `depends_on === null`（不是 `[]`、不是伪造 id）；
+- 显式 `depends_on: []` ⇒ `[]`（与 `null` 可区分）；
+- 只有 legacy `extra.depends_on` 的任务 ⇒ 与顶层写法**同值**（两条断言：字面值 + 两者互等）；
+- 顶层与 legacy 同时存在 ⇒ 顶层胜出（`["DEP-TOP"]`）；
+- 非数组标量（`depends_on: DEP-SCALAR`）⇒ `null`，不编成边；
+- 写路径：一次 `store.write(depends_on)` 落顶层、不进 extra；**同参数二次写入后文件字节完全相同**（序列化/提交路径未受影响）。CAS/提交语义另由本文件既有 commit-after-write / 分支感知 / CAS 用例继续覆盖（scoped 门全绿）。
+
+### AC5 — scoped 门
+
+`bash scripts/test.sh --for-task gap-abi-task-view-model-omits-depends-on --allow-thin` → **exit 0**
+（`ℹ tests 133 · ℹ pass 132 · ℹ fail 0 · ℹ skipped 1`；唯一 skip 是默认 opt-in 的 live-GitHub 差分用例。）
+
+两文件直跑：
+- `packages/quay-native/test/store.test.mjs` → `tests 25 · pass 25 · fail 0`
+- `packages/quay/test/provider-abi-conformance.test.mjs` → `tests 3 · pass 2 · fail 0 · skipped 1`（`OFFLINE write differential` 用例内新增的 `depends_on` ABI 断言，常驻默认套件）
+
+`npx tsc --noEmit` → exit 0。
+
+### 文档口径
+
+`docs/references/task-schema-canonical.md` 的 `depends_on` 节 + round-trip 段：写明写面/读面同源（规则在 kernel 叶、view-model 投影）、缺值为 `null`、显式空为 `[]`、写路径（CAS/序列化/提交）不受投影影响。

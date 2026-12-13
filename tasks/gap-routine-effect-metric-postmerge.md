@@ -2,7 +2,7 @@
 id: gap-routine-effect-metric-postmerge
 title: Extend routine effect prediction to verify the original architecture
   metric after merge
-status: todo
+status: ready
 labels:
   - gap
 parent: null
