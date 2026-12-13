@@ -145,7 +145,8 @@ $ bash scripts/test.sh --for-task gap-unchecked-item-multiline-annotation --allo
 
 ## Blocker
 
-**2026-12-13T16:47:25.347Z — worker 未落地（exited-not-landed）**
+**2026-12-13T20:56:16.418Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: incomplete suite (714/714 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-unchecked-item-multiline-annotation~wk-prod-anchor~1797180445827-c5634e.log
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：3c58a2ca-2806-4de2-83ab-3c0e51e6bd33
