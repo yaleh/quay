@@ -2,7 +2,7 @@
 id: gap-suite-child-provider-home-isolation
 title: full-suite-runner 为 suite 子进程隔离 provider HOME：per-run
   HOME/CODEX_HOME/CLAUDE_CONFIG_DIR，防止目标仓测试把转写写进操作者真实 home
-status: todo
+status: ready
 labels:
   - gap
 parent: null
