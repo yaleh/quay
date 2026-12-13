@@ -1,7 +1,7 @@
 ---
 id: gap-meta-goalacfromevidencekey
 title: autoDrive 的 goal_ac 投影只认字面 AC id：位置型 evidenceKey 立案后链接为空，下一轮 handler 读成 absent
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
