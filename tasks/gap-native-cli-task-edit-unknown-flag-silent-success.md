@@ -64,6 +64,7 @@ exit=1
 - packages/quay/src/cli/flags.ts
 - packages/quay-native/bin/quay-native.ts
 - packages/quay/test/cli.test.mjs
+- packages/quay/test/flags.test.mjs
 
 ## Dark Axis
 
