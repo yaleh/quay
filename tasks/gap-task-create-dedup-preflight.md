@@ -10,6 +10,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-registry-bare-filename-scan-check-delta-tier-change
 ---
 ## Finding
 
@@ -44,19 +46,43 @@ extra: {}
 
 ## AC
 
-- [ ] AC1 纯 matcher + topN + reason；重复/无关两组单测。
-- [ ] AC2 MCP 创建路径输出 warnings + carrier 行；非创建路径不变。
-- [ ] AC3 负控制：无关任务不告警；重复对命中；非创建不触发。
-- [ ] AC4 验证读数：事故对/无关对各一次 response + carrier 行（贴）。
-- [ ] AC5 `scripts/test.sh --for-task gap-task-create-dedup-preflight` exit 0。
+- [x] AC1 纯 matcher + topN + reason；重复/无关两组单测。
+- [x] AC2 MCP 创建路径输出 warnings + carrier 行；非创建路径不变。
+- [x] AC3 负控制：无关任务不告警；重复对命中；非创建不触发。
+- [x] AC4 验证读数：事故对/无关对各一次 response + carrier 行（贴）。
+- [x] AC5 `scripts/test.sh --for-task gap-task-create-dedup-preflight` exit 0。
 
 ## DoD
 
 REAL LANDING：在临时 workspace 里实际创建一次重复任务，MCP 响应点名 sibling，且 carrier 落盘；对无关任务创建同一路径不告警。
 
-- [ ] AC1–AC5 通过并贴读数。
-- [ ] 不阻断任何现有创建调用；无新前置（警告 + 落痕）。
-- [ ] `.gitignore` 与 `docs/carrier-registry.json` 均已登记新载体。
+- [x] AC1–AC5 通过并贴读数。
+- [x] 不阻断任何现有创建调用；无新前置（警告 + 落痕）。
+- [x] `.gitignore` 与 `docs/carrier-registry.json` 均已登记新载体。
+
+## Evidence
+
+**AC1** `node --test packages/quay-native/test/task-dedup-preflight.test.mjs` → `# tests 5 / # pass 5 / # fail 0`。纯 matcher 读数：事故对命中 `gap-suite-child-provider-home-isolation` score 0.245，reason `title tokens overlap (dice 0.58); shared label(s) (0.41)`；无关任务 `[]`；`topN=3` 截断；`nearestTasks(candidate,[candidate]) === []`。
+
+**AC2** 真实 stdio MCP（temp workspace 内 `node bin/quay-native.ts mcp`）：
+- CREATE 重复 id ⇒ `isError:false`，`warnings:["task-create-dedup: 1 nearest existing task(s) — gap-suite-child-provider-home-isolation (score 0.204; title tokens overlap (dice 0.58)) — warning only, this create is NOT blocked"]`
+- carrier 第 1 行 ⇒ `{"ts":"2026-12-13T16:11:21.497Z","id":"gap-quay-suite-provider-home-isolation","created":true,"nearest":[{"id":"gap-suite-child-provider-home-isolation","score":0.204}]}`
+- 非 CREATE write ⇒ `structuredContent keys: ["task"]`，无 `warnings`，carrier 行数 2 → 2。
+
+**AC3** 负控制读数：
+- 事故对（2026-12-13 的标题/Touches）⇒ warning 点名 sibling；
+- 无关任务 `zzz-unrelated-yaml-colon-escaping` ⇒ `warnings: null`，carrier `{"ts":"2026-12-13T16:11:21.506Z","id":"zzz-unrelated-yaml-colon-escaping","created":true,"nearest":[]}`；
+- 非 CREATE ⇒ 不触发 preflight（无 carrier 行、响应与改前同形）；
+- 快照夹具：`nearestTasks(candidate, [])` 与 `nearestTasks(candidate, [candidate])` 均为 `[]`（不依赖新任务已在 store 中）。
+
+**AC4** 上述 response 原文 + carrier 行即 AC4 的两组读数（重复对 / 无关对）。
+
+**AC5** `scripts/test.sh --for-task gap-task-create-dedup-preflight --allow-thin` ⇒ `exitCode 0`（`worker-driver --verify-run`：`{"classification":"green","exitCode":0,"wallMs":37067}`）。
+
+**ADR-007 暗轴**
+L_G：该轴仍暗,理由: 本改动只新增一个纯 domain 叶子（仅 import 两个 domain 兄弟）并由 quay-native MCP handler 引用，未新增包级/目录级边；本轮时间窗内未重跑 archguard，故不声称 L_D/L_G 读数。
+
+**载体登记** `.gitignore` 增 `**/.quay/task-create-dedup.jsonl`；`docs/carrier-registry.json` 增 `task-create-dedup.jsonl`（owner=`packages/quay-native/src/mcp-server.ts`，readers=`unaudited`）。
 
 ## Touches
 
