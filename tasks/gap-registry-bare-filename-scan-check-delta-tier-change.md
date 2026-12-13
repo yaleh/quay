@@ -2,7 +2,7 @@
 id: gap-registry-bare-filename-scan-check-delta-tier-change
 title: registry-bare-filename-scan 增加 --check-delta 并改 change 档：scoped gate
   自动覆盖，不靠 prompt 文字
-status: todo
+status: ready
 labels:
   - gap
   - defect
