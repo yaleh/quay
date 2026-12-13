@@ -2,7 +2,7 @@
 id: gap-fan-in-lock-recheck-worktree-absent-already-landed
 title: fan-in 持锁后复核 worktree：缺失且 merge target 上任务已 done ⇒ landed-already；未 done
   ⇒ worktree-absent（消除 ENOENT 红步与重复 suite）
-status: done
+status: ready
 labels:
   - gap
   - defect
@@ -14,6 +14,10 @@ extra: {}
 depends_on:
   - gap-orphan-already-landed-third-state-and-outcome-timestamps
 ---
+> **RETREATED / 搁置（DEP-DONE-IFF-DEPS 死锁修复，2026-12-14）：** 本任务在 `2026-12-14T00:29:58+0800`（`26f70fae2`）被机械 fan-in 翻 `done`，但它的 `depends_on` 前置 `gap-orphan-already-landed-third-state-and-outcome-timestamps` 当时仍是 `ready`，至今未落地（`git show develop:plugin/scripts/worker-driver.ts | grep -c classifyExitedOrphan` = 0）。全店静态闸 `it0-split-or-commit-check` 的 `DEP-DONE-IFF-DEPS` 因此 fail-closed，挡住**所有**任务的落地 suite（`.quay/fan-in-suite-*.log` 全部同一条 FAIL）。
+> **修法（按先例 `b4ca63df2` / `gap-ac8-production-surface-billed-per-task`）：** 对已 done 的依赖方做 `done → ready` 清退，**保留 `depends_on`**——本任务的代码确实已在 develop 上，但「done」建立在未满足的前置上，不能自洽。前置落地后本任务离开排除集，重跑 AC 取证即可再翻 done。
+> **未做（刻意）：** 没有删掉 `depends_on` 边——那会把一条真实的实现顺序关系抹掉，让「谁该先落」失去载体。
+
 ## Finding
 
 **双 fan-in 的 ENOENT 红步**：2026-12-13 的 `gap-routine-semantic-dedup-scan-parseargv-six-contracts`，一次 fan-in 在 13:51:15Z 起等锁 13 分钟、13:51:40Z merge-develop 成功后于 14:07:26Z 完成 flip/ff/cleanup；另一次同名 fan-in 在 14:07:52Z 拿到锁时 worktree 已被 cleanup 删除，`merge-develop` exit 128：`fatal: cannot change to '/data/home/yale/work/quay-worktrees/gap-routine-semantic-dedup-scan-parseargv-six-contracts': No such file or directory`；14:10:56Z 又重复一次。

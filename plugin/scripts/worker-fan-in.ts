@@ -3618,6 +3618,26 @@ export function scopedGateVerdict(o:
  *  但给足余量：它不是正确性闸，长一点只花时间；⛔ 被中止 ⇒ `rerun-not-evaluated`（fail-closed，不放行）。 */
 export const RERUN_TIMEOUT_MS = 300_000;
 
+/** `baseline-red` 判成 `not-evaluated` 时，reason 里携带的基线重跑日志尾部上限（字符）。
+ *  gap-baseline-red-unevaluable-reason-carries-rerun-status —— reason 会进 `.quay/fan-in-step-trace.jsonl`
+ *  （持续增长），所以尾部必须**有界**；`400` 够放下「退出原因」那一两行，又让整条 reason 留在
+ *  人类可读的尺度内（AC1 的 reason 总长上界 600）。⛔ 只在这一处定义（调用处不写字面量）。 */
+export const BASELINE_UNEVALUABLE_TAIL_CHARS = 400;
+
+/** 基线重跑日志的**有界尾部**：最后 5 个非空行、逐行 trim、以 ` | ` 连接，再按
+ *  `BASELINE_UNEVALUABLE_TAIL_CHARS` 从左侧截断。
+ *  WHY 是「最后几行」而不是整份日志：`PREBUILT_DIST_MISSING` / runner 的终止判词都写在尾部，
+ *  而 reason 要进共享 step trace ⇒ 篇幅是硬约束。⛔ 空输入返回 `""`（调用方写成 `tail: ` 也是可读的
+ *  「没有尾部」，不与「没跑」同形——后者由 `log=unwritten` 表达）。 */
+export function baselineLogTail(text: string): string {
+  const lines = String(text ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .slice(-5);
+  return lines.join(" | ").slice(-BASELINE_UNEVALUABLE_TAIL_CHARS);
+}
+
 // ── prebuilt dist（gap-worktree-prebuild-dist-contract）───────────────────────────────────────────
 //
 // 病根：`8b1cb76f4` 把 build 移出 `scripts/test.sh` 后，**机械 fan-in 没有任何 build 步**，而
@@ -4141,11 +4161,18 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // ⛔ **未评估 ⇒ 观测不是 null**（本任务的核心修正）：null 已被「这一轮根本没进 A/B（不适用）」
     // 占用，把「进了但没读成」也压成 null ⇒ 载体这一轮**不动**、旧的 `reds: []` 继续说「develop 干净」
     // —— 正是硬规则 3b 的那个折叠。现在每一次「没评估成」都带着成因 token 回传，由 driver 侧落盘。
-    const notEvaluated = (reasonKind: DevelopRedReasonKind, reason: string): BaselineEquivalenceReading => {
+    const notEvaluated = (
+      reasonKind: DevelopRedReasonKind,
+      reason: string,
+      /** gap-baseline-red-unevaluable-reason-carries-rerun-status —— 「没评估成」时仍然**已知**的定位面：
+       *  基线重跑日志 basename 与基线树路径。⛔ 缺省（其余 6 个调用点）⇒ `null`，与改动前逐字一致；
+       *  给了就把它们带进读数，让「基线重跑为什么非零退出」在三处人读面上都点得到落点。 */
+      obs?: { log?: string | null; worktree?: string | null },
+    ): BaselineEquivalenceReading => {
       const v: BaselineEquivalenceVerdict = { kind: "not-evaluated", reason };
       traceVerdict(v, { reasonKind });
       return {
-        verdict: v, baselineWorktree: null, log: null,
+        verdict: v, baselineWorktree: obs?.worktree ?? null, log: obs?.log ?? null,
         developRedObservation: {
           state: "not-evaluated", task, evaluatedAt: new Date().toISOString(), reasonKind, reason,
         },
@@ -4310,7 +4337,15 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
             ? { evaluated: true, signatures: [] }
             : rawBaseParse);
       if (!baseParse.evaluated) {
-        return notEvaluated("baseline-side-signatures-unevaluable", `baseline-side signatures unevaluable: ${baseParse.reason}`);
+        // gap-baseline-red-unevaluable-reason-carries-rerun-status —— 「基线重跑非零退出且无可解析失败行」
+        // 的成因必须在 reason 里可读：退出码 / 日志落点 / 有界尾部。⛔ 只丰富同一 `reasonKind` 的可读面，
+        // 词表不新增取值（三态不塌，verdict.kind 仍是 not-evaluated）。
+        return notEvaluated(
+          "baseline-side-signatures-unevaluable",
+          `baseline-side signatures unevaluable: ${baseParse.reason} ` +
+            `(rerun exit=${rr.status ?? "null"}; log=${baselineLog ?? "unwritten"}; tail: ${baselineLogTail(baseCombined)})`,
+          { log: baselineLog, worktree: baseDir },
+        );
       }
       const verdict = compareFailureSignatures(split.attributable, baseParse.signatures);
       traceVerdict(verdict, {
