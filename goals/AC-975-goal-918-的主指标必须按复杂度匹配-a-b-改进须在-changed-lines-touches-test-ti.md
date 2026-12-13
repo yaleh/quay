@@ -2,7 +2,7 @@
 id: AC-975
 title: GOAL-918 的主指标必须按复杂度匹配：A/B 改进须在 changed-lines / Touches / test-tier
   的每个可评估分层内成立，两臂未分层的落地数必须显式披露
-status: achieved
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -133,8 +133,15 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-13T01:58:15.837Z
+    from: achieved
+    to: active
+    actor: goal-cli
+    reason: phase-2 baseline refreeze (2026-12-09T17:00Z→2026-12-12T17:00Z) starts a
+      fresh candidate arm (currently 2 landings, candidate.evaluated=false); the
+      phase-1 achieved reading is not a phase-2 verdict.
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
-  at: 2026-12-12T12:09:20.718Z
+  at: 2026-12-13T01:58:15.837Z
 ---
