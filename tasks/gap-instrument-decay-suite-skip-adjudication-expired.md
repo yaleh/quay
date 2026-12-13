@@ -52,19 +52,19 @@ adjudicated (7): verification-round-record / catch-up-develop(2027-01-08) / suit
 
 ## AC
 
-- [ ] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --no-block --json`，断言：`decayedCount === 1`；`decayed[0].group === "suite-skip"`；`decayed[0].kind === "rate-stopped"`；`decayed[0].detail` 匹配 `/adjudication expired at 2026-11-22T00:00:00\.000Z/`；`adjudicated[]` 恰为其余 7 组且每条 `reviewAfter` 晚于判定时刻。贴 `decayed[]` 全文、`freshest`、`totalRecords`。判据可假：若执行时 suite-skip 恰好未越过 24h 阈值，`decayedCount` 会为 0，以实跑为准并在 Evidence 写明（此时改用 `plugin/test/instrument-decay-check.test.mjs` 的同夹具读数证明该裁定的 reviewAfter 仍过期）。
+- [x] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --no-block --json`，断言：`decayedCount === 1`；`decayed[0].group === "suite-skip"`；`decayed[0].kind === "rate-stopped"`；`decayed[0].detail` 匹配 `/adjudication expired at 2026-11-22T00:00:00\.000Z/`；`adjudicated[]` 恰为其余 7 组且每条 `reviewAfter` 晚于判定时刻。贴 `decayed[]` 全文、`freshest`、`totalRecords`。判据可假：若执行时 suite-skip 恰好未越过 24h 阈值，`decayedCount` 会为 0，以实跑为准并在 Evidence 写明（此时改用 `plugin/test/instrument-decay-check.test.mjs` 的同夹具读数证明该裁定的 reviewAfter 仍过期）。
 
-- [ ] AC2（载体活性直接量）从 `.quay/fan-in-step-trace.jsonl` 统计（排除 `kind:"goal-merge"`）：suite-skip 总条数、最近 30 天条数、末次写入时刻、写入间隔中位数/p90/最大间隔。断言：末次写入晚于 2026-12-01 且最近 30 天 ≥20 条；贴出末 5 条（ts/task/reason）。判据可假：写手真死时这些读数会取到相反值。
+- [x] AC2（载体活性直接量）从 `.quay/fan-in-step-trace.jsonl` 统计（排除 `kind:"goal-merge"`）：suite-skip 总条数、最近 30 天条数、末次写入时刻、写入间隔中位数/p90/最大间隔。断言：末次写入晚于 2026-12-01 且最近 30 天 ≥20 条；贴出末 5 条（ts/task/reason）。判据可假：写手真死时这些读数会取到相反值。
 
-- [ ] AC3（条件仍成立）从 `MANIFEST[0].adjudicated[]` 取出 suite-skip 的 `conditionCmd`，在仓库根 `sh -c` 执行，断言 **exit 0**；同时打印窗口内「含 ff 的任务数」与「含 ff 却无 suite-start 且非末次 suite-skip 自身的任务数」（后者必须为 0）。贴命令与输出。⛔ 任一数取反 ⇒ 止损：本任务改按写手腐烂处理，不得续期。
+- [x] AC3（条件仍成立）从 `MANIFEST[0].adjudicated[]` 取出 suite-skip 的 `conditionCmd`，在仓库根 `sh -c` 执行，断言 **exit 0**；同时打印窗口内「含 ff 的任务数」与「含 ff 却无 suite-start 且非末次 suite-skip 自身的任务数」（后者必须为 0）。贴命令与输出。⛔ 任一数取反 ⇒ 止损：本任务改按写手腐烂处理，不得续期。
 
-- [ ] AC4（机制落点）只改 `MANIFEST[0].adjudicated[]` 中 suite-skip 一条：`reviewAfter` 更新为落地当天起 14–18 天；`reason` 按 AC2/AC3 的实读改写（写明写手行号、137/38 条、末次写入、节奏统计，并点明旧「输入没有再发生」为假）。`kind`、`conditionCmd`、其余 7 条裁定与 Shape B 判定逻辑一律不动。贴 `git diff`。
+- [x] AC4（机制落点）只改 `MANIFEST[0].adjudicated[]` 中 suite-skip 一条：`reviewAfter` 更新为落地当天起 14–18 天；`reason` 按 AC2/AC3 的实读改写（写明写手行号、137/38 条、末次写入、节奏统计，并点明旧「输入没有再发生」为假）。`kind`、`conditionCmd`、其余 7 条裁定与 Shape B 判定逻辑一律不动。贴 `git diff`。
 
-- [ ] AC5（测试控制去时间依赖）在 `plugin/test/instrument-decay-check.test.mjs` 把墙钟负控制改成自给自足：用 `manifestSpecWithGroupOverride("suite-skip", { reviewAfter: PAST })` 在进程内以 `Date.now()`（不传 `nowMs`）调用 `analyzeCarrier`，断言 suite-skip 回到 `decayed[]` 且 detail 匹配 `/adjudication expired at 2026-10-01/`；未过期臂（生产 `reviewAfter`）在同一时刻仍在 `adjudicated[]`。断言不再要求「生产里恰有一条过期」。贴 diff 与该用例 TAP 输出（`ok 1`）。
+- [x] AC5（测试控制去时间依赖）在 `plugin/test/instrument-decay-check.test.mjs` 把墙钟负控制改成自给自足：用 `manifestSpecWithGroupOverride("suite-skip", { reviewAfter: PAST })` 在进程内以 `Date.now()`（不传 `nowMs`）调用 `analyzeCarrier`，断言 suite-skip 回到 `decayed[]` 且 detail 匹配 `/adjudication expired at 2026-10-01/`；未过期臂（生产 `reviewAfter`）在同一时刻仍在 `adjudicated[]`。断言不再要求「生产里恰有一条过期」。贴 diff 与该用例 TAP 输出（`ok 1`）。
 
-- [ ] AC6（正/负控制）① 正：改动后按墙钟跑 AC1 命令，断言 suite-skip **不再**带过期 detail 出现在 `decayed[]`；若此刻它仍 rate-stopped，必须出现在 `adjudicated[]`、`state:"explained-absent"`、count/lastWrite 与 AC1 相同（不得从读数消失）。② 负：`--now <新 reviewAfter + 1 天>` 重放同一份载体，断言 suite-skip 回到 `decayed[]` 且 detail 点名**新**的过期时刻。贴两次 `--json` 的相关字段。
+- [x] AC6（正/负控制）① 正：改动后按墙钟跑 AC1 命令，断言 suite-skip **不再**带过期 detail 出现在 `decayed[]`；若此刻它仍 rate-stopped，必须出现在 `adjudicated[]`、`state:"explained-absent"`、count/lastWrite 与 AC1 相同（不得从读数消失）。② 负：`--now <新 reviewAfter + 1 天>` 重放同一份载体，断言 suite-skip 回到 `decayed[]` 且 detail 点名**新**的过期时刻。贴两次 `--json` 的相关字段。
 
-- [ ] AC7（回归）`node --test --test-reporter=tap plugin/test/instrument-decay-check.test.mjs` 全绿（尤其 `墙钟走过 reviewAfter` 与 `生产 MANIFEST 负控制 ①`）；贴 `# pass` / `# fail` 行。
+- [x] AC7（回归）`node --test --test-reporter=tap plugin/test/instrument-decay-check.test.mjs` 全绿（尤其 `墙钟走过 reviewAfter` 与 `生产 MANIFEST 负控制 ①`）；贴 `# pass` / `# fail` 行。
 
 ## DoD
 
