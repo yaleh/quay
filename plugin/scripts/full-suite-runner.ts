@@ -116,6 +116,20 @@
 //                                    #   (aligned with pre-verified-round-record.ts --runner).
 //     [--sync]                       # wait for the suite to finish before exiting
 //
+// Suite child provider-HOME isolation (gap-suite-child-provider-home-isolation):
+//   The suite child's provider config roots are isolated per run: HOME, CODEX_HOME, CLAUDE_CONFIG_DIR
+//   and XDG_CONFIG_HOME/DATA_HOME/CACHE_HOME/STATE_HOME point into `<tmp>/quay-run-<id>/home`.
+//   A MINIMAL credential/config subset is seeded READ-ONLY from the operator home
+//   (`~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.claude.json`;
+//   mode 0600) so provider auth still works; `sessions/`, `projects/`, `history` and caches are NEVER
+//   copied, and nothing a provider writes escapes the per-run namespace (reclaimed with it).
+//   QUAY_SUITE_HOME_MODE=isolated (DEFAULT) — the behavior above; a creation/seeding failure is
+//   FAIL-CLOSED (state=red reason=aborted + a named reason; it never silently uses the real HOME).
+//   QUAY_SUITE_HOME_MODE=inherit  — explicit ESCAPE HATCH: children inherit the operator's
+//   HOME/CODEX_HOME/CLAUDE_CONFIG_DIR (pre-isolation behavior; for diagnosis / the rare test that
+//   genuinely needs the real home). It is logged every round so the bypass is visible.
+//   Any other value is an ERROR (exit path: state=red reason=aborted) — a typo is not a mode.
+//
 // Concurrency knob FORK (gap-full-suite-runner-red-pattern-matches-bare-x-vitest-false-red AC3):
 // the --lane-count splice only applies to node:test/test.sh projects (--test-concurrency=N).
 // For a vitest project pass --command "npx vitest run --maxWorkers=<n>" — vitest's real
@@ -3144,6 +3158,122 @@ export async function reapLeakedSuiteProcesses(
   return { leaked, reaped: listProcessGroupMembers(pgid).length === 0 };
 }
 
+// ── suite child provider-HOME isolation (task gap-suite-child-provider-home-isolation) ─────────────
+//
+// THE DEFECT THIS CLOSES (measured 2026-12-13): `suiteEnv` was `{ ...process.env, ... }` with no
+// HOME override, so every provider CLI a target repo's tests spawn resolved its CONFIG ROOT from the
+// OPERATOR's real home (`~/.codex`, `~/.claude`) while its cwd/tmp lived under the run's temp root.
+// Reading the live Cloudpit index: 709 `/var/tmp/quay-suite-tmp-*` projects and 234 `gate-project`
+// sessions — i.e. suite runs wrote provider transcripts into the operator's home, and every cleanup
+// was undone by the next round. A test-fixture temp dir is not an isolation boundary for a config
+// root resolved from `$HOME`.
+//
+// THE MECHANISM: each round gets `<run namespace>/home/`, and `suiteEnv` points HOME, CODEX_HOME,
+// CLAUDE_CONFIG_DIR and the XDG base dirs INTO it. Credentials/config are SEEDED read-only from the
+// operator home (copy, mode 0600, sources never mutated) so a provider that genuinely needs auth
+// still works, while everything it WRITES (sessions/projects/config caches) lands in the per-run
+// namespace and is reclaimed with it.
+//
+// QUAY_SUITE_HOME_MODE:
+//   isolated (default) — suite children see the per-run isolated home; creation/seeding failure is
+//                        FAIL-CLOSED (state=red reason=aborted, named reason) — never a silent
+//                        fallback to the ambient HOME (硬规则 3b: "isolation failed" must not be
+//                        indistinguishable from "isolation is on").
+//   inherit            — explicit ESCAPE HATCH: keep the pre-fix behavior (children inherit the
+//                        operator's HOME/CODEX_HOME/CLAUDE_CONFIG_DIR). For diagnosis, or for the
+//                        rare test that genuinely needs the real home. Logged every round so the
+//                        bypass is visible in the round's own output.
+export type SuiteHomeMode = "isolated" | "inherit";
+
+/** Parse `QUAY_SUITE_HOME_MODE`. Unknown values are ERRORS (not "default") — a typo must not
+ *  silently mean either arm. */
+export function resolveSuiteHomeMode(raw: string | undefined = process.env.QUAY_SUITE_HOME_MODE): SuiteHomeMode {
+  const value = (raw ?? "").trim();
+  if (value === "" || value === "isolated") return "isolated";
+  if (value === "inherit") return "inherit";
+  throw new Error(
+    `QUAY_SUITE_HOME_MODE=${JSON.stringify(raw)} is not a known mode (expected "isolated" (default) or "inherit")`,
+  );
+}
+
+/**
+ * The credential/config files seeded from the operator home into the isolated one. Deliberately a
+ * MINIMAL allowlist: auth/config only. ⛔ `sessions/`, `projects/`, `history`, and caches are NOT
+ * copied — copying the transcript history back in would defeat the isolation this exists for.
+ * Relative to `$HOME`; absent sources are skipped (a provider that is not installed needs none).
+ */
+export const SUITE_HOME_SEED_FILES: readonly string[] = [
+  ".codex/auth.json",
+  ".claude/.credentials.json",
+  ".claude/settings.json",
+  ".claude.json",
+];
+
+/** Directories created inside the isolated home so every provider/XDG root named in the child env
+ *  exists before the suite starts (a provider that only reads a path should not have to create it). */
+const SUITE_HOME_DIRS: readonly string[] = [".config", ".local/share", ".local/state", ".cache", ".codex", ".claude"];
+
+export interface SuiteHomeProvision {
+  /** Absolute path of the isolated home. */
+  home: string;
+  /** Seeded files (relative to home), copied from the operator home. */
+  copied: string[];
+  /** Allowlisted files the operator home did not carry. */
+  absent: string[];
+}
+
+/**
+ * Create `homeDir` and seed the allowlisted credential/config subset from `sourceHome`.
+ * Sources are opened READ-ONLY (copyFileSync) and never mutated; copies are chmod 0600 and their
+ * parent dirs 0700. Throws on any filesystem failure — the caller turns that into a fail-closed
+ * abort, ⛔ never into "run with the ambient HOME".
+ */
+export function provisionSuiteHome(homeDir: string, sourceHome: string | null): SuiteHomeProvision {
+  fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(homeDir, 0o700);
+  for (const rel of SUITE_HOME_DIRS) {
+    const dir = path.join(homeDir, rel);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  const copied: string[] = [];
+  const absent: string[] = [];
+  for (const rel of SUITE_HOME_SEED_FILES) {
+    const src = sourceHome ? path.join(sourceHome, rel) : null;
+    let stat: fs.Stats | null = null;
+    if (src) {
+      try {
+        stat = fs.statSync(src);
+      } catch {
+        stat = null;
+      }
+    }
+    if (!src || !stat || !stat.isFile()) {
+      absent.push(rel);
+      continue;
+    }
+    const dst = path.join(homeDir, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 });
+    fs.copyFileSync(src, dst);
+    fs.chmodSync(dst, 0o600);
+    copied.push(rel);
+  }
+  return { home: homeDir, copied, absent };
+}
+
+/** The child-env values that route provider config roots into the isolated home. ONE producer —
+ *  the preload/test side must never re-derive these (a second derivation is a second answer). */
+export function suiteHomeEnv(homeDir: string): Record<string, string> {
+  return {
+    HOME: homeDir,
+    CODEX_HOME: path.join(homeDir, ".codex"),
+    CLAUDE_CONFIG_DIR: path.join(homeDir, ".claude"),
+    XDG_CONFIG_HOME: path.join(homeDir, ".config"),
+    XDG_DATA_HOME: path.join(homeDir, ".local", "share"),
+    XDG_CACHE_HOME: path.join(homeDir, ".cache"),
+    XDG_STATE_HOME: path.join(homeDir, ".local", "state"),
+  };
+}
+
 // ── run ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export async function run(argv: string[]): Promise<number> {
@@ -3545,9 +3675,56 @@ export async function run(argv: string[]): Promise<number> {
   // stable subtree to scan (empty at start; the probes create under it). `os.tmpdir()` is the SUITE
   // ROOT on the path above, which is exactly what the child's leak-scan resolves — one reading, one
   // place (see the block above for why the runner, not the child, owns it).
+  let runNamespaceDir = path.join(os.tmpdir(), `quay-run-${shortRunId}`);
   try {
-    fs.mkdirSync(path.join(os.tmpdir(), `quay-run-${shortRunId}`), { recursive: true });
+    fs.mkdirSync(runNamespaceDir, { recursive: true });
   } catch { /* best-effort */ }
+  // ── gap-suite-child-provider-home-isolation: the suite's provider config root ─────────────────
+  // The namespace above already owns everything this run writes under <tmp>; the provider HOMEs
+  // (`~/.codex`, `~/.claude`, XDG_*) must live in the SAME owned subtree or the config root points
+  // back at the operator's real home and the transcript write is unowned (the defect this closes).
+  // Fail-CLOSED: a failure here aborts the round (state=red reason=aborted, named reason) rather
+  // than silently falling back to the ambient HOME — "isolation could not be established" must never
+  // be indistinguishable from "isolation is on".
+  let suiteHomeDir: string | null = null;
+  try {
+    const suiteHomeMode = resolveSuiteHomeMode();
+    if (suiteHomeMode === "inherit") {
+      process.stderr.write(
+        "full-suite-runner: QUAY_SUITE_HOME_MODE=inherit — suite children INHERIT the operator's " +
+          "HOME/CODEX_HOME/CLAUDE_CONFIG_DIR (escape hatch; provider writes reach the real home)\n",
+      );
+    } else {
+      suiteHomeDir = path.join(runNamespaceDir, "home");
+      const seeded = provisionSuiteHome(suiteHomeDir, process.env.HOME ?? null);
+      process.stderr.write(
+        `full-suite-runner: suite provider HOME isolated at ${suiteHomeDir} ` +
+          `(QUAY_SUITE_HOME_MODE=isolated; seeded ${seeded.copied.length} credential/config file(s)` +
+          `${seeded.copied.length ? `: ${seeded.copied.join(", ")}` : ""}, ${seeded.absent.length} absent)\n`,
+      );
+    }
+  } catch (e) {
+    const at = new Date().toISOString();
+    writeState(stateFile, {
+      state: "red",
+      reason: "aborted",
+      runner,
+      startedAt: at,
+      laneCount,
+      scope,
+      runId,
+      finishedAt: toEpochSeconds(at),
+      durationMs: 0,
+    });
+    const detail = `suite provider HOME isolation FAILED (QUAY_SUITE_HOME_MODE): ${e instanceof Error ? e.message : String(e)}`;
+    process.stderr.write(`full-suite-runner: ${detail} -> state=red reason=aborted\n`);
+    recordSuiteNotRun(logFile, "suite-home-isolation-failed", detail);
+    // Best-effort: do not leave this round's namespace behind on the abort path.
+    try {
+      fs.rmSync(runNamespaceDir, { recursive: true, force: true });
+    } catch { /* best-effort — the pre-suite sweep reclaims owner-dead residue */ }
+    return 1;
+  }
 
   // ── gap-verification-round-in-one-shot-worktree: provision the one-shot verify worktree ──────────
   // The verification round must NOT run on the mutable main checkout (AC2). After the resource gate
@@ -3983,6 +4160,11 @@ export async function run(argv: string[]): Promise<number> {
     // across runs stays separated). Folded into suiteEnv so the one-shot-worktree env decoupling and
     // the per-run delivery compose rather than conflict.
     QUAY_RUN_ID: shortRunId,
+    // gap-suite-child-provider-home-isolation — route the suite's PROVIDER config roots into this
+    // run's owned namespace (HOME + CODEX_HOME + CLAUDE_CONFIG_DIR + XDG_*). Placed AFTER
+    // `...process.env` on purpose: an inherited operator HOME is exactly what is being overridden.
+    // Empty in `QUAY_SUITE_HOME_MODE=inherit` (the explicit escape hatch above).
+    ...(suiteHomeDir ? suiteHomeEnv(suiteHomeDir) : {}),
     // gap-gitignored-carriers-absent-in-verify-worktree — the MAIN CHECKOUT path, fed to the suite so
     // test.sh can point the .quay/-carrier-dependent discipline checkers (fan-in-workflow-check,
     // fan-in-ff-protocol-check, direct-to-develop-bypass-check) at the MAIN repo's gitignored runtime
@@ -6257,6 +6439,17 @@ Options:
   --static-check-check          hermetic control: fake static-check red
   --wait-check                  hermetic control: fake resource-gate WAIT
   --help, -h                    this help (NO side effects: no worktree, no state write, no suite)
+
+Environment:
+  QUAY_SUITE_HOME_MODE=isolated (default) — the suite's PROVIDER config roots (HOME, CODEX_HOME,
+                                CLAUDE_CONFIG_DIR, XDG_*) point into the run's own
+                                <tmp>/quay-run-<id>/home; a minimal credential/config subset is
+                                seeded read-only from the operator home (mode 0600). Creation/seeding
+                                failure is fail-closed (state=red reason=aborted), never a silent
+                                fallback to the real home.
+  QUAY_SUITE_HOME_MODE=inherit  — escape hatch: children inherit the operator's HOME/CODEX_HOME/
+                                CLAUDE_CONFIG_DIR (pre-isolation behavior; logged every round).
+                                Unknown values abort the round.
 
 Unknown arguments exit 2 and start nothing.
 Exit: 0 green · 1 red or resource-gate WAIT · 2 bad usage.`;

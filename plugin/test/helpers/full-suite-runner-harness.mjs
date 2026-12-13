@@ -99,7 +99,7 @@ export function releaseGate(base, tag) {
 }
 
 /** Spawn the runner against a temp root with a fake command. */
-export function runRunner({ root, command, laneCount, stateDir, runner, buckets, env = {}, serialConcurrency, lowconcConcurrency, runId }) {
+export function runRunner({ root, command, laneCount, stateDir, runner, buckets, env = {}, serialConcurrency, lowconcConcurrency, runId, capture = false }) {
   const args = ["--no-warnings", "--experimental-strip-types", RUNNER, "--root", root];
   if (stateDir) args.push("--state-dir", stateDir);
   if (command) args.push("--command", command);
@@ -198,9 +198,23 @@ export function runRunner({ root, command, laneCount, stateDir, runner, buckets,
     mergedEnv.FULL_SUITE_LOCK_FILE = lockBase;
   }
   const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"], env: mergedEnv });
-  // Drain pipes so a chatty fake suite cannot block the child.
-  child.stdout.on("data", () => {});
-  child.stderr.on("data", () => {});
+  if (capture) {
+    // gap-suite-child-provider-home-isolation AC3 — a test must be able to assert the runner's OWN
+    // stdout/stderr carries no secret (a leaked credential would be printed, not inherited). Same
+    // draining contract as below, but the bytes are retained for the caller.
+    const outChunks = [];
+    const errChunks = [];
+    child.stdout.on("data", (b) => outChunks.push(b));
+    child.stderr.on("data", (b) => errChunks.push(b));
+    child.captured = () => ({
+      stdout: Buffer.concat(outChunks).toString("utf8"),
+      stderr: Buffer.concat(errChunks).toString("utf8"),
+    });
+  } else {
+    // Drain pipes so a chatty fake suite cannot block the child.
+    child.stdout.on("data", () => {});
+    child.stderr.on("data", () => {});
+  }
   return child;
 }
 
