@@ -1,4 +1,6 @@
-// @test-group lowconc
+// @test-group serial
+// @load-sensitive fixture-vs-sweeper
+// @load-sensitive-entry 2026-12-14 fixture-vs-sweeper: AC5 deliberately creates an owner-dead /tmp/quay-run-siblingNN sibling, which is exactly what a concurrent full-suite-runner child's pre-suite sweepRunNamespaces() is allowed to reap; whether it survived therefore depended on whether another runner started mid-run (standalone 5/5 green; full-suite red 4x on 2026-12-13 at 21:50/22:24/22:49/23:01, "the sibling run's namespace is untouched")
 // full-suite-runner-provider-home-isolation.test.mjs — task gap-suite-child-provider-home-isolation.
 //
 // THE DEFECT THESE PIN (measured 2026-12-13): full-suite-runner's `suiteEnv` was
