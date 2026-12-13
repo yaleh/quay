@@ -1087,7 +1087,9 @@ export function isDeltaScanObject(relFile: string): boolean {
   if (EXCLUDED_CARRIER_BASENAMES.has(base)) return false;
   if (segs.slice(0, -1).some((s) => SKIP_DIR_NAMES.has(s))) return false;
   const ext = path.extname(base);
-  if (ext === ".json") return true;
+  // 根级 JSON 非载体（package.json / lock / tsconfig）与 listCarrierFiles 的排除一致：它们不是
+  // 扫描对象，所以「只改了它们」的 delta 读 not-applicable，而不是一个空 PASS。
+  if (ext === ".json") return !ROOT_JSON_NON_CARRIERS.has(p);
   if (CODE_CARRIER_EXTENSIONS.has(ext)) return true;
   return DELTA_SOURCE_EXTS.has(ext);
 }
@@ -1125,9 +1127,13 @@ export function scanDeltaObjects(root: string, relFiles: string[]): DeltaScanRes
     const base = path.basename(raw);
     const ext = path.extname(base);
     const isTestPin = TEST_FILE_RE.test(base) && raw.startsWith("plugin/test/");
-    // ① 裸文件名载体（与 listCarrierFiles 同判据：JSON 载体 / registry 命名代码载体）。
+    // ① 裸文件名载体（与 listCarrierFiles 同判据：JSON 载体 / registry 命名代码载体；⛔ 测试文件
+    //    即使 basename 带 registry 信号也**不是**代码载体——listCarrierFiles 的 TEST_FILE_RE 排除
+    //    必须在这里同样生效，否则同一条测试钉会被同时读成 bare-carrier 与 test-pin，判据面与全量
+    //    套件分叉（硬规则 5b）。
     const isJsonCarrier = ext === ".json" && !ROOT_JSON_NON_CARRIERS.has(raw);
-    const isCodeCarrier = CODE_CARRIER_EXTENSIONS.has(ext) && REGISTRY_NAME_RE.test(base);
+    const isCodeCarrier =
+      CODE_CARRIER_EXTENSIONS.has(ext) && !TEST_FILE_RE.test(base) && REGISTRY_NAME_RE.test(base);
     if (isJsonCarrier || isCodeCarrier) {
       for (const hit of scanCarrier(raw, text, known)) {
         // 自引用（脚本判自己是不是主入口）不算引用——同 scanBareFilenameRefs 的过滤器。

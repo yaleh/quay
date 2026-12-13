@@ -615,6 +615,10 @@ test("isDeltaScanObject: root-under-skip-dir paths are NOT scan objects; .quay/c
   assert.equal(isDeltaScanObject("plugin/test/a.test.mjs"), true);
   assert.equal(isDeltaScanObject("plugin/scripts/quay-deliver.ts"), true);
   assert.equal(isDeltaScanObject("manifest.json"), true);
+  // 根级非载体 JSON 与 listCarrierFiles 的排除一致（不是扫描对象 ⇒ not-applicable，而非空 PASS）
+  assert.equal(isDeltaScanObject("package.json"), false);
+  assert.equal(isDeltaScanObject("package-lock.json"), false);
+  assert.equal(isDeltaScanObject("tsconfig.json"), false);
   // 跳过集：tasks/ docs/ experiments/ packages/ .claude/ vendor/ dist/ archive/ …
   assert.equal(isDeltaScanObject("tasks/x.md"), false);
   assert.equal(isDeltaScanObject("docs/analysis/dead-set-recomputed.json"), false);
@@ -667,6 +671,27 @@ test("AC1: scanDeltaObjects collects the same four extra-kind carriers from delt
     const after = collectDeltaFiles(root, "HEAD");
     assert.deepEqual(after.files, ["plugin/test/zz-new.test.mjs"], "the untracked file enters the delta");
     assert.equal(after.untracked, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("parity: a TEST file whose basename carries the registry signal is a test-pin, NOT a bare-filename carrier", () => {
+  // listCarrierFiles excludes TEST_FILE_RE basenames from the CODE-carrier arm; the delta pass must
+  // apply the same exclusion, or one test pin is read twice (bare-carrier AND test-pin) and the delta
+  // judgement stops agreeing with the whole-store one (hard rule 5b).
+  const root = buildDeltaFixture();
+  try {
+    const rel = "plugin/test/zz-registry-catalog.test.mjs";
+    fs.writeFileSync(path.join(root, rel), 'pin("zz-dead-tool.ts");\n');
+    const scan = scanDeltaObjects(root, [rel]);
+    assert.deepEqual(scan.refs, [], "a test file is never a bare-filename carrier");
+    assert.ok(
+      scan.extraRefs.some((r) => r.kind === "test-pin" && r.script === "zz-dead-tool.ts"),
+      "the pin is still collected — through the test-pin arm",
+    );
+    // whole-store parity: listCarrierFiles never lists it either.
+    assert.ok(!listCarrierFiles(root).some((f) => f.endsWith(rel)), "listCarrierFiles agrees (parity anchor)");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
