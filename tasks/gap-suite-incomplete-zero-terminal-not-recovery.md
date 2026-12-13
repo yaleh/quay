@@ -207,3 +207,11 @@ ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual
 该轴仍暗，理由：本改动只在既有判定函数里增加一个与 `incomplete` 并列的取值，并让主路径按该取值跳过恢复梯；
 不新增模块间 import 边、不新增包依赖、不改生产默认与并发/资源行为，L_D/L_G 的依赖图与环结构不变，
 故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T21:36:54.081Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the ladder's terminal event is written (the instrument-decay contract pairs it with suite-incomplete) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/worker-fan-in-baseline-red.test.mjs,plugin/test/worker-fan-in-baseline-red.test.mjs,plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：ab33a140-e2b6-48ef-8eae-965303d8cd1b
