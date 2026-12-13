@@ -682,9 +682,20 @@ function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true, declare
 test('D1 a missing MCP config fails the self-check (nonzero) even when the client exists', () => {
   const root = selfcheckFixture({ withMcpConfig: false });
   const fake = fakeAgy(tmp('agy-fake-'));
+  // The self-check checks for the STABLE dist BEFORE it prints its final RESULT summary — an absent
+  // dist short-circuits to NOT-EVALUATED, so this assertion only holds when `$HOME/.local/share/quay/
+  // quay.js` exists. The suite runs every child under an ISOLATED home (full-suite-runner seeds only
+  // an auth/config allowlist, never an operator build artifact), so reading the AMBIENT home made this
+  // test pass or fail on scheduling: whichever sibling test happened to install the dist first decided
+  // it. Give the spawned self-check its OWN home carrying the placeholder (the D4 fixture), so the
+  // reading is hermetic — it asserts the packaging verdict, not whether the operator has quay installed.
+  const home = tmp('agy-home-');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
   const r = spawnSync('bash', [path.join(root, 'plugin', 'scripts', 'agy-stage1-selfcheck.sh'), '--agy', fake.bin, '--no-install', '--no-register'], {
     encoding: 'utf8',
     timeout: 120_000,
+    env: { ...process.env, HOME: home },
   });
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /FAIL: plugin\/agy\/mcp_config\.json missing or empty/);
