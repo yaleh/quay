@@ -61,3 +61,4 @@ extra:
 - tasks/gap-suite-child-provider-home-isolation.md
 - plugin/scripts/full-suite-runner.ts
 - plugin/test/full-suite-runner-provider-home-isolation.test.mjs
+- plugin/test/helpers/full-suite-runner-harness.mjs
