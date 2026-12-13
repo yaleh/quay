@@ -786,3 +786,182 @@ test("AC3 negative controls: absent ⇒ null (never a fabricated edge); explicit
     fs.rmSync(tasksDir, { recursive: true, force: true });
   }
 });
+
+// ── gap-task-check-gates-blind-to-dependency-readiness (2026-12-14) ──────────────────────────────
+// BOTH product gates (`task check` on a todo task = author->ready, on a ready task = execute->done)
+// must read the `depends_on` relation edge through the SAME `judgeDeps` the promotion gate uses.
+//
+// The measured split this pins (claudecodeui, 2026-12-14): `quay task check <id>` said
+// "PASS — eligible to move to ready" (exit 0) for a task whose prerequisite was still `ready`,
+// while `ready-pool-check --targeted <same id> --json` reported
+// `depsReady:false, blockingDeps:["…"]`. Two judges, one state, opposite verdicts.
+//
+// The red→green regression is by gate:
+//   AC1  positive control — a satisfied prerequisite changes nothing (still PASS, same reason);
+//   AC2  author->ready — a non-done prerequisite FAILS and names it (never "eligible to move to ready");
+//   AC3  execute->done — same, for a checkbox-complete task (it used to rely on it0's static rule);
+//   AC4  single source — the kernel object the store imports IS the plugin layer's object;
+//   AC5  缺值口径 — absent and `[]` never block; a dangling/unreadable prerequisite DOES (fail-closed).
+
+const { judgeDeps: kernelJudgeDeps, judgeDepStatus: kernelJudgeDepStatus } = await import(
+  "../../quay/src/kernel/frontmatter.ts"
+);
+const { judgeDeps: pluginJudgeDeps, judgeDepStatus: pluginJudgeDepStatus } = await import(
+  "../../../plugin/scripts/driver-filters.ts"
+);
+
+const gateSubstantive = (label) =>
+  `${label} — real, substantive prose describing the ${label.toLowerCase()} in enough detail to exceed the minimum content threshold for this section, well past forty characters.`;
+
+/** A finding-shape body that PASSES every non-dependency clause of both gates: four artifacts, one
+ *  AC checkbox (checked for the execute->done arm), a DoD checkbox, and the self-touch `## Touches`
+ *  entry. `self-touch-missing-c8` must never be the reason a dependency assertion sees — otherwise
+ *  the test would pass for the wrong gate (硬规则 2: judge by the reason, not by `ok` alone). */
+function gateBody(id, { checked = false } = {}) {
+  const box = checked ? "x" : " ";
+  return (
+    `## Finding\n${gateSubstantive("Finding")}\n` +
+    `## AC\n- [${box}] an acceptance criterion long enough to clear the forty-character minimum-content floor for this section\n` +
+    `## DoD\n- [${box}] a definition-of-done item long enough to clear the forty-character minimum-content floor for this section\n` +
+    `## Touches\n- tasks/${id}.md\n`
+  );
+}
+
+function depStore() {
+  const tasksDir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-gate-deps-"));
+  return { store: createStore(tasksDir), tasksDir, cleanup: () => fs.rmSync(tasksDir, { recursive: true, force: true }) };
+}
+
+test("deps AC1 (positive control): a DONE prerequisite still passes author->ready with the same reason", () => {
+  const { store, cleanup } = depStore();
+  try {
+    store.write("DEP-OK-PREREQ", { title: "prereq", status: "done" });
+    store.write("DEP-OK-TARGET", {
+      title: "target",
+      status: "todo",
+      depends_on: ["DEP-OK-PREREQ"],
+      body: gateBody("DEP-OK-TARGET"),
+    });
+    const r = store.check("DEP-OK-TARGET");
+    assert.equal(r.gate, "author->ready");
+    assert.equal(r.ok, true, `a satisfied edge must not change the verdict; got ${JSON.stringify(r)}`);
+    assert.match(String(r.reason), /eligible to move to ready/);
+    assert.equal(r.depsReady, true);
+    assert.deepEqual(r.blockingDeps, []);
+    assert.deepEqual(r.doneDeps, ["DEP-OK-PREREQ"], "the satisfied prerequisite is readable as such (not merely absent)");
+  } finally {
+    cleanup();
+  }
+});
+
+test("deps AC2 (negative control): a LIVE prerequisite FAILS author->ready and is NAMED — never 'eligible'", () => {
+  const { store, cleanup } = depStore();
+  try {
+    store.write("DEP-BLOCK-PREREQ", { title: "prereq", status: "todo" });
+    store.write("DEP-BLOCK-TARGET", {
+      title: "target",
+      status: "todo",
+      depends_on: ["DEP-BLOCK-PREREQ"],
+      body: gateBody("DEP-BLOCK-TARGET"),
+    });
+    const r = store.check("DEP-BLOCK-TARGET");
+    assert.equal(r.gate, "author->ready");
+    assert.equal(r.ok, false, `a blocking edge must fail the gate; got ${JSON.stringify(r)}`);
+    assert.equal(r.depsReady, false);
+    assert.deepEqual(r.blockingDeps, ["DEP-BLOCK-PREREQ"], "the blocking prerequisite is listed by id");
+    assert.match(String(r.reason), /DEP-BLOCK-PREREQ \(status: todo\)/, "the reason names the prerequisite AND its status");
+    assert.doesNotMatch(String(r.reason), /eligible to move to ready/, "⛔ the pool-rejected green verdict must not be printable");
+    assert.doesNotMatch(String(r.reason), /self-touch-missing-c8/, "the failure is the DEPENDENCY clause, not self-touch");
+  } finally {
+    cleanup();
+  }
+});
+
+test("deps AC2 (three values preserved): a SUPERSEDED prerequisite does NOT block — and is reported in its own set", () => {
+  const { store, cleanup } = depStore();
+  try {
+    store.write("DEP-RETIRED", { title: "retired", status: "superseded" });
+    store.write("DEP-RETIRED-DEPENDENT", {
+      title: "dependent",
+      status: "todo",
+      depends_on: ["DEP-RETIRED"],
+      body: gateBody("DEP-RETIRED-DEPENDENT"),
+    });
+    const r = store.check("DEP-RETIRED-DEPENDENT");
+    assert.equal(r.ok, true, `a retired prerequisite is terminal, not blocking; got ${JSON.stringify(r)}`);
+    assert.equal(r.depsReady, true);
+    assert.deepEqual(r.blockingDeps, []);
+    assert.deepEqual(r.supersededDeps, ["DEP-RETIRED"], "retired is its OWN set — ⛔ not merged into doneDeps");
+    assert.deepEqual(r.doneDeps, [], "a retired prerequisite is ⛔ not counted as done");
+  } finally {
+    cleanup();
+  }
+});
+
+test("deps AC3: execute->done FAILS a checkbox-complete task whose LIVE prerequisite is not done", () => {
+  const { store, cleanup } = depStore();
+  try {
+    store.write("DEP-DONE-PREREQ", { title: "prereq", status: "todo" });
+    store.write("DEP-DONE-TARGET", {
+      title: "target",
+      status: "ready",
+      depends_on: ["DEP-DONE-PREREQ"],
+      body: gateBody("DEP-DONE-TARGET", { checked: true }),
+    });
+    const r = store.check("DEP-DONE-TARGET");
+    assert.equal(r.gate, "execute->done");
+    assert.equal(r.ok, false, `a blocking edge must fail the done gate; got ${JSON.stringify(r)}`);
+    assert.deepEqual(r.blockingDeps, ["DEP-DONE-PREREQ"]);
+    assert.match(String(r.reason), /DEP-DONE-PREREQ \(status: todo\)/);
+    assert.doesNotMatch(String(r.reason), /eligible to move to done/, "the static it0 rule is no longer the ONLY guard");
+    // …and the same task with a satisfied prerequisite is green (the clause is not a blanket refusal).
+    store.write("DEP-DONE-PREREQ", { title: "prereq", status: "done" });
+    const green = store.check("DEP-DONE-TARGET");
+    assert.equal(green.ok, true, `satisfied edge ⇒ eligible; got ${JSON.stringify(green)}`);
+    assert.match(String(green.reason), /eligible to move to done/);
+    assert.equal(green.depsReady, true);
+  } finally {
+    cleanup();
+  }
+});
+
+test("deps AC5: absent / explicit [] never block; a DANGLING prerequisite fails closed (never counted as done)", () => {
+  const { store, cleanup } = depStore();
+  try {
+    store.write("DEP-NULL-ARM", { title: "no edge", status: "todo", body: gateBody("DEP-NULL-ARM") });
+    const nullArm = store.check("DEP-NULL-ARM");
+    assert.equal(store.get("DEP-NULL-ARM")?.depends_on, null, "the fixture really has no `depends_on` key (缺值, not [])");
+    assert.equal(nullArm.ok, true, `absent edge must not block; got ${JSON.stringify(nullArm)}`);
+    assert.equal(nullArm.depsReady, true);
+    assert.deepEqual(nullArm.blockingDeps, []);
+
+    store.write("DEP-EMPTY-ARM", { title: "empty edge", status: "todo", depends_on: [], body: gateBody("DEP-EMPTY-ARM") });
+    const emptyArm = store.check("DEP-EMPTY-ARM");
+    assert.deepEqual(store.get("DEP-EMPTY-ARM")?.depends_on, [], "the fixture is an EXPLICIT empty edge");
+    assert.equal(emptyArm.ok, true, `explicit [] must not block; got ${JSON.stringify(emptyArm)}`);
+    assert.equal(emptyArm.depsReady, true);
+
+    store.write("DEP-DANGLING", {
+      title: "dangling edge",
+      status: "todo",
+      depends_on: ["DEP-THAT-DOES-NOT-EXIST"],
+      body: gateBody("DEP-DANGLING"),
+    });
+    const dangling = store.check("DEP-DANGLING");
+    assert.equal(dangling.ok, false, `an unreadable prerequisite is fail-closed; got ${JSON.stringify(dangling)}`);
+    assert.deepEqual(dangling.blockingDeps, ["DEP-THAT-DOES-NOT-EXIST"]);
+    assert.match(String(dangling.reason), /DEP-THAT-DOES-NOT-EXIST \(status: missing\)/, "a missing prerequisite is not disguised as done");
+  } finally {
+    cleanup();
+  }
+});
+
+test("deps AC4: the store and the plugin layer call the SAME function objects (single source, not equal bodies)", () => {
+  assert.equal(pluginJudgeDeps, kernelJudgeDeps, "driver-filters re-exports the kernel judge — ready-pool-check and task_check share one object");
+  assert.equal(pluginJudgeDepStatus, kernelJudgeDepStatus, "the status→verdict leaf is one object too");
+  // Behavioral anchor for the shared object (the identity above is the structural claim).
+  assert.deepEqual(
+    kernelJudgeDeps(["a", "b", "c"], (d) => ({ a: "done", b: "superseded", c: "ready" })[d] ?? null),
+    { ready: false, doneDeps: ["a"], supersededDeps: ["b"], blockingDeps: ["c"] },
+  );
+});
