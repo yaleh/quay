@@ -130,7 +130,7 @@ import { TASK_STATUS } from "./task-status.ts";
 // P50/P95 走【唯一分位叶子】（dist-stats.ts）：nearest-rank 索引数学只在那里声明，
 // ⛔ 不在本文件再推导 `ceil(p·n)−1`（dist-stats-ssot.test.mjs ⑧b 按位置钉死这一点）。
 import { quantile } from "./dist-stats.ts";
-import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn } from "./task-schema.ts";
+import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
 // PROMPT-COMPACT packet 的 `## Touches` 读数走【唯一解析器】（touches-parser.ts，ADR-004 单一真相源）；
 // ⛔ 不在本文件再写一份 bullet 解析（两份解析器对同一行的判断会分叉）。
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
@@ -1536,6 +1536,25 @@ export function taskBranchHasCommits(root: string, taskId: string): boolean | nu
   const r = spawnSync("git", ["-C", root, "log", `develop..task/${taskId}`, "--oneline"], { encoding: "utf8" });
   if (r.status !== 0 || r.error) return null;
   return String(r.stdout ?? "").trim().length > 0;
+}
+
+/** `task/<id>` 分支 tip 的读数 —— **三态**（硬规则 3b：读不懂不得与「分支已消失」同形）。
+ *  「分支缺失」是 already-landed 判据的一臂（落地后 fan-in 会删掉分支），而「git 读失败」⛔ 不能
+ *  冒充成它：把读不懂折进 `absent` 就会让一次 git 故障被记成「代码已在合并目标上」。
+ *  `git rev-parse --verify --quiet <ref>`：exit 0 = 有该 ref；exit 1 = 该 ref 不存在；其余（含
+ *  spawn 错误、非 git 仓库）= unreadable。 */
+export type TaskBranchTipReading =
+  | { state: "present"; sha: string }
+  | { state: "absent" }
+  | { state: "unreadable" };
+
+export function readTaskBranchTip(root: string, taskId: string): TaskBranchTipReading {
+  const r = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/task/${taskId}`], { encoding: "utf8" });
+  if (r.error) return { state: "unreadable" };
+  if (r.status === 1) return { state: "absent" };
+  if (r.status !== 0) return { state: "unreadable" };
+  const sha = String(r.stdout ?? "").trim();
+  return sha.length > 0 ? { state: "present", sha } : { state: "unreadable" };
 }
 
 /** orphan worktree 清理结果（可观测：removed/分支删除/错误/存活跳过/产出判定/信号区分）。 */
@@ -6299,6 +6318,129 @@ export function finalizeOrphanDispatch(opts: {
   return { outcome, cleanup, refusedLiveWorker: false };
 }
 
+// ── 已落地孤儿的第三态：`already-landed` ⇒ 写 completed / already-merged，⛔ 不写 failed:orphaned ─────
+// 事故（2026-12-13T13:51:14Z 落地、13:51:37Z anchor 自刷新打断 driver、13:54:13Z 新 driver 的 reconcile
+// 把【已 ff 进 develop】的孤儿记成 `failed: orphaned` 并删掉 worktree+分支）：判据只看「分支相对 develop
+// 还有提交吗」，而落地之后那个量**结构上**是空的 ⇒ 「没有产出」与「产物已在合并目标上」同形。
+// 第三态把后者单列：它既不该跑 fan-in（没有要落地的东西），也不该记失败或清掉足迹当失败处理。
+//
+// 载体形状：`final_state:"completed"`（词表内取值，落盘闸照常校验）+ `landed_reason:"already-merged"`
+// （**为什么**被记成完成——读者不必靠「有没有 mechanical_fan_in」去猜）+ `orphan_pid_liveness`（沿用
+// 直接量：这条记录的依据是 /proc 实测到的 exited）+ `merge_target`（落在哪条分支上，可复核）。
+// `exit_code` 诚实记 null（worker 退出码从未被观测，硬规则 3b），`mechanical_fan_in` 结构性缺席
+// （本路径没跑 fan-in——⛔ 不伪造一份）。 */
+export function computeOrphanAlreadyLandedOutcome(opts: {
+  task: string;
+  selectorReason: string;
+  runId: string;
+  workerPid: number;
+  startedAtMs: number;
+  endedAtMs: number;
+  mergeTarget: string;
+  /** /proc 存活探测的测试缝（缺省 /proc）。 */
+  procDir?: string;
+}): ReturnType<typeof computeOutcome> & {
+  orphan_pid_liveness: OrphanPidLiveness;
+  landed_reason: "already-merged";
+  merge_target: string;
+} {
+  return {
+    ts: new Date(opts.endedAtMs).toISOString(),
+    task: opts.task,
+    selector_reason: opts.selectorReason,
+    exit_code: null,
+    signal: null,
+    wall_clock_ms: opts.endedAtMs - opts.startedAtMs,
+    final_state: "completed",
+    failure_reason: null,
+    started_at: new Date(opts.startedAtMs).toISOString(),
+    ended_at: new Date(opts.endedAtMs).toISOString(),
+    worker_pid: opts.workerPid,
+    run_id: opts.runId,
+    in_flight_count: 0,
+    timed_out: false,
+    session_id: null,
+    terminal: true,
+    dispatched_at: new Date(opts.startedAtMs).toISOString(),
+    orphan_pid_liveness: probePidLiveness(opts.workerPid, opts.procDir ?? "/proc"),
+    landed_reason: "already-merged",
+    merge_target: opts.mergeTarget,
+  };
+}
+
+/** 已落地死孤儿的载体形状：completed 词表取值 + 为什么（landed_reason）+ 直接量（orphan_pid_liveness）
+ *  + 落在哪条分支（merge_target）+ 清理读数（与 finalizeOrphanDispatch 的 worktree_cleanup_* 同款）。 */
+export type AlreadyLandedOrphanOutcome = ReturnType<typeof computeOrphanAlreadyLandedOutcome> & {
+  worktree_cleaned: boolean;
+  worktree_cleanup_error: string | null;
+  worktree_cleanup_skipped_live: boolean;
+  worktree_cleanup_has_commits: boolean | null;
+  worktree_cleanup_preserved_commits: boolean;
+  worktree_cleanup_sigterm_external: boolean;
+};
+
+/** 已落地死孤儿的收尾：写 `completed`/`already-merged` 终态 + 清掉孤儿 worktree（有提交的仍按
+ *  cleanupOrphanWorktree 的原有判据保留）+ 清 dispatch 记录。同步、幂等。
+ *
+ *  🛑 存活闸与 finalizeOrphanDispatch 逐字同源：`/proc` 实测**不是** exited ⇒ 拒绝（不写终态、不清
+ *  worktree、不清记录）。分类器已经把 alive/unknown 挡在外面，这里再拦一次是【fail-closed 的第二道】——
+ *  本函数是导出面，直接调用者绕得开分类器。 */
+export function finalizeAlreadyLandedOrphan(opts: {
+  root: string;
+  outcomeFile: string;
+  record: DispatchRecord;
+  mergeTarget: string;
+  /** 测试缝（缺省 /proc）。 */
+  procDir?: string;
+  /** 测试缝（缺省真实 /proc 枚举）。 */
+  workerCmdlines?: string[] | null;
+  /** 本 workspace 的 worker `-n` 名（缺省解析自 root 的 .quay/profiles.yml）。 */
+  workerName?: string;
+}): {
+  /** 拒绝路径（未实测到 exited）没有清理读数 ⇒ 两种形状由 union 诚实分开，⛔ 不伪造 worktree_cleaned。 */
+  outcome: AlreadyLandedOrphanOutcome | ReturnType<typeof computeOrphanAlreadyLandedOutcome>;
+  cleanup: OrphanCleanupResult | null;
+  refusedLiveWorker: boolean;
+} {
+  const { root, outcomeFile, record, mergeTarget } = opts;
+  const workerName = opts.workerName ?? resolveWorkerProcessName(root);
+  const base = computeOrphanAlreadyLandedOutcome({
+    task: record.taskId,
+    selectorReason: record.selectorReason,
+    runId: record.runId,
+    workerPid: record.workerPid,
+    startedAtMs: record.startedAtMs,
+    endedAtMs: Date.now(),
+    mergeTarget,
+    ...(opts.procDir ? { procDir: opts.procDir } : {}),
+  });
+  if (base.orphan_pid_liveness !== "exited") {
+    // 未实测到「已退出」⇒ 不 finalize（同 finalizeOrphanDispatch 的存活闸）。
+    return { outcome: base, cleanup: null, refusedLiveWorker: true };
+  }
+  const cleanup = cleanupOrphanWorktree(
+    root,
+    record.taskId,
+    opts.workerCmdlines ?? null,
+    { finalState: "completed", exitCode: 0 },
+    workerName,
+  );
+  const outcome = {
+    ...base,
+    worktree_cleaned: cleanup.removed,
+    worktree_cleanup_error: cleanup.error,
+    worktree_cleanup_skipped_live: cleanup.skippedLiveWorker,
+    worktree_cleanup_has_commits: cleanup.hasCommits,
+    worktree_cleanup_preserved_commits: cleanup.preservedForCommits,
+    worktree_cleanup_sigterm_external: cleanup.sigtermExternal,
+  };
+  // 与 finalizeOrphanDispatch 同一条纪律：本函数【直接】落盘，调用方只拿它发 json 事件，⛔ 不入
+  // onWorkerFinished 的 results ⇒ 这条基建收尾结构性不进重试上限计数（"completed" 本也不在计数词表内）。
+  appendOutcomeToFile(outcomeFile, outcome);
+  removeDispatchRecord(dispatchStoreFile(root), record.taskId);
+  return { outcome, cleanup, refusedLiveWorker: false };
+}
+
 // ── 死孤儿「有产出」⇒ 接管跑机械 fan-in（gap-reconcile-books-exited-orphan-with-commits-as-failed-
 //    instead-of-adopting-its-fan-in）────────────────────────────────────────────────────────────────
 // 缺陷（实测 2026-10-14，人授权 r5 anchor 接管间隙；81 次里 66 次 worktree 有提交）：一个 worker 在
@@ -6308,27 +6450,65 @@ export function finalizeOrphanDispatch(opts: {
 // 连续未落地史。修法：已死 ∧ worktree 有产出 ⇒ 跑【与正常退出 worker 相同的】机械 fan-in——fan-in 本
 // 就从 worktree 自身状态判落地（AC precheck / anti-drift / suite / ff），⛔ 不需要死进程的退出码。
 
-/** 死孤儿「有产出」的接管判定（纯函数、可取假）：pid 实测【已退出】∧ worktree 目录仍在 ∧ 其 task
- *  分支相对 develop 有提交 ⇒ 应跑机械 fan-in 接管，而非记 failed:orphaned。
+/** 死孤儿的三态归宿（纯函数、可取假）：`"resume-fan-in"` / `"already-landed"` / `"finalize"`。
  *
- *  ⛔ 三条都是【直接量】且缺一不可：liveness 用名字无关的 /proc 实测（同 finalizeOrphanDispatch 的存活
- *  闸，硬规则 4b：代理量会偏、直接量不会）；hasCommits 用 `git log develop..task/<id>`（与
- *  cleanupOrphanWorktree 保留 worktree 的判据【同源】——「清理会保留它」⇔「我们接管它」，⛔ 不新造第二
- *  个产出判定）；worktree 目录存在（fan-in 要一个 worktree 才能跑，分支有提交但 worktree 已不在 ⇒ 不
- *  接管，回落原 finalize 路径）。
- *  回落到 finalize 的三类情形都逐字保持 today 的行为：liveness≠"exited"（alive / unknown，含 pid 被复用
- *  ——那个由 finalizeOrphanDispatch 的存活闸拦下）；hasCommits≠true（零提交 / 读不懂=null）；无 worktree。 */
-export function shouldResumeExitedOrphan(opts: {
+ *  为什么必须是三态而不是布尔（硬规则 3）：旧判定只问「分支相对 develop 有提交吗」，而 2026-12-13T13:51Z
+ *  的事故里【代码已经 ff 进 develop】，于是 `git log develop..task/<id>` 为空 ⇒ 布尔返回 false ⇒ 走
+ *  finalize ⇒ 写 `failed: orphaned` 并 `cleanupOrphanWorktree` 删掉一个【已落地】的 worktree+分支。
+ *  「没有产出」与「产物已经在合并目标上了」在这个量上同形；把后者单列成第三态是唯一能区分它们的形态。
+ *
+ *  判据顺序（每条都是直接量、都能取假）：
+ *   ① `/proc` 实测 liveness ≠ "exited" ⇒ `finalize`（存活闸不动：alive / unknown 都不判死）。
+ *   ② 合并目标 ref 上该任务 `status === "done"` ∧ 分支侧证明代码已在那里 ⇒ `already-landed`：
+ *      - `task/<id>` 分支**缺失**（落地后 fan-in 删掉了它）⇒ 满足；
+ *      - 分支 tip 存在且 `isShaAncestorOfBranch(tip, mergeTarget) === true` ⇒ 满足；
+ *      - tip **读不懂**（git 失败）⇒ ⛔ 不满足（读不懂 ≠ 已落地，硬规则 3b）。
+ *   ③ worktree 目录仍在 ∧ `taskBranchHasCommits === true` ⇒ `resume-fan-in`（原有行为逐字不变）。
+ *   ④ 其余 ⇒ `finalize`（零提交 / 读不懂 / 无 worktree 三类都逐字保持 today 的行为）。
+ *
+ *  `mergeTarget` 用 `resolveTaskMergeTarget`（与 fan-in 的合并目标同一解析）——goal 分支落地的任务
+ *  在 develop 上没有落地提交，拿 develop 判祖先会恒假。
+ *
+ *  ⛔ 没有 `shouldResumeExitedOrphan` 的兼容包装：布尔出口正是本缺陷的成因，保留它等于把
+ *  「已落地」重新折叠回「没有产出」。 */
+export type ExitedOrphanClass = "resume-fan-in" | "already-landed" | "finalize";
+
+export function classifyExitedOrphan(opts: {
   root: string;
   taskId: string;
   record: DispatchRecord;
   /** /proc 存活探测的测试缝（缺省 /proc）。 */
   procDir?: string;
-}): boolean {
-  if (probePidLiveness(opts.record.workerPid, opts.procDir ?? "/proc") !== "exited") return false;
+  /** 测试缝：合并目标解析（缺省 resolveTaskMergeTarget）。 */
+  resolveMergeTarget?: (taskId: string, root: string) => string;
+  /** 测试缝：ref 上的任务状态读法（缺省 task-schema 的 readTaskStatusAtRef）。 */
+  statusAtRef?: (root: string, ref: string, taskId: string) => string | null;
+  /** 测试缝：task 分支 tip 读数（缺省 readTaskBranchTip）。 */
+  readBranchTip?: (root: string, taskId: string) => TaskBranchTipReading;
+  /** 测试缝：祖先判定（缺省 isShaAncestorOfBranch）。 */
+  isAncestor?: (root: string, sha: string, branch: string) => boolean | null;
+}): ExitedOrphanClass {
+  if (probePidLiveness(opts.record.workerPid, opts.procDir ?? "/proc") !== "exited") return "finalize";
+  const resolveMergeTarget = opts.resolveMergeTarget ?? resolveTaskMergeTarget;
+  const statusAtRef = opts.statusAtRef ?? readTaskStatusAtRef;
+  const readBranchTip = opts.readBranchTip ?? readTaskBranchTip;
+  const isAncestor = opts.isAncestor ?? isShaAncestorOfBranch;
+
+  // ② 先判「已落地」：落在合并目标上、且分支侧证据一致（缺席或已是其祖先）。
+  const mergeTarget = resolveMergeTarget(opts.taskId, opts.root);
+  if (statusAtRef(opts.root, mergeTarget, opts.taskId) === "done") {
+    const tip = readBranchTip(opts.root, opts.taskId);
+    if (tip.state === "absent") return "already-landed";
+    if (tip.state === "present" && isAncestor(opts.root, tip.sha, mergeTarget) === true) return "already-landed";
+    // present 但非祖先 ⇒ 又有了新提交 / 合并目标没跟上 ⇒ 继续走下面；unreadable ⇒ 继续走下面。
+  }
+
+  // ③ 原有接管判据（三条直接量，缺一不可）。
   const paths = worktreePathsForTask(opts.root, opts.taskId);
-  if (paths.length === 0 || !paths[0]) return false;
-  return taskBranchHasCommits(opts.root, opts.taskId) === true;
+  if (paths.length > 0 && paths[0] && taskBranchHasCommits(opts.root, opts.taskId) === true) return "resume-fan-in";
+
+  // ④ 回落（逐字保持 today 的行为）。
+  return "finalize";
 }
 
 /** 机械 fan-in 运行器的注入面（测试缝）。生产缺省 = spawnMechanicalFanIn（每任务 fresh 进程加载
@@ -6347,14 +6527,20 @@ export type MechanicalFanInRunner = (opts: {
  *  computeOutcome 的 `exitCode !== 0` 分支会对 null 误判 "worker exited with code null"——与
  *  computeAdoptedOutcome 同一个成因。终态词表与 finish() 的 exit-0 分支同形（verified ⇒ completed；
  *  其余 ⇒ exited-not-landed），但带 `adopted_after_exit: true` 标记，使「worker 自己的退出状态从未被
- *  观测」在载体里始终可见（⛔ 不伪装成一次正常的 exit 0）。exit_code 诚实记 null（读不懂，⛔ 不伪造）。 */
+ *  观测」在载体里始终可见（⛔ 不伪装成一次正常的 exit 0）。exit_code 诚实记 null（读不懂，⛔ 不伪造）。
+ *  ⏱ 三个终点字段（ts / ended_at / wall_clock_ms）取【fan-in 返回之后】的时刻（AC4），并由
+ *  `fanin_ended_at` 单列 fan-in 自己的结束时刻——修前入口处取时刻，整段 fan-in 落在字段之外。 */
 export function computeResumedAfterExitOutcome(opts: {
   task: string;
   selectorReason: string;
   runId: string;
   workerPid: number;
   startedAtMs: number;
+  /** 本尝试的**终点**：调用方在【机械 fan-in 返回之后】才取（见 resumeExitedOrphanFanIn 的注释），
+   *  于是 ts/ended_at/wall_clock_ms 覆盖整段 fan-in —— 与 `ended_at` 的既有语义一致。 */
   endedAtMs: number;
+  /** 机械 fan-in 进程结束时刻；null = 本次没跑 fan-in（短路 / 无 worktree ⇒ 不适用，⛔ 不是未评估）。 */
+  faninEndedAtMs: number | null;
   inFlightCount: number;
   landing: DriverResult<LandingEvidence>;
   /** AC 未全勾短路成因（== acShortCircuitVerdict 的 reason）；null = 未短路（fan-in 真跑过 / 无 worktree）。 */
@@ -6391,6 +6577,11 @@ export function computeResumedAfterExitOutcome(opts: {
     timed_out: false,
     session_id: null,
     adopted_after_exit: true,
+    // 分阶段时间戳（与 computeOutcome 同款命名/纪律）：`dispatched_at` 是 `started_at` 的**正名**（同一
+    // 读数，⛔ 不另算一次 Date.now()）；`fanin_ended_at` = 机械 fan-in 结束的真时刻，没跑 fan-in ⇒ null。
+    terminal: true,
+    dispatched_at: new Date(opts.startedAtMs).toISOString(),
+    fanin_ended_at: opts.faninEndedAtMs != null ? new Date(opts.faninEndedAtMs).toISOString() : null,
     ...(opts.shortCircuitReason != null ? { short_circuit: "ac-not-checked" } : {}),
   };
 }
@@ -6416,7 +6607,11 @@ export async function resumeExitedOrphanFanIn(opts: {
   const { rootDir, outcomeFile, record, inFlightCount = 1 } = opts;
   const taskId = record.taskId;
   const runId = record.runId;
-  const endedAtMs = Date.now();
+  // ⛔ 终点在【fan-in 返回之后】才取（gap-orphan-already-landed-third-state-and-outcome-timestamps AC4）：
+  //   修前 `Date.now()` 在入口，而 fan-in 在其后跑（实测锁获取比 `ts` 晚 16 分钟）⇒ `ts`/`ended_at`/
+  //   `wall_clock_ms` 全部【不含】fan-in，与 `ended_at` 的注释语义相反。`fanin_ended_at` 只在真跑过
+  //   fan-in 时发射；短路（AC 未全勾）/ 无 worktree 两个路径结构上没有 fan-in ⇒ null（不适用，⛔ 不是
+  //   「fan-in 在入口那一刻结束」）。
   const paths = worktreePathsForTask(rootDir, taskId);
   let mechResult: MechanicalFanInResult | null = null;
   let shortCircuitReason: string | null = null;
@@ -6435,6 +6630,7 @@ export async function resumeExitedOrphanFanIn(opts: {
       });
     }
   }
+  const endedAtMs = Date.now();
   const landedSha = mechResult?.outcome === "landed" ? mechResult.landedSha : null;
   const mergeTargetBranch = landedSha != null ? resolveTaskMergeTarget(taskId, rootDir) : "develop";
   const landing = computeLandingState(rootDir, taskId, landedSha, mergeTargetBranch);
@@ -6446,6 +6642,7 @@ export async function resumeExitedOrphanFanIn(opts: {
     workerPid: record.workerPid,
     startedAtMs: record.startedAtMs,
     endedAtMs,
+    faninEndedAtMs: mechResult ? endedAtMs : null,
     inFlightCount,
     landing,
     shortCircuitReason,
@@ -7992,11 +8189,25 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
     for (const { taskId, record } of orphanDispatchCandidates(store, running.map((r) => r.task))) {
       const cls = classifyOrphanDispatch(record, "/proc", workerName);
       if (cls === "finalize") {
-        // 死孤儿【有产出】⇒ 跑与正常退出 worker 相同的机械 fan-in 接管，而不是记 failed:orphaned
-        // （gap-reconcile-books-exited-orphan-with-commits-as-failed-instead-of-adopting-its-fan-in；
-        // 实测 81 次里 66 次 worktree 有提交）。fan-in 从 worktree 自身状态判落地，⛔ 不需要死进程的
-        // 退出码；结果经 onWorkerFinished 记账（AC4：与正常 worker 结果【同一】处置——见下）。
-        if (shouldResumeExitedOrphan({ root: rootDir, taskId, record })) {
+        // 死孤儿的归宿由 classifyExitedOrphan 的三态决定（⛔ 旧的布尔判据已删——它把「已落地」折叠成
+        // 「没有产出」，2026-12-13T13:54Z 因此把一个已 ff 进 develop 的孤儿记成 failed:orphaned 并删掉
+        // 它的 worktree+分支）。顺序：already-landed（无事可做，只补一条诚实终态）> resume-fan-in
+        // （有产出未落地 ⇒ 跑与正常退出 worker 相同的机械 fan-in，结果经 onWorkerFinished 记账）>
+        // finalize（原行为逐字不变）。
+        const orphanClass = classifyExitedOrphan({ root: rootDir, taskId, record });
+        if (orphanClass === "already-landed") {
+          const mergeTarget = resolveTaskMergeTarget(taskId, rootDir);
+          const res = finalizeAlreadyLandedOrphan({ root: rootDir, outcomeFile, record, mergeTarget, workerName });
+          if (res.refusedLiveWorker) {
+            // 存活闸兜底（同 finalize 分支）：分类器已挡，这里防「导出面被直接调用」的路径。
+            if (json) process.stdout.write(`${JSON.stringify({ event: "orphan-finalize-refused-live", task: taskId, worker_pid: record.workerPid })}\n`);
+            continue;
+          }
+          coldInflight.delete(taskId);
+          if (json) process.stdout.write(`${JSON.stringify({ event: "orphan-already-landed", task: taskId, ...res.outcome })}\n`);
+          continue;
+        }
+        if (orphanClass === "resume-fan-in") {
           const rw = {} as RunningWorker;
           rw.task = taskId;
           rw.done = false;
