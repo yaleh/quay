@@ -2,7 +2,7 @@
 id: gap-os-anchor-install-hardcoded-launcher-model
 title: os-anchor-install.sh 的 LAUNCH_CMD 写死 claude-deepseek --model
   deepseek-v4-flash（本机网关已无该模型）
-status: todo
+status: ready
 labels:
   - gap
   - defect
