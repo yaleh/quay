@@ -580,6 +580,12 @@ export interface MechanicalFanInResult {
   suiteFinishedEpoch: number | null;
   /** suite 三态 outcome（真跑时非 null）。 */
   suiteOutcome: SuiteOutcome | null;
+  /** gap-suite-refusal-counts-as-retryable-red — 拒绝轮的结构化读数，与 `suiteOutcome` 并列。
+   *  **对象** = runner 的 `SUITE-NOT-RUN` 标记行（本轮**一条测试也没跑**）；
+   *  **null** = suite 真跑过（不适用）；**缺键** = 不是 suite 步的失败（不适用）。
+   *  `branch: null` 是第三态：拒绝行**存在**但分支名读不出 ⇒ 下游必须 fail-closed（⛔ 不得与
+   *  「已豁免」同形，硬规则 3b）——判定方 `judgeRetryExemption` 据此仍按 own-defect-counted 记账。 */
+  refused?: { branch: string | null; line: string } | null;
   /** suite 子进程 pid（AC3 判据输入——ppid 指向 driver）。 */
   suitePid: number | null;
   /** 落地 sha（develop 被 ff 到的 tip；landed 时非 null）。 */
@@ -4033,6 +4039,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   let suiteOutcome: SuiteOutcome | null = null;
   let suiteFinishedEpoch: number | null = null;
   let suitePid: number | null = null;
+  // gap-suite-refusal-counts-as-retryable-red — 拒绝轮的结构化读数（与 suiteOutcome 并列落进
+  // mechanical_fan_in.refused）。`null` = 本轮不是拒绝轮（suite 真跑过 / 还没跑到 suite），⛔ 不从
+  // reason 文本里二次解析：分支名只由 extractSuiteNotRunMarker 给出（单一解析器，硬规则 5b）。
+  let refusedReading: { branch: string | null; line: string } | null = null;
   // 仪器可用性读数（gap-fan-in-instrument-availability-self-check），探针在 step 6.9 填。null = 本次 fan-in
   // 在探针之前就返回了（未评估；⛔ 与「探过且判不出」不同形）。
   let instruments: InstrumentProbe | null = null;
@@ -4060,6 +4070,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       verdict: { step: "suite", verdict: "failed", exitCode, summary, logFile: suiteLogFile },
       step: "suite", reason: summary,
       suiteFinishedEpoch: null, suiteOutcome: null, suitePid: null, landedSha: null,
+      // gap-suite-refusal-counts-as-retryable-red — 拒绝轮的结构化字段（null = suite 真跑过）。
+      // ⛔ 与 outcome:"red" 并存不改进程/退出码语义：拒绝仍返回 red（调用方照旧不落地），
+      // 只是把这个「没跑」的事实变成可机读的字段，供重试记账区分基建事件与任务缺陷。
+      refused: refusedReading,
       suiteLog: path.basename(suiteLogFile),
       fanInLog: path.basename(fanInLog),
       mergeTreeSha, developSha, failedTestFiles, rerun,
@@ -4834,6 +4848,11 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         if (refusalLine !== null) {
           // 拒绝轮【没有跑过测试】：不写第三方 path 的 red 轮次（那会记成「跑了且红」，正是本条要消灭的
           // 同形——全量套件从未执行，一条 SUITE-RED 也没有）。reason 指名「未运行（拒绝）+ 哪条分支」。
+          // gap-suite-refusal-counts-as-retryable-red — 同时把同一条标记行落成结构化字段（分支名由
+          // extractSuiteNotRunMarker 给出；读不出分支名 ⇒ branch:null，⛔ 不猜）。下游
+          // judgeRetryExemption 据此**不把它计入任务重试预算**（基建事件 ≠ 任务缺陷）。
+          const refusalMarker = extractSuiteNotRunMarker(suiteLogText);
+          refusedReading = { branch: refusalMarker?.branch ?? null, line: refusalLine };
           return failSuite(`suite NOT run (refused) — ${refusalLine}`, sr.exitCode);
         }
         const firstFailure = extractFirstFailureLine(suiteLogText);
@@ -5070,6 +5089,12 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           }
 
           if (certifiedRun === null) {
+            // gap-suite-refusal-counts-as-retryable-red — 整条恢复梯一档都没认证、且判词落在「被拒绝
+            // （没跑）」那一条臂时，把同一条标记行落成结构化 refused 字段（与主路径 :4838 同一形状）。
+            // ⛔ 只在 staticGate/blockedNextStep 都不优先时填：有真结论的轮次不是拒绝轮，不得被豁免。
+            if (!staticGate.red && blockedNextStep === null && refusedSeen !== null) {
+              refusedReading = { branch: refusedSeen.branch, line: refusedSeen.line };
+            }
             const detail =
               // AC2/AC4 — 静态门红是**确定性**真因：整条梯子都在同一个静态闸上中止，判词必须点名 checker，
               // ⛔ 不得回落成「recovery exhausted at floor concurrency …」这类把 worker 引向**并发调参**的
