@@ -1,0 +1,121 @@
+---
+id: gap-adopted-orphan-reason-carries-fan-in-attribution
+title: 接管孤儿的终态 reason 必须携带机械 fan-in 的 step/原因（⛔ 不是只写「task status=ready」）
+status: needs-human
+labels:
+  - gap
+  - observability
+parent: null
+children: []
+extra:
+  schema: execution
+---
+## Proposal
+
+`resumeExitedOrphanFanIn` 跑完机械 fan-in 后，**已经**把 `mechanical_fan_in`（含 `step` / `reason` /
+`suiteOutcome` / `suiteLog`）挂在 outcome 上（`plugin/scripts/worker-driver.ts:6458-6460`），但
+**`failure_reason` 这一列没有用它**：`computeResumedAfterExitOutcome`（`:6351-6396`）只取
+`opts.landing.reason`，即 `computeLandingState` 的通用串 `task status=ready (not done) and leftover
+worktree task/<id> still present`。
+
+`failure_reason` 是 `## Blocker` 投影、`exitedNotLandedStopNote`、看板与续做 prompt 的**唯一**人读面
+（`:2245-2290`、`driver-filters.ts:1634-1646`）。于是「为什么没落地」——suite 红 / ff 非快进 / merge
+conflict——在**每一处人读面上都消失了**。
+
+### 一、立案轮读数（2026-12-13，7 天窗口，主检出）
+
+1. **24 条 adopted-orphan 记录，`failure_reason` 全部是同一句通用串**：
+
+   ```
+   $ node -e "const fs=require('fs');for(const l of fs.readFileSync('.quay/worker-outcome.jsonl','utf8').trim().split('\n')){const o=JSON.parse(l);if(String(o.failure_reason||'').includes('resumed orphan'))console.log(o.task,'|',o.failure_reason.slice(0,120))}" | head -3
+   gap-c-quote-sibling-path-emitters-unswept | resumed orphan worker (exit status unobservable) — task status=ready (not done) and leftover worktree task/gap-c-quote-sibling-path-emitters-unswept still present
+   ...
+   $ ... | wc -l
+   24
+   ```
+
+2. **同一批记录的 `mechanical_fan_in.step` 非空**（机械 fan-in 真跑过），即归因信息**在记录里、不在 reason 里**。
+
+3. **单一实现已存在**：`formatExitedNotLandedReason`（`plugin/scripts/driver-filters.ts:1618-1627`）
+   已实现「优先 `step=…: reason`，否则回退传入的 failureReason」，当前只被 blocker 投影消费。
+
+⇒ 这不是「加一个新字段」，是**把既有单一实现接到 reason 的生产点**（硬规则 1 / 5b）。
+
+## Contract
+
+### 要实现的形状
+
+`computeResumedAfterExitOutcome` 的 `opts` 增加一个**可选**字段（类型已在本文件 import，
+`worker-driver.ts:534/575`）：
+
+```ts
+fanIn?: MechanicalFanInResult | null;
+```
+
+非 verified 且非 AC 短路的落点（`:6373-6376`）改为：
+
+```ts
+finalState = "exited-not-landed";
+failureReason = `resumed orphan worker (exit status unobservable) — ${
+  formatExitedNotLandedReason(opts.landing.reason ?? "task did not land", opts.fanIn)
+}`;
+```
+
+调用点（`:6442-6456`）透传 `fanIn: mechResult`。
+
+### 三条硬约束
+
+1. **回退逐字不变**：`fanIn` 为 `null`（无 worktree / 未跑 fan-in）时，`formatExitedNotLandedReason`
+   原样返回第二个实参 ⇒ 与今天**逐字节相同**。⛔ 不重写回退分支。
+2. **⛔ 不动 `computeAdoptedOutcome`**（`:6198-6238`）：其 `timedOut:false` 两条分支是**被刻意保留的
+   修前负控**（注释 `:6194-6197` 逐字说明「负控制夹具直接以同一状态调用本函数即复现」）。改它 =
+   删掉一条可跑的对照。
+3. **AC 短路分支优先**（`:6365-6369`）：`shortCircuitReason != null` 时仍用短路真因，⛔ 不被
+   fan-in 归因覆盖（`AC 未全勾` 是它自己的正常理由）。
+
+## AC
+
+- [ ] AC1 纯函数正臂：`computeResumedAfterExitOutcome({...fanIn:{step:"suite",reason:"suite red"}})` 的
+  `failure_reason` 逐字等于
+  `resumed orphan worker (exit status unobservable) — step=suite: suite red`。
+- [ ] AC2 负控制（回退逐字不变）：`fanIn: null` ⇒ `failure_reason` 逐字等于今天的形态
+  `resumed orphan worker (exit status unobservable) — <landing.reason>`；`landing.reason` 为 null 时
+  回退到 `task did not land`。
+- [ ] AC3 集成臂：`resumeExitedOrphanFanIn` 用替身 `fanInRunner` 返回
+  `{outcome:"red", step:"suite", reason:"suite red", ...}` ⇒ 落盘记录（`worker-outcome.jsonl`）的
+  `failure_reason` 含 `step=suite: suite red`，且 `mechanical_fan_in.step === "suite"`。
+- [ ] AC4 取假：把上述一行改回 `opts.landing.reason ?? "task did not land"` ⇒ AC1 与 AC3 变红；
+  恢复后 `# fail 0`。两个读数都贴进 §Verification。
+- [ ] AC5 既有对照仍绿：`plugin/test/worker-driver.test.mjs` 里 `AC1 post-fix` / `AC2 (能取假)`
+  两条（`adopted_after_exit` / `short_circuit:"ac-not-checked"` 断言）逐条通过。
+
+## DoD
+
+- [ ] AC1–AC5 全部通过，命令与原始输出逐字贴进本任务 §Verification（含 AC4 的两个对照读数）。
+- [ ] `node --test --test-reporter=tap plugin/test/worker-driver.test.mjs 2>&1 | grep -E "^# (tests|pass|fail)"` 打印 `# fail 0`。
+- [ ] `bash scripts/test.sh --for-task gap-adopted-orphan-reason-carries-fan-in-attribution --allow-thin` 绿
+      （首次 exit 3 = `PREBUILT_DIST_MISSING` 时，先在本 worktree 跑
+      `node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、
+      `bash plugin/scripts/sync-vendor.sh --sync-dist` 三条再重跑）。
+- [ ] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-adopted-orphan-reason-carries-fan-in-attribution --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
+- [ ] （待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`
+      里出现 `step=`。可复跑的 unpark 检查（期望 `withStep:true`）：
+      `node -e "const fs=require('fs');const a=fs.readFileSync('.quay/worker-outcome.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.adopted_after_exit===true);const s=a.filter(o=>/step=/.test(String(o.failure_reason||'')));console.log(JSON.stringify({adopted:a.length,withStep:s.length}))"`。（待外部）
+
+## Touches
+
+- plugin/scripts/worker-driver.ts
+- plugin/test/worker-driver.test.mjs
+- tasks/gap-adopted-orphan-reason-carries-fan-in-attribution.md
+
+## Dark Axis
+
+该轴仍暗，理由：本改动只把一个**已存在**的纯函数（`formatExitedNotLandedReason`）接到同一个文件的
+另一个调用点，不新增模块间 import 边、不新增包依赖、不改任何生产默认、并发与资源行为，L_D/L_G 的依赖
+图与环结构与改动前相同，故无可采的数值读数。
+
+## Needs-Human
+
+**执行 2026-12-13T16:06:34.313Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[（待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
