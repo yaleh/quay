@@ -532,6 +532,9 @@ import {
   type GoalMergeFanInOptions,
   type GoalMergeFanInResult,
   type MechanicalFanInResult,
+  // 「是否已落地」的唯一谓词（`landed` / `landed-already`）：机械 fan-in 的落地判定与出口码都用它，
+  // ⛔ 不在本文件各写一份 `outcome === "landed"`（那会让新增的 `landed-already` 在此处静默变成「未落地」）。
+  isLandedFanInOutcome,
 } from "./worker-fan-in.ts";
 // 复用给测试/消费者的 import 面：goal-merge 事件读数 + 待执行派生 + 执行侧（同机械 fan-in 的既有面）。
 export {
@@ -775,7 +778,8 @@ export class LiveStateProjection {
  *  not-dispatched（halt 未派）。
  *
  *  🔴 词表陷阱（gap-worker-outcome-final-state-landed-is-a-dead-value）：同一条 outcome 记录里的
- *  `mechanical_fan_in.outcome` 用的是**另一个**词表（`"landed" | "red"`）。两者描述同一个事件
+ *  `mechanical_fan_in.outcome` 用的是**另一个**词表（`MechanicalFanInOutcome`：`"landed"` /
+ *  `"landed-already"` / `"red"`）。两者描述同一个事件
  *  （机械 fan-in 是否落地）却**不同名** ⇒ `landed` 极易被写进 `final_state`。实测生产载体
  *  `.quay/worker-outcome.jsonl` 里有 **1** 条这样的记录（2026-08-28，一次手工 fan-in 的手写落盘，
  *  非本文件任何代码路径所写）。**后果**：任何按 `final_state == "landed"` 统计吞吐的消费者读到 **0**，
@@ -6435,7 +6439,7 @@ export async function resumeExitedOrphanFanIn(opts: {
       });
     }
   }
-  const landedSha = mechResult?.outcome === "landed" ? mechResult.landedSha : null;
+  const landedSha = mechResult !== null && isLandedFanInOutcome(mechResult.outcome) ? mechResult.landedSha : null;
   const mergeTargetBranch = landedSha != null ? resolveTaskMergeTarget(taskId, rootDir) : "develop";
   const landing = computeLandingState(rootDir, taskId, landedSha, mergeTargetBranch);
   const lockMetrics = readLockMetricsForRun(rootDir, runId, taskId);
@@ -6883,7 +6887,7 @@ function runOneWorker({
       // goal/<id> 的任务其落地提交按设计不在 develop 上，拿 develop 判祖先 ⇒ 成功落地被记 exited-not-landed
       // （SPEC-goal-branch §4.3 接线改了 fan-in 落点却没同步改这条判定）。landedSha 为 null（未跑机械
       // fan-in / red / AC 短路）时基准分支不被读到 ⇒ 逐字沿用 develop 缺省，行为不变。
-      const landedSha = mechResult?.outcome === "landed" ? mechResult.landedSha : null;
+      const landedSha = mechResult !== null && isLandedFanInOutcome(mechResult.outcome) ? mechResult.landedSha : null;
       const mergeTargetBranch = landedSha != null ? resolveTaskMergeTarget(taskId, rootDir) : "develop";
       const landing = computeLandingState(rootDir, taskId, landedSha, mergeTargetBranch);
       // gap-suite-lock-starvation-long-validation-hold AC2 — read the suite's flock metrics from the
@@ -8976,7 +8980,8 @@ export async function main(argv: string[]): Promise<number> {
   // --mechanical-fan-in：fresh 进程入口（每任务新进程执行，gap-fan-in-token-gate-version-mismatch-
   // self-lock AC1）。守护 spawn 本入口（entry = 主检出 worker-driver.ts，⛔ 非 worktree——stale worktree
   // 缺新 argv ⇒ unknown argument，gap-fan-in-spawn-stale-worktree-executor-missing-argv），跑机械 fan-in、
-  // 把 result 以单行 JSON 打回 stdout（spawnMechanicalFanIn 解析），exit 0 = landed / 2 = red。⛔ 不是
+  // 把 result 以单行 JSON 打回 stdout（spawnMechanicalFanIn 解析），exit 0 = 已落地（`landed` /
+  // `landed-already`，见 isLandedFanInOutcome）/ 2 = red。⛔ 不是
   // 派发路径：不 stash、不读 selector、不写 outcome（结果由 spawn 方入账）。
   if (mechanicalFanIn) {
     const task = tasks[0];
@@ -9016,7 +9021,9 @@ export async function main(argv: string[]): Promise<number> {
       );
     }
     process.stdout.write(`${JSON.stringify(result)}\n`);
-    return result.outcome === "landed" ? 0 : 2;
+    // 出口码按「是否已落地」——`landed-already` 同样 exit 0（任务确实已在 mergeTarget 上，⛔ 不把它
+    // 记成失败；但 stdout 的 JSON 里写下的仍是原始取值 `landed-already`，⛔ 不被本处折叠）。
+    return isLandedFanInOutcome(result.outcome) ? 0 : 2;
   }
 
   // --fan-in-flake-report：只读仪器（gap-fan-in-suite-red-no-in-round-rerun-of-red-files 的 Proposal §4）。

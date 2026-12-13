@@ -539,10 +539,32 @@ export interface RerunReading {
   log: string | null;
 }
 
-/** 机械 fan-in 的三态结果（landed / red）。not-evaluated 由调用方按「未落地」处理（硬规则 3b）。
+/** 机械 fan-in 的结局词表（三态，⛔ 不压平——硬规则 3b）。
+ *
+ *  · `landed` —— **本次** fan-in 自己完成了 flip + ff（旧路径，逐字不变）；
+ *  · `landed-already` —— 持锁后复核发现 worktree 已不在、且 `<mergeTarget>` 上该任务 status=done：
+ *    **同一个任务的另一次 fan-in 已经把这件事做完了**（赢家在锁等待期间 flip/ff/cleanup）。本进程
+ *    什么都没落地，只是复核出「已落地」——⛔ 不折叠成 `landed`（那会让「谁落的」与「落了没」同形）；
+ *    `landedSha` = 复核时刻的 `<mergeTarget>` tip（落地提交必在其祖先里）；
+ *  · `red` —— 机械步失败（`step` / `verdict` 点名失败步）；
+ *  · `worktree-absent` 是 `red` 下的一个**具名 step**（不是 outcome 取值）：worktree 已不在而任务在
+ *    `<mergeTarget>` 上**不是** done（或状态读不出）⇒ 没落地、也没法验证 ⇒ 红步，reason 点名路径与
+ *    状态。⛔ 它与 `landed-already` 互斥（判据见 runMechanicalFanIn 的 2a 复核）。
+ *
+ *  「是否已落地」的消费者一律走 {@link isLandedFanInOutcome}，⛔ 不再各写一份 `=== "landed"`。 */
+export type MechanicalFanInOutcome = "landed" | "landed-already" | "red";
+
+/** `outcome` 是否表示「任务已在 mergeTarget 上落地」（`landed` 与 `landed-already` 都是）。
+ *  ⛔ 这不是把两者折叠成同义词——取值本身仍然可区分；本谓词只回答调用方的**布尔问题**
+ *  （落地判定 / 出口码），而载体上写下的永远是原始取值。 */
+export function isLandedFanInOutcome(outcome: unknown): boolean {
+  return outcome === "landed" || outcome === "landed-already";
+}
+
+/** 机械 fan-in 的结果。not-evaluated 由调用方按「未落地」处理（硬规则 3b）。
  *  单步失败的富结构在 `verdict`（step/reason 是其投影，保持旧读面）。 */
 export interface MechanicalFanInResult {
-  outcome: "landed" | "red";
+  outcome: MechanicalFanInOutcome;
   /** 结构化 per-step verdict（outcome=red 时非 null；landed 时 null）。 */
   verdict: MechanicalFanInStepVerdict | null;
   /** 失败步骤名（= verdict.step；outcome=red 时非空，landed 时 null）。 */
@@ -3861,6 +3883,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   // 也不能事后补读（后续重试会追加更新的 acquire/release ⇒ readFanInLockHold 取最后一组 ⇒ 张冠李戴）。
   // pendingRed = 已获锁失败结果的待填句柄：verdictOf/failSuite 构造时不带锁字段，finally release 后统一填。
   let pendingRed: MechanicalFanInResult | null = null;
+  // 持锁后复核判出 `landed-already` 的结果句柄（gap-fan-in-lock-recheck-worktree-absent-already-landed）：
+  // 它同样在【release 之后】才读得到本轮的锁区间（同 pendingRed 的理由），故与 pendingRed 并列而不是
+  // 复用后者——后者是红路径的句柄，语义不同（⛔ 不把「已落地」塞进红路径的待填槽）。
+  let pendingLandedAlready: MechanicalFanInResult | null = null;
 
   // D6：单步失败产出结构化 verdict（⛔ 不再是 `(stderr||stdout).trim()` 裸流）。裸流 dump 进 logFile、
   // summary 去噪保留「哪个测试失败」，reason 是 summary 的投影（旧读面，⛔ 不含 MODULE_TYPELESS 噪声）。
@@ -4341,6 +4367,60 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   };
 
   try {
+    // ── 2a. 持锁后复核 worktree（gap-fan-in-lock-recheck-worktree-absent-already-landed）───────────────
+    // 病（2026-12-13 实测两次）：acquire-fan-in-lock 与 merge-develop 之间没有复核。fan-in 锁是无超时的
+    // 正确性锁（排队等待正是它存在的意义），实测等待可达 10–25 分钟——足以让**同一个任务的上一次
+    // fan-in** 走完 flip/ff/cleanup 并把 worktree 删掉。排队者随后拿到锁，`git -C <已消失路径> merge`
+    // exit 128（`fatal: cannot change to '…': No such file or directory`）⇒ 一次红色 step + 一次重复
+    // suite 尝试 + 台账噪声（不是任务失败，但会误导 triage）。
+    // 修法：拿到锁后的**第一个**动作是复核（锁保证此刻没有别的 fan-in 在动这棵树，读数因此稳定）。
+    //   · worktree 在位 ⇒ 走原路径，**逐字不变**（⛔ 不因「任务状态已 done」提前返回：worktree 还在时
+    //     那棵树仍可能带着未验证的提交，提前返回会把「崩溃恢复」丢掉一次真验证）；
+    //   · worktree 不在 ∧ `<mergeTarget>` 上该任务 status=done ⇒ `landed-already`（独立取值，⛔ 不
+    //     折叠成 `landed`——本进程什么都没落地，只是复核出「赢家已落地」），带 landedSha = 复核时刻的
+    //     mergeTarget tip；⛔ 不跑 suite、⛔ 不写红色 step；
+    //   · worktree 不在 ∧ 其它/读不出 ⇒ 红步 `worktree-absent`（reason 点名 worktree 与 status；读不出
+    //     写 not-evaluated——缺值 = 未查，硬规则 6：⛔ 不得据此判 landed-already）。
+    // mergeTarget 由调用方经 resolveTaskMergeTarget 派生（落 goal 分支的任务同样走这里），⛔ 本处不硬编码。
+    if (!fs.existsSync(worktree)) {
+      const recheckT0 = Date.now();
+      const statusAtTarget = await fetchTaskStatusAtRef(root, mergeTarget, task);
+      if (statusAtTarget === "done") {
+        const tip = await mechSh(["git", "-C", root, "rev-parse", mergeTarget], 30_000);
+        const recheckLandedSha = tip.status === 0 ? (tip.stdout || "").trim() || null : null;
+        trace({
+          step: "worktree-recheck", exit: 0, wall_ms: Date.now() - recheckT0, ok: true,
+          verdict: "landed-already", worktreePresent: false, statusAtTarget, mergeTarget,
+          landedSha: recheckLandedSha,
+        });
+        const r: MechanicalFanInResult = {
+          outcome: "landed-already",
+          verdict: null, step: null, reason: null,
+          // 锁区间在 finally release 之后填（见 pendingLandedAlready）——release 事件尚未落盘时读到的是
+          // 上一组的区间（同 pendingRed 的理由）。
+          lockHoldSecs: null, lockAcquireEpoch: null, lockReleaseEpoch: null,
+          // ⛔ 本进程没跑 suite ⇒ 三个读数都是「不适用」（null），⛔ 不是「跑了但读不出」。
+          suiteFinishedEpoch: null, suiteOutcome: null, suitePid: null,
+          landedSha: recheckLandedSha,
+          suiteLog: null,
+          fanInLog: path.basename(fanInLog),
+          instruments: null,
+          mergeTreeSha: null, developSha: null, failedTestFiles: null, rerun: null,
+          baselineEquivalence: null,
+        };
+        pendingLandedAlready = r;
+        return r;
+      }
+      const statusReading = statusAtTarget ?? "not-evaluated";
+      const reason = `worktree absent at fan-in start: ${worktree} (task status at ${mergeTarget}: ${statusReading})`;
+      trace({
+        step: "worktree-recheck", exit: 1, wall_ms: Date.now() - recheckT0, ok: false,
+        verdict: "worktree-absent", worktreePresent: false, statusAtTarget: statusReading, mergeTarget,
+        reason,
+      });
+      return failClean("worktree-absent", reason, null);
+    }
+
     // 2. merge mergeTarget（冲突 ⇒ red → 语义会话兜底）。
     a = await step("merge-develop", ["git", "-C", worktree, "merge", "--no-edit", mergeTarget], 120_000);
     if (!a.ok) return fail("merge-develop", a);
@@ -5275,6 +5355,13 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       // 就是本次尝试自己的读数；探针之前失败 ⇒ 仍是 null（未评估，⛔ 不伪造成「探过」）。
       pendingRed.instruments = instruments;
     }
+    // 持锁后复核判出的 `landed-already` 同理：release 之后填本轮的锁区间（⛔ 它不走红路径的槽）。
+    if (pendingLandedAlready !== null) {
+      const lock = readFanInLockHold(root, task, runId);
+      pendingLandedAlready.lockHoldSecs = lock.lockHoldSecs;
+      pendingLandedAlready.lockAcquireEpoch = lock.lockAcquireEpoch;
+      pendingLandedAlready.lockReleaseEpoch = lock.lockReleaseEpoch;
+    }
     trace({ step: "release-fan-in-lock", exit: 0, wall_ms: Date.now() - relT0, ok: true });
   }
 
@@ -5342,7 +5429,10 @@ export async function spawnMechanicalFanIn(opts: MechanicalFanInOptions): Promis
   if (lastJson) {
     try {
       const parsed = JSON.parse(lastJson);
-      if (parsed && typeof parsed === "object" && (parsed.outcome === "landed" || parsed.outcome === "red")) {
+      // 词表 = MechanicalFanInOutcome（三态）；⛔ 不放宽成「任意字符串」——读不懂的输出必须落进
+      // red("parse-mechanical-fan-in")，⛔ 不与合格同形（硬规则 3b）。
+      if (parsed && typeof parsed === "object"
+        && (parsed.outcome === "landed" || parsed.outcome === "landed-already" || parsed.outcome === "red")) {
         return parsed as MechanicalFanInResult;
       }
     } catch { /* fall through to red */ }
