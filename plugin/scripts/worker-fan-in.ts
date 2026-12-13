@@ -958,10 +958,21 @@ export type RecoveryRoundReading =
    * 结构上不会写出 SUITE-PLAN（runner 在写它之前就返回了），给它一个恒 null 的字段只会造出假读数。
    */
   | { kind: "not-run"; run: SuiteRunResult; refusal: SuiteNotRunReading; concurrency: number }
+  /**
+   * gap-suite-incomplete-zero-terminal-not-recovery — 标记行说「本轮**一个文件都没有终态**」
+   * （`terminal === 0`）。⛔ 与 `incomplete`（跑了 90%、被 OOM 杀掉 10%）**不是同一件事**：后者降并发
+   * 可能救回来，前者说明 suite **根本没跑起来**（静态门中止 / 计划清单为空），降并发结构上不可能改变
+   * 它。把两者压成一句 `incomplete` 正是硬规则 3b 的形态——两种成因共用一个输出词，于是恢复梯白跑
+   * 1–4 档（生产读数：`.quay/fan-in-step-trace.jsonl` 里 `1081/1081`，`suite-recovery` 白跑一档后才
+   * `suite-recovery-blocked` 承认「降并发不可能改变」）。
+   *
+   * ⛔ 不携带 `failures`（没有失败签名可比），也⛔ 不携带 `certified` 的语义（一个测试也没执行）。
+   */
+  | { kind: "never-started"; run: SuiteRunResult; marker: SuiteIncompleteReading; plan: SuitePlanReading | null; concurrency: number }
   | { kind: "complete-red"; run: SuiteRunResult; plan: SuitePlanReading | null; failures: FailedTestFilesReading; concurrency: number }
   | { kind: "no-conclusion"; run: SuiteRunResult; reason: string; concurrency: number };
 
-/** 把一轮恢复的结果判成上面**五分**形态。判据只看两处：run 的进程级三态位，与日志里的**结构化标记**。
+/** 把一轮恢复的结果判成上面**六分**形态。判据只看两处：run 的进程级三态位，与日志里的**结构化标记**。
  *  ⚠️ 判「没结论」**不是** `outcome !== "done"`：非零退出码是一轮**有**结论的真红，把它当「没结论」会把
  *  每一次真红都退化成「再降一档」，永远走不到 AC12 的 A/B（硬规则 3b 的镜像）。 */
 export function classifyRecoveryRound(
@@ -987,7 +998,15 @@ export function classifyRecoveryRound(
   if (refusal !== null) return { kind: "not-run", run, refusal, concurrency };
   const plan = extractSuitePlanMarker(logText);
   const marker = extractSuiteIncompleteMarker(logText);
-  if (marker !== null) return { kind: "incomplete", run, marker, plan, concurrency };
+  if (marker !== null) {
+    // gap-suite-incomplete-zero-terminal-not-recovery — `terminal === 0` 是**独立取值**，⛔ 不与
+    // 「跑了一部分」共用 `incomplete`（硬规则 3b）。恢复梯的语义是「降并发再跑一遍」；一个文件都没
+    // 产出终态的轮次说明 suite 没跑起来（静态门中止 / 计划清单为空），降并发结构上不可能改变它 ⇒ 把
+    // 它判成 `never-started`，让主路径跳过恢复梯、按确定性成因直接返回。
+    // ⛔ 不吞真恢复（负控制）：`terminal > 0 && missing > 0` 仍走 `incomplete` 并照常跑梯。
+    if (marker.terminal === 0) return { kind: "never-started", run, marker, plan, concurrency };
+    return { kind: "incomplete", run, marker, plan, concurrency };
+  }
   if (run.exitCode === 0) return { kind: "certified", run, plan, concurrency };
   return { kind: "complete-red", run, plan, failures: readFailedTestFiles(logText, root ?? null), concurrency };
 }
@@ -4879,6 +4898,47 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
               : {}),
           });
 
+          // ── gap-suite-incomplete-zero-terminal-not-recovery：**确定性成因不进恢复梯** ──────────────
+          // 病（生产读数，2026-12-06→13，`.quay/fan-in-step-trace.jsonl` 逐字）：`terminal=0` 的轮次
+          // （`reason:"incomplete suite (1081/1081 files)"`，一个文件都没终态 ⇒ suite 根本没跑起来）与
+          // 「跑了 90%、被 OOM 杀掉 10%」共用同一句 `incomplete`，于是被判进按并发猜测的恢复梯 ⇒ 白跑
+          // 1–4 档（实测：`suite-recovery` 跑了一档 ≈2 分钟后，`suite-recovery-blocked` 才承认
+          // 「a deterministic static-check failure, so lowering the suite concurrency cannot change it」）。
+          //
+          // 两条确定性成因，同一条出口：
+          //   ① `terminal === 0`（`never-started`）——降并发不可能让一个从未启动的 suite 启动；
+          //   ② `staticGate.red`（P4）——静态检查器失败与并发无关（即使某些文件已产终态）。
+          // ⛔ 不吞真恢复（负控制）：`terminal > 0 && missing > 0` 且静态门不红 ⇒ 照常进梯。
+          const zeroTerminal = incompleteMarker.terminal === 0;
+          if (zeroTerminal || staticGate.red) {
+            const neverStarted = `suite never started (0/${incompleteMarker.planned ?? "?"} files)`;
+            // 静态门红优先点名 checker（AC3）；`terminal>0` 时没有「never started」可言，只留静态判词。
+            const causeReason = zeroTerminal
+              ? staticGate.red ? `${neverStarted} — ${staticGateReason(staticGate)}` : neverStarted
+              : staticGateReason(staticGate);
+            const next = staticGate.red
+              ? staticGateNextStep(staticGate, suiteLogFile)
+              : `${neverStarted} — the round produced no terminal file at all, so this is a deterministic ` +
+                `cause and lowering the suite concurrency cannot change it; needs a code/config fix, ` +
+                `see plugin/scripts/full-suite-runner.ts`;
+            // 结构化字段原样带上 runner 写进 marker 的 `planned` / `terminal` / `missing`（⛔ 不补写第二份
+            // 读数、⛔ 不改 `SUITE_LOG_INCOMPLETE_PREFIX` 的格式）。
+            traceSuiteEvent("suite-never-started", {
+              exit: sr.exitCode, wall_ms: 0, ok: false,
+              reason: causeReason,
+              planned: incompleteMarker.planned, terminal: incompleteMarker.terminal,
+              missing: incompleteMarker.missing, oomKill: incompleteMarker.oomKill,
+              ...(staticGate.red
+                ? {
+                    staticCheck: true,
+                    failedCheckers: staticGate.failedCheckers,
+                    tests: staticGate.tests ?? 0,
+                  }
+                : {}),
+            });
+            return failSuite(`${causeReason} — ${next}`, sr.exitCode);
+          }
+
           // ── AC10/AC11/AC12/AC13：完整的、更低并发的【恢复重跑】─────────────────────────────────
           // ⛔ 不是点名失败文件的重跑（那正是 AC3/AC8 禁止的洗白通道：隔离重跑移除了造成 OOM 的并发
           //    本身），⛔ 也不是基线 A/B（A/B 比对的是**真实失败签名**，而一条被杀死/从没跑过的文件根本
@@ -4996,6 +5056,29 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
                   ? { staticCheck: true, failedCheckers: gate.failedCheckers, tests: gate.tests ?? 0 }
                   : {}),
               });
+              continue;
+            }
+            if (reading.kind === "never-started") {
+              // gap-suite-incomplete-zero-terminal-not-recovery — **这一档**自己一个终态文件都没有
+              // （`terminal === 0`）⇒ 它没跑起来，⛔ 不认证、⛔ 不进 A/B（没有失败签名可比）。
+              // ⛔ 与 `incomplete` 判词分开（硬规则 3b）：这里说「never started」，而非「又没跑全」。
+              // 若这一档的真因是确定性静态门，则降并发结构上不可能改变它 ⇒ 直接具名阻塞，⛔ 不白跑后续档。
+              const m = reading.marker;
+              const recStatic = readStaticGateFailure(recLog);
+              const nvReason = `suite never started (0/${m.planned ?? "?"} files)`;
+              traceSuiteEvent("suite-recovery", {
+                exit: reading.run.exitCode, wall_ms: recWall, ok: false, concurrency: n,
+                neverStarted: true,
+                reason: recStatic.red ? `${nvReason} — ${staticGateReason(recStatic)}` : `${nvReason} — stepping down`,
+                planned: m.planned, terminal: m.terminal, missing: m.missing, oomKill: m.oomKill,
+                ...(recStatic.red
+                  ? { staticCheck: true, failedCheckers: recStatic.failedCheckers, tests: recStatic.tests ?? 0 }
+                  : {}),
+              });
+              if (recStatic.red) {
+                blockedNextStep = staticGateNextStep(recStatic, recLogFile);
+                break;
+              }
               continue;
             }
             if (reading.kind === "certified") {
