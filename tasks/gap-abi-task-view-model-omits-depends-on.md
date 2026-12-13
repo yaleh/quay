@@ -62,9 +62,12 @@ REAL LANDING：在一个真实 workspace 里通过 ABI 读回本轮写入的依�
 
 - tasks/gap-abi-task-view-model-omits-depends-on.md
 - packages/quay/src/core/types.ts
+- packages/quay/src/kernel/frontmatter.ts
+- packages/quay/src/task-parsing.ts
 - packages/quay-native/src/store.ts
 - packages/quay-native/test/store.test.mjs
 - packages/quay/test/provider-abi-conformance.test.mjs
+- plugin/scripts/task-schema.ts
 - docs/references/task-schema-canonical.md
 
 ## Dark Axis
