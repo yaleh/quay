@@ -140,3 +140,10 @@ REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checke
 
 - L_G import-graph（本 worktree，2026-12-14）：valueSccs=0 typeSccs=0 reverseEdges=0（files=734 edges=2170）
 - 依赖面说明：本任务给 `registry-bare-filename-scan.ts` 新增一条 import（`./git-runner.ts`），没有新增环、没有新增反向边（上读数与基线 `{"valueSccs":0,"typeSccs":0,"reverseEdges":0}` 相同）。
+
+## Blocker
+
+**2026-12-13T16:34:07.606Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (1154/1154 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-registry-bare-filename-scan-check-delta-tier-change~wk-prod-anchor~1797179648064-863148.log
+- run_id：wk-prod-anchor
