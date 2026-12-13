@@ -61,6 +61,61 @@ the refresh routine ran twice without producing a carrier: 2026-12-12T20:50:42.7
 - [x] 被见证机制之外无改动：`git diff --name-only develop...HEAD` 只列 `plugin/scripts/throughput-ab-refresh-routine.ts`、`plugin/test/ac979-carrier-measurement-witness.test.mjs`、`tasks/gap-ac979-carrier-measurement-witness.md`（⛔ 不含 `plugin/scripts/throughput-ab.ts`、`goals/`，无 `max_age_hours` / `interval` / 样本下限改动）。
 - [x] 新测试文件带 `// @test-group engine`（suite glob `plugin/test/*.test.mjs` 已覆盖），scoped 门结果以 AC5 收尾。
 
+## Evidence
+
+**AC1 / AC2 · 假绿臂与正臂（实跑 2026-12-13T00:48:58Z；临时 git 根 + `git hash-object` 身份，夹具不在生产面）**
+
+```json
+{"label":"POS evaluated:true windowEnd=now-1h identity=match","state":"verified","action":"current","trigger":null,"carrierMeasurement":"evaluated","producerIdentity":"match","ageHours":1,"producerReason":null,"spawns":0,"reason":"current: carrier window ended 1h ago (<= 6h threshold), producerBinding matches the on-disk producer f2c02da7c7ef and carrier evaluated:true (a measurement) — nothing spawned"}
+{"label":"NEG evaluated:false windowEnd=now-60s identity=match","state":"failed","action":"failed","trigger":"carrier-not-evaluated","carrierMeasurement":"not-evaluated","producerIdentity":"match","ageHours":0.02,"producerReason":"candidate-sample-too-small","spawns":1,"reason":"failed:candidate-sample-too-small — the fresh measurement is evaluated:false (staging artifact kept at .quay/throughput-ab.staging.json, carrier untouched) (carrier left untouched)"}
+```
+
+- 假绿臂（旧实现答 `current/verified` 的那一臂）：`action=failed ≠ current`、`state=failed ≠ verified`、`trigger=carrier-not-evaluated`、`carrierMeasurement=not-evaluated`、spawns=1（本轮 DUE）；同一生产者夹具下紧随一轮（新鲜 `evaluated:true`）⇒ `action=refreshed` 且载体读回 `evaluated:true`（测试 `evaluated:false carrier is NOT current` 逐条断言）。
+- 正臂：`action=current`、`state=verified`、`trigger=null`、`carrierMeasurement=evaluated`、spawns=0，载体字节不变。
+- `evaluated` 字段缺失臂：`carrierMeasurement=unknown`、`action=refreshed`（≠ current）、spawns=1 —— 缺失 ≠ `true`（测试 `evaluated absent is unknown`）。
+
+**AC3 · 判据五个出口 + 两处负控制（同一段程序：`yaml` 解 `goals/AC-979-*.md` 的 `criterion`，`bash -c` 于临时 cwd 执行）**
+
+| 构造的 `.quay/quality-round.jsonl`（last2） | exit | stderr 首行 |
+|---|---|---|
+| `[failed, failed]` | 1 | `the refresh routine ran twice without producing a carrier: 2026-12-13T01:00:00.000Z action=failed reason=candidate-sample-too-small afterWindowEnd=null \| 2026-12-13T02:00:00.000Z ...`（两条 ts 都在场） |
+| `[failed, current]` | 0 | —（stdout 打印 `last2`） |
+| `[refreshed, failed]` | 0 | — |
+| `[current, current]` | 0 | — |
+| `[failed(afterWindowEnd 非空), failed(afterWindowEnd 非空)]` | **1** | 同名错误行，两处 `afterWindowEnd=2026-12-13T02:00:00.000Z / 2026-12-13T03:00:00.000Z` ⇒ 判别子是 `action`，不是窗口终点是否存在 |
+| `[disabled, halted, not-due, 错误 mode]` | 3 | `not evaluated: no throughput-ab-refresh measurement round on .quay/quality-round.jsonl` |
+| 负控制① `every(...)` → `some(...)` on `[failed, current]` | **1**（原为 0） | 同错误行，第二条 `reason=null` |
+| 负控制② 删 `process.exit(1)` on `[failed, failed]` | **0**（原为 1） | 同错误行（打印但不退出） |
+
+**AC4 · 生产读数（主检出 `/data/home/yale/work/quay`，判据原文，执行时刻 2026-12-13T00:49:16.698Z）**
+
+```json
+{"at":"2026-12-13T00:49:16.698Z","exitCode":1,"stderrFirstLine":"the refresh routine ran twice without producing a carrier: 2026-12-12T20:50:42.759Z action=failed reason=candidate-sample-too-small afterWindowEnd=null | 2026-12-12T22:51:27.752Z action=failed reason=candidate-sample-too-small afterWindowEnd=null - a failed round proves the routine ran, not that the main-metric carrier was produced","carrierEvaluated":false,"candidateLandedTasks":2,"sampleFloor":10,"last2":[{"ts":"2026-12-12T20:50:42.759Z","action":"failed","reason":"candidate-sample-too-small","afterWindowEnd":null},{"ts":"2026-12-12T22:51:27.752Z","action":"failed","reason":"candidate-sample-too-small","afterWindowEnd":null}],"last2Source":"recorder-side, same predicate as the criterion","criterionStdout":null}
+```
+
+判据仍 **exit 1**（记录器 exit 0：`exitCode ∈ {0,1,3}` 且 `carrierEvaluated`/`sampleFloor` 非空）。具名 pending 原因与解锁条件：`candidate.landedTasks = 2 < sampleFloor 10`，`candidate.windowEnd` 停在 `2026-12-12T17:47:22.442Z`，载体 `evaluated:false` + `reason:candidate-sample-too-small`；**解锁条件** = 候选臂在一个窗口内累计 ≥ 10 个 accepted landed tasks 之后，下一 due 轮的生产者才可能给出 `evaluated:true` 并被本 routine rename 成 `refreshed`（届时才有 `beforeWindowEnd → afterWindowEnd`）。本任务不为这条红刷绿，只关闭「非测量被读成 verified」这个假绿面。
+
+**AC5 · scoped 门（2026-12-13T00:52Z，worktree `gap-ac979-carrier-measurement-witness`）**
+
+```
+bash scripts/test.sh --for-task gap-ac979-carrier-measurement-witness --allow-thin   ⇒  EXIT=0
+ℹ tests 27   ℹ pass 27   ℹ fail 0     （本任务新文件 9 条 + 既有 throughput-ab-refresh-routine 18 条）
+```
+
+首次运行 exit 3 = `PREBUILT_DIST_MISSING`；按脚本自报在 worktree 内跑 `node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist` 后重跑 exit 0。
+
+**DoD · 被见证机制之外无改动（2026-12-13T00:53Z）**
+
+```
+$ git -C /home/yale/work/quay-worktrees/gap-ac979-carrier-measurement-witness diff --name-only develop...HEAD
+plugin/scripts/throughput-ab-refresh-routine.ts
+plugin/test/ac979-carrier-measurement-witness.test.mjs
+tasks/gap-ac979-carrier-measurement-witness.md
+```
+
+⛔ 不含 `plugin/scripts/throughput-ab.ts`、`goals/`；无 `max_age_hours` / `interval` / 样本下限改动。新测试文件首行 `// @test-group engine`，suite glob `plugin/test/*.test.mjs` 已覆盖。
+
+
 ## Touches
 
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
