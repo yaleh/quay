@@ -16,8 +16,10 @@
 //      each body exists exactly once, in the shared lib. A structural predicate on purpose — the
 //      retired carriers spelled the same body with different identifiers, so a name scan would
 //      miss a copy that a rename hid.
-//   2. EXTRACTED, NOT DELETED. Each former carrier must IMPORT the symbol it now uses; deleting a
-//      private body without importing the shared one would satisfy (1) while proving nothing.
+//   2. EXTRACTED, NOT DELETED. Every USE of a family symbol must be bound from the shared lib, and
+//      the retired declarations must be absent everywhere under plugin/scripts; deleting a private
+//      body without importing the shared one would satisfy (1) while proving nothing. Derived from
+//      the tree on purpose — see the note above test 2.
 //   3. THE NAMES MEAN SOMETHING. A drops `undefined` object keys, B renders them as `null`, and C
 //      sorts the top level only. Both directions are asserted: a suite that only checked "the JSON
 //      round-trips" would pass with all three collapsed into one function.
@@ -32,9 +34,9 @@
 // HONEST BOUNDARY. Predicates (1) key on the two shapes the finding named plus the arrow form the
 // 5b sweep turned up (execution-policy.ts's local `sortValue`); they do not match proposal-
 // convergence.ts's retired `_canonicalJSON`, whose sorted-keys local and object/array/primitive
-// arms are a third spelling. That carrier is therefore pinned by DECLARATION (test 2's `gone`
-// half) rather than by the structural sweep, and the lib's own `shallowSortedJson` is the only
-// implementation left that the sweep sees.
+// arms are a third spelling. That carrier is therefore pinned by DECLARATION (test 2's tree-wide
+// absence check) rather than by the structural sweep, and the lib's own `shallowSortedJson` is the
+// only implementation left that the sweep sees.
 //
 // Run: scripts/test.sh plugin/test/canonical-json-lib.test.mjs
 
@@ -219,29 +221,71 @@ for (const [family, re] of [["A", A_RE], ["B", B_RE], ["C", C_RE]]) {
 
 // ── 2: extracted, not deleted ────────────────────────────────────────────────────────────────────
 //
-// `symbol`: the export each carrier must import. `gone`: the DECLARATION that must no longer exist
-// in that file (for the two carriers whose retired spelling the structural sweep cannot see).
-const CARRIERS = [
-  { file: "dispatch-gap-profile.ts", symbol: "canonicalJson" },
-  { file: "execution-throughput-profile.ts", symbol: "canonicalValue" },
-  { file: "execution-policy.ts", symbol: "canonicalJson", gone: /constsortValue=/ },
-  { file: "develop-deliver-python-steps.ts", symbol: "canonicalJsonNullLeaves" },
-  { file: "experiment-manifest.ts", symbol: "canonicalJsonNullLeaves" },
-  { file: "build-evidence-manifest.ts", symbol: "shallowSortedJson" },
-  { file: "proposal-convergence.ts", symbol: "shallowSortedJson", gone: /function_canonicalJSON\(/ },
-];
+// ⛔ WHY THE CONSUMERS ARE DERIVED FROM THE TREE INSTEAD OF LISTED BY NAME. A bare `plugin/scripts`
+// basename written as a string literal under plugin/test/ is collected by registry-bare-filename-scan
+// as a `test-pin` REFERENCE (§12e kind ②), and `proposal-convergence.ts` is still a member of the
+// committed §12f dead-set snapshot (docs/analysis/dead-set-recomputed.json `after.dead` — no
+// production caller) ⇒ a hand-written carrier list would pin it alive and red the whole-suite
+// static gate with `RED: referenced script(s) still in dead set`, aborting the suite before a
+// single test runs. Respelling the names to dodge that predicate would be worse — it keeps a real
+// dependency while hiding it from the gate that exists to stop a still-referenced script being
+// archived. This test pins that the CLASS is closed (every USE of a family symbol resolves to the
+// single home), not that any particular carrier lives on. The same trap, for the same reason, is
+// documented at plugin/test/gap-routine-semantic-dedup-scan-read-file-join-root-pair.test.mjs:135.
+const FAMILY_SYMBOLS = ["canonicalJson", "canonicalValue", "canonicalJsonNullLeaves", "shallowSortedJson"];
 
-test("2 — every former carrier IMPORTS its contract from the shared lib (not merely deleted)", () => {
-  const missing = [];
-  for (const { file, symbol, gone } of CARRIERS) {
-    const code = codeOf(file);
-    const imported = new RegExp(
-      `import\\s*\\{[^}]*\\b${symbol}\\b[^}]*\\}\\s*from\\s*"\\./canonical-json-lib\\.ts"`,
-    ).test(rawCodeOf(file));
-    if (!imported) missing.push(`${file} (no import of ${symbol})`);
-    if (gone && gone.test(code)) missing.push(`${file} (retired declaration still present: ${gone})`);
+/** Names a file BINDS from the shared lib (`X`, and `orig as X` both bind `X`). */
+function libBindings(rawCode) {
+  const bound = new Set();
+  for (const m of rawCode.matchAll(LIB_IMPORT_RE)) {
+    for (const entry of m[1].split(",")) {
+      const parts = entry.trim().split(/\s+as\s+/);
+      const alias = (parts[1] ?? parts[0]).trim();
+      if (alias) bound.add(alias);
+    }
   }
-  assert.deepEqual(missing, [], `carriers not wired to ${LIB}:\n  ${missing.join("\n  ")}`);
+  return bound;
+}
+
+const LIB_IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"\.\/canonical-json-lib\.ts";?/g;
+
+test("2 — every USE of a family symbol under plugin/scripts is bound from the shared lib", () => {
+  const offenders = [];
+  for (const file of scriptTsFiles()) {
+    if (file === LIB) continue;
+    const code = rawCodeOf(file); // comment-blanked, whitespace preserved: identifier boundaries matter
+    // The import clause itself names the symbols it binds — scan USES with it removed, so a bare
+    // `orig` in `{ orig as alias }` is not mistaken for an unbound use.
+    const usage = code.replace(LIB_IMPORT_RE, "");
+    const used = FAMILY_SYMBOLS.filter((s) => new RegExp(`\\b${s}\\b`).test(usage));
+    if (used.length === 0) continue;
+    const bound = libBindings(code);
+    const unbounded = used.filter((s) => !bound.has(s));
+    if (unbounded.length > 0) {
+      offenders.push(`${file}: uses ${unbounded.join(", ")} without binding it from ${LIB}`);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `family symbols used outside ${LIB} without its import (deleted-but-not-extracted):\n  ${offenders.join("\n  ")}`,
+  );
+});
+
+// The two retired DECLARATIONS are invisible to the structural sweep (their identifiers differ), so
+// their absence is asserted over the whole scripts surface — per-carrier `gone` entries would
+// re-introduce exactly the bare-filename test-pins test 2 above exists to avoid.
+test("2 — the retired local declarations are gone from the whole scripts surface", () => {
+  const GONE = [
+    [/constsortValue=/, "execution-policy.ts's local sortValue arrow"],
+    [/function_canonicalJSON\(/, "proposal-convergence.ts's `_canonicalJSON`"],
+  ];
+  const offenders = [];
+  for (const file of scriptTsFiles()) {
+    const code = codeOf(file);
+    for (const [re, what] of GONE) if (re.test(code)) offenders.push(`${file}: ${what}`);
+  }
+  assert.deepEqual(offenders, [], `retired declarations reintroduced:\n  ${offenders.join("\n  ")}`);
 });
 
 // ── 3: the names carry the differences (both directions) ─────────────────────────────────────────
