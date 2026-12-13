@@ -1,7 +1,7 @@
 ---
 id: AC-979
 title: refresh 例程的生产见证必须区分『跑了一轮』与『产出了新载体』：连续两次只有 failed 的测量轮不得让主指标载体自证新鲜
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'),rl=require('readline');const
@@ -36,6 +36,17 @@ origin: readings.criteria[AC-978].criterion accepts action in {current,
   ACs (timeSeries streak 15, crossed at threshold 8) plus AC-977 (fail streak
   18) all wait on that unmoved carrier, so 'the routine produced rounds' is
   currently green while 'the carrier was produced' is false.
+activatedAt: 2026-12-13T00:16:26.150Z
+statusLog:
+  - at: 2026-12-13T00:16:26.150Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-978
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-13T00:16:26.150Z
 ---
