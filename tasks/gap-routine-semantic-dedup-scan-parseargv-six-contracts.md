@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parseargv-six-contracts
 title: "semantic-dedup-scan: parseArgv is not parseArgs under another name, and
   of the six only rework-predictors and runtime-usage-inventory are the same
   string-record loop while the othe"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
