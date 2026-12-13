@@ -55,37 +55,44 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
-import { parseGoalFile } from "../scripts/criterion-failure-attribution-check.ts";
+import { createGoalStore } from "../../packages/quay/src/core/goal-store.ts";
 import { runThroughputAbRefreshRound } from "../scripts/throughput-ab-refresh-routine.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CARRIER_REL = path.join(".quay", "quality-round.jsonl");
 
-/** The AC-978 goal file — matched by prefix because the file name carries CJK. */
-function goalFilePath() {
-  const dir = path.join(REPO_ROOT, "goals");
-  const hits = fs.readdirSync(dir).filter((f) => f.startsWith("AC-978") && f.endsWith(".md"));
+/** The AC-978 goal record as the GOAL STORE hands it out — the same reader the driver's judge runs
+ *  (`createGoalStore(goals).list()`), never a copy and never a hand-rolled parse of the file.
+ *
+ *  A YAML plain scalar folds its continuation lines with spaces; the store applies that parser, so
+ *  `criterion` here is byte-identical to what the driver executes. A hand-joined copy would differ
+ *  in every line break and prove nothing about the real judge.
+ *
+ *  Exactly ONE AC-978 record is REQUIRED: two carriers would make "the criterion" ambiguous while
+ *  every arm below still passed against whichever one the store happened to return first (hard rule
+ *  3b — an ambiguity must not wear the shape of a pass). */
+function ac978Record() {
+  const store = createGoalStore(path.join(REPO_ROOT, "goals"));
+  const records = store.list({ includeEvidence: false }).filter((g) => String(g.id) === "AC-978");
   assert.equal(
-    hits.length,
+    records.length,
     1,
-    `goals/AC-978-*.md must be exactly ONE carrier (found ${hits.length}: ${JSON.stringify(hits)}) — ` +
+    `goals/ must carry exactly ONE AC-978 record (found ${records.length}) — ` +
       "this test reads the criterion from the goal store, never from a copy",
   );
-  return path.join(dir, hits[0]);
+  const rec = records[0];
+  assert.equal(rec.id, "AC-978", "the carrier read must be the AC-978 goal record");
+  assert.ok(
+    typeof rec.criterion === "string" && rec.criterion.length > 0,
+    "the AC-978 goal record must carry a non-empty criterion — an empty/unparseable one is NOT a pass",
+  );
+  return rec;
 }
 
-/** The criterion as the goal store hands it out (`quay goal get AC-978 --json` ⇒ `.criterion`).
- *
- *  A YAML plain scalar folds its continuation lines with spaces; `parseGoalFile` runs the same
- *  parser the goal store does, so this is byte-identical to what the driver executes — a
- *  hand-joined copy would differ in every line break and prove nothing about the real judge. */
+/** The folded criterion text (`quay goal get AC-978 --json` ⇒ `.criterion`). */
 function criterionText() {
-  const parsed = parseGoalFile(fs.readFileSync(goalFilePath(), "utf8"));
-  assert.ok(parsed, "goals/AC-978-*.md must parse as a goal record — an unparseable carrier is NOT a pass");
-  assert.equal(parsed.id, "AC-978", "the carrier read must be the AC-978 goal record");
-  assert.ok(parsed.criterion.length > 0, "the AC-978 goal record must carry a non-empty criterion");
-  return parsed.criterion;
+  return ac978Record().criterion;
 }
 
 /** Strip the `node -e "` / `"` wrapper off the criterion, asserting it is the expected shape. */
