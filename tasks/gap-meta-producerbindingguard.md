@@ -52,3 +52,11 @@ AC-977 made .quay/throughput-ab.json bind producerSha, but the four main-metric 
 ## Definition of Done
 - [x] 上面的判据实跑通过，且判据本身能取假：两臂实跑 + 两个方向的负控（撤守卫 ⇒ 红并点名 stale 臂；守卫恒触发 ⇒ 红并点名 matched 臂），均已记录在上方读数里。
 - [x] 修的是既有机制而不是新建并行机制：复用 AC-977 已写进载体的 `producerBinding.producerSha`（载体侧与 refresh routine 一字未改），只在四个消费者的判据里补「读绑定 + 不匹配即拒判」；`producerSha:null` 的未绑定态同样 exit 3（硬规则 3b）。
+
+## Touches
+- plugin/scripts/throughput-ab.ts
+- goals/AC-968-goal-918-的主指标必须在生产载体上被测量-完整验收后-landed-tasks-h-的-a-b-读数-boots.md
+- goals/AC-973-goal-918-的护栏必须在与主指标同一生产载体上被读出-首次落地率-worker-rounds-per-task-p.md
+- goals/AC-974-goal-918-的退出条件-点估计至少-10-必须由两臂重算-相对提升-10-且与载体自带-claim-对账-而不只判.md
+- goals/AC-975-goal-918-的主指标必须按复杂度匹配-a-b-改进须在-changed-lines-touches-test-ti.md
+- tasks/gap-meta-producerbindingguard.md
