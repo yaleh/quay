@@ -2,7 +2,7 @@
 id: gap-ac979-carrier-measurement-witness
 title: AC-979 的 verified 只读载体年龄+生产者绑定、不读载体 evaluated：evaluated:false 的生产载体可被
   refresh 例程判成 current/verified 并假绿 AC-979 —— 把「是否测量」并入见证并按行为证假
-status: todo
+status: ready
 labels:
   - gap
   - mechanism
