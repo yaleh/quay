@@ -42,13 +42,14 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-13T13:07:0
   - 修后：detected=50 declared=46 exempt=4 unclassified=0 ⇒ `OK: every scan-type test is declared or exempt`，exit 0
 - `node --test --test-reporter=tap plugin/test/select-tests-for-touches.test.mjs` ⇒ `# tests 35 / # pass 35 / # fail 0`
 - `node --test --test-reporter=tap plugin/test/ac979-carrier-measurement-witness.test.mjs` ⇒ `# tests 9 / # pass 9 / # fail 0`（红的是声明，ac979 自身从未红）
+- 注：两条未勾项的 `（待外部）` 注解此前被内联反引号包住（`` `（待外部）` ``），`isExternalVerificationItem` 的位置判据（注解必须在**裸文本末尾**）读不到 ⇒ 本轮去掉反引号，注解形态改为裸尾。
 
 ## AC（draft）
 - [x] `node --test <上面列出的红文件>` 在 develop 上全绿 `（待本任务）`
-- [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0` `（待外部）`
+- [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0`（待外部）
 
 ## DoD（draft）
-- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线 `（待外部）`
+- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）
 
 ## ADR-007 暗轴
 - 该轴仍暗,理由:本任务只改 scan-scope 声明数据（把一条既有 scan-type 测试登记进 goals/ scope），不改任何包的依赖结构、不新增模块/抽象，因此没有可支付的 L_D/L_G 读数。
