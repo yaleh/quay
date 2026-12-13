@@ -1,7 +1,7 @@
 ---
 id: gap-capability-catalog-model-declaration-states-value
 title: capability-catalog-declarations 两条声明把 launcher/model 取值写死（应描述机制而非取值）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -51,3 +51,8 @@ REAL LANDING：两条声明的新文本进入 develop 的 `capability-catalog-de
 
 - plugin/scripts/capability-catalog-declarations.json
 - tasks/gap-capability-catalog-model-declaration-states-value.md
+## Needs-Human
+
+**执行 2026-12-13T16:25:05.546Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC4 声明仍可测：对 A1 落地后的脚本本体跑同一 grep ⇒ 0 命中（两半合起来证明「声明描述机制」与「载体确实不再抄值」同时成立；贴两条读数）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
