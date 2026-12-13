@@ -81,12 +81,33 @@ status 读不出（`git show develop:tasks/<id>.md` 失败）⇒ 同上红步，
 **测试读数**：`node --test plugin/test/worker-driver-fan-in-s06.test.mjs` ⇒ `# tests 15 / # pass 15 / # fail 0`
 （新增 4 个：事故回放 / 非 done / 状态读不出 / worktree 在位路径逐字不变）。
 
+**AC4 读数**：`bash scripts/test.sh --for-task gap-fan-in-lock-recheck-worktree-absent-already-landed --allow-thin`
+⇒ **exit 0**，`# tests 180 / # pass 179 / # fail 0 / # skipped 1`；其中新增的 4 个用例全绿：
+
+```
+✔ AC1/AC3 … 事故回放：等锁期间 worktree 被删 + mergeTarget 上已 done ⇒ landed-already，⛔ 无 merge-develop / ⛔ 无 exit 128 / ⛔ 不跑 suite (93.3ms)
+✔ AC2 (负控制) — worktree 缺失 + mergeTarget 上非 done ⇒ worktree-absent（⛔ 不得判 landed-already、⛔ 不得判 suite 红） (73.5ms)
+✔ AC2 (负控制) — status 读不出 ⇒ worktree-absent 的 reason 写 not-evaluated（⛔ 缺值不得当 done） (82.8ms)
+✔ AC2 (负控制) — worktree 在位 ⇒ 原路径逐字不变（⛔ 即使 mergeTarget 上 status=done 也不提前判 landed-already） (50.7ms)
+```
+
+**生产入口读数（fresh 进程 = driver 实际用的那条路）**：`worker-driver.ts --mechanical-fan-in --task gap-mfh
+--worktree <已删> --root <repo> --json`（夹具任务在 develop 上已 done）⇒
+
+```
+EXIT: 0
+OUTCOME: landed-already | step: null | landedSha: 45e8066f5ce790f655f1849612a0aaa4c494f18e
+```
+
+即：出口码按「是否已落地」给 0（`isLandedFanInOutcome`），而 stdout 里写下的仍是**原始取值** `landed-already`
+（⛔ 不被折成 `landed`，⛔ 不被 `spawnMechanicalFanIn` 的输出解析判成 `parse-mechanical-fan-in`）。
+
 ## AC
 
 - [x] AC1 持锁后复核 worktree，产出 `landed-already` / `worktree-absent` 两个独立 verdict。
 - [x] AC2 负控制：worktree 缺失 + 非 done 不得 `landed-already`；worktree 存在路径逐字不变。
 - [x] AC3 事故回放：双 fan-in 夹具的第二次不再产生 `merge-develop exit 128`（贴 step trace）。
-- [ ] AC4 `scripts/test.sh --for-task gap-fan-in-lock-recheck-worktree-absent-already-landed` exit 0。
+- [x] AC4 `scripts/test.sh --for-task gap-fan-in-lock-recheck-worktree-absent-already-landed` exit 0。
 
 ## DoD
 
