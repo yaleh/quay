@@ -50,20 +50,105 @@ $ node --experimental-strip-types plugin/scripts/ready-pool-check.ts \
 
 ## AC
 
-- [ ] AC1 正控制：`quay task check <依赖已满足的任务>` 仍报 PASS（exit 0），reason 与改前同义。
-- [ ] AC2 负控制（runnable，贴输出）：对一条 `depends_on` 指向 non-done 任务的任务跑 `quay task check <id>`，必须以非 0 退出并**列出 `blockingDeps` 清单**；⛔ 不得再打印 "eligible to move to ready"。
-- [ ] AC3 execute→done 闸同款：一条 AC/DoD 全勾、活前置未 done 的任务，`task check` 必须失败并点名 blocking 前置（不再只由 `it0-split-or-commit-check.ts` 拦）。
-- [ ] AC4 单一判据：依赖判定复用 `plugin/scripts/driver-filters.ts` 的 `judgeDeps` / `judgeDepStatus`（`depsReadinessFor` / `depsReadyFor` / `findUnmetDependency` 已共用这一份）。⚠️ store 不能 import `plugin/**`（`plugin/scripts/import-graph-check.ts` 的反向边棘轮为 0），须把**规则**上移到两层都能 import 的 kernel 叶（`packages/quay/src/kernel/`，先例：`frontmatterDependsOnOrNull`），由两层各自 import 同一 function object。⛔ 不写第三份；贴 `grep -n "judgeDeps\|judgeDepStatus"` 的调用点清单。
-- [ ] AC5 缺值口径：`depends_on` 缺键（`null`）与显式 `[]` 都不得报阻塞；`depends_on` 指向不存在/读不出的任务必须 fail-closed 报阻塞（⛔ 不得当成 done）。
-- [ ] AC6 `bash scripts/test.sh --for-task gap-task-check-gates-blind-to-dependency-readiness exit 0`。
+- [x] AC1 正控制：`quay task check <依赖已满足的任务>` 仍报 PASS（exit 0），reason 与改前同义。
+- [x] AC2 负控制（runnable，贴输出）：对一条 `depends_on` 指向 non-done 任务的任务跑 `quay task check <id>`，必须以非 0 退出并**列出 `blockingDeps` 清单**；⛔ 不得再打印 "eligible to move to ready"。
+- [x] AC3 execute→done 闸同款：一条 AC/DoD 全勾、活前置未 done 的任务，`task check` 必须失败并点名 blocking 前置（不再只由 `it0-split-or-commit-check.ts` 拦）。
+- [x] AC4 单一判据：依赖判定复用 `plugin/scripts/driver-filters.ts` 的 `judgeDeps` / `judgeDepStatus`（`depsReadinessFor` / `depsReadyFor` / `findUnmetDependency` 已共用这一份）。⚠️ store 不能 import `plugin/**`（`plugin/scripts/import-graph-check.ts` 的反向边棘轮为 0），须把**规则**上移到两层都能 import 的 kernel 叶（`packages/quay/src/kernel/`，先例：`frontmatterDependsOnOrNull`），由两层各自 import 同一 function object。⛔ 不写第三份；贴 `grep -n "judgeDeps\|judgeDepStatus"` 的调用点清单。
+- [x] AC5 缺值口径：`depends_on` 缺键（`null`）与显式 `[]` 都不得报阻塞；`depends_on` 指向不存在/读不出的任务必须 fail-closed 报阻塞（⛔ 不得当成 done）。
+- [x] AC6 `bash scripts/test.sh --for-task gap-task-check-gates-blind-to-dependency-readiness exit 0`。
 
 ## DoD
 
 在一个真实 workspace（claudecodeui 或本仓库）里，对一条**真实存在**的阻塞任务贴出 `task check` 的 before/after 两段输出：before 是当前的 "PASS — eligible to move to ready"，after 是带 `blockingDeps` 的失败读数；并附 `ready-pool-check --targeted <同一 id> --json` 的 `depsReady` / `blockingDeps` 作为对照，证明两个判据现在同结论。fixture 单测只算必要不充分。
 
-- [ ] AC1–AC6 全绿并贴读数。
-- [ ] `task_write` 的写路径与 CAS 语义逐字未变。
-- [ ] 未把 `role` 双源 / round-trip 缺失顺手改（它们是观察项，另有归属）。
+- [x] AC1–AC6 全绿并贴读数。
+- [x] `task_write` 的写路径与 CAS 语义逐字未变。
+- [x] 未把 `role` 双源 / round-trip 缺失顺手改（它们是观察项，另有归属）。
+
+## Evidence
+
+实现（两个 commit 内的代码面）：`packages/quay/src/kernel/frontmatter.ts` 新增 `DepVerdict` / `DepsReadiness` / `judgeDepStatus` / `judgeDeps`（**唯一实现**，其上是同一个 `depends_on` 投影 `frontmatterDependsOnOrNull`）⇒ `plugin/scripts/driver-filters.ts` 删除本地函数体、改为 `export { judgeDeps, judgeDepStatus }` 的 re-export ⇒ `packages/quay-native/src/store.ts` 的 `depsReadinessForTask()` 直接 import kernel；`check()` 的两个闸各加一条只读判据，结果里新增 `depsReady` / `doneDeps` / `supersededDeps` / `blockingDeps` 四个读数。
+
+### AC2 真实读数（claudecodeui 工作区，`gap-agy-direct-edit-real-acceptance`，前置 `gap-agy-direct-edit-send-integration` status=`ready`）
+
+before（主检出旧代码）：
+
+```
+$ QUAY_NATIVE_TASKS_DIR=/home/yale/work/claudecodeui/tasks quay task check gap-agy-direct-edit-real-acceptance
+gap-agy-direct-edit-real-acceptance: PASS — all required artifacts present; eligible to move to ready
+exit=0
+```
+
+after（本 worktree 代码，同一 tasks dir）：
+
+```
+$ QUAY_NATIVE_TASKS_DIR=/home/yale/work/claudecodeui/tasks node --experimental-strip-types \
+    <worktree>/packages/quay-native/bin/quay-native.ts task check gap-agy-direct-edit-real-acceptance
+gap-agy-direct-edit-real-acceptance: FAIL — 1 depends_on prerequisite(s) not satisfied:
+  gap-agy-direct-edit-send-integration (status: ready) — a task may not become ready while a LIVE
+  prerequisite is not done/superseded
+exit=1
+```
+
+对照（同一 id、同一天，派发闸）：
+
+```
+$ node --experimental-strip-types plugin/scripts/ready-pool-check.ts \
+    --root /home/yale/work/claudecodeui --targeted gap-agy-direct-edit-real-acceptance --json
+{"eligible": false, "checks": {"fourArtifacts": true, "depsReady": false, "depsDone": [],
+  "supersededDeps": [], "blockingDeps": ["gap-agy-direct-edit-send-integration"], "selfTouchOk": true}}
+```
+
+⇒ 两个判据现在同结论（同为失败，同一个 `blockingDeps` id）。
+
+### AC3 真实读数（本仓库，`gap-task-create-dedup-preflight`：AC 5/5 勾、DoD 3/3 勾、前置 `gap-registry-bare-filename-scan-check-delta-tier-change` status=`ready`）
+
+before（主检出旧代码）：
+
+```
+$ QUAY_NATIVE_TASKS_DIR=/data/home/yale/work/quay/tasks quay task check gap-task-create-dedup-preflight
+gap-task-create-dedup-preflight: PASS — all AC and DoD checkboxes checked; eligible to move to done
+exit=0
+```
+
+after（本 worktree 代码）：
+
+```
+gap-task-create-dedup-preflight: FAIL — AC and DoD checkboxes complete, but 1 depends_on
+  prerequisite(s) still not done: gap-registry-bare-filename-scan-check-delta-tier-change
+  (status: ready) — a task may not move to done while a LIVE prerequisite is not done/superseded
+exit=1
+```
+
+### AC1 真实读数（正控制，本仓库 `gap-prompt-compact-pilot`，两个前置均 `done`）
+
+```
+$ QUAY_NATIVE_TASKS_DIR=/data/home/yale/work/quay/tasks node --experimental-strip-types \
+    <worktree>/packages/quay-native/bin/quay-native.ts task check gap-prompt-compact-pilot
+gap-prompt-compact-pilot: PASS — all required artifacts present; eligible to move to ready
+exit=0
+```
+
+### AC5 读数（fixture 单测，`packages/quay-native/test/store.test.mjs`）
+
+`deps AC5: absent / explicit [] never block; a DANGLING prerequisite fails closed (never counted as done)` —— 缺键（`store.get(...).depends_on === null`）与显式 `[]` 都 `ok:true, depsReady:true, blockingDeps:[]`；`depends_on: [DEP-THAT-DOES-NOT-EXIST]` ⇒ `ok:false, blockingDeps:["DEP-THAT-DOES-NOT-EXIST"]`，reason 写 `(status: missing)`（fail-closed，⛔ 不当成 done）。
+
+### AC4 调用点清单（`grep -n "judgeDeps\|judgeDepStatus"`，按消费者）
+
+- 定义（唯一实现）：`packages/quay/src/kernel/frontmatter.ts:181 judgeDepStatus` / `:190 judgeDeps`。
+- re-export（同一 function object）：`plugin/scripts/driver-filters.ts:156`。
+- 消费者：`plugin/scripts/driver-filters.ts:166`（`allDepsDone`，供 `depsSatisfied` 谓词）、`plugin/scripts/ready-pool-check.ts:2482`（`depsReadinessFor`）、`plugin/scripts/it0-split-or-commit-check.ts:432`（`DEP-DONE-IFF-DEPS`）、`plugin/scripts/portfolio-choice.ts:91`（`findUnmetDependency`）、`plugin/scripts/meta-driver.ts:804`、`plugin/scripts/dispatch-gap-profile.ts:621`、`plugin/scripts/worker-driver.ts:2477`、**新增** `packages/quay-native/src/store.ts:2134`（`depsReadinessForTask`，两个闸共用）。
+- 单一来源判据（取假）：`store.test.mjs` 的 `deps AC4` 断言 `pluginJudgeDeps === kernelJudgeDeps`、`pluginJudgeDepStatus === kernelJudgeDepStatus`（**对象同一性**，不是行为等价——重新长出第二份函数体会让它变红）。
+
+### AC6 读数
+
+```
+$ bash scripts/test.sh --for-task gap-task-check-gates-blind-to-dependency-readiness --allow-thin
+exit=0   （含 scoped 静态检查全绿 + 存储 gate 单测 31/31，其中新增 6 条 deps 用例全 ✔）
+$ node --experimental-strip-types --test plugin/test/driver-filters.test.mjs
+ℹ tests 103  ℹ pass 103  ℹ fail 0
+$ for d in packages/*/; do npx tsc --noEmit -p "$d"; done   # 四个包全绿
+```
 
 ## Touches
 
@@ -71,6 +156,7 @@ $ node --experimental-strip-types plugin/scripts/ready-pool-check.ts \
 - packages/quay-native/src/store.ts
 - packages/quay-native/test/store.test.mjs
 - packages/quay/src/kernel/frontmatter.ts
+- plugin/scripts/driver-filters.ts
 
 ## Dark Axis
 
