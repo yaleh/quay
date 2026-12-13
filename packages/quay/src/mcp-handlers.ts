@@ -9,8 +9,10 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import path from "node:path";
 import { loadConfig, activeProvider } from "./config.ts";
+// DIR-103-C: the per-provider `acceptance_env` resolver is Core-shared (one
+// implementation for the CLI's 4 call sites and this MCP surface).
+import { resolveAcceptanceEnvFile } from "./provider-env.ts";
 import { type ProviderClient } from "./provider-client.ts";
 import { composePayload, deliverTrigger } from "./action.ts";
 import { QUAY_VERSION } from "./version.ts";
@@ -621,19 +623,11 @@ export function registerGateHandlers(
   // illegal transition attempted via promote/retreat, missing/empty
   // `retreat` reason).
 
-  // DIR-103-C — MCP-side per-provider `acceptance_env` resolution (per-surface
-  // helper duplicated from bin/quay.ts — see that file's own
-  // resolveAcceptanceEnvFile). Defined inside registerGateHandlers so it
-  // closes over `cfg`; explicit `providerId` rather than implicit active-id.
-  // Relative paths resolve against cfg.workspaceRoot. Returns undefined when
-  // the provider has no `acceptance_env` key.
-  function resolveAcceptanceEnvFile(providerId: string | undefined): string | undefined {
-    const provider = activeProvider(cfg, providerId);
-    if (typeof provider.acceptance_env !== "string" || provider.acceptance_env.trim() === "") {
-      return undefined;
-    }
-    return path.resolve(cfg.workspaceRoot, provider.acceptance_env);
-  }
+  // DIR-103-C — the MCP side deliberately has NO local `acceptance_env`
+  // resolver: `resolveAcceptanceEnvFile(cfg, provider)` comes from the shared
+  // Core module (./provider-env.ts), the same function the CLI's 4 call sites
+  // delegate to. The only per-surface step here is picking WHICH provider (an
+  // explicit `providerId` rather than the implicit active id).
 
   // gate_run — mirrors `quay gate <task-id> [--gate <name>]`. Default gate
   // is "acceptance" at the MCP-tool layer only, matching the CLI's own
@@ -679,10 +673,11 @@ export function registerGateHandlers(
         // highest precedence; set it here so gate_run reaches parity with the CLI `--timeout`.
         if (timeoutMs !== undefined) process.env.QUAY_ACCEPTANCE_TIMEOUT_MS = String(timeoutMs);
         // DIR-103-C: pin QUAY_ACCEPTANCE_ENV from the selected provider's
-        // acceptance_env config key — mirrors resolveAcceptanceEnvFile + the
-        // cwd branch's explicit-override-wins: a pre-set env var wins; never
-        // clobber. Falls through to resolveRunnerOptions which reads this env var.
-        const envFile = resolveAcceptanceEnvFile(provider);
+        // acceptance_env config key — the SAME shared resolver the CLI uses
+        // (./provider-env.ts), with the cwd branch's explicit-override-wins:
+        // a pre-set env var wins; never clobber. Falls through to
+        // resolveRunnerOptions which reads this env var.
+        const envFile = resolveAcceptanceEnvFile(cfg, activeProvider(cfg, provider));
         if (envFile && !process.env.QUAY_ACCEPTANCE_ENV) {
           process.env.QUAY_ACCEPTANCE_ENV = envFile;
         }
