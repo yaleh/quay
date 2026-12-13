@@ -17,12 +17,16 @@
 //   排除】它。该角色 2026-09-19 从 capability-catalog.sh 迁到 capability-catalog-declarations.json
 //   （gap-arch-catalog-declarations-leave-bash），排除集合随之迁移 —— 见 EXCLUDED_CARRIER_BASENAMES。
 //
-// 三种模式：
+// 四种模式：
 //   --scan                      扫描裸文件名引用（默认）。人读输出，含真样本命中前 3 条实际内容。
 //   --scan --json               机器可读 JSON（{refs:[{script,carriers:[{file,line,snippet}]}]}）。
 //   --dead-set [--write <path>] 按 §12d 重算死集：报 before/after 两个数字 + 被摘出对象清单，
 //                               写机器可读结果文件（默认 docs/analysis/dead-set-recomputed.json）。
-//   --check                     套件门（生产调用点）：真样本 canary + 死集一致性；exit 0/1/3。
+//   --check                     套件门（全量 suite 的调用点，逐字保留）：真样本 canary + 死集一致性；exit 0/1/3。
+//   --check-delta [<base>]      SCOPED 门（change 档的调用点）：只判【本次 delta 触及的文件】里的引用，
+//                               对已提交死集求交。事故形态（新增测试按裸文件名 pin 了死集脚本）在
+//                               worker 还在场时即红，而不是等全量 suite 在 worker 退出后才红。
+//                               读数四态：pass(0) / fail(1) / not-applicable(3) / not-evaluated(3)。
 //
 // 执行读数（AC4 手工实测法）：--dead-set 的「三天零执行」侧由本脚本【自含】三层 transcript 普查
 //   （顶层 <sessionsDir>/*.jsonl + <session>/subagents/*.jsonl + <session>/subagents/workflows/<run>/agent-*.jsonl，
@@ -30,7 +34,7 @@
 //   读数系统性偏低，SPEC §11b）。窗口默认 --since = 72h 前、--until = now，用 --since/--until 覆盖。
 //
 // Run:
-//   node --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts [--scan|--dead-set|--check] \
+//   node --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts [--scan|--dead-set|--check|--check-delta] \
 //       [--root <dir>] [--sessions-dir <dir>] [--since <iso>] [--until <iso>] [--json] [--write <path>]
 
 import fs from "node:fs";
@@ -51,6 +55,7 @@ export { maskComments };
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
 import { flagValue, isDirectEntry } from "./gate-script-base.ts";
+import { git, nonEmptyLines } from "./git-runner.ts";
 import { repoRoot } from "./repo-root.ts";
 // SCRIPTS_DIR_REL / listScriptBasenames now live in fs-walk.ts (`.quay/routine-findings.jsonl`
 // finding `list-script-basenames-diverged-under-one-name`, routine `semantic-dedup-scan`, runId
@@ -605,6 +610,53 @@ const SOURCE_BUILTIN_RE = /(?:^|[;&|()\s])(?:source|\.)\s+(?:["'])?[^"'\s;&|()]*
  *  `node plugin/scripts/<name>`）。.quay/ 被 walk 跳过，故单独读文件。 */
 const CONFIG_GATE_RE = /(?:script|command):\s*"[^"\n]*plugin\/scripts\/([A-Za-z0-9._-]+)/g;
 
+/** ① source-builtin 的判据（一个载体文本 → 被 source 的脚本）。⛔ 单一实现：whole-store 的
+ *  collectExtraRefs 与 delta 模式共用它，否则两条判据会各自沿用同一名字漂移开（硬规则 5b）。 */
+export function scanSourceBuiltinRefs(rel: string, text: string, scriptSet: Set<string>): ExtraRef[] {
+  const ext = path.extname(rel);
+  const cleaned = ext === ".md" || ext === ".yml" || ext === ".yaml" ? text : codeOnlyText(text);
+  const out: ExtraRef[] = [];
+  SOURCE_BUILTIN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SOURCE_BUILTIN_RE.exec(cleaned)) !== null) {
+    if (!scriptSet.has(m[1])) continue;
+    // m.index 落在前导边界（如行首 \n）上，line/snippet 会指向上一行；改用脚本名实参的位置定位。
+    const nameIdx = cleaned.indexOf(m[1], m.index);
+    out.push({
+      script: m[1],
+      carrier: { file: rel, line: lineOf(cleaned, nameIdx), snippet: snippetOf(cleaned, nameIdx) },
+      kind: "source-builtin",
+    });
+  }
+  return out;
+}
+
+/** ② test-pin 的判据（测试文件里以裸文件名做存在性钉）。单一实现，whole-store 与 delta 共用。 */
+export function scanTestPinRefs(rel: string, text: string, scriptSet: Set<string>): ExtraRef[] {
+  return extractBareFilenameLiterals(text, scriptSet).map((hit) => ({
+    script: hit.value,
+    carrier: { file: rel, line: hit.line, snippet: hit.snippet },
+    kind: "test-pin" as const,
+  }));
+}
+
+/** ③ config-gate 的判据（.quay/config.yml 的 script:/command: 路径）。单一实现。 */
+export function scanConfigGateRefs(rel: string, text: string, scriptSet: Set<string>): ExtraRef[] {
+  const cleaned = text.split("\n").map((l) => (/^\s*#/.test(l) ? "" : l)).join("\n");
+  const out: ExtraRef[] = [];
+  CONFIG_GATE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CONFIG_GATE_RE.exec(cleaned)) !== null) {
+    if (!scriptSet.has(m[1])) continue;
+    out.push({
+      script: m[1],
+      carrier: { file: rel, line: lineOf(cleaned, m.index), snippet: snippetOf(cleaned, m.index) },
+      kind: "config-gate",
+    });
+  }
+  return out;
+}
+
 /**
  * 收集 §12e 闭包漏认的四类引用。返回的每个 ExtraRef 带载体行号/snippet，供 --check 逐条打印样本
  * 命中（AC1）与 --dead-set 重算（AC3）。
@@ -622,7 +674,6 @@ export function collectExtraRefs(root: string, scripts: string[]): ExtraRef[] {
     const base = path.basename(abs);
     if (EXCLUDED_CARRIER_BASENAMES.has(base)) continue;
     if (TEST_FILE_RE.test(base)) continue;
-    const ext = path.extname(abs);
     const rel = path.relative(root, abs).split(path.sep).join("/");
     let text: string;
     try {
@@ -630,14 +681,7 @@ export function collectExtraRefs(root: string, scripts: string[]): ExtraRef[] {
     } catch {
       continue;
     }
-    const cleaned = ext === ".md" || ext === ".yml" || ext === ".yaml" ? text : codeOnlyText(text);
-    SOURCE_BUILTIN_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = SOURCE_BUILTIN_RE.exec(cleaned)) !== null) {
-      // m.index 落在前导边界（如行首 \n）上，line/snippet 会指向上一行；改用脚本名实参的位置定位。
-      const nameIdx = cleaned.indexOf(m[1], m.index);
-      add(m[1], rel, lineOf(cleaned, nameIdx), snippetOf(cleaned, nameIdx), "source-builtin");
-    }
+    out.push(...scanSourceBuiltinRefs(rel, text, scriptSet));
   }
 
   // ② test-pin：plugin/test/**/*.{mjs,ts,cjs,js} 里的裸文件名（存在性钉）。
@@ -651,9 +695,7 @@ export function collectExtraRefs(root: string, scripts: string[]): ExtraRef[] {
       } catch {
         continue;
       }
-      for (const hit of extractBareFilenameLiterals(text, scriptSet)) {
-        add(hit.value, rel, hit.line, hit.snippet, "test-pin");
-      }
+      out.push(...scanTestPinRefs(rel, text, scriptSet));
     }
   }
 
@@ -664,12 +706,7 @@ export function collectExtraRefs(root: string, scripts: string[]): ExtraRef[] {
     try {
       cfg = fs.readFileSync(cfgPath, "utf8");
     } catch { /* ignore */ }
-    const cleanedCfg = cfg.split("\n").map((l) => (/^\s*#/.test(l) ? "" : l)).join("\n");
-    CONFIG_GATE_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = CONFIG_GATE_RE.exec(cleanedCfg)) !== null) {
-      add(m[1], ".quay/config.yml", lineOf(cleanedCfg, m.index), snippetOf(cleanedCfg, m.index), "config-gate");
-    }
+    out.push(...scanConfigGateRefs(".quay/config.yml", cfg, scriptSet));
   }
 
   // ④ wrapper-delegate：同名 .sh/.ts 对，其中 .sh 在非注释位置委托给 .ts（node "$(dirname "$0")/<name>.ts"、
@@ -949,6 +986,403 @@ export function recomputeDeadSet(
   };
 }
 
+// ── delta 模式（change 档 / scoped 运行；gap-registry-bare-filename-scan-check-delta-tier-change）───
+//
+// WHY A DELTA MODE AT ALL: the whole-store `--check` judges the WHOLE repo, so it must stay in the
+// full-suite gate (tier=full). But the incident class it exists to catch is DELTA-SHAPED: a task adds
+// a test that pins a dead-set script by bare filename (`canonical-json`, 2026-12-13 — RED: referenced
+// script(s) still in dead set, 0 tests executed). With tier=full that verdict only arrives at the
+// FULL suite, i.e. after the worker has exited; the scoped gate the worker actually runs said nothing.
+// The fix is not "make the whole-store scan run on every task" (that is the cost the full tier avoids);
+// it is to run the SAME predicated collectors over only the files this change touched, and intersect
+// with the SAME committed dead set. Cost is proportional to the delta, so the checker can be
+// tier=change and run on every scoped gate that touches its objects.
+//
+// ⛔ NOT a second predicate: every kind is collected through the SAME per-kind scanner the whole-store
+// pass uses (scanSourceBuiltinRefs / scanTestPinRefs / scanConfigGateRefs / scanCarrier). A second copy
+// of "what counts as a bare-filename reference" is exactly the drift this repo keeps paying for.
+//
+// FOUR DISTINCT READINGS (hard rule 3b — "nothing to judge" must not be shaped like "passed"):
+//   pass            exit 0  the delta's references were judged and none is in the dead set
+//   fail            exit 1  either a referenced script is in the dead set, or the predicate canary broke
+//   not-applicable  exit 3  no changed file is a scan object ⇒ nothing was judged (⛔ not a pass)
+//   not-evaluated   exit 3  could not judge at all (no base ref / git failed / dead-set absent)
+
+/** delta 基线的候选次序。⛔ 这是【基线名】的优先次序，不是检查器/文件清单——`develop` 是 quay 的
+ *  权威基线（CLAUDE.md 分支模型），其余为分支模型不同的树的兜底。 */
+export const DELTA_BASE_CANDIDATES = ["develop", "origin/develop", "main", "origin/main", "master"];
+
+/** delta 扫描会读的扩展名（与 walkSourceFiles 的集合一致，另加裸文件名 JSON 载体）。 */
+const DELTA_SOURCE_EXTS = new Set([".ts", ".mjs", ".js", ".sh", ".md", ".yml", ".yaml"]);
+const ROOT_JSON_NON_CARRIERS = new Set(["package.json", "package-lock.json", "tsconfig.json"]);
+
+export interface DeltaBase {
+  ref: string;
+  sha: string;
+}
+
+/** 解析 delta 基线：候选里第一个能被 `git rev-parse --verify` 解析成 commit 的 ref。全灭 ⇒ null
+ *  （调用方给独立的 not-evaluated 读数，⛔ 不得回落成「检查通过」，硬规则 3b）。 */
+export function resolveDeltaBase(root: string): DeltaBase | null {
+  for (const ref of DELTA_BASE_CANDIDATES) {
+    const r = git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    const sha = r.stdout.trim();
+    if (r.status === 0 && sha) return { ref, sha };
+  }
+  return null;
+}
+
+export interface DeltaFiles {
+  ok: boolean;
+  files: string[];
+  committed: number;
+  untracked: number;
+  error?: string;
+}
+
+/**
+ * delta 文件集 = `git diff --name-only <base>...HEAD` ∪ `git ls-files --others --exclude-standard`。
+ *  - three-dot ⇒ 从 merge-base 起算（只算本分支自己的改动，不含 base 侧新提交）；
+ *  - untracked 也计入：事故形态（新增测试 pin 死集脚本）常常在【提交之前】就先跑 scoped 门，只读
+ *    已提交 diff 会把这一类静默漏掉；gitignored 的路径不在其中（--exclude-standard）。
+ */
+export function collectDeltaFiles(root: string, base: string): DeltaFiles {
+  const diff = git(root, ["diff", "--name-only", `${base}...HEAD`]);
+  if (diff.status !== 0) {
+    return {
+      ok: false,
+      files: [],
+      committed: 0,
+      untracked: 0,
+      error: diff.stderr.trim() || `git diff exit ${diff.status}`,
+    };
+  }
+  const committed = nonEmptyLines(diff.stdout);
+  const un = git(root, ["ls-files", "--others", "--exclude-standard"]);
+  const untracked = un.status === 0 ? nonEmptyLines(un.stdout) : [];
+  const files = [...new Set([...committed, ...untracked].map(normalizeRepoRel))].filter(Boolean).sort();
+  return { ok: true, files, committed: committed.length, untracked: untracked.length };
+}
+
+/** repo-relative 路径规范化（`./`、反斜杠、尾斜杠）。 */
+function normalizeRepoRel(p: string): string {
+  return String(p).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+/** 三态退出码里「未评估」那一档，与 checker-cost-lib.sh 的 RUN_CHECKER_EXIT_NOT_EVALUATED（3）同一
+ *  约定（0=pass / 3=未评估 / 其它=red）。⛔ 常量声明一次、名字带出处，不把裸 3 散在判定点里。 */
+export const EXIT_NOT_EVALUATED = 3;
+
+/**
+ * 一个 delta 文件是否会被 whole-store 扫描器读到（= 是不是「扫描对象」）。判定复用同一组跳过规则：
+ * root 之下任一目录段命中 SKIP_DIR_NAMES ⇒ 不看；显式排除的登记处（capability-catalog 的声明数据 /
+ * 本扫描器自己）⇒ 不看。`.quay/config.yml` 是 walk 跳过、但 config-gate 分支单独读取的例外。
+ */
+export function isDeltaScanObject(relFile: string): boolean {
+  const p = normalizeRepoRel(relFile);
+  if (!p) return false;
+  if (p === ".quay/config.yml") return true;
+  const segs = p.split("/");
+  const base = segs[segs.length - 1] ?? "";
+  if (EXCLUDED_CARRIER_BASENAMES.has(base)) return false;
+  if (segs.slice(0, -1).some((s) => SKIP_DIR_NAMES.has(s))) return false;
+  const ext = path.extname(base);
+  if (ext === ".json") return true;
+  if (CODE_CARRIER_EXTENSIONS.has(ext)) return true;
+  return DELTA_SOURCE_EXTS.has(ext);
+}
+
+export interface DeltaScanResult {
+  /** delta 里真正被读取的文件（repo-relative）。空 ⇒ not-applicable。 */
+  scannedFiles: string[];
+  refs: BareRef[];
+  extraRefs: ExtraRef[];
+  allReferencedScripts: string[];
+}
+
+/** 把 delta 文件过一遍与 whole-store 相同的判据。删除的文件（diff 里是 D）读不到 ⇒ 跳过：删除
+ *  不可能【新增】一条引用，所以跳过是安全的。 */
+export function scanDeltaObjects(root: string, relFiles: string[]): DeltaScanResult {
+  const scripts = listScriptBasenames(root);
+  const known = new Set(scripts);
+  const byScript = new Map<string, BareRefCarrier[]>();
+  const extraRefs: ExtraRef[] = [];
+  const scannedFiles: string[] = [];
+  const addRef = (script: string, carrier: BareRefCarrier) => {
+    const list = byScript.get(script) ?? [];
+    list.push(carrier);
+    byScript.set(script, list);
+  };
+  for (const raw of [...relFiles].map(normalizeRepoRel).sort()) {
+    if (!isDeltaScanObject(raw)) continue;
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(root, raw), "utf8");
+    } catch {
+      continue; // deleted-in-delta (or unreadable) — a deletion cannot ADD a reference
+    }
+    scannedFiles.push(raw);
+    const base = path.basename(raw);
+    const ext = path.extname(base);
+    const isTestPin = TEST_FILE_RE.test(base) && raw.startsWith("plugin/test/");
+    // ① 裸文件名载体（与 listCarrierFiles 同判据：JSON 载体 / registry 命名代码载体）。
+    const isJsonCarrier = ext === ".json" && !ROOT_JSON_NON_CARRIERS.has(raw);
+    const isCodeCarrier = CODE_CARRIER_EXTENSIONS.has(ext) && REGISTRY_NAME_RE.test(base);
+    if (isJsonCarrier || isCodeCarrier) {
+      for (const hit of scanCarrier(raw, text, known)) {
+        // 自引用（脚本判自己是不是主入口）不算引用——同 scanBareFilenameRefs 的过滤器。
+        if (raw === `${SCRIPTS_DIR_REL}/${hit.script}`) continue;
+        addRef(hit.script, hit.carrier);
+      }
+    }
+    // ② test-pin（只认 plugin/test/**，与 collectExtraRefs ② 同判据）。
+    if (isTestPin) extraRefs.push(...scanTestPinRefs(raw, text, known));
+    // ③ source-builtin（与 collectExtraRefs ① 同判据；测试文件与 JSON 不走这一路）。
+    if (!TEST_FILE_RE.test(base) && ext !== ".json") {
+      extraRefs.push(...scanSourceBuiltinRefs(raw, text, known));
+    }
+    // ④ config-gate（与 collectExtraRefs ③ 同判据）。
+    if (raw === ".quay/config.yml") extraRefs.push(...scanConfigGateRefs(raw, text, known));
+    // ⑤ wrapper-delegate —— 只取【本次改动引入】的方向：被改的 `X.sh` 委托给 `X.ts` ⇒ X.ts 是被引用
+    //    方。反向（X.ts 被改 ⇒ 未改动的 X.sh 引用它）不是 delta 引入的，不计。
+    if (path.dirname(raw) === SCRIPTS_DIR_REL && ext === ".sh") {
+      const tsName = `${base.slice(0, -3)}.ts`;
+      if (known.has(tsName) && codeOnlyText(text).includes(tsName)) {
+        extraRefs.push({
+          script: tsName,
+          carrier: { file: raw, line: 1, snippet: `wrapper-delegate pair: ${base} ⇄ ${tsName}` },
+          kind: "wrapper-delegate",
+        });
+      }
+    }
+  }
+  const refs: BareRef[] = [...byScript.entries()]
+    .map(([script, carriers]) => ({ script, carriers }))
+    .sort((a, b) => a.script.localeCompare(b.script));
+  const allReferencedScripts = [
+    ...new Set([...refs.map((r) => r.script), ...extraRefs.map((r) => r.script)]),
+  ].sort();
+  return { scannedFiles, refs, extraRefs, allReferencedScripts };
+}
+
+export interface DeltaCanary {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/**
+ * delta 谓词的【能取假的正样本】：把已知真样本放进一条内存里的合成载体，过与 delta 相同的那两个
+ * 收集器。0 命中 ⇒ 谓词（或脚本全域）坏了 ⇒ 报红，⛔ 不得判「本次没有此类引用」。
+ * 两条臂分别守载体臂（scanCarrier / 字面量解析）与测试钉臂（extractBareFilenameLiterals），
+ * 也就是事故形态本身经过的那两条。
+ */
+export function runDeltaCanaries(knownNames: Set<string>): DeltaCanary[] {
+  const out: DeltaCanary[] = [];
+  const carrierText = `export const MEMBERS = [{ name: "canary", file: "${KNOWN_SAMPLE}", kind: "bash" }];\n`;
+  const carrierHits = scanCarrier("plugin/scripts/__delta-canary-manifest.ts", carrierText, knownNames)
+    .filter((h) => h.script === KNOWN_SAMPLE);
+  out.push({
+    name: "bare-carrier",
+    ok: carrierHits.length === 1,
+    detail:
+      carrierHits.length === 1
+        ? `${KNOWN_SAMPLE} found in a synthetic manifest carrier (line ${carrierHits[0].carrier.line})`
+        : `synthetic manifest carrier yielded ${carrierHits.length} hit(s) — the collector or the script universe is broken, not "no such ref"`,
+  });
+  const pinHits = extractBareFilenameLiterals(`assertExists("${KNOWN_SAMPLE}");\n`, knownNames)
+    .filter((h) => h.value === KNOWN_SAMPLE);
+  out.push({
+    name: "test-pin",
+    ok: pinHits.length === 1,
+    detail:
+      pinHits.length === 1
+        ? `${KNOWN_SAMPLE} found in a synthetic test-pin (line ${pinHits[0].line})`
+        : `synthetic test-pin yielded ${pinHits.length} hit(s) — the collector or the script universe is broken, not "no such ref"`,
+  });
+  return out;
+}
+
+export type DeltaState = "pass" | "fail" | "not-applicable" | "not-evaluated";
+
+export interface DeltaViolation {
+  script: string;
+  kind: ExtraRefKind | "bare-carrier";
+  carrier: BareRefCarrier;
+}
+
+export interface DeltaVerdict {
+  state: DeltaState;
+  reason: string;
+  base: string | null;
+  baseSha: string | null;
+  changedFiles: number;
+  committed: number;
+  untracked: number;
+  scannedFiles: string[];
+  refCount: number;
+  extraRefCount: number;
+  deadCount: number | null;
+  violations: DeltaViolation[];
+  canaries: DeltaCanary[];
+  elapsedMs: number;
+}
+
+/**
+ * delta 判定。`baseArg` 为空 ⇒ 按 DELTA_BASE_CANDIDATES 自动解析（registry 的 scoped 命令行不带
+ * 基线名，基线由仓库自身决定）。四种状态各有独立读数，见本节开头的四态表。
+ */
+export function evaluateDelta(root: string, baseArg?: string): DeltaVerdict {
+  const started = Date.now();
+  const universe = listScriptBasenames(root);
+  const canaries = runDeltaCanaries(new Set(universe));
+  const shell = (v: Omit<DeltaVerdict, "elapsedMs" | "canaries">): DeltaVerdict => ({
+    ...v,
+    canaries,
+    elapsedMs: Date.now() - started,
+  });
+  const empty = {
+    violations: [] as DeltaViolation[],
+    refCount: 0,
+    extraRefCount: 0,
+    deadCount: null as number | null,
+    scannedFiles: [] as string[],
+    changedFiles: 0,
+    committed: 0,
+    untracked: 0,
+  };
+
+  // 0. 空全域是「读不懂输入」，不是「谓词坏了」：两者都给不出结论，但理由必须可区分（硬规则 3b）。
+  if (universe.length === 0) {
+    return shell({ ...empty, state: "not-evaluated", reason: `no plugin/scripts universe under ${root}`, base: null, baseSha: null });
+  }
+
+  // 1. 基线。
+  let baseRef: string;
+  let baseSha: string;
+  if (baseArg && baseArg.trim()) {
+    const r = git(root, ["rev-parse", "--verify", "--quiet", `${baseArg.trim()}^{commit}`]);
+    const sha = r.stdout.trim();
+    if (r.status !== 0 || !sha) {
+      return shell({ ...empty, state: "not-evaluated", reason: `base "${baseArg}" is not a resolvable commit`, base: baseArg, baseSha: null });
+    }
+    baseRef = baseArg.trim();
+    baseSha = sha;
+  } else {
+    const b = resolveDeltaBase(root);
+    if (!b) {
+      return shell({
+        ...empty,
+        state: "not-evaluated",
+        reason: `no base ref among [${DELTA_BASE_CANDIDATES.join(", ")}] resolves in this tree`,
+        base: null,
+        baseSha: null,
+      });
+    }
+    baseRef = b.ref;
+    baseSha = b.sha;
+  }
+
+  // 2. delta 文件集。
+  const delta = collectDeltaFiles(root, baseRef);
+  if (!delta.ok) {
+    return shell({
+      ...empty,
+      state: "not-evaluated",
+      reason: `git diff against ${baseRef} failed: ${delta.error}`,
+      base: baseRef,
+      baseSha,
+    });
+  }
+
+  // 3. delta ∩ 扫描对象。
+  const scan = scanDeltaObjects(root, delta.files);
+  const counts = {
+    changedFiles: delta.files.length,
+    committed: delta.committed,
+    untracked: delta.untracked,
+    scannedFiles: scan.scannedFiles,
+    refCount: scan.refs.length,
+    extraRefCount: scan.extraRefs.length,
+  };
+  if (scan.scannedFiles.length === 0) {
+    return shell({
+      ...empty,
+      ...counts,
+      state: "not-applicable",
+      reason: `none of the ${delta.files.length} changed file(s) is a scan object`,
+      base: baseRef,
+      baseSha,
+    });
+  }
+
+  // 4. 正样本：谓词坏了必须在任何结论之前暴露（⛔ 不得被一个数字掩盖）。
+  const brokenCanaries = canaries.filter((c) => !c.ok);
+  if (brokenCanaries.length > 0) {
+    return shell({
+      ...empty,
+      ...counts,
+      state: "fail",
+      reason: `delta predicate canary failed (${brokenCanaries.map((c) => `${c.name}: ${c.detail}`).join("; ")})`,
+      base: baseRef,
+      baseSha,
+    });
+  }
+
+  // 5. 已提交死集（与 --check 读同一个载体、同一个字段）。
+  const resultPath = path.join(root, DEAD_SET_RESULT_REL);
+  if (!fs.existsSync(resultPath)) {
+    return shell({ ...empty, ...counts, state: "not-evaluated", reason: `${DEAD_SET_RESULT_REL} absent (dead-set not yet recomputed)`, base: baseRef, baseSha });
+  }
+  let deadSet: DeadSetRecompute;
+  try {
+    deadSet = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+  } catch {
+    return shell({ ...empty, ...counts, state: "not-evaluated", reason: `${DEAD_SET_RESULT_REL} unparseable`, base: baseRef, baseSha });
+  }
+  const dead = new Set(deadSet.after?.dead ?? []);
+  const violations: DeltaViolation[] = [];
+  for (const ref of scan.refs) {
+    for (const c of ref.carriers) {
+      if (dead.has(ref.script)) violations.push({ script: ref.script, kind: "bare-carrier", carrier: c });
+    }
+  }
+  for (const r of scan.extraRefs) {
+    if (dead.has(r.script)) violations.push({ script: r.script, kind: r.kind, carrier: r.carrier });
+  }
+  return shell({
+    ...counts,
+    state: violations.length > 0 ? "fail" : "pass",
+    reason: violations.length > 0 ? "referenced script(s) in the dead set" : "no delta reference is in the dead set",
+    deadCount: (deadSet.after?.dead ?? []).length,
+    violations,
+    base: baseRef,
+    baseSha,
+  });
+}
+
+/** 人读一行/多行渲染（CLI 与测试共用）。 */
+export function formatDeltaVerdict(v: DeltaVerdict): string {
+  const head =
+    `base=${v.base ?? "∅"}${v.baseSha ? `@${v.baseSha.slice(0, 8)}` : ""} ` +
+    `changed=${v.changedFiles}(committed=${v.committed} untracked=${v.untracked}) ` +
+    `scanned=${v.scannedFiles.length} refs=${v.refCount} extra=${v.extraRefCount} ms=${v.elapsedMs}`;
+  if (v.state === "pass") {
+    return `PASS: delta bare-filename scan ${head} — no delta reference is in the dead set (after=${v.deadCount})`;
+  }
+  if (v.state === "not-applicable") {
+    return `not-applicable: delta bare-filename scan ${head} — ${v.reason}; NOT a pass (nothing was judged)`;
+  }
+  if (v.state === "not-evaluated") {
+    return `NOT-EVALUATED: delta bare-filename scan ${head} — ${v.reason}`;
+  }
+  const lines = [`RED: delta bare-filename scan ${head} — ${v.reason}`];
+  for (const x of v.violations) {
+    lines.push(`  ${x.script}  ← [${x.kind}] ${x.carrier.file}:${x.carrier.line}  ${x.carrier.snippet}`);
+  }
+  return lines.join("\n");
+}
+
 // ── CLI ───────────────────────────────────────────────────────────────────────────────────────────────
 
 function usage(): string {
@@ -957,6 +1391,9 @@ usage:
   node --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts [--scan] [--root <dir>] [--json]
   node --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --dead-set [--root <dir>] [--sessions-dir <dir>] [--since <iso>] [--until <iso>] [--write <path>] [--json]
   node --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check [--root <dir>]
+  node --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check-delta [<base>] [--root <dir>] [--json]
+      (scoped gate: judge ONLY the references carried by the files this change touched; four readings —
+       pass exit 0 / fail exit 1 / not-applicable exit 3 / not-evaluated exit 3)
 `;
 }
 
@@ -988,7 +1425,29 @@ export function main(argv: string[]): number {
   }
   const root = path.resolve(flagValue(argv, "--root") ?? DEFAULT_ROOT);
   const json = argv.includes("--json");
-  const mode = argv.includes("--check") ? "check" : argv.includes("--dead-set") ? "dead-set" : "scan";
+  // `--check-delta` 必须先判：它是 `--check` 的前缀不同串，但写成复合条件时顺序读起来最容易看错。
+  const mode = argv.includes("--check-delta")
+    ? "check-delta"
+    : argv.includes("--check")
+      ? "check"
+      : argv.includes("--dead-set")
+        ? "dead-set"
+        : "scan";
+
+  if (mode === "check-delta") {
+    // `--check-delta` 的基线是【可选位置值】。flagValue 无条件取下一个 token，所以 `--check-delta
+    // --root <dir>` 会取到 "--root" —— 以 `--` 开头的值一律按「未给基线」处理，交给自动解析。
+    const rawBase = flagValue(argv, "--check-delta");
+    const baseArg = rawBase && !rawBase.startsWith("--") && rawBase.trim() !== "" ? rawBase.trim() : undefined;
+    const verdict = evaluateDelta(root, baseArg);
+    const code =
+      verdict.state === "pass" ? 0 : verdict.state === "fail" ? 1 : EXIT_NOT_EVALUATED;
+    const text = formatDeltaVerdict(verdict);
+    if (json) process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
+    else if (verdict.state === "pass") process.stdout.write(`${text}\n`);
+    else process.stderr.write(`${text}\n`);
+    return code;
+  }
 
   if (mode === "scan") {
     const result = scanBareFilenameRefs(root);
