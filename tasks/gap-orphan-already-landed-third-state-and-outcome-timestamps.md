@@ -101,10 +101,8 @@ arm1 分支 tip 已是 develop 祖先 ⇒ `already-landed`；arm2 无 worktree +
 
 ## Blocker
 
-**2026-12-13T16:34:07.551Z — worker 未落地（exited-not-landed）**
+**2026-12-13T17:04:15.196Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: error: Merging is not possible because you have unmerged files.
-hint: Fix them up in the work tree, and then use 'git add/rm <file>'
-hint: as appropriate to mark resolution and make a commit.
-fatal: Exiting because of an unresolved conflict.
+- 未落地原因：step=suite: incomplete suite (714/714 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-orphan-already-landed-third-state-and-outcome-timestamps~wk-prod-anchor~1797181143030-f12aa4.log
 - run_id：wk-prod-anchor
+- session_id：2fd72e53-5f9b-45d2-94ca-5b4655b1b92c

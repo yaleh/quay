@@ -95,7 +95,13 @@ extra:
 
 `depends_on` is a **first-class relation edge** (like `parent`/`children`), written top-level by
 `task_write`. The legacy `extra: { depends_on: [...] }` shape is still read (for pre-existing
-files), but new writes use the top-level field.
+files), but new writes use the top-level field. **Write face and read face are the same source**
+(task `gap-abi-task-view-model-omits-depends-on`): the provenance rule — top level wins over the
+legacy `extra` home — lives once, in the kernel leaf `packages/quay/src/kernel/frontmatter.ts`
+(`frontmatterDependsOn` / `frontmatterDependsOnOrNull`), and the native Provider's view-model
+projects it, so `task_get` / `task_list` / `quay-native task get|list --json` return the same array
+`readDependsOn` reads from disk. Absent = `null` in the view-model (缺值 = 未查); an explicitly
+written `depends_on: []` reads back as `[]` — the two are never conflated.
 
 ## `task_write` and `depends_on`
 
@@ -112,7 +118,9 @@ escape hatch required:
 
 The round-trip is `task_write(depends_on)` → `store.write()` → `depends_on:` in the file →
 `store.parse()` / `parseTask()` / `readDependsOn()` all read it back as `["gap-prereq-a",
-"gap-prereq-b"]`.
+"gap-prereq-b"]` — and so does the ABI read face (`task_get` / `task_list`'s `task.depends_on`),
+because the store's view-model projects that same single rule. The write path (CAS, serialization,
+commit) is untouched by the projection.
 
 ## `task_write` and `goal_ac`
 

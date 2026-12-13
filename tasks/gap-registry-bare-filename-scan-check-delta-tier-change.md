@@ -143,7 +143,7 @@ REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checke
 
 ## Blocker
 
-**2026-12-13T16:34:07.606Z — worker 未落地（exited-not-landed）**
+**2026-12-13T18:03:01.971Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: incomplete suite (1154/1154 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-registry-bare-filename-scan-check-delta-tier-change~wk-prod-anchor~1797179648064-863148.log
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
 - run_id：wk-prod-anchor

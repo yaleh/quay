@@ -70,6 +70,22 @@ export { extractSection } from "./kernel/extract-section.ts";
 export { parseFrontmatterCompletely } from "./kernel/frontmatter.ts";
 
 /**
+ * The `depends_on:` relation-edge projection (top level wins over the legacy `extra.depends_on`
+ * home), single-sourced at the same kernel leaf as the parser it reads.
+ *
+ * `frontmatterDependsOnOrNull` is the VIEW-MODEL shape: `null` = the frontmatter never declared the
+ * edge (缺值 = 未查, 硬规则 6), `[]` = declared empty — the native store's `toViewModel()` projects
+ * it so `task_get`/`task_list` expose the edge that `task_write` has always accepted (task
+ * gap-abi-task-view-model-omits-depends-on). `frontmatterDependsOn` is the array-shaped alias the
+ * pre-existing consumers (parseTask / readDependsOn) keep using.
+ *
+ * MOVED to the kernel (task gap-abi-task-view-model-omits-depends-on): the precedence rule used to
+ * live only in `plugin/scripts/task-schema.ts`, which the product layer may not import; the kernel
+ * is the one location both layers reach, so the store reads the SAME rule instead of a second copy.
+ */
+export { frontmatterDependsOn, frontmatterDependsOnOrNull } from "./kernel/frontmatter.ts";
+
+/**
  * Count GFM checkbox boxes in an AC section (`- [ ]`, `- [x]`, `- [X]`, `- [~]`).
  *
  * MOVED to the kernel (task gap-three-pure-judges-kernel-single-def, AC-909): the ONE definition —

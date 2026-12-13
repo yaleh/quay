@@ -48,6 +48,12 @@ import { createStore } from "../src/store.ts";
 // consumer uses, so a test that read the JSONL by hand could agree with itself while disagreeing
 // with production (gap-task-status-events-contract-v1-all-driver-writers).
 import { readTaskStatusEventCarrier } from "../../quay/src/domain/task-transition.ts";
+// The `depends_on` precedence rule is the kernel's single definition (re-exported by task-parsing.ts,
+// the same module the store imports). Using it here — rather than a hand-rolled YAML read — is what
+// makes the "view-model array === the rule's array" assertion a comparison against the REAL reader
+// instead of against a second implementation that could agree with the view-model while disagreeing
+// with production (task gap-abi-task-view-model-omits-depends-on).
+import { frontmatterDependsOn } from "../../quay/src/task-parsing.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
@@ -683,6 +689,99 @@ test("scope: a store OUTSIDE any git work tree emits nothing (the carrier lives 
       "a repo-less store must not append to a carrier at `<tasksDir>/../.quay` — that is the system temp dir for a bare mkdtemp store",
     );
     assert.equal(store.get("EV6").status, "todo", "…and the status write itself is unaffected (the event is observation, not a gate)");
+  } finally {
+    fs.rmSync(tasksDir, { recursive: true, force: true });
+  }
+});
+
+// ── gap-abi-task-view-model-omits-depends-on: `depends_on` must be READABLE through the ABI ──────
+// The edge was WRITE-ONLY: `task_write` accepted `depends_on` (a first-class inputSchema field) and
+// the file carried it top-level, but `toViewModel()` projected no such field — so `task_get` /
+// `task_list` / `quay-native task get|list --json` could not audit a relation they had just written.
+// The fix is a PROJECTION (the write path is untouched); these tests pin all three states of it.
+
+/** Write a task file by hand so the YAML form under test is the literal text (not what the
+ *  serializer happens to emit): `dependsOnYaml` is spliced verbatim, `extraYaml` too. */
+function writeRawTask(tasksDir, id, { dependsOnYaml = null, extraYaml = null } = {}) {
+  const lines = [`id: ${id}`, `title: fixture ${id}`, "status: todo", "labels: []", "parent: null", "children: []"];
+  if (dependsOnYaml !== null) lines.push(dependsOnYaml);
+  lines.push(extraYaml === null ? "extra: {}" : extraYaml);
+  fs.writeFileSync(path.join(tasksDir, `${id}.md`), `---\n${lines.join("\n")}\n---\n## Proposal\nfixture body\n`);
+}
+
+test("AC1: toViewModel projects depends_on — block and flow frontmatter read the SAME array", () => {
+  const { store, tasksDir } = makeStore();
+  try {
+    writeRawTask(tasksDir, "DEP-FLOW", { dependsOnYaml: 'depends_on: ["DEP-A", "DEP-B"]' });
+    writeRawTask(tasksDir, "DEP-BLOCK", { dependsOnYaml: "depends_on:\n  - DEP-A\n  - DEP-B" });
+    const flow = store.get("DEP-FLOW");
+    const block = store.get("DEP-BLOCK");
+    assert.deepEqual(flow?.depends_on, ["DEP-A", "DEP-B"], "flow form `[a, b]` projects as the id array");
+    assert.deepEqual(block?.depends_on, ["DEP-A", "DEP-B"], "block form `- a` projects as the SAME id array");
+    assert.deepEqual(flow?.depends_on, block?.depends_on, "the two YAML spellings are indistinguishable on the read face");
+    // The view-model array is the kernel rule's array (same function object the store imports) — not a
+    // second parse that could drift from `readDependsOn`/`parseTask`.
+    assert.deepEqual(
+      flow?.depends_on,
+      frontmatterDependsOn(YAML.parse(readFrontmatter(tasksDir, "DEP-FLOW").fmText)),
+      "view-model depends_on === the single parser's reading of the same file",
+    );
+  } finally {
+    fs.rmSync(tasksDir, { recursive: true, force: true });
+  }
+});
+
+test("AC2: get() AND list() both carry depends_on; a written edge round-trips through the real write path", () => {
+  const { store, tasksDir } = makeStore();
+  try {
+    store.write("DEP-PREREQ", { title: "prereq", status: "todo" }, { create: true });
+    store.write("DEP-TARGET", { title: "target", status: "todo", depends_on: ["DEP-PREREQ"] }, { create: true });
+    const got = store.get("DEP-TARGET");
+    assert.deepEqual(got?.depends_on, ["DEP-PREREQ"], "task_get's view-model exposes the edge task_write recorded");
+    const listed = store.list().find((t) => t.id === "DEP-TARGET");
+    assert.deepEqual(listed?.depends_on, ["DEP-PREREQ"], "task_list's view-model exposes the SAME edge");
+    // The reading equals the file's own reading (the AC's `=== readDependsOn` form, at store level).
+    const onDisk = frontmatterDependsOn(YAML.parse(readFrontmatter(tasksDir, "DEP-TARGET").fmText));
+    assert.deepEqual(got?.depends_on, onDisk, "ABI array === the same parser's array from `tasks/<id>.md`");
+    // The file really carries the top-level field (not nested under extra), and a second identical
+    // write is byte-stable — the WRITE path was not touched by adding the projection.
+    const firstWrite = fs.readFileSync(path.join(tasksDir, "DEP-TARGET.md"), "utf8");
+    assert.match(firstWrite, /^depends_on:\n(?:  - DEP-PREREQ\n)/m, "the edge lands TOP-LEVEL in the file");
+    assert.doesNotMatch(firstWrite, /^[ \t]+depends_on:/m, "…and not nested under extra (every depends_on: line is top-level)");
+    store.write("DEP-TARGET", { title: "target", status: "todo", depends_on: ["DEP-PREREQ"] });
+    assert.equal(
+      fs.readFileSync(path.join(tasksDir, "DEP-TARGET.md"), "utf8"),
+      firstWrite,
+      "the same write is byte-identical (serialization/commit path unchanged)",
+    );
+  } finally {
+    fs.rmSync(tasksDir, { recursive: true, force: true });
+  }
+});
+
+test("AC3 negative controls: absent ⇒ null (never a fabricated edge); explicit [] ≠ null; legacy extra ⇒ same value", () => {
+  const { store, tasksDir } = makeStore();
+  try {
+    writeRawTask(tasksDir, "DEP-NONE");
+    writeRawTask(tasksDir, "DEP-EMPTY", { dependsOnYaml: "depends_on: []" });
+    writeRawTask(tasksDir, "DEP-LEGACY", { extraYaml: "extra:\n  schema: v1\n  depends_on:\n    - DEP-A\n    - DEP-B" });
+    writeRawTask(tasksDir, "DEP-BOTH", {
+      dependsOnYaml: "depends_on:\n  - DEP-TOP",
+      extraYaml: "extra:\n  schema: v1\n  depends_on:\n    - DEP-NESTED",
+    });
+    writeRawTask(tasksDir, "DEP-STRING-SCALAR", { dependsOnYaml: "depends_on: DEP-SCALAR" });
+    writeRawTask(tasksDir, "DEP-TOPLEVEL", { dependsOnYaml: "depends_on:\n  - DEP-A\n  - DEP-B" });
+
+    assert.equal(store.get("DEP-NONE")?.depends_on, null, "no field ⇒ null (缺值 = 未查), NOT [] and NOT a fabricated id");
+    assert.deepEqual(store.get("DEP-EMPTY")?.depends_on, [], "an explicitly written empty edge reads back as [] — distinguishable from null");
+    assert.deepEqual(store.get("DEP-LEGACY")?.depends_on, ["DEP-A", "DEP-B"], "legacy `extra.depends_on` reads the SAME array as the top-level form");
+    assert.deepEqual(
+      store.get("DEP-LEGACY")?.depends_on,
+      store.get("DEP-TOPLEVEL")?.depends_on,
+      "legacy and top-level spellings cannot diverge (single provenance rule)",
+    );
+    assert.deepEqual(store.get("DEP-BOTH")?.depends_on, ["DEP-TOP"], "top level wins when both are present (canonical home)");
+    assert.equal(store.get("DEP-STRING-SCALAR")?.depends_on, null, "a non-array scalar is not invented into an edge");
   } finally {
     fs.rmSync(tasksDir, { recursive: true, force: true });
   }
