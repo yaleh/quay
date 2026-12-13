@@ -2,7 +2,7 @@
 id: AC-973
 title: GOAL-918 的护栏必须在与主指标同一生产载体上被读出：首次落地率 / worker rounds per task P50,P95 /
   回归与人工干预每 landed task
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -62,6 +62,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-13T16:58:24.059Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
