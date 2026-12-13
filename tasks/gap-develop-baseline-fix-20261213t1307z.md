@@ -101,8 +101,10 @@ D4 改用同一 helper。D1 判的是「缺 mcp_config ⇒ FAIL」的静态读�
 
 ## Blocker
 
-**2026-12-13T21:13:59.569Z — worker 未落地（exited-not-landed）**
+**2026-12-13T22:48:00.192Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /RESULT: FAIL/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-develop-baseline-fix-20261213t1307z.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-develop-baseline-fix-20261213t1307z -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
 - run_id：wk-prod-anchor
-- session_id：7c6eccf3-cf04-4376-a84b-7b4b30711443
+- session_id：39dc807b-7e23-40a7-8c52-f44807489ed6
