@@ -1,7 +1,7 @@
 ---
 id: AC-968
 title: GOAL-918 的主指标必须在生产载体上被测量：完整验收后 landed tasks/h 的 A/B 读数（bootstrap CI 下界 > 0）
-status: achieved
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -67,8 +67,15 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-13T01:56:17.352Z
+    from: achieved
+    to: active
+    actor: goal-cli
+    reason: phase-2 baseline refreeze (2026-12-09T17:00Z→2026-12-12T17:00Z) starts a
+      fresh candidate arm (currently 2 landings, candidate.evaluated=false); the
+      phase-1 achieved reading is not a phase-2 verdict.
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
-  at: 2026-12-11T03:03:03.192Z
+  at: 2026-12-13T01:56:17.352Z
 ---
