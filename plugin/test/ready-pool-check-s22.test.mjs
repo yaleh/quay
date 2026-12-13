@@ -23,6 +23,8 @@ import { analyzeTasks, assert, buildGitHistoryIndex, cacheFixtureBody, execFileS
 // of this task's ## Touches, so it must not be edited to re-export it).
 import {
   judgeUnsatisfiableUnannotatedAc,
+  countCompletionCheckboxes,
+  isExternalVerificationItem,
   UNSATISFIABLE_AC_DECLARATION_PHRASES,
   UNSATISFIABLE_AC_AFTER_LANDING_PHRASES,
   UNSATISFIABLE_AC_HUMAN_GATE_PHRASES,
@@ -540,4 +542,136 @@ test("unsatisfiable-AC third state: a body with no recognizable AC/DoD section i
   assert.equal(clean.evaluated, true);
   assert.equal(clean.status, "clean");
   assert.notEqual(clean.status, v.status, "the two states are distinguishable");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// MULTI-LINE ITEMS — gap-unchecked-item-multiline-annotation
+//
+// THE DEFECT: `uncheckedItems()` matched ONE PHYSICAL LINE per checkbox
+// (`/^\s*-\s+\[[^xX]\]\s+(.+)$/gm`), so a multi-line item (the checkbox line + indented
+// continuation lines) was truncated at its first line. `（待外部）` is a POSITION judgment — the
+// annotation must sit at the item's END — so an annotation stranded on a continuation line was
+// invisible and a genuinely external item read as `（待本任务）`. Production reading 2026-12-13:
+// two real tasks (creation commits c266bcad8 / 9450c2775) were parked needs-human by the
+// promotion judge with `hits` naming exactly their truncated first lines.
+//
+// THE FIX (single point, NOT one patch per judge): the item now spans its whole list entry — the
+// checkbox line plus every following line until the next checkbox line, a heading, a blank line or
+// the section end. Both consumers inherit it: `judgeUnsatisfiableUnannotatedAc` (this file) and
+// `isLandedCodeComplete` (slot-refill, whose arms live in slot-refill-s17).
+// ⛔ The position contract itself is NOT widened: the annotation must still end the ITEM.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+
+const ML = String.fromCharCode(10); // ⛔ never build fixtures from a literal `- [ ]` inside a JS template
+
+/** The two REAL pre-fix items, at their production shape: the annotation is on the LAST physical
+ *  line while the FIRST line is what the old regex returned. (The embedded unpark `node -e` command
+ *  is elided as `…`; the real bodies are replayed verbatim through the same judge in the task's
+ *  §Verification.) */
+const REAL_PRE_FIX_ITEM_C266 = [
+  "- [ ] （待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`",
+  "      里出现 `step=`。可复跑的 unpark 检查（期望 `withStep:true`）：",
+  "      `node -e \"…adopted_after_exit===true…\"`。（待外部）",
+].join(ML);
+const REAL_PRE_FIX_ITEM_9450 = [
+  "- [ ] 落地后**第一次**生产 `baseline-side signatures unevaluable` 事件，其 reason 里带 `exit=` 与",
+  "      `tail:`。可复跑的 unpark 检查（期望 `tail:true`）：",
+  "      `node -e \"…o.verdict==='not-evaluated'…\"`。（待外部）",
+].join(ML);
+
+/** A finding-shape body carrying a RAW `## AC` block (so a fixture can hold real multi-line items). */
+function rawAcBody(acLines) {
+  return [
+    "**type:** execution",
+    "## Proposal",
+    "A real proposal paragraph that is definitely more than forty non-whitespace chars.",
+    "## Contract",
+    "measure   ready_pool = `node plugin/scripts/ready-pool-check.ts` stdout 的 pool 字段",
+    "band      ready_pool = ≥3",
+    "invoke    `node plugin/scripts/ready-pool-check.ts`",
+    "control   pool<3 有合格候选 ⇒ 推荐；否则不推荐",
+    "resume    分两次提交",
+    "## Touches",
+    "- tasks/gap-multiline-fixture.md",
+    "## AC",
+    ...acLines,
+    "## Definition of Done",
+    "- [x] standard DoD — the five clauses; meta-enforcer fixture-pinned, definitely long enough.",
+  ].join(ML);
+}
+
+test("MULTI-LINE item (AC1) — the FULL item is read, and total/checked/unchecked are byte-identical to the per-line counter", () => {
+  const body = rawAcBody([
+    "- [ ] AC1 多行 item：首行",
+    "      续行一",
+    "      续行二（待外部）",
+    "- [ ] AC2 单行 item",
+    "- [x] AC3 已勾 item",
+    "      已勾 item 的续行",
+  ]);
+  const cb = countCompletionCheckboxes(body);
+  // COUNTS ARE A DIFFERENT PATH (kernel countAcCheckboxes) — the fix must not move them.
+  assert.equal(cb.sectionFound, true, "the AC/DoD section pair is readable");
+  assert.equal(cb.total, 4, `total is the checkbox-line count (3 AC + 1 DoD), unchanged by the item SPAN (got ${cb.total})`);
+  assert.equal(cb.checked, 2, `checked (AC3 + the DoD box) ${cb.checked}`);
+  assert.equal(cb.unchecked, 2, `unchecked ${cb.unchecked}`);
+  // The ITEM TEXT is what changed: the whole entry, continuation lines included.
+  const acItems = cb.uncheckedItems;
+  assert.equal(acItems.length, 2, `one item per UNCHECKED checkbox line, got ${JSON.stringify(acItems)}`);
+  assert.equal(acItems[0], ["AC1 多行 item：首行", "续行一", "续行二（待外部）"].join(ML), `the full multi-line item is carried: ${JSON.stringify(acItems[0])}`);
+  assert.equal(acItems[1], "AC2 单行 item", "a single-line item is unchanged");
+  assert.equal(isExternalVerificationItem(acItems[0]), true, "the annotation at the LAST line's end is at the ITEM's end ⇒ external");
+  assert.equal(isExternalVerificationItem(acItems[1]), false, "the unannotated sibling stays 待本任务 (the fix does not make everything external)");
+});
+
+test("MULTI-LINE item (AC2) — the two REAL pre-fix bodies replay CLEAN (the annotation on the last line is now read)", () => {
+  for (const [name, item] of [["c266bcad8", REAL_PRE_FIX_ITEM_C266], ["9450c2775", REAL_PRE_FIX_ITEM_9450]]) {
+    const v = judgeUnsatisfiableUnannotatedAc(rawAcBody([item]));
+    assert.equal(v.evaluated, true, `${name}: the AC section IS readable`);
+    assert.equal(v.status, "clean", `${name}: the multi-line external item is no longer a hit — got ${JSON.stringify(v)}`);
+    assert.deepEqual(v.hits, [], `${name}: no offending item is named`);
+
+    // NEGATIVE CONTROL (⛔ DoD: 判据本身能取假) — the SAME body truncated at the first line is the
+    // pre-fix reading: `hit`, naming the truncated text. Without this arm a judge that returned a
+    // constant `clean` would pass the assertions above.
+    const firstLineOnly = rawAcBody([item.split(ML)[0]]);
+    const old = judgeUnsatisfiableUnannotatedAc(firstLineOnly);
+    assert.equal(old.status, "hit", `${name}: the first-line-only body (the old reading) MUST still be a hit — got ${JSON.stringify(old)}`);
+    assert.equal(old.hits.length, 1, `${name}: exactly one offending item`);
+  }
+});
+
+test("MULTI-LINE item (AC3) — position contract NOT widened: end-of-item external, no annotation hit, MIDDLE-line annotation hit", () => {
+  // (a) annotation at the END of the item's last line ⇒ external.
+  const atEnd = rawAcBody([
+    "- [ ] AC9 多行 item，注解在末尾：",
+    "      这一行只能由人 yale 写入，执行者不得代写。",
+    "      （待外部）",
+  ]);
+  const a = countCompletionCheckboxes(atEnd).uncheckedItems;
+  assert.equal(a.length, 1, `one item, got ${JSON.stringify(a)}`);
+  assert.equal(isExternalVerificationItem(a[0]), true, "annotation ends the ITEM ⇒ external");
+  assert.equal(judgeUnsatisfiableUnannotatedAc(atEnd).status, "clean", "and the judge agrees (clean)");
+
+  // (b) NO annotation anywhere, first line declares after-landing work ⇒ hit (fail-closed).
+  const noAnnotation = rawAcBody([
+    "- [ ] 落地后第一次生产事件，其 reason 里带 `tail=`",
+    "      这一行只能由人 yale 写入，执行者不得代写。",
+    "      复核输出见下方。",
+  ]);
+  const b = judgeUnsatisfiableUnannotatedAc(noAnnotation);
+  assert.equal(b.status, "hit", `an unannotated multi-line item stays fail-closed — got ${JSON.stringify(b)}`);
+  assert.equal(b.hits.length, 1, "one hit, naming the WHOLE item (not just its first line)");
+
+  // (c) annotation at the end of a MIDDLE continuation line ⇒ still hit: the item continues after it,
+  //     so it does not terminate the item. This is the arm that keeps the position contract from
+  //     being widened into "（待外部） anywhere in a multi-line item".
+  const inMiddle = rawAcBody([
+    "- [ ] AC9 多行 item，注解在中间续行（待外部）",
+    "      这一行只能由人 yale 写入，执行者不得代写。",
+    "      复核输出见下方。",
+  ]);
+  const c = countCompletionCheckboxes(inMiddle).uncheckedItems;
+  assert.equal(isExternalVerificationItem(c[0]), false, "an annotation on a MIDDLE line does not end the item ⇒ not external");
+  assert.equal(judgeUnsatisfiableUnannotatedAc(inMiddle).status, "hit", "and the judge still reports it (position contract not widened)");
 });

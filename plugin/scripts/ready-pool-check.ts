@@ -969,13 +969,53 @@ function extractSectionByShape(body, kind) {
   return null;
 }
 
-/** Extract the text of each UNCHECKED checkbox line in a section (`- [ ]` / `- [~]`; `[x]`/`[X]` are
- *  checked, `[~]` counts as unchecked matching the gate semantics). */
+/** Extract the text of each UNCHECKED checkbox ITEM in a section (`- [ ]` / `- [~]`; `[x]`/`[X]` are
+ *  checked, `[~]` counts as unchecked matching the gate semantics).
+ *
+ *  MULTI-LINE ITEMS (gap-unchecked-item-multiline-annotation): this used to match ONE PHYSICAL LINE
+ *  (`/^\s*-\s+\[[^xX]\]\s+(.+)$/gm`), so an item written as a checkbox line plus indented
+ *  continuation lines was truncated at its first line. That mattered because `（待外部）` is a
+ *  POSITION judgment (it must sit at the END of the item, see isExternalVerificationItem): an
+ *  annotation on the continuation line was invisible ⇒ a genuinely external item read as
+ *  `（待本任务）`. Production reading 2026-12-13T16:04 — two real tasks
+ *  (gap-adopted-orphan-reason-carries-fan-in-attribution @ c266bcad8,
+ *  gap-baseline-red-unevaluable-reason-carries-rerun-status @ 9450c2775) were parked needs-human by
+ *  the promotion judge with their annotation stranded on a continuation line. The item now spans its
+ *  whole list entry: the checkbox line plus every following line, stopping at the next checkbox line,
+ *  a heading, a blank line, or the section end. Lines are trimmed and joined with "\n", so the END of
+ *  the item stays the END of its LAST line — the position contract is NOT widened (an annotation with
+ *  a word after it, or in a middle continuation line, still fails). The counts are a DIFFERENT path
+ *  (countAcCheckboxes, kernel single source) and are deliberately untouched by this change. */
+const CHECKBOX_LINE = /^\s*-\s+\[(.)\](?:\s+(.*))?$/;
+const HEADING_LINE = /^\s*#{1,6}\s/;
+const BLANK_LINE = /^\s*$/;
+
 function uncheckedItems(section) {
   if (!section) return [];
-  return (section.match(/^\s*-\s+\[[^xX]\]\s+(.+)$/gm) ?? [])
-    .map((line) => line.replace(/^\s*-\s+\[[^xX]\]\s+/, "").trim())
-    .filter(Boolean);
+  const items = [];
+  let current = null;
+  const flush = () => {
+    if (current === null) return;
+    const text = current.join("\n").trim();
+    if (text) items.push(text);
+    current = null;
+  };
+  for (const line of section.split(/\r?\n/)) {
+    const box = CHECKBOX_LINE.exec(line);
+    if (box) {
+      flush();
+      // `[x]`/`[X]` are CHECKED: they CLOSE an item but never open one. `[~]` and `[ ]` are unchecked.
+      if (!/[xX]/.test(box[1])) current = [box[2] ?? ""];
+      continue;
+    }
+    if (HEADING_LINE.test(line) || BLANK_LINE.test(line)) {
+      flush();
+      continue;
+    }
+    if (current !== null) current.push(line.trim());
+  }
+  flush();
+  return items;
 }
 
 /** Count the task's SELF-DECLARED completion checkboxes (AC + DoD sections, shape-aware heading
