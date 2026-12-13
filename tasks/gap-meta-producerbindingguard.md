@@ -8,6 +8,7 @@ labels:
 parent: null
 children: []
 extra: {}
+goal_ac: AC-982
 ---
 ## Finding
 AC-977 made .quay/throughput-ab.json bind producerSha, but the four main-metric consumers (AC-968/973/974/975) read the carrier without checking it: AC-982's own criterion measures a producer-stale carrier yielding 1/0/1/1 instead of 3, so a carrier written by an older producer is judged as a live verdict instead of not-evaluated (hard rule 3b — 'unreadable/freshness-unknown' must not share an output shape with 'judged'). No task carries AC-982 and no live carrier owns the gap.
