@@ -1,7 +1,7 @@
 ---
 id: gap-task-check-gates-blind-to-dependency-readiness
 title: quay task check 两个闸都不读依赖：author→ready 与 execute→done 都对依赖未就绪的任务报 PASS
-status: todo
+status: ready
 labels:
   - gap
   - defect
