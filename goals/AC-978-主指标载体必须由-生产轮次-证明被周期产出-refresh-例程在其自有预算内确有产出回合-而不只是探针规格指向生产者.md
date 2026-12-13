@@ -1,7 +1,7 @@
 ---
 id: AC-978
 title: 主指标载体必须由【生产轮次】证明被周期产出：refresh 例程在其自有预算内确有产出回合，而不只是探针规格指向生产者
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: node -e "const fs=require('fs'),rl=require('readline');const
@@ -40,6 +40,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-13T01:07:38.334Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-972
 fidelity:
