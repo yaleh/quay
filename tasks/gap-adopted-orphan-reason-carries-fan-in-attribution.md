@@ -81,34 +81,150 @@ control 把 failureReason 改回 `opts.landing.reason ?? "task did not land"` �
 resume n/a: 纯函数改动，不占用长跑资源，无恢复语义
 
 
+## Verification
+
+### 生产载体读数（修前基线：`withStep` 0）
+
+```
+$ node -e "const fs=require('fs');const a=fs.readFileSync('.quay/worker-outcome.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.adopted_after_exit===true);const s=a.filter(o=>/step=/.test(String(o.failure_reason||'')));console.log(JSON.stringify({adopted:a.length,withStep:s.length}))"
+{"adopted":231,"withStep":0}
+```
+
+（立案轮 7 天窗口是 0/24；同一谓词在全量载体上是 0/231。修后读数须等一次真实接管 ⇒ DoD 末条的（待外部）项。）
+
+### AC1 / AC2 / AC3 — 纯函数正臂 + 逐字回退负控 + 落盘集成臂
+
+```
+$ node --experimental-strip-types --test --test-reporter=tap \
+    --test-name-pattern='接管终态 reason|fanIn 缺失|落盘记录：failure_reason' \
+    plugin/test/worker-driver.test.mjs
+ok 1 - AC1 (能取假) — 接管终态 reason 携带机械 fan-in 的 step/原因（⛔ 不是只写通用串）
+ok 2 - AC2 (负控制) — fanIn 缺失/null ⇒ failure_reason 与修前逐字节相同
+ok 3 - AC3 (集成臂) — resumeExitedOrphanFanIn 的落盘记录：failure_reason 含 step=suite: suite red 且 mechanical_fan_in.step === 'suite'
+# tests 3
+# pass 3
+# fail 0
+```
+
+AC3 读的是**落盘记录**（`readOutcomeLines` → `.quay/worker-outcome.jsonl`），原始 JSON（节选）：
+```
+"failure_reason":"resumed orphan worker (exit status unobservable) — step=suite: suite red"
+"adopted_after_exit":true
+"mechanical_fan_in":{"outcome":"red",...,"step":"suite","reason":"suite red",...}
+```
+（AC1 另外两臂：`merge-develop` 冲突同样拼成 `step=merge-develop: CONFLICT in tasks/x.md`；`step:null` ⇒ 回退通用串，⛔ 不伪造 step。）
+
+### AC4 — 取假（把那一行改回 `opts.landing.reason ?? "task did not land"`）
+
+取假读数：
+```
+not ok 1 - AC1 (能取假) — 接管终态 reason 携带机械 fan-in 的 step/原因（⛔ 不是只写通用串）
+ok 2 - AC2 (负控制) — fanIn 缺失/null ⇒ failure_reason 与修前逐字节相同
+not ok 3 - AC3 (集成臂) — resumeExitedOrphanFanIn 的落盘记录：failure_reason 含 step=suite: suite red 且 mechanical_fan_in.step === 'suite'
+# tests 3
+# pass 1
+# fail 2
+```
+恢复后读数：
+```
+ok 1 - AC1 (能取假) — 接管终态 reason 携带机械 fan-in 的 step/原因（⛔ 不是只写通用串）
+ok 2 - AC2 (负控制) — fanIn 缺失/null ⇒ failure_reason 与修前逐字节相同
+ok 3 - AC3 (集成臂) — resumeExitedOrphanFanIn 的落盘记录：failure_reason 含 step=suite: suite red 且 mechanical_fan_in.step === 'suite'
+# tests 3
+# pass 3
+# fail 0
+```
+（AC2 在两侧都绿，正是负控的应有形态：回退分支未被本改动触碰。）
+
+### AC5 — 既有对照仍绿（同一整文件运行）
+
+```
+ok 107 - AC1 (能取假) — 死孤儿 + worktree 有产出：跑机械 fan-in 接管并落地；负控制=旧 finalize 路径写 failed:orphaned
+ok 108 - AC2 (能取假) — 死孤儿 + AC 未全勾的 worktree：按【它自己的正常理由】拒绝（exited-not-landed / AC 短路），⛔ 不是 failed:orphaned；任务保持 ready、提交完好
+```
+
+### DoD — 整文件 `# fail 0`
+
+```
+$ node --test --test-reporter=tap plugin/test/worker-driver.test.mjs 2>&1 | grep -E "^# (tests|pass|fail)"
+# tests 158
+# pass 157
+# fail 0
+# cancelled 0
+# skipped 1
+```
+（`EXIT=0`；`skipped 1` 是既有跳过项，非本改动引入。）
+
+### DoD — scoped 门 / tsc / anti-drift
+
+```
+$ bash scripts/test.sh --for-task gap-adopted-orphan-reason-carries-fan-in-attribution --allow-thin
+（首次 EXIT=3 = PREBUILT_DIST_MISSING ⇒ 在本 worktree 跑
+ node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
+ && bash plugin/scripts/sync-vendor.sh --sync-dist 后重跑）
+EXIT=0
+ℹ pass 157
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+```
+
+```
+$ npx tsc --noEmit -p tsconfig.json
+（无输出）TSC_EXIT=0
+```
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts \
+    --task gap-adopted-orphan-reason-carries-fan-in-attribution \
+    --worktree <worktree> --merge-target develop
+ANTI-DRIFT OK: task gap-adopted-orphan-reason-carries-fan-in-attribution — 2 actual file(s), all within declared Touches (3 glob(s))
+EXIT=0
+```
+
+### 硬规则 5b 扫（同载体其它适用点，产物 = 命中数 + 逐条判词）
+
+```
+$ grep -rn "resumed orphan worker (exit status unobservable)" plugin/scripts/
+plugin/scripts/worker-driver.ts:6445:    failureReason = `resumed orphan worker (exit status unobservable) — ${
+1 hit
+$ grep -rn "formatExitedNotLandedReason(" plugin/scripts/
+driver-filters.ts:1618（定义）/ :1684（exitedNotLandedAttempts）
+worker-driver.ts:6446（本改动）/ :6541（resume 路径 blocker 投影）/ :7067（正常 worker finish 的 blocker 投影）
+5 hits
+$ grep -rn "adopted orphan worker exited" plugin/scripts/
+worker-driver.ts:6280（computeAdoptedOutcome —— Contract 硬约束 2 明令不改的修前负控）/ :6560（注释）
+2 hits
+```
+⇒ 通用串只有 **1** 个生产点，即本改动；两条人读面（`:6541` / `:7067`）本来就把 `mechanical_fan_in` 传给
+`formatExitedNotLandedReason` ⇒ 已带 step；`:6280` 是被刻意保留、可跑的修前负控。无「修了一处漏了兄弟」的残留。
+
 ## AC
 
-- [ ] AC1 纯函数正臂：`computeResumedAfterExitOutcome({...fanIn:{step:"suite",reason:"suite red"}})` 的
+- [x] AC1 纯函数正臂：`computeResumedAfterExitOutcome({...fanIn:{step:"suite",reason:"suite red"}})` 的
   `failure_reason` 逐字等于
   `resumed orphan worker (exit status unobservable) — step=suite: suite red`。
-- [ ] AC2 负控制（回退逐字不变）：`fanIn: null` ⇒ `failure_reason` 逐字等于今天的形态
+- [x] AC2 负控制（回退逐字不变）：`fanIn: null` ⇒ `failure_reason` 逐字等于今天的形态
   `resumed orphan worker (exit status unobservable) — <landing.reason>`；`landing.reason` 为 null 时
   回退到 `task did not land`。
-- [ ] AC3 集成臂：`resumeExitedOrphanFanIn` 用替身 `fanInRunner` 返回
+- [x] AC3 集成臂：`resumeExitedOrphanFanIn` 用替身 `fanInRunner` 返回
   `{outcome:"red", step:"suite", reason:"suite red", ...}` ⇒ 落盘记录（`worker-outcome.jsonl`）的
   `failure_reason` 含 `step=suite: suite red`，且 `mechanical_fan_in.step === "suite"`。
-- [ ] AC4 取假：把上述一行改回 `opts.landing.reason ?? "task did not land"` ⇒ AC1 与 AC3 变红；
+- [x] AC4 取假：把上述一行改回 `opts.landing.reason ?? "task did not land"` ⇒ AC1 与 AC3 变红；
   恢复后 `# fail 0`。两个读数都贴进 §Verification。
-- [ ] AC5 既有对照仍绿：`plugin/test/worker-driver.test.mjs` 里 `AC1 post-fix` / `AC2 (能取假)`
+- [x] AC5 既有对照仍绿：`plugin/test/worker-driver.test.mjs` 里 `AC1 post-fix` / `AC2 (能取假)`
   两条（`adopted_after_exit` / `short_circuit:"ac-not-checked"` 断言）逐条通过。
 
 ## DoD
 
-- [ ] AC1–AC5 全部通过，命令与原始输出逐字贴进本任务 §Verification（含 AC4 的两个对照读数）。
-- [ ] `node --test --test-reporter=tap plugin/test/worker-driver.test.mjs 2>&1 | grep -E "^# (tests|pass|fail)"` 打印 `# fail 0`。
-- [ ] `bash scripts/test.sh --for-task gap-adopted-orphan-reason-carries-fan-in-attribution --allow-thin` 绿
+- [x] AC1–AC5 全部通过，命令与原始输出逐字贴进本任务 §Verification（含 AC4 的两个对照读数）。
+- [x] `node --test --test-reporter=tap plugin/test/worker-driver.test.mjs 2>&1 | grep -E "^# (tests|pass|fail)"` 打印 `# fail 0`。
+- [x] `bash scripts/test.sh --for-task gap-adopted-orphan-reason-carries-fan-in-attribution --allow-thin` 绿
       （首次 exit 3 = `PREBUILT_DIST_MISSING` 时，先在本 worktree 跑
       `node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、
       `bash plugin/scripts/sync-vendor.sh --sync-dist` 三条再重跑）。
-- [ ] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-adopted-orphan-reason-carries-fan-in-attribution --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] 合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录里出现 `step=`（待外部）
-      可复跑的 unpark 检查（期望 `withStep:true`）：
-      `node -e "const fs=require('fs');const a=fs.readFileSync('.quay/worker-outcome.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.adopted_after_exit===true);const s=a.filter(o=>/step=/.test(String(o.failure_reason||'')));console.log(JSON.stringify({adopted:a.length,withStep:s.length}))"`。
+- [x] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-adopted-orphan-reason-carries-fan-in-attribution --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
+- [ ] 合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录里出现 `step=`（可复跑 unpark 检查与期望读数见 §Verification「生产载体读数」，期望 `withStep:true`）。（待外部）
 
 ## Touches
 
