@@ -3,7 +3,7 @@
 // SPLIT from worker-driver-fan-in.test.mjs by gap-suite-split-15-over-30s-test-files — shard 6/10 (11 tests). Shared fixtures: ./helpers/worker-driver-fan-in-harness.mjs (single source).
 
 import { test } from "node:test";
-import { DRIVER, acquireFanInLock, after, appendFanInStepTrace, appendFanInTrace, assert, counterNodeE, fanInLockFile, fanInLogFileName, fs, makeGitRoot, makeRoot, markNeedsHuman, mechSh, os, path, pathToFileURL, readOutcomeLines, readTaskStatus, rmSafe, runMechanicalFanIn, spawn, spawnMechanicalFanIn, spawnResident, spawnSync, waitFor, writeTaskFile } from "./helpers/worker-driver-fan-in-harness.mjs";
+import { DRIVER, acquireFanInLock, after, appendFanInStepTrace, appendFanInTrace, assert, counterNodeE, fanInLockFile, fanInLogFileName, fs, makeGitRoot, makeMechRepo, makeRoot, markNeedsHuman, mechOpts, mechSh, os, path, pathToFileURL, readOutcomeLines, readTaskStatus, rmSafe, runGit, runMechanicalFanIn, spawn, spawnMechanicalFanIn, spawnResident, spawnSync, waitFor, writeTaskFile } from "./helpers/worker-driver-fan-in-harness.mjs";
 
 // gap-arch-worker-fan-in-extract-from-worker-driver：机械 fan-in 区域（runMechanicalFanIn / step() /
 // spawnMechanicalFanIn …）的正本已迁 worker-fan-in.ts。worker-driver.ts 经 re-export 保持【import 面】
@@ -405,4 +405,131 @@ test("AC1 (gap-fan-in-subprocess-hang-timeout-recovery / gap-mech-fan-in-log-web
   // step() 包层内 begin/end 两路都写（挂起定位：begin 无 end 可区分）。
   assert.ok(src.includes('appendFanInStepTrace(root, task, runId, name, "begin")'), "step() emits a begin trace");
   assert.ok(src.includes('appendFanInStepTrace(root, task, runId, name, "end"'), "step() emits an end trace");
+});
+
+// ── gap-fan-in-lock-recheck-worktree-absent-already-landed ────────────────────────────────────────
+// 事故（2026-12-13 实测两次）：同一个任务的两个 fan-in 排队，赢家在等锁期间 flip/ff/cleanup 把 worktree
+// 删掉；第二个拿到锁后旧实现在 merge-develop 上 exit 128（`fatal: cannot change to '…': No such file or
+// directory`）⇒ 一次红色 step + 一次重复 suite + 台账噪声。
+// 修法 = **持锁后先复核**（锁保证此刻没有别的 fan-in 在动这棵树 ⇒ 读数稳定）：
+//   · worktree 不在 ∧ mergeTarget 上 status=done ⇒ `landed-already`（**独立取值**，⛔ 折叠成 landed），
+//     ⛔ 不跑 suite、⛔ 不写红色 step；
+//   · worktree 不在 ∧ 非 done / 读不出 ⇒ 红步 `worktree-absent`（reason 点名 worktree 与 status）；
+//   · worktree 在位 ⇒ 原路径逐字不变（⛔ 即使 status=done 也不提前返回）。
+// 下面四个用例一一对应（事故回放 / 两个负控制 / 读不出）。
+
+/** 本次 fan-in 的 A1 过程日志（`.quay/fan-in-<task>-<runId>.log`）逐行解析。 */
+function fanInStepLog(root, task, runId) {
+  const file = path.join(root, ".quay", `fan-in-${task}-${runId}.log`);
+  return fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+/** 赢家在 mergeTarget 上翻转任务状态并提交（= 赢家 fan-in 的 flip 半边；develop-work 是 makeMechRepo
+ *  的主检出一个工作分支，`branch -f` 把 develop ref 移过去）。 */
+function flipTaskStatusOnDevelop(m, taskId, status) {
+  const file = path.join(m.repo, "tasks", `${taskId}.md`);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: .*$/m, `status: ${status}`), "utf8");
+  runGit(m.repo, ["add", "-A"]);
+  runGit(m.repo, ["commit", "-q", "-m", `winner flip ${taskId} ${status}`]);
+  runGit(m.repo, ["branch", "-f", "develop", "HEAD"]);
+}
+
+/** 在【另一个 fan-in 持锁】期间跑本次 fan-in，并在等锁窗口里执行 `whileWaiting`（真实事故时序：
+ *  本次 fan-in 卡在 acquire 上时，赢家把 worktree 清掉）。返回值在锁释放之后取。 */
+async function runWhileLocked(m, runId, whileWaiting) {
+  const holder = await acquireFanInLock({ root: m.repo, task: "gap-winner", runId: "winner" });
+  try {
+    const p = runMechanicalFanIn(mechOpts(m, runId));
+    whileWaiting();
+    await holder.release();
+    return await p;
+  } finally {
+    await holder.release(); // 幂等（release 内部有 released 闸）
+  }
+}
+
+test("AC1/AC3 (gap-fan-in-lock-recheck-worktree-absent-already-landed) — 事故回放：等锁期间 worktree 被删 + mergeTarget 上已 done ⇒ landed-already，⛔ 无 merge-develop / ⛔ 无 exit 128 / ⛔ 不跑 suite", async (t) => {
+  const m = makeMechRepo("recheck-landed");
+  t.after(() => rmSafe(m.base));
+  flipTaskStatusOnDevelop(m, "gap-mfh", "done");
+  const developTip = runGit(m.repo, ["rev-parse", "develop"]).trim();
+
+  const r = await runWhileLocked(m, "run-landed-already", () => {
+    runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
+  });
+
+  // 独立 verdict（硬规则 3b：⛔ 与 landed / red 同形）。
+  assert.equal(r.outcome, "landed-already", "worktree 缺失 + 已 done ⇒ 独立取值 landed-already");
+  assert.equal(r.step, null, "⛔ 不写红色 step（step 保持 null，与 landed 同形）");
+  assert.equal(r.landedSha, developTip, "landedSha = 复核时刻的 mergeTarget tip");
+  assert.equal(r.suiteOutcome, null, "⛔ 不跑 suite（suiteOutcome 保持 null）");
+  // 锁区间是 release 之后填的（pendingLandedAlready）——两个非 null 证明填了、且是本次尝试自己的区间。
+  assert.equal(typeof r.lockAcquireEpoch, "number", "锁 acquire epoch 已填（release 之后）");
+  assert.equal(typeof r.lockReleaseEpoch, "number", "锁 release epoch 已填");
+
+  const lines = fanInStepLog(m.repo, "gap-mfh", "run-landed-already");
+  const steps = lines.map((l) => l.step);
+  assert.ok(!steps.includes("merge-develop"), `事故回放：⛔ 不得再出现 merge-develop（steps=${steps.join(",")}）`);
+  assert.ok(!lines.some((l) => l.exit === 128), "⛔ 不再有 exit 128（ENOENT 红步）");
+  assert.ok(!steps.includes("suite-start") && !steps.includes("suite-end"), "⛔ 不跑 suite（无 suite 步）");
+  const recheck = lines.find((l) => l.step === "worktree-recheck");
+  assert.ok(recheck, `复核步留痕（steps=${steps.join(",")}）`);
+  assert.equal(recheck.verdict, "landed-already");
+  assert.equal(recheck.ok, true);
+});
+
+test("AC2 (负控制) — worktree 缺失 + mergeTarget 上非 done ⇒ worktree-absent（⛔ 不得判 landed-already、⛔ 不得判 suite 红）", async (t) => {
+  const m = makeMechRepo("recheck-absent"); // 任务在 develop 上仍是 ready（未经赢家落地）
+  t.after(() => rmSafe(m.base));
+
+  const r = await runWhileLocked(m, "run-worktree-absent", () => {
+    runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
+  });
+
+  assert.equal(r.outcome, "red", "没落地 ⇒ 红（⛔ 不得判 landed-already）");
+  assert.equal(r.step, "worktree-absent", "红步名 = worktree-absent（独立 verdict，⛔ 不是 merge-develop exit 128）");
+  assert.equal(r.verdict?.step, "worktree-absent", "结构化 verdict 同一步名");
+  assert.ok(typeof r.reason === "string" && r.reason.includes(m.worktree), `reason 点名 worktree（got ${r.reason}）`);
+  assert.ok(r.reason.includes("ready"), `reason 点名 mergeTarget 上的 status（got ${r.reason}）`);
+
+  const lines = fanInStepLog(m.repo, "gap-mfh", "run-worktree-absent");
+  const steps = lines.map((l) => l.step);
+  assert.ok(!steps.includes("merge-develop"), `⛔ 不再去 merge 一棵不存在的树（steps=${steps.join(",")}）`);
+  assert.ok(!lines.some((l) => l.exit === 128), "⛔ 无 exit 128");
+  assert.ok(!steps.includes("suite-start"), "⛔ 不跑 suite");
+});
+
+test("AC2 (负控制) — status 读不出 ⇒ worktree-absent 的 reason 写 not-evaluated（⛔ 缺值不得当 done）", async (t) => {
+  const m = makeMechRepo("recheck-not-evaluated");
+  t.after(() => rmSafe(m.base));
+  // 把任务文件从 develop 上移走 ⇒ `git show develop:tasks/<id>.md` 读不出（硬规则 6：缺值 = 未查）。
+  runGit(m.repo, ["rm", "-q", "tasks/gap-mfh.md"]);
+  runGit(m.repo, ["commit", "-q", "-m", "task file moved away"]);
+  runGit(m.repo, ["branch", "-f", "develop", "HEAD"]);
+
+  const r = await runWhileLocked(m, "run-status-unreadable", () => {
+    runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
+  });
+
+  assert.equal(r.outcome, "red", "读不出状态 ⇒ 必须红（⛔ 不得因「读不出」判已落地）");
+  assert.equal(r.step, "worktree-absent");
+  assert.ok(r.reason.includes("not-evaluated"), `读不出 ⇒ reason 写 not-evaluated（got ${r.reason}）`);
+});
+
+test("AC2 (负控制) — worktree 在位 ⇒ 原路径逐字不变（⛔ 即使 mergeTarget 上 status=done 也不提前判 landed-already）", async () => {
+  const root = makeGitRoot("recheck-present");
+  writeTaskFile(root, "gap-mfh", "done"); // 任务在盘上已 done——诱饵：实现若先看 status 就会误判
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "fanin-wt-present-"));
+  try {
+    const r = await runMechanicalFanIn({ task: "gap-mfh", worktree, root, runId: "r1" });
+    assert.equal(r.outcome, "red", "worktree 在位 ⇒ 走原路径（非 git worktree 的 merge 失败 ⇒ red）");
+    assert.equal(r.step, "merge-develop", "原路径的第一步仍是 merge-develop（⛔ 被复核短路）");
+    const lines = fanInStepLog(root, "gap-mfh", "r1");
+    const steps = lines.map((l) => l.step);
+    assert.ok(steps.includes("merge-develop"), "merge-develop 步留痕");
+    assert.ok(!steps.includes("worktree-recheck"), "worktree 在位时 ⛔ 不写复核步（路径逐字不变）");
+  } finally {
+    rmSafe(worktree);
+    rmSafe(root);
+  }
 });
