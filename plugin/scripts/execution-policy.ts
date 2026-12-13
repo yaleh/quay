@@ -30,6 +30,7 @@
 // Byte-identical mirror: plugin/scripts/execution-policy.ts
 
 import { createSelftest, parseJsonArg, serializeSortedJson } from "./gate-script-base.ts";
+import { canonicalJson } from "./canonical-json-lib.ts";
 import { sha256OfString } from "./sha256.ts";
 
 // ── Contract version ───────────────────────────────────────────────────────────────────────────────
@@ -124,19 +125,14 @@ export interface InvalidationResult {
 // `semantic-dedup-scan-1793491958069`; this file's local copy was removed)
 
 // ── Deterministic canonical serialization (same precedent as stage-receipt.ts serializeReceipt) ────
+//
+// The recursive key-sort body that used to sit inline here (as a local `sortValue` arrow) was the
+// SEVENTH carrier of the contract `canonicalJson` owns — see canonical-json-lib.ts. It is the same
+// `JSON.stringify`-semantics variant (an `undefined` field is dropped, not rendered as `null`), so
+// the bytes are unchanged; only the implementation moved.
 
 function serializePolicy(policy: PolicyDocument): string {
-  const copy: Record<string, unknown> = { ...policy, policyHash: "" };
-  const sortValue = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sortValue);
-    if (v && typeof v === "object") {
-      const o: Record<string, unknown> = {};
-      for (const k of Object.keys(v as Record<string, unknown>).sort()) o[k] = sortValue((v as Record<string, unknown>)[k]);
-      return o;
-    }
-    return v;
-  };
-  return JSON.stringify(sortValue(copy));
+  return canonicalJson({ ...policy, policyHash: "" });
 }
 
 export { serializePolicy };

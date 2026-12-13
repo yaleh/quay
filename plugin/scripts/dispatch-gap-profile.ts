@@ -98,6 +98,7 @@ import { judgeDeps } from "./driver-filters.ts";
 // ONE task parser (frontmatter + body split, depends_on incl. the legacy extra-nested form).
 import { parseTask, parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { canonicalJson } from "./canonical-json-lib.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -169,21 +170,9 @@ function shareOf(xs: number[], pred: (x: number) => boolean): number | null {
   return round3(xs.filter(pred).length / xs.length);
 }
 
-/** Canonical JSON (sorted keys, depth-first) — the artifact's determinism surface. */
-export function canonicalJson(v: unknown): string {
-  return JSON.stringify(canonicalValue(v));
-}
-function canonicalValue(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(canonicalValue);
-  if (v && typeof v === "object") {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(v as Record<string, unknown>).sort()) {
-      out[k] = canonicalValue((v as Record<string, unknown>)[k]);
-    }
-    return out;
-  }
-  return v;
-}
+// `canonicalJson` (deep key sort, `JSON.stringify` semantics — `undefined` object keys dropped) is
+// imported from canonical-json-lib.ts; re-exported because it was this module's public surface.
+export { canonicalJson };
 
 // ── carrier scanning (streaming: one project's round carrier is 328 MB / 123k lines) ─────────────
 

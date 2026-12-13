@@ -72,6 +72,7 @@ import { classifyFinalState, type StateClass } from "./rework-predictors.ts";
 // ONE Touches parser (ADR-004 single source).
 import { parseTouchEntries, extractTouchesSection } from "./touches-parser.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { canonicalJson, canonicalValue } from "./canonical-json-lib.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -262,22 +263,10 @@ export function parseTimeMs(v: unknown): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-/** Recursively key-sorted value (arrays keep their order; the producers sort their own arrays). */
-export function canonicalValue(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(canonicalValue);
-  if (v && typeof v === "object") {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(v as Record<string, unknown>).sort()) {
-      out[k] = canonicalValue((v as Record<string, unknown>)[k]);
-    }
-    return out;
-  }
-  return v;
-}
-
-export function canonicalJson(v: unknown): string {
-  return JSON.stringify(canonicalValue(v));
-}
+// `canonicalValue` / `canonicalJson` (deep key sort, `JSON.stringify` semantics) are imported from
+// canonical-json-lib.ts — the single home shared with dispatch-gap-profile.ts, whose pair was
+// byte-identical. Re-exported because both were this module's public surface.
+export { canonicalJson, canonicalValue };
 
 /** The canonical form AC5 compares: `generatedAt` and the self-referential hash are removed. */
 export function canonicalForReplay(doc: Record<string, unknown>): string {
