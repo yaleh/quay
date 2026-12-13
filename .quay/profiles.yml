@@ -24,7 +24,7 @@ profiles:
   # 三个 worker role（task-worker / selector / fix-worker）+ outer 共享的 recipe。
   worker-default:
     launcher: claude-fjdac
-    model: v4pro-anthropic
+    model: v4.1flash
     bare: false
     auth: token            # claude-fjdac 只提供 ANTHROPIC_AUTH_TOKEN（并置空 ANTHROPIC_API_KEY）
     # ── 显式声明 permissionMode / effort（gap-role-profile-permissionmode-effort-declaration-and-provenance）
@@ -56,10 +56,18 @@ profiles:
     # 2026-10-29 人裁定：worker-default 的 model 与三个 DEFAULT_*_MODEL 改指 v4pro-anthropic——
     #   v4.1flash-anthropic 在 claude-code SDK 下报 unrecognized_model（worker-driver environment-fatal
     #   halt 签名），而 v4pro-anthropic 被网关识别（交互会话实测在跑）。⛔ 不要改回 v4.1flash-anthropic / deepseek-*。
+    # 2026-12-14 人裁定：worker-default 的 model 与三个 DEFAULT_*_MODEL 改指 v4.1flash。
+    #   ⚠️ 与 2026-10-29 被否掉的【不是同一个标识】：那次挂的是带后缀的 v4.1flash-anthropic（SDK
+    #   unrecognized_model），本次是无后缀的 v4.1flash（= claude-fjdac 自 2026-09-20 起的默认导出值）。
+    #   生产读数支持它：claudecodeui 的 worker profile 自 2026-09-20 起就跑 v4.1flash，2026-12-13 的
+    #   worker-outcome provenance 显示 declared.model / argv --model / transcript model_real 三者
+    #   均为 v4.1flash（干净返回）。⛔ 仍不要改回 v4.1flash-anthropic / deepseek-*。
+    #   ⛔ 四条必须同时改：profiles-role-coverage-check.ts 的 singleModelInvariantViolations 要求
+    #   三个 DEFAULT_*_MODEL 要么全缺席、要么全部 == model。
     env:
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: v4pro-anthropic
-      ANTHROPIC_DEFAULT_SONNET_MODEL: v4pro-anthropic
-      ANTHROPIC_DEFAULT_OPUS_MODEL: v4pro-anthropic
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: v4.1flash
+      ANTHROPIC_DEFAULT_SONNET_MODEL: v4.1flash
+      ANTHROPIC_DEFAULT_OPUS_MODEL: v4.1flash
     # fallbackModel 缺省留空：当前无已知不可用的主 model。主备回退是 policy 能力（AC1），
     # 由 profile-policy.test.mjs 用合成配置验证（model=glm-5.3 + fallbackModel=deepseek-v4-pro）。
   # manager 用原生 claude + 默认模型，显式取消继承 917k 三件套（unset 显式化旧的空串约定）。
