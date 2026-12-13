@@ -107,9 +107,7 @@ resume n/a: 纯判定改动，不占用长跑资源，无恢复语义
 - [x] `bash scripts/test.sh --for-task gap-suite-incomplete-zero-terminal-not-recovery --allow-thin` 绿
       （首次 exit 3 = `PREBUILT_DIST_MISSING` 时，先在本 worktree 跑三条 build 命令再重跑）。
 - [x] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-suite-incomplete-zero-terminal-not-recovery --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] 生产读数（可复跑）：下一次出现 `terminal=0` 时，trace 里同时有 `suite-never-started` 且无
-      `suite-recovery`。检查命令：
-      `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='suite-incomplete'&&o.terminal===0);console.log(JSON.stringify({zeroTerminal:r.length}))"`。（待外部）
+- [ ] 生产读数：落地后下一次出现 `terminal=0` 时，trace 里同时有 `suite-never-started` 且无 `suite-recovery`；检查命令 `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='suite-incomplete'&&o.terminal===0);console.log(JSON.stringify({zeroTerminal:r.length}))"`（待外部）
 
 ## Verification
 
@@ -193,10 +191,10 @@ $ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touche
 ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual file(s), all within declared Touches (3 glob(s))
 ```
 
-### 生产读数（待外部）
+### 生产读数（外部）
 
 落地后的生产轮次里出现 `terminal=0` 时，trace 应同时有 `suite-never-started` 且无 `suite-recovery`。
-（待外部）
+该读数只能由**落地之后**的生产轮次给出，故 DoD 末项保留未勾并标注（待外部）。
 
 ## Touches
 
@@ -209,3 +207,11 @@ ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual
 该轴仍暗，理由：本改动只在既有判定函数里增加一个与 `incomplete` 并列的取值，并让主路径按该取值跳过恢复梯；
 不新增模块间 import 边、不新增包依赖、不改生产默认与并发/资源行为，L_D/L_G 的依赖图与环结构不变，
 故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T21:36:54.081Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the ladder's terminal event is written (the instrument-decay contract pairs it with suite-incomplete) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/worker-fan-in-baseline-red.test.mjs,plugin/test/worker-fan-in-baseline-red.test.mjs,plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：ab33a140-e2b6-48ef-8eae-965303d8cd1b
