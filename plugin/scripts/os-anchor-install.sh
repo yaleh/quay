@@ -33,6 +33,9 @@
 #   OS_ANCHOR_INSTALL_DIR        override ~/.config/quay/os-anchor
 #   OS_ANCHOR_SYSTEMD_USER_DIR   override ~/.config/systemd/user
 #   OS_ANCHOR_SKIP_SYSTEMCTL=1   write files but skip `systemctl` (hermetic tests)
+#   OS_ANCHOR_LAUNCH_CMD         explicit launcher injection (used VERBATIM; tests / ops only)
+#   QUAY_LAUNCH_PROFILES         the single-source profiles file the preflight reads
+#                                (passed through to quay-launch.sh; negative-control tests)
 #
 # Exit: 0 success · 1 failure · 2 usage error
 
@@ -52,14 +55,52 @@ INSTALL_DIR="${OS_ANCHOR_INSTALL_DIR:-${HOME:-/home/yale}/.config/quay/os-anchor
 SYSTEMD_USER_DIR="${OS_ANCHOR_SYSTEMD_USER_DIR:-${HOME:-/home/yale}/.config/systemd/user}"
 SKIP_SYSTEMCTL="${OS_ANCHOR_SKIP_SYSTEMCTL:-0}"
 
-# LAUNCH_CMD — the ONE place the watchdog relaunch command string lives
-# (gap-os-anchor-watchdog-launch-missing-prompt-suggestions AC2: single-source to kill the
-#  two-place double-drift the crystallize task noted; both default_projects() and --add-project
-#  reference it). Carries the REQUIRED cold-start params per restart-plan §8
-#  (gap-ghost-suggestion-eliminated-at-source-prompt-suggestions-false): the
-#  `--prompt-suggestions false` flag AND the `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`
-#  env prefix — so a watchdog-relaunched session never regresses to ghost-suggestion-on.
-LAUNCH_CMD="CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude-deepseek --model deepseek-v4-flash --permission-mode bypassPermissions --prompt-suggestions false"
+# ── launch command: single source = <project>/.quay/profiles.yml ────────────────
+# gap-os-anchor-install-hardcoded-launcher-model: this installer carries NO launcher/model
+# literal. The watchdog relaunch command delegates to the project's OWN
+# plugin/scripts/quay-launch.sh (role `outer`), which resolves launcher/model from
+# <project>/.quay/profiles.yml — the single carrier. ⛔ No second resolver lives here (that
+# would be the same drift one layer down): the preflight only CALLS the one resolver and
+# fails closed when it cannot resolve.
+# Behaviour params are NOT optional and are carried verbatim in the generated command
+# (gap-os-anchor-watchdog-launch-missing-prompt-suggestions): `--permission-mode
+# bypassPermissions`, `--prompt-suggestions false`, and the
+# `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` env prefix — a watchdog-relaunched session
+# must never regress to ghost-suggestion-on.
+# OS_ANCHOR_LAUNCH_CMD is an explicit injection seam (hermetic tests / ops): its value is
+# used VERBATIM — it is never a silent fallback for an unresolvable source.
+ANCHOR_ROLE="outer"
+ANCHOR_BEHAVIOUR_ARGS=(--permission-mode bypassPermissions --prompt-suggestions false)
+ANCHOR_PROMPT_SUGGESTION_ENV="CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"
+
+# launch_cmd_for <project-root> — print the relaunch command for one project.
+# Exit 1 (with a stderr line naming WHAT is missing) when no launcher/model source resolves.
+launch_cmd_for() {
+  local root="$1" entry resolved
+  if [ -n "${OS_ANCHOR_LAUNCH_CMD:-}" ]; then
+    printf '%s' "$OS_ANCHOR_LAUNCH_CMD"
+    return 0
+  fi
+  entry="$root/plugin/scripts/quay-launch.sh"
+  if [ ! -f "$entry" ]; then
+    log "ERROR: no launcher/model source for $root — $entry is absent and OS_ANCHOR_LAUNCH_CMD is unset" >&2
+    return 1
+  fi
+  # Fail-closed preflight: the ONE resolver must actually resolve role `outer` against
+  # <root>/.quay/profiles.yml (--dry-run prints the command and launches nothing). A missing
+  # profile/launcher/model must abort the install, never fall back to some model literal.
+  if ! resolved="$(bash "$entry" "$ANCHOR_ROLE" --dry-run "${ANCHOR_BEHAVIOUR_ARGS[@]}" 2>&1)"; then
+    log "ERROR: no launcher/model source for $root — $entry could not resolve role '$ANCHOR_ROLE' from $root/.quay/profiles.yml:" >&2
+    printf '%s\n' "$resolved" | sed 's/^/  /' >&2
+    return 1
+  fi
+  if [ -z "$resolved" ]; then
+    log "ERROR: no launcher/model source for $root — $entry resolved an EMPTY launch command" >&2
+    return 1
+  fi
+  printf '%s bash %q %s %s' \
+    "$ANCHOR_PROMPT_SUGGESTION_ENV" "$entry" "$ANCHOR_ROLE" "${ANCHOR_BEHAVIOUR_ARGS[*]}"
+}
 
 TIMER_UNIT="quay-os-anchor-watchdog.timer"
 SERVICE_UNIT="quay-os-anchor-watchdog.service"
@@ -71,25 +112,30 @@ INTERVAL_MIN=5
 log() { echo "os-anchor-install: $*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
-# default_projects — emit the config entries the installer knows about. On THIS
-# machine that is the repo the installer is invoked from (quay) plus the sibling
-# meta-cc and archguard workspaces when they exist (AC4: three projects in scope).
+# collect_default_projects — fill DEFAULT_PROJECT_LINES with the config entries the
+# installer knows about. On THIS machine that is the repo the installer is invoked from
+# (quay) plus the sibling meta-cc and archguard workspaces when they exist (AC4).
 # `--add-project <root>` appends one more.
-default_projects() {
-  local root="$REPO_ROOT" name session outer launch drive slug
-  local -a lines=()
+# ⚠️ Writes into a global array, NOT stdout: a launch-resolution failure must PROPAGATE.
+# A `mapfile < <(default_projects)` capture swallows the exit status and generates a config
+# with an EMPTY launch column — "could not evaluate" sharing a value with "evaluated fine"
+# (硬规则 3b).
+DEFAULT_PROJECT_LINES=()
+collect_default_projects() {
+  local root="$REPO_ROOT" name session launch drive
+  DEFAULT_PROJECT_LINES=()
 
   # quay (the invoking repo)
   name="$(basename "$root")"
   session=$(awk -F= '/^SESSION_TMUX_SESSION=/{print $2; exit}' "$root/orchestration/session-liveness.env" 2>/dev/null || true)
   [ -n "$session" ] || session="${name}-0"
-  launch="$LAUNCH_CMD"
+  launch="$(launch_cmd_for "$root")" || return 1
   if [ -f "$root/plugin/loop/orchestrator-loop-tick.md" ]; then
     drive="执行 $root/plugin/loop/orchestrator-loop-tick.md 中的 tick 指令"
   else
     drive="执行 $root/orchestration/orchestrator-loop-tick.md 中的 tick 指令"
   fi
-  lines+=("${name}|${root}|${session}|outer|${launch}|${drive}|")
+  DEFAULT_PROJECT_LINES+=("${name}|${root}|${session}|outer|${launch}|${drive}|")
 
   # siblings (meta-cc, archguard) — quay-init'd targets with the tick doc in orchestration/
   for sibling in "$HOME/work/meta-cc" "$HOME/work/archguard"; do
@@ -100,31 +146,37 @@ default_projects() {
       # watchdog's watch-list — the same single-registry rule as the watchdog itself (consumer #1;
       # before this, the manager had to hand-comment archguard out of os-anchor-projects.conf).
       if [ -x "$SELF_DIR/observer-registry.sh" ] && "$SELF_DIR/observer-registry.sh" --is-offline "$name" >/dev/null 2>&1; then
-        # stderr, not stdout: default_projects()'s stdout is captured (mapfile) and written into
-        # the generated os-anchor-projects.conf — a log line must not leak into the config.
+        # stderr, not the array: the array is written into the generated
+        # os-anchor-projects.conf — a log line must not leak into the config.
         echo "os-anchor-install: skip $name — registered offline in observer-registry (decommissioned)" >&2
         continue
       fi
       session=$(awk -F= '/^SESSION_TMUX_SESSION=/{print $2; exit}' "$sibling/orchestration/session-liveness.env" 2>/dev/null || true)
       [ -n "$session" ] || session="${name}-0"
+      # each project resolves its OWN launcher/model source (per-project profiles.yml)
+      launch="$(launch_cmd_for "$sibling")" || return 1
       if [ -f "$sibling/orchestration/orchestrator-loop-tick.md" ]; then
         drive="执行 $sibling/orchestration/orchestrator-loop-tick.md 中的 tick 指令"
       else
         drive="执行 $sibling/plugin/loop/orchestrator-loop-tick.md 中的 tick 指令"
       fi
-      lines+=("${name}|${sibling}|${session}|outer|${launch}|${drive}|")
+      DEFAULT_PROJECT_LINES+=("${name}|${sibling}|${session}|outer|${launch}|${drive}|")
     fi
   done
 
-  printf '%s\n' "${lines[@]}"
+  return 0
 }
 
 # write_config — merge existing config (preserve manual edits) with the default set:
 # every default entry present, existing entries kept, nothing duplicated by name.
 write_config() {
   mkdir -p "$INSTALL_DIR" || die "cannot create install dir $INSTALL_DIR"
-  local tmp default_lines=()
-  mapfile -t default_lines < <(default_projects)
+  # Resolve every project's launch command before touching the config: a preflight failure
+  # must abort the write, never leave an entry with an empty launch column.
+  if [ "${#DEFAULT_PROJECT_LINES[@]}" -eq 0 ]; then
+    collect_default_projects || die "cannot resolve the watchdog launch command for every project — see the error above"
+  fi
+  local default_lines=("${DEFAULT_PROJECT_LINES[@]}")
   local line name
   # start from the existing config if present (preserves --add-project entries)
   if [ -f "$CONFIG_FILE" ]; then
@@ -160,7 +212,7 @@ write_systemd() {
   mkdir -p "$SYSTEMD_USER_DIR" || die "cannot create systemd user dir $SYSTEMD_USER_DIR"
   local service="$SYSTEMD_USER_DIR/$SERVICE_UNIT"
   local timer="$SYSTEMD_USER_DIR/$TIMER_UNIT"
-  # PATH must reach ~/.local/bin (claude-deepseek) and the tools the watchdog uses.
+  # PATH must reach ~/.local/bin (the provider launcher) and the tools the watchdog uses.
   local user_bin="${HOME:-/home/yale}/.local/bin"
   cat > "$service" <<EOF
 [Unit]
@@ -192,6 +244,10 @@ EOF
 
 do_install() {
   [ -x "$WATCHDOG" ] || die "watchdog script missing: $WATCHDOG"
+  # Fail closed BEFORE any artifact is written: an install whose launch command cannot be
+  # resolved must leave no unit/config behind (a half-installed watchdog with an empty
+  # launch column is the silent-default trap this task exists to close).
+  collect_default_projects || die "cannot resolve the watchdog launch command for every project — see the error above"
   mkdir -p "$INSTALL_DIR" || die "cannot create install dir $INSTALL_DIR"
   cp "$WATCHDOG" "$INSTALLED_WATCHDOG" || die "cannot copy watchdog to $INSTALLED_WATCHDOG"
   chmod +x "$INSTALLED_WATCHDOG"
@@ -283,7 +339,11 @@ if [ -n "${ADD_PROJECT:-}" ]; then
     local_session=$(awk -F= '/^SESSION_TMUX_SESSION=/{print $2; exit}' "$ADD_PROJECT/orchestration/session-liveness.env" 2>/dev/null || true)
     [ -n "$local_session" ] || local_session="${local_name}-0"
     local_drive="执行 $ADD_PROJECT/orchestration/orchestrator-loop-tick.md 中的 tick 指令"
-    local_line="${local_name}|${ADD_PROJECT}|${local_session}|outer|${LAUNCH_CMD}|${local_drive}|"
+    # the added project resolves its OWN launcher/model source; a missing source is a
+    # hard failure (never a silent model fallback)
+    local_launch="$(launch_cmd_for "$ADD_PROJECT")" \
+      || die "cannot resolve the watchdog launch command for $ADD_PROJECT — see the error above"
+    local_line="${local_name}|${ADD_PROJECT}|${local_session}|outer|${local_launch}|${local_drive}|"
     if [ -f "$CONFIG_FILE" ]; then
       # avoid duplication by name
       if ! grep -q "^${local_name}|" "$CONFIG_FILE"; then
@@ -293,7 +353,7 @@ if [ -n "${ADD_PROJECT:-}" ]; then
         log "$local_name already in config — leaving as-is"
       fi
     else
-      write_config >/dev/null 2>&1 || true
+      write_config || die "cannot write config $CONFIG_FILE"
       printf '%s\n' "$local_line" >> "$CONFIG_FILE"
       log "added project $local_name ($ADD_PROJECT) to config"
     fi
