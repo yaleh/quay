@@ -1,7 +1,7 @@
 ---
 id: gap-meta-producerbindingguard
 title: 四个主指标 AC 在载体生产者身份不匹配时必须返回 not-evaluated(exit 3)，而非 fail/pass
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
