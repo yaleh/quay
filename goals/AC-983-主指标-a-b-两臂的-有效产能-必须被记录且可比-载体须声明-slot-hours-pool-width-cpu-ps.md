@@ -2,7 +2,7 @@
 id: AC-983
 title: 主指标 A/B 两臂的【有效产能】必须被记录且可比：载体须声明 slot-hours / pool width / CPU
   PSI，并在声明不可比时不得把吞吐差异归因于改动
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -73,4 +73,15 @@ origin: "AC-975's own failure reason this round: candidate 0.4636 landed/h vs
   lacks. No threshold is invented: the carrier declares comparability and the
   criterion enforces consistency with its own claims. Purely additive — no
   existing AC is retired by this proposal."
+activatedAt: 2026-12-13T22:03:05.862Z
+statusLog:
+  - at: 2026-12-13T22:03:05.862Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-13T22:03:05.862Z
 ---
