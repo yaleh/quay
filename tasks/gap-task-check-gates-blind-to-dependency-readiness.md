@@ -1,0 +1,77 @@
+---
+id: gap-task-check-gates-blind-to-dependency-readiness
+title: quay task check 两个闸都不读依赖：author→ready 与 execute→done 都对依赖未就绪的任务报 PASS
+status: ready
+labels:
+  - gap
+  - defect
+  - task-store
+  - ac-judge
+parent: null
+children: []
+extra:
+  schema: execution
+---
+## Finding
+
+**两个闸都不读依赖。** `quay task check <id>`（`packages/quay-native/src/store.ts` 的 `check()`）有两个闸：
+- author→ready（`store.ts:2215-2261`）：fourArtifacts + AC 段至少一个复选框 + `## Contract` 六键 + self-touch；
+- execute→done（`store.ts:2263-2323`）：AC 全勾 + DoD 全勾 +（compound）children 全 done。
+
+两者**都不读 `depends_on`**。2026-12-14 实测（claudecodeui 工作区，任务 `gap-agy-direct-edit-real-acceptance`，其 `depends_on: [gap-agy-direct-edit-send-integration]`，该前置 status=`ready`）：
+
+```
+$ quay task check gap-agy-direct-edit-real-acceptance
+gap-agy-direct-edit-real-acceptance: PASS — all required artifacts present; eligible to move to ready
+exit=0
+
+$ node --experimental-strip-types plugin/scripts/ready-pool-check.ts \
+    --root /home/yale/work/claudecodeui \
+    --targeted gap-agy-direct-edit-real-acceptance --json
+  "targeted_promotion": {
+    "eligible": false,
+    "checks": { "fourArtifacts": true, "depsReady": false, "depsDone": [], "supersededDeps": [],
+                "blockingDeps": ["gap-agy-direct-edit-send-integration"] }
+  }
+```
+
+⇒ 同一任务、同一天：`task_check` 报 PASS，派发闸报 `depsReady:false`。**两个判据对同一状态给出相反结论。**
+
+派发闸的 18 个判据键里 `task_check` 只覆盖 2 个（`fourArtifacts` / `selfTouchOk`）；**依赖四维（`depsReady` / `depsDone` / `supersededDeps` / `blockingDeps`）一个都不读**。
+
+**done 闸更糟**：AC/DoD 全勾、活前置仍 `todo` 的任务，`task check` 的 reason 是「all AC and DoD checkboxes checked; eligible to move to done」（`store.ts:2313`），唯一拦截是静态检查器 `plugin/scripts/it0-split-or-commit-check.ts:433` 的 `DEP-DONE-IFF-DEPS`——**不在闸里**。
+
+**这是同一类缺陷的第二个实例，不是新类**：self-touch 曾在 2026-12-12 以完全相同的方式补进 `task_check`（`store.ts:2207-2213` 的「probe 2」注释：「只有 a task that would otherwise PASS ... 才被判 self-touch-missing-c8，而不是给出一个 pool 立刻拒绝的 green verdict」）。依赖维度没有被同一次扫到（硬规则 5b）。
+
+**相关观察（⛔ 不在本任务范围，不得顺手改）**：
+- `role` 双源：view-model 由 `children` 派生（`store.ts:942`），派发闸读 raw frontmatter（`plugin/scripts/ready-pool-check.ts:2446-2450` 的 `isCompoundTask`、`plugin/scripts/slot-refill.ts:1067`）。2026-12-14 全量扫 3449 个任务：35 个「view-model compound / 闸 primitive」+ 1 个反向，**全部是 done/superseded ⇒ 当前惰性**。
+- 没有 write→read 的 round-trip 测试：`packages/quay/test/provider-abi-conformance.test.mjs:207-217` 只断言 `depends_on` 落到文件里，从不回读；`packages/quay/test/mcp-handlers.test.mjs:195` 的注释自认「depends_on is not in the read view-model」并绕过它。
+- 依赖语义已由 `gap-abi-task-view-model-omits-depends-on` 裁决：**缺键 ⇒ `null`，显式空 ⇒ `[]`**，⛔ 不折叠（硬规则 6）。
+
+## AC
+
+- [ ] AC1 正控制：`quay task check <依赖已满足的任务>` 仍报 PASS（exit 0），reason 与改前同义。
+- [ ] AC2 负控制（runnable，贴输出）：对一条 `depends_on` 指向 non-done 任务的任务跑 `quay task check <id>`，必须以非 0 退出并**列出 `blockingDeps` 清单**；⛔ 不得再打印 "eligible to move to ready"。
+- [ ] AC3 execute→done 闸同款：一条 AC/DoD 全勾、活前置未 done 的任务，`task check` 必须失败并点名 blocking 前置（不再只由 `it0-split-or-commit-check.ts` 拦）。
+- [ ] AC4 单一判据：依赖判定复用 `plugin/scripts/driver-filters.ts` 的 `judgeDeps` / `judgeDepStatus`（`depsReadinessFor` / `depsReadyFor` / `findUnmetDependency` 已共用这一份）。⚠️ store 不能 import `plugin/**`（`plugin/scripts/import-graph-check.ts` 的反向边棘轮为 0），须把**规则**上移到两层都能 import 的 kernel 叶（`packages/quay/src/kernel/`，先例：`frontmatterDependsOnOrNull`），由两层各自 import 同一 function object。⛔ 不写第三份；贴 `grep -n "judgeDeps\|judgeDepStatus"` 的调用点清单。
+- [ ] AC5 缺值口径：`depends_on` 缺键（`null`）与显式 `[]` 都不得报阻塞；`depends_on` 指向不存在/读不出的任务必须 fail-closed 报阻塞（⛔ 不得当成 done）。
+- [ ] AC6 `bash scripts/test.sh --for-task gap-task-check-gates-blind-to-dependency-readiness exit 0`。
+
+## DoD
+
+在一个真实 workspace（claudecodeui 或本仓库）里，对一条**真实存在**的阻塞任务贴出 `task check` 的 before/after 两段输出：before 是当前的 "PASS — eligible to move to ready"，after 是带 `blockingDeps` 的失败读数；并附 `ready-pool-check --targeted <同一 id> --json` 的 `depsReady` / `blockingDeps` 作为对照，证明两个判据现在同结论。fixture 单测只算必要不充分。
+
+- [ ] AC1–AC6 全绿并贴读数。
+- [ ] `task_write` 的写路径与 CAS 语义逐字未变。
+- [ ] 未把 `role` 双源 / round-trip 缺失顺手改（它们是观察项，另有归属）。
+
+## Touches
+
+- tasks/gap-task-check-gates-blind-to-dependency-readiness.md
+- packages/quay-native/src/store.ts
+- packages/quay-native/test/store.test.mjs
+- packages/quay/src/kernel/frontmatter.ts
+
+## Dark Axis
+
+该轴仍暗,理由:本改动只在既有 check() 里增加一条只读判据并复用既有 judgeDeps，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。

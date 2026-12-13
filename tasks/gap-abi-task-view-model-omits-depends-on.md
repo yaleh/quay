@@ -1,7 +1,7 @@
 ---
 id: gap-abi-task-view-model-omits-depends-on
 title: task_get/task_list 的 view-model 不返回 depends_on：关系边可写不可审计（task_write 接受、读面丢弃）
-status: ready
+status: done
 labels:
   - gap
   - defect

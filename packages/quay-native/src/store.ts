@@ -17,7 +17,7 @@ import { TASK_STATUSES, TASK_STATUS, isTaskStatus, type Task, type TaskStatus } 
 // parseTask/readDependsOn/store.parse all delegate to the same function, so the schema can never
 // drift across the three readers. The write-side serialize()/validateWrittenYaml() keep their own
 // YAML.stringify/YAML.parse: serialization correctness is the store's, not the schema's.
-import { parseFrontmatterCompletely } from "../../quay/src/task-parsing.ts";
+import { parseFrontmatterCompletely, frontmatterDependsOnOrNull } from "../../quay/src/task-parsing.ts";
 // routine finding `strip-leading-frontmatter-pair` (semantic-dedup-scan): the leading-frontmatter
 // splitter is the SAME anchored regex + the SAME "drop the parsed-off head from the body" helper that
 // Core's frontmatter-store-base already exports. This store reached Core by relative path for its
@@ -948,6 +948,17 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       // fabricated value. Previously goal_ac was WRITE-only: task_write accepted it, task_list
       // silently dropped it — the relationship was recorded but no read surface could see it.
       goal_ac: typeof frontmatter.goal_ac === "string" ? frontmatter.goal_ac : null,
+      // gap-abi-task-view-model-omits-depends-on: surface the top-level `depends_on` relation edge
+      // in the view-model. `task_write` has always accepted it (it is a first-class mcp-server
+      // inputSchema field and lands top-level in the file), but no read surface returned it — the
+      // only way to audit an edge through the ABI was to grep `tasks/*.md`, which an ABI-only agent
+      // (quay:quay-task) structurally cannot do. Projected through the SINGLE kernel rule (top level
+      // wins over legacy `extra.depends_on`) so this cannot read a different edge than
+      // parseTask/readDependsOn. `null` = the task declares no edge (缺值 = 未查, 硬规则 6 — never
+      // conflated with a fabricated empty list, and `depends_on: []` still reads back as `[]`).
+      // A fresh array every call (the projection maps into a new array), so a caller mutating the
+      // returned task cannot poison the parsed cache — same invariant as labels/children above.
+      depends_on: frontmatterDependsOnOrNull(frontmatter),
     };
     // QX-008 (experiment 4, iteration 2): include updatedAt (file mtime as ms
     // since epoch) when the caller provides it. Callers that don't need mtime
