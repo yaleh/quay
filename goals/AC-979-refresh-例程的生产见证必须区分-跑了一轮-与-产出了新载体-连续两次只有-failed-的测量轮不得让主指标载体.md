@@ -1,7 +1,7 @@
 ---
 id: AC-979
 title: refresh 例程的生产见证必须区分『跑了一轮』与『产出了新载体』：连续两次只有 failed 的测量轮不得让主指标载体自证新鲜
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'),rl=require('readline');const
@@ -43,6 +43,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-13T13:48:58.446Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-978
 fidelity:
