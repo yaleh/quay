@@ -71,7 +71,7 @@ AC-978 判据逐字执行 ⇒ exit 0：
 
 ## Evidence
 
-### AC1 — 判据取假夹具（`pass=10 fail=0`，2026-12-13T00:1xZ）
+### AC1 — 判据取假夹具（`pass=10 fail=0`，2026-12-13T00:38:15Z）
 
 | # | 用例 | 构造载体 | 实测 exit |
 |---|---|---|---|
@@ -83,12 +83,25 @@ AC-978 判据逐字执行 ⇒ exit 0：
 | 6 | 负控制（容差字面量被读） | 判据副本 `iv*2`→`iv*20` + 同一 stale 夹具 | **0**（变异后翻绿 ⇒ 容差字面量确实是判据在执行的文本） |
 | 7 | 负控制（承重字面量被读） | 判据副本 `name==='throughput-ab-refresh'`→`…-v2` + 同一 recent 夹具 | **1**（变异后翻红 ⇒ name 绑定是承重的） |
 | 8 | 字面量绑定 行为侧 | `runThroughputAbRefreshRound({root:<空临时根>})` | Fact 的 `name='throughput-ab-refresh'` / `value.mode='throughput-ab-refresh-round'` = 判据文本抽出的两个字面量 |
-| 9 | 字面量绑定 判据侧 | `goals/AC-978-*.md` 恰 1 个载体；折行文本以 `node -e "` 开头、以 `"` 结尾，且 `vm.Script` 可编译 | pass |
+| 9 | 字面量绑定 判据侧 | `createGoalStore(<root>/goals).list()` 恰 1 条 `id==="AC-978"` 记录（判据以 goal store 交出的 `criterion` 为准，⛔ 不另解析文件）；折行文本以 `node -e "` 开头、以 `"` 结尾，且 `vm.Script` 可编译 | pass |
 | 10 | 自证上限钉子（⛔ 非背书） | iv=100000 + 300min 前的回合 | **0** — 钉住「intervalMinutes 由被判定 Fact 自带」这条上限 |
 
-**第三向（本文件自证可证假，2026-12-13T00:0xZ）**：临时把 `ROUTINE_NAME` 改为
+**第三向（本文件自证可证假，2026-12-13T00:41Z，本轮亲自复跑）**：临时把 `ROUTINE_NAME` 改为
 `throughput-ab-refresh-RENAMED` 后重跑用例 8 ⇒ `pass 0 / fail 1`（随后已 `git checkout` 还原，
 `git status --short plugin/scripts/throughput-ab-refresh-routine.ts` 为空）。行为侧绑定不是恒真断言。
+
+### 上一轮未落地（2026-12-13T00:33Z）与本轮修法
+
+上一轮 fan-in 的 suite 判红，task-introduced-red = `plugin/test/select-tests-for-touches.test.mjs`：
+
+- **成因**：本测试原先 `fs.readdirSync(goals/)` 找 AC-978 载体 ⇒ `select-tests-for-touches.ts --scan-scope-audit`
+  把它归入 **undeclared scan-type test**（`unclassified: 1`），AC3 的「declared + exempt = detected」判红。
+  另叠加该 worktree 的 `PREBUILT_DIST_STALE`（两处嵌套 `test.sh` 的 smoke 臂读 exit 3）。
+- **修法**：判据侧改为 **经 goal store 读**（`createGoalStore(<root>/goals).list()` 取 `id==="AC-978"` 的记录），
+  文件内不再有对仓库目录的直接扫描（审计检测的是**直接调用点**，判据由生产读面交出）；并在本 worktree
+  按 `packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist`
+  重建 dist（`dist/` 被 gitignore，不进 diff）。重跑后 `select-tests-for-touches.test.mjs` ⇒ `tests 35 / pass 35 / fail 0`。
+  ⇒ 这也把「与 `quay goal get AC-978 --json` 逐字节相等」从**复制品的主张**变成**同一读面的事实**。
 
 ### AC2 — 连续性读数取假（三份构造载体，AC3 的同一段程序）
 
@@ -96,9 +109,9 @@ AC-978 判据逐字执行 ⇒ exit 0：
 |---|---|---|---|
 | A | 两回合间隔 300min（400min 前 → 100min 前），iv=120 | **1** | `cadence broken: max gap 300.0min over the last 2 rounds exceeds 2x the declared 120min interval (240min)` |
 | B | 单回合 | **3** | `not-evaluated: fewer than 2 measurement rounds on the carrier (1)` |
-| C | 载体路径不存在 | **3** | `not-evaluated: carrier unreadable /tmp/ac978-fixtures-QebLHG/absent/quality-round.jsonl — ENOENT` |
+| C | 载体路径不存在 | **3** | `not-evaluated: carrier unreadable /tmp/ac978-fixtures-iaxlWi/absent/quality-round.jsonl — ENOENT` |
 
-### AC3 — 生产回合间隔连续性（真载体，执行于 2026-12-13T00:12:37Z）
+### AC3 — 生产回合间隔连续性（真载体，执行于 2026-12-13T00:38:24Z）
 
 ```json
 {"rounds":12,"maxGapMinutes":137.6,"medianGapMinutes":36.8,"intervalMinutes":120,"boundMinutes":240,"lastTs":"2026-12-12T22:51:27.752Z"}
