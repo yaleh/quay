@@ -33,6 +33,7 @@ import { PREFLIGHT_POLICY_VERSION, releaseLease, safeTaskIdSegment, _readLeaseFi
 import { extractMechanismClaims, splitSentences } from "./wiring-coverage-check.ts";
 import { syncSleep } from "../../packages/quay/src/kernel/sync-sleep.ts";
 import { sha256OfString as sha256 } from "./sha256.ts";
+import { shallowSortedJson } from "./canonical-json-lib.ts";
 
 // ── capsFor — the ONE fail-closed policy surface (DIR-125 Requested-action item 3): callers may
 // LOWER these values (see validateConvergenceCounters / prepare-milestone.js's `$a.maxDeltaRounds`
@@ -1143,24 +1144,19 @@ export function _recordAttemptCli({ taskId, workspace, site, detail, phaseTiming
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 // ── M206/M4: Scope hash — deliberately prose-insensitive. Sensitive to AC checkbox count + Touches
 // path set, insensitive to sentence-level rewording. DoD box count is EXCLUDED — adding an
-// audit-obligation checkbox is not a scope change. Uses canonicalJSON key ordering.
+// audit-obligation checkbox is not a scope change.
+//
+// The key ordering is `shallowSortedJson`'s (canonical-json-lib.ts): TOP-LEVEL keys sorted, nested
+// values untouched. The private `_canonicalJSON` that used to live here was the EIGHTH carrier of
+// that contract, and its only two call sites pass a flat object of primitives/strings, where the
+// shallow sort is byte-identical to the deep one — so the fold changes no digest.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
-function _canonicalJSON(obj) {
-  if (Array.isArray(obj)) return JSON.stringify(obj.map(_canonicalJSON));
-  if (obj !== null && typeof obj === "object") {
-    const keys = Object.keys(obj).sort();
-    const out = {};
-    for (const k of keys) out[k] = obj[k];
-    return JSON.stringify(out);
-  }
-  return JSON.stringify(obj);
-}
 
 export function scopeHash({ taskBody, declaredTouches }) {
   const acSection = extractSection(taskBody, "Acceptance Criteria") || "";
   const { total: acBoxCount } = countBoxes(acSection);
   const touchesSorted = [...(declaredTouches || [])].sort();
-  return sha256(_canonicalJSON({ acBoxCount, touchesSorted }));
+  return sha256(shallowSortedJson({ acBoxCount, touchesSorted }));
 }
 
 // ── splitScopeHash — gap-split-decision-finality-not-enforced (2026-08-02).
@@ -1175,7 +1171,7 @@ export function scopeHash({ taskBody, declaredTouches }) {
 // content, so an AC edit SHOULD invalidate it.
 export function splitScopeHash({ declaredTouches }) {
   const touchesSorted = [...(declaredTouches || [])].sort();
-  return sha256(_canonicalJSON({ touchesSorted }));
+  return sha256(shallowSortedJson({ touchesSorted }));
 }
 
 // ── _decisionRecordPath — committed decision record under milestones/prepare-decisions/. ──────

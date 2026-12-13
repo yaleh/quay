@@ -27,7 +27,8 @@
 // including its defects-of-shape, because the task's AC3 is stdout/exit-code EQUALITY on the same
 // inputs. Where a python behaviour cannot be reproduced exactly it is called out in-place rather
 // than silently improved (硬规则 3b: 「读不懂」 must not be shaped like 「合格」).
-//   • `json.dumps(sort_keys=True)` → `canonicalJson`. Both are injective, so the dedup identity is
+//   • `json.dumps(sort_keys=True)` → `canonicalJsonNullLeaves` (canonical-json-lib.ts). Both are
+//     injective, so the dedup identity is
 //     unchanged. The ONE divergence: python `json.dumps(1)` is "1" while `json.dumps(1.0)` is "1.0"
 //     (int and float are distinct types), and JS has one number type. A carrier holding BOTH
 //     `{"n":1}` and `{"n":1.0}` would dedup here and not there. No producer in this repo emits a
@@ -47,6 +48,11 @@
 // collapse here would make 「判为缺」 and 「脚本炸了」 the same shape. 2 also = usage error.
 
 import fs from "node:fs";
+
+// `json.dumps(sort_keys=True)` has ONE implementation under plugin/scripts; this module is a
+// python-semantics port, so it takes the variant whose `undefined` leaves are `null` (python's
+// `None`) rather than the `JSON.stringify` variant that drops them.
+import { canonicalJsonNullLeaves } from "./canonical-json-lib.ts";
 
 // ── python-semantics primitives (the port's whole risk surface lives here) ────────────────────────
 
@@ -118,19 +124,9 @@ function get(r: unknown, key: string): unknown {
   return v === undefined ? null : v; // python's missing key is None, which is falsy/str()-able
 }
 
-/** `json.dumps(r, sort_keys=True)` — canonical and injective, so two records are the same record iff
- *  their signatures are equal. That is the whole dedup contract of `evidence-append`. */
-function canonicalJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  if (v !== null && typeof v === "object") {
-    const o = v as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(v ?? null);
-}
+// `canonicalJsonNullLeaves` (imported above) is the `json.dumps(r, sort_keys=True)` contract the
+// dedup of `evidence-append` rests on: injective, so two records are the same record iff their
+// signatures are equal.
 
 /** Iterate a file's non-blank JSONL records. `onBad` decides whether an unparseable line is skipped
  *  (the transport predicates) or fatal (the AC-248/AC-249 controls — their bodies had a bare
@@ -189,7 +185,7 @@ function evidenceAppend(carrier: string, evidence: string): number {
   try {
     eachRecord(carrier, (r) => {
       try {
-        existing.add(canonicalJson(r));
+        existing.add(canonicalJsonNullLeaves(r));
       } catch {
         /* python: except Exception: pass */
       }
@@ -205,7 +201,7 @@ function evidenceAppend(carrier: string, evidence: string): number {
   let appended = 0;
   try {
     eachRecord(evidence, (r, line) => {
-      const sig = canonicalJson(r);
+      const sig = canonicalJsonNullLeaves(r);
       if (existing.has(sig)) return;
       existing.add(sig);
       fs.writeSync(fd, line + "\n"); // the ORIGINAL bytes, verbatim — never a re-serialization

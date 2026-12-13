@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createSelftest } from "./gate-script-base.ts";
+import { shallowSortedJson } from "./canonical-json-lib.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -236,15 +237,16 @@ export interface ManifestRef {
 
 /**
  * Produce {hash, path, candidateCommit} for DIR-124-B receipt binding.
- * hash is sha256 of the canonical JSON bytes.
+ * hash is sha256 of the **top-level-sorted** JSON bytes — NOT canonical JSON: only the manifest's
+ * OWN keys are sorted, while nested objects keep their insertion order. The distinction is load
+ * bearing (routine finding `dup-canonical-json-five-implementations-three-semantics`): the
+ * deep-sort variant drops `undefined` keys and renders them differently, so treating this digest
+ * as canonical is how two "canonical" hashes of the same record end up disagreeing. Deepening it
+ * would change every receipt already bound under this contract, so the contract stays and the
+ * serializer is named for what it does (`shallowSortedJson`).
  */
 export function manifestRefForReceipt(manifest: BuildEvidenceManifest, manifestPath: string): ManifestRef {
-  const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(manifest).sort()) {
-    sorted[key] = (manifest as Record<string, unknown>)[key];
-  }
-  const canonicalJson = JSON.stringify(sorted);
-  const hash = createHash("sha256").update(canonicalJson).digest("hex");
+  const hash = createHash("sha256").update(shallowSortedJson(manifest)).digest("hex");
   return {
     hash,
     path: manifestPath,

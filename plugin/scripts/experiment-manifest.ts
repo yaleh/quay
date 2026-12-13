@@ -56,6 +56,10 @@ import { spawnSync } from "node:child_process";
 // the fail-closed git runner. `checker-mechanical-spine-check` and the position/slice-name family
 // both red on a re-declared helper, and these are exactly the shapes it names.
 import { flagValue, isDirectEntry, git } from "./gate-script-base.ts";
+// The python `json.dumps(..., sort_keys=True)` variant: keys sorted at every depth, `undefined`
+// leaves rendered as `null` rather than dropped. ONE implementation (canonical-json-lib.ts); the
+// local alias keeps this module's exported name — see the re-export at the Fingerprints section.
+import { canonicalJsonNullLeaves as canonicalJson } from "./canonical-json-lib.ts";
 // The ONE atomic JSON state write (⛔ not a private tmp+rename copy — that split is what
 // gap-writestate-atomicity-split closed, and a seventh body would re-open it).
 import { writeJsonAtomic } from "./write-json-atomic.ts";
@@ -163,14 +167,12 @@ export function invalidationsFile(stateDir: string): string {
 
 // ── Fingerprints ─────────────────────────────────────────────────────────────────────────────────
 
-/** Deterministic JSON: object keys sorted at every depth, so a re-serialized manifest hashes the same. */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
-}
+/** Deterministic JSON: object keys sorted at every depth, so a re-serialized manifest hashes the
+ *  same. The body lives in canonical-json-lib.ts (`canonicalJsonNullLeaves`); the exported NAME is
+ *  kept only because it is this module's public surface. ⛔ It is NOT the same contract as
+ *  `canonicalJson` in canonical-json-lib.ts: that one drops `undefined` object keys (JSON.stringify
+ *  semantics), this one renders them as `null` (python's `None`). */
+export { canonicalJson };
 
 /** The declared-policy half of the identity: the config summary, hashed. A policy change (e.g. a
  *  different MemoryMax) is an identity change, so the checkpoints taken under the old one are not reused. */

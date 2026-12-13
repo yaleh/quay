@@ -34,6 +34,7 @@
       "tests": [
         "plugin/test/archive-exclusion-wiring.test.mjs",
         "plugin/test/capability-catalog.test.mjs",
+        "plugin/test/canonical-json-lib.test.mjs",
         "plugin/test/checker-mutation-check.test.mjs",
         "plugin/test/entry-guard-adoption.test.mjs",
         "plugin/test/gap-b3-readfilesafe-normalizerel-unification.test.mjs",
