@@ -3,6 +3,7 @@
 // task_get for v0 (required, `data.read`); task_write/task_check added since
 // time permitted (design §6 symmetry — same store.js core as the CLI).
 
+import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -44,6 +45,42 @@ import { randomUUID } from "node:crypto";
 // a `scannedFiles` arm Core's copy lacked; the shared function carries it as an
 // optional flag so both call sites keep their byte-identical text).
 import { budgetedTaskListContent } from "../../quay/src/task-list-content.ts";
+// CREATE dedup preflight (gap-task-create-dedup-preflight): the matcher itself is a PURE Core
+// domain module (no fs, no store); the snapshot and the carrier live here in the provider. The
+// incident — `gap-quay-suite-provider-home-isolation` filed and superseded 21 s later while its
+// duplicate was in flight — is recorded in that module's header.
+import { nearestTasks, type NearestTaskMatch } from "../../quay/src/domain/task-dedup.ts";
+// Workspace-root resolution for the carrier. ⛔ NOT bare `path.dirname(tasksDir)`: that is only the
+// workspace when tasks/ sits directly under it, and it turns a repo-less temp store into a shared
+// `/tmp/.quay/` carrier. The goal stores resolve the same way (`resolveGitRoot(dir) ?? dirname`).
+import { resolveGitRoot } from "../../quay/src/core/store-commit.ts";
+
+/** The CREATE-preflight carrier (docs/carrier-registry.json: `task-create-dedup.jsonl`). */
+const TASK_CREATE_DEDUP_CARRIER = "task-create-dedup.jsonl";
+
+/**
+ * Append ONE create-preflight row to `<workspaceRoot>/.quay/task-create-dedup.jsonl`.
+ *
+ * Observation must never fail the write it observes (the same rule the store's status-event
+ * writer follows): every failure — no writable workspace, a full disk, a bad path — is logged to
+ * stderr and swallowed. Appending under O_APPEND keeps a single small line atomic against other
+ * processes; the carrier is an audit trail, not a lock.
+ */
+function appendTaskCreateDedup(
+  workspaceRoot: string,
+  record: { ts: string; id: string; created: true; nearest: Array<{ id: string; score: number }> },
+): void {
+  try {
+    const carrier = path.join(workspaceRoot, ".quay", TASK_CREATE_DEDUP_CARRIER);
+    fs.mkdirSync(path.dirname(carrier), { recursive: true });
+    fs.appendFileSync(carrier, `${JSON.stringify(record)}\n`, "utf8");
+  } catch (err) {
+    console.error(
+      `quay-native task_write: dedup carrier append failed for "${record.id}" ` +
+        `(${err instanceof Error ? err.message : String(err)}) — the task write is NOT affected`,
+    );
+  }
+}
 
 export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defaultStatus }: { tasksDir: string; adrDir?: string; goalDir?: string; metaDir?: string; defaultStatus?: string }): Promise<void> {
   // DIR-047: pass the per-provider default_task_status through to the store
@@ -314,6 +351,28 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
       }
       const { id, ...patch } = rawArgs;
       try {
+        // ── CREATE dedup preflight (gap-task-create-dedup-preflight) ───────────────────────────
+        // CREATE is judged from the store BEFORE the write: `write()` is an upsert, so "this id
+        // was absent" is only answerable here. The snapshot is taken NOW for the same reason — a
+        // fixture must be able to prove the matcher scores the PRE-WRITE store and does not simply
+        // find the task being created in it (the negative control's whole point).
+        // The preflight NEVER blocks: it adds `warnings` (which the create path already carried)
+        // and one carrier line. A non-CREATE write takes neither branch — its response is
+        // byte-for-byte what it was before this change.
+        const isCreate = store.get(id) === null;
+        let nearest: NearestTaskMatch[] = [];
+        if (isCreate) {
+          try {
+            const { tasks: snapshot } = store.listWithMalformed();
+            nearest = nearestTasks(
+              { id, title: patch.title, body: patch.body, labels: patch.labels },
+              snapshot,
+            );
+          } catch {
+            // Fail-open: an unreadable snapshot can never turn a legal create into a failure.
+            nearest = [];
+          }
+        }
         const task = store.write(id, patch);
         // probe 2 (2026-12-12): `task_write` used to accept a body with no `## Touches` silently.
         // It still commits the draft (staged authoring is legal), but a write that the author->ready
@@ -321,6 +380,25 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
         // The task object and the success path are unchanged; this is an additive reading.
         const gate = task ? store.check(id) : null;
         const warnings: string[] = [];
+        if (isCreate) {
+          // The carrier row is written for EVERY create (an empty `nearest` is the honest "nothing
+          // close" reading); the WARNING only when the matcher actually named a neighbour.
+          const workspaceRoot = resolveGitRoot(tasksDir) ?? path.dirname(tasksDir);
+          appendTaskCreateDedup(workspaceRoot, {
+            ts: new Date().toISOString(),
+            id,
+            created: true,
+            nearest: nearest.map(({ id: nearestId, score }) => ({ id: nearestId, score })),
+          });
+          if (nearest.length > 0) {
+            warnings.push(
+              `task-create-dedup: ${nearest.length} nearest existing task(s) — ` +
+                `${nearest
+                  .map((m) => `${m.id} (score ${m.score.toFixed(3)}; ${m.reason})`)
+                  .join(", ")} — warning only, this create is NOT blocked`,
+            );
+          }
+        }
         if (
           gate &&
           gate.gate === "author->ready" &&
