@@ -19,13 +19,18 @@
 // direct unit coverage. This file adds that, fully offline (no network, no
 // GitHub, no spawned process): it is a pure string/path computation.
 //
+// resolveAcceptanceEnvFile(cfg, provider) — the per-provider `acceptance_env`
+// path resolver (DIR-103-C) — now lives in the same module and is covered at
+// the bottom of this file, so the CLI and MCP surfaces delegating to it have a
+// direct contract test rather than only end-to-end coverage.
+//
 // Run: node --test packages/quay/test/live-b-provider-env.test.mjs
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { resolveProviderEnv } from "../src/provider-env.ts";
+import { resolveProviderEnv, resolveAcceptanceEnvFile } from "../src/provider-env.ts";
 
 const cfg = { workspaceRoot: "/ws/root" };
 
@@ -83,4 +88,38 @@ test("resolveProviderEnv resolves multiple keys independently in one pass (mixed
     B: "keep-me",
     C: "/ws/c",
   });
+});
+
+// ── resolveAcceptanceEnvFile (DIR-103-C) ────────────────────────────────────
+// The provider's `acceptance_env` key, resolved the same way. This helper is
+// the ONE implementation both Core surfaces (the CLI's gate/complete/promote/
+// run call sites via cli/shared.ts's re-export, and the MCP `gate_run` tool)
+// delegate to — the semantic-dedup-scan finding this file's tests now guard.
+// Its load-bearing branch is undefined-vs-path: an unset/blank key must yield
+// `undefined` so no caller invents a `QUAY_ACCEPTANCE_ENV` export.
+
+test("resolveAcceptanceEnvFile resolves a relative path against cfg.workspaceRoot", () => {
+  const envFile = resolveAcceptanceEnvFile(cfg, { acceptance_env: ".quay/acceptance.env" });
+  assert.equal(envFile, "/ws/root/.quay/acceptance.env");
+  assert.equal(path.isAbsolute(envFile), true);
+});
+
+test("resolveAcceptanceEnvFile leaves an absolute path absolute", () => {
+  assert.equal(
+    resolveAcceptanceEnvFile(cfg, { acceptance_env: "/etc/quay/acceptance.env" }),
+    "/etc/quay/acceptance.env",
+  );
+});
+
+test("resolveAcceptanceEnvFile returns undefined when the key is absent", () => {
+  assert.equal(resolveAcceptanceEnvFile(cfg, {}), undefined);
+});
+
+test("resolveAcceptanceEnvFile returns undefined for a blank or non-string key (never a bogus path)", () => {
+  // An empty/whitespace-only value must NOT resolve to cfg.workspaceRoot —
+  // `path.resolve(root, "")` is the root itself, an invented env file.
+  assert.equal(resolveAcceptanceEnvFile(cfg, { acceptance_env: "" }), undefined);
+  assert.equal(resolveAcceptanceEnvFile(cfg, { acceptance_env: "   " }), undefined);
+  assert.equal(resolveAcceptanceEnvFile(cfg, { acceptance_env: null }), undefined);
+  assert.equal(resolveAcceptanceEnvFile(cfg, { acceptance_env: 42 }), undefined);
 });

@@ -9,7 +9,6 @@
 // VERBATIM from bin/quay.ts — no behavior change during migration (golden-replay
 // equivalence is verified per migrated command in packages/quay/test/cli.test.mjs).
 
-import path from "node:path";
 import { loadConfig } from "../config.ts";
 // gap-task-list-root-does-not-scope-config-lookup: the fail-closed `--root`
 // workspace-root resolver — the same findConfig mechanism loadConfig uses
@@ -101,18 +100,14 @@ export async function withGuardedErrors(fn) {
   }
 }
 
-// DIR-103-C — resolve the enabled provider's `acceptance_env` key to an
-// absolute file path (relative paths resolve against `cfg.workspaceRoot`).
-// Returns undefined when the provider has no `acceptance_env` key, so the
-// caller only pins `QUAY_ACCEPTANCE_ENV` when an env file is configured.
-// Defined at module scope so all 4 call sites (gate/complete/promote/run)
-// share a single resolution point (DRY at the CLI layer).
-export function resolveAcceptanceEnvFile(cfg, provider) {
-  if (typeof provider.acceptance_env !== "string" || provider.acceptance_env.trim() === "") {
-    return undefined;
-  }
-  return path.resolve(cfg.workspaceRoot, provider.acceptance_env);
-}
+// DIR-103-C — the `acceptance_env` → absolute-path resolver now lives in the
+// shared Core module `../provider-env.ts` (the same "resolve a provider's
+// declared path-ish config against cfg.workspaceRoot" concern as
+// resolveProviderEnv), so the CLI's 4 call sites (gate/complete/promote/run)
+// and the MCP `gate_run` surface delegate to ONE implementation instead of two
+// byte-identical per-surface copies. Re-exported here to keep every existing
+// CLI importer's import path unchanged.
+export { resolveAcceptanceEnvFile } from "../provider-env.ts";
 
 // DIR-046-A — pin the acceptance runner's cwd/timeout/envFile env vars for gates that
 // read them (registry.js#resolveRunnerOptions), with an EXPLICIT-OVERRIDE-
