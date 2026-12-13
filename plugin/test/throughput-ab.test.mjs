@@ -1391,6 +1391,152 @@ test("(e9) experiments: the TEN REAL artifacts in this repo all project to a dis
 });
 
 
+// ── goal-level outcome (AC-981) ──────────────────────────────────────────────────────────────────
+//
+// The block must be a READING on both axes, so each arm is reachable and each can red independently:
+//   notMet  — re-read from goals/*.md at EVERY build; (g7) activates a new AC between two builds, so
+//             a frozen list reds;
+//   verdict — derived from the carrier's own numbers; (g2) and (g4) are the two verdicts a constant
+//             can never satisfy (see AC4's mutation arm in the task's Verification).
+// The active set is enumerated INDEPENDENTLY below (the line-prefix parse AC-981's own criterion
+// uses) so the test never grades the implementation with its own reader.
+
+const GOAL_ID = "GOAL-918";
+
+const goalAcFile = (id, { goal = GOAL_ID, status = "active" } = {}) =>
+  `---\nid: ${id}\ntitle: fixture ${id}\nstatus: ${status}\nkind: criterion\ngoal: ${goal}\n---\nfixture criterion\n`;
+
+/** Write `goals/AC-*.md` into a fixture repo — the AC set `buildCarrier` must re-read per build. */
+function writeGoalAcs(repo, acs) {
+  const dir = path.join(repo, "goals");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [id, opts] of acs) fs.writeFileSync(path.join(dir, `${id}.md`), goalAcFile(id, opts));
+  return dir;
+}
+
+/** The INDEPENDENT enumeration of the active AC set — ⛔ not the producer's reader. */
+function enumerateActiveGoalAcs(repo, goalId = GOAL_ID) {
+  const dir = path.join(repo, "goals");
+  const field = (text, key) => {
+    for (const line of text.split(String.fromCharCode(10))) {
+      if (line.startsWith(`${key}: `)) return line.slice(key.length + 2).trim();
+    }
+    return null;
+  };
+  return fs
+    .readdirSync(dir)
+    .filter((n) => n.startsWith("AC-") && n.endsWith(".md"))
+    .map((n) => fs.readFileSync(path.join(dir, n), "utf8"))
+    .filter((t) => field(t, "goal") === goalId && field(t, "status") === "active")
+    .map((t) => field(t, "id"))
+    .filter(Boolean)
+    .sort();
+}
+
+test("(g1) goalOutcome reads a real root: evaluated:true, notMet equals the independently enumerated active set", (t) => {
+  const { repo, artifact } = buildGuardrailFixture(t);
+  writeGoalAcs(repo, [
+    ["AC-981", {}],
+    ["AC-968", {}],
+    ["AC-975", {}],
+    // A sibling goal's AC and an achieved AC are NOT in `notMet` — the subset is a real filter, not
+    // "every AC file in the directory".
+    ["AC-957", { status: "achieved" }],
+    ["AC-999", { goal: "GOAL-919" }],
+  ]);
+  const doc = buildCarrier(buildOpts(repo, artifact));
+  assert.equal(doc.evaluated, true, `premise: the main metric must evaluate; reason=${doc.reason}`);
+  const o = doc.goalOutcome;
+  assert.equal(o.evaluated, true, `goalOutcome must be evaluated: ${o.reason}: ${o.detail}`);
+  assert.equal(o.goal, GOAL_ID);
+  assert.deepEqual(o.notMet, enumerateActiveGoalAcs(repo), "notMet must equal the independent enumeration");
+  assert.deepEqual(o.notMet, ["AC-968", "AC-975", "AC-981"]);
+  assert.ok(["achieved", "continue", "not-achieved"].includes(o.verdict), `verdict=${o.verdict}`);
+  assert.ok(nonWhitespace(o.reason) >= 8, "every verdict carries a substantive reason");
+  assert.equal(typeof o.inputs.ciLow, "number", "the published reading must carry the numeric ciLow");
+  // The derivation rule is published ON the carrier (the same discipline as method.experiments).
+  assert.equal(typeof doc.method.goalOutcome.rule, "string");
+  assert.ok(doc.method.goalOutcome.rule.trim().length >= 40);
+});
+
+test("(g2) no active AC + exit condition met + guardrails satisfied ⇒ achieved", (t) => {
+  const { repo, artifact } = buildGuardrailFixture(t);
+  writeGoalAcs(repo, [["AC-968", { status: "achieved" }], ["AC-981", { status: "achieved" }]]);
+  const doc = buildCarrier(buildOpts(repo, artifact));
+  const o = doc.goalOutcome;
+  assert.equal(doc.guardrails.evaluated, true, `premise: guards measured (${doc.guardrails.reason})`);
+  assert.equal(o.inputs.exitConditionMet, true, `premise: exit condition met (${JSON.stringify(o.inputs)})`);
+  assert.deepEqual(o.notMet, []);
+  assert.equal(o.verdict, "achieved", `reason=${o.reason}`);
+  assert.match(o.reason, /no GOAL-918 AC remains active/);
+});
+
+test("(g3) exit condition met but ACs remain active ⇒ continue (⛔ never achieved)", (t) => {
+  const { repo, artifact } = buildGuardrailFixture(t);
+  writeGoalAcs(repo, [["AC-981", {}], ["AC-974", {}]]);
+  const o = buildCarrier(buildOpts(repo, artifact)).goalOutcome;
+  assert.equal(o.inputs.exitConditionMet, true, `premise: exit condition met (${JSON.stringify(o.inputs)})`);
+  assert.deepEqual(o.notMet, ["AC-974", "AC-981"]);
+  assert.equal(o.verdict, "continue", `reason=${o.reason}`);
+  assert.match(o.reason, /AC-974, AC-981/, "the reason names the outstanding ACs verbatim");
+});
+
+test("(g4) the bootstrap interval lies entirely below +10% ⇒ not-achieved with a reading-derived reason", (t) => {
+  // The candidate arm is 10 landings over 100h (0.1 tasks/h) against the frozen 1.611 tasks/h
+  // baseline: the WHOLE interval sits below the threshold, so the verdict is decidable as negative.
+  const repo = buildHealthyFixture(t, { extras: 10 });
+  const artifact = writeArtifact(t);
+  writeGoalAcs(repo, [["AC-968", {}]]);
+  const doc = buildCarrier(buildOpts(repo, artifact, { nowMs: BASELINE_END_MS + 100 * 60 * 60 * 1000 }));
+  const o = doc.goalOutcome;
+  assert.equal(doc.evaluated, true, `premise: main metric evaluated (${doc.reason})`);
+  assert.ok(o.inputs.relativeCiHigh < 0.1, `premise: relativeCiHigh=${o.inputs.relativeCiHigh} must be < 0.1`);
+  assert.equal(o.inputs.exitConditionMet, false);
+  assert.equal(o.verdict, "not-achieved", `reason=${o.reason}`);
+  assert.ok(nonWhitespace(o.reason) >= 8);
+  assert.match(o.reason, /AC-968/);
+  assert.match(o.reason, /bootstrap 95% CI \[/, "the reason quotes the interval, not a constant sentence");
+});
+
+test("(g5) an unreadable goals/ ⇒ evaluated:false + named reason + notMet:null (⛔ never [])", (t) => {
+  const repo = buildHealthyFixture(t); // no goals/ directory at all
+  const artifact = writeArtifact(t);
+  const o = buildCarrier(buildOpts(repo, artifact)).goalOutcome;
+  assert.equal(fs.existsSync(path.join(repo, "goals")), false, "premise: goals/ is absent");
+  assert.equal(o.evaluated, false);
+  assert.equal(o.reason, "goal-ac-set-unreadable");
+  assert.equal(o.verdict, null);
+  assert.equal(o.notMet, null, "an unreadable AC set must not read as 'nothing outstanding' ([] is a different state)");
+});
+
+test("(g6) a not-fully-evaluated main metric ⇒ evaluated:false + verdict:null (⛔ never evaluated:true)", (t) => {
+  const repo = buildHealthyFixture(t);
+  writeGoalAcs(repo, [["AC-981", {}], ["AC-968", {}]]);
+  // No baseline artifact ⇒ the carrier is not evaluated, so the goal's exit condition is unjudgeable.
+  const missing = path.join(mkRepo(t), "absent.json");
+  const doc = buildCarrier(buildOpts(repo, missing));
+  assert.equal(doc.evaluated, false, "premise: the carrier itself is not evaluated");
+  const o = doc.goalOutcome;
+  assert.equal(o.evaluated, false);
+  assert.equal(o.verdict, null, "a not-evaluated outcome must NOT carry a verdict");
+  assert.equal(o.reason, "goal-outcome-main-metric-not-evaluated");
+  assert.deepEqual(o.notMet, ["AC-968", "AC-981"], "the AC set that WAS read stays published");
+});
+
+test("(g7) a newly activated GOAL-918 AC enters notMet on the NEXT build (⛔ a constant list reds)", (t) => {
+  const repo = buildHealthyFixture(t);
+  const artifact = writeArtifact(t);
+  writeGoalAcs(repo, [["AC-968", {}]]);
+  const before = buildCarrier(buildOpts(repo, artifact)).goalOutcome;
+  assert.deepEqual(before.notMet, ["AC-968"]);
+
+  writeGoalAcs(repo, [["AC-990", {}]]); // a NEW active AC lands between the two builds
+  const after = buildCarrier(buildOpts(repo, artifact)).goalOutcome;
+  assert.deepEqual(after.notMet, ["AC-968", "AC-990"], `notMet must be re-read, got ${JSON.stringify(after.notMet)}`);
+  assert.match(after.reason, /AC-990/, "the reason follows the reading too");
+});
+
+
 // ── the frozen contract the real artifact must keep ────────────────────────────────────────────
 
 test("the real frozen artifact still declares the 116 / 72h = 1.611111 quay baseline", () => {

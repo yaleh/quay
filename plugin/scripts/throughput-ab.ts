@@ -140,6 +140,9 @@ export const DEFAULT_SEED = 91820261211;
 export const DEFAULT_ITERATIONS = 10000;
 /** GOAL-918's exit condition is a >= +10% improvement (AC-968's hard gate is only ciLow > 0). */
 export const GOAL918_EXIT_THRESHOLD = 0.1;
+/** The goal this carrier concludes on (AC-981). ONE spelling: the carrier's `goal` field, the
+ *  `goalOutcome` block and its `method` rule all read it from here. */
+export const GOAL_ID = "GOAL-918";
 /** The anchor predicate: the goal's own AC family, read from the landed task file's FRONTMATTER. */
 export const GOAL_AC_RE = /^goal_ac:\s*AC-9[5-6][0-9]\b/m;
 /** Numeric agreement tolerance for the frozen-baseline control (integers are compared exactly). */
@@ -191,6 +194,10 @@ export const REASON = {
   experimentsNotEvaluated: "experiment-dispositions-not-evaluated",
   // ── producer identity (AC-977): "this carrier's producer is unknown" is its OWN named state ──
   producerIdentityUnavailable: "producer-identity-unavailable",
+  // ── goal-level outcome (AC-981): "the AC set could not be read" and "the main metric is not
+  //    readable" are each their OWN named state — never a verdict derived from a missing input ──
+  goalAcSetUnreadable: "goal-ac-set-unreadable",
+  goalOutcomeMainMetricNotEvaluated: "goal-outcome-main-metric-not-evaluated",
 } as const;
 export type ReasonToken = (typeof REASON)[keyof typeof REASON];
 
@@ -2343,6 +2350,244 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
   );
 }
 
+// ── goal-level outcome (AC-981 / GOAL-918's own conclusion) ─────────────────────────────────────
+//
+// AC-976 records ONE disposition per experiment; the goal itself had no record, so a fully evaluated
+// main metric plus failing ACs could sit in the carrier with nothing saying what the goal concluded.
+// `goalOutcome` is that record, and it is a READING on three axes:
+//
+//   · `notMet`    — the AC ids still `status: active` under the goal, read from `goals/*.md` at EVERY
+//                   build (⛔ never a frozen list, ⛔ not carried over from the last carrier);
+//   · `verdict`   — `achieved` only when the exit condition holds AND nothing is left active;
+//                   `not-achieved` only when the bootstrap interval lies ENTIRELY below +10%;
+//                   `continue` for everything else (incl. "exit condition met but ACs remain");
+//   · `evaluated` — three-state (硬规则 3b): `goals/` unreadable or the main metric not fully
+//                   evaluated ⇒ `false` + a named reason, NEVER `true` with a null verdict.
+//
+// The derivation rule is published verbatim in `method.goalOutcome.rule` (same discipline as
+// `method.experiments`): a judge/implementation drift must be visible as a diff between the two.
+
+export const GOAL_OUTCOME_VERDICTS = ["achieved", "continue", "not-achieved"] as const;
+export type GoalOutcomeVerdict = (typeof GOAL_OUTCOME_VERDICTS)[number];
+
+/** One `goals/AC-*.md` frontmatter reading. A field the file does not declare is `null` (⛔ not ""). */
+export interface GoalAcFact {
+  id: string;
+  goal: string | null;
+  status: string | null;
+}
+
+/** Read `goals/AC-*.md` → `{id, goal, status}`. The YAML parse is the SHARED `readFrontmatter`
+ *  (⛔ no second parser). An unreadable `goals/` directory answers `null` — 硬规则 3b: "cannot read
+ *  the AC set" must not share a shape with "no AC is active". */
+export function readGoalAcFactsSync(root: string): GoalAcFact[] | null {
+  const dir = path.join(root, "goals");
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.startsWith("AC-") && f.endsWith(".md"));
+  } catch {
+    return null;
+  }
+  const out: GoalAcFact[] = [];
+  for (const f of files) {
+    const fm = readFrontmatter(path.join(dir, f));
+    if (!fm) continue;
+    const declaredId = typeof fm.id === "string" ? fm.id.trim() : "";
+    out.push({
+      id: declaredId || f.slice(0, -".md".length),
+      goal: typeof fm.goal === "string" ? fm.goal.trim() : null,
+      status: typeof fm.status === "string" ? fm.status.trim() : null,
+    });
+  }
+  return out;
+}
+
+/** The readings the verdict was derived from — every number the carrier published, so a verdict can
+ *  be re-checked without re-reading the arms. */
+export interface GoalOutcomeInputs {
+  goal: string;
+  /** The ids still active under the goal (`null` = the AC set could not be read). */
+  activeAcs: string[] | null;
+  baselineRate: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+  pointEstimate: number | null;
+  relativeImprovement: number | null;
+  relativeCiLow: number | null;
+  relativeCiHigh: number | null;
+  exitThreshold: number;
+  /** `null` when the exit condition could not be judged (main metric not fully evaluated). */
+  exitConditionMet: boolean | null;
+  guardrailsEvaluated: boolean;
+  /** The guardrail names whose MEASURED verdict is `fail` (sorted). */
+  guardrailBreaches: string[];
+}
+
+export interface GoalOutcomeBlock {
+  /** Three-state: `false` carries a NAMED `reason` and never a verdict (硬规则 3b). */
+  evaluated: boolean;
+  goal: string;
+  /** One of `GOAL_OUTCOME_VERDICTS`; `null` iff `evaluated:false`. */
+  verdict: GoalOutcomeVerdict | null;
+  /** Every AC still active under the goal. `null` = the AC set could not be read (`[]` would read as
+   *  "nothing is outstanding" — a different state). */
+  notMet: string[] | null;
+  /** Reading-derived prose when evaluated; the NAMED refusal token when not evaluated. */
+  reason: string | null;
+  /** The refusal's specifics (`null` when evaluated). */
+  detail: string | null;
+  inputs: GoalOutcomeInputs;
+}
+
+export interface GoalOutcomeOptions {
+  root: string;
+  goalFacts: GoalAcFact[] | null;
+  /** The carrier's own `evaluated` (baseline ∧ anchor ∧ candidate ∧ bootstrap) — ONE predicate, so
+   *  the goal-level record cannot call the main metric readable when the carrier does not. */
+  mainMetricEvaluated: boolean;
+  /** The frozen baseline's published rate; `relative*` readings divide by it (the AC-974 口径). */
+  baselineRate: number | null;
+  bootstrap: BootstrapResult;
+  guardrails: GuardrailsBlock;
+}
+
+/** Derive the goal-level conclusion from readings only. Pure (no fs/git): the AC set is passed in by
+ *  `buildGoalOutcome`'s caller, which reads it at build time. */
+export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
+  const goal = GOAL_ID;
+  const baseRate = numOf(opts.baselineRate);
+  const ciLow = numOf(opts.bootstrap.ciLow);
+  const ciHigh = numOf(opts.bootstrap.ciHigh);
+  const pointEstimate = numOf(opts.bootstrap.pointEstimate);
+  const asRatioOfBaseline = (v: number | null): number | null =>
+    v !== null && baseRate !== null && baseRate > 0 ? v / baseRate : null;
+  const relativeImprovement = asRatioOfBaseline(pointEstimate);
+  const relativeCiLow = asRatioOfBaseline(ciLow);
+  const relativeCiHigh = asRatioOfBaseline(ciHigh);
+  const guardrailBreaches = (Object.entries(opts.guardrails.verdicts) as [string, GuardrailVerdict][])
+    .filter(([, v]) => v === "fail")
+    .map(([k]) => k)
+    .sort();
+  const active =
+    opts.goalFacts === null
+      ? null
+      : opts.goalFacts
+          .filter((f) => f.goal === goal && f.status === "active")
+          .map((f) => f.id)
+          .sort();
+  // The exit condition, verbatim from `method.goalOutcome.rule`. A `null` reading anywhere makes it
+  // UNJUDGEABLE (null) only when the carrier's own `evaluated` says so; inside an evaluated carrier
+  // the readings are numbers and `false` is a real negative.
+  const exitConditionMet = !opts.mainMetricEvaluated
+    ? null
+    : opts.bootstrap.evaluated &&
+      ciLow !== null &&
+      ciLow > 0 &&
+      relativeImprovement !== null &&
+      relativeImprovement >= GOAL918_EXIT_THRESHOLD &&
+      opts.guardrails.evaluated &&
+      guardrailBreaches.length === 0;
+
+  const inputs: GoalOutcomeInputs = {
+    goal,
+    activeAcs: active,
+    baselineRate: baseRate,
+    ciLow,
+    ciHigh,
+    pointEstimate,
+    relativeImprovement,
+    relativeCiLow,
+    relativeCiHigh,
+    exitThreshold: GOAL918_EXIT_THRESHOLD,
+    exitConditionMet,
+    guardrailsEvaluated: opts.guardrails.evaluated,
+    guardrailBreaches,
+  };
+  const refusal = (reason: ReasonToken, detail: string, notMet: string[] | null): GoalOutcomeBlock => ({
+    evaluated: false,
+    goal,
+    verdict: null,
+    notMet,
+    reason,
+    detail,
+    inputs,
+  });
+
+  // ① The AC set itself could not be read: `notMet` is `null`, not `[]` — a fabricated empty list
+  //    would make "nothing outstanding" indistinguishable from "unreadable".
+  if (active === null) {
+    return refusal(
+      REASON.goalAcSetUnreadable,
+      `${path.join(path.resolve(opts.root), "goals")} cannot be enumerated, so the AC set still active under ` +
+        `${goal} is unknown; no verdict is derived from an unreadable AC set`,
+      null,
+    );
+  }
+  // ② The main metric is not fully evaluated: no verdict (硬规则 3b — a not-evaluated carrier must
+  //    not read as a recorded conclusion). The AC reading we DID get stays published.
+  if (!opts.mainMetricEvaluated) {
+    return refusal(
+      REASON.goalOutcomeMainMetricNotEvaluated,
+      `the main metric is not fully evaluated (carrier.evaluated=false), so ${goal}'s exit condition ` +
+        `cannot be judged; ${active.length} ACs remain active: ${active.length ? active.join(", ") : "none"}`,
+      active,
+    );
+  }
+
+  const activeList = active.length ? active.join(", ") : "none";
+  let verdict: GoalOutcomeVerdict;
+  let reason: string;
+  if (exitConditionMet === true && active.length === 0) {
+    verdict = "achieved";
+    reason =
+      `relative improvement ${pctOf(relativeImprovement)} with bootstrap 95% CI [${pctOf(relativeCiLow)}, ` +
+      `${pctOf(relativeCiHigh)}] clears the ${exitThresholdLabel()} exit condition ` +
+      `(ciLow=${formatNum(ciLow)} > 0), every guardrail is inside its bound, and no ${goal} AC remains active`;
+  } else if (exitConditionMet === false && relativeCiHigh !== null && relativeCiHigh < GOAL918_EXIT_THRESHOLD) {
+    verdict = "not-achieved";
+    reason =
+      `relative improvement ${pctOf(relativeImprovement)}, bootstrap 95% CI [${pctOf(relativeCiLow)}, ` +
+      `${pctOf(relativeCiHigh)}] lies entirely below the ${exitThresholdLabel()} exit condition; ` +
+      `${active.length} ACs remain active: ${activeList}`;
+  } else {
+    verdict = "continue";
+    if (exitConditionMet === true) {
+      reason =
+        `exit condition met (ciLow=${formatNum(ciLow)} > 0, relative improvement ${pctOf(relativeImprovement)} ` +
+        `with 95% CI [${pctOf(relativeCiLow)}, ${pctOf(relativeCiHigh)}], guardrails satisfied) but ` +
+        `${active.length} ACs remain active: ${activeList} — the goal is not achieved while its own ACs are outstanding`;
+    } else if (relativeCiHigh === null) {
+      reason =
+        `the bootstrap 95% CI upper bound cannot be expressed relative to the baseline rate ` +
+        `(baseline.acceptedLandedTasksPerHour=${formatNum(baseRate)}), so the interval's position against ` +
+        `${exitThresholdLabel()} is not computable; ${active.length} ACs remain active: ${activeList}`;
+    } else if (guardrailBreaches.length > 0) {
+      reason =
+        `the main metric's ratio reading is ${pctOf(relativeImprovement)} with 95% CI [${pctOf(relativeCiLow)}, ` +
+        `${pctOf(relativeCiHigh)}], but ${guardrailBreaches.length} guardrail(s) breach their bound ` +
+        `(${guardrailBreaches.join(", ")}) and ${active.length} ACs remain active: ${activeList}`;
+    } else {
+      reason =
+        `bootstrap 95% CI [${pctOf(relativeCiLow)}, ${pctOf(relativeCiHigh)}] does not lie entirely below the ` +
+        `${exitThresholdLabel()} exit condition (relative CI high ${pctOf(relativeCiHigh)} >= ` +
+        `${pctOf(GOAL918_EXIT_THRESHOLD)}), ` +
+        `so the A/B is inconclusive; ${active.length} ACs remain active: ${activeList}`;
+    }
+  }
+  return { evaluated: true, goal, verdict, notMet: active, reason, detail: null, inputs };
+}
+
+/** `-1.538` → "-1.5389533741815222" — a reading quoted verbatim, never rounded into a claim. */
+function formatNum(v: number | null): string {
+  return v === null ? "NOT-EVALUATED" : String(v);
+}
+
+/** The exit threshold rendered for prose (`0.1` → "+10%") — derived from the SAME constant the
+ *  predicate compares against, so the sentence cannot drift from the rule. */
+function exitThresholdLabel(): string {
+  return `+${Number((GOAL918_EXIT_THRESHOLD * 100).toFixed(2))}%`;
+}
+
 // ── the carrier document ─────────────────────────────────────────────────────────────────────────
 
 export interface CarrierOptions {
@@ -2427,6 +2672,8 @@ export interface CarrierDoc {
   guardrails: GuardrailsBlock;
   /** AC-976's disposition half: one evidence-derived disposition per GOAL-918 experiment. */
   experiments: ExperimentsBlock;
+  /** AC-981's goal-level conclusion: the verdict + every AC still active under the goal. */
+  goalOutcome: GoalOutcomeBlock;
   complexity: {
     evaluated: boolean;
     reason: string | null;
@@ -2601,6 +2848,19 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     baseline.evaluated && changeAnchor.evaluated && candidate.evaluated && bootstrap.evaluated;
   const firstReason = reasons[0]?.reason ?? null;
 
+  // ── AC-981's goal-level conclusion ──
+  // Read `goals/` at THIS build (⛔ never a frozen list) and derive the verdict from the SAME numbers
+  // published above, so the goal-level record and the per-experiment dispositions cannot diverge
+  // silently. `mainMetricEvaluated` is the carrier's own `evaluated` — ONE predicate.
+  const goalOutcome = buildGoalOutcome({
+    root,
+    goalFacts: readGoalAcFactsSync(root),
+    mainMetricEvaluated: evaluated,
+    baselineRate: baseRate,
+    bootstrap,
+    guardrails,
+  });
+
   return {
     schema: SCHEMA,
     version: SCHEMA_VERSION,
@@ -2612,7 +2872,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
       ? null
       : (baseline.detail ?? changeAnchor.detail ?? candidate.detail ?? bootstrap.detail ?? null),
     reasons,
-    goal: "GOAL-918",
+    goal: GOAL_ID,
     goalAc: "AC-968",
     producer: PRODUCER_REL,
     producerCommand:
@@ -2684,6 +2944,25 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         failureRule:
           "a missing/corrupt artifact, a missing carrier task, or a disposition that contradicts its own reading is a NAMED not-evaluated — never silently folded into maintain (硬规则 3b)",
       },
+      goalOutcome: {
+        goal: GOAL_ID,
+        source:
+          "goals/AC-*.md frontmatter, read at EVERY build: `goal` selects the goal, `status: active` selects " +
+          "the notMet set; parsed with gate-script-base.readFrontmatter (⛔ no second YAML parser, ⛔ never a frozen list)",
+        exitThreshold: GOAL918_EXIT_THRESHOLD,
+        relativeReading:
+          "relativeImprovement = bootstrap.pointEstimate / baseline.acceptedLandedTasksPerHour and " +
+          "relativeCiHigh = bootstrap.ciHigh / baseline.acceptedLandedTasksPerHour — the SAME ratio 口径 as AC-974",
+        rule:
+          "evaluated is three-state: an unreadable goals/ ⇒ evaluated:false + reason \"goal-ac-set-unreadable\" + " +
+          "notMet:null; a main metric that is not fully evaluated ⇒ evaluated:false + reason " +
+          "\"goal-outcome-main-metric-not-evaluated\" + verdict:null; evaluated:true with verdict:null is never " +
+          "emitted. verdict = achieved iff bootstrap.evaluated && ciLow>0 && relativeImprovement>=0.10 && " +
+          "guardrails.evaluated && guardrailBreaches is empty AND notMet is empty; not-achieved iff that exit " +
+          "condition fails AND relativeCiHigh < 0.10; continue otherwise (the CI crosses the threshold, the " +
+          "ratio is not computable, or the exit condition holds while ACs remain active). Every verdict carries " +
+          "a reading-derived reason (>=8 non-whitespace characters, never a constant sentence).",
+      },
     },
     inputs: {
       baselineArtifactPath: artifactPath,
@@ -2695,6 +2974,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     bootstrap,
     guardrails,
     experiments,
+    goalOutcome,
     complexity: {
       evaluated: candidateComplexity.evaluated,
       reason: candidateComplexity.reason,
@@ -2974,5 +3254,9 @@ export function main(argv = process.argv.slice(2)): number {
 }
 
 if (isDirectEntry(import.meta, process.argv[1], "throughput-ab")) {
-  process.exit(main());
+  // ⛔ `process.exit(main())` truncates the `--json` document at the pipe buffer (~8 KB): stdout to
+  // a PIPE is asynchronous, and an immediate exit discards whatever has not been flushed yet — the
+  // carrier is 40+ KB, so every `| node -e` consumer parsed a HALF document (SyntaxError, not a
+  // verdict). Setting `exitCode` keeps the same exit status and lets Node drain stdout before exit.
+  process.exitCode = main();
 }
