@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-resolve-acceptance-env-file
 title: "semantic-dedup-scan: Identical non-empty-string guard plus resolve
   against workspaceRoot in both Core surfaces differing only in how the provider
   is obtained, and the MCP comment a"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
