@@ -159,3 +159,11 @@ REAL LANDING：在 task worktree（⛔ 不改主检出 author）完成改动，�
 - plugin/scripts/os-anchor-install.sh
 - plugin/test/os-anchor-watchdog.test.mjs
 - tasks/gap-os-anchor-install-hardcoded-launcher-model.md
+
+## Blocker
+
+**2026-12-13T16:56:58.550Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (714/714 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-os-anchor-install-hardcoded-launcher-model~wk-prod-anchor~1797180783704-bbc034.log
+- run_id：wk-prod-anchor
+- session_id：cf86207f-003f-4004-9a7f-5b2fae144ae6

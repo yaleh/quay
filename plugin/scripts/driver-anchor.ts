@@ -15,7 +15,8 @@
 //   `.quay/<prefix>-supervisor.pid` 阶段 C 起**退役**——anchor 承担 respawn，⛔ 不再有 supervisor 层
 //   `.quay/anchor.pid`              anchor 自身 pid（⛔ 刻意不叫 `*-driver.pid`，见 driver-runtime 注释）
 //   `.quay/anchor-desired.json`     期望托管的 kind 集合（声明式；`quay driver start/stop --kind X` 改它）
-//   `.quay/anchor.json`             结构化回读面 {pid, startedAt, kinds, host, bundle, takeover, declaration, envelope}
+//   `.quay/anchor.json`             结构化回读面 {pid, startedAt, kinds, host, bundle, takeover, declaration, envelope, heartbeat}
+//                                   + the AC-184 refresh-deferral reading（字段名与取值见 writeState）
 //   `.quay/anchor-takeover.json`    **接管异常**记录（无此文件 = 干净交接/未发生接管；三态见 TakeoverRecord）
 //
 // ⛔ **本文件是【唯一】把多个 kind 收进一个进程的地方**——若未来某个 kind 需要独立进程（例如 CPU 密集
@@ -75,6 +76,16 @@ import {
   type KernelBundleRebuildResult,
   type KernelBundleSyncState,
 } from "./driver-runtime.ts";
+import { anchorRefreshDeferMaxMs } from "./driver-config.ts";
+// AC-184 自刷新推迟的判据载体（gap-anchor-self-refresh-defer-while-inflight）：`.quay/worker-dispatch.json`。
+// ⛔ 只经 `readDispatchStoreClassified` 读它——契约正本 docs/references/worker-dispatch-carrier.md §4 规定
+// 外部只读消费者**不得**自己解析 pid / 自己判 live，否则就是第二套判定（与分析 §10 的 DoD 同一条纪律）。
+import {
+  dispatchStoreFile,
+  readDispatchStoreClassified,
+  resolveWorkerProcessName,
+  type DispatchStoreReading,
+} from "./driver-shared.ts";
 
 /** 一个 kind 循环的运行记录。 */
 interface KindTask {
@@ -196,6 +207,91 @@ function startSilenceWatch(
     promise,
     cancel: () => { cancelled = true; if (timer !== null) { clearTimeout(timer); timer = null; } },
   };
+}
+
+// ── AC-184 自刷新推迟（gap-anchor-self-refresh-defer-while-inflight）────────────────────────────────
+//
+// 现场：2026-12-13 窗口内 4 次 AC-184 自刷新，每次都紧随一次 plugin/scripts 落地（间隔 20–90 秒），其中
+// 两次把**在飞 worker 变成孤儿**（一个任务 exited-not-landed 白跑一整次会话、另一个被记假 failed）。
+// 根因：`canRefresh` 只看源码是否推进到本 anchor 启动时刻之后，**不看**此刻有没有在飞派发。
+//
+// 判据载体 = `.quay/worker-dispatch.json`（权威派发影子：spawn 写、终态删；覆盖 implementing 与 fan-in
+// 两段）。它同时也是新 driver adoption 的同一份载体，因此「推迟到 store 空」与「接管」在语义上一致：
+// 我们等的正是那个会被重启孤儿化的进程。
+//
+// ⛔ 四条纪律（每一条都对应一个可构造的反例）：
+//   ① **推迟有界**：预算 = min(drivers.yml `anchor.refresh_defer_max_ms`, 各记录 timeoutDeadlineMs 的最小
+//      剩余)，到期**立刻**回到既有刷新路径（接管兜底不变）。无界推迟会把一个长跑 worker 变成永远挡住内核
+//      换新的理由——那比偶尔孤儿化更糟。
+//   ② **「store 读不懂」不得与「确无在飞」同形**（硬规则 3b）：missing / unreadable / malformed 各自具名
+//      落进日志与 `.quay/anchor.json` 的 `refreshDeferred`，且**处置写明**。本实现选：继续刷新（不改变
+//      现有行为），同时留下 `store-not-evaluated` 读数——「无法评估」是一个独立取值，⛔ 不是「没有」。
+//   ③ **按 `entries > 0` 推迟**（任务 AC 逐字），residue 也算：residue 说明至少有一次派发没有走完终态清理，
+//      从 anchor 视角此刻无法证明没有进程会被重启孤儿化；代价由 ① 封顶。`live`/`residue` 计数一并发布，
+//      读方能判读这是哪一种（⛔ 不折成一个数）。
+//   ④ **不碰 takeover / SIGTERM**：本机制只改 `canRefresh` 这一个判定，停机与接管路径逐字未动。
+
+/** 自刷新推迟的**结局**。五态互不同形（⛔ 不与「无在飞」共用输出）。 */
+export type AnchorRefreshDeferState =
+  /** 本趟没有刷新诉求（`canRefresh === false`）⇒ 推迟不适用。 */
+  | "no-refresh-requested"
+  /** store 读到了、条目为 0 ⇒ 立即走既有刷新（现有行为）。 */
+  | "no-inflight"
+  /** store 非空且预算未尽 ⇒ **本趟不刷新**。 */
+  | "deferred"
+  /** store 非空但预算已尽（含 cap=0 关闭推迟）⇒ 放行，走既有刷新（接管兜底）。 */
+  | "released-budget"
+  /** store 缺失/不可读/不可解析 ⇒ 无法判断是否有在飞；**不当作空**，继续刷新并留读数。 */
+  | "store-not-evaluated";
+
+/** `.quay/anchor.json` 的 `refreshDeferred` 读数（每个 reconcile pass 重写）。 */
+export interface AnchorRefreshDeferReading {
+  state: AnchorRefreshDeferState;
+  /** store 的文件级判定（`readDispatchStoreClassified` 的原值）；`not-read` = 本趟没有判据需求。 */
+  fileState: "not-read" | "ok" | "missing" | "unreadable" | "malformed";
+  /** 条目数；`null` = 本趟没读 store（⛔ 不与「读到 0 条」共用取值）。 */
+  entries: number | null;
+  live: number | null;
+  residue: number | null;
+  /** 本 anchor 生效的推迟上限（ms；0 = 推迟关闭，见 drivers.yml `anchor.refresh_defer_max_ms`）。 */
+  capMs: number;
+  /** 本轮推迟窗口的起点（ISO）；不在推迟窗口 ⇒ null。 */
+  deferSince: string | null;
+  /** 剩余推迟预算（ms）；不在推迟窗口 / 无法判定 ⇒ null。 */
+  remainingMs: number | null;
+  at: string;
+}
+
+/** 推迟判定（纯函数，⛔ 不做 IO）。入参 `reading` 必须来自 `readDispatchStoreClassified`（唯一判定）。 */
+export function decideRefreshDefer(input: {
+  reading: DispatchStoreReading;
+  capMs: number;
+  deferSinceMs: number | null;
+  nowMs: number;
+}): { defer: boolean; state: AnchorRefreshDeferState; deferSinceMs: number | null; remainingMs: number | null } {
+  const proceed = (state: AnchorRefreshDeferState) => ({ defer: false, state, deferSinceMs: null, remainingMs: null });
+  // 文件级「读不懂」：⛔ 不得折成 entries=[]（那正是硬规则 3b 禁止的同形）。
+  if (input.reading.status !== "ok") return proceed("store-not-evaluated");
+  const entries = input.reading.entries;
+  // 读到了、确无在飞 ⇒ 现有行为（同一趟立即刷新）。窗口重置，下一次派发从零开始计预算。
+  if (entries.length === 0) return proceed("no-inflight");
+  // 推迟被关闭（未配置 / 显式 0）：如实报「有条目而不等」，⛔ 不报成 no-inflight（没有在飞是假话）。
+  if (!(input.capMs > 0)) return proceed("released-budget");
+  const since = input.deferSinceMs ?? input.nowMs;
+  // 两个上界取更小者：全局 cap 的剩余 vs 派发记录自身的超时截止（记录无截止 ⇒ 用 cap）。
+  const capRemaining = input.capMs - (input.nowMs - since);
+  let deadlineRemaining = input.capMs;
+  for (const e of entries) {
+    const dl = e.record?.timeoutDeadlineMs;
+    if (typeof dl === "number" && Number.isFinite(dl) && dl > 0) {
+      deadlineRemaining = Math.min(deadlineRemaining, dl - input.nowMs);
+    }
+  }
+  const remainingMs = Math.min(capRemaining, deadlineRemaining);
+  // ⚠️ `remainingMs <= 0` ⇒ 放行（接管兜底）。`deferSinceMs` 保留：读方仍能看到「这次推迟从何时开始」。
+  return remainingMs > 0
+    ? { defer: true, state: "deferred", deferSinceMs: since, remainingMs }
+    : { defer: false, state: "released-budget", deferSinceMs: since, remainingMs };
 }
 
 export interface AnchorOptions {
@@ -840,6 +936,19 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   let staleBundleLogged = "";
   // 同款（AC-255 能力半边）：「静默脱离期望态」的 kind 集合变化时才打一行，⛔ 不刷屏。
   let lastUndeclaredLogged: string | null = null;
+  // AC-184 自刷新推迟（gap-anchor-self-refresh-defer-while-inflight，见本文件上方「自刷新推迟」一节）：
+  //   · `refreshDeferMaxMs` 在本 anchor 启动时读**一次**（drivers.yml `anchor.refresh_defer_max_ms`，
+  //     「重启生效」= 读法本身，⛔ 不每趟 parse YAML）；
+  //   · `refreshDeferSinceMs` 是本进程内**本轮推迟窗口**的起点（0 = 无窗口；store 空了就重置）；
+  //   · `refreshDeferredReading` 是发布到 `.quay/anchor.json` 的读数（**每趟**重写，见 writeState）。
+  const refreshDeferMaxMs = anchorRefreshDeferMaxMs(opts.root);
+  let refreshDeferSinceMs: number | null = null;
+  let refreshDeferredReading: AnchorRefreshDeferReading = {
+    state: "no-refresh-requested", fileState: "not-read", entries: null, live: null, residue: null,
+    capMs: refreshDeferMaxMs, deferSince: null, remainingMs: null, at: new Date().toISOString(),
+  };
+  // 推迟读数只在**结局变化**时打一行（同 `staleBundleLogged`/`lastUndeclaredLogged` 的手法，⛔ 不刷屏）。
+  let lastRefreshDeferLogged: string | null = null;
 
   // ── 陈旧 bundle 的**动作面**（gap-ac214-sixth-crossing-stale-bundle-detected-but-no-remediation）──
   //
@@ -951,6 +1060,14 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         // `aliveness()` 自己也会现算这一份（`quay driver status` 不依赖本文件的时效性）；这里是给
         // manager / 外层 / `server status` 那些**已经在读 `anchor.json`** 的消费者的同一份读数。
         heartbeat: heartbeatPublished(),
+        // AC-184 自刷新推迟的读数（gap-anchor-self-refresh-defer-while-inflight，每趟 reconcile 重写）：
+        // `no-refresh-requested` / `no-inflight` / `deferred` / `released-budget` / `store-not-evaluated`
+        // 五态各自独立（⛔ 不与「无在飞」同形）。`entries: null` = 本趟没读 store（⛔ 不是 0 条）。
+        // 放在这里而不是只留在 anchor 日志里：`anchor.json` 是 manager/外层/`server status` 已经在读的
+        // 回读面（与 `bundle`/`takeover`/`declaration` 同形）⇒ 一次推迟在机器可读面上**可见**。
+        // ⚠️ 本趟的判定发生在 writeState(snap) 之后（见 reconcile 里的推迟段）⇒ 该段在**结局变化**时
+        //    再写一次状态，使读数与日志同趟可见（≤1 个 reconcile 周期的滞后只存在于「结局未变」的趟）。
+        refreshDeferred: refreshDeferredReading,
       });
     } catch { /* 回读面写失败不致命（日志行仍在） */ }
   };
@@ -1210,6 +1327,76 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
           `(state=${bundleReading.state}, see .quay/anchor.json bundle)`,
         );
       }
+    }
+    // ── AC-184 自刷新推迟（gap-anchor-self-refresh-defer-while-inflight，见本文件上方该节的四条纪律）──
+    //
+    // 位置是承重的：**必须在 `canRefresh` 的最终判定之后、`if (canRefresh && !stopping)` 之前**——
+    // 之前（`stale`/`bundleStale`/`mainKernelStale`/重建四条支路都还没算完）会让推迟判在一个**可能被后面
+    // 推翻的** canRefresh 上；之后则一次孤儿化已经发生。
+    //
+    // ⛔ 只在 `canRefresh` 为真时才读 store：无事可推迟的趟不需要 /proc 判定（那会变成 500ms 一次的
+    // 白烧）；此时读数如实记 `no-refresh-requested` / `fileState: "not-read"`（⛔ 不是「读到 0 条」）。
+    {
+      const nowMs = Date.now();
+      const reading: DispatchStoreReading | null = canRefresh
+        ? readDispatchStoreClassified(dispatchStoreFile(opts.root), undefined, resolveWorkerProcessName(opts.root))
+        : null;
+      const prevState: AnchorRefreshDeferState = refreshDeferredReading.state;
+      if (reading) {
+        const d = decideRefreshDefer({ reading, capMs: refreshDeferMaxMs, deferSinceMs: refreshDeferSinceMs, nowMs });
+        refreshDeferSinceMs = d.deferSinceMs;
+        refreshDeferredReading = {
+          state: d.state,
+          fileState: reading.fileState,
+          // ⛔ store 读不懂时条目数/分类计数一律 `null`：`readDispatchStoreClassified` 的 not-evaluated 分支
+          //    返回的是**空数组**，把它直接取 length 会把「没读成」伪装成「读到 0 条」（硬规则 3b）。
+          entries: reading.status === "ok" ? reading.entries.length : null,
+          live: reading.status === "ok" ? reading.live : null,
+          residue: reading.status === "ok" ? reading.residue : null,
+          capMs: refreshDeferMaxMs,
+          deferSince: d.deferSinceMs !== null ? new Date(d.deferSinceMs).toISOString() : null,
+          remainingMs: d.remainingMs,
+          at: new Date(nowMs).toISOString(),
+        };
+        if (d.defer) canRefresh = false;
+        const logKey = `${d.state}/${reading.fileState}`;
+        if (d.state !== "no-inflight" && logKey !== lastRefreshDeferLogged) {
+          lastRefreshDeferLogged = logKey;
+          const budget =
+            d.remainingMs !== null ? `remaining=${d.remainingMs}ms of cap=${refreshDeferMaxMs}ms` : `cap=${refreshDeferMaxMs}ms`;
+          if (d.state === "deferred") {
+            log(
+              `${ts()} anchor: AC-184 self-refresh DEFERRED — ${reading.entries.length} dispatch record(s) in flight ` +
+              `(store=${reading.fileState}, live=${reading.live}, residue=${reading.residue}; ${budget}, ` +
+              `since ${new Date(d.deferSinceMs ?? nowMs).toISOString()}) — this pass does NOT restart the anchor ` +
+              `(state=deferred, see .quay/anchor.json refreshDeferred)`,
+            );
+          } else if (d.state === "released-budget") {
+            log(
+              `${ts()} anchor: AC-184 refresh deferral RELEASED — budget exhausted (${budget}) with ` +
+              `${reading.entries.length} dispatch record(s) still in the store (live=${reading.live}, ` +
+              `residue=${reading.residue}); proceeding with the refresh (adoption reconciles the remnant; ` +
+              `state=released-budget, see .quay/anchor.json refreshDeferred)`,
+            );
+          } else {
+            log(
+              `${ts()} anchor: dispatch store NOT EVALUATED (fileState=${reading.fileState}) — ` +
+              `cannot tell whether a worker is in flight, so this is NOT treated as an empty store; ` +
+              `proceeding with the AC-184 refresh (state=store-not-evaluated, see .quay/anchor.json refreshDeferred)`,
+            );
+          }
+        }
+      } else {
+        refreshDeferredReading = {
+          state: "no-refresh-requested", fileState: "not-read", entries: null, live: null, residue: null,
+          capMs: refreshDeferMaxMs, deferSince: null, remainingMs: null, at: new Date(nowMs).toISOString(),
+        };
+        lastRefreshDeferLogged = null;
+      }
+      // 结局变化 ⇒ 立刻把读数写进 `.quay/anchor.json`（writeState 本趟已跑过；⛔ 不每趟双写）。
+      // ⚠️ `bundle.state` 仍可能是 `stale-swappable`：那说的是「换得动」，本读数说的是「此刻换不换」，
+      //    两者是不同的问题，⛔ 不互相覆盖（推迟结束那一趟 bundle 读数自然随之推进）。
+      if (refreshDeferredReading.state !== prevState) writeState(snap);
     }
     if (canRefresh && !stopping) {
       log(
