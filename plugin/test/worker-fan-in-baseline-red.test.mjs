@@ -823,6 +823,19 @@ test("AC1 (pre-fix control) — a provisioned-but-never-built baseline worktree 
   assert.equal(r.outcome, "red", `the pre-fix state must block the task (got ${r.outcome}/${r.step})`);
   assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated");
   assert.match(String(r.baselineEquivalence.verdict.reason), /baseline-side signatures unevaluable/);
+  // ── gap-baseline-red-unevaluable-reason-carries-rerun-status AC1：同一夹具的正臂读数 ──────────────
+  // 病：not-evaluated 只说「读不懂」，⛔ 不说**为什么**（退出码）/ 日志在哪 / 尾部长什么样。
+  const reason = String(r.baselineEquivalence.verdict.reason);
+  assert.match(reason, /exit=3/, "AC1(a) — reason 必须带基线重跑的退出码（PREBUILT_DIST_MISSING ⇒ exit 3）");
+  assert.match(reason, /log=fan-in-suite-.+~baseline-.+\.log/, "AC1(b) — reason 必须点名基线日志落点");
+  assert.ok(typeof r.baselineEquivalence.log === "string" && r.baselineEquivalence.log.length > 0,
+    "AC1(c) — 读数上的 log 字段不得再是 null");
+  const logged = path.join(fx.repo, ".quay", r.baselineEquivalence.log);
+  assert.ok(fs.existsSync(logged), `AC1(c) — 点名的日志必须真实存在：${logged}`);
+  assert.match(fs.readFileSync(logged, "utf8"), /PREBUILT_DIST_MISSING/, "AC1(c) — 日志正文就是退出成因");
+  assert.equal(r.baselineEquivalence.baselineWorktree, path.join(fx.base, "baseline"),
+    "AC1(d) — 读数上的 baselineWorktree 必须点回本轮真正用的基线树");
+  assert.ok(reason.length <= 600, `AC3 — reason 有界（实测 ${reason.length}）`);
   // 逐字形态：基线重跑日志以 PREBUILT_DIST_MISSING 结束（没有失败签名行 ⇒ 判不出等价）。
   assert.match(newestBaselineLog(fx), /PREBUILT_DIST_MISSING/);
   assert.equal(r.baselineEquivalence.prebuild?.prebuiltSource, "not-applicable");
@@ -843,6 +856,10 @@ test("AC1+AC2 (positive arm) — the baseline worktree IS prebuilt before the re
   }));
   assert.equal(r.outcome, "landed", `the pre-existing red must be exempted (step=${r.step} reason=${r.reason})`);
   assert.equal(r.baselineEquivalence?.verdict?.kind, "exempt");
+  // AC2 负控制（gap-baseline-red-unevaluable-reason-carries-rerun-status）：字段不是恒量 —— 基线重跑
+  // 真跑通了这一臂就**不**该出现未评估判词，证明 AC1(a)-(d) 的取值随基线读数变化。
+  assert.ok(!JSON.stringify(r.baselineEquivalence).includes("baseline-side signatures unevaluable"),
+    "AC2 — 绿基线臂不得出现未评估判词（字段必须随读数变化）");
   // ⚠️ 落地会轮转掉套件日志族（`pruneTaskSuiteLogs`）⇒ 这一臂的读法只能是 verdict / 共享 step trace /
   // build 计数。`exempt` 本身要求基线侧解析出**签名**，而签名行只可能出现在 `require_prebuilt_dist`
   // 通过之后 ⇒ `PREBUILT_DIST_MISSING` 在这一轮结构上不可能与 `exempt` 共存（日志正文由下面那条不落地的
