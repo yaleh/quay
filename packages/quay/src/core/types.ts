@@ -29,6 +29,15 @@ export interface Task {
   // /goal rollup) can consume the structured relationship through taskList — previously goal_ac
   // was WRITE-only through the ABI (task_write accepted it, task_list never returned it).
   goal_ac?: string | null;
+  // depends_on — prerequisite task ids (relation edge, like parent/children). Optional because a
+  // provider may not model it. THREE-STATE by construction (gap-abi-task-view-model-omits-depends-on
+  // + 硬规则 6): `undefined`/absent = this provider/task object carries no reading at all;
+  // `null` = the task declares NO dependency edge (缺值); `[]` = the task explicitly declares an
+  // empty set; a non-empty array = the concrete prerequisite ids. The native provider projects it
+  // from the SAME kernel rule the mechanism layer uses (top-level `depends_on:` wins over the
+  // legacy `extra.depends_on`), so the edge `task_write` accepts is auditable through
+  // `task_get`/`task_list` instead of requiring a grep of `tasks/*.md`.
+  depends_on?: string[] | null;
 }
 
 // ── Task-status lifecycle vocabulary: the SINGLE source (gap-abi-status-lifecycle-

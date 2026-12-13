@@ -78,6 +78,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 import { connectProvider } from "../src/provider-client.ts";
+// The single `depends_on` provenance rule (kernel, re-exported by the product layer) — the SAME
+// function object the native store's view-model projects, so the assertion below compares the ABI
+// reading to the production reader rather than to a second implementation.
+import { parseFrontmatterCompletely, frontmatterDependsOn } from "../src/task-parsing.ts";
 
 // The native-leg tasks dir is removed once at the end of this file (the carrier-array + after()
 // pattern) — a mkdtemp fixture without cleanup leaks a /tmp dir per run.
@@ -857,6 +861,45 @@ test("provider-abi-conformance: OFFLINE write differential — transition, omit/
   };
 
   try {
+    // ══ `depends_on` is READABLE through the ABI (task gap-abi-task-view-model-omits-depends-on) ══
+    // The native provider used to ACCEPT the relation edge on write and silently drop it from the
+    // view-model, so an ABI-only reader could not audit what it had just written. The fixtures here
+    // are created through the REAL `task_write` path (not injected files), then both read surfaces
+    // are checked against each other and against the file's own single-parser reading.
+    {
+      await seedNative({ id: "ABI-OFF-DEPS", title: "has edges", status: "todo", body: "edges body" });
+      await seedNative({ id: "ABI-OFF-NODEPS", title: "no edges", status: "todo", body: "no edges body" });
+      const w = await call(nativeClient, "task_write", {
+        id: "ABI-OFF-DEPS",
+        depends_on: ["ABI-OFF-NODEPS", "ABI-OFF-PRIM"],
+      });
+      assert.ok(!w.isError, `native task_write depends_on: ${textOf(w)}`);
+
+      const one = await readNative("ABI-OFF-DEPS");
+      assert.deepEqual(one.depends_on, ["ABI-OFF-NODEPS", "ABI-OFF-PRIM"],
+        "task_get's view-model returns the edge task_write accepted (previously the field was absent from the projection)");
+
+      const list = await call(nativeClient, "task_list", {});
+      assert.ok(!list.isError, `native task_list: ${textOf(list)}`);
+      const listed = (list.structuredContent.tasks || []).find((t) => t.id === "ABI-OFF-DEPS");
+      assert.ok(listed, "ABI-OFF-DEPS is present in task_list");
+      assert.deepEqual(listed.depends_on, one.depends_on, "task_list and task_get agree on the edge");
+
+      // Negative control: a task that never declared the edge reads as `null` — never a fabricated
+      // list, and distinguishable from an explicitly empty `[]`.
+      const noEdge = await readNative("ABI-OFF-NODEPS");
+      assert.equal(noEdge.depends_on, null, "no declared edge ⇒ null (缺值 = 未查), not [] and not a fabricated id");
+
+      // The read face agrees with the persisted carrier (top-level field actually in the file).
+      const rawFile = fs.readFileSync(path.join(tasksDir, "ABI-OFF-DEPS.md"), "utf8");
+      assert.match(rawFile, /^depends_on:/m, "the edge is stored TOP-LEVEL in the native task file");
+      assert.deepEqual(
+        one.depends_on,
+        frontmatterDependsOn(parseFrontmatterCompletely(rawFile.match(/^---\n([\s\S]*?)\n---/m)[1])),
+        "the ABI array equals the single frontmatter reader's depends_on array",
+      );
+    }
+
     // ══ AC1: a NON-idempotent transition on an existing task, through both Providers ══
     {
       const before = await readPair("ABI-OFF-TRANS", "gh-110");

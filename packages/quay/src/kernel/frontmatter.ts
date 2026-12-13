@@ -65,3 +65,52 @@ import { parse as parseYaml } from "yaml";
 export function parseFrontmatterCompletely(frontmatterRaw) {
   return (parseYaml(frontmatterRaw) ?? {});
 }
+
+// ── The `depends_on:` projection — ONE precedence rule, TWO result shapes ───────────────────────
+// `depends_on` may sit at TOP LEVEL (the canonical home, what `task_write` writes) OR nested under
+// legacy `extra: { depends_on: [...] }` (gap-readdepends-on-indented-extra-depends-on); the top level
+// wins when both are present. That precedence rule used to live only in the mechanism layer
+// (`plugin/scripts/task-schema.ts`), while the NATIVE STORE's view-model — the read face every
+// Provider-ABI consumer sees — projected no `depends_on` at all: the edge was writable through
+// `task_write` but unreadable through `task_get`/`task_list` (task
+// gap-abi-task-view-model-omits-depends-on). Moving the rule here — the one location both the
+// product layer (store) and the mechanism layer (task-schema.ts) can import — closes that without a
+// second YAML/regex reader: `frontmatterDependsOn` (array shape, `[]` for absent) and
+// `frontmatterDependsOnOrNull` (view-model shape, `null` = FIELD ABSENT) are the SAME rule, and the
+// `null` arm is what keeps "never declared" distinguishable from "declared empty" (`[]`) — 缺值 ≠ 空
+// (硬规则 6 / 3b). Non-array values (a malformed scalar) are not silently coerced into an edge: the
+// top-level field is used only when it IS an array, else the legacy nested home is consulted, else
+// the field reads as absent — exactly the pre-move behavior of `frontmatterDependsOn`.
+function asStringArray(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => String(x)).filter(Boolean);
+}
+
+/**
+ * The `depends_on` relation edge, with the absent state PRESERVED.
+ *
+ * @returns `null` when neither the top-level field nor the legacy `extra.depends_on` home is an
+ *   array (the frontmatter never declared the edge); the normalized id array otherwise. An
+ *   explicitly written `depends_on: []` returns `[]` — distinguishable from `null`.
+ */
+export function frontmatterDependsOnOrNull(fm: unknown): string[] | null {
+  if (!fm || typeof fm !== "object" || Array.isArray(fm)) return null;
+  const record = fm as Record<string, unknown>;
+  const nestedRaw = record.extra && typeof record.extra === "object" && !Array.isArray(record.extra)
+    ? (record.extra as Record<string, unknown>).depends_on
+    : undefined;
+  // Top level wins when BOTH are arrays (the canonical home); a non-array top-level value is not an
+  // edge, so the legacy home is still consulted — byte-compatible with the pre-move behavior.
+  const raw = Array.isArray(record.depends_on) ? record.depends_on : nestedRaw;
+  return Array.isArray(raw) ? asStringArray(raw) : null;
+}
+
+/**
+ * Array-shaped alias of {@link frontmatterDependsOnOrNull} for consumers whose contract is "a list
+ * of prerequisites, empty when none" (parseTask / readDependsOn). The absent-vs-empty distinction
+ * is deliberately collapsed HERE and only here; read faces that must keep it (the ABI view-model)
+ * call `frontmatterDependsOnOrNull` directly.
+ */
+export function frontmatterDependsOn(fm: unknown): string[] {
+  return frontmatterDependsOnOrNull(fm) ?? [];
+}
