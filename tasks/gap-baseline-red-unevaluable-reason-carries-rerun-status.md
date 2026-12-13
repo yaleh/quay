@@ -2,7 +2,7 @@
 id: gap-baseline-red-unevaluable-reason-carries-rerun-status
 title: baseline-red 的 not-evaluated 必须携带基线重跑的 exit 状态、日志指针与有界尾部（⛔ 不止一句
   no-failure-signature-lines）
-status: needs-human
+status: ready
 labels:
   - gap
   - observability
@@ -92,6 +92,14 @@ if (!baseParse.evaluated) {
 3. **其余 6 个 `notEvaluated` 调用点逐字不变**：第三参缺省 ⇒ `log`/`baselineWorktree` 仍是 `null`，
    既有断言的 `deepEqual` 不受影响。
 
+measure baseline_unevaluable_reason_has_status = reason 里含 `rerun exit=` 的 baseline-red not-evaluated 事件数（0 → 全部新事件）
+band baseline_unevaluable_reason_has_status = 1
+invariant reason_bounded = verdict.reason.length <= 600
+invoke `node --test --test-reporter=tap plugin/test/worker-fan-in-baseline-red.test.mjs`
+control 把 reason 改回单句 ⇒ AC1(a)(b)(c) 变红
+resume n/a: 纯函数改动，不占用长跑资源，无恢复语义
+
+
 ## AC
 
 - [ ] AC1 正臂（现成夹具，不新造）：复用 `plugin/test/worker-fan-in-baseline-red.test.mjs` 的
@@ -116,9 +124,9 @@ if (!baseParse.evaluated) {
 - [ ] `bash scripts/test.sh --for-task gap-baseline-red-unevaluable-reason-carries-rerun-status --allow-thin` 绿
       （首次 exit 3 = `PREBUILT_DIST_MISSING` 时，先在本 worktree 跑三条 build 命令再重跑）。
 - [ ] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-baseline-red-unevaluable-reason-carries-rerun-status --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] 落地后**第一次**生产 `baseline-side signatures unevaluable` 事件，其 reason 里带 `exit=` 与
-      `tail:`。可复跑的 unpark 检查（期望 `tail:true`）：
-      `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='baseline-red'&&o.verdict==='not-evaluated');console.log(JSON.stringify({n:r.length,tail:r.filter(o=>/rerun exit=/.test(String(o.reason||''))).length}))"`。（待外部）
+- [ ] 落地后**第一次**生产 `baseline-side signatures unevaluable` 事件，其 reason 里带 `exit=` 与 `tail=`（待外部）
+      可复跑的 unpark 检查（期望 `tail:true`）：
+      `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='baseline-red'&&o.verdict==='not-evaluated');console.log(JSON.stringify({n:r.length,tail:r.filter(o=>/rerun exit=/.test(String(o.reason||''))).length}))"`。
 
 ## Touches
 
@@ -134,6 +142,6 @@ if (!baseParse.evaluated) {
 
 ## Needs-Human
 
-**执行 2026-12-13T16:06:34.587Z — 连续修满重试上限仍不合格（标 needs-human）**
+已解除：停放判据已知失效：（待外部） 注解落在续行，parking judge 只读 checkbox 首行；body 已改为首行行尾注解 + 补 `## Contract` 六键，重跑 judge=clean。
 
-- 阻碍原因：unsatisfiableUnannotatedAc=[落地后**第一次**生产 `baseline-side signatures unevaluable` 事件，其 reason 里带 `exit=` 与]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+**解除方式**：2026-12-13T16:14Z `lifecycle_retreat needs-human→todo`（reason 同上），随后晋升驱动机械翻回 `ready`。停放判据复跑读数：`judgeUnsatisfiableUnannotatedAc` = `clean`（hits 0）。

@@ -43,22 +43,78 @@ depends_on:
 - 负控制夹具：worktree 缺失 + task ready ⇒ `worktree-absent`（贴 reason）。
 - `node --test plugin/test/worker-driver-fan-in-s06.test.mjs` 贴 tests/pass/fail。
 
+#### 落地实现（2026-12-13，本 worktree 实跑）
+
+词表：`export type MechanicalFanInOutcome = "landed" | "landed-already" | "red";`（`plugin/scripts/worker-fan-in.ts`）
+——`landed-already` 是**独立取值**，另配 `isLandedFanInOutcome()` 单一谓词供 driver 的落地判定 / `--mechanical-fan-in`
+出口码 / `spawnMechanicalFanIn` 的输出解析共用（⛔ 不在各处再写 `outcome === "landed"`）；`worktree-absent` 是
+`outcome:"red"` 下的**具名 step**（`verdict.step` / `step`），不是第四种 outcome。
+
+**DoD 实数（同一夹具真跑两次 fan-in，第一次走完整链 flip/ff/cleanup，第二次排在同一把锁后面）**：
+
+```
+FIRST  RESULT: {"outcome":"landed","step":null,"landedSha":"b1bd0d3da4c8b5281f54c43bdbce75c4717a8297"}
+SECOND RESULT: {"outcome":"landed-already","step":null,"landedSha":"b1bd0d3d…","suiteOutcome":null}
+worktree exists after both: false
+STEP TRACE second-run (.quay/fan-in-gap-mfh-second-run.log):
+{"step":"acquire-fan-in-lock","exit":0,"wall_ms":3350,"ok":true}          ← 等锁 3350ms（赢家跑完整链）
+{"step":"worktree-recheck","exit":0,"wall_ms":9,"ok":true,"verdict":"landed-already",
+ "worktreePresent":false,"statusAtTarget":"done","mergeTarget":"develop","landedSha":"b1bd0d3d…"}
+{"step":"release-fan-in-lock","exit":0,"wall_ms":4,"ok":true}
+```
+
+第二次的 step trace 里**没有** `merge-develop`、**没有** `exit 128`、**没有** suite 步（对照：第一次的 trace 有
+`merge-develop` → … → `cleanup` → `release-fan-in-lock` 全链）。
+
+**负控制实数（worktree 缺失 + mergeTarget 上 status=ready）**：
+
+```
+RESULT: {"outcome":"red","step":"worktree-absent","verdict":{"step":"worktree-absent","verdict":"failed",
+ "exitCode":null,"summary":"worktree absent at fan-in start: /tmp/mechfanin-evidence-absent-…/wt
+ (task status at develop: ready)"},"suiteOutcome":null}
+{"step":"worktree-recheck","exit":1,"ok":false,"verdict":"worktree-absent","worktreePresent":false,
+ "statusAtTarget":"ready","mergeTarget":"develop","reason":"worktree absent at fan-in start: … (task status at develop: ready)"}
+```
+
+status 读不出（`git show develop:tasks/<id>.md` 失败）⇒ 同上红步，reason 写 `not-evaluated`（⛔ 缺值不得当 done）。
+
+**测试读数**：`node --test plugin/test/worker-driver-fan-in-s06.test.mjs` ⇒ `# tests 15 / # pass 15 / # fail 0`
+（新增 4 个：事故回放 / 非 done / 状态读不出 / worktree 在位路径逐字不变）。
+
+**AC4 读数**：`bash scripts/test.sh --for-task gap-fan-in-lock-recheck-worktree-absent-already-landed --allow-thin`
+⇒ **exit 0**，`# tests 180 / # pass 179 / # fail 0 / # skipped 1`；其中新增的 4 个用例全绿：
+
+```
+✔ AC1/AC3 … 事故回放：等锁期间 worktree 被删 + mergeTarget 上已 done ⇒ landed-already，⛔ 无 merge-develop / ⛔ 无 exit 128 / ⛔ 不跑 suite (93.3ms)
+✔ AC2 (负控制) — worktree 缺失 + mergeTarget 上非 done ⇒ worktree-absent（⛔ 不得判 landed-already、⛔ 不得判 suite 红） (73.5ms)
+✔ AC2 (负控制) — status 读不出 ⇒ worktree-absent 的 reason 写 not-evaluated（⛔ 缺值不得当 done） (82.8ms)
+✔ AC2 (负控制) — worktree 在位 ⇒ 原路径逐字不变（⛔ 即使 mergeTarget 上 status=done 也不提前判 landed-already） (50.7ms)
+```
+
 ## AC
 
-- [ ] AC1 持锁后复核 worktree，产出 `landed-already` / `worktree-absent` 两个独立 verdict。
-- [ ] AC2 负控制：worktree 缺失 + 非 done 不得 `landed-already`；worktree 存在路径逐字不变。
-- [ ] AC3 事故回放：双 fan-in 夹具的第二次不再产生 `merge-develop exit 128`（贴 step trace）。
-- [ ] AC4 `scripts/test.sh --for-task gap-fan-in-lock-recheck-worktree-absent-already-landed` exit 0。
+- [x] AC1 持锁后复核 worktree，产出 `landed-already` / `worktree-absent` 两个独立 verdict。
+- [x] AC2 负控制：worktree 缺失 + 非 done 不得 `landed-already`；worktree 存在路径逐字不变。
+- [x] AC3 事故回放：双 fan-in 夹具的第二次不再产生 `merge-develop exit 128`（贴 step trace）。
+- [x] AC4 `scripts/test.sh --for-task gap-fan-in-lock-recheck-worktree-absent-already-landed` exit 0。
 
 ## DoD
 
 REAL LANDING：在同一夹具上实际跑两次 fan-in（第二次等锁期间删 worktree），第二次以 `landed-already` 或 `worktree-absent` 收敛，且 step trace 无 ENOENT。
 
-- [ ] AC1–AC4 通过并贴读数。
-- [ ] 新增 verdict 不并入既有词表（不得把 `landed-already` 写成 `landed`，硬规则 3b）。
+- [x] AC1–AC4 通过并贴读数。
+- [x] 新增 verdict 不并入既有词表（不得把 `landed-already` 写成 `landed`，硬规则 3b）。
+
+## ADR-007 暗轴读数
+
+- L_G archguard(package scope): cycles=0 maxScc=1
+  （出处 `archguard_detect_cycles projectRoot=/data/home/yale/work/quay`，scope `b4f87b21`，`evaluated:true`；
+  该快照 generatedAt 2026-12-13T13:56Z 早于 HEAD ⇒ 自带 stale 标注。本任务只在 `worker-fan-in.ts` 加一个
+  持锁后复核分支 + 一个导出谓词，未新增模块、未新增跨包依赖边。）
 
 ## Touches
 
 - tasks/gap-fan-in-lock-recheck-worktree-absent-already-landed.md
 - plugin/scripts/worker-fan-in.ts
+- plugin/scripts/worker-driver.ts
 - plugin/test/worker-driver-fan-in-s06.test.mjs
