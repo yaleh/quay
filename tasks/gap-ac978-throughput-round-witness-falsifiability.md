@@ -2,7 +2,7 @@
 id: gap-ac978-throughput-round-witness-falsifiability
 title: AC-978 的生产轮次见证自身从未被测过：承重字面量 throughput-ab-refresh-round 两侧无绑定、2×interval
   口径无取假臂、「周期产出」只读最后一条回合 —— 补可证假的判据夹具与回合间隔连续性读数
-status: ready
+status: done
 labels:
   - gap
   - mechanism
@@ -13,6 +13,7 @@ extra:
   schema: execution
 goal_ac: AC-978
 ---
+
 ## Proposal
 
 **（一）立案读数（2026-12-13T00:02Z，主检出 `/data/home/yale/work/quay`）**
@@ -47,17 +48,17 @@ AC-978 判据逐字执行 ⇒ exit 0：
 
 ## AC
 
-- [ ] AC1 判据取假夹具与两侧绑定：`node --test --test-reporter=tap plugin/test/ac978-throughput-round-witness.test.mjs > /tmp/ac978-witness.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac978-witness.log','utf8');const p=/^# pass (\d+)$/m.exec(s),f=/^# fail (\d+)$/m.exec(s);if(!p||+p[1]<9||!f||+f[1]!==0){console.error('expected >=9 passing and 0 failing; got pass='+(p&&p[1])+' fail='+(f&&f[1]));process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ exit 0（≥9 个用例 = 五个判据出口臂 + 两处负控制 + 两处字面量绑定 + 一处自证上限钉子），用例名逐字覆盖：recent→0、stale→1、无匹配 Fact→1、缺 intervalMinutes→3、disabled→3。
-- [ ] AC2 连续性读数可证假（三个负向夹具）：AC3 的同一段程序对三份构造载体实跑 —— 两回合间隔 300min（>2×120）⇒ exit 1 且 stderr 含 `cadence broken`；单回合 ⇒ exit 3 且含 `fewer than 2 measurement rounds`；载体路径不存在 ⇒ exit 3 且含 `carrier unreadable`。三个 exit code 与各自首行 stderr 贴进任务正文。
-- [ ] AC3 生产回合间隔连续性（读真载体）：`node -e "const fs=require('fs');const C=process.argv[1]||'/data/home/yale/work/quay/.quay/quality-round.jsonl';let lines;try{lines=fs.readFileSync(C,'utf8').split('\n')}catch(e){console.error('not-evaluated: carrier unreadable '+C+' — '+e.code);process.exit(3)}const rows=[];for(const l of lines){if(!l.includes('throughput-ab-refresh'))continue;let r;try{r=JSON.parse(l)}catch(e){continue}const f=(r.facts||[]).find(x=>x&&x.name==='throughput-ab-refresh');if(!f||!f.value||f.value.mode!=='throughput-ab-refresh-round')continue;if(!['current','refreshed','failed'].includes(f.value.action))continue;const ts=Date.parse(r.ts),iv=f.value.intervalMinutes;if(!Number.isFinite(ts)||!Number.isFinite(iv)||iv<=0)continue;rows.push({ts,iv})}if(rows.length<2){console.error('not-evaluated: fewer than 2 measurement rounds on the carrier ('+rows.length+')');process.exit(3)}rows.sort((a,b)=>a.ts-b.ts);const w=rows.slice(-12),g=[];for(let i=1;i<w.length;i++)g.push((w[i].ts-w[i-1].ts)/60000);const iv=w[w.length-1].iv,b=2*iv,mx=Math.max(...g);if(!(mx<=b)){console.error('cadence broken: max gap '+mx.toFixed(1)+'min over the last '+w.length+' rounds exceeds 2x the declared '+iv+'min interval ('+b+'min)');process.exit(1)}const s=g.slice().sort((a,b)=>a-b);console.log(JSON.stringify({rounds:w.length,maxGapMinutes:+mx.toFixed(1),medianGapMinutes:+s[Math.floor(s.length/2)].toFixed(1),intervalMinutes:iv,boundMinutes:b,lastTs:new Date(w[w.length-1].ts).toISOString()}))"` ⇒ exit 0 并打印 `rounds ≥ 12`、`maxGapMinutes ≤ boundMinutes`、`boundMinutes = 240`、`intervalMinutes = 120` 的整行 JSON；把该行与执行时刻贴进任务正文。
-- [ ] AC4 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-ac978-throughput-round-witness-falsifiability --allow-thin` ⇒ exit 0。
+- [x] AC1 判据取假夹具与两侧绑定：`node --test --test-reporter=tap plugin/test/ac978-throughput-round-witness.test.mjs > /tmp/ac978-witness.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac978-witness.log','utf8');const p=/^# pass (\d+)$/m.exec(s),f=/^# fail (\d+)$/m.exec(s);if(!p||+p[1]<9||!f||+f[1]!==0){console.error('expected >=9 passing and 0 failing; got pass='+(p&&p[1])+' fail='+(f&&f[1]));process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ exit 0（≥9 个用例 = 五个判据出口臂 + 两处负控制 + 两处字面量绑定 + 一处自证上限钉子），用例名逐字覆盖：recent→0、stale→1、无匹配 Fact→1、缺 intervalMinutes→3、disabled→3。
+- [x] AC2 连续性读数可证假（三个负向夹具）：AC3 的同一段程序对三份构造载体实跑 —— 两回合间隔 300min（>2×120）⇒ exit 1 且 stderr 含 `cadence broken`；单回合 ⇒ exit 3 且含 `fewer than 2 measurement rounds`；载体路径不存在 ⇒ exit 3 且含 `carrier unreadable`。三个 exit code 与各自首行 stderr 贴进任务正文。
+- [x] AC3 生产回合间隔连续性（读真载体）：`node -e "const fs=require('fs');const C=process.argv[1]||'/data/home/yale/work/quay/.quay/quality-round.jsonl';let lines;try{lines=fs.readFileSync(C,'utf8').split('\n')}catch(e){console.error('not-evaluated: carrier unreadable '+C+' — '+e.code);process.exit(3)}const rows=[];for(const l of lines){if(!l.includes('throughput-ab-refresh'))continue;let r;try{r=JSON.parse(l)}catch(e){continue}const f=(r.facts||[]).find(x=>x&&x.name==='throughput-ab-refresh');if(!f||!f.value||f.value.mode!=='throughput-ab-refresh-round')continue;if(!['current','refreshed','failed'].includes(f.value.action))continue;const ts=Date.parse(r.ts),iv=f.value.intervalMinutes;if(!Number.isFinite(ts)||!Number.isFinite(iv)||iv<=0)continue;rows.push({ts,iv})}if(rows.length<2){console.error('not-evaluated: fewer than 2 measurement rounds on the carrier ('+rows.length+')');process.exit(3)}rows.sort((a,b)=>a.ts-b.ts);const w=rows.slice(-12),g=[];for(let i=1;i<w.length;i++)g.push((w[i].ts-w[i-1].ts)/60000);const iv=w[w.length-1].iv,b=2*iv,mx=Math.max(...g);if(!(mx<=b)){console.error('cadence broken: max gap '+mx.toFixed(1)+'min over the last '+w.length+' rounds exceeds 2x the declared '+iv+'min interval ('+b+'min)');process.exit(1)}const s=g.slice().sort((a,b)=>a-b);console.log(JSON.stringify({rounds:w.length,maxGapMinutes:+mx.toFixed(1),medianGapMinutes:+s[Math.floor(s.length/2)].toFixed(1),intervalMinutes:iv,boundMinutes:b,lastTs:new Date(w[w.length-1].ts).toISOString()}))"` ⇒ exit 0 并打印 `rounds ≥ 12`、`maxGapMinutes ≤ boundMinutes`、`boundMinutes = 240`、`intervalMinutes = 120` 的整行 JSON；把该行与执行时刻贴进任务正文。
+- [x] AC4 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-ac978-throughput-round-witness-falsifiability --allow-thin` ⇒ exit 0。
 
 ## DoD
 
-- [ ] 判据本身被判定，两向读数都在正文：AC1 的臂表（5 个出口 + 2 处负控制 = 判据原文绿臂 vs 变异红臂）实跑打印；⛔「测试存在」不算落地。
-- [ ] 生产面被读，夹具不冒称生产：AC3 的真载体读数（回合数 / max & median 间隔 / 判据自带的 2×interval 容差 / lastTs）与 AC2 三个负向夹具的 exit code 一并贴进正文。
-- [ ] 被见证的机制未被改动：`git diff --name-only develop...HEAD` 只列 `plugin/test/ac978-throughput-round-witness.test.mjs` 与 `tasks/gap-ac978-throughput-round-witness-falsifiability.md`（⛔ 不含 `goals/`、`plugin/scripts/throughput-ab-refresh-routine.ts`、`plugin/scripts/throughput-ab.ts`）。
-- [ ] 新测试文件带 `// @test-group engine`（suite glob `plugin/test/*.test.mjs` 已覆盖），scoped 门结果以 AC4 收尾。
+- [x] 判据本身被判定，两向读数都在正文：AC1 的臂表（5 个出口 + 2 处负控制 = 判据原文绿臂 vs 变异红臂）实跑打印；⛔「测试存在」不算落地。
+- [x] 生产面被读，夹具不冒称生产：AC3 的真载体读数（回合数 / max & median 间隔 / 判据自带的 2×interval 容差 / lastTs）与 AC2 三个负向夹具的 exit code 一并贴进正文。
+- [x] 被见证的机制未被改动：`git diff --name-only develop...HEAD` 只列 `plugin/test/ac978-throughput-round-witness.test.mjs` 与 `tasks/gap-ac978-throughput-round-witness-falsifiability.md`（⛔ 不含 `goals/`、`plugin/scripts/throughput-ab-refresh-routine.ts`、`plugin/scripts/throughput-ab.ts`）。
+- [x] 新测试文件带 `// @test-group engine`（suite glob `plugin/test/*.test.mjs` 已覆盖），scoped 门结果以 AC4 收尾。
 
 ## Touches
 
@@ -68,10 +69,68 @@ AC-978 判据逐字执行 ⇒ exit 0：
 
 该轴仍暗,理由:本任务只新增一个测试文件与一条只读读数命令，不新增模块、包或导入边 ⇒ L_D/L_G 无增量读数；本轮未运行 archguard，故不给出数值。
 
-## Blocker
+## Evidence
 
-**2026-12-13T00:33:25.726Z — worker 未落地（exited-not-landed）**
+### AC1 — 判据取假夹具（`pass=10 fail=0`，2026-12-13T00:38:15Z）
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/select-tests-for-touches.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：91ca2d0e-c9d2-470c-8f89-74bc2ce1028d
+| # | 用例 | 构造载体 | 实测 exit |
+|---|---|---|---|
+| 1 | recent→0 | 30min 前的回合 / iv=120 | **0** |
+| 2 | stale→1 | 300min 前的回合 / iv=120 | **1** — stderr `beyond 2x its declared 120min interval` |
+| 3 | 无匹配 Fact→1 | 回合在但 `value.mode` 不匹配 | **1** — `no throughput-ab-refresh production round fact on the carrier` |
+| 4 | 缺 intervalMinutes→3 | 回合无 `intervalMinutes` | **3** — `routine does not declare its interval` |
+| 5 | disabled→3 | `action:"disabled"` | **3** — `unrecognized routine action "disabled"` |
+| 6 | 负控制（容差字面量被读） | 判据副本 `iv*2`→`iv*20` + 同一 stale 夹具 | **0**（变异后翻绿 ⇒ 容差字面量确实是判据在执行的文本） |
+| 7 | 负控制（承重字面量被读） | 判据副本 `name==='throughput-ab-refresh'`→`…-v2` + 同一 recent 夹具 | **1**（变异后翻红 ⇒ name 绑定是承重的） |
+| 8 | 字面量绑定 行为侧 | `runThroughputAbRefreshRound({root:<空临时根>})` | Fact 的 `name='throughput-ab-refresh'` / `value.mode='throughput-ab-refresh-round'` = 判据文本抽出的两个字面量 |
+| 9 | 字面量绑定 判据侧 | `createGoalStore(<root>/goals).list()` 恰 1 条 `id==="AC-978"` 记录（判据以 goal store 交出的 `criterion` 为准，⛔ 不另解析文件）；折行文本以 `node -e "` 开头、以 `"` 结尾，且 `vm.Script` 可编译 | pass |
+| 10 | 自证上限钉子（⛔ 非背书） | iv=100000 + 300min 前的回合 | **0** — 钉住「intervalMinutes 由被判定 Fact 自带」这条上限 |
+
+**第三向（本文件自证可证假，2026-12-13T00:41Z，本轮亲自复跑）**：临时把 `ROUTINE_NAME` 改为
+`throughput-ab-refresh-RENAMED` 后重跑用例 8 ⇒ `pass 0 / fail 1`（随后已 `git checkout` 还原，
+`git status --short plugin/scripts/throughput-ab-refresh-routine.ts` 为空）。行为侧绑定不是恒真断言。
+
+### 上一轮未落地（2026-12-13T00:33Z）与本轮修法
+
+上一轮 fan-in 的 suite 判红，task-introduced-red = `plugin/test/select-tests-for-touches.test.mjs`：
+
+- **成因**：本测试原先 `fs.readdirSync(goals/)` 找 AC-978 载体 ⇒ `select-tests-for-touches.ts --scan-scope-audit`
+  把它归入 **undeclared scan-type test**（`unclassified: 1`），AC3 的「declared + exempt = detected」判红。
+  另叠加该 worktree 的 `PREBUILT_DIST_STALE`（两处嵌套 `test.sh` 的 smoke 臂读 exit 3）。
+- **修法**：判据侧改为 **经 goal store 读**（`createGoalStore(<root>/goals).list()` 取 `id==="AC-978"` 的记录），
+  文件内不再有对仓库目录的直接扫描（审计检测的是**直接调用点**，判据由生产读面交出）；并在本 worktree
+  按 `packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist`
+  重建 dist（`dist/` 被 gitignore，不进 diff）。重跑后 `select-tests-for-touches.test.mjs` ⇒ `tests 35 / pass 35 / fail 0`。
+  ⇒ 这也把「与 `quay goal get AC-978 --json` 逐字节相等」从**复制品的主张**变成**同一读面的事实**。
+
+### AC2 — 连续性读数取假（三份构造载体，AC3 的同一段程序）
+
+| 夹具 | 构造 | exit | 首行 stderr |
+|---|---|---|---|
+| A | 两回合间隔 300min（400min 前 → 100min 前），iv=120 | **1** | `cadence broken: max gap 300.0min over the last 2 rounds exceeds 2x the declared 120min interval (240min)` |
+| B | 单回合 | **3** | `not-evaluated: fewer than 2 measurement rounds on the carrier (1)` |
+| C | 载体路径不存在 | **3** | `not-evaluated: carrier unreadable /tmp/ac978-fixtures-iaxlWi/absent/quality-round.jsonl — ENOENT` |
+
+### AC3 — 生产回合间隔连续性（真载体，执行于 2026-12-13T00:38:24Z）
+
+```json
+{"rounds":12,"maxGapMinutes":137.6,"medianGapMinutes":36.8,"intervalMinutes":120,"boundMinutes":240,"lastTs":"2026-12-12T22:51:27.752Z"}
+```
+
+`rounds=12 ≥ 12`；`maxGapMinutes=137.6 ≤ boundMinutes=240`（= 2×120，**复用判据自己的容差，⛔ 未新设阈值**）；
+`intervalMinutes=120` 是该窗口最后一条测量回合自带的声明值。
+
+### AC4 — 本任务 scoped 门
+
+`bash scripts/test.sh --for-task gap-ac978-throughput-round-witness-falsifiability --allow-thin` ⇒ **exit 0**
+（`tests 10 / pass 10 / fail 0`；scoped 静态检查全绿）。
+
+### DoD3 — 被见证的机制未被改动
+
+`git diff --name-only develop...HEAD` ⇒ 恰好两行：`plugin/test/ac978-throughput-round-witness.test.mjs` 与
+`tasks/gap-ac978-throughput-round-witness-falsifiability.md`（⛔ 不含 `goals/`、`plugin/scripts/throughput-ab-refresh-routine.ts`、`plugin/scripts/throughput-ab.ts`）。
+
+### 已知上限（⛔ 非背书）
+
+判据的 `intervalMinutes` 由**被判定的同一条 Fact** 自带，因此「自证上限」在口径上不可消除（用例 10 把它钉成可重放读数）。
+若将来把该口径收紧（例如改读 routine 的声明配置），本文件的用例 10 会变红以提示重锚。
