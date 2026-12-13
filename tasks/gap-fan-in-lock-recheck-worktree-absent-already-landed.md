@@ -91,6 +91,17 @@ status 读不出（`git show develop:tasks/<id>.md` 失败）⇒ 同上红步，
 ✔ AC2 (负控制) — worktree 在位 ⇒ 原路径逐字不变（⛔ 即使 mergeTarget 上 status=done 也不提前判 landed-already） (50.7ms)
 ```
 
+**生产入口读数（fresh 进程 = driver 实际用的那条路）**：`worker-driver.ts --mechanical-fan-in --task gap-mfh
+--worktree <已删> --root <repo> --json`（夹具任务在 develop 上已 done）⇒
+
+```
+EXIT: 0
+OUTCOME: landed-already | step: null | landedSha: 45e8066f5ce790f655f1849612a0aaa4c494f18e
+```
+
+即：出口码按「是否已落地」给 0（`isLandedFanInOutcome`），而 stdout 里写下的仍是**原始取值** `landed-already`
+（⛔ 不被折成 `landed`，⛔ 不被 `spawnMechanicalFanIn` 的输出解析判成 `parse-mechanical-fan-in`）。
+
 ## AC
 
 - [x] AC1 持锁后复核 worktree，产出 `landed-already` / `worktree-absent` 两个独立 verdict。
