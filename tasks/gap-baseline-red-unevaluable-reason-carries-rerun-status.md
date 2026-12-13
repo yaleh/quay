@@ -2,7 +2,7 @@
 id: gap-baseline-red-unevaluable-reason-carries-rerun-status
 title: baseline-red 的 not-evaluated 必须携带基线重跑的 exit 状态、日志指针与有界尾部（⛔ 不止一句
   no-failure-signature-lines）
-status: todo
+status: needs-human
 labels:
   - gap
   - observability
@@ -131,3 +131,9 @@ if (!baseParse.evaluated) {
 该轴仍暗，理由：本改动只扩展一个既有本地帮手的可选参数与一句 reason 文本，不新增模块间 import 边、不
 新增包依赖、不改任何生产默认、并发与资源行为，L_D/L_G 的依赖图与环结构与改动前相同，故无可采的数值
 读数。
+
+## Needs-Human
+
+**执行 2026-12-13T16:06:34.587Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[落地后**第一次**生产 `baseline-side signatures unevaluable` 事件，其 reason 里带 `exit=` 与]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
