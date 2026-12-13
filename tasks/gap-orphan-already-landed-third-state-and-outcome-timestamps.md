@@ -45,19 +45,52 @@ extra: {}
 
 ## AC
 
-- [ ] AC1 `classifyExitedOrphan` 三态：`already-landed` 的分支祖先条件与「无 worktree + done」条件各一条夹具。
-- [ ] AC2 负控制：ready+零提交 → failed；`/proc` unknown → unknown；分支读不出 → 不得 already-landed。
-- [ ] AC3 事故回放：与 `2026-12-13T13:54:13Z` 同形的夹具产出 `completed` / `already-merged`（贴 outcome JSON）。
-- [ ] AC4 时间戳：慢 fan-in 夹具下 `ts`/`ended_at`/`wall_clock_ms` 覆盖 fan-in（贴改前/改后读数）。
-- [ ] AC5 `scripts/test.sh --for-task gap-orphan-already-landed-third-state-and-outcome-timestamps` exit 0，贴 `# tests / # pass / # fail`。
+- [x] AC1 `classifyExitedOrphan` 三态：`already-landed` 的分支祖先条件与「无 worktree + done」条件各一条夹具。
+- [x] AC2 负控制：ready+零提交 → failed；`/proc` unknown → unknown；分支读不出 → 不得 already-landed。
+- [x] AC3 事故回放：与 `2026-12-13T13:54:13Z` 同形的夹具产出 `completed` / `already-merged`（贴 outcome JSON）。
+- [x] AC4 时间戳：慢 fan-in 夹具下 `ts`/`ended_at`/`wall_clock_ms` 覆盖 fan-in（贴改前/改后读数）。
+- [x] AC5 `scripts/test.sh --for-task gap-orphan-already-landed-third-state-and-outcome-timestamps` exit 0，贴 `# tests / # pass / # fail`。
 
 ## DoD
 
 REAL LANDING：用一份事故同形夹具实际跑一次 reconcile，产出 `completed`/`already-merged`，并且同一夹具在改前代码上产出 `failed`（负控制）。
 
-- [ ] AC1–AC5 全部通过并贴读数。
-- [ ] 已落地孤儿不再写 `failed`，未合并的 worktree 仍按原行为保留（负控制）。
-- [ ] 不改 live-orphan adoption 与 `/proc` 存活闸。
+- [x] AC1–AC5 全部通过并贴读数。
+- [x] 已落地孤儿不再写 `failed`，未合并的 worktree 仍按原行为保留（负控制）。
+- [x] 不改 live-orphan adoption 与 `/proc` 存活闸。
+
+## Evidence
+
+**AC1（三态可区分，能取假）** — `plugin/test/worker-driver.test.mjs` AC1 全绿。三臂只差「是否 ff」这一个输入：
+arm1 分支 tip 已是 develop 祖先 ⇒ `already-landed`；arm2 无 worktree + done ∧ 分支缺席 ⇒ `already-landed`；
+负控制 arm3 未 ff（develop 停在分叉点、分支有提交）⇒ `resume-fan-in`（原行为逐字不变）。
+
+**AC2（四臂负控制）** — 全绿：
+1. ready + 零提交 ⇒ `finalize`（原行为）；
+2. `/proc` unknown（空 procDir）⇒ `finalize`，⛔ 不得 already-landed；
+3. 分支 tip 读不懂（注入缝 `readBranchTip → unreadable`）⇒ `finalize`，⛔ 不得 already-landed；配套真读数对照：非 git 目录 ⇒ `{state:"unreadable"}`、真缺席分支 ⇒ `{state:"absent"}`（两取值不同形，硬规则 3b）；
+4. 存活 pid ⇒ `finalize`，且 `finalizeAlreadyLandedOrphan` 返回 `refusedLiveWorker:true`、⛔ 不写终态、⛔ 不清 worktree。
+
+**AC3（事故回放 + 改前负控制）** — 与 `2026-12-13T13:54:13Z` 同形的夹具（dispatch 记录 + 已 ff 进 develop + merge target 上 done + worktree 残留）：
+- 正臂载体（`appendOutcomeToFile` 真落盘的那一行）：
+  `{"ts":"2026-12-13T16:12:03.771Z","task":"gap-already-landed","exit_code":null,"wall_clock_ms":60026,"final_state":"completed","failure_reason":null,"orphan_pid_liveness":"exited","landed_reason":"already-merged","merge_target":"develop","worktree_cleaned":true,"worktree_cleanup_preserved_commits":false,"worktree_cleanup_has_commits":false}`
+- 负控制（同一夹具走改前分支调用的 `finalizeOrphanDispatch`）：
+  `{"final_state":"failed","failure_reason":"orphaned worker finalized by reconcile: driver restarted mid-flight and worker pid 999999999 already exited (or was recycled) before a new instance could adopt it","worktree_cleaned":true}`
+- 常驻环 e2e（`plugin/test/worker-driver-fan-in-s05.test.mjs`，真跑 reconcile 步 + 读生产载体 `.quay/worker-outcome.jsonl`）：
+  `{"task":"gap-orphan-landed-ac3","final_state":"completed","landed_reason":"already-merged","orphan_pid_liveness":"exited","worktree_cleaned":true,"worktree_cleanup_has_commits":false}`，同任务 `failed:orphaned` 记录数 = 0。
+
+**AC4（时间戳覆盖 fan-in）** — 慢 fan-in 夹具（runner sleep 300ms）：
+改前读数（旧实现入口处 `Date.now()`，即旧 ts）= `2026-12-13T16:12:03.909Z`；改后 `ts` = `2026-12-13T16:12:04.217Z`、`fanin_ended_at` = `2026-12-13T16:12:04.217Z`、`wall_clock_ms = 308`（改前 ≈ 0）。断言 `ts >= fanInEndedAt`（改前取假）与 `wall_clock_ms >= 300`。
+短路臂（AC 未全勾 ⇒ 没跑 fan-in）：`fanin_ended_at = null`（不适用，⛔ 不是「入口那一刻」）；`dispatched_at` 仍 = `record.startedAtMs`。
+
+**AC5（scoped gate）** — `bash scripts/test.sh --for-task gap-orphan-already-landed-third-state-and-outcome-timestamps --allow-thin` ⇒ **exit 0**：`ℹ tests 177 / ℹ pass 176 / ℹ fail 0 / ℹ skipped 1`（duration_ms 36443.82）。（首次 exit 3 = `PREBUILT_DIST_MISSING`；先跑三条 build 命令后重跑。）
+
+**单文件读数** — `node --test plugin/test/worker-driver.test.mjs`：`# tests 159 / # pass 158 / # fail 0 / # skipped 1`；`plugin/test/worker-driver-fan-in-s05.test.mjs`：`# tests 18 / # pass 18 / # fail 0`。
+
+**DoD 负控制** — 未合并 worktree 的原行为保留：AC2 arm1（ready + 零提交）仍 `finalize`；有产出未落地（AC1 arm3）仍 `resume-fan-in`；`cleanupOrphanWorktree` 的「hasCommits !== false ⇒ 保留」判据逐字未改。`adoptOrphanWorker` 与 `/proc` 存活闸（`probePidLiveness`）未改动。
+
+**ADR-007 暗轴**
+该轴仍暗,理由:改动只在既有 worker-driver.ts 内新增判定分支与字段、并改两个既有测试文件（无新模块、无新依赖边），L_D/L_G 结构面与既有基线一致
 
 ## Touches
 

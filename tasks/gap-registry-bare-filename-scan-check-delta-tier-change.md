@@ -44,19 +44,87 @@ extra: {}
 
 ## AC
 
-- [ ] AC1 `--check-delta <base>`：delta 收集 + `not-applicable` 独立态 + 可失败正样本。
-- [ ] AC2 档位 `full → change` + object globs；scoped 选择实际包含它（贴输出）。
-- [ ] AC3 负控制：clean 0；死集 pin 1 且点名；无扫描对象 not-applicable；`--check` 不变。
-- [ ] AC4 验证读数：事故两提交的 <5s 对比（贴命令/墙钟/exit）。
-- [ ] AC5 `scripts/test.sh --for-task gap-registry-bare-filename-scan-check-delta-tier-change` exit 0。
+- [x] AC1 `--check-delta <base>`：delta 收集 + `not-applicable` 独立态 + 可失败正样本。
+  - 实现：`collectDeltaFiles`（`git diff --name-only <base>...HEAD` ∪ `git ls-files --others --exclude-standard`）+ `scanDeltaObjects`（每条判据都调 whole-store 的**同一个** per-kind 收集器：`scanCarrier` / `scanTestPinRefs` / `scanSourceBuiltinRefs` / `scanConfigGateRefs` / wrapper-delegate）+ `evaluateDelta`。四态独立：`pass`(0) / `fail`(1) / `not-applicable`(3) / `not-evaluated`(3)。
+  - 可失败正样本：`runDeltaCanaries` 把 `KNOWN_SAMPLE` 放进内存合成载体，过 **两条** 臂（裸文件名载体臂 + 测试钉臂）；全域为空或缺样本 ⇒ 两臂皆 false ⇒ `fail`（实测见下「canary 取假」）。
+  - 单测：`plugin/test/registry-bare-filename-scan.test.mjs` 25/25（含 `--check-delta reds on the INCIDENT shape … goes green when the pin is cleared`、`a delta that touches NO scan object reads not-applicable … never shaped like PASS`、`the delta predicate's positive sample CAN fail`、`an UNCOMMITTED (untracked) pin is part of the delta`）。
+- [x] AC2 档位 `full → change` + object globs；scoped 选择实际包含它（贴输出）。
+  - registry（`plugin/scripts/runner-static-gate.ts`）：
+    ```
+    # @static-tier change
+    # @static-object plugin/test/** plugin/scripts/** docs/analysis/dead-set-recomputed.json
+    # @static-scoped-command run_checker "registry-bare-filename-scan" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/registry-bare-filename-scan.ts" --check-delta --root "${repo_root}"
+    run_checker "registry-bare-filename-scan" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/registry-bare-filename-scan.ts" --check --root "${repo_root}"
+    ```
+  - 机制（⛔ 无手维护清单）：新增 registry 注解 `@static-scoped-command`，`parseStaticCheckRegistry` 解析、`buildCommand` 用它作为 scoped 面命令行；全量 suite 仍执行 `run_checker` 行（`--check`）。
+  - `select-static-checks-for-touches.ts --list`（真实 registry）：
+    ```
+    change	registry-bare-filename-scan [plugin/test/**, plugin/scripts/**, docs/analysis/dead-set-recomputed.json]
+    ```
+  - `--task gap-registry-bare-filename-scan-check-delta-tier-change --names` 第 22 行 = `registry-bare-filename-scan`；同一任务的 `--commands` 第 22 行 = `run_checker "registry-bare-filename-scan" node … --check-delta --root "<wt>"`。
+  - `scripts/test.sh --for-task …` 的 scoped 相位实际执行它（日志 `/tmp/scoped-gate-delta2.log:36,137`）：
+    ```
+    scoped check: run_checker "registry-bare-filename-scan" node … --check-delta --root "<wt>"
+    PASS: delta bare-filename scan base=develop@e5917e91 changed=6(committed=6 untracked=0) scanned=4 refs=0 extra=23 ms=69 — no delta reference is in the dead set (after=15)
+    ```
+  - 单测：`plugin/test/select-static-checks-for-touches.test.mjs` 34/34（含 `the real registry declares … change + objects + a scoped command`、`a test-file touch selects it and emits the DELTA command; a doc-only touch defers it`、hermetic `@static-scoped-command` 解析且不泄漏到下一个 block、以及 `the scoped command differs from the full one ONLY in the delta flag` 的漂移钉）。
+- [x] AC3 负控制：clean 0；死集 pin 1 且点名；无扫描对象 not-applicable；`--check` 不变。
+  - clean ⇒ 0：`PASS: delta bare-filename scan … refs=0 extra=23 … exit=0`（本分支真实 delta，见上）。
+  - 死集 pin ⇒ 1 且点名（事故回放，见 AC4）：`RED: …` + `proposal-convergence.ts ← [test-pin] plugin/test/canonical-json-lib.test.mjs:231`。
+  - 无扫描对象 ⇒ `not-applicable`（exit 3，输出**不含** `PASS:`）：
+    ```
+    not-applicable: delta bare-filename scan base=develop@cf14e431 changed=0(committed=0 untracked=0) scanned=0 refs=0 extra=0 ms=37 — none of the 0 changed file(s) is a scan object; NOT a pass (nothing was judged)
+    exit=3
+    ```
+  - `--check` 不变：① registry 的 `--check` 命令行**逐字**钉在测试里（`delta-tier AC3/DoD — the full-suite command line stays BYTE-UNCHANGED`）；② 行为在四载体 fixture 上仍是 `0（一致）→ 1（注入死集引用）→ 0（还原）`（`--check (whole-store) behaviour is UNCHANGED on the same fixture`）；③ 活仓库 `--check` 仍 `PASS … none in dead set (after=15)`。
+  - canary 取假（证明正样本不是恒真）：`runDeltaCanaries(new Set())` 两臂皆 false；端到端在缺 `KNOWN_SAMPLE` 的树里跑适用 delta ⇒ `state=fail`（reason 含 `canary`）、exit 1。
+- [x] AC4 验证读数：事故两提交的 <5s 对比（贴命令/墙钟/exit）。
+  - **口径订正（必须披露）**：AC 原文写「`a219ccf90` 的 worktree 跑 `--check-delta develop` ⇒ exit 1」。实测**不成立**，原因不是实现：`a219ccf90` 是 `develop` 的祖先 ⇒ `git diff develop...a219ccf90` 的 merge-base 就是 `a219ccf90` 自己 ⇒ delta 为空 ⇒ 正确读数是 not-applicable(3)。让该提交的改动进入 delta 的基线是它的父提交。下面同时贴两条读数（口径 = 各自命令逐字）。
+    ```
+    # 字面形态（口径不成立，逐字如实记录）
+    $ node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check-delta develop --root <a219ccf90-worktree>
+    not-applicable: delta bare-filename scan base=develop@cf14e431 changed=0(committed=0 untracked=0) scanned=0 refs=0 extra=0 ms=37 — none of the 0 changed file(s) is a scan object; NOT a pass (nothing was judged)
+    exit=3
+
+    # 实质主张（事故提交自身的 delta）
+    $ … --check-delta 'a219ccf90^' --root /home/yale/work/quay-worktrees/verify-delta-replay-a219
+    RED: delta bare-filename scan base=a219ccf90^@650692ff changed=11(committed=11 untracked=0) scanned=10 refs=0 extra=8 ms=62 — referenced script(s) in the dead set
+      proposal-convergence.ts  ← [test-pin] plugin/test/canonical-json-lib.test.mjs:231  { file: "proposal-convergence.ts", symbol: "shallowSortedJson", gone: /function_canonicalJSON\(/ },
+    exit=1  wall=154ms
+
+    # 修复提交（清掉裸文件名 pin 之后）
+    $ … --check-delta '04c104e06^' --root /home/yale/work/quay-worktrees/verify-delta-replay-04c1
+    PASS: delta bare-filename scan base=04c104e06^@458079b9 changed=1(committed=1 untracked=0) scanned=1 refs=0 extra=1 ms=38 — no delta reference is in the dead set (after=15)
+    exit=0  wall=118ms
+    ```
+  - 两条主要读数均 **<5s**（0.154s / 0.118s），且点名精确到 file:line。
+  - `node --test plugin/test/registry-bare-filename-scan.test.mjs plugin/test/select-static-checks-for-touches.test.mjs` ⇒ `tests 59 / pass 59 / fail 0`（25 + 34）。
+- [x] AC5 `scripts/test.sh --for-task gap-registry-bare-filename-scan-check-delta-tier-change` exit 0。
+  ```
+  $ bash scripts/test.sh --for-task gap-registry-bare-filename-scan-check-delta-tier-change --allow-thin
+  …
+  PASS: delta bare-filename scan base=develop@e5917e91 … ms=69 — no delta reference is in the dead set (after=15)
+  RESULT: PASS — every checker IN THIS DELTA went RED under its injected defect and GREEN on restore
+  ℹ tests 59 / pass 59 / fail 0
+  exit=0
+  ```
+  （首跑 exit 3 是 `PREBUILT_DIST_MISSING` 前置，非红：在 worktree 里跑 `node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist` 后重跑即 0。）
 
 ## DoD
 
 REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checker 实际执行并能在事故形态下变红；清掉 pin 后同一 scoped 运行变绿。
 
-- [ ] AC1–AC5 通过并贴读数。
-- [ ] 全量 suite 的 whole-store `--check` 保持逐字不变。
-- [ ] 新档位不让 scoped 运行付出 whole-store 成本（贴墙钟）。
+- [x] AC1–AC5 通过并贴读数。
+- [x] 全量 suite 的 whole-store `--check` 保持逐字不变。
+  - 命令行逐字钉在 `plugin/test/select-static-checks-for-touches.test.mjs`（`… --check --root "${repo_root}"` 的完整 `run_checker` 行必须以 byte-identical 存在）；`--check` 的判定代码未改，只在 `collectExtraRefs` 内把四类判据抽成共用函数（逐字节等价的搬移：`add()` 的 `scriptSet` 过滤在 helper 内保留）。
+- [x] 新档位不让 scoped 运行付出 whole-store 成本（贴墙钟）。
+  - 同一 worktree、同一轮、各 3 次：
+    ```
+    check run1 exit=0 wall=951ms   check run2 wall=942ms   check run3 wall=1014ms
+    delta run1 exit=0 wall=145ms   delta run2 wall=146ms   delta run3 wall=152ms
+    ```
+    ⇒ scoped 面 ≈ 0.15s（whole-store 的 ~1/6.3），成本 ∝ delta 而非仓库规模。
+- [x] REAL LANDING 的实证（不是 fixture 回声）：事故两提交在**真实历史**上的同一命令形态 —— a219ccf90（新增测试 pin 死集脚本）⇒ RED 点名 `proposal-convergence.ts`；04c104e06（清掉 pin）⇒ PASS。两次都走 scoped 面命令行 `--check-delta`，与 `scripts/test.sh --for-task` 实际执行的那一条逐字相同。
 
 ## Touches
 
@@ -67,3 +135,8 @@ REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checke
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/test/registry-bare-filename-scan.test.mjs
 - plugin/test/select-static-checks-for-touches.test.mjs
+
+## Dark axis (ADR-007)
+
+- L_G import-graph（本 worktree，2026-12-14）：valueSccs=0 typeSccs=0 reverseEdges=0（files=734 edges=2170）
+- 依赖面说明：本任务给 `registry-bare-filename-scan.ts` 新增一条 import（`./git-runner.ts`），没有新增环、没有新增反向边（上读数与基线 `{"valueSccs":0,"typeSccs":0,"reverseEdges":0}` 相同）。
