@@ -81,3 +81,23 @@ routine_quota:
   global_ceiling: 12
   per_routine: {}          # 可选：具名 routine 的 K 覆盖（缺省 = default_k）。空 map = 全部用缺省。
                            # ⛔ 不变式（由 routineK 结构性保证）：任何单 routine 的有效 K 不得大于 global_ceiling。
+
+# ── anchor 自刷新推迟预算（gap-anchor-self-refresh-defer-while-inflight，AC-184）───────────────────
+# 现场：2026-12-13 窗口内 anchor 发生 4 次 AC-184 源码自刷新，每次都紧随一次 plugin/scripts 落地
+# （间隔 20–90 秒）；其中两次把**在飞 worker 变成孤儿**——一个任务 exited-not-landed 白跑一整次会话，
+# 另一个被记假 failed。根因：`canRefresh` 只看源码是否推进，不看此刻有没有在飞派发。
+#
+# 修法（正本：driver-anchor.ts 的「自刷新推迟」一节 + driver-config.ts 的 anchorRefreshDeferMaxMs）：
+# 刷新前读 `.quay/worker-dispatch.json`（权威派发影子，契约 docs/references/worker-dispatch-carrier.md）。
+# 有派发记录 ⇒ 推迟；推迟**有界**——预算 = min(本上限, 各记录 timeoutDeadlineMs 的最小剩余)。
+#
+# ⛔ 数值只在本文件：代码里没有第二个字面量（`anchorRefreshDeferMaxMs` 的 `0` 是「关闭推迟」的**哨兵**，
+#    不是预算值）。⛔ 人写 / git 版本化 / **重启生效**（anchor 启动时读一次，与 kinds.* 其它配置同）。
+# ⛔ `0`（或整段缺席）= 关闭推迟 = 本机制落地前的逐字行为（第三方工作区不受影响）。
+anchor:
+  refresh_defer_max_ms: 600000   # 10 分钟。⚠️ **策略起点，⛔ 不是测量出的最优值**：同族实测见上面
+                                 # kinds.goal.gap_worker_timeout_ms 注释里的 elapsed_s=602.9（一次 agent
+                                 # spawn 的墙钟）⇒ 推迟窗取同一量级，够覆盖一次在飞派发，又不把内核换新
+                                 # 挡住太久。事故发生率 4 次/日（Finding）⇒ 改值只改这一行。
+                                 # 与派发记录的 timeoutDeadlineMs 取更小者：记录有截止时刻时按记录走，
+                                 # `timeoutDeadlineMs: 0`（无超时）才用本上限。

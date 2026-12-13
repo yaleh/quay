@@ -1,7 +1,7 @@
 ---
 id: gap-anchor-self-refresh-defer-while-inflight
 title: AC-184 自刷新在飞时推迟：读 .quay/worker-dispatch.json 三态 + 有界预算（drivers.yml）+ 可观测
-status: ready
+status: done
 labels:
   - gap
   - defect
