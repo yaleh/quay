@@ -2,7 +2,7 @@
 id: AC-981
 title: GOAL-918 的主指标完整评估后必须带【goal 级】处置：逐实验处置（AC-976）已有，但载体只记录每个实验的方向，不记录 goal
   的结论，四个 active AC 因此可以在无任何处置的情况下永久失败
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -64,6 +64,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-13T16:59:24.635Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
