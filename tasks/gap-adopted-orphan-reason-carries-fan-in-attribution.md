@@ -1,7 +1,7 @@
 ---
 id: gap-adopted-orphan-reason-carries-fan-in-attribution
 title: 接管孤儿的终态 reason 必须携带机械 fan-in 的 step/原因（⛔ 不是只写「task status=ready」）
-status: needs-human
+status: ready
 labels:
   - gap
   - observability
@@ -73,6 +73,14 @@ failureReason = `resumed orphan worker (exit status unobservable) — ${
 3. **AC 短路分支优先**（`:6365-6369`）：`shortCircuitReason != null` 时仍用短路真因，⛔ 不被
    fan-in 归因覆盖（`AC 未全勾` 是它自己的正常理由）。
 
+measure adopted_orphan_reason_step = 含 `step=` 的 adopted_after_exit 记录数（0/24 → 24/24）
+band adopted_orphan_reason_step = 1
+invariant reason_fallback_byte_identical = fanIn 为 null 时 failure_reason 与修前逐字节相同
+invoke `node --test --test-reporter=tap plugin/test/worker-driver.test.mjs`
+control 把 failureReason 改回 `opts.landing.reason ?? "task did not land"` ⇒ AC1/AC3 变红
+resume n/a: 纯函数改动，不占用长跑资源，无恢复语义
+
+
 ## AC
 
 - [ ] AC1 纯函数正臂：`computeResumedAfterExitOutcome({...fanIn:{step:"suite",reason:"suite red"}})` 的
@@ -98,9 +106,9 @@ failureReason = `resumed orphan worker (exit status unobservable) — ${
       `node packages/quay/scripts/build-dist.mjs`、`node packages/quay-native/scripts/build-dist.mjs`、
       `bash plugin/scripts/sync-vendor.sh --sync-dist` 三条再重跑）。
 - [ ] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-adopted-orphan-reason-carries-fan-in-attribution --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] （待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`
-      里出现 `step=`。可复跑的 unpark 检查（期望 `withStep:true`）：
-      `node -e "const fs=require('fs');const a=fs.readFileSync('.quay/worker-outcome.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.adopted_after_exit===true);const s=a.filter(o=>/step=/.test(String(o.failure_reason||'')));console.log(JSON.stringify({adopted:a.length,withStep:s.length}))"`。（待外部）
+- [ ] 合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录里出现 `step=`（待外部）
+      可复跑的 unpark 检查（期望 `withStep:true`）：
+      `node -e "const fs=require('fs');const a=fs.readFileSync('.quay/worker-outcome.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.adopted_after_exit===true);const s=a.filter(o=>/step=/.test(String(o.failure_reason||'')));console.log(JSON.stringify({adopted:a.length,withStep:s.length}))"`。
 
 ## Touches
 
