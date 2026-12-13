@@ -64,5 +64,6 @@ REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checke
 - plugin/scripts/registry-bare-filename-scan.ts
 - plugin/scripts/runner-static-gate.ts
 - plugin/scripts/select-static-checks-for-touches.ts
+- plugin/scripts/capability-catalog-declarations.json
 - plugin/test/registry-bare-filename-scan.test.mjs
 - plugin/test/select-static-checks-for-touches.test.mjs
