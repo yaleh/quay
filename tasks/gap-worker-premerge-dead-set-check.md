@@ -10,6 +10,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-fan-in-lock-recheck-worktree-absent-already-landed
 ---
 ## Finding
 
