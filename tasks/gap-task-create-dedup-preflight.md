@@ -92,3 +92,10 @@ L_G：该轴仍暗,理由: 本改动只新增一个纯 domain 叶子（仅 impor
 - packages/quay-native/test/task-dedup-preflight.test.mjs
 - .gitignore
 - docs/carrier-registry.json
+
+## Blocker
+
+**2026-12-13T16:34:07.702Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (638/638 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-task-create-dedup-preflight~wk-prod-anchor~1797179648171-3a80d2.log
+- run_id：wk-prod-anchor
