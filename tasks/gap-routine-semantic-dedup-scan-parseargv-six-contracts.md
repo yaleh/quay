@@ -52,6 +52,10 @@ extract the one identical string-record loop and leave the four domain dispatche
 ## Touches
 - `plugin/scripts/rework-predictors.ts`
 - `plugin/scripts/runtime-usage-inventory.ts`
+- `plugin/scripts/argv-record-lib.ts`
+- `plugin/test/argv-record-lib.test.mjs`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/scripts/scan-scope-declarations.json`
 - `plugin/scripts/codex-plugin-package.ts`
 - `plugin/scripts/cross-machine-verify.ts`
 - `plugin/scripts/task-granularity-advice.ts`
