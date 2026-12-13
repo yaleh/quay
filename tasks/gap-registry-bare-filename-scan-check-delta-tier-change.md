@@ -147,3 +147,13 @@ REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checke
 
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
 - run_id：wk-prod-anchor
+
+**2026-12-13T21:52:49.392Z — 未落地根因已定位（repo-wide，⛔ 不是本任务的 delta）**
+
+- 连续 4 轮同一签名：`added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs`。`git diff develop..HEAD` **不含**这两个文件；单独跑各自全绿（`full-suite-runner-provider-home-isolation.test.mjs` 5/5；`agy-stage1-adapter.test.mjs` 46/46）。
+- **机制（两段，同一件事：full-suite 环境 ≠ 直连环境）**：
+  1. `agy-stage1-adapter.test.mjs::D1` 断言的量是 **operator 家目录的安装状态**（`~/.local/share/quay/quay.js`）。suite 走 `full-suite-runner` 的隔离 provider HOME，而 `provisionSuiteHome` 只播种 auth/config、**不播种 dist** ⇒ selfcheck 以 `=== RESULT: NOT-EVALUATED (no stable dist at …/quay-run-…/home/.local/share/quay/quay.js)` 收尾，`/RESULT: FAIL/` 永不匹配。空 HOME 复现：`# tests 1 / # pass 0 / # fail 1`。
+  2. `full-suite-runner-provider-home-isolation.test.mjs::AC5` 用固定全局路径 `/tmp/quay-run-sibling05|06`；suite 内 spawn 的嵌套 runner 继承外层 `TMPDIR`，其 pre-suite 清扫删掉外层 run 私有根及其中途创建的 sibling ⇒ `the sibling run's namespace is untouched` 为 false。
+- **A/B 结构上读不到它**：baseline 侧重跑走 `bash {worktree}/scripts/test.sh {files}`（直连真 HOME、无并发），同一棵树两个答案 ⇒ 每轮机械判成 `task-introduced-red`。`.quay/fan-in-step-trace.jsonl` 显示同样这两个文件也是 `gap-suite-incomplete-zero-terminal-not-recovery`、`gap-os-anchor-install-hardcoded-launcher-model` 的 added 红 ⇒ **repo-wide 阻塞，不是单任务现象**。
+- **依赖（不重复实现）**：修复已由 in-flight 任务 `gap-develop-baseline-fix-20261213t1307z` 实现在其分支 `task/gap-develop-baseline-fix-20261213t1307z`（head `c7345e109`：`QUAY_SUITE_NESTED_RUNNER=1` 令嵌套 runner 跳过跨运行清扫 + `homeWithStableDist()` 让 D1 不依赖 operator 家目录），尚未进 develop。本任务在该修复进 develop 后重新 merge develop 再退出；⛔ 不代为修改这两个不属于本任务 Touches 的文件。
+- **本轮本任务侧全部已绿**：`bash scripts/test.sh --for-task gap-registry-bare-filename-scan-check-delta-tier-change --allow-thin` ⇒ exit 0（`scoped check: run_checker "registry-bare-filename-scan" … --check-delta` / `PASS: delta bare-filename scan base=develop@a32ac277 changed=6(committed=6 untracked=0) scanned=4 refs=0 extra=23 ms=72` / `ℹ tests 59 / pass 59 / fail 0`）；anti-drift ⇒ `OK: 6 actual file(s), all within declared Touches (7 glob(s))`；scoped-gate cache 已按 `develop@a32ac27754248978d82eb218799acc1bbee01fc5` 写入。

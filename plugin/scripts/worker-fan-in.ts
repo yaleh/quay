@@ -72,7 +72,7 @@ import { splitAttributableFailures, type GlobalSurfaceTestDeclaration } from "./
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
 import { buildMirrorState, writeMirrorState, shouldSkipMirrorWrite, readCurrentState } from "./mirror-full-suite-state.ts";
-import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker } from "./full-suite-runner.ts";
+import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker, provisionSuiteHome, suiteHomeEnv } from "./full-suite-runner.ts";
 import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
@@ -676,11 +676,15 @@ interface MechShResult {
  *  孙进程（继承 stdout/stderr 管道 + 可能继承 flock FD）持管道写端存活 ⇒ close 永不触发、锁泄漏；
  *  本函数组 kill 整棵进程树，且显式 resolve 不依赖 close 事件（孙进程持管道不阻塞返回，硬规则 4b）。
  *  永不 throw；恒捕获 stdout+stderr（combinedOutput 需两流合并去噪，⛔ 不丢任一流的失败签名）。 */
-export async function mechSh(argv: string[], timeoutMs = 120_000): Promise<MechShResult> {
+export async function mechSh(argv: string[], timeoutMs = 120_000, env?: Record<string, string>): Promise<MechShResult> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "pipe", "pipe"], detached: true });
+      // `env` = 覆写几个键，其余**继承**（⛔ 不是替换整个环境：重跑仍需 PATH/HOME 之外的注入）。
+      child = spawn(argv[0], argv.slice(1), {
+        stdio: ["ignore", "pipe", "pipe"], detached: true,
+        ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+      });
     } catch (e) {
       resolve({ ok: false, status: null, stdout: "", stderr: "", error: e as Error });
       return;
@@ -4028,6 +4032,31 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   const releaseLock = async (): Promise<void> => {
     await fanInLock.release();
   };
+  // ── 重跑两臂必须与全量 suite 观测同一个 provider home ────────────────────────────────────────────
+  //
+  // 缺陷（2026-12-13 实测）。全量 suite 由 `full-suite-runner.ts` 起，子进程拿到一棵**隔离 HOME**
+  // （`provisionSuiteHome` + `suiteHomeEnv`）；而本轮重跑与基线重跑都是这里直接 `mechSh` 起的
+  // `bash <worktree>/scripts/test.sh <files>`，**继承 driver 的 HOME**（实测 fan-in 进程 HOME=/home/yale）。
+  // 于是一条读 `$HOME/.local/share/quay/quay.js` 的测试（agy-stage1-adapter D1）在任务侧隔离 HOME 下
+  // 判 NOT-EVALUATED、在基线侧重跑的环境 HOME 下判 PASS ⇒ A/B 把它读成 `task-introduced-red`，10 个
+  // 任务被同一条**从未被引入**的红挡住（硬规则 4b：两臂环境不同 ⇒ 这不是测量）。
+  //
+  // 修法：本次 fan-in 起**一棵**隔离 home，重跑与基线重跑共用它 —— 两臂从此按同一套 provisioning 规则
+  // 观测（同一 seed 集合、同一隔离）。⛔ 不替换整个环境，只覆写 `suiteHomeEnv` 的几个键。
+  // ⛔ 读不懂（provisioning 失败）⇒ 抛给调用方落 `rerun-not-evaluated`，不得静默回落到环境 HOME。
+  let rerunHome: { home: string; env: Record<string, string> } | null = null;
+  const rerunEnv = (): Record<string, string> => {
+    if (rerunHome !== null) return rerunHome.env;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), `quay-fanin-rerun-home-${runIdSafe}-`));
+    provisionSuiteHome(home, process.env.HOME ?? null);
+    rerunHome = { home, env: suiteHomeEnv(home) };
+    return rerunHome.env;
+  };
+  const releaseRerunHome = (): void => {
+    if (rerunHome === null) return;
+    try { fs.rmSync(rerunHome.home, { recursive: true, force: true }); } catch { /* best-effort */ }
+    rerunHome = null;
+  };
   let a: MechShResult;
 
   let suiteOutcome: SuiteOutcome | null = null;
@@ -4099,7 +4128,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // 重跑日志与 suite attempt 日志同族（同前缀 `fan-in-suite-<task>~` ⇒ 落地时被 pruneTaskSuiteLogs
     // 一并轮转，⛔ 不新增一族无人清理的孤儿日志）。
     const logFile = path.join(root, ".quay", suiteLogFileName(task, runId, `rerun-${newSuiteLogAttemptSuffix()}`));
-    const r = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS);
+    // 与全量 suite 同一棵隔离 HOME（见 rerunEnv 的注释）。provisioning 失败 ⇒ 未评估，⛔ 不回落环境 HOME。
+    let rerunChildEnv: Record<string, string>;
+    try { rerunChildEnv = rerunEnv(); } catch (e) { return notEvaluated(`rerun-home-provisioning-failed: ${(e as Error)?.message ?? String(e)}`); }
+    const r = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS, rerunChildEnv);
     const finishedEpoch = Math.floor(Date.now() / 1000);
     try {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -4292,7 +4324,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         return notEvaluated("no-baseline-rerun-command", `no baseline rerun command: ${resolved.reason}`);
       }
       const logFile = path.join(root, ".quay", suiteLogFileName(task, runId, `baseline-${newSuiteLogAttemptSuffix()}`));
-      const rr = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS);
+      // 基线臂与任务臂用同一棵隔离 HOME（见 rerunEnv）；provisioning 失败 ⇒ 抛给外层 ⇒ not-evaluated。
+      const rr = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS, rerunEnv());
       // 与 runInRoundRerun 同族命名（落地时被 pruneTaskSuiteLogs 一并轮转，⛔ 不新增孤儿日志族）。
       try {
         fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -5378,6 +5411,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     return failClean("exception", (e as Error)?.message ?? String(e));
   } finally {
     const relT0 = Date.now();
+    // 重跑用的隔离 home 是本轮临时的：无论成败都清掉（见 rerunEnv）。
+    releaseRerunHome();
     await releaseLock();
     // 已获锁的失败结果：release 事件刚落盘，此刻读锁时间 = 本次尝试自己的区间（⛔ 早读无 release、
     // 晚读会被后续重试的区间张冠李戴——gap-mechanical-fan-in-red-lock-times-null）。

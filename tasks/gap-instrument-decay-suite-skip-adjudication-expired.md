@@ -82,3 +82,11 @@ adjudicated (7): verification-round-record / catch-up-develop(2027-01-08) / suit
 ## Dark Axis
 
 - 该轴仍暗，理由：L_S（行为方差/变异体）本轮没有新增读数——本任务只改一条裁定的日期/理由与一个测试控制，不触碰 suite 判定逻辑；L_D/L_G 无新增依赖边或模块，读数照记不因「不是我的」略去。
+
+## Blocker
+
+**2026-12-13T22:34:22.061Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：bc44afd6-c2df-4d79-86f8-a07bd7878648

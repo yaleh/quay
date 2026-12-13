@@ -111,9 +111,8 @@ D1 断言的 `RESULT: FAIL` 只在 `$HOME/.local/share/quay/quay.js` 存在时�
 
 ## Blocker
 
-**2026-12-13T20:18:49.564Z — worker 未落地（exited-not-landed）**
+**2026-12-13T22:11:51.701Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /RESULT: FAIL/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/agy-stage1-adapter.test.mjs changed=-]
-- 根因（本轮回读）：D1 依赖 ambient HOME 的 stable dist；isolated HOME 下先短路成 NOT-EVALUATED（见 Evidence 附带修复）
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：b5c61a14-981c-423d-b465-5a53d0b9535d
+- session_id：d4859933-1b11-4844-ac02-73926eef120c
