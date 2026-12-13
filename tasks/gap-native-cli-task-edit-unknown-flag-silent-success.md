@@ -174,3 +174,11 @@ $ node --test packages/quay-native/test/*.test.mjs
 ## Dark Axis
 
 该轴仍暗,理由:本改动只在 CLI 解析层拒绝未知输入，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T20:44:44.006Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/codex-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：888ba0ef-c222-4726-a391-c177b335e5a3
