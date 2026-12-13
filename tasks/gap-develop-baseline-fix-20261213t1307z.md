@@ -79,7 +79,8 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-13T13:07:0
 
 ## Blocker
 
-**2026-12-13T18:03:02.182Z — worker 未落地（exited-not-landed）**
+**2026-12-13T21:13:59.569Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /RESULT: FAIL/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/agy-stage1-adapter.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：7c6eccf3-cf04-4376-a84b-7b4b30711443
