@@ -1,7 +1,7 @@
 ---
 id: gap-architecture-analysis-residual-disposition-audit
 title: Audit architecture-analysis re-filings against accepted residuals and regrowth
-status: todo
+status: ready
 labels:
   - gap
 parent: null
