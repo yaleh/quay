@@ -98,3 +98,13 @@ arm1 分支 tip 已是 develop 祖先 ⇒ `already-landed`；arm2 无 worktree +
 - plugin/scripts/worker-driver.ts
 - plugin/test/worker-driver.test.mjs
 - plugin/test/worker-driver-fan-in-s05.test.mjs
+
+## Blocker
+
+**2026-12-13T16:34:07.551Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: error: Merging is not possible because you have unmerged files.
+hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+hint: as appropriate to mark resolution and make a commit.
+fatal: Exiting because of an unresolved conflict.
+- run_id：wk-prod-anchor
