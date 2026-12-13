@@ -86,30 +86,115 @@ resume n/a: 纯判定改动，不占用长跑资源，无恢复语义
 
 ## AC
 
-- [ ] AC1 零终态独立成态：夹具日志含
+- [x] AC1 零终态独立成态：夹具日志含
       `SUITE-INCOMPLETE reason=incomplete planned=1081 terminal=0 missing=1081`
       ⇒ `classifyRecoveryRound(...).kind === "never-started"`；主路径对同一日志不再发出 `suite-recovery` 步骤，
       改为 `suite-never-started`（断言 trace 里 `suite-recovery` 出现次数为 0）。
-- [ ] AC2 负控制（新态不得吞掉真恢复）：`planned=100 terminal=90 missing=10` ⇒
+- [x] AC2 负控制（新态不得吞掉真恢复）：`planned=100 terminal=90 missing=10` ⇒
       `kind === "incomplete"` **且** trace 里出现 `suite-recovery`（至少一档）。
-- [ ] AC3 静态门不进梯：夹具日志同时含静态门失败行与 `terminal=0` ⇒ trace 里 `suite-recovery`
+- [x] AC3 静态门不进梯：夹具日志同时含静态门失败行与 `terminal=0` ⇒ trace 里 `suite-recovery`
       出现次数为 0，且判词点名失败的 checker（`failedCheckers` 非空）。
-- [ ] AC4 取假：删除 `terminal === 0` 分支 ⇒ AC1 变红；恢复后
+- [x] AC4 取假：删除 `terminal === 0` 分支 ⇒ AC1 变红；恢复后
       `node --test --test-reporter=tap plugin/test/full-suite-runner-oom-policy.test.mjs` 打印 `# fail 0`。
       两个读数都贴进 §Verification。
-- [ ] AC5 既有判据不回归：同文件既有 `classifyRecoveryRound` / `computePlannedCompleteness` /
+- [x] AC5 既有判据不回归：同文件既有 `classifyRecoveryRound` / `computePlannedCompleteness` /
       `terminalFileSet` 用例逐条通过。
 
 ## DoD
 
-- [ ] AC1–AC5 全部通过，命令与原始输出逐字贴进本任务 §Verification。
-- [ ] `node --test --test-reporter=tap plugin/test/full-suite-runner-oom-policy.test.mjs 2>&1 | grep -E "^# (tests|pass|fail)"` 打印 `# fail 0`。
-- [ ] `bash scripts/test.sh --for-task gap-suite-incomplete-zero-terminal-not-recovery --allow-thin` 绿
+- [x] AC1–AC5 全部通过，命令与原始输出逐字贴进本任务 §Verification。
+- [x] `node --test --test-reporter=tap plugin/test/full-suite-runner-oom-policy.test.mjs 2>&1 | grep -E "^# (tests|pass|fail)"` 打印 `# fail 0`。
+- [x] `bash scripts/test.sh --for-task gap-suite-incomplete-zero-terminal-not-recovery --allow-thin` 绿
       （首次 exit 3 = `PREBUILT_DIST_MISSING` 时，先在本 worktree 跑三条 build 命令再重跑）。
-- [ ] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-suite-incomplete-zero-terminal-not-recovery --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] 生产读数（可复跑）：下一次出现 `terminal=0` 时，trace 里同时有 `suite-never-started` 且无
-      `suite-recovery`。检查命令：
-      `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='suite-incomplete'&&o.terminal===0);console.log(JSON.stringify({zeroTerminal:r.length}))"`。（待外部）
+- [x] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-suite-incomplete-zero-terminal-not-recovery --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
+- [ ] 生产读数：落地后下一次出现 `terminal=0` 时，trace 里同时有 `suite-never-started` 且无 `suite-recovery`；检查命令 `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='suite-incomplete'&&o.terminal===0);console.log(JSON.stringify({zeroTerminal:r.length}))"`（待外部）
+
+## Verification
+
+### 全量文件（AC5 + DoD2）——恢复后
+
+```
+$ node --test --test-reporter=tap plugin/test/full-suite-runner-oom-policy.test.mjs
+# tests 35
+# pass 35
+# fail 0
+# cancelled 0
+# skipped 0
+```
+
+### 新三臂（AC1 / AC2 / AC3）
+
+```
+$ node --test --test-reporter=tap --test-name-pattern=gap-suite-incomplete-zero-terminal-not-recovery plugin/test/full-suite-runner-oom-policy.test.mjs
+ok 1 - gap-suite-incomplete-zero-terminal-not-recovery AC1 — a `terminal === 0` marker is its OWN reading (`never-started`) and the main path never enters the recovery ladder (⛔ zero `suite-recovery`, one `suite-never-started`; the PRE-FIX classifier is re-run on the SAME log as the falsification arm)
+ok 2 - gap-suite-incomplete-zero-terminal-not-recovery AC2 — negative control: a PARTIAL run (terminal>0, missing>0) is STILL `incomplete` and STILL walks the recovery ladder (⛔ the new state must not swallow real recovery)
+ok 3 - gap-suite-incomplete-zero-terminal-not-recovery AC3 — a static-gate failure NEVER enters the ladder (even with terminal=0), and the verdict NAMES the failed checker (failedCheckers non-empty)
+# tests 3
+# pass 3
+# fail 0
+```
+
+### AC4 取假臂 ①：删除 `classifyRecoveryRound` 里的 `terminal === 0` 分支
+
+```
+not ok 1 - gap-suite-incomplete-zero-terminal-not-recovery AC1 — a `terminal === 0` marker is its OWN reading (`never-started`) and the main path never enters the recovery ladder (⛔ zero `suite-recovery`, one `suite-never-started`; the PRE-FIX classifier is re-run on the SAME log as the falsification arm)
+ok 2 - gap-suite-incomplete-zero-terminal-not-recovery AC2 — negative control: a PARTIAL run (terminal>0, missing>0) is STILL `incomplete` and STILL walks the recovery ladder (⛔ the new state must not swallow real recovery)
+ok 3 - gap-suite-incomplete-zero-terminal-not-recovery AC3 — a static-gate failure NEVER enters the ladder (even with terminal=0), and the verdict NAMES the failed checker (failedCheckers non-empty)
+# tests 3
+# pass 2
+# fail 1
+```
+
+### AC4 取假臂 ②（消费方半边）：删除主路径的 `zeroTerminal ||` 守卫（`if (zeroTerminal || staticGate.red)` → `if (staticGate.red)`）
+
+```
+not ok 1 - gap-suite-incomplete-zero-terminal-not-recovery AC1 — a `terminal === 0` marker is its OWN reading (`never-started`) and the main path never enters the recovery ladder (⛔ zero `suite-recovery`, one `suite-never-started`; the PRE-FIX classifier is re-run on the SAME log as the falsification arm)
+ok 2 - gap-suite-incomplete-zero-terminal-not-recovery AC2 — negative control: a PARTIAL run (terminal>0, missing>0) is STILL `incomplete` and STILL walks the recovery ladder (⛔ the new state must not swallow real recovery)
+ok 3 - gap-suite-incomplete-zero-terminal-not-recovery AC3 — a static-gate failure NEVER enters the ladder (even with terminal=0), and the verdict NAMES the failed checker (failedCheckers non-empty)
+# tests 3
+# pass 2
+# fail 1
+```
+
+两个取假臂删除后都恢复原状；恢复后的读数见上面「全量文件」`# fail 0`。
+
+### measure 读数
+
+measure zero_terminal_kind = 1（0 → 1）：AC1 的 unit 臂（`classifyRecoveryRound(...).kind === "never-started"`）
++ AC1 的消费方臂（`suite-recovery` 计数 0 / `suite-never-started` 计数 1 / `recoveryRoundsSeen(argvFile)` 为空）。
+
+### tsc
+
+```
+$ npx tsc --noEmit -p tsconfig.json
+tsc exit=0
+```
+
+### scoped gate
+
+```
+$ bash scripts/test.sh --for-task gap-suite-incomplete-zero-terminal-not-recovery --allow-thin
+…（首次 exit 3 = PREBUILT_DIST_MISSING：按 DoD 先在本 worktree 跑三条 build 命令 ——
+   node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
+   && bash plugin/scripts/sync-vendor.sh --sync-dist —— 再重跑）
+ℹ tests 45
+ℹ suites 0
+ℹ pass 45
+ℹ fail 0
+GATE EXIT=0
+```
+
+### anti-drift
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-suite-incomplete-zero-terminal-not-recovery --worktree /home/yale/work/quay-worktrees/gap-suite-incomplete-zero-terminal-not-recovery --merge-target develop
+ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual file(s), all within declared Touches (3 glob(s))
+```
+
+### 生产读数（外部）
+
+落地后的生产轮次里出现 `terminal=0` 时，trace 应同时有 `suite-never-started` 且无 `suite-recovery`。
+该读数只能由**落地之后**的生产轮次给出，故 DoD 末项保留未勾并标注（待外部）。
 
 ## Touches
 
