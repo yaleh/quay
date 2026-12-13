@@ -113,3 +113,9 @@ failureReason = `resumed orphan worker (exit status unobservable) — ${
 该轴仍暗，理由：本改动只把一个**已存在**的纯函数（`formatExitedNotLandedReason`）接到同一个文件的
 另一个调用点，不新增模块间 import 边、不新增包依赖、不改任何生产默认、并发与资源行为，L_D/L_G 的依赖
 图与环结构与改动前相同，故无可采的数值读数。
+
+## Needs-Human
+
+**执行 2026-12-13T16:06:34.313Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[（待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
