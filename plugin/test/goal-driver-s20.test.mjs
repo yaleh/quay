@@ -239,8 +239,10 @@ test("AC 派生界形状 — criteria 3→6 按 per-criterion deadline 线性上
   const declared = deriveGoalRoundWatchdogMs({ criteria: [{ timeoutMs: 120_000, status: "active" }, { timeoutMs: 120_000, status: "active" }], activeGoals: 1 });
   assert.equal(undeclared, declared, "缺省 timeoutMs 的 AC 与声明 CRITERION_TIMEOUT_MS 的 AC 同价");
 
-  // achieved 的 AC 一轮里最多被判**两次**（pass 1/1b + 一次立案前复核，两个复核 population 互斥）
-  // ⇒ 派生界必须把这一次也算进去，⛔ 否则「合法慢轮」在全判据都跑到自己截止时会被误杀。
+  // achieved 的 AC 一轮里最多被判**三次**：pass 1/1b + **I5 复验域那一遍**（aggregate
+  // `check --achieved-failing`，上限按域内条数 × 声明期限派生）+ 一次立案前复核（两个复核
+  // population 互斥）⇒ 派生界必须把这两趟都算进去，⛔ 否则「合法慢轮」在全判据都跑到自己截止时
+  // 会被误杀（tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap）。
   const achievedTwin = deriveGoalRoundWatchdogMs({
     criteria: [{ timeoutMs: 2000, status: "achieved" }],
     activeGoals: 1,
@@ -249,7 +251,7 @@ test("AC 派生界形状 — criteria 3→6 按 per-criterion deadline 线性上
     criteria: [{ timeoutMs: 2000, status: "active" }],
     activeGoals: 1,
   });
-  assert.equal(achievedTwin - activeTwin, 2000, "一条 achieved AC 的复核那一趟 = 它自己的 per-criterion deadline");
+  assert.equal(achievedTwin - activeTwin, 4000, "一条 achieved AC 的两趟（I5 复验域 + 立案前复核）各 = 它自己的 per-criterion deadline");
 
   // ⛔ goal-driver 里不得出现扁平看门狗字面量（判据原文：`grep -c "ROUTINE_WATCHDOG_MS_DEFAULT"` 为 0）。
   const src = fs.readFileSync(path.join(repoRoot, "plugin", "scripts", "goal-driver.ts"), "utf8");
