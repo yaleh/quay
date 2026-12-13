@@ -61,8 +61,8 @@ REAL LANDING：在 task worktree（⛔ 不改主检出 author）完成改动，�
 
 ## Blocker
 
-**2026-12-13T16:56:58.550Z — worker 未落地（exited-not-landed）**
+**2026-12-13T21:47:31.909Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: incomplete suite (714/714 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-os-anchor-install-hardcoded-launcher-model~wk-prod-anchor~1797180783704-bbc034.log
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：cf86207f-003f-4004-9a7f-5b2fae144ae6
+- session_id：5e0ea032-cd3c-4fd4-81f7-a2779a3cde43
