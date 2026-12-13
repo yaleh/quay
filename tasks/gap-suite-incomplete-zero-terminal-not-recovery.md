@@ -107,9 +107,7 @@ resume n/a: 纯判定改动，不占用长跑资源，无恢复语义
 - [x] `bash scripts/test.sh --for-task gap-suite-incomplete-zero-terminal-not-recovery --allow-thin` 绿
       （首次 exit 3 = `PREBUILT_DIST_MISSING` 时，先在本 worktree 跑三条 build 命令再重跑）。
 - [x] `npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-suite-incomplete-zero-terminal-not-recovery --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] 生产读数（可复跑）：下一次出现 `terminal=0` 时，trace 里同时有 `suite-never-started` 且无
-      `suite-recovery`。检查命令：
-      `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='suite-incomplete'&&o.terminal===0);console.log(JSON.stringify({zeroTerminal:r.length}))"`。（待外部）
+- [ ] 生产读数：落地后下一次出现 `terminal=0` 时，trace 里同时有 `suite-never-started` 且无 `suite-recovery`；检查命令 `node -e "const fs=require('fs');const r=fs.readFileSync('.quay/fan-in-step-trace.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l)).filter(o=>o.step==='suite-incomplete'&&o.terminal===0);console.log(JSON.stringify({zeroTerminal:r.length}))"`（待外部）
 
 ## Verification
 
@@ -193,10 +191,10 @@ $ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touche
 ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual file(s), all within declared Touches (3 glob(s))
 ```
 
-### 生产读数（待外部）
+### 生产读数（外部）
 
 落地后的生产轮次里出现 `terminal=0` 时，trace 应同时有 `suite-never-started` 且无 `suite-recovery`。
-（待外部）
+该读数只能由**落地之后**的生产轮次给出，故 DoD 末项保留未勾并标注（待外部）。
 
 ## Touches
 
