@@ -2,7 +2,7 @@
 id: gap-fan-in-lock-recheck-worktree-absent-already-landed
 title: fan-in 持锁后复核 worktree：缺失且 merge target 上任务已 done ⇒ landed-already；未 done
   ⇒ worktree-absent（消除 ENOENT 红步与重复 suite）
-status: done
+status: ready
 labels:
   - gap
   - defect
