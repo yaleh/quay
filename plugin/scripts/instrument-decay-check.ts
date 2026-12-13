@@ -675,13 +675,21 @@ export const MANIFEST: CarrierSpec[] = [
       {
         group: "suite-skip",
         kind: "conditional-on-input",
+        // 2026-12-14 复核续期（gap-instrument-decay-suite-skip-adjudication-expired）：旧 reviewAfter
+        // 2026-11-22 已过期，且旧 reason 的**证据句**已为假（见下）。本次只换日期与理由，kind 与
+        // conditionCmd 原样保留——条件今天仍 exit 0，它才是「真腐烂」的推翻器。
         reason:
-          "写手 worker-fan-in.ts:3265 只在 needSuite === false（codeDelta === \"\" 的 doc-only 落地，或 reuseSkip 的 " +
-          "develop-advance-doc-only-reuse）时写本组。末次写入 2026-10-23T08:42:04.648Z 是 gap-goal911-… 的一次真实" +
-          "doc-only 落地（per-run delta 逐字记 \"doc-only delta → skip suite\"）；此后载体里有 23 个含 ff 的落地" +
-          "（2026-10-25 实读），其中唯一没有 suite-start 的正是写出这条 suite-skip 的那个落地本身 ⇒ 跳过分支的输入" +
-          "没有再发生。条件读的是【末次 suite-skip 之后的每一次落地】：任何一个含 ff 却没有 suite-start 的落地" +
-          "（且不是末次 suite-skip 自己那次）⇒ 本裁定立即失效、回到 decayed[]。",
+          "写手 worker-fan-in.ts:5276（2026-12-14 HEAD 实读）只在 needSuite === false（codeDelta === \"\" 的 " +
+          "doc-only 落地，或 reuseSkip 的 develop-advance-doc-only-reuse）时写本组，而且它一直在写：全历史 138 条" +
+          "（2026-09-17T05:15:23.598Z → 2026-12-13T18:19:04.264Z），最近 30 天 39 条；137 个写入间隔里中位 2.27h、" +
+          "p90 28.34h、最大 659.32h，其中 17 个 >24h ⇒ 本组是【节奏型】（doc-only 落地突发），静默跨过 24h 是它的" +
+          "正常节奏尾部，不是输入消失。⛔ 旧文写「末次写入 2026-10-23T08:42:04.648Z……此后 23 个含 ff 的落地" +
+          "（2026-10-25 实读）……跳过分支的输入没有再发生」——两句都已为假：该时刻之后本组又写了 59 条，末条 " +
+          "2026-12-13T18:19:04.264Z。Shape B 把本组重新推进候选，只说明「本次读取距上次 doc-only 落地 >24h」。" +
+          "条件读的是【末次 suite-skip 之后的每一次落地】：窗口内必须至少有一次含 ff 的落地（⛔ 零落地 = loop 死，" +
+          "不是解释），且任何一个含 ff 却没有 suite-start 的落地（不是末次 suite-skip 自己那次）⇒ 本裁定立即失效、" +
+          "回到 decayed[]。2026-12-14 复核实读：conditionCmd 直接重跑 exit 0（窗口内 1 个含 ff 的任务、" +
+          "0 个「含 ff 却无 suite-start」）。",
         // ⚠️ 只读、亚秒级、可证伪：按 task 关联（runId 在生产载体里恒为 wk-prod-anchor，不能当作 run 键），
         //    并要求窗口内至少一次落地（⛔ 不用「零落地」这种空转真值换绿）。
         // ⛔ 与检测器同口径排除 kind=goal-merge：那不是任务 fan-in 的步骤链（见描述符 skipKind 注释）。
@@ -700,7 +708,9 @@ export const MANIFEST: CarrierSpec[] = [
           `let ff=0,bad=0;` +
           `for(const [t,e] of seen){if(!e.ff)continue;ff++;if(t!==last.task&&!e.start)bad++}` +
           `process.exit(ff>0&&bad===0?0:1)'`,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        // 2026-12-14 续期：落地日 + 15 天（既有先例：2026-12-12 复核 → 2026-12-27）。⛔ 不是永久豁免：
+        // 到期后 Shape B 会把它打回 decayed[]（见测试「墙钟走过 reviewAfter」负控制）。
+        reviewAfter: "2026-12-29T00:00:00.000Z",
       },
       {
         group: "suite-recovery",
