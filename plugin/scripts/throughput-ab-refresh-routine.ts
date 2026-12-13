@@ -33,7 +33,13 @@
 //      `git hash-object`. `mismatch` / absent / malformed ⇒ the round is DUE even when the age is
 //      under the threshold; `unavailable` (the identity cannot be read at all) is its OWN state and
 //      never counts as a match — it falls back to the age gate alone.
-//   ⑥ `age <= T` AND the binding matches (or is unavailable)  ⇒ verified, `action:"current"`, zero spawn
+//   ⑤c measurement (`AC-979`) — the carrier's top-level `evaluated`, read as THREE states
+//      (`evaluated` / `not-evaluated` / `unknown`). `not-evaluated` (the producer's
+//      `evaluated:false` + `reason`) and `unknown` (absent field / unreadable / foreign schema) both
+//      make the round DUE with trigger `carrier-not-evaluated`; ⛔ only the literal `true` may read
+//      as current, so a young `evaluated:false` document can no longer look fresh.
+//   ⑥ `age <= T` AND the binding matches (or is unavailable) AND the carrier is a measurement
+//                                                              ⇒ verified, `action:"current"`, zero spawn
 //   ⑦ halted                                                   ⇒ `not-evaluated`, zero spawn (halt gates the SPAWN)
 //   ⑧ within the durable attempt window                        ⇒ `not-evaluated`, `action:"not-due"`, zero spawn
 //   ⑨ otherwise: spawn the producer EXACTLY ONCE and:
@@ -58,6 +64,17 @@
 // The fresh measurement is validated to BIND the on-disk producer BEFORE the rename: promoting a
 // carrier that would still read as superseded is refused (`failed:producer-binding-*`), which is
 // what keeps "the fix landed but was never run" from hiding behind a successful spawn.
+//
+// ── WHY "THE CARRIER IS YOUNG" IS NOT "THE CARRIER IS A MEASUREMENT" (AC-979) ──────────────────
+// The age gate reads ONE field (`candidate.windowEnd`) and the identity gate reads ONE block. Neither
+// can see whether the document those came from is a measurement at all: the producer writes
+// `evaluated:false` + `reason:"candidate-sample-too-small"` whenever its window is unusable, and the
+// documented `--out .quay/throughput-ab.json` write refreshes `candidate.windowEnd` even then. So a
+// `evaluated:false` carrier minutes old would be read as `current`/`verified`, zero spawn — washing
+// AC-979 (and AC-971's wall-clock freshness) green on a document that measured nothing. This module
+// therefore reads the top-level `evaluated` as a THREE-STATE enum (`evaluated` / `not-evaluated` /
+// `unknown`; ⛔ `unknown` never becomes `evaluated`) and refuses `current` unless it is `evaluated`.
+// It changes NO producer, NO threshold and NO sampling rule — only what "verified" is allowed to mean.
 //
 // ── WHY THE PRODUCER IS INVOKED READ-ONLY, AND THE ROUTINE WRITES THE STAGING ARTIFACT ─────────
 // AC(b) pins the invocation as bearing `--root <root>` and `--out <root>/.quay/throughput-ab.json`;
@@ -250,6 +267,22 @@ export function readThroughputAbRefreshConfig(workspaceRoot: string): Throughput
 }
 
 // ── the carrier read (five-valued: ok / missing / unreadable / foreign-schema) ───────────────────
+/** Is this document a MEASUREMENT at all? Three states, never a boolean (hard rule 3/3b): the
+ *  producer writes `evaluated:false` + a reason when its window could not be evaluated
+ *  (`candidate-sample-too-small` on the live carrier, 2026-12-13). Such a document is a real
+ *  artifact with a real `candidate.windowEnd` — it just is not a measurement. `unknown` (absent /
+ *  non-boolean / unreadable) is its OWN state: ⛔ it never falls back to `evaluated`, because
+ *  "could not tell whether this is a measurement" must not share a shape with "it is one". */
+export type CarrierMeasurement = "evaluated" | "not-evaluated" | "unknown";
+
+/** Read the document's top-level `evaluated` as the three-state enum. Pure. */
+export function readCarrierMeasurement(doc: Record<string, unknown> | null | undefined): CarrierMeasurement {
+  const evaluated = doc?.evaluated;
+  if (evaluated === true) return "evaluated";
+  if (evaluated === false) return "not-evaluated";
+  return "unknown";
+}
+
 export interface CarrierRead {
   /** Enumerated, never boolean (hard rule 3): "could not read it" must not share a shape with
    *  "read it and it's fine". */
@@ -261,6 +294,10 @@ export interface CarrierRead {
   carrier: Record<string, unknown> | null;
   windowEnd: string | null;
   windowEndMs: number | null;
+  /** Is the carrier a MEASUREMENT (`evaluated:true`), a non-measurement (`evaluated:false`) or
+   *  unauditable (absent field / unreadable / foreign schema — all `unknown`)? The age gate alone
+   *  cannot see this: a young `evaluated:false` carrier would otherwise read as `current`. */
+  measurement: CarrierMeasurement;
   /** The carrier's bytes as read — the unit test uses this to prove a failed re-measure left them
    *  byte-identical. */
   raw: string | null;
@@ -275,18 +312,18 @@ export function readThroughputAbCarrier(root: string): CarrierRead {
   } catch (e) {
     const code = (e as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
-      return { state: "missing", reason: "no-carrier", detail: `${CARRIER_REL} does not exist`, carrier: null, windowEnd: null, windowEndMs: null, raw: null };
+      return { state: "missing", reason: "no-carrier", detail: `${CARRIER_REL} does not exist`, carrier: null, windowEnd: null, windowEndMs: null, measurement: "unknown", raw: null };
     }
-    return { state: "unreadable", reason: "carrier-unreadable", detail: `cannot read ${CARRIER_REL} — ${(e as Error).message}`, carrier: null, windowEnd: null, windowEndMs: null, raw: null };
+    return { state: "unreadable", reason: "carrier-unreadable", detail: `cannot read ${CARRIER_REL} — ${(e as Error).message}`, carrier: null, windowEnd: null, windowEndMs: null, measurement: "unknown", raw: null };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    return { state: "unreadable", reason: "carrier-unreadable", detail: `${CARRIER_REL} is not JSON — ${(e as Error).message}`, carrier: null, windowEnd: null, windowEndMs: null, raw };
+    return { state: "unreadable", reason: "carrier-unreadable", detail: `${CARRIER_REL} is not JSON — ${(e as Error).message}`, carrier: null, windowEnd: null, windowEndMs: null, measurement: "unknown", raw };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { state: "unreadable", reason: "carrier-unreadable", detail: `${CARRIER_REL} is not a JSON object`, carrier: null, windowEnd: null, windowEndMs: null, raw };
+    return { state: "unreadable", reason: "carrier-unreadable", detail: `${CARRIER_REL} is not a JSON object`, carrier: null, windowEnd: null, windowEndMs: null, measurement: "unknown", raw };
   }
   const carrier = parsed as Record<string, unknown>;
   if (carrier.schema !== CARRIER_SCHEMA) {
@@ -294,7 +331,7 @@ export function readThroughputAbCarrier(root: string): CarrierRead {
       state: "foreign-schema",
       reason: "foreign-schema",
       detail: `${CARRIER_REL} declares schema ${JSON.stringify(carrier.schema ?? null)}, not ${JSON.stringify(CARRIER_SCHEMA)} — not this routine's artifact`,
-      carrier, windowEnd: null, windowEndMs: null, raw,
+      carrier, windowEnd: null, windowEndMs: null, measurement: "unknown", raw,
     };
   }
   const candidate = carrier.candidate && typeof carrier.candidate === "object" && !Array.isArray(carrier.candidate)
@@ -307,10 +344,10 @@ export function readThroughputAbCarrier(root: string): CarrierRead {
       state: "unreadable",
       reason: "carrier-unreadable",
       detail: `${CARRIER_REL} carries no parseable candidate.windowEnd (got ${JSON.stringify(windowEndRaw ?? null)}) — its age cannot be judged`,
-      carrier, windowEnd: null, windowEndMs: null, raw,
+      carrier, windowEnd: null, windowEndMs: null, measurement: "unknown", raw,
     };
   }
-  return { state: "ok", reason: null, detail: null, carrier, windowEnd: String(windowEndRaw), windowEndMs, raw };
+  return { state: "ok", reason: null, detail: null, carrier, windowEnd: String(windowEndRaw), windowEndMs, measurement: readCarrierMeasurement(carrier), raw };
 }
 
 // ── the producer identity the carrier binds, vs the producer ON DISK NOW (AC-977) ────────────────
@@ -399,6 +436,35 @@ export function resolveProducerArgv(opts: { producerArgv?: string[] | null; prod
   return normalize(sibling);
 }
 
+// ── WHY a round is due, enumerated (age / producer-identity / carrier-not-evaluated) ─────────────
+/** The three gates that can make a carrier NOT current, plus their composites (components joined
+ *  with `+`, always in this order). Null ⇔ the carrier WAS current. Kept as a closed union — a bare
+ *  string would let a typo or an unknown cause read as "some reason", which is how "current" and
+ *  "not judged" end up looking alike (hard rule 3). */
+export type ThroughputAbRefreshTrigger =
+  | "age"
+  | "producer-identity"
+  | "carrier-not-evaluated"
+  | "age+producer-identity"
+  | "age+carrier-not-evaluated"
+  | "producer-identity+carrier-not-evaluated"
+  | "age+producer-identity+carrier-not-evaluated"
+  | null;
+
+/** Compose the trigger from the three gate booleans. Pure, so the unit test can prove each gate
+ *  contributes its own component (and that an all-false round yields `null`, not a default). */
+export function buildThroughputAbRefreshTrigger(gates: {
+  ageDue: boolean;
+  identityForces: boolean;
+  measurementNotEvaluated: boolean;
+}): ThroughputAbRefreshTrigger {
+  const parts: string[] = [];
+  if (gates.ageDue) parts.push("age");
+  if (gates.identityForces) parts.push("producer-identity");
+  if (gates.measurementNotEvaluated) parts.push("carrier-not-evaluated");
+  return parts.length === 0 ? null : (parts.join("+") as ThroughputAbRefreshTrigger);
+}
+
 // ── the round ────────────────────────────────────────────────────────────────────────────────────
 export interface ThroughputAbRefreshFactValue {
   mode: "throughput-ab-refresh-round";
@@ -425,8 +491,20 @@ export interface ThroughputAbRefreshFactValue {
    *  is its own state — "could not judge" never shares a shape with "judged current" (3b). */
   producerIdentity: ProducerIdentityState;
   /** WHY the carrier was judged NOT current this round (`null` ⇔ the carrier WAS current, i.e.
-   *  action `current`). A stale producer identity alone forces a re-measure under the age bound. */
-  trigger: "age" | "producer-identity" | "age+producer-identity" | null;
+   *  action `current`). Enumerated components joined with `+`, always in the order age →
+   *  producer-identity → carrier-not-evaluated:
+   *    • `age`                      — `now − candidate.windowEnd` exceeded `maxAgeHours`;
+   *    • `producer-identity`        — the carrier does not bind the producer on disk NOW (AC-977);
+   *    • `carrier-not-evaluated`    — the carrier's top-level `evaluated` is not `true` (AC-979): a
+   *      document with a young `candidate.windowEnd` but `evaluated:false` is a REAL artifact that
+   *      is NOT a measurement, so it must never read as `current`.
+   *  ⛔ The first two values keep their meanings verbatim; the new component is the third. */
+  trigger: ThroughputAbRefreshTrigger;
+  /** Is the incumbent carrier a MEASUREMENT? Read at the START of this round (before any promotion),
+   *  so `current` / `failed` / `halted` / `not-due` / `refreshed` can all say whether the carrier
+   *  they were talking about was a measurement or merely a document. `unknown` covers absent /
+   *  non-boolean / unreadable / foreign-schema — ⛔ never folded into `evaluated`. */
+  carrierMeasurement: CarrierMeasurement;
   /** AC-977: the blob id ON DISK after a successful promotion (null on every non-refreshed action). */
   afterProducerSha: string | null;
   /** The producer's own named reason token (e.g. `candidate-sample-too-small`) on failure. */
@@ -480,6 +558,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     carrierProducerSha: null,
     producerIdentity: "unavailable",
     trigger: null,
+    carrierMeasurement: "unknown",
     afterProducerSha: null,
     producerReason: null,
     producerExit: null,
@@ -506,7 +585,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return fact("not-evaluated", { ...base, action: "foreign-schema" }, `not-evaluated:foreign-schema — ${carrier.detail}; nothing spawned`);
   }
 
-  const withCarrier: ThroughputAbRefreshFactValue = { ...base, beforeWindowEnd: carrier.windowEnd };
+  const withCarrier: ThroughputAbRefreshFactValue = { ...base, beforeWindowEnd: carrier.windowEnd, carrierMeasurement: carrier.measurement };
   const ageHours = (started - carrier.windowEndMs!) / 3_600_000;
 
   // ⑤b AC-977: the carrier must bind the producer that is ON DISK NOW. The age gate is blind to a
@@ -531,30 +610,43 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
         ? `producer identity unreadable (${producer.detail}) — judged by age alone`
         : `producerBinding is ${identity}${binding.detail ? ` (${binding.detail})` : ""}, on-disk producer ${String(producer.sha).slice(0, 12)}`;
 
-  // ⑥ fresh enough AND bound to the producer on disk — ZERO spawn, and the Fact says so explicitly.
-  if (ageHours <= config.maxAgeHours && !identityForces) {
+  // ⑤c AC-979: the carrier must BE a measurement, not merely a young document. The producer writes
+  //     `evaluated:false` + a named reason when its window cannot be evaluated, and such a document
+  //     still carries a `candidate.windowEnd` (the moment it was attempted) — so the age gate alone
+  //     calls it `current`, turning "we tried and measured nothing" into "the carrier is fresh".
+  //     The reading is THREE-VALUED: `unknown` (absent field / unreadable / foreign schema) is also
+  //     not a measurement — a missing value is never a `true` (hard rule 6).
+  const measurementNotEvaluated = carrier.measurement !== "evaluated";
+  const measurementClause =
+    carrier.measurement === "evaluated"
+      ? "carrier evaluated:true (a measurement)"
+      : carrier.measurement === "not-evaluated"
+        ? "carrier evaluated:false (a document, NOT a measurement)"
+        : "carrier carries no boolean evaluated (unknown — treated as NOT a measurement)";
+
+  const ageDue = ageHours > config.maxAgeHours;
+  // Why the carrier is NOT current — enumerated, never a bare boolean.
+  const trigger = buildThroughputAbRefreshTrigger({ ageDue, identityForces, measurementNotEvaluated });
+
+  // ⑥ fresh enough AND bound to the producer on disk AND a measurement — ZERO spawn, and the Fact
+  //   says so explicitly. ⛔ Only the literal `evaluated:true` reads as current.
+  if (!ageDue && !identityForces && !measurementNotEvaluated) {
     return stampFactOutcome(
       fact(
         "verified",
-        { ...withIdentity, action: "current", ageHours: round(ageHours) },
-        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold) and ${identityClause} — nothing spawned`,
+        { ...withIdentity, action: "current", trigger, ageHours: round(ageHours) },
+        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold), ${identityClause} and ${measurementClause} — nothing spawned`,
       ),
       "ran-empty",
     );
   }
-
-  // Why the carrier is NOT current — enumerated, never a bare boolean.
-  const trigger: ThroughputAbRefreshFactValue["trigger"] =
-    ageHours > config.maxAgeHours
-      ? (identityForces ? "age+producer-identity" : "age")
-      : "producer-identity";
 
   // ⑦ halt gates the SPAWN (observation itself keeps running).
   if (opts.halted) {
     return fact(
       "not-evaluated",
       { ...withIdentity, action: "halted", ageHours: round(ageHours), trigger },
-      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; halt gates the spawn, not the routine track) — nothing spawned`,
+      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; ${measurementClause}; halt gates the spawn, not the routine track) — nothing spawned`,
     );
   }
 
@@ -572,7 +664,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
       fact(
         "not-evaluated",
         { ...withIdentity, action: "not-due", ageHours: round(ageHours), trigger },
-        `not due: due by ${trigger} (${identityClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
+        `not due: due by ${trigger} (${identityClause}; ${measurementClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
       ),
       "not-due",
     );
@@ -698,6 +790,20 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
         "failed",
         { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-binding-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-binding-mismatch — the carrier on disk binds producer ${String(readBackBinding.sha).slice(0, 12)} after the promotion (expected ${producer.sha.slice(0, 12)})`,
+      ),
+      "failed",
+    );
+  }
+  // AC-979: the thing ON DISK after the rename must itself be a measurement. The producer document
+  // was already required to carry `evaluated:true` (above), so this is a READ-BACK, not a restated
+  // intent (hard rule 4c): if the bytes that landed do not say `evaluated:true`, the round is a
+  // failure — ⛔ a non-measurement may never be written as `refreshed`.
+  if (readBack.measurement !== "evaluated") {
+    return stampFactOutcome(
+      fact(
+        "failed",
+        { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-not-evaluated", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        `failed:post-write-not-evaluated — the carrier reads back with evaluated:${JSON.stringify((readBack.carrier ?? {}).evaluated ?? null)} (measurement ${readBack.measurement}) after the promotion — a non-measurement must not read as refreshed`,
       ),
       "failed",
     );
