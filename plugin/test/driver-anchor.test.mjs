@@ -30,6 +30,10 @@ import {
   KNOWN_KINDS,
   preferredAnchorKernel,
 } from "../scripts/driver-runtime.ts";
+// AC-184 自刷新推迟（gap-anchor-self-refresh-defer-while-inflight）：纯判定 + 子进程 harness 都直接 import
+// **本 worktree** 的 driver-anchor.ts（见下面该节头注释：经 `quay driver` 起的 anchor 优先主检出那份内核
+// ⇒ 那条路结构上验不到本 worktree 对它的改动）。
+import { decideRefreshDefer } from "../scripts/driver-anchor.ts";
 // ⚠️ 本文件**只剩** anchor 进程边界那半边（收敛 / 心跳判据 / stop --kind / 崩溃边界 / 双派发硬闸）。
 //    「内核源树 + 陈旧 bundle 动作面」那 8 个 test() 已按功能边界拆到 `driver-anchor-bundle.test.mjs`
 //    （gap-ac281-develop-ci-test-job-wallclock-under-30s：`node --test` 只在文件之间并行，单文件 43.1s
@@ -332,4 +336,258 @@ test("§6.1 — 一个 kind 的循环抛错不波及其余 kind（独立错误�
   const outerCarrier = path.join(root, ".quay", "outer-round.jsonl");
   const m1 = fs.statSync(outerCarrier).mtimeMs;
   await waitFor(() => fs.statSync(outerCarrier).mtimeMs > m1, 20_000, "outer to keep beating while goal crash-loops");
+});
+
+// ── AC-184 自刷新推迟（gap-anchor-self-refresh-defer-while-inflight）──────────────────────────────────
+//
+// 现场：2026-12-13 窗口内 4 次 AC-184 自刷新都紧随一次 plugin/scripts 落地（间隔 20–90 秒），其中两次把
+// **在飞 worker 变成孤儿**（一个任务 exited-not-landed 白跑一整次会话、另一个被记假 failed）。修法：刷新前
+// 读 `.quay/worker-dispatch.json`（权威派发影子），有派发就推迟——但推迟**有界**，且「store 读不懂」⛔ 不得
+// 与「确无在飞」同形。
+//
+// 本节的判据（逐条取假）：
+//   AC2/unit  判定是纯函数：ok/空 ⇒ 不推迟；ok/非空 + cap>0 ⇒ 推迟；剩余 ≤0 ⇒ 放行；记录自带截止更早 ⇒
+//             取更小者；not-evaluated（missing / unreadable / malformed）⇒ **独立取值**，⛔ 不折成空。
+//   AC3/集成  同一夹具四趟：空 store → 刷新（现有行为）；非空 + 预算足 → **不**刷新（无 `restarting anchor`、
+//             DEFERRED 只记一次）；非空 + 预算尽 → 放行（adoption 兜底）；store 缺失/不可解析 → 放行且
+//             日志与 `anchor.json.refreshDeferred` **具名**。
+//
+// ⚠️ 为什么走**子进程 harness 直接 import 本 worktree 的 driver-anchor.ts**（与 driver-anchor-stop.test.mjs
+//    同法）：`preferredAnchorKernel()` 优先主检出 ⇒ 经 `quay driver` 起的那条路**结构上验不到本 worktree
+//    对 driver-anchor.ts 的改动**；而真实的替换 spawn 会起一个 detached anchor（测试里收不干净）⇒ 用既有
+//    `selfRefresh` 缝替换自刷新的两个**副作用**，判据仍是「这一趟有没有走刷新」。
+
+/** 推迟上限的**夹具值**（⛔ 不是产品缺省：产品值只在 drivers.yml `anchor.refresh_defer_max_ms`，
+ *  本节的夹具也照生产读法从**盘上的** drivers.yml 读它，⛔ 不经任何测试专用环境变量）。 */
+const DEFER_CAP_MS = 60_000;
+
+/** 夹具的派发记录：pid 取一个结构上不存在的值 ⇒ 分类为 residue。本机制的判据是 `entries > 0`（任务 AC
+ *  逐字：非空即推迟），⛔ 不依赖 /proc 里真的有一个活 worker——推迟对 residue 也成立（由预算封顶）。 */
+function dispatchRecord(taskId, timeoutDeadlineMs = 0) {
+  return {
+    schema: "worker-dispatch-record/v1",
+    taskId,
+    runId: "wk-defer-fixture",
+    workerPid: Number.MAX_SAFE_INTEGER,
+    selectorReason: "defer fixture",
+    startedAtMs: Date.now(),
+    timeoutDeadlineMs,
+    cmdlineFingerprint: `quay-task-worker ${taskId}`,
+  };
+}
+
+/** 推迟夹具根：`.quay/` + 一个只有 drivers.yml 的 `plugin/scripts`（QUAY_PLUGIN_ROOT 指过去 ⇒
+ *  `sourceWatch().state === "unwatched"` ⇒ 自刷新的**真实**两条支路都不成立，判定只来自下面注入的缝）。 */
+function makeDeferRoot(tag, capMs) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `anchor-defer-${tag}-`));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "plugin", "scripts", "drivers.yml"),
+    `version: 1\nanchor:\n  refresh_defer_max_ms: ${capMs}\n`,
+    "utf8",
+  );
+  return root;
+}
+
+function writeDeferHarness(root) {
+  const file = path.join(root, "defer-harness.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+import path from "node:path";
+import { runAnchor } from ${JSON.stringify(ANCHOR_SCRIPT)};
+
+const root = process.argv[2];
+const stateFile = path.join(root, ".quay", "anchor.json");
+// 「刷新真的要发生」时**当趟**的读数快照：spawnReplacement 在推迟段之后、交棒之前被调用 ⇒ 它复制到的
+// 就是这一趟 transition 写进 anchor.json 的 refreshDeferred（⛔ 不是下一趟的）。
+const snapshot = () => {
+  try { fs.copyFileSync(stateFile, path.join(root, ".quay", "refresh-state-at-spawn.json")); } catch {}
+};
+// ⚠️ 显式 process.exit（与 driver-anchor.ts 的直接入口同法）：停机后事件循环层可能还挂着一个
+// respawn 的 setTimeout（退避下限 1s），⛔ 不让它把**夹具进程**多拖 2s（每个夹具都是独立进程）。
+const code = await runAnchor({
+  root,
+  kinds: ["outer"],
+  reconcileMs: 30,
+  restartDelaySecs: 1, // 事件循环层 respawn 的退避基准（代码里下限就是 1s）
+  maxReconcilePasses: 20,
+  logFile: path.join(root, ".quay", "anchor.log"),
+  invokeKind: async () => 0,
+  selfRefresh: {
+    stale: () => true,
+    spawnReplacement: () => {
+      snapshot();
+      fs.writeFileSync(path.join(root, ".quay", "replacement-called"), String(Date.now()), "utf8");
+      // 返回**本 harness 自己的 pid**：pidAlive 为真 ⇒ anchor 走既有的交棒退出路径。
+      // ⛔ 不真起一个 detached 替换 anchor：本测判的是「这一趟有没有走刷新」，不是 spawn 本身。
+      return { pid: process.pid, error: null };
+    },
+  },
+});
+process.exit(code);
+`,
+    "utf8",
+  );
+  return file;
+}
+
+/** 跑一趟 harness，同时轮询 `.quay/anchor.json` 收集**出现过的** refreshDeferred 结局
+ *  （文件在正常退出时会被 anchor 删掉 ⇒ 不能只读结束后的盘面）。 */
+function runDeferHarness(root, harnessFile) {
+  return new Promise((resolve) => {
+    const seen = new Map();
+    const timer = setInterval(() => {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(root, ".quay", "anchor.json"), "utf8"));
+        const r = j.refreshDeferred;
+        if (r && typeof r.state === "string" && !seen.has(r.state)) seen.set(r.state, r);
+      } catch { /* 尚未写出 / 已删除 */ }
+    }, 15);
+    const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", harnessFile, root], {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, QUAY_PLUGIN_ROOT: path.join(root, "plugin"), QUAY_ANCHOR_SHUTDOWN_GRACE_MS: "300" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (d) => { stderr += String(d); });
+    child.once("exit", (code) => {
+      clearInterval(timer);
+      const logFile = path.join(root, ".quay", "anchor.log");
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
+      resolve({ code, stderr, log, seen });
+    });
+  });
+}
+
+const spawnStateOf = (root) =>
+  JSON.parse(fs.readFileSync(path.join(root, ".quay", "refresh-state-at-spawn.json"), "utf8")).refreshDeferred;
+const replacementCalled = (root) => fs.existsSync(path.join(root, ".quay", "replacement-called"));
+
+test("AC2 — 推迟判定是纯函数：三态 store × 预算算术（含 timeoutDeadlineMs 取更小者）", () => {
+  const now = 1_000_000;
+  /** 一个 `readDispatchStoreClassified` 形状的读数（status ok，n 条 residue；deadline>0 时每条自带截止）。 */
+  const ok = (n, deadline = 0) => ({
+    status: "ok",
+    fileState: "ok",
+    file: "/fixture/.quay/worker-dispatch.json",
+    entries: Array.from({ length: n }, (_, i) => ({
+      taskId: `t${i}`,
+      record: { timeoutDeadlineMs: deadline },
+      state: "residue",
+      schema: null,
+    })),
+    live: 0,
+    residue: n,
+  });
+  // ① 读到了、确无在飞 ⇒ 现有行为（同一趟立即刷新）。
+  assert.equal(decideRefreshDefer({ reading: ok(0), capMs: 5_000, deferSinceMs: null, nowMs: now }).state, "no-inflight");
+  // ② 非空 + 预算足 ⇒ 推迟；窗口起点 = 本趟。
+  const first = decideRefreshDefer({ reading: ok(1), capMs: 5_000, deferSinceMs: null, nowMs: now });
+  assert.equal(first.state, "deferred");
+  assert.equal(first.defer, true);
+  assert.equal(first.remainingMs, 5_000);
+  assert.equal(first.deferSinceMs, now, "推迟窗口起点 = 第一次观察到在飞的那一趟");
+  // ③ 窗口起点不重置 ⇒ 剩余随墙钟递减（⛔ 不是每趟都回来 5000）。
+  assert.equal(decideRefreshDefer({ reading: ok(1), capMs: 5_000, deferSinceMs: now, nowMs: now + 1_200 }).remainingMs, 3_800);
+  // ④ 预算到期且条目仍在 ⇒ 放行（adoption 兜底）。⚠️ 恰好到点也算到期（不推迟）。
+  assert.equal(decideRefreshDefer({ reading: ok(1), capMs: 5_000, deferSinceMs: now, nowMs: now + 5_000 }).state, "released-budget");
+  // ⑤ 派发记录自带的截止时刻比 cap 更早 ⇒ 取**更小者**（记录有 deadline 时按记录走）。
+  assert.equal(decideRefreshDefer({ reading: ok(1, now + 700), capMs: 5_000, deferSinceMs: now, nowMs: now }).remainingMs, 700);
+  // ⑥ cap=0（或配置缺席）= 关闭推迟：有条目也不等，且⛔ **不**报成 no-inflight（「没有在飞」是假话）。
+  assert.equal(decideRefreshDefer({ reading: ok(1), capMs: 0, deferSinceMs: null, nowMs: now }).state, "released-budget");
+  // ⑦ store 读不懂的三种成因 ⇒ **独立取值**，⛔ 折成「空 ⇒ 立即刷新」这一条同形结论。
+  for (const fileState of ["missing", "unreadable", "malformed"]) {
+    const r = decideRefreshDefer({
+      reading: { status: "not-evaluated", fileState, file: "/fixture/.quay/worker-dispatch.json", entries: [], live: 0, residue: 0 },
+      capMs: 5_000,
+      deferSinceMs: null,
+      nowMs: now,
+    });
+    assert.equal(r.state, "store-not-evaluated", `${fileState}: 读不懂必须是一个独立取值`);
+    assert.equal(r.defer, false, `${fileState}: 处置 = 继续刷新（⛔ 不改现有行为）`);
+  }
+});
+
+test("AC3① — 空 store ⇒ 同一趟刷新（现有行为不变），读数 no-inflight", async (t) => {
+  const root = makeDeferRoot("empty", DEFER_CAP_MS);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, ".quay", "worker-dispatch.json"), "{}\n", "utf8");
+  const r = await runDeferHarness(root, writeDeferHarness(root));
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.ok(replacementCalled(root), "无在飞 ⇒ 刷新**立刻**发生（现有行为）");
+  assert.match(r.log, /restarting anchor \(AC-184 self-refresh/, "既有刷新日志行逐字仍在");
+  assert.doesNotMatch(r.log, /self-refresh DEFERRED/, "无在飞时⛔ 不打 DEFERRED");
+  assert.equal(spawnStateOf(root).state, "no-inflight", "读数说清「读到了、确无在飞」");
+});
+
+test("AC3② — 有在飞派发 ⇒ 本轮推迟：无 restarting anchor、DEFERRED 只记一次、anchor.json 有读数", async (t) => {
+  const root = makeDeferRoot("defer", DEFER_CAP_MS);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const rec = dispatchRecord("gap-fixture-in-flight");
+  fs.writeFileSync(
+    path.join(root, ".quay", "worker-dispatch.json"),
+    JSON.stringify({ [rec.taskId]: rec }, null, 2),
+    "utf8",
+  );
+  const r = await runDeferHarness(root, writeDeferHarness(root));
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.ok(!replacementCalled(root), "有在飞 ⇒ 本趟⛔ 不刷新（正是本任务的修法）");
+  assert.doesNotMatch(r.log, /restarting anchor/, "推迟的趟⛔ 不得出现 `restarting anchor`");
+  const deferredLines = r.log.split("\n").filter((l) => /AC-184 self-refresh DEFERRED/.test(l));
+  assert.equal(deferredLines.length, 1, `DEFERRED 只记一次（⛔ 30ms 一趟刷屏）——实得 ${deferredLines.length} 行: ${deferredLines.join(" | ")}`);
+  const reading = r.seen.get("deferred");
+  assert.ok(reading, `anchor.json 必须发布 refreshDeferred=deferred（实得 ${[...r.seen.keys()].join(",")}）`);
+  assert.equal(reading.fileState, "ok");
+  assert.equal(reading.entries, 1, "条目数来自 store（⛔ 不是常量）");
+  assert.equal(reading.capMs, DEFER_CAP_MS, "上限来自 drivers.yml（⛔ 代码里没有第二个字面量）");
+  assert.ok(reading.remainingMs > 0, `推迟窗内剩余预算 > 0（实得 ${reading.remainingMs}）`);
+  assert.equal(typeof reading.deferSince, "string", "窗口起点可读");
+});
+
+test("AC3③ — 预算到期且条目仍在 ⇒ 放行刷新（adoption 兜底），released-budget 有读数", async (t) => {
+  const capMs = 200;
+  const root = makeDeferRoot("released", capMs);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const rec = dispatchRecord("gap-fixture-budget-expiry");
+  fs.writeFileSync(
+    path.join(root, ".quay", "worker-dispatch.json"),
+    JSON.stringify({ [rec.taskId]: rec }, null, 2),
+    "utf8",
+  );
+  const r = await runDeferHarness(root, writeDeferHarness(root));
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.match(r.log, /AC-184 self-refresh DEFERRED/, "先推迟（预算未尽）");
+  assert.match(r.log, /refresh deferral RELEASED/, "到期后必须留一条具名的放行行（⛔ 静默放行）");
+  assert.match(r.log, /restarting anchor \(AC-184 self-refresh/, "到期 ⇒ 回到既有刷新路径");
+  assert.ok(replacementCalled(root), "到期 ⇒ 刷新**真的**发生");
+  const reading = spawnStateOf(root);
+  assert.equal(reading.state, "released-budget");
+  assert.equal(reading.capMs, capMs);
+  assert.ok(reading.remainingMs <= 0, `放行时剩余预算 ≤ 0（实得 ${reading.remainingMs}）`);
+});
+
+test("AC3④ — store 缺失/不可解析 ⇒ ⛔ 不得当空静默放行：具名读数 + 日志，仍走刷新", async (t) => {
+  // 两臂同一条判据，各自取假：missing（从未写过）与 malformed（写了但读不懂）在结构上是**不同成因**，
+  // 读数里必须能分别认出来（硬规则 3b）。
+  for (const arm of [
+    { tag: "missing", fileState: "missing", write: null },
+    { tag: "malformed", fileState: "malformed", write: "{ this is not json" },
+  ]) {
+    const root = makeDeferRoot(`unevaluated-${arm.tag}`, DEFER_CAP_MS);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    if (arm.write !== null) fs.writeFileSync(path.join(root, ".quay", "worker-dispatch.json"), arm.write, "utf8");
+    const r = await runDeferHarness(root, writeDeferHarness(root));
+    assert.equal(r.code, 0, `${arm.tag}: anchor exits cleanly (stderr: ${r.stderr})`);
+    assert.ok(replacementCalled(root), `${arm.tag}: 处置 = 继续刷新（⛔ 不改现有行为）`);
+    assert.match(
+      r.log,
+      new RegExp(`dispatch store NOT EVALUATED \\(fileState=${arm.fileState}\\)`),
+      `${arm.tag}: 日志必须**具名**报出读不懂的成因`,
+    );
+    const reading = spawnStateOf(root);
+    assert.equal(reading.state, "store-not-evaluated", `${arm.tag}: 独立取值（⛔ 与 no-inflight 同形）`);
+    assert.equal(reading.fileState, arm.fileState);
+    assert.equal(reading.entries, null, `${arm.tag}: ⛔ 不得把「没读成」伪装成「读到 0 条」`);
+  }
 });
