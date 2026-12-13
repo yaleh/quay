@@ -2,7 +2,7 @@
 id: gap-quay-suite-provider-home-isolation
 title: quay suite：provider-spawning 入口隔离 HOME/CODEX_HOME/CLAUDE_CONFIG_DIR（配套
   gap-temporary-projects-cleanup-center）
-status: todo
+status: superseded
 labels:
   - gap
 parent: null
@@ -44,3 +44,6 @@ count of transcript files under the real provider roots (0 new). A plan or a hel
 - scripts/cold-start-e2e.sh
 - scripts/cold-start-oneliner-e2e.sh
 - test/integration
+
+
+Superseded: the intended companion task is gap-suite-child-provider-home-isolation (ready), already referenced by gap-temporary-projects-cleanup-center's Evidence; this filing was a duplicate created before that Evidence was read.
