@@ -46,6 +46,8 @@ import { fileURLToPath } from "node:url";
 // the finding's own pair). Not re-exported: this module never exported it.
 import { stripComments } from "./source-text-lib.ts";
 import { repoRoot } from "./repo-root.ts";
+// The ONE loose argv scanner (see the CLI section's note where this file's private copy used to be).
+import { parseStringRecordArgv as parseArgv } from "./argv-record-lib.ts";
 
 // ── Constants ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1154,24 +1156,11 @@ export function buildInstrumentsManifest(root: string): InstrumentsManifest {
 
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────────────────
 
-function parseArgv(argv: string[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a.startsWith("--")) {
-      const key = a.slice(2);
-      const eq = key.indexOf("=");
-      if (eq !== -1) {
-        out[key.slice(0, eq)] = key.slice(eq + 1);
-      } else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
-        out[key] = argv[++i];
-      } else {
-        out[key] = "true";
-      }
-    }
-  }
-  return out;
-}
+// The loose `--key=value` / `--key value` / `--flag` scanner is the SHARED one (argv-record-lib.ts).
+// This file carried a private copy of the same loop; semantic-dedup-scan kept refiling the identical
+// pair with rework-predictors.ts (finding `parseargv-six-contracts`, runId
+// `semantic-dedup-scan-1797167444623`). The local name is kept so `main()` is unchanged, and the
+// guard in plugin/test/argv-record-lib.test.mjs asserts no private copy reappears.
 
 function defaultSessionsDir(root: string): string {
   // ~/.claude/projects/-<root-with-dashes>

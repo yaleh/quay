@@ -31,7 +31,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
-import { createSelftest, parseJsonArg, git, gitLastCommitForPath, serializeSortedJson, printJsonCompact } from "./gate-script-base.ts";
+import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact } from "./gate-script-base.ts";
 import { sha256OfBuffer } from "./sha256.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
@@ -96,17 +96,12 @@ function identityError(code: string, message: string): Error & { code: string } 
 // copies were removed (routine `semantic-dedup-scan`, finding `ident-fcdeccc5d81b054c`, runId
 // `semantic-dedup-scan-1791142275270`) — the same extraction the sibling finding `git-helper-collector-gate`
 // executed for build-evidence-collector.ts / build-evidence-gate.ts. ───────────────────────────────
-
-function deriveBaseCommit(cwd: string): string {
-  const result = git(["rev-parse", "HEAD"], cwd);
-  if (!result.ok) {
-    throw identityError(
-      "base-commit-unresolved",
-      `git rev-parse HEAD failed in ${cwd} — an unbindable identity is a validation failure`
-    );
-  }
-  return result.stdout;
-}
+//
+// `deriveBaseCommit(cwd, makeError)` now lives there too (routine `semantic-dedup-scan`, finding
+// `derivebasecommit-pair`, runId `semantic-dedup-scan-1797167444623`): this file's private eight-line
+// copy was byte-identical to stage-receipt.ts's, differing only in the error constructor. The caller
+// keeps its OWN error type by passing `identityError` — so code `base-commit-unresolved` and its
+// `.code`-carrying Error are unchanged.
 
 // ── DD6 mirror derivation (`.claude/workflows/` ↔ `plugin/workflows/`) ─────────────────────────────
 
@@ -220,7 +215,7 @@ export function mintRunIdentity(input: MintRunIdentityInput): RunIdentity {
   }
 
   // ── DD3 — derive-don't-trust baseCommit ─────────────────────────────────────────────────────────
-  const derivedBaseCommit = deriveBaseCommit(cwd);
+  const derivedBaseCommit = deriveBaseCommit(cwd, identityError);
   if (input.baseCommit != null && input.baseCommit !== derivedBaseCommit) {
     throw identityError(
       "base-commit-mismatch",

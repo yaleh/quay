@@ -39,7 +39,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
-import { createSelftest, parseJsonArg, git, gitLastCommitForPath, serializeSortedJson, printJsonCompact } from "./gate-script-base.ts";
+import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact } from "./gate-script-base.ts";
 import { sha256OfString, sha256OfBuffer } from "./sha256.ts";
 import {
   SCHEMA_VERSION as A1_SCHEMA_VERSION,
@@ -235,17 +235,12 @@ export function serializeReceipt(receipt: StageReceiptEnvelope): string {
 // copies were removed (routine `semantic-dedup-scan`, finding `ident-fcdeccc5d81b054c`, runId
 // `semantic-dedup-scan-1791142275270`) — the same extraction the sibling finding `git-helper-collector-gate`
 // executed for build-evidence-collector.ts / build-evidence-gate.ts. ───────────────────────────────
-
-function deriveBaseCommit(cwd: string): string {
-  const result = git(["rev-parse", "HEAD"], cwd);
-  if (!result.ok) {
-    throw receiptError(
-      "base-commit-unresolved",
-      `git rev-parse HEAD failed in ${cwd} — an unbindable receipt is a validation failure`
-    );
-  }
-  return result.stdout;
-}
+//
+// `deriveBaseCommit(cwd, makeError)` now lives there too (routine `semantic-dedup-scan`, finding
+// `derivebasecommit-pair`, runId `semantic-dedup-scan-1797167444623`): this file's private eight-line
+// copy was byte-identical to run-identity.ts's, differing only in the error constructor. The caller
+// keeps its OWN error type by passing `receiptError` — so code `base-commit-unresolved` and its
+// `.code`-carrying Error are unchanged.
 
 // ── buildReceiptEnvelope / bindReceipt (AC2) ───────────────────────────────────────────────────────
 
@@ -680,7 +675,7 @@ export function selftest(): boolean {
     execSync("git commit -q -m fixture", { cwd: fixtureDir });
     process.chdir(fixtureDir);
 
-    const baseCommit = deriveBaseCommit(fixtureDir);
+    const baseCommit = deriveBaseCommit(fixtureDir, receiptError);
     const input: BindReceiptInput = {
       runId: "M254::DIR-124-B2::1",
       candidateId: "M254",

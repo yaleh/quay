@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-derivebasecommit-pair
 title: "semantic-dedup-scan: Byte-for-byte the same eight-line rev-parse-HEAD
   body with only the error constructor and message noun differing, and both
   already import the shared git helper"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
