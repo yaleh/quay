@@ -142,3 +142,10 @@ $ bash scripts/test.sh --for-task gap-unchecked-item-multiline-annotation --allo
 ## Dark Axis
 
 该轴仍暗，理由：本改动只把一个既有本地提取函数从「首行」扩展到「完整 item」，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T16:47:25.347Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (714/714 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-unchecked-item-multiline-annotation~wk-prod-anchor~1797180445827-c5634e.log
+- run_id：wk-prod-anchor
