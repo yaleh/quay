@@ -2,7 +2,7 @@
 id: gap-baseline-red-unevaluable-reason-carries-rerun-status
 title: baseline-red 的 not-evaluated 必须携带基线重跑的 exit 状态、日志指针与有界尾部（⛔ 不止一句
   no-failure-signature-lines）
-status: needs-human
+status: todo
 labels:
   - gap
   - observability
