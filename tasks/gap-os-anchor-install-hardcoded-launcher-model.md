@@ -57,4 +57,5 @@ REAL LANDING：在 task worktree（⛔ 不改主检出 author）完成改动，�
 ## Touches
 
 - plugin/scripts/os-anchor-install.sh
+- plugin/test/os-anchor-watchdog.test.mjs
 - tasks/gap-os-anchor-install-hardcoded-launcher-model.md
