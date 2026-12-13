@@ -33,6 +33,7 @@
       "reason": "plugin/scripts is the repo's largest declared family: every script is catalogued, entry-guarded, parse-args-adopted, path-scope-checked and archive-classified. A NEW script reds these ratchets at fan-in while basename pairing selects none of them. Measured cost of the whole set in scoped mode: ~15s (well inside the 300s fan-in scoped-gate timeout).",
       "tests": [
         "plugin/test/archive-exclusion-wiring.test.mjs",
+        "plugin/test/argv-record-lib.test.mjs",
         "plugin/test/capability-catalog.test.mjs",
         "plugin/test/checker-mutation-check.test.mjs",
         "plugin/test/entry-guard-adoption.test.mjs",

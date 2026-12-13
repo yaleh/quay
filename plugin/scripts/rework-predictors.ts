@@ -79,6 +79,9 @@ import { repoRoot, mainCheckoutRoot } from "./repo-root.ts";
 import { median } from "./median.ts";
 import { quantile } from "./dist-stats.ts";
 export { median };
+// The ONE loose argv scanner (see the CLI section's note; the re-export there keeps `parseArgv`
+// importable from this module exactly as before).
+import { parseStringRecordArgv as parseArgv } from "./argv-record-lib.ts";
 
 // ── The four-state `final_state` judgement (the dead-value trap lives here) ──────────────────────────
 //
@@ -1123,19 +1126,13 @@ const USAGE = `rework-predictors.ts — 返工的预测因子（task gap-rework-
   --age-cutoff <date>     观测窗控制的立案截止日（默认 2026-08-31）
 退出码: 0 正常 · 2 用法错误 · 3 NOT-EVALUATED（生产载体 .quay/worker-outcome.jsonl 缺失或为空）`;
 
-export function parseArgv(argv: string[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith("--")) continue;
-    const key = a.slice(2);
-    const eq = key.indexOf("=");
-    if (eq !== -1) out[key.slice(0, eq)] = key.slice(eq + 1);
-    else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) out[key] = argv[++i];
-    else out[key] = "true";
-  }
-  return out;
-}
+// The loose `--key=value` / `--key value` / `--flag` scanner is the SHARED one (argv-record-lib.ts):
+// this file carried a private copy, and semantic-dedup-scan refiled the identical pair with
+// runtime-usage-inventory.ts across at least eight rounds (finding `parseargv-six-contracts`,
+// runId `semantic-dedup-scan-1797167444623`). The local name is kept (import alias + re-export) so
+// `main()` and this module's public surface are unchanged; the guard in
+// plugin/test/argv-record-lib.test.mjs asserts no private copy of the loop reappears.
+export { parseArgv };
 
 export function main(argv: string[]): number {
   const args = parseArgv(argv);
