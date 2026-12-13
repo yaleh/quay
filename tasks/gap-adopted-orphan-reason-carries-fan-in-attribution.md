@@ -124,6 +124,6 @@ resume n/a: 纯函数改动，不占用长跑资源，无恢复语义
 
 ## Needs-Human
 
-**执行 2026-12-13T16:06:34.313Z — 连续修满重试上限仍不合格（标 needs-human）**
+已解除：停放判据已知失效：（待外部） 注解落在续行，parking judge 只读 checkbox 首行；body 已改为首行行尾注解 + 补 `## Contract` 六键，重跑 judge=clean。
 
-- 阻碍原因：unsatisfiableUnannotatedAc=[（待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+**解除方式**：2026-12-13T16:14Z `lifecycle_retreat needs-human→todo`（reason 同上），随后晋升驱动机械翻回 `ready`。停放判据复跑读数：`judgeUnsatisfiableUnannotatedAc` = `clean`（hits 0）。
