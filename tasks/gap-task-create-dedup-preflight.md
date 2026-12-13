@@ -10,6 +10,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-registry-bare-filename-scan-check-delta-tier-change
 ---
 ## Finding
 
