@@ -67,3 +67,11 @@ AC-978 判据逐字执行 ⇒ exit 0：
 ## Dark Axis
 
 该轴仍暗,理由:本任务只新增一个测试文件与一条只读读数命令，不新增模块、包或导入边 ⇒ L_D/L_G 无增量读数；本轮未运行 archguard，故不给出数值。
+
+## Blocker
+
+**2026-12-13T00:33:25.726Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/select-tests-for-touches.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：91ca2d0e-c9d2-470c-8f89-74bc2ce1028d
