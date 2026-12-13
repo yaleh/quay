@@ -2,7 +2,7 @@
 id: gap-consumer-quay-deliverable-verify-model-literal
 title: consumer-quay-deliverable-verify.sh 写死 launcher/model：去字面量，MODEL 缺省为空时不追加
   --model
-status: ready
+status: done
 labels:
   - gap
   - defect
