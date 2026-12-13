@@ -1,7 +1,7 @@
 ---
 id: gap-suite-refusal-counts-as-retryable-red
 title: suite 被资源闸拒绝（SUITE-NOT-RUN）不得计入重试预算，也不得翻 needs-human
-status: todo
+status: ready
 labels:
   - gap
   - retry-classification
