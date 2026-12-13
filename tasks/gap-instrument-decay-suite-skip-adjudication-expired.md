@@ -2,7 +2,7 @@
 id: gap-instrument-decay-suite-skip-adjudication-expired
 title: "instrument-decay: suite-skip 的 rate-stopped 裁定于 2026-11-22 过期且证据句已失效 —
   复核续期并修掉依赖生产日期的墙钟控制"
-status: todo
+status: ready
 labels:
   - gap
   - defect
