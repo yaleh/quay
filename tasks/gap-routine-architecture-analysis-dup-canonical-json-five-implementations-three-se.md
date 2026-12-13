@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-canonical-json-five-implementations-th
 title: "architecture-analysis: canonical-JSON is implemented 5 times in 3
   semantic families: A (dispatch-gap-profile.ts:176 private +
   execution-throughput-profile.ts:266 exported) is a byt"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
