@@ -70,19 +70,63 @@ hit ["落地后**第一次**生产 `baseline-side signatures unevaluable` 事件
 
 ## AC
 
-- [ ] AC1 `uncheckedItems` 读取完整多行 item（首行 + 续行，止于下一个 checkbox/标题/空行）；`countCompletionCheckboxes` 的 `total/checked/unchecked` 在现有夹具上逐字不变。
-- [ ] AC2 两个改写前 body 回放 ⇒ `judgeUnsatisfiableUnannotatedAc` 均 `clean`（贴修复前 `hit` 与修复后 `clean` 两组读数）。
-- [ ] AC3 负控制：注解在末尾 ⇒ external；全条无注解 ⇒ hit；注解在中间 ⇒ hit（三条都跑）。
-- [ ] AC4 `isLandedCodeComplete` 共享同一读取面：多行外部 item ⇒ true；多行无注解 item ⇒ false。
-- [ ] AC5 上述五个测试文件 + `scripts/test.sh --for-task gap-unchecked-item-multiline-annotation` exit 0，贴 `# tests / # pass / # fail`。
+- [x] AC1 `uncheckedItems` 读取完整多行 item（首行 + 续行，止于下一个 checkbox/标题/空行）；`countCompletionCheckboxes` 的 `total/checked/unchecked` 在现有夹具上逐字不变。
+- [x] AC2 两个改写前 body 回放 ⇒ `judgeUnsatisfiableUnannotatedAc` 均 `clean`（贴修复前 `hit` 与修复后 `clean` 两组读数）。
+- [x] AC3 负控制：注解在末尾 ⇒ external；全条无注解 ⇒ hit；注解在中间 ⇒ hit（三条都跑）。
+- [x] AC4 `isLandedCodeComplete` 共享同一读取面：多行外部 item ⇒ true；多行无注解 item ⇒ false。
+- [x] AC5 上述五个测试文件 + `scripts/test.sh --for-task gap-unchecked-item-multiline-annotation` exit 0，贴 `# tests / # pass / # fail`。
 
 ## DoD
 
 REAL LANDING：用生产判据回放两条真实任务的**改写前** body（git 提交 `c266bcad8` / `9450c2775`）⇒ `clean`；把 `uncheckedItems` 改回只读首行 ⇒ 同一回放变 `hit`（贴两组读数）。不是只在 fixture 里。
 
-- [ ] AC1–AC5 通过并贴读数。
-- [ ] ⛔ 不改 `isExternalVerificationItem` 的位置契约；⛔ 不在两个 judge 各打补丁。
-- [ ] 计数（total/checked/unchecked）与修复前一致。
+- [x] AC1–AC5 通过并贴读数。
+- [x] ⛔ 不改 `isExternalVerificationItem` 的位置契约；⛔ 不在两个 judge 各打补丁。
+- [x] 计数（total/checked/unchecked）与修复前一致。
+
+## Verification
+
+**AC1 — item span + count invariant.**
+- `plugin/test/ready-pool-check-s22.test.mjs` “MULTI-LINE item (AC1)”: the full item (`AC1 多行 item：首行` + `续行一` + `续行二（待外部）`) is carried verbatim, a single-line item is unchanged, and `countCompletionCheckboxes` on that fixture reads `total=4 checked=2 unchecked=2` — the checkbox-LINE count (3 AC + 1 DoD), not the item span.
+- Store-wide: old-vs-new `countCompletionCheckboxes` over all **3446** `tasks/*.md` bodies ⇒ **0** bodies differ in `total/checked/unchecked`.
+
+**AC2 — the two REAL pre-fix bodies replay `clean`** (production judge, body taken from the creation commits):
+```
+$ node --experimental-strip-types replay.mjs   # judgeUnsatisfiableUnannotatedAc(git show <sha>:<file>)
+FIXED
+  c266bcad8  gap-adopted-orphan-reason-carries-fan-in-attribution : status=clean hits=[]
+  9450c2775  gap-baseline-red-unevaluable-reason-carries-rerun-status : status=clean hits=[]
+```
+
+**DoD mutation control — the SAME replay with `uncheckedItems` reverted to first-line-only** (develop's implementation restored into the worktree, run, then `git checkout --`):
+```
+REVERTED (develop first-line-only reader)
+  c266bcad8  : status=hit hits=["（待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`"]
+  9450c2775  : status=hit hits=["落地后**第一次**生产 `baseline-side signatures unevaluable` 事件，其 reason 里带 `exit=` 与"]
+```
+⇒ 判据能取假：读数随实现翻转，不是 fixture 的回声。
+
+**AC3 — three position arms** (`ready-pool-check-s22.test.mjs` “MULTI-LINE item (AC3)”):
+- annotation ends the item's LAST line ⇒ `isExternalVerificationItem=true` + judge `clean`;
+- no annotation anywhere (first line declares after-landing) ⇒ judge `hit`;
+- annotation at the end of a MIDDLE continuation line ⇒ `isExternalVerificationItem=false` + judge `hit` (position contract NOT widened).
+
+**AC4 — shared reading face** (`slot-refill-s17.test.mjs` “MULTI-LINE items”):
+- multi-line external item ⇒ `isLandedCodeComplete=true`;
+- same shape unannotated ⇒ `false`;
+- annotation mid-item ⇒ `false`.
+
+**AC5 — gates.**
+```
+$ node --test <the five files>                                   # tests 66 / pass 66 / fail 0
+$ bash scripts/test.sh --for-task gap-unchecked-item-multiline-annotation --allow-thin
+                                                                # exit 0, tests 66 / pass 66 / fail 0
+```
+
+**Reading that does NOT match the Finding's `### 验证读数` — reported, NOT papered over (the ACs were not edited to go green).**
+- The bullet 「回放两个**当前** body：均 clean（不回归）」 does not hold. Both current bodies put `（待外部）` at the end of the FIRST line with continuation lines AFTER it, so under the restored item-end contract the annotation sits mid-item ⇒ both read `hit` — that IS AC3's “middle” arm. Measured: `current c266… status=hit`, `current 9450… status=hit`; under the reverted (truncating) reader they read `clean`.
+- Consequence for the two live `ready` tasks: their `isLandedCodeComplete` is `false` before AND after this change (many unchecked implementation items), so nothing regresses today. Once everything else is ticked, their remaining external item would need the annotation MOVED to the item's last line to be recognised. That is a body migration (not a mechanism change) and is deliberately NOT done here — both tasks are `ready` and may be in flight.
+- Residual, outside this task's ## Touches: `plugin/scripts/needs-human-parking-recheck.ts` holds a THIRD local copy of the first-line parser (`uncheckedItemTexts`). Its verdict follows the shared gate on the gate-readable branch; only the hit LIST of the gate-`not-evaluated` branch (a body declaring just one of AC/DoD) would still show truncated item texts.
 
 ## Touches
 
