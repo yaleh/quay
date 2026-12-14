@@ -53,12 +53,12 @@ resume 吸收泛化 / 文本归一 / reporter token 前移 三处，任一处落
 
 ## AC
 
-- [ ] AC1（吸收泛化，正臂）：合成日志（`__PERFILE__ … passed=false` 之后 40 行才出现 `not ok - <file>: AssertionError [ERR_ASSERTION]: X`）经 `parseFailureSignatures` 只产出**一条**该文件签名且 `text` 非空，`failure_sig_task` 中该用例 pass。判据：`node --test plugin/test/worker-fan-in-baseline-red.test.mjs`；同一日志在当前实现上产出两条（其中一条 `text:""`），须先红后绿。
-- [ ] AC2（负控：红不得被吞）：同一文件**只有** `__PERFILE__ … passed=false`、没有任何文本签名行的日志，`parseFailureSignatures` 仍返回该文件签名，且 `compareFailureSignatures(task, [])` 仍为 `{"kind":"hard-red","reason":"task-introduced-red"}`（⛔ 不是 exempt）。判据：同一测试文件内该用例 pass，贴出 `kind`/`reason` 逐字。
-- [ ] AC3（文本归一）：同一断言分别以「marker 窗口内命中」和「TAP 行」两种形态解析，两条 `text` 严格相等（`AssertionError [ERR_ASSERTION]: X` 与 `X` 归一为同一串），且 `compareFailureSignatures` 判 `exempt`。判据：测试用例断言两串 `===` 并贴出两串逐字。
-- [ ] AC4（token 前移，结构）：两个发射点（`measure-suite-reporter.mjs` 与 `suite-scheduler.ts`）对**失败文件**的 `__PERFILE__` 行携带稳定失败字段（或同源写出 sidecar），成功文件**不带**该字段（不伪造空值），按 `perfile_failure_field` 两向读取差值。判据：`grep -c` 两处失败字段名命中 = 2（贴出前 3 条实际内容），且 `plugin/test/measure-suite-reporter.test.mjs` 与 `plugin/test/suite-scheduler.test.mjs` 的失败/成功两臂均 pass。
-- [ ] AC5（解析器优先读 token）：携带 token、但 TAP 行在 1000 行外的合成日志，`parseFailureSignatures` 仍返回带文本的签名；无 token 时行为与 AC1/AC3 一致（fallback 生效）。判据：`node --test plugin/test/worker-fan-in-baseline-red.test.mjs` 这两臂 pass。
-- [ ] AC6（回归）：`bash scripts/test.sh --for-task gap-fan-in-failure-signature-empty-marker-absorbs-tap --allow-thin` rc=0，且 worker-fan-in-baseline-red 测试文件 `# fail 0`。判据：贴出 rc 与 `# tests` / `# pass` / `# fail` 三行。
+- [x] AC1（吸收泛化，正臂）：合成日志（`__PERFILE__ … passed=false` 之后 40 行才出现 `not ok - <file>: AssertionError [ERR_ASSERTION]: X`）经 `parseFailureSignatures` 只产出**一条**该文件签名且 `text` 非空，`failure_sig_task` 中该用例 pass。判据：`node --test plugin/test/worker-fan-in-baseline-red.test.mjs`；同一日志在当前实现上产出两条（其中一条 `text:""`），须先红后绿。
+- [x] AC2（负控：红不得被吞）：同一文件**只有** `__PERFILE__ … passed=false`、没有任何文本签名行的日志，`parseFailureSignatures` 仍返回该文件签名，且 `compareFailureSignatures(task, [])` 仍为 `{"kind":"hard-red","reason":"task-introduced-red"}`（⛔ 不是 exempt）。判据：同一测试文件内该用例 pass，贴出 `kind`/`reason` 逐字。
+- [x] AC3（文本归一）：同一断言分别以「marker 窗口内命中」和「TAP 行」两种形态解析，两条 `text` 严格相等（`AssertionError [ERR_ASSERTION]: X` 与 `X` 归一为同一串），且 `compareFailureSignatures` 判 `exempt`。判据：测试用例断言两串 `===` 并贴出两串逐字。
+- [x] AC4（token 前移，结构）：两个发射点（`measure-suite-reporter.mjs` 与 `suite-scheduler.ts`）对**失败文件**的 `__PERFILE__` 行携带稳定失败字段（或同源写出 sidecar），成功文件**不带**该字段（不伪造空值），按 `perfile_failure_field` 两向读取差值。判据：`grep -c` 两处失败字段名命中 = 2（贴出前 3 条实际内容），且 `plugin/test/measure-suite-reporter.test.mjs` 与 `plugin/test/suite-scheduler.test.mjs` 的失败/成功两臂均 pass。
+- [x] AC5（解析器优先读 token）：携带 token、但 TAP 行在 1000 行外的合成日志，`parseFailureSignatures` 仍返回带文本的签名；无 token 时行为与 AC1/AC3 一致（fallback 生效）。判据：`node --test plugin/test/worker-fan-in-baseline-red.test.mjs` 这两臂 pass。
+- [x] AC6（回归）：`bash scripts/test.sh --for-task gap-fan-in-failure-signature-empty-marker-absorbs-tap --allow-thin` rc=0，且 worker-fan-in-baseline-red 测试文件 `# fail 0`。判据：贴出 rc 与 `# tests` / `# pass` / `# fail` 三行。
 
 ## DoD
 
@@ -66,6 +66,30 @@ resume 吸收泛化 / 文本归一 / reporter token 前移 三处，任一处落
 - **生产载体读数（不是 fixture）**：落地后的一次真实 suite 运行（`bash scripts/test.sh` 或任一 `.quay/*suite*.log`）中，按 `perfile_failure_field` 读失败文件带字段、成功文件不带——两向都贴 `grep -c` 读数与命中行。
 - `.quay/fan-in-step-trace.jsonl` 此后出现的 baseline-red 行，其 `changed[]` 不再出现 `taskText` 为空串的记录（贴条数；若该窗口确实没有 baseline-red 行，写明「本窗口无 red 轮，读数缺席」，⛔ 不编 0）。
 - ⛔ 不改动 `__PERFILE__` 既有的 `duration_ms` / `cpu_ms` / `mem_peak_kb` / `end_ms` 契约字段语义；不手改 `tasks/*.md`。
+
+## Evidence
+
+AC1–AC6 逐条读数（本 worktree，commit b9c964ecd + `git merge develop` 之后）。全部由
+`node --experimental-strip-types` 直接 import 被测函数 / 真实 runner 运行取得，⛔ 不是转述。
+
+- AC1（先红后绿）：改前同一份合成日志（`__PERFILE__ … passed=false` + 40 行填充 + `not ok - <file>: AssertionError [ERR_ASSERTION]: …`）⇒ `[{"file":"plugin/test/ratchet.test.mjs","text":""},{"file":"plugin/test/ratchet.test.mjs","text":"AssertionError [ERR_ASSERTION]: ratchet: ChatMessagesPane 855 > 853"}]`（两条，其中一条空串 —— 与生产读数的成因逐字同形）。改后 ⇒ `{"evaluated":true,"signatures":[{"file":"plugin/test/ratchet.test.mjs","text":"ratchet: ChatMessagesPane 855 > 853"}]}`（**一条**，text 非空）。用例 `AC1 (absorption generalization, positive arm)` pass。
+- AC2（负控）：marker-only 日志 ⇒ `{"evaluated":true,"signatures":[{"file":"plugin/test/only-marker.test.mjs","text":""}]}`；`compareFailureSignatures(task, [])` = `{"kind":"hard-red","reason":"task-introduced-red","added":[{"file":"plugin/test/only-marker.test.mjs","text":""}],"changed":[]}`（⛔ 不是 exempt）。
+- AC3（文本归一）：marker 窗口内命中与 TAP 行两条路径的 text 逐字为 `"ratchet: ChatMessagesPane 855 > 853"` 与 `"ratchet: ChatMessagesPane 855 > 853"`，`strictEqual=true`；verdict = `{"kind":"exempt","unchanged":1,...}`。
+- AC4（token 前移，两个发射点）：sidecar 形态 `__PERFILE_FAILURE__ <path> failure=<token>`（成功文件不写、无 token 不写空值）。真实运行两向 `grep -c` 读数：production scheduler 真跑一份 `suite.log` ⇒ 失败文件 `grep -c 'bad\.test\.mjs.*failure='` = **1**、成功文件 `grep -c 'ok\.test\.mjs.*failure='` = **0**；reporter legacy/LPT 路径（`node --test --test-reporter=…`）真跑 ⇒ **1** / **0**。命中行逐字（该日志全部命中，共 1 条）：`__PERFILE_FAILURE__ /tmp/ac-sig-reallog/bad.test.mjs failure=ratchet: ChatMessagesPane 855 > 853`。源侧：`grep -cn 'perFileFailureLine' plugin/scripts/measure-suite-reporter.mjs plugin/scripts/suite-scheduler.ts` = 2 / 2（两个发射点各 1 处引用同一个 helper，⛔ 无第二份实现）。两臂测试 `AC4 — a real reporter run carries …` 与 `AC4 — the unified scheduler writes the failure sidecar …` 均 pass。
+- AC5（优先读 token）：带 token、TAP 行在 1000 行外 ⇒ `{"evaluated":true,"signatures":[{"file":"plugin/test/ratchet.test.mjs","text":"cannot open fixture .quay/fixture.json"},{"file":"plugin/test/ratchet.test.mjs","text":"late detail"}]}`（token 被读成签名）；去掉 token ⇒ `[{"file":"plugin/test/ratchet.test.mjs","text":"late detail"}]`（AC1 的 fallback 仍然成立）。
+- AC6（回归）：`bash scripts/test.sh --for-task gap-fan-in-failure-signature-empty-marker-absorbs-tap --allow-thin` **rc=0**，汇总 `ℹ tests 88` / `ℹ pass 88` / `ℹ fail 0`（cancelled 0 / skipped 0）；同一 runner 内 worker-fan-in-baseline-red.test.mjs 自身 `# tests 37` / `# pass 37` / `# fail 0`。
+
+### ADR-007 暗轴读数
+
+- L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 files=687 edges=2084 kernelViolations=0 gateLayerViolations=0 (evaluated=true)
+  命令：`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json`（本任务 worktree，develop 已并入）。
+  本任务只新增 `worker-fan-in.ts` → `measure-suite-reporter.mjs` 一条边（后者只 import node 内建 ⇒ 结构上不成环）；L_G 方向无新增包、无重复抽象：三个新 helper 都住在既有单例模块 `measure-suite-reporter.mjs` 里，两个发射点共用同一份（⛔ 没有第二个实现）。
+
+### DoD 生产载体读数（如实区分「已测」与「缺席」）
+
+- 真实 suite 载体（`.quay/*suite*.log`）：最近一份真实 fan-in suite 日志（`gap-ci-unevaluable-guarders-input-or-exemption` 轮，122 条 `^__PERFILE__`、0 个 `passed=false` 文件）是**落地前**代码产生 ⇒ `grep -c 'failure='` = 0。该方向（失败文件带字段）在本窗口的生产载体上**读数缺席**——须待落地后首轮真实红 suite 才有；⛔ 不编 0、也不拿它冒充通过。已测的两向差值见 AC4（真实 runner 运行，两个发射点各 1/0）。
+- `.quay/fan-in-step-trace.jsonl` 的 baseline-red 行（`"changed"` 是**计数**字段，不是数组）：全量 343 行，其中 `"hardReason":"changed-assertion"` 9 行；本窗口（`"ts":"2026-12-1…`）89 行里 `changed-assertion` = **0 行** ⇒ 「changed[] 出现空 taskText」这一读数在本窗口**缺席**，按 DoD 原文写明，⛔ 不编 0。
+- ⛔ `__PERFILE__` 既有 `duration_ms` / `cpu_ms` / `mem_peak_kb` / `end_ms` 字段语义未改（sidecar 是另一行，且刻意不是 `__PERFILE__ ` 前缀）；`tasks/*.md` 仅经 Provider ABI 写入。
 
 ## Touches
 
