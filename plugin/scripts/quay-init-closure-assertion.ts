@@ -47,15 +47,18 @@ import { repoRoot } from "./repo-root.ts";
 export const QUAY_INIT_REL = "plugin/scripts/quay-init.sh";
 
 // The closed set (SPEC §6 QUAY-INIT-CLOSED-SET). Files are exact-match members; the `tasks/`,
-// `goals/` and `.agents/skills` directories admit their descendants. `.codex/config.toml` is NOT a
-// member: the MCP server is supplied at USER scope by the host plugin and `quay init` writes no
-// project-scoped registration (2026-12-07 decision).
+// `goals/` and `.agents/skills` directories admit their descendants. `.codex/config.toml` IS a member
+// (AC-932 reconciliation, 2026-12-14): `quay init` lays it CONDITIONALLY — only when no user-level
+// quay MCP is detected — carrying only `mcp.projectAllowedKeys` (`cwd`, project-relative), never a
+// `command`/`args` server re-declaration (the second, drifting definition the 2026-12-07 decision
+// forbids). Membership is therefore about WHERE a write may land, not about it always landing.
 export const CLOSED_SET_FILES: ReadonlySet<string> = new Set([
   ".quay/config.yml",
   ".quay/profiles.yml",
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
+  ".codex/config.toml",
   "AGENTS.md",
 ]);
 export const CLOSED_SET_DIRS: readonly string[] = ["tasks", "goals", ".agents/skills"];
@@ -163,8 +166,9 @@ export function runLaydownPaths(root: string): string[] | null {
 
 /** The closed set (SPEC §6 QUAY-INIT-CLOSED-SET), `tasks/`, `goals/` and `.agents/skills` directory
  *  members included — the exact paths whose per-item state a failing quay-init must mechanically
- *  report (AC3). `.codex/config.toml` is deliberately absent: `quay init` writes no project-scoped
- *  MCP registration (2026-12-07 user-space decision). */
+ *  report (AC3). `.codex/config.toml` is a member: `quay init` lays it only when no user-level quay
+ *  MCP is detected (AC-932 reconciliation, 2026-12-14), and the failure report must still account
+ *  for it in one of the four states — a conditional write is not an unreported one. */
 export const CLOSED_SET_ALL: readonly string[] = [
   ".quay/config.yml",
   ".quay/profiles.yml",
@@ -173,6 +177,7 @@ export const CLOSED_SET_ALL: readonly string[] = [
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
+  ".codex/config.toml",
   ".agents/skills",
   "AGENTS.md",
 ];
@@ -273,8 +278,9 @@ export function runFailureStateReport(root: string): FailureStateReport | null {
 const usage = `quay-init-closure-assertion.ts — closed-set membership assertion over a REAL quay-init laydown (SPEC §6 / AC168)
 
 Usage:
-  node --experimental-strip-types quay-init-closure-assertion.ts --gate [--root <dir>] [--json]
-      gate mode — exit 1 iff a laid-down path is outside the closed set (∪ tasks/ and goals/ descendants), a
+  node --experimental-strip-types quay-init-closure-assertion.ts [--gate] [--root <dir>] [--json]
+      gate mode is the DEFAULT (--gate stays accepted for backward compatibility) — exit 1 iff a
+      laid-down path is outside the closed set (∪ tasks/ and goals/ descendants), a
       forbidden extension-file copy is present, or the failure path does not report every closed-set
       item; exit 3 (NOT-EVALUATED) iff the laydown could not run.`;
 
@@ -283,10 +289,6 @@ function main(argv: string[]): number {
   if (args.includes("--help") || args.includes("-h")) helpExit(usage);
   const root = path.resolve(args.includes("--root") ? args[args.indexOf("--root") + 1] : repoRoot());
   const asJson = args.includes("--json");
-  if (!args.includes("--gate")) {
-    process.stderr.write(`${usage}\n`);
-    return 2;
-  }
 
   const rels = runLaydownPaths(root);
   if (rels === null) {
@@ -315,9 +317,13 @@ function main(argv: string[]): number {
   }
 
   if (verdict.ok && failReport !== null && failMissing.length === 0) {
+    // The PASS line NAMES the closed-set members: a guard whose green reading does not say which set it
+    // judged cannot be told apart from one that judged a stale/empty list (硬规则 3b). It stays OFF
+    // stdout in `--json` mode, where stdout must carry exactly ONE JSON document.
+    if (!asJson) process.stdout.write(`  closed-set items (${CLOSED_SET_ALL.length}): ${CLOSED_SET_ALL.join(", ")}\n`);
     return emitPass(
       `quay-init laydown is within the closed set (${rels.length} file(s), zero extension-file copies) and the failure path reports all ${CLOSED_SET_ALL.length} closed-set items`,
-      { evaluated: true, files: rels.length, ...verdict, failureExit: failReport.exitCode },
+      { evaluated: true, files: rels.length, closedSet: CLOSED_SET_ALL, ...verdict, failureExit: failReport.exitCode },
       { json: asJson },
     );
   }
