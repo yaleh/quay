@@ -92,6 +92,21 @@ STATIC_GATE_CI_SCOPE_DECLARED: gate-event-coverage-check ciScope=not-applicable
 STATIC_GATE_CI_SCOPE_SURFACE: 1 declaration(s) read from …/plugin/scripts/static-gate-ci-scope.txt
 ```
 
+**AC1 负控的 fixture 曾不 hermetic（2026-12-15，fan-in suite 实测根因，已修）**
+首次落地的 suite 把本条判成 `task-introduced-red`：`plugin/test/direct-to-develop-bypass-check.test.mjs`
+的「clone 之后直接提交 ⇒ 必须 RED」变红。复现后根因**不在 checker**，在**夹具**：
+`git clone` 不复制源仓的 local config，而 `makeCleanClone` 的源仓身份只写在 `src` 里 ⇒ 宿主没有
+global identity 时 clone 内的 `git commit` 以 128 失败；`gitCmd` 不看退出码 ⇒ 负控实际测的是
+**未提交的干净 clone**，`refCreationBrackets` 于是覆盖整条窗、exit 0、断言必红。
+（干净 HOME 下复现的 JSON 与 suite 日志逐字段同形：`refCreationBrackets[0].introducedTotal=2`、
+`classified=1/1`、`reason="no-direct-commits-in-range"`。）
+**修法**：身份写进 clone 的 local config；`add`/`commit`/reflog 三步各自断言，使「夹具没跑成」
+与「判定错」在记录上可区分（硬规则 3b 镜像）。
+**改后读数**：`HOME=<空目录> node --test --test-reporter=tap plugin/test/direct-to-develop-bypass-check.test.mjs`
+⇒ `# tests 81 / # pass 81 / # fail 0`（即失效条件仍然存在时全绿）。
+**能取假（变异检验）**：把创建括注错钉成**最新** reflog tip，**且**把 `directSet` 优先级挪到括注之后
+⇒ 该负控变红（其余臂同期红 5 条）；回滚后 81/81 绿。⇒ 它不是回声。
+
 ## DoD
 
 两条判据各自有了**如实的身份**：一条补上 CI 可得的输入并真的在 CI 上评估，一条在声明面登记为 CI 不适用并附 why 与执行者；「已布防」清单由声明面机械派生而不是靠读者记得；AC1–AC5 全勾且各附实测读数。
