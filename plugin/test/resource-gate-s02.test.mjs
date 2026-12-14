@@ -231,12 +231,15 @@ test("AC2 (runq is recorded, not an uncalibrated veto) — high PSI can GO below
 
 test("AC2 (negative arm, REAL throttle read) — same host reading but the own cgroup is being throttled right now ⇒ WAIT", () => {
   // The throttle test is a REAL delta read: a background writer bumps nr_throttled every 20 ms for
-  // ~3 s, so whichever two samples the gate's 100 ms window takes, b > a. (A cumulative
+  // ~8 s, so whichever two samples the gate's 100 ms window takes, b > a. (A cumulative
   // nr_throttled>0 would veto forever — see read_own_throttle's comment; this arm pins the delta.)
+  // The window must outlast the gate's OWN pre-verdict work: process-budget.sh samples for ~1.6 s and
+  // now runs BEFORE the verdict (it is the envelope arm's budget guard), so a 1.2 s writer could
+  // finish before the throttle sample and read delta 0 — a false "not throttling".
   const dir = ownCgroupFixture({ psi: "0.00", cpuMax: "50000 100000", cpuStat: "nr_periods 10\nnr_throttled 0\nthrottled_usec 0\n" });
   const writer = spawn("bash", [
     "-c",
-    `for i in $(seq 1 60); do printf 'nr_periods 10\\nnr_throttled %s\\nthrottled_usec 0\\n' "$i" > '${dir}/cpu.stat'; sleep 0.02; done`,
+    `for i in $(seq 1 400); do printf 'nr_periods 10\\nnr_throttled %s\\nthrottled_usec 0\\n' "$i" > '${dir}/cpu.stat'; sleep 0.02; done`,
   ]);
   try {
     const r = runGate({ ...HOST_PSI_HIGH, RESOURCE_GATE_TEST_CGROUP_DIR: dir }, ["--for", "full-suite", "--json"]);
@@ -291,3 +294,38 @@ test("AC4 (observation contract) — cap-from-gate's report carries the own-cgro
   assert.equal(rep2.cpu_stall, 80);
 });
 
+
+// ── AC4 (gap-ci-suite-host-parity-root-container): the SHARED host's loadavg must not veto a caller
+//    that lives inside a narrower cgroup envelope (the CI runner: cpuset 0-31 vs a 128-core host).
+//    Both arms are asserted, and a WAIT is never greened by the override's mere existence: the
+//    envelope arm requires a POSITIVE own-budget reading and a not-throttling own cgroup.
+test("AC4 — an envelope-isolated caller with its OWN budget free is not vetoed by the shared host loadavg (two arms)", () => {
+  const common = {
+    RESOURCE_GATE_TEST_CPU_AVG10: "10",
+    RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+    RESOURCE_GATE_TEST_LOAD_OVERRIDE: "400",
+    RESOURCE_GATE_TEST_BUDGET_AVAILABLE: "19",
+  };
+  // ARM B (control): no narrower envelope ⇒ the overload window still WAITs.
+  const wide = runGate({ ...common, RESOURCE_GATE_TEST_ENVELOPE: "0" }, ["--for", "full-suite", "--json"]);
+  assert.equal(wide.status, 1, `the wide-envelope arm must still WAIT, got ${wide.status}\n${wide.stdout}`);
+  const wj = JSON.parse(wide.stdout.trim());
+  assert.equal(wj.verdict, "WAIT");
+  assert.equal(wj.classification, "overload-window");
+  assert.equal(wj.load_wait, 1);
+  assert.equal(wj.envelope_isolated, 0);
+
+  // ARM A: same host load, same free budget, narrower affinity ⇒ the host queue is a proxy for OTHER
+  // callers, not this caller's capacity.
+  const narrow = runGate({ ...common, RESOURCE_GATE_TEST_ENVELOPE: "1" }, ["--for", "full-suite", "--json"]);
+  assert.equal(narrow.status, 0, `the envelope arm must GO, got ${narrow.status}\n${narrow.stdout}`);
+  const nj = JSON.parse(narrow.stdout.trim());
+  assert.equal(nj.verdict, "GO");
+  assert.equal(nj.classification, "envelope-isolated-own-budget-idle");
+  assert.equal(nj.load_wait, 1, "the host reading is still RECORDED — it is the verdict that changes");
+
+  // ARM A negative control: an exhausted own budget keeps WAIT (WAIT is not turned green by absence).
+  const busy = runGate({ ...common, RESOURCE_GATE_TEST_ENVELOPE: "1", RESOURCE_GATE_TEST_BUDGET_AVAILABLE: "0" }, ["--for", "full-suite", "--json"]);
+  assert.equal(busy.status, 1, `an exhausted own budget must keep WAIT, got ${busy.status}\n${busy.stdout}`);
+  assert.equal(JSON.parse(busy.stdout.trim()).classification, "overload-window");
+});

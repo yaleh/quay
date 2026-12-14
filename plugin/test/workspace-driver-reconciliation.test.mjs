@@ -258,8 +258,20 @@ test('AC2 — trigger not-due vs never-trigger distinct; a later failed attempt 
 });
 
 // ── AC3 ──────────────────────────────────────────────────────────────────────────────────────────
-test('AC3 — every absent/unreadable input keeps a distinct state; nothing is coerced to success or inactive', () => {
+test('AC3 — every absent/unreadable input keeps a distinct state; nothing is coerced to success or inactive', (t) => {
   const tmp = mkTmp('wdr-ac3-');
+  // Mode bits only DENY read to a process without CAP_DAC_OVERRIDE. The CI runner executes as uid 0,
+  // so `chmod 0o000` stays readable and the 'unreadable' states are not constructible there — the
+  // assertions went red for a host reason. Probe the precondition (kernel, not getuid()) and give the
+  // absent-precondition arm a NAMED not-evaluated value (硬规则 3b) instead of the passing shape.
+  const canDenyRead = (p) => {
+    try {
+      fs.accessSync(p, fs.constants.R_OK);
+      return false;
+    } catch {
+      return true;
+    }
+  };
   try {
     // (a) a fresh workspace: no anchor, no desired set, no carriers.
     const fresh = makeWorkspace(path.join(tmp, 'fresh'));
@@ -289,10 +301,19 @@ test('AC3 — every absent/unreadable input keeps a distinct state; nothing is c
     const unreadablePid = path.join(unreadableAnchor, '.quay', 'anchor.pid');
     writeFile(unreadablePid, `${process.pid}\n`);
     fs.chmodSync(unreadablePid, 0o000);
-    try {
-      assert.equal(buildWorkspaceReport(unreadableAnchor, { pluginRoot }).anchor.state, 'unreadable');
-    } finally {
+    if (!canDenyRead(unreadablePid)) {
       fs.chmodSync(unreadablePid, 0o644);
+      t.diagnostic(
+        `NOT-EVALUATED (c): this host cannot deny itself read of a 0o000 file ` +
+          `(uid ${typeof process.getuid === 'function' ? process.getuid() : '?'} ⇒ CAP_DAC_OVERRIDE); ` +
+          `the unreadable-anchor arm did not run`,
+      );
+    } else {
+      try {
+        assert.equal(buildWorkspaceReport(unreadableAnchor, { pluginRoot }).anchor.state, 'unreadable');
+      } finally {
+        fs.chmodSync(unreadablePid, 0o644);
+      }
     }
 
     // (d) routine declared but its probe spec is missing ⇒ not-installed (a distinct value).
@@ -325,13 +346,22 @@ test('AC3 — every absent/unreadable input keeps a distinct state; nothing is c
     const carrierPath = path.join(unreadableCarrier, '.quay', 'quality-round.jsonl');
     writeCarrier(unreadableCarrier, 'quality-round.jsonl', [{ ts: '2026-12-09T10:00:00.000Z', round: 1 }]);
     fs.chmodSync(carrierPath, 0o000);
-    try {
-      const act = findDriver(buildWorkspaceReport(unreadableCarrier, { pluginRoot }), 'quality').activity;
-      assert.equal(act.state, 'unreadable-carrier');
-      assert.deepEqual(act.carriers.unreadable, ['quality-round.jsonl']);
-      assert.equal(act.lastOutcome, 'not-evaluated');
-    } finally {
+    if (!canDenyRead(carrierPath)) {
       fs.chmodSync(carrierPath, 0o644);
+      t.diagnostic(
+        `NOT-EVALUATED (g): this host cannot deny itself read of a 0o000 carrier ` +
+          `(uid ${typeof process.getuid === 'function' ? process.getuid() : '?'} ⇒ CAP_DAC_OVERRIDE); ` +
+          `the unreadable-carrier arm did not run`,
+      );
+    } else {
+      try {
+        const act = findDriver(buildWorkspaceReport(unreadableCarrier, { pluginRoot }), 'quality').activity;
+        assert.equal(act.state, 'unreadable-carrier');
+        assert.deepEqual(act.carriers.unreadable, ['quality-round.jsonl']);
+        assert.equal(act.lastOutcome, 'not-evaluated');
+      } finally {
+        fs.chmodSync(carrierPath, 0o644);
+      }
     }
 
     // (h) an unreadable durable last-run table ⇒ the trigger window is not-evaluated, NOT "due".

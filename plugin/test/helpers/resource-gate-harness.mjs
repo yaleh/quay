@@ -148,6 +148,13 @@ function runGate(envOverrides = {}, args = []) {
   if (!("RESOURCE_GATE_TEST_LOAD_OVERRIDE" in envOverrides)) {
     env.RESOURCE_GATE_TEST_LOAD_OVERRIDE = "1";
   }
+  // Determinism for the ENVELOPE arm (gap-ci-suite-host-parity-root-container AC4): the real
+  // derivation is `nproc` (affinity) < `nproc --all`, which is TRUE on the CI runner (cpuset 0-31 vs
+  // 128) — the very host these tests run on. Without a deterministic default every load-verdict test
+  // would flip to GO on that host. Tests that drive the envelope set it explicitly.
+  if (!("RESOURCE_GATE_TEST_ENVELOPE" in envOverrides)) {
+    env.RESOURCE_GATE_TEST_ENVELOPE = "0";
+  }
   // ── production-knob hermeticity (gap-resource-gate-test-surface-env-hermeticity, AC1) ───────────
   // The five PRODUCTION dispatch knobs (the gate's thresholds) must never decide what a test
   // measures. The suite runs inside the DRIVER's environment, which may carry a temporary mitigation

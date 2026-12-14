@@ -2034,14 +2034,28 @@ test(
     const line = (out ?? "").trim().split("\n").filter((l) => l.startsWith("{")).pop();
     assert.ok(line, `no reading from the scoped probe — stdout=${JSON.stringify(out)} stderr=${JSON.stringify(err)}`);
     const reading = JSON.parse(line);
-    // effective-capacity-probe.ts's output contract is MB precision, so the host total is truncated to
-    // whole MB (measured delta < 1 MiB on this host). The assertion pins that documented shape: it
-    // fails loudly if quay's own 1G anchor cap is consumed (effective would collapse to 1G).
-    assert.ok(
-      reading.effective <= reading.totalmem && reading.effective > reading.totalmem - 2 * 1024 * 1024,
-      `a quay-anchor-* scope is our own guardrail ⇒ the reading falls through to the host total (MB-truncated), NOT the 1G we set; effective=${reading.effective} totalmem=${reading.totalmem}`,
+    // AMBIENT CONTROL — the premise is "the 1G I set on MY anchor-named scope is SKIPPED", NOT "no
+    // external memory cap exists anywhere". The CI runner container itself carries `--memory=64g`, so
+    // `effective ≈ os.totalmem()` (247 GiB) is false there through no fault of the exclusion (measured
+    // 2026-12-13: effective=68719476736, totalmem=265182744576). A plain, NON-anchor-named scope with
+    // NO MemoryMax measures the ambient external capacity the anchor reading must fall through to;
+    // comparing the two is the host-independent, discriminating check.
+    const ambientUnit = `quay-suite-ambient-${Date.now()}-${process.pid}.scope`;
+    const ambient = await spawnCmd([
+      "systemd-run", "--user", "--scope", "--quiet", "--unit", ambientUnit,
+      process.execPath, "--experimental-strip-types", "-e", probe,
+    ]);
+    assert.equal(ambient.code, 0, `the ambient control probe exits 0; stderr=${ambient.err}`);
+    const ambientLine = (ambient.out ?? "").trim().split("\n").filter((l) => l.startsWith("{")).pop();
+    assert.ok(ambientLine, `no reading from the ambient control probe — stdout=${JSON.stringify(ambient.out)} stderr=${JSON.stringify(ambient.err)}`);
+    const ambientReading = JSON.parse(ambientLine);
+    assert.equal(
+      reading.effective,
+      ambientReading.effective,
+      `a quay-anchor-* scope is our own guardrail ⇒ the reading falls through to the SAME external ` +
+        `capacity as a plain unlimited scope, NOT the 1G we set; anchor=${reading.effective} ambient=${ambientReading.effective} totalmem=${reading.totalmem}`,
     );
-    assert.notEqual(reading.effective, 1024 * GIB, `effective (${reading.effective}) is the host total, ⛔ not the 1G we set on our own anchor-named scope`);
+    assert.notEqual(reading.effective, 1024 * GIB, `effective (${reading.effective}) is the ambient capacity, ⛔ not the 1G we set on our own anchor-named scope`);
     // The module-load template is declaration-only and must agree across processes. The guarded
     // default, however, is derived from each process's effective cgroup capacity; systemd-run may
     // place this probe outside the test runner's own cgroup, so compare against the probe's reading
