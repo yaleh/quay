@@ -7044,6 +7044,49 @@ function queueSliceBaseline(taskId: string, rootDir: string): void {
   }
 }
 
+// ── worker stderr 的落点（gap-anchor-refresh-loses-inflight-worker-round）───────────────────────────
+//
+// 缺陷：旧装配把 worker 的 stderr 接到一条**由 driver 进程持有的管道**（`stdio:["inherit","inherit",
+// "pipe"]` + 本进程转发）。AC-184 自刷新 / kind 停机让 driver 进程退出 ⇒ 管道读端关闭 ⇒ worker 下一次
+// 写 stderr 即 EPIPE ⇒ 一个跑了几十分钟的 worker 在实现中途死掉；下一个循环只能把它记成孤儿
+// （`orphaned worker finalized by reconcile` / 再派一轮）⇒ 该 task 失去「首轮落地」身份。
+//
+// 修法：stderr 的 fd 指向 `.quay/worker-stderr-<task>-<runId>.log` 这只**常规文件**。文件不随 driver
+// 进程生死而失效 ⇒ worker 的写永不 EPIPE，下一个循环也能按同一 path（taskId + runId 都来自派发记录）
+// 继续 tail。人的可观测性由 driver 侧的小尾巴转发器保持（见 runOneWorker 的 tailer）。
+//
+// ⛔ 唯一来源：spawn 选项只在 `workerSpawnOptions` 一处构造；生产与测试共用（AC1 的判据要求测试
+// 复用的是**生产的**那一份，⛔ 不是测试里手抄的 `stdio` 数组）。
+
+/** stderr 转发轮询周期（ms）。这是**观测节拍**，⛔ 不是任何等待/超时的上界。 */
+export const WORKER_STDERR_TAIL_POLL_MS = 200;
+
+/** worker stderr 落点的**文件名**规则：`.quay/worker-stderr-<task>-<runId>.log`。runId 来自派发记录 ⇒
+ *  下一个循环不需要任何额外字段就能算出同一个 path（它就是「可 tail 的常规文件」这一判据的载体）。 */
+export function workerStderrLogFileName(task: string, runId: string): string {
+  const safe = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, "_");
+  return `worker-stderr-${safe(task)}-${safe(runId)}.log`;
+}
+
+/** worker stderr 日志的绝对路径（与 {@link workerStderrLogFileName} 同一规则）。 */
+export function workerStderrLogFile(rootDir: string, task: string, runId: string): string {
+  return path.join(rootDir, ".quay", workerStderrLogFileName(task, runId));
+}
+
+/** 生产 worker 的 stdio 三元组。stderr = **已打开的常规文件 fd**（⛔ 管道）。 */
+export function workerSpawnStdio(stderrFd: number): Array<"inherit" | number> {
+  return ["inherit", "inherit", stderrFd];
+}
+
+/** 生产 worker 的 spawn 选项（唯一来源；runOneWorker 与测试共用）。 */
+export function workerSpawnOptions(opts: { cwd: string; stderrFd: number }): {
+  cwd: string;
+  stdio: Array<"inherit" | number>;
+  detached: false;
+} {
+  return { cwd: opts.cwd, stdio: workerSpawnStdio(opts.stderrFd), detached: false };
+}
+
 /**
  * spawn 一个 worker 并等待其终态（含超时 SIGTERM）。超时 ⇒ kill("SIGTERM")，close 事件带 signal=SIGTERM，
  * timedOut 标记落 outcome final_state=timed-out（worktree_preserved=true，⛔ 不清理——SPEC §1 设计点3
@@ -7127,26 +7170,58 @@ function runOneWorker({
     let spawnError: string | null = null;
     // worker stderr 尾部捕获（gap-worker-quick-death-environment-fatal-halts-driver）：旧实现
     // stdio:"inherit" 让 worker 的 stderr 直接继承 driver 的 fd ⇒ 一个字节都不进判定面（生产实例里
-    // 明明打了 `model_not_found`，`.quay/worker-outcome.jsonl` 里出现 0 次）。改为 stderr 走管道：
-    // 【照常转发】到 driver 的 stderr（人的可观测性不变），同时留最后 N KB 作判定面与载体字段。
+    // 明明打了 `model_not_found`，`.quay/worker-outcome.jsonl` 里出现 0 次）。
+    //
+    // ⚠️ 现在改为**常规文件**（gap-anchor-refresh-loses-inflight-worker-round）：stderr 的 fd 指向
+    // `.quay/worker-stderr-<task>-<runId>.log`，⛔ 不再是一条挂在本进程上的管道——旧管道的读端随 driver
+    // 进程退出而关闭，worker 下一次写 stderr 即 EPIPE 而死（AC-184 刷新吃掉整轮的直接成因）。
+    // 人读面不变：本进程用下面的 tailer 把新增字节照常转发到 driver 的 stderr；判定面（尾部 N KB）
+    // 在 finish 时从同一个文件读。
     // ⛔ stdin/stdout 仍是 inherit（不改 worker 的 stdout 契约，也不缓冲它的输出）。
+    const stderrLogFile = workerStderrLogFile(rootDir, taskId, runId);
     let stderrTail = "";
+    let stderrReadPos = 0;
+    let stderrTailer: ReturnType<typeof setInterval> | null = null;
+    /** 把文件里【本次尝试之后】新增的字节转发到 driver stderr 并累积判定面尾部。
+     *  位置从 spawn 时刻的文件长度起算（同一 task 的上一轮内容不再重放）。 */
+    const drainWorkerStderr = (): void => {
+      try {
+        const fd = fs.openSync(stderrLogFile, "r");
+        try {
+          const size = fs.fstatSync(fd).size;
+          if (size <= stderrReadPos) return;
+          const len = Math.min(size - stderrReadPos, 256 * 1024);
+          const buf = Buffer.alloc(len);
+          const read = fs.readSync(fd, buf, 0, len, stderrReadPos);
+          stderrReadPos += read;
+          const s = buf.toString("utf8", 0, read);
+          try {
+            process.stderr.write(s); // 照常转发——⛔ 不因新增判定面而吞掉人的可观测性
+          } catch { /* 转发失败（下游关闭）不影响判定面 */ }
+          stderrTail = (stderrTail + s).slice(-WORKER_STDERR_TAIL_MAX_BYTES);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch { /* 文件尚未建立 / 读取竞态：下一拍再试，⛔ 不清空已捕获的尾部 */ }
+    };
+    let stderrFd: number | null = null;
     try {
-      child = spawn(cmd, cmdArgs, { cwd: rootDir, stdio: ["inherit", "inherit", "pipe"], detached: false });
+      fs.mkdirSync(path.dirname(stderrLogFile), { recursive: true });
+      // `"w"`：每次**新派发**替换上一次尝试的日志（上一轮的尾部已随它的 outcome 落进
+      // `worker_stderr_tail`）⇒ 同一 task 多次重试不会把文件无限堆长。adopt 路径不 spawn ⇒ 不截断。
+      stderrFd = fs.openSync(stderrLogFile, "w");
+      // 只转发【本次尝试】的字节：起点 = spawn 前的文件长度（`"w"` 下为 0，保留读取以防实现改动）。
+      try { stderrReadPos = fs.fstatSync(stderrFd).size; } catch { stderrReadPos = 0; }
+      child = spawn(cmd, cmdArgs, workerSpawnOptions({ cwd: rootDir, stderrFd }));
     } catch (e) {
       spawnError = e && typeof e === "object" && "message" in e ? String(e.message) : String(e);
+    } finally {
+      // child 拿到的是 dup 的 fd；父进程这份立即关掉（⛔ 不让它钉住事件循环，也⛔ 不泄漏）。
+      if (stderrFd !== null) { try { fs.closeSync(stderrFd); } catch { /* already closed */ } }
     }
-    if (child?.stderr) {
-      child.stderr.on("data", (chunk: Buffer | string) => {
-        const s = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-        try {
-          process.stderr.write(s); // 照常转发——⛔ 不因新增判定面而吞掉人的可观测性
-        } catch { /* 转发失败（下游关闭）不影响判定面 */ }
-        stderrTail = (stderrTail + s).slice(-WORKER_STDERR_TAIL_MAX_BYTES);
-      });
-      // 管道读错误（child 被杀等）⇒ 保留已捕获的尾部，⛔ 不因读取异常清空判定面。
-      child.stderr.on("error", () => { /* best-effort */ });
-    }
+    // tailer 只作人读面转发；`unref()` ⇒ 它不会把 driver 进程钉住（脱钩/退环不受影响）。
+    stderrTailer = setInterval(drainWorkerStderr, WORKER_STDERR_TAIL_POLL_MS);
+    (stderrTailer as { unref?: () => void }).unref?.();
     const workerPid = child && child.pid ? child.pid : null;
     // ① live-state：spawn 已返回（pid 已知或 null）。常驻环在这里记 implementing；批量路径不注入。
     // ⛔ 叫 onSpawned 而不是 onSpawnStart：此刻 `spawn()` 已返回，但子进程**尚未被确认活着**——
@@ -7166,6 +7241,9 @@ function runOneWorker({
       if (isDetached()) return;
       finished = true;
       if (timer) clearTimeout(timer);
+      // 最后一拍：child 已 close ⇒ 文件里的字节是完整的（尾行也必须进判定面/载体）。
+      drainWorkerStderr();
+      if (stderrTailer) { clearInterval(stderrTailer); stderrTailer = null; }
       const endedAtMs = Date.now();
       // gap-worker-driver-fake-completion-exit-0：写终态前读一次任务侧直接量。机械 fan-in 落地后
       // （mechResult.outcome=landed）落地判定从 ff 结果（landedSha）派生，⛔ 不读主检出 stale status
@@ -7414,16 +7492,15 @@ function runOneWorker({
       });
     }
 
-    // 脱钩的**清理半边**（见 `WorkerDetachSignal.onDetach`）：脱钩后这个 worker 仍然活着，但它这条
-    // stderr pipe 挂在**本进程**的事件循环上 ⇒ 不解引用的话，循环 return 之后进程仍不退出
-    // （实测：`child.stderr` 是唯一把它钉住的 handle，`child.unref()` 单独不够）。
-    // 「循环已停」的判据读的正是进程退出（legacy）或 pid 文件摘除（anchor 侧 startKindTask）⇒
-    // 不解引用就等于 `stop --kind worker` 永远等不到循环收尾，本任务白修。
-    // ⛔ 不 destroy / 不摘监听：stderr 照常转发（人的可观测性不变），只是不再把进程钉住。
+    // 脱钩的**清理半边**（见 `WorkerDetachSignal.onDetach`）：脱钩后这个 worker 仍然活着，但它挂在本
+    // 进程事件循环上的 handle 会把循环钉住（「循环已停」的判据读的正是进程退出 / pid 文件摘除）⇒
+    // 必须清掉。stderr 现在是常规文件（gap-anchor-refresh-loses-inflight-worker-round）⇒ 清理项从
+    // 「销毁/解引用管道」变成「停掉转发 tailer」：文件本身与 worker 的 fd 都不属于本进程，脱钩后
+    // worker 照常写、下一个循环也能按同一 path tail。⛔ child 本身仍要 unref。
     if (detachSignal) {
       (detachSignal.onDetach ??= []).push(() => {
+        if (stderrTailer) { clearInterval(stderrTailer); stderrTailer = null; }
         try { child?.unref(); } catch { /* 已退出 */ }
-        try { (child?.stderr as { unref?: () => void } | null | undefined)?.unref?.(); } catch { /* 管道已关 */ }
       });
     }
 

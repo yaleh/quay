@@ -294,6 +294,81 @@ export function decideRefreshDefer(input: {
     : { defer: false, state: "released-budget", deferSinceMs: since, remainingMs };
 }
 
+// ── 停机等待的上界 = 派发记录自己声明的截止（gap-anchor-refresh-loses-inflight-worker-round）──────
+//
+// 缺陷（同一 Finding）：kind 循环在收到停机请求后，把**可脱钩**的在飞 worker 留给下一个循环，但
+// **不可脱钩**的条目（机械 fan-in 已在跑）它必须等自己收尾。旧实现的等待上界是写死的
+// `QUAY_ANCHOR_SHUTDOWN_GRACE_MS`（120s），而本仓库 suite 的墙钟是分钟级 ⇒ 宽限到期时 anchor 记一条
+// `exiting anyway` 就退出，in-process 的循环与它正在整理的 fan-in 结果一起丢失；下一个循环只能把这条
+// 派发当孤儿重跑 fan-in（`resumed orphan worker … step=ff/step=suite`）或把已做的工作再派一轮。
+//
+// 修法：等多久**不**由本文件另立一个字面量决定，而由这条派发记录**自己的** `timeoutDeadlineMs` 决定：
+//   - 有声明截止 ⇒ 等待至少到那个时刻（与既有宽限取较晚者）；
+//   - 记录存在但都**没有**声明截止（`timeoutDeadlineMs: 0`，SPEC §4④ 的「无超时」）⇒ 记录本身说
+//     「这次工作没有声明的时间上界」⇒ 等它收尾（循环退出即 active 排空）。安全上界复用**既有**的
+//     接管观察窗（`takeoverAbandonWatchMs`：接管者愿意等旧 anchor 多久）——超过它再等只会让旧 anchor
+//     与接管者互相等死（零 anchor），那是比「这轮 fan-in 被推迟」更贵的失败。⛔ 不新写字面量。
+//   - store 为空 / 读不懂 ⇒ 逐字沿用既有宽限（读不懂 ⛔ 不当作「无在飞」）。
+// ⛔ `graceMs` 仍是原来那一个（env 可覆盖），它只是**下界**。
+export type ShutdownWaitSource = "grace" | "dispatch-deadline" | "dispatch-no-deadline" | "store-not-evaluated";
+
+export interface ShutdownWaitReading {
+  /** 绝对截止时刻（epoch ms）。 */
+  deadlineMs: number;
+  source: ShutdownWaitSource;
+  /** store 的条目数；null = 没读成（⛔ 不与「读到 0 条」同形）。 */
+  entries: number | null;
+  live: number | null;
+  residue: number | null;
+  /** 最晚声明的截止（epoch ms）；没有声明 ⇒ null。 */
+  declaredDeadlineMs: number | null;
+}
+
+/** 停机等待的绝对截止（纯函数，⛔ 不做 IO）。`reading` 必须来自 `readDispatchStoreClassified`。 */
+export function shutdownWaitReading(input: {
+  graceMs: number;
+  reading: DispatchStoreReading;
+  stopRequestedAtMs: number;
+  nowMs: number;
+  /** 无声明截止时的安全上界（取**既有**接管观察窗，⛔ 不是新字面量；见函数头注释）。 */
+  noDeadlineFallbackMs: number;
+}): ShutdownWaitReading {
+  const graceDeadline = input.stopRequestedAtMs + input.graceMs;
+  if (input.reading.status !== "ok") {
+    return { deadlineMs: graceDeadline, source: "store-not-evaluated", entries: null, live: null, residue: null, declaredDeadlineMs: null };
+  }
+  const base = {
+    entries: input.reading.entries.length,
+    live: input.reading.live,
+    residue: input.reading.residue,
+  };
+  if (input.reading.entries.length === 0) {
+    return { ...base, deadlineMs: graceDeadline, source: "grace", declaredDeadlineMs: null };
+  }
+  let declared: number | null = null;
+  for (const e of input.reading.entries) {
+    const dl = e.record?.timeoutDeadlineMs;
+    if (typeof dl === "number" && Number.isFinite(dl) && dl > 0) {
+      if (declared === null || dl > declared) declared = dl;
+    }
+  }
+  if (declared === null) {
+    // 有在飞派发、但没有任何一条声明截止 ⇒ 等它收尾；安全上界 = 既有接管观察窗（见头注释）。
+    return {
+      ...base,
+      deadlineMs: Math.max(graceDeadline, input.stopRequestedAtMs + input.noDeadlineFallbackMs),
+      source: "dispatch-no-deadline",
+      declaredDeadlineMs: null,
+    };
+  }
+  return {
+    ...base,
+    deadlineMs: Math.max(graceDeadline, declared),
+    source: "dispatch-deadline",
+    declaredDeadlineMs: declared,
+  };
+}
+
 export interface AnchorOptions {
   root: string;
   /** 启动时的托管集合。缺省 = 盘上期望态；盘上也没有 ⇒ 全部六个（冷启动=全量，与旧 `drivers skill`
@@ -1089,6 +1164,8 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   //    「宽限超时」那条 break **已经**判定这些循环不会收尾，而收尾等待仍会为它们再等
   //    `min(60_000, shutdownGraceMs)`（见 `oldAnchorWorstExitMs` 的注释与本函数末尾收尾段）。
   let graceExceeded = false;
+  // 停机等待的**读数去重键**：延长等待是一个跨多趟的状态，⛔ 每 500ms 一趟刷一行。
+  let lastShutdownWaitLogged: string | null = null;
   // ⚠️ **有界停机**（实测缺陷，2026-09-13）：worker 的常驻循环要到「在飞全部跑完」才 break
   // （`runResidentLoop` 的 `running.length === 0` 那一支，§6.9 不变式 3 要求它 ⛔ 不杀在飞），而在飞
   // worker 的 `--timeout` 缺省是 **0 = 无超时**（SPEC §4④：成本结构未知前不设阈值）。⇒ 「等全部循环
@@ -1424,10 +1501,40 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
     if (stopping) {
       if (active.size === 0) break;
       const draining = [...active.keys()];
-      if (Date.now() - stopRequestedAt > shutdownGraceMs) {
+      // 上界来自派发记录自己的声明（见 shutdownWaitReading 的头注释）：不可脱钩的 fan-in 收尾是
+      // 真实工作，⛔ 不按一个与本工作无关的固定秒数把它截断。记录声明了截止 ⇒ 等到那个时刻；记录
+      // 存在但无声明截止 ⇒ 等它收尾（安全上界 = 既有接管观察窗）；store 空/读不懂 ⇒ 既有宽限。
+      const shutdownWait = shutdownWaitReading({
+        graceMs: shutdownGraceMs,
+        reading: readDispatchStoreClassified(
+          dispatchStoreFile(opts.root), undefined, resolveWorkerProcessName(opts.root),
+        ),
+        stopRequestedAtMs: stopRequestedAt,
+        nowMs: Date.now(),
+        noDeadlineFallbackMs: takeoverAbandonWatchMs(),
+      });
+      const waitKey = `${shutdownWait.source}/${shutdownWait.entries ?? "null"}`;
+      if (shutdownWait.source !== "grace" && shutdownWait.source !== "store-not-evaluated" && waitKey !== lastShutdownWaitLogged) {
+        lastShutdownWaitLogged = waitKey;
+        log(
+          `${ts()} anchor: shutdown wait extended beyond the ${shutdownGraceMs}ms grace — ` +
+          `source=${shutdownWait.source}, dispatch record(s)=${shutdownWait.entries ?? "not-evaluated"} ` +
+          `(live=${shutdownWait.live ?? "not-evaluated"}, residue=${shutdownWait.residue ?? "not-evaluated"})` +
+          `${shutdownWait.declaredDeadlineMs !== null
+            ? `, declared deadline=${new Date(shutdownWait.declaredDeadlineMs).toISOString()}`
+            : `, no declared deadline (the records themselves say "no timeout" ⇒ wait for the loop to finish; ` +
+              `safety bound = the existing takeover watch, until ${new Date(shutdownWait.deadlineMs).toISOString()})`}` +
+          ` — still draining: [${draining.join(",")}] (in-flight children are independent OS processes, SPEC §6.9 inv.3)`,
+        );
+      }
+      if (Number.isFinite(shutdownWait.deadlineMs) && Date.now() > shutdownWait.deadlineMs) {
+        // ⚠️ 逐字保留「shutdown grace … exceeded … exiting anyway」这句：既有测试与运维读面按它判读
+        //    （driver-anchor-stop / -takeover 两组断言）。本任务新增的成因读数**追加**在行尾。
         log(
           `${ts()} anchor: shutdown grace ${shutdownGraceMs}ms exceeded with loop(s) still draining: [${draining.join(",")}]` +
-          ` — exiting anyway (their in-flight children are independent OS processes and are NOT killed, SPEC §6.9 inv.3)`,
+          ` — exiting anyway (their in-flight children are independent OS processes and are NOT killed, SPEC §6.9 inv.3)` +
+          ` [shutdown wait: source=${shutdownWait.source}` +
+          `${shutdownWait.declaredDeadlineMs !== null ? `, declared deadline=${new Date(shutdownWait.declaredDeadlineMs).toISOString()}` : ""}]`,
         );
         // ⛔ 这条判据**同时**是「收尾等待不必再跑」的结论：下面那段等待等的就是这些循环，而它们**刚刚**
         //    被判定为不会收尾。记下来供收尾段跳过它（见 `graceExceeded` 的声明处）。

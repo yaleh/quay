@@ -177,6 +177,12 @@ import {
   // gap-attempt-task-phase-timing-fields-incomplete-lock-wait-field-broken：分阶段时间戳的读入面。
   readFanInTraceRecords,
   readAttemptPhaseTimestamps,
+  // gap-anchor-refresh-loses-inflight-worker-round：worker stderr 的【唯一来源】spawn 装配 + 落点规则。
+  // AC1 的正臂必须复用生产的这一份（⛔ 测试里另写一个 stdio 数组就测不到生产装配）。
+  workerSpawnOptions,
+  workerSpawnStdio,
+  workerStderrLogFile,
+  workerStderrLogFileName,
 } from "../scripts/worker-driver.ts";
 import { recordGoalMergeRequest } from "../../packages/quay/src/goal-merge.ts";
 // gap-goal-merge-execution-writes-no-step-trace：判别键从【写手】取（⛔ 不在测试里重打一份字面量——
@@ -3076,6 +3082,229 @@ test("负控制 — drain/halt（⛔ 无停机记录）不脱钩：循环等在�
   assert.equal(outcomes.length, 1, "the loop that owned the worker wrote its outcome itself");
   assert.equal(outcomes[0].final_state, "killed", "SIGKILL is booked as killed by the OWNING loop (⛔ not swallowed)");
   await drv.stop();
+});
+
+// ── AC1/AC2（gap-anchor-refresh-loses-inflight-worker-round）：刷新不许再吃掉在飞 worker 的一整轮 ──
+//
+// 缺陷链（Finding 第二节）：worker stderr 挂在 driver 进程的管道上 ⇒ driver 退出（AC-184 自刷新 /
+// kind 停机）⇒ worker 下一次写 stderr 即 EPIPE ⇒ 死亡 ⇒ 下一个循环记孤儿/再派一轮 ⇒ 该 task 永远拿不到
+// 「首轮落地」身份（AC-973 的 firstLandingRate −13.57pp）。
+// 修法：stderr 的 fd 指向 `.quay/worker-stderr-<task>-<runId>.log` 这只常规文件（spawn 装配只有一个
+// 来源 `workerSpawnOptions`）。本节两臂都直接取假：
+//   AC1 正臂：同一份生产装配 + 父进程退出 ⇒ worker 继续写、最后一行落进常规文件；
+//       负臂：改前的 `stdio:["inherit","inherit","pipe"]` 装配 + 父进程退出 ⇒ worker 在下一次写时死。
+//   AC2 正臂：生产常驻循环 spawn 一个真 worker ⇒ 只 SIGKILL driver 进程 ⇒ 第二个循环 reconcile 应当
+//       **adopt** 它（无 `orphaned worker finalized by reconcile`，该 task 的 worker 轮数 = 1）；
+//       负臂：先杀 worker 再 reconcile ⇒ 现状行为逐字保留（`orphan_pid_liveness:"exited"` 的 failed 记录）。
+
+/** 本节两个夹具脚本都落在 tmp 根里（⛔ 不碰仓库工作树）。 */
+const WORKER_STDERR_SCRIPT_URL = pathToFileURL(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "worker-driver.ts"),
+).href;
+const STDEER_FIXTURE_TASK = "gap-stderr-survives-refresh";
+const STDEER_FIXTURE_RUN = "wk-stderr-fixture";
+
+/** 一个「父进程退出后还能继续写 stderr」的假 worker：每 100ms 写一行，5 行后落 marker 并退出。 */
+function writeStderrFakeWorker(root) {
+  const file = path.join(root, "fake-worker.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+const marker = process.argv[2];
+let n = 0;
+const tick = () => {
+  n += 1;
+  process.stderr.write("tick " + n + " stderr-line\\n");
+  if (n >= 5) { fs.writeFileSync(marker, "DONE\\n"); process.exit(0); }
+};
+setInterval(tick, 100);
+`,
+    "utf8",
+  );
+  return file;
+}
+
+/** 一个「起 worker 后立刻退出」的父进程：流下来的 worker 必须能证明自己活过了父进程。
+ *  `mode=file` 复用**生产的** `workerSpawnOptions`；`mode=pipe` 复刻改前的管道装配（负控制）。 */
+function writeSpawnerHarness(root) {
+  const file = path.join(root, "spawner-harness.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { workerSpawnOptions, workerStderrLogFile } from ${JSON.stringify(WORKER_STDERR_SCRIPT_URL)};
+
+const [root, workerScript, marker, pidFile, mode] = process.argv.slice(2);
+const stderrLog = workerStderrLogFile(root, ${JSON.stringify(STDEER_FIXTURE_TASK)}, ${JSON.stringify(STDEER_FIXTURE_RUN)});
+fs.mkdirSync(path.dirname(stderrLog), { recursive: true });
+const fd = fs.openSync(stderrLog, "a");
+const opts = mode === "file"
+  ? workerSpawnOptions({ cwd: root, stderrFd: fd })
+  : { cwd: root, stdio: ["inherit", "inherit", "pipe"], detached: false };
+const child = spawn(process.execPath, ["--no-warnings", workerScript, marker], opts);
+// 改前的装配会挂一个 data 监听（照抄生产旧形态）；父进程退出后这条管道的读端关闭。
+if (child.stderr) child.stderr.on("data", () => {});
+fs.writeFileSync(pidFile, String(child.pid));
+child.unref();
+try { fs.closeSync(fd); } catch {}
+process.exit(0);
+`,
+    "utf8",
+  );
+  return file;
+}
+
+test("AC1 — worker stderr 落常规文件：父进程退出后 worker 仍写到最后（负臂：改前的 pipe 装配当场死）", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "worker-stderr-file-"));
+  t.after(() => rmSafe(root));
+  const worker = writeStderrFakeWorker(root);
+  const spawner = writeSpawnerHarness(root);
+  const runArm = (mode) => {
+    const marker = path.join(root, `${mode}.marker`);
+    const pidFile = path.join(root, `${mode}.pid`);
+    execFileSync(
+      process.execPath,
+      ["--no-warnings", "--experimental-strip-types", spawner, root, worker, marker, pidFile, mode],
+      { stdio: "ignore" },
+    );
+    return { marker, pidFile, stderrLog: workerStderrLogFile(root, STDEER_FIXTURE_TASK, STDEER_FIXTURE_RUN) };
+  };
+
+  // 正臂：父进程已经退出（execFileSync 返回 ⇒ 进程已终止），worker 继续写 stderr 到文件。
+  const positive = runArm("file");
+  const positiveDone = await waitFor(() => fs.existsSync(positive.marker), 15_000);
+  assert.ok(positiveDone, "positive arm: the worker outlives its parent and finishes all 5 ticks");
+  const lines = fs.readFileSync(positive.stderrLog, "utf8").trim().split("\n").filter(Boolean);
+  assert.equal(lines.length, 5, `all 5 stderr lines landed in the regular file (got ${lines.length}: ${lines.join(" | ")})`);
+  assert.match(lines.at(-1), /tick 5 stderr-line/, "the LAST line is in the tail-able regular file");
+  assert.equal(
+    fs.readFileSync(positive.stderrLog, "utf8").includes("tick 1"),
+    true,
+    "the file is the worker's own stderr (⛔ not a string the test wrote)",
+  );
+
+  // 负臂：同一探针、改前的管道装配 ⇒ worker 在下一次写 stderr 时死（EPIPE / 等价可观测退出）。
+  const negative = runArm("pipe");
+  const negativePid = Number(fs.readFileSync(negative.pidFile, "utf8"));
+  const negativeDied = await waitFor(() => !pidAlive(negativePid), 15_000);
+  assert.ok(negativeDied, "negative arm: the worker dies once its stderr pipe reader is gone (the pre-fix behavior)");
+  assert.equal(fs.existsSync(negative.marker), false, "negative arm never reaches its final tick ⇒ it really died mid-write");
+});
+
+/** 常驻循环夹具：worker 每 100ms 写一次 stderr（这正是修前会被 EPIPE 打断的那条写）。 */
+function startStderrTickerLoop(root, taskId) {
+  return spawnResident(root, [
+    "--ready-pool-cmd", `node -e console.log(JSON.stringify({ready:['${taskId}'],pool:1}))`,
+    "--selector-cmd", `node -e console.log('${taskId}')`,
+    "--resource-gate-cmd", "node -e process.exit(0)",
+    "--worker-cmd-exact",
+    `node -e n=0;setInterval(()=>{n++;process.stderr.write('tick'+n+'\\n')},100);setTimeout(()=>{},60000) quay-test-worker ${taskId}`,
+    "--interval", "20",
+    "--reconcile-interval", "1",
+  ]);
+}
+
+test("AC2 正臂 — 只杀 driver 进程：worker 存活并被下一个循环 adopt，该 task 的 worker 轮数仍为 1", async (t) => {
+  const root = makeGitRoot("refresh-keeps-worker");
+  t.after(() => rmSafe(root));
+  writeProfileCarrier(root);
+  writeTaskFile(root, STDEER_FIXTURE_TASK, "ready");
+  const drv = startStderrTickerLoop(root, STDEER_FIXTURE_TASK);
+  t.after(async () => { await drv.stop(); });
+  await waitFor(
+    () => drv.events().some((e) => e.event === "worker-spawned" && e.task === STDEER_FIXTURE_TASK),
+    WAIT_BASE_MS, "loop #1 dispatches the fixture worker",
+  );
+  const workerPid = drv.events().find((e) => e.event === "worker-spawned" && e.task === STDEER_FIXTURE_TASK).worker_pid;
+  assert.ok(Number.isInteger(workerPid) && workerPid > 0, "the dispatch record names a real worker pid");
+  t.after(() => { try { process.kill(workerPid, "SIGKILL"); } catch { /* gone */ } });
+  // ⚠️ `worker-spawned` 事件先于 dispatch 记录的落盘（spawn 后先打事件、再 upsert）⇒ 必须等记录真的
+  // 在盘上，否则「刷新」杀的是一个**还没登记的** worker（这一步在两次运行里实测到过：store 为空）。
+  await waitFor(
+    () => readDispatchStore(dispatchStoreFile(root))[STDEER_FIXTURE_TASK]?.workerPid === workerPid,
+    WAIT_BASE_MS, "the dispatch record is persisted before the refresh",
+  );
+
+  // 只杀 driver 进程（⛔ 不杀进程组：worker 不在这一次「刷新」里死，正是本任务要证的事）。
+  process.kill(drv.pid, "SIGKILL");
+  await waitFor(() => drv.child.exitCode !== null, WAIT_BASE_MS, "loop #1 (the driver process) exits");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(pidAlive(workerPid), true, "the worker SURVIVES the driver process exit (stderr is a file, not a pipe)");
+
+  // 第二个循环照常 reconcile 同一个派发记录 ⇒ 必须 adopt（⛔ finalize）。
+  const drv2 = startStderrTickerLoop(root, STDEER_FIXTURE_TASK);
+  t.after(async () => { await drv2.stop(); });
+  const adopted = await waitFor(
+    () => drv2.events().some((e) => e.event === "orphan-adopted" && e.task === STDEER_FIXTURE_TASK),
+    WAIT_BASE_MS, "loop #2 adopts the live orphan",
+  );
+  assert.ok(adopted, "the same dispatch record was adopted, not finalized");
+  assert.equal(
+    drv2.events().some((e) => e.event === "worker-spawned" && e.task === STDEER_FIXTURE_TASK), false,
+    "⛔ no second dispatch for the same task",
+  );
+
+  process.kill(workerPid, "SIGKILL");
+  await waitFor(
+    () => readOutcomeLines(root).some((o) => o.task === STDEER_FIXTURE_TASK),
+    WAIT_BASE_MS, "the adopting loop books the worker's terminal outcome",
+  );
+  const outcomes = readOutcomeLines(root).filter((o) => o.task === STDEER_FIXTURE_TASK);
+  assert.equal(outcomes.length, 1, `the task's worker round count is still 1 (got ${outcomes.length})`);
+  assert.equal(
+    outcomes.filter((o) => /orphaned worker finalized by reconcile/.test(String(o.failure_reason ?? ""))).length,
+    0,
+    "⛔ no `orphaned worker finalized by reconcile` record was produced",
+  );
+  assert.equal(outcomes[0].adopted_after_exit, true, "the single outcome came from the ADOPTING loop's post-exit pipeline");
+});
+
+test("AC2 负臂 — 先杀 worker 再 reconcile：现状的孤儿 finalize 逐字保留（exited + failed 记录）", async (t) => {
+  const root = makeGitRoot("refresh-orphan-finalize");
+  t.after(() => rmSafe(root));
+  writeProfileCarrier(root);
+  writeTaskFile(root, STDEER_FIXTURE_TASK, "ready");
+  const drv = startStderrTickerLoop(root, STDEER_FIXTURE_TASK);
+  t.after(async () => { await drv.stop(); });
+  await waitFor(
+    () => drv.events().some((e) => e.event === "worker-spawned" && e.task === STDEER_FIXTURE_TASK),
+    WAIT_BASE_MS, "loop #1 dispatches the fixture worker",
+  );
+  const workerPid = drv.events().find((e) => e.event === "worker-spawned" && e.task === STDEER_FIXTURE_TASK).worker_pid;
+  // 同正臂：必须等派发记录落盘（事件先于 upsert）。
+  await waitFor(
+    () => readDispatchStore(dispatchStoreFile(root))[STDEER_FIXTURE_TASK]?.workerPid === workerPid,
+    WAIT_BASE_MS, "the dispatch record is persisted before the forced orphan",
+  );
+
+  process.kill(drv.pid, "SIGKILL");
+  await waitFor(() => drv.child.exitCode !== null, WAIT_BASE_MS, "loop #1 exits");
+  process.kill(workerPid, "SIGKILL");
+  const workerGone = await waitFor(() => !pidAlive(workerPid), WAIT_BASE_MS, "the worker is dead before reconcile");
+  assert.ok(workerGone, "precondition: the worker is dead");
+
+  const beforeStart = JSON.stringify({
+    store: readDispatchStore(dispatchStoreFile(root)),
+    proc: fs.existsSync(`/proc/${workerPid}`),
+    outcomes: readOutcomeLines(root).length,
+  });
+  const drv2 = startStderrTickerLoop(root, STDEER_FIXTURE_TASK);
+  t.after(async () => { await drv2.stop(); });
+  const finalized = await waitFor(
+    () => readOutcomeLines(root).find((o) => o.task === STDEER_FIXTURE_TASK),
+    WAIT_BASE_MS, "loop #2 finalizes the dead orphan",
+  );
+  assert.ok(
+    finalized,
+    `the dead orphan produced an outcome — beforeStart=${beforeStart} ` +
+    `outcomes=${JSON.stringify(readOutcomeLines(root))} ` +
+    `orphan-events=${JSON.stringify(drv2.events().filter((e) => String(e.event).startsWith("orphan")))} ` +
+    `dispatch=${JSON.stringify(readDispatchStore(dispatchStoreFile(root)))}`,
+  );
+  assert.equal(finalized.final_state, "failed", "the finalize arm still books `failed` (⛔ removed by this task)");
+  assert.equal(finalized.orphan_pid_liveness, "exited", "the liveness reading is measured, not assumed");
+  assert.match(String(finalized.failure_reason), /orphaned worker finalized by reconcile/);
 });
 
 // ── AC2/AC3（阶段 3, HTTP 层能取假）: 不带身份 ⇒ 拒；header/tool 参数 ⇒ 可核放行 ───────────────────

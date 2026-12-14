@@ -33,7 +33,7 @@ import {
 // AC-184 自刷新推迟（gap-anchor-self-refresh-defer-while-inflight）：纯判定 + 子进程 harness 都直接 import
 // **本 worktree** 的 driver-anchor.ts（见下面该节头注释：经 `quay driver` 起的 anchor 优先主检出那份内核
 // ⇒ 那条路结构上验不到本 worktree 对它的改动）。
-import { decideRefreshDefer } from "../scripts/driver-anchor.ts";
+import { decideRefreshDefer, shutdownWaitReading } from "../scripts/driver-anchor.ts";
 // ⚠️ 本文件**只剩** anchor 进程边界那半边（收敛 / 心跳判据 / stop --kind / 崩溃边界 / 双派发硬闸）。
 //    「内核源树 + 陈旧 bundle 动作面」那 8 个 test() 已按功能边界拆到 `driver-anchor-bundle.test.mjs`
 //    （gap-ac281-develop-ci-test-job-wallclock-under-30s：`node --test` 只在文件之间并行，单文件 43.1s
@@ -590,4 +590,260 @@ test("AC3④ — store 缺失/不可解析 ⇒ ⛔ 不得当空静默放行：�
     assert.equal(reading.fileState, arm.fileState);
     assert.equal(reading.entries, null, `${arm.tag}: ⛔ 不得把「没读成」伪装成「读到 0 条」`);
   }
+});
+
+// ── AC3（gap-anchor-refresh-loses-inflight-worker-round）：停机/刷新的等待上界 = 派发记录自己的声明 ──
+//
+// 缺陷：kind 循环收到停机请求后，把可脱钩的在飞 worker 留给下一个循环，但**不可脱钩**的条目（机械
+// fan-in 已在跑）必须由它自己等收尾。旧等待上界是写死的 `QUAY_ANCHOR_SHUTDOWN_GRACE_MS`（120s），而
+// suite 是分钟级 ⇒ 宽限到点就退出，in-process 的 fan-in 结果丢失 ⇒ 下一个循环把它当孤儿重跑
+// （`resumed orphan worker … step=ff/step=suite`）或把工作再派一轮。
+//
+// 本节判据（逐条取假）：
+//   ① 纯函数三态：有声明截止 ⇒ 取 max(既有宽限, 该截止)；记录存在但无声明截止 ⇒ 等它收尾（安全上界
+//      复取**既有**接管观察窗，⛔ 不新写字面量）；store 空/读不懂 ⇒ 既有宽限。
+//   ② 集成：一条**无声明截止**的派发记录在盘上、kind 循环 1.5s 才收尾、宽限 300ms ⇒ anchor 必须等到
+//      循环收尾（> 宽限、无 `shutdown grace … exceeded`、`loop-done` marker 落盘）。
+//   ③ 正控制的另一半（改一个量就翻面）：把同一条记录的 `timeoutDeadlineMs` 设成 ~1s ⇒ anchor 在 1s
+//      退出（循环仍未收尾）⇒ 证明上界**来自记录**，不是本任务另立的秒数。
+//   ④ 负控制：store 为空 ⇒ 逐字回到既有宽限（300ms 退出、循环未收尾）。
+
+/** 纯函数：三态上界。入参形状与 `readDispatchStoreClassified` 的输出一致（同 AC2 的 `ok()`）。 */
+test("AC3 判据① — shutdownWaitReading 的三态：声明截止 / 无声明截止 / 空与读不懂各自独立", () => {
+  const now = 1_000_000;
+  const stopAt = now - 100; // 已经停了 100ms
+  const graceMs = 300;
+  const GRACE_DEADLINE = stopAt + graceMs; // 1_000_200
+  const ok = (entries) => ({
+    status: "ok", fileState: "ok", file: "/fixture/.quay/worker-dispatch.json",
+    entries, live: 0, residue: entries.length,
+  });
+  const entry = (timeoutDeadlineMs) => ({
+    taskId: "t", record: { timeoutDeadlineMs }, state: "residue", schema: null,
+  });
+  const call = (reading) => shutdownWaitReading({
+    graceMs, reading, stopRequestedAtMs: stopAt, nowMs: now, noDeadlineFallbackMs: 60_000,
+  });
+
+  // 空 ⇒ 既有宽限（现有行为）。
+  const empty = call(ok([]));
+  assert.equal(empty.source, "grace");
+  assert.equal(empty.deadlineMs, GRACE_DEADLINE);
+
+  // 有声明截止且晚于宽限 ⇒ 取该截止（⛔ 不是宽限）。
+  const declared = call(ok([entry(now + 5_000)]));
+  assert.equal(declared.source, "dispatch-deadline");
+  assert.equal(declared.deadlineMs, now + 5_000);
+  assert.equal(declared.declaredDeadlineMs, now + 5_000);
+
+  // 多条记录 ⇒ 取**最晚**的声明截止（等所有声明的工作收尾）。
+  assert.equal(call(ok([entry(now + 2_000), entry(now + 9_000)])).deadlineMs, now + 9_000);
+
+  // 记录存在但没有一条声明截止（0 = SPEC §4④ 的无超时）⇒ 等它收尾；安全上界 = 既有接管观察窗。
+  const noDeadline = call(ok([entry(0), entry(0)]));
+  assert.equal(noDeadline.source, "dispatch-no-deadline");
+  assert.equal(noDeadline.deadlineMs, stopAt + 60_000);
+
+  // store 读不懂 ⇒ 既有宽限，且 source 是独立取值（⛔ 与「确无在飞」同形）。
+  for (const fileState of ["missing", "unreadable", "malformed"]) {
+    const r = call({ status: "not-evaluated", fileState, file: "/fixture/.quay/worker-dispatch.json", entries: [], live: 0, residue: 0 });
+    assert.equal(r.source, "store-not-evaluated", `${fileState}: 读不懂必须是独立取值`);
+    assert.equal(r.deadlineMs, GRACE_DEADLINE, `${fileState}: 处置 = 既有宽限（⛔ 不当作无在飞、也⛔ 不当作等它收尾）`);
+    assert.equal(r.entries, null, `${fileState}: ⛔ 不得把「没读成」伪装成「读到 0 条」`);
+  }
+});
+
+/** 这一节的夹具根：真 `.quay/` + 只有 drivers.yml 的 plugin/scripts（与 defer 节同形）。推迟关闭
+ *  （`refresh_defer_max_ms: 0`）⇒ 刷新**立刻**发生，本节要测的是刷新之后那段停机等待。 */
+function makeShutdownWaitRoot(tag) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `anchor-shutdown-wait-${tag}-`));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "plugin", "scripts", "drivers.yml"),
+    "version: 1\nanchor:\n  refresh_defer_max_ms: 0\n",
+    "utf8",
+  );
+  return root;
+}
+
+/** 一个「kind 循环要跑 loopMs 才收尾」的 harness：刷新一旦发生，停机等待必须按盘上的派发记录决定
+ *  还要不要等这个循环。`loop-done` marker 是「循环真的收尾了」的直接量（⛔ 不从退出码推）。 */
+function writeShutdownWaitHarness(root, loopMs) {
+  const file = path.join(root, "shutdown-wait-harness.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+import path from "node:path";
+import { runAnchor } from ${JSON.stringify(ANCHOR_SCRIPT)};
+
+const root = process.argv[2];
+const loopMs = Number(process.argv[3]);
+const code = await runAnchor({
+  root,
+  kinds: ["outer"],
+  reconcileMs: 30,
+  restartDelaySecs: 1,
+  maxReconcilePasses: null,
+  logFile: path.join(root, ".quay", "anchor.log"),
+  // 停机不可逆 ⇒ 这条 invoke 的收尾就是「不可脱钩的在飞工作」的替身：它不理会停机请求，
+  // 只能等它自己 resolve。
+  // 它同时落两份载体（与真实 worker 循环同形）：round 记录声明「本条目不可脱钩（机械 fan-in 已在跑）」；
+  // 收尾时写**这一条尝试**的 outcome（completed）。于是「刷新是否吃掉一整轮」可按 AC3 的原文判：
+  // round 载体的 undetachable_workers + outcome 里 0 条 "resumed orphan worker"、该 task 恰好 1 条 outcome。
+  invokeKind: async () => {
+    const task = ${JSON.stringify("gap-shutdown-wait-fan-in")};
+    fs.appendFileSync(
+      path.join(root, ".quay", "worker-round.jsonl"),
+      JSON.stringify({ ts: new Date().toISOString(), round: 1, run_id: "anchor-shutdown-wait-fixture", in_flight: 1, undetachable_workers: [task], detached_workers: [] }) + "\\n",
+      "utf8",
+    );
+    await new Promise((r) => setTimeout(r, loopMs));
+    fs.writeFileSync(path.join(root, ".quay", "loop-done"), String(Date.now()), "utf8");
+    fs.appendFileSync(
+      path.join(root, ".quay", "worker-outcome.jsonl"),
+      JSON.stringify({ ts: new Date().toISOString(), task, final_state: "completed", failure_reason: null, mechanical_fan_in: { step: "ff", outcome: "landed" } }) + "\\n",
+      "utf8",
+    );
+    return 0;
+  },
+  selfRefresh: {
+    stale: () => true,
+    spawnReplacement: () => ({ pid: process.pid, error: null }),
+  },
+});
+process.exit(code);
+`,
+    "utf8",
+  );
+  return file;
+}
+
+/** 跑 harness：返回退出码、日志、耗时与「循环是否真的收尾」。 */
+function runShutdownWaitHarness(root, loopMs, graceMs) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const child = spawn(
+      process.execPath,
+      ["--no-warnings", "--experimental-strip-types", writeShutdownWaitHarness(root, loopMs), root, String(loopMs)],
+      {
+        stdio: ["ignore", "ignore", "pipe"],
+        env: {
+          ...process.env,
+          QUAY_PLUGIN_ROOT: path.join(root, "plugin"),
+          QUAY_ANCHOR_SHUTDOWN_GRACE_MS: String(graceMs),
+        },
+      },
+    );
+    let stderr = "";
+    child.stderr.on("data", (d) => { stderr += String(d); });
+    child.once("exit", (code) => {
+      const logFile = path.join(root, ".quay", "anchor.log");
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
+      resolve({
+        code,
+        stderr,
+        log,
+        elapsedMs: Date.now() - t0,
+        loopDone: fs.existsSync(path.join(root, ".quay", "loop-done")),
+      });
+    });
+  });
+}
+
+/** 写一条派发记录（本节的判据载体）。`timeoutDeadlineMs: 0` = 记录自己声明「无超时」。 */
+function writeShutdownWaitDispatchRecord(root, taskId, timeoutDeadlineMs) {
+  fs.writeFileSync(
+    path.join(root, ".quay", "worker-dispatch.json"),
+    JSON.stringify({
+      [taskId]: {
+        schema: "worker-dispatch-record/v1",
+        taskId,
+        runId: "wk-shutdown-wait-fixture",
+        workerPid: Number.MAX_SAFE_INTEGER,
+        selectorReason: "shutdown wait fixture",
+        startedAtMs: Date.now(),
+        timeoutDeadlineMs,
+        cmdlineFingerprint: `quay-task-worker ${taskId}`,
+      },
+    }, null, 2),
+    "utf8",
+  );
+}
+
+test("AC3 判据② — 派发记录无声明截止 ⇒ 刷新后的停机等循环收尾（⛔ 不再 300ms 就 exiting anyway）", async (t) => {
+  const root = makeShutdownWaitRoot("no-deadline");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeShutdownWaitDispatchRecord(root, "gap-shutdown-wait-fan-in", 0);
+  const loopMs = 1_500;
+  const graceMs = 300;
+  const r = await runShutdownWaitHarness(root, loopMs, graceMs);
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.match(
+    r.log,
+    /shutdown wait extended beyond the 300ms grace — source=dispatch-no-deadline/,
+    `必须留一条具名的延长等待读数（⛔ 静默等）:\n${r.log.slice(-1500)}`,
+  );
+  assert.doesNotMatch(
+    r.log,
+    /shutdown grace 300ms exceeded/,
+    `记录声明「无超时」⇒ ⛔ 不得按 300ms 宽限截断（这正是本任务修的形态）:\n${r.log.slice(-1500)}`,
+  );
+  assert.equal(r.loopDone, true, "the slow loop really finished (its marker landed) — the anchor waited for it");
+  assert.ok(r.elapsedMs >= loopMs, `exit took at least the loop's own ${loopMs}ms (got ${r.elapsedMs}ms)`);
+
+  // AC3 的原文判据：读 round 载体（该条目确实不可脱钩）且 outcome 里 0 条 `resumed orphan worker … step=ff`
+  // / `step=suite`，该 task 的 worker 轮数不增（恰好这一条尝试的 1 条 outcome）。
+  const readJsonl = (name) => {
+    const file = path.join(root, ".quay", name);
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((l) => {
+      try { return [JSON.parse(l)]; } catch { return []; }
+    });
+  };
+  const rounds = readJsonl("worker-round.jsonl");
+  assert.ok(
+    rounds.some((x) => Array.isArray(x.undetachable_workers) && x.undetachable_workers.includes("gap-shutdown-wait-fan-in")),
+    "the round carrier records the entry as undetachable (a mechanical fan-in already running)",
+  );
+  const outcomes = readJsonl("worker-outcome.jsonl");
+  const resumed = outcomes.filter((o) => /resumed orphan worker/.test(String(o.failure_reason ?? "")));
+  assert.equal(resumed.length, 0, `⛔ 0 "resumed orphan worker" records (got ${resumed.length})`);
+  assert.equal(
+    outcomes.filter((o) => o.task === "gap-shutdown-wait-fan-in").length,
+    1,
+    "the task's worker round count did not increase: exactly the one attempt's outcome, no re-dispatch",
+  );
+});
+
+test("AC3 判据③ — 同一场景把记录的 timeoutDeadlineMs 设成 ~1s ⇒ 上界来自记录（1s 后退出，循环仍未收尾）", async (t) => {
+  const root = makeShutdownWaitRoot("declared-deadline");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeShutdownWaitDispatchRecord(root, "gap-shutdown-wait-fan-in", Date.now() + 1_000);
+  const loopMs = 8_000; // 远长于声明截止；anchor 必须在它收尾前退出
+  const graceMs = 300;
+  const r = await runShutdownWaitHarness(root, loopMs, graceMs);
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.match(
+    r.log,
+    /shutdown wait extended beyond the 300ms grace — source=dispatch-deadline, .*declared deadline=/,
+    `延长的成因必须是记录自己声明的截止（⛔ 另一个写死的秒数）:\n${r.log.slice(-1500)}`,
+  );
+  assert.match(r.log, /shutdown grace 300ms exceeded/, "到了声明截止 ⇒ 回到既有的「退出并留痕」路径");
+  assert.equal(r.loopDone, false, "the loop had NOT finished when the anchor gave up (the record's deadline is the bound)");
+  assert.ok(r.elapsedMs >= 900, `waited at least the declared deadline (got ${r.elapsedMs}ms)`);
+  assert.ok(r.elapsedMs < loopMs, `gave up before the ${loopMs}ms loop finished (got ${r.elapsedMs}ms)`);
+});
+
+test("AC3 判据④ — 负控制：store 为空 ⇒ 逐字回到既有宽限（300ms 退出，循环仍未收尾）", async (t) => {
+  const root = makeShutdownWaitRoot("empty-store");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, ".quay", "worker-dispatch.json"), "{}\n", "utf8");
+  const loopMs = 8_000;
+  const graceMs = 300;
+  const r = await runShutdownWaitHarness(root, loopMs, graceMs);
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.doesNotMatch(r.log, /shutdown wait extended/, "无在飞派发 ⇒ ⛔ 不得延长等待");
+  assert.match(r.log, /shutdown grace 300ms exceeded/, "逐字回到既有行为");
+  assert.equal(r.loopDone, false, "the loop was still running when the anchor exited (unchanged behavior)");
 });
