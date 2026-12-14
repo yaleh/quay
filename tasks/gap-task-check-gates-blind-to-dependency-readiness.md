@@ -120,7 +120,7 @@ gap-task-create-dedup-preflight: FAIL — AC and DoD checkboxes complete, but 1 
 exit=1
 ```
 
-### AC1 真实读数（正控制，本仓库 `gap-prompt-compact-pilot`，两个前置均 `done`）
+### AC1 真实读数（正控制，本仓库 `gap-prompt-compact-pilot`，两个依赖均 `done`）
 
 ```
 $ QUAY_NATIVE_TASKS_DIR=/data/home/yale/work/quay/tasks node --experimental-strip-types \
