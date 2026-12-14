@@ -2642,6 +2642,15 @@ function makeCleanClone(prefix) {
   const clone = makeTmp(`${prefix}-clone`);
   const r = spawnSync("git", ["clone", "--no-local", "--branch", "develop", "--single-branch", src, clone], { encoding: "utf8" });
   assert.equal(r.status, 0, `git clone fixture 失败: ${r.stderr}`);
+  // `git clone` **不复制源仓的 local config**（`initRepoInto` 里的 user.name/email 留在 src）⇒ clone 里的
+  // `git commit` 只能靠宿主的 global identity。宿主没有它时（实测：干净 HOME / CI runner）commit 以 128
+  // 失败，而 `gitCmd` 不看退出码 ⇒ 负控测的就成了**未提交的干净 clone**，断言「必须 RED」随机变红——
+  // 即 fixture 失败与「被测对象判错」在记录上同形（硬规则 3b 镜像）。⇒ 身份写进 clone 的 local config，
+  // 且每条 fixture 步骤自证退出码。
+  for (const [k, v] of [["user.name", "d2d-test"], ["user.email", "d2d@example.com"]]) {
+    const c = gitCmd(clone, "config", k, v);
+    assert.equal(c.status, 0, `clone fixture 身份配置失败 (${k}): ${c.stderr}`);
+  }
   return { src, clone };
 }
 
@@ -2671,8 +2680,13 @@ test("CLI 负控 — clone 之后**直接提交** develop 仍 RED（创建括注
   try {
     fs.mkdirSync(path.join(clone, "plugin", "test"), { recursive: true });
     fs.writeFileSync(path.join(clone, "plugin", "test", "x.test.mjs"), "export const x = 1;\n", "utf8");
-    gitCmd(clone, "add", "-A");
-    gitCmd(clone, "commit", "-q", "-m", "test: direct code commit on develop");
+    assert.equal(gitCmd(clone, "add", "-A").status, 0, "fixture: git add 必须成功");
+    const commit = gitCmd(clone, "commit", "-q", "-m", "test: direct code commit on develop");
+    assert.equal(commit.status, 0, `fixture: 直投必须真的发生（⛔ 失败时下面测的就是未提交的干净 clone）: ${commit.stderr}`);
+    // 前提自检：这条**提交**条目确实在 develop 的 reflog 里（与上面正控的「创建条目在场」同一条纪律）
+    const reflog = gitCmd(clone, "log", "-g", "--format=%H%x09%gs", "develop");
+    assert.match(reflog.stdout, /^\S+\tcommit: test: direct code commit on develop$/m,
+      `前提: develop reflog 必须含这条直投条目: ${reflog.stdout}`);
     const r = runChecker(["--root", clone, "--baseline", "develop~1"]);
     assert.equal(r.status, 1, `clone 之后的真直投必须 RED（⛔ 创建括注不得把它洗成 fan-in）: ${r.stdout}${r.stderr}`);
     const out = jsonOut(r);
