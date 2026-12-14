@@ -100,3 +100,13 @@ AC1–AC6 逐条读数（本 worktree，commit b9c964ecd + `git merge develop` �
 - plugin/test/measure-suite-reporter.test.mjs
 - plugin/test/suite-scheduler.test.mjs
 - tasks/gap-fan-in-failure-signature-empty-marker-absorbs-tap.md
+
+## Blocker
+
+**2026-12-14T17:55:47.901Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/full-suite-runner-types.ts plugin/scripts/full-suite-runner.ts plugin/scripts/runner-static-gate.ts plugin/test/full-suite-runner-phases.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded e10630fbf444e25ff98564fbbff133aa86e04b3e observed ffc278e9fbcb9e132b5c97093a1bb1c73c087c6a. The pre-landing checks verified 04edf18535a5b5b013227cd4ad5c34fe9fd07068 on base e10630fbf444e25ff98564fbbff133aa86e04b3e; develop is now ffc278e9fbcb9e132b5c97093a1bb1c73c087c6a. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 04edf18535a5b5b013227cd4ad5c34fe9fd07068 was verified on base e10630fbf444e25ff98564fbbff133aa86e04b3e; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：bcac28bd-42d4-46dc-80fa-ae396e80504d
