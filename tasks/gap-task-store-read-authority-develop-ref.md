@@ -72,7 +72,7 @@ $ grep -m1 '^status:' tasks/LAND-1.md
 status: ready
 $ git show develop:tasks/LAND-1.md | grep -m1 '^status:'
 status: done
-== task_get =="
+== task_get ==
 {"id":"LAND-1","status":"done","readFrom":"merge-target:develop","readFromRef":{"ref":"develop","sha":"84902522657fc310ab3dbfbd9e02856ec62daf30","reason":null}}
 ```
 
@@ -86,7 +86,7 @@ $ task_get(gap-task-store-read-authority-develop-ref)
 {"id":"gap-task-store-read-authority-develop-ref","status":"ready","readFrom":"merge-target:develop",
  "readFromRef":{"ref":"develop","sha":"b03bc6ca0e619ff2fe2d9dd54c68bcdb4ed97b8c","reason":null}}
 $ git -C /data/home/yale/work/quay show develop:tasks/gap-task-store-read-authority-develop-ref.md | grep -m1 '^status:'
-status: ready          （与 task_get 一致；before：旧读面返回同样的 ready 但**没有任何来源字段**）
+status: ready          （与 task_get 一致；before：旧读面返回同样的 ready 但没有任何来源字段）
 ```
 
 ### AC2 逐字读数（盘上有、ref 上没有）
