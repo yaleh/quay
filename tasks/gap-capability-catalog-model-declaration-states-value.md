@@ -1,7 +1,7 @@
 ---
 id: gap-capability-catalog-model-declaration-states-value
 title: capability-catalog-declarations 两条声明把 launcher/model 取值写死（应描述机制而非取值）
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
