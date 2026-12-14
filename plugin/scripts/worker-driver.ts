@@ -8833,13 +8833,18 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       //   `runAutoTightenPass` 自己判「跑不跑」（放宽未启用 ⇒ 返回 null = 本轮没跑该步）。
       step = "auto-tighten";
       autoTightenReading = runAutoTightenPass(rootDir, Date.now());
-      // 簿记合批复位的唯一轮末出口（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）：
-      // 本轮的派生注记（`## Blocker` / 清除）已写盘、提交还留在队列里 ⇒ 这里合成【一条】commit 并
-      // 把 doc 分支推到 develop。⛔ 必须每轮无条件跑（即使本轮没入队：那是空队列的 no-op）——
-      // 跨轮留在主检出里的脏 `tasks/` 会挡住下一次 fan-in 的干净树前置。flush 失败不致命（下一轮
-      // 重试），但**不静默**：failure 落 stderr（队列保留）。
+      // 簿记合批复位的 flush 点（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）：
+      // 派生注记（`## Blocker` / 清除）已写盘、提交还留在队列里 ⇒ 这里合成【一条】commit 并推 develop。
+      // **触发面是事件，不是时间阈值**（硬规则 4 推论二 ⛔ 不自造常数）：
+      //   ① 本轮无在飞（纯空闲轮 —— 没有 fan-in 将至，也没有在飞 worker 会马上结束）；
+      //   ② 每次机械 fan-in 之前（ff-merge 的干净树前置，见 spawn 点）；
+      //   ③ 抛错轮 / 驱动退出（见 catch 与环尾）。
+      // 有在飞时不 flush 是本机制的全部收益来源：注解事件与「轮」同粒度（都在 worker 退出处），
+      // 逐轮 flush 只能合并同一批退出；把 flush 推到【下一次 fan-in 开始】才是「一个 suite 周期内
+      // 只推一次 base」——而在飞 worker 的存在保证下一次 fan-in 很快到来（它自己的结束流水线）。
+      // ⛔ 状态跳变（needs-human / done / 晋升）不经过本队列，仍写盘即提交：权威语义不变。
       step = "flush-bookkeeping";
-      {
+      if (running.length === 0) {
         const flushed = flushBookkeepingCommits(rootDir);
         if (!flushed.committed && flushed.files.length > 0) {
           process.stderr.write(`worker-driver: bookkeeping batch commit failed for [${flushed.files.join(", ")}] — ${pendingBookkeepingFiles(rootDir).length} path(s) still queued\n`);
