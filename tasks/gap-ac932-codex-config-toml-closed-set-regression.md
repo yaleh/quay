@@ -103,3 +103,10 @@ exit=1
 `evaluated=true`；本轮只在既有 phase 模块 `delivery-surface.ts` 内新增两个导出函数并改写 `init.ts` 的一个
 写入助手，未新增模块边，结构与基线一致）。L_G（god-package / 重复抽象）本轮**未测**：按硬规则 4 推论一
 不设数值阈值，故不在此充当读数。
+
+## Blocker
+
+**2026-12-14T03:19:39.636Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
