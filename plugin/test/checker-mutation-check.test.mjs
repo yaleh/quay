@@ -277,3 +277,133 @@ test("AC7: this file declares @test-group engine and imports node:test", () => {
   assert.match(src, /import \{[^}]*test[^}]*\} from "node:test"/);
 });
 
+// ── gap-checker-mutation-fanout-bound: the cap comes from a resource envelope, and the pool obeys it ─
+// The defect these pin: `_run_par_max` / `resolvePoolMax` defaulted to `nproc` (128 on the CI
+// runner) ⇒ the static phase opened every checker at once, each expanding to a process subtree ⇒
+// `fork: retry: Resource temporarily unavailable` + node `Aborted (core dumped)` (run 49217579578).
+// The cap is now ONE derivation in checker-cost-lib.sh (--print-concurrency); these tests read it
+// and measure the pool against it, and prove the pre-fix arm (nproc) opens MORE cases at once.
+
+const COST_LIB = path.join(REPO_ROOT, "plugin/scripts/checker-cost-lib.sh");
+
+function printConcurrency(args = []) {
+  return spawnSync("bash", [COST_LIB, "--print-concurrency", ...args], { encoding: "utf8" });
+}
+
+function rowsOf(text) {
+  const out = new Map();
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    const i = line.indexOf("=");
+    if (i < 0) continue;
+    out.set(line.slice(0, i), line.slice(i + 1));
+  }
+  return out;
+}
+
+test("fanout-bound AC1: --print-concurrency returns a derived cap ≠ nproc, plus the basis reading", () => {
+  const r = printConcurrency();
+  assert.equal(r.status, 0, `the derivation must be evaluable: ${r.stderr}`);
+  const rows = rowsOf(r.stdout);
+  const cap = Number(rows.get("_run_par_max"));
+  const nproc = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  assert.ok(Number.isInteger(cap) && cap >= 1, `_run_par_max must be a positive integer (got ${rows.get("_run_par_max")})`);
+  assert.notEqual(cap, nproc, `the derived cap (${cap}) must NOT be the host processor count (${nproc})`);
+  const basis = rows.get("basis") ?? "";
+  if (basis === "cgroup-envelope") {
+    // The cgroup arm must carry BOTH readings it divides (process + memory envelope).
+    assert.ok(rows.has("pids.max") && rows.has("memory.max"), `cgroup arm must print its readings: ${r.stdout}`);
+    assert.ok(rows.has("proc_cap") && rows.has("mem_cap"), `cgroup arm must print both candidate caps: ${r.stdout}`);
+  } else if (basis.startsWith("host-share:")) {
+    assert.ok(rows.has("nproc"), `host-share arm must print the host reading it divides: ${r.stdout}`);
+    assert.ok(rows.has("host_share"), `host-share arm must print the declaration it read: ${r.stdout}`);
+  } else if (basis.startsWith("env:")) {
+    assert.ok(rows.has("STATIC_CHECK_CONCURRENCY"), `env arm must print the declared cap: ${r.stdout}`);
+  } else {
+    assert.fail(`unknown/unreported basis: ${JSON.stringify(basis)} (输出: ${r.stdout})`);
+  }
+});
+
+test("fanout-bound: the case pool reads the SAME cap as the bash pool (one derivation, no second copy)", async () => {
+  const { derivePoolMaxFromAuthority } = await import(path.join(REPO_ROOT, "plugin/scripts/checker-mutation-check.ts"));
+  const exported = printConcurrency(["--value"]).stdout.trim();
+  assert.match(exported, /^[0-9]+$/, `the authority must yield a bare integer (got ${JSON.stringify(exported)})`);
+  assert.equal(String(derivePoolMaxFromAuthority()), exported,
+    "checker-mutation-check.ts must consume checker-cost-lib.sh's number, never derive its own");
+});
+
+/** Peak overlap of the intervals each case reported, in ns timestamps (S start / E end). */
+function peakOverlap(text) {
+  const events = [];
+  for (const line of text.split("\n")) {
+    const m = /^([SE]) (\d+)$/.exec(line.trim());
+    if (m) events.push({ kind: m[1], ts: Number(m[2]) });
+  }
+  // End-before-start on ties: a case finishing at the same instant another starts is not overlap.
+  events.sort((a, b) => a.ts - b.ts || (a.kind === "E" ? -1 : 1));
+  let active = 0;
+  let peak = 0;
+  for (const e of events) {
+    active += e.kind === "S" ? 1 : -1;
+    if (active > peak) peak = active;
+  }
+  return peak;
+}
+
+/** Run the REAL case pool over 89 `sleep 1` fixture cases at an explicit cap; return peak overlap. */
+async function measurePoolPeak(cap, tmp) {
+  const names = Array.from({ length: 89 }, (_, i) => `fanout-fixture-${String(i).padStart(3, "0")}`);
+  const casesDir = path.join(tmp, "plugin", "scripts", "checker-mutation-cases");
+  fs.mkdirSync(casesDir, { recursive: true });
+  const events = path.join(tmp, `events-${cap}.txt`);
+  fs.writeFileSync(events, "");
+  for (const n of names) {
+    fs.writeFileSync(
+      path.join(casesDir, `${n}.sh`),
+      `#!/usr/bin/env bash\nset -u\nprintf 'S %s\\n' "$(date +%s%N)" >> ${JSON.stringify(events)}\nsleep 1\nprintf 'E %s\\n' "$(date +%s%N)" >> ${JSON.stringify(events)}\nexit 0\n`,
+    );
+  }
+  const { runCases } = await import(path.join(REPO_ROOT, "plugin/scripts/checker-mutation-check.ts"));
+  const ctx = {
+    root: tmp,
+    casesDir,
+    testSh: path.join(tmp, "scripts", "test.sh"),
+    staticGate: path.join(tmp, "plugin/scripts/gate.ts"),
+    workflowsDir: path.join(tmp, ".github", "workflows"),
+  };
+  const manifest = { checkers: names, runStatic: new Set(names), ci: new Set() };
+  const prev = process.env.CHECKER_MUTATION_PARALLEL;
+  process.env.CHECKER_MUTATION_PARALLEL = String(cap);
+  let outcome;
+  try {
+    outcome = await runCases(ctx, manifest, { json: true, onlyCsv: names.join(","), metaInject: "" });
+  } finally {
+    if (prev === undefined) delete process.env.CHECKER_MUTATION_PARALLEL;
+    else process.env.CHECKER_MUTATION_PARALLEL = prev;
+  }
+  assert.equal(outcome.errorNames.length, 0, `fixture cases must not error: ${JSON.stringify(outcome.errorNames)}`);
+  assert.equal(outcome.executed.length, 89, "all 89 fixture cases must have run");
+  return peakOverlap(fs.readFileSync(events, "utf8"));
+}
+
+test("fanout-bound AC2: 89-case pool peak ≤ the derived cap, and the old nproc cap opens MORE", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-fanout-"));
+  tmpDirs.push(tmp);
+  const derivedText = printConcurrency(["--value"]).stdout.trim();
+  assert.match(derivedText, /^[0-9]+$/, `the derivation must yield a cap (got ${JSON.stringify(derivedText)})`);
+  const derived = Number(derivedText);
+  const nproc = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+
+  const boundedPeak = await measurePoolPeak(derived, tmp);
+  assert.ok(boundedPeak <= derived, `pool peak ${boundedPeak} must never exceed the derived cap ${derived}`);
+  assert.ok(boundedPeak >= 2, `the pool must actually run cases concurrently (peak was ${boundedPeak})`);
+
+  if (nproc > derived) {
+    const nprocPeak = await measurePoolPeak(nproc, tmp);
+    assert.ok(nprocPeak > boundedPeak,
+      `the pre-fix cap (nproc=${nproc}) must open MORE cases at once than the derived cap (${derived}): nproc peak ${nprocPeak} vs derived peak ${boundedPeak}`);
+    assert.ok(nprocPeak <= Math.min(89, nproc), `nproc-arm peak ${nprocPeak} must not exceed min(89, nproc=${nproc})`);
+  }
+});
+
+
