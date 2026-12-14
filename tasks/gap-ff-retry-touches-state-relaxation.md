@@ -1,7 +1,7 @@
 ---
 id: gap-ff-retry-touches-state-relaxation
 title: ff 失败重派的 touches 放宽仅对最新可识别 ff failure 且仍领先 merge target 的任务生效
-status: ready
+status: done
 labels:
   - gap
   - touches-orthogonality
@@ -263,12 +263,74 @@ EXIT=0
 —— 它要求目标项目（ccu）的 `.quay/config.yml` 被人显式改成 `live` 并重启 worker driver。本任务只交付
 判定与测试面；该读数留待外部触发后从 `worker-round.jsonl` / `relaxed-dispatch.jsonl` 回读。
 
+### 附带修复 — AC-367 的 live 夹具补 ff-retry 状态资格前置（第二次落地轮，2026-12-14）
+
+上一轮 suite 的唯一红灯在 `plugin/test/touches-relax-auto-tighten.test.mjs` 的 AC5(c)
+（AC-367 的用例，不是环境抖动 —— 本轮已在同一 worktree 复现后才动手）：
+`闸关 ⇒ 同一候选被放宽、保留（实得 kept=[]，blockedBy=overlap-shared）`。
+真因是**语义**的：该用例的候选 fixture 没有任何 ff 失败历史，而本任务按 2026-12-14 裁定把 live 的
+`overlap-shared` 放宽面**收窄**成「确实在重试落地的 ff-failure 任务」——于是它不再是「本可放宽的候选」。
+
+修法**只补前置**、不改 AC-367 的双向断言（`relax_halted=false` ⇒ 放宽；`=true` ⇒ 首个不满足者是
+`relax-not-halted`）：给同一个 fixture 加两条**真实直接量** ——（i）真 git 仓库里
+`task/gap-live-cand` 相对 `develop` 领先 1 条提交；（ii）`.quay/worker-outcome.jsonl` 最新一条是
+`exited-not-landed` + `mechanical_fan_in{outcome:"red",step:"ff"}`。
+反方向（无 ff 历史 ⇒ 仍被 `overlap-shared` 挡）由本任务 AC2 承接，故该用例对 `relax_halted` 的
+判别力未削弱。`plugin/test/touches-relax-auto-tighten.test.mjs` 因此进入本任务 `## Touches`。
+
+```text
+$ node --experimental-strip-types --test --test-reporter=tap plugin/test/touches-relax-auto-tighten.test.mjs
+ok 4 - AC5(c) — relax_halted:true ⇒ live 下本可放宽的候选被滤掉；负控制：清成 false ⇒ 同一候选被放宽
+# tests 10
+# pass 10
+# fail 0
+```
+
+### 第二次落地轮 — 回归读数（2026-12-14T04:31Z）
+
+develop = `e7f0dfe78`（本轮 merge 的 develop parent，之后 develop 未移动）；scoped-gate 缓存按该 sha 记录。
+
+```text
+$ node --test --test-reporter=tap plugin/test/touches-relax-live-predicate.test.mjs plugin/test/worker-driver.test.mjs
+# tests 179
+# pass 178
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+
+$ node --test --test-reporter=tap plugin/test/touches-relax-auto-tighten.test.mjs
+ok 4 - AC5(c) — relax_halted:true ⇒ live 下本可放宽的候选被滤掉；负控制：清成 false ⇒ 同一候选被放宽
+# tests 10
+# pass 10
+# fail 0
+
+$ npx tsc --noEmit -p tsconfig.json
+# exit 0（无输出）
+
+$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-ff-retry-touches-state-relaxation --worktree /data/home/yale/work/quay-worktrees/gap-ff-retry-touches-state-relaxation --merge-target develop
+ANTI-DRIFT OK: task gap-ff-retry-touches-state-relaxation — 6 actual file(s), all within declared Touches (6 glob(s))
+
+$ bash scripts/test.sh --for-task gap-ff-retry-touches-state-relaxation --allow-thin
+ℹ tests 292
+ℹ suites 0
+ℹ pass 291
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 35891.819179
+tmp-root-telemetry: root=/tmp/quay-suite-4096127-X4aGBk created=10 reaped=10 leaked=0 evaluated=true
+EXIT=0
+```
+
 ## Touches
 
 - plugin/scripts/driver-filters.ts
 - plugin/scripts/worker-driver.ts
 - plugin/test/touches-relax-live-predicate.test.mjs
 - plugin/test/worker-driver.test.mjs
+- plugin/test/touches-relax-auto-tighten.test.mjs
 - tasks/gap-ff-retry-touches-state-relaxation.md
 
 ## Dark Axis
