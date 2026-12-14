@@ -3921,7 +3921,7 @@ export function main(argv = process.argv.slice(2)): number {
         } ` +
         `capacity=${
           doc.effectiveCapacity.evaluated
-            ? `${doc.effectiveCapacity.verdict} (slotHoursRatio=${fmtNum(doc.effectiveCapacity.slotHoursRatio)})`
+            ? `${doc.effectiveCapacity.verdict} (slotHoursRatio=${formatNum(doc.effectiveCapacity.slotHoursRatio)})`
             : `NOT-EVALUATED (${doc.effectiveCapacity.reason})`
         } ` +
         `experiments=${

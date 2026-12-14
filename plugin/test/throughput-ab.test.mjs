@@ -2020,3 +2020,17 @@ test("(c11) carriersRoot: the capacity reading follows an EXPLICIT workspace, no
   assert.equal(buildCarrier(buildOpts(empty, artifact)).effectiveCapacity.reason, CAPACITY_REASON.roundCarrierMissing,
     "without carriersRoot the same fixture has no capacity carrier — the arm is a real control");
 });
+
+test("(c12) the CLI summary reports the verdict when capacity IS evaluated (the other half of the ternary)", (t) => {
+  // The write-guard arms run `main` on fixtures with NO capacity carrier, so the summary's
+  // `capacity=...` TRUE branch was never evaluated there — a defect in that branch survives every one
+  // of them. This arm runs the documented command against a fixture that HAS the carriers.
+  const { repo, artifact } = buildCapacityFixture(t);
+  const out = path.join(mkOutDir(t), "throughput-ab.json");
+  const res = runMain(mainArgs(out, repo, artifact));
+  assert.equal(res.code, 0, `the CLI must succeed on a capacity-evaluated fixture; stderr=${res.stderr}`);
+  assert.match(res.stdout, /capacity=comparable \(slotHoursRatio=/, `summary must report the verdict; got ${res.stdout}`);
+  const written = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.equal(written.effectiveCapacity.evaluated, true);
+  assert.equal(written.effectiveCapacity.verdict, "comparable");
+});
