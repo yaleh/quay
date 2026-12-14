@@ -38,15 +38,58 @@ merge — route red-window-triage through the guarded writer
 - statement: 修复后 `semantic-dedup-scan|write-state-unguarded-on-full-suite-state` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-14T13:25:40.574Z
 
+## 处置（disposition：修掉，不是「已注意到」）
+
+缺陷本体：`red-window-triage.ts` 自带一个私有 `writeState(file, state)`，直接调 `writeJsonAtomic` ——
+读盘 → `applyTriage`/`recordVerdict` → 写回，中间无代数（runId）比较。于是 `--partition` /
+`--record-verdict` 与一轮正在跑的 suite 并发时是 last-write-wins：写者拿的是**已被取代**的那次读，
+它会把新 runner 的 `running`（或早红）状态覆盖掉，且新 runner 的终态守卫随后读到外来 runId 就静默丢写。
+`runner-state-write.ts` 的 `writeStateGuarded` 本来就是为此存在（runId 代数守卫），差异只在
+red-window-triage 自己另开了一个不设防的写口。
+
+修法（requested action 的逐字落地）：
+- `plugin/scripts/red-window-triage.ts` — 删掉私有 `writeState`，两条写路径统一经
+  `persistTriagedState` → `writeStateGuarded`。**拒绝写不再伪装成成功**（硬规则 3b）：守卫返回 false 时
+  退出码 **3**，stderr 打印两个代数（on-disk runId 与 triaged runId）并写明「NOT recorded」，
+  而不是在旧文件上打一行 in-family/not-in-family 的成功输出。
+- `plugin/scripts/runner-state-write.ts` — `writeState` / `writeStateGuarded` 由 `void` 改为返回
+  `boolean`（true=落地，false=被代数守卫拒绝）。`full-suite-runner.ts` 的既有调用点忽略返回值，
+  行为不变（已在改动中核对）。
+
+判据实跑（本 worktree）：
+- `node --test plugin/test/red-window-triage.test.mjs plugin/test/writestate-single-implementation.test.mjs`
+  → `tests 17 / pass 17 / fail 0`。新增读：守卫对旧代数返回 false 且文件未被覆盖（含 fail-open 旧载体臂）、
+  CLI `--partition` 保持本轮 runId、拒绝诊断点名真实 on-disk 代数、以及**位置判据**（`codeOnlyText`
+  屏蔽注释后 `red-window-triage.ts` 中 `writeJsonAtomic(` 计数 = 0、`writeStateGuarded(` 存在；负臂：
+  同谓词对 pre-fix 形状计 1、对仅提及该 token 的注释计 0）。
+- `writestate-single-implementation.test.mjs` 的 per-entry 委托模式改为 `writeStateGuarded(`（更强，
+  不是豁免）；rename/plain-write 两条读数不变，仍禁止在本文件里再造第二份原子写。
+- scoped 门（driver fan-in 的同一命令）：`bash scripts/test.sh --for-task <id> --allow-thin` → exit 0，
+  `tests 14 / pass 14 / fail 0`（合并 develop 之后重跑）。
+
+硬规则 5b 扫描（同一载体、同一原则的其它适用点，实测枚举，不是抽查）：
+`<root>/.quay/full-suite-state.json` 的直接原子写共 **4** 处 ——
+`runner-state-write.ts:70`（守卫本体）、`suite-state-trigger.ts:1119`（`writeCrashState`，自带
+「仍是在飞且 runId 相同」守卫）、`suite-state-trigger.ts:1545`（`writeSuiteState`，测试/夹具辅助）、
+`mirror-full-suite-state.ts:148`（`writeMirrorState`，写本身不设防，但调用方 `shouldSkipMirrorWrite`
+在「非终态=有轮在飞」时跳过写，是另一条已声明的机制）。**red-window-triage 已不在该名单上**，
+其余无未设防写者。
+
+## ADR-007 dark-axis
+- L_G archguard: cycles=0, maxScc=1（`archguard_detect_cycles`，outputScope=package，projectRoot /data/home/yale/work/quay；快照 head 05f2c9f5）
+- L_D 该轴仍暗,理由:本改动只在 plugin/scripts/ 同一目录内新增一条 import 边（red-window-triage → runner-state-write），不跨 package/目录边界；仓库内已无独立 L_D 探针（git-lens 脚本集已退役），只有上面的目录级 L_G 读数可测
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `write-state-unguarded-on-full-suite-state`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797254740574`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `write-state-unguarded-on-full-suite-state`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797254740574`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/red-window-triage.ts`
 - `plugin/scripts/runner-state-write.ts`
+- `plugin/test/red-window-triage.test.mjs`
+- `plugin/test/writestate-single-implementation.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md`
