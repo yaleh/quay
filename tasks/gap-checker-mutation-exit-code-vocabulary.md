@@ -1,7 +1,7 @@
 ---
 id: gap-checker-mutation-exit-code-vocabulary
 title: checker-mutation-check 对「未评估」发 exit 2，而 run_checker 只把 3 当第三态 ⇒「没评估成」被读成「判据红」
-status: todo
+status: ready
 labels:
   - gap
   - defect
