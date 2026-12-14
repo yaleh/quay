@@ -1607,9 +1607,11 @@ export function syncDocDevelopBidirectional(root: string, docBranch: string | nu
 // 合成一条 commit 再由调用方同步一次。
 //
 // ⛔ 不是「第二真相源」：盘上文件仍是唯一真相（写盘在入队之前已完成），队列只持有「哪些路径还没
-// 提交」这一簿记事实，落盘即清空。⛔ 不跨轮累积——调用方每轮（以及每次跑机械 fan-in 之前、驱动
-// 停机之前）必须 flush：主检出留一个跨轮的脏 `tasks/` 会挡住 `fan-in-ff-merge.sh` 的干净树前置
-// （memory uncommitted-promotion-blocks-fan-in-clean-tree），那正是本机制要减少的失败。
+// 提交」这一簿记事实，落盘即清空。flush 由**事件**触发、⛔ 不由时间阈值触发（硬规则 4 推论二）：
+// ① 每次机械 fan-in 之前（ff-merge 的前置是主检出干净树 —— memory
+// uncommitted-promotion-blocks-fan-in-clean-tree，那正是本机制要减少的失败）；② 抛错轮与驱动退出；
+// ③ 无在飞的空闲轮。有在飞时不 flush 就是全部收益：注解事件与「轮」同粒度（都在 worker 退出处），
+// 把 flush 推到下一次 fan-in 开始，等价于「一个 suite 周期最多推进一次 base」。
 //
 // 三态返回（硬规则 3b）：`{committed:false, files:[]}` = 空队列（无物可提交，不是失败）；
 // `{committed:false, files:[…]}` = 有物但 git 提交失败（调用方必须看得见这个区别）。
@@ -1673,7 +1675,11 @@ export function flushBookkeepingCommits(root: string): { committed: boolean; fil
   const committed = commitTaskFiles(root, files, message);
   if (!committed) return { committed: false, files, message };
   BOOKKEEPING_QUEUE.delete(root);
-  propagateDocBranchToDevelop(root);
+  // ⛔ 只在 develop 已存在时推进它：`git push . <doc>:develop` 会【凭空创建】develop ref，而在
+  // fixture / 第三方 checkout 里「没有 develop」是真实状态，凭空造一条会让 fan-in 的 merge target
+  // 从「不存在（落地必然失败）」变成「存在」，即簿记 flush 悄悄改变了落地判定（实测：worker-driver
+  // 的 exit-0-not-landed 家族因此从 exited-not-landed 变 completed）。生产里 develop 恒在 ⇒ 行为不变。
+  if (revParse(root, "develop") !== null) propagateDocBranchToDevelop(root);
   return { committed: true, files, message };
 }
 
