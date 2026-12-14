@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-ff-failure-touches-starvation
 title: ff 失败后 touchesDisjointOrAged 把重派饿了 87h：三个放宽方向与待裁定问题（只读 finding）
-status: needs-human
+status: done
 labels:
   - gap
   - touches-orthogonality
