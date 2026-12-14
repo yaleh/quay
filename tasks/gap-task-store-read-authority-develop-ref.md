@@ -54,6 +54,7 @@ changed: 人裁定 C=(a) merge-target ref 为权威载体；本任务只改读�
 
 ## Touches
 
+- packages/quay/src/kernel/task-read-authority.ts
 - packages/quay-native/src/store.ts
 - packages/quay-native/src/mcp-server.ts
 - plugin/scripts/task-schema.ts
