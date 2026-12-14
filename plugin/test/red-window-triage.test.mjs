@@ -14,6 +14,11 @@
 //   - unverifiedFamilyFailures: the band — an in-family failure without isolate_rerun is red.
 //   - CLI --partition / --record-verdict / --band.
 //
+// Plus the GENERATION-GUARD readings (finding `write-state-unguarded-on-full-suite-state`, routine
+// `semantic-dedup-scan`): the triage writes the suite state through runner-state-write.ts's guarded
+// writer, so a triage computed against a SUPERSEDED round is refused (and says so) instead of
+// clobbering the live runner's state.
+//
 // Run:
 //   scripts/test.sh plugin/test/red-window-triage.test.mjs
 
@@ -26,6 +31,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { scanFamily } from "../scripts/known-load-sensitive.ts";
+import { readStateRunId, writeStateGuarded } from "../scripts/runner-state-write.ts";
+import { codeOnlyText } from "../scripts/source-text-lib.ts";
 import {
   partitionFailure,
   partitionFailures,
@@ -33,6 +40,7 @@ import {
   applyTriage,
   recordVerdict,
   unverifiedFamilyFailures,
+  refusedMessage,
 } from "../scripts/red-window-triage.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -160,6 +168,80 @@ test("AC6 — unverifiedFamilyFailures counts in-family failures WITHOUT an isol
 
   const { state: triaged } = applyTriage(state, family, REPO_ROOT);
   assert.equal(unverifiedFamilyFailures(triaged.failures).length, 0, "after triage every in-family failure carries isolate_rerun");
+});
+
+// ── generation guard (finding `write-state-unguarded-on-full-suite-state`) ─────────────────────────
+// The state file has ONE writer family — runner-state-write.ts's runId generation guard. The triage
+// used to keep a private `writeState` that called writeJsonAtomic directly (last-write-wins), so a
+// --partition/--record-verdict racing a live round could clobber the runner's newer state. These
+// three readings pin the merge: (1) the guarded writer REFUSES a superseded generation and says so,
+// (2) the CLI's own write path preserves the round's runId, (3) the triage source carries NO
+// unguarded writer (positional — comments blanked by the shared codeOnlyText, so the prose that
+// describes the merge cannot satisfy it).
+
+test("guard — writeStateGuarded REFUSES a superseded generation's write and reports it (not a silent drop)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwt-guard-"));
+  _createdDirs.push(dir);
+  const file = path.join(dir, "full-suite-state.json");
+  writeState(file, { state: "running", runId: "run-B", failures: [] });
+  // A triage verdict computed against the SUPERSEDED round (run-A) must not land on run-B's file.
+  const stale = writeStateGuarded(file, { state: "red", runId: "run-A", failures: [{ line: "not ok 1 - x" }] });
+  assert.equal(stale, false, "a stale-generation write must be REFUSED — false is the 'not recorded' value");
+  assert.equal(readState(file).runId, "run-B", "the current round still owns the file");
+  assert.equal(readState(file).state, "running", "the running state was not clobbered by the stale verdict");
+  // Positive control: the CURRENT generation's write still lands (the guard is not fail-closed).
+  const fresh = writeStateGuarded(file, { state: "red", runId: "run-B", failures: [] });
+  assert.equal(fresh, true, "the current round's own write lands");
+  assert.equal(readState(file).state, "red");
+  assert.equal(readStateRunId(file), "run-B");
+  // …and a legacy state with NO runId never blocks a write (fail-open, the guard's documented arm).
+  writeState(file, { state: "red", reason: "failed", failures: [] });
+  assert.equal(writeStateGuarded(file, { state: "red", runId: "run-C", failures: [] }), true, "a runId-less legacy state is fail-open");
+});
+
+test("guard — CLI --partition preserves the round's runId (the triage never invents a generation)", () => {
+  const file = tmpState({
+    state: "red",
+    reason: "failed",
+    runId: "run-A",
+    failures: [{ line: "not ok 1 - x", file: "plugin/test/cold-start-skill.test.mjs" }],
+  });
+  const r = runCli(["--partition"], file);
+  assert.equal(r.status, 0, "the round is still current — the write lands: " + r.stdout + r.stderr);
+  assert.equal(readState(file).runId, "run-A", "the triage writes under the SAME generation it read (the guard can therefore refuse only a real race)");
+});
+
+test("guard — positional pin: the triage source has NO unguarded state writer", () => {
+  const code = codeOnlyText(fs.readFileSync(TS, "utf8"));
+  assert.ok(
+    code.includes("writeStateGuarded("),
+    "red-window-triage must route its state write through writeStateGuarded (runner-state-write.ts)",
+  );
+  assert.equal(
+    (code.match(/writeJsonAtomic\s*\(/g) ?? []).length,
+    0,
+    "a direct writeJsonAtomic call in the triage is an UNGUARDED write — the exact clobber window this task closed",
+  );
+  // Negative control (hard rule 2's other half): the predicate DOES fire on the pre-fix shape, and
+  // a comment merely MENTIONING the token does not (the header prose names writeStateGuarded).
+  const preFix = `import { writeJsonAtomic } from "./write-json-atomic.ts";\nfunction writeState(f, s) { writeJsonAtomic(f, s); }`;
+  assert.equal((codeOnlyText(preFix).match(/writeJsonAtomic\s*\(/g) ?? []).length, 1, "pre-fix shape is detected");
+  assert.equal(
+    (codeOnlyText(`// we used to call writeJsonAtomic(f, s) here\nconst keep = 1;`).match(/writeJsonAtomic\s*\(/g) ?? []).length,
+    0,
+    "a comment mention must not fire (positional, not keyword)",
+  );
+});
+
+test("guard — the refusal diagnostic names the REAL on-disk generation (not just the triaged one)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwt-refuse-"));
+  _createdDirs.push(dir);
+  const file = path.join(dir, "full-suite-state.json");
+  writeState(file, { state: "running", runId: "run-B", failures: [] });
+  const msg = refusedMessage("--partition", file, "run-A");
+  assert.ok(msg.includes("run-B"), `the message must name WHO OWNS the file now: ${msg}`);
+  assert.ok(msg.includes("run-A"), `…and which generation's triage was dropped: ${msg}`);
+  assert.ok(/NOT recorded/.test(msg), `the message must say the record did not land (硬规则 3b): ${msg}`);
 });
 
 // ── CLI (hermetic state file) ───────────────────────────────────────────────────────────────────────
