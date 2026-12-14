@@ -136,6 +136,8 @@ goal_ac: AC-265
 - **AC 标注形态修正（本轮的机械真因）**：上一轮的 `（待外部）` 后面还跟着解释文字，而 `isExternalVerificationItem` 的锚点是**句末**（`（待外部）\\s*[。.]*\\s*$`）⇒ fan-in 的 AC 闸读成「含非待外部项」，worker 短路成 exited-not-landed。本轮把解释移到标注**之前**、让每个外部项以 `（待外部）` 收尾；`fan-in-ac-completion-gate.ts --json` 复核 = `status:"pass-external", checked 2/5`。
 - **本轮不把 AC1/AC2/AC3① 报成绿**：它们仍是 `- [ ]` + `（待外部）`（pass-external 形态：只能由落地后的真实 develop CI run 补证）。若落地后 CI 仍红，standing 的 AC-265 判据会继续 exit 1 并按机制重新立案，不会被本任务声称完成。
 
+- L_D import-graph-check（ADR-007 暗轴记录；本轮 scoped 门内的真实读数）：valueSccs=0 typeSccs=0 reverseEdges=0（与 headBaseline 一致，无新增环/反向边）。本任务只改测试夹具与 resource-gate.sh，未新增 import 边 ⇒ L_D 未退化。
+
 ## Touches
 
 - tasks/gap-ci-suite-host-parity-root-container.md
