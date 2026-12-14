@@ -226,7 +226,7 @@ export {
 // AC152：派发前过滤的【可组合谓词列表】单一实现（driver-filters.ts）。worker 的派发环消费
 // applyTaskFilters（函数级复用，⛔ 不各写一遍）。readTaskStatus 亦上收到 driver-filters.ts，
 // 本文件 re-export 保持旧 import 面（worker-driver.test.mjs / computeLandingState 等）。
-import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
+import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, taskBranchAheadOf, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
 export { readTaskStatus, lastExitedNotLandedReason, exitedNotLandedAttempts, WORKER_OUTCOME_REL } from "./driver-filters.ts";
 // GOAL-037（AC-366）：放宽账本的【写入器】与【读取器】（AC-363）。⛔ 路径字面量只经它的
 // `RELAXED_DISPATCH_REL`；⛔ 本文件不复写第二份 jsonl 解析（名额 / 「不连锁」的读数源 = 它的
@@ -1535,11 +1535,13 @@ export function isSigtermExitCode(exitCode: number | null): boolean {
 
 /** 该 task 分支相对 develop 是否有提交（直接量、可取假）：`git log develop..task/<id>` 非空 ⇒ 有实现
  *  产出（worker 在 worktree 里提交过）；空 ⇒ 零提交无产出。读失败（非 git 仓库 / develop 或 task/<id>
- *  分支不存在 / git 错误）⇒ null（硬规则 3b：读不懂 ≠ 无产出，⛔ 不得当「零提交」清掉）。 */
+ *  分支不存在 / git 错误）⇒ null（硬规则 3b：读不懂 ≠ 无产出，⛔ 不得当「零提交」清掉）。
+ *  gap-ff-retry-touches-state-relaxation：git 读法上收到 `driver-filters.ts` 的
+ *  `taskBranchAheadOf(root, taskId, mergeTarget)`（touches 谓词的 ff-retry 资格要按**实际 merge target**
+ *  读同一件事，而 driver-filters 不能反向 import 本文件——值环）。本函数是它 `mergeTarget="develop"`
+ *  的薄委托：三态、语义与改动前逐字相同（既有调用方/测试仍从这里取名）。 */
 export function taskBranchHasCommits(root: string, taskId: string): boolean | null {
-  const r = spawnSync("git", ["-C", root, "log", `develop..task/${taskId}`, "--oneline"], { encoding: "utf8" });
-  if (r.status !== 0 || r.error) return null;
-  return String(r.stdout ?? "").trim().length > 0;
+  return taskBranchAheadOf(root, taskId, "develop");
 }
 
 /** `task/<id>` 分支 tip 的读数 —— **三态**（硬规则 3b：读不懂不得与「分支已消失」同形）。
@@ -8533,6 +8535,11 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
             relaxedTaskIds: relaxLedger.records.map((r) => r.task),
             relaxedLedgerMalformed: relaxLedger.malformed.length,
             relaxHalted,
+            // gap-ff-retry-touches-state-relaxation：touches 谓词的 ff-retry 资格要核**该任务的实际
+            // merge target**（goal 分支任务的落点不是 develop）。解析经 `resolveTaskMergeTarget` ——
+            // goal 分支 mergeTarget 的单一解析函数（⛔ driver-filters 不去重写那条 goal 解析链）。
+            // `null`（读不出）由谓词 fail-closed 处理：资格不成立 ⇒ 保持阻塞。
+            mergeTargetFor: (id) => resolveTaskMergeTarget(id, rootDir),
           }),
           undefined,
           (e) => filterSink.push(e),

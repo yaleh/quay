@@ -188,6 +188,9 @@ import { suiteLockBase, suiteLockSlotPaths } from "../scripts/suite-lock-slots.t
 // gap-worker-driver-retry-cap-not-wired：retryExhausted 集合的生产函数单一真相源（driver-filters.ts），
 // 两 driver 共用（⛔ 非平行副本）。AC3 用同一函数身份证 promotion 不回归。
 import { advanceRetryCap, markNeedsHuman, RETRY_CAP_DEFAULT, applyTaskFilters, makeFilterContext } from "../scripts/driver-filters.ts";
+// gap-ff-retry-touches-state-relaxation：git 分支领先读数按**实际 merge target** 取（touches 谓词的
+// ff-retry 资格用；`taskBranchHasCommits` 是它在 develop 上的薄委托）。
+import { taskBranchAheadOf, latestWorkerOutcome, ffRetryRelaxEligible } from "../scripts/driver-filters.ts";
 import { advanceRetryCap as promoAdvanceRetryCap, markNeedsHuman as promoMarkNeedsHuman, MAX_FIX_RETRIES_DEFAULT } from "../scripts/promotion-driver.ts";
 import { bundleEntries } from "../../packages/quay/scripts/build-plugin-dist.mjs";
 // gap-fan-in-merge-target-hardcoded-develop-blocks-third-party-landing: the AC4 e2e drives the REAL
@@ -2331,6 +2334,81 @@ test("taskBranchHasCommits — tri-state: has commits / zero commits / unreadabl
   runGit(wtPath, ["add", "impl.txt"]);
   runGit(wtPath, ["commit", "-q", "-m", "wip impl"]);
   assert.equal(taskBranchHasCommits(root, "gap-tb"), true, "one commit beyond develop ⇒ true");
+});
+
+// ── gap-ff-retry-touches-state-relaxation：touches 谓词的 ff-retry 状态资格 ─────────────────────────
+// 三件的读法都在 driver-filters（predicate 所在模块），本文件核的是**生产面**那两件：分支领先读数
+// 必须按【实际 merge target】取（goal 分支任务落点不是 develop），以及 `taskBranchHasCommits` 确实
+// 只是它在 develop 上的薄委托（⛔ 第二份 bits of git log）。§AC1-AC4 的谓词行为测在
+// touches-relax-live-predicate.test.mjs。
+
+test("taskBranchAheadOf — 相对【实际 merge target】取读数；target 读不出 ⇒ null（⛔ 不回落 develop）", (t) => {
+  const root = makeGitRoot("tbao");
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}-tbao`);
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+  writeTaskFile(root, "gap-tbao", "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-tbao", wtPath]);
+  // 目标分支不存在 ⇒ 读不出（⛔ 不是 false「零提交」）。
+  assert.equal(taskBranchAheadOf(root, "gap-tbao", "goal/nope"), null, "merge target absent ⇒ null");
+  assert.equal(taskBranchAheadOf(root, "gap-tbao", "develop"), false, "zero commits beyond develop ⇒ false");
+
+  fs.writeFileSync(path.join(wtPath, "impl.txt"), "wip\n");
+  runGit(wtPath, ["add", "impl.txt"]);
+  runGit(wtPath, ["commit", "-q", "-m", "wip impl"]);
+  // 任务 tip 领先 develop，但 goal/G1 已含该 tip ⇒ 对**实际**落点没有未落地提交。
+  runGit(root, ["branch", "goal/G1", "task/gap-tbao"]);
+  assert.equal(taskBranchAheadOf(root, "gap-tbao", "develop"), true, "领先 develop（真）");
+  assert.equal(taskBranchAheadOf(root, "gap-tbao", "goal/G1"), false, "相对 goal/G1 无未落地提交 —— 同一分支，两个 target 两个读数");
+  // 薄委托关系：develop 上两者逐字同值（⛔ 不是两份 git log 实现）。
+  assert.equal(taskBranchHasCommits(root, "gap-tbao"), taskBranchAheadOf(root, "gap-tbao", "develop"), "taskBranchHasCommits === taskBranchAheadOf(…, develop)");
+});
+
+test("ffRetryRelaxEligible — 最新 outcome 是唯一读法：更早的 ff 失败不够格，最新 completed / 其它失败步都不够格", (t) => {
+  const root = makeGitRoot("ffrel");
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}-ffrel`);
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+  writeTaskFile(root, "gap-ffrel", "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-ffrel", wtPath]);
+  fs.writeFileSync(path.join(wtPath, "impl.txt"), "wip\n");
+  runGit(wtPath, ["add", "impl.txt"]);
+  runGit(wtPath, ["commit", "-q", "-m", "wip impl"]);
+  const outcomeFile = path.join(root, ".quay", "worker-outcome.jsonl");
+  const put = (rec) => fs.appendFileSync(outcomeFile, `${JSON.stringify({ task: "gap-ffrel", run_id: "r", ...rec })}\n`, "utf8");
+
+  // 无记录 ⇒ 无资格（缺值 = 未查，⛔ 不当合格）。
+  assert.equal(latestWorkerOutcome(root, "gap-ffrel"), null, "no record ⇒ null");
+  assert.equal(ffRetryRelaxEligible(root, "gap-ffrel", "develop"), false, "no record ⇒ not eligible");
+
+  put({ final_state: "exited-not-landed", mechanical_fan_in: { outcome: "red", step: "ff" } });
+  assert.equal(ffRetryRelaxEligible(root, "gap-ffrel", "develop"), true, "最新 = exited-not-landed / red / ff ∧ 分支领先 ⇒ eligible");
+  assert.equal(ffRetryRelaxEligible(root, "gap-ffrel", null), false, "merge target 读不出 ⇒ 无资格（fail-closed）");
+
+  // 更早 ff 失败 + 最新 step=merge-develop ⇒ 不够格（这正是「子集里最新」会误判的形态）。
+  put({ final_state: "exited-not-landed", mechanical_fan_in: { outcome: "red", step: "merge-develop" } });
+  assert.equal(latestWorkerOutcome(root, "gap-ffrel").fanInStep, "merge-develop", "最新失败步 = merge-develop");
+  assert.equal(ffRetryRelaxEligible(root, "gap-ffrel", "develop"), false, "最新失败步不是 ff ⇒ 不够格");
+
+  // 最新 completed（即使更早有 ff 失败）⇒ 不够格。
+  put({ final_state: "completed", mechanical_fan_in: null });
+  assert.equal(latestWorkerOutcome(root, "gap-ffrel").finalState, "completed", "最新 = completed");
+  assert.equal(ffRetryRelaxEligible(root, "gap-ffrel", "develop"), false, "最新 completed ⇒ 不够格");
+
+  // 最新 ff 失败但分支已并入目标（零未落地提交）⇒ 不够格（git 直接量）。
+  put({ final_state: "exited-not-landed", mechanical_fan_in: { outcome: "red", step: "ff" } });
+  runGit(root, ["checkout", "-q", "develop"]);
+  runGit(root, ["merge", "--ff-only", "task/gap-ffrel"]);
+  assert.equal(taskBranchAheadOf(root, "gap-ffrel", "develop"), false, "分支已并入目标");
+  assert.equal(ffRetryRelaxEligible(root, "gap-ffrel", "develop"), false, "无未落地提交 ⇒ 不够格");
 });
 
 test("AC1 (cleanup-judgment) — zero-commit failed worktree IS cleaned (git log develop..task/<id> empty ⇒ no output)", (t) => {
