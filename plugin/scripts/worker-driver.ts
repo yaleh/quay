@@ -6420,6 +6420,12 @@ export function computeResumedAfterExitOutcome(opts: {
   landing: DriverResult<LandingEvidence>;
   /** AC 未全勾短路成因（== acShortCircuitVerdict 的 reason）；null = 未短路（fan-in 真跑过 / 无 worktree）。 */
   shortCircuitReason: string | null;
+  /** 本次接管真跑过的机械 fan-in 结果（无 worktree / AC 短路 ⇒ null/缺省）。
+   *  ⛔ 不是新字段：只用于让 `failure_reason` 经【既有单一实现】`formatExitedNotLandedReason` 带上
+   *  `step=<step>: <reason>`（suite 红 / ff 非快进 / merge conflict 的真因），否则这条记录的人读面
+   *  （`## Blocker` 投影 / `exitedNotLandedStopNote` / 看板 / 续做 prompt）只剩通用串。
+   *  缺省/null ⇒ 回退分支逐字不变（见 AC2）。 */
+  fanIn?: MechanicalFanInResult | null;
 }): ReturnType<typeof computeOutcome> & { adopted_after_exit: true } {
   let finalState: string;
   let failureReason: string | null;
@@ -6433,7 +6439,12 @@ export function computeResumedAfterExitOutcome(opts: {
     failureReason = null;
   } else {
     finalState = "exited-not-landed";
-    failureReason = `resumed orphan worker (exit status unobservable) — ${opts.landing.reason ?? "task did not land"}`;
+    // 「为什么没落地」（suite 红 / ff 非快进 / merge conflict）必须进人读面：经【既有单一实现】
+    // formatExitedNotLandedReason 拼 step=<step>: <reason>；fanIn 缺失 ⇒ 原样回退第二个实参
+    // （与修前逐字节相同，⛔ 不重写回退分支）。
+    failureReason = `resumed orphan worker (exit status unobservable) — ${
+      formatExitedNotLandedReason(opts.landing.reason ?? "task did not land", opts.fanIn)
+    }`;
   }
   return {
     ts: new Date(opts.endedAtMs).toISOString(),
@@ -6510,6 +6521,8 @@ export async function resumeExitedOrphanFanIn(opts: {
     inFlightCount,
     landing,
     shortCircuitReason,
+    // 归因透传：失败时 reason 要带 fan-in 的真失败步（step=<step>: <reason>），⛔ 不是只写通用串。
+    fanIn: mechResult,
   });
   // 机械 fan-in 结果落进载体（与 finish() 同一字段 mechanical_fan_in），⛔ 只在真跑过时非 null——
   // 短路（AC 未全勾）与无 worktree 两条路径结构上没有 fan-in 结果。
