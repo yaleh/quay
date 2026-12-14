@@ -45,7 +45,7 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-14T18:39:1
 `runner-red-parse.ts` 已在 `gap-runner-perfile-pattern-unnchored-self-match-phantom-red` 修过这一族）。
 
 **② 零失败行的红轮被当成「develop 又红了一轮」（硬规则 4b：代理量 ≠ 直接量）。**
-两个成员都参与了「连续非 clean」计数，但这两轮的 develop 基线树上**一个文件都没跑过** —— 那一轮唯一的直接量是
+这两轮都计入了「连续非 clean」，但它们的 develop 基线树上**一个文件都没跑过** —— 那一轮唯一的直接量是
 「任务树的 suite 红了」，它不是「develop 红了」的读数。载体的连续段因此到 2、年龄过 60min，而**同一 develop**
 在 `18:13Z` 的真实求值是 `reds: 0`（`gap-task-store-read-authority-develop-ref` 的 `develop-red-set` 事件：
 `{"develop":"4f998ca8322b","reds":0,"evaluatedFiles":2}`）⇒ 被推进越过阈值、立了一条假的基线修复任务。
@@ -132,8 +132,40 @@ task-side-signatures-unevaluable  ⇒ {"consecutiveNonClean":3,"nonCleanSince":"
 {"event":"verify-run","exitCode":0,"wallMs":33067,"classification":"green","mustFix":[],"baselineRed":[],"failures":[],"reason":null}
 ```
 
-`bash <worktree>/scripts/test.sh --for-task gap-develop-baseline-fix-20261214t1839z --allow-thin` 与
-`anti-drift-touches-check` 的读数见下方「本轮收尾读数」（两者都是本任务落地前的硬门）。
+`bash <worktree>/scripts/test.sh --for-task gap-develop-baseline-fix-20261214t1839z --allow-thin`（merge develop 之后，日志 `/tmp/scoped-gate-devbaseline.log`）：
+
+```
+rc=0
+ℹ tests 50 / ℹ pass 50 / ℹ fail 0
+✔ AC2 (e2e) — a suite red with NO failing test line reports `no-task-side-failures`, and an unattributable one does not
+✔ AC2 (streak axis) — `no-task-side-failures` CARRIES the streak; an unreadable input still ADVANCES it
+✔ 位置判据 — a PASSING test whose display name quotes `__PERFILE__ … passed=false` is NOT a failing line
+```
+
+（本条门的 prebuilt-dist 前置是**真实 build 步骤**：worktree 里先跑
+`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`；产物不进 git。）
+
+`anti-drift-touches-check`：
+
+```
+ANTI-DRIFT OK: task gap-develop-baseline-fix-20261214t1839z — 4 actual file(s), all within declared Touches (4 glob(s))
+```
+
+`registry-bare-filename-scan --check`：
+
+```
+PASS: bare-filename scan found 11 referenced script(s) + 983 extra-kind ref(s); … none in dead set (after=15)
+```
+
+机械翻 done 门（`fan-in-ac-completion-gate.ts --worktree <worktree>`，**读的是本分支的任务体**）：
+
+```
+{"ok":true,"status":"pass-external","checked":1,"unchecked":2,"message":"剩余未勾 2 项均为（待外部）/外层验证——可翻 done"}
+```
+
+⚠️ 同一时刻 MCP `task_check`（它读**主检出**的旧副本，仍是 `## AC（draft）`/`## DoD（draft）` 且未勾）报
+`{"gate":"execute->done","ok":false,"acTotal":0,"acChecked":0}`：那是**另一棵树上的旧载体**，不是本分支的读数；
+本任务的翻门是上面这条（fan-in 的 ac-preflight 也读 `--worktree`）。
 
 ### EV5 — 载体现值（未回改，待下一次真实求值覆盖）
 
@@ -152,7 +184,8 @@ task-side-signatures-unevaluable  ⇒ {"consecutiveNonClean":3,"nonCleanSince":"
 
 ## 本轮收尾读数（worker）
 
-- 分支：`task/gap-develop-baseline-fix-20261214t1839z`（从 `develop` fork）；实现提交：本文件同轮的
+- 分支：`task/gap-develop-baseline-fix-20261214t1839z`（从 `develop` fork）；实现提交：
   `fan-in: anchor the per-file failure predicate; a red round with zero failing test lines is not a develop observation`。
-- `npm` 状态：worktree 由 `dispatch-worktree-setup.sh` 铺出（`node_modules` 软链 + `.quay/config.yml`）。
-- 未改：`.quay/*.json` 载体（driver 的唯一写面）、suite 红绿判据、豁免判据。
+- worktree 由 `dispatch-worktree-setup.sh` 铺出（`node_modules` 软链 + `.quay/config.yml` 经 `worktree-include`）。
+- merge develop：无冲突（带入的是兄弟任务 `gap-develop-red-set-honest-not-evaluated-on-green-round` 的任务体变更）。
+- 未改：`.quay/*.json` 载体（driver 的唯一写面）、suite 红绿判据、baseline-red-exempt 豁免判据。
