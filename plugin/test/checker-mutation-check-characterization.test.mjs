@@ -33,10 +33,12 @@
 // ⛔ A MALFORMED CASE FILE IS THE ONE PLACE THE TWO IMPLEMENTATIONS DIVERGE, ON PURPOSE. The bash fed
 // it to `bash` anyway: the parse error exits 2, the tool reports `error` and exits 1. The TypeScript
 // implementation refuses to RUN a file it cannot parse (`bash -n`), reports `not-evaluated`, sets
-// `evaluated:false` and exits 2. The assertions below therefore split into (a) the invariant BOTH
-// must satisfy — never `pass`, never exit 0 — and (b) the strict post-rewrite value, asserted only
-// when the implementation carries the wider vocabulary (the `evaluated` field). Both halves are real
-// assertions; neither is a snapshot of "whatever it currently prints".
+// `evaluated:false` and exits 3 — the harness's NOT-EVALUATED value (`RUN_CHECKER_EXIT_NOT_EVALUATED`
+// in checker-cost-lib.sh), NOT the caller's exit 2 (gap-checker-mutation-exit-code-vocabulary). The
+// assertions below therefore split into (a) the invariant BOTH must satisfy — never `pass`, never
+// exit 0 — and (b) the strict post-rewrite value, asserted only when the implementation carries the
+// wider vocabulary (the `evaluated` field). Both halves are real assertions; neither is a snapshot
+// of "whatever it currently prints".
 //
 // Run:
 //   scripts/test.sh plugin/test/checker-mutation-check-characterization.test.mjs
@@ -190,8 +192,15 @@ test("verdict vocabulary: an all-pass fixture exits 0 and reports uncovered = th
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
 
 test("AC3: a malformed case file is never reported as a pass (and the vocabulary is explicit)", () => {
-  const root = makeFixtureRoot({ extra: { "fake-malformed": MALFORMED_CASE }, register: [...FAKE_CHECKERS, "fake-malformed"] });
-  const r = cmcJson(["--repo-root", root, "--run", "--json"]);
+  // ⛔ ONLY the pass + malformed cases are registered: this test is about the NOT-EVALUATED value, and
+  // the fixture MUST be free of a real violation, because a violation (1) deliberately outranks
+  // not-evaluated (3) — see the precedence test below. Registering FAKE_CHECKERS here would make the
+  // fixture carry a stayed-green case and the status assertion would (correctly) be 1.
+  const root = makeFixtureRoot({ extra: { "fake-malformed": MALFORMED_CASE }, register: ["fake-pass", "fake-malformed"] });
+  // `--only` keeps the fixture free of everything but the two named cases: in a FULL run the two
+  // AC5 regression cases are always added to the judged set, and their absence here would enter
+  // `uncovered` (a violation, exit 1) and mask the value under test.
+  const r = cmcJson(["--repo-root", root, "--run", "--json", "--only", "fake-pass,fake-malformed"]);
   const verdict = r.json.results["fake-malformed"];
   // The INVARIANT both implementations satisfy: a file that cannot report a verdict is not a pass,
   // and the gate does not exit 0 while such a file is in the judged set.
@@ -203,18 +212,37 @@ test("AC3: a malformed case file is never reported as a pass (and the vocabulary
     assert.equal(verdict, "not-evaluated", "the TS implementation must classify it not-evaluated");
     assert.equal(r.json.evaluated, false, "evaluated must be false when a case could not be evaluated");
     assert.deepEqual(r.json.not_evaluated, ["fake-malformed"]);
-    assert.equal(r.status, 2, "the not-evaluated state exits 2 (this script's could-not-evaluate code)");
+    assert.equal(
+      r.status,
+      3,
+      "the not-evaluated state exits 3 — RUN_CHECKER_EXIT_NOT_EVALUATED (checker-cost-lib.sh), ⛔ not the caller's usage/env 2",
+    );
   }
 });
 
+test("AC3: a violation OUTRANKS not-evaluated — a mixed fixture exits 1, never 3 (a finding must not be masked)", () => {
+  // The harness treats exit 3 as NOT fail-closed (run_checker returns 0 and prints
+  // STATIC_CHECK_NOT_EVALUATED). So if not-evaluated won over a stayed-green finding, a real RED
+  // would reach the suite as GREEN — the exact failure this instrument exists to prevent.
+  const root = makeFixtureRoot({
+    extra: { "fake-malformed": MALFORMED_CASE },
+    register: ["fake-pass", "fake-stayed-green", "fake-malformed"],
+  });
+  const r = cmcJson(["--repo-root", root, "--run", "--json", "--only", "fake-pass,fake-stayed-green,fake-malformed"]);
+  assert.equal(r.json.results["fake-malformed"], "not-evaluated");
+  assert.deepEqual(r.json.not_evaluated, ["fake-malformed"], "not-evaluated is still REPORTED (not hidden by the red)");
+  assert.deepEqual(r.json.stayed_green, ["fake-stayed-green"]);
+  assert.equal(r.status, 1, "a mixed fixture is a RED (1): a violation is a verdict, not-evaluated cannot cancel it");
+});
+
 test("AC3: a comment-only case file (parses, runs, proves nothing) is never reported as a pass", () => {
-  const root = makeFixtureRoot({ extra: { "fake-noop": COMMENT_ONLY_CASE }, register: [...FAKE_CHECKERS, "fake-noop"] });
-  const r = cmcJson(["--repo-root", root, "--run", "--json"]);
+  const root = makeFixtureRoot({ extra: { "fake-noop": COMMENT_ONLY_CASE }, register: ["fake-pass", "fake-noop"] });
+  const r = cmcJson(["--repo-root", root, "--run", "--json", "--only", "fake-pass,fake-noop"]);
   const verdict = r.json.results["fake-noop"];
   if (Object.prototype.hasOwnProperty.call(r.json, "evaluated")) {
     // Post-rewrite: a case file with no code at all cannot report a verdict, so it is not one.
     assert.equal(verdict, "not-evaluated");
-    assert.equal(r.status, 2);
+    assert.equal(r.status, 3, "the not-evaluated state exits 3 (RUN_CHECKER_EXIT_NOT_EVALUATED)");
   } else {
     // Pre-rewrite (bash): measured to report `pass` — this is the 3b hole the rewrite closes, and it
     // is recorded rather than asserted so the SAME file is green on both implementations.

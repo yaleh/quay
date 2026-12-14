@@ -54,10 +54,20 @@
 //   Exit 4 = ALWAYS-RED (restored object, checker still exited non-zero)
 //   Exit 2 = infrastructure error (case could not run)
 //
-// Exit codes: 0 = all mutation cases behaved; 1 = violations found (stayed-green / always-red /
-// uncovered checker / empty manifest); 2 = usage/environment error — INCLUDING a case file that
-// could not be EVALUATED at all (missing / empty / not parseable as shell), which is reported as
-// `not-evaluated` and is NEVER folded into "pass" (hard rule 3b, see below).
+// Exit codes (the harness vocabulary in plugin/scripts/checker-cost-lib.sh: 0 = PASS, 1 = RED,
+// 2 = usage/env error, 3 = NOT-EVALUATED):
+//   0 = all mutation cases behaved.
+//   1 = violations found — stayed-green / always-red / a case that exited an unknown code /
+//       uncovered checker / empty manifest. A VIOLATION IS A VERDICT: it outranks 3 below, so a
+//       definite finding is never masked by an inability to assess some other case (3 is NOT
+//       fail-closed at the harness level — run_checker returns 0 on it).
+//   2 = usage/environment error, i.e. the CALLER's fault: an unregistered `--only` name or an
+//       empty `--only`. ⛔ This is NOT the "could not evaluate" state (see 3).
+//   3 = NOT-EVALUATED — at least one case file could not be EVALUATED at all (missing / empty /
+//       not parseable as shell). It is reported as `not-evaluated` and is NEVER folded into "pass"
+//       (hard rule 3b). Same code as `RUN_CHECKER_EXIT_NOT_EVALUATED`, so `run_checker` surfaces
+//       `STATIC_CHECK_NOT_EVALUATED: checker-mutation-check` instead of the fail-closed
+//       `STATIC_CHECK_FAILED` line.
 //
 // ── NOT-EVALUATED: "cannot read the input" is its own value (硬规则 3b) ──────────────────────────
 // A case file that cannot be RUN TO A VERDICT (missing, empty after stripping comments, or rejected
@@ -66,10 +76,16 @@
 // reporting a verdict produced the same shape as one that reported "behaved" (or, for a file that
 // cannot even be parsed, a bare exit-2 that reads as an ordinary infra error). The JSON carries
 // `evaluated:false` plus `not_evaluated:[names]`, the plain report prints the names under a
-// `not_evaluated:` line, and the process exits 2 — never 0. ⛔ DIVERGENCE (recorded in the task
-// Evidence with both outputs side by side): the old bash classified the same malformed input as
-// `error` (the file exits 2 when `bash` fails to parse it) and exited 1; the verdict vocabulary here
-// is one value wider so the unreadable state can never be mistaken for a verdict.
+// `not_evaluated:` line, and the process exits 3 — never 0.
+// ⛔ EXIT-CODE VOCABULARY (gap-checker-mutation-exit-code-vocabulary): this state used to exit 2 —
+// this script's own usage/env code — so the harness read "could not evaluate" as "judged RED"
+// (`STATIC_CHECK_FAILED: checker-mutation-check exit=2`). It must use the harness's third value
+// (3), which checker-cost-lib.sh's `run_checker` already recognizes. Exit 2 stays for the two
+// genuine caller errors, and exit 1 stays for every real violation.
+// ⛔ DIVERGENCE (recorded in the task Evidence with both outputs side by side): the old bash
+// classified the same malformed input as `error` (the file exits 2 when `bash` fails to parse it)
+// and exited 1; the verdict vocabulary here is one value wider so the unreadable state can never be
+// mistaken for a verdict.
 //
 // ── --check-changed: the CHANGE-TIER COMPANION (gap-checker-mutation-check-has-no-change-tier-companion) ──
 // The full-tier registration above is the whole-store兜底: it mutation-tests ALL registered checkers
@@ -569,12 +585,22 @@ export async function runCases(
     out.overall = 1;
   }
   // A case file that could not be EVALUATED at all is neither a violation of a checker nor a pass:
-  // it is this script's "could not evaluate" state, which is exit 2 (its own usage/env code).
-  if (out.notEvaluated.length > 0) out.overall = 2;
+  // it is the harness's THIRD state — `RUN_CHECKER_EXIT_NOT_EVALUATED` (3) in checker-cost-lib.sh,
+  // which `run_checker` surfaces as `STATIC_CHECK_NOT_EVALUATED` and does NOT treat fail-closed.
+  // ⛔ It used to be 2 (this script's own usage/env code), so the harness read "could not evaluate"
+  // as "judged RED" (gap-checker-mutation-exit-code-vocabulary).
+  // ⛔ PRECEDENCE: only when there is no violation above. Exit 3 is not fail-closed, so letting it
+  // win over a real finding (a stayed-green / always-red checker!) would turn a RED suite GREEN —
+  // the one failure mode this whole instrument exists to prevent. A violation is a verdict; a
+  // not-evaluated case cannot cancel it. Both are still reported (JSON `not_evaluated`, the plain
+  // `not-evaluated:` block), so neither state is hidden by the other.
+  else if (out.notEvaluated.length > 0) out.overall = 3;
   if (checkers.length === 0) {
     process.stderr.write(
       "checker-mutation-check: ERROR — manifest is EMPTY (parser found no checkers; is scripts/test.sh / .github/workflows present and parseable?)\n",
     );
+    // A deliberately/actually empty manifest is a VIOLATION, so a NOT-EVALUATED (3) reading from
+    // some other case is (correctly) overridden to RED here — only a caller usage error (2) wins.
     out.overall = out.overall === 2 ? 2 : 1;
   }
   for (const mode of ["empty-manifest", "skip-cases", "invert-red"]) {
@@ -809,7 +835,10 @@ export async function runChanged(
   });
   if (json) out(runJsonLine(ctx, m, outcome, opts).replace(/\n$/, ""));
   else out(runPlain(ctx, m, outcome, opts).replace(/\n$/, ""));
-  if (outcome.overall !== 0) rc = outcome.overall === 2 ? 2 : 1;
+  // ⛔ Do NOT collapse the third state here: `runCases` already computed the harness vocabulary
+  // (0 PASS / 1 RED / 2 usage / 3 NOT-EVALUATED); mapping 3 → 1 would re-create the very defect
+  // this exit-code contract exists to prevent (gap-checker-mutation-exit-code-vocabulary).
+  rc = outcome.overall;
   return rc;
 }
 

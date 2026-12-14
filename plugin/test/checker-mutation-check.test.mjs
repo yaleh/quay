@@ -146,6 +146,85 @@ test("AC3: mutations_that_stayed_green is 0 (no checker stays green under its in
   );
 });
 
+// ── EXIT-CODE VOCABULARY: "could not evaluate" is 3, never the caller's 2 ────────────────────────
+// gap-checker-mutation-exit-code-vocabulary. The harness vocabulary is pinned by
+// plugin/scripts/checker-cost-lib.sh (0 = PASS, 1 = RED, 2 = usage/env, 3 = NOT-EVALUATED), and
+// `run_checker` maps 3 to `STATIC_CHECK_NOT_EVALUATED` (not fail-closed) while 1/2 reach
+// `STATIC_CHECK_FAILED`. These cases drive the SHIPPED `.sh` entry through `run_checker` — the
+// production path — so an exit-code drift is caught where it actually hurts.
+
+/** A minimal repo root the mutation tool can parse: a registry + one case file per supplied verdict. */
+function makeVocabularyRoot(cases) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-vocab-"));
+  tmpDirs.push(tmp);
+  const dir = path.join(tmp, "plugin/scripts/checker-mutation-cases");
+  fs.mkdirSync(dir, { recursive: true });
+  const names = Object.keys(cases);
+  const body = names.map((n) => `  run_checker "${n}" bash "\${repo_root}/plugin/scripts/${n}.sh" --check`).join("\n");
+  fs.writeFileSync(
+    path.join(tmp, "plugin/scripts/runner-static-gate.ts"),
+    `#!/usr/bin/env bash\nrun_static_checks() {\n${body}\n}\n`,
+  );
+  for (const [name, contents] of Object.entries(cases)) fs.writeFileSync(path.join(dir, `${name}.sh`), contents);
+  // The two AC5 regression cases are ALWAYS added to a full run's judged set (they need only a case
+  // FILE, not a registration). Without them `uncovered` is non-empty — a violation, exit 1 — which
+  // would mask the value each fixture is meant to pin.
+  for (const reg of ["regression-rename-negative-control-probe", "regression-live-telemetry-empty-activity"]) {
+    fs.writeFileSync(path.join(dir, `${reg}.sh`), "#!/usr/bin/env bash\nexit 0\n");
+  }
+  return tmp;
+}
+
+/** Drive the shipped entry through run_checker exactly as runner-static-gate.ts does. */
+function runCheckerThroughHarness(name, repoRoot) {
+  const costFile = path.join(repoRoot, "checker-cost.jsonl");
+  const script = [
+    "set -euo pipefail",
+    `source "${path.join(REPO_ROOT, "plugin/scripts/checker-cost-lib.sh")}"`,
+    `run_checker "${name}" bash "${SCRIPT}" --repo-root "${repoRoot}" --check`,
+  ].join("\n");
+  return spawnSync("bash", ["-c", script], {
+    encoding: "utf8",
+    env: { ...process.env, CHECKER_COST_FILE: costFile, CHECKER_COST_N: "1" },
+  });
+}
+
+test("vocabulary: a case file that cannot be evaluated exits 3 ⇒ STATIC_CHECK_NOT_EVALUATED (not exit 2/RED)", () => {
+  const root = makeVocabularyRoot({
+    "fake-pass": "#!/usr/bin/env bash\nexit 0\n",
+    "fake-malformed": '#!/usr/bin/env bash\n# the `if` never closes\nif [ "$1" = "x" ; then\n  echo hello\n',
+  });
+  // The raw entry: the tool's own vocabulary — 3, not 2 (the caller's usage/env code), not 0.
+  const raw = runScript(["--repo-root", root, "--check"]);
+  assert.equal(raw.status, 3, `a not-evaluated case must exit 3 (got ${raw.status}); stderr: ${raw.stderr}`);
+  // Through the harness: 3 is the THIRD state — surfaced, never fail-closed.
+  const h = runCheckerThroughHarness("fake-mutation-check", root);
+  assert.equal(h.status, 0, `run_checker must NOT fail closed on NOT-EVALUATED (got ${h.status}); stderr: ${h.stderr}`);
+  assert.match(h.stderr, /STATIC_CHECK_NOT_EVALUATED: fake-mutation-check/, "the third state must be surfaced by name");
+  assert.doesNotMatch(h.stderr, /STATIC_CHECK_FAILED/, "a case that could not be evaluated is NOT a RED");
+});
+
+test("vocabulary negative control: a stayed-green case still exits 1 ⇒ STATIC_CHECK_FAILED exit=1", () => {
+  const root = makeVocabularyRoot({
+    "fake-pass": "#!/usr/bin/env bash\nexit 0\n",
+    "fake-stayed-green": "#!/usr/bin/env bash\nexit 3\n",
+  });
+  const raw = runScript(["--repo-root", root, "--check"]);
+  assert.equal(raw.status, 1, "a stayed-green case is a VIOLATION (exit 1)");
+  const h = runCheckerThroughHarness("fake-mutation-check", root);
+  assert.equal(h.status, 1, "run_checker must propagate the RED");
+  assert.match(h.stderr, /STATIC_CHECK_FAILED: fake-mutation-check exit=1/, "the RED keeps its fail-closed machine line");
+  assert.doesNotMatch(h.stderr, /STATIC_CHECK_NOT_EVALUATED/, "a violation is not the third state");
+});
+
+test("vocabulary negative control: an unregistered --only name still exits 2 (caller usage error, unchanged)", () => {
+  const root = makeVocabularyRoot({ "fake-pass": "#!/usr/bin/env bash\nexit 0\n" });
+  const r = runScript(["--repo-root", root, "--check", "--only", "no-such-checker"]);
+  assert.equal(r.status, 2, `the caller's usage error keeps exit 2 (got ${r.status})`);
+  assert.match(r.stderr, /--only names an unregistered checker: no-such-checker/);
+  assert.doesNotMatch(r.stderr, /STATIC_CHECK_NOT_EVALUATED/, "a usage error must not be reported as the third state");
+});
+
 // ── AC4: meta-mutation — breaking the mechanism itself must fail ──────────────────────────────────
 
 test("AC4: --meta-inject breakages fail the gate (mechanism mutates itself)", () => {
