@@ -69,9 +69,9 @@ goal_ac: AC-265
 
 ## Acceptance Criteria
 
-- [ ] **AC1（真交付：develop 有一次 decisive 绿且判据 exit 0）**：在 `git log -1 --format=%ct -- plugin/scripts/ci-runs-collect.ts` 之后，`.quay/ci-runs.jsonl` 中存在 `branch=develop`、`workflow∈{CI,ci.yml}`、`conclusion=success` 的 run，且该 run 的 `testFiles ≥` **紧邻前一次** decisive run 的 `testFiles`；逐字重跑 AC-265 的 criterion（`goals/AC-265-goal.md` 的 `criterion:` 块）得 **exit 0**，贴出全文与该 runId。 **（待外部）**：本会话已交付宿主可移植修复，但该判据读的是**落地后**的真实 develop CI run。
-- [ ] **AC2（⛔ 绿不是少跑测试换的）**：贴 green run 与紧邻前一次 decisive run 的两个 `__GROUP__ … files=N` 整数（green ≥ 前一次）；`git diff --diff-filter=DR --name-only <base>...HEAD -- '*.test.mjs'` 与 `git diff <base>...HEAD -- scripts/test.sh` 均为空（无删除/改名/glob 缩小）。 **（待外部）**：依赖同一条尚未产生的 green run。
-- [ ] **AC3（宿主可移植，两臂可归因）**：对 Finding 表里仍红的每条（含执行时新增的）给出 ①真实 CI 日志里该文件 `passed=true` 的行；②本机两臂控制——precondition 缺席臂为 `skip/not-evaluated`，precondition 在场臂对一个人为回归仍 `fail`（⛔ 只报 0 fail 不算）。skip 守卫必须证明「依赖在场时不触发」。 **（待外部）**：①真实 CI 日志行缺失；②本机两臂读数见 Evidence。
+- [ ] **AC1（真交付：develop 有一次 decisive 绿且判据 exit 0）**：在 `git log -1 --format=%ct -- plugin/scripts/ci-runs-collect.ts` 之后，`.quay/ci-runs.jsonl` 中存在 `branch=develop`、`workflow∈{CI,ci.yml}`、`conclusion=success` 的 run，且该 run 的 `testFiles ≥` **紧邻前一次** decisive run 的 `testFiles`；逐字重跑 AC-265 的 criterion（`goals/AC-265-goal.md` 的 `criterion:` 块）得 **exit 0**，贴出全文与该 runId。（本会话已交付宿主可移植修复；该判据读的是**落地后**的真实 develop CI run——生产载体只在本分支落地并触发 CI 之后才会更新）（待外部）
+- [ ] **AC2（⛔ 绿不是少跑测试换的）**：贴 green run 与紧邻前一次 decisive run 的两个 `__GROUP__ … files=N` 整数（green ≥ 前一次）；`git diff --diff-filter=DR --name-only <base>...HEAD -- '*.test.mjs'` 与 `git diff <base>...HEAD -- scripts/test.sh` 均为空（无删除/改名/glob 缩小）。（依赖同一条尚未产生的 green run）（待外部）
+- [ ] **AC3（宿主可移植，两臂可归因）**：对 Finding 表里仍红的每条（含执行时新增的）给出 ①真实 CI 日志里该文件 `passed=true` 的行；②本机两臂控制——precondition 缺席臂为 `skip/not-evaluated`，precondition 在场臂对一个人为回归仍 `fail`（⛔ 只报 0 fail 不算）。skip 守卫必须证明「依赖在场时不触发」。（①真实 CI 日志行要等落地后的 develop CI run；②本机两臂读数见 Evidence）（待外部）
 - [x] **AC4（WAIT ≠ red）**：构造或实跑一次资源闸 WAIT，证明其出口/记录与「Run tests 跑了且失败」**取值不同**（列出两者的判词、exit、字段），且 CI 在自身 budget 空闲时不会再因共享宿主的 loadavg 代理量被判红。
 - [x] **AC5（门与登记）**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ci-suite-host-parity-root-container.md` exit 0；`bash scripts/test.sh --for-task gap-ci-suite-host-parity-root-container` exit 0；新增/改动的脚本已按 `plugin/scripts/capability-catalog-declarations.json` + outline + laydown 登记；`## Touches` 覆盖实际改动。
 
@@ -124,6 +124,17 @@ goal_ac: AC-265
 
 - **AC1 / AC2 / AC3①**：缺**落地后的真实 develop CI run**（`gh run view <id> --log-failed` 的 `__PERFILE__ … passed=false` 集合与该 run 的 `testFiles`）。本会话的 6 个文件已按 CI 宿主形态（root + cgroup）修改并在**本机两臂**验证，但没有真实 CI 日志可以贴 `passed=true` 行。
 - CI 侧把资源闸 WAIT 归因为 `defect:tests-ran-and-failed` 的**载体字段**仍未加（`ci-runs-collect.ts` 不派生 suite-not-run 信号）；本任务只交付了「闸本身不再用共享宿主 loadavg 否决 envelope 内调用者」与「记录层 reason 可区分」。
+
+### 续做轮复核（worker 第 2 轮，2026-12-14）
+
+- **develop 合并**：`git merge develop` 唯一冲突是 `tasks/gap-ci-suite-host-parity-root-container.md`，按逐 hunk 并集解决（保留 develop 的 `## Blocker` + 本分支的 AC 勾选与本 Evidence），合并提交 `2d4c8aba2`；合并后 develop 为本树祖先（`git rev-list --count develop..HEAD` 之外无落后）。
+- **本机宿主臂（uid 1004）逐字重跑六个 Finding 文件**：`node --experimental-strip-types --test … goal-request / workspace-driver-reconciliation / claim-task / effective-capacity-probe / full-suite-runner-cgroup / build-memory-scope-contract` ⇒ **tests 143 / pass 142 / fail 0 / skipped 1**。唯一 skip 是 `full-suite-runner-cgroup` 的 AC3「本检出无 .quay/verification-round.jsonl」，与本任务的 root/cgroup 无关。
+- **root 臂读数不因本轮退化**：本轮 merge develop 未改动这六个文件（`git diff b77ece7a8...HEAD -- <六个文件>` 与上一轮相同内容），上表 root 臂读数仍对应同一份代码。
+- **scoped 门（AC5）**：`bash scripts/test.sh --for-task gap-ci-suite-host-parity-root-container --allow-thin` exit **0**；`tests 174 / pass 173 / fail 0 / skipped 1`；静态检查全 PASS，其中 `sh-census-check` = **6947 ≤ baseline 6947**（未上调）。合并 develop 后先出现 `PREBUILT_DIST_STALE`，按门自己的提示在工作树内跑三条 build 命令（quay/native build-dist + sync-vendor --sync-dist）后重跑得绿。
+- **AC4 本轮回读**：`plugin/test/resource-gate-s02.test.mjs` 的 `AC4 — an envelope-isolated caller with its OWN budget free is not vetoed by the shared host loadavg (two arms)` 在本轮 scoped 门内 **PASS**（宽 envelope ⇒ WAIT；窄 envelope + 自身 budget 空闲 ⇒ GO；budget_available=0 负控制 ⇒ 仍 WAIT）。
+- **AC5 逐字命令**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ci-suite-host-parity-root-container.md` ⇒ exit **0**（`1 total, 0 pass, 1 N/A-legacy, 0 fail`）。
+- **AC 标注形态修正（本轮的机械真因）**：上一轮的 `（待外部）` 后面还跟着解释文字，而 `isExternalVerificationItem` 的锚点是**句末**（`（待外部）\\s*[。.]*\\s*$`）⇒ fan-in 的 AC 闸读成「含非待外部项」，worker 短路成 exited-not-landed。本轮把解释移到标注**之前**、让每个外部项以 `（待外部）` 收尾；`fan-in-ac-completion-gate.ts --json` 复核 = `status:"pass-external", checked 2/5`。
+- **本轮不把 AC1/AC2/AC3① 报成绿**：它们仍是 `- [ ]` + `（待外部）`（pass-external 形态：只能由落地后的真实 develop CI run 补证）。若落地后 CI 仍红，standing 的 AC-265 判据会继续 exit 1 并按机制重新立案，不会被本任务声称完成。
 
 ## Touches
 
