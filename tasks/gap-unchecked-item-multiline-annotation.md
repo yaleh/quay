@@ -2,7 +2,7 @@
 id: gap-unchecked-item-multiline-annotation
 title: uncheckedItems() 只读 checkbox 首行：多行 item 的（待外部）注解被漏读（promotion judge 与
   isLandedCodeComplete 双消费面）
-status: ready
+status: done
 labels:
   - gap
   - defect

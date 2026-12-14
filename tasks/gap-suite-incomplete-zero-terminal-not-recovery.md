@@ -191,6 +191,20 @@ $ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touche
 ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual file(s), all within declared Touches (3 glob(s))
 ```
 
+### P4 落点（确定性静态门不进梯）——相邻测试文件同步到新契约
+
+`gap-fan-in-static-check-failure-names-not-propagated` 的两条用例原先断言「静态门红的恢复梯档位点名 checker」；
+本条 P4 使该路径**结构上不再存在**（静态门红不进梯）。两条用例已按新契约改写：
+静态门红 + `terminal=0` ⇒ 零档，名字由主路径的 `suite-never-started` 一步承载；
+真·部分完成（`terminal>0, missing>0`，非静态门）⇒ 梯子照跑（活性负控制）。
+
+```
+$ node --test --test-reporter=tap plugin/test/worker-fan-in-baseline-red.test.mjs
+# tests 33
+# pass 33
+# fail 0
+```
+
 ### 生产读数（外部）
 
 落地后的生产轮次里出现 `terminal=0` 时，trace 应同时有 `suite-never-started` 且无 `suite-recovery`。
@@ -200,6 +214,7 @@ ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual
 
 - plugin/scripts/worker-fan-in.ts
 - plugin/test/full-suite-runner-oom-policy.test.mjs
+- plugin/test/worker-fan-in-baseline-red.test.mjs
 - tasks/gap-suite-incomplete-zero-terminal-not-recovery.md
 
 ## Dark Axis
@@ -207,3 +222,14 @@ ANTI-DRIFT OK: task gap-suite-incomplete-zero-terminal-not-recovery — 2 actual
 该轴仍暗，理由：本改动只在既有判定函数里增加一个与 `incomplete` 并列的取值，并让主路径按该取值跳过恢复梯；
 不新增模块间 import 边、不新增包依赖、不改生产默认与并发/资源行为，L_D/L_G 的依赖图与环结构不变，
 故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T21:36:54.081Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the ladder's terminal event is written (the instrument-decay contract pairs it with suite-incomplete) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/worker-fan-in-baseline-red.test.mjs,plugin/test/worker-fan-in-baseline-red.test.mjs,plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：ab33a140-e2b6-48ef-8eae-965303d8cd1b
+- 2026-12-14 续轮：上述 worker-fan-in-baseline-red 两条红是**本条 P4 的合法后果**（静态门红不再进梯），
+  已把该相邻测试文件同步到新契约并纳入 Touches；provider-home-isolation / agy-stage1-adapter 两条
+  在隔离运行下分别 `# pass 5 / # fail 0`、`# pass 46 / # fail 0`，属套件并发下的环境读数。

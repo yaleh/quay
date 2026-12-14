@@ -28,7 +28,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnSync, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { parseFrontmatter } from "../../packages/quay/src/core/frontmatter-store-base.ts";
@@ -210,11 +210,28 @@ const SATISFIED = {
   },
 };
 
-/** A private workspace root per carrier (test-isolation contract: never a fixed/shared path). */
-function makeCarrierRoot(tag, carrier) {
+/** A private workspace root per carrier (test-isolation contract: never a fixed/shared path).
+ *
+ *  HERMETICITY (硬规则 4c). The four criteria that carry the producer binding compare
+ *  `producerBinding.producerSha` against the blob hash of `<carrier.root>/plugin/scripts/throughput-ab.ts`
+ *  (`git hash-object`). The fixture therefore supplies BOTH halves — the producer file AND the recorded
+ *  sha — inside its own mkdtemp. ⛔ Never fall back to the ambient repo: a criterion that reaches the
+ *  real checkout through `.` is not measurable from a fixture (2026-12-13: the `.` fallback made the
+ *  shipped criteria non-hermetic, so every isolated-home suite run read them as NOT-EVALUATED). */
+const FIXTURE_PRODUCER_REL = "plugin/scripts/throughput-ab.ts";
+
+function makeCarrierRoot(tag, carrier, { producerSha: overrideSha, omitRoot = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `quay-g918-three-state-${tag}-`));
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".quay", "throughput-ab.json"), JSON.stringify(carrier, null, 2));
+  const producerAbs = path.join(root, FIXTURE_PRODUCER_REL);
+  fs.mkdirSync(path.dirname(producerAbs), { recursive: true });
+  fs.writeFileSync(producerAbs, `// hermetic fixture producer (${tag})\nexport const producedBy = ${JSON.stringify(tag)};\n`);
+  const producerSha = overrideSha ?? execFileSync("git", ["hash-object", producerAbs], { encoding: "utf8" }).trim();
+  const binding = { producerPath: FIXTURE_PRODUCER_REL, producerSha };
+  // `omitRoot` = the carrier names no tree handle, while a producer DOES sit at the process cwd —
+  // the arm that distinguishes "reads the carrier's own root" from "falls back to `.`".
+  const carrierOnDisk = omitRoot ? { ...carrier, producerBinding: binding } : { ...carrier, root, producerBinding: binding };
+  fs.writeFileSync(path.join(root, ".quay", "throughput-ab.json"), JSON.stringify(carrierOnDisk, null, 2));
   return root;
 }
 
@@ -222,7 +239,14 @@ const ROOTS = {
   notEvaluated: makeCarrierRoot("not-evaluated", NOT_EVALUATED),
   violation: makeCarrierRoot("violation", VIOLATION),
   satisfied: makeCarrierRoot("satisfied", SATISFIED),
+  // A carrier whose recorded producer is not the one on disk (AC: stale carrier ⇒ never a verdict).
+  staleProducer: makeCarrierRoot("stale-producer", SATISFIED, { producerSha: "0".repeat(40) }),
+  // A carrying root that declares no tree handle, with a producer sitting at the process cwd.
+  noRootHint: makeCarrierRoot("no-root-hint", SATISFIED, { omitRoot: true }),
 };
+
+/** The criteria that actually carry the producer guard (AC-970's criterion is pure — no binding). */
+const BINDING_CRITERIA_IDS = CRITERIA_IDS.filter((id) => criterionOf(id).includes("producerBinding"));
 
 after(() => {
   for (const root of Object.values(ROOTS)) fs.rmSync(root, { recursive: true, force: true });
@@ -255,6 +279,33 @@ for (const id of CRITERIA_IDS) {
     assert.ok(stdout.trim().length > 0, `${id} must print its reading on success`);
   });
 }
+
+// ── the producer binding: two arms that only the hermetic form can take ─────────────────────────
+//
+// Both arms below are RED for the pre-fix criterion (which fell back to `.`): the fixture's cwd DOES
+// carry a producer file, so a criterion that reaches the ambient tree would accept it and return a
+// verdict instead of 3. They are the falsifiability half of the hermeticity fix — without them a
+// re-introduced `.` fallback would land green (硬规则 4c: the reading must survive every middle layer).
+
+test("producer binding: a carrier whose recorded producer is not the one on disk exits 3 (never 0/1)", () => {
+  assert.ok(BINDING_CRITERIA_IDS.length > 0, "no criterion carries the producer binding — the guard silently disappeared");
+  for (const id of BINDING_CRITERIA_IDS) {
+    const { code, stderr } = runCriterion(criterionOf(id), ROOTS.staleProducer);
+    assert.equal(code, 3, `${id} must report NOT-EVALUATED when the producer changed; got ${code}: ${stderr.trim()}`);
+  }
+});
+
+test("hermeticity: a carrier naming no tree handle is NOT-EVALUATED, never judged through the process cwd", () => {
+  assert.ok(BINDING_CRITERIA_IDS.length > 0, "no criterion carries the producer binding — the guard silently disappeared");
+  for (const id of BINDING_CRITERIA_IDS) {
+    const { code, stderr } = runCriterion(criterionOf(id), ROOTS.noRootHint);
+    assert.equal(
+      code,
+      3,
+      `${id} must not read the ambient tree through '.' — a carrier without its own root has no producer to bind to; got ${code}: ${stderr.trim()}`,
+    );
+  }
+});
 
 // ── falsifiability (硬规则 3b): the three-state assertion itself must take false ────────────────
 //

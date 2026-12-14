@@ -42,3 +42,11 @@ The refresh routine's due judgment has only three gates (age / producer-identity
 - `plugin/test/throughput-ab-refresh-routine.test.mjs`
 - `plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs`
 - `tasks/gap-meta-buildthroughputabrefreshtrigger.md`
+
+## Blocker
+
+**2026-12-13T22:23:43.202Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /RESULT: FAIL/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：79e76935-9e0c-43a5-ba41-cc7cb5293dd1

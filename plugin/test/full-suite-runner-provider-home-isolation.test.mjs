@@ -1,4 +1,6 @@
-// @test-group lowconc
+// @test-group serial
+// @load-sensitive fixture-vs-sweeper
+// @load-sensitive-entry 2026-12-14 fixture-vs-sweeper: AC5 deliberately creates an owner-dead /tmp/quay-run-siblingNN sibling, which is exactly what a concurrent full-suite-runner child's pre-suite sweepRunNamespaces() is allowed to reap; whether it survived therefore depended on whether another runner started mid-run (standalone 5/5 green; full-suite red 4x on 2026-12-13 at 21:50/22:24/22:49/23:01, "the sibling run's namespace is untouched")
 // full-suite-runner-provider-home-isolation.test.mjs — task gap-suite-child-provider-home-isolation.
 //
 // THE DEFECT THESE PIN (measured 2026-12-13): full-suite-runner's `suiteEnv` was
@@ -23,6 +25,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -410,30 +413,46 @@ test("AC5 — the isolated home is reclaimed with the run namespace on both exit
     const root = mkRoot();
     const outDir = mkTemp(`fsr-provhome-out5-${variant.runId}-`);
     const operatorHome = mkTemp(`fsr-provhome-operator5-${variant.runId}-`);
-    // A SIBLING namespace created DURING the run (after the runner's pre-suite sweep) — the
-    // post-suite cleanup must remove only THIS run's subtree, never another run's.
+    // A SIBLING run namespace, LIVE-OWNED: a bound unix socket is the sweeper's "in-use" signal
+    // (`dirHasLiveOwner`, plugin/scripts/run-namespace-sweep.mjs), exactly like a real concurrent
+    // run's tmux server. The post-suite cleanup must remove only THIS run's subtree, never another
+    // run's. ⛔ A plain-mkdir `quay-run-*` dir (no socket) is indistinguishable from orphan residue:
+    // ANY concurrent nested runner's pre-suite sweep deletes it — the `fixture-vs-sweeper` family
+    // race (measured 2026-12-14: this assertion red in the full suite, green in an isolated run;
+    // sweepRunNamespaces() deletes an owner-less `quay-run-*` dir and spares a socket-owned one).
+    // The sibling must therefore exist BEFORE this run starts, so this run's own sweep spares it too.
     const sibling = path.join(os.tmpdir(), `quay-run-sibling${variant.runId.slice(-2)}`);
     TMP_DIRS.push(sibling);
-    const body = [`mkdir -p '${sibling}/keep'`, `printf 'keep' > '${sibling}/keep/marker'`].join("\n");
-    // BOTH arms report the env first (so the home path is readable), then exit green/red.
-    const suite = fakeSuite(providerEnvSuite({ outDir, body, fail: variant.fail }));
-    const child = runIsolated({ root, suite: suite.f, outDir, operatorHome, runId: variant.runId });
-    const { code } = await waitExit(child);
-    const captured = child.captured();
-    assert.equal(code, variant.expectedCode, `[${variant.label}] runner exit code (stderr: ${captured.stderr})`);
+    fs.mkdirSync(path.join(sibling, "keep"), { recursive: true });
+    fs.writeFileSync(path.join(sibling, "keep", "marker"), "keep");
+    const siblingServer = net.createServer((socket) => socket.end());
+    await new Promise((resolve, reject) => {
+      siblingServer.once("error", reject);
+      siblingServer.listen(path.join(sibling, "sock"), resolve);
+    });
+    try {
+      // BOTH arms report the env first (so the home path is readable), then exit green/red.
+      const suite = fakeSuite(providerEnvSuite({ outDir, fail: variant.fail }));
+      const child = runIsolated({ root, suite: suite.f, outDir, operatorHome, runId: variant.runId });
+      const { code } = await waitExit(child);
+      const captured = child.captured();
+      assert.equal(code, variant.expectedCode, `[${variant.label}] runner exit code (stderr: ${captured.stderr})`);
 
-    const home = readOut(outDir, "home");
-    const namespace = path.dirname(home);
-    const tempRoot = runTempRootOf(home);
-    assert.equal(path.basename(path.dirname(home)), `quay-run-${shortRunId(variant.runId)}`);
-    assert.equal(fs.existsSync(home), false, `[${variant.label}] the isolated home is gone`);
-    assert.equal(fs.existsSync(namespace), false, `[${variant.label}] the run namespace is gone`);
-    assert.equal(fs.existsSync(tempRoot), false, `[${variant.label}] the whole run temp root is gone (no residue)`);
+      const home = readOut(outDir, "home");
+      const namespace = path.dirname(home);
+      const tempRoot = runTempRootOf(home);
+      assert.equal(path.basename(path.dirname(home)), `quay-run-${shortRunId(variant.runId)}`);
+      assert.equal(fs.existsSync(home), false, `[${variant.label}] the isolated home is gone`);
+      assert.equal(fs.existsSync(namespace), false, `[${variant.label}] the run namespace is gone`);
+      assert.equal(fs.existsSync(tempRoot), false, `[${variant.label}] the whole run temp root is gone (no residue)`);
 
-    assert.equal(fs.existsSync(path.join(sibling, "keep", "marker")), true, `[${variant.label}] the sibling run's namespace is untouched`);
-    fs.rmSync(sibling, { recursive: true, force: true });
+      assert.equal(fs.existsSync(path.join(sibling, "keep", "marker")), true, `[${variant.label}] the sibling run's namespace is untouched`);
 
-    child.stdout.resume();
-    child.stderr.resume();
+      child.stdout.resume();
+      child.stderr.resume();
+    } finally {
+      await new Promise((resolve) => siblingServer.close(resolve));
+      fs.rmSync(sibling, { recursive: true, force: true });
+    }
   }
 });
