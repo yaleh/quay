@@ -81,7 +81,7 @@ import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile 
 // pre-landing gates + suite run against a candidate built from an explicitly recorded base SHA; the
 // record is what the lock-inside CAS (ff-merge.ts) authorizes a landing from. ⛔ The ledger read side
 // lives in ff-merge.ts — this module only WRITES its own candidate's record.
-import { candidateLedgerPath, recordValidatedCandidate } from "../../packages/quay/src/fan-in/validated-candidate.ts";
+import { candidateLedgerPath, candidateRetryAfterInvalidation, readCandidateLedger, recordValidatedCandidate } from "../../packages/quay/src/fan-in/validated-candidate.ts";
 // ADR-007's PER-MILESTONE predicate at the mechanical flip (gap-mechanical-fan-in-flip-bypasses-
 // adr007-dark-axis-predicate) is now a REGISTERED pre-flip hook — see `./worker-fan-in-hooks.ts`.
 // ⛔ Still NOT a second implementation: `classifyDarkAxisRecord` is Core's single judgment and
@@ -4639,8 +4639,17 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // 当前 HEAD 只触及 doc/inert 面（develop 在长 suite 期间被 doc/inert 前进 ⇒ ff not-fast-forward ⇒
     // CONTINUE 重跑，重跑时任务 delta 仍是 code），则复用上一 green 判定、不重跑 suite。判不出
     // （无上一 green / 非祖先 / classify 失败）⇒ fail-closed 照常跑 suite（硬规则 3b）。
+    //
+    // ⛔ AC2 例外（gap-fanin-validated-candidate-outside-global-lock）：本任务是 **stale candidate 的重试**
+    // 时不得复用。台账里本任务最后一条 candidate 事件是 `candidate-invalidated` ⇒ 上一次验证属于【另一棵树】，
+    // 复用它的 green 就是 AC2 明令禁止的「旧验证结果复用为通过」⇒ 无条件重跑 suite（判据可取自假：去掉这段，
+    // 一次 develop doc/inert 前进 + 本任务 code delta 就会让重试跳过 suite）。
+    const staleRetryPending = validatedCandidateMode && (() => {
+      const led = readCandidateLedger(candidateLedgerPath(root));
+      return led.state === "ok" && candidateRetryAfterInvalidation(led.records, task);
+    })();
     let reuseSkip = false;
-    if (codeDelta !== "" && codeDelta !== CLASSIFY_FAILED) {
+    if (!staleRetryPending && codeDelta !== "" && codeDelta !== CLASSIFY_FAILED) {
       const prevCommit = readPreviousGreenSuiteCommit(suiteStateFile, task);
       if (prevCommit) {
         const anc = await mechSh(["git", "-C", worktree, "merge-base", "--is-ancestor", prevCommit, "HEAD"], 30_000);
@@ -4655,8 +4664,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         }
       }
     }
-    const needSuite = opts.forceSuite === true || codeDelta === CLASSIFY_FAILED || (codeDelta !== "" && !reuseSkip);
-    trace({ step: "delta", exit: 0, wall_ms: Date.now() - deltaT0, ok: true, reason: needSuite ? (codeDelta === CLASSIFY_FAILED ? "classify failed → run suite (fail-closed)" : `code delta (${codeDelta || "forced"}) → run suite`) : (reuseSkip ? "code delta + doc/inert-only develop advance → reuse prev green (skip suite)" : "doc-only delta → skip suite") });
+    const needSuite = staleRetryPending || opts.forceSuite === true || codeDelta === CLASSIFY_FAILED || (codeDelta !== "" && !reuseSkip);
+    trace({ step: "delta", exit: 0, wall_ms: Date.now() - deltaT0, ok: true, reason: needSuite ? (staleRetryPending ? "stale-candidate retry → run suite (previous verification NOT reusable)" : (codeDelta === CLASSIFY_FAILED ? "classify failed → run suite (fail-closed)" : `code delta (${codeDelta || "forced"}) → run suite`)) : (reuseSkip ? "code delta + doc/inert-only develop advance → reuse prev green (skip suite)" : "doc-only delta → skip suite") });
 
     // 4c. delta 影子评估（gap-fan-in-delta-shadow-evaluation）：现行放行不变（AC6），只记录「现行判定 vs
     //     候选规则判定」+ 身份/基准/候选 SHA + 分歧。影子 classify 失败 ⇒ shadow=null + shadowError，

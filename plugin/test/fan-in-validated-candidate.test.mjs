@@ -69,7 +69,7 @@ function makeTmp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `faninvc-${prefix}-`));
 }
 
-function taskBody() {
+function taskBody(touches = ["docs/feature.md"]) {
   return [
     "---",
     `id: ${TASK}`,
@@ -83,7 +83,7 @@ function taskBody() {
     "## Plan",
     "test",
     "## Touches",
-    "- docs/feature.md",
+    ...touches.map((t) => `- ${t}`),
     `- tasks/${TASK}.md`,
     "## Acceptance Criteria",
     "- [x] AC1 landed",
@@ -96,7 +96,11 @@ function taskBody() {
 /** hermetic repo + task worktree: develop carries the task file (ready, all ACs checked); the task
  *  branch carries one implementation commit (docs/feature.md). The main checkout is parked on a
  *  doc-only work branch so develop is unlocked (the ff is a pure ref update). */
-function makeRepoWithWorktree(tag) {
+function makeRepoWithWorktree(tag, opts = {}) {
+  // `implFile` lets a test choose a CODE-face implementation (src/*.ts) instead of the doc-face
+  // default — the delta classifier decides differently, and the suite-reuse path is only reachable
+  // with a non-empty code delta.
+  const implFile = opts.implFile ?? "docs/feature.md";
   const base = makeTmp(tag);
   const repo = path.join(base, "repo");
   const worktree = path.join(base, "wt");
@@ -108,13 +112,14 @@ function makeRepoWithWorktree(tag) {
   fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
   fs.writeFileSync(path.join(repo, "scripts", "test.sh"), "#!/usr/bin/env bash\nexit 0\n", "utf8");
   fs.mkdirSync(path.join(repo, "tasks"), { recursive: true });
-  fs.writeFileSync(path.join(repo, "tasks", `${TASK}.md`), taskBody(), "utf8");
+  fs.writeFileSync(path.join(repo, "tasks", `${TASK}.md`), taskBody([implFile]), "utf8");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "base");
   git(repo, "worktree", "add", "-q", worktree, "-b", `task/${TASK}`);
   git(repo, "checkout", "-q", "-b", "develop-work");
-  fs.mkdirSync(path.join(worktree, "docs"), { recursive: true });
-  fs.writeFileSync(path.join(worktree, "docs", "feature.md"), "# feature\n", "utf8");
+  const implAbs = path.join(worktree, implFile);
+  fs.mkdirSync(path.dirname(implAbs), { recursive: true });
+  fs.writeFileSync(implAbs, "export const feature = 1;\n", "utf8");
   git(worktree, "add", "-A");
   git(worktree, "commit", "-q", "-m", "implement feature");
   return {
@@ -231,7 +236,9 @@ test("AC1 — 锁外验证 + 锁内 CAS：candidate 由记录的 develop SHA 构
 // ── AC2 + AC4 — stale candidate on a concurrent develop advance; retry rebuilds + re-runs ───────────
 
 test("AC2/AC4 — 并发 develop 前进：旧 candidate 的 CAS 拒绝落地并作废；重试从新 tip 重建、重跑 suite 后才落地（旧验证不复用）", async () => {
-  const m = makeRepoWithWorktree("ac2");
+  // A CODE-face implementation (`.mjs`, so the fan-in ts-typecheck gate has nothing to judge) + NO forceSuite: the suite decision is the REAL one, so the retry's
+  // re-run is decided by the stale-retry guard rather than by a forced suite.
+  const m = makeRepoWithWorktree("ac2", { implFile: "src/app.mjs" });
   try {
     const baseSha = gitOut(m.repo, "rev-parse", "develop");
     // DETERMINISTIC CONCURRENCY SEAM: a wrapper module around the REAL ff-merge that advances develop
@@ -254,7 +261,7 @@ test("AC2/AC4 — 并发 develop 前进：旧 candidate 的 CAS 拒绝落地并�
       "",
     ].join("\n"), "utf8");
 
-    const first = await runMechanicalFanIn(mechOpts(m, "vc-ac2-first", { ffMergeModule: seam }));
+    const first = await runMechanicalFanIn(mechOpts(m, "vc-ac2-first", { ffMergeModule: seam, forceSuite: false }));
     const advancedTip = gitOut(m.repo, "rev-parse", "develop");
     try {
       // (1) the old candidate was REFUSED, with its own step (⛔ not folded into the ff retry).
@@ -287,9 +294,16 @@ test("AC2/AC4 — 并发 develop 前进：旧 candidate 的 CAS 拒绝落地并�
 
       // (5) RETRY (real ff-merge, no seam): rebuild from the NEW tip and RE-RUN the suite.
       assert.equal(suiteRuns(m.runsLog), 1, "the first attempt ran the suite once");
-      const second = await runMechanicalFanIn(mechOpts(m, "vc-ac2-second"));
+      const second = await runMechanicalFanIn(mechOpts(m, "vc-ac2-second", { forceSuite: false }));
       assert.equal(second.outcome, "landed", `the retry must land (step=${second.step} reason=${second.reason})`);
       assert.equal(suiteRuns(m.runsLog), 2, "the retry must RE-RUN the suite — the previous verification must not be reused");
+      // …and the reason is attributable: the run says WHY it re-ran, rather than looking like a
+      // generic code delta. Without the stale-retry guard this run would have taken the
+      // doc/inert-advance reuse path (skip suite) and the counter would still read 1.
+      const log = path.join(m.repo, ".quay", `fan-in-${TASK}-vc-ac2-second.log`);
+      const deltaStep = fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
+        .map((l) => JSON.parse(l)).find((l) => l.step === "delta");
+      assert.match(deltaStep.reason ?? "", /stale-candidate retry/, `the delta decision must name the stale retry: ${deltaStep.reason}`);
 
       const led2 = ledgerOf(m.repo);
       const validated2 = led2.records.filter((x) => x.event === "validated-candidate");

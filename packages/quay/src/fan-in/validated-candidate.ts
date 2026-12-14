@@ -271,6 +271,35 @@ export function findValidatedCandidate(
 }
 
 /**
+ * The task's MOST RECENT candidate event (file order = append order; the last matching line wins).
+ * PURE.
+ */
+export function lastCandidateEvent(
+  records: CandidateLedgerRecord[],
+  task: string,
+): CandidateLedgerRecord | null {
+  let last: CandidateLedgerRecord | null = null;
+  for (const r of records ?? []) {
+    if (!r || r.task !== task) continue;
+    last = r;
+  }
+  return last;
+}
+
+/**
+ * Is the current attempt a STALE RETRY? True when the task's most recent candidate event is a
+ * `candidate-invalidated` (or when a `validated-candidate` was recorded and then invalidated) and no
+ * `candidate-landed` followed it: the earlier verification belongs to a DIFFERENT tree, so this attempt
+ * must re-verify rather than reuse it (AC2 — "旧验证结果不能复用为通过"). PURE.
+ */
+export function candidateRetryAfterInvalidation(
+  records: CandidateLedgerRecord[],
+  task: string,
+): boolean {
+  return lastCandidateEvent(records, task)?.event === "candidate-invalidated";
+}
+
+/**
  * THE LOCK-INSIDE CHECK: may this validated candidate be fast-forwarded into the merge target?
  *
  * The ONLY two facts consulted are (a) the validated record — which encodes what the pre-landing
