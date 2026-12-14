@@ -1318,3 +1318,76 @@ test("AC4 guard — the AC8(生产面) test still runs in the real file with the
   const count = (src.match(/^\s*test\(/gm) ?? []).length;
   assert.ok(count >= 103, `goal-store.test.mjs must keep >= 103 tests (got ${count}) — ⛔ the gate is not weakened by removing tests`);
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-fan-in-failure-signature-empty-marker-absorbs-tap — 空 marker 对 TAP 盲 + 双路径文本不同源
+//
+// 生产读数（claudecodeui 2026-12-14 22:58–23:32，连续 6 轮、跨 3 个任务）：每轮 suite 的唯一红都是
+// develop 自带的同一个红点，而 baseline-red 读数逐字同形地写 `{"verdict":"hard-red",
+// "hardReason":"changed-assertion","added":0,"changed":1}` —— 同一个红点被判成「任务改了断言」。
+// 根因两条：① `__PERFILE__ … passed=false` 的断言文本只在前 8 行里找，找不到就 push 空串（而真实
+// repoter 的 `__PERFILE__` 行**本来就不带**失败文本）；② 「吸收」只认 spec 形态，TAP 文本签名不置位
+// ⇒ 同一文件既有 TAP 文本签名又有空 marker 时，空 marker 存活；③ marker 分支用正则**剥掉**
+// `AssertionError [ERR_ASSERTION]: ` 前缀、TAP 分支把整段原文当 text ⇒ 同一断言在两条解析路径上
+// **永不逐字相等**。下面四条用例就是这三条修法的可证伪面（⛔ 不是「读一遍代码觉得对」）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** 生产形态的合成日志：`__PERFILE__ … passed=false`，TAP 文本行在 **40 行之后**（远超 8 行前瞻窗口）。 */
+function markerThenDistantTap(file, assertion, gapLines = 40) {
+  return `__PERFILE__ duration_ms=1 ${file} passed=false end_ms=1\n`
+    + `${"filler line (no failure text here)\n".repeat(gapLines)}`
+    + `not ok - ${file}: AssertionError [ERR_ASSERTION]: ${assertion}\n`;
+}
+
+test("AC1 (absorption generalization, positive arm) — a marker whose assertion sits 40 lines away is absorbed by the file's TAP text signature ⇒ exactly ONE text-bearing signature", () => {
+  const log = markerThenDistantTap("plugin/test/ratchet.test.mjs", "ratchet: ChatMessagesPane 855 > 853");
+  const p = parseFailureSignatures(log, "/wt/repo");
+  assert.equal(p.evaluated, true, `must be evaluable, got ${JSON.stringify(p)}`);
+  assert.equal(p.signatures.length, 1, `ONE signature for the red point (the empty marker must be absorbed), got ${JSON.stringify(p.signatures)}`);
+  assert.deepEqual(p.signatures, [{ file: "plugin/test/ratchet.test.mjs", text: "ratchet: ChatMessagesPane 855 > 853" }]);
+  assert.notEqual(p.signatures[0].text, "", "the surviving signature must carry text");
+});
+
+test("AC2 (negative control) — a marker-only log (NO text signature anywhere) keeps its empty signature and still reads task-introduced-red (⛔ never exempt)", () => {
+  // 无条件丢弃空 marker 会让「只有 __PERFILE__ 的 develop 红」变成 exempt ⇒ 放行真红。本臂就是那条负控。
+  const log = "__PERFILE__ duration_ms=1 plugin/test/only-marker.test.mjs passed=false end_ms=1\n" + "filler line\n".repeat(40);
+  const p = parseFailureSignatures(log, "/wt/repo");
+  assert.equal(p.evaluated, true);
+  assert.deepEqual(p.signatures, [{ file: "plugin/test/only-marker.test.mjs", text: "" }],
+    "with no text signature in the file, the empty marker IS the only identity — it must survive");
+  const v = compareFailureSignatures(p.signatures, []);
+  assert.equal(v.kind, "hard-red");
+  assert.equal(v.reason, "task-introduced-red", `a marker-only red must read task-introduced-red, got ${JSON.stringify(v)}`);
+});
+
+test("AC3 (text normalization) — the same assertion yields BYTE-IDENTICAL text from a marker window and from a TAP line, and compares exempt", () => {
+  const assertion = "ratchet: ChatMessagesPane 855 > 853";
+  const fromMarker = parseFailureSignatures(redLog("plugin/test/ratchet.test.mjs", assertion), "/wt/repo");
+  const fromTap = parseFailureSignatures(`not ok 1 - plugin/test/ratchet.test.mjs: AssertionError [ERR_ASSERTION]: ${assertion}\n`, "/wt/repo");
+  assert.equal(fromMarker.evaluated, true);
+  assert.equal(fromTap.evaluated, true);
+  assert.equal(fromMarker.signatures[0].text, assertion, `marker text: ${JSON.stringify(fromMarker.signatures[0].text)}`);
+  assert.equal(fromTap.signatures[0].text, assertion, `TAP text: ${JSON.stringify(fromTap.signatures[0].text)}`);
+  assert.equal(fromMarker.signatures[0].text, fromTap.signatures[0].text, "the two parse paths must agree verbatim on the same assertion");
+  const v = compareFailureSignatures(fromTap.signatures, fromMarker.signatures);
+  assert.equal(v.kind, "exempt", `the same red point on two record shapes is a develop-wide red, got ${JSON.stringify(v)}`);
+});
+
+test("AC5 (parser prefers the reporter's token) — a token-carrying marker whose TAP line sits 1000 lines away still yields the token's text; without the token the AC1 fallback takes over", () => {
+  const file = "plugin/test/crash.test.mjs";
+  const token = "cannot open fixture .quay/fixture.json";
+  const filler = "filler line (no failure text here)\n".repeat(1000);
+  const withToken = `__PERFILE__ duration_ms=1 ${file} passed=false end_ms=1\n`
+    + `__PERFILE_FAILURE__ ${file} failure=${token}\n`
+    + `${filler}not ok - ${file}: AssertionError [ERR_ASSERTION]: late detail\n`;
+  const p = parseFailureSignatures(withToken, "/wt/repo");
+  assert.equal(p.evaluated, true, `must be evaluable, got ${JSON.stringify(p)}`);
+  assert.ok(p.signatures.some((s) => s.file === file && s.text === token),
+    `the token's text must be a signature (the parser must READ the token, not only fall back to log text): got ${JSON.stringify(p.signatures)}`);
+  // fallback 臂：同一份日志去掉 token ⇒ AC1 的吸收仍然给出【带文本】的签名（TAP 行在 1000 行外也一样）。
+  const noToken = withToken.replace(/^__PERFILE_FAILURE__ .*\n/m, "");
+  const q = parseFailureSignatures(noToken, "/wt/repo");
+  assert.equal(q.evaluated, true);
+  assert.deepEqual(q.signatures, [{ file, text: "late detail" }],
+    `without a token the log-text fallback must still produce one text-bearing signature, got ${JSON.stringify(q.signatures)}`);
+});
