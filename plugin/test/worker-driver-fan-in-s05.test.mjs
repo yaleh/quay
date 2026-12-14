@@ -359,6 +359,77 @@ test("AC5 (生产载体, 双臂) — 常驻环 reconcile：确已退出的孤儿
 });
 
 
+// ── gap-orphan-already-landed-third-state-and-outcome-timestamps AC3（生产载体，事故回放 e2e）──────
+// 事故形态：dispatch 记录还在（driver 被 anchor 自刷新打断）+ `task/<id>` 已 ff 进 develop 且任务在
+// develop 上 status=done + worktree 仍残留。改前的 reconcile 在该形态写 `failed: orphaned` 并删掉
+// worktree+分支。本条【真跑常驻环的 reconcile 步】并读生产载体：必须是 completed/already-merged，
+// 且该任务【零】条 failed:orphaned 记录。单测（worker-driver.test.mjs AC3）证的是函数行为，这条证的是
+// 「接进了常驻环」（硬规则 4 推论三：能产出 ≠ 已产出）。
+
+test("AC3 (生产载体, 事故回放) — 常驻环 reconcile：已 ff 进 develop 的孤儿 ⇒ 载体写 completed/already-merged；⛔ 不写 failed:orphaned", async (t) => {
+  const root = makeGitRoot("orphan-already-landed-ac3");
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}-landed`);
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    rmSafe(root);
+    rmSafe(wtPath);
+  });
+  writeProfileCarrier(root);
+  const workerName = resolveWorkerProcessName(root);
+  const taskId = "gap-orphan-landed-ac3";
+  writeTaskFile(root, taskId, "ready"); // 分叉点上的任务体（ready）
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", `task/${taskId}`, wtPath, "develop"]);
+  // 落地提交：任务体翻 done（fan-in 的落地提交同形）。
+  fs.writeFileSync(
+    path.join(wtPath, "tasks", `${taskId}.md`),
+    `---\nid: ${taskId}\nstatus: done\n---\n\n## Proposal\n\nimpl landed\n`,
+  );
+  runGit(wtPath, ["add", `tasks/${taskId}.md`]);
+  runGit(wtPath, ["commit", "-q", "-m", "impl + task done"]);
+  const tip = runGit(wtPath, ["rev-parse", "HEAD"]).trim();
+  runGit(root, ["update-ref", "refs/heads/develop", tip]); // ← 已 ff 进 develop（落地）
+  assert.equal(runGit(root, ["rev-parse", "develop"]).trim(), tip, "precondition: develop 已快进到落地提交");
+
+  // 一个【确已退出】的孤儿 pid（真 spawn、真等退出、真等 /proc 条目消失）。
+  const dead = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  await new Promise((r) => dead.once("exit", r));
+  await waitFor(() => { try { return !fs.existsSync(`/proc/${dead.pid}`); } catch { return true; } }, 15000);
+  assert.equal(fs.existsSync(`/proc/${dead.pid}`), false, "precondition: 「已退出」本身是测量出来的");
+  upsertDispatchRecord(dispatchStoreFile(root), {
+    taskId, runId: "fm-landed-ac3", workerPid: dead.pid, selectorReason: "already-landed replay",
+    startedAtMs: Date.now() - 1000, timeoutDeadlineMs: 0,
+    cmdlineFingerprint: `claude -n ${workerName} -p '... Task: ${taskId} ...'`,
+  });
+
+  const drv = spawnResident(root, [
+    "--ready-pool-cmd", "node -e console.log(JSON.stringify({ready:[],pool:0}))",
+    "--selector-cmd", "node -e console.log('gap-x\\x20pick')",
+    "--resource-gate-cmd", "node -e process.exit(0)",
+    "--worker-cmd-exact", "node -e process.exit(0)",
+    "--interval", "20",
+    "--reconcile-interval", "1", // 无退出边沿事件 ⇒ 只在协调地板上醒
+  ]);
+  t.after(async () => { await drv.stop(); });
+
+  const landedReading = await waitFor(
+    () => readOutcomeLines(root).find((o) => o.task === taskId && o.landed_reason === "already-merged"),
+    25000,
+  );
+  // ⚠️ waitFor 超时不抛而是返回 falsy ⇒ 必须显式断言（否则是恒真的空转判据）。
+  assert.ok(landedReading, "AC3: reconcile 真的往生产载体写了一条 landed_reason=already-merged 的记录（⛔ 不是只在单测返回值里）");
+  assert.equal(landedReading.final_state, "completed", "AC3: 终态 completed");
+  assert.equal(landedReading.orphan_pid_liveness, "exited", "AC3: 依据是实测的 /proc 读数");
+  assert.equal(landedReading.worktree_cleaned, true, "AC3: 残留 worktree 被清（带读数）");
+  const failedOrphaned = readOutcomeLines(root)
+    .filter((o) => o.task === taskId && /orphaned worker finalized by reconcile/.test(o.failure_reason ?? ""));
+  assert.equal(failedOrphaned.length, 0, "AC3 承重: 事故形态的 failed:orphaned 记录数 = 0（改前这里恒为 1）");
+  const cleared = await waitFor(() => readDispatchStore(dispatchStoreFile(root))[taskId] === undefined, 10000);
+  assert.ok(cleared, "AC3: dispatch 记录被清（孤儿有归宿）");
+  console.log("[AC3 resident carrier record]", JSON.stringify(landedReading));
+});
+
+
 test("AC1 pure — 按 task 隔离：一个 task 退避不影响另一个 task 的退避状态", () => {  const state = newQuickDeathBackoffState();
   const cfg = { quickDeathMs: 60_000, backoffThreshold: 1, baseBackoffMs: 1000, maxBackoffMs: 5000 };
   recordQuickDeathBackoff(state, "gap-a", "failed", 5000, 100_000, 3, cfg);

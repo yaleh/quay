@@ -129,7 +129,10 @@ import {
   computeAdoptedOutcome,
   finalizeOrphanDispatch,
   adoptOrphanWorker,
-  shouldResumeExitedOrphan,
+  classifyExitedOrphan,
+  readTaskBranchTip,
+  computeOrphanAlreadyLandedOutcome,
+  finalizeAlreadyLandedOrphan,
   resumeExitedOrphanFanIn,
   computeResumedAfterExitOutcome,
   WORKER_DISPATCH_REL,
@@ -3434,7 +3437,7 @@ test("AC1 (能取假) — 死孤儿 + worktree 有产出：跑机械 fan-in 接�
   const pos = buildExitedOrphanWithCommits("resume-ac1-pos");
   cleanupExitedOrphanFixture(t, pos);
   upsertDispatchRecord(dispatchStoreFile(pos.root), pos.record);
-  assert.equal(shouldResumeExitedOrphan({ root: pos.root, taskId, record: pos.record }), true,
+  assert.equal(classifyExitedOrphan({ root: pos.root, taskId, record: pos.record }), "resume-fan-in",
     "AC1：已死 ∧ worktree 有产出 ∧ worktree 在 ⇒ 判接管（⛔ 不再走 failed:orphaned）");
 
   // 替身 fan-in：真机械 fan-in 在本仓库要跑分钟级 suite（单测不跑）；替身执行它的【落地动作】——
@@ -3471,7 +3474,7 @@ test("AC2 (能取假) — 死孤儿 + AC 未全勾的 worktree：按【它自己
   const fx = buildExitedOrphanWithCommits("resume-ac2", { acComplete: false });
   cleanupExitedOrphanFixture(t, fx);
   upsertDispatchRecord(dispatchStoreFile(fx.root), fx.record);
-  assert.equal(shouldResumeExitedOrphan({ root: fx.root, taskId, record: fx.record }), true,
+  assert.equal(classifyExitedOrphan({ root: fx.root, taskId, record: fx.record }), "resume-fan-in",
     "AC2：有产出 ⇒ 仍判接管（拒绝的理由来自 fan-in，而不是产出的有无）");
 
   let fanInCalls = 0;
@@ -3513,7 +3516,7 @@ test("AC3 (能取假) — 死孤儿【无提交】：行为逐字不变（failed
   };
   upsertDispatchRecord(dispatchStoreFile(root), record);
   assert.equal(taskBranchHasCommits(root, taskId), false, "AC3 前置：零提交（相对 develop）");
-  assert.equal(shouldResumeExitedOrphan({ root, taskId, record }), false, "AC3：零提交 ⇒ 不接管（回落原路径）");
+  assert.equal(classifyExitedOrphan({ root, taskId, record }), "finalize", "AC3：零提交 ⇒ 不接管（回落原路径）");
   const res = finalizeOrphanDispatch({ root, outcomeFile: path.join(root, WORKER_OUTCOME_REL), record });
   assert.equal(res.outcome.final_state, "failed", "AC3：逐字保持 failed");
   assert.match(res.outcome.failure_reason, /orphaned worker finalized by reconcile/, "AC3：orphaned 原因逐字不变");
@@ -3578,6 +3581,206 @@ test("AC4 (能取假) — 重试上限处置：接管结果与正常 worker 同�
     "AC4 接线：接管结果经 onWorkerFinished（与 adoptOrphanWorker 同一归宿 ⇒ 同一重试上限处置）");
   console.log("[AC4 resumed outcome]", JSON.stringify(r.outcome));
   console.log("[AC4 no-commit outcome]", JSON.stringify(nc.outcome));
+});
+
+// ── gap-orphan-already-landed-third-state-and-outcome-timestamps ─────────────────────────────────
+// 事故（2026-12-13T13:51:14Z 已 ff 进 develop 并翻 done；13:51:37Z anchor 自刷新打断 driver；
+// 13:54:13Z 新 driver 的 reconcile 把【已落地】的孤儿记成 `failed: orphaned` 并删掉 worktree+branch）。
+// 根因 = 判据只有「分支相对 develop 还有提交吗」这一个布尔量：落地之后它结构上为空 ⇒ 「没有产出」与
+// 「产物已在合并目标上」同形（硬规则 3）。第三态 `already-landed` 把后者单列。以下 AC1-AC4 逐条取假。
+
+const ALREADY_LANDED_TASK = "gap-already-landed";
+const DEAD_ORPHAN_PID = 999999999; // 本机不会存在的 pid（/proc 实测 = exited，与既有夹具同款）
+
+/** 「已落地孤儿」夹具：task/<id> 分支上有一个实现提交（任务体 STATUS=done），`ff` ⇒ develop 已快进到
+ *  该 tip（= 落地）；否则 develop 停在分叉点（= 未落地的对照臂）。worktree / 分支可各自保留或移除，
+ *  覆盖 classifyExitedOrphan 的两条已落地条件（tip 是祖先 / 分支已缺席）。 */
+function buildAlreadyLandedOrphan(tag, { ff = true, keepWorktree = true, keepBranch = true } = {}) {
+  const root = makeGitRoot(tag);
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}-landed`);
+  const taskId = ALREADY_LANDED_TASK;
+  writeTaskFile(root, taskId, "ready"); // develop 上的任务体（ready）
+  runGit(root, ["branch", "develop"]); // 分叉点
+  runGit(root, ["worktree", "add", "-q", "-b", `task/${taskId}`, wtPath, "develop"]);
+  fs.writeFileSync(
+    path.join(wtPath, "tasks", `${taskId}.md`),
+    `---\nid: ${taskId}\nstatus: done\n---\n\n## Proposal\n\nimpl landed\n`,
+  );
+  runGit(wtPath, ["add", `tasks/${taskId}.md`]);
+  runGit(wtPath, ["commit", "-q", "-m", "impl + task done"]);
+  const tip = runGit(wtPath, ["rev-parse", "HEAD"]).trim();
+  if (ff) runGit(root, ["update-ref", "refs/heads/develop", tip]); // ← 落地（ff develop → tip）
+  if (!keepWorktree) runGit(root, ["worktree", "remove", "--force", wtPath]);
+  if (!keepBranch) runGit(root, ["branch", "-D", `task/${taskId}`]);
+  const record = {
+    taskId, runId: `fm-landed-${tag}`, workerPid: DEAD_ORPHAN_PID,
+    selectorReason: "already-landed selector reason",
+    startedAtMs: Date.now() - 60_000, timeoutDeadlineMs: Date.now() - 1000,
+    cmdlineFingerprint: `claude -n ${WORKER_PROCESS_NAME} -p '... Task: ${taskId} ...'`,
+  };
+  return { root, wtPath, taskId, tip, record };
+}
+
+function cleanupAlreadyLandedFixture(t, fx) {
+  t.after(() => {
+    tryWorktreeRemove(fx.root, fx.wtPath);
+    try { runGit(fx.root, ["branch", "-D", `task/${fx.taskId}`]); } catch { /* already deleted */ }
+    fs.rmSync(fx.root, { recursive: true, force: true });
+    fs.rmSync(fx.wtPath, { recursive: true, force: true });
+  });
+}
+
+test("AC1 (能取假) — classifyExitedOrphan 三态：tip 已进合并目标 / 无 worktree+done ⇒ already-landed；未 ff ⇒ resume-fan-in", (t) => {
+  // 臂① 分支仍在、tip 已是 develop 的祖先（ff 落地后最常见的形态）
+  const a = buildAlreadyLandedOrphan("landed-ac1-a", { ff: true, keepWorktree: true, keepBranch: true });
+  cleanupAlreadyLandedFixture(t, a);
+  assert.equal(runGit(a.root, ["rev-parse", "develop"]).trim(), a.tip, "precondition: develop 已 ff 到分支 tip（= 已落地）");
+  assert.equal(classifyExitedOrphan({ root: a.root, taskId: a.taskId, record: a.record }), "already-landed",
+    "AC1 arm1: 合并目标上 status=done ∧ 分支 tip 是其祖先 ⇒ already-landed（⛔ 不是 failed）");
+
+  // 臂② 无 worktree + done（落地后 fan-in 删掉了分支 ⇒ tip 缺席也是同一判据的另一半）
+  const b = buildAlreadyLandedOrphan("landed-ac1-b", { ff: true, keepWorktree: false, keepBranch: false });
+  cleanupAlreadyLandedFixture(t, b);
+  assert.deepEqual(readTaskBranchTip(b.root, b.taskId), { state: "absent" }, "precondition: task 分支确已消失");
+  assert.equal(classifyExitedOrphan({ root: b.root, taskId: b.taskId, record: b.record }), "already-landed",
+    "AC1 arm2: 无 worktree + done ∧ 分支缺席 ⇒ already-landed");
+
+  // 负控制（只差「是否 ff」这一个输入）：同一个夹具不 ff ⇒ develop 仍停在分叉点、分支有提交 ⇒ 必须
+  // 仍走 resume-fan-in（⛔ 不得把「有产出未落地」误判成 already-landed）。
+  const c = buildAlreadyLandedOrphan("landed-ac1-c", { ff: false, keepWorktree: true, keepBranch: true });
+  cleanupAlreadyLandedFixture(t, c);
+  assert.equal(runGit(c.root, ["rev-parse", "develop"]).trim() !== c.tip, true, "precondition: develop 尚未 ff");
+  assert.equal(classifyExitedOrphan({ root: c.root, taskId: c.taskId, record: c.record }), "resume-fan-in",
+    "AC1 负控制: 未落地 + worktree 有产出 ⇒ 仍是 resume-fan-in（原行为逐字不变）");
+});
+
+test("AC2 (负控制, 四臂) — ready+零提交 ⇒ finalize；/proc unknown ⇒ finalize；分支读不出 ⇒ ⛔ already-landed；存活 pid ⇒ finalize", async (t) => {
+  // 臂① ready + 零提交（原行为逐字不变）
+  const root = makeGitRoot("landed-ac2-zero");
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}-ac2zero`);
+  t.after(() => { tryWorktreeRemove(root, wtPath); fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(wtPath, { recursive: true, force: true }); });
+  const taskId = "gap-landed-ac2-zero";
+  writeTaskFile(root, taskId, "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", `task/${taskId}`, wtPath, "develop"]); // 零提交
+  const rec = {
+    taskId, runId: "fm-landed-ac2-zero", workerPid: DEAD_ORPHAN_PID, selectorReason: "s",
+    startedAtMs: Date.now() - 60_000, timeoutDeadlineMs: 0, cmdlineFingerprint: "x",
+  };
+  assert.equal(taskBranchHasCommits(root, taskId), false, "precondition: 零提交");
+  assert.equal(classifyExitedOrphan({ root, taskId, record: rec }), "finalize", "AC2 arm1: ready + 零提交 ⇒ finalize（原行为）");
+
+  // 臂② /proc 读不到（unknown）：死亡未被测量 ⇒ ⛔ 不得 already-landed，也不得接管
+  const landed = buildAlreadyLandedOrphan("landed-ac2-unknown", { ff: true, keepWorktree: true, keepBranch: true });
+  cleanupAlreadyLandedFixture(t, landed);
+  const emptyProc = fs.mkdtempSync(path.join(os.tmpdir(), "empty-proc-landed-"));
+  t.after(() => fs.rmSync(emptyProc, { recursive: true, force: true }));
+  assert.equal(probePidLiveness(landed.record.workerPid, emptyProc), "unknown", "precondition: 空 procDir ⇒ unknown");
+  assert.equal(classifyExitedOrphan({ root: landed.root, taskId: landed.taskId, record: landed.record, procDir: emptyProc }),
+    "finalize", "AC2 arm2: /proc unknown ⇒ finalize 的 unknown 措辞面（⛔ 不得 already-landed）");
+
+  // 臂③ task 分支 tip 读不懂（git 失败）⇒ ⛔ 不得 already-landed：读不懂 ≠ 已落地（硬规则 3b）。
+  //   判据落在 classifyExitedOrphan 的注入缝上（真造一个「git 读失败但 status 可读」的仓库是造不出来的）。
+  assert.equal(classifyExitedOrphan({
+    root: landed.root, taskId: landed.taskId, record: landed.record,
+    readBranchTip: () => ({ state: "unreadable" }),
+  }), "finalize", "AC2 arm3: 分支 tip 读不懂 ⇒ 不得 already-landed（该夹具 develop..task 已空 ⇒ 回落 finalize）");
+  // 读不懂与「分支缺席」必须是两个取值（否则 git 故障会冒充成「已落地」）。
+  const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "not-a-repo-"));
+  t.after(() => fs.rmSync(nonGit, { recursive: true, force: true }));
+  assert.deepEqual(readTaskBranchTip(nonGit, "any-task"), { state: "unreadable" }, "AC2: 非 git 目录 ⇒ unreadable");
+  assert.deepEqual(readTaskBranchTip(landed.root, "gap-no-such-task-branch"), { state: "absent" }, "AC2: 真·缺席 ⇒ absent（与 unreadable 不同形）");
+
+  // 臂④ 存活 pid ⇒ finalize（存活闸不动），且收尾函数拒绝写任何终态
+  const alive = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)", WORKER_PROCESS_NAME, taskId], { stdio: "ignore" });
+  t.after(() => { try { alive.kill("SIGKILL"); } catch { /* gone */ } });
+  await new Promise((r) => setTimeout(r, 100));
+  const liveRecord = { ...landed.record, workerPid: alive.pid };
+  assert.equal(classifyExitedOrphan({ root: landed.root, taskId: landed.taskId, record: liveRecord }), "finalize",
+    "AC2 arm4: 存活 pid ⇒ finalize（⛔ 不判死、⛔ 不 already-landed）");
+  const refused = finalizeAlreadyLandedOrphan({
+    root: landed.root, outcomeFile: path.join(landed.root, WORKER_OUTCOME_REL), record: liveRecord, mergeTarget: "develop",
+  });
+  assert.equal(refused.refusedLiveWorker, true, "AC2: 收尾函数对未实测退出的 pid 拒绝（fail-closed 第二道）");
+  assert.equal(fs.existsSync(path.join(landed.root, WORKER_OUTCOME_REL)), false, "AC2: ⛔ 不写假 completed 记录");
+  assert.equal(worktreePresentForTask(landed.root, landed.taskId), true, "AC2: ⛔ 不清在飞 worktree");
+});
+
+test("AC3 (事故回放) — 与 2026-12-13T13:54:13Z 同形：已 ff + done + dispatch 记录 + worktree ⇒ completed/already-merged（改前该路径写 failed）", (t) => {
+  // ── 负控制臂：同一个夹具走【改前分支调用的那个函数】finalizeOrphanDispatch ⇒ failed:orphaned
+  const negFx = buildAlreadyLandedOrphan("landed-ac3-prefix", { ff: true, keepWorktree: true, keepBranch: true });
+  cleanupAlreadyLandedFixture(t, negFx);
+  const neg = finalizeOrphanDispatch({
+    root: negFx.root, outcomeFile: path.join(negFx.root, WORKER_OUTCOME_REL), record: negFx.record,
+  });
+  assert.equal(neg.outcome.final_state, "failed", "负控制：改前路径把【已落地】的孤儿记成 failed（这正是本缺陷）");
+  assert.match(neg.outcome.failure_reason, /orphaned worker finalized by reconcile/, "负控制：措辞是 orphaned");
+
+  // ── 正臂：同形夹具（dispatch 记录 + 已 ff 进 develop + merge target 上 done + worktree 在）
+  const fx = buildAlreadyLandedOrphan("landed-ac3-replay", { ff: true, keepWorktree: true, keepBranch: true });
+  cleanupAlreadyLandedFixture(t, fx);
+  const outcomeFile = path.join(fx.root, WORKER_OUTCOME_REL);
+  upsertDispatchRecord(dispatchStoreFile(fx.root), fx.record);
+  assert.equal(classifyExitedOrphan({ root: fx.root, taskId: fx.taskId, record: fx.record }), "already-landed",
+    "AC3 precondition: 分类器把事故同形夹具判成第三态");
+  const res = finalizeAlreadyLandedOrphan({ root: fx.root, outcomeFile, record: fx.record, mergeTarget: "develop" });
+  assert.equal(res.refusedLiveWorker, false);
+  assert.equal(res.outcome.final_state, "completed", "AC3: 终态 completed（⛔ 不是 failed）");
+  assert.equal(res.outcome.landed_reason, "already-merged", "AC3: 为什么被记成完成 —— landed_reason");
+  assert.equal(res.outcome.orphan_pid_liveness, "exited", "AC3: 依据是 /proc 实测到的 exited（直接量）");
+  assert.equal(res.outcome.exit_code, null, "AC3: worker 退出码从未被观测 ⇒ 诚实 null");
+  assert.equal(res.outcome.mechanical_fan_in, undefined, "AC3: ⛔ 没跑 fan-in 就不伪造一份 fan-in 读数");
+  assert.equal(res.outcome.worktree_cleaned, true, "AC3: 落地后残留的 worktree 被清掉（带读数）");
+  assert.equal(res.outcome.worktree_cleanup_preserved_commits, false, "AC3: develop..task 已空 ⇒ 不按「有产出」保留");
+  assert.equal(worktreePresentForTask(fx.root, fx.taskId), false, "AC3: worktree 确实已清");
+  assert.equal(readDispatchStore(dispatchStoreFile(fx.root))[fx.taskId], undefined, "AC3: dispatch 记录已清");
+  // 载体（appendOutcomeToFile 真落盘的那一行，⛔ 不是只在返回值里）
+  const carrier = readOutcomeLines(fx.root).filter((o) => o.task === fx.taskId);
+  assert.equal(carrier.length, 1, "AC3: 载体里恰好一条");
+  assert.equal(carrier[0].final_state, "completed");
+  assert.equal(carrier[0].landed_reason, "already-merged");
+  console.log("[AC3 already-landed outcome]", JSON.stringify(carrier[0]));
+  console.log("[AC3 pre-fix negative control]", JSON.stringify(neg.outcome));
+});
+
+test("AC4 (能取假) — 慢 fan-in：ts/ended_at/wall_clock_ms 覆盖 fan-in、fanin_ended_at 单列终点；短路 ⇒ fanin_ended_at=null", async (t) => {
+  const fx = buildExitedOrphanWithCommits("landed-ac4-slow", { acComplete: true });
+  cleanupExitedOrphanFixture(t, fx);
+  const record = { ...fx.record, startedAtMs: Date.now() }; // 起点贴近本次调用 ⇒ wall_clock 直接反映 fan-in 时长
+  const callStart = Date.now(); // = 改前实现在【入口】取的那个读数（缺陷形态）
+  let fanInEndedAt = 0;
+  const slowRunner = async () => {
+    await new Promise((r) => setTimeout(r, 300));
+    fanInEndedAt = Date.now();
+    return {
+      outcome: "red", verdict: { step: "suite", verdict: "failed", exitCode: 1, summary: "suite red", logFile: null },
+      step: "suite", reason: "suite red", lockHoldSecs: null, lockAcquireEpoch: null, lockReleaseEpoch: null,
+      suiteFinishedEpoch: null, suiteOutcome: "red", suitePid: null, landedSha: null, fanInLog: null,
+      suiteLog: null, mergeTreeSha: null, developSha: null, failedTestFiles: null, rerun: null,
+    };
+  };
+  const r = await resumeExitedOrphanFanIn({
+    rootDir: fx.root, outcomeFile: path.join(fx.root, WORKER_OUTCOME_REL), record, inFlightCount: 1, fanInRunner: slowRunner,
+  });
+  const tsMs = Date.parse(r.outcome.ts);
+  const endedMs = Date.parse(r.outcome.ended_at);
+  console.log(`[AC4] pre-fix ts（入口读数）=${new Date(callStart).toISOString()} / post-fix ts=${r.outcome.ts} / fanin_ended_at=${r.outcome.fanin_ended_at} / wall_clock_ms=${r.outcome.wall_clock_ms}`);
+  assert.ok(fanInEndedAt - callStart >= 300, "precondition: fan-in 窗口 ≥ 300ms（两次读数因此可区分）");
+  assert.ok(tsMs >= fanInEndedAt, "AC4: ts 取 fan-in 返回之后的时刻（改前=入口读数 < fanInEndedAt ⇒ 这条取假）");
+  assert.ok(endedMs >= fanInEndedAt, "AC4: ended_at 同 ts");
+  assert.ok(r.outcome.wall_clock_ms >= 300, "AC4: wall_clock_ms 覆盖整段 fan-in（改前 ≈ 0）");
+  assert.ok(Date.parse(r.outcome.fanin_ended_at) >= fanInEndedAt, "AC4: fanin_ended_at = 真 fan-in 终点");
+  assert.equal(r.outcome.dispatched_at, new Date(record.startedAtMs).toISOString(), "AC4: dispatched_at 仍取 record.startedAtMs（正名不变）");
+
+  // 短路臂（AC 未全勾 ⇒ 没跑 fan-in）：fanin_ended_at = null（不适用）而不是「入口那一刻」。
+  const shortFx = buildExitedOrphanWithCommits("landed-ac4-short", { acComplete: false });
+  cleanupExitedOrphanFixture(t, shortFx);
+  const r2 = await resumeExitedOrphanFanIn({
+    rootDir: shortFx.root, outcomeFile: path.join(shortFx.root, WORKER_OUTCOME_REL), record: shortFx.record, inFlightCount: 1,
+    fanInRunner: async () => { throw new Error("fan-in must not run when AC is incomplete"); },
+  });
+  assert.equal(r2.outcome.short_circuit, "ac-not-checked", "precondition: 走短路");
+  assert.equal(r2.outcome.fanin_ended_at, null, "AC4: 没跑 fan-in ⇒ fanin_ended_at=null（不适用，⛔ 不是入口时刻）");
 });
 
 // ── gap-adopted-orphan-reason-carries-fan-in-attribution ─────────────────────────────────────────
@@ -3929,12 +4132,18 @@ test("AC3 (能取假) — 接管全程单次 fan-in、不双派：fan-in 运行�
   console.log("[AC3 outcome]", JSON.stringify(r.outcome));
 });
 
-test("AC4 / DoD (能取假) — 死孤儿路径逐字不变：reconcile 的 finalize 分支仍走 shouldResumeExitedOrphan / finalizeOrphanDispatch", () => {
+test("AC4 / DoD (能取假) — 死孤儿路径逐字不变：reconcile 的 finalize 分支仍走 classifyExitedOrphan / finalizeOrphanDispatch", () => {
   const src = fs.readFileSync(DRIVER, "utf8");
-  // 兄弟任务（gap-reconcile-books-exited-orphan-…）的接线必须原样：ls==="finalize" 时先判
-  // shouldResumeExitedOrphan（有产出 ⇒ 接管），否则回落 finalizeOrphanDispatch（逐字不变）。
-  assert.match(src, /if \(shouldResumeExitedOrphan\(\{ root: rootDir, taskId, record \}\)\) \{[\s\S]{0,600}?resumeExitedOrphanFanIn\(/,
-    "DoD：死孤儿【有产出】分支仍走 resumeExitedOrphanFanIn");
+  // 兄弟任务（gap-reconcile-books-exited-orphan-…）的接线必须原样：ls==="finalize" 时按三态分流——
+  // 已落地 ⇒ 补一条 completed（gap-orphan-already-landed-…），有产出未落地 ⇒ 接管跑 fan-in，其余 ⇒
+  // finalizeOrphanDispatch（逐字不变）。⛔ 布尔版 shouldResumeExitedOrphan 已删（它把「已落地」折叠成
+  // 「没有产出」，正是本任务的事故成因）。
+  assert.match(src, /if \(orphanClass === "resume-fan-in"\) \{[\s\S]{0,900}?resumeExitedOrphanFanIn\(/,
+    "DoD：死孤儿【有产出未落地】分支仍走 resumeExitedOrphanFanIn");
+  assert.match(src, /if \(orphanClass === "already-landed"\) \{[\s\S]{0,400}?finalizeAlreadyLandedOrphan\(/,
+    "DoD：死孤儿【已落地】分支走 completed 收尾（⛔ 不再记 failed:orphaned）");
+  assert.doesNotMatch(src, /shouldResumeExitedOrphan\(/,
+    "DoD：布尔判据已删除（保留它等于把「已落地」重新折叠回「没有产出」）");
   assert.match(src, /const res = finalizeOrphanDispatch\(\{ root: rootDir, outcomeFile, record, workerName \}\);/,
     "DoD：死孤儿【无产出】分支逐字不变（finalizeOrphanDispatch）");
   // 超时分支逐字不变（timed-out + worktree_preserved）——adopt 的旧语义只在超时时保留。
