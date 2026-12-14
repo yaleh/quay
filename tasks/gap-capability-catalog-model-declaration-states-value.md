@@ -51,8 +51,15 @@ REAL LANDING：两条声明的新文本进入 develop 的 `capability-catalog-de
 
 - plugin/scripts/capability-catalog-declarations.json
 - tasks/gap-capability-catalog-model-declaration-states-value.md
+
 ## Needs-Human
 
 **执行 2026-12-13T16:25:05.546Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[AC4 声明仍可测：对 A1 落地后的脚本本体跑同一 grep ⇒ 0 命中（两半合起来证明「声明描述机制」与「载体确实不再抄值」同时成立；贴两条读数）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+
+## 重派澄清（2026-12-14，人授权的 recovery dispatch）
+
+- **AC3 范围**：`plugin/scripts/capability-catalog-declarations.json` 的 `QUESTION` 表（:138）**不在** AC3 的 grep 范围内；AC3 只针对两条新声明值（`INVALIDATION` 的 1047 行、`NOT_SHIPPED` 的 2629 行）内的 grep。⛔ 执行者不得因为其它表仍含旧取值而判 AC3 失败，也不得顺手修改其它 key。
+- **重派依据（2026-12-14 读数）**：依赖 `gap-consumer-quay-deliverable-verify-model-literal` 已 done（`25deba647`）；`consumer-quay-deliverable-verify.sh` 的取值 grep（`v4\.1flash|v4pro|deepseek|claude-fjdac|claude-deepseek`）= 0，脚本改为 `--launcher`/`QUAY_VERIFY_LAUNCHER` 与 `--model`/`QUAY_VERIFY_MODEL` 由调用者提供；`capability-catalog.sh` 的 summary 仍为 `462 scripts | 462 declared | 0 unclassified | 455 ship`。原 Needs-Human 的 `unsatisfiableUnannotatedAc=[AC4]` 因此已不成立：AC4 现在可满足。
+- **⚠️ 一条机制读数（不在本任务范围，执行者不得顺带改）**：`needs-human-parking-recheck` 当前仍判本任务 `still-blocked`，因为 `judgeUnsatisfiableUnannotatedAc` 的 AFTER-LANDING 词族把 AC4 里的「A1 **落地后**的脚本本体」读成「本任务落地后才可满足」的声明。这是对该措辞的误读（A1 已 landed），且该判据只作用于 todo→ready 晋升，不拦 ready 派发。
