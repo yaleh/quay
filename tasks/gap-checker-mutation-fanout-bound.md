@@ -123,3 +123,13 @@ cap=128 label=nproc   peak=89 wall_ms=1361 executed=89 errors=0 pass=89
 - plugin/scripts/checker-cost-lib.sh
 - .github/workflows/ci.yml
 - plugin/test/checker-mutation-check.test.mjs
+
+## Blocker
+
+**2026-12-14T14:45:43.678Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-checker-mutation-fanout-bound.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 87b1fe7c30ce5a1b09658275da2da5214fac4016 observed 222a82a3ce8abdf80eca267a6e9169bffb66095e. The pre-landing checks verified 721d2e6076526f6871dca70356c8a566f861e505 on base 87b1fe7c30ce5a1b09658275da2da5214fac4016; develop is now 222a82a3ce8abdf80eca267a6e9169bffb66095e. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 721d2e6076526f6871dca70356c8a566f861e505 was verified on base 87b1fe7c30ce5a1b09658275da2da5214fac4016; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：7b367bdd-1595-4375-b5dc-127498274bdd
