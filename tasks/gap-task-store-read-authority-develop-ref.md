@@ -56,9 +56,10 @@ changed: 人裁定 C=(a) merge-target ref 为权威载体；本任务只改读�
 
 ### 实现落点（读取器 / MCP 读面 / goal 面三处）
 
-- **唯一读取器** = `packages/quay/src/kernel/task-read-authority.ts`（kernel 叶子，只 import `node:*`——这是 store 与 goal-driver 两层都能 import 的前提）。四态互不折叠：`present` / `absent`（`absent-on-merge-target`）/ `not-evaluated`（带 reason）/ 「本工作区没声明 merge target」（`resolveReadAuthority().active === false`，读面保持今日行为、逐字不变）。
+- **唯一读取器** = `packages/quay/src/kernel/task-read-authority.ts`（kernel 叶子，只 import `node:*` 与同目录 kernel 叶 `./fs-path.ts`——这是 store 与 goal-driver 两层都能 import 的前提）。四态互不折叠：`present` / `absent`（`absent-on-merge-target`）/ `not-evaluated`（带 reason）/ 「本工作区没声明 merge target」（`resolveReadAuthority().active === false`，读面保持今日行为、逐字不变）。「realpath 成功则取之，否则 `path.resolve`」的函数体**不在本文件重写**：`plugin/test/fs-path.test.mjs` 的位置判据只允许每个交付面一处，故 import kernel 叶 `realpathOrResolve`。
 - **读面** = `packages/quay-native/src/store.ts`：`get()` / `list()` / `listWithMalformed()` / `queryPage()` 把 `status` 换成 ref 读数并带 `readFrom` + `readFromRef`；写面与闸（`write`/`appendNote` 的回读、`check()`、`depsReadinessForTask()`、`childrenStatus()`）走 `readDisk()`——worker 在 task worktree 里勾的 AC、刚翻的 status 都在那棵树上，⛔ 不能被读面权威覆盖。list 面用**一次批量** ref 读（3 次 git spawn），不是每任务一次。
 - **goal 面** = `plugin/scripts/goal-driver.ts` `readTaskFacts()`：同一读取器；ref 上存在的 id 其 status/goal_ac 取自 ref，缺失/不可读 ⇒ `status: null`（⛔ 不拿盘上值顶上）；id 集合取「盘上 ∪ ref 上」的并集。
+- **符号来源（AC-262 边界）**：goal 面经 `plugin/scripts/driver-runtime.ts` 的 **Layer-0 单一导入面**取 `readTaskFilesAtRef` / `resolveReadAuthority`（该模块 re-export Core 符号是既有机制），⛔ goal-driver 不写 Core 源码树字面量——`plugin/test/goal-driver-s06.test.mjs` 的 AC3 按源文本（剥 `//` 行注释后）扫 goal-driver / meta-driver，出厂布局里本就没有那棵树。布局知识仍只留在 `driver-runtime.ts` 一处。
 - 激活判据：工作区自己声明 `loop.merge_target`（回退 `loop.fork_baseline`）才切到 ref。⛔ 不默认 `develop` 去猜——本仓 `init` 明确不写 `merge_target`，凭 `?? "develop"` 猜正是本任务要消灭的那类猜测；未声明 ⇒ 读面与今日逐字相同。
 
 ### AC1 逐字读数
@@ -105,7 +106,10 @@ disk status leaked into output: false        （判据：/"status":"ready"/ 在�
 ### AC4 grep 命中 + 一次 goal 读数
 
 ```
-plugin/scripts/goal-driver.ts:72:import { readTaskFilesAtRef, resolveReadAuthority } from "../../packages/quay/src/kernel/task-read-authority.ts";
+plugin/scripts/driver-runtime.ts:894:  readTaskFileAtRef,          ← Layer-0 导入面（re-export Core 符号）
+plugin/scripts/driver-runtime.ts:895:  readTaskFilesAtRef,
+plugin/scripts/driver-runtime.ts:896:  resolveReadAuthority,
+plugin/scripts/goal-driver.ts:57:import { …, readTaskFilesAtRef, resolveReadAuthority, … } from "./driver-runtime.ts";
 plugin/scripts/goal-driver.ts:1000:  const authority = resolveReadAuthority(dir);
 plugin/scripts/goal-driver.ts:1001:  const batch = authority.active ? readTaskFilesAtRef(authority) : null;
 packages/quay-native/src/store.ts:1047:    if (authorityMemo === null) authorityMemo = resolveReadAuthority(tasksDir);
@@ -132,8 +136,8 @@ rc=0
 
 ### ADR-007 暗轴
 
-- L_G import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 (files=688 edges=2085 value=1915 type=170)
-- L_D archguard: 本任务未新增跨层依赖边——kernel 叶子只 import `node:*`，store→kernel 与 goal-driver→kernel 都是既有的合法方向（`packages/**` ⛔ → `plugin/**` 仍为 0）。
+- L_G import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 (files=688 edges=2087 value=1916 type=171) kernelViolations=0
+- L_D archguard: 本任务未新增跨层依赖边方向——kernel 叶只 import `node:*` 与同目录 kernel 叶；`plugin/scripts/driver-runtime.ts` → kernel 的 re-export 属既有的 plugin→packages 方向（`packages/**` ⛔ → `plugin/**` 仍为 0，reverseEdges=0）
 
 ### 观察（不属本任务范围，供另立任务）
 
@@ -146,6 +150,7 @@ rc=0
 - packages/quay-native/src/mcp-server.ts
 - plugin/scripts/task-schema.ts
 - plugin/scripts/goal-driver.ts
+- plugin/scripts/driver-runtime.ts
 - plugin/test/task-store-read-authority.test.mjs
 - tasks/gap-task-store-read-authority-develop-ref.md
 
@@ -154,5 +159,6 @@ rc=0
 **2026-12-14T18:13:40.731Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: driver 复写了 Core 源码树布局字面量（前 3 条实际命中）：plugin/scripts/goal-driver.ts 72: import { readTaskFilesAtRef, resolveReadAuthority } from "../../packages/quay/src/kernel/t | plugin/scripts/goal-driver.ts 982: *  `task_list`）**同一个读取器** `packages/quay/src/kernel/task-read-authority.ts`： [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/goal-driver-s06.test.mjs,plugin/test/fs-path.test.mjs changed=-]
+  - 已修（本会话）：符号改经 `driver-runtime.ts` 的 Layer-0 导入面取（AC-262）；`realpath, else path.resolve` 函数体改为 import kernel 叶 `realpathOrResolve`（`plugin/test/fs-path.test.mjs` 位置判据）。两个用例现 `# fail 0`。
 - run_id：wk-prod-anchor
 - session_id：8cb5d7e8-d850-4ac3-974f-2c1414df6083
