@@ -1,7 +1,7 @@
 ---
 id: gap-fanin-validated-candidate-outside-global-lock
 title: 全局 fan-in 锁外验证 develop-target candidate，再锁内 CAS 快进同一已验证树
-status: todo
+status: ready
 labels:
   - gap
   - mechanism
