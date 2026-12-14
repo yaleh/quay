@@ -247,3 +247,15 @@ ANTI-DRIFT OK: task gap-fan-in-ff-failure-touches-starvation — 0 actual file(s
 - 裁定后的续做：若人判 A 放行 ⇒ 按 §三 A 的判据形状立案实施（`taskBranchHasCommits` 短路 +
   `max_relaxed_inflight` 名额）；若判不放行 ⇒ 采纳 §三 C 的上报方向另立案；若判 B ⇒ 需先回答 §三 B 的
   回滚前科（`:75-81`）。
+
+## 裁定结果（人，2026-12-14）
+
+人于 2026-12-14 对 §四 作出裁定（本任务停在 needs-human 等到的就是这个答案）：
+
+- **A′（已落地的窄版）— 接受。** 判据 = `ffRetryRelaxEligible`（`plugin/scripts/driver-filters.ts:1771`，live 判据 §⑥′）：最新 outcome 为 `exited-not-landed` ∧ `mechanical_fan_in.outcome="red"` ∧ `step="ff"` ∧ `task/<id>` 相对实际 merge target 仍有提交；读不出一律 fail-closed。实现任务 `gap-ff-retry-touches-state-relaxation` 已于 2026-12-14 12:58:51 +0800 落地并翻 done。
+- **A-broad — 不采纳。** 不实施 §三 A 的「`taskBranchHasCommits === true` 即放宽」。理由（读数）：历史上被 `overlap-shared` 挡过的 41 条 ccu 任务现已 40 done + 1 superseded、0 条可派；且本任务所举的 87h 案例（`gap-ac443-codex-resident-create-catalog-mismatch`，12-08 最新 outcome 为 `exited-not-landed` + `red` + `step=ff`）在 mode=live 下已由 A′ 覆盖。若将来 A′ 之外仍出现成规模的饥饿，再按可测的频率读数另行裁定。
+- **mode=live — 接受。** `ccu/.quay/config.yml` 的 `touches_relax.mode` 由 `shadow` 翻为 `live`；`after_minutes: 30` / `max_relaxed_inflight: 2` / `shared_files` 白名单保持不变。
+- **承载（mode 翻转）**：由**本次会话按人明确授权执行的一次性操作**承载，⛔ 不另立 quay 任务——把 `Touches` 指向兄弟仓库绝对路径正是已知的「修复落不进 quay fan-in」坑。执行读数（before/after `mode` 行、文件 sha256、时刻）记录在本任务的「执行读数」子段，并同时写进 `complete` GateEvent 的 `verifiedBy`。
+- **冲突政策**：live 后若放宽派发导致 `merge-develop` 冲突 ⇒ **人工**把 `mode` 回滚为 `shadow`（沿用 `ccu/.quay/config.yml:75-81` 的 standing rollback trigger）；机制侧 `relax_halted` 闸（`driver-filters.ts:85-92`、`:444`）保持 fail-closed，⛔ 不由执行者自行放开。
+- **风险接受**：人明确接受「未来发现问题再调整」。
+- **风险面**：live 只对满足 A′ 的候选生效，不是 A-broad 的「任意已有提交」。
