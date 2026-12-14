@@ -1389,6 +1389,114 @@ function repeatRejectionBlock(f: FileableFinding, b: RepeatRejectionContext): st
   ];
 }
 
+// ── THE NUMERIC ARCHITECTURE-METRIC PREDICTION (task gap-routine-effect-metric-postmerge) ───────────
+//
+// WHY A SECOND METRIC: `concept_recurs_after_merge` answers «is the same concept seen again?». It does
+// NOT answer «did the ORIGINAL number the routine complained about move into its target?» — a concept
+// can be filed, fixed and never recur while the metric it was filed about (a package's entity count, a
+// duplication group's size, a fan-in) is still outside the bound the finding named. Those are two
+// independent questions, so they are two metrics with two independent judgements — ⛔ never one field
+// doing double duty (硬规则 4 推论四: «did not recur» and «reached the target» are different words).
+//
+// THE VOCABULARY IS DECLARED HERE, ONCE, AND THE READER IMPORTS IT: this module is the WRITE site (the
+// filing template is the only artifact that exists before the merge), so it owns the contract; the
+// report imports these constants rather than re-spelling them (硬规则 5b — a second copy would be a
+// second definition to keep in step).
+//
+// THE FIVE THINGS A PREDICTION MUST NAME (each is a field the reader checks, and each absence has its
+// own unparseable reason — not a default):
+//   · `reading_kind` + `scope`  — WHAT was measured and over WHICH logical source scope. The scope is
+//     the STABLE identity; the instrument's generated key may be re-spelled between scans (measured on
+//     `.quay/routine-findings.jsonl`: `packages/quay/src` → `files:packages/quay/src` →
+//     `entities:packages/quay/src`), so a prediction ⛔ must not be keyed on the spelling alone.
+//   · `reading_key`             — the generated key observed at filing time. Recorded, ⛔ not definitive.
+//   · `value` + `comparator` + `target` — the original numeric reading and the bound it must reach.
+//   · `instrument` + `instrument_version` — WHICH instrument produced the number. Two generations
+//     write different key namespaces for the same scope, so comparing across them silently would
+//     compare two different quantities.
+//   · `provenance`              — the carrier record the original reading came from (a claim with no
+//     provenance cannot be re-checked).
+export const ARCHITECTURE_METRIC = "architecture_metric_after_merge";
+/** The metric the routine filing template emitted BEFORE this contract existed — kept as a named
+ *  constant so the report's closed vocabulary names both without re-spelling either. */
+export const CONCEPT_RECURS_METRIC = "concept_recurs_after_merge";
+
+/** The closed vocabulary of NUMERIC readings a prediction may name. Each is a key family the routine /
+ *  archguard scan rounds actually write into a `scan-round` record's `inventory`. ⛔ An unknown kind is
+ *  `unparseable` at the reader — it is never guessed from the key's spelling. */
+export const ARCHITECTURE_METRIC_KINDS = Object.freeze([
+  "files", "entities", "functions", "relations", "packages", "duplicate-groups",
+] as const);
+
+/** The comparators a numeric prediction may use. ⛔ No `~`/`≈`: a tolerant bound would make «refuted»
+ *  unreachable for values that merely look close. */
+export const ARCHITECTURE_METRIC_COMPARATORS = Object.freeze(["<", "<=", ">", ">=", "==", "!="] as const);
+
+/** The INSTRUMENT GENERATIONS a scan round's inventory can be in. Derived from the KEY NAMESPACE the
+ *  round wrote (see `instrumentVersionOf` in the report), because the carrier records no version field:
+ *    · `typed-inventory` — every numeric key is `<kind>:<scope>` (the current generation);
+ *    · `legacy-bare`     — only bare `<scope>` keys (the file count, pre-typing generation);
+ *    · `mixed`           — both spellings in one round (measured 2026-12-12: `files:…` beside
+ *                          `packages/quay/src`).
+ *  A prediction that PINS a generation is only comparable against the same one. */
+export const ARCHITECTURE_INSTRUMENT_VERSIONS = Object.freeze(["typed-inventory", "legacy-bare", "mixed"] as const);
+
+export interface ArchitectureMetricPrediction {
+  /** Which numeric reading, e.g. `entities`. */
+  reading_kind: string;
+  /** The LOGICAL source scope (e.g. `packages/quay/src`) — the identity that survives key re-spelling. */
+  scope: string;
+  /** The generated inventory key observed when the prediction was written (`entities:packages/quay/src`).
+   *  Optional: a producer that only knows the scope writes none and the reader resolves by kind+scope. */
+  reading_key?: string | null;
+  /** The ORIGINAL numeric reading the finding was filed about. */
+  value: number;
+  comparator: string;
+  /** The bound the post-merge reading must satisfy for the prediction to be CONFIRMED. */
+  target: number;
+  /** The probe/instrument that produced the original reading (compared against the scan round's `probe`). */
+  instrument: string;
+  /** Optional pin. When stated, a post-merge scan in a different generation is `not-evaluated`. */
+  instrument_version?: string | null;
+  /** The carrier record the original reading came from (`<rel>#scan-round:<runId>`). */
+  provenance: string;
+}
+
+/** Render the `## Effect Prediction` lines for a NUMERIC architecture metric.
+ *
+ *  ⛔ FAIL-CLOSED ON THE WRITE SIDE: an out-of-vocabulary kind/comparator/version or a non-finite
+ *  number THROWS instead of writing a section the reader can only call `unparseable`. A producer bug
+ *  must be loud at filing time, not silent at judgement time (硬规则 3b).
+ */
+export function renderArchitectureMetricPredictionLines(p: ArchitectureMetricPrediction): string[] {
+  const bad = (why: string): never => {
+    throw new TypeError(`renderArchitectureMetricPredictionLines: ${why}`);
+  };
+  if (!(ARCHITECTURE_METRIC_KINDS as readonly string[]).includes(p.reading_kind)) bad(`reading_kind outside the closed vocabulary: ${JSON.stringify(p.reading_kind)}`);
+  if (!(ARCHITECTURE_METRIC_COMPARATORS as readonly string[]).includes(p.comparator)) bad(`comparator outside the closed vocabulary: ${JSON.stringify(p.comparator)}`);
+  if (p.instrument_version !== undefined && p.instrument_version !== null && !(ARCHITECTURE_INSTRUMENT_VERSIONS as readonly string[]).includes(p.instrument_version)) {
+    bad(`instrument_version outside the closed vocabulary: ${JSON.stringify(p.instrument_version)}`);
+  }
+  for (const [name, v] of [["value", p.value], ["target", p.target]] as const) {
+    if (typeof v !== "number" || !Number.isFinite(v)) bad(`${name} is not a finite number: ${JSON.stringify(v)}`);
+  }
+  for (const [name, v] of [["scope", p.scope], ["instrument", p.instrument], ["provenance", p.provenance]] as const) {
+    if (typeof v !== "string" || v.trim() === "") bad(`${name} is empty — a prediction with no ${name} cannot be re-checked`);
+  }
+  return [
+    `- metric: ${ARCHITECTURE_METRIC}`,
+    `- reading_kind: ${p.reading_kind}`,
+    `- scope: ${p.scope}`,
+    ...(p.reading_key === undefined || p.reading_key === null ? [] : [`- reading_key: ${p.reading_key}`]),
+    `- value: ${p.value}`,
+    `- comparator: ${p.comparator}`,
+    `- target: ${p.target}`,
+    `- instrument: ${p.instrument}`,
+    ...(p.instrument_version === undefined || p.instrument_version === null ? [] : [`- instrument_version: ${p.instrument_version}`]),
+    `- provenance: ${p.provenance}`,
+  ];
+}
+
 /** The task body. Shape = `finding`-shape (`## Finding` + AC + DoD), which is the shape
  *  `ready-pool-check.ts`'s SHAPE_REGISTRY recognizes for a defect report — so a filed task is
  *  author→ready-eligible rather than pool noise. The finding's own evidence is quoted VERBATIM in
@@ -1396,7 +1504,14 @@ function repeatRejectionBlock(f: FileableFinding, b: RepeatRejectionContext): st
 export function renderRoutineTaskBody(
   f: FileableFinding,
   ctx: { routine: string; probe: string; runId: string; carrier: string; ts: string; taskId: string },
-  opts?: { blocked?: BlockedRemedyContext; repeatRejection?: RepeatRejectionContext },
+  opts?: {
+    blocked?: BlockedRemedyContext;
+    repeatRejection?: RepeatRejectionContext;
+    /** The numeric architecture metric this finding's remedy predicts. ⛔ Omitted ⇒ the body keeps the
+     *  recurrence prediction EXACTLY as before (backward compatible: every already-filed task and every
+     *  producer that does not compute a metric is unaffected). */
+    metric?: ArchitectureMetricPrediction;
+  },
 ): string {
   const files = f.files.map((x) => `- \`${x}\``);
   // The stable identity this filing and every later scan of the same concept share (see
@@ -1474,15 +1589,27 @@ export function renderRoutineTaskBody(
     // template is therefore the single write site: `recorded_at` is the filing round's own `ts`, i.e.
     // strictly before any merge, so the report can tell a real prediction from a post-hoc claim.
     // ⛔ The metric vocabulary is closed (`EFFECT_PREDICTION_METRICS` in discovery-closed-loop-report.ts);
-    //    `concept_recurs_after_merge` is what a routine-filed dedup/defect fix predicts.
+    //    `concept_recurs_after_merge` is what a routine-filed dedup/defect fix predicts BY DEFAULT.
+    // ⛔ A NUMERIC architecture-metric prediction REPLACES the recurrence block (not beside it in the
+    //    body): the effect section states ONE falsifiable prediction, and the report prints the
+    //    recurrence sub-reading beside the metric verdict anyway. Writing both blocks would make the
+    //    reader's `metric:` line ambiguous (two `metric:` lines, first one wins) — a body that looks
+    //    like it predicted two things while only one is checkable.
     "## Effect Prediction",
-    "- metric: concept_recurs_after_merge",
-    "- expected: false",
-    // ⛔ The STATEMENT names the concept's stable key, ⛔ never `<none>`: a prediction whose subject is
-    //    the literal `<none>` is unfalsifiable — every reader that treats a non-empty token as an
-    //    identity would be checking whether "none" recurs, which is a constant `false`. The key is the
-    //    same value the report's post-merge recurrence reading counts on.
-    `- statement: 修复后 \`${conceptKey ?? NO_IDENTITY}\` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）`,
+    ...(opts?.metric
+      ? [
+        ...renderArchitectureMetricPredictionLines(opts.metric),
+        `- statement: 修复后逻辑范围 \`${opts.metric.scope}\` 的 ${opts.metric.reading_kind} 读数应 ${opts.metric.comparator} ${opts.metric.target}（原读数 ${opts.metric.value}；同一逻辑范围、同一仪器代际）`,
+      ]
+      : [
+        "- metric: concept_recurs_after_merge",
+        "- expected: false",
+        // ⛔ The STATEMENT names the concept's stable key, ⛔ never `<none>`: a prediction whose subject
+        //    is the literal `<none>` is unfalsifiable — every reader that treats a non-empty token as an
+        //    identity would be checking whether "none" recurs, which is a constant `false`. The key is
+        //    the same value the report's post-merge recurrence reading counts on.
+        `- statement: 修复后 \`${conceptKey ?? NO_IDENTITY}\` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）`,
+      ]),
     `- recorded_at: ${ctx.ts}`,
     "",
     // ⛔ 平标题，**不加 `（draft）` 后缀**：`SHAPE_SECTIONS` 两种都认，但 **checkbox 闸只认平标题** ——

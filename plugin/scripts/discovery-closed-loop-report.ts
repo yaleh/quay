@@ -110,7 +110,17 @@ import { spawnSync } from "node:child_process";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { SCRIPT_REPO_ROOT, resolveEngineModule, readRefuterStage } from "./open-semantic-discovery-routine.ts";
 import { STOPPED_MID_ROUND, isFactOutcome, type FactOutcome } from "./driver-runtime.ts";
-import { routineConceptKey, routineTaskId } from "./routine-file-gate.ts";
+import {
+  routineConceptKey,
+  routineTaskId,
+  // The numeric architecture-metric vocabulary is declared at the WRITE site (the filing template) and
+  // imported here so there is ONE definition of each name/token across the two sides (硬规则 5b).
+  ARCHITECTURE_METRIC,
+  CONCEPT_RECURS_METRIC,
+  ARCHITECTURE_METRIC_KINDS,
+  ARCHITECTURE_METRIC_COMPARATORS,
+  ARCHITECTURE_INSTRUMENT_VERSIONS,
+} from "./routine-file-gate.ts";
 
 // ── the carriers this report reads (relative to a host's SHARED checkout) ─────────────────────────
 
@@ -792,16 +802,48 @@ export type EffectKind = (typeof EFFECT_KINDS)[number];
 
 /** The closed vocabulary of FALSIFIABLE metrics a prediction may name. ⛔ A metric outside this list is
  *  `not-evaluated:unknown-effect-prediction-metric:<name>` — a report that answered a metric it does not
- *  know how to measure would be inventing its own verdict (硬规则 3b). */
-export const EFFECT_PREDICTION_METRICS = Object.freeze(["concept_recurs_after_merge"] as const);
+ *  know how to measure would be inventing its own verdict (硬规则 3b).
+ *
+ *  TWO metrics, TWO INDEPENDENT QUESTIONS (task gap-routine-effect-metric-postmerge):
+ *    · `concept_recurs_after_merge` — «is the same concept key seen again after the merge?» (boolean);
+ *    · `architecture_metric_after_merge` — «did the ORIGINAL numeric reading the finding was filed about
+ *      reach the bound it named?» (a number compared against a comparator/target).
+ *  «The concept did not recur» is NOT evidence that the number moved into its target: a fix can be
+ *  complete and non-recurring while the metric stays outside its bound. They are therefore judged
+ *  independently and printed beside each other — ⛔ never collapsed into one field.
+ *
+ *  ⛔ The metric NAME and the architecture vocabulary are declared in `routine-file-gate.ts`, the WRITE
+ *  site (the filing template is the only artifact that exists before the merge), and imported here so
+ *  one definition serves both sides (硬规则 5b). */
+export const EFFECT_PREDICTION_METRICS = Object.freeze([CONCEPT_RECURS_METRIC, ARCHITECTURE_METRIC] as const);
+
+/** The three INDEPENDENT states a numeric metric effect can be in. `not-evaluated` is its own value, not
+ *  a flavour of «refuted»: an unmeasured metric must never read as «the fix did not reach its target». */
+export const ARCHITECTURE_METRIC_EFFECT_STATES = Object.freeze(["confirmed", "refuted", "not-evaluated"] as const);
 
 export interface EffectPrediction {
   metric: string;
-  expected: boolean;
+  /** The boolean claim of a `concept_recurs_after_merge` prediction. `null` for a numeric metric, whose
+   *  claim is carried by `comparator`/`target` (a numeric prediction has no `true`/`false` to state). */
+  expected: boolean | null;
   statement: string | null;
   /** When the prediction was written, as the task states it. ⛔ Reported, never guessed: `null` when the
    *  body carries no `recorded_at:` line (absence is absence). */
   recorded_at: string | null;
+  /** ── the numeric architecture-metric fields (all `null` for `concept_recurs_after_merge`) ── */
+  reading_kind: string | null;
+  scope: string | null;
+  /** The generated inventory key at the time of writing. ⛔ Recorded, never the identity: the LOGICAL
+   *  `scope` is what survives a re-spelled key (see `resolveInventoryReading`). */
+  reading_key: string | null;
+  /** The ORIGINAL reading the finding was filed about. */
+  value: number | null;
+  comparator: string | null;
+  target: number | null;
+  instrument: string | null;
+  instrument_version: string | null;
+  /** The carrier record the original reading came from. A number with no provenance cannot be re-checked. */
+  provenance: string | null;
 }
 
 export type EffectPredictionRead =
@@ -841,13 +883,289 @@ export function readEffectPrediction(root: string | null, taskId: string | null)
   };
   const metric = field("metric");
   if (metric === null || metric === "") return { state: "unparseable", reason: "the-section-carries-no-metric-line" };
-  const expectedRaw = field("expected");
-  if (expectedRaw === null) return { state: "unparseable", reason: "the-section-carries-no-expected-line" };
-  const expected = /^true$/i.test(expectedRaw) ? true : /^false$/i.test(expectedRaw) ? false : null;
-  if (expected === null) return { state: "unparseable", reason: `expected-is-not-true/false:${JSON.stringify(expectedRaw)}` };
+  // ⛔ THE METRIC IS CHECKED FIRST: a metric this report does not know how to measure must not then be
+  //    parsed field-by-field (a `vibes_are_good` prediction that happens to carry a malformed `expected`
+  //    line would be filed under «unparseable» instead of «a metric I cannot measure» — two different
+  //    claims, 硬规则 3b).
   if (!(EFFECT_PREDICTION_METRICS as readonly string[]).includes(metric)) return { state: "unknown-metric", metric };
-  return { state: "present", prediction: { metric, expected, statement: field("statement"), recorded_at: field("recorded_at") } };
+
+  // `expected` is REQUIRED for the boolean metric and OPTIONAL for the numeric one (whose claim is the
+  // comparator/target pair). When present it must still be a real boolean — never coerced.
+  let expected: boolean | null = null;
+  const expectedRaw = field("expected");
+  if (expectedRaw !== null) {
+    if (/^true$/i.test(expectedRaw)) expected = true;
+    else if (/^false$/i.test(expectedRaw)) expected = false;
+    else return { state: "unparseable", reason: `expected-is-not-true/false:${JSON.stringify(expectedRaw)}` };
+  }
+
+  const blank: Omit<EffectPrediction, "metric" | "expected" | "statement" | "recorded_at"> = {
+    reading_kind: null, scope: null, reading_key: null, value: null, comparator: null, target: null,
+    instrument: null, instrument_version: null, provenance: null,
+  };
+
+  if (metric === CONCEPT_RECURS_METRIC) {
+    if (expected === null) return { state: "unparseable", reason: "the-section-carries-no-expected-line" };
+    return {
+      state: "present",
+      prediction: { metric, expected, statement: field("statement"), recorded_at: field("recorded_at"), ...blank },
+    };
+  }
+
+  // ── `architecture_metric_after_merge`: every field below is REQUIRED, each with its OWN reason ──────
+  const text_ = (name: string): string | { error: string } => {
+    const v = field(name);
+    return v === null || v === "" ? { error: `the-architecture-metric-prediction-carries-no-${name}-line` } : v;
+  };
+  const number_ = (name: string): number | { error: string } => {
+    const v = text_(name);
+    if (typeof v !== "string") return v;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : { error: `${name}-is-not-a-number:${JSON.stringify(v)}` };
+  };
+  const readingKind = text_("reading_kind");
+  if (typeof readingKind !== "string") return { state: "unparseable", reason: readingKind.error };
+  if (!(ARCHITECTURE_METRIC_KINDS as readonly string[]).includes(readingKind)) {
+    return { state: "unparseable", reason: `reading_kind-outside-the-closed-vocabulary:${readingKind}` };
+  }
+  const scope = text_("scope");
+  if (typeof scope !== "string") return { state: "unparseable", reason: scope.error };
+  const value = number_("value");
+  if (typeof value !== "number") return { state: "unparseable", reason: value.error };
+  const comparator = text_("comparator");
+  if (typeof comparator !== "string") return { state: "unparseable", reason: comparator.error };
+  if (!(ARCHITECTURE_METRIC_COMPARATORS as readonly string[]).includes(comparator)) {
+    return { state: "unparseable", reason: `comparator-outside-the-closed-vocabulary:${comparator}` };
+  }
+  const target = number_("target");
+  if (typeof target !== "number") return { state: "unparseable", reason: target.error };
+  const instrument = text_("instrument");
+  if (typeof instrument !== "string") return { state: "unparseable", reason: instrument.error };
+  const provenance = text_("provenance");
+  if (typeof provenance !== "string") return { state: "unparseable", reason: provenance.error };
+  const instrumentVersion = field("instrument_version");
+  if (instrumentVersion !== null && !(ARCHITECTURE_INSTRUMENT_VERSIONS as readonly string[]).includes(instrumentVersion)) {
+    return { state: "unparseable", reason: `instrument_version-outside-the-closed-vocabulary:${instrumentVersion}` };
+  }
+  return {
+    state: "present",
+    prediction: {
+      metric, expected, statement: field("statement"), recorded_at: field("recorded_at"),
+      reading_kind: readingKind, scope, reading_key: field("reading_key"),
+      value, comparator, target, instrument, instrument_version: instrumentVersion, provenance,
+    },
+  };
 }
+
+// ── THE NUMERIC POST-MERGE READING (task gap-routine-effect-metric-postmerge) ─────────────────────────
+//
+// WHERE THE NUMBER COMES FROM: the routine carrier's own `scan-round` records. Each round carries an
+// `inventory` map of numeric readings (`{"files:plugin/scripts": 347, "entities:packages/quay/src":
+// 1204, …}`) — the SAME carrier and the SAME records the recurrence sub-reading already reads, so this
+// adds no scanner and no carrier (Plan: «reuse existing readers and carriers»).
+//
+// THREE THINGS THAT MUST NOT COLLAPSE INTO ONE «not-evaluated» (AC4), each with its own reason:
+//   1. NO SCAN RAN AFTER THE MERGE       ⇒ `no-scan-of-<routine>-ran-after-the-merge` (empty window);
+//   2. THE SCAN CANNOT SUPPLY THE READING ⇒ `incompatible-source-scope:<detail>` — the round was read,
+//      but it carries no reading for that logical scope / that kind (a DIFFERENT claim: the observation
+//      happened and does not cover the thing being predicted);
+//   3. A DIFFERENT INSTRUMENT GENERATION  ⇒ `incompatible-instrument-version:predicted=…,observed=…` —
+//      the number exists but is not the same quantity (bare scope key = file count; typed key =
+//      entity/functions/… count). Comparing across generations would invent a measurement.
+// A round that ran but recorded NO numeric inventory is #2's sibling with its own reason
+// (`…-carries-no-numeric-inventory`): «the scan ran» is not «the scan measured anything».
+//
+// THE LOGICAL SCOPE IS THE IDENTITY, THE GENERATED KEY IS NOT: the instrument re-spells the key between
+// rounds (measured on this host's `.quay/routine-findings.jsonl`: `packages/quay/src` → `files:packages/
+// quay/src` → `entities:packages/quay/src`). A prediction whose `reading_key` no longer exists is still
+// comparable when `<reading_kind>:<scope>` (or, for the file count, the bare `<scope>`) is present — the
+// resolution is REPORTED (`key_resolution`) rather than assumed.
+
+/** One `scan-round` record's own reading — the numeric measurement source, separate from `RoutineScanRef`
+ *  (which is the per-concept scan list and must not grow an inventory map it never used). */
+export interface ScanRoundReading {
+  run_id: string | null;
+  ts: string | null;
+  line: number;
+  probe: string | null;
+  inventory: Record<string, number> | null;
+}
+
+/** The numeric half of a round's `inventory`, or `null` when it recorded none. ⛔ Strings and booleans in
+ *  there are dropped rather than coerced: `"n/a"` is not the number 0. */
+export function numericInventoryOf(raw: unknown): Record<string, number> | null {
+  if (!isObj(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/** Which INSTRUMENT GENERATION a round's inventory was written in, derived from the key namespace. The
+ *  carrier records no version field, so this is the reading that can actually be taken — reported as a
+ *  value, never assumed (`null` when the round has no numeric inventory at all). */
+export function instrumentVersionOf(inventory: Record<string, number> | null): string | null {
+  if (inventory === null) return null;
+  const keys = Object.keys(inventory);
+  if (keys.length === 0) return null;
+  const typed = keys.filter((k) => {
+    const at = k.indexOf(":");
+    return at > 0 && (ARCHITECTURE_METRIC_KINDS as readonly string[]).includes(k.slice(0, at));
+  });
+  if (typed.length === keys.length) return "typed-inventory";
+  if (typed.length === 0) return "legacy-bare";
+  return "mixed";
+}
+
+/** Apply a comparator OUTSIDE any round's state. `null` for a comparator outside the closed vocabulary
+ *  (the reader rejects those, so this is unreachable from a parsed prediction — but a second caller must
+ *  not get a silent `false`, i.e. a silent «refuted»). */
+function compareToTarget(value: number, comparator: string, target: number): boolean | null {
+  switch (comparator) {
+    case "<": return value < target;
+    case "<=": return value <= target;
+    case ">": return value > target;
+    case ">=": return value >= target;
+    case "==": return value === target;
+    case "!=": return value !== target;
+    default: return null;
+  }
+}
+
+const scopeOfInventoryKey = (key: string): string => {
+  const at = key.indexOf(":");
+  const head = at > 0 ? key.slice(0, at) : null;
+  return head !== null && (ARCHITECTURE_METRIC_KINDS as readonly string[]).includes(head) ? key.slice(at + 1) : key;
+};
+
+/** Find the reading for the predicted (kind, logical scope) in ONE round's inventory.
+ *  Resolution order — each step REPORTED, never silently substituted:
+ *    1. the prediction's own generated key (`exact-generated-key`);
+ *    2. the canonical typed key `<kind>:<scope>` (`typed-key…` / `regenerated-key-same-logical-scope`);
+ *    3. the legacy bare `<scope>` key — ONLY for `files`, whose count the pre-typing generation wrote
+ *       under the bare scope (measured on the real carrier; ⛔ an `entities` prediction must not be
+ *       resolved from a file count).
+ *  Anything else is a SCOPE incompatibility and says exactly which half is missing. */
+export function resolveInventoryReading(
+  inventory: Record<string, number>,
+  prediction: Pick<EffectPrediction, "reading_kind" | "scope" | "reading_key">,
+): { key: string; value: number; resolution: string } | { error: string } {
+  const kind = String(prediction.reading_kind);
+  const scope = String(prediction.scope);
+  const own = prediction.reading_key;
+  if (own !== null && typeof inventory[own] === "number") return { key: own, value: inventory[own]!, resolution: "exact-generated-key" };
+  const typed = `${kind}:${scope}`;
+  if (typeof inventory[typed] === "number") {
+    return { key: typed, value: inventory[typed]!, resolution: own === null ? "typed-key-from-reading_kind+scope" : "regenerated-key-same-logical-scope" };
+  }
+  if (kind === "files" && typeof inventory[scope] === "number") {
+    return { key: scope, value: inventory[scope]!, resolution: own === null ? "legacy-bare-scope-key" : "regenerated-key-same-logical-scope" };
+  }
+  const sameScope = Object.keys(inventory).filter((k) => scopeOfInventoryKey(k) === scope);
+  if (sameScope.length === 0) return { error: `the-post-merge-scan-carries-no-reading-for-scope-${scope}` };
+  return { error: `the-post-merge-scan-carries-no-${kind}-reading-for-scope-${scope} (observed: ${sameScope.join(",")})` };
+}
+
+/** WHERE a numeric post-merge reading may be looked for. Two declared source paths, and the portfolio
+ *  chain honestly says it has none (⛔ not «the routine did not scan»): */
+export interface ArchitectureMetricSource {
+  since: string;
+  routine: string | null;
+  /** `routine-carriers-direct` — the scans of THIS routine from `.quay/routine-findings.jsonl`;
+   *  `portfolio-projection` — a chain that reads no routine scan carrier at all. */
+  source_path: "routine-carriers-direct" | "portfolio-projection";
+  scans: readonly ScanRoundReading[];
+}
+
+/** Compare a numeric prediction against the LATEST post-merge `scan-round` reading of the same logical
+ *  scope. Returns `{state, reason, evaluated, …}` — ⛔ never a bare boolean: «could not look» and «looked
+ *  and it is outside the bound» are different values (硬规则 3b), and AC4 requires each to say why. */
+export function readArchitectureMetricAfterMerge(
+  prediction: EffectPrediction,
+  source: ArchitectureMetricSource,
+): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    metric: prediction.metric,
+    reading_kind: prediction.reading_kind,
+    scope: prediction.scope,
+    predicted_reading_key: prediction.reading_key,
+    original_value: prediction.value,
+    comparator: prediction.comparator,
+    target: prediction.target,
+    instrument: prediction.instrument,
+    predicted_instrument_version: prediction.instrument_version,
+    provenance: prediction.provenance,
+    since: source.since,
+    source_path: source.source_path,
+  };
+  const notEvaluatedMetric = (reason: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    ...base, evaluated: false, state: "not-evaluated", reason: notEvaluated(reason), ...extra,
+  });
+
+  if (source.source_path === "portfolio-projection") {
+    return notEvaluatedMetric("incompatible-source-scope:the-portfolio-projection-chain-reads-no-routine-scan-carrier", { scans_after_merge: null });
+  }
+  const sinceMs = Date.parse(source.since);
+  const later = source.scans.filter((s) => s.ts !== null && Number.isFinite(Date.parse(s.ts)) && Date.parse(s.ts) > sinceMs);
+  const routineName = String(source.routine ?? "(unknown-routine)");
+  if (later.length === 0) {
+    return notEvaluatedMetric(`no-scan-of-${routineName}-ran-after-the-merge`, { scans_after_merge: 0 });
+  }
+  const numeric = later.filter((s) => s.inventory !== null && Object.keys(s.inventory).length > 0);
+  if (numeric.length === 0) {
+    return notEvaluatedMetric(`post-merge-scan-of-${routineName}-carries-no-numeric-inventory`, {
+      scans_after_merge: later.length,
+      numeric_scans_after_merge: 0,
+    });
+  }
+  // THE LATEST numeric reading after the merge. ⛔ Not the first: a later round supersedes an earlier one
+  // for the same scope, and reporting the oldest would let a fix be judged by a pre-fix-era number.
+  const reading = numeric.reduce((a, b) => (Date.parse(String(b.ts)) >= Date.parse(String(a.ts)) ? b : a));
+  const observedVersion = instrumentVersionOf(reading.inventory);
+  const withReading = {
+    ...base,
+    scans_after_merge: later.length,
+    numeric_scans_after_merge: numeric.length,
+    reading_run_id: reading.run_id,
+    reading_ts: reading.ts,
+    reading_line: reading.line,
+    observed_instrument_version: observedVersion,
+  };
+  if (prediction.instrument_version !== null && prediction.instrument_version !== observedVersion) {
+    return {
+      ...withReading, evaluated: false, state: "not-evaluated",
+      reason: notEvaluated(`incompatible-instrument-version:predicted=${prediction.instrument_version},observed=${String(observedVersion)}`),
+    };
+  }
+  if (prediction.instrument !== null && reading.probe !== null && prediction.instrument !== reading.probe) {
+    return {
+      ...withReading, evaluated: false, state: "not-evaluated",
+      reason: notEvaluated(`incompatible-instrument:predicted=${prediction.instrument},observed=${reading.probe}`),
+    };
+  }
+  const resolved = resolveInventoryReading(reading.inventory!, prediction);
+  if ("error" in resolved) {
+    return { ...withReading, evaluated: false, state: "not-evaluated", reason: notEvaluated(`incompatible-source-scope:${resolved.error}`) };
+  }
+  const satisfies = compareToTarget(resolved.value, String(prediction.comparator), Number(prediction.target));
+  if (satisfies === null) {
+    return {
+      ...withReading, evaluated: false, state: "not-evaluated",
+      reason: notEvaluated(`comparator-outside-the-closed-vocabulary:${String(prediction.comparator)}`),
+    };
+  }
+  return {
+    ...withReading,
+    evaluated: true,
+    state: satisfies ? "confirmed" : "refuted",
+    observed_reading_key: resolved.key,
+    key_resolution: resolved.resolution,
+    post_merge_value: resolved.value,
+    delta_from_prediction_value: prediction.value === null ? null : resolved.value - prediction.value,
+    satisfies_target: satisfies,
+    reason: satisfies ? "THE_POST_MERGE_READING_SATISFIES_THE_PREDICTED_TARGET" : "THE_POST_MERGE_READING_DOES_NOT_SATISFY_THE_PREDICTED_TARGET",
+  };
+}
+
 
 /**
  * THE POST-MERGE EFFECT READING (Plan items 2-3). The MEASUREMENT is taken AFTER the merge commit's own
@@ -935,7 +1253,16 @@ function effectReading(
         : { kind: null, reason: notEvaluated(`effect-not-evaluated:${readings.filter((r) => r !== null && r.evaluated !== true).map((r) => String(r!.reason)).join("+")}`), since, readings };
 
   // ── THE PREDICTION vs THE MEASUREMENT ──────────────────────────────────────────────────────────────
-  return judgePrediction(readEffectPrediction(host.root, taskId), since, recurrence, readings, taskId === null ? null : `tasks/${taskId}.md#Effect Prediction`);
+  // ⛔ A NUMERIC prediction is judged by the numeric reading, NOT by the recurrence sub-reading: this
+  //    chain reads no routine scan carrier, so it says so with its own reason instead of pretending the
+  //    routine never scanned (see `readArchitectureMetricAfterMerge`).
+  const predictionSource = taskId === null ? null : `tasks/${taskId}.md#Effect Prediction`;
+  const read = readEffectPrediction(host.root, taskId);
+  if (read.state === "present" && read.prediction.metric === ARCHITECTURE_METRIC) {
+    const metricEffect = readArchitectureMetricAfterMerge(read.prediction, { since, routine: null, source_path: "portfolio-projection", scans: [] });
+    return judgeArchitecturePrediction(read.prediction, since, recurrence, readings, predictionSource, metricEffect);
+  }
+  return judgePrediction(read, since, recurrence, readings, predictionSource);
 }
 
 /**
@@ -970,6 +1297,10 @@ function judgePrediction(
       recurrence,
       readings,
       prediction_source: predictionSource,
+      // ⛔ `metric_effect` is ALWAYS present when an effect object is returned, so «which metric was
+      //    predicted, and what did it read» can never be inferred from `kind` alone. With no prediction
+      //    there is no metric to judge — a third state, ⛔ not a silent «refuted».
+      metric_effect: { metric: null, state: "not-evaluated", evaluated: false, reason: "NO_PREDICTION_NAMES_A_METRIC" },
       reason: "THE_FIX_TASK_CARRIES_NO_EFFECT_PREDICTION_SECTION",
     };
   }
@@ -989,8 +1320,8 @@ function judgePrediction(
     // «confirmed» or «refuted» here would be inventing the measurement (硬规则 3b).
     return notEvaluated(`effect-prediction-cannot-be-checked:${String(recurrence.reason).replace(/^not-evaluated:/, "")}`);
   }
-  // `concept_recurs_after_merge` is the only metric the vocabulary admits (readEffectPrediction rejects
-  // anything else), so the dispatch is total over the vocabulary rather than a default arm.
+  // The concept metric is the only one that reaches this function (the numeric metric is dispatched to
+  // `judgeArchitecturePrediction` by both callers), so this arm is total over its input.
   const measuredValue = recurrence.kind === "recurred-after-fix";
   const matched = measuredValue === prediction.expected;
   return {
@@ -1000,7 +1331,70 @@ function judgePrediction(
     readings,
     prediction: { ...prediction, source: predictionSource, recorded_after_merge },
     measured: { metric: prediction.metric, evaluated: true, value: measuredValue, from: recurrence.kind },
+    // The SAME shape the numeric path emits (`metric` + `state` + `evaluated` + `reason`), so a reader can
+    // ask «what did the predicted metric say?» without branching on the metric name.
+    metric_effect: {
+      metric: prediction.metric,
+      state: matched ? "confirmed" : "refuted",
+      evaluated: true,
+      value: measuredValue,
+      from: recurrence.kind,
+      reason: matched ? "THE_MEASURED_VALUE_MATCHES_THE_PREDICTION" : "THE_MEASURED_VALUE_CONTRADICTS_THE_PREDICTION",
+    },
     reason: matched ? "THE_MEASURED_VALUE_MATCHES_THE_PREDICTION" : "THE_MEASURED_VALUE_CONTRADICTS_THE_PREDICTION",
+  };
+}
+
+/**
+ * Judge a NUMERIC architecture-metric prediction against its own post-merge reading.
+ *
+ * WHY IT IS A SEPARATE JUDGE (⛔ not another arm of `judgePrediction`): the two metrics are measured on
+ * different carriers by different instruments. Sharing the boolean arm would make one of them look like
+ * a special case of the other — and the failure mode this task exists to prevent is exactly «the concept
+ * did not recur, therefore the metric must have reached its target».
+ *
+ * ⛔ THE RECURRENCE SUB-READING IS STILL CARRIED, unchanged, beside `metric_effect`: `recurrence` is the
+ * `concept_recurs_after_merge` measurement, `metric_effect` is the numeric one. Two fields, two
+ * questions, no field doing double duty (AC1; 硬规则 4 推论四).
+ *
+ * THREE outcomes, never two: `confirmed` / `refuted` / `not-evaluated`. When the reading could not be
+ * taken, the object still carries `evaluated:false` so `linkValued` keeps the chain OPEN — «could not
+ * look» must never read as `refuted`, which would be a clean-looking verdict invented from an empty
+ * observation window (硬规则 3b; AC4).
+ */
+function judgeArchitecturePrediction(
+  prediction: EffectPrediction,
+  since: string,
+  recurrence: { kind: string | null; reason: string },
+  readings: unknown[],
+  predictionSource: string | null,
+  metricEffect: Record<string, unknown>,
+): Record<string, unknown> {
+  const recorded_after_merge =
+    prediction.recorded_at !== null && Number.isFinite(Date.parse(prediction.recorded_at))
+      ? Date.parse(prediction.recorded_at) > Date.parse(since)
+      : null;
+  const state = String(metricEffect.state);
+  const kind = state === "confirmed" ? "prediction-confirmed" : state === "refuted" ? "prediction-refuted" : null;
+  return {
+    // `evaluated:false` is what makes the chain treat an unmeasured metric as MISSING rather than as a
+    // value — the whole point of keeping the three states apart.
+    evaluated: kind !== null,
+    kind,
+    since,
+    recurrence,
+    readings,
+    metric_effect: metricEffect,
+    prediction: { ...prediction, source: predictionSource, recorded_after_merge },
+    measured: {
+      metric: prediction.metric,
+      evaluated: kind !== null,
+      value: kind === null ? null : metricEffect.post_merge_value,
+      from: kind === null ? null : "post-merge-scan-round-inventory",
+    },
+    // The metric reading's own reason, verbatim: `THE_POST_MERGE_READING_…` for a taken reading and
+    // `not-evaluated:<explicit-cause>` for one that could not be taken (⛔ never a bare `null`).
+    reason: metricEffect.reason,
   };
 }
 
@@ -1821,6 +2215,7 @@ function routineEffect(
   scans: RoutineScanRef[],
   routineScans: RoutineScanRef[],
   merge: { sha: string; committed_at: string } | null,
+  scanRounds: readonly ScanRoundReading[],
 ): unknown {
   if (merge === null) return notEvaluated("no-merge-commit-to-read-the-effect-after");
   const since = merge.committed_at;
@@ -1855,6 +2250,15 @@ function routineEffect(
   }];
   const read = readEffectPrediction(host.root, taskId);
   const predictionSource = taskId === null ? null : `tasks/${taskId}.md#Effect Prediction`;
+  // ⛔ WHICH judge runs is decided by the METRIC the prediction names, ⛔ never by «the recurrence came
+  //    back negative»: the numeric reading is an independent measurement of a different quantity
+  //    (AC1/AC3). The recurrence sub-reading above is carried into BOTH judges unchanged.
+  if (read.state === "present" && read.prediction.metric === ARCHITECTURE_METRIC) {
+    const metricEffect = readArchitectureMetricAfterMerge(read.prediction, {
+      since, routine, source_path: "routine-carriers-direct", scans: scanRounds,
+    });
+    return judgeArchitecturePrediction(read.prediction, since, recurrence, readings, predictionSource, metricEffect);
+  }
   return judgePrediction(read, since, recurrence, readings, predictionSource);
 }
 
@@ -1863,6 +2267,7 @@ function buildRoutineConcept(
   host: { root: string | null; branch: string; modules: EngineModules },
   group: RoutineConceptDraft,
   routineScans: RoutineScanRef[],
+  scanRounds: readonly ScanRoundReading[],
   evidence: { status: FilteredCarrierRead; worker: FilteredCarrierRead; fanIn: FilteredCarrierRead; gate: FilteredCarrierRead },
 ): Record<string, unknown> {
   const findingLink = {
@@ -1890,6 +2295,7 @@ function buildRoutineConcept(
     group.scans,
     routineScans,
     isObj(merge) && isStr(merge.committed_at, 1) ? { sha: String(merge.sha), committed_at: String(merge.committed_at) } : null,
+    scanRounds,
   );
 
   const links: Record<RoutineLinkName, unknown> = {
@@ -1936,16 +2342,27 @@ function collectRoutineConcepts(
   host: { carriers: Map<string, CarrierRead> },
   routines: readonly string[] | null,
   since: string | null,
-): { drafts: RoutineConceptDraft[]; filingRounds: { rec: Record<string, unknown>; line: number }[]; scansByRoutine: Map<string, RoutineScanRef[]>; reason: string | null } {
+): {
+  drafts: RoutineConceptDraft[];
+  filingRounds: { rec: Record<string, unknown>; line: number }[];
+  scansByRoutine: Map<string, RoutineScanRef[]>;
+  /** The routine's `scan-round` records WITH their numeric inventories — the measurement source for a
+   *  numeric effect prediction. Kept SEPARATE from `scansByRoutine` on purpose: that list is the
+   *  per-concept scan evidence printed into the report, and an inventory map on every scan entry would
+   *  multiply the report's size by the number of concepts sharing a scan. */
+  scanRoundsByRoutine: Map<string, ScanRoundReading[]>;
+  reason: string | null;
+} {
   const carrier = host.carriers.get(ROUTINE_FINDINGS_REL);
   if (carrier === undefined || !carrier.present) {
-    return { drafts: [], filingRounds: [], scansByRoutine: new Map(), reason: notEvaluated(`routine-carrier-absent:${ROUTINE_FINDINGS_REL}`) };
+    return { drafts: [], filingRounds: [], scansByRoutine: new Map(), scanRoundsByRoutine: new Map(), reason: notEvaluated(`routine-carrier-absent:${ROUTINE_FINDINGS_REL}`) };
   }
   // `null` ⇒ every routine the carrier names (see `reportHost`'s note).
   const wanted = routines === null ? null : new Set(routines);
   const wantedRoutine = (r: string | null): boolean => r !== null && (wanted === null || wanted.has(r));
   const scanRoundLines = new Map<string, number>();
   const scansByRoutine = new Map<string, RoutineScanRef[]>();
+  const scanRoundsByRoutine = new Map<string, ScanRoundReading[]>();
   const filingRounds: { rec: Record<string, unknown>; line: number }[] = [];
   for (const { rec, line } of carrier.records) {
     if (rec.kind === "scan-round") {
@@ -1957,6 +2374,15 @@ function collectRoutineConcepts(
         const ts = isStr(rec.ts, 1) ? String(rec.ts) : null;
         list.push({ run_id: runId, ts, line, in_window: since === null || (ts !== null && Number.isFinite(Date.parse(ts)) && Date.parse(ts) >= Date.parse(since)), scan_round_line: line });
         scansByRoutine.set(routine!, list);
+        const rounds = scanRoundsByRoutine.get(routine!) ?? [];
+        rounds.push({
+          run_id: runId,
+          ts,
+          line,
+          probe: isStr(rec.probe, 1) ? String(rec.probe) : null,
+          inventory: numericInventoryOf(rec.inventory),
+        });
+        scanRoundsByRoutine.set(routine!, rounds);
       }
     } else if (rec.kind === "filing-round") {
       if (wantedRoutine(isStr(rec.routine, 1) ? String(rec.routine) : null)) filingRounds.push({ rec, line });
@@ -2056,7 +2482,7 @@ function collectRoutineConcepts(
   const drafts = [...groups.values()]
     .filter((g) => since === null || g.scans.some((s) => s.in_window))
     .sort((a, b) => String(a.concept_key ?? `~${a.finding_records[0]?.line ?? 0}`).localeCompare(String(b.concept_key ?? `~${b.finding_records[0]?.line ?? 0}`)));
-  return { drafts, filingRounds, scansByRoutine, reason: null };
+  return { drafts, filingRounds, scansByRoutine, scanRoundsByRoutine, reason: null };
 }
 
 /** The whole routine-lineage block for one host — the finding→task→lifecycle→execution→merge→effect
@@ -2081,7 +2507,13 @@ async function buildRoutineLineage(
   // The filing join is computed ONCE per concept — it decides the task id, and the task id is what the
   // four evidence carriers are filtered by before any of the later links can be read.
   const concepts = collected.drafts.map((d) =>
-    buildRoutineConcept(host, d, (d.routine === null ? [] : collected.scansByRoutine.get(d.routine)) ?? [], { status, worker, fanIn, gate }),
+    buildRoutineConcept(
+      host,
+      d,
+      (d.routine === null ? [] : collected.scansByRoutine.get(d.routine)) ?? [],
+      (d.routine === null ? [] : collected.scanRoundsByRoutine.get(d.routine)) ?? [],
+      { status, worker, fanIn, gate },
+    ),
   );
   const blockedReason = collected.reason !== null
     ? collected.reason
@@ -2181,10 +2613,13 @@ export function renderText(report: Record<string, unknown>): string {
         `       merge=${m ? `${String(m.sha).slice(0, 12)} on-${String(m.branch)}=${String(m.on_branch)} @${String(m.committed_at)}` : fmt(f.merge_commit)}`,
       );
       const rec = eff !== null && isObj(eff.recurrence) ? (eff.recurrence as Record<string, unknown>) : null;
+      const me = eff !== null && isObj(eff.metric_effect) ? (eff.metric_effect as Record<string, unknown>) : null;
       out.push(
         `       effect=${eff ? `${String(eff.kind)} since=${String(eff.since)}` : fmt(f.effect)}` +
           `${eff !== null && isObj(eff.prediction) ? ` prediction=${String((eff.prediction as Record<string, unknown>).metric)}=${String((eff.prediction as Record<string, unknown>).expected)}${(eff.prediction as Record<string, unknown>).recorded_after_merge === true ? " (RECORDED-AFTER-THE-MERGE)" : ""}` : ""}` +
-          `${rec ? ` recurrence=${String(rec.kind)}` : ""}`,
+          `${rec ? ` recurrence=${String(rec.kind)}` : ""}` +
+          // The predicted METRIC's own verdict, beside the recurrence — two readings, never one word.
+          `${me ? ` metric=${String(me.metric ?? "(none)")}:${String(me.state)}${me.post_merge_value === undefined ? "" : `(${String(me.post_merge_value)})`}${typeof me.reason === "string" && isNotEvaluated(me.reason) ? ` ${String(me.reason)}` : ""}` : ""}`,
       );
       out.push(`       chain: complete=${f.chain.complete} closed=${f.chain.closed} furthest=${f.chain.furthest_link}${f.chain.missing.length ? ` missing=[${f.chain.missing.join(",")}]` : ""}`);
     }
@@ -2203,7 +2638,8 @@ export function renderText(report: Record<string, unknown>): string {
         const eff = c.post_merge_effect;
         out.push(`     · ${String(c.concept_key)}  scans=${String((c.finding as Record<string, unknown>)?.scan_count ?? "?")}  task=${fmt(c.task_id)}${life !== null && life !== undefined && !isNotEvaluated(life) ? ` [${String(life.status)}]` : ""}`);
         out.push(`       execution=${String(exec?.state ?? "?")}  merge=${merge && !isNotEvaluated(merge) ? `${String(merge.sha).slice(0, 12)} @${String(merge.committed_at)}` : fmt(merge)}`);
-        out.push(`       effect=${isObj(eff) ? `${String(eff.kind)} recurrence=${String((eff.recurrence as Record<string, unknown> | undefined)?.kind)} scans_after_merge=${String((eff.recurrence as Record<string, unknown> | undefined)?.scans_after_merge)}` : fmt(eff)}`);
+        out.push(`       effect=${isObj(eff) ? `${String(eff.kind)} recurrence=${String((eff.recurrence as Record<string, unknown> | undefined)?.kind)} scans_after_merge=${String((eff.recurrence as Record<string, unknown> | undefined)?.scans_after_merge)}` : fmt(eff)}` +
+          `${isObj(eff) && isObj(eff.metric_effect) ? ` metric=${String((eff.metric_effect as Record<string, unknown>).metric ?? "(none)")}:${String((eff.metric_effect as Record<string, unknown>).state)}` : ""}`);
         out.push(`       chain: complete=${String(chain.complete)} closed=${String(chain.closed)} furthest=${String(chain.furthest_link)}${(chain.missing as string[]).length ? ` missing=[${(chain.missing as string[]).join(",")}]` : ""}`);
       }
     }
@@ -2298,7 +2734,15 @@ export async function main(argv: string[] = process.argv): Promise<number> {
     effect_vocabulary: {
       kinds: EFFECT_KINDS,
       prediction_metrics: EFFECT_PREDICTION_METRICS,
-      note: "`effect.kind` is the PREDICTION verdict (three independent values); `effect.recurrence.kind` is the mechanical recurrence sub-reading it is checked against. An effect that could not be judged is `not-evaluated:<reason>` — never one of the three.",
+      architecture_metric: {
+        kinds: ARCHITECTURE_METRIC_KINDS,
+        comparators: ARCHITECTURE_METRIC_COMPARATORS,
+        instrument_versions: ARCHITECTURE_INSTRUMENT_VERSIONS,
+        effect_states: ARCHITECTURE_METRIC_EFFECT_STATES,
+        reading_source: `routine-carriers-direct:${ROUTINE_FINDINGS_REL}#scan-round.inventory`,
+        note: "A numeric prediction is compared against the LATEST post-merge `scan-round` inventory reading of the same LOGICAL scope (the generated key may be re-spelled). `metric_effect.state` is one of confirmed / refuted / not-evaluated; a reading that could not be taken is `not-evaluated` with its own reason and leaves the chain OPEN.",
+      },
+      note: "`effect.kind` is the PREDICTION verdict (three independent values); `effect.recurrence.kind` is the mechanical recurrence sub-reading it is checked against; `effect.metric_effect` is the predicted METRIC's own verdict (`concept_recurs_after_merge` for a recurrence prediction, a numeric reading for `architecture_metric_after_merge`). These are independent readings and are printed beside each other — «the concept did not recur» is ⛔ never evidence that «the metric reached its target». An effect that could not be judged is `not-evaluated:<reason>` — never one of the three.",
     },
     hosts,
     notes: [

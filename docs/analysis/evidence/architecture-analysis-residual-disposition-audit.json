@@ -1,0 +1,3327 @@
+{
+  "kind": "architecture-analysis-residual-disposition-audit",
+  "schema_version": 1,
+  "task": "gap-architecture-analysis-residual-disposition-audit",
+  "generated_at": "2026-12-14T01:59:49Z",
+  "report_only": true,
+  "behavior_changes": {
+    "routine-file-gate": false,
+    "filing_behavior": false,
+    "deduplication": false,
+    "suppression": false
+  },
+  "window": {
+    "since": "2026-10-20T07:38:35.389Z",
+    "until": "2026-12-13T13:25:36.872Z",
+    "rule": "every record of .quay/routine-findings.jsonl with routine=architecture-analysis and since<=ts<=until; the window is the whole architecture-analysis population present in the carrier at generation time (first AA record .. last AA record)",
+    "applies_to": "findings (candidate set), filing-round rows (filing/rate/action joins) — scan-round rows are read only for the carrier census"
+  },
+  "carrier": {
+    "rel": ".quay/routine-findings.jsonl",
+    "absolute_at_generation": "/data/home/yale/work/quay/.quay/routine-findings.jsonl",
+    "lines": 4670,
+    "bytes": 4972129,
+    "sha256": "e539bbd52e4abdf900756e9057223ec12da6b3a38d3f6b66c84b3561a0c66334",
+    "ts_monotone": true,
+    "committed": false,
+    "not_committed_reason": "production carrier (gitignored) — the routine appends to it at runtime; nothing is copied into the repo",
+    "reproduction_note": "the window has an explicit upper bound, so a grown (append-only) carrier reproduces the same candidate set; the sha256 pins the exact bytes used for this run",
+    "census": {
+      "architecture-analysis/filing-round": 24,
+      "architecture-analysis/finding": 91,
+      "architecture-analysis/scan-round": 24,
+      "design-evolution-readings/finding": 36,
+      "freshness-refresh/filing-round": 699,
+      "freshness-refresh/finding": 485,
+      "freshness-refresh/scan-round": 717,
+      "semantic-dedup-scan/filing-round": 49,
+      "semantic-dedup-scan/finding": 2493,
+      "semantic-dedup-scan/scan-round": 52
+    }
+  },
+  "source_carriers": [
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "role": "finding + filing-round records (the whole candidate universe)",
+      "fields_used": [
+        "ts",
+        "kind",
+        "routine",
+        "findingId",
+        "dupKind",
+        "files",
+        "symbols",
+        "verdict",
+        "rationale",
+        "suggestedAction",
+        "runId",
+        "dedup_state{findingId,taskId,accepted,state,matchedKey}",
+        "rejected{findingId,gate,reason}",
+        "filed[]",
+        "candidates"
+      ]
+    },
+    {
+      "rel": "tasks/<task-id>.md",
+      "role": "task status + the disposition section that an accepted residual is cited from",
+      "fields_used": [
+        "status (frontmatter)",
+        "## Disposition* / ## 处置* section (16 spelling variants observed)"
+      ]
+    },
+    {
+      "rel": "plugin/scripts/discovery-closed-loop-report.ts --json output",
+      "role": "the EXISTING post-merge effect report this audit joins with",
+      "command": "node --experimental-strip-types plugin/scripts/discovery-closed-loop-report.ts --host=quay=/data/home/yale/work/quay --routine=architecture-analysis --json",
+      "sha256_of_output_at_generation": "6184c7c3f9fed9b41c931055ba2dfe398a99d9e5304452296d9d0498bb101cab",
+      "fields_used": [
+        "routine_lineage.concepts[].concept_key",
+        "finding.scan_count",
+        "post_merge_effect.kind",
+        "task_id",
+        "task_status"
+      ]
+    },
+    {
+      "rel": "/data/home/yale/work/claudecodeui/.quay/routine-findings.jsonl",
+      "role": "EXTERNAL evidence for the negative control only (read-only; not a Touches entry)",
+      "fields_used": [
+        "ts",
+        "kind",
+        "findingId",
+        "verdict",
+        "files",
+        "dedup_state",
+        "rejected"
+      ]
+    }
+  ],
+  "selection_rule": {
+    "identity_key": "audit_concept_key = metric_family + \"::\" + scope_key",
+    "metric_family": "dupKind, lowercased+trimmed (the carrier typed field) — never the findingId or the prose",
+    "scope_key": [
+      "god-module / god-function: the owning FILE, from files[0] with any trailing :line stripped",
+      "god-package / fan-hub: the owning DIRECTORY = the longest common path prefix of the stripped file set; if that prefix is itself a file (a single-file sample) the scope is its dirname; if the sample spans roots the scope is the dirname of files[0]",
+      "every other family (duplication, instrument*, coverage-gap, measurement-artifact, structural-drift, naming-collision): the sorted set of stripped file paths, joined with \" | \""
+    ],
+    "candidate": "every finding record that is not the FIRST record of its audit_concept_key group, in (ts, carrier line) order",
+    "predecessor_record": "the immediately preceding record of the same group",
+    "predecessor_disposition": "the LATEST earlier record of the same group whose filing row has a task_id AND that task is status=done AND carries a section headed ## Disposition* or ## 处置*. A rate/action rejection is NOT a disposition and does not supersede one (declared here because it decides several classifications).",
+    "classification_values": {
+      "same-accepted-residual": "the predecessor disposition explicitly accepted the residual (did not fix it), and this record measures the SAME metric and the SAME logical scope; the exact quote is cited and substring-verified against the task body",
+      "regrowth-new-violation": "the predecessor disposition fixed/claimed the metric at a stated bound and this record re-reads the same metric+scope at or beyond that bound",
+      "new-metric-scope": "same metric family label but a different measured dimension or a different logical population (demonstrated by naming the population change)",
+      "not-evaluated": "no earlier task AC/Disposition exists for this metric+scope (the predecessor was rate/action-rejected, or no task was ever filed) — never silently suppressed"
+    },
+    "boundary_declared": {
+      "what": "the exact-file-set / owning-directory scope key cannot see a re-filing whose sampled file set drifted",
+      "boundary_predicate": "a non-candidate record that shares >=1 symbol with an EARLIER record of the same dupKind in a DIFFERENT scope group",
+      "boundary_records": 8,
+      "over_grouping_measured": "of the 8 boundary records, 1 (god-module-goal-driver-6107-lines) is a demonstrable false adjacency — it shares only the generic symbol `main` with a different file. That is why the symbol-overlap relation is NOT promoted to the identity key: routine-file-gate.ts itself measured 320 partial overlaps across 360 symbol sets, where such a key suppresses ~161 sets under a family-mate.",
+      "why_not_adopted": "an overlap key has no non-arbitrary threshold (a Jaccard cutoff would be exactly the arbitrary cutoff this task forbids), so the audit keeps the exact key and enumerates the boundary set exhaustively instead."
+    },
+    "join_boundary": "the predecessor disposition is scoped to tasks filed BY THIS ROUTINE for the same metric+scope. Targeted non-routine tasks that touch the same file (e.g. gap-ac128-hub-split-harness-concerns) are out of the join: they dispose of specific defects, not of the monitor metric. Widening the join would be a different audit with different ACs."
+  },
+  "reproduce": {
+    "command": "cd <repo-root> && python3 - /data/home/yale/work/quay/.quay/routine-findings.jsonl docs/analysis/evidence/architecture-analysis-residual-disposition-audit.json <<'PY'\nimport json,re,os,sys,collections\ncarrier,artifact=sys.argv[1],sys.argv[2]\nart=json.load(open(artifact,encoding='utf-8'))\nSINCE,UNTIL=art['window']['since'],art['window']['until']\nrows=[]\nfor i,l in enumerate(open(carrier,encoding='utf-8'),1):\n    if l.strip(): r=json.loads(l); r['_line']=i; rows.append(r)\ndef striploc(t): return re.sub(r':\\d+(-\\d+)?$','',t)\ndef cp(paths):\n    parts=[p.split('/') for p in paths]; out=[]\n    for i in range(min(len(x) for x in parts)):\n        if len({x[i] for x in parts})==1: out.append(parts[0][i])\n        else: break\n    return '/'.join(out)\ndef scope(r):\n    k=(r.get('dupKind') or '').strip().lower(); fs=[striploc(x) for x in (r.get('files') or [])]\n    if not fs: return (k,'<no-files>')\n    if k in ('god-module','god-function'): return (k,fs[0])\n    if k in ('god-package','fan-hub'):\n        c=cp(fs)\n        if c in fs: return (k,os.path.dirname(fs[0]))\n        return (k,c if c else os.path.dirname(fs[0]))\n    return (k,' | '.join(sorted(set(fs))))\nfind=[r for r in rows if r.get('routine')=='architecture-analysis' and r.get('kind')=='finding' and SINCE<=r['ts']<=UNTIL]\ng=collections.OrderedDict()\nfor r in sorted(find,key=lambda x:(x['ts'],x['_line'])): g.setdefault(scope(r),[]).append(r)\nderived=[(r['ts'],r['findingId']) for k,v in g.items() if len(v)>1 for r in v[1:]]\ndef sym(r): return set(x.lower() for x in (r.get('symbols') or []))\nprim=set(derived); bset=set()\nfor r in find:\n    if (r['ts'],r['findingId']) in prim: continue\n    for e in find:\n        if e is r or e['ts']>=r['ts'] or scope(e)[0]!=scope(r)[0] or scope(e)==scope(r): continue\n        if sym(e)&sym(r): bset.add((r['ts'],r['findingId'])); break\ndeclared=[(c['record']['ts'],c['record']['finding_id']) for c in art['candidates']]\ndeclared_b=[(b['ts'],b['finding_id']) for b in art['boundary_cases']]\nprint('window            ',SINCE,'..',UNTIL)\nprint('aa findings       ',len(find),'of',sum(1 for r in rows if r.get('routine')=='architecture-analysis' and r.get('kind')=='finding'),'architecture-analysis findings in carrier')\nprint('primary candidates',len(derived),'declared',len(declared),'MATCH' if sorted(derived)==sorted(declared) else 'MISMATCH')\nprint('boundary records  ',len(bset),'declared',len(declared_b),'MATCH' if sorted(bset)==sorted(declared_b) else 'MISMATCH')\ntally=collections.Counter([c['classification'] for c in art['candidates']]+[b['classification'] for b in art['boundary_cases']])\nprint('tally            ',dict(sorted(tally.items())))\nfr=[r for r in rows if r.get('routine')=='architecture-analysis' and r.get('kind')=='filing-round']\nprint('filing rounds     ',len(fr),'candidates',sum(r.get('candidates') or 0 for r in fr),'filed',sum(len(r.get('filed') or []) for r in fr),'rejected',sum(len(r.get('rejected') or []) for r in fr))\nok = sorted(derived)==sorted(declared) and sorted(bset)==sorted(declared_b) and len(fr)==art['reconcile']['filing_rounds']['rounds']\nprint('REPRODUCED' if ok else 'NOT REPRODUCED')\nsys.exit(0 if ok else 1)\nPY",
+    "prints": [
+      "window",
+      "aa findings",
+      "primary candidate set + MATCH/MISMATCH",
+      "boundary set + MATCH/MISMATCH",
+      "classification tally",
+      "filing-round reconciliation",
+      "REPRODUCED / NOT REPRODUCED (exit 1)"
+    ],
+    "verified_output": "window             2026-10-20T07:38:35.389Z .. 2026-12-13T13:25:36.872Z\naa findings        91 of 91 architecture-analysis findings in carrier\nprimary candidates 31 declared 31 MATCH\nboundary records   8 declared 8 MATCH\ntally             {'new-metric-scope': 6, 'not-evaluated': 19, 'same-accepted-residual': 14}\nfiling rounds      24 candidates 91 filed 48 rejected 43\nREPRODUCED\n"
+  },
+  "reconcile": {
+    "carrier": {
+      "lines": 4670,
+      "bytes": 4972129,
+      "sha256": "e539bbd52e4abdf900756e9057223ec12da6b3a38d3f6b66c84b3561a0c66334",
+      "ts_monotone": true
+    },
+    "architecture_analysis_records": {
+      "total": 139,
+      "finding": 91,
+      "scan_round": 24,
+      "filing_round": 24
+    },
+    "filing_rounds": {
+      "rounds": 24,
+      "candidates_sum": 91,
+      "filed_sum": 48,
+      "filed_distinct": 48,
+      "rejected_sum": 43,
+      "rejected_by_gate": {
+        "action": 9,
+        "quality-dedup-rate": 34
+      },
+      "dedup_state_rows": 82,
+      "reconciles_with": "candidates_sum == the number of architecture-analysis findings in the window (91) — every finding in this routine got exactly one filing decision"
+    },
+    "finding_to_filing_join": {
+      "findings": 91,
+      "joined": 91,
+      "via_dedup_state": 82,
+      "via_rejected_only": 9,
+      "unjoined": 0
+    },
+    "filed_tasks": {
+      "distinct_ids": 48,
+      "found_on_disk": 48,
+      "status": {
+        "done": 48
+      },
+      "with_disposition_heading": 38,
+      "without_disposition_heading": 10,
+      "distinct_disposition_heading_spellings": 16,
+      "heading_spellings": {
+        "Disposition": 18,
+        "Disposition（处置结论，可核）": 6,
+        "处置记录（本轮实证）": 1,
+        "处置（修机制，不删文件）": 1,
+        "Disposition（复核 + 处置，2026-10-29）": 1,
+        "处置": 1,
+        "处置记录（5b：同一 body 的其它实例也一并处置）": 1,
+        "处置（修掉，不是「已注意到」）": 1,
+        "Disposition — 复核结论：修掉（Fix），⛔ 不是「已注意到」": 1,
+        "Disposition（2026-10-29，worker 派发链执行）": 1,
+        "处置（2026-10-26）：修掉，不是记录": 1,
+        "处置结论（2026-11-08，本任务实跑）": 1,
+        "Disposition — FIXED (2026-10-22)": 1,
+        "处置（已修）": 1,
+        "Disposition（复核 + 处置，2026-10-28）": 1,
+        "Disposition（复核与处置：已修掉，⛔ 不是「已注意到」）": 1
+      }
+    },
+    "concepts": {
+      "audit_groups": 60,
+      "groups_with_a_re_filing": 13,
+      "records_in_those_groups": 44,
+      "singleton_records": 47,
+      "candidates": 31
+    },
+    "candidate_tally": {
+      "new-metric-scope": 3,
+      "not-evaluated": 14,
+      "same-accepted-residual": 14
+    },
+    "boundary_tally": {
+      "new-metric-scope": 3,
+      "not-evaluated": 5
+    },
+    "adjudicated_total": 39,
+    "adjudicated_tally": {
+      "new-metric-scope": 6,
+      "not-evaluated": 19,
+      "same-accepted-residual": 14
+    },
+    "existing_effect_report": {
+      "concepts": 81,
+      "findings": 91,
+      "concepts_grouping_more_than_one_scan": 9,
+      "candidates_the_report_pairs_with_another_scan": 14,
+      "candidates_the_report_cannot_pair": 17,
+      "same_accepted_residual_candidates": 14,
+      "same_accepted_residual_paired": 8,
+      "same_accepted_residual_unpaired": 6,
+      "predecessor_effect_kind_for_same_residual": {
+        "no-prediction": 2,
+        "not-evaluated:no-merge-commit-to-read-the-effect-after": 4,
+        "prediction-confirmed": 8
+      }
+    }
+  },
+  "groups": [
+    {
+      "audit_concept_key": "god-module::plugin/scripts/worker-driver.ts",
+      "metric_family": "god-module",
+      "scope_key": "plugin/scripts/worker-driver.ts",
+      "records": [
+        {
+          "ts": "2026-10-20T07:38:35.389Z",
+          "line": 2812,
+          "finding_id": "god-module-worker-driver"
+        },
+        {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "line": 2908,
+          "finding_id": "worker-driver-ts-god-module"
+        },
+        {
+          "ts": "2026-11-02T12:31:10.475Z",
+          "line": 3676,
+          "finding_id": "god-module-worker-driver"
+        }
+      ],
+      "candidates": 2
+    },
+    {
+      "audit_concept_key": "god-module::packages/quay/src/observation.ts",
+      "metric_family": "god-module",
+      "scope_key": "packages/quay/src/observation.ts",
+      "records": [
+        {
+          "ts": "2026-10-20T07:38:35.389Z",
+          "line": 2813,
+          "finding_id": "god-module-observation"
+        },
+        {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "line": 2907,
+          "finding_id": "observation-ts-multi-responsibility-god-module"
+        }
+      ],
+      "candidates": 1
+    },
+    {
+      "audit_concept_key": "god-module::plugin/scripts/full-suite-runner.ts",
+      "metric_family": "god-module",
+      "scope_key": "plugin/scripts/full-suite-runner.ts",
+      "records": [
+        {
+          "ts": "2026-10-20T07:38:35.389Z",
+          "line": 2814,
+          "finding_id": "god-module-full-suite-runner"
+        },
+        {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "line": 2910,
+          "finding_id": "full-suite-runner-ts-god-module"
+        }
+      ],
+      "candidates": 1
+    },
+    {
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "records": [
+        {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "line": 2905,
+          "finding_id": "plugin-scripts-flat-god-directory"
+        },
+        {
+          "ts": "2026-10-28T04:46:27.359Z",
+          "line": 3404,
+          "finding_id": "plugin-scripts-god-package"
+        },
+        {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "line": 3535,
+          "finding_id": "god-package-plugin-scripts"
+        },
+        {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "line": 3601,
+          "finding_id": "god-package-plugin-scripts"
+        },
+        {
+          "ts": "2026-11-02T12:31:10.475Z",
+          "line": 3675,
+          "finding_id": "god-package-plugin-scripts"
+        },
+        {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "line": 3739,
+          "finding_id": "god-package-plugin-scripts-flat-317-files"
+        },
+        {
+          "ts": "2026-11-05T10:53:07.284Z",
+          "line": 3772,
+          "finding_id": "god-package-plugin-scripts-flat-317-files"
+        },
+        {
+          "ts": "2026-11-06T11:48:07.346Z",
+          "line": 3841,
+          "finding_id": "god-package-plugin-scripts-flat-load-bearing"
+        }
+      ],
+      "candidates": 7
+    },
+    {
+      "audit_concept_key": "god-package::packages/quay/src",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src",
+      "records": [
+        {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "line": 2906,
+          "finding_id": "quay-src-serve-surface-flat-in-src"
+        },
+        {
+          "ts": "2026-10-26T21:59:33.088Z",
+          "line": 3316,
+          "finding_id": "god-module-init-ts-4154-lines"
+        },
+        {
+          "ts": "2026-10-28T04:46:27.359Z",
+          "line": 3405,
+          "finding_id": "core-src-flat-root-god-modules"
+        },
+        {
+          "ts": "2026-10-29T05:29:20.204Z",
+          "line": 3477,
+          "finding_id": "core-src-flat-root-god-modules"
+        },
+        {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "line": 3597,
+          "finding_id": "god-package-quay-src-root"
+        },
+        {
+          "ts": "2026-11-02T12:31:10.475Z",
+          "line": 3677,
+          "finding_id": "fan-hub-quay-src"
+        }
+      ],
+      "candidates": 5
+    },
+    {
+      "audit_concept_key": "god-package::packages/quay/src/serve",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/serve",
+      "records": [
+        {
+          "ts": "2026-10-23T10:55:34.532Z",
+          "line": 3039,
+          "finding_id": "god-package-serve-subpackage"
+        },
+        {
+          "ts": "2026-10-25T15:09:28.187Z",
+          "line": 3241,
+          "finding_id": "god-package-serve-fanout-556"
+        }
+      ],
+      "candidates": 1
+    },
+    {
+      "audit_concept_key": "duplication::plugin/scripts/per-task-suite-record.ts | plugin/scripts/pre-verified-round-record.ts",
+      "metric_family": "duplication",
+      "scope_key": "plugin/scripts/per-task-suite-record.ts | plugin/scripts/pre-verified-round-record.ts",
+      "records": [
+        {
+          "ts": "2026-10-24T13:19:10.884Z",
+          "line": 3165,
+          "finding_id": "dup-cpu-split-validation-two-copies"
+        },
+        {
+          "ts": "2026-10-25T15:09:28.187Z",
+          "line": 3242,
+          "finding_id": "dup-cpu-split-validation-two-copies"
+        }
+      ],
+      "candidates": 1
+    },
+    {
+      "audit_concept_key": "duplication::scripts/delivery-manifest-check.ts",
+      "metric_family": "duplication",
+      "scope_key": "scripts/delivery-manifest-check.ts",
+      "records": [
+        {
+          "ts": "2026-10-28T04:46:27.359Z",
+          "line": 3408,
+          "finding_id": "release-yml-parser-duplicated"
+        },
+        {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "line": 3539,
+          "finding_id": "dup-release-yml-parsers"
+        }
+      ],
+      "candidates": 1
+    },
+    {
+      "audit_concept_key": "god-package::packages/quay/src/serve/view",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/serve/view",
+      "records": [
+        {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "line": 3534,
+          "finding_id": "god-package-serve-view"
+        },
+        {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "line": 3596,
+          "finding_id": "god-package-serve-view"
+        },
+        {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "line": 3740,
+          "finding_id": "god-package-serve-view-fanin-516"
+        }
+      ],
+      "candidates": 2
+    },
+    {
+      "audit_concept_key": "god-package::packages/quay/src/cli",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/cli",
+      "records": [
+        {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "line": 3536,
+          "finding_id": "god-package-cli"
+        },
+        {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "line": 3600,
+          "finding_id": "god-package-cli"
+        },
+        {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "line": 3743,
+          "finding_id": "god-package-cli-fanout-272"
+        },
+        {
+          "ts": "2026-11-06T11:48:07.346Z",
+          "line": 3846,
+          "finding_id": "god-package-cli-zero-fan-in"
+        }
+      ],
+      "candidates": 3
+    },
+    {
+      "audit_concept_key": "god-package::packages/quay/src/core",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/core",
+      "records": [
+        {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "line": 3537,
+          "finding_id": "god-package-core"
+        },
+        {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "line": 3598,
+          "finding_id": "god-package-core"
+        },
+        {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "line": 3741,
+          "finding_id": "god-package-core-215-entities"
+        },
+        {
+          "ts": "2026-11-05T10:53:07.284Z",
+          "line": 3771,
+          "finding_id": "god-package-core-215-entities"
+        },
+        {
+          "ts": "2026-11-06T11:48:07.346Z",
+          "line": 3840,
+          "finding_id": "god-package-core-structural-hub"
+        }
+      ],
+      "candidates": 4
+    },
+    {
+      "audit_concept_key": "duplication::packages/quay/src/core/criterion-fidelity.ts | plugin/scripts/shipped-shell-reachability.ts",
+      "metric_family": "duplication",
+      "scope_key": "packages/quay/src/core/criterion-fidelity.ts | plugin/scripts/shipped-shell-reachability.ts",
+      "records": [
+        {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "line": 3538,
+          "finding_id": "dup-fenced-bodies"
+        },
+        {
+          "ts": "2026-11-06T11:48:07.346Z",
+          "line": 3845,
+          "finding_id": "dup-regex-bodies-vs-fenced-bodies"
+        }
+      ],
+      "candidates": 1
+    },
+    {
+      "audit_concept_key": "god-package::packages/quay/src/kernel",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/kernel",
+      "records": [
+        {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "line": 3599,
+          "finding_id": "god-package-kernel"
+        },
+        {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "line": 3742,
+          "finding_id": "god-package-kernel-fanin-359"
+        },
+        {
+          "ts": "2026-12-09T14:49:26.906Z",
+          "line": 4417,
+          "finding_id": "god-package-kernel-domain-vs-primitives-mix"
+        }
+      ],
+      "candidates": 2
+    }
+  ],
+  "candidates": [
+    {
+      "candidate_index": "C01",
+      "audit_concept_key": "god-module::plugin/scripts/worker-driver.ts",
+      "metric_family": "god-module",
+      "scope_key": "plugin/scripts/worker-driver.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2908,
+        "ts": "2026-10-21T16:17:44.308Z",
+        "finding_id": "worker-driver-ts-god-module",
+        "run_id": "architecture-analysis-1792599464308",
+        "dup_kind": "god-module",
+        "verdict": "confirmed",
+        "files": [
+          "plugin/scripts/worker-driver.ts:478",
+          "plugin/scripts/worker-driver.ts:547",
+          "plugin/scripts/worker-driver.ts:573",
+          "plugin/scripts/worker-driver.ts:617"
+        ],
+        "symbols": [
+          "resolveWorkerProcessName",
+          "runAutoTightenPass",
+          "recordRelaxedDispatch",
+          "assertFinalState"
+        ],
+        "rationale": "7266 lines and 199 exports in a single module that owns dispatch eligibility, relaxed-dispatch recording, worker process spawn/status, fan-in and control state; 26 files import it, so any of those concerns cannot be changed without touching the others' blast radius.",
+        "suggested_action": "Extract the mechanical fan-in path and the relaxed-dispatch/auto-tighten ledger into sibling modules; worker-driver.ts keeps only the dispatch loop and re-exports for compatibility."
+      },
+      "routine_concept_key": "architecture-analysis|worker-driver-ts-god-module",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 2913,
+        "filing_round_ts": "2026-10-21T16:17:44.308Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:assertfinalstate,recordrelaxeddispatch,resolveworkerprocessname,runautotightenpass",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2812,
+        "ts": "2026-10-20T07:38:35.389Z",
+        "finding_id": "god-module-worker-driver",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|worker-driver-ts-god-module",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The only earlier occurrence of this metric+scope (2026-10-20 god-module-worker-driver) was rejected at the rate gate with accepted=false and taskId=null, so no task AC/Disposition exists to match. Same metric (god-module on worker-driver.ts) and same scope, but the match to an earlier ACCEPTED residual cannot be established.",
+      "note": null
+    },
+    {
+      "candidate_index": "C02",
+      "audit_concept_key": "god-module::plugin/scripts/worker-driver.ts",
+      "metric_family": "god-module",
+      "scope_key": "plugin/scripts/worker-driver.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3676,
+        "ts": "2026-11-02T12:31:10.475Z",
+        "finding_id": "god-module-worker-driver",
+        "run_id": "architecture-analysis-1793622670475",
+        "dup_kind": "god-module",
+        "verdict": "CONFIRMED",
+        "files": [
+          "plugin/scripts/worker-driver.ts:5822"
+        ],
+        "symbols": [
+          "runResidentLoop"
+        ],
+        "rationale": "worker-driver.ts is 7149 lines, the repo's largest module; runResidentLoop outDegree=95",
+        "suggested_action": "Extract resident-loop and fan-in logic from worker-driver.ts into smaller driver modules"
+      },
+      "routine_concept_key": "architecture-analysis|god-module-worker-driver",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3679,
+        "filing_round_ts": "2026-11-02T12:31:10.475Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-module-worker-driver",
+        "state": "novel",
+        "matched_key": "symbols:runresidentloop",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-module-worker-driver",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2908,
+        "ts": "2026-10-21T16:17:44.308Z",
+        "finding_id": "worker-driver-ts-god-module",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-module-worker-driver",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Both earlier occurrences (2026-10-20, 2026-10-21) were rejected at the rate gate (accepted=false, taskId=null); no earlier disposition exists. This occurrence is itself the first one filed, and its own task disposition accepts the resident-loop half as \"mechanism in charge\" — that disposition is the reference a FUTURE re-filing would be measured against, and no later re-filing exists in the window.",
+      "note": "own_task_disposition=mechanism-in-charge (resident-loop half); own task status=done"
+    },
+    {
+      "candidate_index": "C03",
+      "audit_concept_key": "god-module::packages/quay/src/observation.ts",
+      "metric_family": "god-module",
+      "scope_key": "packages/quay/src/observation.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2907,
+        "ts": "2026-10-21T16:17:44.308Z",
+        "finding_id": "observation-ts-multi-responsibility-god-module",
+        "run_id": "architecture-analysis-1792599464308",
+        "dup_kind": "god-module",
+        "verdict": "confirmed",
+        "files": [
+          "packages/quay/src/observation.ts:295",
+          "packages/quay/src/observation.ts:387",
+          "packages/quay/src/observation.ts:474",
+          "packages/quay/src/observation.ts:557",
+          "packages/quay/src/observation.ts:766"
+        ],
+        "symbols": [
+          "pairInFlight",
+          "readActivitySignals",
+          "decideLiveState",
+          "computeInFlightBlocking",
+          "readTaskBlockingInputs",
+          "parseWorkerOutcomeRecordsDetailed"
+        ],
+        "rationale": "4797 lines with 64 direct importers and at least four unrelated responsibilities in one file: fast-mode event pairing, liveness/activity signals, Touches-section task-blocking computation, and worker-outcome/mechanical-fan-in record parsing.",
+        "suggested_action": "Split along those seams into observation/events.ts, observation/liveness.ts, observation/blocking.ts, observation/records.ts and keep observation.ts as a barrel; consumers' imports stay valid."
+      },
+      "routine_concept_key": "architecture-analysis|observation-ts-multi-responsibility-god-module",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 2913,
+        "filing_round_ts": "2026-10-21T16:17:44.308Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-observation-ts-multi-responsibility-god-module",
+        "state": "novel",
+        "matched_key": "symbols:computeinflightblocking,decidelivestate,pairinflight,parseworkeroutcomerecordsdetailed,readactivitysignals,readtaskblockinginputs",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-observation-ts-multi-responsibility-god-module",
+        "status": "done",
+        "disposition_heading": "Disposition — FIXED (2026-10-22)"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2813,
+        "ts": "2026-10-20T07:38:35.389Z",
+        "finding_id": "god-module-observation",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|observation-ts-multi-responsibility-god-module",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "no-prediction"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-20 god-module-observation) was rejected at the rate gate (accepted=false, taskId=null): no AC/Disposition to match. This occurrence was itself filed and its task disposition records FIXED — the reference a later re-filing would use; no later re-filing of observation.ts exists in the window.",
+      "note": "own_task_disposition=FIXED (four seams cut, 4797 -> 3907 lines)"
+    },
+    {
+      "candidate_index": "C04",
+      "audit_concept_key": "god-module::plugin/scripts/full-suite-runner.ts",
+      "metric_family": "god-module",
+      "scope_key": "plugin/scripts/full-suite-runner.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2910,
+        "ts": "2026-10-21T16:17:44.308Z",
+        "finding_id": "full-suite-runner-ts-god-module",
+        "run_id": "architecture-analysis-1792599464308",
+        "dup_kind": "god-module",
+        "verdict": "confirmed",
+        "files": [
+          "plugin/scripts/full-suite-runner.ts:239",
+          "plugin/scripts/full-suite-runner.ts:322",
+          "plugin/scripts/full-suite-runner.ts:360",
+          "plugin/scripts/full-suite-runner.ts:374",
+          "plugin/scripts/full-suite-runner.ts:400"
+        ],
+        "symbols": [
+          "withPerFileCpuPreload",
+          "isStaticCheckFailureLine",
+          "extractFailClosedChecker",
+          "extractNotEvaluatedChecker",
+          "isStateAssertingTestFile"
+        ],
+        "rationale": "5867 lines / 125 exports / 21 importers merges three separable layers: process supervision (timeouts, kill-on-red, preload wiring), TAP/log line classification, and suite-state assertions — the classification predicates are pure and are the ones third-party callers actually import.",
+        "suggested_action": "Extract the log-classification predicates into suite-log-parse.ts (pure, trivially testable) and leave supervision in full-suite-runner.ts; re-export from the runner to avoid touching 21 call sites."
+      },
+      "routine_concept_key": "architecture-analysis|full-suite-runner-ts-god-module",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 2913,
+        "filing_round_ts": "2026-10-21T16:17:44.308Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:extractfailclosedchecker,extractnotevaluatedchecker,isstateassertingtestfile,isstaticcheckfailureline,withperfilecpupreload",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2814,
+        "ts": "2026-10-20T07:38:35.389Z",
+        "finding_id": "god-module-full-suite-runner",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|full-suite-runner-ts-god-module",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Both occurrences were rejected at the rate gate (accepted=false, taskId=null); no task in this routine ever dispositioned god-module on full-suite-runner.ts. Targeted non-routine tasks on the same file exist (e.g. gap-ac128-hub-split-harness-concerns, done) but none disposes of this monitor metric — joining them would be a different audit (declared join boundary).",
+      "note": "no routine-filed task for this metric+scope at all in the window"
+    },
+    {
+      "candidate_index": "C05",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3404,
+        "ts": "2026-10-28T04:46:27.359Z",
+        "finding_id": "plugin-scripts-god-package",
+        "run_id": "architecture-analysis-1793162787359",
+        "dup_kind": "god-package",
+        "verdict": "confirmed",
+        "files": [
+          "plugin/scripts/worker-driver.ts:1",
+          "plugin/scripts/full-suite-runner.ts:1",
+          "plugin/scripts/open-semantic-discovery-routine.ts:1",
+          "plugin/scripts/goal-driver.ts:1",
+          "plugin/scripts/driver-runtime.ts:1"
+        ],
+        "symbols": [
+          "worker-driver",
+          "full-suite-runner",
+          "open-semantic-discovery-routine",
+          "goal-driver",
+          "driver-runtime",
+          "quality-gate-driver"
+        ],
+        "rationale": "archguard flags plugin/scripts at 4,772 entities / 3,607 fanOut / 314 files; the 314 flat .ts files hold 203,315 lines with no domain sub-structure, and worker-driver.ts alone is 7,134 lines with 176 exports across 35 top-level functions.",
+        "suggested_action": "Partition into driver/, gate/, dispatch/, checks/ sub-packages behind a barrel index; start by splitting worker-driver.ts along its 35 top-level functions."
+      },
+      "routine_concept_key": "architecture-analysis|plugin-scripts-god-package",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3409,
+        "filing_round_ts": "2026-10-28T04:46:27.359Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:driver-runtime,full-suite-runner,goal-driver,open-semantic-discovery-routine,quality-gate-driver,worker-driver",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2905,
+        "ts": "2026-10-21T16:17:44.308Z",
+        "finding_id": "plugin-scripts-flat-god-directory",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-plugin-scripts-flat-god-directory"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-plugin-scripts-flat-god-directory",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "finding_id": "plugin-scripts-flat-god-directory"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-plugin-scripts-flat-god-directory",
+            "quote": "本任务**不修**——在上述承重机制改造前，任何单 domain 移动都会",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-plugin-scripts-flat-god-directory",
+            "quote": "走「已有机制在管、失败在哪一步」",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|plugin-scripts-god-package",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|plugin-scripts-flat-god-directory",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "no-prediction"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-plugin-scripts-flat-god-directory (status done) explicitly did not fix the layout: \"本任务不修\" because any single-domain move breaks the four load-bearing chains, and it chose the arm \"走「已有机制在管、失败在哪一步」\". Same metric (god-package over the plugin/scripts directory: entity/fanOut counts) and same logical scope (the flat plugin/scripts namespace). The re-filing re-measures an accepted residual, not a new defect; it was rate-rejected on top of that.",
+      "note": null
+    },
+    {
+      "candidate_index": "C06",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3535,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "god-package-plugin-scripts",
+        "run_id": "architecture-analysis-1793401956536",
+        "dup_kind": "god-package",
+        "verdict": "CONFIRMED",
+        "files": [
+          "plugin/scripts/full-suite-runner.ts:239",
+          "plugin/scripts/worker-driver.ts:1"
+        ],
+        "symbols": [
+          "withPerFileCpuPreload",
+          "isStaticCheckFailureLine",
+          "extractStaticCheckDetail"
+        ],
+        "rationale": "fanOut 3607 across 314 files / 4772 entities — flat scripts dir has outgrown one package; largest files are 4-7k lines (worker-driver 7155, full-suite-runner 5866)",
+        "suggested_action": "group scripts by surface (driver/check/reading) into sub-packages and split megascripts at their natural seams"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-plugin-scripts",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3540,
+        "filing_round_ts": "2026-10-30T23:12:36.536Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+        "state": "novel",
+        "matched_key": "symbols:extractstaticcheckdetail,isstaticcheckfailureline,withperfilecpupreload",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3404,
+        "ts": "2026-10-28T04:46:27.359Z",
+        "finding_id": "plugin-scripts-god-package",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-plugin-scripts-flat-god-directory",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "finding_id": "plugin-scripts-flat-god-directory"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-plugin-scripts-flat-god-directory",
+            "quote": "本任务**不修**——在上述承重机制改造前，任何单 domain 移动都会",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+            "quote": "本任务**不修布局**——与同包前序 disposition 相同的承重约束",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts",
+          "concept_scan_count": 3,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|plugin-scripts-flat-god-directory",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "no-prediction"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Same earlier disposition (plugin-scripts-flat-god-directory, done) still stands — the 2026-10-28 occurrence between them was rate-rejected and produced no disposition. Same metric (god-package over plugin/scripts) and same logical scope. This occurrence was filed and its own disposition repeats the same conclusion (\"本任务**不修布局**\").",
+      "note": null
+    },
+    {
+      "candidate_index": "C07",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3601,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-plugin-scripts",
+        "run_id": "architecture-analysis-1793492325036",
+        "dup_kind": "god-package",
+        "verdict": "god-package",
+        "files": [
+          "plugin/scripts/archguard-runner.ts:1",
+          "plugin/scripts/ready-pool-check.ts:1",
+          "plugin/scripts/driver-filters.ts:1"
+        ],
+        "symbols": [
+          "archguard-runner",
+          "ready-pool-check",
+          "driver-filters"
+        ],
+        "rationale": "fanOut 3623, 4774 entities in 316 files — the single largest fan-out surface in the repo.",
+        "suggested_action": "Group scripts by purpose into subdirectories and ratchet cross-script imports down as a budget."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-plugin-scripts",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3602,
+        "filing_round_ts": "2026-11-01T00:18:45.036Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:archguard-runner,driver-filters,ready-pool-check",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3535,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "god-package-plugin-scripts",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "finding_id": "god-package-plugin-scripts"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+            "quote": "本任务**不修布局**——与同包前序 disposition 相同的承重约束",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts",
+          "concept_scan_count": 3,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts",
+          "concept_scan_count": 3,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-god-package-plugin-scripts (done, 2026-10-31) again declined the layout change: \"本任务**不修布局**\". Same metric and logical scope (plugin/scripts god-package). Rejected at the rate gate, consistent with re-measuring an accepted residual.",
+      "note": null
+    },
+    {
+      "candidate_index": "C08",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3675,
+        "ts": "2026-11-02T12:31:10.475Z",
+        "finding_id": "god-package-plugin-scripts",
+        "run_id": "architecture-analysis-1793622670475",
+        "dup_kind": "god-package",
+        "verdict": "CONFIRMED",
+        "files": [
+          "plugin/scripts/worker-driver.ts:5822",
+          "plugin/scripts/open-semantic-discovery-routine.ts:3816",
+          "plugin/scripts/full-suite-runner.ts:239"
+        ],
+        "symbols": [
+          "runResidentLoop",
+          "runOpenSemanticDiscovery",
+          "withPerFileCpuPreload"
+        ],
+        "rationale": "plugin/scripts holds 317 files / 4777 entities (77.7% of repo's 6144) in a flat 2-subdir directory, fanOut=3622",
+        "suggested_action": "Split plugin/scripts into thematic subdirs (drivers/, probes/, readers/, gates/) by responsibility"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-plugin-scripts",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3679,
+        "filing_round_ts": "2026-11-02T12:31:10.475Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f",
+        "state": "novel",
+        "matched_key": "symbols:runopensemanticdiscovery,runresidentloop,withperfilecpupreload",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3601,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-plugin-scripts",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "finding_id": "god-package-plugin-scripts"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f",
+            "quote": "本任务**不修布局**——承重约束与前序",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts",
+            "quote": "本任务**不修布局**——与同包前序 disposition 相同的承重约束",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts",
+          "concept_scan_count": 3,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts",
+          "concept_scan_count": 3,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Same earlier disposition (god-package-plugin-scripts, done, 2026-10-31) still stands; the 2026-11-01 occurrence produced no disposition (rate-rejected). Same metric and logical scope. Filed and again dispositioned \"本任务**不修布局**\".",
+      "note": null
+    },
+    {
+      "candidate_index": "C09",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3739,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-plugin-scripts-flat-317-files",
+        "run_id": "architecture-analysis-1793780643192",
+        "dup_kind": "god-package",
+        "verdict": "god-package: 4784 entities / 317 files, fanOut=3630 (repo max)",
+        "files": [
+          "plugin/scripts/phase-declare.ts:443",
+          "plugin/scripts/archguard-runner.ts:1"
+        ],
+        "symbols": [
+          "takeLdFileReading",
+          "readDirectoryCycleReading"
+        ],
+        "rationale": "single flat directory holds the entire methodology script surface; largest entity cluster in the repo",
+        "suggested_action": "group scripts into role subdirs (orchestration/, probes/, driver/, checks/)"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-plugin-scripts-flat-317-files",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3746,
+        "filing_round_ts": "2026-11-04T08:24:03.192Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+        "state": "done-only",
+        "matched_key": "package:plugin/scripts",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate — not an open duplicate: the board holds 'package:plugin/scripts' only under CLOSED task(s) (gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f.md [status: done], gap-routine-architecture-analysis-god-package-plugin-scripts.md [status: done], gap-routine-architecture-analysis-plugin-scripts-flat-god-directory.md [status: done]) ⇒ 「该主体曾被处理过」 is not 「该主体此刻仍有未处理的等价工作」"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3675,
+        "ts": "2026-11-02T12:31:10.475Z",
+        "finding_id": "god-package-plugin-scripts",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-11-02T12:31:10.475Z",
+          "finding_id": "god-package-plugin-scripts"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f",
+            "quote": "本任务**不修布局**——承重约束与前序",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+            "quote": "该 finding 是 god-package 检测器把「承重的扁平脚本面」误读成缺陷",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts-flat-317-files",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts",
+          "concept_scan_count": 3,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-god-package-plugin-scripts-cef0939f (done, 2026-11-02) declined the layout change again. Same metric (god-package entity/file/fanOut counts on plugin/scripts) and same logical scope. Filed with routine-file-gate state=`done-only` (the very mechanism this audit is about), and its own disposition re-confirms the residual: the detector misreads the load-bearing flat surface, so `group` is not executed.",
+      "note": null
+    },
+    {
+      "candidate_index": "C10",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3772,
+        "ts": "2026-11-05T10:53:07.284Z",
+        "finding_id": "god-package-plugin-scripts-flat-317-files",
+        "run_id": "architecture-analysis-1793875987284",
+        "dup_kind": "god-package",
+        "verdict": "load-bearing-flat-surface",
+        "files": [
+          "plugin/scripts/driver-runtime.ts:355",
+          "packages/quay/scripts/build-plugin-dist.mjs:81"
+        ],
+        "symbols": [
+          "resolveKernelSibling",
+          "INVOCATION_RE"
+        ],
+        "rationale": "plugin/scripts (317 files, fanOut=3630, 0 directory SCC) flat layout is load-bearing: entry discovery, kernel sibling resolution, shipped-check glob and 61 experiment symlinks all assume top-level scripts",
+        "suggested_action": "leave"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-plugin-scripts-flat-317-files",
+      "filing": {
+        "join": "rejected",
+        "filing_round_line": 3773,
+        "filing_round_ts": "2026-11-05T10:53:07.284Z",
+        "accepted": false,
+        "task_id": null,
+        "state": null,
+        "matched_key": null,
+        "gate": "action",
+        "reason": "action: finding declares no requested action (suggestedAction=\"leave\") ⇒ a measurement, not work"
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3739,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-plugin-scripts-flat-317-files",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）",
+        "from_finding": {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "finding_id": "god-package-plugin-scripts-flat-317-files"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+            "quote": "该 finding 是 god-package 检测器把「承重的扁平脚本面」误读成缺陷",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts-flat-317-files",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts-flat-317-files",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Same earlier disposition (flat-317-files, done) explicitly accepted the residual (\"误读成缺陷 ... 故不执行 group\"). Same metric and logical scope; the record itself declares verdict `load-bearing-flat-surface` with suggestedAction `leave`. Rejected at the ACTION gate as \"a measurement, not work\" — a gate-level reading, not a task disposition, so the task-disposition citation is the earlier one.",
+      "note": "own filing rejected at action gate: suggestedAction=\"leave\" (measurement, not work)"
+    },
+    {
+      "candidate_index": "C11",
+      "audit_concept_key": "god-package::plugin/scripts",
+      "metric_family": "god-package",
+      "scope_key": "plugin/scripts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3841,
+        "ts": "2026-11-06T11:48:07.346Z",
+        "finding_id": "god-package-plugin-scripts-flat-load-bearing",
+        "run_id": "architecture-analysis-1793965687346",
+        "dup_kind": "god-package",
+        "verdict": "load-bearing-flat-surface — not a defect",
+        "files": [
+          "plugin/scripts/driver-runtime.ts:355",
+          "plugin/scripts/select-static-checks-for-touches.ts:179",
+          "packages/quay/scripts/build-plugin-dist.mjs:81"
+        ],
+        "symbols": [
+          "resolveKernelSibling",
+          "selectStaticChecksForTouches",
+          "computeInvocations"
+        ],
+        "rationale": "scope 4747cc54 (2026-11-06T11:48): 303 evaluated files / 4825 entities / 11016 relations, entitySccCount=0 and directoryCycleCount=0, flat (zero sub-package aggregation); all four load-bearing chains re-verified on disk today — build-plugin-dist INVOCATION_RE 'scripts|gate-scripts/<name>.ts', driver-runtime resolveKernelSibling:355, the 'ls plugin/scripts/*.{sh,ts,mjs}' top-level glob at select-static-checks-for-touches:179, and 61 symlinks under experiments/quay-perpetual-stream/scripts/.",
+        "suggested_action": "leave — do NOT group into orchestration//probes//driver// subdirs; fanOut=3630 is ~318 independent entry-point scripts, and a regroup silently exits the shipped static-check set."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-plugin-scripts-flat-load-bearing",
+      "filing": {
+        "join": "rejected",
+        "filing_round_line": 3847,
+        "filing_round_ts": "2026-11-06T11:48:07.346Z",
+        "accepted": false,
+        "task_id": null,
+        "state": null,
+        "matched_key": null,
+        "gate": "action",
+        "reason": "action: finding declares no requested action (suggestedAction=\"leave — do NOT group into orchestration//probes//driver// subdirs; fanOut=3630 is ~318 independent entry-point scripts, and a regroup silently exits the shipped static-check set.\") ⇒ a measurement, not work"
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3772,
+        "ts": "2026-11-05T10:53:07.284Z",
+        "finding_id": "god-package-plugin-scripts-flat-317-files",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）",
+        "from_finding": {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "finding_id": "god-package-plugin-scripts-flat-317-files"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-plugin-scripts-flat-317-files",
+            "quote": "该 finding 是 god-package 检测器把「承重的扁平脚本面」误读成缺陷",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts-flat-load-bearing",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-plugin-scripts-flat-317-files",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "OWNER-CENTRAL CONTROL. Earlier disposition (flat-317-files, done) accepted the residual. This record re-measures the same package with an explicit owner-central `leave`: \"do NOT group into orchestration//probes//driver// subdirs\". It is therefore classified same-accepted-residual, NOT a new split, solely because ownership remains central; its own filing was action-rejected for the same reason.",
+      "note": "own filing rejected at action gate: suggestedAction=\"leave — do NOT group into orchestration//probes//driver// subdirs\""
+    },
+    {
+      "candidate_index": "C12",
+      "audit_concept_key": "god-package::packages/quay/src",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3316,
+        "ts": "2026-10-26T21:59:33.088Z",
+        "finding_id": "god-module-init-ts-4154-lines",
+        "run_id": "architecture-analysis-1793051973088",
+        "dup_kind": "god-package",
+        "verdict": "confirmed",
+        "files": [
+          "packages/quay/src/init.ts:105",
+          "packages/quay/src/init.ts:955",
+          "packages/quay/src/init.ts:1657",
+          "packages/quay/src/init.ts:2330",
+          "packages/quay/src/init.ts:2847",
+          "packages/quay/src/init.ts:2979",
+          "packages/quay/src/init.ts:3084"
+        ],
+        "symbols": [
+          "classifyConfig",
+          "upgradeConfigContent",
+          "generateConfigContent",
+          "runInit",
+          "resolveDocBranchName",
+          "buildInitReport",
+          "switchEnabledProviderText",
+          "retireProjectPluginLink"
+        ],
+        "rationale": "packages/quay/src/init.ts is 4154 lines / 79 exports / 75 top-level declarations across 9 self-labelled sections that hold at least five unrelated responsibilities (config three-state classify + version migration + upgrade, init scaffolding content generation, project detection incl. tmux/worktree-root probing, report building, and the whole `quay provider switch` text engine plus plugin-link), reached by only 3 importers (mcp-server.ts:56, cli/init.ts:19, cli/provider.ts:22) — a size/coupling shape no prior architecture-analysis god-module task covers (goal-store.ts and observation.ts were filed separately).",
+        "suggested_action": "Split: move the provider-switch text engine (2979-3125) and retireProjectPluginLink (3128+) into src/cli/provider.ts or a provider-link module, the init report builder (2330-2475) into init-report.ts, and the config line-address helpers (2847-2978) beside config classification; AC = init.ts under 20"
+      },
+      "routine_concept_key": "architecture-analysis|god-module-init-ts-4154-lines",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3318,
+        "filing_round_ts": "2026-10-26T21:59:33.088Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:buildinitreport,classifyconfig,generateconfigcontent,resolvedocbranchname,retireprojectpluginlink,runinit,switchenabledprovidertext,upgradeconfigcontent",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 2906,
+        "ts": "2026-10-21T16:17:44.308Z",
+        "finding_id": "quay-src-serve-surface-flat-in-src",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "finding_id": "quay-src-serve-surface-flat-in-src"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+            "quote": "24 个模块 `git mv` 进 `packages/quay/src/serve/`",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-module-init-ts-4154-lines",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|quay-src-serve-surface-flat-in-src",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "no-prediction"
+        }
+      },
+      "classification": "new-metric-scope",
+      "classification_basis": "The nearest earlier disposition (quay-src-serve-surface-flat-in-src, done) fixed a DIFFERENT subject inside the same package: it git-moved the 24 serve* modules out of the src root. This record measures init.ts as a god MODULE by line/export count (4154 lines / 79 exports), not the root package by fan metrics, so both the metric and the logical scope differ. Carrier observation: this record carries dupKind=`god-package` while its findingId and verdict are god-module — the audit uses the typed field, and records the disagreement.",
+      "note": null
+    },
+    {
+      "candidate_index": "C13",
+      "audit_concept_key": "god-package::packages/quay/src",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3405,
+        "ts": "2026-10-28T04:46:27.359Z",
+        "finding_id": "core-src-flat-root-god-modules",
+        "run_id": "architecture-analysis-1793162787359",
+        "dup_kind": "god-package",
+        "verdict": "confirmed",
+        "files": [
+          "packages/quay/src/init.ts:1",
+          "packages/quay/src/observation.ts:1",
+          "packages/quay/src/mcp-handlers.ts:1",
+          "packages/quay/src/serve/view/serve-i18n.ts:1"
+        ],
+        "symbols": [
+          "init",
+          "observation",
+          "mcp-handlers"
+        ],
+        "rationale": "packages/quay/src holds 29 top-level modules (334 entities, fanIn 489 / fanOut 420) with no domain grouping; init.ts is 4,154 lines with 79 exports and observation.ts is 3,904 lines with 169 exports — a single file exporting 169 symbols is a god module.",
+        "suggested_action": "Group the 29 root modules into init/, observation/, mcp/ domains and split observation.ts and init.ts by responsibility before either grows further."
+      },
+      "routine_concept_key": "architecture-analysis|core-src-flat-root-god-modules",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3409,
+        "filing_round_ts": "2026-10-28T04:46:27.359Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:init,mcp-handlers,observation",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3316,
+        "ts": "2026-10-26T21:59:33.088Z",
+        "finding_id": "god-module-init-ts-4154-lines",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "finding_id": "quay-src-serve-surface-flat-in-src"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+            "quote": "移动后 `packages/quay/src` 顶层文件数 52 → 29",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|core-src-flat-root-god-modules",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|quay-src-serve-surface-flat-in-src",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "no-prediction"
+        }
+      },
+      "classification": "new-metric-scope",
+      "classification_basis": "The only earlier disposition (quay-src-serve-surface-flat-in-src, done) fixed and claimed the serve surface inside the src root and recorded \"移动后 `packages/quay/src` 顶层文件数 52 → 29\". This record measures the 29 REMAINING root modules (init / observation / mcp-handlers), whose population is disjoint from the 24 moved files — a new logical scope within the same package, not the earlier residual coming back.",
+      "note": null
+    },
+    {
+      "candidate_index": "C14",
+      "audit_concept_key": "god-package::packages/quay/src",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3477,
+        "ts": "2026-10-29T05:29:20.204Z",
+        "finding_id": "core-src-flat-root-god-modules",
+        "run_id": "architecture-analysis-1793251760204",
+        "dup_kind": "god-package",
+        "verdict": "confirmed",
+        "files": [
+          "packages/quay/src/init.ts:1",
+          "packages/quay/src/observation.ts:1",
+          "packages/quay/src/mcp-handlers.ts:1",
+          "packages/quay/src/serve/view/serve-i18n.ts:1"
+        ],
+        "symbols": [
+          "init",
+          "observation",
+          "mcp-handlers",
+          "buildInitReport"
+        ],
+        "rationale": "archguard flags the packages/quay/src root as a god package (29 files, 334 entities, tooManyFiles+tooManyEntities): init.ts 4,154 lines/79 exports, observation.ts 3,907 lines/169 exports, mcp-handlers.ts 1,228 lines, serve-i18n.ts 2,780 lines/65 exports — no domain grouping.",
+        "suggested_action": "Group the 29 root modules into domain subpackages (init/, observation/, mcp/) and split observation.ts's 169 exports and init.ts by phase, leaving explicit index surfaces."
+      },
+      "routine_concept_key": "architecture-analysis|core-src-flat-root-god-modules",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3480,
+        "filing_round_ts": "2026-10-29T05:29:20.204Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules",
+        "state": "novel",
+        "matched_key": "symbols:buildinitreport,init,mcp-handlers,observation",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules",
+        "status": "done",
+        "disposition_heading": "Disposition（复核 + 处置，2026-10-29）"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3405,
+        "ts": "2026-10-28T04:46:27.359Z",
+        "finding_id": "core-src-flat-root-god-modules",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-21T16:17:44.308Z",
+          "finding_id": "quay-src-serve-surface-flat-in-src"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+            "quote": "移动后 `packages/quay/src` 顶层文件数 52 → 29",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules",
+            "quote": "不宣称「god package 已消除」",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|core-src-flat-root-god-modules",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|quay-src-serve-surface-flat-in-src",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "no-prediction"
+        }
+      },
+      "classification": "new-metric-scope",
+      "classification_basis": "Same basis as the 2026-10-28 occurrence: the earlier disposition (quay-src-serve-surface-flat-in-src) covered the moved serve family, not the remaining root modules; the 2026-10-28 occurrence between them was rate-rejected and produced no disposition. Filed; its own task cut init.ts by phase and explicitly declined to claim the root package flag was cleared.",
+      "note": null
+    },
+    {
+      "candidate_index": "C15",
+      "audit_concept_key": "god-package::packages/quay/src",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3597,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-quay-src-root",
+        "run_id": "architecture-analysis-1793492325036",
+        "dup_kind": "god-package",
+        "verdict": "god-package",
+        "files": [
+          "packages/quay/src/dashboard-kernel.ts:1",
+          "packages/quay/src/mcp-server.ts:1",
+          "packages/quay/src/goal-merge.ts:1"
+        ],
+        "symbols": [
+          "dashboard-kernel",
+          "mcp-server",
+          "goal-merge"
+        ],
+        "rationale": "fanIn 484 / fanOut 423, 296 entities in 29 files — root aggregates cli/core/kernel/serve/observation/gate.",
+        "suggested_action": "Move root-level modules into their owning sub-package, keeping only true barrel re-exports."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-quay-src-root",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3602,
+        "filing_round_ts": "2026-11-01T00:18:45.036Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-quay-src-root",
+        "state": "novel",
+        "matched_key": "symbols:dashboard-kernel,goal-merge,mcp-server",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-quay-src-root",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3477,
+        "ts": "2026-10-29T05:29:20.204Z",
+        "finding_id": "core-src-flat-root-god-modules",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules",
+        "status": "done",
+        "disposition_heading": "Disposition（复核 + 处置，2026-10-29）",
+        "from_finding": {
+          "ts": "2026-10-29T05:29:20.204Z",
+          "finding_id": "core-src-flat-root-god-modules"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules",
+            "quote": "不宣称「god package 已消除」",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-core-src-flat-root-god-modules",
+            "quote": "这就是「已有机制在管」的那一步",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-quay-src-root",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|core-src-flat-root-god-modules",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-core-src-flat-root-god-modules (done, 2026-10-29) cut init.ts and explicitly left the remaining half as an accepted residual: \"不宣称「god package 已消除」\" and \"这就是「已有机制在管」的那一步\". Same metric (root-package file/entity/fanIn/fanOut readings) and same logical scope (the remaining root modules).",
+      "note": null
+    },
+    {
+      "candidate_index": "C16",
+      "audit_concept_key": "god-package::packages/quay/src",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3677,
+        "ts": "2026-11-02T12:31:10.475Z",
+        "finding_id": "fan-hub-quay-src",
+        "run_id": "architecture-analysis-1793622670475",
+        "dup_kind": "god-package",
+        "verdict": "CONFIRMED",
+        "files": [
+          "packages/quay/src/observation.ts:221",
+          "packages/quay/src/init.ts:177"
+        ],
+        "symbols": [
+          "liveSessionIdForPid",
+          "classifyConfig"
+        ],
+        "rationale": "packages/quay/src has fanIn=486 fanOut=424 across 30 files incl. 3907-line observation.ts and 2965-line init.ts",
+        "suggested_action": "Split observation/init monoliths and remove the re-export barrel so subpackages import each other directly"
+      },
+      "routine_concept_key": "architecture-analysis|fan-hub-quay-src",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3679,
+        "filing_round_ts": "2026-11-02T12:31:10.475Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-fan-hub-quay-src",
+        "state": "novel",
+        "matched_key": "symbols:classifyconfig,livesessionidforpid",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-fan-hub-quay-src",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3597,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-quay-src-root",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-quay-src-root"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-quay-src-root",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "finding_id": "god-package-quay-src-root"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-quay-src-root",
+            "quote": "高 fanIn 是「共享原语确实被共享」的结构恒等式",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-quay-src-root",
+            "quote": "本处置（复核 + 记已有机制）",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|fan-hub-quay-src",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-quay-src-root",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-god-package-quay-src-root (done, 2026-11-01) adjudicated the SAME numbers (fanIn 484 / fanOut 423 on packages/quay/src) as a structural identity and recorded \"记已有机制\". This record re-reads fanIn 486 / fanOut 424 on the same package under the label `fan-hub`; the metric is the same quantity, so it is the same accepted residual, not a new finding.",
+      "note": null
+    },
+    {
+      "candidate_index": "C17",
+      "audit_concept_key": "god-package::packages/quay/src/serve",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/serve",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3241,
+        "ts": "2026-10-25T15:09:28.187Z",
+        "finding_id": "god-package-serve-fanout-556",
+        "run_id": "architecture-analysis-1792940968187",
+        "dup_kind": "god-package",
+        "verdict": "confirmed",
+        "files": [
+          "packages/quay/src/serve/serve-i18n.ts:1",
+          "packages/quay/src/serve/serve-dashboard.ts:1",
+          "packages/quay/src/serve/serve-render.ts:1"
+        ],
+        "symbols": [
+          "handleAllRoutes",
+          "startDashboardSnapshotRefresh",
+          "resolveServeBinding"
+        ],
+        "rationale": "archguard god-packages (scope 075f2c0c @ HEAD 01bdc8d54): serve/ has fanOut=556, fanIn=12, 25 files, 285 entities, 15687 lines — highest fanOut in the repo and 2.2x the next package; recurrence of the 2026-10-23 finding that was never filed.",
+        "suggested_action": "Split serve/ into serve/view (i18n 2780 + dashboard 1859 + render 1303) and serve/io (git/tests/task/goal/sessions), leaving serve.ts as the router; AC on serve/ fanOut < 300."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-serve-fanout-556",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3244,
+        "filing_round_ts": "2026-10-25T15:09:28.187Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-fanout-556",
+        "state": "novel",
+        "matched_key": "symbols:handleallroutes,resolveservebinding,startdashboardsnapshotrefresh",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-fanout-556",
+        "status": "done",
+        "disposition_heading": "处置（2026-10-26）：修掉，不是记录"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3039,
+        "ts": "2026-10-23T10:55:34.532Z",
+        "finding_id": "god-package-serve-subpackage",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-serve-fanout-556",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-23 god-package-serve-subpackage) was rejected at the rate gate (accepted=false, taskId=null) and was never filed — the record itself says \"recurrence of the 2026-10-23 finding that was never filed\". No AC/Disposition exists to match, so this cannot be `same accepted residual`; it was itself filed and FIXED.",
+      "note": null
+    },
+    {
+      "candidate_index": "C18",
+      "audit_concept_key": "duplication::plugin/scripts/per-task-suite-record.ts | plugin/scripts/pre-verified-round-record.ts",
+      "metric_family": "duplication",
+      "scope_key": "plugin/scripts/per-task-suite-record.ts | plugin/scripts/pre-verified-round-record.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3242,
+        "ts": "2026-10-25T15:09:28.187Z",
+        "finding_id": "dup-cpu-split-validation-two-copies",
+        "run_id": "architecture-analysis-1792940968187",
+        "dup_kind": "duplication",
+        "verdict": "confirmed",
+        "files": [
+          "plugin/scripts/per-task-suite-record.ts:227",
+          "plugin/scripts/pre-verified-round-record.ts:677"
+        ],
+        "symbols": [
+          "hasRealSplit"
+        ],
+        "rationale": "archguard exact-clone hash e903751a0cc007ae: a 7-statement / 97-token / 10-line CPU-split admission rule is byte-identical (comments included) in two round-record checkers; recurrence of the 2026-10-24 finding, still unfiled, so a change to the fail-closed rule can land in one copy only.",
+        "suggested_action": "Extract the rule into plugin/scripts/cpu-split-contract.ts and have both round-record checkers import it; AC = archguard_detect_duplicates totalGroups for that hash returns 0."
+      },
+      "routine_concept_key": "architecture-analysis|dup-cpu-split-validation-two-copies",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3244,
+        "filing_round_ts": "2026-10-25T15:09:28.187Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-dup-cpu-split-validation-two-copies",
+        "state": "novel",
+        "matched_key": "symbols:hasrealsplit",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-dup-cpu-split-validation-two-copies",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3165,
+        "ts": "2026-10-24T13:19:10.884Z",
+        "finding_id": "dup-cpu-split-validation-two-copies",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|dup-cpu-split-validation-two-copies",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-24, same findingId) was rejected at the rate gate (accepted=false, taskId=null): no AC/Disposition to match. Filed and fixed by this occurrence.",
+      "note": null
+    },
+    {
+      "candidate_index": "C19",
+      "audit_concept_key": "duplication::scripts/delivery-manifest-check.ts",
+      "metric_family": "duplication",
+      "scope_key": "scripts/delivery-manifest-check.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3539,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "dup-release-yml-parsers",
+        "run_id": "architecture-analysis-1793401956536",
+        "dup_kind": "duplication",
+        "verdict": "CONFIRMED",
+        "files": [
+          "scripts/delivery-manifest-check.ts:83",
+          "scripts/delivery-manifest-check.ts:95"
+        ],
+        "symbols": [
+          "parseReleaseYmlNpmTarballs",
+          "parseReleaseYmlSeaBinaries"
+        ],
+        "rationale": "two adjacent 6-statement functions differ only in the regex pattern — duplicated parse-release.yml extraction in the same file",
+        "suggested_action": "merge into one parameterized parseReleaseYmlPackages(yml, regex) helper"
+      },
+      "routine_concept_key": "architecture-analysis|dup-release-yml-parsers",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3540,
+        "filing_round_ts": "2026-10-30T23:12:36.536Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-dup-release-yml-parsers",
+        "state": "novel",
+        "matched_key": "symbols:parsereleaseymlnpmtarballs,parsereleaseymlseabinaries",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-dup-release-yml-parsers",
+        "status": "done",
+        "disposition_heading": null
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3408,
+        "ts": "2026-10-28T04:46:27.359Z",
+        "finding_id": "release-yml-parser-duplicated",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|dup-release-yml-parsers",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-28 release-yml-parser-duplicated) was rejected at the rate gate (accepted=false, taskId=null): no disposition to match. This occurrence was filed and its task is done but carries NO disposition heading (one of the 10/48 such tasks), so even ITS post-hoc disposition is not recorded in a mechanically addressable section.",
+      "note": "own task done with no disposition-like heading"
+    },
+    {
+      "candidate_index": "C20",
+      "audit_concept_key": "god-package::packages/quay/src/serve/view",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/serve/view",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3596,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-serve-view",
+        "run_id": "architecture-analysis-1793492325036",
+        "dup_kind": "god-package",
+        "verdict": "god-package",
+        "files": [
+          "packages/quay/src/serve/view/serve-i18n.ts:1",
+          "packages/quay/src/serve/view/serve-dashboard.ts:1",
+          "packages/quay/src/serve/view/serve-render.ts:1"
+        ],
+        "symbols": [
+          "serve-i18n",
+          "serve-dashboard",
+          "serve-render"
+        ],
+        "rationale": "fanIn 564 / fanOut 222, 118 entities in 7 files; serve-i18n.ts alone is 202KB.",
+        "suggested_action": "Extract i18n locale strings into data modules and split render vs i18n responsibilities."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-serve-view",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3602,
+        "filing_round_ts": "2026-11-01T00:18:45.036Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-view-7368b251",
+        "state": "novel",
+        "matched_key": "symbols:serve-dashboard,serve-i18n,serve-render",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-view-7368b251",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3534,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "god-package-serve-view",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-serve-view"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-view",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-10-30T23:12:36.536Z",
+          "finding_id": "god-package-serve-view"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-serve-view",
+            "quote": "共享展示原语确实被共享",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-serve-view",
+            "quote": "本任务不修布局",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-serve-view",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-serve-view",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-god-package-serve-view (done, 2026-10-30) accepted the package-level fanIn as a leaf-package structural identity and declined the layout change (\"本任务不修布局\"). Same metric (serve/view fanIn/fanOut/entities) and same logical scope (the serve/view package).",
+      "note": null
+    },
+    {
+      "candidate_index": "C21",
+      "audit_concept_key": "god-package::packages/quay/src/serve/view",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/serve/view",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3740,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-serve-view-fanin-516",
+        "run_id": "architecture-analysis-1793780643192",
+        "dup_kind": "god-package",
+        "verdict": "god-package: fanIn=516 (repo max), fanOut=193, 84 entities / 7 files",
+        "files": [
+          "packages/quay/src/serve/view/serve-binding.ts:100",
+          "packages/quay/src/serve/view/serve-dashboard.ts:79"
+        ],
+        "symbols": [
+          "resolveServeBinding",
+          "renderLiveCard",
+          "formatDurationMs"
+        ],
+        "rationale": "web view layer is the most-imported surface; every serve page/cell pulls its render+binding helpers",
+        "suggested_action": "extract per-cell render/binding modules and narrow the exported surface"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-serve-view-fanin-516",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3746,
+        "filing_round_ts": "2026-11-04T08:24:03.192Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-view-fanin-516",
+        "state": "done-only",
+        "matched_key": "package:packages/quay/src/serve/view",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate — not an open duplicate: the board holds 'package:packages/quay/src/serve/view' only under CLOSED task(s) (gap-routine-architecture-analysis-god-package-serve-view-7368b251.md [status: done], gap-routine-architecture-analysis-god-package-serve-view.md [status: done]) ⇒ 「该主体曾被处理过」 is not 「该主体此刻仍有未处理的等价工作」"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-view-fanin-516",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3596,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-serve-view",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-serve-view-7368b251"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-serve-view-7368b251",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "finding_id": "god-package-serve-view"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-serve-view-7368b251",
+            "quote": "这不是本任务要改的缺陷轴",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-serve-view-fanin-516",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-serve-view",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-god-package-serve-view-7368b251 (done) fixed the FILE-level half and explicitly recorded the package-level fanIn as an accepted, structurally-invariant residual: \"这不是本任务要改的缺陷轴\". Same metric and same logical scope; the re-filing re-reads an accepted residual (filed with state=`done-only`). Its own disposition repeats the same conclusion.",
+      "note": null
+    },
+    {
+      "candidate_index": "C22",
+      "audit_concept_key": "god-package::packages/quay/src/cli",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/cli",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3600,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-cli",
+        "run_id": "architecture-analysis-1793492325036",
+        "dup_kind": "god-package",
+        "verdict": "god-package",
+        "files": [
+          "packages/quay/src/cli/help.ts:1",
+          "packages/quay/src/cli/server.ts:1",
+          "packages/quay/src/cli/init.ts:1"
+        ],
+        "symbols": [
+          "help",
+          "server",
+          "init"
+        ],
+        "rationale": "fanOut 272, 80 entities in 30 files — CLI subcommands reach into most of the product surface.",
+        "suggested_action": "Extract per-verb argument parsing from execution so cli is dispatch-only."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-cli",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3602,
+        "filing_round_ts": "2026-11-01T00:18:45.036Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:help,init,server",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3536,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "god-package-cli",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-cli",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-30) was rejected at the rate gate (accepted=false, taskId=null). No task in this routine has ever dispositioned god-package on packages/quay/src/cli, so no accepted residual exists to match.",
+      "note": null
+    },
+    {
+      "candidate_index": "C23",
+      "audit_concept_key": "god-package::packages/quay/src/cli",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/cli",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3743,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-cli-fanout-272",
+        "run_id": "architecture-analysis-1793780643192",
+        "dup_kind": "god-package",
+        "verdict": "god-package: fanOut=272 (highest product fan-out), 80 entities / 30 files",
+        "files": [
+          "packages/quay/src/cli/flags.ts:106"
+        ],
+        "symbols": [
+          "parseFlags"
+        ],
+        "rationale": "CLI package depends on nearly every other package; flag parsing and driver verbs crowd one directory",
+        "suggested_action": "extract flag parsing and driver verb commands into focused modules to cut fan-out"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-cli-fanout-272",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3746,
+        "filing_round_ts": "2026-11-04T08:24:03.192Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "package:packages/quay/src/cli",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3600,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-cli",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-cli-fanout-272",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Both earlier occurrences were rejected at the rate gate (accepted=false, taskId=null). Still no disposition for this metric+scope.",
+      "note": null
+    },
+    {
+      "candidate_index": "C24",
+      "audit_concept_key": "god-package::packages/quay/src/cli",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/cli",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3846,
+        "ts": "2026-11-06T11:48:07.346Z",
+        "finding_id": "god-package-cli-zero-fan-in",
+        "run_id": "architecture-analysis-1793965687346",
+        "dup_kind": "god-package",
+        "verdict": "not a defect — pure consumer layer",
+        "files": [
+          "packages/quay/src/cli/driver.ts:1",
+          "packages/quay/src/cli/shared.ts:1",
+          "packages/quay/src/cli/flags.ts:1"
+        ],
+        "symbols": [
+          "handleDriver",
+          "handleActionList",
+          "handleAdr"
+        ],
+        "rationale": "cli/ = 30 files / 80 entities with fanIn=0 and fanOut=158 relations over 8 target packages; the highest product fan-out belongs to a top-layer dispatch surface that is defined by having no dependents, so fan-out alone is not a concentration signal here.",
+        "suggested_action": "leave; do not split cli/ on fan-out alone."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-cli-zero-fan-in",
+      "filing": {
+        "join": "rejected",
+        "filing_round_line": 3847,
+        "filing_round_ts": "2026-11-06T11:48:07.346Z",
+        "accepted": false,
+        "task_id": null,
+        "state": null,
+        "matched_key": null,
+        "gate": "action",
+        "reason": "action: finding declares no requested action (suggestedAction=\"leave; do not split cli/ on fan-out alone.\") ⇒ a measurement, not work"
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3743,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-cli-fanout-272",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-cli-zero-fan-in",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "No earlier occurrence was ever filed or dispositioned (all rate-rejected). This record itself was rejected at the ACTION gate with an explicit owner-side `leave` (\"do not split cli/ on fan-out alone\"), but a gate rejection is not a task AC/Disposition — recording it as `same accepted residual` would fabricate a disposition that does not exist.",
+      "note": "own filing rejected at action gate: suggestedAction=\"leave; do not split cli/ on fan-out alone.\""
+    },
+    {
+      "candidate_index": "C25",
+      "audit_concept_key": "god-package::packages/quay/src/core",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/core",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3598,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-core",
+        "run_id": "architecture-analysis-1793492325036",
+        "dup_kind": "god-package",
+        "verdict": "god-package",
+        "files": [
+          "packages/quay/src/core/goal-store.ts:1",
+          "packages/quay/src/core/branch-model.ts:1",
+          "packages/quay/src/core/criterion-attribution.ts:1"
+        ],
+        "symbols": [
+          "goal-store",
+          "branch-model",
+          "criterion-attribution"
+        ],
+        "rationale": "fanIn 302 / fanOut 138, 215 entities in 27 files; goal-store.ts is 135KB.",
+        "suggested_action": "Split goal-store into per-goal read/write modules and separate branch-model policy from data types."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-core",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3602,
+        "filing_round_ts": "2026-11-01T00:18:45.036Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-core",
+        "state": "novel",
+        "matched_key": "symbols:branch-model,criterion-attribution,goal-store",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-core",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3537,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "god-package-core",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-30) was rejected at the rate gate (accepted=false, taskId=null). No earlier disposition exists for god-package on packages/quay/src/core. Filed; its own disposition split branch-model and recorded the goal-store split as already done.",
+      "note": null
+    },
+    {
+      "candidate_index": "C26",
+      "audit_concept_key": "god-package::packages/quay/src/core",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/core",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3741,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-core-215-entities",
+        "run_id": "architecture-analysis-1793780643192",
+        "dup_kind": "god-package",
+        "verdict": "god-package: fanIn=302, fanOut=124, 215 entities / 28 files",
+        "files": [
+          "packages/quay/src/core/adr-store.ts:80",
+          "packages/quay/src/core/acceptance-runner.ts:121"
+        ],
+        "symbols": [
+          "createAdrStore",
+          "verdictFromAcceptance",
+          "ancestry"
+        ],
+        "rationale": "core mixes ADR store, gate/acceptance verdicts, ancestry, config, and contract validation in one package",
+        "suggested_action": "split into core/gate, core/adr, core/config submodules"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-core-215-entities",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3746,
+        "filing_round_ts": "2026-11-04T08:24:03.192Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-core-215-entities",
+        "state": "done-only",
+        "matched_key": "package:packages/quay/src/core",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate — not an open duplicate: the board holds 'package:packages/quay/src/core' only under CLOSED task(s) (gap-routine-architecture-analysis-god-package-core.md [status: done]) ⇒ 「该主体曾被处理过」 is not 「该主体此刻仍有未处理的等价工作」"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-core-215-entities",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3598,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-core",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-core"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-core",
+        "status": "done",
+        "disposition_heading": "Disposition",
+        "from_finding": {
+          "ts": "2026-11-01T00:18:45.036Z",
+          "finding_id": "god-package-core"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-core",
+            "quote": "branch-model 的 data types 与 policy 已物理分离",
+            "verified": true
+          },
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-core",
+            "quote": "goal-store 的 read/write 拆分已在前序完成",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core-215-entities",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "prediction-confirmed"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Earlier disposition gap-routine-architecture-analysis-god-package-core (done, 2026-11-01) split branch-model and recorded the remaining goal-store half as already handled by a prior increment (mechanism in charge). Same metric (core package fanIn/fanOut/entities) and same logical scope. Filed with state=`done-only`; its own disposition again declines the split.",
+      "note": null
+    },
+    {
+      "candidate_index": "C27",
+      "audit_concept_key": "god-package::packages/quay/src/core",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/core",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3771,
+        "ts": "2026-11-05T10:53:07.284Z",
+        "finding_id": "god-package-core-215-entities",
+        "run_id": "architecture-analysis-1793875987284",
+        "dup_kind": "god-package",
+        "verdict": "structural-hub",
+        "files": [
+          "packages/quay/src/core/config.ts:1"
+        ],
+        "symbols": [
+          "acceptance-runner",
+          "gate-event-store",
+          "config",
+          "ancestry",
+          "adr-store"
+        ],
+        "rationale": "core/ (215 entities, fanIn=302) hosts the cycle-breaking shared leaves; splitting it would re-close the core<->gate and root<->gate directory SCCs the repo removed",
+        "suggested_action": "leave"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-core-215-entities",
+      "filing": {
+        "join": "rejected",
+        "filing_round_line": 3773,
+        "filing_round_ts": "2026-11-05T10:53:07.284Z",
+        "accepted": false,
+        "task_id": null,
+        "state": null,
+        "matched_key": null,
+        "gate": "action",
+        "reason": "action: finding declares no requested action (suggestedAction=\"leave\") ⇒ a measurement, not work"
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3741,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-core-215-entities",
+        "filing_accepted": true,
+        "filed_task_id": "gap-routine-architecture-analysis-god-package-core-215-entities"
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-core-215-entities",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）",
+        "from_finding": {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "finding_id": "god-package-core-215-entities"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-core-215-entities",
+            "quote": "该 finding 是 god-package 检测器把「循环约束下的共享叶层」误读成缺陷",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core-215-entities",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core-215-entities",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "Same earlier disposition (god-package-core-215-entities, done) accepting the residual: \"该 finding 是 god-package 检测器把「循环约束下的共享叶层」误读成缺陷\". Same metric and logical scope. Rejected at the ACTION gate as a measurement, not work.",
+      "note": "own filing rejected at action gate (measurement, not work)"
+    },
+    {
+      "candidate_index": "C28",
+      "audit_concept_key": "god-package::packages/quay/src/core",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/core",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3840,
+        "ts": "2026-11-06T11:48:07.346Z",
+        "finding_id": "god-package-core-structural-hub",
+        "run_id": "architecture-analysis-1793965687346",
+        "dup_kind": "god-package",
+        "verdict": "structural-hub — not a defect",
+        "files": [
+          "packages/quay/src/core/acceptance-runner.ts:1",
+          "packages/quay/src/core/gate-event-store.ts:1",
+          "packages/quay/src/core/config.ts:1",
+          "packages/quay/src/core/adr-store.ts:1"
+        ],
+        "symbols": [
+          "runAcceptance",
+          "GateEventStore",
+          "AdrStore",
+          "loadConfig",
+          "resolveAncestry"
+        ],
+        "rationale": "archguard scope 26b300e9 (2026-11-06T11:48, evaluated=true): core/ = 28 files / 215 entities, fanIn=159 relations, and its ENTIRE outbound edge set is 27 relations to exactly one package (kernel) — the extracted shared leaves that break the src-root⇄gate directory SCC guarded by directory-cycle.test.mjs AC-916.",
+        "suggested_action": "leave — do NOT split into core/{gate,adr,config}; any such move re-closes the core⇄gate and core⇄src-root SCCs AC-916 removed."
+      },
+      "routine_concept_key": "architecture-analysis|god-package-core-structural-hub",
+      "filing": {
+        "join": "rejected",
+        "filing_round_line": 3847,
+        "filing_round_ts": "2026-11-06T11:48:07.346Z",
+        "accepted": false,
+        "task_id": null,
+        "state": null,
+        "matched_key": null,
+        "gate": "action",
+        "reason": "action: finding declares no requested action (suggestedAction=\"leave — do NOT split into core/{gate,adr,config}; any such move re-closes the core⇄gate and core⇄src-root SCCs AC-916 removed.\") ⇒ a measurement, not work"
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3771,
+        "ts": "2026-11-05T10:53:07.284Z",
+        "finding_id": "god-package-core-215-entities",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": {
+        "task_id": "gap-routine-architecture-analysis-god-package-core-215-entities",
+        "status": "done",
+        "disposition_heading": "Disposition（处置结论，可核）",
+        "from_finding": {
+          "ts": "2026-11-04T08:24:03.192Z",
+          "finding_id": "god-package-core-215-entities"
+        },
+        "cited": [
+          {
+            "task_id": "gap-routine-architecture-analysis-god-package-core-215-entities",
+            "quote": "该 finding 是 god-package 检测器把「循环约束下的共享叶层」误读成缺陷",
+            "verified": true
+          }
+        ]
+      },
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core-structural-hub",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-core-215-entities",
+          "concept_scan_count": 2,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        }
+      },
+      "classification": "same-accepted-residual",
+      "classification_basis": "OWNER-CENTRAL CONTROL. Earlier disposition (god-package-core-215-entities, done) accepted the residual and its suggestedAction is exactly \"leave — do NOT split into core/{gate,adr,config}\". This record re-measures the same package as `structural-hub — not a defect` and was action-rejected for the same reason. Same metric + same logical scope ⇒ same accepted residual; it is NOT classified as a new split merely because the owner stays central.",
+      "note": "own filing rejected at action gate: \"leave — do NOT split into core/{gate,adr,config}\""
+    },
+    {
+      "candidate_index": "C29",
+      "audit_concept_key": "duplication::packages/quay/src/core/criterion-fidelity.ts | plugin/scripts/shipped-shell-reachability.ts",
+      "metric_family": "duplication",
+      "scope_key": "packages/quay/src/core/criterion-fidelity.ts | plugin/scripts/shipped-shell-reachability.ts",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3845,
+        "ts": "2026-11-06T11:48:07.346Z",
+        "finding_id": "dup-regex-bodies-vs-fenced-bodies",
+        "run_id": "architecture-analysis-1793965687346",
+        "dup_kind": "duplication",
+        "verdict": "PLAUSIBLE but not actionable",
+        "files": [
+          "packages/quay/src/core/criterion-fidelity.ts:110",
+          "plugin/scripts/shipped-shell-reachability.ts:230"
+        ],
+        "symbols": [
+          "regexBodies",
+          "fencedBodies"
+        ],
+        "rationale": "archguard detect_duplicates (hash c85844e3d9, 73 normalized tokens, 7 savable lines) groups them only because the detector normalizes BOTH identifiers and literals — one extracts `new RegExp(...)` constructor bodies for scan-surface coverage, the other extracts ``` fenced markdown blocks; a shared helper would couple two unrelated scanners.",
+        "suggested_action": "leave — no extraction; this is the only live↔live group out of 19 in the fresh global-scope run (the other 18 are archive-vs-live or the frozen kernel-sibling pre/post fixture triples)."
+      },
+      "routine_concept_key": "architecture-analysis|dup-regex-bodies-vs-fenced-bodies",
+      "filing": {
+        "join": "rejected",
+        "filing_round_line": 3847,
+        "filing_round_ts": "2026-11-06T11:48:07.346Z",
+        "accepted": false,
+        "task_id": null,
+        "state": null,
+        "matched_key": null,
+        "gate": "action",
+        "reason": "action: finding declares no requested action (suggestedAction=\"leave — no extraction; this is the only live↔live group out of 19 in the fresh global-scope run (the other 18 are archive-vs-live or the frozen kernel-sibling pre/post fixture triples).\") ⇒ a measurement, not work"
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3538,
+        "ts": "2026-10-30T23:12:36.536Z",
+        "finding_id": "dup-fenced-bodies",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|dup-regex-bodies-vs-fenced-bodies",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-10-30 dup-fenced-bodies) was rejected at the rate gate (accepted=false, taskId=null): no disposition. This record was rejected at the action gate with `leave — no extraction` (detector normalization artifact), again a gate reading rather than a task AC/Disposition.",
+      "note": null
+    },
+    {
+      "candidate_index": "C30",
+      "audit_concept_key": "god-package::packages/quay/src/kernel",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/kernel",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3742,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-kernel-fanin-359",
+        "run_id": "architecture-analysis-1793780643192",
+        "dup_kind": "god-package",
+        "verdict": "god-package: fanIn=359, 91 entities / 24 files",
+        "files": [
+          "packages/quay/src/kernel/file-lock.ts:75",
+          "packages/quay/src/kernel/canonical-buckets.ts:41"
+        ],
+        "symbols": [
+          "withFileLock",
+          "canonicalBuckets"
+        ],
+        "rationale": "kernel is the universal dependency hub every package imports its leaf utils from",
+        "suggested_action": "audit for leaf utils that do not belong in the shared kernel and relocate them"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-kernel-fanin-359",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3746,
+        "filing_round_ts": "2026-11-04T08:24:03.192Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "package:packages/quay/src/kernel",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3599,
+        "ts": "2026-11-01T00:18:45.036Z",
+        "finding_id": "god-package-kernel",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-kernel-fanin-359",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "not-evaluated:no-merge-commit-to-read-the-effect-after"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "The earlier occurrence (2026-11-01 god-package-kernel) was rejected at the rate gate (accepted=false, taskId=null). No disposition exists.",
+      "note": null
+    },
+    {
+      "candidate_index": "C31",
+      "audit_concept_key": "god-package::packages/quay/src/kernel",
+      "metric_family": "god-package",
+      "scope_key": "packages/quay/src/kernel",
+      "record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 4417,
+        "ts": "2026-12-09T14:49:26.906Z",
+        "finding_id": "god-package-kernel-domain-vs-primitives-mix",
+        "run_id": "architecture-analysis-1796827766906",
+        "dup_kind": "god-package",
+        "verdict": "confirmed (composition): god-package fanIn=102 / fanOut=73, 26 files / 95 entities / 3498 lines — 2249 lines of task-lifecycle+control-plane domain modules vs 818 lines of generic primitives",
+        "files": [
+          "packages/quay/src/kernel/task-status-events.ts:1",
+          "packages/quay/src/kernel/task-transition.ts:173",
+          "packages/quay/src/kernel/control-state.ts:1",
+          "packages/quay/src/kernel/control-plane-http.ts:59",
+          "packages/quay/src/kernel/touches-annotation.ts:1",
+          "packages/quay/src/kernel/gate-run-options.ts:27"
+        ],
+        "symbols": [
+          "TASK_STATUS_EVENT_SCHEMA",
+          "decideTransition",
+          "CONTROL_STATE_REL",
+          "serveControlPlane",
+          "stripTrailingFullWidthAnnotation",
+          "GateConfig"
+        ],
+        "rationale": "kernel/ is a pure sink (zero cross-package imports; only node:* and yaml) yet carries two responsibilities; this routine flagged it 2026-11-01 ('split the transition/event state machine from low-level primitives') and 2026-11-04 ('relocate leaf utils that do not belong in the shared kernel') with no task ever filed, and the 2026-10-29 split only separated task-transition into siblings that remain inside kernel/",
+        "suggested_action": "audit and relocate task-status-events / task-transition / control-state / control-plane-http / touches-annotation / gate-run-options into a sibling domain package, leaving kernel/ as primitives; cycle-safe because kernel/ has zero outgoing cross-package imports, and the AC must keep the AC-916 direc"
+      },
+      "routine_concept_key": "architecture-analysis|god-package-kernel-domain-vs-primitives-mix",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 4418,
+        "filing_round_ts": "2026-12-09T14:49:26.906Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix",
+        "state": "novel",
+        "matched_key": "package:packages/quay/src/kernel",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-god-package-kernel-domain-vs-primitives-mix",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "predecessor_record": {
+        "rel": ".quay/routine-findings.jsonl",
+        "line": 3742,
+        "ts": "2026-11-04T08:24:03.192Z",
+        "finding_id": "god-package-kernel-fanin-359",
+        "filing_accepted": false,
+        "filed_task_id": null
+      },
+      "predecessor_disposition": null,
+      "effect_report": {
+        "candidate_concept": {
+          "in_report": true,
+          "concept_key": "architecture-analysis|god-package-kernel-domain-vs-primitives-mix",
+          "concept_scan_count": 1,
+          "post_merge_effect_kind": "prediction-confirmed"
+        },
+        "predecessor_concept": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Neither earlier occurrence (2026-11-01, 2026-11-04) was ever filed — the record itself states \"with no task ever filed\". No earlier AC/Disposition exists to match, so this is not `same accepted residual`; it was itself filed and FIXED (relocate). This is the sharpest blind spot: the re-filing spans three findingIds, so the existing post-merge effect report cannot pair any of them.",
+      "note": null
+    }
+  ],
+  "boundary_cases": [
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 3039,
+      "ts": "2026-10-23T10:55:34.532Z",
+      "finding_id": "god-package-serve-subpackage",
+      "dup_kind": "god-package",
+      "files": [
+        "packages/quay/src/serve/serve-i18n.ts:1",
+        "packages/quay/src/serve/serve-dashboard.ts:1",
+        "packages/quay/src/serve/serve-render.ts:1",
+        "packages/quay/src/serve/serve-handlers.ts:54"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "handleallroutes"
+      ],
+      "earlier_record_finding_id": "quay-src-serve-surface-flat-in-src",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3041,
+        "filing_round_ts": "2026-10-23T10:55:34.532Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:escapehtml,handleallroutes,renderdashboardpage,renderlivepage",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "classification": "new-metric-scope",
+      "classification_basis": "Shares only the symbol `handleAllRoutes` with the earlier src-root finding, but its scope is a DIFFERENT package — packages/quay/src/serve — which the earlier fix (moving 24 serve* files) had just created. The earlier AC covered the move; it carried no size AC for the new serve/ package, so this is a new logical scope, not the earlier residual returning.",
+      "cited": [
+        {
+          "task_id": "gap-routine-architecture-analysis-quay-src-serve-surface-flat-in-src",
+          "quote": "24 个模块 `git mv` 进 `packages/quay/src/serve/`",
+          "verified": true
+        }
+      ]
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 3164,
+      "ts": "2026-10-24T13:19:10.884Z",
+      "finding_id": "dup-strict-jsonl-reader-two-copies",
+      "dup_kind": "duplication",
+      "files": [
+        "plugin/scripts/discovery-method-routine.ts:509",
+        "plugin/scripts/discovery-method-routine.ts:627"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "readcarrierrounds",
+        "readledgerrecords"
+      ],
+      "earlier_record_finding_id": "jsonl-reader-reimplemented-four-times",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3169,
+        "filing_round_ts": "2026-10-24T13:19:10.884Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-dup-strict-jsonl-reader-two-copies",
+        "state": "novel",
+        "matched_key": "symbols:readcarrierrounds,readledgerrecords",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-dup-strict-jsonl-reader-two-copies",
+        "status": "done",
+        "disposition_heading": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Shares readCarrierRounds/readLedgerRecords with 2026-10-21 jsonl-reader-reimplemented-four-times, which was rate-rejected (accepted=false, taskId=null): no disposition exists.",
+      "cited": []
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 3317,
+      "ts": "2026-10-26T21:59:33.088Z",
+      "finding_id": "probe-fallback-instrument-archived-undeclared",
+      "dup_kind": "instrument-drift",
+      "files": [
+        "plugin/probes/architecture-analysis.md:31",
+        "plugin/probes/architecture-analysis.md:32",
+        "plugin/probes/architecture-analysis.md:33",
+        "plugin/probes/semantic-dedup-scan.md:40"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "git-lens-l-d-code-doc-ratio",
+        "git-lens-l-g-structural-drift",
+        "git-lens-l-s-behavior-variance"
+      ],
+      "earlier_record_finding_id": "probe-specs-name-archived-git-lens-fallback",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3318,
+        "filing_round_ts": "2026-10-26T21:59:33.088Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-probe-fallback-instrument-archived-undeclared",
+        "state": "novel",
+        "matched_key": "symbols:git-lens-l-d-code-doc-ratio,git-lens-l-g-structural-drift,git-lens-l-s-behavior-variance",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-probe-fallback-instrument-archived-undeclared",
+        "status": "done",
+        "disposition_heading": "处置（已修）"
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Shares the three git-lens probe symbols with 2026-10-24 probe-specs-name-archived-git-lens-fallback, which was rate-rejected: no disposition exists.",
+      "cited": []
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 3407,
+      "ts": "2026-10-28T04:46:27.359Z",
+      "finding_id": "find-repo-root-duplicated",
+      "dup_kind": "duplication",
+      "files": [
+        "experiments/quay-perpetual-stream/scripts/it0-backlog-projection-check.ts:48",
+        "experiments/quay-perpetual-stream/scripts/it0-backlog-regen.ts:46"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "findreporoot"
+      ],
+      "earlier_record_finding_id": "dup-find-repo-root-walker",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3409,
+        "filing_round_ts": "2026-10-28T04:46:27.359Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-find-repo-root-duplicated",
+        "state": "novel",
+        "matched_key": "symbols:findreporoot",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-find-repo-root-duplicated",
+        "status": "done",
+        "disposition_heading": "Disposition"
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Shares `findRepoRoot` with 2026-10-20 dup-find-repo-root-walker, which was rate-rejected (no task). Filed and fixed by this occurrence, but there is no earlier disposition to match.",
+      "cited": []
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 3744,
+      "ts": "2026-11-04T08:24:03.192Z",
+      "finding_id": "duplication-drain-scripts-archive-vs-live",
+      "dup_kind": "duplication",
+      "files": [
+        "archive/2026-10-28-retired-gate-scripts-orphan/plugin/gate-scripts/drain-scheduler.ts:85",
+        "experiments/quay-perpetual-stream/scripts/drain-scheduler.ts:85",
+        "archive/2026-10-28-retired-gate-scripts-orphan/plugin/gate-scripts/drain-dispose-corruption-check.ts:95",
+        "experiments/quay-perpetual-stream/scripts/drain-dispose-corruption-check.ts:95"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "checkbodyintegrity",
+        "classifydirective",
+        "duedirectives",
+        "main",
+        "parsedisposition"
+      ],
+      "earlier_record_finding_id": "retired-gate-scripts-hand-synced-orphan",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3746,
+        "filing_round_ts": "2026-11-04T08:24:03.192Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:checkbodyintegrity,classifydirective,duedirectives,main,parsedisposition",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "classification": "new-metric-scope",
+      "classification_basis": "Shares five symbols with 2026-10-28 retired-gate-scripts-hand-synced-orphan (filed, done), whose disposition moved the live copies into archive/ and concluded \"两副本漂移在结构上不再可能存在\". This record measures byte-identity between that retained ARCHIVE copy and the live experiments copy — a different logical subject (intentional archive mirror) from the hand-synced live↔live drift the earlier task removed.",
+      "cited": [
+        {
+          "task_id": "gap-routine-architecture-analysis-retired-gate-scripts-hand-synced-orphan",
+          "quote": "两副本漂移在结构上不再可能存在",
+          "verified": true
+        }
+      ]
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 3985,
+      "ts": "2026-11-08T08:45:47.195Z",
+      "finding_id": "god-module-goal-driver-6107-lines",
+      "dup_kind": "god-module",
+      "files": [
+        "plugin/scripts/goal-driver.ts:104",
+        "plugin/scripts/goal-driver.ts:4543",
+        "plugin/scripts/goal-driver.ts:5947",
+        "plugin/scripts/driver-runtime.ts:1",
+        "plugin/scripts/worker-fan-in.ts:1"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "main"
+      ],
+      "earlier_record_finding_id": "god-module-worker-driver",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 3986,
+        "filing_round_ts": "2026-11-08T08:45:47.195Z",
+        "accepted": false,
+        "task_id": null,
+        "state": "novel",
+        "matched_key": "symbols:goalgapworkertimeoutms,goalspawncap,main,rungoalround",
+        "gate": null,
+        "reason": null
+      },
+      "own_task": null,
+      "classification": "not-evaluated",
+      "classification_basis": "FALSE ADJACENCY (measured): the only shared symbol is `main`, and the file is a different one (goal-driver.ts vs worker-driver.ts). Recorded to show the boundary predicate over-groups on generic symbols; no disposition of any kind exists for this file before it.",
+      "cited": []
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 4150,
+      "ts": "2026-12-04T04:15:39.647Z",
+      "finding_id": "archguard-default-scope-returns-30d-stale-snapshot",
+      "dup_kind": "instrument-defect",
+      "files": [
+        ".archguard/query/manifest.json:1",
+        ".archguard/query/b4f87b21/arch.json:1",
+        ".archguard/query/26b300e9/arch.json:1",
+        ".archguard/metrics-history.jsonl:420",
+        "/data/home/yale/work/archguard/src/cli/query/engine-loader.ts:288",
+        "/data/home/yale/work/archguard/src/cli/mcp/tools/atlas-analytics-tools.ts:341"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "buildtypescriptgodpackagemetrics"
+      ],
+      "earlier_record_finding_id": "archguard-root-bucket-fan-metrics-structurally-zero",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 4151,
+        "filing_round_ts": "2026-12-04T04:15:39.647Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-archguard-default-scope-returns-30d-stale-snapsh",
+        "state": "novel",
+        "matched_key": "symbols:buildtypescriptgodpackagemetrics,resolvescope,resolvescopewithmanifest",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-archguard-default-scope-returns-30d-stale-snapsh",
+        "status": "done",
+        "disposition_heading": "处置记录（本轮实证）"
+      },
+      "classification": "new-metric-scope",
+      "classification_basis": "Shares the instrument symbol buildTypeScriptGodPackageMetrics with 2026-11-08 archguard-root-bucket-fan-metrics-structurally-zero (filed, done, instrument fixed). The two defects are different instrument failures in the same tool (stale default scope vs structurally-zero fan metric), so this is a new metric/scope rather than the earlier residual.",
+      "cited": []
+    },
+    {
+      "rel": ".quay/routine-findings.jsonl",
+      "line": 4650,
+      "ts": "2026-12-13T13:25:36.872Z",
+      "finding_id": "dup-canonical-json-five-implementations-three-semantics",
+      "dup_kind": "duplication",
+      "files": [
+        "plugin/scripts/dispatch-gap-profile.ts:173",
+        "plugin/scripts/execution-throughput-profile.ts:266",
+        "plugin/scripts/develop-deliver-python-steps.ts:123",
+        "plugin/scripts/experiment-manifest.ts:167",
+        "plugin/scripts/build-evidence-manifest.ts:239"
+      ],
+      "shared_symbols_with_earlier_different_scope_record": [
+        "canonicaljson",
+        "canonicalvalue"
+      ],
+      "earlier_record_finding_id": "dup-canonical-json-four-live-implementations-two-semantics",
+      "filing": {
+        "join": "dedup_state",
+        "filing_round_line": 4652,
+        "filing_round_ts": "2026-12-13T13:25:36.872Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-dup-canonical-json-five-implementations-three-se",
+        "state": "novel",
+        "matched_key": "symbols:canonicaljson,canonicalvalue,manifestrefforreceipt",
+        "gate": null,
+        "reason": "accepted: actionable, novel, within rate"
+      },
+      "own_task": {
+        "task_id": "gap-routine-architecture-analysis-dup-canonical-json-five-implementations-three-se",
+        "status": "done",
+        "disposition_heading": null
+      },
+      "classification": "not-evaluated",
+      "classification_basis": "Shares canonicalJson/canonicalValue with 2026-12-12 dup-canonical-json-four-live-implementations-two-semantics, which was rate-rejected (no task): no disposition to match.",
+      "cited": []
+    }
+  ],
+  "negative_control": {
+    "name": "hooks LOC-cap regrowth (> <10,000 LOC cap)",
+    "role": "negative control: proves the classifier can return regrowth-new-violation and that the cap stays actionable when exceeded",
+    "evidence_scope": "external — claudecodeui carrier + task bodies, read-only; NOT a quay Touches entry and nothing from it is copied into quay",
+    "cap_source": {
+      "task": "gap-routine-architecture-analysis-god-package-src-chat",
+      "status": "done",
+      "rel": "tasks/gap-routine-architecture-analysis-god-package-src-chat.md#Disposition",
+      "quote": "拆分后单目录最大 9,667 LOC（`chat-voice`）< 10,000"
+    },
+    "under_cap_record": {
+      "rel": "/data/home/yale/work/claudecodeui/.quay/routine-findings.jsonl",
+      "line": 433,
+      "ts": "2026-12-12T16:22:35.516Z",
+      "finding_id": "god-package-src-chat-session-hooks-9355",
+      "reading": "confirmed",
+      "files": [
+        "src/modules/chat-session/hooks/useSessionStore.ts:1359",
+        "src/modules/chat-session/hooks/useChatProviderState.ts:168",
+        "src/modules/chat-session/hooks/useChatSessionState.ts:128"
+      ],
+      "filing": {
+        "round_line": 437,
+        "round_ts": "2026-12-12T16:22:35.516Z",
+        "gate": null,
+        "accepted": false,
+        "reason": null,
+        "matched_key": "package:src/modules/chat-session/hooks"
+      }
+    },
+    "over_cap_record": {
+      "rel": "/data/home/yale/work/claudecodeui/.quay/routine-findings.jsonl",
+      "line": 441,
+      "ts": "2026-12-13T16:23:08.721Z",
+      "finding_id": "god-package-chat-session-hooks-regrowth",
+      "reading": "confirmed",
+      "files": [
+        "src/modules/chat-session/hooks/sessionStore.ts:247",
+        "src/modules/chat-session/hooks/useSessionStore.ts:23",
+        "src/modules/chat-session/hooks/useChatSessionState.ts:17",
+        "src/modules/chat-session/hooks/transcriptScrollController.ts:1"
+      ],
+      "filing": {
+        "round_line": 442,
+        "round_ts": "2026-12-13T16:23:08.721Z",
+        "accepted": true,
+        "task_id": "gap-routine-architecture-analysis-god-package-chat-session-hooks-regrowth",
+        "matched_key": "package:src/modules/chat-session/hooks"
+      }
+    },
+    "measurement": {
+      "cap_loc": 10000,
+      "loc_before": 9355,
+      "loc_after": 10067,
+      "over_cap_by": 67,
+      "regrowth": 712,
+      "same_dedup_key_both_rounds": true,
+      "note": "both rounds carry the SAME package-identity dedup key, so the re-filing is not a re-paraphrase artifact; the under-cap round was rate-rejected and the over-cap round was filed and fixed"
+    },
+    "post_fix_reading": {
+      "quote": "fileCount=17（< 20），LOC=6117（< 10,000）",
+      "rel": "tasks/gap-routine-architecture-analysis-god-package-chat-session-hooks-regrowth.md#Evidence",
+      "task_status": "done"
+    },
+    "classification": "regrowth-new-violation",
+    "classification_basis": "Same metric (directory LOC + fileCount) and same logical scope (the split task own size AC: every chat directory < 10,000 LOC). The later reading 10,067 LOC exceeds the cap by 67 and the pre-regrowth reading by 712; the record is actionable (filed, then fixed to 6,117 LOC) — the negative control for AC4."
+  },
+  "owner_central_control": {
+    "what": "accepted residuals whose owner remains a central hub are classified same-accepted-residual, never a new split",
+    "cases": [
+      {
+        "candidate_index": "C11",
+        "finding": "god-package-plugin-scripts-flat-load-bearing",
+        "owner_central_evidence": "suggestedAction = leave — do NOT group into orchestration//probes//driver// subdirs; fanOut=3630 is ~318 independent entry-point scripts",
+        "classification": "same-accepted-residual"
+      },
+      {
+        "candidate_index": "C28",
+        "finding": "god-package-core-structural-hub",
+        "owner_central_evidence": "suggestedAction = leave — do NOT split into core/{gate,adr,config}; any such move re-closes the core-gate and core-src-root SCCs AC-916 removed",
+        "classification": "same-accepted-residual"
+      }
+    ],
+    "why_not_a_split": "ownership staying central is the accepted residual itself (the package is a shared leaf/hub layer); the audit asserts only that the earlier AC/Disposition covers this exact metric+scope, never that centrality is a defect."
+  },
+  "conclusion": {
+    "accepted_residual_re_filing_verified": true,
+    "accepted_residual_re_filings": 14,
+    "statement": "A descriptive residual-disposition mechanism IS warranted for the DISPOSITION side, not the filing side. Measured: 14 of 31 candidate re-filings re-raise a metric+scope an earlier done task explicitly ACCEPTED as a residual (not fixed), and 6 of those 14 carry a findingId different from their predecessor, so the existing post-merge effect report (concept key = routine|findingId) cannot pair the re-filing with the disposition it contradicts. A separate structural gap: 38/48 routine-filed tasks carry a disposition section under no fewer than 16 distinct heading spellings and 10 carry none at all, so \"the earlier AC/Disposition\" is not machine-addressable today; this audit could only join it by reading each task body.",
+    "already_landed_does_not_have_to_be_redone": "The FILING side already has a converging key for this family: gap-routine-file-gate-god-package-dedup-by-package-identity (status done) replaced the exact-symbol-set key with a package-identity key for dupKind=god-package. Evidence in the carrier: every god-package finding from 2026-11-04 on carries matchedKey `package:<dir>` (5 records), while every earlier one carried `symbols:` — and those 5 are exactly the ones routine-file-gate admitted with state=`done-only`. So the surviving gap is not dedup, it is that a `done-only` admission has no residual record to consult.",
+    "recommended_follow_up_not_executed_here": [
+      "A task-writing follow-up: require the accepting task to record ONE machine-readable residual row per admitted routine finding {metric_family, scope_key, disposition: accepted-residual|fixed, cap?} inside a fixed heading (e.g. `## Residual Disposition`), rather than free prose under one of 16 spellings. This is what makes the NEXT re-filing adjudicable without reading a body.",
+      "A report follow-up: have discovery-closed-loop-report.ts key routine_lineage concepts on (metric_family, scope_key) derived from the carrier typed fields (dupKind + files — both already present, no new instrumentation), keeping routine|findingId as a secondary axis so the current reading is not lost.",
+      "Explicitly NOT recommended: any change to routine-file-gate filing, dedup or suppression. The audit changed none of them, and the gate readings (34 rate rejections + 9 action rejections) show the gates are doing the work they were declared to do."
+    ],
+    "why_not_a_code_change_in_this_task": "This task is report-only (Proposal: \"must not change filing, deduplication, or suppression behavior\"). The two follow-ups above would change the task schema and a report key — each needs its own task with its own AC/DoD. They are named here as evidence-backed recommendations, not executed.",
+    "reopening_condition": "This conclusion must be re-derived (not re-used) when EITHER: (a) an audit over a window ending at or after 2026-12-14 finds ZERO `same accepted residual` re-filings while the candidate set is non-empty — i.e. the existing rate/action gates alone keep accepted residuals off the board, making a residual record redundant; OR (b) the disposition side becomes machine-addressable — i.e. >=90% of routine-filed architecture-analysis tasks carry a disposition section under ONE heading AND discovery-closed-loop-report.ts pairs at least one re-filing with its predecessor disposition — at which point the premise \"a disposition cannot be joined\" is gone. It does NOT reopen because a re-filing was rejected: a gate rejection is a reading about one round, not a disposition of the residual.",
+    "no_code_change_branch": "AC5 states that if the audit verified NO accepted-residual re-filing it should recommend no code change. That arm does not apply: 14 were verified. The `regrowth-new-violation` arm is empty inside quay (0/31) — not because the classifier cannot produce it, but because every quay re-filing in this window either re-measured an accepted residual or carried no disposition at all; the external negative control shows the value is reachable when a stated cap is actually exceeded.",
+    "changes_to_filing_dedup_or_suppression": "none — no code path was read-modified; this artifact is the only new file"
+  },
+  "carrier_observations": [
+    "One record (2026-10-26 god-module-init-ts-4154-lines) carries dupKind=`god-package` while its findingId and verdict describe a god MODULE; the audit uses the typed field (declared) and records the disagreement rather than silently re-typing it.",
+    "The 9 action-gate rejections carry NO dedup_state row (only a rejected[] row): 82 of 91 findings have a dedup/matchedKey reading, the other 9 have gate=action only. Counted in reconcile.finding_to_filing_join.",
+    "Three records were admitted with routine-file-gate state=`done-only` (2026-11-04: plugin-scripts, serve/view, core) — that is the gate behaviour the Proposal names, observed 3 times in this window.",
+    "The `package:<dir>` matchedKey form appears for the first time on 2026-11-04 and is used for every god-package finding thereafter — the observable effect of gap-routine-file-gate-god-package-dedup-by-package-identity (done).",
+    "A disposition section appears under 16 distinct headings in 48 filed tasks; 10 tasks carry none. Any mechanical join on \"the earlier AC/Disposition\" has to either enumerate the spellings or add a fixed heading."
+  ],
+  "adr007_dark_axis": {
+    "L_D": "import-graph-check files=685 edges=2069 valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0 verdict_ok=true",
+    "command": "node --experimental-strip-types plugin/scripts/import-graph-check.ts . --json",
+    "note": "this task adds one markdown/JSON evidence artifact and no code, so the dependency axes are unchanged by it; the reading is recorded because a report-only task still has to state which axes it left dark.",
+    "L_G": "该轴仍暗,理由:this task changes no module graph (one evidence JSON), so a fresh archguard L_G reading would measure the pre-existing tree, not this change"
+  }
+}
