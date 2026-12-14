@@ -29,9 +29,9 @@ claudecodeui 的 `.quay/develop-red-set.json` 在 develop 已恢复绿后仍说�
 
 ## Dispatch review
 
-reviewer: quay manager 会话
+reviewer: human
 at: 2026-12-15
-changed: finding（不是 contract）——「绿轮上诚实可得的观测量」是设计裁定，执行者不得自行选代理量。与 `gap-develop-red-priority-filer-cli-unresolvable-in-consumer-host` 同一载体的两个不同缺陷（那个是立案路径，这个是读数时效）。
+changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）；本条为 finding——「绿轮上诚实可得的观测量」是设计裁定，执行者不得自行选代理量。
 
 ## AC
 
