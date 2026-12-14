@@ -683,8 +683,16 @@ run_static_checks() {
   #   （supervisor-bus-identity.sh 必须被 quay-deliver.ts 以裸文件名引用——证明扫描器载体检测+匹配在
   #   活仓库上没坏）；② 死集一致性（docs/analysis/dead-set-recomputed.json 的 after.dead 不得含任何被
   #   裸文件名引用的脚本）。NOT-EVALUATED (exit 3) 当死集文件缺失/不可解析（独立取值，硬规则 3b）。
-  #   负控制由 mutation case + 单测钉住。whole-store 扫描 ⇒ full（scoped 模式推迟到 full-suite 门）。
-  # @static-tier full
+  #   负控制由 mutation case + 单测钉住。
+  # TIER: change (was full) —— gap-registry-bare-filename-scan-check-delta-tier-change。理由：本检查器
+  #   存在的【事故形态是 delta 形状】的（新测试按裸文件名 pin 死集脚本，canonical-json 2026-12-13：
+  #   RED 出现在 worker 退出之后的全量 suite，而 worker 自己跑过的 scoped 门什么都没说）。scoped 层
+  #   跑的是同一批判据的【增量版】`--check-delta`（只收集本次改动文件里的引用，再对同一份已提交死集
+  #   求交，成本 ∝ delta），全量 suite 仍是逐字不变的 whole-store `--check`
+  #   （@static-scoped-command 声明 scoped 面的命令行，⛔ 不在选择器里手写映射）。
+  # @static-tier change
+  # @static-object plugin/test/** plugin/scripts/** docs/analysis/dead-set-recomputed.json
+  # @static-scoped-command run_checker "registry-bare-filename-scan" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/registry-bare-filename-scan.ts" --check-delta --root "${repo_root}"
   run_checker "registry-bare-filename-scan" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/registry-bare-filename-scan.ts" --check --root "${repo_root}"
   echo "== ac61-staleness-disposition check (tasks/gap-ac61-staleness-list-item-disposition, AC61 判据1-3 + DoD 负控制) =="
   # AC61 清单逐条处置 enforcement: the task file's `## AC61 处置记录` section must carry a record for

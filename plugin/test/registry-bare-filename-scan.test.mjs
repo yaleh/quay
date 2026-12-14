@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -32,6 +33,14 @@ import {
   listCarrierFiles,
   computeKept,
   buildReferenceMap,
+  evaluateDelta,
+  formatDeltaVerdict,
+  collectDeltaFiles,
+  resolveDeltaBase,
+  isDeltaScanObject,
+  scanDeltaObjects,
+  runDeltaCanaries,
+  EXIT_NOT_EVALUATED,
   main,
 } from "../scripts/registry-bare-filename-scan.ts";
 
@@ -401,6 +410,288 @@ test("kind ④ wrapper-delegate keeps the .sh wrapper when its .ts delegate is k
     const kept = computeKept(root, scripts, executed, [], true, extra);
     assert.ok(kept.has("foo.ts"), "foo.ts kept (executed)");
     assert.ok(kept.has("foo.sh"), "foo.sh kept via wrapper-delegate symmetric edge");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── delta 模式（change 档 / scoped 运行；gap-registry-bare-filename-scan-check-delta-tier-change）──
+// 事故形态（canonical-json 2026-12-13）：一条【新增测试】按裸文件名 pin 了死集脚本 ⇒ 全量 suite 的
+// whole-store `--check` 在 worker 退出后才红（`RED: referenced script(s) still in dead set`，0 tests
+// executed）。delta 模式把同一批判据收窄到【本次改动触及的文件】，让 scoped 门当场红。
+// 判据的可取假性由 fixtures 两极钉住：事故形态 ⇒ RED；清掉 pin ⇒ PASS；未触及扫描对象 ⇒ not-applicable。
+
+/** 同步捕获 stdout + stderr（main 的 pass 走 stdout，RED/not-* 走 stderr）。 */
+function captureIo(fn) {
+  const origOut = process.stdout.write.bind(process.stdout);
+  const origErr = process.stderr.write.bind(process.stderr);
+  let out = "";
+  let err = "";
+  process.stdout.write = (chunk) => { out += typeof chunk === "string" ? chunk : chunk.toString(); return true; };
+  process.stderr.write = (chunk) => { err += typeof chunk === "string" ? chunk : chunk.toString(); return true; };
+  let code;
+  try { code = fn(); } finally { process.stdout.write = origOut; process.stderr.write = origErr; }
+  return { out, err, code };
+}
+
+/** 在 fixture root 里跑一条 git 命令（身份/签名内联，避免依赖宿主 git 配置）。 */
+function gitFixture(root, ...args) {
+  const r = spawnSync(
+    "git",
+    ["-C", root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, `git ${args.join(" ")} failed: ${r.stderr}`);
+  return (r.stdout ?? "").trim();
+}
+
+/**
+ * delta fixture：一个最小可判的仓库。
+ *  - 脚本全域（含 canary 锚 KNOWN_SAMPLE 与一个【在死集里】的脚本 zz-dead-tool.ts）；
+ *  - 四类 extra-kind 样本载体（--check 要求它们全部命中，否则读 NOT-EVALUATED，测不到死集那一段）；
+ *  - 已提交死集 docs/analysis/dead-set-recomputed.json（after.dead = [zz-dead-tool.ts]）。
+ */
+function buildDeltaFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "registry-delta-"));
+  const w = (rel, text) => {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, text);
+  };
+  w(`plugin/scripts/${KNOWN_SAMPLE}`, "#!/usr/bin/env bash\n:\n");
+  w("plugin/scripts/zz-dead-tool.ts", "export {};\n");
+  w("plugin/scripts/quay-deliver.ts", `export const MEMBERS = [{ name: "x", file: "${KNOWN_SAMPLE}" }];\n`);
+  // ① source-builtin / ② test-pin / ③ config-gate / ④ wrapper-delegate 各一个已知为真样本。
+  w("plugin/scripts/suite-slot-lib.sh", "#!/usr/bin/env bash\n:\n");
+  w("scripts/test.sh", 'source "${repo_root}/plugin/scripts/suite-slot-lib.sh"\n');
+  w("plugin/scripts/loadbearing-test-gate.ts", "export {};\n");
+  w("plugin/test/plugin-packaging.test.mjs", 'assertExists("loadbearing-test-gate.ts");\n');
+  w("plugin/scripts/anti-gaming-guard.sh", "#!/usr/bin/env bash\n:\n");
+  w(".quay/config.yml", 'gates:\n  - name: anti-gaming\n    script: "./plugin/scripts/anti-gaming-guard.sh"\n');
+  w("plugin/scripts/drivable-workspace-check.ts", "export {};\n");
+  w("plugin/scripts/drivable-workspace-check.sh", 'node "$(dirname "$0")/drivable-workspace-check.ts" "$@"\n');
+  w("docs/analysis/dead-set-recomputed.json", JSON.stringify({ after: { deadCount: 1, dead: ["zz-dead-tool.ts"] } }));
+  gitFixture(root, "init", "-q", "-b", "main");
+  gitFixture(root, "add", "-A");
+  gitFixture(root, "commit", "-q", "-m", "base");
+  return root;
+}
+
+test("AC1/AC3: --check-delta reds on the INCIDENT shape (a test pinning a dead-set script) and goes green when the pin is cleared", () => {
+  const root = buildDeltaFixture();
+  try {
+    // 基线：与自身比较 ⇒ 空 delta ⇒ not-applicable（⛔ 不得读成 PASS）。
+    assert.equal(evaluateDelta(root, "HEAD").state, "not-applicable", "an empty delta is not-applicable, never a pass");
+
+    // 事故形态：新增测试按裸文件名 pin 了死集脚本。
+    fs.writeFileSync(path.join(root, "plugin", "test", "zz-pin.test.mjs"), 'assertExists("zz-dead-tool.ts");\n');
+    gitFixture(root, "add", "-A");
+    gitFixture(root, "commit", "-q", "-m", "incident shape");
+
+    const red = evaluateDelta(root, "HEAD^");
+    assert.equal(red.state, "fail", `delta must red on a dead-set test-pin: ${formatDeltaVerdict(red)}`);
+    assert.ok(
+      red.violations.some((v) => v.script === "zz-dead-tool.ts" && v.kind === "test-pin" && v.carrier.file === "plugin/test/zz-pin.test.mjs"),
+      `the violation must NAME the script AND its carrier: ${JSON.stringify(red.violations)}`,
+    );
+    const redText = formatDeltaVerdict(red);
+    assert.match(redText, /^RED:/);
+    assert.match(redText, /zz-dead-tool\.ts/);
+    assert.match(redText, /plugin\/test\/zz-pin\.test\.mjs:1/);
+    const redCli = captureIo(() => main(["--check-delta", "HEAD^", "--root", root]));
+    assert.equal(redCli.code, 1, "the scoped runner reads exit 1 as RED");
+    assert.match(redCli.err, /referenced script\(s\) in the dead set/);
+
+    // 清掉 pin ⇒ 同一条 scoped 判定（基线仍是事故前那个提交）变绿。
+    fs.writeFileSync(path.join(root, "plugin", "test", "zz-pin.test.mjs"), "assertExists(deriveCarrierFromTree());\n");
+    gitFixture(root, "add", "-A");
+    gitFixture(root, "commit", "-q", "-m", "drop the bare-filename pin");
+    const green = evaluateDelta(root, "HEAD^^");
+    assert.equal(green.state, "pass", `after clearing the pin the same delta must pass: ${formatDeltaVerdict(green)}`);
+    assert.deepEqual(green.violations, []);
+    const greenCli = captureIo(() => main(["--check-delta", "HEAD^^", "--root", root]));
+    assert.equal(greenCli.code, 0);
+    assert.match(greenCli.out, /^PASS:/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1: an UNCOMMITTED (untracked) pin is part of the delta — the scoped gate runs before the commit", () => {
+  const root = buildDeltaFixture();
+  try {
+    fs.writeFileSync(path.join(root, "plugin", "test", "zz-uncommitted.test.mjs"), 'assertExists("zz-dead-tool.ts");\n');
+    // 已提交 diff 为空；delta 的唯一来源是 untracked 文件（--exclude-standard 保证 gitignored 不入内）。
+    const v = evaluateDelta(root, "HEAD");
+    assert.equal(v.committed, 0, "fixture precondition: nothing committed since the base");
+    assert.equal(v.untracked, 1, "the untracked file must be counted as part of the delta");
+    assert.equal(v.state, "fail", `an uncommitted pin must still red: ${formatDeltaVerdict(v)}`);
+    assert.ok(v.violations.some((x) => x.carrier.file === "plugin/test/zz-uncommitted.test.mjs"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC3: a delta that touches NO scan object reads not-applicable (exit 3), never shaped like PASS", () => {
+  const root = buildDeltaFixture();
+  try {
+    fs.writeFileSync(path.join(root, "docs", "notes.md"), "# notes\n");
+    gitFixture(root, "add", "-A");
+    gitFixture(root, "commit", "-q", "-m", "doc-only");
+    const v = evaluateDelta(root, "HEAD^");
+    assert.equal(v.state, "not-applicable", `a doc-only delta judges nothing: ${formatDeltaVerdict(v)}`);
+    assert.equal(v.scannedFiles.length, 0);
+    const text = formatDeltaVerdict(v);
+    assert.match(text, /^not-applicable:/);
+    assert.ok(!text.includes("PASS:"), "the not-applicable reading must NOT carry the PASS token");
+    const cli = captureIo(() => main(["--check-delta", "HEAD^", "--root", root]));
+    assert.equal(cli.code, EXIT_NOT_EVALUATED, "not-applicable is the NOT-EVALUATED exit class (3)");
+    assert.equal(EXIT_NOT_EVALUATED, 3, "the constant tracks checker-cost-lib's RUN_CHECKER_EXIT_NOT_EVALUATED");
+    assert.match(cli.err, /^not-applicable:/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1: the delta predicate's positive sample CAN fail (a broken universe reads RED, not 0 refs)", () => {
+  // 零计数配套动作的另一半：谓词对着一个【已知为真】的样本干跑，且在【样本缺席】时真的取假。
+  const empty = runDeltaCanaries(new Set());
+  assert.equal(empty.length, 2, "both arms (bare-carrier + test-pin) must run");
+  assert.ok(empty.every((c) => c.ok === false), `an empty universe must fail every canary: ${JSON.stringify(empty)}`);
+  const withSample = runDeltaCanaries(new Set([KNOWN_SAMPLE]));
+  assert.ok(withSample.every((c) => c.ok), `the canary must pass on a universe that contains the sample: ${JSON.stringify(withSample)}`);
+
+  // 端到端：一个【适用】的 delta 在缺样本的树里不得被判绿（坏谓词不能伪装成 0 引用）。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "registry-delta-nocanary-"));
+  try {
+    const w = (rel, text) => {
+      const abs = path.join(root, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, text);
+    };
+    w("plugin/scripts/zz-dead-tool.ts", "export {};\n");
+    w("docs/analysis/dead-set-recomputed.json", JSON.stringify({ after: { deadCount: 1, dead: ["zz-dead-tool.ts"] } }));
+    gitFixture(root, "init", "-q", "-b", "main");
+    gitFixture(root, "add", "-A");
+    gitFixture(root, "commit", "-q", "-m", "base");
+    w("plugin/test/zz-pin.test.mjs", 'assertExists("zz-dead-tool.ts");\n');
+    gitFixture(root, "add", "-A");
+    gitFixture(root, "commit", "-q", "-m", "pin in a tree without the canary anchor");
+    const v = evaluateDelta(root, "HEAD^");
+    assert.equal(v.state, "fail", `a broken canary must red, not pass: ${formatDeltaVerdict(v)}`);
+    assert.match(v.reason, /canary/);
+    assert.equal(captureIo(() => main(["--check-delta", "HEAD^", "--root", root])).code, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1: base auto-resolution, and an unresolvable base is an INDEPENDENT not-evaluated reading", () => {
+  const root = buildDeltaFixture();
+  try {
+    const b = resolveDeltaBase(root);
+    assert.ok(b, "the fixture has a main branch, so a base must resolve");
+    assert.equal(b.ref, "main", "develop is absent in the fixture ⇒ the next candidate (main) wins");
+    const auto = evaluateDelta(root);
+    assert.equal(auto.base, "main", "no --check-delta value ⇒ the base is auto-resolved, never invented");
+    assert.equal(auto.baseSha, b.sha);
+
+    const bad = evaluateDelta(root, "no-such-ref-xyz");
+    assert.equal(bad.state, "not-evaluated", `an unresolvable base cannot be judged: ${formatDeltaVerdict(bad)}`);
+    assert.match(formatDeltaVerdict(bad), /^NOT-EVALUATED:/);
+    assert.equal(captureIo(() => main(["--check-delta", "no-such-ref-xyz", "--root", root])).code, EXIT_NOT_EVALUATED);
+    // `--check-delta --root <dir>`: flagValue would read "--root" as the base — the `--` guard must not.
+    const noValue = captureIo(() => main(["--check-delta", "--root", root]));
+    assert.equal(noValue.code, EXIT_NOT_EVALUATED, "an empty delta under the auto-resolved base is not-applicable, not a usage error");
+    assert.match(noValue.err, /not-applicable: .*base=main@/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("isDeltaScanObject: root-under-skip-dir paths are NOT scan objects; .quay/config.yml is the config-gate exception", () => {
+  // 已知为真的样本（同一个谓词的非零锚）：仓库根的 markdown 会被 whole-store 的 walk 读到。
+  assert.equal(isDeltaScanObject("README.md"), true);
+  assert.equal(isDeltaScanObject("plugin/test/a.test.mjs"), true);
+  assert.equal(isDeltaScanObject("plugin/scripts/quay-deliver.ts"), true);
+  assert.equal(isDeltaScanObject("manifest.json"), true);
+  // 根级非载体 JSON 与 listCarrierFiles 的排除一致（不是扫描对象 ⇒ not-applicable，而非空 PASS）
+  assert.equal(isDeltaScanObject("package.json"), false);
+  assert.equal(isDeltaScanObject("package-lock.json"), false);
+  assert.equal(isDeltaScanObject("tsconfig.json"), false);
+  // 跳过集：tasks/ docs/ experiments/ packages/ .claude/ vendor/ dist/ archive/ …
+  assert.equal(isDeltaScanObject("tasks/x.md"), false);
+  assert.equal(isDeltaScanObject("docs/analysis/dead-set-recomputed.json"), false);
+  assert.equal(isDeltaScanObject("packages/quay/src/x.ts"), false);
+  // config-gate 例外（walk 跳过 .quay/，但 config 分支单独读它）
+  assert.equal(isDeltaScanObject(".quay/config.yml"), true);
+  // 显式排除的登记处：声明数据不是引用；本扫描器自身不是载体
+  assert.equal(isDeltaScanObject("plugin/scripts/capability-catalog-declarations.json"), false);
+  assert.equal(isDeltaScanObject("plugin/scripts/registry-bare-filename-scan.ts"), false);
+});
+
+test("AC3: --check (whole-store) behaviour is UNCHANGED on the same fixture: 0 consistent / 1 on an injected dead reference", () => {
+  const root = buildDeltaFixture();
+  try {
+    const deadPath = path.join(root, "docs", "analysis", "dead-set-recomputed.json");
+    assert.equal(captureIo(() => main(["--check", "--root", root])).code, 0, "consistent dead set ⇒ PASS");
+    fs.writeFileSync(deadPath, JSON.stringify({ after: { deadCount: 2, dead: ["zz-dead-tool.ts", KNOWN_SAMPLE] } }));
+    const red = captureIo(() => main(["--check", "--root", root]));
+    assert.equal(red.code, 1, "a bare-filename-referenced script in the dead set must still red the whole-store check");
+    assert.match(red.err, /referenced script\(s\) still in dead set/);
+    fs.writeFileSync(deadPath, JSON.stringify({ after: { deadCount: 1, dead: ["zz-dead-tool.ts"] } }));
+    assert.equal(captureIo(() => main(["--check", "--root", root])).code, 0, "restoring the dead set restores PASS");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1: scanDeltaObjects collects the same four extra-kind carriers from delta files (no second predicate)", () => {
+  const root = buildDeltaFixture();
+  try {
+    const scan = scanDeltaObjects(root, [
+      "scripts/test.sh",                                   // ① source-builtin
+      "plugin/test/plugin-packaging.test.mjs",             // ② test-pin
+      ".quay/config.yml",                                  // ③ config-gate
+      "plugin/scripts/drivable-workspace-check.sh",        // ④ wrapper-delegate (delta 侧方向)
+      "plugin/scripts/quay-deliver.ts",                    // 裸文件名载体
+      "docs/analysis/dead-set-recomputed.json",            // 跳过集 ⇒ 不是扫描对象
+    ]);
+    const kinds = new Set(scan.extraRefs.map((r) => r.kind));
+    for (const k of ["source-builtin", "test-pin", "config-gate", "wrapper-delegate"]) {
+      assert.ok(kinds.has(k), `${k} must be collected from a delta file too (got: ${[...kinds].join(", ")})`);
+    }
+    assert.ok(scan.refs.some((r) => r.script === KNOWN_SAMPLE), "the bare-filename carrier is collected from the delta");
+    assert.ok(!scan.scannedFiles.includes("docs/analysis/dead-set-recomputed.json"), "a skip-dir path is never a scan object");
+    // 干净树 ⇒ 空 delta（零读数的配套动作：随后写入一个 untracked 文件，同一读数必须变成 1）。
+    const clean = collectDeltaFiles(root, "HEAD");
+    assert.equal(clean.ok, true);
+    assert.deepEqual(clean.files, [], "a clean tree has an empty delta");
+    fs.writeFileSync(path.join(root, "plugin", "test", "zz-new.test.mjs"), "export {};\n");
+    const after = collectDeltaFiles(root, "HEAD");
+    assert.deepEqual(after.files, ["plugin/test/zz-new.test.mjs"], "the untracked file enters the delta");
+    assert.equal(after.untracked, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("parity: a TEST file whose basename carries the registry signal is a test-pin, NOT a bare-filename carrier", () => {
+  // listCarrierFiles excludes TEST_FILE_RE basenames from the CODE-carrier arm; the delta pass must
+  // apply the same exclusion, or one test pin is read twice (bare-carrier AND test-pin) and the delta
+  // judgement stops agreeing with the whole-store one (hard rule 5b).
+  const root = buildDeltaFixture();
+  try {
+    const rel = "plugin/test/zz-registry-catalog.test.mjs";
+    fs.writeFileSync(path.join(root, rel), 'pin("zz-dead-tool.ts");\n');
+    const scan = scanDeltaObjects(root, [rel]);
+    assert.deepEqual(scan.refs, [], "a test file is never a bare-filename carrier");
+    assert.ok(
+      scan.extraRefs.some((r) => r.kind === "test-pin" && r.script === "zz-dead-tool.ts"),
+      "the pin is still collected — through the test-pin arm",
+    );
+    // whole-store parity: listCarrierFiles never lists it either.
+    assert.ok(!listCarrierFiles(root).some((f) => f.endsWith(rel)), "listCarrierFiles agrees (parity anchor)");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
