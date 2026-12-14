@@ -84,6 +84,7 @@ import {
   buildReflogIndex,
   classifyLandingMode,
   buildRefMoveBrackets,
+  isRefCreationAction,
   classifySpineLandingMode,
   classifyPublishedReconcile,
   RELEASE_BUMP_SUBJECT_RE,
@@ -2591,5 +2592,135 @@ test("批量取数接线（mutation nail）— checker 子进程不再逐 commit
     else process.env.GIT_TRACE = savedTrace;
     try { fs.rmSync(traceFile, { force: true }); } catch { /* best-effort */ }
     cleanup(dir);
+  }
+});
+
+// ── 干净检出（CI）：clone / ref 创建 ⇒ 可评估（第八次变假，tasks/gap-ci-unevaluable-guarders-input-or-
+// exemption）─────────────────────────────────────────────────────────────────────────────────────────
+// 生产读数：CI run 49217579578 `:1705-1706` 与 run 49288369795 `:1299-1300` 两次独立 run 各打印
+// `STATIC_CHECK_NOT_EVALUATED: direct-to-develop-bypass-check`，而本地同一 commit 可评估。根因**不是**
+// 「干净检出没有 reflog」——它有一条，只是旧词表不认它：`git clone` 为被检出分支写
+//   `clone: from <src>`（探针实测原文）
+// 且 CI 的「Materialize the `develop` ref」步骤写
+//   `branch: Created from refs/remotes/origin/develop`
+// 两者旧判据都落 unknown / 无括注 ⇒ 整条 spine unclassifiable ⇒ exit 3。
+// 下面每条断言都配一个负控（硬规则 4 推论四），且 CLI 臂用**真实 `git clone`**（⛔ 不是拼出来的 reflog 行）。
+
+test("PURE classifyReflogAction / isRefCreationAction — clone 是 ref-level 落地；只有「创建」类产 P=null 括注", () => {
+  // (a) clone 与 fetch 同一条结构谓词：把 ref 指向一个**已存在的** commit、不创建 commit。
+  assert.equal(classifyReflogAction("clone: from /data/home/yale/work/quay"), "refMove",
+    "git clone 写的唯一一条 reflog 条目（⛔ 旧词表判 unknown ⇒ 干净检出上整条判据 exit 3）");
+  assert.equal(classifyReflogAction("clone: from https://github.com/x/y.git"), "refMove", "同形、远端 URL src");
+  // (b) 创建类 = clone / branch: Created from（探针实测：分支不存在时 branch -f / checkout -B 也写 Created from）
+  assert.equal(isRefCreationAction("clone: from /src"), true);
+  assert.equal(isRefCreationAction("branch: Created from refs/remotes/origin/develop"), true, "CI materialize develop 的原文");
+  assert.equal(isRefCreationAction("branch: Created from master"), true);
+  // 负控：**移动**类不是创建（其「之前」确实读不到 ⇒ 仍不产括注，fail-closed）
+  assert.equal(isRefCreationAction("branch: Reset to HEAD"), false);
+  assert.equal(isRefCreationAction("push"), false);
+  assert.equal(isRefCreationAction("fetch -q . author:develop: fast-forward"), false);
+  assert.equal(isRefCreationAction("reset: moving to HEAD~1"), false);
+  assert.equal(isRefCreationAction("commit: direct"), false);
+  assert.equal(isRefCreationAction(""), false);
+
+  // 括注：最老一条是**创建** ⇒ {T, P: null, creation:true}；最老一条是**移动** ⇒ 仍不产括注（旧行为不变）。
+  const created = buildRefMoveBrackets(["aaaa\tclone: from /src"]);
+  assert.deepEqual(created.brackets, [{ T: "aaaa", P: null, creation: true }],
+    "创建类最老条目产无下界括注（创建之前该 ref 不存在 ⇒ 全部祖先由创建带入）");
+  const createdBranch = buildRefMoveBrackets(["aaaa\tbranch: Created from refs/remotes/origin/develop"]);
+  assert.deepEqual(createdBranch.brackets, [{ T: "aaaa", P: null, creation: true }]);
+  const moved = buildRefMoveBrackets(["aaaa\tmerge task/x: Fast-forward"]);
+  assert.deepEqual(moved.brackets, [], "移动类最老条目仍不产括注（其「之前」超出 reflog 保留，硬规则③b）");
+  assert.ok(moved.refMoveTips.has("aaaa"), "它仍是 refMove tip（只是没有括注）");
+});
+
+/** 用真实 `git clone` 造一个干净检出（模拟 CI）：源仓 2 条 tasks/ 提交，clone 后 develop 的 reflog 只有
+ *  一条 `clone: from …` 条目。返回 clone 路径（调用方 cleanup）。 */
+function makeCleanClone(prefix) {
+  const src = makeTmp(`${prefix}-src`);
+  initRepo(src); // develop + 2 条设计内提交（tasks/）——与 CLI 测试同一 base
+  const clone = makeTmp(`${prefix}-clone`);
+  const r = spawnSync("git", ["clone", "--no-local", "--branch", "develop", "--single-branch", src, clone], { encoding: "utf8" });
+  assert.equal(r.status, 0, `git clone fixture 失败: ${r.stderr}`);
+  // `git clone` **不复制源仓的 local config**（`initRepoInto` 里的 user.name/email 留在 src）⇒ clone 里的
+  // `git commit` 只能靠宿主的 global identity。宿主没有它时（实测：干净 HOME / CI runner）commit 以 128
+  // 失败，而 `gitCmd` 不看退出码 ⇒ 负控测的就成了**未提交的干净 clone**，断言「必须 RED」随机变红——
+  // 即 fixture 失败与「被测对象判错」在记录上同形（硬规则 3b 镜像）。⇒ 身份写进 clone 的 local config，
+  // 且每条 fixture 步骤自证退出码。
+  for (const [k, v] of [["user.name", "d2d-test"], ["user.email", "d2d@example.com"]]) {
+    const c = gitCmd(clone, "config", k, v);
+    assert.equal(c.status, 0, `clone fixture 身份配置失败 (${k}): ${c.stderr}`);
+  }
+  return { src, clone };
+}
+
+test("CLI — 真实 `git clone` 的干净检出：判据**可评估**（exit 0，evaluated:true，ref-creation 括注可见）", () => {
+  const { src, clone } = makeCleanClone("cloneclean");
+  try {
+    // 前提自检：这确实是一条「创建」条目（否则本测试测的不是它声称的东西）
+    const reflog = gitCmd(clone, "log", "-g", "--format=%H%x09%gs", "develop");
+    assert.match(reflog.stdout, /^\S+\tclone: from /m, `干净检出的 reflog 必须是 clone 条目: ${reflog.stdout}`);
+    const r = runChecker(["--root", clone, "--baseline", "develop~1"]);
+    assert.equal(r.status, 0, `干净检出必须可评估（改前 exit 3）: ${r.stdout}${r.stderr}`);
+    const out = jsonOut(r);
+    assert.equal(out.evaluated, true);
+    assert.equal(out.ok, true);
+    assert.equal(out.classification.refCreationBracketsTotal, 1, "唯一一条括注必须被识别为 ref-creation");
+    assert.equal(out.classification.refCreationBrackets[0].tip, gitCmd(clone, "rev-parse", "develop").stdout.trim());
+    assert.equal(out.classification.bracketReadFailuresTotal, 0, "读取本身不得失败（maxBuffer 越过上界曾把这里变成静默失败）");
+    assert.equal(out.unclassifiableCommits, 0, "整条扫描窗都必须被判为 fan-in（来自 clone provenance）");
+  } finally {
+    cleanup(src);
+    cleanup(clone);
+  }
+});
+
+test("CLI 负控 — clone 之后**直接提交** develop 仍 RED（创建括注结构上不能洗白真直投）", () => {
+  const { src, clone } = makeCleanClone("cloneneg");
+  try {
+    fs.mkdirSync(path.join(clone, "plugin", "test"), { recursive: true });
+    fs.writeFileSync(path.join(clone, "plugin", "test", "x.test.mjs"), "export const x = 1;\n", "utf8");
+    assert.equal(gitCmd(clone, "add", "-A").status, 0, "fixture: git add 必须成功");
+    const commit = gitCmd(clone, "commit", "-q", "-m", "test: direct code commit on develop");
+    assert.equal(commit.status, 0, `fixture: 直投必须真的发生（⛔ 失败时下面测的就是未提交的干净 clone）: ${commit.stderr}`);
+    // 前提自检：这条**提交**条目确实在 develop 的 reflog 里（与上面正控的「创建条目在场」同一条纪律）
+    const reflog = gitCmd(clone, "log", "-g", "--format=%H%x09%gs", "develop");
+    assert.match(reflog.stdout, /^\S+\tcommit: test: direct code commit on develop$/m,
+      `前提: develop reflog 必须含这条直投条目: ${reflog.stdout}`);
+    const r = runChecker(["--root", clone, "--baseline", "develop~1"]);
+    assert.equal(r.status, 1, `clone 之后的真直投必须 RED（⛔ 创建括注不得把它洗成 fan-in）: ${r.stdout}${r.stderr}`);
+    const out = jsonOut(r);
+    assert.equal(out.reason, "direct-commit-bypasses-fan-in");
+    assert.equal(out.candidates.length, 1);
+    assert.equal(out.candidates[0].codeSurfaceFiles[0], "plugin/test/x.test.mjs");
+    // 负控的负控：这条 RED **不是**靠「括注缺失 ⇒ 全窗 unclassifiable」判出来的。clone tip 仍由 clone 条目
+    // 兜住（它是 refMove tip ⇒ fan-in），窗内只有那一条直投是候选，unclassifiable 为 0。
+    // ⚠️ 窗口 `develop~1` 以 clone tip 为窗底 ⇒ 该创建括注被 `windowAncestors` 准入条件正确跳过（它带入不了
+    // 窗内提交），所以这里**不**断言 refCreationBracketsTotal=1（那会是关于窗口的断言，不是关于判定的）。
+    assert.equal(out.unclassifiableCommits, 0, "clone tip 必须仍被 clone 条目分类为 ref-level 落地（不是 unclassifiable）");
+  } finally {
+    cleanup(src);
+    cleanup(clone);
+  }
+});
+
+test("CLI — `branch: Created from <origin/develop>`（CI materialize 步骤的形）同样可评估", () => {
+  const { src, clone } = makeCleanClone("createmat");
+  try {
+    // 复刻 ci.yml 的「Materialize the `develop` ref」：把已有 develop 换成 `git branch develop <remote ref>`
+    gitCmd(clone, "checkout", "-q", "-b", "tmp-work");
+    gitCmd(clone, "branch", "-q", "-D", "develop");
+    gitCmd(clone, "branch", "develop", "refs/remotes/origin/develop");
+    const reflog = gitCmd(clone, "log", "-g", "--format=%H%x09%gs", "develop");
+    assert.match(reflog.stdout, /^\S+\tbranch: Created from refs\/remotes\/origin\/develop$/m, `前提: ${reflog.stdout}`);
+    const r = runChecker(["--root", clone, "--baseline", "develop~1"]);
+    assert.equal(r.status, 0, `materialize 形态也必须可评估: ${r.stdout}${r.stderr}`);
+    const out = jsonOut(r);
+    assert.equal(out.evaluated, true);
+    assert.equal(out.ok, true);
+    assert.equal(out.classification.refCreationBracketsTotal, 1);
+  } finally {
+    cleanup(src);
+    cleanup(clone);
   }
 });

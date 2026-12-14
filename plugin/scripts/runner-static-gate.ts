@@ -202,6 +202,15 @@ run_static_checks() {
   # by siblings), and every checker's cost row is still appended (AC4 — run_checker's
   # checker_cost_append completes before the wait observes it). The scoped tier leaves this unset.
   RUN_CHECKER_PARALLEL=1
+  # ── the DECLARATION SURFACE, dumped mechanically (tasks/gap-ci-unevaluable-guarders-input-or-exemption) ──
+  # Which checkers are declared `ciScope=not-applicable` is NOT restated here and NOT remembered by a
+  # reader: it is READ at run time from plugin/scripts/static-gate-ci-scope.txt (checker-cost-lib.sh's
+  # static_ci_scope_dump / _checker_ci_scope_of). The dump below makes the armed-set's CI exemptions a
+  # derived reading in EVERY full-gate run, and the same file is what decides whether an exit-3 checker
+  # prints the per-item `STATIC_CHECK_NOT_EVALUATED:` line or lands in this run's
+  # `STATIC_GATE_NOT_EVALUATED_THIS_RUN:` list. ⛔ Nothing here may hard-code the list (that would be a
+  # second source of truth = drift); ⛔ and an UNDECLARED checker still prints its line (not a silencer).
+  static_ci_scope_dump
   echo "== split-or-commit whole-store check (DIR-026, gap-split-or-commit-not-continuously-checked) =="
   # @static-tier full  (whole-store ratchet — deferred to the full-suite gate in scoped mode)
   run_checker "it0-split-or-commit-check" bash "${repo_root}/plugin/scripts/it0-split-or-commit-check.sh" "${repo_root}"
@@ -969,6 +978,15 @@ run_static_checks() {
   #   · direct-to-develop-bypass-check → no `develop` ref / no reflog ⇒ rev-list-unreadable ⇒ EXIT 3
   #     NOT-EVALUATED, and run_checker/run_checker_parallel_wait both treat exit 3 as a THIRD state
   #     (STATIC_CHECK_NOT_EVALUATED line, never fail-closed) — so it cannot red a passive machine.
+  #     ⚠️ 2026-12-14 UPDATE (tasks/gap-ci-unevaluable-guarders-input-or-exemption): that exit 3 is now
+  #     the state of a repo with NO git history at all (bare empty repo / unreadable ref), NOT the state
+  #     of a CLEAN CHECKOUT. A `git clone` does carry the input this checker needs — one ref-creation
+  #     reflog entry (`clone: from <src>`, or `branch: Created from <origin/develop>` after the
+  #     materialize step below) — and since that commit the checker classifies it structurally as a
+  #     ref-level landing whose bracket is the whole reachable history ⇒ a clean checkout is EVALUABLE
+  #     (measured on a `git clone` fixture: exit 3 before, exit 0 after; see the checker's header
+  #     「第八次变假」). So this checker is deliberately ABSENT from static-gate-ci-scope.txt — its CI
+  #     blindness was a missing INPUT-READ, not a missing subject.
   # Meanwhile the SAME two checkers are exactly the ones whose absence let real defects through:
   #   · dispatch-record.ts is fail-closed on a missing/thin REASON but only WARNS on an uncomputable
   #     FINGERPRINT (:157/:164-168) ⇒ an empty-fingerprint record CAN land on disk; this checker is
@@ -1034,6 +1052,15 @@ run_static_checks() {
   echo "== gate-event-coverage-check — 每日「落地 ⇒ complete GateEvent」覆盖率（PRODUCTION carrier） =="
   # @static-tier change
   # @static-object plugin/scripts/gate-event-coverage-check.ts plugin/scripts/checker-mutation-cases/gate-event-coverage-check.sh plugin/test/gate-event-coverage-check.test.mjs plugin/workflows/fan-in-execute.js plugin/scripts/worker-driver.ts
+  # ── CI 上「具名豁免」而不是「补输入」（tasks/gap-ci-unevaluable-guarders-input-or-exemption）─────────
+  # 本 checker 与 direct-to-develop-bypass-check 的**结构性区别**：它的对象是一条**历史事实**
+  # （昨天哪些落地漏写了 complete GateEvent），而载体 `.quay/gate-events.jsonl` 是 gitignored 的**主检出
+  # 运行时状态**——干净检出（CI）里结构上不存在，所以 CI 上的 `NOT-EVALUATED` 是**关于那个检出的真陈述**，
+  # 不是闸坏了。⇒ 它在声明面 `plugin/scripts/static-gate-ci-scope.txt` 里登记为 `ciScope=not-applicable`
+  # （一句 why + 本地执行者），于是 CI 日志里不再逐次打印 `STATIC_CHECK_NOT_EVALUATED:`（那是被所有读者学会
+  # 跳过的那一行），改为出现在本 run 的 `STATIC_GATE_NOT_EVALUATED_THIS_RUN:` 清单里（可审计）。
+  # ⛔ 判定与取值**一点没变**：载体读不到仍 exit 3、RED 仍报出+记账；变的只是**记录形态**。
+  # ⛔ 声明面是**单一正本**：名单不在这里复制（复制 = 漂移）；`static_ci_scope_dump` 每轮把它读出来打印。
   # --root main_root + --days 1: BOTH are load-bearing, not defaults (gap-complete-gateevent-coverage-
   # has-a-residual-gap AC4).
   #   --root main_root —— 载体 <root>/.quay/gate-events.jsonl 是 MAIN-checkout 的 gitignored 运行时状态，

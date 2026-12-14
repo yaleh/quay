@@ -157,6 +157,22 @@
 //   可见性随之对齐：`refMoveIntroduced.introduced` 现在是**该次落地真正带入的 commit 清单**（全 DAG），
 //   ⛔ 不再是「首父子集」——被覆盖的提交与被展示的提交是同一集合，不新增静默豁免面。
 //
+// 第八次变假：**干净检出上判据恒 NOT-EVALUATED**（tasks/gap-ci-unevaluable-guarders-input-or-exemption）。
+//   生产读数（2026-12-14，CI run 49217579578 `:1705-1706` / run 49288369795 `:1299-1300`）两次独立 run 各有
+//   `STATIC_CHECK_NOT_EVALUATED: direct-to-develop-bypass-check`；本地同一 commit 上判据可评估。根因**不是**
+//   reflog 缺失（干净检出该有的输入都在），而是**词表漏了 clone 这一形**：`git clone` 为被检出分支写的唯一一条
+//   reflog 条目是 `clone: from <src>`（探针实测），旧 `classifyReflogAction` 判它 unknown ⇒ `unsupported-reflog-
+//   action: clone` ⇒ 整条判据 exit 3。而且即使认了这条 action，它作为**最老一条**条目本来也不产括注（旧的
+//   「无前一条 ⇒ 不产括注」是给**移动**写的）⇒ 整条 spine 仍 unclassifiable。
+//   ⇒ 两处结构性修法（⛔ 都不是加白名单条目）：
+//     ① `clone: from <src>` 与 `fetch` 同一条结构谓词（把 ref 指向一个**已存在的** commit、不创建 commit）；
+//     ② **ref 创建**（`clone: from` / `branch: Created from`）产 `{T, P: null}` 括注——创建之前该 ref **不存在**
+//        （不是「读不到」），带入集 = T 的全部祖先。**可证性**：创建条目只会是 reflog 的第一条，而 reflog 过期
+//        从最旧一端剪 ⇒ 创建条目在场即证明该 ref 的 reflog 自创建起完整（没有任何 `commit:` 条目被剪掉）。
+//        ⇒ 「这段历史来自 clone/创建」是可读事实，不是默认放行；`directSet` 优先级不变（真直投仍红）。
+//   独立读数：`classification.refCreationBrackets`（tip + introduced/introducedTotal）——让读者看见「可评估」的
+//   依据是 clone provenance，而不是某个 fan-in 落地（⛔ 不并入 refMove / fan-in 计数）。
+//
 // Run:
 //   node --experimental-strip-types direct-to-develop-bypass-check.ts --root <dir>
 //       [--develop <ref>] [--baseline <ref>] [--lock-events <file>] [--release-ledger <file>]
@@ -680,6 +696,14 @@ export function classifyReflogAction(gs) {
   //   git fetch <r> <sha>:<新 ref>                  → `fetch -q <r> <sha>:refs/heads/<b>: storing ref`
   // 四种后缀全落在这一条上；而它不看后缀 ⇒ 第五种出现时也自动正确（见 AC4 ④ 负控制）。
   if (/^fetch\b/.test(s)) return "refMove";
+  // git clone（第八次变假，tasks/gap-ci-unevaluable-guarders-input-or-exemption）：`git clone` 为**被检出的
+  // 那个分支**写**一条** reflog 条目 `clone: from <src>`（探针实测原文，见下），它是 `refs/heads/*` 的**第一条**
+  // 也是唯一一条条目。旧词表把它判 unknown ⇒ 干净检出上**整条判据 NOT-EVALUATED**（CI 两次独立 run 的
+  // `STATIC_CHECK_NOT_EVALUATED: direct-to-develop-bypass-check` 就是这一条）。
+  // 按结构：`clone` 这个 action 词只由 git-clone 写出，而 clone **在本地从不创建 commit**——它把 ref 指向
+  // 一个从**外部对象库**复制来的、**已存在的** commit（与 `fetch` / `push` 同类）。⛔ 修法不是把拼法补进
+  // 白名单：`clone` 与 `fetch` 是同一条结构谓词（"把已有 ref 指向一个已存在的 commit，不创建 commit"）的两个词。
+  if (/^clone:\s*from\b/.test(s)) return "refMove";
   if (/^merge\b/.test(s) && /: Fast-forward\s*$/.test(s)) return "refMove"; // git merge --ff-only <b>
   // git branch -f / -B / branch <b> <start>：`Reset to`（已存在分支）与 `Created from`（新分支）
   // 都只把 ref 指向**已存在的** commit。
@@ -734,8 +758,8 @@ export function buildReflogIndex(reflogLines) {
 /** 从有序 reflog 行（`git log -g --format=%H%x09%gs develop` 输出，newest first）建立 ref-level 落地括注
  *  结构。返回 `{ refMoveTips, sanctionedRefMoveTips, brackets }`：
  *   · `refMoveTips` = 所有 `refMove` 落地 tip（`push` / `merge …Fast-forward` / `branch: Reset to|Created from`
- *     / `reset: moving to` / `fetch …`）的 sha 集——tip 自己即一次落地（含 reflog 最老一条
- *     refMove tip，其「之前」超出 reflog 保留、无前一条条目可配对）；
+ *     / `reset: moving to` / `fetch …` / `clone: from`）的 sha 集——tip 自己即一次落地（含 reflog 最老一条
+ *     refMove tip，其「之前」超出 reflog 保留、无前一条条目可配对，创建类除外）；
  *   · `sanctionedRefMoveTips` = 本仓自己通道声明的 ref-level 落地 tip（`quay-ref-landing: …`）**子集**——
  *     ⛔ 与 `refMoveTips` 分开，使 sanctioned 落地在读数与计数上**独立可见**（第五次变假，见上）；
  *   · `brackets` = 时间序（newest first）的 `{T, P}` 对——T = 本次落地 tip（**refMove 与 sanctioned 都收**，
@@ -743,8 +767,10 @@ export function buildReflogIndex(reflogLines) {
  *     `rev-list P..T`（全 DAG——⛔ 不是 `--first-parent`，见头注释「第七次变假」）即本次落地真正带入的提交
  *     （中间 commit 无独立 reflog 条目，
  *     gap-ac194 括注分类）。
- *   ⛔ 最老一条 reflog 条目（无前一条）不产生括注——其「之前」超出 reflog 保留、不可分类（硬规则③b，不伪装
- *     成合格）。
+ *   ⛔ 最老一条 reflog 条目若是**移动**（push / fetch / reset / merge --ff-only / branch: Reset to，无前一条可配
+ *     对）则不产生括注——其「之前」超出 reflog 保留、不可分类（硬规则③b，不伪装成合格）。
+ *   ✅ 最老一条若是 **ref 创建**（`clone: from` / `branch: Created from`）则产 `{T, P: null, creation:true}`：
+ *     创建之前该 ref 不存在（不是「读不到」），带入集 = T 的全部祖先。见 `isRefCreationAction`。
  *   ⚠️ 判定**只留一份**：本函数消费 `classifyReflogAction(...)`，不再自持拼法谓词。
  *   PURE。 */
 export function buildRefMoveBrackets(reflogLines) {
@@ -760,8 +786,30 @@ export function buildRefMoveBrackets(reflogLines) {
     else refMoveTips.add(sha);
     const prev = i + 1 < entries.length ? entries[i + 1][0] : null; // 前一条（更旧）
     if (prev) brackets.push({ T: sha, P: prev });
+    // 第八次变假（tasks/gap-ci-unevaluable-guarders-input-or-exemption）：最老一条条目若是一次 **ref 创建**
+    // （`clone: from <src>` / `branch: Created from <start>`），它的「前一条」不是「超出 reflog 保留」，而是
+    // **ref 在此之前不存在**——所以它是**可读的**，且带入集 = T 的全部祖先：ref 创建那一刻，整个可达历史
+    // 都是随创建事件一起进来的。这与上面「无前一条 ⇒ 不产括注」不冲突：那条针对的是**移动**（reset / push）
+    // 的最老条目——移动之前的历史确实读不到（硬规则 3b）。而**创建**条目从来只会是 reflog 的第一条，且
+    // reflog 的过期是从最旧一端剪 ⇒ 创建条目在场就证明**该 ref 的 reflog 自创建起完整**（中间没有任何
+    // `commit:` 条目被剪掉）⇒ 「全部祖先由创建带入」是可证的，不是默认放行。
+    // ⛔ 真直投仍红：`classifySpineLandingMode` 里 `directSet` 先于括注覆盖判定 ⇒ 任何 `commit:` 条目
+    // （clone 之后在本地直投 develop）单独命中，结构上不可能被这条括注洗白。
+    else if (isRefCreationAction(gs)) brackets.push({ T: sha, P: null, creation: true });
   }
   return { refMoveTips, sanctionedRefMoveTips, brackets };
+}
+
+/** 一条 reflog action 是否为一次 **ref 创建**（该 ref 此前不存在）。PURE。
+ *  两个实测形（探针原文，见 classifyReflogAction 上方）：
+ *    · `clone: from <src>`            —— `git clone` 为被检出分支写的**唯一**一条条目；
+ *    · `branch: Created from <start>` —— `git branch <新 b> <start>` / `git checkout -B <新 b> <start>`
+ *      （实测：分支不存在时 `branch -f` / `checkout -B` 也写 `Created from`）。
+ *  ⛔ 不含 `branch: Reset to` / `reset: moving to` / `push` / `fetch`：那些是**移动**，之前的 ref 值存在过、
+ *  只是其条目可能超出保留（fail-closed 仍不产括注）。 */
+export function isRefCreationAction(gs) {
+  const s = String(gs ?? "");
+  return /^clone:\s*from\b/.test(s) || /^branch:\s*Created from\b/.test(s);
 }
 
 /** spine 提交的落地方式（gap-ac194 括注分类，纯判定——`gitDevelopDirectCommits` 把括注覆盖集算好后
@@ -916,10 +964,23 @@ export function checkDirectCommits(commits, lockHoldIntervals, releaseBumpCtx) {
  *  `semantic-dedup-scan-1796827307783`); what stays here is this file's fold — every call site wraps
  *  this in `try { … } catch { … }`, so a non-zero exit (or a process that never ran) must THROW. */
 function git(root, args, opts = {}) {
-  const r = runGit(root, args, { timeout: opts.timeout ?? 15_000 });
+  const r = runGit(root, args, {
+    timeout: opts.timeout ?? 15_000,
+    // `maxBuffer` 透传（默认 spawnSync 1 MiB）。本文件唯二需要它的是 **ref 创建括注**的 `rev-list T`
+    // （全部祖先）：干净检出上 25.5k commit × 41 B ≈ 1.05 MB ⇒ 恰好越过默认上界 ⇒ ENOBUFS（status=null）
+    // ⇒ 被调用点的 catch 吞成「该括注覆盖不到任何 commit」⇒ 判据在 CI 上仍然 NOT-EVALUATED，而**根因
+    // （读不出）与「读出了但无覆盖」在记录上同形**（硬规则 3b）。实测 2026-12-14：不传 maxBuffer 时这条
+    // 路径静默失败（判据仍在干净检出上 exit 3）。⛔ 不是把上界写作「无限制」的字面值——它是一个声明过的
+    // 上界，越过它仍会以 `bracketReadFailures` 逐条可见（见 gitDevelopDirectCommits）。
+    ...(opts.maxBuffer === undefined ? {} : { maxBuffer: opts.maxBuffer }),
+  });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed (exit ${r.status}): ${r.stderr.trim()}`);
   return r.stdout;
 }
+
+/** `rev-list T`（ref 创建括注的全部祖先）的输出上界：按 commit 数 × 41 B 估算，取 64 MiB（≈160 万 commit
+ *  ——远大于本仓 25.5k，且仍是一个**可越过的具名上界**而不是「无限制」字面值）。 */
+const CREATION_BRACKET_REV_LIST_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** 一条 commit 的相对改动文件（vs 第一父）。父不存在（root commit）返回 null。
  *  ⚠️ `-c core.quotepath=false`：git 默认对含非 ASCII 的文件名输出 C-quoted 形态
@@ -1238,6 +1299,15 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
   // 子进程 = 该扫描 git 子进程总数 15212 的最大单项）。顺序仍按 brackets 序（push 顺序不变）。
   // `sanctioned` 标记把 refMove 与 sanctionedRefMove 两类括注分开呈现（读数**独立可见**，⛔ 不并入 fan-in 计数）。
   const pendingRefMoveIntroduced = []; // { tip, prev, intro, sanctioned }
+  // 第八次变假：ref **创建**括注（`{T, P: null, creation:true}`，见 buildRefMoveBrackets / isRefCreationAction）
+  // 带入的是 T 的**全部祖先**。它在干净检出上就是唯一一条括注（`clone: from <src>`）——没有它，整条判据在
+  // CI 上结构性 NOT-EVALUATED（tasks/gap-ci-unevaluable-guarders-input-or-exemption）。**独立读数**：创建类
+  // 括注单独列出（tip + 带入总数），⛔ 不并入 refMove 读数、⛔ 不并入 fan-in 计数——「这段历史来自 clone /
+  // 分支创建」与「这段历史由某个 fan-in 落地带入」是两句不同的话。
+  const refCreationBrackets = [];
+  // 括注**读不出**的独立读数（仪器故障 ≠「读出且无覆盖」，硬规则 3b——两者都落 unclassifiable，但这里逐条
+  // 点名根因，使下一个人不必从 `unclassifiable-commits-in-range` 反推）。
+  const bracketReadFailures = [];
   if (reflogIndex) {
     for (const { T, P } of brackets) {
       // 准入（见上注——⛔ 不是「T 在当前 first-parent spine 上」）：只排除结构上确证带入不了窗内提交的括注。
@@ -1245,10 +1315,25 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
       try {
         // ⚠️ 全 DAG（⛔ 不是 `--first-parent`）——见上注「第七次变假」：首父读法对 merge tip 只走首父链，
         // 经第二父线并入的提交整类漏掉 ⇒ 它们在 spine 上却无括注可落 ⇒ 判据恒 NOT-EVALUATED。
-        const intro = git(root, ["rev-list", `${P}..${T}`]).split("\n").filter(Boolean);
+        // P === null（ref 创建）⇒ 不带下界：全部祖先都是这次创建带入的（需要显式 maxBuffer，见 git()）。
+        const intro = (P === null
+          ? git(root, ["rev-list", T], { maxBuffer: CREATION_BRACKET_REV_LIST_MAX_BUFFER })
+          : git(root, ["rev-list", `${P}..${T}`]))
+          .split("\n").filter(Boolean);
         for (const s of intro) if (spineSet.has(s)) refMoveCovered.add(s);
         // 可见性读数按**窄口径**（T 在当前 first-parent spine 上）——见上注（--json 体量）。
         if (!spineSet.has(T)) continue;
+        if (P === null) {
+          // 创建：带入集 = 全部祖先（干净检出上 = 整条 spine）。读数只保留前 REF_MOVE_READOUT_LIMIT 条
+          // （newest first，与全数组的截断口径一致，⛔ 截断可见：introducedTotal 是真实总数）。
+          refCreationBrackets.push({
+            tip: T,
+            introducedTotal: intro.length,
+            introduced: intro.slice(0, REF_MOVE_READOUT_LIMIT),
+            reason: "ref-creation (clone / branch creation): every reachable commit arrived with the creation event, no local commit created this ref",
+          });
+          continue;
+        }
         // rewind 判定（AC6）：P 非 T 祖先 ⇒ 这次移动是回退，带入集为空 ⇒ 单独可见，⛔ 不计入「带入了 commit
         // 的落地」。用显式祖先判定（不是「intro 为空」——P==T 的空移动也会给出空 intro，两者语义不同）。
         const forward = isAncestor(root, P, T);
@@ -1262,8 +1347,12 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
           continue;
         }
         pendingRefMoveIntroduced.push({ tip: T, prev: P, intro, sanctioned: sanctionedRefMoveTips.has(T) });
-      } catch {
-        // 括注不可读 ⇒ 该括注不覆盖任何 spine commit（其余保持 unclassifiable，fail-closed）
+      } catch (e) {
+        // 括注不可读 ⇒ 该括注不覆盖任何 spine commit（其余保持 unclassifiable，fail-closed）。
+        // ⚠️ 但这**不是**「读出了、无覆盖」——把一次**仪器故障**记进独立读数，否则两者在记录上同形
+        // （硬规则 3b；实测 2026-12-14：`rev-list T` 越过 spawnSync 默认 1 MiB ⇒ ENOBUFS 被这里吞掉，
+        // 判据在干净检出上照旧 exit 3，而根因完全不可见）。
+        bracketReadFailures.push({ tip: T, prev: P, error: String(e?.message ?? e).slice(0, 300) });
       }
     }
     // 一次批量取数取全部引入 commit 的改动文件（逐条 gitCommitFiles ⇒ 一次 gitCommitFilesBatch）。
@@ -1451,6 +1540,8 @@ export function gitDevelopDirectCommits(root, develop, baseline, ledgerShas) {
     refMoveIntroduced,
     sanctionedRefMoveIntroduced,
     sanctionedRefMoveCommits,
+    refCreationBrackets,
+    bracketReadFailures,
     publishedReconcileIntroduced,
     publishedReconcileCommits,
     publishedReconcileNotEvaluatedCommits,
@@ -1555,6 +1646,11 @@ export function main(argv) {
   // ⛔ 不并入 fan-in 计数（gap-ac194-empty-reflog-action-from-message-less-update-ref AC4）。
   let sanctionedRefMoveIntroduced = [];
   let sanctionedRefMoveCommits = 0;
+  // ref 创建括注（`clone: from <src>` / `branch: Created from <start>`）的**独立**读数——第八次变假
+  // （tasks/gap-ci-unevaluable-guarders-input-or-exemption）：干净检出上它是唯一一条括注、且是「可评估」的
+  // 全部理由，所以必须可见，⛔ 不并入 refMove / fan-in 计数。
+  let refCreationBrackets = [];
+  let bracketReadFailures = [];
   // publishedReconcile（散文通道的 release-cut preflight reconcile：空 action merge 一条已发布外部线）的**独立**
   // 读数/计数——与 refMove / sanctioned 分列，⛔ 不并入 fan-in 计数（gap-ac194-release-preflight-reconcile-unreadable-landing）。
   let publishedReconcileIntroduced = [];
@@ -1641,6 +1737,8 @@ export function main(argv) {
     unclassifiedActionForms = collected.unclassifiedActionForms ?? [];
     sanctionedRefMoveIntroduced = collected.sanctionedRefMoveIntroduced ?? [];
     sanctionedRefMoveCommits = collected.sanctionedRefMoveCommits ?? 0;
+    refCreationBrackets = collected.refCreationBrackets ?? [];
+    bracketReadFailures = collected.bracketReadFailures ?? [];
     publishedReconcileIntroduced = collected.publishedReconcileIntroduced ?? [];
     publishedReconcileCommits = collected.publishedReconcileCommits ?? 0;
     publishedReconcileNotEvaluated = collected.publishedReconcileNotEvaluated ?? [];
@@ -1740,6 +1838,15 @@ export function main(argv) {
       // 完全平行，但**分列**：⛔ 不并入 refMoveIntroduced，也⛔ 不并入 fan-in 计数（第五次变假 AC4）。
       sanctionedRefMoveIntroduced: sanctionedRefMoveIntroduced.slice(0, REF_MOVE_READOUT_LIMIT),
       sanctionedRefMoveIntroducedTotal: sanctionedRefMoveIntroduced.length,
+      // ref **创建**括注（`clone: from <src>` / `branch: Created from <start>`）的**独立**读数——第八次变假
+      // （tasks/gap-ci-unevaluable-guarders-input-or-exemption）。干净检出（CI）上 develop reflog 只有这一条，
+      // 它就是「可评估」的全部理由；readout 让读者看见「这段历史来自 clone/创建」而不是「来自某个 fan-in 落地」。
+      // ⛔ 不并入 refMoveIntroduced、⛔ 不并入 fan-in 计数。
+      refCreationBrackets: refCreationBrackets.slice(0, REF_MOVE_READOUT_LIMIT),
+      refCreationBracketsTotal: refCreationBrackets.length,
+      // 括注读不出（仪器故障）——与「读出且无覆盖」分列的独立读数（硬规则 3b）。
+      bracketReadFailures: bracketReadFailures.slice(0, REF_MOVE_READOUT_LIMIT),
+      bracketReadFailuresTotal: bracketReadFailures.length,
       // publishedReconcile（散文通道的 release-cut preflight reconcile：空 action merge 一条**已发布**外部线）的
       // **独立**读数——形态与 refMoveIntroduced 平行，但分列：⛔ 不并入 refMove / sanctioned / fan-in 计数
       // （gap-ac194-release-preflight-reconcile-unreadable-landing）。
@@ -1751,7 +1858,7 @@ export function main(argv) {
       refMoveVocabulary:
         "structural classification of the develop reflog action: 'direct' = action starts with `commit` (a commit was CREATED on develop); " +
         "'refMove' = the ref was moved to an EXISTING commit, no commit created (`push` | `merge <b>: Fast-forward` | " +
-        "`branch: Reset to <t>` | `branch: Created from <t>` | `reset: moving to <t>` | `fetch …`); " +
+        "`branch: Reset to <t>` | `branch: Created from <t>` | `reset: moving to <t>` | `fetch …` | `clone: from <src>`); " +
         "'sanctionedRefMove' = the same ref-level landing declared by THIS repo's own landing channels via the RESERVED " +
         "prefix `quay-ref-landing: <kind> …` (integration-batch-merge.ts real-merge/ff CAS + sync-lag-check.sh downsync " +
         "CAS; git update-ref -m) — recognized by that specific reserved prefix, NOT by any other `-m` text; " +
@@ -1835,6 +1942,18 @@ export function main(argv) {
     console.log(`  ref-level landings (refMove): brackets=${refMoveIntroduced.length} non-forward=${nonForwardRefMoves.length}${refMoveIntroduced.length > REF_MOVE_READOUT_LIMIT ? ` (showing first ${REF_MOVE_READOUT_LIMIT})` : ""}`);
     // sanctioned ref-level 落地（本仓通道声明的 `quay-ref-landing: …`）——**独立行**，⛔ 不并入上一行（第五次变假 AC4）。
     console.log(`  sanctioned ref-level landings (quay-ref-landing): tips-on-spine=${sanctionedRefMoveCommits} brackets=${sanctionedRefMoveIntroduced.length}${sanctionedRefMoveIntroduced.length > REF_MOVE_READOUT_LIMIT ? ` (showing first ${REF_MOVE_READOUT_LIMIT})` : ""}`);
+    // ref **创建**括注（`clone: from` / `branch: Created from`）——**独立行**，⛔ 不并入上面两行。干净检出（CI）
+    // 上这是唯一一条括注，也是「判据可评估」的全部理由（第八次变假）。
+    console.log(`  ref-creation landings (clone / branch creation — every reachable commit arrived with the creation event): brackets=${refCreationBrackets.length}`);
+    if (bracketReadFailures.length > 0) {
+      console.log(`  bracket read failures (instrument failure — NOT "read and covered nothing"): ${bracketReadFailures.length}`);
+      for (const bf of bracketReadFailures.slice(0, REF_MOVE_READOUT_LIMIT)) {
+        console.log(`      BRACKET-UNREADABLE tip=${bf.tip.slice(0, 10)} prev=${bf.prev === null ? "(none — ref creation)" : bf.prev.slice(0, 10)} — ${bf.error}`);
+      }
+    }
+    for (const rc of refCreationBrackets.slice(0, REF_MOVE_READOUT_LIMIT)) {
+      console.log(`      REF-CREATION tip=${rc.tip.slice(0, 10)} introduced=${rc.introduced.length}/${rc.introducedTotal} — ${rc.reason}`);
+    }
     for (const rm of sanctionedRefMoveIntroduced.slice(0, REF_MOVE_READOUT_LIMIT)) {
       console.log(`      SANCTIONED refMove tip=${rm.tip.slice(0, 10)} prev=${rm.prev.slice(0, 10)} introduced=${rm.introduced.length}`);
       for (const it of rm.introduced) console.log(`        ${it.sha.slice(0, 10)} code-surface=${it.codeSurface}${it.codeSurface && it.files ? ` (${it.files.join(", ")})` : ""}`);
