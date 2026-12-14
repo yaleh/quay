@@ -59,6 +59,14 @@
 //   `reason:"producer-identity-unavailable"`. ⛔ No omitted block and no fabricated sha: omission is
 //   indistinguishable from a carrier written by an older producer, which is the state AC-977 rejects.
 //   Orthogonal to `evaluated` — an unknown author does not invalidate the two arms' readings.
+// * effectiveCapacity = AC-983's capacity half: per arm `slotHours` / `poolWidthP50` / `cpuPsiAvg10`
+//   plus `slotHoursRatio`, the two axis judgements and an explicit `comparable|not-comparable` verdict.
+//   A RATE is only comparable when the two windows ran with comparable capacity, and nothing else in
+//   this carrier said so. Its 口径 (round carrier, config-sourced pool width, derived live-gap
+//   threshold, PSI sampling frame, and the two verdict axes) is stated once at the `AC-983` constants
+//   block below and republished in `effectiveCapacity.method`. Like `producerBinding`, it is
+//   ORTHOGONAL to `evaluated` — a capacity reading that cannot be taken has its own named reason and
+//   must not flip the headline metric's state.
 //
 // ── 读不懂的输入 (硬规则 3b) ──────────────────────────────────────────────────────────────────────
 // A missing artifact, a corrupt artifact, an artifact whose declared window is not the frozen one,
@@ -72,7 +80,9 @@
 // worktree's copy and the goal-driver would read a stale file)
 //   node --experimental-strip-types plugin/scripts/throughput-ab.ts \
 //     --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json
-// Flags: --out <file> (REQUIRED) · --root <dir> (default cwd) · --baseline-artifact <file> (default
+// Flags: --out <file> (REQUIRED) · --root <dir> (default cwd) · --carriers-root <dir> (default:
+//        --root — the workspace whose .quay/ capacity carriers are read; set it when building from a
+//        task worktree) · --baseline-artifact <file> (default
 //        <root>/docs/analysis/execution-throughput-profile-72h.json) · --now <ISO> (default: the
 //        read time) · --seed <number> · --iterations <number> (default 10000) · --json ·
 //        --no-write · --force · --help
@@ -108,6 +118,18 @@ import {
 import { quantile } from "./dist-stats.ts";
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
 import { isDirectEntry, seededRng, parseArgs, readFrontmatter, type CliSpec } from "./gate-script-base.ts";
+// AC-983: the ONE PSI window aggregation (`samplesInWindow` / `windowMeanStall` — psi-window-join.ts is
+// its single declaration, imported by psi-failure-correlation-check.ts for the same reason). ⛔ This
+// module must not carry a second window-join implementation.
+import { samplesInWindow, windowMeanStall, type PsiSample } from "./psi-window-join.ts";
+// AC-983: the pool width comes from the driver-config SINGLE SOURCE (`drivers.yml` → driverCap), and the
+// CPU-pressure bands come from the production capacity decision itself (cap-from-gate.ts). ⛔ Neither is
+// re-declared here: a local copy would be a second home free to drift from what dispatch actually uses.
+import { driverCap, loadDriverConfig } from "./driver-config.ts";
+import { computeDesiredBand, type BandName } from "./cap-from-gate.ts";
+// AC-983: carriers are gitignored runtime state — a task worktree does not have them. The SAME
+// resolution convention every carrier reader in the tree uses (`--root` → QUAY_MAIN_CHECKOUT → repoRoot).
+import { resolveCarrierRoot } from "./perfile-failure-rate.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -156,6 +178,74 @@ export const BASELINE_RATE_TOLERANCE = 1e-9;
  *  check that always passes (hard rule 4c). The count itself is still compared EXACTLY. */
 export const BASELINE_RATE_DECIMALS = 6;
 
+// ── AC-983 · effective capacity (per-arm slot-hours / pool width / CPU PSI) ─────────────────────
+//
+// WHY: the headline metric is a rate, but the RATE is only comparable when the two arms ran with
+// comparable capacity. Nothing in this carrier said how many worker slots each window ran with, so a
+// landed-tasks/h difference could not be separated from a capacity difference (AC-983's origin).
+//
+// 口径 (fixed BEFORE any number is read — hard rule 4c):
+// * capacity round carrier = `.quay/outer-round.jsonl`, the resident driver's UNCONDITIONAL per-round
+//   record (`outer-driver.ts` writes one per round, ~52 s here). Its timestamp series is the ONLY
+//   per-round witness that reaches the frozen baseline window (`.quay/worker-round.jsonl` starts
+//   2026-12-11T19:41Z, i.e. inside it), so availability is read from this one carrier and the choice
+//   is recorded in `method`.
+// * pool width = `driverCap(carriersRoot, "worker")` — `plugin/scripts/drivers.yml` via driver-config, the
+//   SINGLE source the dispatcher itself reads. ⛔ The `occupancy.cap` fact inside outer-round is NOT
+//   used: `occupancyRoutine` computes it by invoking slot-refill with a HARDCODED `--cap 5`, so that
+//   field is a constant wearing a reading's shape (hard rule 4) — it could never take the value 3.
+// * live segment = a gap between consecutive rounds ≤ `median gap × MAX_MISSED_ROUNDS`. The threshold is
+//   DERIVED from the carrier's own cadence (median is robust to an outage) — ⛔ not a host-dependent
+//   literal (hard rule 4 推论二). Both arms share the ONE threshold so they stay comparable.
+// * slotHours = Σ poolWidth × liveSegmentHours — the available slot-hours, integrated only over time the
+//   driver was in fact ticking. A gap longer than the threshold contributes NOTHING (the loop was down
+//   ⇒ 0 available slots), and is reported as `downtimeHours`.
+// * coveredHours = window hours the carrier can WITNESS (window minus the head/tail it does not reach);
+//   `uncoveredHours` is reported separately and is NEVER turned into lost capacity — a carrier that
+//   starts late is a measurement gap, not a driver outage (hard rule 3b). `capacityPerHour` is
+//   slotHours / coveredHours, so a late-starting carrier cannot masquerade as a starved arm.
+// * cpuPsiAvg10 = mean of the suite-load sampler's `cpu_stall` (= `/proc/pressure/cpu` `some avg10` %)
+//   over the arm's window. The sampling frame is DECLARED: the sampler only runs while a full suite is
+//   active, so this is a mean over the loaded periods, ⛔ not a whole-window mean; `psiSampledHours` and
+//   `psiWindowCoverage` are published so the bias is visible.
+// * verdict = comparable | not-comparable, on TWO axes, each judged by an EXISTING authority rather
+//   than a new threshold:
+//     - slot parity: |capacityPerHourRatio − 1| ≤ GOAL918_EXIT_THRESHOLD (the goal's own significance
+//       bar: a capacity difference smaller than the effect the goal calls real cannot manufacture it);
+//     - psi parity: both arms land in the SAME production capacity band (`computeDesiredBand` from
+//       cap-from-gate.ts — the function the resource gate itself uses to shrink capacity). A band
+//       difference means the dispatcher's own policy would have treated the two windows differently.
+//   `not-comparable` is a real answer, not a failure: AC-983 then forbids attributing a throughput
+//   difference to the change, which is exactly what "confounded" means.
+export const CAPACITY_CARRIER_REL = ".quay/outer-round.jsonl";
+/** The suite-load sampler's file prefix (`<state-dir>/suite-load-<runId>.jsonl`, 1 Hz while a suite runs). */
+export const PSI_CARRIER_PREFIX = "suite-load-";
+export const PSI_CARRIER_SUFFIX = ".jsonl";
+/** A gap of more than this many MEDIAN round gaps is not a live round: the driver was down. */
+export const MAX_MISSED_ROUNDS = 10;
+/** Below this share of the arm window, the carrier cannot characterize the arm ⇒ not-evaluated. */
+export const MIN_CAPACITY_COVERAGE_RATIO = 0.5;
+/** Below this many 1 Hz PSI readings in an arm, its mean is a point, not a reading ⇒ not-evaluated. */
+export const MIN_PSI_SAMPLES = 60;
+/** The three values `verdict` can take. `null` (not evaluated) is deliberately NOT one of them. */
+export const CAPACITY_VERDICTS = ["comparable", "not-comparable"] as const;
+export type CapacityVerdict = (typeof CAPACITY_VERDICTS)[number];
+
+/** AC-983's own named reasons — kept OUT of `REASON` because they are orthogonal to the carrier's
+ *  top-level `evaluated` (like `producerBinding.reason`): a capacity reading that could not be taken
+ *  must not flip the headline metric's evaluated state. */
+export const CAPACITY_REASON = {
+  roundCarrierMissing: "capacity-carrier-missing",
+  roundCarrierUnreadable: "capacity-carrier-unreadable",
+  roundCarrierNotCovering: "capacity-carrier-not-covering-window",
+  noRoundSamples: "capacity-no-round-samples",
+  poolWidthUnreadable: "capacity-pool-width-unreadable",
+  psiSeriesMissing: "capacity-psi-series-missing",
+  psiSamplesInsufficient: "capacity-psi-samples-insufficient",
+  slotHoursNotPositive: "capacity-slot-hours-not-positive",
+} as const;
+export type CapacityReasonToken = (typeof CAPACITY_REASON)[keyof typeof CAPACITY_REASON];
+
 /** Quantize a rate to the artifact's published precision. */
 export function quantizeArtifactRate(value: number): number {
   const f = 10 ** BASELINE_RATE_DECIMALS;
@@ -202,7 +292,7 @@ export const REASON = {
 export type ReasonToken = (typeof REASON)[keyof typeof REASON];
 
 const USAGE =
-  "usage: throughput-ab.ts --out <file> [--root <dir>] [--baseline-artifact <file>] [--now <ISO>] " +
+  "usage: throughput-ab.ts --out <file> [--root <dir>] [--carriers-root <dir>] [--baseline-artifact <file>] [--now <ISO>] " +
   "[--seed <number>] [--iterations <number>] [--json] [--no-write] [--force] [--help]";
 
 // ── arm readings ─────────────────────────────────────────────────────────────────────────────────
@@ -2588,6 +2678,553 @@ function exitThresholdLabel(): string {
   return `+${Number((GOAL918_EXIT_THRESHOLD * 100).toFixed(2))}%`;
 }
 
+// ── AC-983 · the capacity reading (readers + arm/verdict derivation) ────────────────────────────
+
+/** One round sample of the capacity carrier: WHEN the driver ticked (and, for disclosure, the pool
+ *  width that was in effect). */
+export interface CapacityRoundSample {
+  tsMs: number;
+  cap: number;
+}
+
+/** One carrier read, with the coverage witness kept separate from the in-window sample set (a carrier
+ *  that starts late cannot witness an earlier window — that is a measurement gap, not a 0). */
+export interface CapacityCarrierRead {
+  path: string;
+  evaluated: boolean;
+  reason: CapacityReasonToken | null;
+  detail: string | null;
+  lineCount: number;
+  malformedLines: number;
+  undatedLines: number;
+  /** Earliest / latest round timestamp anywhere in the FILE. */
+  fileFirstMs: number | null;
+  fileLastMs: number | null;
+  /** Rounds whose own timestamp is inside [startMs, endMs). */
+  samples: CapacityRoundSample[];
+}
+
+/** Read `.quay/outer-round.jsonl` into round samples. `cap` is supplied by the caller (the config
+ *  single source) — ⛔ the carrier's own `occupancy.cap` is a hardcoded literal, see the 口径 note. */
+export function readCapacityRounds(root: string, startMs: number, endMs: number, cap: number): CapacityCarrierRead {
+  const file = path.join(root, CAPACITY_CARRIER_REL);
+  const base: CapacityCarrierRead = {
+    path: file,
+    evaluated: false,
+    reason: null,
+    detail: null,
+    lineCount: 0,
+    malformedLines: 0,
+    undatedLines: 0,
+    fileFirstMs: null,
+    fileLastMs: null,
+    samples: [],
+  };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { ...base, reason: CAPACITY_REASON.roundCarrierMissing, detail: `${file}: ${(e as Error).message}` };
+  }
+  const samples: CapacityRoundSample[] = [];
+  let lineCount = 0;
+  let malformedLines = 0;
+  let undatedLines = 0;
+  let firstMs = Number.POSITIVE_INFINITY;
+  let lastMs = Number.NEGATIVE_INFINITY;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    lineCount += 1;
+    let rec: unknown;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      malformedLines += 1;
+      continue;
+    }
+    const tsMs = parseTimeMs((rec as { ts?: unknown } | null)?.ts);
+    if (tsMs === null) {
+      undatedLines += 1;
+      continue;
+    }
+    if (tsMs < firstMs) firstMs = tsMs;
+    if (tsMs > lastMs) lastMs = tsMs;
+    if (tsMs < startMs || tsMs >= endMs) continue;
+    samples.push({ tsMs, cap });
+  }
+  samples.sort((a, b) => a.tsMs - b.tsMs);
+  const readable = lineCount > 0;
+  // Every line torn ⇒ the carrier is UNPARSEABLE, ⛔ not "0 rounds" (硬规则 3b mirror half).
+  const unparseable = samples.length === 0 && malformedLines > 0;
+  return {
+    ...base,
+    evaluated: readable && !unparseable,
+    reason: unparseable
+      ? CAPACITY_REASON.roundCarrierUnreadable
+      : readable
+        ? null
+        : CAPACITY_REASON.roundCarrierUnreadable,
+    detail: unparseable
+      ? `${file}: every line failed JSON.parse`
+      : readable
+        ? null
+        : `${file}: carrier-empty`,
+    lineCount,
+    malformedLines,
+    undatedLines,
+    fileFirstMs: Number.isFinite(firstMs) ? firstMs : null,
+    fileLastMs: Number.isFinite(lastMs) ? lastMs : null,
+    samples,
+  };
+}
+
+/** The PSI series: every `<state-dir>/suite-load-*.jsonl` sample in the window, concatenated. The
+ *  aggregation is the ONE shared `windowMeanStall`/`samplesInWindow` from psi-window-join.ts. */
+export interface PsiSeriesRead {
+  evaluated: boolean;
+  reason: CapacityReasonToken | null;
+  detail: string | null;
+  files: number;
+  malformedLines: number;
+  samples: PsiSample[];
+}
+
+export function readPsiSeries(root: string, startMs: number, endMs: number): PsiSeriesRead {
+  const dir = path.join(root, ".quay");
+  let names: string[] = [];
+  try {
+    names = fs
+      .readdirSync(dir)
+      .filter((n) => n.startsWith(PSI_CARRIER_PREFIX) && n.endsWith(PSI_CARRIER_SUFFIX))
+      .sort();
+  } catch (e) {
+    return {
+      evaluated: false,
+      reason: CAPACITY_REASON.psiSeriesMissing,
+      detail: `${dir}: ${(e as Error).message}`,
+      files: 0,
+      malformedLines: 0,
+      samples: [],
+    };
+  }
+  if (names.length === 0) {
+    return {
+      evaluated: false,
+      reason: CAPACITY_REASON.psiSeriesMissing,
+      detail: `${dir}: no ${PSI_CARRIER_PREFIX}*${PSI_CARRIER_SUFFIX} carrier`,
+      files: 0,
+      malformedLines: 0,
+      samples: [],
+    };
+  }
+  const samples: PsiSample[] = [];
+  let malformedLines = 0;
+  for (const name of names) {
+    const file = path.join(dir, name);
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      malformedLines += 1;
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let rec: Record<string, unknown>;
+      try {
+        const v = JSON.parse(line);
+        if (typeof v !== "object" || v === null || Array.isArray(v)) {
+          malformedLines += 1;
+          continue;
+        }
+        rec = v as Record<string, unknown>;
+      } catch {
+        malformedLines += 1;
+        continue;
+      }
+      const t = rec.t;
+      const cs = rec.cpu_stall;
+      // 硬规则 3b: the sampler writes `null` for an unreadable /proc/pressure/cpu — that is NOT a 0 %
+      // reading and must never enter the mean as one.
+      if (typeof t !== "number" || !Number.isFinite(t)) continue;
+      if (typeof cs !== "number" || !Number.isFinite(cs)) continue;
+      samples.push({ t, cpu_stall: cs });
+    }
+  }
+  samples.sort((a, b) => a.t - b.t);
+  return {
+    evaluated: samples.length > 0,
+    reason: samples.length > 0 ? null : CAPACITY_REASON.psiSeriesMissing,
+    detail: samples.length > 0 ? null : `${dir}: ${PSI_CARRIER_PREFIX}* carriers held no numeric cpu_stall sample`,
+    files: names.length,
+    malformedLines,
+    samples,
+  };
+}
+
+/** One arm's effective-capacity reading. Every numeric field is `null` (⛔ never 0) when its input is
+ *  unreadable: "no capacity measured" and "capacity was zero" must not share a shape. */
+export interface EffectiveCapacityArm {
+  windowStart: string;
+  windowEnd: string;
+  windowHours: number | null;
+  /** Rounds inside the window (the sample behind `poolWidthP50`). */
+  capSamples: number | null;
+  poolWidthP50: number | null;
+  /** Window time the carrier can witness (window minus the head/tail it does not reach). */
+  coveredHours: number | null;
+  /** Covered time during which the driver's rounds were NOT live (a gap > the threshold). */
+  downtimeHours: number | null;
+  /** Covered time during which the driver WAS live — the integration domain of `slotHours`. */
+  liveHours: number | null;
+  /** Window time the carrier cannot witness at all (⚠️ NOT zero capacity — a measurement gap). */
+  uncoveredHours: number | null;
+  coverageRatio: number | null;
+  slotHours: number | null;
+  /** slotHours / coveredHours — comparable across arms of different length. */
+  capacityPerHour: number | null;
+  cpuPsiAvg10: number | null;
+  psiSamples: number | null;
+  /** Wall-clock hours the PSI sampler actually covered (the declared sampling frame). */
+  psiSampledHours: number | null;
+  /** The production capacity band this arm's mean PSI falls in (`computeDesiredBand`). */
+  cpuPsiBand: BandName | null;
+  firstRound: string | null;
+  lastRound: string | null;
+}
+
+export interface EffectiveCapacityBlock {
+  evaluated: boolean;
+  reason: CapacityReasonToken | null;
+  detail: string | null;
+  /** `null` ⇔ not evaluated — ⛔ the two verdicts never absorb the third state. */
+  verdict: CapacityVerdict | null;
+  /** AC-983's own arithmetic: `arms.candidate.slotHours / arms.baseline.slotHours`, recomputable. */
+  slotHoursRatio: number | null;
+  capacityPerHourRatio: number | null;
+  cpuPsiRatio: number | null;
+  /** The two axis judgements behind `verdict` (published so a reader can audit the conclusion). */
+  axes: { slotParity: boolean | null; psiBandParity: boolean | null; threshold: number };
+  arms: { baseline: EffectiveCapacityArm; candidate: EffectiveCapacityArm };
+  method: Record<string, unknown>;
+}
+
+export interface EffectiveCapacityOptions {
+  root: string;
+  baselineWindowStartMs: number;
+  baselineWindowEndMs: number;
+  candidateWindowStartMs: number;
+  candidateWindowEndMs: number;
+}
+
+/** Median of an ASCENDING numeric series (even n ⇒ mean of the two middles). */
+function medianOf(sorted: readonly number[]): number | null {
+  if (sorted.length === 0) return null;
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+const emptyCapacityArm = (startMs: number, endMs: number): EffectiveCapacityArm => ({
+  windowStart: isoOf(startMs),
+  windowEnd: isoOf(endMs),
+  windowHours: null,
+  capSamples: null,
+  poolWidthP50: null,
+  coveredHours: null,
+  downtimeHours: null,
+  liveHours: null,
+  uncoveredHours: null,
+  coverageRatio: null,
+  slotHours: null,
+  capacityPerHour: null,
+  cpuPsiAvg10: null,
+  psiSamples: null,
+  psiSampledHours: null,
+  cpuPsiBand: null,
+  firstRound: null,
+  lastRound: null,
+});
+
+/**
+ * One arm. `samples` are already window-filtered and ascending; `extent` is the FILE's own first/last
+ * round (the coverage witness); `liveGapMs` is the SHARED round-gap threshold (one value for both
+ * arms — computing it per arm would let a starved arm widen its own threshold).
+ */
+export function readEffectiveCapacityArm(input: {
+  startMs: number;
+  endMs: number;
+  samples: readonly CapacityRoundSample[];
+  extent: { firstMs: number | null; lastMs: number | null };
+  liveGapMs: number;
+  psiSamples: readonly PsiSample[];
+}): EffectiveCapacityArm {
+  const { startMs, endMs, samples, extent, liveGapMs, psiSamples } = input;
+  if (!(endMs > startMs)) return emptyCapacityArm(startMs, endMs);
+  const windowHours = (endMs - startMs) / HOUR_MS;
+  const arm = emptyCapacityArm(startMs, endMs);
+  arm.windowHours = windowHours;
+
+  // ── pool width ──
+  const caps = samples.map((s) => s.cap);
+  arm.capSamples = samples.length;
+  arm.poolWidthP50 = quantile(caps, 0.5);
+  arm.firstRound = samples.length > 0 ? isoOf(samples[0]!.tsMs) : null;
+  arm.lastRound = samples.length > 0 ? isoOf(samples[samples.length - 1]!.tsMs) : null;
+
+  // ── coverage: what the carrier can WITNESS (a late start is not an outage) ──
+  const first = extent.firstMs;
+  const last = extent.lastMs;
+  if (first !== null && first > startMs) {
+    arm.uncoveredHours = (Math.min(endMs, first) - startMs) / HOUR_MS;
+  }
+  if (last !== null && last < endMs) {
+    arm.uncoveredHours = (arm.uncoveredHours ?? 0) + (endMs - Math.max(startMs, last)) / HOUR_MS;
+  }
+  if (arm.uncoveredHours === null) arm.uncoveredHours = 0;
+  arm.coveredHours = Math.max(0, windowHours - arm.uncoveredHours);
+  arm.coverageRatio = windowHours > 0 ? arm.coveredHours / windowHours : null;
+
+  // ── the live/downtime split: integrate only over time the driver was ticking ──
+  // Segment ends: the covered window edges PLUS every in-window round. A gap ≤ liveGapMs is live; the
+  // excess of a longer gap is downtime (the first liveGapMs of it still counts — the driver could have
+  // been up until then, and crediting it is the CONSERVATIVE direction for a starvation claim).
+  const coveredStartMs = Math.max(startMs, first ?? startMs);
+  const coveredEndMs = Math.min(endMs, last ?? endMs);
+  let liveMs = 0;
+  let downtimeMs = 0;
+  if (arm.coveredHours > 0 && coveredEndMs > coveredStartMs) {
+    const edges = [coveredStartMs, ...samples.map((s) => s.tsMs), coveredEndMs].sort((a, b) => a - b);
+    for (let i = 1; i < edges.length; i++) {
+      const gap = edges[i]! - edges[i - 1]!;
+      if (gap <= liveGapMs) liveMs += gap;
+      else {
+        liveMs += liveGapMs;
+        downtimeMs += gap - liveGapMs;
+      }
+    }
+  }
+  arm.liveHours = liveMs / HOUR_MS;
+  arm.downtimeHours = downtimeMs / HOUR_MS;
+  const pool = arm.poolWidthP50;
+  arm.slotHours = pool === null ? null : pool * arm.liveHours;
+  arm.capacityPerHour = pool === null || !arm.coveredHours ? null : (pool * arm.liveHours) / arm.coveredHours;
+
+  // ── CPU PSI (the ONE shared window aggregation) ──
+  // ⚠️ The arm windows in THIS carrier are HALF-OPEN ([start, end)) — the same edges `readArmWindow`
+  // uses, which is what keeps the two arms exclusive. `samplesInWindow`'s own window is closed at the
+  // end (psi-window-join's single-file contract), so the sample set is pre-filtered to the half-open
+  // arm HERE and then aggregated by the shared function: one convention per layer, no sample counted
+  // in both arms.
+  const armPsi = psiSamples.filter((s) => s.t >= startMs && s.t < endMs);
+  const inWindow = samplesInWindow([...armPsi], startMs, endMs);
+  arm.psiSamples = inWindow.length;
+  arm.cpuPsiAvg10 = inWindow.length >= MIN_PSI_SAMPLES ? windowMeanStall([...armPsi], startMs, endMs) : null;
+  // Sampled wall time: the distinct seconds carrying a reading (the sampler ticks at ~1 Hz, so the
+  // count of distinct seconds IS the sampled time — ⛔ not the sample count / 3600, which assumes 1 Hz).
+  arm.psiSampledHours =
+    inWindow.length === 0
+      ? null
+      : new Set(inWindow.map((s) => Math.floor(s.t / 1000))).size / 3600;
+  arm.cpuPsiBand = arm.cpuPsiAvg10 === null ? null : computeDesiredBand(arm.cpuPsiAvg10);
+  return arm;
+}
+
+/** Build AC-983's block. Pure except for fs/`drivers.yml` READS — it never writes. */
+export function buildEffectiveCapacity(opts: EffectiveCapacityOptions): EffectiveCapacityBlock {
+  const root = path.resolve(opts.root);
+  const unionStart = Math.min(opts.baselineWindowStartMs, opts.candidateWindowStartMs);
+  const unionEnd = Math.max(opts.baselineWindowEndMs, opts.candidateWindowEndMs);
+
+  // Pool width: the config SINGLE SOURCE, read live. An unreadable drivers.yml falls back to
+  // driver-config's own default (the same conservative fallback dispatch uses), so this can never be
+  // null on a readable install — but it is still a READING of a config file, not a code constant.
+  let pool = 0;
+  let poolDetail: string | null = null;
+  try {
+    pool = driverCap(root, "worker");
+  } catch (e) {
+    poolDetail = `driverCap(${root},"worker") threw: ${(e as Error).message}`;
+  }
+  const poolOk = Number.isInteger(pool) && pool >= 1;
+
+  const rounds = readCapacityRounds(root, unionStart, unionEnd, poolOk ? pool : 0);
+  const psi = readPsiSeries(root, unionStart, unionEnd);
+
+  // ONE round-gap threshold for BOTH arms, derived from the carrier's own cadence (median is robust:
+  // an outage contributes a few large gaps, the median does not move).
+  const gaps: number[] = [];
+  for (let i = 1; i < rounds.samples.length; i++) gaps.push(rounds.samples[i]!.tsMs - rounds.samples[i - 1]!.tsMs);
+  const medianGapMs = medianOf(gaps.sort((a, b) => a - b));
+  const liveGapMs = medianGapMs === null ? null : medianGapMs * MAX_MISSED_ROUNDS;
+  const extent = { firstMs: rounds.fileFirstMs, lastMs: rounds.fileLastMs };
+
+  const mkArm = (startMs: number, endMs: number): EffectiveCapacityArm => {
+    if (liveGapMs === null || !poolOk) return emptyCapacityArm(startMs, endMs);
+    const inArm = rounds.samples.filter((s) => s.tsMs >= startMs && s.tsMs < endMs);
+    return readEffectiveCapacityArm({
+      startMs,
+      endMs,
+      samples: inArm,
+      extent,
+      liveGapMs,
+      psiSamples: psi.samples,
+    });
+  };
+  const baseline = mkArm(opts.baselineWindowStartMs, opts.baselineWindowEndMs);
+  const candidate = mkArm(opts.candidateWindowStartMs, opts.candidateWindowEndMs);
+
+  // ── 3b: name the FIRST thing that made the reading impossible; never report a healthy-shape 0 ──
+  const fail = (token: CapacityReasonToken, detail: string) => ({
+    evaluated: false,
+    reason: token,
+    detail,
+    verdict: null,
+    slotHoursRatio: null,
+    capacityPerHourRatio: null,
+    cpuPsiRatio: null,
+    axes: { slotParity: null, psiBandParity: null, threshold: GOAL918_EXIT_THRESHOLD },
+    arms: { baseline, candidate },
+    method: capacityMethod(rounds, psi, liveGapMs, medianGapMs, pool, root),
+  });
+  if (!poolOk) {
+    return fail(CAPACITY_REASON.poolWidthUnreadable, poolDetail ?? `driverCap(${root},"worker") = ${JSON.stringify(pool)}`);
+  }
+  if (!rounds.evaluated) {
+    return fail(rounds.reason ?? CAPACITY_REASON.roundCarrierUnreadable, rounds.detail ?? rounds.path);
+  }
+  if (rounds.samples.length === 0) {
+    return fail(
+      CAPACITY_REASON.noRoundSamples,
+      `${rounds.path} holds 0 round inside ${isoOf(unionStart)} → ${isoOf(unionEnd)} — the driver's cadence cannot be read`,
+    );
+  }
+  if (!psi.evaluated) {
+    return fail(psi.reason ?? CAPACITY_REASON.psiSeriesMissing, psi.detail ?? "no PSI sample");
+  }
+  for (const [name, arm] of [["baseline", baseline], ["candidate", candidate]] as const) {
+    if (arm.windowHours === null || !(arm.windowHours > 0)) {
+      return fail(
+        CAPACITY_REASON.roundCarrierNotCovering,
+        `${name} arm: ${arm.windowStart} → ${arm.windowEnd} is not a positive interval — capacity cannot be ` +
+          `integrated over an empty window`,
+      );
+    }
+    if (arm.coverageRatio === null || arm.coverageRatio < MIN_CAPACITY_COVERAGE_RATIO) {
+      return fail(
+        CAPACITY_REASON.roundCarrierNotCovering,
+        `${name} arm: the round carrier covers ${fmtHours(arm.coveredHours)} of ${fmtHours(arm.windowHours)} ` +
+          `(${fmtPct(arm.coverageRatio)}) < floor ${fmtPct(MIN_CAPACITY_COVERAGE_RATIO)} — a carrier that starts late ` +
+          `cannot witness this arm, and its silence is not zero capacity`,
+      );
+    }
+    if (arm.cpuPsiAvg10 === null) {
+      return fail(
+        CAPACITY_REASON.psiSamplesInsufficient,
+        `${name} arm: ${arm.psiSamples ?? 0} PSI reading(s) < floor ${MIN_PSI_SAMPLES} — a mean over fewer points is a point, not a reading`,
+      );
+    }
+    // AC-983's own arithmetic divides the two arms' slot-hours, so a zero/absent slot reading on
+    // either side leaves no ratio to reconcile: the block says NOT-EVALUATED rather than emitting a
+    // ratio the criterion would have to reject as non-numeric (硬规则 3b).
+    if (arm.slotHours === null || !(arm.slotHours > 0)) {
+      return fail(
+        CAPACITY_REASON.slotHoursNotPositive,
+        `${name} arm: slotHours=${JSON.stringify(arm.slotHours)} is not a positive number (poolWidth=` +
+          `${JSON.stringify(arm.poolWidthP50)}, liveHours=${JSON.stringify(arm.liveHours)}) — the arm carried no ` +
+          `available slot-hour to compare`,
+      );
+    }
+  }
+
+  // ── the two axes, each judged by an EXISTING authority ──
+  const slotRatio = ratioOf(candidate.capacityPerHour, baseline.capacityPerHour);
+  const psiRatio = ratioOf(candidate.cpuPsiAvg10, baseline.cpuPsiAvg10);
+  const slotParity = slotRatio === null ? null : Math.abs(slotRatio - 1) <= GOAL918_EXIT_THRESHOLD;
+  const psiBandParity =
+    baseline.cpuPsiBand === null || candidate.cpuPsiBand === null
+      ? null
+      : baseline.cpuPsiBand === candidate.cpuPsiBand;
+  const verdict: CapacityVerdict | null =
+    slotParity === null || psiBandParity === null
+      ? null
+      : slotParity && psiBandParity
+        ? "comparable"
+        : "not-comparable";
+  if (verdict === null) {
+    return fail(CAPACITY_REASON.noRoundSamples, "one of the two capacity axes could not be judged");
+  }
+
+  return {
+    evaluated: true,
+    reason: null,
+    detail: null,
+    verdict,
+    slotHoursRatio: ratioOf(candidate.slotHours, baseline.slotHours),
+    capacityPerHourRatio: slotRatio,
+    cpuPsiRatio: psiRatio,
+    axes: { slotParity, psiBandParity, threshold: GOAL918_EXIT_THRESHOLD },
+    arms: { baseline, candidate },
+    method: capacityMethod(rounds, psi, liveGapMs, medianGapMs, pool, root),
+  };
+}
+
+const ratioOf = (num: number | null, den: number | null): number | null =>
+  num === null || den === null || den === 0 ? null : num / den;
+const fmtHours = (v: number | null): string => (v === null ? "NOT-EVALUATED" : `${v.toFixed(2)}h`);
+const fmtPct = (v: number | null): string => (v === null ? "NOT-EVALUATED" : `${(v * 100).toFixed(1)}%`);
+
+/** The declared 口径, published INSIDE the carrier so a reader audits the rule without this source.
+ *  ⛔ no disposition sentence here: every field is a rule, and every number in it was read at build. */
+function capacityMethod(
+  rounds: CapacityCarrierRead,
+  psi: PsiSeriesRead,
+  liveGapMs: number | null,
+  medianGapMs: number | null,
+  pool: number,
+  root: string,
+): Record<string, unknown> {
+  let outerIntervalMs: number | null = null;
+  try {
+    outerIntervalMs = loadDriverConfig(root).outer.intervalMs;
+  } catch {
+    outerIntervalMs = null;
+  }
+  return {
+    roundCarrier: rounds.path,
+    roundCarrierType: "the resident driver's unconditional per-round record (outer-driver.ts)",
+    roundCarrierRecords: { total: rounds.lineCount, inUnionWindow: rounds.samples.length, malformed: rounds.malformedLines, undated: rounds.undatedLines },
+    poolWidthSource: `driverCap(${root},"worker") = ${pool} — plugin/scripts/drivers.yml via driver-config (the dispatcher's own single source)`,
+    poolWidthRule:
+      "⛔ NOT occupancy.cap from the round carrier: outer-driver.occupancyRoutine invokes slot-refill with a hardcoded " +
+      "`--cap 5`, so that field is a constant shaped like a reading (硬规则 4)",
+    liveGapRule:
+      `a gap between two consecutive rounds > median gap × ${MAX_MISSED_ROUNDS} is not a live round; the threshold is ` +
+      "DERIVED from the carrier's own cadence (median), ⛔ not a host-dependent literal, and ONE value is shared by both arms",
+    liveGapThresholdMs: liveGapMs,
+    medianRoundGapMs: medianGapMs,
+    configuredOuterIntervalMs: outerIntervalMs,
+    slotHoursRule:
+      "Σ poolWidth × liveSegmentHours over the arm's window; a non-live segment contributes 0 available slots and is " +
+      "reported as downtimeHours. capacityPerHour = slotHours / coveredHours, so a LATE-STARTING carrier is a " +
+      "measurement gap (uncoveredHours), never a capacity loss",
+    psiSource:
+      "the suite-load sampler's cpu_stall (= /proc/pressure/cpu `some avg10` %), every suite-load-*.jsonl sample whose " +
+      "own t falls in the arm window; aggregated by the ONE shared windowMeanStall (psi-window-join.ts)",
+    psiSamplingFrame:
+      "samples exist only while a full suite runs ⇒ the arm mean is over the LOADED periods, NOT a whole-window mean; " +
+      "psiSampledHours and psiWindowCoverage are published so the presence bias is visible",
+    psiCarriers: psi.files,
+    psiMalformedLines: psi.malformedLines,
+    psiSampleFloor: MIN_PSI_SAMPLES,
+    capacityCoverageFloor: MIN_CAPACITY_COVERAGE_RATIO,
+    verdictRule: {
+      slotAxis: `|capacityPerHour(candidate)/capacityPerHour(baseline) − 1| ≤ ${GOAL918_EXIT_THRESHOLD} (the goal's own significance bar)`,
+      psiAxis: "both arms fall in the SAME production capacity band (computeDesiredBand, cap-from-gate.ts — the function the resource gate itself uses)",
+      combine: "comparable iff BOTH axes hold; not-comparable otherwise (a null verdict is only used when an axis could not be judged, and then the block is evaluated:false)",
+    },
+  };
+}
+
 // ── the carrier document ─────────────────────────────────────────────────────────────────────────
 
 export interface CarrierOptions {
@@ -2596,6 +3233,11 @@ export interface CarrierOptions {
   nowMs?: number;
   seed?: number;
   iterations?: number;
+  /** AC-983: WHERE the per-arm capacity carriers live. `.quay/*.jsonl` runtime state is gitignored, so a
+   *  task worktree has none of it — the reading must be taken from the workspace that owns the loop.
+   *  Defaults to `root` (production: one and the same workspace). Resolution is the tree's ONE
+   *  convention (`resolveCarrierRoot`: `--carriers-root` → `QUAY_MAIN_CHECKOUT` → `root`). */
+  carriersRoot?: string;
 }
 
 /**
@@ -2668,6 +3310,11 @@ export interface CarrierDoc {
   candidate: ArmReading & { evaluated: boolean; reason: ReasonToken | null; detail: string | null };
   changeAnchor: ChangeAnchorReading;
   bootstrap: BootstrapResult;
+  /** AC-983's capacity half: the same two arms, each window's available slot-hours / pool width / CPU
+   *  PSI, and an explicit comparable|not-comparable verdict. ORTHOGONAL to `evaluated` (like
+   *  `producerBinding`): a capacity reading that cannot be taken must not silently flip the headline
+   *  metric's state — AC-983's own criterion is that reading's consumer. */
+  effectiveCapacity: EffectiveCapacityBlock;
   /** AC-973's guardrail half: the same carrier, the same candidate-arm window, four guards. */
   guardrails: GuardrailsBlock;
   /** AC-976's disposition half: one evidence-derived disposition per GOAL-918 experiment. */
@@ -2692,6 +3339,10 @@ export interface CarrierDoc {
 /** Build the whole two-arm reading. Pure except for git/fs READS — it never writes. */
 export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   const root = path.resolve(opts.root);
+  // AC-983: the per-arm capacity carriers are runtime state under `.quay/` (gitignored), so they are read
+  // from `carriersRoot` — `root` in production (the workspace that owns the loop), an explicit workspace
+  // when this build runs from a task worktree. One resolution convention for the whole tree.
+  const carriersRoot = path.resolve(resolveCarrierRoot(opts.carriersRoot ?? root));
   const artifactPath = path.resolve(opts.baselineArtifact ?? path.join(root, BASELINE_ARTIFACT_REL));
   const nowMs = opts.nowMs ?? Date.now();
   const seed = opts.seed ?? DEFAULT_SEED;
@@ -2793,6 +3444,19 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           bootstrapAssumption(baseline, candidate),
         );
   if (!bootstrap.evaluated && bootstrap.reason) noteReason("bootstrap", bootstrap.reason);
+
+  // ── AC-983's capacity half ──
+  // The SAME baseline window the frozen artifact publishes and the SAME candidate window the arm above
+  // uses (so the capacity and the rate speak about identical intervals). Read AFTER the arms because
+  // the candidate's edges are the clamp's product, and ⛔ NOT folded into `evaluated`: capacity is a
+  // separate judgement with its own consumer (AC-983), carried by its own `evaluated`/`verdict`.
+  const effectiveCapacity = buildEffectiveCapacity({
+    root: carriersRoot,
+    baselineWindowStartMs: Date.parse(baseline.windowStart),
+    baselineWindowEndMs: Date.parse(baseline.windowEnd),
+    candidateWindowStartMs: Date.parse(candidate.windowStart),
+    candidateWindowEndMs: Date.parse(candidate.windowEnd),
+  });
 
   // ── AC-973's guardrail half ──
   // Read on the SAME two arms (the candidate arm's own window edges) and the same production
@@ -2972,6 +3636,10 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     candidate,
     changeAnchor,
     bootstrap,
+    // AC-983 — emitted UNCONDITIONALLY, with its own `evaluated`/`reason`. ⛔ never an omitted block:
+    // omission is indistinguishable from a carrier written before this reading existed, which is the
+    // state AC-983 rejects.
+    effectiveCapacity,
     guardrails,
     experiments,
     goalOutcome,
@@ -3143,11 +3811,17 @@ export function judgeCarrierWrite(
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────
 
 const CLI_SPEC: CliSpec = {
-  usage: "--out <file> [--root <dir>] [--baseline-artifact <file>] [--now <ISO>] [--seed <number>] [--iterations <number>] [--json] [--no-write] [--force]",
+  usage: "--out <file> [--root <dir>] [--carriers-root <dir>] [--baseline-artifact <file>] [--now <ISO>] [--seed <number>] [--iterations <number>] [--json] [--no-write] [--force]",
   minArgs: 0,
   flags: {
     out: { type: "string", description: "artifact path (REQUIRED; use the MAIN checkout's .quay/)" },
     root: { type: "string", description: "repo root the git readings come from (default: cwd)" },
+    "carriers-root": {
+      type: "string",
+      description:
+        "workspace whose .quay/ runtime carriers the capacity reading comes from " +
+        "(default: --root; use it when building from a task worktree, which has no .quay/ carriers)",
+    },
     "baseline-artifact": { type: "string", description: "frozen 72h profile artifact" },
     now: { type: "string", description: "freeze the candidate window end (ISO)" },
     seed: { type: "string", description: "bootstrap seed (default: DEFAULT_SEED)" },
@@ -3181,6 +3855,8 @@ export function main(argv = process.argv.slice(2)): number {
   }
   const rootRaw = typeof parsed.flags.root === "string" ? parsed.flags.root : undefined;
   const root = path.resolve(rootRaw ?? process.cwd());
+  const carriersRootRaw =
+    typeof parsed.flags["carriers-root"] === "string" ? parsed.flags["carriers-root"] : undefined;
   const artifactRaw =
     typeof parsed.flags["baseline-artifact"] === "string" ? parsed.flags["baseline-artifact"] : undefined;
   let nowMs: number | undefined;
@@ -3211,7 +3887,7 @@ export function main(argv = process.argv.slice(2)): number {
     iterations = n;
   }
 
-  const doc = buildCarrier({ root, baselineArtifact: artifactRaw, nowMs, seed, iterations });
+  const doc = buildCarrier({ root, carriersRoot: carriersRootRaw, baselineArtifact: artifactRaw, nowMs, seed, iterations });
   const out = path.resolve(outRaw);
   if (parsed.flags.json) console.log(JSON.stringify(doc, null, 2));
   if (parsed.flags["no-write"]) {
@@ -3242,6 +3918,11 @@ export function main(argv = process.argv.slice(2)): number {
         `ciLow=${doc.bootstrap.ciLow ?? "—"} ` +
         `guardrails=${
           doc.guardrails.evaluated ? (doc.guardrails.satisfied ? "ok" : "violated") : `NOT-EVALUATED (${doc.guardrails.reason})`
+        } ` +
+        `capacity=${
+          doc.effectiveCapacity.evaluated
+            ? `${doc.effectiveCapacity.verdict} (slotHoursRatio=${fmtNum(doc.effectiveCapacity.slotHoursRatio)})`
+            : `NOT-EVALUATED (${doc.effectiveCapacity.reason})`
         } ` +
         `experiments=${
           doc.experiments.evaluated
