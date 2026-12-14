@@ -2761,29 +2761,48 @@ function preMergeNote(task: string, root: string, worktree: string): string {
   const scoped = resolveScopedGateCommand(task, root, worktree);
   const lines = [
     `before exiting, do the pre-merge + scoped-gate step in your worktree:`,
-    `(i) merge develop into your worktree (\`git -C ${worktree} merge --no-edit develop\`) — resolve any conflict with the Edit tool, do NOT skip;`,
+    `(i) merge develop (\`git -C ${worktree} merge --no-edit develop\`) — resolve conflicts with Edit, do NOT skip;`,
+    deadSetStep(worktree),
   ];
   if (scoped.kind === "run") {
     lines.push(
-      `(ii) run the SAME scoped gate the driver's fan-in runs: \`${scoped.argv.join(" ")}\`;`,
-      `(iii) if red, fix and rerun until green;`,
-      `(iv) then record the scoped-gate cache: \`${scopedGateCacheWriteSignature(task, root, worktree)}\`;`,
-      `(v) commit and exit.`,
+      `(iii) run the SAME scoped gate the driver's fan-in runs: \`${scoped.argv.join(" ")}\`;`,
+      `(iv) if red, fix and rerun until green;`,
+      `(v) then record the scoped-gate cache: \`${scopedGateCacheWriteSignature(task, root, worktree)}\`;`,
+      `(vi) commit and exit.`,
     );
   } else if (scoped.kind === "skip") {
     lines.push(
-      `(ii) no scoped gate is declared (${scoped.reason}: the driver's fan-in goes straight to the full suite);`,
-      `(iii) commit and exit.`,
+      `(iii) no scoped gate is declared (${scoped.reason}: the driver's fan-in goes straight to the full suite);`,
+      `(iv) commit and exit.`,
     );
   } else {
     // 声明了但读不懂 ⇒ 本项目不会跑 scoped 门（fan-in 会 fail-closed）；prompt 里如实说明，⛔ 不假装跳过。
     lines.push(
-      `(ii) NOTE: the scoped gate cannot run — ${scoped.reason}`,
-      `(iii) fix loop.scoped_command in .quay/config.yml (or remove it) and re-run; the driver's fan-in fails closed on an unreadable declaration.`,
-      `(iv) commit and exit.`,
+      `(iii) NOTE: the scoped gate cannot run — ${scoped.reason}`,
+      `(iv) fix loop.scoped_command in .quay/config.yml (or remove it) and re-run; the driver's fan-in fails closed on an unreadable declaration.`,
+      `(v) commit and exit.`,
     );
   }
   return lines.join(" ");
+}
+
+/** preMergeNote 的 (ii) 步：退出前的死集裸文件名自检
+ *  （gap-worker-premerge-dead-set-check）。事故形态（2026-12-13 `a219ccf90`）：worker 在测试里以字符串
+ *  字面量 pin 了 `plugin/scripts` 的裸文件名，而该脚本在 `docs/analysis/dead-set-recomputed.json` 的死集
+ *  里 ⇒ `registry-bare-filename-scan --check` 只在 worker 退出后的全量 suite 报红，任务记
+ *  `exited-not-landed`，一整次新会话被花在删那一个字面量上（重派 `04c104e06` 才修）。
+ *  argv 与 fan-in 的 `gateArgv` 【同源】：`kernelSiblingArgv(name)`（源检出 ⇒ raw `.ts` +
+ *  `--experimental-strip-types`；shipped dist ⇒ `dist/<name>.js`；⛔ 不锚在 `root/plugin/scripts`，第三方
+ *  项目没有 `plugin/`，ENOENT 会被读成「跑过了、没数据」，硬规则 3b）。
+ *  三态如实：exit 0 = 通过；exit 1 = 死集脚本被裸文件名 pin（stderr 点名，在本会话内修）；exit 3 = 载体
+ *  缺失/解析不出 ⇒ **未评估**，⛔ 不得当通过。解析不出 sibling ⇒ 如实说，⛔ 不假装跳过。 */
+function deadSetStep(worktree: string): string {
+  const argv = kernelSiblingArgv("registry-bare-filename-scan.ts");
+  if (argv === null) {
+    return `(ii) the dead-set bare-filename check cannot be resolved from this kernel installation (no registry-bare-filename-scan.ts sibling nor its bundled dist) — report it as not-evaluated, ⛔ do not claim it passed;`;
+  }
+  return `(ii) run \`${argv.join(" ")} --check --root ${worktree}\` — exit 1 ⇒ a dead-set script is bare-pinned: fix it here; exit 3 ⇒ not-evaluated (⛔ a pass);`;
 }
 
 /** worker 退出前的 anti-drift Touches 自检（gap-worker-prompt-omits-anti-drift-pre-exit-check-costs-a-
@@ -2815,10 +2834,8 @@ function antiDriftPreExitNote(task: string, root: string, worktree: string): str
   return [
     `ALSO before exiting, run the SAME anti-drift Touches check the driver's fan-in runs as a HARD pre-merge gate:`,
     `\`${argv.join(" ")} --task ${task} --worktree ${worktree} --merge-target ${mergeTarget}\`.`,
-    `It exits 1 naming every file you changed outside the task's declared \`## Touches\`. If it reports a`,
-    `violation, fix it inside THIS session — do NOT exit and let the retry worker pay a whole new session:`,
-    `(a) declare the file in \`## Touches\` **through the task ABI** (\`task_write\`) when the write is genuinely`,
-    `part of the task — a hand edit does not reach fan-in — or (b) revert the stray write.`,
+    `Exit 1 names every file you changed outside the task's \`## Touches\` — fix it in THIS session (⛔ don't burn a retry session):`,
+    `(a) declare the file in \`## Touches\` **through the task ABI** (\`task_write\`) if genuinely part of the task (hand edits don't reach fan-in), or (b) revert the stray write.`,
   ].join(" ");
 }
 
