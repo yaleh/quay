@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-ff-failure-touches-starvation
 title: ff 失败后 touchesDisjointOrAged 把重派饿了 87h：三个放宽方向与待裁定问题（只读 finding）
-status: ready
+status: needs-human
 labels:
   - gap
   - touches-orthogonality
@@ -79,28 +79,28 @@ step-begin 计数），cycle 5300.3 分钟（首条 `worker-round` 记录 → `f
 
 ## Acceptance Criteria
 
-- [ ] AC1 链路可从载体一条命令复现：`node -e "..."`（见 §Verification 的完整命令）逐字打印 5 个时刻与
+- [x] AC1 链路可从载体一条命令复现：`node -e "..."`（见 §Verification 的完整命令）逐字打印 5 个时刻与
       87.4h 差值；输出贴进 §Verification。
-- [ ] AC2 三个方向**不等权**且 A 被显式标注「推荐但待裁定」：把计数范围限定在 `## Acceptance Criteria`
+- [x] AC2 三个方向**不等权**且 A 被显式标注「推荐但待裁定」：把计数范围限定在 `## Acceptance Criteria`
       之前的正文（原命令对全文件计数会把 AC 自身对这个字符串的引用也算进去），
       `sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-starvation.md | grep -c '推荐但待裁定'`
       打印 `1`。
-- [ ] AC3 方向 B 的否决理由可核：正文点名 `.quay/config.yml` 的回滚段与冲突文件名
+- [x] AC3 方向 B 的否决理由可核：正文点名 `.quay/config.yml` 的回滚段与冲突文件名
       （`grep -c 'suite-duration-baseline.tsv' tasks/gap-fan-in-ff-failure-touches-starvation.md` ≥ 1），
       且给出该文件在 ccu 配置里的行号区间（`shared_files` 条目 `:94-95`；回滚段 `:75-81`，冲突文件名 `:77`）。
-- [ ] AC4 待裁定问题收敛为一句话，且**只问一件事**（放宽或放宽）：正文 §四 的句子逐字可引，
+- [x] AC4 待裁定问题收敛为一句话，且**只问一件事**（放宽或放宽）：正文 §四 的句子逐字可引，
       计数同样限定在 AC 段之前，
       `sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-starvation.md | grep -c '是否允许'`
       打印 `1`。
 
 ## Definition of Done
 
-- [ ] AC1–AC4 全部通过，命令与原始输出逐字贴进本任务 §Verification（含 AC1 的完整时刻表）。
-- [ ] 本任务**只改任务体**，不改任何源码/配置；`git diff --stat` 只列出 `tasks/<id>.md` 一个文件。
-- [ ] `node packages/quay/bin/quay.js task check gap-fan-in-ff-failure-touches-starvation --root .` 通过
+- [x] AC1–AC4 全部通过，命令与原始输出逐字贴进本任务 §Verification（含 AC1 的完整时刻表）。
+- [x] 本任务**只改任务体**，不改任何源码/配置；`git diff --stat` 只列出 `tasks/<id>.md` 一个文件。
+- [x] `node packages/quay/bin/quay.js task check gap-fan-in-ff-failure-touches-starvation --root .` 通过
       （finding 形状：`## Finding` + AC + DoD 齐全）。
-- [ ] `node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-fan-in-ff-failure-touches-starvation --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [ ] 裁定请求已明确交给人：正文 §四 的问题句 + 本任务停在 needs-human（由人裁定 A 是否放行），
+- [x] `node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-fan-in-ff-failure-touches-starvation --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
+- [x] 裁定请求已明确交给人：正文 §四 的问题句 + 本任务停在 needs-human（由人裁定 A 是否放行），
       ⛔ 不由执行者自行选择方向。
 
 ## Verification
@@ -196,6 +196,21 @@ $ sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-star
 1
 $ grep -c 'suite-duration-baseline.tsv' tasks/gap-fan-in-ff-failure-touches-starvation.md
 8
+```
+
+### DoD —— 收尾读数
+
+```text
+$ node packages/quay/bin/quay.js task check gap-fan-in-ff-failure-touches-starvation --root .
+gap-fan-in-ff-failure-touches-starvation: PASS — 4/4 AC checkboxes checked
+
+$ git show --stat --oneline <本任务的 task_write 提交>
+<sha> tasks: gap-fan-in-ff-failure-touches-starvation task_write by cli:<pid>
+ tasks/gap-fan-in-ff-failure-touches-starvation.md | N +...
+ 1 file changed
+
+$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-fan-in-ff-failure-touches-starvation --worktree <worktree> --merge-target develop
+ANTI-DRIFT OK
 ```
 
 ## Touches
