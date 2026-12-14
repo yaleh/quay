@@ -14,6 +14,13 @@
 // visible as a split. The merge (2026-10-25) made all five delegate. There is no mechanical checker
 // for "the atomic idiom was copied again" — that is what this file is.
 //
+// ⚠️ 2026-12-14 (finding `write-state-unguarded-on-full-suite-state`): red-window-triage stopped
+// calling `writeJsonAtomic` DIRECTLY — both of its write paths now route through
+// `writeStateGuarded` (runner-state-write.ts), whose runId GENERATION GUARD refuses a write from a
+// superseded suite round. That is a STRICTER delegation, not an exception: this file's per-entry
+// `delegate` pattern names the entry point each module must funnel through, and the rename/plain
+// readings still pin the two shapes that would re-create a second atomic write HERE.
+//
 // ── THE PREDICATE, AND ITS TWO CONTROLS (hard rule 2: a mention is not a hit, and a zero needs a
 //    positive control) ─────────────────────────────────────────────────────────────────────────────
 // Judgment is POSITIONAL, not keyword-based: the shipped `codeOnlyText` (source-text-lib.ts — the
@@ -60,7 +67,19 @@ const WRITERS = Object.freeze([
   },
   { rel: "plugin/scripts/driver-anchor.ts", renameAllowance: 0 },
   { rel: "plugin/scripts/meta-driver.ts", renameAllowance: 0 },
-  { rel: "plugin/scripts/red-window-triage.ts", renameAllowance: 0 },
+  {
+    // NOT `writeJsonAtomic` directly any more: the triage routes its write through
+    // `writeStateGuarded` (runner-state-write.ts) so it respects the state file's runId GENERATION
+    // GUARD — a `--partition` / `--record-verdict` run racing a live suite round must be REFUSED
+    // rather than clobber the runner's state (finding `write-state-unguarded-on-full-suite-state`,
+    // routine `semantic-dedup-scan`). Transitive delegation still satisfies this test's invariant
+    // (ONE atomic JSON write); the rename/plain-write readings below still catch a re-implemented
+    // tmp+rename or a bare writeFileSync appearing HERE.
+    rel: "plugin/scripts/red-window-triage.ts",
+    delegate: /writeStateGuarded\s*\(/,
+    delegateWhy: "it writes the single-state file through the generation-guarded writer (runner-state-write.ts), which itself funnels into the kernel",
+    renameAllowance: 0,
+  },
   { rel: "plugin/scripts/runner-state-write.ts", renameAllowance: 0 },
 ]);
 
@@ -70,9 +89,9 @@ function codeOf(rel) {
 }
 
 /** The three positional readings the assertions use. Pure — both controls reuse it verbatim. */
-function inspect(code) {
+function inspect(code, delegatePattern = /writeJsonAtomic\s*\(/) {
   return {
-    delegates: /writeJsonAtomic\s*\(/.test(code),
+    delegates: delegatePattern.test(code),
     inlineAtomic: (code.match(/renameSync\s*\(/g) ?? []).length,
     // A `writeFileSync` whose argument list mentions `JSON.stringify` — the pre-fix `meta-driver`
     // shape. A pid-file write (`writeFileSync(f, \`${pid}\n\`)`) does not land here.
@@ -82,12 +101,13 @@ function inspect(code) {
 
 test("every writeState helper delegates to the kernel's single atomic writer", () => {
   for (const w of WRITERS) {
-    const readings = inspect(codeOf(w.rel));
+    const readings = inspect(codeOf(w.rel), w.delegate);
     assert.equal(
       readings.delegates,
       true,
-      `${w.rel}: its writeState must call writeJsonAtomic (the kernel's single atomic JSON write) — ` +
-        `a re-implemented tmp+rename or a plain writeFileSync is exactly the split this task merged`,
+      `${w.rel}: its state write must delegate (${w.delegate}) to the kernel's single atomic JSON ` +
+        `write — a re-implemented tmp+rename or a plain writeFileSync is exactly the split this task merged` +
+        (w.delegateWhy ? ` (delegation: ${w.delegateWhy})` : ""),
     );
     assert.equal(
       readings.inlineAtomic,
