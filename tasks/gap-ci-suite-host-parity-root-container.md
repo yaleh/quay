@@ -96,3 +96,11 @@ goal_ac: AC-265
 - plugin/scripts/full-suite-runner.ts
 - .github/workflows/ci.yml
 - .github/runner/gh-runner-quay.service
+
+## Blocker
+
+**2026-12-14T03:43:20.766Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 2/5，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：d183a6a6-85e3-4afc-b7bd-8379515c30e4

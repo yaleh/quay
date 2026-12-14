@@ -214,15 +214,26 @@ export function writeClaudeSettings(dst: string, pluginName: string): void {
 /**
  * The closed set (SPEC §6) — the exact relative paths a quay-init laydown may write.
  *
- * The Claude surface (`.quay/*` / `.gitignore` / `.claude/*`) plus the USER-SPACE host surface:
- * `AGENTS.md` (the resident guide) and the `.agents/skills` workspace fallback directory.
+ * The Claude surface (`.quay/*` / `.gitignore` / `.claude/*`) plus the host surface: `AGENTS.md`
+ * (the resident guide), the `.agents/skills` workspace fallback directory, and `.codex/config.toml`
+ * (the CONDITIONAL Codex project config — see below).
  *
- * ⛔ `.codex/config.toml` is NOT a member (2026-12-07 decision): the quay MCP server is supplied by
- * the USER-LEVEL host plugin, and a project-scoped `[mcp_servers.quay]` table pins a second server
- * definition (a stale cache path, or a relative path that does not resolve) that create-if-absent
- * can never converge. `quay init` therefore writes no project-level MCP registration and no
- * `default_tools_approval_mode`. The repo's OWN tracked `.codex/config.toml` is dogfood
- * configuration, not an init laydown.
+ * ── `.codex/config.toml` — RECONCILED policy (AC-932, 2026-12-14; supersedes the 2026-12-07
+ * "never a member" wording without relaxing either ruling) ──
+ * The 2026-12-07 decision forbids a SECOND, drifting SERVER DEFINITION — a project-scoped
+ * `command`/`args` pair pinning a stale cache path or a relative path that does not resolve, which
+ * create-if-absent can never converge. It does NOT forbid the file: `plugin/hosts.json` declares
+ * the allowed shape (`mcp.projectConfig` + `mcp.projectAllowedKeys = ["cwd",
+ * "default_tools_approval_mode"]`). So:
+ *   · user-level quay MCP PROVIDED on this machine ⇒ NO project file is written (the server is
+ *     supplied once at user scope; today's behaviour is preserved);
+ *   · user-level quay MCP ABSENT ⇒ a MINIMAL project file is written, carrying only
+ *     `projectAllowedKeys` — `cwd = "."`, project-root-relative, never an absolute host path — and
+ *     never `command`/`args` (see `generateCodexProjectConfig`);
+ *   · the user-level reading could not be made ⇒ NOT-EVALUATED: nothing is written and the caller
+ *     reports why (硬规则 3b — "could not look" is not "absent").
+ * The repo's OWN tracked `.codex/config.toml` stays dogfood configuration (it pins the vendored
+ * build); it is not produced by this step.
  *
  * ⛔ This array is the SINGLE source the auto-commit staged-paths and the up-front "closed set:"
  * banner derive from — a second literal list of the same items drifts (硬规则 5b).
@@ -235,6 +246,7 @@ export const CLOSED_SET_ITEMS: readonly string[] = [
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
+  ".codex/config.toml",
   ".agents/skills",
   "AGENTS.md",
 ];
@@ -286,6 +298,101 @@ export function closedSetReport(root: string, before: Record<string, string>): C
     else state = "written";
     return { item, state };
   });
+}
+
+/** Read one `[<section>]` table's body (lines until the next table header), or null when absent. */
+function extractTomlSection(text: string, section: string): string | null {
+  const lines = text.split("\n");
+  let collecting = false;
+  const body: string[] = [];
+  for (const line of lines) {
+    const header = line.match(/^\s*\[([^\]]+)\]\s*$/);
+    if (header) {
+      if (collecting) break;
+      collecting = header[1] === section;
+      continue;
+    }
+    if (collecting) body.push(line);
+  }
+  return collecting || body.length > 0 ? body.join("\n") : null;
+}
+
+/**
+ * The USER-LEVEL Codex MCP reading — `present` / `absent` / `not-evaluated`, never a boolean
+ * (硬规则 3b: "could not read the user-level config" must not share its output with "there is no
+ * user-level config", because the caller WRITES a project file only on `absent`).
+ *
+ * It reads ONLY the user-level carrier (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`)
+ * — a project-scoped file is the thing being decided, never evidence about the user level. A
+ * user-level quay MCP exists when either the user-level plugin is enabled
+ * (`[plugins."quay@quay-local"] enabled = true` — the declaration host-doctor reads) or the
+ * user-level `[mcp_servers.quay]` table declares a `command` (a directly registered server).
+ */
+export interface CodexUserLevelReading {
+  state: "present" | "absent" | "not-evaluated";
+  configPath: string;
+  detail: string;
+}
+
+export function codexUserLevelMcpReading(homeDir?: string): CodexUserLevelReading {
+  const home = homeDir && homeDir !== "" ? homeDir : process.env.HOME || os.homedir();
+  const codexHome =
+    process.env.CODEX_HOME && process.env.CODEX_HOME !== "" ? process.env.CODEX_HOME : path.join(home, ".codex");
+  const configPath = path.join(codexHome, "config.toml");
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configPath, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "unknown";
+    return code === "ENOENT"
+      ? { state: "absent", configPath, detail: `no user-level Codex config at ${configPath}` }
+      : { state: "not-evaluated", configPath, detail: `cannot read ${configPath} (${code})` };
+  }
+  const pluginEnabled = /\[plugins\."?quay@quay-local"?\][^\n]*\n(?:[^\n]*\n)*?enabled\s*=\s*true/.test(raw);
+  const server = extractTomlSection(raw, "mcp_servers.quay");
+  const hasCommand = server !== null && /^\s*command\s*=/m.test(server);
+  if (pluginEnabled || hasCommand) {
+    return {
+      state: "present",
+      configPath,
+      detail: pluginEnabled
+        ? `quay@quay-local enabled at user scope in ${configPath}`
+        : `user-level [mcp_servers.quay] declares a command in ${configPath}`,
+    };
+  }
+  return { state: "absent", configPath, detail: `no quay MCP at user scope in ${configPath}` };
+}
+
+/**
+ * The `.codex/config.toml` content `quay init` lays down WHEN — and only when — no user-level quay
+ * MCP was detected (`codexUserLevelMcpReading` returned `absent`).
+ *
+ * ⛔ It declares NO `command`/`args`. Re-declaring the server here is the second, drifting
+ * definition the 2026-12-07 decision forbids (a stale cache path, or a relative path that does not
+ * resolve), and create-if-absent can never converge it. Only the keys `plugin/hosts.json` lists
+ * under `mcp.projectAllowedKeys` may appear: `cwd` (`"."` — project-root-relative, resolved against
+ * the directory codex is launched from; never an absolute host path, which pins one checkout and
+ * reds every other machine) and `default_tools_approval_mode` (deliberately NOT written: this
+ * machine does not use it). `packages/quay/test/init.test.mjs` binds the emitted keys to
+ * `projectAllowedKeys`, so a key added here without a declaration edit reds the suite.
+ */
+export function generateCodexProjectConfig(): string {
+  return [
+    "# Project-scoped Codex configuration, laid down by `quay init` — see AGENTS.md.",
+    "#",
+    "# The quay MCP server is supplied ONCE at USER scope by the installed host plugin. This file",
+    "# therefore declares NO `command`/`args`: a project-scoped server definition would pin a second,",
+    "# drifting path that create-if-absent can never converge (2026-12-07 decision). Only the keys",
+    "# declared under `mcp.projectAllowedKeys` in `plugin/hosts.json` may appear here.",
+    "#",
+    "# `quay init` writes this file ONLY when no user-level quay MCP is provided on this machine.",
+    "# `cwd` is project-root-relative (\".\" = the directory codex is launched from), never an",
+    "# absolute host path: a pinned absolute path breaks every other checkout.",
+    "",
+    "[mcp_servers.quay]",
+    'cwd = "."',
+    "",
+  ].join("\n");
 }
 
 /** Read the plugin's `name` from its manifest (the `.claude/settings.json` enable key's first half). */
@@ -528,17 +635,20 @@ function upgradeAndTrustSteps(): string[] {
  *
  * DETECTION COMES FIRST, like the Claude step-0 check: `codex mcp list` already surfacing a `quay`
  * row means a user-level plugin supplies the server, and a project-scoped `.codex/config.toml`
- * `[mcp_servers.quay]` would pin a SECOND definition (a stale cache path or a non-resolving relative
- * path) that create-if-absent can never converge (2026-12-07 decision). The steps therefore install
- * a user-level plugin + the stable dist, never a project config.
+ * `[mcp_servers.quay]` declaring `command`/`args` would pin a SECOND definition (a stale cache path
+ * or a non-resolving relative path) that create-if-absent can never converge (2026-12-07 decision).
+ * `quay init` follows the same rule mechanically (`codexUserLevelMcpReading`): a user-level quay MCP
+ * ⇒ no project file; none detected ⇒ a minimal `cwd`-only project config
+ * (`generateCodexProjectConfig`). The steps below only install the user-level plugin + the stable
+ * dist — never a server re-declaration.
  */
 function codexInstallSteps(): string[] {
   return [
     "",
     "── 2. Codex ─────────────────────────────────────────────────────────────────────",
     "  # DETECT FIRST — a user-level quay plugin serves every project on this machine. If this prints",
-    "  # a row, do NOT create a project `.codex/config.toml` [mcp_servers.quay] table (that re-declares",
-    "  # the server per project and drifts from the user-level install):",
+    "  # a row, do NOT create a project `.codex/config.toml` `[mcp_servers.quay]` table that re-declares",
+    "  # `command`/`args` (that is the second, drifting server definition):",
     "  codex mcp list 2>/dev/null | grep -q '^quay' && echo \"quay MCP already supplied at user scope\"",
     "  #",
     "  # INSTALL (only when the detection above found nothing): the stable dist the server spawns, then",

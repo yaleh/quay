@@ -378,6 +378,19 @@ test('host-doctor: a consumer project re-declaring command/args is red; no [mcp_
   assert.equal(s['codex.consumerProjectMcp'], 'passed', 'no table is the desired consumer state — an explicit pass, not a missing check')
 })
 
+test('host-doctor: the cwd-only project table `quay init` lays (AC-932 arm B) is GREEN, both keys allowed', () => {
+  // The AC-932 reconciliation (2026-12-14): when no user-level quay MCP is detected, `quay init`
+  // lays `.codex/config.toml` carrying ONLY `mcp.projectAllowedKeys` — `cwd`, project-relative.
+  // That shape must read green here, or the checker would red the very file init is told to write.
+  const m = makeMachine()
+  writeFile(path.join(m.ws, '.codex', 'config.toml'), '[mcp_servers.quay]\ncwd = "."\n')
+  const ok = runDoctor({ home: m.home, workspace: m.ws, host: 'codex', pathEnv: m.bin })
+  const s = states(ok, 'codex')
+  assert.equal(s['codex.consumerProjectMcp'], 'passed', 'allowed keys only ⇒ no server re-declaration')
+  assert.equal(s['codex.workspaceCwd'], 'passed', 'a project-relative "." resolves from the workspace root')
+  assert.equal(s['codex.workspaceApproval'], 'passed', 'default_tools_approval_mode must stay absent')
+})
+
 // ── the quay dev workspace: vendored build + the version-skew reading ────────────────────────
 
 test('host-doctor: dev workspace must spawn the vendored build — TS source is red, the vendored path is green', () => {

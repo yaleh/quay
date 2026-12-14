@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-203
 title: "freshness-refresh: Newest carrier record is 2026-12-11T12:00:41Z (age
   60.31h, d=118 of K=200); at the measured worst-hour rate of 54 delivery-face
   commits/h the remaining 82 commit"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
