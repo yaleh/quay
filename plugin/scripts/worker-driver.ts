@@ -5335,6 +5335,10 @@ export function renderWorkerPacket(p: WorkerPacket): string {
     antiDriftArgv === null
       ? `run the SAME anti-drift Touches HARD pre-merge gate fan-in runs — it is NOT resolvable here (no anti-drift-touches-check.ts sibling nor dist) and fan-in fails closed ⇒ make sure EVERY changed file is declared in \`## Touches\`;`
       : `run the SAME anti-drift Touches hard pre-merge gate fan-in runs: \`${antiDriftArgv.join(" ")} --task ${p.task} --worktree WT --merge-target ${resolveTaskMergeTarget(p.task, p.root)}\` — exit 1 names every file outside \`## Touches\`; fix in-session via \`task_write\` or revert;`;
+  // gap-worker-premerge-dead-set-check：本 compact 渲染面【未加】dead-set 裸文件名步——它的大小判据
+  // （≥25% token 降幅）钉在 plugin/test/worker-driver-retry-classification.test.mjs，那个夹具不在该
+  // 任务的 Touches 里；packet 模式又是 opt-in（缺省关闭）。该形态的兜底由 fan-in 的 dead-set-check
+  // step 承担（不依赖 prompt，秒级 red）。若将来让本渲染面也露出它，须连同该判据一起改。
   const acClause = `verify every AC and record it ONLY via the ABI — \`task_check\` then \`task_write\` the \`## Acceptance Criteria\` with \`- [x]\`; ⛔ do NOT hand-edit the \`- [ ]\`/\`- [x]\` checkboxes — \`task_write\` commits \`tasks/<id>.md\` branch-aware and ac-precheck burns the run on an unchecked AC;`;
   const darkAxisClause = `ADR-007 dark axis — \`task_write\` a LINE-START numeric L_D/L_G reading (e.g. \`- L_G archguard: cycles=0\`) or \`该轴仍暗,理由:<one-line reason>\`; prose does NOT discharge it;`;
   const lines: string[] = [];
