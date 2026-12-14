@@ -96,6 +96,10 @@ STATIC_GATE_CI_SCOPE_SURFACE: 1 declaration(s) read from …/plugin/scripts/stat
 
 两条判据各自有了**如实的身份**：一条补上 CI 可得的输入并真的在 CI 上评估，一条在声明面登记为 CI 不适用并附 why 与执行者；「已布防」清单由声明面机械派生而不是靠读者记得；AC1–AC5 全勾且各附实测读数。
 
+## Dark axis（ADR-007）
+
+该轴仍暗,理由:本次 delta 只改 plugin/scripts 下的两个 checker、一个声明文本与两个测试文件，未新增或移动任何跨包 import 边（L_D 的依赖结构面不因本次 delta 改变），也未新增聚合模块（L_G 的 god-module 面无变化）；且未为本 delta 重跑 ArchGuard ⇒ 记为未测量，而不是编一个读数。
+
 ## Touches
 
 - tasks/gap-ci-unevaluable-guarders-input-or-exemption.md
