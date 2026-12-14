@@ -45,7 +45,7 @@ extra:
 - [x] AC3（消费方）：`full-suite-runner` 的归因把 `TESTS_NOT_RUN` 归到独立一类，而不是「无失败 ⇒ 绿」。用一个单元用例证明：只有该行、没有任何测试失败时，结论**不是** pass。
   - 单元用例 `AC3 — a stream carrying ONLY TESTS_NOT_RUN (zero test failures, exit 0) is NOT a pass`（plugin/test/full-suite-runner-phases.test.mjs）：fake suite **只输出该行且 exit 0** ⇒ `state=red`、`reason=static-check`、`testsRan=false`（`testsGreen` 加 `testsNotRun === null` 守卫；⛔ 不是 green，也不落到 failed catch-all）。
   - 同一用例钉住唯一解析点 `extractTestsNotRun()`（full-suite-runner.ts，硬规则 5b）与两个负向：`isFailureLine(该行)=false`、`isStaticCheckFailureLine(该行)=false`（第三态不与「测试失败」「静态检查失败」同形）。
-  - 实测：`node --test --test-name-pattern='AC3 — a stream carrying ONLY'` → `# pass 2 # fail 0`（AC2/AC3 两条一起绿）。
+  - 实测：`node --test --test-name-pattern='AC2 — testsRan|AC3 — a stream carrying ONLY'` → `# tests 2 # pass 2 # fail 0`（AC2/AC3 两条同时绿）。
 - [x] AC4（回归）：`node --test plugin/test/full-suite-runner-s12.test.mjs` 与 `plugin/test/full-suite-runner-phases.test.mjs` 全绿。
   - `node --test --test-reporter=tap plugin/test/full-suite-runner-s12.test.mjs` → `# tests 9 # pass 9 # fail 0`（27.5s，exit 0）。
   - `node --test --test-reporter=tap plugin/test/full-suite-runner-phases.test.mjs` → `# tests 73 # pass 73 # fail 0`（78.0s，exit 0）。
