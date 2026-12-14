@@ -94,12 +94,13 @@ function taskBody(touches = ["docs/feature.md"]) {
 }
 
 /** hermetic repo + task worktree: develop carries the task file (ready, all ACs checked); the task
- *  branch carries one implementation commit (docs/feature.md). The main checkout is parked on a
- *  doc-only work branch so develop is unlocked (the ff is a pure ref update). */
+ *  branch carries one implementation commit (`opts.implFile`, default docs/feature.md). The main
+ *  checkout is parked on a doc-only work branch so develop is unlocked (the ff is a pure ref update). */
 function makeRepoWithWorktree(tag, opts = {}) {
-  // `implFile` lets a test choose a CODE-face implementation (src/*.ts) instead of the doc-face
-  // default — the delta classifier decides differently, and the suite-reuse path is only reachable
-  // with a non-empty code delta.
+  // `implFile` lets a test choose a CODE-face implementation instead of the doc-face default — the
+  // delta classifier decides differently, and the suite-reuse path is only reachable with a non-empty
+  // code delta. Use a non-`.ts` file (e.g. `src/app.mjs`): a `.ts` delta also wakes the fan-in's
+  // ts-typecheck gate, which fails in a registry-less fixture and hides the step under test.
   const implFile = opts.implFile ?? "docs/feature.md";
   const base = makeTmp(tag);
   const repo = path.join(base, "repo");
