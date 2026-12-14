@@ -112,6 +112,10 @@ run_early_gate() {
   mapfile -t _lines < <(awk '/^[ \t]*# @early-gate([ \t]|$)/ { want = 1; next } /^[ \t]*run_checker[ \t]+"/ { if (want) { print; want = 0 } }' "$_reg")
   if [ "${#_lines[@]}" -eq 0 ]; then
     echo "EARLY_GATE_FAILED: no run_checker line carries '# @early-gate' in ${_reg} — an empty early set is NOT a pass" >&2
+    # gap-static-gate-tests-not-run-machine-line — this red aborts scripts/test.sh under `set -e`
+    # BEFORE the node --test phase (the early gate runs at run_selected's entry): say so, or
+    # 「测试没跑」 is indistinguishable from 「测试跑了且全绿」 (硬规则 3b).
+    emit_tests_not_run early-gate 1
     return 1
   fi
   local _line _args _name _early _rc=0
@@ -130,10 +134,36 @@ run_early_gate() {
     else
       echo "EARLY_GATE_END: ${_early} verdict=fail exit=${_rc}" >&2
       echo "EARLY_GATE_FAILED: ${_early} exit=${_rc}" >&2
+      # Same three-state duty as the empty-set branch above: a red early gate cancels the test phase.
+      emit_tests_not_run early-gate "$_rc"
       return "$_rc"
     fi
   done
   return 0
+}
+
+# emit_tests_not_run <gate> <rc> — the THIRD-STATE machine line for "the test phase never ran"
+# (gap-static-gate-tests-not-run-machine-line).
+#
+# scripts/test.sh runs the static gate BEFORE the node --test phase and under `set -e`: a non-zero
+# return from run_static_checks aborts the step, so the test phase never starts. The run's stderr
+# then carries CHECKER failure lines but NOTHING about tests — 「测试没跑」 and 「测试跑了且全绿」 are
+# the same record (硬规则 3b: a reading that could not be taken must not share the shape of a pass;
+# 硬规则 4: a quantity that is structurally unable to be false is not a measurement).
+#
+# Shape — ONE line, greppable, with exactly ONE parse point (full-suite-runner.ts
+# extractTestsNotRun; 硬规则 5b):
+#   TESTS_NOT_RUN: <gate> — <one-line cause>
+# `<gate>` names the gate that aborted (static-check), never a test or checker name. This is NOT a
+# failure line: nothing failed in the test phase — no test phase exists. full-suite-runner records
+# it as `testsRan:false` + its named reason and never as a green conclusion.
+#
+# ⛔ Emission lives at the ABORTING gate's own tail (run_static_checks, run_early_gate), NOT in
+# run_checker_parallel_wait: the operational/doc gates share that generic barrier and no test phase
+# follows them, so the line would claim "tests would have run" where none was ever planned.
+emit_tests_not_run() {
+  local _gate="$1" _rc="$2"
+  echo "TESTS_NOT_RUN: ${_gate} — the static gate exited ${_rc}, so scripts/test.sh aborted before the node --test phase; this run has NO test result" >&2
 }
 
 # @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
@@ -1215,6 +1245,13 @@ run_static_checks() {
   # 就会漏掉清理。返回值语义不变：调用方看到的仍是 wait 的退出码。
   if run_checker_parallel_wait; then _mgr_tick_wait_rc=0; else _mgr_tick_wait_rc=$?; fi
   if [ -n "${_mgr_tick_fixture_dir:-}" ]; then rm -rf "$_mgr_tick_fixture_dir"; fi
+  # THREE-STATE machine line (gap-static-gate-tests-not-run-machine-line): this non-zero rc is what
+  # aborts scripts/test.sh under `set -e` BEFORE the node --test phase, so the run has NO test
+  # result. Say so on stderr — otherwise 「测试没跑」 and 「测试跑了且全绿」 are the same record
+  # (硬规则 3b). Emitted AFTER the fixture cleanup (the line's presence must not depend on it) and
+  # never on the 0 path (a green gate emits nothing — the line is falsifiable).
+  if [ "$_mgr_tick_wait_rc" -ne 0 ]; then emit_tests_not_run static-check "$_mgr_tick_wait_rc"; fi
+  # 返回值语义不变：调用方看到的仍是 wait 的退出码。
   return "$_mgr_tick_wait_rc"
 }
 # run_operational_checks — the OPERATIONAL-CLASS (runtime-state) checker registry: the checks

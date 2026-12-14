@@ -230,6 +230,7 @@ import type {
   SuiteState,
   FailClosedChecker,
   NotEvaluatedChecker,
+  TestsNotRun,
   SuiteRoundRecord,
   SuiteMemoryEvidence,
   SuiteMemoryStatSample,
@@ -247,6 +248,7 @@ export type {
   SuiteState,
   FailClosedChecker,
   NotEvaluatedChecker,
+  TestsNotRun,
   SuiteRoundRecord,
   SuiteMemoryEvidence,
   SuiteMemoryStatSample,
@@ -405,6 +407,23 @@ export function extractNotEvaluatedChecker(line: string): NotEvaluatedChecker | 
   const m = STATIC_CHECK_NOT_EVALUATED_RE.exec(line);
   if (!m) return null;
   return { name: m[1], line };
+}
+
+// gap-static-gate-tests-not-run-machine-line — the THREE-STATE "no test result" machine line
+// (runner-static-gate.ts emit_tests_not_run, written when the static gate aborted scripts/test.sh
+// under `set -e` BEFORE the node --test phase):
+//   TESTS_NOT_RUN: <gate> — <one-line cause>
+// THE ONE AND ONLY PARSE POINT for it (硬规则 5b). It is deliberately NOT a failure pattern: no
+// test failed (none ran), so it must never be read as reason=failed nor as a pass — the verdict
+// carries `testsRan:false` + the named reason instead (硬规则 3b: absent evidence must not share
+// the shape of a qualified green).
+const TESTS_NOT_RUN_RE = /^TESTS_NOT_RUN:\s*([A-Za-z0-9_.-]+)\s+—\s+\S/;
+
+/** Parse the `TESTS_NOT_RUN: <gate> — <cause>` third-state line (null when not that shape). */
+export function extractTestsNotRun(line: string): TestsNotRun | null {
+  const m = TESTS_NOT_RUN_RE.exec(line);
+  if (!m) return null;
+  return { gate: m[1], line };
 }
 
 // gap-streaming-red-cascade-amplifies-failures-array AC1 — the KNOWN suite-state-asserting TEST FILES:
@@ -4420,6 +4439,12 @@ export async function run(argv: string[]): Promise<number> {
   // capture could not see. Accumulated on every line alongside staticCheckDetails; failures[] +
   // staticCheck.failedCheckers carry them on a static-check red (AC1/AC2).
   const failClosedCheckers: FailClosedChecker[] = [];
+  // gap-static-gate-tests-not-run-machine-line — the THREE-STATE "no test result" marker
+  // (`TESTS_NOT_RUN: <gate> — <cause>`, written by runner-static-gate.ts emit_tests_not_run). Kept
+  // SEPARATE from staticCheckDetected on purpose: the marker must stand on its own (a stream carrying
+  // ONLY this line and no test failure still concludes "not a pass"), and it must never enter the
+  // failure axis — nothing failed, the test phase never existed.
+  let testsNotRun: TestsNotRun | null = null;
   // notEvaluatedCheckers is declared ABOVE writeCrashTerminal (gap-meta-writesuitestate) — the crash
   // handler must be TDZ-safe even when an uncaught exception fires during bootstrap.
   let staticCheckViolations: number | null = null;
@@ -4928,6 +4953,11 @@ export async function run(argv: string[]): Promise<number> {
     // and never aborts the suite — it is captured purely so the terminal state names it.
     const notEvaluated = extractNotEvaluatedChecker(line);
     if (notEvaluated) notEvaluatedCheckers.push(notEvaluated);
+    // gap-static-gate-tests-not-run-machine-line — THE one read of the three-state marker. Captured
+    // verbatim (gate + raw line) and consumed by the verdict: a round carrying it can never be green,
+    // and the terminal state names `testsRan:false` so "no test result" is not read as a pass.
+    const testsNotRunMarker = extractTestsNotRun(line);
+    if (testsNotRunMarker) testsNotRun = testsNotRunMarker;
     // Enrich a pending failure with its file context (TAP detail block / stack frames follow the
     // `not ok` line; the file is NOT on the failure line itself). Best-effort, bounded lookahead.
     if (pendingFailure && detailRemaining > 0) {
@@ -5059,6 +5089,10 @@ export async function run(argv: string[]): Promise<number> {
         ...base,
         finishedAt: null,
         durationMs: null,
+        // gap-static-gate-tests-not-run-machine-line — this early-red shape is reached ONLY before
+        // the test phase (`!testPhaseStarted` guard above): tests have not run, and this write is the
+        // first record a reader can see. Carry the third state here too, not just on the terminal write.
+        testsRan: false,
         // gap-concurrent-write-mutable-tree-false-positive-red — provisional FP-candidate annotation
         // (memoized), same as the test-failure early-red write.
         ...readRedMutation(),
@@ -5297,8 +5331,14 @@ export async function run(argv: string[]): Promise<number> {
   const testsFullyGreen =
     (tapPass > 0 || testsSeen > 0) && tapFail === 0 && tapCancelled === 0 && redFailures.length === 0;
   const testsGreen =
-    !redDetected && !staticCheckDetected && !abortDetected && spawnError === null &&
+    !redDetected && !staticCheckDetected && testsNotRun === null && !abortDetected && spawnError === null &&
     (exitCode === 0 || (childKilledBySignal && testsFullyGreen));
+  // gap-static-gate-tests-not-run-machine-line AC2 — did the node --test phase actually execute?
+  // DIRECT reading (硬规则 4b): test.sh's own `selected N files` phase-start marker or a TAP test
+  // tally. On a static-gate aborted run both are absent ⇒ false. Written on RED only (the pinned
+  // green key set stays byte-identical); read alongside `reason` it separates "the gate went red,
+  // no test ran" from "tests ran and failed" — two states that previously shared one shape.
+  const testsRan = testPhaseStarted || testsSeen > 0;
   // gap-verifiedcommit-dirty-tree-false-certificate AC5 — a would-be-green verdict whose TESTED TREE
   // was MUTATED MID-ROUND (verifiedCommit !== terminalCommit — a concurrent writer committed to the
   // tested tree while the round ran) is a FALSE CERTIFICATE: the green measured a tree that was NOT
@@ -5361,7 +5401,11 @@ export async function run(argv: string[]): Promise<number> {
       ? "timeout" // max-runtime fired (AC3) — NO correctness conclusion, killed the child tree
       : hung
         ? "hung" // silence guard fired (AC3) — the suite went silent, killed as hung
-        : staticCheckDetected && !testPhaseStarted
+        // gap-static-gate-tests-not-run-machine-line AC3 — the TESTS_NOT_RUN marker names the SAME
+        // conclusion as a static-check red: the static gate aborted before the test phase, so this
+        // round has NO test result. ⛔ It must not fall to the "failed" catch-all (no test failed)
+        // and must not be invertible into green ("no failure line" ≠ "passed").
+        : (staticCheckDetected || testsNotRun !== null) && !testPhaseStarted
           ? "static-check"
           : childKilledBySignal
             ? "infra-error" // the DIRECT test.sh child was signal-killed ⇒ environment problem (AC2, gap-infra-error-false-positive-from-test-internal-kill)
@@ -5489,6 +5533,8 @@ export async function run(argv: string[]): Promise<number> {
     : {
         state: "red",
         reason,
+        // gap-static-gate-tests-not-run-machine-line AC2 — present on every red: did tests run?
+        testsRan,
         // gap-verifiedcommit-dirty-tree-false-certificate AC5 — a VOIDED certificate marker: the
         // round's tests PASSED but its tested tree was MUTATED MID-ROUND, so the state is red
         // (infra-error) instead of green. `void: true` lets any reader distinguish "this round's
