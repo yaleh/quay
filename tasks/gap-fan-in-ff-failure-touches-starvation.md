@@ -269,4 +269,4 @@ ANTI-DRIFT OK: task gap-fan-in-ff-failure-touches-starvation — 0 actual file(s
 - **解析验证（走生产读取器，不是 grep）**：`node --no-warnings --experimental-strip-types plugin/scripts/touches-relax-config.ts --validate --root /data/home/yale/work/claudecodeui --json` ⇒ `state:"live"`, `mode:"live"`, `qualified:true`, `issues:[]`, exit 0。
 - **行为验证（待条件）**：翻转后第一轮 `worker-round`（`2026-12-14T07:14:11.131Z`, round 3074）`pool: 0`、`filter_trace: []` ⇒ 没有候选可判，尚无放宽动作可观察；`ccu/.quay/relaxed-dispatch.jsonl` 仍是 7 条，全部 2026-12-10。live 的首次实际放行要等一个「touches 是唯一阻塞者」的候选出现。
 - **仓库状态（⚠️ 未记录项）**：`ccu/.quay/config.yml` 是 **tracked** 文件，当前为 `M`（工作树已生效、**未提交**）——提交未获授权，故保持未提交；任何 `git checkout -- .quay/config.yml` 都会静默回退这次翻转。
-- **更正（2026-12-14 15:25 +0800）**：已提交 `e548d27fd`（ccu 仓库 `author` 分支，`chore(config): touches_relax mode shadow -> live`，仅 `.quay/config.yml` 一个文件）；工作树干净。上一条的「未提交」读数已被本行取代。
+- **更正（提交时刻 2026-12-14 15:20:33 +0800，取自 `e548d27fd` 的 `%ci`）**：已提交 `e548d27fd`（ccu 仓库 `author` 分支，`chore(config): touches_relax mode shadow -> live`，仅 `.quay/config.yml` 一个文件）；工作树干净。上一条的「未提交」读数已被本行取代。
