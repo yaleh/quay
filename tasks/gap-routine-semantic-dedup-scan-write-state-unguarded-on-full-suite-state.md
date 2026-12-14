@@ -51,12 +51,23 @@ merge — route red-window-triage through the guarded writer
 - `plugin/scripts/runner-state-write.ts`
 - `tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md`
 
+## Needs-Human
+
+**执行 2026-12-14T15:01:07.399Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：step=validated-candidate-stale: fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4 observed 49dbc48c7336612297bdeedde0fad038939dbd5d. The pre-landing checks verified c63f436f5310c058d970cff6d932e67465976c3f on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop is now 49dbc48c7336612297bdeedde0fad038939dbd5d. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate c63f436f5310c058d970cff6d932e67465976c3f was verified on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：0593a83e-338f-49b8-ba1c-e8b1c4b4ac40
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state-wk-prod-anchor.log
+
 ## Blocker
 
-**2026-12-14T14:07:16.325Z — worker 未落地（exited-not-landed）**
+**2026-12-14T17:10:17.448Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 0fd1a14e46e82b6ec7ca99416fbd911068783145 observed 55ed921c8876dde28e4c3ceebc4b14358f566582. The pre-landing checks verified 52b6bf8bdcbec4657c248ac70757bcefbb47df3e on base 0fd1a14e46e82b6ec7ca99416fbd911068783145; develop is now 55ed921c8876dde28e4c3ceebc4b14358f566582. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
-candidate 52b6bf8bdcbec4657c248ac70757bcefbb47df3e was verified on base 0fd1a14e46e82b6ec7ca99416fbd911068783145; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/checker-cost-lib.sh plugin/scripts/direct-to-develop-bypass-check.ts plugin/scripts/runner-static-gate.ts plugin/scripts/static-gate-ci-scope.txt plugin/test/direct-to-develop-bypass-check.test.mjs plugin/test/static-gate-ci-scope.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 596377dea61a47cb87eea50f7dfbbbc51e17c288 observed ea67449834c854c1957ab3ce59e3ea6d6a2a0195. The pre-landing checks verified 29086c8d03347b49e05f381e3e65fce0bfd65b20 on base 596377dea61a47cb87eea50f7dfbbbc51e17c288; develop is now ea67449834c854c1957ab3ce59e3ea6d6a2a0195. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 29086c8d03347b49e05f381e3e65fce0bfd65b20 was verified on base 596377dea61a47cb87eea50f7dfbbbc51e17c288; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
 - run_id：wk-prod-anchor
-- session_id：2f3828b2-6890-431c-8dca-4a345edba8c2
+- session_id：d32d10d5-2cb2-4b68-b015-67e0de78e169

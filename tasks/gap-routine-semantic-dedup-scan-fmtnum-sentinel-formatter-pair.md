@@ -96,10 +96,19 @@ L_G import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=687 edges=20
 
 ## Blocker
 
-**2026-12-14T14:20:56.440Z — worker 未落地（exited-not-landed）**
+**2026-12-14T14:42:38.968Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded e08ce0f558a9564ad886e1e6ab300ac41d4373c8 observed 82432e37e58a98ef92f84bfe5ceedc9e5eac720f. The pre-landing checks verified c0c777ba9da287a9b70e3823de8f98cf0fe7fde3 on base e08ce0f558a9564ad886e1e6ab300ac41d4373c8; develop is now 82432e37e58a98ef92f84bfe5ceedc9e5eac720f. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
-candidate c0c777ba9da287a9b70e3823de8f98cf0fe7fde3 was verified on base e08ce0f558a9564ad886e1e6ab300ac41d4373c8; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
 - run_id：wk-prod-anchor
-- session_id：9f06996f-c723-401c-857d-06a9160b249f
+- session_id：88876b29-a3e8-43b8-899a-edb0bf201846
+
+## Needs-Human
+
+**执行 2026-12-14T14:42:39.382Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed 失败无法归因（基建/契约疑似，非实现缺陷）——停止重派，⛔ 不再拿新会话撞同一堵墙：suite log content is byte-identical to a prior unattributable round for this task (sha256 e3b0c44298fc…) — a retry provably cannot change the result
+- 失败步/判词：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：88876b29-a3e8-43b8-899a-edb0bf201846
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair~wk-prod-anchor~1797258419594-e9aedf.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair-wk-prod-anchor.log

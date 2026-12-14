@@ -3855,15 +3855,29 @@ export type RetryExemptionVerdict =
   // `outcome:"red"`（failSuite）⇒ 落到 own-defect-counted ⇒ 计入重试预算 ⇒ 3 次后机械翻 needs-human
   // （实测：`gap-ci-runner-container-memory-cpu-swap-limits` 因此白等 306 分钟）。本臂**不计数、
   // 不翻 needs-human**；⛔ 分支名读不出时不得落到本取值（fail-closed，硬规则 3b）。
-  | "infra-refused-exempt";
+  | "infra-refused-exempt"
+  // 2026-12-14 fan-in 失败风暴（P0-2）：suite 日志**一个字节都没有** ⇒ 这一轮没有任何测试输出，
+  // 「跑没跑/被谁挡住」都不可判。旧实现落 insufficient-data-fallback ⇒ 与「跑过且归因不出」同形 ⇒
+  // 消耗重试预算；两轮之后 stop-terminal，判词还写着「重试不可能改变结果」——依据是两份空日志的
+  // SHA-256 相等（e3b0c442… 就是 SHA('')，零信息）。空日志是「未评估」，不是「已判定」。
+  | "suite-never-ran-exempt"
+  // 2026-12-14 fan-in 失败风暴（P1-5）：`step=validated-candidate-stale` = develop 在 suite 期间前进，
+  // 旧验证作废、必须重建重跑。这是**并发调度竞态**（不是任务的实现缺陷）。旧实现落 own-defect-counted
+  // ⇒ 3 轮上限 ⇒ 把 suite 绿了 3 次的任务（14040 passed / 0 failed）机械翻成 needs-human。
+  | "infra-race-exempt";
 
 /** 该 verdict 是否**不计入**任务自身的连续失败重试预算（单一真相源：`normalizeWorkerOutcome`
  *  与测试都读它，⛔ 不在调用点各写一份 verdict 比较）。
  *
- *  两臂都不计数、都不翻 needs-human，但成因不同：`unrelated-flaky-exempt` = 失败与本任务无关且跨任务
- *  复发；`infra-refused-exempt` = suite **根本没跑**（被资源闸拒绝，基建事件）。 */
+ *  四臂都不计数、都不翻 needs-human，但成因不同：`unrelated-flaky-exempt` = 失败与本任务无关且跨任务
+ *  复发；`infra-refused-exempt` = suite **根本没跑**（被资源闸拒绝，基建事件）；
+ *  `suite-never-ran-exempt` = suite 日志为空（没有测试输出，未评估）；`infra-race-exempt` =
+ *  develop 在验证窗口内前进（调度竞态，需要重建重跑而非修实现）。 */
 export function retryExemptionDoesNotCount(verdict: RetryExemptionVerdict): boolean {
-  return verdict === "unrelated-flaky-exempt" || verdict === "infra-refused-exempt";
+  return verdict === "unrelated-flaky-exempt"
+    || verdict === "infra-refused-exempt"
+    || verdict === "suite-never-ran-exempt"
+    || verdict === "infra-race-exempt";
 }
 
 /** 一次 exited-not-landed 的重试豁免判定结果（可扩展输出，⛔ 不重写接线）。 */
@@ -4574,6 +4588,23 @@ export function judgeRetryExemption(
     return { verdict: "insufficient-data-fallback", reason: "no mechanical fan-in result on the outcome (cannot attribute)", failingTestFiles: [], signatures: [], recurredTasks: [] };
   }
   const step = (mfi as { step?: unknown }).step;
+  // 2026-12-14 fan-in 失败风暴（P1-5）：validated-candidate-stale 是【调度竞态】的结构化读数——develop
+  // 在 suite 验证窗口内前进了，旧验证属于另一棵树，必须从新 tip 重建并重跑。它与任务实现无关，也与
+  // 「拿新会话去撞同一堵墙」无关（重跑是机制自己要求的）⇒ 独立取值、不消耗实现重试预算。
+  // ⛔ 只认这个具名 step：其它非 suite 步（ac-gate / anti-drift / typecheck …）仍是任务自身缺陷。
+  if (step === "validated-candidate-stale") {
+    const summary = (mfi as { verdict?: { summary?: unknown } }).verdict?.summary;
+    return {
+      verdict: "infra-race-exempt",
+      reason:
+        "validated-candidate-stale: the merge target advanced inside the verification window, so the " +
+        "old verification belongs to another tree and the candidate must be rebuilt and re-run — a " +
+        "concurrency/scheduling race, not an implementation defect" +
+        (typeof summary === "string" && summary ? ` (${summary.split("\n")[0].slice(0, 300)})` : "") +
+        "; exempt from the retry budget (not counted, not parked)",
+      failingTestFiles: [], signatures: [], recurredTasks: [],
+    };
+  }
   if (step !== "suite") {
     return { verdict: "own-defect-counted", reason: `failure is not a suite red (step=${typeof step === "string" ? step : "?"}) — not an unrelated-flaky candidate`, failingTestFiles: [], signatures: [], recurredTasks: [] };
   }
@@ -4616,6 +4647,21 @@ export function judgeRetryExemption(
     logText = fs.readFileSync(suiteLogPath, "utf8");
   } catch {
     return { verdict: "insufficient-data-fallback", reason: `unable to read suite log ${suiteLogPath}`, failingTestFiles: [], signatures: [], recurredTasks: [] };
+  }
+  // 2026-12-14 fan-in 失败风暴（P0-2）：日志一个字节都没有 ⇒ 这一轮没有任何测试输出。它可能是排队
+  // 饿死（worker-driver 的 suite 队列）、也可能是起跑前就死掉——两种成因都不可判，也都不是任务缺陷。
+  // ⛔ 不得落进 insufficient-data-fallback（那是「跑了、但归因不出」的同形）：那条会被下游当成
+  // 「重试撞同一堵墙」而停派，且两份空日志会互为「逐字节相同」的伪证据。
+  if (logText.trim() === "") {
+    return {
+      verdict: "suite-never-ran-exempt",
+      reason:
+        `suite log ${suiteLogPath} is empty (0 bytes of suite output) — no test was executed by this ` +
+        `round, so whether it never got the single-flight slot or died before any output is NOT ` +
+        `evaluable; an unrun round is an infrastructure event, not a task defect (exempt from the ` +
+        `retry budget; not counted, not parked)`,
+      failingTestFiles: [], signatures: [], recurredTasks: [],
+    };
   }
   const parsed = parseSuiteLogFailures(logText, root);
   const parseNote = {
@@ -4768,11 +4814,17 @@ export function suiteLogBasenameFromOutcome(outcome: unknown): string | null {
 }
 
 /** suite 日志【内容】的 sha256（十六进制）。读不出 ⇒ null（⛔ 不返回空串/零哈希——那会把「读不到」
- *  伪装成「与另一份读不到的相同」，硬规则 3b）。 */
+ *  伪装成「与另一份读不到的相同」，硬规则 3b）。
+ *
+ *  ⛔ 空（或纯空白）日志 ⇒ null，不是 SHA-256("")。空日志没有任何测试输出：它既可能是排队饿死、
+ *  也可能是起跑前就死掉——**没有内容可比**。返回 e3b0c442… 会让两份空日志互相扮演「逐字节相同的
+ *  证据」，而 `decideExitedNotLandedAction` 据此写下「重试不可能改变结果」并永久停派（2026-12-14
+ *  实测 3 个任务就是这样被停的，而它们一次 suite 都没跑过）。缺证据 ≠ 同证据（硬规则 3/6）。 */
 export function suiteLogContentHash(root: string, suiteLogBasename: string | null): string | null {
   if (!suiteLogBasename) return null;
   try {
     const text = fs.readFileSync(path.join(root, ".quay", suiteLogBasename), "utf8");
+    if (text.trim() === "") return null;
     return createHash("sha256").update(text).digest("hex");
   } catch {
     return null;
@@ -4926,6 +4978,20 @@ export function decideExitedNotLandedAction(
       reason:
         `${exemption.reason} — the runner refused to start the suite (environment/load), so a later attempt ` +
         `can still succeed; not counted toward the retry budget`,
+    };
+  }
+  // 2026-12-14 fan-in 失败风暴（P0-2 / P1-5）：这两个取值同样是**基建事件**——空日志说明这一轮没有任何
+  // 测试输出（未评估），stale candidate 说明 develop 在验证窗口内前进（调度竞态）。两者都既不是实现
+  // 缺陷，也不是「重试撞同一堵墙」⇒ 走 count-and-retry 但豁免计数（`retryExemptionDoesNotCount`）。
+  // ⛔ 判词不得说「归因不出」，也不得说「重试不可能改变结果」——原因读得懂，且下一轮可以不同。
+  if (exemption.verdict === "suite-never-ran-exempt" || exemption.verdict === "infra-race-exempt") {
+    return {
+      kind: "count-and-retry",
+      verdict: exemption.verdict,
+      suiteLogHash: null,
+      reason:
+        `${exemption.reason} — a later attempt can still succeed; not counted toward the retry budget ` +
+        `and never parked as an implementation failure`,
     };
   }
   // 非「归因不出」的 verdict（已归因的实现缺陷 / 判为无关 flaky）⇒ 动作不变（既有路径，⛔ 本改动

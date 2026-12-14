@@ -78,6 +78,30 @@ ADR-007 暗轴记录（本 worktree 实测，非转抄）：
 - L_D import-graph-check: files=688 edges=2086 valueSccs=0 typeSccs=0 reverseEdges=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .`，exit 0 PASS）
 - L_G archguard-runner: scopes=6 entitySccCount=0 directoryCycleCount=0（`node --no-warnings --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`，exit 0「PASS — no dependency cycles in any scope」）
 
+### 续记 2026-12-15 — 两次 exited-not-landed 的真因是排队饿死，⛔ 不是实现缺陷；本任务已重新验证通过
+
+前两轮 `step=suite` 被判「挂死」，两轮 `verification-round.jsonl` 读数形状完全一致：
+`durationMs=901898 / 901892`、`reason:"watchdog-killed"`、`evaluated:false`、`concurrentSuitesRunning:1`，
+且两轮 suite 日志均为 **0 字节**（`wc -c` = 0）。0 字节 = suite **从未启动**：`suite-driver.ts` 的取槽
+holder 在 `exec` 之前抢槽，而它的等待循环当时**一字不印**，于是「在别人后面排队」与「真挂死」共用
+15 分钟静默看门狗 ⇒ 前者被记成后者。旁证：同窗口兄弟任务的 suite 日志 2.2MB、跨越
+22:15:49→22:35:49（`...-write-state-unguarded...`），它持有单飞槽，正是本任务排队的那一段。
+
+处置不落在本任务的代码上：`develop` 侧的 `d33f77cb2`（「queue≠hung」）已给 holder 加上
+`__SUITE_SLOT_WAIT__` 心跳 + `__SUITE_SLOT_ACQUIRED__` 标记，并新增 `phase:"queue"|"suite"` 让两种成因
+不再共用取值（硬规则 3b）。本轮 merge develop 后重跑，读数如下（⛔ 均为实跑，非转抄）：
+
+- `scripts/test.sh --for-task <本任务> --allow-thin` ⇒ `tests 195 / pass 195 / fail 0`，exit 0（跑了两遍：
+  merge develop 前 `596377de` 未到一次，merge 到 `596377de` 后再跑一次，两次均绿）
+- `worker-driver.ts --verify-run` ⇒ `exitCode:0, classification:"green", failures:[]`
+- `registry-bare-filename-scan.ts --check` ⇒ exit 0（PASS，dead-set 无命中）
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ PASS「4 actual file(s), all within declared Touches (5 glob(s))」
+- 首次 scoped gate 曾以 exit 3 `PREBUILT_DIST_STALE` 中止（非红）：merge 后源码 mtime 新于 dist，
+  按脚本提示重跑 `build-dist.mjs`（quay + quay-native）+ `sync-vendor.sh --sync-dist` 后再跑即绿。
+
+行首 `sha256 e3b0c44298fc…` 是**空文件**的哈希 —— 两轮「byte-identical」因此是「两轮都没写任何输出」，
+它结构上不可能取到别的值，⛔ 不是一条能把「基建」与「实现」分开的测量（硬规则 4）。
+
 ## Touches
 - `packages/quay/src/core/goal-store.ts`
 - `packages/quay/src/core/goal-policy.ts`
@@ -92,3 +116,21 @@ ADR-007 暗轴记录（本 worktree 实测，非转抄）：
 - 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
 - run_id：wk-prod-anchor
 - session_id：4fee1d39-073e-4f3c-a306-63519af08119
+- **2026-12-15 归因更正**：真因是单飞槽排队饿死（0 字节频日志 + 兄弟任务持槽），非实现缺陷；见 Evidence 续记。
+
+## Needs-Human
+
+> **2026-12-15 更正 —— 本条的前提是假的，故其结论（不再重派）不再成立。** 原文把
+> `sha256 e3b0c44298fc…` 当作「两轮不可区分」，而它是**空文件**哈希：两轮都没写任何输出，
+> 恰好是「suite 取槽前就被看门狗杀掉」的形状。`develop` 的 `d33f77cb2` 已让排队期可读
+> （`phase:"queue"`），本轮 merge 后重跑 scoped gate 与 `--verify-run` 均绿，AC/DoD 2/2。
+> 以下原文保留作档案，⛔ 不再作为停派依据。
+
+**执行 2026-12-14T14:29:54.092Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed 失败无法归因（基建/契约疑似，非实现缺陷）——停止重派，⛔ 不再拿新会话撞同一堵墙：suite log content is byte-identical to a prior unattributable round for this task (sha256 e3b0c44298fc…) — a retry provably cannot change the result
+- 失败步/判词：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：b9e46c76-a321-400f-97c5-66e8183a5773
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard~wk-prod-anchor~1797257651765-1f2d55.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard-wk-prod-anchor.log

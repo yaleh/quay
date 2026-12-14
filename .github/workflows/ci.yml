@@ -404,6 +404,18 @@ jobs:
           # "bounded" suite would still open 128 extra workers (see the header above).
           QUAY_SERIAL_CONCURRENCY: "4"
           QUAY_LOWCONC_CONCURRENCY: "4"
+          # ── the STATIC phase shares the SAME lane budget (gap-checker-mutation-fanout-bound) ──
+          # Static checks used to fan out to `nproc` (128 here): ~89 checkers at once, and each
+          # slot expands to a process SUBTREE (checker-mutation-check.ts fans its cases out again),
+          # so the container's process envelope answered `checker-cost-lib.sh: fork: retry: Resource
+          # temporarily unavailable` followed by node `Aborted (core dumped)` (run 49217579578,
+          # :1099/:1300). The static phase is ONE phase of this same suite, so it gets the same 16
+          # lanes as the main phase; 16 + 4 + 4 = 24 is this job's host share
+          # (docs/operations/host-budget.md). The value is a LITERAL for the same reason the two
+          # phase knobs above are: a host-derived one is exactly the unbounded value on this box
+          # (硬规则 4 推论二). The derivation still has ONE home — plugin/scripts/checker-cost-lib.sh
+          # `--print-concurrency` (cgroup process/memory envelope → MemTotal) — and this pin overrides it.
+          STATIC_CHECK_CONCURRENCY: "16"
           # Prebuilt-dist provenance (gap-worktree-prebuild-dist-contract): CI builds in the step
           # above, the mechanical fan-in builds (or reuses a tree-keyed cache) before its scoped
           # gate. scripts/test.sh's preflight echoes this token, and the fan-in trace records the
