@@ -114,3 +114,96 @@ export function frontmatterDependsOnOrNull(fm: unknown): string[] | null {
 export function frontmatterDependsOn(fm: unknown): string[] {
   return frontmatterDependsOnOrNull(fm) ?? [];
 }
+
+// ── The depends_on EDGE JUDGE — ONE three-valued verdict, reached by BOTH layers ────────────────
+//
+// ── THE DEFECT THIS CLOSES (gap-task-check-gates-blind-to-dependency-readiness, 2026-12-14) ──────
+// The `depends_on` relation edge was judged by the DISPATCH gate (`plugin/scripts/driver-filters.ts`
+// `judgeDeps`, reached by ready-pool-check's `depsReadinessFor`, slot-refill's `depsReadyFor`,
+// portfolio-choice's `findUnmetDependency`, meta-driver and it0-split-or-commit's
+// `DEP-DONE-IFF-DEPS`) — but NOT by the product judge `task_check` (native store `check()`), which
+// therefore said "PASS — eligible to move to ready" for a task the pool simultaneously reported
+// `depsReady:false`. Two judges, one state, opposite verdicts. This is the SECOND instance of that
+// exact shape (the first was self-touch, probe 2 → `domain/task-self-touch.ts`); the dependency
+// dimension was not swept by the same pass (硬规则 5b).
+//
+// ── WHY IT MOVES TO THE KERNEL (not into `domain/`) ─────────────────────────────────────────────
+// `packages/quay-native/src/store.ts` (product judge) may not import `plugin/**` — the import-graph
+// ratchet counts that reverse edge at 0 — and `plugin/scripts/driver-filters.ts` (mechanism judge)
+// keeps its public surface by re-exporting from here. The kernel is the one location both layers
+// may import (a kernel file may import nothing outside `kernel/` except bare specifiers), so the
+// rule has exactly ONE body: `driver-filters.judgeDeps === kernel.judgeDeps`, the same function
+// object, not a behavioral twin. The sibling `frontmatterDependsOnOrNull` above already moved here
+// for the same reachability reason — this section keeps the whole `depends_on` edge (read + judge)
+// in one leaf.
+//
+// ── THE THREE VALUES (gap-superseded-dependency-blocks-dispatch-forever; 硬规则 3b) ────────────
+// `superseded` is TERMINAL: a human ruled the prerequisite retired, its successor carries the real
+// dependency. Merging it into `done` would disguise "its premise no longer exists" as "its premise
+// was completed"; folding it into `blocking` makes the dependent task structurally unfixable (260+
+// rounds of `depsReady==false` with no event able to clear it — the unsatisfiable masquerading as
+// the not-yet-satisfied). It therefore gets its OWN set, and every consumer can tell the two apart.
+//
+// The status WORDS are literals here on purpose: `kernel/` may not import `core/types.ts`
+// (`TASK_STATUS`) — the kernel boundary rule in `plugin/scripts/import-graph-check.ts` — and a
+// second `core` import here would create the very layer edge this file exists to avoid. They are
+// the same two words `TASK_STATUS.DONE` / `TASK_STATUS.SUPERSEDED` hold.
+
+/** Single-dependency verdict.
+ *  `done`       — landed; the prerequisite is satisfied (the normal path).
+ *  `superseded` — retired by a human ruling (terminal). Does NOT block, but is ⛔ not `done`.
+ *  `blocking`   — still waiting: todo / ready / needs-human / unreadable (`null`) / any unknown
+ *                 token. Fail-closed. */
+export type DepVerdict = "done" | "superseded" | "blocking";
+
+/** The distinguishable reading of a whole `depends_on` set. `ready` is the boolean projection for
+ *  callers that only need an admission conjunction; "was anything retired?" is visible ONLY on
+ *  `supersededDeps` (⛔ never merged into `doneDeps`). `blockingDeps` and `doneDeps` may both be
+ *  non-empty; `ready` is decided by `blockingDeps` alone. */
+export interface DepsReadiness {
+  /** No LIVE unsatisfied prerequisite (`blockingDeps` empty). ⚠️ ready ≠ "all deps done". */
+  ready: boolean;
+  /** Prerequisites already landed (`done`). */
+  doneDeps: string[];
+  /** Retired (`superseded`) prerequisites — their own class, ⛔ in neither `doneDeps` nor `blockingDeps`. */
+  supersededDeps: string[];
+  /** Still blocking (todo / ready / needs-human / unreadable / unknown) — the fail-closed set. */
+  blockingDeps: string[];
+}
+
+/** Status word → three-valued verdict. THE single source of truth for every dependency edge
+ *  judgment (driver-filters' depsSatisfied, ready-pool-check's depsReadinessFor, slot-refill's
+ *  depsReadyFor, portfolio-choice's findUnmetDependency, meta-driver, it0-split-or-commit and now
+ *  the product `task_check`) — ⛔ never re-spell `=== "done" || === "superseded"` anywhere.
+ *  Unreadable/missing (`null` / `undefined`) ⇒ `blocking` (fail-closed: ⛔ never disguised as done
+ *  or superseded). `undefined` is a Map `.get()` miss (portfolio-choice's statusById) and means the
+ *  same thing as `null`: "could not read". */
+export function judgeDepStatus(status: string | null | undefined): DepVerdict {
+  if (status === "done") return "done";
+  if (status === "superseded") return "superseded";
+  return "blocking";
+}
+
+/** Whole-set judgment. An empty `depIds` ⇒ `ready:true` with all three sets empty (genuinely no
+ *  dependency; ⛔ this is NOT "unreadable" — unreadable is `statusOf` returning null). A repeated
+ *  depId is pushed each time it occurs (no silent de-duplication). */
+export function judgeDeps(
+  depIds: string[],
+  statusOf: (depId: string) => string | null,
+): DepsReadiness {
+  const out: DepsReadiness = { ready: true, doneDeps: [], supersededDeps: [], blockingDeps: [] };
+  for (const depId of depIds) {
+    switch (judgeDepStatus(statusOf(depId))) {
+      case "done":
+        out.doneDeps.push(depId);
+        break;
+      case "superseded":
+        out.supersededDeps.push(depId);
+        break;
+      default:
+        out.blockingDeps.push(depId);
+        out.ready = false;
+    }
+  }
+  return out;
+}

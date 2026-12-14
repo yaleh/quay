@@ -18,6 +18,16 @@ import { TASK_STATUSES, TASK_STATUS, isTaskStatus, type Task, type TaskStatus } 
 // drift across the three readers. The write-side serialize()/validateWrittenYaml() keep their own
 // YAML.stringify/YAML.parse: serialization correctness is the store's, not the schema's.
 import { parseFrontmatterCompletely, frontmatterDependsOnOrNull } from "../../quay/src/task-parsing.ts";
+// gap-task-check-gates-blind-to-dependency-readiness (2026-12-14, probe 2's sibling): BOTH product
+// gates (`check()`'s author->ready and execute->done) now read the `depends_on` relation edge through
+// the SAME kernel judge the promotion gate reads. It used to live only in the mechanism layer
+// (`plugin/scripts/driver-filters.ts` `judgeDeps`), which this store may not import — so the edge was
+// judged by the dispatch gate and invisible to `task_check`: one task, same day, `task_check` said
+// "PASS — eligible to move to ready" while `ready-pool-check --targeted` said `depsReady:false`. The
+// kernel is the one leaf both layers may import (the sibling `frontmatterDependsOnOrNull` above is
+// the projection of the same edge, and it moved there for the same reachability reason), so
+// `driver-filters.judgeDeps === kernel.judgeDeps` — one function object, no second predicate.
+import { judgeDeps, type DepsReadiness } from "../../quay/src/kernel/frontmatter.ts";
 // routine finding `strip-leading-frontmatter-pair` (semantic-dedup-scan): the leading-frontmatter
 // splitter is the SAME anchored regex + the SAME "drop the parsed-off head from the body" helper that
 // Core's frontmatter-store-base already exports. This store reached Core by relative path for its
@@ -2104,6 +2114,27 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
    */
 
   /**
+   * gap-task-check-gates-blind-to-dependency-readiness (2026-12-14): the `depends_on` reading BOTH
+   * gates in `check()` use — the SAME kernel judge the promotion gate calls
+   * (`packages/quay/src/kernel/frontmatter.ts` `judgeDeps`, re-exported by
+   * `plugin/scripts/driver-filters.ts`, which ready-pool-check's `depsReadinessFor`, slot-refill's
+   * `depsReadyFor`, portfolio-choice's `findUnmetDependency` and it0-split-or-commit's
+   * `DEP-DONE-IFF-DEPS` all reach). ⛔ Not a second predicate: a re-implementation here is exactly
+   * the defect this closes.
+   *
+   * Status source is this store's own read face (`get(depId)?.status`), so the judgment is over the
+   * tasks dir the store was opened on. A prerequisite that does not exist / cannot be parsed reads
+   * `null` and `judgeDeps` maps it to `blocking` — FAIL-CLOSED: ⛔ a missing prerequisite is never
+   * counted as done. `depends_on` absent (`null` on the view-model, 缺值 = 未查) and an explicitly
+   * written `[]` both judge to `ready:true` with three empty sets: the absent-vs-empty distinction
+   * lives on the READ face (硬规则 6), not in a fabricated blocker.
+   */
+  function depsReadinessForTask(t: Task): DepsReadiness {
+    const depIds = Array.isArray(t.depends_on) ? t.depends_on : [];
+    return judgeDeps(depIds, (depId) => get(depId)?.status ?? null);
+  }
+
+  /**
    * `task check <id>` — asserts the author->ready and execute->done gates
    * (design §3). Returns a structured result; does not mutate status itself
    * (mutation is a separate `edit --status` call by the Skill/human).
@@ -2252,6 +2283,39 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         }
       }
       if (selfTouchBlock) return selfTouchBlock;
+      // probe 2's sibling (gap-task-check-gates-blind-to-dependency-readiness, 2026-12-14): the
+      // author->ready gate now reads the SAME `depends_on` edge the promotion gate reads. This is
+      // the SELF-TOUCH shape one dimension over — before this block the product gate returned a
+      // green verdict for a task whose prerequisite was still `todo`, while
+      // `ready-pool-check --targeted` returned `depsReady:false` + `blockingDeps:[…]` for that SAME
+      // task on the SAME day. Precedence matches probe 2's: only a task that would otherwise PASS
+      // reaches this block, so every earlier failure reason keeps its meaning; a would-be PASS is
+      // refused naming the blocking prerequisites instead of printing "eligible to move to ready".
+      // Reuses `judgeDeps` — the pool's own judge — never a `=== "done"` re-spelling (does a
+      // superseded prerequisite block? the pool says no; so does this gate, via the same call).
+      const deps = depsReadinessForTask(t);
+      if (allArtifactsPresent && acHasCheckbox && contractKeysOk && !deps.ready) {
+        return {
+          id,
+          gate,
+          ok: false,
+          shape,
+          artifacts,
+          acTotal: acCheckboxes.length,
+          acChecked: acChecked.length,
+          ...(contractKeys ? { contractKeys } : {}),
+          depsReady: deps.ready,
+          doneDeps: deps.doneDeps,
+          supersededDeps: deps.supersededDeps,
+          blockingDeps: deps.blockingDeps,
+          reason:
+            `${deps.blockingDeps.length} depends_on prerequisite(s) not satisfied: ` +
+            deps.blockingDeps
+              .map((depId) => `${depId} (status: ${get(depId)?.status ?? "missing"})`)
+              .join(", ") +
+            " — a task may not become ready while a LIVE prerequisite is not done/superseded",
+        };
+      }
       const ok = allArtifactsPresent && acHasCheckbox && contractKeysOk;
       return {
         id,
@@ -2262,6 +2326,10 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         acTotal: acCheckboxes.length,
         acChecked: acChecked.length,
         ...(contractKeys ? { contractKeys } : {}),
+        depsReady: deps.ready,
+        doneDeps: deps.doneDeps,
+        supersededDeps: deps.supersededDeps,
+        blockingDeps: deps.blockingDeps,
         reason: ok
           ? "all required artifacts present; eligible to move to ready"
           : "missing artifacts: " +
@@ -2309,7 +2377,16 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       // `.every(...)` over an empty array is vacuously true.
       const kids = childrenStatus(t);
       const childrenOk = kids.every((c) => c.status === TASK_STATUS.DONE);
-      const ok = acOk && dodOk && childrenOk;
+      // execute->done reads the SAME `depends_on` edge as author->ready and as the promotion gate
+      // (gap-task-check-gates-blind-to-dependency-readiness AC3, 2026-12-14). Before this, the one
+      // thing stopping a checkbox-complete task with a LIVE `todo` prerequisite from being flipped
+      // `done` was the static checker `it0-split-or-commit-check.ts`'s `DEP-DONE-IFF-DEPS` — i.e.
+      // NOT this gate: `task check` printed "all AC and DoD checkboxes checked; eligible to move to
+      // done". `judgeDeps` is the same call that rule makes, so a `superseded` prerequisite does not
+      // block here either (it is retired, not satisfied) and an unreadable/missing one still does
+      // (fail-closed — ⛔ never counted as done).
+      const deps = depsReadinessForTask(t);
+      const ok = acOk && dodOk && childrenOk && deps.ready;
       const badChildren = kids.filter((c) => c.status !== TASK_STATUS.DONE);
       let reason;
       if (!acOk) {
@@ -2320,6 +2397,13 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         reason =
           "AC and DoD checkboxes complete, but not all children are done: " +
           badChildren.map((c) => `${c.id} (${c.status})`).join(", ");
+      } else if (!deps.ready) {
+        reason =
+          `AC and DoD checkboxes complete, but ${deps.blockingDeps.length} depends_on prerequisite(s) still not done: ` +
+          deps.blockingDeps
+            .map((depId) => `${depId} (status: ${get(depId)?.status ?? "missing"})`)
+            .join(", ") +
+          " — a task may not move to done while a LIVE prerequisite is not done/superseded";
       } else {
         reason = "all AC and DoD checkboxes checked; eligible to move to done";
       }
@@ -2331,6 +2415,10 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         acChecked: acChecked.length,
         dodTotal: dodCheckboxes.length,
         dodChecked: dodChecked.length,
+        depsReady: deps.ready,
+        doneDeps: deps.doneDeps,
+        supersededDeps: deps.supersededDeps,
+        blockingDeps: deps.blockingDeps,
         reason,
       };
       if (t.role === "compound") result.childrenStatus = kids;

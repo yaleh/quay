@@ -23,6 +23,12 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { appendJsonlLineStrict, readFrontmatter } from "./gate-script-base.ts";
 import { parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+// 依赖边的三值判定核（judgeDepStatus / judgeDeps）与它旁边的 `depends_on` 投影同住一个 kernel 叶：
+// 产品侧 `task_check`（store.ts）与机制侧（本文件、ready-pool-check、slot-refill、portfolio-choice、
+// meta-driver、it0-split-or-commit）因此读同一个 function object。原先定义在本文件，2026-12-14 上移
+// （gap-task-check-gates-blind-to-dependency-readiness）——见下方 re-export 处的说明。
+import { judgeDeps, judgeDepStatus } from "../../packages/quay/src/kernel/frontmatter.ts";
+import type { DepVerdict, DepsReadiness } from "../../packages/quay/src/kernel/frontmatter.ts";
 // gap-task-ops-consolidate-driver-frontmatter-writers：frontmatter parse/patch + commit 单一真相源
 // 上收到 task-ops.ts（⛔ 本文件不再各写一份 regex+writeFileSync+git 序列）。
 import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile, hasPriorCommit } from "./task-ops.ts";
@@ -146,58 +152,17 @@ export interface TaskFilter {
 // dependency」，并与 `done` 一起排除出 gap 集。本条是把同一个判据补到【关系边】这条路径上
 // （硬规则 5b：同一原则的其它适用点）。
 
-/** 单条依赖的判定态。
- *  `done`       — 已落地，前置已满足（正常路径）。
- *  `superseded` — 该前置已被人裁定退役（终态）。**不再阻塞**，但 ⛔ 不等于 done。
- *  `blocking`   — 仍须等待：todo / ready / needs-human / 读不出（null）/ 任何未知取值。fail-closed。 */
-export type DepVerdict = "done" | "superseded" | "blocking";
-
-/** 依赖判定的【可区分读数】。`ready` 是给既有布尔消费方（谓词 / 准入合取）的投影；
- *  「有没有退役依赖」这件事**只在 `supersededDeps` 上可见**——⛔ 不合并进 `doneDeps`
- *  （硬规则 3b：一个判定若能区分「已退役」与「已完成」，它才能把永久停摆与一切正常分开）。
- *  `blockingDeps` 与 `doneDeps` 同时非空是可能的，`ready` 只由 `blockingDeps` 决定。 */
-export interface DepsReadiness {
-  /** 没有【活的】未满足前置（`blockingDeps` 为空）。⚠️ ready ≠ 「依赖全 done」—— 见 `supersededDeps`。 */
-  ready: boolean;
-  /** 已落地（`done`）的依赖 id。 */
-  doneDeps: string[];
-  /** 已退役（`superseded`）的依赖 id —— 单独一类，⛔ 既不入 `doneDeps` 也不入 `blockingDeps`。 */
-  supersededDeps: string[];
-  /** 仍阻塞的依赖 id（todo / ready / needs-human / 读不出 / 未知）—— fail-closed 集合。 */
-  blockingDeps: string[];
-}
-
-/** 状态词 → 三值判定。**单一真相源**：所有依赖边判定（本文件 depsSatisfied、ready-pool-check
- *  depsReadinessFor、slot-refill depsReadyFor、portfolio-choice findUnmetDependency）共用这一份，
- *  ⛔ 不各写一遍 `=== "done" || === "superseded"`。
- *  读不懂/缺失/无此键（`null` / `undefined`）⇒ `blocking`（fail-closed：⛔ 不得伪装成 done 或
- *  superseded）。`undefined` 是 Map `.get()` 的缺失形态（portfolio-choice 的 statusById），与 `null`
- *  同为「读不出」，⛔ 不因为类型更宽就换一个判定。 */
-export function judgeDepStatus(status: string | null | undefined): DepVerdict {
-  if (status === TASK_STATUS.DONE) return "done";
-  if (status === TASK_STATUS.SUPERSEDED) return "superseded";
-  return "blocking";
-}
-
-/** 依赖集判定核。`depIds` 空 ⇒ `ready=true` 且三个集合皆空（真无依赖；⛔ 不是「读不懂」——
- *  读不懂由 `statusOf` 返回 null 表达）。同一条 depId 重复出现 ⇒ 逐次入集（不静默去重）。 */
-export function judgeDeps(depIds: string[], statusOf: (depId: string) => string | null): DepsReadiness {
-  const out: DepsReadiness = { ready: true, doneDeps: [], supersededDeps: [], blockingDeps: [] };
-  for (const depId of depIds) {
-    switch (judgeDepStatus(statusOf(depId))) {
-      case "done":
-        out.doneDeps.push(depId);
-        break;
-      case "superseded":
-        out.supersededDeps.push(depId);
-        break;
-      default:
-        out.blockingDeps.push(depId);
-        out.ready = false;
-    }
-  }
-  return out;
-}
+// 单条依赖的判定态 / 依赖集的【可区分读数】/ 状态词 → 三值判定 / 集合判定核，**实现只有一份**：
+// `packages/quay/src/kernel/frontmatter.ts`（`DepVerdict` / `DepsReadiness` / `judgeDepStatus` / `judgeDeps`）。
+// 2026-12-14 由本文件上移（gap-task-check-gates-blind-to-dependency-readiness）：产品侧的
+// `task_check`（`packages/quay-native/src/store.ts` 的 `check()`）也必须读 `depends_on`，而 store
+// ⛔ 不能 import `plugin/**`（import-graph 反向边棘轮为 0）。kernel 是两层都能 import 的唯一落点
+// （kernel 文件除裸说明符外不得 import 其目录之外的东西），于是「依赖边判定」与它旁边的
+// `frontmatterDependsOnOrNull`（同一条边同一个家）合在一处。
+// ⛔ 本文件**不再**保留第二份函数体：下面是对同一批 function object 的 re-export——
+// `driver-filters.judgeDeps === kernel.judgeDeps`（单一来源，不是行为等价的孪生实现）。
+export { judgeDeps, judgeDepStatus };
+export type { DepVerdict, DepsReadiness };
 
 /** 依赖是否【不再需要等待】：每个依赖要么 done，要么已被裁定退役（superseded）。
  *  ⚠️ 名字里的 `Done` 是 gap-ac152 起的既有 API 名（driver-runtime 再导出、单测逐字钉着、
