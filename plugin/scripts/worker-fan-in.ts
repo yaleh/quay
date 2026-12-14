@@ -72,7 +72,7 @@ import { splitAttributableFailures, type GlobalSurfaceTestDeclaration } from "./
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
 import { buildMirrorState, writeMirrorState, shouldSkipMirrorWrite, readCurrentState } from "./mirror-full-suite-state.ts";
-import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker } from "./full-suite-runner.ts";
+import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker, provisionSuiteHome, suiteHomeEnv } from "./full-suite-runner.ts";
 import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
@@ -580,6 +580,12 @@ export interface MechanicalFanInResult {
   suiteFinishedEpoch: number | null;
   /** suite 三态 outcome（真跑时非 null）。 */
   suiteOutcome: SuiteOutcome | null;
+  /** gap-suite-refusal-counts-as-retryable-red — 拒绝轮的结构化读数，与 `suiteOutcome` 并列。
+   *  **对象** = runner 的 `SUITE-NOT-RUN` 标记行（本轮**一条测试也没跑**）；
+   *  **null** = suite 真跑过（不适用）；**缺键** = 不是 suite 步的失败（不适用）。
+   *  `branch: null` 是第三态：拒绝行**存在**但分支名读不出 ⇒ 下游必须 fail-closed（⛔ 不得与
+   *  「已豁免」同形，硬规则 3b）——判定方 `judgeRetryExemption` 据此仍按 own-defect-counted 记账。 */
+  refused?: { branch: string | null; line: string } | null;
   /** suite 子进程 pid（AC3 判据输入——ppid 指向 driver）。 */
   suitePid: number | null;
   /** 落地 sha（develop 被 ff 到的 tip；landed 时非 null）。 */
@@ -676,11 +682,15 @@ interface MechShResult {
  *  孙进程（继承 stdout/stderr 管道 + 可能继承 flock FD）持管道写端存活 ⇒ close 永不触发、锁泄漏；
  *  本函数组 kill 整棵进程树，且显式 resolve 不依赖 close 事件（孙进程持管道不阻塞返回，硬规则 4b）。
  *  永不 throw；恒捕获 stdout+stderr（combinedOutput 需两流合并去噪，⛔ 不丢任一流的失败签名）。 */
-export async function mechSh(argv: string[], timeoutMs = 120_000): Promise<MechShResult> {
+export async function mechSh(argv: string[], timeoutMs = 120_000, env?: Record<string, string>): Promise<MechShResult> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "pipe", "pipe"], detached: true });
+      // `env` = 覆写几个键，其余**继承**（⛔ 不是替换整个环境：重跑仍需 PATH/HOME 之外的注入）。
+      child = spawn(argv[0], argv.slice(1), {
+        stdio: ["ignore", "pipe", "pipe"], detached: true,
+        ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+      });
     } catch (e) {
       resolve({ ok: false, status: null, stdout: "", stderr: "", error: e as Error });
       return;
@@ -4028,11 +4038,40 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   const releaseLock = async (): Promise<void> => {
     await fanInLock.release();
   };
+  // ── 重跑两臂必须与全量 suite 观测同一个 provider home ────────────────────────────────────────────
+  //
+  // 缺陷（2026-12-13 实测）。全量 suite 由 `full-suite-runner.ts` 起，子进程拿到一棵**隔离 HOME**
+  // （`provisionSuiteHome` + `suiteHomeEnv`）；而本轮重跑与基线重跑都是这里直接 `mechSh` 起的
+  // `bash <worktree>/scripts/test.sh <files>`，**继承 driver 的 HOME**（实测 fan-in 进程 HOME=/home/yale）。
+  // 于是一条读 `$HOME/.local/share/quay/quay.js` 的测试（agy-stage1-adapter D1）在任务侧隔离 HOME 下
+  // 判 NOT-EVALUATED、在基线侧重跑的环境 HOME 下判 PASS ⇒ A/B 把它读成 `task-introduced-red`，10 个
+  // 任务被同一条**从未被引入**的红挡住（硬规则 4b：两臂环境不同 ⇒ 这不是测量）。
+  //
+  // 修法：本次 fan-in 起**一棵**隔离 home，重跑与基线重跑共用它 —— 两臂从此按同一套 provisioning 规则
+  // 观测（同一 seed 集合、同一隔离）。⛔ 不替换整个环境，只覆写 `suiteHomeEnv` 的几个键。
+  // ⛔ 读不懂（provisioning 失败）⇒ 抛给调用方落 `rerun-not-evaluated`，不得静默回落到环境 HOME。
+  let rerunHome: { home: string; env: Record<string, string> } | null = null;
+  const rerunEnv = (): Record<string, string> => {
+    if (rerunHome !== null) return rerunHome.env;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), `quay-fanin-rerun-home-${runIdSafe}-`));
+    provisionSuiteHome(home, process.env.HOME ?? null);
+    rerunHome = { home, env: suiteHomeEnv(home) };
+    return rerunHome.env;
+  };
+  const releaseRerunHome = (): void => {
+    if (rerunHome === null) return;
+    try { fs.rmSync(rerunHome.home, { recursive: true, force: true }); } catch { /* best-effort */ }
+    rerunHome = null;
+  };
   let a: MechShResult;
 
   let suiteOutcome: SuiteOutcome | null = null;
   let suiteFinishedEpoch: number | null = null;
   let suitePid: number | null = null;
+  // gap-suite-refusal-counts-as-retryable-red — 拒绝轮的结构化读数（与 suiteOutcome 并列落进
+  // mechanical_fan_in.refused）。`null` = 本轮不是拒绝轮（suite 真跑过 / 还没跑到 suite），⛔ 不从
+  // reason 文本里二次解析：分支名只由 extractSuiteNotRunMarker 给出（单一解析器，硬规则 5b）。
+  let refusedReading: { branch: string | null; line: string } | null = null;
   // 仪器可用性读数（gap-fan-in-instrument-availability-self-check），探针在 step 6.9 填。null = 本次 fan-in
   // 在探针之前就返回了（未评估；⛔ 与「探过且判不出」不同形）。
   let instruments: InstrumentProbe | null = null;
@@ -4060,6 +4099,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       verdict: { step: "suite", verdict: "failed", exitCode, summary, logFile: suiteLogFile },
       step: "suite", reason: summary,
       suiteFinishedEpoch: null, suiteOutcome: null, suitePid: null, landedSha: null,
+      // gap-suite-refusal-counts-as-retryable-red — 拒绝轮的结构化字段（null = suite 真跑过）。
+      // ⛔ 与 outcome:"red" 并存不改进程/退出码语义：拒绝仍返回 red（调用方照旧不落地），
+      // 只是把这个「没跑」的事实变成可机读的字段，供重试记账区分基建事件与任务缺陷。
+      refused: refusedReading,
       suiteLog: path.basename(suiteLogFile),
       fanInLog: path.basename(fanInLog),
       mergeTreeSha, developSha, failedTestFiles, rerun,
@@ -4099,7 +4142,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // 重跑日志与 suite attempt 日志同族（同前缀 `fan-in-suite-<task>~` ⇒ 落地时被 pruneTaskSuiteLogs
     // 一并轮转，⛔ 不新增一族无人清理的孤儿日志）。
     const logFile = path.join(root, ".quay", suiteLogFileName(task, runId, `rerun-${newSuiteLogAttemptSuffix()}`));
-    const r = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS);
+    // 与全量 suite 同一棵隔离 HOME（见 rerunEnv 的注释）。provisioning 失败 ⇒ 未评估，⛔ 不回落环境 HOME。
+    let rerunChildEnv: Record<string, string>;
+    try { rerunChildEnv = rerunEnv(); } catch (e) { return notEvaluated(`rerun-home-provisioning-failed: ${(e as Error)?.message ?? String(e)}`); }
+    const r = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS, rerunChildEnv);
     const finishedEpoch = Math.floor(Date.now() / 1000);
     try {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -4292,7 +4338,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         return notEvaluated("no-baseline-rerun-command", `no baseline rerun command: ${resolved.reason}`);
       }
       const logFile = path.join(root, ".quay", suiteLogFileName(task, runId, `baseline-${newSuiteLogAttemptSuffix()}`));
-      const rr = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS);
+      // 基线臂与任务臂用同一棵隔离 HOME（见 rerunEnv）；provisioning 失败 ⇒ 抛给外层 ⇒ not-evaluated。
+      const rr = await mechSh(resolved.argv, opts.rerunTimeoutMs ?? RERUN_TIMEOUT_MS, rerunEnv());
       // 与 runInRoundRerun 同族命名（落地时被 pruneTaskSuiteLogs 一并轮转，⛔ 不新增孤儿日志族）。
       try {
         fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -4834,6 +4881,11 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         if (refusalLine !== null) {
           // 拒绝轮【没有跑过测试】：不写第三方 path 的 red 轮次（那会记成「跑了且红」，正是本条要消灭的
           // 同形——全量套件从未执行，一条 SUITE-RED 也没有）。reason 指名「未运行（拒绝）+ 哪条分支」。
+          // gap-suite-refusal-counts-as-retryable-red — 同时把同一条标记行落成结构化字段（分支名由
+          // extractSuiteNotRunMarker 给出；读不出分支名 ⇒ branch:null，⛔ 不猜）。下游
+          // judgeRetryExemption 据此**不把它计入任务重试预算**（基建事件 ≠ 任务缺陷）。
+          const refusalMarker = extractSuiteNotRunMarker(suiteLogText);
+          refusedReading = { branch: refusalMarker?.branch ?? null, line: refusalLine };
           return failSuite(`suite NOT run (refused) — ${refusalLine}`, sr.exitCode);
         }
         const firstFailure = extractFirstFailureLine(suiteLogText);
@@ -5070,6 +5122,12 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           }
 
           if (certifiedRun === null) {
+            // gap-suite-refusal-counts-as-retryable-red — 整条恢复梯一档都没认证、且判词落在「被拒绝
+            // （没跑）」那一条臂时，把同一条标记行落成结构化 refused 字段（与主路径 :4838 同一形状）。
+            // ⛔ 只在 staticGate/blockedNextStep 都不优先时填：有真结论的轮次不是拒绝轮，不得被豁免。
+            if (!staticGate.red && blockedNextStep === null && refusedSeen !== null) {
+              refusedReading = { branch: refusedSeen.branch, line: refusedSeen.line };
+            }
             const detail =
               // AC2/AC4 — 静态门红是**确定性**真因：整条梯子都在同一个静态闸上中止，判词必须点名 checker，
               // ⛔ 不得回落成「recovery exhausted at floor concurrency …」这类把 worker 引向**并发调参**的
@@ -5378,6 +5436,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     return failClean("exception", (e as Error)?.message ?? String(e));
   } finally {
     const relT0 = Date.now();
+    // 重跑用的隔离 home 是本轮临时的：无论成败都清掉（见 rerunEnv）。
+    releaseRerunHome();
     await releaseLock();
     // 已获锁的失败结果：release 事件刚落盘，此刻读锁时间 = 本次尝试自己的区间（⛔ 早读无 release、
     // 晚读会被后续重试的区间张冠李戴——gap-mechanical-fan-in-red-lock-times-null）。
