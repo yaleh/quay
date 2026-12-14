@@ -185,6 +185,12 @@ packages/quay/plugin/
 # moves from /tmp to .quay/ (durable — /tmp is system-cleanup terrain;本机实测积压 3389 个遗留目录);
 # the bare `*.log` rule above would also match, but an explicit entry documents the intent.
 **/.quay/fan-in-*.log
+# gap-fanin-validated-candidate-outside-global-lock (2026-12-14): the LOCK-OUTSIDE verification ledger
+# (.quay/fan-in-validated-candidates.jsonl) — one line per `validated-candidate` /
+# `candidate-invalidated` / `candidate-landed` event, i.e. the record the lock-inside CAS authorizes a
+# landing from. Runtime state, never git-tracked (a live file in the checkout dirties the tree the same
+# way the fan-in logs above did). Registered in docs/carrier-registry.json.
+**/.quay/fan-in-validated-candidates.jsonl
 # gap-full-suite-scope-oom-policy-stops-whole-suite-unattributable (2026-10-10): the suite runner's
 # per-run cgroup OOM/memory evidence (.quay/suite-memory-evidence-<runId>.json), one file per suite
 # round (peak / memory.events / phase). Runtime state, never git-tracked — a live file in the checkout

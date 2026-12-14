@@ -260,6 +260,15 @@
       ]
     },
     {
+      "name": "fan-in-validated-candidates.jsonl",
+      "kind": "jsonl-log",
+      "owner": "packages/quay/src/fan-in/validated-candidate.ts",
+      "readers": [
+        "packages/quay/src/fan-in/ff-merge.ts",
+        "plugin/scripts/fan-in-ff-protocol-check.ts"
+      ]
+    },
+    {
       "name": "full-suite-state.json",
       "kind": "state-json",
       "owner": "unowned-yet",

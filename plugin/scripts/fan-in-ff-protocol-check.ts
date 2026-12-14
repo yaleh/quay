@@ -24,15 +24,15 @@
 //           The retry record is the anti-livelock data (§7) — a malformed record is unusable for
 //           the "同一任务 ff 失败 ≥3 次" trigger. An absent/empty retry file is a PASS (no failures
 //           recorded — nothing to validate).
-//   判据4 — (gap-fan-in-workflow-lock-and-S1, AC4 修订) the fan-in lock must COVER the suite
-//           ⇒ RED when a same-task suite run falls OUTSIDE its fan-in-lock hold. This is the NEW
-//           whole-fan-in lock (`fan-in.lock`, events in .quay/fan-in-lock-
-//           events.jsonl, written by worker-driver.ts's acquireFanInLock — the driver-side
-//           non-detached holder, ADR-034/gap-adr034-fan-in-lock-holder-supervised), DISTINCT
-//           from the ms-scale merge lock of 判据2b/判据1. The OLD AC4「两把锁覆盖范围不得交叉」stays
-//           true for the MERGE lock (判据2b); the fan-in lock is EXPECTED to overlap/cover the suite.
-//           A suite with no taskId, no fan-in-lock hold, or whose taskId matches NO hold (a
-//           different task's suite) is NOT-EVALUATED (硬规则 3b — never folded into RED).
+//   判据4 — (gap-fanin-validated-candidate-outside-global-lock; REPLACES gap-fan-in-workflow-lock-and-S1
+//           AC4 修订) the LOCK-OUTSIDE verification protocol: every recorded landing must have landed
+//           the EXACT candidate its pre-landing gates verified (`.quay/fan-in-validated-candidates.jsonl`
+//           `candidate-landed` {task, baseSha, candidateSha, landedSha} must match a `validated-candidate`
+//           record exactly), AND no verification record may be written INSIDE that task's fan-in-lock
+//           hold (that would mean the ~20-minute verification went back under the global lock). The
+//           FORMER containment invariant ("the fan-in lock must cover the suite") is deliberately GONE:
+//           the suite is now EXPECTED outside the lock, so keeping it would red every honest run.
+//           No `candidate-landed` records yet ⇒ NOT-EVALUATED (硬规则 3b — never folded into green).
 //
 // Each sub-check runs when its inputs are present; the aggregate verdict is RED if ANY sub-check is
 // RED. `evaluated` is true iff at least one sub-check produced a hard verdict (per sub-check the
@@ -204,49 +204,73 @@ export function checkSuiteInLock(holdIntervals, suiteRun) {
   return { ok: true, overlaps: [], evaluated: true, reason: "no-suite-lock-overlap" };
 }
 
-// ── Pure: 判据4 (gap-fan-in-workflow-lock-and-S1 — the fan-in lock must COVER the suite) ───────────
-// AC4 修订 (SPEC-fan-in-ff-merge-lock-2026-08-14 → SPEC-fan-in-workflow-lock-and-S1-2026-08-26 §3
-// 约束 2): the OLD AC4「两把锁覆盖范围不得交叉」(the ms-scale merge lock must never overlap a suite run)
-// stays TRUE for the MERGE lock (判据2b above) — but a NEW, separate fan-in lock
-// (`fan-in.lock`, events in `.quay/fan-in-lock-events.jsonl`) is now EXPECTED to cover
-// the whole fan-in INCLUDING the suite. 判据4 is that new lock's can-be-false invariant: for a task that
-// holds the fan-in lock AND ran a suite, the suite run must be CONTAINED within the fan-in-lock hold
-// (a suite that ran OUTSIDE its fan-in lock means the lock failed to protect the merge → ff-race returns).
+// ── Pure: 判据4 (gap-fanin-validated-candidate-outside-global-lock — the LOCK-OUTSIDE protocol) ────
+// THIS REPLACES the former 判据4 ("the fan-in lock must COVER the suite", gap-fan-in-workflow-lock-and-S1
+// AC4 修订). That invariant is now FALSE BY DESIGN: the ~20-minute verification (all pre-landing gates +
+// the full suite) moved OUT of the global `fan-in.lock`, and the lock now covers ONLY the
+// ref-consistency check + the atomic fast-forward of an already-verified candidate. Keeping the old
+// containment check would red every honest run — and an audit instrument that reds the correct protocol
+// teaches its reader to ignore it.
+//
+// The protocol's replacement invariant is about the CARRIER the new scheme introduced
+// (`.quay/fan-in-validated-candidates.jsonl`). Two independent ways it can be FALSE:
+//   A. identity — a recorded landing (`candidate-landed`) whose `landedSha` is NOT the verified
+//      `candidateSha`, or that has NO matching `validated-candidate` record (same task + baseSha +
+//      candidateSha, written at/ before the landing). Either shape means a tree got landed that no
+//      pre-landing gate ever verified — the exact thing the CAS exists to prevent.
+//   B. lock scope — a `validated-candidate` record whose epoch falls INSIDE that task's fan-in-lock
+//      hold ⇒ the verification ran UNDER the global lock again (the old protocol quietly came back).
+// Both are judged over records that EXIST: with no `candidate-landed` records yet the property is
+// NOT-EVALUATED (never folded into green — hard rule 3b).
 
 /**
- * Decide 判据4: does the fan-in-lock hold interval CONTAIN (cover) the suite-run interval for the SAME
- * task? Scoped by taskId — a suite run with no taskId, or no fan-in-lock hold for that task, cannot be
- * judged (NOT-EVALUATED, never conflated with green). PURE.
+ * Decide 判据4 over the validated-candidate ledger + the fan-in-lock hold intervals.
+ * @param {object[]} candidateRecords — parsed `.quay/fan-in-validated-candidates.jsonl` lines
  * @param {{start:number,end:number,taskId?:string}[]} fanInHoldIntervals — from buildLockHoldIntervals on the fan-in-lock events
- * @param {{start:number,end:number,taskId?:string|null}|null} suiteRun — the suite-run interval (may carry a taskId)
- * @returns {{ok:boolean, evaluated:boolean, reason:string}}
+ * @returns {{ok:boolean, evaluated:boolean, violations:string[], reason:string}}
  */
-export function checkSuiteCoveredByFanInLock(fanInHoldIntervals, suiteRun) {
+export function checkValidatedCandidateLanding(candidateRecords, fanInHoldIntervals) {
+  const records = (candidateRecords ?? []).filter((r) => r && typeof r === "object");
+  const validated = records.filter((r) => r.event === "validated-candidate");
+  const landings = records.filter((r) => r.event === "candidate-landed");
   const holds = (fanInHoldIntervals ?? []).filter(Boolean);
-  if (suiteRun == null) {
-    return { ok: true, evaluated: false, reason: "no-suite-run-interval" };
+  const violations = [];
+
+  // B (lock scope) — judged over EVERY verification record, independent of whether its landing was
+  // recorded: a verification that ran under the global lock already violates the protocol.
+  for (const match of validated) {
+    if (typeof match.epoch !== "number") continue;
+    const inside = holds.some(
+      (h) => h.taskId === match.task && typeof h.start === "number" && typeof h.end === "number"
+        && h.start < match.epoch && match.epoch < h.end,
+    );
+    if (inside) violations.push(`verification-record-inside-fan-in-lock: ${match.task} epoch ${match.epoch}`);
   }
-  if (holds.length === 0) {
-    return { ok: true, evaluated: false, reason: "no-fan-in-lock-holds" };
+
+  // A (identity) — judged over the recorded landings.
+  for (const land of landings) {
+    const match = validated.find(
+      (v) => v.task === land.task && v.baseSha === land.baseSha && v.candidateSha === land.candidateSha,
+    );
+    if (!match) {
+      violations.push(`landed-candidate-without-validated-record: ${land.task} candidate ${land.candidateSha}`);
+      continue;
+    }
+    if (typeof land.landedSha !== "string" || land.landedSha !== land.candidateSha) {
+      violations.push(`landed-sha-differs-from-verified-candidate: ${land.task} landed ${land.landedSha} verified ${land.candidateSha}`);
+    }
   }
-  if (suiteRun.taskId == null) {
-    // A legacy suite state without a taskId cannot be scoped to a fan-in lock — the containment
-    // property is unevaluable (硬规则 3b: 无法评估 ≠ 合格, reported distinctly, never folded green).
-    return { ok: true, evaluated: false, reason: "suite-run-lacks-task-id (NOT-EVALUATED)" };
+
+  // Whole-second epochs: a record written in the SAME second the lock was acquired cannot be proven
+  // to be inside ⇒ not reported (⛔ no false red on an honest fast landing).
+  const evaluated = landings.length > 0 || (validated.length > 0 && holds.length > 0);
+  if (violations.length > 0) {
+    return { ok: false, evaluated: true, violations, reason: "validated-candidate-protocol-violated" };
   }
-  // 判据4 taskId scoping (gap-fan-in-ff-protocol-check-cross-task-false-positive, same class as
-  // 判据2b): the fan-in lock is PER-TASK — task X's lock protects X's merge/suite, not task Y's.
-  // A suite run whose taskId matches NO fan-in-lock hold is a DIFFERENT task's suite (or ran before
-  // any lock) ⇒ the containment property is unevaluable for it (硬规则 3b), never folded into RED.
-  const sameTaskHolds = holds.filter((h) => h.taskId === suiteRun.taskId);
-  if (sameTaskHolds.length === 0) {
-    return { ok: true, evaluated: false, reason: "no-matching-task-fan-in-lock-hold (NOT-EVALUATED)" };
+  if (!evaluated) {
+    return { ok: true, evaluated: false, violations: [], reason: "no-candidate-landed-record (NOT-EVALUATED)" };
   }
-  const covers = sameTaskHolds.some((h) => h.start <= suiteRun.start && h.end >= suiteRun.end);
-  if (!covers) {
-    return { ok: false, evaluated: true, reason: "suite-run-outside-fan-in-lock" };
-  }
-  return { ok: true, evaluated: true, reason: "suite-covered-by-fan-in-lock" };
+  return { ok: true, evaluated: true, violations: [], reason: "landings-match-verified-candidates" };
 }
 
 // ── Pure: 判据1 (lock-hold covers ONLY the ff — AC66 给 AC62 判据1 配的产物) ─────────────────────────
@@ -362,7 +386,12 @@ Usage:
   --lock-events <file>  判据2b: the fan-in-ff-merge.sh lock-event log (default <root>/.quay/fan-in-
                         merge-lock-events.jsonl)
   --fan-in-lock-events <file>  判据4: the fan-in lock-event log (default
-                        <root>/.quay/fan-in-lock-events.jsonl)
+                        <root>/.quay/fan-in-lock-events.jsonl) — read for the LOCK-SCOPE half: a
+                        validated-candidate record written INSIDE a hold means verification went back
+                        under the global lock
+  --candidate-ledger <file>  判据4: the validated-candidate ledger (default
+                        <root>/.quay/fan-in-validated-candidates.jsonl) — the pre-landing verification
+                        records + the landings that must match them exactly
   --suite-state <file>  判据2b: the suite-state file (default <root>/.quay/full-suite-state.json)
   --retry-record <file> 判据3: the ff retry-record log (default <root>/.quay/fan-in-retries.jsonl)
   --max-hold-seconds <n> 判据1 (AC62 唯一动作=ff): a lock-hold interval LONGER than this many seconds
@@ -387,6 +416,7 @@ export function main(argv) {
   const baseline = flagValue(args, "--baseline");
   const lockEventsFile = path.resolve(flagValue(args, "--lock-events") ?? path.join(root, ".quay", "fan-in-merge-lock-events.jsonl"));
   const fanInLockEventsFile = path.resolve(flagValue(args, "--fan-in-lock-events") ?? path.join(root, ".quay", "fan-in-lock-events.jsonl"));
+  const candidateLedgerFile = path.resolve(flagValue(args, "--candidate-ledger") ?? path.join(root, ".quay", "fan-in-validated-candidates.jsonl"));
   const suiteStateFile = path.resolve(flagValue(args, "--suite-state") ?? path.join(root, ".quay", "full-suite-state.json"));
   const retryRecordFile = path.resolve(flagValue(args, "--retry-record") ?? path.join(root, ".quay", "fan-in-retries.jsonl"));
   const rawMaxHold = flagValue(args, "--max-hold-seconds");
@@ -446,26 +476,28 @@ export function main(argv) {
     }
   }
 
-  // ── 判据4 (gap-fan-in-workflow-lock-and-S1, AC4 修订) — fan-in lock must COVER the suite ────────
-  const fanInEvents = readJsonlLines(fanInLockEventsFile);
-  if (fanInEvents == null) {
-    checks.push({ check: "fan-in-lock-covers-suite", evaluated: false, ok: true, reason: "no-fan-in-lock-events-file" });
+  // ── 判据4 (gap-fanin-validated-candidate-outside-global-lock) — the lock-OUTSIDE protocol ───────
+  // The suite is EXPECTED to run outside the fan-in lock now; what must be checked instead is that
+  // every recorded landing landed the EXACT verified candidate, and that no verification record was
+  // written while holding the global lock.
+  const candidateRecords = readJsonlLines(candidateLedgerFile);
+  if (candidateRecords == null) {
+    checks.push({ check: "validated-candidate-landing", evaluated: false, ok: true, violations: [], reason: "no-validated-candidate-ledger (NOT-EVALUATED)" });
+  } else if (candidateRecords.some((e) => e && e.__unparseable)) {
+    checks.push({ check: "validated-candidate-landing", evaluated: false, ok: true, violations: [], reason: "malformed-validated-candidate-ledger (NOT-EVALUATED)" });
   } else {
-    const unparseableFanIn = fanInEvents.some((e) => e && e.__unparseable);
-    if (unparseableFanIn) {
-      checks.push({ check: "fan-in-lock-covers-suite", evaluated: false, ok: true, reason: "malformed-fan-in-lock-events (NOT-EVALUATED)" });
-    } else {
-      const { intervals: fanInIntervals, malformed: fanInMalformed } = buildLockHoldIntervals(fanInEvents);
-      if (fanInMalformed) {
-        checks.push({ check: "fan-in-lock-covers-suite", evaluated: false, ok: true, reason: "unpaired-fan-in-lock-events (NOT-EVALUATED)" });
-      } else {
-        const suiteRun = suiteRunInterval(root, suiteStateFile);
-        const v4 = checkSuiteCoveredByFanInLock(fanInIntervals, suiteRun);
-        if (v4.evaluated) anyEvaluated = true;
-        if (!v4.ok) anyRed = true;
-        checks.push({ check: "fan-in-lock-covers-suite", evaluated: v4.evaluated, ok: v4.ok, reason: v4.reason });
-      }
+    // The hold intervals are read from the fan-in lock events; an unreadable/unpaired log leaves the
+    // identity half (A) judgeable on its own and the lock-scope half (B) with no holds to compare.
+    const fanInEvents = readJsonlLines(fanInLockEventsFile);
+    let fanInIntervals = [];
+    if (fanInEvents != null && !fanInEvents.some((e) => e && e.__unparseable)) {
+      const built = buildLockHoldIntervals(fanInEvents);
+      fanInIntervals = built.malformed ? [] : built.intervals;
     }
+    const v4 = checkValidatedCandidateLanding(candidateRecords, fanInIntervals);
+    if (v4.evaluated) anyEvaluated = true;
+    if (!v4.ok) anyRed = true;
+    checks.push({ check: "validated-candidate-landing", evaluated: v4.evaluated, ok: v4.ok, violations: v4.violations, reason: v4.reason });
   }
 
   // ── 判据3 — retry-record shape ────────────────────────────────────────────────────────────────────

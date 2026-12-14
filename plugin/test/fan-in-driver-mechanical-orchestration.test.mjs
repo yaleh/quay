@@ -7,10 +7,12 @@
 // Coverage map (task ACs):
 //   AC1（锁时长塌缩）— 一次机械 fan-in 的 fan-in 锁持有时长 ≤ 机械时长（⛔ 不再 ~1800s 恒值），
 //         显著低于 1800s 且与任务内容相关（fake suite 快 ⇒ 持有时长小）。
-//   AC2（锁罩住 suite）— lock release epoch ≥ suite 结束 epoch（⛔ 不再「suite 跑在 release 之后」）。
+//   AC2（锁的覆盖范围，gap-fanin-validated-candidate-outside-global-lock 之后已反转）— 验证（suite）跑在
+//         锁【外】：lock acquire epoch ≥ suite 结束 epoch。旧协议的「锁罩住 suite」正是本任务去掉的东西，
+//         故本文件把那一条断言翻成它的反面（能取假的同一读数：假锁在 suite 之外跑，acquire 会早于 suite）。
 //   AC3（无 detach）— suite 进程 ppid 指向 driver（⛔ 不是 setsid+&+disown 的孤儿 ppid=1）。
-//   AC4（ff-race 归零）— 锁罩住 merge→suite→ff 整段 ⇒ 无 Diverging branches 重试；单次 acquire/release 对。
-//   AC5（吞吐恢复）— 生产测量（⛔ 非 hermetic 可测）：AC1 的锁时长塌缩是吞吐恢复的机制前提。
+//   AC4（ff-race 归零）— 落地是锁内的原子 CAS 快进（单次 acquire/release 对，无 Diverging branches 重试）。
+//   AC5（吞吐恢复）— 生产测量（⛔ 非 hermetic 可测）：AC1 的锁时长塌缩 + AC2 的锁外验证是机制前提。
 //
 // Run:
 //   scripts/test.sh plugin/test/fan-in-driver-mechanical-orchestration.test.mjs
@@ -137,7 +139,7 @@ function runHappyPath(opts = {}) {
 
 // ── AC1 + AC2 + AC4：happy-path 机械 fan-in 落地 + 锁时长塌缩 + 锁罩住 suite + 无 ff 重试 ─────────
 
-test("AC1/AC2/AC4 — 机械 fan-in 落地：锁持有时长 ≤ 机械时长（⛔ 非 ~1800s）、release ≥ suite 结束、无 Diverging branches 重试", async () => {
+test("AC1/AC2/AC4 — 机械 fan-in 落地：锁持有时长塌缩（⛔ 非 ~1800s）、锁在 suite【之后】才取（验证在锁外）、无 Diverging branches 重试", async () => {
   const { r, repo, base } = await runHappyPath();
   try {
     assert.equal(r.outcome, "landed", `mechanical fan-in must land (step=${r.step} reason=${r.reason})`);
@@ -151,13 +153,20 @@ test("AC1/AC2/AC4 — 机械 fan-in 落地：锁持有时长 ≤ 机械时长（
     assert.notEqual(git(repo, "rev-parse", "HEAD").stdout.trim(), develop, "the work branch HEAD is NOT the landed tip (develop moved without touching the checkout)");
     assert.equal(git(repo, "worktree", "list", "--porcelain").stdout.includes(`task/${TASK}`), false, "worktree must be removed after landing");
 
-    // AC1（能取假，锁时长塌缩）：持有时长显著低于 1800s（旧 30min watchdog 恒值），且 > 0（真持锁）。
-    assert.ok(r.lockHoldSecs !== null && r.lockHoldSecs > 0, `lock hold must be a positive number, got ${r.lockHoldSecs}`);
+    // AC1（能取假，锁时长塌缩）：持有时长显著低于 1800s（旧 30min watchdog 恒值）。⛔ `>= 0` not `> 0`:
+    // after gap-fanin-validated-candidate-outside-global-lock the hold covers ONLY the CAS + ref move, so
+    // a sub-second hold rounds to 0 on the carrier's whole-SECOND epochs — "> 0" would red an honest run
+    // (and pass only if the lock were held long enough to mean the verification came back under it).
+    assert.ok(r.lockHoldSecs !== null && r.lockHoldSecs >= 0, `lock hold must be a number (0 = sub-second landing critical section), got ${r.lockHoldSecs}`);
     assert.ok(r.lockHoldSecs < 60, `lock hold must collapse to mechanical scale (<60s), got ${r.lockHoldSecs}s (⛔ not ~1800s)`);
 
-    // AC2（能取假，锁罩住 suite）：release epoch ≥ suite 结束 epoch（⛔ 不再「suite 跑在 release 之后」）。
-    assert.ok(r.lockReleaseEpoch !== null && r.suiteFinishedEpoch !== null, "release + suite-finish epochs must both be recorded");
-    assert.ok(r.lockReleaseEpoch >= r.suiteFinishedEpoch, `lock release ${r.lockReleaseEpoch} must be ≥ suite finish ${r.suiteFinishedEpoch}`);
+    // AC2（能取假，验证跑在锁外）：锁是【在 suite 之后】才取的 ⇒ acquire epoch ≥ suite 结束 epoch。
+    // ⛔ 旧协议下同一条读数是 acquire << suite ⇒ 这条断言在行为回退时会红（不是把旧断言宽松化，是它的反面）。
+    assert.ok(r.lockAcquireEpoch !== null && r.lockReleaseEpoch !== null && r.suiteFinishedEpoch !== null,
+      "acquire + release + suite-finish epochs must all be recorded");
+    assert.ok(r.lockAcquireEpoch >= r.suiteFinishedEpoch,
+      `the landing lock must be taken AFTER the suite finished (lock-outside verification): acquire ${r.lockAcquireEpoch} vs suite finish ${r.suiteFinishedEpoch}`);
+    assert.ok(r.lockReleaseEpoch >= r.lockAcquireEpoch, `release ${r.lockReleaseEpoch} must be ≥ acquire ${r.lockAcquireEpoch}`);
 
     // AC4（能取假，ff-race 归零）：无 retry 记录（fan-in-retries.jsonl 无 Diverging branches）。
     const retries = path.join(repo, ".quay", "fan-in-retries.jsonl");
@@ -198,7 +207,7 @@ test("AC3（能取假）— suite 进程 ppid 指向 driver（spawn+wait），�
 
 // ── 失败路径（反例判据的方向）：suite 红 ⇒ 机械 fan-in red（不落地），锁仍被 release ─────────────
 
-test("suite 红 ⇒ 机械 fan-in red（step=suite），不落地、锁仍 release（finally 释放）", async () => {
+test("suite 红 ⇒ 机械 fan-in red（step=suite），不落地、⛔ 从未取全局锁（验证在锁外）", async () => {
   const { base, repo, worktree, slotBase, capture } = makeRepoWithWorktree();
   const runId = "mf-run-red";
   const suiteLog = path.join(base, "suite.log");
@@ -224,19 +233,21 @@ test("suite 红 ⇒ 机械 fan-in red（step=suite），不落地、锁仍 relea
     assert.equal(r.step, "suite");
     // 不落地：task 分支仍在、worktree 仍在（red 不清理）。
     assert.equal(git(repo, "worktree", "list", "--porcelain").stdout.includes(`task/${TASK}`), true, "red path must NOT remove the worktree");
-    // 锁在任一退出路径都 release（finally）⇒ release 事件已写（干净 acquire→release 对，ADR-034 holder
-    // 在 driver 关 stdin 写端后写 release 事件）。读事件文件判据（⛔ 非 re-acquire——re-acquire 若锁未释放
-    // 会阻塞在 flock 上把测试挂死）。
+    // gap-fanin-validated-candidate-outside-global-lock：验证在锁【外】⇒ 在这条红路径上全局锁从未被请求。
+    // ① 结果里的锁读数是 null（in-honest reading of "本次尝试没持有过锁"），② 事件文件里没有任何本次
+    // runId 的 acquire（⛔ 不是「acquire 了但忘了 release」——那种形态才会残留锁并阻塞全仓 fan-in）。
+    assert.equal(r.lockAcquireEpoch, null, "a pre-landing failure never acquired the global lock (lock-outside verification)");
+    assert.equal(r.lockHoldSecs, null, "no lock hold for a failure that never took the lock");
     const lock = readFanInLockHold(repo, TASK, runId);
-    assert.ok(lock.lockAcquireEpoch !== null && lock.lockReleaseEpoch !== null, "red path must release the lock (finally) — clean acquire+release pair in the events file");
+    assert.equal(lock.lockAcquireEpoch, null, "no acquire event for this runId — the global lock was never requested");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
 
-// ── merge 冲突 ⇒ 机械 fan-in red（step=merge-develop），锁仍 release ────────────────────────────
+// ── merge 冲突 ⇒ 机械 fan-in red（step=merge-develop），⛔ 不落地（锁也从未取） ────────────────────
 
-test("merge develop 冲突 ⇒ 机械 fan-in red（step=merge-develop），锁仍 release", async () => {
+test("merge develop 冲突 ⇒ 机械 fan-in red（step=merge-develop），⛔ 不落地、⛔ 未取全局锁", async () => {
   const { base, repo, worktree, slotBase, capture } = makeRepoWithWorktree();
   const runId = "mf-run-conflict";
   try {
