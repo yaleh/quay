@@ -370,9 +370,14 @@ test("AC4 — scripts/test.sh --buckets path runs --sweep BEFORE --snapshot", ()
 // runner's namespace.
 
 function namespacedFixture() {
-  const suiteRoot = fs.mkdtempSync(path.join(os.tmpdir(), "leakscan-ns-"));
+  // ⛔ SHORT names, on purpose: AC3 puts a tmux SOCKET under the run root, and a unix socket path is
+  // bounded by sun_path (~107 bytes). Under the full suite TMPDIR is already
+  // `/tmp/quay-suite-<pid>-<rand>`, so a descriptive fixture name pushes the socket over the bound and
+  // tmux fails with "File name too long" instead of starting (measured in the scoped gate). This is
+  // the same constraint that makes the runner's own shortRunId 8 chars.
+  const suiteRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lkns-"));
   // No watched prefix inside the id: a concurrent legacy scan must not see this fixture.
-  const runId = `leakscan${process.pid}${Math.random().toString(36).slice(2, 8)}`;
+  const runId = `lk${process.pid.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const runRoot = path.join(suiteRoot, `quay-run-${runId}`);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "tmux-leak-ns-"));
   const env = { ...process.env, TMPDIR: suiteRoot, TMP: suiteRoot, TEMP: suiteRoot, QUAY_RUN_ID: runId };
@@ -449,20 +454,22 @@ test("AC3 — namespaced: a tmux process whose argv references the run root stil
   const fx = namespacedFixture();
   // A REAL tmux server on a private socket UNDER the run root — the exact shape the scan's proc half
   // exists for (`pgrep -a tmux | grep -F <run_root>`): the server's argv carries `-S <run_root>/…`.
-  // That is ALSO a direct child of the run root, so the dir half would flag `probe-sock` anyway; the
+  // That socket file is ALSO a direct child of the run root, so the dir half would flag it anyway; the
   // assertions below pin the PROC line specifically, which is the half the home exclusion must NOT
   // touch (a server parked under home/ would be just as invisible otherwise).
-  const sockDir = path.join(fx.runRoot, "probe-sock");
-  const socketBase = path.join(sockDir, `tmux-${process.getuid()}`);
-  const sockPath = path.join(socketBase, "default");
+  // `s` is the socket ITSELF (a bare filename, the shortest legal shape) — see the sun_path note in
+  // namespacedFixture() for why every byte here is deliberate.
+  const sockPath = path.join(fx.runRoot, "s");
   let started = false;
   try {
     const snap = runNsSnapshot(fx);
     assert.equal(snap.status, 0, `snapshot failed:\n${snap.stdout}\n${snap.stderr}`);
-    fs.mkdirSync(socketBase, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(fx.runRoot, { recursive: true, mode: 0o700 }); // the socket lives directly in the run root
+    assert.ok(sockPath.length < 100,
+      `fixture bug: the tmux socket path must stay under sun_path (~107 bytes), got ${sockPath.length}: ${sockPath}`);
     const env = { ...process.env };
     delete env.TMUX;
-    const up = tmux(["new-session", "-d", "-s", "leakscan-ns", "sleep 300"], { socket: sockPath, env });
+    const up = tmux(["new-session", "-d", "-s", "lknstest", "sleep 300"], { socket: sockPath, env });
     assert.equal(up.status, 0, `the fixture tmux server must start:\n${up.stderr}`);
     started = true;
     const res = runNsCheck(fx, { reapWaitMs: "600", pollMs: "200" });
