@@ -2,7 +2,7 @@
 id: gap-checker-mutation-fanout-bound
 title: checker-mutation 用例扇出无界（缺省 nproc=128）⇒ CI 上 node 子进程 Aborted (core
   dumped)，静态门判红
-status: todo
+status: ready
 labels:
   - gap
   - defect
