@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard
 title: "semantic-dedup-scan: Same number-to-days arm, same
   `/^(\\d+(?:\\.\\d+)?)\\s*(d|h|m)$/i` regex, same multipliers, same null, plus
   copied DEFAULT_GOAL_CAP scalars; serve-dashboard's comm"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
