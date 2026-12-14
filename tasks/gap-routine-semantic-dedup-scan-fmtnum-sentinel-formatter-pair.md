@@ -93,3 +93,11 @@ L_G import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=687 edges=20
 - `plugin/scripts/scan-scope-declarations.json`
 - `plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.md`
+
+## Blocker
+
+**2026-12-14T14:07:15.849Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：cc25c8f9-10f1-4825-9ff0-da88bfb9f4a9

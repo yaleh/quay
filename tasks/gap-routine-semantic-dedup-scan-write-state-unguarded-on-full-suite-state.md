@@ -50,3 +50,13 @@ merge — route red-window-triage through the guarded writer
 - `plugin/scripts/red-window-triage.ts`
 - `plugin/scripts/runner-state-write.ts`
 - `tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md`
+
+## Blocker
+
+**2026-12-14T14:07:16.325Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 0fd1a14e46e82b6ec7ca99416fbd911068783145 observed 55ed921c8876dde28e4c3ceebc4b14358f566582. The pre-landing checks verified 52b6bf8bdcbec4657c248ac70757bcefbb47df3e on base 0fd1a14e46e82b6ec7ca99416fbd911068783145; develop is now 55ed921c8876dde28e4c3ceebc4b14358f566582. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 52b6bf8bdcbec4657c248ac70757bcefbb47df3e was verified on base 0fd1a14e46e82b6ec7ca99416fbd911068783145; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：2f3828b2-6890-431c-8dca-4a345edba8c2
