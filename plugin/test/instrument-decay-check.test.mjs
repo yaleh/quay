@@ -28,6 +28,7 @@ import {
   extractTsMs,
   DEFAULT_STALE_SECONDS,
   SUITE_INCOMPLETE_TRIGGER_CMD,
+  RECOVERY_LADDER_CONDITION_CMD,
   RECOVERY_ACCEPTED_TRIGGER_CMD,
   RECOVERY_EXEMPT_TRIGGER_CMD,
   BASELINE_RED_EXEMPT_TRIGGER_CMD,
@@ -706,7 +707,12 @@ function manifestFixtureRows({
     rows.push(rerun);
   }
   // 恢复阶梯的条件输入：末次降档之后一次 incomplete + 它在同一 task 上的认证（= 首档自己定论）。
-  rows.push(stepRec("suite-incomplete", MID));
+  // ⚠️ 这条 incomplete 必须带 `terminal > 0` 且不挂 `staticCheck`——即「真的跑过、只是没跑完」。
+  //    `terminal === 0` / 静态红是**确定性成因**，写手在 worker-fan-in.ts:5050 直接短路分流（写
+  //    suite-never-started 后返回，永不进梯）⇒ 那种形状在梯子的合法输入里根本不存在。fixture 若仍造
+  //    `terminal` 缺省（= 未记录）的 incomplete，它既不是合法的梯子输入、也不是分流样本，正臂就变成
+  //    「因为不满足前提而跳过」的空转通过（gap-instrument-decay-recovery-ladder-condition-blind-to-never-started AC7）。
+  rows.push({ ...stepRec("suite-incomplete", MID), terminal: 5, missing: 3, planned: 8 });
   rows.push(stepRec("suite-recovery-accepted", MID2));
   rows.push(stepRec("suite-recovery-baseline-exempt", MID2));
   // 负控制 ③ 的输入：一次「含 ff 但没有 suite-start」的落地（不是末次 suite-skip 自己那次）。
@@ -836,7 +842,90 @@ test("生产 MANIFEST 负控制 ③ — 含 ff 但没有 suite-start 的落地 �
   assert.equal(res.adjudicated.length, 7, "the other seven adjudications still hold");
 });
 
-// ── 生产 MANIFEST 第 9–11 条裁定：OOM→incomplete→恢复阶梯链的【下游】三个终端 ────────────────────
+// ── 恢复阶梯条件命令：写手的**两条**出口（gap-instrument-decay-recovery-ladder-condition-blind-to-
+//    never-started）─────────────────────────────────────────────────────────────────────────────
+// 2026-12-14 的 58baaf537 给写手加了一条确定性成因短路：worker-fan-in.ts:5050
+// `if (zeroTerminal || staticGate.red)` ⇒ 写 `suite-never-started` 后直接返回，**不进恢复梯**。
+// 上面的条件此前只建模了「等到认证」这一条出口 ⇒ 那之后每一条确定性成因的 incomplete 都被读成
+// 「等不到认证」⇒ 常驻检测器每轮重报同一个假阳性（无界期）。
+// 下面三条钉住新谓词的两个方向 + 非空转臂，而不只是钉住这一次的数据。
+const RECOVERY_OLD = "2026-09-03T10:00:00.000Z"; // 窗口起点（末次降档/耗尽）
+
+/** 窗口 = [末次降档/耗尽, +∞) 内的一条 incomplete + 任选的分流/认证记录。 */
+function recoveryWindowRows({ incomplete = {}, diverted = true, certified = false } = {}) {
+  const rows = [
+    stepRec("suite-recovery", RECOVERY_OLD),
+    { ...stepRec("suite-incomplete", MID), terminal: 5, missing: 3, planned: 8, ...incomplete },
+  ];
+  // 出口 (b)：同 task、其后 120s 内的 suite-never-started（确定性成因分流）。
+  if (diverted) rows.push(stepRec("suite-never-started", "2026-09-03T18:00:00.500Z"));
+  // 出口 (a)：同 task 的后续认证。
+  if (certified) rows.push(stepRec("suite-recovery-accepted", MID2));
+  for (const s of COMPANION_STEPS) rows.push(stepRec(s, RECENT));
+  return rows;
+}
+
+test("恢复阶梯条件 — 正控制 (b)：确定性成因分流（同 task 120s 内的 suite-never-started）⇒ exit 0", () => {
+  const dir = tmpDir("idc-recovery-diverted-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", recoveryWindowRows({ diverted: true }));
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 0,
+    "a suite-incomplete the writer short-circuited as a deterministic cause must not read as a missing certification");
+});
+
+test("恢复阶梯条件 — 正控制 (a)：等到同 task 的认证（无分流记录）⇒ exit 0", () => {
+  const dir = tmpDir("idc-recovery-certified-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", recoveryWindowRows({ diverted: false, certified: true }));
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 0,
+    "the pre-existing exit (certification) must keep working — the new arm must not replace it");
+});
+
+test("恢复阶梯条件 — 负控制：两条出口都没有 ⇒ exit 1（新谓词不得退化成恒真）", () => {
+  const dir = tmpDir("idc-recovery-orphan-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", recoveryWindowRows({ diverted: false, certified: false }));
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 1,
+    "an incomplete with neither certification nor deterministic-cause diversion is exactly the shape decay should surface");
+});
+
+test("恢复阶梯条件 — 负控制：分流记录的 task 不同 / 超出 120s 都不算（同 task + 时间窗是承重的）", () => {
+  const wrongTask = tmpDir("idc-recovery-wrongtask-");
+  const rows = recoveryWindowRows({ diverted: false });
+  rows.push({ ...stepRec("suite-never-started", "2026-09-03T18:00:00.500Z"), task: "gap-other" });
+  writeCarrier(wrongTask, "fan-in-step-trace.jsonl", rows);
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, wrongTask).status, 1,
+    "a diversification recorded for a DIFFERENT task says nothing about this incomplete");
+
+  const tooLate = tmpDir("idc-recovery-toolate-");
+  writeCarrier(tooLate, "fan-in-step-trace.jsonl", (() => {
+    const r = recoveryWindowRows({ diverted: false });
+    r.push(stepRec("suite-never-started", "2026-09-03T18:05:00.000Z")); // 300s 之后
+    return r;
+  })());
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, tooLate).status, 1,
+    "a suite-never-started 300s later is not the same round's diversion (the writer writes it in the same step)");
+});
+
+test("恢复阶梯条件 — 非空转臂：窗口内一条 suite-incomplete 都没有 ⇒ exit 1", () => {
+  const dir = tmpDir("idc-recovery-airspin-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", [
+    stepRec("suite-recovery", RECOVERY_OLD),
+    stepRec("merge-develop", RECENT),
+  ]);
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 1,
+    "zero trigger input is NOT 'the condition holds' — an air-spinning truth would mask a genuinely dead loop");
+});
+
+test("恢复阶梯条件 — 生产 MANIFEST 两个分组都声明同一条条件命令", () => {
+  for (const g of ["suite-recovery", "suite-recovery-blocked"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === g);
+    assert.ok(decl, `${g} must stay adjudicated`);
+    assert.equal(decl.conditionCmd, RECOVERY_LADDER_CONDITION_CMD);
+    assert.doesNotMatch(decl.reason, /161 条|85 条/, `${g}: the frozen counts are the drift this task removed`);
+    assert.match(decl.reason, /suite-never-started/, `${g}: the reason must name the short-circuit it now models`);
+    assert.match(decl.reason, /5049-5079/, `${g}: the reason must point at the writer's short-circuit lines`);
+  }
+});
+
+
 // (gap-instrument-decay-suite-recovery-groups-unadjudicated)
 // 三组（suite-incomplete / suite-recovery-accepted / suite-recovery-baseline-exempt）的写手都在
 // worker-fan-in.ts 的同一个 `if (incompleteMarker !== null)` 块里：没有 incomplete 就结构上不可达。
