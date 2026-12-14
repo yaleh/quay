@@ -40,6 +40,44 @@ const KNOWN_INIT_FLAGS: ReadonlySet<string> = new Set([
   "drop-incompatible",
 ]);
 
+// ── `quay-native task` per-verb flag allowlists ────────────────────────────────────────────────
+// gap-native-cli-task-edit-unknown-flag-silent-success: `parseFlags` is a generic bag parser, so
+// `task edit T1 --statuz done` used to parse cleanly, produce an EMPTY patch, and still print
+// `updated T1` + exit 0 — success-shaped output for an input it did not understand (hard rule 3b).
+// The guard is DATA: one row per verb, the check is a Set membership test, and adding a flag is a
+// one-line edit to that verb's row (not a new branch in an if-chain). Verbs NOT listed here keep
+// the permissive parse on purpose — they are enumerated as deferred in the task body, not silently
+// claimed as tightened.
+const TASK_VERB_FLAGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["list", new Set(["status", "label", "json"])],
+  ["get", new Set(["json"])],
+  ["check", new Set(["json"])],
+  ["create", new Set(["title", "status", "labels", "parent", "body", "depends-on", "goal-ac", "json"])],
+  ["edit", new Set([
+    "title", "status", "labels", "parent", "body", "body-file", "children", "extra",
+    "expect-status", "depends-on", "goal-ac", "actor-kind", "correlation-id",
+    "append-notes", "json",
+  ])],
+]);
+
+/** The declared flag surface for one `task` verb, or null when the verb is not allowlisted. */
+function taskVerbAllowlist(sub: string | undefined): ReadonlySet<string> | null {
+  return sub !== undefined && TASK_VERB_FLAGS.has(sub) ? TASK_VERB_FLAGS.get(sub)! : null;
+}
+
+/** Usage error for a flag outside the verb's declared surface. Returns true (caller exits 1). */
+function rejectUnknownTaskFlags(sub: string, unknownFlags: string[], allowed: ReadonlySet<string>): boolean {
+  if (unknownFlags.length === 0) return false;
+  const declared = [...allowed].sort().map((k) => `--${k}`).join(", ");
+  console.error(
+    `quay-native task ${sub}: unrecognized option${unknownFlags.length > 1 ? "s" : ""}: ` +
+    unknownFlags.map((k) => `--${k}`).join(", ") + "\n" +
+    `Declared options for \`task ${sub}\`: ${declared}\n` +
+    "Nothing was read or written (an unparsed option is a usage error, not a no-op).",
+  );
+  return true;
+}
+
 // The five carrier-dir resolvers used to live here as private functions. They moved to
 // src/carrier-dirs.ts (gap-quay-init-omits-adr-goal-meta-dir-env-third-party-leak) so the
 // resolution that decides WHICH workspace's adr/goal/meta store this process reads and writes is
@@ -441,7 +479,14 @@ Description:
     // — createStore falls back to "todo", preserving backward compatibility.
     const defaultStatus = loadDefaultStatus();
     const store = createStore(resolveTasksDir(), { defaultStatus });
-    const { flags, positional } = parseFlags(rest);
+    const allowlist = taskVerbAllowlist(sub);
+    const { flags, positional, unknownFlags } = parseFlags(rest, allowlist ? { allowedFlags: allowlist } : {});
+    // gap-native-cli-task-edit-unknown-flag-silent-success: BEFORE any store read/write — an
+    // input this verb does not declare is exit 1, never a success-shaped no-op.
+    if (sub !== undefined && allowlist && rejectUnknownTaskFlags(sub, unknownFlags, allowlist)) {
+      process.exitCode = 1;
+      return;
+    }
 
     if (sub === "list") {
       const tasks = store.list({ status: flags.status, label: flags.label });
@@ -484,7 +529,34 @@ Description:
       if (flags.status !== undefined) patch.status = flags.status;
       if (flags.labels !== undefined) patch.labels = String(flags.labels).split(",").filter(Boolean);
       if (flags.parent !== undefined) patch.parent = flags.parent;
-      if (flags.body !== undefined) patch.body = flags.body;
+      // gap-native-cli-task-edit-unknown-flag-silent-success AC3: `--body-file` had NO branch on
+      // this verb (the adr `write`/`new`/`edit` path and Core's `task edit` both have one), so it
+      // parsed, matched nothing, and the verb still printed `updated <id>` — a silent no-op.
+      // Implemented (never left as an accepted-but-ignored flag): mutually exclusive with --body,
+      // reading the whole file as the body, `-` = stdin, exactly like Core's resolveBody().
+      if (flags.body !== undefined && flags["body-file"] !== undefined) {
+        console.error("quay-native task edit: --body and --body-file are mutually exclusive");
+        process.exitCode = 1;
+        return;
+      }
+      if (flags["body-file"] !== undefined) {
+        if (typeof flags["body-file"] !== "string") {
+          console.error("quay-native task edit: --body-file requires a path (or '-' for stdin)");
+          process.exitCode = 1;
+          return;
+        }
+        try {
+          patch.body = flags["body-file"] === "-"
+            ? fs.readFileSync(0, "utf8")
+            : fs.readFileSync(flags["body-file"], "utf8");
+        } catch (err) {
+          console.error(`quay-native task edit: cannot read --body-file ${JSON.stringify(flags["body-file"])}: ${err?.message ?? String(err)}`);
+          process.exitCode = 1;
+          return;
+        }
+      } else if (flags.body !== undefined) {
+        patch.body = flags.body;
+      }
       if (flags.children !== undefined) patch.children = String(flags.children).split(",").filter(Boolean);
       if (flags.extra !== undefined) patch.extra = JSON.parse(flags.extra);
       // QN-015: --expect-status wires the CAS option through the CLI path
@@ -503,6 +575,20 @@ Description:
       // the honest class for a direct CLI invocation.
       if (flags["actor-kind"] !== undefined) patch.actorKind = flags["actor-kind"];
       if (flags["correlation-id"] !== undefined) patch.correlationId = flags["correlation-id"];
+      // gap-native-cli-task-edit-unknown-flag-silent-success: Core's `task edit` floor, mirrored
+      // (packages/quay/src/cli/task-edit.ts). Without it a bare `task edit T1` (or a
+      // provenance-only `--actor-kind cli`) still called store.write(id, {}) and printed
+      // `updated T1` — success-shaped output for a request that asked for no write at all.
+      // Provenance fields do not count: they describe the writer, they are not a write request.
+      const hasWriteField = Object.keys(patch).some((k) => k !== "actorKind" && k !== "correlationId");
+      if (!hasWriteField && flags["append-notes"] === undefined) {
+        console.error(
+          "quay-native task edit: at least one of --title/--status/--body/--body-file/--labels/" +
+          "--extra/--parent/--children/--depends-on/--goal-ac/--append-notes is required"
+        );
+        process.exitCode = 1;
+        return;
+      }
       if (flags["append-notes"] !== undefined) {
         const t = store.appendNote(id, flags["append-notes"]);
         if (flags.json) printJson(t);

@@ -1,7 +1,7 @@
 ---
 id: gap-native-cli-task-edit-unknown-flag-silent-success
 title: native CLI task edit 静默吞未知 flag：exit 0 + "updated" 但一字未写（Core 同输入 exit 1）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -163,10 +163,40 @@ $ node --test packages/quay-native/test/*.test.mjs
 - `packages/quay/test/cli.test.mjs` block35：typo 单独 / typo 与合法 flag 并存 ⇒ 都 exit≠0 且文件字节一致；bare edit ⇒ exit≠0；正控制 `--status` / `--body-file` 真的写入；`--body`+`--body-file`、不可读文件 ⇒ exit≠0。
 - `packages/quay/test/flags.test.mjs`：`parseFlags` 返回形状新增 `unknownFlags`（恒在，无 allowlist 时为 `[]`）+ allowlist 臂（declared 照常解析、undeclared 首见去重上报、不传选项保持宽松）。
 
+### 本轮全量 suite 的两个「新增红」及其修复（同一个改动的连带面，不是新功能）
+
+全量 suite 的 baseline A/B 曾把这两个测试文件报成 added（task-introduced-red）。两个都是
+**本改动暴露出来的既有面**，修法都不是放宽判据：
+
+1. `plugin/test/codex-stage1-adapter.test.mjs` B1 的 fixture 给 `task create` 传了
+   `--extra '{"schema":"v1","dirStatus":"pending"}'` —— 一个 `task create` **从未声明**的选项
+   （create 的 patch 里没有 `extra`；只有 `task edit` 处理它）。改动前它被静默吞掉、exit 0；
+   本改动把它变成 usage error，于是这条 fixture 自己红了。该测试**没有任何断言读 `extra`**
+   （`dirStatus` 只命中另一条测试的裸 task 文件），所以修法是**从 fixture 去掉这个未声明 flag**，
+   而不是给 create 新开一个写面 —— 白名单表面（`TASK_VERB_FLAGS["create"]`）仍是上面 AC6 表里的 8 项。
+
+2. `plugin/test/full-suite-runner-provider-home-isolation.test.mjs` AC5 的 sibling 命名空间用
+   裸 `mkdir -p` 造（**无 owner** 的 `quay-run-*` 目录）⇒ 任何**并发** nested runner 的
+   pre-suite sweep（`sweepRunNamespaces()` → `dirHasLiveOwner()`）都会把它当 orphan 残留删掉
+   —— `fixture-vs-sweeper` 族竞态（该族已有 3 个成员用同一注解登记）。实测两臂（`node`
+   直调 `sweepRunNamespaces()`）：
+   ```
+   裸 mkdir 的 /tmp/quay-run-probesib05      ⇒ swept: {"cleaned":1,...}  stillExists: false
+   同目录里绑定 unix socket 的 ...probesib06  ⇒ swept: {"cleaned":0,"dirs":[]} stillExists: true
+   ```
+   修法 = 让 sibling 成为**活 owner**（`net.createServer().listen(<sibling>/sock)`），即 sweeper
+   文档里「a live owner anywhere in the namespace → in-use, never clean」的那一类；因此 sibling 必须
+   在本次 run **开始前**创建（本次 run 自己的 pre-suite sweep 同样会放行它）。修后隔离跑 5/5 绿，
+   且该断言不再依赖「跑的时候没有别的 runner 启动」。
+
+两个文件的 Touches 已如实声明（见下）。
+
 ## Touches
 
 - tasks/gap-native-cli-task-edit-unknown-flag-silent-success.md
 - packages/quay/src/cli/flags.ts
+- plugin/test/codex-stage1-adapter.test.mjs
+- plugin/test/full-suite-runner-provider-home-isolation.test.mjs
 - packages/quay-native/bin/quay-native.ts
 - packages/quay/test/cli.test.mjs
 - packages/quay/test/flags.test.mjs
@@ -174,3 +204,11 @@ $ node --test packages/quay-native/test/*.test.mjs
 ## Dark Axis
 
 该轴仍暗,理由:本改动只在 CLI 解析层拒绝未知输入，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T20:44:44.006Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/codex-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：888ba0ef-c222-4726-a391-c177b335e5a3

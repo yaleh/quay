@@ -8,7 +8,10 @@
 // checker registry out of scripts/test.sh's `run_static_checks()` body (the SAME single source
 // checker-mutation-check.sh parses — never a hand-maintained list), reads each checker's tier
 // annotation (`# @static-tier <always|change|full>`), its object glob(s) (`# @static-object`),
-// and scoped-mode marker (`# @static-scoped-mode subset-touched`), then given a task's `## Touches`
+// scoped-mode marker (`# @static-scoped-mode subset-touched`) and — for a checker whose SCOPED face
+// must be a different command from its full-suite face — its scoped command line
+// (`# @static-scoped-command <command line>`, e.g. registry-bare-filename-scan: full-suite
+// whole-store `--check`, scoped incremental `--check-delta`). Then, given a task's `## Touches`, it
 // computes the scoped subset:
 //
 //   scoped subset = { tier=always checkers } ∪ { tier=change checkers whose object ∩ touches ≠ ∅ }
@@ -137,6 +140,7 @@ export const CAPABILITY_CATALOG_CHECKER = {
   tier: "change",
   objects: [],
   scopedMode: null,
+  scopedCommand: null,
   commandLine: 'run_checker "capability-catalog" bash "${repo_root}/plugin/scripts/capability-catalog.sh" --json',
 };
 
@@ -782,10 +786,11 @@ const CHECKER_RE = /\$\{repo_root\}\/plugin\/scripts\/([A-Za-z0-9_.-]+)\.(sh|ts)
 /**
  * Parse the static-check registry from a scripts/test.sh body.
  * For each checker invocation (`plugin/scripts/<name>.(sh|ts)`) capture the tier/object/scoped-mode
- * set by the `# @static-…` comment lines immediately preceding it. A checker with no tier defaults
- * to `full` (conservative: stays in the full set only).
+ * set by the `# @static-…` comment lines immediately preceding it, plus the optional scoped command
+ * line (`@static-scoped-command`) for a checker whose scoped face must differ from its full-suite
+ * face. A checker with no tier defaults to `full` (conservative: stays in the full set only).
  * @param {string} bodySrc — full scripts/test.sh source text
- * @returns {{name:string, tier:string, objects:string[], scopedMode:string|null, commandLine:string}[]}
+ * @returns {{name:string, tier:string, objects:string[], scopedMode:string|null, scopedCommand:string|null, commandLine:string}[]}
  */
 export function parseStaticCheckRegistry(bodySrc) {
   const body = extractRunStaticChecksBody(bodySrc);
@@ -793,6 +798,7 @@ export function parseStaticCheckRegistry(bodySrc) {
   let tier = DEFAULT_TIER;
   let objects = [];
   let scopedMode = null;
+  let scopedCommand = null;
   for (const raw of body) {
     const line = raw.trim();
     const tierM = line.match(/^#\s*@static-tier\s+(\S+)/);
@@ -810,6 +816,11 @@ export function parseStaticCheckRegistry(bodySrc) {
       scopedMode = modeM[1];
       continue;
     }
+    const scM = line.match(/^#\s*@static-scoped-command\s+(.+)$/);
+    if (scM) {
+      scopedCommand = scM[1].trim();
+      continue;
+    }
     const m = line.match(CHECKER_RE);
     if (m) {
       registry.push({
@@ -817,12 +828,14 @@ export function parseStaticCheckRegistry(bodySrc) {
         tier,
         objects: [...objects],
         scopedMode,
+        scopedCommand,
         commandLine: raw.trim(),
       });
       // Each annotation block applies to exactly one checker.
       tier = DEFAULT_TIER;
       objects = [];
       scopedMode = null;
+      scopedCommand = null;
     }
   }
   return registry;
@@ -857,24 +870,34 @@ export function selectStaticChecksForTouches(touches, registry, opts = {}) {
   )].sort();
   const selected = [];
   const deferred = [];
+  // The scoped face of an entry is `@static-scoped-command` when the registry declares one (its
+  // full-suite face stays the `run_checker` line, e.g. registry-bare-filename-scan: whole-store
+  // `--check` in the suite, incremental `--check-delta` in scoped runs). Carried per selection so
+  // buildCommand never has to know which checkers have a distinct scoped face (⛔ no second list).
+  const sel = (c, touchedTasks) => ({
+    name: c.name,
+    commandLine: c.commandLine,
+    scopedCommand: c.scopedCommand ?? null,
+    touchedTasks,
+  });
   for (const c of registry) {
     if (c.tier === "full") { deferred.push(c.name); continue; }
     if (c.tier === "always") {
       if (c.scopedMode === "subset-touched") {
         if (touchedTasks.length > 0) {
-          selected.push({ name: c.name, commandLine: c.commandLine, touchedTasks });
+          selected.push(sel(c, touchedTasks));
         } else {
           // Nothing to check against — skip (nothing was touched under tasks/).
           deferred.push(c.name);
         }
       } else {
-        selected.push({ name: c.name, commandLine: c.commandLine, touchedTasks: [] });
+        selected.push(sel(c, []));
       }
       continue;
     }
     // tier === change
     const relevant = c.objects.some((o) => touches.some((t) => matchesObject(o, t)));
-    if (relevant) selected.push({ name: c.name, commandLine: c.commandLine, touchedTasks: [] });
+    if (relevant) selected.push(sel(c, []));
     else deferred.push(c.name);
   }
   // AC1 (gap-capability-catalog-declarations-not-enforced-at-script-creation): a NEW plugin/scripts
@@ -903,12 +926,17 @@ export function shq(s) {
  * absolute root and the subset-touched mode expanded to `--strict-subset <touched task files>`.
  * The command line parsed from test.sh already wraps `${repo_root}` in double quotes, so the raw
  * root is substituted verbatim; only the appended touched-task file args need explicit quoting.
- * @param {{name:string, commandLine:string, touchedTasks:string[]}} sel
+ *
+ * SCOPED FACE: when the registry declared `@static-scoped-command` for this entry, THAT is the
+ * scoped command — the full-suite `run_checker` line stays the whole-store judgement (deferred-not-
+ * dropped, unchanged). The annotation is the single source; this function only substitutes the root.
+ * @param {{name:string, commandLine:string, scopedCommand?:string|null, touchedTasks:string[]}} sel
  * @param {string} root
  * @returns {string}
  */
 export function buildCommand(sel, root) {
-  let cmd = sel.commandLine.split("${repo_root}").join(root);
+  const source = sel.scopedCommand || sel.commandLine;
+  let cmd = source.split("${repo_root}").join(root);
   if (sel.touchedTasks && sel.touchedTasks.length > 0) {
     const files = sel.touchedTasks.map((t) => shq(path.join(root, t)));
     cmd += ` --strict-subset ${files.join(" ")}`;
