@@ -1,7 +1,7 @@
 ---
 id: gap-develop-red-set-honest-not-evaluated-on-green-round
 title: 绿轮诚实第三态：carrier 写 not-evaluated + reason，读面把「红」与「读数过期」分开（人裁定 D=3）
-status: ready
+status: done
 labels:
   - gap
   - defect
