@@ -50,7 +50,11 @@ depends_on: []
 
 ## Evidence
 
-**ADR-007 暗轴**：该轴仍暗,理由:本次只改 driver 写面的提交合批与晋升节流；新增唯一依赖边是 `ready-pool-check → suite-lock-slots`（既有叶子模块，只依赖 node 内建 + gate-script-base，无环），`driver-filters → task-ops` 是既有边的新符号，包/模块分层未变，未重测 archguard。
+**ADR-007 暗轴**
+
+- L_D import-graph-check: files=687 edges=2084 valueSccs=0 typeSccs=0 reverseEdges=0（2026-12-15 在本任务 worktree 合并 develop 后实测 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS，baseline 同为 valueSccs=0 typeSccs=0 reverseEdges=0，即本任务改动未新增环/反向边）
+
+该轴仍暗,理由:L_G 结构读数未在本轮重测（archguard-runner 未运行）——本次只改 driver 写面的提交合批与晋升节流；新增唯一依赖边是 `ready-pool-check → suite-lock-slots`（既有叶子模块，只依赖 node 内建 + gate-script-base，无环），`driver-filters → task-ops` 是既有边的新符号，包/模块分层未变。
 
 ### §AC1 — 按类型计数（可重复命令 + 口径）
 
