@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state
 title: "semantic-dedup-scan: Both write `.quay/full-suite-state.json`
   atomically, but runner-state-write applies a generation guard and
   red-window-triage does not, so a --partition/--recor"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
