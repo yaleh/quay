@@ -49,18 +49,21 @@ function envValOrUndefined(name: string): string | undefined {
   return v === undefined || v === "" ? undefined : v;
 }
 
-/** Match the bash canonical's value VALIDATION exactly: only a string of digits `[0-9]+` passes
- *  (suite-slot-lib.sh's `*[!0-9]*` case), anything else (fractional "1.5", "1.0", whitespace, "-1")
- *  is rejected exactly the way bash rejects it — falling through to the next source / the 2 default.
- *  A bare `Number()` + integer check would accept "1.0" as 1 where bash says 2. */
+/** Match the bash canonical's value VALIDATION exactly: only a string of digits `[0-9]+` whose VALUE is
+ *  >= 1 passes (suite-slot-lib.sh's `*[!0-9]*` case plus its `[ "$s" -ge 1 ]` guard), anything else
+ *  (fractional "1.5", "1.0", whitespace, "-1", and ZERO) is rejected exactly the way bash rejects it —
+ *  falling through to the NEXT source (not clamped to 1 here: a `0` means "this source did not answer",
+ *  and bash keeps looking — with the seam `0` + a `.concurrency` file `2`, bash answers 2).
+ *  A bare `Number()` + integer check would accept "1.0" as 1 where bash falls through. */
 function slotVal(name: string): string | undefined {
   const v = envValOrUndefined(name);
-  return v !== undefined && /^[0-9]+$/.test(v) ? v : undefined;
+  return v !== undefined && /^[0-9]+$/.test(v) && Number(v) >= 1 ? v : undefined;
 }
 
 /** Clamp a validated numeric string to >= 1 — an invalid/zero setting fails open to the single-suite
- *  default (the old 1-slot behavior), never to 0 slots. Callers pass only `[0-9]+`-validated values
- *  (from slotVal / fileSlotVal), so `Number()` never sees a fractional or NaN form. */
+ *  default (the old 1-slot behavior), never to 0 slots. Callers pass only positive-digit validated
+ *  values (from slotVal / fileSlotVal), so `Number()` never sees a fractional or NaN form; the clamp is
+ *  kept as the last-line invariant of the type (S >= 1 always). */
 function clampCount(v: string): number {
   const raw = Number(v);
   return raw >= 1 ? raw : 1;
@@ -71,39 +74,68 @@ function clampCount(v: string): number {
  *  `"1"` — read RAW (`fs.existsSync && fs.readFileSync(...).trim()`, NO YAML, NO parser), the same
  *  raw-read shape the bash canonical uses (`[ -f "$f" ] && cat "$f"`), so the I4 dual-implementation
  *  cross-check stays honest (故意双实现算同一个数 — 不引入 YAML 依赖, 不让 bash 转调 node).
- *  Returns undefined when the file is absent OR its content is not a pure digit (falls through to the
- *  next source / the 2 default — a malformed file never fabricates a slot count). `base` is optional:
- *  when omitted it is resolved from `suiteLockBase(process.cwd())`, so a bare `suiteLockSlotCount()`
- *  (e.g. the I4 checker) and the bash `suite_slot_count` with no arg resolve the SAME file. */
+ *  Returns undefined when the file is absent OR its content is not a pure digit >= 1 (falls through to
+ *  the next source / the default — a malformed or zero file never fabricates a slot count). `base` is
+ *  optional: when omitted it is resolved from `suiteLockBase(process.cwd())`, so a bare
+ *  `suiteLockSlotCount()` (e.g. the I4 checker) and the bash `suite_slot_count` with no arg resolve the
+ *  SAME file. */
 function fileSlotVal(base?: string): string | undefined {
   const b = base ?? suiteLockBase(process.cwd());
   const file = `${b}.concurrency`;
   if (!fs.existsSync(file)) return undefined;
   const v = fs.readFileSync(file, "utf8").trim();
-  return v !== "" && /^[0-9]+$/.test(v) ? v : undefined;
+  return v !== "" && /^[0-9]+$/.test(v) && Number(v) >= 1 ? v : undefined;
+}
+
+/** Which source supplied the effective slot count. `default` is a DISTINCT reading from a source that
+ *  literally said 1 — 硬规则 3b: "no source supplied a value" must not be indistinguishable from "a
+ *  source said 1", or a reader cannot tell a fallback from a configuration. */
+export type SuiteLockSlotSource = "seam" | "file" | "knob" | "default";
+
+/** The effective slot count TOGETHER with the source that produced it (gap-fanin-suite-two-slot-canary
+ *  AC1: "读数包含来源和最终解析值"). The bash canonical emits the same shape (`suite_slot_resolution`:
+ *  `S=<n> source=<seam|file|knob|default> base=<path>`), because three consumers — the bash suite lock,
+ *  the TS slot/lane readers and resource-gate.sh — must be comparable without any of them re-deriving
+ *  the precedence. */
+export interface SuiteLockSlotResolution {
+  count: number;
+  source: SuiteLockSlotSource;
+  /** The lock base the `.concurrency` file was read from (suiteLockBase(base ?? cwd)). */
+  base: string;
+}
+
+/** The slot count S with its source — the SINGLE implementation of the precedence chain; every other
+ *  reader (`suiteLockSlotCount`, the bash canonical, resource-gate.sh's admission line) mirrors or
+ *  delegates to it. Precedence (identical on suite-slot-lib.sh `suite_slot_resolution`):
+ *    1. RESOURCE_GATE_CONCURRENT_SUITES — the deterministic test seam (`:`-style empty-as-unset).
+ *    2. `<base>.concurrency` — the scalar file, fresh-read every call.
+ *    3. QUAY_MAX_CONCURRENT_SUITES — env 旋钮②.
+ *    4. Default 1 (`source:"default"`).
+ *  Invalid / zero / non-numeric values fall THROUGH to the next source (never clamp-in-place: a `0` in
+ *  the file is not "1 was configured", it is "the file did not answer").
+ *  `base` is optional: when omitted it is resolved from process.cwd() like the bash no-arg call. */
+export function suiteLockSlotResolution(base?: string): SuiteLockSlotResolution {
+  const resolvedBase = base ?? suiteLockBase(process.cwd());
+  const seam = slotVal("RESOURCE_GATE_CONCURRENT_SUITES");
+  if (seam !== undefined) return { count: clampCount(seam), source: "seam", base: resolvedBase };
+  const file = fileSlotVal(resolvedBase);
+  if (file !== undefined) return { count: clampCount(file), source: "file", base: resolvedBase };
+  const knob = slotVal("QUAY_MAX_CONCURRENT_SUITES");
+  if (knob !== undefined) return { count: clampCount(knob), source: "knob", base: resolvedBase };
+  return { count: 1, source: "default", base: resolvedBase };
 }
 
 /** The slot count S — the SINGLE definition point for "how many suites may run at once".
- *  Precedence (identical on the bash canonical suite-slot-lib.sh `suite_slot_count`):
- *    1. RESOURCE_GATE_CONCURRENT_SUITES — the deterministic test seam env (same convention as
- *       scripts/test.sh's derivation functions). Empty-string-as-unset (`:-`), invalid falls through.
- *    2. `<base>.concurrency` — the scalar file, fresh-read every call (no restart needed for the next
- *       detached suite process to pick up a new S). Reads the file at the SAME base the slot paths use.
- *    3. QUAY_MAX_CONCURRENT_SUITES — env 旋钮② (transition period; the file now has priority over it).
- *    4. Default 1.
- *  Clamped to >= 1 — an invalid/zero setting fails open to the single-suite default (the old 1-slot
- *  behavior), never to 0 slots. This is the SAME expression full-suite-runner.ts's
- *  concurrentSuiteSlots() delegates to. `base` is optional — pass it when the caller already resolved
- *  it (suiteLockSlotPaths), so the file is read from THAT base and never re-resolves git-common-dir
- *  (a cwd-resolution would be a different base than the slot paths' own base). */
+ *  Delegates to suiteLockSlotResolution so the value and its source can never disagree (a second copy
+ *  of the precedence chain is exactly the divergence gap-suite-concurrency-S-two-source-divergence
+ *  closed). Precedence documented on suiteLockSlotResolution. Clamped to >= 1 — an invalid/zero setting
+ *  fails open to the single-suite default (the old 1-slot behavior), never to 0 slots. This is the SAME
+ *  expression full-suite-runner.ts's concurrentSuiteSlots() delegates to. `base` is optional — pass it
+ *  when the caller already resolved it (suiteLockSlotPaths), so the file is read from THAT base and
+ *  never re-resolves git-common-dir (a cwd-resolution would be a different base than the slot paths'
+ *  own base). */
 export function suiteLockSlotCount(base?: string): number {
-  const seam = slotVal("RESOURCE_GATE_CONCURRENT_SUITES");
-  if (seam !== undefined) return clampCount(seam);
-  const file = fileSlotVal(base);
-  if (file !== undefined) return clampCount(file);
-  const knob = slotVal("QUAY_MAX_CONCURRENT_SUITES");
-  if (knob !== undefined) return clampCount(knob);
-  return 1;
+  return suiteLockSlotResolution(base).count;
 }
 
 /** The S slot paths for a base — `${base}.0 .. ${base}.S-1`. S-generated via a loop variable, so a
@@ -194,6 +226,9 @@ const usage = [
   "  node --experimental-strip-types suite-lock-slots.ts --root <repo> [--count]",
   "      resolve the repo's suite-lock base and print its S slot paths; --count prints only S (the",
   "      `.concurrency` file next to the resolved base is honored — the AC3 negative-control surface).",
+  "  node --experimental-strip-types suite-lock-slots.ts [--root <repo>|--base <lock-file-base>] --resolution",
+  "      print the effective S WITH its source as JSON: {count, source: seam|file|knob|default, base}.",
+  "      Same precedence as the bash canonical's `suite_slot_resolution` (AC1 cross-consumer reading).",
   "  node --experimental-strip-types suite-lock-slots.ts --help",
   "",
   "Exit codes: 0 always (import-only module; the CLI is a convenience).",
@@ -209,6 +244,12 @@ function main(argv: string[]): number {
   const flagVal = (name: string): string | undefined => flagValue(args, name);
   const baseArg = flagVal("--base");
   const rootArg = flagVal("--root");
+  if (args.includes("--resolution")) {
+    // The reading AC1 compares across consumers — value AND source, at the resolved base.
+    const res = suiteLockSlotResolution(baseArg ?? (rootArg ? suiteLockBase(path.resolve(rootArg)) : undefined));
+    console.log(JSON.stringify(res));
+    return 0;
+  }
   if (baseArg) {
     for (const p of suiteLockSlotPaths(baseArg)) console.log(p);
     return 0;

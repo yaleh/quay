@@ -725,8 +725,25 @@
         "duplicateCopies": "0 — unchanged."
       },
       "structural": "plugin/scripts/resource-gate.sh 413 -> 417 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-14 (gap-fanin-suite-two-slot-canary)",
+      "from": {
+        "embeddedInterpreterLines": 6947,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6955,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+8) — the resource gate now REPORTS the suite-slot reading (S with its SOURCE) and answers the opt-in --suite-admission verdict: the third consumer of the single S definition point must be able to say which value it read, otherwise the three-consumer agreement is unobservable. The computation lives in suite-slot-lib.sh (no embedded interpreter, census-neutral); only the call/print/flag/verdict lines land in resource-gate.sh, which embeds python3 for its JSON emitter.",
+      "attribution": {
+        "embeddedInterpreterLines": "+8 = plugin/scripts/resource-gate.sh 417 -> 425 code lines, embedded [python3] on both sides. The checker --json files[] reports codeLines=425 and total embeddedInterpreterLines=6955. `git diff --name-status -- *.sh` identifies resource-gate.sh, suite-slot-lib.sh (no embedded interpreter, 0 on this axis) and scripts/test.sh (one FOLDED line: the own-slot export is appended to the existing FULL_SUITE_LOCK_HELD assignment, so 0 on this axis), residual=0.",
+        "duplicateCopies": "0 — unchanged."
+      },
+      "structural": "plugin/scripts/resource-gate.sh 417 -> 425 code lines, embedded [python3] on both sides."
     }
   ],
-  "embeddedInterpreterLines": 6947,
+  "embeddedInterpreterLines": 6955,
   "duplicateCopies": 0
 }
