@@ -1,7 +1,7 @@
 ---
 id: gap-task-store-read-authority-develop-ref
 title: 读面权威落到 develop ref：task_get/task_list/goal 从 merge-target 读并带来源标记（人裁定 C=a）
-status: ready
+status: done
 labels:
   - gap
 parent: null
