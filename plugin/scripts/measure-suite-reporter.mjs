@@ -35,8 +35,18 @@
 //
 // Output lines (all to stderr):
 //   __PERFILE__ duration_ms=<dur> <path> passed=<bool> end_ms=<epoch-ms> [cpu_ms=] [mem_peak_kb=]   one per file, streamed live
+//   __PERFILE_FAILURE__ <path> failure=<token>                                                        ONLY for a failing file
 //   __GROUP__ concurrency=<cc> files=<n> sum_ms=<sum> floor_ms=<floor> capped=<m>
 //   __CEILING__ <path> duration_ms=<dur> floor_ms=<floor> 封顶者/该拆    per capped file (cc>1)
+//
+// `__PERFILE_FAILURE__` is the SIDE CARRIER for the failure's TEXT
+// (gap-fan-in-failure-signature-empty-marker-absorbs-tap). WHY a separate line instead of another
+// trailing field on the `__PERFILE__` line: the `__PERFILE__` line has other consumers with
+// FULLY-ANCHORED regexes (measure-trend-check.ts's parsePerFileLines ends at `mem_peak_kb=…$`), so
+// appending a field there would silently blind them. This line is deliberately NOT prefixed
+// `__PERFILE__ ` (a space), so every `startsWith("__PERFILE__ ")` / `^__PERFILE__ duration_ms=`
+// scanner ignores it. It is emitted ONLY for a FAILING file and only when a real token was read
+// (absent ⇒ the field is omitted, ⛔ never a fabricated empty value — 硬规则 3b).
 //
 // The concurrency is read from process.execArgv (`--test-concurrency=N`) so the
 // reporter is phase-agnostic: the same file works for the main body (cc=derived),
@@ -262,10 +272,67 @@ function readPerFileMetric(file, ext) {
   return best;
 }
 
+// ── the failure TOKEN (gap-fan-in-failure-signature-empty-marker-absorbs-tap) ─────────────────────
+//
+// WHY this exists: a suite log's failure TEXT used to be recoverable only by PARSING the log, and the
+// two parse paths disagreed by construction (the file-level `__PERFILE__` marker side strips
+// `AssertionError [ERR_ASSERTION]: `, the TAP side kept the whole raw detail) ⇒ the SAME red point on
+// two trees read as `changed-assertion` (production: claudecodeui 2026-12-14, six consecutive rounds,
+// `{"verdict":"hard-red","hardReason":"changed-assertion","added":0,"changed":1}` for a develop-wide
+// red). Here the reporter carries the failure text STRUCTURALLY — node hands it to us in the event —
+// so "we could not read the assertion" stops being indistinguishable from "the assertion changed"
+// (硬规则 3b). The parser (worker-fan-in.ts's `parseFailureSignatures`) reads this token FIRST and
+// falls back to log-text parsing only when it is absent.
+//
+// ⛔ ONE normalization for BOTH sides. `normalizeFailureText` is exported and imported by the parser,
+// so the emitter's token and the parser's TAP detail are normalized by the SAME code — a second
+// hand-rolled copy here is exactly the "two writers, one changed" drift the shared readers prevent.
+const FAILURE_TOKEN_MAX_CHARS = 300;
+
+/** Canonical failure text: one line, with the `<Something>Error [CODE]: ` prefix removed. */
+export function normalizeFailureText(text) {
+  const one = String(text ?? "").replace(/\r?\n[\s\S]*$/, "").trim();
+  // `AssertionError [ERR_ASSERTION]: X` and `TypeError: X` and `Error: X` all normalize to `X` —
+  // this is the single rule both parse paths go through (AC3: the same assertion must yield a
+  // BYTE-IDENTICAL text whether it was found in the marker window or on a TAP line).
+  return one.replace(/^[A-Za-z_$][\w$]*(?:Error|Exception)\s*(?:\[[^\]]*\])?\s*:\s*/, "").trim();
+}
+
+/** The stable failure token for node's `details.error` object, or undefined when it carries none.
+ *
+ *  Shape (measured on node 25): for a failing test the event's `details.error` is
+ *  `{code:'ERR_TEST_FAILURE', failureType:'testCodeFailure', cause: AssertionError}` and `message`
+ *  mirrors the cause's message (`'ratchet: 855 > 853'`). For an uncaught top-level/file-level failure
+ *  it is `{code:'ERR_TEST_FAILURE', failureType:'subtestsFailed'|'testCodeFailure', ...}` with no
+ *  message ⇒ the failureType IS the token. `undefined` when nothing usable is present — the caller
+ *  then OMITS the line (⛔ never a fabricated empty token). */
+export function perFileFailureToken(error) {
+  if (!error || typeof error !== "object") return undefined;
+  const cause = error.cause && typeof error.cause === "object" ? error.cause : null;
+  const stackLine = cause && typeof cause.stack === "string" ? cause.stack.split("\n")[0] : "";
+  const candidates = [error.message, cause && cause.message, stackLine];
+  for (const c of candidates) {
+    const norm = normalizeFailureText(c);
+    if (norm !== "") return norm.slice(0, FAILURE_TOKEN_MAX_CHARS);
+  }
+  const fallback = String((cause && cause.code) || error.code || error.failureType || "").trim();
+  return fallback === "" ? undefined : fallback.slice(0, FAILURE_TOKEN_MAX_CHARS);
+}
+
+/** The sidecar line carrying a failing file's token (⛔ empty token ⇒ empty string: no line is
+ *  written at all — "not measured" must never look like "measured and empty", 硬规则 3b). */
+export function perFileFailureLine(file, token) {
+  const t = String(token ?? "").trim();
+  if (t === "") return "";
+  return `__PERFILE_FAILURE__ ${file} failure=${t}\n`;
+}
+
 export default async function* perFileReporter(source) {
   const cc = readConcurrency();
   /** full path -> { dur, passed } */
   const files = new Map();
+  /** full path -> the FIRST failing test's token (event order within a file is deterministic). */
+  const failureTokens = new Map();
 
   // ── opt-in execve/process-spawn counter (see EXECVE_COUNT_ENV above) ──────
   // A 100ms /proc poll adds ~1ms per tick — only paid when explicitly enabled.
@@ -282,6 +349,17 @@ export default async function* perFileReporter(source) {
   }
 
   for await (const e of source) {
+    // A failing TEST event: keep its token per file (first one wins — event order inside a file is
+    // deterministic, and the file-level marker is a file-level identity anyway).
+    // ⛔ This is ONE of the TWO `__PERFILE__`-family emission points; suite-scheduler.ts's finishFile
+    // emits the SAME line for the SAME file from the SAME shared helpers (never a private copy).
+    if (e.type === "test:fail" && e.data && typeof e.data.file === "string") {
+      if (!failureTokens.has(e.data.file)) {
+        const token = perFileFailureToken(e.data.details && e.data.details.error);
+        if (token !== undefined) failureTokens.set(e.data.file, token);
+      }
+      continue;
+    }
     if (e.type !== "test:complete" || !e.data || !e.data.file) continue;
     const d = e.data;
     // File-level complete: node labels it with the path string AS PASSED on the CLI
@@ -311,6 +389,13 @@ export default async function* perFileReporter(source) {
       const memPeakKb = readPerFileMemPeakKb(d.file);
       const memPart = memPeakKb !== undefined ? ` mem_peak_kb=${memPeakKb}` : "";
       console.error(`__PERFILE__ duration_ms=${dur} ${d.file} passed=${passed} end_ms=${endedAtMs}${cpuPart}${memPart}`);
+      // The failure sidecar — FAILING files only, and only when a real token was read (absent ⇒ no
+      // line, ⛔ not a fabricated empty value). A PASSING file never carries `failure=`.
+      if (!passed) {
+        const token = failureTokens.get(d.file) ?? perFileFailureToken(d.details && d.details.error);
+        const line = perFileFailureLine(d.file, token);
+        if (line !== "") console.error(line.replace(/\n$/, ""));
+      }
     }
   }
 
