@@ -1,7 +1,7 @@
 ---
 id: gap-unsatisfiable-ac-judge-attributive-modifier-false-positive
 title: judgeUnsatisfiableUnannotatedAc 右侧缺臂：把「另一任务落地后」的定语修饰误判为执行者不可满足声明（可复现第 4 形态）
-status: ready
+status: done
 labels:
   - gap
   - defect
