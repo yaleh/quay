@@ -116,6 +116,10 @@ import { ensureGoalBranch, discardGoalBranch, goalBranchName, goalBranchRefExist
 // staleness reporting. The public surface is re-exported at the sections the code used to live in,
 // so every historical importer is unchanged.
 import { appendGoalStalenessSignal, resolveGoalStaleness } from "./goal-staleness.ts";
+// The cap/stale policy scalars, their duration grammar and the `.quay/config.yml` read live in ONE
+// leaf both layers import (core/goal-store.ts + serve/view/serve-dashboard.ts) —
+// gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard.
+import { DEFAULT_GOAL_CAP, DEFAULT_GOAL_STALE_MS, readGoalPolicy } from "./goal-policy.ts";
 import { evaluateCriterionAttribution, formatBareFailureExits } from "./criterion-attribution.ts";
 // Symbols the store's OWN remaining code still names (the CLI's verb bodies + write()'s dry-run
 // projection). ⛔ Re-exported separately below — an `export … from` creates no local binding, so
@@ -329,31 +333,6 @@ function goalStatusOf(goalDir: string, goalId: string): string | null {
   }
 }
 
-// ── cap / stale policy values ────────────────────────────────────────────────────────────────
-// Both are HUMAN-GIVEN initial strategy values with NO cost-structure backing (hard rule 4:
-// no numeric threshold before the cost is measured). Configurable via `.quay/config.yml`'s
-// `goals:` section (read by the CLI at invocation, passed into createGoalStore). Re-estimate
-// from `.quay/goal-round.jsonl`'s real distribution after the goal-driver runs 30 calendar
-// days (SPEC-goal-mechanism-2026-09-06.md §4.2) — any "too tight/loose" claim before then is dataless.
-const DEFAULT_GOAL_CAP = 3;
-const DEFAULT_STALE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-// Parse a `stale` duration into milliseconds. Accepted forms: "7d" / "12h" / "90m" (suffixed)
-// or a bare number = days. Returns null when unparseable (caller falls back to the default).
-function parseStaleMs(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value * 86400_000;
-  if (typeof value === "string") {
-    const m = value.trim().match(/^(\d+(?:\.\d+)?)\s*(d|h|m)$/i);
-    if (m) {
-      const n = Number(m[1]);
-      const unit = m[2].toLowerCase();
-      const mult = unit === "d" ? 86400_000 : unit === "h" ? 3600_000 : 60_000;
-      return n * mult;
-    }
-  }
-  return null;
-}
-
 // `timeoutMs` — a record's OWN acceptance deadline, the TOP rung of `resolveAcceptanceTimeout`.
 // Strict finite POSITIVE INTEGER, refused rather than coerced: `spawnSync` reads a `NaN`/`0`
 // `timeout` as "no deadline", so a typo'd value must not silently TURN THE GUARD OFF (hard rule 3b
@@ -373,27 +352,14 @@ function assertValidTimeoutMs(id: string, timeoutMs: unknown): void {
 }
 
 // Read `.quay/config.yml`'s `goals:` section from the workspace root. cap/stale are OPTIONAL
-// overrides of the defaults above; an absent/unparseable config or `goals:` section yields the
-// defaults (never a crash — the store must work in a bare checkout with no config.yml).
+// overrides of the defaults in `core/goal-policy.ts` (the ONE leaf that owns the grammar, the
+// default pair and the config read — the dashboard imports the SAME module instead of keeping a
+// mirror, gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard). The name and
+// signature stay here because quay-native's re-export shim and `mcp-server.ts` import it from the
+// store; an absent/unparseable config or `goals:` section yields the defaults (never a crash — the
+// store must work in a bare checkout with no config.yml).
 export function readGoalConfig(workspaceRoot: string): { cap: number; staleMs: number } {
-  let cap = DEFAULT_GOAL_CAP;
-  let staleMs = DEFAULT_STALE_MS;
-  const cfgPath = path.join(workspaceRoot, ".quay", "config.yml");
-  if (fs.existsSync(cfgPath)) {
-    try {
-      const parsed = YAML.parse(fs.readFileSync(cfgPath, "utf8"));
-      const goals = parsed && typeof parsed === "object"
-        ? (parsed as Record<string, unknown>).goals
-        : undefined;
-      if (goals && typeof goals === "object") {
-        const g = goals as Record<string, unknown>;
-        if (typeof g.cap === "number" && Number.isFinite(g.cap) && g.cap >= 1) cap = g.cap;
-        const sd = parseStaleMs(g.stale);
-        if (sd !== null) staleMs = sd;
-      }
-    } catch { /* unparseable config.yml → defaults (never crash the store) */ }
-  }
-  return { cap, staleMs };
+  return readGoalPolicy(workspaceRoot);
 }
 export interface DisposeOld {
   /** the old active goal's id */
@@ -566,7 +532,7 @@ export function createGoalStore(
 ) {
   fs.mkdirSync(goalDir, { recursive: true });
   const cap = opts.cap ?? DEFAULT_GOAL_CAP;
-  const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
+  const staleMs = opts.staleMs ?? DEFAULT_GOAL_STALE_MS;
   const storeFidelityJudge = opts.fidelityJudge;
 
   const assertSafeId = makeAssertSafeId(
