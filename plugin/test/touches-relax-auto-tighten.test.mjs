@@ -28,7 +28,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 import {
   applyAutoTighten,
@@ -246,6 +246,49 @@ function writeReadyEvents(root, pairs) {
     });
   });
   fs.writeFileSync(path.join(root, ".quay", "task-status-events.jsonl"), `${lines.join("\n")}\n`, "utf8");
+}
+
+/**
+ * 给 live fixture 补上 **ff-retry 状态资格**（`gap-ff-retry-touches-state-relaxation`，人 2026-12-14 裁定）：
+ * live 的 `overlap-shared` 放宽只对**确实在重试落地的 ff-failure 任务**开放，故「本可放宽的候选」必须
+ * 同时具备两条**直接量**（⛔ 不是 flag、⛔ 不是内存对象——硬规则 4）：
+ *   ① `.quay/worker-outcome.jsonl` 里该 task 的**最新一条**是 `final_state:"exited-not-landed"` ∧
+ *      `mechanical_fan_in.{outcome:"red",step:"ff"}`；
+ *   ② `task/<id>` 相对实际 merge target（缺省 `develop`）仍有提交（真 git 分支 + 真 `git log`）。
+ *  本函数**只补前置**，不改 AC5(c) 的断言：闸关 ⇒ 同一候选被放宽、闸开 ⇒ 首个不满足者是 relax-not-halted。
+ *  ⛔ 这不削弱该用例的判别力：两条读数的缺失/不成立方向由 `touches-relax-live-predicate.test.mjs` 的
+ *  `ff-retry/AC2`（无 ff 历史 ⇒ 仍被 overlap-shared 挡）等负臂覆盖。
+ */
+function makeFfRetryEligible(root, taskId) {
+  const git = (args) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  // `.quay/` 是运行时载体（与真仓库同形：worker-outcome / 账本 gitignored）⇒ 不进 base commit。
+  fs.writeFileSync(path.join(root, ".gitignore"), ".quay/\n", "utf8");
+  git(["init", "-q"]);
+  git(["config", "user.email", "test@example.com"]);
+  git(["config", "user.name", "Test"]);
+  git(["add", "-A"]);
+  git(["commit", "-q", "-m", "fixture base"]);
+  git(["checkout", "-q", "-b", "develop"]);
+  // ② 相对 develop 领先 1 条提交的任务分支（未落地的直接量）。
+  git(["checkout", "-q", "-b", `task/${taskId}`, "develop"]);
+  fs.writeFileSync(path.join(root, "impl.ts"), "// candidate impl\n", "utf8");
+  git(["add", "-A"]);
+  git(["commit", "-q", "-m", `impl ${taskId}`]);
+  git(["checkout", "-q", "develop"]);
+  // ① 最新一条 outcome = ff 步失败（形状取自 worker-fan-in 的 MechanicalFanInResult 投影）。
+  fs.appendFileSync(
+    path.join(root, ".quay", "worker-outcome.jsonl"),
+    `${JSON.stringify({
+      task: taskId,
+      ts: at(60),
+      run_id: "fixture-run",
+      final_state: "exited-not-landed",
+      failure_reason: "not a fast-forward",
+      mechanical_fan_in: { outcome: "red", step: "ff", reason: "not a fast-forward" },
+    })}\n`,
+    "utf8",
+  );
 }
 
 // ══ AC1 的判据面就是本文件本身（`timeout 55 node --test` exit 0）══════════════════════════════════
@@ -486,6 +529,9 @@ test("AC5(c) — relax_halted:true ⇒ live 下本可放宽的候选被滤掉；
   }
   // 候选 45 分钟前 ready（> after_minutes=30 ⇒ waited-enough 过）；对手 5 分钟前 ready（不参与候选的等待判定）。
   writeReadyEvents(root, [[CAND, at(45)], [BLOCKER, at(5)]]);
+  // live 放宽的 ff-retry 状态资格（`gap-ff-retry-touches-state-relaxation`，人 2026-12-14 裁定）：
+  // 从该裁定起「本可放宽」= 该候选确实在重试落地的 ff-failure 任务，故补两条直接量前置。
+  makeFfRetryEligible(root, CAND);
 
   /** 一次真实过滤：真 `applyTaskFilters` + 真谓词 + 注入时钟 + 注入的闸。 */
   const run = (relaxHalted) => {
