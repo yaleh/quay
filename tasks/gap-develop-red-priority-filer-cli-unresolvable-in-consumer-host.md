@@ -2,7 +2,7 @@
 id: gap-develop-red-priority-filer-cli-unresolvable-in-consumer-host
 title: 第三方宿主无 packages/ 时 develop-red 自动立案必然失败：写死 repo 内 quay-native
   路径，filing-failed 每轮重试
-status: todo
+status: ready
 labels:
   - gap
   - defect
