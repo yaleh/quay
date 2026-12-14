@@ -17,13 +17,40 @@ computeGoalGaps handles only {active} ∪ {long-term standing} ∪ {out-of-scope
 ⚠️ 机制词 `computeGoalGaps` 命中【已完成】任务：gap-ac241-frozen-bare-failure-exits-have-no-owner.md[done]、gap-ac242-derived-criterion-double-judged-and-amendment-unguarded.md[done]、gap-ac259-resident-kernel-never-runs-landed-prefiling-recheck.md[done]、gap-ac903-retired-goal-active-ac-phantom-workable-spawn.md[done]、gap-ac972-throughput-routine-witness-anchor.md[done]、gap-meta-computegoalgaps.md[done]——问题仍在而任务已 done ⇒ 先查那些任务为何没解决它，⛔ 不要在它们旁边新造一个并行机制。
 
 ## AC（draft）
-- [ ] `node --no-warnings --experimental-strip-types --test plugin/test/goal-driver-achieved-in-scope-no-owner.test.mjs` ⇒ A test that builds a record set with an ACTIVE GOAL, an achieved AC that is NOT 'long-term: true' and whose id is in standings.achievedButFailing, then asserts computeGoalGaps emits an entry for that AC with isFilingGapState(entry.state) === true; it must fail before the change (today that AC yields no entry at all) and pass after, and it must also assert a genuine standing-ok AC still yields no filing-eligible entry so the fix cannot blanket-file every achieved AC.
+- [x] `node --no-warnings --experimental-strip-types --test plugin/test/goal-driver-achieved-in-scope-no-owner.test.mjs` ⇒ A test that builds a record set with an ACTIVE GOAL, an achieved AC that is NOT 'long-term: true' and whose id is in standings.achievedButFailing, then asserts computeGoalGaps emits an entry for that AC with isFilingGapState(entry.state) === true; it must fail before the change (today that AC yields no entry at all) and pass after, and it must also assert a genuine standing-ok AC still yields no filing-eligible entry so the fix cannot blanket-file every achieved AC.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Evidence
+
+缺陷与修法（**修已有机制**，⛔ 不新建并行机制）：`computeGoalGaps` 的三条 population 分支只覆盖 ① active AC、② AC-216 复验域的 long-term 臂（`standingReverifyAcs` **显式排除** active GOAL）、③ 域外冻结population。而域的谓词（Core `inAchievedReverifyScope`）是 `GOAL active ∨ long-term: true` ⇒ 「achieved ∧ GOAL 仍 active」这一臂四条分支都不收，判据每轮都算了、读数被丢弃。生产实测（`.quay/goal-round.jsonl` 2026-12-14T11:36:12.500Z）：`criteria` 里 AC-973 `status=achieved verdict=fail`，`gaps` 无该条（65 条 criteria / 46 条 gaps）。
+
+修法 = 在同一个 `computeGoalGaps` 里补**第四条 population 分支**（同文件、同返回数组、同 `isFilingGapState` 选取面）：
+
+- 读数 = **本轮 gate 直接量**：pass 1 遍历 active GOAL 名下**全部** AC（含 achieved）并把 verdict 落 `criteria` → `verdicts` 入参，无时差（硬规则 4b）。本轮没有该 AC 的 verdict（轮被停机截断）时才回落 I5 `achievedButFailing` 的三态。
+- 两次直接量都在且**互相矛盾**（本轮 fail、I5 这一轮读成了却未把它列进任一红桶）⇒ 独立取值 `not-evaluated`（⛔ 掷硬币立案，也 ⛔ 读成绿）；I5 `evaluated=false`（重入闸拒绝 / 停机）**不构成**矛盾样本（缺值 = 未查 ≠ 为假）。
+- 违反且无在飞任务 ⇒ 新 `GapState` **`active-goal-violated`**，已进 `isFilingGapState` 的 spawn 选取面 + `STATE_PLAN`（owner=driver / kind=file-task）+ `GOAL_NEXT_PRIORITY` + `GAP_STATES`。⛔ 不并入 `standing-violated`：两者成员由**不同声明**取得（GOAL 尚 active vs `long-term: true`），合并会让立案 prompt 把一条从未声明常设的判据说成「常设保证回归了」（硬规则 3b）。
+- 立案 prompt（`buildGapWorkerPrompt`）增一臂：终态 = 判据重新为真 / `superseded`（带书面理由）；⛔ 声明 `long-term: true` 在本臂**不改变任何东西**（它已在域内），且⛔ 不得放宽/重锚判据来「弄绿」。
+
+判据实跑（生产命令，worktree `/home/yale/work/quay-worktrees/gap-meta-computegoalgaps-2`）：
+
+- `node --no-warnings --experimental-strip-types --test plugin/test/goal-driver-achieved-in-scope-no-owner.test.mjs` ⇒ **pass 6 / fail 0**。
+- **取假（negative control，实测）**：把本次改动的两个实现文件 `git checkout --` 回 HEAD 后重跑同一条命令 ⇒ 首条用例红（`entryOf` 得 `null`，「achieved ∧ GOAL active 必须产生一条缺口读数」失败），恢复后绿 ⇒ 判据不是恒真。
+- **负控制②**（同文件）：同一 GOAL 下此刻成立的 achieved AC ⇒ `gaps` 为**空**（⛔ 不是「所有 achieved AC 都立案」）；long-term 臂此刻成立仍出 `standing-ok` 且 `isFilingGapState===false`（两臂互不吞并）。
+- 回归面：`plugin/test/goal-driver-s0*.test.mjs` + `s1*.test.mjs` ⇒ **148/148 pass**；`packages/quay/test/goal-analysis.test.mjs` + goal-next ⇒ **26/26 pass**。⚠️ `plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs` 的 2 条在**基线**（`git stash` 回 HEAD）上同样是红 ⇒ ⛔ 非本次引入。
+- 作用域门：`scripts/test.sh --for-task gap-meta-computegoalgaps-2 --allow-thin` ⇒ exit 0（含本次改动后的静态检查层）。
+- `tsc --noEmit` ⇒ exit 0。
+
+ADR-007 暗轴读数：
+- L_G archguard: directory cycles=0 maxScc=1 (plugin/scripts key=4747cc54 evaluated=true; packages/quay/src key=26b300e9 evaluated=true); snapshot generatedAt=2026-12-14T09:04:22Z
+- 本次改动零新增 import 边（`git diff` 无 `+import` 行）⇒ 依赖结构面不变；`plugin/scripts/goal-driver.ts` 仍只经 `driver-runtime.ts` 这唯一 Core-import 面。
 
 ## Touches
 - `plugin/scripts/goal-driver.ts`
+- `packages/quay/src/core/goal-analysis.ts`
 - `plugin/test/goal-driver-achieved-in-scope-no-owner.test.mjs`
+- `plugin/test/helpers/goal-driver-harness.mjs`
+- `plugin/test/goal-driver-s03.test.mjs`
 - `tasks/gap-meta-computegoalgaps-2.md`
