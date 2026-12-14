@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard
 title: "semantic-dedup-scan: Same number-to-days arm, same
   `/^(\\d+(?:\\.\\d+)?)\\s*(d|h|m)$/i` regex, same multipliers, same null, plus
   copied DEFAULT_GOAL_CAP scalars; serve-dashboard's comm"
-status: ready
+status: needs-human
 labels:
   - gap
   - routine-filed
@@ -92,3 +92,14 @@ ADR-007 暗轴记录（本 worktree 实测，非转抄）：
 - 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
 - run_id：wk-prod-anchor
 - session_id：4fee1d39-073e-4f3c-a306-63519af08119
+
+## Needs-Human
+
+**执行 2026-12-14T14:29:54.092Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed 失败无法归因（基建/契约疑似，非实现缺陷）——停止重派，⛔ 不再拿新会话撞同一堵墙：suite log content is byte-identical to a prior unattributable round for this task (sha256 e3b0c44298fc…) — a retry provably cannot change the result
+- 失败步/判词：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：b9e46c76-a321-400f-97c5-66e8183a5773
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard~wk-prod-anchor~1797257651765-1f2d55.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard-wk-prod-anchor.log
