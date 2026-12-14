@@ -4563,7 +4563,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     //       非 quay 形态树（worktree 没有该扫描器的脚本体）⇒ not-applicable（该扫描面不存在）。
     {
       const dsT0 = Date.now();
-      const dsScanner = path.join(worktree, "plugin", "scripts", "registry-bare-filename-scan.ts");
+      // 这里的拼接判的是【被判 worktree 自己】是不是 quay 形态树（第三方项目没有 plugin/scripts ⇒
+      // not-applicable），⛔ 不是 kernel sibling 解析——kernel 侧已由上面的 `deadSet`（gateArgv →
+      // kernelSiblingArgv → resolveKernelSibling）解析，本行只问「这棵树里有没有那个脚本体」。
+      const dsScanner = path.join(worktree, "plugin", "scripts", "registry-bare-filename-scan.ts");  // kernel-sibling-dev-tree-only: dev-tree-only — 判被判 worktree 是否 quay 形态树（第三方项目无 plugin/scripts ⇒ not-applicable），非 kernel sibling 解析（kernel 侧由 deadSet 经 resolveKernelSibling 解析）。
       const dsExplicit = opts.deadSetCheckCommand !== undefined;
       if (!dsExplicit && !fs.existsSync(dsScanner)) {
         const reason = "no plugin/scripts/registry-bare-filename-scan.ts in the worktree — not a quay-shaped tree, nothing to judge";
