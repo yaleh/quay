@@ -43,6 +43,7 @@ depends_on:
 - **AC5 — 负控制**：S=1 arm 实测 `r1 slot=0 [209521,210456]`、`r2 slot=0 [210455,211390] waited=true`（同一槽接续，peak_held=[0]）；`.concurrency` ∈ {`0`,`abc`,`-2`,空} 时 bash、TS、gate 三者一致读 `S=1 source=default`（0 不再就地 clamp）。
 - **AC6 — 读不懂不冒充合格**：每个 runner 断言 `exit code=0` 且 `signal=null`（OOM/SIGKILL 会在此显形）、`suite_end.status=complete`（incomplete ⇒ 显式失败）、父进程采样落在其 live interval 内且槽号一致（slot identity），整臂有 20s 硬上界（超时即失败并 SIGKILL）。事件文件缺失/行不可解析 ⇒ 直接把原始日志带进失败消息。
 - **AC7**：未另做生产观察（可选记录项）。
+- **AC4/AC5 生产链补正（2026-12-14，两次 fan-in exited-not-landed 的确定因）**：driver 持槽链实测为 slot-holder bash（`exec {fd}>` + `flock`，然后 `exec`）→ node `full-suite-runner.ts`（fd 在此）→ bash `scripts/test.sh`（node 的 spawn 关掉全部非 stdio fd）→ bash `resource-gate.sh`。`suite_slot_own_fds` 旧实现只走 self + 1 个祖先，于是在 gate 侧看不见调用者自己那槽 ⇒ S=1 时读成 `held=1 own=0 free=0 verdict=WAIT`（日志 `.quay/fan-in-suite-gap-fanin-suite-two-slot-canary~wk-prod-anchor~1797240763663-74d9c6.log` 第 28/32 行），suite 一次也没起（planned=1160 terminal=0）。修复：`suite_slot_own_fds` 走完整祖先链（PPid 到 pid 1；深度由进程树本身界定，无魔数）。同一链 A/B：旧实现 `held=1 own=0 free=0 WAIT`（exit 1）／新实现 `held=0 own=1 free=0 GO`；同链但槽由无关进程持有 ⇒ `held=1 own=0 free=0 WAIT`；空 base ⇒ `held=0 own=0 free=1 GO`。回归臂 `plugin/test/resource-gate-suite-admission.test.mjs` AC4c 双向实测（旧实现该臂红、新实现绿）。此前 AC4 的「test.sh 取槽后调 gate」只覆盖 fd 能继承的直连包装（无 node 中间层），不是生产链，故此处是补正而非重复。
 
 ## ADR-007 暗轴记录
 
@@ -67,3 +68,4 @@ depends_on:
 
 - 未落地原因：step=suite: suite never started (0/1160 files) — suite never started (0/1160 files) — the round produced no terminal file at all, so this is a deterministic cause and lowering the suite concurrency cannot change it; needs a code/config fix, see plugin/scripts/full-suite-runner.ts
 - run_id：wk-prod-anchor
+- 处置（2026-12-14 续轮）：根因不在 `full-suite-runner.ts`，在 `suite_slot_own_fds` 的祖先深度（见 Evidence「AC4/AC5 生产链补正」）；该项已修并有双向回归臂。
