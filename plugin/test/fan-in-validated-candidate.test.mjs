@@ -511,3 +511,97 @@ test("AC6 — ledger 三态读取（absent / unreadable / ok+malformed）且 CAS
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── P1-4 — 惰性推进（簿记）不得把已验证的 candidate 判死 ────────────────────────────────────
+// 缺陷：CAS 只接受 `observedTip === baseSha`，于是 develop 在 suite 期间收到的【任何】提交都让候选作废
+// ——包括驱动自己写的 `tasks/*.md`（实测 2026-12-14：6 次 base-advanced 全部只含 tasks/*.md，分类器
+// 对每一份都判惰性；develop 当时约每 3.5 分钟一条、96% 是簿记，而 suite 要 15–16 分钟 ⇒ 几乎必然作废，
+// 且每次作废又写一条簿记提交，形成正反馈）。
+// 判据：① 惰性推进 ⇒ 锁内把 observedTip 合进 candidate 后落地，且推进被保留（⛔ 不是丢弃重写）；
+//      ② 非惰性（代码）推进 ⇒ 仍然 code 4 拒绝（既有保护未被弱化，能取假）。
+
+test("P1-4 — 惰性 base 推进（仅 tasks/*.md）⇒ 锁内重合并后落地，推进被保留且账本成对", async () => {
+  const m = makeRepoWithWorktree("p14-inert", { implFile: "src/app.mjs" });
+  try {
+    const baseSha = gitOut(m.repo, "rev-parse", "develop");
+    const taskTip = gitOut(m.worktree, "rev-parse", "HEAD");
+    // develop advances by a BOOKKEEPING commit only (a sibling task file) — the exact production shape.
+    const adv = path.join(m.base, "adv");
+    assert.equal(git(m.repo, "worktree", "add", "-q", adv, "develop").status, 0);
+    fs.writeFileSync(path.join(adv, "tasks", "other-task.md"), "---\nid: other-task\nstatus: todo\n---\n", "utf8");
+    git(adv, "add", "-A");
+    git(adv, "commit", "-q", "-m", "tasks: other-task state");
+    const advancedTip = gitOut(adv, "rev-parse", "HEAD");
+    assert.notEqual(advancedTip, baseSha, "fixture sanity: develop really advanced");
+    // develop must not stay checked out anywhere: a ref update to a branch that IS checked out is
+    // refused by receive.denyCurrentBranch (the production push would hit the same wall).
+    assert.equal(git(m.repo, "worktree", "remove", adv).status, 0);
+
+    fs.writeFileSync(m.capture, `full_suite_ran=true\nsuite_exit=0\nsuite_head=${taskTip}\n`, "utf8");
+    recordValidatedCandidate(candidateLedgerPath(m.repo), {
+      task: TASK, mergeTarget: "develop", baseSha, candidateSha: taskTip, suiteHead: taskTip, worktree: m.worktree, runId: "inert-advance",
+    });
+
+    const landed = await ffMerge({
+      task: TASK, root: m.repo, mergeTarget: "develop", worktree: m.worktree,
+      suiteCapture: m.capture, scriptsDir: SCRIPTS_DIR, token: randomUUID(), lockWaitSecs: 10,
+      validatedCandidate: { baseSha, candidateSha: taskTip },
+    });
+    assert.equal(landed.code, 0, `惰性推进必须落地（stderr: ${landed.stderr}）`);
+    const tip = gitOut(m.repo, "rev-parse", "develop");
+    assert.notEqual(tip, taskTip, "落地的不是原 candidate（锁内做了重合并，⛔ 丢弃推进）");
+    assert.equal(git(m.repo, "merge-base", "--is-ancestor", advancedTip, tip).status, 0,
+      "推进必须被保留（落地对象包含 observedTip）");
+    assert.equal(git(m.repo, "merge-base", "--is-ancestor", taskTip, tip).status, 0,
+      "已验证的 candidate 必须被包含（无历史重写）");
+    assert.match(landed.stderr, /inert/i, "判词必须说明这是惰性推进的恢复（可归因）");
+
+    // 账本成对且身份一致：新的 validated-candidate + 匹配的 candidate-landed（协议审计据此判 A）。
+    const records = ledgerOf(m.repo).records;
+    const lastValidated = [...records].reverse().find((x) => x.event === "validated-candidate");
+    const lastLanded = [...records].reverse().find((x) => x.event === "candidate-landed");
+    assert.equal(lastValidated.baseSha, advancedTip, "新 candidate 的 base 就是 observedTip");
+    assert.equal(lastValidated.candidateSha, tip, "新 candidate 的 sha 就是落地对象");
+    assert.equal(lastLanded.candidateSha, tip);
+    assert.equal(lastLanded.landedSha, tip, "landedSha === candidateSha（协议审计的 A 判据）");
+  } finally {
+    fs.rmSync(m.base, { recursive: true, force: true });
+  }
+});
+
+test("P1-4（能取假）— 非惰性 base 推进（代码）仍 code 4 拒绝：develop 不动、候选作废", async () => {
+  const m = makeRepoWithWorktree("p14-code", { implFile: "src/app.mjs" });
+  try {
+    const baseSha = gitOut(m.repo, "rev-parse", "develop");
+    const taskTip = gitOut(m.worktree, "rev-parse", "HEAD");
+    const adv = path.join(m.base, "adv");
+    assert.equal(git(m.repo, "worktree", "add", "-q", adv, "develop").status, 0);
+    fs.mkdirSync(path.join(adv, "src"), { recursive: true });
+    fs.writeFileSync(path.join(adv, "src", "other.mjs"), "export const other = 1;\n", "utf8");
+    git(adv, "add", "-A");
+    git(adv, "commit", "-q", "-m", "feat: unrelated code");
+    const advancedTip = gitOut(adv, "rev-parse", "HEAD");
+    assert.equal(git(m.repo, "worktree", "remove", adv).status, 0);
+
+    fs.writeFileSync(m.capture, `full_suite_ran=true\nsuite_exit=0\nsuite_head=${taskTip}\n`, "utf8");
+    recordValidatedCandidate(candidateLedgerPath(m.repo), {
+      task: TASK, mergeTarget: "develop", baseSha, candidateSha: taskTip, suiteHead: taskTip, worktree: m.worktree, runId: "code-advance",
+    });
+
+    const refused = await ffMerge({
+      task: TASK, root: m.repo, mergeTarget: "develop", worktree: m.worktree,
+      suiteCapture: m.capture, scriptsDir: SCRIPTS_DIR, token: randomUUID(), lockWaitSecs: 10,
+      validatedCandidate: { baseSha, candidateSha: taskTip },
+    });
+    assert.equal(refused.code, 4, `代码推进必须仍然拒绝（stderr: ${refused.stderr}）`);
+    assert.match(refused.stderr, /base-advanced/, "判词仍点名 base-advanced");
+    assert.match(refused.stderr, /REBUILD the candidate/, "语义不变：必须从新 tip 重建并重跑");
+    assert.equal(gitOut(m.repo, "rev-parse", "develop"), advancedTip, "develop 不得被改写");
+    assert.equal(gitOut(m.worktree, "rev-parse", "HEAD"), taskTip, "worktree 不得被合入（拒绝路径零副作用）");
+    const records = ledgerOf(m.repo).records;
+    assert.equal(records.some((x) => x.event === "candidate-invalidated"), true, "候选被作废（证据保留）");
+    assert.equal(records.some((x) => x.event === "candidate-landed"), false, "拒绝不得留下落地记录");
+  } finally {
+    fs.rmSync(m.base, { recursive: true, force: true });
+  }
+});

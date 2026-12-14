@@ -1303,3 +1303,77 @@ test("AC1/AC3（取假的负控制）— 拒绝行存在但分支名读不出 �
   assert.equal(j.verdict, "own-defect-counted", "读不懂分支名 ⇒ fail-closed 计数（硬规则 3b）");
   assert.equal(retryExemptionDoesNotCount(j.verdict), false, "⛔ 不得落进豁免臂");
 });
+
+// ── 空日志 ≠ 确定性；"未跑过" ≠ "任务失败"（2026-12-14 fan-in 失败风暴的第二成因）──────────────
+// 缺陷：① `suiteLogContentHash("")` 返回 SHA-256("")，于是两轮【都没跑过 suite】的空日志被读成
+// "逐字节相同 ⇒ 重试不可能改变结果"（实测停派判词原文：sha256 e3b0c44298fc…）；② 被静默看门狗杀掉
+// 的一轮与"归因不出的真红"共用 insufficient-data-fallback ⇒ 消耗重试预算 ⇒ 任务被标 needs-human
+// "连续修满重试上限仍不合格"，而它一次 suite 都没跑过。
+
+test("P0-2 — 空 suite 日志没有内容可哈希 ⇒ suiteLogContentHash 返回 null（⛔ SHA('') 冒充相同）", (t) => {
+  const root = makeRoot("rcl-empty-hash");
+  t.after(() => rmSafe(root));
+  const a = writeSuiteLog(root, "fan-in-suite-empty-1.log", "");
+  const b = writeSuiteLog(root, "fan-in-suite-empty-2.log", "   \n\n");
+  assert.equal(suiteLogContentHash(root, a), null, "0 字节日志 ⇒ null（缺证据不得与「同证据」同形，硬规则 3/6）");
+  assert.equal(suiteLogContentHash(root, b), null, "纯空白日志同理");
+});
+
+test("P0-2 — suite 轮日志为空 ⇒ suite-never-ran-exempt：不计数、不按「归因不出」停派", (t) => {
+  const root = makeRoot("rcl-empty-verdict");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const first = writeSuiteLog(root, "fan-in-suite-gap-a-empty-1.log", "");
+  const second = writeSuiteLog(root, "fan-in-suite-gap-a-empty-2.log", "");
+  appendSuiteRedOutcome(root, "gap-a", T0, first); // 上一轮同样是空日志
+
+  const outcome = suiteRedOutcome(T1, second);
+  const j = judgeRetryExemption(root, "gap-a", outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "suite-never-ran-exempt", `空日志 ⇒ 未评估的独立取值（got ${j.verdict}）`);
+  assert.equal(retryExemptionDoesNotCount(j.verdict), true, "一个测试也没执行 ⇒ 基建事件，不消耗重试预算");
+  const d = decideExitedNotLandedAction(root, "gap-a", outcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "count-and-retry", "⛔ 不得停派：队列饥饿/未起跑不是可实现的缺陷");
+  assert.doesNotMatch(d.reason, /byte-identical/, "空日志之间不得互为「重试无效」的证据");
+});
+
+test("P0-2（负控制）— 非空且归因不出的日志仍走 insufficient-data-fallback（豁免没有被放大）", (t) => {
+  const root = makeRoot("rcl-empty-neg");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const log = writeSuiteLog(root, "fan-in-suite-gap-a-nonempty.log", UNATTRIBUTABLE_LOG);
+  const j = judgeRetryExemption(root, "gap-a", suiteRedOutcome(T0, log), { nowMs: NOW });
+  assert.equal(j.verdict, "insufficient-data-fallback", "有内容的归因不出 ⇒ 判定名不变（⛔ 被新豁免吞掉）");
+  assert.equal(retryExemptionDoesNotCount(j.verdict), false);
+});
+
+// ── P1-5 — 调度竞态不消耗实现重试预算 ───────────────────────────────────────────────────────
+// `validated-candidate-stale` = develop 在 suite 期间前进 ⇒ 旧验证作废、必须重建重跑。它既不是任务的
+// 实现缺陷，也不是「拿新会话去撞同一堵墙」——真因是并发调度。旧实现落 own-defect-counted ⇒ 3 轮上限
+// ⇒ 实测 2026-12-14 把 suite 绿了 3 次的 write-state 任务翻成 needs-human。
+
+test("P1-5 — validated-candidate-stale ⇒ infra-race-exempt（不计数；仍照常重派）", (t) => {
+  const root = makeRoot("rcl-stale-race");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["plugin/scripts/x.ts"]);
+  const staleOutcome = {
+    ts: T0, task: "gap-a", final_state: "exited-not-landed", run_id: "r", session_id: "s",
+    mechanical_fan_in: {
+      outcome: "red", step: "validated-candidate-stale",
+      verdict: { step: "validated-candidate-stale", verdict: "failed", exitCode: null, summary: "base-advanced: recorded aaa observed bbb", logFile: null },
+    },
+  };
+  const j = judgeRetryExemption(root, "gap-a", staleOutcome, { nowMs: NOW });
+  assert.equal(j.verdict, "infra-race-exempt", `调度竞态必须有独立取值（got ${j.verdict}）`);
+  assert.equal(retryExemptionDoesNotCount(j.verdict), true, "⛔ 不消耗实现重试预算");
+  const d = decideExitedNotLandedAction(root, "gap-a", staleOutcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "count-and-retry", "照常重派（重派时序由调用方退避，⛔ 不是停派）");
+  assert.doesNotMatch(d.reason, /cannot be attributed/, "⛔ 不得写「归因不出」——原因读得懂");
+
+  // 负控制：同样的非 suite 步、但不是竞态 ⇒ 仍是 own-defect-counted（豁免只覆盖读得懂的竞态）。
+  const gateOutcome = {
+    ts: T0, task: "gap-a", final_state: "exited-not-landed", run_id: "r", session_id: "s",
+    mechanical_fan_in: { outcome: "red", step: "ac-gate", verdict: { step: "ac-gate", verdict: "failed", exitCode: 1, summary: "AC not checked", logFile: null } },
+  };
+  assert.equal(judgeRetryExemption(root, "gap-a", gateOutcome, { nowMs: NOW }).verdict, "own-defect-counted",
+    "ac-gate 失败仍是任务自身缺陷（⛔ 被竞态豁免吞掉）");
+});

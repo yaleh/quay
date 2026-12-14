@@ -67,6 +67,14 @@ export interface SuiteRunResult {
    * 共同形态是「预定的 round 台账 writer（full-suite-runner）不在路径上」，故入账形状同为 NOT-EVALUATED。
    */
   spawnFailed?: boolean;
+  /**
+   * 排队期 vs 运行期（硬规则 3b：两种成因不得共用取值）。`"queue"` = 看门狗开火时【还没取到槽】；
+   * `"suite"` = 已取槽、suite 在跑；`"unknown"` = 两半标记都没读到（缺值 ≠ 某个取值，硬规则 6）。
+   * 2026-12-14 的 6 次误杀全部是 `queue`——它们与真挂死曾共用 `hung` 一个词。
+   */
+  phase?: "queue" | "suite" | "unknown";
+  /** 取到槽之前等了多久（ms）。`null` = 没读到取得标记（未查，⛔ 不是 0）。 */
+  slotWaitMs?: number | null;
   startedAt: string;
   finishedAt: string;
   durationMs: number;
@@ -82,43 +90,76 @@ export interface SuiteRunResult {
 // 全忙则无界排队（flock -w 1 逐槽重试）——与 scripts/test.sh 的 full_suite_lock_acquire 同一语义。exec
 // 后 FD 继承给 suite 进程，suite 退出 ⇒ FD 关闭 ⇒ flock 自动释放（crash-autorelease 保留：挂死被杀也
 // 不会泄漏槽）。取/放都在这一个执行点（suite_slot_holder 函数）⇒ 释放原子（AC4）。
+//
+// WHY THE WAIT IS NO LONGER SILENT (2026-12-14 fan-in failure storm). The wait loop used to print
+// NOTHING, so the driver's silence watchdog (default 15 min, SILENCE_MS_DEFAULT) could not tell
+// "queued behind another suite" from "hung". A full suite now takes 894–968s
+// (.quay/verification-round.jsonl), i.e. the same order as the watchdog; measured 2026-12-14
+// 21:00–24:00, all 6 watchdog kills were durations of ~901.9s with a 0-byte log and lanes=15 (the
+// suite never started). The holder now emits a `__SUITE_SLOT_WAIT__` heartbeat every
+// heartbeat-ms while queued and one `__SUITE_SLOT_ACQUIRED__` marker on acquire, so "silence" means
+// silence and the queue phase is a readable state (⛔ not the same value as a hung suite — hard
+// rule 3b). The heartbeat interval is passed IN by the caller, derived from its own silenceMs
+// (⛔ no host-dependent literal; hard rule 4 推論二).
 const SLOT_HOLDER_FN = `
 suite_slot_holder() {
   local base="\$1"; shift
   local lib="\$1"; shift
+  local heartbeat_ms="\$1"; shift
   source "\$lib"
   local slots=() fds=() fd="" held="" idx=0
   while IFS= read -r s; do slots+=("\$s"); done < <(suite_slot_paths "\$base")
+  # ⛔ Do NOT write the redirect on the bare exec builtin (exec {fd}>"$s" 2>/dev/null): a redirection
+  # on a commandless exec is applied to the SHELL permanently, which silenced stderr for the rest of
+  # the holder — the queue heartbeat and the acquired marker would never reach the driver (and every
+  # later diagnostic from this wrapper was hidden too). A brace group scopes the redirect to the
+  # open attempt only, while the fd number still persists in this shell.
   for s in "\${slots[@]}"; do
-    exec {fd}>"\$s" 2>/dev/null && fds+=("\$fd")
+    { exec {fd}>"\$s"; } 2>/dev/null && fds+=("\$fd")
   done
   for fd in "\${fds[@]}"; do
     if flock -n "\$fd" 2>/dev/null; then held="\$idx"; break; fi
     idx=\$((idx+1))
   done
   if [ -z "\$held" ]; then
+    local hb_s=\$(( heartbeat_ms / 1000 ))
+    [ "\$hb_s" -lt 1 ] && hb_s=1
+    local waited_s=0
+    # Bounded-slice wait: retry every slot for hb_s seconds, then emit a heartbeat and repeat.
+    # The overall wait stays UNBOUNDED (same liveness contract as scripts/test.sh: correctness is
+    # flock-guarded, liveness is crash-autorelease) — only the silence is bounded now.
     while [ -z "\$held" ]; do
-      idx=0
-      for fd in "\${fds[@]}"; do
-        if flock -w 1 "\$fd" 2>/dev/null; then held="\$idx"; break; fi
-        idx=\$((idx+1))
+      echo "__SUITE_SLOT_WAIT__ waited_s=\${waited_s}" >&2
+      local tick=0
+      while [ "\$tick" -lt "\$hb_s" ] && [ -z "\$held" ]; do
+        idx=0
+        for fd in "\${fds[@]}"; do
+          if flock -w 1 "\$fd" 2>/dev/null; then held="\$idx"; break; fi
+          idx=\$((idx+1))
+        done
+        tick=\$((tick+1))
       done
+      waited_s=\$((waited_s+hb_s))
     done
   fi
+  echo "__SUITE_SLOT_ACQUIRED__ waited_s=\${waited_s:-0}" >&2
   exec "\$@"
 }
 `;
 
 /** 组装「取槽 + 跑 suite」的子进程 argv：bash 包一层（source suite-slot-lib.sh 需要 bash），
  *  slot-holder 取槽后 exec 掉 suite 命令。detached=true 让 driver 的 child 成为进程组组长，
- *  静默挂死时 SIGKILL 整组（test.sh + node --test 子进程都收掉）。 */
+ *  静默挂死时 SIGKILL 整组（test.sh + node --test 子进程都收掉）。
+ *  `heartbeatMs` 由调用方按自己的 silenceMs 派生（见 SLOT_HOLDER_FN 的 WHY）。 */
 export function slotHolderArgv(args: {
   slotBase: string;
   slotLib: string;
   suiteCommand: string[];
+  heartbeatMs?: number;
 }): string[] {
   const inner = args.suiteCommand.map((a) => JSON.stringify(a)).join(" ");
-  const script = `${SLOT_HOLDER_FN}\nsuite_slot_holder ${JSON.stringify(args.slotBase)} ${JSON.stringify(args.slotLib)} ${inner}`;
+  const heartbeatMs = Math.max(200, Math.floor(args.heartbeatMs ?? 30_000));
+  const script = `${SLOT_HOLDER_FN}\nsuite_slot_holder ${JSON.stringify(args.slotBase)} ${JSON.stringify(args.slotLib)} ${String(heartbeatMs)} ${inner}`;
   return ["bash", "-c", script];
 }
 
@@ -162,8 +203,11 @@ export async function spawnSuiteAndWait(args: {
 
   return new Promise((resolve) => {
     let child: ChildProcess;
+    // 心跳间隔从【本调用的】silenceMs 派生（硬规则 4 推论二：⛔ 不写死一个依赖宿主的字面量）。
+    // 取 1/4 留出三轮余量，上下界只约束粒度，不改变「静默」的语义。
+    const heartbeatMs = Math.max(200, Math.min(30_000, Math.floor(silenceMs / 4)));
     try {
-      const holder = slotHolderArgv({ slotBase, slotLib, suiteCommand });
+      const holder = slotHolderArgv({ slotBase, slotLib, suiteCommand, heartbeatMs });
       child = spawn(holder[0], holder.slice(1), {
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -185,6 +229,7 @@ export async function spawnSuiteAndWait(args: {
         // gap-watchdog-killed-round-writes-no-verification-round-record —— 唯一置位点：suite 从未起来，
         // 这一轮没有结论（调用方据此走 NOT-EVALUATED 入账，⛔ 不记成 reason=failed）。
         spawnFailed: true,
+        phase: "unknown", slotWaitMs: null,
         startedAt, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedMs,
         error: `spawn failed: ${(e as Error).message}`, pid: null,
       });
@@ -203,7 +248,28 @@ export async function spawnSuiteAndWait(args: {
     // append 追加（同 workflow 路径的 `>> log` 语义，跨 relaunch 复用同一文件不轮转）。
     const suiteLogStream = logFile ? fs.createWriteStream(logFile, { flags: "a" }) : null;
     child.stdout?.on("data", (chunk: Buffer) => { lastActivityMs = Date.now(); suiteLogStream?.write(chunk); });
-    child.stderr?.on("data", () => { lastActivityMs = Date.now(); });
+    // 排队期/运行期读数：holder 在 stderr 上发 `__SUITE_SLOT_WAIT__` 心跳与 `__SUITE_SLOT_ACQUIRED__` 标记。
+    // ⛔ 不写进 suite 日志——那份日志是 suite 输出的载体（下游解析 `__PERFILE__` / 失败行），心跳/Git 之外的
+    // 事件混进去会污染解析；读取方要的是「这一轮属于哪个相位」，这里把它变成结构化字段。
+    let slotAcquiredAtMs: number | null = null;
+    let sawSlotWait = false;
+    let stderrBuf = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      lastActivityMs = Date.now();
+      stderrBuf += chunk.toString("utf8");
+      let nl: number;
+      while ((nl = stderrBuf.indexOf("\n")) >= 0) {
+        const line = stderrBuf.slice(0, nl);
+        stderrBuf = stderrBuf.slice(nl + 1);
+        if (line.includes("__SUITE_SLOT_WAIT__")) sawSlotWait = true;
+        if (line.includes("__SUITE_SLOT_ACQUIRED__") && slotAcquiredAtMs === null) slotAcquiredAtMs = Date.now();
+      }
+    });
+    /** 相位三态（缺值 ≠ 某个取值）：已取槽 ⇒ suite；心跳过 ⇒ queue；两半都没读到 ⇒ unknown。 */
+    const phaseOf = (): "queue" | "suite" | "unknown" =>
+      slotAcquiredAtMs !== null ? "suite" : sawSlotWait ? "queue" : "unknown";
+    /** 排队时长（ms）；没读到取得标记 ⇒ null（未查，⛔ 不是 0）。 */
+    const slotWaitOf = (): number | null => (slotAcquiredAtMs === null ? null : slotAcquiredAtMs - startedMs);
 
     const finish = (r: SuiteRunResult): void => {
       if (settled) return;
@@ -239,17 +305,23 @@ export async function spawnSuiteAndWait(args: {
           exitCode: null,
           signalCode: "SIGKILL",
           hungByWatchdog: true,
+          phase: phaseOf(),
+          slotWaitMs: slotWaitOf(),
           startedAt,
           finishedAt: new Date().toISOString(),
           durationMs: Date.now() - startedMs,
-          error: "silence watchdog killed the suite (no output ≥ silence timeout)",
+          // 排队期与运行期不共用判词（硬规则 3b）：排队饿死说的是「根本没轮到它跑」，
+          // 运行期静默说的是「跑了但不动了」——两者对下游的处置不同。
+          error: phaseOf() === "queue"
+            ? "silence watchdog killed the suite WHILE WAITING for a single-flight slot (no output ≥ silence timeout)"
+            : "silence watchdog killed the suite (no output ≥ silence timeout)",
           pid: childPid,
         });
       }
     }, SILENCE_POLL_MS);
 
     child.on("error", (e) => {
-      finish({ outcome: "red", exitCode: null, signalCode: null, hungByWatchdog, startedAt, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedMs, error: `spawn error: ${e.message}`, pid: childPid });
+      finish({ outcome: "red", exitCode: null, signalCode: null, hungByWatchdog, phase: phaseOf(), slotWaitMs: slotWaitOf(), startedAt, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedMs, error: `spawn error: ${e.message}`, pid: childPid });
     });
     child.on("close", (code, signal) => {
       const finishedAt = new Date().toISOString();
@@ -261,8 +333,14 @@ export async function spawnSuiteAndWait(args: {
         exitCode: code,
         signalCode: signal ?? null,
         hungByWatchdog,
+        phase: phaseOf(),
+        slotWaitMs: slotWaitOf(),
         startedAt, finishedAt, durationMs,
-        error: hungByWatchdog ? "silence watchdog killed the suite (no output ≥ silence timeout)" : null,
+        error: hungByWatchdog
+          ? (phaseOf() === "queue"
+            ? "silence watchdog killed the suite WHILE WAITING for a single-flight slot (no output ≥ silence timeout)"
+            : "silence watchdog killed the suite (no output ≥ silence timeout)")
+          : null,
         pid: childPid,
       });
     });
@@ -290,6 +368,9 @@ export function computeSuiteRound(args: {
     exit_code: result.exitCode,
     signal_code: result.signalCode,
     hung_by_watchdog: result.hungByWatchdog,
+    // 排队期/运行期可分的读数（缺值 ⇒ null，⛔ 不伪造 0 —— 硬规则 6）。
+    phase: result.phase ?? null,
+    slot_wait_ms: result.slotWaitMs ?? null,
     started_at: result.startedAt,
     finished_at: result.finishedAt,
     duration_ms: result.durationMs,
