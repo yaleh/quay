@@ -624,6 +624,30 @@
         "shLines": 8947
       },
       "why": "Intentional release-size re-anchor for Quay 0.35.0: the canonical publish-dist-branch.sh built the artifact from develop source a041429be7a3d0373c1823ef83910a1f0ea7d05c on a release-shaped branch; shipped-set-rules --check measured 362 files, 102854809 bytes, 8947 .sh lines, 0 forbidden paths, 21 rules. The prior ceiling 350 files / 8568 .sh lines was exceeded by 12 files / 379 shell lines; record the actual artifact emitted by the release publisher rather than bypass the release gate."
+    },
+    {
+      "when": "2026-12-14T11:38:17.039Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 362,
+          "bytes": 102854809,
+          "shLines": 8947
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 367,
+        "bytes": 112682220,
+        "shLines": 9041
+      },
+      "why": "v0.36.0 release-cut preflight (2026-12-14): artifact built from develop 53f3e3d24 by the real publish-dist-branch.sh in a release-shaped worktree. Before: 362 files / 102854809 bytes / 8947 .sh lines (the v0.35.0 anchor). After: 367 files / 112682220 bytes / 9041 .sh lines. Rule-excluded (forbidden) content stays exactly 0/0/0 — the three ratchet axes do not move; only the release-gate size ceiling is re-anchored to the publisher's measured output."
     }
   ],
   "_axes": {
@@ -637,8 +661,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 362,
-    "bytes": 102854809,
-    "shLines": 8947
+    "files": 367,
+    "bytes": 112682220,
+    "shLines": 9041
   }
 }
