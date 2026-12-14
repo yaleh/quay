@@ -100,3 +100,13 @@ AC1–AC6 逐条读数（本 worktree，commit b9c964ecd + `git merge develop` �
 - plugin/test/measure-suite-reporter.test.mjs
 - plugin/test/suite-scheduler.test.mjs
 - tasks/gap-fan-in-failure-signature-empty-marker-absorbs-tap.md
+
+## Blocker
+
+**2026-12-14T17:21:10.084Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-fan-in-failure-signature-empty-marker-absorbs-tap.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/checker-cost-lib.sh plugin/scripts/direct-to-develop-bypass-check.ts plugin/scripts/runner-static-gate.ts plugin/scripts/static-gate-ci-scope.txt plugin/test/direct-to-develop-bypass-check.test.mjs plugin/test/static-gate-ci-scope.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 310c39c5ebe9017a3f879f780235308653f8e7a5 observed 8198f72a2b57bb9e0467c991ff27f31bb07a3e47. The pre-landing checks verified e2178aaa2c4bb1f8c429d0d2f568625f598745c1 on base 310c39c5ebe9017a3f879f780235308653f8e7a5; develop is now 8198f72a2b57bb9e0467c991ff27f31bb07a3e47. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate e2178aaa2c4bb1f8c429d0d2f568625f598745c1 was verified on base 310c39c5ebe9017a3f879f780235308653f8e7a5; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
