@@ -395,3 +395,60 @@ test("both __PERFILE__ emission points append mem_peak_kb (reporter legacy path 
   }
   assert.equal(typeof readPerFileMemPeakKb, "function", "measure-suite-reporter.mjs must export readPerFileMemPeakKb");
 });
+
+// ══ gap-fan-in-failure-signature-empty-marker-absorbs-tap — the FAILURE TOKEN (AC4) ════════════════
+// WHY this lives END-TO-END rather than as a pure unit test: the AC is about what a REAL `node --test`
+// run writes into the log. A unit test of the formatter would prove "the formatter can emit" and stay
+// green even if the reporter never called it — the instrument-exists-but-not-wired family this file
+// exists to kill. So: spawn the real reporter as `--test-reporter` over one red + one green fixture
+// and read its stderr, the exact stream the suite log is built from.
+test("AC4 — a real reporter run carries `failure=` for the FAILING file only (two-way reading; a passing file never carries it)", () => {
+  const dir = mkdtempSync(join(os.tmpdir(), "reporter-failure-token-"));
+  try {
+    const okFile = join(dir, "oktoken.test.mjs");
+    const badFile = join(dir, "badtoken.test.mjs");
+    writeFileSync(okFile, 'import { test } from "node:test";\ntest("passes", () => {});\n');
+    writeFileSync(
+      badFile,
+      'import { test } from "node:test";\nimport assert from "node:assert";\n' +
+        'test("fails", () => { assert.ok(false, "ratchet: ChatMessagesPane 855 > 853"); });\n',
+    );
+    const reporter = join(repoRoot, "plugin", "scripts", "measure-suite-reporter.mjs");
+    // NODE_TEST_* is SCRUBBED: node stamps NODE_TEST_CONTEXT on nested runners and an inherited value
+    // makes the child SKIP its files and report green (a silent no-op — the same scrub the peak-memory
+    // probe above needs).
+    const childEnv = { ...process.env };
+    for (const k of Object.keys(childEnv)) if (k.startsWith("NODE_TEST_")) delete childEnv[k];
+    const r = spawnSync(
+      process.execPath,
+      ["--test", `--test-reporter=${reporter}`, okFile, badFile],
+      { encoding: "utf8", env: childEnv },
+    );
+    assert.equal(r.status, 1, `one failing fixture ⇒ exit 1 (stderr: ${r.stderr})`);
+    // ── the FAILING arm: the sidecar must be there and must carry the assertion text ──────────────
+    const badLines = r.stderr.split("\n").filter((l) => l.startsWith("__PERFILE_FAILURE__") && l.includes(badFile));
+    assert.equal(badLines.length, 1, `exactly ONE failure sidecar for the failing file, got ${JSON.stringify(badLines)}\nstderr: ${r.stderr}`);
+    assert.match(badLines[0], /failure=ratchet: ChatMessagesPane 855 > 853$/, `the token must be the assertion text, got ${JSON.stringify(badLines[0])}`);
+    // ── the PASSING arm: no field, and ⛔ no fabricated empty value ──────────────────────────────
+    const okLines = r.stderr.split("\n").filter((l) => l.includes(okFile) && l.includes("failure="));
+    assert.deepEqual(okLines, [], `a passing file must never carry failure= (absent ≠ empty), got ${JSON.stringify(okLines)}`);
+    // ── and the existing `__PERFILE__` contract is UNTOUCHED (no token appended to that line) ────
+    for (const l of r.stderr.split("\n")) {
+      if (!l.startsWith("__PERFILE__ ")) continue;
+      assert.doesNotMatch(l, /failure=/, `the __PERFILE__ line's contract must not change: ${l}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC4 — both __PERFILE__ emission points write the failure sidecar through the SAME shared helpers (⛔ no second copy)", () => {
+  const reporter = readFileSync(join(repoRoot, "plugin", "scripts", "measure-suite-reporter.mjs"), "utf8");
+  const scheduler = readFileSync(join(repoRoot, "plugin", "scripts", "suite-scheduler.ts"), "utf8");
+  // `grep -c` of the field name in the two emission points (the AC's own measure) — one hit each.
+  assert.equal((reporter.match(/failure=\$\{/g) ?? []).length, 1, "measure-suite-reporter.mjs must write exactly one failure= emitter");
+  assert.equal((scheduler.match(/failure=\$\{/g) ?? []).length, 0, "suite-scheduler.ts must NOT hand-roll the line (it uses perFileFailureLine)");
+  for (const [name, src] of [["measure-suite-reporter.mjs", reporter], ["suite-scheduler.ts", scheduler]]) {
+    assert.match(src, /perFileFailure(Line|Token)/, `${name} must go through the shared perFileFailure* helpers`);
+  }
+});
