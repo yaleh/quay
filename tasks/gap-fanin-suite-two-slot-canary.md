@@ -37,9 +37,10 @@ depends_on:
 - scripts/test.sh
 - plugin/scripts/suite-slot-lib.sh
 - plugin/scripts/suite-lock-slots.ts
-- plugin/scripts/full-suite-runner.ts
 - plugin/scripts/resource-gate.sh
-- plugin/test/full-suite-runner.test.mjs
-- plugin/test/resource-gate.test.mjs
+- plugin/scripts/runner-static-gate.ts
+- plugin/sh-census-baseline.json
 - plugin/test/suite-slot-ssot-check.test.mjs
+- plugin/test/resource-gate-suite-admission.test.mjs
+- plugin/test/suite-two-slot-canary.test.mjs
 - tasks/gap-fanin-suite-two-slot-canary.md
