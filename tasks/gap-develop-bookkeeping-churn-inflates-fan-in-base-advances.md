@@ -1,7 +1,7 @@
 ---
 id: gap-develop-bookkeeping-churn-inflates-fan-in-base-advances
 title: develop 的簿记提交是 fan-in base 推进的燃料——合批 + 晋升按可用 suite 槽节流
-status: todo
+status: ready
 labels:
   - gap
   - mechanism
