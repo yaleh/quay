@@ -1,7 +1,7 @@
 ---
 id: gap-meta-goalacfromevidencekey
 title: autoDrive 的 goal_ac 投影只认字面 AC id：位置型 evidenceKey 立案后链接为空，下一轮 handler 读成 absent
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -34,11 +34,3 @@ A valid autoDrive evidenceKey written positionally (criteria[23].verdict) passes
 - `plugin/scripts/meta-driver.ts`
 - `plugin/test/meta-driver-autodrive-goal-ac.test.mjs`
 - `tasks/gap-meta-goalacfromevidencekey.md`
-
-## Blocker
-
-**2026-12-13T20:30:14.019Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：ecd3a32a-00f6-4848-b66b-c00be5152eda

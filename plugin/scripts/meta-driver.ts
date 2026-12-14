@@ -3096,6 +3096,10 @@ export function evidenceKeySegments(evidenceKey: string): string[] {
 /** 非负十进制整数字面量（`0` / `7`；⛔ `-1` / `01` / `1.5` 不是下标）。 */
 const ARRAY_INDEX_SEGMENT = /^(?:0|[1-9]\d*)$/;
 
+/** 一条 AC id 的字面形态。⚠️ 单列常量（⛔ 不在两处各写一份正则）：`goalAcFromEvidenceKey` 既要用它
+ *  判 key 的第二段，也要用它判**位置型 key 解析出的那一行**的 id——两处必须同形。 */
+const AC_ID_SEGMENT = /^AC-\d+$/;
+
 /** 在 id-keyed 数组里按**业务键**取一条；业务键不命中时，若该段是**数字下标**则按**位置**取。
  *  业务键优先：既有语义不变（`drivers.goal.running` 仍按 `kind` 索引），数字下标只是补上
  *  「语义半自然写的第 0 条」这种寻址。越界 ⇒ undefined（⛔ 不把「越界」伪装成「有证据」）。 */
@@ -3113,11 +3117,36 @@ function findIdKeyed(
   return byIndex ?? undefined;
 }
 
-export function goalAcFromEvidenceKey(evidenceKey: string): string | null {
+export function goalAcFromEvidenceKey(
+  evidenceKey: string,
+  readings?: MetaRoundReadings | null,
+): string | null {
   const parts = evidenceKeySegments(evidenceKey);
   if (parts.length < 2) return null;
   if (!AC_KEYED_READING_ARRAYS.includes(parts[0])) return null;
-  return /^AC-\d+$/.test(parts[1]) ? parts[1] : null;
+  const segment = parts[1];
+  // 字面 AC id：key 自己就点名了这条 AC（`divergences.AC-964.handler` / `criteria.AC-180`）。
+  if (AC_ID_SEGMENT.test(segment)) return segment;
+  // 位置型寻址（`criteria[23].verdict` / `divergences.0.handler`）：key 只给出**位置**，AC id 只能
+  // 从本轮读数里取——这就是本缺陷（gap-meta-goalacfromevidencekey）。证据闸
+  // `resolveEvidence`/`findIdKeyed` **已经**承认这种写法并据此准入，本投影若仍只认字面
+  // `AC-<n>`，同一条 autoDrive 就出现「闸说这是证据、链接却为空」的裂缝：下一轮
+  // `collectGoalAcTasks` 读不到行 ⇒ handler 报 `absent` ⇒ 重复立案。
+  // ⛔ 必须复用**同一个解析函数**（业务键优先、数字下标兜底），否则「闸准入的那一行」与
+  // 「派生 AC 的那一行」可能不是同一行（硬规则 3b）。
+  if (!ARRAY_INDEX_SEGMENT.test(segment)) return null;
+  if (readings == null) return null; // 没有读数 ⇒ 解析不出位置 ⇒ 未点名（⛔ 不臆造）
+  const idField = ID_KEYED_READING_ARRAYS[parts[0]];
+  // AC-keyed 数组却不在 ID-keyed 表里 ⇒ 这里读不懂它按哪个字段索引 ⇒ 未点名（⛔ 不拿
+  // `undefined` 当业务键去比对，那会把每一行都读成命中）。今天两者是子集关系，这条只是稳住
+  // 未来新增数组时的三态（硬规则 3b）。
+  if (!idField) return null;
+  const arr = (readings as unknown as Record<string, unknown>)[parts[0]];
+  if (!Array.isArray(arr)) return null; // 该数组不在读数里 ⇒ 未点名
+  const row = findIdKeyed(arr, idField, segment);
+  if (row === undefined) return null; // 越界 ⇒ 未点名（⛔ 不把「越界」当「有 AC」）
+  const id = row[idField];
+  return typeof id === "string" && AC_ID_SEGMENT.test(id) ? id : null;
 }
 
 /** 按路径在本轮读数里解析证据。`<数组名>.<业务键|下标>[.<字段>…]` 按 ID_KEYED_READING_ARRAYS 查
@@ -3418,13 +3447,17 @@ export async function createTask(
  *  **写入顶层 `goal_ac`**：evidenceKey 点名的是一条 AC ⇒ 把它写进任务 frontmatter，让下一轮
  *  `collectGoalAcTasks` 能认出「这条 AC 已有在办 owner」；未点名 AC ⇒ 不写（见
  *  `goalAcFromEvidenceKey` 的三态）。⛔ 这是本缺陷（gap-meta-createautodrivetask）的修法本体：
- *  只传 --title/--labels/--body 的立案在下一轮读数里**结构上不可见**。 */
+ *  只传 --title/--labels/--body 的立案在下一轮读数里**结构上不可见**。
+ *
+ *  `readings`：**位置型 evidenceKey（`criteria[23].verdict`）的 AC id 只能从本轮读数取**——同一份
+ *  读数既喂证据闸也喂这个投影（gap-meta-goalacfromevidencekey），⛔ 不让两条路径各解析一次。 */
 export async function createAutoDriveTask(
   root: string, id: string, item: AutoDriveItem, body: string,
+  readings?: MetaRoundReadings | null,
 ): Promise<{ ok: boolean; reason: string }> {
   return createTask(
     root, id, item.title, ["meta-driver", "driver-candidate"], body,
-    undefined, goalAcFromEvidenceKey(item.evidenceKey),
+    undefined, goalAcFromEvidenceKey(item.evidenceKey, readings),
   );
 }
 
@@ -3502,7 +3535,7 @@ export async function driveItems(
     if (opts.dryRun) {
       out.push({ item, id, accepted: true, reason: refiledFrom ? `dry-run: would refile as ${id}（既有 ${refiledFrom} 已 done）` : "dry-run: would file" });
     } else {
-      const c = await createAutoDriveTask(root, id, item, renderAutoDriveBody(item, ev, opts.at, staleOwners, id));
+      const c = await createAutoDriveTask(root, id, item, renderAutoDriveBody(item, ev, opts.at, staleOwners, id), readings);
       const reason = c.ok && refiledFrom ? `refiled as ${id}（既有 ${refiledFrom} 已 done）` : c.reason;
       out.push({ item, id, accepted: c.ok, reason });
       if (!c.ok) continue;
