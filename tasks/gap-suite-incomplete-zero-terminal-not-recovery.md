@@ -1,7 +1,7 @@
 ---
 id: gap-suite-incomplete-zero-terminal-not-recovery
 title: suite-incomplete 的零终态（terminal=0）必须独立成态，且确定性成因不得进入恢复梯
-status: ready
+status: done
 labels:
   - gap
   - suite-recovery

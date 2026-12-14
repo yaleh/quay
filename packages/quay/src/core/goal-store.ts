@@ -202,18 +202,31 @@ export const GOAL_STORE_SIGTERM_GRACE_MS = 2_000;
  *                  fidelity judge, whose own bound is `FIDELITY_JUDGE_TIMEOUT_MS`. Bound =
  *                  inner + judge + grace. A timeout in the criterion does NOT skip the judge, so the
  *                  two add (see write()'s P6/P6b).
+ *   "achieved-failing" — `goal check --achieved-failing`: an AGGREGATE reading whose child runs ONE
+ *                  criterion per in-scope AC, each under its own resolved deadline. The workload is
+ *                  `workload` (the enumerated scope size) ⇒ Bound = inner × workload + grace.
+ *                  ⛔ NOT a flat literal: a fixed bound below the actual workload kills the child
+ *                  once the scope grows or the host slows down, and the enumeration dies with it
+ *                  (tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap).
+ *                  For a pure read the bound is a single inner deadline.
+ *   "scope-read" — `goal check --reverify-scope`: PURE READ (runs no criterion) ⇒ a single inner
+ *                  deadline + grace is already a generous envelope.
  *
  * `env` defaults to `process.env` — the driver and its child share an environment, so the chain
  * resolves to the same inner value on both sides.
+ *
+ * `workload` is only consumed by the aggregate kind; every other kind is workload 1.
  */
 export function goalDriverChildTimeoutMs(
   recordTimeoutMs: unknown,
-  kind: "gate" | "activation",
+  kind: "gate" | "activation" | "achieved-failing" | "scope-read",
   env: NodeJS.ProcessEnv = process.env,
+  workload = 1,
 ): number {
   const inner = resolveAcceptanceTimeout(recordTimeoutMs, env);
   const judgeBound = kind === "activation" ? FIDELITY_JUDGE_TIMEOUT_MS : 0;
-  return inner.timeoutMs + judgeBound + GOAL_DRIVER_SPAWN_GRACE_MS;
+  const units = kind === "achieved-failing" ? Math.max(1, Math.trunc(workload) || 1) : 1;
+  return inner.timeoutMs * units + judgeBound + GOAL_DRIVER_SPAWN_GRACE_MS;
 }
 
 
