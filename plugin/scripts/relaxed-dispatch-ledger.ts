@@ -56,7 +56,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntry } from "./gate-script-base.ts";
-import { NOT_EVALUATED, percentile, readJsonl, toAttemptRecord, type MaybeNum } from "./duration-report.ts";
+import { NOT_EVALUATED, fmtMaybeNum, percentile, readJsonl, toAttemptRecord, type MaybeNum } from "./duration-report.ts";
 // 单一来源：worker-outcome 载体路径复用 driver-filters 的导出（硬规则 1：⛔ 本模块不复写这个字面量）。
 import { WORKER_OUTCOME_REL } from "./driver-filters.ts";
 
@@ -522,9 +522,9 @@ export function buildRelaxedDispatchReport(root: string, opts: { nowMs?: number 
 }
 
 // ── 渲染 ────────────────────────────────────────────────────────────────────────────────
-function fmtNum(v: MaybeNum, digits = 1): string {
-  return v === NOT_EVALUATED ? NOT_EVALUATED : v.toFixed(digits);
-}
+// The sentinel formatter is `duration-report.ts`'s `fmtMaybeNum` (硬规则 1): this file carried a
+// byte-identical private copy (`fmtNum`) that differed from its sibling only by the DEFAULT digit
+// count — a parameter, not a behaviour (semantic-dedup-scan `fmtnum-sentinel-formatter-pair`).
 
 export function renderLedgerReport(r: RelaxedDispatchReport): string {
   const L: string[] = [];
@@ -540,11 +540,11 @@ export function renderLedgerReport(r: RelaxedDispatchReport): string {
   }
   if (r.ledger.malformed.length > 0) L.push(`  ⚠️ ledger malformed lines: ${r.ledger.malformed.length}`);
   L.push("");
-  L.push(`relaxed (records: ${r.relaxed.tasks} · measurable: ${r.relaxed.measurableTasks} · median worker-min: ${fmtNum(r.relaxed.workerMinutesMedian)})`);
+  L.push(`relaxed (records: ${r.relaxed.tasks} · measurable: ${r.relaxed.measurableTasks} · median worker-min: ${fmtMaybeNum(r.relaxed.workerMinutesMedian, 1)})`);
   for (const row of r.relaxed.rows) {
     L.push(
       `  ${row.task}  waited=${row.waitedMinutes}min  blockers=[${row.blockers.join(",")}]  attempts=${row.attempts}` +
-        `  workerMin=${fmtNum(row.workerMinutes)}  extra=${fmtNum(row.extraWorkerMinutes)}` +
+        `  workerMin=${fmtMaybeNum(row.workerMinutes, 1)}  extra=${fmtMaybeNum(row.extraWorkerMinutes, 1)}` +
         `  fanInFailureSteps=[${row.fanInFailureSteps.join(",")}]  withoutStep=${row.failuresWithoutStep}`,
     );
     // AC-367：按 step 的失败率**分步呈现**（suite 红与 merge-develop 红分开，⛔ 不折成一个「失败」数）。
@@ -552,16 +552,16 @@ export function renderLedgerReport(r: RelaxedDispatchReport): string {
       `    fanInReached=${row.fanInReached}  stepRates=` +
         (Object.keys(row.fanInStepRates).length === 0
           ? "{} (没有运行产出 step 值)"
-          : `{${Object.entries(row.fanInStepRates).map(([k, v]) => `${k}: ${v === NOT_EVALUATED ? NOT_EVALUATED : v.toFixed(3)} (${row.fanInStepFailures[k]}/${row.fanInReached})`).join(", ")}}`),
+          : `{${Object.entries(row.fanInStepRates).map(([k, v]) => `${k}: ${fmtMaybeNum(v, 3)} (${row.fanInStepFailures[k]}/${row.fanInReached})`).join(", ")}}`),
     );
   }
   L.push("");
-  L.push(`control (tasks: ${r.control.tasks} · measurable: ${r.control.measurableTasks} · median worker-min: ${fmtNum(r.control.workerMinutesMedian)})`);
+  L.push(`control (tasks: ${r.control.tasks} · measurable: ${r.control.measurableTasks} · median worker-min: ${fmtMaybeNum(r.control.workerMinutesMedian, 1)})`);
   for (const row of r.control.rows) {
-    L.push(`  ${row.task}  attempts=${row.attempts}  workerMin=${fmtNum(row.workerMinutes)}  finalStates=${JSON.stringify(row.finalStates)}`);
+    L.push(`  ${row.task}  attempts=${row.attempts}  workerMin=${fmtMaybeNum(row.workerMinutes, 1)}  finalStates=${JSON.stringify(row.finalStates)}`);
   }
   L.push("");
-  L.push(`extraWorkerMinutes = relaxed median − control median = ${fmtNum(r.extraWorkerMinutes)}`);
+  L.push(`extraWorkerMinutes = relaxed median − control median = ${fmtMaybeNum(r.extraWorkerMinutes, 1)}`);
   return L.join("\n");
 }
 
