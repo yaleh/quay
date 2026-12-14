@@ -170,3 +170,29 @@ test("CLIQUE-LANDED — AC2 guard: the recommendation exclusion (landed && code-
   assert.ok(!r.recommended.includes("gap-complete"), "AC2: a code-complete landed task is still excluded from recommendation");
   assert.ok(r.recommended.includes("gap-fresh"), "AC2: a genuinely-new ready task is still recommended");
 });
+
+// ── MULTI-LINE items (gap-unchecked-item-multiline-annotation, AC4) ─────────────────────────────
+// `isLandedCodeComplete` reads the SAME `countCompletionCheckboxes(...).uncheckedItems` face as the
+// promotion judge, so the item-span fix is inherited here — ⛔ not a second patch. The two arms below
+// are the fail-open and fail-closed directions of the done-flip gate on a MULTI-LINE item.
+test("MULTI-LINE items — isLandedCodeComplete reads the whole item: annotated ⇒ code-complete, unannotated ⇒ stuck-work", () => {
+  const ML = String.fromCharCode(10);
+  const OPEN_AC3 = "- [ ] AC3: a long enough acceptance criterion item number 3";
+  const base = landedStuckWorkBody(2, 3);
+  assert.equal(base.includes(OPEN_AC3), true, "fixture precondition: the open implementation item is where we replace it");
+
+  // (a) the remaining item is EXTERNAL, declared on a continuation line — the pre-fix truncation read
+  //     only the checkbox line ⇒ 待本任务 ⇒ stuck-work ⇒ the done flip was refused on a landed task.
+  const annotated = base.replace(OPEN_AC3, ["- [ ] AC3: the outer verification-round is green", "      after landing（待外部）"].join(ML));
+  assert.equal(isLandedCodeComplete(annotated), true, "every remaining item is （待外部） at the ITEM's end ⇒ code-complete");
+  assert.equal(countCompletionCheckboxes(annotated).unchecked, 1, "the item SPAN does not change the unchecked COUNT");
+
+  // (b) the SAME multi-line shape with NO annotation is real remaining implementation ⇒ stuck-work.
+  //     Without this arm (a) could be passed by a gate that treats every multi-line item as external.
+  const unannotated = base.replace(OPEN_AC3, ["- [ ] AC3: the implementation still needs its evidence", "      pasted from the run"].join(ML));
+  assert.equal(isLandedCodeComplete(unannotated), false, "a multi-line item with no annotation ⇒ NOT code-complete (fail-closed)");
+
+  // (c) annotation on a MIDDLE continuation line is NOT at the item's end ⇒ still stuck-work.
+  const middle = base.replace(OPEN_AC3, ["- [ ] AC3: green（待外部）", "      and the evidence still has to be pasted", "      into this body"].join(ML));
+  assert.equal(isLandedCodeComplete(middle), false, "a mid-item annotation does not make the item external (position contract not widened)");
+});

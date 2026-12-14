@@ -452,7 +452,7 @@ import {
   resolvePlannedFiles,
   readPlannedManifest,
 } from "../scripts/full-suite-runner.ts";
-import { extractSuiteIncompleteMarker } from "../scripts/worker-fan-in.ts";
+import { extractSuiteIncompleteMarker, readStaticGateFailure } from "../scripts/worker-fan-in.ts";
 import { readSuiteMemoryEvidence } from "../scripts/worker-driver.ts";
 
 /** `__PERFILE__ <abs>` 行（measure-suite-reporter 的形状；runner 只缓冲这一形状的行）。 */
@@ -1785,6 +1785,174 @@ test("gap-meta-classifyrecoveryround — the CONSUMER half: every rung of the re
   assert.ok(blocked, "终局阻塞留痕");
   assert.equal(blocked.refused, true, "…且标记为「被拒绝」而非「跑完没结论」");
   assert.match(String(blocked.refusal), /SUITE-NOT-RUN/, "…带上拒绝证据");
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-suite-incomplete-zero-terminal-not-recovery — `terminal === 0` 是**独立取值**。
+//
+// 病（生产读数，2026-12-06→13，`.quay/fan-in-step-trace.jsonl` 逐字）：
+//   {"event":"step-end","step":"suite-incomplete","task":"gap-build-boundary-in-resident-docs",
+//    "reason":"incomplete suite (1081/1081 files)","planned":1081,"terminal":0,"missing":1081,"oomKill":0}
+// `1081/1081` = 一个文件都没产终态（suite **根本没跑起来**），与「跑了 90%、被 OOM 杀掉 10%」共用同一句
+// `incomplete` ⇒ 被判进按并发猜测的恢复梯，白跑一档（≈2 分钟）后才由 `suite-recovery-blocked` 承认
+// 「a deterministic static-check failure, so lowering the suite concurrency cannot change it」。
+// 这正是硬规则 3b：两种成因共用一个输出词。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** classifyRecoveryRound 的进程级三态夹具（与既有用例同形）。 */
+function classifyRun(exitCode) {
+  return { outcome: exitCode === 0 ? "done" : "red", exitCode, signalCode: null, hungByWatchdog: false, startedAt: "t", finishedAt: "t", durationMs: 1000, error: null, pid: 1 };
+}
+
+/** 生产形状的「一个终态文件都没有」日志（逐字沿用立案读数里的计数）。 */
+function zeroTerminalLog(planned = 1081) {
+  return [
+    planLine({ planned, terminal: 0, missing: planned, oomKill: 0, laneCount: 64, completeness: "not-evaluated" }),
+    formatSuiteIncompleteMarker({ reason: "incomplete", planned, terminal: 0, missing: planned, oomKill: 0, files: [] }),
+    "",
+  ].join("\n");
+}
+
+test("gap-suite-incomplete-zero-terminal-not-recovery AC1 — a `terminal === 0` marker is its OWN reading (`never-started`) and the main path never enters the recovery ladder (⛔ zero `suite-recovery`, one `suite-never-started`; the PRE-FIX classifier is re-run on the SAME log as the falsification arm)", async (t) => {
+  // ── ① 判据本体 ────────────────────────────────────────────────────────────────────────────────────
+  const zeroLog = zeroTerminalLog();
+  const reading = classifyRecoveryRound(classifyRun(1), zeroLog, 64, null);
+  assert.equal(reading.kind, "never-started", "terminal=0 ⇒ 独立取值 `never-started`（⛔ 不压平成 incomplete）");
+  assert.equal(reading.marker.terminal, 0, "读数原样带出 runner 写的 terminal（⛔ 不补写第二份）");
+  assert.equal(reading.marker.planned, 1081);
+  assert.equal(reading.marker.missing, 1081);
+  assert.ok(!("failures" in reading), "⛔ `never-started` 没有签名字段 —— A/B 比较器结构上拿不到它（同 incomplete）");
+
+  // ── ② 取假（硬规则 4 的对照臂）——同一份日志交给**修复前**的分类链 ────────────────────────────────
+  // 逐字 = 修复前的判定链（只有 incomplete 一个取值）。它的唯一职责是让「修复前是错的」这个读数当场可取出。
+  const preFix = (rr, logText) => {
+    if (rr.hungByWatchdog || rr.spawnFailed === true || String(logText ?? "") === "") return "no-conclusion";
+    if (extractSuiteIncompleteMarker(logText) !== null) return "incomplete";
+    if (rr.exitCode === 0) return "certified";
+    return "complete-red";
+  };
+  assert.equal(preFix(classifyRun(1), zeroLog), "incomplete", "修复前：terminal=0 与「跑了一部分」同形（⇒ 进恢复梯白跑）");
+
+  // ── ③ 主路径：同一份日志 ⇒ 不进梯，改为 `suite-never-started` ────────────────────────────────────
+  // ⚠️ 夹具**必须**用 concurrencyAwareSuite：一条不认 `--lane-count` 的 suite 命令本来就进不了梯
+  //（`recoveryUnsupported`），于是「零个 suite-recovery」会是零信息读数。这里夹具的恢复轮日志**也是**
+  // terminal=0 —— 修复前它会逐档落进 `incomplete` 分支并各留一条 `suite-recovery`，所以下面的零是可取假的。
+  const m = makeMechRepo("zs-zero");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zs-zero-"));
+  const argvFile = path.join(dir, "argv.txt");
+  const firstLogFile = path.join(dir, "first.log");
+  const recoveryLogFile = path.join(dir, "recovery.log");
+  fs.writeFileSync(firstLogFile, zeroLog, "utf8");
+  fs.writeFileSync(recoveryLogFile, zeroTerminalLog(1081), "utf8");
+  t.after(() => { rmSafe(m.base); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const r = await runMechanicalFanIn(mechOpts(m, "mfi-zs-zero", {
+    task: "gap-mfh", perSuiteRunId: "mfi-zs-zero",
+    ...concurrencyAwareSuite(m, { scriptFile: path.join(dir, "suite.sh"), argvFile, firstLogFile, recoveryLogFile, recoveryExit: 1 }),
+  }));
+
+  assert.equal(r.outcome, "red", "一个文件都没跑起来的轮次 ⛔ 不能落地");
+  assert.match(String(r.reason), /suite never started \(0\/1081 files\)/, "判词用**新** token（⛔ 不是 `incomplete suite`）");
+  assert.doesNotMatch(String(r.reason), /floor concurrency/, "⛔ 不把确定性成因说成并发调参问题");
+
+  const steps = trackedSteps(m.repo, "mfi-zs-zero");
+  assert.equal(steps.filter((e) => e.step === "suite-recovery").length, 0, "⛔ 恢复梯一档都不进（suite-recovery 出现次数 = 0）");
+  const never = steps.find((e) => e.step === "suite-never-started");
+  assert.ok(never, "改为一条 `suite-never-started` 留痕");
+  assert.equal(never.planned, 1081, "结构化字段 planned 原样带上");
+  assert.equal(never.terminal, 0, "…terminal");
+  assert.equal(never.missing, 1081, "…missing");
+  // 直接量（硬规则 4b）：一档恢复轮都**没被 spawn**（argv 落盘文件里没有 `--lane-count` 行）。
+  assert.deepEqual(recoveryRoundsSeen(argvFile), [], "⛔ 一个恢复轮子进程都没有起来（直接量，不是代理量）");
+});
+
+test("gap-suite-incomplete-zero-terminal-not-recovery AC2 — negative control: a PARTIAL run (terminal>0, missing>0) is STILL `incomplete` and STILL walks the recovery ladder (⛔ the new state must not swallow real recovery)", async (t) => {
+  // ── ① 判据本体（unit 臂）：90/100 有终态 ⇒ 仍是 incomplete ──────────────────────────────────────
+  const partialLog = [
+    planLine({ planned: 100, terminal: 90, missing: 10, oomKill: 0, laneCount: 32, completeness: "not-evaluated" }),
+    formatSuiteIncompleteMarker({ reason: "incomplete", planned: 100, terminal: 90, missing: 10, oomKill: 0, files: [] }),
+    "",
+  ].join("\n");
+  const reading = classifyRecoveryRound(classifyRun(1), partialLog, 32, null);
+  assert.equal(reading.kind, "incomplete", "跑了 90% ⇒ 仍走 `incomplete`（负控制：新态⛔ 不容掉真恢复）");
+  assert.equal(reading.marker.terminal, 90);
+
+  // ── ② 消费方（consumer 臂）：同一份日志进 fan-in ⇒ 至少跑一档恢复梯 ────────────────────────────
+  const m = makeMechRepo("zs-partial");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zs-partial-"));
+  const argvFile = path.join(dir, "argv.txt");
+  const firstLogFile = path.join(dir, "first.log");
+  const recoveryLogFile = path.join(dir, "recovery.log");
+  fs.writeFileSync(firstLogFile, partialLog, "utf8");
+  // 恢复轮仍不完整（只是又少跑了一些）⇒ 逐档继续；本用例只要求「梯子真的被走进去了」。
+  fs.writeFileSync(recoveryLogFile, [
+    planLine({ planned: 100, terminal: 80, missing: 20, oomKill: 0, laneCount: 16, completeness: "not-evaluated" }),
+    formatSuiteIncompleteMarker({ reason: "incomplete", planned: 100, terminal: 80, missing: 20, oomKill: 0, files: [] }),
+    "",
+  ].join("\n"), "utf8");
+  t.after(() => { rmSafe(m.base); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const r = await runMechanicalFanIn(mechOpts(m, "mfi-zs-partial", {
+    task: "gap-mfh", perSuiteRunId: "mfi-zs-partial",
+    ...concurrencyAwareSuite(m, { scriptFile: path.join(dir, "suite.sh"), argvFile, firstLogFile, recoveryLogFile, recoveryExit: 1 }),
+  }));
+
+  assert.equal(r.outcome, "red");
+  const seen = recoveryRoundsSeen(argvFile);
+  assert.ok(seen.length >= 1, `真恢复必须照常跑梯（至少一档），实际收到 ${JSON.stringify(seen)}`);
+  assert.deepEqual(laneCountsOf(seen), ["16"], "原轮 laneCount=32 ⇒ 唯一的更低档是 16（声明式梯子不变）");
+  const steps = trackedSteps(m.repo, "mfi-zs-partial");
+  assert.ok(steps.filter((e) => e.step === "suite-recovery").length >= 1, "trace 里出现至少一档 `suite-recovery`");
+  assert.equal(steps.filter((e) => e.step === "suite-never-started").length, 0, "⛔ 真恢复不得被误记成 never-started");
+  // 判词仍是 incomplete 家族（⛔ 不是 never-started）。
+  assert.match(String(r.reason), /incomplete/);
+  assert.doesNotMatch(String(r.reason), /suite never started/);
+});
+
+test("gap-suite-incomplete-zero-terminal-not-recovery AC3 — a static-gate failure NEVER enters the ladder (even with terminal=0), and the verdict NAMES the failed checker (failedCheckers non-empty)", async (t) => {
+  const staticLine = "STATIC_CHECK_FAILED: it0-split-or-commit-check exit=1";
+  const staticLog = [
+    staticLine,
+    "# suite red static-check",
+    planLine({ planned: 1128, terminal: 0, missing: 1128, oomKill: 0, laneCount: 64, completeness: "not-evaluated" }),
+    formatSuiteIncompleteMarker({ reason: "incomplete", planned: 1128, terminal: 0, missing: 1128, oomKill: 0, files: [] }),
+    "",
+  ].join("\n");
+  // unit 臂：静态门读数本身（判词的来源）。
+  const gate = readStaticGateFailure(staticLog);
+  assert.equal(gate.red, true);
+  assert.deepEqual(gate.failedCheckers.map((c) => c.name), ["it0-split-or-commit-check"]);
+
+  // consumer 臂：同一份日志 + concurrencyAwareSuite（零个 suite-recovery 才是可取的读数，同 AC1）。
+  const m = makeMechRepo("zs-static");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zs-static-"));
+  const argvFile = path.join(dir, "argv.txt");
+  const firstLogFile = path.join(dir, "first.log");
+  const recoveryLogFile = path.join(dir, "recovery.log");
+  fs.writeFileSync(firstLogFile, staticLog, "utf8");
+  fs.writeFileSync(recoveryLogFile, staticLog, "utf8");
+  t.after(() => { rmSafe(m.base); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const r = await runMechanicalFanIn(mechOpts(m, "mfi-zs-static", {
+    task: "gap-mfh", perSuiteRunId: "mfi-zs-static",
+    ...concurrencyAwareSuite(m, { scriptFile: path.join(dir, "suite.sh"), argvFile, firstLogFile, recoveryLogFile, recoveryExit: 1 }),
+  }));
+
+  assert.equal(r.outcome, "red");
+  const steps = trackedSteps(m.repo, "mfi-zs-static");
+  assert.equal(steps.filter((e) => e.step === "suite-recovery").length, 0, "静态门红 ⛔ 不进恢复梯（suite-recovery 出现次数 = 0）");
+  assert.deepEqual(recoveryRoundsSeen(argvFile), [], "⛔ 一个恢复轮子进程都没有起来");
+  const never = steps.find((e) => e.step === "suite-never-started");
+  assert.ok(never, "确定性成因留痕");
+  assert.equal(never.staticCheck, true, "…标记为静态门红（独立取值）");
+  assert.ok(Array.isArray(never.failedCheckers) && never.failedCheckers.length > 0, "…且 failedCheckers 非空（名字 + 退出码）");
+  assert.equal(never.failedCheckers[0].name, "it0-split-or-commit-check");
+  assert.equal(never.failedCheckers[0].exitCode, 1);
+  // 判词（人读面）也点名失败的 checker —— ⛔ 不得只说「never started」。
+  assert.match(String(r.reason), /it0-split-or-commit-check/, "判词点名失败的 checker");
+  assert.doesNotMatch(String(r.reason), /floor concurrency/, "⛔ 不把确定性静态失败引向并发调参");
+  // durable 载体同样非空（needs-human / 续做 prompt 的读者据此不解析措辞）。
+  assert.ok(Array.isArray(r.failedCheckers) && r.failedCheckers.length > 0, "mechanical_fan_in.failedCheckers 非空");
 });
 
 // ── the named-scope seam + the closing invariant over every deliberate OOM in this file ──────────────

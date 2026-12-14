@@ -164,6 +164,22 @@ export const CROSSCUT_CHECKS = [
       "packages/quay-github/test/task-check-passthrough.test.mjs",
     ],
   },
+  {
+    // gap-goal-carrier-touch-selects-no-test (2026-12-14). A `goals/AC-NNN-*.md` change has NO
+    // same-basename test (`AC-968-….md` → no `*/test/AC-968-….test.mjs`), so basename pairing resolved
+    // it to NOTHING and the scoped gate stayed green. Measured cost: `gap-meta-producerbindingguard`
+    // rewrote AC-968/973/974/975 `criterion` (adding a `git hash-object` producer guard that fell back
+    // to `.`), the pinning test below went RED on develop, and the whole store ran 4.5 h of fan-in
+    // against a one-file baseline red (19 exited-not-landed / 8 h). The goal corpus IS the input of the
+    // goal-family tests — a change to it must select them, regardless of basename pairing.
+    name: "goal-criteria",
+    trigger: (rel) => /^goals\//.test(rel),
+    tests: [
+      "plugin/test/goal918-carrier-criteria-three-state.test.mjs",
+      "plugin/test/active-ac-must-have-criterion.test.mjs",
+      "plugin/test/ac350-criterion-paths.test.mjs",
+    ],
+  },
 ];
 
 /**

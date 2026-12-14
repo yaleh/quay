@@ -679,12 +679,31 @@ function selfcheckFixture({ withMcpConfig = true, skillAsSymlink = true, declare
   return root;
 }
 
+/** A private HOME carrying ONLY a placeholder stable dist (`~/.local/share/quay/quay.js`).
+ *
+ *  Why every self-check test that reads a verdict needs one: the script withholds its final verdict
+ *  — `RESULT: NOT-EVALUATED` + exit 3, printed INSTEAD of the accumulated FAIL — whenever the stable
+ *  dist is absent (it is the runtime stage 6 would use). So a test that judges an EARLIER arm must
+ *  supply a dist it never exercises, or its result depends on whether the OPERATOR's home happens
+ *  to carry an installed build: on a dev machine `~/.local/share/quay/quay.js` is real, while the
+ *  full-suite runner deliberately points HOME at an ISOLATED provider home that seeds no dist.
+ *  Measured 2026-12-13: D1 red under the runner, green under a standalone `scripts/test.sh` — the
+ *  same tree, two answers. This helper makes the reading environment-independent (硬规则 4b: a test
+ *  must not be a proxy for the operator's install). */
+function homeWithStableDist() {
+  const home = tmp('agy-home-dist-');
+  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  return home;
+}
+
 test('D1 a missing MCP config fails the self-check (nonzero) even when the client exists', () => {
   const root = selfcheckFixture({ withMcpConfig: false });
   const fake = fakeAgy(tmp('agy-fake-'));
   const r = spawnSync('bash', [path.join(root, 'plugin', 'scripts', 'agy-stage1-selfcheck.sh'), '--agy', fake.bin, '--no-install', '--no-register'], {
     encoding: 'utf8',
     timeout: 120_000,
+    env: { ...process.env, HOME: homeWithStableDist() },
   });
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /FAIL: plugin\/agy\/mcp_config\.json missing or empty/);
@@ -715,11 +734,7 @@ test('D3 no client at all ⇒ NOT-EVALUATED (exit 3), not a pass and not a confi
 test('D4 a session in which agy never connects fails the self-check (no fabricated connect record)', () => {
   const root = selfcheckFixture();
   const fake = fakeAgy(tmp('agy-fake-')); // never writes any tool-schema file
-  const home = tmp('agy-home-');
-  // The self-check requires the STABLE dist before it will run a session; a placeholder is enough
-  // here because the fake client never spawns it (this test judges the fail-closed edge, not the dist).
-  fs.mkdirSync(path.join(home, '.local', 'share', 'quay'), { recursive: true });
-  fs.writeFileSync(path.join(home, '.local', 'share', 'quay', 'quay.js'), '// placeholder\n');
+  const home = homeWithStableDist();
   const r = spawnSync('bash', [path.join(root, 'plugin', 'scripts', 'agy-stage1-selfcheck.sh'), '--agy', fake.bin, '--no-install'], {
     encoding: 'utf8',
     timeout: 180_000,

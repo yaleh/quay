@@ -326,9 +326,14 @@ test('A10 (negative): selfcheck still FAILS (exit 1) when codex loads the projec
 
 test('B1: CLI fallback — list/view/check operate on a real store without MCP', () => {
   const ws = makeWorkspace();
+  // gap-native-cli-task-edit-unknown-flag-silent-success: this fixture used to ALSO pass
+  // `--extra '{"schema":"v1","dirStatus":"pending"}'` — an option `task create` never declared
+  // (its patch has no `extra`; only `task edit` handles it). It parsed, matched nothing, and the
+  // verb exited 0 anyway: the silent success this task turns into a usage error. No assertion
+  // below reads `extra`, so the fixture drops the undeclared flag rather than the CLI growing a
+  // write surface for a field this test never checks.
   execFileSync('node', [nativeBin, 'task', 'create', 'DIR-CLI-1', '--title', 'CLI fallback fixture',
-    '--status', 'todo', '--labels', 'directive', '--body', VALID_BODY,
-    '--extra', '{"schema":"v1","dirStatus":"pending"}'],
+    '--status', 'todo', '--labels', 'directive', '--body', VALID_BODY],
     { env: { ...process.env, QUAY_NATIVE_TASKS_DIR: ws.tasksDir }, stdio: ['pipe', 'pipe', 'pipe'] });
 
   const list = quayCli(['task', 'list', '--label', 'directive', '--json'], ws.root);

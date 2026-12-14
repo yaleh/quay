@@ -2,7 +2,7 @@
 id: gap-registry-bare-filename-scan-check-delta-tier-change
 title: registry-bare-filename-scan 增加 --check-delta 并改 change 档：scoped gate
   自动覆盖，不靠 prompt 文字
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -157,3 +157,13 @@ REAL LANDING：在一个 touched 测试文件的 scoped 运行上，delta checke
 - **A/B 结构上读不到它**：baseline 侧重跑走 `bash {worktree}/scripts/test.sh {files}`（直连真 HOME、无并发），同一棵树两个答案 ⇒ 每轮机械判成 `task-introduced-red`。`.quay/fan-in-step-trace.jsonl` 显示同样这两个文件也是 `gap-suite-incomplete-zero-terminal-not-recovery`、`gap-os-anchor-install-hardcoded-launcher-model` 的 added 红 ⇒ **repo-wide 阻塞，不是单任务现象**。
 - **依赖（不重复实现）**：修复已由 in-flight 任务 `gap-develop-baseline-fix-20261213t1307z` 实现在其分支 `task/gap-develop-baseline-fix-20261213t1307z`（head `c7345e109`：`QUAY_SUITE_NESTED_RUNNER=1` 令嵌套 runner 跳过跨运行清扫 + `homeWithStableDist()` 让 D1 不依赖 operator 家目录），尚未进 develop。本任务在该修复进 develop 后重新 merge develop 再退出；⛔ 不代为修改这两个不属于本任务 Touches 的文件。
 - **本轮本任务侧全部已绿**：`bash scripts/test.sh --for-task gap-registry-bare-filename-scan-check-delta-tier-change --allow-thin` ⇒ exit 0（`scoped check: run_checker "registry-bare-filename-scan" … --check-delta` / `PASS: delta bare-filename scan base=develop@a32ac277 changed=6(committed=6 untracked=0) scanned=4 refs=0 extra=23 ms=72` / `ℹ tests 59 / pass 59 / fail 0`）；anti-drift ⇒ `OK: 6 actual file(s), all within declared Touches (7 glob(s))`；scoped-gate cache 已按 `develop@a32ac27754248978d82eb218799acc1bbee01fc5` 写入。
+
+**2026-12-14T00:16:00.000Z — 阻塞已解除（develop `a0f2c952f` 合入后全量 suite 0 fail）**
+
+- 合并 develop（HEAD `408639a21`，develop `a0f2c952f`）后，在本 worktree 用**真的 `full-suite-runner`**（隔离 HOME + systemd 之外的同一路径，即 fan-in 实际用的那条）跑全量：`# tests 13922 / # pass 13922 / # fail 0`，`planned=1154 terminal=1154`，日志 `/tmp/run-runner-probe3/full-suite.log`。同一命令在合并前（`acd4d756c`）仍红 3 文件：`agy-stage1-adapter`（D1）、`full-suite-runner-provider-home-isolation`（AC5）、`select-tests-for-touches`（scan-scope，develop 已记录红）。
+- **修复来自两个非本任务的落地提交**：`4fe4d5622`（fan-in 的两条 rerun 改走同一个隔离 HOME ⇒ D1 在 A/B 两臂同形 ⇒ baseline-red；goal 判据 hermetic ⇒ goal918 绿）与 develop `a0f2c952f` 那批里的嵌套 runner 守卫 `QUAY_SUITE_NESTED_RUNNER=1`（嵌套 runner 不再清扫外层 run 的私有临时根 ⇒ AC5 绿）。
+- **我自己对机制的直接控制（不是转述）**：
+  - `TMPDIR=<tmp> node --input-type=module -e "sweepRunNamespaces()"`，预置 `quay-run-probe/keep/marker` ⇒ `cleaned=1 ["<tmp>/quay-run-probe"]`，目录被删 —— 正是 AC5 的失败成因（owner-less `quay-run-*` 一律清）。
+  - `HOME=<空隔离 home> bash scripts/test.sh <上述两文件>` ⇒ `✖ D1` / `✔ AC5`（exit 1）；同一命令用真 HOME ⇒ 两者皆绿（exit 0）。这就是 A/B 两臂不对称的差读数。
+- **本轮本任务侧（develop `a0f2c952f`）全部绿**：scoped gate exit 0（`PASS: delta bare-filename scan base=develop@a0f2c952 changed=6(committed=6 untracked=0) scanned=4 refs=0 extra=23 ms=64`，`ℹ tests 59 / pass 59 / fail 0`）；anti-drift ⇒ `OK: 6 actual file(s), all within declared Touches (7 glob(s))`；scoped-gate cache 已按 `a0f2c952fbedf63bcb9fc2616e525b1e0c438e85` 写入。
+- 口径披露：该探针轮的 round state 被 runner 记成 `not-evaluated (leaked-processes)`（外层 `scripts/test.sh` 在 `--no-systemd-run` 下被清扫时仍活着，`reaped=true`）——这是探针环境的现象，与本任务 delta 无关；文件面读数是 `planned=1154 terminal=1154`、`13922 pass / 0 fail`。
