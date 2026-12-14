@@ -142,7 +142,8 @@
         "packageManifest": ".codex-plugin/plugin.json",
         "packageMcp": ".codex-plugin/.mcp.json",
         "projectConfig": ".codex/config.toml",
-        "projectAllowedKeys": ["cwd", "default_tools_approval_mode"]
+        "projectAllowedKeys": ["cwd", "default_tools_approval_mode"],
+        "projectConfigWhen": "`quay init` writes it ONLY when no user-level quay MCP is detected ($CODEX_HOME/config.toml, default ~/.codex/config.toml); it then carries only projectAllowedKeys (cwd = \".\" project-relative) and never command/args — a re-declared server is the second, drifting definition the 2026-12-07 decision forbids (AC-932 reconciliation, 2026-12-14)."
       },
       "userInstall": {
         "kind": "local-marketplace",

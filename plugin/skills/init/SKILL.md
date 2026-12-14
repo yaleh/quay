@@ -76,7 +76,7 @@ fresh-install template used to emit `serve.host`/`serve.port` while the script's
 Now neither writes it: an absent section IS the fallback. A user who pins their own `host:`/`port:`
 keeps it verbatim (nothing writes under `serve:` on upgrade).
 
-## Write surface (the nine-item closed set)
+## Write surface (the ten-item closed set)
 
 The closed set is the SINGLE source `CLOSED_SET_ITEMS` in
 `packages/quay/src/init/delivery-surface.ts`; the list below is its SKILL-side rendering and must not
@@ -91,14 +91,21 @@ goals/                        goal directory (created, empty)
 .gitignore                    quay runtime-state ignore entries (appended, idempotent)
 .claude/launch.settings.json  per-role launch config (plugin template, verbatim)
 .claude/settings.json         enabledPlugins + permissions.allow (generated)
+.codex/config.toml            CONDITIONAL: cwd-only project config — see below (create-if-absent)
 .agents/skills/               agy workspace FALLBACK (created; empty unless --agents-skills)
 AGENTS.md                     host-facing resident guide (create-if-absent)
 ```
 
-⛔ **No project-scoped `.codex/config.toml`.** The quay MCP server is supplied ONCE at USER scope by
-the installed host plugin; an `init`-written project `[mcp_servers.quay]` table would be a second,
-drifting definition create-if-absent can never converge (2026-12-07 decision) — that is why it is
-not in the set, and why the generated `AGENTS.md` says the server is user-scoped.
+**`.codex/config.toml` is CONDITIONAL, never a server re-declaration.** The quay MCP server is
+supplied ONCE at USER scope by the installed host plugin. `quay init` reads the user level first
+(`codexUserLevelMcpReading`, `$CODEX_HOME/config.toml`, default `~/.codex/config.toml`): user-level
+quay MCP PRESENT ⇒ no project file is written; ABSENT ⇒ a minimal file carrying only
+`mcp.projectAllowedKeys` from `plugin/hosts.json` (`cwd = "."`, project-relative, never an absolute
+host path) and never `command`/`args` — a project-scoped server definition would pin a second,
+drifting path that create-if-absent can never converge (2026-12-07 decision, reconciled by AC-932
+2026-12-14); NOT-EVALUATED (the user-level file could not be read) ⇒ nothing is written and the
+reason is reported, never folded into "absent". A pre-existing file is the consumer's own and is
+never overwritten.
 
 Each item is CREATE-IF-ABSENT except `.quay/config.yml` (generated/reconciled) and
 `.claude/settings.json` (read-modify-write); nothing pre-existing is overwritten. Re-running init on

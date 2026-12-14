@@ -408,6 +408,9 @@ function doctorCodex(): HostReport {
 
   const wsText = readText(workspaceConfig)
   if (wsText === null) {
+    // AC-932 reconciliation (2026-12-14): `quay init` lays this file ONLY when no user-level quay
+    // MCP is detected, so its absence is the expected reading on a machine where the user-level
+    // plugin supplies the server — an explicit pass, never a missing check.
     checks.push({ name: 'codex.workspaceConfig', state: 'not-evaluated', detail: `no ${workspaceConfig} (relies on the user-level plugin; allowed)` })
     if (!isDevWorkspace) {
       checks.push({ name: 'codex.consumerProjectMcp', state: 'passed', detail: `no ${workspaceConfig} — the consumer re-declares no server; the user-level plugin supplies it` })
@@ -456,7 +459,7 @@ function doctorCodex(): HostReport {
       } else {
         checks.push(hasCommand
           ? { name: 'codex.consumerProjectMcp', state: 'failed', detail: `consumer project declares its own command/args (${JSON.stringify(args)}); user-space plugin should supply the server — keep only cwd + default_tools_approval_mode` }
-          : { name: 'codex.consumerProjectMcp', state: 'passed', detail: 'consumer project does not re-declare the server command/args' })
+          : { name: 'codex.consumerProjectMcp', state: 'passed', detail: 'project-scoped [mcp_servers.quay] carries only the allowed keys (cwd / default_tools_approval_mode) — no server re-declaration (the shape `quay init` lays when no user-level MCP is detected)' })
         // A declared cwd must resolve; its absence is fine here (there is no relative
         // args[0] of our own to anchor — the user-level plugin supplies the server).
         checks.push(!cwd
