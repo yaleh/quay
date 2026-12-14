@@ -1258,6 +1258,23 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
 
   if (mergeRc !== 0) {
     const developHeadNow = git(root, "rev-parse", mergeTarget).stdout.trim() || "unresolvable";
+    // An inert-recovery candidate that did NOT land must be invalidated like any other stale
+    // candidate: its `validated-candidate` record was written for a tree verified against the base it
+    // re-merged, and the target has moved again since. Without this the next attempt's ledger reads
+    // `validated-candidate` (not `candidate-invalidated`) and could reuse the certificate for a tree
+    // no gate saw — the exact reuse the CAS exists to forbid (fail-closed).
+    if (landedIdentity !== null) {
+      const inv = markCandidateInvalidated(args.candidateLedger ?? candidateLedgerPath(root), {
+        task: args.task,
+        mergeTarget,
+        baseSha: landedIdentity.baseSha,
+        candidateSha: landedIdentity.candidateSha,
+        observedTip: developHeadNow === "unresolvable" ? null : developHeadNow,
+        reason: `inert-base-advance-candidate-not-landed: ${mergeErr || "the ff did not move the merge target"}`,
+        runId: runIdJson,
+      });
+      if (!inv.ok) err.push(`fan-in-ff-merge: WARNING — the inert-recovery candidate could not be marked invalidated (${inv.reason}); the refusal still stands`);
+    }
     fs.appendFileSync(retryRecord, JSON.stringify({
       taskId: args.task, attempt, developHead: developHeadNow, ts: iso(t1), epoch: epoch(t1),
       runId: runIdJson, agentId: agentIdJson, mergeTarget, error: mergeErr, attemptKey: attemptKeyJson,
