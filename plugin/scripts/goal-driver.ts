@@ -394,9 +394,15 @@ export async function checkStaleness(
  *  退出码：0 = 全过；1 = 存在 achieved-but-failing AC **或**作用域为空（evaluated:false）；
  *  4 = 无红但至少一条 NOT-EVALUATED（timeout / spawn / not-runnable / declared）。三种非 0 都把
  *  JSON 打到 stdout，故这里只看 stdout、只看 `r.error`（spawn/超时才是错误）。
- *  读不懂 ⇒ null。
- *  scopeSize/evaluated 透传 goal-store 的取值（0 作用域 ⇒ evaluated:false、scopeSize:0——
- *  空作用域与「查过且全过」按字段区分，⛔ 同形，硬规则 3b）。
+ *
+ *  ⛔ 读不到**不再是裸 `null`**（硬规则 3b / 本任务 DoD）：失败落在 `cause` 的独立取值上，
+ *  `null` 只留给「本轮停机、这条读数没跑」（整字段 null，见 `composeAchievedFailingReading`）。
+ *
+ *  ⛔ 上限**从工作量派生**（`goalDriverChildTimeoutMs(…, "achieved-failing", …, workload)`），
+ *  ⛔ 不是 120s 字面量：那条字面量在 61 条作用域 + 高负载下把子进程连**枚举**一起杀掉
+ *  （tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap，实测 164.8s / 判据全绿）。
+ *  `spawnTimeoutMs` 是调用方的派生值（`achievedFailingSpawnBoundMs`）——生产由 round 传，
+ *  ⛔ 不走缺省；缺省只给直接调用者一个单判据 envelope。
  *
  *  ⛔ `achievedNotEvaluated` 是**独立的第三个桶**（gap-goal-achieved-failing-folds-not-evaluated-into-red）：
  *  「criterion 超时 / 起不来 / 不可运行 / 自陈 exit 3」不等于「criterion 为假」。它被**带出来**是为了
@@ -406,15 +412,21 @@ export async function checkStaleness(
 export async function checkAchievedFailing(
   scriptRoot: string | null,
   dataRoot: string,
+  opts: { spawnTimeoutMs?: number } = {},
 ): Promise<{
   achievedButFailing: string[];
   achievedNotEvaluated: Array<{ id: string; cause: string; reason: string }>;
   evaluated: boolean;
   scopeSize: number;
   inScope: string[];
-} | null> {
-  const r = await runAsync(goalStoreArgv(scriptRoot, ["check", "--achieved-failing"], dataRoot), { timeoutMs: CRITERION_TIMEOUT_MS, collectStderr: true });
-  if (r.error) return null;
+  cause: AchievedFailingCause | null;
+}> {
+  const timeoutMs = opts.spawnTimeoutMs ?? goalDriverChildTimeoutMs(null, "achieved-failing", process.env, 1);
+  const r = await runAsync(goalStoreArgv(scriptRoot, ["check", "--achieved-failing"], dataRoot), { timeoutMs, collectStderr: true });
+  const cause = childFailureCause(r.error);
+  if (cause !== null) {
+    return { achievedButFailing: [], achievedNotEvaluated: [], evaluated: false, scopeSize: -1, inScope: [], cause };
+  }
   try {
     const j = JSON.parse(String(r.stdout ?? "").trim());
     const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
@@ -435,10 +447,113 @@ export async function checkAchievedFailing(
       evaluated: j.evaluated === true,
       scopeSize: typeof j.scopeSize === "number" ? j.scopeSize : -1,
       inScope: arr(j.inScope),
+      cause: null,
     };
   } catch {
-    return null;
+    // 跑完了但输出读不懂：与「起不来」不同形（cause 三态，硬规则 3b）。
+    return { achievedButFailing: [], achievedNotEvaluated: [], evaluated: false, scopeSize: -1, inScope: [], cause: "unreadable" };
   }
+}
+
+/** 子进程读不成的成因三态（⛔ 不是布尔：超时 / 起不来 / 输出读不懂互不同形）。 */
+export type AchievedFailingCause = "spawn-timeout" | "spawn-error" | "unreadable";
+
+/** `runAsync` 的错误 → 成因：只有 runAsync 自己的超时错误是 `spawn-timeout`，其余（ENOENT/EACCES…）
+ *  是 `spawn-error`。⛔ 不把两者折成一句「失败」——处置完全不同（调期限 vs 修宿主）。 */
+function childFailureCause(error: Error | null): AchievedFailingCause | null {
+  if (error === null) return null;
+  return /spawn timeout after/.test(error.message) ? "spawn-timeout" : "spawn-error";
+}
+
+/** 复验域的**纯读**枚举（`goal check --reverify-scope`，零 criterion 执行）。
+ *
+ *  ⛔ 与 `checkAchievedFailing` **解耦是修法本身**（同一任务命题②）：枚举的成本只随 store 规模走、
+ *  与「跑 61 条判据」无关 ⇒ 即使判据执行那条子进程被杀，`inScope` 仍然落盘（AC-216 的生产半边
+ *  因此不再是结构性为假）。成本实测 4.5s / 61 条。
+ *
+ *  失败同样是成因三态（`cause`），⛔ 不是空数组冒充「域内零条」（硬规则 3b）。 */
+export async function readReverifyScope(
+  scriptRoot: string | null,
+  dataRoot: string,
+  opts: { spawnTimeoutMs?: number } = {},
+): Promise<{ inScope: string[]; scopeSize: number; evaluated: boolean; cause: AchievedFailingCause | null }> {
+  const timeoutMs = opts.spawnTimeoutMs ?? goalDriverChildTimeoutMs(null, "scope-read");
+  const r = await runAsync(goalStoreArgv(scriptRoot, ["check", "--reverify-scope"], dataRoot), { timeoutMs, collectStderr: true });
+  const cause = childFailureCause(r.error);
+  if (cause !== null) return { inScope: [], scopeSize: -1, evaluated: false, cause };
+  try {
+    const j = JSON.parse(String(r.stdout ?? "").trim());
+    const entries = Array.isArray(j.inScope) ? j.inScope : [];
+    const ids = entries
+      .filter((e: unknown) => e !== null && typeof e === "object" && typeof (e as { id?: unknown }).id === "string")
+      .map((e: { id: string }) => String(e.id));
+    return {
+      inScope: ids,
+      scopeSize: typeof j.scopeSize === "number" ? j.scopeSize : -1,
+      evaluated: j.evaluated === true,
+      cause: null,
+    };
+  } catch {
+    return { inScope: [], scopeSize: -1, evaluated: false, cause: "unreadable" };
+  }
+}
+
+/** I5 聚合读数那条子进程的**派生上限**（毫秒）。
+ *
+ *  上下文：`check --achieved-failing` 逐条跑作用域内全部 criterion ⇒ 成本 ≈ 条数 × 单条期限。
+ *  上限 = 域内【声明】的最大 `timeoutMs`（或 env/缺省链）× 条数 + grace——**随工作量走**。
+ *  ⛔ 与 `CRITERION_TIMEOUT_MS` 那个漏了写的字面量无关：后者只在单判据 spawn 上有意义。
+ *
+ *  `env` 可注入（测试缝）；缺省共享进程环境（与子进程同一份 chain）。 */
+export function achievedFailingSpawnBoundMs(
+  scope: { inScope: string[]; scopeSize: number },
+  records: Array<Record<string, unknown>>,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const byId = new Map(records.map((r) => [String(r.id ?? ""), r]));
+  let maxDeclared: number | undefined;
+  for (const id of scope.inScope) {
+    const raw = (byId.get(id) as { timeoutMs?: unknown } | undefined)?.timeoutMs;
+    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+      maxDeclared = maxDeclared === undefined ? raw : Math.max(maxDeclared, raw);
+    }
+  }
+  // 作用域读不成（inScope 空、scopeSize=-1）⇒ 退回单条上限，⛔ 不把「不知道」当成「零条」。
+  const units = scope.inScope.length > 0 ? scope.inScope.length : Math.max(1, scope.scopeSize);
+  return goalDriverChildTimeoutMs(maxDeclared, "achieved-failing", env, units);
+}
+
+/** I5 轮 fact 的合成：**判据执行**那条读数（判决三桶 + 成因）与**纯读枚举**那条读数（在域清单 +
+ *  它自己的成因）合成一条。⛔ `inScope` 一律取纯读那条：判据执行被杀时它仍完整——这正是本任务
+ *  要保住的那个量（AC-216 criterion 读的就是 `value.achievedFailing.inScope`）。 */
+export function composeAchievedFailingReading(
+  scope: { inScope: string[]; scopeSize: number; cause: AchievedFailingCause | null },
+  verdict: {
+    achievedButFailing: string[];
+    achievedNotEvaluated: Array<{ id: string; cause: string; reason: string }>;
+    evaluated: boolean;
+    scopeSize: number;
+    cause: AchievedFailingCause | null;
+  },
+): {
+  achievedButFailing: string[];
+  achievedNotEvaluated: Array<{ id: string; cause: string; reason: string }>;
+  evaluated: boolean;
+  scopeSize: number;
+  inScope: string[];
+  cause: AchievedFailingCause | null;
+  scopeCause: AchievedFailingCause | null;
+} {
+  return {
+    achievedButFailing: verdict.achievedButFailing,
+    achievedNotEvaluated: verdict.achievedNotEvaluated,
+    evaluated: verdict.evaluated,
+    // 作用域读数优先；它自己也读不成时才退回判据执行那条的透传值（-1 表示读不成）。
+    scopeSize: scope.cause === null ? scope.scopeSize : verdict.scopeSize,
+    inScope: scope.inScope,
+    cause: verdict.cause,
+    scopeCause: scope.cause,
+  };
 }
 
 // ── 冻结population 的「此刻为假」读数（第三个 population 的输入面）────────────────────────────
@@ -2439,6 +2554,10 @@ export function computeGoalGaps(
      *  only pass the failing bucket keep their exact behaviour. */
     achievedNotEvaluated?: Array<{ id: string; cause: string; reason: string }>;
     evaluated: boolean;
+    /** 判据执行那条子进程的失败成因（`AchievedFailingCause`）。非 null ⇒ 这一轮的判决**没读成**：
+     *  ⛔ 不得把空桶当「查过且零违反」读成 standing-ok（硬规则 3b）。Optional so existing callers/
+     *  tests that pass the pre-decoupling shape keep their exact behaviour. */
+    cause?: AchievedFailingCause | null;
   } | null = null,
   frozen: FrozenFailingReading | null = null,
   frozenRecheck: PrefilingRecheckReading | null = null,
@@ -2461,7 +2580,10 @@ export function computeGoalGaps(
   // 集合取自 standingReverifyAcs / frozenAchievedAcs（与每轮 gate 集合、轮转集合同一处判据
   // `inAchievedReverifyScope`，⛔ 不各自重推一遍口径——硬规则 5b）。
   const standingIds = new Set(standingReverifyAcs(records, activeGoalIds).map((r) => String(r.id ?? "")));
-  const standingFailing = standings === null ? null : new Set(standings.achievedButFailing);
+  // ⛔ 判据执行**没读成**（cause 非 null，例如派生上限下仍超时被杀）⇒ 与「读数缺席」同形的 null，
+  // 下游据此落 not-evaluated。若按空桶读，那就是「读不到」被洗成「查过且零违反」= 假绿（硬规则 3b）。
+  const standingFailing =
+    standings === null || (standings.cause ?? null) !== null ? null : new Set(standings.achievedButFailing);
   // ② 的第四种输入：I5 判「无法评估」（超时 / 起不来 / 不可运行 / exit 3）。**独立集合**，
   // ⛔ 绝不并进 `standingFailing`（那会立 phantom gap——正是本任务修的缺陷），也 ⛔ 绝不静默：
   // 不单独处理的话，这类 AC 会掉进下面的 `!standingFailing.has(id)` ⇒ 被读成 `standing-ok`
@@ -4632,8 +4754,12 @@ export async function withPhase<T>(clock: GoalPhaseClock, name: string, fn: () =
  *   · 每条 active GOAL：两个判官各一个 `SUFFICIENCY_TIMEOUT_MS`（充分性 / 业务目标层）；
  *   · 一次 CI 采集：`GH_CALL_TIMEOUT_MS`（`collectForRound` 每轮拉日志的墙钟预算，与此同源）；
  *   · 一次健康度探针：`HEALTH_PROBE_TIMEOUT_MS`；
- *   · 5 个**每轮一次**的 store 读面（list×2 / staleness / achieved-failing / stale-pass / 冻结轮转），
- *     每个的截止都是 `CRITERION_TIMEOUT_MS`。
+ *   · 4 个**每轮一次**的纯读 store 读面（list×2 / staleness / stale-pass / 冻结轮转），每个的截止
+ *     都是 `CRITERION_TIMEOUT_MS`；
+ *   · I5 复验域的**第二次判据执行**（`check --achieved-failing`）：它的上限现在按工作量派生
+ *     （域内条数 × 声明期限），而域 ⊂ 本轮 achieved 的 criteria ⇒ 预算里加一份 achieved 子集的
+ *     期限和（与立案前复核那一项同量级、同一枚举）。⛔ 少了这项，看门狗会先杀掉一个合法慢轮
+ *     （tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap）。
  *  这些阶段**串行**执行，所以「每段各自有界」之和就是整轮合法工时的上界——这正是看门狗应该取的值：
  *  低于它 ⇒ 杀掉一个合法慢轮；高于它 ⇒ 只在子步骤真的越过自己的截止时才可能到达（而那时子进程会被
  *  它自己的 deadline 杀掉）。⛔ 本函数**不是**「把缺省调大」：返回值随 criteria 集合逐轮变化。
@@ -4656,13 +4782,16 @@ export function deriveGoalRoundWatchdogMs(input: {
     (sum, ac) => (String(ac.status ?? "") === "achieved" ? sum + deadlineOf(ac) : sum),
     0,
   );
+  // I5 复验域那一遍：域 ⊆ 本轮 achieved 的 criteria，其派生上限 ≈ 该子集的期限和 ⇒ 预算取同一份和
+  // （上界，⛔ 不是精确值——精确枚举要等 store 的子进程，预算必须在此之前算出来）。
+  const reverify = recheck;
   const fixed = input.fixedStageMs ?? (
-    5 * CRITERION_TIMEOUT_MS
+    4 * CRITERION_TIMEOUT_MS
     + goals * 2 * SUFFICIENCY_TIMEOUT_MS
     + GH_CALL_TIMEOUT_MS
     + HEALTH_PROBE_TIMEOUT_MS
   );
-  return Math.round(perCriterion + recheck + fixed);
+  return Math.round(perCriterion + recheck + reverify + fixed);
 }
 
 /** 本轮 gate 集合（与 `runGoalRound` 的 pass 1 + pass 1b **同一个枚举口径**，供派生看门狗读）。
@@ -4793,11 +4922,24 @@ export interface GoalRoundReadings {
    *  scopeSize = 枚举出的 active goal 数（作用域规模）；evaluated = scopeSize > 0。0 active goal ⇒
    *  evaluated:false、scopeSize:0——空作用域与「查过且全过」按字段区分（⛔ 同形，硬规则 3b）。 */
   staleness: { fresh: string[]; stale: string[]; notEvaluated: string[]; divergent: string[]; scopeSize: number; evaluated: boolean } | null;
-  /** I5 achieved-but-failing；null = check --achieved-failing 读不到（⛔ 与「零」不同形，硬规则 3b）。
-   *  scopeSize = 枚举出的作用域规模（active goal 下 achieved AC 或 long-term achieved AC，criterion 非空）；
-   *  inScope = 该作用域 AC id 枚举（AC-216：含其 GOAL 已 achieved 的 long-term AC）。evaluated =
-   *  scopeSize > 0。空作用域与「查过且全过」按字段区分（⛔ 同形，硬规则 3b）。 */
-  achievedFailing: { achievedButFailing: string[]; evaluated: boolean; scopeSize: number; inScope: string[] } | null;
+  /** I5 achieved-but-failing，由**两条独立子进程**合成（`composeAchievedFailingReading`）：
+   *  纯读枚举（`--reverify-scope`，`inScope`/`scopeSize` 的正本）＋ 判据执行（`--achieved-failing`，
+   *  判决三桶）。
+   *  · `scopeSize` = 枚举出的作用域规模（active goal 下 achieved AC 或 long-term achieved AC，criterion 非空）；
+   *  · `inScope` = 该作用域 AC id 枚举（AC-216：含其 GOAL 已 achieved 的 long-term AC）；
+   *  · `evaluated` = 判据执行真跑完且 scopeSize > 0。空作用域与「查过且全过」按字段区分（硬规则 3b）；
+   *  · `cause` = **判据执行**没读成的独立成因（超时/起不来/读不懂），`scopeCause` = **纯读枚举**的对应成因。
+   *  ⇒ 判据执行被杀时 `inScope` 仍非空、`cause` 非 null：⛔ 不与「本轮停机没跑」（整字段 null）同形，
+   *    也 ⛔ 不与「查过且零违反」同形（tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap）。 */
+  achievedFailing: {
+    achievedButFailing: string[];
+    achievedNotEvaluated: Array<{ id: string; cause: string; reason: string }>;
+    evaluated: boolean;
+    scopeSize: number;
+    inScope: string[];
+    cause: AchievedFailingCause | null;
+    scopeCause: AchievedFailingCause | null;
+  } | null;
   /** 冻结population（achieved ∧ 已离开复验域 ∧ criterion 非空）的「此刻为假」读数（③ 的输入面）。
    *  judgment 三态，⛔ 不是布尔（硬规则 3b）：clean（查过且无此刻为假的）/ violated（查过且有，枚举
    *  在 failing 里）/ not-evaluated（查不成，成因在 cause）。⛔ 恒非 null —— 「没跑这条读数」不得与
@@ -5542,8 +5684,23 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // ③ I3 判陈旧 + ④ I4 查分歧：复用 goal-store 的单一真相源（读的是 gate 写回后的最新 evidence）。
   // 停机 ⇒ null（该字段本来的语义就是「读不到/没读」的显式取值，⛔ 与「零 stale」不同形）。
   const staleness = sideReadingsStopped ? null : await withPhase(clock, "staleness", () => checkStaleness(scriptRoot, dataRoot));
-  // I5 查 achieved-but-failing：复用 goal-store 的单一真相源（独立子命令，跑判据）。
-  const achievedFailing = sideReadingsStopped ? null : await withPhase(clock, "achievedFailing", () => checkAchievedFailing(scriptRoot, dataRoot));
+  // I5 复验域 = **两条独立子进程**（tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap）：
+  //   ① 纯读枚举 `check --reverify-scope`（零判据，成本 ~4.5s / 61 条）—— `inScope` 的正本；
+  //   ② 判据执行 `check --achieved-failing`——只出判决三桶，上限由 ① 的作用域规模派生。
+  // ⛔ 此前两者绑在同一次 spawn 里，120s 字面量一杀，**枚举与判决一起消失** ⇒ AC-216 生产半边
+  //    结构性为假。解耦之后「判据执行被杀」只影响判决桶，`inScope` 每轮照落（硬规则 4b：直接量）。
+  const reverifyScope = sideReadingsStopped
+    ? null
+    : await withPhase(clock, "achievedFailing", () => readReverifyScope(scriptRoot, dataRoot));
+  const achievedFailingVerdict = sideReadingsStopped
+    ? null
+    : await withPhase(clock, "achievedFailing", () => checkAchievedFailing(scriptRoot, dataRoot, {
+        spawnTimeoutMs: reverifyScope === null ? undefined : achievedFailingSpawnBoundMs(reverifyScope, records),
+      }));
+  // 两条都跑了才合成；停机 ⇒ 整字段 null（= 「本轮没跑这条读数」，⛔ 与「跑了但超时」（带 cause）不同形）。
+  const achievedFailing = reverifyScope === null || achievedFailingVerdict === null
+    ? null
+    : composeAchievedFailingReading(reverifyScope, achievedFailingVerdict);
 
   // ②b 立案前【直接量复核】（gap-standing-violated-false-spawn-no-prefiling-recheck）：上一行那次读数
   // 是**本轮跑的**、没有时差，但它只有**一次**——宿主进入不健康态时（2026-09-16 实测 ENOSPC）它为
@@ -5894,7 +6051,9 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       reason:
         `${criteria.length} criteria gated, ${flips.length} flip(s): ` +
         `fresh=${staleness.fresh.length} stale=${staleness.stale.length} notEvaluated=${staleness.notEvaluated.length} divergent=${staleness.divergent.length} ` +
+        // `?` = 本轮停机没跑这条读数；`cause` 非 null = 跑了但没读成（⛔ 两者不同形，硬规则 3b）。
         `achievedButFailing=${achievedFailing ? achievedFailing.achievedButFailing.length : "?"} ` +
+        `achievedFailingCause=${achievedFailing ? (achievedFailing.cause ?? "-") : "?"} ` +
         `closeBlocked=${closeBlocks.filter((b) => b.verdict === "blocked-failing-ac").length} ` +
         `closeNotEvaluated=${closeBlocks.filter((b) => b.verdict === "not-evaluated").length} ` +
         // branch 半边两个取值（⛔ 不折成一个）：`unmerged` = 分支在且没并入、`absent` = 分支不在且从没并入。

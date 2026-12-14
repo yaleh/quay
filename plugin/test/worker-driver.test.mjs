@@ -3783,6 +3783,124 @@ test("AC4 (能取假) — 慢 fan-in：ts/ended_at/wall_clock_ms 覆盖 fan-in�
   assert.equal(r2.outcome.fanin_ended_at, null, "AC4: 没跑 fan-in ⇒ fanin_ended_at=null（不适用，⛔ 不是入口时刻）");
 });
 
+// ── gap-adopted-orphan-reason-carries-fan-in-attribution ─────────────────────────────────────────
+// 缺陷（2026-12-13 立案读数：24 条 adopted-orphan 记录，failure_reason 全是同一句通用串，而同一批记录的
+// mechanical_fan_in.step 非空）：resumeExitedOrphanFanIn 跑完机械 fan-in 后已把 {step, reason} 挂在
+// outcome 上，但 failure_reason 只取 computeLandingState 的通用串 ⇒「为什么没落地」（suite 红 / ff 非
+// 快进 / merge conflict）在**每一处人读面**（`## Blocker` 投影 / stop note / 看板 / 续做 prompt）都消失。
+// 修法：computeResumedAfterExitOutcome 接收可选 fanIn，经【既有单一实现】formatExitedNotLandedReason
+// （driver-filters.ts，原本只被 blocker 投影消费）拼 `step=<step>: <reason>`；fanIn 缺失 ⇒ 原样回退
+// 第二个实参，与修前逐字节相同（⛔ 不重写回退分支）。
+
+const ORPHAN_REASON_TASK = "gap-orphan-reason-step";
+const ORPHAN_REASON_GENERIC =
+  "task status=ready (not done) and leftover worktree task/gap-orphan-reason-step still present";
+
+/** 纯函数调用用的 landing 桩：非 verified ⇒ 走 exited-not-landed 分支（本改动只碰那条分支）。 */
+function resumedLandingStub(reason) {
+  return { state: "not-landed", reason };
+}
+
+/** 一次最小接管终态的纯函数调用（⛔ 不落盘、不碰 git）。 */
+function resumedOutcomeFor(extra = {}) {
+  return computeResumedAfterExitOutcome({
+    task: ORPHAN_REASON_TASK,
+    selectorReason: "resume selector reason",
+    runId: "fm-orphan-reason",
+    workerPid: 4242,
+    startedAtMs: 1_000_000,
+    endedAtMs: 1_060_000,
+    inFlightCount: 1,
+    landing: resumedLandingStub(ORPHAN_REASON_GENERIC),
+    shortCircuitReason: null,
+    ...extra,
+  });
+}
+
+/** 替身机械 fan-in：真 fan-in 在本仓库要跑分钟级 suite（单测不跑）。本夹具只要「red + step/reason」
+ *  这条读数（正是缺陷里被丢掉的那个量），不接受地落地。 */
+function redFanInResult(step, reason) {
+  return {
+    outcome: "red", verdict: { step, verdict: "failed", exitCode: 1, summary: reason, logFile: null },
+    step, reason, lockHoldSecs: null, lockAcquireEpoch: null, lockReleaseEpoch: null,
+    suiteFinishedEpoch: null, suiteOutcome: step === "suite" ? "red" : null, suitePid: null,
+    landedSha: null, fanInLog: null, suiteLog: null, mergeTreeSha: null, developSha: null,
+    failedTestFiles: null, rerun: null,
+  };
+}
+
+test("AC1 (能取假) — 接管终态 reason 携带机械 fan-in 的 step/原因（⛔ 不是只写通用串）", () => {
+  const o = resumedOutcomeFor({ fanIn: { step: "suite", reason: "suite red" } });
+  assert.equal(o.final_state, "exited-not-landed", "AC1 前置：非 verified ⇒ exited-not-landed 分支");
+  assert.equal(
+    o.failure_reason,
+    "resumed orphan worker (exit status unobservable) — step=suite: suite red",
+    "AC1：failure_reason 逐字携带 step=<step>: <reason>",
+  );
+  // 同一机制对其它失败步同形（⛔ 不是只管 suite 的特例——ff / merge-develop 同样是「为什么没落地」）。
+  const ff = resumedOutcomeFor({ fanIn: { step: "merge-develop", reason: "CONFLICT in tasks/x.md" } });
+  assert.equal(
+    ff.failure_reason,
+    "resumed orphan worker (exit status unobservable) — step=merge-develop: CONFLICT in tasks/x.md",
+    "AC1：ff/merge 冲突的真因同样进人读面",
+  );
+  // fan-in 无 step（读不懂 / 未标注失败步）⇒ 退回通用串，⛔ 不编一个 step。
+  const noStep = resumedOutcomeFor({ fanIn: { step: null, reason: "whatever" } });
+  assert.equal(
+    noStep.failure_reason,
+    `resumed orphan worker (exit status unobservable) — ${ORPHAN_REASON_GENERIC}`,
+    "AC1：无 step ⇒ 回退通用串（⛔ 不伪造 step）",
+  );
+});
+
+test("AC2 (负控制) — fanIn 缺失/null ⇒ failure_reason 与修前逐字节相同", () => {
+  const expected = `resumed orphan worker (exit status unobservable) — ${ORPHAN_REASON_GENERIC}`;
+  assert.equal(resumedOutcomeFor().failure_reason, expected, "AC2：fanIn 缺省 ⇒ 修前形态逐字不变");
+  assert.equal(resumedOutcomeFor({ fanIn: null }).failure_reason, expected, "AC2：fanIn=null ⇒ 修前形态逐字不变");
+  // landing.reason 为 null ⇒ 回退 "task did not land"（修前的 `?? ` 回退，⛔ 不重写）。
+  assert.equal(
+    resumedOutcomeFor({ fanIn: null, landing: resumedLandingStub(null) }).failure_reason,
+    "resumed orphan worker (exit status unobservable) — task did not land",
+    "AC2：landing.reason=null ⇒ 回退 task did not land",
+  );
+  // AC 短路分支优先：短路真因不被 fan-in 归因覆盖（短路时结构上没有 fan-in，但即使传入也不得覆盖）。
+  assert.equal(
+    resumedOutcomeFor({ shortCircuitReason: "AC 未全勾 (0/1)", fanIn: { step: "suite", reason: "suite red" } })
+      .failure_reason,
+    "AC 未全勾 (0/1)",
+    "AC2：AC 短路真因优先，⛔ 不被 fan-in 归因覆盖",
+  );
+});
+
+test("AC3 (集成臂) — resumeExitedOrphanFanIn 的落盘记录：failure_reason 含 step=suite: suite red 且 mechanical_fan_in.step === 'suite'", async (t) => {
+  const fx = buildExitedOrphanWithCommits("orphan-reason-ac3");
+  cleanupExitedOrphanFixture(t, fx);
+  upsertDispatchRecord(dispatchStoreFile(fx.root), fx.record);
+
+  let fanInCalls = 0;
+  const r = await resumeExitedOrphanFanIn({
+    rootDir: fx.root,
+    outcomeFile: path.join(fx.root, WORKER_OUTCOME_REL),
+    record: fx.record,
+    inFlightCount: 1,
+    fanInRunner: async () => { fanInCalls += 1; return redFanInResult("suite", "suite red"); },
+  });
+  assert.equal(fanInCalls, 1, "AC3 前置：机械 fan-in 真跑过");
+  assert.equal(r.outcome.final_state, "exited-not-landed", "AC3：red ⇒ exited-not-landed");
+
+  // 落盘记录（唯一落盘点）而非返回值：人读面读的是 .quay/worker-outcome.jsonl。
+  const rec = readOutcomeLines(fx.root).filter((o) => o.task === fx.taskId && o.adopted_after_exit === true).at(-1);
+  assert.ok(rec, "AC3：载体里有一条 adopted_after_exit 接管记录");
+  assert.equal(rec.mechanical_fan_in?.step, "suite", "AC3：mechanical_fan_in.step 仍是机器读面（⛔ 不改字段）");
+  assert.match(String(rec.failure_reason), /step=suite: suite red/, "AC3：落盘 failure_reason 含 step=suite: suite red");
+  assert.equal(
+    rec.failure_reason,
+    "resumed orphan worker (exit status unobservable) — step=suite: suite red",
+    "AC3：落盘 reason 逐字带归因",
+  );
+  console.log("[AC3 on-disk outcome]", JSON.stringify(rec));
+});
+
 // ── gap-adopted-live-orphan-exits-without-fan-in-so-adopted-work-never-lands ──────────────────────
 // 实测 2026-10-14（quay 自身宿主）：一处 driver 修复落地 ⇒ 开发树 anchor 自刷新接管（06:57:37Z，新 host
 // pid 2429149）；在飞 worker 仍【存活】⇒ reconcile 走 adopt（不是 finalize）。该 worker 随后正常结束、4 条
