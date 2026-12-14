@@ -59,3 +59,11 @@ extra:
 - .github/workflows/ci.yml
 - plugin/test/gate-event-coverage-check.test.mjs
 - plugin/test/direct-to-develop-bypass-check.test.mjs
+
+## Blocker
+
+**2026-12-14T15:55:16.032Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: clone 之后的真直投必须 RED（⛔ 创建括注不得把它洗成 fan-in）: { [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/direct-to-develop-bypass-check.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：c0bdeaef-a8b3-44c0-a765-f9f3b2846d93

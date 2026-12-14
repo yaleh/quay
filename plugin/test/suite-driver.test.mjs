@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -304,4 +304,79 @@ test("suiteLockBase 复用 TS 单一真相源（suite-driver 与 full-suite-runn
 
 test("SILENCE_MS_DEFAULT 是正数（缺省 15min 同族；测试经 seam 覆盖）", () => {
   assert.ok(SILENCE_MS_DEFAULT > 0);
+});
+
+// ── 排队等待 ≠ 静默挂死（2026-12-14 fan-in 失败风暴的第一成因）────────────────────────────────
+// 缺陷：slot-holder 取槽前【一个字也不输出】（suite_slot_holder 的 flock 重试循环是静默的），而静默
+// 看门狗缺省 15min；一次全量 suite 现在要 894–968s（.quay/verification-round.jsonl 实测）⇒ 任何在槽
+// 外排队的轮次都会被判挂死 SIGKILL。实测 2026-12-14 21:00–24:00：6 次被杀全部 durationMs≈901.9s、
+// 日志 0 字节、lanes=15（suite 从未起跑）。
+// 判据（两半都要）：① 槽被占住超过 silenceMs 时，排队的 suite 仍能跑完；② 取槽后真静默仍判挂死
+// （看门狗没有被关掉），且排队期/运行期在结果里可区分（⛔ 两种成因不共用取值，硬规则 3b）。
+
+/** 等一个谓词成立（有界）；返回是否成立。 */
+async function waitFor(pred, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return pred();
+}
+
+test("P0-1 — 槽被占住超过 silenceMs：排队期有心跳，suite 仍跑完（⛔ 不被当挂死杀掉）", async () => {
+  const tmp = makeTmp();
+  const { slotBase, logFile } = hermeticSuite(tmp);
+  const slot0 = suiteLockSlotPaths(slotBase)[0];
+  fs.mkdirSync(path.dirname(slot0), { recursive: true });
+  // 外部持槽 5s > silenceMs=3000ms —— 旧实现里排队期是纯静默，必被 SIGKILL。
+  const holder = spawn("bash", ["-c", `exec 9>"${slot0}"; flock 9; sleep 5`], { stdio: "ignore" });
+  try {
+    assert.equal(await waitFor(() => probeSlot(slot0) === "HELD", 5000), true, "fixture: the slot must be held first");
+    const t0 = Date.now();
+    const r = await spawnSuiteAndWait({
+      slotBase, slotLib: SLOT_LIB,
+      suiteCommand: ["bash", "-c", "echo suite-started; exit 0"],
+      logFile, silenceMs: 3000,
+    });
+    try {
+      assert.equal(r.outcome, "done", `排队中的 suite 必须跑完（outcome=${r.outcome}, error=${r.error}）`);
+      assert.equal(r.hungByWatchdog, false, "排队期不得被静默看门狗判挂死");
+      assert.ok(Date.now() - t0 >= 4000, `fixture sanity: the suite really waited for the slot (${Date.now() - t0}ms)`);
+      assert.match(fs.readFileSync(logFile, "utf8"), /suite-started/, "排队结束后 suite 真的跑了");
+      assert.notEqual(r.slotWaitMs, null, "排队时长是读数：slotWaitMs 必须记录（⛔ 缺值伪装成 0）");
+      assert.ok(r.slotWaitMs >= 3000, `slotWaitMs 必须反映真实排队（got ${r.slotWaitMs}ms）`);
+      assert.equal(r.phase, "suite", "取到槽后进入运行期");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  } finally {
+    holder.kill("SIGKILL");
+  }
+});
+
+test("P0-1 负控制 — 取槽后真静默仍判挂死（看门狗未被关掉），且 phase=suite", async () => {
+  const tmp = makeTmp();
+  const { slotBase, logFile } = hermeticSuite(tmp);
+  const r = await spawnSuiteAndWait({
+    slotBase, slotLib: SLOT_LIB,
+    suiteCommand: ["bash", "-c", "echo start; sleep 60"],
+    logFile, silenceMs: 500,
+  });
+  try {
+    assert.equal(r.outcome, "hung", "运行期静默仍必须判挂死（否则看门狗被关掉了）");
+    assert.equal(r.hungByWatchdog, true);
+    assert.equal(r.phase, "suite", "已取槽 ⇒ 运行期，与排队期可分");
+    assert.notEqual(r.phase, "queue", "取槽后的挂死 ⛔ 不得记成排队饥饿");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("P0-1 — slot-holder 取槽前发心跳、取槽后发取得标记（可核的输出契约）", () => {
+  const holder = slotHolderArgv({ slotBase: "/tmp/x", slotLib: SLOT_LIB, suiteCommand: ["true"] })[2];
+  assert.match(holder, /__SUITE_SLOT_WAIT__/, "排队期必须有心跳行（静默就真的意味着静默）");
+  assert.match(holder, /__SUITE_SLOT_ACQUIRED__/, "取得槽必须留下标记（排队期/运行期可分的输入）");
+  // 心跳间隔由调用方按 silenceMs 派生（⛔ 硬编码一个宿主常量）。
+  assert.match(holder, /heartbeat/i, "心跳间隔必须是参数，不是写死的字面量");
 });

@@ -67,6 +67,11 @@ export interface ValidatedCandidate {
   worktree?: string | null;
   /** the dispatch runId (diagnostic only — ⛔ never part of the CAS identity). */
   runId?: string | null;
+  /** why this candidate exists / how it was verified. For the inert-base-advance recovery
+   *  (`fan-in/ff-merge.ts`) the landed candidate is a RE-MERGE of the verified tree with an inert
+   *  merge-target advance, so the record must say so instead of looking like an ordinary
+   *  verification of a fresh commit. */
+  reason?: string | null;
 }
 
 /** One ledger line. `event` discriminates; `ts`/`epoch` are the record's own time. */
@@ -139,6 +144,7 @@ export function recordValidatedCandidate(
     suiteHead: c.suiteHead ?? null,
     worktree: c.worktree ?? null,
     runId: c.runId ?? null,
+    ...(c.reason ? { reason: c.reason } : {}),
     ts: isoOf(d),
     epoch: Math.floor(d.getTime() / 1000),
   };

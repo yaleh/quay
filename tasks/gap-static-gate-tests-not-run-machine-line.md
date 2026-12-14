@@ -67,3 +67,22 @@ extra:
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本条只新增一条 stderr 机器行、一个 red-only 的 state 字段与一个解析函数（无新模块、无新 import 边、无包边界移动），L_D/L_G 结构读数与 develop 相同，故未重测。
+
+## Blocker
+
+**2026-12-14T14:30:53.211Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：c333bbe3-5ddd-4d88-bd6a-fb809ecfb46e
+
+## Needs-Human
+
+**执行 2026-12-14T15:05:42.727Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed 失败无法归因（基建/契约疑似，非实现缺陷）——停止重派，⛔ 不再拿新会话撞同一堵墙：suite log content is byte-identical to a prior unattributable round for this task (sha256 e3b0c44298fc…) — a retry provably cannot change the result
+- 失败步/判词：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：f90f0ba5-644f-483b-bce1-3b35726d3985
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-static-gate-tests-not-run-machine-line~wk-prod-anchor~1797259659179-355833.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-static-gate-tests-not-run-machine-line-wk-prod-anchor.log

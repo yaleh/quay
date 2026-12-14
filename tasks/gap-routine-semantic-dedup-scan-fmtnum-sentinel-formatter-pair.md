@@ -96,8 +96,19 @@ L_G import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=687 edges=20
 
 ## Blocker
 
-**2026-12-14T14:07:15.849Z — worker 未落地（exited-not-landed）**
+**2026-12-14T14:42:38.968Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
 - run_id：wk-prod-anchor
-- session_id：cc25c8f9-10f1-4825-9ff0-da88bfb9f4a9
+- session_id：88876b29-a3e8-43b8-899a-edb0bf201846
+
+## Needs-Human
+
+**执行 2026-12-14T14:42:39.382Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed 失败无法归因（基建/契约疑似，非实现缺陷）——停止重派，⛔ 不再拿新会话撞同一堵墙：suite log content is byte-identical to a prior unattributable round for this task (sha256 e3b0c44298fc…) — a retry provably cannot change the result
+- 失败步/判词：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：88876b29-a3e8-43b8-899a-edb0bf201846
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair~wk-prod-anchor~1797258419594-e9aedf.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair-wk-prod-anchor.log
