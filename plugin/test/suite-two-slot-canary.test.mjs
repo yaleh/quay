@@ -298,8 +298,15 @@ test("AC5 (canary half) — S=1 negative control: only ONE runner can hold; the 
     assert.equal(maxHeld, 1, `S=1: at most ONE slot may be held at any instant; sampled ${maxHeld}`);
     assert.equal(r1.slot, 0, "S=1 ⇒ the only slot is index 0");
     assert.equal(r2.slot, 0, "S=1 ⇒ the second runner takes the SAME single slot after it frees");
-    assert.equal(r2.waited, true, "the second runner must record a 'wait' event (the budget was full)");
-    assert.ok(r2.acquired >= r1.released, `the second runner must acquire only after the first released (r2.acquired=${r2.acquired}, r1.released=${r1.released})`);
+    // ⛔ WHICH runner wins the single slot is NOT a property of the mechanism: both runners are spawned
+    // back-to-back and bash startup jitter decides who reaches `flock -n` first (observed in BOTH
+    // directions — a fan-in scoped run had r2 acquire first and r1 wait). Assert the ORDER-NEUTRAL
+    // invariant instead: exactly one waited, the OTHER did not, and the waiter only acquired after the
+    // holder released (which is also the no-overlap claim).
+    const [holder, waiter] = [r1, r2].sort((a, b) => a.acquired - b.acquired);
+    assert.equal(holder.waited, false, `the runner that acquired first (${holder.label}) must not have waited — a free slot was available`);
+    assert.equal(waiter.waited, true, `the other runner (${waiter.label}) must record a 'wait' event — the S=1 budget was full (no wait observed ⇒ the negative control measured nothing)`);
+    assert.ok(waiter.acquired >= holder.released, `the waiting runner must acquire only after the holder released (${waiter.label}.acquired=${waiter.acquired}, ${holder.label}.released=${holder.released})`);
     assertArmInvariants(arm);
   }
 });
