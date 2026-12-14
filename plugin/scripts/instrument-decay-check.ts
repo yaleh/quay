@@ -688,8 +688,8 @@ export const MANIFEST: CarrierSpec[] = [
           "2026-12-13T18:19:04.264Z。Shape B 把本组重新推进候选，只说明「本次读取距上次 doc-only 落地 >24h」。" +
           "条件读的是【末次 suite-skip 之后的每一次落地】：窗口内必须至少有一次含 ff 的落地（⛔ 零落地 = loop 死，" +
           "不是解释），且任何一个含 ff 却没有 suite-start 的落地（不是末次 suite-skip 自己那次）⇒ 本裁定立即失效、" +
-          "回到 decayed[]。2026-12-14 复核实读：conditionCmd 直接重跑 exit 0（窗口内 1 个含 ff 的任务、" +
-          "0 个「含 ff 却无 suite-start」）。",
+          "回到 decayed[]。2026-12-14T00:47Z 复核实读：conditionCmd 在仓库根直接重跑 exit 0（窗口内 6 个含 ff " +
+          "的任务、0 个「含 ff 却无 suite-start」）。",
         // ⚠️ 只读、亚秒级、可证伪：按 task 关联（runId 在生产载体里恒为 wk-prod-anchor，不能当作 run 键），
         //    并要求窗口内至少一次落地（⛔ 不用「零落地」这种空转真值换绿）。
         // ⛔ 与检测器同口径排除 kind=goal-merge：那不是任务 fan-in 的步骤链（见描述符 skipKind 注释）。
