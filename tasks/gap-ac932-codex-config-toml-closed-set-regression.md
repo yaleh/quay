@@ -2,7 +2,7 @@
 id: gap-ac932-codex-config-toml-closed-set-regression
 title: AC-932 二次回归：.codex/config.toml 被 2026-12-07 user-space 决策移出
   CLOSED_SET_ITEMS ⇒ 长期判据恒红；调和为「声明在场 + 不重复 server 定义」
-status: todo
+status: ready
 labels:
   - gap
   - defect
