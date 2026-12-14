@@ -43,6 +43,7 @@ import {
   markCandidateInvalidated,
   readCandidateLedger,
   recordCandidateLanded,
+  recordValidatedCandidate,
 } from "./validated-candidate.ts";
 
 // Re-exported for the ff's own tests (and any consumer that already imports them from this module).
@@ -100,6 +101,12 @@ export interface FfMergeArgs {
    *  negative-control case can prove the identity verdict is READ rather than echoed (hard rule 4
    *  推论三: a criterion satisfiable only by a fixture is not a measurement). */
   flipIdentityShortCircuit?: boolean;
+  /** P1-4 (2026-12-14 fan-in failure storm): the inert-base-advance recovery. Default true. When the
+   *  merge target advanced over the verified base with INERT paths only (the delta classifier says so),
+   *  re-merge that advance into the candidate inside the lock and land the result instead of refusing
+   *  with code 4. `false` is the injection seam that turns it OFF, so a negative control can prove the
+   *  refusal is still reachable for a code advance / an unjudgeable classifier. */
+  inertBaseAdvanceRecovery?: boolean;
   /** tasks/gap-fanin-validated-candidate-outside-global-lock: the candidate whose pre-landing checks
    *  ran OUTSIDE the global fan-in lock. Present ⇒ this call is a LOCK-INSIDE COMPARE-AND-SWAP, and
    *  the whole shape of the ff changes:
@@ -737,6 +744,104 @@ function classifyDelta(args: FfMergeArgs, root: string, files: string[]): string
   return v.kind === "inert" ? "" : v.kind === "non-inert" ? v.paths.join("\n") : "__CLASSIFY_FAILED__";
 }
 
+// ── inert base advance: re-merge a BOOKKEEPING advance inside the lock instead of refusing ────────────
+//
+// THE LIVELOCK THIS CLOSES (2026-12-14). The validated-candidate CAS requires the merge target to be
+// byte-identical to the base the suite ran on. In this repo develop receives a driver bookkeeping
+// commit (`tasks/*.md`: status flips, "recorded not landed", task_write) about every 3.5 minutes while
+// a suite takes 894–968s ⇒ the CAS is stale almost deterministically, and every refusal writes ONE MORE
+// bookkeeping commit that invalidates the next attempt (positive feedback). Measured 21:00–24:00: 6/6
+// refusals were advances whose whole delta was `tasks/*.md` — the delta classifier judges every one of
+// them INERT. The certificate gate ALREADY tolerates an inert delta after `suite_head` (the flip-done
+// identity shortcut); this is the same judgment applied to the other side of the same interval.
+//
+// WHY IT IS SOUND. The suite verified `candidateSha`, whose code tree is byte-identical to the tree
+// produced by merging an inert-only advance into it — the advance touches no path any checker reads.
+// The recovery therefore lands a tree the suite really did verify, as a NEW commit that keeps the
+// advance (⛔ never a history rewrite, ⛔ never a re-verification of unverified code).
+// Fail-closed on EVERY unknown: no worktree, dirty tracked state, a merge conflict, or a classifier
+// that cannot judge ⇒ return `recovered:false` and the caller keeps the historical code-4 refusal.
+type InertRecoveryOutcome =
+  | { kind: "recovered"; candidateSha: string; paths: string[]; note: string }
+  | { kind: "refused"; refusal: string };
+
+function tryInertBaseAdvanceRecovery(
+  args: FfMergeArgs,
+  root: string,
+  vc: { baseSha: string; candidateSha: string },
+  observedTip: string,
+  ledger: string,
+  runIdJson: string | null,
+): InertRecoveryOutcome {
+  const worktree = args.worktree;
+  if (!worktree) return { kind: "refused", refusal: "no --worktree given (the re-merge needs the candidate tree)" };
+  const branch = git(worktree, "branch", "--show-current").stdout.trim();
+  if (branch !== `task/${args.task}`) {
+    return { kind: "refused", refusal: `worktree is on ${branch || "a detached HEAD"}, not task/${args.task}` };
+  }
+  // Tracked modifications would make the merge commit carry state no gate saw. Untracked evidence
+  // directories are common in this repo's worktrees and do not change the merge result ⇒ not a blocker.
+  const dirty = git(worktree, "status", "--porcelain", "--untracked-files=no").stdout.trim();
+  if (dirty !== "") return { kind: "refused", refusal: `worktree carries tracked modifications: ${dirty.split("\n")[0]}` };
+
+  const incFiles = git(root, "-c", "core.quotepath=false", "diff", "--name-only", `${vc.baseSha}...${observedTip}`).stdout.trim();
+  const files = incFiles === "" ? [] : incFiles.split("\n").filter(Boolean);
+  // ⛔ An advance that names NO path is not attributable to bookkeeping. It is either an empty commit
+  // (tree-identical) or an unreadable diff — and "I could not see what moved" must never take the
+  // recovery path (hard rule 3b). Fail-closed: keep the historical code-4 refusal.
+  if (files.length === 0) {
+    return { kind: "refused", refusal: `the advance ${vc.baseSha}...${observedTip} names no path (nothing to judge as inert)` };
+  }
+  const verdict = classifyDeltaVerdict(root, scriptsDirOf(args) ?? "", files);
+  if (verdict.kind === "non-inert") {
+    return { kind: "refused", refusal: `the advance since the verified base touches code the checkers read (${verdict.paths.join(" ")})` };
+  }
+  if (verdict.kind !== "inert") {
+    return { kind: "refused", refusal: `the delta classifier could not judge the advance: ${verdict.detail}` };
+  }
+
+  const merged = git(worktree, "merge", "--no-edit", observedTip);
+  if (merged.status !== 0) {
+    git(worktree, "merge", "--abort");
+    const why = (merged.stderr || merged.stdout).trim().split("\n")[0];
+    return { kind: "refused", refusal: `re-merging ${observedTip} into the candidate failed${why ? ` (${why})` : ""}` };
+  }
+  const candidateSha = git(worktree, "rev-parse", "HEAD").stdout.trim();
+  if (!candidateSha) {
+    git(worktree, "reset", "--hard", vc.candidateSha);
+    return { kind: "refused", refusal: "the re-merge produced no readable candidate sha" };
+  }
+  const wrote = recordValidatedCandidate(ledger, {
+    task: args.task,
+    mergeTarget: args.mergeTarget ?? "develop",
+    baseSha: observedTip,
+    candidateSha,
+    suiteHead: readCaptureField(args.suiteCapture ?? "", "suite_head") || null,
+    worktree,
+    runId: runIdJson,
+    reason:
+      `inert-base-advance: ${observedTip} advanced over the verified base ${vc.baseSha} with ` +
+      `${files.length} inert path(s)${files.length ? ` (${files.slice(0, 8).join(" ")}${files.length > 8 ? " …" : ""})` : ""}; ` +
+      `re-merged into the verified candidate ${vc.candidateSha} inside the lock — the code tree is the ` +
+      `one the suite verified, and the advance is preserved (the landing is a descendant of both)`,
+  });
+  if (!wrote.ok) {
+    // Without a matching validated record the protocol audit cannot attribute this landing ⇒ fail
+    // closed and put the worktree back exactly where it was before the merge.
+    git(worktree, "reset", "--hard", vc.candidateSha);
+    return { kind: "refused", refusal: `the validated-candidate record for the re-merged object could not be written (${wrote.reason})` };
+  }
+  return {
+    kind: "recovered",
+    candidateSha,
+    paths: files,
+    note:
+      `fan-in-ff-merge: inert base advance RECOVERED — ${observedTip} advanced over ${vc.baseSha} with ` +
+      `${files.length} inert path(s); merged into the verified candidate ${vc.candidateSha} inside the lock ` +
+      `⇒ landing ${candidateSha} (code tree unchanged, advance preserved)`,
+  };
+}
+
 // ── instrument availability probe (gap-fan-in-instrument-availability-self-check) ────────────────────
 //
 // Whether the certificate gate's CLASSIFIER and the ff-merge REAPER are resolvable used to surface only
@@ -1001,6 +1106,13 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
   const developHeadBefore = git(root, "rev-parse", mergeTarget).stdout.trim() || "unresolvable";
   let mergeRc = 0;
   let mergeErr = "";
+  // What the ref is moved TO: the verified candidate normally; the re-merged object after an
+  // inert-base-advance recovery. `leaseSha` is the CAS value for push mode (the base normally, the
+  // observed tip when the recovery merged that advance in). `landedIdentity` is the ledger identity
+  // of what actually lands (null ⇒ the ordinary verified candidate).
+  let landTarget = sourceRef;
+  let leaseSha: string | null = vc?.baseSha ?? null;
+  let landedIdentity: { baseSha: string; candidateSha: string } | null = null;
 
   // ── LOCK-INSIDE COMPARE-AND-SWAP (gap-fanin-validated-candidate-outside-global-lock) ─────────────
   // Everything expensive (every pre-landing gate + the full suite) already ran OUTSIDE the lock,
@@ -1027,7 +1139,25 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
     // validated record could land a candidate that does not descend from the merge target — the exact
     // thing `merge --ff-only` has always refused.
     const ancestryOk = git(root, "merge-base", "--is-ancestor", vc.baseSha, vc.candidateSha).status === 0;
-    if (!cas.ok || !ancestryOk) {
+    // ── inert base advance (P1-4, 2026-12-14 fan-in failure storm) ─────────────────────────────────
+    // A BOOKKEEPING advance (`tasks/*.md` only) does not make the suite's verdict belong to "another
+    // tree": the code tree is unchanged. Re-merge it into the candidate inside the lock and land the
+    // result — as a NEW commit that keeps the advance and is recorded in the ledger as its own
+    // verified object. Every other shape (code paths, classifier unable to judge, conflict, dirty
+    // tree) falls through to the historical code-4 refusal below.
+    if (args.inertBaseAdvanceRecovery !== false && !cas.ok && cas.evaluated
+        && cas.reason.startsWith("base-advanced") && observedTip) {
+      const recovery = tryInertBaseAdvanceRecovery(args, root, vc, observedTip, ledger, runIdJson);
+      if (recovery.kind === "recovered") {
+        landTarget = recovery.candidateSha;
+        leaseSha = observedTip;
+        landedIdentity = { baseSha: observedTip, candidateSha: recovery.candidateSha };
+        err.push(recovery.note);
+      } else {
+        err.push(`fan-in-ff-merge: inert-base-advance recovery NOT taken — ${recovery.refusal}`);
+      }
+    }
+    if (landedIdentity === null && (!cas.ok || !ancestryOk)) {
       const ledgerNote = ledgerRead.state === "ok"
         ? (ledgerRead.malformed > 0 ? ` (ledger has ${ledgerRead.malformed} malformed line(s))` : "")
         : ` (ledger ${ledgerRead.state}${ledgerRead.reason ? `: ${ledgerRead.reason}` : ""})`;
@@ -1065,17 +1195,23 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
     }
     // The refusal direction is what makes this checkable; say the positive verdict out loud too, so a
     // landing is attributable from the ff's own output (⛔ an unstated pass looks like no check ran).
-    err.push(`fan-in-ff-merge: validated-candidate CAS OK — ${mergeTarget} still at base ${vc.baseSha}; fast-forwarding to the verified candidate ${vc.candidateSha}`);
+    // (When the inert recovery already ran, its own note above is the attributable verdict — do not
+    // also print a "still at base" line that would be false.)
+    if (landedIdentity === null) {
+      err.push(`fan-in-ff-merge: validated-candidate CAS OK — ${mergeTarget} still at base ${vc.baseSha}; fast-forwarding to the verified candidate ${vc.candidateSha}`);
+    }
   }
 
   const ffCmd = ffMode === "push"
     ? (vc
       // --force-with-lease is a literal compare-and-swap on the ref: it fails if the target is not at
-      // `vc.baseSha` at UPDATE time (not merely at check time), so a non-fan-in writer that moves the
+      // `leaseSha` at UPDATE time (not merely at check time), so a non-fan-in writer that moves the
       // target between the CAS read and the update cannot be overwritten by a stale candidate.
-      ? ["git", "-C", root, "push", `--force-with-lease=refs/heads/${mergeTarget}:${vc.baseSha}`, ".", `${sourceRef}:refs/heads/${mergeTarget}`]
+      // `leaseSha` is the verified base normally, and the OBSERVED tip when the inert recovery
+      // re-merged that advance into the candidate (the target is at `observedTip` in that case).
+      ? ["git", "-C", root, "push", `--force-with-lease=refs/heads/${mergeTarget}:${leaseSha}`, ".", `${landTarget}:refs/heads/${mergeTarget}`]
       : ["git", "-C", root, "push", ".", `${sourceRef}:refs/heads/${mergeTarget}`])
-    : ["git", "-C", root, "merge", "--ff-only", sourceRef];
+    : ["git", "-C", root, "merge", "--ff-only", landTarget];
   const m = sh(ffCmd);
   if (m.status !== 0) {
     mergeRc = 1;
@@ -1147,7 +1283,7 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
 
   // POST-state sanity check (the merge target must now be at the SOURCE tip).
   const postHead = git(root, "rev-parse", mergeTarget).stdout.trim() || "unresolvable";
-  const sourceTip = git(root, "rev-parse", sourceRef).stdout.trim() || "unresolvable";
+  const sourceTip = git(root, "rev-parse", landTarget).stdout.trim() || "unresolvable";
   if (postHead !== sourceTip) {
     const expected = args.sourceRef ? `source tip ${sourceTip}` : `task tip ${sourceTip}`;
     err.push(`fan-in-ff-merge: post-check FAILED — ${mergeTarget} is at ${postHead}, expected ${expected}; needs human`);
@@ -1165,11 +1301,14 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
   // the audit reader (fan-in-ff-protocol-check 判据4) reports a landing with no `candidate-landed`
   // record as unevaluable rather than folding it green, so a lost write cannot read as a pass.
   if (vc) {
+    // The landed identity is the verified candidate normally; after an inert-base-advance recovery it
+    // is the re-merged object (whose matching `validated-candidate` record was written in the lock).
+    const identity = landedIdentity ?? { baseSha: vc.baseSha, candidateSha: vc.candidateSha };
     const landed = recordCandidateLanded(args.candidateLedger ?? candidateLedgerPath(root), {
       task: args.task,
       mergeTarget,
-      baseSha: vc.baseSha,
-      candidateSha: vc.candidateSha,
+      baseSha: identity.baseSha,
+      candidateSha: identity.candidateSha,
       landedSha: postHead,
       runId: runIdJson,
     });
