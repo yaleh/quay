@@ -84,3 +84,11 @@ ADR-007 暗轴记录（本 worktree 实测，非转抄）：
 - `packages/quay/src/serve/view/serve-dashboard.ts`
 - `packages/quay/test/goal-policy.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard.md`
+
+## Blocker
+
+**2026-12-14T14:07:15.367Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：4fee1d39-073e-4f3c-a306-63519af08119
