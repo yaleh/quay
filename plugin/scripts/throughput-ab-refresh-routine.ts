@@ -38,10 +38,20 @@
 //      `evaluated:false` + `reason`) and `unknown` (absent field / unreadable / foreign schema) both
 //      make the round DUE with trigger `carrier-not-evaluated`; ⛔ only the literal `true` may read
 //      as current, so a young `evaluated:false` document can no longer look fresh.
-//   ⑥ `age <= T` AND the binding matches (or is unavailable) AND the carrier is a measurement
+//   ⑤d goal-outcome AC set — the carrier's `goalOutcome.notMet` vs the AC ids `goals/*.md` says are
+//      `status: active` under the goal NOW, compared as SETS. `mismatch` makes the round DUE with
+//      trigger `goal-outcome-ac-set` (and bypasses ⑧ ONCE per observed mismatch — see below);
+//      `match` does not; `carrier-unreadable` / `goal-set-unreadable` are their own states and do
+//      not fabricate a due-ness.
+//   ⑥ `age <= T` AND the binding matches (or is unavailable) AND the carrier is a measurement AND
+//      the published AC set still equals the live one
 //                                                              ⇒ verified, `action:"current"`, zero spawn
 //   ⑦ halted                                                   ⇒ `not-evaluated`, zero spawn (halt gates the SPAWN)
 //   ⑧ within the durable attempt window                        ⇒ `not-evaluated`, `action:"not-due"`, zero spawn
+//      (⑤d's mismatch is the one exception: the FIRST time a given mismatch is observed it bypasses
+//       the window, because waiting out the interval would leave an already-stale block published
+//       for up to `interval`; the observed signature is stamped next to the attempt so the SAME
+//       mismatch never bypasses twice — the spawn storm bound of ⑧ is preserved)
 //   ⑨ otherwise: spawn the producer EXACTLY ONCE and:
 //        · producer unresolvable / non-zero exit / timeout     ⇒ `failed:<named reason>`, carrier untouched
 //        · stdout not JSON / `evaluated:false`                 ⇒ `failed:<producer reason>`, carrier untouched
@@ -75,6 +85,19 @@
 // therefore reads the top-level `evaluated` as a THREE-STATE enum (`evaluated` / `not-evaluated` /
 // `unknown`; ⛔ `unknown` never becomes `evaluated`) and refuses `current` unless it is `evaluated`.
 // It changes NO producer, NO threshold and NO sampling rule — only what "verified" is allowed to mean.
+//
+// ── WHY "THE CARRIER IS FRESH" IS NOT "THE GOAL OUTCOME IS CURRENT" (⑤d) ──────────────────────
+// `goalOutcome` (AC-981) is a READING derived at BUILD time: `notMet` is the list of AC ids that
+// `goals/*.md` said were `status: active` at the moment the producer ran. Its staleness is invisible
+// to all three gates above — the window can be minutes young, the producer source can be unchanged,
+// and the document can be a real `evaluated:true` measurement — so an AC activated between two
+// windows leaves the block naming the OLD set while every round reports `action:"current"`.
+// Measured 2026-12-13T18:03Z: the live carrier's `notMet` still listed AC-973 / AC-981 after both
+// had been achieved, and AC-981 (whose entire criterion reads that block) was red with no mechanism
+// able to see why. This gate compares the two SETS the block was derived from (the carrier's
+// published `notMet` and the live `status: active` set, both read through the producer's own reader
+// and goal id) and treats disagreement as its own due reason. It re-measures; it does not adjudicate
+// — the verdict stays the producer's (see "NOT A JUDGE").
 //
 // ── WHY THE PRODUCER IS INVOKED READ-ONLY, AND THE ROUTINE WRITES THE STAGING ARTIFACT ─────────
 // AC(b) pins the invocation as bearing `--root <root>` and `--out <root>/.quay/throughput-ab.json`;
@@ -124,6 +147,10 @@ import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-rout
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site.
 import { readLoopSectionConfig } from "./loop-section-config.ts";
+// ⑤d reads the SAME goal-AC facts the producer publishes in `goalOutcome.notMet`. Imported (never
+// re-parsed here) so the staleness comparison can never drift from the derivation that wrote the
+// block: one goal id, one frontmatter reader, one `status: active` filter.
+import { GOAL_ID, readGoalAcFactsSync } from "./throughput-ab.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "throughput-ab-refresh";
@@ -417,6 +444,138 @@ export function producerIdentityForcesRemeasure(state: ProducerIdentityState): b
   return state === "mismatch" || state === "carrier-unbound" || state === "carrier-binding-malformed";
 }
 
+// ── the carrier's goal-level AC set, vs the AC set active under the goal NOW (⑤d) ─────────────────
+// WHY THIS IS A FOURTH DUE CLOCK (measured 2026-12-13T18:03Z on the production carrier):
+// `goalOutcome.notMet` is derived at BUILD time from `goals/*.md`, so an AC that is activated (or a
+// different one that changes its status) BETWEEN two measurement windows leaves that list frozen.
+// None of the three existing gates can see it: the window is young (`age`), the producer on disk is
+// unchanged (`producer-identity`), and the carrier really is an `evaluated:true` measurement
+// (`carrier-not-evaluated`). So every round answered `current` while the block still named ACs that
+// were already achieved — and AC-981, whose whole reading IS that block, went red with no mechanism
+// on earth able to notice the staleness. The fix is one more due clock that compares the two sets
+// the block was derived from; it changes NO threshold, NO producer and NO verdict rule.
+//
+// Three-plus states, never a boolean (hard rule 3/3b): `carrier-unreadable` (the carrier publishes
+// no readable `goalOutcome.notMet`) and `goal-set-unreadable` (`goals/` cannot be enumerated) are
+// DISTINCT from `match` and from each other, and only `mismatch` forces a re-measure.
+
+/** The carrier's `goalOutcome.notMet`, read as a list or as its own named refusal. `absent` (no
+ *  block — a carrier written before the block existed) and `malformed` (not an array of AC ids) are
+ *  different states from `notMet: []`, which is a real reading that says "nothing is outstanding". */
+export interface CarrierGoalOutcomeAcSetRead {
+  state: "read" | "absent" | "malformed";
+  /** The ids as published, normalized (trimmed, deduped, sorted); null unless `state === "read"`. */
+  notMet: string[] | null;
+  detail: string | null;
+}
+
+/** The AC-id shape a `goals/AC-*.md` entry (and therefore `notMet`) is allowed to have. */
+const AC_ID_RE = /^AC-\d+$/;
+
+/** Normalize an AC-id list for SET comparison (order and duplicates are not content). */
+function normalizeAcIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.map((s) => s.trim()).filter((s) => s !== ""))].sort();
+}
+
+/** Read `goalOutcome.notMet` off a parsed carrier. Pure. ⛔ Never folds "no block" / "not a list"
+ *  into an empty list — `[]` means "the producer measured and nothing is outstanding". */
+export function readCarrierGoalOutcomeAcSet(carrier: Record<string, unknown> | null | undefined): CarrierGoalOutcomeAcSetRead {
+  const block = carrier?.goalOutcome;
+  if (!block || typeof block !== "object" || Array.isArray(block)) {
+    return { state: "absent", notMet: null, detail: carrier ? "carries no goalOutcome block" : "no carrier document" };
+  }
+  const notMet = (block as Record<string, unknown>).notMet;
+  if (notMet === null) {
+    return { state: "absent", notMet: null, detail: "goalOutcome.notMet is null (the producer could not read the AC set when it wrote this carrier)" };
+  }
+  if (!Array.isArray(notMet)) {
+    return { state: "malformed", notMet: null, detail: `goalOutcome.notMet is ${JSON.stringify(notMet ?? null)} — not a list of AC ids` };
+  }
+  const bad = notMet.find((v) => typeof v !== "string" || !AC_ID_RE.test(String(v).trim()));
+  if (bad !== undefined) {
+    return { state: "malformed", notMet: null, detail: `goalOutcome.notMet carries ${JSON.stringify(bad)} — not an AC id` };
+  }
+  return { state: "read", notMet: normalizeAcIds(notMet as string[]), detail: null };
+}
+
+/** The ids still `status: active` under `goal`, read from `<root>/goals/AC-*.md` NOW — the SAME
+ *  facts `buildGoalOutcome` filters into `goalOutcome.inputs.activeAcs` (one reader, one filter;
+ *  a second frontmatter parser here is how the two halves would drift apart). `null` ⇔ `goals/`
+ *  could not be enumerated — ⛔ never `[]`, which would read as "nothing outstanding". */
+export function readActiveGoalAcIds(root: string, goal: string = GOAL_ID): string[] | null {
+  const facts = readGoalAcFactsSync(root);
+  if (facts === null) return null;
+  return normalizeAcIds(facts.filter((f) => f.goal === goal && f.status === "active").map((f) => f.id));
+}
+
+/** Four-valued comparison of the carrier's published set against the live one. Only `mismatch`
+ *  forces; the two unreadable states fall back to the age/identity/measurement gates and SAY SO. */
+export type GoalOutcomeAcSetState = "match" | "mismatch" | "carrier-unreadable" | "goal-set-unreadable";
+
+export function classifyGoalOutcomeAcSet(carrier: CarrierGoalOutcomeAcSetRead, activeNow: string[] | null): GoalOutcomeAcSetState {
+  if (activeNow === null) return "goal-set-unreadable";
+  if (carrier.state !== "read" || carrier.notMet === null) return "carrier-unreadable";
+  const a = carrier.notMet;
+  const b = normalizeAcIds(activeNow);
+  return a.length === b.length && a.every((id, i) => id === b[i]) ? "match" : "mismatch";
+}
+
+/** Does this reading force a re-measure even when `age <= maxAgeHours`? ⛔ Only `mismatch` — "could
+ *  not judge" must never fabricate a due-ness (mirrors `producerIdentityForcesRemeasure`). */
+export function goalOutcomeAcSetForcesRemeasure(state: GoalOutcomeAcSetState): boolean {
+  return state === "mismatch";
+}
+
+/** The two sets a mismatch was observed on, as ONE stable string. Stamped next to the attempt
+ *  timestamp so a mismatch the routine ALREADY tried to clear does not respawn every round: the
+ *  bypass below is a STATE-CHANGE trigger, not a permanent override of the durable interval window
+ *  (a persistently failing producer must never become a duty cycle — see the header's ⑧).
+ *  Both sides are in the signature because either one moving is a new observation. */
+export function goalOutcomeAcSetSignature(carrierNotMet: readonly string[], activeNow: readonly string[]): string {
+  return `goalOutcome.notMet=[${normalizeAcIds(carrierNotMet).join(",")}] goals.active=[${normalizeAcIds(activeNow).join(",")}]`;
+}
+
+/** The two sibling keys this routine stamps next to its own `routine-last-run.json` entry (same
+ *  discipline as `${name}@invoked_by`): WHAT mismatch was last acted on, and WHEN. Kept per-routine
+ *  so no other routine's key is touched, and bounded to exactly two keys (⛔ no per-signature key
+ *  accumulation). */
+export const goalOutcomeAcSetSignatureKey = (name: string): string => `${name}@goal_outcome_ac_set`;
+export const goalOutcomeAcSetAttemptKey = (name: string): string => `${name}@goal_outcome_ac_set@attempt`;
+
+export interface GoalOutcomeAcSetAttempt {
+  signature: string | null;
+  ts: number | null;
+}
+
+/** Read the last mismatch ACTED ON. `signature:null` ⇔ no attempt has ever been made for a
+ *  mismatch (so the next one bypasses the window — it is new by definition). */
+export function readGoalOutcomeAcSetAttempt(lastRunPath: string, name: string = ROUTINE_NAME): GoalOutcomeAcSetAttempt {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  const sig = map[goalOutcomeAcSetSignatureKey(name)];
+  const ts = map[goalOutcomeAcSetAttemptKey(name)];
+  return {
+    signature: typeof sig === "string" && sig !== "" ? sig : null,
+    ts: typeof ts === "number" && Number.isFinite(ts) && ts > 0 ? ts : null,
+  };
+}
+
+/** Record the mismatch this round is about to act on (one read-modify-write, both keys). */
+export function recordGoalOutcomeAcSetAttempt(lastRunPath: string, signature: string, ts: number, name: string = ROUTINE_NAME): void {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  map[goalOutcomeAcSetSignatureKey(name)] = signature;
+  map[goalOutcomeAcSetAttemptKey(name)] = ts;
+  fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
+  fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
+}
+
+/** Is THIS mismatch one the durable window must still rate-limit? Only when the routine already
+ *  attempted exactly this mismatch — a changed set (either side) is a new observation and bypasses
+ *  the interval, because the ordinary spawn it would otherwise wait for is up to `interval` away
+ *  and the whole point of ⑤d is that the staleness is visible NOW. */
+export function goalOutcomeAcSetBypassesWindow(attempt: GoalOutcomeAcSetAttempt, signature: string): boolean {
+  return attempt.signature !== signature;
+}
+
 // ── producer resolution ──────────────────────────────────────────────────────────────────────────
 /** Resolve the producer to a spawnable argv. Order: an explicit argv (tests/embedders) → an
  *  explicit path → the kernel's own sibling (source tree `.ts`, installed artifact `dist/*.js`).
@@ -436,32 +595,41 @@ export function resolveProducerArgv(opts: { producerArgv?: string[] | null; prod
   return normalize(sibling);
 }
 
-// ── WHY a round is due, enumerated (age / producer-identity / carrier-not-evaluated) ─────────────
-/** The three gates that can make a carrier NOT current, plus their composites (components joined
- *  with `+`, always in this order). Null ⇔ the carrier WAS current. Kept as a closed union — a bare
- *  string would let a typo or an unknown cause read as "some reason", which is how "current" and
- *  "not judged" end up looking alike (hard rule 3). */
-export type ThroughputAbRefreshTrigger =
+// ── WHY a round is due, enumerated (age / producer-identity / carrier-not-evaluated / goal-outcome-ac-set)
+/** The three PRE-⑤d gates and their composites (components joined with `+`, always in this order).
+ *  Kept separate so the fourth gate can only ever be APPENDED — a composite the three-gate routine
+ *  could already emit must keep its exact spelling, or every stored Fact and every test that names
+ *  one would silently change meaning. */
+export type ThroughputAbRefreshBaseTrigger =
   | "age"
   | "producer-identity"
   | "carrier-not-evaluated"
   | "age+producer-identity"
   | "age+carrier-not-evaluated"
   | "producer-identity+carrier-not-evaluated"
-  | "age+producer-identity+carrier-not-evaluated"
-  | null;
+  | "age+producer-identity+carrier-not-evaluated";
 
-/** Compose the trigger from the three gate booleans. Pure, so the unit test can prove each gate
+/** Every gate that can make a carrier NOT current, plus their composites (components joined with
+ *  `+`, always in this order). Null ⇔ the carrier WAS current. Kept as a closed union — a bare
+ *  string would let a typo or an unknown cause read as "some reason", which is how "current" and
+ *  "not judged" end up looking alike (hard rule 3). */
+export type ThroughputAbRefreshTrigger = null | ThroughputAbRefreshBaseTrigger | `${ThroughputAbRefreshBaseTrigger}+goal-outcome-ac-set`;
+
+/** Compose the trigger from the gate booleans. Pure, so the unit test can prove each gate
  *  contributes its own component (and that an all-false round yields `null`, not a default). */
 export function buildThroughputAbRefreshTrigger(gates: {
   ageDue: boolean;
   identityForces: boolean;
   measurementNotEvaluated: boolean;
+  /** ⑤d. Optional so an embedder that only knows the three gates composes the pre-change
+   *  composite verbatim; the round ALWAYS passes it. */
+  goalOutcomeAcSetForces?: boolean;
 }): ThroughputAbRefreshTrigger {
   const parts: string[] = [];
   if (gates.ageDue) parts.push("age");
   if (gates.identityForces) parts.push("producer-identity");
   if (gates.measurementNotEvaluated) parts.push("carrier-not-evaluated");
+  if (gates.goalOutcomeAcSetForces) parts.push("goal-outcome-ac-set");
   return parts.length === 0 ? null : (parts.join("+") as ThroughputAbRefreshTrigger);
 }
 
@@ -492,14 +660,27 @@ export interface ThroughputAbRefreshFactValue {
   producerIdentity: ProducerIdentityState;
   /** WHY the carrier was judged NOT current this round (`null` ⇔ the carrier WAS current, i.e.
    *  action `current`). Enumerated components joined with `+`, always in the order age →
-   *  producer-identity → carrier-not-evaluated:
+   *  producer-identity → carrier-not-evaluated → goal-outcome-ac-set:
    *    • `age`                      — `now − candidate.windowEnd` exceeded `maxAgeHours`;
    *    • `producer-identity`        — the carrier does not bind the producer on disk NOW (AC-977);
    *    • `carrier-not-evaluated`    — the carrier's top-level `evaluated` is not `true` (AC-979): a
    *      document with a young `candidate.windowEnd` but `evaluated:false` is a REAL artifact that
    *      is NOT a measurement, so it must never read as `current`.
-   *  ⛔ The first two values keep their meanings verbatim; the new component is the third. */
+   *    • `goal-outcome-ac-set`      — the carrier's `goalOutcome.notMet` is NOT the AC set active
+   *      under the goal NOW (⑤d): the block is derived at BUILD time, so an AC that changed status
+   *      between two windows leaves it frozen while every other gate reads `current`.
+   *  ⛔ The first three values keep their meanings verbatim; the new component is the fourth. */
   trigger: ThroughputAbRefreshTrigger;
+  /** ⑤d: the four-valued comparison the round made (`match` / `mismatch` / and two DISTINCT
+   *  "could not judge" states). Reported on EVERY round whose carrier was readable, so "the sets
+   *  agree" and "the sets could not be compared" never share a shape (hard rule 3b). A round that
+   *  exits before ⑤d (missing / unreadable / foreign-schema carrier) reports `carrier-unreadable`:
+   *  there is no published block to compare, which is exactly what that state says. */
+  goalOutcomeAcSet: GoalOutcomeAcSetState;
+  /** ⑤d: the ids the carrier PUBLISHES as not-met (`null` ⇔ unreadable/absent/malformed). */
+  carrierGoalOutcomeNotMet: string[] | null;
+  /** ⑤d: the ids `goals/*.md` says are active NOW (`null` ⇔ `goals/` could not be enumerated). */
+  activeGoalAcs: string[] | null;
   /** Is the incumbent carrier a MEASUREMENT? Read at the START of this round (before any promotion),
    *  so `current` / `failed` / `halted` / `not-due` / `refreshed` can all say whether the carrier
    *  they were talking about was a measurement or merely a document. `unknown` covers absent /
@@ -558,6 +739,9 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     carrierProducerSha: null,
     producerIdentity: "unavailable",
     trigger: null,
+    goalOutcomeAcSet: "carrier-unreadable",
+    carrierGoalOutcomeNotMet: null,
+    activeGoalAcs: null,
     carrierMeasurement: "unknown",
     afterProducerSha: null,
     producerReason: null,
@@ -625,17 +809,49 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
         : "carrier carries no boolean evaluated (unknown — treated as NOT a measurement)";
 
   const ageDue = ageHours > config.maxAgeHours;
-  // Why the carrier is NOT current — enumerated, never a bare boolean.
-  const trigger = buildThroughputAbRefreshTrigger({ ageDue, identityForces, measurementNotEvaluated });
 
-  // ⑥ fresh enough AND bound to the producer on disk AND a measurement — ZERO spawn, and the Fact
-  //   says so explicitly. ⛔ Only the literal `evaluated:true` reads as current.
-  if (!ageDue && !identityForces && !measurementNotEvaluated) {
+  // ⑤d the carrier's goal-level AC set must still be the AC set active under the goal NOW. The block
+  //    is derived at BUILD time; between two windows an AC can be activated (or achieved) and leave
+  //    `goalOutcome.notMet` frozen — a stale block that the age, identity and measurement gates all
+  //    read as `current` because none of them looks at `goals/*.md` at all. Both sides are read HERE
+  //    (the carrier's published list and the live file set) and compared as SETS.
+  const carrierAcSet = readCarrierGoalOutcomeAcSet(carrier.carrier);
+  const activeGoalAcs = readActiveGoalAcIds(root);
+  const goalOutcomeAcSet = classifyGoalOutcomeAcSet(carrierAcSet, activeGoalAcs);
+  const goalOutcomeForces = goalOutcomeAcSetForcesRemeasure(goalOutcomeAcSet);
+  const withGoalOutcome: ThroughputAbRefreshFactValue = {
+    ...withIdentity,
+    goalOutcomeAcSet,
+    carrierGoalOutcomeNotMet: carrierAcSet.notMet,
+    activeGoalAcs,
+  };
+  /** The AC-set half of the due judgment, as one clause every reason can name (the same discipline
+   *  as `identityClause`: a reader must not have to re-derive WHY from the state token). */
+  const goalOutcomeClause =
+    goalOutcomeAcSet === "match"
+      ? `goalOutcome.notMet matches the ${(activeGoalAcs ?? []).length} AC(s) active under ${GOAL_ID} now`
+      : goalOutcomeAcSet === "mismatch"
+        ? `goalOutcome.notMet is [${(carrierAcSet.notMet ?? []).join(", ")}] but ${(activeGoalAcs ?? []).length} AC(s) are active now ([${(activeGoalAcs ?? []).join(", ")}]) — the published block is STALE`
+        : goalOutcomeAcSet === "carrier-unreadable"
+          ? `goalOutcome.notMet unreadable (${carrierAcSet.detail}) — AC-set staleness cannot be judged`
+          : `goals/ cannot be enumerated — AC-set staleness cannot be judged`;
+  const acSetSignature =
+    goalOutcomeAcSet === "mismatch"
+      ? goalOutcomeAcSetSignature(carrierAcSet.notMet ?? [], activeGoalAcs ?? [])
+      : null;
+
+  // Why the carrier is NOT current — enumerated, never a bare boolean.
+  const trigger = buildThroughputAbRefreshTrigger({ ageDue, identityForces, measurementNotEvaluated, goalOutcomeAcSetForces: goalOutcomeForces });
+
+  // ⑥ fresh enough AND bound to the producer on disk AND a measurement AND the published AC set still
+  //   agrees with the live one — ZERO spawn, and the Fact says so explicitly. ⛔ Only the literal
+  //   `evaluated:true` reads as current, and only an EQUAL AC set does.
+  if (!ageDue && !identityForces && !measurementNotEvaluated && !goalOutcomeForces) {
     return stampFactOutcome(
       fact(
         "verified",
-        { ...withIdentity, action: "current", trigger, ageHours: round(ageHours) },
-        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold), ${identityClause} and ${measurementClause} — nothing spawned`,
+        { ...withGoalOutcome, action: "current", trigger, ageHours: round(ageHours) },
+        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold), ${identityClause}, ${measurementClause} and ${goalOutcomeClause} — nothing spawned`,
       ),
       "ran-empty",
     );
@@ -645,8 +861,8 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   if (opts.halted) {
     return fact(
       "not-evaluated",
-      { ...withIdentity, action: "halted", ageHours: round(ageHours), trigger },
-      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; ${measurementClause}; halt gates the spawn, not the routine track) — nothing spawned`,
+      { ...withGoalOutcome, action: "halted", ageHours: round(ageHours), trigger },
+      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}; halt gates the spawn, not the routine track) — nothing spawned`,
     );
   }
 
@@ -656,15 +872,23 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   //    (success or failure) — otherwise a persistently `evaluated:false` producer would spawn every
   //    driver round (its 35s wall clock would become the duty cycle). The Fact's `action` keeps
   //    "attempted and failed" distinguishable from "did not attempt".
+  //    ⑤d's mismatch is the ONE exception, and only ONCE per observed mismatch: waiting out the
+  //    interval would mean the stale block stays published for up to `interval` after an AC already
+  //    changed — the exact window this gate exists to close. The bypass is therefore a STATE-CHANGE
+  //    trigger, not an override: the signature of the mismatch acted on is stamped next to the
+  //    attempt, so the SAME mismatch does not bypass again (a persistently failing producer still
+  //    costs at most one spawn per distinct AC-set observation, never one per round).
   const lastRunPath = opts.lastRunPath ?? path.join(root, ROUTINE_LAST_RUN_REL);
-  const last = Number(readLastRunMap(lastRunPath)[ROUTINE_NAME]);
-  if (!isDue({ kind: "interval" as const, minutes: config.intervalMinutes }, { now: started, lastRun: last })) {
+  const lastMap = readLastRunMap(lastRunPath);
+  const last = Number(lastMap[ROUTINE_NAME]);
+  const acSetBypassesWindow = acSetSignature !== null && goalOutcomeAcSetBypassesWindow(readGoalOutcomeAcSetAttempt(lastRunPath), acSetSignature);
+  if (!isDue({ kind: "interval" as const, minutes: config.intervalMinutes }, { now: started, lastRun: last }) && !acSetBypassesWindow) {
     const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / 60_000) : null;
     return stampFactOutcome(
       fact(
         "not-evaluated",
-        { ...withIdentity, action: "not-due", ageHours: round(ageHours), trigger },
-        `not due: due by ${trigger} (${identityClause}; ${measurementClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
+        { ...withGoalOutcome, action: "not-due", ageHours: round(ageHours), trigger },
+        `not due: due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
       ),
       "not-due",
     );
@@ -674,7 +898,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   const producerArgv = resolveProducerArgv({ producerArgv: opts.producerArgv, producerPath: opts.producerPath });
   if (!producerArgv) {
     return stampFactOutcome(
-      fact("failed", { ...withIdentity, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable", trigger }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
+      fact("failed", { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable", trigger }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
       "failed",
     );
   }
@@ -688,13 +912,19 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   // failed attempt that did not consume the interval would spawn-storm.
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
+    // ⑤d: stamp the mismatch this attempt was FOR, next to the window. Recorded on every spawn that
+    // happened with a mismatch (whether or not ⑤d was the gate that made the round due), because
+    // this attempt re-derives `goalOutcome.notMet` either way — so the same observation must not
+    // bypass the window a second time. ⛔ Only ever written after an attempt: a halted / not-due
+    // round must leave the previous stamp alone.
+    if (acSetSignature !== null) recordGoalOutcomeAcSetAttempt(lastRunPath, acSetSignature, started);
   } catch {
     /* a window we cannot persist degrades to "every round is due" — reported by the next attempt's
        Fact, but it must not make THIS attempt's reading disappear. */
   }
   const failed = (reasonToken: string, detail: string): Fact<ThroughputAbRefreshFactValue> =>
     stampFactOutcome(
-      fact("failed", { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
+      fact("failed", { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
       "failed",
     );
 
@@ -778,7 +1008,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-mismatch — the carrier reads back as ${readBack.state} with windowEnd ${JSON.stringify(readBack.windowEnd)} after the promotion (expected ${String(afterRaw)})`,
       ),
       "failed",
@@ -788,7 +1018,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-binding-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-binding-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-binding-mismatch — the carrier on disk binds producer ${String(readBackBinding.sha).slice(0, 12)} after the promotion (expected ${producer.sha.slice(0, 12)})`,
       ),
       "failed",
@@ -802,7 +1032,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withIdentity, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-not-evaluated", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-not-evaluated", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-not-evaluated — the carrier reads back with evaluated:${JSON.stringify((readBack.carrier ?? {}).evaluated ?? null)} (measurement ${readBack.measurement}) after the promotion — a non-measurement must not read as refreshed`,
       ),
       "failed",
@@ -814,7 +1044,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     fact(
       "verified",
       {
-        ...withIdentity,
+        ...withGoalOutcome,
         action: "refreshed",
         ageHours: round(ageHours),
         trigger,
@@ -823,7 +1053,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
         producerExit: run.status,
         producerMs,
       },
-      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} and producerBinding ${beforeBindingLabel} -> ${afterBindingLabel} (due by ${trigger}; was ${round(ageHours)}h old; producer ${producerMs}ms)`,
+      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} and producerBinding ${beforeBindingLabel} -> ${afterBindingLabel} (due by ${trigger}; was ${round(ageHours)}h old; ${goalOutcomeClause} at judgement time; producer ${producerMs}ms)`,
     ),
     "ran-empty",
   );
