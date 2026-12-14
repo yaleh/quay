@@ -150,6 +150,25 @@ $ node --experimental-strip-types --test plugin/test/driver-filters.test.mjs
 $ for d in packages/*/; do npx tsc --noEmit -p "$d"; done   # 四个包全绿
 ```
 
+### 2026-12-14 续轮复验（合入 develop 后逐条重跑；上一轮两条载体任务已转 terminal，故换用当前真实的活前置）
+
+本轮把落后的 develop（307 个提交）合入后，上一轮 suite 红的三处（`goal918-carrier-criteria-three-state` / `agy-stage1-adapter` / `full-suite-runner-provider-home-isolation`）在 develop 上已修：单跑全部绿（`goal918` 18/18、`agy-stage1-adapter` 46/46、`full-suite-runner-provider-home-isolation` 5/5）。AC 逐条重跑：
+
+- **AC1 正控制**（本仓库 `gap-prompt-compact-pilot`，两个依赖均 `done`）：`PASS — all required artifacts present; eligible to move to ready`，exit=0。
+- **AC2 负控制**（archguard 工作区，真实任务 `gap-implicit-scope-and-root-fan-readings` status=`todo`，其 `depends_on: [gap-scope-resolution-contract-dts]` 该前置 status=`needs-human`）：
+  - before（develop 代码）：`PASS — all required artifacts present; eligible to move to ready`，exit=0
+  - after（本 worktree 代码，同一 tasks dir）：`FAIL — 1 depends_on prerequisite(s) not satisfied: gap-scope-resolution-contract-dts (status: needs-human) — a task may not become ready while a LIVE prerequisite is not done/superseded`，exit=1
+  - 对照（同一 id、同一时刻，派发闸）：`ready-pool-check --root /data/home/yale/work/archguard --targeted gap-implicit-scope-and-root-fan-readings --json` ⇒ `eligible:false, checks.depsReady:false, checks.blockingDeps:["gap-scope-resolution-contract-dts"]` ⇒ **两个判据同结论**。
+- **AC3**（falcon 工作区真实任务体 `A2V-E2E-05`：AC/DoD 5/5 全勾、前置 `A2V-E2E-02` status=`needs-human`；在其 tasks 目录的**临时副本**里把 `status` 置为 `ready` 以走 done 闸，不改真实盘）：
+  - before（develop 代码）：`PASS — all AC and DoD checkboxes checked; eligible to move to done`，exit=0
+  - after（本 worktree 代码）：`FAIL — AC and DoD checkboxes complete, but 1 depends_on prerequisite(s) still not done: A2V-E2E-02 (status: needs-human) — a task may not move to done while a LIVE prerequisite is not done/superseded`，exit=1
+- **AC4 / AC5**：`node --experimental-strip-types --test packages/quay-native/test/store.test.mjs` ⇒ `tests 31 / pass 31 / fail 0`（含 `deps AC4` 的**对象同一性**断言与 `deps AC5` 的缺键 / 显式 `[]` / 悬空前置三条用例）。
+- **AC6**：`bash scripts/test.sh --for-task gap-task-check-gates-blind-to-dependency-readiness --allow-thin` ⇒ exit=0（先按 PREBUILT_DIST_STALE 提示重建：`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`）。
+- **Anti-drift Touches**：`anti-drift-touches-check.ts --task … --worktree … --merge-target develop` ⇒ `ANTI-DRIFT OK: 4 actual file(s), all within declared Touches`。
+
+> 上一轮记录的两条载体（claudecodeui `gap-agy-direct-edit-real-acceptance`、本仓库 `gap-task-create-dedup-preflight`）现均已 terminal/done，其 before/after 读数不再可复现——本节是它们的当前替代读数（同一判据、同一代码路径）。
+
+
 ## Touches
 
 - tasks/gap-task-check-gates-blind-to-dependency-readiness.md
