@@ -1,7 +1,7 @@
 ---
 id: gap-native-cli-task-edit-unknown-flag-silent-success
 title: native CLI task edit 静默吞未知 flag：exit 0 + "updated" 但一字未写（Core 同输入 exit 1）
-status: ready
+status: done
 labels:
   - gap
   - defect
