@@ -52,3 +52,6 @@ changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）
 - plugin/scripts/task-schema.ts
 - packages/quay-native/src/store.ts
 - tasks/gap-task-store-read-face-diverges-when-checkout-off-merge-target.md
+
+---
+_2026-12-14T16:42:25.601Z_: 人 2026-12-15 裁定：C 取 (a) merge-target ref（develop）为 task store 的权威载体。实现任务已开出并互链：gap-task-store-read-authority-develop-ref。本 finding 只记录裁定，不实现。
