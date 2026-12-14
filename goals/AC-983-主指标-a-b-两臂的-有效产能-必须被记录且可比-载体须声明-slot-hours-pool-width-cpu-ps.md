@@ -2,7 +2,7 @@
 id: AC-983
 title: 主指标 A/B 两臂的【有效产能】必须被记录且可比：载体须声明 slot-hours / pool width / CPU
   PSI，并在声明不可比时不得把吞吐差异归因于改动
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -80,6 +80,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-14T03:03:36.581Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
