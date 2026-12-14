@@ -38,18 +38,21 @@ goal_ac: AC-216
 <!-- dedup-ref -->
 与本案相邻但不同机制（均 done）：`gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks` 修的是 gate/activation 两条写路径的派生 bound；`gap-achieved-ac-rot-invisible-when-ledger-tail-is-stale-pass` / AC-242 是另一 population 的有界轮转（冻结域），不覆盖复验域这条无界聚合读数。
 
+该轴仍暗,理由:本改动只重排 goal-driver 内部的两条 spawn 与上限派生（另加看门狗预算的一项），未改变模块依赖结构，本轮未取新的 L_D/L_G 机器读数（worktree 内无 .archguard 索引，指向主检出会测到不含本改动的树）。
+
 ## Touches
 - packages/quay/src/core/goal-store-checks.ts
 - packages/quay/src/core/goal-store.ts
 - plugin/scripts/goal-driver.ts
 - plugin/test/goal-standing-ac-reverify-scope.test.mjs
 - plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs
+- plugin/test/goal-driver-s20.test.mjs
 - tasks/gap-goal-i5-scope-reading-killed-at-fixed-120s-cap.md
 
 ## AC
-- [ ] `node --no-warnings --experimental-strip-types --test plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs` exit 0：负控制① I5 子进程超时/被杀时轮 fact 仍带**非空 `inScope`**；负控制② 超时落**独立 `cause`**（与本轮停机没跑不同形）
-- [ ] `node --no-warnings --experimental-strip-types --test plugin/test/goal-standing-ac-reverify-scope.test.mjs` exit 0（AC-216 单测半边逐字；两方向负控制原样保留）
-- [ ] `grep -n "CRITERION_TIMEOUT_MS" plugin/scripts/goal-driver.ts`（基线 11 条）的命中里，与 `--achieved-failing` 同一次调用的那一行消失——该调用改由派生 bound 或有界工作量约束
+- [x] `node --no-warnings --experimental-strip-types --test plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs` exit 0：负控制① I5 子进程超时/被杀时轮 fact 仍带**非空 `inScope`**；负控制② 超时落**独立 `cause`**（与本轮停机没跑不同形）
+- [x] `node --no-warnings --experimental-strip-types --test plugin/test/goal-standing-ac-reverify-scope.test.mjs` exit 0（AC-216 单测半边逐字；两方向负控制原样保留）
+- [x] `grep -n "CRITERION_TIMEOUT_MS" plugin/scripts/goal-driver.ts`（基线 11 条）的命中里，与 `--achieved-failing` 同一次调用的那一行消失——该调用改由派生 bound 或有界工作量约束
 - [ ] 主检出新轮记录里 `value.achievedFailing.inScope` 含 AC-188（GOAL-007 status=achieved）——AC-216 criterion 后半逐字 exit 0（待外部）
 - [ ] 主检出最近一轮 `goal-gaps` 里常设不变式的 `not-evaluated` 条数由 42 下降，且出现 ≥1 条 `standing-ok` 或 `standing-violated`（整批不再同值）（待外部）
 
