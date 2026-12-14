@@ -2,7 +2,7 @@
 id: gap-meta-computegoalgaps-2
 title: An achieved AC whose GOAL is still active has no gap owner when its
   criterion goes red
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
