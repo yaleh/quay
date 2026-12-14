@@ -156,9 +156,11 @@ rc=0
 
 ## Blocker
 
-**2026-12-14T18:13:40.731Z — worker 未落地（exited-not-landed）**
+**2026-12-14T19:04:20.329Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: driver 复写了 Core 源码树布局字面量（前 3 条实际命中）：plugin/scripts/goal-driver.ts 72: import { readTaskFilesAtRef, resolveReadAuthority } from "../../packages/quay/src/kernel/t | plugin/scripts/goal-driver.ts 982: *  `task_list`）**同一个读取器** `packages/quay/src/kernel/task-read-authority.ts`： [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/goal-driver-s06.test.mjs,plugin/test/fs-path.test.mjs changed=-]
-  - 已修（本会话）：符号改经 `driver-runtime.ts` 的 Layer-0 导入面取（AC-262）；`realpath, else path.resolve` 函数体改为 import kernel 叶 `realpathOrResolve`（`plugin/test/fs-path.test.mjs` 位置判据）。两个用例现 `# fail 0`。
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-task-store-read-authority-develop-ref.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/duration-report.ts plugin/scripts/psi-failure-correlation-check.ts plugin/scripts/psi-window-join.ts plugin/scripts/relaxed-dispatch-ledger.ts plugin/scripts/scan-scope-declarations.json plugin/scripts/touches-relax-tighten.ts plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded f39c23d8c94e1f13a634ea1864901df2b364d315 observed 7fd50b17c8371bd70bab83e080c2cd1094b98307. The pre-landing checks verified 545a5bef610a5d132fdcf723792bcc002aaf8edc on base f39c23d8c94e1f13a634ea1864901df2b364d315; develop is now 7fd50b17c8371bd70bab83e080c2cd1094b98307. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 545a5bef610a5d132fdcf723792bcc002aaf8edc was verified on base f39c23d8c94e1f13a634ea1864901df2b364d315; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
 - run_id：wk-prod-anchor
-- session_id：8cb5d7e8-d850-4ac3-974f-2c1414df6083
+- session_id：dcfcdf55-cd16-4c85-aa80-c02fa31ee486
