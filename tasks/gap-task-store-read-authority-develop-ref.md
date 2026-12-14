@@ -156,11 +156,9 @@ rc=0
 
 ## Blocker
 
-**2026-12-14T19:04:20.329Z — worker 未落地（exited-not-landed）**
+**2026-12-14T21:07:26.149Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-task-store-read-authority-develop-ref.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/duration-report.ts plugin/scripts/psi-failure-correlation-check.ts plugin/scripts/psi-window-join.ts plugin/scripts/relaxed-dispatch-ledger.ts plugin/scripts/scan-scope-declarations.json plugin/scripts/touches-relax-tighten.ts plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs)
-fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded f39c23d8c94e1f13a634ea1864901df2b364d315 observed 7fd50b17c8371bd70bab83e080c2cd1094b98307. The pre-landing checks verified 545a5bef610a5d132fdcf723792bcc002aaf8edc on base f39c23d8c94e1f13a634ea1864901df2b364d315; develop is now 7fd50b17c8371bd70bab83e080c2cd1094b98307. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
-candidate 545a5bef610a5d132fdcf723792bcc002aaf8edc was verified on base f39c23d8c94e1f13a634ea1864901df2b364d315; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/measure-suite-reporter.mjs plugin/scripts/suite-scheduler.ts plugin/scripts/worker-fan-in.ts plugin/test/measure-suite-reporter.test.mjs plugin/test/suite-scheduler.test.mjs plugin/test/worker-fan-in-baseline-red.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 6f07c166b0e1a668ec38a965beaed1007746e02d observed f91079266220e803489afece6c1bdd390704a078. The pre-landing checks verified 637f98cc5bd4ed9080ee1bb14ae2f6a0189a68dc on base 6f07c166b0e1a668ec38a965beaed1007746e02d; develop is now f91079266220e803489afece6c1bdd390704a078. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 637f98cc5bd4ed9080ee1bb14ae2f6a0189a68dc was verified on base 6f07c166b0e1a668ec38a965beaed1007746e02d; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
 - run_id：wk-prod-anchor
-- session_id：dcfcdf55-cd16-4c85-aa80-c02fa31ee486

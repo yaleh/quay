@@ -48,6 +48,11 @@ import {
   snapshotQuayDirInto,
 } from "./driver-runtime.ts";
 import { spawnSuiteAndWait, type SuiteOutcome, type SuiteRunResult } from "./suite-driver.ts";
+// gap-fan-in-failure-signature-empty-marker-absorbs-tap — the ONE failure-text normalizer, shared with
+// the emitter (measure-suite-reporter.mjs). ⛔ 不在此处写第二份：marker 分支与 TAP 分支曾经各有一套
+// （marker 剥前缀、TAP 留全文）⇒ 同一断言在两条解析路径上永不逐字相等，一个 develop 自带的红点被判成
+// `changed-assertion`（生产：claudecodeui 2026-12-14 连续 6 轮）。同源归一化是这条缺陷的修法本体。
+import { normalizeFailureText } from "./measure-suite-reporter.mjs";
 import { suiteLockBase } from "./suite-lock-slots.ts";
 // SPEC-goal-branch-2026-10-03 §4.6：goal 分支有【自己的】fan-in 锁（裁定⑥），锁文件名是派生量——
 // `goal/<GOAL-NNN>` → `fan-in.goal-<GOAL>.lock`。goalIdFromBranchToken 是「该 token 是不是 goal 分支、
@@ -1514,7 +1519,13 @@ export type FailureSignatureParse =
   | { evaluated: true; signatures: FailureSignature[] }
   | { evaluated: false; reason: string };
 
-// `SIG_PERFILE_RE` 定义在【重跑失败文件归因】段（那里有两个消费者；单一正本，⛔ 不在此另写一份）。
+// `SIG_PERFILE_RE` 定义在【重跑失败文件归因】段（单一正本；本段与 `extractFirstFailureLine` 都是它的
+// 读者，⛔ 不在此另写一份）。
+/** 失败 sidecar（gap-fan-in-failure-signature-empty-marker-absorbs-tap）：`__PERFILE_FAILURE__ <path>
+ *  failure=<token>`，由 reporter / scheduler 的**两个发射点**同源写出（见 measure-suite-reporter.mjs
+ *  的 `perFileFailureLine`）。⛔ 它不是 `__PERFILE__ ` 前缀（差一个空格）⇒ 既有按
+ *  `^__PERFILE__ duration_ms=` / `startsWith("__PERFILE__ ")` 的扫描器一律不命中它。 */
+const SIG_PERFILE_FAILURE_RE = /^__PERFILE_FAILURE__\s+(\S+)\s+failure=(.*)$/;
 const SIG_NOT_OK_RE = /^not ok\b(?:\s+\d+)?\s*-\s*(.*)$/i;
 const SIG_ASSERTION_RE = /AssertionError(?:\s*\[[^\]]*\])?:\s*(.+)$/;
 /** 断言文本的有界前瞻行数（`__PERFILE__ passed=false` 之后紧跟 TAP 明细块）。 */
@@ -1582,23 +1593,36 @@ function signatureRelPath(token: string, root: string | null): string | null {
  *  ③ node **spec reporter**：`test at <file>:<line>:<col>` + 紧随其后的 `✖ <test name> (<ms>)`，
  *     块内的 `code: 'ERR_…'` 作为 detail（gap-fan-in-baseline-comparison-blind-to-spec-reporter-…
  *     ——真实 suite 日志一个 `^not ok` 都没有，只认 TAP 等于对生产日志全盲）。
- *  三类都按 `root` 归一文件身份。一条签名也没解析出、但**确实见到了**失败行 ⇒ `evaluated:false`
+ *  ④ `__PERFILE_FAILURE__ <path> failure=<token>` —— 失败 sidecar（gap-fan-in-failure-signature-empty-
+ *     marker-absorbs-tap）：失败文本由**发射点结构化写出**，解析器**优先**读它；没有它时 ①②③ 的日志
+ *     文本解析才是来源（fallback）。「读不懂断言」因此不再与「断言变了」同形（硬规则 3b）。
+ *  ③④ 都按 `root` 归一文件身份。一条签名也没解析出、但**确实见到了**失败行 ⇒ `evaluated:false`
  *  （成因 `failure-lines-without-resolvable-identity`，⛔ 不与「日志里没有失败行」同形）。
  *
+ *  **文本归一（AC3）**：①②两条解析路径曾经各自为政（① 用正则**剥掉** `AssertionError [ERR_ASSERTION]: `
+ *  前缀、② 把整段原文当 text）⇒ 同一断言在两条路径上**永不逐字相等**。现在两条都过同一个
+ *  `normalizeFailureText`（与发射点共享），所以同一红点在「marker 窗口内命中」与「TAP 行」两种记录形态下
+ *  产出**逐字相同**的 text。
+ *
  *  **粒度归并**：`__PERFILE__` 是**文件级**标记（它不带测试身份，读不到断言文本时 `text` 为空串）；当一个
- *  文件在同一份日志里另有 ≥1 条 spec **测试级**签名时，该文件级标记被**吸收**（丢弃）——否则「任务侧整份
- *  suite 日志带 `__PERFILE__`、基线侧重跑日志不带」这一纯粹的**记录粒度差**会被读成 `task-introduced-red`
- *  （同一红点集合，一侧多一条无名空签名 ⇒ 假红、假阻塞）。⛔ 只吸收 `__PERFILE__` 那一条，TAP 行不受影响。 */
+ *  文件在同一份日志里另有 ≥1 条**日志文本**测试级签名（spec 或 TAP）时，该文件级标记被**吸收**（丢弃）
+ *  ——否则「任务侧整份 suite 日志带 `__PERFILE__`、基线侧重跑日志不带」这一纯粹的**记录粒度差**会被读成
+ *  `task-introduced-red`（同一红点集合，一侧多一条无名空签名 ⇒ 假红、假阻塞）。
+ *  ⛔ 吸收面必须同时覆盖 spec 与 TAP：只认 spec 时，TAP 形态日志里的空 marker 会存活，同一红点被读成
+ *  `changed-assertion`（本任务的生产读数就是这么来的：claudecodeui 2026-12-14 连续 6 轮）。
+ *  ⛔ 而**没有**任何文本签名时，空 marker 必须**保留**——它是该红点唯一的身份，删掉等于把真红读成绿
+ *  （见 AC2 负控）。token 来源的标记不被吸收：它不是「读不懂断言」的产物。 */
 export function parseFailureSignatures(logText: string, root?: string | null): FailureSignatureParse {
   const text = String(logText ?? "");
   if (text.trim() === "") return { evaluated: false, reason: "empty-suite-log" };
   const lines = text.split("\n");
-  // 行序去重累加器：`fromMarker` = 这条签名来自 `__PERFILE__`（文件级标记），`fromSpec` = 它也以 spec
-  // 测试级形态出现过。两者都置位 ⇒ 不被吸收（它有一条货真价实的测试级身份）。
-  const byKey = new Map<string, { sig: FailureSignature; fromMarker: boolean; fromSpec: boolean }>();
+  // 行序去重累加器：`fromMarker` = 这条签名来自 `__PERFILE__`（文件级标记）或其失败 sidecar；
+  // `fromText` = 它由**日志文本**解析出的测试级形态（spec 或 TAP）；`fromToken` = 文件级标记的文本来自
+  // 发射点结构化写出的 token。`fromToken` ⇒ 不被吸收（它有一条货真价实的文本身份）。
+  const byKey = new Map<string, { sig: FailureSignature; fromMarker: boolean; fromText: boolean; fromToken: boolean }>();
   const order: string[] = [];
   const unresolvable: string[] = [];
-  const push = (file: string, sig: string, origin: "marker" | "tap" | "spec", name?: string): void => {
+  const push = (file: string, sig: string, origin: "marker" | "tap" | "spec" | "token", name?: string): void => {
     const f = file.trim();
     if (!f) return;
     const k = `${f}\u0000${sig}`;
@@ -1606,17 +1630,31 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
     if (e === undefined) {
       // `name` 只在 spec 形态给出（见 FailureSignature.name）；缺键 ⇒ ⛔ 不写 `name: undefined`，
       // 否则 `deepEqual` 与 JSON 往返都会把它与「显式空名」混同。
-      e = { sig: name === undefined ? { file: f, text: sig } : { file: f, text: sig, name }, fromMarker: false, fromSpec: false };
+      e = { sig: name === undefined ? { file: f, text: sig } : { file: f, text: sig, name }, fromMarker: false, fromText: false, fromToken: false };
       byKey.set(k, e);
       order.push(k);
     }
-    if (origin === "marker") e.fromMarker = true;
-    if (origin === "spec") e.fromSpec = true;
+    if (origin === "marker" || origin === "token") e.fromMarker = true;
+    if (origin === "token") e.fromToken = true;
+    if (origin === "tap" || origin === "spec") e.fromText = true;
   };
   // ⛔ 身份定位不出的失败行**不得**用原样 token 兜底（那会把「两棵树上各自不同的绝对路径」判成两个身份，
   // 或者反过来把同一个绝对路径判成「同一个」）——硬规则 3b：读不懂 = 未评估，⛔ 不落成一个签名。
   const noteUnresolvable = (token: string): void => { if (token && !unresolvable.includes(token)) unresolvable.push(token); };
-  let sawFailureLine = false;
+  // ── 第一遍：收集失败 sidecar 的 token（解析器**优先**读它）──────────────────────────────────────
+  // `__PERFILE_FAILURE__ <path> failure=<token>`：失败文本由发射点**结构化**给出 ⇒ 不再依赖「断言文本
+  // 是否恰好落在 marker 后 8 行内」。⛔ 没有 token 时本表为空，下面的日志文本解析是唯一来源（fallback）。
+  const tokens = new Map<string, string>();
+  for (const rawLine of lines) {
+    const m = SIG_PERFILE_FAILURE_RE.exec(rawLine.trim());
+    if (!m) continue;
+    const token = normalizeFailureText(m[2]);
+    if (token === "") continue; // 发射点绝不写空 token；这里只是防御（空值 = 没写）
+    const rel = signatureRelPath(m[1], root ?? null);
+    if (rel === null) { noteUnresolvable(m[1]); continue; }
+    if (!tokens.has(rel)) tokens.set(rel, token);
+  }
+  let sawFailureLine = tokens.size > 0;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
     const pf = SIG_PERFILE_RE.exec(line);
@@ -1624,12 +1662,15 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
       sawFailureLine = true;
       const rel = signatureRelPath(pf[1], root ?? null);
       if (rel === null) { noteUnresolvable(pf[1]); continue; }
-      let sig = "";
-      for (let j = i + 1; j < Math.min(lines.length, i + 1 + SIG_ASSERTION_LOOKAHEAD); j += 1) {
-        const m = SIG_ASSERTION_RE.exec(lines[j].trim());
-        if (m) { sig = m[1].trim(); break; }
+      const token = tokens.get(rel);
+      let sig = token ?? "";
+      if (sig === "") {
+        for (let j = i + 1; j < Math.min(lines.length, i + 1 + SIG_ASSERTION_LOOKAHEAD); j += 1) {
+          const m = SIG_ASSERTION_RE.exec(lines[j].trim());
+          if (m) { sig = normalizeFailureText(m[1]); break; }
+        }
       }
-      push(rel, sig, "marker");
+      push(rel, sig, token !== undefined ? "token" : "marker");
       continue;
     }
     const no = SIG_NOT_OK_RE.exec(line);
@@ -1641,7 +1682,8 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
       const detail = (ci < 0 ? "" : rest.slice(ci + 1)).trim();
       const rel = signatureRelPath(head, root ?? null);
       if (rel === null) { noteUnresolvable(head); continue; }
-      push(rel, detail, "tap");
+      // 与 marker 路径共用同一个归一化（AC3：同一断言两条路径逐字相同）。
+      push(rel, normalizeFailureText(detail), "tap");
       continue;
     }
     const at = SIG_TEST_AT_RE.exec(line);
@@ -1665,10 +1707,13 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
     };
   }
   const entries = order.map((k) => byKey.get(k)!);
-  // 文件级标记的吸收（见函数头注释）：该文件另有测试级 spec 签名 ⇒ 丢弃那条无测试身份的 `__PERFILE__`。
-  const specFiles = new Set(entries.filter((e) => e.fromSpec).map((e) => e.sig.file));
+  // 文件级标记的吸收（见函数头注释）：该文件另有**日志文本**测试级签名（spec **或 TAP**）⇒ 丢弃那条
+  // 没有自己文本身份的 `__PERFILE__`。⛔ 吸收面同时覆盖 spec 与 TAP —— 只认 spec 时 TAP 形态日志里的空
+  // marker 会存活（本任务的生产读数）。⛔ token 来源的条目不吸收：那是发射点结构化给出的文本，不是
+  // 「读不懂断言」的产物；把它当空值丢掉等于把这条修法关掉（硬规则 3b）。
+  const textFiles = new Set(entries.filter((e) => e.fromText).map((e) => e.sig.file));
   const signatures = entries
-    .filter((e) => !(e.fromMarker && !e.fromSpec && specFiles.has(e.sig.file)))
+    .filter((e) => !(e.fromMarker && !e.fromToken && !e.fromText && textFiles.has(e.sig.file)))
     .map((e) => e.sig);
   if (signatures.length > 0) return { evaluated: true, signatures };
   return {
