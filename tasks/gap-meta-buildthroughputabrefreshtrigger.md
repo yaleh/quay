@@ -2,7 +2,7 @@
 id: gap-meta-buildthroughputabrefreshtrigger
 title: "throughput-ab refresh: re-derive the goal-level block when the goal's
   active AC set changed since the carrier was written"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
