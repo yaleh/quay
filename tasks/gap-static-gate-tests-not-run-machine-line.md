@@ -1,7 +1,7 @@
 ---
 id: gap-static-gate-tests-not-run-machine-line
 title: "静态门失败时测试相位根本不跑 ⇒「没有测试失败」与「测试通过」同形——需要一条 tests: not-run 机器行"
-status: ready
+status: done
 labels:
   - gap
   - defect
