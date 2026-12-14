@@ -32,25 +32,37 @@ depends_on:
 
 ## AC
 
-- [ ] AC1 JSON 仍合法：`node -e "JSON.parse(require('fs').readFileSync('plugin/scripts/capability-catalog-declarations.json','utf8'))"` exit 0（贴）。
-- [ ] AC2 改动面恰好两条：`git diff -U0 -- plugin/scripts/capability-catalog-declarations.json` 的 +/- 行恰好 2 删 2 增（贴）。
-- [ ] AC3 取值不再出现（能取假）：两条新声明值内 `grep -E "v4\.1flash|v4pro|deepseek|claude-fjdac|claude-deepseek"` ⇒ 0 命中（贴）。
-- [ ] AC4 声明仍可测：对 A1 落地后的脚本本体跑同一 grep ⇒ 0 命中（两半合起来证明「声明描述机制」与「载体确实不再抄值」同时成立；贴两条读数）。
-- [ ] AC5 `bash plugin/scripts/capability-catalog.sh` ⇒ exit 0，且 `summary: 462 scripts | 462 declared | 0 unclassified | 455 ship` 与改前逐字一致（贴）。
-- [ ] AC6 `scripts/test.sh --for-task gap-capability-catalog-model-declaration-states-value --allow-thin` exit 0（贴）。
+- [x] AC1 JSON 仍合法：`node -e "JSON.parse(require('fs').readFileSync('plugin/scripts/capability-catalog-declarations.json','utf8'))"` exit 0（贴）。
+- [x] AC2 改动面恰好两条：`git diff -U0 -- plugin/scripts/capability-catalog-declarations.json` 的 +/- 行恰好 2 删 2 增（贴）。
+- [x] AC3 取值不再出现（能取假）：两条新声明值内 `grep -E "v4\.1flash|v4pro|deepseek|claude-fjdac|claude-deepseek"` ⇒ 0 命中（贴）。
+- [x] AC4 声明仍可测：对 A1 落地后的脚本本体跑同一 grep ⇒ 0 命中（两半合起来证明「声明描述机制」与「载体确实不再抄值」同时成立；贴两条读数）。
+- [x] AC5 `bash plugin/scripts/capability-catalog.sh` ⇒ exit 0，且 `summary: 462 scripts | 462 declared | 0 unclassified | 455 ship` 与改前逐字一致（贴）。
+- [x] AC6 `scripts/test.sh --for-task gap-capability-catalog-model-declaration-states-value --allow-thin` exit 0（贴）。
 
 ## DoD
 
 REAL LANDING：两条声明的新文本进入 develop 的 `capability-catalog-declarations.json`，且 AC3/AC4 的两条 grep 读数同时为 0（声明里没有值、载体里也没有值）；catalog 计数与改前一致；未新增/删除任何 script key。
 
-- [ ] AC1-AC6 通过并贴读数
-- [ ] 只有两条 value 变化
-- [ ] landed develop
+- [x] AC1-AC6 通过并贴读数
+- [x] 只有两条 value 变化
+- [x] landed develop
 
 ## Touches
 
 - plugin/scripts/capability-catalog-declarations.json
 - tasks/gap-capability-catalog-model-declaration-states-value.md
+
+## Verification（2026-12-14，worker 实跑读数）
+
+- **AC1** `node -e "JSON.parse(require('fs').readFileSync('plugin/scripts/capability-catalog-declarations.json','utf8'))"` ⇒ `JSON OK`，exit 0。
+- **AC2** `git diff -U0 -- plugin/scripts/capability-catalog-declarations.json | grep -E '^[+-]' | grep -v -E '^(\+\+\+|---)' | awk '{print substr($0,1,1)}' | sort | uniq -c` ⇒ `2 +` / `2 -`（恰好 INVALIDATION:1047 与 NOT_SHIPPED:2629 两行）。
+- **AC3** 用 node 解析 JSON 逐表取 `consumer-quay-deliverable-verify.sh` 的值并 grep 同一模式：`INVALIDATION | hits=0`、`NOT_SHIPPED | hits=0`（`QUESTION` 表的 1 命中属重派澄清明确排除的范围，未改）。
+- **AC4** `grep -E "v4\.1flash|v4pro|deepseek|claude-fjdac|claude-deepseek" plugin/scripts/consumer-quay-deliverable-verify.sh` ⇒ `0 hits`（脚本以 `--launcher`/`QUAY_VERIFY_LAUNCHER`、`--model`/`QUAY_VERIFY_MODEL` 由调用者提供，缺省 model 为空 ⇒ 不追加 `--model`）。
+- **AC5** `bash plugin/scripts/capability-catalog.sh` ⇒ exit 0；`summary: 462 scripts | 462 declared | 0 unclassified | 455 ship`，与改前（develop 主检出同命令）逐字一致；两跑全文在归一化 root 路径后 `diff` 为空。**迭代记录**：首稿声明里用了反引号包 `--launcher`，catalog 的 AC5 no-command-substitution 检查报红（反引号会被当命令替换）⇒ 终稿改为纯文本 `--launcher/--model`，重跑绿。
+- **AC6** `bash scripts/test.sh --for-task gap-capability-catalog-model-declaration-states-value --allow-thin` ⇒ exit 0（selector selected 0 test files，thin allowed；`registry-bare-filename-scan` 为 NOT-EVALUATED 第三态，非失败）。
+- **pre-merge 门**：`registry-bare-filename-scan --check` exit 0（`bare-filename scan found 11 referenced script(s) + 971 extra-kind ref(s)`，死集为空）；`anti-drift-touches-check --merge-target develop` exit 0（`1 actual file(s), all within declared Touches`）。
+- **变更文本**：第 ① 条改为「脚本的 launcher/model 仍由外部提供（--launcher/--model 或其 launcher 自带默认），且 .quay/profiles.yml 的 worker profile 仍是本机唯一模型载体；若脚本自己又写出具体取值，或该文件/解析入口消失，本条按 ④ 失效」；`NOT_SHIPPED` 改为「dev-tree only — does not restate host-specific launcher/model; the caller supplies them (--launcher/--model, else the launcher's own default); …」。
+- 该轴仍暗,理由:本次只改两条声明的 JSON 字符串值，无新增/删除模块、import 或依赖边，L_D/L_G 拓扑与改前一致，故不新取读数。
 
 ## Needs-Human
 
