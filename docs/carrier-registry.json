@@ -672,6 +672,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "task-create-dedup.jsonl",
+      "kind": "jsonl-log",
+      "owner": "packages/quay-native/src/mcp-server.ts",
+      "readers": "unaudited"
+    },
+    {
       "name": "task-file-violation-ledger.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
