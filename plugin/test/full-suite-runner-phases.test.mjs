@@ -23,6 +23,7 @@ import {
   isStaticCheckFailureLine,
   extractStaticCheckDetail,
   extractFailClosedChecker,
+  extractTestsNotRun,
   buildStaticCheckFailures,
   isGitWorktree,
   readStateRunId,
@@ -2275,6 +2276,100 @@ test("AC1 — fail=0 + static-check ⇒ round-record reason='gate-failed' + gate
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ── gap-static-gate-tests-not-run-machine-line — the THIRD state "no test result" ───────────────────
+// The defect: when the static gate reds, scripts/test.sh aborts under `set -e` BEFORE the node --test
+// phase, so the run leaves checker failure lines but NOTHING about tests. 「测试没跑」 and 「测试跑了且
+// 全绿」 were therefore the same record (硬规则 3b). The fix has two carriers: the machine line
+// `TESTS_NOT_RUN: <gate> — <cause>` (runner-static-gate.ts emit_tests_not_run) and the state field
+// `testsRan:false` + named reason. These tests drive the REAL runner against fake-suite children.
+
+test("AC2 — testsRan separates 「static gate red, no test ran」 from 「tests ran and failed」 (state carrier)", async () => {
+  // Arm (a): the production static-gate-red shape — the gate's machine lines, then test.sh's abort
+  // under set -e. No test marker, no TAP tally ⇒ testsRan:false with the NAMED reason.
+  const staticRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-tnr-static-"));
+  const staticSuite = fakeSuite(
+    [
+      'echo "STATIC_CHECK_FAILED: fake-boom exit=2" >&2',
+      'echo "TESTS_NOT_RUN: static-check — the static gate exited 2, so scripts/test.sh aborted before the node --test phase; this run has NO test result" >&2',
+      "exit 2",
+    ].join("\n"),
+  );
+  try {
+    const child = runRunner({ root: staticRoot, command: `bash ${staticSuite.f}` });
+    const { code } = await waitExit(child);
+    assert.equal(code, 1, "runner exits 1 on a static-check red");
+    const s = readState(staticRoot);
+    assert.equal(s.state, "red");
+    assert.equal(s.reason, "static-check", "the named reason says the GATE went red");
+    assert.equal(s.testsRan, false, "testsRan:false — no test result exists (⛔ not a pass, not a test failure)");
+    assert.ok("testsRan" in s, "the field is PRESENT (absent would be indistinguishable from never-recorded)");
+  } finally {
+    fs.rmSync(staticRoot, { recursive: true, force: true });
+    fs.rmSync(staticSuite.dir, { recursive: true, force: true });
+  }
+
+  // Arm (b): tests genuinely ran (TAP tally) and failed ⇒ testsRan:true + reason=failed. The SAME
+  // `testsRan` field takes both values across rounds — it is a reading, not a constant.
+  const failRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-tnr-fail-"));
+  const failSuite = fakeSuite(
+    [
+      "echo 'not ok 1 - a real test failure'",
+      'echo "# tests 5"',
+      'echo "# pass 4"',
+      'echo "# fail 1"',
+      'echo "# cancelled 0"',
+      "exit 1",
+    ].join("\n"),
+  );
+  try {
+    const child = runRunner({ root: failRoot, command: `bash ${failSuite.f}` });
+    const { code } = await waitExit(child);
+    assert.equal(code, 1, "runner exits 1 on a test-failure red");
+    const s = readState(failRoot);
+    assert.equal(s.state, "red");
+    assert.equal(s.reason, "failed", "a real test failure keeps the failed reason");
+    assert.equal(s.testsRan, true, "testsRan:true — the test phase demonstrably ran");
+  } finally {
+    fs.rmSync(failRoot, { recursive: true, force: true });
+    fs.rmSync(failSuite.dir, { recursive: true, force: true });
+  }
+});
+
+test("AC3 — a stream carrying ONLY TESTS_NOT_RUN (zero test failures, exit 0) is NOT a pass", async () => {
+  // The strictest form of the anti-"no failure ⇒ green" control: the suite exits 0 and NOTHING
+  // failed, so a reader inferring "passed" from "no failures" would get it wrong. The marker alone
+  // must force a red conclusion with its own reason and testsRan:false.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-tnr-only-"));
+  const suite = fakeSuite(
+    [
+      'echo "TESTS_NOT_RUN: static-check — the static gate exited 1, so scripts/test.sh aborted before the node --test phase; this run has NO test result" >&2',
+      "exit 0",
+    ].join("\n"),
+  );
+  try {
+    const child = runRunner({ root, command: `bash ${suite.f}` });
+    const { code } = await waitExit(child);
+    assert.equal(code, 1, "the runner does not certify a round that produced no test result");
+    const s = readState(root);
+    assert.notEqual(s.state, "green", "⛔ the conclusion is NOT pass — no test result exists");
+    assert.equal(s.state, "red");
+    assert.equal(s.reason, "static-check", "the marker names its own gate (not the failed catch-all)");
+    assert.equal(s.testsRan, false, "the state says the test phase never ran");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(suite.dir, { recursive: true, force: true });
+  }
+
+  // The single parse point, unit-level. The marker is a THIRD state — it must match NEITHER the
+  // test-failure matcher nor the static-check FAILURE matcher (both would mis-shape it).
+  const line = "TESTS_NOT_RUN: static-check — the static gate exited 2; no test result";
+  assert.deepEqual(extractTestsNotRun(line), { gate: "static-check", line }, "the marker parses to its gate + raw line");
+  assert.equal(extractTestsNotRun("TESTS_NOT_RUN: static-check"), null, "the documented shape carries a one-line cause (a bare gate token is not it)");
+  assert.equal(extractTestsNotRun("tests_not_run: static-check"), null, "the marker is case-/prefix-exact");
+  assert.equal(isFailureLine(line), false, "⛔ a third-state marker is NOT a test failure line");
+  assert.equal(isStaticCheckFailureLine(line), false, "⛔ and NOT a static-check failure line (no checker exited here)");
 });
 
 test("AC1 — green round-record reason stays null; infra-error keeps reason='infra-error' (d — semantics unchanged)", async () => {

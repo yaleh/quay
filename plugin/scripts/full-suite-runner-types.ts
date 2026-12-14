@@ -199,6 +199,16 @@ export interface SuiteState {
    */
   reason?: SuiteStateReason;
   /**
+   * gap-static-gate-tests-not-run-machine-line — present on RED only: did the node --test phase
+   * actually execute in this round? `false` is the THIRD state (no test result exists — e.g. the
+   * static gate aborted scripts/test.sh under `set -e` before the test phase), which previously had
+   * the same shape as "the test phase ran and passed" (硬规则 3b). TRUE means tests genuinely ran
+   * (test.sh's `selected N files` marker / a TAP test tally was observed) — read it together with
+   * `reason` ("static-check" + testsRan:false = the gate red, NOT a test failure). Absent on GREEN
+   * (the green key set is pinned byte-identical, full-suite-runner-s01.test.mjs).
+   */
+  testsRan?: boolean;
+  /**
    * gap-verifiedcommit-dirty-tree-false-certificate AC5 — VOIDED-CERTIFICATE marker: true when this
    * round's tests PASSED but its tested tree was MUTATED MID-ROUND (treeMutatedMidRound=true ⇒
    * state=red reason=infra-error instead of green — a FALSE CERTIFICATE, round-121 class). Lets a
@@ -348,6 +358,21 @@ export interface FailClosedChecker {
  */
 export interface NotEvaluatedChecker {
   name: string;
+  line: string;
+}
+
+/**
+ * The THREE-STATE marker "this run has NO test result" (gap-static-gate-tests-not-run-machine-line):
+ * scripts/test.sh (runner-static-gate.ts emit_tests_not_run) writes
+ *   TESTS_NOT_RUN: <gate> — <one-line cause>
+ * to stderr when the STATIC gate red aborted the run under `set -e` BEFORE the node --test phase.
+ * Without it 「测试没跑」 and 「测试跑了且全绿」 are the same record (硬规则 3b). `gate` is the gate
+ * that aborted (`static-check`), never a test/checker name — nothing failed in the test phase,
+ * because no test phase exists. ⛔ NOT a failure line: isFailureLine / isStaticCheckFailureLine must
+ * never match it, and the verdict must never be green.
+ */
+export interface TestsNotRun {
+  gate: string;
   line: string;
 }
 

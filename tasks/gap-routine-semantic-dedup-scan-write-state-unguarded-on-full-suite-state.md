@@ -51,15 +51,6 @@ merge — route red-window-triage through the guarded writer
 - `plugin/scripts/runner-state-write.ts`
 - `tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md`
 
-## Blocker
-
-**2026-12-14T15:01:07.090Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4 observed 49dbc48c7336612297bdeedde0fad038939dbd5d. The pre-landing checks verified c63f436f5310c058d970cff6d932e67465976c3f on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop is now 49dbc48c7336612297bdeedde0fad038939dbd5d. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
-candidate c63f436f5310c058d970cff6d932e67465976c3f was verified on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
-- run_id：wk-prod-anchor
-- session_id：0593a83e-338f-49b8-ba1c-e8b1c4b4ac40
-
 ## Needs-Human
 
 **执行 2026-12-14T15:01:07.399Z — 连续修满重试上限仍不合格（标 needs-human）**
@@ -70,3 +61,13 @@ candidate c63f436f5310c058d970cff6d932e67465976c3f was verified on base c317ec78
 - run_id：wk-prod-anchor
 - session_id：0593a83e-338f-49b8-ba1c-e8b1c4b4ac40
 - fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state-wk-prod-anchor.log
+
+## Blocker
+
+**2026-12-14T18:27:34.098Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/full-suite-runner-types.ts plugin/scripts/full-suite-runner.ts plugin/scripts/runner-static-gate.ts plugin/test/full-suite-runner-phases.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded e10630fbf444e25ff98564fbbff133aa86e04b3e observed d770726f7a3042219c3c8f6543eb42d6ed3f6168. The pre-landing checks verified 0620e5bfa20eb78d1c01b8f844e14546c647f32e on base e10630fbf444e25ff98564fbbff133aa86e04b3e; develop is now d770726f7a3042219c3c8f6543eb42d6ed3f6168. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 0620e5bfa20eb78d1c01b8f844e14546c647f32e was verified on base e10630fbf444e25ff98564fbbff133aa86e04b3e; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：60dbff64-63f9-454c-811d-d866246528e1

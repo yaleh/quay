@@ -112,6 +112,10 @@ run_early_gate() {
   mapfile -t _lines < <(awk '/^[ \t]*# @early-gate([ \t]|$)/ { want = 1; next } /^[ \t]*run_checker[ \t]+"/ { if (want) { print; want = 0 } }' "$_reg")
   if [ "${#_lines[@]}" -eq 0 ]; then
     echo "EARLY_GATE_FAILED: no run_checker line carries '# @early-gate' in ${_reg} — an empty early set is NOT a pass" >&2
+    # gap-static-gate-tests-not-run-machine-line — this red aborts scripts/test.sh under `set -e`
+    # BEFORE the node --test phase (the early gate runs at run_selected's entry): say so, or
+    # 「测试没跑」 is indistinguishable from 「测试跑了且全绿」 (硬规则 3b).
+    emit_tests_not_run early-gate 1
     return 1
   fi
   local _line _args _name _early _rc=0
@@ -130,10 +134,36 @@ run_early_gate() {
     else
       echo "EARLY_GATE_END: ${_early} verdict=fail exit=${_rc}" >&2
       echo "EARLY_GATE_FAILED: ${_early} exit=${_rc}" >&2
+      # Same three-state duty as the empty-set branch above: a red early gate cancels the test phase.
+      emit_tests_not_run early-gate "$_rc"
       return "$_rc"
     fi
   done
   return 0
+}
+
+# emit_tests_not_run <gate> <rc> — the THIRD-STATE machine line for "the test phase never ran"
+# (gap-static-gate-tests-not-run-machine-line).
+#
+# scripts/test.sh runs the static gate BEFORE the node --test phase and under `set -e`: a non-zero
+# return from run_static_checks aborts the step, so the test phase never starts. The run's stderr
+# then carries CHECKER failure lines but NOTHING about tests — 「测试没跑」 and 「测试跑了且全绿」 are
+# the same record (硬规则 3b: a reading that could not be taken must not share the shape of a pass;
+# 硬规则 4: a quantity that is structurally unable to be false is not a measurement).
+#
+# Shape — ONE line, greppable, with exactly ONE parse point (full-suite-runner.ts
+# extractTestsNotRun; 硬规则 5b):
+#   TESTS_NOT_RUN: <gate> — <one-line cause>
+# `<gate>` names the gate that aborted (static-check), never a test or checker name. This is NOT a
+# failure line: nothing failed in the test phase — no test phase exists. full-suite-runner records
+# it as `testsRan:false` + its named reason and never as a green conclusion.
+#
+# ⛔ Emission lives at the ABORTING gate's own tail (run_static_checks, run_early_gate), NOT in
+# run_checker_parallel_wait: the operational/doc gates share that generic barrier and no test phase
+# follows them, so the line would claim "tests would have run" where none was ever planned.
+emit_tests_not_run() {
+  local _gate="$1" _rc="$2"
+  echo "TESTS_NOT_RUN: ${_gate} — the static gate exited ${_rc}, so scripts/test.sh aborted before the node --test phase; this run has NO test result" >&2
 }
 
 # @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
@@ -172,6 +202,15 @@ run_static_checks() {
   # by siblings), and every checker's cost row is still appended (AC4 — run_checker's
   # checker_cost_append completes before the wait observes it). The scoped tier leaves this unset.
   RUN_CHECKER_PARALLEL=1
+  # ── the DECLARATION SURFACE, dumped mechanically (tasks/gap-ci-unevaluable-guarders-input-or-exemption) ──
+  # Which checkers are declared `ciScope=not-applicable` is NOT restated here and NOT remembered by a
+  # reader: it is READ at run time from plugin/scripts/static-gate-ci-scope.txt (checker-cost-lib.sh's
+  # static_ci_scope_dump / _checker_ci_scope_of). The dump below makes the armed-set's CI exemptions a
+  # derived reading in EVERY full-gate run, and the same file is what decides whether an exit-3 checker
+  # prints the per-item `STATIC_CHECK_NOT_EVALUATED:` line or lands in this run's
+  # `STATIC_GATE_NOT_EVALUATED_THIS_RUN:` list. ⛔ Nothing here may hard-code the list (that would be a
+  # second source of truth = drift); ⛔ and an UNDECLARED checker still prints its line (not a silencer).
+  static_ci_scope_dump
   echo "== split-or-commit whole-store check (DIR-026, gap-split-or-commit-not-continuously-checked) =="
   # @static-tier full  (whole-store ratchet — deferred to the full-suite gate in scoped mode)
   run_checker "it0-split-or-commit-check" bash "${repo_root}/plugin/scripts/it0-split-or-commit-check.sh" "${repo_root}"
@@ -939,6 +978,15 @@ run_static_checks() {
   #   · direct-to-develop-bypass-check → no `develop` ref / no reflog ⇒ rev-list-unreadable ⇒ EXIT 3
   #     NOT-EVALUATED, and run_checker/run_checker_parallel_wait both treat exit 3 as a THIRD state
   #     (STATIC_CHECK_NOT_EVALUATED line, never fail-closed) — so it cannot red a passive machine.
+  #     ⚠️ 2026-12-14 UPDATE (tasks/gap-ci-unevaluable-guarders-input-or-exemption): that exit 3 is now
+  #     the state of a repo with NO git history at all (bare empty repo / unreadable ref), NOT the state
+  #     of a CLEAN CHECKOUT. A `git clone` does carry the input this checker needs — one ref-creation
+  #     reflog entry (`clone: from <src>`, or `branch: Created from <origin/develop>` after the
+  #     materialize step below) — and since that commit the checker classifies it structurally as a
+  #     ref-level landing whose bracket is the whole reachable history ⇒ a clean checkout is EVALUABLE
+  #     (measured on a `git clone` fixture: exit 3 before, exit 0 after; see the checker's header
+  #     「第八次变假」). So this checker is deliberately ABSENT from static-gate-ci-scope.txt — its CI
+  #     blindness was a missing INPUT-READ, not a missing subject.
   # Meanwhile the SAME two checkers are exactly the ones whose absence let real defects through:
   #   · dispatch-record.ts is fail-closed on a missing/thin REASON but only WARNS on an uncomputable
   #     FINGERPRINT (:157/:164-168) ⇒ an empty-fingerprint record CAN land on disk; this checker is
@@ -1004,6 +1052,15 @@ run_static_checks() {
   echo "== gate-event-coverage-check — 每日「落地 ⇒ complete GateEvent」覆盖率（PRODUCTION carrier） =="
   # @static-tier change
   # @static-object plugin/scripts/gate-event-coverage-check.ts plugin/scripts/checker-mutation-cases/gate-event-coverage-check.sh plugin/test/gate-event-coverage-check.test.mjs plugin/workflows/fan-in-execute.js plugin/scripts/worker-driver.ts
+  # ── CI 上「具名豁免」而不是「补输入」（tasks/gap-ci-unevaluable-guarders-input-or-exemption）─────────
+  # 本 checker 与 direct-to-develop-bypass-check 的**结构性区别**：它的对象是一条**历史事实**
+  # （昨天哪些落地漏写了 complete GateEvent），而载体 `.quay/gate-events.jsonl` 是 gitignored 的**主检出
+  # 运行时状态**——干净检出（CI）里结构上不存在，所以 CI 上的 `NOT-EVALUATED` 是**关于那个检出的真陈述**，
+  # 不是闸坏了。⇒ 它在声明面 `plugin/scripts/static-gate-ci-scope.txt` 里登记为 `ciScope=not-applicable`
+  # （一句 why + 本地执行者），于是 CI 日志里不再逐次打印 `STATIC_CHECK_NOT_EVALUATED:`（那是被所有读者学会
+  # 跳过的那一行），改为出现在本 run 的 `STATIC_GATE_NOT_EVALUATED_THIS_RUN:` 清单里（可审计）。
+  # ⛔ 判定与取值**一点没变**：载体读不到仍 exit 3、RED 仍报出+记账；变的只是**记录形态**。
+  # ⛔ 声明面是**单一正本**：名单不在这里复制（复制 = 漂移）；`static_ci_scope_dump` 每轮把它读出来打印。
   # --root main_root + --days 1: BOTH are load-bearing, not defaults (gap-complete-gateevent-coverage-
   # has-a-residual-gap AC4).
   #   --root main_root —— 载体 <root>/.quay/gate-events.jsonl 是 MAIN-checkout 的 gitignored 运行时状态，
@@ -1215,6 +1272,13 @@ run_static_checks() {
   # 就会漏掉清理。返回值语义不变：调用方看到的仍是 wait 的退出码。
   if run_checker_parallel_wait; then _mgr_tick_wait_rc=0; else _mgr_tick_wait_rc=$?; fi
   if [ -n "${_mgr_tick_fixture_dir:-}" ]; then rm -rf "$_mgr_tick_fixture_dir"; fi
+  # THREE-STATE machine line (gap-static-gate-tests-not-run-machine-line): this non-zero rc is what
+  # aborts scripts/test.sh under `set -e` BEFORE the node --test phase, so the run has NO test
+  # result. Say so on stderr — otherwise 「测试没跑」 and 「测试跑了且全绿」 are the same record
+  # (硬规则 3b). Emitted AFTER the fixture cleanup (the line's presence must not depend on it) and
+  # never on the 0 path (a green gate emits nothing — the line is falsifiable).
+  if [ "$_mgr_tick_wait_rc" -ne 0 ]; then emit_tests_not_run static-check "$_mgr_tick_wait_rc"; fi
+  # 返回值语义不变：调用方看到的仍是 wait 的退出码。
   return "$_mgr_tick_wait_rc"
 }
 # run_operational_checks — the OPERATIONAL-CLASS (runtime-state) checker registry: the checks
