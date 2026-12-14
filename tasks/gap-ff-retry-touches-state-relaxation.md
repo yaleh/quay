@@ -280,10 +280,48 @@ EXIT=0
 
 ```text
 $ node --experimental-strip-types --test --test-reporter=tap plugin/test/touches-relax-auto-tighten.test.mjs
-ok 5 - AC5(c) — relax_halted:true ⇒ live 下本可放宽的候选被滤掉；负控制：清成 false ⇒ 同一候选被放宽
+ok 4 - AC5(c) — relax_halted:true ⇒ live 下本可放宽的候选被滤掉；负控制：清成 false ⇒ 同一候选被放宽
 # tests 10
 # pass 10
 # fail 0
+```
+
+### 第二次落地轮 — 回归读数（2026-12-14T04:31Z）
+
+develop = `e7f0dfe78`（本轮 merge 的 develop parent，之后 develop 未移动）；scoped-gate 缓存按该 sha 记录。
+
+```text
+$ node --test --test-reporter=tap plugin/test/touches-relax-live-predicate.test.mjs plugin/test/worker-driver.test.mjs
+# tests 179
+# pass 178
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+
+$ node --test --test-reporter=tap plugin/test/touches-relax-auto-tighten.test.mjs
+ok 4 - AC5(c) — relax_halted:true ⇒ live 下本可放宽的候选被滤掉；负控制：清成 false ⇒ 同一候选被放宽
+# tests 10
+# pass 10
+# fail 0
+
+$ npx tsc --noEmit -p tsconfig.json
+# exit 0（无输出）
+
+$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-ff-retry-touches-state-relaxation --worktree /data/home/yale/work/quay-worktrees/gap-ff-retry-touches-state-relaxation --merge-target develop
+ANTI-DRIFT OK: task gap-ff-retry-touches-state-relaxation — 6 actual file(s), all within declared Touches (6 glob(s))
+
+$ bash scripts/test.sh --for-task gap-ff-retry-touches-state-relaxation --allow-thin
+ℹ tests 292
+ℹ suites 0
+ℹ pass 291
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 35891.819179
+tmp-root-telemetry: root=/tmp/quay-suite-4096127-X4aGBk created=10 reaped=10 leaked=0 evaluated=true
+EXIT=0
 ```
 
 ## Touches
