@@ -1,7 +1,7 @@
 ---
 id: gap-task-create-dedup-preflight
 title: task_write 创建路径的 dedup 前置：最近邻匹配 + warnings + 落痕，不阻断
-status: ready
+status: done
 labels:
   - gap
   - defect

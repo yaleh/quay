@@ -1280,48 +1280,61 @@ test("CLI --json — 裁定在机器面上：decayedCount 不含它们，adjudic
 // 走过，裁定按设计回到 `decayed[]`、exit 1。⛔ 若谁把 `--now` 灌进检查器内部（或给裁定加永久豁免），
 // 本用例会红——这正是「钉夹具」与「关掉过期」的分界。
 //
-// 关于「永久过去的 reviewAfter」：CLI 的表层只有 --root/--stale-seconds/--carrier/--now/--no-block/--json，
-// 没有描述符注入入口，而生产 MANIFEST 的 reviewAfter 是插件常量 ⇒ 夹具只能用生产声明的那些日期。
-// 裁定会被**重新审查**（例如 catch-up-develop 在 gap-cross-project-dogfood-quay-self-usage-c1-naaczr 里
-// 换成了未来的日期），所以本用例不硬编码任何一条日期，而是从生产声明里**算出**「判定时刻已过的组」，
-// 并显式要求两个臂都非空：过期臂证明过期真的生效，未过期臂证明检测器不是「一律判腐烂」。
+// ⚠️ 2026-12-14（gap-instrument-decay-suite-skip-adjudication-expired AC5）：旧写法是「从生产
+// MANIFEST 的 reviewAfter **算出**判定时刻已过的组」并要求该集合非空 ⇒ 用例的绿被绑在【某条生产日期
+// 恰好落在过去】上：续期一条就少一条，全续期之后必红（2026-12-13 实读时，唯一提供过期臂的正是
+// suite-skip；其余生产日期是 2026-12-27 / 2027-01-08，都在未来）。现在两个臂都**自给自足**：
+//   ① 过期臂：把 suite-skip 的 reviewAfter 覆写成固定的过去时刻（PAST），判定时刻 = 墙钟
+//      （调用 analyzeCarrier 时**不传 nowMs**，缺省即 Date.now()）；
+//   ② 未过期臂：**同一条生产裁定**（kind / conditionCmd / reason 原样不动），只把日期换成不会过期的
+//      哨兵，在**同一墙钟时刻**判定 ⇒ 仍在 adjudicated[]。
+// 两臂之差只有「墙钟是否跨过 reviewAfter」这一个量，且都不再依赖任何一条生产日期恰好过期
+// ⇒ 2026-12-27 之后任一日期运行仍绿。生产声明本身的续期由第 ③ 段（无时钟依赖）单独核。
+const LIVE_REVIEW_AFTER_SENTINEL = "2999-12-31T00:00:00.000Z";
+
 test("CLI 负控制 — 不给 --now：墙钟走过 reviewAfter ⇒ 裁定回到 decayed[]、exit 1（夹具钉死不等于关掉过期）", () => {
   const dir = tmpDir("idc-cli-wallclock-");
   writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
 
-  // 前提（直接量，不是硬编码）：过期/未过期两组都从生产描述符自己的 reviewAfter 算出来。
-  // 只取本夹具真的置成 Shape B 的那批分组（manifestFixtureRows 只把 ADJUDICATED_GROUPS 写在 OLD；
-  // 其余裁定组在这个夹具里要么没有记录、要么按设计是新鲜的，不该混进这条断言）。
-  const fixtureDecls = MANIFEST[0].adjudicated.filter((a) => ADJUDICATED_GROUPS.includes(a.group));
-  assert.equal(fixtureDecls.length, ADJUDICATED_GROUPS.length, "every fixture group must have a production adjudication");
-  const expiredGroups = fixtureDecls
-    .filter((a) => Date.parse(a.reviewAfter) <= Date.now())
-    .map((a) => a.group)
-    .sort();
-  const liveGroups = fixtureDecls
-    .filter((a) => Date.parse(a.reviewAfter) > Date.now())
-    .map((a) => a.group)
-    .sort();
-  assert.ok(
-    expiredGroups.length > 0,
-    `wall-clock control needs ≥1 production reviewAfter in the past; on a clock before all of them this control cannot show expiry — fix the fixture, do not skip`,
-  );
-  assert.ok(
-    liveGroups.length > 0,
-    "the control needs ≥1 still-valid adjudication so the two arms differ by the clock alone, not by 'everything decays'",
+  // ① 过期臂（自给自足）：墙钟跨过一条**自己造的**过去 reviewAfter ⇒ 回到 decayed[]，detail 点名过期。
+  const expired = analyzeCarrier(dir, manifestSpecWithGroupOverride("suite-skip", { reviewAfter: PAST }), DEFAULT_STALE_SECONDS);
+  const expiredSkip = expired.decayed.find((d) => d.group === "suite-skip");
+  assert.ok(expiredSkip, "an expired adjudication must surface as decay, not vanish");
+  assert.equal(expiredSkip.kind, "rate-stopped");
+  assert.match(
+    expiredSkip.detail ?? "",
+    /adjudication expired at 2026-10-01/,
+    "the decay must name the expiry, not a generic stop",
   );
 
+  // ② 未过期臂（同一时刻、同一份生产裁定内容，只差日期）⇒ 仍在 adjudicated[]，且不混进 decayed[]。
+  const live = analyzeCarrier(dir, manifestSpecWithGroupOverride("suite-skip", { reviewAfter: LIVE_REVIEW_AFTER_SENTINEL }), DEFAULT_STALE_SECONDS);
+  assert.ok(!live.decayed.some((d) => d.group === "suite-skip"), "a still-valid adjudication must NOT be reported as decay");
+  const liveSkip = live.adjudicated.find((a) => a.group === "suite-skip");
+  assert.ok(liveSkip, "a still-valid adjudication must stay in adjudicated[]");
+  assert.equal(liveSkip.state, "explained-absent", "the production condition (not prose) must still hold in the same fixture");
+  assert.equal(liveSkip.condition.exitCode, 0);
+  // ⛔ 已裁定 ≠ 从读数里消失：count / lastWrite 照旧输出，指向那组的真实末次写入。
+  assert.equal(liveSkip.lastWriteMs, Date.parse(OLD));
+
+  // ③ 生产声明本身的续期（无时钟依赖）：suite-skip 的裁定在场，且日期晚于旧的过期声明。
+  const prodSkip = MANIFEST[0].adjudicated.find((a) => a.group === "suite-skip");
+  assert.ok(prodSkip, "production MANIFEST must still carry the suite-skip adjudication");
+  assert.ok(
+    Date.parse(prodSkip.reviewAfter) > Date.parse("2026-11-22T00:00:00.000Z"),
+    `the suite-skip adjudication must be renewed past its 2026-11-22 expiry (got ${prodSkip.reviewAfter})`,
+  );
+
+  // ④ 判据面：CLI 不给 `--now` ⇒ 判定时刻 = 墙钟，读数必须与进程内墙钟读数逐组一致（⛔ 不是钉在 NOW_MS 上）。
+  const wall = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS); // 不传 nowMs ⇒ Date.now()
   const r = runCheckerUnpinned(dir, ["--json"]);
-  assert.equal(r.status, 1, `an expired adjudication must exit 1 without --now: ${r.stdout} ${r.stderr}`);
-  const out = JSON.parse(r.stdout);
-  assert.ok(out.decayedCount > 0, "expired adjudications must surface as decay, not vanish");
-  assert.equal(out.adjudicatedCount, liveGroups.length, "only still-valid adjudications stay in adjudicated[]");
-  const ft = out.carriers.find((c) => c.file === "fan-in-step-trace.jsonl");
-  const expired = ft.decayed.filter((d) => d.kind === "rate-stopped");
-  assert.deepEqual(expired.map((d) => d.group).sort(), expiredGroups, "every expired adjudication returns to decayed[]");
-  for (const d of expired) assert.match(d.detail ?? "", /expired at .* — re-review it/, `${d.group} must name the expiry, not a generic stop`);
+  assert.equal(r.status, wall.decayed.length > 0 ? 1 : 0, `exit code must follow the wall-clock reading: ${r.stdout} ${r.stderr}`);
+  const ft = JSON.parse(r.stdout).carriers.find((c) => c.file === "fan-in-step-trace.jsonl");
+  const cliDecayed = (ft.decayed ?? []).filter((d) => d.kind === "rate-stopped").map((d) => d.group).sort();
+  const wallDecayed = wall.decayed.filter((d) => d.kind === "rate-stopped").map((d) => d.group).sort();
+  assert.deepEqual(cliDecayed, wallDecayed, "without --now the CLI must judge at the wall clock, not at the fixture-pinned instant");
 
-  // 对照臂：同一份夹具钉死判定时刻（未过 reviewAfter）⇒ 0 腐烂。两者之差只能来自判定时刻。
+  // 对照臂：同一份夹具钉死判定时刻（NOW_MS，早于生产里所有 reviewAfter）⇒ 0 腐烂。两者之差只能来自判定时刻。
   const pinned = runChecker(dir, ["--json"]);
   assert.equal(pinned.status, 0, `the pinned twin must stay green: ${pinned.stdout} ${pinned.stderr}`);
   assert.equal(JSON.parse(pinned.stdout).decayedCount, 0);
