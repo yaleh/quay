@@ -742,6 +742,8 @@ test("ff-retry/AC4 — 状态失效：新的一次 merge-develop 失败 ⇒ 不�
   const first = runTagged([CAND], ctxAt());
   assert.deepEqual(first.kept, [CAND], "前置：ff-retry 资格成立时放行");
   assert.equal(relaxedEntry(first.entries, CAND)?.relaxed, true, "前置：relaxed:true");
+  dispatchLike(root, first.entries, CAND, NOW_MS);
+  assert.equal(readLedgerLines(root).length, 1, "前置：第一次放行写下一行账本");
 
   // 新的 fan-in 尝试记录了 merge-develop 失败 ⇒ 最新 outcome/step 不再是 ff。
   appendOutcome(root, ffFailureOutcome(CAND, { step: "merge-develop", ts: at(20) }));
@@ -752,6 +754,8 @@ test("ff-retry/AC4 — 状态失效：新的一次 merge-develop 失败 ⇒ 不�
   assert.deepEqual(second.kept, [], "不再用 ff-retry 资格放行");
   assert.equal(touchesEntry(second.entries, CAND).relaxBlockedBy, "overlap-shared", "保持 overlap-shared 阻塞");
   assert.equal(relaxedEntry(second.entries, CAND), null, "无 relaxed:true 条目");
+  dispatchLike(root, second.entries, CAND, NOW_MS);
+  assert.equal(readLedgerLines(root).length, 1, "账本不新增（仍是第一次放行那一行）");
 
   // 冲突 resolve + task tip 合入目标 + 最新 completed ⇒ 资格集移除该 id。
   runGit(root, ["merge", "-X", "theirs", "--no-edit", `task/${CAND}`]);
@@ -768,7 +772,7 @@ test("ff-retry/AC4 — 状态失效：新的一次 merge-develop 失败 ⇒ 不�
   assert.deepEqual(third.kept, [], "没有资格 ⇒ 不放行（配额这条读不到也不影响结论）");
   assert.equal(touchesEntry(third.entries, CAND).relaxBlockedBy, "overlap-shared", "首个不满足者仍是 overlap-shared");
 
-  console.log(`[ff-retry/AC4] 最新 step=merge-develop ⇒ kept=${JSON.stringify(second.kept)} ${touchesEntry(second.entries, CAND).relaxBlockedBy}`);
+  console.log(`[ff-retry/AC4] 最新 step=merge-develop ⇒ kept=${JSON.stringify(second.kept)} ${touchesEntry(second.entries, CAND).relaxBlockedBy}；账本行数=${readLedgerLines(root).length}（不新增）`);
   console.log(`[ff-retry/AC4] 合入目标后 git 领先=${taskBranchAheadOf(root, CAND, "develop")}；最新=${JSON.stringify(latestDone)}；资格集=${JSON.stringify(eligibleSet(root, [CAND]))}`);
 });
 
