@@ -2,7 +2,7 @@
 id: gap-meta-effectivecapacity
 title: throughput A/B carrier must emit per-arm effectiveCapacity (slot-hours /
   pool width / CPU PSI) so AC-983 is evaluable
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
