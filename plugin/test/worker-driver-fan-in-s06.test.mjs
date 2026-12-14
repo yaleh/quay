@@ -389,7 +389,7 @@ test("AC1 (gap-fan-in-subprocess-hang-timeout-recovery / gap-mech-fan-in-log-web
   // ⛔ ff 不在其中：P2 (gap-execution-loop-productization-p2-p4) 把 ff 持锁段 TS 模块化（worker-driver
   // import packages/quay/src/fan-in/ff-merge.ts，⛔ 不再 shell-out 到 bash fan-in-ff-merge.sh）——ff 是
   // 直接函数调用非 mechSh 子进程，改走「自定义步 A1 trace」路径（下方第二循环）。
-  for (const step of ["merge-develop", "anti-drift", "typecheck", "scoped-gate", "doc-check", "anti-drift-land", "ac-gate"]) {
+  for (const step of ["merge-develop", "anti-drift", "dead-set-check", "typecheck", "scoped-gate", "doc-check", "anti-drift-land", "ac-gate"]) {
     assert.ok(src.includes(`step("${step}"`), `step ${step} must go through the step() wrapper (begin/end + A1 trace)`);
   }
   // 自定义步（delta / flip-done / cleanup / ff）写 A1 过程日志 trace。
@@ -532,4 +532,81 @@ test("AC2 (负控制) — worktree 在位 ⇒ 原路径逐字不变（⛔ 即使
     rmSafe(worktree);
     rmSafe(root);
   }
+});
+
+// ── gap-worker-premerge-dead-set-check — fan-in 在 suite 之前的死集裸文件名判据 ─────────────────────
+// 不依赖 prompt 的机械兜底（worker prompt 的同一 argv 见 worker-driver.test.mjs）：step 位于
+// anti-drift 之后、suite-start 之前。三态如实（硬规则 3b：0/1/3 可区分，⛔ exit 3 与 pass 同形）：
+//   exit 0 ⇒ green；exit 1 ⇒ 秒级 red（点名死集脚本，suite 不启动）；exit 3 ⇒ not-evaluated 且继续进
+//   suite（全量 suite 的同一 --check 会再判一次）。非 quay 形态 worktree（无 plugin/scripts）⇒
+//   not-applicable。测试缝 `deadSetCheckCommand` 让三条臂都确定性可跑（⛔ 真跑全量判据）。
+// 末尾的 `--`：生产把 `--check --root <worktree>` 追加在命令后；`node -e` 若把这些当成自有 flag 会
+// 报 "either --check or --eval can be used, not both" ⇒ `--` 让它们成为脚本实参（stub 忽略即可）。
+const DEAD_SET_RED_STUB = [
+  "node", "-e",
+  "process.stderr.write('RED: referenced script(s) still in dead set: x-dead-script.ts\\n'); process.exit(1)",
+  "--",
+];
+const DEAD_SET_EXIT3_STUB = ["node", "-e", "process.stderr.write('NOT-EVALUATED: dead-set carrier absent\\n'); process.exit(3)", "--"];
+
+test("AC4 (gap-worker-premerge-dead-set-check) — dead-set-check step 位于 anti-drift 之后、suite-start 之前；exit 0 ⇒ green", async (t) => {
+  const m = makeMechRepo("deadset-green");
+  t.after(() => rmSafe(m.base));
+  const runId = "deadset-green-1";
+  const r = await runMechanicalFanIn(mechOpts(m, runId, { deadSetCheckCommand: ["node", "-e", "process.exit(0)", "--"] }));
+  assert.equal(r.outcome, "landed", `step=${r.step} reason=${r.reason}`);
+  const lines = fanInStepLog(m.repo, "gap-mfh", runId);
+  const steps = lines.map((l) => l.step);
+  const iAnti = steps.indexOf("anti-drift");
+  const iDead = steps.indexOf("dead-set-check");
+  const iSuite = steps.indexOf("suite-start");
+  assert.ok(iDead !== -1, `dead-set-check 步留痕（steps=${steps.join(",")}）`);
+  assert.ok(iAnti !== -1 && iAnti < iDead, `排在 anti-drift 之后（steps=${steps.join(",")}）`);
+  assert.ok(iSuite !== -1 && iDead < iSuite, `排在 suite-start 之前（steps=${steps.join(",")}）`);
+  assert.equal(lines[iDead].verdict, "green", "exit 0 ⇒ green（取值可区分）");
+});
+
+test("AC2 (gap-worker-premerge-dead-set-check) — exit 1 ⇒ 秒级 red，suite 不启动（⛔ 等全量 suite 才红）", async (t) => {
+  const m = makeMechRepo("deadset-red");
+  t.after(() => rmSafe(m.base));
+  const runId = "deadset-red-1";
+  const r = await runMechanicalFanIn(mechOpts(m, runId, { deadSetCheckCommand: DEAD_SET_RED_STUB }));
+  assert.equal(r.outcome, "red", `dead-set pin ⇒ red（got ${r.outcome} step=${r.step}）`);
+  assert.equal(r.step, "dead-set-check", "红步名 = dead-set-check");
+  assert.match(String(r.reason), /still in dead set: x-dead-script\.ts/, `reason 点名死集脚本（got ${r.reason}）`);
+  const lines = fanInStepLog(m.repo, "gap-mfh", runId);
+  const steps = lines.map((l) => l.step);
+  assert.ok(!steps.includes("suite-start"), `suite 未启动（steps=${steps.join(",")}）`);
+  const line = lines.find((l) => l.step === "dead-set-check");
+  assert.equal(line.exit, 1);
+  assert.equal(line.verdict, "red");
+  assert.ok(line.wall_ms < 5000, `dead-set 步本身墙钟 <5000ms（实测 ${line.wall_ms}ms）`);
+});
+
+test("AC2 负控制 (gap-worker-premerge-dead-set-check) — exit 3 ⇒ not-evaluated 且继续进 suite（⛔ 判 green、⛔ 拦下）", async (t) => {
+  const m = makeMechRepo("deadset-unknown");
+  t.after(() => rmSafe(m.base));
+  const runId = "deadset-unknown-1";
+  const r = await runMechanicalFanIn(mechOpts(m, runId, { deadSetCheckCommand: DEAD_SET_EXIT3_STUB }));
+  assert.equal(r.outcome, "landed", `exit 3 不拦截（got ${r.outcome} step=${r.step} reason=${r.reason}）`);
+  const lines = fanInStepLog(m.repo, "gap-mfh", runId);
+  const line = lines.find((l) => l.step === "dead-set-check");
+  assert.ok(line, "dead-set-check 步留痕");
+  assert.equal(line.exit, 3);
+  assert.equal(line.verdict, "not-evaluated", "exit 3 ⇒ not-evaluated（独立取值）");
+  assert.notEqual(line.verdict, "green", "⛔ 不得与 pass 同形");
+  assert.ok(lines.some((l) => l.step === "suite-start"), "继续进 suite（全量 suite 的同一 --check 再判一次）");
+});
+
+test("AC2 负控制 (gap-worker-premerge-dead-set-check) — 非 quay 形态 worktree（无 plugin/scripts）⇒ not-applicable（⛔ 与 green 同形）", async (t) => {
+  const m = makeMechRepo("deadset-na");
+  t.after(() => rmSafe(m.base));
+  const runId = "deadset-na-1";
+  // ⛔ 不传 deadSetCheckCommand：走生产缺省（按 worktree 是否 quay 形态决定跑/不跑）。
+  const r = await runMechanicalFanIn(mechOpts(m, runId));
+  assert.equal(r.outcome, "landed", `step=${r.step} reason=${r.reason}`);
+  const line = fanInStepLog(m.repo, "gap-mfh", runId).find((l) => l.step === "dead-set-check");
+  assert.ok(line, "dead-set-check 步仍留痕（⛔ 静默不写）");
+  assert.equal(line.verdict, "not-applicable");
+  assert.notEqual(line.verdict, "green", "⛔ 不得与 pass 同形");
 });

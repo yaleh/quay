@@ -6156,3 +6156,130 @@ test("goal-merge gap filing — a non-content infra red (pre-merge-commit hook f
     });
   } finally { gmCleanup(root); }
 });
+
+// ── gap-worker-premerge-dead-set-check — worker 退出前的死集裸文件名自检 ───────────────────────────
+// 事故（2026-12-13 `a219ccf90`）：worker 在测试里以字符串字面量 pin 了 `plugin/scripts` 的裸文件名，而
+// 该脚本在 `docs/analysis/dead-set-recomputed.json` 的死集里 ⇒ `registry-bare-filename-scan --check`
+// 只在 worker 退出后的全量 suite 才红，任务记 `exited-not-landed`、重派一整次会话（`04c104e06` 才修）。
+// 修法：把【同一 argv】放进两个 worker prompt 的 pre-merge 步骤（`preMergeNote` 的 (ii)）；机械 fan-in
+// 的同名步（不依赖 prompt 的兜底）在 `worker-driver-fan-in-s06.test.mjs` 断言。
+// 下面三测：AC1 = 两个 builder 的 argv 同源；AC2/AC3 = 用【真实载体副本】造的夹具跑 prompt 里那串 argv
+// 的三个退出态（0 / 1 / 3），⛔ 不手写假样本（硬规则 2 的零计数配套动作）。
+
+const DEAD_SET_MARKER = "a dead-set script is bare-pinned";
+// ⚠️ 夹具里的死集脚本名必须【运行时拼出】：写成裸文件名字面量，本文件自己就会被
+// registry-bare-filename-scan 判成「测试按裸文件名 pin 了死集脚本」——正是本任务要防的事故形态
+// （实测：写完夹具后对真 worktree 跑同一 argv 立即 exit 1，点名 proposal-convergence.ts）。
+const DEAD_SET_FIXTURE_SCRIPT = ["proposal", "convergence"].join("-") + ".ts";
+
+/** 从 prompt 里取出 dead-set 命令的【逐字】argv（反引号定界，worker 实际会照抄的那串）。 */
+function extractDeadSetArgv(prompt) {
+  const m = prompt.match(/run `([^`]*registry-bare-filename-scan\.ts --check --root [^`]+)`/);
+  assert.ok(m, "prompt embeds the dead-set check command inside backticks");
+  return m[1];
+}
+
+test("AC1 (能取假) — 创建/续做两个 prompt 都嵌入【同源解析】的 dead-set argv（preMergeNote 的退出前步骤）", () => {
+  const kernelArgv = kernelSiblingArgv("registry-bare-filename-scan.ts");
+  assert.ok(kernelArgv, "kernel sibling 解析出 registry-bare-filename-scan（源检出 ⇒ raw .ts）");
+  const createPrompt = buildWorkerPrompt("gap-x", "/r");
+  const contPrompt = buildContinueWorkerPrompt("gap-x", "/r", {
+    worktreePath: "/wt", branchCommits: 3, branchHeadSubject: "x", acChecked: 0, acTotal: 3, failureReason: "r",
+  });
+  // argv = fan-in 的 gateArgv 同一解析（kernelSiblingArgv）+ 与 fan-in 逐字相同的两个 flag。
+  assert.equal(
+    extractDeadSetArgv(createPrompt),
+    `${kernelArgv.join(" ")} --check --root <the worktree path you created in step 1>`,
+    "create prompt 的 argv：kernel 解析前缀 + --check --root <worktree>",
+  );
+  assert.equal(
+    extractDeadSetArgv(contPrompt),
+    `${kernelArgv.join(" ")} --check --root /wt`,
+    "continue prompt 的 argv：同形状，worktree 是【真路径】（AC2 靠它逐字执行）",
+  );
+  // 按位置判（硬规则 2）：步骤在 pre-merge note 内、排在 anti-drift note 之前。
+  for (const [label, prompt] of [["create", createPrompt], ["continue", contPrompt]]) {
+    const iPre = prompt.indexOf("before exiting, do the pre-merge");
+    const iCmd = prompt.indexOf("registry-bare-filename-scan.ts --check --root");
+    const iAnti = prompt.indexOf("ALSO before exiting, run the SAME anti-drift");
+    assert.ok(iPre !== -1 && iCmd > iPre, `${label}: dead-set step 在 pre-merge note 内（按位置）`);
+    assert.ok(iAnti === -1 || iCmd < iAnti, `${label}: dead-set 步骤排在 anti-drift note 之前`);
+    assert.ok(prompt.indexOf(DEAD_SET_MARKER, iCmd) > iCmd, `${label}: exit 1 的处置紧跟该 argv`);
+    assert.match(prompt.slice(iCmd), /exit 3 ⇒ not-evaluated/, `${label}: exit 3 如实标 not-evaluated（⛔ 当 pass）`);
+  }
+});
+
+/** 事故形态夹具：把【真实载体】复制成最小 quay 形态树（四个 known-sample 各一，⛔ 不手写假样本），
+ *  再可选地写入死集载体与那个「按裸文件名 pin 死集脚本」的测试文件（= `a219ccf90` 的形态）。 */
+function makeDeadSetFixture(tag, { writeDeadSet = true, writePin = true } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `deadset-${tag}-`));
+  for (const rel of [
+    "plugin/scripts/quay-deliver.ts",
+    "plugin/scripts/supervisor-bus-identity.sh",
+    "plugin/scripts/drivable-workspace-check.ts",
+    "plugin/scripts/drivable-workspace-check.sh",
+    "plugin/scripts/suite-slot-lib.sh",
+    "plugin/scripts/loadbearing-test-gate.ts",
+    "plugin/scripts/anti-gaming-guard.sh",
+    "plugin/scripts/proposal-convergence.ts",
+    "plugin/test/plugin-packaging.test.mjs",
+    "scripts/test.sh",
+    ".quay/config.yml",
+  ]) {
+    const to = path.join(root, rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, rel), to);
+  }
+  if (writeDeadSet) {
+    fs.mkdirSync(path.join(root, "docs", "analysis"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs", "analysis", "dead-set-recomputed.json"),
+      `${JSON.stringify({ before: { deadCount: 1, dead: [DEAD_SET_FIXTURE_SCRIPT] }, after: { deadCount: 1, dead: [DEAD_SET_FIXTURE_SCRIPT] } }, null, 2)}\n`,
+      "utf8",
+    );
+  }
+  if (writePin) {
+    fs.writeFileSync(path.join(root, "plugin", "test", "incident-shape.test.mjs"),
+      'import test from "node:test";\n' +
+      'import assert from "node:assert/strict";\n' +
+      'test("pins a dead-set script by bare filename", () => {\n' +
+      `  const script = "${DEAD_SET_FIXTURE_SCRIPT}";\n` +
+      "  assert.ok(script.length > 0);\n" +
+      "});\n", "utf8");
+  }
+  return root;
+}
+
+/** 用【continue prompt 里那串逐字 argv】在给定 root 上跑一次（worktree 路径 = 被测 root）。 */
+function runDeadSetStepOn(root) {
+  const prompt = buildContinueWorkerPrompt("gap-x", REPO_ROOT, {
+    worktreePath: root, branchCommits: 1, branchHeadSubject: "x", acChecked: 0, acTotal: 1, failureReason: "r",
+  });
+  const argv = extractDeadSetArgv(prompt).split(" ");
+  const t0 = Date.now();
+  const r = spawnSync(argv[0], argv.slice(1), { encoding: "utf8" });
+  return { ...r, wallMs: Date.now() - t0 };
+}
+
+test("AC2/AC3 (能取假) — 同一 argv：干净 worktree exit 0；事故形态夹具 exit 1 且点名死集脚本、墙钟 <5000ms", (t) => {
+  const clean = runDeadSetStepOn(REPO_ROOT);
+  assert.equal(clean.status, 0, `干净 worktree ⇒ exit 0（got ${clean.status} / ${clean.stderr || clean.stdout}）`);
+
+  const fixture = makeDeadSetFixture("incident");
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const red = runDeadSetStepOn(fixture);
+  assert.equal(red.status, 1, `死集 pin ⇒ exit 1（got ${red.status} / ${red.stderr || red.stdout}）`);
+  assert.match(
+    red.stderr,
+    /RED: referenced script\(s\) still in dead set: proposal-convergence\.ts/,
+    "exit 1 的 stderr 点名死集脚本（⛔ 只报「红」不点名）",
+  );
+  assert.ok(red.wallMs < 5000, `墙钟必须在 worker 回合内（实测 ${red.wallMs}ms < 5000ms）`);
+
+  // 负控制：读不出死集载体 ⇒ exit 3（not-evaluated），⛔ 不得与 pass（0）或 red（1）同形。
+  const noCarrier = makeDeadSetFixture("no-carrier", { writeDeadSet: false, writePin: false });
+  t.after(() => fs.rmSync(noCarrier, { recursive: true, force: true }));
+  const unknown = runDeadSetStepOn(noCarrier);
+  assert.equal(unknown.status, 3, `死集载体缺失 ⇒ exit 3（got ${unknown.status} / ${unknown.stderr || unknown.stdout}）`);
+  assert.match(unknown.stderr, /NOT-EVALUATED: docs\/analysis\/dead-set-recomputed\.json absent/, "exit 3 的措辞 = not-evaluated（⛔ pass）");
+});

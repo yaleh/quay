@@ -484,6 +484,10 @@ export interface MechanicalFanInOptions {
   scopedGateCacheFile?: string;
   /** fan-in 编排脚本目录（测试缝）；缺省 = <worktree>/plugin/scripts（自举：本分支的编排脚本自验）。 */
   scriptsDir?: string;
+  /** dead-set 裸文件名自检命令（测试缝，gap-worker-premerge-dead-set-check）；缺省 =
+   *  gateArgv("registry-bare-filename-scan.ts")。给了它 ⇒ 无条件跑（⛔ 不再按 worktree 是否 quay 形态
+   *  跳过：显式给了命令就是「该判」的声明）。 */
+  deadSetCheckCommand?: string[];
   /** ff-merge TS 模块路径（测试缝，hermetic 仓库 worktree 无 packages/quay/src ⇒ 测试显式传 FF_MERGE_MODULE）；
    *  生产不传 ⇒ 走静态字面量动态 import "packages/quay/src/fan-in/ff-merge.ts"（源树相对解析；shipped
    *  bundle 由 coreSrcAliasPlugin 内联——gap-resolve-kernel-src-module-strip-types-node-modules）。 */
@@ -3931,6 +3935,8 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   const classify = gateArgv("select-static-checks-for-touches.ts");
   const typecheck = gateArgv("fan-in-ts-typecheck-gate.ts");
   const acGate = gateArgv("fan-in-ac-completion-gate.ts");
+  // gap-worker-premerge-dead-set-check：worker 退出前的同一 argv（prompt 的 deadSetStep 同源）。
+  const deadSet = gateArgv("registry-bare-filename-scan.ts");
 
   // gap-mechanical-fan-in-red-lock-times-null：失败结果在【release 之后】才读锁时间（同成功路径
   // :3625 的时机）——⛔ 不能在 try 内 return 时就地读（release 事件尚未落盘 ⇒ lockHoldSecs 恒 null），
@@ -4582,6 +4588,37 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // 3. anti-drift Touches 核对（HARD FAIL ⇒ red）。
     a = await step("anti-drift", [...antiDrift, "--task", task, "--worktree", worktree, "--merge-target", mergeTarget], 120_000);
     if (!a.ok) return fail("anti-drift", a);
+
+    // 3b. 死集裸文件名自检（gap-worker-premerge-dead-set-check）——不依赖 prompt 的机械兜底。
+    //     事故形态（2026-12-13 `a219ccf90`）：worker 在测试里以字符串字面量 pin 了 `plugin/scripts` 的裸
+    //     文件名，而该脚本在 `docs/analysis/dead-set-recomputed.json` 的死集里 ⇒ `--check` 只在 worker
+    //     退出后的全量 suite 才红，任务记 exited-not-landed，重派一整次会话（`04c104e06` 才修）。
+    //     `registry-bare-filename-scan --check` 是 whole-store 判据（runner-static-gate 的 change 档另有
+    //     `--check-delta`，但 scoped 门只在它被选择器选中时才跑）；本步在 suite 之前跑同一 argv，
+    //     ~1s 就能点名死集脚本。三态如实（硬规则 3b）：
+    //       exit 0 ⇒ green；exit 1 ⇒ 秒级 red（stderr 点名）；
+    //       exit 3 ⇒ not-evaluated（死集/配置载体缺失或解析不出）——记录可区分取值，⛔ 不拦、也⛔ 不与
+    //                pass 同形（全量 suite 的同一 `--check` 会再判一次并落 STATIC_CHECK_NOT_EVALUATED）；
+    //       非 quay 形态树（worktree 没有该扫描器的脚本体）⇒ not-applicable（该扫描面不存在）。
+    {
+      const dsT0 = Date.now();
+      // 这里的拼接判的是【被判 worktree 自己】是不是 quay 形态树（第三方项目没有 plugin/scripts ⇒
+      // not-applicable），⛔ 不是 kernel sibling 解析——kernel 侧已由上面的 `deadSet`（gateArgv →
+      // kernelSiblingArgv → resolveKernelSibling）解析，本行只问「这棵树里有没有那个脚本体」。
+      const dsScanner = path.join(worktree, "plugin", "scripts", "registry-bare-filename-scan.ts");  // kernel-sibling-dev-tree-only: dev-tree-only — 判被判 worktree 是否 quay 形态树（第三方项目无 plugin/scripts ⇒ not-applicable），非 kernel sibling 解析（kernel 侧由 deadSet 经 resolveKernelSibling 解析）。
+      const dsExplicit = opts.deadSetCheckCommand !== undefined;
+      if (!dsExplicit && !fs.existsSync(dsScanner)) {
+        const reason = "no plugin/scripts/registry-bare-filename-scan.ts in the worktree — not a quay-shaped tree, nothing to judge";
+        const durMs = Date.now() - dsT0;
+        appendFanInStepTrace(root, task, runId, "dead-set-check", "end", { ok: true, verdict: "not-applicable", reason, durationMs: durMs });
+        trace({ step: "dead-set-check", exit: 0, wall_ms: durMs, ok: true, verdict: "not-applicable", reason });
+      } else {
+        const ds = await step("dead-set-check", [...(opts.deadSetCheckCommand ?? deadSet), "--check", "--root", worktree], 120_000, (r) => ({
+          verdict: r.ok ? "green" : r.status === 3 ? "not-evaluated" : "red",
+        }));
+        if (!ds.ok && ds.status !== 3) return fail("dead-set-check", ds);
+      }
+    }
 
     // 4. delta 断言面判定（doc-only 跳过 suite，code 跑 suite；判不出 fail-closed 跑 suite）。
     const deltaT0 = Date.now();
