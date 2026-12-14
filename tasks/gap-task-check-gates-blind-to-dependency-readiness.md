@@ -181,13 +181,6 @@ $ for d in packages/*/; do npx tsc --noEmit -p "$d"; done   # 四个包全绿
 
 该轴仍暗,理由:本改动只在既有 check() 里增加一条只读判据并复用既有 judgeDeps，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。
 
-## Blocker
-
-**2026-12-13T18:03:02.136Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
-- run_id：wk-prod-anchor
-
 ## Needs-Human
 
 **执行 2026-12-13T19:43:57.221Z — 停派终止（失败无法归因，⛔ 不再重派）**

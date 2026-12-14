@@ -77,3 +77,11 @@ REAL LANDING：把事故测试形态放进一个真实 worktree，worker 的 pre
 - plugin/scripts/worker-fan-in.ts
 - plugin/test/worker-driver.test.mjs
 - plugin/test/worker-driver-fan-in-s06.test.mjs
+
+## Blocker
+
+**2026-12-14T06:13:06.617Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/718 files) — static-check red — failed checkers: kernel-sibling-resolution-check(exit=1) (0 tests executed) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-worker-premerge-dead-set-check~wk-prod-anchor~1797228532836-66f00c.log
+- run_id：wk-prod-anchor
+- session_id：c75596e6-7d9f-4594-aa84-7fd413f3ab2c
