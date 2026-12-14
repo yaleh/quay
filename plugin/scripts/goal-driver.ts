@@ -66,6 +66,10 @@ import { defaultDriverConfig, loadDriverConfig, DRIVERS_CONFIG_REL } from "./dri
 // G7（缺口计算）：task→AC 关联字段 goal_ac 的单一读取路径（parseFrontmatterCompletely +
 // frontmatterStatus / frontmatterGoalAc 投影，⛔ 不在本文件另写一份 frontmatter 解析）。
 import { parseFrontmatterCompletely, frontmatterStatus, frontmatterGoalAc } from "./task-schema.ts";
+// 读面权威（gap-task-store-read-authority-develop-ref）：`readTaskFacts` 的 status 与 store 读面
+// （`task_get` / `task_list`）**同一个读取器**——merge-target ref。kernel 叶子两层都可 import，
+// ⛔ 本文件不另写一份「从哪个载体读 status」的判断（硬规则 5b）。
+import { readTaskFilesAtRef, resolveReadAuthority } from "../../packages/quay/src/kernel/task-read-authority.ts";
 // GOAL-031 ①：task 状态词表消费插件树正本 task-status.ts（TASK_STATUS.NEEDS_HUMAN），⛔ 不在本文件
 // 另写一份 "needs-human" 生命周期字面量（硬规则 5b）。⚠️ GOAL-AC 的 status 字段是【另一套词表】
 // （active/achieved/needs-human，在域 AC 集合处），与本 import 无关，绝不在此替换。
@@ -971,7 +975,20 @@ export interface TaskFact {
 
 /** 读 tasks/*.md → 每条 { id, status, goalAc, mtimeMs }。⛔ 读不到 tasks 目录（不存在 / 读失败）⇒ null，
  * 与「零任务」不同形（硬规则 3b：读不懂输入不得返回空数组冒充「没有任务」）。单文件读失败跳过该条
- *  （best-effort，不冒充「该任务无 goal_ac」，也不让一条坏文件拖垮整个缺口读数）。 */
+ *  （best-effort，不冒充「该任务无 goal_ac」，也不让一条坏文件拖垮整个缺口读数）。
+ *
+ *  ── 读面权威（gap-task-store-read-authority-develop-ref，人 2026-12-15 裁定 C=(a)）──────────────
+ *  `status`（以及同一载体上的 `goalAc`）取自 **merge-target ref**，用的是 store 读面（`task_get` /
+ *  `task_list`）**同一个读取器** `packages/quay/src/kernel/task-read-authority.ts`：
+ *   · ref 上存在该 id           ⇒ status/goalAc 取自 ref；
+ *   · ref 上不存在（新立案未传播）⇒ status = null（`absent-on-merge-target`），⛔ 不拿盘上值顶上；
+ *   · ref 不可读                ⇒ status = null（`not-evaluated`），⛔ 不拿盘上值顶上。
+ *  这两态在 `TaskFact` 上都是 `status: null`：`isTractionStatus(null)` 为假 ⇒ 该任务不构成牵引。
+ *  ⛔ 这不是「读不到就当作没有任务」——任务是有的（id 在盘上），只是它的**状态**在权威载体上还没有
+ *  值；缺口读数因此也不会把「未传播」误读成「已就绪」。工作区没声明 merge target
+ *  （`resolveReadAuthority().active === false`，例如 temp-dir 单测）⇒ 逐条读盘，与今日逐字相同。
+ *
+ *  `mtimeMs` 仍取自**盘上文件**：它是「这一轮之后有没有新文件落盘」的核对口径，ref 上没有 mtime。 */
 export async function readTaskFacts(dataRoot: string): Promise<TaskFact[] | null> {
   const dir = path.join(dataRoot, "tasks");
   let files: string[];
@@ -980,22 +997,50 @@ export async function readTaskFacts(dataRoot: string): Promise<TaskFact[] | null
   } catch {
     return null;
   }
+  const authority = resolveReadAuthority(dir);
+  const batch = authority.active ? readTaskFilesAtRef(authority) : null;
   const out: TaskFact[] = [];
-  for (const f of files) {
-    const id = f.slice(0, -".md".length);
-    const file = path.join(dir, f);
-    let raw: string;
+  // The id set is the UNION of the working tree and the authoritative carrier: a task that exists
+  // on the merge target but not in this checkout is still a task (the checkout being behind is the
+  // very divergence this task is about). A ref-only id carries `mtimeMs: null` — ⛔ not 0 (that
+  // would fake "long ago").
+  const ids = new Set<string>(files.map((f) => f.slice(0, -".md".length)));
+  if (batch !== null && batch.kind === "ok") {
+    for (const id of batch.files.keys()) ids.add(id);
+  }
+  for (const id of ids) {
+    const file = path.join(dir, `${id}.md`);
+    let raw: string | null = null;
     let mtimeMs: number | null = null;
     try {
       raw = fs.readFileSync(file, "utf8");
       mtimeMs = fs.statSync(file).mtimeMs;
     } catch {
+      // Absent from the working tree (ref-only id) — the disk part stays null.
+      raw = null;
+      mtimeMs = null;
+    }
+    const diskFm = (() => {
+      if (raw === null) return null;
+      const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      return m ? parseFrontmatterCompletely(m[1]) : null;
+    })();
+    if (batch !== null) {
+      const refText = batch.kind === "ok" ? batch.files.get(id) : undefined;
+      if (refText !== undefined) {
+        const m = refText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        if (!m) continue;
+        const fm = parseFrontmatterCompletely(m[1]);
+        out.push({ id, status: frontmatterStatus(fm), goalAc: frontmatterGoalAc(fm), mtimeMs });
+        continue;
+      }
+      // Not on the carrier (absent-on-merge-target / not-evaluated): NO status value. The task's
+      // identity / goal linkage still come from the working tree — only `status` is authoritative.
+      out.push({ id, status: null, goalAc: diskFm === null ? null : frontmatterGoalAc(diskFm), mtimeMs });
       continue;
     }
-    const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (!m) continue;
-    const fm = parseFrontmatterCompletely(m[1]);
-    out.push({ id, status: frontmatterStatus(fm), goalAc: frontmatterGoalAc(fm), mtimeMs });
+    if (diskFm === null) continue;
+    out.push({ id, status: frontmatterStatus(diskFm), goalAc: frontmatterGoalAc(diskFm), mtimeMs });
   }
   return out;
 }
