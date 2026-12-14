@@ -963,3 +963,49 @@ test("shard mode CLI — a FAILING file inside a shard is red, but the certifica
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ══ gap-fan-in-failure-signature-empty-marker-absorbs-tap — the scheduler emission point (AC4) ══════
+// The scheduler is the PRODUCTION DEFAULT since 2026-08-31, so a token written only by the reporter's
+// legacy/LPT path would be dark exactly where it matters — the same one-sided fix
+// gap-suite-scheduler-perfile-cpu-emitter-missing punished. Both arms are read from a REAL run.
+test("AC4 — the unified scheduler writes the failure sidecar for the FAILING file only, from the shared helpers", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sched-failure-token-"));
+  try {
+    const okFile = path.join(dir, "oktoken.test.mjs");
+    const badFile = path.join(dir, "badtoken.test.mjs");
+    fs.writeFileSync(okFile, 'import { test } from "node:test";\ntest("passes", () => {});\n');
+    fs.writeFileSync(
+      badFile,
+      'import { test } from "node:test";\nimport assert from "node:assert";\n'
+      + 'test("fails", () => { assert.ok(false, "ratchet: ChatMessagesPane 855 > 853"); });\n',
+    );
+    // Same env scrubs as the pass/fail-neutral probe above: NODE_TEST_* (nested-runner marker) and
+    // QUAY_SUITE_SHARD* (a suite run under sharding would send every inner scheduler into shard mode).
+    const childEnv = { ...process.env };
+    for (const k of Object.keys(childEnv)) {
+      if (k.startsWith("NODE_TEST_") || k.startsWith("QUAY_SUITE_SHARD")) delete childEnv[k];
+    }
+    const r = spawnSync(
+      process.execPath,
+      ["--no-warnings", "--experimental-strip-types", SCHEDULER_CLI,
+        "--root", dir, "--main-root", dir,
+        "--serial-concurrency", "1", "--lowconc-concurrency", "1", "--main-concurrency", "2",
+        "--groups", "product,engine"],
+      { input: `${okFile}\n${badFile}\n`, encoding: "utf8", env: childEnv },
+    );
+    assert.equal(r.status, 1, `one failing file ⇒ exit 1 (stderr: ${r.stderr})`);
+    const badLines = r.stderr.split("\n").filter((l) => l.startsWith("__PERFILE_FAILURE__") && l.includes(badFile));
+    assert.equal(badLines.length, 1, `exactly ONE failure sidecar for the failing file, got ${JSON.stringify(badLines)}\nstderr: ${r.stderr}`);
+    assert.match(badLines[0], /failure=ratchet: ChatMessagesPane 855 > 853$/,
+      `the token must be the assertion text, got ${JSON.stringify(badLines[0])}`);
+    const okLines = r.stderr.split("\n").filter((l) => l.includes(okFile) && l.includes("failure="));
+    assert.deepEqual(okLines, [], `a passing file must never carry failure=, got ${JSON.stringify(okLines)}`);
+    // ⛔ the `__PERFILE__` line's own contract is untouched (other consumers' anchored regexes).
+    for (const l of r.stderr.split("\n")) {
+      if (!l.startsWith("__PERFILE__ ")) continue;
+      assert.doesNotMatch(l, /failure=/, `the __PERFILE__ line's contract must not change: ${l}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
