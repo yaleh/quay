@@ -13,7 +13,7 @@ extra:
 ## Finding
 
 `ff`（fast-forward 落地）失败后，任务回到 ready 池，被 `touchesDisjointOrAged` 饿了 **87.6 小时**
-才被重新派发。这不是 ff 本身慢，而是「重派被文件重叠谓词无限期挡住」。
+（= 5257 分钟重试等待）才被重新派发。这不是 ff 本身慢，而是「重派被文件重叠谓词无限期挡住」。
 
 ### 一、生产链路（逐字读数）
 
@@ -25,16 +25,23 @@ extra:
 | 2026-12-12T04:02:13 | 下一次 `merge-develop` 开始（距上一次 ff 失败 **5242 分钟 = 87.4h**） | `.quay/fan-in-step-trace.jsonl` |
 | 2026-12-12T04:15:59 | `ff-escalation-resolved` | `.quay/fan-in-ff-escalations.jsonl` |
 
-任务：`gap-ac443-codex-resident-create-catalog-mismatch`（ccu），5 次 fan-in 尝试，cycle 5300 分钟，
+任务：`gap-ac443-codex-resident-create-catalog-mismatch`（ccu），5 次 fan-in 尝试（`merge-develop`
+step-begin 计数），cycle 5300.3 分钟（首条 `worker-round` 记录 → `ff-escalation-resolved`），
 其中 **5257 分钟是重试等待**。
 
 ### 二、机制（为什么 aging 没救它）
 
-- 判定点：`plugin/scripts/driver-filters.ts:630` 的 `touchesDisjointOrAged` → `judgeLiveRelax`（`:450`）。
-- 放宽条件是五条合取；其中第⑤条 `overlap-shared`（`:496`）要求**重叠面全部**落在 `shared_files` 白名单内。
-- ccu 的 `loop.touches_relax:`（`.quay/config.yml`）= `mode: shadow`，`shared_files` **只有一项**：
-  `scripts/suite-duration-baseline.tsv`。
-- 该任务的重叠面是 `server/modules/providers/**` 的**源码** ⇒ 不在白名单 ⇒ `wouldRelax=false` ⇒ 永不放行。
+- 判定点：`plugin/scripts/driver-filters.ts:630` 的 `touchesDisjointOrAged`；
+  live 放宽判据是 `judgeLiveRelax`（`:450`），shadow **标注**判据是 `judgeRelaxCandidate`（`:403`）
+  ——ccu 正处 `mode: shadow`，故载体里留下的是后者写下的 `wouldRelax` / `relaxBlockedBy`。
+- 放宽条件是五条合取；其中第⑤条 `overlap-shared`（shadow 标注路径 `:429-431`；live 路径的同形判据
+  `:496`）要求**重叠面全部**落在 `shared_files` 白名单内。
+- ccu 的 `loop.touches_relax:`（`.quay/config.yml`，`touches_relax:` 在 `:90`、`mode: shadow` 在 `:91`）
+  的 `shared_files`（`:94-95`）**只有一项**：`scripts/suite-duration-baseline.tsv`。
+- 该任务在 `waitedMinutes=5225` 那一刻的重叠面是**单个文件**
+  `server/shared/tests/architecture-ratchet.baseline.json`（`filter_trace.overlapFiles` 逐字；该文件本身
+  就在这个任务的 `## Touches` 里）⇒ 不在白名单 ⇒ `wouldRelax=false`、`relaxBlockedBy=overlap-shared`
+  ⇒ 永不放行。
 - `waitedMinutes=5225` 远大于 `after_minutes: 30`，说明 **"等得够久"这一条早已满足**；卡住的是白名单，
   不是等待时长。⇒ 单纯延长 `after_minutes` 不会有任何效果。
 
@@ -43,8 +50,9 @@ extra:
 #### A. 按**任务状态**放宽（推荐但待裁定）
 
 判据形状：在 `judgeLiveRelax` 的短路链里增加一条与 `overlap-shared` 并列的短路——
-**候选任务的分支相对 mergeTarget 已有提交**（`taskBranchHasCommits(root,id) === true`，该函数已存在，
-`worker-driver.ts:6331` 已在用）⇒ 视为「重派一个已开工任务」，允许重叠。
+**候选任务的分支相对 mergeTarget 已有提交**（`taskBranchHasCommits(root,id) === true`，该函数已存在：
+定义 `plugin/scripts/worker-driver.ts:1539`，现有一处调用 `:6569` 的「resume-fan-in」判定）⇒ 视为
+「重派一个已开工任务」，允许重叠。
 理由：这类任务不是"新开一条冲突面"，而是"把已有产出落地"；它已经过一到多轮 fan-in，重叠是既有事实，
 不是新引入的风险。名额仍受 `max_relaxed_inflight` 约束。
 
@@ -56,8 +64,8 @@ extra:
 
 把热点源码白名单化。**有回滚前科**：ccu `.quay/config.yml:75-81` 逐字记录，第 7 次放宽派发
 （`codebuddy-skills-plugin-roots-and-mcp-scopes`，waited 241m）以
-`merge-develop: CONFLICT (content): Merge conflict in scripts/suite-duration-baseline.tsv` 失败，
-随后 `mode` 从 `live` 回滚到 `shadow`。⇒ 这条方向已被生产证据否决过一次。
+`merge-develop: CONFLICT (content): Merge conflict in scripts/suite-duration-baseline.tsv` 失败
+（冲突文件名在该段第 `:77` 行），随后 `mode` 从 `live` 回滚到 `shadow`。⇒ 这条方向已被生产证据否决过一次。
 
 #### C. 饥饿上报（零风险，但不解决 87h）
 
@@ -71,15 +79,19 @@ extra:
 
 ## Acceptance Criteria
 
-- [ ] AC1 链路可从载体一条命令复现：`node -e "..."`（见 §一）逐字打印 5 个时刻与 87.4h 差值；
-      输出贴进 §Verification。
-- [ ] AC2 三个方向**不等权**且 A 被显式标注「推荐但待裁定」：
-      `grep -c '推荐但待裁定' tasks/gap-fan-in-ff-failure-touches-starvation.md` 打印 `1`。
+- [ ] AC1 链路可从载体一条命令复现：`node -e "..."`（见 §Verification 的完整命令）逐字打印 5 个时刻与
+      87.4h 差值；输出贴进 §Verification。
+- [ ] AC2 三个方向**不等权**且 A 被显式标注「推荐但待裁定」：把计数范围限定在 `## Acceptance Criteria`
+      之前的正文（原命令对全文件计数会把 AC 自身对这个字符串的引用也算进去），
+      `sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-starvation.md | grep -c '推荐但待裁定'`
+      打印 `1`。
 - [ ] AC3 方向 B 的否决理由可核：正文点名 `.quay/config.yml` 的回滚段与冲突文件名
       （`grep -c 'suite-duration-baseline.tsv' tasks/gap-fan-in-ff-failure-touches-starvation.md` ≥ 1），
-      且给出该文件在 ccu 配置里的行号区间。
+      且给出该文件在 ccu 配置里的行号区间（`shared_files` 条目 `:94-95`；回滚段 `:75-81`，冲突文件名 `:77`）。
 - [ ] AC4 待裁定问题收敛为一句话，且**只问一件事**（放宽或放宽）：正文 §四 的句子逐字可引，
-      `grep -c '是否允许' tasks/gap-fan-in-ff-failure-touches-starvation.md` 打印 `1`。
+      计数同样限定在 AC 段之前，
+      `sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-starvation.md | grep -c '是否允许'`
+      打印 `1`。
 
 ## Definition of Done
 
@@ -91,6 +103,101 @@ extra:
 - [ ] 裁定请求已明确交给人：正文 §四 的问题句 + 本任务停在 needs-human（由人裁定 A 是否放行），
       ⛔ 不由执行者自行选择方向。
 
+## Verification
+
+载体不在本工作区：ccu = `/data/home/yale/work/claudecodeui`（命令里 `CCU_ROOT` 缺省即该路径）。
+
+### AC1 —— 生产链路一条命令复现
+
+```bash
+node -e "const fs=require('fs'),R=process.env.CCU_ROOT||'/data/home/yale/work/claudecodeui',T='gap-ac443-codex-resident-create-catalog-mismatch',J=f=>fs.readFileSync(R+'/.quay/'+f,'utf8').trim().split('\n').map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(Boolean),H=(a,b)=>((Date.parse(b)-Date.parse(a))/3600000).toFixed(1),M=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000),C=(a,b)=>((Date.parse(b)-Date.parse(a))/60000).toFixed(1);const S=J('fan-in-step-trace.jsonl').filter(r=>r.task===T),ff=S.filter(r=>r.step==='ff'&&r.event==='step-end'&&r.ok===false),md=S.filter(r=>r.step==='merge-develop'&&r.event==='step-begin'),next=md.find(r=>Date.parse(r.ts)>Date.parse(ff[1].ts)),WR=J('worker-round.jsonl'),W=WR.map(r=>[r.ts,(r.filter_trace||[]).find(e=>e.task===T&&e.filter==='touchesDisjointOrAged'&&e.blocker!==T)]).filter(x=>x[1])[0],W0=WR.find(r=>(r.filter_trace||[]).some(e=>e.task===T)),E=J('fan-in-ff-escalations.jsonl').find(r=>r.taskId===T&&r.event==='ff-escalation-resolved');console.log('1 ff#1 step-end ok=false         '+ff[0].ts);console.log('2 ff#2 step-end ok=false         '+ff[1].ts);console.log('3 worker-round touches-blocked   '+W[0]+'  waitedMinutes='+W[1].waitedMinutes+'  relaxBlockedBy='+W[1].relaxBlockedBy);console.log('4 next merge-develop step-begin  '+next.ts);console.log('5 ff-escalation-resolved         '+E.ts);console.log('delta ff#2 -> merge-develop = '+H(ff[1].ts,next.ts)+'h ('+M(ff[1].ts,next.ts)+' min); ff#1 -> merge-develop = '+H(ff[0].ts,next.ts)+'h ('+M(ff[0].ts,next.ts)+' min)');console.log('merge-develop attempts = '+md.length+'; cycle(first worker-round -> escalation-resolved) = '+C(W0.ts,E.ts)+' min')"
+```
+
+原始输出（2026-12-14 读数）：
+
+```text
+1 ff#1 step-end ok=false         2026-12-08T12:37:46.857Z
+2 ff#2 step-end ok=false         2026-12-08T12:40:10.085Z
+3 worker-round touches-blocked   2026-12-12T03:00:58.345Z  waitedMinutes=5225  relaxBlockedBy=overlap-shared
+4 next merge-develop step-begin  2026-12-12T04:02:13.325Z
+5 ff-escalation-resolved         2026-12-12T04:15:59Z
+delta ff#2 -> merge-develop = 87.4h (5242 min); ff#1 -> merge-develop = 87.4h (5244 min)
+merge-develop attempts = 5; cycle(first worker-round -> escalation-resolved) = 5300.3 min
+```
+
+### AC3 —— 方向 B 的行号区间（ccu 配置）
+
+```bash
+grep -n 'suite-duration-baseline\.tsv\|^  touches_relax:\|^    mode:\|^    shared_files:' /data/home/yale/work/claudecodeui/.quay/config.yml
+```
+
+原始输出：
+
+```text
+71:  # scripts/suite-duration-baseline.tsv in ## Touches (every new test file appends a duration row),
+77:  # "merge-develop: CONFLICT (content): Merge conflict in scripts/suite-duration-baseline.tsv"
+90:  touches_relax:
+91:    mode: shadow
+94:    shared_files:
+95:      - scripts/suite-duration-baseline.tsv
+```
+
+回滚段逐字（`sed -n '75,81p'`）：
+
+```text
+  # ROLLED BACK to shadow 2026-12-11: relaxed dispatch #7 (codebuddy-skills-plugin-roots-and-mcp-
+  # scopes @ 2026-12-10T19:23:22Z, waited 241m) failed its round with
+  # "merge-develop: CONFLICT (content): Merge conflict in scripts/suite-duration-baseline.tsv"
+  # (fan-in-codebuddy-skills-plugin-roots-and-mcp-scopes-wk-prod-anchor.log @ 19:30:19Z) — the
+  # standing rollback trigger. Observation window covered only the first 5 ledger records; #6/#7
+  # were appended afterwards. Keep after_minutes/quota as-is for a future re-enable decision.
+  # NB: mode lives HERE; worker-control.json has no `mode` key (it only carries
+```
+
+### §二 的源码锚点（本仓库，2026-12-14 develop 读数）
+
+```bash
+grep -n 'export const touchesDisjointOrAged\|function judgeRelaxCandidate\|function judgeLiveRelax\|  if (!overlapsAllShared(overlaps' plugin/scripts/driver-filters.ts
+grep -n 'export function taskBranchHasCommits\|taskBranchHasCommits(opts.root, opts.taskId)' plugin/scripts/worker-driver.ts
+```
+
+原始输出：
+
+```text
+403:function judgeRelaxCandidate(
+429:  if (!overlapsAllShared(overlaps, state.config.shared_files)) {
+450:function judgeLiveRelax(id: string, state: RelaxRoundState, ctx: FilterContext): RelaxAnnotation {
+496:  if (overlapsAllShared(overlaps, state.config.shared_files)) {
+630:export const touchesDisjointOrAged: TaskFilter = {
+1539:export function taskBranchHasCommits(root: string, taskId: string): boolean | null {
+6569:  if (paths.length > 0 && paths[0] && taskBranchHasCommits(opts.root, opts.taskId) === true) return "resume-fan-in";
+```
+
+### 口径更正（硬规则 4c：正文点名读数，落笔当轮取一次真读数）
+
+正文 §二 原写「该任务的重叠面是 `server/modules/providers/**` 的**源码**」。按 `filter_trace` 实测，
+该任务 **0** 条记录的重叠面含 `server/modules/providers`（含该路径的 84/78/58 条分别属于
+`gap-ac438-codex-resident-approvals-broker` / `gap-ac436-codex-resident-queue-busy-input` /
+`codebuddy-edit-resend-rewind`）；5225 刻度上的重叠面是单文件
+`server/shared/tests/architecture-ratchet.baseline.json`。**已据此改正 §二**；结论不变（该文件不在
+`shared_files` 白名单 ⇒ `wouldRelax=false`），但**影响裁定输入**：被卡的是基线 JSON（仓库级共享面），
+不是 providers 源码——这与方向 B 的白名单候选判断直接相关。
+
+### AC2 / AC4 —— 计数口径
+
+这两条 AC 原命令对**全文件** `grep -c`，而 AC 正文本身必须引用同一字符串 ⇒ 自指使读数恒 >1（原任务体
+实测 `3` / `2`；本稿按全文件口径是 `4` / `3`）。故把计数范围限定在 `## Acceptance Criteria` 之前的正文
+（判据的实质——该串在正文里只出现一次——不变）。原始输出：
+
+```text
+$ sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-starvation.md | grep -c '推荐但待裁定'
+1
+$ sed -n '1,/^## Acceptance Criteria/p' tasks/gap-fan-in-ff-failure-touches-starvation.md | grep -c '是否允许'
+1
+$ grep -c 'suite-duration-baseline.tsv' tasks/gap-fan-in-ff-failure-touches-starvation.md
+8
+```
+
 ## Touches
 
 - tasks/gap-fan-in-ff-failure-touches-starvation.md
@@ -99,3 +206,14 @@ extra:
 
 该轴仍暗，理由：本任务只做只读取证与设计裁定，不新增模块间 import 边、不新增包依赖、不改任何生产默认、
 并发与资源行为，L_D/L_G 的依赖图与环结构与改动前相同，故无可采的数值读数。
+
+## Needs-Human
+
+**2026-12-14 — 执行者停在 needs-human（⛔ 未自行选择方向）**
+
+- 阻碍原因：§四 是**人工裁定**问题（是否按任务状态放宽 `touchesDisjointOrAged`，以偶发 merge 冲突换掉
+  最长 87h 的饥饿）。执行者只完成只读取证与 §Verification，⛔ 不代替人选择 A/B/C，也不改动
+  `touches_relax` / 放宽判据。
+- 裁定后的续做：若人判 A 放行 ⇒ 按 §三 A 的判据形状立案实施（`taskBranchHasCommits` 短路 +
+  `max_relaxed_inflight` 名额）；若判不放行 ⇒ 采纳 §三 C 的上报方向另立案；若判 B ⇒ 需先回答 §三 B 的
+  回滚前科（`:75-81`）。
