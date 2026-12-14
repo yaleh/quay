@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-admission-bounded-by-suite-slots
 title: 机械 fan-in 的准入按 suite 槽数限流——candidate-base 必须在拿到许可之后才读，队列长度永远 ≤ 1 个 suite
-status: todo
+status: needs-human
 labels:
   - gap
   - mechanism
@@ -45,3 +45,8 @@ depends_on: []
 - plugin/scripts/suite-driver.ts
 - plugin/scripts/suite-lock-slots.ts
 - plugin/test/fan-in-admission-bounded-by-suite-slots.test.mjs
+## Needs-Human
+
+**执行 2026-12-14T16:25:16.452Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC2（生产载体）：落地后 48h 窗口内统计 `.quay/fan-in-step-trace.jsonl` 里重叠的 `suite-start..suite-end` 区间数，必须 ≤ `suite_slot_count`；贴命令、窗口起止与读数。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
