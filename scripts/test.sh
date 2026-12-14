@@ -869,7 +869,7 @@ full_suite_lock_acquire() {
       done
     done
   fi
-  FULL_SUITE_LOCK_HELD="${_s_held}"
+  FULL_SUITE_LOCK_HELD="${_s_held}"; export QUAY_SUITE_OWN_SLOT="${FULL_SUITE_LOCK_SLOTS[${_s_held}]}"  # declared owner for suite_slot_admission (own-slot exclusion; the FD is also inherited)
   FULL_SUITE_LOCK_ACQUIRED_MS="${EPOCHREALTIME:-}"
   echo "scripts/test.sh: acquired full-suite single-flight slot ${_s_held} (${FULL_SUITE_LOCK_FILE}.${_s_held}) — held for the entire run"
   if [ -n "${_s_lock_start_ms:-}" ]; then

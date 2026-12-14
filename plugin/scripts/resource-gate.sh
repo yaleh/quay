@@ -42,6 +42,12 @@
 # Usage:
 #   plugin/scripts/resource-gate.sh                    # report mode: print numbers + verdict, exit 0
 #   plugin/scripts/resource-gate.sh --for full-suite     # gate mode:   WAIT → exit non-0 (fail-closed)
+#   plugin/scripts/resource-gate.sh --for full-suite --suite-admission
+#                                                      # gate mode + SUITE-SLOT admission (gap-fanin-
+#                                                      # suite-two-slot-canary AC4): ALSO WAIT when the
+#                                                      # configured S slots are held by other suites.
+#                                                      # Opt-in so the default answer stays a host-
+#                                                      # capacity read (two suites running is normal).
 #
 # Contract (from the task's ## Contract block):
 #   measure   cpu_stall   = /proc/pressure/cpu 的 some avg10 字段
@@ -104,6 +110,9 @@ fi
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# The suite-slot canonical (single definition point for "how many suites may run at once" + the slot
+# admission reading). Sourcing is side-effect-free (functions only) — gap-fanin-suite-two-slot-canary.
+. "${SCRIPT_DIR}/suite-slot-lib.sh"
 GATE_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
 GATE_PID=$$
 
@@ -147,12 +156,20 @@ WORKTREE_PRIORITY_CEILING="${RESOURCE_GATE_WORKTREE_PRIORITY_CEILING:-85}" # tel
 # consumes it). Exit code semantics are unchanged; report-mode TEXT output is byte-identical when
 # `--json` is absent (cap-from-gate.ts / resource-gate.test.mjs parse the text).
 JSON=0
+# gap-fanin-suite-two-slot-canary AC4 — `--suite-admission`: make the verdict ALSO answer "is there a
+# suite slot for this caller?" (WAIT when the configured S slots are taken by OTHER suites). OPT-IN
+# because the default gate answer is a host-capacity read: a caller that only wants "is the machine
+# busy" must not become ambient-slot-dependent (two suites running is the NORMAL 2-slot regime, and a
+# test asserting host-capacity GO would otherwise flake on it). The suite's own slot is EXCLUDED (see
+# suite_slot_admission) so a suite that already acquired its slot never refuses itself.
+SUITE_ADMISSION=0
 # AC2 (gap-worktree-scoped-runs-consume-resources-but-produce-no-signal): the main repo's
 # full-suite caller MAY pass --main-repo-priority. Unknown args fail-closed (usage). AC99 adds
 # `--json` in ANY position (bare, before/after `--for full-suite`).
 while [ $# -gt 0 ]; do
   case "$1" in
     --json) JSON=1; shift ;;
+    --suite-admission) SUITE_ADMISSION=1; shift ;;
     --for)
       shift
       if [ "${1:-}" = "full-suite" ]; then MODE="full-suite"; shift
@@ -568,6 +585,14 @@ if [ "${own_idle_enable}" = "1" ] && [ "${cpu_wait}" = "1" ] && [ "${mem_wait}" 
   case "${own_throttle}" in throttling|unreadable|not-evaluated) : ;; *) own_idle=1 ;; esac
 fi
 
+# ── suite-slot reading (gap-fanin-suite-two-slot-canary AC1/AC4) ───────────────────────────────────
+# The gate READS the SAME S the bash suite lock and the TS slot/lane readers read, from the SAME
+# canonical (suite-slot-lib.sh), and reports the value AND its source: `S=<n> source=<seam|file|knob|
+# default> base=<path> held=<other suites> own=<this tree> free=<free slots> verdict=<GO|WAIT>`.
+# READ ONLY: the probe never acquires a slot. A missing/never-used base reads free (no fabricated
+# holder). "own" is subtracted so the suite that already holds its slot does not refuse itself.
+suite_slots_line="$(suite_slot_admission "${FULL_SUITE_LOCK_FILE:-$(suite_slot_base)}")"
+
 # ── verdict determination (shared by text + JSON output) ──────────────────────────────────────────
 # Host CPU PSI is a latency/contestion observation, not an admission veto by itself: `some avg10`
 # means at least one runnable task was stalled, not that the whole machine ran out of cores. Admission
@@ -619,6 +644,10 @@ else
     REASON='=> GO: 内存与 host load 均在准入范围内；suite 并发由共享预算约束'
   fi
 fi
+# --suite-admission (AC4): an exhausted slot budget REFUSES the caller — "拒绝" means WAIT, never a
+# silent GO. The host-capacity verdict above is NOT weakened (a GO there can still be refused here);
+# a WAIT there is never turned green by a free slot.
+if [ "$SUITE_ADMISSION" = "1" ] && [ "${suite_slots_line##*verdict=}" = "WAIT" ]; then VERDICT="WAIT"; CLASSIFICATION="suite-slots-exhausted"; printf -v REASON '=> WAIT: no suite slot for this caller — %s (configured S suites already running; queue on the single-flight lock instead of starting a (S+1)-th suite)' "$suite_slots_line"; fi
 
 # ── --json: ONE structured JSON document on stdout (AC99 — the System view's machine-readable
 #    interface). load_threshold is nproc × LOAD_OVER_FACTOR computed INSIDE the mechanism — AC3:
@@ -638,7 +667,7 @@ if [ "$JSON" = "1" ]; then
   RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_CPU_MAX="$own_cpu_max" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" RG_ENVELOPE_ISOLATED="$envelope_isolated" RG_OWN_CPUSET_CORES="${affinity_nproc:-}" \
   RG_OWN_THROTTLE="$own_throttle" RG_OWN_NR_BEFORE="$own_nr_throttled_before" RG_OWN_NR_AFTER="$own_nr_throttled_after" RG_OWN_NR_DELTA="$own_nr_throttled_delta" \
   RG_OWN_IDLE="$own_idle" RG_OWN_IDLE_ENABLE="$own_idle_enable" \
-  RG_VERDICT="$VERDICT" RG_CLASSIFICATION="$CLASSIFICATION" RG_REASON="$REASON" python3 - <<'PYEOF'
+  RG_VERDICT="$VERDICT" RG_CLASSIFICATION="$CLASSIFICATION" RG_REASON="$REASON" RG_SUITE_SLOTS="$suite_slots_line" RG_SUITE_ADMISSION="$SUITE_ADMISSION" python3 - <<'PYEOF'
 import json, os
 def num(v):
     if v is None or v == "" or v == "UNMEASURABLE": return None
@@ -704,6 +733,11 @@ print(json.dumps({
     "own_idle_enabled": num_int(os.environ.get("RG_OWN_IDLE_ENABLE")),
     "classification": os.environ.get("RG_CLASSIFICATION"),
     "verdict": os.environ.get("RG_VERDICT"),
+    # gap-fanin-suite-two-slot-canary AC1/AC4 — the suite-slot reading (S with its SOURCE) and whether
+    # this invocation's verdict included the optional slot admission. `suite_slots` is a parsed map
+    # (S/source/base/held/own/free/verdict); `suite_admission` is 1 iff --suite-admission was passed.
+    "suite_slots": {k: (int(v) if k in ("S", "held", "own", "free") and v.isdigit() else v) for k, v in (p.split("=", 1) for p in os.environ.get("RG_SUITE_SLOTS", "").split(" ") if "=" in p)},
+    "suite_admission": num_int(os.environ.get("RG_SUITE_ADMISSION")),
     "reason": os.environ.get("RG_REASON"),
 }, ensure_ascii=False))
 PYEOF
@@ -753,6 +787,10 @@ printf 'cgroup_role=gate-caller own_cgroup=%s  own_throttled=%s  own_idle_enable
 # unlike the cpu_stall/mem_avail/loadavg lines it carries NO WAIT/ok marker, and nothing below reads
 # it — the verdict and the exit code are computed without these values (AC2's negative control).
 printf 'runq(R+D)=%s  procs_running=%s  procs_blocked=%s   [instantaneous /proc/stat; informational — no verdict]\n' "$runq" "$procs_running" "$procs_blocked"
+# Suite-slot reading (AC1: the gate reads the SAME S — with its SOURCE — that the bash suite lock and
+# the TS slot/lane readers read). `verdict=WAIT` here only changes the gate's exit code when
+# --suite-admission was passed; the line is informational otherwise.
+printf 'suite_slots %s  [S from suite-slot-lib.sh; held = OTHER suites, own = this process tree]\n' "$suite_slots_line"
 printf 'node_comm_mainthread=%s  node_cmdline_procs=%s  [dual-read self-check: %s]\n' \
   "$comm_count" "$cmdline_count" "$([ "${instrument_failure}" = "1" ] && echo INSTRUMENT-FAILURE || echo ok)"
 if [ "${instrument_failure}" = "1" ]; then

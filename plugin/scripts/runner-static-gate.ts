@@ -1426,7 +1426,13 @@ resource_gate_check() {
     return 0
   fi
   echo "== resource gate (gap-no-resource-awareness-heavy-ops-run-blind) =="
-  if ! bash "${repo_root}/plugin/scripts/resource-gate.sh" --for full-suite; then
+  # --suite-admission (gap-fanin-suite-two-slot-canary AC4): the gate ALSO answers "is there a slot for
+  # THIS caller?" — it counts the configured S slots held by OTHER suites and refuses only when none is
+  # free for a caller that holds none. This call site runs AFTER full_suite_lock_acquire, so the slot
+  # this suite already holds is EXCLUDED (own=1 via the inherited fd / QUAY_SUITE_OWN_SLOT) and the
+  # answer is GO — queueing on the lock (gap-ac69-suite-slot-full-should-queue-not-wait) is unchanged.
+  # A caller that reaches this gate holding NO slot (a direct pre-launch query) is the one refused.
+  if ! bash "${repo_root}/plugin/scripts/resource-gate.sh" --for full-suite --suite-admission; then
     echo "scripts/test.sh: resource gate says WAIT — not running the full suite (numbers above). Re-run when the gate reports GO." >&2
     exit 1
   fi

@@ -28,7 +28,7 @@ import { spawnSync } from "node:child_process";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
-import { suiteLockSlotCount, suiteLockSlotPaths, suiteLockBase } from "../scripts/suite-lock-slots.ts";
+import { suiteLockSlotCount, suiteLockSlotPaths, suiteLockBase, suiteLockSlotResolution } from "../scripts/suite-lock-slots.ts";
 import {
   concurrentSuiteSlots, defaultLaneCount, hostParallelism, countHeldSuiteLocks,
 } from "../scripts/full-suite-runner.ts";
@@ -490,4 +490,143 @@ test("checker I4 — 能取假: a bash canonical that disagrees with TS ⇒ RED 
     const v = checkBashTsCountAgree(root);
     assert.equal(v.ok, false, `bash=5 != TS (real env) must be RED, got: ${v.detail}`);
   } finally { cleanup(root); }
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-fanin-suite-two-slot-canary AC1/AC2/AC5 — the effective S WITH ITS SOURCE on the two canonicals,
+// and the lane formula. The resource gate (the THIRD consumer) reads the same bash canonical and its
+// end-to-end reading/verdict is pinned in plugin/test/resource-gate-suite-admission.test.mjs (a separate
+// file: one gate spawn costs ~1.3s, so the gate assertions live where they are the file's own subject).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The bash canonical's reading (`suite_slot_resolution`) — value AND source, the SAME shape the TS
+ *  canonical's suiteLockSlotResolution() reports. */
+function bashResolution(env = process.env) {
+  const lib = path.join(REPO_ROOT, "plugin", "scripts", "suite-slot-lib.sh");
+  const r = spawnSync("bash", ["-c", `source "${lib}"; suite_slot_resolution`], { encoding: "utf8", env });
+  assert.equal(r.status, 0, `suite_slot_resolution failed: ${r.stderr}`);
+  const line = r.stdout.trim();
+  const m = line.match(/^S=(\d+) source=(\w+) base=(.*)$/);
+  assert.ok(m, `unexpected suite_slot_resolution line: ${line}`);
+  return { count: Number(m[1]), source: m[2], base: m[3] };
+}
+
+/** Save/restore a set of env names around `fn` (unset-on-absent). */
+function withReadingEnv(names, fn) {
+  const prev = new Map(names.map((n) => [n, process.env[n]]));
+  for (const n of names) delete process.env[n];
+  try { return fn(); } finally {
+    for (const [n, v] of prev) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }
+  }
+}
+
+test("AC1 — S=2 under a CONFIG MUTATION: the bash canonical and the TS canonical read the SAME value AND source (no consumer diverges)", () => {
+  const tmp = makeTmp("res2");
+  const base = path.join(tmp, "full-suite.lock");
+  withReadingEnv(["QUAY_MAX_CONCURRENT_SUITES", "RESOURCE_GATE_CONCURRENT_SUITES", "FULL_SUITE_LOCK_FILE"], () => {
+    process.env.FULL_SUITE_LOCK_FILE = base;
+    // Each step mutates the CONFIG (file / knob / seam) and asserts BOTH canonicals follow it — the
+    // mutation is the negative control: a consumer with a private precedence chain answers with the
+    // stale source's value here (the historical defect: file=2 while the env knob stayed 1, so a
+    // stale reader answered 1 while the lock used 2 slots).
+    const steps = [
+      { file: "2", knob: "1", want: 2, source: "file", why: "the file wins over a STALE knob (the measured divergence shape)" },
+      { file: "1", knob: "2", want: 1, source: "file", why: "the file wins in the other direction too" },
+      { file: null, knob: "2", want: 2, source: "knob", why: "with no file the knob answers (source=knob)" },
+      { file: null, knob: null, want: 1, source: "default", why: "with no file and no knob the DEFAULT answers (source=default — distinct from a configured 1)" },
+    ];
+    for (const step of steps) {
+      if (step.file === null) fs.rmSync(`${base}.concurrency`, { force: true });
+      else fs.writeFileSync(`${base}.concurrency`, `${step.file}\n`, "utf8");
+      if (step.knob === null) delete process.env.QUAY_MAX_CONCURRENT_SUITES;
+      else process.env.QUAY_MAX_CONCURRENT_SUITES = step.knob;
+      delete process.env.RESOURCE_GATE_CONCURRENT_SUITES;
+
+      const ts = suiteLockSlotResolution(base);
+      const bs = bashResolution();
+      assert.deepEqual({ count: ts.count, source: ts.source }, { count: step.want, source: step.source }, `TS: ${step.why}`);
+      assert.deepEqual({ count: bs.count, source: bs.source }, { count: step.want, source: step.source }, `bash: ${step.why}`);
+      // Same LOCK BASE on both sides — an agreement on different files would be a phantom agreement.
+      assert.equal(fs.realpathSync(path.dirname(ts.base)), fs.realpathSync(path.dirname(base)), "TS reads the shared base");
+      assert.equal(fs.realpathSync(path.dirname(bs.base)), fs.realpathSync(path.dirname(base)), "bash reads the shared base");
+      assert.equal(suiteLockSlotCount(base), step.want, "suiteLockSlotCount delegates to the same resolution");
+    }
+    // The test SEAM outranks the file: S=3 while the file still says 2.
+    fs.writeFileSync(`${base}.concurrency`, "2\n", "utf8");
+    process.env.QUAY_MAX_CONCURRENT_SUITES = "1";
+    process.env.RESOURCE_GATE_CONCURRENT_SUITES = "3";
+    assert.deepEqual({ count: suiteLockSlotResolution(base).count, source: suiteLockSlotResolution(base).source }, { count: 3, source: "seam" }, "TS: the seam outranks the file");
+    assert.deepEqual({ count: bashResolution().count, source: bashResolution().source }, { count: 3, source: "seam" }, "bash: the seam outranks the file");
+  });
+  cleanup(tmp);
+});
+
+// The direct-path derivations (runner-concurrency.ts — the module scripts/test.sh thin-forwards to).
+// A static import is correct here: the seams these functions read are process.env reads at CALL time.
+import * as runnerConcurrency from "../scripts/runner-concurrency.ts";
+
+test("AC2 — the per-suite lane budget follows host parallelism × amplification ÷ S (formula changes move the value; no literal)", () => {
+  // The DIRECT path (runner-concurrency.ts, what scripts/test.sh thin-forwards to). Every row computes
+  // its EXPECTED value from the formula — the assertion never spells a lane literal, so a hardcoded
+  // implementation cannot satisfy the table.
+  const { defaultTestConcurrency: main, defaultPhaseConcurrencyDirect: phase } = runnerConcurrency;
+  const tmp = makeTmp("lane2");
+  const base = path.join(tmp, "full-suite.lock");
+  const rows = [
+    { nproc: 16, oversub: "1", S: 2 },
+    { nproc: 20, oversub: "1", S: 2 },
+    { nproc: 16, oversub: "2", S: 2 },
+    { nproc: 16, oversub: "1", S: 4 },
+    { nproc: 8, oversub: "1", S: 2 },
+    { nproc: 2, oversub: "1", S: 4 },
+  ];
+  withReadingEnv(["QUAY_MAX_CONCURRENT_SUITES", "RESOURCE_GATE_CONCURRENT_SUITES", "RESOURCE_GATE_NPROC", "RESOURCE_GATE_OVERSUBSCRIPTION", "QUAY_MAX_OVERSUBSCRIPTION", "QUAY_HOST_SHARE_FILE", "RESOURCE_GATE_TEST_NODE_PROCS", "FULL_SUITE_LOCK_FILE"], () => {
+    process.env.FULL_SUITE_LOCK_FILE = base;                 // hermetic: no ambient `.concurrency` file
+    process.env.RESOURCE_GATE_TEST_NODE_PROCS = "0";         // idle host: the pure formula
+    process.env.QUAY_HOST_SHARE_FILE = path.join(tmp, "no-host-share.yml"); // no ambient host declaration
+    for (const row of rows) {
+      process.env.RESOURCE_GATE_NPROC = String(row.nproc);
+      process.env.RESOURCE_GATE_CONCURRENT_SUITES = String(row.S);  // S seam (outranks file/knob)
+      process.env.RESOURCE_GATE_OVERSUBSCRIPTION = row.oversub;      // amplification 旋钮③
+      const expected = Math.max(1, Math.floor(Number(row.nproc) * Number(row.oversub) / Number(row.S)));
+      assert.equal(main(), expected, `nproc=${row.nproc} oversub=${row.oversub} S=${row.S} ⇒ floor(nproc×oversub/S)=${expected}`);
+      // The phase divisor shares the same inputs: floor(nproc / (S × P)), P=2 under the unified scheduler.
+      const expectedPhase = Math.max(1, Math.floor(Number(row.nproc) / (Number(row.S) * 2)));
+      assert.equal(phase(), expectedPhase, `phase: floor(nproc/(S×2))=${expectedPhase}`);
+    }
+  });
+  cleanup(tmp);
+  // By position: the derivation bodies READ the host parallelism and S (a literal lane value cannot).
+  const rc = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "runner-concurrency.ts"), "utf8");
+  const mainBody = rc.match(/defaultTestConcurrency\(\): number \{[^]*?\n\}/)?.[0] ?? "";
+  const phaseBody = rc.match(/defaultPhaseConcurrencyDirect\(\): number \{[^]*?\n\}/)?.[0] ?? "";
+  assert.match(mainBody, /hostParallelism\(\)/, "defaultTestConcurrency must read host parallelism at call time");
+  assert.match(mainBody, /concurrentSuiteSlots\(\)/, "defaultTestConcurrency must read S");
+  assert.match(phaseBody, /hostParallelism\(\)/, "defaultPhaseConcurrencyDirect must read host parallelism");
+  assert.match(phaseBody, /concurrentSuiteSlots\(\)/, "defaultPhaseConcurrencyDirect must read S");
+  assert.doesNotMatch(mainBody, /return\s+\d+\s*;/, "the lane value must be DERIVED, never a literal return (AC2)");
+  assert.doesNotMatch(phaseBody, /return\s+\d+\s*;/, "the phase value must be DERIVED, never a literal return (AC2)");
+});
+
+test("AC5 (canonical half) — zero / invalid configurations fall back SAFELY to S=1 on BOTH canonicals, and a zero FILE keeps looking (no clamp-in-place divergence)", () => {
+  const tmp = makeTmp("fallback2");
+  const base = path.join(tmp, "full-suite.lock");
+  withReadingEnv(["QUAY_MAX_CONCURRENT_SUITES", "RESOURCE_GATE_CONCURRENT_SUITES", "FULL_SUITE_LOCK_FILE"], () => {
+    process.env.FULL_SUITE_LOCK_FILE = base;
+    for (const v of ["0", "abc", "-2", ""]) {
+      fs.writeFileSync(`${base}.concurrency`, `${v}\n`, "utf8");
+      assert.deepEqual({ count: suiteLockSlotResolution(base).count, source: suiteLockSlotResolution(base).source }, { count: 1, source: "default" }, `TS: file '${v}' must fall through to the 1 default`);
+      assert.deepEqual({ count: bashResolution().count, source: bashResolution().source }, { count: 1, source: "default" }, `bash: file '${v}' ⇒ default 1`);
+    }
+    // Zero in the FILE with a valid KNOB must keep looking (bash's `>= 1` guard). The TS side used to
+    // clamp `0` here (fileSlotVal accepted "0" ⇒ clampCount ⇒ 1) while bash fell through to the knob
+    // ⇒ TS=1, bash=2: a real cross-canon divergence, now closed.
+    fs.writeFileSync(`${base}.concurrency`, "0\n", "utf8");
+    process.env.QUAY_MAX_CONCURRENT_SUITES = "2";
+    const ts = suiteLockSlotResolution(base);
+    const bs = bashResolution();
+    assert.deepEqual({ count: ts.count, source: ts.source }, { count: 2, source: "knob" }, "TS: file 0 + knob 2 ⇒ the knob answers 2");
+    assert.deepEqual({ count: bs.count, source: bs.source }, { count: 2, source: "knob" }, "bash: file 0 + knob 2 ⇒ the knob answers 2");
+  });
+  cleanup(tmp);
 });
