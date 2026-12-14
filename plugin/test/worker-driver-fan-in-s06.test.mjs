@@ -190,6 +190,9 @@ test("AC1 (unit) — fanInLogFileName sanitizes runId; appendFanInTrace appends 
 
 test("AC1 (integration) — runMechanicalFanIn writes a per-step trace covering the steps up to the first failure; a new runId writes a NEW file (old one untouched)", async () => {
   const root = makeGitRoot("fanin-trace");
+  // gap-fanin-validated-candidate-outside-global-lock：develop 目标在 merge 之前先显式记录 base SHA
+  // （锁内 CAS 的期望值）⇒ 根上必须有 merge target，否则第一个失败步变成 candidate-base 而不是 merge。
+  runGit(root, ["branch", "-M", "develop"]);
   const task = "gap-trace-ac1";
   const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "fanin-wt-"));
   try {
@@ -207,8 +210,12 @@ test("AC1 (integration) — runMechanicalFanIn writes a per-step trace covering 
       assert.ok(typeof ln.wall_ms === "number", "wall_ms is a number");
     }
     const steps1 = lines1.map((l) => l.step);
-    assert.ok(steps1.includes("acquire-fan-in-lock"), "acquire step traced");
+    assert.ok(steps1.includes("candidate-base"), "candidate base is recorded before the merge");
+    assert.ok(steps1.indexOf("candidate-base") < steps1.indexOf("merge-develop"), "base read travels before merge-develop");
     assert.ok(steps1.includes("merge-develop"), "merge step traced");
+    // ⛔ develop 目标在验证段【不】取全局锁（gap-fanin-validated-candidate-outside-global-lock）：本轮在
+    // landing 段之前就失败了 ⇒ 从未 acquire。旧断言「acquire step traced」测的是已退役的段首取锁顺序。
+    assert.ok(!steps1.includes("acquire-fan-in-lock"), "no landing lock before the landing section");
     const mergeLine = lines1.find((l) => l.step === "merge-develop");
     assert.equal(mergeLine.ok, false, "failing merge step is marked ok=false");
     assert.ok(typeof mergeLine.reason === "string" && mergeLine.reason.length > 0, "failing step carries a reason");
@@ -434,18 +441,14 @@ function flipTaskStatusOnDevelop(m, taskId, status) {
   runGit(m.repo, ["branch", "-f", "develop", "HEAD"]);
 }
 
-/** 在【另一个 fan-in 持锁】期间跑本次 fan-in，并在等锁窗口里执行 `whileWaiting`（真实事故时序：
- *  本次 fan-in 卡在 acquire 上时，赢家把 worktree 清掉）。返回值在锁释放之后取。 */
-async function runWhileLocked(m, runId, whileWaiting) {
-  const holder = await acquireFanInLock({ root: m.repo, task: "gap-winner", runId: "winner" });
-  try {
-    const p = runMechanicalFanIn(mechOpts(m, runId));
-    whileWaiting();
-    await holder.release();
-    return await p;
-  } finally {
-    await holder.release(); // 幂等（release 内部有 released 闸）
-  }
+/** 复现同一事故时序：**赢家已经落地并清理过 worktree**，然后本次 fan-in 才开始。
+ *  gap-fanin-validated-candidate-outside-global-lock 之后 develop 目标的第一步就是复核（不再先等全局锁）
+ *  ⇒ 旧 helper 用「外部持锁 + 等锁窗口里删 worktree」来制造时序，而那个窗口对 develop 目标已不复存在；
+ *  同一前置条件现在在调用【之前】成立即可（⛔ 不是放宽判据：三态复核对「worktree 缺失」的判定逐字不变，
+ *  变的只是它被触发的时间点）。 */
+async function runWithWorktreeGone(m, runId) {
+  runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
+  return await runMechanicalFanIn(mechOpts(m, runId));
 }
 
 test("AC1/AC3 (gap-fan-in-lock-recheck-worktree-absent-already-landed) — 事故回放：等锁期间 worktree 被删 + mergeTarget 上已 done ⇒ landed-already，⛔ 无 merge-develop / ⛔ 无 exit 128 / ⛔ 不跑 suite", async (t) => {
@@ -454,24 +457,24 @@ test("AC1/AC3 (gap-fan-in-lock-recheck-worktree-absent-already-landed) — 事�
   flipTaskStatusOnDevelop(m, "gap-mfh", "done");
   const developTip = runGit(m.repo, ["rev-parse", "develop"]).trim();
 
-  const r = await runWhileLocked(m, "run-landed-already", () => {
-    runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
-  });
+  const r = await runWithWorktreeGone(m, "run-landed-already");
 
   // 独立 verdict（硬规则 3b：⛔ 与 landed / red 同形）。
   assert.equal(r.outcome, "landed-already", "worktree 缺失 + 已 done ⇒ 独立取值 landed-already");
   assert.equal(r.step, null, "⛔ 不写红色 step（step 保持 null，与 landed 同形）");
   assert.equal(r.landedSha, developTip, "landedSha = 复核时刻的 mergeTarget tip");
   assert.equal(r.suiteOutcome, null, "⛔ 不跑 suite（suiteOutcome 保持 null）");
-  // 锁区间是 release 之后填的（pendingLandedAlready）——两个非 null 证明填了、且是本次尝试自己的区间。
-  assert.equal(typeof r.lockAcquireEpoch, "number", "锁 acquire epoch 已填（release 之后）");
-  assert.equal(typeof r.lockReleaseEpoch, "number", "锁 release epoch 已填");
+  // gap-fanin-validated-candidate-outside-global-lock：develop 目标的复核在【锁外】⇒ 本路径从未持有全局锁，
+  // 锁读数因此是显式 null（⛔ 不是「取了没放」；下面同时断言过程日志里没有 acquire 步）。
+  assert.equal(r.lockAcquireEpoch, null, "landed-already 在锁外判出 ⇒ 未持有锁（显式 null）");
+  assert.equal(r.lockReleaseEpoch, null, "同上");
 
   const lines = fanInStepLog(m.repo, "gap-mfh", "run-landed-already");
   const steps = lines.map((l) => l.step);
   assert.ok(!steps.includes("merge-develop"), `事故回放：⛔ 不得再出现 merge-develop（steps=${steps.join(",")}）`);
   assert.ok(!lines.some((l) => l.exit === 128), "⛔ 不再有 exit 128（ENOENT 红步）");
   assert.ok(!steps.includes("suite-start") && !steps.includes("suite-end"), "⛔ 不跑 suite（无 suite 步）");
+  assert.ok(!steps.includes("acquire-fan-in-lock"), "⛔ 复核段不取全局锁（验证/复核在锁外）");
   const recheck = lines.find((l) => l.step === "worktree-recheck");
   assert.ok(recheck, `复核步留痕（steps=${steps.join(",")}）`);
   assert.equal(recheck.verdict, "landed-already");
@@ -482,9 +485,7 @@ test("AC2 (负控制) — worktree 缺失 + mergeTarget 上非 done ⇒ worktree
   const m = makeMechRepo("recheck-absent"); // 任务在 develop 上仍是 ready（未经赢家落地）
   t.after(() => rmSafe(m.base));
 
-  const r = await runWhileLocked(m, "run-worktree-absent", () => {
-    runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
-  });
+  const r = await runWithWorktreeGone(m, "run-worktree-absent");
 
   assert.equal(r.outcome, "red", "没落地 ⇒ 红（⛔ 不得判 landed-already）");
   assert.equal(r.step, "worktree-absent", "红步名 = worktree-absent（独立 verdict，⛔ 不是 merge-develop exit 128）");
@@ -507,9 +508,7 @@ test("AC2 (负控制) — status 读不出 ⇒ worktree-absent 的 reason 写 no
   runGit(m.repo, ["commit", "-q", "-m", "task file moved away"]);
   runGit(m.repo, ["branch", "-f", "develop", "HEAD"]);
 
-  const r = await runWhileLocked(m, "run-status-unreadable", () => {
-    runGit(m.repo, ["worktree", "remove", "--force", m.worktree]);
-  });
+  const r = await runWithWorktreeGone(m, "run-status-unreadable");
 
   assert.equal(r.outcome, "red", "读不出状态 ⇒ 必须红（⛔ 不得因「读不出」判已落地）");
   assert.equal(r.step, "worktree-absent");
@@ -518,6 +517,7 @@ test("AC2 (负控制) — status 读不出 ⇒ worktree-absent 的 reason 写 no
 
 test("AC2 (负控制) — worktree 在位 ⇒ 原路径逐字不变（⛔ 即使 mergeTarget 上 status=done 也不提前判 landed-already）", async () => {
   const root = makeGitRoot("recheck-present");
+  runGit(root, ["branch", "-M", "develop"]); // develop 目标先读 base（见 fanin-trace 用例的同一理由）
   writeTaskFile(root, "gap-mfh", "done"); // 任务在盘上已 done——诱饵：实现若先看 status 就会误判
   const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "fanin-wt-present-"));
   try {
