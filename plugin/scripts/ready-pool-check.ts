@@ -1136,6 +1136,13 @@ export function isPendingImplementationItem(text) {
 //     GOVERN the phrase (immediately before it); an unrelated `晚于` elsewhere in the clause does
 //     not clear a real declaration. Verbatim production sample: `续期到新日期（晚于落地时刻、
 //     不晚于落地后 30 天）` was judged `hit` and the task was parked needs-human 3 rounds.
+//     (d) ATTRIBUTIVE MODIFIER (gap-unsatisfiable-ac-judge-attributive-modifier-false-positive):
+//     `A1 落地后的脚本` = "the script that exists after A1 landed" — a noun-phrase MODIFIER, and A1
+//     is ANOTHER task that already landed, so it does not say THIS task's item is only satisfiable
+//     after landing. The modifier `的` sits AFTER the phrase, which the three arms above (all
+//     left-context) cannot see; the fourth arm reads it. Verbatim production sample: AC4
+//     `对 A1 落地后的脚本本体跑同一 grep ⇒ 0 命中（…；贴两条读数）` was judged `hit` — the evidence
+//     verb `贴` is in the FOLLOWING clause (`；`), also outside the left read.
 //
 // Why the annotation is not "guessed": the existing ruling (gap-ready-pool-remaining-external-vs-
 // implementation, 人 2026-08-12) is 判据只读注解、不猜. This check does not ADD a new judgment about
@@ -1212,10 +1219,28 @@ function inTemporalBoundPosition(prefix) {
   return TEMPORAL_BOUND_OPERATORS.some((op) => tail.endsWith(op));
 }
 
+/** Is the phrase used ATTRIBUTIVELY — does a `的` immediately follow it (`A1 落地后的脚本` = "the
+ *  script that exists after A1 landed")? The modifier that turns the phrase into a noun-phrase
+ *  qualifier sits to its RIGHT, so the three left-context arms above cannot see it — this is the
+ *  RIGHT-side mirror of `inTemporalBoundPosition`. ADJACENCY is the judgment, exactly as in the
+ *  temporal-bound arm: `落地后，…的轮次` (a comma, then an unrelated `的` later in the clause) is NOT
+ *  attributive and stays a declaration. Whitespace and markdown emphasis may intervene
+ *  (`落地后**的**`). Closed shape, no vocabulary. (Production sample — tasks/gap-…-attributive-
+ *  modifier-false-positive AC4 `对 A1 落地后的脚本本体跑同一 grep` — was judged `hit` ⇒ the task
+ *  would have been parked needs-human though the item is satisfiable.) */
+const ATTRIBUTIVE_MODIFIER_AFTER_RE = /^[\s*]*的/;
+
+function inAttributiveModifierPosition(text, at, phraseLength) {
+  const after = text.slice(at + phraseLength, at + phraseLength + 8);
+  return ATTRIBUTIVE_MODIFIER_AFTER_RE.test(after);
+}
+
 /** Is the occurrence at `at` in a DECLARATIVE position? (inside an evidence instruction, a
- *  hypothetical clause, or a temporal bound ⇒ no). Position-based judgment: only the clause prefix
- *  before the phrase is read, never the phrase's own wording. */
-function inDeclarativePosition(text, at) {
+ *  hypothetical clause, a temporal bound, or an attributive noun phrase ⇒ no). Position-based
+ *  judgment: only the clause prefix BEFORE the phrase plus the immediately-governing character
+ *  AFTER it are read, never the phrase's own wording. */
+function inDeclarativePosition(text, at, phraseLength) {
+  if (inAttributiveModifierPosition(text, at, phraseLength)) return false;
   const prefix = text.slice(clauseStartBefore(text, at), at);
   if (inTemporalBoundPosition(prefix)) return false;
   if (EVIDENCE_DEMAND_VERBS.some((v) => prefix.includes(v))) return false;
@@ -1229,7 +1254,7 @@ export function declaresUnsatisfiableByExecutor(text) {
   if (UNSATISFIABLE_AC_HUMAN_GATE_PHRASES.some((p) => text.includes(p))) return true;
   return UNSATISFIABLE_AC_AFTER_LANDING_PHRASES.some((p) => {
     for (let at = text.indexOf(p); at !== -1; at = text.indexOf(p, at + p.length)) {
-      if (inDeclarativePosition(text, at)) return true;
+      if (inDeclarativePosition(text, at, p.length)) return true;
     }
     return false;
   });

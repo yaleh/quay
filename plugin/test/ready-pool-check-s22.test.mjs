@@ -518,6 +518,59 @@ test("unsatisfiable-AC judge: 落地后 as the OPERAND of a temporal bound (dead
   assert.equal(mixed.hits.includes(DEADLINE_BOUND_SAMPLE), false, "the deadline-bound item is not named");
 });
 
+// ── gap-unsatisfiable-ac-judge-attributive-modifier-false-positive ──────────────────────────────────
+// FOURTH false-positive form of the same one-sided judge: an ATTRIBUTIVE noun phrase —
+// `A1 落地后的脚本` = "the script that exists after A1 landed". A1 is ANOTHER task that ALREADY
+// landed, so the item does not say THIS task's executor must wait for a landing. The modifier `的`
+// sits to the phrase's RIGHT, so the three left-context arms (evidence verb / conditional marker /
+// temporal bound) cannot see it; the fourth arm reads it. Verbatim production sample = this task's
+// own AC4, replayed through the same judge.
+const ATTRIBUTIVE_AC4_SAMPLE =
+  "AC4 声明仍可测：对 A1 落地后的脚本本体跑同一 grep ⇒ 0 命中（两半合起来证明「声明描述机制」与「载体确实不再抄值」同时成立；贴两条读数）。";
+// AC2's true-positive control: the SAME vocabulary in a DECLARATIVE position must stay HIT.
+const ATTRIBUTIVE_CONTROL_TRUE_POSITIVE = "落地后实测复查：sqlite3 里 agent 档不再增长";
+
+test("unsatisfiable-AC judge: an ATTRIBUTIVE `X 落地后的 Y` is NOT a declaration, and a declarative occurrence is still HIT (gap-unsatisfiable-ac-judge-attributive-modifier-false-positive AC1/AC2)", () => {
+  // ① the verbatim production sample ⇒ CLEAN (pre-fix reading was `hit`, naming this item).
+  const attributive = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive", [ATTRIBUTIVE_AC4_SAMPLE]));
+  assert.equal(attributive.evaluated, true, "the body IS evaluated (a distinct value from not-evaluated)");
+  assert.equal(attributive.status, "clean", `an attributive modifier must NOT block promotion, got ${JSON.stringify(attributive.hits)}`);
+  assert.deepEqual(attributive.hits, []);
+
+  // ② NEGATIVE CONTROL — remove ONLY the `的`: the same sentence is a declaration again. Without this
+  //    arm the assertions above would also pass on a judge that returned a constant `clean`.
+  const stripped = ATTRIBUTIVE_AC4_SAMPLE.replace("落地后的脚本", "落地后脚本");
+  const hit = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive-ctrl", [stripped]));
+  assert.equal(hit.status, "hit", `removing the modifier must restore the hit, got ${JSON.stringify(hit)}`);
+  assert.deepEqual(hit.hits, [stripped], "the declaration is named verbatim");
+
+  // ③ ADJACENCY (the SAME judgment the temporal-bound arm makes): a comma, then an unrelated `的`
+  //    later in the clause, is NOT attributive — `落地后，…的轮次` stays HIT.
+  const NOT_ADJACENT = "实现落地后，`.quay/verification-round.jsonl` 中落地提交时刻之后的轮次里该字段存在";
+  const notAdjacent = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive-adj", [NOT_ADJACENT]));
+  assert.equal(notAdjacent.status, "hit", `a NON-adjacent 的 must not clear a declaration, got ${JSON.stringify(notAdjacent.hits)}`);
+
+  // ④ markdown emphasis may sit between the phrase and the modifier (`落地后**的**`); an emphasized
+  //    NOUN (`落地后**第一次**生产…`) is not a modifier ⇒ still a declaration.
+  const emphasized = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive-em", ["对 A1 落地后**的**脚本跑同一 grep"]));
+  assert.equal(emphasized.status, "clean", "emphasis between the phrase and 的 does not hide the modifier");
+  const emphasizedNoun = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive-em2", ["落地后**第一次**生产事件，其 reason 里带 `tail=`"]));
+  assert.equal(emphasizedNoun.status, "hit", "an emphasized NOUN after the phrase is not a modifier ⇒ still a declaration");
+
+  // ⑤ AC2 true-positive sample: the same vocabulary in a declarative position stays HIT.
+  const truePositive = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive-tp", [ATTRIBUTIVE_CONTROL_TRUE_POSITIVE]));
+  assert.equal(truePositive.status, "hit", `the true-positive sample must stay hit, got ${JSON.stringify(truePositive)}`);
+  assert.deepEqual(truePositive.hits, [ATTRIBUTIVE_CONTROL_TRUE_POSITIVE]);
+
+  // ⑥ per-OCCURRENCE judgment: one attributive occurrence must NOT disarm a SECOND, genuinely
+  //    declarative occurrence in the same item (enumerate, never boolean). The first clause here was
+  //    a hit before this fix; the second one is a real after-landing declaration.
+  const MIXED_OCCURRENCE = "该 run 由落地后的 `push: develop` 触发。落地后由 `gh run list` 复核。";
+  const mixedOcc = judgeUnsatisfiableUnannotatedAc(unsatAcBody("gap-attributive-mix", [MIXED_OCCURRENCE]));
+  assert.equal(mixedOcc.status, "hit", `a second declarative occurrence keeps the item HIT, got ${JSON.stringify(mixedOcc)}`);
+  assert.deepEqual(mixedOcc.hits, [MIXED_OCCURRENCE]);
+});
+
 test("unsatisfiable-AC third state: a body with no recognizable AC/DoD section is NOT-EVALUATED, never 'clean' (AC4)", () => {
   const noSections = [
     "**type:** execution",
