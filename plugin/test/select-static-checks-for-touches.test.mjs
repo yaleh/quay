@@ -899,3 +899,88 @@ t("shadow AC3 — shadowDeltaDecision reports candidate-narrower divergence and 
   assert.deepEqual(d.candidateSkippable, ["plugin/loop/hypothetical-new-tick-core.md"]);
   assert.equal(d.divergence, "candidate-narrower");
 });
+
+// ── @static-scoped-command: a registry entry whose SCOPED face differs from its full-suite face ─────
+// (gap-registry-bare-filename-scan-check-delta-tier-change). The whole-store `--check` (full suite)
+// and the incremental `--check-delta` (scoped) are the SAME judgement at two costs; the registry
+// declares both lines, so the selector needed no hand-maintained mapping. Everything below reads the
+// REAL registry — a re-typed copy would pass while the shipped annotation drifted.
+
+const DELTA_CHECKER = "registry-bare-filename-scan";
+
+t("delta-tier AC2 — the real registry declares registry-bare-filename-scan as change + objects + a scoped command", async () => {
+  const mod = await importMod();
+  const registry = mod.parseStaticCheckRegistry(fs.readFileSync(TEST_SH, "utf8"));
+  const entry = registry.find((c) => c.name === DELTA_CHECKER);
+  assert.ok(entry, `${DELTA_CHECKER} must be registered in runner-static-gate.ts`);
+  assert.equal(entry.tier, "change", "the tier must be change — a full tier defers it to the suite, i.e. after the worker exits");
+  for (const obj of ["plugin/test/**", "plugin/scripts/**", "docs/analysis/dead-set-recomputed.json"]) {
+    assert.ok(entry.objects.includes(obj), `@static-object must declare ${obj} (got: ${entry.objects.join(", ")})`);
+  }
+  assert.ok(entry.scopedCommand, "@static-scoped-command must be declared — the scoped face is --check-delta");
+  assert.match(entry.scopedCommand, /--check-delta/);
+  assert.match(entry.scopedCommand, /^run_checker "registry-bare-filename-scan" /);
+});
+
+t("delta-tier AC3/DoD — the full-suite command line stays BYTE-UNCHANGED (whole-store --check)", async () => {
+  const mod = await importMod();
+  const src = fs.readFileSync(TEST_SH, "utf8");
+  const fullLine =
+    '  run_checker "registry-bare-filename-scan" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/registry-bare-filename-scan.ts" --check --root "${repo_root}"\n';
+  assert.ok(src.includes(fullLine), "the full-suite run_checker line must stay byte-identical (deferred ≠ dropped, and NOT re-pointed at --check-delta)");
+  const entry = mod.parseStaticCheckRegistry(src).find((c) => c.name === DELTA_CHECKER);
+  assert.equal(entry.commandLine, fullLine.trim(), "the parsed full-suite command line is the whole-store --check");
+});
+
+t("delta-tier AC2 — the scoped command differs from the full one ONLY in the delta flag (drift pin)", async () => {
+  const mod = await importMod();
+  const entry = mod.parseStaticCheckRegistry(fs.readFileSync(TEST_SH, "utf8")).find((c) => c.name === DELTA_CHECKER);
+  // The two faces must run the SAME script with the SAME flags except --check ⇒ --check-delta. A
+  // second script path or a divergent flag set would be a hand-maintained mapping in disguise.
+  assert.equal(entry.scopedCommand, entry.commandLine.replace(" --check ", " --check-delta "));
+});
+
+t("delta-tier AC2 — a test-file touch selects it and emits the DELTA command; a doc-only touch defers it", async () => {
+  const mod = await importMod();
+  const registry = mod.parseStaticCheckRegistry(fs.readFileSync(TEST_SH, "utf8"));
+  const pick = (r) => r.selected.find((s) => s.name === DELTA_CHECKER);
+
+  for (const touch of ["plugin/test/any.test.mjs", "plugin/scripts/any-check.ts", "docs/analysis/dead-set-recomputed.json"]) {
+    const r = mod.selectStaticChecksForTouches(["tasks/x.md", touch], registry);
+    const sel = pick(r);
+    assert.ok(sel, `a delta touching ${touch} must select ${DELTA_CHECKER}: ${r.selected.map((s) => s.name)}`);
+    const cmd = mod.buildCommand(sel, "/tmp/root");
+    assert.match(cmd, /^run_checker "registry-bare-filename-scan" /);
+    assert.match(cmd, /--check-delta/, "the scoped run must execute the incremental face");
+    assert.ok(!/--check(?!-delta)/.test(cmd), `the scoped command must NOT be the whole-store --check: ${cmd}`);
+    assert.ok(cmd.includes('/tmp/root/plugin/scripts/registry-bare-filename-scan.ts'), "the command resolves ${repo_root}");
+  }
+
+  // Negative: a delta that touches none of its objects defers it (no whole-store cost on every task).
+  for (const touch of ["docs/proposals/x.md", "orchestration/manager-tick-core.md", "packages/quay/src/serve/serve.ts"]) {
+    const r = mod.selectStaticChecksForTouches(["tasks/x.md", touch], registry);
+    assert.ok(!pick(r), `a delta touching only ${touch} must NOT select ${DELTA_CHECKER}`);
+    assert.ok(r.deferred.includes(DELTA_CHECKER), "and it must be DEFERRED (not dropped) in the scoped set");
+  }
+});
+
+t("delta-tier — @static-scoped-command parses hermetically and applies only to ITS block", async () => {
+  const mod = await importMod();
+  const src = `#!/usr/bin/env bash
+run_static_checks() {
+  # @static-tier change
+  # @static-object plugin/test/
+  # @static-scoped-command run_checker "a" bash "\${repo_root}/plugin/scripts/a.sh" --check-delta
+  run_checker "a" bash "\${repo_root}/plugin/scripts/a.sh" --check
+  # @static-tier change
+  # @static-object docs/
+  run_checker "b" bash "\${repo_root}/plugin/scripts/b.sh" --check
+}
+`;
+  const reg = mod.parseStaticCheckRegistry(src);
+  assert.equal(reg.length, 2);
+  assert.equal(reg[0].scopedCommand, 'run_checker "a" bash "${repo_root}/plugin/scripts/a.sh" --check-delta');
+  assert.equal(reg[1].scopedCommand, null, "the annotation must not leak into the next block");
+  // An entry with no scoped command emits its full-suite line unchanged.
+  assert.equal(mod.buildCommand(reg[1], "/r"), 'run_checker "b" bash "/r/plugin/scripts/b.sh" --check');
+});
