@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair
 title: "semantic-dedup-scan: fmtNum and fmt are the same NOT_EVALUATED sentinel
   formatter differing only by a default digit count (a parameter, not a
   behaviour); the psi pair is identical "
-status: needs-human
+status: ready
 labels:
   - gap
   - routine-filed
