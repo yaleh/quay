@@ -2,7 +2,7 @@
 id: gap-orphan-already-landed-third-state-and-outcome-timestamps
 title: orphan reconcile：已落地（已 ff 进 merge target）单列 already-landed 第三态；resumed
   fan-in 的 ended_at/wall_clock_ms 取真实终点
-status: ready
+status: done
 labels:
   - gap
   - defect
