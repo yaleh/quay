@@ -26,6 +26,95 @@
 # NOT a plain pass (surfaced as `STATIC_CHECK_NOT_EVALUATED: <name>`, counted separately).
 RUN_CHECKER_EXIT_NOT_EVALUATED=3
 
+# ── static-check concurrency: the ONE derivation (gap-checker-mutation-fanout-bound) ────────────────
+# `nproc` is NOT the constraint the static phase runs under. Direct evidence (2026-12-14, CI run
+# 49217579578, `gh run view --log`):
+#   checker-cost-lib.sh: fork: retry: Resource temporarily unavailable
+#   checker-mutation-cases/dispatch-record-fingerprint-reason-check.sh: line 36: 20288 Aborted (core dumped) node …
+# At `_run_par_max = nproc` (128 on the runner) the static phase opened every checker at once; each
+# slot expands to a process SUBTREE (checker-mutation-check.ts fans its 89 cases out again), and the
+# CI container's process/memory envelope (`.github/runner/gh-runner-quay.service`) ran out of fork
+# headroom. The cap must come from a quantity that actually bounds this layer:
+#
+#   1. STATIC_CHECK_CONCURRENCY (numeric) — an explicitly DECLARED cap. CI pins it to the SAME
+#      budget as its `--test-concurrency=16` (see .github/workflows/ci.yml: 16 main + 4 serial +
+#      4 lowconc = the 24-worker host share of docs/operations/host-budget.md). A declared constant
+#      with its reason recorded at the point of use is policy, not a machine-spec literal
+#      (硬规则 4 推论二).
+#   2. else the cgroup's FINITE envelopes — `pids.max` (process count) and/or `memory.max`
+#      (resident memory) — minus what is already in use, divided by the MEASURED per-slot envelope
+#      below; the smaller available cap wins. This is the quantity fork()/the OOM killer enforce.
+#   3. else the machine's own `MemTotal` (/proc/meminfo) as the memory envelope — still a memory
+#      budget, never a core count.
+# ⛔ No arm reads `nproc`: on the shared 128-vCPU / 246 GB host it is the size of a machine that
+#    carries the whole fleet, not this project's quota (docs/operations/host-budget.md). ⛔ The
+#    shell lib also spawns no interpreter to derive this (it is the census's "shell as glue"
+#    surface); arm 3 is a plain /proc read.
+#
+# MEASURED per-slot envelope (this host, 2026-12-14, `STATIC_CHECK_CONCURRENCY=8 bash
+# scripts/test.sh --static-checks`, cmdline-scoped `ps` sampling every 200 ms):
+#   peak node processes = 17 for 8 slots (≈2.1 procs/slot — the inner case pool is the amplifier)
+#   peak summed node RSS = 2,274,772 KiB (≈278 MiB/slot); peak single node RSS = 681,628 KiB
+# The constants below are those readings rounded UP (conservative direction); they are per-slot
+# PHYSICAL envelopes, not concurrency values, so they do not describe any host's core count.
+STATIC_CHECK_PROCS_PER_SLOT="${STATIC_CHECK_PROCS_PER_SLOT:-3}"
+STATIC_CHECK_BYTES_PER_SLOT="${STATIC_CHECK_BYTES_PER_SLOT:-536870912}"
+
+# Read a cgroup numeric file. Prints nothing when unreadable or `max` — 缺值 ≠ 0 (硬规则 6).
+_cg_num() {
+  local _v
+  _v="$(cat "$1" 2>/dev/null)" || return 0
+  case "$_v" in ""|max) return 0 ;; esac
+  case "$_v" in *[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$_v"
+}
+
+# static_check_concurrency_basis — the read-only derivation. Prints `_run_par_max=<n>`, `basis=<…>`
+# and the basis's OWN readings (so "which quantity, and what did it read" is one command, AC1).
+# Exit 0 = evaluable; exit 3 = NOT-EVALUATED — the rows then name why, and nothing falls back to
+# `nproc` silently (硬规则 3b).
+static_check_concurrency_basis() {
+  local _env_raw="${STATIC_CHECK_CONCURRENCY:-}"
+  if [ -n "$_env_raw" ] && printf '%s' "$_env_raw" | grep -Eq '^[0-9]+$' && [ "$_env_raw" -ge 1 ]; then
+    printf '_run_par_max=%s\nbasis=env:STATIC_CHECK_CONCURRENCY\nSTATIC_CHECK_CONCURRENCY=%s\n' "$_env_raw" "$_env_raw"
+    return 0
+  fi
+  local _cg_dir _pids_max _pids_cur _mem_max _mem_cur _proc_cap _mem_cap _cap
+  _cg_dir="/sys/fs/cgroup$(awk -F: '$1=="0" && $2=="" {print $3; exit}' /proc/self/cgroup 2>/dev/null)"
+  _pids_max="$(_cg_num "${_cg_dir}/pids.max")"
+  _pids_cur="$(_cg_num "${_cg_dir}/pids.current")"
+  _mem_max="$(_cg_num "${_cg_dir}/memory.max")"
+  _mem_cur="$(_cg_num "${_cg_dir}/memory.current")"
+  _proc_cap=""; _mem_cap=""
+  if [ -n "$_pids_max" ]; then
+    _proc_cap=$(( (_pids_max - ${_pids_cur:-0}) / STATIC_CHECK_PROCS_PER_SLOT ))
+  fi
+  if [ -n "$_mem_max" ]; then
+    _mem_cap=$(( (_mem_max - ${_mem_cur:-0}) / STATIC_CHECK_BYTES_PER_SLOT ))
+  fi
+  if [ -n "$_proc_cap" ] || [ -n "$_mem_cap" ]; then
+    _cap="${_mem_cap:-$_proc_cap}"
+    if [ -n "$_proc_cap" ] && [ "$_proc_cap" -lt "$_cap" ]; then _cap="$_proc_cap"; fi
+    [ "$_cap" -lt 1 ] && _cap=1
+    printf '_run_par_max=%s\nbasis=cgroup-envelope\npids.max=%s\npids.current=%s\nmemory.max=%s\nmemory.current=%s\nprocs_per_slot=%s\nbytes_per_slot=%s\nproc_cap=%s\nmem_cap=%s\n' \
+      "$_cap" "${_pids_max:-max}" "${_pids_cur:-0}" "${_mem_max:-max}" "${_mem_cur:-0}" \
+      "$STATIC_CHECK_PROCS_PER_SLOT" "$STATIC_CHECK_BYTES_PER_SLOT" "${_proc_cap:-n/a}" "${_mem_cap:-n/a}"
+    return 0
+  fi
+  local _mem_total_kb _total_cap
+  _mem_total_kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)"
+  case "$_mem_total_kb" in ''|*[!0-9]*) _mem_total_kb="" ;; esac
+  if [ -n "$_mem_total_kb" ]; then
+    _total_cap=$(( (_mem_total_kb * 1024) / STATIC_CHECK_BYTES_PER_SLOT ))
+    [ "$_total_cap" -lt 1 ] && _total_cap=1
+    printf '_run_par_max=%s\nbasis=host-memory:MemTotal\nMemTotal_kB=%s\nbytes_per_slot=%s\n' \
+      "$_total_cap" "$_mem_total_kb" "$STATIC_CHECK_BYTES_PER_SLOT"
+    return 0
+  fi
+  printf '_run_par_max=\nbasis=not-evaluated\nreason=no STATIC_CHECK_CONCURRENCY, no finite cgroup pids.max/memory.max, and /proc/meminfo MemTotal is unreadable\n'
+  return 3
+}
+
 # ── timestamp helpers (nanosecond where available, seconds fallback) ───────────────────────────────
 _checker_cost_now_ns() {
   date +%s%N 2>/dev/null || date +%s
@@ -93,8 +182,9 @@ _run_checker_one() {
 # ── parallel-mode support (gap-run-static-checks-zero-concurrency-can-parallelize) ──────────────────
 # run_static_checks launches ~20 independent read-only checkers; sequential execution was structural
 # zero-concurrency (no &/wait/xargs -P). When RUN_CHECKER_PARALLEL=1, run_checker backgrounds the
-# timed+recorded run (concurrency bounded to STATIC_CHECK_CONCURRENCY — default nproc, "读 nproc";
-# set the var for a fixed N) and returns immediately; the caller MUST call run_checker_parallel_wait
+# timed+recorded run (concurrency = static_check_concurrency_basis — STATIC_CHECK_CONCURRENCY when
+# declared, else the cgroup-envelope / MemTotal derivation above; ⛔ never bare `nproc`)
+# and returns immediately; the caller MUST call run_checker_parallel_wait
 # before continuing. The wait collects every checker's exit code from a per-run results file and
 # FAILS CLOSED if any failed (AC3 — a failing checker is never masked by its siblings' output, and
 # its name is reported), while every checker's cost row is still appended (AC4 — the backgrounded
@@ -130,7 +220,20 @@ run_checker() {
   if [ "${RUN_CHECKER_PARALLEL:-0}" = "1" ]; then
     if [ "$_run_par_max" -lt 1 ]; then
       _run_par_max="${STATIC_CHECK_CONCURRENCY:-}"
-      if [ -z "$_run_par_max" ]; then _run_par_max="$(nproc 2>/dev/null || echo 4)"; fi
+      if [ -z "$_run_par_max" ]; then
+        _run_par_max="$(static_check_concurrency_basis | awk -F= '$1=="_run_par_max"{print $2; exit}')"
+      fi
+      case "$_run_par_max" in ''|*[!0-9]*) _run_par_max=0 ;; esac
+      if [ "$_run_par_max" -lt 1 ]; then
+        # NOT-EVALUATED is its own state (硬规则 3b): ⛔ never silently fall back to `nproc` (the
+        # defect this derivation replaces). Run the pool SEQUENTIALLY — the safe direction — and say
+        # so on stderr; the suite still completes, it just pays the serial cost.
+        echo "STATIC_CONCURRENCY_NOT_EVALUATED: no env cap / finite cgroup envelope / MemTotal could be read — running static checkers sequentially" >&2
+        _run_par_max=1
+      fi
+      # ONE value for BOTH static-check layers (硬规则 5b): export it, so a slot's child
+      # checker-mutation-check.ts inherits the SAME cap instead of deriving a second one.
+      export STATIC_CHECK_CONCURRENCY="$_run_par_max"
     fi
     if [ -z "$_run_par_results_file" ]; then
       _run_par_results_file="$(mktemp "${TMPDIR:-/tmp}/checker-cost-results-XXXXXX")"
@@ -242,3 +345,37 @@ run_checker_parallel_wait() {
   RUN_CHECKER_PARALLEL=0
   return 0
 }
+
+# ── direct entry: the READ-ONLY concurrency reading (`--print-concurrency`) ─────────────────────────
+# ⛔ Skipped when SOURCED (every suite consumer sources this file). This is the one-command answer to
+# "how many static checkers run at once, and on WHICH quantity" (AC1):
+#   bash plugin/scripts/checker-cost-lib.sh --print-concurrency          # all rows
+#   bash plugin/scripts/checker-cost-lib.sh --print-concurrency --value  # the bare integer
+# Exit 0 = evaluable; exit 3 = NOT-EVALUATED (the rows name the missing readings; it never prints a
+# `nproc` number wearing the shape of a derived cap — 硬规则 3b).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  case "${1:-}" in
+    --print-concurrency)
+      _out="$(static_check_concurrency_basis)"; _rc=$?
+      if [ "${2:-}" = "--value" ]; then
+        printf '%s\n' "$_out" | awk -F= '$1=="_run_par_max"{print $2; exit}'
+      else
+        printf '%s\n' "$_out"
+      fi
+      exit "$_rc"
+      ;;
+    --help|-h)
+      echo "checker-cost-lib.sh — criterion-cost recording wrapper (normally SOURCED by scripts/test.sh)"
+      echo "usage: bash checker-cost-lib.sh --print-concurrency [--value]"
+      echo "  prints _run_par_max=<n>, basis=<...>, and the basis's own readings (declared env cap /"
+      echo "  cgroup pids.max+memory.max / MemTotal). Never derived from nproc."
+      echo "  exit 0 = evaluable; exit 3 = NOT-EVALUATED (no env cap, no finite cgroup envelope, no MemTotal)"
+      exit 0
+      ;;
+    *)
+      echo "checker-cost-lib.sh: usage: bash checker-cost-lib.sh --print-concurrency [--value]" >&2
+      echo "  (this file is normally sourced by scripts/test.sh; direct entry exists only for the read-only reading)" >&2
+      exit 2
+      ;;
+  esac
+fi

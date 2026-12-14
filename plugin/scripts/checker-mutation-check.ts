@@ -127,8 +127,9 @@
 // ① the case-file precondition above (`not-evaluated`) — the only verdict-vocabulary addition.
 // ② The bounded-parallel case pool is a real async pool here (the bash backgrounded subshells and
 //    brought exit codes back through a results FILE). Same pool cap (CHECKER_MUTATION_PARALLEL →
-//    STATIC_CHECK_CONCURRENCY → the host's processor count, never a literal), same semantics; a case
-//    killed by a signal is still an `error`, never a pass (the bash's missing-results-entry rule).
+//    STATIC_CHECK_CONCURRENCY → the ONE derivation in checker-cost-lib.sh, never a second copy and
+//    ⛔ never the host's processor count), same semantics; a case killed by a signal is still an
+//    `error`, never a pass (the bash's missing-results-entry rule).
 // ③ `--help` prints the tool_help-shaped banner plus THIS file's header comments (the header is the
 //    usage 正本); the bash printed the `.sh`'s first 120 comment lines. The exit code and the
 //    "usage text lives in the header" contract are unchanged; no test pins the body.
@@ -334,15 +335,38 @@ export function listJson(ctx: Ctx, m: Manifest): string {
 
 // ── running mutation cases ─────────────────────────────────────────────────────────────────────────
 
-/** Host-derived pool size — NEVER a literal: a number that merely happens to equal "no limit" on
- *  today's host is a real cap on the next one, silently (hard rule 4 推论二). A non-numeric / zero
- *  value degrades to the HOST READ, never to "no throttle". */
+/** The concurrency authority — the SAME derivation the bash static-check pool uses
+ *  (`checker-cost-lib.sh --print-concurrency`, whose header is the 正本). This pool must never
+ *  re-derive the cap (硬规则 5b): an explicit `CHECKER_MUTATION_PARALLEL` / `STATIC_CHECK_CONCURRENCY`
+ *  wins, and otherwise this reads the authority's number. In the real static phase it does not even
+ *  spawn: the bash pool exports `STATIC_CHECK_CONCURRENCY` to its slot children, so the env arm
+ *  returns first. `null` = the authority was NOT-EVALUATED (exit 3 / unreadable / no number).
+ *  Gap: gap-checker-mutation-fanout-bound (89 cases × 89 checkers ⇒ fork EAGAIN on the runner). */
+export function derivePoolMaxFromAuthority(env: NodeJS.ProcessEnv = process.env): number | null {
+  const lib = path.join(path.dirname(fileURLToPath(import.meta.url)), "checker-cost-lib.sh");
+  const r = spawnSync("bash", [lib, "--print-concurrency", "--value"], { encoding: "utf8", env, timeout: 15000 });
+  if (r.status !== 0 || typeof r.stdout !== "string") return null;
+  const m = /^([0-9]+)\s*$/m.exec(r.stdout);
+  return m ? Number(m[1]) : null;
+}
+
+/** Host-derived pool size — ⛔ NEVER a literal and ⛔ never bare `nproc` (hard rule 4 推论二: a
+ *  number that merely happens to equal "no limit" on today's host is a real cap on the next one,
+ *  silently — and `nproc` IS the unbounded value this task replaces). Order: the two explicit
+ *  override env vars → the ONE authority derivation → sequential (1) with a stderr line. A
+ *  NOT-EVALUATED authority must not share the shape of a valid cap (硬规则 3b), so it is reported
+ *  and the pool runs serially rather than silently re-adopting the old host reading. */
 export function resolvePoolMax(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.CHECKER_MUTATION_PARALLEL ?? env.STATIC_CHECK_CONCURRENCY ?? "";
-  const max = /^[0-9]+$/.test(raw)
-    ? raw
-    : String(os.availableParallelism ? os.availableParallelism() : os.cpus().length || 4);
-  return Number(max) >= 1 ? Number(max) : 1;
+  const explicit = /^[0-9]+$/.test(raw) ? Number(raw) : 0;
+  if (explicit >= 1) return explicit;
+  const derived = derivePoolMaxFromAuthority(env);
+  if (derived !== null && derived >= 1) return derived;
+  process.stderr.write(
+    "checker-mutation-check: STATIC_CONCURRENCY_NOT_EVALUATED — checker-cost-lib.sh --print-concurrency " +
+      "produced no cap; running the case pool SEQUENTIALLY (1) instead of falling back to the processor count\n",
+  );
+  return 1;
 }
 
 /** Run a case file: `bash <case>.sh <workdir>`, stdout+stderr captured (the bash teed them to a log
