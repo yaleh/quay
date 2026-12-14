@@ -1,7 +1,7 @@
 ---
 id: gap-ff-retry-touches-state-relaxation
 title: ff 失败重派的 touches 放宽仅对最新可识别 ff failure 且仍领先 merge target 的任务生效
-status: todo
+status: ready
 labels:
   - gap
   - touches-orthogonality
