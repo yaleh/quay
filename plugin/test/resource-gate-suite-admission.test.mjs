@@ -11,6 +11,11 @@
 //         definition — the queue-not-refuse path of gap-ac69-suite-slot-full-should-queue-not-wait is
 //         preserved), proven with an INHERITED flock fd: the wrapper holds `.0` and an unrelated
 //         process holds `.1` ⇒ own=1, held=1 ⇒ GO.
+//   AC4c — the same exclusion holds when the fd does NOT reach the gate: the PRODUCTION suite chain is
+//         slot-holder bash (flock, `exec`) → node full-suite-runner.ts → bash scripts/test.sh → this
+//         gate, and node's spawn CLOSES every non-stdio fd for its children. At S=1 that state read
+//         `held=1 own=0 free=0 WAIT` and the suite never started (2026-12-14 fan-in, twice); the own
+//         reading must come from the whole ancestor chain, not just the direct parent.
 //   AC5 — S=1 refuses a caller that holds nothing while one suite runs; zero / invalid `.concurrency`
 //         values resolve to the S=1 default on the gate, the bash canonical AND the TS canonical
 //         (three identical readings).
@@ -48,7 +53,7 @@ function cleanup(dir) { try { fs.rmSync(dir, { recursive: true, force: true }); 
  *  and no host-share declaration (a nonexistent seam path = the conservative branch, no ceiling). */
 function gateEnv(extra = {}) {
   const env = { ...process.env };
-  for (const k of ["QUAY_MAX_CONCURRENT_SUITES", "RESOURCE_GATE_CONCURRENT_SUITES", "QUAY_SUITE_OWN_SLOT", "QUAY_MAX_OVERSUBSCRIPTION"]) delete env[k];
+  for (const k of ["QUAY_MAX_CONCURRENT_SUITES", "RESOURCE_GATE_CONCURRENT_SUITES", "QUAY_SUITE_OWN_SLOT", "QUAY_MAX_OVERSUBSCRIPTION", "QUAY_TEST_SUITE_DRIVER_HOLDS_SLOT", "FULL_SUITE_LOCK_FILE"]) delete env[k];
   return {
     ...env,
     RESOURCE_GATE_TEST_CPU_AVG10: "1",
@@ -214,6 +219,76 @@ test("AC4b — the caller's OWN slot is EXCLUDED: own=1 + one other held of S=2 
     assert.deepEqual([json.suite_slots.held, json.suite_slots.own], [1, 1], "the caller's inherited slot is counted as OWN, not as another suite");
   } finally {
     killHolder(other);
+    cleanup(tmp);
+  }
+});
+
+test("AC4c — an ANCESTOR-held slot is OWN even when the fd cannot reach the gate (production chain: holder bash → node → test.sh → gate)", async () => {
+  const tmp = makeTmp("chain");
+  const base = baseWithS(tmp, 1); // S=1: the caller's own slot IS the only slot ⇒ own vs held decides GO/WAIT
+  // node in the middle: `exec`s the holder's fd, but its spawn CLOSES every non-stdio fd for the bash
+  // it launches ⇒ the fd is present ONLY in the node ancestor, never in the gate or its direct parent.
+  const mid = path.join(tmp, "mid.js");
+  fs.writeFileSync(mid, [
+    'const { spawnSync } = require("node:child_process");',
+    'const r = spawnSync("bash", [process.env.DEEP_GATE], { encoding: "utf8" });',
+    'process.stdout.write(r.stdout || "");',
+    'process.stderr.write(r.stderr || "");',
+    'process.exit(r.status === null ? 1 : r.status);',
+  ].join("\n") + "\n", "utf8");
+  // stand-in for scripts/test.sh: the gate is a CHILD (exec would collapse a level and hide the fault)
+  const deepGate = path.join(tmp, "deep-gate.sh");
+  fs.writeFileSync(deepGate, '#!/usr/bin/env bash\nset -uo pipefail\nbash "$GATE" --for full-suite --suite-admission --json\n', "utf8");
+  // stand-in for suite-driver's slot holder: acquire `.0`, then `exec` node (fd survives the exec).
+  // `set -u` makes a mis-wired BASE a LOUD failure (a `${BASE}.0` with BASE unset would otherwise open a
+  // stray `.0` in the cwd and the arm would silently test nothing).
+  const holder = path.join(tmp, "holder.sh");
+  fs.writeFileSync(holder, [
+    "#!/usr/bin/env bash",
+    "set -uo pipefail",
+    'source "$SLOT_LIB" || exit 8',
+    'exec {fd}>"${BASE:?BASE must name the hermetic lock base}.0" || exit 8',
+    'flock -n "$fd" || exit 9',
+    'exec node "$MID"',
+  ].join("\n") + "\n", "utf8");
+  const chainEnv = () => gateEnv({ FULL_SUITE_LOCK_FILE: base, BASE: base, GATE, SLOT_LIB, MID: mid, DEEP_GATE: deepGate });
+  const read = (r, label) => {
+    let json = null;
+    try { json = JSON.parse(String(r.stdout ?? "").trim().split("\n")[0]); } catch { json = null; }
+    assert.ok(json, `${label}: the chain must produce a JSON verdict; stderr: ${r.stderr}`);
+    return { status: r.status, json };
+  };
+  let foreign = null;
+  try {
+    // 1) THE 2026-12-14 FAN-IN STATE: the caller's chain holds the only slot of S=1.
+    const ownRun = read(spawnSync("bash", [holder], { encoding: "utf8", timeout: 60000, env: chainEnv() }), "ancestor-held");
+    assert.equal(ownRun.status, 0, `the caller's own slot ⇒ GO (exit 0); got ${ownRun.status}: ${JSON.stringify(ownRun.json)}`);
+    assert.equal(ownRun.json.verdict, "GO", `an ancestor-held slot is the caller's OWN, not another suite: ${JSON.stringify(ownRun.json.suite_slots)}`);
+    assert.deepEqual(
+      [ownRun.json.suite_slots.held, ownRun.json.suite_slots.own, ownRun.json.suite_slots.free], [0, 1, 0],
+      `S=1, own slot ⇒ held=0 own=1 free=0 (own=0 here is the defect that produced WAIT and 0/1160 files)`,
+    );
+
+    // 2) NEGATIVE CONTROL — the SAME chain depth, the SAME single slot, but held by an UNRELATED
+    //    process: the ancestor walk must not launder somebody else's slot into `own`.
+    foreign = holdSlot(`${base}.0`);
+    assert.ok(await waitHeld(`${base}.0`), "the foreign holder's slot must be observably held");
+    const foreignRun = read(spawnSync("node", [mid], { encoding: "utf8", timeout: 60000, env: chainEnv() }), "foreign-holder");
+    assert.notEqual(foreignRun.status, 0, `a foreign holder of the only slot ⇒ WAIT (exit non-zero); got ${foreignRun.status}`);
+    assert.equal(foreignRun.json.verdict, "WAIT");
+    assert.deepEqual(
+      [foreignRun.json.suite_slots.held, foreignRun.json.suite_slots.own, foreignRun.json.suite_slots.free], [1, 0, 0],
+      "the unrelated holder is counted as HELD, never as own",
+    );
+    killHolder(foreign);
+    foreign = null;
+
+    // 3) An idle base: the same chain, no holder ⇒ free=1 ⇒ GO (the probe never fabricates a holder).
+    const idleRun = read(spawnSync("node", [mid], { encoding: "utf8", timeout: 60000, env: chainEnv() }), "idle");
+    assert.equal(idleRun.status, 0, `idle base ⇒ GO; got ${idleRun.status}`);
+    assert.deepEqual([idleRun.json.suite_slots.held, idleRun.json.suite_slots.own, idleRun.json.suite_slots.free], [0, 0, 1]);
+  } finally {
+    if (foreign) killHolder(foreign);
     cleanup(tmp);
   }
 });

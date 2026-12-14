@@ -134,24 +134,33 @@ suite_slot_paths() {
 # and a slot held by ANOTHER suite is what is left after subtracting it — the admission reading below
 # must never count the caller's own slot (else a suite that has already acquired a slot would refuse
 # ITSELF when S=1).
-# Bounded: self + ONE ancestor (the inherited fd is the real path; the parent is belt-and-suspenders
-# for a wrapper that execs with a closed fd table).
+# WHOLE ancestor chain, not self + one ancestor. Why the depth matters (the 2026-12-14 fan-in outage):
+# a DIRECT parent is not enough, because an intermediate process may CLOSE the inherited fd for its
+# children — node (libuv's spawn) passes only the configured stdio fds, so it drops every other
+# inherited fd. The production suite chain is therefore:
+#   suite-driver's slot-holder bash (opens + flock's the slot, `exec`s the runner)
+#     → node full-suite-runner.ts        (HOLDS the fd — `exec` preserved it)
+#       → bash scripts/test.sh           (fd ALREADY GONE: node's spawn closed it)
+#         → bash resource-gate.sh        (this probe: no fd)
+# With `self + ONE ancestor` the holder was invisible ⇒ own=0, and the driver's OWN held slot was
+# counted as `held` ⇒ at S=1 free=0 ⇒ verdict=WAIT ⇒ the suite never started (0/1160 files, twice).
+# The reading is "slots held by THIS process tree", so the tree is the bound — no magic depth constant
+# (硬规则 4): walk PPid up to init (pid 1), which terminates because the chain is finite and acyclic.
 # shellcheck disable=SC2317
 suite_slot_own_fds() {
-  local p="$$" i=0 f t
+  local p="$$" f t
   # The caller's DECLARED slot first (scripts/test.sh exports it right after a successful acquire):
   # belt-and-suspenders for a wrapper that execs with a closed fd table. Absent ⇒ nothing added.
   if [ -n "${QUAY_SUITE_OWN_SLOT:-}" ]; then
     printf '%s\n' "${QUAY_SUITE_OWN_SLOT}"
   fi
-  while [ -n "${p:-}" ] && [ "${p}" -gt 1 ] 2>/dev/null && [ "${i}" -lt 2 ]; do
+  while [ -n "${p:-}" ] && [ "${p}" -gt 1 ] 2>/dev/null; do
     for f in /proc/"${p}"/fd/*; do
       [ -e "${f}" ] || continue
       t="$(readlink -f "${f}" 2>/dev/null || true)"
       [ -n "${t}" ] && printf '%s\n' "${t}"
     done
     p="$(awk '/^PPid:/{print $2; exit}' /proc/"${p}"/status 2>/dev/null || true)"
-    i=$((i + 1))
   done
 }
 
