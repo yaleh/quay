@@ -58,3 +58,11 @@ REAL LANDING：在 task worktree（⛔ 不改主检出 author）完成改动，�
 
 - plugin/scripts/os-anchor-install.sh
 - tasks/gap-os-anchor-install-hardcoded-launcher-model.md
+
+## Blocker
+
+**2026-12-13T21:47:31.909Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：5e0ea032-cd3c-4fd4-81f7-a2779a3cde43

@@ -83,14 +83,23 @@ arm1 分支 tip 已是 develop 祖先 ⇒ `already-landed`；arm2 无 worktree +
 改前读数（旧实现入口处 `Date.now()`，即旧 ts）= `2026-12-13T16:12:03.909Z`；改后 `ts` = `2026-12-13T16:12:04.217Z`、`fanin_ended_at` = `2026-12-13T16:12:04.217Z`、`wall_clock_ms = 308`（改前 ≈ 0）。断言 `ts >= fanInEndedAt`（改前取假）与 `wall_clock_ms >= 300`。
 短路臂（AC 未全勾 ⇒ 没跑 fan-in）：`fanin_ended_at = null`（不适用，⛔ 不是「入口那一刻」）；`dispatched_at` 仍 = `record.startedAtMs`。
 
-**AC5（scoped gate）** — `bash scripts/test.sh --for-task gap-orphan-already-landed-third-state-and-outcome-timestamps --allow-thin` ⇒ **exit 0**：`ℹ tests 177 / ℹ pass 176 / ℹ fail 0 / ℹ skipped 1`（duration_ms 36443.82）。（首次 exit 3 = `PREBUILT_DIST_MISSING`；先跑三条 build 命令后重跑。）
+**AC5（scoped gate）** — `bash scripts/test.sh --for-task gap-orphan-already-landed-third-state-and-outcome-timestamps --allow-thin` ⇒ **exit 0**：`ℹ tests 177 / ℹ pass 176 / ℹ fail 0 / ℹ skipped 1`（duration_ms 36285.19；merge develop 后重跑）。（首次 exit 3 = `PREBUILT_DIST_MISSING/STALE`；先跑三条 build 命令后重跑。）
 
-**单文件读数** — `node --test plugin/test/worker-driver.test.mjs`：`# tests 159 / # pass 158 / # fail 0 / # skipped 1`；`plugin/test/worker-driver-fan-in-s05.test.mjs`：`# tests 18 / # pass 18 / # fail 0`。
+**单文件读数** — `node --test plugin/test/worker-driver.test.mjs`：`# tests 159 / # pass 158 / # fail 0 / # skipped 1`；`plugin/test/worker-driver-fan-in-s05.test.mjs`：`# tests 18 / # pass 18 / # fail 0`（merge develop 后复跑，两组读数不变）。
 
 **DoD 负控制** — 未合并 worktree 的原行为保留：AC2 arm1（ready + 零提交）仍 `finalize`；有产出未落地（AC1 arm3）仍 `resume-fan-in`；`cleanupOrphanWorktree` 的「hasCommits !== false ⇒ 保留」判据逐字未改。`adoptOrphanWorker` 与 `/proc` 存活闸（`probePidLiveness`）未改动。
 
+**附带修复（同轮 co-land，非本任务引入；上一轮 suite 红的真因）** — `plugin/test/agy-stage1-adapter.test.mjs` D1：
+D1 断言的 `RESULT: FAIL` 只在 `$HOME/.local/share/quay/quay.js` 存在时才打印 —— selfcheck 的 stable-dist 闸先短路成
+`RESULT: NOT-EVALUATED`。suite 的每个子进程都跑在 isolated HOME（full-suite-runner 只种 auth/config allowlist，
+⛔ 不种 operator 的 build artifact），所以该测试的通过/失败取决于**同轮哪个兄弟测试先装好 dist**（调度副作用），
+与任何任务的 delta 无关。复现（改前）：`HOME=$(mktemp -d) node --test --test-name-pattern="D1 a missing MCP config" plugin/test/agy-stage1-adapter.test.mjs`
+⇒ `RESULT: NOT-EVALUATED (no stable dist at <tmp>/.local/share/quay/quay.js)`。
+修法：D1 用自己的临时 HOME + placeholder dist（与本文件 D4 既有夹具同形），使读数 hermetic。
+验证：`HOME=$(mktemp -d) node --test plugin/test/agy-stage1-adapter.test.mjs` ⇒ `ℹ tests 46 / ℹ pass 46 / ℹ fail 0`（改前同一命令 D1 红）。
+
 **ADR-007 暗轴**
-该轴仍暗,理由:改动只在既有 worker-driver.ts 内新增判定分支与字段、并改两个既有测试文件（无新模块、无新依赖边），L_D/L_G 结构面与既有基线一致
+该轴仍暗,理由:改动只在既有 worker-driver.ts 内新增判定分支与字段、并改既有测试文件（无新模块、无新依赖边），L_D/L_G 结构面与既有基线一致
 
 ## Touches
 
@@ -98,13 +107,12 @@ arm1 分支 tip 已是 develop 祖先 ⇒ `already-landed`；arm2 无 worktree +
 - plugin/scripts/worker-driver.ts
 - plugin/test/worker-driver.test.mjs
 - plugin/test/worker-driver-fan-in-s05.test.mjs
+- plugin/test/agy-stage1-adapter.test.mjs
 
 ## Blocker
 
-**2026-12-13T16:34:07.551Z — worker 未落地（exited-not-landed）**
+**2026-12-13T22:11:51.701Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: error: Merging is not possible because you have unmerged files.
-hint: Fix them up in the work tree, and then use 'git add/rm <file>'
-hint: as appropriate to mark resolution and make a commit.
-fatal: Exiting because of an unresolved conflict.
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：d4859933-1b11-4844-ac02-73926eef120c

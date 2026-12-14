@@ -2,7 +2,7 @@
 id: gap-unchecked-item-multiline-annotation
 title: uncheckedItems() 只读 checkbox 首行：多行 item 的（待外部）注解被漏读（promotion judge 与
   isLandedCodeComplete 双消费面）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -142,3 +142,11 @@ $ bash scripts/test.sh --for-task gap-unchecked-item-multiline-annotation --allo
 ## Dark Axis
 
 该轴仍暗，理由：本改动只把一个既有本地提取函数从「首行」扩展到「完整 item」，不新增模块间依赖、不改并发/资源/生产默认，L_D/L_G 图与改前相同，故无可采的数值读数。
+
+## Blocker
+
+**2026-12-13T20:56:16.418Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: [green exit] the sibling run's namespace is untouched [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-provider-home-isolation.test.mjs,plugin/test/agy-stage1-adapter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：3c58a2ca-2806-4de2-83ab-3c0e51e6bd33

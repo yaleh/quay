@@ -204,6 +204,46 @@ export function driverCap(root: string, kind: "promotion" | "worker" | "outer" |
   return DEFAULT_DRIVER_CAP;
 }
 
+// ── anchor 自刷新推迟预算（gap-anchor-self-refresh-defer-while-inflight）──────────────────────────
+//
+// 声明式真相源 = drivers.yml 顶层 `anchor.refresh_defer_max_ms`（与本文件其余旋钮同一加载面、同一风格：
+// 人写 · git 版本化 · **重启生效**）。消费方只有 `driver-anchor.ts` 一处：它在 anchor 启动时读**一次**
+// （所以「重启生效」不是一句话，是读法本身）。
+//
+// WHY 需要一个具名读取函数、而不是让 driver-anchor 自己 parse：与本文件所有其它旋钮同一条纪律——配置只有
+// 一个加载入口。否则下一次调参会分叉成「yml 改了、代码里另有一个字面量」两个来源（硬规则 4b 的成本是
+// 静默的：运行时读的那个没人改）。
+//
+// ⚠️ 返回值 `0` = **推迟关闭**（字段缺席 / 段缺席 / 文件名写错 / 值非法 / 显式写 0，五条路径同义）：默认
+// 行为 = 不做推迟 = 本机制落地前的逐字行为。这是**有意**的方向——推迟是一个「让内核晚一点换新」的代价，
+// 不能因为第三方工作区没写这一段就默认打开。⚠️ 与 `mergeGoalFilingConfig` 的「读到但荒谬要留痕」相比，
+// 这里不另留 warnings：该值**只有** cap 一个消费者，而 `0` 在 `.quay/anchor.json` 的 `refreshDeferred.capMs`
+// 上每趟可见——「配置没写」与「配置是 0」在**处置**上完全相同，不需要第二种输出。
+export function anchorRefreshDeferMaxMs(root: string): number {
+  const disabled = 0;
+  const file = path.join(root, DRIVERS_CONFIG_REL);
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return disabled;
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(text);
+  } catch {
+    return disabled;
+  }
+  const anchor = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>).anchor
+    : undefined;
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return disabled;
+  const v = (anchor as Record<string, unknown>).refresh_defer_max_ms;
+  // ⛔ 非整数 / 负数 / 非有限数一律按「关闭」处理（负数会让推迟窗恒已过期，非数会让比较全假——两者都
+  // 是「静默地什么也没推迟」，不如显式关掉，读数里 capMs=0 一眼可见）。
+  return typeof v === "number" && Number.isFinite(v) && Number.isInteger(v) && v >= 0 ? v : disabled;
+}
+
 // ── routine 配额（gap-routine-quota-canonical-config-and-policy-gate）─────────────────────────────
 // routine 限流闸的 K / 窗口 / 全局天花板 的声明式真相源，与 drivers.yml 的 `routine_quota` 段同源
 // （⛔ 不新开第二个配置加载入口——与 DriverConfig 同文件、同风格、同一 DRIVERS_CONFIG_REL）。

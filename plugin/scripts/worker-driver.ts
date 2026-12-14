@@ -3811,7 +3811,22 @@ export type RetryExemptionVerdict =
   // 失败测试文件（本相位的形态），但本轮 per-run cgroup 证据（suite-memory-evidence-<runId>.json）显示
   // `oom_kill>0` ⇒ 真因是 OOM（范围/环境），不是「基建/契约疑似」。⛔ 与 insufficient-data-fallback
   // 分开取值：后者会被下游 stop-terminal 判成「基建疑似」并停派，而这条有确凿读数（峰值/上限/相位）。
-  | "suite-oom";
+  | "suite-oom"
+  // gap-suite-refusal-counts-as-retryable-red：suite 被资源闸**拒绝**（runner 写了 `SUITE-NOT-RUN
+  // branch=<name>`，一条测试也没跑）⇒ 这是**基建事件**，不是任务缺陷。旧实现把它硬编码成
+  // `outcome:"red"`（failSuite）⇒ 落到 own-defect-counted ⇒ 计入重试预算 ⇒ 3 次后机械翻 needs-human
+  // （实测：`gap-ci-runner-container-memory-cpu-swap-limits` 因此白等 306 分钟）。本臂**不计数、
+  // 不翻 needs-human**；⛔ 分支名读不出时不得落到本取值（fail-closed，硬规则 3b）。
+  | "infra-refused-exempt";
+
+/** 该 verdict 是否**不计入**任务自身的连续失败重试预算（单一真相源：`normalizeWorkerOutcome`
+ *  与测试都读它，⛔ 不在调用点各写一份 verdict 比较）。
+ *
+ *  两臂都不计数、都不翻 needs-human，但成因不同：`unrelated-flaky-exempt` = 失败与本任务无关且跨任务
+ *  复发；`infra-refused-exempt` = suite **根本没跑**（被资源闸拒绝，基建事件）。 */
+export function retryExemptionDoesNotCount(verdict: RetryExemptionVerdict): boolean {
+  return verdict === "unrelated-flaky-exempt" || verdict === "infra-refused-exempt";
+}
 
 /** 一次 exited-not-landed 的重试豁免判定结果（可扩展输出，⛔ 不重写接线）。 */
 export interface RetryExemptionJudgment {
@@ -4524,6 +4539,35 @@ export function judgeRetryExemption(
   if (step !== "suite") {
     return { verdict: "own-defect-counted", reason: `failure is not a suite red (step=${typeof step === "string" ? step : "?"}) — not an unrelated-flaky candidate`, failingTestFiles: [], signatures: [], recurredTasks: [] };
   }
+  // gap-suite-refusal-counts-as-retryable-red — 「suite 被拒绝、一条测试也没跑」是 fan-in 落下的
+  // **结构化事实**（`mechanical_fan_in.refused`），优先于日志解析（拒绝轮的日志在落地清理后可能已被
+  // prune；且它本来就没有失败签名可比）。三态（硬规则 3b）：
+  //   ① 对象 + `branch` 是非空串 ⇒ infra-refused-exempt（基建事件：不计数、不翻 needs-human）；
+  //   ② 拒绝记录存在但 branch/line 读不出 ⇒ **fail-closed** 按 own-defect-counted 记账——「读不懂」
+  //      ⛔ 不得与「已豁免」同形；
+  //   ③ 缺键 / null ⇒ 不是拒绝轮，继续既有日志解析（真红路径逐字不变）。
+  const refusedRaw = (mfi as { refused?: unknown }).refused;
+  if (refusedRaw !== undefined && refusedRaw !== null) {
+    const branch = refusedRaw && typeof refusedRaw === "object" ? (refusedRaw as { branch?: unknown }).branch : undefined;
+    const line = refusedRaw && typeof refusedRaw === "object" ? (refusedRaw as { line?: unknown }).line : undefined;
+    if (typeof branch === "string" && branch !== "" && typeof line === "string" && line !== "") {
+      return {
+        verdict: "infra-refused-exempt",
+        reason:
+          `suite was NOT run (refused by branch=${branch}): ${line} — no test was executed by this round, ` +
+          `so this is an infrastructure/environment event, not a task defect; exempt from the retry budget ` +
+          `(not counted, not parked)`,
+        failingTestFiles: [], signatures: [], recurredTasks: [],
+      };
+    }
+    return {
+      verdict: "own-defect-counted",
+      reason:
+        `the mechanical fan-in carries a refusal record whose branch/line cannot be parsed — fail-closed: ` +
+        `counted as an own defect (an unreadable refusal must not be shaped like an exemption)`,
+      failingTestFiles: [], signatures: [], recurredTasks: [],
+    };
+  }
   const suiteLogBasename = (mfi as { suiteLog?: unknown }).suiteLog;
   if (typeof suiteLogBasename !== "string" || !suiteLogBasename) {
     return { verdict: "insufficient-data-fallback", reason: "no suite log recorded on the mechanical fan-in result", failingTestFiles: [], signatures: [], recurredTasks: [] };
@@ -4831,6 +4875,19 @@ export function decideExitedNotLandedAction(
       reason:
         `AC 未全勾短路（未 spawn 机械 fan-in ⇒ 没有 suite 跑过）——真因是 AC 未勾选，与 suite 无关；` +
         `交既有重试上限路径计数重派（⛔ 不在此停派）`,
+    };
+  }
+  // gap-suite-refusal-counts-as-retryable-red — suite 被拒绝（没跑）⇒ 不是「拿新会话去撞同一堵墙」的
+  // 场景，也不是任务缺陷：沿用既有 count-and-retry 通道，但豁免标记（retryExempt）让处理单元不声明
+  // `retryAdvance` ⇒ 计数不 +1、不翻 needs-human。判词明说是基建事件（⛔ 「failure was attributed」）。
+  if (exemption.verdict === "infra-refused-exempt") {
+    return {
+      kind: "count-and-retry",
+      verdict: exemption.verdict,
+      suiteLogHash: null,
+      reason:
+        `${exemption.reason} — the runner refused to start the suite (environment/load), so a later attempt ` +
+        `can still succeed; not counted toward the retry budget`,
     };
   }
   // 非「归因不出」的 verdict（已归因的实现缺陷 / 判为无关 flaky）⇒ 动作不变（既有路径，⛔ 本改动
@@ -6363,6 +6420,12 @@ export function computeResumedAfterExitOutcome(opts: {
   landing: DriverResult<LandingEvidence>;
   /** AC 未全勾短路成因（== acShortCircuitVerdict 的 reason）；null = 未短路（fan-in 真跑过 / 无 worktree）。 */
   shortCircuitReason: string | null;
+  /** 本次接管真跑过的机械 fan-in 结果（无 worktree / AC 短路 ⇒ null/缺省）。
+   *  ⛔ 不是新字段：只用于让 `failure_reason` 经【既有单一实现】`formatExitedNotLandedReason` 带上
+   *  `step=<step>: <reason>`（suite 红 / ff 非快进 / merge conflict 的真因），否则这条记录的人读面
+   *  （`## Blocker` 投影 / `exitedNotLandedStopNote` / 看板 / 续做 prompt）只剩通用串。
+   *  缺省/null ⇒ 回退分支逐字不变（见 AC2）。 */
+  fanIn?: MechanicalFanInResult | null;
 }): ReturnType<typeof computeOutcome> & { adopted_after_exit: true } {
   let finalState: string;
   let failureReason: string | null;
@@ -6376,7 +6439,12 @@ export function computeResumedAfterExitOutcome(opts: {
     failureReason = null;
   } else {
     finalState = "exited-not-landed";
-    failureReason = `resumed orphan worker (exit status unobservable) — ${opts.landing.reason ?? "task did not land"}`;
+    // 「为什么没落地」（suite 红 / ff 非快进 / merge conflict）必须进人读面：经【既有单一实现】
+    // formatExitedNotLandedReason 拼 step=<step>: <reason>；fanIn 缺失 ⇒ 原样回退第二个实参
+    // （与修前逐字节相同，⛔ 不重写回退分支）。
+    failureReason = `resumed orphan worker (exit status unobservable) — ${
+      formatExitedNotLandedReason(opts.landing.reason ?? "task did not land", opts.fanIn)
+    }`;
   }
   return {
     ts: new Date(opts.endedAtMs).toISOString(),
@@ -6453,6 +6521,8 @@ export async function resumeExitedOrphanFanIn(opts: {
     inFlightCount,
     landing,
     shortCircuitReason,
+    // 归因透传：失败时 reason 要带 fan-in 的真失败步（step=<step>: <reason>），⛔ 不是只写通用串。
+    fanIn: mechResult,
   });
   // 机械 fan-in 结果落进载体（与 finish() 同一字段 mechanical_fan_in），⛔ 只在真跑过时非 null——
   // 短路（AC 未全勾）与无 worktree 两条路径结构上没有 fan-in 结果。
@@ -7689,7 +7759,7 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
           decisionReason: decision.reason,
           failingTestFiles: exemption.failingTestFiles ?? [],
           deadlock: deadlockReading,
-          retryExempt: exemption.verdict === "unrelated-flaky-exempt",
+          retryExempt: retryExemptionDoesNotCount(exemption.verdict),
           exemptionVerdict: exemption.verdict,
           exemptionReason: exemption.reason ?? null,
         };

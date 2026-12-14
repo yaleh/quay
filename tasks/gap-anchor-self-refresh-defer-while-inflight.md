@@ -1,7 +1,7 @@
 ---
 id: gap-anchor-self-refresh-defer-while-inflight
 title: AC-184 自刷新在飞时推迟：读 .quay/worker-dispatch.json 三态 + 有界预算（drivers.yml）+ 可观测
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -103,3 +103,10 @@ store 缺失 / 不可解析 ⇒ ⛔ 不当空，具名 + 继续刷新：
 - plugin/scripts/driver-config.ts
 - plugin/scripts/drivers.yml
 - plugin/test/driver-anchor.test.mjs
+
+## Blocker
+
+**2026-12-13T16:34:07.655Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: incomplete suite (714/714 files) — static gate failed closed on it0-split-or-commit-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-anchor-self-refresh-defer-while-inflight~wk-prod-anchor~1797179648110-bdbfea.log
+- run_id：wk-prod-anchor

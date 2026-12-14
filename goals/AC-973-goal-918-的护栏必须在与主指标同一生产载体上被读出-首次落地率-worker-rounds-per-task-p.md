@@ -2,13 +2,28 @@
 id: AC-973
 title: GOAL-918 的护栏必须在与主指标同一生产载体上被读出：首次落地率 / worker rounds per task P50,P95 /
   回归与人工干预每 landed task
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
   d;try{d=JSON.parse(fs.readFileSync('.quay/throughput-ab.json','utf8'))}catch(\
   e){console.error('carrier not evaluated — unreadable carrier:
-  '+e.message);process.exit(3)}const g=d.guardrails,c=d.candidate||{};const
+  '+e.message);process.exit(3)}const cp=require('child_process');const
+  pb=d&&d.producerBinding,decl=pb&&pb.producerSha,prodRoots=[(d&&typeof
+  d.root==='string'&&d.root)||null].filter(Boolean);let disk=null;for(const
+  q of prodRoots){try{const
+  h=cp.execFileSync('git',['-C',q,'hash-object','plugin/scripts/throughput-ab.t\
+  s'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();if(/^[0-9a-f]{\
+  40}$/.test(h)){disk=h;break}}catch(e){}}if(typeof
+  decl!=='string'||!/^[0-9a-f]{40}$/.test(decl)||disk===null){console.error('ca\
+  rrier not evaluated — producer binding unreadable:
+  producerBinding.producerSha='+JSON.stringify(decl)+', on-disk
+  producer='+JSON.stringify(disk)+' — a carrier whose producer identity cannot
+  be read must not be
+  judged');process.exit(3)}if(decl!==disk){console.error('carrier not evaluated
+  — produced by plugin/scripts/throughput-ab.ts@'+decl.slice(0,12)+' but the
+  producer on disk is '+disk.slice(0,12)+' -> re-measure before judging this
+  carrier');process.exit(3)}const g=d.guardrails,c=d.candidate||{};const
   gg=(g&&typeof g==='object')?g:{};const ne=[],bad=[];if(!g||typeof
   g!=='object')ne.push('carrier has no guardrails block: only the benefit side
   of the exit condition is carried');const num=v=>typeof
@@ -62,6 +77,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-13T16:58:24.059Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

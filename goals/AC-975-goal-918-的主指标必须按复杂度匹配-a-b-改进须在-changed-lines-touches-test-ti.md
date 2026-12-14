@@ -9,7 +9,23 @@ criterion: "node -e \"const fs=require('fs');const
   p='.quay/throughput-ab.json';let
   d;try{d=JSON.parse(fs.readFileSync(p,'utf8'))}catch(e){console.error('carrier
   not evaluated — unreadable carrier: '+e.message);process.exit(3)}const
-  num=v=>typeof v==='number'&&Number.isFinite(v);const ne=[];const bad=[];const
+  cp=require('child_process');const
+  pb=d&&d.producerBinding,decl=pb&&pb.producerSha,prodRoots=[(d&&typeof
+  d.root==='string'&&d.root)||null].filter(Boolean);let disk=null;for(const
+  q of prodRoots){try{const
+  h=cp.execFileSync('git',['-C',q,'hash-object','plugin/scripts/throughput-ab.t\
+  s'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();if(/^[0-9a-f]{\
+  40}$/.test(h)){disk=h;break}}catch(e){}}if(typeof
+  decl!=='string'||!/^[0-9a-f]{40}$/.test(decl)||disk===null){console.error('ca\
+  rrier not evaluated — producer binding unreadable:
+  producerBinding.producerSha='+JSON.stringify(decl)+', on-disk
+  producer='+JSON.stringify(disk)+' — a carrier whose producer identity cannot
+  be read must not be
+  judged');process.exit(3)}if(decl!==disk){console.error('carrier not evaluated
+  — produced by plugin/scripts/throughput-ab.ts@'+decl.slice(0,12)+' but the
+  producer on disk is '+disk.slice(0,12)+' -> re-measure before judging this
+  carrier');process.exit(3)}const num=v=>typeof
+  v==='number'&&Number.isFinite(v);const ne=[];const bad=[];const
   cx=d.complexity||{},method=((d.method||{}).complexity)||{};const
   bnd=method.boundaries||{};const
   floor=num(method.floor)?method.floor:null;if(floor===null)ne.push('method.com\

@@ -108,6 +108,13 @@ export { extractSection };
 
 import { parseFrontmatterCompletely } from "../../packages/quay/src/kernel/frontmatter.ts";
 export { parseFrontmatterCompletely };
+// depends_on precedence (top level wins over the legacy extra.depends_on home) lives with the parser
+// at the kernel leaf — the product store's view-model and this layer's parseTask/readDependsOn must
+// not keep two copies of it (task gap-abi-task-view-model-omits-depends-on). The array shape is the
+// contract of THIS layer's consumers (frontmatterDependsOn → [] for absent); the OrNull shape is the
+// ABI view-model's (null = never declared).
+import { frontmatterDependsOn } from "../../packages/quay/src/kernel/frontmatter.ts";
+export { frontmatterDependsOn, frontmatterDependsOnOrNull } from "../../packages/quay/src/kernel/frontmatter.ts";
 // The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body in
 // the section-heading matcher (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
 import { escapeRegExp } from "./regex-escape.ts";
@@ -129,10 +136,8 @@ export function frontmatterExtra(fm) {
 
 // depends_on may sit at top level OR nested under extra (gap-readdepends-on-indented-extra-depends-on);
 // top level wins when both are present (the canonical home, exposed by task_write's `depends_on` param).
-export function frontmatterDependsOn(fm) {
-  const nested = fm.extra && typeof fm.extra === "object" && !Array.isArray(fm.extra) ? fm.extra.depends_on : undefined;
-  return asStringArray(Array.isArray(fm.depends_on) ? fm.depends_on : nested);
-}
+// The rule itself is IMPORTED from the kernel (see the import block above) — this module re-exports it,
+// never re-implements it: the native store's view-model reads the same function object.
 
 // goal_ac is a single optional TOP-LEVEL scalar (task→AC linkage, G7). Unlike depends_on (an array of
 // prerequisite ids), a task declares AT MOST ONE owning AC — so this is a string, not a list. Absent /
