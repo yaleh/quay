@@ -69,6 +69,14 @@
  *  standing-violated AC-216 re-verify domain only: the standing invariant is VIOLATED right now and
  *                    no in-flight task is handling it ⇒ file a task. ⛔ Unlike `workable`, a task that
  *                    is merely `done` does NOT cover a regression.
+ *  active-goal-violated
+ *                    AC-216 re-verify domain, the OWNING-GOAL arm only (achieved ∧ GOAL still
+ *                    `active`, so it is in the domain whether or not `long-term` is declared): the
+ *                    criterion is VIOLATED right now and no in-flight task is handling it ⇒ file a
+ *                    task. ⛔ A different arm from `standing-violated` (membership comes from the
+ *                    still-open GOAL, not from a `long-term: true` declaration) — merging them would
+ *                    make the filing prompt claim a standing guarantee regressed when the AC never
+ *                    declared one (hard rule 3b: two different memberships must not wear one shape).
  *  frozen-violated   frozen population only: the AC is `achieved` but has LEFT the re-verify domain
  *                    (GOAL not active, `long-term` not declared) while the ledger tail says it is
  *                    false right now, and no in-flight task handles it ⇒ file a task. ⛔ A different
@@ -97,6 +105,7 @@ export type GapState =
   | "not-evaluated"
   | "standing-ok"
   | "standing-violated"
+  | "active-goal-violated"
   | "frozen-violated"
   | "derived-routed";
 
@@ -115,6 +124,7 @@ export const GAP_STATES: readonly GapState[] = [
   "not-evaluated",
   "standing-ok",
   "standing-violated",
+  "active-goal-violated",
   "frozen-violated",
   "derived-routed",
 ];
@@ -232,6 +242,7 @@ export type GoalNextRank =
   | "world-gated"
   | "not-evaluated"
   | "standing-violated"
+  | "active-goal-violated"
   | "frozen-violated"
   | "unclassified"
   | "in-progress"
@@ -255,6 +266,7 @@ export const GOAL_NEXT_PRIORITY: readonly GoalNextRank[] = [
   "world-gated",
   "not-evaluated",
   "standing-violated",
+  "active-goal-violated",
   "frozen-violated",
   "unclassified",
   "in-progress",
@@ -466,6 +478,10 @@ const STATE_PLAN: Record<GapState, { owner: GoalNextOwner; kind: GoalNextActionK
   "not-evaluated": { owner: "driver", kind: "fix-artifacts", reason: "the gap reading could not be taken; restore the reading" },
   // A red standing invariant with no in-flight owner ⇒ file.
   "standing-violated": { owner: "driver", kind: "file-task", reason: "standing invariant is violated and no task is in flight; file a task" },
+  // A red achieved criterion under a still-active GOAL with no in-flight owner ⇒ file. (Same family as
+  // `standing-violated` — a member of the re-verify domain is false right now — but the membership comes
+  // from the still-open GOAL, not from a `long-term: true` declaration.)
+  "active-goal-violated": { owner: "driver", kind: "file-task", reason: "achieved criterion under a still-active GOAL is violated and no task is in flight; file a task" },
   // A red frozen-population AC with no in-flight owner ⇒ file.
   "frozen-violated": { owner: "driver", kind: "file-task", reason: "frozen criterion is false right now and no task is in flight; file a task" },
   // The classifier could not parse the criterion text ⇒ the criterion artifact needs fixing.

@@ -159,12 +159,15 @@ test('冻结population ⇒ frozen-violated（独立取值）；long-term / GOAL 
     .find((x) => x.ac === 'AC-001').state, 'standing-violated', 'long-term + 此刻为假 ⇒ ② 的 standing-violated（⛔ 不是冻结population 的取值）');
 
   // 逃生口②：GOAL 置 active ⇒ 进 `inAchievedReverifyScope` 的 active 分支 ⇒ 不再是冻结population。
-  // ⚠️ 它此后**没有**缺口读数——那是既有分工：active GOAL 名下的 achieved AC 由 I5（`achievedButFailing`）
-  // + GOAL 关闭闸（`blocked-failing-ac`）管，⛔ 不由本 population 管（gap-goal-achieved-but-failing-no-handler）。
+  // ⚠️ 它此后由**第 ④ 条 population**（gap-meta-computegoalgaps-2）管：achieved ∧ GOAL 仍 active 是
+  // AC-216 复验域的第二臂，判据读数取本轮 gate 直接量（无本轮 verdict 时回落 I5），此刻违反且无在飞
+  // 任务 ⇒ `active-goal-violated`（可立案）。⛔ 不是「没有缺口读数」——那句旧注释描述的正是本任务要修的
+  // 那个洞（15 轮 achieved-but-failing 零条目）。
+  // ⛔ 仍不由**本 population**（③ 冻结population）管：两者互斥，此处只证明它离开了 ③。
   const activeRecs = [{ id: 'GOAL-001', status: 'active' }, { id: 'AC-001', status: 'achieved', goal: 'GOAL-001', criterion: 'exit 1' }];
   const act = computeGoalGaps(activeRecs, [], null, { achievedButFailing: ['AC-001'], evaluated: true }, frozen)
     .find((x) => x.ac === 'AC-001');
-  assert.notEqual(act?.state, 'frozen-violated', 'GOAL active ⇒ 离开冻结population（改由 I5 + 关闭闸管）');
+  assert.notEqual(act?.state, 'frozen-violated', 'GOAL active ⇒ 离开冻结population（改由 ④ 判）');
 
   // 压下：有一条在飞任务 ⇒ 不再是 frozen-violated（⛔ 不每轮重复 spawn）。
   const inFlight = computeGoalGaps(mk({}), [{ id: 't', status: 'ready', goalAc: 'AC-001' }],

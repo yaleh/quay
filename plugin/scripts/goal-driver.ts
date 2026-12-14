@@ -2508,7 +2508,22 @@ export function standingReverifyAcs(
  *  否则读不到被静默读成「全好」）。
  *  ⛔ 成本上界与 AC-242 判据同量级（纯读台账 + frontmatter，零 criterion 执行）——⛔ 不是把 78 条
  *  域外 AC 无差别纳入每轮复跑（那是 AC-216 已裁定的成本边界之外的放宽；重跑归**有界轮转**
- *  `sweepFrozenAcs`，它每轮至多 budget 条）。 */
+ *  `sweepFrozenAcs`，它每轮至多 budget 条）。
+ *
+ *  ④ **复验域的「归属 GOAL 仍 active」臂**（achieved ∧ GOAL active，`gap-meta-computegoalgaps-2`）——
+ *  问「此刻违反吗」，与本函数的 ①/②/③ 都不同 population：AC-216 的域是 achieved ∧ (GOAL active ∨
+ *  `long-term: true`)，而 ① 只数 active、② 只取 `long-term: true` 且 GOAL 非 active 那一臂、③ 只取
+ *  域外 ⇒ 这一臂**四条分支都不收**，判据每轮跑了、读数被丢弃（生产实测 15 轮）。三态：
+ *  active-goal-violated（本轮 gate 判违反 且【没有在飞任务】⇒ 该 spawn 立案；⛔ done/superseded 的关联
+ *  任务**不**压下——它不覆盖「此刻仍为假」）/ 违反但已有在飞任务 ⇒ 复用 ① 的 in-progress / blocked-*
+ *  / not-evaluated / 其余（查过且此刻成立）⇒ **不产生读数**。
+ *  ⚠️ 读数是**本轮的 gate 直接量**（`verdicts`：pass 1 对 active GOAL 名下每条 AC 都跑，含 achieved）——
+ *  无时差；只有本轮没有这条 AC 的 verdict（轮被停机截断）时才回落 I5 的域读数。两者都在时，若 I5
+ *  **这一轮读成了**却没把这条 AC 列进任一红桶，两次直接量互相矛盾 ⇒ 独立取值 not-evaluated（⛔ 不拿
+ *  其中一次去立案，也 ⛔ 不读成「此刻成立」）。I5 这一轮**没读成**（`evaluated === false`）不构成矛盾
+ *  样本（缺值 = 未查 ≠ 为假，硬规则 6）⇒ 照旧按本轮 gate 读数继续。
+ *  ⛔ 与 ② 的 `standing-violated` **不同形**：成员由不同声明取得（`long-term: true` vs GOAL 尚 active），
+ *  立案 prompt 因此不同——把一条从未声明常设的判据说成「常设保证回归了」是给下游 agent 指错病。 */
 
 /**
  * SPEC-goal-branch §4.7 (裁定⑭⑮) — the AC ids EXCLUDED from evaluation before the merge: a
@@ -2573,10 +2588,13 @@ export function computeGoalGaps(
   // (it needs git for branch existence — this function stays pure); `null` (the default) means "no
   // phase split", so the pre-existing behaviour is unchanged for every existing caller/unit test.
   const phaseExcluded = preMergePhaseAcIds;
-  // 三类 population 落在同一个 gaps 读数里（⚠️ 但判据不同——见上）：
+  // 四类 population 落在同一个 gaps 读数里（⚠️ 但判据不同——见上）：
   //   ① active AC：牵引四态（G7/G9）。
-  //   ② AC-216 复验域的常设不变式：按 I5 复验读数判「此刻成立 / 此刻违反 / 读不到」。
+  //   ② AC-216 复验域的 **long-term 臂**（achieved ∧ `long-term: true` ∧ GOAL 非 active）：按 I5 复验
+  //      读数判「此刻成立 / 此刻违反 / 读不到」。
   //   ③ 冻结population：按 `check --stale-pass` 的读数判「此刻为假 / 查不成」。
+  //   ④ AC-216 复验域的 **归属 GOAL 仍 active 臂**（achieved ∧ GOAL active）：按**本轮 gate 直接量**
+  //      （`verdicts`）判「此刻违反 / 判不了 / 没查」，没有本轮读数时回落到 I5。
   // 集合取自 standingReverifyAcs / frozenAchievedAcs（与每轮 gate 集合、轮转集合同一处判据
   // `inAchievedReverifyScope`，⛔ 不各自重推一遍口径——硬规则 5b）。
   const standingIds = new Set(standingReverifyAcs(records, activeGoalIds).map((r) => String(r.id ?? "")));
@@ -2734,6 +2752,76 @@ export function computeGoalGaps(
       const inFlight = taskFacts.filter((t) => t.goalAc === id && isTractionStatus(t.status));
       if (inFlight.length === 0) {
         out.push({ goal, ac: id, state: "standing-violated", taskCount: 0 });
+      } else {
+        out.push(inFlightOrBlocked(goal, id, inFlight, judgment));
+      }
+      continue;
+    }
+    // ── ④ 复验域的【归属 GOAL 仍 active】那一臂（gap-meta-computegoalgaps-2）─────────────────────
+    // AC-216 的复验域定义是 achieved ∧ (GOAL active ∨ `long-term: true`)，但本函数此前只接了两臂之外
+    // 的三块：① 只数 `status === "active"`、② 取 `standingReverifyAcs`（它**显式排除** active goal）、
+    // ③ 只取域外（`!inAchievedReverifyScope`）。⇒ 「achieved ∧ GOAL 仍 active」这条 AC **四条分支都
+    // 不收**：被 ① 的 `status !== "active"` 挡下（下面那行）、被 ② 的 `!activeGoalIds.has(goal)` 挡下、
+    // 被 ③ 的域外谓词挡下 ⇒ **一条读数都不产生**。实测（2026-12-14）：AC-973 在 GOAL-918 名下
+    // achieved-but-failing 连续 15 轮，`gaps` 里零条、无任务、无 retreat——判据每轮都算了，读数被丢弃。
+    //
+    // 本臂的读数是**本轮的 gate 直接量**：pass 1 遍历 active GOAL 的**全部** AC（含 achieved），每条
+    // 都跑一次 criterion 并把 verdict 落进 `criteria` ⇒ `verdicts` 里就有这条 AC 的当轮判决（无时差，
+    // 硬规则 4b 的直接量）。I5 的 `achievedButFailing` 是同一域的第二条读数（它同样覆盖本臂），只在
+    // 「本轮没 gate 到它」时兜底；两者都在时，**两次直接量不一致**是独立取值 `not-evaluated`（同 ② 的
+    // 复核口径：单次失准不得变成一次 phantom 立案，但也不得被读成「此刻成立」）。
+    // ⛔ 判据口径（谁在域内 / 什么时候算违反）⛔ 不在此处重推：域的谓词仍是 Core 的
+    // `inAchievedReverifyScope`，违反的读数仍是 I5 / pass 1，本分支只回答「这一轮该不该有人做」。
+    if (String(r.status ?? "") === "achieved" && activeGoalIds.has(goal)) {
+      const roundVerdict = verdicts === null ? null : verdicts.get(id) ?? null;
+      // 一、本轮 gate 判「没违反」⇒ 无工作可立（与 ③ 的 `clean` 落点相同，⛔ 不产生读数）。
+      if (roundVerdict === "pass") continue;
+      // 二、本轮 gate 判「判不了」⇒ 独立取值（⛔ 不与「此刻成立」同形，硬规则 3b）。
+      if (roundVerdict === "not-evaluated") {
+        out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
+        continue;
+      }
+      // 三、本轮 gate 判「违反」时，若 I5 这一轮**也读成了**且没有把这条 AC 列进它的任一红桶，
+      // 两次直接量互相矛盾（非确定性判据 / 环境类失准）⇒ `not-evaluated`：⛔ 不拿其中一次去立案
+      // （那正是 gap-standing-violated-false-spawn-no-prefiling-recheck 的事故形态），也 ⛔ 不读成绿。
+      // ⚠️ I5 这一轮**没读成**（`evaluated === false`，如重入闸拒绝 / 停机）**不构成**矛盾样本：
+      // 缺值 = 未查 ≠ 为假（硬规则 6）⇒ 照旧按本轮的 gate 直接量继续。
+      const i5Read = standings !== null && standings.evaluated === true;
+      if (roundVerdict === "fail") {
+        const i5Disagrees =
+          i5Read && standingFailing !== null && !standingFailing.has(id) &&
+          !(standingNotEvaluated !== null && standingNotEvaluated.has(id));
+        if (i5Disagrees) {
+          out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
+          continue;
+        }
+      } else {
+        // 四、本轮**没有**这条 AC 的 gate 读数（轮被停机截断 / 它在本轮遍历集之外）⇒ 回落 I5 的域读数，
+        // 三态分派与 ② 逐条一致（`standings === null` 是「读不到」，⛔ 不与「零违反」同形）。
+        if (taskFacts === null || standingFailing === null) {
+          out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
+          continue;
+        }
+        if (standingNotEvaluated !== null && standingNotEvaluated.has(id)) {
+          out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
+          continue;
+        }
+        if (!standingFailing.has(id)) continue; // 查过且此刻成立 ⇒ 无工作可立
+      }
+      // 五、立案前【直接量复核】：与 ② 同一入参、同一三态口径（`recheckStandingFailing` 的 population
+      // 就是 I5 的红桶，而本臂全在域内 ⇒ 它的条目同样覆盖这里）。`cleared` ⇒ 那次 fail 是读数失准，
+      // ⛔ 不立案；`not-evaluated` ⇒ 独立取值；`confirmed-failing` / 未传复核读数 ⇒ 立案照旧（fail-visible）。
+      const src = standingRecheck === null ? null : standingRecheck.entries.find((e) => e.ac === id) ?? null;
+      if (src !== null && src.outcome === "cleared") continue;
+      if (src !== null && src.outcome === "not-evaluated") {
+        out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
+        continue;
+      }
+      const inFlight = taskFacts === null ? null : taskFacts.filter((t) => t.goalAc === id && isTractionStatus(t.status));
+      if (inFlight === null) {
+        out.push({ goal, ac: id, state: "not-evaluated", taskCount: null });
+      } else if (inFlight.length === 0) {
+        out.push({ goal, ac: id, state: "active-goal-violated", taskCount: 0 });
       } else {
         out.push(inFlightOrBlocked(goal, id, inFlight, judgment));
       }
@@ -3024,7 +3112,8 @@ export function classifyActivationRefusal(
  *  readTaskFacts 独立复核（⛔ 不信 agent 自述）。
  *
  *  去重规则**按成因分叉**（`gap.state`）：`gap` 是「从未有人处理」（任何状态的既有认领都算重复）；
- *  `workable` / `standing-violated` / `frozen-violated` 是「判据此刻为假而既有认领已 done」
+ *  `workable` / `standing-violated` / `active-goal-violated` / `frozen-violated` 是「判据此刻为假而
+ *  既有认领已 done」
  *  （done 的既有认领恰恰是**回归 / 修得不彻底**的证据，⛔ 不是重复——按 `gap` 的口径去重会让 agent
  *  每轮都拒绝立案，该缺口就永远没有执行者）。
  *  ⛔ 只对**可立案态**（`isFilingGapState`）有意义：`world-gated`（无 worker 能产出该生产事件）与
@@ -3032,8 +3121,12 @@ export function classifyActivationRefusal(
 export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: string, acExpect: string, root: string): string {
   const standing = gap.state === "standing-violated";
   const frozen = gap.state === "frozen-violated";
+  const activeGoal = gap.state === "active-goal-violated";
   const workable = gap.state === "workable";
-  const regressed = standing || frozen || workable;
+  // ⛔ 三态都属「判据此刻为假而既有认领已 done」这一**去重口径**（done 的既有认领是回归的证据，
+  // 不是重复）；本臂（active-goal-violated）同样如此——它由 GOAL 记录的 active 状态取得成员资格，
+  // 与 standing（`long-term: true`）是不同声明、不同 prompt 文本，但去重规则相同。
+  const regressed = standing || frozen || activeGoal || workable;
   return [
     frozen
       // ⛔ 口径必须是**可核的**：这里曾逐字写「No other mechanism re-runs it, so without a task it
@@ -3050,7 +3143,13 @@ export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: s
       // 正是前者被当成后者）。
       : standing
         ? "You are a gap-filing agent in the quay repo. A STANDING goal criterion (AC) — declared `long-term: true`, already achieved — now FAILS again: the guarantee it asserts has regressed. This round RE-RAN the criterion before filing and it failed a SECOND time, so the regression is confirmed by two independent measurements, not by a single reading."
-        : workable
+        : activeGoal
+          // ⛔ 与 standing 半边**必须分开**（硬规则 3b）：本臂的成员是「GOAL 仍 active」，⛔ 从未声明
+          // `long-term`，说成「常设保证回归了」会给下游 agent 指错病（它会去查那份不存在的声明）。
+          // 陈述的也必须是**本轮真的做了什么**：读数就是本轮 pass 1 对这条 AC 跑出的 verdict（直接量、
+          // 无时差）——⛔ 不写「复核过两次」（本态不保证有第二次读数）。
+          ? "You are a gap-filing agent in the quay repo. An ACHIEVED goal criterion (AC) whose GOAL is STILL ACTIVE now FAILS. Its GOAL has not been closed, so this AC is still a live criterion of it — but it is already marked achieved, which means no todo/ready/needs-human task owns the failure. This round's gate RAN its criterion directly and it exited non-zero; no todo/ready/needs-human task advances it right now."
+          : workable
           // ⛔ 与 `gap` 的口径必须分开：`workable` 的关联任务**存在但全已 done/superseded**——工作做过了、
           // 判据仍未达成（做的不够 / 复验没过）。按 `gap`「从未有人处理」的去重口径立案会被 agent 每轮
           // 拒绝（既有认领已存在），缺口就永远没有执行者。
@@ -3082,7 +3181,16 @@ export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: s
             ? [
                 "Legal terminal states for this AC (the driver re-files you every round until one holds): (a) make the criterion TRUE again, so the ledger tail flips to pass; (b) `superseded` the AC record with a WRITTEN reason that the guarantee it asserted is no longer the repo's intent; (c) declare `long-term: true` ONLY IF the guarantee must stay in re-verification — that moves it into the AC-216 reverify scope (re-run every round), it does NOT resolve it.",
               ]
-            : []),
+            : // active-goal-violated 的终态：⛔ 声明 `long-term: true` 在这里**不是**一个终态——它已经在
+              // 复验域内（GOAL 尚 active），声明不会改变任何东西。真正能关掉它的只有「判据重新为真」或
+              // 「这条判据不再是仓库意图」（ps. 若判据本身已过期——例如它锚在一个不可重现的窗口上——
+              // 那属于人的裁定，agent 可把该判断写进任务体，但⛔ 不得自己放宽判据）。
+              activeGoal
+              ? [
+                  "Legal terminal states for this AC (the driver re-files you every round until one holds): (a) make the criterion TRUE again, so this round's gate verdict flips to pass; (b) `superseded` the AC record with a WRITTEN reason that the criterion it asserts is no longer the repo's intent. ⛔ Declaring `long-term: true` resolves NOTHING here — the AC is already inside the AC-216 reverify scope because its GOAL is still active.",
+                  "⛔ Do NOT loosen, re-anchor or re-tick the criterion to make it pass — if the red is a measurement you cannot change, file the task as `needs-human` and say so in its body; a human ruling is the terminal state, not a rewritten criterion.",
+                ]
+              : []),
         ]
       : [
           "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup: if a task already claims this AC via a top-level `goal_ac:` field (ANY status, including needs-human), do NOT file a duplicate — report the existing task id instead.",
@@ -3785,9 +3893,12 @@ export interface GapSpawnPassResult {
 }
 
 /** spawn 选取面：哪些缺口态该立案（**单一真相源**——`runGapSpawnPass` 与判据都读它，⛔ 不各写一份谓词）。
- *  四态该立案，且成因不同：`gap`（active AC 零关联任务）+ `workable`（active AC 有关联任务但全非牵引、
- *  判据只读**仓库内工作产物** ⇒ 还有 worker 能改变它）+ `standing-violated`（AC-216 复验域内常设不变式
- *  此刻违反且无在飞任务）+ `frozen-violated`（**冻结population**：已离开复验域、台账尾读数说此刻为假、
+ *  五态该立案，且成因不同：`gap`（active AC 零关联任务）+ `workable`（active AC 有关联任务但全非牵引、
+ *  判据只读**仓库内工作产物** ⇒ 还有 worker 能改变它）+ `standing-violated`（AC-216 复验域的 **long-term
+ *  臂**：常设不变式此刻违反且无在飞任务）+ `active-goal-violated`（同一复验域的**归属 GOAL 仍 active 臂**：
+ *  已 achieved 的判据此刻违反且无在飞任务——⛔ 与 standing-violated 是两个 arm（成员由不同声明取得：
+ *  `long-term: true` vs GOAL 尚 active），合并会让立案 prompt 把一条从未声明常设的判据说成「常设保证
+ *  回归了」，故独立取值）+ `frozen-violated`（**冻结population**：已离开复验域、台账尾读数说此刻为假、
  *  且无在飞任务——⛔ 与 standing-violated 是两个 population（域外/域内），合并即把「离开域后没人管」
  *  这条正好要修的形态重新藏起来）。其余态⛔ 不消耗 spawn 名额：blocked-*（needs-human / promotion /
  *  dispatch）/in-progress 已有人或已在处理（blocked-* 的下一步是**修那条任务**，⛔ 不是再立一条新任务），
@@ -3797,7 +3908,7 @@ export interface GapSpawnPassResult {
  *  not-evaluated 是读不到 tasks/I5 而不是缺口，`derived-routed` 的红归 ③ 的主体 AC、⛔ 不归这条元判据
  *  （为它立案会每轮造一条关不掉的任务——它的复绿条件在别的 AC 的域内，见 GapState 的该条注释）。 */
 export function isFilingGapState(state: GapState): boolean {
-  return state === "gap" || state === "workable" || state === "standing-violated" || state === "frozen-violated";
+  return state === "gap" || state === "workable" || state === "standing-violated" || state === "active-goal-violated" || state === "frozen-violated";
 }
 
 /** `goal-gaps` fact 的名字——与 goal-ring / goal-sufficiency / goal-objective / goal-target-health 并列
