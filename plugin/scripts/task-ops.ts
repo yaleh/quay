@@ -203,10 +203,29 @@ export function isInsideGitWorkTree(root: string): boolean {
  *  Returns true when the commit landed; false on repo-less / git error (surfaced as `committed: false`,
  *  observable not silent). */
 export function commitTaskFile(root: string, rel: string, message: string): boolean {
+  return commitTaskFiles(root, [rel], message);
+}
+
+/** BATCHED form of {@link commitTaskFile} — the SINGLE implementation both spellings share
+ *  (gap-develop-bookkeeping-churn-inflates-fan-in-base-advances): N task files that were written in the
+ *  SAME writer pass land as ONE commit instead of N. Only the COMMIT is coalesced — every file is
+ *  already on disk before this is called, so board visibility and the dispatch readers (which read the
+ *  working tree, not git) are unchanged; what shrinks is the number of commits the doc branch
+ *  propagates to `develop`, i.e. the fuel that advances every in-flight fan-in candidate's base.
+ *
+ *  ⛔ Still pathspec-limited (`git add -- <rels…>` + `git commit -- <rels…>`): whatever another layer
+ *  staged into the SHARED index is never swept in, and a dirty unrelated path is never dragged along.
+ *  ⛔ A DUPLICATE rel is collapsed (one path, one pathspec) so a caller that writes the same file twice
+ *  in one pass cannot produce a "nothing to commit" failure for the whole batch.
+ *  Repo-less unit-test temp dirs are a no-op (`false`, not a throw), same as the single-file form.
+ *  @returns true when the commit landed; false on repo-less / empty batch / git error. */
+export function commitTaskFiles(root: string, rels: readonly string[], message: string): boolean {
+  const paths = [...new Set(rels.filter((r) => typeof r === "string" && r.length > 0))];
+  if (paths.length === 0) return false;
   if (!isInsideGitWorkTree(root)) return false;
   try {
-    execFileSync("git", ["-C", root, "add", "--", rel]);
-    execFileSync("git", ["-C", root, "commit", "--no-verify", "-m", message, "--", rel]);
+    execFileSync("git", ["-C", root, "add", "--", ...paths]);
+    execFileSync("git", ["-C", root, "commit", "--no-verify", "-m", message, "--", ...paths]);
     return true;
   } catch {
     return false;

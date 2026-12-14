@@ -1,7 +1,7 @@
 ---
 id: gap-develop-bookkeeping-churn-inflates-fan-in-base-advances
 title: develop 的簿记提交是 fan-in base 推进的燃料——合批 + 晋升按可用 suite 槽节流
-status: ready
+status: done
 labels:
   - gap
   - mechanism
@@ -50,7 +50,11 @@ depends_on: []
 
 ## Evidence
 
-**ADR-007 暗轴**：该轴仍暗,理由:本次只改 driver 写面的提交合批与晋升节流；新增唯一依赖边是 `ready-pool-check → suite-lock-slots`（既有叶子模块，只依赖 node 内建 + gate-script-base，无环），`driver-filters → task-ops` 是既有边的新符号，包/模块分层未变，未重测 archguard。
+**ADR-007 暗轴**
+
+- L_D import-graph-check: files=687 edges=2084 valueSccs=0 typeSccs=0 reverseEdges=0（2026-12-15 在本任务 worktree 合并 develop 后实测 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS，baseline 同为 valueSccs=0 typeSccs=0 reverseEdges=0，即本任务改动未新增环/反向边）
+
+该轴仍暗,理由:L_G 结构读数未在本轮重测（archguard-runner 未运行）——本次只改 driver 写面的提交合批与晋升节流；新增唯一依赖边是 `ready-pool-check → suite-lock-slots`（既有叶子模块，只依赖 node 内建 + gate-script-base，无环），`driver-filters → task-ops` 是既有边的新符号，包/模块分层未变。
 
 ### §AC1 — 按类型计数（可重复命令 + 口径）
 
@@ -115,11 +119,3 @@ matching exited-not-landed records: 1
 ### 单测
 
 `node --no-warnings --experimental-strip-types --test plugin/test/driver-filters-retry-cap.test.mjs` ⇒ 8/8 pass（合批 3 文件 = 1 提交 / pathspec 隔离 / 空队列与提交失败不同形 / 一轮注记 = 1 提交且 develop 只前进一次 / `deferCommit` 写盘即见而提交待 flush / 节流四臂 / 持槽可见 / 0 槽端到端）。`driver-filters.test.mjs` + `promotion-driver-s0*.test.mjs` + `ready-pool-check-s12..s14` + `transition-writes` + `needs-human-parking-recheck` 全绿。
-
-## Blocker
-
-**2026-12-14T17:30:07.034Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
-- session_id：6aebaaa7-1e76-469e-be78-ecfce8b6a133
