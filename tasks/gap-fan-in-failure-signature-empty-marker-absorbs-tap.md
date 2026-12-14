@@ -42,7 +42,7 @@ WRONG-IF（两条已知错法）：
 ## Contract
 
 ```
-measure failure_sig_task = `node --experimental-strip-types plugin/scripts/worker-fan-in-signature-probe.ts <log>` 输出的 signatures 条数与每条 text 字段
+measure failure_sig_task = `node --test plugin/test/worker-fan-in-baseline-red.test.mjs` 的 `# pass` / `# fail` 与 AC1–AC5 各用例的 pass 状态
 measure perfile_failure_field = `grep -c 'failure=' <suite log>` 的条数，失败文件与成功文件两向各读一次
 band perfile_failure_field = 失败文件 ≥1 且成功文件 =0（本任务只判这两个方向的差，没有噪声带）
 invariant 同一红点：marker 与 TAP 两条解析路径对同一断言必须产出逐字相同的 text；空 marker 只在同文件无任何文本签名时保留
@@ -53,7 +53,7 @@ resume 吸收泛化 / 文本归一 / reporter token 前移 三处，任一处落
 
 ## AC
 
-- [ ] AC1（吸收泛化，正臂）：合成日志（`__PERFILE__ … passed=false` 之后 40 行才出现 `not ok - <file>: AssertionError [ERR_ASSERTION]: X`）经 `parseFailureSignatures` 只产出**一条**该文件签名且 `text` 非空，`failure_sig_task` 计数 = 1。判据：`node --test plugin/test/worker-fan-in-baseline-red.test.mjs` 中该用例 pass；同一日志在当前实现上产出两条（其中一条 `text:""`），须先红后绿。
+- [ ] AC1（吸收泛化，正臂）：合成日志（`__PERFILE__ … passed=false` 之后 40 行才出现 `not ok - <file>: AssertionError [ERR_ASSERTION]: X`）经 `parseFailureSignatures` 只产出**一条**该文件签名且 `text` 非空，`failure_sig_task` 中该用例 pass。判据：`node --test plugin/test/worker-fan-in-baseline-red.test.mjs`；同一日志在当前实现上产出两条（其中一条 `text:""`），须先红后绿。
 - [ ] AC2（负控：红不得被吞）：同一文件**只有** `__PERFILE__ … passed=false`、没有任何文本签名行的日志，`parseFailureSignatures` 仍返回该文件签名，且 `compareFailureSignatures(task, [])` 仍为 `{"kind":"hard-red","reason":"task-introduced-red"}`（⛔ 不是 exempt）。判据：同一测试文件内该用例 pass，贴出 `kind`/`reason` 逐字。
 - [ ] AC3（文本归一）：同一断言分别以「marker 窗口内命中」和「TAP 行」两种形态解析，两条 `text` 严格相等（`AssertionError [ERR_ASSERTION]: X` 与 `X` 归一为同一串），且 `compareFailureSignatures` 判 `exempt`。判据：测试用例断言两串 `===` 并贴出两串逐字。
 - [ ] AC4（token 前移，结构）：两个发射点（`measure-suite-reporter.mjs` 与 `suite-scheduler.ts`）对**失败文件**的 `__PERFILE__` 行携带稳定失败字段（或同源写出 sidecar），成功文件**不带**该字段（不伪造空值），按 `perfile_failure_field` 两向读取差值。判据：`grep -c` 两处失败字段名命中 = 2（贴出前 3 条实际内容），且 `plugin/test/measure-suite-reporter.test.mjs` 与 `plugin/test/suite-scheduler.test.mjs` 的失败/成功两臂均 pass。
@@ -72,7 +72,6 @@ resume 吸收泛化 / 文本归一 / reporter token 前移 三处，任一处落
 - plugin/scripts/worker-fan-in.ts
 - plugin/scripts/measure-suite-reporter.mjs
 - plugin/scripts/suite-scheduler.ts
-- plugin/scripts/worker-fan-in-signature-probe.ts
 - plugin/test/worker-fan-in-baseline-red.test.mjs
 - plugin/test/measure-suite-reporter.test.mjs
 - plugin/test/suite-scheduler.test.mjs
