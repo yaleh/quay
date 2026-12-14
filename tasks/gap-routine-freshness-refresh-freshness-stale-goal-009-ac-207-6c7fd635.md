@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207-6c7fd635
 title: "freshness-refresh: Newest carrier record is 2026-12-11T12:00:41Z (age
   60.31h, d=118 of K=200); its 82-commit margin is below the ~126 commits the
   worst observed hour (54/h) can con"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
