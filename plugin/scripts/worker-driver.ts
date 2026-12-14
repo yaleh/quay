@@ -226,7 +226,7 @@ export {
 // AC152：派发前过滤的【可组合谓词列表】单一实现（driver-filters.ts）。worker 的派发环消费
 // applyTaskFilters（函数级复用，⛔ 不各写一遍）。readTaskStatus 亦上收到 driver-filters.ts，
 // 本文件 re-export 保持旧 import 面（worker-driver.test.mjs / computeLandingState 等）。
-import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, taskBranchAheadOf, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
+import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, queueBookkeepingCommit, flushBookkeepingCommits, pendingBookkeepingFiles, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, taskBranchAheadOf, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
 export { readTaskStatus, lastExitedNotLandedReason, exitedNotLandedAttempts, WORKER_OUTCOME_REL } from "./driver-filters.ts";
 // GOAL-037（AC-366）：放宽账本的【写入器】与【读取器】（AC-363）。⛔ 路径字面量只经它的
 // `RELAXED_DISPATCH_REL`；⛔ 本文件不复写第二份 jsonl 解析（名额 / 「不连锁」的读数源 = 它的
@@ -2269,9 +2269,13 @@ export function buildBlockerSection(
 /** 投影「上一次卡住的原因」到任务记录（AC4 裁定的通道，AC2 的一条命令读的就是它）。
  *  exited-not-landed ⇒ 写/更新 `## Blocker`；completed ⇒ 清除（已落地不留噪声，AC3）；其它 final_state
  *  ⇒ no-op（本任务只裁 exited-not-landed——failed/killed/timed-out 的成因另有观测面）。
- *  返回 { ok, changed, committed }（**独立取值，⛔ 不折叠**，硬规则 3b）：
+ *  返回 { ok, changed, committed, queued }（**独立取值，⛔ 不折叠**，硬规则 3b）：
  *    ok=false       任务文件缺失 / 无 frontmatter（读不懂，⛔ 不等于「没有卡住」）
  *    changed=false  本次没改（无段可写 / 原因与上次逐字相同 / 已落地且本无段）
+ *    queued=true    写盘已完成、提交交给本轮的簿记合批队列（`opts.deferCommit`），
+ *                   ⇒ committed 必为 false 但【不是提交失败】（gap-develop-bookkeeping-churn-
+ *                   inflates-fan-in-base-advances：同一轮的派生注记合成一条 commit，减少 develop
+ *                   前进次数；盘上仍是唯一真相，看板/派发读者读盘不受影响）
  *    committed=false 未提交（repo-less 单测临时目录 no-op，或 git 提交失败——与 markNeedsHuman 同形） */
 export function projectBlockerToTaskRecord(
   root: string,
@@ -2279,42 +2283,52 @@ export function projectBlockerToTaskRecord(
   finalState: string,
   reason: string | null,
   meta: { ts?: string | null; runId?: string | null; sessionId?: string | null } = {},
-): { ok: boolean; changed: boolean; committed: boolean } {
+  opts: { deferCommit?: boolean } = {},
+): { ok: boolean; changed: boolean; committed: boolean; queued: boolean } {
+  const done = (r: { ok: boolean; changed: boolean; committed: boolean; queued?: boolean }) =>
+    ({ ok: r.ok, changed: r.changed, committed: r.committed, queued: r.queued === true });
   if (finalState !== "exited-not-landed" && finalState !== "completed") {
-    return { ok: false, changed: false, committed: false };
+    return done({ ok: false, changed: false, committed: false });
   }
   const rel = path.join("tasks", `${taskId}.md`);
   let raw: string;
   try {
     raw = fs.readFileSync(path.join(root, rel), "utf8");
   } catch {
-    return { ok: false, changed: false, committed: false };
+    return done({ ok: false, changed: false, committed: false });
   }
   const split = splitTaskFile(raw);
-  if (!split) return { ok: false, changed: false, committed: false };
+  if (!split) return done({ ok: false, changed: false, committed: false });
+
+  /** 写盘已完成 ⇒ 提交（或入合批队列）。合批只在【本轮】内发生，flush 由轮末/机械 fan-in 前/
+   *  驱动停机负责；⛔ 不跨轮累积（跨轮脏树会挡住 fan-in-ff-merge.sh）。 */
+  const land = (message: string) => {
+    if (opts.deferCommit === true && queueBookkeepingCommit(root, rel, message)) {
+      return { ok: true, changed: true, committed: false, queued: true };
+    }
+    const committed = commitTaskFile(root, rel, message);
+    syncDocDevelopBidirectional(root);
+    return { ok: true, changed: true, committed, queued: false };
+  };
 
   if (finalState === "completed") {
     // 落地即清除。本无段 ⇒ 不写盘、不提交（成功路径零副作用——⛔ 不让每个正常落地都产生一条提交）。
     if (split.body.trim() === stripBlockerSection(split.body).trim()) {
-      return { ok: true, changed: false, committed: false };
+      return done({ ok: true, changed: false, committed: false });
     }
     const body = upsertBlockerSection(split.body, null);
     fs.writeFileSync(path.join(root, rel), `${split.open}${split.frontmatterRaw}${split.close}${body}`);
-    const committed = commitTaskFile(root, rel, `tasks: ${taskId} 清除未落地原因（已落地）`);
-    syncDocDevelopBidirectional(root);
-    return { ok: true, changed: true, committed };
+    return done(land(`tasks: ${taskId} 清除未落地原因（已落地）`));
   }
 
   // exited-not-landed：同一原因不重复重写（去重靠原因文本，⛔ 不靠时间戳——每轮新 ts 会让去重失效）。
   const rendered = reason && reason.trim() !== "" ? reason : UNREADABLE_BLOCKER_REASON;
   if (blockerReasonInBody(split.body) === rendered) {
-    return { ok: true, changed: false, committed: false };
+    return done({ ok: true, changed: false, committed: false });
   }
   const body = upsertBlockerSection(split.body, buildBlockerSection(reason, meta));
   fs.writeFileSync(path.join(root, rel), `${split.open}${split.frontmatterRaw}${split.close}${body}`);
-  const committed = commitTaskFile(root, rel, `tasks: ${taskId} 记录未落地原因（worker exited-not-landed）`);
-  syncDocDevelopBidirectional(root);
-  return { ok: true, changed: true, committed };
+  return done(land(`tasks: ${taskId} 记录未落地原因（worker exited-not-landed）`));
 }
 
 // liveness 检查（gap-resident-driver-stable-carrier-liveness Finding）已上收 driver-runtime.ts
@@ -6782,6 +6796,10 @@ export async function resumeExitedOrphanFanIn(opts: {
       shortCircuitReason = sc.reason;
     } else {
       const runner = opts.fanInRunner ?? spawnMechanicalFanIn;
+      // 合批队列必须在机械 fan-in 之前 flush：ff-merge 的前置是主检出干净树，而合批把派生注记的
+      // 提交推迟到轮末 ⇒ 未 flush 的 `tasks/*.md` 会让 ff 以「工作树脏」失败（memory
+      // uncommitted-promotion-blocks-fan-in-clean-tree）。
+      flushBookkeepingCommits(rootDir);
       mechResult = await runner({
         task: taskId,
         worktree: paths[0],
@@ -6826,9 +6844,11 @@ export async function resumeExitedOrphanFanIn(opts: {
       outcome.final_state,
       formatExitedNotLandedReason(outcome.failure_reason, (outcome as { mechanical_fan_in?: unknown }).mechanical_fan_in),
       { ts: outcome.ts, runId, sessionId: null },
+      // 派生注记的提交进本轮合批队列（轮末 flush）；写盘仍立即 ⇒ 看板可见性不变。
+      { deferCommit: true },
     );
   } catch (e) {
-    blockerNote = { ok: false, changed: false, committed: false };
+    blockerNote = { ok: false, changed: false, committed: false, queued: false };
     process.stderr.write(`worker-driver: blocker-note projection failed for ${taskId}: ${(e as Error)?.message ?? String(e)}\n`);
   }
   void blockerNote;
@@ -7430,9 +7450,11 @@ function runOneWorker({
           finalOutcome.final_state,
           formatExitedNotLandedReason(finalOutcome.failure_reason, (finalOutcome as { mechanical_fan_in?: unknown }).mechanical_fan_in),
           { ts: finalOutcome.ts, runId: finalOutcome.run_id, sessionId: finalOutcome.session_id },
+          // 派生注记的提交进本轮合批队列（轮末 flush）；写盘仍立即 ⇒ 看板可见性不变。
+          { deferCommit: true },
         );
       } catch (e) {
-        blockerNote = { ok: false, changed: false, committed: false };
+        blockerNote = { ok: false, changed: false, committed: false, queued: false };
         process.stderr.write(`worker-driver: blocker-note projection failed for ${taskId}: ${(e as Error)?.message ?? String(e)}\n`);
       }
       // 终态已算 ⇒ dispatch 已了结，清持久记录（gap-worker-driver-restart-orphan-no-outcome-no-timeout）。
@@ -7488,6 +7510,8 @@ function runOneWorker({
             //
             // SPEC-goal-branch §4.3：落地目标由【同一解析函数】给出——branch-mode goal 的任务 fan-in
             // 到 `goal/<id>`（并在 fan-in 内追平 develop），非 goal 任务仍落 develop（opt-in 缺省）。
+            // 合批队列必须在机械 fan-in 之前 flush（ff-merge 的前置是主检出干净树）——同上。
+            flushBookkeepingCommits(rootDir);
             mechResult = await spawnMechanicalFanIn({
               task: taskId, worktree: paths[0], root: rootDir, runId,
               mergeTarget: resolveTaskMergeTarget(taskId, rootDir),
@@ -8809,6 +8833,18 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       //   `runAutoTightenPass` 自己判「跑不跑」（放宽未启用 ⇒ 返回 null = 本轮没跑该步）。
       step = "auto-tighten";
       autoTightenReading = runAutoTightenPass(rootDir, Date.now());
+      // 簿记合批复位的唯一轮末出口（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）：
+      // 本轮的派生注记（`## Blocker` / 清除）已写盘、提交还留在队列里 ⇒ 这里合成【一条】commit 并
+      // 把 doc 分支推到 develop。⛔ 必须每轮无条件跑（即使本轮没入队：那是空队列的 no-op）——
+      // 跨轮留在主检出里的脏 `tasks/` 会挡住下一次 fan-in 的干净树前置。flush 失败不致命（下一轮
+      // 重试），但**不静默**：failure 落 stderr（队列保留）。
+      step = "flush-bookkeeping";
+      {
+        const flushed = flushBookkeepingCommits(rootDir);
+        if (!flushed.committed && flushed.files.length > 0) {
+          process.stderr.write(`worker-driver: bookkeeping batch commit failed for [${flushed.files.join(", ")}] — ${pendingBookkeepingFiles(rootDir).length} path(s) still queued\n`);
+        }
+      }
       step = "write-round";
       writeRound(round, running.length, poolSeen, stopReason ?? waitReason, stopReason !== null, spawnedThisRound, liveness, reconciled, supersededReclaimResult, { detached: detachedTasks, undetachable: undetachableRws.map((rw) => rw.task) });
 
@@ -8868,6 +8904,8 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // 错误边界：写 error round + resident-error 事件，sleep 后继续（⛔ 不静默死、不 hot-loop 烧 CPU）。
       const message = err && typeof err === "object" && "message" in err ? String((err as Error).message) : String(err);
       const stack = err && typeof err === "object" && "stack" in err ? String((err as Error).stack) : "";
+      // 抛错轮同样先 flush 合批队列：⛔ 不把未提交的 `tasks/*.md` 带进下一轮（脏树挡 fan-in ff）。
+      try { flushBookkeepingCommits(rootDir); } catch { /* 已由下一轮的轮末 flush 兜底 */ }
       writeErrorRound(round, step, message, stack, liveness, poolSeen, running.length);
       if (json) {
         process.stdout.write(
@@ -8877,6 +8915,10 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       await sleep(intervalMs);
     }
   }
+
+  // 环退出前的最后一次 flush：⛔ 不把未提交的派生注记留到驱动进程结束之后（脏树挡下一次
+  // fan-in 的 ff；且「写盘了但没人提交」与「没写过」在 git 上不可区分）。
+  try { flushBookkeepingCommits(rootDir); } catch { /* 已尽最大努力：失败如实留在队列里，下一次驱动启动的轮末兜底 */ }
 
   if (json && stopReason) {
     process.stdout.write(`${JSON.stringify({ event: "resident-stop", reason: stopReason })}\n`);
