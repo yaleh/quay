@@ -38,9 +38,9 @@ resume 解析阶 / filing-failed 终止 / 载体写回 三处，任一落地即�
 
 ## Dispatch review
 
-reviewer: quay manager 会话
+reviewer: human
 at: 2026-12-15
-changed: contract；修法选「复用 resolveTaskCliEntry + 同段不重试」而非另写解析器；⛔ 不把解析退回 PATH 猜测（resolver 明确排除 PATH）。
+changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）；本条按 contract 立案，修法选「复用 resolveTaskCliEntry + 同段不重试」，⛔ 不把解析退回 PATH 猜测。
 
 ## AC
 
