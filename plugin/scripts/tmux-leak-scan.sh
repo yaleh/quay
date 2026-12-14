@@ -63,8 +63,13 @@ tmp_root() {
 # direct runs, legacy callers) the scan keeps the historical <tmp_root> prefixes. The runId is a SHORT id
 # (8 hex chars from the state-file UUID) so the tmux socket sun_path stays under the ~107-byte bound.
 run_root=""
+# namespaced_scope=1 ⟺ run_root is the RUNNER'S OWN <tmp_root>/quay-run-<QUAY_RUN_ID> namespace (as
+# opposed to a --scope test subroot, which is OBSERVED, not owned). It selects the runner-owned-child
+# exclusion in namespaced_dirs() below — see the ownership argument there.
+namespaced_scope=0
 if [ -n "${QUAY_RUN_ID:-}" ]; then
   run_root="$(tmp_root)/quay-run-${QUAY_RUN_ID}"
+  namespaced_scope=1
 fi
 # --scope <dir> (gap-leak-residue-per-run-namespace-isolation 2026-08-13): override the scan scope
 # to a TEST-LOCAL subroot. The default namespaced scope (<tmp_root>/quay-run-<runId>/) is SHARED by every
@@ -77,6 +82,7 @@ case "${1:-}" in
 esac
 if [ -n "${scope_dir}" ]; then
   run_root="${scope_dir}"
+  namespaced_scope=0
 fi
 # Human-readable scan scope for messages (the run subtree when namespaced, else the prefix list).
 scan_desc="${run_root}"
@@ -99,6 +105,42 @@ fi
 
 snapshot="${root}/.quay/tmux-leak-scan.snapshot"
 
+# ── namespaced_dirs — the direct children of the scan root, minus the RUNNER-OWNED child ──────────
+# (gap-tmux-run-root-home-not-residual) In the runner's own namespace exactly ONE child is not
+# capability residue: `home/` — the suite's isolated provider HOME, created by the runner BEFORE the
+# suite (full-suite-runner.ts `provisionSuiteHome`: HOME / CODEX_HOME / CLAUDE_CONFIG_DIR / every
+# XDG_* root) and reclaimed by the runner's teardown. It is OWNED INFRASTRUCTURE that must be present
+# for the whole run, so "it is still there at the end" carries no leak signal at all.
+#
+# WHY THE DELTA FORM DID NOT ALREADY COVER IT. `--snapshot` normally records it (it exists before the
+# suite), so the check is usually clean — which is why the defect surfaced as an INTERMITTENT red. The
+# observed facts (verification-round.jsonl, 2026-12-13): rounds 108 and 109 both ended
+# `# tests 6507 / # pass 6507` with only this gate red, naming `<…>/quay-run-…/home`, and round 111
+# was green on identical code. So the baseline did NOT carry that path in the two red rounds; WHY it
+# did not is not established (those suite logs are pruned — the shared, moment-dependent
+# `<repo>/.quay/tmux-leak-scan.snapshot` is the suspect, unproven). That is precisely the argument for
+# judging by OWNERSHIP instead of by a baseline: this path is runner-owned by construction, so its
+# presence carries no leak signal whether or not a given snapshot happened to record it
+# (CLAUDE.md 硬规则 4b — a reading whose verdict depends on when the baseline was taken is a proxy).
+#
+# ⛔ OWNERSHIP, NOT A BLANKET EXEMPTION (the AC2/AC3 negative controls):
+#   * ONE basename, matched by EXACT PATH (grep -vxF) — no prefix, no pattern: a sibling
+#     `..-home`, `home2`, or any other direct child of the run root is still residue.
+#   * ONLY when namespaced_scope=1, i.e. the root IS the runner's own namespace. A `--scope <dir>`
+#     subroot is a test-confined OBSERVATION scope, not something the runner owns ⇒ no exclusion.
+#   * THE PROC HALF IS NOT FILTERED. A tmux whose argv references the run root is still a leak even
+#     if its socket sits under `home/` — the exclusion is about the DIRECTORY ENUMERATION only.
+namespaced_dirs() {
+  local dirs
+  dirs="$(ls -d "${run_root}"/* 2>/dev/null || true)"
+  [ -n "${dirs}" ] || return 0
+  if [ "${namespaced_scope}" -eq 1 ]; then
+    printf '%s\n' "${dirs}" | grep -vxF -- "${run_root%/}/home" || true
+  else
+    printf '%s\n' "${dirs}"
+  fi
+}
+
 # Normalized single sorted set of match lines (proc lines + dir lines), so `comm` is deterministic.
 # Namespaced mode: dirs under the run's own subtree + tmux procs referencing it (a hermetic probe's
 # `tmux -S /tmp/quay-run-<id>/...` client carries the run root in its argv). Legacy mode: the
@@ -114,7 +156,7 @@ scan_matches() {
   fi
   local leaked_dirs=""
   if [ -n "$run_root" ]; then
-    leaked_dirs="$(ls -d "${run_root}"/* 2>/dev/null || true)"
+    leaked_dirs="$(namespaced_dirs)"
   else
     local _tr; _tr="$(tmp_root)"
     leaked_dirs="$(ls -d "${_tr}"/skv-* "${_tr}"/session-liveness-* "${_tr}"/ol-tok-* "${_tr}"/enter-repro-* "${_tr}"/quay-init-tmux-* "${_tr}"/quay-isc-* "${_tr}"/repro-rmsync-* 2>/dev/null || true)"
@@ -255,7 +297,7 @@ if command -v pgrep >/dev/null 2>&1; then
   fi
 fi
 if [ -n "$run_root" ]; then
-  leaked_dirs="$(ls -d "${run_root}"/* 2>/dev/null || true)"
+  leaked_dirs="$(namespaced_dirs)"
 else
   _tr="$(tmp_root)"
   leaked_dirs="$(ls -d "${_tr}"/skv-* "${_tr}"/session-liveness-* "${_tr}"/ol-tok-* "${_tr}"/enter-repro-* "${_tr}"/quay-init-tmux-* "${_tr}"/quay-isc-* "${_tr}"/repro-rmsync-* 2>/dev/null || true)"
