@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-failure-signature-empty-marker-absorbs-tap
 title: fan-in 失败签名：空 marker 对 TAP 盲 + marker/TAP 文本不同源 ⇒ 同一红点被误判 changed-assertion
-status: ready
+status: done
 labels:
   - gap
   - defect

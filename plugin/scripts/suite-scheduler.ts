@@ -73,7 +73,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { classifyFile, type DeclaredGroup } from "./runner-grouping.ts";
 import { loadDurationAverages, orderByLpt, loadBaselineDurations, type LptReport } from "./suite-lpt-order.ts";
-import { dropRawDiagnostics, readPerFileCpuMs, readPerFileMemPeakKb } from "./measure-suite-reporter.mjs";
+import { dropRawDiagnostics, readPerFileCpuMs, readPerFileMemPeakKb, perFileFailureToken, perFileFailureLine } from "./measure-suite-reporter.mjs";
 // gap-suite-parallel-shard-binding — the shard PLAN reads the same rolling carrier the LPT order
 // reads; spell it through the canonical module rather than a fourth inline derivation (the
 // quay-state-paths ④ ratchet is downward-only and a new inline `path.join(root, ".quay", …)` reds it).
@@ -426,7 +426,7 @@ export function runScheduler(opts: {
   const heavyStats: GroupStats = { durs: [], failed: 0, startMs: null, endMs: null };
 
   return new Promise<RunResult>((resolve) => {
-    const finishFile = (id: number, failedCount: number) => {
+    const finishFile = (id: number, failedCount: number, failureToken?: string) => {
       const rec = running.get(id);
       if (!rec) return;
       running.delete(id);
@@ -456,6 +456,17 @@ export function runScheduler(opts: {
       const memPeakKb = readPerFileMemPeakKb(rec.file);
       const memPart = memPeakKb !== undefined ? ` mem_peak_kb=${memPeakKb}` : "";
       process.stderr.write(`__PERFILE__ duration_ms=${dur} ${rec.file} passed=${passed} end_ms=${st.endMs}${cpuPart}${memPart}\n`);
+      // gap-fan-in-failure-signature-empty-marker-absorbs-tap — the FAILURE sidecar (the second of the
+      // TWO emission points: measure-suite-reporter.mjs's legacy/LPT path writes the same line from the
+      // same shared helpers). WHY: the parser must be able to read the failure TEXT as a structured
+      // field instead of re-deriving it from log text — the two log-text parse paths disagreed by
+      // construction and turned ONE develop-wide red point into `changed-assertion` for six consecutive
+      // production rounds. Failing files ONLY, and only when a real token was read (absent ⇒ no line,
+      // ⛔ never a fabricated empty value — 硬规则 3b).
+      if (!passed) {
+        const line = perFileFailureLine(rec.file, failureToken);
+        if (line !== "") process.stderr.write(line);
+      }
       // A group closes when its queue is drained AND nothing of it is still running — emit its
       // __GROUP__ + __OVERHEAD__ <group>_phase_ms once, at close (the downstream accounting reads
       // one __GROUP__ per group, same shape as measure-suite-reporter's per-phase line).
@@ -470,9 +481,9 @@ export function runScheduler(opts: {
     // Run ONE file through node:test run({files:[file]}) and resolve its failed+cancelled tally
     // (read from the ROOT test:summary — data.file === undefined — the single source, same as the
     // legacy runner). A stream "error" (e.g. a missing file) is fail-loud: resolve non-zero so the
-    // file is never silently dropped.
-    const driveFile = (file: string): Promise<number> =>
-      new Promise<number>((resolveFile) => {
+    // file is never silently dropped. The failure TOKEN rides along (see the `test:fail` branch).
+    const driveFile = (file: string): Promise<{ failed: number; failureToken?: string }> =>
+      new Promise<{ failed: number; failureToken?: string }>((resolveFile) => {
         // One file per run() call, so the run-wide `concurrency` knob is irrelevant (node:test's
         // default is host-derived but the queue holds exactly one file) — the GROUP concurrency is
         // owned by nextDispatch above, not by node:test's file-level scheduler.
@@ -483,10 +494,19 @@ export function runScheduler(opts: {
         });
         stream.compose(dropRawDiagnostics()).compose(spec).pipe(process.stdout);
         let failed = 0;
+        // gap-fan-in-failure-signature-empty-marker-absorbs-tap — the failure TOKEN for this file,
+        // taken from the FIRST `test:fail` event node hands us (event order inside a file is
+        // deterministic). `undefined` = no usable token was carried ⇒ finishFile writes no sidecar
+        // (absent ≠ fabricated, 硬规则 3b). Derived by measure-suite-reporter's shared helper, never a
+        // private copy of the message-shape knowledge.
+        let failureToken: string | undefined;
         stream.on("data", (chunk) => {
           let obj = chunk;
           if (Buffer.isBuffer(obj)) obj = JSON.parse(obj.toString());
           if (typeof obj === "string") obj = JSON.parse(obj);
+          if (obj && typeof obj === "object" && obj.type === "test:fail" && obj.data && failureToken === undefined) {
+            failureToken = perFileFailureToken(obj.data.details && obj.data.details.error);
+          }
           if (obj && typeof obj === "object" && obj.type === "test:summary") {
             const data = obj.data;
             if (data && data.file === undefined && data.counts) {
@@ -494,8 +514,8 @@ export function runScheduler(opts: {
             }
           }
         });
-        stream.on("end", () => resolveFile(failed));
-        stream.on("error", () => resolveFile(failed + 1));
+        stream.on("end", () => resolveFile({ failed, failureToken }));
+        stream.on("error", () => resolveFile({ failed: failed + 1, failureToken }));
       });
 
     const tick = () => {
@@ -524,7 +544,7 @@ export function runScheduler(opts: {
           heavyStats.startMs ??= Date.now();
           const id = nextId++;
           running.set(id, { file, group: "heavy", startMs: Date.now() });
-          driveFile(file).then((failedCount) => finishFile(id, failedCount));
+          driveFile(file).then((r) => finishFile(id, r.failed, r.failureToken));
         }
       }
       const started = nextDispatch(budgets, queues, active);
@@ -533,7 +553,7 @@ export function runScheduler(opts: {
         if (st.startMs === null) st.startMs = Date.now();
         const id = nextId++;
         running.set(id, { file: s.file, group: s.group, startMs: Date.now() });
-        driveFile(s.file).then((failedCount) => finishFile(id, failedCount));
+        driveFile(s.file).then((r) => finishFile(id, r.failed, r.failureToken));
       }
       if (
         running.size === 0 &&
