@@ -64,8 +64,8 @@ depends_on:
 
 ## Blocker
 
-**2026-12-14T09:33:50.763Z — worker 未落地（exited-not-landed）**
+**2026-12-14T10:09:32.775Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite never started (0/1160 files) — suite never started (0/1160 files) — the round produced no terminal file at all, so this is a deterministic cause and lowering the suite concurrency cannot change it; needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 67 sites > baseline 66 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- 处置（2026-12-14 续轮）：根因不在 `full-suite-runner.ts`，在 `suite_slot_own_fds` 的祖先深度（见 Evidence「AC4/AC5 生产链补正」）；该项已修并有双向回归臂。
+- session_id：b7b11355-68cb-4e05-b995-c2af23badc92
