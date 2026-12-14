@@ -1,7 +1,7 @@
 ---
 id: gap-worker-premerge-dead-set-check
 title: worker 退出前必跑 registry-bare-filename-scan --check（dead-set test-pin 在会话内发现，<5s）
-status: done
+status: ready
 labels:
   - gap
   - defect
