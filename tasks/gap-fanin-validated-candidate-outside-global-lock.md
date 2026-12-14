@@ -44,6 +44,7 @@ L_G archguard: cycles=0, maxScc=1
 - plugin/scripts/fan-in-ff-protocol-check.ts
 - plugin/test/fan-in-validated-candidate.test.mjs
 - plugin/test/fan-in-driver-mechanical-orchestration.test.mjs
+- plugin/test/worker-driver-fan-in-s06.test.mjs
 - plugin/test/worker-driver-fan-in-s07.test.mjs
 - plugin/test/fan-in-ff-protocol-check.test.mjs
 - docs/carrier-registry.json
