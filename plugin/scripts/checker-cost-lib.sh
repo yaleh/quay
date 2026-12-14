@@ -26,6 +26,65 @@
 # NOT a plain pass (surfaced as `STATIC_CHECK_NOT_EVALUATED: <name>`, counted separately).
 RUN_CHECKER_EXIT_NOT_EVALUATED=3
 
+# ── CI-scope declarations: the DECLARED vs UNDECLARED NOT-EVALUATED split ────────────────────────────
+# (tasks/gap-ci-unevaluable-guarders-input-or-exemption)
+# A checker can be structurally un-evaluable on a clean checkout (CI) BY DESIGN — e.g.
+# `gate-event-coverage-check` reads a gitignored production carrier that a `git clone` never has. Before
+# this split its exit 3 printed `STATIC_CHECK_NOT_EVALUATED: <name>` on EVERY CI run, in every reader's
+# log, and nobody could tell it apart from a checker that ran and passed (硬规则 9). The declaration
+# surface is a NAMED, greppable, machine-read file — `plugin/scripts/static-gate-ci-scope.txt` — so:
+#   · DECLARED + exit 3 ⇒ NO per-item `STATIC_CHECK_NOT_EVALUATED:` line; the checker is listed in this
+#     run's not-evaluated list (`STATIC_GATE_NOT_EVALUATED_THIS_RUN: …`, still on stderr, still in the
+#     suite log ⇒ auditable, ⛔ not deleted);
+#   · UNDECLARED + exit 3 ⇒ the original per-item line, unchanged. ⇒ Registering is the ONLY way to
+#     quiet one, and it costs a reviewable line with a why + an executor. ⛔ NOT a silencer (AC3).
+# `CHECKER_CI_SCOPE_FILE` overrides the path (hermetic tests) — same seam convention as CHECKER_COST_FILE.
+_checker_ci_scope_file() {
+  if [ -n "${CHECKER_CI_SCOPE_FILE:-}" ]; then
+    printf '%s' "${CHECKER_CI_SCOPE_FILE}"
+    return 0
+  fi
+  local _lib_dir
+  _lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  printf '%s/static-gate-ci-scope.txt' "${_lib_dir}"
+}
+
+# Look a checker up in the declaration surface. Prints `<ciScope>|<why>|<executor>` when declared;
+# prints NOTHING when undeclared OR when the surface is unreadable ⇒ the caller then treats it as
+# UNDECLARED (fail-loud: the original per-item line still prints, which is the safe direction for a
+# missing declaration table — ⛔ an unreadable surface must never become a universal silencer).
+_checker_ci_scope_of() {
+  local _name="$1" _file _line _n _scope _why _exec
+  _file="$(_checker_ci_scope_file)"
+  [ -f "$_file" ] || return 0
+  while IFS='|' read -r _n _scope _why _exec; do
+    case "${_n}" in ''|'#'*) continue ;; esac
+    if [ "${_n}" = "${_name}" ]; then
+      printf '%s|%s|%s' "${_scope}" "${_why}" "${_exec}"
+      return 0
+    fi
+  done < "${_file}"
+  return 0
+}
+
+# Print the DECLARED set — the "已布防清单" derived MECHANICALLY from the declaration surface (not from a
+# reader's memory, not from what happened to fire this run). One machine line per declaration.
+static_ci_scope_dump() {
+  local _file _n _scope _why _exec _count=0
+  _file="$(_checker_ci_scope_file)"
+  if [ ! -f "$_file" ]; then
+    echo "STATIC_GATE_CI_SCOPE_SURFACE: unreadable (${_file}) — no checker is declared ciScope=not-applicable, so every exit-3 checker will print STATIC_CHECK_NOT_EVALUATED (fail-loud)" >&2
+    return 0
+  fi
+  while IFS='|' read -r _n _scope _why _exec; do
+    case "${_n}" in ''|'#'*) continue ;; esac
+    _count=$((_count + 1))
+    echo "STATIC_GATE_CI_SCOPE_DECLARED: ${_n} ciScope=${_scope}" >&2
+  done < "${_file}"
+  echo "STATIC_GATE_CI_SCOPE_SURFACE: ${_count} declaration(s) read from ${_file}" >&2
+}
+
+
 # ── timestamp helpers (nanosecond where available, seconds fallback) ───────────────────────────────
 _checker_cost_now_ns() {
   date +%s%N 2>/dev/null || date +%s
@@ -106,6 +165,10 @@ _run_par_launched=0
 _run_par_max=0
 _run_par_failures=()
 _run_par_not_evaluated=()
+# DECLARED ciScope=not-applicable items that landed NOT-EVALUATED this run — the run's not-evaluated
+# LIST (see the CI-scope block at the top). Kept separate from `_run_par_not_evaluated` (undeclared,
+# which keep their per-item `STATIC_CHECK_NOT_EVALUATED:` line) so the two are never conflated.
+_run_par_declared_not_evaluated=()
 _run_par_first_rc=0
 
 _run_par_done_count() {
@@ -156,7 +219,17 @@ run_checker() {
     _rc=$?
   fi
   if [ "$_rc" -eq "$RUN_CHECKER_EXIT_NOT_EVALUATED" ]; then
-    echo "STATIC_CHECK_NOT_EVALUATED: ${_name}" >&2
+    # DECLARED vs UNDECLARED (see the CI-scope block at the top of this file): a declared
+    # (structurally CI-un-evaluable) checker goes into this run's not-evaluated LIST instead of the
+    # per-item line; an undeclared one keeps the original line verbatim (⛔ the declaration surface is
+    # not a silencer — AC3's negative control).
+    local _ci_scope
+    _ci_scope="$(_checker_ci_scope_of "$_name")"
+    if [ -n "$_ci_scope" ]; then
+      echo "STATIC_GATE_NOT_EVALUATED_THIS_RUN: ${_name} ciScope=${_ci_scope%%|*}" >&2
+    else
+      echo "STATIC_CHECK_NOT_EVALUATED: ${_name}" >&2
+    fi
     return 0
   fi
   # FAIL-CLOSED MACHINE LINE (gap-scoped-static-check-red-no-fail-machine-line): the parallel wait
@@ -188,7 +261,7 @@ run_checker_parallel_wait() {
   while [ "$((_run_par_launched - $(_run_par_done_count)))" -gt 0 ]; do
     wait -n 2>/dev/null || true
   done
-  local _name _rc _fail=0 _ret=0
+  local _name _rc _fail=0 _ret=0 _ci_scope_for=""
   if [ -n "$_run_par_results_file" ] && [ -f "$_run_par_results_file" ]; then
     while IFS='|' read -r _name _rc; do
       if [ -z "$_rc" ] || [ "$_rc" -eq 0 ]; then
@@ -198,6 +271,16 @@ run_checker_parallel_wait() {
         # NOT-EVALUATED (exit 3) — a THIRD state, neither RED nor PASS (gap-not-evaluated-harness-
         # third-state). Counted separately: surfaced as a distinct stderr line (never
         # STATIC_CHECK_FAILED, never a plain pass), never fail-closed.
+        # DECLARED vs UNDECLARED (see the CI-scope block at the top of this file): a declared
+        # (structurally CI-un-evaluable) checker is collected into this run's LIST below instead of
+        # printing the per-item line; an undeclared one keeps the original line verbatim (⛔ the
+        # declaration surface is not a silencer — AC3's negative control).
+        _ci_scope_for=""
+        _ci_scope_for="$(_checker_ci_scope_of "${_name}")"
+        if [ -n "${_ci_scope_for}" ]; then
+          _run_par_declared_not_evaluated+=("${_name}|${_ci_scope_for%%|*}")
+          continue
+        fi
         echo "STATIC_CHECK_NOT_EVALUATED: ${_name}" >&2
         _run_par_not_evaluated+=("${_name}")
         continue
@@ -226,6 +309,7 @@ run_checker_parallel_wait() {
     done
     _run_par_failures=()
     _run_par_not_evaluated=()
+    _run_par_declared_not_evaluated=()
     _run_par_first_rc=0
     _run_par_launched=0
     RUN_CHECKER_PARALLEL=0
@@ -235,8 +319,21 @@ run_checker_parallel_wait() {
   if [ "${#_run_par_not_evaluated[@]}" -gt 0 ]; then
     echo "checker-cost-lib: ${#_run_par_not_evaluated[@]} checker(s) NOT-EVALUATED (third state, not a failure): ${_run_par_not_evaluated[*]}" >&2
   fi
+  # THIS RUN'S NOT-EVALUATED LIST for DECLARED items (ciScope=not-applicable, read from
+  # plugin/scripts/static-gate-ci-scope.txt). These deliberately do NOT carry the per-item
+  # `STATIC_CHECK_NOT_EVALUATED:` line (that line is what every reader learned to skip), but they are
+  # NOT deleted either: they appear here, once per run, with their declared scope — auditable in the
+  # suite log (⛔ not a silencer; hard rule 9).
+  if [ "${#_run_par_declared_not_evaluated[@]}" -gt 0 ]; then
+    local _declared_list="" _declared_entry
+    for _declared_entry in "${_run_par_declared_not_evaluated[@]}"; do
+      _declared_list="${_declared_list:+${_declared_list}, }${_declared_entry%%|*} (ciScope=${_declared_entry##*|})"
+    done
+    echo "STATIC_GATE_NOT_EVALUATED_THIS_RUN: ${#_run_par_declared_not_evaluated[@]} declared item(s): ${_declared_list}" >&2
+  fi
   _run_par_failures=()
   _run_par_not_evaluated=()
+  _run_par_declared_not_evaluated=()
   _run_par_first_rc=0
   _run_par_launched=0
   RUN_CHECKER_PARALLEL=0
