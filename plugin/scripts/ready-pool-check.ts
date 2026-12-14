@@ -197,7 +197,7 @@ import { classifyDarkAxisRecord } from "./dark-axis-record-check.ts";
 // gap-task-ops-consolidate-driver-frontmatter-writers：frontmatter parse/patch + commit 单一真相源
 // 上收到 task-ops.ts（setTaskStatus / retreatReadyToTodo / commitTaskStatus 共用，⛔ 不再本文件手搓
 // fence 切分 + status/labels 行正则）。ensureDeliveryCriticalLabel re-export 保持旧 import 面。
-import { splitTaskFile, statusFromFrontmatter, ensureDeliveryCriticalLabel, commitTaskFile, hasPriorCommit } from "./task-ops.ts";
+import { splitTaskFile, statusFromFrontmatter, ensureDeliveryCriticalLabel, commitTaskFile, commitTaskFiles, hasPriorCommit } from "./task-ops.ts";
 export { ensureDeliveryCriticalLabel } from "./task-ops.ts";
 // GOAL-030 ② (gap-goal030-promotion-writes-via-kernel-transition): this file's two status writes
 // (todo→ready in applyPromotions, ready→todo in applyRevaluations) no longer patch a frontmatter
@@ -354,6 +354,10 @@ import { parseTouchEntriesWithTags } from "./touches-parser.ts";
 // the SAME instrument and is pinned to zero filesystem-write primitives (its AC6) — one module, one
 // copy, and the append stays out of the detector.
 import { gitExec, gitExecCount, gitExecTags, resetGitExecCount, gitExecLogEnabled } from "./checker-cost.ts";
+// SUITE 槽读数（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances Plan §3）：「本轮最多晋
+// 几个」必须由【当前可用 suite 槽】这个读数量出，⛔ 不写一个并发常量（硬规则 4 推论二）。S 与在持
+// 槽数都取自 suite-lock-slots.ts 的单一实现（与 scripts/test.sh 的 bash 金标同语义）。
+import { suiteLockSlotCount, countHeldSuiteLocks, suiteLockBase } from "./suite-lock-slots.ts";
 export { gitExecCount, gitExecTags, resetGitExecCount, gitExecLogEnabled };
 
 /** Default concurrency cap (max in-flight subagents) — derived from driver-config's
@@ -4391,6 +4395,18 @@ export function setTaskStatus(root, id, newStatus, opts = {}) {
   // before it". Contract v1's ordering (task body Plan §2).
   const committed = typeof opts.commit === "function" ? opts.commit() === true : false;
   const commit = committed ? revParseHeadOf(root) : null;
+  // 合批模式（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）：调用方把 N 个状态写入
+  // 先全部落盘、再一条 commit、再补事件 ⇒ 本函数只把「事件该带着什么」交回去，⛔ 不写事件。
+  // 硬规则 7 的次序仍成立：事件仍由调用方在【commit 之后】写，`evidence.commit` 仍是那条真提交。
+  if (opts.deferEvent === true) {
+    return {
+      id, ok: true, from: TASK_STATUS.TODO, to: newStatus, deliveryCritical, committed: false,
+      pendingEvent: {
+        id, from: decided.from, to: decided.to, kind: decided.kind,
+        actor: opts.actor || DIRECT_EVENT_ACTOR, statusBlobSha: gitBlobSha(written),
+      },
+    };
+  }
   // Event AFTER the write (硬规则 7): the file is the product, the event its trace.
   const eventError = recordStatusEvent(root, id, decided.from, decided.to, decided.kind, opts.actor || DIRECT_EVENT_ACTOR, {
     commit,
@@ -4435,6 +4451,58 @@ function commitTaskStatus(root, id, from, to) {
     : `tasks: ${id} 首次登记（status=${to}，promotion-driver 机械落盘）`;
   const committed = commitTaskFile(root, rel, message);
   return committed;
+}
+
+// ── 晋升节流（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances Plan §3 / AC4）────────────
+// WHY：每次 `todo→ready` 都是一条到 develop 的簿记提交，而 develop 每前进一次就让在飞 fan-in 的
+// candidate base 作废。一次把 7 个候选全翻 ready ⇒ 7 条 base 前进，而当时 suite 槽只有 S=1、
+// 在飞已经 5 个——多出来的晋升既不能更快开跑，只是多推了 7 次 base。⇒ 本轮晋升数由【当前可用
+// suite 槽】这个读数量出：占满就 `deferred`，并【点名】被推迟的任务（⛔ 不静默、⛔ 不一起翻）。
+
+/** 当前可用 suite 槽读数。三态：`evaluated:false` = 读不出（非 git root / 探测抛错）；
+ *  ⛔ 读不出不得与「槽为 0」或「槽充足」同形（硬规则 3b/6）。 */
+export function availableSuiteSlots(root): { evaluated: boolean; slots: number | null; held: number | null; available: number | null } {
+  try {
+    const base = suiteLockBase(root);
+    const slots = suiteLockSlotCount(base);
+    const held = countHeldSuiteLocks(root);
+    return { evaluated: true, slots, held, available: Math.max(0, slots - held) };
+  } catch {
+    return { evaluated: false, slots: null, held: null, available: null };
+  }
+}
+
+/** 按可用槽给本轮的合格候选分两桶：`promote`（本次真翻）+ `deferred`（本轮不翻，带【可读原因】）。
+ *  纯函数，判据可取假：可用槽为 0 ⇒ promote 必为空、deferred 必含全部候选。
+ *  ⛔ 不设「每轮至少晋一个」的下界：那是一个结构上恒为真的豁免，会把 AC4 的负控制变成恒假。 */
+export function throttlePromotionsBySuiteSlots(promotions, reading): { promote: any[]; deferred: Array<{ id: string; reason: string }> } {
+  const list = Array.isArray(promotions) ? promotions : [];
+  if (reading?.evaluated !== true || typeof reading.available !== "number") {
+    // 读不出槽 ⇒ 无法证明「有位置」，退化为最保守的一档：全部 deferred，原因点明未评估。
+    return { promote: [], deferred: list.map((p) => ({ id: String(p && p.id ? p.id : p), reason: "suite-slot-not-evaluated" })) };
+  }
+  if (reading.available <= 0) {
+    return { promote: [], deferred: list.map((p) => ({ id: String(p && p.id ? p.id : p), reason: `no-suite-slot（S=${reading.slots} held=${reading.held}）` })) };
+  }
+  return {
+    promote: list.slice(0, reading.available),
+    deferred: list.slice(reading.available).map((p) => ({
+      id: String(p && p.id ? p.id : p),
+      reason: `suite-slots-full（available=${reading.available} S=${reading.slots} held=${reading.held}）`,
+    })),
+  };
+}
+
+/** 一轮晋升的【一条】合批提交：N 个已写盘的任务文件合成一条 commit（同轮次），文案点名 id 清单。
+ *  单条时沿用逐条文案（逐字保持既有可读证据）。返回 {committed, files}——空批 = false/files:[]。 */
+function commitTaskStatusBatch(root, ids: string[], from: string, to: string) {
+  if (ids.length === 0) return { committed: false, files: [] };
+  if (ids.length === 1) {
+    return { committed: commitTaskStatus(root, ids[0], from, to), files: [path.join("tasks", `${ids[0]}.md`)] };
+  }
+  const rels = ids.map((id) => path.join("tasks", `${id}.md`));
+  const message = `tasks: 簿记合批 ${ids.length} 个任务，todo→ready（promotion-driver 机械晋升）（${ids.join(" · ")}）`;
+  return { committed: commitTaskFiles(root, rels, message), files: rels };
 }
 
 /**
@@ -4491,6 +4559,11 @@ export function applyPromotions(opts) {
   // GOAL-030 ②: every candidate the kernel REFUSED to flip (or could not judge) is listed here —
   // `{id, from, to, verdict, reason}`. A refusal is a visible outcome, never an absent one (硬规则 3b).
   const transitionRefusals = [];
+  // 节流读数与合批结果在 if 之外声明：两者都要进返回值（AC4 的 deferred 清单 / 本轮的合批提交面）。
+  let slotReading = null;
+  let deferred = [];
+  let batchCommitted = false;
+  let batchFiles = [];
   if (shouldApply) {
     const candidateById = new Map(result.candidates.map((c) => [c.id, c]));
     // MULTI-PATH TOUCHES GUARD (gap-promotion-driver-commit-bypasses-precommit-touches-guard): the
@@ -4508,7 +4581,22 @@ export function applyPromotions(opts) {
     // `task-schema-check` uses (`parseTouchEntries`, no `**`-append) so the two surfaces cannot
     // disagree about the same task.
     const { baseline } = readOneEntryBaseline(opts.root);
-    for (const p of result.promotions) {
+    // ── SUITE 槽节流（Plan §3 / AC4）────────────────────────────────────────────────────────────
+    // `opts.suiteSlotThrottle === true` 才启用：A22 手工路径与既有单测（直接调本函数、无 suite 锁
+    // 载体）保持逐条晋升的原语义；生产 argv（promotion-driver 的 defaultPromotionCheckArgv）显式打开。
+    const slotReadingLocal = opts.suiteSlotThrottle === true ? availableSuiteSlots(opts.root) : null;
+    slotReading = slotReadingLocal;
+    const throttle = slotReadingLocal
+      ? throttlePromotionsBySuiteSlots(result.promotions, slotReadingLocal)
+      : { promote: result.promotions, deferred: [] };
+    const deferredLocal = throttle.deferred;
+    deferred = deferredLocal;
+    // 按候选原顺序占位，最后按序过滤 ⇒ 合批不改变 `applied_promotions` 的顺序语义。
+    const slots: any[] = [];
+    const writtenIds: string[] = [];
+    const pendingEvents: Array<{ out: any; deliveryCritical: boolean }> = [];
+    for (let idx = 0; idx < throttle.promote.length; idx += 1) {
+      const p = throttle.promote[idx];
       const cand = candidateById.get(p.id);
       const deliveryCritical = !!(cand && cand.deliveryCritical);
       const rel = path.join("tasks", `${p.id}.md`);
@@ -4516,48 +4604,80 @@ export function applyPromotions(opts) {
       const body = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
       const overbroadBlock = checkTouchesNotOverbroad(body);
       if (overbroadBlock.length > 0) {
-        applied.push({
+        slots[idx] = {
           id: p.id, ok: false, from: TASK_STATUS.TODO, to: null, deliveryCritical, committed: false,
           reason: TOUCHES_JUDGEMENT_CODE_OVERBROAD,
           detail: overbroadBlock.map((v) => v.what).join(" · "),
-        });
+        };
         continue;
       }
       const touchesBlock = checkTaskOneEntryOnePath(body, rel, baseline);
       if (touchesBlock.length > 0) {
-        applied.push({
+        slots[idx] = {
           id: p.id, ok: false, from: TASK_STATUS.TODO, to: null, deliveryCritical, committed: false,
           reason: TOUCHES_JUDGEMENT_CODE_MULTI_PATH,
           detail: touchesBlock.map((v) => v.what).join(" · "),
-        });
+        };
         continue;
       }
-      // COMMIT-AFTER-WRITE (gap-apply-promotions-commit-status-writes): a landed status write is
-      // committed immediately so the main checkout stays clean (a dirty tree blocks every fan-in at
-      // fan-in-ff-merge.sh BEFORE the bypass check runs). `committed` is surfaced on the applied
-      // record so the commit (vs a repo-less no-op) is observable, not silent.
-      // gap-task-status-events-contract-v1: the commit is passed INTO setTaskStatus as a callback so
-      // it runs BETWEEN the status write and the event append — the event's `evidence.commit` is then
-      // the sha the flip landed in (Plan §2), and the event still follows the write (硬规则 7).
+      // ① 写盘（立即）+ 事件延后：本轮所有合格候选先全部落盘，② 再合成【一条】commit，
+      // ③ 最后补事件——事件仍写在 commit 之后（硬规则 7），`evidence.commit` 仍是承载这次翻转的
+      // 那条提交（gap-task-status-events-contract-v1 的次序不变，只是从「每条一个 commit」变成
+      // 「每轮一个 commit」——gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）。
       const out = setTaskStatus(opts.root, p.id, TASK_STATUS.READY, {
         ensureDeliveryCritical: deliveryCritical,
         actor: PROMOTION_EVENT_ACTOR,
-        commit: () => commitTaskStatus(opts.root, p.id, TASK_STATUS.TODO, TASK_STATUS.READY),
+        deferEvent: true,
       });
       // GOAL-030 ②: a kernel refusal (or a not-evaluated pair) never wrote a byte — record it
       // explicitly alongside the applied record, which still carries the ok:false outcome.
       if (out.verdict) transitionRefusals.push({ id: p.id, from: out.from, to: out.to, verdict: out.verdict, reason: out.transitionReason });
-      // A refused / not-evaluated outcome wrote nothing ⇒ `committed` is false, keeping the applied
-      // record's shape byte-identical to the pre-v1 contract for every consumer.
-      applied.push({ ...out, deliveryCritical, ...(out.ok ? {} : { committed: false }) });
+      if (out.ok) {
+        writtenIds.push(p.id);
+        pendingEvents.push({ out, deliveryCritical });
+      } else {
+        // A refused / not-evaluated outcome wrote nothing ⇒ `committed` is false, keeping the applied
+        // record's shape byte-identical to the pre-v1 contract for every consumer.
+        slots[idx] = { ...out, deliveryCritical, committed: false };
+      }
     }
+    // ② 一条合批 commit（单条时沿用逐条文案，逐字保持既有可读证据）。
+    const batch = commitTaskStatusBatch(opts.root, writtenIds, TASK_STATUS.TODO, TASK_STATUS.READY);
+    batchCommitted = batch.committed;
+    batchFiles = batch.files;
+    const batchCommit = batch.committed ? revParseHeadOf(opts.root) : null;
+    // ③ 事件（写在 commit 之后）。
+    for (const { out, deliveryCritical } of pendingEvents) {
+      const ev = out.pendingEvent;
+      const eventError = recordStatusEvent(opts.root, ev.id, ev.from, ev.to, ev.kind, ev.actor, {
+        commit: batchCommit,
+        statusBlobSha: ev.statusBlobSha,
+        ...(batchCommit === null
+          ? { commitAbsentReason: batch.committed ? "git rev-parse HEAD returned no sha" : "no commit performed by this writer path" }
+          : {}),
+      });
+      const idx = throttle.promote.findIndex((q) => q.id === out.id);
+      slots[idx] = {
+        id: out.id, ok: true, from: out.from, to: out.to, deliveryCritical, committed: batch.committed,
+        ...(eventError ? { eventError } : {}),
+      };
+    }
+    for (const s of slots) if (s !== undefined) applied.push(s);
   }
   // 分歧检测双向同步（gap-sync-trigger-divergence-detection-bidirectional）：每轮无条件触发——读两 ref
   // （author ↔ develop）不同即双向同步，⛔ 不依赖 shouldApply/翻转落地（池空无翻转也要同步，
   // 缺口 2026-08-31 主检出落后 10 提交）。syncDocDevelopBidirectional 内部按分歧门控，无分歧/非 git
   // no-op。
   syncDocDevelopBidirectional(opts.root);
-  return { ...result, should_apply: shouldApply, applied_promotions: applied, transition_refusals: transitionRefusals };
+  return {
+    ...result, should_apply: shouldApply, applied_promotions: applied, transition_refusals: transitionRefusals,
+    // AC4 的生产可读面：本轮因【可用 suite 槽不足】被推迟的候选 + 具名原因。⛔ 空数组 = 没有推迟项
+    // （「没启用节流」由 suite_slots=null 区分，见上——两者不同形，硬规则 3b）。
+    deferred_promotions: deferred,
+    suite_slots: slotReading,
+    // 本轮合批提交面：「一条还是 N 条」这个量是 AC2 的机制读数（files 是本次 commit 携带的任务文件）。
+    promotion_commit: { committed: batchCommitted, files: batchFiles },
+  };
 }
 
 /** REVALUATION WRITE (AC46 判据3 / AC2 — gap-ac46-pool-criteria-in-gate-plus-revaluation-executor):
@@ -4635,6 +4755,10 @@ export function applyRevaluations(opts) {
 function main(argv) {
   let root = null;
   let apply = false;
+  // ── 晋升节流开关（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances Plan §3）──
+  // 单机 promotion-driver argv 显式打开；⛔ 不是默认值——A22 手工 `quay promote` 与既有单测
+  // （无 suite 锁载体的 hermetic root）保持逐条晋升的原语义，避免把「没有锁文件」读成「槽为 0」。
+  let suiteSlotThrottle = false;
   let revaluateApply = false; // REVALUATION EXECUTOR (AC46 判据3/AC2): --revaluate-apply
   let cap = CONCURRENCY_CAP_DEFAULT;
   let floorMult = POOL_FLOOR_MULT_DEFAULT;
@@ -4651,7 +4775,7 @@ function main(argv) {
   let redWindowMin = RED_WINDOW_MIN_DEFAULT;
   const args = argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
-    helpExit(`usage: node --experimental-strip-types plugin/scripts/ready-pool-check.ts [--root <repo>] [--cap <n>] [--floor-mult <n>] [--floor-cap <n>] [--in-flight <ids>] [--closed-but-live <ids>] [--top <n>] [--targeted <id>] [--develop <ref>] [--integration <ref>] [--master <ref>] [--landing-staleness-ms <n>] [--landing-behind-threshold <n>] [--red-window-min <n>] [--apply] [--revaluate-apply] [--json]`);
+    helpExit(`usage: node --experimental-strip-types plugin/scripts/ready-pool-check.ts [--root <repo>] [--cap <n>] [--floor-mult <n>] [--floor-cap <n>] [--in-flight <ids>] [--closed-but-live <ids>] [--top <n>] [--targeted <id>] [--develop <ref>] [--integration <ref>] [--master <ref>] [--landing-staleness-ms <n>] [--landing-behind-threshold <n>] [--red-window-min <n>] [--apply] [--revaluate-apply] [--suite-slot-throttle] [--json]`);
   }
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--root") root = args[++i];
@@ -4673,6 +4797,8 @@ function main(argv) {
       inFlightIds = String(args[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
     } else if (args[i] === "--closed-but-live") {
       closedButLiveIds = String(args[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
+    } else if (args[i] === "--suite-slot-throttle") {
+      suiteSlotThrottle = true;
     } else if (args[i] === "--promote") {
       // gap-ready-pool-unknown-flag-fail-open AC3: `--promote` is NOT a flag here — promote is
       // executed by `quay promote <id>` (the caller reads stdout `targeted_promotion`/`promotions`
@@ -4715,7 +4841,7 @@ function main(argv) {
   if (revaluateApply) {
     result = applyRevaluations(base);
   } else if (apply) {
-    result = applyPromotions({ ...base, taskReadRef: develop });
+    result = applyPromotions({ ...base, taskReadRef: develop, suiteSlotThrottle });
   } else if (backoffEnabled()) {
     // ── TICK BACKOFF (AC5) — pure detector path only ──────────────────────────────────────────────
     // The change key is computed BEFORE the analysis: it is what decides whether there is anything
