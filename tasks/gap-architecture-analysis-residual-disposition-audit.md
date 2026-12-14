@@ -59,7 +59,7 @@ REPRODUCED
 - 边界：精确文件集键看不见的漂移样本另列 **8** 条并同样分类（`new metric/scope` 3 / `not-evaluated` 5）；其中 1 条是**实测假邻接**（`god-module-goal-driver-6107-lines` 只共享泛化符号 `main`，文件不同）。裁决总数 39 = same 14 / new 6 / regrowth 0 / not-evaluated 19。
 
 ### 4. 与既有 post-merge effect 报告的连接（实测缺口）
-- 该报告概念键 = `routine|findingId`：91 条 findings → 81 概念，只有 **9** 个概念 scan_count&g t;1。
+- 该报告概念键 = `routine|findingId`：91 条 findings → 81 概念，只有 **9** 个概念 scan_count>1。
 - 31 条候选中它只能配对 **14** 条（17 条配不上）；14 条 `same accepted residual` 只配对 **8** 条、**6** 条配不上。
 - 这 14 条对应早先处置的 effect 读数：`prediction-confirmed` 8 / `no-prediction` 2 / `not-evaluated:no-merge-commit-to-read-the-effect-after` 4。
 
