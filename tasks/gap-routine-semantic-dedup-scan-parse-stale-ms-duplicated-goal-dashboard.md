@@ -47,5 +47,7 @@ extract to a neutral leaf both layers may import
 
 ## Touches
 - `packages/quay/src/core/goal-store.ts`
+- `packages/quay/src/core/goal-policy.ts`
 - `packages/quay/src/serve/view/serve-dashboard.ts`
+- `packages/quay/test/goal-policy.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard.md`
