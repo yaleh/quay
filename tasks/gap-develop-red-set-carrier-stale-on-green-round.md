@@ -1,7 +1,7 @@
 ---
 id: gap-develop-red-set-carrier-stale-on-green-round
 title: develop-red-set 载体在绿轮不刷新：红轮读数跨 3 个成功轮仍报 reds/5，读面继续说谎
-status: todo
+status: ready
 labels:
   - gap
 parent: null
