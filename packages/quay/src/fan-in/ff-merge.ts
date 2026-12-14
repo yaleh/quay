@@ -36,6 +36,14 @@ import {
   loadRuntimeArtifactPatterns,
   runtimeArtifactManifestPath,
 } from "../runtime-artifacts.ts";
+import {
+  candidateLedgerPath,
+  checkCandidateCas,
+  findValidatedCandidate,
+  markCandidateInvalidated,
+  readCandidateLedger,
+  recordCandidateLanded,
+} from "./validated-candidate.ts";
 
 // Re-exported for the ff's own tests (and any consumer that already imports them from this module).
 export {
@@ -92,12 +100,30 @@ export interface FfMergeArgs {
    *  negative-control case can prove the identity verdict is READ rather than echoed (hard rule 4
    *  推论三: a criterion satisfiable only by a fixture is not a measurement). */
   flipIdentityShortCircuit?: boolean;
+  /** tasks/gap-fanin-validated-candidate-outside-global-lock: the candidate whose pre-landing checks
+   *  ran OUTSIDE the global fan-in lock. Present ⇒ this call is a LOCK-INSIDE COMPARE-AND-SWAP, and
+   *  the whole shape of the ff changes:
+   *    · the ff source is FORCED to `candidateSha` (the exact verified object, ⛔ not the mutable
+   *      branch tip) and `sourceRef` must agree if also given;
+   *    · inside the merge lock, the target's tip must still equal `baseSha` — otherwise the candidate
+   *      is STALE: refuse with code 4, append `candidate-invalidated`, land nothing;
+   *    · the ledger must carry the matching `validated-candidate` record — otherwise the entry is
+   *      refused (a candidate no gate recorded must never land);
+   *    · the inert-delta in-lock re-merge/retry is NOT taken (it would fast-forward a tree the suite
+   *      never saw, reusing old verification — the AC2 prohibition);
+   *    · push mode adds `--force-with-lease=<target>:<baseSha>`, making the ref update a real CAS. */
+  validatedCandidate?: { baseSha: string; candidateSha: string } | null;
+  /** test seam: the validated-candidate ledger path (default <root>/.quay/fan-in-validated-candidates.jsonl). */
+  candidateLedger?: string;
   now?: () => Date;
 }
 
 export interface FfMergeResult {
-  /** 0 = ff landed; 1 = develop advanced (retry, attempts 1-2); 2 = usage/env/token; 3 = anti-livelock. */
-  code: 0 | 1 | 2 | 3;
+  /** 0 = ff landed; 1 = develop advanced (retry, attempts 1-2); 2 = usage/env/token; 3 = anti-livelock;
+   *  4 = STALE VALIDATED CANDIDATE (the merge target moved past the verified base — the candidate is
+   *  invalidated and must be REBUILT from the new tip and re-verified; ⛔ this is not the ff-race
+   *  retry of code 1, which may re-merge and reuse the existing suite certificate). */
+  code: 0 | 1 | 2 | 3 | 4;
   stdout: string;
   stderr: string;
   /** the landed merge-target tip on a successful ff; null otherwise. */
@@ -163,6 +189,11 @@ export function extractFfErrorReason(stdout: string, stderr: string): string {
 // resolver the call sites use, ⛔ never a second copy of the default/override rule (硬规则 5b) — the
 // same reason `siblingScriptArgv` / `siblingScriptCandidates` are exported.
 export function sourceRefOf(args: FfMergeArgs): string {
+  // validated-candidate mode (gap-fanin-validated-candidate-outside-global-lock): the ff source is the
+  // EXACT commit the pre-landing checks ran against — never a branch name, which can move after the
+  // checks (a branch tip read at ff time is a DIFFERENT object from the verified one).
+  const vc = args.validatedCandidate;
+  if (vc && typeof vc.candidateSha === "string" && vc.candidateSha.length > 0) return vc.candidateSha;
   const override = args.sourceRef?.trim();
   return override ? override : `refs/heads/task/${args.task}`;
 }
@@ -876,8 +907,17 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
   // source pre-flight (gap-goal-branch-ff-merge-source-param): the ref/sha being ff'd must resolve.
   // The default source is the task branch, so its refusal stays byte-for-byte the historical message.
   const sourceRef = sourceRefOf(args);
+  const vc = args.validatedCandidate ?? null;
+  // validated-candidate mode forces the source to the verified OBJECT; a caller that ALSO names a
+  // different sourceRef is a contradiction, not a preference order — refuse instead of picking one.
+  if (vc && args.sourceRef && args.sourceRef.trim() && args.sourceRef.trim() !== sourceRef) {
+    return {
+      code: 2, stdout: "", landedSha: null,
+      stderr: `fan-in-ff-merge: --source ${args.sourceRef.trim()} contradicts the validated candidate ${sourceRef} (a validated ff only ever lands the verified object)`,
+    };
+  }
   if (git(root, "rev-parse", "--verify", "--quiet", sourceRef).status !== 0) {
-    const what = args.sourceRef ? `source ref ${sourceRef}` : `task branch task/${args.task}`;
+    const what = vc ? `validated candidate ${sourceRef}` : args.sourceRef ? `source ref ${sourceRef}` : `task branch task/${args.task}`;
     return { code: 2, stdout: "", stderr: `fan-in-ff-merge: ${what} not found in ${root}`, landedSha: null };
   }
 
@@ -962,8 +1002,79 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
   let mergeRc = 0;
   let mergeErr = "";
 
+  // ── LOCK-INSIDE COMPARE-AND-SWAP (gap-fanin-validated-candidate-outside-global-lock) ─────────────
+  // Everything expensive (every pre-landing gate + the full suite) already ran OUTSIDE the lock,
+  // against `candidateSha`. The lock's ONLY job now is: prove the merge target has not moved since the
+  // candidate was built, then move the ref to the exact verified object. The two facts are read here,
+  // inside the critical section, and nowhere else.
+  //
+  // A stale candidate is a REFUSAL with its own code (4): the old verification belongs to a tree the
+  // target no longer stands on, so nothing may be re-merged or re-certified from it — the candidate
+  // must be REBUILT from the new tip and re-verified (AC2). ⛔ Not folded into code 1 (the ff-race
+  // retry, whose in-lock inert re-merge reuses the existing certificate BY DESIGN).
+  if (vc) {
+    const ledger = args.candidateLedger ?? candidateLedgerPath(root);
+    const ledgerRead = readCandidateLedger(ledger);
+    const record = ledgerRead.state === "ok"
+      ? findValidatedCandidate(ledgerRead.records, { task: args.task, baseSha: vc.baseSha, candidateSha: vc.candidateSha })
+      : null;
+    const observedTip = git(root, "rev-parse", mergeTarget).stdout.trim() || null;
+    const cas = checkCandidateCas(record, observedTip);
+    // develop ref protection (AC5) — the ONLY admissible ref move is a FAST-FORWARD: the verified
+    // candidate must contain the base it was built from. Checked explicitly because push mode's
+    // `--force-with-lease` is a compare-and-swap, not a licence to rewrite history: with a lease, git
+    // WOULD accept a non-ff update whose old value matches. Without this line a (buggy or forged)
+    // validated record could land a candidate that does not descend from the merge target — the exact
+    // thing `merge --ff-only` has always refused.
+    const ancestryOk = git(root, "merge-base", "--is-ancestor", vc.baseSha, vc.candidateSha).status === 0;
+    if (!cas.ok || !ancestryOk) {
+      const ledgerNote = ledgerRead.state === "ok"
+        ? (ledgerRead.malformed > 0 ? ` (ledger has ${ledgerRead.malformed} malformed line(s))` : "")
+        : ` (ledger ${ledgerRead.state}${ledgerRead.reason ? `: ${ledgerRead.reason}` : ""})`;
+      const reason = cas.ok
+        ? `candidate-does-not-contain-base: ${vc.candidateSha} is not a descendant of ${vc.baseSha} (a landing must be a fast-forward)`
+        : `${cas.reason}${ledgerNote}`;
+      // Close the hold BEFORE recording the invalidation: the ledger epoch must fall outside the
+      // (acquire, release) interval so a reader pairing holds never sees this refusal as a landing.
+      const t1 = now();
+      fs.appendFileSync(lockEvents, JSON.stringify({
+        event: "release", ts: iso(t1), epoch: epoch(t1), taskId: args.task, pid: process.pid,
+        runId: runIdJson, agentId: agentIdJson, landedSha: null,
+      }) + "\n");
+      lock.release();
+      const inv = markCandidateInvalidated(ledger, {
+        task: args.task,
+        mergeTarget,
+        baseSha: vc.baseSha,
+        candidateSha: vc.candidateSha,
+        observedTip,
+        reason,
+        runId: runIdJson,
+      });
+      err.push(
+        `fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — ${reason}. ` +
+        `The pre-landing checks verified ${vc.candidateSha} on base ${vc.baseSha}; ` +
+        `${mergeTarget} is now ${observedTip ?? "unresolvable"}. NOT fast-forwarding: the old ` +
+        "verification belongs to another tree and must NOT be reused. REBUILD the candidate from the " +
+        "new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).",
+      );
+      if (!inv.ok) {
+        err.push(`fan-in-ff-merge: WARNING — the candidate-invalidated record could not be written (${inv.reason}); the refusal still stands (fail-closed)`);
+      }
+      return { code: 4, stdout: out.join("\n"), stderr: err.join("\n"), landedSha: null };
+    }
+    // The refusal direction is what makes this checkable; say the positive verdict out loud too, so a
+    // landing is attributable from the ff's own output (⛔ an unstated pass looks like no check ran).
+    err.push(`fan-in-ff-merge: validated-candidate CAS OK — ${mergeTarget} still at base ${vc.baseSha}; fast-forwarding to the verified candidate ${vc.candidateSha}`);
+  }
+
   const ffCmd = ffMode === "push"
-    ? ["git", "-C", root, "push", ".", `${sourceRef}:refs/heads/${mergeTarget}`]
+    ? (vc
+      // --force-with-lease is a literal compare-and-swap on the ref: it fails if the target is not at
+      // `vc.baseSha` at UPDATE time (not merely at check time), so a non-fan-in writer that moves the
+      // target between the CAS read and the update cannot be overwritten by a stale candidate.
+      ? ["git", "-C", root, "push", `--force-with-lease=refs/heads/${mergeTarget}:${vc.baseSha}`, ".", `${sourceRef}:refs/heads/${mergeTarget}`]
+      : ["git", "-C", root, "push", ".", `${sourceRef}:refs/heads/${mergeTarget}`])
     : ["git", "-C", root, "merge", "--ff-only", sourceRef];
   const m = sh(ffCmd);
   if (m.status !== 0) {
@@ -974,7 +1085,11 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
     const developTip = git(root, "rev-parse", mergeTarget).stdout.trim();
     const wtBranch = args.worktree ? git(args.worktree, "branch", "--show-current").stdout.trim() : "";
     const suiteHead = readCaptureField(suiteCapture, "suite_head");
-    if (args.worktree && wtBranch === `task/${args.task}` && suiteHead && developTip) {
+    // validated-candidate mode (vc) DELIBERATELY does not take this retry: re-merging the advanced
+    // target onto the candidate and re-ff'ing would land a tree no gate verified, from a certificate
+    // that describes the OLD base — the exact reuse AC2 forbids. In that mode a moved target is a
+    // stale candidate (code 4), refused above before this point is even reached.
+    if (!vc && args.worktree && wtBranch === `task/${args.task}` && suiteHead && developTip) {
       // ⚠️ `-c core.quotepath=false` (gap-ff-merge-quotepath-breaks-inert-retry): git C-quotes non-ASCII
       // pathnames by DEFAULT, so this increment reached the path classifier as `"goals/AC-278-\350\207\263…md"`
       // — a string that is not a real path. The classifier fail-closes an unjudgeable path to non-inert ⇒
@@ -1044,6 +1159,22 @@ export async function ffMerge(args: FfMergeArgs): Promise<FfMergeResult> {
     event: "ff-escalation-resolved", taskId: args.task, ts: iso(t1), epoch: epoch(t1),
     runId: runIdJson, agentId: agentIdJson, mergeTarget,
   }) + "\n");
+
+  // validated-candidate mode: record the landing fact — `landedSha` must be the verified object. The
+  // write is best-effort HERE (the ref already moved and the post-check above proved the identity);
+  // the audit reader (fan-in-ff-protocol-check 判据4) reports a landing with no `candidate-landed`
+  // record as unevaluable rather than folding it green, so a lost write cannot read as a pass.
+  if (vc) {
+    const landed = recordCandidateLanded(args.candidateLedger ?? candidateLedgerPath(root), {
+      task: args.task,
+      mergeTarget,
+      baseSha: vc.baseSha,
+      candidateSha: vc.candidateSha,
+      landedSha: postHead,
+      runId: runIdJson,
+    });
+    if (!landed.ok) err.push(`fan-in-ff-merge: WARNING — the candidate-landed record could not be written (${landed.reason})`);
+  }
 
   const sourceLabel = args.sourceRef ?? `task/${args.task}`;
   out.push(`fan-in-ff-merge: OK — ${mergeTarget} fast-forwarded to ${sourceLabel} (${postHead}) [before ${developHeadBefore}]${args.runId ? ` (runId: ${args.runId})` : ""}`);

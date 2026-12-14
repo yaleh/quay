@@ -7,6 +7,7 @@
 //
 //   RED  non-ff fan-in merge on develop (after the protocol baseline)
 //   RED  suite call inside the locked section (a lock-hold interval overlapping the suite run)
+//   RED  a landing that did not land the verified candidate / verification record written in-lock
 //   RED  malformed ff retry record
 //   NOT-EVALUATED  without a baseline (cannot tell a new non-ff fan-in from pre-protocol history)
 //   NOT-EVALUATED  malformed/unpaired lock events (cannot build hold intervals)
@@ -29,7 +30,7 @@ import {
   lockHoldKey,
   checkSuiteInLock,
   checkLockHoldDuration,
-  checkSuiteCoveredByFanInLock,
+  checkValidatedCandidateLanding,
   checkRetryRecordShape,
   FAN_IN_MERGE_SUBJECT_RE,
 } from "../scripts/fan-in-ff-protocol-check.ts";
@@ -501,114 +502,120 @@ test("判据1 negative control — every real lock-hold is ms-scale (the live sa
   }
 });
 
-// ── 判据4 (gap-fan-in-workflow-lock-and-S1, AC4 修订) — fan-in lock must COVER the suite ───────────
+// ── 判据4 (gap-fanin-validated-candidate-outside-global-lock) — the LOCK-OUTSIDE protocol ─────────
+// The former 判据4 ("the fan-in lock must COVER the suite") was RETIRED with the protocol it described:
+// the suite now runs OUTSIDE the global lock by design. The replacement judges the carrier the new
+// scheme introduced — every landing must have landed the EXACT candidate its gates verified, and no
+// verification record may be written while the global lock is held.
 
-test("PURE checkSuiteCoveredByFanInLock — suite outside the fan-in-lock hold ⇒ red; covered ⇒ clean", () => {
-  const hold = [{ start: 100, end: 500, taskId: "t1" }];
-  const covered = checkSuiteCoveredByFanInLock(hold, { start: 200, end: 400, taskId: "t1" });
-  assert.equal(covered.ok, true);
-  assert.equal(covered.evaluated, true);
-  assert.equal(covered.reason, "suite-covered-by-fan-in-lock");
-  // suite started before the lock or ended after it ⇒ the lock failed to protect the suite
-  const outsideBefore = checkSuiteCoveredByFanInLock(hold, { start: 50, end: 300, taskId: "t1" });
-  assert.equal(outsideBefore.ok, false);
-  assert.equal(outsideBefore.reason, "suite-run-outside-fan-in-lock");
-  const outsideAfter = checkSuiteCoveredByFanInLock(hold, { start: 200, end: 600, taskId: "t1" });
-  assert.equal(outsideAfter.ok, false);
+test("PURE checkValidatedCandidateLanding — a landing that matches its validated candidate ⇒ clean", () => {
+  const records = [
+    { event: "validated-candidate", task: "t1", baseSha: "aaa", candidateSha: "bbb", epoch: 100 },
+    { event: "candidate-landed", task: "t1", baseSha: "aaa", candidateSha: "bbb", landedSha: "bbb", epoch: 140 },
+  ];
+  const v = checkValidatedCandidateLanding(records, [{ start: 120, end: 130, taskId: "t1" }]);
+  assert.equal(v.ok, true);
+  assert.equal(v.evaluated, true);
+  assert.deepEqual(v.violations, []);
+  assert.equal(v.reason, "landings-match-verified-candidates");
 });
 
-test("PURE checkSuiteCoveredByFanInLock — no taskId / no holds ⇒ NOT-EVALUATED (never red)", () => {
-  const hold = [{ start: 100, end: 500, taskId: "t1" }];
-  const legacy = checkSuiteCoveredByFanInLock(hold, { start: 200, end: 400 });
-  assert.equal(legacy.evaluated, false, "suite run without a taskId cannot be scoped ⇒ NOT-EVALUATED");
-  assert.equal(legacy.ok, true);
-  const noHold = checkSuiteCoveredByFanInLock([], { start: 200, end: 400, taskId: "t1" });
-  assert.equal(noHold.evaluated, false, "no fan-in-lock holds ⇒ NOT-EVALUATED");
-  const noRun = checkSuiteCoveredByFanInLock(hold, null);
-  assert.equal(noRun.evaluated, false);
+test("PURE checkValidatedCandidateLanding — landedSha ≠ verified candidateSha ⇒ RED (the landed tree is not the verified tree)", () => {
+  const records = [
+    { event: "validated-candidate", task: "t1", baseSha: "aaa", candidateSha: "bbb", epoch: 100 },
+    { event: "candidate-landed", task: "t1", baseSha: "aaa", candidateSha: "bbb", landedSha: "ccc", epoch: 140 },
+  ];
+  const v = checkValidatedCandidateLanding(records, []);
+  assert.equal(v.ok, false);
+  assert.equal(v.evaluated, true);
+  assert.match(v.violations.join(" "), /landed-sha-differs-from-verified-candidate/);
 });
 
-test("PURE checkSuiteCoveredByFanInLock — cross-task (a DIFFERENT task's suite) ⇒ NOT-EVALUATED (never red)", () => {
-  const hold = [{ start: 100, end: 500, taskId: "t1" }];
-  // t2's suite overlapping t1's lock window in time is a DIFFERENT task's suite — t1's lock does not
-  // (and must not) cover it ⇒ the containment property is unevaluable, never folded into RED.
-  const cross = checkSuiteCoveredByFanInLock(hold, { start: 200, end: 400, taskId: "t2" });
-  assert.equal(cross.evaluated, false, "cross-task suite must be NOT-EVALUATED");
-  assert.equal(cross.ok, true);
-  assert.equal(cross.reason, "no-matching-task-fan-in-lock-hold (NOT-EVALUATED)");
+test("PURE checkValidatedCandidateLanding — a landing with NO matching validated record ⇒ RED (landed unverified)", () => {
+  // The record differs on candidateSha: a DIFFERENT candidate's validation must never authorize this
+  // landing (AC3 — an unrelated concurrent candidate cannot be mistaken for the current one).
+  const records = [
+    { event: "validated-candidate", task: "t1", baseSha: "aaa", candidateSha: "zzz", epoch: 100 },
+    { event: "candidate-landed", task: "t1", baseSha: "aaa", candidateSha: "bbb", landedSha: "bbb", epoch: 140 },
+  ];
+  const v = checkValidatedCandidateLanding(records, []);
+  assert.equal(v.ok, false);
+  assert.match(v.violations.join(" "), /landed-candidate-without-validated-record/);
 });
 
-test("判据4 cross-task negative control — a DIFFERENT task's suite vs this task's lock ⇒ exit 0", () => {
-  const dir = makeTmp("wf4cross");
-  const st = makeTmp("wf4crossstate");
+test("PURE checkValidatedCandidateLanding — verification record written INSIDE the task's lock hold ⇒ RED; another task's hold does not red", () => {
+  const records = [
+    { event: "validated-candidate", task: "t1", baseSha: "aaa", candidateSha: "bbb", epoch: 125 },
+  ];
+  // Same task's hold 120–130 contains epoch 125 ⇒ the verification ran under the global lock (regression).
+  assert.equal(checkValidatedCandidateLanding(records, [{ start: 120, end: 130, taskId: "t1" }]).ok, false);
+  // A DIFFERENT task's hold over the same window is a legitimate concurrent landing, not a violation.
+  assert.equal(checkValidatedCandidateLanding(records, [{ start: 120, end: 130, taskId: "t2" }]).ok, true);
+  // Boundary epochs are whole seconds: a record in the SAME second the lock was acquired cannot be
+  // proven to be inside ⇒ not reported (⛔ no false red on an honest fast landing).
+  assert.equal(checkValidatedCandidateLanding(records, [{ start: 125, end: 130, taskId: "t1" }]).ok, true);
+});
+
+test("PURE checkValidatedCandidateLanding — no candidate-landed records ⇒ NOT-EVALUATED (never folded green)", () => {
+  const v = checkValidatedCandidateLanding([{ event: "validated-candidate", task: "t1", baseSha: "a", candidateSha: "b", epoch: 1 }], []);
+  assert.equal(v.evaluated, false);
+  assert.equal(v.ok, true);
+  assert.equal(v.reason, "no-candidate-landed-record (NOT-EVALUATED)");
+});
+
+test("判据4 CLI — a ledger whose landing differs from the verified candidate ⇒ RED (exit 1)", () => {
+  const dir = makeTmp("vc-red");
+  const st = makeTmp("vc-redstate");
   try {
     initRepo(dir);
     fs.mkdirSync(path.join(st, ".quay"), { recursive: true });
-    const wfEvents = path.join(st, ".quay", "fan-in-lock-events.jsonl");
-    const suite = path.join(st, ".quay", "full-suite-state.json");
-    // fan-in lock hold for t1, but the suite state carries t2 (a DIFFERENT task's last run) — the
-    // containment of t2's suite within t1's lock is meaningless ⇒ NOT-EVALUATED, never RED.
-    fs.writeFileSync(wfEvents, [
-      JSON.stringify({ event: "acquire", ts: "2026-08-26T03:00:00Z", epoch: 1787713200, taskId: "t1", pid: 1 }),
-      JSON.stringify({ event: "release", ts: "2026-08-26T03:20:00Z", epoch: 1787714400, taskId: "t1", pid: 1 }),
+    const ledger = path.join(st, ".quay", "fan-in-validated-candidates.jsonl");
+    fs.writeFileSync(ledger, [
+      JSON.stringify({ event: "validated-candidate", task: "t1", mergeTarget: "develop", baseSha: "aaa", candidateSha: "bbb", epoch: 100 }),
+      JSON.stringify({ event: "candidate-landed", task: "t1", mergeTarget: "develop", baseSha: "aaa", candidateSha: "bbb", landedSha: "ccc", epoch: 140 }),
     ].join("\n") + "\n", "utf8");
-    fs.writeFileSync(suite, JSON.stringify({ state: "green", startedAt: "2026-08-26T03:05:00Z", finishedAt: 1787714100, taskId: "t2" }), "utf8");
-    const r = runChecker(["--root", dir, "--fan-in-lock-events", wfEvents, "--suite-state", suite]);
-    assert.equal(r.status, 0, `cross-task suite must NOT be red: ${r.stdout}${r.stderr}`);
-    const wf = jsonOut(r).checks.find((c) => c.check === "fan-in-lock-covers-suite");
-    assert.equal(wf.evaluated, false);
-    assert.equal(wf.ok, true);
-    assert.equal(wf.reason, "no-matching-task-fan-in-lock-hold (NOT-EVALUATED)");
-  } finally {
-    cleanup(dir);
-    cleanup(st);
-  }
-});
-
-test("判据4 — a same-task suite run outside its fan-in-lock hold ⇒ RED (exit 1)", () => {
-  const dir = makeTmp("wf4red");
-  const st = makeTmp("wf4redstate");
-  try {
-    initRepo(dir);
-    fs.mkdirSync(path.join(st, ".quay"), { recursive: true });
-    const wfEvents = path.join(st, ".quay", "fan-in-lock-events.jsonl");
-    const suite = path.join(st, ".quay", "full-suite-state.json");
-    // fan-in lock hold 03:10:00–03:20:00 (600s), but the suite ran 03:00:00–03:15:00 — starts BEFORE the lock.
-    fs.writeFileSync(wfEvents, [
-      JSON.stringify({ event: "acquire", ts: "2026-08-26T03:10:00Z", epoch: 1787713800, taskId: "t1", pid: 1 }),
-      JSON.stringify({ event: "release", ts: "2026-08-26T03:20:00Z", epoch: 1787714400, taskId: "t1", pid: 1 }),
-    ].join("\n") + "\n", "utf8");
-    fs.writeFileSync(suite, JSON.stringify({ state: "green", startedAt: "2026-08-26T03:00:00Z", finishedAt: 1787714100, taskId: "t1" }), "utf8");
-    const r = runChecker(["--root", dir, "--fan-in-lock-events", wfEvents, "--suite-state", suite]);
-    assert.equal(r.status, 1, `suite outside fan-in lock must be RED: ${r.stdout}${r.stderr}`);
-    const wf = jsonOut(r).checks.find((c) => c.check === "fan-in-lock-covers-suite");
+    const r = runChecker(["--root", dir, "--candidate-ledger", ledger, "--fan-in-lock-events", path.join(st, ".quay", "none.jsonl")]);
+    assert.equal(r.status, 1, `a landing of a different tree must be RED: ${r.stdout}${r.stderr}`);
+    const wf = jsonOut(r).checks.find((c) => c.check === "validated-candidate-landing");
     assert.equal(wf.ok, false);
-    assert.equal(wf.reason, "suite-run-outside-fan-in-lock");
+    assert.equal(wf.evaluated, true);
+    assert.match(wf.violations.join(" "), /landed-sha-differs-from-verified-candidate/);
   } finally {
     cleanup(dir);
     cleanup(st);
   }
 });
 
-test("判据4 negative control — a same-task suite run CONTAINED within its fan-in-lock hold ⇒ PASS", () => {
-  const dir = makeTmp("wf4ok");
-  const st = makeTmp("wf4okstate");
+test("判据4 CLI — a clean ledger ⇒ exit 0; an ABSENT ledger ⇒ exit 0 with evaluated:false (⛔ not a green verdict)", () => {
+  const dir = makeTmp("vc-ok");
+  const st = makeTmp("vc-okstate");
   try {
     initRepo(dir);
     fs.mkdirSync(path.join(st, ".quay"), { recursive: true });
-    const wfEvents = path.join(st, ".quay", "fan-in-lock-events.jsonl");
-    const suite = path.join(st, ".quay", "full-suite-state.json");
-    // fan-in lock hold 03:00:00–03:20:00, suite 03:05:00–03:15:00 (contained).
-    fs.writeFileSync(wfEvents, [
-      JSON.stringify({ event: "acquire", ts: "2026-08-26T03:00:00Z", epoch: 1787713200, taskId: "t1", pid: 1 }),
-      JSON.stringify({ event: "release", ts: "2026-08-26T03:20:00Z", epoch: 1787714400, taskId: "t1", pid: 1 }),
+    const ledger = path.join(st, ".quay", "fan-in-validated-candidates.jsonl");
+    const holds = path.join(st, ".quay", "fan-in-lock-events.jsonl");
+    // The verified record was written BEFORE the landing lock (epoch 100), which is held 120–130.
+    fs.writeFileSync(holds, [
+      JSON.stringify({ event: "acquire", ts: "2026-08-26T03:02:00Z", epoch: 120, taskId: "t1", pid: 1 }),
+      JSON.stringify({ event: "release", ts: "2026-08-26T03:02:10Z", epoch: 130, taskId: "t1", pid: 1 }),
     ].join("\n") + "\n", "utf8");
-    fs.writeFileSync(suite, JSON.stringify({ state: "green", startedAt: "2026-08-26T03:05:00Z", finishedAt: 1787714100, taskId: "t1" }), "utf8");
-    const r = runChecker(["--root", dir, "--fan-in-lock-events", wfEvents, "--suite-state", suite]);
-    assert.equal(r.status, 0, `covered suite must pass: ${r.stdout}${r.stderr}`);
-    const wf = jsonOut(r).checks.find((c) => c.check === "fan-in-lock-covers-suite");
+    fs.writeFileSync(ledger, [
+      JSON.stringify({ event: "validated-candidate", task: "t1", mergeTarget: "develop", baseSha: "aaa", candidateSha: "bbb", epoch: 100 }),
+      JSON.stringify({ event: "candidate-landed", task: "t1", mergeTarget: "develop", baseSha: "aaa", candidateSha: "bbb", landedSha: "bbb", epoch: 140 }),
+    ].join("\n") + "\n", "utf8");
+    const ok = runChecker(["--root", dir, "--candidate-ledger", ledger, "--fan-in-lock-events", holds]);
+    assert.equal(ok.status, 0, `a matching landing must pass: ${ok.stdout}${ok.stderr}`);
+    const wf = jsonOut(ok).checks.find((c) => c.check === "validated-candidate-landing");
     assert.equal(wf.ok, true);
-    assert.equal(wf.reason, "suite-covered-by-fan-in-lock");
+    assert.equal(wf.evaluated, true);
+
+    // Absent ledger: the property cannot be judged — reported distinctly, never as a green verdict.
+    const absent = runChecker(["--root", dir, "--candidate-ledger", path.join(st, ".quay", "nope.jsonl"), "--fan-in-lock-events", holds]);
+    assert.equal(absent.status, 0);
+    const wfAbsent = jsonOut(absent).checks.find((c) => c.check === "validated-candidate-landing");
+    assert.equal(wfAbsent.evaluated, false);
+    assert.equal(wfAbsent.ok, true);
+    assert.equal(wfAbsent.reason, "no-validated-candidate-ledger (NOT-EVALUATED)");
   } finally {
     cleanup(dir);
     cleanup(st);

@@ -77,6 +77,11 @@ import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
 import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile } from "./task-ops.ts";
+// gap-fanin-validated-candidate-outside-global-lock: the LOCK-OUTSIDE verification record. The
+// pre-landing gates + suite run against a candidate built from an explicitly recorded base SHA; the
+// record is what the lock-inside CAS (ff-merge.ts) authorizes a landing from. ⛔ The ledger read side
+// lives in ff-merge.ts — this module only WRITES its own candidate's record.
+import { candidateLedgerPath, recordValidatedCandidate } from "../../packages/quay/src/fan-in/validated-candidate.ts";
 // ADR-007's PER-MILESTONE predicate at the mechanical flip (gap-mechanical-fan-in-flip-bypasses-
 // adr007-dark-axis-predicate) is now a REGISTERED pre-flip hook — see `./worker-fan-in-hooks.ts`.
 // ⛔ Still NOT a second implementation: `classifyDarkAxisRecord` is Core's single judgment and
@@ -4026,37 +4031,52 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     return r;
   };
 
-  // 1. acquire fan-in lock（机械包裹整段 merge→suite→ff，AC4）。ADR-034：driver 自身经非分离
-  // 直接子进程持锁（⛔ 废除 fan-in-ff-merge.sh 的 `& disown` 分离 holder + flag 释放协议）——锁的生死 =
-  // 工作的进程生死，driver 死（含 SIGKILL）⇒ 内核关 stdin 写端 ⇒ holder 释放 flock。unbounded（无超时）：
-  // fan-in 锁是正确性锁（「此刻谁可 merge develop」），排队等待正是它存在的意义（⛔ 120s 短超时会在
-  // 等待时误杀，gap-mech-fan-in-acquire-lock-timeout-queue-semantics）。⛔ 无时间阈值（无 hold-max/TTL/stale）。
-  let fanInLock: FanInLockHandle;
-  const acquireT0 = Date.now();
-  try {
-    // SPEC-goal-branch §4.6（裁定⑥）：锁域随 mergeTarget 派生——goal 分支落地持自己的
-    // `fan-in.goal-<GOAL>.lock`，develop 落地持 `fan-in.lock`（逐字不变），使一个方向的落地不阻塞别的。
-    fanInLock = await acquireFanInLock({ root, task, runId, lockFile: fanInLockFileForMergeTarget(root, mergeTarget) });
-    trace({ step: "acquire-fan-in-lock", exit: 0, wall_ms: Date.now() - acquireT0, ok: true });
-  } catch (e) {
-    trace({ step: "acquire-fan-in-lock", exit: 1, wall_ms: Date.now() - acquireT0, ok: false, reason: (e as Error)?.message ?? "acquire failed" });
-    // 结构性例外（锁本身没拿到，无 acquire 事件可读）：锁字段显式 null。⛔ 不走 verdictOf 的 pendingRed
-    // 填充路径——那条只对【已获锁之后】的失败有意义（gap-mechanical-fan-in-red-lock-times-null）。
-    const reason = (e as Error)?.message ?? "acquire failed";
-    return {
-      outcome: "red",
-      verdict: { step: "acquire-fan-in-lock", verdict: "failed", exitCode: null, summary: reason, logFile: null },
-      step: "acquire-fan-in-lock", reason,
-      lockHoldSecs: null, lockAcquireEpoch: null, lockReleaseEpoch: null,
-      suiteFinishedEpoch: null, suiteOutcome: null, suitePid: null, landedSha: null,
-      suiteLog: null,
-      fanInLog: path.basename(fanInLog),
-      mergeTreeSha: null, developSha: null, failedTestFiles: null, rerun: null,
-    };
-  }
-  const releaseLock = async (): Promise<void> => {
-    await fanInLock.release();
+  // 1. 落地锁【不在这里取】（gap-fanin-validated-candidate-outside-global-lock）。
+  //    旧顺序 = 先持全局 `fan-in.lock` 再 merge + 跑完全部 pre-landing 检查与全量 suite ⇒ 一把正确性锁
+  //    被 ~20min 的验证占满，别的任务落地全部排队。锁真正保护的对象只有一个：**merge target 的 ref 从
+  //    baseSha 前进到已验证 candidateSha** 这一个毫秒级动作。
+  //    新协议：验证在锁外、针对【精确 candidate】跑完（baseSha 在 merge 前显式记录、candidateSha 在全部
+  //    检查+suite+flip 之后显式记录，写进 `.quay/fan-in-validated-candidates.jsonl`），**然后**才取锁 +
+  //    CAS 快进（step 9 前的 acquireLandingLock + ff-merge 的 validatedCandidate）。
+  //    goal 目标（`mergeTarget !== "develop"`）保持旧顺序【逐字不变】——本任务只改 develop 目标路径。
+  //
+  //    ADR-034 语义不变：driver 自身经非分离直接子进程持锁（driver 死 ⇒ 内核关 stdin ⇒ 释放）；
+  //    unbounded（无超时，排队等待正是正确性锁存在的意义）；⛔ 无 hold-max/TTL/stale。
+  const validatedCandidateMode = mergeTarget === "develop";
+  let fanInLock: FanInLockHandle | null = null;
+  /** 取落地锁（develop 目标在 landing 段取、goal 目标在段首取）。失败返回形态逐字沿用旧路径。 */
+  const acquireLandingLock = async (): Promise<MechanicalFanInResult | null> => {
+    const acquireT0 = Date.now();
+    try {
+      // SPEC-goal-branch §4.6（裁定⑥）：锁域随 mergeTarget 派生——goal 分支落地持自己的
+      // `fan-in.goal-<GOAL>.lock`，develop 落地持 `fan-in.lock`（逐字不变），使一个方向的落地不阻塞别的。
+      fanInLock = await acquireFanInLock({ root, task, runId, lockFile: fanInLockFileForMergeTarget(root, mergeTarget) });
+      trace({ step: "acquire-fan-in-lock", exit: 0, wall_ms: Date.now() - acquireT0, ok: true });
+      return null;
+    } catch (e) {
+      trace({ step: "acquire-fan-in-lock", exit: 1, wall_ms: Date.now() - acquireT0, ok: false, reason: (e as Error)?.message ?? "acquire failed" });
+      // 结构性例外（锁本身没拿到，无 acquire 事件可读）：锁字段显式 null。⛔ 不走 verdictOf 的 pendingRed
+      // 填充路径——那条只对【已获锁之后】的失败有意义（gap-mechanical-fan-in-red-lock-times-null）。
+      const reason = (e as Error)?.message ?? "acquire failed";
+      return {
+        outcome: "red",
+        verdict: { step: "acquire-fan-in-lock", verdict: "failed", exitCode: null, summary: reason, logFile: null },
+        step: "acquire-fan-in-lock", reason,
+        lockHoldSecs: null, lockAcquireEpoch: null, lockReleaseEpoch: null,
+        suiteFinishedEpoch: null, suiteOutcome: null, suitePid: null, landedSha: null,
+        suiteLog: null,
+        fanInLog: path.basename(fanInLog),
+        mergeTreeSha: null, developSha: null, failedTestFiles: null, rerun: null,
+      };
+    }
   };
+  const releaseLock = async (): Promise<void> => {
+    if (fanInLock !== null) await fanInLock.release();
+  };
+  if (!validatedCandidateMode) {
+    const acquireFailure = await acquireLandingLock();
+    if (acquireFailure !== null) return acquireFailure;
+  }
   // ── 重跑两臂必须与全量 suite 观测同一个 provider home ────────────────────────────────────────────
   //
   // 缺陷（2026-12-13 实测）。全量 suite 由 `full-suite-runner.ts` 起，子进程拿到一棵**隔离 HOME**
@@ -4468,13 +4488,15 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   };
 
   try {
-    // ── 2a. 持锁后复核 worktree（gap-fan-in-lock-recheck-worktree-absent-already-landed）───────────────
+    // ── 2a. 复核 worktree（gap-fan-in-lock-recheck-worktree-absent-already-landed）───────────────
     // 病（2026-12-13 实测两次）：acquire-fan-in-lock 与 merge-develop 之间没有复核。fan-in 锁是无超时的
     // 正确性锁（排队等待正是它存在的意义），实测等待可达 10–25 分钟——足以让**同一个任务的上一次
     // fan-in** 走完 flip/ff/cleanup 并把 worktree 删掉。排队者随后拿到锁，`git -C <已消失路径> merge`
     // exit 128（`fatal: cannot change to '…': No such file or directory`）⇒ 一次红色 step + 一次重复
     // suite 尝试 + 台账噪声（不是任务失败，但会误导 triage）。
-    // 修法：拿到锁后的**第一个**动作是复核（锁保证此刻没有别的 fan-in 在动这棵树，读数因此稳定）。
+    // 修法：**第一个**动作是复核（goal 目标：此刻锁已在手，读数稳定；develop 目标：锁尚未取——见 4029 的
+    // 锁外验证协议——但本进程与复核之间也没有任何排队等待，那个窗口本身不存在了，复核仍是廉价且正确的
+    // 前置断言，故逐字保留）。
     //   · worktree 在位 ⇒ 走原路径，**逐字不变**（⛔ 不因「任务状态已 done」提前返回：worktree 还在时
     //     那棵树仍可能带着未验证的提交，提前返回会把「崩溃恢复」丢掉一次真验证）；
     //   · worktree 不在 ∧ `<mergeTarget>` 上该任务 status=done ⇒ `landed-already`（独立取值，⛔ 不
@@ -4520,6 +4542,23 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         reason,
       });
       return failClean("worktree-absent", reason, null);
+    }
+
+    // 2. 【candidate 的 base SHA】= 此刻 merge target 的 tip —— 锁内 CAS 的期望值。
+    //    ⛔ 必须在 merge 之前读。merge 之后（或更晚）再读，读到的是**落地时**的基线而不是**这棵树所基于**
+    //    的基线 ⇒ CAS 恒真（硬规则 4：一个结构上不可能取假的量不是测量）。
+    //    读不出 ⇒ fail-closed（缺值 = 未查，硬规则 6）：没有 base 就没有可判的 CAS。
+    let candidateBaseSha: string | null = null;
+    if (validatedCandidateMode) {
+      const baseTip = await mechSh(["git", "-C", root, "rev-parse", mergeTarget], 30_000);
+      candidateBaseSha = baseTip.ok ? ((baseTip.stdout || "").trim() || null) : null;
+      if (candidateBaseSha === null) {
+        return failClean(
+          "candidate-base-unresolvable",
+          `cannot read the ${mergeTarget} tip before building the candidate (git rev-parse ${mergeTarget}: ${(baseTip.stderr || "").trim() || `exit ${baseTip.status}`})`,
+        );
+      }
+      trace({ step: "candidate-base", exit: 0, wall_ms: 0, ok: true, baseSha: candidateBaseSha, mergeTarget });
     }
 
     // 2. merge mergeTarget（冲突 ⇒ red → 语义会话兜底）。
@@ -5451,8 +5490,53 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // 钩子拒绝 = 拒翻（step 名即钩子名，与迁移前 `failClean("dark-axis", …)` 逐字同形）。
     if (!hookRun.ok) return failClean(hookRun.step ?? "fan-in-hooks", hookRun.reason ?? "fan-in hook refused the flip");
 
+    // 8.9 【candidate 的 candidateSha + 验证记录】——锁外验证段的收尾，落地段的起点。
+    //    candidateSha = 全部 pre-landing 检查 + suite + flip 之后的 worktree tip ⇒ 这个 SHA 就是被验过的
+    //    那棵树。⛔ 必须在 flip 之后读：flip 在 worktree 里产生一个提交，读在 flip 之前 = 记录的
+    //    candidateSha 与真正被验的树不是同一棵（AC：最终落地树必须与通过检查的树完全相同）。
+    //    记录写失败 ⇒ red（fail-closed）：锁内闸要读这条记录来授权落地，写不出就没有可授权的对象
+    //    （硬规则 3b：缺记录 ⛔ 不得读成「已验证」）。
+    let candidateSha: string | null = null;
+    let candidateSuiteHead: string | null = null;
+    if (validatedCandidateMode) {
+      const candTip = await mechSh(["git", "-C", worktree, "rev-parse", "HEAD"], 30_000);
+      candidateSha = candTip.ok ? ((candTip.stdout || "").trim() || null) : null;
+      if (candidateSha === null) {
+        return failClean(
+          "candidate-sha-unresolvable",
+          `cannot read the candidate tip in ${worktree} after verification (git rev-parse HEAD: ${(candTip.stderr || "").trim() || `exit ${candTip.status}`})`,
+        );
+      }
+      candidateSuiteHead = suiteHead || null;
+      const rec = recordValidatedCandidate(candidateLedgerPath(root), {
+        task,
+        mergeTarget,
+        baseSha: candidateBaseSha as string,
+        candidateSha,
+        suiteHead: candidateSuiteHead,
+        worktree,
+        runId,
+      });
+      trace({
+        step: "validated-candidate", exit: rec.ok ? 0 : 1, wall_ms: 0, ok: rec.ok,
+        baseSha: candidateBaseSha, candidateSha, suiteHead: candidateSuiteHead,
+        ...(rec.ok ? {} : { reason: `candidate ledger write failed: ${rec.reason}` }),
+      });
+      if (!rec.ok) {
+        return failClean("validated-candidate-record", `cannot record the validated candidate (${rec.reason}) — the lock-inside gate authorizes a landing from that record, so nothing may land without it`);
+      }
+    }
+
+    // 8.95 【取落地锁】——锁外验证已经跑完，锁只为下面的 CAS + ref 快进而取（毫秒级）。
+    if (validatedCandidateMode) {
+      const acquireFailure = await acquireLandingLock();
+      if (acquireFailure !== null) return acquireFailure;
+    }
+
     // 9. ff（fan-in/ff-merge.ts 读 suite capture 证书 + L1 token 闸；成功 fall through，失败 red）。
     //    P2：⛔ 不再 shell-out 到 bash fan-in-ff-merge.sh —— 持锁段业务已 TS 模块化被 import。
+    //    develop 目标：带 validatedCandidate ⇒ 锁内先 CAS（merge target 是否仍在 baseSha），只 ff 到
+    //    candidateSha 这个**已验证对象**；stale ⇒ code 4（候选人作废、须重建+重验，⛔ 不复用旧验证）。
     const ffT0 = Date.now();
     appendFanInStepTrace(root, task, runId, "ff", "begin");
     const ffToken = randomUUID();
@@ -5466,10 +5550,26 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     const ff = await ffMergeFn({
       task, root, mergeTarget, runId, attemptKey: perSuiteRunId, worktree, suiteCapture, suiteState: suiteStateFile,
       lockWaitSecs: 30, token: ffToken, scriptsDir,
+      ...(validatedCandidateMode && candidateSha !== null
+        ? { validatedCandidate: { baseSha: candidateBaseSha as string, candidateSha } }
+        : {}),
     });
     const ffDurMs = Date.now() - ffT0;
     appendFanInStepTrace(root, task, runId, "ff", "end", { ok: ff.code === 0, durationMs: ffDurMs });
     trace({ step: "ff", exit: ff.code, wall_ms: ffDurMs, ok: ff.code === 0, ...(ff.code === 0 ? {} : { reason: (ff.stderr || ff.stdout || "").trim() || `exit ${ff.code}` }) });
+    // code 4 = STALE CANDIDATE（独立取值，⛔ 不折叠进 ff 的 code 1 重试）：旧 candidate 的验证结果属于
+    // 另一棵树，⛔ 不得复用；重试 = 从新 tip 重建 candidate 并重跑全部受影响/全量验证（下一次 fan-in
+    // 天然如此：它重新 merge 新 tip、重跑 suite、重新记录 base/candidate）。worktree + 分支 + 台账记录
+    // 全部保留（AC4：唯一的重试证据不得被静默清理）。
+    if (ff.code === 4) {
+      return failClean(
+        "validated-candidate-stale",
+        `${(ff.stderr || ff.stdout || "").trim() || "validated candidate is stale"}\n` +
+        `candidate ${candidateSha} was verified on base ${candidateBaseSha}; ${mergeTarget} advanced before the CAS. ` +
+        "The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite " +
+        "(the next fan-in does this); the previous verification is NOT reusable.",
+      );
+    }
     if (ff.code !== 0) return fail("ff", { ok: false, status: ff.code, stdout: ff.stdout, stderr: ff.stderr, error: null });
 
     // 9.3 状态双写（B2，SPEC-goal-branch-2026-10-03 §5 裁定⑪）：`done` = 已落到它的 mergeTarget。
@@ -5524,17 +5624,28 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     await releaseLock();
     // 已获锁的失败结果：release 事件刚落盘，此刻读锁时间 = 本次尝试自己的区间（⛔ 早读无 release、
     // 晚读会被后续重试的区间张冠李戴——gap-mechanical-fan-in-red-lock-times-null）。
+    // ⛔ 本进程【没取过锁】（develop 目标在 landing 之前就失败 / 取锁失败）⇒ 锁字段保持 null：那时去读
+    // 台账会读到同一 (task, runId) 的**别的尝试**的区间，正是上面那条「张冠李戴」的形态。
     if (pendingRed !== null) {
-      const lock = readFanInLockHold(root, task, runId);
-      pendingRed.lockHoldSecs = lock.lockHoldSecs;
-      pendingRed.lockAcquireEpoch = lock.lockAcquireEpoch;
-      pendingRed.lockReleaseEpoch = lock.lockReleaseEpoch;
-      // 仪器读数与锁时长同一时机填：探针在 [acquire, release] 区间内跑（step 6.9），此刻的 `instruments`
-      // 就是本次尝试自己的读数；探针之前失败 ⇒ 仍是 null（未评估，⛔ 不伪造成「探过」）。
+      if (fanInLock !== null) {
+        const lock = readFanInLockHold(root, task, runId);
+        pendingRed.lockHoldSecs = lock.lockHoldSecs;
+        pendingRed.lockAcquireEpoch = lock.lockAcquireEpoch;
+        pendingRed.lockReleaseEpoch = lock.lockReleaseEpoch;
+      } else {
+        // 显式 null 而不是「缺键」：两者在 JSON 里不同形（硬规则 6——缺值 = 未查，⛔ 不得让读者靠
+        // `undefined` 去猜「没持有过锁」）。
+        pendingRed.lockHoldSecs = null;
+        pendingRed.lockAcquireEpoch = null;
+        pendingRed.lockReleaseEpoch = null;
+      }
+      // 仪器读数与锁时长同一时机填：探针在 step 6.9 跑，此刻的 `instruments` 就是本次尝试自己的读数；
+      // 探针之前失败 ⇒ 仍是 null（未评估，⛔ 不伪造成「探过」）。
+      // （注意：develop 目标下 step 6.9 在【锁外】——探针不必、也不应该被锁区间涵盖，见 4029 的协议说明。）
       pendingRed.instruments = instruments;
     }
     // 持锁后复核判出的 `landed-already` 同理：release 之后填本轮的锁区间（⛔ 它不走红路径的槽）。
-    if (pendingLandedAlready !== null) {
+    if (pendingLandedAlready !== null && fanInLock !== null) {
       const lock = readFanInLockHold(root, task, runId);
       pendingLandedAlready.lockHoldSecs = lock.lockHoldSecs;
       pendingLandedAlready.lockAcquireEpoch = lock.lockAcquireEpoch;

@@ -48,19 +48,22 @@ test("AC3 (gap-fan-in-subprocess-hang-timeout-recovery) — spawnSuiteAndWait �
 });
 
 
-test("AC4 (gap-fan-in-subprocess-hang-timeout-recovery) — 任一 fan-in 子进程挂起 ⇒ 有限时间 red + 释放 fan-in.lock（finally 必达）", async (t) => {
+test("AC4 (gap-fan-in-subprocess-hang-timeout-recovery) — 任一 fan-in 子进程挂起 ⇒ 有限时间 red + ⛔ 不残留 fan-in.lock", async (t) => {
   const m = makeMechRepo("ac4");
   const runId = "mf-run-hang";
   t.after(() => rmSafe(m.base));
   const t0 = Date.now();
-  // suite 挂起（零输出 ⇒ silence watchdog kill → hung → red at suite），⛔ 不落地、锁仍 release。
+  // suite 挂起（零输出 ⇒ silence watchdog kill → hung → red at suite），⛔ 不落地。
   const r = await runMechanicalFanIn(mechOpts(m, runId, { suiteCommand: ["bash", "-c", "sleep 100"], silenceMs: 400 }));
   assert.ok(Date.now() - t0 < 20000, `mechanical fan-in must fail in finite time (⛔ 53min hang), took ${Date.now() - t0}ms`);
   assert.equal(r.outcome, "red");
   assert.equal(r.step, "suite");
-  // 锁在 finally 释放：事件文件里恰一对 acquire→release（⛔ 挂起残留锁阻塞全仓 fan-in）。
+  // 挂起发生在【锁外】（gap-fanin-validated-candidate-outside-global-lock：验证段不持全局锁）⇒ 更强的
+  // 结论：本路径根本没请求过 fan-in.lock，事件文件里没有本次 runId 的 acquire ⇒ 结构上不可能残留锁。
+  // ⛔ 旧断言（「finally 必达地 release」）测的是今天已不复存在的窗口；「从未取」严格强于「取了又放」。
+  assert.equal(r.lockAcquireEpoch, null, "a hung suite (pre-landing) never acquired the global lock");
   const lock = readFanInLockHold(m.repo, "gap-mfh", runId);
-  assert.ok(lock.lockAcquireEpoch !== null && lock.lockReleaseEpoch !== null, "hang ⇒ lock released (finally) — clean acquire+release pair");
+  assert.equal(lock.lockAcquireEpoch, null, "no acquire event ⇒ no lock to leak (hang cannot block other fan-ins)");
 });
 
 // ── gap-mechanical-fan-in-red-lock-times-null ──────────────────────────────────────────────────────
@@ -68,14 +71,20 @@ test("AC4 (gap-fan-in-subprocess-hang-timeout-recovery) — 任一 fan-in 子进
 // lockReleaseEpoch = null，而数据已落盘（acquire/release 事件文件）。修法 = 失败结果在 finally
 // release 之后读真实锁时间（同成功路径时机）。两个陷阱：① 早读（release 事件未落盘 ⇒ lockHoldSecs
 // 恒 null）；② 事后补读（后续重试追加更新的 acquire/release ⇒ readFanInLockHold 取最后一组 ⇒ 张冠李戴）。
+//
+// ⚠️ gap-fanin-validated-candidate-outside-global-lock 之后这两条的形状变了（⛔ 不是把断言放松，是它的
+// 反面 + 更强的一版）：suite 红发生在**锁外** ⇒ 本次尝试【从未持有】全局锁 ⇒ 正确读数是显式 null。
+// 「张冠李戴」的保护因此更硬：文件里已有同 (taskId, runId) 的别的组时，锁外失败绝不能把那些组的区间
+// 报成自己的——下面 AC2 正是用哨兵 epoch 钉死这一点（旧版钉的是「取到自己的那组」，新版钉的是
+// 「⛔ 取到别人的那组」；后者在实现回退成「无条件读文件」时会立刻红）。
 
 
-test("AC2 (gap-mechanical-fan-in-red-lock-times-null) — 同一 taskId+runId 已有多组 acquire/release：失败结果拿到【本次尝试自己的】区间，不是文件里既有的组（防事后补读）", async (t) => {
+test("AC2 (gap-mechanical-fan-in-red-lock-times-null) — 同一 taskId+runId 已有多组 acquire/release：锁外侧失败【不把别人的区间报成自己的】（防事后补读）", async (t) => {
   const m = makeMechRepo("lock-times-ac2");
   const runId = "mf-run-lock-times-ac2";
   t.after(() => rmSafe(m.base));
   // fixture：同一 taskId+runId 的两组 acquire/release（模拟「先失败(1000-1020) → 重试成功(2000-2271)」）。
-  // 哨兵 epoch 远早于真实时间——若修法读错组（取第一组/取文件里最后一组既有组），会拿到这些哨兵值。
+  // 哨兵 epoch 远早于真实时间——「事后补读」式实现会把其中一组当成本次尝试的区间。
   const eventsFile = path.join(m.repo, ".quay", "fan-in-lock-events.jsonl");
   fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
   const ev = (event, epoch) => JSON.stringify({ event, ts: "1970-01-01T00:00:00Z", epoch, taskId: "gap-mfh", pid: 1, runId, agentId: null }) + "\n";
@@ -83,36 +92,35 @@ test("AC2 (gap-mechanical-fan-in-red-lock-times-null) — 同一 taskId+runId �
     ev("acquire", 1000) + ev("release", 1020) + // 先失败（第一组）
     ev("acquire", 2000) + ev("release", 2271)   // 重试成功（最后一组）
   );
-  // 驱动一次真实失败（suite 红）——本次尝试会向同一文件【追加第三组】真实 acquire/release。
+  // 驱动一次真实失败（suite 红）——本次尝试发生在【锁外】⇒ 不向文件追加任何事件。
   const r = await runMechanicalFanIn(mechOpts(m, runId, { suiteCommand: ["bash", "-c", "exit 1"] }));
   assert.equal(r.outcome, "red");
   assert.equal(r.step, "suite");
-  assert.ok(typeof r.lockAcquireEpoch === "number" && r.lockAcquireEpoch > 10000, `本次尝试真实 acquire（got ${r.lockAcquireEpoch}，⛔ 哨兵 1000/2000）`);
-  assert.ok(typeof r.lockReleaseEpoch === "number" && r.lockReleaseEpoch > 10000, `本次尝试真实 release（got ${r.lockReleaseEpoch}，⛔ 哨兵 1020/2271）`);
+  // ⛔ 张冠李戴的三种形态：拿到第一组 1000、拿到最后一组 2000、拿到任何数字。
   assert.notEqual(r.lockAcquireEpoch, 1000, "⛔ 拿到第一组(先失败)的哨兵 acquire");
   assert.notEqual(r.lockAcquireEpoch, 2000, "⛔ 拿到最后一组(重试成功)的哨兵 acquire");
-  // 与事件文件里【最后一组】（本次尝试自己追加的）一致——证明修法在写入时序上读的是本次区间，
-  // 不是事后补读（事后补读会因文件里已有多组而张冠李戴）。
-  const last = readFanInLockHold(m.repo, "gap-mfh", runId);
-  assert.equal(r.lockAcquireEpoch, last.lockAcquireEpoch, "失败结果 acquire 与本次尝试追加的事件一致");
-  assert.equal(r.lockReleaseEpoch, last.lockReleaseEpoch, "失败结果 release 与本次尝试追加的事件一致");
+  assert.equal(r.lockAcquireEpoch, null, `锁外侧失败 ⇒ 从未持有 ⇒ 显式 null（got ${r.lockAcquireEpoch}）`);
+  assert.equal(r.lockReleaseEpoch, null, `锁外侧失败 ⇒ 从未持有 ⇒ 显式 null（got ${r.lockReleaseEpoch}）`);
+  // 文件仍是那两组（本次尝试一个事件都没追加）。
+  const lines = fs.readFileSync(eventsFile, "utf8").trim().split("\n").filter(Boolean);
+  assert.equal(lines.length, 4, `a pre-landing failure must not append lock events (got ${lines.length} lines)`);
 });
 
 
-test("AC3 (gap-mechanical-fan-in-red-lock-times-null) — 真实失败步骤(suite 红)的结果带非 null 锁时间，且与测试自建事件文件一致", async (t) => {
+test("AC3 (gap-mechanical-fan-in-red-lock-times-null) — 真实失败步骤(suite 红)的锁读数是显式 null（从未持有），且文件里没有本次尝试的事件", async (t) => {
   const m = makeMechRepo("lock-times-ac3");
   const runId = "mf-run-lock-times-ac3";
   t.after(() => rmSafe(m.base));
   const r = await runMechanicalFanIn(mechOpts(m, runId, { suiteCommand: ["bash", "-c", "exit 1"] }));
   assert.equal(r.outcome, "red");
   assert.equal(r.step, "suite");
-  // 锁被真实持有 ⇒ 失败结果不再是 null，而是具体数值。
-  assert.ok(typeof r.lockAcquireEpoch === "number" && r.lockAcquireEpoch > 0, `失败结果 lockAcquireEpoch 非 null（got ${r.lockAcquireEpoch}）`);
-  assert.ok(typeof r.lockReleaseEpoch === "number" && r.lockReleaseEpoch > 0, `失败结果 lockReleaseEpoch 非 null（got ${r.lockReleaseEpoch}）`);
-  // 与该测试自己驱动产生的 fan-in-lock-events.jsonl 里对应 acquire/release 一致（⛔ 不改动生产 .quay/ 历史记录）。
+  // 锁在落地段才取 ⇒ suite 红时本次尝试从未持有 ⇒ 显式 null（⛔ 不是缺键、⛔ 不是别人的数）。
+  assert.equal(r.lockAcquireEpoch, null, `失败结果 lockAcquireEpoch 必须是显式 null（got ${r.lockAcquireEpoch}）`);
+  assert.equal(r.lockReleaseEpoch, null, `失败结果 lockReleaseEpoch 必须是显式 null（got ${r.lockReleaseEpoch}）`);
+  assert.equal(r.lockHoldSecs, null, `失败结果 lockHoldSecs 必须是显式 null（got ${r.lockHoldSecs}）`);
+  // 与事件文件一致：本次 runId 没有任何 acquire（⛔ 不改动生产 .quay/ 历史记录）。
   const lock = readFanInLockHold(m.repo, "gap-mfh", runId);
-  assert.equal(r.lockAcquireEpoch, lock.lockAcquireEpoch, "失败结果 acquire 与事件文件一致");
-  assert.equal(r.lockReleaseEpoch, lock.lockReleaseEpoch, "失败结果 release 与事件文件一致");
+  assert.equal(lock.lockAcquireEpoch, null, "no acquire event for this attempt");
   assert.equal(r.lockHoldSecs, lock.lockHoldSecs, "失败结果 lockHoldSecs 与事件文件一致");
 });
 
@@ -147,9 +155,12 @@ test("AC3 (gap-fan-in-ac-precheck-before-suite) — AC 未全勾 ⇒ suite 前 f
   // 无 suite 运行记录：suiteFinishedEpoch / suiteOutcome 保持 null（⛔ 仍跑 suite 再拒 ⇒ 假）。
   assert.equal(r.suiteFinishedEpoch, null);
   assert.equal(r.suiteOutcome, null);
-  // 锁仍释放（finally 必达）。
+  // 锁：gap-fanin-validated-candidate-outside-global-lock 之后，pre-landing 失败【从未取过】全局锁
+  // （验证在锁外）⇒ 结果里锁读数为显式 null，事件文件里没有本次 runId 的 acquire。
+  // ⛔ 旧断言（「precheck red ⇒ lock released」）在今天是一个不可能为假的量：那时锁在段首就取了。
+  assert.equal(r.lockAcquireEpoch, null, "a pre-landing failure never acquired the global lock");
   const lock = readFanInLockHold(m.repo, "gap-mfh", runId);
-  assert.ok(lock.lockAcquireEpoch !== null && lock.lockReleaseEpoch !== null, "precheck red ⇒ lock released (finally)");
+  assert.equal(lock.lockAcquireEpoch, null, "no acquire event for a run that failed before the landing section");
 });
 
 
