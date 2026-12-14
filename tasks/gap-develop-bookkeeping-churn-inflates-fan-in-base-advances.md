@@ -44,4 +44,6 @@ depends_on: []
 - plugin/scripts/driver-filters.ts
 - plugin/scripts/worker-driver.ts
 - plugin/scripts/ready-pool-check.ts
+- plugin/scripts/task-ops.ts
+- plugin/scripts/promotion-driver.ts
 - plugin/test/driver-filters-retry-cap.test.mjs
