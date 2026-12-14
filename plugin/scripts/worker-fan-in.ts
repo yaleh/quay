@@ -47,7 +47,7 @@ import {
   ensureWorktreeNodeModules,
   snapshotQuayDirInto,
 } from "./driver-runtime.ts";
-import { spawnSuiteAndWait, type SuiteOutcome, type SuiteRunResult } from "./suite-driver.ts";
+import { spawnSuiteAndWait, acquireSuiteAdmissionPermit, type SuiteOutcome, type SuiteRunResult, type SuiteAdmissionPermit } from "./suite-driver.ts";
 // gap-fan-in-failure-signature-empty-marker-absorbs-tap — the ONE failure-text normalizer, shared with
 // the emitter (measure-suite-reporter.mjs). ⛔ 不在此处写第二份：marker 分支与 TAP 分支曾经各有一套
 // （marker 剥前缀、TAP 留全文）⇒ 同一断言在两条解析路径上永不逐字相等，一个 develop 自带的红点被判成
@@ -3992,6 +3992,19 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   // 复用后者——后者是红路径的句柄，语义不同（⛔ 不把「已落地」塞进红路径的待填槽）。
   let pendingLandedAlready: MechanicalFanInResult | null = null;
 
+  // 准入许可（gap-fan-in-admission-bounded-by-suite-slots）：许可数 = suite 槽数 S（同一 SSOT），在
+  // candidate-base 之前取、ff 之后立即放（见 try 首段的 WHY）。释放必须【恰好一次】且在任何 return 路径
+  // 上都发生（队列里的人靠它前进）——故走 releaseAdmission()，finally 兜底。
+  let admission: SuiteAdmissionPermit | null = null;
+  let admissionReleased = false;
+  const releaseAdmission = async (): Promise<void> => {
+    if (admission === null || admissionReleased) return;
+    admissionReleased = true;
+    const admRelT0 = Date.now();
+    await admission.release();
+    trace({ step: "release-suite-admission", exit: 0, wall_ms: Date.now() - admRelT0, ok: true });
+  };
+
   // D6：单步失败产出结构化 verdict（⛔ 不再是 `(stderr||stdout).trim()` 裸流）。裸流 dump 进 logFile、
   // summary 去噪保留「哪个测试失败」，reason 是 summary 的投影（旧读面，⛔ 不含 MODULE_TYPELESS 噪声）。
   const verdictOf = (step: string, exitCode: number | null, summary: string, logFile: string | null): MechanicalFanInResult => {
@@ -4538,6 +4551,41 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   };
 
   try {
+    // ── 2. 准入许可（gap-fan-in-admission-bounded-by-suite-slots）────────────────────────────────
+    // 顺序是**本任务的要害**：许可必须在 candidate-base 与 merge-develop **之前**取得。旧顺序里这两步
+    // 在排队【之前】跑，于是一个等了两轮 suite 的 fan-in（实测 10–25 分钟）落地时读到的 baseSha 已经旧了
+    // 约 30 分钟 ⇒ `.quay/fan-in-validated-candidates.jsonl` 的 `base-advanced` 显著升高。
+    //
+    // 许可数 = suite 槽数 S，从同一 SSOT（suite-lock-slots.ts 的 suiteLockSlotCount）解析，⛔ 不新写
+    // 并发常量（硬规则 4 推论二）。等待无界、复用 P0-1 的 `__SUITE_SLOT_WAIT__` 心跳（⛔ 不新增第二套
+    // 超时）；slot-holder 的释放靠「holder 退出 ⇒ 内核关 fd」，与 ADR-034 的 fan-in 锁同契约。
+    //
+    // ⛔ 放在 2a 复核【之前】：复核的意义正是「排队期间 worktree 可能已被上一次 fan-in 清掉」——把复核
+    // 排在许可之前会让它重新变成排队前的旧读数（本任务不制造同一个盲区）。许可只是毫秒级的本地读，
+    // 复核仍紧跟其后。
+    //
+    // 先取许可再复核 ⇒ goal 目标（段首已持 fan-in 全局锁）与 develop 目标（锁外验证，4032 的协议）都
+    // 不需要改动既有锁顺序：准入是【本地资源】的许可，⛔ 不是正确性锁，⛔ 不参与 fan-in 锁的持有区间。
+    {
+      const admissionT0 = Date.now();
+      try {
+        admission = await acquireSuiteAdmissionPermit({ slotBase });
+        traceSuiteEvent("suite-admission", {
+          exit: 0, wall_ms: Date.now() - admissionT0, ok: true,
+          // 读数（AC2）：S 与它的来源、实际持有的槽、排队时长。⛔ 三者缺一：只有 S 的话读者无法区分
+          // 「配了 1」与「没配」（硬规则 3b）。
+          slots: admission.slotCount, source: admission.slotSource,
+          slot: path.basename(admission.slotPath), waited_ms: admission.waitedMs,
+        });
+      } catch (e) {
+        // 取不到许可 ⇒ 无法评估「是否已准入」（⛔ 不得读成已准入；硬规则 3b/6）。
+        const reason = `cannot acquire a suite admission permit (slot base ${slotBase}): ${(e as Error)?.message ?? String(e)}`;
+        appendFanInStepTrace(root, task, runId, "suite-admission", "end", { ok: false, durationMs: Date.now() - admissionT0, reason });
+        trace({ step: "suite-admission", exit: 1, wall_ms: Date.now() - admissionT0, ok: false, reason });
+        return failClean("suite-admission", reason);
+      }
+    }
+
     // ── 2a. 复核 worktree（gap-fan-in-lock-recheck-worktree-absent-already-landed）───────────────
     // 病（2026-12-13 实测两次）：acquire-fan-in-lock 与 merge-develop 之间没有复核。fan-in 锁是无超时的
     // 正确性锁（排队等待正是它存在的意义），实测等待可达 10–25 分钟——足以让**同一个任务的上一次
@@ -4545,8 +4593,9 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     // exit 128（`fatal: cannot change to '…': No such file or directory`）⇒ 一次红色 step + 一次重复
     // suite 尝试 + 台账噪声（不是任务失败，但会误导 triage）。
     // 修法：**第一个**动作是复核（goal 目标：此刻锁已在手，读数稳定；develop 目标：锁尚未取——见 4029 的
-    // 锁外验证协议——但本进程与复核之间也没有任何排队等待，那个窗口本身不存在了，复核仍是廉价且正确的
-    // 前置断言，故逐字保留）。
+    // 锁外验证协议——但准入许可【刚刚】到手，本进程与复核之间没有任何排队等待，那个窗口本身不存在了，
+    // 复核仍是廉价且正确的前置断言，故逐字保留）。⚠️ 这条「没有排队等待」正是先取许可再复核的理由：
+    // 把复核放在许可之前，它就会重新变成排队前的旧读数（见上一步）。
     //   · worktree 在位 ⇒ 走原路径，**逐字不变**（⛔ 不因「任务状态已 done」提前返回：worktree 还在时
     //     那棵树仍可能带着未验证的提交，提前返回会把「崩溃恢复」丢掉一次真验证）；
     //   · worktree 不在 ∧ `<mergeTarget>` 上该任务 status=done ⇒ `landed-already`（独立取值，⛔ 不
@@ -4600,6 +4649,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     //    读不出 ⇒ fail-closed（缺值 = 未查，硬规则 6）：没有 base 就没有可判的 CAS。
     let candidateBaseSha: string | null = null;
     if (validatedCandidateMode) {
+      const candidateBaseT0 = Date.now();
       const baseTip = await mechSh(["git", "-C", root, "rev-parse", mergeTarget], 30_000);
       candidateBaseSha = baseTip.ok ? ((baseTip.stdout || "").trim() || null) : null;
       if (candidateBaseSha === null) {
@@ -4608,7 +4658,14 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           `cannot read the ${mergeTarget} tip before building the candidate (git rev-parse ${mergeTarget}: ${(baseTip.stderr || "").trim() || `exit ${baseTip.status}`})`,
         );
       }
-      trace({ step: "candidate-base", exit: 0, wall_ms: 0, ok: true, baseSha: candidateBaseSha, mergeTarget });
+      // 与 ac-precheck / suite-start / suite-end 同族（单发决策事件）：除 per-run 过程日志外还镜像进共享
+      // 载体 `.quay/fan-in-step-trace.jsonl`——准入的**负控制**（第 S+1 个的 candidate-base 晚于第 1 个的
+      // suite-end）就是在这个跨任务载体上读出「排队期不再落在 candidate-base 之前」的
+      //（gap-fan-in-admission-bounded-by-suite-slots AC1；⛔ 只写 per-run 会让该判据无从取证）。
+      traceSuiteEvent("candidate-base", {
+        exit: 0, wall_ms: Date.now() - candidateBaseT0, ok: true,
+        baseSha: candidateBaseSha, mergeTarget,
+      });
     }
 
     // 2. merge mergeTarget（冲突 ⇒ red → 语义会话兜底）。
@@ -5662,6 +5719,12 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     }
     if (ff.code !== 0) return fail("ff", { ok: false, status: ff.code, stdout: ff.stdout, stderr: ff.stderr, error: null });
 
+    // 8.99 【释放准入许可】——ff 已成功，验证段结束：许可只罩「candidate-base → merge → 各闸 → suite →
+    //     flip → CAS/ff」，⛔ 不再延伸到 doc 面双写与 worktree 清理（那两步不读 merge target 的 tip，
+    //     也不跑 suite；继续持有只会让下一个排队者白等）。失败路径由 finally 的 releaseAdmission() 兜底
+    //     （⛔ 不靠「每条 return 都记得释放」——那正是队列永久卡死的成因）。
+    await releaseAdmission();
+
     // 9.3 状态双写（B2，SPEC-goal-branch-2026-10-03 §5 裁定⑪）：`done` = 已落到它的 mergeTarget。
     //     mergeTarget 非 develop（goal 分支）时，done 只落在 goal/<id>；而派发/晋升读 develop 上的
     //     tasks/*.md ⇒ 不双写则 develop 仍 ready ⇒ worktree 回收后任务被反复派发。ff 成功后经现有文档面
@@ -5711,6 +5774,9 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     const relT0 = Date.now();
     // 重跑用的隔离 home 是本轮临时的：无论成败都清掉（见 rerunEnv）。
     releaseRerunHome();
+    // 准入许可兜底释放（幂等：成功路径已在 ff 之后显式释放 ⇒ 这里什么都不做）。任何 return 路径都必须
+    // 走到它，否则队列里的下一个 fan-in 永远等下去——「靠每条 return 记得释放」在新增分支时必然漏。
+    await releaseAdmission();
     await releaseLock();
     // 已获锁的失败结果：release 事件刚落盘，此刻读锁时间 = 本次尝试自己的区间（⛔ 早读无 release、
     // 晚读会被后续重试的区间张冠李戴——gap-mechanical-fan-in-red-lock-times-null）。
