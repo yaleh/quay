@@ -60,3 +60,10 @@ depends_on:
 - plugin/test/resource-gate-suite-admission.test.mjs
 - plugin/test/suite-two-slot-canary.test.mjs
 - tasks/gap-fanin-suite-two-slot-canary.md
+
+## Blocker
+
+**2026-12-14T09:33:50.763Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/1160 files) — suite never started (0/1160 files) — the round produced no terminal file at all, so this is a deterministic cause and lowering the suite concurrency cannot change it; needs a code/config fix, see plugin/scripts/full-suite-runner.ts
+- run_id：wk-prod-anchor
