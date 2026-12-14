@@ -1,7 +1,7 @@
 ---
 id: gap-fanin-suite-two-slot-canary
 title: 对齐 suite 并发槽有效配置并验证两槽真实重叠 canary
-status: ready
+status: done
 labels:
   - gap
   - mechanism
