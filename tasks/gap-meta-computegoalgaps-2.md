@@ -41,6 +41,7 @@ computeGoalGaps handles only {active} ∪ {long-term standing} ∪ {out-of-scope
 - **负控制②**（同文件）：同一 GOAL 下此刻成立的 achieved AC ⇒ `gaps` 为**空**（⛔ 不是「所有 achieved AC 都立案」）；long-term 臂此刻成立仍出 `standing-ok` 且 `isFilingGapState===false`（两臂互不吞并）。
 - 回归面：`plugin/test/goal-driver-s0*.test.mjs` + `s1*.test.mjs` ⇒ **148/148 pass**；`packages/quay/test/goal-analysis.test.mjs` + goal-next ⇒ **26/26 pass**。⚠️ `plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs` 的 2 条在**基线**（`git stash` 回 HEAD）上同样是红 ⇒ ⛔ 非本次引入。
 - 作用域门：`scripts/test.sh --for-task gap-meta-computegoalgaps-2 --allow-thin` ⇒ exit 0（含本次改动后的静态检查层）。
+- **生产形态回放（直接量，只读）**：取 `quay goal list --json` 的 363 条真实记录 + `.quay/goal-round.jsonl` 最后一轮（2026-12-14T11:48:36Z）的 `criteria` / `achievedFailing` / `frozenFailing` / `frozenRecheck`，喂给**本次改动后**的 `computeGoalGaps` ⇒ `gaps` 46 → **47**，唯一新增条目 = `{goal: GOAL-918, ac: AC-973, state: active-goal-violated, filing: true}`，其余 46 条逐条不变（⛔ 不扩大其它 population）。
 - `tsc --noEmit` ⇒ exit 0。
 
 ADR-007 暗轴读数：
