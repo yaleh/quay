@@ -180,14 +180,25 @@ function parseArgs(argv: string[]) {
   };
 }
 
-function fmt(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(2) : "n/a";
+/** Render a `number` at two decimals, or `notAvailable` when it is not finite.
+ *
+ *  THE single home (硬规则 1): `psi-failure-correlation-check.ts` carried a byte-identical private
+ *  copy of this body; the ONLY difference was the FALLBACK LITERAL's leading spaces, which that
+ *  report needs because it pads every cell at a fixed column width (`.padStart(8)` / `.padStart(14)`)
+ *  while this tool prints `mean=…` inline. A pad is a parameter, not a behaviour — so it is passed
+ *  in, and BOTH former copies now render exactly the bytes they used to (routine `semantic-dedup-scan`,
+ *  finding `fmtnum-sentinel-formatter-pair`, runId `semantic-dedup-scan-1797254740574`).
+ *  ⛔ Not the `NOT_EVALUATED` sentinel formatter (`duration-report.ts` → `fmtMaybeNum`): that one
+ *  keeps a `MaybeNum`'s sentinel verbatim and has a precision parameter; this one has a `number` and
+ *  a "not available" STRING. Two different ladders, one shared each. */
+export function fmtFixed2(n: number, notAvailable: string): string {
+  return Number.isFinite(n) ? n.toFixed(2) : notAvailable;
 }
 
 function printText(args: ReturnType<typeof parseArgs>, r: JoinResult): void {
   if (r.found) {
     console.log(`found:true  runId=${args.runId}  file=${args.file}`);
-    console.log(`sampleCount=${r.sampleCount}  mean=${fmt(r.mean)}  max=${fmt(r.max)}`);
+    console.log(`sampleCount=${r.sampleCount}  mean=${fmtFixed2(r.mean, "n/a")}  max=${fmtFixed2(r.max, "n/a")}`);
     for (const s of r.samples) console.log(`  t=${s.t}  cpu_stall=${s.cpu_stall.toFixed(2)}`);
   } else {
     console.log(`found:false  reason=${r.reason}`);
