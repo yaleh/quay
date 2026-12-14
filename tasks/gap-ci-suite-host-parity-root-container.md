@@ -2,7 +2,7 @@
 id: gap-ci-suite-host-parity-root-container
 title: develop CI 自 2026-11-06 起零 decisive 绿：套件在 CI 宿主（root 容器 + 64GiB/cpuset
   32）上红，AC-265 回归
-status: todo
+status: ready
 labels:
   - gap
   - defect
