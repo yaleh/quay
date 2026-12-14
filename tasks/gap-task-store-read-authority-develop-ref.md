@@ -148,3 +148,11 @@ rc=0
 - plugin/scripts/goal-driver.ts
 - plugin/test/task-store-read-authority.test.mjs
 - tasks/gap-task-store-read-authority-develop-ref.md
+
+## Blocker
+
+**2026-12-14T18:13:40.731Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: driver 复写了 Core 源码树布局字面量（前 3 条实际命中）：plugin/scripts/goal-driver.ts 72: import { readTaskFilesAtRef, resolveReadAuthority } from "../../packages/quay/src/kernel/t | plugin/scripts/goal-driver.ts 982: *  `task_list`）**同一个读取器** `packages/quay/src/kernel/task-read-authority.ts`： [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/goal-driver-s06.test.mjs,plugin/test/fs-path.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：8cb5d7e8-d850-4ac3-974f-2c1414df6083
