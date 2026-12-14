@@ -54,7 +54,7 @@ import { git as runGit } from "./git-runner.ts";
 // Core `criterion-capability.ts` 的单一实现，gap-meta-writegoalstatus）：⛔ 不从激活拒绝的散文里抠
 // 缺失载体——store 把它回传成**被截断到 200 字符**的 stderr，路径正好落在截断点之外（硬规则 4c：
 // 判据点名的量必须穿过所有中间层还取得到）；同一判定器在本进程重判得到的 `reasons[].detail` 才是。
-import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, appendJsonlRow, type Fact, type RoutineSpec, type RoutineRunContext, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask } from "./driver-runtime.ts";
+import { DRIVER_KINDS, runAsync, launchArgv, splitArgs, kernelSiblingArgv, kernelConfigPath, resolveQuayCodeRoot, parseBinaryVerdict, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, readLockPid, judgeCriterionCapability, readCapabilityDeclaration, goalNextProjection, readGoalNextHistory, GOAL_NEXT_UNCHANGED_ESCALATE_THRESHOLD, BLOCKED_GAP_STATES, appendJsonlRow, readTaskFilesAtRef, resolveReadAuthority, type Fact, type RoutineSpec, type RoutineRunContext, type GapState, type GoalGap, type GoalNextRow, type BlockedGapState, type GoalBlocker, type GoalBlockerTask, type ReadAuthority } from "./driver-runtime.ts";
 // Layer 1b 常驻循环（quality-gate-driver 的通用例程型循环 + 统一轮记录信封，同 meta-driver 的接法）。
 import { runResidentQualityGateLoop } from "./quality-gate-driver.ts";
 // goal 动词的 argv 单一构造点 + 「quay CLI 解析得出吗」的判据（同 meta-driver，⛔ 本文件不另拼路径）。
@@ -67,9 +67,9 @@ import { defaultDriverConfig, loadDriverConfig, DRIVERS_CONFIG_REL } from "./dri
 // frontmatterStatus / frontmatterGoalAc 投影，⛔ 不在本文件另写一份 frontmatter 解析）。
 import { parseFrontmatterCompletely, frontmatterStatus, frontmatterGoalAc } from "./task-schema.ts";
 // 读面权威（gap-task-store-read-authority-develop-ref）：`readTaskFacts` 的 status 与 store 读面
-// （`task_get` / `task_list`）**同一个读取器**——merge-target ref。kernel 叶子两层都可 import，
-// ⛔ 本文件不另写一份「从哪个载体读 status」的判断（硬规则 5b）。
-import { readTaskFilesAtRef, resolveReadAuthority } from "../../packages/quay/src/kernel/task-read-authority.ts";
+// （`task_get` / `task_list`）**同一个读取器**——merge-target ref。符号经 `driver-runtime.ts` 的
+// Layer-0 导入面取（`readTaskFilesAtRef` / `resolveReadAuthority`），⛔ 本文件不写 Core 源码树字面量
+// （AC-262：出厂布局里没有那棵树），也⛔ 不另写一份「从哪个载体读 status」的判断（硬规则 5b）。
 // GOAL-031 ①：task 状态词表消费插件树正本 task-status.ts（TASK_STATUS.NEEDS_HUMAN），⛔ 不在本文件
 // 另写一份 "needs-human" 生命周期字面量（硬规则 5b）。⚠️ GOAL-AC 的 status 字段是【另一套词表】
 // （active/achieved/needs-human，在域 AC 集合处），与本 import 无关，绝不在此替换。
@@ -979,7 +979,7 @@ export interface TaskFact {
  *
  *  ── 读面权威（gap-task-store-read-authority-develop-ref，人 2026-12-15 裁定 C=(a)）──────────────
  *  `status`（以及同一载体上的 `goalAc`）取自 **merge-target ref**，用的是 store 读面（`task_get` /
- *  `task_list`）**同一个读取器** `packages/quay/src/kernel/task-read-authority.ts`：
+ *  `task_list`）**同一个读取器**（kernel 叶 `task-read-authority.ts`，符号经 `driver-runtime.ts` 取）：
  *   · ref 上存在该 id           ⇒ status/goalAc 取自 ref；
  *   · ref 上不存在（新立案未传播）⇒ status = null（`absent-on-merge-target`），⛔ 不拿盘上值顶上；
  *   · ref 不可读                ⇒ status = null（`not-evaluated`），⛔ 不拿盘上值顶上。

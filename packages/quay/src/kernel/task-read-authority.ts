@@ -34,6 +34,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+// 「realpath 成功则取之，否则 path.resolve」只有一份实现（plugin/test/fs-path.test.mjs 的位置判据
+// 恰好只允许每个交付面一处）。⛔ 本文件不重写它的函数体（硬规则 5b）。
+import { realpathOrResolve } from "./fs-path.ts";
 
 /** 声明 merge target 的配置键（同一个 `loop:` 段里，前者优先）。 */
 export const MERGE_TARGET_CONFIG_KEYS = ["merge_target", "fork_baseline"] as const;
@@ -199,8 +202,8 @@ export function resolveReadAuthority(tasksDir: string): ReadAuthority {
       declarationFile: configFile,
     };
   }
-  const gitRoot = realpathOrSelf(top.out.trim());
-  const tasksReal = realpathOrSelf(tasksAbs);
+  const gitRoot = realpathOrResolve(top.out.trim());
+  const tasksReal = realpathOrResolve(tasksAbs);
   const rel = path.relative(gitRoot, tasksReal);
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
     // The ref structurally cannot carry this store (it is not inside the repository).
@@ -221,14 +224,6 @@ export function resolveReadAuthority(tasksDir: string): ReadAuthority {
     relTasksDir: rel.split(path.sep).join("/"),
     declarationFile: configFile,
   };
-}
-
-function realpathOrSelf(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
 }
 
 function refPathFor(authority: ReadAuthority, taskId: string): string | null {
