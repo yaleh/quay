@@ -98,15 +98,12 @@ exit=1
 
 **豁免项清单**：无 —— `packages/` + `plugin/` 内 grep 计数为 0，没有需要保留的「必须不落」表述。
 
-**ADR-007 结构轴**：L_D archguard: entitySccCount=0 directoryCycleCount=0 scopes=6 exit=0
-（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>`，六个 scope 全
-`evaluated=true`；本轮只在既有 phase 模块 `delivery-surface.ts` 内新增两个导出函数并改写 `init.ts` 的一个
-写入助手，未新增模块边，结构与基线一致）。L_G（god-package / 重复抽象）本轮**未测**：按硬规则 4 推论一
-不设数值阈值，故不在此充当读数。
+**ADR-007 结构轴**（2026-12-14 在任务 worktree 上重跑 `archguard-runner`，读数逐字取自其 stdout）：
 
-## Blocker
+- L_D archguard: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount=0 exit=0
+- L_G: 该轴仍暗,理由:god-package / 重复抽象维度需要历史分布才可定阈值（硬规则 4 推论一），本轮无基线读数，故不给数值读数
 
-**2026-12-14T03:19:39.636Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
+（命令 `node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>`；六个 scope 全
+`evaluated=true`，末行 `archguard-runner: PASS — no dependency cycles in any scope`，exit=0。本轮只在既有
+phase 模块 `delivery-surface.ts` 内新增两个导出函数并改写 `init.ts` 的一个写入助手，未新增模块边，结构
+与基线一致。）
