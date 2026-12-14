@@ -276,3 +276,11 @@ EXIT=0
 该轴仍暗，理由：本改动复用现有 attempt/branch 读数并给既有 live predicate 增加受约束的准入来源；不新增
 模块间 import 边、不新增包依赖、不改 `off/shadow` 默认行为、consumer 配置、suite 并发或资源上限，
 L_D/L_G 的依赖图与环结构不变，故无可采的数值读数。
+
+## Blocker
+
+**2026-12-14T04:22:18.049Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 闸关 ⇒ 同一候选被放宽、保留（实得 kept=[]，blockedBy=overlap-shared） [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/touches-relax-auto-tighten.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：819b59ad-70ff-4199-894f-bafc3a347e3f
