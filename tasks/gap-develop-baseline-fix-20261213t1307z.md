@@ -1,7 +1,7 @@
 ---
 id: gap-develop-baseline-fix-20261213t1307z
 title: develop 基线连续 2 次非 clean（270 分钟，reds）—— 修基线，别让 baseline-red-exempt 继续照常落地
-status: ready
+status: done
 labels:
   - gap
   - priority:p1
@@ -86,6 +86,21 @@ D4 改用同一 helper。D1 判的是「缺 mcp_config ⇒ FAIL」的静态读�
 - 整文件两环境：隔离空 HOME ⇒ `# tests 46 / # pass 46 / # fail 0`；真实 HOME ⇒ `# tests 46 / # pass 46 / # fail 0`。
 - scoped 门：`bash scripts/test.sh --for-task gap-develop-baseline-fix-20261213t1307z --allow-thin` ⇒ 全绿（见 round 记录）。
 - 真实全量 suite：由 fan-in 的 `full-suite-runner` 跑（它自己就是那个导出标记的外层 runner），本轮 exit 后由 driver 机械执行。
+
+**2026-12-14 复核（develop 已推进后重跑；上一轮 fan-in 因 non-fast-forward 未落地，本轮 merge develop 后逐条复测）：**
+- `git merge --no-edit develop`（吸收 `4fe4d5622` / `c6df3f8da`）⇒ 无冲突；`status` 保持 driver 上一轮写入的 `done`。
+- worktree 的 `PREBUILT_DIST_STALE` 先出现（`select-tests-for-touches` 的 AC10/AC11 因此 exit 3）——是**工作树的 dist 陈旧**，不是本任务改动：在工作树内跑 `build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist` 后两条转绿（`git status` 仍干净，dist 是 ignored）。scoped 门随后全绿。
+- `select-tests-for-touches.ts --scan-scope-audit --root <worktree>` ⇒ `OK: every scan-type test is declared or exempt`，exit 0（原红项 `AC3 — the REAL repo` 复测绿）。
+- `node --test --test-reporter=tap plugin/test/select-tests-for-touches.test.mjs` ⇒ `# tests 35 / # pass 35 / # fail 0`；`plugin/test/ac979-carrier-measurement-witness.test.mjs` ⇒ `9 / 9 / 0`。
+- 嵌套 runner 探针（独立写在 /tmp，不入库；`TMPDIR=<parent>` 下预置 `quay-run-probe/keep/marker`，再 spawn 真 `full-suite-runner.ts`）：
+  - 负臂（不设标记）⇒ `probe_left=0`，`full-suite-runner: pre-suite cleanup removed 1 stale /tmp/quay-run-* namespace(s)`；
+  - 正臂（`QUAY_SUITE_NESTED_RUNNER=1`）⇒ `probe_left=1`，`full-suite-runner: nested runner — skipping the pre-suite /tmp/quay-run-* sweep`。
+- `QUAY_SUITE_NESTED_RUNNER=1 node --test --test-reporter=tap plugin/test/full-suite-runner-*.test.mjs plugin/test/tmux-leak-scan.test.mjs plugin/test/test-isolation-check.test.mjs` ⇒ `# tests 310 / # pass 309 / # fail 0 / # skipped 1`（复现）。
+- agy 两环境（本轮复跑）：`HOME=<空 mktemp>` ⇒ `46/46/0`；真实 HOME ⇒ `46/46/0`。修前负臂（`git show develop:plugin/test/agy-stage1-adapter.test.mjs` 落到临时文件名，跑 `D1`，隔离空 HOME）⇒ `# tests 1 / # pass 0 / # fail 1`，失败文本为 `=== RESULT: NOT-EVALUATED (no stable dist at <HOME>/.local/share/quay/quay.js …) ===`（临时文件已删）。
+- scoped 门：`bash scripts/test.sh --for-task gap-develop-baseline-fix-20261213t1307z --allow-thin` ⇒ `tests 81 / pass 81 / fail 0`，exit 0。
+- `plugin/scripts/sh-census-check.ts` ⇒ `PASS — embeddedInterpreterLines=6947 ≤ 6947, duplicateCopies=0 ≤ 0`（新增的只是 `export` 行，无解释器行）。
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK — 5 actual file(s), all within declared Touches (6 glob(s))`。
+- 仍未可测：AC4 / DoD 依赖 develop 上**修复提交之后**的下一次真实求值（本任务落地后由 driver 写 `.quay/develop-red-set.json`），故保持 `（待外部）`。
 
 ## AC（draft）
 - [x] `node --test <上面列出的红文件>` 在 develop 上全绿 `（待本任务）`

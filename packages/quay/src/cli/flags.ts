@@ -103,13 +103,43 @@ export function parseIsoSince(
   };
 }
 
-export function parseFlags(argv: string[]): { flags: CliFlags; positional: string[] } {
+/**
+ * gap-native-cli-task-edit-unknown-flag-silent-success: an opt-in, DATA-driven
+ * allowlist for one verb's flag surface.
+ *
+ * Without it `parseFlags` accepts every `--whatever` (by design — it is a
+ * generic bag parser). A caller that then reads only the flags it knows turns
+ * a typo (`--statuz done`) into an empty patch that still reports success:
+ * output identical in shape to a real write (hard rule 3b — "could not
+ * understand the input" must not share an output with "valid"). Passing
+ * `allowedFlags` makes that distinguishable: `unknownFlags` is non-empty and
+ * the CALLER must treat it as a usage error (exit 1, zero writes).
+ *
+ * The set is a Set (data), not a chain of `if (key === ...)`: adding a flag is
+ * a one-line data edit, and the guard is one membership test.
+ */
+export interface ParseFlagsOptions {
+  /** Flag names WITHOUT the leading `--` that the calling verb declares. */
+  allowedFlags?: ReadonlySet<string>;
+}
+
+export function parseFlags(
+  argv: string[],
+  opts: ParseFlagsOptions = {},
+): { flags: CliFlags; positional: string[]; unknownFlags: string[] } {
   const flags = {};
   const positional = [];
+  // First-seen order, deduped (`--statuz a --statuz b` names the flag once).
+  const unknownFlags: string[] = [];
+  const seenUnknown = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--")) {
       const key = a.slice(2);
+      if (opts.allowedFlags && !opts.allowedFlags.has(key) && !seenUnknown.has(key)) {
+        seenUnknown.add(key);
+        unknownFlags.push(key);
+      }
       // DIR-103-A (M223): known boolean flags never consume the next token
       if (BOOLEAN_FLAGS.has(key)) {
         flags[key] = true;
@@ -134,7 +164,7 @@ export function parseFlags(argv: string[]): { flags: CliFlags; positional: strin
       positional.push(a);
     }
   }
-  return { flags, positional };
+  return { flags, positional, unknownFlags };
 }
 
 // Verb-less CLI arg ordering: the six verb-less commands (gate/gate-log/complete/
