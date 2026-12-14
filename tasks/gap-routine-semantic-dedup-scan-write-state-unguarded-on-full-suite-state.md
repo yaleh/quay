@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state
 title: "semantic-dedup-scan: Both write `.quay/full-suite-state.json`
   atomically, but runner-state-write applies a generation guard and
   red-window-triage does not, so a --partition/--recor"
-status: done
+status: ready
 labels:
   - gap
   - routine-filed
@@ -56,7 +56,7 @@ red-window-triage 自己另开了一个不设防的写口。
   `boolean`（true=落地，false=被代数守卫拒绝）。`full-suite-runner.ts` 的既有调用点忽略返回值，
   行为不变（已在改动中核对）。
 
-判据实跑（本 worktree）：
+判据实跑（本 worktree，2026-12-15 本轮**重跑**——上一轮的读数属于另一棵树，按 fan-in 判词不复用）：
 - `node --test plugin/test/red-window-triage.test.mjs plugin/test/writestate-single-implementation.test.mjs`
   → `tests 17 / pass 17 / fail 0`。新增读：守卫对旧代数返回 false 且文件未被覆盖（含 fail-open 旧载体臂）、
   CLI `--partition` 保持本轮 runId、拒绝诊断点名真实 on-disk 代数、以及**位置判据**（`codeOnlyText`
@@ -64,8 +64,15 @@ red-window-triage 自己另开了一个不设防的写口。
   同谓词对 pre-fix 形状计 1、对仅提及该 token 的注释计 0）。
 - `writestate-single-implementation.test.mjs` 的 per-entry 委托模式改为 `writeStateGuarded(`（更强，
   不是豁免）；rename/plain-write 两条读数不变，仍禁止在本文件里再造第二份原子写。
-- scoped 门（driver fan-in 的同一命令）：`bash scripts/test.sh --for-task <id> --allow-thin` → exit 0，
-  `tests 14 / pass 14 / fail 0`（合并 develop 之后重跑）。
+- scoped 门（driver fan-in 的同一命令）：`bash scripts/test.sh --for-task <id> --allow-thin` → **exit 0**，
+  `tests 17 / pass 17 / fail 0`。合并 develop 后**首次**运行 exit 3 `PREBUILT_DIST_STALE`（develop 前进了
+  `packages/quay/src/fan-in/validated-candidate.ts`，vendored bundle 落后于源码）⇒ 按提示在本 worktree 跑
+  `node packages/quay/scripts/build-dist.mjs` + `node packages/quay-native/scripts/build-dist.mjs` +
+  `bash plugin/scripts/sync-vendor.sh --sync-dist`（构建产物内容无 diff，`git status` 干净）后重跑为绿。
+- fan-in AC 预检（suite 前 fail-fast 的**同一个**脚本）：
+  `fan-in-ac-completion-gate.ts --task <id> --worktree <wt> --json` → `ok:true status:"pass" checked:4 total:4 unchecked:0`。
+- 反漂移 Touches（fan-in 的同一硬闸）：`anti-drift-touches-check.ts --merge-target develop`
+  → `ANTI-DRIFT OK` — 5 个实际文件全在声明的 5 条内。
 
 硬规则 5b 扫描（同一载体、同一原则的其它适用点，实测枚举，不是抽查）：
 `<root>/.quay/full-suite-state.json` 的直接原子写共 **4** 处 ——
@@ -76,8 +83,8 @@ red-window-triage 自己另开了一个不设防的写口。
 其余无未设防写者。
 
 ## ADR-007 dark-axis
-- L_G archguard: cycles=0, maxScc=1（`archguard_detect_cycles`，outputScope=package，projectRoot /data/home/yale/work/quay；快照 head 05f2c9f5）
-- L_D 该轴仍暗,理由:本改动只在 plugin/scripts/ 同一目录内新增一条 import 边（red-window-triage → runner-state-write），不跨 package/目录边界；仓库内已无独立 L_D 探针（git-lens 脚本集已退役），只有上面的目录级 L_G 读数可测
+- L_G import-graph-check（本轮 scoped 门 run_checker，合并 develop 后的本 worktree）: valueSccs=0 typeSccs=0 reverseEdges=0（门行原文 `PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0`）；⚠️ archguard `detect_cycles` 对 `plugin/scripts` 恒返回 `[]`（该目录在 archguard 眼里是单个包，见 `import-graph-check.ts` 自述）⇒ compcycles=0 只能读作「未评估」，不作本轴读数
+- L_D 该轴仍暗,理由:本改动只在 plugin/scripts/ 同一目录内新增一条 import 边（red-window-triage → runner-state-write），不跨 package/目录边界；仓库内已无独立 L_D 探针（git-lens 脚本集已退役），reverseEdges=0 是本轮唯一可测的跨层读数
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `write-state-unguarded-on-full-suite-state`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797254740574`）所描述的问题被复核并处置
