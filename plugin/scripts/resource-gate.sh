@@ -439,6 +439,29 @@ own_idle_enable="${RESOURCE_GATE_OWN_IDLE:-1}"
 own_cgroup_dir="${RESOURCE_GATE_TEST_CGROUP_DIR:-/sys/fs/cgroup$(own_cgroup_path)}"
 own_psi="$(read_own_cpu_psi "${own_cgroup_dir}")"
 own_cpu_max="$(read_own_cpu_max "${own_cgroup_dir}")"
+# ── envelope isolation (gap-ci-suite-host-parity-root-container AC4) ────────────────────────────
+# `/proc/loadavg` is HOST-WIDE and is NOT namespaced: a caller inside a cpuset-capped container (the
+# CI runner: --cpuset-cpus=0-31) reads the SHARED host's run-queue as if it were its own, so the host
+# aggregate is a PROXY for OTHER callers' load (硬规则 4b). The DIRECT quantity for "how many cores
+# may THIS caller run on" is `nproc` (sched_getaffinity), which the runner's cpuset narrows to 32,
+# while `nproc --all` (used as the load window's denominator) still reports the host's 128. When the
+# two disagree, the caller is inside a narrower envelope and the host loadavg cannot veto it.
+affinity_nproc="$(nproc 2>/dev/null || true)"
+# RESOURCE_GATE_TEST_ENVELOPE — deterministic seam: "1"/"0" forces the arm (same convention as the
+# CPU/MEM/LOAD seams) because the CI host IS the isolated envelope and the other tests pin WAIT.
+envelope_isolated=0
+if [ "${RESOURCE_GATE_TEST_ENVELOPE:-}" = "1" ]; then envelope_isolated=1
+elif [ "${RESOURCE_GATE_TEST_ENVELOPE:-}" = "0" ]; then envelope_isolated=0
+elif [ -n "${affinity_nproc}" ] && [ "${affinity_nproc}" -lt "${nproc_before}" ]; then envelope_isolated=1; fi
+# ── CROSS-LAYER total budget (process-budget.sh; moved ABOVE the verdict so an envelope-isolated
+#    caller can be judged on its OWN budget instead of the shared host's loadavg proxy) ────────────
+budget_report="$(bash "${SCRIPT_DIR}/process-budget.sh" 2>/dev/null || true)"
+budget_total="$(printf '%s\n' "${budget_report}" | sed -n 's/^total_budget=//p')"
+budget_in_use="$(printf '%s\n' "${budget_report}" | sed -n 's/^in_use=//p')"
+budget_available="$(printf '%s\n' "${budget_report}" | sed -n 's/^available=//p')"
+# Deterministic seam for the envelope arm's budget guard (the real reading depends on what else is
+# running on the host; the verdict tests must not). Unset ⇒ the real authority reading is used.
+if [ -n "${RESOURCE_GATE_TEST_BUDGET_AVAILABLE:-}" ]; then budget_available="${RESOURCE_GATE_TEST_BUDGET_AVAILABLE}"; fi
 if [ -n "${RESOURCE_GATE_TEST_ORPHANS:-}" ]; then
   orphan_list="${RESOURCE_GATE_TEST_ORPHANS}"
 else
@@ -580,11 +603,35 @@ elif [ "$mem_wait" = 1 ]; then
     printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB，swap 有限）；等待可用内存恢复' "$MEM_LIMIT_MB"
   fi
 elif [ "$load_wait" = 1 ]; then
-  VERDICT="WAIT"
-  CLASSIFICATION="overload-window"
-  if [ "$load_avg" = "UNMEASURABLE" ]; then
+  # ENVELOPE-ISOLATED caller (narrow cpuset): the host loadavg is OTHER callers' queue, not this
+  # one's capacity. Admit it ONLY on positives — its own budget must be readable AND free, and its
+  # own cgroup must be sampled as not-throttling. `unreadable`/`not-evaluated`/`throttling` all keep
+  # the WAIT (硬规则 3b: an unread quantity never counts as idle, and WAIT is never turned green by
+  # absence). mem_wait has already been decided above and is NEVER overridden here.
+  if [ "$envelope_isolated" = "1" ] && [ "$load_avg" != "UNMEASURABLE" ] && \
+     awk -v v="${budget_available:-}" 'BEGIN{exit !(v ~ /^[0-9]+$/ && v > 0)}'; then
+    IFS='|' read -r env_throttle _ _ _ <<< "$(read_own_throttle "${own_cgroup_dir}" "${own_cpu_max}")"
+    case "${env_throttle}" in
+      ok|not-limited)
+        VERDICT="GO"
+        CLASSIFICATION="envelope-isolated-own-budget-idle"
+        printf -v REASON '=> GO: caller is inside a hard cgroup envelope (cpuset cores=%s < nproc --all=%s); host load %.2f is the SHARED host queue, while this caller budget_available=%s and nr_throttled is not increasing (own_throttle=%s) — ⛔ not a host-load veto' \
+          "$affinity_nproc" "$nproc_before" "$load_avg" "$budget_available" "$env_throttle"
+        ;;
+      *)
+        VERDICT="WAIT"
+        CLASSIFICATION="overload-window"
+        printf -v REASON '=> WAIT: envelope-isolated caller could not prove it is idle (own_throttle=%s, budget_available=%s); overload window load %.2f >= %s' \
+          "$env_throttle" "${budget_available:-unreadable}" "$load_avg" "$load_threshold"
+        ;;
+    esac
+  elif [ "$load_avg" = "UNMEASURABLE" ]; then
+    VERDICT="WAIT"
+    CLASSIFICATION="overload-window"
     REASON='=> WAIT: 无法读取 /proc/loadavg；过载窗口未评估，按 fail-closed 处理'
   else
+    VERDICT="WAIT"
+    CLASSIFICATION="overload-window"
     printf -v REASON '=> WAIT: 过载窗口（load %.2f >= nproc×%s≈%s）' \
       "$load_avg" "$LOAD_OVER_FACTOR" "$load_threshold"
   fi
@@ -599,15 +646,6 @@ else
     REASON='=> GO: 内存与 host load 均在准入范围内；suite 并发由共享预算约束'
   fi
 fi
-
-# AC1 (gap-test-concurrency-cap-does-not-scope-nested-spawns) — the CROSS-LAYER total budget read
-# from the shared authority (process-budget.sh, same script test.sh/cap-from-gate read). A worktree
-# caller sees total_budget / budget_in_use / budget_available — the numbers that bound EVERY layer's
-# concurrency — instead of this gate's single-machine node_procs read alone. Shared by text + JSON.
-budget_report="$(bash "${SCRIPT_DIR}/process-budget.sh" 2>/dev/null || true)"
-budget_total="$(printf '%s\n' "${budget_report}" | sed -n 's/^total_budget=//p')"
-budget_in_use="$(printf '%s\n' "${budget_report}" | sed -n 's/^in_use=//p')"
-budget_available="$(printf '%s\n' "${budget_report}" | sed -n 's/^available=//p')"
 
 # ── --json: ONE structured JSON document on stdout (AC99 — the System view's machine-readable
 #    interface). load_threshold is nproc × LOAD_OVER_FACTOR computed INSIDE the mechanism — AC3:
@@ -624,7 +662,7 @@ if [ "$JSON" = "1" ]; then
   RG_ORPHANS="${orphan_list:-}" RG_PRIORITY_OVERRIDE="${priority_override:-0}" \
   RG_CPU_WAIT="${cpu_wait:-0}" RG_MEM_WAIT="${mem_wait:-0}" RG_LOAD_WAIT="${load_wait:-0}" \
   RG_GATE_TIMESTAMP="$GATE_TIMESTAMP" RG_GATE_PID="$GATE_PID" \
-  RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_CPU_MAX="$own_cpu_max" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" \
+  RG_OWN_CGROUP_DIR="$own_cgroup_dir" RG_OWN_CPU_MAX="$own_cpu_max" RG_OWN_PSI="$own_psi" RG_OWN_PSI_LIMIT="$own_psi_limit" RG_ENVELOPE_ISOLATED="$envelope_isolated" RG_OWN_CPUSET_CORES="${affinity_nproc:-}" \
   RG_OWN_THROTTLE="$own_throttle" RG_OWN_NR_BEFORE="$own_nr_throttled_before" RG_OWN_NR_AFTER="$own_nr_throttled_after" RG_OWN_NR_DELTA="$own_nr_throttled_delta" \
   RG_OWN_IDLE="$own_idle" RG_OWN_IDLE_ENABLE="$own_idle_enable" \
   RG_VERDICT="$VERDICT" RG_CLASSIFICATION="$CLASSIFICATION" RG_REASON="$REASON" python3 - <<'PYEOF'
@@ -682,7 +720,7 @@ print(json.dumps({
     # cpu_wait stays 1 (it is the HOST band) while verdict=GO. A reader that only looks at
     # cpu_wait would misread this row — hence own_idle/own_throttled exist as separate fields.
     "cgroup_role": "gate-caller",
-    "own_cgroup": os.environ.get("RG_OWN_CGROUP_DIR"), "own_cpu_max": os.environ.get("RG_OWN_CPU_MAX"),
+    "own_cgroup": os.environ.get("RG_OWN_CGROUP_DIR"), "own_cpu_max": os.environ.get("RG_OWN_CPU_MAX"), "envelope_isolated": num_int(os.environ.get("RG_ENVELOPE_ISOLATED")), "own_cpuset_cores": num_int(os.environ.get("RG_OWN_CPUSET_CORES")),
     "own_cpu_stall_avg10": num(os.environ.get("RG_OWN_PSI")),
     "own_psi_limit": num(os.environ.get("RG_OWN_PSI_LIMIT")),
     "own_throttled": os.environ.get("RG_OWN_THROTTLE"),
@@ -735,8 +773,8 @@ else
   printf 'own_cpu_psi(some avg10)=%.2f  [own-idle band < %s] %s\n' \
     "$own_psi" "$own_psi_limit" "$([ "$own_idle" = 1 ] && echo own-idle || echo not-idle)"
 fi
-printf 'cgroup_role=gate-caller own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s own_cpu_max="%s" nr_throttled_before=%s nr_throttled_after=%s nr_throttled_delta=%s  [telemetry only; suite scope is created after admission]\n' \
-  "$own_cgroup_dir" "$own_throttle" "$own_idle_enable" "$own_cpu_max" "$own_nr_throttled_before" "$own_nr_throttled_after" "$own_nr_throttled_delta"
+printf 'cgroup_role=gate-caller own_cgroup=%s  own_throttled=%s  own_idle_enabled=%s own_cpu_max="%s" nr_throttled_before=%s nr_throttled_after=%s nr_throttled_delta=%s envelope_isolated=%s own_cpuset_cores=%s  [telemetry only; suite scope is created after admission]\n' \
+  "$own_cgroup_dir" "$own_throttle" "$own_idle_enable" "$own_cpu_max" "$own_nr_throttled_before" "$own_nr_throttled_after" "$own_nr_throttled_delta" "$envelope_isolated" "${affinity_nproc:-unreadable}"
 # gap-resource-gate-reads-lagging-loadavg-not-instantaneous-rd — the INSTANTANEOUS run-queue
 # components, printed beside the lagging loadavg line above. INFORMATIONAL, and the line says so:
 # unlike the cpu_stall/mem_avail/loadavg lines it carries NO WAIT/ok marker, and nothing below reads

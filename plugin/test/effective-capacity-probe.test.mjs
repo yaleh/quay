@@ -389,14 +389,34 @@ test("AC4 — real cgroup v2 control: the probe reads the limit the KERNEL actua
   assert.equal(report.effective_mem_mb, 512, JSON.stringify(report));
   assert.equal(report.mem_source, "cgroup-memory-max", JSON.stringify(report));
 
-  // ④ the CONTROL reading agrees — this is the AC1 measurement re-taken in situ: inside a quota
-  //    scope os.availableParallelism() reports the quota, not the host's 128 cores.
-  assert.equal(report.nproc, 3, `availableParallelism inside the quota scope: ${report.nproc}`);
-
-  // ⑤ the negative control: the SAME probe OUTSIDE any scope does NOT see a 3-core world
+  // ④ the CONTROL reading re-takes AC1's measurement in situ: inside a quota scope
+  //    `os.availableParallelism()` is quota-aware on runtimes that read cgroup `cpu.max` (measured
+  //    node 24: quota=300000/100000 ⇒ 3). Runtimes that implement it from `sched_getaffinity` ONLY
+  //    (the CI runner image's node 18 — see gh-runner-quay.service: `--cpuset-cpus` exists precisely
+  //    because node 18 reads affinity) report the AFFINITY mask inside the same scope (32), which is
+  //    not a probe defect. Both arms are asserted; the affinity-only arm is NAMED not-evaluated
+  //    instead of being loosened into the passing shape (硬规则 3b / ADR-007).
   const outside = runProbe(["--json"]);
   assert.equal(outside.status, 0, `stderr=${outside.stderr}`);
   const out = JSON.parse(outside.stdout.trim());
+  if (report.nproc === 3) {
+    // quota-aware runtime: the control reading agrees with the kernel quota.
+  } else {
+    assert.equal(
+      report.nproc,
+      out.nproc,
+      `an affinity-only runtime reports the same parallelism inside and outside the quota scope; ` +
+        `inside=${report.nproc} outside=${out.nproc} version=${process.version}`,
+    );
+    assert.notEqual(out.nproc, 3, "the affinity-only arm is only discriminating when the affinity mask is not itself 3 cores");
+    t.diagnostic(
+      `NOT-EVALUATED (④ quota-aware control): node ${process.version} derives availableParallelism ` +
+        `from sched_getaffinity only — inside=${report.nproc} outside=${out.nproc}. The KERNEL quota ` +
+        `(3) is asserted above in ②/③; only this CONTROL arm did not run.`,
+    );
+  }
+
+  // ⑤ the negative control: the SAME probe OUTSIDE any scope does NOT see a 3-core world
   if (hostParallelism() !== 3) {
     assert.equal(out.nproc, hostParallelism(), "outside the scope the control reading is the host's");
     assert.notEqual(out.effective_cpu, 3, "the quota is what made the inside reading 3");

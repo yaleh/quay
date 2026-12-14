@@ -32,13 +32,44 @@ const repoRoot = join(__dirname, "..", "..");
 const claimTask = join(repoRoot, "plugin", "scripts", "claim-task.sh");
 const releaseTask = join(repoRoot, "plugin", "scripts", "release-task.sh");
 
+// Isolated HOME per machine clone. Two "machines" that share HOME share a global git config, which
+// can turn them into one host (e.g. a runner-provided `commit.gpgsign`, a core.hooksPath, a url
+// rewrite): the fixture then fails for an environment reason that has nothing to do with the claim
+// protocol. The CI runner executes as uid 0 with a SHARED `/root`. Map clone path → HOME dir and
+// apply it to every git/claim invocation whose `--root` names that clone.
+const gitHome = new Map();
+
+function homeEnv(machineRoot) {
+  const home = gitHome.get(machineRoot);
+  if (!home) return null;
+  return {
+    HOME: home,
+    GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+    GIT_CONFIG_SYSTEM: "/dev/null",
+    XDG_CONFIG_HOME: join(home, ".config"),
+  };
+}
+
 function git(cwd, ...args) {
-  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  const env = homeEnv(cwd);
+  const res = spawnSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    ...(env ? { env: { ...process.env, ...env } } : {}),
+  });
   return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
 function run(script, args, opts = {}) {
-  const res = spawnSync("bash", [script, ...args], { encoding: "utf8", ...opts });
+  // Isolate HOME for any call naming a machine clone, so the two arms cannot share git state.
+  const rootIdx = args.indexOf("--root");
+  const machineRoot = rootIdx >= 0 ? args[rootIdx + 1] : null;
+  const env = machineRoot ? homeEnv(machineRoot) : null;
+  const mergedEnv = env ? { ...(opts.env ?? process.env), ...env } : opts.env;
+  const res = spawnSync("bash", [script, ...args], {
+    encoding: "utf8",
+    ...opts,
+    ...(mergedEnv ? { env: mergedEnv } : {}),
+  });
   return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
@@ -63,6 +94,13 @@ function makeWorld(prefix) {
   const root = makeTmp(prefix);
   const shared = join(root, "shared.git");
   const a = join(root, "a");
+  // One isolated HOME per machine (see `gitHome`): the bare repo and machine A share `home-a`;
+  // machine B gets `home-b` in seedAndCloneB.
+  const homeA = join(root, "home-a");
+  mkdirSync(homeA, { recursive: true });
+  writeFileSync(join(homeA, ".gitconfig"), "[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n", "utf8");
+  gitHome.set(root, homeA);
+  gitHome.set(a, homeA);
   assert.equal(git(root, "init", "-q", "--bare", shared).status, 0);
   assert.equal(git(root, "clone", "-q", shared, a).status, 0);
   for (const m of [a]) {
@@ -78,7 +116,11 @@ function seedAndCloneB(w, tasks) {
   assert.equal(git(w.a, "commit", "-q", "-m", "seed tasks").status, 0, "seed commit must succeed");
   assert.equal(git(w.a, "push", "-q", "origin", "HEAD:master").status, 0, "seed push must succeed");
   w.b = join(w.root, "b");
+  const homeB = join(w.root, "home-b");
+  mkdirSync(homeB, { recursive: true });
+  writeFileSync(join(homeB, ".gitconfig"), "[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n", "utf8");
   assert.equal(git(w.root, "clone", "-q", w.shared, w.b).status, 0);
+  gitHome.set(w.b, homeB);
   git(w.b, "config", "user.name", "machine-b");
   git(w.b, "config", "user.email", "b@example.com");
 }

@@ -231,10 +231,33 @@ test("② AC4 negative controls: every refusal is NAMED and writes NOTHING", () 
   }
 });
 
-test("② AC4 negative control: a read-only workspace is refused by name, zero writes", () => {
+test("② AC4 negative control: a read-only workspace is refused by name, zero writes", (t) => {
   const { root, ledger } = seedRoot("refuse-readonly");
   // `goals/` is readable (so the ladder reaches the WRITE step) but the root cannot gain `.quay/`.
   fs.chmodSync(root, 0o555);
+  // PRECONDITION, probed instead of assumed: a 0o555 directory is read-only only to a process that
+  // lacks CAP_DAC_OVERRIDE. The CI runner executes as uid 0, which has it ⇒ the write step is
+  // ALLOWED and the refusal this control asserts is not constructible. Checking `getuid() === 0` is
+  // only a proxy; this probe asks the kernel directly (same shape as release-branch-janitor.test.mjs
+  // and quay-init-install-fixture-wipe.test.mjs). 硬规则 3b: the absent-precondition arm gets a NAMED
+  // not-evaluated value, never the passing shape.
+  let canDenyWrite = false;
+  const probeFile = path.join(root, ".write-probe");
+  try {
+    fs.writeFileSync(probeFile, "");
+  } catch {
+    canDenyWrite = true;
+  }
+  if (!canDenyWrite) {
+    try { fs.rmSync(probeFile, { force: true }); } catch { /* best effort */ }
+    fs.chmodSync(root, 0o755);
+    t.skip(
+      `NOT-EVALUATED: this host cannot deny itself a write to a 0o555 directory ` +
+        `(uid ${typeof process.getuid === "function" ? process.getuid() : "?"} ⇒ CAP_DAC_OVERRIDE); ` +
+        `the read-only-workspace refusal arm did not run (the precondition is absent, not the assertion)`,
+    );
+    return;
+  }
   try {
     const r = submit(root, "GOAL-001", "AC-001", REASON);
     assert.equal(r.ok, false);
