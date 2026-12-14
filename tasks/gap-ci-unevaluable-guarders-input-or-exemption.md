@@ -2,7 +2,7 @@
 id: gap-ci-unevaluable-guarders-input-or-exemption
 title: gate-event-coverage-check 与 direct-to-develop-bypass-check 在 CI 上结构性恒为
   NOT-EVALUATED——要么给 CI 可得的输入，要么登记具名豁免并移出「已布防」清单
-status: todo
+status: ready
 labels:
   - gap
   - defect
