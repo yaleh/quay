@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-ff-failure-touches-starvation
 title: ff 失败后 touchesDisjointOrAged 把重派饿了 87h：三个放宽方向与待裁定问题（只读 finding）
-status: needs-human
+status: done
 labels:
   - gap
   - touches-orthogonality
@@ -110,7 +110,7 @@ step-begin 计数），cycle 5300.3 分钟（首条 `worker-round` 记录 → `f
 ### AC1 —— 生产链路一条命令复现
 
 ```bash
-node -e "const fs=require('fs'),R=process.env.CCU_ROOT||'/data/home/yale/work/claudecodeui',T='gap-ac443-codex-resident-create-catalog-mismatch',J=f=>fs.readFileSync(R+'/.quay/'+f,'utf8').trim().split('\n').map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(Boolean),H=(a,b)=>((Date.parse(b)-Date.parse(a))/3600000).toFixed(1),M=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000),C=(a,b)=>((Date.parse(b)-Date.parse(a))/60000).toFixed(1);const S=J('fan-in-step-trace.jsonl').filter(r=>r.task===T),ff=S.filter(r=>r.step==='ff'&&r.event==='step-end'&&r.ok===false),md=S.filter(r=>r.step==='merge-develop'&&r.event==='step-begin'),next=md.find(r=>Date.parse(r.ts)>Date.parse(ff[1].ts)),WR=J('worker-round.jsonl'),W=WR.map(r=>[r.ts,(r.filter_trace||[]).find(e=>e.task===T&&e.filter==='touchesDisjointOrAged'&&e.blocker!==T)]).filter(x=>x[1])[0],W0=WR.find(r=>(r.filter_trace||[]).some(e=>e.task===T)),E=J('fan-in-ff-escalations.jsonl').find(r=>r.taskId===T&&r.event==='ff-escalation-resolved');console.log('1 ff#1 step-end ok=false         '+ff[0].ts);console.log('2 ff#2 step-end ok=false         '+ff[1].ts);console.log('3 worker-round touches-blocked   '+W[0]+'  waitedMinutes='+W[1].waitedMinutes+'  relaxBlockedBy='+W[1].relaxBlockedBy);console.log('4 next merge-develop step-begin  '+next.ts);console.log('5 ff-escalation-resolved         '+E.ts);console.log('delta ff#2 -> merge-develop = '+H(ff[1].ts,next.ts)+'h ('+M(ff[1].ts,next.ts)+' min); ff#1 -> merge-develop = '+H(ff[0].ts,next.ts)+'h ('+M(ff[0].ts,next.ts)+' min)');console.log('merge-develop attempts = '+md.length+'; cycle(first worker-round -> escalation-resolved) = '+C(W0.ts,E.ts)+' min')"
+node -e "const fs=require('fs'),R=process.env.CCU_ROOT||'/data/home/yale/work/claudecodeui',T='gap-ac443-codex-resident-create-catalog-mismatch',J=f=>fs.readFileSync(R+'/.quay/'+f,'utf8').trim().split('\\n').map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(Boolean),H=(a,b)=>((Date.parse(b)-Date.parse(a))/3600000).toFixed(1),M=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000),C=(a,b)=>((Date.parse(b)-Date.parse(a))/60000).toFixed(1);const S=J('fan-in-step-trace.jsonl').filter(r=>r.task===T),ff=S.filter(r=>r.step==='ff'&&r.event==='step-end'&&r.ok===false),md=S.filter(r=>r.step==='merge-develop'&&r.event==='step-begin'),next=md.find(r=>Date.parse(r.ts)>Date.parse(ff[1].ts)),WR=J('worker-round.jsonl'),W=WR.map(r=>[r.ts,(r.filter_trace||[]).find(e=>e.task===T&&e.filter==='touchesDisjointOrAged'&&e.blocker!==T)]).filter(x=>x[1])[0],W0=WR.find(r=>(r.filter_trace||[]).some(e=>e.task===T)),E=J('fan-in-ff-escalations.jsonl').find(r=>r.taskId===T&&r.event==='ff-escalation-resolved');console.log('1 ff#1 step-end ok=false         '+ff[0].ts);console.log('2 ff#2 step-end ok=false         '+ff[1].ts);console.log('3 worker-round touches-blocked   '+W[0]+'  waitedMinutes='+W[1].waitedMinutes+'  relaxBlockedBy='+W[1].relaxBlockedBy);console.log('4 next merge-develop step-begin  '+next.ts);console.log('5 ff-escalation-resolved         '+E.ts);console.log('delta ff#2 -> merge-develop = '+H(ff[1].ts,next.ts)+'h ('+M(ff[1].ts,next.ts)+' min); ff#1 -> merge-develop = '+H(ff[0].ts,next.ts)+'h ('+M(ff[0].ts,next.ts)+' min)');console.log('merge-develop attempts = '+md.length+'; cycle(first worker-round -> escalation-resolved) = '+C(W0.ts,E.ts)+' min')"
 ```
 
 原始输出（2026-12-14 读数）：
@@ -247,3 +247,26 @@ ANTI-DRIFT OK: task gap-fan-in-ff-failure-touches-starvation — 0 actual file(s
 - 裁定后的续做：若人判 A 放行 ⇒ 按 §三 A 的判据形状立案实施（`taskBranchHasCommits` 短路 +
   `max_relaxed_inflight` 名额）；若判不放行 ⇒ 采纳 §三 C 的上报方向另立案；若判 B ⇒ 需先回答 §三 B 的
   回滚前科（`:75-81`）。
+
+## 裁定结果（人，2026-12-14）
+
+人于 2026-12-14 对 §四 作出裁定（本任务停在 needs-human 等到的就是这个答案）：
+
+- **A′（已落地的窄版）— 接受。** 判据 = `ffRetryRelaxEligible`（`plugin/scripts/driver-filters.ts:1771`，live 判据 §⑥′）：最新 outcome 为 `exited-not-landed` ∧ `mechanical_fan_in.outcome="red"` ∧ `step="ff"` ∧ `task/<id>` 相对实际 merge target 仍有提交；读不出一律 fail-closed。实现任务 `gap-ff-retry-touches-state-relaxation` 已于 2026-12-14 12:58:51 +0800 落地并翻 done。
+- **A-broad — 不采纳。** 不实施 §三 A 的「`taskBranchHasCommits === true` 即放宽」。理由（读数）：历史上被 `overlap-shared` 挡过的 41 条 ccu 任务现已 40 done + 1 superseded、0 条可派；且本任务所举的 87h 案例（`gap-ac443-codex-resident-create-catalog-mismatch`，12-08 最新 outcome 为 `exited-not-landed` + `red` + `step=ff`）在 mode=live 下已由 A′ 覆盖。若将来 A′ 之外仍出现成规模的饥饿，再按可测的频率读数另行裁定。
+- **mode=live — 接受。** `ccu/.quay/config.yml` 的 `touches_relax.mode` 由 `shadow` 翻为 `live`；`after_minutes: 30` / `max_relaxed_inflight: 2` / `shared_files` 白名单保持不变。
+- **承载（mode 翻转）**：由**本次会话按人明确授权执行的一次性操作**承载，⛔ 不另立 quay 任务——把 `Touches` 指向兄弟仓库绝对路径正是已知的「修复落不进 quay fan-in」坑。执行读数（before/after `mode` 行、文件 sha256、时刻）记录在本任务的「执行读数」子段，并同时写进 `complete` GateEvent 的 `verifiedBy`。
+- **冲突政策**：live 后若放宽派发导致 `merge-develop` 冲突 ⇒ **人工**把 `mode` 回滚为 `shadow`（沿用 `ccu/.quay/config.yml:75-81` 的 standing rollback trigger）；机制侧 `relax_halted` 闸（`driver-filters.ts:85-92`、`:444`）保持 fail-closed，⛔ 不由执行者自行放开。
+- **风险接受**：人明确接受「未来发现问题再调整」。
+- **风险面**：live 只对满足 A′ 的候选生效，不是 A-broad 的「任意已有提交」。
+
+### 执行读数（2026-12-14 15:13:36 +0800）
+
+- **翻转前**：`ccu/.quay/config.yml:91` = `mode: shadow`；文件 sha256 `a1df2f4937fa4cd7992b231781685627edb03e705ca394da512a76a81ff8ccb3`
+- **翻转后**：同一行 = `mode: live`；文件 sha256 `3715b2f2cc3916c615a8e0f53bab6b8a7b09495fe28eb5dd0670b170e9e4199e`
+- **diff**：`git -C /data/home/yale/work/claudecodeui diff -- .quay/config.yml` 恰好一行（`-    mode: shadow` / `+    mode: live`）；`after_minutes: 30` / `max_relaxed_inflight: 2` / `shared_files` / `never_relax` 均未动。
+- **控制态**：`ccu/.quay/worker-control.json` 的 `relax_halted = false`（live 的最外层闸未收紧）。
+- **解析验证（走生产读取器，不是 grep）**：`node --no-warnings --experimental-strip-types plugin/scripts/touches-relax-config.ts --validate --root /data/home/yale/work/claudecodeui --json` ⇒ `state:"live"`, `mode:"live"`, `qualified:true`, `issues:[]`, exit 0。
+- **行为验证（待条件）**：翻转后第一轮 `worker-round`（`2026-12-14T07:14:11.131Z`, round 3074）`pool: 0`、`filter_trace: []` ⇒ 没有候选可判，尚无放宽动作可观察；`ccu/.quay/relaxed-dispatch.jsonl` 仍是 7 条，全部 2026-12-10。live 的首次实际放行要等一个「touches 是唯一阻塞者」的候选出现。
+- **仓库状态（⚠️ 未记录项）**：`ccu/.quay/config.yml` 是 **tracked** 文件，当前为 `M`（工作树已生效、**未提交**）——提交未获授权，故保持未提交；任何 `git checkout -- .quay/config.yml` 都会静默回退这次翻转。
+- **更正（提交时刻 2026-12-14 15:20:33 +0800，取自 `e548d27fd` 的 `%ci`）**：已提交 `e548d27fd`（ccu 仓库 `author` 分支，`chore(config): touches_relax mode shadow -> live`，仅 `.quay/config.yml` 一个文件）；工作树干净。上一条的「未提交」读数已被本行取代。
