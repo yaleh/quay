@@ -37,3 +37,13 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-14T18:39:1
 
 ## DoD（draft）
 - [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线 `（待外部）`
+
+## Blocker
+
+**2026-12-14T21:32:31.935Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-develop-baseline-fix-20261214t1839z.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/measure-suite-reporter.mjs plugin/scripts/suite-scheduler.ts plugin/scripts/worker-fan-in.ts plugin/test/measure-suite-reporter.test.mjs plugin/test/suite-scheduler.test.mjs plugin/test/worker-fan-in-baseline-red.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 6f07c166b0e1a668ec38a965beaed1007746e02d observed e35a0bec81a1e005a94275447b7da218f57259b1. The pre-landing checks verified d0bd5068d2c9346a4fbf48f18529b87a206073a5 on base 6f07c166b0e1a668ec38a965beaed1007746e02d; develop is now e35a0bec81a1e005a94275447b7da218f57259b1. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate d0bd5068d2c9346a4fbf48f18529b87a206073a5 was verified on base 6f07c166b0e1a668ec38a965beaed1007746e02d; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
