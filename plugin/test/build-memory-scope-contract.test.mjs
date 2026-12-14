@@ -308,8 +308,17 @@ console.log("allocated-ok", bytes.length);
 // ── CI job scope (AC5) ──────────────────────────────────────────────────────────────────────────
 
 test("AC5: --job-scope wraps a whole build step in one recorded ceiling and propagates the step's exit code", () => {
+  // The helper's --job-scope path has TWO scope levels: `systemd-run --user --scope`, and — when the
+  // user bus is absent (uid 0 in the CI runner container, or root without a user manager) — a
+  // `systemd-run --scope` SYSTEM fallback (build-memory-scope.mjs:635). This test used to probe ONLY
+  // the `--user` level, so a host where --user fails but the system level works (CI as uid 0) took
+  // the "unavailable" branch while the helper ACTUALLY produced `scopeMode=systemd-scope` — the
+  // assertion `["inherited","refused"].includes(record.scopeMode)` then went red for a host reason,
+  // not a defect. Probe the SAME two levels the helper probes before deciding the arm (硬规则 4c:
+  // the quantity must survive the layers between producer and reader).
   const probe = MOD.probeScopeSupport();
-  if (!probe.supported) {
+  const systemProbe = probe.supported ? null : MOD.probeScopeSupport({ user: false });
+  if (!probe.supported && !systemProbe?.supported) {
     // The inherited path is still a real contract; assert it rather than skipping silently.
     const run = spawnSync(process.execPath, [HELPER, "--job-scope", "--", process.execPath, "-e", "process.exit(0)"], {
       encoding: "utf8",

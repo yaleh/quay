@@ -3533,16 +3533,36 @@ export async function run(argv: string[]): Promise<number> {
   // prior-run residue is neither misattributed (AC4 cross-run invisible) nor accumulated. The
   // count is carried into the verification-round record (AC3 — the leak is an observable metric,
   // never a silently-cleared signal). Best-effort — a cleanup failure must never fail the run.
+  // ── NESTED-RUNNER GUARD — the sweep above only makes sense on the AMBIENT <tmp> ────────────────
+  // A runner spawned INSIDE another run's private suite temp root (any test that spawns the real
+  // runner: full-suite-runner*.test.mjs, agy-stage1-adapter, …) inherits TMPDIR=<parent>/
+  // quay-suite-<id>-XXXX, so `os.tmpdir()` here is NOT the ambient /tmp this sweep is written for —
+  // it is the PARENT run's private root, whose `quay-run-<parentId>/` namespace the parent created
+  // and still owns (its isolated provider home + the stable dist it seeded). Sweeping it deletes the
+  // parent's LIVE namespace and every owner-dead sibling the parent is mid-way through creating.
+  // Measured 2026-12-13: this reddened agy-stage1-adapter (the seeded stable dist vanished mid-test)
+  // and full-suite-runner-provider-home-isolation AC5 (its sibling namespace) in 2 of 3 full suites,
+  // while both pass in isolation — a cross-test deletion rule 5b read as "task-introduced-red".
+  // The parent's teardown reclaims the whole root, so a nested run has nothing to sweep here.
+  // `QUAY_SUITE_NESTED_RUNNER` is set below (once THIS runner's own root exists), so it is inherited
+  // by every lane/test/child but never by the outermost runner.
+  const nestedRunner = process.env.QUAY_SUITE_NESTED_RUNNER === "1";
   let preCleaned: { cleaned: number; dirs: string[] } = { cleaned: 0, dirs: [] };
-  try {
-    preCleaned = sweepRunNamespaces();
-    if (preCleaned.cleaned > 0) {
-      process.stderr.write(
-        `full-suite-runner: pre-suite cleanup removed ${preCleaned.cleaned} stale /tmp/quay-run-* namespace(s) (owner-dead residue)\n`,
-      );
+  if (nestedRunner) {
+    process.stderr.write(
+      "full-suite-runner: nested runner — skipping the pre-suite /tmp/quay-run-* sweep (the enclosing run owns this temp root and reclaims it at teardown)\n",
+    );
+  } else {
+    try {
+      preCleaned = sweepRunNamespaces();
+      if (preCleaned.cleaned > 0) {
+        process.stderr.write(
+          `full-suite-runner: pre-suite cleanup removed ${preCleaned.cleaned} stale /tmp/quay-run-* namespace(s) (owner-dead residue)\n`,
+        );
+      }
+    } catch (e) {
+      process.stderr.write(`full-suite-runner: pre-suite cleanup failed (continuing): ${e instanceof Error ? e.message : String(e)}\n`);
     }
-  } catch (e) {
-    process.stderr.write(`full-suite-runner: pre-suite cleanup failed (continuing): ${e instanceof Error ? e.message : String(e)}\n`);
   }
   // TRUE-CATCH-ALL (teardown-ol-scd-cf-leak): kill still-alive registered
   // servers whose OWNING TEST PROCESS is dead (a prior run's crashed-process residue — the durable
@@ -3614,7 +3634,9 @@ export async function run(argv: string[]): Promise<number> {
   // second one, and a DIRECT test.sh invocation (scoped gate / worktree fan-in) makes its own.
   // ⛔ THE PRE-SUITE SWEEPS ABOVE RUN FIRST, ON PURPOSE: sweepRunNamespaces / killRegisteredServers
   // must keep reading the AMBIENT /tmp — legacy `quay-run-*` residue lives there, and after the
-  // override below they would scan this fresh (empty) root instead and silently report 0.
+  // override below they would scan this fresh (empty) root instead and silently report 0. A NESTED
+  // run is the one case where `os.tmpdir()` is neither ambient nor this run's own: it is the
+  // enclosing run's private root, so its namespace sweep is skipped (see the NESTED-RUNNER GUARD).
   const ambientTmpRoot = os.tmpdir();
   let suiteTmpRoot: string | null = null;
   if (process.env.QUAY_TEST_SKIP_SUITE_TMP_ROOT === "1") {
@@ -3622,6 +3644,9 @@ export async function run(argv: string[]): Promise<number> {
   } else {
     try {
       suiteTmpRoot = fs.mkdtempSync(path.join(ambientTmpRoot, `quay-suite-${shortRunId}-`));
+      // Mark every descendant (lanes → tests → any runner THOSE spawn) as nested, so none of them
+      // repeats the /tmp/quay-run-* sweep against this run's private root (NESTED-RUNNER GUARD).
+      process.env.QUAY_SUITE_NESTED_RUNNER = "1";
       process.env.QUAY_SUITE_TMP_ROOT = suiteTmpRoot;
       process.env.TMPDIR = suiteTmpRoot;
       process.env.TMP = suiteTmpRoot;

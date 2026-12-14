@@ -55,6 +55,13 @@ import {
   REASON,
   WRITE_REFUSAL,
   quantizeArtifactRate,
+  // AC-983 — the capacity block's own vocabulary (imported, ⛔ never re-spelled in this file: a local
+  // copy of a reason token would let a renamed production token keep passing here).
+  CAPACITY_REASON,
+  CAPACITY_VERDICTS,
+  MIN_CAPACITY_COVERAGE_RATIO,
+  MIN_PSI_SAMPLES,
+  GOAL918_EXIT_THRESHOLD,
 } from "../scripts/throughput-ab.ts";
 import { readGitExtract } from "../scripts/execution-throughput-profile.ts";
 
@@ -1739,4 +1746,291 @@ test("write mode refuses to overwrite an incumbent it could not parse (never a s
     true,
     "--force is the explicit override for the unreadable arm too",
   );
+});
+
+// ── effective capacity (AC-983) ────────────────────────────────────────────────────────────────
+//
+// The headline metric is a RATE; a rate is only comparable when the two windows ran with comparable
+// capacity. AC-983's criterion reads `effectiveCapacity` and demands, per arm, numeric `slotHours` /
+// `poolWidthP50` / `cpuPsiAvg10`, a `slotHoursRatio` that reconciles with the arms, and an explicit
+// `comparable|not-comparable` verdict. The arms below drive the REAL block builder against fixture
+// carriers, and every arm changes exactly ONE input so a green cannot come from a fixture coincidence:
+//   (c1) healthy                  ⇒ evaluated, numerics reconcile, verdict comparable
+//   (c2) no round carrier         ⇒ evaluated:false + NAMED reason, every numeric null (⛔ never 0)
+//   (c3) torn round carrier       ⇒ capacity-carrier-unreadable (⛔ not "0 rounds")
+//   (c4) a real outage in one arm ⇒ downtimeHours > 0, capacityPerHour falls, verdict not-comparable
+//   (c5) the other arm in WAIT    ⇒ psi axis alone flips the verdict (slot parity still holds)
+//   (c6) no PSI series            ⇒ named reason, cpuPsiAvg10 null (⛔ a 0 % mean is a lie)
+//   (c7) too few PSI readings     ⇒ capacity-psi-samples-insufficient
+//   (c8) carrier starts too late  ⇒ capacity-carrier-not-covering-window
+//   (c9) a late start INSIDE the  ⇒ evaluated:true with uncoveredHours declared ⇒ ⛔ never a capacity loss
+//        coverage floor
+//   (c10) the REAL workspace     ⇒ the production carrier path is exercised, not only fixtures
+
+const ROUND_STEP_MS = 60_000;
+const PSI_STEP_MS = 30_000;
+
+/** One `outer-round` record — the resident driver's unconditional per-round shape (only `ts` is read;
+ *  the `occupancy` fact is written so the fixture is the REAL record shape, ⛔ not a stripped one). */
+const roundRecord = (tsMs) => ({
+  ts: isoAt(tsMs),
+  round: 1,
+  run_id: "fixture",
+  pid: 1,
+  facts: [{ name: "occupancy", value: { in_flight: 0, occupied_slots: 0, cap: 5 }, state: "verified", reason: null }],
+});
+
+/** Write `.quay/outer-round.jsonl` covering [fromMs, toMs) at `stepMs`, MINUS any outage interval. */
+function writeRoundCarrier(repo, { fromMs, toMs, stepMs = ROUND_STEP_MS, outage = null }) {
+  const dir = path.join(repo, ".quay");
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [];
+  for (let t = fromMs; t < toMs; t += stepMs) {
+    if (outage && t >= outage.startMs && t < outage.endMs) continue;
+    rows.push(JSON.stringify(roundRecord(t)));
+  }
+  fs.writeFileSync(path.join(dir, "outer-round.jsonl"), rows.join("\n") + "\n");
+  return rows.length;
+}
+
+/** Write ONE `suite-load-<runId>.jsonl` PSI series at `cpu_stall` over [fromMs, toMs). */
+function writePsiCarrier(repo, { fromMs, toMs, cpuStall, stepMs = PSI_STEP_MS, name = "run-1" }) {
+  const dir = path.join(repo, ".quay");
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [];
+  for (let t = fromMs; t < toMs; t += stepMs) {
+    rows.push(JSON.stringify({ t, loadavg: 10, cpu_stall: cpuStall, mem_avail: 4096, procs_running: 1 }));
+  }
+  fs.writeFileSync(path.join(dir, `suite-load-${name}.jsonl`), rows.join("\n") + "\n");
+  return rows.length;
+}
+
+/** The healthy capacity fixture: a round carrier over BOTH arm windows at the production cadence, and
+ *  a PSI series whose candidate mean sits in the SAME production band (GO) as the baseline. */
+function buildCapacityFixture(t, {
+  baselinePsi = 30,
+  candidatePsi = 35,
+  roundStartMs = BASELINE_START_MS,
+  outage = null,
+  writeRounds = true,
+  writePsi = true,
+  psiStepMs = PSI_STEP_MS,
+} = {}) {
+  const repo = buildHealthyFixture(t);
+  if (writeRounds) {
+    writeRoundCarrier(repo, { fromMs: roundStartMs, toMs: NOW_MS, outage });
+  }
+  if (writePsi) {
+    // Two runs so the "every suite-load file is read" path is exercised (⛔ not just the first file).
+    writePsiCarrier(repo, { fromMs: BASELINE_START_MS, toMs: BASELINE_END_MS, cpuStall: baselinePsi, stepMs: psiStepMs, name: "base" });
+    writePsiCarrier(repo, { fromMs: BASELINE_END_MS, toMs: NOW_MS, cpuStall: candidatePsi, stepMs: psiStepMs, name: "cand" });
+  }
+  return { repo, artifact: writeArtifact(t) };
+}
+
+const capacityOf = (repo, artifact) => buildCarrier(buildOpts(repo, artifact)).effectiveCapacity;
+
+test("(c1) healthy capacity carriers: evaluated, numerics reconcile, verdict comparable", (t) => {
+  const { repo, artifact } = buildCapacityFixture(t);
+  const cap = capacityOf(repo, artifact);
+
+  assert.equal(cap.evaluated, true, `expected evaluated:true, got ${cap.reason}: ${cap.detail}`);
+  assert.equal(cap.reason, null);
+  // AC-983's criterion reads EXACTLY these three per arm, and every one must be a finite number.
+  for (const armName of ["baseline", "candidate"]) {
+    const arm = cap.arms[armName];
+    for (const key of ["slotHours", "poolWidthP50", "cpuPsiAvg10"]) {
+      assert.equal(typeof arm[key], "number", `arms.${armName}.${key} must be numeric, got ${JSON.stringify(arm[key])}`);
+      assert.ok(Number.isFinite(arm[key]), `arms.${armName}.${key} must be finite`);
+    }
+    assert.ok(arm.slotHours > 0, `arms.${armName}.slotHours must be > 0; got ${arm.slotHours}`);
+    assert.ok(arm.cpuPsiAvg10 > 0, `arms.${armName}.cpuPsiAvg10 must be > 0; got ${arm.cpuPsiAvg10}`);
+  }
+  // The pool width is the CONFIG reading, not a literal copied into this file.
+  assert.equal(cap.arms.baseline.poolWidthP50, 5);
+  assert.equal(cap.arms.candidate.poolWidthP50, 5);
+  // slotHours = poolWidth × live hours: the baseline arm is fully covered (fixture starts at the edge),
+  // the candidate arm is the 90-minute window, so the RAW ratio is a window-length ratio (~0.02) — the
+  // criterion recomputes it, so it must reconcile with the two arms to the criterion's own tolerance.
+  assert.ok(Math.abs(cap.arms.baseline.slotHours - 5 * BASELINE_WINDOW.hours) < 1e-6, "baseline slotHours = 5 slots × 72h");
+  const recomputed = cap.arms.candidate.slotHours / cap.arms.baseline.slotHours;
+  assert.ok(
+    Math.abs(cap.slotHoursRatio - recomputed) <= 1e-6 * Math.max(1, Math.abs(recomputed)),
+    `slotHoursRatio ${cap.slotHoursRatio} must reconcile with the arms (${recomputed})`,
+  );
+  assert.equal(cap.arms.baseline.downtimeHours, 0, "a continuous round carrier has no downtime");
+  assert.equal(cap.arms.candidate.downtimeHours, 0);
+  // capacityPerHour NORMALIZES the window length away — the arms ran with the same slots per covered
+  // hour, which is what makes the rates comparable.
+  assert.ok(Math.abs(cap.arms.baseline.capacityPerHour - 5) < 1e-9);
+  assert.ok(Math.abs(cap.arms.candidate.capacityPerHour - 5) < 1e-9);
+  // PSI: the two declared means, each in the GO band, and the verdict derived from them.
+  assert.ok(Math.abs(cap.arms.baseline.cpuPsiAvg10 - 30) < 1e-9, `baseline PSI mean; got ${cap.arms.baseline.cpuPsiAvg10}`);
+  assert.ok(Math.abs(cap.arms.candidate.cpuPsiAvg10 - 35) < 1e-9, `candidate PSI mean; got ${cap.arms.candidate.cpuPsiAvg10}`);
+  assert.equal(cap.arms.baseline.cpuPsiBand, "GO");
+  assert.equal(cap.arms.candidate.cpuPsiBand, "GO");
+  assert.deepEqual(cap.axes, { slotParity: true, psiBandParity: true, threshold: 0.1 });
+  assert.ok(CAPACITY_VERDICTS.includes(cap.verdict), `verdict must be one of ${CAPACITY_VERDICTS.join("|")}`);
+  assert.equal(cap.verdict, "comparable");
+  // The 口径 is published IN the carrier (a reader audits the rule without opening this source).
+  assert.ok(cap.method && typeof cap.method === "object");
+  assert.equal(cap.method.psiSampleFloor, MIN_PSI_SAMPLES);
+  assert.equal(cap.method.capacityCoverageFloor, MIN_CAPACITY_COVERAGE_RATIO);
+  assert.ok(typeof cap.method.liveGapThresholdMs === "number" && cap.method.liveGapThresholdMs > 0);
+  assert.ok(typeof cap.method.verdictRule?.psiAxis === "string" && cap.method.verdictRule.psiAxis.length > 0);
+});
+
+test("(c2) no round carrier: evaluated:false with a NAMED reason, every numeric null (⛔ never 0)", (t) => {
+  const { repo, artifact } = buildCapacityFixture(t, { writeRounds: false });
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, false);
+  assert.equal(cap.reason, CAPACITY_REASON.roundCarrierMissing);
+  assert.equal(cap.verdict, null, "a not-evaluated block has no verdict — the three states stay distinct");
+  assert.equal(cap.slotHoursRatio, null);
+  for (const armName of ["baseline", "candidate"]) {
+    for (const key of ["slotHours", "poolWidthP50", "capacityPerHour"]) {
+      assert.equal(cap.arms[armName][key], null, `arms.${armName}.${key} must be null, never 0`);
+    }
+  }
+});
+
+test("(c3) a torn round carrier is UNREADABLE, not '0 rounds' (3b mirror half)", (t) => {
+  const { repo, artifact } = buildCapacityFixture(t, { writeRounds: false });
+  fs.mkdirSync(path.join(repo, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".quay", "outer-round.jsonl"), "{not json\n{also not json\n");
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, false);
+  assert.equal(cap.reason, CAPACITY_REASON.roundCarrierUnreadable);
+});
+
+test("(c4) a real outage in the candidate arm: downtime > 0 ⇒ capacity falls ⇒ not-comparable", (t) => {
+  // 60 minutes without a round in the candidate window (the 90-minute arm ⇒ a third of it down).
+  const outage = { startMs: BASELINE_END_MS, endMs: BASELINE_END_MS + 60 * 60 * 1000 };
+  const { repo, artifact } = buildCapacityFixture(t, { outage });
+  const cap = capacityOf(repo, artifact);
+
+  assert.equal(cap.evaluated, true, `the outage is a READING, not an unreadable carrier: ${cap.reason}`);
+  const cand = cap.arms.candidate;
+  // The gap contributes liveGapMs of credit and the REST is downtime (the conservative direction).
+  // The gap's first `liveGapMs` still counts as live (the driver could have been up until then — the
+  // CONSERVATIVE direction for a starvation claim), so a 60-minute hole reads as 60min − 10min = 50min.
+  assert.ok(cand.downtimeHours > 0.75, `candidate downtimeHours must reflect the outage; got ${cand.downtimeHours}`);
+  assert.equal(cap.arms.baseline.downtimeHours, 0, "the baseline arm had no outage — the arms must differ");
+  assert.ok(cand.capacityPerHour < 5, `capacityPerHour must fall below the pool width; got ${cand.capacityPerHour}`);
+  assert.ok(cap.capacityPerHourRatio < 1 - GOAL918_EXIT_THRESHOLD, `ratio ${cap.capacityPerHourRatio} must leave the band`);
+  assert.equal(cap.axes.slotParity, false);
+  assert.equal(cap.axes.psiBandParity, true, "the PSI axis is unchanged in this arm's fixture");
+  assert.equal(cap.verdict, "not-comparable");
+});
+
+test("(c5) the other arm in the production WAIT band flips the verdict on the PSI axis alone", (t) => {
+  // 70 % is above cap-from-gate's WAIT_THRESHOLD (60) and below EXTREME (85) ⇒ band WAIT.
+  const { repo, artifact } = buildCapacityFixture(t, { candidatePsi: 70 });
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, true, `got ${cap.reason}: ${cap.detail}`);
+  assert.equal(cap.arms.baseline.cpuPsiBand, "GO");
+  assert.equal(cap.arms.candidate.cpuPsiBand, "WAIT");
+  assert.equal(cap.axes.psiBandParity, false);
+  assert.equal(cap.axes.slotParity, true, "slot supply is identical in this fixture — only PSI differs");
+  assert.equal(cap.verdict, "not-comparable", "a band difference means dispatch policy treated the arms differently");
+});
+
+test("(c6) no PSI series: named reason, cpuPsiAvg10 null (⛔ a 0 % mean is a lie)", (t) => {
+  const { repo, artifact } = buildCapacityFixture(t, { writePsi: false });
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, false);
+  assert.equal(cap.reason, CAPACITY_REASON.psiSeriesMissing);
+  assert.equal(cap.arms.baseline.cpuPsiAvg10, null);
+  assert.equal(cap.arms.candidate.cpuPsiAvg10, null);
+  assert.equal(cap.arms.baseline.slotHours, 5 * BASELINE_WINDOW.hours, "the slot reading still stands on its own carrier");
+});
+
+test("(c7) too few PSI readings ⇒ capacity-psi-samples-insufficient (a point is not a mean)", (t) => {
+  // 10 minutes at 30 s ⇒ 20 readings, below the 60-reading floor, in BOTH arms.
+  const { repo, artifact } = buildCapacityFixture(t, { psiStepMs: 30_000 });
+  // Overwrite with a short series so the arm means would be computed from < MIN_PSI_SAMPLES points.
+  writePsiCarrier(repo, { fromMs: BASELINE_START_MS, toMs: BASELINE_START_MS + 10 * 60 * 1000, cpuStall: 30, name: "base" });
+  writePsiCarrier(repo, { fromMs: BASELINE_END_MS, toMs: BASELINE_END_MS + 10 * 60 * 1000, cpuStall: 35, name: "cand" });
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, false);
+  assert.equal(cap.reason, CAPACITY_REASON.psiSamplesInsufficient);
+  assert.ok(cap.arms.baseline.psiSamples < MIN_PSI_SAMPLES, `psiSamples=${cap.arms.baseline.psiSamples}`);
+});
+
+test("(c8) a carrier that starts too late cannot witness the arm ⇒ named reason (⛔ not zero capacity)", (t) => {
+  // 60 of the frozen window's 72 hours are missing ⇒ coverage ~17 % < the 50 % floor.
+  const { repo, artifact } = buildCapacityFixture(t, { roundStartMs: BASELINE_END_MS - 12 * 60 * 60 * 1000 });
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, false);
+  assert.equal(cap.reason, CAPACITY_REASON.roundCarrierNotCovering);
+  assert.ok(cap.arms.baseline.coverageRatio < MIN_CAPACITY_COVERAGE_RATIO);
+});
+
+test("(c9) a late start INSIDE the floor is a measurement gap, ⛔ never a capacity loss", (t) => {
+  // 6 h of the 72 h window the carrier does not reach: coverage ~92 % ⇒ still evaluated...
+  const lateStart = BASELINE_START_MS + 6 * 60 * 60 * 1000;
+  const { repo, artifact } = buildCapacityFixture(t, { roundStartMs: lateStart });
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, true, `got ${cap.reason}: ${cap.detail}`);
+  const base = cap.arms.baseline;
+  assert.ok(Math.abs(base.uncoveredHours - 6) < 1e-6, `uncoveredHours must be declared; got ${base.uncoveredHours}`);
+  assert.equal(base.downtimeHours, 0, "time the carrier never reached is NOT driver downtime");
+  // ...and because capacityPerHour divides by the COVERED hours, the late start does not read as a
+  // starved arm: the ratio stays at parity and the verdict stays comparable.
+  assert.ok(Math.abs(base.capacityPerHour - 5) < 1e-9, `capacityPerHour must stay at the pool width; got ${base.capacityPerHour}`);
+  assert.equal(cap.axes.slotParity, true);
+  assert.equal(cap.verdict, "comparable");
+});
+
+test("(c10) the real workspace emits the block from its own carriers (not a fixture-only reading)", (t) => {
+  // 硬规则 4 推论三: a criterion satisfied only by injected data proves "can produce", not "produced".
+  // This reads THIS workspace's live `.quay/` carriers. They are gitignored runtime state, so a clean
+  // task worktree has none — the arm is then NOT-EVALUATED, which is the correct 3b answer and is
+  // asserted as such rather than skipped (a skip would hide a production-shaped regression).
+  const cap = buildCarrier({ root: REPO_ROOT, carriersRoot: REPO_ROOT, nowMs: Date.now() }).effectiveCapacity;
+  const carrierPresent = fs.existsSync(path.join(REPO_ROOT, ".quay", "outer-round.jsonl"));
+  if (!carrierPresent) {
+    assert.equal(cap.evaluated, false);
+    assert.equal(cap.reason, CAPACITY_REASON.roundCarrierMissing);
+    return;
+  }
+  // Carrier present: the block must be a real reading (the union window is the frozen baseline plus the
+  // candidate window, which any live workspace covers at least partly).
+  assert.equal(typeof cap.evaluated, "boolean");
+  if (cap.evaluated) {
+    for (const armName of ["baseline", "candidate"]) {
+      assert.ok(Number.isFinite(cap.arms[armName].slotHours), `arms.${armName}.slotHours must be finite`);
+      assert.ok(Number.isFinite(cap.arms[armName].cpuPsiAvg10), `arms.${armName}.cpuPsiAvg10 must be finite`);
+    }
+    assert.ok(CAPACITY_VERDICTS.includes(cap.verdict), `verdict must be one of the two, got ${JSON.stringify(cap.verdict)}`);
+  } else {
+    assert.ok(Object.values(CAPACITY_REASON).includes(cap.reason), `a refusal must carry a NAMED token; got ${cap.reason}`);
+  }
+});
+
+test("(c11) carriersRoot: the capacity reading follows an EXPLICIT workspace, not the build root", (t) => {
+  // A task worktree has no `.quay/*.jsonl`, so a build from it must be able to name the workspace that
+  // DOES own the loop — otherwise the capacity block is structurally unreadable in every worktree.
+  const live = buildCapacityFixture(t);
+  const empty = buildHealthyFixture(t); // the same git fixture WITHOUT any capacity carrier
+  const artifact = writeArtifact(t);
+  const opts = { ...buildOpts(empty, artifact), carriersRoot: live.repo };
+  const cap = buildCarrier(opts).effectiveCapacity;
+  assert.equal(cap.evaluated, true, `carriersRoot must be honoured; got ${cap.reason}: ${cap.detail}`);
+  assert.equal(buildCarrier(buildOpts(empty, artifact)).effectiveCapacity.reason, CAPACITY_REASON.roundCarrierMissing,
+    "without carriersRoot the same fixture has no capacity carrier — the arm is a real control");
+});
+
+test("(c12) the CLI summary reports the verdict when capacity IS evaluated (the other half of the ternary)", (t) => {
+  // The write-guard arms run `main` on fixtures with NO capacity carrier, so the summary's
+  // `capacity=...` TRUE branch was never evaluated there — a defect in that branch survives every one
+  // of them. This arm runs the documented command against a fixture that HAS the carriers.
+  const { repo, artifact } = buildCapacityFixture(t);
+  const out = path.join(mkOutDir(t), "throughput-ab.json");
+  const res = runMain(mainArgs(out, repo, artifact));
+  assert.equal(res.code, 0, `the CLI must succeed on a capacity-evaluated fixture; stderr=${res.stderr}`);
+  assert.match(res.stdout, /capacity=comparable \(slotHoursRatio=/, `summary must report the verdict; got ${res.stdout}`);
+  const written = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.equal(written.effectiveCapacity.evaluated, true);
+  assert.equal(written.effectiveCapacity.verdict, "comparable");
 });

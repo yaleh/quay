@@ -53,6 +53,29 @@ const readings = {
   syncHealth: { notFf: 41 },
 };
 
+// ── gap-meta-goalacfromevidencekey: a POSITIONAL evidenceKey names an AC only through the round ──
+// The gate already admits `criteria[23].verdict` (resolveEvidence: business key first, numeric index
+// fallback), but the goal_ac projection derived the AC id from the KEY TEXT alone ⇒ the filed task
+// carried no link, the next round's goalAcTasks had no row, and the divergence read `absent` again.
+// AC-982 is deliberately at index 23 of 24 rows so the position is not also a business key match.
+const POSITIONAL_AC = 'AC-982';
+const POSITIONAL_INDEX = 23;
+const positionalReadings = {
+  divergences: [{ id: 'AC-964', status: 'active', verdict: 'fail', kind: 'active-but-failing', handler: { kind: 'none', state: 'absent' } }],
+  criteria: Array.from({ length: 24 }, (_, i) => ({
+    id: i === POSITIONAL_INDEX ? POSITIONAL_AC : (i === 5 ? 'NOT-AN-AC' : `AC-${2000 + i}`),
+    status: 'active',
+    verdict: i === POSITIONAL_INDEX ? 'fail' : 'pass',
+    criterion: 'x',
+    reason: '',
+  })),
+  goals: [],
+  metaRecords: [],
+  // `drivers.goal.running` must RESOLVE (so its item is admissible) yet name no AC.
+  drivers: [{ kind: 'goal', running: true }],
+  syncHealth: { notFf: 0 },
+};
+
 /** Temp workspace: `createTask` resolves packages/quay-native under `root`, so lend it the real
  *  packages dir; the STORE writes into root/tasks via the env seam (same seam the tests in
  *  meta-driver-human-call-dedup.test.mjs use). */
@@ -76,14 +99,14 @@ const autoDriveItem = (over = {}) => ({
 });
 
 /** Run one real (non-dry) filing round with the tasks store pinned to `root/tasks`. */
-async function fileWith(root, item, t) {
+async function fileWith(root, item, t, roundReadings = readings) {
   const prev = process.env.QUAY_NATIVE_TASKS_DIR;
   process.env.QUAY_NATIVE_TASKS_DIR = path.join(root, 'tasks');
   t.after(() => {
     if (prev === undefined) delete process.env.QUAY_NATIVE_TASKS_DIR;
     else process.env.QUAY_NATIVE_TASKS_DIR = prev;
   });
-  const r = await driveItems(root, [item], readings, { cap: 1, dryRun: false, at: '2026-12-11T13:40:22Z' });
+  const r = await driveItems(root, [item], roundReadings, { cap: 1, dryRun: false, at: '2026-12-11T13:40:22Z' });
   assert.equal(r[0].accepted, true, `立案必须真的发生：${r[0].reason}`);
   assert.ok(r[0].id, '接受的条目必须带 id');
   const file = path.join(root, 'tasks', `${r[0].id}.md`);
@@ -159,4 +182,49 @@ test('AC1 读写同源: 同一 AC 的两条 autoDrive 任务都能被同一读�
   const links = collectGoalAcTasks(root);
   const acLinks = links.links.filter((l) => l.ac === AC_ID).map((l) => l.taskId).sort();
   assert.deepEqual(acLinks, [first.id, second.id].sort(), '两条落盘任务都必须被读数看见');
+});
+
+// ── gap-meta-goalacfromevidencekey: POSITIONAL evidenceKey ⇒ the AC is resolved from the round ──
+test('AC1(位置型 key): criteria[23] 处的 AC-982 ⇒ 落盘任务携带 goal_ac: AC-982', async (t) => {
+  // The derivation alone: the key text names no AC — only the round's criteria[23] does.
+  assert.equal(goalAcFromEvidenceKey('criteria[23].verdict', positionalReadings), POSITIONAL_AC,
+    '位置型 key 必须从本轮读数解析出它点名的 AC');
+  assert.equal(goalAcFromEvidenceKey('criteria[23].verdict'), null,
+    '没有读数 ⇒ 位置解析不出 ⇒ 未点名（⛔ 不臆造）');
+  assert.equal(goalAcFromEvidenceKey('criteria[99].verdict', positionalReadings), null,
+    '越界下标 ⇒ 未点名（⛔ 不把越界当有 AC）');
+  assert.equal(goalAcFromEvidenceKey('criteria[5].verdict', positionalReadings), null,
+    '解析到的行不是 AC id ⇒ null（⛔ 不写一个假链接）');
+
+  const root = mkRoot(t);
+  const { id, text } = await fileWith(
+    root,
+    autoDriveItem({ evidenceKey: 'criteria[23].verdict', mechanismKeyword: 'zzz-no-such-positional-goal-ac-keyword' }),
+    t,
+    positionalReadings,
+  );
+  assert.match(frontmatterOf(text), new RegExp(`^goal_ac:\\s*["']?${POSITIONAL_AC}["']?\\s*$`, 'm'),
+    `位置型 evidenceKey 立案必须携带 goal_ac: ${POSITIONAL_AC}`);
+
+  // 缺陷本体：下一轮的 owner 读数必须看见这条任务，处理者不再读成「没人管」。
+  const links = collectGoalAcTasks(root);
+  assert.equal(links.evaluated, true);
+  const link = links.links.find((l) => l.ac === POSITIONAL_AC);
+  assert.ok(link, `collectGoalAcTasks 必须读到 AC ${POSITIONAL_AC} 的链接，实读：${JSON.stringify(links.links)}`);
+  assert.equal(link.taskId, id);
+});
+
+test('AC1(位置型 key 取假臂): 点名不到任何 AC 的 key ⇒ 落盘任务不带 goal_ac', async (t) => {
+  const root = mkRoot(t);
+  const { id, text } = await fileWith(
+    root,
+    autoDriveItem({ evidenceKey: 'drivers.goal.running', mechanismKeyword: 'zzz-no-such-driver-goal-ac-keyword' }),
+    t,
+    positionalReadings,
+  );
+  assert.doesNotMatch(frontmatterOf(text), /^goal_ac:/m,
+    'drivers.goal.running 不点名任何 AC ⇒ 不得写 goal_ac');
+  const links = collectGoalAcTasks(root);
+  assert.equal(links.evaluated, true);
+  assert.equal(links.links.find((l) => l.taskId === id), undefined, '该任务不得出现在 AC→任务链接读数里');
 });

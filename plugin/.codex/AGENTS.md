@@ -11,11 +11,13 @@ are diagnostic context, never authoritative state.
 
 ## The quay MCP server (supplied at USER scope)
 
-The quay MCP server is supplied ONCE at user scope by the installed quay host plugin — NOT by
-a project-scoped `.codex/config.toml`. `quay init` deliberately writes no project-level
-`[mcp_servers.quay]` table and no `default_tools_approval_mode`: a second project-scoped
-definition pins a server path that drifts from the user-level install, and create-if-absent
-never converges (2026-12-07 decision).
+The quay MCP server is supplied ONCE at user scope by the installed quay host plugin. `quay init`
+never re-declares it: a project-scoped `command`/`args` pair would pin a second definition that
+drifts from the user-level install, and create-if-absent never converges (2026-12-07 decision).
+When — and only when — no user-level quay MCP is detected, init lays a minimal
+`.codex/config.toml` carrying just `cwd` (`"."`, project-root-relative): the only keys allowed
+there are `cwd` and `default_tools_approval_mode` (`plugin/hosts.json`), and
+`default_tools_approval_mode` is deliberately not written on this machine.
 
 Tools: `task_list`, `task_get`, `task_check`, `task_write`. If the server is unavailable,
 degrade explicitly to the quay CLI read path — never skip an authorization or a check because

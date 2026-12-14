@@ -54,6 +54,18 @@ function diskWorktreeRoot() {
   return d;
 }
 
+// The user-level Codex arm is PINNED for this whole file (AC-932 reconciliation, 2026-12-14): `quay
+// init` lays a project `.codex/config.toml` ONLY when the user level carries no quay MCP, and this
+// suite asserts the closed set it lays — so the arm must be a fixture, not whatever the operator's
+// machine happens to have. An EMPTY user-level home ⇒ arm B (the file is laid).
+const CODEX_HOME_FIXTURE = (() => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "qinit-codexhome-"));
+  _tmp.push(home);
+  const codexHome = path.join(home, ".codex");
+  fs.mkdirSync(codexHome, { recursive: true });
+  return { HOME: home, CODEX_HOME: codexHome };
+})();
+
 function runInitEnv(ws, args = [], envExtra = {}) {
   // `--loop` is the shell entry's legacy no-op spelling and is NOT part of the CLI surface (`quay init
   // --loop` fails closed on purpose) — dropped on the way in. The derived `--worktree-root` injection
@@ -65,7 +77,7 @@ function runInitEnv(ws, args = [], envExtra = {}) {
   return spawnSync("node", ["--no-warnings", "--experimental-strip-types", QUAY_CLI, "init", ...extra, ...cliArgs], {
     cwd: ws,
     encoding: "utf8",
-    env: { ...process.env, CLAUDE_PLUGIN_ROOT: pluginDir, ...envExtra },
+    env: { ...process.env, CLAUDE_PLUGIN_ROOT: pluginDir, ...CODEX_HOME_FIXTURE, ...envExtra },
   });
 }
 function runInit(ws, args = []) {
@@ -91,9 +103,9 @@ const INIT_ARGS = (ws) => [
 // The closed set (SPEC §6) — the exact relative paths quay-init may write. `.quay/plugin` is the
 // project-internal stable symlink (gap-config-provider-path-frozen-to-versioned-cache-dir): it is a
 // symlink, not a file, and is ignored by `.quay/*` in .gitignore. The host-facing items are
-// `.agents/skills/` (directory, asserted below like `goals/`) and `AGENTS.md` (file). A
-// project-scoped `.codex/config.toml` is NOT a member: the MCP server is supplied at USER scope by
-// the host plugin (2026-12-07 decision), and init writes no MCP registration.
+// `.agents/skills/` (directory, asserted below like `goals/`), `AGENTS.md` (file) and
+// `.codex/config.toml` (file — CONDITIONAL: laid only when no user-level quay MCP is detected;
+// `CODEX_HOME_FIXTURE` above pins this suite to that `absent` arm, so it is a required member here).
 const CLOSED_SET = [
   ".quay/config.yml",
   ".quay/profiles.yml",
@@ -101,6 +113,7 @@ const CLOSED_SET = [
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
+  ".codex/config.toml",
   "AGENTS.md",
 ];
 
@@ -117,8 +130,8 @@ function listFiles(root) {
   return out.sort();
 }
 
-// ── AC1: the write surface is the seven-item closed set ──────────────────────────────────────────────
-test("AC1 — a real quay-init --loop laydown writes ONLY the seven-item closed set (no extension/script copies)", () => {
+// ── AC1: the write surface is the eight-item closed set ──────────────────────────────────────────────
+test("AC1 — a real quay-init --loop laydown writes ONLY the eight-item closed set (no extension/script copies)", () => {
   const ws = makeTmp();
   try {
     const r = runInit(ws, INIT_ARGS(ws));
@@ -139,10 +152,12 @@ test("AC1 — a real quay-init --loop laydown writes ONLY the seven-item closed 
     }
     assert.ok(fs.existsSync(path.join(ws, "goals")), "goals/ must be created (dual carrier)");
     assert.ok(fs.existsSync(path.join(ws, ".agents", "skills")), ".agents/skills/ must be created (agy workspace fallback)");
-    assert.ok(
-      !fs.existsSync(path.join(ws, ".codex", "config.toml")),
-      "init must NOT lay a project-scoped .codex/config.toml (user-space MCP, 2026-12-07)"
-    );
+    // AC-932 arm B (this suite pins an EMPTY user-level Codex home): the project config IS laid, and
+    // it carries only the allowed keys — never a `command`/`args` server re-declaration.
+    const codexCfg = fs.readFileSync(path.join(ws, ".codex", "config.toml"), "utf8");
+    assert.match(codexCfg, /^\[mcp_servers\.quay\]$/m, "the Codex project config must declare the quay table");
+    assert.ok(!/^\s*(command|args)\s*=/m.test(codexCfg), "init must NOT re-declare the MCP server (2026-12-07 decision)");
+    assert.match(codexCfg, /^\s*cwd\s*=\s*"\."/m, "cwd must be project-relative (\".\"), never an absolute host path");
     // The retired extension-file copy surface must be ABSENT (裁定 6: 不复制扩展或脚本).
     assert.ok(!fs.existsSync(path.join(ws, ".claude", "workflows")), "no .claude/workflows copy");
     assert.ok(!fs.existsSync(path.join(ws, ".claude", "agents")), "no .claude/agents copy");
@@ -396,6 +411,7 @@ const CLOSED_SET_ALL = [
   ".gitignore",
   ".claude/launch.settings.json",
   ".claude/settings.json",
+  ".codex/config.toml",
 ];
 
 // Every state the reporter can emit, longest-first (so `pre-existing` is not shadowed). An item that

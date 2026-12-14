@@ -130,6 +130,9 @@ suite_temp_root_init() {
   if [ -n "${suite_tmp_root:-}" ] && [ -d "${suite_tmp_root}" ]; then
     # Runner-owned: adopt the path, ⛔ do not reap it (see OWNERSHIP above).
     export TMPDIR="${suite_tmp_root}" TMP="${suite_tmp_root}" TEMP="${suite_tmp_root}"
+    # Children of this root are NESTED inside a run that owns it: a full-suite-runner they spawn
+    # must not sweep its `quay-run-*` namespaces (the owner reclaims the whole root at teardown).
+    export QUAY_SUITE_NESTED_RUNNER=1
     return 0
   fi
   [ "${QUAY_TEST_SKIP_SUITE_TMP_ROOT:-0}" = "1" ] && return 0
@@ -138,6 +141,10 @@ suite_temp_root_init() {
   suite_tmp_root="$(mktemp -d "${ambient}/quay-suite-$$-XXXXXX" 2>/dev/null)" || { suite_tmp_root=""; return 0; }
   export QUAY_SUITE_TMP_ROOT="${suite_tmp_root}"
   export TMPDIR="${suite_tmp_root}" TMP="${suite_tmp_root}" TEMP="${suite_tmp_root}"
+  # Same nested-runner contract as the adopt branch: a full-suite-runner spawned by a test below is
+  # inside THIS run's private root; its ambient-/tmp namespace sweep would delete live namespaces of
+  # this run (provider homes, the seeded stable dist), so it must skip it.
+  export QUAY_SUITE_NESTED_RUNNER=1
   export QUAY_TEST_SHARED_BUILD_CACHE="${ambient}/quay-real-install-build-cache"
   suite_tmp_owner=1
   trap 'suite_temp_root_cleanup' EXIT

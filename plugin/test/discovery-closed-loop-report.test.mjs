@@ -279,7 +279,7 @@ test("AC3: prediction-confirmed / prediction-refuted / no-prediction are three D
 
   assert.deepEqual([...new Set(seen)].sort(), [...EFFECT_KINDS].sort(), "all three declared kinds are producible, each by its own fixture");
   assert.equal(new Set(seen).size, 3, "three distinct fixtures must yield three distinct kinds");
-  assert.deepEqual([...EFFECT_PREDICTION_METRICS], ["concept_recurs_after_merge"], "the metric vocabulary is closed and enumerable");
+  assert.deepEqual([...EFFECT_PREDICTION_METRICS], ["concept_recurs_after_merge", "architecture_metric_after_merge"], "the metric vocabulary is closed and enumerable — TWO metrics, two independent questions");
 });
 
 test("an unmeasurable or unreadable prediction is `not-evaluated`, never one of the three kinds", () => {
@@ -376,7 +376,14 @@ test("`readEffectPrediction` distinguishes absent / unreadable / unparseable / u
   write("t-ok", "## Effect Prediction\n\n- metric: concept_recurs_after_merge\n- expected: `false`\n- statement: backticked values are still values\n- recorded_at: 2026-09-30T00:00:00Z\n\n## AC\n- [ ] x\n");
   assert.deepEqual(readEffectPrediction(root, "t-ok"), {
     state: "present",
-    prediction: { metric: "concept_recurs_after_merge", expected: false, statement: "backticked values are still values", recorded_at: "2026-09-30T00:00:00Z" },
+    prediction: {
+      metric: "concept_recurs_after_merge", expected: false, statement: "backticked values are still values", recorded_at: "2026-09-30T00:00:00Z",
+      // The numeric-metric fields exist on EVERY prediction and are EXPLICITLY null for the boolean
+      // metric — ⛔ not absent keys: «this metric has no numeric reading» must be readable, and a reader
+      // that cannot tell a missing field from a null one would treat both as 0.
+      reading_kind: null, scope: null, reading_key: null, value: null, comparator: null, target: null,
+      instrument: null, instrument_version: null, provenance: null,
+    },
   });
 
   write("t-unknown", "## Effect Prediction\n- metric: made_up\n- expected: true\n");
@@ -1098,10 +1105,25 @@ const R_KEY = `${ROUTINE}|${R_FINDING}`;
 /** A REAL git repo + REAL carriers for one routine concept with EVERY link present. The only knobs are
  *  the later scan (the observation window the effect reading depends on) and whether that scan carries
  *  the same concept again. Every other link is built from the carrier shapes the producers actually
- *  write (measured on this host 2026-12-10) — ⛔ not from a shape convenient for the reader. */
-function routineFixture({ laterScanTs = "2026-10-05T00:00:00.000Z", laterCarriesConcept = false } = {}) {
+ *  write (measured on this host 2026-12-10) — ⛔ not from a shape convenient for the reader.
+ *
+ *  For the NUMERIC metric-effect tests (task gap-routine-effect-metric-postmerge) three more knobs are
+ *  available, all defaulting to today's exact behaviour so every pre-existing test is unchanged:
+ *    · `prediction`     — the fix task's verbatim `## Effect Prediction` body (defaults to the
+ *                         recurrence prediction);
+ *    · `laterInventory` — the `inventory` map the later `scan-round` writes. Real rounds carry one
+ *                         (`{"files:plugin/scripts": 347, …}`); a round WITHOUT one is also a real state
+ *                         (the older probes wrote none) and is the «scan ran but measured nothing» arm.
+ *    · `laterProbe`     — the later round's `probe`, the instrument identity the reading is checked against. */
+function routineFixture({
+  laterScanTs = "2026-10-05T00:00:00.000Z",
+  laterCarriesConcept = false,
+  prediction = PREDICT_NO_RECURRENCE,
+  laterInventory = null,
+  laterProbe = ROUTINE,
+} = {}) {
   const taskId = R_TASK;
-  const { root, sha } = repoWithLandedFix(taskId, { date: "2026-10-01T00:00:00Z", prediction: PREDICT_NO_RECURRENCE });
+  const { root, sha } = repoWithLandedFix(taskId, { date: "2026-10-01T00:00:00Z", prediction });
   const findingRecord = (extra = {}) => ({
     ts: "2026-09-30T00:00:00.000Z",
     kind: "finding",
@@ -1128,7 +1150,11 @@ function routineFixture({ laterScanTs = "2026-10-05T00:00:00.000Z", laterCarries
     },
   ];
   if (laterScanTs !== null) {
-    records.push({ ts: laterScanTs, kind: "scan-round", routine: ROUTINE, probe: ROUTINE, runId: "semantic-dedup-scan-2", findings: laterCarriesConcept ? 1 : 0 });
+    records.push({
+      ts: laterScanTs, kind: "scan-round", routine: ROUTINE, probe: laterProbe, runId: "semantic-dedup-scan-2",
+      findings: laterCarriesConcept ? 1 : 0,
+      ...(laterInventory === null ? {} : { inventory: laterInventory }),
+    });
     if (laterCarriesConcept) records.push(findingRecord({ ts: laterScanTs, runId: "semantic-dedup-scan-2" }));
   }
   writeJsonl(root, ".quay/routine-findings.jsonl", records);
@@ -1342,5 +1368,310 @@ test("routine lineage negative control (b): a broken finding→task join is an e
   assert.match(String(c.task_lifecycle), /^not-evaluated:no-task-file:/);
   assert.equal(c.chain.closed, false);
   assert.ok(c.chain.missing.includes("task_lifecycle"));
+  fs.rmSync(fx.root, { recursive: true, force: true });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// ⑥ THE NUMERIC ARCHITECTURE-METRIC EFFECT (task gap-routine-effect-metric-postmerge)
+//
+// «The concept did not recur» is NOT «the number the finding was filed about reached its target». A fix
+// can be complete, non-recurring, and the metric can still sit outside the bound — so the two readings
+// are judged independently and printed beside each other. These fixtures make each of the four ACs
+// able to take a false value:
+//   · AC2 — one POST-MERGE `scan-round` inventory number, compared against the prediction's
+//     comparator/target, in three DISTINCT states (confirmed / refuted / not-evaluated);
+//   · AC3 — (a) the concept absent but the metric outside its target is NOT «confirmed»; (b) the
+//     generated scope key CHANGES between the prediction and the post-merge round while the LOGICAL
+//     scope is the same, and the reading is still taken;
+//   · AC4 — a missing scan, an incompatible scope, an incompatible instrument generation and an
+//     unknown metric each say exactly which one they are, and none reads as confirmed/closed;
+//   · AC1 — `recurrence` (the `concept_recurs_after_merge` sub-reading) is unchanged and asserted
+//     INDEPENDENTLY of `metric_effect` in the same row (a row where the concept recurred and the
+//     metric still reached its target, and its reverse control).
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The numeric prediction's `## Effect Prediction` body — the same field set the task's own filing
+ *  template writes (`renderRoutineTaskBody({…}, {metric})`). `null` omits a line (an omitted
+ *  `instrument_version` means «do not pin a generation»). */
+function archMetricPrediction(over = {}) {
+  const p = {
+    metric: "architecture_metric_after_merge",
+    reading_kind: "entities",
+    scope: "packages/quay/src",
+    reading_key: "entities:packages/quay/src",
+    value: 1204,
+    comparator: "<=",
+    target: 1200,
+    instrument: ROUTINE,
+    instrument_version: "typed-inventory",
+    provenance: ".quay/routine-findings.jsonl#scan-round:semantic-dedup-scan-1",
+    statement: "fixture: the entity count must be at or below 1200 after the fix",
+    recorded_at: "2026-09-30T00:20:00.000Z",
+    ...over,
+  };
+  return Object.entries(p).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `- ${k}: ${v}`).join("\n");
+}
+
+const effectOf = (root) => conceptByKey(runReport(root).hosts[0], R_KEY).post_merge_effect;
+
+test("numeric metric AC2: confirmed / refuted / not-evaluated are three DIFFERENT states, each read from a post-merge scan-round inventory", () => {
+  // (a) CONFIRMED — the latest post-merge round carries an entity count INSIDE the target.
+  const ok = routineFixture({ prediction: archMetricPrediction(), laterInventory: { "entities:packages/quay/src": 1180 } });
+  const cOk = conceptByKey(runReport(ok.root).hosts[0], R_KEY);
+  const mOk = cOk.post_merge_effect.metric_effect;
+  assert.equal(mOk.state, "confirmed");
+  assert.equal(cOk.post_merge_effect.kind, "prediction-confirmed");
+  assert.equal(mOk.post_merge_value, 1180, "the number is the round's own inventory reading");
+  assert.equal(mOk.original_value, 1204, "the prediction's original reading is carried, not re-derived");
+  assert.equal(mOk.delta_from_prediction_value, -24);
+  assert.equal(mOk.satisfies_target, true);
+  assert.equal(mOk.observed_reading_key, "entities:packages/quay/src");
+  assert.equal(mOk.key_resolution, "exact-generated-key");
+  assert.equal(mOk.reading_run_id, "semantic-dedup-scan-2", "the reading names WHICH round it came from");
+  assert.equal(mOk.reading_ts, "2026-10-05T00:00:00.000Z");
+  assert.equal(mOk.provenance, ".quay/routine-findings.jsonl#scan-round:semantic-dedup-scan-1");
+  assert.equal(cOk.chain.complete, true);
+  assert.equal(cOk.chain.closed, true, "a matched numeric prediction closes the chain");
+  fs.rmSync(ok.root, { recursive: true, force: true });
+
+  // (b) REFUTED — the same fixture with the number 60 above the target. ONE value moves.
+  const bad = routineFixture({ prediction: archMetricPrediction(), laterInventory: { "entities:packages/quay/src": 1260 } });
+  const cBad = conceptByKey(runReport(bad.root).hosts[0], R_KEY);
+  assert.equal(cBad.post_merge_effect.metric_effect.state, "refuted");
+  assert.equal(cBad.post_merge_effect.kind, "prediction-refuted");
+  assert.equal(cBad.post_merge_effect.metric_effect.satisfies_target, false);
+  assert.equal(cBad.post_merge_effect.metric_effect.post_merge_value, 1260);
+  assert.equal(cBad.chain.complete, true);
+  assert.equal(cBad.chain.closed, false, "an unmet numeric target is NOT a closed loop");
+  fs.rmSync(bad.root, { recursive: true, force: true });
+
+  // (c) NOT-EVALUATED — no scan OF THE ROUTINE ran after the merge ⇒ an empty observation window, which
+  //     must never be answered with either verdict (硬规则 3b).
+  const none = routineFixture({ prediction: archMetricPrediction(), laterScanTs: null });
+  const cNone = conceptByKey(runReport(none.root).hosts[0], R_KEY);
+  const mNone = cNone.post_merge_effect.metric_effect;
+  assert.equal(mNone.state, "not-evaluated");
+  assert.equal(mNone.evaluated, false);
+  assert.equal(mNone.reason, notEvaluated("no-scan-of-semantic-dedup-scan-ran-after-the-merge"));
+  assert.equal(cNone.post_merge_effect.kind, null, "no verdict is invented from an empty window");
+  assert.equal(linkValued(cNone.post_merge_effect), false, "an unmeasured metric leaves the chain OPEN");
+  assert.ok(cNone.chain.missing.includes("post_merge_effect"));
+  assert.equal(cNone.chain.closed, false);
+  fs.rmSync(none.root, { recursive: true, force: true });
+
+  assert.deepEqual(
+    [...new Set([mOk.state, cBad.post_merge_effect.metric_effect.state, mNone.state])].sort(),
+    ["confirmed", "not-evaluated", "refuted"],
+    "all three declared states are producible, each by its own fixture",
+  );
+});
+
+test("AC1 independence: the concept RECURRENCE reading is unchanged and printed BESIDE the numeric verdict — neither decides the other", () => {
+  // (a) the concept came back AFTER the merge, and the metric STILL reached its target.
+  const both = routineFixture({
+    prediction: archMetricPrediction(),
+    laterCarriesConcept: true,
+    laterInventory: { "entities:packages/quay/src": 1100 },
+  });
+  const cBoth = conceptByKey(runReport(both.root).hosts[0], R_KEY);
+  assert.equal(cBoth.post_merge_effect.recurrence.kind, "recurred-after-fix", "the concept did come back");
+  assert.equal(cBoth.post_merge_effect.metric_effect.state, "confirmed", "…and the metric reached its target: a DIFFERENT quantity");
+  assert.equal(cBoth.post_merge_effect.kind, "prediction-confirmed", "`kind` answers the metric the task PREDICTED");
+  assert.notEqual(cBoth.post_merge_effect.kind, cBoth.post_merge_effect.recurrence.kind,
+    "the metric verdict must not be a re-spelling of the recurrence sub-reading");
+  fs.rmSync(both.root, { recursive: true, force: true });
+
+  // (b) the reverse control: the concept did NOT come back, and the metric is still outside its target.
+  const neither = routineFixture({
+    prediction: archMetricPrediction(),
+    laterCarriesConcept: false,
+    laterInventory: { "entities:packages/quay/src": 1260 },
+  });
+  const cNeither = conceptByKey(runReport(neither.root).hosts[0], R_KEY);
+  assert.equal(cNeither.post_merge_effect.recurrence.kind, "no-recurrence-after-fix");
+  assert.equal(cNeither.post_merge_effect.metric_effect.state, "refuted");
+  assert.equal(cNeither.post_merge_effect.kind, "prediction-refuted");
+  fs.rmSync(neither.root, { recursive: true, force: true });
+});
+
+test("AC3 negative control: the same concept key is ABSENT after the merge while the original metric is still outside its target ⇒ NOT confirmed", () => {
+  const fx = routineFixture({
+    prediction: archMetricPrediction({ comparator: "<=", target: 1200 }),
+    laterCarriesConcept: false, // ← the recurrence reading is the «good» one
+    laterInventory: { "entities:packages/quay/src": 1260 }, // ← the metric is NOT
+  });
+  const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+  assert.equal(c.post_merge_effect.recurrence.kind, "no-recurrence-after-fix", "premise: the concept is absent after the merge");
+  assert.notEqual(c.post_merge_effect.kind, "prediction-confirmed", "«did not recur» must NOT launder an unmet target into a confirmation");
+  assert.equal(c.post_merge_effect.metric_effect.state, "refuted");
+  assert.equal(c.post_merge_effect.kind, "prediction-refuted");
+  assert.equal(c.chain.closed, false);
+  fs.rmSync(fx.root, { recursive: true, force: true });
+});
+
+test("AC3 key drift: a REGENERATED scope key is not a missing reading — the same LOGICAL scope still resolves", () => {
+  // The real carrier re-spells the same scope's key between instrument generations (measured:
+  // `plugin/scripts` = 298 files → `files:plugin/scripts` = 336/347). The prediction was written against
+  // the typed key; the post-merge round writes the legacy BARE key. Same kind, same logical scope.
+  const fx = routineFixture({
+    prediction: archMetricPrediction({
+      reading_kind: "files",
+      scope: "plugin/scripts",
+      reading_key: "files:plugin/scripts",
+      value: 336,
+      comparator: ">=",
+      target: 340,
+      // ⛔ not pinned: the generations differ and the task did not claim which one the reading would be in
+      instrument_version: null,
+    }),
+    laterInventory: { "plugin/scripts": 347 },
+  });
+  const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+  const m = c.post_merge_effect.metric_effect;
+  assert.notEqual(m.state, "not-evaluated", `the same logical scope must still be readable (got ${String(m.reason)})`);
+  assert.equal(m.predicted_reading_key, "files:plugin/scripts");
+  assert.equal(m.observed_reading_key, "plugin/scripts", "the round's own key is reported, not the predicted one");
+  assert.equal(m.key_resolution, "regenerated-key-same-logical-scope");
+  assert.equal(m.post_merge_value, 347);
+  assert.equal(m.state, "confirmed", "347 >= 340");
+  assert.equal(m.observed_instrument_version, "legacy-bare", "the generation actually read is reported as a value");
+  assert.equal(m.predicted_instrument_version, null);
+  assert.equal(c.post_merge_effect.kind, "prediction-confirmed");
+  fs.rmSync(fx.root, { recursive: true, force: true });
+});
+
+test("AC4: missing scan / incompatible scope / incompatible instrument version / unknown metric each say WHICH they are — none is confirmed or clean", () => {
+  const reasons = [];
+
+  // 1. NO SCAN ran after the merge.
+  {
+    const fx = routineFixture({ prediction: archMetricPrediction(), laterScanTs: null });
+    const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+    const m = c.post_merge_effect.metric_effect;
+    assert.equal(m.state, "not-evaluated");
+    assert.equal(m.reason, notEvaluated("no-scan-of-semantic-dedup-scan-ran-after-the-merge"));
+    assert.equal(c.chain.complete, false);
+    assert.equal(c.chain.closed, false);
+    reasons.push(m.reason);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+
+  // 2. A scan ran, but it carries NO reading for that LOGICAL SCOPE (a different claim: the window is
+  //    not empty, the observation just does not cover the thing being predicted).
+  {
+    const fx = routineFixture({ prediction: archMetricPrediction(), laterInventory: { "entities:plugin/scripts": 900 } });
+    const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+    const m = c.post_merge_effect.metric_effect;
+    assert.equal(m.state, "not-evaluated");
+    assert.equal(m.reason, notEvaluated("incompatible-source-scope:the-post-merge-scan-carries-no-reading-for-scope-packages/quay/src"));
+    assert.equal(m.scans_after_merge, 1, "the window was NOT empty — the reading is what is missing");
+    assert.equal(c.chain.closed, false);
+    reasons.push(m.reason);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+
+  // 3. The number exists but was produced by a DIFFERENT INSTRUMENT GENERATION: the bare scope key is
+  //    the FILE count, not the entity count. Comparing them would invent a measurement.
+  {
+    const fx = routineFixture({ prediction: archMetricPrediction({ instrument_version: "typed-inventory" }), laterInventory: { "packages/quay/src": 142 } });
+    const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+    const m = c.post_merge_effect.metric_effect;
+    assert.equal(m.state, "not-evaluated");
+    assert.equal(m.reason, notEvaluated("incompatible-instrument-version:predicted=typed-inventory,observed=legacy-bare"));
+    assert.equal(m.observed_instrument_version, "legacy-bare");
+    assert.equal(c.chain.closed, false);
+    reasons.push(m.reason);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+
+  // 4. A metric this report does not know how to measure ⇒ it says so by name, never by guessing.
+  {
+    const fx = routineFixture({ prediction: "- metric: vibes_are_good\n- expected: true" });
+    const c = conceptByKey(runReport(fx.root).hosts[0], R_KEY);
+    assert.equal(c.post_merge_effect, notEvaluated("unknown-effect-prediction-metric:vibes_are_good"));
+    assert.equal(c.chain.complete, false);
+    assert.equal(c.chain.closed, false);
+    reasons.push(c.post_merge_effect);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+
+  assert.equal(new Set(reasons).size, 4, `each cause must be its OWN reason (got ${JSON.stringify(reasons)})`);
+  for (const r of reasons) {
+    assert.match(String(r), /^not-evaluated:/, "every one of them is an explicit not-evaluated");
+    assert.doesNotMatch(String(r), /confirmed/);
+  }
+});
+
+test("AC2 write site: the filing template emits the NUMERIC prediction and the report's reader parses every field back", () => {
+  // ⛔ The write and read sites are pinned TOGETHER, exactly like the recurrence prediction: a template
+  // change the reader does not follow would file tasks whose prediction can only be `unparseable`.
+  const metric = {
+    reading_kind: "entities",
+    scope: "packages/quay/src",
+    reading_key: "entities:packages/quay/src",
+    value: 1204,
+    comparator: "<=",
+    target: 1200,
+    instrument: "architecture-analysis",
+    instrument_version: "typed-inventory",
+    provenance: ".quay/routine-findings.jsonl#scan-round:architecture-analysis-1796953097276",
+  };
+  const ctx = {
+    routine: "architecture-analysis", probe: "architecture-analysis", runId: "architecture-analysis-1",
+    carrier: ".quay/routine-findings.jsonl", ts: "2026-12-13T00:00:00.000Z",
+    taskId: "gap-routine-architecture-analysis-fixture-god-module",
+  };
+  const finding = {
+    id: "god-module-fixture", kind: "god-module", symbols: ["main"], files: ["plugin/scripts/a.ts"],
+    verdict: "confirmed", rationale: "fixture: one module is too large", suggestedAction: "split", subject: null,
+  };
+  const body = renderRoutineTaskBody(finding, ctx, { metric });
+  assert.match(body, /^## Effect Prediction$/m);
+  assert.match(body, /^- metric: architecture_metric_after_merge$/m);
+  assert.match(body, /^- reading_kind: entities$/m);
+  assert.match(body, /^- scope: packages\/quay\/src$/m);
+  assert.match(body, /^- comparator: <=$/m);
+  assert.match(body, /^- target: 1200$/m);
+  assert.match(body, /^- provenance: \.quay\/routine-findings\.jsonl#scan-round:architecture-analysis-1796953097276$/m);
+  // ⛔ the numeric form does NOT also emit the boolean `expected:` line — one prediction, one claim.
+  assert.doesNotMatch(body, /^- expected:/m);
+  assert.doesNotMatch(body, /^- metric: concept_recurs_after_merge$/m);
+
+  const root = tmpdir("template-metric");
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.writeFileSync(path.join(root, "tasks", `${ctx.taskId}.md`), body);
+  const read = readEffectPrediction(root, ctx.taskId);
+  assert.equal(read.state, "present", `the template's own output must be readable (got ${JSON.stringify(read)})`);
+  assert.deepEqual(read.prediction, {
+    metric: "architecture_metric_after_merge",
+    expected: null,
+    statement: read.prediction.statement,
+    recorded_at: "2026-12-13T00:00:00.000Z",
+    reading_kind: "entities", scope: "packages/quay/src", reading_key: "entities:packages/quay/src",
+    value: 1204, comparator: "<=", target: 1200,
+    instrument: "architecture-analysis", instrument_version: "typed-inventory",
+    provenance: ".quay/routine-findings.jsonl#scan-round:architecture-analysis-1796953097276",
+  });
+  assert.match(String(read.prediction.statement), /packages\/quay\/src/);
+  fs.rmSync(root, { recursive: true, force: true });
+
+  // BACKWARD COMPAT: without `opts.metric` the body keeps the recurrence prediction, byte for byte.
+  const plain = renderRoutineTaskBody(finding, ctx);
+  assert.match(plain, /^- metric: concept_recurs_after_merge$/m);
+  assert.match(plain, /^- expected: false$/m);
+  assert.doesNotMatch(plain, /architecture_metric_after_merge/);
+});
+
+test("the PORTFOLIO chain does not pretend a numeric metric was never scanned — it names the source it does not read", () => {
+  // The Portfolio chain reads no `scan-round` inventory at all. ⛔ Saying `no-scan-of-<routine>-ran` there
+  // would be a claim about the routine; the true statement is about THIS chain's carriers.
+  const fx = fixtureFinding({ laterTs: "2026-10-02T00:00:00.000Z", prediction: archMetricPrediction() });
+  const f = findingBy(runReport(fx.root).hosts[0], "open-semantic-discovery@2026-09-30T00:00:00.000Z#1");
+  assert.equal(f.effect.metric_effect.state, "not-evaluated");
+  assert.equal(f.effect.metric_effect.reason, notEvaluated("incompatible-source-scope:the-portfolio-projection-chain-reads-no-routine-scan-carrier"));
+  assert.equal(f.effect.kind, null);
+  assert.equal(f.chain.closed, false);
+  // …and the recurrence sub-reading is still carried, unchanged, beside it (AC1).
+  assert.equal(f.effect.recurrence.kind, "recurred-after-fix");
   fs.rmSync(fx.root, { recursive: true, force: true });
 });

@@ -32,6 +32,8 @@ import {
   RETRY_EXEMPTION_WINDOW_MS_DEFAULT,
   readTaskStatus,
   WORKER_OUTCOME_REL,
+  // gap-suite-refusal-counts-as-retryable-red — 重试预算豁免的单一真相源（判定 → 记账）。
+  retryExemptionDoesNotCount,
   // ── PROMPT-COMPACT（gap-prompt-compact-driver-retry-packet）────────────────────────────────
   WORKER_PACKET_SCHEMA,
   PACKET_SAFETY_BOUNDARY_MARKERS,
@@ -61,6 +63,16 @@ import {
   rmSafe,
   REPO_ROOT,
 } from "./helpers/worker-driver-harness.mjs";
+// gap-suite-refusal-counts-as-retryable-red — 真实机械 fan-in 的 hermetic 夹具（同一份 helper，
+// ⛔ 本文件不另抄一份 makeMechRepo/mechOpts）。
+import {
+  makeMechRepo,
+  mechOpts,
+  runMechanicalFanIn,
+  SUITE_LOG_NOT_RUN_PREFIX,
+} from "./helpers/worker-driver-fan-in-harness.mjs";
+import { WorkerPool } from "../scripts/worker-pool.ts";
+import { advanceRetryCap } from "../scripts/driver-filters.ts";
 
 // ── 夹具：真实的「归因不出」suite 日志（形状逐字取自第三方项目 quay-fleet 的两轮 fan-in 日志）──
 // 关键性质：没有任何 `__PERFILE__ … passed=false` 行 ⇒ failingTestFilesFromSuiteLog = [] ⇒
@@ -1096,4 +1108,198 @@ test("AC5（默认关闭）— 未显式开启时 workerPacketEnabled=false，wo
   const compact = workerPromptForTask("gap-pc-off", root);
   assert.notEqual(compact, buildWorkerPrompt("gap-pc-off", root), "开启后走 compact 渲染");
   assert.match(compact, /PACKET v1/, "compact 渲染带 packet 头");
+});
+
+// ══ gap-suite-refusal-counts-as-retryable-red ══════════════════════════════════════════════════════
+// 病：suite 被资源闸**拒绝**（runner 写 `SUITE-NOT-RUN branch=resource-gate-wait`，一条测试也没跑）被
+// fan-in 硬编码成 `outcome:"red"` ⇒ judgeRetryExemption 落 own-defect-counted ⇒ 计入该任务的重试预算
+// ⇒ 连续 3 次「机器太忙」就把任务机械翻成 needs-human（实测：某任务白等 306 分钟）。
+//
+// 本组测试的取舍（硬规则 4 推论三）：**先跑真实机械 fan-in**拿到真的 `mechanical_fan_in.refused`
+// 读数（不是手写一个 fixture 对象），再把它喂进生产判定（judgeRetryExemption / decideExitedNotLandedAction）
+// 与生产记账（WorkerPool 的注册表 + advanceRetryCap）——三段都是生产代码，测试只负责串起来。
+// ⛔ 真实第三方项目上的端到端观测仍是任务 DoD 里那条「待外部」的生产读数，fixture 不算它。
+
+const REFUSAL_MARKER_LINE =
+  `${SUITE_LOG_NOT_RUN_PREFIX} branch=resource-gate-wait ts=2026-12-11T06:04:07.000Z ` +
+  `reason="resource gate says WAIT — CPU 饥饿（some avg10 >= 60）" — no test was executed by this round`;
+
+/** 跑一次【真实】机械 fan-in，suite 被「资源闸拒绝」：runner 写 SUITE-NOT-RUN 标记行后 exit 1，
+ *  一条测试也没执行（与生产拒绝轮逐字同形：日志里只有那一行）。 */
+async function runRefusingFanIn(t, tag) {
+  const m = makeMechRepo(tag);
+  t.after(() => rmSafe(m.base));
+  const suiteLog = path.join(m.base, "suite.log");
+  const script = path.join(m.base, "refusing-suite.sh");
+  fs.writeFileSync(
+    script,
+    `#!/usr/bin/env bash\nprintf '%s\\n' '${REFUSAL_MARKER_LINE}' >> '${suiteLog}'\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  const r = await runMechanicalFanIn(mechOpts(m, `mf-${tag}`, { suiteCommand: ["bash", script] }));
+  return { m, r, suiteLog };
+}
+
+/** 生产形状的 exited-not-landed outcome（mechanical_fan_in 取真实 fan-in 结果逐字）。 */
+function refusedOutcome(ts, fanInResult, suiteLogBasename) {
+  return {
+    ts, task: "gap-a", final_state: "exited-not-landed", run_id: `r-${ts}`, session_id: "s",
+    mechanical_fan_in: { ...fanInResult, suiteLog: suiteLogBasename },
+  };
+}
+
+/** 把 judge/decide 的产物按 driver 的 normalizeWorkerOutcome 同形归一化（retryExempt 取同一实现）。 */
+function exitedNotLandedEvent(taskId, exemption, decision) {
+  return {
+    taskId,
+    finalState: "exited-not-landed",
+    exitedNotLanded: {
+      evaluated: true,
+      decisionKind: decision.kind,
+      decisionReason: decision.reason,
+      failingTestFiles: exemption.failingTestFiles ?? [],
+      deadlock: null,
+      retryExempt: retryExemptionDoesNotCount(exemption.verdict),
+      exemptionVerdict: exemption.verdict,
+      exemptionReason: exemption.reason ?? null,
+    },
+    quickDeath: null,
+    maxRetries: 3,
+    quickDeathMs: 50,
+  };
+}
+
+test("AC1 — 拒绝轮：fan-in 落结构化 refused、judge 返回 infra-refused-exempt、重试计数逐字不变", async (t) => {
+  const { m, r, suiteLog } = await runRefusingFanIn(t, "rcl-refused-ac1");
+  // ① 真实 fan-in 的结构化读数（AC1 的前半：`refused` 非空 + 分支名由既有解析器给出）
+  assert.equal(r.outcome, "red", "拒绝轮仍是 red（⛔ 不改进程/落地语义）");
+  assert.equal(r.step, "suite");
+  assert.ok(r.refused && typeof r.refused === "object", `mechanical_fan_in.refused 必须非空：${JSON.stringify(r.refused)}`);
+  assert.equal(r.refused.branch, "resource-gate-wait", "分支名由 extractSuiteNotRunMarker 给出（⛔ 第二个解析器）");
+  assert.match(r.refused.line, /SUITE-NOT-RUN/, "原始标记行逐字留证");
+
+  // ② 判定：拒绝轮 ⇒ infra-refused-exempt（基建事件，不是任务缺陷）
+  const root = makeGitRoot("rcl-refused-ac1-root");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const logText = fs.readFileSync(suiteLog, "utf8");
+  const logBase = writeSuiteLog(root, "fan-in-suite-gap-a-refused.log", logText);
+  const outcome = refusedOutcome(T0, r, logBase);
+  const j = judgeRetryExemption(root, "gap-a", outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "infra-refused-exempt", `拒绝轮必须独立取值：${j.verdict} / ${j.reason}`);
+  assert.match(j.reason, /resource-gate-wait/, "判词点名被哪条闸拒的");
+  assert.equal(retryExemptionDoesNotCount(j.verdict), true, "该 verdict 明确不计入重试预算");
+
+  const d = decideExitedNotLandedAction(root, "gap-a", outcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "count-and-retry", "沿用既有通道（⛔ 进 stop-terminal / needs-human）");
+
+  // ③ 记账：生产处理单元不对该事件声明 retryAdvance ⇒ advanceRetryCap 不被调用 ⇒ 计数逐字相等
+  const pool = new WorkerPool();
+  const state = { counts: new Map([["gap-a", 2]]), needsHuman: new Set() };
+  const before = state.counts.get("gap-a");
+  const reports = pool.dispatchOutcome(exitedNotLandedEvent("gap-a", j, d));
+  const retryIds = reports.flatMap((rep) => rep.transition.retryAdvance?.taskIds ?? []);
+  for (const id of retryIds) advanceRetryCap(state, [id], 3);
+  assert.deepEqual(retryIds, [], `没有任何处理单元为该事件声明 retryAdvance：${JSON.stringify(reports)}`);
+  assert.equal(state.counts.get("gap-a"), before, "计数与注入前逐字相等（2 ⇒ 2）");
+  assert.equal(pool.needsHuman("gap-a"), false, "不翻 needs-human");
+  assert.equal(reports.every((rep) => rep.needsHumanResults.length === 0), true, "没有任何 needs-human 落地");
+});
+
+test("AC2（正对照）— 真 suite 红（无拒绝标记）仍走 own-defect-counted，连续计数 +1", async (t) => {
+  // ① 真实 fan-in：suite 真跑了且真红（有失败文件 + AssertionError），⛔ 不发拒绝标记。
+  const m = makeMechRepo("rcl-realred-ac2");
+  t.after(() => rmSafe(m.base));
+  const r = await runMechanicalFanIn(mechOpts(m, "mf-rcl-realred-ac2", {
+    suiteCommand: ["bash", "-c",
+      "echo '__PERFILE__ duration_ms=10 plugin/test/some.test.mjs passed=false end_ms=1'; " +
+      "echo '  AssertionError [ERR_ASSERTION]: probe must be alive'; exit 1"],
+  }));
+  assert.equal(r.outcome, "red");
+  assert.equal(r.refused, null, "真跑且真红 ⇒ refused 为 null（⛔ 豁免不得扩大到真红）");
+
+  // ② 判定：失败文件落在本任务 Touches ⇒ own-defect-counted（既有取值，逐字不变）
+  const root = makeGitRoot("rcl-realred-ac2-root");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["plugin/test/some.test.mjs"]);
+  const logText = r.suiteLog
+    ? fs.readFileSync(path.join(m.base, "suite.log"), "utf8")
+    : ATTRIBUTABLE_LOG;
+  const logBase = writeSuiteLog(root, "fan-in-suite-gap-a-realred.log", logText);
+  const outcome = refusedOutcome(T1, r, logBase);
+  const j = judgeRetryExemption(root, "gap-a", outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "own-defect-counted", `真红必须照常计数：${j.verdict} / ${j.reason}`);
+  assert.equal(retryExemptionDoesNotCount(j.verdict), false, "真红不在豁免臂内");
+
+  const d = decideExitedNotLandedAction(root, "gap-a", outcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "count-and-retry");
+
+  // ③ 记账：处理单元照常声明 retryAdvance ⇒ advanceRetryCap 计数 +1
+  const pool = new WorkerPool();
+  const state = { counts: new Map([["gap-a", 1]]), needsHuman: new Set() };
+  const before = state.counts.get("gap-a");
+  const reports = pool.dispatchOutcome(exitedNotLandedEvent("gap-a", j, d));
+  const retryIds = reports.flatMap((rep) => rep.transition.retryAdvance?.taskIds ?? []);
+  assert.deepEqual(retryIds, ["gap-a"], "真红仍由既有处理单元声明 retryAdvance");
+  for (const id of retryIds) advanceRetryCap(state, [id], 3);
+  assert.equal(state.counts.get("gap-a"), before + 1, "连续计数 +1（1 ⇒ 2）");
+});
+
+test("AC3（集成）— 连续 3 次拒绝：round 记录 needs_human 为空、status 仍 ready、3 条 infra-refused-exempt", async (t) => {
+  const { m, r, suiteLog } = await runRefusingFanIn(t, "rcl-refused-ac3");
+  assert.ok(r.refused, "夹具前置：这是拒绝轮");
+  const logText = fs.readFileSync(suiteLog, "utf8");
+
+  const root = makeGitRoot("rcl-refused-ac3-root");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const pool = new WorkerPool();
+  const rounds = [];
+  for (let i = 0; i < 3; i++) {
+    const ts = new Date(NOW - (3 - i) * 60_000).toISOString();
+    const logBase = writeSuiteLog(root, `fan-in-suite-gap-a-r${i}.log`, logText);
+    const outcome = refusedOutcome(ts, r, logBase);
+    // 生产载体：每轮一条 exited-not-landed（下一轮的「历史」就是它）
+    fs.appendFileSync(path.join(root, WORKER_OUTCOME_REL), JSON.stringify(outcome) + "\n", "utf8");
+    const j = judgeRetryExemption(root, "gap-a", outcome, { nowMs: NOW });
+    const d = decideExitedNotLandedAction(root, "gap-a", outcome, j, { nowMs: NOW });
+    const reports = pool.dispatchOutcome(exitedNotLandedEvent("gap-a", j, d), { root });
+    assert.equal(reports.some((rep) => rep.needsHumanResults.length > 0), false, `第 ${i + 1} 轮不得落 needs-human`);
+    rounds.push(computeWorkerRoundRecord({
+      round: i + 1, runId: `r${i}`, pid: 1, at: ts, action: "worker-finished",
+      inFlight: 0, pool: 1, stopReason: null, coldStartInflight: [],
+      retryExemptions: [{
+        task: "gap-a", verdict: j.verdict, reason: j.reason,
+        failingTestFiles: j.failingTestFiles ?? [], recurredTasks: j.recurredTasks ?? [],
+      }],
+    }));
+  }
+
+  assert.equal(readTaskStatus(root, "gap-a"), "ready", "连续 3 次拒绝后任务仍在 ready（⛔ 被机械翻 needs-human）");
+  assert.deepEqual(rounds.flatMap((rec) => rec.needs_human), [], "round 记录的 needs_human 为空");
+  const exemptions = rounds.flatMap((rec) => rec.retry_exemptions ?? []);
+  assert.equal(exemptions.length, 3, "三轮各留一条具名记录（生产载体可查）");
+  assert.equal(
+    exemptions.every((e) => e.verdict === "infra-refused-exempt"), true,
+    `三轮都必须是 infra-refused-exempt：${JSON.stringify(exemptions.map((e) => e.verdict))}`,
+  );
+  assert.equal(pool.needsHuman("gap-a"), false, "内存 latch 也未翻转");
+});
+
+test("AC1/AC3（取假的负控制）— 拒绝行存在但分支名读不出 ⇒ 仍 own-defect-counted（⛔ 不和「已豁免」同形）", async (t) => {
+  const root = makeGitRoot("rcl-refused-nobranch");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, "gap-a", ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const logBase = writeSuiteLog(root, "fan-in-suite-gap-a-nobranch.log",
+    `${SUITE_LOG_NOT_RUN_PREFIX} ts=2026-12-11T06:04:07.000Z reason="no branch field" — no test was executed by this round`);
+  const outcome = {
+    ts: T0, task: "gap-a", final_state: "exited-not-landed", run_id: "r", session_id: "s",
+    mechanical_fan_in: {
+      outcome: "red", step: "suite", suiteLog: logBase,
+      refused: { branch: null, line: `${SUITE_LOG_NOT_RUN_PREFIX} ts=2026-12-11T06:04:07.000Z` },
+    },
+  };
+  const j = judgeRetryExemption(root, "gap-a", outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "own-defect-counted", "读不懂分支名 ⇒ fail-closed 计数（硬规则 3b）");
+  assert.equal(retryExemptionDoesNotCount(j.verdict), false, "⛔ 不得落进豁免臂");
 });

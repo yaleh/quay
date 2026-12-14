@@ -90,6 +90,14 @@ export interface FilterContext {
    *  ⛔ 读控制态的方向是 fail-closed：载体读失败/解析失败 ⇒ `readControlState` 给 `relax_halted:true`
    *  ⇒ 阻塞（宁可不放宽，硬规则 3b）。 */
   relaxHalted?: boolean;
+  /** gap-ff-retry-touches-state-relaxation：候选的**实际 merge target** 解析器（`"develop"` /
+   *  `"goal/<GOAL-NNN>"`）。由调用方（`worker-driver.ts` 的派发环）经 `resolveTaskMergeTarget`
+   *  ——goal 分支 mergeTarget 的**单一解析函数**——带入；⛔ 本文件自己去解析会在 driver-filters 里
+   *  长出第二份 goal 解析链（值环也禁止：`worker-driver.ts` 已 import 本文件）。
+   *  缺省（未接线）⇒ 按 `"develop"`：这正是 `resolveTaskMergeTarget` 对「无 `goal_ac`」任务给出的
+   *  缺省，故它与生产读数同值。**返回值 `null` = 该候选的 merge target 读不出** ⇒ ff-retry 资格
+   *  fail-closed 阻塞（⛔ 缺值不得回落成 develop——硬规则 6/3b）。 */
+  mergeTargetFor?: (taskId: string) => string | null;
 }
 
 /** 构造缺省上下文（inFlight/retryExhausted 空集），调用方按需覆盖。 */
@@ -288,6 +296,16 @@ export type RelaxCondition = (typeof RELAX_CONDITIONS)[number];
  *     它排在**最前**，因为问题不同：它不是「这个候选能不能放宽」的一条判据，而是「放宽这件事本身
  *     还开不开放」。排在后面会让一次已被收回的放宽先跑完其余判据再被否掉，读起来像「候选不合格」——
  *     那正是硬规则 3b 禁止的形状混淆。
+ *  gap-ff-retry-touches-state-relaxation 再追加一条：
+ *   · `overlap-shared` —— 重叠面**不在** `shared_files` 白名单时，live 只剩**一条**允许已知 overlap 的
+ *     依据：该候选在 `worker-outcome.jsonl` 里的**最新一条** outcome 是 `exited-not-landed` ∧
+ *     `mechanical_fan_in.outcome="red"` ∧ `step="ff"`，且 `task/<id>` 相对**实际 merge target** 仍有
+ *     提交（`ffRetryRelaxEligible`）。它**不是**对既有哪些 live 判据的放松，而是把 live 的放行面
+ *     收窄到「正在重试落地的 ff-failure 任务」——一次宽泛的 live 放松正是生产回滚的触发条件
+ *     （finding `gap-fan-in-ff-failure-touches-starvation` §三 B 的回滚记录）。等待 / 名额 / 不连锁 /
+ *     `never_relax` / `relax_halted` 等保护**一条都不绕过**。
+ *  同一条件 id 在 off/shadow 的**标注**词表里早已存在（那里读 `shared_files` 白名单）；live 这一格
+ *  读的是「白名单 ∨ ff-retry 资格」——`shared_files` 短路仍排在它之前且行为逐字不变。
  *  同名条件 `not-never-relax` 在两态的**读法不同**（live 读重叠**文件**对名单 glob；shadow 沿用
  *  AC-365 落地的「候选 id 在名单内」），差异见 `judgeLiveRelax` 的注释与本条 Evidence。 */
 export const LIVE_RELAX_CONDITIONS = [
@@ -297,6 +315,7 @@ export const LIVE_RELAX_CONDITIONS = [
   "overlap-known",
   "relaxed-ledger-readable",
   "not-never-relax",
+  "overlap-shared",
   "waited-enough",
   "quota-available",
   "blocker-not-relaxed",
@@ -461,6 +480,18 @@ function judgeLiveRelax(id: string, state: RelaxRoundState, ctx: FilterContext):
   if (overlapsAllShared(overlaps, state.config.shared_files)) {
     return { wouldRelax: true, relaxBlockedBy: null, relaxed: false };
   }
+
+  // ⑥' overlap-shared（gap-ff-retry-touches-state-relaxation）—— 白名单不覆盖这组重叠时，live 允许
+  //     「已知 overlap」的**唯一**另一条依据 = 该候选确实是**正在重试落地的 ff-failure 任务**：
+  //       · `worker-outcome.jsonl` 里该 task 的**最新一条** outcome 是 `exited-not-landed` ∧
+  //         `mechanical_fan_in.outcome="red"` ∧ `step="ff"`（⛔ 不是「在 exited-not-landed 子集里最新」
+  //         —— 更早的 ff 失败之后若已 `completed` 或换了失败步，就不再是「正在重试 ff」）；
+  //       · `task/<id>` 相对该任务**实际 merge target** 仍有提交（`taskBranchAheadOf`）。
+  //     任一环读不出（无 outcome 载体 / git 读失败 / merge target 解析不出）⇒ **不足资格**（fail-closed，
+  //     硬规则 3b：读不懂不得与合格同形）。它只替代白名单这一格：等待 / 名额 / 不连锁 / `never_relax` /
+  //     `relax_halted` 全部照旧（后面的 ⑦⑧⑨ 与⓪⑤一条不改）。
+  const mergeTarget = ctx.mergeTargetFor ? ctx.mergeTargetFor(id) : "develop";
+  if (!ffRetryRelaxEligible(ctx.root, id, mergeTarget)) return blocked("overlap-shared");
 
   // ⑦ waited-enough（AC-366(a)）—— 读不到（该任务在 status-events 账本无 `to:"ready"`）⇒ 条件为假。
   //    ⛔ 不 `?? 0`、⛔ 不 `?? Infinity`（缺值与「等了 0 分钟」「等到天荒地老」都不同形）。
@@ -1660,6 +1691,90 @@ export function exitedNotLandedAttempts(root: string, taskId: string): ExitedNot
 export function lastExitedNotLandedReason(root: string, taskId: string): string | null {
   const attempts = exitedNotLandedAttempts(root, taskId);
   return attempts.length > 0 ? attempts[attempts.length - 1].reason : null;
+}
+
+// ── ff-retry 状态资格（gap-ff-retry-touches-state-relaxation）──────────────────────────────────────
+//
+// WHY 是一个**新 reader** 而不是复用 `exitedNotLandedAttempts`：那个 reader 只投影
+// `final_state === "exited-not-landed"` 的**子集**，于是「更早 ff 失败、后来 completed」在它眼里与
+// 「正在重试 ff」同形（子集里最新那条仍是 ff）。本资格要求的是**该 task 在正本里的最新一行**——
+// 两者是不同的量（硬规则 3b：把「曾经 ff 失败」当成「现在是 ff 失败」会让一次已落地的任务继续吃
+// 放宽名额）。⛔ 也不靠 failure_reason 文本猜步骤（step 是结构化字段）。
+
+/** 该 task 在 `.quay/worker-outcome.jsonl` 里的**最新一条** outcome 的投影（三态：读得到 / 读不到）。
+ *  `null` = 没有该 task 的记录**或**载体不可读（硬规则 6：缺值 = 未查，调用方一律按「不足资格」处理）。
+ *  行序 = 时间序（与 `exitedNotLandedAttempts` 同一读法，⛔ 不新增第二份 jsonl 解析器）。 */
+export interface LatestWorkerOutcome {
+  ts: string | null;
+  /** `final_state`（词表见 `FINAL_STATES`）；缺/非字符串 ⇒ null（⛔ 不当成「completed」）。 */
+  finalState: string | null;
+  /** `mechanical_fan_in.outcome`（`landed` / `landed-already` / `red`）；无该键 ⇒ null。 */
+  fanInOutcome: string | null;
+  /** `mechanical_fan_in.step`（`ff` / `suite` / `merge-develop` / …）；无该键 ⇒ null。 */
+  fanInStep: string | null;
+}
+
+export function latestWorkerOutcome(root: string, taskId: string): LatestWorkerOutcome | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, WORKER_OUTCOME_REL), "utf8");
+  } catch {
+    return null;
+  }
+  let latest: LatestWorkerOutcome | null = null;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let rec: { task?: unknown; final_state?: unknown; ts?: unknown; mechanical_fan_in?: unknown };
+    try {
+      rec = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (rec.task !== taskId) continue;
+    const mfi = rec.mechanical_fan_in as { outcome?: unknown; step?: unknown } | undefined;
+    latest = {
+      ts: typeof rec.ts === "string" ? rec.ts : null,
+      finalState: typeof rec.final_state === "string" ? rec.final_state : null,
+      fanInOutcome: mfi && typeof mfi.outcome === "string" ? mfi.outcome : null,
+      fanInStep: mfi && typeof mfi.step === "string" ? mfi.step : null,
+    };
+  }
+  return latest;
+}
+
+/** `task/<id>` 相对 `mergeTarget` 是否有提交（三态，与 `taskBranchHasCommits` 同形）。
+ *  `git log <mergeTarget>..task/<id>` 非空 ⇒ true；空 ⇒ false；读失败（目标分支/任务分支不存在、
+ *  非 git 仓库、spawn 错误）⇒ **null**（读不懂 ≠ 零提交——硬规则 3b）。
+ *  ⛔ 目标分支是**参数**（`gap-ff-retry-touches-state-relaxation`：goal 分支任务的实际 merge target
+ *  不是 develop；把它写死会让「领先 develop」冒充「领先落地目标」）。`taskBranchHasCommits` 是本函数
+ *  在 `mergeTarget="develop"` 上的薄委托（单一实现，⛔ 不各写一份 git log）。 */
+export function taskBranchAheadOf(root: string, taskId: string, mergeTarget: string): boolean | null {
+  try {
+    const out = execFileSync("git", ["-C", root, "log", `${mergeTarget}..task/${taskId}`, "--oneline"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return String(out ?? "").trim().length > 0;
+  } catch {
+    return null;
+  }
+}
+
+/** ff-retry 状态资格（= live 的 `overlap-shared` 那一格在重叠不在白名单时的**唯一**替代依据）。
+ *  合取（任一读不出/不成立 ⇒ `false`，即**不放行**——fail-closed）：
+ *   ① `mergeTarget` 非空（解析不出 ⇒ 无资格，⛔ 不回落 develop）；
+ *   ② 该 task 正本里**最新一条** outcome 是 `exited-not-landed`；
+ *   ③ 该条 outcome 的 `mechanical_fan_in.outcome === "red"` ∧ `step === "ff"`（结构化字段，⛔ 不猜文本）；
+ *   ④ `task/<id>` 相对该 merge target 仍有提交（`taskBranchAheadOf === true`）。
+ *  ⛔ 本函数只**读**（worker-outcome + git），不写盘、无缓存——判定在派发那一刻取新鲜读数。 */
+export function ffRetryRelaxEligible(root: string, taskId: string, mergeTarget: string | null): boolean {
+  if (typeof mergeTarget !== "string" || mergeTarget.trim() === "") return false;
+  const latest = latestWorkerOutcome(root, taskId);
+  if (latest === null) return false;
+  if (latest.finalState !== "exited-not-landed") return false;
+  if (latest.fanInOutcome !== "red" || latest.fanInStep !== "ff") return false;
+  return taskBranchAheadOf(root, taskId, mergeTarget.trim()) === true;
 }
 
 // ── needs-human 成因类枚举【已退役】（gap-retire-needs-human-cause-enumeration，2026-09-20）─────

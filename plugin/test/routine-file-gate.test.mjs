@@ -58,6 +58,10 @@ import {
   resolveTaskCliEntry,
   recurrenceOrder,
   renderRoutineTaskBody,
+  renderArchitectureMetricPredictionLines,
+  ARCHITECTURE_METRIC_KINDS,
+  ARCHITECTURE_METRIC_COMPARATORS,
+  ARCHITECTURE_INSTRUMENT_VERSIONS,
   repeatRejectionDecision,
   repeatRejectionMarkerLine,
   REPEAT_REJECTION_ROUNDS,
@@ -1076,4 +1080,70 @@ test("㉕ god-package recurrenceByKey replay: the three production runIds count 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ── ㉖ THE NUMERIC ARCHITECTURE-METRIC PREDICTION'S WRITE SIDE (task gap-routine-effect-metric-postmerge)
+//
+// The filing template is the ONLY artifact that exists before a fix lands, so it is where a falsifiable
+// numeric prediction is written. Its write side is FAIL-CLOSED: an out-of-vocabulary kind/comparator/
+// instrument generation or a non-finite number THROWS at filing time instead of writing a section the
+// report can only call `unparseable` — a producer bug must be loud when it happens, not silent at
+// judgement time (硬规则 3b).
+
+test("㉖ the numeric prediction's renderer is fail-closed: every vocabulary can take a false value", () => {
+  const base = {
+    reading_kind: "entities", scope: "packages/quay/src", reading_key: "entities:packages/quay/src",
+    value: 1204, comparator: "<=", target: 1200,
+    instrument: "architecture-analysis", instrument_version: "typed-inventory",
+    provenance: ".quay/routine-findings.jsonl#scan-round:architecture-analysis-1",
+  };
+  // the positive control: a well-formed prediction renders, and every line the reader parses is present.
+  const lines = renderArchitectureMetricPredictionLines(base);
+  assert.deepEqual(lines, [
+    "- metric: architecture_metric_after_merge",
+    "- reading_kind: entities",
+    "- scope: packages/quay/src",
+    "- reading_key: entities:packages/quay/src",
+    "- value: 1204",
+    "- comparator: <=",
+    "- target: 1200",
+    "- instrument: architecture-analysis",
+    "- instrument_version: typed-inventory",
+    "- provenance: .quay/routine-findings.jsonl#scan-round:architecture-analysis-1",
+  ]);
+  // ⛔ the optional halves are OMITTED (not written empty): a `- instrument_version: ` line would read
+  //    back as a pinned empty generation.
+  assert.equal(renderArchitectureMetricPredictionLines({ ...base, instrument_version: null, reading_key: null }).some((l) => /instrument_version|reading_key/.test(l)), false);
+
+  const throws = (over, what) => assert.throws(() => renderArchitectureMetricPredictionLines({ ...base, ...over }), /renderArchitectureMetricPredictionLines/, what);
+  throws({ reading_kind: "lines-of-code" }, "a kind outside the closed vocabulary");
+  throws({ comparator: "~" }, "a tolerant comparator (≈/~ would make `refuted` unreachable)");
+  throws({ instrument_version: "schroedingers-instrument" }, "a generation outside the closed vocabulary");
+  throws({ value: Number.NaN }, "NaN is not a reading");
+  throws({ target: Number.POSITIVE_INFINITY }, "an infinite target cannot be reached");
+  throws({ scope: "  " }, "an empty logical scope cannot be re-checked");
+  throws({ instrument: "" }, "an unnamed instrument is not a provenance");
+  throws({ provenance: "" }, "a number with no provenance cannot be re-checked");
+  // the vocabularies themselves are closed and enumerable (the reader rejects anything outside them).
+  assert.deepEqual([...ARCHITECTURE_METRIC_KINDS], ["files", "entities", "functions", "relations", "packages", "duplicate-groups"]);
+  assert.deepEqual([...ARCHITECTURE_METRIC_COMPARATORS], ["<", "<=", ">", ">=", "==", "!="]);
+  assert.deepEqual([...ARCHITECTURE_INSTRUMENT_VERSIONS], ["typed-inventory", "legacy-bare", "mixed"]);
+});
+
+test("㉖ the filing template takes the numeric prediction as an OPT-IN: the default body is the recurrence prediction, unchanged", () => {
+  const ctx = {
+    routine: "semantic-dedup-scan", probe: "semantic-dedup-scan", runId: "semantic-dedup-scan-1",
+    carrier: ".quay/routine-findings.jsonl", ts: "2026-10-22T00:00:00.000Z", taskId: "gap-routine-semantic-dedup-scan-twin-symbols",
+  };
+  const finding = { id: "twin-symbols", kind: "same-symbol-multi-file", symbols: ["walk"], files: ["plugin/scripts/a.ts"], verdict: "real-duplication", rationale: "r", suggestedAction: "extract", subject: "walk-family" };
+  const body = renderRoutineTaskBody(finding, ctx, {
+    metric: { reading_kind: "duplicate-groups", scope: "plugin/scripts", value: 41, comparator: "<=", target: 40, instrument: "semantic-dedup-scan", provenance: ".quay/routine-findings.jsonl#scan-round:semantic-dedup-scan-1" },
+  });
+  assert.match(body, /^- metric: architecture_metric_after_merge$/m);
+  assert.match(body, /^- reading_kind: duplicate-groups$/m);
+  assert.match(body, /^- recorded_at: 2026-10-22T00:00:00.000Z$/m, "recorded_at is the FILING round's ts — before any merge");
+  // the recurrence prediction is the DEFAULT (opt-out, not opt-in) — every already-filed task and every
+  // producer that computes no metric keeps writing exactly what it wrote before.
+  const plain = renderRoutineTaskBody(finding, ctx);
+  assert.match(plain, /^- metric: concept_recurs_after_merge$/m);
 });

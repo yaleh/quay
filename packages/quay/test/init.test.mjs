@@ -685,39 +685,132 @@ test("profiles carrier: the inline template IS the shipped carrier byte-for-byte
   );
 });
 
-// ── the USER-SPACE host surface (2026-12-07 decision) ───────────────────────────────────────────────
-// The quay MCP server is supplied ONCE at USER scope by the installed host plugin. `quay init` writes
-// NO project-scoped `.codex/config.toml` — that table is a second, drifting server definition that
-// create-if-absent can never converge — and no `default_tools_approval_mode`. What init DOES lay is
-// `.agents/skills/` (the agy workspace FALLBACK, empty unless `--agents-skills`) and `AGENTS.md` (the
-// resident guide, single-sourced: byte-identical to `plugin/.codex/AGENTS.md`).
+// ── the HOST surface (2026-12-07 user-space decision, RECONCILED by AC-932 2026-12-14) ─────────────
+// The quay MCP server is supplied ONCE at USER scope by the installed host plugin, and `quay init`
+// NEVER re-declares it: no `command`/`args`, no `default_tools_approval_mode`. What it lays is
+// `.agents/skills/` (the agy workspace FALLBACK, empty unless `--agents-skills`), `AGENTS.md` (the
+// resident guide, single-sourced: byte-identical to `plugin/.codex/AGENTS.md`), and — CONDITIONALLY —
+// a minimal `.codex/config.toml`:
+//   arm A (a user-level quay MCP exists) ⇒ NO project file at all;
+//   arm B (no user-level quay MCP)      ⇒ the file, carrying ONLY `mcp.projectAllowedKeys` from
+//                                          `plugin/hosts.json` (a project-relative `cwd`) and never a
+//                                          `command`/`args` pair.
+// Both arms are driven through a fixture HOME / CODEX_HOME, so the reading is the SAME on every
+// machine (an ambient developer config cannot decide which arm runs).
 
-test("host surface: CLOSED_SET_ITEMS carries AGENTS.md + .agents/skills, NOT .codex/config.toml", () => {
-  for (const item of [".agents/skills", "AGENTS.md"]) {
-    assert.ok(CLOSED_SET_ITEMS.includes(item), `CLOSED_SET_ITEMS must include ${item}`);
-  }
-  assert.ok(
-    !CLOSED_SET_ITEMS.includes(".codex/config.toml"),
-    "a project-scoped Codex config is not an init laydown (2026-12-07 user-space decision)"
+const HOSTS_JSON = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "..", "..", "plugin", "hosts.json"), "utf8"));
+const CODEX_PROJECT_ALLOWED_KEYS = HOSTS_JSON.hosts.codex.mcp.projectAllowedKeys;
+
+/** A fixture HOME whose user-level Codex config ENABLES the quay plugin — arm A's input. */
+function codexHomeWithUserLevelQuay(tag) {
+  const home = makeTmpDir(`quay-init-codex-a-${tag}-`);
+  const codexHome = path.join(home, ".codex");
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.writeFileSync(
+    path.join(codexHome, "config.toml"),
+    ['[marketplaces.quay-local]', 'source = "/fixture/quay-marketplace"', '', '[plugins."quay@quay-local"]', "enabled = true", ""].join("\n"),
+    "utf8"
   );
-});
+  return { HOME: home, CODEX_HOME: codexHome };
+}
 
-test("host surface: quay init lays .agents/skills/ + AGENTS.md and NO .codex/config.toml", () => {
-  const dir = tmpDir("host-surface");
-  runQuay(["init"], dir);
+/** A fixture HOME with NO user-level quay MCP — arm B's input. */
+function codexHomeWithoutUserLevelQuay(tag) {
+  const home = makeTmpDir(`quay-init-codex-b-${tag}-`);
+  const codexHome = path.join(home, ".codex");
+  fs.mkdirSync(codexHome, { recursive: true });
+  return { HOME: home, CODEX_HOME: codexHome };
+}
 
-  const cfg = path.join(dir, ".codex", "config.toml");
-  assert.ok(!fs.existsSync(cfg), "quay init must not write a project-scoped .codex/config.toml");
+/** Run `quay init` with an explicit HOME / CODEX_HOME (the arm's input). */
+function runQuayWithHome(args, cwd, homeEnv) {
+  return execFileSync("node", [quayBin, ...args], { encoding: "utf8", cwd, env: { ...process.env, ...homeEnv } });
+}
+
+/** The `key = value` assignments inside the `[mcp_servers.quay]` table (empty when the table is absent). */
+function codexQuayTableKeys(text) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "[mcp_servers.quay]");
+  if (start === -1) return null;
+  const keys = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*\[/.test(line)) break;
+    const m = line.match(/^\s*([A-Za-z0-9_-]+)\s*=/);
+    if (m) keys.push(m[1]);
+  }
+  return keys;
+}
+
+/** The host-doctor JSON report for `codex` against a workspace/home pair. */
+function hostDoctorCodex(workspace, home) {
+  const doctor = path.resolve(__dirname, "..", "..", "..", "plugin", "scripts", "host-doctor.ts");
+  const r = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", doctor, "--json", "--workspace", workspace, "--home", home, "--host", "codex"],
+    { encoding: "utf8", env: { ...process.env, HOME: home, CODEX_HOME: path.join(home, ".codex") }, timeout: 120_000 }
+  );
+  const report = JSON.parse(r.stdout);
+  const host = report.hosts.find((h) => h.host === "codex");
+  return Object.fromEntries(host.checks.map((c) => [c.name, c.state]));
+}
+
+test("AC-932 arm A: a user-level quay MCP ⇒ init writes NO project .codex/config.toml, and host-doctor's consumerProjectMcp passes", () => {
+  const env = codexHomeWithUserLevelQuay("a");
+  const dir = tmpDir("ac-932-arm-a");
+  runQuayWithHome(["init"], dir, env);
+
+  assert.ok(
+    !fs.existsSync(path.join(dir, ".codex", "config.toml")),
+    "with a user-level quay MCP the project must re-declare nothing — no .codex/config.toml"
+  );
   const skills = path.join(dir, ".agents", "skills");
   assert.ok(fs.existsSync(skills) && fs.statSync(skills).isDirectory(), ".agents/skills must be a directory");
-  assert.deepEqual(fs.readdirSync(skills), [], ".agents/skills must be EMPTY by default (agy workspace fallback)");
+  const agents = path.join(dir, "AGENTS.md");
+  assert.ok(fs.existsSync(agents) && fs.statSync(agents).isFile(), "AGENTS.md must be a file");
+  const guide = fs.readFileSync(agents, "utf8");
+  assert.match(guide, /supplied ONCE at user scope/, "AGENTS.md must say the MCP server is user-scoped");
+  assert.match(guide, /\/quay-task-operator/, "AGENTS.md must carry agy's slash invocation syntax");
+  assert.match(guide, /default_tools_approval_mode/, "AGENTS.md must say the approval key is deliberately absent");
+
+  const states = hostDoctorCodex(dir, env.HOME);
+  assert.equal(states["codex.consumerProjectMcp"], "passed", "no project file is the desired consumer state — an explicit pass");
+});
+
+test("AC-932 arm B: no user-level quay MCP ⇒ init lays a cwd-only .codex/config.toml with allowed keys only", () => {
+  const env = codexHomeWithoutUserLevelQuay("b");
+  const dir = tmpDir("ac-932-arm-b");
+  runQuayWithHome(["init"], dir, env);
+
+  const cfgPath = path.join(dir, ".codex", "config.toml");
+  assert.ok(fs.existsSync(cfgPath) && fs.statSync(cfgPath).isFile(), ".codex/config.toml must be laid when the user level has no quay MCP");
+  const text = fs.readFileSync(cfgPath, "utf8");
+
+  const keys = codexQuayTableKeys(text);
+  assert.ok(keys !== null, "the file must carry a [mcp_servers.quay] table");
+  assert.ok(keys.length > 0, "the table must carry at least the cwd key");
+  for (const k of keys) {
+    assert.ok(CODEX_PROJECT_ALLOWED_KEYS.includes(k), `key ${k} is not in plugin/hosts.json mcp.projectAllowedKeys (${CODEX_PROJECT_ALLOWED_KEYS})`);
+  }
+  assert.ok(!/^\s*(command|args)\s*=/m.test(text), "⛔ the project config must NOT re-declare the server (command/args)");
+  const cwd = text.match(/^\s*cwd\s*=\s*"([^"]*)"/m)?.[1];
+  assert.ok(typeof cwd === "string" && cwd !== "", "cwd must be declared");
+  assert.ok(path.isAbsolute(cwd) === false, "cwd must be project-relative, never an absolute host path");
+  assert.ok(fs.statSync(path.resolve(dir, cwd)).isDirectory(), `cwd ${JSON.stringify(cwd)} must resolve to a directory from the project root`);
+
+  const skills = path.join(dir, ".agents", "skills");
+  assert.ok(fs.existsSync(skills) && fs.statSync(skills).isDirectory(), ".agents/skills must be a directory");
   const agents = path.join(dir, "AGENTS.md");
   assert.ok(fs.existsSync(agents) && fs.statSync(agents).isFile(), "AGENTS.md must be a file");
 
-  const text = fs.readFileSync(agents, "utf8");
-  assert.match(text, /supplied ONCE at user scope/, "AGENTS.md must say the MCP server is user-scoped");
-  assert.match(text, /\/quay-task-operator/, "AGENTS.md must carry agy's slash invocation syntax");
-  assert.match(text, /default_tools_approval_mode/, "AGENTS.md must say the approval key is deliberately absent");
+  const states = hostDoctorCodex(dir, env.HOME);
+  assert.equal(states["codex.consumerProjectMcp"], "passed", "a cwd-only project table does not re-declare the server");
+  assert.equal(states["codex.workspaceCwd"], "passed", "the declared cwd must resolve");
+});
+
+test("host surface: CLOSED_SET_ITEMS carries .codex/config.toml + AGENTS.md + .agents/skills", () => {
+  for (const item of [".codex/config.toml", ".agents/skills", "AGENTS.md"]) {
+    assert.ok(CLOSED_SET_ITEMS.includes(item), `CLOSED_SET_ITEMS must include ${item}`);
+  }
 });
 
 test("host surface: --agents-skills writes symlinks; the default writes none", () => {
@@ -741,17 +834,25 @@ test("host surface: --agents-skills writes symlinks; the default writes none", (
   }
 });
 
-test("host surface: --auto-commit-confirm commits the closed set (AGENTS.md; no .codex/config.toml)", () => {
+test("host surface: --auto-commit-confirm commits the closed set (AGENTS.md + the cwd-only .codex/config.toml)", () => {
+  // Arm B (no user-level quay MCP) so the conditional member is actually written and staged — the
+  // auto-commit staging loop is DERIVED from CLOSED_SET_ITEMS, and this is the arm that proves it.
+  const env = codexHomeWithoutUserLevelQuay("autocommit");
   const dir = tmpDir("host-autocommit");
   const g = (args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
   g(["init", "-q", "-b", "main"]);
   g(["config", "user.name", "init-test"]);
   g(["config", "user.email", "init@example.com"]);
-  const out = runQuayAllowFail(["init", "--root", dir, "--auto-commit-confirm"], dir);
+  let out;
+  try {
+    out = { stdout: runQuayWithHome(["init", "--root", dir, "--auto-commit-confirm"], dir, env), exitCode: 0 };
+  } catch (err) {
+    out = { stdout: err.stdout ?? "", stderr: err.stderr ?? "", exitCode: err.status ?? 1 };
+  }
   assert.equal(out.exitCode, 0, out.stderr ?? out.stdout);
   const tracked = g(["ls-files"]).split("\n");
   assert.ok(tracked.includes("AGENTS.md"), "auto-commit must track AGENTS.md");
-  assert.ok(!tracked.includes(".codex/config.toml"), "the closed set no longer stages a project-scoped Codex config");
+  assert.ok(tracked.includes(".codex/config.toml"), "the closed set stages the conditional Codex project config when it was laid");
 });
 
 test("codex AGENTS.md carrier: the inline template IS the shipped template byte-for-byte (single source + invariant)", () => {

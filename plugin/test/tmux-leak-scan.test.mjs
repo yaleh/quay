@@ -47,6 +47,9 @@ import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { newHermeticTmux } from "./helpers/hermetic-tmux.mjs";
+// AC3 needs a REAL tmux server whose argv carries the run root, on an explicit private socket —
+// the shared library (never a hand-rolled spawnSync("tmux", …), same rule as hermetic-tmux.mjs).
+import { tmux } from "../scripts/tmux-session.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const SCAN_SH = path.join(REPO_ROOT, "plugin", "scripts", "tmux-leak-scan.sh");
@@ -346,4 +349,165 @@ test("AC4 — scripts/test.sh --buckets path runs --sweep BEFORE --snapshot", ()
   assert.ok(snapIdx >= 0, "--snapshot must still be in the --buckets path");
   assert.ok(sweepIdx < snapIdx,
     `--sweep (line ${sweepIdx + 1}) must precede --snapshot (line ${snapIdx + 1}) in the --buckets path`);
+});
+
+// ── namespaced run root vs the RUNNER-OWNED home (gap-tmux-run-root-home-not-residual) ────────────
+// The defect: under QUAY_RUN_ID the namespaced scan enumerated EVERY direct child of
+// `<tmp>/quay-run-<id>/` and called it residue. But `home/` is the runner's OWN isolated provider HOME
+// (full-suite-runner.ts provisionSuiteHome — HOME/CODEX_HOME/CLAUDE_CONFIG_DIR/XDG_*), created before
+// the suite and reclaimed by the runner's teardown, so "still present at the end" is not a leak.
+// The pre-run snapshot usually masked it; when the snapshot happened to miss it, a fully green suite
+// (`# tests 6507 / # pass 6507`) went red on the runner's own home (rounds 108/109, 2026-12-13).
+//
+// ⛔ AC1 does NOT just create `home` before the snapshot — that would pass on the OLD code too, via
+// the DELTA. It creates `home` AFTER a 0-match snapshot and asserts the scan still reads clean,
+// which is only true if the path is IGNORED by ownership rather than masked by the baseline.
+// AC2/AC3 are the negative controls that keep the fix from being a blanket exemption of the run root:
+// a sibling directory and a tmux process referencing the run root must BOTH still fail.
+//
+// The fixtures live under `<tmp>/leakscan-ns-*` (no watched prefix) so they are invisible to any
+// concurrent legacy scan; namespaced fixtures live BELOW their own suite root, never the live
+// runner's namespace.
+
+function namespacedFixture() {
+  // ⛔ SHORT names, on purpose: AC3 puts a tmux SOCKET under the run root, and a unix socket path is
+  // bounded by sun_path (~107 bytes). Under the full suite TMPDIR is already
+  // `/tmp/quay-suite-<pid>-<rand>`, so a descriptive fixture name pushes the socket over the bound and
+  // tmux fails with "File name too long" instead of starting (measured in the scoped gate). This is
+  // the same constraint that makes the runner's own shortRunId 8 chars.
+  const suiteRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lkns-"));
+  // No watched prefix inside the id: a concurrent legacy scan must not see this fixture.
+  const runId = `lk${process.pid.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const runRoot = path.join(suiteRoot, `quay-run-${runId}`);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "tmux-leak-ns-"));
+  const env = { ...process.env, TMPDIR: suiteRoot, TMP: suiteRoot, TEMP: suiteRoot, QUAY_RUN_ID: runId };
+  return {
+    suiteRoot,
+    runId,
+    runRoot,
+    scratch,
+    env,
+    cleanup() {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      fs.rmSync(suiteRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+function runNsSnapshot(fx) {
+  return spawnSync("bash", [SCAN_SH, "--snapshot", fx.scratch], { encoding: "utf8", timeout: 30_000, env: fx.env });
+}
+
+function runNsCheck(fx, { reapWaitMs = "5000", pollMs = "250" } = {}) {
+  return spawnSync("bash", [SCAN_SH, "--check", fx.scratch], {
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...fx.env, TMUX_LEAK_REAP_WAIT_MS: reapWaitMs, TMUX_LEAK_REAP_POLL_MS: pollMs },
+  });
+}
+
+test("AC1 — namespaced: the runner-owned home/ created AFTER a 0-match snapshot still reads clean", () => {
+  const fx = namespacedFixture();
+  try {
+    const snap = runNsSnapshot(fx);
+    assert.equal(snap.status, 0, `snapshot failed:\n${snap.stdout}\n${snap.stderr}`);
+    // BOTH halves matter for this assertion to mean anything:
+    //  (a) the run root does not exist yet ⇒ the baseline really is 0 matches …
+    assert.match(snap.stdout, /before-run snapshot recorded \(0 pre-existing match line\(s\)/,
+      "the baseline must be empty, otherwise a DELTA pass would mask the very bug this pins");
+    //  (b) … and home appears only afterwards, shaped like the real thing (the seeded XDG roots, a dotfile).
+    fs.mkdirSync(path.join(fx.runRoot, "home", ".codex"), { recursive: true });
+    fs.mkdirSync(path.join(fx.runRoot, "home", ".local", "share", "quay"), { recursive: true });
+    fs.writeFileSync(path.join(fx.runRoot, "home", ".claude.json"), "{}\n");
+    const res = runNsCheck(fx, { reapWaitMs: "600", pollMs: "200" });
+    assert.equal(res.status, 0,
+      `the runner-owned home must be IGNORED, not reported as NEW residue:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /no NEW residual test tmux servers\/dirs/);
+    assert.doesNotMatch(res.stderr, /tmux-leak-scan: FAIL/);
+    assert.equal(res.stderr.includes(path.join(fx.runRoot, "home")), false,
+      "the runner-owned home path must never appear in the verdict");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("AC2 — namespaced: a NEW direct child created after the snapshot still FAILs and is named (home is not a blanket exemption)", () => {
+  const fx = namespacedFixture();
+  const residue = path.join(fx.runRoot, "leakscan-residue-sibling");
+  try {
+    const snap = runNsSnapshot(fx);
+    assert.equal(snap.status, 0, `snapshot failed:\n${snap.stdout}\n${snap.stderr}`);
+    fs.mkdirSync(path.join(fx.runRoot, "home", ".codex"), { recursive: true }); // the owned child, ignored
+    fs.mkdirSync(residue, { recursive: true });                                  // a real leak, still flagged
+    const res = runNsCheck(fx, { reapWaitMs: "600", pollMs: "200" });
+    assert.equal(res.status, 1, `a NEW sibling under the run root is still residue:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stderr, /tmux-leak-scan: FAIL/);
+    assert.match(res.stderr, new RegExp(path.basename(residue)), "the FAIL output must NAME the sibling dir");
+    assert.equal(res.stderr.includes(path.join(fx.runRoot, "home")), false,
+      "the exclusion is ONE exact path — home must still not be listed");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("AC3 — namespaced: a tmux process whose argv references the run root still FAILs and the proc line is named", () => {
+  const fx = namespacedFixture();
+  // A REAL tmux server on a private socket UNDER the run root — the exact shape the scan's proc half
+  // exists for (`pgrep -a tmux | grep -F <run_root>`): the server's argv carries `-S <run_root>/…`.
+  // That socket file is ALSO a direct child of the run root, so the dir half would flag it anyway; the
+  // assertions below pin the PROC line specifically, which is the half the home exclusion must NOT
+  // touch (a server parked under home/ would be just as invisible otherwise).
+  // `s` is the socket ITSELF (a bare filename, the shortest legal shape) — see the sun_path note in
+  // namespacedFixture() for why every byte here is deliberate.
+  const sockPath = path.join(fx.runRoot, "s");
+  let started = false;
+  try {
+    const snap = runNsSnapshot(fx);
+    assert.equal(snap.status, 0, `snapshot failed:\n${snap.stdout}\n${snap.stderr}`);
+    fs.mkdirSync(fx.runRoot, { recursive: true, mode: 0o700 }); // the socket lives directly in the run root
+    assert.ok(sockPath.length < 100,
+      `fixture bug: the tmux socket path must stay under sun_path (~107 bytes), got ${sockPath.length}: ${sockPath}`);
+    const env = { ...process.env };
+    delete env.TMUX;
+    const up = tmux(["new-session", "-d", "-s", "lknstest", "sleep 300"], { socket: sockPath, env });
+    assert.equal(up.status, 0, `the fixture tmux server must start:\n${up.stderr}`);
+    started = true;
+    const res = runNsCheck(fx, { reapWaitMs: "600", pollMs: "200" });
+    assert.equal(res.status, 1, `a tmux referencing the run root is still a leak:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stderr, /tmux-leak-scan: FAIL/);
+    // The proc line is the raw `pgrep -a` line: "<pid> tmux -S <run root>/…".
+    const procLine = res.stderr.split("\n").find((l) => /^\d+ tmux /.test(l) && l.includes(fx.runRoot));
+    assert.ok(procLine, `the FAIL output must NAME the tmux proc line referencing ${fx.runRoot}:\n${res.stderr}`);
+  } finally {
+    if (started) {
+      tmux(["kill-server"], { socket: sockPath, env: { ...process.env } });
+      for (let i = 0; i < 40; i += 1) {
+        if (!liveTmuxProcs().includes(sockPath)) break;
+        spawnSync("sleep", ["0.1"]);
+      }
+    }
+    fx.cleanup();
+  }
+});
+
+test("AC4 — legacy (no QUAY_RUN_ID) prefix scope is UNCHANGED: a NEW matching-prefix dir still FAILs, and run-namespace children stay out of scope", () => {
+  // The exclusion above must be scoped to the runner's OWN namespace. With QUAY_RUN_ID unset the scan
+  // keeps the historical `/tmp/<prefix>*` glob — so a freshly created skv- dir still reds, and a
+  // `quay-run-<id>/home` (not a watched prefix) is still NOT part of the legacy scope.
+  const leak = fs.mkdtempSync(path.join(os.tmpdir(), "skv-leakscan-ns-"));
+  const nsRoot = path.join(os.tmpdir(), `quay-run-legacyscope${process.pid}`);
+  const nsHome = path.join(nsRoot, "home");
+  const env = { ...process.env };
+  delete env.QUAY_RUN_ID;
+  try {
+    fs.mkdirSync(nsHome, { recursive: true });
+    const res = spawnSync("bash", [SCAN_SH], { encoding: "utf8", timeout: 30_000, env });
+    assert.equal(res.status, 1, `the legacy absolute scan must still FAIL on a NEW prefix dir:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stderr, new RegExp(path.basename(leak)), "the legacy scan must name the new skv- dir");
+    assert.equal(res.stderr.includes(nsHome), false,
+      "legacy scope is the /tmp prefix glob — run-namespace children were never in it and must not enter it");
+  } finally {
+    fs.rmSync(leak, { recursive: true, force: true });
+    fs.rmSync(nsRoot, { recursive: true, force: true });
+  }
 });

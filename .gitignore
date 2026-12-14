@@ -726,6 +726,10 @@ meta/*.lock
 **/.quay/promotion-outcome.jsonl
 **/.quay/task-status-events.jsonl
 **/.quay/task-status-events-state.json
+# CREATE dedup preflight trace (gap-task-create-dedup-preflight): one line per `task_write` CREATE
+# (`{ts,id,created,nearest:[{id,score}]}`), written by the native MCP server so a re-filing is
+# auditable after the fact. Runtime state, never git-tracked — same family as task-status-events.
+**/.quay/task-create-dedup.jsonl
 **/.quay/store-commit-propagation.jsonl
 **/.quay/worker-dispatch.json
 **/.quay/scoped-gate-cache.json

@@ -81,7 +81,9 @@ import {
   autoCommitClosedSet,
   closedSetBanner,
   closedSetReport,
+  codexUserLevelMcpReading,
   ensureGitignore,
+  generateCodexProjectConfig,
   printInstallSteps,
   readPluginName,
   readPluginVersion,
@@ -89,6 +91,7 @@ import {
   writeClaudeSettings,
   type AutoCommitReading,
   type ClosedSetStateEntry,
+  type CodexUserLevelReading,
 } from "./init/delivery-surface.ts";
 
 // ── Barrel: the public surface the moved phases used to declare here ──────────────────────────────
@@ -120,8 +123,10 @@ export {
   closedSetBanner,
   closedSetFingerprint,
   closedSetReport,
+  codexUserLevelMcpReading,
   deliverySurfaceL1Report,
   ensureGitignore,
+  generateCodexProjectConfig,
   printInstallSteps,
   providerRuntimeExistenceReport,
   readJsonField,
@@ -131,6 +136,7 @@ export {
   writeClaudeSettings,
   type AutoCommitReading,
   type ClosedSetStateEntry,
+  type CodexUserLevelReading,
   type InstallStepsOptions,
 } from "./init/delivery-surface.ts";
 
@@ -1607,9 +1613,10 @@ export function generateLaunchSettingsContent(): string {
  * POINTS at them, so it carries no drift-prone policy text to copy.
  *
  * ⛔ Since the 2026-12-07 user-space decision this template says the MCP server is supplied by the
- * USER-LEVEL host plugin. It deliberately does NOT tell an agent to read a project-scoped
- * `.codex/config.toml` — `quay init` writes no such file any more (a second project-scoped server
- * definition pins a path that drifts and create-if-absent never converges).
+ * USER-LEVEL host plugin; the 2026-12-14 reconciliation (AC-932) adds the ONE condition under
+ * which a project-scoped `.codex/config.toml` MAY exist: `quay init` lays a minimal `cwd`-only file
+ * when — and only when — no user-level quay MCP is detected. The template never tells an agent that
+ * a `command`/`args` re-declaration is wanted (that second definition is what 2026-12-07 forbids).
  */
 export function generateAgentsMd(): string {
   return AGENTS_MD_TEMPLATE;
@@ -1629,11 +1636,13 @@ const AGENTS_MD_TEMPLATE = [
   "",
   "## The quay MCP server (supplied at USER scope)",
   "",
-  "The quay MCP server is supplied ONCE at user scope by the installed quay host plugin — NOT by",
-  "a project-scoped `.codex/config.toml`. `quay init` deliberately writes no project-level",
-  "`[mcp_servers.quay]` table and no `default_tools_approval_mode`: a second project-scoped",
-  "definition pins a server path that drifts from the user-level install, and create-if-absent",
-  "never converges (2026-12-07 decision).",
+  "The quay MCP server is supplied ONCE at user scope by the installed quay host plugin. `quay init`",
+  "never re-declares it: a project-scoped `command`/`args` pair would pin a second definition that",
+  "drifts from the user-level install, and create-if-absent never converges (2026-12-07 decision).",
+  "When — and only when — no user-level quay MCP is detected, init lays a minimal",
+  "`.codex/config.toml` carrying just `cwd` (`\".\"`, project-root-relative): the only keys allowed",
+  "there are `cwd` and `default_tools_approval_mode` (`plugin/hosts.json`), and",
+  "`default_tools_approval_mode` is deliberately not written on this machine.",
   "",
   "Tools: `task_list`, `task_get`, `task_check`, `task_write`. If the server is unavailable,",
   "degrade explicitly to the quay CLI read path — never skip an authorization or a check because",
@@ -1664,10 +1673,13 @@ const AGENTS_MD_TEMPLATE = [
  *     normally resolves the installed plugin's skills, and a symlink farm in every project would be
  *     a second skill-delivery path that can disagree with the plugin's (2026-12-07 decision).
  *   · `AGENTS.md` — the resident guide (see `generateAgentsMd`).
- *
- * ⛔ It writes NO `.codex/config.toml`: the MCP server is supplied by the USER-LEVEL host plugin,
- * and a project-scoped `[mcp_servers.quay]` table is a second, drifting server definition that
- * create-if-absent can never converge (2026-12-07 decision).
+ *   · `.codex/config.toml` — CONDITIONAL (AC-932 reconciliation, 2026-12-14): written ONLY when the
+ *     user-level reading (`codexUserLevelMcpReading`) says there is NO user-level quay MCP. The file
+ *     then carries only `mcp.projectAllowedKeys` — `cwd`, project-root-relative — never a
+ *     `command`/`args` server re-declaration (the second, drifting definition the 2026-12-07
+ *     decision forbids). `present` ⇒ nothing is written (the user-level plugin supplies the server);
+ *     `not-evaluated` ⇒ nothing is written and the reason is a WARNING, never folded into `absent`
+ *     (硬规则 3b).
  *
  * `agentsSkills` is the explicit DEV SWITCH (`quay init --agents-skills`): when true, every skill
  * directory under `<pluginRoot>/skills/` is symlinked into `.agents/skills/`. It is OFF by default,
@@ -1679,10 +1691,24 @@ const AGENTS_MD_TEMPLATE = [
  */
 function writeHostGuideIfAbsent(
   root: string,
-  opts: { pluginRoot?: string | null; agentsSkills?: boolean } = {},
-): { added: string[]; warnings: string[] } {
+  opts: { pluginRoot?: string | null; agentsSkills?: boolean; homeDir?: string } = {},
+): { added: string[]; warnings: string[]; codexUserLevel: CodexUserLevelReading } {
   const added: string[] = [];
   const warnings: string[] = [];
+  const codexConfigPath = path.join(root, ".codex", "config.toml");
+  const codexUserLevel = codexUserLevelMcpReading(opts.homeDir);
+  if (!fs.existsSync(codexConfigPath)) {
+    if (codexUserLevel.state === "absent") {
+      fs.mkdirSync(path.dirname(codexConfigPath), { recursive: true });
+      fs.writeFileSync(codexConfigPath, generateCodexProjectConfig(), "utf8");
+      added.push(".codex/config.toml");
+    } else if (codexUserLevel.state === "not-evaluated") {
+      warnings.push(
+        `.codex/config.toml not written — the user-level quay MCP could not be judged (${codexUserLevel.detail}); ` +
+          "a project config is laid only when the user level is KNOWN to be absent",
+      );
+    }
+  }
   const agentsSkillsDir = path.join(root, ".agents", "skills");
   if (!fs.existsSync(agentsSkillsDir)) {
     fs.mkdirSync(agentsSkillsDir, { recursive: true });
@@ -1712,7 +1738,7 @@ function writeHostGuideIfAbsent(
     fs.writeFileSync(agentsMdPath, generateAgentsMd(), "utf8");
     added.push("AGENTS.md");
   }
-  return { added, warnings };
+  return { added, warnings, codexUserLevel };
 }
 
 /**
@@ -1724,15 +1750,22 @@ function writeHostGuideIfAbsent(
  * and reports what it added. `.gitignore` is reported as added whenever `ensureGitignore` appended
  * its blocks (idempotent: a second run reports nothing).
  *
- * ⛔ It never writes a project-scoped `.codex/config.toml` and never deletes one: an existing file is
- * the consumer's own (the user-space decision, 2026-12-07 — init writes no MCP registration at all).
+ * `.codex/config.toml` converges exactly as on the fresh path (one writer, 硬规则 5b): written only
+ * when no user-level quay MCP is detected AND the project has no file yet; a pre-existing file is the
+ * consumer's own and is never overwritten or deleted.
  */
 function convergeDeliverySurface(
   root: string,
-  opts: { pluginRoot?: string | null; agentsSkills?: boolean; runtimeArtifactsManifest?: string | null; log?: (l: string) => void } = {},
+  opts: {
+    pluginRoot?: string | null;
+    agentsSkills?: boolean;
+    homeDir?: string;
+    runtimeArtifactsManifest?: string | null;
+    log?: (l: string) => void;
+  } = {},
 ): { added: string[]; warnings: string[] } {
   const say = opts.log ?? ((l: string) => console.log(l));
-  const host = writeHostGuideIfAbsent(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills });
+  const host = writeHostGuideIfAbsent(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills, homeDir: opts.homeDir });
   const added = host.added;
   for (const p of added) say(`  added: ${p}`);
   for (const w of host.warnings) say(`  WARNING: ${w}`);
@@ -2259,7 +2292,13 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     let deliverySurfaceWarnings: string[] = [];
     if (!opts.dryRun) {
       const manifest = opts.pluginRoot ? path.join(opts.pluginRoot, "scripts", "quay-runtime-artifacts.txt") : null;
-      const converged = convergeDeliverySurface(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills, runtimeArtifactsManifest: manifest, log: say });
+      const converged = convergeDeliverySurface(root, {
+        pluginRoot: opts.pluginRoot,
+        agentsSkills: opts.agentsSkills,
+        homeDir: opts.homeDir,
+        runtimeArtifactsManifest: manifest,
+        log: say,
+      });
       deliverySurfaceAdded = converged.added;
       deliverySurfaceWarnings = converged.warnings;
     }
@@ -2426,14 +2465,20 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
     writeClaudeSettings(settingsPath, readPluginName(opts.pluginRoot));
 
-    // ── The host-facing surface (user-space model, 2026-12-07) ────────────────────────────────────
+    // ── The host-facing surface (user-space model, 2026-12-07; reconciled 2026-12-14 / AC-932) ────
     // `.agents/skills/` (the agy workspace fallback, EMPTY by default) + `AGENTS.md` (the resident
-    // guide). ⛔ NO `.codex/config.toml`: the MCP server is supplied by the USER-LEVEL host plugin, and
-    // a project-scoped `[mcp_servers.quay]` table would be a second, drifting server definition.
-    // Both writes are CREATE-IF-ABSENT, like launch.settings.json: an existing file is the consumer's
+    // guide) + `.codex/config.toml` (CONDITIONAL: laid only when no user-level quay MCP is detected,
+    // and then only with `mcp.projectAllowedKeys` — `cwd`, project-relative. ⛔ Never `command`/`args`:
+    // a project-scoped server re-declaration is the second, drifting definition the 2026-12-07
+    // decision forbids, and create-if-absent can never converge it).
+    // All writes are CREATE-IF-ABSENT, like launch.settings.json: an existing file is the consumer's
     // own and is left alone. The write is the SAME single helper the valid-config rerun path uses
     // (硬规则 5b — one writer). `--agents-skills` is the explicit dev switch that also writes symlinks.
-    const hostSurface = writeHostGuideIfAbsent(root, { pluginRoot: opts.pluginRoot, agentsSkills: opts.agentsSkills });
+    const hostSurface = writeHostGuideIfAbsent(root, {
+      pluginRoot: opts.pluginRoot,
+      agentsSkills: opts.agentsSkills,
+      homeDir: opts.homeDir,
+    });
     for (const w of hostSurface.warnings) say(`  WARNING: ${w}`);
 
     // The `.quay/plugin` RETIREMENT (human ruling 2026-10-25): init no longer creates the guidance

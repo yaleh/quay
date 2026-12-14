@@ -30,19 +30,40 @@ function tmpDir(tag) {
   return d;
 }
 
+/**
+ * The user-level Codex arm, PINNED per test (AC-932, 2026-12-14): `quay init` lays a project
+ * `.codex/config.toml` only when the user level carries no quay MCP, so a test that did not pin the
+ * arm would be decided by whichever machine ran it. `arm: "present"` writes a user-level config that
+ * ENABLES the plugin; `arm: "absent"` leaves an empty user-level home.
+ */
+function codexEnv(arm, tag) {
+  const home = makeTmpDir(`quay-init-rerun-home-${arm}-${tag}-`);
+  const codexHome = path.join(home, ".codex");
+  fs.mkdirSync(codexHome, { recursive: true });
+  if (arm === "present") {
+    fs.writeFileSync(
+      path.join(codexHome, "config.toml"),
+      ['[marketplaces.quay-local]', 'source = "/fixture/quay-marketplace"', '', '[plugins."quay@quay-local"]', "enabled = true", ""].join("\n"),
+      "utf8",
+    );
+  }
+  return { HOME: home, CODEX_HOME: codexHome };
+}
+
 /** Run `quay init --root <dir>` (human output on stdout), expecting exit 0. */
-function runInit(dir, extra = []) {
+function runInit(dir, extra = [], env = {}) {
   return execFileSync("node", [quayBin, "init", "--root", dir, "--plugin-root", pluginRoot, ...extra], {
     encoding: "utf8",
+    env: { ...process.env, ...env },
   });
 }
 
 /** Run `quay init --root <dir> --json` and return the parsed ONE-document report. */
-function runInitJson(dir, extra = []) {
+function runInitJson(dir, extra = [], env = {}) {
   const stdout = execFileSync(
     "node",
     [quayBin, "init", "--root", dir, "--plugin-root", pluginRoot, "--json", ...extra],
-    { encoding: "utf8" },
+    { encoding: "utf8", env: { ...process.env, ...env } },
   );
   return JSON.parse(stdout);
 }
@@ -52,16 +73,20 @@ const LOCK_RULES = ["goals/*.lock", "adr/*.lock", "docs-managed/*.lock", "meta/*
 
 // ── AC1: a valid config + a missing host surface is restored on re-run ──────────────────────────────
 test("rerun: valid config + missing host surface restores both (AC1)", () => {
+  // Arm A of AC-932: a user-level quay MCP exists ⇒ the project re-declares nothing, so the missing
+  // surface to restore is exactly `.agents/skills` + `AGENTS.md`.
+  const env = codexEnv("present", "ac1");
   const dir = tmpDir("ac1");
-  runInit(dir);
+  runInit(dir, [], env);
 
   // Simulate an older project that predates the host guide laydown: remove both items.
   fs.rmSync(path.join(dir, ".agents", "skills"), { recursive: true, force: true });
   fs.rmSync(path.join(dir, "AGENTS.md"), { force: true });
-  // An older init may also have left a project-scoped Codex config; convergence must NOT recreate it.
+  // An older init may also have left a project-scoped Codex config; with a user-level MCP present
+  // the rerun must NOT recreate it.
   fs.rmSync(path.join(dir, ".codex"), { recursive: true, force: true });
 
-  const report = runInitJson(dir);
+  const report = runInitJson(dir, [], env);
   assert.ok(["unchanged", "reconciled"].includes(report.outcome), `unexpected outcome ${report.outcome}`);
   assert.deepEqual([...report.deliverySurfaceAdded].sort(), [...HOST_SURFACE].sort());
 
@@ -69,8 +94,25 @@ test("rerun: valid config + missing host surface restores both (AC1)", () => {
   assert.ok(fs.statSync(path.join(dir, "AGENTS.md")).isFile(), "AGENTS.md must be a file");
   assert.ok(
     !fs.existsSync(path.join(dir, ".codex", "config.toml")),
-    "re-run must not lay a project-scoped .codex/config.toml (user-space decision, 2026-12-07)"
+    "with a user-level quay MCP present the re-run must not lay a project .codex/config.toml"
   );
+});
+
+// ── AC-932 arm B on the RERUN path: no user-level quay MCP ⇒ convergence lays the cwd-only file ────
+test("rerun (AC-932 arm B): no user-level quay MCP ⇒ the rerun converges a cwd-only .codex/config.toml", () => {
+  const env = codexEnv("absent", "ac932b");
+  const dir = tmpDir("ac932b");
+  runInit(dir, [], env);
+  // The condition changes on the same project (the user-level install was removed): the rerun is the
+  // convergence point — the same writer the fresh path uses must lay the missing member.
+  fs.rmSync(path.join(dir, ".codex"), { recursive: true, force: true });
+
+  const report = runInitJson(dir, [], env);
+  assert.ok(report.deliverySurfaceAdded.includes(".codex/config.toml"), `the rerun must report the Codex config added, got ${JSON.stringify(report.deliverySurfaceAdded)}`);
+  const text = fs.readFileSync(path.join(dir, ".codex", "config.toml"), "utf8");
+  assert.match(text, /^\[mcp_servers\.quay\]$/m, "the file must carry the quay table");
+  assert.ok(!/^\s*(command|args)\s*=/m.test(text), "⛔ never a server re-declaration");
+  assert.match(text, /^\s*cwd\s*=\s*"\."/m, "cwd must be the project-relative \".\"");
 });
 
 // ── AC2: a valid config + a `.gitignore` missing the orphan-lock entries gains each exactly once ────
@@ -102,7 +144,7 @@ test("idempotent: already-current project re-run adds nothing and leaves config 
   g(["config", "user.name", "init-test"]);
   g(["config", "user.email", "init@example.com"]);
 
-  runInit(dir, ["--auto-commit-confirm"]);
+  runInit(dir, ["--auto-commit-confirm"], codexEnv("present", "ac3"));
   // Commit the seed script (outside the closed set) so the tree is clean before the re-run.
   g(["add", "-A"]);
   g(["commit", "-q", "-m", "initial"]);
@@ -111,7 +153,7 @@ test("idempotent: already-current project re-run adds nothing and leaves config 
   const before = fs.readFileSync(configPath, "utf8");
   const statusBefore = g(["status", "--porcelain"]);
 
-  const report = runInitJson(dir, ["--auto-commit-skip"]);
+  const report = runInitJson(dir, ["--auto-commit-skip"], codexEnv("present", "ac3-rerun"));
   assert.equal(report.deliverySurfaceAdded.length, 0, `expected no additions, got ${JSON.stringify(report.deliverySurfaceAdded)}`);
   assert.equal(fs.readFileSync(configPath, "utf8"), before, "config must be byte-identical on an already-current re-run");
   assert.equal(g(["status", "--porcelain"]), statusBefore, "git status must not gain any file on re-run");
@@ -119,8 +161,11 @@ test("idempotent: already-current project re-run adds nothing and leaves config 
 
 // ── AC4: a pre-existing custom AGENTS.md / .codex/config.toml is never overwritten ───────────────────
 test("no-overwrite: pre-existing custom AGENTS.md and .codex/config.toml stay byte-identical (AC4)", () => {
+  // Arm B: no user-level quay MCP, so the writer WOULD lay the file — and must still leave the
+  // consumer's own file byte-identical (create-if-absent).
+  const env = codexEnv("absent", "ac4");
   const dir = tmpDir("ac4");
-  runInit(dir);
+  runInit(dir, [], env);
 
   const agents = path.join(dir, "AGENTS.md");
   const codex = path.join(dir, ".codex", "config.toml");
