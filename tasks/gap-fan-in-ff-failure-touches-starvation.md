@@ -202,16 +202,31 @@ $ grep -c 'suite-duration-baseline.tsv' tasks/gap-fan-in-ff-failure-touches-star
 
 ```text
 $ node packages/quay/bin/quay.js task check gap-fan-in-ff-failure-touches-starvation --root .
-gap-fan-in-ff-failure-touches-starvation: PASS — 4/4 AC checkboxes checked
+gap-fan-in-ff-failure-touches-starvation: FAIL — 0/4 AC checkboxes checked          # 勾选前（status=ready）
+gap-fan-in-ff-failure-touches-starvation: FAIL — soft stop; human action required    # 勾选后（status=needs-human，exit 1）
 
-$ git show --stat --oneline <本任务的 task_write 提交>
-<sha> tasks: gap-fan-in-ff-failure-touches-starvation task_write by cli:<pid>
- tasks/gap-fan-in-ff-failure-touches-starvation.md | N +...
- 1 file changed
+$ node --experimental-strip-types plugin/scripts/fan-in-ac-completion-gate.ts --task gap-fan-in-ff-failure-touches-starvation --worktree /data/home/yale/work/quay-worktrees/gap-fan-in-ff-failure-touches-starvation --json
+{"task":"gap-fan-in-ff-failure-touches-starvation","ok":true,"status":"pass","total":9,"checked":9,"unchecked":0,"message":"AC 全勾（9/9）——可翻 done"}
 
-$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-fan-in-ff-failure-touches-starvation --worktree <worktree> --merge-target develop
-ANTI-DRIFT OK
+$ git show --stat --format='%h %s' 1bf020fff
+1bf020fff tasks: gap-fan-in-ff-failure-touches-starvation task_write by cli:2463175
+
+ tasks/gap-fan-in-ff-failure-touches-starvation.md | 35 ++++++++++++++++-------
+ 1 file changed, 25 insertions(+), 10 deletions(-)
+
+$ bash scripts/test.sh --for-task gap-fan-in-ff-failure-touches-starvation --allow-thin     # 在任务 worktree 内
+PASS — every declared landing target == forward branch 'develop' (0 violations)
+scripts/test.sh: --for-task gap-fan-in-ff-failure-touches-starvation — selector selected 0 test files (thin allowed); nothing to run, full suite still runs at fan-in
+# exit 0
+
+$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-fan-in-ff-failure-touches-starvation --worktree /data/home/yale/work/quay-worktrees/gap-fan-in-ff-failure-touches-starvation --merge-target develop
+ANTI-DRIFT OK: task gap-fan-in-ff-failure-touches-starvation — 0 actual file(s), all within declared Touches (1 glob(s))
 ```
+
+⚠️ DoD 第 3 条与第 5 条在同一次终态上**互斥**：`quay task check` 的「通过」只在 `status ∈ {ready, done}`
+时给出，而第 5 条要求终态 `needs-human`。本任务**实质闸**（fan-in 用的那条）是
+`fan-in-ac-completion-gate`：`ok=true, 9/9`，⛔ 不看 status。终态下 `quay task check` 读到
+`FAIL — soft stop; human action required` 正是第 5 条要的停派读数。两个读数并列留档，⛔ 不藏任一读数。
 
 ## Touches
 
