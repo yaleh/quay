@@ -96,7 +96,7 @@ import { spawn } from "node:child_process";
 import { repoRoot } from "./repo-root.ts";
 import { canonicalTestFiles } from "./canonical-test-files.ts";
 import { classifyFile } from "./runner-grouping.ts";
-import { windowMeanStall } from "./psi-window-join.ts";
+import { windowMeanStall, fmtFixed2 } from "./psi-window-join.ts";
 import { resolveCarrierRoot } from "./perfile-failure-rate.ts";
 import { readJsonLines, parseArgs as baseParseArgs, printJson, sleep } from "./gate-script-base.ts";
 import { readCpuStall } from "./suite-load-sampler.ts";
@@ -331,12 +331,13 @@ function mean(vals: number[]): number {
 function max(vals: number[]): number {
   return vals.length === 0 ? Number.NaN : Math.max(...vals);
 }
-function fmt(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(2) : "  n/a";
-}
+// The two-decimal / "not available" renderer is `psi-window-join.ts`'s `fmtFixed2` (硬规则 1): this
+// file carried a byte-identical private copy whose only difference was the fallback literal's leading
+// spaces — kept here, as the SECOND argument, because every cell below is padded to a fixed column
+// width (`fmtFixed2(x, "  n/a").padStart(8)`) (semantic-dedup-scan `fmtnum-sentinel-formatter-pair`).
 function fmtRange(lo: number, hi: number): string {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return "  n/a";
-  return `${fmt(lo)}-${fmt(hi)}`;
+  return `${fmtFixed2(lo, "  n/a")}-${fmtFixed2(hi, "  n/a")}`;
 }
 function fmtRunDelay(ns: number): string {
   if (!Number.isFinite(ns)) return "  n/a";
@@ -727,11 +728,11 @@ function printActive(res: Awaited<ReturnType<typeof activeRun>>): void {
     const pass = arr.filter((t) => t.passed).length;
     const fail = arr.length - pass;
     const stalls = arr.map((t) => t.cpuStallMean).filter((n) => Number.isFinite(n));
-    console.log(`  load=${String(lv).padStart(3)}  trials=${String(arr.length).padStart(3)}  pass=${pass}  fail=${fail}  cpu_stall均值=${fmt(mean(stalls))}  max=${fmt(max(stalls))}`);
+    console.log(`  load=${String(lv).padStart(3)}  trials=${String(arr.length).padStart(3)}  pass=${pass}  fail=${fail}  cpu_stall均值=${fmtFixed2(mean(stalls), "  n/a")}  max=${fmtFixed2(max(stalls), "  n/a")}`);
   }
   console.log(`有效失败样本（非隔离冲突）: ${validFailures.length} | 隔离冲突失败(已排除): ${isolationFailures.length}`);
   for (const t of [...validFailures, ...isolationFailures]) {
-    console.log(`  [${t.adjudication}] ${t.file}  load=${t.loadProcs}  cpu_stall均值=${fmt(t.cpuStallMean)}  run_delay=${fmtRunDelay(t.runDelayNs)}  sig=${t.errorSignature ?? "(无)"}`);
+    console.log(`  [${t.adjudication}] ${t.file}  load=${t.loadProcs}  cpu_stall均值=${fmtFixed2(t.cpuStallMean, "  n/a")}  run_delay=${fmtRunDelay(t.runDelayNs)}  sig=${t.errorSignature ?? "(无)"}`);
   }
   // 订正⑤ mechanism confirmation — the verdict axis (not the hit count), 订正⑥ three-state classification
   const mech = activeMechanism(validFailures, trials, loadLevels);
@@ -765,7 +766,7 @@ function printPassive(res: ReturnType<typeof passiveAnalyze>): void {
     const delta = Number.isFinite(pMean) && Number.isFinite(fMean) ? fMean - pMean : Number.NaN;
     const judge = b.failN < res.minN ? "样本不足" : (delta > 0 ? "信号" : "无信号");
     console.log(
-      `  ${binLabel(b).padStart(8)}  ${String(b.passN).padStart(6)} ${fmt(pMean).padStart(8)} ${String(b.failN).padStart(6)} ${fmt(fMean).padStart(8)} ${fmt(delta).padStart(14)}  ${judge}`
+      `  ${binLabel(b).padStart(8)}  ${String(b.passN).padStart(6)} ${fmtFixed2(pMean, "  n/a").padStart(8)} ${String(b.failN).padStart(6)} ${fmtFixed2(fMean, "  n/a").padStart(8)} ${fmtFixed2(delta, "  n/a").padStart(14)}  ${judge}`
     );
   }
 }

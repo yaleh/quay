@@ -563,6 +563,21 @@ export function buildDurationReport(opts: BuildOptions): DurationReport {
 }
 
 // ── 渲染 ────────────────────────────────────────────────────────────────────────────────
+/** Render a `MaybeNum` for a message: the `NOT_EVALUATED` sentinel VERBATIM, else a number at
+ *  `digits` decimal places.
+ *
+ *  THE single home (硬规则 1). `relaxed-dispatch-ledger.ts` (`fmtNum`) and `touches-relax-tighten.ts`
+ *  (`fmt`) each carried a byte-identical private copy whose ONLY difference was the DEFAULT digit
+ *  count (1 vs 3) — and a default is not a behaviour, it is a parameter (routine `semantic-dedup-scan`,
+ *  finding `fmtnum-sentinel-formatter-pair`, runId `semantic-dedup-scan-1797254740574`). `digits` is
+ *  therefore REQUIRED: every call site states the precision it actually renders, so no caller silently
+ *  inherits the other one's.
+ *  ⛔ NOT the same output ladder as `fmtMs` below (that one converts ms→s and rounds by magnitude, and
+ *  has its own absent policy): the finding's `suggestedAction` merges THIS pair and leaves the four
+ *  `fmtMs` alone. */
+export function fmtMaybeNum(v: MaybeNum, digits: number): string {
+  return v === NOT_EVALUATED ? NOT_EVALUATED : v.toFixed(digits);
+}
 function fmtMs(v: MaybeNum): string {
   if (v === NOT_EVALUATED) return NOT_EVALUATED;
   const s = v / 1000;
