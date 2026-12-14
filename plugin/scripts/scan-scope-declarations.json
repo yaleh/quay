@@ -78,6 +78,7 @@
         "plugin/test/ac249-complete-change-record.test.mjs",
         "plugin/test/ac250-web-observe-progress-record.test.mjs",
         "plugin/test/ac926-semantic-admission-criterion.test.mjs",
+        "plugin/test/ac979-carrier-measurement-witness.test.mjs",
         "plugin/test/branch-selfhost-probe.test.mjs",
         "plugin/test/driver-anchor-stop.test.mjs",
         "plugin/test/driver-anchor.test.mjs",
