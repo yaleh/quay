@@ -273,5 +273,9 @@ function main(argv: string[]): number {
 }
 
 if (isDirectEntry(import.meta, undefined, "suite-lock-slots")) {
-  process.exit(main(process.argv));
+  // `process.exitCode`, NOT `process.exit(...)`: this CLI now prints JSON on stdout (`--resolution`),
+  // and a piped stdout is written asynchronously — `process.exit()` in the same tick truncates it
+  // (measured elsewhere in this repo: 86,187 B → 8,192 B on a shell pipe). The exit code is identical
+  // and the process still ends when the loop drains.
+  process.exitCode = main(process.argv);
 }
