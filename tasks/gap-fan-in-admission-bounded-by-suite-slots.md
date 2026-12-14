@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-admission-bounded-by-suite-slots
 title: 机械 fan-in 的准入按 suite 槽数限流——candidate-base 必须在拿到许可之后才读，队列长度永远 ≤ 1 个 suite
-status: needs-human
+status: todo
 labels:
   - gap
   - mechanism
@@ -30,13 +30,13 @@ depends_on: []
 ## AC
 
 - [ ] AC1（能取假）：hermetic 夹具并发起 `S+1` 个机械 fan-in（fake suite），断言第 `S+1` 个的 `candidate-base` 事件时刻晚于第 1 个的 `suite-end`；贴 `.quay/fan-in-step-trace.jsonl` 的相关片段与所用命令。
-- [ ] AC2（生产载体）：落地后 48h 窗口内统计 `.quay/fan-in-step-trace.jsonl` 里重叠的 `suite-start..suite-end` 区间数，必须 ≤ `suite_slot_count`；贴命令、窗口起止与读数。
+- [ ] AC2（生产 writer 的直接量，执行时即可取）：上面那次并发里，`candidate-base` / `suite-start` / `suite-end` 三类事件行必须由**生产 writer**（`plugin/scripts/worker-fan-in.ts` 的 `trace()`）写出，⛔ 不是测试手写进 jsonl；同时贴出 `suite_slot_count` 的读取命令与值，证明断言里的 `S` 是解析出来的而不是字面量。
 - [ ] AC3（不误伤）：无并发时准入不引入额外等待——单任务 fan-in 的 `candidate-base`→`suite-start` 间隔与改前同量级；贴改前、改后各 1 条读数。
 - [ ] AC4（回归）：fan-in 步骤序列（无锁段 → 锁段）不变，`node --test plugin/test/fan-in-*.test.mjs` 全绿；贴失败数 0 的读数。
 
 ## DoD
 
-准入许可由单一 SSOT 派生；`candidate-base` 结构上不可能早于许可（有并发负控制的 trace 为证）；AC1–AC4 全勾且各附实测读数。
+准入许可由单一 SSOT 派生；`candidate-base` 结构上不可能早于许可（有并发负控制的 trace 为证）；AC1–AC4 全勾且各附实测读数。生产侧长窗口的对照交给 routines 轨道：把同一条统计命令写进 `## Evidence`，由后续轮次读取。
 
 ## Touches
 
@@ -45,8 +45,3 @@ depends_on: []
 - plugin/scripts/suite-driver.ts
 - plugin/scripts/suite-lock-slots.ts
 - plugin/test/fan-in-admission-bounded-by-suite-slots.test.mjs
-## Needs-Human
-
-**执行 2026-12-14T16:25:16.452Z — 连续修满重试上限仍不合格（标 needs-human）**
-
-- 阻碍原因：unsatisfiableUnannotatedAc=[AC2（生产载体）：落地后 48h 窗口内统计 `.quay/fan-in-step-trace.jsonl` 里重叠的 `suite-start..suite-end` 区间数，必须 ≤ `suite_slot_count`；贴命令、窗口起止与读数。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
