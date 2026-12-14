@@ -2,7 +2,7 @@
 id: gap-goal-i5-scope-reading-killed-at-fixed-120s-cap
 title: I5 achieved-failing 读数被驱动写死的 120 s 上限杀掉——inScope 自 2026-12-11
   起再不落盘，AC-216 生产半边结构上为假
-status: ready
+status: done
 labels:
   - gap
   - defect

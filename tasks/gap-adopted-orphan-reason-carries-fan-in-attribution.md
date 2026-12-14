@@ -1,7 +1,7 @@
 ---
 id: gap-adopted-orphan-reason-carries-fan-in-attribution
 title: 接管孤儿的终态 reason 必须携带机械 fan-in 的 step/原因（⛔ 不是只写「task status=ready」）
-status: ready
+status: done
 labels:
   - gap
   - observability

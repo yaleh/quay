@@ -88,21 +88,42 @@ test("shared.ts re-exports the light helpers from flags.ts (importers unchanged)
 
 test("parseFlags still behaves after the move (no behavior drift)", async () => {
   const { parseFlags } = await import(`file://${flagsPath}`);
-  assert.deepEqual(parseFlags([]), { flags: {}, positional: [] });
+  // gap-native-cli-task-edit-unknown-flag-silent-success: the return shape gained ONE key,
+  // `unknownFlags` — always present ([] when no allowlist was supplied), so a caller can read it
+  // without an existence probe and an empty list is distinguishable from "never evaluated".
+  assert.deepEqual(parseFlags([]), { flags: {}, positional: [], unknownFlags: [] });
   // A bare --json followed by another flag stays boolean true.
   assert.deepEqual(parseFlags(["--json", "--label", "x", "--label", "y"]), {
     flags: { json: true, label: ["x", "y"] },
     positional: [],
+    unknownFlags: [],
   });
   // A value after a non-boolean flag is consumed as that flag's value (QX-016
   // repeated flags become arrays).
   assert.deepEqual(parseFlags(["a", "--label", "x", "--label", "y"]), {
     flags: { label: ["x", "y"] },
     positional: ["a"],
+    unknownFlags: [],
   });
   // DIR-103-A known boolean flag: --dry-run never consumes the next token.
   assert.deepEqual(parseFlags(["--dry-run", "start"]), {
     flags: { "dry-run": true },
     positional: ["start"],
+    unknownFlags: [],
+  });
+  // gap-native-cli-task-edit-unknown-flag-silent-success AC4: the opt-in allowlist reports
+  // undeclared flags (first-seen, deduped) while still parsing declared ones. It does NOT throw —
+  // the caller owns the usage error — and omitting the option keeps today's permissive parse.
+  assert.deepEqual(parseFlags(["--status", "done", "--statuz", "done", "--statuz", "x"], {
+    allowedFlags: new Set(["status"]),
+  }), {
+    flags: { status: "done", statuz: ["done", "x"] },
+    positional: [],
+    unknownFlags: ["statuz"],
+  });
+  assert.deepEqual(parseFlags(["--statuz", "done"]), {
+    flags: { statuz: "done" },
+    positional: [],
+    unknownFlags: [],
   });
 });

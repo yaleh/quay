@@ -1070,6 +1070,7 @@ async function main() {
   await block32();
   await block33();
   await block34();
+  await block35();
 
   fs.rmSync(tasksDir, { recursive: true, force: true });
   fs.rmSync(workspaceRoot, { recursive: true, force: true });
@@ -2848,5 +2849,69 @@ async function block34() {
     assert(/--since/.test(bad.stderr), `the diagnostic names --since (got ${bad.stderr.trim()})`);
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
+  }
+}
+
+// 35. gap-native-cli-task-edit-unknown-flag-silent-success: `quay-native task edit` used to accept
+//     ANY `--flag` (parseFlags is a generic bag parser), build an empty patch and still print
+//     `updated <id>` + exit 0 — output identical in shape to a real write for an input it did not
+//     understand (hard rule 3b). The rejection is DATA-driven (`TASK_VERB_FLAGS` in
+//     quay-native.ts: one row per verb, a Set membership test — adding a flag is a data edit, not
+//     a new branch), so this block drives it end-to-end rather than asserting source text:
+//       - typo flag alone            ⇒ exit 1, names the flag, no write, no "updated"
+//       - typo flag BESIDE a valid one ⇒ still exit 1, still no write (the guard is not "empty patch")
+//       - no write flag at all       ⇒ exit 1 (Core's floor, mirrored on this surface)
+//       - --status                   ⇒ exit 0 and really writes (positive control)
+//       - --body-file                ⇒ exit 0 and the file content really became the body
+async function block35() {
+  const assert = makeAssert("native-edit-flags");
+  const tasksDir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-cli-test-native-edit-tasks-"));
+  const env = { ...process.env, QUAY_NATIVE_TASKS_DIR: tasksDir };
+  try {
+    execFileSync("node", [nativeBin, "task", "create", "NAT-EDIT-1", "--title", "native edit flags fixture",
+      "--status", "todo", "--body", "## Proposal\nfixture body placeholder, comfortably long enough.\n"], {
+      env, encoding: "utf8",
+    });
+    const file = path.join(tasksDir, "NAT-EDIT-1.md");
+    const before = fs.readFileSync(file);
+    const readStatus = () => JSON.parse(
+      execFileSync("node", [nativeBin, "task", "get", "NAT-EDIT-1", "--json"], { env, encoding: "utf8" }),
+    ).status;
+
+    const typo = await runNative(["task", "edit", "NAT-EDIT-1", "--statuz", "done"], { env });
+    assert(typo.status !== 0, `AC1 unknown flag --statuz exits non-zero (got ${typo.status})`);
+    assert(!/updated/.test(typo.stdout), `AC1 no success line for an unknown flag (stdout: ${JSON.stringify(typo.stdout.trim())})`);
+    assert(/--statuz/.test(typo.stderr), `AC1 the diagnostic names --statuz (stderr: ${JSON.stringify(typo.stderr.trim())})`);
+    assert(fs.readFileSync(file).equals(before), "AC1 the file is byte-identical after the rejected edit");
+
+    // The guard keys on the INPUT, not on "the patch came out empty": a typo beside a VALID flag
+    // must not let the typo disappear while the valid half silently writes.
+    const typoPlusValid = await runNative(["task", "edit", "NAT-EDIT-1", "--status", "ready", "--statuz", "done"], { env });
+    assert(typoPlusValid.status !== 0, `AC4 unknown flag is rejected even beside a valid flag (got ${typoPlusValid.status})`);
+    assert(fs.readFileSync(file).equals(before), "AC4 the rejected mixed write left the file byte-identical");
+    assert(readStatus() === "todo", `AC4 status is still todo after the rejected mixed write (got ${readStatus()})`);
+
+    const bare = await runNative(["task", "edit", "NAT-EDIT-1"], { env });
+    assert(bare.status !== 0, `AC4 a bare edit (no write flag) exits non-zero (got ${bare.status})`);
+    assert(!/updated/.test(bare.stdout), "AC4 a bare edit prints no success line");
+
+    // ── positive control: the same commit shape still works ──
+    const ok = await runNative(["task", "edit", "NAT-EDIT-1", "--status", "done"], { env });
+    assert(ok.status === 0, `AC2 --status done exits 0 (got ${ok.status}; stderr ${JSON.stringify(ok.stderr.trim())})`);
+    assert(/updated NAT-EDIT-1/.test(ok.stdout), `AC2 the positive control prints updated (got ${JSON.stringify(ok.stdout.trim())})`);
+    assert(readStatus() === "done", `AC2 --status done actually persisted (got ${readStatus()})`);
+
+    // ── --body-file is IMPLEMENTED (not an accepted-but-ignored no-op) ──
+    const bodyFile = path.join(tasksDir, "body-file-fixture.md");
+    fs.writeFileSync(bodyFile, "## Proposal\nBODY-FILE-MARKER: the whole document was read from disk.\n");
+    const bodyRes = await runNative(["task", "edit", "NAT-EDIT-1", "--body-file", bodyFile], { env });
+    assert(bodyRes.status === 0, `AC3 --body-file exits 0 (got ${bodyRes.status}; stderr ${JSON.stringify(bodyRes.stderr.trim())})`);
+    assert(fs.readFileSync(file, "utf8").includes("BODY-FILE-MARKER"), "AC3 --body-file really replaced the body");
+    const both = await runNative(["task", "edit", "NAT-EDIT-1", "--body", "x", "--body-file", bodyFile], { env });
+    assert(both.status !== 0, `AC3 --body + --body-file are mutually exclusive (got ${both.status})`);
+    const missing = await runNative(["task", "edit", "NAT-EDIT-1", "--body-file", path.join(tasksDir, "no-such-file.md")], { env });
+    assert(missing.status !== 0, `AC3 an unreadable --body-file is an error, not a no-op (got ${missing.status})`);
+  } finally {
+    fs.rmSync(tasksDir, { recursive: true, force: true });
   }
 }
