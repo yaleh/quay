@@ -80,8 +80,9 @@ REAL LANDING：把事故测试形态放进一个真实 worktree，worker 的 pre
 
 ## Blocker
 
-**2026-12-14T06:13:06.617Z — worker 未落地（exited-not-landed）**
+**2026-12-14T06:29:49.111Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite never started (0/718 files) — static-check red — failed checkers: kernel-sibling-resolution-check(exit=1) (0 tests executed) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-worker-premerge-dead-set-check~wk-prod-anchor~1797228532836-66f00c.log
+- 未落地原因：step=ff: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-worker-premerge-dead-set-check.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: FF FAILED — ! [rejected]            task/gap-worker-premerge-dead-set-check -> develop (non-fast-forward); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
 - run_id：wk-prod-anchor
-- session_id：c75596e6-7d9f-4594-aa84-7fd413f3ab2c
