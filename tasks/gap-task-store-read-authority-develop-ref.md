@@ -156,9 +156,10 @@ rc=0
 
 ## Blocker
 
-**2026-12-14T21:07:26.149Z — worker 未落地（exited-not-landed）**
+**2026-12-14T22:06:09.765Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/measure-suite-reporter.mjs plugin/scripts/suite-scheduler.ts plugin/scripts/worker-fan-in.ts plugin/test/measure-suite-reporter.test.mjs plugin/test/suite-scheduler.test.mjs plugin/test/worker-fan-in-baseline-red.test.mjs)
-fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 6f07c166b0e1a668ec38a965beaed1007746e02d observed f91079266220e803489afece6c1bdd390704a078. The pre-landing checks verified 637f98cc5bd4ed9080ee1bb14ae2f6a0189a68dc on base 6f07c166b0e1a668ec38a965beaed1007746e02d; develop is now f91079266220e803489afece6c1bdd390704a078. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
-candidate 637f98cc5bd4ed9080ee1bb14ae2f6a0189a68dc was verified on base 6f07c166b0e1a668ec38a965beaed1007746e02d; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/driver-filters.ts plugin/scripts/promotion-driver.ts plugin/scripts/ready-pool-check.ts plugin/scripts/task-ops.ts plugin/scripts/worker-driver.ts plugin/test/driver-filters-retry-cap.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 9a90ce6ef2c6628a339ca86b4ebe9788bfa3784c observed 0061b3ad81df56cf76e0971e6d27817962270ea1. The pre-landing checks verified b302e9057c3888b0bc0e515be75c28d33e2d8a57 on base 9a90ce6ef2c6628a339ca86b4ebe9788bfa3784c; develop is now 0061b3ad81df56cf76e0971e6d27817962270ea1. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate b302e9057c3888b0bc0e515be75c28d33e2d8a57 was verified on base 9a90ce6ef2c6628a339ca86b4ebe9788bfa3784c; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
 - run_id：wk-prod-anchor
+- session_id：58a41374-224b-4c42-8b75-d6c5d9bbd6f7

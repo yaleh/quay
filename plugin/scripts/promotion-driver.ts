@@ -192,6 +192,9 @@ export function defaultPromotionCheckArgv(root: string, cap: number): string[] {
   return [
     "node", ...scriptArgs,
     "--root", root, "--cap", String(cap), "--apply", "--json",
+    // 晋升按【可用 suite 槽】节流（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances
+    // Plan §3）：生产晋升路径显式打开；缺省关闭（手工 `quay promote` / 单测不受影响）。
+    "--suite-slot-throttle",
   ];
 }
 
@@ -210,6 +213,14 @@ export interface PromotionRound {
   applied: Array<{ id: string; ok: boolean; from: string | null; to: string | null; deliveryCritical: boolean; reason: string | null; committed: boolean }>;
   promotePathLlmInvoked: boolean;
   fixDecisions: FixDecision[];
+  /** 本轮因【可用 suite 槽不足】被推迟晋升的候选 + 具名原因
+   *  （gap-develop-bookkeeping-churn-inflates-fan-in-base-advances AC4）。⛔ 缺省 `[]` 与「未启用
+   *  节流」不同形：后者由 `suiteSlots` 字段的 null 表示（硬规则 3b）。 */
+  deferredPromotions?: Array<{ id: string; reason: string }>;
+  /** 本轮读到的可用 suite 槽（`{evaluated, slots, held, available}`）；null = 本轮未启用节流。 */
+  suiteSlots?: { evaluated: boolean; slots: number | null; held: number | null; available: number | null } | null;
+  /** 本轮晋升写盘的合批提交面：`{committed, files}`——files 是那【一条】commit 携带的任务文件。 */
+  promotionCommit?: { committed: boolean; files: string[] } | null;
 }
 
 /** 判定待 spawn 命令是否 LLM 调用——由【配置声明的 LLM 命令集】判定（AC140-4：⛔ 不靠
@@ -523,6 +534,23 @@ export function runPromotionRound(root: string, cmd: string[] | null, cap: numbe
       promotedIds, applied,
       promotePathLlmInvoked,
       fixDecisions,
+      // 节流 / 合批读数透传（AC4 的轮记录来源）。缺字段 ⇒ null（⛔ 不伪造成「零推迟」）。
+      deferredPromotions: Array.isArray(j.deferred_promotions)
+        ? j.deferred_promotions
+          .filter((d) => d && typeof d === "object" && "id" in d)
+          .map((d) => ({ id: String(d.id), reason: typeof d.reason === "string" ? d.reason : "unspecified" }))
+        : null,
+      suiteSlots: j.suite_slots && typeof j.suite_slots === "object"
+        ? {
+            evaluated: j.suite_slots.evaluated === true,
+            slots: typeof j.suite_slots.slots === "number" ? j.suite_slots.slots : null,
+            held: typeof j.suite_slots.held === "number" ? j.suite_slots.held : null,
+            available: typeof j.suite_slots.available === "number" ? j.suite_slots.available : null,
+          }
+        : null,
+      promotionCommit: j.promotion_commit && typeof j.promotion_commit === "object"
+        ? { committed: j.promotion_commit.committed === true, files: Array.isArray(j.promotion_commit.files) ? j.promotion_commit.files.map(String) : [] }
+        : null,
     };
   } catch {
     return { ok: false, error: "unparseable ready-pool-check output", pool: null, shouldApply: false, promotedIds: [], applied: [], promotePathLlmInvoked, fixDecisions: [] };
@@ -577,6 +605,14 @@ export function computeRoundRecord(opts: {
    *  （毫秒）。落进记录使「这批读数是在哪个预算下产生的」可判——⛔ 否则放宽前/后的记录在载体上
    *  不可区分，AC2/AC3 的「只计落地之后的窗口」就退化成靠时间戳猜。null = 未评估。 */
   fixWorkerTimeoutMs?: number | null;
+  /** AC4（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）：本轮因可用 suite 槽不足而
+   *  推迟晋升的候选 `[{id, reason}]`。⛔ 字段缺省 ≠ 空数组：null = 本轮未启用节流（未评估），
+   *  `[]` = 启用且无推迟项（硬规则 3b）。 */
+  deferredPromotions?: Array<{ id: string; reason: string }> | null;
+  /** 本轮的可用 suite 槽读数（null = 未启用节流 / 读不出，见 `evaluated`）。 */
+  suiteSlots?: { evaluated: boolean; slots: number | null; held: number | null; available: number | null } | null;
+  /** 本轮晋升的合批提交面（files 是那一条 commit 携带的任务文件）。 */
+  promotionCommit?: { committed: boolean; files: string[] } | null;
 }) {
   const action = opts.error
     ? "error"
@@ -605,6 +641,11 @@ export function computeRoundRecord(opts: {
     liveness: opts.liveness ?? null,
     // 本轮 fix worker 预算（top-level，grep-able）：使放宽前/后的记录在载体上可区分。
     fix_worker_timeout_ms: opts.fixWorkerTimeoutMs ?? null,
+    // AC4（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）：本轮被节流推迟的候选
+    // 【具名清单 + 原因】。null = 未启用节流（⛔ 与「启用且无推迟」不同形，硬规则 3b）。
+    deferred: opts.deferredPromotions ?? null,
+    suite_slots: opts.suiteSlots ?? null,
+    promotion_commit: opts.promotionCommit ?? null,
   };
 }
 
@@ -1006,6 +1047,10 @@ export async function runResidentPromotionLoop(opts: ResidentLoopOptions): Promi
       round, runId, pid: process.pid, at: new Date().toISOString(), ...r,
       promotedIds, applied, fixes, reverify, needsHuman: needsHumanResults, gate, liveness,
       fixWorkerTimeoutMs,
+      // AC4：节流/合批读数进轮记录（`...r` 只是便利，⛔ 不靠它承载新增字段的类型面）。
+      deferredPromotions: r.deferredPromotions ?? null,
+      suiteSlots: r.suiteSlots ?? null,
+      promotionCommit: r.promotionCommit ?? null,
     });
     try { appendRoundRecord(roundLogFile, record); } catch { /* 记录写失败不致命（运行时日志，⛔ 不因日志炸循环） */ }
     // AC134：判定/晋升/修复/needs-human 各写一条 outcome 记录（.quay/promotion-outcome.jsonl，outer 可消费）。
