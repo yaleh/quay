@@ -67,3 +67,11 @@ extra:
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本条只新增一条 stderr 机器行、一个 red-only 的 state 字段与一个解析函数（无新模块、无新 import 边、无包边界移动），L_D/L_G 结构读数与 develop 相同，故未重测。
+
+## Blocker
+
+**2026-12-14T14:30:53.211Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：c333bbe3-5ddd-4d88-bd6a-fb809ecfb46e
