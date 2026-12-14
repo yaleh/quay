@@ -61,8 +61,11 @@
 //   exit 2 = usage error
 
 import path from "node:path";
-// Single source of truth for the measurement: AC-363's report + its `NOT_EVALUATED` sentinel.
-import { NOT_EVALUATED, type MaybeNum } from "./duration-report.ts";
+// Single source of truth for the measurement: AC-363's report + its `NOT_EVALUATED` sentinel, and the
+// sentinel's ONE formatter (`fmtMaybeNum` — this module carried a byte-identical private `fmt` whose
+// only difference from the ledger's copy was the DEFAULT digit count; semantic-dedup-scan
+// `fmtnum-sentinel-formatter-pair`).
+import { NOT_EVALUATED, fmtMaybeNum, type MaybeNum } from "./duration-report.ts";
 import { buildRelaxedDispatchReport, type RelaxedDispatchReport, type RelaxedRow } from "./relaxed-dispatch-ledger.ts";
 // AC-364's config reader (⛔ this module does not parse `config.yml`).
 import { loadTouchesRelaxConfig, type TouchesRelaxAutoTighten, type TouchesRelaxConfig } from "./touches-relax-config.ts";
@@ -144,11 +147,6 @@ export interface EvaluateOptions {
   config: TouchesRelaxConfig;
   /** AC-363's report. Its `evaluated` is an INPUT to this judge, never re-derived here. */
   report: RelaxedDispatchReport;
-}
-
-/** Render a `MaybeNum` for a message: the sentinel verbatim, else a fixed-precision number. */
-function fmt(v: MaybeNum, digits = 3): string {
-  return v === NOT_EVALUATED ? NOT_EVALUATED : v.toFixed(digits);
 }
 
 /** `undefined` → the sentinel; a number → itself. Keeps "the key was absent" from ever being
@@ -233,7 +231,7 @@ export function evaluateAutoTighten(root: string, opts: EvaluateOptions): AutoTi
   if (!thresholdsConfigured) {
     return notEvaluated(
       `not-evaluated: thresholds not configured — missing ${missing.join(", ")}; ` +
-        `samples=${readings.samples}, extraWorkerMinutes=${fmt(readings.extraWorkerMinutes)}, fanInReached=${fanInReached}. ` +
+        `samples=${readings.samples}, extraWorkerMinutes=${fmtMaybeNum(readings.extraWorkerMinutes, 3)}, fanInReached=${fanInReached}. ` +
         `No built-in default is applied (GOAL-037: the thresholds come from config, never from a literal in code)`,
     );
   }
@@ -261,7 +259,7 @@ export function evaluateAutoTighten(root: string, opts: EvaluateOptions): AutoTi
   const blindSteps = fanIn.filter((s) => s.overThreshold === null);
   if (blindSteps.length > 0) {
     return notEvaluated(
-      `not-evaluated: 分步失败率无分母 — ${blindSteps.map((s) => `${s.step} (rate=${fmt(s.rate)}, threshold=${fmt(s.threshold)})`).join(", ")}; ` +
+      `not-evaluated: 分步失败率无分母 — ${blindSteps.map((s) => `${s.step} (rate=${fmtMaybeNum(s.rate, 3)}, threshold=${fmtMaybeNum(s.threshold, 3)})`).join(", ")}; ` +
         `fanInReached=${fanInReached} over the relaxed group (a run that never reached fan-in is excluded from the denominator by construction, ⛔ not counted as a non-failure)`,
     );
   }
@@ -270,13 +268,13 @@ export function evaluateAutoTighten(root: string, opts: EvaluateOptions): AutoTi
   const over: string[] = [];
   if (readings.extraWorkerMinutes > readings.maxExtraWorkerMinutes) {
     over.push(
-      `extra worker minutes ${fmt(readings.extraWorkerMinutes, 1)} > max_extra_worker_minutes ${fmt(readings.maxExtraWorkerMinutes, 1)} ` +
-        `(relaxed median=${fmt(report.relaxed.workerMinutesMedian, 1)}, control median=${fmt(report.control.workerMinutesMedian, 1)})`,
+      `extra worker minutes ${fmtMaybeNum(readings.extraWorkerMinutes, 1)} > max_extra_worker_minutes ${fmtMaybeNum(readings.maxExtraWorkerMinutes, 1)} ` +
+        `(relaxed median=${fmtMaybeNum(report.relaxed.workerMinutesMedian, 1)}, control median=${fmtMaybeNum(report.control.workerMinutesMedian, 1)})`,
     );
   }
   for (const s of fanIn) {
     if (s.overThreshold === true) {
-      over.push(`fan-in failure rate at step '${s.step}' ${fmt(s.rate)} > threshold ${fmt(s.threshold)} (failures=${s.failures}/${s.reached})`);
+      over.push(`fan-in failure rate at step '${s.step}' ${fmtMaybeNum(s.rate, 3)} > threshold ${fmtMaybeNum(s.threshold, 3)} (failures=${s.failures}/${s.reached})`);
     }
   }
 
@@ -293,8 +291,8 @@ export function evaluateAutoTighten(root: string, opts: EvaluateOptions): AutoTi
     evaluated: true,
     verdict: "within-budget",
     reason:
-      `within-budget: extra worker minutes ${fmt(readings.extraWorkerMinutes, 1)} <= ${fmt(readings.maxExtraWorkerMinutes, 1)}; ` +
-      `steps [${fanIn.map((s) => `${s.step}=${fmt(s.rate)}<=${fmt(s.threshold)}`).join(", ")}]; samples=${readings.samples} >= min_samples=${readings.minSamples}`,
+      `within-budget: extra worker minutes ${fmtMaybeNum(readings.extraWorkerMinutes, 1)} <= ${fmtMaybeNum(readings.maxExtraWorkerMinutes, 1)}; ` +
+      `steps [${fanIn.map((s) => `${s.step}=${fmtMaybeNum(s.rate, 3)}<=${fmtMaybeNum(s.threshold, 3)}`).join(", ")}]; samples=${readings.samples} >= min_samples=${readings.minSamples}`,
     thresholdsConfigured,
     readings,
   };
@@ -431,13 +429,13 @@ function main(argv: string[]): number {
     L.push(`config state: ${load.state} (mode=${config.mode})`);
     L.push(`verdict: ${decision.verdict.toUpperCase()}${decision.reason ? `  — ${decision.reason}` : ""}`);
     L.push(`thresholdsConfigured: ${decision.thresholdsConfigured}`);
-    L.push(`samples=${decision.readings.samples} min_samples=${fmt(decision.readings.minSamples, 1)}`);
+    L.push(`samples=${decision.readings.samples} min_samples=${fmtMaybeNum(decision.readings.minSamples, 1)}`);
     L.push(
-      `extraWorkerMinutes=${fmt(decision.readings.extraWorkerMinutes, 1)} max_extra_worker_minutes=${fmt(decision.readings.maxExtraWorkerMinutes, 1)}`,
+      `extraWorkerMinutes=${fmtMaybeNum(decision.readings.extraWorkerMinutes, 1)} max_extra_worker_minutes=${fmtMaybeNum(decision.readings.maxExtraWorkerMinutes, 1)}`,
     );
     L.push(`fanInReached=${decision.readings.fanInReached} failuresWithoutStep=${decision.readings.failuresWithoutStep}`);
     for (const s of decision.readings.fanIn) {
-      L.push(`  step ${s.step}: rate=${fmt(s.rate)} (${s.failures}/${s.reached}) threshold=${fmt(s.threshold)} over=${s.overThreshold === null ? "NOT-EVALUATED" : s.overThreshold}`);
+      L.push(`  step ${s.step}: rate=${fmtMaybeNum(s.rate, 3)} (${s.failures}/${s.reached}) threshold=${fmtMaybeNum(s.threshold, 3)} over=${s.overThreshold === null ? "NOT-EVALUATED" : s.overThreshold}`);
     }
     L.push(`relax_halted (before this decision) = ${decision.readings.relaxHaltedBefore}`);
     process.stdout.write(`${L.join("\n")}\n`);
