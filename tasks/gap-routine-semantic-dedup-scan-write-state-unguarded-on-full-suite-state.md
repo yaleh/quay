@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state
 title: "semantic-dedup-scan: Both write `.quay/full-suite-state.json`
   atomically, but runner-state-write applies a generation guard and
   red-window-triage does not, so a --partition/--recor"
-status: ready
+status: needs-human
 labels:
   - gap
   - routine-filed
@@ -59,3 +59,14 @@ merge — route red-window-triage through the guarded writer
 candidate c63f436f5310c058d970cff6d932e67465976c3f was verified on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
 - run_id：wk-prod-anchor
 - session_id：0593a83e-338f-49b8-ba1c-e8b1c4b4ac40
+
+## Needs-Human
+
+**执行 2026-12-14T15:01:07.399Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：step=validated-candidate-stale: fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4 observed 49dbc48c7336612297bdeedde0fad038939dbd5d. The pre-landing checks verified c63f436f5310c058d970cff6d932e67465976c3f on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop is now 49dbc48c7336612297bdeedde0fad038939dbd5d. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate c63f436f5310c058d970cff6d932e67465976c3f was verified on base c317ec7823a041b5e5e63d2cca2424ea1c2e6bb4; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：0593a83e-338f-49b8-ba1c-e8b1c4b4ac40
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state-wk-prod-anchor.log
