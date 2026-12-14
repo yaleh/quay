@@ -1,7 +1,7 @@
 ---
 id: gap-static-gate-tests-not-run-machine-line
 title: "静态门失败时测试相位根本不跑 ⇒「没有测试失败」与「测试通过」同形——需要一条 tests: not-run 机器行"
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -75,3 +75,14 @@ extra:
 - 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
 - run_id：wk-prod-anchor
 - session_id：c333bbe3-5ddd-4d88-bd6a-fb809ecfb46e
+
+## Needs-Human
+
+**执行 2026-12-14T15:05:42.727Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed 失败无法归因（基建/契约疑似，非实现缺陷）——停止重派，⛔ 不再拿新会话撞同一堵墙：suite log content is byte-identical to a prior unattributable round for this task (sha256 e3b0c44298fc…) — a retry provably cannot change the result
+- 失败步/判词：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
+- run_id：wk-prod-anchor
+- session_id：f90f0ba5-644f-483b-bce1-3b35726d3985
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-static-gate-tests-not-run-machine-line~wk-prod-anchor~1797259659179-355833.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-static-gate-tests-not-run-machine-line-wk-prod-anchor.log
