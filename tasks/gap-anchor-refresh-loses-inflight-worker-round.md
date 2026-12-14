@@ -2,7 +2,7 @@
 id: gap-anchor-refresh-loses-inflight-worker-round
 title: AC-184 自刷新仍吃掉在飞 worker 的一整轮（10 分钟推迟窗 << P50 34.7 分钟会话）⇒ 候选臂 27/84
   轮是重启孤儿、AC-973 护栏 firstLandingRate −13.57pp
-status: todo
+status: ready
 labels:
   - gap
   - defect
