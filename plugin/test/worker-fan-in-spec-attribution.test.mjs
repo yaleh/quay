@@ -30,6 +30,7 @@ import {
   readFailedTestFiles,
   parseSuiteLogFailures,
   parseFailureSignatures,
+  extractFirstFailureLine,
 } from "../scripts/worker-fan-in.ts";
 import {
   makeMechRepo,
@@ -158,6 +159,43 @@ test("AC2(d) (negative control) — the existing TAP/__PERFILE__ fixtures give b
   assert.deepEqual(
     parseFailureSignatures("not ok 1 - plugin/test/b.test.mjs: b is broken\n", "/wt/repo").signatures,
     [{ file: "plugin/test/b.test.mjs", text: "b is broken" }],
+  );
+});
+
+// ── 位置判据（gap-develop-baseline-fix-20261214t1839z）：一条 **✔ 通过的**测试，只要它的**显示名**
+//    引用了 `__PERFILE__ … passed=false` 这个形状，旧的关键词判据（`line.includes("passed=false")`）就
+//    把它当成失败行 ⇒ `failingLines: 1 / files: []` ⇒ 调用方写成「有失败行但一行也归因不出」。
+//    生产证据（本用例第一行逐字取自）：`.quay/fan-in-suite-gap-routine-semantic-dedup-scan-…~wk-prod-anchor~1797273037844-69c660.log`
+//    第 5165 行 —— 两轮（2026-12-14T18:39Z / 19:40Z）develop 基线求值因此被判
+//    `failing-lines-unattributable-to-files` 并写成 `not-evaluated`，把一条**假的**基线修复任务推过阈值。
+//    同一缺陷家族在 `runner-red-parse.ts` 早已按位置修过（`gap-runner-perfile-pattern-unnchored-self-match-phantom-red`，
+//    与 `^✖` 的 c83ce4be 同族）—— 本用例守的是**被漏掉的兄弟调用点**（硬规则 5b）。
+test("位置判据 — a PASSING test whose display name quotes `__PERFILE__ … passed=false` is NOT a failing line", () => {
+  const PRODUCTION_LINE =
+    "✔ AC1② — `__PERFILE__ … lint passed=false` 单独出现 ⇒ 不把 `lint` 当测试文件（伪阶段名有独立取值） (0.172406ms)";
+  assert.deepEqual(
+    parseSuiteLogFailures(PRODUCTION_LINE, "/wt/repo"),
+    { files: [], failingLines: 0, pseudoStages: [], unclassified: [] },
+    "a ✔-prefixed line is a PASSED test, never a failure record (position, not keyword — hard rule 2)",
+  );
+  // 两个世界不再同形：零失败行 ≠ 「有失败行但归因不出」。
+  assert.deepEqual(
+    readFailedTestFiles(PRODUCTION_LINE, "/wt/repo"),
+    { evaluated: false, reason: "no-failing-lines-in-suite-log" },
+    "zero failing lines must be its own token (the unattributable one sends operators to the parser)",
+  );
+  // 正控制：同一个形状落在**行首**时仍是一条失败记录（与 AC2(d) 的第一条断言同值 —— 位置判据没放宽旧行为）。
+  assert.deepEqual(
+    parseSuiteLogFailures("__PERFILE__ duration_ms=1 lint passed=false end_ms=2", "/wt/repo"),
+    { files: [], failingLines: 1, pseudoStages: ["lint"], unclassified: [] },
+  );
+  // `extractFirstFailureLine`（needs-human 的 reason 来源）是同一缺陷的兄弟调用点：也⛔ 不得选中 ✔ 行。
+  assert.equal(extractFirstFailureLine(`${PRODUCTION_LINE}\nbenign`), "",
+    "a passing test name must not become the needs-human failure reason");
+  assert.equal(
+    extractFirstFailureLine("__PERFILE__ duration_ms=1 plugin/test/a.test.mjs passed=false end_ms=1"),
+    "__PERFILE__ duration_ms=1 plugin/test/a.test.mjs passed=false end_ms=1",
+    "…while a real per-file failure line is still selected",
   );
 });
 
