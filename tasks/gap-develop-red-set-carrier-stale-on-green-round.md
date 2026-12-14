@@ -51,3 +51,6 @@ changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）
 - plugin/scripts/worker-fan-in.ts
 - plugin/scripts/worker-driver.ts
 - tasks/gap-develop-red-set-carrier-stale-on-green-round.md
+
+---
+_2026-12-14T16:42:30.537Z_: 人 2026-12-15 裁定：D 取候选 3（诚实第三态）。实现任务已开出并互链：gap-develop-red-set-honest-not-evaluated-on-green-round。另更正一处：C 与 D 不耦合——.quay/develop-red-set.json 不在任何 git ref 里（git ls-files = 0），C 选 develop ref 不会让本 finding 的 stale 读数消失。
