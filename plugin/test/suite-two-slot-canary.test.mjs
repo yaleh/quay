@@ -215,6 +215,12 @@ async function runCanaryArm({ tmp, worktrees, s, holdMs, startThird }) {
     assert.equal(rec.error, null, `${r.label} (S=${s}): ${rec.error}\nraw log:\n${rec.raw}`);
     return intervalOf(r.label, rec);
   });
+  // The REVIEWABLE record: one line per arm with every runner's live interval + the sampled peak. It is
+  // printed on SUCCESS too (not only in an assertion message) so a passing suite log still carries the
+  // measured overlap and slot identity — a canary whose evidence only exists when it fails is not
+  // reviewable (AC3's "可复核的重叠 live intervals").
+  const peak = samples.reduce((m, x) => (x.held.length > m.held.length ? x : m), { ts: 0, held: [] });
+  console.log(`canary arm S=${s} peak_held=${JSON.stringify(peak.held)} at ts=${peak.ts} records=${JSON.stringify(records)}`);
   return { s, slots, samples, records };
 }
 

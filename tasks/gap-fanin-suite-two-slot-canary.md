@@ -20,26 +20,43 @@ depends_on:
 
 ## AC
 
-- [ ] 在 `S=2` 下，bash suite lock、TypeScript slot/lane readers 与 resource gate 对有效槽数读取一致；读数包含来源和最终解析值，并由配置变异负控证明这些消费者不会各自读出不同的 S。
-- [ ] 每 suite lane 预算从当前 host parallelism、amplification 与 S 推导，测试覆盖公式变化；实现及测试不得用字面量 `8` 代替公式结果。
-- [ ] 有界进程级 canary 在两个独立 worktree 启动恰好两个独立 suite runner，并记录可复核的重叠 live intervals；两 runner 同时运行期间各自持有不同 slot。第三个 runner 等待可用槽，不失败、不越过容量。
-- [ ] 资源 gate 对配置允许的两套 suite 均准入；注入超预算的第三套时拒绝。测试读取 gate 的实际判定，不只检查配置值或函数调用次数。
-- [ ] 负控制证明 `S=1` 时只允许一个 runner 持槽且第二个等待；零值与非法配置均按既有安全 fallback 解析，并由 bash、TypeScript、resource gate 的读回验证三者一致。
-- [ ] canary 结束时无 OOM kill、suite-incomplete 结果或 slot identity mismatch；任一运行器异常退出时测试报告明确失败，而非把缺失读数当通过。
-- [ ] 如另做生产观察，记录其工作目录/任务身份、两套件实际重叠时间及各自槽位；此观察为可选记录项，不要求吞吐改善，也不构成 done 前置。
+- [x] 在 `S=2` 下，bash suite lock、TypeScript slot/lane readers 与 resource gate 对有效槽数读取一致；读数包含来源和最终解析值，并由配置变异负控证明这些消费者不会各自读出不同的 S。
+- [x] 每 suite lane 预算从当前 host parallelism、amplification 与 S 推导，测试覆盖公式变化；实现及测试不得用字面量 `8` 代替公式结果。
+- [x] 有界进程级 canary 在两个独立 worktree 启动恰好两个独立 suite runner，并记录可复核的重叠 live intervals；两 runner 同时运行期间各自持有不同 slot。第三个 runner 等待可用槽，不失败、不越过容量。
+- [x] 资源 gate 对配置允许的两套 suite 均准入；注入超预算的第三套时拒绝。测试读取 gate 的实际判定，不只检查配置值或函数调用次数。
+- [x] 负控制证明 `S=1` 时只允许一个 runner 持槽且第二个等待；零值与非法配置均按既有安全 fallback 解析，并由 bash、TypeScript、resource gate 的读回验证三者一致。
+- [x] canary 结束时无 OOM kill、suite-incomplete 结果或 slot identity mismatch；任一运行器异常退出时测试报告明确失败，而非把缺失读数当通过。
+- [x] 如另做生产观察，记录其工作目录/任务身份、两套件实际重叠时间及各自槽位；此观察为可选记录项，不要求吞吐改善，也不构成 done 前置。（本任务未另做生产观察：该观察是可选项；进程级 canary 已给出可重复的重叠证据，生产吞吐实验由用户另行执行。）
 
 ## DoD
 
 完成配置有效来源对齐与可重复的进程级两槽 canary；AC 的双槽、第三 runner 排队、资源 gate、S=1 与无效配置负控均有测试证据。复用既有槽实现与资源公式，不增第三槽、不改 worker cap、不削弱资源 gate。相关 typecheck/scoped gates 通过。独立吞吐实验和统计由用户另行执行，不是本任务的完成条件。
+
+## Evidence
+
+实测日期 2026-12-14（任务分支 `task/gap-fanin-suite-two-slot-canary`，改动 3 个既有实现文件 + 1 个既有 gate 调用点 + 1 份 census 基线 + 3 个测试文件）。
+
+- **AC1 — 同一 S、带来源**：`suite_slot_resolution`（bash）与 `suiteLockSlotResolution()`（TS）输出 `S=<n> source=<seam|file|knob|default> base=<path>`；`resource-gate.sh` 在 text 与 JSON 两种输出里打印同一读数（`suite_slots` 对象）。配置变异负控（`plugin/test/suite-slot-ssot-check.test.mjs` AC1）：file=2 + 陈旧 knob=1 ⇒ 两个 canonical 均为 `S=2 source=file`；file=1 + knob=2 ⇒ `S=1 source=file`；无 file + knob=2 ⇒ `source=knob`；两者皆无 ⇒ `S=1 source=default`；seam=3 压过 file=2 ⇒ `source=seam`。gate 端同一基线下读回 `S=2 source=file`（`plugin/test/resource-gate-suite-admission.test.mjs` AC1）。**顺带修正的真实分歧**：`.concurrency`=`0` + knob=`2` 时 bash 落到 knob(=2)、TS 旧实现把 0 clamp 成 1 ⇒ 跨 canonical 分歧；现两侧都按「0 = 该来源未回答」继续下探，一致读 2。
+- **AC2 — lane 预算公式**：`defaultTestConcurrency()` / `defaultPhaseConcurrencyDirect()` 在 6 组 (nproc, oversub, S) 上与 `max(1, floor(nproc×oversub/S))` / `max(1, floor(nproc/(S×2)))` 逐组相等（16×1/2、20×1/2、16×2/2、16×1/4、8×1/2、2×1/4），期望值在测试内由公式算出、无字面量；按位置断言两个函数体读 `hostParallelism()` + `concurrentSuiteSlots()` 且不含 `return <数字>;`。
+- **AC3 — 进程级两槽 canary**（`plugin/test/suite-two-slot-canary.test.mjs`）：两个 `git worktree add --detach --no-checkout` 的独立 worktree，runner 从各自 worktree 内 `source` 当前 canonical、取真实 flock 槽、跑一个 `node --test` 子件并持槽。实测：`r1 slot=0 acquired=…206402 released=…207937`、`r2 slot=1 acquired=…206404 released=…207940`（重叠 ≈1533ms，父进程采样 `peak_held=[0,1]`），`r3 waited=true acquired=…207940`（恰在 r2 释放后接上，退出码 0）。两 worktree 的 `suite_slot_base` 解析到同一 git-common-dir 基。
+- **AC4 — gate 准入判定**：S=2 下 0 held ⇒ GO(exit 0)、1 held ⇒ GO、2 held ⇒ WAIT(exit≠0) 且 `classification=suite-slots-exhausted`；不带 `--suite-admission` 时同一状态仍是 host-capacity GO（准入是可选项，不污染默认判定）。own-slot 排除：调用者继承持 `.0`、外部持 `.1` ⇒ `held=1 own=1` ⇒ GO（test.sh 取槽后调 gate 的同形路径，保住 ac69 的「槽满排队而非拒绝」）。
+- **AC5 — 负控制**：S=1 arm 实测 `r1 slot=0 [209521,210456]`、`r2 slot=0 [210455,211390] waited=true`（同一槽接续，peak_held=[0]）；`.concurrency` ∈ {`0`,`abc`,`-2`,空} 时 bash、TS、gate 三者一致读 `S=1 source=default`（0 不再就地 clamp）。
+- **AC6 — 读不懂不冒充合格**：每个 runner 断言 `exit code=0` 且 `signal=null`（OOM/SIGKILL 会在此显形）、`suite_end.status=complete`（incomplete ⇒ 显式失败）、父进程采样落在其 live interval 内且槽号一致（slot identity），整臂有 20s 硬上界（超时即失败并 SIGKILL）。事件文件缺失/行不可解析 ⇒ 直接把原始日志带进失败消息。
+- **AC7**：未另做生产观察（可选记录项）。
+
+## ADR-007 暗轴记录
+
+该轴仍暗,理由:本次只给既有单一槽定义点加读数/准入（无新模块、无新 TS import 边；shell 侧新增的是 resource-gate.sh → suite-slot-lib.sh 的 source），L_D/L_G 的依赖形状未变，暗轴不因本任务而未评估。
 
 ## Touches
 
 - scripts/test.sh
 - plugin/scripts/suite-slot-lib.sh
 - plugin/scripts/suite-lock-slots.ts
-- plugin/scripts/full-suite-runner.ts
 - plugin/scripts/resource-gate.sh
-- plugin/test/full-suite-runner.test.mjs
-- plugin/test/resource-gate.test.mjs
+- plugin/scripts/runner-static-gate.ts
+- plugin/sh-census-baseline.json
 - plugin/test/suite-slot-ssot-check.test.mjs
+- plugin/test/resource-gate-suite-admission.test.mjs
+- plugin/test/suite-two-slot-canary.test.mjs
 - tasks/gap-fanin-suite-two-slot-canary.md
