@@ -1044,7 +1044,7 @@
     "codex-stage1-live-proof-check.ts": "无可测前提，靠周期复核",
     "codex-stage1-selfcheck.sh": "无可测前提，靠周期复核",
     "codex-stage1-spawn-verify.sh": "负控制失效：cwd 指向不存在路径或回退相对 args 时脚本不再非零（plugin/test/codex-stage1-spawn-verify.test.mjs 负臂）",
-    "consumer-quay-deliverable-verify.sh": "失效前提：① claude-fjdac / v4pro-anthropic 仍是本仓库 worker profile 的 launcher/model；② quay 仍以 Claude Code + Codex 双宿主发布（MCP + skills 四通道）；③ codex mcp list --json 输出仍含 \"quay\" 键；④ 脚本用到的 --permission-mode bypassPermissions 与 --dangerously-bypass-approvals-and-sandbox 旗标仍是两宿主的可执行形态。",
+    "consumer-quay-deliverable-verify.sh": "失效前提：① 脚本的 launcher/model 仍由外部提供（--launcher/--model 或其 launcher 自带默认），且 .quay/profiles.yml 的 worker profile 仍是本机唯一模型载体；若脚本自己又写出具体取值，或该文件/解析入口消失，本条按 ④ 失效；② quay 仍以 Claude Code + Codex 双宿主发布（MCP + skills 四通道）；③ codex mcp list --json 输出仍含 \"quay\" 键；④ 脚本用到的 --permission-mode bypassPermissions 与 --dangerously-bypass-approvals-and-sandbox 旗标仍是两宿主的可执行形态。",
     "commit-message-verified-check.ts": "失效前提：提交消息仍以自然语言文本承载已验证断言（git 仍是历史载体）；若提交消息面改为结构化元数据（验证命令成为独立字段而非消息文本），本条退休",
     "concurrency-literal-check.ts": "失效前提：并发值全部从唯一定义点（QUAY_MAX_* env 读）派生且无人再写字面量；若并发配置整体迁出代码面（如纯配置化且无 fallback 字面量），本条退休",
     "criterion-failure-attribution-check.ts": "失效前提：判据仍以 goals/*.md 的 frontmatter criterion 块承载、I5 复验域仍为 status ∈ {active,achieved}、acceptance-runner 的空因形态仍是『criterion wrote no output to stderr/stdout』这一种（即『失败退出不写成因』仍是可归因性缺陷）；若判据载体迁出 goals/*.md（改存结构化字段/DB）、或复验域词表改形、或 runner 侧改由结构性标记（如 exit 码词表）区分空因，本条口径需同步，否则会把「读不懂」误判为「合格」",
@@ -2626,7 +2626,7 @@
   "NOT_SHIPPED": {
     "codex-stage1-selfcheck.sh": "exp5 legacy — the DIR-121 Codex-adoption self-check is motivated only by this repo's history",
     "codex-stage1-spawn-verify.sh": "exp5 legacy — the DIR-121 Codex-adoption spawn-verify is motivated only by this repo's history",
-    "consumer-quay-deliverable-verify.sh": "dev-tree only — uses the host-specific worker launcher (claude-fjdac) + model (v4pro-anthropic); a consumer-project verification drill to iterate once the codex MCP/skills shipping tasks land, not a shipped consumer tool",
+    "consumer-quay-deliverable-verify.sh": "dev-tree only — does not restate host-specific launcher/model; the caller supplies them (--launcher/--model, else the launcher's own default); a consumer-project verification drill to iterate once the codex MCP/skills shipping tasks land, not a shipped consumer tool",
     "it0-enforcement-with-design-check.sh": "exp5 legacy — the ADR-011 enforcement-with-design gate is an exp5-methodology invariant",
     "it0-enforcement-with-design-check.ts": "exp5 legacy — canonical implementation of the enforcement-with-design gate",
     "audit-independence-check.sh": "exp5 legacy — the DIR-032 audit-independence gate is an exp5-methodology invariant",
