@@ -30,9 +30,9 @@ extra:
 
 ## Dispatch review
 
-reviewer: quay manager 会话
+reviewer: human
 at: 2026-12-15
-changed: finding（不是 contract）；它触及 CLAUDE.md 的既定写面方向，执行者不得自行改读面，先由人裁定权威载体。
+changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）；本条为 finding，触及 CLAUDE.md 写面既定方向，执行者不得自行改读面，先由人裁定权威载体。
 
 ## AC
 
