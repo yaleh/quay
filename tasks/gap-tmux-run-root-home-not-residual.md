@@ -1,7 +1,7 @@
 ---
 id: gap-tmux-run-root-home-not-residual
 title: tmux-leak-scan 将 full-suite-runner 自有的 run_root/home 误报为新残留
-status: todo
+status: ready
 labels:
   - gap
   - defect
