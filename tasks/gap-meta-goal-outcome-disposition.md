@@ -2,7 +2,7 @@
 id: gap-meta-goal-outcome-disposition
 title: Emit a goal-outcome-disposition fact when the throughput carrier records
   goalOutcome.verdict
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
