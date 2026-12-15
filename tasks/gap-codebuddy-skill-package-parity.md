@@ -149,3 +149,10 @@ ANTI-DRIFT OK: task gap-codebuddy-skill-package-parity — 42 actual file(s), al
 - `docs/references/host-onboarding-new-coding-agent.md`
 - `plugin/README.md`
 - `AGENTS.md`
+
+## Blocker
+
+**2026-12-15T17:29:52.234Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AGENTS.md must be concise (131 non-empty lines <= 120) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/codex-stage1-adapter.test.mjs,plugin/test/codex-stage1-adapter.test.mjs,plugin/test/codex-stage1-adapter.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/sync-vendor.test.mjs,plugin/test/sync-vendor.test.mjs,plugin/test/execute-skill-size.test.mjs,plugin/test/execute-skill-size.test.mjs,plugin/test/quay-recover-dispatch-contract.test.mjs,plugin/test/quay-recover-dispatch-contract.test.mjs,plugin/test/plugin-packaging.test.mjs,plugin/test/plugin-packaging.test.mjs,plugin/test/plugin-packaging.test.mjs changed=-]
+- run_id：wk-prod-anchor
