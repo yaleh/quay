@@ -381,3 +381,39 @@ test('installer --verify: the MCP row arm is three-valued (absent ⇒ not-evalua
   const required = runSh(['--verify', '--mcp', '--home', home, '--config-dir', configDir, '--codebuddy', path.join(home, 'no-such-codebuddy')])
   assert.match(required.stdout.split('\n').find((l) => l.startsWith('FAIL: MCP row')), /although --mcp was requested/)
 })
+
+test('installer: a package install leaves the user-level .mcp.json BYTE-IDENTICAL (the AC6 coexistence arm)', () => {
+  const home = tmp('cbp-coexist-home-')
+  const configDir = path.join(home, '.codebuddy')
+  fs.mkdirSync(configDir, { recursive: true })
+  // A pre-existing registration whose OTHER members the installer must not touch. The bytes are what
+  // AC6 promises stay unchanged — not "an entry with the same name is still there".
+  const before = `${JSON.stringify({
+    mcpServers: {
+      'foreign-entry': { type: 'stdio', command: 'node', args: ['/tmp/foreign.mjs', '--serve'] },
+      quay: { type: 'stdio', command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] },
+    },
+  }, null, 2)}\n`
+  fs.writeFileSync(path.join(configDir, '.mcp.json'), before)
+
+  // A fake host CLI that ACCEPTS the marketplace + install verbs (the installer judges their OUTPUT,
+  // so the fake prints the measured success lines) and lists the plugin afterwards.
+  const bin = path.join(home, 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  const cli = path.join(bin, 'codebuddy')
+  fs.writeFileSync(cli, [
+    '#!/bin/sh',
+    'if [ "$1" = "--version" ]; then echo "2.191.3"; exit 0; fi',
+    'if [ "$1" = "plugin" ] && [ "$2" = "validate" ]; then echo "valid"; exit 0; fi',
+    'if [ "$1" = "plugin" ] && [ "$2" = "marketplace" ]; then echo "✔ Marketplace quoted added successfully"; exit 0; fi',
+    'if [ "$1" = "plugin" ] && [ "$2" = "install" ]; then echo "✔ Successfully installed plugin: quay@quay."; exit 0; fi',
+    'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then printf "%s\\n" "Installed plugins:" "" "  > quay@quay" "    Version: 0.0.0" "    Scope: user" "    Status: enabled"; exit 0; fi',
+    'exit 0',
+  ].join('\n'))
+  fs.chmodSync(cli, 0o755)
+
+  const r = runSh(['--home', home, '--config-dir', configDir, '--codebuddy', cli])
+  assert.match(r.stdout, /plugin install -s user quay@quay/, r.stdout + r.stderr)
+  assert.equal(fs.readFileSync(path.join(configDir, '.mcp.json'), 'utf8'), before,
+    'the package install must not rewrite the user-level MCP config — AC6 is a BYTE promise')
+})
