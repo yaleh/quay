@@ -2,7 +2,7 @@
 id: gap-goal918-flipreset-emits-done-ready-per-landing
 title: AC-973 回归护栏唯一仍在增长的分子：flipTaskDone 的 reset→flip 每次落地写一条 done→ready 事件（窗口内
   32/32 都在 0.06–0.09s 内被翻回，是落地内收敛而非落地后回滚）
-status: todo
+status: ready
 labels:
   - gap
   - defect
