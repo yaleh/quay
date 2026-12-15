@@ -2212,12 +2212,26 @@ export interface DevelopRedPriorityThresholds {
  *    `reason` 保留逐字原因，⛔ 不伪装成 `filed`/`already-filed`）。 */
 export type DevelopRedPriorityAction = "none" | "filed" | "already-filed" | "filing-failed" | "already-attempted";
 
+/** 阈值判定**被抑制**的成因（闭集；⛔ 与「低于阈值」不同形 —— 硬规则 3b）。
+ *
+ *  目前唯一取值 `no-observation-on-green-round`：绿轮（suite 真跑过、终态绿）既**没有**观测 develop，
+ *  也**没有任何已知红点** ⇒ 「develop 红太久、该优先修」这条判定的**对象不存在**。此时按年龄越线只会
+ *  立出一条没有红文件可修的假任务（2026-12-15T08:22Z 生产：绿轮从 clean 起算把连续段写成 1，
+ *  84 分钟后 `ageMinutes >= 60` 越线，立了 `gap-develop-baseline-fix-20261215t0822z`，而载体 `reds: []`）。
+ *  ⛔ 不折成 `crossed:false` 的「低于阈值」臂：后者只需再等一轮，前者说明这条轴这一轮**根本没有输入**，
+ *  两者的处置不同（硬规则 3b：两种世界不得共用同一个取值）。
+ *  ⛔ 只抑制「绿轮 + 零已知红」这一格：`oom-killed` / `incomplete` / `task-side-signatures-unevaluable`
+ *  等轮次里 suite 确实红了（只是没读成），那条「修基线/修评估」的升级信号仍然有效。 */
+export type DevelopRedPrioritySuppression = "no-observation-on-green-round";
+
 /** 载体里的**具名动作记录**（AC2/AC3）：判定 + 动作 + 身份，一次求值一条，落在同一个载体里
  *  （⛔ 不另造第二个红集载体 —— 本任务约束）。 */
 export interface DevelopRedPrioritySignalRecord {
   threshold: DevelopRedPriorityThresholds;
   crossed: boolean;
   triggeredBy: Array<"consecutiveNonClean" | "ageMinutes">;
+  /** 判定被抑制的成因；`null` ⇒ 判定照常按阈值算。⛔ 抑制不是「没越线」的同义词（见类型注释）。 */
+  suppressed: DevelopRedPrioritySuppression | null;
   /** 作出该判定的求值时刻（ISO）。 */
   at: string;
   action: DevelopRedPriorityAction;
@@ -2439,6 +2453,13 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
     if (!Array.isArray(p.triggeredBy) || !p.triggeredBy.every((t) => t === "consecutiveNonClean" || t === "ageMinutes")) {
       return { evaluated: false, reason: "bad-prioritySignal:triggeredBy" };
     }
+    // `suppressed` 是**新增可选字段**：旧载体没有 ⇒ `null`（⛔ 不把「没有这个概念」读成「被抑制」）。
+    // 有值时必须是闭集 token（⛔ 不认识 ⇒ 读不懂，硬规则 3b：不猜一个）。
+    const suppressions: ReadonlySet<string> = new Set(["no-observation-on-green-round"]);
+    if (p.suppressed !== undefined && p.suppressed !== null
+      && (typeof p.suppressed !== "string" || !suppressions.has(p.suppressed))) {
+      return { evaluated: false, reason: "bad-prioritySignal:suppressed" };
+    }
     if (typeof p.at !== "string" || p.at.trim() === "") return { evaluated: false, reason: "bad-prioritySignal:at" };
     const actions: ReadonlySet<string> = new Set(["none", "filed", "already-filed", "filing-failed", "already-attempted"]);
     if (typeof p.action !== "string" || !actions.has(p.action)) return { evaluated: false, reason: "bad-prioritySignal:action" };
@@ -2448,6 +2469,11 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
     // 自洽：没越线的记录不得带动作/身份；立案类动作必须带 taskId；失败/已尝试类必须带 reason。
     if (p.crossed === false && (p.action !== "none" || p.taskId !== null)) {
       return { evaluated: false, reason: "bad-prioritySignal:action-on-not-crossed" };
+    }
+    // 自洽：被抑制的判定**不得**越线 / 带动作 / 带身份（抑制的定义就是「这条轴没有输入」）。
+    if (p.suppressed !== undefined && p.suppressed !== null
+      && (p.crossed !== false || p.action !== "none" || p.taskId !== null)) {
+      return { evaluated: false, reason: "bad-prioritySignal:suppressed-with-action" };
     }
     if ((p.action === "filed" || p.action === "already-filed") && typeof p.taskId !== "string") {
       return { evaluated: false, reason: "bad-prioritySignal:filed-without-taskId" };
@@ -2463,6 +2489,7 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
       threshold: { consecutiveNonClean: th.consecutiveNonClean, ageMinutes: th.ageMinutes },
       crossed: p.crossed,
       triggeredBy: [...(p.triggeredBy as Array<"consecutiveNonClean" | "ageMinutes">)],
+      suppressed: (p.suppressed as DevelopRedPrioritySuppression | null | undefined) ?? null,
       at: p.at,
       action: p.action as DevelopRedPriorityAction,
       taskId: (p.taskId as string | null) ?? null,
@@ -2572,20 +2599,38 @@ export function carryDevelopRedReading(
   };
 }
 
+/** 阈值判定所需的**载体事实**（⛔ 不从 `DevelopRedSetReading` 里猜：那个形状没有这两项）。
+ *  两者都**不是**读数本身，而是「这条判定有没有对象」的输入。 */
+export interface DevelopRedPriorityFacts {
+  /** 载体里已知的红点条数（`set.reds.length`）—— 立案的**对象**是否存在。 */
+  knownReds: number;
+  /** 本轮非 clean 的成因（`set.reasonKind`）；`clean` / `reds` 轮为 `null`。 */
+  reasonKind: DevelopRedReasonKind | null;
+}
+
 /** 读数 → 阈值判定（纯）。⛔ 两个方向都从**同一份读数**算：`crossed` 只能由
  *  `consecutiveNonClean >= N` 或 `ageMinutes >= T` 之一为真（AC2）；没有读数 ⇒ 恒 `false`
- *  （没有读数不是越线，⛔ 也不是「安全」—— 后者由 `reading === null` 单独可辨）。 */
+ *  （没有读数不是越线，⛔ 也不是「安全」—— 后者由 `reading === null` 单独可辨）。
+ *
+ *  ⛔ `facts` 是**必填**（缺值 = 未查，硬规则 6）：一个拿不到「有没有红点可修 / 这一轮是不是绿轮」的
+ *  判定无法区分「develop 红太久」与「没人观测 develop 且无红可修」，那正是本函数要防的误立案。 */
 export function developRedPrioritySignal(
   reading: DevelopRedSetReading | null,
   evaluatedAt: string,
+  facts: DevelopRedPriorityFacts,
   thresholds: DevelopRedPriorityThresholds = DEVELOP_RED_PRIORITY_THRESHOLDS,
 ): DevelopRedPrioritySignalRecord {
   const threshold: DevelopRedPriorityThresholds = {
     consecutiveNonClean: thresholds.consecutiveNonClean,
     ageMinutes: thresholds.ageMinutes,
   };
+  // 抑制：绿轮 + 零已知红 ⇒ 这条判定没有对象（见 `DevelopRedPrioritySuppression` 的 typedoc）。
+  const suppressed: DevelopRedPrioritySuppression | null =
+    facts.reasonKind === "no-observation-on-green-round" && facts.knownReds === 0
+      ? "no-observation-on-green-round"
+      : null;
   const triggeredBy: Array<"consecutiveNonClean" | "ageMinutes"> = [];
-  if (reading !== null) {
+  if (reading !== null && suppressed === null) {
     if (reading.consecutiveNonClean >= threshold.consecutiveNonClean) triggeredBy.push("consecutiveNonClean");
     if (reading.ageMinutes !== null && reading.ageMinutes >= threshold.ageMinutes) triggeredBy.push("ageMinutes");
   }
@@ -2593,6 +2638,7 @@ export function developRedPrioritySignal(
     threshold,
     crossed: triggeredBy.length > 0,
     triggeredBy,
+    suppressed,
     at: evaluatedAt,
     action: "none",
     taskId: null,
@@ -2817,6 +2863,9 @@ export interface DevelopRedReadingReport {
   threshold: DevelopRedPriorityThresholds;
   crossed: boolean;
   triggeredBy: Array<"consecutiveNonClean" | "ageMinutes">;
+  /** 判定被抑制的成因（绿轮 + 零已知红 ⇒ 这条轴没有输入）；没有抑制 / 读不出 ⇒ `null`。
+   *  ⛔ 与 `crossed:false` 的「低于阈值」不同形（硬规则 3b）。 */
+  suppressed: DevelopRedPrioritySuppression | null;
   /** 载体里记下的动作（最近一轮）；旧载体 ⇒ `null`。 */
   action: DevelopRedPrioritySignalRecord | null;
 }
@@ -2830,7 +2879,7 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
       carrier: DEVELOP_RED_SET_REL, evaluated: false, reason: read.reason, develop: null, evaluatedAt: null,
       state: "unreadable", reds: null, reasonKind: null, notEvaluatedReason: null,
       reading: null, derived: false, liveAgeMinutes: null,
-      threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [], action: null,
+      threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [], suppressed: null, action: null,
     };
   }
   const set = read.set;
@@ -2849,7 +2898,7 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
         state: set.state, reds: set.reds.length, reasonKind: set.reasonKind, notEvaluatedReason: set.reason,
         reading: null, derived: true,
         liveAgeMinutes: minutesBetween(nonCleanSince, now.toISOString()),
-        threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [],
+        threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [], suppressed: null,
         action: set.prioritySignal,
       };
     }
@@ -2857,12 +2906,15 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
   const liveAgeMinutes = reading !== null && reading.nonCleanSince !== null
     ? minutesBetween(reading.nonCleanSince, now.toISOString())
     : null;
-  const decision = developRedPrioritySignal(reading, set.evaluatedAt);
+  const decision = developRedPrioritySignal(reading, set.evaluatedAt, {
+    knownReds: set.reds.length, reasonKind: set.reasonKind,
+  });
   return {
     carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
     state: set.state, reds: set.reds.length, reasonKind: set.reasonKind, notEvaluatedReason: set.reason,
     reading, derived, liveAgeMinutes,
     threshold: decision.threshold, crossed: decision.crossed, triggeredBy: decision.triggeredBy,
+    suppressed: decision.suppressed,
     action: set.prioritySignal,
   };
 }
@@ -2928,7 +2980,9 @@ export function maintainDevelopRedSet(
     reading: derivedReading,
     // 判定在纯函数里就落（无动作）：`applyDevelopRedObservation` 只会在**越过阈值且 driver 启用动作**时
     // 改写 `action` —— 于是「纯维护 + 无动作」与「driver 未启用动作」得到同一份记录（AC1 的逐字断言）。
-    prioritySignal: developRedPrioritySignal(derivedReading, obs.evaluatedAt),
+    prioritySignal: developRedPrioritySignal(derivedReading, obs.evaluatedAt, {
+      knownReds: nextReds.length, reasonKind: null,
+    }),
   };
 }
 
@@ -2967,7 +3021,11 @@ export function markDevelopRedNotEvaluated(
     // 派生读数（AC1）：`not-evaluated` **不把连续段归零**（一次读不懂的评估不是一次 clean 求值），
     // 但它与 `reds` 由读数自带的 `state` 分开 —— 三态在读数层仍可区分。
     reading: derivedReading,
-    prioritySignal: developRedPrioritySignal(derivedReading, reading.evaluatedAt),
+    prioritySignal: developRedPrioritySignal(derivedReading, reading.evaluatedAt, {
+      // `reds` 原样沿用（不 upsert/remove）⇒ 「有没有可修的红」取上一份已知红集。
+      knownReds: (prev?.reds ?? []).length,
+      reasonKind: reading.reasonKind,
+    }),
   };
 }
 
@@ -3029,7 +3087,12 @@ export function markDevelopRedGreenRoundNoObservation(
     reds: (prev?.reds ?? []).map((e) => ({ ...e, files: [...e.files], blockedTasks: [...e.blockedTasks] })),
     reading: carriedReading,
     // 判定照落（⛔ 无动作）——与 `markDevelopRedNotEvaluated` 同款：动作只由 driver 的决定改写。
-    prioritySignal: developRedPrioritySignal(carriedReading, input.evaluatedAt),
+    // ⛔ 绿轮 + 零已知红 ⇒ 判定**被抑制**（`suppressed`），不越线、不立案：这一轮 suite 是绿的，
+    // 「develop 红太久」既没有观测也没有对象（2026-12-15T08:22Z 生产误立案的成因）。
+    prioritySignal: developRedPrioritySignal(carriedReading, input.evaluatedAt, {
+      knownReds: (prev?.reds ?? []).length,
+      reasonKind: "no-observation-on-green-round",
+    }),
   };
 }
 
