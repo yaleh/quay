@@ -98,6 +98,11 @@
 // published `notMet` and the live `status: active` set, both read through the producer's own reader
 // and goal id) and treats disagreement as its own due reason. It re-measures; it does not adjudicate
 // — the verdict stays the producer's (see "NOT A JUDGE").
+// ⛔ ⑤d compares `notMet` ONLY. Since AC-987 the producer also publishes
+// `goalOutcome.contradictedAchieved` (ACHIEVED ACs its own guardrail criterion refutes); that field
+// is DELIBERATELY outside the set this gate reads. Folding a refuted-achieved id into `notMet` would
+// make every round a set mismatch — i.e. a re-measure duty cycle bought by mislabelling an achieved
+// AC as outstanding — and the new field is where that fact belongs instead.
 //
 // ── WHY THE PRODUCER IS INVOKED READ-ONLY, AND THE ROUTINE WRITES THE STAGING ARTIFACT ─────────
 // AC(b) pins the invocation as bearing `--root <root>` and `--out <root>/.quay/throughput-ab.json`;

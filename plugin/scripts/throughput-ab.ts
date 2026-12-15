@@ -97,6 +97,7 @@
 // error.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 // ONE 口径 for the landed set + ONE hash + ONE point-percentile convention. ⛔ nothing re-derived.
@@ -130,6 +131,23 @@ import { computeDesiredBand, type BandName } from "./cap-from-gate.ts";
 // AC-983: carriers are gitignored runtime state — a task worktree does not have them. The SAME
 // resolution convention every carrier reader in the tree uses (`--root` → QUAY_MAIN_CHECKOUT → repoRoot).
 import { resolveCarrierRoot } from "./perfile-failure-rate.ts";
+// AC-987: whether an ACHIEVED goal AC is refuted by this carrier's guardrail block is a MEASUREMENT —
+// the producer RUNS that AC's own criterion. ⛔ Not a second runner and ⛔ not a second verdict
+// mapping: the goal store's I5 sweep (`checkAchievedFailing`), `quay goal gate` and this path all
+// execute through `runAcceptance` and read the same three-valued `verdictFromAcceptance`. The
+// capability refusal + the re-entrancy guard are the same pair the goal store's unattended sweep
+// applies (`criterion-capability.ts` / `GOAL_ACCEPTANCE_ACTIVE_ENV`), imported rather than re-spelled.
+import { runAcceptance, verdictFromAcceptance } from "../../packages/quay/src/core/acceptance-runner.ts";
+import {
+  capabilityRefusalAt,
+  capabilityRefusalReason,
+} from "../../packages/quay/src/core/criterion-capability.ts";
+import { resolveAcceptanceTimeout, timeoutKnobHint } from "../../packages/quay/src/domain/gate-run-options.ts";
+import { GOAL_ACCEPTANCE_ACTIVE_ENV } from "../../packages/quay/src/core/goal-store-checks.ts";
+// The ONE YAML frontmatter parser (⛔ hand-rolled): a goal AC's `criterion` is a folded multi-line
+// scalar, which the line-oriented `readFrontmatter` above cannot represent (it truncates at the first
+// colon) — the SCALAR facts keep using that reader, the criterion uses the shared parser.
+import { parseFrontmatter as parseYamlFrontmatter } from "../../packages/quay/src/core/frontmatter-store-base.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -2597,11 +2615,18 @@ export interface GoalAcFact {
   id: string;
   goal: string | null;
   status: string | null;
+  /** The AC's own criterion command, or `null` when the record declares none (or declares an empty
+   *  one). Read with the SHARED YAML parser because `criterion` is a folded multi-line scalar —
+   *  `readFrontmatter`'s line reader stops at its first colon and would hand back a 37-character
+   *  fragment that still looks like a criterion (硬规则 3b: a truncated read must not share a shape
+   *  with a real one). */
+  criterion: string | null;
 }
 
-/** Read `goals/AC-*.md` → `{id, goal, status}`. The YAML parse is the SHARED `readFrontmatter`
- *  (⛔ no second parser). An unreadable `goals/` directory answers `null` — 硬规则 3b: "cannot read
- *  the AC set" must not share a shape with "no AC is active". */
+/** Read `goals/AC-*.md` → `{id, goal, status, criterion}`. The scalar facts (id/goal/status) keep
+ *  the line reader the ⑤d staleness gate already consumes, so that gate's population cannot shift;
+ *  only `criterion` needs the YAML parse. An unreadable `goals/` directory answers `null` — 硬规则 3b:
+ *  "cannot read the AC set" must not share a shape with "no AC is active". */
 export function readGoalAcFactsSync(root: string): GoalAcFact[] | null {
   const dir = path.join(root, "goals");
   let files: string[];
@@ -2619,10 +2644,194 @@ export function readGoalAcFactsSync(root: string): GoalAcFact[] | null {
       id: declaredId || f.slice(0, -".md".length),
       goal: typeof fm.goal === "string" ? fm.goal.trim() : null,
       status: typeof fm.status === "string" ? fm.status.trim() : null,
+      criterion: readGoalAcCriterion(path.join(dir, f)),
     });
   }
   return out;
 }
+
+/** The `criterion` scalar of ONE goal record, or `null` when it declares none / cannot be parsed
+ *  (⛔ never the empty string: "no criterion" and "a criterion that is blank" are the same fact
+ *  here, and neither may read as a runnable command). */
+function readGoalAcCriterion(file: string): string | null {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const { frontmatter } = parseYamlFrontmatter(raw) as { frontmatter: Record<string, unknown> };
+    const c = frontmatter?.criterion;
+    return typeof c === "string" && c.trim() !== "" ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── AC-987 · achieved ACs the SAME carrier's guardrail block refutes ────────────────────────────
+//
+// WHY the field exists. AC-981's `notMet` is the set of ACs still `status: active`: the goal-level
+// conclusion could therefore only ever say "these promises are outstanding". An AC recorded
+// `achieved` whose own criterion FAILS against this carrier is the opposite defect — the goal claims
+// it is met while the carrier it was met against now contradicts it (measured 2026-12-15T11:28Z:
+// AC-973 `achieved`, its criterion exit 1 on four breached guardrail arms, `notMet` naming none).
+// Folding it INTO `notMet` is not a fix: that field is compared set-for-set against the live
+// `status: active` set by the refresh routine's ⑤d gate, so a refuted-achieved id there would read
+// as staleness and force a re-measure every round. Hence a SEPARATE field, `contradictedAchieved`,
+// with `notMet` unchanged.
+//
+// WHAT "refuted" is measured as. An achieved GOAL-918 AC whose criterion is DECIDED BY this carrier
+// — the criterion must name the guardrail block and read the carrier document — is RUN against the
+// document being produced; a real `fail` verdict names it. ⛔ Never inferred from "the guardrails are
+// unsatisfied": that would also name a reconciliation criterion (AC-986) which PASSES exactly while
+// the guards are red, i.e. it would name an AC the carrier does not refute.
+//
+// The scope predicate is deliberately the same pair the shipped AC-987 criterion applies (word
+// `guardrails` ∧ the carrier path): a criterion that is not decided by this carrier's guards is not
+// evidence about it, and running every achieved AC's criterion would be the goal store's I5 sweep
+// (~38s/round) transplanted into every producer build.
+
+/** The carrier document, relative to the workspace root — what a guardrail-decided criterion reads. */
+export const CARRIER_DOC_REL = path.posix.join(".quay", "throughput-ab.json");
+
+/** The token a criterion must carry to be decided by the carrier's GUARDRAIL block. */
+export const GUARDRAIL_BLOCK_TOKEN = "guardrails";
+
+/** The achieved GOAL-918 ACs this build must MEASURE: their own criterion is decided by the
+ *  carrier's guardrail block. Sorted by id so the published array is order-stable. */
+export function selectContradictedAchievedCandidates(facts: GoalAcFact[] | null): GoalAcFact[] {
+  if (facts === null) return [];
+  return facts
+    .filter((f) => f.goal === GOAL_ID && f.status === "achieved")
+    .filter((f) => typeof f.criterion === "string" && f.criterion.trim() !== "")
+    .filter(
+      (f) =>
+        (f.criterion as string).indexOf(GUARDRAIL_BLOCK_TOKEN) >= 0 &&
+        (f.criterion as string).indexOf(CARRIER_DOC_REL) >= 0,
+    )
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The carried reading: WHICH achieved ACs the guardrail block refutes, or a NAMED refusal. */
+export interface ContradictedAchievedReading {
+  /** `true` iff EVERY candidate criterion was run and answered a real pass/fail. */
+  evaluated: boolean;
+  /** The ids whose criterion was measured `fail`. `null` iff `evaluated` is false (硬规则 3b: an
+   *  unmeasured set must not share the empty array's shape — `[]` says "measured, none refuted"). */
+  ids: string[] | null;
+  /** Why the reading could not be made (`null` when evaluated). */
+  detail: string | null;
+}
+
+/** The reading for a build that did not (and cannot) measure it — never `[]`. */
+export function contradictedAchievedNotMeasured(detail: string): ContradictedAchievedReading {
+  return { evaluated: false, ids: null, detail };
+}
+
+/** A workspace the candidate criteria run in: the REAL root, overlaid with the carrier document
+ *  being produced. The producer never writes the live carrier (the refresh routine spawns it with
+ *  `--no-write` and promotes the stdout itself), so running a criterion with cwd=`root` would judge
+ *  the PREVIOUS carrier — a stale reading published as if it were this build's. Symlinking every
+ *  other entry keeps non-carrier-relative inputs (the repo's own files) resolvable, so a criterion
+ *  is judged on its real substrate and not on a bare temp directory. Returns `null` + a named reason
+ *  when the overlay cannot be built. */
+function buildCarrierOverlayWorkspace(
+  root: string,
+  doc: unknown,
+): { dir: string; cleanup: () => void } | { error: string } {
+  let dir: string;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-contradicted-achieved-"));
+  } catch (e) {
+    return { error: `cannot create the criterion workspace: ${(e as Error).message}` };
+  }
+  const cleanup = () => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* a leaked temp dir must not turn a measured reading into a failure */
+    }
+  };
+  try {
+    for (const name of fs.readdirSync(root)) {
+      if (name === ".quay") continue;
+      fs.symlinkSync(path.join(root, name), path.join(dir, name));
+    }
+    fs.mkdirSync(path.join(dir, ".quay"), { recursive: true });
+    const quayDir = path.join(root, ".quay");
+    if (fs.existsSync(quayDir)) {
+      for (const name of fs.readdirSync(quayDir)) {
+        // ⛔ the document under judgement is the OVERLAY's own copy — never the live carrier.
+        if (name === path.basename(CARRIER_DOC_REL)) continue;
+        fs.symlinkSync(path.join(quayDir, name), path.join(dir, ".quay", name));
+      }
+    }
+    fs.writeFileSync(path.join(dir, CARRIER_DOC_REL), `${JSON.stringify(doc, null, 2)}\n`);
+  } catch (e) {
+    cleanup();
+    return { error: `cannot build the criterion workspace overlay: ${(e as Error).message}` };
+  }
+  return { dir, cleanup };
+}
+
+/** Run every candidate's criterion against `doc` and publish the ids that answer `fail`.
+ *
+ *  Three-state on purpose (硬规则 3b): a candidate whose criterion times out / cannot be spawned /
+ *  is not runnable / declares `exit 3` / is refused by the capability judge makes the WHOLE reading
+ *  `evaluated:false` with a named id — folding it into "not refuted" would assert something about a
+ *  criterion nobody evaluated. */
+export function evaluateContradictedAchieved(opts: {
+  root: string;
+  facts: GoalAcFact[] | null;
+  doc: unknown;
+}): ContradictedAchievedReading {
+  const root = path.resolve(opts.root);
+  if (opts.facts === null) {
+    return contradictedAchievedNotMeasured(
+      `${path.join(root, "goals")} cannot be enumerated, so the achieved ACs under ${GOAL_ID} are unknown`,
+    );
+  }
+  const candidates = selectContradictedAchievedCandidates(opts.facts);
+  // A MEASURED empty set: no achieved AC under the goal is decided by this carrier's guardrail
+  // block, so nothing can be (or is) refuted. ⛔ Not the same shape as "we could not look".
+  if (candidates.length === 0) return { evaluated: true, ids: [], detail: null };
+
+  const workspace = buildCarrierOverlayWorkspace(root, opts.doc);
+  if ("error" in workspace) return contradictedAchievedNotMeasured(workspace.error);
+  const timeout = resolveAcceptanceTimeout(undefined);
+  const refuted: string[] = [];
+  const prevGuard = process.env[GOAL_ACCEPTANCE_ACTIVE_ENV];
+  process.env[GOAL_ACCEPTANCE_ACTIVE_ENV] = "1";
+  try {
+    for (const candidate of candidates) {
+      const criterion = candidate.criterion as string;
+      const refusal = capabilityRefusalAt(criterion, workspace.dir, root);
+      if (refusal !== null) {
+        return contradictedAchievedNotMeasured(
+          `${candidate.id}: criterion refused as ${String(refusal.capability)} (${capabilityRefusalReason(refusal)})`,
+        );
+      }
+      const result = runAcceptance({
+        command: criterion,
+        cwd: workspace.dir,
+        timeoutMs: timeout.timeoutMs,
+        timeoutKnob: timeoutKnobHint(timeout),
+      });
+      const verdict = verdictFromAcceptance(result);
+      if (verdict.verdict === "fail") refuted.push(candidate.id);
+      else if (verdict.verdict === "not-evaluated") {
+        return contradictedAchievedNotMeasured(`${candidate.id}: ${verdict.reason}`);
+      }
+    }
+  } finally {
+    if (prevGuard === undefined) delete process.env[GOAL_ACCEPTANCE_ACTIVE_ENV];
+    else process.env[GOAL_ACCEPTANCE_ACTIVE_ENV] = prevGuard;
+    workspace.cleanup();
+  }
+  return { evaluated: true, ids: refuted.sort(), detail: null };
+}
+
 
 /** The readings the verdict was derived from — every number the carrier published, so a verdict can
  *  be re-checked without re-reading the arms. */
@@ -2643,6 +2852,9 @@ export interface GoalOutcomeInputs {
   guardrailsEvaluated: boolean;
   /** The guardrail names whose MEASURED verdict is `fail` (sorted). */
   guardrailBreaches: string[];
+  /** WHY `contradictedAchieved` is `null` (`null` when the reading was made) — the named half of the
+   *  three-state reading, so "unmeasured" always carries its cause (硬规则 3b). */
+  contradictedAchievedDetail: string | null;
 }
 
 export interface GoalOutcomeBlock {
@@ -2659,6 +2871,13 @@ export interface GoalOutcomeBlock {
    *  (`[]` would read as "no violation" — 硬规则 3b; a different state that AC-986's criterion
    *  already refuses upstream when `guardrails.evaluated` is false). */
   guardrailViolations: string[] | null;
+  /** The ACHIEVED GOAL-918 ACs whose own guardrail criterion this build measured `fail` (AC-987),
+   *  sorted. A SEPARATE field from `notMet` on purpose: `notMet` stays exactly the `status: active`
+   *  set, which is what the refresh routine's ⑤d gate compares set-for-set — a refuted-achieved id
+   *  there would read as staleness and force a re-measure every round, and the goal-level conclusion
+   *  would still not be able to SAY that an achieved AC is contradicted. `null` = the reading could
+   *  not be made (硬规则 3b; `[]` is the MEASURED "no achieved AC is refuted"). */
+  contradictedAchieved: string[] | null;
   /** Reading-derived prose when evaluated; the NAMED refusal token when not evaluated. */
   reason: string | null;
   /** The refusal's specifics (`null` when evaluated). */
@@ -2676,6 +2895,10 @@ export interface GoalOutcomeOptions {
   baselineRate: number | null;
   bootstrap: BootstrapResult;
   guardrails: GuardrailsBlock;
+  /** AC-987 — the reading `evaluateContradictedAchieved` made for THIS build. OMITTED ⇒ the field is
+   *  published as `null` with a named detail: "this caller did not measure it" is a real state and
+   *  must not borrow the empty array's shape. */
+  contradictedAchieved?: ContradictedAchievedReading;
 }
 
 /** Derive the goal-level conclusion from readings only. Pure (no fs/git): the AC set is passed in by
@@ -2699,6 +2922,20 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
   // guards were not measured — `[]` is a measurement ("every arm stayed inside its bound"), and the
   // two must not share a shape (硬规则 3b). Derived from `verdicts` ONLY, never from a second count.
   const guardrailViolations = opts.guardrails.evaluated ? guardrailBreaches : null;
+  // AC-987: the achieved-AC reading is INDEPENDENT of the verdict — it is published on every path
+  // (including both refusals) exactly like `guardrailViolations`, so a refused conclusion cannot
+  // hide that an AC the goal already claims as met is refuted by this carrier. An absent option is
+  // `null` + a NAMED detail, ⛔ never `[]`.
+  const contradictedAchievedReading: ContradictedAchievedReading =
+    opts.contradictedAchieved ??
+    contradictedAchievedNotMeasured("this caller did not measure the achieved-AC refutation reading");
+  const contradictedAchieved = contradictedAchievedReading.evaluated
+    ? (contradictedAchievedReading.ids ?? []).map(String).sort()
+    : null;
+  const contradictedAchievedDetail = contradictedAchievedReading.evaluated
+    ? null
+    : (contradictedAchievedReading.detail ??
+      "the achieved-AC refutation reading was not evaluated and carries no reason");
   const active =
     opts.goalFacts === null
       ? null
@@ -2733,6 +2970,7 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     exitConditionMet,
     guardrailsEvaluated: opts.guardrails.evaluated,
     guardrailBreaches,
+    contradictedAchievedDetail,
   };
   const refusal = (reason: ReasonToken, detail: string, notMet: string[] | null): GoalOutcomeBlock => ({
     evaluated: false,
@@ -2742,6 +2980,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     // The guardrail reading is INDEPENDENT of the refusal: it is still published (null when the
     // guards were not measured), so a refused conclusion cannot hide a measured quality collapse.
     guardrailViolations,
+    // …and so is the achieved-AC refutation reading (AC-987): a refused verdict is not a reason to
+    // stop saying that an AC the goal already claims as met no longer holds.
+    contradictedAchieved,
     reason,
     detail,
     inputs,
@@ -2811,7 +3052,17 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
         `so the A/B is inconclusive; ${active.length} ACs remain active: ${activeList}`;
     }
   }
-  return { evaluated: true, goal, verdict, notMet: active, guardrailViolations, reason, detail: null, inputs };
+  return {
+    evaluated: true,
+    goal,
+    verdict,
+    notMet: active,
+    guardrailViolations,
+    contradictedAchieved,
+    reason,
+    detail: null,
+    inputs,
+  };
 }
 
 /** `-1.538` → "-1.5389533741815222" — a reading quoted verbatim, never rounded into a claim. */
@@ -3671,16 +3922,28 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   // Read `goals/` at THIS build (⛔ never a frozen list) and derive the verdict from the SAME numbers
   // published above, so the goal-level record and the per-experiment dispositions cannot diverge
   // silently. `mainMetricEvaluated` is the carrier's own `evaluated` — ONE predicate.
-  const goalOutcome = buildGoalOutcome({
+  //
+  // AC-987 makes the achieved-AC refutation a MEASUREMENT of the document below (the criteria read
+  // `.quay/throughput-ab.json`), so the block is derived TWICE: a draft carrying the not-measured
+  // state gives the candidate criteria a carrier-shaped substrate, then the reading is fed into the
+  // real derivation. The derivation is pure, so the second pass is the same computation with the
+  // measured input — ⛔ not a patch of a published field (a mutation would let the draft's
+  // placeholder survive a refusal path).
+  const goalFacts = readGoalAcFactsSync(root);
+  const goalOutcomeBase = {
     root,
-    goalFacts: readGoalAcFactsSync(root),
+    goalFacts,
     mainMetricEvaluated: evaluated,
     baselineRate: baseRate,
     bootstrap,
     guardrails,
+  } as const;
+  const draftGoalOutcome = buildGoalOutcome({
+    ...goalOutcomeBase,
+    contradictedAchieved: contradictedAchievedNotMeasured("draft pass: the carrier under construction"),
   });
 
-  return {
+  const draft = {
     schema: SCHEMA,
     version: SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
@@ -3777,7 +4040,9 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         goal: GOAL_ID,
         source:
           "goals/AC-*.md frontmatter, read at EVERY build: `goal` selects the goal, `status: active` selects " +
-          "the notMet set; parsed with gate-script-base.readFrontmatter (⛔ no second YAML parser, ⛔ never a frozen list)",
+          "the notMet set; the id/goal/status scalars are parsed with gate-script-base.readFrontmatter and " +
+          "`criterion` (a folded multi-line scalar that reader cannot represent) with the shared YAML " +
+          "frontmatter parser (⛔ no new parser written, ⛔ never a frozen list)",
         exitThreshold: GOAL918_EXIT_THRESHOLD,
         relativeReading:
           "relativeImprovement = bootstrap.pointEstimate / baseline.acceptedLandedTasksPerHour and " +
@@ -3794,7 +4059,14 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           "guardrailViolations = the sorted names of the guardrails.verdicts arms reading exactly \"fail\" " +
           "when guardrails.evaluated is true, and null when the guards could not be measured " +
           "(an empty array is the MEASURED 'every arm inside its bound', never the unmeasured state); " +
-          "a non-empty guardrailViolations forbids verdict \"achieved\" by the exit condition above.",
+          "a non-empty guardrailViolations forbids verdict \"achieved\" by the exit condition above. " +
+          "contradictedAchieved = the sorted ids of ACHIEVED GOAL-918 ACs whose own criterion is decided by " +
+          "this carrier's guardrail block (its text names the guardrails block AND reads .quay/throughput-ab.json) " +
+          "and which that criterion, RUN against THIS build's document, measures fail; null when the achieved-AC " +
+          "set cannot be read or one such criterion could not be evaluated (硬规则 3b), and [] only when every " +
+          "such criterion was run and none is refuted. It is a SEPARATE field from notMet on purpose: notMet stays " +
+          "exactly the status:active set the refresh routine's ⑤d staleness gate compares set-for-set, so a " +
+          "refuted ACHIEVED AC belongs here and ⛔ must never be folded into notMet.",
       },
     },
     inputs: {
@@ -3811,7 +4083,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     effectiveCapacity,
     guardrails,
     experiments,
-    goalOutcome,
+    goalOutcome: draftGoalOutcome,
     complexity: {
       evaluated: candidateComplexity.evaluated,
       reason: candidateComplexity.reason,
@@ -3832,6 +4104,13 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         "A bucket below the sample floor is reported, never filled.",
     },
   };
+
+  // AC-987 — the draft above IS the carrier the candidate criteria see (the overlay workspace copies
+  // it to `.quay/throughput-ab.json`), so the refutation is judged against THIS build's numbers,
+  // not the live carrier's previous ones. The block is then re-derived with the measured reading.
+  const contradictedAchieved = evaluateContradictedAchieved({ root, facts: goalFacts, doc: draft });
+  const goalOutcome = buildGoalOutcome({ ...goalOutcomeBase, contradictedAchieved });
+  return { ...draft, goalOutcome };
 }
 
 /** The frozen artifact's own complexity buckets, verbatim (the baseline axis of the complexity
@@ -4097,6 +4376,13 @@ export function main(argv = process.argv.slice(2)): number {
           doc.experiments.evaluated
             ? `${doc.experiments.summary.adopted} adopted / ${doc.experiments.summary.maintain} maintain`
             : `NOT-EVALUATED (${doc.experiments.reason})`
+        } ` +
+        `contradictedAchieved=${
+          doc.goalOutcome.contradictedAchieved === null
+            ? `NOT-EVALUATED (${doc.goalOutcome.inputs.contradictedAchievedDetail})`
+            : doc.goalOutcome.contradictedAchieved.length
+              ? doc.goalOutcome.contradictedAchieved.join(",")
+              : "none"
         } -> ${out}`,
     );
   }
