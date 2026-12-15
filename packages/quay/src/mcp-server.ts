@@ -43,7 +43,7 @@
 // decomposition) — this file is the thin registration wrapper.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { connectStdioServer } from "./mcp-server-bootstrap.ts";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
@@ -605,29 +605,24 @@ export async function startMcpServer(): Promise<void> {
   // ── Shared tail — the transport is connected in BOTH modes ──────────────────────────────────────
   // A degraded server that never connected its transport would be indistinguishable to the MCP
   // client from a server that crashed, which is exactly the failure this phase split exists to end.
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  if (defaultId !== null) {
-    console.error(
-      `quay mcp: aggregating enabled providers [${enabledIds.join(", ")}] (default: ${defaultId})`
-    );
-  }
-
-  // Close every connected Provider client when the Core server's own
-  // transport closes (stdin closes), so no orphaned Provider subprocess is
-  // left running after the Agent disconnects.
   //
-  // gap-mcp-server-test-deadlocks-at-high-test-concurrency: close providers in
-  // PARALLEL (Promise.allSettled) rather than sequentially. The SDK client's
-  // StdioClientTransport.close() gives this process only a 2s grace before it
-  // SIGTERMs, and 2s more before SIGKILL. Sequential provider closes multiply
-  // the cleanup time by the number of enabled providers — under load (a long
-  // batch at conc=8/16) that can exceed 2s, so the client SIGTERMs this process
-  // MID-cleanup and the not-yet-closed Provider subprocesses are orphaned.
-  // Parallel close keeps the whole tree's shutdown inside the grace window.
+  // The connect + EOF-shutdown + signal wiring lives in ONE place shared with every Provider
+  // (`./mcp-server-bootstrap.ts`) — the copies had already drifted once (quay-backlog never got
+  // the gap-suite-speedup EOF shutdown).
   //
-  // closeAllProviders is extracted (not inline) so BOTH the transport onclose
-  // path and the SIGTERM/SIGINT path below run the same provider cleanup.
+  // Close every connected Provider client when the Core server's own transport closes (stdin
+  // closes), so no orphaned Provider subprocess is left running after the Agent disconnects.
+  //
+  // gap-mcp-server-test-deadlocks-at-high-test-concurrency: close providers in PARALLEL
+  // (Promise.allSettled) rather than sequentially. The SDK client's StdioClientTransport.close()
+  // gives this process only a 2s grace before it SIGTERMs, and 2s more before SIGKILL. Sequential
+  // provider closes multiply the cleanup time by the number of enabled providers — under load (a
+  // long batch at conc=8/16) that can exceed 2s, so the client SIGTERMs this process MID-cleanup
+  // and the not-yet-closed Provider subprocesses are orphaned. Parallel close keeps the whole
+  // tree's shutdown inside the grace window.
+  //
+  // After a SIGTERM/SIGKILL the providers are piped (see provider-client.ts) so an orphan would
+  // not hold the runner's stderr anyway — closing them just reclaims the subprocesses too.
   async function closeAllProviders(): Promise<void> {
     await Promise.allSettled(
       [...clients.values()].map(async (pending) => {
@@ -640,34 +635,12 @@ export async function startMcpServer(): Promise<void> {
       })
     );
   }
-  transport.onclose = () => {
-    void closeAllProviders();
-  };
 
-  // gap-suite-speedup (task gap-suite-speedup): when the client disconnects
-  // (stdin EOF), close the transport — which runs the onclose handler above
-  // and terminates every Provider subprocess this Core server spawned. The
-  // SDK StdioServerTransport only watches stdin for 'data'/'error', never
-  // 'end'/'close', so without this the Core process (and each still-alive
-  // Provider child) survives stdin EOF — an SDK client's
-  // StdioClientTransport.close() must then fall back to its 2s SIGTERM
-  // timeout, and a Provider child orphaned by that SIGTERM keeps running
-  // indefinitely. Closing the transport on stdin EOF makes the whole tree
-  // exit promptly on disconnect. No change to serving behavior.
-  process.stdin.on("close", () => {
-    void transport.close();
-  });
+  await connectStdioServer(server, { closeResources: closeAllProviders, handleSignals: true });
 
-  // gap-mcp-server-test-deadlocks-at-high-test-concurrency: if the SDK client's
-  // close() SIGTERMs us (its 2s grace elapsed before our stdin-EOF cleanup
-  // finished — possible under load), close the providers and exit rather than
-  // dying mid-cleanup and orphaning them. SIGKILL (the SDK's last resort) is
-  // uncatchable, so this is the final hand we get; after it the providers are
-  // piped (see provider-client.ts) so an orphan would not hold the runner's
-  // stderr anyway — this just reclaims the subprocesses too.
-  for (const sig of ["SIGTERM", "SIGINT"] as const) {
-    process.on(sig, () => {
-      void closeAllProviders().finally(() => process.exit(0));
-    });
+  if (defaultId !== null) {
+    console.error(
+      `quay mcp: aggregating enabled providers [${enabledIds.join(", ")}] (default: ${defaultId})`
+    );
   }
 }
