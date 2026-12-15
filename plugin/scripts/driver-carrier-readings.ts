@@ -215,8 +215,21 @@ export function failureMarker(rec: Record<string, unknown>): string | null {
   if (rec.stopped_mid_round === true || (rec.stopped_mid_round !== null && typeof rec.stopped_mid_round === "object")) return "stopped_mid_round";
   if (rec.ok === false) return "ok=false";
   if (typeof rec.exit === "number" && rec.exit !== 0) return `exit=${rec.exit}`;
-  if (Array.isArray(rec.facts) && rec.facts.some((f) => f !== null && typeof f === "object" && (f as Record<string, unknown>).state === "failed")) return "fact-failed";
+  if (factStates(rec).includes("failed")) return "fact-failed";
   return null;
+}
+
+/** 一条轮记录上每个 Fact 的 `state`（driver 自己的 Fact 词表，⛔ 不重拼）。
+ *  非对象条目不是 Fact ⇒ 跳过；缺 `state` 的条目不算「有状态」。 */
+function factStates(rec: Record<string, unknown>): string[] {
+  if (!Array.isArray(rec.facts)) return [];
+  const out: string[] = [];
+  for (const f of rec.facts) {
+    if (f === null || typeof f !== "object") continue;
+    const s = (f as Record<string, unknown>).state;
+    if (typeof s === "string") out.push(s);
+  }
+  return out;
 }
 
 function successStatus(rec: Record<string, unknown>): string {
@@ -301,27 +314,36 @@ export function readTailRecords(file: string, windowBytes: number): TailRead {
 // 修法：读每个 kind 的轮载体末条记录，按【已经存在的】failureMarker 谓词给出终态 + 连续失败轮数。
 // ⛔ 不新建并行机制：分类谓词与尾部读取都复用上面那一份（DoD ②）。
 
-/** 一轮的终态。四态各自**有真实生产者**（不是预留词）：
- *  · `verified`          —— 记录里没有任何失败标记：这一轮跑完了。
+/** 一轮的终态。五态各自**有真实生产者**（不是预留词）：
+ *  · `verified`          —— 记录里没有任何失败标记，且每个 Fact 都跑到了判定：这一轮跑完了。
+ *  · `not-evaluated`     —— 轮跑完了，但**至少一个 Fact 的 `state` 是 `not-evaluated`**（该相位没跑到
+ *                           判定：goal-ring 在相位边界被停机截断、下游相位全部 deferred；或例程未到期）。
+ *                           这是写方 3b-正确的「未评估」，⛔ 不得被读方折叠进 `verified`（硬规则 3b）。
+ *                           与 `null`（无载体/读不出/无轮记录）是**两个量**：那是「没读到」，这是「读到了，
+ *                           内容就是未评估」。
  *  · `failed`            —— 跑完了，但它跑的一项检查失败（Fact `state:"failed"`）。
  *  · `aborted`           —— 轮**自身**异常结束、没跑完（记录级 `error` / `action:"error"` /
  *                           `ok:false` / `exit≠0`）。实测生产者：quality 的 `ok:false`(245) /
  *                           `exit≠0`(223) / `error`(2)，worker 的 `exit≠0`(2)。
  *  · `stopped-mid-round` —— 被停机信号打断（`stopped_mid_round` 标志，布尔或对象形态）；
  *                           与 `driver-runtime` 的 `STOPPED_MID_ROUND` 同一取词。 */
-export type RoundOutcome = "verified" | "failed" | "aborted" | "stopped-mid-round";
+export type RoundOutcome = "verified" | "failed" | "aborted" | "stopped-mid-round" | "not-evaluated";
 
-/** 把一条轮记录映射到终态。⛔ 映射的是 failureMarker 的**结构化**取值，⛔ 不匹配 reason 文本（硬规则 2）。 */
+/** 把一条轮记录映射到终态。⛔ 映射的是 failureMarker 的**结构化**取值 + Fact 的 `state` 词表，
+ *  ⛔ 不匹配 reason 文本（硬规则 2）。 */
 export function roundTerminalOutcome(rec: Record<string, unknown>): RoundOutcome {
   const marker = failureMarker(rec);
-  if (marker === null) return "verified";
   if (marker === "stopped_mid_round") return "stopped-mid-round";
   if (marker === "fact-failed") return "failed";
-  return "aborted";
+  if (marker !== null) return "aborted";
+  // 没有失败标记 ⇒ 轮跑完了。但「跑完」≠「每个相位都验证过」：`not-evaluated` 的 Fact 是写方
+  // 3b-正确的「这个相位没跑到判定」——把它折成 `verified` 就把那个状态销毁了（gap-meta-roundterminaloutcome）。
+  if (factStates(rec).includes("not-evaluated")) return "not-evaluated";
+  return "verified";
 }
 
-/** 一个 kind 的轮终态读数。⛔ 四支各自独立取值，绝不互相冒充（硬规则 3b）：
- *  「没有轮载体」≠「载体读不出」≠「载体可读但没有轮记录」≠「最后一轮是 failed」。 */
+/** 一个 kind 的轮终态读数。⛔ 五支各自独立取值，绝不互相冒充（硬规则 3b）：
+ *  「没有轮载体」≠「载体读不出」≠「载体可读但没有轮记录」≠「轮跑完但某相位未评估」≠「最后一轮是 failed」。 */
 export interface RoundTerminalReading {
   /** 最新一轮（跨该 kind 全部载体取 ts 最大者）的终态；null = 未评估（无载体/读不出/无轮记录）。 */
   lastRoundOutcome: RoundOutcome | null;
@@ -329,7 +351,7 @@ export interface RoundTerminalReading {
    *  ⛔ 与 carrierStats 的 primaryPath 是两个量（registry 首个存在的 ≠ 供出末条轮记录的）。 */
   lastRoundOutcomeCarrier: string | null;
   /** 供出 `lastRoundOutcome` 的那个载体**末尾连续非 `verified` 的轮数**
-   *  （即 failed/aborted/stopped-mid-round 的连续段）。null = 未评估。 */
+   *  （即 failed/aborted/stopped-mid-round/**not-evaluated** 的连续段）。null = 未评估。 */
   consecutiveFailedRounds: number | null;
   /** true ⇒ 上面的数是**下界**：扫描窗口已到上限仍未遇到 `verified` 轮，更早的历史没读到。 */
   consecutiveFailedRoundsTruncated: boolean;
@@ -355,7 +377,7 @@ function trailingNonVerifiedRounds(file: string): { count: number; exact: boolea
   }
 }
 
-/** 读一个 kind 的轮终态：最新一轮是「跑完 / 失败 / 自身异常 / 被停机打断」，以及连续失败轮数。
+/** 读一个 kind 的轮终态：最新一轮是「跑完 / 未评估 / 失败 / 自身异常 / 被停机打断」，以及连续失败轮数。
  *  ⛔ 只读，⛔ 不写任何载体。 */
 export function driverRoundTerminalReading(root: string, kind: DriverKind): RoundTerminalReading {
   const spec = DRIVER_KINDS[kind];
