@@ -2,7 +2,7 @@
 id: gap-goal918-producer-identity-bypasses-durable-window
 title: GOAL-918 AC-977：生产者源码变更后的重测被 120m 持久窗口吞掉（12:31 轮 action=not-due /
   trigger=producer-identity）——身份失配须按【每个新生产者 blob】绕过 ⑧ 一次
-status: todo
+status: ready
 labels:
   - gap
   - throughput
