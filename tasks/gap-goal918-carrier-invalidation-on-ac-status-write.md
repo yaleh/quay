@@ -245,7 +245,10 @@ SUMMARY baseline=0 stale=1 after=0 marker=consumed action=refreshed
 
 ## Blocker
 
-**2026-12-15T14:08:11.090Z — worker 未落地（exited-not-landed）**
+**2026-12-15T14:30:27.363Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the shipped scope must be exactly the two guardrail-decided ACs, got AC-973,AC-986,AC-987 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/goal-outcome-contradicted-achieved.test.mjs]
+- 未落地原因：step=merge-develop: Auto-merging tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md
+CONFLICT (content): Merge conflict in tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
+- session_id：67505832-5be2-4823-a4a8-3bdd1293d49e
