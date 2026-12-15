@@ -2691,6 +2691,16 @@ function readGoalAcCriterion(file: string): string | null {
 // `guardrails` ∧ the carrier path): a criterion that is not decided by this carrier's guards is not
 // evidence about it, and running every achieved AC's criterion would be the goal store's I5 sweep
 // (~38s/round) transplanted into every producer build.
+//
+// ⛔ AND THE SCOPE PAIR ALONE IS NOT ENOUGH — the reading's own CONSUMER carries both tokens. AC-987
+// (achieved) checks that `goalOutcome.contradictedAchieved` reconciles with the achieved ACs; to do
+// that its criterion both names `guardrails` and reads the carrier document, so a token-pair scope
+// selects it. It then cannot run: the draft it would be judged on is the one THIS build is
+// computing, whose `contradictedAchieved` is still `null` ⇒ its own `exit 3` ⇒ the whole reading
+// goes `evaluated:false` ⇒ the published field is `null` ⇒ the consumer exits 3 again, forever
+// (measured 2026-12-15: candidates `[AC-973,AC-986,AC-987]`, field null for three rounds). A
+// criterion that READS the field this reading produces is downstream of it and can never be an
+// input to it — that is the structural exclusion below, not an id special-case.
 
 /** The carrier document, relative to the workspace root — what a guardrail-decided criterion reads. */
 export const CARRIER_DOC_REL = path.posix.join(".quay", "throughput-ab.json");
@@ -2698,13 +2708,20 @@ export const CARRIER_DOC_REL = path.posix.join(".quay", "throughput-ab.json");
 /** The token a criterion must carry to be decided by the carrier's GUARDRAIL block. */
 export const GUARDRAIL_BLOCK_TOKEN = "guardrails";
 
+/** The goal-level field THIS reading produces. A criterion that names it is a CONSUMER of the
+ *  reading, so it is excluded from the candidate set: judging it here would run it against a draft
+ *  whose field is still the `null` this build is computing (see the header note). */
+export const CONTRADICTED_ACHIEVED_FIELD = "contradictedAchieved";
+
 /** The achieved GOAL-918 ACs this build must MEASURE: their own criterion is decided by the
- *  carrier's guardrail block. Sorted by id so the published array is order-stable. */
+ *  carrier's guardrail block AND is not a consumer of the field being produced. Sorted by id so the
+ *  published array is order-stable. */
 export function selectContradictedAchievedCandidates(facts: GoalAcFact[] | null): GoalAcFact[] {
   if (facts === null) return [];
   return facts
     .filter((f) => f.goal === GOAL_ID && f.status === "achieved")
     .filter((f) => typeof f.criterion === "string" && f.criterion.trim() !== "")
+    .filter((f) => (f.criterion as string).indexOf(CONTRADICTED_ACHIEVED_FIELD) < 0)
     .filter(
       (f) =>
         (f.criterion as string).indexOf(GUARDRAIL_BLOCK_TOKEN) >= 0 &&
