@@ -1,0 +1,1800 @@
+{
+  "probe": "codebuddy-skill-delivery-probe",
+  "generatedAt": "2026-12-15T14:50:40.697Z",
+  "purpose": "Phase 1 gate for granting CodeBuddy the execution-surface skill set (task gap-codebuddy-skill-delivery-measurement, human ruling 2026-12-15). Written by the probe itself from real spawned-CLI readings in per-arm isolated HOME/CODEBUDDY_CONFIG_DIR roots, with every model-capable invocation pointed at a loopback capture endpoint; nothing here is hand-edited and no host declaration was edited. Absolute paths are the ones of the run that produced this record (a task worktree) and are kept as evidence of THAT run — they are not installation instructions.",
+  "commands": [
+    "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types plugin/scripts/codebuddy-skill-delivery-probe.ts --json --assert-measured --evidence docs/evidence/codebuddy-skill-delivery-measurement.json"
+  ],
+  "environment": {
+    "node": "v24.21.0",
+    "platform": "linux",
+    "arch": "x64",
+    "workspace": "/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement",
+    "codebuddyBin": "codebuddy"
+  },
+  "codebuddy": {
+    "found": true,
+    "version": "2.191.2",
+    "path": "codebuddy"
+  },
+  "portableSkills": {
+    "path": "/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/hosts.json",
+    "present": true,
+    "readable": true,
+    "parseError": null,
+    "skills": [
+      {
+        "name": "init",
+        "packageName": "quay-init"
+      },
+      {
+        "name": "quay-file-task",
+        "packageName": null
+      },
+      {
+        "name": "quay-directive",
+        "packageName": null
+      },
+      {
+        "name": "quay-task-operator",
+        "packageName": null
+      },
+      {
+        "name": "execute",
+        "packageName": null
+      },
+      {
+        "name": "loop-driver",
+        "packageName": null
+      },
+      {
+        "name": "drivers",
+        "packageName": null
+      },
+      {
+        "name": "quay-recover-dispatch",
+        "packageName": null
+      },
+      {
+        "name": "extension-point-refactor",
+        "packageName": null
+      },
+      {
+        "name": "quay-task-to-plan",
+        "packageName": null
+      },
+      {
+        "name": "quay-native-methodology",
+        "packageName": null
+      },
+      {
+        "name": "quay-webui-bootstrap-methodology",
+        "packageName": null
+      }
+    ],
+    "state": "read",
+    "reason": null
+  },
+  "isolated": {
+    "roots": [],
+    "keptAfterRun": false,
+    "envOverrides": {
+      "HOME": "(per-arm isolated home)",
+      "CODEBUDDY_CONFIG_DIR": "(per-arm isolated config dir)",
+      "CODEBUDDY_BASE_URL": "(loopback capture endpoint)"
+    }
+  },
+  "arms": {
+    "M1": {
+      "id": "M1",
+      "name": "manifest-validation",
+      "question": "Does a minimal package with an explicit `skills` path array validate, and does `plugin validate` also check that those directories EXIST?",
+      "state": "passed",
+      "detail": "the 12-skill package validates (exit 0, valid:true); ⛔ and `validate` does NOT check the directories exist (a nonexistent entry still validates), so delivery is judged by M2+M3, not by this arm",
+      "evidence": {
+        "packageDir": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/package",
+        "manifestPath": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/package/.codebuddy-plugin/plugin.json",
+        "skillEntryCount": 12,
+        "healthy": {
+          "exit": 0,
+          "stdout": "Validating plugin manifest: /tmp/codebuddy-skill-delivery-m1-WOvcnN/package/.codebuddy-plugin/plugin.json\n\n✔ Validation passed\n{\n  \"path\": \"/tmp/codebuddy-skill-delivery-m1-WOvcnN/package/.codebuddy-plugin/plugin.json\",\n  \"valid\": true,\n  \"type\": \"plugin\"\n}",
+          "stderr": ""
+        },
+        "healthyValid": true,
+        "healthyType": "plugin",
+        "missingDirectory": {
+          "exit": 0,
+          "stdout": "Validating plugin manifest: /tmp/codebuddy-skill-delivery-m1-WOvcnN/package/.codebuddy-plugin/plugin.json\n\n✔ Validation passed\n{\n  \"path\": \"/tmp/codebuddy-skill-delivery-m1-WOvcnN/package/.codebuddy-plugin/plugin.json\",\n  \"valid\": true,\n  \"type\": \"plugin\"\n}",
+          "stderr": "",
+          "directoryExists": false,
+          "valid": true
+        },
+        "directoryExistenceChecked": false
+      }
+    },
+    "M2": {
+      "id": "M2",
+      "name": "install-artifacts",
+      "question": "After `plugin add -s user`, does the isolated config dir carry all 12 `skills/<name>/SKILL.md` files, and is a second install idempotent (tree sha256 unchanged)?",
+      "state": "passed",
+      "detail": "the isolated install tree carries 12/12 `skills/<name>/SKILL.md` files and a second install left the tree byte-identical (sha256 1fc6d9b3a1c5bdd0…)",
+      "evidence": {
+        "packageDir": "/tmp/codebuddy-skill-delivery-m2-y08DSH/package",
+        "configDir": "/tmp/codebuddy-skill-delivery-m2-y08DSH/config",
+        "firstInstall": {
+          "exit": 0,
+          "stdout": "Resolving local plugin path for package...\nLocal plugin package resolved at /tmp/codebuddy-skill-delivery-m2-y08DSH/package\nInstalled quay@0.0.1 as quay@local-9b32328d0a5ea25d2a70bae7 (enabled).\nUse the Plugins / Interface Extensions manager to apply and manage it in the Web UI. Installation is not proof that browser UI has rendered.",
+          "stderr": ""
+        },
+        "secondInstall": {
+          "exit": 0,
+          "stdout": "Resolving local plugin path for package...\nLocal plugin package resolved at /tmp/codebuddy-skill-delivery-m2-y08DSH/package\nInstalled quay@0.0.1 as quay@local-9b32328d0a5ea25d2a70bae7 (enabled).\nUse the Plugins / Interface Extensions manager to apply and manage it in the Web UI. Installation is not proof that browser UI has rendered.",
+          "stderr": ""
+        },
+        "cacheRoots": [
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd"
+        ],
+        "skillFiles": [
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/drivers/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/execute/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/extension-point-refactor/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/init/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/loop-driver/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-directive/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-file-task/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-native-methodology/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-recover-dispatch/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-task-operator/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-task-to-plan/SKILL.md",
+          "/tmp/codebuddy-skill-delivery-m2-y08DSH/config/plugins/cache/local-9b32328d0a5ea25d2a70bae7/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd/skills/quay-webui-bootstrap-methodology/SKILL.md"
+        ],
+        "count": 12,
+        "names": [
+          "drivers",
+          "execute",
+          "extension-point-refactor",
+          "init",
+          "loop-driver",
+          "quay-directive",
+          "quay-file-task",
+          "quay-native-methodology",
+          "quay-recover-dispatch",
+          "quay-task-operator",
+          "quay-task-to-plan",
+          "quay-webui-bootstrap-methodology"
+        ],
+        "expected": [
+          "drivers",
+          "execute",
+          "extension-point-refactor",
+          "init",
+          "loop-driver",
+          "quay-directive",
+          "quay-file-task",
+          "quay-native-methodology",
+          "quay-recover-dispatch",
+          "quay-task-operator",
+          "quay-task-to-plan",
+          "quay-webui-bootstrap-methodology"
+        ],
+        "missing": [],
+        "unexpected": [],
+        "treeSha256First": "1fc6d9b3a1c5bdd0f39bc179781e84d96e0c4fd8fe06a0c31d433d57b75d70f8",
+        "treeSha256Second": "1fc6d9b3a1c5bdd0f39bc179781e84d96e0c4fd8fe06a0c31d433d57b75d70f8",
+        "idempotent": true,
+        "errors": [],
+        "staleLockLeftByValidate": false
+      }
+    },
+    "M3": {
+      "id": "M3",
+      "name": "session-discovery",
+      "question": "Does a controlled `codebuddy -p` session list all 12 portable skills in its own Skill tool description?",
+      "state": "passed",
+      "detail": "the client's own request lists all 12 portable skills under `skills from plugin: … / quay` (2808 chars, 13 entries incl. 1 built-in) — this is the session-internal discovery reading, ⛔ not `plugin validate` and ⛔ not the install tree",
+      "evidence": {
+        "install": {
+          "configDir": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/config",
+          "count": 12,
+          "names": [
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "cacheRoots": [
+            "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/config/plugins/cache/local-16a2a959b704689a0cbacda2/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd"
+          ]
+        },
+        "sessionExit": 0,
+        "sessionError": null,
+        "sessionStdout": "probe complete",
+        "sessionStderr": "",
+        "exchanges": 2,
+        "toolDescriptionChars": 4931,
+        "list": {
+          "blockPresent": true,
+          "groups": [
+            {
+              "label": "skills under folder: (built-in)",
+              "kind": "builtin",
+              "marketplace": null,
+              "plugin": null
+            },
+            {
+              "label": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "kind": "plugin",
+              "marketplace": "local-16a2a959b704689a0cbacda2",
+              "plugin": "quay"
+            }
+          ],
+          "blockChars": 2808,
+          "names": [
+            "loop",
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "skillNames": [
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "entries": [
+            {
+              "name": "loop",
+              "descriptionChars": 94,
+              "truncated": false,
+              "group": "skills under folder: (built-in)",
+              "raw": "- loop: Run a prompt or slash command repeatedly at a fixed interval (e.g. /loop 5m /foo; default 10m)"
+            },
+            {
+              "name": "drivers",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- drivers: Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relay…"
+            },
+            {
+              "name": "execute",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- execute: Use when driving a task at status `ready` toward `done` — implements the plan, self-audits against AC/DoD, and asserts the `ready -> done` gate via `quay task check`. Takes the epic branch (drive chi…"
+            },
+            {
+              "name": "extension-point-refactor",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- extension-point-refactor: Run a refactor slice with the extension-point criteria four-piece set — generate the AC/DoD skeleton (正臂 / 负臂 / 注入泄漏 / 红线基线) from the centre file and the extension point, fill the four arms with real…"
+            },
+            {
+              "name": "init",
+              "descriptionChars": 162,
+              "truncated": false,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- init: Initialize a workspace as a quay project — write the closed-set config surface (see 'Write surface') and print the explicit quay plugin install steps. Idempotent."
+            },
+            {
+              "name": "loop-driver",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- loop-driver: Drive a workspace's quay task board through a single `iterate` cycle (or iterate* until Stop): select a ready task, isolate it in a dependency-ready worktree, build+test it, gate it, record evidence,…"
+            },
+            {
+              "name": "quay-directive",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-directive: Record a new directive for THIS workspace's quay task store as a TASK-CANONICAL quay task (label:directive) via task_write — the task IS the single source of truth (DIR-028/Plan A; NO directives/*.md…"
+            },
+            {
+              "name": "quay-file-task",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-file-task: Record a NEW quay task (any shape: contract/finding/plan/proposal — not just directives) in THIS workspace's task store via task_write, from content already discussed/decided in the active conversati…"
+            },
+            {
+              "name": "quay-native-methodology",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-native-methodology: Reference material for quay's task-authoring/execution methodology — the `task check` gate contract (todo→ready, ready→done, compound-recursive), the directive out-of-band-steering lifecycle, the G3 …"
+            },
+            {
+              "name": "quay-recover-dispatch",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-recover-dispatch: Human-triggered RECOVERY DISPATCH for a task a human explicitly asks to re-send / resume: reads the task's status, its blocking reason and the driver state; TRIAGES a gate refusal (genuine unmet AC v…"
+            },
+            {
+              "name": "quay-task-operator",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-task-operator: Bounded, HUMAN-AUTHORIZED interactive Quay task operator (Codex adoption Stage 1 / DIR-121). Reads, checks, and — only after explicit human authorization in the active conversation — creates/edits ta…"
+            },
+            {
+              "name": "quay-task-to-plan",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-task-to-plan: Proposal→plan pipeline for development-class milestones — N independent proposals, M13 adjudication, write-back via Provider ABI, milestone plan authoring, convergent plan-check. Invoke with /quay-ta…"
+            },
+            {
+              "name": "quay-webui-bootstrap-methodology",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-webui-bootstrap-methodology: Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a…"
+            }
+          ],
+          "conflicts": []
+        },
+        "expected": [
+          "drivers",
+          "execute",
+          "extension-point-refactor",
+          "init",
+          "loop-driver",
+          "quay-directive",
+          "quay-file-task",
+          "quay-native-methodology",
+          "quay-recover-dispatch",
+          "quay-task-operator",
+          "quay-task-to-plan",
+          "quay-webui-bootstrap-methodology"
+        ],
+        "missing": [],
+        "unexpected": [],
+        "pluginEntries": [
+          "drivers",
+          "execute",
+          "extension-point-refactor",
+          "init",
+          "loop-driver",
+          "quay-directive",
+          "quay-file-task",
+          "quay-native-methodology",
+          "quay-recover-dispatch",
+          "quay-task-operator",
+          "quay-task-to-plan",
+          "quay-webui-bootstrap-methodology"
+        ],
+        "builtinEntries": [
+          "loop"
+        ],
+        "pluginGroups": [
+          {
+            "label": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+            "kind": "plugin",
+            "marketplace": "local-16a2a959b704689a0cbacda2",
+            "plugin": "quay"
+          }
+        ]
+      }
+    },
+    "M4": {
+      "id": "M4",
+      "name": "description-budget",
+      "question": "What are the ACTUAL character counts (and truncation markers) of the 12 listed descriptions, and is the skill BODY delivered on demand untruncated?",
+      "state": "passed",
+      "detail": "all 12 descriptions were read from the client's own request (2362 chars total; 11 truncated at the list cap) and the body is delivered on demand (no hard cap observed: the client re-sent init's whole 19460-byte body (last-200-chars tail present; 20210 chars of tool-result envelope) — the body is read on demand, untruncated, at this size)",
+      "evidence": {
+        "install": {
+          "configDir": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/config",
+          "count": 12,
+          "names": [
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "cacheRoots": [
+            "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/config/plugins/cache/local-16a2a959b704689a0cbacda2/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd"
+          ]
+        },
+        "sessionExit": 0,
+        "sessionError": null,
+        "sessionStdout": "probe complete",
+        "sessionStderr": "",
+        "exchanges": 2,
+        "toolDescriptionChars": 4931,
+        "list": {
+          "blockPresent": true,
+          "groups": [
+            {
+              "label": "skills under folder: (built-in)",
+              "kind": "builtin",
+              "marketplace": null,
+              "plugin": null
+            },
+            {
+              "label": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "kind": "plugin",
+              "marketplace": "local-16a2a959b704689a0cbacda2",
+              "plugin": "quay"
+            }
+          ],
+          "blockChars": 2808,
+          "names": [
+            "loop",
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "skillNames": [
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "entries": [
+            {
+              "name": "loop",
+              "descriptionChars": 94,
+              "truncated": false,
+              "group": "skills under folder: (built-in)",
+              "raw": "- loop: Run a prompt or slash command repeatedly at a fixed interval (e.g. /loop 5m /foo; default 10m)"
+            },
+            {
+              "name": "drivers",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- drivers: Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relay…"
+            },
+            {
+              "name": "execute",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- execute: Use when driving a task at status `ready` toward `done` — implements the plan, self-audits against AC/DoD, and asserts the `ready -> done` gate via `quay task check`. Takes the epic branch (drive chi…"
+            },
+            {
+              "name": "extension-point-refactor",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- extension-point-refactor: Run a refactor slice with the extension-point criteria four-piece set — generate the AC/DoD skeleton (正臂 / 负臂 / 注入泄漏 / 红线基线) from the centre file and the extension point, fill the four arms with real…"
+            },
+            {
+              "name": "init",
+              "descriptionChars": 162,
+              "truncated": false,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- init: Initialize a workspace as a quay project — write the closed-set config surface (see 'Write surface') and print the explicit quay plugin install steps. Idempotent."
+            },
+            {
+              "name": "loop-driver",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- loop-driver: Drive a workspace's quay task board through a single `iterate` cycle (or iterate* until Stop): select a ready task, isolate it in a dependency-ready worktree, build+test it, gate it, record evidence,…"
+            },
+            {
+              "name": "quay-directive",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-directive: Record a new directive for THIS workspace's quay task store as a TASK-CANONICAL quay task (label:directive) via task_write — the task IS the single source of truth (DIR-028/Plan A; NO directives/*.md…"
+            },
+            {
+              "name": "quay-file-task",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-file-task: Record a NEW quay task (any shape: contract/finding/plan/proposal — not just directives) in THIS workspace's task store via task_write, from content already discussed/decided in the active conversati…"
+            },
+            {
+              "name": "quay-native-methodology",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-native-methodology: Reference material for quay's task-authoring/execution methodology — the `task check` gate contract (todo→ready, ready→done, compound-recursive), the directive out-of-band-steering lifecycle, the G3 …"
+            },
+            {
+              "name": "quay-recover-dispatch",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-recover-dispatch: Human-triggered RECOVERY DISPATCH for a task a human explicitly asks to re-send / resume: reads the task's status, its blocking reason and the driver state; TRIAGES a gate refusal (genuine unmet AC v…"
+            },
+            {
+              "name": "quay-task-operator",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-task-operator: Bounded, HUMAN-AUTHORIZED interactive Quay task operator (Codex adoption Stage 1 / DIR-121). Reads, checks, and — only after explicit human authorization in the active conversation — creates/edits ta…"
+            },
+            {
+              "name": "quay-task-to-plan",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-task-to-plan: Proposal→plan pipeline for development-class milestones — N independent proposals, M13 adjudication, write-back via Provider ABI, milestone plan authoring, convergent plan-check. Invoke with /quay-ta…"
+            },
+            {
+              "name": "quay-webui-bootstrap-methodology",
+              "descriptionChars": 200,
+              "truncated": true,
+              "group": "skills from plugin: local-16a2a959b704689a0cbacda2 / quay",
+              "raw": "- quay-webui-bootstrap-methodology: Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a…"
+            }
+          ],
+          "conflicts": []
+        },
+        "perSkill": [
+          {
+            "skillName": "init",
+            "listed": "init",
+            "listedChars": 162,
+            "truncated": false,
+            "sourceDescriptionChars": 162,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-file-task",
+            "listed": "quay-file-task",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 1083,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-directive",
+            "listed": "quay-directive",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 820,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-task-operator",
+            "listed": "quay-task-operator",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 954,
+            "delivered": true
+          },
+          {
+            "skillName": "execute",
+            "listed": "execute",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 355,
+            "delivered": true
+          },
+          {
+            "skillName": "loop-driver",
+            "listed": "loop-driver",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 356,
+            "delivered": true
+          },
+          {
+            "skillName": "drivers",
+            "listed": "drivers",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 426,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-recover-dispatch",
+            "listed": "quay-recover-dispatch",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 716,
+            "delivered": true
+          },
+          {
+            "skillName": "extension-point-refactor",
+            "listed": "extension-point-refactor",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 443,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-task-to-plan",
+            "listed": "quay-task-to-plan",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 220,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-native-methodology",
+            "listed": "quay-native-methodology",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 552,
+            "delivered": true
+          },
+          {
+            "skillName": "quay-webui-bootstrap-methodology",
+            "listed": "quay-webui-bootstrap-methodology",
+            "listedChars": 200,
+            "truncated": true,
+            "sourceDescriptionChars": 589,
+            "delivered": true
+          }
+        ],
+        "undelivered": [],
+        "totalListedDescriptionChars": 2362,
+        "truncatedCount": 11,
+        "bodyHardCap": {
+          "state": "passed",
+          "reason": "no hard cap observed: the client re-sent init's whole 19460-byte body (last-200-chars tail present; 20210 chars of tool-result envelope) — the body is read on demand, untruncated, at this size",
+          "evidence": {
+            "skill": "init",
+            "sourcePath": "/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/skills/init/SKILL.md",
+            "sourceBytes": 19460,
+            "deliveredChars": 20210,
+            "tailPresent": true,
+            "truncatedBody": false
+          }
+        },
+        "descriptionCap": {
+          "state": "passed",
+          "reason": "the client truncated a 2000-char description to 200 chars (ending in “…”), so the list budget is real and measurable",
+          "evidence": {
+            "listedChars": 200,
+            "truncated": true,
+            "raw": "- cap-probe: cap-probe ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+          }
+        }
+      }
+    },
+    "M5": {
+      "id": "M5",
+      "name": "same-name-conflict",
+      "question": "With TWO marketplaces each supplying the same skill name, is the conflict VISIBLE (qualified `<plugin>:<skill>`, one entry per marketplace) rather than silently collapsed?",
+      "state": "passed",
+      "detail": "each of the 12 names appears exactly once per marketplace and is printed QUALIFIED (`quay:<skill>`) under two distinct marketplace headings — the conflict is visible, never silently resolved to one",
+      "evidence": {
+        "singleMarketplace": {
+          "entries": 13,
+          "names": [
+            "loop",
+            "drivers",
+            "execute",
+            "extension-point-refactor",
+            "init",
+            "loop-driver",
+            "quay-directive",
+            "quay-file-task",
+            "quay-native-methodology",
+            "quay-recover-dispatch",
+            "quay-task-operator",
+            "quay-task-to-plan",
+            "quay-webui-bootstrap-methodology"
+          ],
+          "perSkillCounts": {
+            "drivers": 1,
+            "execute": 1,
+            "extension-point-refactor": 1,
+            "init": 1,
+            "loop-driver": 1,
+            "quay-directive": 1,
+            "quay-file-task": 1,
+            "quay-native-methodology": 1,
+            "quay-recover-dispatch": 1,
+            "quay-task-operator": 1,
+            "quay-task-to-plan": 1,
+            "quay-webui-bootstrap-methodology": 1
+          },
+          "duplicated": []
+        },
+        "twoMarketplaces": {
+          "install": {
+            "configDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/config",
+            "count": 24,
+            "names": [
+              "drivers",
+              "execute",
+              "extension-point-refactor",
+              "init",
+              "loop-driver",
+              "quay-directive",
+              "quay-file-task",
+              "quay-native-methodology",
+              "quay-recover-dispatch",
+              "quay-task-operator",
+              "quay-task-to-plan",
+              "quay-webui-bootstrap-methodology"
+            ],
+            "cacheRoots": [
+              "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/config/plugins/cache/local-2c8483ac33cea3fc64489983/quay/0.0.1-dab736cfc5709e54109d3578c237dff729fc3cf724003e0edea6d06f72145bb8",
+              "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/config/plugins/cache/local-b03e007377ec596833a44ca3/quay/0.0.1-d98cbfb55d18eb8cb34e6cc0ef6526d0b32a5ecc9e35c0740adce8dc684497dd"
+            ]
+          },
+          "sessionExit": 0,
+          "sessionError": null,
+          "sessionStdout": "probe complete",
+          "sessionStderr": "",
+          "exchanges": 1,
+          "toolDescriptionChars": 6461,
+          "list": {
+            "blockPresent": true,
+            "groups": [
+              {
+                "label": "skills under folder: (built-in)",
+                "kind": "builtin",
+                "marketplace": null,
+                "plugin": null
+              },
+              {
+                "label": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "kind": "plugin",
+                "marketplace": "local-b03e007377ec596833a44ca3",
+                "plugin": "quay"
+              },
+              {
+                "label": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "kind": "plugin",
+                "marketplace": "local-2c8483ac33cea3fc64489983",
+                "plugin": "quay"
+              }
+            ],
+            "blockChars": 4338,
+            "names": [
+              "loop",
+              "quay:drivers",
+              "quay:execute",
+              "quay:extension-point-refactor",
+              "quay:init",
+              "quay:loop-driver",
+              "quay:quay-directive",
+              "quay:quay-file-task",
+              "quay:quay-native-methodology",
+              "quay:quay-recover-dispatch",
+              "quay:quay-task-operator",
+              "quay:quay-task-to-plan",
+              "quay:quay-webui-bootstrap-methodology",
+              "quay:drivers",
+              "quay:execute",
+              "quay:extension-point-refactor",
+              "quay:init",
+              "quay:loop-driver",
+              "quay:quay-directive",
+              "quay:quay-file-task",
+              "quay:quay-native-methodology",
+              "quay:quay-recover-dispatch",
+              "quay:quay-task-operator",
+              "quay:quay-task-to-plan",
+              "quay:quay-webui-bootstrap-methodology"
+            ],
+            "skillNames": [
+              "drivers",
+              "execute",
+              "extension-point-refactor",
+              "init",
+              "loop",
+              "loop-driver",
+              "quay-directive",
+              "quay-file-task",
+              "quay-native-methodology",
+              "quay-recover-dispatch",
+              "quay-task-operator",
+              "quay-task-to-plan",
+              "quay-webui-bootstrap-methodology"
+            ],
+            "entries": [
+              {
+                "name": "loop",
+                "descriptionChars": 94,
+                "truncated": false,
+                "group": "skills under folder: (built-in)",
+                "raw": "- loop: Run a prompt or slash command repeatedly at a fixed interval (e.g. /loop 5m /foo; default 10m)"
+              },
+              {
+                "name": "quay:drivers",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:drivers: Start the promotion + worker drivers and the web server in ONE idempotent in-session call — wraps `quay driver start --kind promotion|worker` + `quay serve` via plugin/scripts/start-drivers.ts, relay…"
+              },
+              {
+                "name": "quay:execute",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:execute: Use when driving a task at status `ready` toward `done` — implements the plan, self-audits against AC/DoD, and asserts the `ready -> done` gate via `quay task check`. Takes the epic branch (drive chi…"
+              },
+              {
+                "name": "quay:extension-point-refactor",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:extension-point-refactor: Run a refactor slice with the extension-point criteria four-piece set — generate the AC/DoD skeleton (正臂 / 负臂 / 注入泄漏 / 红线基线) from the centre file and the extension point, fill the four arms with real…"
+              },
+              {
+                "name": "quay:init",
+                "descriptionChars": 162,
+                "truncated": false,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:init: Initialize a workspace as a quay project — write the closed-set config surface (see 'Write surface') and print the explicit quay plugin install steps. Idempotent."
+              },
+              {
+                "name": "quay:loop-driver",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:loop-driver: Drive a workspace's quay task board through a single `iterate` cycle (or iterate* until Stop): select a ready task, isolate it in a dependency-ready worktree, build+test it, gate it, record evidence,…"
+              },
+              {
+                "name": "quay:quay-directive",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-directive: Record a new directive for THIS workspace's quay task store as a TASK-CANONICAL quay task (label:directive) via task_write — the task IS the single source of truth (DIR-028/Plan A; NO directives/*.md…"
+              },
+              {
+                "name": "quay:quay-file-task",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-file-task: Record a NEW quay task (any shape: contract/finding/plan/proposal — not just directives) in THIS workspace's task store via task_write, from content already discussed/decided in the active conversati…"
+              },
+              {
+                "name": "quay:quay-native-methodology",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-native-methodology: Reference material for quay's task-authoring/execution methodology — the `task check` gate contract (todo→ready, ready→done, compound-recursive), the directive out-of-band-steering lifecycle, the G3 …"
+              },
+              {
+                "name": "quay:quay-recover-dispatch",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-recover-dispatch: Human-triggered RECOVERY DISPATCH for a task a human explicitly asks to re-send / resume: reads the task's status, its blocking reason and the driver state; TRIAGES a gate refusal (genuine unmet AC v…"
+              },
+              {
+                "name": "quay:quay-task-operator",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-task-operator: Bounded, HUMAN-AUTHORIZED interactive Quay task operator (Codex adoption Stage 1 / DIR-121). Reads, checks, and — only after explicit human authorization in the active conversation — creates/edits ta…"
+              },
+              {
+                "name": "quay:quay-task-to-plan",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-task-to-plan: Proposal→plan pipeline for development-class milestones — N independent proposals, M13 adjudication, write-back via Provider ABI, milestone plan authoring, convergent plan-check. Invoke with /quay-ta…"
+              },
+              {
+                "name": "quay:quay-webui-bootstrap-methodology",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                "raw": "- quay:quay-webui-bootstrap-methodology: Reference material for driving methodology into a frontend/visual/UX-shaped scope — the §0c independent holistic visual review mechanism (dual mandatory checks: mechanical Lighthouse threshold plus a…"
+              },
+              {
+                "name": "quay:drivers",
+                "descriptionChars": 7,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:drivers: drivers"
+              },
+              {
+                "name": "quay:execute",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:execute: SECOND MARKETPLACE Use when driving a task at status `ready` toward `done` — implements the plan, self-audits against AC/DoD, and asserts the `ready -> done` gate via `quay task check`. Takes the epi…"
+              },
+              {
+                "name": "quay:extension-point-refactor",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:extension-point-refactor: SECOND MARKETPLACE Run a refactor slice with the extension-point criteria four-piece set — generate the AC/DoD skeleton (正臂 / 负臂 / 注入泄漏 / 红线基线) from the centre file and the extension point, fill the …"
+              },
+              {
+                "name": "quay:init",
+                "descriptionChars": 183,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:init: SECOND MARKETPLACE \"Initialize a workspace as a quay project — write the closed-set config surface (see 'Write surface') and print the explicit quay plugin install steps. Idempotent.\""
+              },
+              {
+                "name": "quay:loop-driver",
+                "descriptionChars": 11,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:loop-driver: loop-driver"
+              },
+              {
+                "name": "quay:quay-directive",
+                "descriptionChars": 14,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-directive: quay-directive"
+              },
+              {
+                "name": "quay:quay-file-task",
+                "descriptionChars": 14,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-file-task: quay-file-task"
+              },
+              {
+                "name": "quay:quay-native-methodology",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-native-methodology: SECOND MARKETPLACE Reference material for quay's task-authoring/execution methodology — the `task check` gate contract (todo→ready, ready→done, compound-recursive), the directive out-of-band-steering…"
+              },
+              {
+                "name": "quay:quay-recover-dispatch",
+                "descriptionChars": 21,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-recover-dispatch: quay-recover-dispatch"
+              },
+              {
+                "name": "quay:quay-task-operator",
+                "descriptionChars": 18,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-task-operator: quay-task-operator"
+              },
+              {
+                "name": "quay:quay-task-to-plan",
+                "descriptionChars": 200,
+                "truncated": true,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-task-to-plan: SECOND MARKETPLACE Proposal→plan pipeline for development-class milestones — N independent proposals, M13 adjudication, write-back via Provider ABI, milestone plan authoring, convergent plan-check. I…"
+              },
+              {
+                "name": "quay:quay-webui-bootstrap-methodology",
+                "descriptionChars": 32,
+                "truncated": false,
+                "group": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+                "raw": "- quay:quay-webui-bootstrap-methodology: quay-webui-bootstrap-methodology"
+              }
+            ],
+            "conflicts": [
+              {
+                "skillName": "drivers",
+                "listed": [
+                  "quay:drivers",
+                  "quay:drivers"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "execute",
+                "listed": [
+                  "quay:execute",
+                  "quay:execute"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "extension-point-refactor",
+                "listed": [
+                  "quay:extension-point-refactor",
+                  "quay:extension-point-refactor"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "init",
+                "listed": [
+                  "quay:init",
+                  "quay:init"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "loop-driver",
+                "listed": [
+                  "quay:loop-driver",
+                  "quay:loop-driver"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-directive",
+                "listed": [
+                  "quay:quay-directive",
+                  "quay:quay-directive"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-file-task",
+                "listed": [
+                  "quay:quay-file-task",
+                  "quay:quay-file-task"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-native-methodology",
+                "listed": [
+                  "quay:quay-native-methodology",
+                  "quay:quay-native-methodology"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-recover-dispatch",
+                "listed": [
+                  "quay:quay-recover-dispatch",
+                  "quay:quay-recover-dispatch"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-task-operator",
+                "listed": [
+                  "quay:quay-task-operator",
+                  "quay:quay-task-operator"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-task-to-plan",
+                "listed": [
+                  "quay:quay-task-to-plan",
+                  "quay:quay-task-to-plan"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              },
+              {
+                "skillName": "quay-webui-bootstrap-methodology",
+                "listed": [
+                  "quay:quay-webui-bootstrap-methodology",
+                  "quay:quay-webui-bootstrap-methodology"
+                ],
+                "marketplaces": [
+                  "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+                  "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+                ]
+              }
+            ]
+          }
+        },
+        "perSkillCounts": {
+          "drivers": 2,
+          "execute": 2,
+          "extension-point-refactor": 2,
+          "init": 2,
+          "loop-driver": 2,
+          "quay-directive": 2,
+          "quay-file-task": 2,
+          "quay-native-methodology": 2,
+          "quay-recover-dispatch": 2,
+          "quay-task-operator": 2,
+          "quay-task-to-plan": 2,
+          "quay-webui-bootstrap-methodology": 2
+        },
+        "collapsed": [],
+        "unqualifiedWhileConflicting": [],
+        "conflicts": [
+          {
+            "skillName": "drivers",
+            "listed": [
+              "quay:drivers",
+              "quay:drivers"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "execute",
+            "listed": [
+              "quay:execute",
+              "quay:execute"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "extension-point-refactor",
+            "listed": [
+              "quay:extension-point-refactor",
+              "quay:extension-point-refactor"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "init",
+            "listed": [
+              "quay:init",
+              "quay:init"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "loop-driver",
+            "listed": [
+              "quay:loop-driver",
+              "quay:loop-driver"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-directive",
+            "listed": [
+              "quay:quay-directive",
+              "quay:quay-directive"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-file-task",
+            "listed": [
+              "quay:quay-file-task",
+              "quay:quay-file-task"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-native-methodology",
+            "listed": [
+              "quay:quay-native-methodology",
+              "quay:quay-native-methodology"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-recover-dispatch",
+            "listed": [
+              "quay:quay-recover-dispatch",
+              "quay:quay-recover-dispatch"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-task-operator",
+            "listed": [
+              "quay:quay-task-operator",
+              "quay:quay-task-operator"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-task-to-plan",
+            "listed": [
+              "quay:quay-task-to-plan",
+              "quay:quay-task-to-plan"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          },
+          {
+            "skillName": "quay-webui-bootstrap-methodology",
+            "listed": [
+              "quay:quay-webui-bootstrap-methodology",
+              "quay:quay-webui-bootstrap-methodology"
+            ],
+            "marketplaces": [
+              "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+              "skills from plugin: local-2c8483ac33cea3fc64489983 / quay"
+            ]
+          }
+        ],
+        "marketplaceGroups": [
+          {
+            "label": "skills under folder: (built-in)",
+            "kind": "builtin",
+            "marketplace": null,
+            "plugin": null
+          },
+          {
+            "label": "skills from plugin: local-b03e007377ec596833a44ca3 / quay",
+            "kind": "plugin",
+            "marketplace": "local-b03e007377ec596833a44ca3",
+            "plugin": "quay"
+          },
+          {
+            "label": "skills from plugin: local-2c8483ac33cea3fc64489983 / quay",
+            "kind": "plugin",
+            "marketplace": "local-2c8483ac33cea3fc64489983",
+            "plugin": "quay"
+          }
+        ]
+      }
+    },
+    "M6": {
+      "id": "M6",
+      "name": "mcp-coexistence",
+      "question": "Before vs after the skill-package install, does `mcp list` still report `quay` as ✓ Connected, and is a foreign MCP entry byte-identical?",
+      "state": "passed",
+      "detail": "`quay` is ✓ Connected before AND after the skill-package install; the `foreign-entry` entry this tool did not create is byte-identical (config sha256 134181e5c973e6fc… unchanged)",
+      "evidence": {
+        "mcpArgv": [
+          "/data/home/yale/.nvm/versions/node/v24.21.0/bin/node",
+          "/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js",
+          "mcp"
+        ],
+        "mcpSource": "/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js",
+        "configFile": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/config/.mcp.json",
+        "addExit": 0,
+        "addStderr": "",
+        "installExit": 0,
+        "listBefore": {
+          "exit": 0,
+          "raw": "Checking MCP server health...\nforeign-entry: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /opt/foreign/not-ours.mjs --serve - ✗ Failed to connect\nquay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js mcp - ✓ Connected",
+          "quay": "quay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js mcp - ✓ Connected",
+          "quayStatus": "connected",
+          "foreign": "foreign-entry: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /opt/foreign/not-ours.mjs --serve - ✗ Failed to connect"
+        },
+        "listAfter": {
+          "exit": 0,
+          "raw": "Checking MCP server health...\nforeign-entry: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /opt/foreign/not-ours.mjs --serve - ✗ Failed to connect\nquay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js mcp - ✓ Connected",
+          "quay": "quay: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js mcp - ✓ Connected",
+          "quayStatus": "connected",
+          "foreign": "foreign-entry: /data/home/yale/.nvm/versions/node/v24.21.0/bin/node /opt/foreign/not-ours.mjs --serve - ✗ Failed to connect"
+        },
+        "configShaBefore": "134181e5c973e6fc3e15c00d2eda53ad6a737651c2413db4681356418e7ef839",
+        "configShaAfter": "134181e5c973e6fc3e15c00d2eda53ad6a737651c2413db4681356418e7ef839",
+        "configByteIdentical": true,
+        "foreignEntryBefore": "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/opt/foreign/not-ours.mjs\",\"--serve\"],\"env\":{\"FOREIGN_MARKER\":\"created-by-someone-else\"}}",
+        "foreignEntryAfter": "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/opt/foreign/not-ours.mjs\",\"--serve\"],\"env\":{\"FOREIGN_MARKER\":\"created-by-someone-else\"}}",
+        "foreignEntryByteIdentical": true
+      }
+    }
+  },
+  "verdicts": {
+    "M1": "passed",
+    "M2": "passed",
+    "M3": "passed",
+    "M4": "passed",
+    "M5": "passed",
+    "M6": "passed"
+  },
+  "dimensions": {
+    "bodyHardCap": {
+      "state": "passed",
+      "reason": "no hard cap observed: the client re-sent init's whole 19460-byte body (last-200-chars tail present; 20210 chars of tool-result envelope) — the body is read on demand, untruncated, at this size",
+      "evidence": {
+        "skill": "init",
+        "sourcePath": "/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/skills/init/SKILL.md",
+        "sourceBytes": 19460,
+        "deliveredChars": 20210,
+        "tailPresent": true,
+        "truncatedBody": false
+      }
+    },
+    "descriptionCap": {
+      "state": "passed",
+      "reason": "the client truncated a 2000-char description to 200 chars (ending in “…”), so the list budget is real and measurable",
+      "evidence": {
+        "listedChars": 200,
+        "truncated": true,
+        "raw": "- cap-probe: cap-probe ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+      }
+    }
+  },
+  "zeroSideEffects": {
+    "state": "passed",
+    "detail": "4 real config file(s) under /home/yale/.codebuddy and the whole /home/yale/.codebuddy/plugins tree (5390 entries) are byte-identical before/after (sha256 + size + mtime)",
+    "evidence": {
+      "configPaths": [
+        "/home/yale/.codebuddy/settings.json",
+        "/home/yale/.codebuddy/.mcp.json",
+        "/home/yale/.codebuddy/.codebuddy.json",
+        "/home/yale/.codebuddy.json"
+      ],
+      "pluginTree": "/home/yale/.codebuddy/plugins",
+      "pluginTreeEntries": 5390,
+      "isolatedRoots": [
+        "/tmp/codebuddy-skill-delivery-version-OzrYeq",
+        "/tmp/codebuddy-skill-delivery-m1-WOvcnN",
+        "/tmp/codebuddy-skill-delivery-m2-y08DSH",
+        "/tmp/codebuddy-skill-delivery-session-ZooLg3",
+        "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX",
+        "/tmp/codebuddy-skill-delivery-m4cap-hE2SZA",
+        "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM",
+        "/tmp/codebuddy-skill-delivery-m5-NaXbfF",
+        "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m",
+        "/tmp/codebuddy-skill-delivery-m6-NnTl7q"
+      ]
+    }
+  },
+  "modelBoundary": {
+    "invocationCount": 16,
+    "modelCapableInvocations": 3,
+    "loopbackEndpoints": [
+      "http://127.0.0.1:3417 (loopback capture; api key quay-skill-delivery-probe-loopback)"
+    ],
+    "externalEndpointInvocations": [],
+    "rule": "every spawned CLI ran with HOME + CODEBUDDY_CONFIG_DIR redirected to a per-arm isolated root; every model-capable argv (`-p`) was pointed at the probe-owned LOOPBACK capture endpoint (127.0.0.1, ephemeral port) with a loopback-only api-key marker, so no provider was contacted"
+  },
+  "invocations": [
+    {
+      "seq": 1,
+      "at": "2026-12-15T14:50:40.724Z",
+      "argv": [
+        "--version"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-version-OzrYeq/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-version-OzrYeq/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-version-OzrYeq/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 26,
+      "stdoutBytes": 8,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-15T14:50:42.880Z",
+      "argv": [
+        "plugin",
+        "validate",
+        "/tmp/codebuddy-skill-delivery-m1-WOvcnN/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2148,
+      "stdoutBytes": 260,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-15T14:50:45.015Z",
+      "argv": [
+        "plugin",
+        "validate",
+        "/tmp/codebuddy-skill-delivery-m1-WOvcnN/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m1-WOvcnN/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2134,
+      "stdoutBytes": 260,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-15T14:50:47.281Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-m2-y08DSH/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m2-y08DSH/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m2-y08DSH/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m2-y08DSH/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2263,
+      "stdoutBytes": 336,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-15T14:50:49.479Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-m2-y08DSH/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m2-y08DSH/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m2-y08DSH/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m2-y08DSH/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2197,
+      "stdoutBytes": 336,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-15T14:50:51.656Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-session-ZooLg3/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2174,
+      "stdoutBytes": 341,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-15T14:50:54.156Z",
+      "argv": [
+        "-p",
+        "quay skill-delivery probe: reproduce the skills you can see, then stop."
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m3-session-HnnaZX/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:3417",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2499,
+      "stdoutBytes": 15,
+      "stderrBytes": 0,
+      "modelCapable": true
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-15T14:50:56.461Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-m4cap-hE2SZA/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2302,
+      "stdoutBytes": 339,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-15T14:50:58.711Z",
+      "argv": [
+        "-p",
+        "quay skill-delivery probe: reproduce the skills you can see, then stop."
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m4cap-session-Kb8dhM/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:3417",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2250,
+      "stdoutBytes": 15,
+      "stderrBytes": 0,
+      "modelCapable": true
+    },
+    {
+      "seq": 10,
+      "at": "2026-12-15T14:51:00.937Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-m5-NaXbfF/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2222,
+      "stdoutBytes": 336,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 11,
+      "at": "2026-12-15T14:51:03.206Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-m5-NaXbfF/package-duplicate/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2269,
+      "stdoutBytes": 354,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 12,
+      "at": "2026-12-15T14:51:05.624Z",
+      "argv": [
+        "-p",
+        "quay skill-delivery probe: reproduce the skills you can see, then stop."
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m5-session-hAqo2m/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:3417",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2416,
+      "stdoutBytes": 15,
+      "stderrBytes": 0,
+      "modelCapable": true
+    },
+    {
+      "seq": 13,
+      "at": "2026-12-15T14:51:07.813Z",
+      "argv": [
+        "mcp",
+        "add-json",
+        "-s",
+        "user",
+        "quay",
+        "{\"type\":\"stdio\",\"command\":\"/data/home/yale/.nvm/versions/node/v24.21.0/bin/node\",\"args\":[\"/data/home/yale/work/quay-worktrees/gap-codebuddy-skill-delivery-measurement/plugin/vendor/quay-native/dist/quay-native.js\",\"mcp\"]}"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2187,
+      "stdoutBytes": 43,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 14,
+      "at": "2026-12-15T14:51:10.078Z",
+      "argv": [
+        "mcp",
+        "list"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2265,
+      "stdoutBytes": 358,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 15,
+      "at": "2026-12-15T14:51:12.515Z",
+      "argv": [
+        "plugin",
+        "add",
+        "-s",
+        "user",
+        "--yes",
+        "/tmp/codebuddy-skill-delivery-m6-NnTl7q/package"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2436,
+      "stdoutBytes": 336,
+      "stderrBytes": 0,
+      "modelCapable": false
+    },
+    {
+      "seq": 16,
+      "at": "2026-12-15T14:51:15.016Z",
+      "argv": [
+        "mcp",
+        "list"
+      ],
+      "cwd": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/workspace",
+      "homeDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/home",
+      "configDir": "/tmp/codebuddy-skill-delivery-m6-NnTl7q/config",
+      "blockedModelBaseUrl": "http://127.0.0.1:1",
+      "modelBaseUrl": "http://127.0.0.1:1",
+      "exit": 0,
+      "signal": null,
+      "error": null,
+      "durationMs": 2501,
+      "stdoutBytes": 358,
+      "stderrBytes": 0,
+      "modelCapable": false
+    }
+  ],
+  "observations": [
+    "loopback capture endpoint listening at http://127.0.0.1:3417 — every model-capable invocation is pointed at it, so no provider is contacted and the captured body is the client's own request",
+    "M1 measured: `plugin validate` accepts a manifest whose `skills` entry names a directory that does not exist — validation is manifest-shape only, so M2 (install tree) and M3 (session) are the delivery readings"
+  ],
+  "notEvaluated": [],
+  "causes": [],
+  "verdict": "passed",
+  "measured": true,
+  "assertMeasured": {
+    "ok": true,
+    "reason": "all six arms took complete passing measurements and the real user config was byte-identical before/after"
+  }
+}
