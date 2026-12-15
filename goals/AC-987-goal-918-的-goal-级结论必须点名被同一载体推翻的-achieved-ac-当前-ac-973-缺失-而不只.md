@@ -1,7 +1,7 @@
 ---
 id: AC-987
 title: GOAL-918 的 goal 级结论必须点名被同一载体推翻的 achieved AC（当前 AC-973 缺失），而不只枚举 active AC
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -59,4 +59,15 @@ origin: "Readings: divergences[] entry id AC-973 kind achieved-but-failing
   of active)`), so an achieved-but-contradicted AC is structurally invisible —
   verified 0 tasks in the store mention `contradictedAchieved`, so this ground
   is not already owned."
+activatedAt: 2026-12-15T11:28:42.830Z
+statusLog:
+  - at: 2026-12-15T11:28:42.830Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-15T11:28:42.830Z
 ---
