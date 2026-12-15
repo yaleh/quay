@@ -215,18 +215,41 @@ export function failureMarker(rec: Record<string, unknown>): string | null {
   if (rec.stopped_mid_round === true || (rec.stopped_mid_round !== null && typeof rec.stopped_mid_round === "object")) return "stopped_mid_round";
   if (rec.ok === false) return "ok=false";
   if (typeof rec.exit === "number" && rec.exit !== 0) return `exit=${rec.exit}`;
-  if (factStates(rec).includes("failed")) return "fact-failed";
+  if (judgingFactStates(rec).includes("failed")) return "fact-failed";
   return null;
 }
 
-/** 一条轮记录上每个 Fact 的 `state`（driver 自己的 Fact 词表，⛔ 不重拼）。
+// ── 旁路 fact 名册（写方声明「本 fact 不参与任何判定」的读侧唯一正本，gap-meta-targethealthfact）────
+//
+// 缺陷现场（2026-12-15 生产 `.quay/goal-round.jsonl` 末条轮，ts 2026-12-15T10:15:03.847Z）：该轮
+// **自己相位**的 fact 全部 `verified`（goal-ring / goal-sufficiency / goal-objective / goal-gaps /
+// goal-next），而 goal-driver 在 `runGoalRound` 之外追加的那条**并列旁路读数** `goal-target-health` 是
+// `not-evaluated`（cause=probe-failed，目标未配好时则 cause=no-target-configured）。读方把所有 Fact 的
+// state 一视同仁 ⇒ 整轮读成 `not-evaluated` ⇒ `drivers.goal.consecutiveFailedRounds` 结构上只能单调
+// 上升（实测 187 且 truncated），一个**健康**的 goal driver（164 轮每相位都验证过）与死掉的同形。
+// 硬规则 4：一个结构上取不到另一个值的量，不是测量。
+//
+// 修法（⛔ 不新建并行机制，DoD ②）：给**已有的** fact-state 谓词加一个「旁路 ⇒ 不参与判定」的登记面，
+// 两个消费者（failureMarker / roundTerminalOutcome）都改成读 `judgingFactStates`。
+//  ⛔ 按 fact 的 `name` 判定（硬规则 2：⛔ 不读 reason 文本——写方的措辞会漂移，fact 名字是身份）。
+//  ⛔ 名册只此一份：写方 `goal-driver.ts` 的 `TARGET_HEALTH_FACT_NAME` 必须在这里登记；改名不登记 ⇒
+//  `plugin/test/meta-driver.test.mjs` 的 pin 断言直接红（⛔ 不让失配静默退回恒红读数）。
+export const BYPASS_FACT_NAMES: ReadonlySet<string> = new Set([
+  "goal-target-health", // goal-driver.ts · targetHealthFact（AC2：goalFlipDecision 的输入里没有它）
+]);
+
+/** 一条轮记录上每个**参与判定**的 Fact 的 `state`（driver 自己的 Fact 词表，⛔ 不重拼）。
+ *  旁路 fact（`BYPASS_FACT_NAMES`）整条跳过：写方声明它不参与本轮任何判定，让它的 state 决定轮终态
+ *  就等于让一条结构上恒为 `not-evaluated` 的读数决定轮终态（本文件上方名册的长注释是缺陷现场）。
  *  非对象条目不是 Fact ⇒ 跳过；缺 `state` 的条目不算「有状态」。 */
-function factStates(rec: Record<string, unknown>): string[] {
+function judgingFactStates(rec: Record<string, unknown>): string[] {
   if (!Array.isArray(rec.facts)) return [];
   const out: string[] = [];
   for (const f of rec.facts) {
     if (f === null || typeof f !== "object") continue;
-    const s = (f as Record<string, unknown>).state;
+    const fact = f as Record<string, unknown>;
+    if (typeof fact.name === "string" && BYPASS_FACT_NAMES.has(fact.name)) continue;
+    const s = fact.state;
     if (typeof s === "string") out.push(s);
   }
   return out;
@@ -315,13 +338,15 @@ export function readTailRecords(file: string, windowBytes: number): TailRead {
 // ⛔ 不新建并行机制：分类谓词与尾部读取都复用上面那一份（DoD ②）。
 
 /** 一轮的终态。五态各自**有真实生产者**（不是预留词）：
- *  · `verified`          —— 记录里没有任何失败标记，且每个 Fact 都跑到了判定：这一轮跑完了。
- *  · `not-evaluated`     —— 轮跑完了，但**至少一个 Fact 的 `state` 是 `not-evaluated`**（该相位没跑到
- *                           判定：goal-ring 在相位边界被停机截断、下游相位全部 deferred；或例程未到期）。
+ *  · `verified`          —— 记录里没有任何失败标记，且每个**参与判定的** Fact 都跑到了判定：这一轮跑完了。
+ *  · `not-evaluated`     —— 轮跑完了，但**至少一个参与判定的 Fact 的 `state` 是 `not-evaluated`**（该相位
+ *                           没跑到判定：goal-ring 在相位边界被停机截断、下游相位全部 deferred；或例程未到期）。
  *                           这是写方 3b-正确的「未评估」，⛔ 不得被读方折叠进 `verified`（硬规则 3b）。
  *                           与 `null`（无载体/读不出/无轮记录）是**两个量**：那是「没读到」，这是「读到了，
  *                           内容就是未评估」。
- *  · `failed`            —— 跑完了，但它跑的一项检查失败（Fact `state:"failed"`）。
+ *                           ⚠️ 旁路 fact（`BYPASS_FACT_NAMES`）不在此列：它不参与任何判定，把它的 state 算进来
+ *                           会让这一态恒真（gap-meta-targethealthfact）。
+ *  · `failed`            —— 跑完了，但它跑的一项检查失败（参与判定的 Fact `state:"failed"`）。
  *  · `aborted`           —— 轮**自身**异常结束、没跑完（记录级 `error` / `action:"error"` /
  *                           `ok:false` / `exit≠0`）。实测生产者：quality 的 `ok:false`(245) /
  *                           `exit≠0`(223) / `error`(2)，worker 的 `exit≠0`(2)。
@@ -338,7 +363,9 @@ export function roundTerminalOutcome(rec: Record<string, unknown>): RoundOutcome
   if (marker !== null) return "aborted";
   // 没有失败标记 ⇒ 轮跑完了。但「跑完」≠「每个相位都验证过」：`not-evaluated` 的 Fact 是写方
   // 3b-正确的「这个相位没跑到判定」——把它折成 `verified` 就把那个状态销毁了（gap-meta-roundterminaloutcome）。
-  if (factStates(rec).includes("not-evaluated")) return "not-evaluated";
+  // ⚠️ 只数**参与判定**的 Fact（`judgingFactStates`）：旁路读数（如 goal-target-health）恒为
+  // not-evaluated 时会把这行变成「整轮永远不是 verified」的恒红读数（gap-meta-targethealthfact）。
+  if (judgingFactStates(rec).includes("not-evaluated")) return "not-evaluated";
   return "verified";
 }
 
