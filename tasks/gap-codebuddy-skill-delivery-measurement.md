@@ -1,7 +1,7 @@
 ---
 id: gap-codebuddy-skill-delivery-measurement
 title: 隔离 HOME 实测 CodeBuddy 技能投递 M1–M6 并产出 Phase 1 evidence
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -49,9 +49,9 @@ resume n/a：纯测量与文件产出，无长跑作业或外部资源；证据�
 ## Touches
 
 - `tasks/gap-codebuddy-skill-delivery-measurement.md`
-- `docs/evidence/codebuddy-skill-delivery-measurement.json`
-- `plugin/scripts/codebuddy-skill-delivery-probe.ts`
-- `plugin/scripts/codebuddy-skill-delivery-probe.sh`
+- `docs/evidence/codebuddy-skill-delivery-measurement.json` (new)
+- `plugin/scripts/codebuddy-skill-delivery-probe.ts` (new)
+- `plugin/scripts/codebuddy-skill-delivery-probe.sh` (new)
 - `plugin/scripts/codebuddy-probe-lib.ts`
 - `plugin/scripts/capability-catalog-declarations.json`
-- `plugin/test/codebuddy-skill-delivery-probe.test.mjs`
+- `plugin/test/codebuddy-skill-delivery-probe.test.mjs` (new)
