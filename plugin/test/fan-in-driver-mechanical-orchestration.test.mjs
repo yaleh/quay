@@ -387,8 +387,17 @@ test("AC1 (gap-fan-in-token-gate-version-mismatch-self-lock) — 每任务新进
   const fanSrc = fs.readFileSync(FANIN_SRC, "utf8");
   // gap-goal-branch-dispatch-wiring-and-task-fan-in：spawn 调用现在多带 mergeTarget（SPEC-goal-branch
   // §4.3 的落地目标解析）——断言放宽为「以同一调用点 spawn fresh 进程」的形状，⛔ 不钉死单行文本。
-  assert.match(src, /mechResult = await spawnMechanicalFanIn\(\{[\s\S]{0,200}?task: taskId, worktree: paths\[0\], root: rootDir, runId[\s\S]{0,200}?\}\)/, "finishAsync must spawn a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn)");
-  assert.match(src, /spawnMechanicalFanIn\(\{[\s\S]{0,200}?mergeTarget: resolveTaskMergeTarget\(taskId, rootDir\)/, "finishAsync passes the resolved mergeTarget (SPEC-goal-branch §4.3 wiring)");
+  // gap-goal918-firstlanding-...：收尾流水线改为 runFanInWithInRoundRetry（轮内重试），spawn 调用点从
+  // `mechResult = await spawnMechanicalFanIn({…})` 变成该包装器的 **runner 缺省值**，mergeTarget 也随之
+  // 由包装器转发给 runner ⇒ 按【位置】读 finishAsync 那一段：缺省 runner 是 fresh 进程 spawn、该段内
+  // 没有 in-process 调用、且 resolveTaskMergeTarget 与缺省 runner 在**同一个**调用里。
+  const finishSrc = src.slice(
+    src.lastIndexOf("const sc = acShortCircuitVerdict(paths[0], taskId);"),
+    src.indexOf("finish(code, signal, spawnErr"),
+  );
+  assert.match(finishSrc, /runner: fanInRunner \?\? spawnMechanicalFanIn/, "finishAsync must spawn a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn)");
+  assert.ok(!finishSrc.includes("runMechanicalFanIn("), "finishAsync never runs the fan-in in-process (⛔ in-process runMechanicalFanIn)");
+  assert.match(finishSrc, /runner: fanInRunner \?\? spawnMechanicalFanIn,[\s\S]{0,600}?mergeTarget: resolveTaskMergeTarget\(taskId, rootDir\)/, "finishAsync passes the resolved mergeTarget to that same fan-in call (SPEC-goal-branch §4.3 wiring)");
   assert.match(fanSrc, /const entry = kernelSiblingArgv\("worker-driver\.ts"\)/, "spawnMechanicalFanIn anchors the executor at the kernel install location (⛔ opts.root/plugin/scripts/worker-driver.ts — gap-plugin-root-resolution-remaining-callsites-round2)");
   assert.match(fanSrc, /process\.execPath, \.\.\.entry,\s*\n\s*"--mechanical-fan-in"/, "the fresh process is node <kernel-sibling>/worker-driver.(ts|js) --mechanical-fan-in");
   assert.match(src, /if \(mechanicalFanIn\) \{\s*\n\s*const task = tasks\[0\]/, "--mechanical-fan-in mode exists in main()");

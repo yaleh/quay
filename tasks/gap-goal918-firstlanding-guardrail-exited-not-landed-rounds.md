@@ -2,7 +2,7 @@
 id: gap-goal918-firstlanding-guardrail-exited-not-landed-rounds
 title: AC-973 三条护栏越线：首轮落地率 −16.86pp 里 26/56 个 landed 任务各多出一轮，25 轮的 round-1 是
   exited-not-landed（任务仍 ready + 遗留 worktree）——修掉该轮次来源后靠干净落地累积转绿
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -150,6 +150,12 @@ console.log(JSON.stringify({landed:s.landed, multiRound:s.multiRound, byClass:s.
 - ⛔ 没有改窗口起点 / 阈值 / 定义 / criterion；⛔ 没有抬高 `candidateSampleFloor`（那会让块变 `evaluated:false` ⇒ criterion 走 exit 3，仍是红）。
 - **落地提交之后的重读 = （待外部）**（所以 AC6 的复选框保持未勾；`fan-in-ac-completion-gate` 的 `pass-external` 分支允许翻 done）。
 
+### 本轮续做（exited-not-landed 重派）— 三条兄弟 source-pin 放宽（⛔ 不是删断言）
+
+- 上一轮 suite 红（逐字，3 条是**同一个** pin）：`AssertionError [ERR_ASSERTION]: finishAsync spawns a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn)`。三处断言钉的是 AC4 **修前**的字面形状 `mechResult = await spawnMechanicalFanIn({…})`；轮内重试把它换成包装器的 **runner 缺省值** `runner: fanInRunner ?? spawnMechanicalFanIn` —— 被断言的性质（fresh 进程、⛔ in-process `runMechanicalFanIn`）没变，字面文本变了。三个文件都在 develop 基线未红的原处（见 fan-in 的 baseline A/B）⇒ 是本任务 delta 造成的，不是环境。
+- 修法（硬规则 5b：三处兄弟实例一次修全）：⛔ 抽出 `lastIndexOf("const sc = acShortCircuitVerdict(paths[0], taskId);")` → `indexOf("finish(code, signal, spawnErr")` 的 `finishAsync` 段，按【位置】断言 ① 缺省 runner 是 `fanInRunner ?? spawnMechanicalFanIn`；② 该段内 `runMechanicalFanIn(` 零命中；③（orchestration）`mergeTarget: resolveTaskMergeTarget(taskId, rootDir)` 与缺省 runner 在**同一个**调用里；④（s08）`await runFanInWithInRoundRetry(` 出现在 `if (sc.shortCircuit) {` **之后** ⇒ 短路时 fan-in 调用计数 0。
+- 读数：`node --no-warnings --experimental-strip-types --test --test-reporter=tap plugin/test/worker-driver-fan-in-s06.test.mjs plugin/test/worker-driver-fan-in-s08.test.mjs plugin/test/fan-in-driver-mechanical-orchestration.test.mjs` ⇒ `tests 43 / pass 43 / fail 0`。
+
 ## AC
 
 - [x] AC1（轮次分类词表，可假）：在 `plugin/test/worker-driver.test.mjs` 里加一个纯函数，把一条 `worker-outcome` 记录按 `failure_reason` 归入**枚举**类集 `completed | orphan-resumed | leftover-worktree-ready | genuine-continuation | other`；正臂贴本任务 Finding 第二节的 5 个真实样本各自归类结果；负臂——喂一条词表外的 reason 必须得 `other`，且任何把 `other` 并入 pass 类的实现必须让测试红（硬规则 3b：读不懂不得与合格同形）。〔已满足；实现落在生产模块 `worker-driver.ts:1148` 而非测试文件——理由与偏差见 Evidence/AC1，⛔ 不静默〕
@@ -174,4 +180,7 @@ REAL LANDING：不是「测试绿了」，而是**生产循环里一个真实 wo
 
 - plugin/scripts/worker-driver.ts
 - plugin/test/worker-driver.test.mjs
+- plugin/test/worker-driver-fan-in-s06.test.mjs
+- plugin/test/worker-driver-fan-in-s08.test.mjs
+- plugin/test/fan-in-driver-mechanical-orchestration.test.mjs
 - tasks/gap-goal918-firstlanding-guardrail-exited-not-landed-rounds.md

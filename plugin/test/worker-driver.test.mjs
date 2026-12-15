@@ -78,6 +78,16 @@ import {
   branchHeadSubject,
   lastExitedNotLandedReason,
   isFfNotFastForwardFailure,
+  // gap-goal918-firstlanding-guardrail-exited-not-landed-rounds：轮次分类词表 + 轮内重试。
+  WORKER_ROUND_CLASSES,
+  WORKER_ROUND_PASS_CLASSES,
+  isPassingWorkerRoundClass,
+  classifyWorkerRound,
+  summarizeCandidateRounds,
+  selfHealingFanInRedClass,
+  runFanInWithInRoundRetry,
+  IN_ROUND_FANIN_RETRY_MAX,
+  runOneWorker,
   worktreePresentForTaskAsync,
   worktreePathsForTaskAsync,
   countBranchCommitsAsync,
@@ -6512,3 +6522,254 @@ test("AC2/AC3 (能取假) — 同一 argv：干净 worktree exit 0；事故形�
   assert.equal(unknown.status, 3, `死集载体缺失 ⇒ exit 3（got ${unknown.status} / ${unknown.stderr || unknown.stdout}）`);
   assert.match(unknown.stderr, /NOT-EVALUATED: docs\/analysis\/dead-set-recomputed\.json absent/, "exit 3 的措辞 = not-evaluated（⛔ pass）");
 });
+
+// ── gap-goal918-firstlanding-guardrail-exited-not-landed-rounds ─────────────────────────────────────
+// 缺陷（生产读数见任务体 Finding）：候选臂窗口 56 个 landed 任务里 26 个 >1 轮，其 round-1 **全部**
+// exited-not-landed ⇒ firstLandingRate 只数「恰好 1 轮」⇒ 被结构性压低。本段三件事：
+//   AC1 分类词表（枚举，other ⛔ 不是 pass 类）· AC2 生产载体复算 · AC4 轮内重试的两臂。
+
+// AC1 的五个真实样本：逐字取自生产载体 `.quay/worker-outcome.jsonl`（候选臂窗口，非构造串）。
+const REAL_ROUND_SAMPLES = [
+  // ① 真落地轮（窗口内 42 条 completed）
+  { label: "completed", rec: { final_state: "completed", failure_reason: null }, expected: "completed" },
+  // ② 孤儿接管轮（driver 重启间隙里被接管 ⇒ 退出码从未被观测）
+  {
+    label: "orphan-resumed",
+    rec: {
+      final_state: "exited-not-landed",
+      failure_reason:
+        "resumed orphan worker (exit status unobservable) — task status=ready (not done) and leftover worktree task/gap-orphan-already-landed-third-state-and-outcome-timestamps still present",
+    },
+    expected: "orphan-resumed",
+  },
+  // ③ 任务仍 ready + worktree 残留（本任务的主类；ts 2026-12-12T17:15:03.312Z 的那一条）
+  {
+    label: "leftover-worktree-ready",
+    rec: {
+      final_state: "exited-not-landed",
+      failure_reason: "task status=ready (not done) and leftover worktree task/gap-meta-runthroughputabrefreshround still present",
+    },
+    expected: "leftover-worktree-ready",
+  },
+  // ④ AC 未全勾的「实质续做」轮（唯一一条：gap-ci-suite-host-parity-root-container）
+  {
+    label: "genuine-continuation",
+    rec: {
+      final_state: "exited-not-landed",
+      failure_reason: "AC 未全勾（checked 2/5，剩余未勾 3）——续做只需验证并勾选 AC",
+    },
+    expected: "genuine-continuation",
+  },
+  // ⑤ 词表外（窗口内 70 条 'worker exited with code 1'）⇒ other，⛔ 不得与任何 pass 类同形
+  {
+    label: "other",
+    rec: { final_state: "failed", failure_reason: "worker exited with code 1" },
+    expected: "other",
+  },
+];
+
+test("AC1 (能取假) — 五个真实样本各自归类；词表是【枚举】，other 不是 pass 类", () => {
+  // 正臂：五个样本 ⇒ 五个类，**每个枚举成员都出现**（枚举不是布尔：没有一类是「碰巧没测到」）。
+  const got = REAL_ROUND_SAMPLES.map((s) => classifyWorkerRound(s.rec));
+  assert.deepEqual(got, REAL_ROUND_SAMPLES.map((s) => s.expected), `五个真实样本的归类（got ${JSON.stringify(got)}）`);
+  assert.deepEqual([...new Set(got)].sort(), [...WORKER_ROUND_CLASSES].sort(),
+    "五个样本覆盖了词表的【每一个】成员（⛔ 不是只命中其中几类）");
+  // 五类两两不同形。
+  assert.equal(new Set(WORKER_ROUND_CLASSES).size, WORKER_ROUND_CLASSES.length, "词表无重复取值");
+
+  // 负臂 1：词表外的 reason ⇒ other（读不懂不得伪装成合格，硬规则 3b）。
+  assert.equal(classifyWorkerRound({ final_state: "exited-not-landed", failure_reason: "step=dark-axis: something new" }), "other");
+  // 负臂 2：连 final_state 都读不到（缺值 = 未查，硬规则 6）⇒ other，⛔ 不是 completed。
+  assert.equal(classifyWorkerRound({}), "other", "缺 final_state ⇒ other（缺值 ≠ 某取值）");
+  assert.equal(classifyWorkerRound(null), "other");
+
+  // 负臂 3：**把 other 并入 pass 类**的实现必须让上面这些断言红。这里把那个错误实现跑一遍，
+  // 证明同一条断言在它上面确实失败（⛔ 文字声明「不会有人这么改」）。
+  const WRONG_PASS_CLASSES = [...WORKER_ROUND_PASS_CLASSES, "other"];
+  const wrongPassesOther = (c) => WRONG_PASS_CLASSES.includes(c);
+  assert.equal(wrongPassesOther(classifyWorkerRound({ final_state: "failed", failure_reason: "worker exited with code 1" })), true,
+    "错误实现的前置：它确实把 other 当成落地");
+  assert.throws(
+    () => assert.equal(wrongPassesOther("other"), false, "other 不是 pass 类"),
+    /other 不是 pass 类/,
+    "把 other 并入 pass 类 ⇒ 同一条负臂真的红",
+  );
+  // 正实现的取值：other 不在 pass 集里，且唯一 pass 类是 completed。
+  assert.deepEqual([...WORKER_ROUND_PASS_CLASSES], ["completed"], "唯一「算落地」的类是 completed");
+  assert.equal(isPassingWorkerRoundClass("other"), false, "other ⛔ 不是 pass 类");
+  assert.equal(isPassingWorkerRoundClass("completed"), true);
+});
+
+test("AC2 (能取假) — summarizeCandidateRounds 从载体复算：每个类名都出现，零成员打印 0", (t) => {
+  const root = makeGitRoot("ac973-rounds");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  const ws = "2026-12-12T17:00:00.000Z";
+  const we = "2026-12-14T18:45:47.584Z";
+  fs.writeFileSync(path.join(root, ".quay", "throughput-ab.json"), JSON.stringify({
+    schema: "quay.goal918-throughput-ab",
+    candidate: { windowStart: ws, windowEnd: we, taskIds: ["gap-a", "gap-b", "gap-c"] },
+  }));
+  const rec = (task, ts, final_state, failure_reason = null) => JSON.stringify({ task, ts, final_state, failure_reason });
+  fs.writeFileSync(path.join(root, WORKER_OUTCOME_REL), [
+    rec("gap-a", "2026-12-13T00:00:00.000Z", "completed"),
+    // gap-b：首轮剩余 worktree，第二轮才落地 ⇒ 多轮，首轮类 = leftover-worktree-ready
+    rec("gap-b", "2026-12-13T01:00:00.000Z", "exited-not-landed", "task status=ready (not done) and leftover worktree task/gap-b still present"),
+    rec("gap-b", "2026-12-13T02:00:00.000Z", "completed"),
+    rec("gap-c", "2026-12-13T03:00:00.000Z", "failed", "worker exited with code 1"),
+    // 窗口外 + reconstructed 各一条：必须被排除（与 throughput-ab 的 roundsByTask 同口径）
+    rec("gap-a", "2026-12-10T00:00:00.000Z", "failed", "worker exited with code 1"),
+    JSON.stringify({ task: "gap-a", ts: "2026-12-13T04:00:00.000Z", final_state: "completed", failure_reason: null, reconstructed: true }),
+  ].join("\n") + "\n");
+
+  const s = summarizeCandidateRounds(root);
+  assert.equal(s.evaluated, true);
+  assert.equal(s.landed, 3);
+  assert.equal(s.multiRound, 1, "只有 gap-b 是多轮");
+  // 枚举：每个类名都在，零成员 = 0（⛔ 缺席 ≠ 0）。
+  assert.deepEqual(Object.keys(s.byClass).sort(), [...WORKER_ROUND_CLASSES].sort(), "byClass 的键集 = 词表（每个类名都出现）");
+  assert.deepEqual(Object.keys(s.byClassAllRounds).sort(), [...WORKER_ROUND_CLASSES].sort(), "byClassAllRounds 的键集 = 词表");
+  assert.deepEqual(s.byClass, { completed: 0, "orphan-resumed": 0, "leftover-worktree-ready": 1, "genuine-continuation": 0, other: 0 },
+    "多轮任务的首轮类分布（零成员如实打印 0）");
+  assert.deepEqual(s.byClassAllRounds, { completed: 2, "orphan-resumed": 0, "leftover-worktree-ready": 1, "genuine-continuation": 0, other: 1 },
+    "全部轮次：completed 2 / leftover 1 / other 1，窗口外与 reconstructed 记录都不计入");
+  assert.deepEqual(s.tasks.map((x) => [x.task, x.rounds]), [["gap-a", 1], ["gap-b", 2], ["gap-c", 1]], "逐任务轮数");
+
+  // 负臂：载体缺失 ⇒ evaluated:false + 具名 reason，⛔ 不是「landed=0」这种与「查过且为 0」同形的读数。
+  const noCarrier = makeRoot("ac973-nocarrier");
+  t.after(() => fs.rmSync(noCarrier, { recursive: true, force: true }));
+  const n = summarizeCandidateRounds(noCarrier);
+  assert.equal(n.evaluated, false, "缺 throughput-ab.json ⇒ 未评估");
+  assert.match(n.reason, /throughput-ab\.json unreadable/, "未评估必须点名原因（⛔ 与「0 条」同形）");
+});
+
+test("AC3/AC4 (能取假) — 自愈类红在【同一轮内】重跑：fan-in 落地 ⇒ completed、worktree 不残留、载体只 1 条", async (t) => {
+  const taskId = "gap-firstlanding-inround-retry";
+  const fx = buildFirstLandingFixture("ac973-retry", taskId);
+  cleanupFirstLandingFixture(t, fx);
+
+  // 替身 fan-in：第一次红（validated-candidate-stale = 合并目标在长 suite 窗口里前进），第二次执行真
+  // 落地动作（ff develop → 分支 tip + 移除 worktree）。⛔ 不跑分钟级真 suite。
+  const calls = [];
+  let n = 0;
+  const runner = async ({ worktree }) => {
+    n += 1;
+    calls.push(n);
+    if (n === 1) {
+      return redFanInResult("validated-candidate-stale",
+        "candidate was verified on base X; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run.");
+    }
+    const tip = runGit(worktree, ["rev-parse", "HEAD"]).trim();
+    runGit(fx.root, ["update-ref", "refs/heads/develop", tip]);
+    runGit(fx.root, ["worktree", "remove", "--force", worktree]);
+    return {
+      outcome: "landed", landedSha: tip, verdict: null, step: null, reason: null,
+      lockHoldSecs: null, lockAcquireEpoch: null, lockReleaseEpoch: null, suiteFinishedEpoch: null,
+      suiteOutcome: null, suitePid: null, fanInLog: null, suiteLog: null,
+      mergeTreeSha: tip, developSha: tip, failedTestFiles: null, rerun: null,
+    };
+  };
+  // 一轮 = 一次 runOneWorker（真 spawn 一个 exit 0 的 worker 进程）。
+  const r = await runOneWorker({
+    taskId, selectorReason: "ac973 retry arm", runId: "fm-firstlanding-retry",
+    workerArgv: [process.execPath, "-e", "process.exit(0)"],
+    rootDir: fx.root, outcomeFile: path.join(fx.root, WORKER_OUTCOME_REL),
+    timeoutMs: 0, inFlightCount: 1, json: false, injectSessionId: false, fanInRunner: runner,
+  });
+  assert.deepEqual(calls, [1, 2], "自愈类红 ⇒ 同一轮内重跑恰好一次（有界）");
+  assert.equal(r.outcome.final_state, "completed", "重跑落地 ⇒ completed（任务被翻成 done）");
+  assert.equal(r.exitCode, 0, "completed ⇒ 退出码 0");
+  assert.equal(worktreePresentForTask(fx.root, taskId), false, "落地后无残留 worktree");
+  assert.match(runGit(fx.root, ["show", `develop:tasks/${taskId}.md`]), /^status: done$/m,
+    "合并目标上该任务真的被翻成 done（读 develop 上的任务体，⛔ 不读滞后工作树）");
+  assert.deepEqual(r.outcome.fan_in_retry, { attempts: 2, retried_classes: ["validated-candidate-stale"], terminal_class: null },
+    "重试读数落进载体（⛔ 静默重试）");
+  const mine = readOutcomeLines(fx.root).filter((o) => o.task === taskId);
+  assert.equal(mine.length, 1, "整轮只落【一条】outcome ⇒ 窗口内该任务轮数 = 1（首轮落地身份保住）");
+  assert.equal(classifyWorkerRound(mine[0]), "completed");
+});
+
+test("AC4 负臂 (能取假) — 真没做完的一轮仍写 exited-not-landed、理由逐字保留、⛔ 不重试", async (t) => {
+  const taskId = "gap-firstlanding-no-retry";
+  const fx = buildFirstLandingFixture("ac973-nored", taskId);
+  cleanupFirstLandingFixture(t, fx);
+  let n = 0;
+  const runner = async () => {
+    n += 1;
+    return redFanInResult("suite", "1 test failed: plugin/test/x.test.mjs (AssertionError)");
+  };
+  const r = await runOneWorker({
+    taskId, selectorReason: "ac973 no-retry arm", runId: "fm-firstlanding-nored",
+    workerArgv: [process.execPath, "-e", "process.exit(0)"],
+    rootDir: fx.root, outcomeFile: path.join(fx.root, WORKER_OUTCOME_REL),
+    timeoutMs: 0, inFlightCount: 1, json: false, injectSessionId: false, fanInRunner: runner,
+  });
+  assert.equal(n, 1, "suite 红是真缺陷 ⇒ ⛔ 不重试（把同一棵树再跑一遍没有意义）");
+  assert.equal(r.outcome.final_state, "exited-not-landed", "真没做完的一轮仍是 exited-not-landed（现状行为逐字不删）");
+  assert.equal(r.exitCode, EXITED_NOT_LANDED_EXIT);
+  // 理由逐字保留：与修前同一条 `landingFailedReason` 串（⛔ 本任务没有改写原因组装）。
+  assert.equal(r.outcome.failure_reason,
+    `task status=ready (not done) and leftover worktree task/${taskId} still present`,
+    "failure_reason 逐字 = 修前的串");
+  assert.equal(r.outcome.fan_in_retry, undefined, "没重试 ⇒ fan_in_retry 缺键（⛔ 不用 0 冒充「没重试」）");
+  assert.equal(worktreePresentForTask(fx.root, taskId), true, "未落地 ⇒ worktree 保留供续做");
+  assert.equal(classifyWorkerRound(r.outcome), "leftover-worktree-ready", "该轮在词表里归入主类");
+});
+
+test("AC4 (有界 + 只对自愈类) — runFanInWithInRoundRetry 的三臂：自愈类重试 / 真缺陷不重试 / 余量用完即停", async () => {
+  const base = { task: "gap-x", worktree: "/tmp/wt", root: "/tmp/root", runId: "r", mergeTarget: "develop" };
+  // ① ff 非快进（自愈类）⇒ 重试；第二次落地 ⇒ attempts=2。
+  const seq = [redFanInResult("ff", "FF FAILED — ! [rejected] task/x -> develop (non-fast-forward); not a fast-forward.")];
+  const ok = { ...redFanInResult("suite", "unused"), outcome: "landed", verdict: null, step: null, reason: null, landedSha: "abc" };
+  const r1 = await runFanInWithInRoundRetry({ ...base, runner: async () => (seq.length > 0 ? seq.shift() : ok) });
+  assert.equal(r1.attempts, 2);
+  assert.deepEqual(r1.retriedClasses, ["ff-not-fast-forward"]);
+  assert.equal(r1.terminalRedClass, null, "最终不是红");
+  assert.equal(r1.result.outcome, "landed");
+  // ② 真缺陷（suite 红）⇒ 一次即止。
+  const r2 = await runFanInWithInRoundRetry({ ...base, runner: async () => redFanInResult("suite", "suite red") });
+  assert.equal(r2.attempts, 1);
+  assert.deepEqual(r2.retriedClasses, []);
+  assert.equal(r2.terminalRedClass, null, "非自愈类红 ⇒ terminalRedClass 为 null（⛔ 不冒充自愈类）");
+  // ③ 余量用完 ⇒ 停在 1 + IN_ROUND_FANIN_RETRY_MAX，且终态红的类如实保留。
+  let calls = 0;
+  const r3 = await runFanInWithInRoundRetry({
+    ...base,
+    runner: async () => { calls += 1; return redFanInResult("validated-candidate-stale", "candidate stale"); },
+  });
+  assert.equal(r3.attempts, 1 + IN_ROUND_FANIN_RETRY_MAX, "有界：attempts = 1 + IN_ROUND_FANIN_RETRY_MAX");
+  assert.equal(calls, r3.attempts);
+  assert.equal(r3.retriedClasses.length, r3.attempts - 1, "retriedClasses 只记**真重试**过的那几次");
+  assert.equal(r3.terminalRedClass, "validated-candidate-stale", "终态仍是自愈类红 ⇒ 如实留在 terminal_class");
+  // ④ 谓词两臂：landed 不是红；ff 但原因不含 non-fast-forward（post-check FAILED）不是自愈类。
+  assert.equal(selfHealingFanInRedClass(ok), null);
+  assert.equal(selfHealingFanInRedClass(redFanInResult("ff", "post-check FAILED")), null, "⛔ 不把 ff 步的其它失败当自愈类");
+  assert.equal(selfHealingFanInRedClass(redFanInResult("validated-candidate-stale", "x")), "validated-candidate-stale");
+});
+
+/** 构造「一轮真跑完的 worker」夹具：git root + task 分支 worktree + AC 全勾的任务体 + 一个实现提交。 */
+function buildFirstLandingFixture(tag, taskId) {
+  const root = makeGitRoot(tag);
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}-fl`);
+  writeTaskFile(root, taskId, "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", `task/${taskId}`, wtPath, "develop"]);
+  // worktree 任务体 = fan-in 落地【前】那一刻的形状：AC/DoD 全勾 ∧ status 已被 flip 成 done
+  // （fan-in 的 flipTaskDone 先写、ff 再把它推进合并目标）。
+  fs.writeFileSync(
+    path.join(wtPath, "tasks", `${taskId}.md`),
+    `---\nid: ${taskId}\nstatus: done\n---\n\n## Proposal\n\nbody\n\n` +
+      `## Acceptance Criteria\n\n- [x] AC1: only AC\n\n## Definition of Done\n\n- [x] DoD1: only DoD\n`,
+  );
+  runGit(wtPath, ["add", `tasks/${taskId}.md`]);
+  runGit(wtPath, ["commit", "-q", "-m", "impl: task branch commit"]);
+  return { root, wtPath, taskId };
+}
+
+function cleanupFirstLandingFixture(t, fx) {
+  t.after(() => {
+    tryWorktreeRemove(fx.root, fx.wtPath);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+    fs.rmSync(fx.wtPath, { recursive: true, force: true });
+  });
+}
