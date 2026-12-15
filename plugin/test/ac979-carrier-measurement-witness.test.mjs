@@ -435,7 +435,9 @@ test("criterion negative controls flip — mutated copies go red in the expected
 //   (1) the verdict is COPIED from the carrier — three different verdicts, so a hardcoded
 //       `not-achieved` cannot pass (hard rule 4: a structurally-true reading is not a measurement),
 //       and the kill switch still emits nothing but its own marker;
-//   (2) four NAMED refusals, none of which may share a shape with a recorded disposition (硬规则 3b);
+//   (2) six NAMED refusals (the carrier's own unreadable states mirrored one-for-one, plus the two
+//       block-level ones and the unreadable verdict), none of which may share a shape with a
+//       recorded disposition (硬规则 3b);
 //   (3) AC-988's own criterion — the record THIS mechanism emits satisfies the goal-level consumer,
 //       and the criterion goes red when the record is moved before the window end, renamed, or
 //       carries another verdict (a judge that cannot be made red proves nothing).
@@ -506,7 +508,7 @@ test("goal-outcome-disposition — the verdict is COPIED from the carrier, never
   assert.equal(disabledFacts[0].value.action, "disabled");
 });
 
-test("goal-outcome-disposition — four NAMED refusals, never a recorded disposition", () => {
+test("goal-outcome-disposition — six NAMED refusals, never a recorded disposition", () => {
   const root = tmp("ac988-refusals-");
 
   // (a) no carrier at all: there is no conclusion to dispose of — and that is its own word.
@@ -515,6 +517,22 @@ test("goal-outcome-disposition — four NAMED refusals, never a recorded disposi
   assert.equal(fact.value.disposition, "no-carrier");
   assert.equal(fact.value.verdict, null, "未读到结论 ⇒ verdict 是 null，⛔ 不是空串");
   assert.match(fact.reason, /no-carrier/);
+
+  // (a2) the carrier EXISTS but is not JSON — "there is none" and "it is unreadable" are different
+  //      facts, and ⛔ neither may borrow the other's word.
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(carrierPath(root), "{ not json", "utf8");
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "carrier-unreadable");
+  assert.equal(fact.value.verdict, null);
+
+  // (a3) …and an artifact belonging to someone ELSE is a third fact.
+  writeCarrier(root, { schema: "someone.else-artifact", evaluated: true, candidate: { windowEnd: DISPOSITION_WINDOW_END } });
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "foreign-schema");
+  assert.equal(fact.value.verdict, null);
 
   // (b) a carrier written before goalOutcome existed (the block is absent, not empty).
   writeCarrier(root, carrierDoc({ windowEnd: DISPOSITION_WINDOW_END, evaluated: true }));

@@ -734,12 +734,12 @@ export function buildThroughputAbRefreshTrigger(gates: {
 // `goal-outcome-disposition` Fact carrying `goal` + `verdict` verbatim from the carrier it reads.
 // The routine still does not ADJUDICATE (see "NOT A JUDGE" in the header) and derives nothing new.
 //
-// FOUR REFUSAL STATES, never a boolean (hard rules 3/3b/6): the Fact is `recorded` ONLY when the
+// SIX REFUSAL STATES, never a boolean (hard rules 3/3b/6): the Fact is `recorded` ONLY when the
 // carrier carries `goalOutcome.evaluated:true` ∧ a verdict from the producer's own closed vocabulary
-// ∧ a non-empty goal id. Every other state is `not-evaluated` WITH a named cause
-// (`no-carrier` / `no-goal-outcome` / `not-evaluated` / `unreadable-verdict`) — a refused conclusion
-// must never share a shape with a recorded disposition, because the disposition is the record a
-// downstream consumer would act on.
+// ∧ a non-empty goal id. Every other state is `not-evaluated` WITH a named cause (`no-carrier` /
+// `carrier-unreadable` / `foreign-schema` / `no-goal-outcome` / `not-evaluated` /
+// `unreadable-verdict`) — a refused conclusion must never share a shape with a recorded disposition,
+// because the disposition is the record a downstream consumer would act on.
 //
 // ⛔ The verdict is COPIED, never re-derived: re-deriving it here would be a second judge of the same
 // reading (hard rule 4 — the producer that computes the reading is not the one that certifies it),
@@ -754,11 +754,15 @@ export function buildThroughputAbRefreshTrigger(gates: {
 /** The Fact name AC-988 reads. Exported, so producer and criterion cannot drift on the spelling. */
 export const GOAL_OUTCOME_DISPOSITION_FACT = "goal-outcome-disposition";
 
-/** What the disposition record IS, enumerated (a bare `recorded:false` would fold four different
- *  refusals into one shape — hard rule 3). */
+/** What the disposition record IS, enumerated. The carrier's OWN unreadable states are mirrored
+ *  one-for-one (`no-carrier` / `carrier-unreadable` / `foreign-schema`) rather than folded into a
+ *  single "could not read it": "there is no artifact", "the artifact is not JSON" and "the artifact
+ *  belongs to someone else" are three different operational facts (hard rule 3). */
 export type GoalOutcomeDispositionKind =
   | "recorded"
   | "no-carrier"
+  | "carrier-unreadable"
+  | "foreign-schema"
   | "no-goal-outcome"
   | "not-evaluated"
   | "unreadable-verdict";
@@ -817,8 +821,12 @@ export function buildGoalOutcomeDispositionFact(root: string, carrier: CarrierRe
     );
 
   if (carrier.state !== "ok" || carrier.carrier === null) {
+    // The carrier read is four-valued and its refusals are THREE DIFFERENT facts — mirror them
+    // (⛔ never fold "not JSON" and "someone else's artifact" into "there is none").
+    const kind: Exclude<GoalOutcomeDispositionKind, "recorded"> =
+      carrier.state === "missing" ? "no-carrier" : carrier.state === "foreign-schema" ? "foreign-schema" : "carrier-unreadable";
     return refused(
-      "no-carrier",
+      kind,
       `${carrier.detail ?? `${CARRIER_REL} is not readable`} — there is no goal-level conclusion to dispose of`,
     );
   }
