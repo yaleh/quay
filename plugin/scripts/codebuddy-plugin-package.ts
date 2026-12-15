@@ -543,4 +543,6 @@ const result = verifyPackage({
 return emit({ verb: 'verify', verdict: result.state, exit: result.exit, hosts: HOSTS, packageDir, checks: result.checks }, result.exit)
 }
 
-if (isDirectEntrySafe('codebuddy-plugin-package')) process.exit(main(process.argv.slice(2)))
+// `process.exitCode` (not the exit primitive): a piped stdout must be allowed to flush — the
+// stdout-truncation guard (plugin/test/stdout-pipe-exit-guard.test.mjs) ratchets this class.
+if (isDirectEntrySafe('codebuddy-plugin-package')) process.exitCode = main(process.argv.slice(2))

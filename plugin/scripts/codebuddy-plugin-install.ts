@@ -97,7 +97,10 @@ const parsed = baseParseArgs(process.argv, {
 if (parsed.help) helpExit(USAGE)
 if (parsed.error) {
   console.error(parsed.error)
-  process.exit(2)
+  // ⛔ The sanctioned form: setting the exit CODE lets a piped stdout flush. Calling the
+  // exit primitive here is what the stdout-truncation guard
+  // (plugin/test/stdout-pipe-exit-guard.test.mjs) ratchets against.
+  process.exitCode = 2
 }
 
 const MODE: 'install' | 'verify' | 'dry-run' =
@@ -122,7 +125,11 @@ const fail = (t: string) => lines.push({ state: 'failed', text: t })
 const skip = (t: string) => lines.push({ state: 'not-evaluated', text: t })
 const note = (t: string) => lines.push({ state: 'passed', text: `note: ${t}` })
 
-function finish(extra: Record<string, unknown> = {}): never {
+// Assigned by run() below; declared here because the functions between read them.
+let config: PackageConfig
+let CLI_PATH: string | null = null
+
+function finish(extra: Record<string, unknown> = {}): void {
   const failed = lines.some((l) => l.state === 'failed')
   const notEval = lines.some((l) => l.state === 'not-evaluated')
   const verdict: State = failed ? 'failed' : notEval ? 'not-evaluated' : 'passed'
@@ -145,7 +152,7 @@ function finish(extra: Record<string, unknown> = {}): never {
     }
     console.log(`\n=== RESULT: ${verdict.replace(/-/g, ' ').toUpperCase()} (exit ${exit}) ===`)
   }
-  process.exit(exit)
+  process.exitCode = exit
 }
 
 /** Resolve the host binary: an explicit path is used as given; a bare name is searched on PATH. */
@@ -176,18 +183,22 @@ function runCli(bin: string, args: string[]): { status: number | null; out: stri
 }
 
 // ── the declaration ────────────────────────────────────────────────────────────────────────────
-let config: PackageConfig
-try {
-  config = loadConfig(HOSTS_FILE)
-} catch (err: any) {
-  skip(`the declaration at ${HOSTS_FILE} is unusable — nothing can be judged: ${err?.message ?? err}`)
-  finish()
+/** Load + sanity-check the declaration. Returns false when there is nothing to judge — the
+ *  caller then finishes WITHOUT dispatching (⛔ reading a zero-length set as a pass). */
+function loadDeclaration(): boolean {
+  try {
+    config = loadConfig(HOSTS_FILE)
+  } catch (err: any) {
+    skip(`the declaration at ${HOSTS_FILE} is unusable — nothing can be judged: ${err?.message ?? err}`)
+    return false
+  }
+  if (config.skills.length === 0) {
+    skip('the declaration names no portable skill — a zero-length set is not a pass')
+    return false
+  }
+  note(`declared portable skills (${config.skills.length}): ${config.skills.join(' ')}`)
+  return true
 }
-if (config.skills.length === 0) {
-  skip('the declaration names no portable skill — a zero-length set is not a pass')
-  finish()
-}
-note(`declared portable skills (${config.skills.length}): ${config.skills.join(' ')}`)
 
 /** The package's own judgement — the imported one, not a copy. */
 function verifySourcePackage(): void {
@@ -201,23 +212,8 @@ function verifySourcePackage(): void {
   else pass(`source package verify: ${green} check(s) passed (${delivered})`)
 }
 
-if (MODE === 'dry-run') {
-  note(`would run: ${CODEBUDDY} plugin validate ${PACKAGE}`)
-  note(`would build: an assembled package from ${PACKAGE} (symlinks dereferenced)`)
-  note(`would run: ${CODEBUDDY} plugin add -s user --yes <stage>  (HOME=${TARGET_HOME} CODEBUDDY_CONFIG_DIR=${CONFIG_DIR})`)
-  note(`would run: ${CODEBUDDY} plugin list`)
-  note(`would read: ${CONFIG_DIR}/plugins/cache/*/${PLUGIN_NAME}/*/skills/<name>/SKILL.md  (expect ${config.skills.length}/${config.skills.length})`)
-  if (DO_MCP) note(`would run: bash ${path.join(SCRIPT_DIR, 'codebuddy-mcp-install.sh')} --config-dir ${CONFIG_DIR} --home ${TARGET_HOME}`)
-  note('--dry-run wrote nothing (no staging dir, no install, no MCP registration)')
-  finish({ wrote: [] })
-}
-
-const CLI_PATH = resolveCli(CODEBUDDY)
-const version = CLI_PATH === null ? null : (() => {
-  const r = runCli(CLI_PATH, ['--version'])
-  return (r.out.split(/\r?\n/)[0] ?? '').trim() || null
-})()
-note(`codebuddy: ${CLI_PATH ?? '<absent>'} (version ${version ?? 'unknown'}), config dir: ${CONFIG_DIR}`)
+// The dry-run block and the CLI resolution live in run() below, together with every other
+// run-time action: an early exit is a `return`, never a process kill (see run()).
 
 // ── the install-tree reading (does NOT need the CLI) ─────────────────────────────────────────
 function installedSkillFiles(): string[] {
@@ -307,16 +303,48 @@ function stageAndInstall(): void {
   verifyInstall()
 }
 
-if (CLI_PATH === null) {
-  // ⛔ The tree reading does NOT need the CLI (it is a filesystem reading of the directory the host
-  // writes into), so it is still taken: "the host binary is absent" and "the installed tree is
-  // incomplete" are different facts, and folding the second into the first would hide it.
-  skip(`the CodeBuddy CLI (${CODEBUDDY}) is not on PATH — the host's own list reading cannot be taken (⛔ an absent host is never a pass)`)
+/** Every run-time action, in one place: an early exit is a `return` and `finish()` sets the exit
+ *  CODE, so nothing here kills the process (a killed process truncates a piped stdout —
+ *  plugin/test/stdout-pipe-exit-guard.test.mjs ratchets that class). */
+function run(): void {
+  if (!loadDeclaration()) {
+    finish()
+    return
+  }
+
+  if (MODE === 'dry-run') {
+    note(`would run: ${CODEBUDDY} plugin validate ${PACKAGE}`)
+    note(`would build: an assembled package from ${PACKAGE} (symlinks dereferenced)`)
+    note(`would run: ${CODEBUDDY} plugin add -s user --yes <stage>  (HOME=${TARGET_HOME} CODEBUDDY_CONFIG_DIR=${CONFIG_DIR})`)
+    note(`would run: ${CODEBUDDY} plugin list`)
+    note(`would read: ${CONFIG_DIR}/plugins/cache/*/${PLUGIN_NAME}/*/skills/<name>/SKILL.md  (expect ${config.skills.length}/${config.skills.length})`)
+    if (DO_MCP) note(`would run: bash ${path.join(SCRIPT_DIR, 'codebuddy-mcp-install.sh')} --config-dir ${CONFIG_DIR} --home ${TARGET_HOME}`)
+    note('--dry-run wrote nothing (no staging dir, no install, no MCP registration)')
+    finish({ wrote: [] })
+    return
+  }
+
+  CLI_PATH = resolveCli(CODEBUDDY)
+  const version = CLI_PATH === null ? null : (() => {
+    const r = runCli(CLI_PATH as string, ['--version'])
+    return (r.out.split(/\r?\n/)[0] ?? '').trim() || null
+  })()
+  note(`codebuddy: ${CLI_PATH ?? '<absent>'} (version ${version ?? 'unknown'}), config dir: ${CONFIG_DIR}`)
+
+  if (CLI_PATH === null) {
+    // ⛔ The tree reading does NOT need the CLI (it is a filesystem reading of the directory the host
+    // writes into), so it is still taken: "the host binary is absent" and "the installed tree is
+    // incomplete" are different facts, and folding the second into the first would hide it.
+    skip(`the CodeBuddy CLI (${CODEBUDDY}) is not on PATH — the host's own list reading cannot be taken (⛔ an absent host is never a pass)`)
+    if (MODE === 'verify') verifyInstall()
+    else verifySourcePackage()
+    finish()
+    return
+  }
+
   if (MODE === 'verify') verifyInstall()
-  else verifySourcePackage()
+  else stageAndInstall()
   finish()
 }
 
-if (MODE === 'verify') verifyInstall()
-else stageAndInstall()
-finish()
+if (!parsed.error) run()
