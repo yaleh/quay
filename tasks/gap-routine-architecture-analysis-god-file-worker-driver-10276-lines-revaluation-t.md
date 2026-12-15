@@ -38,6 +38,43 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 - statement: 修复后 `architecture-analysis|god-file-worker-driver-10276-lines-revaluation-trigger-fired` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-15T15:52:38.667Z
 
+## Disposition（复核 + 处置，2026-12-16）
+
+复核结论：finding 的**读数是真**（10276 行、249 导出行、5 周 +4164 行），且它引用的判据（investigation §AC5
+「再超 ~3300 行需重评」）确实已触发。处置按该调查 §AC4「第二期」表逐项执行，**逐项先核现场再决定拆/不拆**
+（⛔ 不照抄任务描述里的四个文件名——现场与调查落笔时已不同）：
+
+| 调查表里的候选 | 现场（2026-12-16 实测） | 处置 |
+|---|---|---|
+| R10 `worker-quick-death.ts` | **已落地，但落在 `worker-pool.ts`**（AC-914/GOAL-909 把整簇并进 `WorkerPool` 状态机，`QUICK_DEATH_FINAL_STATES` / `isQuickDeath` / `recordQuickDeathBackoff` 都在那里） | 不重复拆（拆第二份 = 复制，硬规则 5b） |
+| R9 `worker-config.ts` | **未落地**：6 个导出 + `parseDispatchWakeMode` / `parseDispatchWakeDebounceMs` + 两个缺省常量仍在 worker-driver.ts | **本任务抽出**（`plugin/scripts/worker-config.ts`） |
+| R7 `worker-retry-exemption.ts` | **未落地**：relatedness / 静态相位归因 / 十态 verdict / 语义兜底台账 / OOM 证据读取全在 worker-driver.ts | **本任务整簇抽出**（`plugin/scripts/worker-retry-exemption.ts`） |
+| R13 `worker-dispatch-store.ts` | **一半已落地**（类型/读写/三态判定 7 个导出在 `driver-shared.ts`）；残余 5 个是**驱动的结局与清理编排**，不是 store | **不拆**：它们直接调用 `computeOutcome` / `cleanupOrphanWorktree` / `appendOutcomeToFile` / `resolveWorkerProcessName`（驱动主流程）⇒ 再抽即把驱动拆成两半，且必造值环（import-graph-check 的 valueSccs 基线 = 0 ⇒ 直接红） |
+
+拆/不拆的判据是**依赖闭合性**（可核），不是收益感觉：抽出的两簇在 worker-driver.ts 里对驱动编排函数
+**零引用**（只读任务体 / suite 日志 / 耐久台账），因此是单向边；R13 残余对主流程有直接调用，因此不是。
+
+## Evidence（可复核读数）
+
+- `wc -l plugin/scripts/worker-driver.ts` = **8963**（原 10276，**-1313**）；新增 `worker-config.ts` = 112 行、
+  `worker-retry-exemption.ts` = 1376 行。
+- 导入面零损失：同一进程内 import 搬前/搬后两棵树并差集 ⇒ 295 → 297，`missing=(none)`，类型全同；
+  增量恰为两个原本私有、搬家后必须导出的 helper（`suiteTokenDetail` / `compactRelatednessNote`）。
+- 哪个符号的原宿主：`grep -n "^export function isQuickDeath" plugin/scripts/worker-pool.ts`（R10 早已在 pool）；
+  `grep -n "^export function finalizeOrphanDispatch" -A40 plugin/scripts/worker-driver.ts`（R13 残余对
+  `computeOutcome` / `cleanupOrphanWorktree` 的直接调用）。
+- 静态相位归因的源码 pin 随实现搬家：`plugin/test/worker-driver-retry-classification.test.mjs` 的 AC1 用例
+  改读 `worker-retry-exemption.ts`（⛔ 不再读一份只剩指针的旧文件——那会让 pin 静默变成恒真）。
+- 调查文档新增「二期落地记录」节：`docs/analysis/worker-driver-decomposition-investigation.md`。
+- 两个新模块按目录登记在 `plugin/scripts/capability-catalog-declarations.json`（QUESTION / CADENCE /
+  INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER 六项，`capability-catalog.sh` 读数 466/466 declared、
+  0 unclassified）。
+
+## Dark axis（ADR-007）
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0（搬家后实测，双向零值环；kernelChecked=true）
+- L_G archguard: cycles=0（本任务的纪律是同一条：结构闸只在「可评估」时算数——archguard 把 plugin/scripts 视作单包，
+  其 0 环本身是 not-evaluated，故以 import-graph-check 的 valueSccs 读数为准，见该脚本头注释）
+
 ## AC
 - [ ] `.quay/routine-findings.jsonl` 中 finding `god-file-worker-driver-10276-lines-revaluation-trigger-fired`（routine `architecture-analysis`，runId `architecture-analysis-1797349958667`）所描述的问题被复核并处置
 - [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
@@ -48,6 +85,10 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 
 ## Touches
 - `plugin/scripts/worker-driver.ts`
+- `plugin/scripts/worker-config.ts`
+- `plugin/scripts/worker-retry-exemption.ts`
 - `plugin/scripts/worker-fan-in.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/test/worker-driver-retry-classification.test.mjs`
 - `docs/analysis/worker-driver-decomposition-investigation.md`
 - `tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t.md`
