@@ -115,3 +115,11 @@ cli:1136262                      :  1   (GRANDCHILD-REVERTED done→todo, 2026-1
 - plugin/test/worker-fan-in.test.mjs
 - tasks/gap-goal918-flipreset-emits-done-ready-per-landing.md
 - plugin/test/fan-in-driver-mechanical-orchestration.test.mjs
+
+## Blocker
+
+**2026-12-15T14:55:04.493Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the shipped scope must be exactly the two guardrail-decided ACs, got AC-973,AC-986,AC-987 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/goal-outcome-contradicted-achieved.test.mjs]
+- run_id：wk-prod-anchor
+- session_id：a48fdcf6-1497-4f18-924c-240fe51f42d5
