@@ -57,18 +57,18 @@ EXIT=0
 
 ## AC
 
-- [ ] AC1 反臂（写面拒绝可达，行为级，⛔ 不 grep 源码）：`mkExperimentRoot` fixture + AC-958 记 `upliftPoint:0.42, ci95Low:0.03, proceedToEventDispatch:true` + 载体 `status: done`，两臂传 `baseline.acceptedLandedTasksPerHour: 1.0, candidate.acceptedLandedTasksPerHour: 0.7` ⇒ 块 `evaluated:false`、`armReconciliation:"reconciled"`、`armRelativeImprovement ≈ -0.3`、`notEvaluated` 点名 `AC-958` 且 reason 含 `adopted-sign-flip-vs-two-arms`，且该 entry 的 `disposition` **仍是** `adopted`（⛔ 不被静默改写）。命令：`node --test --test-reporter=tap --test-name-pattern='ac984-a' plugin/test/throughput-ab.test.mjs > /tmp/ac984-a.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac984-a.log','utf8');const p=/^# pass (\d+)$/m.exec(s),f=/^# fail (\d+)$/m.exec(s);if(!p||+p[1]<1||!f||+f[1]!==0||!/ac984-a/.test(s)){console.error('need pass>=1 fail=0 and ac984-a visible; got pass='+(p&&p[1])+' fail='+(f&&f[1]));process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ exit 0。
-- [ ] AC2 正臂（不过度收紧）：同一条 adopted fixture + 两臂 `1.0 → 1.5` ⇒ `evaluated:true`、`armReconciliation:"reconciled"`、`armRelativeImprovement ≈ 0.5`、`summary.adopted === 1`；另十实验原样 fixture（全 maintain）+ 两臂 `1.0 → 0.7` ⇒ `evaluated:true`、`summary.adopted === 0`（对账不触碰 maintain 条目）。命令：同 AC1 但 `--test-name-pattern='ac984-b'`，断言 TAP `# pass >= 2`、`# fail === 0`、`/ac984-b/` 可见。
-- [ ] AC3 三态（不可计算 ≠ 已对账）：同一条 adopted fixture + `candidate.evaluated:false`（速率 `null`）⇒ `armReconciliation:"not-computable"`、`armReconciliationReason` 非空且点名缺失的输入、`armRelativeImprovement === null`（⛔ 不是 0）、块 `evaluated` 仍为 `true`（experiments 不因主指标未评估而整体降级）；并显式断言 `armReconciliation !== "reconciled"`。命令：同 AC1 但 `--test-name-pattern='ac984-c'`，断言 `# pass >= 1`、`# fail === 0`、`/ac984-c/` 可见。
-- [ ] AC4 生产面（读生产载体，⛔ 不用 fixture 满足）：用**本 checkout 里改动后的** producer 对主检出真实历史跑一次 `--no-write`：在任务 worktree 里为 `node --experimental-strip-types <worktree>/plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /tmp/ac984-live-carrier.json --json --no-write > /tmp/ac984-live.json 2>/tmp/ac984-live.err`（主检出执行时直接 `--root .`），再 `node -e` 断言：`experiments.armReconciliation === "reconciled"`；`experiments.armRelativeImprovement` 与同一文档里重算的 `(candidate.acceptedLandedTasksPerHour - baseline.acceptedLandedTasksPerHour) / baseline.acceptedLandedTasksPerHour` 差 < 1e-6；`experiments.summary.adopted === 0`；`method.experiments.armReconciliationRule` 文本含 `adopted-sign-flip-vs-two-arms`。把该 4 个字段、两条脚本路径与执行时刻贴进正文；再重跑 AC-984 判据原件并贴 `exit` 与 stdout（允许 exit 0；exit 3 时 reason 不得是 sign flip；exit 1 即本任务失败）。
-- [ ] AC5 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-goal918-adopted-disposition-two-arm-sign-reconciliation --allow-thin` ⇒ exit 0。
+- [x] AC1 反臂（写面拒绝可达，行为级，⛔ 不 grep 源码）：`mkExperimentRoot` fixture + AC-958 记 `upliftPoint:0.42, ci95Low:0.03, proceedToEventDispatch:true` + 载体 `status: done`，两臂传 `baseline.acceptedLandedTasksPerHour: 1.0, candidate.acceptedLandedTasksPerHour: 0.7` ⇒ 块 `evaluated:false`、`armReconciliation:"reconciled"`、`armRelativeImprovement ≈ -0.3`、`notEvaluated` 点名 `AC-958` 且 reason 含 `adopted-sign-flip-vs-two-arms`，且该 entry 的 `disposition` **仍是** `adopted`（⛔ 不被静默改写）。命令：`node --test --test-reporter=tap --test-name-pattern='ac984-a' plugin/test/throughput-ab.test.mjs > /tmp/ac984-a.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac984-a.log','utf8');const p=/^# pass (\d+)$/m.exec(s),f=/^# fail (\d+)$/m.exec(s);if(!p||+p[1]<1||!f||+f[1]!==0||!/ac984-a/.test(s)){console.error('need pass>=1 fail=0 and ac984-a visible; got pass='+(p&&p[1])+' fail='+(f&&f[1]));process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ exit 0。
+- [x] AC2 正臂（不过度收紧）：同一条 adopted fixture + 两臂 `1.0 → 1.5` ⇒ `evaluated:true`、`armReconciliation:"reconciled"`、`armRelativeImprovement ≈ 0.5`、`summary.adopted === 1`；另十实验原样 fixture（全 maintain）+ 两臂 `1.0 → 0.7` ⇒ `evaluated:true`、`summary.adopted === 0`（对账不触碰 maintain 条目）。命令：同 AC1 但 `--test-name-pattern='ac984-b'`，断言 TAP `# pass >= 2`、`# fail === 0`、`/ac984-b/` 可见。
+- [x] AC3 三态（不可计算 ≠ 已对账）：同一条 adopted fixture + `candidate.evaluated:false`（速率 `null`）⇒ `armReconciliation:"not-computable"`、`armReconciliationReason` 非空且点名缺失的输入、`armRelativeImprovement === null`（⛔ 不是 0）、块 `evaluated` 仍为 `true`（experiments 不因主指标未评估而整体降级）；并显式断言 `armReconciliation !== "reconciled"`。命令：同 AC1 但 `--test-name-pattern='ac984-c'`，断言 `# pass >= 1`、`# fail === 0`、`/ac984-c/` 可见。
+- [x] AC4 生产面（读生产载体，⛔ 不用 fixture 满足）：用**本 checkout 里改动后的** producer 对主检出真实历史跑一次 `--no-write`：在任务 worktree 里为 `node --experimental-strip-types <worktree>/plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /tmp/ac984-live-carrier.json --json --no-write > /tmp/ac984-live.json 2>/tmp/ac984-live.err`（主检出执行时直接 `--root .`），再 `node -e` 断言：`experiments.armReconciliation === "reconciled"`；`experiments.armRelativeImprovement` 与同一文档里重算的 `(candidate.acceptedLandedTasksPerHour - baseline.acceptedLandedTasksPerHour) / baseline.acceptedLandedTasksPerHour` 差 < 1e-6；`experiments.summary.adopted === 0`；`method.experiments.armReconciliationRule` 文本含 `adopted-sign-flip-vs-two-arms`。把该 4 个字段、两条脚本路径与执行时刻贴进正文；再重跑 AC-984 判据原件并贴 `exit` 与 stdout（允许 exit 0；exit 3 时 reason 不得是 sign flip；exit 1 即本任务失败）。
+- [x] AC5 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-goal918-adopted-disposition-two-arm-sign-reconciliation --allow-thin` ⇒ exit 0。
 
 ## DoD
 
-- [ ] 写面真的拒绝：AC1 的 TAP 输出（pass/fail 计数 + 用例名）与断言字段是实跑粘贴；同时贴出「改动前同一条 fixture 的读数」（今天 `disposition:"adopted"` 且 `evaluated:true`），证明是本次改动把它翻红——baseline-red A/B，不是恒真。
-- [ ] 生产载体带出对账：AC4 的 `armReconciliation` / `armRelativeImprovement` / `summary.adopted` / `method.experiments.armReconciliationRule` 与执行时刻齐备；⛔ 不为满足它改写 `.quay/throughput-ab.json`（全程 `--no-write`）。
-- [ ] 单源纪律：`method.experiments.armReconciliationRule` 与实现引用同一个 reason token（`adopted-sign-flip-vs-two-arms`），diff 里能同时看到两处；阈值在 diff 中**未变**：`git diff develop -- plugin/scripts/throughput-ab.ts | grep -E '^[+-].*(EXPERIMENT_ADOPTION_BAR|MIN_CANDIDATE_LANDED)'` 无输出。
-- [ ] 范围纪律：无新增产出路径、无新 `.quay` 载体、无新脚本；`git status --porcelain` 的改动与 `## Touches` 列出的文件一致（⛔ 不含 `docs/analysis/*.json`、`goals/`）。
+- [x] 写面真的拒绝：AC1 的 TAP 输出（pass/fail 计数 + 用例名）与断言字段是实跑粘贴；同时贴出「改动前同一条 fixture 的读数」（今天 `disposition:"adopted"` 且 `evaluated:true`），证明是本次改动把它翻红——baseline-red A/B，不是恒真。
+- [x] 生产载体带出对账：AC4 的 `armReconciliation` / `armRelativeImprovement` / `summary.adopted` / `method.experiments.armReconciliationRule` 与执行时刻齐备；⛔ 不为满足它改写 `.quay/throughput-ab.json`（全程 `--no-write`）。
+- [x] 单源纪律：`method.experiments.armReconciliationRule` 与实现引用同一个 reason token（`adopted-sign-flip-vs-two-arms`），diff 里能同时看到两处；阈值在 diff 中**未变**：`git diff develop -- plugin/scripts/throughput-ab.ts | grep -E '^[+-].*(EXPERIMENT_ADOPTION_BAR|MIN_CANDIDATE_LANDED)'` 无输出。
+- [x] 范围纪律：无新增产出路径、无新 `.quay` 载体、无新脚本；`git status --porcelain` 的改动与 `## Touches` 列出的文件一致（⛔ 不含 `docs/analysis/*.json`、`goals/`）。
 
 ## Touches
 
@@ -111,3 +111,36 @@ $ node --experimental-strip-types plugin/scripts/task-granularity-advice.ts --to
 peers: []
 mentions: ["gap-goal918-firstlanding-guardrail-exited-not-landed-rounds"]
 ```
+
+
+### 实现轮读数（2026-12-15，worktree `/home/yale/work/quay-worktrees/gap-goal918-adopted-disposition-two-arm-sign-reconciliation`）
+
+- **AC1 反臂（改动后）**：`node --test --test-reporter=tap --test-name-pattern='ac984-a' plugin/test/throughput-ab.test.mjs`
+  ⇒ `# tests 1 / # pass 1 / # fail 0`，断言求值器输出 `pass=1 fail=0`；用例名
+  `(ac984-a) experiments: an adopted entry whose evidence sign disagrees with the two arms ⇒ evaluated:false + NAMED adopted-sign-flip-vs-two-arms`。
+  字段：`evaluated:false`、`armReconciliation:"reconciled"`、`armRelativeImprovement:-0.3`、`notEvaluated` 点名
+  `AC-958` 且 reason 含 `adopted-sign-flip-vs-two-arms`、该 entry `disposition` 仍为 `"adopted"`（⛔ 未被静默改写）。
+- **AC1 基线红/绿 A/B（同一 fixture，develop 改动前 blob，2026-12-15T04:53Z）**：`node --experimental-strip-types run.mjs` 输出
+  `{"code":"develop (pre-change)","evaluated":true,"armReconciliation":"<absent>","armRelativeImprovement":"<absent>","summary":{"experiments":10,"adopted":1,"maintain":9},"ac958":{"disposition":"adopted","evidence":{"taskId":"carrier-ac-958","pointEstimate":0.42,"ciLow":0.03}},"notEvaluated":[]}`
+  ⇒ 改动前同一条 fixture 是 `evaluated:true / adopted` 且**无**对账字段；本次改动把它翻成 `evaluated:false + 具名 reason`（不是恒真）。
+- **AC2 正臂**：`--test-name-pattern='ac984-b'` ⇒ `# tests 2 / # pass 2 / # fail 0`；arms `1.0 → 1.5` ⇒
+  `evaluated:true / adopted=1 / armRelativeImprovement=0.5`，当十实验原样 fixture + arms `1.0 → 0.7` ⇒
+  `evaluated:true / adopted=0 / notEvaluated:[]`（对账不触碰 maintain 条目）。
+- **AC3 三态**：`--test-name-pattern='ac984-c'` ⇒ `# tests 1 / # pass 1 / # fail 0`；同一条 adopted fixture + `candidate.evaluated:false`
+  （速率 null）⇒ `armReconciliation:"not-computable"`、`armReconciliationReason` 含 `candidate.evaluated`、
+  `armRelativeImprovement:null`（⛔ 不是 0）、块 `evaluated:true`（不因主指标未评估而整体降级），且显式断言 `armReconciliation !== "reconciled"`。
+- **整个测试文件**：`node --test --test-reporter=tap plugin/test/throughput-ab.test.mjs` ⇒ `# tests 66 / # pass 66 / # fail 0`。
+- **AC4 生产面**（worktree 改动后 producer，`--no-write`，readAt 2026-12-15T04:51:25.502Z / generatedAt 04:52:00.961Z，real 35.8s）：
+  `node --experimental-strip-types <worktree>/plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /tmp/ac984-live-carrier.json --json --no-write`
+  ⇒ `{"armReconciliation":"reconciled","armRelativeImprovement":-0.25339399531364715,"recomputed":-0.253393995314,"diff":0,"summary":{"experiments":10,"adopted":0,"maintain":10},"ruleHasToken":true,"baselineRate":1.611111,"candidateRate":1.2028651468162346,"baselineEvaluated":true,"candidateEvaluated":true}`；
+  `method.experiments.armReconciliationRule` 含 `adopted-sign-flip-vs-two-arms`。全程 `--no-write`，未改写 `.quay/throughput-ab.json`。
+- **AC-984 判据原件复跑**：主检出生产载体 `.quay/throughput-ab.json` ⇒ exit 0，stdout `{"relativeImprovement":-0.251405,"adopted":0}`；
+  新 producer 输出（复制到临时 `.quay/throughput-ab.json`）⇒ exit 0，stdout `{"relativeImprovement":-0.253394,"adopted":0}`（⛔ 不是 sign flip 拒绝）。
+- **AC5 scoped 门**：先按 `PREBUILT_DIST_MISSING` 的指示在 worktree 跑 `build-dist.mjs`×2 + `sync-vendor.sh --sync-dist`，
+  再 `bash scripts/test.sh --for-task gap-goal918-adopted-disposition-two-arm-sign-reconciliation --allow-thin` ⇒ exit 0（3m1.4s，fail 0）。
+- **DoD 单源 / 阈值未变**：`git diff develop -- plugin/scripts/throughput-ab.ts | grep -E '^[+-].*(EXPERIMENT_ADOPTION_BAR|MIN_CANDIDATE_LANDED)'` ⇒ 无输出；
+  `method.experiments.armReconciliationRule` 与实现共同引用 `REASON.adoptedSignFlipVsTwoArms`（同一常量，diff 两处可见）。
+- **DoD 范围**：`git status --porcelain` 只有 `plugin/scripts/throughput-ab.ts`、`plugin/test/throughput-ab.test.mjs` 与本任务文件（均在 `## Touches`）；
+  无新产出路径、无新 `.quay` 载体、无新脚本。
+- **anti-drift / registry**：`anti-drift-touches-check.ts --task … --worktree <wt> --merge-target develop` ⇒ `ANTI-DRIFT OK: 3 actual file(s), all within declared Touches`；
+  `registry-bare-filename-scan.ts --check --root <wt>` ⇒ exit 0（PASS，none in dead set）。
