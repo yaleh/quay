@@ -2687,16 +2687,38 @@ function readGoalAcCriterion(file: string): string | null {
 // unsatisfied": that would also name a reconciliation criterion (AC-986) which PASSES exactly while
 // the guards are red, i.e. it would name an AC the carrier does not refute.
 //
-// The scope predicate is deliberately the same pair the shipped AC-987 criterion applies (word
-// `guardrails` ∧ the carrier path): a criterion that is not decided by this carrier's guards is not
-// evidence about it, and running every achieved AC's criterion would be the goal store's I5 sweep
+// The scope predicate is the same pair the shipped AC-987 criterion applies (a READ of the carrier's
+// guardrail block ∧ the carrier path): a criterion that is not decided by this carrier's guards is
+// not evidence about it, and running every achieved AC's criterion would be the goal store's I5 sweep
 // (~38s/round) transplanted into every producer build.
+//
+// ⛔ POSITION, NOT KEYWORD (硬规则 2). The first form of this predicate was a raw substring test for
+// the word `guardrails` — which the RECONCILER ITSELF satisfies: AC-987's criterion carries
+// `crit.indexOf('guardrails')` as its own scope filter and `.quay/throughput-ab.json` as the document
+// it reads, both inside string literals. So the moment AC-987 flipped `active→achieved`
+// (2026-12-15T13:14:24Z) it became a candidate of its own reading, and the reading's DRAFT carries
+// `contradictedAchieved: null` by construction (`contradictedAchievedNotMeasured("draft pass…")`) ⇒
+// its criterion declared `exit 3` ⇒ `evaluateContradictedAchieved` returned `evaluated:false`, so the
+// next producer build (13:28:40Z) published `goalOutcome.contradictedAchieved: null` — the field the
+// flip had just certified, dead within 14 minutes, and the drift broken in a feedback loop where
+// every rebuild re-certified the absence. A criterion decided by a field it is itself computing is
+// not evidence about that field. The predicate therefore names the ACCESS (`.guardrails` /
+// `["guardrails"]`), which AC-973 and AC-986 both perform (`const g=d.guardrails`) and the reconciler
+// does not. The shipped AC-987 criterion was re-anchored to the SAME rule in the same change
+// (goals/AC-987), because — independently — the substring form also made it re-run ITSELF through
+// its `for(const id of achieved)` loop (measured 2026-12-15T13:37:34Z: `AC-987 criterion exit 3`
+// after an unbounded self-spawn chain).
 
 /** The carrier document, relative to the workspace root — what a guardrail-decided criterion reads. */
 export const CARRIER_DOC_REL = path.posix.join(".quay", "throughput-ab.json");
 
 /** The token a criterion must carry to be decided by the carrier's GUARDRAIL block. */
 export const GUARDRAIL_BLOCK_TOKEN = "guardrails";
+
+/** A criterion READS the guardrail block when it accesses the carrier's property — `.guardrails` or
+ *  `["guardrails"]`. ⛔ A mention of the word in a message string or in a criterion's own scope
+ *  filter is not a read (硬规则 2: 注释/字符串正文里提到不算命中). */
+export const GUARDRAIL_BLOCK_READ_RE = /\.\s*guardrails\b|\[\s*['"]guardrails['"]\s*\]/;
 
 /** The achieved GOAL-918 ACs this build must MEASURE: their own criterion is decided by the
  *  carrier's guardrail block. Sorted by id so the published array is order-stable. */
@@ -2707,7 +2729,7 @@ export function selectContradictedAchievedCandidates(facts: GoalAcFact[] | null)
     .filter((f) => typeof f.criterion === "string" && f.criterion.trim() !== "")
     .filter(
       (f) =>
-        (f.criterion as string).indexOf(GUARDRAIL_BLOCK_TOKEN) >= 0 &&
+        GUARDRAIL_BLOCK_READ_RE.test(f.criterion as string) &&
         (f.criterion as string).indexOf(CARRIER_DOC_REL) >= 0,
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
