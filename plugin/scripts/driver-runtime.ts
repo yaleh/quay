@@ -884,6 +884,24 @@ export {
   GOAL_ROUND_TAIL_BYTES,
   GOAL_NEXT_HISTORY_MAX_ROUNDS,
 } from "../../packages/quay/src/core/goal-round-carrier.ts";
+// gap-task-store-read-authority-develop-ref（人 2026-12-15 裁定 C=(a)）：**读面权威**——任务 status
+// 从哪个载体读。store 读面（`task_get` / `task_list`）与 goal 缺口计算（`readTaskFacts` →
+// `computeGoalGaps`）必须用**同一个读取器**（⛔ 两处各判一次「读盘还是读 ref」就是硬规则 5b 的漂移），
+// 故实现落在 Core kernel 叶（只 import `node:*`，两层都能取），driver 经本文件取符号——与上一节同理：
+// AC-262 判据按源文本扫 goal-driver，剥掉 `//` 后不得出现 Core 源码树字面量；第三方安装布局里本就
+// 没有那棵树，字面量在那里解析不出任何东西。
+export {
+  readTaskFileAtRef,
+  readTaskFilesAtRef,
+  resolveReadAuthority,
+  readDeclaredMergeTarget,
+  MERGE_TARGET_CONFIG_KEYS,
+} from "../../packages/quay/src/kernel/task-read-authority.ts";
+export type {
+  ReadAuthority,
+  TaskRefReading,
+  TaskRefReadingKind,
+} from "../../packages/quay/src/kernel/task-read-authority.ts";
 
 // `pidAlive`：**本文件曾是它的第四份副本**，且是唯一把 EPERM（exists-but-not-ours）读成 DEAD 的一份
 // ⇒ `rmCarrierUnlessForeignLive`（存在的理由正是「别删掉一个外来的活进程在盘上唯一的记录」）与

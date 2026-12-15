@@ -112,8 +112,50 @@ import {
   selfTouchCheck,
   selfTouchFailure,
 } from "../../quay/src/domain/task-self-touch.ts";
+// 读面权威（人 2026-12-15 裁定 C=(a)：merge-target ref 是 task store 的权威载体）——
+// gap-task-store-read-authority-develop-ref。这一条 import 把「status 从哪个载体读」从本文件里
+// 的隐式假设（盘上工作树）变成一处显式的、可取的读数：
+//   · 唯一读取器 = ../../quay/src/kernel/task-read-authority.ts（本 store 与 goal-driver 的
+//     `readTaskFacts` 共用它；kernel 只 import node:*，所以两层都能 import，无反向边）。
+//   · ⛔ 只改【读】面。写面（`write`/`check`/`appendNote` 的回读、任一 status 翻转）仍走读盘——
+//     见本文件 `readDisk()` 上方的说明。
+import {
+  readTaskFileAtRef,
+  readTaskFilesAtRef,
+  resolveReadAuthority,
+  type ReadAuthority,
+  type TaskRefReading,
+} from "../../quay/src/kernel/task-read-authority.ts";
 
 export const VALID_STATUSES: readonly string[] = TASK_STATUSES;
+
+/**
+ * 「这个 status 是哪个载体给的」——读面必须能回答，否则「已 done」与「仍 ready」两个读面各自
+ * 自称权威（硬规则 3b：缺一个「这是哪个 ref 的读数」的取值）。
+ *
+ *    readFrom: "merge-target:<ref>"     ref 上读到该任务文件，status 取自它
+ *    readFrom: "absent-on-merge-target" 盘上有、ref 上没有（新立案尚未传播）——⛔ 不猜 todo/ready
+ *    readFrom: "not-evaluated"          ref 不可解析 / 读失败 / ref 上的 status 读不懂——带 reason
+ *
+ * 工作区**没有声明** merge target 时（非 git 目录、或配置里没有 `loop.merge_target`/
+ * `loop.fork_baseline`），读面保持今日行为：status 取自工作树，且**不带**任何 readFrom 字段
+ * （逐字不变——「没有声明权威载体」由「没有这个字段」承载，不是伪装成 merge-target 读数）。
+ * 三个取值互不同形：`absent-on-merge-target` ⛔ 与「ref 上没有这个任务所以随便给个状态」同形，
+ * `not-evaluated` ⛔ 与「查过、值就是盘上那个」同形。
+ */
+export interface ReadProvenance {
+  readFrom: string;
+  readFromRef: { ref: string | null; sha: string | null; reason: string | null };
+}
+
+/** 读面的任务视图：`status` 可以是 null —— 那是「权威载体上没有/读不到这个值」，
+ *  ⛔ 不是 todo（硬规则 6：缺值 = 未查）。 */
+export type TaskRead = Omit<Task, "status"> & {
+  status: TaskStatus | null;
+  updatedAt?: number;
+  readFrom?: string;
+  readFromRef?: ReadProvenance["readFromRef"];
+};
 
 /**
  * SHAPE_REGISTRY (AC1, single source of truth): the one place the task-shape →
@@ -833,8 +875,21 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
   // (one fs.statSync on the already-located file) and consistent with list()'s
   // own mtime inclusion. Gate checks, childrenStatus, and other internal callers
   // already ignore unknown fields so no behavioral regression results.
-  /** @returns the task view-model, or null if not found */
-  function get(id: string): (Task & { updatedAt?: number }) | null {
+  /**
+   * The WORKING-TREE read (the pre-2026-12-15 `get()`).
+   *
+   * ⛔ This is the WRITE face's own read and the GATE's read — never the published read face:
+   *   · `write()` / `appendNote()` return their post-write view through it (a write must report what
+   *     it just wrote, not what the merge target still says);
+   *   · `check()` and `depsReadinessForTask()` judge the tree the work actually lives in (a worker's
+   *     task worktree, where the AC ticks it is asserting are on disk and NOT yet on develop);
+   *   · `childrenStatus()` likewise.
+   * The published read surfaces — `get()` / `list()` / `listWithMalformed()` / `queryPage()` —
+   * layer the merge-target authority on top of this (see `applyMergetargetProvenance`).
+   *
+   * @returns the task view-model, or null if not found
+   */
+  function readDisk(id: string): (Task & { updatedAt?: number }) | null {
     const taskFile = path.join(tasksDir, `${id}.md`);
     // fs.statSync(taskFile) has no options, so it returns fs.Stats (numbers), not BigIntStats.
     // `ReturnType<typeof fs.statSync>` resolves to the bigint overload's union (number|bigint
@@ -979,6 +1034,137 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     return vm;
   }
 
+  // ── 读面权威：merge-target ref（gap-task-store-read-authority-develop-ref，人 2026-12-15 裁定）───
+  // 本 store 的读面（get / list / listWithMalformed / queryPage）把 `status` 换成**权威载体**上的
+  // 读数，并带上来源标记（`readFrom` / `readFromRef`）。它替换的是 `readDisk()` 给出的 status，
+  // 其余字段（body / AC 勾选 / labels / goal_ac / depends_on / updatedAt）仍来自工作树——那正是
+  // 在飞工作唯一存在的地方（worker 在 task worktree 里勾 AC，develop 上还没有）。
+  //
+  // 解析一次、整进程复用：git 工作树根与工作区声明不会在一次进程内改变。`refSha` ⛔ 不缓存——
+  // 它每次都变（长驻的 MCP server 会读到陈旧 sha，那是「代理量被当直接量」）。
+  let authorityMemo: ReadAuthority | null = null;
+  function readAuthority(): ReadAuthority {
+    if (authorityMemo === null) authorityMemo = resolveReadAuthority(tasksDir);
+    return authorityMemo;
+  }
+
+  /** ref 上的原始文件内容 → status。⛔ 不套用盘上读的 `todo` 兜底：ref 上写着一个读不懂的
+   *  status 时，正确答案是「读不到」（not-evaluated），不是把它显示成 todo（硬规则 3b）。 */
+  function statusFromRefText(text: string): TaskStatus | null {
+    const m = FRONTMATTER_RE.exec(text);
+    if (!m) return null;
+    const fm = parseFrontmatterCompletely(m[1]);
+    const raw = (fm as Record<string, unknown>).status;
+    return isTaskStatus(raw) ? raw : null;
+  }
+
+  /** 一条 ref 读数 → 读面投影（status + 来源）。⛔ 四态互不折叠。 */
+  function provenanceOf(reading: TaskRefReading): {
+    status: TaskStatus | null;
+    readFrom: string;
+    readFromRef: { ref: string | null; sha: string | null; reason: string | null };
+  } {
+    if (reading.kind === "present") {
+      const status = statusFromRefText(reading.text ?? "");
+      if (status === null) {
+        return {
+          status: null,
+          readFrom: "not-evaluated",
+          readFromRef: {
+            ref: reading.ref,
+            sha: reading.refSha,
+            reason: "status-unreadable-on-merge-target",
+          },
+        };
+      }
+      return {
+        status,
+        readFrom: `merge-target:${reading.ref}`,
+        readFromRef: { ref: reading.ref, sha: reading.refSha, reason: null },
+      };
+    }
+    if (reading.kind === "absent") {
+      return {
+        status: null,
+        readFrom: "absent-on-merge-target",
+        readFromRef: { ref: reading.ref, sha: reading.refSha, reason: null },
+      };
+    }
+    return {
+      status: null,
+      readFrom: "not-evaluated",
+      readFromRef: { ref: reading.ref, sha: reading.refSha, reason: reading.reason },
+    };
+  }
+
+  /** 把一个盘上视图换成读面视图。`reading === null` ⇒ 本工作区没声明权威载体 ⇒ 原样返回
+   *  （与今日逐字相同，不带 readFrom）。 */
+  function applyReadAuthority(
+    t: Task & { updatedAt?: number },
+    reading: TaskRefReading | null,
+  ): TaskRead {
+    if (reading === null) return t;
+    const p = provenanceOf(reading);
+    return { ...t, status: p.status, readFrom: p.readFrom, readFromRef: p.readFromRef };
+  }
+
+  /** 单任务读数（`get` 面）。inactive / absent-on-disk 都返回 null。 */
+  function readingFor(id: string): TaskRefReading | null {
+    const a = readAuthority();
+    if (!a.active) return null;
+    return readTaskFileAtRef(a, id);
+  }
+
+  /** 整店读数（list 面）：**一次**批量读（三次 git spawn），不是每任务一次。 */
+  function readingsForStore(): Map<string, TaskRefReading> | null {
+    const a = readAuthority();
+    if (!a.active) return null;
+    const batch = readTaskFilesAtRef(a);
+    const out = new Map<string, TaskRefReading>();
+    if (batch.kind === "not-evaluated") {
+      // 整个 ref 读不成 ⇒ 每条盘上任务都是同一个 not-evaluated（⛔ 不是「ref 上什么都没有」）：
+      // 空 Map 会让每个 id 落成 absent-on-merge-target，那是把「读不到」伪装成「确实没有」。
+      for (const id of listIds()) {
+        out.set(id, {
+          kind: "not-evaluated",
+          text: null,
+          ref: a.ref,
+          refSha: null,
+          reason: batch.reason,
+        });
+      }
+      return out;
+    }
+    for (const id of listIds()) {
+      const text = batch.files.get(id);
+      out.set(
+        id,
+        text === undefined
+          ? { kind: "absent", text: null, ref: a.ref, refSha: batch.refSha, reason: null }
+          : { kind: "present", text, ref: a.ref, refSha: batch.refSha, reason: null },
+      );
+    }
+    return out;
+  }
+
+  /** 批量读数里取一条；批量快照没有这个 id（并发新建）时退回单条读。 */
+  function readingFromBatch(readings: Map<string, TaskRefReading> | null, id: string): TaskRefReading | null {
+    if (readings === null) return null;
+    const hit = readings.get(id);
+    if (hit !== undefined) return hit;
+    return readingFor(id);
+  }
+
+  /**
+   * THE published read (`task_get` / `quay-native task get`) — status 取自权威载体，并带来源标记。
+   * The write face and the gates call `readDisk()` instead.
+   */
+  function get(id: string): TaskRead | null {
+    const t = readDisk(id);
+    if (t === null) return null;
+    return applyReadAuthority(t, readingFor(id));
+  }
+
   /**
    * QN-012: given a task view-model, resolve the live status of each of its
    * declared `children` ids. A child id that does not resolve to an existing
@@ -1017,7 +1203,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       if (nextVisited.has(childId)) {
         return { id: childId, status: "missing" };
       }
-      const child = get(childId);
+      const child = readDisk(childId);
       if (!child) return { id: childId, status: "missing" };
       if (child.role === "compound") {
         const grandkids = childrenStatus(child, nextVisited);
@@ -1041,7 +1227,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
    *  (no body read) MUST pass a task whose `body` it is willing to match against —
    *  `queryPage` documents why it never combines the two. */
   function matchesListFilter(
-    t: Task & { updatedAt?: number },
+    t: TaskRead,
     filter: { status?: string; label?: string | string[]; prefix?: string },
     sq: string | null,
   ): boolean {
@@ -1070,8 +1256,11 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
   function walkTasks(
     filter: { status?: string; label?: string | string[]; prefix?: string; search?: string },
     onError: (id: string, err: unknown) => void,
-  ): (Task & { updatedAt?: number })[] {
-    const tasks: (Task & { updatedAt?: number })[] = [];
+  ): TaskRead[] {
+    const tasks: TaskRead[] = [];
+    // 读面权威：整店 ref 读数**一次**批量取（readingsForStore —— 三次 git spawn），再逐条投影；
+    // ⛔ 不在这里调 get()——那是每任务两次 git spawn，2000 条任务就是 4000 次。
+    const readings = readingsForStore();
     // gap-serve-search-timeout-all-body-fetch: precompute the lowercased search
     // needle once per walk (not once per task). The search matches title + body
     // (with heading lines stripped), case-insensitively — the same predicate the
@@ -1081,19 +1270,20 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     for (const id of listIds()) {
       let t: (Task & { updatedAt?: number }) | null;
       try {
-        t = get(id);
+        t = readDisk(id);
       } catch (err) {
         onError(id, err);
         continue;
       }
       if (t === null) continue;
-      if (!matchesListFilter(t, filter, sq)) continue;
-      tasks.push(t);
+      const view = applyReadAuthority(t, readingFromBatch(readings, id));
+      if (!matchesListFilter(view, filter, sq)) continue;
+      tasks.push(view);
     }
     return tasks;
   }
 
-  function list(filter: { status?: string; label?: string | string[]; prefix?: string; search?: string } = {}): (Task & { updatedAt?: number })[] {
+  function list(filter: { status?: string; label?: string | string[]; prefix?: string; search?: string } = {}): TaskRead[] {
     // QX-008 (experiment 4, iteration 2): include updatedAt (file mtime in ms)
     // on each task in list results. This lets CLI (--sort updated) and Web UI
     // (?sort=updated) sort by recency without needing a separate fs.stat call
@@ -1132,7 +1322,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
    */
   function listWithMalformed(
     filter: { status?: string; label?: string | string[]; prefix?: string; search?: string } = {},
-  ): { tasks: (Task & { updatedAt?: number })[]; malformed: Array<{ file: string; error: string }> } {
+  ): { tasks: TaskRead[]; malformed: Array<{ file: string; error: string }> } {
     const malformed: Array<{ file: string; error: string }> = [];
     ensurePersistentCacheLoaded();
     const tasks = walkTasks(filter, (id, err) => {
@@ -1190,7 +1380,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     filter: { status?: string; label?: string | string[]; prefix?: string; search?: string } = {},
     opts: { page?: number; pageSize?: number; includeBody?: boolean } = {},
   ): {
-    tasks: (Task & { updatedAt?: number })[];
+    tasks: TaskRead[];
     malformed: Array<{ file: string; error: string }>;
     total: number;
     page: number;
@@ -1200,6 +1390,9 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
   } {
     const malformed: Array<{ file: string; error: string }> = [];
     ensurePersistentCacheLoaded();
+    // 读面权威：整店 ref 读数一次批量取（三次 git spawn），下面两个阶段共用同一份快照——
+    // ⛔ 不逐任务 get()（那是每任务两次 git spawn）。
+    const readings = readingsForStore();
     const sq = filter.search ? filter.search.toLowerCase() : null;
     const hasIndexFilter =
       Boolean(filter.status) || filter.label !== undefined || Boolean(filter.prefix);
@@ -1217,13 +1410,13 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       for (const id of allIds) {
         let t: (Task & { updatedAt?: number }) | null;
         try {
-          t = get(id);
+          t = readDisk(id);
         } catch (err) {
           malformed.push({ file: `${id}.md`, error: (err as Error).message });
           continue;
         }
         if (t === null) continue;
-        if (!matchesListFilter(t, filter, sq)) continue;
+        if (!matchesListFilter(applyReadAuthority(t, readingFromBatch(readings, id)), filter, sq)) continue;
         matchedIds.push(id);
       }
     } else if (!hasIndexFilter && isPaged) {
@@ -1259,7 +1452,14 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         // never make the index path select a different set than the walk would.
         // `body` is "" here, which is sound because `search` is handled above
         // (this branch runs only when `sq === null`, so the body clause is dead).
-        if (!matchesListFilter(toViewModel(frontmatter, "", undefined, id), filter, null)) continue;
+        if (
+          !matchesListFilter(
+            applyReadAuthority(toViewModel(frontmatter, "", undefined, id), readingFromBatch(readings, id)),
+            filter,
+            null,
+          )
+        )
+          continue;
         matchedIds.push(id);
       }
     }
@@ -1271,7 +1471,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     // Phase 2 — full tasks for the window only. `includeBody:false` builds them from the
     // frontmatter index instead (no readFileSync at all) — the same projection the
     // response layer applies anyway, done one step earlier so the body is never read.
-    const tasks: (Task & { updatedAt?: number })[] = [];
+    const tasks: TaskRead[] = [];
     for (const id of windowIds) {
       if (!wantBodies) {
         let fm: Record<string, unknown>;
@@ -1285,18 +1485,18 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
           malformed.push({ file: `${id}.md`, error: (err as Error).message });
           continue;
         }
-        tasks.push(toViewModel(fm, "", updatedAt, id));
+        tasks.push(applyReadAuthority(toViewModel(fm, "", updatedAt, id), readingFromBatch(readings, id)));
         continue;
       }
       let t: (Task & { updatedAt?: number }) | null;
       try {
-        t = get(id);
+        t = readDisk(id);
       } catch (err) {
         malformed.push({ file: `${id}.md`, error: (err as Error).message });
         continue;
       }
       if (t === null) continue;
-      tasks.push(t);
+      tasks.push(applyReadAuthority(t, readingFromBatch(readings, id)));
     }
     flushPersistentCache();
     return {
@@ -1922,7 +2122,9 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         }
       }
 
-      return get(id);
+      // WRITE face: report what this call just wrote (the working tree), ⛔ not the merge target's
+      // still-old status — a write that reports a value it did not produce is unreadable.
+      return readDisk(id);
     });
     // Commit AFTER the lock is released (a git commit is not a file-lock concern; holding the
     // advisory lock across a git subprocess would serialize writers for no data-integrity gain).
@@ -2097,7 +2299,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         fs.writeFileSync(noteFilePath, raw, "utf8");
         throw validationErr;
       }
-      return get(id);
+      return readDisk(id);
     });
   }
 
@@ -2131,7 +2333,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
    */
   function depsReadinessForTask(t: Task): DepsReadiness {
     const depIds = Array.isArray(t.depends_on) ? t.depends_on : [];
-    return judgeDeps(depIds, (depId) => get(depId)?.status ?? null);
+    return judgeDeps(depIds, (depId) => readDisk(depId)?.status ?? null);
   }
 
   /**
@@ -2140,7 +2342,9 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
    * (mutation is a separate `edit --status` call by the Skill/human).
    */
   function check(id: string): Record<string, unknown> {
-    const t = get(id);
+    // The GATE judges the tree the work lives in (a worker's task worktree holds the AC ticks this
+    // call is asserting; the merge target does not yet). ⛔ Not the published read face.
+    const t = readDisk(id);
     if (!t) return { id, ok: false, reason: "not found" };
 
     // gap-abi-status-lifecycle-vocab-scattered-no-named-type: the disk-read
@@ -2311,7 +2515,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
           reason:
             `${deps.blockingDeps.length} depends_on prerequisite(s) not satisfied: ` +
             deps.blockingDeps
-              .map((depId) => `${depId} (status: ${get(depId)?.status ?? "missing"})`)
+              .map((depId) => `${depId} (status: ${readDisk(depId)?.status ?? "missing"})`)
               .join(", ") +
             " — a task may not become ready while a LIVE prerequisite is not done/superseded",
         };
@@ -2401,7 +2605,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         reason =
           `AC and DoD checkboxes complete, but ${deps.blockingDeps.length} depends_on prerequisite(s) still not done: ` +
           deps.blockingDeps
-            .map((depId) => `${depId} (status: ${get(depId)?.status ?? "missing"})`)
+            .map((depId) => `${depId} (status: ${readDisk(depId)?.status ?? "missing"})`)
             .join(", ") +
           " — a task may not move to done while a LIVE prerequisite is not done/superseded";
       } else {

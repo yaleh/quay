@@ -73,6 +73,12 @@ import {
 // gate-script-base 是叶子（只 import node 内建）——⛔ 不成环。normalizeRel 供本文件的 suite 日志
 // 失败行解析（自 worker-driver.ts 迁入，见该簇的注释）。
 import { normalizeRel } from "./gate-script-base.ts";
+// 第三方宿主的 task store CLI 解析（本任务的修法本体）：`resolveTaskCliEntry` 是**唯一**布局解析器
+// （source checkout 的 `packages/quay-native/...` → kernel 旁的 `vendor/quay-native/dist/...`）。
+// ⛔ 本文件不得再内联那份 repo 相对路径 —— 消费方工作区没有 `packages/` 树时它每次 spawn 都是
+// MODULE_NOT_FOUND，而 `filing-failed` 不是终止条件 ⇒ 每轮重试、永远立不出（gap-develop-red-priority-
+// filer-cli-unresolvable-in-consumer-host 的生产读数）。
+import { resolveTaskCliEntry, taskCliCandidates } from "./routine-file-gate.ts";
 import { splitAttributableFailures, type GlobalSurfaceTestDeclaration } from "./runner-red-parse.ts";
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
@@ -2120,7 +2126,11 @@ export type DevelopRedReasonKind =
   | "baseline-side-signatures-unevaluable"
   | "missing-develop-sha"
   | "baseline-ab-error"
-  | "legacy-carrier-no-state";
+  | "legacy-carrier-no-state"
+  /** `gap-develop-red-set-honest-not-evaluated-on-green-round` —— 绿轮**没有**观测源：
+   *  suite 真跑过且终态绿 ⇒ 本轮**从不进** A/B ⇒ 载体这一轮没有被重新测量。
+   *  ⛔ 与「进了 A/B 但没读成」（上面那一族）不同形：这里的成因是**没有发生测量**，不是测量失败。 */
+  | "no-observation-on-green-round";
 
 /** 载体的完整形状（fleet 侧按此反序列化）。
  *  ⚠️ `state` / `reasonKind` / `reason` 是**新增**字段：旧读者忽略它们 ⇒ 仍会把 `not-evaluated`
@@ -2192,11 +2202,15 @@ export interface DevelopRedPriorityThresholds {
 }
 
 /** 阈值动作的词表（闭集；⛔ 不用 `null`/`false` 兼表两件事 —— 硬规则 3b）。
- *  · `none`         —— 读数没越线（或没有读数）⇒ 什么都不做（AC2 的下臂）；
- *  · `filed`        —— 本轮真的经 Provider ABI 立了一条 `priority:p1` 基线修复任务；
- *  · `already-filed`—— 本连续段已经立过（载体里 `taskId` 仍在），⛔ 不重复立案；
- *  · `filing-failed`—— 尝试立案但失败，`reason` 是逐字失败原因（读不懂 ≠ 已处理）。 */
-export type DevelopRedPriorityAction = "none" | "filed" | "already-filed" | "filing-failed";
+ *  · `none`           —— 读数没越线（或没有读数）⇒ 什么都不做（AC2 的下臂）；
+ *  · `filed`          —— 本轮真的经 Provider ABI 立了一条 `priority:p1` 基线修复任务；
+ *  · `already-filed`  —— 本连续段已经立过（载体里 `taskId` 仍在），⛔ 不重复立案；
+ *  · `filing-failed`  —— 尝试立案但失败，`reason` 是逐字失败原因（读不懂 ≠ 已处理）；
+ *  · `already-attempted` —— 本连续段此前已尝试过，且失败原因是**解析不出 task store CLI**
+ *    （`cli-not-resolvable`）。它与 `filing-failed` 的区别是**世界不同**：后者是「这一次失败、下次
+ *    可能成」，前者是「同一段里重试同一份解析只会原样重现」⇒ 本段不再 spawn（`taskId` 仍 null，
+ *    `reason` 保留逐字原因，⛔ 不伪装成 `filed`/`already-filed`）。 */
+export type DevelopRedPriorityAction = "none" | "filed" | "already-filed" | "filing-failed" | "already-attempted";
 
 /** 载体里的**具名动作记录**（AC2/AC3）：判定 + 动作 + 身份，一次求值一条，落在同一个载体里
  *  （⛔ 不另造第二个红集载体 —— 本任务约束）。 */
@@ -2209,7 +2223,7 @@ export interface DevelopRedPrioritySignalRecord {
   action: DevelopRedPriorityAction;
   /** 立出的任务 id（`filed` / `already-filed` 时非空；其余恒 `null`）。 */
   taskId: string | null;
-  /** `filing-failed` 的逐字原因；其余恒 `null`。 */
+  /** `filing-failed` / `already-attempted` 的逐字原因；其余恒 `null`。 */
   reason: string | null;
   /** 动作尝试的时刻（ISO）；`action === "none"` 时恒 `null`。 */
   actedAt: string | null;
@@ -2295,6 +2309,7 @@ const DEVELOP_RED_REASON_KINDS: ReadonlySet<string> = new Set<DevelopRedReasonKi
   "no-baseline-rerun-command", "task-side-signatures-unevaluable", "no-task-side-failures",
   "baseline-side-signatures-unevaluable",
   "missing-develop-sha", "baseline-ab-error", "legacy-carrier-no-state",
+  "no-observation-on-green-round",
 ]);
 
 /** 读载体（fleet 侧只读入口，本文件里**唯一**碰这个载体的读函数）。
@@ -2425,20 +2440,24 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
       return { evaluated: false, reason: "bad-prioritySignal:triggeredBy" };
     }
     if (typeof p.at !== "string" || p.at.trim() === "") return { evaluated: false, reason: "bad-prioritySignal:at" };
-    const actions: ReadonlySet<string> = new Set(["none", "filed", "already-filed", "filing-failed"]);
+    const actions: ReadonlySet<string> = new Set(["none", "filed", "already-filed", "filing-failed", "already-attempted"]);
     if (typeof p.action !== "string" || !actions.has(p.action)) return { evaluated: false, reason: "bad-prioritySignal:action" };
     if (p.taskId !== null && typeof p.taskId !== "string") return { evaluated: false, reason: "bad-prioritySignal:taskId" };
     if (p.reason !== null && typeof p.reason !== "string") return { evaluated: false, reason: "bad-prioritySignal:reason" };
     if (p.actedAt !== null && typeof p.actedAt !== "string") return { evaluated: false, reason: "bad-prioritySignal:actedAt" };
-    // 自洽：没越线的记录不得带动作/身份；立案类动作必须带 taskId；`filing-failed` 必须带 reason。
+    // 自洽：没越线的记录不得带动作/身份；立案类动作必须带 taskId；失败/已尝试类必须带 reason。
     if (p.crossed === false && (p.action !== "none" || p.taskId !== null)) {
       return { evaluated: false, reason: "bad-prioritySignal:action-on-not-crossed" };
     }
     if ((p.action === "filed" || p.action === "already-filed") && typeof p.taskId !== "string") {
       return { evaluated: false, reason: "bad-prioritySignal:filed-without-taskId" };
     }
-    if (p.action === "filing-failed" && (typeof p.reason !== "string" || p.reason.trim() === "")) {
-      return { evaluated: false, reason: "bad-prioritySignal:filing-failed-without-reason" };
+    if (p.action === "already-attempted" && p.taskId !== null) {
+      return { evaluated: false, reason: "bad-prioritySignal:already-attempted-with-taskId" };
+    }
+    if ((p.action === "filing-failed" || p.action === "already-attempted")
+      && (typeof p.reason !== "string" || p.reason.trim() === "")) {
+      return { evaluated: false, reason: `bad-prioritySignal:${p.action}-without-reason` };
     }
     prioritySignal = {
       threshold: { consecutiveNonClean: th.consecutiveNonClean, ageMinutes: th.ageMinutes },
@@ -2672,16 +2691,41 @@ export function developRedPriorityTaskSpec(
   };
 }
 
+/** `filing-failed` 原因里的固定 token：**task store CLI 解析不出**（不是「立案被拒」）。
+ *  它同时是「本连续段不再重试」的判据（`existingDevelopRedPriorityAttempt`）——一个 MODULE_NOT_FOUND
+ *  会被每轮 fan-in 原样重现，重试它只是在烧轮次，不是在做工作。 */
+export const DEVELOP_RED_CLI_NOT_RESOLVABLE = "cli-not-resolvable";
+
 /** 经 Provider ABI 立案（`quay-native task edit` 对未知 id 是 upsert —— 与 goal 立案同一手法）。
- *  ⛔ 永不抛：spawn 失败返回 `{ ok:false, reason }`，由调用方落 `filing-failed`（读不懂 ≠ 已处理）。 */
+ *  ⛔ 永不抛：spawn 失败返回 `{ ok:false, reason }`，由调用方落 `filing-failed`（读不懂 ≠ 已处理）。
+ *
+ *  第三方宿主的拓扑：`opts.kernelPluginRoot` 缺省 = 本 kernel 的安装根（`resolveKernelPluginRoot()`），
+ *  于是出厂布局能找到 `<kernel>/vendor/quay-native/dist/quay-native.js`；显式 `null` = 「没有 kernel
+ *  根」（hermetic 负控）。⛔ 两个布局都解析不出时**不 spawn**，reason 里带 `cli-not-resolvable` 与
+ *  尝试过的路径（独立取值，⛔ 不伪造 filed）。 */
 export function fileDevelopRedPriorityTask(
   root: string,
   spec: DevelopRedPriorityTaskSpec,
-  opts: { quayNativeCli?: string } = {},
+  opts: { quayNativeCli?: string; kernelPluginRoot?: string | null } = {},
 ): { ok: boolean; taskId: string; reason: string } {
-  const cli = opts.quayNativeCli ?? path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
+  let entry: string[] | null;
+  if (opts.quayNativeCli) {
+    entry = ["--no-warnings", "--experimental-strip-types", opts.quayNativeCli];
+  } else {
+    const kernelPluginRoot = opts.kernelPluginRoot === undefined ? resolveKernelPluginRoot() : opts.kernelPluginRoot;
+    entry = resolveTaskCliEntry(root, kernelPluginRoot);
+    if (entry === null) {
+      const tried = taskCliCandidates(root, kernelPluginRoot)
+        .map((c) => `${c.file} (${fs.existsSync(c.file) ? "exists" : "missing"}, ${c.layout})`);
+      return {
+        ok: false,
+        taskId: spec.taskId,
+        reason: `${DEVELOP_RED_CLI_NOT_RESOLVABLE}: tried ${tried.join("; ")}`,
+      };
+    }
+  }
   const argv = [
-    "node", "--no-warnings", "--experimental-strip-types", cli,
+    "node", ...entry,
     "task", "edit", spec.taskId,
     "--title", spec.title,
     "--labels", spec.labels.join(","),
@@ -2722,6 +2766,28 @@ export function existingDevelopRedPriorityFiling(
   return rec.taskId;
 }
 
+/** 本连续段是否已经**尝试过且解析不出 CLI**（AC2 的终止条件）：同段内 ⇒ `already-attempted`，⛔ 不再
+ *  spawn。为什么需要它（本任务的 Finding）：`filing-failed` 此前**不是**终止条件，而第三方宿主里那份
+ *  repo 相对路径每轮都以 MODULE_NOT_FOUND 失败 ⇒ 每轮重试、永远立不出（载体读数 `action:"filing-failed"`,
+ *  `taskId:null` 连续出现，`tasks/` 下零命中）。
+ *
+ *  ⛔ 只把**解析不出**这一类失败当作段内终止：`task edit exit 1` 一类瞬时失败**必须**继续重试
+ *  （`gap-...-filing-failed-retries` 的既有语义：读不懂 ≠ 已处理）。判据是 reason 的固定 token，不是
+ *  任何字符串包含 —— token 由 `fileDevelopRedPriorityTask` 自己产出（单一写者）。
+ *  ⛔ 同一连续段只在 `nonCleanSince` 相同时成立（与 `existingDevelopRedPriorityFiling` 同一去重轴）。 */
+export function existingDevelopRedPriorityAttempt(
+  prev: DevelopRedSet | null,
+  reading: DevelopRedSetReading,
+): { reason: string } | null {
+  const rec = prev?.prioritySignal ?? null;
+  if (rec === null) return null;
+  if (rec.action !== "filing-failed" && rec.action !== "already-attempted") return null;
+  if (typeof rec.reason !== "string" || !rec.reason.startsWith(`${DEVELOP_RED_CLI_NOT_RESOLVABLE}:`)) return null;
+  const prevSince = prev?.reading?.nonCleanSince ?? null;
+  if (prevSince === null || prevSince !== reading.nonCleanSince) return null;
+  return { reason: rec.reason };
+}
+
 // ── 可运行读数命令的投影（AC1「一条可运行命令从真实载体打印它」）──────────────────────────────────
 
 export interface DevelopRedReadingReport {
@@ -2733,6 +2799,15 @@ export interface DevelopRedReadingReport {
   develop: string | null;
   evaluatedAt: string | null;
   state: DevelopRedState | "unreadable";
+  /** 载体里记下的**红点条数**（`gap-develop-red-set-honest-not-evaluated-on-green-round` AC2）。
+   *  ⛔ 它与 `state` 是**两个**量：`not-evaluated` + `reds: 2` 读作「2 条红是**上次已知**的、这一轮
+   *  没有重新测量」，`reds` + `reds: 2` 读作「这一轮测过、这 2 条还在红」。只报后者的读者会把一个
+   *  过期的读数当成当前状态（硬规则 3b）。载体读不出 ⇒ `null`（⛔ 不写 0）。 */
+  reds: number | null;
+  /** `not-evaluated` 的成因 token（⛔ 与「红」不同形；另两态/读不出 ⇒ `null`）。 */
+  reasonKind: DevelopRedReasonKind | null;
+  /** `not-evaluated` 的成因说明；另两态/读不出 ⇒ `null`。 */
+  notEvaluatedReason: string | null;
   /** 载体里落下的读数（AC1）；旧载体没有 ⇒ `null`。 */
   reading: DevelopRedSetReading | null;
   /** 读数是否由旧载体的红 `firstSeenAt` **推导**而来（⛔ 不是新写者落下的；`consecutiveNonClean` 未知）。 */
@@ -2753,7 +2828,8 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
   if (!read.evaluated) {
     return {
       carrier: DEVELOP_RED_SET_REL, evaluated: false, reason: read.reason, develop: null, evaluatedAt: null,
-      state: "unreadable", reading: null, derived: false, liveAgeMinutes: null,
+      state: "unreadable", reds: null, reasonKind: null, notEvaluatedReason: null,
+      reading: null, derived: false, liveAgeMinutes: null,
       threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [], action: null,
     };
   }
@@ -2770,7 +2846,8 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
     if (nonCleanSince !== null) {
       return {
         carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
-        state: set.state, reading: null, derived: true,
+        state: set.state, reds: set.reds.length, reasonKind: set.reasonKind, notEvaluatedReason: set.reason,
+        reading: null, derived: true,
         liveAgeMinutes: minutesBetween(nonCleanSince, now.toISOString()),
         threshold: { ...DEVELOP_RED_PRIORITY_THRESHOLDS }, crossed: false, triggeredBy: [],
         action: set.prioritySignal,
@@ -2783,7 +2860,8 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
   const decision = developRedPrioritySignal(reading, set.evaluatedAt);
   return {
     carrier: DEVELOP_RED_SET_REL, evaluated: true, reason: null, develop: set.develop, evaluatedAt: set.evaluatedAt,
-    state: set.state, reading, derived, liveAgeMinutes,
+    state: set.state, reds: set.reds.length, reasonKind: set.reasonKind, notEvaluatedReason: set.reason,
+    reading, derived, liveAgeMinutes,
     threshold: decision.threshold, crossed: decision.crossed, triggeredBy: decision.triggeredBy,
     action: set.prioritySignal,
   };
@@ -2890,6 +2968,68 @@ export function markDevelopRedNotEvaluated(
     // 但它与 `reds` 由读数自带的 `state` 分开 —— 三态在读数层仍可区分。
     reading: derivedReading,
     prioritySignal: developRedPrioritySignal(derivedReading, reading.evaluatedAt),
+  };
+}
+
+/** 一次**绿轮**（suite 真跑过、终态绿）——它**没有** develop 观测源（suite 绿 ⇒ 从不进 baseline-red A/B）。
+ *
+ *  病（`gap-develop-red-set-carrier-stale-on-green-round` 的实测）：旧实现在 `observation === null` 时
+ *  **整轮不写**，于是「这一轮没测量」与「这一轮测了、还是那批红」在载体上**同形**——载体可以连续几天
+ *  停在某个红轮的 `state:"reds"` / `consecutiveNonClean:N` 上，而中间所有成功轮都不留任何痕迹。
+ *  ⛔ 硬规则 3b：`not-evaluated` 是「未测量」，`reds` 是「测过且红」，`clean` 是「测过且绿」——三者
+ *  必须各有取值，绿轮不得借用其中任何一个来代替，更⛔ 不得伪造 `clean`（任务树绿 ≠ develop 绿，
+ *  硬规则 4b：任务树含本任务自己的改动）。 */
+export interface DevelopRedGreenRoundNoObservation {
+  /** 做这次 fan-in 的任务。 */
+  task: string;
+  /** 这一轮的（观测）时刻（ISO）——⛔ 不是「上次成功评估的时刻」。 */
+  evaluatedAt: string;
+  /** 本轮已知的基线 SHA（mergeTarget tip）；不知道 ⇒ 省略（⛔ 不伪造，沿用上一份由纯函数做）。 */
+  develop?: string;
+}
+
+/** 绿轮 → 下一份快照（**纯函数**，⛔ 不碰磁盘）。三条不变量：
+ *  ① `state: "not-evaluated"` + `reasonKind/reason = "no-observation-on-green-round"`——
+ *     ⛔ 不折成 `clean`（那把一个没收到的观测说成「develop 干净」）；
+ *  ② `reds` **原样沿用**上一份已知红集——⛔ 不清空（清空 = 伪造 clean），⛔ 也不 upsert/remove
+ *     （这一轮没有在 develop 基线树上跑过任何文件 ⇒ 没有任何一条红「消失」可被证实）；
+ *  ③ 连续计数**原样沿用**（⛔ 不归零、⛔ 也不递增）：`consecutiveNonClean` 计的是**连续红轮/未评估轮**
+ *     这条轴的观测，绿轮**不是**这条轴上的观测（任务裁定的逐字要求：「绿轮不因绿轮归零——它计的是
+ *     连续红轮，绿轮不是它的观测」）。递增会让一次成功轮把一个「没测过」的信号往越线上推，从而
+ *     在没人观测 develop 的时候自动立案。
+ *  `prev` 为 null（载体缺失/首轮）⇒ `reds: []`、计数从 1 起算 —— 与 `markDevelopRedNotEvaluated` 同款
+ *  的「⛔ 不伪造历史」取值（硬规则 6：缺值 = 未查）。 */
+export function markDevelopRedGreenRoundNoObservation(
+  prev: DevelopRedSet | null,
+  input: DevelopRedGreenRoundNoObservation,
+): DevelopRedSet {
+  const prevReading = prev?.reading ?? null;
+  const prevLive = prevReading !== null && Number.isFinite(prevReading.consecutiveNonClean) && prevReading.consecutiveNonClean > 0;
+  const consecutiveNonClean = prevLive ? prevReading!.consecutiveNonClean : 1;
+  const nonCleanSince =
+    prevLive && typeof prevReading!.nonCleanSince === "string" && prevReading!.nonCleanSince.trim() !== ""
+      ? prevReading!.nonCleanSince
+      : input.evaluatedAt;
+  const carriedReading: DevelopRedSetReading = {
+    consecutiveNonClean,
+    nonCleanSince,
+    // 年龄**照实增长**：这批红从 `nonCleanSince` 起就一直没被重新测量，年龄是「未证实」的时长。
+    ageMinutes: minutesBetween(nonCleanSince, input.evaluatedAt),
+    state: "not-evaluated",
+  };
+  return {
+    // ⛔ 不伪造 SHA：本轮确实知道基线在哪个 SHA 上 ⇒ 用它；否则沿用上一份（没有上一份 ⇒ 空串由调用方拒绝写）。
+    develop: input.develop ?? prev?.develop ?? "",
+    evaluatedAt: input.evaluatedAt,
+    state: "not-evaluated",
+    reasonKind: "no-observation-on-green-round",
+    // 逐字 token（与 `reasonKind` 同值）：任务 AC1 点名的就是这个取值；成因的完整说明在 typedoc 与
+    // `reasonKind` 的闭集注释里，⛔ 不在这里自由发挥（否则读面要按字符串猜）。
+    reason: "no-observation-on-green-round",
+    reds: (prev?.reds ?? []).map((e) => ({ ...e, files: [...e.files], blockedTasks: [...e.blockedTasks] })),
+    reading: carriedReading,
+    // 判定照落（⛔ 无动作）——与 `markDevelopRedNotEvaluated` 同款：动作只由 driver 的决定改写。
+    prioritySignal: developRedPrioritySignal(carriedReading, input.evaluatedAt),
   };
 }
 
@@ -6207,11 +6347,11 @@ function renderGoalBranchUnmergedBody(goalId: string, result: GoalMergeResult, t
  *  title/labels/goal_ac/extra/body。env 把 tasks dir 指到 `root`（⛔ 不依赖 spawn 进程的 cwd）。 */
 function fileGoalBranchUnmergedTask(
   root: string,
-  args: { taskId: string; goalId: string; acId: string | null; result: GoalMergeResult; tipSha: string; cli: string },
+  args: { taskId: string; goalId: string; acId: string | null; result: GoalMergeResult; tipSha: string; entry: string[] },
 ): { ok: boolean; reason: string } {
-  const { taskId, goalId, acId, result, tipSha, cli } = args;
+  const { taskId, goalId, acId, result, tipSha, entry } = args;
   const argv = [
-    "node", "--no-warnings", "--experimental-strip-types", cli,
+    "node", ...entry,
     "task", "edit", taskId,
     "--title", `goal-branch-unmerged ${goalId}: merge into develop went red — fix the goal branch so it auto-retries`,
     "--labels", `gap,${GOAL_UNMERGED_GAP_KIND}`,
@@ -6232,13 +6372,26 @@ function fileGoalBranchUnmergedTask(
 }
 
 /** 对每条「最近一次执行红」的 goal 立 gap 任务（已存在则去重跳过）。⛔ 永不抛：spawn 失败落
- *  `{ filed:false, reason }`，由调用方落轮记录（读不懂 ≠ 已处理，硬规则 3b）。 */
+ *  `{ filed:false, reason }`，由调用方落轮记录（读不懂 ≠ 已处理，硬规则 3b）。
+ *
+ *  CLI 解析与 develop-red 立案同源（`resolveTaskCliEntry`）：第三方宿主没有 `packages/` 时，缺省用
+ *  本 kernel 旁的 vendored bundle；⛔ 不内联 repo 相对路径。 */
 export async function fileGoalBranchUnmergedGaps(
   root: string,
-  opts: { quayNativeCli?: string; now?: () => Date } = {},
+  opts: { quayNativeCli?: string; kernelPluginRoot?: string | null; now?: () => Date } = {},
 ): Promise<GoalBranchGapFilingResult[]> {
   const stalled = stalledGoalMerges(root);
   const out: GoalBranchGapFilingResult[] = [];
+  const kernelPluginRoot = opts.kernelPluginRoot === undefined ? resolveKernelPluginRoot() : opts.kernelPluginRoot;
+  const entry: string[] | null = opts.quayNativeCli
+    ? ["--no-warnings", "--experimental-strip-types", opts.quayNativeCli]
+    : resolveTaskCliEntry(root, kernelPluginRoot);
+  if (entry === null) {
+    const tried = taskCliCandidates(root, kernelPluginRoot)
+      .map((c) => `${c.file} (${fs.existsSync(c.file) ? "exists" : "missing"}, ${c.layout})`);
+    const reason = `${DEVELOP_RED_CLI_NOT_RESOLVABLE}: tried ${tried.join("; ")}`;
+    return stalled.map((s) => ({ goalId: s.goalId, filed: false, taskId: null, reason }));
+  }
   for (const s of stalled) {
     const acIds = readGoalAcs(root, s.goalId).map((a) => a.id);
     const existing = findGoalBranchUnmergedTask(root, s.goalId, acIds);
@@ -6247,9 +6400,8 @@ export async function fileGoalBranchUnmergedGaps(
       continue;
     }
     const taskId = `gap-goal-branch-unmerged-${s.goalId.toLowerCase()}`;
-    const cli = opts.quayNativeCli ?? path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
     const res = fileGoalBranchUnmergedTask(root, {
-      taskId, goalId: s.goalId, acId: acIds[0] ?? null, result: s.result, tipSha: s.tipSha, cli,
+      taskId, goalId: s.goalId, acId: acIds[0] ?? null, result: s.result, tipSha: s.tipSha, entry,
     });
     out.push({ goalId: s.goalId, filed: res.ok, taskId: res.ok ? taskId : null, reason: res.reason });
   }

@@ -506,6 +506,9 @@ import {
   readDevelopRedSet,
   maintainDevelopRedSet,
   markDevelopRedNotEvaluated,
+  // 绿轮无观测（`gap-develop-red-set-honest-not-evaluated-on-green-round`）：第三态的**另一个**成因——
+  // 「这一轮没测量」而不是「测量失败」。⛔ 二者不得共用一条落盘路径上的同一个 token。
+  markDevelopRedGreenRoundNoObservation,
   writeDevelopRedSet,
   // 派生读数 + 阈值动作（`gap-develop-red-set-no-priority-signal`）：读数/判定/立案 spec 都在
   // `worker-fan-in.ts`（与载体形状同处），本文件只负责在**唯一写点**上启用动作并落盘。
@@ -514,6 +517,8 @@ import {
   developRedReadingReport,
   developRedPriorityTaskSpec,
   existingDevelopRedPriorityFiling,
+  // AC2 的段内终止条件（解析不出 ⇒ 同段不再 spawn）。⛔ 它只收 `cli-not-resolvable` 一类失败。
+  existingDevelopRedPriorityAttempt,
   fileDevelopRedPriorityTask,
   type DevelopRedSetReading,
   type DevelopRedPrioritySignalRecord,
@@ -2140,6 +2145,38 @@ export function isShaAncestorOfBranch(root: string, sha: string, branch: string 
 // （`state` + `reasonKind` + `reason`，`reds` 原样沿用），⛔ 不再「本轮不写」—— 那会让旧的 `reds: []`
 // 继续冒充「基线干净」，正是本任务要消灭的折叠。`null`（这一轮没进 A/B）仍不写：它是不适用，⛔ 不是
 // 「没评估成」（两者在类型上分开）。
+/** 一轮机械 fan-in 是否「**绿轮**且没有 develop 观测」——判据**只读**结果上的直接量，⛔ 不猜、⛔ 不读墙钟。
+ *
+ *  病（`gap-develop-red-set-carrier-stale-on-green-round`）：`baseline-red` 的 A/B **只在 suite 红时**
+ *  才跑（`worker-fan-in.ts` 的 `runBaselineEquivalence` 挂在红块上）⇒ 绿轮**结构上**永远拿不到观测，
+ *  `observation === null` ⇒ 旧实现整轮不写 ⇒ 载体停在上一个红轮。本函数把「这一轮确实是绿轮」这个
+ *  事实从结果里**取出来**，让写侧能落第三态而不是当作「不适用」。
+ *
+ *  绿轮的两条**互斥**来路（都与「没跑 suite」不同形）：
+ *   · `suiteOutcome === "done"` —— suite 真跑过且绿；
+ *   · `rerun.state === "rerun-green"` —— suite 红、但本轮内重跑点名文件后转绿（终态仍是绿）。
+ *  ⛔ `landed-already`（分支早就在 develop 上、**suite 根本没跑**）⇒ `suiteOutcome === null` ⇒ 这里
+ *  返回 `null`：它没有观测，也没有「绿」这个事实，⛔ 不能冒充一次绿轮（否则每次陈旧 worktree 重入
+ *  都会把载体刷成 not-evaluated 并让年龄读数虚增）。
+ *  `evaluatedAt` 取**这一轮自己的** suite 结束时刻（`suiteFinishedEpoch`），⛔ 不取墙钟：两个方向的
+ *  年龄读数才是同一把尺。取不到 ⇒ 省略（由调用方用 `now()` 兜底，⛔ 不在这里伪造一个时刻）。 */
+export function greenRoundWithoutDevelopObservation(
+  result: Pick<MechanicalFanInResult, "outcome" | "suiteOutcome" | "suiteFinishedEpoch" | "rerun" | "developSha">,
+  task: string,
+): { task: string; evaluatedAt?: string; develop?: string | null } | null {
+  if (!isLandedFanInOutcome(result.outcome)) return null;
+  const green = result.suiteOutcome === "done" || result.rerun?.state === "rerun-green";
+  if (!green) return null;
+  const epoch = result.suiteFinishedEpoch;
+  const evaluatedAt = typeof epoch === "number" && Number.isFinite(epoch) && epoch > 0
+    ? new Date(epoch * 1000).toISOString()
+    : undefined;
+  // 本轮**已知**的基线 SHA（mergeTarget tip，ff 之前）——它是这一轮真正对之运行的那棵树；
+  // 取不到 ⇒ `null`（纯函数侧沿用上一份，⛔ 不伪造）。
+  const develop = typeof result.developSha === "string" && result.developSha.trim() !== "" ? result.developSha : null;
+  return { task, ...(evaluatedAt === undefined ? {} : { evaluatedAt }), develop };
+}
+
 /** 阈值动作（AC2）的启用/注入面。
  *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
  *  入口打开（`priority.enabled`）—— 于是纯维护调用（含既有测试）保持逐字行为，而「动作来自读数」
@@ -2152,6 +2189,10 @@ export interface DevelopRedPriorityOptions {
   deriveReading?: boolean;
   thresholds?: DevelopRedPriorityThresholds;
   quayNativeCli?: string;
+  /** 本 kernel 的 plugin root（第三方宿主里 `<kernel>/vendor/quay-native/dist/quay-native.js` 的锚点）。
+   *  缺省 = `resolveKernelPluginRoot()`；显式 `null` = 没有 kernel 根（hermetic 负控）。
+   *  ⛔ 不把 CLI 路径本身传进来：路径解析只有 `resolveTaskCliEntry` 一份（AC3）。 */
+  kernelPluginRoot?: string | null;
   /** 注入缝：`null` = 真实立案。返回 `{ ok, taskId, reason }`。 */
   filer?: ((spec: DevelopRedPriorityTaskSpec) => { ok: boolean; taskId: string; reason: string }) | null;
 }
@@ -2161,6 +2202,19 @@ export function applyDevelopRedObservation(opts: {
   /** 取 SHA 祖先关系的 git 上下文（通常是 fan-in worktree）；缺省 = root。 */
   worktree?: string;
   observation: DevelopRedReading | null | undefined;
+  /** **绿轮**（suite 真跑过、终态绿）却**没有** baseline-red 观测 —— 显式的第三态输入
+   *  （`gap-develop-red-set-honest-not-evaluated-on-green-round`）。
+   *  ⛔ 缺省/`null` ⇒ 逐字旧行为（`observation` 为空 ⇒ `no-observation`，整轮不写）：
+   *  「这一轮**没进** A/B」（不适用）与「这一轮是绿轮、**没有观测源**」在类型上分开，⛔ 不共用一个 `null`
+   *  （硬规则 3b：两种不同的世界不得共用同一个取值）。 */
+  greenRound?: {
+    /** 做这次 fan-in 的任务（进载体的溯源面）。 */
+    task: string;
+    /** 这一轮的时刻（ISO）；缺省取 `now()`。 */
+    evaluatedAt?: string;
+    /** 本轮已知的基线 SHA（mergeTarget tip）；不知道 ⇒ 省略（⛔ 不伪造）。 */
+    develop?: string | null;
+  } | null;
   /** 注入缝（测试用）；缺省走 `git merge-base --is-ancestor`。 */
   isAncestor?: (ancestor: string, descendant: string) => boolean | null;
   /** 阈值动作（AC2）：缺省 `null` ⇒ 只落读数与判定，不立案。 */
@@ -2177,7 +2231,8 @@ export function applyDevelopRedObservation(opts: {
   prioritySignal: DevelopRedPrioritySignalRecord | null;
 } {
   const obs = opts.observation;
-  if (obs === null || obs === undefined) {
+  const green = opts.greenRound ?? null;
+  if ((obs === null || obs === undefined) && green === null) {
     return { written: false, reason: "no-observation", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prev = readDevelopRedSet(opts.root);
@@ -2187,9 +2242,21 @@ export function applyDevelopRedObservation(opts: {
     return { written: false, reason: `carrier-unreadable: ${prev.reason}`, develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prevSet = prev.evaluated ? prev.set : null;
-  // ── 两条分支，**一个**写调用点（既有 AC4 的「写者唯一」判据按调用点数计，⛔ 不因新增分支而放宽）──
+  // ── 三条分支，**一个**写调用点（既有 AC4 的「写者唯一」判据按调用点数计，⛔ 不因新增分支而放宽）──
   let next;
-  if (obs.state === "not-evaluated") {
+  if (obs === null || obs === undefined) {
+    // 绿轮无观测（第三态的**另一个**成因）：⛔ 不是「不写」（那样载体永远停在上一个红轮），也⛔ 不是
+    // 「clean」（任务树绿 ≠ develop 绿 —— 硬规则 4b）。写显式的未测量载体，`reds` 与连续计数原样沿用。
+    next = markDevelopRedGreenRoundNoObservation(prevSet, {
+      task: green!.task,
+      evaluatedAt: green!.evaluatedAt ?? (opts.now ?? (() => new Date()))().toISOString(),
+      ...(typeof green!.develop === "string" && green!.develop.trim() !== "" ? { develop: green!.develop } : {}),
+    });
+    // 同款守卫：一个说不出 develop 是谁的载体没有信息量（⛔ 不伪造一个 SHA）。
+    if (next.develop.trim() === "") {
+      return { written: false, reason: "green-round-without-develop-sha", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
+    }
+  } else if (obs.state === "not-evaluated") {
     // 未评估：写一份**显式的**未评估载体（AC1 ①），`reds` 原样沿用。
     next = markDevelopRedNotEvaluated(prevSet, obs);
     // ⛔ 一个说不出 develop 是谁的载体没有信息量（且会让旧读者把它当「这一版 develop 上没有红」）。
@@ -2241,17 +2308,33 @@ export function applyDevelopRedObservation(opts: {
             actedAt,
           };
         } else {
-          const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
-          const filed = priority.filer
-            ? priority.filer(spec)
-            : fileDevelopRedPriorityTask(opts.root, spec, { quayNativeCli: priority.quayNativeCli });
-          next.prioritySignal = {
-            ...next.prioritySignal,
-            action: filed.ok ? "filed" : "filing-failed",
-            taskId: filed.ok ? filed.taskId : null,
-            reason: filed.ok ? null : filed.reason,
-            actedAt,
-          };
+          const attempted = existingDevelopRedPriorityAttempt(prevSet, next.reading);
+          if (attempted !== null) {
+            // 同段内已尝试过、且失败原因是「解析不出 CLI」⇒ ⛔ 不再 spawn（它只会原样重演）。
+            // 独立取值：⛔ 不折叠成 `filing-failed`（那读作「这次失败、下次再试」，正是本缺陷的形态）。
+            next.prioritySignal = {
+              ...next.prioritySignal,
+              action: "already-attempted",
+              taskId: null,
+              reason: attempted.reason,
+              actedAt,
+            };
+          } else {
+            const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
+            const filed = priority.filer
+              ? priority.filer(spec)
+              : fileDevelopRedPriorityTask(opts.root, spec, {
+                ...(priority.quayNativeCli === undefined ? {} : { quayNativeCli: priority.quayNativeCli }),
+                ...(priority.kernelPluginRoot === undefined ? {} : { kernelPluginRoot: priority.kernelPluginRoot }),
+              });
+            next.prioritySignal = {
+              ...next.prioritySignal,
+              action: filed.ok ? "filed" : "filing-failed",
+              taskId: filed.ok ? filed.taskId : null,
+              reason: filed.ok ? null : filed.reason,
+              actedAt,
+            };
+          }
         }
       }
     }
@@ -9761,9 +9844,16 @@ export async function main(argv: string[]): Promise<number> {
       root: rootDir,
       worktree: mechWorktree,
       observation: result.baselineEquivalence?.developRedObservation ?? null,
+      // 绿轮**没有观测源**（suite 绿 ⇒ 从不进 baseline-red A/B）：旧实现整轮不写 ⇒ 载体停在上一个红轮，
+      // 而「没测量」与「测了还是那批红」在载体上同形（`gap-develop-red-set-carrier-stale-on-green-round`
+      // 的实测：连续 3 个成功轮后 carrier 仍是 15:32 的红态）。⇒ 有观测走观测；没观测但**这一轮确实是
+      // 绿轮** ⇒ 显式的 `not-evaluated` 第三态（⛔ 不伪造 clean，⛔ 不清空 reds）。
+      greenRound: greenRoundWithoutDevelopObservation(result, task),
       // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
       // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
-      priority: { enabled: true },
+      // AC4（本任务）：kernelPluginRoot 由**本 kernel 自己的安装位置**解析（第三方宿主没有 `packages/`
+      // ⇒ 出厂布局的 vendored bundle 才是可解析的那一支）。⛔ 调用方不手工传 CLI 路径。
+      priority: { enabled: true, kernelPluginRoot: resolveKernelPluginRoot() },
     });
     if (!redSet.written && redSet.reason !== "no-observation") {
       process.stderr.write(`worker-driver: develop-red-set not written: ${redSet.reason}\n`);

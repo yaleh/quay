@@ -1,7 +1,7 @@
 ---
 id: gap-task-store-read-authority-develop-ref
 title: 读面权威落到 develop ref：task_get/task_list/goal 从 merge-target 读并带来源标记（人裁定 C=a）
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -89,6 +89,30 @@ $ task_get(gap-task-store-read-authority-develop-ref)
 $ git -C /data/home/yale/work/quay show develop:tasks/gap-task-store-read-authority-develop-ref.md | grep -m1 '^status:'
 status: ready          （与 task_get 一致；before：旧读面返回同样的 ready 但没有任何来源字段）
 ```
+
+### 真实落后拓扑读数（本轮 retry 复核，2026-12-15；主检出确实与 develop 分叉）
+
+前一轮记录的两向计数是 0/0（当刻未分叉），没有覆盖 DoD 要求的「分叉时」读数。本轮 retry 的现场
+是一个**真实分叉**的主检出（`author` 领先 1、落后 36），且盘上与 develop 对同一 id 的 status
+**确实不同**（`gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state` 盘上
+`ready`、develop `done`）——正是 finding 里那个缺陷的现场形态。
+
+```
+$ git -C /data/home/yale/work/quay branch --show-current   → author
+$ git -C /data/home/yale/work/quay rev-list --count develop..author   → 1
+$ git -C /data/home/yale/work/quay rev-list --count author..develop   → 36
+$ grep -m1 '^status:' tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md
+status: ready
+$ git -C /data/home/yale/work/quay show develop:tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md | grep -m1 '^status:'
+status: done
+== after（本分支 store 读面，指向主检出 tasksDir）==
+{"id":"gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state","status":"done","readFrom":"merge-target:develop","readFromRef":{"ref":"develop","sha":"dbbe21ece8c0965be129608147de54b8c9809fe4","reason":null}}
+== before（主检出旧代码，同一 store 同一 id）==
+{"id":"gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state","status":"ready","readFrom":null}
+```
+
+⇒ status 与 `git show develop:tasks/<id>.md` 一致（`done`），`readFrom` 指向 merge-target；before
+是盘上值且无任何来源字段。
 
 ### AC2 逐字读数（盘上有、ref 上没有）
 
