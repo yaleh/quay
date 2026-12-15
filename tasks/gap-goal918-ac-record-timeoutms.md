@@ -1,7 +1,7 @@
 ---
 id: gap-goal918-ac-record-timeoutms
 title: AC-985 仍红：GOAL-918 的 13 条 AC 记录缺 record timeoutMs（判据已诚实、载体未补），按实测成本逐条声明
-status: todo
+status: ready
 labels:
   - gap
   - defect

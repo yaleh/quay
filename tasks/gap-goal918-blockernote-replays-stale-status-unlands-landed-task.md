@@ -3,7 +3,7 @@ id: gap-goal918-blockernote-replays-stale-status-unlands-landed-task
 title: AC-973 四条护栏越线的共同上游：exited-not-landed
   注记（projectBlockerToTaskRecord）从主检出旧快照整文件回写 status，把刚翻 done 的任务在 develop 上打回
   ready（62 条注记/61 条写 ready、30 条 fan-in reset、14 个 landed 任务被计成回归）
-status: todo
+status: ready
 labels:
   - gap
   - defect
