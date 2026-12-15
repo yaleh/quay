@@ -2286,17 +2286,19 @@ export interface DriverReading {
    *  没有这个字段时，`carrierRecords=0` 同时覆盖「载体为空」「载体读不出」两种世界
    *  （硬规则 3b；gap-meta-collectdriverreadings）。 */
   carrierUnreadable: string[] | null;
-  /** 该 kind **最新一轮的终态**（gap-meta-lastroundoutcome）：跑完 / 失败 / 自身异常 / 被停机打断。
+  /** 该 kind **最新一轮的终态**（gap-meta-lastroundoutcome）：跑完 / 未评估 / 失败 / 自身异常 / 被停机打断。
    *
    *  ⛔ WHY THIS FIELD EXISTS：`running`/`carrierRecords`/`staleSecs` 在「轮跑完」与「轮被看门狗
    *  放弃」两种世界里**同样健康**——被放弃的轮自己也会写一条记录，载体照样新鲜（硬规则 4b：
    *  代理量掩盖终态；3b：未评估与合格同形）。实测 2026-12-15 生产 `.quay/meta-driver-round.jsonl`：
    *  连续多轮 `failed` + `routine timed out after 1800000ms (caller-side watchdog)`，而 drivers
-   *  读数只有 `running:true`。null = 未评估（无载体 / 读不出 / 可读但没有轮记录）。 */
+   *  读数只有 `running:true`。null = 未评估（无载体 / 读不出 / 可读但没有轮记录）。
+   *  ⛔ `not-evaluated`（gap-meta-roundterminaloutcome）与 null 不同形：那是「轮跑完了，但某相位没跑到
+   *  判定」（goal-ring 在相位边界被停机截断）——⛔ 不得折叠成 verified。 */
   lastRoundOutcome: RoundOutcome | null;
   /** 提供 `lastRoundOutcome` 的载体绝对路径；null ⇔ `lastRoundOutcome === null`（同态，硬规则 3b）。 */
   lastRoundOutcomeCarrier: string | null;
-  /** 供出终态的那个载体**末尾连续非 verified 的轮数**（failed/aborted/stopped-mid-round 的连续段）。
+  /** 供出终态的那个载体**末尾连续非 verified 的轮数**（failed/aborted/stopped-mid-round/not-evaluated 的连续段）。
    *  null = 未评估。⛔ 不进 readingsDigest：每失败一轮它就 +1，进了会让摘要恒不相等（硬规则 4 推论一）。 */
   consecutiveFailedRounds: number | null;
   /** true ⇒ `consecutiveFailedRounds` 是**下界**（扫描窗口到上限仍未遇到 verified 轮）。 */
@@ -3050,7 +3052,7 @@ export function readingsDigest(readings: MetaRoundReadings): string {
       // token "u"，⛔ 不与 verified（跑完）同形（硬规则 3b）。
       // ⛔ `consecutiveFailedRounds` **不进**：它每失败一轮就 +1，进了会让摘要恒不相等、变化检测闸
       // 失效（硬规则 4 推论一；同 staleSecs/记录数/repeatCount 的纪律）。终态 token 只在
-      // verified↔failed/aborted/stopped-mid-round 翻转时变 ⇒ 天然消抖。
+      // verified↔failed/aborted/stopped-mid-round/not-evaluated 翻转时变 ⇒ 天然消抖。
       const outcome = d.lastRoundOutcome ?? "u";
       return `drv:${d.kind}:${run}:${unread}:${outcome}`;
     }).sort(),

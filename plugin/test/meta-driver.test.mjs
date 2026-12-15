@@ -4768,6 +4768,32 @@ test('roundTerminalOutcome: 结构化标记 → 四态（⛔ 不读 reason 文�
   assert.equal(roundTerminalOutcome({ round: 6, error: null, action: 'none' }), 'verified');
 });
 
+// ── gap-meta-roundterminaloutcome ───────────────────────────────────────────────────────────────
+// 缺陷：`verified` 的判据是「没有失败标记」，而 Fact 的 `state:"not-evaluated"` 不是失败标记 ⇒ 一个停在
+// 相位边界（下游相位全部 deferred）的 goal 轮被读成健康轮；写方 3b-正确的未评估态被读方销毁，连续失败
+// 轮数恒为 0（硬规则 3b/4b）。
+// 修法：无失败标记时，只要【有 Fact 的 state 是 not-evaluated】就落独立取值 `not-evaluated`。
+test('roundTerminalOutcome: Fact state not-evaluated ⇒ 独立取值（⛔ 折进 verified，硬规则 3b）', () => {
+  // 生产形态（.quay/goal-round.jsonl 2026-12-15T09:02:32Z）：goal-ring 停在相位边界。
+  assert.equal(
+    roundTerminalOutcome({ round: 7, facts: [{ name: 'goal-ring', state: 'not-evaluated', reason: 'round completed at a stop boundary; criteria deferred' }] }),
+    'not-evaluated',
+  );
+  // 混合：一条未评估 + 其余 verified ⇒ 仍不是 verified（那个相位没跑到判定）。
+  assert.equal(
+    roundTerminalOutcome({ round: 8, facts: [{ name: 'goal-ring', state: 'not-evaluated' }, { name: 'goal-gaps', state: 'verified' }] }),
+    'not-evaluated',
+  );
+  // 负控制①：没有 facts / 全是 verified ⇒ 仍是 verified（⛔ 不把每一轮都判红）。
+  assert.equal(roundTerminalOutcome({ round: 9, facts: [{ name: 'goal-gaps', state: 'verified' }] }), 'verified');
+  assert.equal(roundTerminalOutcome({ round: 10 }), 'verified');
+  // 负控制②：失败标记优先于 not-evaluated（既失败又未评估 ⇒ failed，⛔ 不被降级）。
+  assert.equal(
+    roundTerminalOutcome({ round: 11, facts: [{ name: 'goal-ring', state: 'not-evaluated' }, { name: 'x', state: 'failed' }] }),
+    'failed',
+  );
+});
+
 function writeRounds(dir, name, records) {
   fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.quay', name), records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8');
