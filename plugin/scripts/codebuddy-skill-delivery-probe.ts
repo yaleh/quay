@@ -169,6 +169,20 @@ interface Args {
   evidence: string | null;
 }
 
+/** `--help` / a usage error leaves `parseArgs` through this sentinel instead of `process.exit()`.
+ *  `main` unwraps it into its return value, so the exit codes are unchanged (0 / 2) — but the file
+ *  no longer contains the "write a JSON payload to stdout, then kill the process" class that
+ *  `plugin/test/stdout-pipe-exit-guard.test.mjs` ratchets: this probe's report is tens of KB and
+ *  `process.stdout` is asynchronous on a PIPE, so an immediate exit can truncate it. */
+class ParseExit extends Error {
+  readonly code: number;
+  constructor(code: number) {
+    super(`parse-exit ${code}`);
+    this.name = 'ParseExit';
+    this.code = code;
+  }
+}
+
 export function parseArgs(argv: string[]): Args {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const parsed = baseParseArgs(['node', PROBE, ...argv], {
@@ -191,20 +205,20 @@ export function parseArgs(argv: string[]): Args {
   });
   if (parsed.help) {
     process.stdout.write(usageText());
-    process.exit(0);
+    throw new ParseExit(0);
   }
   const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
     ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
   if (usageError) {
     process.stderr.write(`${PROBE}: ${usageError}\n`);
     process.stdout.write(usageText());
-    process.exit(2);
+    throw new ParseExit(2);
   }
   const timeout = stringFlag(parsed.flags, 'timeout');
   const timeoutSec = timeout === undefined ? 180 : Number(timeout);
   if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
     process.stderr.write(`${PROBE}: --timeout must be a positive number of seconds\n`);
-    process.exit(2);
+    throw new ParseExit(2);
   }
   const workspace = stringFlag(parsed.flags, 'workspace');
   const bin = stringFlag(parsed.flags, 'codebuddy');
@@ -1081,7 +1095,13 @@ function printHuman(r: SkillDeliveryReport): void {
 
 export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
-  const args = parseArgs(argv);
+  let args: Args;
+  try {
+    args = parseArgs(argv);
+  } catch (err) {
+    if (err instanceof ParseExit) return err.code;
+    throw err;
+  }
   const script = path.relative(process.cwd(), process.argv[1] ?? 'codebuddy-skill-delivery-probe.ts');
   const report = await probe(args);
   report.command = {
@@ -1123,8 +1143,15 @@ export async function main(): Promise<number> {
 }
 
 if (isDirectEntrySafe(PROBE)) {
-  main().then((code) => process.exit(code)).catch((err: unknown) => {
+  // `process.exitCode`, not `process.exit(code)`: the report is tens of KB and stdout is
+  // asynchronous on a PIPE, so an immediate exit can truncate it (the class that
+  // plugin/test/stdout-pipe-exit-guard.test.mjs ratchets). Every spawned child and the loopback
+  // capture server are already closed by the time `main` resolves, so the event loop drains and
+  // the process exits on its own with the same 0/1/3 code.
+  main().then((code) => {
+    process.exitCode = code;
+  }).catch((err: unknown) => {
     process.stderr.write(`${PROBE}: unexpected failure: ${(err as Error)?.stack ?? String(err)}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   });
 }
