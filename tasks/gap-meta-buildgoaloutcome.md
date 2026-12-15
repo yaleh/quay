@@ -2,7 +2,7 @@
 id: gap-meta-buildgoaloutcome
 title: goal 级结论必须能点名被同一载体推翻的 achieved AC 而不破坏 ⑤d：新增独立字段，notMet 保持 active-only
   并重新锚定 AC-987
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
