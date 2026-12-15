@@ -32,8 +32,9 @@ criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
   utf8',stdio:['ignore','pipe','ignore']})).criterion}catch(e){console.error('c\
   arrier not evaluated — goal show '+id+' failed:
   '+e.message);process.exit(3)}if(typeof
-  crit!=='string'||crit.indexOf('guardrails')<0||crit.indexOf('.quay/throughput\
-  -ab.json')<0)continue;judged+=1;const
+  crit!=='string'||!/(\\.\\s*guardrails\\b|\\[\\s*['\\x22]guardrails['\\x22]\\s*\
+  \\])/.test(crit)||crit.indexOf('.quay/throughput-ab.json')<0)continue;judged+\
+  =1;const
   r=cp.spawnSync('bash',['-c',crit],{encoding:'utf8',stdio:['ignore','pipe','ig\
   nore']});if(r.status!==0&&r.status!==1){console.error('carrier not evaluated —
   '+id+' criterion exit
