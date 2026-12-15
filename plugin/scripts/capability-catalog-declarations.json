@@ -969,9 +969,9 @@
     "host-share.ts": "每轮",
     "codebuddy-skill-delivery-probe.ts": "按需",
     "codebuddy-skill-delivery-probe.sh": "按需",
-    "codebuddy-plugin-package.ts": "按需（打包/核对 CodeBuddy 包时）",
-    "codebuddy-plugin-install.sh": "按需（在 CodeBuddy 宿主上安装/核对时）",
-    "codebuddy-plugin-install.ts": "按需（在 CodeBuddy 宿主上安装/核对时）"
+    "codebuddy-plugin-package.ts": "按需",
+    "codebuddy-plugin-install.sh": "按需",
+    "codebuddy-plugin-install.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
