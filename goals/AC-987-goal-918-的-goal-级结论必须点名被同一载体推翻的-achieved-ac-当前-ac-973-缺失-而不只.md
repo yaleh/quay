@@ -33,7 +33,7 @@ criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
   arrier not evaluated — goal show '+id+' failed:
   '+e.message);process.exit(3)}if(typeof
   crit!=='string'||crit.indexOf('guardrails')<0||crit.indexOf('.quay/throughput\
-  -ab.json')<0)continue;judged+=1;const
+  -ab.json')<0||crit.indexOf('contradictedAchieved')>=0)continue;judged+=1;const
   r=cp.spawnSync('bash',['-c',crit],{encoding:'utf8',stdio:['ignore','pipe','ig\
   nore']});if(r.status!==0&&r.status!==1){console.error('carrier not evaluated —
   '+id+' criterion exit
@@ -56,7 +56,18 @@ expect: "A passing run means GOAL-918's goal-level conclusion can no longer hold
   belongs in the separate field and must never be folded into notMet). Verified
   on the LIVE production readings: contradictedAchieved=[AC-973] with the four
   bounds breached and notMet=[AC-968,AC-974,AC-975,AC-987]; the SAME document
-  with the field emptied exits 1 naming AC-973."
+  with the field emptied exits 1 naming AC-973. ⛔ SCOPE EXCLUSION
+  (gap-meta-goal-record-timeout-coverage, 2026-12-16): a criterion that NAMES
+  `contradictedAchieved` is a CONSUMER of the field this reading produces, so it
+  cannot be an input to it — it is excluded, exactly the structural exclusion
+  `selectContradictedAchievedCandidates` in plugin/scripts/throughput-ab.ts
+  already applies. Without it this criterion selects ITSELF (it names
+  `guardrails` AND reads the carrier document), re-runs its own criterion
+  through `bash -c`, and recurses without bound: measured 2026-12-16 on the live
+  production store, one run nested >=9 levels deep and had not terminated after
+  59 minutes, which is why every round resolved it as not-evaluated(timeout) at
+  the 60000ms default instead of reaching a verdict. The record now also
+  declares its own `timeoutMs`, raised from the post-fix measurement."
 origin: "Readings: divergences[] entry id AC-973 kind achieved-but-failing
   (status achieved, verdict fail, repeatCount 7, handler none/absent) plus
   criteria[] AC-973 reason listing the four breached guardrail arms; the carrier
