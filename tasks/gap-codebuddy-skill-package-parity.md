@@ -54,6 +54,7 @@ resume n/a：包构建幂等，无长跑作业或外部资源
 - `tasks/gap-codebuddy-skill-package-parity.md`
 - `plugin/hosts.json`
 - `plugin/codebuddy/.codebuddy-plugin/plugin.json`
+- `plugin/codebuddy/.mcp.json`
 - `plugin/codebuddy/mcp_config.json`
 - `plugin/codebuddy/skills/*`
 - `plugin/skills/*/SKILL.md`
