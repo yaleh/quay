@@ -2,7 +2,7 @@
 id: gap-checker-mutation-precondition-three-state
 title: casePrecondition 把 spawn 失败/信号杀当成「syntax error」——spawnSync 的 status:null
   与「bash 解析不了」同形，且无重试
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
@@ -46,7 +46,7 @@ if (r.status !== 0) {
 - [ ] AC1（能取假，正臂）：一个 runnable 的 fixture 让 `bash` 不可执行（例如把 `PATH` 指向一个空目录，或用不可执行的同名 shim），`casePrecondition` 返回的原因**包含** `spawn-failed` 且**不含** `syntax error`。贴出返回值。
 - [ ] AC2（能取假，负控制）：一个真正含语法错误的 case 文件，返回值包含 `syntax error` 且带 stderr 尾行。贴出返回值。
 - [ ] AC3（重试可观测）：fixture 让子进程**第一次**被杀、**第二次**成功，断言最终判为可评估，且原因/计数里能看到重试发生过。贴出读数。
-- [ ] AC4（生产载体，本地可跑）：改动落地后，一次**本地静态相位**运行（`bash scripts/test.sh --static-checks`，非 fixture、非合成日志）的日志里，任何一个失败 case 都带得回子进程 stderr 尾行（`grep -A3 'MUTATION .*not-evaluated' <log>`），而不是只有 `Aborted (core dumped)` 一行；在该轮 Evidence 里贴出命令、日志路径与命中行。CI 上的同一读数作为附注，不阻塞完成。
+- [ ] AC4（生产载体，本地可跑）：在**本任务的 worktree 内**跑一次本地静态相位（`bash scripts/test.sh --static-checks`，非 fixture、非合成日志），其日志里任何一个失败 case 都带得回子进程 stderr 尾行（`grep -A3 'MUTATION .*not-evaluated' <log>`），而不是只有 `Aborted (core dumped)` 一行；贴出命令、日志路径与命中行。
 - [ ] AC5（回归）：`node --test plugin/test/checker-mutation-check.test.mjs` 与 `plugin/test/checker-mutation-check-characterization.test.mjs` 全绿。
 
 ## DoD
