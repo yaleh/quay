@@ -1,7 +1,7 @@
 ---
 id: gap-codebuddy-skill-package-parity
 title: CodeBuddy 升级为 package 投递宿主：全 12 个 portableSkills + 5 处断言翻转 + 12 份 Host mapping
-status: ready
+status: done
 labels:
   - gap
 parent: null
