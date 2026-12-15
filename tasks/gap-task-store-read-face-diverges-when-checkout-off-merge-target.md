@@ -1,7 +1,7 @@
 ---
 id: gap-task-store-read-face-diverges-when-checkout-off-merge-target
 title: 主检出停在 author 时 task_get/task_list 返回过期状态（develop 上已 done）——store 权威载体未裁定
-status: ready
+status: done
 labels:
   - gap
 parent: null
