@@ -8054,6 +8054,24 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
     process.stdout.write(`${JSON.stringify({ event: "stash", stashed: stash.stashed, files: stash.files, error: stash.error })}\n`);
   }
 
+  // 启动时的【滞留簿记回收】（gap-meta-flushbookkeepingcommits）：上一个驱动进程可能在「派生注记
+  // 已写盘、提交还留在合批队列」之间死掉。队列现在落盘（`.quay/bookkeeping-queue.jsonl`）⇒ 本进程
+  // 第一轮之前就能把它清掉——⛔ 不让一段滞留的 `tasks/*.md` 脏改动先挡掉一次 doc→develop
+  // （`take-develop` 的脏树守卫在轮内，见 driver-filters 的 discardedCommitsAreDisposable）。
+  // 位置在这里是**事件**而非时间阈值（硬规则 4 推论二）：驱动启动时结构上没有任何本进程的在飞
+  // worker，正是合批 flush 允许的那个「无在飞」条件。失败不致命（记录卡住不该搞死启动），但不静默。
+  try {
+    const recovered = flushBookkeepingCommits(rootDir);
+    if (!recovered.committed && recovered.files.length > 0) {
+      process.stderr.write(`worker-driver: startup bookkeeping recovery failed for [${recovered.files.join(", ")}] — still queued\n`);
+    }
+    if (json && recovered.files.length > 0) {
+      process.stdout.write(`${JSON.stringify({ event: "bookkeeping-recovered", committed: recovered.committed, files: recovered.files })}\n`);
+    }
+  } catch (e) {
+    process.stderr.write(`worker-driver: startup bookkeeping recovery threw: ${(e as Error)?.message ?? String(e)}\n`);
+  }
+
   const running: RunningWorker[] = [];
   const results: WorkerRunResult[] = [];
   let stopReason: string | null = null;

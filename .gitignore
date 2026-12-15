@@ -738,6 +738,12 @@ meta/*.lock
 **/.quay/task-create-dedup.jsonl
 **/.quay/store-commit-propagation.jsonl
 **/.quay/worker-dispatch.json
+# 簿记合批队列 (gap-meta-flushbookkeepingcommits): 每行 `{rel,message}` = 一个【已写盘、还欠一条提交】
+# 的任务文件。**必须跨进程存活**——驱动在写盘之后、flush 之前死掉时，它是「那个 task 文件还没有
+# 提交者」的唯一记录；只在内存里就等于没有（那个文件会永久 tracked-dirty，doc→develop 被每轮拒绝）。
+# 运行时状态，永不入库——与 worker-outcome.jsonl 同族（落在这里而不是 quay-runtime-artifacts.txt：
+# 那份清单只收 `.quay/` 之外的路径，见其 INCLUSION CRITERION）。
+**/.quay/bookkeeping-queue.jsonl
 **/.quay/scoped-gate-cache.json
 **/.quay/doc-check-cache.json
 **/.quay/baseline-red-rounds.jsonl
