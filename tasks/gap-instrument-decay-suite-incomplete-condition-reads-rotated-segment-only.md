@@ -2,7 +2,7 @@
 id: gap-instrument-decay-suite-incomplete-condition-reads-rotated-segment-only
 title: "instrument-decay: suite-incomplete 条件只读 verification-round 活段 —
   retention 轮转把末次触发移进 archive 后 orig=0 ⇒ exit 1 ⇒ 健康写手被报成 rate-stopped"
-status: todo
+status: ready
 labels:
   - gap
   - defect
