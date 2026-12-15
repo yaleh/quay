@@ -8,16 +8,16 @@ allowed-tools: Bash, Read, Write, Edit
 
 ## Host mapping
 
-This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+This skill ships in all four host packages (`plugin/hosts.json` → `portableSkills`). The Method
 below is host-neutral; only the harness spellings differ:
 
-| Capability | Claude Code | Codex | agy |
-|---|---|---|---|
-| invoke | `/quay-task-operator` (or `Skill(quay-task-operator)`) | `$quay-task-operator`, or read `SKILL.md` and follow it | `/quay-task-operator` (slash, not `$`), or read `SKILL.md` and follow it |
-| subagent | not used by this skill (the transaction runs in this session) | same — serial in-session | same — serial in-session |
-| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
-| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the **user-level** server only (`agy mcp add quay node ~/.local/share/quay/quay.js mcp` — agy ignores project-scoped config) |
-| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+| Capability | Claude Code | Codex | agy | CodeBuddy |
+|---|---|---|---|---|
+| invoke | `/quay-task-operator` (or `Skill(quay-task-operator)`) | `$quay-task-operator`, or read `SKILL.md` and follow it | `/quay-task-operator` (slash, not `$`), or read `SKILL.md` and follow it | `/quay-task-operator` (slash, not `$`), or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the transaction runs in this session) | same — serial in-session | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the **user-level** server only (`agy mcp add quay node ~/.local/share/quay/quay.js mcp` — agy ignores project-scoped config) | the quay MCP tool `<tool>` from the **user-level** server only (`codebuddy mcp add-json -s user quay '<server-json>' (~/.codebuddy/.mcp.json)` — a project-scoped `.mcp.json` reads `Needs approval`, measured 2026-12-10, so the user-level server is the only verified path) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` | the installed package dir, or the stable dist `~/.local/share/quay/quay.js` |
 
     read     :: TaskId → task_get + task_check + capability manifest      -- know the object + what this provider can do
     authorize:: ConversationContext × Mutation → HumanApproval            -- EXPLICIT, in the active conversation; never inferred (standing DIR-130 exception → "Authority boundary")

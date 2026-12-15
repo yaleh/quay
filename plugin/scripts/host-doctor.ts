@@ -722,12 +722,16 @@ function doctorAgy(): HostReport {
   return { host: 'agy', verdict: verdictOf(checks), checks, readings }
 }
 
-// ── CodeBuddy adapter (MCP-ONLY host) ───────────────────────────────────────────────────────────
+// ── CodeBuddy adapter (user-level MCP surface) ─────────────────────────────────────────────────
 //
-// CodeBuddy receives the quay MCP server and NO skill (hosts.codebuddy.skills.set = "none"): there
-// is no package, no skills tree and no versioned manifest to compare, so the machine reading is
-// about the ONE surface it owns — the user-level `.mcp.json` registration — plus the CLI's own
-// `mcp list` row.
+// CodeBuddy has been a PACKAGE-DELIVERY host since 2026-12-15 (hosts.codebuddy.skills =
+// {set:"portable", delivery:"package", packageRoot:"skills"} — task gap-codebuddy-skill-package-
+// parity, human ruling option C). This adapter deliberately still reads the ONE surface it always
+// read — the user-level `.mcp.json` registration — plus the CLI's own `mcp list` row; it asserts
+// nothing about skills. The PACKAGE judgment is `host-parity-check.ts` (repo state) and
+// `codebuddy-plugin-package.ts` (declared-vs-present, closure, install tree) — ⛔ not a third copy
+// here. A future package arm for this host belongs in this adapter only if it can be taken without
+// the operator's real install being a red for a legitimate dev state (the same rule as below).
 //
 // ⛔ THE SPAWN SOURCE IS A READING, NOT A CONSUMER RED. The tracked declaration names the stable
 // dist `~/.local/share/quay/quay.js`; a machine whose row points somewhere else (a dev checkout, a

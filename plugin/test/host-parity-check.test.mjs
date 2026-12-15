@@ -75,7 +75,7 @@ const START_DRIVERS_STUB =
   '}\nexport const fixture = 1\n'
 
 const skillBody = (name, extra = '') =>
-  `# ${name}\n\n## Host mapping\n\n| invoke | Claude Code | Codex | agy |\n|---|---|---|---|\n| \`/${name}\` | \`/${name}\` | \`$${name}\` | \`/${name}\` |\n\n${extra}`
+  `# ${name}\n\n## Host mapping\n\n| invoke | Claude Code | Codex | agy | CodeBuddy |\n|---|---|---|---|---|\n| \`/${name}\` | \`/${name}\` | \`$${name}\` | \`/${name}\` | \`/${name}\` |\n\n${extra}`
 
 /**
  * A throwaway repo that ships every declared host surface. Each test bends exactly one input,
@@ -117,13 +117,26 @@ function makeRepo() {
   fs.mkdirSync(at('plugin', 'agy', 'skills'), { recursive: true })
   for (const name of PORTABLE) fs.symlinkSync(path.join('..', '..', 'skills', name), at('plugin', 'agy', 'skills', name))
 
-  // CodeBuddy — the MCP-ONLY host (task gap-codebuddy-mcp-only-host-onboarding): ONE tracked
-  // declaration and NO skill tree. Both halves are supplied here, because the positive control
-  // has to be green for the RIGHT reason: the `codebuddy.mcpOnly` arm reds on a skills/ tree, and
-  // the `codebuddy.packageFiles` arm reds on a declaration that is not the strict-JSON stable dist.
+  // CodeBuddy — the PACKAGE-DELIVERY host since 2026-12-15 (task gap-codebuddy-skill-package-parity,
+  // human ruling option C). It was the MCP-ONLY host before that date; the fixture now carries the
+  // whole package surface the declaration claims (tracked MCP declaration + `.codebuddy-plugin/
+  // plugin.json` with the explicit `./skills/<name>` array + a package-root `.mcp.json` + the 12
+  // symlinked skill entries), because the positive control must be green for the RIGHT reason: each
+  // arm below then reds on exactly one of those surfaces.
   writeJson(at('plugin', 'codebuddy', 'mcp_config.json'), {
     mcpServers: { quay: { type: 'stdio', command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] } },
   })
+  writeFile(
+    at('plugin', 'codebuddy', '.mcp.json'),
+    fs.readFileSync(at('plugin', 'codebuddy', 'mcp_config.json'), 'utf8'),
+  )
+  writeJson(at('plugin', 'codebuddy', '.codebuddy-plugin', 'plugin.json'), {
+    name: 'quay',
+    version: '0.0.0',
+    skills: PORTABLE.map((n) => `./skills/${n}`),
+  })
+  fs.mkdirSync(at('plugin', 'codebuddy', 'skills'), { recursive: true })
+  for (const name of PORTABLE) fs.symlinkSync(path.join('..', '..', 'skills', name), at('plugin', 'codebuddy', 'skills', name))
 
   // Core (must carry no agy/antigravity branch).
   writeFile(at('packages', 'quay', 'src', 'index.ts'), 'export const core = 1\n')
@@ -212,17 +225,19 @@ test('host-parity-check: a canonical SKILL.md missing from plugin/skills is red 
   assert.match(c.detail, /\b11\/12\b/)
 })
 
-// ── CodeBuddy: the MCP-ONLY host (task gap-codebuddy-mcp-only-host-onboarding, AC2) ──────
-// Two claims, and each gets its own arms because either one alone is satisfiable by a wrong tree:
-// the carried declaration must exist AND be the strict-JSON stable dist, and the host must deliver
-// NO execution skill. Restore arms are included, so neither check passes by being constant.
+// ── CodeBuddy: the PACKAGE-DELIVERY host (task gap-codebuddy-skill-package-parity, AC5) ──
+// The direction of these arms FLIPPED on 2026-12-15 (human ruling option C), after Phase 1 measured
+// six delivery arms as passed. What each arm must still prove is unchanged: that it can go red for
+// ITS OWN reason. So every arm below keeps a positive control, a single bent input, and a restore.
 
-test('host-parity-check: the codebuddy declaration is strict JSON naming the stable dist and the mcp subcommand', () => {
+test('host-parity-check: the codebuddy package surfaces are strict JSON, name the stable dist, and agree on mcpServers.quay', () => {
   const repo = makeRepo()
   const green = check(runParity(repo.root), 'codebuddy.packageFiles')
   assert.equal(green.state, 'passed', green.detail)
   assert.match(green.detail, /strictJson=true/)
   assert.match(green.detail, /portable stable dist=true/)
+  assert.match(green.detail, /explicit \.\/skills\/<name> array=true/)
+  assert.match(green.detail, /same mcpServers\.quay=true/)
 
   // ① a COMMENTED declaration: agy's installer-vs-validator trap, judged here instead of at install.
   writeFile(repo.at('plugin', 'codebuddy', 'mcp_config.json'), '// a comment\n{ "mcpServers": { "quay": { "command": "node", "args": ["~/.local/share/quay/quay.js", "mcp"] } } }\n')
@@ -238,37 +253,84 @@ test('host-parity-check: the codebuddy declaration is strict JSON naming the sta
   assert.equal(absolute.state, 'failed')
   assert.match(absolute.detail, /machine-absolute path=true/)
 
-  // ③ restore: the SAME check is green again.
+  // ③ restore, then bend the MANIFEST: the explicit array must name exactly the declared set. This is
+  //    the arm `plugin validate` structurally cannot give — measured 2026-12-15 (M1): a manifest
+  //    naming an absent skill directory still printed valid:true.
   writeJson(repo.at('plugin', 'codebuddy', 'mcp_config.json'), {
     mcpServers: { quay: { type: 'stdio', command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp'] } },
   })
+  writeFile(repo.at('plugin', 'codebuddy', '.mcp.json'), fs.readFileSync(repo.at('plugin', 'codebuddy', 'mcp_config.json'), 'utf8'))
+  assert.equal(check(runParity(repo.root), 'codebuddy.packageFiles').state, 'passed')
+
+  writeJson(repo.at('plugin', 'codebuddy', '.codebuddy-plugin', 'plugin.json'), {
+    name: 'quay', version: '0.0.0', skills: PORTABLE.slice(1).map((n) => `./skills/${n}`),
+  })
+  const shortManifest = check(runParity(repo.root), 'codebuddy.packageFiles')
+  assert.equal(shortManifest.state, 'failed')
+  assert.match(shortManifest.detail, /entries=11 \(declared 12\)/)
+  assert.ok(shortManifest.detail.includes(PORTABLE[0]), `the red must NAME the skill the manifest dropped, got: ${shortManifest.detail}`)
+
+  // ④ a GLOB instead of the explicit array — the form the host does not accept was never measured,
+  //    so a `./skills/` string must not be silently read as "all twelve".
+  writeJson(repo.at('plugin', 'codebuddy', '.codebuddy-plugin', 'plugin.json'), { name: 'quay', version: '0.0.0', skills: './skills/' })
+  const glob = check(runParity(repo.root), 'codebuddy.packageFiles')
+  assert.equal(glob.state, 'failed')
+  assert.match(glob.detail, /explicit \.\/skills\/<name> array=false/)
+
+  // ⑤ a DIVERGENT package-root .mcp.json — a second MCP declaration drifting from the tracked one.
+  writeJson(repo.at('plugin', 'codebuddy', '.codebuddy-plugin', 'plugin.json'), {
+    name: 'quay', version: '0.0.0', skills: PORTABLE.map((n) => `./skills/${n}`),
+  })
+  writeJson(repo.at('plugin', 'codebuddy', '.mcp.json'), {
+    mcpServers: { quay: { type: 'stdio', command: 'node', args: ['~/.local/share/quay/quay.js', 'mcp', '--other'] } },
+  })
+  const diverged = check(runParity(repo.root), 'codebuddy.packageFiles')
+  assert.equal(diverged.state, 'failed')
+  assert.match(diverged.detail, /same mcpServers\.quay=false/)
+
+  // ⑥ restore: the SAME check is green again (it is not constant in either direction).
+  writeFile(repo.at('plugin', 'codebuddy', '.mcp.json'), fs.readFileSync(repo.at('plugin', 'codebuddy', 'mcp_config.json'), 'utf8'))
   assert.equal(check(runParity(repo.root), 'codebuddy.packageFiles').state, 'passed')
 })
 
-test('host-parity-check: codebuddy delivers NO skill — a skills/ tree with execute is red, and the declaration drifting to "portable" is red', () => {
+test('host-parity-check: codebuddy DELIVERS the declared set — dropping one skill reds and names it; drifting back to "none" reds', () => {
   const repo = makeRepo()
-  assert.equal(check(runParity(repo.root), 'codebuddy.mcpOnly').state, 'passed')
+  assert.equal(check(runParity(repo.root), 'codebuddy.skillsDelivered').state, 'passed')
 
-  // ① a delivered execution skill (the exact thing the host declaration denies).
-  fs.mkdirSync(repo.at('plugin', 'codebuddy', 'skills', 'execute'), { recursive: true })
-  writeFile(repo.at('plugin', 'codebuddy', 'skills', 'execute', 'SKILL.md'), '# execute\n')
-  const withSkill = check(runParity(repo.root), 'codebuddy.mcpOnly')
-  assert.equal(withSkill.state, 'failed')
-  assert.match(withSkill.detail, /execute/, 'the red must NAME the delivered execution skill')
-  assert.match(withSkill.detail, /skills exists=true/)
+  // ① delete ONE delivered skill (the AC8 mutation: `plugin/codebuddy/skills/execute`) → red, named.
+  fs.rmSync(repo.at('plugin', 'codebuddy', 'skills', 'execute'), { recursive: true, force: true })
+  const dropped = check(runParity(repo.root), 'codebuddy.skillsDelivered')
+  assert.equal(dropped.state, 'failed')
+  assert.match(dropped.detail, /\b11\/12\b/, 'the detail must carry the delivered/declared count')
+  assert.match(dropped.detail, /MISSING: execute/, 'the red must NAME the dropped skill')
 
-  // ② remove the tree, drift the DECLARATION instead → same check, other half.
-  fs.rmSync(repo.at('plugin', 'codebuddy', 'skills'), { recursive: true, force: true })
+  // ② restore the skill, drift the DECLARATION back to the pre-2026-12-15 MCP-only shape → red on
+  //    the declaration half. A `none` host carrying a full skills tree is the same lie in reverse.
+  fs.symlinkSync(path.join('..', '..', 'skills', 'execute'), repo.at('plugin', 'codebuddy', 'skills', 'execute'))
+  assert.equal(check(runParity(repo.root), 'codebuddy.skillsDelivered').state, 'passed')
   const drifted = JSON.parse(fs.readFileSync(repo.at('plugin', 'hosts.json'), 'utf8'))
-  drifted.hosts.codebuddy.skills = { set: 'portable', delivery: 'package' }
+  drifted.hosts.codebuddy.skills = { set: 'none', delivery: 'none' }
   writeJson(repo.at('plugin', 'hosts.json'), drifted)
-  const declRed = check(runParity(repo.root), 'codebuddy.mcpOnly')
+  const declRed = check(runParity(repo.root), 'codebuddy.skillsDelivered')
   assert.equal(declRed.state, 'failed')
-  assert.match(declRed.detail, /"set":"portable"/, 'the red must quote the drifted declaration')
+  assert.match(declRed.detail, /"set":"none"/, 'the red must quote the drifted declaration')
 
-  // ③ restore BOTH: green again (the check is not constant in either direction).
+  // ③ restore: green again (the check is not constant in either direction).
   writeJson(repo.at('plugin', 'hosts.json'), JSON.parse(fs.readFileSync(hostsJsonPath, 'utf8')))
-  assert.equal(check(runParity(repo.root), 'codebuddy.mcpOnly').state, 'passed')
+  assert.equal(check(runParity(repo.root), 'codebuddy.skillsDelivered').state, 'passed')
+})
+
+test('host-parity-check: codebuddy.roleInteractive reds when the host claims driver authority', () => {
+  const repo = makeRepo()
+  assert.equal(check(runParity(repo.root), 'codebuddy.roleInteractive').state, 'passed')
+  const drifted = JSON.parse(fs.readFileSync(repo.at('plugin', 'hosts.json'), 'utf8'))
+  drifted.hosts.codebuddy.role = 'driver+interactive'
+  writeJson(repo.at('plugin', 'hosts.json'), drifted)
+  const red = check(runParity(repo.root), 'codebuddy.roleInteractive')
+  assert.equal(red.state, 'failed')
+  assert.match(red.detail, /driver\+interactive/, 'the red must quote the role it found')
+  writeJson(repo.at('plugin', 'hosts.json'), JSON.parse(fs.readFileSync(hostsJsonPath, 'utf8')))
+  assert.equal(check(runParity(repo.root), 'codebuddy.roleInteractive').state, 'passed')
 })
 
 test('host-parity-check: hosts.allDeclared reds when the CodeBuddy declaration disappears, naming the declared set', () => {
@@ -284,18 +346,28 @@ test('host-parity-check: hosts.allDeclared reds when the CodeBuddy declaration d
   assert.equal(report.status, 1)
 })
 
-test('host-parity-check: a portable skill does NOT have to name CodeBuddy in its ## Host mapping (MCP-only host)', () => {
-  // The `## Host mapping` section describes SKILL delivery; CodeBuddy receives no skill at all, so
-  // requiring it there would be a second, contradictory declaration. The fixture's bodies name the
-  // three skill-delivering hosts only — the positive control above already proves that is green;
-  // this arm names the REASON so a future edit cannot "fix" it into a requirement.
+test('host-parity-check: every portable skill DOES have to name CodeBuddy now that it receives skills', () => {
+  // This arm is the exact inverse of its pre-2026-12-15 form, which asserted the mappings must NOT
+  // name the MCP-only host. A mapping is required for every host whose declaration delivers skills,
+  // so the flip is what makes `skills.hostMappingCoversAllHosts` a real judge for the new column —
+  // and the fixture's bodies name all four hosts, so the positive control is green for that reason.
   const repo = makeRepo()
   const report = runParity(repo.root)
-  assert.equal(check(report, 'skills.hostMappingCoversAllHosts').state, 'passed')
+  const c = check(report, 'skills.hostMappingCoversAllHosts')
+  assert.equal(c.state, 'passed')
+  assert.match(c.detail, /all 4 skill-delivering hosts/)
+  assert.ok(c.detail.includes('codebuddy'), `the detail must enumerate the required hosts, got: ${c.detail}`)
   for (const name of PORTABLE) {
     const body = fs.readFileSync(repo.at('plugin', 'skills', name, 'SKILL.md'), 'utf8')
-    assert.doesNotMatch(body, /CodeBuddy/i, `${name}'s mapping must not be required to name the MCP-only host`)
+    assert.match(body, /CodeBuddy/, `${name}'s mapping must name the delivery host`)
   }
+
+  // The reading is a JUDGMENT, not a constant: drop the CodeBuddy column from one body → red, named.
+  writeFile(repo.at('plugin', 'skills', 'init', 'SKILL.md'),
+    '# init\n\n## Host mapping\n\n| invoke | Claude Code | Codex | agy |\n|---|---|---|---|\n| `/init` | `/init` | `$init` | `/init` |\n')
+  const red = check(runParity(repo.root), 'skills.hostMappingCoversAllHosts')
+  assert.equal(red.state, 'failed')
+  assert.match(red.detail, /init \(mapping omits codebuddy\)/)
 })
 
 test('host-parity-check: AGENTS.md must name the MCP-only host, and Core must carry no CodeBuddy BRANCH', () => {
@@ -334,9 +406,11 @@ test('host-parity-check: a portable skill with no ## Host mapping is red and is 
 
 test('host-parity-check: a Host mapping that omits one host is red and names the omitted host', () => {
   const repo = makeRepo()
+  // Three columns, with CodeBuddy PRESENT and agy absent — so the red can only be about agy (the
+  // header counts as the section body: a host named in the header is named in the mapping).
   writeFile(
     repo.at('plugin', 'skills', 'init', 'SKILL.md'),
-    '# init\n\n## Host mapping\n\n| invoke | Claude Code | Codex |\n|---|---|---|\n| `/init` | `/init` | `$init` |\n'
+    '# init\n\n## Host mapping\n\n| invoke | Claude Code | Codex | CodeBuddy |\n|---|---|---|---|\n| `/init` | `/init` | `$init` | `/init` |\n'
   )
 
   const report = runParity(repo.root)

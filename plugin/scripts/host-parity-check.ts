@@ -184,20 +184,25 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
       : `plugin/agy/skills/ carries ${portable.length - missing.length}/${portable.length}; missing: ${missing.map((s) => s.name).join(', ')}`)
 }
 
-// ── 4b. the CodeBuddy MCP-ONLY host: a carried declaration and NOTHING else ────────────────────
-// (task gap-codebuddy-mcp-only-host-onboarding, AC2.) CodeBuddy is the one host that receives the
-// quay MCP server and NO skill (`hosts.codebuddy.skills = {set:"none", delivery:"none"}`). Its
-// shipped surface is therefore exactly ONE file — `plugin/codebuddy/mcp_config.json` — and the
-// check has TWO halves, because either one alone is satisfiable by the wrong tree:
-//   · the declaration EXISTS and names the portable, version-independent stable dist (a package
-//     that silently pointed at a checkout path would install an unspawnable server), and
-//   · the host delivers NO driver skill — a skills/ tree under plugin/codebuddy/, or any of the
-//     three execution skills inside it, would hand CodeBuddy authority its declaration denies.
-// ⛔ `skills.hostMappingCoversAllHosts` deliberately does NOT require CodeBuddy: a portable skill's
-//    `## Host mapping` describes SKILL delivery, and this host receives no skill at all.
+// ── 4b. CodeBuddy: the PACKAGE-DELIVERY host ───────────────────────────────────────────────────
+// (task gap-codebuddy-skill-package-parity, AC5; human ruling 2026-12-15, option C.) Until that date
+// this arm was `codebuddy.mcpOnly` and asserted the OPPOSITE — no declaration of skills, no skills/
+// tree, and no execution skill delivered. The direction flipped because Phase 1 MEASURED delivery
+// (docs/evidence/codebuddy-skill-delivery-measurement.json: six arms passed in isolated roots), not
+// because the earlier claim was wrong for its own date: `skills.set: "none"` was correct until a
+// reading falsified its premise. ⛔ A check that can only ever say "no skill" cannot judge a
+// delivery host, so this arm now reads DECLARED-vs-PRESENT, the same shape as `agy.skillsDelivered`.
+// Three arms, because three different trees can each be wrong on their own:
+//   · packageFiles     — the tracked MCP declaration AND the package manifest (an explicit
+//                        `./skills/<name>` array, the form measured on 2.191.2) AND the package-root
+//                        `.mcp.json`, whose ONE source of truth is mcp_config.json;
+//   · skillsDelivered  — 12/12 declared skills present under the package root;
+//   · roleInteractive  — the host still claims no driver: `interactive`, never `driver+interactive`.
 {
   const h = hosts.codebuddy
-  const pkgMcp = path.join(ROOT, 'plugin', 'codebuddy', 'mcp_config.json')
+  const settings = h?.skills || {}
+  const pkgDir = path.join(ROOT, 'plugin', 'codebuddy')
+  const pkgMcp = path.join(pkgDir, 'mcp_config.json')
   const rawText = readText(pkgMcp)
   let doc: any = null
   try { doc = rawText === null ? null : JSON.parse(rawText) } catch { doc = null }
@@ -209,23 +214,61 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
   const portableDist = args[0] === '~/.local/share/quay/quay.js'
   const hasMcpSubcommand = args.includes('mcp')
   const machinePath = rawText !== null && /"(?:\/(?:home|Users|data|tmp)\/)/.test(rawText)
-  ok('codebuddy.packageFiles', strictJson && portableDist && hasMcpSubcommand && !machinePath,
-    `plugin/codebuddy/mcp_config.json: strictJson=${strictJson}, args=${JSON.stringify(args)}, portable stable dist=${portableDist}, mcp subcommand=${hasMcpSubcommand}, machine-absolute path=${machinePath}`)
 
-  const settings = hosts.codebuddy?.skills || {}
-  const mcpOnly = settings.set === 'none' && settings.delivery === 'none'
-  const skillsTree = isDir(path.join(ROOT, 'plugin', 'codebuddy', 'skills'))
-  // The delivered TREE must not carry an execution skill — positional: a directory of that name.
-  const forbidden = ['execute', 'loop-driver', 'drivers']
-  const deliveredDirs = forbidden.filter((n) => isDir(path.join(ROOT, 'plugin', 'codebuddy', n)) || isDir(path.join(ROOT, 'plugin', 'codebuddy', 'skills', n)))
-  const interactive = hosts.codebuddy?.role === 'interactive'
-  ok('codebuddy.mcpOnly', mcpOnly && !skillsTree && deliveredDirs.length === 0 && interactive,
-    `hosts.codebuddy role=${JSON.stringify(hosts.codebuddy?.role ?? null)} skills=${JSON.stringify(settings)}; plugin/codebuddy/skills exists=${skillsTree}; delivered execution skill(s)=${deliveredDirs.length === 0 ? 'none' : deliveredDirs.join(', ')}`)
+  // The package manifest: `.codebuddy-plugin/plugin.json`, whose `skills` is an EXPLICIT path array
+  // (measured form). It must name exactly the declared portable set — a manifest that disagrees with
+  // `portableSkills` would ship a package the declaration does not describe.
+  const manifestPath = path.join(pkgDir, '.codebuddy-plugin', 'plugin.json')
+  const manifest = readJsonOrNull<any>(manifestPath)
+  const manifestSkills: string[] | null = Array.isArray(manifest?.skills) ? manifest.skills.map(String) : null
+  const declaredNames = (manifestSkills ?? []).map((s) => s.replace(/^\.\/skills\//, ''))
+  const expectedNames = portable.map((s) => s.name)
+  const manifestMissing = expectedNames.filter((n) => !declaredNames.includes(n))
+  const manifestExtra = declaredNames.filter((n) => !expectedNames.includes(n))
+  const manifestExplicit = manifestSkills !== null && manifestSkills.every((s) => /^\.\/skills\/[^/]+$/.test(s))
+
+  // The package-root `.mcp.json`: the SAME `mcpServers.quay` member as the tracked declaration. It
+  // is a symlink to it in the source package (one policy, no copy) and the builder dereferences it
+  // into an assembled package — so a divergence here means a second, drifting MCP declaration.
+  const rootMcpPath = path.join(pkgDir, '.mcp.json')
+  const rootMcpText = readText(rootMcpPath)
+  let rootMcp: any = null
+  try { rootMcp = rootMcpText === null ? null : JSON.parse(rootMcpText) } catch { rootMcp = null }
+  const sameServer = rootMcp !== null && doc !== null &&
+    JSON.stringify(rootMcp?.mcpServers?.quay ?? null) === JSON.stringify(entry ?? null)
+
+  ok('codebuddy.packageFiles',
+    strictJson && portableDist && hasMcpSubcommand && !machinePath &&
+      manifestExplicit && manifestMissing.length === 0 && manifestExtra.length === 0 && sameServer,
+    `plugin/codebuddy/mcp_config.json: strictJson=${strictJson}, args=${JSON.stringify(args)}, portable stable dist=${portableDist}, mcp subcommand=${hasMcpSubcommand}, machine-absolute path=${machinePath}; ` +
+      `manifest .codebuddy-plugin/plugin.json: explicit ./skills/<name> array=${manifestExplicit}, entries=${manifestSkills?.length ?? 0} (declared ${expectedNames.length})` +
+      (manifestMissing.length > 0 ? `, MISSING ${manifestMissing.join(', ')}` : '') +
+      (manifestExtra.length > 0 ? `, UNDECLARED ${manifestExtra.join(', ')}` : '') +
+      `; package-root .mcp.json same mcpServers.quay=${sameServer}`)
+
+  // The delivered TREE vs the declaration — the reading `plugin validate` cannot give (M1).
+  const missing = portable.filter((s) => !exists(path.join(pkgDir, 'skills', s.name, 'SKILL.md')))
+  const deliveryOk = settings.set === 'portable' && settings.delivery === 'package'
+  ok('codebuddy.skillsDelivered', deliveryOk && missing.length === 0,
+    `hosts.codebuddy.skills=${JSON.stringify(settings)}; plugin/codebuddy/skills/ carries ${portable.length - missing.length}/${portable.length} declared skill(s)` +
+      (missing.length === 0 ? '' : `; MISSING: ${missing.map((s) => s.name).join(', ')}`) +
+      (deliveryOk ? '' : ' (⛔ declaration is not {set:"portable", delivery:"package"} — a `none` host delivers no skill)'))
+
+  // The role is the AUTHORITY claim, and it is the one thing this change must not move: CodeBuddy
+  // receives execution-surface SKILLS, not a driver primitive and not cross-session delivery.
+  ok('codebuddy.roleInteractive', h?.role === 'interactive',
+    `hosts.codebuddy.role=${JSON.stringify(h?.role ?? null)} (must stay "interactive" — the skills run their serial fallbacks; no driver, no cross-session delivery)`)
 }
 
-// ── 5. every portable skill declares a Host mapping covering all three hosts ─────────────────────
+// ── 5. every portable skill declares a Host mapping covering all four skill-delivering hosts ────
 {
   const bad: Array<{ name: string; why: string }> = []
+  // The required host list follows the DECLARATION's delivery class (plugin/package), plus the
+  // canonical "claude code" spelling for Claude: a host that starts receiving skills must appear in
+  // every mapping, and a `none` host must not be required (that was the pre-2026-12-15 shape).
+  const REQUIRED_HOSTS = ['claude code', ...Object.entries(hosts)
+    .filter(([id, v]: [string, any]) => id !== 'claude' && (v?.skills?.delivery === 'plugin' || v?.skills?.delivery === 'package'))
+    .map(([id]) => id)]
   for (const s of portable) {
     const text = readText(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md'))
     if (text === null) { bad.push({ name: s.name, why: 'unreadable' }); continue }
@@ -236,12 +279,12 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
     const rest = text.slice(start)
     const next = rest.search(/^##\s+/m)
     const body = next >= 0 ? rest.slice(0, next) : rest
-    const missingHosts = ['claude code', 'codex', 'agy'].filter((h) => !body.toLowerCase().includes(h))
+    const missingHosts = REQUIRED_HOSTS.filter((hName) => !body.toLowerCase().includes(hName))
     if (missingHosts.length > 0) bad.push({ name: s.name, why: `mapping omits ${missingHosts.join(', ')}` })
   }
   ok('skills.hostMappingCoversAllHosts', bad.length === 0,
     bad.length === 0
-      ? `${portable.length}/${portable.length} portable skills map all three hosts`
+      ? `${portable.length}/${portable.length} portable skills map all ${REQUIRED_HOSTS.length} skill-delivering hosts (${REQUIRED_HOSTS.join(', ')})`
       : `${bad.length}/${portable.length} portable skills do not map all hosts: ${bad.map((b) => `${b.name} (${b.why})`).join('; ')}`)
 }
 

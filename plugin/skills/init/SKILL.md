@@ -10,13 +10,13 @@ allowed-tools: Bash, Read
 
 Portable skill (`plugin/hosts.json`); the Method is host-neutral — only harness spellings differ.
 
-| Capability | Claude Code | Codex | agy |
-|---|---|---|---|
-| invoke | `/quay:init` | `$quay-init` (or follow this `SKILL.md`) | `/init` (or follow this `SKILL.md`) |
-| subagent | `Agent` tool | `codex exec "<prompt>"` in a separate process, else serial in-session | none — serial in-session |
-| cross-session | `ListAgents` → `SendMessage` | not available — in-session only | not available — in-session only |
-| MCP | `mcp__plugin_quay_quay__init` (plugin auto-registers) | `init` on the user-level `quay` server | `init` on the user-level server (`agy mcp add …`) |
-| plugin root | `${CLAUDE_PLUGIN_ROOT}` | package root (sibling of `.codex-plugin/`) | the agy plugins dir, or the stable dist `~/.local/share/quay/quay.js` |
+| Capability | Claude Code | Codex | agy | CodeBuddy |
+|---|---|---|---|---|
+| invoke | `/quay:init` | `$quay-init` (or follow this `SKILL.md`) | `/init` (or follow this `SKILL.md`) | `/init` (or follow this `SKILL.md`) |
+| subagent | `Agent` tool | `codex exec "<prompt>"` in a separate process, else serial in-session | none — serial in-session | none — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — in-session only | not available — in-session only | not available — in-session only |
+| MCP | `mcp__plugin_quay_quay__init` (plugin auto-registers) | `init` on the user-level `quay` server | `init` on the user-level server (`agy mcp add …`) | `init` on the user-level server (`codebuddy mcp add-json -s user quay '<server-json>'`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}` | package root (sibling of `.codex-plugin/`) | the agy plugins dir, or the stable dist `~/.local/share/quay/quay.js` | the CodeBuddy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
 
 Initialize the current workspace as a quay project. **init is a project initializer, NOT an
 installer** (SPEC-plugin-lifecycle-single-bundle-2026-09-02 裁定 6): it writes ONLY the nine-item

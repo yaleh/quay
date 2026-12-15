@@ -642,7 +642,7 @@ test('E1 --no-live: the session arms are not-evaluated with reasons; the static 
     assert.ok(c.detail.trim().length > 0, `${name} needs a non-empty reason`);
   }
   // The declaration + tracked-config arms read the REPO, so they are real readings even with --no-live.
-  for (const name of ['declaration.codebuddy', 'declaration.skillsNone', 'declaration.noDriverSkillsDelivered', 'config.tracked', 'config.stableDist', 'config.noMachinePath']) {
+  for (const name of ['declaration.codebuddy', 'declaration.skillsDelivered', 'declaration.executionSkillsFailClosed', 'config.tracked', 'config.stableDist', 'config.noMachinePath']) {
     assert.equal(doc.checks.find((x) => x.name === name).state, 'passed', `${name} must read the repo, not depend on the CLI`);
   }
 });
@@ -776,7 +776,7 @@ test('F5 without --require-phase0 no phase0.* check exists (the default run is b
   assert.equal(phase0Checks(doc).length, 0, `no phase0 check may appear without the flag, got ${JSON.stringify(phase0Checks(doc).map((c) => c.name))}`);
   // The EXACT pre-existing --no-live check set (a live run adds session.initialize for 17).
   assert.deepEqual(doc.checks.map((c) => c.name), [
-    'declaration.codebuddy', 'declaration.skillsNone', 'declaration.noDriverSkillsDelivered',
+    'declaration.codebuddy', 'declaration.skillsDelivered', 'declaration.executionSkillsFailClosed',
     'config.tracked', 'config.stableDist', 'config.noMachinePath', 'dist.installed', 'workspace.prepared',
     'install.foreignEntryVerbatim', 'install.ran', 'install.idempotent', 'install.verify',
     'session.directConnect', 'session.tools', 'isolation.userConfigUntouched', 'isolation.zeroModelCalls',
