@@ -58,6 +58,8 @@ AC-981 全部 49 条 fail 事件里有 **26 条**由「激活 → 载体尚未�
 - `packages/quay-native/src/goal-store.ts`：re-export（Provider ABI 面）。
 - `.gitignore` + `docs/carrier-registry.json`：登记新运行态载体（否则 `carrier-registry-completeness` 在 fan-in 全量套件红）。
 
+以上两个 write-path 侧的追加（staleness 信号、失效标记）在**续做轮**被移到 `goal-store.ts` 的**模块级**函数 `recordGoalStalenessDivergence` / `recordGoalOutcomeInvalidationOnAcWrite`，`write()` 内只留两行调用——原因不是设计变化，而是 `createGoalStore` 的 span 棘轮上界是 900（develop 侧恰好取到 900），函数体内任何新增都会红；模块级是同一文件里既有的、注释（`assertValidTimeoutMs` 上方）里写明过的落点。
+
 该轴仍暗,理由:本次只新增一个仅依赖 node:fs/node:path 的 Core 叶子模块与一处 write() 调用点；plugin/scripts→packages/quay/src 的 import 方向是该文件既有方向，未新增也未反转任何依赖边，L_D/L_G 读数不因本改动变化，故未重测（archguard 索引在本 worktree 不存在，不拿主检出旧索引冒充本树读数）
 
 ## 归因实录（DoD 3：AC-983 那 54 分钟是哪一只门没放行）
@@ -153,6 +155,82 @@ marker after the rebuild: state=consumed pending=0
 ```
 （演练造的 AC-999 记录在演练后删除，worktree `git status` 无 goals/ 残留；载体备份与重建后的载体留档于 `/tmp/ac-inval-drill-*.json`。）
 
+### 续做轮（2026-12-15，worker 第 2 次落地；develop 已并入同行任务 ⑤b）
+
+**上轮 exited-not-landed 的真实原因是本任务自身引入的红，不是相关性问题**：唯一失败项是
+`✖ RATCHET 1 — createGoalStore's span is ≤ 900 lines in the real core/goal-store.ts`。
+develop 侧该函数 span 恰好是 **900**（即棘轮上界本身），本任务把 27 行失效标记内联进 `write()` ⇒ 927。
+**修法（⛔ 不是放宽棘轮）**：把 write-path 的两个 side-carrier 追加整体移到**模块级**函数
+`recordGoalStalenessDivergence` / `recordGoalOutcomeInvalidationOnAcWrite`——与该文件已有的
+`assertValidTimeoutMs` 同一落点、同一理由（其上方注释写明「棘轮 900 行」正是要求这样做），
+`write()` 内只剩两行调用。span 927 → **888**，行为逐字不变（下有两臂探针）。
+
+**并入 develop 的语义冲突**（`plugin/scripts/throughput-ab-refresh-routine.ts`，同行任务 `gap-goal918-producer-identity-bypasses-durable-window` ⑤b 已落地）：
+四处 hunk 全部取并集——⑧ 的例外清单/注释改为「⑤d + ⑤b + ⑤e 三者」，bypass 判定改为三变量并联
+（`acSetBypassesWindow` / `invalidationBypassesWindow` / `identityBypassesWindow` 全不成立才 `not-due`），
+attempt 戳两段并写。⛔ 未丢任一侧。
+
+**续做轮复跑（本轮实测，全部绿）**
+```
+$ node --test --test-reporter=tap packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs
+# tests 6   # pass 6   # fail 0        ← 含 RATCHET 1（createGoalStore span ≤ 900，实测 888）
+$ node --test --test-reporter=tap plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs
+# tests 8   # pass 8   # fail 0
+$ node --test --test-reporter=tap plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs
+# tests 7   # pass 7   # fail 0
+$ node --test --test-reporter=tap plugin/test/throughput-ab-refresh-routine.test.mjs
+# tests 19  # pass 19  # fail 0        ← ⑤b 测试并入后 18 → 19
+$ node --test --test-reporter=tap packages/quay/test/goal-store.test.mjs
+# tests 103 # pass 103 # fail 0
+$ node --test --test-reporter=tap plugin/test/carrier-registry-completeness.test.mjs
+# tests 7   # pass 7   # fail 0
+```
+
+**④ 负控制（本轮重跑，判据能取假）**：把 `goalOutcomeInvalidationForcesRemeasure` 的「标记比载体新 ⇒ due」判据整段换成 `return false;`：
+```
+ok 1 - ① …
+not ok 2 - ② …
+not ok 3 - ②b …
+not ok 4 - ③ …
+ok 5..8 …
+# tests 8   # pass 5   # fail 3
+$ git checkout -- packages/quay/src/core/goal-outcome-invalidation.ts    # 逐字节还原（diff -q 通过）
+$ node --test …  ⇒  # tests 8 # pass 8 # fail 0
+```
+
+**write-path 模块级抽取后的两臂探针（证明搬家未改行为）**
+```
+after draft-goal AC write, staleness carrier: "<absent>"
+goal-store: AC-911 was filed active under GOAL-610 which reads achieved — recorded a goal-staleness signal …
+staleness events after divergence write: [{"event":"stale","goalId":"GOAL-610","triggeringAcId":"AC-911","goalStatusAtTime":"achieved"}]
+stderr carried the signal line: true
+invalidation events: [{"event":"invalidated","goalId":"GOAL-610","acId":"AC-911","from":null,"to":"active","sig":"goals.active=[AC-911]"}]
+no-membership edit: markers before=1 after=1 (must be equal)
+```
+
+**DoD 2 真实载体 A/B（本轮重跑；在 worktree 内，⛔ 未改主检出载体，md5 前后 `71f3a79598fe0570156d00f9d9f4c7af`）**
+```
+AC-981 status=achieved goal=GOAL-918
+### AC-981 criterion — baseline: exit=0
+stdout: {"verdict":"not-achieved","activeAcs":3,"ciLow":-0.7626800188831573}
+active GOAL-918 ACs now: [AC-968, AC-974, AC-975]
+notMet before=["AC-968","AC-974","AC-975","AC-987"] — deleting AC-968
+notMet after=["AC-974","AC-975","AC-987"] (deleted AC-968)
+### AC-981 criterion — carrier made stale BY HAND: exit=1
+stderr: goalOutcome.notMet omits AC-968, still active under GOAL-918
+write path ⇒ marker state=pending pending=1
+  signature=goals.active=[AC-968,AC-974,AC-975,AC-999]
+  carrier windowEnd=2026-12-15T13:01:41.137Z markerTs=2026-12-15T13:30:26.486Z
+round ⇒ action=refreshed trigger=goal-outcome-ac-set+goal-outcome-invalidated invalidation=consumed
+  reason: refreshed: carrier window advanced 2026-12-15T13:01:41.137Z -> 2026-12-15T13:30:26.944Z … (due by goal-outcome-ac-set+goal-outcome-invalidated; was 0.48h old; goalOutcome.notMet is [AC-974, AC-975, AC-987] but 4 AC(s) are active now ([AC-968, AC-974, AC-975, AC-999]) — the published block is STALE; an invalidation marker (goals.active=[AC-968,AC-974,AC-975,AC-999]) was written at 2026-12-15T13:30:26.486Z, AFTER the carrier's window ended 2026-12-15T13:01:41.137Z — the carrier predates that AC status write; producer 36618ms)
+  rebuilt notMet=["AC-968","AC-974","AC-975","AC-999"] windowEnd=2026-12-15T13:30:26.944Z
+### AC-981 criterion — after ONE round: exit=0
+stdout: {"verdict":"not-achieved","activeAcs":4,"ciLow":-0.7727127242746753}
+marker after the rebuild: state=consumed pending=0
+SUMMARY baseline=0 stale=1 after=0 marker=consumed action=refreshed
+（演练造的 AC-999 记录在演练后删除，`goals/` 无残留；载体 / routine-last-run / marker 三个运行态文件均回填到演练前状态）
+```
+
 ## Touches
 
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
@@ -171,3 +249,5 @@ marker after the rebuild: state=consumed pending=0
 
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 927 lines (lines 547-1473); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
 - run_id：wk-prod-anchor
+
+**2026-12-15T13:35Z — 本轮已解除**：上面那条红就是 `createGoalStore` 的 span 927 > 900；把两个 write-path side-carrier 追加移到模块级函数后 span = 888，同一套件项转绿（见 Evidence「续做轮」）。
