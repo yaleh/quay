@@ -2,7 +2,7 @@
 id: gap-instrument-decay-recovery-ladder-condition-blind-to-never-started
 title: "instrument-decay: RECOVERY_LADDER_CONDITION_CMD 未随确定性成因短路（terminal=0 /
   staticGate 红）更新 ⇒ suite-recovery 与 suite-recovery-blocked 被误报 rate-stopped"
-status: ready
+status: done
 labels:
   - gap
   - defect

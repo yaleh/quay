@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard
 title: "semantic-dedup-scan: Same number-to-days arm, same
   `/^(\\d+(?:\\.\\d+)?)\\s*(d|h|m)$/i` regex, same multipliers, same null, plus
   copied DEFAULT_GOAL_CAP scalars; serve-dashboard's comm"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -109,15 +109,6 @@ holder 在 `exec` 之前抢槽，而它的等待循环当时**一字不印**，�
 - `packages/quay/test/goal-policy.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard.md`
 
-## Blocker
-
-**2026-12-14T14:07:15.367Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: suite hung: silence watchdog killed the suite (no output ≥ silence timeout)
-- run_id：wk-prod-anchor
-- session_id：4fee1d39-073e-4f3c-a306-63519af08119
-- **2026-12-15 归因更正**：真因是单飞槽排队饿死（0 字节频日志 + 兄弟任务持槽），非实现缺陷；见 Evidence 续记。
-
 ## Needs-Human
 
 > **2026-12-15 更正 —— 本条的前提是假的，故其结论（不再重派）不再成立。** 原文把
@@ -134,3 +125,13 @@ holder 在 `exec` 之前抢槽，而它的等待循环当时**一字不印**，�
 - session_id：b9e46c76-a321-400f-97c5-66e8183a5773
 - suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard~wk-prod-anchor~1797257651765-1f2d55.log
 - fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard-wk-prod-anchor.log
+
+## Blocker
+
+**2026-12-14T20:26:20.651Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard.md）⇒ 判惰性，⛔ 未调分类器
+fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/instrument-decay-check.ts plugin/test/instrument-decay-check.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded ebd158866fae7df16d9aaad4b7dfa086f7aa5da2 observed 2f3d49696b713281653596038fd129322749fd86. The pre-landing checks verified 7069442cd5e4fbd653e52029f69a48ea35b2016c on base ebd158866fae7df16d9aaad4b7dfa086f7aa5da2; develop is now 2f3d49696b713281653596038fd129322749fd86. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 7069442cd5e4fbd653e52029f69a48ea35b2016c was verified on base ebd158866fae7df16d9aaad4b7dfa086f7aa5da2; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor

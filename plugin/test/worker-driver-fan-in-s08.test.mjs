@@ -49,7 +49,16 @@ test("AC_B1 接线 (gap-worker-ac-check-shortcircuit) — finishAsync 在 spawn 
   // spawnMechanicalFanIn 只在 else 分支（shortCircuit:false）调用 ⇒ 短路时 spawn 计数 0。
   // gap-goal-branch-dispatch-wiring-and-task-fan-in：spawn 调用现在多带 mergeTarget（SPEC-goal-branch
   // §4.3）——放宽为「以同一调用点 spawn fresh 进程」的形状，⛔ 不钉死单行文本。
-  assert.match(src, /mechResult = await spawnMechanicalFanIn\(\{[\s\S]{0,200}?task: taskId, worktree: paths\[0\], root: rootDir, runId[\s\S]{0,200}?\}\)/, "fan-in spawns only when not short-circuited");
+  // gap-goal918-firstlanding-...：收尾流水线改为 runFanInWithInRoundRetry（spawn 调用点是它的 runner
+  // 缺省值）⇒ 按【位置】判定「fan-in 只在短路分支之后（即 else 里）」+ 缺省 runner 仍是 fresh 进程。
+  const finishSrc = src.slice(
+    src.lastIndexOf("const sc = acShortCircuitVerdict(paths[0], taskId);"),
+    src.indexOf("finish(code, signal, spawnErr"),
+  );
+  const branchAt = finishSrc.indexOf("if (sc.shortCircuit) {");
+  const fanInAt = finishSrc.indexOf("await runFanInWithInRoundRetry(");
+  assert.ok(branchAt >= 0 && fanInAt > branchAt, `fan-in spawns only when not short-circuited (branchAt=${branchAt}, fanInAt=${fanInAt})`);
+  assert.match(finishSrc, /runner: fanInRunner \?\? spawnMechanicalFanIn/, "the fan-in runner defaults to a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn)");
   // 短路原因线程进 finish → computeOutcome（landed:false + landReason 含「AC 未全勾」）。
   assert.match(src, /landed: shortCircuitReason != null \? false/, "short-circuit forces landed=false (exited-not-landed)");
   assert.match(src, /landReason: shortCircuitReason != null \? shortCircuitReason/, "short-circuit reason is threaded as landReason (failure_reason)");

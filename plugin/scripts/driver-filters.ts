@@ -31,7 +31,7 @@ import { judgeDeps, judgeDepStatus } from "../../packages/quay/src/kernel/frontm
 import type { DepVerdict, DepsReadiness } from "../../packages/quay/src/kernel/frontmatter.ts";
 // gap-task-ops-consolidate-driver-frontmatter-writers：frontmatter parse/patch + commit 单一真相源
 // 上收到 task-ops.ts（⛔ 本文件不再各写一份 regex+writeFileSync+git 序列）。
-import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile, hasPriorCommit } from "./task-ops.ts";
+import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile, commitTaskFiles, hasPriorCommit } from "./task-ops.ts";
 // gap-task-status-events-contract-v1（本文件的两个 status writer 接线）：kernel 单一事件写入器 +
 // 转移表判 kind + git blob 摘要（`git hash-object` 的纯函数形）。⛔ 不在此重写「写事件」的第二份。
 // GOAL-037（AC-362）filtered-empty 归因：waitedMinutes 的载体读面 = kernel 单一转移视图读取器
@@ -1597,6 +1597,92 @@ export function syncDocDevelopBidirectional(root: string, docBranch: string | nu
   });
   return "synced";
 }
+
+// ── 簿记提交合批（gap-develop-bookkeeping-churn-inflates-fan-in-base-advances）──────────────────────
+// WHY 合批的是【commit】而不是【写盘】：`## Blocker` / `清除未落地原因` 这类注记是
+// `.quay/worker-outcome.jsonl` 的**派生投影**，盘中任务体是看板与派发读者唯一读的面。写盘可以
+// 立即（可见性不变），但每个派生注记各自一条 commit 会让 doc 分支每轮多次被推送到 develop——
+// 而 develop 的每一次前进都会让在飞 fan-in 的 candidate base 作废（同窗口实测 6 次
+// `candidate-invalidated / base-advanced`，逐条只含 `tasks/*.md`）。⇒ 把【同一轮内】的派生注记
+// 合成一条 commit 再由调用方同步一次。
+//
+// ⛔ 不是「第二真相源」：盘上文件仍是唯一真相（写盘在入队之前已完成），队列只持有「哪些路径还没
+// 提交」这一簿记事实，落盘即清空。flush 由**事件**触发、⛔ 不由时间阈值触发（硬规则 4 推论二）：
+// ① 每次机械 fan-in 之前（ff-merge 的前置是主检出干净树 —— memory
+// uncommitted-promotion-blocks-fan-in-clean-tree，那正是本机制要减少的失败）；② 抛错轮与驱动退出；
+// ③ 无在飞的空闲轮。有在飞时不 flush 就是全部收益：注解事件与「轮」同粒度（都在 worker 退出处），
+// 把 flush 推到下一次 fan-in 开始，等价于「一个 suite 周期最多推进一次 base」。
+//
+// 三态返回（硬规则 3b）：`{committed:false, files:[]}` = 空队列（无物可提交，不是失败）；
+// `{committed:false, files:[…]}` = 有物但 git 提交失败（调用方必须看得见这个区别）。
+
+/** root → 待提交的 task 文件相对路径 → 该文件的提交文案（文案只用于合成批次 message）。 */
+const BOOKKEEPING_QUEUE = new Map<string, Map<string, string>>();
+
+/** 把一条【已写盘】的派生簿记交给本轮合批队列。返回 true = 已入队；false = 入队失败（空 rel）。
+ *  ⛔ 不提交、不同步——提交发生在 {@link flushBookkeepingCommits}。 */
+export function queueBookkeepingCommit(root: string, rel: string, message: string): boolean {
+  if (typeof rel !== "string" || rel.length === 0) return false;
+  let q = BOOKKEEPING_QUEUE.get(root);
+  if (!q) { q = new Map(); BOOKKEEPING_QUEUE.set(root, q); }
+  q.set(rel, typeof message === "string" && message.trim() !== "" ? message : "tasks: 簿记合批");
+  return true;
+}
+
+/** 当前排队待提交的相对路径（时间序 = 入队序）。空数组 = 无待提交项（⛔ 非「提交失败」）。 */
+export function pendingBookkeepingFiles(root: string): string[] {
+  return [...(BOOKKEEPING_QUEUE.get(root)?.keys() ?? [])];
+}
+
+/** 清空队列而不提交——只给单测/回滚用；生产路径一律走 flush。 */
+export function clearBookkeepingQueue(root: string): void {
+  BOOKKEEPING_QUEUE.delete(root);
+}
+
+/** 合成批次提交文案：单条沿用该条自己的文案（逐字保持既有可读证据）；多条点名条数 + 任务 id，
+ *  并保留去重后的类别短语，使 `git log` 仍能按类型检索（AC1 的按类型计数口径）。 */
+export function bookkeepingBatchMessage(root: string): string | null {
+  const q = BOOKKEEPING_QUEUE.get(root);
+  if (!q || q.size === 0) return null;
+  const entries = [...q.entries()];
+  if (entries.length === 1) return entries[0][1];
+  const ids = entries.map(([rel]) => path.basename(rel, ".md"));
+  const kinds = [...new Set(entries.map(([, msg]) => classifyBookkeepingMessage(msg)))].filter(Boolean);
+  const kindPart = kinds.length > 0 ? `，${kinds.join(" + ")}` : "";
+  return `tasks: 簿记合批 ${entries.length} 个任务${kindPart}（${ids.join(" · ")}）`;
+}
+
+/** 从单条提交文案里抽出【类别短语】——只读相对固定的文案骨架，读不出 ⇒ ""（⛔ 不猜）。 */
+export function classifyBookkeepingMessage(message: string): string {
+  if (!message) return "";
+  if (message.includes("记录未落地原因")) return "记录未落地原因";
+  if (message.includes("清除未落地原因")) return "清除未落地原因";
+  if (message.includes("→ready（promotion-driver")) return "todo→ready（promotion-driver 机械晋升）";
+  return "";
+}
+
+/** 把本轮排队的所有写入合成【一条】commit，并（一次）把 doc 分支同步到 develop。返回独立取值：
+ *   - `{committed:true,  files, message}`  合批提交落地 + 同步已尝试
+ *   - `{committed:false, files:[], message:null}` 队列为空（无物可提交——⛔ 不是失败）
+ *   - `{committed:false, files, message}`  有物但 git 提交失败（非静默；队列保留，调用方可重试）
+ *  ⛔ 不复用 syncDocDevelopBidirectional：它会把 develop 再按 ff 拉回 doc，而本函数只需要「派生注记
+ *  以 develop 为终点」这半边（doc→develop）。 */
+export function flushBookkeepingCommits(root: string): { committed: boolean; files: string[]; message: string | null } {
+  const q = BOOKKEEPING_QUEUE.get(root);
+  if (!q || q.size === 0) return { committed: false, files: [], message: null };
+  const files = [...q.keys()];
+  const message = bookkeepingBatchMessage(root) ?? "tasks: 簿记合批";
+  const committed = commitTaskFiles(root, files, message);
+  if (!committed) return { committed: false, files, message };
+  BOOKKEEPING_QUEUE.delete(root);
+  // ⛔ 只在 develop 已存在时推进它：`git push . <doc>:develop` 会【凭空创建】develop ref，而在
+  // fixture / 第三方 checkout 里「没有 develop」是真实状态，凭空造一条会让 fan-in 的 merge target
+  // 从「不存在（落地必然失败）」变成「存在」，即簿记 flush 悄悄改变了落地判定（实测：worker-driver
+  // 的 exit-0-not-landed 家族因此从 exited-not-landed 变 completed）。生产里 develop 恒在 ⇒ 行为不变。
+  if (revParse(root, "develop") !== null) propagateDocBranchToDevelop(root);
+  return { committed: true, files, message };
+}
+
 
 // ── needs-human 注记携带实际失败步（gap-needs-human-note-carries-step-verdict）───────────────────────
 // 原 worker-driver.ts 的「上次 exited-not-landed 失败原因」读法上收到本文件（与 readTaskStatus 同族：

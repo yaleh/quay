@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state
 title: "semantic-dedup-scan: Both write `.quay/full-suite-state.json`
   atomically, but runner-state-write applies a generation guard and
   red-window-triage does not, so a --partition/--recor"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -114,11 +114,10 @@ candidate c63f436f5310c058d970cff6d932e67465976c3f was verified on base c317ec78
 
 ## Blocker
 
-**2026-12-14T19:20:07.053Z — worker 未落地（exited-not-landed）**
+**2026-12-14T22:21:26.148Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: suite 证书 — suite_head..tip 恰为本任务的单个 flip-done 提交（身份判定：仅 M tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md）⇒ 判惰性，⛔ 未调分类器
-fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/duration-report.ts plugin/scripts/psi-failure-correlation-check.ts plugin/scripts/psi-window-join.ts plugin/scripts/relaxed-dispatch-ledger.ts plugin/scripts/scan-scope-declarations.json plugin/scripts/touches-relax-tighten.ts plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs)
-fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 2374a846a965165c11f5a83a5816a18e708743f3 observed ca9558089e45199722cfb9ae59580e2b37292932. The pre-landing checks verified d0e5fb789a1afcdea06e93746e76c76156518654 on base 2374a846a965165c11f5a83a5816a18e708743f3; develop is now ca9558089e45199722cfb9ae59580e2b37292932. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
-candidate d0e5fb789a1afcdea06e93746e76c76156518654 was verified on base 2374a846a965165c11f5a83a5816a18e708743f3; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (plugin/scripts/driver-filters.ts plugin/scripts/promotion-driver.ts plugin/scripts/ready-pool-check.ts plugin/scripts/task-ops.ts plugin/scripts/worker-driver.ts plugin/test/driver-filters-retry-cap.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded 9a90ce6ef2c6628a339ca86b4ebe9788bfa3784c observed b2eb3b35050b544706b2bf14aaace7e63dd07501. The pre-landing checks verified e2073d8ee1b1a141416df96219d898491211c5a8 on base 9a90ce6ef2c6628a339ca86b4ebe9788bfa3784c; develop is now b2eb3b35050b544706b2bf14aaace7e63dd07501. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate e2073d8ee1b1a141416df96219d898491211c5a8 was verified on base 9a90ce6ef2c6628a339ca86b4ebe9788bfa3784c; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
 - run_id：wk-prod-anchor
-- session_id：2d8490f1-f4c0-4e83-8e29-3a0a40f7a251
+- session_id：54e99f7c-ab1b-45ee-8805-e5d9f2382d12

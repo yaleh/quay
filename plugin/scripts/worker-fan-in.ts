@@ -48,6 +48,11 @@ import {
   snapshotQuayDirInto,
 } from "./driver-runtime.ts";
 import { spawnSuiteAndWait, type SuiteOutcome, type SuiteRunResult } from "./suite-driver.ts";
+// gap-fan-in-failure-signature-empty-marker-absorbs-tap — the ONE failure-text normalizer, shared with
+// the emitter (measure-suite-reporter.mjs). ⛔ 不在此处写第二份：marker 分支与 TAP 分支曾经各有一套
+// （marker 剥前缀、TAP 留全文）⇒ 同一断言在两条解析路径上永不逐字相等，一个 develop 自带的红点被判成
+// `changed-assertion`（生产：claudecodeui 2026-12-14 连续 6 轮）。同源归一化是这条缺陷的修法本体。
+import { normalizeFailureText } from "./measure-suite-reporter.mjs";
 import { suiteLockBase } from "./suite-lock-slots.ts";
 // SPEC-goal-branch-2026-10-03 §4.6：goal 分支有【自己的】fan-in 锁（裁定⑥），锁文件名是派生量——
 // `goal/<GOAL-NNN>` → `fan-in.goal-<GOAL>.lock`。goalIdFromBranchToken 是「该 token 是不是 goal 分支、
@@ -1260,7 +1265,9 @@ export function extractFirstFailureLine(combined: string): string {
   // 错位）。改成确定性失败优先，仍保留松散信号作【静态检查真失败】（无测试失败时）的回退。
   const definitive = [
     /AssertionError/i,
-    /__PERFILE__ .* passed=false/i,
+    // 位置判据（同 `parseSuiteLogFailures`，单一正本 `SIG_PERFILE_RE`）：⛔ 关键词形状会把一条 ✔ 通过的
+    // 测试（其显示名引用了这个形状）当成「真实失败行」塞进 needs-human 的 reason。
+    SIG_PERFILE_RE,
     /^\s*✖|^\s*not ok\b|# fail\s+[1-9]\d*\b/i,
   ];
   for (const re of definitive) {
@@ -1341,13 +1348,19 @@ function toRepoRelToken(token: string, root: string | null): string | null {
   return null;
 }
 
-/** `__PERFILE__ duration_ms=… <token> passed=false …` 的 <token> = `passed=false` 前那个字段。 */
-function suiteTokenBeforePassedFalse(line: string): string | null {
-  const idx = line.indexOf("passed=false");
-  if (idx < 0) return null;
-  const parts = line.slice(0, idx).trim().split(/\s+/);
-  return parts.length ? parts[parts.length - 1] : null;
-}
+/** 【位置判据·单一正本】一条**真实的** per-file 失败记录：行首 `__PERFILE__` + duration + 文件 token +
+ *  `passed=false`。**两个消费者共用这一条**（本文件里没有第二份）：
+ *    · `parseSuiteLogFailures` —— 本轮重跑的失败**文件**归因（capture = 文件 token）；
+ *    · `parseFailureSignatures` —— 基线 A/B 的失败**签名**（capture 同上 + 有界前瞻取断言文本）。
+ *  ⛔ **不是关键词判据**（硬规则 2）：`line.includes("passed=false")` 会把一条 **✔ 通过的**测试当成失败行
+ *  —— 本仓 `worker-fan-in-spec-attribution.test.mjs` 的 AC1② 用例显示名里逐字引用了
+ *  ``__PERFILE__ … lint passed=false``，于是 2026-12-14T18:39Z / 19:40Z 两轮生产 suite 日志被读成
+ *  「1 条失败行、0 个可归因文件」(`failing-lines-unattributable-to-files`) ⇒ develop 基线求值
+ *  `not-evaluated`（`.quay/fan-in-suite-gap-routine-semantic-dedup-scan-…~wk-prod-anchor~1797273037844-69c660.log:5165`）。
+ *  同一缺陷家族已在 `runner-red-parse.ts` 的 `^__PERFILE__ … passed=false` 修过
+ *  (`gap-runner-perfile-pattern-unnchored-self-match-phantom-red`，与 `^✖` 的 c83ce4be 同族)——
+ *  这里补的是**遗漏的兄弟调用点**（硬规则 5b）。 */
+const SIG_PERFILE_RE = /^__PERFILE__\s+duration_ms=[0-9.]+\s+(\S+)\s+passed=false\b/;
 
 /** `not ok - <rest>` 的 <rest>（兼容 TAP 的 `not ok 1 - name` 编号形态）。无该形态 / 空 ⇒ null。
  *  ⛔ 这一个正则就是「什么算 not ok 行」的唯一定义：下面的 head / 指名文件两个读者共用它。 */
@@ -1394,10 +1407,13 @@ export function parseSuiteLogFailures(logText: string, root?: string | null): Su
   const lines = String(logText ?? "").split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
-    if (line.includes("passed=false")) {
-      const token = suiteTokenBeforePassedFalse(line);
-      if (!token) continue;
+    // 【位置判据】只有行首就是 `__PERFILE__ … passed=false` 的记录行才是失败行（见 SIG_PERFILE_RE）。
+    // ⛔ 旧实现用 `line.includes("passed=false")`：一条通过的测试只要**显示名**里引用了这个形状就会被
+    // 读成失败行 ⇒ failingLines>0 / files=[] ⇒ 调用方把它写成「有失败行但归因不出」。
+    const pf = SIG_PERFILE_RE.exec(line);
+    if (pf) {
       failingLines += 1;
+      const token = pf[1];
       const cls = classifySuiteToken(token);
       if (cls === "file") addFile(token);
       else if (cls === "pseudo-stage") notePseudo(token);
@@ -1503,7 +1519,13 @@ export type FailureSignatureParse =
   | { evaluated: true; signatures: FailureSignature[] }
   | { evaluated: false; reason: string };
 
-const SIG_PERFILE_RE = /^__PERFILE__\s+duration_ms=[0-9.]+\s+(\S+)\s+passed=false\b/;
+// `SIG_PERFILE_RE` 定义在【重跑失败文件归因】段（单一正本；本段与 `extractFirstFailureLine` 都是它的
+// 读者，⛔ 不在此另写一份）。
+/** 失败 sidecar（gap-fan-in-failure-signature-empty-marker-absorbs-tap）：`__PERFILE_FAILURE__ <path>
+ *  failure=<token>`，由 reporter / scheduler 的**两个发射点**同源写出（见 measure-suite-reporter.mjs
+ *  的 `perFileFailureLine`）。⛔ 它不是 `__PERFILE__ ` 前缀（差一个空格）⇒ 既有按
+ *  `^__PERFILE__ duration_ms=` / `startsWith("__PERFILE__ ")` 的扫描器一律不命中它。 */
+const SIG_PERFILE_FAILURE_RE = /^__PERFILE_FAILURE__\s+(\S+)\s+failure=(.*)$/;
 const SIG_NOT_OK_RE = /^not ok\b(?:\s+\d+)?\s*-\s*(.*)$/i;
 const SIG_ASSERTION_RE = /AssertionError(?:\s*\[[^\]]*\])?:\s*(.+)$/;
 /** 断言文本的有界前瞻行数（`__PERFILE__ passed=false` 之后紧跟 TAP 明细块）。 */
@@ -1571,23 +1593,36 @@ function signatureRelPath(token: string, root: string | null): string | null {
  *  ③ node **spec reporter**：`test at <file>:<line>:<col>` + 紧随其后的 `✖ <test name> (<ms>)`，
  *     块内的 `code: 'ERR_…'` 作为 detail（gap-fan-in-baseline-comparison-blind-to-spec-reporter-…
  *     ——真实 suite 日志一个 `^not ok` 都没有，只认 TAP 等于对生产日志全盲）。
- *  三类都按 `root` 归一文件身份。一条签名也没解析出、但**确实见到了**失败行 ⇒ `evaluated:false`
+ *  ④ `__PERFILE_FAILURE__ <path> failure=<token>` —— 失败 sidecar（gap-fan-in-failure-signature-empty-
+ *     marker-absorbs-tap）：失败文本由**发射点结构化写出**，解析器**优先**读它；没有它时 ①②③ 的日志
+ *     文本解析才是来源（fallback）。「读不懂断言」因此不再与「断言变了」同形（硬规则 3b）。
+ *  ③④ 都按 `root` 归一文件身份。一条签名也没解析出、但**确实见到了**失败行 ⇒ `evaluated:false`
  *  （成因 `failure-lines-without-resolvable-identity`，⛔ 不与「日志里没有失败行」同形）。
  *
+ *  **文本归一（AC3）**：①②两条解析路径曾经各自为政（① 用正则**剥掉** `AssertionError [ERR_ASSERTION]: `
+ *  前缀、② 把整段原文当 text）⇒ 同一断言在两条路径上**永不逐字相等**。现在两条都过同一个
+ *  `normalizeFailureText`（与发射点共享），所以同一红点在「marker 窗口内命中」与「TAP 行」两种记录形态下
+ *  产出**逐字相同**的 text。
+ *
  *  **粒度归并**：`__PERFILE__` 是**文件级**标记（它不带测试身份，读不到断言文本时 `text` 为空串）；当一个
- *  文件在同一份日志里另有 ≥1 条 spec **测试级**签名时，该文件级标记被**吸收**（丢弃）——否则「任务侧整份
- *  suite 日志带 `__PERFILE__`、基线侧重跑日志不带」这一纯粹的**记录粒度差**会被读成 `task-introduced-red`
- *  （同一红点集合，一侧多一条无名空签名 ⇒ 假红、假阻塞）。⛔ 只吸收 `__PERFILE__` 那一条，TAP 行不受影响。 */
+ *  文件在同一份日志里另有 ≥1 条**日志文本**测试级签名（spec 或 TAP）时，该文件级标记被**吸收**（丢弃）
+ *  ——否则「任务侧整份 suite 日志带 `__PERFILE__`、基线侧重跑日志不带」这一纯粹的**记录粒度差**会被读成
+ *  `task-introduced-red`（同一红点集合，一侧多一条无名空签名 ⇒ 假红、假阻塞）。
+ *  ⛔ 吸收面必须同时覆盖 spec 与 TAP：只认 spec 时，TAP 形态日志里的空 marker 会存活，同一红点被读成
+ *  `changed-assertion`（本任务的生产读数就是这么来的：claudecodeui 2026-12-14 连续 6 轮）。
+ *  ⛔ 而**没有**任何文本签名时，空 marker 必须**保留**——它是该红点唯一的身份，删掉等于把真红读成绿
+ *  （见 AC2 负控）。token 来源的标记不被吸收：它不是「读不懂断言」的产物。 */
 export function parseFailureSignatures(logText: string, root?: string | null): FailureSignatureParse {
   const text = String(logText ?? "");
   if (text.trim() === "") return { evaluated: false, reason: "empty-suite-log" };
   const lines = text.split("\n");
-  // 行序去重累加器：`fromMarker` = 这条签名来自 `__PERFILE__`（文件级标记），`fromSpec` = 它也以 spec
-  // 测试级形态出现过。两者都置位 ⇒ 不被吸收（它有一条货真价实的测试级身份）。
-  const byKey = new Map<string, { sig: FailureSignature; fromMarker: boolean; fromSpec: boolean }>();
+  // 行序去重累加器：`fromMarker` = 这条签名来自 `__PERFILE__`（文件级标记）或其失败 sidecar；
+  // `fromText` = 它由**日志文本**解析出的测试级形态（spec 或 TAP）；`fromToken` = 文件级标记的文本来自
+  // 发射点结构化写出的 token。`fromToken` ⇒ 不被吸收（它有一条货真价实的文本身份）。
+  const byKey = new Map<string, { sig: FailureSignature; fromMarker: boolean; fromText: boolean; fromToken: boolean }>();
   const order: string[] = [];
   const unresolvable: string[] = [];
-  const push = (file: string, sig: string, origin: "marker" | "tap" | "spec", name?: string): void => {
+  const push = (file: string, sig: string, origin: "marker" | "tap" | "spec" | "token", name?: string): void => {
     const f = file.trim();
     if (!f) return;
     const k = `${f}\u0000${sig}`;
@@ -1595,17 +1630,31 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
     if (e === undefined) {
       // `name` 只在 spec 形态给出（见 FailureSignature.name）；缺键 ⇒ ⛔ 不写 `name: undefined`，
       // 否则 `deepEqual` 与 JSON 往返都会把它与「显式空名」混同。
-      e = { sig: name === undefined ? { file: f, text: sig } : { file: f, text: sig, name }, fromMarker: false, fromSpec: false };
+      e = { sig: name === undefined ? { file: f, text: sig } : { file: f, text: sig, name }, fromMarker: false, fromText: false, fromToken: false };
       byKey.set(k, e);
       order.push(k);
     }
-    if (origin === "marker") e.fromMarker = true;
-    if (origin === "spec") e.fromSpec = true;
+    if (origin === "marker" || origin === "token") e.fromMarker = true;
+    if (origin === "token") e.fromToken = true;
+    if (origin === "tap" || origin === "spec") e.fromText = true;
   };
   // ⛔ 身份定位不出的失败行**不得**用原样 token 兜底（那会把「两棵树上各自不同的绝对路径」判成两个身份，
   // 或者反过来把同一个绝对路径判成「同一个」）——硬规则 3b：读不懂 = 未评估，⛔ 不落成一个签名。
   const noteUnresolvable = (token: string): void => { if (token && !unresolvable.includes(token)) unresolvable.push(token); };
-  let sawFailureLine = false;
+  // ── 第一遍：收集失败 sidecar 的 token（解析器**优先**读它）──────────────────────────────────────
+  // `__PERFILE_FAILURE__ <path> failure=<token>`：失败文本由发射点**结构化**给出 ⇒ 不再依赖「断言文本
+  // 是否恰好落在 marker 后 8 行内」。⛔ 没有 token 时本表为空，下面的日志文本解析是唯一来源（fallback）。
+  const tokens = new Map<string, string>();
+  for (const rawLine of lines) {
+    const m = SIG_PERFILE_FAILURE_RE.exec(rawLine.trim());
+    if (!m) continue;
+    const token = normalizeFailureText(m[2]);
+    if (token === "") continue; // 发射点绝不写空 token；这里只是防御（空值 = 没写）
+    const rel = signatureRelPath(m[1], root ?? null);
+    if (rel === null) { noteUnresolvable(m[1]); continue; }
+    if (!tokens.has(rel)) tokens.set(rel, token);
+  }
+  let sawFailureLine = tokens.size > 0;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
     const pf = SIG_PERFILE_RE.exec(line);
@@ -1613,12 +1662,15 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
       sawFailureLine = true;
       const rel = signatureRelPath(pf[1], root ?? null);
       if (rel === null) { noteUnresolvable(pf[1]); continue; }
-      let sig = "";
-      for (let j = i + 1; j < Math.min(lines.length, i + 1 + SIG_ASSERTION_LOOKAHEAD); j += 1) {
-        const m = SIG_ASSERTION_RE.exec(lines[j].trim());
-        if (m) { sig = m[1].trim(); break; }
+      const token = tokens.get(rel);
+      let sig = token ?? "";
+      if (sig === "") {
+        for (let j = i + 1; j < Math.min(lines.length, i + 1 + SIG_ASSERTION_LOOKAHEAD); j += 1) {
+          const m = SIG_ASSERTION_RE.exec(lines[j].trim());
+          if (m) { sig = normalizeFailureText(m[1]); break; }
+        }
       }
-      push(rel, sig, "marker");
+      push(rel, sig, token !== undefined ? "token" : "marker");
       continue;
     }
     const no = SIG_NOT_OK_RE.exec(line);
@@ -1630,7 +1682,8 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
       const detail = (ci < 0 ? "" : rest.slice(ci + 1)).trim();
       const rel = signatureRelPath(head, root ?? null);
       if (rel === null) { noteUnresolvable(head); continue; }
-      push(rel, detail, "tap");
+      // 与 marker 路径共用同一个归一化（AC3：同一断言两条路径逐字相同）。
+      push(rel, normalizeFailureText(detail), "tap");
       continue;
     }
     const at = SIG_TEST_AT_RE.exec(line);
@@ -1654,10 +1707,13 @@ export function parseFailureSignatures(logText: string, root?: string | null): F
     };
   }
   const entries = order.map((k) => byKey.get(k)!);
-  // 文件级标记的吸收（见函数头注释）：该文件另有测试级 spec 签名 ⇒ 丢弃那条无测试身份的 `__PERFILE__`。
-  const specFiles = new Set(entries.filter((e) => e.fromSpec).map((e) => e.sig.file));
+  // 文件级标记的吸收（见函数头注释）：该文件另有**日志文本**测试级签名（spec **或 TAP**）⇒ 丢弃那条
+  // 没有自己文本身份的 `__PERFILE__`。⛔ 吸收面同时覆盖 spec 与 TAP —— 只认 spec 时 TAP 形态日志里的空
+  // marker 会存活（本任务的生产读数）。⛔ token 来源的条目不吸收：那是发射点结构化给出的文本，不是
+  // 「读不懂断言」的产物；把它当空值丢掉等于把这条修法关掉（硬规则 3b）。
+  const textFiles = new Set(entries.filter((e) => e.fromText).map((e) => e.sig.file));
   const signatures = entries
-    .filter((e) => !(e.fromMarker && !e.fromSpec && specFiles.has(e.sig.file)))
+    .filter((e) => !(e.fromMarker && !e.fromToken && !e.fromText && textFiles.has(e.sig.file)))
     .map((e) => e.sig);
   if (signatures.length > 0) return { evaluated: true, signatures };
   return {
@@ -2055,6 +2111,12 @@ export type DevelopRedReasonKind =
   | "baseline-prebuild-failed"
   | "no-baseline-rerun-command"
   | "task-side-signatures-unevaluable"
+  /** 任务侧 suite 日志读得懂、但它**一条失败测试行都没有** ⇒ 这一轮的红不是测试级失败
+   *  （静态相位红 / 被判 void 的轮次 / 退出码红），基线树上没有可重跑的对象 ⇒ **develop 没有被观测**。
+   *  ⛔ 与 `task-side-signatures-unevaluable`（有失败行却归因不出 / 日志读不出）**不同形**：那一条是
+   *  「输入读不懂」，这一条是「输入读懂了、里面没有失败」——两者的处置不同（见
+   *  `markDevelopRedNotEvaluated`：本条不推进连续非 clean 计数）。 */
+  | "no-task-side-failures"
   | "baseline-side-signatures-unevaluable"
   | "missing-develop-sha"
   | "baseline-ab-error"
@@ -2099,6 +2161,11 @@ export interface DevelopRedSet {
  *    · `not-evaluated` ⇒ `consecutiveNonClean ≥ 1` ∧ `nonCleanSince ≠ null` ∧ `state = "not-evaluated"`。
  *  ⇒ 「连续非 clean」按字面计（`state !== "clean"`）：一次读不懂的评估**不把读数归零**（那正是前一个
  *  任务消灭的折叠），但它与 `reds` 仍由 `state` 分开。
+ *
+ *  ⚠️ 唯一的**计数例外**（`no-task-side-failures`，2026-12-14 补）：那一轮 develop 基线树上一个文件都
+ *  没跑过（任务侧日志里没有失败测试行）⇒ 它不是「develop 又红了一轮」，计数**原样沿用**
+ *  （`carryDevelopRedReading`）。`state` 仍是 `not-evaluated`——「没观测」与「干净」不被折叠，归零只能由
+ *  一次 `clean` 求值做。
  *
  *  ⛔ 旧载体没有这份读数 ⇒ 连续计数**从 1 起算**，⛔ 不伪造「已经连续 N 轮」（硬规则 6：缺值 = 未查）。 */
 export interface DevelopRedSetReading {
@@ -2229,7 +2296,8 @@ export type DevelopRedSetRead =
 const DEVELOP_RED_REASON_KINDS: ReadonlySet<string> = new Set<DevelopRedReasonKind>([
   "oom-killed", "incomplete", "watchdog-killed", "spawn-failed", "baseline-worktree-add-failed",
   "baseline-prebuild-failed",
-  "no-baseline-rerun-command", "task-side-signatures-unevaluable", "baseline-side-signatures-unevaluable",
+  "no-baseline-rerun-command", "task-side-signatures-unevaluable", "no-task-side-failures",
+  "baseline-side-signatures-unevaluable",
   "missing-develop-sha", "baseline-ab-error", "legacy-carrier-no-state",
   "no-observation-on-green-round",
 ]);
@@ -2461,6 +2529,33 @@ export function advanceDevelopRedReading(
       ? prev!.nonCleanSince
       : evaluatedAt;
   return { consecutiveNonClean, nonCleanSince, ageMinutes: minutesBetween(nonCleanSince, evaluatedAt), state };
+}
+
+/** 一次**没有观测 develop** 的求值的派生读数（纯）：连续段**原样沿用**，年龄照实增长。
+ *
+ *  与 `advanceDevelopRedReading` 的差别只在一处：计数**不 +1**。理由（硬规则 4b）：`no-task-side-failures`
+ *  的轮次里 develop 基线树上一个文件都没跑过 —— 那个数不是「develop 又红了一轮」的读数，把它 +1 等于
+ *  拿**任务树**的红去推 **develop** 的连续段（2026-12-14 生产：2 轮这样的求值把年龄推过 60min、立了一条
+ *  假的基线修复任务，而 18:13Z 的真实求值 develop 是 clean）。
+ *  ⛔ 不归零（归零只能由一次 `clean` 求值做 —— 硬规则 3b：没观测 ≠ 干净）；⛔ 上一份没有读数时不伪造
+ *  历史（从当前时刻起算，与 `advanceDevelopRedReading` 的 ③ 同款，硬规则 6）。 */
+export function carryDevelopRedReading(
+  prev: DevelopRedSetReading | null | undefined,
+  evaluatedAt: string,
+): DevelopRedSetReading {
+  const prevLive = prev !== null && prev !== undefined && Number.isFinite(prev.consecutiveNonClean) && prev.consecutiveNonClean > 0;
+  const consecutiveNonClean = prevLive ? prev!.consecutiveNonClean : 1;
+  const nonCleanSince =
+    prevLive && typeof prev!.nonCleanSince === "string" && prev!.nonCleanSince.trim() !== ""
+      ? prev!.nonCleanSince
+      : evaluatedAt;
+  return {
+    consecutiveNonClean,
+    nonCleanSince,
+    // 年龄照实增长：这批「未被重新证实」的读数从 `nonCleanSince` 起就没被重新测量过。
+    ageMinutes: minutesBetween(nonCleanSince, evaluatedAt),
+    state: "not-evaluated",
+  };
 }
 
 /** 读数 → 阈值判定（纯）。⛔ 两个方向都从**同一份读数**算：`crossed` 只能由
@@ -2789,7 +2884,17 @@ export function markDevelopRedNotEvaluated(
   prev: DevelopRedSet | null,
   reading: DevelopRedNotEvaluated,
 ): DevelopRedSet {
-  const derivedReading = advanceDevelopRedReading(prev?.reading ?? null, reading.evaluatedAt, "not-evaluated");
+  // ── 两轴分开：`not-evaluated` 说「这一轮有没有测成」，连续计数说「develop 被观测到非 clean 的连续段」──
+  //  · 一般情形（OOM / 不完整 / watchdog / 基线树起不来 / 任务侧有失败行却归因不出 / …）：这**是**一次
+  //    对 develop 的求值尝试，只是没读成 ⇒ 连续段 +1（旧行为，逐字不变）。
+  //  · `no-task-side-failures`（本任务补的一支）：任务侧日志读得懂、但**一条失败测试行都没有** ⇒ 基线树上
+  //    一个文件都没跑过 ⇒ 这一轮**没有观测 develop**。硬规则 4b：那一轮唯一的直接量是「任务树红了」，
+  //    拿它给 develop 的连续段 +1 会把一个没人观测 develop 的信号推过阈值 —— 2026-12-14T18:39Z / 19:40Z
+  //    两轮实测就是这样立了一条假的基线修复任务（期间 18:13Z 的真实求值 develop 是 clean）。
+  //    ⇒ 连续段**原样沿用**（⛔ 不递增、⛔ 也不归零——归零只能由一次 clean 求值做，硬规则 3b）。
+  const derivedReading = reading.reasonKind === "no-task-side-failures"
+    ? carryDevelopRedReading(prev?.reading ?? null, reading.evaluatedAt)
+    : advanceDevelopRedReading(prev?.reading ?? null, reading.evaluatedAt, "not-evaluated");
   return {
     // ⛔ 不伪造 SHA：本轮确实知道基线树在哪 ⇒ 用它；否则沿用上一份（没有上一份 ⇒ 空串由调用方拒绝写）。
     develop: reading.develop ?? prev?.develop ?? "",
@@ -4352,6 +4457,20 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       };
     };
     if (!failed.evaluated) {
+      // ⛔ 两种**不同的世界**不得共用一个成因 token（硬规则 3b/5b）：
+      //   ① `no-failing-lines-in-suite-log` —— 日志**读得懂**，里面一条失败测试行都没有（这一轮的 suite
+      //      红不是测试级失败：静态相位红 / 被判 void 的轮次 / 退出码红）⇒ 基线树上**没有可重跑的对象**
+      //      ⇒ develop 这一轮**没有被观测**。独立 token：载体按「本轮没观测 develop」落盘（见
+      //      `markDevelopRedNotEvaluated` 的这一支：连续非 clean 计数**原样沿用**，⛔ 不递增）。
+      //      生产读数：2026-12-14T18:39Z / 19:40Z 两轮这样被判 `failing-lines-unattributable-to-files`
+      //      （false positive：`✔` 通过的测试显示名里带 `passed=false`）⇒ 连续段 2、年龄 61min ⇒ 立了一条
+      //      假的基线修复任务；而 18:13Z 的**真实**求值 develop 是 `reds: 0`（clean）。
+      //   ② 有失败行却归因不出 / 日志读不出 ⇒ **输入读不懂** ⇒ 仍是 `task-side-signatures-unevaluable`
+      //      （fail-closed：这是「解析器/日志该修」的信号，⛔ 不折成「没观测」而静默消失）。
+      if (failed.reason === "no-failing-lines-in-suite-log") {
+        return notEvaluated("no-task-side-failures",
+          "suite log names no failing test line — nothing to re-run on the baseline (this round's red is not a test-level failure)");
+      }
       return notEvaluated("task-side-signatures-unevaluable", `no runnable failing-file set: ${failed.reason}`);
     }
     const taskParse = parseFailureSignatures(taskLogText, worktree);

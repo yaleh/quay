@@ -47,21 +47,28 @@ export function readStateRunId(file: string): string | undefined {
  *   - every later write (in-progress red, terminal green/red, signal abort) is GUARDED — it only
  *     succeeds while the writer is still the current generation.
  *   - a state without runId, or an unreadable/legacy on-disk file, never blocks a write (fail-open).
+ *
+ * Returns whether the write LANDED (`false` = refused because a NEWER generation owns the file).
+ * The return value is the difference between "recorded" and "silently dropped" (硬规则 3b): the
+ * runner may ignore it (its own round is over either way), but a CALLER whose job is to record a
+ * verdict — red-window-triage.ts — must be able to tell the operator the record did not land
+ * (finding `write-state-unguarded-on-full-suite-state`).
  */
-export function writeStateGuarded(file: string, state: SuiteState): void {
-  writeState(file, state, { guard: true });
+export function writeStateGuarded(file: string, state: SuiteState): boolean {
+  return writeState(file, state, { guard: true });
 }
 
-export function writeState(file: string, state: SuiteState, opts?: { guard?: boolean }): void {
+export function writeState(file: string, state: SuiteState, opts?: { guard?: boolean }): boolean {
   if (opts?.guard && state.runId) {
     const current = readStateRunId(file);
     if (current !== undefined && current !== state.runId) {
       // A NEWER run owns the file — this writer is stale; its write would clobber the current
       // round's state. Drop it (the current runner's state stays authoritative).
-      return;
+      return false;
     }
   }
   writeJsonAtomic(file, state);
+  return true;
 }
 /**
  * Append one suite-round record to <stateDir>/verification-round.jsonl (round = prior lines + 1).

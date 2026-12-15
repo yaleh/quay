@@ -45,6 +45,7 @@ import {
   DEVELOP_RED_SET_REL,
   DEVELOP_RED_PRIORITY_THRESHOLDS,
   advanceDevelopRedReading,
+  carryDevelopRedReading,
   developRedPrioritySignal,
   developRedPriorityTaskSpec,
   minutesBetween,
@@ -471,6 +472,53 @@ test("AC3 (e2e, the REACHABILITY case) — the recorded red files are re-asked o
   const after = readDevelopRedSet(fx.repo);
   assert.equal(after.evaluated, true);
   assert.deepEqual(after.set.reds, [], "the disappeared key must be gone from the carrier");
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// AC2 (e2e) — the fan-in's develop observation keeps the TWO unevaluable worlds apart:
+//   · zero failing test lines (the round's red is not a test-level failure) ⇒ `no-task-side-failures`
+//     (a round that ran NO baseline file — see the streak-axis test above);
+//   · failing lines that resolve to no file ⇒ `task-side-signatures-unevaluable` (input unreadable —
+//     the escalation signal an operator must see).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+test("AC2 (e2e) — a suite red with NO failing test line reports `no-task-side-failures`, and an unattributable one does not", async (t) => {
+  const runFixture = async (tag, suiteCommand) => {
+    const task = `gap-devredset-fixture-${tag}`;
+    const fx = makeFixture(tag, task);
+    t.after(() => { try { fs.rmSync(fx.base, { recursive: true, force: true }); } catch { /* best-effort */ } });
+    const r = await runMechanicalFanIn({
+      task, worktree: fx.worktree, root: fx.repo, runId: `devredset-e2e-${tag}`, mergeTarget: "develop",
+      forceSuite: true, scriptsDir: path.join(REPO, "plugin", "scripts"),
+      slotBase: fx.slotBase, slotLib: SLOT_LIB, silenceMs: 500, ffMergeModule: FF_MERGE_MODULE,
+      suiteCapture: fx.capture, suiteLogFile: path.join(fx.base, "suite.log"),
+      suiteCommand,
+      baselineProvisionCommand: null,
+      scopedGateCommand: ["true"],
+      docCheckCommand: ["true"],
+    });
+    assert.equal(r.outcome, "red", `the verdict stays fail-closed (step=${r.step})`);
+    assert.equal(r.baselineEquivalence?.verdict?.kind, "not-evaluated", "no A/B was possible ⇒ not-evaluated");
+    return { r, fx };
+  };
+
+  // ① An infrastructure red: the log names NO failing test file (the 2026-12-14T19:40Z production shape,
+  //    where `# fail 0` and the only `passed=false` token sat in a PASSING test's display name).
+  const a = await runFixture("nofail", emit("boom: infrastructure died", 1));
+  assert.equal(a.r.failedTestFiles.reason, "no-failing-lines-in-suite-log");
+  const obsA = a.r.baselineEquivalence?.developRedObservation;
+  assert.equal(obsA?.state, "not-evaluated");
+  assert.equal(obsA?.reasonKind, "no-task-side-failures",
+    "zero failing lines is NOT 'failing lines I could not attribute' (硬规则 3b: two worlds, two tokens)");
+
+  // ② The sibling world: a failure line that names no test FILE (pseudo-stage `lint`) ⇒ the input is
+  //    unreadable ⇒ the pre-existing token is unchanged.
+  const b = await runFixture("unattrib", emit("not ok 1 - lint: 5 problems", 1));
+  assert.equal(b.r.failedTestFiles.reason, "failing-lines-unattributable-to-files");
+  const obsB = b.r.baselineEquivalence?.developRedObservation;
+  assert.equal(obsB?.state, "not-evaluated");
+  assert.equal(obsB?.reasonKind, "task-side-signatures-unevaluable",
+    "an unattributable failing line must keep the parser-defect token");
+  assert.notEqual(obsB?.reasonKind, obsA?.reasonKind, "the two worlds must not collapse into one token");
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1086,6 +1134,61 @@ test("AC1 (pure) — advanceDevelopRedReading: missing history starts at 1 (neve
   // Unparsable timestamps ⇒ age is null (⛔ not 0 — 0 is a real age).
   assert.equal(minutesBetween("not-a-date", "2026-12-11T00:00:00.000Z"), null);
   assert.equal(minutesBetween("2026-12-11T01:00:00.000Z", "2026-12-11T00:00:00.000Z"), null, "a reversed clock is unreadable");
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-baseline-fix-20261214t1839z — a red round with NO failing test line never observed develop
+//   Production reading: 2026-12-14T18:39Z / 19:40Z both wrote `not-evaluated` (task-side signatures
+//   "unattributable") ⇒ consecutiveNonClean 2 + age 61min ⇒ a `priority:p1` baseline-fix task was filed
+//   while the 18:13Z REAL evaluation had develop at `reds: 0` (clean). The two causes are separate:
+//     ① the false failing line (a ✔ test name quoting `__PERFILE__ … passed=false`) — fixed in the parser
+//        (`worker-fan-in-spec-attribution.test.mjs` pins it);
+//     ② the residual one pinned here — with the honest reading there are ZERO failing lines, i.e. the
+//        suite red is not a test-level failure, so NOT ONE baseline file ran: that round is not an
+//        observation of develop and must not advance the non-clean streak (nor claim clean).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+test("AC2 (streak axis) — `no-task-side-failures` CARRIES the streak; an unreadable input still ADVANCES it", () => {
+  const D = "5".repeat(40);
+  const SINCE = "2026-12-14T18:39:13.139Z";
+  const live = { consecutiveNonClean: 2, nonCleanSince: SINCE, ageMinutes: 0, state: "not-evaluated" };
+  // ① the carry: the count does NOT move (this round ran zero baseline files ⇒ not a new observation).
+  assert.deepEqual(carryDevelopRedReading(live, "2026-12-14T19:40:47.128Z"), {
+    consecutiveNonClean: 2, nonCleanSince: SINCE, ageMinutes: 61, state: "not-evaluated",
+  }, "a round that observed nothing must not push the streak across the threshold");
+  // ② ⛔ not zeroed either: only a CLEAN evaluation may zero it (硬规则 3b — no observation ≠ clean).
+  assert.notEqual(carryDevelopRedReading(live, "2026-12-14T19:40:47.128Z").consecutiveNonClean, 0);
+  // ③ 缺值 = 未查: no previous reading ⇒ no invented history.
+  assert.deepEqual(carryDevelopRedReading(null, "2026-12-14T19:40:47.128Z"), {
+    consecutiveNonClean: 1, nonCleanSince: "2026-12-14T19:40:47.128Z", ageMinutes: 0, state: "not-evaluated",
+  });
+
+  // ④ Negative control through the REAL write path: the SAME carrier + a genuinely unreadable input
+  //    (failing lines that resolve to no file) still advances the streak — the escalation signal stays.
+  const root = tmpRoot("streak-axis");
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(root, DEVELOP_RED_SET_REL), JSON.stringify({
+    develop: D, evaluatedAt: SINCE, state: "not-evaluated", reasonKind: "incomplete", reason: "fixture",
+    reds: [], reading: live, prioritySignal: developRedPrioritySignal(live, SINCE),
+  }), "utf8");
+  applyDevelopRedObservation({ root, observation: {
+    state: "not-evaluated", task: "gap-fixture-task", evaluatedAt: "2026-12-14T19:40:47.128Z",
+    reasonKind: "no-task-side-failures", reason: "suite log names no failing test line", develop: D,
+  } });
+  const carried = readDevelopRedSet(root).set;
+  assert.equal(carried.reading.consecutiveNonClean, 2, "the carrier must carry, not advance");
+  assert.equal(carried.reading.nonCleanSince, SINCE, "the streak origin is preserved");
+  assert.equal(carried.state, "not-evaluated", "no observation must never be written as clean");
+  assert.equal(carried.reasonKind, "no-task-side-failures");
+
+  applyDevelopRedObservation({ root, observation: {
+    state: "not-evaluated", task: "gap-fixture-task", evaluatedAt: "2026-12-14T20:10:47.128Z",
+    reasonKind: "task-side-signatures-unevaluable", reason: "no runnable failing-file set: failing-lines-unattributable-to-files",
+    develop: D,
+  } });
+  const advanced = readDevelopRedSet(root).set;
+  assert.equal(advanced.reading.consecutiveNonClean, 3, "an UNREADABLE task-side reading is still an escalation");
+  assert.equal(advanced.reading.nonCleanSince, SINCE);
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("AC1 (runnable command) — `--develop-red-reading` prints the reading from the REAL carrier, read-only", () => {
