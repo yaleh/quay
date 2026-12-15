@@ -8,7 +8,7 @@
 // documented contract rather than registering a tool that always errors).
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
 import { createBacklogClient } from "./backlog-client.ts";
 import { readManifest } from "./manifest.ts";
@@ -114,7 +114,11 @@ export async function startMcpServer({ tasksDir }: { tasksDir: string }): Promis
     async () => ({ isError: true, content: [{ type: "text", text: ADR_UNSUPPORTED }] })
   );
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  // Connect + stdin-EOF shutdown live in the ONE shared bootstrap (also used by Core,
+  // quay-native and quay-github). This Provider was the copy that drifted: it kept the bare
+  // connect and never got the gap-suite-speedup EOF shutdown, so a disconnected quay-backlog
+  // server could only exit via the SDK client's 2s SIGTERM. Routing the tail through the shared
+  // bootstrap is what makes that drift unrepeatable.
+  await connectStdioServer(server);
   console.error(`quay-backlog mcp: serving read-only tasks from ${tasksDir}`);
 }

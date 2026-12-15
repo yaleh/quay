@@ -10,7 +10,7 @@
 // follow-up, not part of this file's current scope.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
 import { createGithubClient, CREATE_SENTINEL_ID } from "./github-client.ts";
 import { readManifest } from "./manifest.ts";
@@ -352,20 +352,10 @@ export async function startMcpServer({ owner, repo }: { owner: string; repo: str
     async () => ({ isError: true, content: [{ type: "text" as const, text: GOAL_UNSUPPORTED }] })
   );
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  // Connect + stdin-EOF shutdown live in the ONE shared bootstrap (also used by Core,
+  // quay-native and quay-backlog) so no Provider can silently drift out of it. It matters most
+  // here: a `gh` child spawned mid-call is exactly the live handle that would otherwise keep the
+  // event loop alive past disconnect and get orphaned by the SDK client's 2s SIGTERM.
+  await connectStdioServer(server);
   console.error(`quay-github mcp: serving tasks from github.com/${owner}/${repo} (read + write: create/edit)`);
-
-  // gap-suite-speedup (task gap-suite-speedup): when the client disconnects
-  // (stdin EOF), close the transport so the process exits promptly. The SDK
-  // StdioServerTransport only watches stdin for 'data'/'error', never
-  // 'end'/'close' — so a disconnected server whose event loop still holds a
-  // live handle (e.g. a `gh` child spawned mid-call) would otherwise never
-  // drain, and an SDK client's StdioClientTransport.close() would fall back
-  // to its 2s SIGTERM timeout (orphaning the `gh` child). Closing the
-  // transport on stdin EOF drains those handles so the process exits on its
-  // own. No behavior change to serving: this only makes shutdown prompt.
-  process.stdin.on("close", () => {
-    void transport.close();
-  });
 }
