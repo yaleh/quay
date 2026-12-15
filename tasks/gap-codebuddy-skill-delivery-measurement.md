@@ -55,3 +55,11 @@ resume n/a：纯测量与文件产出，无长跑作业或外部资源；证据�
 - `plugin/scripts/codebuddy-probe-lib.ts`
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/codebuddy-skill-delivery-probe.test.mjs` (new)
+
+## Blocker
+
+**2026-12-15T15:20:22.135Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：2dac7b11-1ab5-47a7-9351-c0a2570cb49f
