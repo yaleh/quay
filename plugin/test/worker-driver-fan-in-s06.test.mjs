@@ -250,7 +250,16 @@ test("AC1 (gap-fan-in-token-gate-version-mismatch-self-lock) — 每任务新进
   // gap-goal-branch-dispatch-wiring-and-task-fan-in：spawn 调用现在多带 mergeTarget（SPEC-goal-branch
   // §4.3 的落地目标解析）——断言放宽为「以同一调用点 spawn fresh 进程」的形状，⛔ 不钉死单行文本
   // （与 fan-in-driver-mechanical-orchestration.test.mjs 同款修法，硬规则 5b：一次修全所有兄弟实例）。
-  assert.match(src, /mechResult = await spawnMechanicalFanIn\(\{[\s\S]{0,200}?task: taskId, worktree: paths\[0\], root: rootDir, runId[\s\S]{0,200}?\}\)/, "finishAsync spawns a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn)");
+  // gap-goal918-firstlanding-...：收尾流水线改为 runFanInWithInRoundRetry（轮内重试），spawn 调用点从
+  // `mechResult = await spawnMechanicalFanIn({…})` 变成该包装器的 **runner 缺省值** ⇒ 断言按【位置】
+  // 读 finishAsync 那一段：缺省 runner 必须仍是 fresh 进程 spawn，且该段内没有 in-process 调用
+  // （⛔ 不是删断言、也不是把新文本再钉死一次——gap-goal-branch 的那次修法同款）。
+  const finishSrc = src.slice(
+    src.lastIndexOf("const sc = acShortCircuitVerdict(paths[0], taskId);"),
+    src.indexOf("finish(code, signal, spawnErr"),
+  );
+  assert.match(finishSrc, /runner: fanInRunner \?\? spawnMechanicalFanIn/, "finishAsync spawns a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn)");
+  assert.ok(!finishSrc.includes("runMechanicalFanIn("), "finishAsync never runs the fan-in in-process (⛔ in-process runMechanicalFanIn)");
   assert.match(fanSrc, /const entry = kernelSiblingArgv\("worker-driver\.ts"\)/, "spawnMechanicalFanIn anchors the executor at the kernel install location (⛔ opts.root/plugin/scripts/worker-driver.ts — gap-plugin-root-resolution-remaining-callsites-round2)");
   assert.match(fanSrc, /process\.execPath, \.\.\.entry,\s*\n\s*"--mechanical-fan-in"/, "the fresh process is node <kernel-sibling>/worker-driver.(ts|js) --mechanical-fan-in");
   assert.match(src, /if \(mechanicalFanIn\) \{\s*\n\s*const task = tasks\[0\]/, "--mechanical-fan-in mode exists in main()");
