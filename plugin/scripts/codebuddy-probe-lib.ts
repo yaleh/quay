@@ -31,9 +31,10 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 export type Verdict = 'passed' | 'failed' | 'not-evaluated';
 
@@ -65,6 +66,9 @@ export interface InvocationRecord {
   homeDir: string | null;
   configDir: string | null;
   blockedModelBaseUrl: string | null;
+  /** The base URL the spawn ACTUALLY ran with (equals `blockedModelBaseUrl` unless a caller
+   *  overrode the endpoint on purpose, e.g. the skill-delivery probe's loopback capture server). */
+  modelBaseUrl: string | null;
   exit: number | null;
   signal: string | null;
   error: string | null;
@@ -161,24 +165,126 @@ export function runCodebuddy(opts: {
   const error = r.error ? String((r.error as NodeJS.ErrnoException).code ?? r.error.message ?? r.error) : null;
   const stdout = r.stdout ?? '';
   const stderr = r.stderr ?? '';
-  const record: InvocationRecord = {
-    seq: opts.log.length + 1,
+  const record: InvocationRecord = recordFor(
+    opts,
+    env,
+    opts.log.length + 1,
+    r.status,
+    r.signal ?? null,
+    error,
+    started,
+    stdout,
+    stderr,
+  );
+  opts.log.push(record);
+  return { status: r.status, signal: r.signal ?? null, error, stdout, stderr, record };
+}
+
+/**
+ * The invocation record, built from the EFFECTIVE env. `blockedModelBaseUrl` keeps its historical
+ * meaning (the address this lib forces) so the two Phase 0 probes' `noModelCalls` proof does not
+ * change; `modelBaseUrl` is what the spawn ACTUALLY saw, which is the only honest reading for a
+ * caller that overrides the endpoint on purpose (the skill-delivery probe points it at a loopback
+ * capture server — 硬规则 4c: the value must survive every layer to the place that reads it).
+ */
+function recordFor(
+  opts: { bin: string; args: string[]; cwd: string; iso: Isolation },
+  env: NodeJS.ProcessEnv,
+  seq: number,
+  status: number | null,
+  signal: string | null,
+  error: string | null,
+  started: number,
+  stdout: string,
+  stderr: string,
+): InvocationRecord {
+  return {
+    seq,
     at: new Date().toISOString(),
     argv: [...opts.args],
     cwd: opts.cwd,
     homeDir: opts.iso.homeDir,
     configDir: opts.iso.configDir,
     blockedModelBaseUrl: BLOCKED_MODEL_BASE_URL,
-    exit: r.status,
-    signal: r.signal ?? null,
+    modelBaseUrl: env.CODEBUDDY_BASE_URL ?? null,
+    exit: status,
+    signal,
     error,
     durationMs: Date.now() - started,
     stdoutBytes: Buffer.byteLength(stdout),
     stderrBytes: Buffer.byteLength(stderr),
     modelCapable: isModelCapableArgv(opts.args),
   };
-  opts.log.push(record);
-  return { status: r.status, signal: r.signal ?? null, error, stdout, stderr, record };
+}
+
+/**
+ * The ASYNC twin of `runCodebuddy`, for the one caller that must serve a request WHILE the CLI
+ * runs: `spawnSync` blocks this process's event loop, so an in-process capture endpoint could never
+ * answer. Same isolation, same invocation record, same "ENOENT is a reading, not a throw" contract.
+ */
+export function runCodebuddyAsync(opts: {
+  bin: string;
+  args: string[];
+  cwd: string;
+  iso: Isolation;
+  extraEnv?: Record<string, string>;
+  timeoutMs: number;
+  log: InvocationRecord[];
+}): Promise<RunOutcome> {
+  const env = isolatedEnv(opts.iso, opts.extraEnv);
+  const started = Date.now();
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timedOut = false;
+    const finish = (status: number | null, signal: string | null, error: string | null) => {
+      if (settled) return;
+      settled = true;
+      const record: InvocationRecord = recordFor(
+        opts,
+        env,
+        opts.log.length + 1,
+        status,
+        signal,
+        error,
+        started,
+        stdout,
+        stderr,
+      );
+      opts.log.push(record);
+      resolve({ status, signal, error, stdout, stderr, record });
+    };
+    let child: import('node:child_process').ChildProcess;
+    try {
+      child = spawn(opts.bin, opts.args, { cwd: opts.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      finish(null, null, String((err as NodeJS.ErrnoException).code ?? (err as Error).message));
+      return;
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+    }, opts.timeoutMs);
+    child.stdout?.on('data', (d: Buffer) => {
+      stdout += d.toString();
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      stderr += d.toString();
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      finish(null, null, String((err as NodeJS.ErrnoException).code ?? err.message));
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      finish(code, signal ?? null, timedOut ? 'ETIMEDOUT' : null);
+    });
+  });
 }
 
 export function parseVersion(raw: string): string | null {
@@ -653,4 +759,608 @@ export function verdictFrom(states: Verdict[]): Verdict {
   if (states.includes('failed')) return 'failed';
   if (states.length === 0 || states.includes('not-evaluated')) return 'not-evaluated';
   return 'passed';
+}
+
+// ── SKILL DELIVERY: the package, the install tree, the list, the model boundary ──────────────────
+//
+// Task gap-codebuddy-skill-delivery-measurement. Phase 0 measured the MCP path only; these
+// primitives measure the SKILL path (M1 manifest validation → M6 MCP coexistence) on CodeBuddy
+// 2.191.2 (measured 2026-12-15). Every reading below is produced by the CLI itself or by the
+// client's OWN request; none is inferred from a sibling reading (硬规则 3b).
+
+/** One portable skill as declared by `plugin/hosts.json` `portableSkills` — the SINGLE source of
+ *  truth for "which 12 skills is this delivery about". ⛔ No hand-copied name list: a second copy
+ *  would drift silently (硬规则 5b). */
+export interface PortableSkill {
+  /** The skill directory name under `plugin/skills/` (also the name CodeBuddy lists). */
+  name: string;
+  /** Optional package name override (`init` ships as `quay-init`); the DELIVERED directory name is
+   *  still `name` — measured: the package's `skills: ["./skills/<name>"]` entry wins. */
+  packageName: string | null;
+}
+
+export interface PortableSkillsReading {
+  path: string;
+  present: boolean;
+  readable: boolean;
+  parseError: string | null;
+  skills: PortableSkill[];
+  state: 'read' | 'not-evaluated';
+  reason: string | null;
+}
+
+/** Read `portableSkills` out of `plugin/hosts.json`. A missing/unparsable/empty list is its OWN
+ *  state — never an empty skill set that renders as "the delivery has nothing to deliver". */
+export function readPortableSkills(hostsJsonPath: string): PortableSkillsReading {
+  const base: PortableSkillsReading = {
+    path: hostsJsonPath,
+    present: false,
+    readable: false,
+    parseError: null,
+    skills: [],
+    state: 'not-evaluated',
+    reason: null,
+  };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(hostsJsonPath, 'utf8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return {
+      ...base,
+      present: code !== 'ENOENT',
+      reason: `${hostsJsonPath}: ${code === 'ENOENT' ? 'absent' : String(code ?? (err as Error).message)} — the portable skill set cannot be read, so no delivery can be measured`,
+    };
+  }
+  let doc: { portableSkills?: unknown };
+  try {
+    doc = JSON.parse(raw) as typeof doc;
+  } catch (err) {
+    return { ...base, present: true, readable: true, parseError: `not JSON: ${(err as Error).message}`, reason: `${hostsJsonPath} is not JSON` };
+  }
+  const list = Array.isArray(doc.portableSkills) ? doc.portableSkills : null;
+  if (list === null) {
+    return { ...base, present: true, readable: true, reason: `${hostsJsonPath} has no portableSkills array — the delivery has no declared skill set` };
+  }
+  const skills: PortableSkill[] = [];
+  const reasons: string[] = [];
+  for (const [i, entry] of list.entries()) {
+    const e = entry as { name?: unknown; packageName?: unknown };
+    if (typeof e?.name !== 'string' || e.name.trim() === '') {
+      reasons.push(`portableSkills[${i}] has no string \`name\``);
+      continue;
+    }
+    skills.push({ name: e.name.trim(), packageName: typeof e.packageName === 'string' ? e.packageName : null });
+  }
+  if (reasons.length > 0 || skills.length === 0) {
+    return { ...base, present: true, readable: true, skills, reason: `portableSkills is unusable: ${reasons.join('; ') || 'empty'}` };
+  }
+  return { ...base, present: true, readable: true, skills, state: 'read', reason: null };
+}
+
+export interface SkillPackageSpec {
+  /** Package (plugin) name written into `.codebuddy-plugin/plugin.json`. */
+  pluginName: string;
+  version: string;
+  description: string;
+  /** Sources copied verbatim to `<packageDir>/skills/<name>/SKILL.md`. */
+  skills: Array<{ name: string; sourcePath: string | null; skillMd?: string }>;
+  /** Written verbatim to `<packageDir>/.mcp.json` when present. */
+  mcpServers?: Record<string, unknown> | null;
+  /** Extra keys merged into the plugin manifest (probe-only, e.g. a deliberately broken `skills`). */
+  manifestExtra?: Record<string, unknown>;
+}
+
+export interface SkillPackageReading {
+  packageDir: string;
+  manifestPath: string;
+  manifest: Record<string, unknown>;
+  skillEntries: string[];
+  skillFiles: Array<{ name: string; path: string; bytes: number | null; sha256: string | null; missing: boolean }>;
+  mcpConfigPath: string | null;
+  errors: string[];
+}
+
+/** Build a minimal but REAL CodeBuddy package: `.codebuddy-plugin/plugin.json` whose `skills` is an
+ *  explicit path array, one `skills/<name>/SKILL.md` per skill, and (optionally) a root `.mcp.json`.
+ *  The text is copied from the given sources so the measured descriptions are the real ones. */
+export function buildSkillPackage(dir: string, spec: SkillPackageSpec): SkillPackageReading {
+  const packageDir = path.join(dir, 'package');
+  const manifestPath = path.join(packageDir, '.codebuddy-plugin', 'plugin.json');
+  const errors: string[] = [];
+  fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+  const skillEntries: string[] = [];
+  const skillFiles: SkillPackageReading['skillFiles'] = [];
+  for (const skill of spec.skills) {
+    const targetDir = path.join(packageDir, 'skills', skill.name);
+    fs.mkdirSync(targetDir, { recursive: true });
+    const target = path.join(targetDir, 'SKILL.md');
+    let text: string | null = null;
+    if (typeof skill.skillMd === 'string') {
+      text = skill.skillMd;
+    } else if (skill.sourcePath) {
+      try {
+        text = fs.readFileSync(skill.sourcePath, 'utf8');
+      } catch (err) {
+        errors.push(`${skill.sourcePath}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
+      }
+    }
+    if (text === null) {
+      skillFiles.push({ name: skill.name, path: target, bytes: null, sha256: null, missing: true });
+      continue;
+    }
+    fs.writeFileSync(target, text);
+    skillFiles.push({ name: skill.name, path: target, bytes: Buffer.byteLength(text), sha256: crypto.createHash('sha256').update(text).digest('hex'), missing: false });
+    skillEntries.push(`./skills/${skill.name}`);
+  }
+  const manifest: Record<string, unknown> = {
+    name: spec.pluginName,
+    version: spec.version,
+    description: spec.description,
+    skills: skillEntries,
+    ...(spec.manifestExtra ?? {}),
+  };
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  let mcpConfigPath: string | null = null;
+  if (spec.mcpServers) {
+    mcpConfigPath = path.join(packageDir, '.mcp.json');
+    fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers: spec.mcpServers }, null, 2)}\n`);
+  }
+  return { packageDir, manifestPath, manifest, skillEntries, skillFiles, mcpConfigPath, errors };
+}
+
+/** Rewrite a built package's `skills` array — the M1 negative control ("does `plugin validate`
+ *  check that the directories EXIST?"). */
+export function rewritePackageSkills(reading: SkillPackageReading, entries: string[]): { manifestPath: string; skills: string[] } {
+  const manifest = { ...reading.manifest, skills: entries };
+  fs.writeFileSync(reading.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  return { manifestPath: reading.manifestPath, skills: entries };
+}
+
+export interface ManifestValidationReading {
+  exit: number | null;
+  signal: string | null;
+  error: string | null;
+  /** `valid` from the CLI's own JSON, or null when no parsable object was printed. */
+  valid: boolean | null;
+  type: string | null;
+  manifestPath: string | null;
+  rawStdout: string;
+  rawStderr: string;
+}
+
+/** Parse `codebuddy plugin validate <pkg>` — measured shape (2.191.2, 2026-12-15):
+ *    `Validating plugin manifest: <path>` then `✔ Validation passed` then a JSON object
+ *    `{"path":…,"valid":true,"type":"plugin"}`. The JSON is the reading; the ✔ is not. */
+export function parseManifestValidation(stdout: string, stderr = ''): ManifestValidationReading {
+  let parsed: { valid?: unknown; type?: unknown; path?: unknown } | null = null;
+  const start = stdout.indexOf('{');
+  if (start >= 0) {
+    try {
+      parsed = JSON.parse(stdout.slice(start, stdout.lastIndexOf('}') + 1)) as typeof parsed;
+    } catch {
+      parsed = null;
+    }
+  }
+  return {
+    exit: null,
+    signal: null,
+    error: null,
+    valid: typeof parsed?.valid === 'boolean' ? parsed.valid : null,
+    type: typeof parsed?.type === 'string' ? parsed.type : null,
+    manifestPath: typeof parsed?.path === 'string' ? parsed.path : null,
+    rawStdout: stdout,
+    rawStderr: stderr,
+  };
+}
+
+export interface InstalledSkillTree {
+  configDir: string;
+  /** `<configDir>/plugins/cache/<marketplace>/<plugin>/<version>` roots that exist. */
+  cacheRoots: string[];
+  /** Every `skills/<name>/SKILL.md` under a cache root, as absolute paths (sorted). */
+  skillFiles: string[];
+  skillNames: string[];
+  count: number;
+  /** sha256 over `relativePath\0fileSha256\n` for every file under the cache roots (sorted). */
+  treeSha256: string | null;
+  entryCount: number;
+  errors: string[];
+}
+
+function walkFiles(root: string, out: string[], errors: string[], depth = 0): void {
+  if (depth > 24) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch (err) {
+    errors.push(`${root}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
+    return;
+  }
+  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const p = path.join(root, e.name);
+    if (e.isDirectory()) {
+      walkFiles(p, out, errors, depth + 1);
+      continue;
+    }
+    if (e.isFile()) out.push(p);
+  }
+}
+
+/** Read the INSTALLED skill tree out of an isolated config dir — the M2 direct reading. */
+export function readInstalledSkillTree(configDir: string): InstalledSkillTree {
+  const errors: string[] = [];
+  const pluginRoot = path.join(configDir, 'plugins');
+  const cacheDir = path.join(pluginRoot, 'cache');
+  const cacheRoots: string[] = [];
+  try {
+    for (const marketplace of fs.readdirSync(cacheDir, { withFileTypes: true })) {
+      if (!marketplace.isDirectory()) continue;
+      const mDir = path.join(cacheDir, marketplace.name);
+      for (const plugin of fs.readdirSync(mDir, { withFileTypes: true })) {
+        if (!plugin.isDirectory()) continue;
+        const pDir = path.join(mDir, plugin.name);
+        for (const version of fs.readdirSync(pDir, { withFileTypes: true })) {
+          if (version.isDirectory()) cacheRoots.push(path.join(pDir, version.name));
+        }
+      }
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') errors.push(`${cacheDir}: ${String(code ?? (err as Error).message)}`);
+  }
+  const files: string[] = [];
+  for (const root of cacheRoots) walkFiles(root, files, errors);
+  const skillFiles = files.filter((f) => /(^|[/\\])skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(f)).sort();
+  const skillNames = [...new Set(skillFiles.map((f) => path.basename(path.dirname(f))))].sort();
+  const h = crypto.createHash('sha256');
+  for (const f of files.sort()) {
+    const rel = path.relative(cacheDir, f);
+    h.update(`${rel}\0${sha256File(f) ?? 'UNREADABLE'}\n`);
+  }
+  return {
+    configDir,
+    cacheRoots,
+    skillFiles,
+    skillNames,
+    count: skillFiles.length,
+    treeSha256: cacheRoots.length > 0 ? h.digest('hex') : null,
+    entryCount: files.length,
+    errors,
+  };
+}
+
+export interface SkillListEntry {
+  /** The name as LISTED. A conflict across marketplaces is rendered `<plugin>:<skill>`. */
+  name: string;
+  /** The bare skill name (`<plugin>:` prefix stripped), i.e. what `Skill({skill})` takes. */
+  skillName: string;
+  pluginName: string | null;
+  description: string;
+  descriptionChars: number;
+  /** The client's own truncation marker (`…`) — the description budget was applied. */
+  truncated: boolean;
+  /** The group heading the entry was printed under (e.g. `skills from plugin: <mkt> / <plugin>`). */
+  group: string | null;
+  raw: string;
+}
+
+export interface SkillListReading {
+  /** `<available_skills>` was present in the Skill tool description. */
+  blockPresent: boolean;
+  groups: Array<{ label: string; kind: 'builtin' | 'plugin' | 'other'; marketplace: string | null; plugin: string | null }>;
+  entries: SkillListEntry[];
+  names: string[];
+  skillNames: string[];
+  blockChars: number;
+  /** Same bare skill name under TWO different marketplaces ⇒ a visible conflict (never silent). */
+  conflicts: Array<{ skillName: string; listed: string[]; marketplaces: string[] }>;
+  raw: string | null;
+  reason: string | null;
+}
+
+/**
+ * Parse the `<available_skills>` block of the `Skill` tool description — the ONLY direct reading of
+ * in-session skill discovery. Measured shape (CodeBuddy 2.191.2, 2026-12-15):
+ *   `<available_skills>`
+ *   `skills under folder: (built-in)`
+ *   `- loop: <description>`
+ *   `skills from plugin: <marketplaceId> / <pluginName>`
+ *   `- <skill>: <description>`           (one marketplace)
+ *   `- <plugin>:<skill>: <description>`  (a name supplied by TWO marketplaces)
+ * A description longer than the per-skill cap ends with `…` — that is the budget reading, and it is
+ * kept as a boolean so "capped" and "not capped" can never be confused for one another.
+ */
+export function parseSkillList(toolDescription: string): SkillListReading {
+  const start = toolDescription.indexOf('<available_skills>');
+  const end = toolDescription.indexOf('</available_skills>');
+  if (start < 0) {
+    return { blockPresent: false, groups: [], entries: [], names: [], skillNames: [], blockChars: 0, conflicts: [], raw: null, reason: 'the Skill tool description carries no <available_skills> block' };
+  }
+  const block = toolDescription.slice(start + '<available_skills>'.length, end < 0 ? undefined : end);
+  const groups: SkillListReading['groups'] = [];
+  const entries: SkillListEntry[] = [];
+  let currentGroup: SkillListReading['groups'][number] | null = null;
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (!line.startsWith('- ')) {
+      const plugin = line.match(/^skills from plugin:\s*(\S+)\s*\/\s*(.+)$/);
+      if (plugin) {
+        currentGroup = { label: line, kind: 'plugin', marketplace: plugin[1], plugin: plugin[2].trim() };
+        groups.push(currentGroup);
+        continue;
+      }
+      if (/^skills under folder:/.test(line)) {
+        currentGroup = { label: line, kind: 'builtin', marketplace: null, plugin: null };
+        groups.push(currentGroup);
+        continue;
+      }
+      currentGroup = { label: line, kind: 'other', marketplace: null, plugin: null };
+      groups.push(currentGroup);
+      continue;
+    }
+    const body = line.slice(2);
+    const idx = body.indexOf(': ');
+    const name = (idx >= 0 ? body.slice(0, idx) : body).trim();
+    const description = idx >= 0 ? body.slice(idx + 2) : '';
+    const qualified = name.includes(':') ? name.slice(0, name.indexOf(':')) : null;
+    entries.push({
+      name,
+      skillName: qualified === null ? name : name.slice(name.indexOf(':') + 1),
+      pluginName: qualified,
+      description,
+      descriptionChars: description.length,
+      truncated: description.endsWith('…'),
+      group: currentGroup?.label ?? null,
+      raw: line,
+    });
+  }
+  const bySkill = new Map<string, SkillListEntry[]>();
+  for (const e of entries) {
+    const list = bySkill.get(e.skillName) ?? [];
+    list.push(e);
+    bySkill.set(e.skillName, list);
+  }
+  const conflicts: SkillListReading['conflicts'] = [];
+  for (const [skillName, list] of bySkill) {
+    if (list.length < 2) continue;
+    conflicts.push({
+      skillName,
+      listed: list.map((e) => e.name),
+      marketplaces: list.map((e) => e.group ?? '(ungrouped)'),
+    });
+  }
+  return {
+    blockPresent: true,
+    groups,
+    entries,
+    names: entries.map((e) => e.name),
+    skillNames: [...bySkill.keys()].sort(),
+    blockChars: block.length,
+    conflicts,
+    raw: block,
+    reason: null,
+  };
+}
+
+export interface CapturedExchange {
+  seq: number;
+  at: string;
+  method: string;
+  url: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+  /** The body parsed as JSON, or null when it is not JSON (never silently dropped). */
+  parsed: Record<string, unknown> | null;
+  replyKind: 'text' | 'tool-call';
+}
+
+export interface ScriptedReply {
+  kind: 'text' | 'tool-call';
+  text?: string;
+  toolName?: string;
+  /** JSON-encoded arguments string (`{"skill":"execute"}`). */
+  toolArgs?: string;
+  toolCallId?: string;
+}
+
+export interface CaptureModelServer {
+  url: string;
+  port: number;
+  exchanges: CapturedExchange[];
+  close(): Promise<void>;
+}
+
+/**
+ * A LOOPBACK, OpenAI-compatible model endpoint that RECORDS every request and replies with a
+ * scripted SSE stream. This is how the probe reads what the CLIENT puts on the wire (the skill list
+ * and its description budget) without contacting any provider: the endpoint is `127.0.0.1`, and the
+ * captured body IS the client's own request (硬规则 4 — a reading, not a claim).
+ *
+ * ⛔ SSE, not a plain JSON body: measured 2.191.2 — the request carries `stream: true`, and a
+ * non-SSE reply is rejected by the client ("Model returned no valid response"), which would leave
+ * the tool-call arm unmeasured.
+ */
+export function startCaptureModelServer(opts: { replies: ScriptedReply[]; host?: string }): Promise<CaptureModelServer> {
+  const exchanges: CapturedExchange[] = [];
+  const replies = opts.replies.length > 0 ? opts.replies : [{ kind: 'text' as const, text: 'ok' }];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d: Buffer) => {
+      body += d.toString();
+    });
+    req.on('end', () => {
+      const seq = exchanges.length + 1;
+      const reply = replies[Math.min(seq - 1, replies.length - 1)];
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(body) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+      exchanges.push({
+        seq,
+        at: new Date().toISOString(),
+        method: req.method ?? '',
+        url: req.url ?? '',
+        headers: req.headers,
+        body,
+        parsed,
+        replyKind: reply.kind,
+      });
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      const base = { id: `chatcmpl-probe-${seq}`, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: 'quay-probe-capture' };
+      const chunk = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+      if (reply.kind === 'tool-call') {
+        res.write(chunk({
+          ...base,
+          choices: [{
+            index: 0,
+            delta: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{
+                index: 0,
+                id: reply.toolCallId ?? 'call_probe_1',
+                type: 'function',
+                function: { name: reply.toolName ?? 'Skill', arguments: reply.toolArgs ?? '{}' },
+              }],
+            },
+            finish_reason: null,
+          }],
+        }));
+        res.write(chunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }));
+      } else {
+        res.write(chunk({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content: reply.text ?? 'ok' }, finish_reason: null }] }));
+        res.write(chunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
+      }
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+  });
+  const host = opts.host ?? '127.0.0.1';
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, host, () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
+      resolve({
+        url: `http://${host}:${port}`,
+        port,
+        exchanges,
+        close: () => new Promise<void>((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+export interface ToolDescriptionReading {
+  found: boolean;
+  toolNames: string[];
+  description: string | null;
+  reason: string | null;
+}
+
+/** Read the `Skill` tool's description out of a captured request body. Handles both the OpenAI
+ *  (`tools[].function.{name,description}`) and the flat (`tools[].{name,description}`) shapes —
+ *  measured 2.191.2 sends the former; the flat arm is kept because guessing one shape and calling a
+ *  mismatch "no skill list" is exactly 硬规则 3b. */
+export function readSkillToolDescription(payload: unknown): ToolDescriptionReading {
+  const tools = (payload as { tools?: unknown })?.tools;
+  if (!Array.isArray(tools)) {
+    return { found: false, toolNames: [], description: null, reason: 'the captured request body carries no tools[] array' };
+  }
+  const names: string[] = [];
+  for (const entry of tools) {
+    const e = entry as { name?: unknown; description?: unknown; function?: { name?: unknown; description?: unknown } };
+    const name = typeof e?.function?.name === 'string' ? e.function.name : typeof e?.name === 'string' ? e.name : null;
+    if (name === null) continue;
+    names.push(name);
+    if (name !== 'Skill') continue;
+    const description = typeof e?.function?.description === 'string' ? e.function.description : typeof e?.description === 'string' ? e.description : null;
+    return { found: true, toolNames: names, description, reason: description === null ? 'the Skill tool carries no description' : null };
+  }
+  return { found: false, toolNames: names, description: null, reason: `no tool named Skill in the captured request (tools: ${names.join(', ') || 'none'})` };
+}
+
+export interface ToolResultReading {
+  found: boolean;
+  role: string | null;
+  chars: number | null;
+  /** The tool result's text, verbatim (kept so a caller can hash/measure it). */
+  text: string | null;
+  reason: string | null;
+}
+
+/** Read the LAST tool-result message out of a captured request body — the SKILL BODY the client
+ *  actually re-sent (the only direct reading of "was the body truncated by a hard cap?"). */
+export function readLastToolResult(payload: unknown): ToolResultReading {
+  const messages = (payload as { messages?: unknown })?.messages;
+  if (!Array.isArray(messages)) return { found: false, role: null, chars: null, text: null, reason: 'the captured request body carries no messages[] array' };
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i] as { role?: unknown; content?: unknown };
+    if (m?.role !== 'tool') continue;
+    const content = m.content;
+    const text = typeof content === 'string' ? content : content === null || content === undefined ? null : JSON.stringify(content);
+    return { found: true, role: 'tool', chars: text === null ? 0 : text.length, text, reason: null };
+  }
+  return { found: false, role: null, chars: null, text: null, reason: 'no role:"tool" message in the captured request' };
+}
+
+/** A bounded recursive fingerprint of a directory TREE (path → sha256). Used to prove the real
+ *  user config is untouched: `fingerprintPaths` reads the four config FILES, this reads everything
+ *  under a directory, which is what AC7 asks for (`~/.codebuddy/plugins` byte-identical). */
+export interface TreeFingerprint {
+  root: string;
+  exists: boolean;
+  files: Record<string, { size: number; sha256: string | null }>;
+  entryCount: number;
+  truncated: boolean;
+  error: string | null;
+}
+
+export function fingerprintTree(root: string, limit = 20_000): TreeFingerprint {
+  const files: TreeFingerprint['files'] = {};
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(root);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return { root, exists: false, files, entryCount: 0, truncated: false, error: code === 'ENOENT' ? null : String(code ?? (err as Error).message) };
+  }
+  if (!st.isDirectory()) {
+    return { root, exists: true, files, entryCount: 0, truncated: false, error: 'not a directory' };
+  }
+  const all: string[] = [];
+  walkFiles(root, all, [], 0);
+  const truncated = all.length > limit;
+  for (const f of all.slice(0, limit)) {
+    let size = 0;
+    try {
+      size = fs.statSync(f).size;
+    } catch {
+      size = 0;
+    }
+    files[path.relative(root, f)] = { size, sha256: size <= HASH_SIZE_LIMIT ? sha256File(f) : null };
+  }
+  return { root, exists: true, files, entryCount: all.length, truncated, error: null };
+}
+
+export function diffTrees(before: TreeFingerprint, after: TreeFingerprint): string[] {
+  const diffs: string[] = [];
+  if (before.exists !== after.exists) diffs.push(`${before.root}: exists ${before.exists} -> ${after.exists}`);
+  if (before.entryCount !== after.entryCount) diffs.push(`${before.root}: entryCount ${before.entryCount} -> ${after.entryCount}`);
+  const keys = new Set([...Object.keys(before.files), ...Object.keys(after.files)]);
+  for (const k of [...keys].sort()) {
+    const a = before.files[k];
+    const b = after.files[k];
+    if (!a || !b) {
+      diffs.push(`${k}: ${a ? 'removed' : 'added'}`);
+      continue;
+    }
+    if (a.size !== b.size) diffs.push(`${k}: size ${a.size} -> ${b.size}`);
+    if (a.sha256 !== b.sha256) diffs.push(`${k}: sha256 ${a.sha256} -> ${b.sha256}`);
+  }
+  return diffs;
 }
