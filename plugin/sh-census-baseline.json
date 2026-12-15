@@ -742,8 +742,24 @@
         "duplicateCopies": "0 — unchanged."
       },
       "structural": "plugin/scripts/resource-gate.sh 417 -> 425 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-15 (gap-codebuddy-skill-delivery-measurement)",
+      "from": {
+        "embeddedInterpreterLines": 6955,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6958,
+        "duplicateCopies": 0
+      },
+      "why": "UPWARD re-anchor (+3) — the CodeBuddy skill-delivery gate needs an entry point a human/session can run (bash plugin/scripts/codebuddy-skill-delivery-probe.sh), and the repo's thin-forwarder convention is `exec node --no-warnings --experimental-strip-types <sibling>.ts \"$@\"`. That is an embedded `node` at a command position, so the wrapper is 3 code lines on this axis. The measurement itself lives in the .ts sibling (no embedded interpreter).",
+      "attribution": {
+        "embeddedInterpreterLines": "+3 = plugin/scripts/codebuddy-skill-delivery-probe.sh 0 -> 3 code lines, embedded [node] on the new side only; the checker --json files[] reports {path: plugin/scripts/codebuddy-skill-delivery-probe.sh, codeLines: 3, embedded: [node], tsTwin: true}. `git diff --name-status -- *.sh` names exactly that one file in this task, residual=0.",
+        "duplicateCopies": "0 -> 0: no new same-basename copy (the wrapper delegates to a .ts sibling, which the duplicate axis does not count; symlinkedCopies stays 61)"
+      }
     }
   ],
-  "embeddedInterpreterLines": 6955,
+  "embeddedInterpreterLines": 6958,
   "duplicateCopies": 0
 }

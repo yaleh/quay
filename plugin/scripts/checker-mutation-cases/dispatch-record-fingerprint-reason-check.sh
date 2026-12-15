@@ -30,11 +30,30 @@ manager 在时的当前倾向：本阶段 AC54–AC57 相关任务优先。
 维护者：manager（负责更新覆盖段）。
 EOF
 
+# ── capture, DON'T swallow (tasks/gap-checker-mutation-precondition-three-state, Plan 3) ─────────────
+# ⛔ These two helpers used to end with `>/dev/null 2>&1`. A node child that DIED (V8's
+# `FatalProcessOutOfMemory`, `Failed to reserve virtual memory`, an assertion) then left the CI log
+# with only the shell's `Aborted (core dumped)` line — the crash's FIRST line, the only reading that
+# says WHY, was discarded by this case. The capture keeps each subprocess's stdout+stderr; on a
+# NON-ZERO exit the last ${TAIL_LINES} lines go to stderr, which the mutation runner captures and
+# streams into the static-phase log. The exit code still drives this case's own protocol ($?), so
+# nothing about the pass/stayed-green/always-red vocabulary changes.
+TAIL_LINES=20
+run_captured() {
+  local out rc=0
+  out="$("$@" 2>&1)" || rc=$?
+  if [ "${rc}" -ne 0 ] && [ -n "${out}" ]; then
+    printf -- '── subprocess failed (exit %s): %s ──\n' "${rc}" "$*" >&2
+    printf '%s\n' "${out}" | tail -n "${TAIL_LINES}" >&2
+  fi
+  return "${rc}"
+}
+
 checker_cmd() {
-  node --no-warnings --experimental-strip-types "${checker_dir}/dispatch-record-fingerprint-reason-check.ts" --root "$1" >/dev/null 2>&1
+  run_captured node --no-warnings --experimental-strip-types "${checker_dir}/dispatch-record-fingerprint-reason-check.ts" --root "$1"
 }
 writer_cmd() {
-  node --no-warnings --experimental-strip-types "${checker_dir}/dispatch-record.ts" --add --task-id "$1" --reason "$2" --root "${workdir}" >/dev/null 2>&1
+  run_captured node --no-warnings --experimental-strip-types "${checker_dir}/dispatch-record.ts" --add --task-id "$1" --reason "$2" --root "${workdir}"
 }
 
 # Baseline: the writer produces a REAL record (real git hash-object fingerprint) → checker GREEN.

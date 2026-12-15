@@ -485,4 +485,175 @@ test("fanout-bound AC2: 89-case pool peak ≤ the derived cap, and the old nproc
   }
 });
 
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-checker-mutation-precondition-three-state: the precondition's THREE failure modes
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// The defect: `spawnSync("bash", ["-n", casePath])` reports "the launcher could not start" and
+// "the launcher was killed" with the SAME `status !== 0` (+ empty stderr) shape as a real parse
+// rejection, and all three were named "bash -n rejected the case file (syntax error)" — the
+// 2026-12-14 CI reading had no `: <stderr tail>` suffix because NONETHING WAS EVER PARSED (hard
+// rule 3b: reading the input failed must not wear the output shape of a specific verdict).
+// Each test below is a 取假 arm: the fixture makes exactly ONE of the three states true.
+
+const PRE_MODULE = () => import(path.join(REPO_ROOT, "plugin/scripts/checker-mutation-check.ts"));
+
+/** A parseable case file — the precondition must return null for it in a healthy environment. */
+function writeValidCase(dir, name = "valid-case.sh") {
+  const p = path.join(dir, name);
+  fs.writeFileSync(p, '#!/usr/bin/env bash\nset -u\nexit 0\n');
+  return p;
+}
+
+/** A `bash` shim on an isolated PATH: every invocation is recorded; `killEvery` controls whether it
+ *  dies of SIGKILL (a machine-side kill — the OOM/launcher-abort shape) or execs the real bash.
+ *  ⛔ SIGKILL and not SIGTERM: a shell CAN exit 143 on its own, and that would be a plain non-zero
+ *  exit (state ④) — this fixture has to produce a genuine WIFSIGNALED, not a look-alike. */
+function makeBashShim(dir, { killEvery }) {
+  const realBash = spawnSync("bash", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
+  assert.ok(realBash !== "", "the fixture needs a real bash on PATH");
+  const shimDir = path.join(dir, killEvery ? "shim-always" : "shim-once");
+  fs.mkdirSync(shimDir, { recursive: true });
+  const attempts = path.join(dir, "attempts.log");
+  const marker = path.join(dir, "killed-once");
+  fs.writeFileSync(
+    path.join(shimDir, "bash"),
+    `#!${realBash}\nprintf 'attempt\\n' >> ${JSON.stringify(attempts)}\n` +
+      (killEvery
+        ? `kill -KILL $$\n`
+        : `if [ ! -f ${JSON.stringify(marker)} ]; then\n  : > ${JSON.stringify(marker)}\n  kill -KILL $$\nfi\n`) +
+      `exec ${JSON.stringify(realBash)} "$@"\n`,
+  );
+  fs.chmodSync(path.join(shimDir, "bash"), 0o755);
+  return { shimDir, attempts };
+}
+
+function attemptCount(file) {
+  return fs.readFileSync(file, "utf8").split("\n").filter((l) => l !== "").length;
+}
+
+test("precondition AC1: an unspawnable `bash` is spawn-failed — ⛔ never 'syntax error'", async () => {
+  const { casePrecondition, PRECONDITION_MAX_ATTEMPTS } = await PRE_MODULE();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-pre-spawn-"));
+  tmpDirs.push(dir);
+  const casePath = writeValidCase(dir);
+  const emptyPathDir = path.join(dir, "empty-path");
+  fs.mkdirSync(emptyPathDir);
+
+  // The case file is VALID and unmodified: only the environment's ability to start `bash` changed.
+  const reason = casePrecondition(casePath, { env: { PATH: emptyPathDir } });
+  console.log(`AC1 reading: ${JSON.stringify(reason)}`);
+  assert.ok(reason !== null, "an unspawnable bash must NOT read as 'evaluable'");
+  assert.match(reason, /spawn-failed\(/, "the reason must name the real cause: the launcher never started");
+  assert.doesNotMatch(reason, /syntax error/,
+    "⛔ an unspawnable bash must never be reported as a syntax error — nothing parsed the file");
+  assert.match(reason, new RegExp(`after ${PRECONDITION_MAX_ATTEMPTS} attempts`),
+    `a launch failure is an ENVIRONMENT property: the reason must record the bounded retry (${PRECONDITION_MAX_ATTEMPTS})`);
+});
+
+test("precondition AC2 (negative control): a REAL parse rejection still says 'syntax error' + the tail", async () => {
+  const { casePrecondition } = await PRE_MODULE();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-pre-syntax-"));
+  tmpDirs.push(dir);
+  // `if` without `then`/`fi`: bash runs, READS the file, and NAMES what it could not parse.
+  const casePath = path.join(dir, "broken-case.sh");
+  fs.writeFileSync(casePath, '#!/usr/bin/env bash\nif [ "$1" = "x" ; then\n  echo hi\n');
+
+  const reason = casePrecondition(casePath);
+  console.log(`AC2 reading: ${JSON.stringify(reason)}`);
+  assert.ok(reason !== null);
+  assert.match(reason, /syntax error/, "a genuine parse rejection must still be named a syntax error");
+  assert.match(reason, /: .*syntax error/, "the reason must carry bash's OWN stderr tail verbatim");
+  assert.match(reason, /broken-case\.sh/, "the tail must point at the file bash rejected");
+  assert.doesNotMatch(reason, /spawn-failed|killed-by/,
+    "a real parse rejection must not be reported as an environment failure");
+});
+
+test("precondition AC3: a kill on the FIRST attempt is retried and the case is still evaluated", async () => {
+  const { casePrecondition } = await PRE_MODULE();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-pre-retry-"));
+  tmpDirs.push(dir);
+  const casePath = writeValidCase(dir);
+  const { shimDir, attempts } = makeBashShim(dir, { killEvery: false });
+
+  const reason = casePrecondition(casePath, { env: { PATH: shimDir } });
+  const spawned = attemptCount(attempts);
+  console.log(`AC3 reading: reason=${JSON.stringify(reason)} attempts=${spawned}`);
+  assert.equal(reason, null, "attempt 1 killed + attempt 2 fine ⇒ the case IS evaluable");
+  assert.equal(spawned, 2, "the retry must actually re-spawn (one kill, one success) — measured on the child side");
+});
+
+test("precondition AC3b: kills on EVERY attempt stay killed-by(…) with the bounded count", async () => {
+  const { casePrecondition, PRECONDITION_MAX_ATTEMPTS } = await PRE_MODULE();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-pre-killed-"));
+  tmpDirs.push(dir);
+  const casePath = writeValidCase(dir);
+  const { shimDir, attempts } = makeBashShim(dir, { killEvery: true });
+
+  const reason = casePrecondition(casePath, { env: { PATH: shimDir } });
+  const spawned = attemptCount(attempts);
+  console.log(`AC3b reading: ${JSON.stringify(reason)} attempts=${spawned}`);
+  assert.ok(reason !== null, "a case whose launcher is always killed is NOT evaluable");
+  assert.match(reason, /killed-by\(SIGKILL\)/, "the reason must name the signal, not a syntax error");
+  assert.doesNotMatch(reason, /syntax error/);
+  assert.match(reason, new RegExp(`after ${PRECONDITION_MAX_ATTEMPTS} attempts`), "the budget must be bounded and stated");
+  assert.equal(spawned, PRECONDITION_MAX_ATTEMPTS, "every attempt in the budget must have been spent");
+});
+
+test("precondition detail: a failing verdict is followed by its reason AND a BOUNDED output tail", async () => {
+  const { verdictDetailLines, VERDICT_DETAIL_TAIL_LINES } = await PRE_MODULE();
+  const output = Array.from({ length: 40 }, (_, i) => `crash-line-${i}`).join("\n") + "\n";
+  const lines = verdictDetailLines("not-evaluated", "spawn-failed(ENOENT) after 3 attempts", output);
+  assert.match(lines[0], /reason: spawn-failed\(ENOENT\)/, "the reason travels with the verdict line");
+  assert.ok(lines.includes("    crash-line-39"), "the LAST line of a crash must be kept (it names the cause)");
+  assert.ok(!lines.includes("    crash-line-0"), `the block must be bounded to ${VERDICT_DETAIL_TAIL_LINES} lines`);
+  assert.equal(lines.length, 2 + VERDICT_DETAIL_TAIL_LINES, "one reason line + one header + the bounded tail");
+  // A verdict ABOUT THE CHECKER (not about the harness) carries no diagnostic block.
+  assert.deepEqual(verdictDetailLines("pass", undefined, "noise"), []);
+  assert.deepEqual(verdictDetailLines("stayed-green", undefined, "noise"), []);
+});
+
+test("precondition detail: the plain report puts a not-evaluated case's stderr tail AFTER its MUTATION line", () => {
+  // The production reading is a CI log + `grep -A3 'MUTATION .*not-evaluated'`. A reason that only
+  // lives in the trailing summary block is invisible to that grep, so the block is emitted inline.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cmc-pre-report-"));
+  tmpDirs.push(tmp);
+  fs.mkdirSync(path.join(tmp, "plugin/scripts/checker-mutation-cases"), { recursive: true });
+  fs.mkdirSync(path.join(tmp, "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(tmp, ".github/workflows"), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, "plugin/scripts/runner-static-gate.ts"),
+    '#!/usr/bin/env bash\nrun_static_checks() {\n' +
+      '  run_checker "fake-pass" bash "${repo_root}/plugin/scripts/fake-pass.sh" --check\n' +
+      '  run_checker "fake-malformed" bash "${repo_root}/plugin/scripts/fake-malformed.sh" --check\n' +
+      '  run_checker "fake-crashed" bash "${repo_root}/plugin/scripts/fake-crashed.sh" --check\n' +
+      '}\n',
+  );
+  fs.writeFileSync(path.join(tmp, "plugin/scripts/checker-mutation-cases/fake-pass.sh"), "#!/usr/bin/env bash\nexit 0\n");
+  fs.writeFileSync(
+    path.join(tmp, "plugin/scripts/checker-mutation-cases/fake-malformed.sh"),
+    '#!/usr/bin/env bash\nif [ "$1" = "x" ; then\n  echo hi\n',
+  );
+  // A case that RUNS and dies mid-flight: the shape of a node child that crashed inside it.
+  fs.writeFileSync(
+    path.join(tmp, "plugin/scripts/checker-mutation-cases/fake-crashed.sh"),
+    '#!/usr/bin/env bash\necho "FatalProcessOutOfMemory: failed to reserve virtual memory" >&2\nexit 2\n',
+  );
+
+  const r = runScript([
+    "--repo-root", tmp, "--check", "--only", "fake-pass,fake-malformed,fake-crashed",
+  ]);
+  console.log(`report reading:\n${r.stdout}`);
+  const lines = r.stdout.split("\n");
+  const notEvalAt = lines.findIndex((l) => l.startsWith("MUTATION fake-malformed: not-evaluated"));
+  assert.ok(notEvalAt >= 0, "the malformed case must be reported not-evaluated");
+  assert.match(lines[notEvalAt + 1], /reason: bash -n rejected the case file \(syntax error\): .*syntax error/,
+    "the line right after the verdict must carry the reason (one grep away, not in a summary block)");
+  const errAt = lines.findIndex((l) => l.startsWith("MUTATION fake-crashed: error"));
+  assert.ok(errAt >= 0, "the crashed case must be reported as an error, never a pass");
+  assert.ok(
+    lines.slice(errAt + 1, errAt + 6).some((l) => l.includes("FatalProcessOutOfMemory")),
+    `the crashed case's own stderr must reach the log next to its verdict; got: ${JSON.stringify(lines.slice(errAt, errAt + 6))}`,
+  );
+});
+
 
