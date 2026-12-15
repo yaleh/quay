@@ -451,8 +451,10 @@ test("AC2 (gap-fan-in-token-gate-version-mismatch-self-lock) — 每任务新进
 
 // ── gap-fan-in-flip-done-already-done-not-landed ────────────────────────────────────────────────
 // 「先 flip 后 ff」留下的「done 但未落地」不一致中间态（worktree 已翻 done、develop 未含落地提交）
-// 在重跑时收敛：flipTaskDone 读到 `status: done` 先判真落地——已落地 ⇒ skip（不 reset、不重翻）；
-// 未落地 ⇒ reset 到 ready 再 flip。真落地不重翻；正常 ready flip 不变；driver 自主重试不被 flip-done 卡死。
+// 在重跑时收敛：flipTaskDone 读到 `status: done` 先判真落地——已落地 ⇒ skip（不重翻、不写事件）；
+// 未落地 ⇒ 任务文件停在 done、落地（ff）把它带到 mergeTarget（gap-goal918-flipreset-emits-done-ready-
+// per-landing 起不再 reset 回 ready 再翻：那会为一次落地写 done→ready + ready→done 两条事件）。
+// 真落地不重翻；正常 ready flip 不变；driver 自主重试不被 flip-done 卡死。
 
 /** 读 `<ref>:tasks/<TASK>.md` 的 status frontmatter（git show；ref 不存在/缺失/读不懂 ⇒ null）。 */
 function readStatusAtRef(repo, ref) {
