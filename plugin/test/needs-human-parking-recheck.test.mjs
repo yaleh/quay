@@ -597,6 +597,12 @@ test("JUDGE2(e) — `（待外部）` / 外层验证 leftovers read CLEAN (the f
 //   AC2(h) promotion-driver is the LIVE per-round consumer of this arm too.
 //   AC2(i) nothing writes `status` and nothing deletes the marker.
 //   AC2(j) the REAL store partitions the parked population and reports only re-run-green checks.
+//   AC2(k) a code span the declaration DISOWNS as deprecated is a CITATION, not the live check
+//          (tasks/gap-meta-checkparkedone) — while a deprecation in a NEIGHBOURING sentence must not
+//          disown an unrelated live check.
+//   AC2(l) a bare shell ASSIGNMENT is structurally exit 0 (硬规则 4) ⇒ `not-evaluated`, never
+//          `unpark-passed`; and a genuine check still reads `unpark-still-blocked` in the SAME run,
+//          so the repair cannot be faked by never reporting a pass.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 
 /** Write a fixture task carrying a LINE-START `**PARKED` marker plus an optional declaration block. */
@@ -857,6 +863,68 @@ test("AC2(h) — promotion-driver is the LIVE consumer of the PARKED arm: every 
       assert.ok(/^\*\*PARKED\b/m.test(text), `${f}: marker untouched by the driver`);
       assert.ok(/^status:\s*ready\b/m.test(text), `${f}: status untouched by the driver`);
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2(k) — a span the declaration DISOWNS as deprecated is a CITATION, not the live check", () => {
+  const root = makeRoot("unpark-deprecated");
+  try {
+    // The EXACT shape of tasks/gap-prompt-compact-pilot.md's `## Unpark` block: its only code span
+    // is named to be disowned (「旧谓词（`X`）已废弃」). Running that citation reported
+    // `unpark-passed` forever while the task body itself said the condition did NOT hold.
+    writeParkedTask(root, "gap-fixture-deprecated-only", {
+      declaration:
+        "- **解除停放 = 人工裁定**（本节记录即裁定）。⛔ 旧谓词（artifact 里 `realRetryDriven===true`）**已废弃**：artifact 由本任务的 AC2 写入。",
+    });
+    // The mirror: a deprecation in a NEIGHBOURING sentence must NOT disown an unrelated live check —
+    // otherwise 「就有个已经废弃的旧检查」 would silently drop every task that mentions one.
+    writeParkedTask(root, "gap-fixture-deprecated-then-live", {
+      declaration: "- **unpark 检查（只读、可直接跑）**：旧谓词 `false` 已废弃。现用：`true`",
+    });
+    const out = readBoard(root).parked;
+
+    const only = out.tasks.find((t) => t.id === "gap-fixture-deprecated-only");
+    assert.equal(only.command, null, `a disowned citation is NOT run as the command: ${JSON.stringify(only)}`);
+    assert.equal(only.state, "no-unpark-check", `a body that only disowns a predicate declares no live check: ${JSON.stringify(only)}`);
+    assert.ok(only.note.includes("DEPRECATED"), `the note says WHY there is no command: ${only.note}`);
+
+    const live = out.tasks.find((t) => t.id === "gap-fixture-deprecated-then-live");
+    assert.equal(live.command, "true", `the first LIVE span is the command: ${JSON.stringify(live)}`);
+    assert.equal(live.state, "unpark-passed", `a live check still runs and is reported: ${JSON.stringify(live)}`);
+    assert.deepEqual(out.entries.map((t) => t.id), ["gap-fixture-deprecated-then-live"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2(l) — a bare shell ASSIGNMENT exits 0 by construction (硬规则 4): never unpark-passed", () => {
+  const root = makeRoot("unpark-assignment");
+  try {
+    writeParkedTask(root, "gap-fixture-assignment", {
+      declaration: "- **unpark 检查（只读、可直接跑）**：`FOO===true`",
+    });
+    // A quoted VALUE carrying a separator is still one assignment, ⛔ not a second command.
+    writeParkedTask(root, "gap-fixture-quoted-assignment", {
+      declaration: '- **unpark 检查（只读、可直接跑）**：`FOO="a;b"`',
+    });
+    // Positive control IN THE SAME RUN: a genuine check must still be judged, so the repair cannot be
+    // faked by reporting `not-evaluated` for everything.
+    writeParkedTask(root, "gap-fixture-real-check", {
+      declaration: "- **unpark 检查（只读、可直接跑）**：`false`",
+    });
+    const out = readBoard(root).parked;
+
+    for (const id of ["gap-fixture-assignment", "gap-fixture-quoted-assignment"]) {
+      const t = out.tasks.find((x) => x.id === id);
+      assert.equal(t.state, "not-evaluated", `an assignment's exit 0 is an identity, not a measurement: ${JSON.stringify(t)}`);
+      assert.ok(t.note.includes("bare shell ASSIGNMENT"), `the note names the non-measurement: ${t.note}`);
+    }
+    const real = out.tasks.find((x) => x.id === "gap-fixture-real-check");
+    assert.equal(real.state, "unpark-still-blocked", `a genuine failing check still reads still-blocked: ${JSON.stringify(real)}`);
+    assert.deepEqual(out.entries, [], "neither an assignment nor a failing check is reported as an unparked task");
+    assert.equal(out.counts["unpark-passed"], 0);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
