@@ -1,7 +1,7 @@
 ---
 id: gap-meta-guardrailviolations
 title: GOAL-918 的 goal 级处置必须由载体自身派生 guardrailViolations（AC-986 目前无人产出该字段）
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
