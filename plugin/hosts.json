@@ -28,11 +28,14 @@
     "",
     "delivery per host is one of:",
     "  plugin   — the host's plugin manager carries skills (Claude Code)",
-    "  package  — the host's installable package carries skills (Codex, agy)",
+    "  package  — the host's installable package carries skills (Codex, agy, CodeBuddy)",
     "  none     — MCP-only: the host receives the quay MCP server and NO skill at all",
-    "             (`skills.set: \"none\"`). CodeBuddy is the MCP-only host of record: it is a",
-    "             task-management surface, never an execution host. ⛔ A `none` host must not",
-    "             silently become a skill-delivery host: host-parity-check asserts the absence",
+    "             (`skills.set: \"none\"`). NO host declares this today — CodeBuddy was the MCP-only",
+    "             host of record until 2026-12-15, when a human ruling (option C: package delivery)",
+    "             promoted it to `package` after the Phase 1 delivery measurement passed 6/6. ⛔ The",
+    "             value stays in the vocabulary so a future MCP-only host is declarable — and a host",
+    "             that drifts BETWEEN `none` and `package` in either direction must red:",
+    "             host-parity-check judges the delivered tree against the declaration, not one value",
     "",
     "⛔ `packageName` applies ONLY to the Codex package builder (it rewrites the copied skill's",
     "frontmatter to match the renamed folder). The agy package uses the CANONICAL names: measured",
@@ -97,11 +100,22 @@
       "prePublish     — the source-tree form: it names a raw .ts, so it is NOT a package-carried",
       "                 file. In a SOURCE package it must resolve against the sibling plugin root;",
       "                 in an INSTALLED package it is a named failure (the install did not come from",
-      "                 an assembled artifact, so the package cannot resolve its own scripts)."
+      "                 an assembled artifact, so the package cannot resolve its own scripts).",
+      "",
+      "references     — the `references/<file>.md` POINTERS a skill body carries ('Read",
+      "                 `references/x.md` when …'). A pointer whose file did not travel with the",
+      "                 skill is a dead end an agent follows and finds nothing. The set is DERIVED",
+      "                 from the bodies (zero derived ⇒ not-evaluated, never a pass). Readers:",
+      "                 codebuddy-plugin-package.ts (build + verify), agy-plugin-install.sh",
+      "                 (judge_skill_references), host-parity-check.ts. The leading character",
+      "                 class keeps a REPO document (`docs/references/ownership.md`) from counting",
+      "                 as a skill-relative pointer — it was a hand-written regex in the agy",
+      "                 installer before this line existed, and the two copies could drift."
     ],
     "publishedCode": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/dist/[A-Za-z0-9_.-]+[.](js|mjs|cjs)",
     "publishedData": "[$][{](CLAUDE_)?PLUGIN_ROOT[}]/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.](json|yml|yaml|node|wasm)",
-    "prePublish": "([$][{](CLAUDE_)?PLUGIN_ROOT[}]|plugin)/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.]ts"
+    "prePublish": "([$][{](CLAUDE_)?PLUGIN_ROOT[}]|plugin)/(scripts|gate-scripts)/[A-Za-z0-9_.-]+[.]ts",
+    "references": "(^|[^A-Za-z0-9._/-])references/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+[.]md"
   },
 
   "hosts": {
@@ -195,32 +209,36 @@
     },
 
     "codebuddy": {
-      "_why": "MCP-ONLY task-management host (task gap-codebuddy-mcp-only-host-onboarding). Every value below comes from the Phase 0 measurement (docs/evidence/codebuddy-phase0-measurement.json, CodeBuddy 2.190.0, 2026-12-10) — ⛔ not from another host's layout. CodeBuddy never executes a quay task and never starts a driver: `skills.set: \"none\"` is the contract, not an omission, and no package/skills tree exists for it.",
+      "_why": "PACKAGE-DELIVERY execution host — HUMAN RULING 2026-12-15, option C (package + marketplace + dev channel switch), Phase 2 of the CodeBuddy execution-skill grant. Phase 1 (task gap-codebuddy-skill-delivery-measurement) measured all six delivery arms on CodeBuddy 2.191.2 in isolated HOME/CODEBUDDY_CONFIG_DIR roots and wrote them to docs/evidence/codebuddy-skill-delivery-measurement.json: arms M1–M6 all `passed`, `assertMeasured.ok=true`, `notEvaluated=[]` — M3 (in-session discovery) is a REAL session reading (12/12 skills listed by the client's own `Skill` tool description), not an inference from `plugin validate` or from an install tree. That report is this block's PRECONDITION: ⛔ it is not a decoration, and this declaration must not be edited while it is unreadable or unmeasured. ⚠️ SCOPE DECISION, recorded here verbatim because it is the substance of the change: ALL 12 portableSkills (including `execute` / `loop-driver` / `drivers`) — NOT a per-host subset. A subset would need a SECOND include list beside `portableSkills`, which is exactly the drift source this file's header records and that `gap-host-skills-single-source` deleted; Codex and agy likewise receive all 12 at role `interactive` and close the risk with fail-closed wording in each `## Host mapping`. CodeBuddy can run Bash and the `quay driver` CLI, so 'technically unloadable' does not hold; what this block changes is EXECUTION-SURFACE AUTHORITY, which is why it is stated here and not hidden inside a package build. `role` stays `interactive`: CodeBuddy still carries no driver primitive and no cross-session delivery — it runs the serial fallbacks its skills describe. This SUPERSEDES the 2026-12-10 MCP-only decision recorded by gap-codebuddy-mcp-only-host-onboarding (that task's own assertion `skills.set: \"none\"` was correct for its date; the Phase 1 evidence is what falsified its premise).",
       "role": "interactive",
       "invocation": "/",
-      "skills": { "set": "none", "delivery": "none" },
+      "skills": { "set": "portable", "delivery": "package", "packageRoot": "skills" },
       "mcp": {
         "kind": "user-level",
         "config": "~/.codebuddy/.mcp.json",
         "configDirEnv": "CODEBUDDY_CONFIG_DIR",
         "packageMcp": "plugin/codebuddy/mcp_config.json",
+        "packageManifest": ".codebuddy-plugin/plugin.json",
         "configShape": "mcpServers.<name> = {type, command, args, env?} (the shape `codebuddy mcp add-json -s user` writes)",
         "projectConfig": false,
         "projectConfigWhy": "measured 2026-12-10 on CodeBuddy 2.190.0 (codebuddy-mcp-path-probe): a project-scoped `.mcp.json` server is reported `Needs approval` by `mcp list`, and whether an APPROVED SESSION then reads it requires a model round-trip, which Phase 0 did not perform — that dimension is recorded not-evaluated (mcpPath.dimensions.projectScopeInSession), NOT passed. The CLI's own writer (`mcp add-json -s user`, observed writing `<CODEBUDDY_CONFIG_DIR>/.mcp.json`) is user-scope, so a project-scoped file would be a dead config this repo cannot verify."
       },
       "userInstall": {
-        "kind": "user-level-mcp",
-        "installer": "bash plugin/scripts/codebuddy-mcp-install.sh",
+        "kind": "user-level-package",
+        "installer": "bash plugin/scripts/codebuddy-plugin-install.sh [--verify|--dry-run]",
+        "packageBuilder": "node --experimental-strip-types plugin/scripts/codebuddy-plugin-package.ts",
+        "packageDir": "plugin/codebuddy",
+        "pluginCommand": "codebuddy plugin install -s user <staged package>",
         "configFile": "~/.codebuddy/.mcp.json",
-        "merge": "verbatim — only the `quay` member is inserted/replaced; every other byte of the file (including entries this tool did not create) is left untouched, and a second run with the same entry writes NOTHING (byte-identical). ⛔ The CLI's own `mcp add-json` re-serializes the whole file (measured 2026-12-10: a foreign entry gained `\"type\": \"stdio\"` and the file gained `disabledMcpServers: []`), which is why the installer merges textually instead of delegating the write.",
-        "why": "MCP-only: there is no package and no skill to install. The tracked `plugin/codebuddy/mcp_config.json` is the portable declaration; the installer expands `~` into the per-machine $HOME at install time (node does not expand `~` in args — measured on agy, same direct-spawn shape)."
+        "merge": "verbatim — only the `quay` member is inserted/replaced; every other byte of the file (including entries this tool did not create) is left untouched, and a second run with the same entry writes NOTHING (byte-identical). ⛔ The CLI's own `mcp add-json` re-serializes the whole file (measured 2026-12-10: a foreign entry gained `\"type\": \"stdio\"` and the file gained `disabledMcpServers: []`), which is why the MCP half still merges textually (plugin/scripts/codebuddy-mcp-install.ts) instead of delegating the write. The SKILL half is the host's own installer (`codebuddy plugin install`), measured in Phase 1 AC2 (M2: 12/12 SKILL.md in the isolated install tree, sha256-identical on a second run).",
+        "why": "Phase 1 measured that the host's own package installer is the delivery path that works: `plugin validate` does NOT check directory existence (M1 negative control: a manifest naming an absent skill dir still exits 0/valid), so delivery is judged by the INSTALL TREE (M2) and by the session's own skill list (M3) — never by validate alone. The tracked `plugin/codebuddy/mcp_config.json` stays the portable MCP declaration; the installer expands `~` into the per-machine $HOME at install time (node does not expand `~` in args — measured on agy, same direct-spawn shape)."
       },
       "verify": {
         "cmd": "bash plugin/scripts/codebuddy-stage1-selfcheck.sh --json --require-phase0 docs/evidence/codebuddy-phase0-measurement.json",
         "exit": "0=pass / 1=fail / 3=not-evaluated (CodeBuddy CLI absent, the isolated dist could not be installed, or the Phase 0 report is unreadable/unmeasured)",
-        "why": "ONE command, TWO consumers: this is the same invocation AC-955's runnable criterion executes (task gap-codebuddy-stage1-phase0-consumption), so the declared verification and the goal's judging command can no longer drift apart. --require-phase0 makes the Phase 0 report a REQUIRED INPUT — absent/unparsable/unmeasured ⇒ not-evaluated (exit 3, never a pass); usable ⇒ cross-judged against the live session reading, and a contradiction (the report's tool set not covered by the live tools/list, a differing protocolVersion, a cwd without a nested segment, or the not-evaluated dimensions silently claimed measured) ⇒ exit 1."
+        "why": "ONE command, TWO consumers: this is the same invocation AC-955's runnable criterion executes (task gap-codebuddy-stage1-phase0-consumption), so the declared verification and the goal's judging command can no longer drift apart. --require-phase0 makes the Phase 0 report a REQUIRED INPUT — absent/unparsable/unmeasured ⇒ not-evaluated (exit 3, never a pass); usable ⇒ cross-judged against the live session reading, and a contradiction (the report's tool set not covered by the live tools/list, a differing protocolVersion, a cwd without a nested segment, or the not-evaluated dimensions silently claimed measured) ⇒ exit 1. The SKILL-delivery arms added 2026-12-15 (declaration.skillsDelivered, declaration.executionSkillsFailClosed) judge the package the same way host-parity-check does — a count, not a boolean."
       },
-      "docs": ["AGENTS.md"]
+      "docs": ["AGENTS.md", "plugin/README.md"]
     }
   }
 }

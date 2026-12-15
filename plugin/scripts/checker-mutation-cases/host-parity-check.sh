@@ -45,9 +45,9 @@ skill_body() {
 
 ## Host mapping
 
-| invoke | Claude Code | Codex | agy |
-|---|---|---|---|
-| \`/$1\` | \`/$1\` | \`\$$1\` | \`/$1\` |
+| invoke | Claude Code | Codex | agy | CodeBuddy |
+|---|---|---|---|---|
+| \`/$1\` | \`/$1\` | \`\$$1\` | \`/$1\` | \`/$1\` |
 
 Runtime helper: plugin/scripts/runtime-helper.ts
 EOF
@@ -67,7 +67,7 @@ write_fixture() {
     "claude": { "skills": { "set": "all", "delivery": "plugin" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
     "codex": { "skills": { "set": "portable", "delivery": "package", "packageRoot": "skills" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
     "agy": { "skillBodyLimitBytes": 24000, "skills": { "set": "portable", "delivery": "package" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } },
-    "codebuddy": { "role": "interactive", "skills": { "set": "none", "delivery": "none" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } }
+    "codebuddy": { "role": "interactive", "skills": { "set": "portable", "delivery": "package", "packageRoot": "skills" }, "verify": { "cmd": "node plugin/scripts/verify-stub.ts" } }
   }
 }
 EOF
@@ -79,6 +79,16 @@ EOF
   printf '{"mcpServers":{}}\n' > "${workdir}/.codex-plugin/.mcp.json"
   printf '{"name":"quay"}\n' > "${workdir}/plugin/agy/plugin.json"
   printf '{"mcpServers":{"quay":{"type":"stdio","command":"node","args":["~/.local/share/quay/quay.js","mcp"]}}}\n' > "${workdir}/plugin/codebuddy/mcp_config.json"
+  # CodeBuddy is a PACKAGE-DELIVERY host since 2026-12-15 (task gap-codebuddy-skill-package-parity):
+  # the fixture must satisfy the same three surfaces the real package carries, or the baseline is red
+  # for the wrong reason and this case can judge nothing (that is how it went always-red once before).
+  cp "${workdir}/plugin/codebuddy/mcp_config.json" "${workdir}/plugin/codebuddy/.mcp.json"
+  mkdir -p "${workdir}/plugin/codebuddy/.codebuddy-plugin" "${workdir}/plugin/codebuddy/skills"
+  printf '{"name":"quay","version":"0.0.0","skills":["./skills/alpha","./skills/beta","./skills/init"]}\n' > "${workdir}/plugin/codebuddy/.codebuddy-plugin/plugin.json"
+  for _s in alpha beta init; do
+    mkdir -p "${workdir}/plugin/codebuddy/skills/${_s}"
+    skill_body "$_s" > "${workdir}/plugin/codebuddy/skills/${_s}/SKILL.md"
+  done
   printf '{"mcpServers":{}}\n' > "${workdir}/plugin/agy/mcp_config.json"
   printf 'export const core = 1\n' > "${workdir}/packages/quay/src/index.ts"
   printf 'export const native = 1\n' > "${workdir}/packages/quay-native/src/index.ts"

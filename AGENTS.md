@@ -109,12 +109,25 @@ row; `mcp/quay/`=0, `mcp/quay-dev/`=29) → `quay enabled`, `mcp_config.json` sh
 in the dev workspace release OR dev are both readings (neither red), only "both enabled at once" is
 red, and a consumer project still expects release. Skill delivery stays `agy-plugin-install.sh`'s job.
 
-## CodeBuddy — MCP-only host (measured, not assumed)
+## CodeBuddy — package-delivery host (measured, not assumed)
 
-CodeBuddy gets the quay MCP server and **no skill** (`hosts.codebuddy.skills.set: "none"`) — never an
-execution host or a driver; the contract is `plugin/hosts.json`, the measured procedure is the host
-onboarding guide. Install/verify/remove: `bash plugin/scripts/codebuddy-mcp-install.sh
-[--verify|--uninstall]`; real reading (0/1/3): `bash plugin/scripts/codebuddy-stage1-selfcheck.sh`.
+⚠️ **2026-12-15 (human ruling, option C): CodeBuddy is no longer MCP-only.** It is `interactive` +
+`{set:"portable", delivery:"package"}` and receives **all 12 portable skills** — including
+`execute` / `loop-driver` / `drivers` — after Phase 1 measured six delivery arms as passed in
+isolated roots (`docs/evidence/codebuddy-skill-delivery-measurement.json`: M1–M6 all `passed`,
+`assertMeasured.ok=true`, `notEvaluated=[]`). It still has **no driver primitive and no cross-session
+delivery**: the skills run their serial fallbacks and label a same-session audit as such.
+
+Two readings that must not be confused with delivery, both measured:
+`codebuddy plugin validate` exits 0/`valid:true` even when the manifest names an absent skill
+directory (M1), and `codebuddy plugin install <dir>` printed a failure and **still exited 0**
+(re-measured 2026-12-16). Delivery is judged by the INSTALL TREE plus the host's own `plugin list`.
+
+The contract is `plugin/hosts.json`; the measured procedure is the host onboarding guide.
+Install/verify the package: `bash plugin/scripts/codebuddy-plugin-install.sh [--verify|--dry-run]`
+(package build/verify: `node --experimental-strip-types plugin/scripts/codebuddy-plugin-package.ts`);
+MCP only: `bash plugin/scripts/codebuddy-mcp-install.sh [--verify|--uninstall]`; the combined real
+reading (0/1/3): `bash plugin/scripts/codebuddy-stage1-selfcheck.sh`.
 
 ## The write discipline (every mutation)
 

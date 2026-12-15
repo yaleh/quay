@@ -8,16 +8,16 @@ allowed-tools: Bash, Read, Write
 
 ## Host mapping
 
-This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+This skill ships in all four host packages (`plugin/hosts.json` → `portableSkills`). The Method
 below is host-neutral; only the harness spellings differ:
 
-| Capability | Claude Code | Codex | agy |
-|---|---|---|---|
-| invoke | `/quay:quay-task-to-plan` (or `Skill(quay-task-to-plan)`) | `$quay-task-to-plan`, or read `SKILL.md` and follow it | `/quay-task-to-plan`, or read `SKILL.md` and follow it |
-| subagent | `Agent` (`subagent_type: "general-purpose"`) — the DEFAULT for the N proposals and the plan/plan-check | `codex exec "<prompt>"` (a separate process per proposal), **or run the steps serially in this session** | no subagent dispatch — **run the steps serially in this session** (separate processes if the host offers them) |
-| cross-session | `ListAgents` → `SendMessage` | not available — no cross-session driving; do the work in this session | not available — do the work in this session |
-| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
-| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+| Capability | Claude Code | Codex | agy | CodeBuddy |
+|---|---|---|---|---|
+| invoke | `/quay:quay-task-to-plan` (or `Skill(quay-task-to-plan)`) | `$quay-task-to-plan`, or read `SKILL.md` and follow it | `/quay-task-to-plan`, or read `SKILL.md` and follow it | `/quay-task-to-plan`, or read `SKILL.md` and follow it |
+| subagent | `Agent` (`subagent_type: "general-purpose"`) — the DEFAULT for the N proposals and the plan/plan-check | `codex exec "<prompt>"` (a separate process per proposal), **or run the steps serially in this session** | no subagent dispatch — **run the steps serially in this session** (separate processes if the host offers them) | no subagent dispatch — **run the steps serially in this session** (separate processes if the host offers them) |
+| cross-session | `ListAgents` → `SendMessage` | not available — no cross-session driving; do the work in this session | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) | the quay MCP tool `<tool>` from the user-level server (`codebuddy mcp add-json -s user quay '<server-json>' (~/.codebuddy/.mcp.json)`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` | the installed package dir, or the stable dist `~/.local/share/quay/quay.js` |
 
 **No-subagent hosts must run the stages serially** — N proposal passes, then adjudication, then
 the plan, then the plan-check — and **fail closed**: the Method's "N independent blank-slate
