@@ -2,7 +2,7 @@
 id: gap-meta-computeselfstop
 title: outer-driver self_stop reports a never-actioned condition as
   state:failed, permanently reddening the driver-health reading
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
