@@ -246,3 +246,11 @@ changed: 人 2026-12-15 裁定选项 C 并规定「先量后改」——本任�
 - 实现：`plugin/scripts/codebuddy-skill-delivery-probe.ts`（六臂 + 证据组装 + 具名 CAUSE 退出码）、`plugin/scripts/codebuddy-skill-delivery-probe.sh`（薄转发）、`plugin/scripts/codebuddy-probe-lib.ts`（新增 `readPortableSkills` / `buildSkillPackage` / `parseManifestValidation` / `readInstalledSkillTree` / `parseSkillList` / `startCaptureModelServer` / `readSkillToolDescription` / `readLastToolResult` / `fingerprintTree` / `diffTrees` / `runCodebuddyAsync`）。
 - 测试：`plugin/test/codebuddy-skill-delivery-probe.test.mjs`（14 例：六臂各自的红/绿路径 + 两个负向运行 + 解析器单测）。
 - 声明：`plugin/scripts/capability-catalog-declarations.json` 六字段；`plugin/sh-census-baseline.json` 上锚 +3（新 `.sh` 薄入口的 embedded node 行）。
+
+## Blocker
+
+**2026-12-15T15:20:22.135Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：2dac7b11-1ab5-47a7-9351-c0a2570cb49f
