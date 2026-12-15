@@ -1,7 +1,7 @@
 ---
 id: gap-meta-ac-985
 title: AC-985 的期限覆盖门空转：文件名谓词匹配不到任何 AC 记录，其 pass 不含任何测量
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
