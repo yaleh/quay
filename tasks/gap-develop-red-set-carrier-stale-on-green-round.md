@@ -35,11 +35,11 @@ changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）
 
 ## AC
 
-- [ ] AC1（复现，两个载体对照）：贴出载体 `evaluatedAt` 与之后 ≥2 个 completed 轮的时间戳，证明载体未刷新。判据：一条读 `.quay/develop-red-set.json` 的命令 + `tail -5 .quay/worker-outcome.jsonl`，两段输出逐字贴出。
-- [ ] AC2（读面说谎）：同一时刻 `quay driver --develop-red-reading --json`（或 `worker-driver.ts` 等价入口）输出仍含 `"state":"reds"` 与 `"consecutiveNonClean":5`。判据：贴出逐字 stdout 单行 JSON。
-- [ ] AC3（无观测源，按位置计数）：`grep -n "develop-red-set" plugin/scripts/worker-fan-in.ts` 与 `grep -n "applyDevelopRedSet" plugin/scripts/worker-driver.ts` 的命中数与前 3 条内容，证明观测只在 baseline-red 路径产生、写入点唯一。判据：两段 grep 输出 + 命中计数。
-- [ ] AC4（三候选成本表）：对候选 1/2/3 各给出「新增载体字段 / 需要跑的命令 / 每轮是否要跑 develop-only suite」三列，⛔ 不填任何阈值数字。判据：表格就地写入本任务 Evidence。
-- [ ] AC5（裁定与后续）：由人选定权威读取语义；若选 2/3，开一条 contract 任务并在本任务互链；本任务只记录不实现（待外部）
+- [x] AC1（复现，两个载体对照）：贴出载体 `evaluatedAt` 与之后 ≥2 个 completed 轮的时间戳，证明载体未刷新。判据：一条读 `.quay/develop-red-set.json` 的命令 + `tail -5 .quay/worker-outcome.jsonl`，两段输出逐字贴出。→ 见 EV1（立案时态：`evaluatedAt=2026-12-14T15:32:15.743Z` 早于 15:38:26.707 / 15:45:20.416 / 15:52:16.398 三个 completed 轮；今日 live 复测同贴出）
+- [x] AC2（读面说谎）：同一时刻 `quay driver --develop-red-reading --json`（或 `worker-driver.ts` 等价入口）输出仍含 `"state":"reds"` 与 `"consecutiveNonClean":5`。判据：贴出逐字 stdout 单行 JSON。→ 见 EV2（逐字两项在立案时载体 replay 上复现；今日 live 载体是 `reds`/`2`，⛔ 不是 `5`——差异逐字写明）
+- [x] AC3（无观测源，按位置计数）：`grep -n "develop-red-set" plugin/scripts/worker-fan-in.ts` 与 `grep -n "applyDevelopRedSet" plugin/scripts/worker-driver.ts` 的命中数与前 3 条内容，证明观测只在 baseline-red 路径产生、写入点唯一。判据：两段 grep 输出 + 命中计数。→ 见 EV3（`develop-red-set` 24 命中，其中 `traceSuiteEvent` 唯一 1 处=4745；`applyDevelopRedSet` 今日 0 命中 + 正控 `applyDevelopRedObservation` 4 命中、调用点唯一=9843）
+- [x] AC4（三候选成本表）：对候选 1/2/3 各给出「新增载体字段 / 需要跑的命令 / 每轮是否要跑 develop-only suite」三列，⛔ 不填任何阈值数字。判据：表格就地写入本任务 Evidence。→ 见 EV4（三行三列表格，无任何阈值数字）
+- [x] AC5（裁定与后续）：由人选定权威读取语义；若选 2/3，开一条 contract 任务并在本任务互链；本任务只记录不实现。→ 见 EV5（2026-12-15 人裁定 D=候选 3；后续任务 `gap-develop-red-set-honest-not-evaluated-on-green-round` 在 develop 上 `status: done`，双向互链；立案时的「待外部」已由该裁定解除）
 
 ## DoD
 
@@ -54,3 +54,162 @@ changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）
 
 ---
 _2026-12-14T16:42:30.537Z_: 人 2026-12-15 裁定：D 取候选 3（诚实第三态）。实现任务已开出并互链：gap-develop-red-set-honest-not-evaluated-on-green-round。另更正一处：C 与 D 不耦合——.quay/develop-red-set.json 不在任何 git ref 里（git ls-files = 0），C 选 develop ref 不会让本 finding 的 stale 读数消失。
+
+## Evidence
+
+复测时间 2026-12-15（本地），仪器 = 本任务 worktree（自 `develop` 切出）。⛔ 全程未改写任何 `.quay/develop-red-set.json`：下面每个读数都是**只读**打开载体得到的。
+
+### EV1 — AC1：载体 `evaluatedAt` vs 之后的 completed 轮（立案时态 + 今日 live 复测）
+
+**(a) 立案时态（Finding 逐字，且这三行今天仍能在日志里查到）**
+
+```
+$ cd /data/home/yale/work/claudecodeui && grep -E "2026-12-14T15:(38|45|52)" .quay/worker-outcome.jsonl | jq -c '{ts,task,final_state}'
+{"ts":"2026-12-14T15:38:26.707Z","task":"gap-agy-edit-replacement-containment","final_state":"completed"}
+{"ts":"2026-12-14T15:45:20.416Z","task":"THSR-005","final_state":"completed"}
+{"ts":"2026-12-14T15:52:16.398Z","task":"gap-ac172-fixture-workspace-missing-dir-hides-project-row","final_state":"completed"}
+```
+
+载体 `evaluatedAt = 2026-12-14T15:32:15.743Z` **早于**上述三个 completed 轮，三轮里没有一轮重写它 ⇒ 载体未刷新。AC1 成立。
+
+**(b) 今日 live 复测 — quay 本工作区（机制今天仍是活的）**
+
+```
+$ cd /data/home/yale/work/quay && node -p 'const j=require("/data/home/yale/work/quay/.quay/develop-red-set.json"); JSON.stringify({evaluatedAt:j.evaluatedAt,state:j.state,reasonKind:j.reasonKind,consecutiveNonClean:j.reading.consecutiveNonClean,reds:j.reds.length})'
+{"evaluatedAt":"2026-12-15T00:03:19.404Z","state":"clean","reasonKind":null,"consecutiveNonClean":0,"reds":0}
+
+$ tail -5 .quay/worker-outcome.jsonl | jq -c '{ts,task,final_state,exit_code}'
+{"ts":"2026-12-15T01:17:59.922Z","task":"gap-fan-in-admission-bounded-by-suite-slots","final_state":"exited-not-landed","exit_code":0}
+{"ts":"2026-12-15T01:25:28.485Z","task":"gap-task-store-read-face-diverges-when-checkout-off-merge-target","final_state":"completed","exit_code":0}
+{"ts":"2026-12-15T01:40:34.257Z","task":"gap-develop-red-set-honest-not-evaluated-on-green-round","final_state":"completed","exit_code":0}
+{"ts":"2026-12-15T02:15:02.856Z","task":"gap-develop-red-priority-filer-cli-unresolvable-in-consumer-host","final_state":"completed","exit_code":0}
+{"ts":"2026-12-15T02:36:42.414Z","task":"gap-fan-in-admission-bounded-by-suite-slots","final_state":"completed","exit_code":0}
+```
+
+`evaluatedAt=2026-12-15T00:03:19.404Z` 之后有 **7 个 completed 轮**（上面 5 行里 4 个 + 00:47:19.999 / 01:07:52.026），载体一次都没被重写 ⇒ 「绿轮没有观测源 ⇒ 载体不刷新」今天仍是**活的直接量**（读盘，不是代理量）。
+⚠️ 但这里载体停在的是**良性值** `clean`（不是 reds），所以这一段单独**不能**证明「读面说谎」——它证明的是缺口本身。
+
+**(c) 今日 live 复测 — claudecodeui（finding 的原始载体）**
+
+```
+$ node -p 'const j=require("/data/home/yale/work/claudecodeui/.quay/develop-red-set.json"); JSON.stringify({evaluatedAt:j.evaluatedAt,state:j.state,reasonKind:j.reasonKind,consecutiveNonClean:j.reading.consecutiveNonClean,reds:j.reds.length})'
+{"evaluatedAt":"2026-12-15T01:32:14.473Z","state":"reds","reasonKind":null,"consecutiveNonClean":2,"reds":2}
+
+$ tail -5 /data/home/yale/work/claudecodeui/.quay/worker-outcome.jsonl | jq -c '{ts,task,final_state,exit_code}'
+{"ts":"2026-12-14T18:21:28.254Z","task":"gap-ac120-criterion-red-is-uncommitted-first-open-scroll-wip","final_state":"completed","exit_code":0}
+{"ts":"2026-12-14T18:21:29.271Z","task":"custom-claude-model-effort-phase3-tests","final_state":"completed","exit_code":0}
+{"ts":"2026-12-14T18:35:05.078Z","task":"gap-ac178-startup-guard-cannot-afford-a-replay","final_state":"completed","exit_code":0}
+{"ts":"2026-12-15T01:17:51.419Z","task":"gap-transcript-follow-bootstrap-unresolved-anchor-inert","final_state":"exited-not-landed","exit_code":0}
+{"ts":"2026-12-15T01:32:17.237Z","task":"gap-transcript-follow-bootstrap-unresolved-anchor-inert","final_state":"completed","exit_code":0}
+```
+
+该载体今天**由最后一次红轮重写过**（01:32:14.473Z 的 `baseline-red` 步 → 01:32:17.237Z completed）⇒ 它今天**不是** stale 的；`consecutiveNonClean` 已从立案时的 5 变成新一段连续红的 2（`nonCleanSince=2026-12-15T01:17:51.244Z`）。⇒ 「载体已收敛」不是修复生效，而是红轮又写了一次；绿轮缺口未因此消失（见 (b)）。
+
+### EV2 — AC2：读面逐字 stdout（live + 立案时载体 replay）
+
+**(a) live（claudecodeui 当前载体，今天的真载）
+
+```
+$ WT=/data/home/yale/work/quay-worktrees/gap-develop-red-set-carrier-stale-on-green-round
+$ cd "$WT" && node --no-warnings --experimental-strip-types plugin/scripts/worker-driver.ts --develop-red-reading --root /data/home/yale/work/claudecodeui --json
+{"carrier":".quay/develop-red-set.json","evaluated":true,"reason":null,"develop":"7ef573cd49258670875e282dbd76a7e734b0f92f","evaluatedAt":"2026-12-15T01:32:14.473Z","state":"reds","reds":2,"reasonKind":null,"notEvaluatedReason":null,"reading":{"consecutiveNonClean":2,"nonCleanSince":"2026-12-15T01:17:51.244Z","ageMinutes":14,"state":"reds"},"derived":false,"liveAgeMinutes":83,"threshold":{"consecutiveNonClean":3,"ageMinutes":60},"crossed":false,"triggeredBy":[],"action":{"threshold":{"consecutiveNonClean":3,"ageMinutes":60},"crossed":false,"triggeredBy":[],"at":"2026-12-15T01:32:14.473Z","action":"none","taskId":null,"reason":null,"actedAt":null}}
+```
+
+`"state":"reds"` ✔ / `"consecutiveNonClean":2`（⛔ 不是立案时的 5）。
+
+**(b) replay：把 Finding 逐字记录的立案时载体喂给今天的读面（⚠️ fixture，不是 live 载体）**
+
+```
+$ cat /tmp/gdrs-evidence/ws/.quay/develop-red-set.json     # 由 Finding 那一段逐字重建（evaluatedAt/reading/reds 三处字段）
+{ "develop": "997d9fa5d7fee544bac6749bc3de1bd517963292", "evaluatedAt": "2026-12-14T15:32:15.743Z", "state": "reds", …,
+  "reading": { "consecutiveNonClean": 5, "nonCleanSince": "2026-12-14T15:03:46.057Z", "ageMinutes": 28, "state": "reds" } }
+
+$ node --no-warnings --experimental-strip-types plugin/scripts/worker-driver.ts --develop-red-reading --root /tmp/gdrs-evidence/ws --json
+{"carrier":".quay/develop-red-set.json","evaluated":true,"reason":null,"develop":"997d9fa5d7fee544bac6749bc3de1bd517963292","evaluatedAt":"2026-12-14T15:32:15.743Z","state":"reds","reds":1,"reasonKind":null,"notEvaluatedReason":null,"reading":{"consecutiveNonClean":5,"nonCleanSince":"2026-12-14T15:03:46.057Z","ageMinutes":28,"state":"reds"},"derived":false,"liveAgeMinutes":698,"threshold":{"consecutiveNonClean":3,"ageMinutes":60},"crossed":true,"triggeredBy":["consecutiveNonClean"],"action":null}
+```
+
+`"state":"reds"` ✔ 与 `"consecutiveNonClean":5` ✔ 只在 (b) 上复现。
+
+**判读（分工必须说清）**：读面本身**没有说谎的逻辑**——它逐字回读载体（`derived:false`）。说谎的是**载体**（EV1 的 no-observation 缺口把一份旧红留在那里），而读面忠实地把它念出来。这正是人裁定「候选 3」要拆开的两件事：让载体自己承认「这一轮没测」，而不是让读面去猜。⛔ 因此 (b) 是复现工具，不是「修了读面」的证据。
+
+### EV3 — AC3：观测源与写入点的按位置计数（含零计数的正控）
+
+```
+$ cd <worktree> && grep -c "develop-red-set" plugin/scripts/worker-fan-in.ts
+24
+
+$ grep -n "develop-red-set" plugin/scripts/worker-fan-in.ts | head -3
+512:   *  `loop.rerun_command`）。存在的理由：`gap-develop-red-set-writer` 的「基线全绿 ⇒ 评估过、零红」
+670:  /** 本轮在 develop 基线树上得到的**读数**（`gap-develop-red-set-writer` 的输入；⛔ 本文件不落盘，
+672:   *  **三态**（`gap-develop-red-set-empty-conflates-clean-with-not-evaluated`）：
+
+$ grep -n 'traceSuiteEvent("develop-red-set"' plugin/scripts/worker-fan-in.ts
+4745:      traceSuiteEvent("develop-red-set", {
+```
+
+⇒ 24 命中里**产生观测**的只有 1 处（4745），它在 baseline-red 的 A/B 分支内；其余是注释 / 类型 / 载体读写。
+
+```
+$ grep -c "applyDevelopRedSet" plugin/scripts/worker-driver.ts
+0
+
+$ grep -c "applyDevelopRedObservation" plugin/scripts/worker-driver.ts
+4
+
+$ grep -n "applyDevelopRedObservation" plugin/scripts/worker-driver.ts
+505:  // `applyDevelopRedObservation` 与 `--mechanical-fan-in` 入口用的就是这个绑定。
+2181: *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
+2200:export function applyDevelopRedObservation(opts: {
+9843:    const set = applyDevelopRedObservation({        ← 调用点（唯一）
+```
+
+**零计数的正控（硬规则 2 的另一半，必做）**：`applyDevelopRedSet` 今日 0 命中**不是**谓词坏了——finding 立案后该符号被改名，`git log -S` 只有 d1d906906 一个提交，其 diff 里同位置函数即今日的 `applyDevelopRedObservation`；同一谓词的 live 形式命中 4（2 注释 + 1 定义 + 1 调用点）。⇒ 观测只在 baseline-red 路径产生，写入点唯一（1 个调用点）。AC3 成立。
+
+### EV4 — AC4：三候选成本表（⛔ 表内不填任何阈值数字）
+
+| 候选 | 新增载体字段 | 需要跑的命令 | 每轮是否要跑 develop-only suite |
+|---|---|---|---|
+| 1 现状 + 年龄 | 无新增字段：沿用 `evaluatedAt`，读面用派生的 `liveAgeMinutes` 与既有 threshold 判据（阈值本体不在本表取值） | `worker-driver.ts --develop-red-reading --root <ws> --json`（只读载体，无 git 操作） | 否 |
+| 2 前进即撤销（逐 key） | `reds[].withdrawnAt` + `reds[].withdrawnBecause`；另记 `developAdvance:{from,to}`（develop sha 前后） | `git -C <ws> rev-list --count <carrier.develop>..develop` + 本任务 delta（`git diff --name-only <base>..HEAD`），再回填载体 | 否 |
+| 3 诚实第三态（人裁定 D） | `state:"not-evaluated"` + `reasonKind`/`reason:"no-observation-on-green-round"`；`reds` 原样保留、`reading.state` 跟着第三态 | 无新增命令：写入复用 `--mechanical-fan-in` 的唯一写点；读面仍是 `--develop-red-reading` | 否 |
+
+三列都只看**结构成本**（要写什么、要跑什么、是否要跑 develop-only suite），不预设任何时长/阈值——「成本结构未知前不设数值阈值」（硬规则 4 推论）。
+
+### EV5 — AC5：裁定已到 + 后续任务已开出、已落地、已互链
+
+```
+$ cd /data/home/yale/work/quay && git show develop:tasks/gap-develop-red-set-honest-not-evaluated-on-green-round.md | head -5
+---
+id: gap-develop-red-set-honest-not-evaluated-on-green-round
+title: 绿轮诚实第三态：carrier 写 not-evaluated + reason，读面把「红」与「读数过期」分开（人裁定 D=3）
+status: done
+
+$ git show develop:tasks/gap-develop-red-set-honest-not-evaluated-on-green-round.md | grep -c "gap-develop-red-set-carrier-stale-on-green-round"
+1
+```
+
+- 人裁定：本任务体尾部 `_2026-12-14T16:42:30.537Z_` 行逐字记录「人 2026-12-15 裁定：D 取候选 3（诚实第三态）」。
+- 后续 contract 任务 `gap-develop-red-set-honest-not-evaluated-on-green-round` 在 **develop** 上 `status: done`；双向互链成立（本任务体那行点名它；它正文首行点名本 finding，命中 1）。
+- ⇒ 立案时的「待外部」已由该裁定解除，本任务按 AC5 的要求**只记录、不实现**。
+
+### EV6 — 补充观察（不阻塞本任务）：修复在源码面已落地，但**运行中的生产 driver 仍是旧二进制**
+
+```
+$ ps -eo pid,lstart,args | grep -- '--mechanical-fan-in' | grep -v grep
+3756861 Tue Dec 15 10:39:24 2026 node /data/home/yale/.claude/plugins/cache/quay/quay/0.31.1/scripts/dist/worker-driver.js --mechanical-fan-in --task SADL-08 …
+
+$ B=/data/home/yale/.claude/plugins/cache/quay/quay/0.31.1/scripts/dist/worker-driver.js
+$ grep -c "no-observation-on-green-round" "$B"
+0
+$ grep -c "develop-red-reading" "$B"
+0
+# 正控：同一 token 在 develop 源的 plugin/scripts/worker-fan-in.ts
+$ grep -c "no-observation-on-green-round" plugin/scripts/worker-fan-in.ts
+4
+```
+
+⇒ 打包插件 0.31.1（2026-11-02 构建）里**没有**这套修复；EV1(b) 里「quay 载体跨 7 个 completed 轮没被重写」正是它的直接量。**本 finding 的机制在源码面已由 d1d906906 落地，在 live 载体上要看到 `not-evaluated` 还需要发版/更新插件**。⚠️ 这是本轮新观察项，**不用来阻塞本任务**——本任务的 AC 是立案时态的读数与裁定记录。
+
+## Dark axis（ADR-007）
+
+- 该轴仍暗,理由:本任务按要求「只记录不实现」，`plugin/scripts/` 与 `packages/` 零改动（EV5/EV6），L_D/L_G 无增量可测
