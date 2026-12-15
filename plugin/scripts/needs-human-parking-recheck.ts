@@ -540,6 +540,10 @@ export interface UnparkDeclaration {
   expectedOutput: string | null;
   /** present when the declaration carries a code span that could not be read as a command */
   problem: string | null;
+  /** the code span when EVERY span in the declaration is CITED as deprecated — the body names no
+   *  live check (a DIFFERENT fact from 「no code span at all」, so it gets its own field and its own
+   *  note; both are `no-unpark-check`) */
+  deprecatedCitation?: string | null;
 }
 
 /** One PARKED task's verdict. `output` is the tail of the command's own combined stdout/stderr, kept
@@ -605,6 +609,69 @@ export const UNPARK_LABEL_RE =
 /** The declared expected-stdout token: `输出 `online`` / `prints `landed`` / `outputs `X``. */
 const EXPECTED_OUTPUT_RE = /(?:输出|prints?|outputs?|includes?)\s*[:：]?\s*`([^`\n]+)`/i;
 
+/** One inline code span of a declaration block. `start`/`end` are offsets into the BLOCK (the span
+ *  text itself is never a command separator, so a span always lies inside one clause). */
+interface CodeSpan {
+  start: number;
+  end: number;
+  raw: string;
+  value: string;
+}
+
+/** Every inline code span of a declaration block, in source order. A span never crosses a newline
+ *  (`` `…` `` is an inline span, not a fence), which is what lets a caller treat it as one clause. */
+function codeSpans(block: string): CodeSpan[] {
+  const out: CodeSpan[] = [];
+  const re = /`([^`\n]+)`/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block)) !== null) {
+    out.push({ start: m.index, end: m.index + m[0].length, raw: m[0], value: m[1].trim() });
+  }
+  return out;
+}
+
+/** The words that say a predicate is NO LONGER the condition — 「旧谓词（`X`）**已废弃**」. */
+const DEPRECATION_MARKER_RE = /已废弃|废弃|作废|deprecated|obsolete|旧谓词|旧判据/i;
+
+/**
+ * Is `spans[k]` a CITATION of a deprecated predicate rather than the declaration's live check?
+ *
+ * ⛔ THE DEFECT THIS PINS (tasks/gap-meta-checkparkedone): `tasks/gap-prompt-compact-pilot.md`'s
+ * `## Unpark` block says 「⛔ 旧谓词（`realRetryDriven===true`）**已废弃**」 — the span is named ONLY to
+ * be disowned — and the reader ran it anyway, reporting a false `unpark-passed` forever. 硬规则 ②
+ * (judge by position): a span sitting in a clause that says it is deprecated is a citation, and the
+ * live check — if the body still declares one — is some LATER span.
+ *
+ * The window is the CLAUSE that contains the span (text between `。` / `；` / `;` / newline), not the
+ * whole block: a deprecation marker in a NEIGHBOURING sentence must not disown an unrelated check.
+ */
+function isDeprecatedCitation(block: string, spans: CodeSpan[], k: number): boolean {
+  const from = k === 0 ? 0 : spans[k - 1].end;
+  const to = k + 1 < spans.length ? spans[k + 1].start : block.length;
+  const clause = block
+    .slice(from, to)
+    .split(/[。；;\n]/)
+    .find((c) => c.includes(spans[k].raw));
+  return clause !== undefined && DEPRECATION_MARKER_RE.test(clause);
+}
+
+/**
+ * Is this whole command a bare shell ASSIGNMENT (`name=value`, optionally `export`ed)?
+ *
+ * ⛔ 硬规则 4: an assignment exits 0 BY CONSTRUCTION — its status is an identity, not a measurement —
+ * so running one and reading exit 0 as 「解停条件已成立」 is a false un-park signal that can never
+ * fail. Measured (tasks/gap-meta-checkparkedone): `realRetryDriven===true` read as `unpark-passed`
+ * with `exitCode: 0` while the task body itself said the condition did NOT hold.
+ *
+ * A command with a separator (`;`, `&&`, `||`, `|`) is NOT bare: its status is the LAST command's,
+ * which is a real reading. Quoted runs are collapsed first so an assignment VALUE containing `;`
+ * (`FOO="a;b"`) is still recognised as the assignment it is.
+ */
+export function isBareAssignmentCommand(command: string): boolean {
+  const unquoted = command.trim().replace(/'(?:[^']*)'|"(?:[^"\\]|\\.)*"/g, "Q");
+  return /^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\n]*\])?\+?=\S*$/.test(unquoted);
+}
+
 /** A declaration's continuation lines: stop at a blank line, a heading, or a NEW bullet/declaration.
  *  Capped so a pathological body cannot make one declaration swallow the rest of the task. */
 function unparkDeclarationBlock(lines: string[], startIdx: number): string[] {
@@ -639,13 +706,30 @@ export function readUnparkDeclaration(body: string): UnparkDeclaration {
   }
   if (start === -1) return { found: false, command: null, expectedOutput: null, problem: null };
   const block = unparkDeclarationBlock(lines, start).join("\n");
-  // The FIRST inline code span is the command: every live form puts it there, before the prose that
-  // explains what its output means. No span at all = a prose-only condition, which is NOT a failure
-  // to read (it is a condition only a human can judge) ⇒ `no-unpark-check`, not `not-evaluated`.
-  const span = /`([^`\n]+)`/.exec(block);
-  if (!span) return { found: true, command: null, expectedOutput: null, problem: null };
-  const command = span[1].trim();
-  const rest = block.replace(span[0], " ");
+  // The FIRST *LIVE* inline code span is the command: every live form puts it there, before the prose
+  // that explains what its output means. A span the declaration itself disowns as deprecated is a
+  // CITATION and is skipped (see `isDeprecatedCitation`) — running it is how a body that says 「已废弃」
+  // produced a permanent false `unpark-passed`. No live span at all = a prose-only condition, which
+  // is NOT a failure to read (it is a condition only a human can judge) ⇒ `no-unpark-check`.
+  const spans = codeSpans(block);
+  if (spans.length === 0) return { found: true, command: null, expectedOutput: null, problem: null };
+  const live = spans.findIndex((_, k) => !isDeprecatedCitation(block, spans, k));
+  if (live === -1) {
+    // Every span is disowned ⇒ the body declares no live check, and says so in a distinct note so a
+    // reader can tell 「旧检查已废弃」 from 「本来就没写命令」.
+    const rest = spans.reduce((acc, s) => acc.replace(s.raw, " "), block);
+    const exp = EXPECTED_OUTPUT_RE.exec(rest);
+    return {
+      found: true,
+      command: null,
+      expectedOutput: exp ? exp[1].trim() : null,
+      problem: null,
+      deprecatedCitation: spans[0].value,
+    };
+  }
+  const span = spans[live];
+  const command = span.value;
+  const rest = block.replace(span.raw, " ");
   const exp = EXPECTED_OUTPUT_RE.exec(rest);
   const expectedOutput = exp ? exp[1].trim() : null;
   // A code span that does not even START like a program is a declaration we could not read — that is
@@ -687,7 +771,21 @@ export function checkParkedOne(
     return {
       ...bare,
       state: "no-unpark-check",
-      note: "declared unpark condition is prose — no runnable command in the declaration",
+      note: decl.deprecatedCitation
+        ? `the declaration's only code span is a CITATION of a DEPRECATED predicate (${JSON.stringify(decl.deprecatedCitation)}) — the body declares no live check`
+        : "declared unpark condition is prose — no runnable command in the declaration",
+    };
+  }
+  // ⛔ 硬规则 4 before execution: a bare assignment exits 0 BY CONSTRUCTION, so its status is not a
+  // reading of anything. Running it and reporting `unpark-passed` is the false un-park signal this
+  // repair exists to kill — the task stays PARKED while the detector says the block has cleared.
+  // `not-evaluated` (⛔ never `unpark-still-blocked`): we have no verdict, and saying 「still blocked」
+  // would be one we do not have (hard rule 3b).
+  if (isBareAssignmentCommand(decl.command)) {
+    return {
+      ...bare,
+      state: "not-evaluated",
+      note: `declared command is a bare shell ASSIGNMENT (${JSON.stringify(decl.command)}) — exit 0 is structural, not a measurement (硬规则 4)`,
     };
   }
   // ⛔ Capability before execution: an un-park command is re-run every round with nobody watching, so

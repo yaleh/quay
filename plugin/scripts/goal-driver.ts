@@ -6302,7 +6302,12 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
 // 标记数目不对/顺序颠倒 ⇒ 不豁免任何位置（fail-closed，见该检查器 `exemptSpans` 的实现与其双向
 // 负控制）。
 
-/** 本 fact 的名字（与 goal-ring / goal-sufficiency 并列落进同一份轮记录）。 */
+/** 本 fact 的名字（与 goal-ring / goal-sufficiency 并列落进同一份轮记录）。
+ *  ⚠️ 它是一条**旁路读数**：不参与本轮任何判定（AC2：`goalFlipDecision` 看不到它）。因此轮终态读方
+ *  也不得让它的 `state` 决定整轮终态——读侧登记的正本是 `driver-carrier-readings.ts` 的
+ *  `BYPASS_FACT_NAMES`（⛔ 不在此处复制一份名册；**改名必须同步登记**，`plugin/test/meta-driver.test.mjs`
+ *  有一条 pin 断言核对这两处一致。缺陷现场 → `tasks/gap-meta-targethealthfact.md`：未登记时 goal 轮
+ *  因本 fact 恒 `not-evaluated` 而结构上永远读不成 `verified`，连续失败轮数只能单调上升）。 */
 // DIR-131-TARGET-PROBE-BEGIN
 export const TARGET_HEALTH_FACT_NAME = "goal-target-health";
 
