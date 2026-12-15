@@ -2501,7 +2501,9 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
   const refusalScan = scanOngoingTakeDevelopRefusal(lines);
   if (refusalScan.refusal !== null) {
     const rf = refusalScan.refusal;
-    const withinWindow = rf.line >= lines.length - window;
+    // 窗口与世界基准都取自**同一次读**（`rf.totalLines` 就是本函数切出来的 `lines.length`）：⛔ 不用
+    // 另一处重新数出来的行数，否则「在不在窗口内」会和计数循环用的窗口不是同一个。
+    const withinWindow = rf.line >= rf.totalLines - window;
     // 坏行夹在拒绝与 EOF 之间 ⇒ 无法排除其后有一条被吞掉的清除事件 ⇒ 报「未评估」（硬规则 3b）。
     h.ongoingTakeDevelopRefusal = refusalScan.corruptNewer
       ? { state: "unknown", cause: null, withinWindow: false }
