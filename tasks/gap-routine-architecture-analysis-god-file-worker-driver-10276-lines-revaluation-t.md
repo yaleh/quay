@@ -72,6 +72,8 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 - 任务体直读特许名单随搬家同步：`plugin/scripts/task-file-bypass-check.ts` 的 ALLOWLIST 新增
   `worker-retry-exemption.ts`（reason + expected=1，搬过去的 `taskTouches` 读），并把 worker-driver 的
   expected 由**已过期的 4** 校正为实测 10（develop 上本已是 11，本任务搬走 1 个 ⇒ 10；⛔ 不是放宽棘轮）。
+- **scoped 门实跑**：`bash scripts/test.sh --for-task <id> --allow-thin` ⇒ `pass 511 / fail 0 / skipped 1`，
+  exit 0（含 `task-file-bypass-check` / `import-graph-check` / `sh-census-check` / `capability-catalog` 等静态面）。
 
 ## Dark axis（ADR-007）
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0（搬家后实测，双向零值环；kernelChecked=true）
@@ -79,12 +81,12 @@ File the phase-2 decomposition the investigation already specified: extract R10 
   其 0 环本身是 not-evaluated，故以 import-graph-check 的 valueSccs 读数为准，见该脚本头注释）
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `god-file-worker-driver-10276-lines-revaluation-trigger-fired`（routine `architecture-analysis`，runId `architecture-analysis-1797349958667`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `god-file-worker-driver-10276-lines-revaluation-trigger-fired`（routine `architecture-analysis`，runId `architecture-analysis-1797349958667`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/worker-driver.ts`
