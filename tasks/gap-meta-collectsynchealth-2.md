@@ -1,7 +1,7 @@
 ---
 id: gap-meta-collectsynchealth-2
 title: syncHealth 无法区分「消抖后的持续 take-develop 拒绝」与「没有终局事件的不明失败」
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
