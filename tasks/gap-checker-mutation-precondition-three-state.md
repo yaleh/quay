@@ -2,7 +2,7 @@
 id: gap-checker-mutation-precondition-three-state
 title: casePrecondition 把 spawn 失败/信号杀当成「syntax error」——spawnSync 的 status:null
   与「bash 解析不了」同形，且无重试
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -66,3 +66,8 @@ if (r.status !== 0) {
 **执行 2026-12-14T13:48:50.835Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[AC4（生产载体）：改动落地后，一次 CI 静态相位的日志里任何一个失败 case 都带得回子进程 stderr 尾行（`gh run view <id> --log | grep -A3 'MUTATION .*not-evaluated'`），而不是只有 `Aborted (core dumped)` 一行。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+## Needs-Human
+
+**执行 2026-12-15T07:43:36.809Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC4（生产载体，本地可跑）：改动落地后，一次**本地静态相位**运行（`bash scripts/test.sh --static-checks`，非 fixture、非合成日志）的日志里，任何一个失败 case 都带得回子进程 stderr 尾行（`grep -A3 'MUTATION .*not-evaluated' <log>`），而不是只有 `Aborted (core dumped)` 一行；在该轮 Evidence 里贴出命令、日志路径与命中行。CI 上的同一读数作为附注，不阻塞完成。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
