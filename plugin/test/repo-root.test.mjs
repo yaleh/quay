@@ -12,6 +12,11 @@
 //   AC3/AC4 — the three former first-line-parsing sites now delegate to the shared implementation
 //         (runner-concurrency.ts + driver-runtime.ts import repo-root.ts; dispatch-worktree-setup.sh
 //         sources repo-root.sh and its first-line awk is gone).
+//   MIRROR — the Core half (`packages/quay/src/core/plugin-root.ts::mainCheckoutRoot`, which also
+//         carries `isLinkedWorktreeRoot`) answers the same question with the same derivation; the
+//         two are pinned to agree on ONE set of fixtures, and the RETIRED `worktrees[0]` arm is run
+//         under a flipped list so the assertion is falsifiable (finding
+//         `main-checkout-root-two-algorithms`).
 //
 // Run: node --test plugin/test/repo-root.test.mjs
 
@@ -24,6 +29,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { mainCheckoutRoot } from "../scripts/repo-root.ts";
+// The Core half of the same concept — pinned to agree with this file's derivation below (see the
+// MIRROR PAIR section): semantic-dedup-scan finding `main-checkout-root-two-algorithms`.
+import {
+  mainCheckoutRoot as coreMainCheckoutRoot,
+  isLinkedWorktreeRoot,
+} from "../../packages/quay/src/core/plugin-root.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS_DIR = path.resolve(__dirname, "..", "scripts");
@@ -137,4 +148,110 @@ test("AC3/AC4 — the three former sites delegate to the shared mainCheckoutRoot
   assert.match(include, /\. "\$\{REPO_ROOT_SH\}"/, "worktree-include must source repo-root.sh");
   assert.match(include, /mainCheckoutRoot "\$WORKTREE"/, "worktree-include must call mainCheckoutRoot");
   assert.doesNotMatch(include, /print \$2; exit/, "the first-line awk must not come back to worktree-include");
+});
+
+// ── MIRROR PAIR — the Core half of the same concept ──────────────────────────────────────────────
+//
+// ONE concept, ONE derivation, TWO homes. `packages/quay/src/core/plugin-root.ts::mainCheckoutRoot`
+// used to take `git worktree list --porcelain`'s FIRST entry as "the main checkout" while this file
+// derived it from `--git-common-dir` — the two carried the same name and a different algorithm
+// (semantic-dedup-scan finding `main-checkout-root-two-algorithms`, verdict
+// `divergent-implementation`, runId `semantic-dedup-scan-1797348992009`).
+//
+// They cannot share an implementation: this file is laid into CONSUMER workspaces
+// (packages/quay/src/init/provider-maintenance.ts) where no `packages/quay/src` tree exists, so it
+// must stay standalone. The invariant is therefore pinned HERE, on one set of fixtures: both
+// derivations answer the same way, and the retired arm still fails under a flipped list — so the
+// assertion can go red rather than merely restating the implementation.
+
+/** The RETIRED Core derivation, verbatim (`worktrees[0]` = "the main checkout", `slice(1)` = the
+ *  linked ones) — kept only as this test's NEGATIVE CONTROL. */
+function retiredFirstEntryDerivation(dir) {
+  const out = execFileSync("git", ["-C", dir, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const worktrees = out
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => path.resolve(l.slice("worktree ".length).trim()));
+  if (worktrees.length < 2) return null;
+  const main = worktrees[0];
+  const real = path.resolve(dir);
+  for (const w of worktrees.slice(1)) if (real === w || real.startsWith(w + path.sep)) return main;
+  return null;
+}
+
+test("MIRROR — Core's mainCheckoutRoot and this file's agree on ONE set of fixtures", () => {
+  const { main, wt } = makeGitWorktree();
+  const mainReal = fs.realpathSync(main);
+  const sub = path.join(wt, "packages", "quay", "src");
+  try {
+    fs.mkdirSync(sub, { recursive: true });
+    assert.equal(mainCheckoutRoot(wt), mainReal, "plugin arm: linked worktree root → main");
+    assert.equal(mainCheckoutRoot(sub), mainReal, "plugin arm: a worktree subdir → main");
+    assert.equal(coreMainCheckoutRoot(wt), mainReal, "Core arm: linked worktree root → main");
+    assert.equal(coreMainCheckoutRoot(sub), mainReal, "Core arm: a worktree subdir → main");
+    assert.equal(isLinkedWorktreeRoot(wt), true, "Core: the worktree root IS a linked worktree root");
+    assert.equal(isLinkedWorktreeRoot(sub), false, "Core: a worktree SUBDIR is not a worktree root");
+
+    // The ONE intentional difference, asserted rather than left implicit: Core's copy also answers
+    // "must I relocate?" — from the main checkout there is nothing to relocate, so it returns null
+    // while this file's copy still reports where main is.
+    assert.equal(mainCheckoutRoot(main), mainReal, "plugin arm: main checkout → itself");
+    assert.equal(coreMainCheckoutRoot(main), null, "Core arm: main checkout → null (no relocation)");
+    assert.equal(coreMainCheckoutRoot(path.join(main, "sub")), null, "Core arm: main-checkout subdir → null");
+    assert.equal(isLinkedWorktreeRoot(main), false, "Core: the main checkout is not a linked worktree");
+  } finally {
+    git(main, ["worktree", "remove", "--force", wt], { stdio: "ignore" });
+    fs.rmSync(main, { recursive: true, force: true });
+  }
+});
+
+test("MIRROR — Core's derivation is order-independent; the RETIRED first-entry arm fails under a flipped list", () => {
+  const { main, wt } = makeGitWorktree();
+  const mainReal = fs.realpathSync(main);
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcr-core-shim-"));
+  const shim = path.join(shimDir, "git");
+  fs.writeFileSync(shim, `#!/usr/bin/env bash
+prev=""
+for a in "$@"; do
+  [ "$prev" = "worktree" ] && [ "$a" = "list" ] && { is_wt_list=1; break; }
+  prev="$a"
+done
+if [ "\${is_wt_list:-0}" = "1" ]; then
+  ${realGit} "$@" | awk '/^worktree /{n++} {blocks[n]=blocks[n] $0 "\\n"} END{for(i=n;i>=1;i--) printf "%s", blocks[i]}'
+  exit $?
+fi
+exec ${realGit} "$@"
+`);
+  fs.chmodSync(shim, 0o755);
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${shimDir}:${savedPath}`;
+  try {
+    // Sanity: the shim really flips the block order (the linked worktree is listed first).
+    const flipped = spawnSync(shim, ["-C", wt, "worktree", "list", "--porcelain"], { encoding: "utf8" }).stdout;
+    const first = flipped
+      .split("\n")
+      .find((l) => l.startsWith("worktree "))
+      .slice("worktree ".length);
+    assert.notEqual(first, main, "shim must list the linked worktree before the main checkout");
+
+    // NEGATIVE CONTROL — the arm this change retired reads that flipped first entry as "main", finds
+    // `wt` in the slice it treats as "the linked ones"… and misses it, so it reports "no relocation".
+    // If the live arm ever falls back to a list-order read, this is the state it lands in.
+    assert.equal(retiredFirstEntryDerivation(wt), null, "the retired first-entry arm must FAIL under the flip");
+    assert.notEqual(retiredFirstEntryDerivation(main), main, "…and from the main checkout it must name the WRONG root");
+
+    // The live derivation never consults that list.
+    assert.equal(coreMainCheckoutRoot(wt), mainReal, "Core's --git-common-dir derivation ignores the list order");
+    assert.equal(isLinkedWorktreeRoot(wt), true, "Core's linked-worktree predicate ignores the list order");
+    assert.equal(mainCheckoutRoot(wt), mainReal, "and this file's copy still agrees");
+  } finally {
+    process.env.PATH = savedPath;
+    git(main, ["worktree", "remove", "--force", wt], { stdio: "ignore" });
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.rmSync(shimDir, { recursive: true, force: true });
+  }
 });
