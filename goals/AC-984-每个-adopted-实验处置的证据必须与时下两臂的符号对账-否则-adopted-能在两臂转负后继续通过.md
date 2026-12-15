@@ -1,7 +1,7 @@
 ---
 id: AC-984
 title: 每个 adopted 实验处置的证据必须与时下两臂的符号对账，否则 adopted 能在两臂转负后继续通过
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -55,6 +55,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-15T07:40:52.295Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
