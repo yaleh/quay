@@ -39,21 +39,128 @@ AC-981 全部 49 条 fail 事件里有 **26 条**由「激活 → 载体尚未�
 
 ## AC
 
-- [ ] `node --test plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs` ⇒ 新增测试在临时 workspace（真 `.quay/config.yml` + 真 provider）里建好载体后，**只**经 AC 状态写入路径把某条 GOAL-918 AC 置 `active`（不推进 routine 时钟、不改 `.quay/routine-last-run.json`），断言写路径在返回前留下失效标记且标记携带当时的 active 集合签名；同文件负臂：无状态变更的写入不产生标记。
-- [ ] `node --test plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs` ⇒ 同一测试文件的第二组：标记比载体新时该轮判 `due` 并重建（age / interval / durable attempt window 都未到期），重建出的 `goalOutcome.notMet` 点名新激活的 AC，且标记被消费（下一轮不再因同一标记判 due）。
-- [ ] `node --test plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs && node --test plugin/test/throughput-ab-refresh-routine.test.mjs` ⇒ 既有 ⑤d 轮询门与 routine 全部行为保持绿：新标记是**补充**入口，durable attempt window 的「失败重测不得变成 duty cycle」语义不变。
-- [ ] 负控制可红：把实现里的「标记新鲜 ⇒ 判 due」判据删掉后，上面第二条必须红，贴实跑输出（判据能取假，不是恒真）。
+- [x] `node --test plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs` ⇒ 新增测试在临时 workspace（真 `.quay/config.yml` + 真 provider）里建好载体后，**只**经 AC 状态写入路径把某条 GOAL-918 AC 置 `active`（不推进 routine 时钟、不改 `.quay/routine-last-run.json`），断言写路径在返回前留下失效标记且标记携带当时的 active 集合签名；同文件负臂：无状态变更的写入不产生标记。
+- [x] `node --test plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs` ⇒ 同一测试文件的第二组：标记比载体新时该轮判 `due` 并重建（age / interval / durable attempt window 都未到期），重建出的 `goalOutcome.notMet` 点名新激活的 AC，且标记被消费（下一轮不再因同一标记判 due）。
+- [x] `node --test plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs && node --test plugin/test/throughput-ab-refresh-routine.test.mjs` ⇒ 既有 ⑤d 轮询门与 routine 全部行为保持绿：新标记是**补充**入口，durable attempt window 的「失败重测不得变成 duty cycle」语义不变。
+- [x] 负控制可红：把实现里的「标记新鲜 ⇒ 判 due」判据删掉后，上面第二条必须红，贴实跑输出（判据能取假，不是恒真）。
 
 ## DoD
 
-- [ ] 上述四条判据实跑通过，贴命令与输出（含负控制的红）。
-- [ ] 真实载体 A/B 演练：备份 `.quay/throughput-ab.json` → 从 `goalOutcome.notMet` 手工删掉一条仍 active 的 AC → 记 AC-981 判据此时 fail → 触发状态写入失效路径 → 一轮内判据恢复 pass → 回填或等下一轮重建。贴命令与判据前后的 stderr。
-- [ ] 归因实跑取代假说：读 `.quay/routine-last-run.json`（`throughput-ab-refresh@goal_outcome_ac_set@attempt`）与 `.quay/quality-round.jsonl`，给出 AC-983 那条 54 分钟窗口「到底是哪一只门没放行」的实测结论；若结论指向的不是本任务建议的标记机制，按实测结论实现，并把偏离写回本任务体。
+- [x] 上述四条判据实跑通过，贴命令与输出（含负控制的红）。
+- [x] 真实载体 A/B 演练：备份 `.quay/throughput-ab.json` → 从 `goalOutcome.notMet` 手工删掉一条仍 active 的 AC → 记 AC-981 判据此时 fail → 触发状态写入失效路径 → 一轮内判据恢复 pass → 回填或等下一轮重建。贴命令与判据前后的 stderr。
+- [x] 归因实跑取代假说：读 `.quay/routine-last-run.json`（`throughput-ab-refresh@goal_outcome_ac_set@attempt`）与 `.quay/quality-round.jsonl`，给出 AC-983 那条 54 分钟窗口「到底是哪一只门没放行」的实测结论；若结论指向的不是本任务建议的标记机制，按实测结论实现，并把偏离写回本任务体（→ 见下面「归因实录」一节）。
+
+## 实现（落点）
+
+- `packages/quay/src/core/goal-outcome-invalidation.ts`（新叶子模块）：`.quay/goal-outcome-invalidation.jsonl` —— 只追加两种事件，`invalidated`（时间戳 + 当时的 active 集合 + 签名 `goals.active=[…]`）与 `consumed`（重建后消费，按**标记自身的 ts** 键控，⛔ 不按时钟比较）。四态读法 `none/pending/consumed/unreadable`（硬规则 3b：读不懂 ≠ 没有）。
+- `packages/quay/src/core/goal-store.ts`：`write()` 在**记录落盘之后、返回之前**（staleness 信号同一位置）追加标记；判据是**active 集合成员资格变化** `(prevStatus==="active") !== (nextStatus==="active")`，⛔ 不是 `statusChanged`（create-as-active 也是一次激活，而无成员变更的编辑必须不写标记）。载体本身**不被触碰**——routine 仍是它唯一写入者。
+- `plugin/scripts/throughput-ab-refresh-routine.ts`：新增 ⑤e due clock + `goal-outcome-invalidated` trigger 组件（**追加**在既有组件之后，历史拼写逐字不变）；⑧ 的旁路按「每个观察只一次」封顶（把标记 ts 戳进 `@goal_outcome_invalidated@attempt`）；成功重建后消费标记。
+- `packages/quay-native/src/goal-store.ts`：re-export（Provider ABI 面）。
+- `.gitignore` + `docs/carrier-registry.json`：登记新运行态载体（否则 `carrier-registry-completeness` 在 fan-in 全量套件红）。
+
+该轴仍暗,理由:本次只新增一个仅依赖 node:fs/node:path 的 Core 叶子模块与一处 write() 调用点；plugin/scripts→packages/quay/src 的 import 方向是该文件既有方向，未新增也未反转任何依赖边，L_D/L_G 读数不因本改动变化，故未重测（archguard 索引在本 worktree 不存在，不拿主检出旧索引冒充本树读数）
+
+## 归因实录（DoD 3：AC-983 那 54 分钟是哪一只门没放行）
+
+实测命令（只读生产 `.quay/` 台账，未改其字节）：
+
+```
+node -e '<scan .quay/quality-round.jsonl for facts[].name==="throughput-ab-refresh" in [2026-12-13T21:00,23:30]>'
+node -e '<scan .quay/gate-events.jsonl for item_id="AC-981" same window>'
+cat .quay/routine-last-run.json
+```
+
+读数（节选，逐字来自上述文件）：
+
+```
+2026-12-13T22:23:43.201Z  action=current  trigger=null
+  reason: current: carrier window ended 5.67h ago (<= 6h threshold), producerBinding matches the on-disk producer 49e92f1e52c4 and carrier evaluated:true (a measurement) — nothing spawned
+2026-12-13T23:06:46.521Z  action=refreshed  trigger=age
+  reason: refreshed: carrier window advanced 2026-12-13T16:43:44.615Z -> 2026-12-13T23:06:06.522Z ... (due by age; was 6.37h old; producer 40349ms)
+AC-981 gate events in the episode: 8 × fail (22:08:58 → 23:02:53), next evaluation 23:18:59 pass
+全部 70 条 throughput-ab-refresh Fact 中，第一条带 ⑤d 子句的是 2026-12-14T02:23:54Z
+routine-last-run.json 当前: throughput-ab-refresh@goal_outcome_ac_set = "goalOutcome.notMet=[AC-968,AC-974,AC-975] goals.active=[AC-968,AC-974,AC-975,AC-987]"，其 @attempt = 1797334512590 (2026-12-15T11:35:12Z)
+```
+
+**结论：没放行的是 `age`（`maxAgeHours=6`），而且当时 ⑤d 根本不在正在执行的代码里。**
+1. 窗口内 routine 体只被求值 **2 次**：22:23:43（载体 5.67h，未到 6h ⇒ `current`，trigger `null`）与 23:06:46（6.37h ⇒ `trigger=age` 重建）。两次的 reason 都**没有** ⑤d 子句。
+2. ⑤d 代码 21:09Z 落地，但第一条带 ⑤d 子句的 Fact 出现在 **2026-12-14T02:23:54Z**——即 AC-983 整条 episode 期间，常驻进程跑的是 ⑤d 之前的代码。首个能看见该陈旧的闸因此是 `age`，不是集合比较。
+3. `durable attempt window` **不成立**：22:23 那一轮的动作是 `current`（根本没走到 ⑧ 的 `not-due`），且窗口内没有任何 `failed` 重建（无「重建失败后的静默」）。
+
+**偏离（写回本任务体）**：任务 Finding 里「轮询之外还有抑制（durable attempt window / 该轮未评估 routine / 重建失败后的静默）」这组假说，对该窗口被**推翻**：真实约束是 ①**代码部署滞后**（落地 ≠ 运行）与 ②routine 体的**求值节奏稀疏**（窗口内 87 个 quality round 只有 2 次求值；跨日实测 13–43 分钟一次），而不是 durable window 或静默失败。方向本身仍成立——标记会让 22:23 那一轮就判 due——但标记**不能**消除 ②：标记写在一轮之后，仍要等下一次 body 求值。该残余已在 routine 头部逐字声明（「Residual, named」），⛔ 未用任何额外轮询/无脑重建去掩盖它。
+
+## Evidence
+
+**①-④ 判据（新测试，8 条全绿）**
+```
+$ node --test --test-reporter=tap plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs
+ok 1 - ① — an AC status write appends an invalidation marker carrying the active-set signature, BEFORE the store returns
+ok 2 - ② — a marker NEWER than the carrier makes the round DUE with age/interval/⑤d all clean, and the rebuild CONSUMES it
+ok 3 - ②b — the literal episode: carrier built BEFORE the activation ⇒ BOTH goal-cycle components force, and the rebuild names the new AC
+ok 4 - ③ — a FAILING producer costs ONE spawn per observed marker: the same pending marker does not force twice
+ok 5 - ④ — `unreadable` marker carrier is its OWN state and forces nothing; `none` reads clean
+ok 6 - ④b — a 0-line / unknown-event marker carrier is `unreadable`, never `none`
+ok 7 - ④c — the trigger composite APPENDS the new component: every pre-⑤e spelling is byte-identical
+ok 8 - ④d — the marker's signature is the SET (order/duplicates are not content), like ⑤d's own
+# tests 8   # pass 8   # fail 0
+```
+
+**③ 既有 ⑤d 门与 routine 不回归**
+```
+$ node --test --test-reporter=tap plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs
+# tests 7  # pass 7  # fail 0
+$ node --test --test-reporter=tap plugin/test/throughput-ab-refresh-routine.test.mjs
+# tests 18 # pass 18 # fail 0
+$ node --test --test-reporter=tap plugin/test/carrier-registry-completeness.test.mjs
+# tests 7  # pass 7  # fail 0
+$ node --test --test-reporter=tap packages/quay/test/goal-store.test.mjs
+# tests 103 # pass 103 # fail 0
+```
+
+**④ 负控制（判据能取假）**：把 `goalOutcomeInvalidationForcesRemeasure` 的「标记比载体新 ⇒ due」判据整段替换成 `return false;` 后重跑同一文件：
+```
+ok 1 - ① …
+not ok 2 - ② …      ← 必须红
+not ok 3 - ②b …     ← 必须红
+not ok 4 - ③ …      ← 必须红
+ok 5..8 …
+# tests 8   # pass 5   # fail 3
+```
+随后从备份恢复该文件，同一命令回到 `# pass 8 # fail 0`。
+
+**DoD 2 — 真实载体 A/B（真实载体字节 + 真 `goals/` + 真 producer，在任务 worktree 内做，⛔ 未改主检出的载体；主检出载体 md5 前后一致 `71553ceb1bc7ce3458684fb8c32c7480`）**
+```
+backup: <wt>/.quay/throughput-ab.json -> <wt>/.quay/ac981-drill-carrier-backup.json
+
+### AC-981 criterion — baseline: exit=0
+stdout: {"verdict":"not-achieved","activeAcs":4,"ciLow":-0.7625419093084584}
+
+notMet before=[AC-968,AC-974,AC-975,AC-987] after=[AC-968,AC-974,AC-975] (deleted AC-987)
+### AC-981 criterion — carrier made stale BY HAND: exit=1
+stderr: goalOutcome.notMet omits AC-987, still active under GOAL-918
+
+write path ⇒ marker state=pending pending=1
+  signature=goals.active=[AC-968,AC-974,AC-975,AC-987,AC-999]
+  carrier windowEnd=2026-12-15T11:35:12.988Z markerTs=2026-12-15T12:33:46.113Z
+
+round ⇒ action=refreshed trigger=producer-identity+goal-outcome-ac-set+goal-outcome-invalidated invalidation=consumed
+  reason: refreshed: carrier window advanced 2026-12-15T11:35:12.988Z -> 2026-12-15T12:33:46.556Z … (due by producer-identity+goal-outcome-ac-set+goal-outcome-invalidated; was 0.98h old; …; an invalidation marker (goals.active=[AC-968,AC-974,AC-975,AC-987,AC-999]) was written at 2026-12-15T12:33:46.113Z, AFTER the carrier's window ended 2026-12-15T11:35:12.988Z — the carrier predates that AC status write; producer 36658ms)
+  rebuilt notMet=[AC-968,AC-974,AC-975,AC-987,AC-999] windowEnd=2026-12-15T12:33:46.556Z
+
+### AC-981 criterion — after ONE round: exit=0
+stdout: {"verdict":"not-achieved","activeAcs":5,"ciLow":-0.7555955889674042}
+marker after the rebuild: state=consumed pending=0
+```
+（演练造的 AC-999 记录在演练后删除，worktree `git status` 无 goals/ 残留；载体备份与重建后的载体留档于 `/tmp/ac-inval-drill-*.json`。）
 
 ## Touches
 
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
 - `plugin/scripts/throughput-ab.ts`
+- `packages/quay/src/core/goal-outcome-invalidation.ts`
+- `packages/quay/src/core/goal-store.ts`
 - `packages/quay-native/src/goal-store.ts`
+- `.gitignore`
+- `docs/carrier-registry.json`
 - `plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs`
 - `tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md`
