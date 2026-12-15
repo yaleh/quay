@@ -3162,8 +3162,14 @@ export function classifyActivationRefusal(
  *  （done 的既有认领恰恰是**回归 / 修得不彻底**的证据，⛔ 不是重复——按 `gap` 的口径去重会让 agent
  *  每轮都拒绝立案，该缺口就永远没有执行者）。
  *  ⛔ 只对**可立案态**（`isFilingGapState`）有意义：`world-gated`（无 worker 能产出该生产事件）与
- *  `unclassified`（判据读不到）**不该**走到这里（`runGapSpawnPass` 的选取面已排除它们）。 */
-export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: string, acExpect: string, root: string): string {
+ *  `unclassified`（判据读不到）**不该**走到这里（`runGapSpawnPass` 的选取面已排除它们）。
+ *
+ *  `escalation`（`gap-meta-reconcilegoalfiling`）：该 AC 的上一次立案**已因去重而空手**（
+ *  `goalFilingDeadEnds` 的 `rung:"escalate"`）⇒ 追加一段**升级段**，把「本轮只许产出两种载体之一」
+ *  写成硬约束。⛔ 不是为了「提醒得更醒目」：上一轮已经说了 done 不算重复，agent 仍然停了，所以这一段
+ *  改的是**命题**（只许两种终态 + 不许再因去重停下），不是语气。⛔ 只在 regressed 臂追加——`gap` 态的
+ *  去重是对的，给它加升级段会诱导它重复立案。 */
+export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: string, acExpect: string, root: string, escalation?: { attempts: number; blockedBy: string[] }): string {
   const standing = gap.state === "standing-violated";
   const frozen = gap.state === "frozen-violated";
   const activeGoal = gap.state === "active-goal-violated";
@@ -3240,6 +3246,17 @@ export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: s
       : [
           "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup: if a task already claims this AC via a top-level `goal_ac:` field (ANY status, including needs-human), do NOT file a duplicate — report the existing task id instead.",
         ]),
+    // 升级段（只在 regressed 臂 + 上一轮已去重空手时出现）：⛔ 不得与普通段合并——普通段说「done 不是
+    // 重复」，升级段说的是「所以你只许产出载体，⛔ 不许再停」，两者是**不同强度**的命题。
+    ...(regressed && escalation !== undefined
+      ? [
+          `⚠️ THIS IS A REPEAT FILING, NOT A FIRST ONE: ${escalation.attempts === 1 ? "one previous round" : `${escalation.attempts} previous rounds`} for this AC ended \`not-filed / deduped-by-skill\`${escalation.blockedBy.length > 0 ? ` — stopped by the existing claim(s) ${escalation.blockedBy.map((id) => `\`${id}\``).join(", ")}` : ""}. A silent repeat is NOT an acceptable outcome for this round.`,
+          "You have exactly TWO legal outcomes — produce ONE of them:",
+          "(a) a REAL CARRIER: file the task with top-level `goal_ac:` for this AC and leave it in flight (todo/ready). A `done`/`superseded` task claiming this AC does NOT block this — it is evidence the earlier fix did not hold (the `quay:quay-file-task` skill's dedup step says the same for a regressed criterion).",
+          "(b) an EXPLICIT NEEDS-HUMAN CARRIER: if the red is a measurement no worker can change, still file the task carrying `goal_ac:` for this AC and then move it to `status: needs-human` (via the `task_write` MCP tool) with a body that says what only a human can decide. Filing NOTHING is not this branch — a needs-human CARRIER must exist.",
+          "⛔ Do NOT terminate this round with another dedup stop. If you nonetheless conclude a dedup is genuinely correct, you must name WHICH task id and WHICH mechanism — the driver records that as a dead end and hands the AC to a human instead of re-sending this prompt.",
+        ]
+      : []),
     `The filed task MUST carry top-level frontmatter \`goal_ac: ${gap.ac}\` so the driver's next round can independently verify it (readTaskFacts counts goal_ac).`,
   ].join("\n");
 }
@@ -3248,8 +3265,8 @@ export function buildGapWorkerPrompt(gap: GoalGap, goalTitle: string, acTitle: s
  *  .quay/profiles.yml 的 profiles/roles 承载——AC140 单一构造点；⛔ 本任务 Touches 不含 profiles.yml，
  *  故复用既有 fix-worker role 的 profile，语义由 prompt 承载）。gapWorkerCmd 覆盖【前缀】时把
  *  prompt 作为末参数追加（测试缝捕获真实 prompt，同 promotion 的 --fix-worker-cmd）。 */
-export function buildGapWorkerArgv(gap: GoalGap, goalTitle: string, acTitle: string, acExpect: string, root: string, gapWorkerCmd?: string | null): string[] {
-  const prompt = buildGapWorkerPrompt(gap, goalTitle, acTitle, acExpect, root);
+export function buildGapWorkerArgv(gap: GoalGap, goalTitle: string, acTitle: string, acExpect: string, root: string, gapWorkerCmd?: string | null, escalation?: { attempts: number; blockedBy: string[] }): string[] {
+  const prompt = buildGapWorkerPrompt(gap, goalTitle, acTitle, acExpect, root, escalation);
   if (gapWorkerCmd != null) {
     const prefix = splitArgs(gapWorkerCmd);
     if (prefix.length === 0) return launchArgv("fix-worker", prompt, root);
@@ -3516,7 +3533,25 @@ export interface GapSpawnOutcome {
 //                           spawn-time-unreadable  spawned.at 读不懂 ⇒ 时钟不可比（⛔ 不与前三种同形）
 // `not-filed` **不直接重派**——节流归 gap-goal-driver-filing-throttle（本任务只落读数）。
 //
+// ── 立案死局（`gap-meta-reconcilegoalfiling`）：`deduped-by-skill` 不是所有缺口态都一样 ─────────────
+//
+// `deduped-by-skill` 此前是**同一份读数**，不论缺口态：节流 6h 后**原样重发同一条 prompt**，下一轮
+// 又 dedup，AC 永远没有载体（生产实测：AC-973 三天内 5 次 `spawned` → `not-filed/deduped-by-skill`，
+// 逐字见 `.quay/goal-filing.jsonl`）。而对 **regressed 臂**（`workable` / `standing-violated` /
+// `active-goal-violated` / `frozen-violated`）来说，既有认领**已 done/superseded**——那恰恰是「修得不
+// 彻底」的证据，⛔ 不是重复（`buildGapWorkerPrompt` 的 regressed 分支逐字这么写）。所以这种去重是一
+// **死局**：agent 停了，driver 又发同样的话，谁也不会改。
+//
+// 修法不是「再发一次」，而是三级梯子（纯函数 `goalFilingDeadEnds` 算，⛔ 不靠记忆）：
+//   attempts = 0  ⇒ 普通 prompt（首次立案）
+//   attempts = 1  ⇒ **升级 prompt**（`buildGapWorkerPrompt` 的 escalation 段）：本轮只许产出两种载体之一
+//                   ——带顶层 `goal_ac` 的真载体任务，或显式 `status: needs-human` 的载体；⛔ 再因去重停下
+//   attempts ≥ 2  ⇒ `dead-end` 硬挡（节流的第五个取值）：⛔ 不再 spawn，`nextEligibleAt` 为 null（⛔ 不排期），
+//                   逐条落进轮记录的 `filing_deadends`，交人裁定
+// ⇒ 「第二轮不得复现同一条 spawn」是这条梯子的**直接后果**，不是靠冷却时长碰巧成立。
+//
 // 行形态是**对外契约**：GOAL-914 的 AC-934 判据逐字读 `state` / `requestId`，⛔ 改名会让它恒红。
+// 新增字段一律**可选**（旧行没有它们 ⇒ 读数把它们算作「无法归因」并计数，⛔ 不静默当成 false）。
 
 /** 台账载体 basename（.quay/ 下，gitignored 运行时载体；已登记 docs/carrier-registry.json）。 */
 export const GOAL_FILING_BASENAME = "goal-filing.jsonl";
@@ -3540,6 +3575,10 @@ export interface GoalFilingSpawnedRow {
   /** spawn 那一刻 `tasks/*.md` 的文件数（null = 读不到）。核对时用它判「有没有**新文件**落盘」——
    *  ⛔ 不用「有没有文件被改过」（那会把并发的状态翻转误读成立案）。 */
   taskCount: number | null;
+  /** spawn 那一刻该缺口的 `GapState`（`gap-meta-reconcilegoalfiling`）。核对时用它判「这次去重是不是
+   *  死局」——只有 regressed 臂（既有认领已 done/superseded）才可能是死局。⛔ 缺省 **不是** `"gap"`：
+   *  旧行没有这个字段，缺值 = 未记录（硬规则 6），`goalFilingDeadEnds` 把它算作无法归因并计数。 */
+  gapState?: GapState;
 }
 
 /** 一次 spawn 的核验终态行（下一轮写）。 */
@@ -3554,6 +3593,14 @@ export interface GoalFilingTerminalRow {
   spawnedAt: string;
   taskId: string | null;
   reason: GoalFilingReason | null;
+  /** spawn 那一刻的缺口态（从该次 `spawned` 行搬过来，跨行可读）。⛔ 缺省 = 旧行没记（硬规则 6）。 */
+  gapState?: GapState;
+  /** `deduped-by-skill` 时：**挡下这次立案的既有认领**（task id，按 id 排序 ⇒ 同一份输入恒同一串）。
+   *  ⛔ 此前恒 `taskId: null` ——「谁挡的」不可查，读者只能自己回去 grep 任务体。 */
+  blockedBy?: string[];
+  /** `true` = 这是一次**死局**去重：spawn 时的缺口态属 regressed 臂（既有认领已 done/superseded ⇒
+   *  「done 不算重复」的 prompt 被跳过）。⛔ 缺省与 `false` 不同形：缺省 = 该行没有这个判断。 */
+  deadEnd?: boolean;
 }
 
 export type GoalFilingRow = GoalFilingSpawnedRow | GoalFilingTerminalRow;
@@ -3705,6 +3752,8 @@ export function reconcileGoalFiling(
     let state: "filed" | "not-filed";
     let reason: GoalFilingReason | null = null;
     let taskId: string | null = null;
+    let blockedBy: string[] | undefined;
+    let deadEnd: boolean | undefined;
     if (!Number.isFinite(spawnedAtMs)) {
       // 时钟不可比 ⇒ 独立取值（⛔ 不猜「没立案」，也⛔ 不猜「立了」）。
       state = "not-filed";
@@ -3727,6 +3776,14 @@ export function reconcileGoalFiling(
       } else if (claimsAc(row.ac).length > 0) {
         state = "not-filed";
         reason = "deduped-by-skill";
+        // 「谁挡的」逐条落盘（⛔ 只留一个 null 让读者自己回去 grep）；按 id 排序 ⇒ 同一份输入恒同一串。
+        blockedBy = claimsAc(row.ac).map((t) => t.id).sort();
+        // 死局判定：只有 regressed 臂里既有认领**已 done/superseded** 时，「done 不算重复」才适用于这次
+        // 去重（见本节头注释的三级梯子）。⛔ 缺 `gapState` 的旧行不猜：不写这个字段（= 未判断）；缺口态
+        // 读得到但不是 regressed ⇒ 写 `false`（「判过且不是死局」），⛔ 不与缺省同形（硬规则 3b）。
+        if (row.gapState !== undefined) {
+          deadEnd = isRegressedFilingState(row.gapState);
+        }
       } else {
         state = "not-filed";
         reason = "no-task";
@@ -3742,6 +3799,9 @@ export function reconcileGoalFiling(
       spawnedAt: row.at,
       taskId,
       reason,
+      ...(row.gapState !== undefined ? { gapState: row.gapState } : {}),
+      ...(blockedBy !== undefined ? { blockedBy } : {}),
+      ...(deadEnd !== undefined ? { deadEnd } : {}),
     });
     if (!w.ok) {
       base.errors.push(`${row.requestId}: ${w.error}`);
@@ -3752,6 +3812,132 @@ export function reconcileGoalFiling(
     base.reconciled.push(entry);
   }
   return { ...base, evaluated: true };
+}
+
+// ── 立案死局（`gap-meta-reconcilegoalfiling`）：dedup 终态必须被消费，⛔ 不得原样重发 ──────────────
+//
+// 症状（生产读数，`.quay/goal-filing.jsonl`，2026-12-04 → 2026-12-15）：30 条 `not-filed /
+// deduped-by-skill` 分布在 20 个 AC 上，其中 AC-973 三天 5 次、每次一条新 `spawned` 行 ⇒ 五次**逐字
+// 相同**的 prompt、零个载体任务。缺口态是 `active-goal-violated`（判据此刻为假、既有认领已 done），
+// 而 prompt 里逐字写着「done 不是重复」——所以每次去重都是**误停**，而 driver 从未消费这条终态。
+//
+// 死局的定义（可核、⛔ 不猜）：
+//   · 该 AC **最近一次**终态是 `not-filed / deduped-by-skill`；
+//   · 那次 spawn 的缺口态属 **regressed 臂**（`workable` / `standing-violated` /
+//     `active-goal-violated` / `frozen-violated`）——只有这一臂里「既有认领已 done/superseded」才成立，
+//     去重才是误停。`gap` 态的去重是**对的**（从未有人处理时既有认领确实是重复），⛔ 不进死局。
+//   · `filed` 终态把连续计数清零（真的立了案）。
+// 梯子：attempts=1 ⇒ 升级 prompt；attempts≥2 ⇒ 硬挡 + `ask-human`（⛔ 不再 spawn，⛔ 不排期）。
+
+/** regressed 臂的单一真相源（⛔ 不在三处各写一遍：prompt 分支 / 死局判定 / 判据必须同一份）。
+ *  与 `buildGapWorkerPrompt` 的 `regressed` 谓词是同一个命题（那里还多算 `gap` 的措辞分叉）。 */
+export const REGRESSED_FILING_STATES: readonly GapState[] = [
+  "workable",
+  "standing-violated",
+  "active-goal-violated",
+  "frozen-violated",
+];
+
+/** 该缺口态是否属 regressed 臂（`done`/`superseded` 的既有认领不是重复）。 */
+export function isRegressedFilingState(state: GapState | null | undefined): boolean {
+  return state !== null && state !== undefined && REGRESSED_FILING_STATES.includes(state);
+}
+
+/** 一条立案死局。⛔ 不是计数：谁的、谁挡的、试了几次、下一步归谁，逐条可读。 */
+export interface GoalFilingDeadEnd {
+  ac: string;
+  goal: string;
+  /** 最近一次 spawn 时的缺口态（regressed 臂之一）。 */
+  gapState: GapState;
+  /** 挡下立案的既有认领（task id，按 id 排序）。台账里记不到 ⇒ 空数组（⛔ 不编造）。 */
+  blockedBy: string[];
+  /** 连续死局去重的次数（1 = 第一次）。 */
+  attempts: number;
+  /** 最近一次死局的终态时刻（ISO）。 */
+  lastAt: string;
+  /** 升级梯级：`escalate` = 下一轮改发升级 prompt；`exhausted` = 升级也去重了 ⇒ 硬挡并交人。
+   *  ⛔ 布尔化会抹掉「再给它一次机会」与「没机会了」的差别（硬规则 3）。 */
+  rung: "escalate" | "exhausted";
+  /** 本轮该谁动作（与 `rung` 一一对应，⛔ 各写一份就会漂移）。 */
+  action: "escalated-filing" | "ask-human";
+}
+
+/** 死局读数（落进轮 fact 的 `filing_deadends`）。⛔ 三态可分（硬规则 3b）：
+ *  `evaluated:false + cause` = 没读成；`evaluated:true + 空数组` = 查过且零条死局（一个测量）。 */
+export interface GoalFilingDeadEndsReading {
+  evaluated: boolean;
+  cause: string | null;
+  ledger: string;
+  /** 逐条死局（按 ac 排序 ⇒ 同一份输入恒同一串）。 */
+  deadEnds: GoalFilingDeadEnd[];
+  /** 无法归因的 `deduped-by-skill` 终态行数（旧行缺 `gapState`）——⛔ 不静默丢：它们是「可能有死局、
+   *  但载体没记够」的那一撮，计数本身就是读数（硬规则 3）。 */
+  unattributed: number;
+}
+
+/** 从台账算死局（纯函数、无 I/O：⛔ 不读 tasks/、⛔ 不改任何行）。
+ *
+ *  连续计数按 AC 的终态行**文件顺序**走（台账是 append-only，顺序即时序）：
+ *   `filed` ⇒ 清零；`not-filed/deduped-by-skill` + `deadEnd:true` ⇒ +1；其余 `not-filed` ⇒ 清零
+ *   （换了一个成因就不是同一条死局链）。
+ *  ⚠️ 仍在飞（有 open `spawned` 行、尚无终态）的 AC 照常按**已知终态**报：那条在飞的尝试尚未判定，
+ *  但「上一轮已被去重」这个事实没有被它抹掉——下一次能不能 spawn 仍由节流/梯子决定。 */
+export function goalFilingDeadEnds(
+  read: Pick<GoalFilingLedgerRead, "readable" | "rows" | "cause">,
+  ledgerPath: string,
+): GoalFilingDeadEndsReading {
+  const base: GoalFilingDeadEndsReading = {
+    evaluated: false,
+    cause: null,
+    ledger: ledgerPath,
+    deadEnds: [],
+    unattributed: 0,
+  };
+  if (!read.readable) return { ...base, cause: read.cause ?? "ledger-unreadable" };
+  // 每条 AC 的终态行（文件顺序）。
+  const byAc = new Map<string, GoalFilingTerminalRow[]>();
+  for (const r of read.rows) {
+    if (r.state !== "filed" && r.state !== "not-filed") continue;
+    const list = byAc.get(r.ac) ?? [];
+    list.push(r);
+    byAc.set(r.ac, list);
+  }
+  const deadEnds: GoalFilingDeadEnd[] = [];
+  let unattributed = 0;
+  for (const [ac, terminals] of byAc) {
+    // 连续死局链：从**最后一条**终态往回数。最后一条不是死局 ⇒ 该 AC 不在死局里（清零）。
+    let attempts = 0;
+    let last: GoalFilingTerminalRow | null = null;
+    for (let i = terminals.length - 1; i >= 0; i--) {
+      const r = terminals[i];
+      const isDeadEnd = r.state === "not-filed" && r.reason === "deduped-by-skill" && r.deadEnd === true;
+      if (!isDeadEnd) break;
+      attempts++;
+      if (last === null) last = r;
+    }
+    // 无法归因：本 AC 有 `deduped-by-skill` 终态但载体没记够（缺 `deadEnd` / 缺 `gapState`，旧行）⇒
+    // 既⛔ 不算死局（不猜），也⛔ 不清零（不假装它没发生）——只计数，让「可能有死局但读不出」可见。
+    for (const r of terminals) {
+      if (r.state !== "not-filed" || r.reason !== "deduped-by-skill") continue;
+      if (r.deadEnd === undefined || r.gapState === undefined) unattributed++;
+    }
+    if (attempts === 0 || last === null) continue;
+    const gapState = last.gapState;
+    if (gapState === undefined) continue; // 计数已在上面的 unattributed 里，⛔ 不猜缺口态
+    const exhausted = attempts >= 2;
+    deadEnds.push({
+      ac,
+      goal: last.goal,
+      gapState,
+      blockedBy: Array.isArray(last.blockedBy) ? [...last.blockedBy].sort() : [],
+      attempts,
+      lastAt: last.at,
+      rung: exhausted ? "exhausted" : "escalate",
+      action: exhausted ? "ask-human" : "escalated-filing",
+    });
+  }
+  deadEnds.sort((a, b) => a.ac.localeCompare(b.ac, "en", { numeric: true }));
+  return { ...base, evaluated: true, deadEnds, unattributed };
 }
 
 // ── 立案节流（gap-goal-driver-filing-throttle）：每 AC 冷却 + 每日上限 ─────────────────────────────
@@ -3775,22 +3961,34 @@ export function reconcileGoalFiling(
 /** 立案节流的「一日」窗口（毫秒）。⚠️ 语义常量（一天的宽度），⛔ 不是宿主相关的资源上限。 */
 export const GOAL_FILING_DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 一条候选 AC 被节流的成因（枚举，⛔ 布尔）。四态互不同形——尤其两个 `unreadable`：
+/** 一条候选 AC 被节流的成因（枚举，⛔ 布尔）。五态互不同形——尤其两个 `unreadable`：
  *  「台账读不动」与「台账里的时间戳读不懂」是**两个不同的仪器故障**，⛔ 不得与「还在冷却」共用一个取值
- *  （硬规则 3b）。三种被节流的取值方向一致（都不 spawn），但读者能据此知道该修哪里。 */
-export type GoalFilingThrottleReason = "cooldown" | "daily-cap" | "ledger-time-unreadable" | "ledger-unreadable";
+ *  （硬规则 3b）。被节流的几个取值方向一致（都不 spawn），但读者能据此知道该修哪里。
+ *  · `dead-end`（`gap-meta-reconcilegoalfiling`）：该 AC 的立案**连续两次因去重而空手**，且缺口态属
+ *    regressed 臂 ⇒ 这不是「等一等就好」，是**没人能产出的死局**——⛔ 不用冷却时长糊住，交人。 */
+export type GoalFilingThrottleReason =
+  | "cooldown"
+  | "daily-cap"
+  | "dead-end"
+  | "ledger-time-unreadable"
+  | "ledger-unreadable";
 
 /** 一条被节流的候选 AC 的读数（**具名、不静默**：AC3 要求轮 fact 里逐条可读）。 */
 export interface GoalFilingThrottleEntry {
   ac: string;
   goal: string;
   reason: GoalFilingThrottleReason;
-  /** 何时可以再立案（ISO）。⛔ 两个 `unreadable` 取值下为 null —— 「不知道」不与「已排定」同形。 */
+  /** 何时可以再立案（ISO）。⛔ 两个 `unreadable` 与 `dead-end` 取值下为 null —— 「不知道」/「没有下一次
+   *  自动尝试」都与「已排定」不同形。 */
   nextEligibleAt: string | null;
   /** 该 AC 最近一次立案意图的时刻（ISO）。无历史 ⇒ null（**合法的「从没立过案」**，是一个非常态）。 */
   lastFiledAt: string | null;
   /** 尾随 24h 窗口内该 AC 的立案次数（去重后）。台账读不动 ⇒ null（⛔ 不是 0）。 */
   filingsInWindow: number | null;
+  /** `dead-end` 时：挡下那两次立案的既有认领（task id）与连续次数。其余取值不出现（⛔ 空数组会与
+   *  「查过且无人阻挡」同形，硬规则 3b）。 */
+  blockedBy?: string[];
+  deadEndAttempts?: number;
 }
 
 /** 一次节流选取的读数。⛔ `evaluated:false` + `cause` = **没判成**（台账读不动），与
@@ -3838,20 +4036,29 @@ function filingAttemptsOf(
  *   1. 台账读不动（`readable:false`）⇒ 全部候选 `ledger-unreadable`（fail-closed：读数不可用时不 spawn，
  *      ⛔ 不把「不知道有没有立过案」当成「没立过」——那正是重复立案的方向）。
  *   2. 该 AC 有读不懂的时间戳 ⇒ `ledger-time-unreadable`（fail-closed，同上：丢掉最晚一行会让节流变松）。
- *   3. 距最近一次立案 < 冷却 ⇒ `cooldown`，`nextEligibleAt = 最近一次 + 冷却`。
- *   4. 尾随 24h 内立案次数 ≥ 日上限 ⇒ `daily-cap`，`nextEligibleAt = 窗口内**最早**那次 + 24h`
- *      （那一刻它离开窗口 ⇒ 最早可能重新可立案的时刻；⛔ 不等于「届时一定立」——第 3 步仍要过）。
- *   5. 其余 ⇒ 可立案。
+ *   3. 该 AC 已是**耗尽级死局**（连续 ≥2 次因去重空手）⇒ `dead-end`，`nextEligibleAt = null`（⛔ 不排期：
+ *      再等 6 小时发同一条 prompt 正是本任务要消灭的形态）。排在冷却**之前**——死局不是「还没到点」。
+ *   4. 距最近一次立案 < 冷却 ⇒ `cooldown`，`nextEligibleAt = 最近一次 + 冷却`。
+ *   5. 尾随 24h 内立案次数 ≥ 日上限 ⇒ `daily-cap`，`nextEligibleAt = 窗口内**最早**那次 + 24h`
+ *      （那一刻它离开窗口 ⇒ 最早可能重新可立案的时刻；⛔ 不等于「届时一定立」——第 4 步仍要过）。
+ *   6. 其余 ⇒ 可立案。
+ *
+ *  `deadEnds` 是 `goalFilingDeadEnds` 的读数（单一真相源，⛔ 不在这里重推一遍「什么算死局」）。
+ *  只有 `rung:"exhausted"` 挡住本 pass；`rung:"escalate"` 仍可立案——但 `runGapSpawnPass` 会用**升级
+ *  prompt** 派它，⛔ 不是原样重发。
  */
 export function goalFilingThrottle<T extends { ac: string; goal: string }>(
   candidates: ReadonlyArray<T>,
   ledger: Pick<GoalFilingLedgerRead, "readable" | "rows" | "cause">,
   cfg: { perAcCooldownMs: number; perAcPerDay: number },
   nowMs: number,
+  deadEnds: readonly GoalFilingDeadEnd[] = [],
 ): { reading: GoalFilingThrottleReading; eligible: T[] } {
   const throttled: GoalFilingThrottleEntry[] = [];
   const eligible: T[] = [];
   const base = { candidates: candidates.length, eligible: 0, throttled };
+  const exhausted = new Map<string, GoalFilingDeadEnd>();
+  for (const d of deadEnds) if (d.rung === "exhausted") exhausted.set(d.ac, d);
   if (!ledger.readable) {
     for (const c of candidates) {
       throttled.push({
@@ -3876,6 +4083,18 @@ export function goalFilingThrottle<T extends { ac: string; goal: string }>(
         nextEligibleAt: null,
         lastFiledAt: times.length > 0 ? new Date(Math.max(...times)).toISOString() : null,
         filingsInWindow: null,
+      });
+      continue;
+    }
+    const dead = exhausted.get(c.ac);
+    if (dead !== undefined) {
+      throttled.push({
+        ac: c.ac, goal: c.goal, reason: "dead-end",
+        nextEligibleAt: null,
+        lastFiledAt: times.length > 0 ? new Date(Math.max(...times)).toISOString() : null,
+        filingsInWindow: times.filter((t) => nowMs - t < GOAL_FILING_DAY_MS).length,
+        blockedBy: dead.blockedBy,
+        deadEndAttempts: dead.attempts,
       });
       continue;
     }
@@ -3924,9 +4143,14 @@ export interface GapSpawnPassResult {
   spawned: number;
   llmInvoked: boolean;
   outcomes: GapSpawnOutcome[];
-  /** 立案节流本轮的选取读数（每 AC 冷却 + 日上限，输入 = 立案台账）。⛔ 恒非 null：
+  /** 立案节流本轮的选取读数（每 AC 冷却 + 日上限 + 死局，输入 = 立案台账）。⛔ 恒非 null：
    *  `evaluated:false + cause` = 没判成（台账读不动），⛔ 不与「判过且零条被节流」同形（硬规则 3b）。 */
   throttle: GoalFilingThrottleReading;
+  /** 立案死局读数（`gap-meta-reconcilegoalfiling`，输入 = 同一份台账快照）。⛔ 恒非 null：
+   *  `evaluated:false + cause` = 没读成；`evaluated:true + 空数组` = 查过且零条死局（一个测量）。
+   *  ⛔ 不是纯装饰读数：`rung:"exhausted"` 的 AC 由 `throttle` 的 `dead-end` 挡下、`rung:"escalate"`
+   *  的 AC 由 `escalation` 换升级 prompt —— 这条读数同时是**判定输入**与**人可读的surface**。 */
+  deadEnds: GoalFilingDeadEndsReading;
   /** 立案台账本轮写下的 `spawned` 行（⛔ 与 spawn 结果分开：spawn 的 exitCode **不是**立案结论）。 */
   filing: {
     ledger: string;
@@ -4134,15 +4358,23 @@ export function runGapSpawnPass(
   const gapAcs = gaps.filter((g) => isFilingGapState(g.state));
   // 立案节流（gap-goal-driver-filing-throttle）：**先节流、后切名额**（理由见上方「立案节流」一节）。
   // ⚠️ 它在 halt / 资源门 / 名额之前算：①只读台账，零副作用；②使得「本轮没 spawn」的**成因**可区分
-  // （halt / 资源门 / 冷却 / 日上限 / 全局名额是五种不同的事，⛔ 不得都表现为一个 0）。
+  // （halt / 资源门 / 冷却 / 日上限 / 死局 / 全局名额是六种不同的事，⛔ 不得都表现为一个 0）。
+  // 台账**只读一次**：节流与死局读数共用同一份快照（⛔ 读两遍会让两次读数来自两个时刻）。
+  const ledgerRead = readGoalFilingLedger(ledger);
+  const deadEnds = goalFilingDeadEnds(ledgerRead, ledger);
   const throttleCfg = opts.filingThrottle ?? loadDriverConfig(root).goal.filing;
   const throttleNowMs = (opts.now ?? (() => new Date()))().getTime();
-  const { reading: throttle, eligible } = goalFilingThrottle(gapAcs, readGoalFilingLedger(ledger), throttleCfg, throttleNowMs);
-  if (gapAcs.length === 0 || opts.halted) return { spawned: 0, llmInvoked: false, outcomes, filing, throttle };
+  const { reading: throttle, eligible } = goalFilingThrottle(
+    gapAcs, ledgerRead, throttleCfg, throttleNowMs, deadEnds.deadEnds,
+  );
+  // 升级级死局（上一轮已因去重空手、还没到耗尽）：本轮仍可立案，但派的是**升级 prompt**。
+  const escalateByAc = new Map<string, GoalFilingDeadEnd>();
+  for (const d of deadEnds.deadEnds) if (d.rung === "escalate") escalateByAc.set(d.ac, d);
+  if (gapAcs.length === 0 || opts.halted) return { spawned: 0, llmInvoked: false, outcomes, filing, throttle, deadEnds };
   // 资源门（AC150-1 同族）：spawn LLM gap-filing agent 前判定，WAIT ⇒ 退避本轮（⛔ 机械 criterion/
   // 缺口读数不受约束，零 LLM）。
   const gate = resourceGateCheck(root, opts.resourceGateArgv ?? null);
-  if (!gate.go) return { spawned: 0, llmInvoked: false, outcomes, filing, throttle };
+  if (!gate.go) return { spawned: 0, llmInvoked: false, outcomes, filing, throttle, deadEnds };
   // 每轮上限读配置（goalSpawnCap：CLI --spawn-cap → drivers.yml goal.spawn_cap → 缺省），⛔ 不写死。
   const cap = goalSpawnCap(root, opts.spawnCap);
   // 每 spawn 超时读配置（goalGapWorkerTimeoutMs：显式 → drivers.yml goal.gap_worker_timeout_ms → 缺省）。
@@ -4153,6 +4385,10 @@ export function runGapSpawnPass(
   let llmInvoked = false;
   for (let i = 0; i < targets.length; i++) {
     const g = targets[i];
+    // 升级段只在「上一轮已因去重空手」的 AC 上出现 ⇒ 同一 AC 的第二轮**不再复现同一条 spawn**（prompt
+    // 文本不同、promptSha 不同），这正是 `gap-meta-reconcilegoalfiling` 的判据所量的事。
+    const dead = escalateByAc.get(g.ac);
+    const escalation = dead === undefined ? undefined : { attempts: dead.attempts, blockedBy: dead.blockedBy };
     const argv = buildGapWorkerArgv(
       g,
       recordTitleOf(records, g.goal),
@@ -4160,6 +4396,7 @@ export function runGapSpawnPass(
       acExpectOf(records, g.ac),
       root,
       opts.gapWorkerCmd,
+      escalation,
     );
     // llm_invoked 派生自真实 argv（⛔ 不硬编码 true）；全部 targets 用同一命令前缀 ⇒ 取首条即可。
     if (i === 0) llmInvoked = isLlmInvocation(argv, opts.llmCommands ?? LLM_COMMAND_SET_DEFAULT);
@@ -4177,6 +4414,8 @@ export function runGapSpawnPass(
       promptSha: goalFilingPromptSha(prompt),
       round,
       taskCount: countTaskFiles(root),
+      // 缺口态随意图行落盘：下一轮核对据此判「这次去重是不是死局」（regressed 臂才可能是）。
+      gapState: g.state,
     });
     if (w.ok) {
       filing.appended++;
@@ -4194,7 +4433,7 @@ export function runGapSpawnPass(
   }
   // `spawned` = 本轮**发起**的 spawn 次数（含 spawn-failed——逐条 `state` 区分，⛔ 不是「成功数」；
   // 与旧口径逐字一致：旧实现也把失败也记一条 outcome）。
-  return { spawned: outcomes.length, llmInvoked, outcomes, filing, throttle };
+  return { spawned: outcomes.length, llmInvoked, outcomes, filing, throttle, deadEnds };
 }
 
 // ── 请求队列消费（tasks/gap-goal-request-queue / GOAL-914 AC-936）─────────────────────────────────
@@ -5169,6 +5408,13 @@ export interface GoalRoundReadings {
    *  ⛔ 它是把「本轮为什么没立案」从五种成因（halt / 资源门 / 冷却 / 日上限 / 全局名额）里区分出来的
    *  那一半：只报 `spawned: 0` 时五者同形。 */
   filing_throttled: GoalFilingThrottleReading;
+  /** 立案死局本轮读数（`gap-meta-reconcilegoalfiling`）：`{evaluated, cause, deadEnds[], unattributed}`。
+   *  每条带 `{ac, goal, gapState, blockedBy, attempts, lastAt, rung, action}`。
+   *  ⛔ 恒非 null 且**每轮都写**：`deadEnds: []` = 查过且本轮零条死局（一个测量），
+   *  `evaluated:false + cause` = 没读成（台账读不动）——两者不同形（硬规则 3b）。
+   *  ⛔ 它回答的是 `filing_throttled` 回答不了的问题：「这条 AC 的立案**连续两次**因去重空手，是不是该
+   *  交人了」——只报 `dead-end=1` 时读者知道被挡，这条读数告诉他谁挡的、试了几次、下一步归谁。 */
+  filing_deadends: GoalFilingDeadEndsReading;
   /** 请求队列（`.quay/goal-requests.jsonl`）本轮消费读数（tasks/gap-goal-request-queue，AC-936）：
    *  本轮落定的逐条 `{state, verdict, detail}` + 仍 open 的行数 + 被幂等跳过的 requestId。
    *  ⛔ 恒非 null（**每轮都消费**）：`evaluated:false` + `cause` = 台账读不动，
@@ -6014,6 +6260,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         // ⛔ `evaluated:false + cause`：与「判过且零条被节流」不同形（硬规则 3b）。`candidates:-1` /
         // `eligible:-1` 同理（-1 = 没数，⛔ 不是「数出来零条」）。
         throttle: { evaluated: false, cause: "round-stopped", candidates: -1, eligible: -1, throttled: [] },
+        // ⛔ 同一个三态纪律：本轮没读台账 ⇒ `evaluated:false + cause`，⛔ 不与「查过且零条死局」同形。
+        deadEnds: { evaluated: false, cause: "round-stopped", ledger: opts.filingLedgerPath ?? path.join(root, ".quay", "goal-filing.jsonl"), deadEnds: [], unattributed: 0 },
         filing: { ledger: opts.filingLedgerPath ?? path.join(root, ".quay", "goal-filing.jsonl"), appended: 0, rows: [], errors: [] },
       }
     : await withPhase(clock, "gapSpawn", () => runGapSpawnPass(gaps, records, root, {
@@ -6146,6 +6394,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     filing_spawned: spawnPass.filing,
     // 立案节流（gap-goal-driver-filing-throttle）：本轮 per-AC 冷却/日上限的逐条读数。
     filing_throttled: spawnPass.throttle,
+    // 立案死局（gap-meta-reconcilegoalfiling）：连续因去重空手的 AC、谁挡的、下一步归谁——逐条可读。
+    filing_deadends: spawnPass.deadEnds,
     // 请求队列（gap-goal-request-queue）：本轮消费 `submitted` 行写下的终态读数。
     requests,
   };

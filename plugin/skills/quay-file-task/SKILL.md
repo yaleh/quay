@@ -70,6 +70,27 @@ ready-made body.
    (or absent from `candidates[]`) — if it shows refs you did not mean as prerequisites, either
    add the marker or rewrite the sentence as a denial.
 
+2a. **A `done`/`superseded` claim of a REGRESSED criterion is NOT a duplicate — and a dedup stop
+    is never silent.** When the request hands you a duty keyed to an existing goal criterion (it
+    names `goal_ac: <AC>` and says the criterion is FALSE RIGHT NOW while the work that claimed it
+    is already finished — the driver's regressed arms `workable` / `standing-violated` /
+    `active-goal-violated` / `frozen-violated`), step 2's "same mechanism ⇒ duplicate" test does
+    NOT apply to a `done`/`superseded` claim of that same AC. `done` means "merged", not "the
+    defect is gone from the current source" — for a criterion that is false now, that finished
+    task is evidence the earlier fix did not hold, so file the new task (say in its body why the
+    earlier fix did not hold) instead of stopping. Two legitimate alternatives, and **both must
+    be reported, never silently taken**:
+    - an **in-flight** claim (`todo`/`ready`/`needs-human`) of the same `goal_ac` — a real
+      duplicate: report its id and stop;
+    - the red is something no worker can change (a measurement waiting on the world or on a human
+      ruling) — file the task carrying `goal_ac:` anyway and move it to `status: needs-human`
+      with a body saying what only a human can decide. Filing NOTHING is not this branch: a
+      needs-human CARRIER must exist.
+    **Never terminate a filing request with a bare "duplicate".** Name the mechanism AND the
+    existing task id in what you report back. A silent stop leaves the criterion with no executor
+    and the caller re-sends the request (the driver records it as a dead end and escalates to a
+    human after a second one), so an unstated dedup is never the cheap option it looks like.
+
 2b. **Merge-candidate check (granularity).** Step 2 asks "is this the same mechanism?". This
     step asks a different question: "is an open task already going to run on the same files?"
     Answer it with the shipped instrument, not by hand — it takes the draft Touches and returns
