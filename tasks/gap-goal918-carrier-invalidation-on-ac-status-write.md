@@ -245,9 +245,7 @@ SUMMARY baseline=0 stale=1 after=0 marker=consumed action=refreshed
 
 ## Blocker
 
-**2026-12-15T12:56:18.664Z — worker 未落地（exited-not-landed）**
+**2026-12-15T14:08:11.090Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 927 lines (lines 547-1473); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the shipped scope must be exactly the two guardrail-decided ACs, got AC-973,AC-986,AC-987 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/goal-outcome-contradicted-achieved.test.mjs]
 - run_id：wk-prod-anchor
-
-**2026-12-15T13:35Z — 本轮已解除**：上面那条红就是 `createGoalStore` 的 span 927 > 900；把两个 write-path side-carrier 追加移到模块级函数后 span = 888，同一套件项转绿（见 Evidence「续做轮」）。
