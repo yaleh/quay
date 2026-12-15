@@ -2,7 +2,7 @@
 id: gap-meta-readcapacityrounds
 title: throughput-ab capacity reader must read live ∪ archive so a rotated round
   carrier does not read as uncovered
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
